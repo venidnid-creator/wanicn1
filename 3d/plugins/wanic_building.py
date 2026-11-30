@@ -66,6 +66,31 @@ def axis_name(i: int) -> str:
     return out
 
 
+
+#: the owner (30 Nov): «ห้องเหมือนกัน สีเหมือนกัน ห้องไม่เหมือนกัน สีต่างกัน» — soft tints, one per
+#: room type; a name we do not know gets its own tint from the name (always the same one)
+ROOM_TINTS = {
+    "ห้องนอน": "#BFDDBF", "ห้องนอนใหญ่": "#A9D4A9", "ห้องน้ำ": "#BFDDEE", "ห้องส้วม": "#BFDDEE",
+    "ห้องอาบน้ำ": "#A8D0EA", "ห้องครัว": "#F4D9A8", "ห้องนั่งเล่น": "#F3E3B5", "ห้องรับแขก": "#F3E3B5",
+    "ห้องทานอาหาร": "#F2CFAE", "ห้องทำงาน": "#D9CCEB", "ห้องประชุม": "#D2C3EA", "ห้องเก็บของ": "#DCD6CC",
+    "ทางเดิน": "#E8E3D6", "บันได": "#E3DACB", "ห้องหน้าบ้าน": "#F6D2C2", "ระเบียง": "#F6D2C2",
+    "ห้องซักล้าง": "#C9E4E1", "ห้องสันทนาการ": "#F1C9D6", "ห้องต้อนรับ": "#F0D6B8", "โรงจอดรถ": "#D6D6D6",
+}
+
+
+def room_fill(name):
+    """The plan's tint of a room by its type (alpha 120 so the grid shows through)."""
+    from PySide6.QtGui import QColor
+    nm = (name or "").strip()
+    key = next((k for k in sorted(ROOM_TINTS, key=len, reverse=True) if nm.startswith(k)), None)
+    if key:
+        c = QColor(ROOM_TINTS[key])
+    else:
+        h = sum(ord(ch) * (i + 7) for i, ch in enumerate(nm)) % 360
+        c = QColor.fromHsl(h, 120, 205)
+    c.setAlpha(150)
+    return c
+
 class _SkirtChip(QLabel):
     """A skirting type to drag onto a room of the plan."""
 
@@ -278,7 +303,7 @@ class PlanCanvas(QWidget):
             r = rect_of(rm)
             sel = self.is_selected(rm["id"])
             p.setPen(QPen(SEL if sel else ROOM_EDGE, 2.5 if sel else 1.5))
-            p.setBrush(QColor(232, 119, 46, 40) if sel else ROOM)
+            p.setBrush(QColor(232, 119, 46, 40) if sel else room_fill(rm.get("name")))
             p.drawRect(r)
             sk = B.room_skirting(B.settings_of(self.panel.data()), rm)
             if sk:                                   # บัว: a coloured line inside the walls
@@ -295,7 +320,7 @@ class PlanCanvas(QWidget):
         # Stairs: the flight's outline, its treads and the way up.
         storeys = len(B.stacked(self.panel.data())[0])
         for stp in self.panel.items("stairs"):
-            sel = stp["id"] == self.selected
+            sel = self.is_selected(stp["id"])
             if not B.stair_used(stp, st, storeys, self.panel.floor):
                 continue            # one storey: no flight is built, none drawn
             pl = B.stair_plan(stp, st)
@@ -321,7 +346,7 @@ class PlanCanvas(QWidget):
             ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
             a = self.to_screen(op["x"] - ux * w / 2, op["y"] - uy * w / 2)
             b = self.to_screen(op["x"] + ux * w / 2, op["y"] + uy * w / 2)
-            sel = op["id"] == self.selected
+            sel = self.is_selected(op["id"])
             color = QColor("#3BA3D8") if op.get("type") == "window" \
                 else QColor("#E8772E")
             p.setPen(QPen(SEL if sel else color,
@@ -341,7 +366,7 @@ class PlanCanvas(QWidget):
             q = self.to_screen(fx["x"], fx["y"])
             r = QRectF(q.x() - w * self.scale / 2, q.y() - d * self.scale / 2,
                        max(w * self.scale, 4), max(d * self.scale, 4))
-            sel = fx["id"] == self.selected
+            sel = self.is_selected(fx["id"])
             p.setPen(QPen(SEL if sel else QColor("#2F6C8F"), 1.4))
             p.setBrush(QColor(255, 255, 255, 230))
             if fx.get("type", "").startswith(("WC", "LV", "BT", "SK")):
@@ -605,7 +630,15 @@ class PlanCanvas(QWidget):
             self.multi = {rm["id"] for rm in self.rooms()
                           if rm["x"] < hi_x and rm["x"] + rm["w"] > lo_x
                           and rm["y"] < hi_y and rm["y"] + rm["d"] > lo_y}
-            self.selected = next(iter(self.multi), None)
+            # and every door, window, fixture, furniture and stair whose centre is in the box
+            for kind in ("openings", "fixtures", "stairs"):
+                for it in self.panel.items(kind):
+                    if lo_x <= float(it["x"]) <= hi_x and lo_y <= float(it["y"]) <= hi_y:
+                        self.multi.add(it["id"])
+            self.selected = next((i for i in self.multi if str(i).startswith("r")), next(iter(self.multi), None))
+            n_r = sum(1 for i in self.multi if str(i).startswith("r"))
+            if self.multi:
+                self.panel.status.setText(f"เลือก {n_r} ห้อง + {len(self.multi) - n_r} ชิ้น — กด Delete เพื่อลบ")
             self.update()
             return
         if self._drag is not None and self._drag[0] == "axis":
@@ -654,7 +687,7 @@ class PlanCanvas(QWidget):
         self.update()
 
     def selected_rooms(self) -> set:
-        ids = set(self.multi)
+        ids = {i for i in self.multi if str(i).startswith("r")}
         if self.selected and self.selected.startswith("r"):
             ids.add(self.selected)
         return ids
@@ -681,8 +714,10 @@ class PlanCanvas(QWidget):
             self.panel.set_tool("select")
         elif key in (Qt.Key_Delete, Qt.Key_Backspace) and (sel or self.multi):
             rooms = self.selected_rooms()
-            if rooms:
-                self.panel.delete_rooms(rooms)
+            items = {i for i in self.multi | ({sel} if sel else set())
+                     if i and not str(i).startswith(("r", "N:"))}
+            if rooms or len(items) > 1:
+                self.panel.delete_rooms(rooms, items)
             elif sel and not sel.startswith("N:"):
                 self.panel.delete_item(sel)
             self.selected, self.multi = None, set()
@@ -3614,13 +3649,28 @@ class BuildingPanel(QWidget):
             del rooms[i]
         self._edit(rid, fn)
 
-    def delete_rooms(self, ids):
-        ids = set(ids)
-        if not ids:
+    def delete_rooms(self, ids, items=()):
+        """The rooms ``ids`` and the items ``items`` (openings, fixtures, stairs) in one step; the
+        fixtures and furniture that stood inside a deleted room go with it, and so do openings
+        left on no room's edge (owner, 30 Nov: «ลากคลุมและลบได้» — no orphans left behind)."""
+        ids, items = set(ids), set(items)
+        if not ids and not items:
             return
         d = self.data()
         f = d["floors"][self.floor]
+        gone = [r for r in f["rooms"] if r["id"] in ids]
         f["rooms"] = [r for r in f["rooms"] if r["id"] not in ids]
+
+        def inside(r, x, y):
+            return r["x"] - 1e-6 <= x <= r["x"] + r["w"] + 1e-6 and r["y"] - 1e-6 <= y <= r["y"] + r["d"] + 1e-6
+
+        def orphan(x, y):
+            return any(inside(r, x, y) for r in gone) and not any(inside(r, x, y) for r in f["rooms"])
+        f["fixtures"] = [fx for fx in f.get("fixtures") or []
+                         if fx["id"] not in items and not orphan(float(fx["x"]), float(fx["y"]))]
+        f["openings"] = [op for op in f.get("openings") or []
+                         if op["id"] not in items and not orphan(float(op["x"]), float(op["y"]))]
+        f["stairs"] = [st for st in f.get("stairs") or [] if st["id"] not in items]
         self._write(d)
 
     def copy_rooms(self, ids):

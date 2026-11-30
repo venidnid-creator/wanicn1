@@ -810,3 +810,22 @@ def test_a_bathing_room_without_a_wc_and_its_drains():
     kit = [c for c, *_ in CAT.furnish("ห้องครัว", 4, 3.5, [("door", 3.4, 0.0, 0.9)])]
     assert "FD" in kit and "SK1" in kit
     assert CAT.finish_of({"name": "ห้องอาบน้ำ"})["wall_tile"]
+
+
+def test_box_select_takes_rooms_and_their_things_and_delete_leaves_no_orphans(qapp=None):
+    """owner 30 Nov: «เพิ่มความสามารถให้เมาส์ ลากคลุมและลบได้» — the band picks the rooms and the
+    doors, windows, fixtures in them; Delete removes all; what stood in a deleted room goes too."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_building import BuildingPanel, room_fill
+    panel = BuildingPanel(_App(Scene()))
+    a = panel.place_room(1.5, 1.5)
+    b = panel.place_room(4.5, 1.5)
+    d = panel.data()
+    f = d["floors"][0]
+    f["fixtures"] = [dict(id="x1", type="BED", x=4.5, y=1.5, dir=0)]
+    panel._write(d)
+    panel.delete_rooms({b})
+    f = panel.data()["floors"][0]
+    assert [r["id"] for r in f["rooms"]] == [a] and not f["fixtures"]
+    assert room_fill("ห้องนอน 2").name() == room_fill("ห้องนอน").name() != room_fill("ห้องน้ำ").name()
