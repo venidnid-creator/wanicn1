@@ -234,7 +234,7 @@ def slab_rows(res_all, data, critical=False) -> list:
         need_m = max((_as_need(v, 100, dcm, bar, b_) for v in (Ms_p, Ms_n, Ml_p, Ml_n) if v > 0), default=0.0)
         use = need_m / prov if prov else 9.99
         live_cap = max((wu / use - D_ * dead) / L_, 0.0) if use > 0 else 0.0
-        out.append({"mark": sl["mark"], "name": rm.get("name", ""), "S": S, "L": Lg, "m": m, "t": t, "d": d,
+        out.append({"mark": sl["mark"], "name": rm.get("name", ""), "floor": int(sl.get("floor", 0)), "S": S, "L": Lg, "m": m, "t": t, "d": d,
                     "bar": bar, "wu": wu, "dead": dead, "ll": b_["ll_floor"], "fin": b_["finish"], "kind": kind,
                     "M": {"s+": Ms_p, "s-": Ms_n, "l+": Ml_p, "l-": Ml_n}, "As": need, "s": sp_, "ok": ok,
                     "disc": disc, "use": use, "live_cap": live_cap})
@@ -252,7 +252,9 @@ def slab_pages(bk, res_all, data, critical=False):
     from PySide6.QtGui import QPen
 
     from core.wanic_calc_book import BLUE, GREEN, INK, RED
-    rows = slab_rows(res_all, data, critical)
+    # the owner (30 Nov): «แสดงรายการคำนวณพื้นทุกชิ้น ทุกชั้น … ให้แสดงด้วยว่าเป็นพื้นอะไร» — every
+    # slab of every floor (the critical book too), named by its floor and its room
+    rows = sorted(slab_rows(res_all, data, False), key=lambda r: (r["floor"], r["mark"]))
     per = 4
     mm = bk.mm
     for start in range(0, len(rows), per):
@@ -265,7 +267,7 @@ def slab_pages(bk, res_all, data, critical=False):
             bk.p.drawRect(QRectF((x + 10) * mm, (100 - ph) * mm, pw * mm, ph * mm))
             bk.text(x + 10, 100 - ph - 8, pw, 6, f"{r['L']:.2f}", 5.5, align=0x84)
             bk.text(x, 100 - ph, 9, ph, f"{r['S']:.2f}", 5.5, align=0x84)
-            bk.text(x + 10, 101, pw, 6, f"({r['mark']}) {r['name']}", 5.5, BLUE, align=0x84)
+            bk.text(x, 101, 90, 6, f"({r['mark']}) ชั้น {r['floor'] + 1} · พื้น{r['name']}", 5.5, BLUE, align=0x84)
             bar = r["bar"]
             bn = f"{bar.kind}{bar.d}" if bar else "-"
             fmt = lambda s: f"{bn}@{s:.3f}".rstrip("0").rstrip(".") if s else "-"   # noqa: E731
