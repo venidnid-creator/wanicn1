@@ -624,7 +624,7 @@ def compute(data, gate: bool = False) -> dict:
     outline = B.building_outline(E)
     rail = sum(B.stair_railing(e["st"], s, B.floor_bounds(E, e["floor"]))["length"] for e in E["stairs"]) + sum(
         math.dist(a, b) for e in E["stairs"] if e["floor"] + 1 < E["n"]
-        for a, b in B.well_railing(e["st"], s, outline))
+        for a, b in B.well_railing(e["st"], s, outline, B.next_stairs_of(E, e["floor"] + 1)))
     if rail:                                          # ราวบันได as the standard plans
         posts = sum(len(B.stair_railing(e["st"], s, B.floor_bounds(E, e["floor"]))["posts"]) for e in E["stairs"])
         bill.add(g, B.RAIL_TEXT, rail, "ม.", waste=5.0, mat_key="ราวบันไดไม้เนื้อแข็ง 2\"x4\"",

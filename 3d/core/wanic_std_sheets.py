@@ -1128,8 +1128,17 @@ def bath_fixtures(E, k, rm):
     if own:
         return own
     from core import wanic_catalog as CAT_
+    rw, rd = float(rm["w"]), float(rm["d"])
+    ops = []
+    for o in E["openings"]:
+        if o["floor"] != k:
+            continue
+        ox, oy = float(o["op"]["x"]) - rm["x"], float(o["op"]["y"]) - rm["y"]
+        if -0.06 <= ox <= rw + 0.06 and -0.06 <= oy <= rd + 0.06 and \
+                (abs(ox) < 0.06 or abs(ox - rw) < 0.06 or abs(oy) < 0.06 or abs(oy - rd) < 0.06):
+            ops.append((o.get("type", "door"), ox, oy, float(o.get("w") or 0.7)))
     return [{"floor": k, "fx": {"type": c, "x": rm["x"] + px, "y": rm["y"] + py, "dir": d_}}
-            for c, px, py, d_ in CAT_.bathroom_layout(float(rm["w"]), float(rm["d"]))]
+            for c, px, py, d_ in CAT_.bathroom_layout(rw, rd, ops=ops)]
 
 
 def bath_groups(E) -> list:

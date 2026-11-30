@@ -955,7 +955,7 @@ def draw_stairs(sh, v, E, k, numbers=True):
             sh.line(v(*p), v(*q), "wall", 0.10, dash=True)
         sh.line(v(hx0, hy0), v(hx1, hy1), "hidden", 0.13, dash=True)
         sh.line(v(hx0, hy1), v(hx1, hy0), "hidden", 0.13, dash=True)
-        for p, q in B.well_railing(st["st"], s, outline):
+        for p, q in B.well_railing(st["st"], s, outline, B.next_stairs_of(E, k)):
             for off in (-0.03, 0.03):
                 dx, dy = (0.0, off) if abs(p[1] - q[1]) < 1e-9 else (off, 0.0)
                 sh.line(v(p[0] + dx, p[1] + dy), v(q[0] + dx, q[1] + dy), "door", 0.25)

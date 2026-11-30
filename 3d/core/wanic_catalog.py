@@ -575,7 +575,43 @@ def bedroom_layout(w: float, d: float, wall: float = 0.08) -> list:
     return [(c, round(x, 3), round(y, 3), dr) for c, x, y, dr in out]
 
 
-def bathroom_layout(w: float, d: float, wall: float = 0.08) -> list:
+def bathroom_layout(w: float, d: float, wall: float = 0.08, ops=()) -> list:
+    """``_bathroom_layout`` turned so no fitting stands in a door's way (owner, 30 Nov: «แก้ไข
+    สุขภัณฑ์ให้ไม่ขวางประตู»): of the set as drawn, mirrored across the room, along it, or
+    both — and, in a square room, the same along the other wall — the first that keeps every
+    fitting out of each door's swing (its width + 10 cm, 0.85 m into the room). ``ops`` as
+    ``furnish``: [(type, x, y, width)] on the room's edges, from its corner."""
+    doors = [(ox, oy, max(float(ow), 0.6)) for t, ox, oy, ow in ops or () if str(t) == "door"]
+    cands = [_bathroom_layout(w, d, wall)]
+    if abs(w - d) < 0.05:
+        cands.append([(c, y, x, 1 - dr) for c, x, y, dr in _bathroom_layout(d, w, wall)])
+    if not doors:
+        return cands[0]
+
+    def zone_hits(items):
+        n = 0
+        for _c, x, y, _dr in items:
+            for ox, oy, ow in doors:
+                if abs(oy) < 0.07 or abs(oy - d) < 0.07:          # a door on a wall along x
+                    if abs(x - ox) < ow / 2 + 0.10 + 0.25 and abs(y - oy) < 0.85 + 0.20:
+                        n += 1
+                elif abs(x - ox) < 0.85 + 0.20 and abs(y - oy) < ow / 2 + 0.10 + 0.25:
+                    n += 1
+        return n
+    best = None
+    for items in cands:
+        for mx in (False, True):
+            for my in (False, True):
+                t = [(c, round(w - x, 3) if mx else x, round(d - y, 3) if my else y, dr) for c, x, y, dr in items]
+                h = zone_hits(t)
+                if best is None or h < best[0]:
+                    best = (h, t)
+                if h == 0:
+                    return t
+    return best[1]
+
+
+def _bathroom_layout(w: float, d: float, wall: float = 0.08) -> list:
     """Fittings for a bathroom ``w`` × ``d`` (grid size, m), laid out along
     its long wall the way a designer would — the wet zone (shower behind a
     glass screen, or a freestanding bath when there is room) at one end,

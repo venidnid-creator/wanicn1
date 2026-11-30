@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """บันได คสล. — straight / L / two-flight."""
+import math
 import os
 import sys
 
@@ -144,3 +145,23 @@ def test_every_storey_reaches_the_next_and_rails_both_sides_10cm_in():
     on = B._on_beam(sb1[0]["p0"][:2], sb1[0]["p1"][:2], 0.15, cols.beams) if sb1 else True
     assert (not sb1) or not on
     assert f0["n"] > 0
+
+
+def test_the_way_onto_the_next_flight_is_open_and_the_bathroom_set_clears_its_door():
+    """owner 30 Nov: the guard rail round the opening blocked the way up — open in front of the
+    next stair's foot; the bathroom's fittings out of the door's way."""
+    import copy as _c
+    from core import wanic_building as B
+    from core import wanic_catalog as CAT
+    d = B.default_data()
+    rooms = [dict(id="r1", name="ห้อง", x=0, y=0, w=5, d=5), dict(id="r2", name="ห้อง", x=5, y=0, w=4, d=5)]
+    d["floors"] = [dict(_c.deepcopy(d["floors"][0]), rooms=_c.deepcopy(rooms), stairs=[]) for _ in range(3)]
+    d["floors"][0]["stairs"] = [{"id": "s1", "x": 3.9, "y": 2.6, "type": "U"}]
+    E = B.elements(d)
+    s = d["settings"]
+    st = E["stairs"][0]["st"]
+    full = B.well_railing(st, s, B.building_outline(E))
+    opened = B.well_railing(st, s, B.building_outline(E), B.next_stairs_of(E, 1))
+    assert sum(math.dist(a, b) for a, b in opened) < sum(math.dist(a, b) for a, b in full) - 0.5
+    for c, x, y, _dr in CAT.bathroom_layout(2.4, 2.4, ops=[("door", 1.2, 2.4, 0.7)]):
+        assert not (abs(x - 1.2) < 0.45 and y > 2.4 - 0.85), c

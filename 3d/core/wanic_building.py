@@ -1494,7 +1494,8 @@ def structure_members(data) -> tuple[list, dict]:
         for g_ in railing_members(e["st"], s, e["floor"] * E["H"], floor_bounds(E, e["floor"])):
             add(g_, "stair_rail")
         if e["floor"] + 1 < E["n"]:                   # the guard rail round the opening upstairs
-            for g_ in well_railing_members(e["st"], s, (e["floor"] + 1) * E["H"], building_outline(E)):
+            for g_ in well_railing_members(e["st"], s, (e["floor"] + 1) * E["H"], building_outline(E),
+                                           next_stairs_of(E, e["floor"] + 1)):
                 add(g_, "stair_rail")
     rooms_of = [f["rooms"] for f in E["floors"]]
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)
@@ -3039,10 +3040,52 @@ def hole_area(rect, holes) -> float:
     return a
 
 
-def well_railing(stp, s, outline) -> list:
+def well_railing(stp, s, outline, next_stairs=()) -> list:
     """ราวกันตกรอบช่องบันได on the floor above: the opening's edges, less
-    the piece where the stair arrives and the edges along the outside walls
+    the piece where the stair arrives, the way onto the stair that goes on up
+    from that floor (``next_stairs`` — owner, 30 Nov: «ทางขึ้น … คนขึ้นไม่ได้ ติดเหล็ก
+    เอาเหล็กกั้นออก») and the edges along the outside walls
     (``outline`` = the building's x0, y0, x1, y1) — [((x, y), (x, y))]."""
+    out = _well_railing(stp, s, outline)
+    if not next_stairs:
+        return out
+    boxes = []
+    for st2 in next_stairs:
+        for f in stair_layout(st2, s)["flights"][:1]:
+            (x, y), (dx, dy), w = f["p0"], f["d"], f["w"]
+            nx, ny = dy, -dx
+            pts = [(x + nx * w / 2 * sg - dx * 0.9, y + ny * w / 2 * sg - dy * 0.9) for sg in (-1, 1)] + \
+                  [(x + nx * w / 2 * sg + dx * f["L"], y + ny * w / 2 * sg + dy * f["L"]) for sg in (-1, 1)]
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            boxes.append((min(xs) - 0.06, min(ys) - 0.06, max(xs) + 0.06, max(ys) + 0.06))
+    for bx0, by0, bx1, by1 in boxes:                 # the first flight and 0.90 m in front of its foot
+        kept = []
+        for a, b in out:
+            horiz = abs(a[1] - b[1]) < 1e-9
+            if horiz:
+                lo, hi = sorted((a[0], b[0]))
+                c, clo, chi = a[1], bx0, bx1
+                inside = by0 <= c <= by1
+            else:
+                lo, hi = sorted((a[1], b[1]))
+                c, clo, chi = a[0], by0, by1
+                inside = bx0 <= c <= bx1
+            if not inside or chi <= lo or clo >= hi:
+                kept.append((a, b))
+                continue
+            for u0, u1 in ((lo, max(lo, clo)), (min(hi, chi), hi)):
+                if u1 - u0 > 0.05:
+                    kept.append(((u0, c), (u1, c)) if horiz else ((c, u0), (c, u1)))
+        out = kept
+    return out
+
+
+def next_stairs_of(E, floor) -> list:
+    """The stairs that start on ``floor`` (what the opening's guard rail leaves open)."""
+    return [e["st"] for e in E.get("stairs") or [] if e["floor"] == floor]
+
+
+def _well_railing(stp, s, outline) -> list:
     hx0, hy0, hx1, hy1 = stair_hole(stp, s)
     lay = stair_layout(stp, s)
     last = lay["flights"][-1]
@@ -3072,11 +3115,11 @@ def well_railing(stp, s, outline) -> list:
     return out
 
 
-def well_railing_members(stp, s, z, outline) -> list:
+def well_railing_members(stp, s, z, outline, next_stairs=()) -> list:
     """The guard rail around the stair opening in 3D: the 2"x4" rail at
     0.90 m and a 1" baluster every 0.20 m."""
     out = []
-    for a, b in well_railing(stp, s, outline):
+    for a, b in well_railing(stp, s, outline, next_stairs):
         out.append(_member("structure", "stair_rail", "ราวกันตกช่องบันได", "rect", dict(b=50.0, h=100.0),
                            [(a[0], a[1], z + RAIL_H), (b[0], b[1], z + RAIL_H)], ifc="IfcRailing",
                            name='ราวกันตกช่องบันได ไม้เนื้อแข็ง 2"x4"'))

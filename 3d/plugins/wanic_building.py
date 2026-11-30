@@ -4066,8 +4066,15 @@ class BuildingPanel(QWidget):
                                "x": B._r(x0 + px), "y": B._r(y0 + py), "dir": dir_})
                     added += 1
                 continue
-            if bath:
-                for code, px, py, dir_ in CAT.bathroom_layout(w, dd):
+            if bath:                                  # turned clear of its doors
+                st_ = B.settings_of(d)
+                ops = []
+                for op in f.get("openings") or []:
+                    ox, oy = float(op["x"]) - x0, float(op["y"]) - y0
+                    if -0.06 <= ox <= w + 0.06 and -0.06 <= oy <= dd + 0.06 and \
+                            (abs(ox) < 0.06 or abs(ox - w) < 0.06 or abs(oy) < 0.06 or abs(oy - dd) < 0.06):
+                        ops.append((op.get("type", "door"), ox, oy, B.opening_size(op, st_)[0]))
+                for code, px, py, dir_ in CAT.bathroom_layout(w, dd, ops=ops):
                     fx.append({"id": self._item_id(d, "x"), "type": code,
                                "x": B._r(x0 + px), "y": B._r(y0 + py), "dir": dir_})
                     added += 1
