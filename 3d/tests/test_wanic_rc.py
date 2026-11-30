@@ -84,6 +84,7 @@ def test_spread_footings_or_piles_both_designed_to_pass():
     rooms = [dict(name="a", x=0, y=0, w=4, d=4), dict(name="b", x=4, y=0, w=4, d=4)]
     d["floors"] = [dict(_c.deepcopy(d["floors"][0]), rooms=_c.deepcopy(rooms)) for _ in range(3)]
     d["settings"]["roof"] = "hip"
+    d["foundation"] = "pile"
     assert B.foundation_mode(d) == "pile"
     out = AU.design(d)
     feet = {k: v for k, v in B.library_of(d).items() if v["kind"] == "footing"}
@@ -102,6 +103,26 @@ def test_spread_footings_or_piles_both_designed_to_pass():
     two = B.default_data()
     two["floors"][0]["rooms"] = _c.deepcopy(rooms)
     assert B.foundation_mode(two) == "spread"
+
+
+def test_auto_foundation_by_the_soil_and_two_spare_footing_bars():
+    """owner 30 Nov: «ไม่ต้องคำนึงว่าอาคารจะมีกี่ชั้น ให้คำนึงถึงแรงต้านของดิน» — spread footings that
+    crowd go on I piles; every footing gets the bars it needs + 2; a too-shallow long beam is deepened."""
+    import copy as _c
+    from core import wanic_autodesign as AU
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_calc_cards as CC
+    assert B.footings_crowd({(0, 0): 2.2, (2.4, 0): 2.2}) and not B.footings_crowd({(0, 0): 1.0, (4.0, 0): 1.2})
+    d = B.default_data()
+    rooms = [dict(name="ห้องนอน", x=0, y=0, w=4.8, d=4.8), dict(name="ห้องน้ำ", x=4.8, y=0, w=2.4, d=2.4),
+             dict(name="ห้องอาบน้ำ", x=4.8, y=2.4, w=2.4, d=2.4), dict(name="ห้องนอน", x=0, y=4.8, w=7.2, d=4.8)]
+    d["floors"] = [dict(_c.deepcopy(d["floors"][0]), rooms=_c.deepcopy(rooms)) for _ in range(2)]
+    out = AU.design(d)
+    assert not out["failing"]
+    assert B.foundation_mode(d) == "pile"                       # the 2.4 m bays crowd the footings
+    for r in CC.footing_rows(C.analyse(d), d, critical=True):
+        assert r["nbar"] >= r["need"] + AU.FOOTING_SPARE_BARS, r["mark"]
 
 
 def test_the_code_alone_by_default_and_the_reserve_as_an_option():

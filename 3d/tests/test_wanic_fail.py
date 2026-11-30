@@ -32,7 +32,7 @@ def test_proposals_say_why_and_what_and_fix_everything():
     keys = [r["key"] for r in rows]
     assert "F1" in keys and "C1" in keys
     f1 = next(r for r in rows if r["key"] == "F1")
-    assert "น้ำหนักที่กระทำ" in f1["why"] and "รับได้" in f1["why"] and "กว้าง" in f1["change"]
+    assert "น้ำหนักที่กระทำ" in f1["why"] and "รับได้" in f1["why"] and ("กว้าง" in f1["change"] or "เข็ม" in f1["change"])   # spread, or I piles where they crowd
     # only the footing: the rest still fails
     part = _house()
     FV.apply_chosen(part, trial, ["F1"])

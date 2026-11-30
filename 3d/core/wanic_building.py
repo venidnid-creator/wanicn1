@@ -709,9 +709,12 @@ def elements(data) -> dict:
     return E
 
 
-#: ฐานราก (owner, 27 Nov): «ให้ผู้ใช้เลือก ใช้ฐานรากที่ขยายโตขึ้น หรือใช้เสาเข็ม» — auto: 3 storeys and up
-#: on piles (I-section), lower on spread footings
-FOUNDATION_MODES = {"auto": "อัตโนมัติ (3 ชั้นขึ้นไปใช้เสาเข็มตัวไอ · ต่ำกว่าใช้ฐานแผ่)",
+#: ฐานราก (owner, 27 Nov): «ให้ผู้ใช้เลือก ใช้ฐานรากที่ขยายโตขึ้น หรือใช้เสาเข็ม» — auto (owner, 30 Nov):
+#: «ไม่ต้องคำนึงว่าอาคารจะมีกี่ชั้น ให้คำนึงถึงแรงต้านของดิน» — spread footings while the soil carries
+#: them apart from each other; where the spread footings would crowd (clear gap < ``CROWD_GAP``) the
+#: design goes on I piles (``data["foundation_auto"]``, set by the auto-design)
+CROWD_GAP = 0.30
+FOUNDATION_MODES = {"auto": "อัตโนมัติ (ตามกำลังดิน · ฐานแผ่ชิดกันจึงใช้เสาเข็มตัวไอ)",
                     "spread": "ฐานแผ่ — ขยายฐานให้ดินรับได้", "pile": "ฐานรากบนเสาเข็ม — เพิ่มจำนวนเข็มให้รับได้"}
 
 
@@ -720,7 +723,23 @@ def foundation_mode(data) -> str:
     m = str((data or {}).get("foundation") or "auto")
     if m in ("spread", "pile"):
         return m
-    return "pile" if len(stacked(data)[0]) >= 3 else "spread"
+    return "pile" if (data or {}).get("foundation_auto") == "pile" else "spread"
+
+
+def footings_crowd(sides: dict, gap: float = None) -> bool:
+    """``sides`` {(x, y): side m}: two square footings closer than ``gap`` (clear, m) on a grid
+    line — the spread footings «ติดกัน» the owner sends to piles."""
+    gap = CROWD_GAP if gap is None else gap
+    pts = list(sides.items())
+    for i, ((xa, ya), sa) in enumerate(pts):
+        for (xb, yb), sb in pts[i + 1:]:
+            dx, dy = abs(xa - xb), abs(ya - yb)
+            if dx > 8 or dy > 8:
+                continue
+            half = (sa + sb) / 2
+            if dx < half + gap and dy < half + gap:          # the squares (plus the gap) overlap
+                return True
+    return False
 
 
 def pile_cap_size(n: int, b: float) -> dict:

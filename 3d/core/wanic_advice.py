@@ -385,9 +385,19 @@ def mark_fixes(res_all, data) -> list:
             continue
         w = worst.setdefault(r.mark, _Worst(r))
         w.Mmax, w.Mmin, w.Vmax = max(w.Mmax, r.Mmax), min(w.Mmin, r.Mmin), max(w.Vmax, r.Vmax)
+        dfl = (getattr(r, "caps", None) or {}).get("defl")
+        if dfl and dfl[1] and dfl[0] > dfl[1] * C.use_limit(b_) + 1e-9:
+            w.defl = True                            # too shallow: deflects beyond L/240
     for mark, w in worst.items():
         spec = dict(lib.get(mark, w.spec))
         cap = C.beam_capacity(spec, b_, fc)
+        if getattr(w, "defl", False):
+            # the owner (30 Nov): «แก้ให้ผ่าน» — a beam that deflects too much is made deeper
+            # (ACI 9.5(a)); the bars follow on the next round for the new depth
+            h = round(float(spec.get("h", 0.4)) + 0.05, 2)
+            spec["h"] = h
+            out.append((mark, {"h": h}, f"{mark}: ลึก {h * 100:.0f} ซม. (กันการแอ่นตัวเกิน L/240)"))
+            continue
         if w.Mmax <= cap["bot"] and -min(w.Mmin, 0) <= cap["top"] and w.Vmax <= cap["V"]:
             continue
         ch = {}

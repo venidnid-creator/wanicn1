@@ -4537,13 +4537,37 @@ class BuildingPanel(QWidget):
         """Every item of the structure again; stamped when all pass."""
         d = self.data()
         bad, _res = B.recalc_all(d)
+        fixed = []
+        if bad:
+            # the owner (30 Nov): «กรณีคำนวณไม่ผ่าน ผมต้องการให้คุณแก้ปัญหาให้ผ่าน» — the standard's
+            # fixes at once (more bars, bigger sections, the fire cover, piles where the footings
+            # crowd), the model rebuilt, every item calculated again
+            from core import wanic_autodesign as AU
+            try:
+                out = AU.design(d)
+                fixed = list(out.get("lines") or [])
+                self._write(d)
+                try:
+                    self.build(("structure", "roof"))
+                except Exception:                    # noqa: BLE001 - the model follows on the next build
+                    pass
+                d = self.data()
+                bad, _res = B.recalc_all(d)
+            except Exception as e:                   # noqa: BLE001 - shown, never a crash
+                fixed = [f"แก้อัตโนมัติไม่ได้: {e}"]
         if bad:
             names = "\n".join(f"• {m.name} (ใช้กำลัง {m.ratio * 100:.0f} %)" for m in bad[:12])
             more = f"\n… และอีก {len(bad) - 12} รายการ" if len(bad) > 12 else ""
-            QMessageBox.warning(self, TITLE, f"คำนวณใหม่ทุกรายการแล้ว — ยังไม่ผ่าน {len(bad)} รายการ\n\n{names}{more}"
-                                "\n\nแก้ในแผง «คำนวณโครงสร้าง» (ปุ่ม «แก้ให้ผ่าน») แล้วคำนวณใหม่อีกครั้ง")
+            did = ("\n\nปรับให้แล้ว:\n" + "\n".join(f"• {t}" for t in fixed[:10])) if fixed else ""
+            QMessageBox.warning(self, TITLE, f"คำนวณใหม่และแก้อัตโนมัติแล้ว — ยังไม่ผ่าน {len(bad)} รายการ\n\n{names}{more}"
+                                f"{did}\n\nดูทางเลือกเพิ่มในแผง «คำนวณโครงสร้าง» (ปุ่ม «แก้ให้ผ่าน»)")
             return bad
         self._write(d)
+        if fixed:
+            QMessageBox.information(self, TITLE, "คำนวณใหม่ทุกรายการ — ที่ไม่ผ่านแก้ให้ผ่านตามมาตรฐาน วสท. แล้ว:\n\n"
+                                    + "\n".join(f"• {t}" for t in fixed[:14])
+                                    + ("\n…" if len(fixed) > 14 else "") + "\n\nย้อนกลับได้ด้วยปุ่ม «ย้อน»")
+            return []
         QMessageBox.information(self, TITLE, "คำนวณโครงสร้างใหม่ทุกรายการแล้ว — ผ่านทุกรายการ "
                                 "แบบและ BOQ ที่ส่งออกต่อจากนี้ตรงกับรายการคำนวณ")
         return []

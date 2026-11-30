@@ -141,7 +141,7 @@ def design_footings(data, res) -> list:
     D_, _L = C.factors(b_)
     loads = dict(res["columns"])
     base = dict(lib.get("F1") or {})
-    if int(base.get("piles") or 0) and (data or {}).get("foundation") != "spread":
+    if int(base.get("piles") or 0) and str((data or {}).get("foundation") or "auto") not in ("spread", "auto"):
         if had_cf:                                         # piles set by hand: the advice handles them
             data["combined_footings"] = []
         return []
@@ -156,6 +156,15 @@ def design_footings(data, res) -> list:
                                               b_["concrete"])
     if not need:
         return []
+    if str((data or {}).get("foundation") or "auto") == "auto" and \
+            B.footings_crowd({k: s for k, (s, _t) in need.items()}):
+        # the owner (30 Nov): spread footings that crowd each other → I piles, whatever the storeys
+        data["foundation_auto"] = "pile"
+        data["combined_footings"] = []
+        lines = design_pile_footings(data, res)
+        return [f"F (ฐานราก): ฐานแผ่ที่ดินรับได้ชิดกันจนเว้นไม่ถึง {B.CROWD_GAP:.2f} ม. — ใช้ฐานรากบนเสาเข็มตัวไอ"] + lines
+    if str((data or {}).get("foundation") or "auto") == "auto":
+        data["foundation_auto"] = "spread"
     sizes = _groups([s for s, _t in need.values()])
     new_lib = dict(data.get("library") or {})
     for old in [m for m, v in lib.items() if v.get("kind") == "footing" and m != "F1"]:
@@ -184,6 +193,57 @@ def design_footings(data, res) -> list:
     return [f"{m} (ขั้น 2 ฐานราก): กว้าง {side:.2f} × ยาว {side:.2f} ม. หนา {new_lib[m]['t']:.2f} ม. · {counts.get(m, 0)} ฐาน "
             f"(ดินรับ {b_['soil']:g} ตัน/ตร.ม.)" for side, m in sorted((s, m) for s, m in marks.items())
             if counts.get(m)] + cf_lines
+
+
+FOOTING_SPARE_BARS = 2          # the owner (30 Nov): «ต้องการ 19 เส้น … เพิ่มอีก 2 เส้น เป็น 21 เส้น ทุกฐาน»
+
+
+def footing_bars(data, res) -> list:
+    """The mesh of every footing mark at a spacing that gives at least the bars the
+    calculation needs plus ``FOOTING_SPARE_BARS`` (the worst footing of the mark decides),
+    never wider than the spacing it has. Returns what changed."""
+    from core import wanic_building as B
+    from core import wanic_calc_cards as CC
+    try:
+        rows = CC.footing_rows(res, data, critical=True)
+    except Exception:                                # noqa: BLE001 - the footings keep their bars
+        return []
+    lib = B.library_of(data)
+    new_lib = dict(data.get("library") or {})
+    out = []
+    for r in rows:
+        bar = r.get("bar")
+        if not bar or not bar.s:
+            continue
+        want = int(r.get("need") or 0) + FOOTING_SPARE_BARS
+        wide = min(r["w"], r["l"]) if not r.get("nodes") else min(r["w"], r["l"])
+        if R.mesh_count(wide, bar.s) >= want:
+            continue
+        clear = max(wide - 2 * R.COVER["footing"], 0.0)
+        s_ = math.floor(clear / max(want - 1, 1) * 200) / 200          # 5 mm steps, down
+        d_ = bar.d
+        if s_ < 0.075:                                              # too tight: the next bar size
+            for d2 in (12, 16, 20, 25):
+                if d2 <= d_:
+                    continue
+                area2 = math.pi * (d2 / 20) ** 2
+                n2 = math.ceil(r["As"] / area2) + FOOTING_SPARE_BARS
+                s2 = math.floor(clear / max(n2 - 1, 1) * 200) / 200
+                if s2 >= 0.075:
+                    d_, s_, want = d2, s2, n2
+                    break
+            s_ = max(s_, 0.075)
+        sp = dict(new_lib.get(r["mark"]) or lib.get(r["mark"]) or {})
+        old = sp.get("bars")
+        sp["bars"] = f"{bar.kind}{d_}@{s_:.3f}".rstrip("0").rstrip(".")
+        if sp.get("bars_y"):
+            sp["bars_y"] = sp["bars"]
+        new_lib[r["mark"]] = sp
+        out.append(f"{r['mark']} (เหล็กฐานราก): {old} → {sp['bars']} · {R.mesh_count(wide, s_)} เส้น "
+                   f"(ต้องการ {r.get('need', 0)} + สำรอง {FOOTING_SPARE_BARS} เส้น)")
+    if out:
+        data["library"] = new_lib
+    return out
 
 
 def fire_sizes(data) -> list:
@@ -378,10 +438,14 @@ def _design(data, rounds: int = 8) -> dict:
     from core import wanic_building as B
     before = copy.deepcopy(B.library_of(data))
     words = {}
+    if str(data.get("foundation") or "auto") == "auto":
+        data.pop("foundation_auto", None)            # the soil decides again on these loads
     res = C.analyse(data)
     n = 0
     for n in range(1, rounds + 1):
         for line in design_footings(data, res) + design_columns(data, C.analyse(data)) + fire_sizes(data):
+            words[line.split(" ", 1)[0]] = line
+        for line in footing_bars(data, C.analyse(data)):
             words[line.split(" ", 1)[0]] = line
         for line in AD.apply_mark_fixes(data, rounds=3):
             mk = line.split(" ", 1)[0]
@@ -393,6 +457,8 @@ def _design(data, rounds: int = 8) -> dict:
     if B.foundation_mode(data) == "pile":
         # the pile caps once more on the final loads: the pile count and the cap's size agree
         for line in design_pile_footings(data, res):
+            words[line.split(" ", 1)[0]] = line
+        for line in footing_bars(data, C.analyse(data)):
             words[line.split(" ", 1)[0]] = line
         res = C.analyse(data)
     after = B.library_of(data)
