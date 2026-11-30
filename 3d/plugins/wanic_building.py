@@ -1804,6 +1804,7 @@ class BoqDialog(QDialog):
                          ("ล้างราคาวัสดุ", self.clear_prices),
                          ("ค่าแรงตาม ว480", self.reset_labour),
                          ("ส่งออกราคา CSV…", self.export_prices),
+                         ("🖨 พิมพ์ ปร.4 เฉพาะที่ยังไม่มีราคา…", self.print_missing),
                          ("💾 บันทึกราคาและคำนวณใหม่", self.save_prices)):
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, f=fn: _safe(self, f))
@@ -2453,6 +2454,26 @@ class BoqDialog(QDialog):
             self.month.setText(month)
         return self._apply_items(items, os.path.basename(path) +
                                  (f" (ราคาเดือน {month})" if month else ""))
+
+    def print_missing(self):
+        """แบบ ปร.4 เฉพาะรายการที่ยังไม่มีราคาวัสดุ (owner, 30 Nov) → PDF, for the price survey."""
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        from core import wanic_drawings as D
+        d = self.panel.data()
+        info = dict(d.get("drawing_info") or {})
+        st = d.get("settings") or {}
+        info.setdefault("preparer", st.get("preparer") or "นายเวนิช ธัมมะวงษ์")
+        info.setdefault("preparer_role", st.get("preparer_role") or "วิศวกรสำรวจ")
+        pages = D.build_missing_prices(d, info)
+        if not pages:
+            QMessageBox.information(self, TITLE, "ทุกรายการมีราคาวัสดุแล้ว — ไม่มีรายการที่ต้องสืบราคา")
+            return
+        path, _f = QFileDialog.getSaveFileName(self, "พิมพ์ ปร.4 รายการที่ยังไม่มีราคา",
+                                               "ปร.4 รายการที่ยังไม่มีราคาวัสดุ.pdf", "PDF (*.pdf)")
+        if not path:
+            return
+        render_pdf(pages, path)
+        QMessageBox.information(self, TITLE, f"บันทึกแล้ว {len(pages)} แผ่น:\n{path}")
 
     def export_prices(self):
         import csv

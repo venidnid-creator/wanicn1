@@ -467,3 +467,15 @@ def test_furniture_is_billed_as_bought_equipment_with_vat_not_factor_f():
     assert next(ln for ln in Q.priced(d)["lines"] if ln.get("furniture") == "BED")["lab"] == 1000.0
     t = r["totals"]
     assert t["equip"] >= bed["total"] and abs(t["equip_vat"] - round(t["equip"] * 0.07, 2)) < 0.02
+
+
+def test_por4_of_the_lines_still_without_a_price():
+    """owner 30 Nov: «ปุ่มพิมพ์ เฉพาะรายการที่ไม่พบราคาวัสดุ ให้ออกมาในรูป ปร.4»."""
+    from core import wanic_drawings as D
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(id="r1", name="ห้องนอน", x=0, y=0, w=4, d=4)]
+    d["province"] = "ภูเก็ต"
+    pages = D.build_missing_prices(d, {"project": "ทดสอบ"})
+    assert pages
+    t = " ".join(" ".join(p.texts()) for p in pages)
+    assert "แบบ ปร.4" in t and "ยังไม่มี" in t and "วัสดุที่ยังไม่มีราคา" in t and "ค่างานต้นทุน × Factor F" not in t

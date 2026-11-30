@@ -5418,10 +5418,10 @@ def _boq_page(sh, info, result, page, pages):
     sh.rect(m, m, W - m, H - m, "frame", 0.5)
     x0 = m + 5
     y = H - m - 7
-    sh.text((W - m - 5, y), "แบบ ปร.1", 3.0, "right", "title", True)
+    sh.text((W - m - 5, y), info.get("_form") or "แบบ ปร.1", 3.0, "right", "title", True)
     proj = info.get("project") or "อาคาร"
-    sh.text((W / 2, y), "แบบแสดงรายการ ปริมาณงาน และราคา ค่างานต้นทุน  "
-            f"{proj}", 3.6, "center", "title", True)
+    sh.text((W / 2, y), (info.get("_title") or "แบบแสดงรายการ ปริมาณงาน และราคา ค่างานต้นทุน") +
+            f"  {proj}", 3.6, "center", "title", True)
     y -= 6.5
     sh.text((x0, y), f"สถานที่ก่อสร้าง  {info.get('location') or '-'}", 2.6)
     sh.text((x0 + 150, y), f"แบบเลขที่  {info.get('drawing_no') or '-'}", 2.6)
@@ -5470,12 +5470,32 @@ def _boq_page(sh, info, result, page, pages):
     return top, y
 
 
-def build_boq(data, info=None) -> list:
+def build_missing_prices(data, info=None) -> list:
+    """แบบ ปร.4 เฉพาะรายการที่ยังไม่มีราคาวัสดุ (owner, 30 Nov): the BOQ lines still orange, in the
+    form's table with the quantities and units — the materials still to be priced named in the
+    note column — for the market survey; [] when every line has its price."""
+    from core import wanic_quantities as Q
+    info = dict(info or {})
+    result = Q.priced(data)
+    groups = [(k, th, [ln for ln in rows if ln.get("missing")]) for k, th, rows in result.get("groups") or []]
+    groups = [g for g in groups if g[2]]
+    if not groups:
+        return []
+    st = Q.price_status(data, result)
+    res2 = dict(result, groups=[(k, th, [dict(ln, note="ยังไม่มี" + "และ".join(ln["missing"])
+                                              if isinstance(ln["missing"], (list, tuple)) else "ยังไม่มีราคา")
+                                         for ln in rows]) for k, th, rows in groups])
+    info.update(_form="แบบ ปร.4", _title="รายการที่ยังไม่มีราคาวัสดุ (สำหรับสืบราคา)", _only_body=True,
+                _missing_kinds=st.get("missing") or [])
+    return build_boq(data, info, res2)
+
+
+def build_boq(data, info=None, result=None) -> list:
     """The ปร.1 pages (A3, same paper as the drawings) from the BOQ of
     :func:`core.wanic_quantities.compute`, summary first."""
     from core import wanic_quantities as Q
     info = dict(info or {})
-    result = Q.priced(data)
+    result = result if result is not None else Q.priced(data)
     if not result.get("groups"):
         return []
     show = bool(info.get("boq_prices", True))
@@ -5528,9 +5548,16 @@ def build_boq(data, info=None) -> list:
         _close_table(cur, state)
         return state["y"]
 
-    emit(summary)
+    if not info.get("_only_body"):
+        emit(summary)
     y = emit(body)
     last = pages[-1]
+    if info.get("_missing_kinds"):                   # the materials to price, under the table
+        kinds = list(info["_missing_kinds"])
+        txt = f"วัสดุที่ยังไม่มีราคา {len(kinds)} ชนิด: " + " · ".join(kinds)
+        for i, ln in enumerate(_wrap(txt, 150)[:6]):
+            last.text((MARGIN + 5, max(y - 6 - i * 4.0, MARGIN + 30)), ln, 2.3)
+        y -= 6 + 4.0 * min(len(_wrap(txt, 150)), 6)
     # signatures under the last table
     sy = max(y - 10, MARGIN + 18)
     prep = info.get("preparer") or NAME
