@@ -427,7 +427,10 @@ def room_tag(sh, p, E, rm, sl, fcodes, knockout=False):
                  (p[0] - hw, p[1] + 4.6)], "mask", 1.0)
     sh.text((p[0], p[1] + 1.2), rm.get("name") or "ห้อง", 2.8, "center", "text", True)
     pc, _wc, cc = D.room_codes(E, rm, fcodes).split()
-    lv = f"±{sl['z']:.2f}" if sl["z"] == 0 else f"+{sl['z']:.2f}"
+    # the owner (30 Nov): a wet room's floor reads its own level — ``wet_drop`` (5 cm) below the
+    # floor it opens onto, as the model builds it (ห้องน้ำ −0.05, ชั้น 2 +2.95 …)
+    z_ = float(sl["z"]) - float(sl.get("drop") or 0.0)
+    lv = "±0.00" if abs(z_) < 1e-6 else f"{'+' if z_ > 0 else '−'}{abs(z_):.2f}"
     y = p[1] - 3.2
     has_c = cc[1:].isdigit()
     w = 4.0 + 11.0 + (5.0 if has_c else 0.0)
@@ -834,15 +837,25 @@ def section_roof_labels(sh, E, L, P, segs, frame, x_right, simple=False):
             (ua, za), (ub, zb) = (ub, zb), (ua, za)
         items.append(((ua + (ub - ua) * 0.35, za + (zb - za) * 0.35 + 0.08), f"หลังคา{tile[:30]}"))
         items.append(((ua + (ub - ua) * 0.45, za + (zb - za) * 0.45 - 0.45), "โครงหลังคา ดูแบบวิศวกรรมโครงสร้าง"))
-    elif right and max(abs(a[1] - b[1]) for a, b in right) > 0.2:      # a slope is cut
-        (ua, za), (ub, zb) = max(right, key=lambda sg: abs(sg[0][1] - sg[1][1]))
+    elif any(abs(a[1] - b[1]) > 0.2 for a, b in segs):                 # a slope is cut
+        # the owner (30 Nov, a lean-to): every leader on its material — the slope right of the
+        # apex, or the one slope of a shed roof (whose high edge has no ridge cap)
+        us = [q[0] for sg in segs for q in sg]
+        shed = abs(apex[0] - min(us)) < 0.05 or abs(apex[0] - max(us)) < 0.05
+        pool = [sg for sg in (right or segs) if abs(sg[0][1] - sg[1][1]) > 0.2] or \
+            [sg for sg in segs if abs(sg[0][1] - sg[1][1]) > 0.2]
+        (ua, za), (ub, zb) = max(pool, key=lambda sg: abs(sg[0][1] - sg[1][1]))
         if za < zb:
             (ua, za), (ub, zb) = (ub, zb), (ua, za)               # from the apex down to the eave
 
         def on(t, dz=0.0):
             return (ub + (ua - ub) * (1 - t), zb + (za - zb) * (1 - t) + dz)
-        items.append((on(0.0, 0.18), "ครอบสันหลังคา"))
-        items.append((on(0.0, -0.12), f"อกไก่ {s.get('ridge', '')}"))
+        if not shed:
+            items.append((on(0.0, 0.18), "ครอบสันหลังคา"))
+        else:
+            items.append((on(0.0, 0.10), "ครอบปิดขอบหลังคา (ปีกนก)"))
+        if not shed:
+            items.append((on(0.0, -0.12), f"อกไก่ {s.get('ridge', '')}"))
         items.append((on(0.30, 0.10), f"หลังคา{tile[:30]}"))
         items.append((on(0.48, -0.02), f"แป {s.get('purlin', '')}"))
         raf = [ln for ln in frame.get("rafter", []) if min(ln[0][0], ln[1][0]) >= apex[0] - 0.05]
@@ -862,7 +875,8 @@ def section_roof_labels(sh, E, L, P, segs, frame, x_right, simple=False):
         items.append((on(1.0, -0.12), "เชิงชายไม้สังเคราะห์ 1\"x8\" ฝ้าชายคา"))
     else:                                                          # along the ridge: only what is seen
         (ua, za), (ub, zb) = max(segs, key=lambda sg: abs(sg[1][0] - sg[0][0]))
-        items.append(((ua + (ub - ua) * 0.75, za + 0.18), "ครอบสันหลังคา"))
+        if s.get("roof") != "shed":                                # a lean-to has no ridge cap
+            items.append(((ua + (ub - ua) * 0.75, za + 0.18), "ครอบสันหลังคา"))
         items.append(((ua + (ub - ua) * 0.55, za - 0.6), f"หลังคา{tile[:30]}"))
     pts = [(P(*q), t) for q, t in items]
     # as the standard sections (owner, 27 Nov: «ปรับปรุงเส้นชี้ให้ดูสวยงาม … ตามตัวอย่าง»): the labels in
@@ -3170,8 +3184,9 @@ def s_slab_std(sh, E):
     ground = [m for m in marks if int(lib.get(m, {}).get("ground") or 0)]
     W = x1 - x0
     items = [("s", m) for m in hung[:3]] + [("g", m) for m in ground[:1]]
-    if D.bathrooms(E):
-        items.append(("d", None))
+    if D.bathrooms(E) or any(sl.get("drop") for sl in E["slabs"]):
+        # the owner (30 Nov): the wet-room drop is always detailed («ขยาย พื้นห้องน้ำลดระดับ 0.05 ม.»)
+        items = items[:2] + [("d", None)]
     items = items[:3]
     wt = {"s": 2.2, "g": 1.4, "d": 1.3}                     # the slots: the slab sections widest
     tot = sum(wt[kd] for kd, _m in items)
