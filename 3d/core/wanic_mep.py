@@ -140,6 +140,40 @@ def _ac_wall(E, rm, k):
     return best[1] if best else None
 
 
+def ac_along(E, wl, unit=0.84) -> float:
+    """Where the indoor unit hangs on wall ``wl``: its distance from p0 — the middle of the longest
+    stretch clear of every door and window (their width + 15 cm each side) and of the columns at
+    the ends, the plans, the EE sheet and the 3-D one point (owner, 30 Nov: «ไม่ให้วางในทางประตู
+    หรือหน้าต่าง»)."""
+    from core import wanic_building as B
+    p0, p1, L = wl["p0"], wl["p1"], float(wl["L"])
+    half = float(E["lib"]["C1"]["b"]) / 2 + unit / 2 + 0.05
+    s_ = E.get("settings") or {}
+    blocked = []
+    for sd, op in B._openings_on(p0, p1, wl["openings"]):
+        w = B.opening_size(op, s_)[0] if hasattr(B, "opening_size") else float(op.get("w") or 0.9)
+        blocked.append((sd - w / 2 - 0.15 - unit / 2, sd + w / 2 + 0.15 + unit / 2))
+    free, a = [], half
+    for b0, b1 in sorted(blocked):
+        if b0 > a:
+            free.append((a, min(b0, L - half)))
+        a = max(a, b1)
+    if a < L - half:
+        free.append((a, L - half))
+    free = [(x, y) for x, y in free if y >= x]
+    if not free:
+        return L / 2
+    x, y = max(free, key=lambda ab: ab[1] - ab[0])
+    return (x + y) / 2
+
+
+def ac_point(E, wl, unit=0.84) -> tuple:
+    """``ac_along`` as a plan point on the wall's grid line."""
+    p0, p1, L = wl["p0"], wl["p1"], float(wl["L"]) or 1.0
+    t = ac_along(E, wl, unit)
+    return (p0[0] + (p1[0] - p0[0]) * t / L, p0[1] + (p1[1] - p0[1]) * t / L)
+
+
 def members(data, E=None):
     """3D: the AC sets (indoor unit on the wall under the ceiling, outdoor
     unit on its pad outside) and the ceiling lights."""
@@ -218,13 +252,7 @@ def members(data, E=None):
         sp = B.wall_spec(s, True)
         off = B.wall_offset(E, wl)
         inner = off - sp["t"] / 2 - sp["pi"]
-        mid = L / 2
-        # keep clear of openings on that wall
-        ops = sorted(sd for sd, _op in B._openings_on(p0, p1, wl["openings"]))
-        if ops:
-            gaps = [half] + ops + [L - half]
-            seg = max(zip(gaps, gaps[1:]), key=lambda ab: ab[1] - ab[0])
-            mid = (seg[0] + seg[1]) / 2
+        mid = ac_along(E, wl)                            # clear of the doors and windows on that wall
         u = (ux, uy)
         # wall-local: d measured towards the room = −out
         sgn = 1.0 if (-uy * -ox + ux * -oy) > 0 else -1.0

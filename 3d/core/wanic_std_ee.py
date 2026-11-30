@@ -602,7 +602,8 @@ def ee_power_plan(sh, E, k):
             _home(sh, hq, f"{heater['no']}/LP")
         if acc is not None and rec.get("ac_wall"):
             wl = rec["ac_wall"]
-            mx, my = (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2
+            from core import wanic_mep as MEP_
+            mx, my = MEP_.ac_point(E, wl)                          # the unit's own spot, clear of openings
             ix0, iy0, ix1, iy1 = inner
             cx, cy = (ix0 + ix1) / 2, (iy0 + iy1) / 2
             dx, dy = cx - mx, cy - my                                 # into the room

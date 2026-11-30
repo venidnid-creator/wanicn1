@@ -153,7 +153,7 @@ def m_plan_std(sh, E, k):
             n_fan += 1
         if rec["ac"] and rec.get("ac_wall"):
             wl = rec["ac_wall"]
-            mx, my = (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2
+            mx, my = MEP.ac_point(E, wl)                        # clear of the doors and windows
             cx, cy = (ix0 + ix1) / 2, (iy0 + iy1) / 2
             if abs(wl["p0"][0] - wl["p1"][0]) < 1e-6:                  # a wall along y
                 n = (1, 0) if mx > cx else (-1, 0)
