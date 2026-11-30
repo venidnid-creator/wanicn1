@@ -121,3 +121,26 @@ def test_railing_inset_and_joined():
         well = r["rails"][:r["well"]]
         for (a, b), (c, _d) in zip(well, well[1:]):
             assert math.dist(b, c) < 1e-6, typ              # no gap between the rail's pieces
+
+
+def test_every_storey_reaches_the_next_and_rails_both_sides_10cm_in():
+    """owner 30 Nov: a 4-storey house with one stair gets a stair on every storey; rails on both
+    sides, the balusters 10 cm in from the concrete edge; SB1 never doubles a floor beam."""
+    import copy as _c
+    from core import wanic_building as B
+    d = B.default_data()
+    rooms = [dict(id="r1", name="บันได", x=0, y=0, w=4, d=5), dict(id="r2", name="ห้อง", x=4, y=0, w=5, d=5)]
+    d["floors"] = [dict(_c.deepcopy(d["floors"][0]), rooms=_c.deepcopy(rooms), stairs=[]) for _ in range(4)]
+    d["floors"][0]["stairs"] = [{"id": "s1", "x": 1.6, "y": 2.4, "type": "U"}]
+    E = B.elements(d)
+    assert [e["floor"] for e in E["stairs"]] == [0, 1, 2] and sorted(B.holes_by_floor(E)) == [1, 2, 3]
+    assert B.RAIL_INSET == 0.10
+    st = {"id": "s2", "x": 0.6, "y": 2.5, "type": "straight"}
+    rl = B.stair_railing(st, d["settings"], bounds=(0, 0, 9, 5))
+    assert len(rl["rails"]) >= 3                     # the open side, then the other side too
+    cols = B.stair_cols(E, 0)
+    sb1 = [b for b in B.stair_beams(st, d["settings"], 0.0, cols) if b["mark"] == "SB1"]
+    f0 = B.stair_layout(st, d["settings"])["flights"][0]
+    on = B._on_beam(sb1[0]["p0"][:2], sb1[0]["p1"][:2], 0.15, cols.beams) if sb1 else True
+    assert (not sb1) or not on
+    assert f0["n"] > 0

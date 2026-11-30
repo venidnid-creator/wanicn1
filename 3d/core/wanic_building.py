@@ -699,9 +699,14 @@ def elements(data) -> dict:
             E["openings"].append({"floor": k, "op": op, "w": w, "h": h,
                                   "sill": sill, "type": op.get("type", "door"),
                                   "name": opening_name(op, s)})
-        for stp in f["stairs"]:
-            if stair_used(stp, s, n, k):
-                E["stairs"].append({"floor": k, "st": stp})
+        mine = [stp for stp in f["stairs"] if stair_used(stp, s, n, k)]
+        if not mine and k < n - 1 and E["stairs"]:
+            # every storey reaches the next (owner, 30 Nov: «4 ชั้น … บันไดต้องมีทุกชั้น»): a storey
+            # with no stair of its own takes the one below it, in the same place
+            below = [e["st"] for e in E["stairs"] if e["floor"] == max(e_["floor"] for e_ in E["stairs"])]
+            mine = [dict(st_, id=f"{st_.get('id', 's')}~{k}", inherited=True) for st_ in below]
+        for stp in mine:
+            E["stairs"].append({"floor": k, "st": stp})
         for fx in f.get("fixtures") or []:
             E["fixtures"].append({"floor": k, "fx": fx})
     from core import wanic_free as FR
@@ -2682,9 +2687,43 @@ def floor_bounds(E, floor):
             max(r["x"] + r["w"] for r in rooms), max(r["y"] + r["d"] for r in rooms))
 
 
+class _Cols(list):
+    """The columns of a floor, carrying that floor's beams (``.beams``: [((x, y), (x, y), b)])."""
+    beams: list = []
+
+
 def stair_cols(E, floor) -> list:
-    """The (x, y) of the columns that stand on ``floor`` (what a landing beam can rest on)."""
-    return [(c["x"], c["y"]) for c in E.get("columns") or [] if c.get("floor", 0) == floor]
+    """The (x, y) of the columns that stand on ``floor`` (what a landing beam can rest on); the
+    floor's own beams ride along as ``.beams`` (where SB1 would double a beam, it goes)."""
+    out = _Cols((c["x"], c["y"]) for c in E.get("columns") or [] if c.get("floor", 0) == floor)
+    lib = E.get("lib") or {}
+    out.beams = [(tuple(bm["p0"][:2]), tuple(bm["p1"][:2]), float((lib.get(bm["mark"]) or {}).get("b", 0.2)))
+                 for bm in E.get("beams") or [] if int(bm.get("level", -1)) == int(floor)]
+    return out
+
+
+def _on_beam(p0, p1, bw, beams) -> bool:
+    """Segment p0→p1 (width ``bw``) lies within a floor beam's width along most of its length —
+    the floor beam already carries what it would (owner, 30 Nov: «ไม่ให้คานล้ำกัน»)."""
+    L = math.dist(p0, p1)
+    if L < 1e-9:
+        return False
+    for a, b, w in beams:
+        Lb = math.dist(a, b)
+        if Lb < 1e-9:
+            continue
+        ux, uy = (b[0] - a[0]) / Lb, (b[1] - a[1]) / Lb
+        if abs(((p1[0] - p0[0]) * uy - (p1[1] - p0[1]) * ux) / L) > 0.1:
+            continue                                               # not parallel
+        off = abs((p0[0] - a[0]) * uy - (p0[1] - a[1]) * ux)
+        if off > (w + bw) / 2 - 1e-6:
+            continue                                               # beside it, clear
+        t0 = (p0[0] - a[0]) * ux + (p0[1] - a[1]) * uy
+        t1 = (p1[0] - a[0]) * ux + (p1[1] - a[1]) * uy
+        lo, hi = sorted((t0, t1))
+        if min(hi, Lb) - max(lo, 0.0) >= 0.5 * L:
+            return True
+    return False
 
 
 def stair_beams(stp, s, z, cols=None) -> list:
@@ -2698,8 +2737,10 @@ def stair_beams(stp, s, z, cols=None) -> list:
     (x, y), (dx, dy), w = f0["p0"], f0["d"], f0["w"]
     nx, ny = dy, -dx
     cx, cy = x + dx * bw / 2, y + dy * bw / 2               # under the first tread, its face at the foot
-    out.append({"p0": (cx - nx * w / 2, cy - ny * w / 2, z), "p1": (cx + nx * w / 2, cy + ny * w / 2, z),
-                "b": bw, "h": bh, "mark": "SB1", "name": f"คานรับบันไดขั้นแรก SB1 {_cm(bw)}×{_cm(bh)} ซม."})
+    p0_, p1_ = (cx - nx * w / 2, cy - ny * w / 2), (cx + nx * w / 2, cy + ny * w / 2)
+    if not _on_beam(p0_, p1_, bw, getattr(cols, "beams", []) or []):
+        out.append({"p0": (*p0_, z), "p1": (*p1_, z),
+                    "b": bw, "h": bh, "mark": "SB1", "name": f"คานรับบันไดขั้นแรก SB1 {_cm(bw)}×{_cm(bh)} ซม."})
     for ld in lay["landings"]:
         pts = ld["pts"]
         # the landing's edge farthest from the first flight's foot: the outer edge
@@ -2769,7 +2810,7 @@ def stair_posts(stp, s, z, cols=None) -> list:
     """เสารับคานชานพัก: at both ends of every landing beam that no column line
     carries, from the floor up to the beam's soffit."""
     out = []
-    for b in stair_beams(stp, s, z, cols)[1:]:
+    for b in [b_ for b_ in stair_beams(stp, s, z, cols) if b_["mark"] != "SB1"]:
         if b.get("on_cols"):
             continue
         for k_end, (px, py, top) in enumerate((b["p0"], b["p1"])):
@@ -2790,7 +2831,7 @@ def stair_posts(stp, s, z, cols=None) -> list:
 #: the rail 0.90 m above the nosings (the plans show 0.80; 0.90 as the
 #: guard rails of กฎกระทรวง ฉบับที่ 55), one baluster on every tread.
 RAIL_H = 0.90
-RAIL_INSET = 0.05                     # the balusters 5 cm in from the stair's edge (the owner)
+RAIL_INSET = 0.10                     # the balusters 10 cm in from the concrete edge (owner, 30 Nov)
 NEWEL = 0.08                          # เสาหัวราว 8 × 8 cm at the rail's ends and bends
 NEWEL_CAP = 0.06                      # its top above the rail
 RAIL_TEXT = 'ราวบันไดไม้เนื้อแข็ง 2"x4" ทาสี ลูกกรงเหล็กแป๊บดำ ขนาด 1" ทาสี'
@@ -2901,8 +2942,8 @@ def _outer_railing(lay, out, bounds):
         so = -sgn                                     # the side away from the well
         e0 = (x + nx * f["w"] / 2 * so, y + ny * f["w"] / 2 * so)
         e1 = (e0[0] + dx * f["L"], e0[1] + dy * f["L"])
-        if on_wall(e0, e1):
-            continue
+        # both sides of every flight (owner, 30 Nov: «ราวบันไดให้มีทั้งด้านซ้ายและด้านขวา») — along a
+        # wall too, the balusters 10 cm in from the concrete edge
         off = (f["w"] / 2 - inset) * so
 
         def at(u, z, x=x, y=y, dx=dx, dy=dy, nx=nx, ny=ny, off=off):
