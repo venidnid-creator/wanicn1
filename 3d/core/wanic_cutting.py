@@ -217,6 +217,13 @@ def cuts_text(cuts) -> str:
     return " + ".join(out)
 
 
+def unit_of(it) -> str:
+    """The unit the count is in (owner, 30 Nov: «เพิ่มหน่วย … ว่าเป็น เส้น หรือเป็นชุด»): a stirrup
+    or a tie is a ตัว, every other cut piece a ท่อน (a straight or bent length cut from stock)."""
+    t = f"{getattr(it, 'bar', '')} {getattr(it, 'shape', '')}"
+    return "ตัว" if ("ปลอก" in t or "เหล็กรัด" in t or "ห่วง" in t) else "ท่อน"
+
+
 def write_xlsx(E, path) -> dict:
     """ตารางตัดเหล็ก.xlsx: the list, the cutting plan and the purchase by size."""
     from pathlib import Path
@@ -224,12 +231,12 @@ def write_xlsx(E, path) -> dict:
     rows = items(E)
     pl = plans(rows)
     s1 = _Sheet("ตารางตัดเหล็ก", landscape=True)
-    s1.widths = [10, 8, 26, 9, 30, 12, 9, 14, 14]
-    s1.add(["ชิ้นส่วน", "เบอร์", "เหล็ก", "ขนาด", "รูปร่าง", "ยาว/ท่อน (ม.)", "จำนวน", "ยาวรวม (ม.)", "น้ำหนัก (กก.)"],
-           style=3)
+    s1.widths = [10, 8, 26, 9, 30, 12, 9, 8, 14, 14]
+    s1.add(["ชิ้นส่วน", "เบอร์", "เหล็ก", "ขนาด", "รูปร่าง", "ยาว/ท่อน (ม.)", "จำนวน", "หน่วย", "ยาวรวม (ม.)",
+            "น้ำหนัก (กก.)"], style=3)
     for it in rows:
-        s1.add([it.group, it.mark, it.bar, it.size, it.shape, round(it.length, 2), it.count, round(it.total, 2),
-                round(it.total * kg_m(it.size), 2)])
+        s1.add([it.group, it.mark, it.bar, it.size, it.shape, round(it.length, 2), it.count, unit_of(it),
+                round(it.total, 2), round(it.total * kg_m(it.size), 2)])
     s2 = _Sheet("แผนตัดเหล็ก 10 ม.", landscape=True)
     s2.widths = [9, 12, 80, 14]
     s2.add(["ขนาด", "จำนวนเส้น", "ตัดเป็น (ม.)", "เศษต่อเส้น (ม.)"], style=3)

@@ -51,3 +51,13 @@ def test_the_workbook(tmp_path):
     assert out["bars"] > 0 and out["kg"] > 0
     names = zipfile.ZipFile(tmp_path / "cut.xlsx").namelist()
     assert sum(1 for n in names if n.startswith("xl/worksheets/")) == 3
+
+
+def test_every_line_says_its_unit():
+    """owner 30 Nov: «ช่วยเพิ่มหน่วย … ว่าเป็น เส้น หรือเป็นชุด» — stirrups in ตัว, cut bars in ท่อน."""
+    from core import wanic_cutting as CT
+
+    class It:
+        def __init__(self, bar, shape=""):
+            self.bar, self.shape = bar, shape
+    assert CT.unit_of(It("ปลอก")) == "ตัว" and CT.unit_of(It("เหล็กยืน")) == "ท่อน"

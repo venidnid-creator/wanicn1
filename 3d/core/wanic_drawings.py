@@ -402,9 +402,10 @@ def s_cutting(sh, E):
                                ("เศษ (ม.)", 16, "center")], pat[:28], 2.0, 5.0, 6.0)
     xr = x0 + (x1 - x0) * 0.52
     sh.text((xr, y1 - 10), "ตารางตัดเหล็ก", 3.2, "left", "text", True)
-    lst = [(it.group, it.mark, it.bar, it.size, f"{it.length:.2f}", str(it.count)) for it in rows]
-    table(sh, xr, y1 - 14, [("ชิ้นส่วน", 16, "center"), ("เบอร์", 12, "center"), ("เหล็ก", 40, "left"),
-                            ("ขนาด", 14, "center"), ("ยาว (ม.)", 16, "center"), ("จำนวน", 14, "center")],
+    lst = [(it.group, it.mark, it.bar, it.size, f"{it.length:.2f}", str(it.count), CT.unit_of(it)) for it in rows]
+    table(sh, xr, y1 - 14, [("ชิ้นส่วน", 16, "center"), ("เบอร์", 12, "center"), ("เหล็ก", 34, "left"),
+                            ("ขนาด", 13, "center"), ("ยาว (ม.)", 14, "center"), ("จำนวน", 13, "center"),
+                            ("หน่วย", 11, "center")],
           lst[:44], 2.0, 4.6, 6.0)
     if len(lst) > 44:
         sh.text((xr, y0 + 20), f"… และอีก {len(lst) - 44} รายการ — ดูไฟล์ตารางตัดเหล็ก (.xlsx)", 2.2)
@@ -3949,24 +3950,43 @@ def septic_table(sh, x, y, pick=None):
                  rows, h=2.0, row_h=4.4, head_h=5.2)
 
 
+def _fit_lines(text, h, room):
+    """``text`` in at most two lines that fit ``room`` mm at height ``h`` (≈ 0.56 h a character),
+    the height lowered to 1.7 mm before it wraps — never past the paper's edge (owner, 30 Nov)."""
+    per = 0.56
+    while h > 1.7 and len(text) * h * per > room:
+        h = round(h - 0.1, 2)
+    if len(text) * h * per <= room:
+        return [text], h
+    cut = int(room / (h * per))
+    k = max(text.rfind(" ", 0, cut), text.rfind("(", 0, cut))
+    k = k if k > 8 else cut
+    return [text[:k].rstrip(), text[k:].strip()[:cut]], h
+
+
 def leaders(sh, items, x_col, side="right", gap=4.2, h=1.8):
     """Leader notes in one tidy column at paper x ``x_col``: each label as
     level with its point as the ones above allow (never closer than
     ``gap``), the leaders sorted so none crosses another — a short slope
-    from the point, then a level shoulder into the label."""
+    from the point, then a level shoulder into the label. Each label stays
+    inside the drawing area (shrunk, then wrapped to two lines)."""
     if not items:
         return
     items = sorted(items, key=lambda it: -it[0][1])
     last = None
     sign = 1 if side == "right" else -1
+    xa0, _ya0, xa1, _ya1 = drawing_area()
+    room = (xa1 - 2 - x_col) if sign > 0 else (x_col - xa0 - 2)
     for (px, py), text in items:
+        lines, hh = _fit_lines(text, h, max(room, 20.0))
         ty = py if last is None else min(py, last - gap)
-        last = ty
+        last = ty - (len(lines) - 1) * (hh + 1.0)
         knee = (x_col - sign * 3.0, ty + 0.6)
         sh.circle((px, py), 0.35, "text", 0.18)
         sh.line((px, py), knee, "text", 0.13)
         sh.line(knee, (x_col, ty + 0.6), "text", 0.13)
-        sh.text((x_col + sign * 0.8, ty), text, h, "left" if sign > 0 else "right")
+        for j, ln in enumerate(lines):
+            sh.text((x_col + sign * 0.8, ty - j * (hh + 1.0)), ln, hh, "left" if sign > 0 else "right")
 
 
 def drop_leaders(sh, items, x_text, y_top, row=4.2, h=1.8, x_max=None, arrow=1.2):
