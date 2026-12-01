@@ -496,7 +496,7 @@ def compute(data, gate: bool = False) -> dict:
         vol = area = 0.0
         txt = []
         for el in fr[key]:
-            spec = lib.get(el.get("mark"), lib["B1" if key == "beams" else "C1"])
+            spec = FR.spec_of(el, lib, "B1" if key == "beams" else "C1")
             b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
             L = FR.length3(el["pts"]) if key == "beams" else float(el["z1"]) - float(el["z0"])
             vol += b * h * L
@@ -518,7 +518,7 @@ def compute(data, gate: bool = False) -> dict:
     # สร้างเพิ่มเติม (owner, 30 Nov): the roofs and footings added by hand — marked so in the bill
     aq = FR.added_quantities(data)
     if aq["footings"]:
-        bill.add("earth", "ฐานรากเพิ่มเติม: ขุดดิน", aq["ft_dig"], "ลบ.ม.", lab_code="1.1.1",
+        bill.add("earth", "งานขุดดินฐานรากเพิ่มเติม", aq["ft_dig"], "ลบ.ม.", lab_code="1.3.1c",
                  basis=f"{aq['footings']} ฐาน (เผื่อข้างละ 0.15 ม.)", ref="ว480 1.1", note="สร้างเพิ่มเติม")
         concrete("earth", "ฐานรากเพิ่มเติม", aq["ft_conc"], f"{aq['footings']} ฐาน · สร้างเพิ่มเติม")
         formwork("earth", "ฐานรากเพิ่มเติม", aq["ft_form"], "ข้างฐาน · สร้างเพิ่มเติม")
@@ -1131,7 +1131,7 @@ def compute(data, gate: bool = False) -> dict:
     if fc:
         g = "external"
         fq = FE.quantities(fc)
-        bill.add(g, "รั้ว: งานขุดดินฐานรากเสารั้ว และคานคอดินรั้ว", fq["dig"], "ลบ.ม.", lab_code="1.1.1",
+        bill.add(g, "งานขุดดินฐานรากเสารั้ว และคานคอดินรั้ว", fq["dig"], "ลบ.ม.", lab_code="1.3.1c",
                  basis=f"ฐาน {fq['posts']} ต้น + คานยาว {fq['length']:.2f} ม.", ref="ว480 1.1")
         concrete(g, "ฐานรากเสารั้ว", fq["conc_foot"], f"{fq['posts']} ฐาน × 0.60×0.60×0.20 ม.")
         concrete(g, "เสารั้ว", fq["conc_post"], f"{fq['posts']} ต้น × 0.20×0.20 ม.")

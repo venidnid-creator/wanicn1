@@ -128,6 +128,14 @@ def add_from_chains(data, chains, kind="auto", mark=None, t=0.10, h=None, w_extr
     return n
 
 
+def spec_of(el, lib, default="B1") -> dict:
+    """The element's section: its library mark, with its own b × h when it was drawn in the model."""
+    spec = dict(lib.get(el.get("mark"), lib[default]))
+    if el.get("b") and el.get("h"):
+        spec.update(b=float(el["b"]), h=float(el["h"]))
+    return spec
+
+
 def free_of(data) -> dict:
     f = (data or {}).get("free") or {}
     return {"beams": [b for b in f.get("beams") or [] if len(b.get("pts") or []) >= 2],
@@ -227,7 +235,7 @@ def members(data) -> list:
     f = free_of(data)
     out = []
     for i, b in enumerate(f["beams"]):
-        spec = lib.get(b.get("mark"), lib["B1"])
+        spec = spec_of(b, lib, "B1")                     # drawn in the model: its own size
         bw, bh = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
         name = f"{describe_beam(b)} (เขียนอิสระ) {b.get('mark')} {bw * 100:g}×{bh * 100:g} ซม. ยาว {length3(b['pts']):.2f} ม."
         g = B._member("structure", "beam", b.get("mark") or "B1", "rect", dict(b=B._mm(bw), h=B._mm(bh)),
@@ -239,7 +247,9 @@ def members(data) -> list:
         if g is not None:
             out.append((g, "beam"))
     for c in f["columns"]:
-        spec = lib.get(c.get("mark"), lib["C1"])
+        spec = dict(lib.get(c.get("mark"), lib["C1"]))
+        if c.get("b") and c.get("h"):
+            spec.update(b=float(c["b"]), h=float(c["h"]))
         cb, ch = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
         z0, z1 = float(c["z0"]), float(c["z1"])
         g = B._member("structure", "column", c.get("mark") or "C1", "rect", dict(b=B._mm(cb), h=B._mm(ch)),
@@ -402,9 +412,27 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
     free_load: dict = {}
     for i, b in enumerate(f["beams"]):
         mark = b.get("mark") or "B1"
-        spec = lib.get(mark, lib["B1"])
+        spec = spec_of(b, lib, "B1")
         bw, bh = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
         pts = b["pts"]
+        if b.get("cant"):
+            # คานยื่น (owner, 1 Dec): fixed in the beam it springs from, free at the tip
+            L = length2(pts) or 1e-3
+            w = D_ * bw * bh * conc + D_ * float(b.get("w") or 0.0)
+            Mu, Vu = w * L * L / 2.0, w * L
+            cap = C.beam_capacity(spec, b_, b_["fc"])
+            hmin = L / 8.0                                            # ACI 9.5(a): a cantilever ≥ L/8
+            r = max(Mu / cap["top"] if cap["top"] else 9.9, Vu / cap["V"] if cap["V"] else 9.9, hmin / bh)
+            out.append(C.Member("beam", f"คานยื่นอิสระ {mark} #{i + 1} · ยื่น {L:.2f} ม."
+                                        + (f" จาก{b['from']}" if b.get("from") else ""),
+                                f"Mu− {Mu:,.0f} กก.-ม. (ที่โคน) · Vu {Vu:,.0f} กก.",
+                                f"φMn บน {cap['top']:,.0f} · φVn {cap['V']:,.0f} · ลึก ≥ L/8 = {hmin * 100:.0f} ซม.",
+                                r, f"w = {w:,.0f} กก./ม. · เหล็กบนยึดเข้าคานที่ยื่นออก ≥ ระยะฝัง Ld",
+                                None, qty=w / ((D_ + L_) / 2.0), qty_unit="กก. ต่อเมตรของคาน"))
+            if reacts is not None:
+                p0 = pts[0]
+                reacts.append(((p0[0], p0[1], p0[2]), Vu))
+            continue
         sup = supports_of(b, cols)
         spans = []
         for a, c in zip(sup, sup[1:]):
@@ -449,7 +477,7 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
             col_lv[(k_, 1)] = col_lv.get((k_, 1), 0.0) + R_
     loads = []
     for c in f["columns"]:
-        spec = lib.get(c.get("mark"), lib["C1"])
+        spec = spec_of(c, lib, "C1")
         k_ = (round(float(c["x"]), 3), round(float(c["y"]), 3))
         Hc = float(c["z1"]) - float(c["z0"])
         Pu = free_load.get(k_, 0.0) + D_ * float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * Hc

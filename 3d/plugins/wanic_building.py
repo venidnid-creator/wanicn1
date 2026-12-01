@@ -494,15 +494,24 @@ class PlanCanvas(QWidget):
                 self.setCursor(Qt.SizeHorCursor if ax_[0] == "x" else Qt.SizeVerCursor)
                 return
         if ev.button() == Qt.LeftButton and tool == "freebeam":
+            # เส้นคานอิสระ (owner, 1 Dec): snapped (grid ½, nodes, room edges), straight along x or y
             g_ = float(B.settings_of(self.panel.data())["grid"]) or 0.5
-            q = (round(x / (g_ / 2)) * (g_ / 2), round(y / (g_ / 2)) * (g_ / 2))
+            q = (round(x / (g_ / 4)) * (g_ / 4), round(y / (g_ / 4)) * (g_ / 4))
             if node is not None:
                 q = (float(node[0]), float(node[1]))
-            if getattr(self, "_fb_start", None) is None:
-                self._fb_start = q
-                self.panel.status.setText("คานอิสระ: คลิกจุดปลายคาน (Esc ยกเลิก)")
             else:
-                self.panel.add_free_beam(self._fb_start, q)
+                q = self.panel.snap_to_room_edges(q, tol=g_ / 4)
+            st0 = getattr(self, "_fb_start", None)
+            if st0 is None:
+                self._fb_start = q
+                self.panel.status.setText("เส้นคานอิสระ: คลิกจุดปลาย — ในห้อง: วางริมถึงริมห้อง · ออกนอกห้อง: "
+                                          "คานยื่น (ระบุความยาวและคานที่ยื่นออกไป) · Esc ยกเลิก")
+            else:
+                if abs(q[0] - st0[0]) >= abs(q[1] - st0[1]):
+                    q = (q[0], st0[1])
+                else:
+                    q = (st0[0], q[1])
+                self.panel.place_free_beam(st0, q)
                 self._fb_start = None
             self.update()
             return
@@ -3029,7 +3038,7 @@ class BuildingPanel(QWidget):
                      ("window", "🪟 หน้าต่าง (คลิกที่แนวผนัง)"),
                      ("stair", "🪜 บันได (คลิกวาง · ลากย้าย · R หมุน)"),
                      ("fixture", "🚽 สุขภัณฑ์ (คลิกวาง · ลากย้าย · R หมุน)"),
-                     ("freebeam", "➖ คานอิสระ (คลิกจุดเริ่ม · คลิกจุดปลาย)")):
+                     ("freebeam", "➖ เส้นคานอิสระ (คานซอย ริมถึงริม · คานยื่น ระบุความยาว)")):
             self.tool_box.addItem(v, k)
         tl.addWidget(self.tool_box, 1)
         lay.addLayout(tl)
@@ -3124,6 +3133,13 @@ class BuildingPanel(QWidget):
         self.foot_chk.setChecked(True)
         self.foot_chk.toggled.connect(lambda _v: self.canvas.update())
         cb.addWidget(self.foot_chk)
+        # เส้นคานอิสระ (owner, 1 Dec — the space beside «แสดงฐานราก»): sub-beams edge to edge in a
+        # room, cantilevers out of it — snapped, no footing, calculated and billed
+        fb_btn = QPushButton("➖ เส้นคานอิสระ")
+        fb_btn.setToolTip("คลิกจุดเริ่ม-จุดปลาย: ในห้อง = คานซอยริมถึงริม · ออกนอกห้อง = คานยื่น (ระบุความยาว "
+                          "และคานที่ยื่นออกไป) · สแนปเส้นห้อง/กริด ไม่มีฐานราก · คำนวณโครงสร้างและ BOQ")
+        fb_btn.clicked.connect(lambda _=False: self.set_tool("freebeam"))
+        cb.addWidget(fb_btn)
         cb.addStretch(1)
         lay.addLayout(cb)
 
@@ -3542,9 +3558,86 @@ class BuildingPanel(QWidget):
         d["settings"] = B.settings_of(d)
         return d
 
+    def _selection_box(self):
+        """(lo, hi) in the building's own coordinates (ground floor ±0.00) of what is selected in
+        the 3-D model — groups, faces or edges — or None."""
+        sc = getattr(self.app, "scene", None)
+        sel = list(getattr(sc, "selection", None) or [])
+        if not sel:
+            return None
+        from core.outliner import world_bounds
+        los, his = [], []
+        for ent in sel:
+            bb = None
+            if hasattr(ent, "mesh") and hasattr(ent, "name"):
+                try:
+                    bb = world_bounds(sc.groups, ent)
+                except Exception:                    # noqa: BLE001 - a loose entity
+                    bb = None
+            if bb is None:
+                vs = []
+                for attr in ("vertices", "verts"):
+                    vs += list(getattr(ent, attr, None) or [])
+                for attr in ("v0", "v1"):
+                    if getattr(ent, attr, None) is not None:
+                        vs.append(getattr(ent, attr))
+                ps = [getattr(v, "position", v) for v in vs]
+                ps = [p for p in ps if hasattr(p, "x")]
+                if ps:
+                    bb = ((min(p.x() for p in ps), min(p.y() for p in ps), min(p.z() for p in ps)),
+                          (max(p.x() for p in ps), max(p.y() for p in ps), max(p.z() for p in ps)))
+            if bb:
+                los.append(bb[0])
+                his.append(bb[1])
+        if not los:
+            return None
+        lift = B.floor_lift(B.settings_of(self.data()))
+        lo = (min(p[0] for p in los), min(p[1] for p in los), min(p[2] for p in los) - lift)
+        hi = (max(p[0] for p in his), max(p[1] for p in his), max(p[2] for p in his) - lift)
+        return lo, hi
+
+    def extra_from_box(self, kind, lo, hi) -> dict:
+        """The added piece read off a box drawn in the 3-D model (owner, 1 Dec: «อิงจากการสร้างใน
+        โมเดล เช่น ผนังคอนกรีต กว้าง .10 ยาว 2.5 สูง 3»): its size and place exactly as modelled."""
+        dx, dy, dz = hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]
+        cx, cy = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+        along_x = dx >= dy
+        if kind == "wall":
+            t = min(dx, dy)
+            pts = [[lo[0], cy], [hi[0], cy]] if along_x else [[cx, lo[1]], [cx, hi[1]]]
+            return {"pts": pts, "z": lo[2], "h": dz, "t": round(t, 3), "added": True, "from_model": True}
+        if kind == "beam":
+            pts = [[lo[0], cy, hi[2]], [hi[0], cy, hi[2]]] if along_x else [[cx, lo[1], hi[2]], [cx, hi[1], hi[2]]]
+            return {"pts": pts, "mark": "B1", "b": round(min(dx, dy), 3), "h": round(dz, 3), "added": True,
+                    "from_model": True}
+        if kind == "column":
+            return {"x": cx, "y": cy, "z0": lo[2], "z1": hi[2], "mark": "C1", "b": round(dx, 3), "h": round(dy, 3),
+                    "added": True, "from_model": True}
+        if kind == "footing":
+            return {"x": cx, "y": cy, "w": round(dx, 3), "l": round(dy, 3), "t": round(dz, 3),
+                    "depth": round(max(-lo[2] - B.floor_lift(B.settings_of(self.data())), dz), 3),
+                    "bars": "DB12@0.15", "added": True, "from_model": True}
+        slope = 100.0 * dz / max(dx if along_x else dy, 0.1)
+        return {"x0": lo[0], "y0": lo[1], "x1": hi[0], "y1": hi[1], "z": lo[2], "fall": "x-" if along_x else "y-",
+                "slope": round(max(slope, 3.0), 1), "sp": 1.0, "added": True, "from_model": True}
+
     def add_extra(self, kind):
-        """A dialog for one added piece (the floor, the points, the size), into ``data["free"]``."""
+        """One added piece into ``data["free"]``: read off what is selected in the 3-D model when
+        something is (its size and place as drawn), else a dialog (the floor, the points, the size)."""
         import os
+        box = self._selection_box()
+        if box is not None:
+            el = self.extra_from_box(kind, *box)
+            key = {"wall": "walls", "beam": "beams", "column": "columns", "roof": "roofs", "footing": "footings"}[kind]
+            d = self.data()
+            fr = dict(d.get("free") or {})
+            fr[key] = list(fr.get(key) or []) + [el]
+            d["free"] = fr
+            self._write(d)
+            lo, hi = box
+            self.status.setText(f"สร้างเพิ่มเติมจากชิ้นที่เลือกในโมเดล: {kind} ขนาด {hi[0] - lo[0]:.2f}×{hi[1] - lo[1]:.2f}×"
+                                f"{hi[2] - lo[2]:.2f} ม. — กด «สร้าง/อัปเดตโมเดล» แล้วคำนวณใหม่ทุกรายการ")
+            return el
         from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QComboBox
         d = self.data()
         st = B.settings_of(d)
@@ -3873,7 +3966,81 @@ class BuildingPanel(QWidget):
                             "(ห้อง ผนัง ประตู-หน้าต่าง เสา และคานในแนวนี้ตามไปด้วย) — Ctrl+Z ย้อนได้")
         return True
 
-    def add_free_beam(self, a, b):
+    def snap_to_room_edges(self, q, tol=0.125):
+        """``q`` pulled onto the nearest room edge line (x or y) within ``tol``."""
+        x, y = q
+        bx, by = None, None
+        for rm in self.rooms():
+            for ex in (float(rm["x"]), float(rm["x"]) + float(rm["w"])):
+                if abs(ex - x) <= tol and (bx is None or abs(ex - x) < abs(bx - x)):
+                    bx = ex
+            for ey in (float(rm["y"]), float(rm["y"]) + float(rm["d"])):
+                if abs(ey - y) <= tol and (by is None or abs(ey - y) < abs(by - y)):
+                    by = ey
+        return (bx if bx is not None else x, by if by is not None else y)
+
+    def place_free_beam(self, a, b, length=None, level=None):
+        """เส้นคานอิสระ (owner, 1 Dec): inside a room the beam runs from edge to edge of the room
+        (คานซอย) at this floor's slab; out of the room it is a cantilever (คานยื่น) from the room's
+        edge — its length and the beam level it springs from (คานคอดิน, คานชั้น 2 … คานหลังคา) asked
+        (``length``/``level`` given: no questions). No footing; in the calculation and the BOQ."""
+        import os
+        if math.dist(a, b) < 0.05:
+            return False
+        rooms = self.rooms()
+        horiz = abs(b[0] - a[0]) >= abs(b[1] - a[1])
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+
+        def inside(p, rm, m=1e-6):
+            return float(rm["x"]) - m <= p[0] <= float(rm["x"]) + float(rm["w"]) + m and \
+                float(rm["y"]) - m <= p[1] <= float(rm["y"]) + float(rm["d"]) + m
+        home = next((rm for rm in rooms if inside(a, rm, 0.01) and inside(b, rm, 0.01)), None) or \
+            next((rm for rm in rooms if inside(mid, rm, 0.01)), None)
+        d = self.data()
+        s = B.settings_of(d)
+        H = float(s["floor_h"])
+        n = len(d.get("floors") or [])
+        if home is not None and inside(a, home, 0.01) and inside(b, home, 0.01):
+            if horiz:
+                a2, b2 = (float(home["x"]), a[1]), (float(home["x"]) + float(home["w"]), a[1])
+            else:
+                a2, b2 = (a[0], float(home["y"])), (a[0], float(home["y"]) + float(home["d"]))
+            return self.add_free_beam(a2, b2, z=self.floor * H)
+        # a cantilever: from the edge of the room it leaves, outward
+        root_room = next((rm for rm in rooms if inside(a, rm, 0.01)), None)
+        if root_room is None:
+            self.status.setText("คานยื่นต้องเริ่มจากในห้องหรือขอบห้อง — คลิกจุดเริ่มที่ขอบห้อง")
+            return False
+        sgn = 1.0 if (b[0] - a[0] if horiz else b[1] - a[1]) > 0 else -1.0
+        if horiz:
+            ex = float(root_room["x"]) + (float(root_room["w"]) if sgn > 0 else 0.0)
+            root = (ex, a[1])
+            drawn = abs(b[0] - ex)
+        else:
+            ey = float(root_room["y"]) + (float(root_room["d"]) if sgn > 0 else 0.0)
+            root = (a[0], ey)
+            drawn = abs(b[1] - ey)
+        levels = ["คานคอดิน (±0.00)"] + [f"คานชั้น {k + 1} (+{k * H:.2f})" for k in range(1, n)] + \
+            [f"คานหลังคา (+{n * H:.2f})"]
+        if length is None or level is None:
+            if os.environ.get("WANIC_OFFLINE"):
+                length, level = (length or max(drawn, 1.0)), (level if level is not None else self.floor)
+            else:
+                from PySide6.QtWidgets import QInputDialog
+                lv, ok = QInputDialog.getItem(self, "คานยื่น", "ยื่นจากคาน:", levels, min(self.floor, len(levels) - 1),
+                                              False)
+                if not ok:
+                    return False
+                level = levels.index(lv)
+                length, ok = QInputDialog.getDouble(self, "คานยื่น", "ความยาวคานยื่น (ม.):", round(max(drawn, 0.5), 2),
+                                                    0.3, 6.0, 2)
+                if not ok:
+                    return False
+        tip = (root[0] + sgn * length, root[1]) if horiz else (root[0], root[1] + sgn * length)
+        return self.add_free_beam(root, tip, z=int(level) * H, cant=True,
+                                  name=levels[int(level)].split(" (")[0])
+
+    def add_free_beam(self, a, b, z=None, cant=False, name=None):
         """คานอิสระ on this floor: from ``a`` to ``b`` (plan, m) at the top of
         the floor (under the slab above), mark B1 — in the model, the plans,
         the BOQ and the calculation (data["free"])."""
@@ -3883,14 +4050,16 @@ class BuildingPanel(QWidget):
         d = self.data()
         s = B.settings_of(d)
         H = float(s["floor_h"])
-        z = (self.floor + 1) * H                     # the building's own levels (±0.00 = ground floor)
+        if z is None:
+            z = self.floor * H                       # the slab this floor stands on (คานซอย)
         free = dict(d.get("free") or {})
         beams = list(free.get("beams") or [])
-        beams.append({"pts": [[a[0], a[1], z], [b[0], b[1], z]], "mark": "B1", "curved": False, "w": 0.0})
+        beams.append({"pts": [[a[0], a[1], z], [b[0], b[1], z]], "mark": "B1", "curved": False, "w": 0.0,
+                      "cant": bool(cant), "from": name or "", "added": True})
         free["beams"] = beams
         d["free"] = free
         self._write(d)
-        self.status.setText(f"เพิ่มคานอิสระ B1 ยาว {math.dist(a, b):.2f} ม. ที่ชั้น {self.floor + 1} "
+        self.status.setText(f"เพิ่ม{'คานยื่น' if cant else 'คานซอย'} B1 ยาว {math.dist(a, b):.2f} ม. ระดับ {z:+.2f} "
                             "— กด «สร้าง/อัปเดตโมเดล» · แก้เบอร์/น้ำหนักได้ที่ «ชิ้นส่วนเขียนอิสระ…»")
         return True
 

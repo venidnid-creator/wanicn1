@@ -847,3 +847,38 @@ def test_added_pieces_go_into_the_calculation_and_the_bill():
     lines = [ln for ln in Q.compute(d)["lines"] if "เพิ่มเติม" in ln["desc"]]
     assert lines and all("สร้างเพิ่มเติม" in (ln.get("note") or "") + (ln.get("basis") or "") for ln in lines)
     assert len(FR.members(d)) >= 3
+
+
+def test_free_beam_line_edge_to_edge_and_a_cantilever_from_a_chosen_beam(qapp=None):
+    """owner 1 Dec: «เส้นคานอิสระ … ในห้อง ให้วางจากริมถึงริม · นอกห้อง (คานยื่น) ให้ระบุความยาว · สอบถามว่ายื่น
+    จากคานไหน» — in the calculation and the BOQ, no footing."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_building import BuildingPanel
+    from core import wanic_calc as C
+    from core import wanic_quantities as Q
+    panel = BuildingPanel(_App(Scene()))
+    panel.place_room(1.5, 1.5)
+    rm = panel.rooms()[0]
+    x0, y0, w = float(rm["x"]), float(rm["y"]), float(rm["w"])
+    panel.place_free_beam((x0 + 0.5, y0 + 1.0), (x0 + 1.0, y0 + 1.0))          # a short stroke inside
+    fb = panel.data()["free"]["beams"][-1]
+    assert fb["pts"][0][0] == x0 and fb["pts"][1][0] == x0 + w and not fb["cant"]
+    panel.place_free_beam((x0 + w, y0 + 1.0), (x0 + w + 1.0, y0 + 1.0), length=1.20, level=0)
+    cb = panel.data()["free"]["beams"][-1]
+    assert cb["cant"] and abs(cb["pts"][1][0] - (x0 + w + 1.20)) < 1e-9 and cb["pts"][0][2] == 0.0
+    names = [m.name for m in C.analyse(panel.data())["members"]]
+    assert any(n.startswith("คานยื่นอิสระ") for n in names)
+    assert any("เขียนอิสระ" in ln["desc"] for ln in Q.compute(panel.data())["lines"])
+
+
+def test_added_pieces_read_off_a_box_drawn_in_the_model(qapp=None):
+    """owner 1 Dec: «อิงจากการสร้างในโมเดล เช่น ผนังคอนกรีต กว้าง .10 ยาว 2.5 สูง 3» — the size and place as drawn."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_building import BuildingPanel
+    panel = BuildingPanel(_App(Scene()))
+    wl = panel.extra_from_box("wall", (1.0, 2.0, 0.0), (3.5, 2.1, 3.0))
+    assert wl["t"] == 0.1 and wl["h"] == 3.0 and wl["pts"] == [[1.0, 2.05], [3.5, 2.05]]
+    bm = panel.extra_from_box("beam", (0.0, 0.0, 2.6), (0.2, 4.0, 3.0))
+    assert (bm["b"], bm["h"]) == (0.2, 0.4) and bm["pts"][0][2] == 3.0
