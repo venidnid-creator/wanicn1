@@ -241,6 +241,7 @@ def s_stair_flight(sh, E, e, fi, no=1):
     into the beams, the top bars over the supports (L/4), the bars of every
     step and the bar at each nosing, the distribution bars; the run
     «n@g = L», the rise «n @ R = H», the waist thickness, the levels."""
+    from core import wanic_rc as R
     from core import wanic_drawings as D
     from core import wanic_std_sheets as STD
     s = E["settings"]
@@ -430,7 +431,7 @@ def s_stair_flight(sh, E, e, fi, no=1):
         f"1. ท้องบันไดหนา {ts * 100:.0f} ซม. ออกแบบเป็นพื้นทางเดียวพาดตามแนวบันได",
         f"2. ลูกตั้ง {R_ * 100:.2f} ซม. ลูกนอน {g * 100:.0f} ซม. (กฎกระทรวง ฉบับที่ 55)",
         f"3. คานรับชานพัก BS1 {p['stair_beam']}" if (land_lo or land_hi) else "3. ปลายบันไดฝากคานพื้น",
-        "4. ระยะหุ้มเหล็ก 2.0 ซม. ทาบเหล็ก 40 เท่า (DB) / 48 เท่า (RB)",
+        f"4. ระยะหุ้มเหล็ก 2.0 ซม. ทาบเหล็ก {R.LAP_D.get(R.DB_GRADE, 36)} เท่า (DB) / {R.LAP_D['RB']} เท่า (RB)",
         f"5. น้ำหนักจรบันได {float(p['stair_ll']):,.0f} กก./ตร.ม. ดูรายการคำนวณ",
     ], 2.4, 92)
     sh.scale = f"1:{sc}"

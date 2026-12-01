@@ -3015,23 +3015,39 @@ def slab_section(sh, E, mark, cx, ytop, k=50.0, slot=150.0):
         sh.poly([P(uc - bb / 2, 0), P(uc - bb / 2, -hd), P(uc + bb / 2, -hd), P(uc + bb / 2, 0)], "cut", 0.5,
                 closed=False)
         _break_h(sh, P(0, -hd)[1], P(uc - bb / 2, 0)[0], P(uc + bb / 2, 0)[0])
-    c = 0.025
-    e_ = bb / 2 - 0.04                                           # into the beams
-    hk = 0.045
-    # bottom mat: 180° hooks up at both ends; top mat: hooks down
-    sh.poly([P(-e_ + hk, -t + c + hk), P(-e_, -t + c + hk), P(-e_, -t + c), P(L + e_, -t + c), P(L + e_, -t + c + hk),
-             P(L + e_ - hk, -t + c + hk)], "rebar", 0.45, closed=False)
-    sh.poly([P(-e_, -c - 0.12), P(-e_, -c), P(L + e_, -c), P(L + e_, -c - 0.12)], "rebar", 0.45, closed=False)
-    u = bb / 2 + 0.03
-    while u < L - bb / 2 - 0.02:                                # the cross bars (dots), both mats
-        _dot(sh, P(u, -t + c + 0.014), 0.42)
-        _dot(sh, P(u, -c - 0.014), 0.42)
-        u += s_
-    lab = f"{bname} มม.@{R.spacing(s_)}#"
-    um = L / 2 + s_ / 2
-    _leader(sh, P(um, -c), P(um, 0)[0] + 2, P(0, 0)[1] + 8, lab)
-    _leader(sh, P(um, -t + c), P(um, 0)[0] + 2, P(0, -t)[1] - 8, lab)
-    _vdim(sh, P(L + bb / 2, 0)[0] + 8, P(0, -t)[1], P(0, 0)[1], f"{t:.2f}")
+    if True:
+        c = 0.025
+        e_ = bb / 2 - 0.04                                           # into the beams
+        hk = 0.045
+        # bottom mat: 180° hooks up at both ends; top mat: hooks down
+        sh.poly([P(-e_ + hk, -t + c + hk), P(-e_, -t + c + hk), P(-e_, -t + c), P(L + e_, -t + c), P(L + e_, -t + c + hk),
+                 P(L + e_ - hk, -t + c + hk)], "rebar", 0.45, closed=False)
+        # top bars (owner, 1 Dec — มยผ. details; = R.slab_top_pieces, the 3-D and the cutting list):
+        # the left edge drawn as an outer edge, Ln/4 with a 90° hook down into the beam; the right
+        # as an inner edge, Ln/3 each way over the beam into the next slab
+        Ln = max(L - bb, 0.5)
+        l4, l3 = Ln / 4, Ln / 3
+        sh.poly([P(-e_, -c - 0.12), P(-e_, -c), P(bb / 2 + l4, -c)], "rebar", 0.45, closed=False)
+        sh.line(P(L - bb / 2 - l3, -c), P(L + bb / 2 + 0.25, -c), "rebar", 0.45)
+        u = bb / 2 + 0.03
+        while u < L - bb / 2 - 0.02:                                # the cross bars (dots)
+            _dot(sh, P(u, -t + c + 0.014), 0.42)
+            if u <= bb / 2 + l4 or u >= L - bb / 2 - l3:
+                _dot(sh, P(u, -c - 0.014), 0.42)
+            u += s_
+        sh.line(P(L + bb / 2, 0), P(L + bb / 2 + 0.25, 0), "cut", 0.5)       # the next slab, broken
+        sh.line(P(L + bb / 2, -t), P(L + bb / 2 + 0.25, -t), "cut", 0.5)
+        _break_v(sh, P(L + bb / 2 + 0.25, 0)[0], P(0, -t)[1], P(0, 0)[1])
+        ya = P(0, 0)[1] + 3.5
+        small = sc >= 40                                            # a narrow slot: the values only
+        _hdim(sh, P(bb / 2, 0)[0], P(bb / 2 + l4, 0)[0], ya, f"{l4:.2f}" if small else f"Ln/4={l4:.2f}")
+        _hdim(sh, P(L - bb / 2 - l3, 0)[0], P(L - bb / 2, 0)[0], ya, f"{l3:.2f}" if small else f"Ln/3={l3:.2f}")
+        lab = f"{bname} มม.@{R.spacing(s_)}#"
+        um = L / 2 + s_ / 2
+        _leader(sh, P(bb / 2 + l4 * 0.5, -c), P(bb / 2 + l4 * 0.5, 0)[0] + 2, P(0, 0)[1] + (13 if small else 10),
+                lab + (" (บน Ln/4, Ln/3)" if small else ""))
+        _leader(sh, P(um, -t + c), P(um, 0)[0] + 2, P(0, -t)[1] - 8, lab)
+        _vdim(sh, P(L + bb / 2 + 0.25, 0)[0] + 6, P(0, -t)[1], P(0, 0)[1], f"{t:.2f}")
     yb = P(0, -hd)[1] - 9
     for uc in (0.0, L):                                         # the span between the beam centres
         sh.line(P(uc, -hd - 0.04), (P(uc, 0)[0], yb - 1.4), "dim", 0.12)
@@ -3040,6 +3056,66 @@ def slab_section(sh, E, mark, cx, ytop, k=50.0, slot=150.0):
     _title(sh, P(L / 2, 0)[0], yb - 13, mark, f"1:{sc}")
     return yb - 20
 
+
+def precast_detail(sh, E, mark, cx, ytop, k=1000.0 / 15):
+    """พื้นสำเร็จรูป (owner, 1 Dec) — ขยายการวางแผ่นบนคาน: the planks seated on the beam each side,
+    the cast topping over them and the beam with the wire mesh at mid depth on mortar spacers, the
+    dowels («เหล็กหนวดกุ้ง») out of the beam each way; the same numbers as the BOQ and the cutting
+    list (``topping``, ``bars``, ``dowel``, ``dowel_L``). Returns the bottom of its title."""
+    lib = E["lib"]
+    sp = lib.get(mark, {})
+    t = float(sp.get("t", 0.10))
+    tp = float(sp.get("topping") or 0.05)
+    _n, bname, _d, s_ = D._bars(sp.get("bars"))
+    s_ = s_ or 0.20
+    _n, dname, _d, ds = D._bars(sp.get("dowel") or "DB12@0.20")
+    dL = float(sp.get("dowel_L") or 1.50)
+    lvl = next((s["floor"] for s in E["slabs"] if s["mark"] == mark), 1)
+    bmk = next((b["mark"] for b in E["beams"] if b["level"] == lvl and b["mark"] in lib), "B1")
+    bb = float(lib.get(bmk, {}).get("b", 0.2))
+    W = 0.55                                                # the slab shown each side of the beam
+    hd = 0.30
+    x = cx - bb * k / 2
+
+    def P(u, z):
+        return (x + u * k, ytop + z * k)
+    seat = 0.05                                             # each plank sits 5 cm on the beam
+    sh.line(P(-W, 0), P(bb + W, 0), "cut", 0.5)                                        # the topping's top
+    for a, b_ in ((-W, seat), (bb - seat, bb + W)):                                    # the planks
+        sh.rect(*P(a, -t), *P(b_, -tp), "cut", 0.4)
+    sh.poly([P(0, -t - hd), P(0, -t), P(bb, -t), P(bb, -t - hd)], "cut", 0.5, closed=False)  # the beam
+    _break_h(sh, P(0, -t - hd)[1], P(0, 0)[0], P(bb, 0)[0])
+    _break_v(sh, P(-W, 0)[0], P(0, -t)[1], P(0, 0)[1])
+    _break_v(sh, P(bb + W, 0)[0], P(0, -t)[1], P(0, 0)[1])
+    c = 0.025
+    sh.rect(*P(c, -t - hd + 0.01), *P(bb - c, -t - c), "rebar", 0.25)                   # stirrup, top bars
+    for uu in (c + 0.015, bb - c - 0.015):
+        _dot(sh, P(uu, -t - c - 0.015), 0.55)
+    zm = -tp / 2
+    sh.line(P(-W, zm), P(bb + W, zm), "rebar", 0.35)                                   # the mesh
+    u = -W + 0.05
+    while u < bb + W - 0.03:
+        _dot(sh, P(u, zm - 0.008), 0.35)
+        u += s_
+    for us in (-W * 0.55, bb + W * 0.55):                                             # mortar spacers
+        sh.rect(*P(us - 0.015, -tp), *P(us + 0.015, zm - 0.014), "cut", 0.2)
+    for ux, sg in ((bb * 0.35, -1.0), (bb * 0.65, 1.0)):                               # the dowels, each way
+        end = ux + sg * (W - 0.02)
+        sh.poly([P(ux, -t - 0.15), P(ux, zm + 0.012), P(end, zm + 0.012)], "rebar", 0.45, closed=False)
+    yl = P(0, 0)[1]
+    _leader(sh, P(-W * 0.35, zm + 0.012), P(-W, 0)[0] - 2, yl + 13,
+            f"เหล็กหนวดกุ้ง {dname} มม.@{R.spacing(ds or 0.20)} ยาว {dL:.2f} ม. (ข้างละ {dL / 2:.2f})")
+    _leader(sh, P(bb + W * 0.75, zm), P(bb + W * 0.2, 0)[0], yl + 6, f"ตะแกรง {bname} มม.@{R.spacing(s_)}#")
+    yb = P(0, -t - hd)[1]
+    _leader(sh, P(bb + W * 0.55, -tp + 0.005), P(bb + W * 0.3, 0)[0], P(0, -t)[1] - 7, "ลูกปูนหนุนตะแกรง")
+    _leader(sh, P(bb / 2, -t - hd * 0.6), P(bb + W * 0.3, 0)[0], yb + 4, f"คาน {bmk}")
+    _leader(sh, P(-W * 0.6, -(t + tp) / 2), P(-W, 0)[0] - 2, yb - 4,
+            f"แผ่นพื้นสำเร็จรูป หนา {(t - tp) * 100:.0f} ซม. วางบนคาน {seat * 100:.0f} ซม.")
+    _vdim(sh, P(-W, 0)[0] - 5, P(0, -tp)[1], P(0, 0)[1], f"{tp:.2f}", left=True)
+    _vdim(sh, P(-W, 0)[0] - 13, P(0, -t)[1], P(0, 0)[1], f"{t:.2f}", left=True)
+    _title(sh, P(bb / 2, 0)[0], yb - 17, f"{mark} พื้นสำเร็จรูป", f"1:{round(1000 / k)}",
+           f"(topping {tp * 100:.0f} ซม. เทพร้อมคาน)")
+    return yb - 25
 
 def ground_slab(sh, E, mark, x, ytop, k=50.0):
     """A slab on the ground (the standard's S0): against the ground beam with
@@ -3120,7 +3196,8 @@ def column_joint(sh, E, x, ytop, kind, k=50.0):
         _title(sh, P(b / 2 + 0.3, 0)[0], P(0, -bh - 0.9)[1] - 15, f"รอยต่อเสา {cm} กับคาน {bmark}",
                note=f"หมายเหตุ เสา {cm} ขึ้นจากฐานราก ถึงคานหลังคา {bmark} · เหล็กยืนงอฉากเข้าคาน ยาว 0.30 ม.")
     else:
-        lap = max(0.30, 40 * d / 1000)
+        kd = R.LAP_D["RB"] if str(cname).startswith("RB") else R.LAP_D.get(R.DB_GRADE, 36)
+        lap = max(0.30, kd * d / 1000)                  # = R.lap_length (มยผ. 1103-52)
         sh.line(P(0, -bh - 0.7), P(0, lap + 0.4), "cut", 0.5)
         sh.line(P(b, -bh - 0.7), P(b, -bh), "cut", 0.5)
         sh.line(P(b, -bh), P(b + 0.8, -bh), "cut", 0.5)
@@ -3139,14 +3216,14 @@ def column_joint(sh, E, x, ytop, kind, k=50.0):
             sh.line(P(c - 0.01, z_), P(b - c + 0.01, z_), "rebar", 0.2)
             z_ += 0.10 if 0 <= z_ <= lap else 0.15
         _vdim(sh, P(0, 0)[0] - 6, P(0, 0)[1], P(0, lap)[1], f"{lap:.2f}", left=True)
-        sh.text((P(0, 0)[0] - 8, P(0, lap / 2)[1] - 5.5), "(36d)", 2.2, "right", "dim")
+        sh.text((P(0, 0)[0] - 8, P(0, lap / 2)[1] - 5.5), f"({kd}d)", 2.2, "right", "dim")
         _leader(sh, P(b + 0.5, -bh / 2), P(b + 0.85, 0)[0] + 3, P(0, 0)[1] + 5, f"คาน {bmark}")
-        _leader(sh, P(b - c, lap / 2), P(b + 0.4, 0)[0], P(0, lap / 2)[1] + 4,
+        _leader(sh, P(b - c, lap * 0.75), P(b + 0.4, 0)[0], P(0, lap + 0.3)[1],     # above the rib's level
                 "ทาบเหล็กยืนเหนือพื้น · ปลอกเสริม @0.10")
         _hdim(sh, P(0, 0)[0], P(b, 0)[0], P(0, -bh - 0.7)[1] - 5, f"{b:.2f}")
         _vdim(sh, P(b + 0.8, 0)[0] + 7, P(0, -bh)[1], P(0, 0)[1], f"{bh:.2f}")
         _title(sh, P(b / 2 + 0.3, 0)[0], P(0, -bh - 0.7)[1] - 15, f"รอยต่อเสา {cm} ที่ระดับพื้นชั้น 2",
-               note=f"หมายเหตุ ทาบเหล็กยืนเหนือพื้น 40 เท่า = {lap:.2f} ม. · ปลอกเสริมช่วงทาบ @0.10")
+               note=f"หมายเหตุ ทาบเหล็กยืนเหนือพื้น {kd} เท่า = {lap:.2f} ม. · ปลอกเสริมช่วงทาบ @0.10")
 
 
 def edge_rib(sh, E, x, ytop, k=50.0):
@@ -3192,12 +3269,21 @@ def s_slab_std(sh, E):
     hung = [m for m in marks if not int(lib.get(m, {}).get("ground") or 0)]
     ground = [m for m in marks if int(lib.get(m, {}).get("ground") or 0)]
     W = x1 - x0
-    items = [("s", m) for m in hung[:3]] + [("g", m) for m in ground[:1]]
+    items = [("p" if B.is_precast(lib.get(m, {})) else "s", m) for m in hung[:3]] + [("g", m) for m in ground[:1]]
     if D.bathrooms(E) or any(sl.get("drop") for sl in E["slabs"]):
         # the owner (30 Nov): the wet-room drop is always detailed («ขยาย พื้นห้องน้ำลดระดับ 0.05 ม.»)
         items = items[:2] + [("d", None)]
     items = items[:3]
-    wt = {"s": 2.2, "g": 1.4, "d": 1.3}                     # the slots: the slab sections widest
+    # the slots: the slab sections widest; the drop detail (1:10, its level text to the right) needs
+    # ~150 mm of paper whatever the sheet — so its slot is sized in mm, the slabs share the rest
+    wt = {"s": 2.2, "g": 1.4, "d": 1.3, "p": 1.3}
+    fixed = {"d": 155.0, "p": 150.0}                        # paper mm these details need
+    need = sum(fixed.get(kd, 0.0) for kd, _m in items)
+    if need:
+        rest = sum(wt[kd] for kd, _m in items if kd not in fixed) or 1.0
+        per = rest / max(W - need, 40.0)
+        for kd in fixed:
+            wt[kd] = fixed[kd] * per
     tot = sum(wt[kd] for kd, _m in items)
     xa = x0
     for kind, m in items:                                   # the slabs across the top, each in its slot
@@ -3208,8 +3294,12 @@ def s_slab_std(sh, E):
             slab_section(sh, E, m, cx, y1 - 30, k, sw)
         elif kind == "g":
             ground_slab(sh, E, m, cx - 40, y1 - 26, k)
+        elif kind == "p":
+            precast_detail(sh, E, m, cx + 8, y1 - 40)
         else:
-            drop_detail(sh, E, cx, y1 - 42, 100.0)
+            # keep the detail and its level text clear of the title block (owner: S-09 overlaps)
+            bb_ = float(lib.get(next((b["mark"] for b in E["beams"] if b["level"] == 1), "B1"), {}).get("b", 0.2))
+            drop_detail(sh, E, min(cx, xa - (bb_ / 2 + 0.40) * 100.0 - 12), y1 - 42, 100.0)
     ym = y0 + 112                                           # the joints and the rib, the lower half
     column_joint(sh, E, x0 + 30, ym, "top", k)
     if E["n"] > 1:

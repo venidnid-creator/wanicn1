@@ -132,6 +132,13 @@ def lap_length(bar: Bar, grade: str = None) -> float:
     return max(k * bar.d / 1000.0, 0.30)
 
 
+def lap_text() -> str:
+    """The lap rule as the notes print it — the same numbers ``lap_length`` uses (one source)."""
+    k = LAP_D.get(DB_GRADE, 36)
+    return (f"เหล็กข้ออ้อย {DB_GRADE} ไม่น้อยกว่า {k} เท่า เหล็กกลมไม่น้อยกว่า {LAP_D['RB']} เท่า "
+            "ของเส้นผ่านศูนย์กลาง และไม่น้อยกว่า 30 ซม. (มยผ. 1103-52)")
+
+
 def hook_90(bar: Bar) -> float:
     """มยผ. 1103-52 ข้อ 5.3.4.1: a 90° hook runs on 12 d (DB, and RB ≥ 15 mm)."""
     return 12 * bar.d / 1000.0
