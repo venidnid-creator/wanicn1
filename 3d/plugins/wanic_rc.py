@@ -892,6 +892,28 @@ class RCPanel(QWidget):
         fyr.setToolTip("เหล็กเส้นกลม SR24 ตาม วสท. / มอก. 20: fy = 2,400 กก./ตร.ซม. (ปลอก เหล็กพื้น RB)")
         form.addRow("fy เหล็กกลม RB (กก./ตร.ซม.)", fyr)
         spins["fy_rb"] = fyr
+        # what the design really uses (owner, 1 Dec: «ใช้ในการออกแบบจริงเท่าไร เพื่อป้องกันไม่ให้ผู้ใช้สับสน»)
+        from PySide6.QtWidgets import QLabel as _QL
+        used = _QL()
+        used.setWordWrap(True)
+        used.setStyleSheet("color:#8FB8DE")
+        used.setMinimumHeight(40)
+
+        def show_used(_=None):
+            r_, d_ = fyr.value(), fy.value()
+            if meth.currentData() == "SDM":
+                used.setText(f"fy = กำลังที่จุดคราก (ค่าเต็ม) · วิธีกำลังคูณตัวคูณลดกำลัง φ\n"
+                             f"ดัด ×0.90: DB {0.9 * d_:,.0f} · RB {0.9 * r_:,.0f}  |  เฉือน (ปลอก) ×0.85: "
+                             f"RB {0.85 * r_:,.0f} · DB {0.85 * d_:,.0f}  (กก./ตร.ซม.)")
+            else:
+                fs_d = 1700.0 if d_ >= 4000 else (1500.0 if d_ >= 3000 else 1200.0)
+                used.setText(f"fy = กำลังที่จุดคราก (ค่าเต็ม) · วิธีหน่วยแรงใช้งานใช้หน่วยแรงที่ยอมให้ fs\n"
+                             f"RB 1,200 · DB {fs_d:,.0f}  (กก./ตร.ซม.)")
+        form.addRow("ค่าที่ใช้ออกแบบจริง", used)
+        fy.valueChanged.connect(show_used)
+        fyr.valueChanged.connect(show_used)
+        meth.currentIndexChanged.connect(show_used)
+        show_used()
 
         def follow_auto(_=None):
             on = auto.isChecked()
