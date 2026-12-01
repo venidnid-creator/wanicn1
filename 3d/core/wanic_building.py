@@ -4811,6 +4811,67 @@ def high_eaves(lines):
     return out
 
 
+GUTTER_SPAN = 12.0                     # one downspout drains up to ~12 m of gutter
+
+
+def _downspout_picks(runs, ends, joined) -> dict:
+    """{run index: [t along the run]} — the downspouts of every chain of joined gutters: one per
+    ``GUTTER_SPAN`` m of the chain, at its free ends first, then at its corners spread evenly
+    (on a column, out of the way), never two at one corner."""
+    n_ = len(runs)
+    Ls = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b, _n in runs]
+    seen, chains = set(), []
+    for i0 in range(n_):
+        if i0 in seen:
+            continue
+        stack, comp = [i0], []
+        while stack:
+            i = stack.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            comp.append(i)
+            a, b, _n = runs[i]
+            for p_ in (a, b):
+                for j, _e in ends.get((round(p_[0], 2), round(p_[1], 2)), []):
+                    if j not in seen:
+                        stack.append(j)
+        chains.append(comp)
+    out: dict = {}
+    for comp in chains:
+        total = sum(Ls[i] for i in comp)
+        k = max(1, int(math.ceil(total / GUTTER_SPAN - 1e-9)))
+        free = [(i, e) for i in comp for e in (0, 1) if (i, e) not in joined]
+        corners = [(i, 0) for i in comp if (i, 0) in joined]          # each corner once (a run's start)
+        cand = free + corners
+        chosen = []
+        if free:
+            chosen += free[:min(k, len(free))]
+        rest = k - len(chosen)
+        if rest > 0 and corners:
+            step = max(len(corners) // rest, 1)
+            for c in corners[::step]:
+                if len(chosen) >= k:
+                    break
+                if c not in chosen:
+                    chosen.append(c)
+        if not chosen and cand:
+            chosen = cand[:1]
+        for i, e in chosen:
+            out.setdefault(i, []).append(0.15 if e == 0 else Ls[i] - 0.15)
+    return out
+
+
+def downspout_count(runs) -> int:
+    """How many downspouts the gutters drain through (the same picks the 3-D places)."""
+    ends = {}
+    for i_, (a, b, _n) in enumerate(runs):
+        ends.setdefault((round(a[0], 2), round(a[1], 2)), []).append((i_, 0))
+        ends.setdefault((round(b[0], 2), round(b[1], 2)), []).append((i_, 1))
+    joined = {(i_, e_) for lst in ends.values() if len(lst) >= 2 for i_, e_ in lst}
+    return sum(len(v) for v in _downspout_picks(runs, ends, joined).values())
+
+
 def gutter_members(data, lines, s):
     """รางน้ำชายคา and ท่อลงน้ำ (งวงช้าง): a gutter hung on the fascia
     along every eave, and a downspout from each end of a run (and every
@@ -4829,21 +4890,35 @@ def gutter_members(data, lines, s):
     gutters = []
     total = 0.0
     spouts = []
-    for a, b, n in runs:
+    # the owner (30 Nov): «รางรับน้ำฝนให้เชื่อมติดต่อกัน เพื่อลดตัวระบายน้ำ» — runs meeting at a
+    # corner are one gutter (they overlap round the corner, no end caps there) and a whole chain
+    # drains through one downspout per GUTTER_SPAN m, at its corners / ends
+    def _key(p_):
+        return (round(p_[0], 2), round(p_[1], 2))
+    ends = {}
+    for i_, (a, b, _n) in enumerate(runs):
+        ends.setdefault(_key(a), []).append((i_, 0))
+        ends.setdefault(_key(b), []).append((i_, 1))
+    joined = {(i_, e_) for lst in ends.values() if len(lst) >= 2 for i_, e_ in lst}
+    picks = _downspout_picks(runs, ends, joined)
+    for ri, (a, b, n) in enumerate(runs):
         L = math.hypot(b[0] - a[0], b[1] - a[1])
         total += L
         u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
         g = _Boxes((a[0], a[1]), u, 0.0)
         sg = 1.0 if (-u[1] * n[0] + u[0] * n[1]) > 0 else -1.0     # n on the left?
         ze = a[2] - 0.02
+        j0, j1 = (ri, 0) in joined, (ri, 1) in joined
+        s0, s1 = (-0.17 if j0 else 0.0), (L + 0.17 if j1 else L)     # round the corner, overlapping
         d0, d1 = sorted((sg * 0.02, sg * 0.17))
-        g.box(0.0, L, d0, d1, ze - 0.15, ze - 0.14, white)              # bottom
+        g.box(s0, s1, d0, d1, ze - 0.15, ze - 0.14, white)              # bottom
         e0, e1 = sorted((sg * 0.02, sg * 0.028))
-        g.box(0.0, L, e0, e1, ze - 0.15, ze - 0.02, white)              # back
+        g.box(0.0, L, e0, e1, ze - 0.15, ze - 0.02, white)              # back (on the fascia)
         f0, f1 = sorted((sg * 0.162, sg * 0.17))
-        g.box(0.0, L, f0, f1, ze - 0.15, ze - 0.04, white)              # lip
-        for s_ in (0.0, L - 0.006):
-            g.box(s_, s_ + 0.006, d0, d1, ze - 0.15, ze - 0.04, white)  # ends
+        g.box(s0, s1, f0, f1, ze - 0.15, ze - 0.04, white)              # lip
+        for s_, jn in ((s0, j0), (s1 - 0.006, j1)):
+            if not jn:
+                g.box(s_, s_ + 0.006, d0, d1, ze - 0.15, ze - 0.04, white)  # an end cap: only a free end
         gg = g.group(f"รางน้ำชายคา · ยาว {L:.2f} ม.", "roof", "eave_gutter", "รางน้ำชายคา",
                      "IfcPipeSegment")
         if gg is not None:
@@ -4852,9 +4927,7 @@ def gutter_members(data, lines, s):
                 ["ความยาว", f"{L:.2f} ม."], ["ลาด", "ลาดลงท่อลงน้ำ 1:200"],
                 ["รายการ BOQ", "หมวด 7 งานหลังคา"]]
             gutters.append(gg)
-        k = max(1, int(math.ceil(L / 10.0)))
-        cand = [0.15] + [L * i / k for i in range(1, k)] + [L - 0.15]
-        for t_ in cand:
+        for t_ in picks.get(ri, []):
             px, py = a[0] + u[0] * t_ + n[0] * 0.095, a[1] + u[1] * t_ + n[1] * 0.095
             inward = [(-n[0], -n[1])]
             if t_ < 0.2:

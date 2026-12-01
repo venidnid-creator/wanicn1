@@ -1060,9 +1060,7 @@ def compute(data, gate: bool = False) -> dict:
                 bill.add(g, "รางน้ำชายคาไวนิล/สังกะสี 6\" พร้อมตะขอแขวนและข้อต่อ", glen, "ม.",
                          mat_key="รางน้ำชายคา 6\" (รวมตะขอ/ข้อต่อ)", lab_code="2.1.10c",
                          basis="ความยาวแนวชายคาที่น้ำไหลลง", ref="ว480 2.1.10")
-                spouts = sum(max(2, 1 + int(math.ceil(math.hypot(b_[0] - a_[0], b_[1] - a_[1])
-                                                     / 10.0))) for a_, b_, _n in runs)
-                spouts = max(len(runs), spouts - len(runs))       # corners are shared
+                spouts = B.downspout_count(runs)                  # the 3-D's own (joined gutters)
                 h_sp = E["n"] * E["H"] + B.floor_lift(s)
                 bill.add(g, "ท่อลงน้ำ (งวงช้าง) PVC Ø 3\" พร้อมแคลมป์และข้องอ", spouts * h_sp, "ม.",
                          mat_key="ท่อลงน้ำ PVC 3\" (รวมแคลมป์/ข้องอ)",
