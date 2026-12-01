@@ -80,9 +80,12 @@ def test_earthworks_summary_and_excel():
 def test_model_coordinates_and_the_satellite_fit():
     from core import wanic_sitemap as M
     an, shots = _road()
-    marks = R.model_marks(an, shots)
+    marks = R.model_marks(an, shots, full=True)
     assert any(t.startswith("BM-1  N 936,278.960  E 446,597.779") for _p, t in marks)
     assert any(t.startswith("PC-1") for _p, t in marks) and any(t.startswith("STA 0+100.000") for _p, t in marks)
+    # the model's own labels: short, like a map (owner, 1 Dec: «เอาเส้น N E ออก ดูแล้วตาลาย»)
+    short = [t for _p, t in R.model_marks(an, shots)]
+    assert "0+100" in short and not any(" N " in t for t in short)
     x0, y0, x1, y1 = R.map_window(an)
     assert 50.0 <= R.map_margin(an) <= 100.0
     ox, oy, _ = an.origin

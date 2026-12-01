@@ -1438,7 +1438,7 @@ class RoadPanel(QWidget):
         from PySide6.QtGui import QVector3D as _V
         marks = R.model_marks(an, self.shots)
         for (x, y, z), text in marks:
-            cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 4.0), text)))
+            cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 1.5), text)))   # a short tick, no long leader
         self.app.viewport.history.execute(CompoundCommand(cmds))
         n = getattr(self.app.viewport, "notify_scene_changed", None)
         if callable(n):
@@ -1447,7 +1447,7 @@ class RoadPanel(QWidget):
         self.save()
         self._flash(f"สร้างโมเดลแล้ว: พื้นผิว {len(an.tin.triangles):,} สามเหลี่ยม"
                     + (f" · ถนน {len(road):,} สามเหลี่ยม" if road else "")
-                    + f" · พิกัด N E Z {len(marks)} จุด"
+                    + f" · ป้ายสถานี {len(marks)} จุด (พิกัด N E Z อยู่ในตารางของแบบ)"
                     + (f" · ภาพดาวเทียมรอบโครงการข้างละ {R.map_margin(an):.0f} ม." if sat else
                        " · ไม่มีภาพดาวเทียม (ออฟไลน์)")
                     + f" · จุดอ้างอิง E {an.origin[0]:,.0f} N {an.origin[1]:,.0f}")

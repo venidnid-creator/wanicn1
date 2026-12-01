@@ -1870,15 +1870,17 @@ def reverse_geocode(lat: float, lon: float, timeout: float = 15.0) -> dict:
 
 # -- 6. the 3D model's coordinates and its satellite ground ---------------------------------
 
-def model_marks(an: Analysis, shots=None, every: float = 100.0) -> list:
-    """[((x, y, z) local, text)]: the N E Z of the benchmarks and PI/POT
-    stakes, the curves' PC/PT and the axis every ``every`` metres (on the
-    design level where there is one) — the labels of the 3D model."""
+def model_marks(an: Analysis, shots=None, every: float = 100.0, full: bool = False) -> list:
+    """[((x, y, z) local, text)]: the benchmarks and PI/POT stakes, the curves' PC/PT and the axis
+    every ``every`` metres (on the design level where there is one) — the labels of the 3D model.
+    Short, like a map (owner, 1 Dec: «เอาเส้น N E ออก ดูแล้วตาลาย»): «0+100», «PC-7», «BM-1»;
+    ``full`` adds N E Z (the coordinate tables of the sheets carry them)."""
     ox, oy, oz = an.origin
     out = []
 
     def mark(e, n, z, head):
-        out.append(((e - ox, n - oy, z - oz), f"{head}  N {n:,.3f}  E {e:,.3f}  Z {z:,.3f}"))
+        out.append(((e - ox, n - oy, z - oz),
+                    f"{head}  N {n:,.3f}  E {e:,.3f}  Z {z:,.3f}" if full else head))
     from core import wanic_road_sheets as RS
     seen = set()
     for s in RS.bench_marks(shots) + [s for s in (shots or []) if pi_code(s.code or "")]:
@@ -1897,14 +1899,14 @@ def model_marks(an: Analysis, shots=None, every: float = 100.0) -> list:
     L = an.length
     s = 0.0
     while s <= L + 1e-6:
-        on_axis(s, f"STA {A.format_station(s, 3)}")
+        on_axis(s, A.format_station(s, 0) if not full else f"STA {A.format_station(s, 3)}")
         s += every
     if abs(L - (s - every)) > 1.0:
-        on_axis(L, f"STA {A.format_station(L, 3)} (ปลายทาง)")
+        on_axis(L, f"สิ้นสุด {A.format_station(L, 2)}" if not full else f"STA {A.format_station(L, 3)} (ปลายทาง)")
     for c in an.hcurves:
         if c.radius > 0:
-            on_axis(c.s_pc, f"PC-{c.number} {A.format_station(c.s_pc, 3)}")
-            on_axis(c.s_pt, f"PT-{c.number} {A.format_station(c.s_pt, 3)}")
+            on_axis(c.s_pc, f"PC-{c.number}" if not full else f"PC-{c.number} {A.format_station(c.s_pc, 3)}")
+            on_axis(c.s_pt, f"PT-{c.number}" if not full else f"PT-{c.number} {A.format_station(c.s_pt, 3)}")
     return out
 
 
