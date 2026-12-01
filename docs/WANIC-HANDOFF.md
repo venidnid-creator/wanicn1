@@ -490,3 +490,11 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - drr_tables_html(adt, cbr): the full ทช. standard AC and DBST tables with the selected row marked, for comparison.
 - plugins/wanic_road.py: lane % and construction-years spins.
 - Still open: Road Note 29 vs EP41 Excel field check.
+
+## 2026-12-01 (2) — RN29 = EP5.1 Excel, S slab sheet, owner figure, deed site plan
+- RN29 report: every field of the owner's EP5.1 Excel (ADHV with numbers, gross weight column, soil table 3.11, As terms) + plain-Thai notes (`_ex`). Checked vs Excel: ADHV 2/1, cumulative 9,181.86/4,590.93, VEF 3.401/4.780, ESA 50,515.5, As 0.6545 — equal. Excel's «19 ซม. จากกราฟ» is a hand reading; ours reads the curve (128 mm) and the designer types the slab.
+- AI 1970: heavy % from the class counts unrounded → N 609.3, ITN 1,436.82, DTN 1,737.27 = Excel.
+- S slab-detail sheet: no overlaps (drop detail and precast detail slots sized in mm); laps from `R.lap_text()` / `R.LAP_D` everywhere (notes, stair, typical beam, column splice «36 เท่า = 0.43»); slab top bars drawn Ln/4 (outer, hooked) and Ln/3 (inner); `STD.precast_detail` PS1 1:15 (planks seated 5 cm, topping, mesh on spacers, dowels).
+- Scale figure: `resources/components/wanic.png` (cut from the owner's video with rembg u2net_human_seg, legs below the thigh drawn), `DEFAULT_PICK = "wanic"`.
+- Site plan: `core/wanic_site.py` — `drawing_info.site_lot` {pts, names, origin, rot, road_edge, road_w, road_name}; `a_site_lot` draws pegs, edge lengths + bearings, road, fence/gate on the pegs (`FE.fence_of` → runs on the lot, `gate_seg`), setbacks to every edge (red text when < 2/3 m), area ไร่-งาน-วา, peg/edge tables; the drawing dialog has the pegs box. Tests `tests/test_wanic_site.py`.
+- LandsMaps itself still not reachable from the cloud: the owner pastes the peg coordinates.
