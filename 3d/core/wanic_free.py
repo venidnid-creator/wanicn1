@@ -269,16 +269,16 @@ def members(data) -> list:
         pts = geo["pts"]
         cx = sum(p[0] for p in pts) / 4
         cy = sum(p[1] for p in pts) / 4
-        bx = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
-        sheet = {"color": (0.55, 0.20, 0.16)}
-        # the sheet as a thin slab following the plane: one box per purlin bay (stepped by its rise)
-        for (a_, b_), (c_, d_) in zip(geo["purlins"], geo["purlins"][1:]):
-            xs = [a_[0], b_[0], c_[0], d_[0]]
-            ys = [a_[1], b_[1], c_[1], d_[1]]
-            zt = (a_[2] + c_[2]) / 2 + 0.06
-            bx.box(min(xs), max(xs), min(ys), max(ys), zt - 0.005, zt, sheet)
-        g = bx.group(f"หลังคาเพิ่มเติม ({ADDED}) {r.get('sheet') or ROOF_SHEET} {geo['area']:.2f} ตร.ม. ลาด {r.get('slope', 10)} %",
-                     "roof", "sheet", "หลังคาเพิ่มเติม", "IfcRoof")
+        # the sheet: one plane down the fall, as wide as the roof, on top of the purlins
+        fall = str(r.get("fall") or "y-")
+        (a0, a1), (b0, b1) = geo["purlins"][0], geo["purlins"][-1]
+        lo = ((a0[0] + a1[0]) / 2, (a0[1] + a1[1]) / 2, (a0[2] + a1[2]) / 2 + 0.10)
+        hi = ((b0[0] + b1[0]) / 2, (b0[1] + b1[1]) / 2, (b0[2] + b1[2]) / 2 + 0.10)
+        _ = fall
+        g = B._member("roof", "sheet", "หลังคาเพิ่มเติม", "rect", dict(b=B._mm(geo["span"]), h=5.0), [lo, hi],
+                      anchor="bc", ifc="IfcRoof",
+                      name=f"หลังคาเพิ่มเติม ({ADDED}) {r.get('sheet') or ROOF_SHEET} {geo['area']:.2f} ตร.ม. "
+                           f"ลาด {r.get('slope', 10)} %")
         if g is not None:
             out.append((g, "sheet"))
         lab = r.get("purlin") or "C 100×50×20×2.3"
