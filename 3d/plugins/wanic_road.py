@@ -1739,7 +1739,9 @@ class PavementDesignDialog(QDialog):
                 ("lanes", "จำนวนช่องจราจร", 1, 12, 0, " ช่อง", 2),
                 ("gross_t", "น้ำหนักเฉลี่ยรถบรรทุกหนัก", 1, 60, 1, " ตัน", 21),
                 ("growth_pct", "อัตราเพิ่มปริมาณจราจร (r)", 0, 20, 2, " %", 5),
-                ("years", "อายุการออกแบบ (n)", 1, 40, 0, " ปี", 15)):
+                ("years", "อายุการออกแบบ (n)", 1, 40, 0, " ปี", 15),
+                ("lane_pct", "ร้อยละรถบรรทุกใน Design Lane (B) — 0 = ตามตารางที่ 2", 0, 100, 1, " %", 0),
+                ("build_years", "ระยะเวลาก่อสร้าง (Construction Time)", 0, 10, 0, " ปี", 0)):
             form.addRow(label, self._spin(("ai", key), lo, hi, dec, suf, ai.get(key, dflt)))
         self._classes(form, "ai", "idt", ai)
         w, form = self._page(steps, "3. ดินคันทาง")
@@ -1928,10 +1930,15 @@ class PavementDesignDialog(QDialog):
         layers = None
         if self.ai_table.currentData() == "table":
             layers = [[n, t * 100.0] for n, t, _c in self.panel.layer_rows() if t > 0]
+        box, spins = getattr(self, "_ai_classes", (None, {}))
+        classes = {k: sp.value() for k, sp in spins.items()} if box is not None and box.isChecked() else None
         return V.AIInput(idt=self._v("ai", "idt"), heavy_pct=self._v("ai", "heavy_pct"),
                          lanes=int(self._v("ai", "lanes")), gross_t=self._v("ai", "gross_t"),
                          growth_pct=self._v("ai", "growth_pct"), years=self._v("ai", "years"),
-                         cbr=self._v("ai", "cbr"), layers=layers)
+                         cbr=self._v("ai", "cbr"), layers=layers,
+                         lane_pct=(self._v("ai", "lane_pct") or None) if ("ai", "lane_pct") in self.f else None,
+                         build_years=self._v("ai", "build_years") if ("ai", "build_years") in self.f else 0.0,
+                         classes=classes)
 
     def rn_input(self) -> V.RNInput:
         lt, ht = self._v("rn", "lt_pct"), self._v("rn", "ht_pct")

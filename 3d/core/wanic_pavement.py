@@ -134,6 +134,10 @@ class AIInput:
     cbr: float = 5.0                 # design CBR of the subgrade (80th percentile)
     #: the structure, top first: [name, thickness ซม., Sr, CBR] (None: auto)
     layers: Optional[list] = None
+    #: as the owner's Excel (1 Dec): the construction time (shown; the traffic is counted from opening)
+    #: and the counts by vehicle class {key: vehicles a day} the IDT and A came from
+    build_years: float = 0.0
+    classes: Optional[dict] = None
 
 
 @dataclass
@@ -554,6 +558,35 @@ def drr_rc_standard(adt: float, cbr: float, kind: int = 1) -> Optional[dict]:
             "adt": _adt, "cbr": c, "layers": layers}
 
 
+def drr_tables_html(adt: float = None, cbr: float = None) -> str:
+    """The DRR standard sets in full (owner, 1 Dec: «การอ้างอิงมาตรฐาน ทช ให้เอามาทั้งชุด … เปรียบเทียบ
+    แบบมืออาชีพ»): ทถ-2-303 AC (7 and 10 years) and ทถ-2-302 DBST — every row, the job's own row
+    highlighted."""
+    c = _cbr_class(cbr) if cbr else None
+    out = ["<h3>แบบมาตรฐาน ทช. ทั้งชุด (หน่วย ซม.)</h3>"]
+    for title, table, years in (("ทถ-2-303 ผิวทาง Asphalt Concrete ระยะออกแบบ 7 ปี", DRR_AC7, 7),
+                                ("ทถ-2-303 ผิวทาง Asphalt Concrete ระยะออกแบบ 10 ปี", DRR_AC10, 10)):
+        pick = drr_ac_standard(adt, cbr, years) if adt else None
+        out.append(f"<b>{title}</b><table class='t'><tr><th>CBR ดินคันทาง</th><th>ADT ไม่เกิน</th><th>ผิว AC</th>"
+                   "<th>พื้นทางหินคลุก</th><th>รองพื้นทางวัสดุมวลรวม</th><th>วัสดุคัดเลือก ก</th></tr>")
+        for cb, ac, upto, sel, sub, base in table:
+            mine = bool(pick) and cb == c and upto == pick["adt"]
+            st = " style='background:#fde68a'" if mine else ""
+            out.append(f"<tr{st}><td>{cb}{'–' + str(cb + 1.9) if cb < 8 else '+'} %</td><td align='right'>{upto:,}</td>"
+                       f"<td align='right'>{ac}</td><td align='right'>{base * 100:g}</td>"
+                       f"<td align='right'>{sub * 100:g}</td><td align='right'>{(f'{sel * 100:g}' if sel else '-')}</td></tr>")
+        out.append("</table>")
+    out.append("<b>ทถ-2-302 ผิวทาง D.B.S.T. ระยะออกแบบ 7 ปี</b><table class='t'><tr><th>CBR ดินคันทาง</th>"
+               "<th>ADT ไม่เกิน</th><th>พื้นทางหินคลุก</th><th>รองพื้นทางวัสดุมวลรวม</th><th>วัสดุคัดเลือก ก</th></tr>")
+    for cb, upto, sel, sub, base in DRR_DBST:
+        out.append(f"<tr><td>{cb}{'–' + str(cb + 1.9) if cb < 8 else '+'} %</td><td align='right'>{upto:,}</td>"
+                   f"<td align='right'>{base * 100:g}</td><td align='right'>{sub * 100:g}</td>"
+                   f"<td align='right'>{(f'{sel * 100:g}' if sel else '-')}</td></tr>")
+    out.append("</table><p style='font-size:9pt'>ที่มา: แบบมาตรฐานงานทาง กรมทางหลวงชนบท (ทถ-2-302, ทถ-2-303) — "
+               "แถวสีเหลืองคือแถวที่ตรงกับปริมาณจราจรและ CBR ของงานนี้</p>")
+    return "".join(out)
+
+
 def drr_ac_standard(adt: float, cbr: float, years: int = 10) -> Optional[dict]:
     """The DRR standard asphalt-concrete road (ทถ-2-303)."""
     table = DRR_AC7 if years <= 7 else DRR_AC10
@@ -652,32 +685,50 @@ def ai_report(res: AIResult, project: str = "", signer=SIGNER, road=None, six: s
     slopes, speed) printed as «ข้อมูลการออกแบบถนน» at the top."""
     i = res.inp
     h = [_CSS, _head("รายการคำนวณโครงสร้างถนนลาดยาง โดยวิธี Asphalt Institute (1970)", project, road)]
-    h.append("<h3>1. ข้อมูลการออกแบบ</h3><table class='t'>")
-    for k, v in (("(1) Initial Daily Traffic (IDT)", f"{_f(i.idt, 0)} คัน/วัน"),
-                 ("(2) ร้อยละรถบรรทุกหนัก (A)", f"{_f(i.heavy_pct)} %"),
-                 ("(3) ร้อยละรถบรรทุกใน Design Lane (B)", f"{_f(res.lane_pct)} % ({i.lanes} ช่องจราจร)"),
-                 ("(5) น้ำหนักเฉลี่ยรถบรรทุกหนัก (W)", f"{_f(i.gross_t, 1)} ตัน = {_f(res.gross_lb, 0)} ปอนด์"),
-                 ("(6) น้ำหนักเพลาเดี่ยว (S = W×0.8×0.5)", f"{_f(res.axle_t)} ตัน = {_f(res.axle_lb, 0)} ปอนด์"),
-                 ("(9) อัตราการเพิ่มปริมาณจราจร (r)", f"{_f(i.growth_pct)} %"),
-                 ("อายุการออกแบบ (n)", f"{_f(i.years, 0)} ปี"),
+    # 1. the data — every field of the owner's Excel (1 Dec: «ให้มีข้อมูลครบทุกช่อง … อ้างอิงได้»)
+    h.append("<h3>1. ข้อมูล</h3><table class='t'>")
+    if i.classes:
+        heavy = [(th, float(i.classes.get(k) or 0)) for k, th, hv in VEHICLES if hv and float(i.classes.get(k) or 0) > 0]
+        h.append("<tr><th>Type of Car (6 ล้อขึ้นไป)</th>" + "".join(f"<th>{th}</th>" for th, _v in heavy) + "</tr>")
+        h.append("<tr><td>ADT by Type</td>" + "".join(f"<td align='right'>{_f(v, 0)}</td>" for _t, v in heavy) + "</tr>")
+        h.append("</table><table class='t'>")
+    for k, v in (("Total ADT", f"{_f(i.idt, 0)} คัน/วัน"),
+                 ("% of interest Type (รถหนัก 6 ล้อขึ้นไป)", f"{_f(i.heavy_pct)} %"),
+                 ("Traffic Growth Rate", f"{_f(i.growth_pct)} %"),
+                 ("Design Lane", f"{i.lanes} ช่องจราจร"),
+                 ("Design Period", f"{_f(i.years, 0)} ปี"),
+                 ("Construction Time", f"{_f(i.build_years, 0)} ปี" if i.build_years else "-"),
                  ("CBR ดินคันทาง (ค่าออกแบบ)", f"{_f(i.cbr, 1)} %")):
         h.append(f"<tr><td>{k}</td><td>{v}</td></tr>")
-    h.append("</table><h3>2. Design Traffic Number</h3>")
-    h.append(f"(4) N = IDT × A × B = {_f(i.idt, 0)} × {_f(i.heavy_pct / 100, 4)} × "
-             f"{_f(res.lane_pct / 100, 2)} = <b>{_f(res.trucks, 1)}</b> คัน/วัน<br>")
-    h.append("(7) log ITN = −10.68 + 3.4 log S + 1.33 log W + 1.05 log N "
-             f"→ ITN = <b>{_f(res.itn, 1)}</b><br>")
-    h.append(f"(10) Adjustment Factor = [(1+r)<sup>n</sup> − 1] / 20r = <b>{_f(res.factor, 3)}</b><br>")
-    h.append(f"(11) DTN = ITN × AF = {_f(res.itn, 1)} × {_f(res.factor, 3)} = <b>{_f(res.dtn, 0)}</b> "
-             f"({traffic_class(res.dtn)})")
+    h.append("</table>")
+    # 2. Design Traffic Number — the eleven rows, value and unit, as the Excel
+    h.append("<h3>2. Design Traffic Number</h3><table class='t'><tr><th>ข้อ</th><th>ค่า</th><th>หน่วย</th></tr>")
+    rows_ = (("(1) Initial Daily Traffic (IDT)", _f(i.idt, 0), "คัน/วัน"),
+             ("(2) Percent of Heavy Truck (A)", _f(i.heavy_pct), "%"),
+             ("(3) Percent of Traffic in Design Lane (B) — ตารางที่ 2", _f(res.lane_pct, 0), "%"),
+             ("(4) Number of Heavy Truck N = IDT × A × B", _f(res.trucks, 1), "คัน"),
+             ("(5) Average Gross Weight of HT (W)", f"{_f(i.gross_t, 1)} ตัน = {_f(res.gross_lb, 0)}", "ปอนด์"),
+             ("(6) Single Axle Load Limit S = W × 0.8 × 0.5", f"{_f(res.axle_t)} ตัน = {_f(res.axle_lb, 0)}", "ปอนด์"),
+             ("(7) Initial Traffic Number (ITN): log ITN = −10.68 + 3.4 log S + 1.33 log W + 1.05 log N",
+              _f(res.itn, 1), "-"),
+             ("(8) การปรับแก้ (ถ้า ITN < 10)", "ปรับแก้ตามรูปที่ 4" if res.itn < 10 else "-", "-"),
+             ("(9) Traffic Growth Rate (r)", _f(i.growth_pct), "%"),
+             ("(10) ITN Adjustment Factor = [(1+r)ⁿ − 1] / 20r", _f(res.factor, 3), "-"),
+             ("(11) Design Traffic Number DTN = ITN × AF", f"{_f(res.dtn, 0)} ({traffic_class(res.dtn)})", "-"))
+    for k, v, u in rows_:
+        h.append(f"<tr><td>{k}</td><td align='right'>{v}</td><td>{u}</td></tr>")
+    h.append("</table>")
     h.append("<h3>3. ความหนา TA และการแปลงความหนา</h3>")
     h.append(f"TA = 2.54 × (9.19 + 3.97 log DTN) / CBR<sup>0.4</sup> = <b>{_f(res.ta)}</b> ซม. "
              f"(ขั้นต่ำตาม AI {_f(res.ta_min, 1)} ซม.)<br><br>")
-    h.append("<table class='t'><tr><th>ชั้น</th><th>หนา (ซม.)</th><th>Substitution Ratio</th>"
-             "<th>Equivalent AC (ซม.)</th></tr>")
-    for name, t, sr, _c, eq in res.layers:
-        h.append(f"<tr><td>{name}</td><td align='right'>{_f(t, 1)}</td><td align='right'>{_f(sr, 1)}</td>"
+    h.append("<table class='t'><tr><th>ชั้น</th><th>วัสดุ</th><th>Design Thickness (ซม.)</th>"
+             "<th>Substitution Ratio</th><th>Equivalent AC (ซม.)</th></tr>")
+    for name, t, sr, cb, eq in res.layers:
+        mat = "AC" if cb is None else f"CBR ≥ {_f(cb, 0)} %"
+        h.append(f"<tr><td>{name}</td><td>{mat}</td><td align='right'>{_f(t, 1)}</td><td align='right'>{_f(sr, 1)}</td>"
                  f"<td align='right'>{_f(eq)}</td></tr>")
+    h.append(f"<tr><td>ชั้นดินเดิม</td><td>CBR ≥ {_f(i.cbr, 0)} %</td><td align='center'>-</td>"
+             "<td align='center'>-</td><td align='center'>-</td></tr>")
     h.append(f"<tr><td><b>รวม</b></td><td align='right'><b>{_f(res.total, 1)}</b></td><td></td>"
              f"<td align='right'><b>{_f(sum(r[4] for r in res.layers))}</b></td></tr></table>")
     h.append("<h3>4. ตรวจสอบความหนา TA เหนือแต่ละชั้น</h3><table class='t'><tr><th>เหนือชั้น</th>"
@@ -689,7 +740,8 @@ def ai_report(res: AIResult, project: str = "", signer=SIGNER, road=None, six: s
     std = drr_ac_standard(i.idt, i.cbr, 10 if i.years >= 10 else 7)
     if std:
         h.append(f"<h3>5. เทียบแบบมาตรฐาน ทช. {std['sheet']} (ระยะออกแบบ {std['years']} ปี)</h3>")
-        h.append(" · ".join(f"{n} {t * 100:g} ซม." for n, t in std["layers"]))
+        h.append("แถวที่ตรงกับงานนี้: " + " · ".join(f"{n} {t * 100:g} ซม." for n, t in std["layers"]))
+    h.append(drr_tables_html(i.idt, i.cbr))
     for w in res.warnings:
         h.append(f"<p style='color:#b45309'>⚠ {w}</p>")
     h.append(f"<p><b>สรุป: โครงสร้างชั้นทาง {_ok(res.ok)}</b></p>")
