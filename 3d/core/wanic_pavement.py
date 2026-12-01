@@ -170,6 +170,11 @@ def _roundup(v: float, step: float) -> float:
     return math.ceil(v / step - 1e-9) * step
 
 
+#: the four layers the designer types (owner, 1 Dec, as his Excel «Design โครงสร้างชั้นทาง»): key → name
+AI_USER_LAYERS = (("t_ac", "ผิวทางแอสฟัลต์คอนกรีต (AC)"), ("t_base", "ชั้นพื้นทางหินคลุก"),
+                  ("t_sub", "ชั้นรองพื้นทางวัสดุมวลรวม"), ("t_sel", "ชั้นวัสดุคัดเลือก ก"))
+
+
 def ai_auto_layers(dtn: float, cbr: float) -> list:
     """A trial structure (top first) sized layer by layer from the TA
     needed over each support: the AC surface by the traffic, crushed-rock

@@ -1751,9 +1751,16 @@ class PavementDesignDialog(QDialog):
         self.ai_table = QComboBox()
         self.ai_table.addItem("ออกแบบชั้นทางอัตโนมัติ (ผิว AC + หินคลุก + รองพื้นทาง + คัดเลือก)", "auto")
         self.ai_table.addItem("ตรวจสอบชั้นทางตามตารางในแผง (ข้อ 3)", "table")
-        self.ai_table.setCurrentIndex(1 if ai.get("source") == "table" else 0)
+        self.ai_table.addItem("ผู้ออกแบบกรอกความหนาเอง (4 ชั้น ด้านล่าง)", "user")
+        self.ai_table.setCurrentIndex(max(self.ai_table.findData(ai.get("source") or "auto"), 0))
         self.ai_table.currentIndexChanged.connect(lambda _i: self.refresh())
         form.addRow("ชั้นทาง", self.ai_table)
+        # owner, 1 Dec: «สรุปค่าออกแบบ ผมต้องการให้ผู้ใช้กรอกเอง ที่เหลือรวม ออโต้» — the Design Thickness
+        # of each layer typed; Sr, the equivalent AC, the TA checks and the totals follow by themselves
+        for key, th, dv in (("t_ac", "ผิวทาง AC (Sr 1.0)", 8.0), ("t_base", "ชั้นพื้นทางหินคลุก CBR ≥ 80 % (Sr 2.0)", 20.0),
+                            ("t_sub", "ชั้นรองพื้นทางวัสดุมวลรวม CBR ≥ 25 % (Sr 2.7)", 15.0),
+                            ("t_sel", "ชั้นวัสดุคัดเลือก ดินถมคันทาง CBR ≥ 10 % (Sr 3.0)", 20.0)):
+            form.addRow(th, self._spin(("ai", key), 0, 100, 1, " ซม.", ai.get(key, dv)))
         note = QLabel("<span style='color:#6b7280;font-size:11px'>คู่มือกรมทางหลวง: AI ฉบับที่ 8 (1970) · "
                       "Substitution Ratio AC 1.0 · หินคลุก 2.0 · มวลรวม 2.7 · คัดเลือก ก 3.0 · ข 3.5</span>")
         note.setWordWrap(True)
@@ -1930,6 +1937,8 @@ class PavementDesignDialog(QDialog):
         layers = None
         if self.ai_table.currentData() == "table":
             layers = [[n, t * 100.0] for n, t, _c in self.panel.layer_rows() if t > 0]
+        elif self.ai_table.currentData() == "user":
+            layers = [[n, self._v("ai", k)] for k, n in V.AI_USER_LAYERS if self._v("ai", k) > 0]
         box, spins = getattr(self, "_ai_classes", (None, {}))
         classes = {k: sp.value() for k, sp in spins.items()} if box is not None and box.isChecked() else None
         return V.AIInput(idt=self._v("ai", "idt"), heavy_pct=self._v("ai", "heavy_pct"),
