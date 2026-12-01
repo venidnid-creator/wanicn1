@@ -55,8 +55,9 @@ class Bar:
 
     @property
     def kg_m(self) -> float:
-        """Weight per metre (0.00617 d², kg/m)."""
-        return 0.00617 * self.d * self.d
+        """Weight per metre by the มอก. 20 / 24 table (มยผ. 1103-52 ตาราง 2, 4) — kg/m."""
+        from core.wanic_std2569 import kg_per_m
+        return kg_per_m(self.kind, self.d)
 
     @property
     def fy(self) -> float:
@@ -184,6 +185,51 @@ def slab_top_pieces(E) -> list:
             Le = math.dist(a, b)
             cnt = mesh_count(Le, bar.s, 0.05)
             out.append((sl, (a, b), n, Ln / 3.0 if inner else Ln / 4.0, not inner, bar, cnt))
+    return out
+
+
+def column_bar_points(b: float, h: float, cover: float, n: int) -> list:
+    """The main bars round a column section (corners first, then the faces evenly) — (x, y) from the
+    centre to the bars' centres; the 3-D draws these and the cross ties are set from them."""
+    cx, cy = b / 2 - cover, h / 2 - cover
+    nb = max(int(n), 4)
+    per = [(-cx, -cy), (cx, -cy), (cx, cy), (-cx, cy)]
+    sides = [((-cx, -cy), (cx, -cy)), ((cx, cy), (-cx, cy)), ((cx, -cy), (cx, cy)), ((-cx, cy), (-cx, -cy))]
+    counts = [0, 0, 0, 0]
+    for k in range(nb - 4):                     # round the faces in turn, then evenly along each
+        counts[k % 4] += 1
+    for f_, ((ax, ay), (bx, by)) in enumerate(sides):
+        m_ = counts[f_]
+        for i in range(1, m_ + 1):
+            t = i / (m_ + 1)
+            per.append((ax + (bx - ax) * t, ay + (by - ay) * t))
+    return per[:nb]
+
+
+TIE_FREE = 0.15                         # a bar further than this (clear) from a held bar needs its own tie
+
+
+def column_cross_ties(b: float, h: float, cover: float, main: Bar) -> list:
+    """ปลอกกากบาท / ปลอกเสริม (owner, 1 Dec — the standard tie patterns): every bar between the corners
+    held by a cross tie (135° hooks) when the clear gap to the next held bar is over 15 cm —
+    [((x, y), (x, y))] across the section through the bars that need it."""
+    if not main or not main.n or main.n <= 4:
+        return []
+    pts = column_bar_points(b, h, cover, main.n)
+    cx, cy = b / 2 - cover, h / 2 - cover
+    out = []
+    for face_y, axis in ((-cy, "x"), (-cx, "y")):
+        if axis == "x":
+            xs = sorted({round(p[0], 4) for p in pts if abs(p[1] - face_y) < 1e-6})
+        else:
+            xs = sorted({round(p[1], 4) for p in pts if abs(p[0] - face_y) < 1e-6})
+        if len(xs) < 3:
+            continue
+        gap = (xs[1] - xs[0]) - main.d / 1000.0
+        if gap <= TIE_FREE:
+            continue
+        for v in xs[1:-1]:
+            out.append(((v, -cy), (v, cy)) if axis == "x" else ((-cx, v), (cx, v)))
     return out
 
 
@@ -436,6 +482,8 @@ def takeoff(E) -> dict:
                 if tie and tie.s:
                     cv = cover_of(sp, kind)
                     per = 2 * (b + h - 4 * cv) + 2 * 0.10            # with 135° hooks
+                    per += sum(math.dist(a_, b2_) + 2 * stirrup_hook(tie)    # the cross ties
+                               for a_, b2_ in column_cross_ties(b, h, cv, main))
                     _add(bars, tie, (int(L / tie.s) + 1) * per)
             run(c["mark"], col)
     for e in E["beams"]:

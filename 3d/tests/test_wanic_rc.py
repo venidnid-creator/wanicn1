@@ -167,3 +167,16 @@ def test_precast_planks_by_choice_wet_rooms_cast_with_dowels_and_shorter_walls()
     assert any("หนวดกุ้ง" in t for t in descs) and any("ลูกปูนหนุน" in t for t in descs)
     wall = lambda r: sum(ln["qty"] for ln in r["lines"] if "ผนังก่อ" in ln["desc"])   # noqa: E731
     assert wall(pre) < wall(cast)
+
+
+def test_cross_ties_where_bars_stand_over_15cm_apart_and_weights_by_the_table():
+    """owner 1 Dec: the standard tie patterns (ปลอกกากบาท when a bar is > 15 cm from a held one) and the
+    มอก. weights per metre."""
+    from core import wanic_rc as R
+    from core import wanic_cutting as CT
+    assert R.column_cross_ties(0.30, 0.30, 0.04, R.parse_bar("8-DB16")) == []
+    assert len(R.column_cross_ties(0.60, 0.60, 0.04, R.parse_bar("12-DB16"))) == 4
+    pts = R.column_bar_points(0.6, 0.6, 0.04, 12)
+    assert len({round(p[0], 3) for p in pts if abs(p[1] + 0.26) < 1e-6}) == 4         # 4 a face, even
+    assert R.parse_bar("DB16").kg_m == 1.578 and R.parse_bar("RB9").kg_m == 0.499
+    assert CT.kg_m("DB25") == 3.853 and CT.kg_m("RB6") == 0.222

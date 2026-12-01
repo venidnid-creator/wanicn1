@@ -85,21 +85,8 @@ def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, u
     n = 0
     cx, cy = b / 2 - cover, h / 2 - cover
     if main and main.n:
-        nb = max(main.n, 4)
-        per = []                                    # corners first, then the faces evenly
-        corners = [(-cx, -cy), (cx, -cy), (cx, cy), (-cx, cy)]
-        per += corners
-        extra = nb - 4
-        sides = [((-cx, -cy), (cx, -cy)), ((cx, cy), (-cx, cy)), ((cx, -cy), (cx, cy)), ((-cx, cy), (-cx, -cy))]
-        k = 0
-        while extra > 0:
-            (ax, ay), (bx, by) = sides[k % 4]
-            m_ = (k // 4) + 1
-            t = m_ / (m_ + 1)
-            per.append((ax + (bx - ax) * t, ay + (by - ay) * t))
-            extra -= 1
-            k += 1
-        for px, py in per[:nb]:
+        per = R.column_bar_points(b, h, cover, main.n)      # corners first, then the faces evenly
+        for px, py in per:
             l_ = math.hypot(px, py) or 1.0
             if foot is not None:                      # down onto the footing mesh, 90° outwards
                 zf, hook = foot
@@ -120,9 +107,12 @@ def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, u
     if tie:
         s = tie.s or 0.15
         z = (foot[0] + 0.10) if foot is not None else z0 + 0.05
+        cross = R.column_cross_ties(b, h, cover, main) if main else []
         while z < z1 - 0.03:
             n += _ring(mesh_t, [(x - cx, y - cy, z), (x + cx, y - cy, z), (x + cx, y + cy, z),
                                 (x - cx, y + cy, z)], tie.d)
+            for (ax, ay), (bx, by) in cross:                 # ปลอกกากบาท through the middle bars
+                n += _bar(mesh_t, (x + ax, y + ay, z + 0.005), (x + bx, y + by, z + 0.005), tie.d)
             z += s
     return n
 

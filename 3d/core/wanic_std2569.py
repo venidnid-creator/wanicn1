@@ -76,7 +76,15 @@ REBAR_KG_M = {
     "RB25": 3.853, "RB28": 4.834, "RB32": 6.313,
     "DB10": 0.617, "DB12": 0.888, "DB16": 1.578, "DB20": 2.466,
     "DB22": 2.984, "DB25": 3.853, "DB28": 4.834, "DB32": 6.313,
+    # มยผ. 1103-52 ตาราง 2 / 4 (owner, 1 Dec «น้ำหนักเหล็ก»): the other sizes
+    "RB8": 0.395, "RB10": 0.616, "RB22": 2.984, "RB34": 7.127,
+    "DB6": 0.222, "DB8": 0.395, "DB36": 7.990, "DB40": 9.865,
 }
+
+
+def kg_per_m(kind: str, d: int) -> float:
+    """Weight per metre of a bar by มอก. 20 / 24 (the table), 0.00617 d² only for a size not in it."""
+    return REBAR_KG_M.get(f"{str(kind).upper()}{int(d)}", 0.00617 * int(d) * int(d))
 #: เปอร์เซ็นต์การเผื่อเหล็กแต่ละขนาด [G p.66].
 REBAR_WASTE = {
     "RB6": 5, "RB9": 7, "RB12": 9, "RB15": 11, "RB19": 13, "RB25": 15,

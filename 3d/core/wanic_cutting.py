@@ -12,7 +12,7 @@ Rules (the program's detailing, as the drawings): covers ``R.COVER``; laps
 the ends of beam and slab bars and the column feet (0.25 m on the
 footing mesh, as S-09); stirrups and ties closed with two 135° hooks of
 6d ≥ 75 mm; a bar longer than a stock bar is cut in pieces lapped by its
-lap length. Weights 0.00617·d² kg/m.
+lap length. Weights by the มอก. 20 / 24 table (kg/m).
 """
 from __future__ import annotations
 
@@ -57,8 +57,11 @@ class Plan:
 
 
 def kg_m(size: str) -> float:
+    """kg/m of «DB12» … by the มอก. 20 / 24 table (owner, 1 Dec «น้ำหนักเหล็ก»)."""
+    from core.wanic_std2569 import kg_per_m
     d = int("".join(ch for ch in size if ch.isdigit()) or 0)
-    return 0.00617 * d * d
+    kind = "".join(ch for ch in size if ch.isalpha()) or "DB"
+    return kg_per_m(kind, d)
 
 
 def _hook(bar) -> float:
@@ -130,6 +133,9 @@ def items(E) -> list:
             if tie and tie.s:
                 cv_ = R.cover_of(sp, "stump" if group == "ตอม่อ" else "column")
                 add(group, c["mark"], "ปลอก", tie, "ปลอกปิด ขอ 135°", _tie(tie, b, h, cv_), int(L / tie.s) + 1)
+                for a_, b2_ in R.column_cross_ties(b, h, cv_, main):
+                    add(group, c["mark"], "ปลอกกากบาท", tie, "ตรง ขอ 135° 2 ปลาย",
+                        math.dist(a_, b2_) + 2 * R.stirrup_hook(tie), int(L / tie.s) + 1)
     # beams: collinear spans of a mark on a level are one run — the top bars continuous over
     # it, the bottom bars span by span, both with 90° hooks into the end columns
     runs: dict = {}
