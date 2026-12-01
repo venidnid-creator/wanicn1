@@ -3095,6 +3095,15 @@ def _well_railing(stp, s, outline) -> list:
              ((hx0, hy1), (hx0, hy0))]
     ox0, oy0, ox1, oy1 = outline
     out = []
+
+    def _gap(e_):
+        a_, b_ = e_
+        if abs(a_[1] - b_[1]) < 1e-9:
+            return abs(top[1] - a_[1]) if min(a_[0], b_[0]) - 0.05 <= top[0] <= max(a_[0], b_[0]) + 0.05 else 9e9
+        return abs(top[0] - a_[0]) if min(a_[1], b_[1]) - 0.05 <= top[1] <= max(a_[1], b_[1]) + 0.05 else 9e9
+    # the edge the last flight arrives at: the nearest one to its top (the top can stand a tread or
+    # a landing in from the opening's edge — the owner, 1 Dec: «ยังปิดทางขึ้นอีกด้าน»)
+    arrive = min(edges, key=_gap)
     for a, b in edges:
         horiz = abs(a[1] - b[1]) < 1e-9
         if horiz and (abs(a[1] - oy0) < 0.2 or abs(a[1] - oy1) < 0.2):
@@ -3102,7 +3111,7 @@ def _well_railing(stp, s, outline) -> list:
         if not horiz and (abs(a[0] - ox0) < 0.2 or abs(a[0] - ox1) < 0.2):
             continue
         # the arrival: the stretch of this edge in front of the last flight's top
-        on = (abs(a[1] - top[1]) < 0.06) if horiz else (abs(a[0] - top[0]) < 0.06)
+        on = (a, b) == arrive and _gap((a, b)) < 0.60
         if on:
             c = top[0] if horiz else top[1]
             lo, hi = sorted((a[0], b[0]) if horiz else (a[1], b[1]))
