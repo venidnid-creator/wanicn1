@@ -201,7 +201,12 @@ def design_ai(inp: AIInput) -> AIResult:
     """The whole AI 1970 design: DTN, TA, the layers and their checks."""
     warn = []
     B = inp.lane_pct if inp.lane_pct else design_lane_pct(inp.lanes)
-    N = inp.idt * inp.heavy_pct / 100.0 * B / 100.0
+    A = inp.heavy_pct
+    if inp.classes and inp.idt > 0:        # the counts by class give A unrounded (= the owner's Excel)
+        hv = sum(float(inp.classes.get(k) or 0) for k, _n, h in VEHICLES if h)
+        if hv > 0 and abs(hv / inp.idt * 100.0 - A) < 0.05:
+            A = hv / inp.idt * 100.0
+    N = inp.idt * A / 100.0 * B / 100.0
     W = inp.gross_t * 2204.0                          # ปอนด์ (as the manual: 1 t = 2,204 lb)
     axle_t = inp.gross_t * 0.8 * 0.5                  # น้ำหนักเพลาเดี่ยว = W × 0.8 × 0.5
     S = axle_t * 2204.0
