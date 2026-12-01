@@ -677,7 +677,13 @@ def _sign(signer=SIGNER) -> str:
 
 _CSS = ("<style>body{font-family:'Tahoma','Leelawadee UI',sans-serif;font-size:10pt}"
         "table.t{border-collapse:collapse}table.t td,table.t th{border:1px solid #555;"
-        "padding:2px 6px}th{background:#e5e7eb;color:#111}h3{margin:12px 0 4px 0}</style>")
+        "padding:2px 6px}th{background:#e5e7eb;color:#111}h3{margin:12px 0 4px 0}"
+        ".ex{color:#4b5563;font-size:9pt}p.ex{margin:2px 0 6px 0}</style>")
+
+
+def _ex(text: str) -> str:
+    """A plain-Thai line under an item (owner 1 Dec: «ให้มีภาษาไทยอธิบาย ให้ผู้ใช้เข้าใจได้ง่ายๆ»)."""
+    return f"<br><span class='ex'>{text}</span>"
 
 
 def ai_report(res: AIResult, project: str = "", signer=SIGNER, road=None, six: str = "") -> str:
@@ -692,33 +698,51 @@ def ai_report(res: AIResult, project: str = "", signer=SIGNER, road=None, six: s
         h.append("<tr><th>Type of Car (6 ล้อขึ้นไป)</th>" + "".join(f"<th>{th}</th>" for th, _v in heavy) + "</tr>")
         h.append("<tr><td>ADT by Type</td>" + "".join(f"<td align='right'>{_f(v, 0)}</td>" for _t, v in heavy) + "</tr>")
         h.append("</table><table class='t'>")
-    for k, v in (("Total ADT", f"{_f(i.idt, 0)} คัน/วัน"),
-                 ("% of interest Type (รถหนัก 6 ล้อขึ้นไป)", f"{_f(i.heavy_pct)} %"),
-                 ("Traffic Growth Rate", f"{_f(i.growth_pct)} %"),
-                 ("Design Lane", f"{i.lanes} ช่องจราจร"),
-                 ("Design Period", f"{_f(i.years, 0)} ปี"),
-                 ("Construction Time", f"{_f(i.build_years, 0)} ปี" if i.build_years else "-"),
-                 ("CBR ดินคันทาง (ค่าออกแบบ)", f"{_f(i.cbr, 1)} %")):
-        h.append(f"<tr><td>{k}</td><td>{v}</td></tr>")
+    for k, v, e in (("Total ADT", f"{_f(i.idt, 0)} คัน/วัน", "จำนวนรถทุกชนิดที่วิ่งผ่านถนนสายนี้เฉลี่ยต่อวัน (ทั้งสองทิศทาง)"),
+                    ("% of interest Type (รถหนัก 6 ล้อขึ้นไป)", f"{_f(i.heavy_pct)} %",
+                     "สัดส่วนรถบรรทุกหนักต่อรถทั้งหมด — รถหนักเป็นตัวทำให้ถนนเสียหาย รถเก๋งแทบไม่มีผล"),
+                    ("Traffic Growth Rate", f"{_f(i.growth_pct)} %", "รถเพิ่มขึ้นปีละกี่เปอร์เซ็นต์"),
+                    ("Design Lane", f"{i.lanes} ช่องจราจร", "จำนวนช่องจราจรรวมทั้งสองทิศทาง"),
+                    ("Design Period", f"{_f(i.years, 0)} ปี", "อายุการใช้งานที่ออกแบบให้ถนนรับได้"),
+                    ("Construction Time", f"{_f(i.build_years, 0)} ปี" if i.build_years else "-",
+                     "ระยะเวลาก่อสร้าง — รถที่เพิ่มขึ้นระหว่างก่อสร้างถูกนับรวมก่อนเปิดใช้"),
+                    ("CBR ดินคันทาง (ค่าออกแบบ)", f"{_f(i.cbr, 1)} %",
+                     "ความแข็งแรงของดินเดิมใต้ถนน (ผลทดสอบ CBR) — ค่าน้อย = ดินอ่อน ต้องทำชั้นทางหนาขึ้น")):
+        h.append(f"<tr><td>{k}{_ex(e)}</td><td>{v}</td></tr>")
     h.append("</table>")
     # 2. Design Traffic Number — the eleven rows, value and unit, as the Excel
-    h.append("<h3>2. Design Traffic Number</h3><table class='t'><tr><th>ข้อ</th><th>ค่า</th><th>หน่วย</th></tr>")
-    rows_ = (("(1) Initial Daily Traffic (IDT)", _f(i.idt, 0), "คัน/วัน"),
-             ("(2) Percent of Heavy Truck (A)", _f(i.heavy_pct), "%"),
-             ("(3) Percent of Traffic in Design Lane (B) — ตารางที่ 2", _f(res.lane_pct, 0), "%"),
-             ("(4) Number of Heavy Truck N = IDT × A × B", _f(res.trucks, 1), "คัน"),
-             ("(5) Average Gross Weight of HT (W)", f"{_f(i.gross_t, 1)} ตัน = {_f(res.gross_lb, 0)}", "ปอนด์"),
-             ("(6) Single Axle Load Limit S = W × 0.8 × 0.5", f"{_f(res.axle_t)} ตัน = {_f(res.axle_lb, 0)}", "ปอนด์"),
-             ("(7) Initial Traffic Number (ITN): log ITN = −10.68 + 3.4 log S + 1.33 log W + 1.05 log N",
-              _f(res.itn, 1), "-"),
-             ("(8) การปรับแก้ (ถ้า ITN < 10)", "ปรับแก้ตามรูปที่ 4" if res.itn < 10 else "-", "-"),
-             ("(9) Traffic Growth Rate (r)", _f(i.growth_pct), "%"),
-             ("(10) ITN Adjustment Factor = [(1+r)ⁿ − 1] / 20r", _f(res.factor, 3), "-"),
-             ("(11) Design Traffic Number DTN = ITN × AF", f"{_f(res.dtn, 0)} ({traffic_class(res.dtn)})", "-"))
-    for k, v, u in rows_:
-        h.append(f"<tr><td>{k}</td><td align='right'>{v}</td><td>{u}</td></tr>")
+    h.append("<h3>2. Design Traffic Number (ปริมาณจราจรออกแบบ)</h3>"
+             "<p class='ex'>แปลงจำนวนรถหนักในช่องจราจรที่รับน้ำหนักมากที่สุด ให้เป็นตัวเลขเดียว (DTN) "
+             "ที่บอกว่าถนนต้องรับแรงกระทำจากรถมากน้อยเพียงใดตลอดอายุการใช้งาน</p>"
+             "<table class='t'><tr><th>ข้อ</th><th>ค่า</th><th>หน่วย</th></tr>")
+    rows_ = (("(1) Initial Daily Traffic (IDT)", _f(i.idt, 0), "คัน/วัน", "ปริมาณรถต่อวันในปีแรกที่เปิดใช้"),
+             ("(2) Percent of Heavy Truck (A)", _f(i.heavy_pct), "%", "ร้อยละของรถบรรทุกหนัก"),
+             ("(3) Percent of Traffic in Design Lane (B) — ตารางที่ 2", _f(res.lane_pct, 0), "%",
+              "รถหนักไม่ได้วิ่งทุกช่องเท่ากัน — ใช้ร้อยละของช่องที่รถหนักวิ่งมากที่สุด ตามจำนวนช่องจราจร"),
+             ("(4) Number of Heavy Truck N = IDT × A × B", _f(res.trucks, 1), "คัน",
+              "จำนวนรถหนักต่อวันในช่องจราจรที่ใช้ออกแบบ"),
+             ("(5) Average Gross Weight of HT (W)", f"{_f(i.gross_t, 1)} ตัน = {_f(res.gross_lb, 0)}", "ปอนด์",
+              "น้ำหนักรวมเฉลี่ยของรถหนักหนึ่งคัน (แปลงเป็นปอนด์ตามสูตรของ AI)"),
+             ("(6) Single Axle Load Limit S = W × 0.8 × 0.5", f"{_f(res.axle_t)} ตัน = {_f(res.axle_lb, 0)}", "ปอนด์",
+              "น้ำหนักที่ลงเพลาเดี่ยว — ถือว่า 80 % ของน้ำหนักลงเพลาหลัง แล้วแบ่งครึ่ง"),
+             ("(7) Initial Traffic Number (ITN)", _f(res.itn, 1), "-",
+              "log ITN = −10.68 + 3.4 log S + 1.33 log W + 1.05 log N<br>"
+              "ตัวเลขจราจรเริ่มต้น — รวมผลของน้ำหนักเพลา น้ำหนักรถ และจำนวนรถ ในปีแรก"),
+             ("(8) การปรับแก้ (ถ้า ITN < 10)", "ปรับแก้ตามรูปที่ 4" if res.itn < 10 else "-", "-",
+              "ถนนจราจรเบามาก (ITN ต่ำกว่า 10) ต้องปรับค่าตามรูปที่ 4 ของ AI — ถ้าไม่ถึงไม่ต้องปรับ"),
+             ("(9) Traffic Growth Rate (r)", _f(i.growth_pct), "%", "อัตราการเพิ่มของรถต่อปี"),
+             ("(10) ITN Adjustment Factor (AF)", _f(res.factor, 3), "-",
+              "AF = [(1+r)ⁿ − 1] / 20r — ตัวคูณที่เปลี่ยนจราจรปีแรกให้เป็นค่าเฉลี่ยตลอดอายุออกแบบ "
+              "(รวมรถที่เพิ่มขึ้นทุกปี) เทียบกับฐาน 20 ปี"),
+             ("(11) Design Traffic Number DTN = ITN × AF", f"{_f(res.dtn, 0)} ({traffic_class(res.dtn)})", "-",
+              "ตัวเลขจราจรที่ใช้ออกแบบจริง — ยิ่งมาก ชั้นทางยิ่งต้องหนา"))
+    for k, v, u, e in rows_:
+        h.append(f"<tr><td>{k}{_ex(e)}</td><td align='right'>{v}</td><td>{u}</td></tr>")
     h.append("</table>")
     h.append("<h3>3. ความหนา TA และการแปลงความหนา</h3>")
+    h.append("<p class='ex'>TA (Thickness of Asphalt) คือความหนาที่ต้องการ <b>คิดเป็นแอสฟัลต์คอนกรีตทั้งหมด</b> "
+             "จากค่า DTN และ CBR ของดินคันทาง — แต่ในงานจริงใช้หินคลุก/ลูกรังรองรับส่วนใหญ่ ซึ่งแข็งแรงน้อยกว่า "
+             "AC จึงต้องแปลงด้วย Substitution Ratio (เช่น หินคลุกหนา 2 ซม. เทียบเท่า AC 1 ซม.)</p>")
     h.append(f"TA = 2.54 × (9.19 + 3.97 log DTN) / CBR<sup>0.4</sup> = <b>{_f(res.ta)}</b> ซม. "
              f"(ขั้นต่ำตาม AI {_f(res.ta_min, 1)} ซม.)<br><br>")
     h.append("<table class='t'><tr><th>ชั้น</th><th>วัสดุ</th><th>Design Thickness (ซม.)</th>"
@@ -731,7 +755,12 @@ def ai_report(res: AIResult, project: str = "", signer=SIGNER, road=None, six: s
              "<td align='center'>-</td><td align='center'>-</td></tr>")
     h.append(f"<tr><td><b>รวม</b></td><td align='right'><b>{_f(res.total, 1)}</b></td><td></td>"
              f"<td align='right'><b>{_f(sum(r[4] for r in res.layers))}</b></td></tr></table>")
-    h.append("<h3>4. ตรวจสอบความหนา TA เหนือแต่ละชั้น</h3><table class='t'><tr><th>เหนือชั้น</th>"
+    h.append("<p class='ex'>Equivalent AC = ความหนาที่ออกแบบ ÷ Substitution Ratio — รวมทุกชั้นแล้วต้องไม่น้อยกว่า TA</p>")
+    h.append("<h3>4. ตรวจสอบความหนา TA เหนือแต่ละชั้น</h3>"
+             "<p class='ex'>ไม่ใช่แค่ดินเดิมที่ต้องปลอดภัย — วัสดุแต่ละชั้น (เช่น ลูกรัง หินคลุก) ก็ต้องมีชั้นที่อยู่เหนือมัน"
+             "หนาพอ จึงคำนวณ TA ซ้ำโดยใช้ CBR ของชั้นนั้น แล้วเทียบกับความหนาเทียบเท่า AC ของชั้นที่อยู่ข้างบน — "
+             "«TA ที่ออกแบบ» ต้องมากกว่าหรือเท่ากับ «TA ที่ต้องการ» ทุกชั้น จึงผ่าน</p>"
+             "<table class='t'><tr><th>เหนือชั้น</th>"
              "<th>CBR (%)</th><th>TA ที่ต้องการ</th><th>TA ที่ออกแบบ</th><th>ผล</th></tr>")
     for over, cbr, need, have, ok in res.checks:
         h.append(f"<tr><td>{over}</td><td align='right'>{_f(cbr, 0)}</td><td align='right'>{_f(need)}</td>"
@@ -739,12 +768,16 @@ def ai_report(res: AIResult, project: str = "", signer=SIGNER, road=None, six: s
     h.append("</table>")
     std = drr_ac_standard(i.idt, i.cbr, 10 if i.years >= 10 else 7)
     if std:
-        h.append(f"<h3>5. เทียบแบบมาตรฐาน ทช. {std['sheet']} (ระยะออกแบบ {std['years']} ปี)</h3>")
+        h.append(f"<h3>5. เทียบแบบมาตรฐาน ทช. {std['sheet']} (ระยะออกแบบ {std['years']} ปี)</h3>"
+                 "<p class='ex'>กรมทางหลวงชนบทมีตารางความหนาชั้นทางสำเร็จรูปตามปริมาณจราจรและ CBR — "
+                 "ใช้ตรวจทานว่าผลคำนวณข้างบนไม่ต่างจากแบบมาตรฐานมากเกินไป (แถวที่ตรงกับงานนี้ถูกเน้นไว้ในตาราง)</p>")
         h.append("แถวที่ตรงกับงานนี้: " + " · ".join(f"{n} {t * 100:g} ซม." for n, t in std["layers"]))
     h.append(drr_tables_html(i.idt, i.cbr))
     for w in res.warnings:
         h.append(f"<p style='color:#b45309'>⚠ {w}</p>")
     h.append(f"<p><b>สรุป: โครงสร้างชั้นทาง {_ok(res.ok)}</b></p>")
+    h.append("<p class='ex'>สรุปง่าย ๆ: ถ้าทุกชั้นในข้อ 4 «ผ่าน» แปลว่าชั้นทางที่กำหนดหนาพอรับรถตลอดอายุออกแบบ "
+             "ถ้า «ไม่ผ่าน» ให้เพิ่มความหนาชั้นที่อยู่เหนือชั้นที่ไม่ผ่าน หรือใช้วัสดุที่ CBR สูงขึ้น</p>")
     h.append(six)
     h.append(_sign(signer))
     return "".join(h)
