@@ -462,7 +462,7 @@ def _run(a, b, z0, z1, r, c):
 
 
 SOIL_TYPES = ("WC1", "WC2", "UR")
-GREY_TYPES = ("LV", "LV2", "SH", "BT", "BT2", "FD", "SK1", "SK2")
+GREY_TYPES = ("LV", "LV2", "SH", "RSH", "BT", "BT2", "FD", "SK1", "SK2")
 SLOPE = 0.01                          # 1:100
 
 
@@ -481,7 +481,7 @@ def _sloped(points, z0, slope=SLOPE):
 
 
 #: fittings that take cold water
-SUPPLY_TYPES = ("WC1", "WC2", "UR", "LV", "LV2", "SH", "BT", "BT2", "SP", "SK1", "SK2")
+SUPPLY_TYPES = ("WC1", "WC2", "UR", "LV", "LV2", "SH", "RSH", "BT", "BT2", "SP", "SK1", "SK2")
 
 
 def supply_routes(risers, box, half_c, d_off, z_sup, gl):

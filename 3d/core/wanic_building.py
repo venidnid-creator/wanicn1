@@ -2188,6 +2188,49 @@ def fixture_member(fx, z, room=None):
         towel = {"color": (0.95, 0.94, 0.90)}
         for k_ in range(3):
             bx.box(-0.40 + k_ * 0.28, -0.18 + k_ * 0.28, b + 0.08, -b - 0.08, 0.14, 0.22, towel)
+    elif t == "RSH":
+        black = {"color": (0.10, 0.10, 0.11)}
+        bx.box(-0.012, 0.012, b + 0.02, b + 0.36, 2.22, 2.245, black)                    # the arm from the wall
+        bx.frustum(0.0, b + 0.36, 0.13, 0.13, 0.13, 0.13, 2.18, 2.20, black)            # the 10" rain head
+        bx.box(-0.08, 0.08, b, b + 0.03, 1.05, 1.20, black)                              # the mixer
+        bx.frustum(0.0, b + 0.04, 0.012, 0.012, 0.012, 0.012, 1.20, 1.85, black)        # the riser rail
+        bx.box(-0.025, 0.025, b + 0.03, b + 0.07, 1.55, 1.75, black)                     # the hand shower
+    elif t == "LMR":
+        glass = {"color": (0.80, 0.88, 0.94)}
+        glow = {"color": (1.0, 0.95, 0.78)}
+        bx.box(-w / 2 - 0.012, w / 2 + 0.012, b, b + 0.006, z0 - 0.012, z0 + height + 0.012, glow)   # back light
+        bx.box(-w / 2, w / 2, b + 0.006, b + 0.03, z0, z0 + height, glass)
+        for sx in (-1, 1):                                                               # the sconces
+            bx.frustum(sx * (w / 2 + 0.14), b + 0.07, 0.045, 0.045, 0.035, 0.035, z0 + height * 0.55,
+                       z0 + height * 0.55 + 0.22, glow)
+    elif t == "TWR":
+        for sx in (-1, 1):
+            bx.box(sx * (w / 2) - 0.012, sx * (w / 2) + 0.012, b, b + 0.05, z0, z0 + height, chrome)
+        k_ = 7
+        for i_ in range(k_):
+            zz = z0 + 0.06 + i_ * (height - 0.12) / (k_ - 1)
+            bx.box(-w / 2, w / 2, b + 0.02, b + 0.04, zz, zz + 0.02, chrome)
+        bx.box(-w / 2 + 0.05, w / 2 - 0.05, b + 0.045, b + 0.075, z0 + height * 0.45, z0 + height * 0.95,
+               {"color": (0.93, 0.92, 0.88)})                                            # a towel on it
+    elif t == "NCH":
+        bx.box(-w / 2, w / 2, b, b + 0.08, z0, z0 + 0.012, stone)
+        bx.box(-w / 2, w / 2, b, b + 0.08, z0 + height - 0.012, z0 + height, stone)
+        bx.box(-w / 2 + 0.02, w / 2 - 0.02, b + 0.07, b + 0.08, z0 + height - 0.03, z0 + height - 0.015,
+               {"color": (1.0, 0.95, 0.78)})                                             # the LED strip
+        for i_, c_ in enumerate(((0.95, 0.95, 0.95), (0.55, 0.42, 0.30), (0.30, 0.45, 0.40))):
+            xx = -w / 2 + 0.10 + i_ * 0.16
+            bx.box(xx, xx + 0.06, b + 0.01, b + 0.07, z0 + 0.012, z0 + 0.20, {"color": c_})   # bottles
+    elif t == "RUG":
+        bx.box(-w / 2, w / 2, -d / 2, d / 2, 0.0, 0.012, {"color": (0.78, 0.72, 0.62)})
+    elif t == "STL":
+        teak = {"color": (0.62, 0.42, 0.25)}
+        bx.box(-w / 2, w / 2, -d / 2, d / 2, 0.40, 0.45, teak)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                bx.box(sx * (w / 2 - 0.04) - 0.02, sx * (w / 2 - 0.04) + 0.02,
+                       sy * (d / 2 - 0.04) - 0.02, sy * (d / 2 - 0.04) + 0.02, 0.0, 0.40, teak)
+        bx.frustum(-0.08, 0.0, 0.035, 0.035, 0.035, 0.035, 0.45, 0.55, {"color": (0.97, 0.95, 0.88)})
+        bx.frustum(0.08, 0.05, 0.03, 0.03, 0.03, 0.03, 0.45, 0.52, {"color": (0.97, 0.95, 0.88)})
     elif t == "DT":
         bx.box(-0.60, 0.60, -0.40, 0.40, 0.72, 0.75, wood)                             # the top
         for sx in (-1, 1):

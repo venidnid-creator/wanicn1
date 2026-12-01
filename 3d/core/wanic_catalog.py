@@ -257,11 +257,18 @@ DECOR.update({
     # ห้องอาบน้ำ (owner, 27 Nov): the shower's wet zone a step down behind a stone curb
     "WZ": ("โซนเปียกฝักบัว พื้นลดระดับ 5 ซม. ขอบหินกันน้ำ + รางระบายน้ำ", 1.20, 1.20, 0.0, 0.05),
     "BN": ("ม้านั่งไม้ในห้องอาบน้ำ + ชั้นวางผ้าเช็ดตัว", 1.00, 0.40, 0.0, 0.45),
+    # ห้องน้ำแบบหรู (owner, 1 Dec «ห้องน้ำไม่หรู สร้างมาได้เลย แบบสวย»)
+    "RSH": ("ชุดฝักบัวเรนชาวเวอร์ 10 นิ้ว ก้านติดเพดาน + ฝักบัวสายอ่อน + วาล์วผสมน้ำ (สีดำด้าน)", 0.30, 0.30, 0.0, 2.25),
+    "LMR": ("กระจกเงาไฟ LED ขอบโค้ง พร้อมไฟผนังคู่", 1.20, 0.05, 1.00, 0.90),
+    "TWR": ("ราวแขวนผ้าไฟฟ้า (อุ่นผ้า) แบบบันได", 0.55, 0.10, 0.45, 0.85),
+    "NCH": ("ช่องวางของในผนังฝักบัว พร้อมไฟ LED", 0.60, 0.10, 1.10, 0.30),
+    "RUG": ("พรมเช็ดเท้าหน้าอ่าง", 0.90, 0.55, 0.0, 0.01),
+    "STL": ("เก้าอี้ไม้สักข้างอ่างอาบน้ำ + ถาดเทียน", 0.40, 0.40, 0.0, 0.45),
 })
 #: the furniture / appliance codes (DECOR, not billed)
 FURNITURE = ("BED", "BED1", "NS", "WR", "ARM", "TB", "TV", "DK", "FR", "WM",
              "PC", "COF", "SOF", "CT", "WCH", "BS", "MT8", "MT12", "SCR", "PJ", "GT", "RCP",
-             "KB", "HOB", "MW", "DT", "WZ", "BN")
+             "KB", "HOB", "MW", "DT", "WZ", "BN", "RSH", "LMR", "TWR", "NCH", "RUG", "STL")
 
 
 class _Placer:
@@ -453,6 +460,8 @@ def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> l
         for _k in range(2):
             pl.place("PL", ("E", "W", "N", "S"), at=0.02)
         return pl.out
+    if n.startswith(("ห้องอาบน้ำ", "อาบน้ำ")) and min(w, d) >= 1.6:
+        return bathing_room_layout(w, d, wall, [(t_, x_, y_, w_) for t_, x_, y_, w_ in (openings or ())])
     if n.startswith(("ห้องอาบน้ำ", "อาบน้ำ")):
         # a bathing room without a WC: the shower in a stepped-down wet zone behind a glass
         # screen in one corner, the bath (freestanding when there is room) on the quiet wall,
@@ -471,7 +480,13 @@ def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> l
                 sx_ = w - wall - 0.10
             else:
                 sx_ = wall + 0.10
-            pl.out.append(("SH", round(sx_, 3), round(sy_, 3), wz[3]))
+            pl.out.append(("RSH", round(sx_, 3), round(sy_, 3), wz[3]))          # rain shower (luxury)
+            nx_, ny_ = sx_, sy_
+            if side in ("N", "S"):
+                nx_ = sx_ + 0.40
+            else:
+                ny_ = sy_ + 0.40
+            pl.out.append(("NCH", round(nx_, 3), round(ny_, 3), wz[3]))
             pl.out.append(("FD", wz[1], wz[2], wz[3]))
             # the glass screen along the wet zone's open side
             _c, wx, wy, wd = wz
@@ -479,8 +494,12 @@ def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> l
                 pl.out.append(("GP", round(wx + 0.62, 3), wy, 1))
             else:
                 pl.out.append(("GP", wx, round(wy + 0.62, 3), 0))
-        bath = "BT2" if w * d >= 7.5 else "BT"
-        pl.place(bath, (side,) + quiet[1:], at=0.6, clear=0.5, tall=False)
+        bath = "BT2" if (w * d >= 5.0 and max(w, d) >= 2.3) else "BT"
+        if pl.place(bath, (side,) + quiet[1:], at=0.6, clear=0.5, tall=False) and bath == "BT2":
+            _c, bx_, by_, bd_ = pl.out[-1]
+            pl.out.append(("RUG", round(bx_ + (0.0 if bd_ == 0 else (0.75 if bx_ < w / 2 else -0.75)), 3),
+                           round(by_ + ((0.65 if by_ < d / 2 else -0.65) if bd_ == 0 else 0.0), 3), bd_))
+            pl.place("STL", (side,) + quiet[1:], at=0.95, tall=False)
         lv = "LV2" if max(w, d) >= 3.0 else "LV"
         if pl.place(lv, quiet[1:] + quiet[:1], at=0.5, clear=0.6, tall=False):
             _c, lx, ly, ld = pl.out[-1]
@@ -489,8 +508,9 @@ def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> l
                 ly = wall + 0.02 if ly < d / 2 else d - wall - 0.02
             else:
                 lx = wall + 0.02 if lx < w / 2 else w - wall - 0.02
-            pl.out.append(("MR", round(lx, 3), round(ly, 3), ld))
-        pl.place("TR", quiet[1:] + quiet[:1], at=0.1, tall=False)
+            pl.out.append(("LMR", round(lx, 3), round(ly, 3), ld))               # LED mirror + sconces
+        if not pl.place("TWR", quiet[1:] + quiet[:1], at=0.1, tall=False):
+            pl.place("TR", quiet[1:] + quiet[:1], at=0.1, tall=False)
         pl.place("BN", tuple(reversed(quiet)), at=0.5)
         pl.place("PL", ("E", "W", "N", "S"), at=0.98)
         del corner
@@ -581,10 +601,15 @@ def bathroom_layout(w: float, d: float, wall: float = 0.08, ops=()) -> list:
     both — and, in a square room, the same along the other wall — the first that keeps every
     fitting out of each door's swing (its width + 10 cm, 0.85 m into the room). ``ops`` as
     ``furnish``: [(type, x, y, width)] on the room's edges, from its corner."""
+    return _luxury(_turned(_bathroom_layout, w, d, wall, ops))
+
+
+def _turned(layout, w, d, wall, ops):
+    """``layout(w, d, wall)`` mirrored / turned so no item stands in a door's swing."""
     doors = [(ox, oy, max(float(ow), 0.6)) for t, ox, oy, ow in ops or () if str(t) == "door"]
-    cands = [_bathroom_layout(w, d, wall)]
+    cands = [layout(w, d, wall)]
     if abs(w - d) < 0.05:
-        cands.append([(c, y, x, 1 - dr) for c, x, y, dr in _bathroom_layout(d, w, wall)])
+        cands.append([(c, y, x, 1 - dr) for c, x, y, dr in layout(d, w, wall)])
     if not doors:
         return cands[0]
 
@@ -609,6 +634,74 @@ def bathroom_layout(w: float, d: float, wall: float = 0.08, ops=()) -> list:
                 if h == 0:
                     return t
     return best[1]
+
+
+def luxury_bath_layout(w: float, d: float, wall: float = 0.08) -> list:
+    """ห้องอาบน้ำแบบหรู (owner, 1 Dec «ห้องน้ำไม่หรู สร้างมาได้เลย แบบสวย»), along the long wall:
+    a walk-in shower at one end (stepped-down wet zone, rain shower, lit niche, drain, a glass
+    screen), the freestanding bath on the back wall next to it with a teak stool and a mat, the
+    vanity (two basins when long enough) with an LED mirror on the front wall, a heated towel
+    ladder at the far end, a plant in the corner. [(code, x, y, dir)] from the room's corner."""
+    long_x = w >= d
+    L, S = (w, d) if long_x else (d, w)
+    items = []
+
+    def put(code, a, b, dr=0):
+        items.append((code, a, b, dr))
+    wet = 1.10 if S >= 1.8 else 0.95
+    # the walk-in shower: across the end, its glass screen standing out into the room
+    put("WZ", wet / 2 + wall / 2, S / 2, 1)
+    put("RSH", wall + 0.10, S / 2, 1)
+    put("NCH", wall + 0.05, min(S / 2 + 0.45, S - wall - 0.35), 1)
+    put("FD", wet / 2, S / 2, 0)
+    put("GP", wet + 0.02, S - wall - 0.45, 1)
+    rest = L - wet - 0.10
+    bath = rest >= 1.75 and S >= 1.9
+    if bath:
+        bx = wet + 0.10 + 0.82                                     # the bath on the back wall
+        put("BT2", bx, S - wall - 0.45, 0)
+        put("RUG", bx, S - wall - 0.45 - 0.75, 0)
+        if L - (bx + 0.82) > 0.45:
+            put("STL", bx + 0.82 + 0.25, S - wall - 0.30, 0)
+    vanity = "LV2" if rest >= 1.60 else "LV"
+    vw = 1.40 if vanity == "LV2" else 0.60
+    vx = L - wall - 0.15 - vw / 2 if bath else wet + 0.10 + rest / 2
+    if not bath:                                                   # the vanity on the back wall
+        put(vanity, vx, S - wall - 0.25, 0)
+        put("LMR", vx, S - wall - 0.02, 0)
+        put("BN", vx, wall + 0.25, 0)
+    else:                                                          # the vanity on the front wall
+        put(vanity, vx, wall + 0.25, 0)
+        put("LMR", vx, wall + 0.02, 0)
+    put("TWR", L - wall - 0.05, S / 2 if bath else S - wall - 0.45, 1)
+    put("PL", L - wall - 0.25, S - wall - 0.25 if not bath else wall + 0.25 + (0.6 if vx + vw / 2 > L - 0.6 else 0), 0)
+    out = []
+    for code, a, b_, dr in items:
+        x, y = (a, b_) if long_x else (b_, a)
+        out.append((code, round(x, 3), round(y, 3), dr if long_x else 1 - dr))
+    return out
+
+
+#: the bathroom set made luxurious (owner, 1 Dec): rain shower, heated towel ladder, LED mirror
+#: over a double vanity, a lit niche by the shower and a plant
+LUX_SWAP = {"SH": "RSH", "TR": "TWR"}
+
+
+def _luxury(items) -> list:
+    out = []
+    lv2 = any(c == "LV2" for c, *_r in items)
+    for c, x, y, dr in items:
+        c2 = LUX_SWAP.get(c, c)
+        if c == "MR" and lv2:
+            c2 = "LMR"
+        out.append((c2, x, y, dr))
+        if c == "SH":                                             # a lit niche beside the shower
+            out.append(("NCH", round(x + (0.40 if dr == 0 else 0.0), 3), round(y + (0.0 if dr == 0 else 0.40), 3), dr))
+    return out
+
+
+def bathing_room_layout(w: float, d: float, wall: float = 0.08, ops=()) -> list:
+    return _turned(luxury_bath_layout, w, d, wall, ops)
 
 
 def _bathroom_layout(w: float, d: float, wall: float = 0.08) -> list:

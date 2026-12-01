@@ -329,7 +329,7 @@ def test_panel_door_types_fixtures_fascia(monkeypatch):
     n = panel.fill_standard_sets()                    # laid out by the room's size
     CAT_ = __import__("core.wanic_catalog", fromlist=["x"])
     furn = sum(1 for f in panel.items("fixtures") if f["type"] in CAT_.FURNITURE)   # bedrooms / kitchen
-    assert n - furn == len(CAT_.bathroom_layout(2.0, 3.0))
+    assert n - furn == len([x for x in CAT_.bathroom_layout(2.0, 3.0) if x[0] not in CAT_.FURNITURE])
     assert panel.fill_standard_sets() == 0            # not twice
     panel.set_tool("fixture")
     fid = panel.place_fixture(1.0, 1.0, "SK1")
@@ -803,7 +803,8 @@ def test_a_bathing_room_without_a_wc_and_its_drains():
     from core import wanic_mep as M
     got = CAT.furnish("ห้องอาบน้ำ", 3.5, 2.5, [("door", 3.0, 0.0, 0.8), ("window", 1.75, 2.5, 0.6)])
     codes = [c for c, *_ in got]
-    assert {"WZ", "SH", "FD", "GP", "MR"} <= set(codes) and ({"BT", "BT2"} & set(codes))
+    # since 1 Dec the luxury set: rain shower, LED mirror, heated towel ladder, lit niche
+    assert {"WZ", "RSH", "FD", "GP", "LMR", "TWR", "NCH"} <= set(codes) and ({"BT", "BT2"} & set(codes))
     assert not {"WC1", "WC2", "UR"} & set(codes)
     assert {"SH", "BT2", "LV2", "FD", "SK1"} <= set(M.GREY_TYPES)
     assert {"SH", "BT2", "LV2", "SK1"} <= set(M.SUPPLY_TYPES)

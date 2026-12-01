@@ -95,3 +95,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 | 2026.11.15.1 | run 43725374411, artifact 14167181144 | upstream sync, speed |
 | 2026.11.16.1 | run 43855541826, artifact 14222855838 | P1–P6 |
 | **2026.11.25.1** | run 45629906678, artifact 15032262767 (311 MB, expires 2027-02-23) | groups ข–ฉ, consistency rules; first attempt 45606184696 failed 2 tests (old L/4 label; hand check on a footing now combined) — fixed 94ee98c. **Awaiting the owner's test and «อนุมัติเผยแพร่».** |
+| **2026.12.01.1** | run 46552964914, artifact 15442189919 (310 MB, expires 2027-03-01) | 30 Nov–1 Dec list; LibreDWG 0.14.8597 release gone → converters from run 45629906678 (now kept 90 days in run 46552964914). First attempt 46552562221 failed on the 404. Not published. |
