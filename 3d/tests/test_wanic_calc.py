@@ -341,3 +341,27 @@ def test_auto_design_values_follow_the_code_and_the_use():
     d["calc"] = {"auto": False, "fc": 180.0}
     assert C.basis(d)["fc"] == 180.0
     assert C.is_auto({}) and not C.is_auto({"ll_floor": 600.0})
+
+
+def test_a_double_ridge_is_checked_double_and_the_fix_lays_it_double():
+    """Owner, 1 Dec: «ตรวจสอบกรณีใช้อกไก่คู่ … หากเป็นอกไก่เดียว ช่วยแก้ไข» — two C back to back carry
+    twice; a single one that fails is laid double (the same size) by the auto design."""
+    from core import wanic_autodesign as AU
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(name="ห้องนอน", x=0, y=0, w=7, d=8), dict(name="ห้องนั่งเล่น", x=7, y=0, w=7, d=8),
+                               dict(name="ห้องครัว", x=0, y=8, w=14, d=6)]
+    d["settings"]["ridge"] = "C 150×65×20×3.2"
+
+    def ridge():
+        return next(x for x in C.analyse(d)["members"] if x.name.startswith("อกไก่"))
+    d["settings"]["dbl_ridge"] = False
+    single = ridge()
+    assert not single.ok and "(วางเดี่ยว)" in single.name
+    d["settings"]["dbl_ridge"] = True
+    assert ridge().ok and "(วางคู่)" in ridge().name
+    d["settings"]["dbl_ridge"] = False
+    lines = AU.roof_fixes(d, C.analyse(d))
+    assert lines and d["settings"]["dbl_ridge"] is True and d["settings"]["ridge"] == "C 150×65×20×3.2"
+    assert ridge().ok

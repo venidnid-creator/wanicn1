@@ -791,15 +791,25 @@ def roof_checks(data, b_, out):
                                   "ตรวจขนาดเพลทและรอยเชื่อม/สลักตามรายละเอียดแบบ"))
     # ridge and wall plate: they carry the rafters between the trusses
     sec = section(s["ridge"])
+    # วางคู่ (owner, 1 Dec «ตรวจสอบกรณีใช้อกไก่คู่»): two C back to back — twice S, I and the weight
+    nd = 2 if (s.get("dbl_ridge") and not sec["timber"]) else 1
     truss = 4.0
     # the rafters of both slopes hand it (q × the quarter span each side) per metre
-    w = q_slope / cosp * (half / 2) * 2 / 2 + sec["kg_m"]
+    w = q_slope / cosp * (half / 2) * 2 / 2 + sec["kg_m"] * nd
     res = _simple(truss, w)
-    cap = (b_["fb_timber"] if sec["timber"] else 0.6 * b_["fy_steel"]) * 1e4 * sec["S"]
-    res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S"}
-    out.append(Member("roof", f"อกไก่ {s['ridge']}", f"M = {res.Mmax:,.1f} กก.-ม. (ช่วงโครงถัก {truss:.2f} ม.)",
-                      f"Ma = {cap:,.1f} กก.-ม.", res.Mmax / cap if cap else 9.9, "", res,
+    cap = (b_["fb_timber"] if sec["timber"] else 0.6 * b_["fy_steel"]) * 1e4 * sec["S"] * nd
+    Ei = b_["e_timber"] if sec["timber"] else E
+    defl = 5 * w * truss ** 4 / (384 * Ei * 1e4 * sec["I"] * nd) if sec["I"] else 1e9
+    lim = truss / b_["defl"]
+    res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S" + (" × 2 (วางคู่)" if nd == 2 else ""), "defl": (defl, lim)}
+    r_m = res.Mmax / cap if cap else 9.9
+    out.append(Member("roof", f"อกไก่ {s['ridge']}" + (" (วางคู่)" if nd == 2 else " (วางเดี่ยว)"),
+                      f"M = {res.Mmax:,.1f} กก.-ม. · แอ่น {defl * 1000:.1f} มม. (ช่วงโครงถัก {truss:.2f} ม.)",
+                      f"Ma = {cap:,.1f} กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{b_['defl']:g})",
+                      max(r_m, defl / lim if lim else 0.0),
+                      ("2 ตัวประกบหลังชนกัน: S และ I เป็น 2 เท่า" if nd == 2 else "ตัวเดียว"), res,
                       qty=w, qty_unit="กก. ต่อเมตรของอกไก่"))
+    out[-1].strength = r_m
     return q_slope / cosp                                      # kg/m² of plan, service
 
 

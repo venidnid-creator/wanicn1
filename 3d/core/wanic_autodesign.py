@@ -412,6 +412,31 @@ def failing(res) -> list:
     return sorted((m for m in res["members"] if not m.ok), key=lambda m: -m.ratio)
 
 
+def roof_fixes(data, res) -> list:
+    """The failing roof members (owner, 1 Dec «ใช้อกไก่คู่หรืออกไก่เดียว … ช่วยแก้ไข»): the lightest
+    section of the same family, single or two back to back where the member can be laid double —
+    written to the settings. One line per change."""
+    from core import wanic_advice as AD
+    out = []
+    s = dict(data.get("settings") or {})
+    done = set()
+    for m in res["members"]:
+        if m.ok or m.group != "roof" or " — " in m.name:
+            continue
+        fx = AD.member_fix(res, data, m)
+        if not fx or fx.get("target") != "setting" or not fx.get("changes") or fx["key"] in done:
+            continue
+        done.add(fx["key"])
+        old = s.get(fx["key"])
+        s.update(fx["changes"])
+        dbl = fx["changes"].get(f"dbl_{fx['key']}")
+        out.append(f"{m.name.split(' ')[0]}: {old} → {fx['changes'][fx['key']]}"
+                   + (" วางคู่" if dbl else (" วางเดี่ยว" if dbl is False else "")))
+    if out:
+        data["settings"] = s
+    return out
+
+
 def design(data, rounds: int = 8) -> dict:
     """Change ``data`` until every member passes. Returns {"lines": what
     changed (last word per mark), "failing": what still fails, "rounds"}."""
@@ -451,6 +476,9 @@ def _design(data, rounds: int = 8) -> dict:
             mk = line.split(" ", 1)[0]
             if mk not in words or not mk.startswith(("F", "C", "PC")):
                 words[mk] = line
+        res = C.analyse(data)
+        for line in roof_fixes(data, res):                  # อกไก่ แป จันทัน …: section / วางคู่
+            words[line.split(":", 1)[0]] = line
         res = C.analyse(data)
         if not failing(res):
             break

@@ -235,6 +235,8 @@ def footing_advice(row, b_) -> list:
 def roof_advice(m, b_) -> list:
     from core import wanic_building as B
     label = m.name.split(" ", 1)[1].split(" — ")[0] if " " in m.name else ""
+    dbl_ok = "(วางคู่)" in label or "(วางเดี่ยว)" in label         # a member that can be laid double
+    label = label.replace(" (วางคู่)", "").replace(" (วางเดี่ยว)", "")
     res = m.diagram
     if res is None or not res.spans:
         return []
@@ -256,10 +258,19 @@ def roof_advice(m, b_) -> list:
         s = C.section(name)
         if s["timber"] or s["S"] <= 0:
             continue
-        cap = 0.60 * b_["fy_steel"] * 1e4 * s["S"]
-        defl = 5 * w * L ** 4 / (384 * E * 1e4 * s["I"]) if s["I"] else 1e9
-        if M <= cap and defl <= L / b_["defl"]:
-            cands.append((s["kg_m"], name))
+        w_own = w - (C.section(label)["kg_m"] * (2 if "(วางคู่)" in m.name else 1))
+        for nd in ((1, 2) if dbl_ok else (1,)):                   # single, or two back to back
+            ww = w_own + s["kg_m"] * nd
+            Mn = ww * L * L / 8.0
+            cap = 0.60 * b_["fy_steel"] * 1e4 * s["S"] * nd
+            defl = 5 * ww * L ** 4 / (384 * E * 1e4 * s["I"] * nd) if s["I"] else 1e9
+            if Mn <= cap and defl <= L / b_["defl"]:
+                cands.append((s["kg_m"] * nd, name + (" วางคู่" if nd == 2 else "")))
+    same = label + " วางคู่"
+    if dbl_ok and "(วางเดี่ยว)" in m.name and any(n_ == same for _k, n_ in cands):
+        # the size already bought, laid two back to back: the simplest change (owner, 1 Dec)
+        return [f"{m.name}: เปลี่ยนเป็น {same} (ขั้น 7 / แผงออกแบบอาคาร ▸ หลังคา) — ขนาดเดิมประกบ 2 ตัว "
+                f"หรือ {min(cands)[1]} (เบาที่สุด)"]
     if cands:
         return [f"{m.name}: เปลี่ยนเป็น {min(cands)[1]} (ขั้น 7 / แผงออกแบบอาคาร ▸ หลังคา) "
                 f"หรือลดระยะห่าง/ช่วงลง"]
@@ -744,6 +755,9 @@ def member_fix(res_all, data, m) -> dict | None:
         key = ROOF_KEYS.get(word)
         mm = re.search(r"เปลี่ยนเป็น (.+?) \(", tips[0]) if tips else None
         ch = {key: mm.group(1)} if key and mm else {}
+        if key and mm and key in B.DOUBLE_KINDS:                 # วางคู่ / วางเดี่ยว goes with it
+            nm = mm.group(1)
+            ch = {key: nm.replace(" วางคู่", ""), f"dbl_{key}": nm.endswith(" วางคู่")}
         return {"target": "setting", "key": key or word, "kind": "roof", "changes": ch, "advice": tips}
     if m.group == "stair":
         from core import wanic_stair as ST
