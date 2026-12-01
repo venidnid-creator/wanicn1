@@ -1114,6 +1114,9 @@ def stair_type(st) -> str:
     return t if t in STAIR_TYPES else "straight"
 
 
+LANDING_D = 1.00                        # the landing's depth along the way up (owner, 1 Dec)
+
+
 def stair_layout(st, s) -> dict:
     """The flights and landings of a stair in plan: {"flights": [{"p0" (the
     foot, on the centre line), "d" (the way up), "n" (risers), "L" (run),
@@ -1134,12 +1137,14 @@ def stair_layout(st, s) -> dict:
         n2 = n - n1
         L1 = n1 * g
         fl.append(((0.0, 0.0), (1.0, 0.0), n1, 0.0))
+        # ชานพัก ≈ 1.00 m deep (owner, 1 Dec), never less than the stair's width (กฎกระทรวง)
+        ldp = max(float(s.get("landing_d") or LANDING_D), w)
         if typ == "L":
-            ld.append(((L1, -w / 2), (L1 + w, w / 2)))
-            fl.append(((L1 + w / 2, sv * w / 2), (0.0, sv), n2, n1 * R_))
+            ld.append(((L1, -w / 2), (L1 + ldp, w / 2)))
+            fl.append(((L1 + ldp / 2, sv * w / 2), (0.0, sv), n2, n1 * R_))
         else:
             far = sv * (w + STAIR_GAP + w / 2)
-            ld.append(((L1, min(-sv * w / 2, far)), (L1 + w, max(-sv * w / 2, far))))
+            ld.append(((L1, min(-sv * w / 2, far)), (L1 + ldp, max(-sv * w / 2, far))))
             fl.append(((L1, sv * (w + STAIR_GAP)), (-1.0, 0.0), n2, n1 * R_))
     # the footprint in local coordinates
     rs, ts = [], []
