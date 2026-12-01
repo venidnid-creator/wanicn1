@@ -71,6 +71,7 @@ DEFAULT_SETTINGS = {
     "tile_color": "ตามวัสดุ", "tiles_3d": True,
     # wet rooms sit lower than the floor they open onto (water stays in)
     "wet_drop": 0.05,
+    "slab_system": "cast",            # ระบบพื้น: cast in place / precast planks (owner, 1 Dec)
     # eave soffit (ฝ้าชายคา): planks on a galvanised steel frame
     "soffit": True, "soffit_sp": 0.60,
     # walls (มยผ. 1301/1302, วสท.): masonry by สูตรวัสดุ หมวด 6, plaster
@@ -406,7 +407,14 @@ DEFAULT_LIB = {
             "bot": "2-DB12", "stir": "RB6@0.15"},
     "S1": {"kind": "slab", "t": 0.10, "bars": "RB9@0.20", "ground": 1},
     "S2": {"kind": "slab", "t": 0.10, "bars": "RB9@0.20", "ground": 0},
+    # พื้นสำเร็จรูป (owner, 1 Dec): planks on the beams, a 5 cm topping with a wire mesh 4/6 mm
+    # @0.15/0.20 on mortar spacers, «เหล็กหนวดกุ้ง» DB12 @0.20 m along the beams, 1.50 m long
+    "PS1": {"kind": "slab", "t": 0.10, "precast": 1, "topping": 0.05, "bars": "RB6@0.20", "ground": 0,
+            "pc_weight": 240.0, "pc_allow": 300.0, "pc_span": 4.0, "pc_dir": "auto",
+            "dowel": "DB12@0.20", "dowel_L": 1.50},
 }
+#: ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
+SLAB_SYSTEMS = {"cast": "พื้นหล่อในที่", "precast": "พื้นสำเร็จรูป (ห้องน้ำ/ห้องอาบน้ำหล่อในที่เสมอ)"}
 #: Default mark per role (F, PC, C at a column point; beams per level).
 ROLE_DEFAULT = {"F": "F1", "PC": "PC1", "C": "C1", "GB": "GB1", "B": "B1",
                 "RB": "RB1", "S1": "S1", "S2": "S2"}
@@ -516,13 +524,18 @@ def beam_mark(data, lib, level, n, p0, p1, roof=None) -> str:
     return ROLE_DEFAULT["GB" if level == 0 else "RB" if roof else "B"]
 
 
-def slab_mark(lib, room, floor, raised=False) -> str:
+def slab_mark(lib, room, floor, raised=False, system="cast") -> str:
     """The room's slab; by default the ground floor lies on the ground
-    (S1) unless the building is raised off it (then on the beams, S2)."""
+    (S1) unless the building is raised off it (then on the beams, S2) — precast planks (PS1) where
+    the room or the building chooses them, never in a wet room (owner, 1 Dec)."""
     m = room.get("slab")
     if m in lib and lib[m].get("kind") == "slab":
         return m
-    return ROLE_DEFAULT["S1" if floor == 0 and not raised else "S2"]
+    on_ground = floor == 0 and not raised
+    sysm = str(room.get("slab_system") or system or "cast")
+    if not on_ground and sysm == "precast" and not is_wet(room) and "PS1" in lib:
+        return "PS1"
+    return ROLE_DEFAULT["S1" if on_ground else "S2"]
 
 
 def _on_edge(room, px, py, tol=1e-6) -> bool:
@@ -668,7 +681,7 @@ def elements(data) -> dict:
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)
     for k, rooms in enumerate(rooms_of):
         for rm in rooms:
-            E["slabs"].append({"mark": slab_mark(lib, rm, k, floor_lift(s) >= 0.30),
+            E["slabs"].append({"mark": slab_mark(lib, rm, k, floor_lift(s) >= 0.30, s.get("slab_system", "cast")),
                                "room": rm,
                                "floor": k, "z": k * H,
                                "drop": drop if is_wet(rm) else 0.0})

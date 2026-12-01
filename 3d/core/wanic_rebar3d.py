@@ -267,11 +267,31 @@ def rebar_groups(data) -> list:
     for sl in E["slabs"]:
         sp = lib.get(sl["mark"]) or {}
         bar = R.parse_bar(sp.get("bars"))
-        if not bar or not bar.s or B.is_precast(sp):
+        if not bar or not bar.s:
             continue
         rm = sl["room"]
         t = float(sp.get("t", 0.10))
         z = float(sl.get("z", 0.0)) - t + R.COVER["slab"] + bar.d / 2000.0
+        if B.is_precast(sp):
+            # พื้นสำเร็จรูป: the topping's mesh half way up it, and the dowels (หนวดกุ้ง) from the beams
+            z = float(sl.get("z", 0.0)) - float(sp.get("topping") or 0.05) / 2
+            dw = R.parse_bar(sp.get("dowel"))
+            if dw and dw.s:
+                x0_, y0_ = float(rm["x"]), float(rm["y"])
+                x1_, y1_ = x0_ + float(rm["w"]), y0_ + float(rm["d"])
+                Ld = float(sp.get("dowel_L") or 1.50)
+                edges_ = (((x0_, y0_), (x1_, y0_), (0, 1)), ((x1_, y0_), (x1_, y1_), (-1, 0)),
+                          ((x1_, y1_), (x0_, y1_), (0, -1)), ((x0_, y1_), (x0_, y0_), (1, 0)))
+                for (ax, ay), (bx_, by_), (nx_, ny_) in edges_:
+                    L_ = math.dist((ax, ay), (bx_, by_))
+                    k_ = 0
+                    tt = 0.05
+                    while tt <= L_ - 0.05 + 1e-6 and k_ < 200:
+                        px = ax + (bx_ - ax) / L_ * tt
+                        py = ay + (by_ - ay) / L_ * tt
+                        n += _bar(mm, (px, py, z + 0.01), (px + nx_ * min(Ld, 1.2), py + ny_ * min(Ld, 1.2), z + 0.01), dw.d)
+                        tt += dw.s
+                        k_ += 1
         x0, y0 = float(rm["x"]), float(rm["y"])
         x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
         c = 0.05

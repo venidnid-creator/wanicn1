@@ -468,6 +468,12 @@ def takeoff(E) -> dict:
         conc["slab"] = conc.get("slab", 0.0) + a * b_ * t
         run(s_["mark"], lambda sp=sp, a=a, b_=b_: _mesh(bars, parse_bar(sp.get("bars")), a, b_,
                                                        COVER["slab"]))
+        if B_.is_precast(sp) and sp.get("dowel"):
+            # เหล็กหนวดกุ้ง (owner, 1 Dec): along the beams round the planks, into the beam and lapped over
+            dw = parse_bar(sp.get("dowel"))
+            if dw and dw.s:
+                cnt = 2 * (mesh_count(a, dw.s, 0.05) + mesh_count(b_, dw.s, 0.05))
+                run(s_["mark"], lambda dw=dw, cnt=cnt, sp=sp: _add(bars, dw, cnt * float(sp.get("dowel_L") or 1.50)))
     for sl, _e, _n, Lin, hooked, bar, cnt in slab_top_pieces(E):      # เหล็กบนพื้นเหนือคาน
         bw_ = float(lib.get("B1", {}).get("b", 0.2))
         piece = Lin + bw_ / 2 + (hook_90(bar) if hooked else 0.0)

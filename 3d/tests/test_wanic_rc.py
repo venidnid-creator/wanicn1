@@ -146,3 +146,24 @@ def test_the_code_alone_by_default_and_the_reserve_as_an_option():
         if m.limit < 1.0:
             assert (m.strength if m.strength is not None else m.ratio) <= 0.5 + 1e-9
     assert "_design" not in d["calc"]
+
+
+def test_precast_planks_by_choice_wet_rooms_cast_with_dowels_and_shorter_walls():
+    """owner 1 Dec: «ให้ผู้ใช้ได้เลือกว่า เป็นพื้นหล่อในที่หรือพื้นสำเร็จรูป · ห้องน้ำ ห้องอาบน้ำ หล่อในที่เท่านั้น · topping 5 ซม.
+    ตะแกรง ลูกปูนหนุน · หนวดกุ้ง @0.20 ยาว 1.50 · ผนังหักลบความสูงพื้น»."""
+    import copy as _c
+    from core import wanic_building as B
+    from core import wanic_quantities as Q
+    d = B.default_data()
+    rooms = [dict(id="r1", name="ห้องนอน", x=0, y=0, w=4, d=4), dict(id="r2", name="ห้องน้ำ", x=4, y=0, w=2, d=4)]
+    d["floors"] = [dict(_c.deepcopy(d["floors"][0]), rooms=_c.deepcopy(rooms)) for _ in range(2)]
+    cast = Q.compute(d)
+    d["settings"]["slab_system"] = "precast"
+    E = B.elements(d)
+    marks = {(e["floor"], e["room"]["name"]): e["mark"] for e in E["slabs"]}
+    assert marks[(1, "ห้องนอน")] == "PS1" and marks[(1, "ห้องน้ำ")] != "PS1"
+    pre = Q.compute(d)
+    descs = [ln["desc"] for ln in pre["lines"]]
+    assert any("หนวดกุ้ง" in t for t in descs) and any("ลูกปูนหนุน" in t for t in descs)
+    wall = lambda r: sum(ln["qty"] for ln in r["lines"] if "ผนังก่อ" in ln["desc"])   # noqa: E731
+    assert wall(pre) < wall(cast)

@@ -537,6 +537,7 @@ def compute(data, gate: bool = False) -> dict:
         vol = soffit = sand_s = 0.0
         basis = {}
         planks: dict = {}                             # พื้นสำเร็จรูป: mark → area
+        dowels: dict = {}                             # mark → number of dowels
         for e in E["slabs"]:
             sl = lib[e["mark"]]
             on_ground = bool(int(sl.get("ground") or 0)) and e["floor"] == 0
@@ -555,6 +556,12 @@ def compute(data, gate: bool = False) -> dict:
                 if sp and sp[2]:
                     w_, d_ = float(rm["w"]), float(rm["d"])
                     bars([(sp[1], S.bar_count(d_, sp[2]) * w_ + S.bar_count(w_, sp[2]) * d_)])
+                dw = S.parse_bar(sl.get("dowel", "") or "")
+                if dw and dw[2]:                       # เหล็กหนวดกุ้ง: round the planks into the beams
+                    w_, d_ = float(rm["w"]), float(rm["d"])
+                    cnt = 2 * (S.bar_count(w_, dw[2]) + S.bar_count(d_, dw[2]))
+                    bars([(dw[1], cnt * float(sl.get("dowel_L") or 1.50))])
+                    dowels[e["mark"]] = dowels.get(e["mark"], 0) + cnt
                 continue
             rm = e["room"]
             bw = float(lib[ROLE_beam(e["floor"], n)]["b"])
@@ -580,6 +587,15 @@ def compute(data, gate: bool = False) -> dict:
             bill.add(g, nm, a_, "ตร.ม.", mat_key=f"แผ่นพื้นสำเร็จรูป {m_} (ราคาผู้ผลิต รวมขนส่ง)",
                      basis="พื้นที่สุทธิระหว่างคาน (หักช่องเปิด)",
                      ref="ราคาผู้ผลิต · ค่าแรงวางแผ่นตามท้องตลาด")
+            # the topping's wire mesh sits on mortar spacers (ลูกปูนหนุน) ~4 a square metre; the dowels
+            bill.add(g, f"ลูกปูนหนุนเหล็กตะแกรง topping ({m_})", round(a_ * 4), "ลูก",
+                     mat_key="ลูกปูนหนุนเหล็ก", basis=f"พื้นที่ {a_:.2f} ตร.ม. × 4 ลูก/ตร.ม.",
+                     note="ตะแกรง " + str(lib[m_].get("bars", "RB6@0.20")) + " ใน topping หนา "
+                          f"{float(lib[m_].get('topping') or 0.05) * 100:.0f} ซม.")
+            if dowels.get(m_):
+                bill.add(g, f"เหล็กหนวดกุ้ง {lib[m_].get('dowel')} ยาว {float(lib[m_].get('dowel_L') or 1.5):.2f} ม. "
+                            f"({m_}) — เสียบในคานและทาบบน topping", dowels[m_], "เส้น",
+                         basis="รวมในน้ำหนักเหล็กเสริม (หมวดเหล็กเสริม)", note="นับจำนวนเพื่อตรวจสอบ ไม่คิดราคาซ้ำ")
         txt = "; ".join(f"{m}: พื้นที่สุทธิ {a:.2f} ตร.ม. × หนา "
                         f"{(float(lib[m].get('topping') or 0.05) if B.is_precast(lib[m]) else float(lib[m]['t'])):g}"
                         + (" (topping บนพื้นสำเร็จรูป)" if B.is_precast(lib[m]) else "")
@@ -681,7 +697,10 @@ def compute(data, gate: bool = False) -> dict:
             ops = sum(op_w * op_h for op_w, op_h, _sl in
                       (B.opening_size(op, s) for op in wl["openings"]))
             bh = float(lib[wl["beam"]]["h"])
-            a = S.wall_area(wl["L"], col_b, H, bh, ops)
+            # a floor of precast planks sits on the beams: the wall stands that much shorter (owner, 1 Dec)
+            pc_t = max((float(lib[e_["mark"]].get("t", 0.10)) for e_ in E["slabs"]
+                        if e_["floor"] == wl["floor"] and B.is_precast(lib[e_["mark"]])), default=0.0)
+            a = S.wall_area(wl["L"], col_b, H - pc_t, bh, ops)
             net = a
             if band_w > 0:
                 for op in wl["openings"]:

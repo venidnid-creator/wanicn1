@@ -312,8 +312,8 @@ class PlanCanvas(QWidget):
                 p.setBrush(Qt.NoBrush)
                 p.drawRect(r.adjusted(4, 4, -4, -4))
             p.setPen(NAVY)
-            mark = B.slab_mark(lib, rm, self.panel.floor,
-                               B.floor_lift(B.settings_of(self.panel.data())) >= 0.30)
+            st_ = B.settings_of(self.panel.data())
+            mark = B.slab_mark(lib, rm, self.panel.floor, B.floor_lift(st_) >= 0.30, st_.get("slab_system", "cast"))
             p.drawText(r, Qt.AlignCenter,
                        f"{rm.get('name', '')}\n{rm['w']:g} × {rm['d']:g} ม."
                        f"\n{mark}")
@@ -3451,6 +3451,16 @@ class BuildingPanel(QWidget):
         fen.currentIndexChanged.connect(lambda _i: self._save_settings())
         self.combos["fence"] = fen
         rff.addRow("รั้วรอบที่ดิน", fen)
+        # ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
+        sls = QComboBox()
+        for k_, th_ in B.SLAB_SYSTEMS.items():
+            sls.addItem(th_, k_)
+        sls.setToolTip("พื้นสำเร็จรูป: แผ่นวางบนคาน + คอนกรีตทับหน้า (topping) 5 ซม. ตะแกรง RB6@0.20 บนลูกปูนหนุน "
+                       "เหล็กหนวดกุ้ง DB12@0.20 ยาว 1.50 ม. เสียบในคาน · ห้องน้ำ/ห้องอาบน้ำหล่อในที่เสมอ · "
+                       "ผนังชั้นนั้นหักความสูงตามความหนาพื้น (BOQ) · กำหนดรายห้องได้ด้วย")
+        sls.currentIndexChanged.connect(lambda _i: self._save_settings())
+        self.combos["slab_system"] = sls
+        rff.addRow("ระบบพื้น", sls)
         num("fence_h", "ความสูงรั้ว", 1.0, 3.0, 0.1)
         num("gate_w", "ประตูรั้วกว้าง", 2.0, 8.0, 0.1)
         sf = sf_backup
