@@ -1342,6 +1342,9 @@ def a_fence(sh, E, fc):
 
 
 def a_site(sh, E, info):
+    from core import wanic_site as SI
+    if E.get("_data") is not None and SI.lot_of(E["_data"]):
+        return a_site_lot(sh, E, info)
     x0, y0, x1, y1 = drawing_area()
     bx = bbox(E)
     set_back = float(info.get("setback") or 3.0)
@@ -1401,6 +1404,150 @@ def a_site(sh, E, info):
         "อาคารและข้อบัญญัติท้องถิ่น",
         f"6. ระยะในแบบแสดงระยะร่นสมมติ {set_back:.2f} ม. รอบอาคาร",
     ], 2.2, 50)
+
+
+def a_site_lot(sh, E, info):
+    """ผังบริเวณบนแปลงที่ดินจริง (owner, 1 Dec): the deed's pegs and edges (length, bearing), the road
+    on its edge, the fence and its gate, the building and its roof, the setback from every lot edge
+    (red «ไม่ผ่าน» under the rule), the north turned to the building, the peg and area tables."""
+    from core import wanic_site as SI
+    data = E["_data"]
+    S = SI.site_of(data)
+    lot = SI.lot_of(data)
+    C = SI.checks(data, E)
+    x0, y0, x1, y1 = drawing_area()
+    side = 112                                                    # the tables' column on the right
+    road = next(e for e in C["edges"] if e["road"])
+    ra, rb = road["a"], road["b"]
+    L_ = road["len"] or 1.0
+    ux, uy = (rb[0] - ra[0]) / L_, (rb[1] - ra[1]) / L_
+    nx, ny = road["out"]                                          # outward, into the road
+    rw = S["road_w"]
+    road_pts = [ra, rb, (rb[0] + nx * rw, rb[1] + ny * rw), (ra[0] + nx * rw, ra[1] + ny * rw)]
+    allp = lot + road_pts
+    mx0, my0 = min(p[0] for p in allp) - 2, min(p[1] for p in allp) - 2
+    mx1, my1 = max(p[0] for p in allp) + 2, max(p[1] for p in allp) + 2
+    sc = fit_scale((mx1 - mx0, my1 - my0), (x1 - x0 - side - 16, y1 - y0 - 30),
+                   (100, 150, 200, 250, 300, 400, 500, 750, 1000))
+    sh.scale = f"1:{sc}"
+    k = 1000.0 / sc
+    w, h = (mx1 - mx0) * k, (my1 - my0) * k
+    v = View(sh, sc, (mx0, my0), (x0 + 8 + (x1 - x0 - side - 16 - w) / 2, y0 + 22 + (y1 - y0 - 30 - h) / 2))
+    # the road: its far edge, the centre line, the name
+    ext = 3.0
+    for off, dash, wt in ((0.0, False, 0.35), (rw, False, 0.35), (rw / 2, True, 0.18)):
+        sh.line(v(ra[0] - ux * ext + nx * off, ra[1] - uy * ext + ny * off),
+                v(rb[0] + ux * ext + nx * off, rb[1] + uy * ext + ny * off), "dim" if dash else "wall", wt, dash)
+    ang = math.degrees(math.atan2(uy, ux))
+    if ang > 90 or ang < -90:
+        ang += 180
+    mid = ((ra[0] + rb[0]) / 2 + nx * rw * 0.78, (ra[1] + rb[1]) / 2 + ny * rw * 0.78)
+    sh.text(v(*mid), f"{S['road_name']} กว้าง {rw:.2f} ม.", 2.6, "center", "text", True, angle=ang)
+    # the lot and its pegs
+    sh.poly([v(*p) for p in lot], "grid", 0.5, True)
+    n = len(lot)
+    names = S["names"]
+    cx_, cy_ = sum(p[0] for p in lot) / n, sum(p[1] for p in lot) / n
+    for i, p in enumerate(lot):
+        sh.circle(v(*p), 0.9, "grid", 0.3)
+        dx, dy = p[0] - cx_, p[1] - cy_
+        dl = math.hypot(dx, dy) or 1.0
+        q = v(p[0] + dx / dl * 1.4, p[1] + dy / dl * 1.4)
+        sh.text((q[0], q[1] - 1.0), names[i] if i < len(names) else f"หมุด {i + 1}", 2.2,
+                "left" if dx >= 0 else "right")
+    for e in C["edges"]:                                          # length and bearing on every edge
+        a, b = e["a"], e["b"]
+        ex, ey = (b[0] - a[0]) / (e["len"] or 1), (b[1] - a[1]) / (e["len"] or 1)
+        an = math.degrees(math.atan2(ey, ex))
+        if an > 90 or an < -90:
+            an += 180
+        off = 1.2 if not e["road"] else rw + 1.4               # outside the lot (beyond the road)
+        m = v((a[0] + b[0]) / 2 + e["out"][0] * off, (a[1] + b[1]) / 2 + e["out"][1] * off)
+        sh.text(m, f"{e['len']:.2f} ม.  {SI.dms(e['bearing'])}", 2.0, "center", "dim", angle=an)
+    fc = info.get("fence")
+    if fc:
+        for a_, b_ in fc["runs"]:
+            sh.line(v(*a_), v(*b_), "wall", 0.5)
+        if fc.get("gate_seg"):
+            ga_, gb_ = fc["gate_seg"]
+            sh.line(v(*ga_), v(*gb_), "dim", 0.25, True)
+            for t_ in (ga_, gb_):                                 # the gate's ends, its width in the notes
+                sh.circle(v(*t_), 0.6, "wall", 0.3)
+    for rm in (r for f in E["floors"][:1] for r in f["rooms"]):
+        pts = B.room_corners(rm)
+        sh.fill([v(*p) for p in pts], "hatch", 0.85)
+        sh.poly([v(*p) for p in pts], "wall", 0.5)
+    rl = info.get("roof_rects") or []
+    ov = float(E["settings"].get("overhang") or 0)
+    from core import wanic_mep as M
+    for a, b in M._outline([(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rl]) or ():
+        sh.line(v(*a), v(*b), "roof", 0.18, True)
+    bx = bbox(E)
+    bw_mm = (bx[2] - bx[0]) * k
+    sh.text(v((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2), f"อาคาร {E['n']} ชั้น", 2.8 if bw_mm > 30 else 1.8,
+            "center", "text", True)
+    for e in C["edges"]:                                          # the setbacks
+        if e["dist"] < 0.05:
+            continue
+        pa, pb = v(*e["from"]), v(*e["foot"])
+        sh.line(pa, pb, "dim", 0.18)
+        for t_ in (pa, pb):
+            sh.circle(t_, 0.35, "dim", 0.18)
+        lab = f"{e['dist']:.2f}" + ("" if e["ok"] or e["road"] else " (น้อยกว่า " + f"{e['need']:.2f})")
+        if math.dist(pa, pb) > 14:                                # room for it on the line
+            mm = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
+        else:                                                     # by the foot, along the edge, inside
+            ex_, ey_ = (e["b"][0] - e["a"][0]) / (e["len"] or 1), (e["b"][1] - e["a"][1]) / (e["len"] or 1)
+            q = (e["foot"][0] + e["out"][0] * 1.2 + ex_ * 1.0, e["foot"][1] + e["out"][1] * 1.2 + ey_ * 1.0)
+            mm = v(*q)                                            # just outside the lot line
+            if e["out"][1] < -0.5:
+                mm = (mm[0], mm[1] - 2.0)
+            if e["out"][0] < -0.5:
+                mm = (mm[0] - len(lab) * 1.2 - 2.0, mm[1])
+        sh.text((mm[0] + 1.0, mm[1] + 0.8), lab, 2.1, "left", "dim")
+    # north, turned into the building's frame
+    nb = SI.to_building(S, (S["origin"][0], S["origin"][1] + 1.0))
+    o_ = SI.to_building(S, S["origin"])
+    na = math.atan2(nb[1] - o_[1], nb[0] - o_[0]) - math.pi / 2
+    pn = (x1 - side - 10, y1 - 16)
+    r_ = 6.0
+
+    def rot(dx, dy):
+        return (pn[0] + dx * math.cos(na) - dy * math.sin(na), pn[1] + dx * math.sin(na) + dy * math.cos(na))
+    sh.circle(pn, r_, "text", 0.25)
+    sh.fill([rot(0, r_), rot(-r_ * 0.45, -r_ * 0.6), rot(0, -r_ * 0.25)], "text", 0.0)
+    sh.poly([rot(0, r_), rot(r_ * 0.45, -r_ * 0.6), rot(0, -r_ * 0.25)], "text", 0.25)
+    tn = rot(0, r_ + 3.0)
+    sh.text((tn[0], tn[1] - 1.2), "N", 3.0, "center", "text", True)
+    caption(sh, ((x0 + x1 - side) / 2, y0 + 8), "ผังบริเวณ (SITE PLAN)", f"1:{sc}")
+    # the tables: pegs, edges, the area and the checks
+    tx = x1 - side + 4
+    raw = S["pts"]
+    yy = table(sh, tx, y1 - 6, [("หมุด", 26, "left"), ("E (ม.)", 38, "right"), ("N (ม.)", 38, "right")],
+               [(names[i] if i < len(names) else f"หมุด {i + 1}", f"{p[0]:,.3f}", f"{p[1]:,.3f}")
+                for i, p in enumerate(raw)], 2.0, 4.6, 5.6)
+    yy = table(sh, tx, yy - 3, [("ด้าน", 26, "left"), ("ยาว (ม.)", 26, "right"), ("ภาคทิศ", 30, "right"),
+                                ("ร่น (ม.)", 20, "right")],
+               [(f"{names[e['i']] if e['i'] < len(names) else e['i'] + 1}-"
+                 f"{names[(e['i'] + 1) % n] if (e['i'] + 1) % n < len(names) else (e['i'] + 1) % n + 1}"
+                 + (" ถนน" if e["road"] else ""),
+                 f"{e['len']:.2f}", SI.dms(e["bearing"]), f"{e['dist']:.2f}") for e in C["edges"]],
+               2.0, 4.6, 5.6)
+    r_, g_, w_ = C["rng"]
+    built = C["built"]
+    lines = [f"เนื้อที่ดิน {r_} ไร่ {g_} งาน {w_:.1f} ตารางวา ({C['lot_area']:,.2f} ตร.ม.)",
+             f"พื้นที่อาคาร (คลุมดิน) {built:,.2f} ตร.ม. · ที่ว่าง {C['open_pct']:.1f} % "
+             + ("ผ่าน (≥ 30 %)" if C["open_ok"] else "ไม่ผ่าน (ต้อง ≥ 30 %)"),
+             ("อาคารอยู่ในแนวเขตที่ดิน" if C["inside"] else "อาคารล้ำแนวเขตที่ดิน — ย้ายอาคาร"),
+             f"ผนังที่มีช่องเปิดห่างแนวเขต ≥ {C['edges'][0]['need']:.2f} ม. "
+             + ("ผ่านทุกด้าน" if all(e["ok"] or e["road"] for e in C["edges"])
+                else "— ด้านที่น้อยกว่าต้องเป็นผนังทึบและได้รับความยินยอมจากเจ้าของที่ดินข้างเคียง"),
+             f"ระยะร่นจากเขตทาง {road['dist']:.2f} ม. — ตรวจตามข้อบัญญัติท้องถิ่น",
+             "พิกัดหมุดตามโฉนด/รังวัด ระบบพิกัดตามที่กรอก"]
+    if fc and fc.get("gate_seg"):
+        lines.insert(5, f"รั้วตามแนวเขตที่ดิน สูง {fc['h']:.2f} ม. · ประตูรั้วบานเลื่อน "
+                        f"{math.dist(*fc['gate_seg']):.2f} ม. ด้านถนน (ดูแบบขยายรั้ว)")
+    notes_block(sh, tx, yy - 4, "ข้อมูลที่ดินและการตรวจสอบ", lines, 2.1, 52)
 
 
 def a_floor(sh, E, k, codes, fcodes, sheets=None):

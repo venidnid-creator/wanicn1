@@ -26,7 +26,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from core import wanic_building as B
@@ -2749,6 +2749,34 @@ class DrawingDialog(QDialog):
             f.addRow(th, e)
         self.setback = _spin(0.5, 20.0, float(info.get("setback") or 3.0), 0.5)
         f.addRow("ระยะร่นรอบอาคาร (ผังบริเวณ)", self.setback)
+        # ที่ดินตามโฉนด (owner, 1 Dec «ผังบริเวณ»): the pegs, where the building sits, the road edge
+        from PySide6.QtWidgets import QPlainTextEdit
+        lot = dict(info.get("site_lot") or {})
+        self.pegs = QPlainTextEdit()
+        self.pegs.setPlaceholderText("หมุดหลักเขตตามโฉนด บรรทัดละหมุด: ชื่อ E N  เช่น\nส.1 700120.000 1520040.000")
+        self.pegs.setPlainText("\n".join(f"{n} {p[0]:.3f} {p[1]:.3f}" for n, p in
+                                          zip(lot.get("names") or [], lot.get("pts") or [])))
+        self.pegs.setFixedHeight(90)
+        f.addRow("ที่ดินตามโฉนด (เว้นว่าง = แปลงสมมติ)", self.pegs)
+        o = lot.get("origin") or [0.0, 0.0]
+        self.org_e = _spin(-1e7, 1e7, float(o[0]), 0.1, 3, " E")
+        self.org_n = _spin(-1e7, 1e7, float(o[1]), 0.1, 3, " N")
+        self.rot = _spin(-360.0, 360.0, float(lot.get("rot") or 0.0), 0.5, 2, " °")
+        row = QHBoxLayout()
+        for w_ in (self.org_e, self.org_n, self.rot):
+            row.addWidget(w_)
+        f.addRow("มุมอาคาร (0,0) วางที่พิกัด · หมุนแกน x จากทิศตะวันออก", row)
+        self.road_edge = QSpinBox()
+        self.road_edge.setRange(1, 99)
+        self.road_edge.setValue(int(lot.get("road_edge") or 0) + 1)
+        self.road_w = _spin(2.0, 60.0, float(lot.get("road_w") or 6.0), 0.5)
+        self.road_name = QLineEdit(str(lot.get("road_name") or "ถนนสาธารณะ"))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ด้านที่ (หมุด n → n+1)"))
+        row.addWidget(self.road_edge)
+        row.addWidget(self.road_w)
+        row.addWidget(self.road_name)
+        f.addRow("ถนนติดที่ดิน", row)
         self.checks = {}
         for g, th in self.GROUPS:
             c = QCheckBox(th)
@@ -2848,6 +2876,16 @@ class DrawingDialog(QDialog):
     def info(self) -> dict:
         i = {k: e.text().strip() for k, e in self.fields.items()}
         i["setback"] = self.setback.value()
+        if hasattr(self, "pegs"):
+            from core import wanic_site as SI
+            pegs = SI.parse_pegs(self.pegs.toPlainText())
+            if len(pegs) >= 3:
+                i["site_lot"] = {"names": [p[0] for p in pegs], "pts": [[p[1], p[2]] for p in pegs],
+                                 "origin": [self.org_e.value(), self.org_n.value()], "rot": self.rot.value(),
+                                 "road_edge": self.road_edge.value() - 1, "road_w": self.road_w.value(),
+                                 "road_name": self.road_name.text().strip() or "ถนนสาธารณะ"}
+            else:
+                i["site_lot"] = None
         i["groups"] = [g for g, c in self.checks.items() if c.isChecked()]
         i["boq_prices"] = self.prices.isChecked()
         i["axo_sections"] = self.axo.isChecked() if hasattr(self, "axo") else True

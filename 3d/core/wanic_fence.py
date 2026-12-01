@@ -59,6 +59,30 @@ def fence_of(data) -> dict | None:
     st = settings(data)
     if st["kind"] == "none":
         return None
+    from core import wanic_site as SI
+    poly = SI.lot_of(data)
+    if poly:                                  # the deed's lot (owner, 1 Dec): the fence on its pegs
+        seg = SI.gate_on_road(data, st["gate_w"])
+        ga_, gb_ = seg
+        runs, posts = [], []
+        n_ = len(poly)
+        road = next(e for e in SI.checks(data)["edges"] if e["road"])["i"]
+        for i in range(n_):
+            a, b = poly[i], poly[(i + 1) % n_]
+            for a2, b2 in (((a, ga_), (gb_, b)) if i == road else ((a, b),)):
+                L = math.dist(a2, b2)
+                if L < 0.3:
+                    continue
+                runs.append((a2, b2))
+                n = max(int(math.ceil(L / st["sp"] - 1e-9)), 1)
+                for k in range(n + 1):
+                    p = (round(a2[0] + (b2[0] - a2[0]) * k / n, 4), round(a2[1] + (b2[1] - a2[1]) * k / n, 4))
+                    if p not in posts:
+                        posts.append(p)
+        xs, ys = [q[0] for q in poly], [q[1] for q in poly]
+        gw = math.dist(ga_, gb_)
+        return {"kind": st["kind"], "lot": (min(xs), min(ys), max(xs), max(ys)), "h": st["h"], "posts": posts,
+                "runs": runs, "gate": (0.0, gw, 0.0), "gate_seg": seg, "sp": st["sp"]}
     (x0, y0, x1, y1), bx = lot_of(data, st["setback"])
     gw = min(st["gate_w"], (x1 - x0) - 2.0)
     gc = (bx[0] + bx[2]) / 2
@@ -168,7 +192,11 @@ def members(data) -> list:
     # the sliding gate, shut, on its rail
     ga, gb, gy = fc["gate"]
     gw = gb - ga
-    gt = B._Boxes((ga, gy), (1.0, 0.0), gz)
+    if fc.get("gate_seg"):                    # on a deed's road edge, at its angle
+        (ax, ay), (bx_, by_) = fc["gate_seg"]
+        gt = B._Boxes((ax, ay), ((bx_ - ax) / gw, (by_ - ay) / gw), gz)
+    else:
+        gt = B._Boxes((ga, gy), (1.0, 0.0), gz)
     sheet = {"color": (0.22, 0.24, 0.27)}
     gt.box(-0.3, gw + 0.3, -0.03, 0.03, -0.02, 0.0, steel)                              # the rail
     for k_ in (0.35, gw / 2, gw - 0.35):                                               # the wheels
