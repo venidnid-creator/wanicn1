@@ -174,11 +174,11 @@ def _stair(p):
         pts += [(i * g, (i + 1) * r), ((i + 1) * g, (i + 1) * r)]
     m = H / L
     tv = t * math.sqrt(1 + m * m)
-    xt = (H - tl + tv) / m                          # where the soffit meets the landing's soffit
-    if tl > 0 and xt < L - 1e-9:
-        pts += [(L, H - tl), (xt, H - tl)]
-    else:
-        pts += [(L, H - tv)]
+    if tl > tv:
+        # the owner (1 Dec, «ก»): the soffit runs straight up into the landing's bottom edge — no
+        # level piece under the landing; the waist as thick (plumb) as the landing all along
+        tv = tl
+    pts += [(L, H - tv)]
     if d > 0:
         xb = max((tv - d) / m, 0.0)
         pts += [(xb, -d), (0.0, -d)]
