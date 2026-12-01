@@ -498,3 +498,14 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - Scale figure: `resources/components/wanic.png` (cut from the owner's video with rembg u2net_human_seg, legs below the thigh drawn), `DEFAULT_PICK = "wanic"`.
 - Site plan: `core/wanic_site.py` — `drawing_info.site_lot` {pts, names, origin, rot, road_edge, road_w, road_name}; `a_site_lot` draws pegs, edge lengths + bearings, road, fence/gate on the pegs (`FE.fence_of` → runs on the lot, `gate_seg`), setbacks to every edge (red text when < 2/3 m), area ไร่-งาน-วา, peg/edge tables; the drawing dialog has the pegs box. Tests `tests/test_wanic_site.py`.
 - LandsMaps itself still not reachable from the cloud: the owner pastes the peg coordinates.
+
+## 2026-12-01 (3) — owner's remaining list
+- U-stair: two well rails (already so, 0.20 m apart) — kept per the owner. Gable studs: on the ring beam ≤ 2.50 m apart + at the columns — kept.
+- Owner figure: from his full-length photo (rembg), white shirt with collar/placket, navy hat «WANICNSURVEY 2027», jungle boots, 1.70 m. Scripts in the session scratchpad only; the PNG is `resources/components/wanic.png`.
+- S sheets: stump legs (`R.foot_leg`) and beam outer-end legs (`R.beam_end_leg`) drawn and labelled; footing notes per มยผ.
+- Drain outfall `M.outfall`: the ring's manhole nearest the road → last manhole 0.80 m inside the lot → public drain (3-D, BOQ, both site plans).
+- Launcher: es, ru, en-US, ja, en-SG, ms.
+- คอม้า: settings `slab_bentup` "1" — `R.slab_bent_bars` (cranked at Ln/5, 45°), top bars halved; take-off, cutting, 3-D, slab section.
+- Free beams / cantilevers: `FR.beam_bar_pieces` → 3-D, take-off, cutting list, BOQ (top bars anchored back `R.lap_length`, tip legs, 2h stirrups at the root).
+- Ridge: `dbl_ridge` counted (S, I, weight × 2) with deflection; `AU.roof_fixes` in the auto design (same size laid double first, else the lightest single/double).
+- AI 1970: «ผู้ออกแบบกรอกความหนาเอง» — `V.AI_USER_LAYERS` (t_ac, t_base, t_sub, t_sel); equals the owner's Excel (8/20/15/20 → 18.00/23.56/30.22).
