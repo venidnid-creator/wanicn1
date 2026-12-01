@@ -255,7 +255,7 @@ def test_live_load_reduction_by_floor_from_the_roof():
     heavy, _c, _n = pu(ll_reduce=True, ll_floor=600.0)             # ข้อ 14: over 500 kg/m²
     assert heavy > cut
     # ข้อ 14: a school (and the other uses named) is never reduced, even ticked
-    school, _c, note_s = pu(ll_reduce=True, use="school", ll_floor=200.0)
+    school, _c, note_s = pu(ll_reduce=True, use="school", ll_floor=200.0, auto=False)   # typed by hand
     assert school == full and "ข้อ 13" not in note_s
     assert C.no_reduction_use({"use": "hospital"}) and not C.no_reduction_use({"use": "house"})
     assert all(ll > 0 for _k, _t, ll, _no in C.OCCUPANCY)
@@ -330,3 +330,14 @@ def test_separate_buildings_are_calculated_apart():
     annex_top = [n for n in beams if "x 14.00–19.00" in n and not n.startswith("GB")]
     assert annex_top and all("ชั้นหลังคา" in n for n in annex_top)
     assert all(len(beams[n].diagram.spans) == 1 for n in annex_top)
+
+
+def test_auto_design_values_follow_the_code_and_the_use():
+    """owner 1 Dec: «ค่าที่ใช้ในการออกแบบออโต้» + fy of RB (SR24) by วสท. beside DB."""
+    d = B.default_data()
+    d["calc"] = {"auto": True, "use": "office", "fc": 180.0}
+    b_ = C.basis(d)
+    assert b_["fc"] == 240.0 and b_["ll_floor"] == 250.0 and b_["fy_rb"] == 2400.0 and b_["fy_db"] == 4000.0
+    d["calc"] = {"auto": False, "fc": 180.0}
+    assert C.basis(d)["fc"] == 180.0
+    assert C.is_auto({}) and not C.is_auto({"ll_floor": 600.0})

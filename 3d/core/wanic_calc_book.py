@@ -380,12 +380,14 @@ def basis_page(bk: Book, b_: dict):
              else f"ใช้กำลังได้ไม่เกิน {float(b_['max_use']) * 100:.0f} % (เหลือกำลังสำรอง — เข้มกว่า วสท.)"),
             ("fc′ คอนกรีต", f"{fc:,.2f} ksc"), ("fc = 0.375 fc′ (WSD)", f"{0.375 * fc:,.2f} ksc"),
             ("ตัวคูณน้ำหนักคงที่ / น้ำหนักจร", "1.40 / 1.70" if sdm else "1.00 / 1.00")]
-    for name, fy in (("SR24", 2400.0), ("SD30", 3000.0), ("SD40", 4000.0)):
-        fs = 1200.0 if name == "SR24" else (1500.0 if name == "SD30" else 1700.0)
+    # เหล็กกลม RB (SR24) and ข้ออ้อย DB with the fy the design uses (owner, 1 Dec «เพิ่มเหล็ก Rb แสดงกำลังที่ใช้»)
+    for name, fy in (("SR24 (RB เหล็กกลม)", float(b_.get("fy_rb", 2400.0))), ("SD30 (DB)", 3000.0),
+                     ("SD40 (DB)", 4000.0)):
+        fs = 1200.0 if name.startswith("SR24") else (1500.0 if name.startswith("SD30") else 1700.0)
         k = 1 / (1 + fs / (n * 0.375 * fc))
         j = 1 - k / 3
         Rr = 0.5 * 0.375 * fc * k * j
-        used = (name == "SR24") or abs(fy - float(b_.get("fy_db", 4000.0))) < 1
+        used = name.startswith("SR24") or abs(fy - float(b_.get("fy_db", 4000.0))) < 1
         rows.append((f"เหล็กเสริม {name}" + (" ✓ ใช้" if used else ""),
                      f"fy {fy:,.0f} · fs {fs:,.0f} ksc · n {n:.0f} · k {k:.2f} · j {j:.2f} · R {Rr:.2f} ksc"))
     rows += [("หน่วยแรงเฉือนคอนกรีต (ไม่มีเหล็กลูกตั้ง)", f"{0.29 * math.sqrt(fc):.2f} ksc"),

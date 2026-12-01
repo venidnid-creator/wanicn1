@@ -830,6 +830,13 @@ class RCPanel(QWidget):
         dlg = QDialog(self)
         dlg.setWindowTitle("ค่าที่ใช้ออกแบบ")
         form = QFormLayout(dlg)
+        from PySide6.QtWidgets import QCheckBox as _QCB
+        auto = _QCB("ค่าออกแบบอัตโนมัติ — ตามมาตรฐาน วสท. 011008 และประเภทการใช้อาคาร (กฎกระทรวง 2566)")
+        auto.setToolTip("ติ๊ก: fc′ 240 · SD40 4,000 · SR24 2,400 · น้ำหนักจรตามประเภทอาคาร · หลังคา 50 · "
+                        "ปูพื้น+ฝ้า 50 · ผนัง 180 · SS400 2,450 ตั้งให้เอง (ดินและเสาเข็มกรอกตามผลเจาะสำรวจดิน)\n"
+                        "ไม่ติ๊ก: กรอกเองทุกช่อง")
+        auto.setChecked(bool(C.is_auto(d.get("calc"))))
+        form.addRow(auto)
         preset = QComboBox()
         preset.addItem("— เลือกชุดค่ามาตรฐาน —", "")
         for k, (th, _v) in C.PRESETS.items():
@@ -876,8 +883,29 @@ class RCPanel(QWidget):
         fy.setRange(2400, 5000)
         fy.setDecimals(0)
         fy.setValue(float(b_["fy_db"]))
-        form.addRow("fy เหล็กข้ออ้อย (กก./ตร.ซม.)", fy)
+        form.addRow("fy เหล็กข้ออ้อย DB (กก./ตร.ซม.)", fy)
         spins["fy_db"] = fy
+        fyr = QDoubleSpinBox()
+        fyr.setRange(2000, 4000)
+        fyr.setDecimals(0)
+        fyr.setValue(float(b_.get("fy_rb", 2400.0)))
+        fyr.setToolTip("เหล็กเส้นกลม SR24 ตาม วสท. / มอก. 20: fy = 2,400 กก./ตร.ซม. (ปลอก เหล็กพื้น RB)")
+        form.addRow("fy เหล็กกลม RB (กก./ตร.ซม.)", fyr)
+        spins["fy_rb"] = fyr
+
+        def follow_auto(_=None):
+            on = auto.isChecked()
+            for k_, w_ in spins.items():
+                if k_ in C.AUTO_KEYS:
+                    w_.setEnabled(not on)
+            meth.setEnabled(not on)
+            preset.setEnabled(not on)
+            if on:
+                v_ = C.auto_values({"use": use.currentData() or "house"})
+                for k_, w_ in spins.items():
+                    if k_ in v_:
+                        w_.setValue(float(v_[k_]))
+                meth.setCurrentIndex(0)
         # กำลังสำรอง (owner, 27 Nov): a member passes when it uses at most this much of its strength
         mu = QDoubleSpinBox()
         mu.setRange(20, 100)
@@ -912,6 +940,9 @@ class RCPanel(QWidget):
 
         preset.currentIndexChanged.connect(apply_preset)
         use.currentIndexChanged.connect(apply_use)
+        use.currentIndexChanged.connect(follow_auto)
+        auto.toggled.connect(follow_auto)
+        follow_auto()
         if C.no_reduction_use(b_):
             apply_use(opening=True)
         from PySide6.QtWidgets import QLineEdit
@@ -939,6 +970,7 @@ class RCPanel(QWidget):
         for k, ed in texts.items():
             calc[k] = ed.text().strip()
         calc["max_use"] = round(mu.value() / 100.0, 3)
+        calc["auto"] = auto.isChecked()
         d["calc"] = calc
         bp._write(d)
         self.refresh()

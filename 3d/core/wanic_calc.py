@@ -150,8 +150,37 @@ def fs_of(bar, b_) -> float:
     return min(0.5 * fy_of(bar, b_), 1700.0)
 
 
+#: the values «ค่าออกแบบอัตโนมัติ» sets (owner, 1 Dec) — from the code set and the use of the building:
+#: วสท. 011008 SDM, fc′ 240, SD40 4,000 / SR24 2,400, the floor live load of กฎกระทรวง 2566 ข้อ 11 by
+#: the use, roof 50, finishes 50, half-brick wall 180, SS400 2,450; the soil and the piles stay the
+#: user's (they come from the site's soil test)
+AUTO_KEYS = ("method", "fc", "fy_db", "fy_rb", "ll_floor", "ll_roof", "finish", "wall_kg_m2", "fy_steel")
+
+
+def is_auto(calc) -> bool:
+    """«ค่าออกแบบอัตโนมัติ» on? Its own flag; a file without the flag is automatic unless it already
+    carries values typed by hand (those are kept)."""
+    calc = calc or {}
+    if "auto" in calc:
+        return bool(calc["auto"])
+    return not any(k in calc and calc[k] != DEFAULTS.get(k) for k in AUTO_KEYS)
+
+
+def auto_values(calc) -> dict:
+    calc = calc or {}
+    v = dict(PRESETS["sdm"][1])                       # วสท. 011008, วิธีกำลัง
+    use = str(calc.get("use") or "house")
+    v["ll_floor"] = next((ll for k, _th, ll, _n in OCCUPANCY if k == use), 200.0)
+    v.update(ll_roof=50.0, finish=50.0, wall_kg_m2=180.0, fy_steel=2450.0)
+    return v
+
+
 def basis(data) -> dict:
-    b = {**DEFAULTS, **((data or {}).get("calc") or {})}
+    calc_ = (data or {}).get("calc") or {}
+    b = {**DEFAULTS, **calc_}
+    if is_auto(calc_):
+        b.update(auto_values(calc_))
+        b["auto"] = True
     b["max_use"] = min(max(float(b.get("max_use") or 1.0), 0.2), 1.0)
     if b.get("_design") and b["max_use"] < 1.0:
         # designing for the reserve: every factored load × 1/max_use — what passes here uses at
