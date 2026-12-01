@@ -22,7 +22,7 @@ def test_scale_figure_left_of_origin_and_175():
     try:
         fig = next(g for g in win.viewport.scene.groups
                    if getattr(g, "billboard", False))
-        assert fig.name in ("Engineer", "Ingeniero")
+        assert fig.name in ("Venit", "Engineer", "Ingeniero")
         xs = [v.position.x() for v in fig.mesh.vertices]
         ys = [v.position.y() for v in fig.mesh.vertices]
         zs = [v.position.z() for v in fig.mesh.vertices]
