@@ -796,30 +796,46 @@ def rn29_report(res: RNResult, project: str = "", signer=SIGNER, images: bool = 
     i = res.inp
     h = [_CSS, _head("รายการคำนวณโครงสร้างถนน คสล. โดยวิธี Road Note 29", project, road)]
     h.append("<h3>1. ข้อมูลการออกแบบ</h3><table class='t'>")
-    rows = [("ความกว้างผิวจราจร", f"{_f(i.width)} ม. ({i.lanes} ช่องจราจร)"),
-            ("ปริมาณการจราจร (ADT)", f"{_f(i.adt, 0)} คัน/วัน"),
-            ("ร้อยละรถบรรทุกหนักทั้งหมด", f"{_f(i.heavy_pct)} %"),
-            ("Growth Rate (r)", f"{_f(i.growth_pct)} %"), ("อายุการออกแบบ (n)", f"{_f(i.years, 0)} ปี"),
-            ("Design CBR Subgrade", f"{_f(i.cbr, 1)} %")]
-    rows += [(f"ร้อยละ{t.name}", f"{_f(t.pct)} %") for t in i.trucks]
-    for k, v in rows:
-        h.append(f"<tr><td>{k}</td><td>{v}</td></tr>")
-    h.append("</table><h3>2.1 ปริมาณรถบรรทุกในทิศทางเดียวต่อวัน (ADHV)</h3>")
-    for name, n in res.per_day:
-        h.append(f"{name} = ADT × {_f(res.lane_factor, 2)} × %HV × %ชนิด = <b>{_f(n, 2)}</b> คัน/วัน<br>")
+    rows = [("ความกว้างผิวจราจร", f"{_f(i.width)} ม. ({i.lanes} ช่องจราจร)", "ความกว้างผิวถนนคอนกรีตทั้งหมด"),
+            ("ปริมาณการจราจร (ADT)", f"{_f(i.adt, 0)} คัน/วัน", "จำนวนรถทุกชนิดเฉลี่ยต่อวัน รวมสองทิศทาง"),
+            ("ร้อยละรถบรรทุกหนักทั้งหมด", f"{_f(i.heavy_pct)} %",
+             "สัดส่วนรถบรรทุกหนักต่อรถทั้งหมด — รถหนักเป็นตัวทำให้แผ่นคอนกรีตล้า"),
+            ("Growth Rate (r)", f"{_f(i.growth_pct)} %", "รถเพิ่มขึ้นปีละกี่เปอร์เซ็นต์"),
+            ("อายุการออกแบบ (n)", f"{_f(i.years, 0)} ปี", "อายุการใช้งานที่ออกแบบให้ถนนรับได้"),
+            ("Design CBR Subgrade", f"{_f(i.cbr, 1)} %",
+             "ความแข็งแรงของดินเดิมใต้ถนน (ผลทดสอบ CBR) — ใช้กำหนดความหนาชั้นรองพื้นทาง")]
+    rows += [(f"ร้อยละ{t.name}", f"{_f(t.pct)} %", "สัดส่วนของรถชนิดนี้ในรถบรรทุกหนัก") for t in i.trucks]
+    for k, v, e in rows:
+        h.append(f"<tr><td>{k}{_ex(e)}</td><td>{v}</td></tr>")
+    h.append("</table><h3>2.1 ปริมาณรถบรรทุกในทิศทางเดียวต่อวัน (ADHV)</h3>"
+             "<p class='ex'>ถนนรับรถสองทิศทาง แต่แผ่นคอนกรีตแต่ละช่องรับรถเพียงทิศทางเดียว จึงคูณ "
+             f"{_f(res.lane_factor, 2)} แล้วคูณร้อยละรถหนัก และร้อยละของรถแต่ละชนิด</p>")
+    for (name, n), t in zip(res.per_day, i.trucks):
+        h.append(f"{name} = {_f(i.adt, 0)} × {res.lane_factor:g} × {i.heavy_pct / 100:g} × {t.pct / 100:g} "
+                 f"= <b>{_f(n, 2)}</b> คัน/วัน<br>")
     h.append("<h3>2.2 ปริมาณจราจรตลอดอายุการออกแบบ</h3>"
-             f"[(1+r)<sup>n</sup> − 1] / r × 365 × ADHV ; [(1+r)<sup>n</sup> − 1]/r = {_f(res.growth_sum, 3)}<br>")
+             "<p class='ex'>รวมจำนวนรถบรรทุกทุกวันตลอดอายุออกแบบ โดยคิดว่ารถเพิ่มขึ้นทุกปีตามอัตรา r</p>"
+             "Cumulative No. of Vehicles = [(1+r)<sup>n</sup> − 1] / r × 365 × ADHV<br>"
+             f"= [(1 + {i.growth_pct:g}/100)<sup>{_f(i.years, 0)}</sup> − 1] / ({i.growth_pct:g}/100) × 365 × ADHV"
+             f" ; [(1+r)<sup>n</sup> − 1]/r = {_f(res.growth_sum, 3)}<br>")
     for name, c in res.cumulative:
         h.append(f"{name} = <b>{_f(c, 0)}</b> คัน<br>")
-    h.append("<h3>2.3 Equivalence Factor (เพลามาตรฐาน 18,000 ปอนด์)</h3>")
+    h.append("<h3>2.3 Equivalence Factor (เพลามาตรฐาน 18,000 ปอนด์)</h3>"
+             "<p class='ex'>เปลี่ยนน้ำหนักลงเพลาของรถแต่ละชนิดให้เป็นจำนวน «เพลามาตรฐาน 8.2 ตัน (18,000 ปอนด์)» "
+             "ตามตารางที่ 1 — เพลาที่หนักเป็นสองเท่าทำความเสียหายมากกว่าราว 16 เท่า รถ 1 คันจึงเท่ากับหลายเพลามาตรฐาน "
+             "(VEF = ผลรวม EF ทุกเพลาของรถคันนั้น)</p>")
     if images:
         h.append("<p><img src='rn29trucks' width='440'></p>")
     h.append("<table class='t'>"
-             "<tr><th>ชนิด</th><th>น้ำหนักเพลา (ตัน)</th><th>EF แต่ละเพลา</th><th>VEF</th></tr>")
+             "<tr><th>ชนิด</th><th>Gross Weight (ตัน)</th><th>น้ำหนักลงเพลา หน้า + หลัง (ตัน)</th>"
+             "<th>EF แต่ละเพลา</th><th>VEF</th></tr>")
     for (name, efs, v), tr in zip(res.vef, i.trucks):
-        h.append(f"<tr><td>{name}</td><td>{' + '.join(f'{a:g}' for a in tr.axles)}</td>"
+        h.append(f"<tr><td>{name}</td><td align='right'>{sum(tr.axles):g}</td>"
+                 f"<td>{' + '.join(f'{a:g}' for a in tr.axles)}</td>"
                  f"<td>{' + '.join(_f(e, 4) for e in efs)}</td><td align='right'>{_f(v, 3)}</td></tr>")
     h.append("</table><h3>2.4 Cumulative Equivalent Standard Axles</h3>"
+             "<p class='ex'>จำนวนเพลามาตรฐานสะสมตลอดอายุ (ESA) = จำนวนรถสะสม × VEF × สัดส่วนรถที่บรรทุกของ "
+             "(รถเปล่าแทบไม่ทำความเสียหาย) — ESA คือค่าที่ใช้เปิดกราฟหาความหนาแผ่นคอนกรีต</p>"
              f"สัดส่วนรถบรรทุกที่บรรทุกของ : รถเปล่า = {_f(i.loaded_pct, 0)} : {_f(100 - i.loaded_pct, 0)}"
              "<table class='t'><tr><th>ชนิด</th><th>จำนวนสะสม</th><th>VEF × สัดส่วน</th><th>ESA</th></tr>")
     for name, c, v, e in res.esa_rows:
@@ -828,7 +844,9 @@ def rn29_report(res: RNResult, project: str = "", signer=SIGNER, images: bool = 
     h.append(f"<tr><td colspan='3'><b>รวม</b></td><td align='right'><b>{_f(res.esa, 0)}</b> "
              f"({_f(res.esa / 1e6, 3)} × 10<sup>6</sup>)</td></tr></table>")
     kind = "คอนกรีตเสริมเหล็ก" if i.reinforced else "คอนกรีตไม่เสริมเหล็ก"
-    h.append("<h3>2.5 ความหนาแผ่นคอนกรีต (รูปที่ 3.16)</h3>")
+    h.append("<h3>2.5 ความหนาแผ่นคอนกรีต (รูปที่ 3.16)</h3>"
+             "<p class='ex'>เปิดกราฟรูปที่ 3.16 ด้วยค่า ESA ได้ความหนาแผ่นคอนกรีตที่ต้องการ แล้วเลือกความหนาที่ใช้จริง"
+             "ให้ไม่น้อยกว่าค่าจากกราฟ (ปัดเป็นเลขกลม)</p>")
     if images:
         h.append("<p><img src='rn29chart' width='520'></p>")
     raw = rn29_slab_mm(res.esa / 1e6, 5.0, i.reinforced)
@@ -840,7 +858,14 @@ def rn29_report(res: RNResult, project: str = "", signer=SIGNER, images: bool = 
              f"(fc′ ≥ {_f(i.fc, 0)} กก./ตร.ซม. ลูกบาศก์) "
              f"{_ok(res.slab_cm * 10 >= res.slab_chart_mm - 0.5)}")
     h.append("<h3>2.6 ความหนาชั้นรองพื้นทาง (ตารางที่ 3.11)</h3>"
-             f"ดินคันทางประเภท <b>{res.soil}</b>"
+             "<p class='ex'>ชั้นรองพื้นทางช่วยกระจายน้ำหนักและกันดินเดิมไหลขึ้นมาใต้แผ่นคอนกรีต — "
+             "ความหนาขั้นต่ำขึ้นกับความแข็งของดินเดิม ถ้ามีรถบรรทุกวิ่งบนชั้นนี้ระหว่างก่อสร้าง ให้เพิ่มอีก 8 ซม.</p>"
+             "<table class='t'><tr><th>ประเภทดินคันทาง</th><th>คำอธิบาย</th>"
+             "<th>ความหนาต่ำสุดชั้นรองพื้นทาง (ซม.)</th></tr>"
+             "<tr><td>ดินอ่อน</td><td>ดินทุกประเภทที่มี CBR ≤ 2 %</td><td align='right'>15</td></tr>"
+             "<tr><td>ดินปกติ</td><td>ดินทุกประเภทที่มี CBR 3–14 %</td><td align='right'>8</td></tr>"
+             "<tr><td>ดินแข็ง</td><td>ดินทุกประเภทที่มี CBR ≥ 15 %</td><td align='right'>0</td></tr></table>"
+             f"จากค่า CBR ดินเดิม {_f(i.cbr, 1)} % จัดเป็นดินคันทางประเภท <b>{res.soil}</b>"
              + (" + รถบรรทุกวิ่งบนรองพื้นทางระหว่างก่อสร้าง 8 ซม." if i.construction_traffic else "")
              + f" → ต้องการ {_f(res.subbase_need, 0)} ซม. ; กำหนด <b>{_f(res.subbase_cm, 0)} ซม.</b> "
              f"{_ok(res.subbase_cm >= res.subbase_need - 1e-6)}<br>"
@@ -848,6 +873,14 @@ def rn29_report(res: RNResult, project: str = "", signer=SIGNER, images: bool = 
                 if i.subbase_kind != "crushed" else
                 "รองพื้นทางหินคลุก: ไม่จำเป็นต้องใช้ทรายหยาบรองพื้นคอนกรีต"))
     h.append("<h3>2.7 เหล็กเสริมกันร้าว As = W·L·f / 2fs</h3>"
+             "<p class='ex'>เหล็กในถนน คสล. ไม่ได้รับน้ำหนักรถ แต่ยึดรอยร้าวจากการหดตัวไม่ให้แยกออก — "
+             "แผ่นยาวมากต้องดึงรั้งมาก จึงใช้เหล็กมาก</p>"
+             "<table class='t'><tr><td>As</td><td>พื้นที่หน้าตัดของเหล็กเสริม (ตร.ซม./ม. ของคอนกรีต)</td></tr>"
+             "<tr><td>W</td><td>น้ำหนักของแผ่นพื้นคอนกรีต (กก./ตร.ม.) = 2,400 × ความหนา</td></tr>"
+             "<tr><td>f</td><td>สัมประสิทธิ์ความเสียดทานระหว่างแผ่นคอนกรีตกับชั้นล่าง (เลือกใช้ 1.50)</td></tr>"
+             "<tr><td>L</td><td>ความยาวของแผ่นพื้นคอนกรีต (ม.)</td></tr>"
+             "<tr><td>fs</td><td>Allowable Steel Stress (กก./ตร.ซม.): 1,200 สำหรับเหล็กเส้นกลม · "
+             "2,750 สำหรับ Wire mesh (fy = 5,500)</td></tr></table>"
              f"W = 2,400 × {_f(res.slab_cm / 100)} = {_f(2400 * res.slab_cm / 100, 0)} กก./ตร.ม. ; "
              f"f = {_f(i.friction, 1)} ; fs = {_f(i.fs, 0)} กก./ตร.ซม.<br>"
              f"ตามยาว L = {_f(i.slab_length)} ม. → As = {_f(res.as_long, 3)} ตร.ซม./ม. ; ใช้ "
