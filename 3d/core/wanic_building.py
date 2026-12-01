@@ -1106,7 +1106,7 @@ def stair_used(st, s, storeys, floor=None) -> bool:
 #: stair forms: ช่วงตรง · ตัว L (เลี้ยว 90° ที่ชานพัก) · สองช่วง (กลับทาง 180°)
 STAIR_TYPES = {"straight": "บันไดช่วงตรง", "L": "บันไดตัว L (ชานพักเลี้ยว 90°)",
                "U": "บันไดสองช่วง (ชานพักกลับทาง)"}
-STAIR_GAP = 0.10                       # the well between the two flights of a U stair
+STAIR_GAP = 0.0                        # the two flights of a U stair joined, one concrete mass (owner, 1 Dec «ต้องเชื่อมต่อแบบนี้»)
 
 
 def stair_type(st) -> str:
