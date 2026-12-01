@@ -148,9 +148,22 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
     ytb, ybb = ytopbeam - cv, yb + cv
     sh.line((x - 1.5, ytb), (x + total * k + 1.5, ytb), "rebar", 0.45)          # top corner bars, through
     sh.line((x - 1.5, ybb), (x + total * k + 1.5, ybb), "rebar", 0.45)          # bottom corner bars, through
-    for xe in (x - 1.5, x + total * k + 1.5):                                     # end hooks down / up
-        sh.line((xe, ytb), (xe, ytb - min(4.0, hmax * k * 0.5)), "rebar", 0.45)
-        sh.line((xe, ybb), (xe, ybb + min(4.0, hmax * k * 0.5)), "rebar", 0.45)
+    # the outer ends (owner, 1 Dec «เหล็กเสริมในปลายคานต้องลงมาอีก»): the top bars turn down to the
+    # bottom bars, the bottom bars up 12 d — R.beam_end_leg, as the 3-D and the cutting list
+    from core import wanic_rc as R
+    ends_txt = []
+    for xe, (a_, b__, m_, _z_), sg in ((x - 1.5, spans[0], 1), (x + total * k + 1.5, spans[-1], -1)):
+        sp_ = lib.get(m_, {})
+        hh_ = float(sp_.get("h", 0.4))
+        tb_ = R.parse_bar(sp_.get("top") or "2-DB12") or R.parse_bar("2-DB12")
+        bb_ = R.parse_bar(sp_.get("bot") or "2-DB12") or R.parse_bar("2-DB12")
+        lt, lb = R.beam_end_leg(tb_, hh_), R.beam_end_leg(bb_, hh_, top=False)
+        sh.line((xe, ytb), (xe, max(ytb - lt * k, ybb + 0.4)), "rebar", 0.45)
+        sh.line((xe + sg * 0.9, ybb), (xe + sg * 0.9, min(ybb + lb * k, ytb - 0.4)), "rebar", 0.45)
+        ends_txt.append((lt, lb))
+    lt, lb = max(e_[0] for e_ in ends_txt), max(e_[1] for e_ in ends_txt)
+    sh.text((x0 + 75, ytop), f"ปลายคานริม: เหล็กบนงอลง {lt:.2f} ม. · เหล็กล่างงอขึ้น {lb:.2f} ม. (มยผ. 1103-52)",
+            2.0, "left", "rebar")
     # the owner (25 พ.ย. 69): the drawing follows the calc book — it takes every top and
     # bottom bar of the beam's settings at L, M and R, so every bar runs the whole span
     for (a, b_, m, _z) in spans:

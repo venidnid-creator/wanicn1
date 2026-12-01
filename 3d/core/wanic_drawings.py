@@ -1341,6 +1341,21 @@ def a_fence(sh, E, fc):
     ], 2.2, 50)
 
 
+def _site_outfall(sh, v, E):
+    """The drain out of the lot on the site plan: the pipe (dashed), the last manhole, its note."""
+    from core import wanic_mep as M
+    of = M.outfall(E, E["settings"])
+    if not of:
+        return
+    sh.line(v(*of["start"]), v(*of["mh"]), "dim", 0.35, True)
+    sh.line(v(*of["mh"]), v(*of["end"]), "dim", 0.35, True)
+    q0, q1 = v(of["mh"][0] - 0.3, of["mh"][1] - 0.3), v(of["mh"][0] + 0.3, of["mh"][1] + 0.3)
+    sh.rect(q0[0], q0[1], q1[0], q1[1], "wall", 0.3)
+    sh.line(q0, q1, "wall", 0.15)
+    p_ = v(*of["mh"])
+    sh.text((p_[0] + 2.5, p_[1] + 1.6), "บ่อพักสุดท้าย → ท่อสาธารณะ", 1.9, "left", "dim")
+
+
 def a_site(sh, E, info):
     from core import wanic_site as SI
     if E.get("_data") is not None and SI.lot_of(E["_data"]):
@@ -1383,6 +1398,7 @@ def a_site(sh, E, info):
     from core import wanic_mep as M
     for a, b in M._outline([(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rl]) or ():
         sh.line(v(*a), v(*b), "roof", 0.18, True)
+    _site_outfall(sh, v, E)
     dim_chain(sh, v, [lot[0], bx[0]], bx[1] + (bx[3] - bx[1]) / 2, "x")
     dim_chain(sh, v, [bx[2], lot[2]], bx[1] + (bx[3] - bx[1]) / 2, "x")
     dim_chain(sh, v, [lot[1], bx[1]], bx[0] + (bx[2] - bx[0]) / 2, "y")
@@ -1483,6 +1499,7 @@ def a_site_lot(sh, E, info):
     for a, b in M._outline([(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rl]) or ():
         sh.line(v(*a), v(*b), "roof", 0.18, True)
     bx = bbox(E)
+    _site_outfall(sh, v, E)
     bw_mm = (bx[2] - bx[0]) * k
     sh.text(v((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2), f"อาคาร {E['n']} ชั้น", 2.8 if bw_mm > 30 else 1.8,
             "center", "text", True)

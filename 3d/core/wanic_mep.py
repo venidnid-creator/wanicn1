@@ -1495,6 +1495,40 @@ def outside_members(E, s):
               ("รายการ BOQ", "หมวด 14 งานภายนอก")], "IfcDistributionChamberElement")
     if g is not None:
         out.append((g, "manhole"))
+    of = outfall(E, s)
+    if of:
+        for p_, q_, nm in ((of["start"], of["mh"], "จากบ่อพักรอบอาคารถึงบ่อพักสุดท้าย"),
+                           (of["mh"], of["end"], "จากบ่อพักสุดท้ายลงท่อระบายน้ำสาธารณะ")):
+            L_ = math.dist(p_, q_)
+            ux, uy = (q_[0] - p_[0]) / L_, (q_[1] - p_[1]) / L_
+            e_ = mh / 2 + 0.10
+            path = [(p_[0] + ux * e_, p_[1] + uy * e_, zc - 0.05),
+                    (q_[0] - (ux * e_ if q_ is of["mh"] else 0.0), q_[1] - (uy * e_ if q_ is of["mh"] else 0.0), zc - 0.12)]
+            g = P.build_member({"family": "pipe", "params": {"D": 300.0, "t": 40.0}, "path": path, "anchor": "c",
+                                "ifc": "IfcPipeSegment",
+                                "name": f"ท่อระบายน้ำ ค.ส.ล. Ø 0.30 ม. {nm} · ยาว {math.dist(path[0], path[1]):.2f} ม."})
+            if isinstance(g, str) or g is None:
+                continue
+            g.material = {"color": COL["concrete"]}
+            B._tag(g, "structure", "drain_pipe", "ท่อระบายน้ำออกนอกที่ดิน",
+                   [("ชนิด", "ท่อระบายน้ำ ค.ส.ล. Ø 0.30 ม. ลาด 1:200"), ("แนว", nm),
+                    ("รายการ BOQ", "หมวด 14 งานภายนอก")])
+            out.append((g, "drain_pipe"))
+        hx, hy = of["mh"]
+        t = 0.10
+        z0, z1 = gl - 1.15, gl - 0.05
+        boxes = [(hx - mh / 2 - t, hy - mh / 2 - t, z0, hx + mh / 2 + t, hy - mh / 2, z1, "concrete"),
+                 (hx - mh / 2 - t, hy + mh / 2, z0, hx + mh / 2 + t, hy + mh / 2 + t, z1, "concrete"),
+                 (hx - mh / 2 - t, hy - mh / 2, z0, hx - mh / 2, hy + mh / 2, z1, "concrete"),
+                 (hx + mh / 2, hy - mh / 2, z0, hx + mh / 2 + t, hy + mh / 2, z1, "concrete"),
+                 (hx - mh / 2, hy - mh / 2, z0, hx + mh / 2, hy + mh / 2, z0 + 0.10, "concrete"),
+                 (hx - mh / 2, hy - mh / 2, z1 - 0.04, hx + mh / 2, hy + mh / 2, z1, "drain")]
+        g = _box(B, "บ่อพักสุดท้าย ค.ส.ล. 0.60×0.60 ม. ก่อนลงท่อสาธารณะ", "manhole", boxes,
+                 [("ชนิด", "บ่อพัก ค.ส.ล. ภายใน 0.60×0.60 ม. ฝาตะแกรงเหล็ก — เก็บตัวอย่าง/ดักตะกอนก่อนระบายออก"),
+                  ("ตำแหน่ง", "ในเขตที่ดิน ห่างแนวเขต 0.80 ม. ด้านถนน"), ("รายการ BOQ", "หมวด 14 งานภายนอก")],
+                 "IfcDistributionChamberElement")
+        if g is not None:
+            out.append((g, "manhole"))
     return out
 
 
@@ -1515,6 +1549,52 @@ def ring_length(E, s) -> tuple:
         for k in range(n + 1):
             holes.add((round(a[0] + (b[0] - a[0]) * k / n, 4), round(a[1] + (b[1] - a[1]) * k / n, 4)))
     return sum(math.dist(a, b) for a, b in ring), len(holes)
+
+
+def outfall(E, s) -> dict | None:
+    """ท่อระบายน้ำออกนอกอาคาร (owner's list item 28): from the drain ring's manhole nearest the road,
+    a Ø 0.30 m pipe to the last manhole (บ่อพักสุดท้าย) 0.80 m inside the lot line, then on through
+    the lot line into the public drain — no water leaves the lot without a last manhole to sample and
+    clean (กฎกระทรวงฯ การระบายน้ำทิ้ง). {"start", "mh", "end", "len_in" (ring → last manhole),
+    "len_out" (last manhole → public drain)} in the building's frame; the lot is the deed's when given
+    (its road edge), else the drawn lot's front."""
+    from core import wanic_fence as FE
+    from core import wanic_site as SI
+    data = E.get("_data")
+    lib = E["lib"]
+    half = float(lib["C1"]["b"]) / 2
+    rooms = E["floors"][0]["rooms"]
+    if not rooms:
+        return None
+    face = [(float(r["x"]) - half, float(r["y"]) - half, float(r["x"]) + float(r["w"]) + half,
+             float(r["y"]) + float(r["d"]) + half) for r in rooms]
+    d = max(float(s.get("drain_off", 1.5) or 0.0), 0.4)
+    ring = _outline(_close_notches([(a - d, b - d, c + d, e_ + d) for a, b, c, e_ in face]))
+    if not ring:
+        return None
+    holes = []
+    for a, b in ring:
+        L = math.dist(a, b)
+        n = max(1, math.ceil(L / 6.0 - 1e-9))
+        holes += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1)]
+    lot = SI.lot_of(data) if data is not None else None
+    if lot:
+        e = next(e for e in SI.checks(data, E)["edges"] if e["road"])
+        ra, rb, out_n = e["a"], e["b"], e["out"]
+    else:
+        (x0, y0, x1, y1), _bx = FE.lot_of(data) if data is not None else ((0, -5, 10, 10), None)
+        ra, rb, out_n = (x0, y0), (x1, y0), (0.0, -1.0)
+
+    def foot(p):
+        return SI._seg_dist(p, ra, rb)
+    start = min(holes, key=lambda p: foot(p)[0])
+    dist, f = foot(start)
+    if dist < 1.2:
+        return None
+    mh = (f[0] - out_n[0] * 0.80, f[1] - out_n[1] * 0.80)
+    end = (f[0] + out_n[0] * 0.50, f[1] + out_n[1] * 0.50)      # into the public drain
+    return {"start": start, "mh": mh, "end": end, "lot_pt": f,
+            "len_in": max(math.dist(start, mh) - 0.80, 0.0), "len_out": max(math.dist(mh, end) - 0.40, 0.0)}
 
 
 def walk_area(E, s) -> float:
@@ -1725,6 +1805,16 @@ def bill(data, E, add, labour) -> None:
     add(g, "บ่อพัก ค.ส.ล. ขนาด 0.60×0.60 ม. พร้อมฝาตะแกรง", pits, "บ่อ",
         mat_key="บ่อพัก คสล. 0.60×0.60 ม. (พร้อมฝา)", basis="ทุกมุม และทุกระยะไม่เกิน 6 ม.",
         ref="งานระบายน้ำภายนอก", note=unlisted)
+    of = outfall(E, s)
+    if of:
+        add(g, "ท่อระบายน้ำ ค.ส.ล. Ø 0.30 ม. ออกนอกที่ดิน (บ่อพักรอบอาคาร → บ่อพักสุดท้าย → ท่อสาธารณะ)",
+            of["len_in"] + of["len_out"], "ม.", mat_key="ท่อ คสล. Ø 0.30 ม. (มอก.)",
+            basis=f"{of['len_in']:.2f} + {of['len_out']:.2f} ม. ลาด 1:200", ref="งานระบายน้ำภายนอก", note=unlisted)
+        add(g, "บ่อพักสุดท้าย ค.ส.ล. 0.60×0.60 ม. ก่อนลงท่อสาธารณะ", 1, "บ่อ",
+            mat_key="บ่อพัก คสล. 0.60×0.60 ม. (พร้อมฝา)", basis="ในเขตที่ดิน ห่างแนวเขต 0.80 ม.",
+            ref="งานระบายน้ำภายนอก", note=unlisted)
+        add(g, "เจาะ/เชื่อมต่อท่อระบายน้ำสาธารณะ (ขออนุญาตท้องถิ่น)", 1, "จุด",
+            mat_key="ค่าเชื่อมต่อท่อสาธารณะ", basis="1 จุด", ref="งานระบายน้ำภายนอก", note=unlisted)
     walk_w = max(float(s.get("walk_w", 1.0) or 0.0), 0.0)
     if walk_w > 0.05:
         wa = walk_area(E, s)

@@ -2588,9 +2588,11 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     sh.line(P(b / 2, zt), P(b / 2, top), "cut", 0.45)
     sh.line(P(-b / 2 - 0.05, top), P(b / 2 + 0.05, top + 0.06), "cut", 0.25)
     c = 0.035
+    mb = R.parse_bar(stsp.get("main") or "4-DB12") or R.parse_bar("4-DB12")
+    leg = R.foot_leg(mb, w / 2 - b / 2 - 0.075)        # = the 3-D, the take-off, the cutting list
     for uu in (-b / 2 + c, b / 2 - c):
         sh.line(P(uu, top), P(uu, zt - t + 0.075), "rebar", 0.35)
-        sh.line(P(uu, zt - t + 0.075), P(uu + (0.25 if uu > 0 else -0.25), zt - t + 0.075), "rebar", 0.35)
+        sh.line(P(uu, zt - t + 0.075), P(uu + (leg if uu > 0 else -leg), zt - t + 0.075), "rebar", 0.35)
     z_ = zt - 0.05
     while z_ > zt - t + 0.1:
         sh.line(P(-b / 2 + 0.02, z_), P(b / 2 - 0.02, z_), "rebar", 0.15)
@@ -2650,6 +2652,8 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     labels = [((b / 2, (top + zt) / 2), "ตอม่อ ดูขยายเสา"),
               ((w / 2 - cov - 0.02, zr - 0.02), f"เหล็กรัดรอบ {ring} มม."),
               ((w / 2 - cov, zb + cov + hook * 0.6), "งอขึ้นปลายเหล็กตะแกรง"),
+              ((b / 2 - 0.035 + leg * 0.7, zb + 0.075), f"เหล็กยืนตอม่องอฉาก {leg:.2f} ม. "
+               f"({'12d' if leg > 0.30 + 1e-6 else 'ไม่น้อยกว่า 0.30'})"),
               ((w / 2 - cov - 0.05, zb + cov + 0.02), f"เหล็กตะแกรง {D._bars(sp.get('bars'))[1]} มม.@{R.spacing(D._bars(sp.get('bars'))[3] or 0.15)} 2 ทาง"),
               ((w / 2, zb - lean / 2), f"คอนกรีตหยาบ 1:3:5 หนา {lean:.2f} ม."),
               ((w / 2, zb - lean - sand / 2), f"ทรายหยาบอัดแน่น หนา {sand:.2f} ม.")]
@@ -2755,7 +2759,8 @@ def combined_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     us = sorted(((ax_ if along_x else ay_) - (ft["x"] if along_x else ft["y"]),
                  (bx_ if along_x else by_) - (ft["x"] if along_x else ft["y"])))
     st = next((s_ for s_ in E["stumps"] if (round(s_["x"], 3), round(s_["y"], 3)) == (ax_, ay_)), None)
-    b = float(lib.get(st["mark"] if st else "PC1", {}).get("b", 0.2))
+    stsp = lib.get(st["mark"] if st else "PC1", {})
+    b = float(stsp.get("b", 0.2))
     gl = float(E.get("GL", 0.0))
     zt = ft["z1"] - gl
     lean, sand = float(sp.get("lean", 0.05)), float(sp.get("sand", 0.05))
@@ -2774,7 +2779,9 @@ def combined_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         sh.line(P(u0 - b / 2 - 0.05, top), P(u0 + b / 2 + 0.05, top + 0.06), "cut", 0.25)
         for uu in (u0 - b / 2 + 0.035, u0 + b / 2 - 0.035):
             sh.line(P(uu, top), P(uu, zb + 0.075), "rebar", 0.35)
-            sh.line(P(uu, zb + 0.075), P(uu + (0.25 if uu > u0 else -0.25), zb + 0.075), "rebar", 0.35)
+            mb_ = R.parse_bar(stsp.get("main") or "4-DB12") or R.parse_bar("4-DB12")
+            lg_ = R.foot_leg(mb_)
+            sh.line(P(uu, zb + 0.075), P(uu + (lg_ if uu > u0 else -lg_), zb + 0.075), "rebar", 0.35)
     sh.rect(*P(-Lg / 2, zb), *P(Lg / 2, zt), "cut", 0.5)
     _stipple(sh, P(-Lg / 2, zb), P(Lg / 2, zt))
     sh.rect(*P(-Lg / 2 - 0.05, zb - lean), *P(Lg / 2 + 0.05, zb), "cut", 0.25)
@@ -2903,9 +2910,10 @@ def footing_notes(sh, E, marks, x, y, stacked=False):
         "2. ก่อนเทคอนกรีตฐานราก ให้บดอัดดินก้นหลุม รองด้วยทรายหยาบอัดแน่น หนา 0.05 ม. "
         "และคอนกรีตหยาบ 1:3:5 หนา 0.05 ม.",
         "3. ระยะหุ้มคอนกรีตเหล็กตะแกรงฐานราก 7.5 ซม. ปลายเหล็กงอขอ 90 องศา",
-        "4. เหล็กยืนตอม่อ งอฉากวางบนเหล็กตะแกรงยาวไม่น้อยกว่า 0.25 ม.",
+        "4. เหล็กยืนตอม่อ งอฉาก 90 องศา วางบนเหล็กตะแกรง ยาวไม่น้อยกว่า 12 เท่าของขนาดเหล็ก "
+        "และไม่น้อยกว่า 0.30 ม. (มยผ. 1103-52)",
         "5. ตำแหน่งและระดับฐานรากให้ตรวจสอบกับแปลนฐานรากและสภาพหน้างาน",
-        "6. เหล็กรัดรอบฐานราก วางรอบขอบบนฐานราก ทาบต่อไม่น้อยกว่า 40 เท่าของขนาดเหล็ก",
+        f"6. เหล็กรัดรอบฐานราก วางรอบขอบบนฐานราก ทาบต่อไม่น้อยกว่า {R.LAP_D.get(R.DB_GRADE, 36)} เท่าของขนาดเหล็ก",
     ], 2.5, 50 if stacked else 90)
 
 
