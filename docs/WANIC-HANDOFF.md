@@ -509,3 +509,4 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - Free beams / cantilevers: `FR.beam_bar_pieces` → 3-D, take-off, cutting list, BOQ (top bars anchored back `R.lap_length`, tip legs, 2h stirrups at the root).
 - Ridge: `dbl_ridge` counted (S, I, weight × 2) with deflection; `AU.roof_fixes` in the auto design (same size laid double first, else the lightest single/double).
 - AI 1970: «ผู้ออกแบบกรอกความหนาเอง» — `V.AI_USER_LAYERS` (t_ac, t_base, t_sub, t_sel); equals the owner's Excel (8/20/15/20 → 18.00/23.56/30.22).
+- 2026.12.01.2 PUBLISHED (owner «เผยแพร่ทุกเวอร์ชั่น», 1 Dec): run 46649031414, release v2026.12.01.2 (latest); no sign-in from this release on.
