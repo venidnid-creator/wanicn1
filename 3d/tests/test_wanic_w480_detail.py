@@ -914,7 +914,9 @@ def test_bath_section_safety_septic_and_3d_picture():
     assert any("ท่อระบายอากาศ" in t for t in sn.texts())
     assert any("ตารางเลือกขนาดถังบำบัด" in t for t in sn.texts())
     sec = [s for s in sheets if s.title.startswith("รูปตัด ")]
-    assert any(any(t.startswith("จันทัน ") for t in s.texts()) for s in sec)      # the roof members named
+    # the roof named: its members, or — the simple architects' section (default since 27 Nov) —
+    # «โครงหลังคา ดูแบบวิศวกรรมโครงสร้าง»
+    assert any(any(t.startswith("จันทัน ") or t.startswith("โครงหลังคา ดูแบบ") for t in s.texts()) for s in sec)
 
 
 def test_two_openings_at_one_place_still_draw():

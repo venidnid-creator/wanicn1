@@ -1139,6 +1139,23 @@ def compute(data, gate: bool = False) -> dict:
         bill.add(g, f"ประตูรั้วบานเลื่อน กว้าง {fq['gate_w']:.2f} ม. (เหล็กกล่อง + แผ่นเหล็ก 4 มม. + ล้อ Ø3\" + "
                     "ราง + กลอน)", 1, "ชุด", mat_key="ประตูรั้วบานเลื่อน",
                  basis=f"น้ำหนักเหล็กโดยประมาณ {fq['gate_kg']:.0f} กก.", note="กรอกราคาชุดในฐานข้อมูลราคา")
+    # ห้องหน้าบ้าน (owner, 30 Nov): the entry steps and the railings, the lines the 3-D draws
+    from core import wanic_porch as PO
+    pq = PO.quantities(data)
+    if pq["rooms"]:
+        g = "external"
+        if pq["steps"]:
+            concrete(g, f"บันไดขึ้นหน้าบ้าน ({pq['risers']} ลูกตั้ง)", pq["conc"],
+                     f"ขั้นบันไดตัน กว้าง × ลูกนอน {PO.GOING:.2f} ม. × สูงถึงดิน")
+            formwork(g, "บันไดขึ้นหน้าบ้าน", pq["form"], "ข้างขั้นบันได 2 ด้าน + ลูกตั้ง")
+            bill.add(g, "บันไดขึ้นหน้าบ้าน: ปูกระเบื้องลูกนอน-ลูกตั้ง", pq["tread_area"], "ตร.ม.",
+                     mat_key="กระเบื้องปูพื้นภายนอก (กันลื่น)", basis="ลูกนอน + ลูกตั้ง ทุกขั้น",
+                     ref="ว480 งานปูกระเบื้อง", note="ราคาต่อ ตร.ม.")
+        if pq["rail"]:
+            bill.add(g, "ราวกันตก/ราวจับหน้าบ้าน เหล็กกล่องดำ สูง 0.90 ม. (ราว 2\"x2\" ซี่ 1\"x1\" @0.12 ม.) "
+                        "พร้อมทาสี", pq["rail"], "ม.", mat_key="ราวกันตกเหล็กกล่อง (ม.)",
+                     basis="ยาวตามขอบที่เปิดโล่ง + ราวจับบันได 2 ข้าง", ref="ว480 1.11.1",
+                     note="ราคาต่อเมตร รวมติดตั้ง")
     # Formwork labour tier by the project's total formwork area.
     tier = "1.8.1a" if form_total[0] >= 5000 else "1.8.1b"
     for ln in bill.lines:

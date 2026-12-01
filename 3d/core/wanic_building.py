@@ -308,7 +308,7 @@ WET_WORDS = ("ห้องน้ำ", "ห้องส้วม", "ส้วม"
 
 #: ทางเดินโล่ง (the owner: no wall across an open way) — spaces open to the
 #: outside on their own edges, and spaces that flow into each other inside
-OPEN_OUT_WORDS = ("ระเบียง", "ที่จอดรถ", "โรงรถ", "ชานบ้าน", "ทางเดินภายนอก", "ลานซักล้าง", "ซักล้าง")
+OPEN_OUT_WORDS = ("ระเบียง", "ที่จอดรถ", "โรงรถ", "ชานบ้าน", "หน้าบ้าน", "ทางเดินภายนอก", "ลานซักล้าง", "ซักล้าง")
 OPEN_IN_WORDS = ("ทางเดิน", "โถง", "บันได", "ชานพัก")
 FLOW_WORDS = ("นั่งเล่น", "รับแขก", "รับประทานอาหาร", "ทานข้าว")
 
@@ -586,7 +586,7 @@ def elements(data) -> dict:
     floors, _skipped = stacked(data)
     n = len(floors)
     H = float(s["floor_h"])
-    E = {"footings": [], "stumps": [], "columns": [], "beams": [],
+    E = {"_data": data, "footings": [], "stumps": [], "columns": [], "beams": [],
          "slabs": [], "walls": [], "openings": [], "stairs": [],
          "fixtures": [], "n": n,
          "H": H, "lib": lib, "settings": s, "floors": floors, "free": {"beams": [], "columns": [], "walls": []}}
@@ -5741,6 +5741,11 @@ def build(data, parts=("structure", "roof")):
         groups += fg
         if fg:
             count["fence"] = len(fg)
+        from core import wanic_porch as PO                 # ห้องหน้าบ้าน: entry steps + railings
+        pg = PO.members(data)
+        groups += pg
+        if pg:
+            count["porch"] = len(pg)
     if "roof" in parts:
         g, c = roof_members(data)
         groups += g

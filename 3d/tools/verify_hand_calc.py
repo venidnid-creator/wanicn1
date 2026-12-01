@@ -11,6 +11,9 @@ from core import wanic_advice as AD, wanic_building as B, wanic_calc as C, wanic
 HERE = os.path.dirname(os.path.abspath(__file__))
 d = B.default_data()
 RC.apply_grid(d, [4.9, 4.9], [4.9, 2.0], 2)
+# the hand formulas are those of a spread footing: chosen so (auto would put these crowded
+# footings on I piles since 30 Nov — the owner's rule by the soil)
+d["foundation"] = "spread"
 AD.apply_fixes(d)
 # the hand formulas are those of a single spread footing: the footings that the design joins
 # into a combined footing (ข12, overlapping) are checked here each on its own

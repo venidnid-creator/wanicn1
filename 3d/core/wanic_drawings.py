@@ -943,6 +943,31 @@ def draw_stairs(sh, v, E, k, numbers=True):
         sd = float(f0.get("w", 1.0)) * 0.27
         q = v(px + dx * g0 * 1.0 + dy * sd, py + dy * g0 * 1.0 - dx * sd)
         masked_text(sh, (q[0], q[1] - 0.9), "ขึ้น", 2.1)
+    # ห้องหน้าบ้าน: its entry steps (treads, «ขึ้น», the count) and the railings (owner, 30 Nov)
+    from core import wanic_porch as PO
+    for po in (PO.porch_of(E["_data"]) if E.get("_data") else []):
+        if po["floor"] != k:
+            continue
+        for a_, b_ in po["rails"]:
+            for off in (-0.025, 0.025):
+                dx_, dy_ = (0.0, off) if abs(a_[1] - b_[1]) < 1e-9 else (off, 0.0)
+                sh.line(v(a_[0] + dx_, a_[1] + dy_), v(b_[0] + dx_, b_[1] + dy_), "wall", 0.18)
+        st_ = po["steps"]
+        if st_:
+            (mx_, my_), (ea, eb, nrm) = st_["mid"], st_["edge"]
+            L_ = math.dist(ea, eb) or 1.0
+            u_ = ((eb[0] - ea[0]) / L_, (eb[1] - ea[1]) / L_)
+            hw = st_["w"] / 2
+            for j in range(0, st_["n"]):
+                d_ = j * st_["g"]
+                p_ = (mx_ + nrm[0] * d_, my_ + nrm[1] * d_)
+                sh.line(v(p_[0] - u_[0] * hw, p_[1] - u_[1] * hw), v(p_[0] + u_[0] * hw, p_[1] + u_[1] * hw), "wall", 0.25)
+            for sd in (-1, 1):
+                q0 = (mx_ + u_[0] * hw * sd, my_ + u_[1] * hw * sd)
+                q1 = (q0[0] + nrm[0] * st_["run"], q0[1] + nrm[1] * st_["run"])
+                sh.line(v(*q0), v(*q1), "wall", 0.25)
+            tq = v(mx_ + nrm[0] * st_["run"] * 0.5, my_ + nrm[1] * st_["run"] * 0.5)
+            masked_text(sh, (tq[0], tq[1] - 0.9), f"ขึ้น {st_['n']} ขั้น", 2.0)
     # upstairs: the stair below seen through its opening (ช่องบันได) and the
     # guard rail round the opening, as the standard upper floor plans
     outline = B.building_outline(E)
