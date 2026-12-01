@@ -329,17 +329,117 @@ TEXT["zh-TW"] = dict(
     support="支持開發者：", copy="複製帳號", copied="已複製 ✓", thanks="感謝您的使用與支持", update="↻ 重新整理",
     missing="安裝資料夾中找不到程式 — 請重新安裝 WANICNSURVEY",
     cannot="WANICNSURVEY 目前無法開啟此類檔案", open_title="開啟檔案")
+#: six more (owner's list): Spanish, Russian, American English, Japanese, Singapore, Malaysia
+TEXT["es"] = dict(
+    suite="2027 · Suite de Topografía · Dibujo · Diseño", ready="Listo · versión {v}", theme="Tema",
+    hero="De las estacas topográficas a los planos de obra y las cantidades",
+    hero_sub="Topografía, dibujo 2D, modelado 3D, diseño de estructuras de hormigón armado con su armadura "
+             "y cómputo de cantidades (BOQ) en una sola suite",
+    start="Nuevo proyecto  →", new="NUEVO", open="Abrir archivo…", drop="Puede arrastrar archivos a esta ventana",
+    link_title="Un modelo, todos los resultados",
+    link_sub="Los planos 2D, el modelo 3D y el presupuesto de cantidades salen de los mismos datos",
+    recent="Archivos recientes", no_recent="Aún no hay archivos — elija una tarjeta o «Abrir archivo…»",
+    nav=["Inicio", "Dibujo 2D", "Modelo 3D", "Diseño estructural HA", "Diseño de carreteras",
+         "Cómputos / BOQ", "Abrir archivo", "Estadísticas de usuarios"],
+    cards=[("Dibujo 2D", "Plantas, alzados, cortes, topografía, terreno, curvas de nivel, corte y relleno"),
+           ("Modelo 3D", "Modelado empujar/tirar, diseño de edificios, cubiertas tipo, medición y renders"),
+           ("Diseño estructural HA", "Ejes, zapatas, pilotes, pedestales, columnas, vigas y losas hasta la "
+                                     "cubierta, con armadura y cantidades"),
+           ("Diseño de carreteras", "Trazado, perfiles longitudinales y transversales, corte y relleno, "
+                                    "capas de pavimento, planos tipo")],
+    dev="Desarrollador", dev_role="Ingeniero topógrafo", stats="Estadísticas de usuarios",
+    contact="Contactar al desarrollador", line="Escanee para agregar en LINE", free="Uso gratuito, sin licencia",
+    support="Para apoyar al desarrollador:", copy="Copiar número de cuenta", copied="Copiado ✓",
+    thanks="Gracias por usarlo y apoyarlo", update="↻ Actualizar",
+    missing="El programa no está en la carpeta de instalación — reinstale WANICNSURVEY",
+    cannot="WANICNSURVEY aún no puede abrir este tipo de archivo", open_title="Abrir archivo")
+TEXT["ru"] = dict(
+    suite="2027 · Геодезия · Черчение · Проектирование", ready="Готово · версия {v}", theme="Тема",
+    hero="От геодезических пунктов до рабочих чертежей и объёмов работ",
+    hero_sub="Геодезия, 2D-черчение, 3D-моделирование, расчёт железобетонных конструкций с армированием "
+             "и подсчёт объёмов (BOQ) в одном пакете",
+    start="Новый проект  →", new="НОВОЕ", open="Открыть файл…", drop="Файлы можно перетащить в это окно",
+    link_title="Одна модель — все результаты",
+    link_sub="2D-чертежи, 3D-модель и ведомость объёмов строятся из одних и тех же данных",
+    recent="Последние файлы", no_recent="Файлов пока нет — выберите карточку или «Открыть файл…»",
+    nav=["Главная", "2D-черчение", "3D-модель", "Расчёт ЖБ конструкций", "Проектирование дорог",
+         "Объёмы / BOQ", "Открыть файл", "Статистика пользователей"],
+    cards=[("2D-черчение", "Планы, фасады, разрезы, съёмка, рельеф, горизонтали, выемки и насыпи"),
+           ("3D-модель", "Моделирование вытягиванием, проект здания, типовые кровли, измерения и визуализация"),
+           ("Расчёт ЖБ конструкций", "Оси, фундаменты, сваи, подколонники, колонны, балки и плиты до "
+                                     "стропил, с армированием и объёмами"),
+           ("Проектирование дорог", "Трасса, продольный и поперечные профили, выемки и насыпи, "
+                                    "дорожная одежда, типовые чертежи")],
+    dev="Разработчик", dev_role="Инженер-геодезист", stats="Статистика пользователей",
+    contact="Связаться с разработчиком", line="Сканируйте, чтобы добавить в LINE",
+    free="Бесплатно, без лицензионных платежей", support="Поддержать разработчика:",
+    copy="Скопировать номер счёта", copied="Скопировано ✓", thanks="Спасибо за использование и поддержку",
+    update="↻ Обновить", missing="Программа не найдена в папке установки — переустановите WANICNSURVEY",
+    cannot="WANICNSURVEY пока не открывает файлы этого типа", open_title="Открыть файл")
+TEXT["en-US"] = dict(TEXT["en"], suite="2027 · Survey · Drafting · Design Suite",
+                     free="Free to use, no license fee", update="↻ Refresh numbers",
+                     bank="Krungsri Bank (Bank of Ayudhya), Lotus Thalang branch, Phuket, Thailand")
+TEXT["ja"] = dict(
+    suite="2027 · 測量・作図・設計ソフトウェア", ready="準備完了 · バージョン {v}", theme="テーマ",
+    hero="測量杭から施工図・数量まで",
+    hero_sub="測量、2D作図、3Dモデリング、鉄筋コンクリート構造設計（配筋含む）、数量拾い（BOQ）を一つのソフトで",
+    start="新規プロジェクト  →", new="新規", open="ファイルを開く…", drop="このウィンドウにファイルをドロップできます",
+    link_title="一つのモデルから全ての成果を", link_sub="2D図面・3Dモデル・数量表は同じデータから作られます",
+    recent="最近のファイル", no_recent="ファイルはまだありません — 上のカードか「ファイルを開く…」を選択",
+    nav=["ホーム", "2D作図", "3Dモデル", "RC構造設計", "道路設計", "数量拾い / BOQ", "ファイルを開く", "利用者統計"],
+    cards=[("2D作図", "平面図・立面図・断面図・測量・地形・等高線・切土盛土"),
+           ("3Dモデル", "プッシュ/プル造形、建物設計、標準屋根、計測、パース"),
+           ("RC構造設計", "通り芯・基礎・杭・基礎柱・柱・梁・スラブから小屋組まで、配筋と数量付き"),
+           ("道路設計", "線形、縦断・横断図、切土盛土、舗装構成、標準図")],
+    dev="開発者", dev_role="測量技師", stats="利用者統計",
+    contact="開発者に連絡", line="LINEで友だち追加", free="無料で利用可能、ライセンス料なし",
+    support="開発者を支援：", copy="口座番号をコピー", copied="コピーしました ✓",
+    thanks="ご利用とご支援に感謝します", update="↻ 更新",
+    missing="インストールフォルダにプログラムがありません — WANICNSURVEY を再インストールしてください",
+    cannot="WANICNSURVEY はこの種類のファイルをまだ開けません", open_title="ファイルを開く")
+TEXT["en-SG"] = dict(TEXT["en"], suite="2027 · Survey · Drafting · Design suite (Singapore)",
+                     hero_sub="Survey, 2D drafting, 3D modelling, reinforced-concrete design with rebar and "
+                              "quantity take-off (BQ) in one suite",
+                     nav=["Home", "2D drafting", "3D model", "RC structure design", "Road design",
+                          "Take-off / BQ", "Open file", "User statistics"])
+TEXT["ms"] = dict(
+    suite="2027 · Suite Ukur · Lukisan · Reka Bentuk", ready="Sedia · versi {v}", theme="Tema",
+    hero="Dari tanda ukur ke lukisan pembinaan dan kuantiti kerja",
+    hero_sub="Ukur, lukisan 2D, model 3D, reka bentuk struktur konkrit bertetulang berserta tetulang "
+             "dan pengiraan kuantiti (BQ) dalam satu suite",
+    start="Projek baharu  →", new="BAHARU", open="Buka fail…", drop="Fail boleh diseret ke tetingkap ini",
+    link_title="Satu model, semua hasil",
+    link_sub="Lukisan 2D, model 3D dan senarai kuantiti datang daripada data yang sama",
+    recent="Fail terkini", no_recent="Belum ada fail — pilih kad di atas atau «Buka fail…»",
+    nav=["Utama", "Lukisan 2D", "Model 3D", "Reka bentuk struktur konkrit", "Reka bentuk jalan",
+         "Kuantiti / BQ", "Buka fail", "Statistik pengguna"],
+    cards=[("Lukisan 2D", "Pelan, pandangan, keratan, ukur, topografi, kontur, potong dan tambak"),
+           ("Model 3D", "Pemodelan tolak-tarik, reka bentuk bangunan, bumbung piawai, ukuran dan perspektif"),
+           ("Reka bentuk struktur konkrit", "Grid, asas, cerucuk, tiang pendek, tiang, rasuk dan papak hingga "
+                                            "kekuda bumbung, dengan tetulang dan kuantiti"),
+           ("Reka bentuk jalan", "Jajaran, keratan memanjang dan melintang, potong dan tambak, lapisan "
+                                 "turapan, lukisan piawai")],
+    dev="Pembangun", dev_role="Jurutera ukur", stats="Statistik pengguna",
+    contact="Hubungi pembangun", line="Imbas untuk tambah rakan LINE", free="Percuma, tiada yuran lesen",
+    support="Sokong pembangun:", copy="Salin nombor akaun", copied="Disalin ✓",
+    thanks="Terima kasih kerana menggunakan dan menyokong", update="↻ Muat semula",
+    missing="Program tiada dalam folder pemasangan — pasang semula WANICNSURVEY",
+    cannot="WANICNSURVEY belum boleh membuka jenis fail ini", open_title="Buka fail")
 for _code, _t in TEXT.items():                   # every word: English where a language has none
     for _k, _v in TEXT["en"].items():
         _t.setdefault(_k, _v)
 
 THEME_NAMES = {"blueprint": {"lo": "ບລູພຣິ້ນ", "zh-CN": "蓝图", "zh-TW": "藍圖"},
-               "light": {"lo": "ສະຫວ່າງ", "vi": "Sáng", "id": "Terang", "zh-CN": "浅色", "zh-TW": "淺色"},
-               "dark": {"lo": "ມືດ", "vi": "Tối", "id": "Gelap", "zh-CN": "深色", "zh-TW": "深色"}}
+               "light": {"lo": "ສະຫວ່າງ", "vi": "Sáng", "id": "Terang", "zh-CN": "浅色", "zh-TW": "淺色",
+                         "es": "Claro", "ru": "Светлая", "ja": "ライト", "ms": "Cerah"},
+               "dark": {"lo": "ມືດ", "vi": "Tối", "id": "Gelap", "zh-CN": "深色", "zh-TW": "深色",
+                        "es": "Oscuro", "ru": "Тёмная", "ja": "ダーク", "ms": "Gelap"}}
 
 #: the language menu (ฉ1): code → its own name
 LANGUAGES = [("th", "ไทย"), ("en", "English"), ("lo", "ລາວ"), ("vi", "Tiếng Việt"),
-             ("id", "Bahasa Indonesia"), ("zh-CN", "简体中文"), ("zh-TW", "繁體中文（台灣）")]
+             ("id", "Bahasa Indonesia"), ("zh-CN", "简体中文"), ("zh-TW", "繁體中文（台灣）"),
+             ("es", "Español"), ("ru", "Русский"), ("en-US", "English (US)"), ("ja", "日本語"),
+             ("en-SG", "English (Singapore)"), ("ms", "Bahasa Melayu")]
 
 #: The cards: (tag, program, 3D panel to open, icon path (24×24 stroke), files)
 CARDS = [("2D", "cad", "", "M3 21V3h18v18H3zM3 9h18M9 21V9", "DWG · DXF"),
