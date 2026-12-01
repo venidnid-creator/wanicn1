@@ -1137,6 +1137,15 @@ def compute(data, gate: bool = False) -> dict:
         bill.add(g, f"ประตูรั้วบานเลื่อน กว้าง {fq['gate_w']:.2f} ม. (เหล็กกล่อง + แผ่นเหล็ก 4 มม. + ล้อ Ø3\" + "
                     "ราง + กลอน)", 1, "ชุด", mat_key="ประตูรั้วบานเลื่อน",
                  basis=f"น้ำหนักเหล็กโดยประมาณ {fq['gate_kg']:.0f} กก.", note="กรอกราคาชุดในฐานข้อมูลราคา")
+    # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov) — the studs the 3-D and the calculation use
+    studs = B.gable_studs(data)
+    if studs:
+        kg = sum((st_["zt"] - st_["z0"]) * st_["kg_m"] for st_ in studs)
+        bill.add("roof", "เสาเอ็นผนังหน้าจั่ว เหล็กกล่อง " + " / ".join(sorted({st_["name"] for st_ in studs})) +
+                 " เชื่อมเพลทหัวเสา ทาสีกันสนิม",
+                 round(kg * 1.05, 2), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                 basis=f"{len(studs)} ต้น ยาวรวม {sum(st_['zt'] - st_['z0'] for st_ in studs):.2f} ม. "
+                       "× น้ำหนักต่อเมตร (เผื่อ 5%)", ref="ว480 1.11.1")
     # ห้องหน้าบ้าน (owner, 30 Nov): the entry steps and the railings, the lines the 3-D draws
     from core import wanic_porch as PO
     pq = PO.quantities(data)

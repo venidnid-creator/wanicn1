@@ -1355,6 +1355,29 @@ def analyse(data) -> dict:
         stairs = []
     for dz in stairs:
         out.extend(dz["members"])
+    # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov): the wind on the gable wall it holds, a simple
+    # span from the column head to the rafters; the wall's own weight down its axis (ASD, Fb 0.6Fy)
+    try:
+        from core import wanic_building as B_
+        for st_ in B_.gable_studs(data):
+            h_ = st_["zt"] - st_["z0"]
+            a_, t_ = st_["a"] * 100, st_["t"] * 100                              # cm
+            I_ = (a_ ** 4 - (a_ - 2 * t_) ** 4) / 12.0
+            S_ = I_ / (a_ / 2)
+            A_ = a_ * a_ - (a_ - 2 * t_) ** 2
+            w_ = float(b_["wind"]) * st_["trib"]                               # kg/m along the stud
+            M_ = w_ * h_ * h_ / 8.0                                            # kg·m
+            fy_ = float(b_.get("fy_steel") or 2450.0)
+            Ma = 0.6 * fy_ * S_ / 100.0                                        # kg·m
+            P_ = st_["trib"] * h_ / 2 * 180.0 + st_["kg_m"] * h_                 # the panel + itself
+            Pa = 0.6 * fy_ * A_ * 0.6                                          # a slender post: ⅗ of 0.6Fy·A
+            r_ = max(M_ / Ma if Ma else 9.9, P_ / Pa if Pa else 9.9)
+            out.append(Member("roof", f"เสาเอ็นผนังหน้าจั่ว {st_['name']} ที่ ({st_['x']:.2f}, {st_['y']:.2f})",
+                              f"M ลม = {M_:,.1f} กก.-ม. · P = {P_:,.0f} กก. (สูง {h_:.2f} ม. รับผนัง {st_['trib']:.2f} ม.)",
+                              f"Ma = 0.6Fy·S = {Ma:,.1f} กก.-ม. · Pa ≈ {Pa:,.0f} กก.", r_,
+                              f"แรงลม {b_['wind']:g} กก./ตร.ม. · เชื่อมเพลทหัวเสา"))
+    except Exception:                                # noqa: BLE001 - never stops the rest
+        pass
     # การทนไฟ (ข12): กฎกระทรวง 2566 ข้อ 22–24, ประกาศ มท. 2567 ตาราง 17 — the least sizes
     try:
         from core import wanic_fire as FI

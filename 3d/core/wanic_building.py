@@ -4671,20 +4671,18 @@ def roof_members(data) -> tuple[list, dict]:
     if s.get("soffit", True):
         for g in soffit_members(data, lines, s):
             add(g, ((g.ext or {}).get(EXT_KEY) or {}).get("kind", "soffit"))
-    seen_cols = []
     for inf in gable_infill(data, lines):
         add(infill_member(inf), "infill")
-        # tie columns (เสาเอ็น) at the ends of each panel, up to the rafters
-        t = wall_spec(s, True)["t"]
-        for (a, zt), (px, py) in ((inf["prof"][0], inf["p0"]), (inf["prof"][-1], inf["p1"])):
-            if zt - inf["z0"] < 0.3 or any(math.hypot(px - q[0], py - q[1]) < 0.05
-                                           for q in seen_cols):
-                continue
-            seen_cols.append((px, py))
-            add(_member("roof", "band", "เสาเอ็นผนังหน้าจั่ว", "rect",
-                        dict(b=_mm(t), h=_mm(t)),
-                        [(px, py, inf["z0"]), (px, py, zt - 0.02)], ifc="IfcColumn",
-                        info=[("ชนิด", "เสาเอ็น ค.ส.ล. ผนังหน้าจั่ว/ใต้หลังคา")]), "band")
+    for st_ in gable_studs(data, lines):
+        # เสาเอ็นเหล็กกล่อง (owner, 30 Nov): a square steel tube welded on the column-head plate,
+        # up to the rafters — its size checked in the calculation (wind on the gable wall)
+        a_ = st_["a"]
+        add(_member("roof", "band", "เสาเอ็นเหล็กกล่อง", "box",
+                    dict(H=a_ * 1000, B=a_ * 1000, t=st_["t"] * 1000),
+                    [(st_["x"], st_["y"], st_["z0"]), (st_["x"], st_["y"], st_["zt"])], ifc="IfcColumn",
+                    name=f"เสาเอ็นผนังหน้าจั่ว {st_['name']} สูง {st_['zt'] - st_['z0']:.2f} ม.",
+                    info=[("ชนิด", f"เสาเอ็นเหล็กกล่อง {st_['name']} เชื่อมติดเพลทหัวเสา ทาสีกันสนิม"),
+                          ("น้ำหนัก", f"{st_['kg_m']:.2f} กก./ม.")]), "band")
     return out, count
 
 
@@ -4973,6 +4971,49 @@ def gutter_members(data, lines, s):
 def sys_modules_B():
     import sys as _sys
     return _sys.modules[__name__]
+
+
+#: เสาเอ็นเหล็กกล่อง (owner, 30 Nov): 8" where the column is at least 20 cm wide, else 6" — never
+#: wider than the column's concrete section
+STUD_SPACING = 2.50                     # the most between two studs along a gable panel
+STUD_TUBES = ((0.20, 0.0045, '□ 200×200×4.5 มม. (8")'), (0.15, 0.0032, '□ 150×150×3.2 มม. (6")'),
+              (0.10, 0.0032, '□ 100×100×3.2 มม. (4")'))
+
+
+def gable_studs(data, lines=None) -> list:
+    """The tie columns of the gable / under-roof walls: [{"x", "y", "z0", "zt", "a", "t", "name",
+    "kg_m", "trib" (m of wall each carries)}] — at the ends of every infill panel, on the column."""
+    s = settings_of(data)
+    E = elements(data)
+    cb = float(E["lib"].get("C1", {}).get("b", 0.20))
+    fits = [x for x in STUD_TUBES if x[0] <= cb + 1e-9] or [STUD_TUBES[-1]]
+    out, seen = [], []
+    def z_at(prof, u):
+        for (u0, z0_), (u1, z1_) in zip(prof, prof[1:]):
+            if u0 - 1e-9 <= u <= u1 + 1e-9:
+                return z0_ + (z1_ - z0_) * ((u - u0) / (u1 - u0) if u1 - u0 > 1e-9 else 0.0)
+        return prof[-1][1]
+    for inf in gable_infill(data, lines):
+        Lp = math.dist(inf["p0"], inf["p1"])
+        ux, uy = ((inf["p1"][0] - inf["p0"][0]) / Lp, (inf["p1"][1] - inf["p0"][1]) / Lp) if Lp > 1e-9 else (1, 0)
+        k_ = max(int(math.ceil(Lp / STUD_SPACING - 1e-9)), 1)
+        pts = [((inf["prof"][0][1]), inf["p0"]), (inf["prof"][-1][1], inf["p1"])]
+        for i_ in range(1, k_):                       # a panel wider than 2.50 m: studs between, too
+            u_ = Lp * i_ / k_
+            pts.append((z_at(inf["prof"], u_), (inf["p0"][0] + ux * u_, inf["p0"][1] + uy * u_)))
+        for zt, (px, py) in pts:
+            if zt - inf["z0"] < 0.3:
+                continue
+            hit = next((q for q in out if math.hypot(px - q["x"], py - q["y"]) < 0.05), None)
+            if hit is not None:
+                hit["trib"] += Lp / 2
+                continue
+            # 6" as a rule; 8" for a stud over 3 m where the column is wide enough
+            a_, t_, nm = fits[0] if (zt - inf["z0"] > 3.0 and len(fits) > 1) else (fits[1] if len(fits) > 1 else fits[0])
+            kg_m = (4 * a_ * t_ - 4 * t_ * t_) * 7850.0
+            out.append({"x": px, "y": py, "z0": inf["z0"] + HEAD_PLATE["t"], "zt": zt - 0.02, "a": a_, "t": t_,
+                        "name": nm, "kg_m": kg_m, "trib": Lp / k_})
+    return out
 
 
 def gable_infill(data, lines=None) -> list:
