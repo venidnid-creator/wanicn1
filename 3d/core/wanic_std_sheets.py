@@ -3083,7 +3083,7 @@ def ground_slab(sh, E, mark, x, ytop, k=50.0):
 def column_joint(sh, E, x, ytop, kind, k=50.0):
     """รอยต่อเสา: ``kind`` "top" — the column ends at the roof beam, its bars
     bent 90° into the beam (0.30); "lap" — the column passes a floor beam,
-    the bars lapped 40d above the floor."""
+    the bars lapped 36d (มยผ. 1103-52) above the floor."""
     lib = E["lib"]
     col = next((lib[c["mark"]] for c in E["columns"] if c["mark"] in lib), {"b": 0.2, "h": 0.2})
     cm = next((c["mark"] for c in E["columns"]), "C1")
@@ -3139,7 +3139,7 @@ def column_joint(sh, E, x, ytop, kind, k=50.0):
             sh.line(P(c - 0.01, z_), P(b - c + 0.01, z_), "rebar", 0.2)
             z_ += 0.10 if 0 <= z_ <= lap else 0.15
         _vdim(sh, P(0, 0)[0] - 6, P(0, 0)[1], P(0, lap)[1], f"{lap:.2f}", left=True)
-        sh.text((P(0, 0)[0] - 8, P(0, lap / 2)[1] - 5.5), "(40d)", 2.2, "right", "dim")
+        sh.text((P(0, 0)[0] - 8, P(0, lap / 2)[1] - 5.5), "(36d)", 2.2, "right", "dim")
         _leader(sh, P(b + 0.5, -bh / 2), P(b + 0.85, 0)[0] + 3, P(0, 0)[1] + 5, f"คาน {bmark}")
         _leader(sh, P(b - c, lap / 2), P(b + 0.4, 0)[0], P(0, lap / 2)[1] + 4,
                 "ทาบเหล็กยืนเหนือพื้น · ปลอกเสริม @0.10")

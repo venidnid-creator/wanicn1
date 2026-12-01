@@ -120,7 +120,8 @@ def items(E) -> list:
             top_floor = group == "เสา" and int(c.get("floor", 0)) == n_fl - 1
             if main and main.n:
                 if group == "ตอม่อ":
-                    length, shape = L + 0.25 + R.lap_length(main), "งอฉาก 0.25 ม. ที่ฐาน"
+                    leg = R.foot_leg(main)
+                    length, shape = L + leg + R.lap_length(main), f"งอฉาก {leg:.2f} ม. ที่ฐาน (มยผ. 1103-52)"
                 elif top_floor:
                     length, shape = L - R.COVER["beam"] + _hook(main), "งอ 90° เข้าคานบนสุด"
                 else:
@@ -154,12 +155,14 @@ def items(E) -> list:
         top, bot, stir = R.parse_bar(sp.get("top")), R.parse_bar(sp.get("bot")), R.parse_bar(sp.get("stir"))
         for a, z, spans in chains:
             if top and top.n:
-                add("คาน", mark, "เหล็กบน (ต่อเนื่อง)", top, "งอ 90° 2 ปลาย", z - a + 0.2 - 2 * cv + 2 * _hook(top),
+                lg = R.beam_end_leg(top, h, True)
+                add("คาน", mark, "เหล็กบน (ต่อเนื่อง)", top, f"งอลง 90° {lg:.2f} ม. 2 ปลาย", z - a + 0.2 - 2 * cv + 2 * lg,
                     top.n)
             for L in spans:
                 if bot and bot.n:
-                    add("คาน", mark, "เหล็กล่าง (รายช่วง)", bot, "งอ 90° 2 ปลาย", L + 0.2 - 2 * cv + 2 * _hook(bot),
-                        bot.n)
+                    lg = R.beam_end_leg(bot, h, False)
+                    add("คาน", mark, "เหล็กล่าง (รายช่วง)", bot, f"งอขึ้น 90° {lg:.2f} ม. 2 ปลาย",
+                        L + 0.2 - 2 * cv + 2 * lg, bot.n)
                 if stir and stir.s:
                     add("คาน", mark, "เหล็กปลอก", stir, "ปลอกปิด ขอ 135°", _tie(stir, b, h, cv),
                         R.stirrup_count(L, sp))             # closer over 2h at the ends, as drawn
@@ -175,6 +178,11 @@ def items(E) -> list:
             n_b = int(math.floor(max(a - 2 * cv, 0) / bar.s)) + 1
             add("พื้น", s_["mark"], "ตะแกรง แนว X", bar, "งอ 90° 2 ปลาย", a - 2 * cv + 2 * _hook(bar), n_a)
             add("พื้น", s_["mark"], "ตะแกรง แนว Y", bar, "งอ 90° 2 ปลาย", b - 2 * cv + 2 * _hook(bar), n_b)
+    # the slabs' top bars over the beams (the 3-D's and the take-off's own pieces)
+    bw_ = float(lib.get("B1", {}).get("b", 0.2))
+    for sl, _e, _n, Lin, hooked, bar, cnt in R.slab_top_pieces(E):
+        add("พื้น", sl["mark"], "เหล็กบนเหนือคาน " + ("ริมนอก Ln/4" if hooked else "ต่อเนื่อง Ln/3"), bar,
+            "งอลง 90° ปลายริม" if hooked else "ตรง", Lin + bw_ / 2 + (R.hook_90(bar) if hooked else 0.0), cnt)
     order = {"ฐานราก": 0, "ตอม่อ": 1, "เสา": 2, "คาน": 3, "พื้น": 4}
     return [Item(g, m, lb, sz, sh, L, n) for (g, m, lb, sz, sh, L), n in
             sorted(acc.items(), key=lambda kv: (order.get(kv[0][0], 9), kv[0][1], kv[0][2], -kv[0][5]))]
@@ -252,7 +260,7 @@ def write_xlsx(E, path) -> dict:
         kg += w
         s3.add([p.size, p.bars, round(p.used, 2), round(p.waste_pct, 1), round(w, 1), p.pieces])
     s3.add(["รวม", sum(p.bars for p in pl), "", "", round(kg, 1), ""])
-    s3.add(["ตัดจากเหล็กเส้นยาว 10 ม. แบบ first-fit decreasing · ทาบ 40d (ข้ออ้อย) / 48d (กลม) ≥ 0.30 ม. · "
+    s3.add(["ตัดจากเหล็กเส้นยาว 10 ม. แบบ first-fit decreasing · ทาบตาม มยผ. 1103-52: SD40 36d / SD30 30d / RB 40d (งอขอ) ≥ 0.30 ม. · "
             "ขอ 90° 12d · ปลอก 135° 6d ≥ 75 มม.", "", "", "", "", ""])
     Path(path).write_bytes(_xlsx([s1, s2, s3]))
     return {"items": len(rows), "bars": sum(p.bars for p in pl), "kg": kg}

@@ -119,11 +119,77 @@ def parse_bar(text) -> Bar | None:
     return Bar(kind, int(m.group(3)), int(m.group(1) or 0), float(m.group(4) or 0.0), str(text).strip())
 
 
-def lap_length(bar: Bar) -> float:
-    """Tension lap (ม.): 40 d for deformed bars, 48 d with hooks for round
-    bars, and never under 0.30 m (the standard drawings' notes)."""
-    k = 40 if bar.kind == "DB" else 48
+#: มยผ. 1103-52 ข้อ 5.5.3.1 (owner, 1 Dec «ให้ได้มาตรฐาน»): the lap of a bar — round bars 40 d (their
+#: ends hooked), deformed SD30 30 d · SD40 36 d · SD50 45 d — never under 0.30 m
+LAP_D = {"RB": 40, "SD30": 30, "SD40": 36, "SD50": 45}
+DB_GRADE = "SD40"                       # the deformed bars of the job (fy 4,000 — วสท. / มอก. 24)
+
+
+def lap_length(bar: Bar, grade: str = None) -> float:
+    """Tension lap (ม.) by มยผ. 1103-52: RB 40 d (hooked), SD30 30 d, SD40 36 d, SD50 45 d, ≥ 0.30 m."""
+    k = LAP_D["RB"] if bar.kind != "DB" else LAP_D.get(grade or DB_GRADE, 36)
     return max(k * bar.d / 1000.0, 0.30)
+
+
+def hook_90(bar: Bar) -> float:
+    """มยผ. 1103-52 ข้อ 5.3.4.1: a 90° hook runs on 12 d (DB, and RB ≥ 15 mm)."""
+    return 12 * bar.d / 1000.0
+
+
+def hook_180(bar: Bar) -> float:
+    """ข้อ 5.3.4.1 (2): RB under 15 mm — a 180° hook running on 4 d, at least 60 mm."""
+    return max(4 * bar.d / 1000.0, 0.060)
+
+
+def foot_leg(bar: Bar, room: float = 9.9) -> float:
+    """The 90° leg of a stump bar on the footing mesh (owner, 1 Dec «เหล็กตีน … ให้ยาวกว่านี้ตามมาตรฐาน»):
+    12 d (มยผ. 1103-52 ข้อ 5.3.4.1) and at least 0.30 m — never past the footing's edge (``room``)."""
+    return max(min(max(hook_90(bar), 0.30), room), hook_90(bar))
+
+
+def beam_end_leg(bar: Bar, h: float, top: bool = True) -> float:
+    """The 90° leg of a beam bar at an outer end (owner, 1 Dec «เหล็กเสริมในปลายคานต้องลงมาอีก»): the top
+    bars turn down to the bottom bars (the beam's depth less the covers), the bottom bars up 12 d —
+    never under 12 d."""
+    if top:
+        return max(h - 2 * COVER["beam"] - 0.02, hook_90(bar))
+    return max(hook_90(bar), 0.15)
+
+
+def slab_top_pieces(E) -> list:
+    """เหล็กเสริมบนของพื้น over every edge on a beam (owner, 1 Dec — the standard details he sent):
+    from the beam into the slab Ln/3 where the slab goes on (an inner edge), Ln/4 with a 90° hook down
+    into the beam at an outer edge; at the slab's bar spacing. [(slab, edge (a, b), inward (nx, ny),
+    length into the slab, hooked, bar, count)] — the 3-D, the take-off and the cutting list."""
+    lib = E["lib"]
+    from core import wanic_building as B_
+    out = []
+    by_floor: dict = {}
+    for sl in E["slabs"]:
+        by_floor.setdefault(sl.get("floor", 0), []).append(sl["room"])
+    for sl in E["slabs"]:
+        sp = lib.get(sl["mark"], {})
+        bar = parse_bar(sp.get("bars"))
+        if not bar or not bar.s or B_.is_precast(sp) or int(float(sp.get("ground") or 0)):
+            continue
+        rm = sl["room"]
+        x0, y0 = float(rm["x"]), float(rm["y"])
+        x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
+        others = [r for r in by_floor.get(sl.get("floor", 0), []) if r is not rm]
+        for (a, b), n, Ln in ((((x0, y0), (x1, y0)), (0.0, 1.0), y1 - y0), (((x1, y0), (x1, y1)), (-1.0, 0.0), x1 - x0),
+                              (((x1, y1), (x0, y1)), (0.0, -1.0), y1 - y0), (((x0, y1), (x0, y0)), (1.0, 0.0), x1 - x0)):
+            mx, my = (a[0] + b[0]) / 2 - n[0] * 0.05, (a[1] + b[1]) / 2 - n[1] * 0.05
+            inner = any(float(r["x"]) - 1e-6 <= mx <= float(r["x"]) + float(r["w"]) + 1e-6 and
+                        float(r["y"]) - 1e-6 <= my <= float(r["y"]) + float(r["d"]) + 1e-6 for r in others)
+            Le = math.dist(a, b)
+            cnt = mesh_count(Le, bar.s, 0.05)
+            out.append((sl, (a, b), n, Ln / 3.0 if inner else Ln / 4.0, not inner, bar, cnt))
+    return out
+
+
+def stirrup_hook(bar: Bar) -> float:
+    """ข้อ 5.3.4.2: stirrups and ties — a 135° hook running on 6 d (≤ 25 mm), at least 75 mm."""
+    return max(6 * bar.d / 1000.0, 0.075)
 
 
 @dataclass
@@ -366,7 +432,7 @@ def takeoff(E) -> dict:
             def col(sp=sp, b=b, h=h, L=L, kind=kind):
                 main, tie = parse_bar(sp.get("main")), parse_bar(sp.get("tie"))
                 if main and main.n:
-                    _add(bars, main, main.n * (L + lap_length(main)))
+                    _add(bars, main, main.n * (L + lap_length(main) + (foot_leg(main) if kind == "stump" else 0.0)))
                 if tie and tie.s:
                     cv = cover_of(sp, kind)
                     per = 2 * (b + h - 4 * cv) + 2 * 0.10            # with 135° hooks
@@ -384,7 +450,7 @@ def takeoff(E) -> dict:
             for k in ("top", "bot"):
                 bar = parse_bar(sp.get(k))
                 if bar and bar.n:
-                    _add(bars, bar, bar.n * (L + 2 * 12 * bar.d / 1000.0))
+                    _add(bars, bar, bar.n * (L + 2 * beam_end_leg(bar, h, k == "top")))
             st = parse_bar(sp.get("stir"))
             if st and st.s:
                 cv = COVER["beam"]
@@ -402,6 +468,10 @@ def takeoff(E) -> dict:
         conc["slab"] = conc.get("slab", 0.0) + a * b_ * t
         run(s_["mark"], lambda sp=sp, a=a, b_=b_: _mesh(bars, parse_bar(sp.get("bars")), a, b_,
                                                        COVER["slab"]))
+    for sl, _e, _n, Lin, hooked, bar, cnt in slab_top_pieces(E):      # เหล็กบนพื้นเหนือคาน
+        bw_ = float(lib.get("B1", {}).get("b", 0.2))
+        piece = Lin + bw_ / 2 + (hook_90(bar) if hooked else 0.0)
+        run(sl["mark"], lambda bar=bar, cnt=cnt, piece=piece: _add(bars, bar, cnt * piece))
     for v in bars.values():
         v["m"] *= 1 + WASTE
         v["kg"] *= 1 + WASTE

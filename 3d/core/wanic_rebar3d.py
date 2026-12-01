@@ -151,7 +151,9 @@ def rebar_groups(data) -> list:
             if f is not None and main:
                 fb = R.parse_bar((lib.get(f["mark"]) or {}).get("bars"))
                 zf = float(f["z0"]) + R.COVER["footing"] + 2 * ((fb.d if fb else 12) / 1000.0)
-                foot = (zf, max(12 * main.d / 1000.0, 0.15))         # 90° hook ≥ 12 d on the mesh
+                fw = float((lib.get(f["mark"]) or {}).get("w", 1.0))
+                room = fw / 2 - R.COVER["footing"] - b / 2 + cv
+                foot = (zf, R.foot_leg(main, room))                  # 90° leg ≥ 12 d, ≥ 0.30 m (มยผ. 1103-52)
             up = None
             if main:
                 above = (role == "stump" and (round(c["x"], 3), round(c["y"], 3), 0) in cols_at) or \
@@ -163,9 +165,23 @@ def rebar_groups(data) -> list:
             th = "เสา" if role == "column" else "ตอม่อ"
             out.append(_group(mm, role + "_main", th, f"เหล็กยืน{th}", COLORS["main"]))
             out.append(_group(mt, role + "_tie", th, f"เหล็กปลอก{th}", COLORS["tie"]))
-    # beams: top and bottom bars the whole span, stirrups 2h at each end closer
+    # beams: top and bottom bars the whole span, stirrups 2h at each end closer; at an outer end
+    # (no beam going on in line) the bars run to the column's far side and turn: the top bars down
+    # to the bottom bars, the bottom bars up 12 d (owner, 1 Dec «ปลายคานต้องลงมาอีก»)
     mm, mt = Mesh(), Mesh()
     n = 0
+    ends: dict = {}
+    for e in E["beams"]:
+        for p_ in (e["p0"], e["p1"]):
+            ends.setdefault((round(p_[0], 3), round(p_[1], 3), round(float(e["z"]), 3)), []).append(e)
+
+    def goes_on(e, p_):
+        horiz = abs(e["p0"][1] - e["p1"][1]) < 1e-6
+        for o in ends.get((round(p_[0], 3), round(p_[1], 3), round(float(e["z"]), 3)), []):
+            if o is not e and (abs(o["p0"][1] - o["p1"][1]) < 1e-6) == horiz:
+                return True
+        return False
+    col_half = float((lib.get("C1") or {}).get("b", 0.2)) / 2
     for e in E["beams"]:
         sp = lib.get(e["mark"]) or {}
         b, h = float(sp.get("b", 0.2)), float(sp.get("h", 0.4))
@@ -178,13 +194,22 @@ def rebar_groups(data) -> list:
         nx, ny = -uy, ux
         zt = float(e["z"]) - cv
         zb = float(e["z"]) - h + cv
-        for text, z in ((sp.get("top"), zt), (sp.get("bot"), zb)):
+        out0, out1 = not goes_on(e, e["p0"]), not goes_on(e, e["p1"])
+        ext = col_half - cv
+        for text, z, top in ((sp.get("top"), zt, True), (sp.get("bot"), zb, False)):
             bar = R.parse_bar(text)
             if not bar or not bar.n:
                 continue
+            leg = R.beam_end_leg(bar, h, top) * (-1 if top else 1)
             for i in range(bar.n):
                 off = -b / 2 + cv + (b - 2 * cv) * (i / (bar.n - 1) if bar.n > 1 else 0.5)
-                n += _bar(mm, (x0 + nx * off, y0 + ny * off, z), (x1 + nx * off, y1 + ny * off, z), bar.d)
+                a_ = (x0 + nx * off - (ux * ext if out0 else 0), y0 + ny * off - (uy * ext if out0 else 0), z)
+                b_ = (x1 + nx * off + (ux * ext if out1 else 0), y1 + ny * off + (uy * ext if out1 else 0), z)
+                n += _bar(mm, a_, b_, bar.d)
+                if out0:
+                    n += _bar(mm, a_, (a_[0], a_[1], z + leg), bar.d)
+                if out1:
+                    n += _bar(mm, b_, (b_[0], b_[1], z + leg), bar.d)
         st = R.parse_bar(sp.get("stir"))
         if st:
             zone, s_end = R.end_stirrups(sp)
@@ -261,8 +286,30 @@ def rebar_groups(data) -> list:
             n += _bar(mm, (x0 + c, y, z + bar.d / 1000.0), (x1 - c, y, z + bar.d / 1000.0), bar.d)
             y += bar.s
             k += 1
+    # the top bars over the beams (R.slab_top_pieces): Ln/3 into the slab at an inner edge, Ln/4 with
+    # a 90° hook down into the beam at an outer edge — the same pieces the take-off counts
+    mt_ = Mesh()
+    nt = 0
+    bw_ = float((lib.get("B1") or {}).get("b", 0.2))
+    for sl, (a, b), nrm, Lin, hooked, bar, cnt in R.slab_top_pieces(E):
+        sp = lib.get(sl["mark"]) or {}
+        zt = float(sl.get("z", 0.0)) - R.COVER["slab"] - bar.d / 2000.0
+        L_ = math.dist(a, b)
+        ux, uy = (b[0] - a[0]) / L_, (b[1] - a[1]) / L_
+        for i in range(cnt):
+            t = 0.05 + i * bar.s
+            if t > L_ - 0.05 + 1e-6:
+                break
+            px, py = a[0] + ux * t, a[1] + uy * t
+            q0 = (px - nrm[0] * bw_ / 2, py - nrm[1] * bw_ / 2, zt)
+            q1 = (px + nrm[0] * Lin, py + nrm[1] * Lin, zt)
+            nt += _bar(mt_, q0, q1, bar.d)
+            if hooked:
+                nt += _bar(mt_, q0, (q0[0], q0[1], zt - R.hook_90(bar)), bar.d)
     if n:
         out.append(_group(mm, "slab_mesh", "พื้น", "เหล็กเสริมพื้น", COLORS["mesh"]))
+    if nt:
+        out.append(_group(mt_, "slab_top", "พื้น", "เหล็กบนพื้นเหนือคาน (Ln/3 ใน · Ln/4 ริมนอก)", COLORS["tie"]))
     # the same lift as the built members (B.build: the ground at z = 0 in the model)
     B.lift_groups(out, B.floor_lift(B.settings_of(data)))
     return out

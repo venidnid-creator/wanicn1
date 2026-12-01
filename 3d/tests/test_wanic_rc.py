@@ -22,7 +22,7 @@ def test_bars_read_as_the_drawings_write_them():
     assert R.parse_bar("SD40 16") is None or R.parse_bar("SD16").kind == "DB"
     assert R.parse_bar("hello") is None
     assert R.parse_bar("DB12").kg_m == pytest.approx(0.888, abs=0.001)
-    assert R.lap_length(R.parse_bar("DB12")) == pytest.approx(0.48)
+    assert R.lap_length(R.parse_bar("DB12")) == pytest.approx(0.432)       # มยผ. 1103-52: SD40 36 d
     assert R.lap_length(R.parse_bar("RB6")) == pytest.approx(0.30)          # never under 0.30 m
 
 
