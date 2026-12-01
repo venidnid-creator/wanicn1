@@ -35,6 +35,15 @@
   `build-windows.yml`, and the PyInstaller spec `hiddenimports` (e.g. `pymupdf` for PDFIMPORT).
 - Bundled data (fonts etc.) for the 2D program go under `cad/resources/` (the spec ships the whole folder).
 
+## 3-D screenshots (cloud)
+- Needs Qt system libs (libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libxcb-* libxkbcommon-x11-0
+  libgl1-mesa-dri) + `pip install -r 3d/requirements.txt` — the environment's setup script does this (1 Dec).
+- Script (keep in the scratchpad): MainWindow under `xvfb-run -a -s "-screen 0 1600x1000x24"`, `B.build(d, parts)`,
+  optional name FILTER (hide «ผนัง», «ฉาบ», «กระเบื้อง», «ครอบ», the group named «หลังคา»), insert with
+  `CompoundCommand([InsertGroupCommand(g)…])`, `vp.camera.place(V(eye), V(target))`, `vp.grabFramebuffer().save()`,
+  `os._exit(0)`. Panel widgets: `BuildingPanel(tests.test_wanic_building._App(Scene()))`, `widget.grab(rect)`.
+- A pre-existing failure: check it at an older commit with `git worktree add <dir> <sha>` before blaming new work.
+
 ## Git
 - Commit after every piece with a clear English message ending with the session's attribution lines; `[skip ci]` while
   awaiting approval. Push `git push -u origin claude/youthful-pascal-ctgtr0`. No model names in commits/artifacts.

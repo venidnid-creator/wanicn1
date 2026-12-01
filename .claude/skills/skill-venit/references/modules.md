@@ -72,3 +72,14 @@ RoadPanel, PavementDesignDialog, ResultsDialog, RoadSheetsDialog, CentreFitDialo
 | `wanic_glossary` | Plain-language glossary box on every sheet (`TERMS`, `occupied`, `free_spot`, `add_box`, `glossary_sheet`). |
 | `wanic_landcheck` | Site check from parcel files (KML/KMZ/GeoJSON/DXF/CSV), footprint strips, rai-ngan-wa, LC-01 report. |
 | `wanic_sitemap` | Site map sheet. |
+- `core/wanic_porch.py` — ห้องหน้าบ้าน: open edges, entry steps (risers ≤ 0.175, going 0.30), rails; 3-D/BOQ/plan.
+- `core/wanic_fence.py` — fence + sliding gate (settings fence/fence_h/gate_w/fence_sp).
+- `core/wanic_free.py` — free/added pieces: beams, columns, walls, **roofs, footings** (`roof_geometry`,
+  `added_quantities`, `check_added`); `added: True` → «สร้างเพิ่มเติม».
+- `wanic_building`: `gable_studs` (steel box studs), `_downspout_picks`/`downspout_count`, `well_railing(…, next_stairs)`,
+  `stair_cols(E, k).beams` + `_on_beam`, `footings_crowd`, `CROWD_GAP`, `LANDING_D`, `STAIR_GAP` 0, `RAIL_INSET` 0.10,
+  `E["_data"]`.
+- `wanic_autodesign`: `footing_bars` (+`FOOTING_SPARE_BARS`), crowd → piles; `wanic_advice.mark_fixes` deepens beams that
+  deflect. `wanic_mep.ac_point` (AC spot clear of openings). `wanic_catalog.bathroom_layout(…, ops=)` turns the set off
+  the door. `D.build_missing_prices` (ปร.4). `D.leaders` fits labels inside the page.
+

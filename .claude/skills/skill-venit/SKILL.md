@@ -60,25 +60,25 @@ Reference files (read the one you need):
 4. Screenshot, send, ask for «อนุมัติ»; commit `[skip ci]`, push; log in the handoff.
 5. Installer only when ordered or after approval of a batch — `release=false`, check with `send_later`.
 
-## 5. Current state (26 Nov 2026)
+## 5. Current state (1 Dec 2026)
 
-- Installer **2026.11.25.1** built (run 45629906678, artifact `wanicnsurvey-setup-2026.11.25.1` id 15032262767,
-  expires 2027-02-23), **not published** — waiting for the owner's test and «อนุมัติเผยแพร่».
-- All approved plan groups are done: ข (structure/calculation), ค (model/menus), ง (BOQ/prices), จ (roads 30–39),
-  ฉ (7 languages, PDF import, A0–A4 paper blocks with «เวนิช»), plus the consistency rules and the update window.
-- Not done / limits (told to the owner): live LandsMaps lookup (parcel files instead); 2D program catalogs only for Lao
-  among the new languages; PDF fills come in as outlines (no hatch); Thai-Slope not ordered; combined footings have
-  no hand-calculation comparison yet; translations of the 5 new languages not reviewed by native speakers.
-- Open question: block exports while items fail? (now warn only; the calc book is blocked).
+- Installer **2026.12.01.1** ordered after the owner's «อนุมัติ» (not published) — see `references/history.md` §6 for
+  the run/artifact once built. 2026.11.25.1 (run 45629906678) was the previous one.
+- Done 27 Nov – 1 Dec: family10 study (fence, roof framing plan, simple sections, EE riser); the owner's list of 30 Nov
+  (auto-fix, soil-decided foundations, +2 footing bars, every slab in the book, stairs, porch, gutters, steel gable
+  studs, «สร้างเพิ่มเติม» buttons, ปร.4 of unpriced lines, plan tints, box-select delete …). Details:
+  `references/history.md` §5b and `references/owner-decisions.md` (Model and drawings).
+- The cloud environment has a setup script (Qt libs + requirements) — 3-D screenshots work with `xvfb-run`.
 
 ## 6. Roadmap (confirm with the owner before starting)
 
-1. Owner's test results of 2026.11.25.1 → fixes → publish on order (`release=true`).
-2. Thai-Slope (slope stability: Ordinary, Bishop, Janbu) if ordered.
-3. PDF import: fills as hatches; 2D catalogs for vi / id / zh-CN / zh-TW.
-4. Hand-calculation comparison for combined footings; Ss/S1 table by district; post-tensioned slabs.
-5. Truss/steel/purlins as 3D parts; rebar in the 3D model; themes inside the 2D/3D windows.
-6. Keep ReadWanicn2027 in step (branch `claude/zen-feynman-ptcfng`, tags `readwanicn-v…`).
+1. Owner's test of 2026.12.01.1 → fixes → publish on order (`release=true`).
+2. Open from 30 Nov: luxury bathing room with a bathtub; the default 3-D figure = the owner in a WanicnSurvey helmet;
+   road part (AI 1970 with every field of his Excel, TA identical; full ทช. standard set; no N/E grid lines in 3-D);
+   LandsMaps deed search → site plan (ask setback / move the building); launcher 6 more languages; S-09 overlaps;
+   waste pipe outside (item 28).
+3. Questions still with the owner: «ค่าเริ่มต้นที่ใช้ในการออกแบบ ทำให้เป็นออโต้» (meaning?), «ยังไม่พบเหล็ก Rb» (where?).
+4. Thai-Slope if ordered; PDF fills as hatches; 2D catalogs for the new languages; ReadWanicn2027 in step.
 
 When the owner gives a new request: restate it in Thai, plan if large, build → test → screenshot → approval →
 installer (not published) → publish on order, recording each step in `docs/WANIC-HANDOFF.md` and this skill.

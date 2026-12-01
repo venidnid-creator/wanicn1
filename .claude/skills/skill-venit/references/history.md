@@ -73,6 +73,18 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - **ฉ**: ฉ1 start screen in 7 languages (ไทย EN ລາວ Tiếng Việt Bahasa Indonesia 简体中文 繁體中文) · ฉ2 PDF import
   (vector → DXF) in the 2D program · ฉ3 A0–A4 paper blocks with the program's own font «เวนิช» (Venit = Charm renamed, OFL).
 
+## 5b. 27 Nov – 1 Dec
+- family10 study: fence + sliding gate (`wanic_fence`), roof framing plan with kg/m labels + ridge detail 1:20, simple
+  sections, EE riser diagram + load table (`EES.ee_riser_std`).
+- Owner's big list (images 211–260, 30 Nov): auto-fix on recalc, soil-decided foundations, footing +2 bars, deflection
+  deepening, every slab in the book, wet −0.05 tags, lean-to leaders, cutting-list unit, labels inside the page, AC clear
+  of openings, room tints, box-select delete, ปร.4 of unpriced lines, stairs (both rails, 10 cm, every storey, open
+  arrival, joined U, straight soffit, 1.00 m landing), porch (`wanic_porch`), joined gutters, steel gable studs,
+  «สร้างเพิ่มเติม» buttons (`wanic_free` roofs/footings).
+- Full CI list 1 Dec: 436 pass; the one failure (king post on a ridge beam) was stale — test follows the tie decision.
+- Still open: luxury bathing room, the owner's own figure, road AI 1970 complete + ทช. set + no N/E lines, LandsMaps
+  deed search, launcher 6 more languages, S-09 overlaps, waste pipe outside (item 28).
+
 ## 6. Installers built in this period (not published)
 
 | Version | Run / artifact | Notes |

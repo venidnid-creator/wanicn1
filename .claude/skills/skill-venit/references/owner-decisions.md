@@ -11,12 +11,19 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Signature everywhere: นายเวนิช ธัมมะวงษ์ · วิศวกรสำรวจ. Developer panel (photo, QR LINE, phone 093-5838348, Krungsri
   666-1-32472-1, free to use) is mandatory.
 - Ask when unsure; «ตามที่แนะนำ» / «อนุมัติ» = proceed.
+- (1 Dec) Installing libraries in the cloud environment allowed («ติดตั้งไปลบารี») — the setup script is saved.
+- Facebook links cannot be read here (login) — ask for screenshots.
 
 ## Structure and calculation
 - (27 Nov) Reserve: first «กำลังที่เหลือ ≥ 1 เท่า» (≤ 50 %), then after seeing the cost (+80–90 % steel) the owner
   ordered «แก้ไข ใช้มาตรฐาน วสท.» — default `max_use` 1.0 (วสท. alone); 50 % stays an option in the basis dialog.
   Soil and piles keep their own FS; deflection/least thickness always 100 %.
-- (27 Nov) Foundations: user chooses spread or piles (`data["foundation"]`); auto = 3 storeys up on I piles.
+- (27 Nov) Foundations: user chooses spread or piles (`data["foundation"]`).
+- (30 Nov) Auto foundation **by the soil, not the storeys** («ไม่ต้องคำนึงว่าอาคารจะมีกี่ชั้น ให้คำนึงถึงแรงต้านของดิน»):
+  spread footings, but where they would crowd (clear gap < 0.30 m) → I piles (`data["foundation_auto"]`).
+- (30 Nov) «กรณีคำนวณไม่ผ่าน ผมต้องการให้คุณแก้ปัญหาให้ผ่าน» — recalculation fixes failures itself (bars, sections,
+  fire cover, deeper beams against deflection); footing mesh = needed + 2 bars («19 → 21 ทุกฐาน»).
+- (30 Nov) Calc book: every slab of every floor, named «ชั้น n · พื้น<ห้อง>».
 - (27 Nov) Separate buildings: calc book, BOQ and drawing set split per building (`B.building_data`).
 - (27 Nov) Tell the owner first which requested items are already done (avoid duplicates).
 - Basis: SDM วสท. (WSD กทม. 2522 optional), current seismic/wind standards with the old formulas optional.
@@ -28,7 +35,27 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - (25 Nov) «รวมไปถึงการถอดแบบแปลนเพื่อประมาณราคาด้วย แก้ไข 1 จุด อัปเดตทั้งหมด».
 - Open question for the owner: should exports be **blocked** while items fail (now: warn only; the calc book is blocked)?
 
+## Model and drawings (30 Nov – 1 Dec)
+- Stairs: every storey reaches the next (a storey without a stair takes the one below); rails on **both** sides,
+  balusters **10 cm** in from the concrete; the guard rail round the opening leaves the arrival and the way onto the next
+  flight open; U stair flights joined (no well gap); soffit straight into the landing's bottom edge («ก»);
+  landing 1.00 m deep (≥ stair width); SB1 never doubles a floor beam (BOQ).
+- King posts stand on the tie (ขื่อ) — «เป็นรูปขื่อรับ».
+- Wet rooms −0.05 shown on every tag; the drop detail always on the slab sheet.
+- ห้องหน้าบ้าน/ระเบียง: open on its outer sides, entry steps worked out from the floor height, handrails both sides,
+  black steel-tube guard rail (owner's reference photos) — 3-D, plan, BOQ.
+- Gutters joined round corners, one downspout per ≤ 12 m; gable tie columns = steel box 6" (8" over 3 m), welded on the
+  column-head plate, checked for wind.
+- «สร้างเพิ่มเติม» buttons (wall, beam, column, roof, footing): in the calculation, priced, noted «สร้างเพิ่มเติม» in BOQ.
+- AC and bathroom fittings never in a door's/window's way; plan rooms tinted by type; box-select + Delete (no orphans).
+- Simple architects' sections (roof labels «หลังคา…» + «โครงหลังคา ดูแบบวิศวกรรมโครงสร้าง») by default; family10 studied
+  (no human figures — «ยกเว้นรูปคน»).
+- Wants: the default 3-D figure replaced by the owner himself in a WanicnSurvey helmet (poster photo); luxury bathing
+  room with a bathtub; LandsMaps deed search for the site plan (tambon/amphoe/province + deed no.); road AI 1970 with
+  every field of his Excel (TA identical) + the full ทช. standard set for comparison; no N/E grid lines in the road 3-D.
+
 ## Prices and BOQ
+- (30 Nov) Button «🖨 พิมพ์ ปร.4 เฉพาะที่ยังไม่มีราคา» (price tab). Cutting list shows the unit (ท่อน / ตัว).
 - (27 Nov) Furniture in the model is billed as หมวด 16 ครุภัณฑ์จัดซื้อ: no Factor F, + VAT 7 %, labour ≤ 30 % of
   the material (editable option); never in the construction categories 1–15.
 - Prices 0 until a province is chosen; sources ว480 labour → พาณิชย์จังหวัด → central → neighbouring province → orange
