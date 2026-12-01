@@ -3499,6 +3499,16 @@ class BuildingPanel(QWidget):
         sls.currentIndexChanged.connect(lambda _i: self._save_settings())
         self.combos["slab_system"] = sls
         rff.addRow("ระบบพื้น", sls)
+        # เหล็กคอม้า (owner's list): the standard's cranked slab bars, or separate top bars
+        bnt = QComboBox()
+        bnt.addItem("เหล็กบนแยก Ln/3 (ต่อเนื่อง) · Ln/4 (ริมนอก)", "0")
+        bnt.addItem("เหล็กคอม้า: เหล็กล่างสลับเส้นงอขึ้นที่ Ln/5", "1")
+        bnt.setToolTip("คอม้า: เหล็กล่างทุกเส้นเว้นเส้น งอขึ้น 45° ที่ Ln/5 จากหน้าคาน แล้ววิ่งเป็นเหล็กบนเหนือคาน "
+                       "(ต่อเนื่องเข้าพื้นข้างเคียง Ln/3 · ริมนอกงอลงในคาน) — เหล็กบนแยกเหลือครึ่งเดียว · "
+                       "3 มิติ BOQ รายการตัดเหล็ก และแบบขยายพื้น ใช้รูปเดียวกัน")
+        bnt.currentIndexChanged.connect(lambda _i: self._save_settings())
+        self.combos["slab_bentup"] = bnt
+        rff.addRow("การเสริมเหล็กพื้น", bnt)
         num("fence_h", "ความสูงรั้ว", 1.0, 3.0, 0.1)
         num("gate_w", "ประตูรั้วกว้าง", 2.0, 8.0, 0.1)
         sf = sf_backup

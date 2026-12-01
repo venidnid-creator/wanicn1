@@ -164,7 +164,7 @@ def beam_end_leg(bar: Bar, h: float, top: bool = True) -> float:
     return max(hook_90(bar), 0.15)
 
 
-def slab_top_pieces(E) -> list:
+def slab_top_pieces(E, raw: bool = False) -> list:
     """เหล็กเสริมบนของพื้น over every edge on a beam (owner, 1 Dec — the standard details he sent):
     from the beam into the slab Ln/3 where the slab goes on (an inner edge), Ln/4 with a 90° hook down
     into the beam at an outer edge; at the slab's bar spacing. [(slab, edge (a, b), inward (nx, ny),
@@ -191,7 +191,61 @@ def slab_top_pieces(E) -> list:
                         float(r["y"]) - 1e-6 <= my <= float(r["y"]) + float(r["d"]) + 1e-6 for r in others)
             Le = math.dist(a, b)
             cnt = mesh_count(Le, bar.s, 0.05)
+            if not raw and bentup_on(E):
+                cnt -= cnt // 2                  # every other one is a cranked bottom bar (คอม้า)
             out.append((sl, (a, b), n, Ln / 3.0 if inner else Ln / 4.0, not inner, bar, cnt))
+    return out
+
+
+def bentup_on(E) -> bool:
+    """เหล็กคอม้า (owner's list; the standard slab detail): the slabs' bottom bars, every other one,
+    cranked up at Ln/5 from the beam's face to run over the beam as a top bar."""
+    return bool(int(float((E.get("settings") or {}).get("slab_bentup") or 0)))
+
+
+def slab_bent_bars(E) -> list:
+    """[{"sl", "axis" "x"/"y", "bar", "nb", "L" (beam centre to centre), "shape" [(u, z)], "len",
+    "outer" (at u=0, at u=L)}] — the cranked bars of every cast, suspended slab, both ways, when
+    :func:`bentup_on`. ``shape`` runs along the span from u = 0 (the room's edge, the beam's centre
+    line) with z from the slab's soffit; one bar of the ``nb`` alike. The 3-D, the take-off, the
+    cutting list and the slab section read these."""
+    if not bentup_on(E):
+        return []
+    lib = E["lib"]
+    from core import wanic_building as B_
+    bw = float(lib.get("B1", {}).get("b", 0.2))
+    tops = {}
+    for sl, (a, b), n, Lin, hooked, bar, cnt in slab_top_pieces(E, raw=True):
+        tops[(id(sl), n)] = hooked
+    out = []
+    for sl in E["slabs"]:
+        sp = lib.get(sl["mark"], {})
+        bar = parse_bar(sp.get("bars"))
+        if not bar or not bar.s or B_.is_precast(sp) or int(float(sp.get("ground") or 0)):
+            continue
+        rm = sl["room"]
+        t = float(sp.get("t", 0.10))
+        c = COVER["slab"]
+        zb, zt = c + bar.d / 2000.0, t - c - bar.d / 2000.0
+        hr = zt - zb                                         # the crank's rise (45°)
+        for axis, L, W, oa, ob in (("x", float(rm["w"]), float(rm["d"]), (1.0, 0.0), (-1.0, 0.0)),
+                                   ("y", float(rm["d"]), float(rm["w"]), (0.0, 1.0), (0.0, -1.0))):
+            Ln = max(L - bw, 0.5)
+            out_a, out_b = tops.get((id(sl), oa), True), tops.get((id(sl), ob), True)
+            ua, ub = bw / 2 + Ln / 5, L - bw / 2 - Ln / 5            # the bends at the bottom
+            sa = (-bw / 2 + c) if out_a else (-bw / 2 - Ln / 3)       # outer: to the beam's far face
+            sb = (L + bw / 2 - c) if out_b else (L + bw / 2 + Ln / 3)  # inner: on over the next slab
+            shape = []
+            if out_a:
+                shape.append((sa, zt - hook_90(bar)))
+            shape += [(sa, zt), (ua - hr, zt), (ua, zb), (ub, zb), (ub + hr, zt), (sb, zt)]
+            if out_b:
+                shape.append((sb, zt - hook_90(bar)))
+            ln = sum(math.dist(p, q) for p, q in zip(shape, shape[1:]))
+            nb = mesh_count(W, bar.s, 0.05) // 2
+            if nb:
+                out.append({"sl": sl, "axis": axis, "bar": bar, "nb": nb, "L": L, "shape": shape, "len": ln,
+                            "outer": (out_a, out_b)})
     return out
 
 
@@ -529,6 +583,10 @@ def takeoff(E) -> dict:
             if dw and dw.s:
                 cnt = 2 * (mesh_count(a, dw.s, 0.05) + mesh_count(b_, dw.s, 0.05))
                 run(s_["mark"], lambda dw=dw, cnt=cnt, sp=sp: _add(bars, dw, cnt * float(sp.get("dowel_L") or 1.50)))
+    for bb in slab_bent_bars(E):                                       # เหล็กคอม้า: instead of straight bars
+        cv_ = COVER["slab"]
+        straight = bb["L"] - 2 * cv_ + 2 * hook_90(bb["bar"])
+        run(bb["sl"]["mark"], lambda bb=bb, straight=straight: _add(bars, bb["bar"], bb["nb"] * (bb["len"] - straight)))
     for sl, _e, _n, Lin, hooked, bar, cnt in slab_top_pieces(E):      # เหล็กบนพื้นเหนือคาน
         bw_ = float(lib.get("B1", {}).get("b", 0.2))
         piece = Lin + bw_ / 2 + (hook_90(bar) if hooked else 0.0)

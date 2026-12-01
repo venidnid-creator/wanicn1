@@ -3043,6 +3043,22 @@ def slab_section(sh, E, mark, cx, ytop, k=50.0, slot=150.0):
             if u <= bb / 2 + l4 or u >= L - bb / 2 - l3:
                 _dot(sh, P(u, -c - 0.014), 0.42)
             u += s_
+        bent = [bb_ for bb_ in R.slab_bent_bars(E) if bb_["sl"]["mark"] == mark]
+        if bent:                                                    # เหล็กคอม้า (the standard detail)
+            bb_ = min(bent, key=lambda q: q["L"])
+            sc_ = L / bb_["L"] if bb_["L"] else 1.0
+            lo_, hi_ = -bb / 2 - 0.02, L + bb / 2 + 0.24              # within the drawn slab
+            mid_ = (bb_["shape"][2][1] + bb_["shape"][-2][1]) / 2 if len(bb_["shape"]) > 3 else 0.0
+            pts = []
+            for u, zz in bb_["shape"]:
+                u = min(max(u * sc_, lo_), hi_)
+                zz = zz + (0.012 if zz < t / 2 else -0.012)          # just inside the straight mats
+                if not pts or abs(P(u, -t + zz)[0] - pts[-1][0]) > 1e-6 or abs(P(u, -t + zz)[1] - pts[-1][1]) > 1e-6:
+                    pts.append(P(u, -t + zz))
+            sh.poly(pts, "rebar", 0.55, closed=False, dash=True)
+            ua = bb_["shape"][2 if bb_["outer"][0] else 1][0] * sc_
+            _leader(sh, P(ua + 0.05, -c), P(ua, 0)[0] - 2, P(0, -t)[1] - 14,
+                    f"เหล็กคอม้า {bname} สลับเส้น งอขึ้น 45° ที่ Ln/5 = {(bb_['L'] - bb) / 5:.2f} ม.")
         sh.line(P(L + bb / 2, 0), P(L + bb / 2 + 0.25, 0), "cut", 0.5)       # the next slab, broken
         sh.line(P(L + bb / 2, -t), P(L + bb / 2 + 0.25, -t), "cut", 0.5)
         _break_v(sh, P(L + bb / 2 + 0.25, 0)[0], P(0, -t)[1], P(0, 0)[1])

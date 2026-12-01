@@ -180,3 +180,28 @@ def test_cross_ties_where_bars_stand_over_15cm_apart_and_weights_by_the_table():
     assert len({round(p[0], 3) for p in pts if abs(p[1] + 0.26) < 1e-6}) == 4         # 4 a face, even
     assert R.parse_bar("DB16").kg_m == 1.578 and R.parse_bar("RB9").kg_m == 0.499
     assert CT.kg_m("DB25") == 3.853 and CT.kg_m("RB6") == 0.222
+
+
+def test_bent_up_slab_bars_one_source():
+    """เหล็กคอม้า (owner's list): every other bottom bar cranked at Ln/5 over the beam — the take-off and the
+    cutting list change by the same, the top bars over the beams halve."""
+    import copy
+    from core import wanic_building as B
+    from core import wanic_cutting as CT
+    from core import wanic_rc as R
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(name="ห้องนอน", x=0, y=0, w=4, d=4), dict(name="ห้องนั่งเล่น", x=4, y=0, w=5, d=4)]
+    d["floors"].append(copy.deepcopy(d["floors"][0]))
+    res = {}
+    for v in ("0", "1"):
+        d["settings"]["slab_bentup"] = v
+        E = B.elements(d)
+        rows = CT.items(E)
+        res[v] = (R.takeoff(E)["kg"], sum(r.total * CT.kg_m(r.size) for r in rows) * (1 + R.WASTE),
+                  sum(p[-1] for p in R.slab_top_pieces(E)), rows, E)
+    assert res["0"][2] > res["1"][2] >= res["0"][2] // 2
+    dt, dc = res["1"][0] - res["0"][0], res["1"][1] - res["0"][1]
+    assert abs(dt - dc) < 0.03 * abs(dt) + 1.0
+    bent = R.slab_bent_bars(res["1"][4])
+    assert bent and all(b["shape"][0][1] > b["shape"][2][1] or b["outer"][0] for b in bent)
+    assert any("คอม้า" in r.bar for r in res["1"][3]) and not R.slab_bent_bars(res["0"][4])

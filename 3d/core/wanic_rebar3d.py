@@ -286,16 +286,32 @@ def rebar_groups(data) -> list:
         x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
         c = 0.05
         k = 0
+        bent = {bb["axis"]: bb for bb in R.slab_bent_bars(E) if bb["sl"] is sl}
+        zs = float(sl.get("z", 0.0)) - t                         # the soffit
         x = x0 + c
+        i_ = 0
         while x <= x1 - c + 1e-6 and k < 400:
-            n += _bar(mm, (x, y0 + c, z), (x, y1 - c, z), bar.d)
+            if "y" in bent and i_ % 2 == 1 and (i_ // 2) < bent["y"]["nb"]:   # คอม้า, every other bar
+                pts = [(x, y0 + u, zs + zz) for u, zz in bent["y"]["shape"]]
+                for p_, q_ in zip(pts, pts[1:]):
+                    n += _bar(mm, p_, q_, bar.d)
+            else:
+                n += _bar(mm, (x, y0 + c, z), (x, y1 - c, z), bar.d)
             x += bar.s
             k += 1
+            i_ += 1
         y = y0 + c
+        i_ = 0
         while y <= y1 - c + 1e-6 and k < 800:
-            n += _bar(mm, (x0 + c, y, z + bar.d / 1000.0), (x1 - c, y, z + bar.d / 1000.0), bar.d)
+            if "x" in bent and i_ % 2 == 1 and (i_ // 2) < bent["x"]["nb"]:
+                pts = [(x0 + u, y, zs + zz + bar.d / 1000.0) for u, zz in bent["x"]["shape"]]
+                for p_, q_ in zip(pts, pts[1:]):
+                    n += _bar(mm, p_, q_, bar.d)
+            else:
+                n += _bar(mm, (x0 + c, y, z + bar.d / 1000.0), (x1 - c, y, z + bar.d / 1000.0), bar.d)
             y += bar.s
             k += 1
+            i_ += 1
     # the top bars over the beams (R.slab_top_pieces): Ln/3 into the slab at an inner edge, Ln/4 with
     # a 90° hook down into the beam at an outer edge — the same pieces the take-off counts
     mt_ = Mesh()
@@ -306,8 +322,9 @@ def rebar_groups(data) -> list:
         zt = float(sl.get("z", 0.0)) - R.COVER["slab"] - bar.d / 2000.0
         L_ = math.dist(a, b)
         ux, uy = (b[0] - a[0]) / L_, (b[1] - a[1]) / L_
+        step = 2 if R.bentup_on(E) else 1        # คอม้า: the cranked bars between these
         for i in range(cnt):
-            t = 0.05 + i * bar.s
+            t = 0.05 + i * bar.s * step
             if t > L_ - 0.05 + 1e-6:
                 break
             px, py = a[0] + ux * t, a[1] + uy * t

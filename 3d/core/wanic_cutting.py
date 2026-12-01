@@ -182,6 +182,15 @@ def items(E) -> list:
         if bar and bar.s:
             n_a = int(math.floor(max(b - 2 * cv, 0) / bar.s)) + 1
             n_b = int(math.floor(max(a - 2 * cv, 0) / bar.s)) + 1
+            bent = {bb["axis"]: bb for bb in R.slab_bent_bars(E) if bb["sl"] is s_}
+            if "x" in bent:
+                n_a -= bent["x"]["nb"]
+                add("พื้น", s_["mark"], "เหล็กคอม้า แนว X", bar, "งอขึ้น 45° ที่ Ln/5 สองข้าง", bent["x"]["len"],
+                    bent["x"]["nb"])
+            if "y" in bent:
+                n_b -= bent["y"]["nb"]
+                add("พื้น", s_["mark"], "เหล็กคอม้า แนว Y", bar, "งอขึ้น 45° ที่ Ln/5 สองข้าง", bent["y"]["len"],
+                    bent["y"]["nb"])
             add("พื้น", s_["mark"], "ตะแกรง แนว X", bar, "งอ 90° 2 ปลาย", a - 2 * cv + 2 * _hook(bar), n_a)
             add("พื้น", s_["mark"], "ตะแกรง แนว Y", bar, "งอ 90° 2 ปลาย", b - 2 * cv + 2 * _hook(bar), n_b)
     # the slabs' top bars over the beams (the 3-D's and the take-off's own pieces)

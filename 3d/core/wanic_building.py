@@ -72,6 +72,7 @@ DEFAULT_SETTINGS = {
     # wet rooms sit lower than the floor they open onto (water stays in)
     "wet_drop": 0.05,
     "slab_system": "cast",            # ระบบพื้น: cast in place / precast planks (owner, 1 Dec)
+    "slab_bentup": "0",               # เหล็กคอม้า: "1" cranked bottom bars over the beams (owner's list)
     # eave soffit (ฝ้าชายคา): planks on a galvanised steel frame
     "soffit": True, "soffit_sp": 0.60,
     # walls (มยผ. 1301/1302, วสท.): masonry by สูตรวัสดุ หมวด 6, plaster
