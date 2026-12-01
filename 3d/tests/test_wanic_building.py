@@ -829,3 +829,20 @@ def test_box_select_takes_rooms_and_their_things_and_delete_leaves_no_orphans(qa
     f = panel.data()["floors"][0]
     assert [r["id"] for r in f["rooms"]] == [a] and not f["fixtures"]
     assert room_fill("ห้องนอน 2").name() == room_fill("ห้องนอน").name() != room_fill("ห้องน้ำ").name()
+
+
+def test_added_pieces_go_into_the_calculation_and_the_bill():
+    """owner 30 Nov: buttons to add a wall, beam, column, roof, footing — in the calculation, priced,
+    «สร้างเพิ่มเติม» in the BOQ."""
+    from core import wanic_calc as C
+    from core import wanic_free as FR
+    from core import wanic_quantities as Q
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(id="r1", name="ห้อง", x=0, y=0, w=4.8, d=4.8)]
+    d["free"] = {"roofs": [dict(x0=4.8, y0=0, x1=7.8, y1=4.8, z=2.6, fall="x+", slope=10, sp=1.0, added=True)],
+                 "footings": [dict(x=7.5, y=2.4, w=1.0, l=1.0, t=0.3, depth=1.2, load=3000, added=True)]}
+    names = [m.name for m in C.analyse(d)["members"]]
+    assert any("แปหลังคาเพิ่มเติม" in n for n in names) and any("ฐานรากเพิ่มเติม" in n for n in names)
+    lines = [ln for ln in Q.compute(d)["lines"] if "เพิ่มเติม" in ln["desc"]]
+    assert lines and all("สร้างเพิ่มเติม" in (ln.get("note") or "") + (ln.get("basis") or "") for ln in lines)
+    assert len(FR.members(d)) >= 3

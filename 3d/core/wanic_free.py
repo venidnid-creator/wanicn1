@@ -132,7 +132,52 @@ def free_of(data) -> dict:
     f = (data or {}).get("free") or {}
     return {"beams": [b for b in f.get("beams") or [] if len(b.get("pts") or []) >= 2],
             "columns": [c for c in f.get("columns") or [] if "x" in c],
-            "walls": [w for w in f.get("walls") or [] if len(w.get("pts") or []) >= 2]}
+            "walls": [w for w in f.get("walls") or [] if len(w.get("pts") or []) >= 2],
+            "roofs": [r for r in f.get("roofs") or [] if "x0" in r],
+            "footings": [ft for ft in f.get("footings") or [] if "x" in ft]}
+
+
+# ---- สร้างเพิ่มเติม (owner, 30 Nov): a roof and a footing added by hand ---------------------
+#
+#   roofs:    {"x0", "y0", "x1", "y1", "z" (the low edge's top), "fall": "x+"/"x-"/"y+"/"y-",
+#              "slope" (%), "sheet", "purlin" (section), "sp" (purlin spacing m), "added": True}
+#   footings: {"x", "y", "w", "l", "t", "depth", "bars", "added": True}
+
+ROOF_SHEET = "เมทัลชีท 0.35 มม. (ลอนสแลน)"
+ADDED = "สร้างเพิ่มเติม"
+
+
+def roof_geometry(r) -> dict:
+    """The added roof's plane: {"pts" 4 corners (x, y, z), "len" along the fall (slope), "span"
+    across, "purlins": [((x, y, z), (x, y, z))], "area" (slope m²)}."""
+    x0, y0, x1, y1 = (float(r[k]) for k in ("x0", "y0", "x1", "y1"))
+    x0, x1 = sorted((x0, x1))
+    y0, y1 = sorted((y0, y1))
+    z = float(r.get("z") or 0.0)
+    k = float(r.get("slope") or 10.0) / 100.0
+    fall = str(r.get("fall") or "y-")
+    along_y = fall[0] == "y"
+    run = (y1 - y0) if along_y else (x1 - x0)
+    span = (x1 - x0) if along_y else (y1 - y0)
+    hi = z + k * run
+
+    def zz(x, y):
+        u = (y - y0) / run if along_y else (x - x0) / run
+        if fall.endswith("-"):
+            return z + k * run * u                     # low at the start side (− fall)
+        return hi - k * run * u
+    pts = [(x0, y0, zz(x0, y0)), (x1, y0, zz(x1, y0)), (x1, y1, zz(x1, y1)), (x0, y1, zz(x0, y1))]
+    sp = float(r.get("sp") or 1.0)
+    n = max(int(math.ceil(run / sp - 1e-9)), 1)
+    purl = []
+    for i in range(n + 1):
+        u = run * i / n
+        if along_y:
+            purl.append(((x0, y0 + u, zz(x0, y0 + u)), (x1, y0 + u, zz(x1, y0 + u))))
+        else:
+            purl.append(((x0 + u, y0, zz(x0 + u, y0)), (x0 + u, y1, zz(x0 + u, y1))))
+    L = run * math.sqrt(1 + k * k)
+    return {"pts": pts, "len": L, "span": span, "purlins": purl, "area": L * span, "run": run, "k": k}
 
 
 # ---- geometry ------------------------------------------------------------------------------
@@ -219,6 +264,110 @@ def members(data) -> list:
                             ("รายการ BOQ", "หมวด 6 งานผนัง/ฉาบ")])
         if g is not None:
             out.append((g, "wall"))
+    for r in f["roofs"]:
+        geo = roof_geometry(r)
+        pts = geo["pts"]
+        cx = sum(p[0] for p in pts) / 4
+        cy = sum(p[1] for p in pts) / 4
+        bx = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
+        sheet = {"color": (0.55, 0.20, 0.16)}
+        # the sheet as a thin slab following the plane: one box per purlin bay (stepped by its rise)
+        for (a_, b_), (c_, d_) in zip(geo["purlins"], geo["purlins"][1:]):
+            xs = [a_[0], b_[0], c_[0], d_[0]]
+            ys = [a_[1], b_[1], c_[1], d_[1]]
+            zt = (a_[2] + c_[2]) / 2 + 0.06
+            bx.box(min(xs), max(xs), min(ys), max(ys), zt - 0.005, zt, sheet)
+        g = bx.group(f"หลังคาเพิ่มเติม ({ADDED}) {r.get('sheet') or ROOF_SHEET} {geo['area']:.2f} ตร.ม. ลาด {r.get('slope', 10)} %",
+                     "roof", "sheet", "หลังคาเพิ่มเติม", "IfcRoof")
+        if g is not None:
+            out.append((g, "sheet"))
+        lab = r.get("purlin") or "C 100×50×20×2.3"
+        for a_, b_ in geo["purlins"]:
+            pg = B._member("roof", "purlin", "แป", "rect", dict(b=50.0, h=B._mm(0.10)),
+                           [a_, b_], anchor="tc", ifc="IfcMember",
+                           name=f"แปหลังคาเพิ่มเติม {lab} ({ADDED})")
+            if pg is not None:
+                out.append((pg, "purlin"))
+        _ = cx, cy
+    for ft in f["footings"]:
+        w, l_, t = float(ft.get("w") or 1.0), float(ft.get("l") or ft.get("w") or 1.0), float(ft.get("t") or 0.30)
+        dp = float(ft.get("depth") or 1.5)
+        gz = -B.floor_lift(s)
+        bx = B._Boxes((0.0, 0.0), (1.0, 0.0), gz)
+        x, y = float(ft["x"]), float(ft["y"])
+        bx.box(x - w / 2, x + w / 2, y - l_ / 2, y + l_ / 2, -dp, -dp + t, {"color": (0.78, 0.77, 0.74)})
+        g = bx.group(f"ฐานรากเพิ่มเติม ({ADDED}) {w:.2f}×{l_:.2f}×{t:.2f} ม. ลึก {dp:.2f} ม. เหล็ก {ft.get('bars') or 'DB12@0.15'}",
+                     "structure", "footing", "ฐานรากเพิ่มเติม", "IfcFooting")
+        if g is not None:
+            out.append((g, "footing"))
+    return out
+
+
+def added_quantities(data) -> dict:
+    """What the added roofs and footings take: {"roof_area", "purlin_m", "purlin_kg", "ft_conc", "ft_form",
+    "ft_dig", "ft_bars": [(dia, m)], "ft_lean"}."""
+    from core import wanic_profiles as PF
+    f = free_of(data)
+    q = {"roof_area": 0.0, "purlin_m": 0.0, "purlin_kg": 0.0, "ft_conc": 0.0, "ft_form": 0.0, "ft_dig": 0.0,
+         "ft_bars": [], "ft_lean": 0.0, "roofs": len(f["roofs"]), "footings": len(f["footings"])}
+    for r in f["roofs"]:
+        geo = roof_geometry(r)
+        q["roof_area"] += geo["area"]
+        m = sum(math.dist(a, b) for a, b in geo["purlins"])
+        q["purlin_m"] += m
+        try:
+            from core import wanic_building as B
+            fam, p = B.steel_lookup(r.get("purlin") or "C 100×50×20×2.3")
+            q["purlin_kg"] += m * PF.weight_per_m(fam, p)
+        except Exception:                            # noqa: BLE001 - a light C section
+            q["purlin_kg"] += m * 3.5
+    for ft in f["footings"]:
+        w, l_, t = float(ft.get("w") or 1.0), float(ft.get("l") or ft.get("w") or 1.0), float(ft.get("t") or 0.30)
+        dp = float(ft.get("depth") or 1.5)
+        q["ft_conc"] += w * l_ * t
+        q["ft_form"] += 2 * (w + l_) * t
+        q["ft_dig"] += (w + 0.3) * (l_ + 0.3) * dp
+        q["ft_lean"] += w * l_ * 0.05
+        from core import wanic_rc as R
+        bar = R.parse_bar(ft.get("bars") or "DB12@0.15")
+        if bar and bar.s:
+            n1, n2 = R.mesh_count(min(w, l_), bar.s), R.mesh_count(max(w, l_), bar.s)
+            q["ft_bars"].append((f"{bar.kind}{bar.d}", n1 * (max(w, l_) - 0.1) + n2 * (min(w, l_) - 0.1)))
+    for k in ("roof_area", "purlin_m", "purlin_kg", "ft_conc", "ft_form", "ft_dig", "ft_lean"):
+        q[k] = round(q[k], 3)
+    return q
+
+
+def check_added(data, b_) -> list:
+    """The calculation of the added roofs (the purlin across its span under the sheet, the wind
+    and a person) and footings (the soil under what stands on it)."""
+    from core import wanic_calc as C
+    out = []
+    f = free_of(data)
+    for r in f["roofs"]:
+        geo = roof_geometry(r)
+        sec = C.section(r.get("purlin") or "C 100×50×20×2.3")
+        sp = float(r.get("sp") or 1.0)
+        L = geo["span"] if geo["span"] < 4.0 else geo["span"] / math.ceil(geo["span"] / 4.0)   # rafter / beam every ≤ 4 m
+        w = (5.0 + 30.0) * sp + sec["kg_m"]                       # sheet + roof live load (มยผ.) kg/m
+        M = w * L * L / 8.0
+        Ma = 0.6 * b_["fy_steel"] * 1e4 * sec["S"]
+        out.append(C.Member("roof", f"แปหลังคาเพิ่มเติม {r.get('purlin') or 'C 100×50×20×2.3'} @{sp:.2f} ม. ({ADDED})",
+                            f"M = {M:,.1f} กก.-ม. (ช่วง {L:.2f} ม.)", f"Ma = 0.6Fy·S = {Ma:,.1f} กก.-ม.",
+                            M / Ma if Ma else 9.9, f"น้ำหนัก {w:,.1f} กก./ม."))
+    for ft in f["footings"]:
+        w, l_ = float(ft.get("w") or 1.0), float(ft.get("l") or ft.get("w") or 1.0)
+        x, y = float(ft["x"]), float(ft["y"])
+        P = 0.0
+        for c in f["columns"]:                            # a free column standing on it
+            if abs(float(c["x"]) - x) <= w / 2 and abs(float(c["y"]) - y) <= l_ / 2:
+                P += float(c.get("load") or 0.0)
+        P += float(ft.get("load") or 0.0)
+        q = (P + w * l_ * float(ft.get("t") or 0.3) * 2400.0) / (w * l_) / 1000.0
+        qa = float(b_["soil"])
+        out.append(C.Member("footing", f"ฐานรากเพิ่มเติม ที่ ({x:.2f}, {y:.2f}) {w:.2f}×{l_:.2f} ม. ({ADDED})",
+                            f"q = {q:.2f} ตัน/ตร.ม. (น้ำหนักที่ลง {P / 1000:.2f} ตัน)", f"qa = {qa:g} ตัน/ตร.ม.",
+                            q / qa if qa else 9.9, "กรอกน้ำหนักที่ลงฐานได้ในชิ้นส่วน (load กก.)"))
     return out
 
 

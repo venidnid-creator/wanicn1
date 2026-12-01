@@ -513,8 +513,22 @@ def compute(data, gate: bool = False) -> dict:
                 n_ = RC_.stirrup_count(L, spec) if key == "beams" else S.bar_count(L, tp[2])
                 bars([(tp[1], n_ * 2 * (b + h))])
         if vol:
-            concrete(g_, title, vol, "; ".join(txt) + " (ยาวตามแนวจริง)")
-            formwork(g_, title, area, "ท้อง + ข้าง 2 ด้าน" if key == "beams" else "รอบเสา")
+            concrete(g_, title, vol, "; ".join(txt) + " (ยาวตามแนวจริง) · สร้างเพิ่มเติม")
+            formwork(g_, title, area, ("ท้อง + ข้าง 2 ด้าน" if key == "beams" else "รอบเสา") + " · สร้างเพิ่มเติม")
+    # สร้างเพิ่มเติม (owner, 30 Nov): the roofs and footings added by hand — marked so in the bill
+    aq = FR.added_quantities(data)
+    if aq["footings"]:
+        bill.add("earth", "ฐานรากเพิ่มเติม: ขุดดิน", aq["ft_dig"], "ลบ.ม.", lab_code="1.1.1",
+                 basis=f"{aq['footings']} ฐาน (เผื่อข้างละ 0.15 ม.)", ref="ว480 1.1", note="สร้างเพิ่มเติม")
+        concrete("earth", "ฐานรากเพิ่มเติม", aq["ft_conc"], f"{aq['footings']} ฐาน · สร้างเพิ่มเติม")
+        formwork("earth", "ฐานรากเพิ่มเติม", aq["ft_form"], "ข้างฐาน · สร้างเพิ่มเติม")
+        bars(aq["ft_bars"])
+    if aq["roofs"]:
+        bill.add("roof", f"หลังคาเพิ่มเติม {FR.ROOF_SHEET} พร้อมอุปกรณ์ยึด", aq["roof_area"], "ตร.ม.",
+                 mat_key="หลังคาเมทัลชีท 0.35 มม.", basis="พื้นที่ตามความลาด", note="สร้างเพิ่มเติม")
+        bill.add("roof", "แปหลังคาเพิ่มเติม เหล็กรูปพรรณ ทาสีกันสนิม", round(aq["purlin_kg"] * 1.05, 2), "กก.",
+                 mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                 basis=f"แปยาวรวม {aq['purlin_m']:.2f} ม. (เผื่อ 5%)", ref="ว480 1.11.1", note="สร้างเพิ่มเติม")
 
     # --- 4. Slabs --------------------------------------------------------
     g = "slab"

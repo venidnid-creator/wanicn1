@@ -164,18 +164,11 @@ def test_tie_beam_under_every_king_post_and_wall_plates():
             return False
         lo, hi = sorted((t0[axis], t1[axis]))
         return abs(t0[1 - axis] - a[1 - axis]) < 1e-6 and lo - 1e-6 <= a[axis] <= hi + 1e-6
-    assert lines["rbeam"]
-    db = 0.15
+    # the owner (27 Nov, «เป็นรูปขื่อรับ สร้างรูปขื่อ»): every king post stands on a tie (ขื่อ) running
+    # across under it — the tie is what carries it (no separate flat ridge beam unless on a beam)
     for a, _b in lines["post"]:
-        # every post stands on the ridge beam (คานรับดั้ง), which sits on a
-        # tie (ขื่อ) running across under the post: held both ways, and the
-        # tie and the beam never cut through each other
-        beam = [t for t in lines["rbeam"] if on(a, t, 0) or on(a, t, 1)]
-        tie = [t for t in lines["tie"] if on(a, t, 0, db) or on(a, t, 1, db)]
-        assert beam and tie, a
-        bdir = 0 if abs(beam[0][0][1] - beam[0][1][1]) < 1e-9 else 1
-        tdir = 0 if abs(tie[0][0][1] - tie[0][1][1]) < 1e-9 else 1
-        assert bdir != tdir
+        tie = [t for t in lines["tie"] if any(on(a, t, ax, dz) for ax in (0, 1) for dz in (0.0, 0.15))]
+        assert tie, a
     z0 = lines["z0"]
     assert all(abs(p[2] - (z0 + 0.15)) < 1e-9 for seg in lines["plate"] for p in seg)
     groups, count = B.roof_members(d)

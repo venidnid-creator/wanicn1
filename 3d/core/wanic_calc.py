@@ -1378,6 +1378,12 @@ def analyse(data) -> dict:
                               f"แรงลม {b_['wind']:g} กก./ตร.ม. · เชื่อมเพลทหัวเสา"))
     except Exception:                                # noqa: BLE001 - never stops the rest
         pass
+    # สร้างเพิ่มเติม (owner, 30 Nov): the roofs and footings added by hand
+    try:
+        from core import wanic_free as FR_
+        out.extend(FR_.check_added(data, b_))
+    except Exception:                                # noqa: BLE001 - never stops the rest
+        pass
     # การทนไฟ (ข12): กฎกระทรวง 2566 ข้อ 22–24, ประกาศ มท. 2567 ตาราง 17 — the least sizes
     try:
         from core import wanic_fire as FI

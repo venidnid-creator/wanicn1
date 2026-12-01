@@ -3236,6 +3236,20 @@ class BuildingPanel(QWidget):
         rm = QPushButton("ลบสิ่งที่สร้างโดย ออกแบบอาคาร")
         rm.clicked.connect(lambda _=False: _safe(self, self.remove_built))
         lay.addWidget(rm)
+        # สร้างเพิ่มเติม (owner, 30 Nov): what the generator did not make, added by hand — in the
+        # calculation, the BOQ (marked «สร้างเพิ่มเติม») and the model
+        addrow = QWidget()
+        ah = QHBoxLayout(addrow)
+        ah.setContentsMargins(0, 0, 0, 0)
+        ah.addWidget(QLabel("สร้างเพิ่มเติม:"))
+        for text, kind in (("➕ ผนัง", "wall"), ("➕ คาน", "beam"), ("➕ เสา", "column"),
+                           ("➕ หลังคา", "roof"), ("➕ ฐานราก", "footing")):
+            b_ = QPushButton(text)
+            b_.setToolTip("เพิ่มชิ้นส่วนนอกเหนือจากที่โปรแกรมสร้าง — นำไปคำนวณโครงสร้าง คิดค่าวัสดุและค่าแรง "
+                          "และหมายเหตุ «สร้างเพิ่มเติม» ใน BOQ")
+            b_.clicked.connect(lambda _=False, k=kind: _safe(self, lambda: self.add_extra(k)))
+            ah.addWidget(b_)
+        lay.addWidget(addrow)
         self.status = QLabel()
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
@@ -3527,6 +3541,104 @@ class BuildingPanel(QWidget):
             d["floors"] = [B.new_floor()]
         d["settings"] = B.settings_of(d)
         return d
+
+    def add_extra(self, kind):
+        """A dialog for one added piece (the floor, the points, the size), into ``data["free"]``."""
+        import os
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QComboBox
+        d = self.data()
+        st = B.settings_of(d)
+        H = float(st["floor_h"])
+        dlg = QDialog(self)
+        dlg.setWindowTitle({"wall": "เพิ่มผนัง", "beam": "เพิ่มคาน", "column": "เพิ่มเสา", "roof": "เพิ่มหลังคา",
+                            "footing": "เพิ่มฐานราก"}[kind] + " (สร้างเพิ่มเติม)")
+        f = QFormLayout(dlg)
+
+        def spin(v, lo=-200.0, hi=200.0, step=0.05):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setValue(v)
+            sp.setSuffix(" ม.")
+            return sp
+        fl = QComboBox()
+        for k in range(len(d.get("floors") or [])):
+            fl.addItem(f"ชั้น {k + 1}", k)
+        fl.setCurrentIndex(min(self.floor, fl.count() - 1))
+        f.addRow("ชั้น", fl)
+        w = {}
+        if kind in ("wall", "beam", "roof"):
+            for key, lab, v in (("x0", "X เริ่ม", 0.0), ("y0", "Y เริ่ม", 0.0), ("x1", "X สิ้นสุด", 3.0), ("y1", "Y สิ้นสุด", 0.0 if kind != "roof" else 3.0)):
+                w[key] = spin(v)
+                f.addRow(lab, w[key])
+        else:
+            w["x"], w["y"] = spin(0.0), spin(0.0)
+            f.addRow("X", w["x"])
+            f.addRow("Y", w["y"])
+        if kind == "wall":
+            w["h"], w["t"] = spin(H - 0.4, 0.3, 10), spin(0.10, 0.05, 0.4, 0.01)
+            f.addRow("สูง", w["h"])
+            f.addRow("หนา", w["t"])
+        elif kind == "beam":
+            w["z"] = spin(H, -3, 60)
+            f.addRow("ระดับหลังคาน (จากพื้นชั้นที่เลือก)", w["z"])
+        elif kind == "column":
+            w["h"] = spin(H, 0.3, 20)
+            f.addRow("สูง", w["h"])
+        elif kind == "roof":
+            w["z"] = spin(H - 0.4, -3, 60)
+            f.addRow("ระดับขอบล่าง (จากพื้นชั้นที่เลือก)", w["z"])
+            fall = QComboBox()
+            for k_, t_ in (("y-", "ลาดลงด้าน Y น้อย"), ("y+", "ลาดลงด้าน Y มาก"), ("x-", "ลาดลงด้าน X น้อย"), ("x+", "ลาดลงด้าน X มาก")):
+                fall.addItem(t_, k_)
+            f.addRow("ทิศลาด", fall)
+            w["slope"] = QDoubleSpinBox()
+            w["slope"].setRange(3, 60)
+            w["slope"].setValue(10)
+            w["slope"].setSuffix(" %")
+            f.addRow("ความลาด", w["slope"])
+        elif kind == "footing":
+            w["w"], w["l"], w["t"], w["depth"] = spin(1.0, 0.4, 6), spin(1.0, 0.4, 6), spin(0.30, 0.15, 1.5, 0.05), spin(1.5, 0.3, 5)
+            for key, lab in (("w", "กว้าง"), ("l", "ยาว"), ("t", "หนา"), ("depth", "ลึกจากดิน")):
+                f.addRow(lab, w[key])
+            w["load"] = QDoubleSpinBox()
+            w["load"].setRange(0, 200000)
+            w["load"].setValue(3000)
+            w["load"].setSuffix(" กก.")
+            f.addRow("น้ำหนักที่ลงฐาน", w["load"])
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        f.addRow(bb)
+        if os.environ.get("WANIC_OFFLINE") or dlg.exec() != QDialog.Accepted:
+            return None
+        k = fl.currentData()
+        z0 = k * H
+        v = {key: sp.value() for key, sp in w.items()}
+        fr = dict(d.get("free") or {})
+        if kind == "wall":
+            el = {"pts": [[v["x0"], v["y0"]], [v["x1"], v["y1"]]], "z": z0, "h": v["h"], "t": v["t"], "added": True}
+            key = "walls"
+        elif kind == "beam":
+            el = {"pts": [[v["x0"], v["y0"], z0 + v["z"]], [v["x1"], v["y1"], z0 + v["z"]]], "mark": "B1", "added": True}
+            key = "beams"
+        elif kind == "column":
+            el = {"x": v["x"], "y": v["y"], "z0": z0, "z1": z0 + v["h"], "mark": "C1", "added": True}
+            key = "columns"
+        elif kind == "roof":
+            el = {"x0": v["x0"], "y0": v["y0"], "x1": v["x1"], "y1": v["y1"], "z": z0 + v["z"],
+                  "fall": fall.currentData(), "slope": v["slope"], "sp": 1.0, "added": True}
+            key = "roofs"
+        else:
+            el = {"x": v["x"], "y": v["y"], "w": v["w"], "l": v["l"], "t": v["t"], "depth": v["depth"],
+                  "load": v["load"], "bars": "DB12@0.15", "added": True}
+            key = "footings"
+        fr[key] = list(fr.get(key) or []) + [el]
+        d["free"] = fr
+        self._write(d)
+        self.status.setText(f"สร้างเพิ่มเติมแล้ว: {dlg.windowTitle()} — กด «สร้าง/อัปเดตโมเดล» แล้วคำนวณใหม่ทุกรายการ")
+        return el
 
     def _write(self, d):
         self._loading = True
