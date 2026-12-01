@@ -172,6 +172,12 @@ def items(E) -> list:
                 if stir and stir.s:
                     add("คาน", mark, "เหล็กปลอก", stir, "ปลอกปิด ขอ 135°", _tie(stir, b, h, cv),
                         R.stirrup_count(L, sp))             # closer over 2h at the ends, as drawn
+    # คานอิสระ / คานยื่น (owner, 1 Dec): the same pieces as the 3-D's and the take-off's
+    if E.get("_data") is not None:
+        from core import wanic_free as FR
+        for pc in FR.beam_bar_pieces(E["_data"]):
+            add("คาน", f"{pc['mark']} ({'คานยื่น' if pc['cant'] else 'คานอิสระ'} #{pc['beam'] + 1})", pc["label"],
+                pc["bar"], pc["shape"], pc["length"], pc["count"])
     # slabs: the mesh both ways, hooked
     cv = R.COVER["slab"]
     for s_ in E["slabs"]:

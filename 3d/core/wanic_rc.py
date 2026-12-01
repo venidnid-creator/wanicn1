@@ -583,6 +583,10 @@ def takeoff(E) -> dict:
             if dw and dw.s:
                 cnt = 2 * (mesh_count(a, dw.s, 0.05) + mesh_count(b_, dw.s, 0.05))
                 run(s_["mark"], lambda dw=dw, cnt=cnt, sp=sp: _add(bars, dw, cnt * float(sp.get("dowel_L") or 1.50)))
+    if E.get("_data") is not None:                                     # คานอิสระ / คานยื่น: as a normal beam's
+        from core import wanic_free as FR_
+        for pc in FR_.beam_bar_pieces(E["_data"]):
+            run(pc["mark"], lambda pc=pc: _add(bars, pc["bar"], pc["length"] * pc["count"]))
     for bb in slab_bent_bars(E):                                       # เหล็กคอม้า: instead of straight bars
         cv_ = COVER["slab"]
         straight = bb["L"] - 2 * cv_ + 2 * hook_90(bb["bar"])

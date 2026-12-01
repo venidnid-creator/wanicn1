@@ -497,3 +497,109 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
                             qty=Pu / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อเสา 1 ต้น"))
         loads.append((k_, Pu))
     return loads
+
+
+# ---- เหล็กเสริมคานอิสระ / คานยื่น (owner, 1 Dec: «คานยื่นอิสระ ให้มีเหล็กเสริม … ถอด BOQ ได้เหมือนคานปกติ») ----
+
+def _off(p, q, side, z_off):
+    """p→q's horizontal normal × side, z shifted: a point beside p."""
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    L = math.hypot(dx, dy) or 1.0
+    return (p[0] - dy / L * side, p[1] + dx / L * side, p[2] + z_off)
+
+
+def beam_bar_pieces(data) -> list:
+    """Every free beam's bars as the normal beams': [{"beam" i, "mark", "label", "bar" (R.Bar), "shape",
+    "length" one bar, "count", "paths" [[(x, y, z)…] one polyline per bar], "rings" [[4 points]…]}].
+    A cantilever's top bars run back into what it springs from the anchorage ``R.lap_length`` and turn
+    down at the tip (``R.beam_end_leg``); its bottom bars turn up 12 d at the tip. A free beam between
+    supports: both ends as a normal beam's outer end. Stirrups by ``R.stirrup_count`` (2h zones). The
+    3-D, the take-off, the cutting list and the BOQ read these."""
+    from core import wanic_building as B
+    from core import wanic_rc as R
+    lib = B.library_of(data)
+    col_half = float((lib.get("C1") or {}).get("b", 0.2)) / 2
+    out = []
+    for i, bm in enumerate(free_of(data)["beams"]):
+        spec = spec_of(bm, lib, "B1")
+        b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
+        cv = R.cover_of(spec, "beam") + 0.006
+        pts = [tuple(float(v) for v in p) for p in bm["pts"]]
+        if len(pts) < 2 or length2(pts) < 0.1:
+            continue
+        cant = bool(bm.get("cant"))
+        mark = bm.get("mark") or "B1"
+        p0, p1 = pts[0], pts[1]
+        q0, q1 = pts[-2], pts[-1]
+        d0 = math.dist(p0[:2], p1[:2]) or 1.0
+        d1 = math.dist(q0[:2], q1[:2]) or 1.0
+        u0 = ((p1[0] - p0[0]) / d0, (p1[1] - p0[1]) / d0)
+        u1 = ((q1[0] - q0[0]) / d1, (q1[1] - q0[1]) / d1)
+        for key, top in (("top", True), ("bot", False)):
+            bar = R.parse_bar(spec.get(key))
+            if not bar or not bar.n:
+                continue
+            leg = R.beam_end_leg(bar, h, top)
+            if cant:
+                back = R.lap_length(bar) if top else 0.15          # anchored into the beam it springs from
+                e0, e1 = back, -cv                                  # to the tip, less the cover
+                leg0, leg1 = 0.0, leg
+            else:
+                e0 = e1 = col_half - cv
+                leg0 = leg1 = leg
+            zo = -cv if top else -h + cv
+            paths = []
+            for k in range(bar.n):
+                side = -b / 2 + cv + (b - 2 * cv) * (k / (bar.n - 1) if bar.n > 1 else 0.5)
+                line = []
+                for j, p in enumerate(pts):                 # each point beside the path, square to it
+                    a1, a2 = (p, pts[j + 1]) if j + 1 < len(pts) else (pts[j - 1], p)
+                    dx, dy = a2[0] - a1[0], a2[1] - a1[1]
+                    Lh = math.hypot(dx, dy) or 1.0
+                    line.append((p[0] - dy / Lh * side, p[1] + dx / Lh * side, p[2] + zo))
+                a_ = (line[0][0] - u0[0] * e0, line[0][1] - u0[1] * e0, line[0][2])
+                b_ = (line[-1][0] + u1[0] * e1, line[-1][1] + u1[1] * e1, line[-1][2])
+                poly = [a_] + line[1:-1] + [b_]
+                sg = -1.0 if top else 1.0
+                if leg0:
+                    poly = [(a_[0], a_[1], a_[2] + sg * leg0)] + poly
+                if leg1:
+                    poly = poly + [(b_[0], b_[1], b_[2] + sg * leg1)]
+                paths.append(poly)
+            ln = sum(math.dist(p, q) for p, q in zip(paths[0], paths[0][1:]))
+            what = ("เหล็กบน ฝังเข้าคานต้น " + f"{R.lap_length(bar):.2f} ม." if top else "เหล็กล่าง") if cant \
+                else ("เหล็กบน" if top else "เหล็กล่าง")
+            shape = (f"งอ{'ลง' if top else 'ขึ้น'} 90° ปลายยื่น {leg:.2f} ม." if cant
+                     else f"งอ{'ลง' if top else 'ขึ้น'} 90° {leg:.2f} ม. 2 ปลาย")
+            out.append({"beam": i, "mark": mark, "cant": cant, "label": what, "bar": bar, "shape": shape,
+                        "length": ln, "count": bar.n, "paths": paths, "rings": []})
+        st = R.parse_bar(spec.get("stir"))
+        if st and st.s:
+            L = length2(pts)
+            rings = []
+            zone, s_end = R.end_stirrups(spec)
+            zone = min(zone, L / 3)
+            hw = b / 2 - cv
+            acc = 0.0
+            segs = list(zip(pts, pts[1:]))
+            t = 0.05
+            cnt = R.stirrup_count(L, spec)
+            while t < L - 0.03 and len(rings) < cnt:
+                acc = 0.0
+                for p, q in segs:                                    # the point at t along the path
+                    sl = math.dist(p[:2], q[:2])
+                    if acc + sl >= t - 1e-9 or (p, q) == segs[-1]:
+                        f = (t - acc) / sl if sl else 0.0
+                        c = (p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f)
+                        dx, dy = (q[0] - p[0]) / (sl or 1), (q[1] - p[1]) / (sl or 1)
+                        break
+                    acc += sl
+                nx, ny = -dy, dx
+                zt, zb = c[2] - cv, c[2] - h + cv
+                rings.append([(c[0] - nx * hw, c[1] - ny * hw, zb), (c[0] + nx * hw, c[1] + ny * hw, zb),
+                              (c[0] + nx * hw, c[1] + ny * hw, zt), (c[0] - nx * hw, c[1] - ny * hw, zt)])
+                t += s_end if (t < zone or (not cant and t > L - zone)) else (st.s or 0.15)
+            out.append({"beam": i, "mark": mark, "cant": cant, "label": "เหล็กปลอก", "bar": st,
+                        "shape": "ปลอกปิด ขอ 135°", "length": 2 * (b + h - 4 * R.COVER["beam"]) + 0.20,
+                        "count": len(rings), "paths": [], "rings": rings})
+    return out

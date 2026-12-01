@@ -141,3 +141,28 @@ def test_free_beam_on_a_main_beam_loads_it():
     assert any(abs(a - 2.0) < 1e-6 for sp in after.diagram.spans for a, _P in sp.P)
     assert after.diagram.Mmax > before.diagram.Mmax                 # the main beam carries it
     assert any("อิสระ" in m.name for m in res["members"])           # and the free beam is checked
+
+
+def test_a_cantilever_has_the_bars_of_a_normal_beam():
+    import pytest
+    """Owner, 1 Dec: «คานยื่นอิสระ ให้มีเหล็กเสริม … ถอด BOQ ได้เหมือนคานปกติ» — the same pieces in the 3-D,
+    the take-off and the cutting list; the top bars anchored back into the beam it springs from."""
+    from core import wanic_building as B
+    from core import wanic_cutting as CT
+    from core import wanic_free as FR
+    from core import wanic_rc as R
+    from core import wanic_rebar3d as RB
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(name="ห้องนอน", x=0, y=0, w=4, d=4)]
+    base = R.takeoff(B.elements(d))["kg"]
+    d["free"] = {"beams": [{"pts": [[4, 2, 3.0], [5.5, 2, 3.0]], "mark": "B1", "cant": True, "added": True}]}
+    E = B.elements(d)
+    pcs = FR.beam_bar_pieces(d)
+    top = next(p for p in pcs if "บน" in p["label"])
+    assert top["length"] == pytest.approx(R.lap_length(top["bar"]) + 1.5 - R.COVER["beam"] - 0.006
+                                          + R.beam_end_leg(top["bar"], 0.4), abs=0.02)
+    kg = sum(p["bar"].kg_m * p["length"] * p["count"] for p in pcs) * (1 + R.WASTE)
+    assert R.takeoff(E)["kg"] - base == pytest.approx(kg, rel=0.01)
+    rows = [r for r in CT.items(E) if "คานยื่น" in r.mark]
+    assert {r.bar for r in rows} >= {"เหล็กล่าง", "เหล็กปลอก"} and sum(r.count for r in rows) == sum(p["count"] for p in pcs)
+    assert any(p["rings"] for p in pcs) and all(len(p["paths"]) == p["count"] for p in pcs if p["paths"])

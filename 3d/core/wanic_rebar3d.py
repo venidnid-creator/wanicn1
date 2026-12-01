@@ -212,6 +212,14 @@ def rebar_groups(data) -> list:
                 n += _ring(mt, [(px - nx * hw, py - ny * hw, zb), (px + nx * hw, py + ny * hw, zb),
                                 (px + nx * hw, py + ny * hw, zt), (px - nx * hw, py - ny * hw, zt)], st.d)
                 t += s_end if (t < zone or t > L - zone) else s_mid
+    # คานอิสระ / คานยื่น (owner, 1 Dec): the same bars as a normal beam's (FR.beam_bar_pieces)
+    from core import wanic_free as FR
+    for pc in FR.beam_bar_pieces(data):
+        for path in pc["paths"]:
+            for p_, q_ in zip(path, path[1:]):
+                n += _bar(mm, p_, q_, pc["bar"].d)
+        for ring in pc["rings"]:
+            n += _ring(mt, ring, pc["bar"].d)
     if n:
         out.append(_group(mm, "beam_main", "คาน", "เหล็กบน-ล่างคาน", COLORS["main"]))
         out.append(_group(mt, "beam_stir", "คาน", "เหล็กปลอกคาน", COLORS["tie"]))

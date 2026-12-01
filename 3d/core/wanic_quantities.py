@@ -492,7 +492,7 @@ def compute(data, gate: bool = False) -> dict:
     # --- 3b. เขียนแบบอิสระ: free beams and columns ----------------------
     from core import wanic_free as FR
     fr = FR.free_of(data)
-    for key, g_, title in (("beams", "beam", "คาน (เขียนอิสระ: เอียง/โค้ง)"), ("columns", "column", "เสา (เขียนอิสระ)")):
+    for key, g_, title in (("beams", "beam", "คานอิสระ / คานยื่น (เขียนเพิ่ม)"), ("columns", "column", "เสา (เขียนอิสระ)")):
         vol = area = 0.0
         txt = []
         for el in fr[key]:
@@ -502,16 +502,19 @@ def compute(data, gate: bool = False) -> dict:
             vol += b * h * L
             area += (b + 2 * h if key == "beams" else 2 * (b + h)) * L
             txt.append(f"{el.get('mark')} {b:g}×{h:g}×{L:.2f}")
-            main = [spec.get("top", ""), spec.get("bot", "")] if key == "beams" else [spec.get("main", "")]
+            if key == "beams":
+                continue                               # the bars: FR.beam_bar_pieces below (= 3-D, cutting)
+            main = [spec.get("main", "")]
             for t_ in main:
                 sp = S.parse_bar(t_ or "")
                 if sp and sp[0]:
                     bars([(sp[1], sp[0] * L)])
-            tp = S.parse_bar(spec.get("stir" if key == "beams" else "tie", "") or "")
+            tp = S.parse_bar(spec.get("tie", "") or "")
             if tp and tp[2]:
-                from core import wanic_rc as RC_
-                n_ = RC_.stirrup_count(L, spec) if key == "beams" else S.bar_count(L, tp[2])
-                bars([(tp[1], n_ * 2 * (b + h))])
+                bars([(tp[1], S.bar_count(L, tp[2]) * 2 * (b + h))])
+        if key == "beams":
+            bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"])
+                  for pc in FR.beam_bar_pieces(data)])
         if vol:
             concrete(g_, title, vol, "; ".join(txt) + " (ยาวตามแนวจริง) · สร้างเพิ่มเติม")
             formwork(g_, title, area, ("ท้อง + ข้าง 2 ด้าน" if key == "beams" else "รอบเสา") + " · สร้างเพิ่มเติม")
