@@ -117,7 +117,8 @@ def test_move_axis_paste_same_place_and_free_beam():
     assert (new["x"], new["y"]) == (src["x"], src["y"])
     assert bp.add_free_beam((0.0, 2.0), (4.5, 2.0))
     fb = B.elements(bp.data())["free"]["beams"]
-    assert len(fb) == 1 and abs(fb[0]["pts"][0][2] - 2 * float(B.settings_of(bp.data())["floor_h"])) < 1e-6
+    # the free beam on floor 1 is the beam under that floor's slab (owner, 1 Dec «เส้นคานอิสระ»)
+    assert len(fb) == 1 and abs(fb[0]["pts"][0][2] - 1 * float(B.settings_of(bp.data())["floor_h"])) < 1e-6
 
 
 def test_copy_floor_up_with_or_without_openings_and_baths():

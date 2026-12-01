@@ -492,7 +492,7 @@ def compute(data, gate: bool = False) -> dict:
     # --- 3b. เขียนแบบอิสระ: free beams and columns ----------------------
     from core import wanic_free as FR
     fr = FR.free_of(data)
-    for key, g_, title in (("beams", "beam", "คานอิสระ / คานยื่น (เขียนเพิ่ม)"), ("columns", "column", "เสา (เขียนอิสระ)")):
+    for key, g_, title in (("beams", "beam", "คานอิสระ / คานยื่น (เขียนอิสระ)"), ("columns", "column", "เสา (เขียนอิสระ)")):
         vol = area = 0.0
         txt = []
         for el in fr[key]:
