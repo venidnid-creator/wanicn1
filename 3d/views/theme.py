@@ -459,7 +459,12 @@ class ChromeStyle(QProxyStyle):
     def pixelMetric(self, metric, option=None, widget=None):
         if metric == QStyle.PM_ToolBarHandleExtent:
             return self.GRIP_EXTENT
-        return super().pixelMetric(metric, option, widget)
+        try:
+            return super().pixelMetric(metric, option, widget)
+        except TypeError:
+            # PySide6 on Windows sometimes hands an option/widget of a type the base
+            # binding refuses (CI 1 Dec run 46624855159): ask without them
+            return super().pixelMetric(metric)
 
     #: Corner radius of the active tool's outline.
     ACTIVE_RADIUS = 3
