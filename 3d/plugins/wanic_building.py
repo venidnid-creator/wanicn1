@@ -2739,6 +2739,250 @@ def paint_sheet(painter, sh, P, k, font):
             painter.restore()
 
 
+class SiteLotDialog(QDialog):
+    """ที่ดินตามโฉนด (owner, 1–2 Dec, the site-plan workflow of his video): the lot by its peg coordinates, by its
+    sides (length + bearing), or by the deed's area (ไร่-งาน-ตร.ว.) and a shape — «ปรับให้ได้เนื้อที่ตามโฉนด»
+    fits it to the deed; the deed number and a photo / scan of the deed (shown on the site plan); the road edge;
+    the building set back from the road and the left side. A preview draws the lot and the building."""
+
+    MODES = (("pegs", "พิกัดหมุดหลักเขต (E N)"), ("sides", "ความยาวด้าน + ภาคทิศ (จากโฉนด/รังวัด)"),
+             ("area", "เนื้อที่ตามโฉนด ไร่-งาน-ตร.ว. + รูปร่าง"))
+
+    def __init__(self, panel, lot, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QPlainTextEdit, QStackedWidget
+        from core import wanic_site as SI
+        self.panel = panel
+        self.setWindowTitle("ที่ดินตามโฉนด — ผังบริเวณ")
+        self.setMinimumWidth(820)
+        lot = dict(lot or {})
+        root = QHBoxLayout(self)
+        left = QVBoxLayout()
+        root.addLayout(left, 3)
+        f = QFormLayout()
+        left.addLayout(f)
+        self.mode = QComboBox()
+        for k_, th in self.MODES:
+            self.mode.addItem(th, k_)
+        self.mode.setCurrentIndex(max(self.mode.findData(lot.get("mode") or "pegs"), 0))
+        f.addRow("กำหนดที่ดินจาก", self.mode)
+        self.stack = QStackedWidget()
+        # 1 pegs
+        self.pegs = QPlainTextEdit()
+        self.pegs.setPlaceholderText("บรรทัดละหมุด: ชื่อ E N  เช่น\nส.1 700120.000 1520040.000")
+        self.pegs.setPlainText(lot.get("pegs_text") or "\n".join(
+            f"{n} {p[0]:.3f} {p[1]:.3f}" for n, p in zip(lot.get("names") or [], lot.get("pts") or [])
+        ) if (lot.get("mode") or "pegs") == "pegs" else (lot.get("pegs_text") or ""))
+        self.stack.addWidget(self.pegs)
+        # 2 sides
+        self.sides = QPlainTextEdit()
+        self.sides.setPlaceholderText("บรรทัดละด้าน (เริ่มจากหมุดที่ 1 วนรอบ): ยาว ภาคทิศ  เช่น\n"
+                                      "20.00 90°00'00\"\n30.00 0°00'00\"\n20.00 270\n30.00 180")
+        self.sides.setPlainText(lot.get("sides_text") or "")
+        self.stack.addWidget(self.sides)
+        # 3 area
+        w3 = QWidget()
+        f3 = QFormLayout(w3)
+        self.rai = QSpinBox(); self.rai.setRange(0, 9999)
+        self.ngan = QSpinBox(); self.ngan.setRange(0, 3)
+        self.wa = _spin(0, 99.9, 50.0, 1.0, 1, " ตร.ว.")
+        a_ = lot.get("rnw") or [0, 0, 50.0]
+        self.rai.setValue(int(a_[0])); self.ngan.setValue(int(a_[1])); self.wa.setValue(float(a_[2]))
+        row = QHBoxLayout()
+        for w_, t_ in ((self.rai, "ไร่"), (self.ngan, "งาน"), (self.wa, "")):
+            row.addWidget(w_)
+            if t_:
+                row.addWidget(QLabel(t_))
+        f3.addRow("เนื้อที่ตามโฉนด", row)
+        self.shape = QComboBox()
+        for k_, th in SI.SHAPES.items():
+            self.shape.addItem(th, k_)
+        self.shape.setCurrentIndex(max(self.shape.findData(lot.get("shape") or "rect"), 0))
+        f3.addRow("รูปร่างที่ดิน", self.shape)
+        self.frontw = _spin(0.0, 500.0, float(lot.get("front_w") or 0.0), 0.5)
+        self.frontw.setSpecialValueText("อัตโนมัติ (ลึก 1.5 เท่า)")
+        f3.addRow("หน้ากว้างติดถนน", self.frontw)
+        self.stack.addWidget(w3)
+        left.addWidget(self.stack)
+        self.fit = QCheckBox("ปรับให้ได้เนื้อที่ตามโฉนด (ขยาย/ย่อแปลงให้เนื้อที่เท่าโฉนด)")
+        self.fit.setChecked(bool(lot.get("fit")))
+        left.addWidget(self.fit)
+        f2 = QFormLayout()
+        left.addLayout(f2)
+        self.deed_no = QLineEdit(str(lot.get("deed_no") or ""))
+        f2.addRow("เลขที่โฉนด / น.ส.3", self.deed_no)
+        row = QHBoxLayout()
+        self.img = QLineEdit(str(lot.get("deed_img") or ""))
+        self.img.setPlaceholderText("ภาพถ่าย/สแกนโฉนด (แสดงประกอบในผังบริเวณ)")
+        b_ = QPushButton("เลือกภาพโฉนด…")
+        b_.clicked.connect(self._pick_img)
+        row.addWidget(self.img, 1)
+        row.addWidget(b_)
+        f2.addRow("ภาพโฉนด", row)
+        self.road_edge = QSpinBox(); self.road_edge.setRange(1, 99)
+        self.road_edge.setValue(int(lot.get("road_edge") or 0) + 1)
+        self.road_w = _spin(2.0, 60.0, float(lot.get("road_w") or 6.0), 0.5)
+        self.road_name = QLineEdit(str(lot.get("road_name") or "ถนนสาธารณะ"))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ด้านที่"))
+        row.addWidget(self.road_edge)
+        row.addWidget(QLabel("กว้าง"))
+        row.addWidget(self.road_w)
+        row.addWidget(self.road_name, 1)
+        f2.addRow("ถนนติดที่ดิน", row)
+        self.front = _spin(0.0, 200.0, float(lot.get("set_front") or 3.0), 0.5)
+        self.lside = _spin(0.0, 500.0, float(lot.get("set_left") or 2.0), 0.5)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("จากแนวถนน"))
+        row.addWidget(self.front)
+        row.addWidget(QLabel("จากหมุดต้นด้านถนน"))
+        row.addWidget(self.lside)
+        f2.addRow("วางอาคาร ระยะร่น", row)
+        self.msg = QLabel("")
+        self.msg.setWordWrap(True)
+        left.addWidget(self.msg)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        clr = bb.addButton("ไม่ใช้ที่ดินตามโฉนด", QDialogButtonBox.ResetRole)
+        clr.clicked.connect(self._clear)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        left.addWidget(bb)
+        self.preview = _LotPreview(self)
+        root.addWidget(self.preview, 2)
+        self._cleared = False
+        for w_ in (self.pegs, self.sides):
+            w_.textChanged.connect(self._update)
+        for w_ in (self.rai, self.ngan, self.wa, self.frontw, self.road_edge, self.road_w, self.front, self.lside):
+            w_.valueChanged.connect(self._update)
+        self.shape.currentIndexChanged.connect(self._update)
+        self.fit.toggled.connect(self._update)
+        self.mode.currentIndexChanged.connect(lambda i: (self.stack.setCurrentIndex(i), self._update()))
+        self.stack.setCurrentIndex(self.mode.currentIndex())
+        self._update()
+
+    def _pick_img(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _f = QFileDialog.getOpenFileName(self, "เลือกภาพโฉนด", "", "ภาพ (*.png *.jpg *.jpeg *.bmp)")
+        if path:
+            self.img.setText(path)
+
+    def _clear(self):
+        self._cleared = True
+        self.accept()
+
+    def _pts(self):
+        from core import wanic_site as SI
+        m = self.mode.currentData()
+        names = None
+        if m == "pegs":
+            pg = SI.parse_pegs(self.pegs.toPlainText())
+            pts, names = [(p[1], p[2]) for p in pg], [p[0] for p in pg]
+        elif m == "sides":
+            sd = SI.parse_sides(self.sides.toPlainText())
+            pts = SI.lot_from_sides(sd)
+            self._mis = SI.misclosure(sd) if len(sd) >= 3 else 0.0
+        else:
+            A = SI.area_of_rnw(self.rai.value(), self.ngan.value(), self.wa.value())
+            pts = SI.lot_from_area(A, self.shape.currentData(), self.frontw.value())
+        if len(pts) >= 3 and self.fit.isChecked() and m != "area":
+            pts = SI.fit_area(pts, SI.area_of_rnw(self.rai.value(), self.ngan.value(), self.wa.value()))
+        return pts, names or [f"หมุด {i + 1}" for i in range(len(pts))]
+
+    def _bbox(self):
+        d = self.panel.data()
+        rooms = [r for f_ in d.get("floors") or [] for r in (f_.get("rooms") or [])][:999]
+        if not rooms:
+            return (0.0, 0.0, 8.0, 8.0)
+        return (min(float(r["x"]) for r in rooms), min(float(r["y"]) for r in rooms),
+                max(float(r["x"]) + float(r["w"]) for r in rooms), max(float(r["y"]) + float(r["d"]) for r in rooms))
+
+    def result_lot(self):
+        from core import wanic_site as SI
+        if self._cleared:
+            return None
+        pts, names = self._pts()
+        if len(pts) < 3:
+            return None
+        re_ = (self.road_edge.value() - 1) % len(pts)
+        org, rot = SI.place(pts, re_, self._bbox(), self.front.value(), self.lside.value())
+        return {"mode": self.mode.currentData(), "pts": [[p[0], p[1]] for p in pts], "names": names,
+                "pegs_text": self.pegs.toPlainText(), "sides_text": self.sides.toPlainText(),
+                "rnw": [self.rai.value(), self.ngan.value(), self.wa.value()], "shape": self.shape.currentData(),
+                "front_w": self.frontw.value(), "fit": self.fit.isChecked(),
+                "deed_no": self.deed_no.text().strip(), "deed_img": self.img.text().strip(),
+                "origin": [org[0], org[1]], "rot": rot, "road_edge": re_, "road_w": self.road_w.value(),
+                "road_name": self.road_name.text().strip() or "ถนนสาธารณะ",
+                "set_front": self.front.value(), "set_left": self.lside.value()}
+
+    def _update(self):
+        from core import wanic_site as SI
+        self._mis = 0.0
+        pts, _n = self._pts()
+        if len(pts) < 3:
+            self.msg.setText("ยังไม่ครบ 3 หมุด/ด้าน")
+            self.preview.set(None, None)
+            return
+        A = abs(SI.area(pts))
+        r_, g_, w_ = SI.rai_ngan_wa(A)
+        deed = SI.area_of_rnw(self.rai.value(), self.ngan.value(), self.wa.value())
+        t = f"เนื้อที่ {r_} ไร่ {g_} งาน {w_:.1f} ตร.ว. ({A:,.2f} ตร.ม.)"
+        if self.mode.currentData() != "area" and deed > 0:
+            t += f" · ต่างจากโฉนด {A - deed:+,.2f} ตร.ม."
+        if self._mis:
+            t += f" · ระยะปิดวงรอบคลาด {self._mis:.3f} ม. (กระจายตามความยาวด้านแล้ว)"
+        self.msg.setText(t)
+        lot = self.result_lot()
+        self.preview.set(lot, self._bbox())
+
+
+class _LotPreview(QWidget):
+    """The lot, its road edge and the building as placed, to scale."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(300, 340)
+        self.lot, self.bbox = None, None
+
+    def set(self, lot, bbox):
+        self.lot, self.bbox = lot, bbox
+        self.update()
+
+    def paintEvent(self, _ev):
+        from PySide6.QtGui import QPainter, QPolygonF
+        from core import wanic_site as SI
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#FBFAF6"))
+        if not self.lot:
+            p.drawText(self.rect(), Qt.AlignCenter, "ตัวอย่างผังบริเวณ")
+            return
+        s = {"origin": tuple(self.lot["origin"]), "rot": self.lot["rot"]}
+        lot = [tuple(q) for q in self.lot["pts"]]
+        x0, y0, x1, y1 = self.bbox
+        bld = [SI.to_survey(s, q) for q in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        allp = lot + bld
+        e0, e1 = min(q[0] for q in allp), max(q[0] for q in allp)
+        n0, n1 = min(q[1] for q in allp), max(q[1] for q in allp)
+        k = min((self.width() - 40) / max(e1 - e0, 1e-6), (self.height() - 40) / max(n1 - n0, 1e-6))
+
+        def V(q):
+            return QPointF(20 + (q[0] - e0) * k, self.height() - 20 - (q[1] - n0) * k)
+        p.setPen(QPen(QColor("#15803D"), 2))
+        p.drawPolygon(QPolygonF([V(q) for q in lot]))
+        re_ = self.lot["road_edge"]
+        p.setPen(QPen(QColor("#DC2626"), 4))
+        p.drawLine(V(lot[re_]), V(lot[(re_ + 1) % len(lot)]))
+        p.setPen(QPen(QColor("#1E3A8A"), 1.5))
+        p.setBrush(QColor(30, 58, 138, 60))
+        p.drawPolygon(QPolygonF([V(q) for q in bld]))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QColor("#111827"))
+        for i, q in enumerate(lot):
+            p.drawText(V(q) + QPointF(3, -3), (self.lot.get("names") or [])[i] if i < len(self.lot.get("names") or [])
+                       else str(i + 1))
+        p.drawText(QPointF(8, 16), "เส้นแดง = ด้านติดถนน · สีน้ำเงิน = อาคาร")
+
+
 class DrawingDialog(QDialog):
     """Project data for the title block, the sheet families, PDF / DXF."""
 
@@ -2770,34 +3014,12 @@ class DrawingDialog(QDialog):
             f.addRow(th, e)
         self.setback = _spin(0.5, 20.0, float(info.get("setback") or 3.0), 0.5)
         f.addRow("ระยะร่นรอบอาคาร (ผังบริเวณ)", self.setback)
-        # ที่ดินตามโฉนด (owner, 1 Dec «ผังบริเวณ»): the pegs, where the building sits, the road edge
-        from PySide6.QtWidgets import QPlainTextEdit
-        lot = dict(info.get("site_lot") or {})
-        self.pegs = QPlainTextEdit()
-        self.pegs.setPlaceholderText("หมุดหลักเขตตามโฉนด บรรทัดละหมุด: ชื่อ E N  เช่น\nส.1 700120.000 1520040.000")
-        self.pegs.setPlainText("\n".join(f"{n} {p[0]:.3f} {p[1]:.3f}" for n, p in
-                                          zip(lot.get("names") or [], lot.get("pts") or [])))
-        self.pegs.setFixedHeight(90)
-        f.addRow("ที่ดินตามโฉนด (เว้นว่าง = แปลงสมมติ)", self.pegs)
-        o = lot.get("origin") or [0.0, 0.0]
-        self.org_e = _spin(-1e7, 1e7, float(o[0]), 0.1, 3, " E")
-        self.org_n = _spin(-1e7, 1e7, float(o[1]), 0.1, 3, " N")
-        self.rot = _spin(-360.0, 360.0, float(lot.get("rot") or 0.0), 0.5, 2, " °")
-        row = QHBoxLayout()
-        for w_ in (self.org_e, self.org_n, self.rot):
-            row.addWidget(w_)
-        f.addRow("มุมอาคาร (0,0) วางที่พิกัด · หมุนแกน x จากทิศตะวันออก", row)
-        self.road_edge = QSpinBox()
-        self.road_edge.setRange(1, 99)
-        self.road_edge.setValue(int(lot.get("road_edge") or 0) + 1)
-        self.road_w = _spin(2.0, 60.0, float(lot.get("road_w") or 6.0), 0.5)
-        self.road_name = QLineEdit(str(lot.get("road_name") or "ถนนสาธารณะ"))
-        row = QHBoxLayout()
-        row.addWidget(QLabel("ด้านที่ (หมุด n → n+1)"))
-        row.addWidget(self.road_edge)
-        row.addWidget(self.road_w)
-        row.addWidget(self.road_name)
-        f.addRow("ถนนติดที่ดิน", row)
+        # ที่ดินตามโฉนด (owner, 1–2 Dec «ผังบริเวณ»): its own window — pegs, sides, or the deed's area
+        self._site = dict(info.get("site_lot") or {}) or None
+        self.site_btn = QPushButton()
+        self.site_btn.clicked.connect(self._edit_site)
+        self._site_label()
+        f.addRow("ที่ดินตามโฉนด (ผังบริเวณ)", self.site_btn)
         self.checks = {}
         for g, th in self.GROUPS:
             c = QCheckBox(th)
@@ -2894,20 +3116,28 @@ class DrawingDialog(QDialog):
         img.save(buf, "PNG")
         return bytes(ba)
 
+    def _site_label(self):
+        from core import wanic_site as SI
+        st = self._site or {}
+        if st.get("pts") and len(st["pts"]) >= 3:
+            r_, g_, w_ = SI.rai_ngan_wa(abs(SI.area([tuple(q) for q in st["pts"]])))
+            txt = f"✎ {len(st['pts'])} หมุด · {r_}-{g_}-{w_:.1f} ไร่-งาน-ตร.ว." + \
+                (f" · โฉนด {st['deed_no']}" if st.get("deed_no") else "")
+        else:
+            txt = "✎ กำหนดที่ดิน… (ยังไม่กำหนด = แปลงสมมติรอบอาคาร)"
+        self.site_btn.setText(txt)
+
+    def _edit_site(self):
+        dlg = SiteLotDialog(self.panel, self._site or {}, self)
+        if dlg.exec() == QDialog.Accepted:
+            self._site = dlg.result_lot()
+            self._site_label()
+
     def info(self) -> dict:
         i = {k: e.text().strip() for k, e in self.fields.items()}
         i["setback"] = self.setback.value()
         i["takeoff_pages"] = bool(getattr(self.panel, "_takeoff_pages", False))
-        if hasattr(self, "pegs"):
-            from core import wanic_site as SI
-            pegs = SI.parse_pegs(self.pegs.toPlainText())
-            if len(pegs) >= 3:
-                i["site_lot"] = {"names": [p[0] for p in pegs], "pts": [[p[1], p[2]] for p in pegs],
-                                 "origin": [self.org_e.value(), self.org_n.value()], "rot": self.rot.value(),
-                                 "road_edge": self.road_edge.value() - 1, "road_w": self.road_w.value(),
-                                 "road_name": self.road_name.text().strip() or "ถนนสาธารณะ"}
-            else:
-                i["site_lot"] = None
+        i["site_lot"] = self._site or None
         i["groups"] = [g for g, c in self.checks.items() if c.isChecked()]
         i["boq_prices"] = self.prices.isChecked()
         i["axo_sections"] = self.axo.isChecked() if hasattr(self, "axo") else True

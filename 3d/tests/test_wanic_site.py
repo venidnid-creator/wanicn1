@@ -83,3 +83,24 @@ def test_without_pegs_the_old_site_plan():
     d = _data()
     d["drawing_info"] = {}
     assert SI.lot_of(d) is None and "gate_seg" not in (FE.fence_of(d) or {})
+
+
+def test_lot_by_sides_by_area_and_the_building_placed():
+    """Owner, 2 Dec (the site-plan workflow of his video): a lot from its sides (closed by the compass rule) or
+    from the deed's area and a shape, fitted to the deed's area; the building set back from the road."""
+    sides = [(20, 90), (30, 0), (20, 270), (30.05, 180)]
+    p = SI.lot_from_sides(sides)
+    assert len(p) == 4 and SI.misclosure(sides) == pytest.approx(0.05)
+    assert abs(SI.area(SI.fit_area(p, 640.0))) == pytest.approx(640.0)
+    A = SI.area_of_rnw(0, 1, 60)
+    assert A == pytest.approx(640.0)
+    for shp in SI.SHAPES:
+        assert abs(SI.area(SI.lot_from_area(A, shp, 16.0))) == pytest.approx(A)
+    lot = [(0, 0), (20, 0), (20, 30), (0, 30)]
+    o, r = SI.place(lot, 0, (0, 0, 9, 9), 3.0, 2.0)
+    assert o == pytest.approx((2.0, 3.0)) and r == pytest.approx(0.0)
+    o, r = SI.place(lot, 3, (0, 0, 9, 9), 4.0, 1.0)            # the road on the west side
+    s = {"origin": o, "rot": r}
+    q = SI.to_survey(s, (0.0, 0.0))
+    assert q[0] == pytest.approx(4.0)                        # 4 m in from the west road line
+    assert SI.parse_bearing("90 30 00") == pytest.approx(90.5)

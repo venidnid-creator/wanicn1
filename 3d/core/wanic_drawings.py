@@ -28,6 +28,7 @@ Pure Python: no Qt.
 from __future__ import annotations
 
 import datetime
+import os
 import math
 
 from core import wanic_building as B
@@ -1564,7 +1565,26 @@ def a_site_lot(sh, E, info):
     if fc and fc.get("gate_seg"):
         lines.insert(5, f"รั้วตามแนวเขตที่ดิน สูง {fc['h']:.2f} ม. · ประตูรั้วบานเลื่อน "
                         f"{math.dist(*fc['gate_seg']):.2f} ม. ด้านถนน (ดูแบบขยายรั้ว)")
-    notes_block(sh, tx, yy - 4, "ข้อมูลที่ดินและการตรวจสอบ", lines, 2.1, 52)
+    raw_s = ((data.get("drawing_info") or {}).get("site_lot") or {})
+    if raw_s.get("deed_no"):
+        lines.insert(0, f"โฉนดที่ดินเลขที่ {raw_s['deed_no']}")
+    yb = notes_block(sh, tx, yy - 4, "ข้อมูลที่ดินและการตรวจสอบ", lines, 2.1, 52)
+    img = str(raw_s.get("deed_img") or "")
+    if img and os.path.isfile(img) and yb - (y0 + 8) > 30:
+        # the deed's photo / scan beside the plan (owner, 2 Dec — as the site plan of his video)
+        try:
+            from PySide6.QtGui import QImage
+            qi = QImage(img)
+            if not qi.isNull():
+                bw, bh = side - 8, yb - (y0 + 14)
+                k = min(bw / qi.width(), bh / qi.height())
+                w_, h_ = qi.width() * k, qi.height() * k
+                with open(img, "rb") as fh:
+                    sh.image((tx, yb - 4 - h_, tx + w_, yb - 4), fh.read())
+                sh.rect(tx, yb - 4 - h_, tx + w_, yb - 4, "frame", 0.25)
+                sh.text((tx, yb - 4 - h_ - 3.5), "สำเนาโฉนดที่ดิน (ประกอบผังบริเวณ)", 2.0)
+        except Exception:                                  # noqa: BLE001 - a picture that will not load
+            pass
 
 
 def a_floor(sh, E, k, codes, fcodes, sheets=None):

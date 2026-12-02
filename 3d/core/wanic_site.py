@@ -210,3 +210,119 @@ def _isnum(s):
         return True
     except ValueError:
         return False
+
+
+# ---- ที่ดินจากโฉนดแบบอื่น (owner, 2 Dec — the site-plan workflow of his video): by the sides (length + bearing),
+#      by the deed's area (ไร่-งาน-ตร.ว.) and a shape, fitted to the deed's area; the building set back from the road
+
+def area_of_rnw(rai: float, ngan: float, wa: float) -> float:
+    return float(rai) * RAI + float(ngan) * NGAN + float(wa) * WA
+
+
+def parse_bearing(text) -> float:
+    """«90°00'00"» / «90 0 0» / «90.5» → degrees."""
+    t = str(text).replace("°", " ").replace("'", " ").replace('"', " ").replace("’", " ").replace("”", " ")
+    parts = [p for p in t.split() if p]
+    vals = [float(p) for p in parts[:3]]
+    while len(vals) < 3:
+        vals.append(0.0)
+    return vals[0] + vals[1] / 60.0 + vals[2] / 3600.0
+
+
+def parse_sides(text: str) -> list:
+    """One side a line: «ยาว ภาคทิศ» (the bearing in degrees or d°m's", clockwise from north) — [(L, bearing)]."""
+    out = []
+    for line in (text or "").splitlines():
+        line = line.replace(",", " ").replace("\t", " ").strip()
+        if not line:
+            continue
+        head, _sp, rest = line.partition(" ")
+        try:
+            out.append((float(head), parse_bearing(rest or "0")))
+        except ValueError:
+            continue
+    return out
+
+
+def lot_from_sides(sides: list) -> list:
+    """A traverse round the lot from (0, 0): each side its length and bearing; the misclosure shared along the
+    sides in proportion to their lengths (Bowditch / compass rule). The pegs [(E, N)] (n of them)."""
+    if len(sides) < 3:
+        return []
+    pts = [(0.0, 0.0)]
+    for L, b in sides:
+        e, n = pts[-1]
+        pts.append((e + L * math.sin(math.radians(b)), n + L * math.cos(math.radians(b))))
+    de, dn = pts[-1]
+    tot = sum(L for L, _b in sides) or 1.0
+    acc = 0.0
+    out = [(0.0, 0.0)]
+    for i, (L, _b) in enumerate(sides[:-1]):
+        acc += L
+        e, n = pts[i + 1]
+        out.append((e - de * acc / tot, n - dn * acc / tot))
+    return out
+
+
+def misclosure(sides: list) -> float:
+    e = sum(L * math.sin(math.radians(b)) for L, b in sides)
+    n = sum(L * math.cos(math.radians(b)) for L, b in sides)
+    return math.hypot(e, n)
+
+
+SHAPES = {"rect": "สี่เหลี่ยมผืนผ้า", "trap": "สี่เหลี่ยมคางหมู (หลังแคบกว่าหน้า)", "square": "สี่เหลี่ยมจัตุรัส"}
+
+
+def lot_from_area(area_m2: float, shape: str = "rect", front: float = 0.0) -> list:
+    """A lot of the deed's area (owner's «ปรับให้ได้เนื้อที่ตามโฉนด»): the road along the first side (the
+    south, from the west peg), ``front`` metres wide (0: a square, or 1:1.5 deep)."""
+    A = max(float(area_m2), 1.0)
+    if shape == "square":
+        f = math.sqrt(A)
+        return [(0.0, 0.0), (f, 0.0), (f, f), (0.0, f)]
+    f = float(front) or math.sqrt(A / 1.5)
+    if shape == "trap":
+        b = 0.8 * f
+        d = 2 * A / (f + b)
+        off = (f - b) / 2
+        return [(0.0, 0.0), (f, 0.0), (f - off, d), (off, d)]
+    return [(0.0, 0.0), (f, 0.0), (f, A / f), (0.0, A / f)]
+
+
+def fit_area(pts: list, area_m2: float) -> list:
+    """Scale the lot about its first peg so its area is the deed's (a traced or measured lot a little off)."""
+    a = abs(area(pts))
+    if a < 1e-6 or area_m2 <= 0:
+        return pts
+    k = math.sqrt(area_m2 / a)
+    e0, n0 = pts[0]
+    return [(e0 + (e - e0) * k, n0 + (n - n0) * k) for e, n in pts]
+
+
+def place(pts: list, road_edge: int, bbox: tuple, front: float, left: float) -> tuple:
+    """Where the building goes (owner: «วางอาคารในที่ดิน ระยะร่นจากแนวเขต»): its x axis along the road edge,
+    its front ``front`` metres in from the road line and its left side ``left`` metres along from the road
+    edge's first peg. ``bbox`` = the building's (x0, y0, x1, y1). Returns (origin (E, N), rot degrees)."""
+    n = len(pts)
+    a, b = pts[road_edge % n], pts[(road_edge + 1) % n]
+    L = math.dist(a, b) or 1.0
+    ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+    ccw = area(pts) > 0
+    ix, iy = (-uy, ux) if ccw else (uy, -ux)                  # inward, into the lot
+    if not ccw:                                               # the building's +y must point inward
+        ux, uy = -ux, -uy
+        a = b
+    rot = math.degrees(math.atan2(uy, ux))
+    x0, y0 = bbox[0], bbox[1]
+    p = (a[0] + ux * left + ix * front, a[1] + uy * left + iy * front)
+    c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    origin = (p[0] - (x0 * c - y0 * s), p[1] - (x0 * s + y0 * c))
+    return origin, rot
+
+
+def side_table(pts: list, names=None) -> list:
+    """[(from-to, length, bearing text)] round the lot."""
+    n = len(pts)
+    names = names or [f"หมุด {i + 1}" for i in range(n)]
+    return [(f"{names[i]}-{names[(i + 1) % n]}", math.dist(pts[i], pts[(i + 1) % n]),
+             dms(bearing(pts[i], pts[(i + 1) % n]))) for i in range(n)]
