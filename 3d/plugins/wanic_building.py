@@ -415,12 +415,25 @@ class PlanCanvas(QWidget):
         d = self.panel.data()
         s_ = B.settings_of(d)
         H = float(s_["floor_h"])
-        p.setPen(QPen(QColor("#2563EB"), 4))
-        for bm in ((d.get("free") or {}).get("beams") or []):
+        # คานอิสระ / คานยื่นของชั้นนี้ (owner, 2 Dec «ให้มีเส้นคานอิสระแสดงอยู่ ผู้ใช้จะได้ทราบว่าได้สร้างคานแล้ว»)
+        lbf = QFont(self.font())
+        lbf.setPointSizeF(max(7.0, lbf.pointSizeF() - 1))
+        for bm in self.panel.floor_free_beams():
             pts = bm.get("pts") or []
-            if len(pts) >= 2 and abs(float(pts[0][2]) - (self.panel.floor + 1) * H) < 0.3:
-                for a, b in zip(pts, pts[1:]):
-                    p.drawLine(self.to_screen(a[0], a[1]), self.to_screen(b[0], b[1]))
+            cant = bool(bm.get("cant"))
+            col = QColor("#7C3AED") if cant else QColor("#2563EB")
+            pen = QPen(col, 5)
+            pen.setCapStyle(Qt.FlatCap)
+            p.setPen(pen)
+            for a, b in zip(pts, pts[1:]):
+                p.drawLine(self.to_screen(a[0], a[1]), self.to_screen(b[0], b[1]))
+            L_ = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+            st0 = self.to_screen(pts[0][0], pts[0][1])
+            vert = abs(pts[-1][0] - pts[0][0]) < abs(pts[-1][1] - pts[0][1])
+            p.setFont(lbf)
+            p.setPen(col)
+            p.drawText(QPointF(st0.x() + (8 if vert else 2), st0.y() + (14 if not vert else -4)),
+                       f"{'คานยื่น' if cant else 'คานอิสระ'} {bm.get('mark') or 'B1'} {L_:.2f} ม.")
         st_ = getattr(self, "_fb_start", None)
         if st_ is not None:
             p.setPen(QPen(QColor("#2563EB"), 2, Qt.DashLine))
@@ -484,6 +497,14 @@ class PlanCanvas(QWidget):
         node = self.panel.node_at(x, y)
         tool = self.panel.tool()
         ctrl = bool(ev.modifiers() & Qt.ControlModifier)
+        if ev.button() == Qt.RightButton:
+            fb = self.panel.free_beam_at(x, y, 6.0 / max(self.scale, 1e-6))
+            if fb is not None:                       # owner, 2 Dec: «คานให้สามารถคลิกขวาลบได้ เหมือนประตู»
+                m = QMenu(self)
+                m.addAction("ลบคานนี้ (Delete)", lambda i=fb: (self.panel.delete_free_beam(i), self.update()))
+                m.addAction("แก้เบอร์ / น้ำหนักเพิ่ม… (ชิ้นส่วนเขียนอิสระ)", self.panel.open_free_view)
+                m.exec(ev.globalPosition().toPoint())
+                return
         if ev.button() == Qt.RightButton and item is None and node is None and rm is None:
             self._empty_menu((x, y), ev.globalPosition().toPoint())
             return
@@ -2876,6 +2897,7 @@ class DrawingDialog(QDialog):
     def info(self) -> dict:
         i = {k: e.text().strip() for k, e in self.fields.items()}
         i["setback"] = self.setback.value()
+        i["takeoff_pages"] = bool(getattr(self.panel, "_takeoff_pages", False))
         if hasattr(self, "pegs"):
             from core import wanic_site as SI
             pegs = SI.parse_pegs(self.pegs.toPlainText())
@@ -3220,6 +3242,7 @@ class BuildingPanel(QWidget):
         btn("📐 ส่งออกแบบ…",
             "แบบก่อสร้างจากโมเดล กระดาษ A3 พร้อมตารางชื่อแบบ (PDF / DXF)", None, 1, 1, "#8A5A00",
             menu=(("📐 แบบก่อสร้างครบชุด 2D (A · S · SN · EE · M)…", self.open_drawings),
+                  ("🧾 แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ…", self.open_drawings_takeoff),
                   ("✂ รูปตัดอาคาร (แนว X / แนว Y)…", self.export_sections),
                   ("🖼 PDF แบบ 2D + ภาพ 3D…", self.open_drawings_3d)))
         lay.addLayout(bb)
@@ -4069,7 +4092,9 @@ class BuildingPanel(QWidget):
                 cols = []
             if horiz:
                 lo_, hi_ = float(home["x"]), float(home["x"]) + float(home["w"])
-                gx = sorted({round(float(c["x"]), 4) for c in cols if lo_ - 1e-6 <= float(c["x"]) <= hi_ + 1e-6}
+                ylo, yhi = float(home["y"]), float(home["y"]) + float(home["d"])
+                gx = sorted({round(float(c["x"]), 4) for c in cols if lo_ - 1e-6 <= float(c["x"]) <= hi_ + 1e-6
+                             and ylo - 1e-6 <= float(c["y"]) <= yhi + 1e-6}     # this room's own columns
                             | {round(lo_, 4), round(hi_, 4)})
                 g0 = max(v for v in gx if v <= mid[0] + 1e-6)
                 g1 = min(v for v in gx if v >= mid[0] - 1e-6 and v > g0 + 0.3) if any(
@@ -4077,12 +4102,19 @@ class BuildingPanel(QWidget):
                 a2, b2 = (g0, mid[1]), (g1, mid[1])
             else:
                 lo_, hi_ = float(home["y"]), float(home["y"]) + float(home["d"])
-                gy = sorted({round(float(c["y"]), 4) for c in cols if lo_ - 1e-6 <= float(c["y"]) <= hi_ + 1e-6}
+                xlo, xhi = float(home["x"]), float(home["x"]) + float(home["w"])
+                gy = sorted({round(float(c["y"]), 4) for c in cols if lo_ - 1e-6 <= float(c["y"]) <= hi_ + 1e-6
+                             and xlo - 1e-6 <= float(c["x"]) <= xhi + 1e-6}
                             | {round(lo_, 4), round(hi_, 4)})
                 g0 = max(v for v in gy if v <= mid[1] + 1e-6)
                 g1 = min(v for v in gy if v >= mid[1] - 1e-6 and v > g0 + 0.3) if any(
                     v > g0 + 0.3 for v in gy) else hi_
                 a2, b2 = (mid[0], g0), (mid[0], g1)
+            hb = self._beam_half(self.floor)                 # from face to face of the beams it meets
+            if horiz:
+                a2, b2 = (a2[0] + hb, a2[1]), (b2[0] - hb, b2[1])
+            else:
+                a2, b2 = (a2[0], a2[1] + hb), (b2[0], b2[1] - hb)
             return self.add_free_beam(a2, b2, z=self.floor * H)
         # a cantilever: from the edge of the room it leaves, outward
         root_room = next((rm for rm in rooms if inside(a, rm, 0.01)), None)
@@ -4114,9 +4146,68 @@ class BuildingPanel(QWidget):
                                                     0.3, 6.0, 2)
                 if not ok:
                     return False
+        hb = self._beam_half(level)                          # out from the beam's outer face
+        root = (root[0] + sgn * hb, root[1]) if horiz else (root[0], root[1] + sgn * hb)
         tip = (root[0] + sgn * length, root[1]) if horiz else (root[0], root[1] + sgn * length)
         return self.add_free_beam(root, tip, z=int(level) * H, cant=True,
                                   name=levels[int(level)].split(" (")[0])
+
+    def floor_free_beams(self) -> list:
+        """The free beams drawn on this floor: at its own level (คานซอย, คานยื่น) or the old
+        convention (the slab above)."""
+        d = self.data()
+        H = float(B.settings_of(d)["floor_h"])
+        out = []
+        for bm in ((d.get("free") or {}).get("beams") or []):
+            pts = bm.get("pts") or []
+            if len(pts) >= 2 and (abs(float(pts[0][2]) - self.floor * H) < 0.3
+                                  or abs(float(pts[0][2]) - (self.floor + 1) * H) < 0.3
+                                  and not bm.get("cant")):
+                out.append(bm)
+        return out
+
+    def free_beam_at(self, x, y, tol=0.15):
+        """The index (in data["free"]["beams"]) of this floor's free beam under (x, y), else None."""
+        d = self.data()
+        allb = (d.get("free") or {}).get("beams") or []
+        mine = self.floor_free_beams()
+        best, bi = tol, None
+        for i, bm in enumerate(allb):
+            if not any(bm == m for m in mine):
+                continue
+            pts = bm["pts"]
+            for a, b in zip(pts, pts[1:]):
+                vx, vy = b[0] - a[0], b[1] - a[1]
+                L2 = vx * vx + vy * vy or 1e-12
+                t = max(0.0, min(1.0, ((x - a[0]) * vx + (y - a[1]) * vy) / L2))
+                dd = math.hypot(x - (a[0] + vx * t), y - (a[1] + vy * t))
+                if dd <= best:
+                    best, bi = dd, i
+        return bi
+
+    def delete_free_beam(self, i) -> bool:
+        d = self.data()
+        free = dict(d.get("free") or {})
+        beams = list(free.get("beams") or [])
+        if i is None or not 0 <= i < len(beams):
+            return False
+        gone = beams.pop(i)
+        free["beams"] = beams
+        d["free"] = free
+        self._write(d)
+        self.status.setText(f"ลบ{'คานยื่น' if gone.get('cant') else 'คานอิสระ'} {gone.get('mark') or 'B1'} แล้ว — "
+                            "กด «สร้าง/อัปเดตโมเดล»")
+        return True
+
+    def open_free_view(self):
+        self.status.setText("แก้เบอร์/น้ำหนักคานอิสระ: แผง «ออกแบบโครงสร้าง คสล.» ▸ ขั้น 9 ▸ «ชิ้นส่วนเขียนอิสระ…»")
+
+    def _beam_half(self, level) -> float:
+        """Half the width of the beams at a level (คานคอดิน GB1 at ±0.00, else B1): a free beam stops at
+        their faces (owner, 2 Dec «คานที่สร้าง ต้องไม่ล้ำคานอื่น»)."""
+        lib = B.library_of(self.data())
+        spec = lib.get("GB1" if int(level) == 0 else "B1") or lib.get("B1") or {}
+        return float(spec.get("b", 0.2)) / 2
 
     def add_free_beam(self, a, b, z=None, cant=False, name=None):
         """คานอิสระ on this floor: from ``a`` to ``b`` (plan, m) at the top of
@@ -4670,6 +4761,15 @@ class BuildingPanel(QWidget):
             return
         dlg = DrawingDialog(self, with_3d=with_3d)
         dlg.exec()
+
+    def open_drawings_takeoff(self):
+        """แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ (owner, 2 Dec): the set, every plan followed by what the program
+        took off for it — the marks, their quantities, the BOQ lines and what still has no price."""
+        self._takeoff_pages = True
+        try:
+            self.open_drawings()
+        finally:
+            self._takeoff_pages = False
 
     def open_drawings_3d(self):
         """The same set as a PDF, a 3D picture of the building on each sheet."""

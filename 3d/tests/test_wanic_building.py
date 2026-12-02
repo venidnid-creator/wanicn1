@@ -863,10 +863,11 @@ def test_free_beam_line_edge_to_edge_and_a_cantilever_from_a_chosen_beam(qapp=No
     x0, y0, w = float(rm["x"]), float(rm["y"]), float(rm["w"])
     panel.place_free_beam((x0 + 0.5, y0 + 1.0), (x0 + 1.0, y0 + 1.0))          # a short stroke inside
     fb = panel.data()["free"]["beams"][-1]
-    assert fb["pts"][0][0] == x0 and fb["pts"][1][0] == x0 + w and not fb["cant"]
+    hb0 = panel._beam_half(panel.floor)
+    assert abs(fb["pts"][0][0] - (x0 + hb0)) < 1e-9 and abs(fb["pts"][1][0] - (x0 + w - hb0)) < 1e-9 and not fb["cant"]
     panel.place_free_beam((x0 + w, y0 + 1.0), (x0 + w + 1.0, y0 + 1.0), length=1.20, level=0)
     cb = panel.data()["free"]["beams"][-1]
-    assert cb["cant"] and abs(cb["pts"][1][0] - (x0 + w + 1.20)) < 1e-9 and cb["pts"][0][2] == 0.0
+    assert cb["cant"] and abs(cb["pts"][1][0] - (x0 + w + panel._beam_half(0) + 1.20)) < 1e-9 and cb["pts"][0][2] == 0.0
     names = [m.name for m in C.analyse(panel.data())["members"]]
     assert any(n.startswith("คานยื่นอิสระ") for n in names)
     assert any("เขียนอิสระ" in ln["desc"] for ln in Q.compute(panel.data())["lines"])
@@ -875,7 +876,14 @@ def test_free_beam_line_edge_to_edge_and_a_cantilever_from_a_chosen_beam(qapp=No
     panel.place_free_beam((x0 - 0.2, y0 + 2.0), (x0 + w + 0.15, y0 + 2.0))
     fb2 = panel.data()["free"]["beams"][-1]
     assert len(panel.data()["free"]["beams"]) == n0 + 1 and not fb2["cant"]
-    assert fb2["pts"][0][0] == x0 and fb2["pts"][1][0] == x0 + w and fb2["pts"][0][1] == y0 + 2.0
+    hb = panel._beam_half(panel.floor)                   # face to face of the beams it meets
+    assert abs(fb2["pts"][0][0] - (x0 + hb)) < 1e-9 and abs(fb2["pts"][1][0] - (x0 + w - hb)) < 1e-9
+    assert fb2["pts"][0][1] == y0 + 2.0
+    # shown in the plan, picked and deleted with a right click (owner, 2 Dec)
+    assert any(b_ == fb2 for b_ in panel.floor_free_beams())
+    i = panel.free_beam_at(x0 + w / 2, y0 + 2.0)
+    assert i is not None and panel.delete_free_beam(i)
+    assert len(panel.data()["free"]["beams"]) == n0
 
 
 def test_added_pieces_read_off_a_box_drawn_in_the_model(qapp=None):
