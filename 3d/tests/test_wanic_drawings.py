@@ -237,6 +237,8 @@ def test_takeoff_pages_from_the_roof_to_the_piles():
                  "แปลนโครงหลังคา"):
         i = titles.index(plan)
         assert titles[i + 1] == f"รายการวัสดุที่ถอดได้ — {plan}" and titles[i + 2] == f"ตำแหน่งในอาคาร — {plan}"
+        if plan != "แปลนหลังคา":                       # a picture of every item (owner, 2 Dec)
+            assert titles[i + 3].startswith(f"รูปประกอบรายการ — {plan}")
     t = " ".join(sheets[titles.index("รายการวัสดุที่ถอดได้ — แปลนฐานราก")].texts())
     assert "C1 ชั้น 1" in t and "F1" in t and "PC1" in t
     t = " ".join(sheets[titles.index("รายการวัสดุที่ถอดได้ — แปลนพื้นชั้น 1")].texts())

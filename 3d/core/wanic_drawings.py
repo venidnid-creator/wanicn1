@@ -3620,6 +3620,12 @@ def build_set(data, info=None,
                 if TP.plan_kind(sh_.title):
                     wsh = Sheet(sh_.code + "ข", f"ตำแหน่งในอาคาร — {sh_.title}", "-", sh_.group)
                     plan2.append((wsh, lambda s__, _a, t=sh_.title: TP.where_page(s__, cache, t)))
+                # owner, 2 Dec: a picture of every item — its bars in 3-D and its section
+                from core import wanic_takeoff_pics as TPX
+                for part in range(TPX.pages_for(sh_.title, E, data)):
+                    psh = Sheet(sh_.code + "ค" + (str(part + 1) if part else ""), f"รูปประกอบรายการ — {sh_.title}"
+                                + (f" ({part + 1})" if part else ""), "-", sh_.group)
+                    plan2.append((psh, lambda s__, _a, t=sh_.title, pt=part: TPX.page(s__, cache, t, pt)))
         plan[:] = plan2
     sheets = [s for s, _f in plan]
     for i, s in enumerate(sheets, 1):
