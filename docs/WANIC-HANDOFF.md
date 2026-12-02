@@ -510,3 +510,4 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - Ridge: `dbl_ridge` counted (S, I, weight × 2) with deflection; `AU.roof_fixes` in the auto design (same size laid double first, else the lightest single/double).
 - AI 1970: «ผู้ออกแบบกรอกความหนาเอง» — `V.AI_USER_LAYERS` (t_ac, t_base, t_sub, t_sel); equals the owner's Excel (8/20/15/20 → 18.00/23.56/30.22).
 - 2026.12.01.2 PUBLISHED (owner «เผยแพร่ทุกเวอร์ชั่น», 1 Dec): run 46649031414, release v2026.12.01.2 (latest); no sign-in from this release on.
+- 2026.12.02.1 built (not published): run 46854455817, artifact 15590874194. Take-off pages (TP/TPX/SK modules), deed site plan dialog SiteLotDialog, stair bar pieces ST.bar_pieces, 135° hooks in rebar3d._stirrup.

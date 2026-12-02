@@ -86,6 +86,7 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
   deed search, launcher 6 more languages, S-09 overlaps, waste pipe outside (item 28).
 
 ## 6. Installers built in this period (not published)
+- 2026.12.02.1 — run 46854455817, artifact 15590874194 (not published): take-off pages with location plans and pictures, deed site plan (pegs/sides/area/trace, drag the building), stair bars, 135° hooks, free beam fixes.
 - 2026.12.01.2 — PUBLISHED as the latest release (owner, 1 Dec); runs 46617812610 / 46624855159 failed (exit 139, a Qt flake), 46631855161 artifact, 46649031414 release. Sign-in removed in every program.
 
 | Version | Run / artifact | Notes |
