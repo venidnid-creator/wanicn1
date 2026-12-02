@@ -2760,6 +2760,41 @@ class SiteLotDialog(QDialog):
         root = QHBoxLayout(self)
         left = QVBoxLayout()
         root.addLayout(left, 3)
+        # ค้นจาก LandsMaps (owner, 2 Dec): จังหวัด อำเภอ เลขที่ดิน from the deed → the parcel's ไร่-งาน-ตร.ว.
+        from core import wanic_province as PV
+        from PySide6.QtWidgets import QGroupBox
+        lm = QGroupBox("1) ค้นแปลงที่ดินจาก LandsMaps (กรมที่ดิน)")
+        fl = QFormLayout(lm)
+        self.province = QComboBox()
+        self.province.setEditable(True)
+        self.province.addItems(PV.PROVINCES)
+        self.province.setCurrentText(str(lot.get("province") or ""))
+        self.amphoe = QLineEdit(str(lot.get("amphoe") or ""))
+        self.amphoe.setPlaceholderText("อำเภอตามโฉนด เช่น ตะกั่วทุ่ง")
+        self.deed_no = QLineEdit(str(lot.get("deed_no") or ""))
+        self.deed_no.setPlaceholderText("เลขที่โฉนด (มุมขวาบนของโฉนด)")
+        row = QHBoxLayout()
+        row.addWidget(QLabel("จังหวัด")); row.addWidget(self.province, 1)
+        row.addWidget(QLabel("อำเภอ")); row.addWidget(self.amphoe, 1)
+        fl.addRow(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("โฉนดเลขที่")); row.addWidget(self.deed_no, 1)
+        go = QPushButton("🌐 เปิด LandsMaps")
+        go.setToolTip("เปิดเว็บ landsmaps.dol.go.th และคัดลอก «จังหวัด อำเภอ เลขที่» ไว้ให้วางในช่องค้นหา")
+        go.clicked.connect(self._open_landsmaps)
+        row.addWidget(go)
+        fl.addRow(row)
+        self.lm_text = QPlainTextEdit()
+        self.lm_text.setPlaceholderText("ค้นแปลงในเว็บแล้ว คลุมข้อความในกล่อง «ข้อมูลแปลงที่ดิน» ทั้งหมด → คัดลอก → วางที่นี่\n"
+                                        "โปรแกรมอ่าน เนื้อที่ ไร่-งาน-ตร.ว. ตำบล อำเภอ จังหวัด ระวาง และพิกัดแปลงให้เอง")
+        self.lm_text.setFixedHeight(70)
+        self.lm_text.setPlainText(str(lot.get("lm_text") or ""))
+        fl.addRow(self.lm_text)
+        self.lm_msg = QLabel("")
+        self.lm_msg.setWordWrap(True)
+        fl.addRow(self.lm_msg)
+        left.addWidget(lm)
+        self._lm = dict(lot.get("landsmaps") or {})
         f = QFormLayout()
         left.addLayout(f)
         self.mode = QComboBox()
@@ -2828,8 +2863,6 @@ class SiteLotDialog(QDialog):
         left.addWidget(self.fit)
         f2 = QFormLayout()
         left.addLayout(f2)
-        self.deed_no = QLineEdit(str(lot.get("deed_no") or ""))
-        f2.addRow("เลขที่โฉนด / น.ส.3", self.deed_no)
         row = QHBoxLayout()
         self.img = QLineEdit(str(lot.get("deed_img") or ""))
         self.img.setPlaceholderText("ภาพถ่าย/สแกนโฉนด (แสดงประกอบในผังบริเวณ)")
@@ -2856,6 +2889,11 @@ class SiteLotDialog(QDialog):
         row.addWidget(self.front)
         row.addWidget(QLabel("จากหมุดต้นด้านถนน"))
         row.addWidget(self.lside)
+        law = QPushButton("⚖️ ตามกฎหมาย")
+        law.setToolTip("ตั้งระยะร่นขั้นต่ำตามกฎกระทรวงฉบับที่ 55 ข้อ 41 (ถนนสาธารณะ) และข้อ 50 "
+                       "(ผนังมีช่องเปิด 2 ม. / 3 ม.) แล้ววางอาคารตามนั้น")
+        law.clicked.connect(self._legal_setbacks)
+        row.addWidget(law)
         f2.addRow("วางอาคาร ระยะร่น", row)
         self.msg = QLabel("")
         self.msg.setWordWrap(True)
@@ -2871,6 +2909,7 @@ class SiteLotDialog(QDialog):
         self._cleared = False
         for w_ in (self.pegs, self.sides):
             w_.textChanged.connect(self._update)
+        self.lm_text.textChanged.connect(self._read_landsmaps)
         self.img.textChanged.connect(lambda _t: self._update())
         for w_ in (self.rai, self.ngan, self.wa, self.frontw, self.road_edge, self.road_w, self.front, self.lside,
                    self.side12, self.north):
@@ -2880,6 +2919,76 @@ class SiteLotDialog(QDialog):
         self.mode.currentIndexChanged.connect(lambda i: (self.stack.setCurrentIndex(i), self._update()))
         self.stack.setCurrentIndex(self.mode.currentIndex())
         self._update()
+
+    def _open_landsmaps(self):
+        """LandsMaps opens in the browser; what to type in its search bar is on the clipboard."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices, QGuiApplication
+        from core import wanic_site as SI
+        q = SI.landsmaps_query(self.province.currentText(), self.amphoe.text(), self.deed_no.text())
+        if q:
+            QGuiApplication.clipboard().setText(q)
+        QDesktopServices.openUrl(QUrl(SI.LANDSMAPS_URL))
+        self.lm_msg.setText(("คัดลอก «" + q + "» ไว้แล้ว — " if q else "") +
+                            "ในเว็บ: เลือกจังหวัด อำเภอ กรอกเลขที่ กด «ค้นหา» แล้วคัดลอกกล่องข้อมูลแปลงมาวางด้านบน")
+
+    def _read_landsmaps(self):
+        """The parcel box pasted: the deed's area into ไร่-งาน-ตร.ว., the place names, and the lot fitted to it."""
+        from core import wanic_site as SI
+        info = SI.parse_landsmaps(self.lm_text.toPlainText())
+        self._lm = info
+        if not info:
+            self.lm_msg.setText("")
+            return
+        if info.get("province") and not self.province.currentText().strip():
+            self.province.setCurrentText(info["province"])
+        if info.get("amphoe") and not self.amphoe.text().strip():
+            self.amphoe.setText(info["amphoe"])
+        if info.get("rnw"):
+            r_, g_, w_ = info["rnw"]
+            for w__, v in ((self.rai, int(r_)), (self.ngan, int(g_)), (self.wa, float(w_))):
+                w__.blockSignals(True)
+                w__.setValue(v)
+                w__.blockSignals(False)
+            if self.mode.currentData() != "area":
+                self.fit.setChecked(True)               # the drawn shape takes the deed's area
+        bits = []
+        if info.get("rnw"):
+            bits.append("เนื้อที่ {} ไร่ {} งาน {:g} ตร.ว. ({:,.2f} ตร.ม.)".format(*info["rnw"], info["area"]))
+        for k_, th in (("tambon", "ต."), ("amphoe", "อ."), ("province", "จ."), ("rawang", "ระวาง")):
+            if info.get(k_):
+                bits.append(f"{th} {info[k_]}")
+        if info.get("latlon"):
+            bits.append("พิกัด {:.6f}, {:.6f}".format(*info["latlon"]))
+        self.lm_msg.setText("อ่านได้: " + " · ".join(bits) + " — รูปร่างแปลงใช้จากภาพโฉนด/หมุด/ด้าน ปรับให้ได้เนื้อที่นี้")
+        self._update()
+
+    def _legal_setbacks(self):
+        from core import wanic_site as SI
+        d = self.panel.data()
+        E = None
+        try:
+            E = B.elements(d)
+        except Exception:                                  # noqa: BLE001 - a plan still being drawn
+            pass
+        tall = bool(E) and E["n"] * E["H"] > 9.0
+        law = SI.legal_setbacks(self.road_w.value(), tall)
+        pts, _n = self._pts()
+        where = ""
+        if len(pts) >= 3:
+            # the nearest place to the road where every side keeps its distance (a narrow lot: further in)
+            r = SI.legal_place(pts, (self.road_edge.value() - 1) % len(pts), self._bbox(), law["front"], law["side"])
+            if r:
+                self.front.setValue(r["front"])
+                self.lside.setValue(max(r["left"], 0.0))
+                where = (f" → วางอาคารห่างแนวถนน {r['front']:.2f} ม. ด้านข้างเหลือน้อยสุด {r['side']:.2f} ม. ผ่าน"
+                         if r["ok"] else
+                         f" → ที่ดินแคบเกินกว่าจะเว้นด้านข้าง {law['side']:.2f} ม. ได้ทุกด้าน — วางที่ด้านข้างเหลือ"
+                         f"มากสุด {r['side']:.2f} ม. (ด้านที่น้อยกว่าต้องเป็นผนังทึบ ≥ 0.50 ม. หรือลดหน้ากว้างอาคาร)")
+        else:
+            self.front.setValue(law["front"])
+            self.lside.setValue(max(self.lside.value(), law["side"]))
+        self.lm_msg.setText("ระยะร่นตามกฎหมาย: " + " · ".join(law["notes"]) + where)
 
     def _pick_img(self):
         from PySide6.QtWidgets import QFileDialog
@@ -2940,7 +3049,9 @@ class SiteLotDialog(QDialog):
                 "road_name": self.road_name.text().strip() or "ถนนสาธารณะ",
                 "set_front": self.front.value(), "set_left": self.lside.value(),
                 "trace_px": [list(q) for q in self.trace_px], "side12": self.side12.value(),
-                "north_img": self.north.value()}
+                "north_img": self.north.value(), "province": self.province.currentText().strip(),
+                "amphoe": self.amphoe.text().strip(), "lm_text": self.lm_text.toPlainText(),
+                "landsmaps": {k_: (list(v) if isinstance(v, tuple) else v) for k_, v in (self._lm or {}).items()}}
 
     def nudge(self, de, dn):
         """The building dragged in the preview by (de, dn) metres: the setbacks follow."""

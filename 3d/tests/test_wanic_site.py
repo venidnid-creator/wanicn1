@@ -114,3 +114,35 @@ def test_pegs_traced_on_the_deed_photo_and_named_with_numbers():
     q = SI.from_image(px, 20.0, 90.0)                       # the deed's north to the photo's right
     assert q[1][0] == pytest.approx(0.0, abs=1e-9) and q[1][1] == pytest.approx(20.0)
     assert [n for n, _e, _n in SI.parse_pegs("หมุด 1 0 0\nหมุด 2 10 0\nหมุด 3 10 5")] == ["หมุด 1", "หมุด 2", "หมุด 3"]
+
+
+def test_landsmaps_box_is_read_and_the_law_sets_the_setbacks():
+    """Owner, 2 Dec: โฉนด → LandsMaps (จังหวัด อำเภอ เลขที่) → ไร่-งาน-ตร.ว. → ผังบริเวณ ระยะร่นตามกฎหมาย."""
+    from core import wanic_site as S
+    box = ("เลขโฉนดที่ดิน xxxx11\nหน้าสำรวจ xxxx46\nเลขที่ดิน xxxx22\nระวาง 4625 I 2214-12 (1000)\n"
+           "ตำบล โคกกลอย\nอำเภอ ตะกั่วทุ่ง\nจังหวัด พังงา\nเนื้อที่ ๐ ไร่ ๒ งาน ๓๘.๑ ตารางวา\n"
+           "ราคาประเมินที่ดิน 1,500 บาทต่อตารางวา\nพิกัดแปลง 8.27704228,98.30632710")
+    info = S.parse_landsmaps(box)
+    assert info["rnw"] == (0, 2, 38.1) and abs(info["area"] - 952.4) < 1e-6
+    assert (info["amphoe"], info["province"], info["tambon"]) == ("ตะกั่วทุ่ง", "พังงา", "โคกกลอย")
+    assert info["latlon"] == (8.27704228, 98.3063271) and info["price"] == 1500.0
+    assert S.landsmaps_query("พังงา", "ตะกั่วทุ่ง", "3630") == "พังงา ตะกั่วทุ่ง 3630"
+    lot = S.fit_area(S.lot_from_area(500.0, "rect"), info["area"])
+    assert abs(abs(S.area(lot)) - 952.4) < 1e-3
+    assert S.road_setback(4.0)[0] == 1.0 and abs(S.road_setback(8.0)[0] - 0.8) < 1e-9
+    law = S.legal_setbacks(4.0)
+    assert law["front"] == 2.0 and law["side"] == 2.0
+    assert S.legal_setbacks(4.0, tall=True)["side"] == 3.0
+
+
+def test_a_narrow_lot_puts_the_building_where_every_side_keeps_two_metres():
+    """The deed of the owner's video (โฉนด 3630, 0-2-38.1): 7.67 m at the road, wider inside — a house 5 m
+    wide goes in until both sides keep 2.00 m, the nearest such place to the road."""
+    from core import wanic_site as S
+    lot = [(0.0, 0.0), (103.369, 24.915), (103.369, 14.207), (1.68, -7.488)]
+    r = S.legal_place(lot, 3, (0, 0, 5, 8), 2.0, 2.0)
+    assert r["ok"] and r["side"] >= 2.0 - 1e-6 and r["road"] >= 2.0 - 1e-6
+    ins, dr, ds = S.clearances(lot, 3, (0, 0, 5, 8), r["front"] - 0.5, r["left"])
+    assert not (ins and ds >= 2.0)                       # half a metre nearer the road would not pass
+    wide = [(0, 0), (20, 0), (20, 30), (0, 30)]
+    assert S.legal_place(wide, 0, (0, 0, 8, 10), 2.0, 2.0)["front"] == 2.0

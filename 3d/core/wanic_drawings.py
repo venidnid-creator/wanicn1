@@ -1566,8 +1566,15 @@ def a_site_lot(sh, E, info):
         lines.insert(5, f"รั้วตามแนวเขตที่ดิน สูง {fc['h']:.2f} ม. · ประตูรั้วบานเลื่อน "
                         f"{math.dist(*fc['gate_seg']):.2f} ม. ด้านถนน (ดูแบบขยายรั้ว)")
     raw_s = ((data.get("drawing_info") or {}).get("site_lot") or {})
-    if raw_s.get("deed_no"):
-        lines.insert(0, f"โฉนดที่ดินเลขที่ {raw_s['deed_no']}")
+    lm_ = raw_s.get("landsmaps") or {}
+    where_ = " ".join(f"{th}{v}" for th, v in (("ต.", lm_.get("tambon")),
+                                                ("อ.", lm_.get("amphoe") or raw_s.get("amphoe")),
+                                                ("จ.", lm_.get("province") or raw_s.get("province"))) if v)
+    if lm_.get("latlon"):
+        lines.insert(0, "พิกัดแปลง (LandsMaps) {:.6f}, {:.6f}".format(*lm_["latlon"])
+                     + (f" · ระวาง {lm_['rawang']}" if lm_.get("rawang") else ""))
+    if raw_s.get("deed_no") or where_:
+        lines.insert(0, (f"โฉนดที่ดินเลขที่ {raw_s['deed_no']} " if raw_s.get("deed_no") else "") + where_)
     yb = notes_block(sh, tx, yy - 4, "ข้อมูลที่ดินและการตรวจสอบ", lines, 2.1, 52)
     img = str(raw_s.get("deed_img") or "")
     if img and os.path.isfile(img) and yb - (y0 + 8) > 30:

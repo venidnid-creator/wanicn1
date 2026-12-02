@@ -349,3 +349,157 @@ def side_table(pts: list, names=None) -> list:
     names = names or [f"หมุด {i + 1}" for i in range(n)]
     return [(f"{names[i]}-{names[(i + 1) % n]}", math.dist(pts[i], pts[(i + 1) % n]),
              dms(bearing(pts[i], pts[(i + 1) % n]))) for i in range(n)]
+
+
+# ---- LandsMaps (owner, 2 Dec: «ได้หลักฐานที่ดินมาแล้ว ดูว่าโฉนดเลขอะไร อำเภออะไร จังหวัดอะไร จากนั้นเข้าเว็บ
+# https://landsmaps.dol.go.th/ กรอกจังหวัด อำเภอ เลขที่ดิน จะได้ทราบว่ามีกี่ไร่ งาน ตารางวา แล้วนำเข้ามาใช้ในผังบริเวณ
+# โดยเว้นระยะร่นตามที่กฎหมายกำหนด») ----------------------------------------------------------------------------
+
+LANDSMAPS_URL = "https://landsmaps.dol.go.th/"
+
+_TH_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+
+
+def _num_th(text: str) -> float | None:
+    try:
+        return float(str(text).translate(_TH_DIGITS).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def parse_landsmaps(text: str) -> dict:
+    """The parcel box LandsMaps shows (copied as text): {"deed", "survey", "parcel", "rawang", "tambon",
+    "amphoe", "province", "rnw": (ไร่, งาน, ตร.ว.), "area" (ตร.ม.), "latlon": (lat, lon), "price"} — only
+    what was found. Works with Thai digits and with the labels on their own lines or beside the values."""
+    import re
+    t = str(text or "").translate(_TH_DIGITS)
+    out: dict = {}
+
+    def after(label, pat=r"([^\n\r]+)"):
+        m = re.search(label + r"\s*[:：]?\s*" + pat, t)
+        return m.group(1).strip() if m else None
+    for key, label in (("deed", r"เลขโฉนดที่ดิน"), ("survey", r"หน้าสำรวจ"), ("parcel", r"เลขที่ดิน"),
+                       ("rawang", r"ระวาง"), ("tambon", r"ตำบล"), ("amphoe", r"อำเภอ"), ("province", r"จังหวัด")):
+        v = after(label)
+        if v:
+            out[key] = v.split("  ")[0].strip()
+    m = re.search(r"(\d+)\s*ไร่\s*(\d+)\s*งาน\s*([\d.]+)\s*(?:ตารางวา|ตร\.?\s*ว\.?)", t)
+    if m:
+        r_, g_, w_ = int(m.group(1)), int(m.group(2)), float(m.group(3))
+        out["rnw"] = (r_, g_, w_)
+        out["area"] = area_of_rnw(r_, g_, w_)
+    m = re.search(r"(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{2,3}\.\d{4,})", t)
+    if m:
+        out["latlon"] = (float(m.group(1)), float(m.group(2)))
+    m = re.search(r"([\d,]+(?:\.\d+)?)\s*บาท\s*(?:ต่อ|/)\s*ตารางวา", t)
+    if m:
+        out["price"] = _num_th(m.group(1))
+    return out
+
+
+def landsmaps_query(province: str, amphoe: str, deed: str) -> str:
+    """What to type in LandsMaps' search bar (จังหวัด · อำเภอ · เลขที่), copied for the owner."""
+    return " ".join(p for p in (str(province or "").strip(), str(amphoe or "").strip(),
+                                str(deed or "").strip()) if p)
+
+
+#: ระยะร่นตามกฎหมาย (กฎกระทรวงฉบับที่ 55 พ.ศ. 2543 ออกตาม พ.ร.บ.ควบคุมอาคาร)
+LAW = ("กฎกระทรวงฉบับที่ 55 (พ.ศ. 2543) ข้อ 41 ระยะร่นจากถนนสาธารณะ · ข้อ 50 ผนังมีหน้าต่าง ประตู ช่องระบาย"
+       "อากาศ ห่างแนวเขตที่ดิน 2.00 ม. (อาคารสูงไม่เกิน 9 ม.) / 3.00 ม. (สูงเกิน 9 ม.) — "
+       "ตรวจกับข้อบัญญัติท้องถิ่น/ผังเมืองรวมอีกครั้ง")
+
+
+def road_setback(road_w: float) -> tuple:
+    """ข้อ 41: the building line back from the road's edge (the lot line on the road) for a public road
+    of this width: (m from the lot line, why)."""
+    w = float(road_w or 0.0)
+    if w < 6.0:
+        need = max(3.0 - w / 2.0, 0.0)
+        return need, f"ถนนกว้าง {w:.2f} ม. (< 6 ม.): ห่างกึ่งกลางถนน ≥ 3.00 ม. = จากแนวเขต {need:.2f} ม."
+    if w <= 10.0:
+        need = w / 10.0
+        return need, f"ถนนกว้าง {w:.2f} ม. (6–10 ม.): ห่างเขตถนน ≥ 1/10 ของความกว้าง = {need:.2f} ม."
+    return 1.0, f"ถนนกว้าง {w:.2f} ม. (> 10 ม.): ห่างเขตถนน ≥ 1.00 ม."
+
+
+def legal_setbacks(road_w: float, tall: bool = False) -> dict:
+    """The least setbacks the law asks of a house with openings in its walls: {"front", "side", "notes"}
+    — the front the larger of the road rule and the opening rule."""
+    opening = SIDE_MIN_TALL if tall else SIDE_MIN
+    rs, why = road_setback(road_w)
+    front = max(rs, opening)
+    return {"front": front, "side": opening,
+            "notes": [why, f"ผนังมีช่องเปิดห่างแนวเขต ≥ {opening:.2f} ม. (อาคาร{'สูงเกิน' if tall else 'สูงไม่เกิน'} 9 ม.)",
+                      f"ใช้ระยะร่นด้านถนน {front:.2f} ม. · ด้านข้าง {opening:.2f} ม.", LAW]}
+
+
+def _rect_corners(pts, road_edge, bbox, front, left):
+    a, (ux, uy), (ix, iy) = road_frame(pts, road_edge)
+    W, D = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    return [(a[0] + ux * (left + bx) + ix * (front + by), a[1] + uy * (left + bx) + iy * (front + by))
+            for bx, by in ((0, 0), (W, 0), (W, D), (0, D))]
+
+
+def clearances(pts, road_edge, bbox, front, left) -> tuple:
+    """(inside the lot, the least distance to the road edge, the least distance to any other edge) of the
+    building's rectangle placed at (front, left)."""
+    rc = _rect_corners(pts, road_edge, bbox, front, left)
+    n = len(pts)
+    inside = all(_inside(p, pts) for p in rc)
+    d_road, d_side = 1e9, 1e9
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        d = min(_seg_dist(p, a, b)[0] for p in rc)
+        for j in range(4):                                     # a lot corner poking at the building's side
+            d = min(d, _seg_dist(a, rc[j], rc[(j + 1) % 4])[0])
+        if i == road_edge % n:
+            d_road = min(d_road, d)
+        else:
+            d_side = min(d_side, d)
+    return inside, d_road, d_side
+
+
+def legal_place(pts, road_edge, bbox, front_min, side_min, step=0.25) -> dict:
+    """The building placed nearest the road where every setback the law asks is met (owner, 2 Dec «เว้นระยะร่น
+    ตามที่กฎหมายกำหนด»): the least front ≥ ``front_min`` at which some position along the road keeps ``side_min``
+    from every other edge — the middle of those positions. {"front", "left", "ok", "side", "road"}; when no
+    place passes, the place with the most side room and ``ok`` False."""
+    n = len(pts)
+    if n < 3:
+        return {}
+    a, (ux, uy), (ix, iy) = road_frame(pts, road_edge)
+    us = [(p[0] - a[0]) * ux + (p[1] - a[1]) * uy for p in pts]
+    vs = [(p[0] - a[0]) * ix + (p[1] - a[1]) * iy for p in pts]
+    W, D = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    lo_u, hi_u = min(us), max(us) - W
+    best = None
+    f = front_min
+    while f + D <= max(vs) + 1e-6:
+        good = []
+        u = lo_u
+        while u <= hi_u + 1e-9:
+            ins, dr, ds = clearances(pts, road_edge, bbox, f, u)
+            if ins:
+                if dr >= front_min - 1e-6 and ds >= side_min - 1e-6:
+                    good.append(u)
+                if best is None or ds > best[2]:
+                    best = (f, u, ds, dr)
+            u += step
+        if good:
+            # the longest run of passing positions, its middle
+            runs, cur = [], [good[0]]
+            for x in good[1:]:
+                if x - cur[-1] <= step + 1e-9:
+                    cur.append(x)
+                else:
+                    runs.append(cur)
+                    cur = [x]
+            runs.append(cur)
+            r = max(runs, key=len)
+            mid = (r[0] + r[-1]) / 2
+            _i, dr, ds = clearances(pts, road_edge, bbox, f, mid)
+            return {"front": round(f, 2), "left": round(mid, 2), "ok": True, "side": ds, "road": dr}
+        f += step
+    if best is None:
+        return {"front": front_min, "left": 0.0, "ok": False, "side": 0.0, "road": 0.0}
+    return {"front": round(best[0], 2), "left": round(best[1], 2), "ok": False, "side": best[2], "road": best[3]}
