@@ -87,7 +87,7 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 
 ## 6. Installers built in this period (not published)
 - 2026.12.02.1 — run 46854455817, artifact 15590874194 (not published): take-off pages with location plans and pictures, deed site plan (pegs/sides/area/trace, drag the building), stair bars, 135° hooks, free beam fixes.
-- 2 Dec batch (towards 2026.12.02.2): gable board + frame, barge over purlins, purlins flush, full ties, Nordic roof, shed ≤ 10° with full walls, manila L/T tiles + gable-foot fascia, surface conduit wiring (core/wanic_wiring.py), free beams carry the slab, incremental update button, RN29 vs DRR ทถ-2-201, bathroom fixtures clear of windows.
+- 2026.12.02.2 — run 46888417662, artifact 15609512499 (not published). 2 Dec batch: gable board + frame, barge over purlins, purlins flush, full ties, Nordic roof, shed ≤ 10° with full walls, manila L/T tiles + gable-foot fascia, surface conduit wiring (core/wanic_wiring.py), free beams carry the slab, incremental update button, RN29 vs DRR ทถ-2-201, bathroom fixtures clear of windows.
 - 2026.12.01.2 — PUBLISHED as the latest release (owner, 1 Dec); runs 46617812610 / 46624855159 failed (exit 139, a Qt flake), 46631855161 artifact, 46649031414 release. Sign-in removed in every program.
 
 | Version | Run / artifact | Notes |
