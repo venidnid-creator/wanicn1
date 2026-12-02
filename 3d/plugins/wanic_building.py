@@ -419,7 +419,7 @@ class PlanCanvas(QWidget):
         lbf = QFont(self.font())
         lbf.setPointSizeF(max(7.0, lbf.pointSizeF() - 1))
         for bm in self.panel.floor_free_beams():
-            pts = bm.get("pts") or []
+            pts = bm.get("drawn") or bm.get("pts") or []          # line meets line in the plan (owner, 2 Dec)
             cant = bool(bm.get("cant"))
             col = QColor("#7C3AED") if cant else QColor("#2563EB")
             pen = QPen(col, 5)
@@ -4440,36 +4440,52 @@ class BuildingPanel(QWidget):
         # lines either side of the middle, within the room), on the line where it was drawn; an end
         # drawn a little past the room's edge does not make it a cantilever
         if home is not None and inside(mid, home, 0.01):
+            # supports (owner, 2 Dec «ต้องไม่ล้ำคอนกรีต … เส้นชนเส้น»): the room's edges, and every beam across
+            # the drawn line inside the room — a concrete beam of this level, or a free beam drawn before
+            H_ = float(B.settings_of(d)["floor_h"])
+            cross = []                                    # (position along the line, half width)
             try:
-                cols = B.elements(d)["columns"]
+                E_ = B.elements(d)
+                lib_ = E_["lib"]
+                for e in E_["beams"]:
+                    if e["level"] != self.floor:
+                        continue
+                    (ax, ay), (bx, by) = e["p0"], e["p1"]
+                    hw = float(lib_.get(e["mark"], {}).get("b", 0.2)) / 2
+                    if horiz and abs(ax - bx) < 1e-6 and min(ay, by) - 1e-6 <= mid[1] <= max(ay, by) + 1e-6:
+                        cross.append((ax, hw))
+                    if not horiz and abs(ay - by) < 1e-6 and min(ax, bx) - 1e-6 <= mid[0] <= max(ax, bx) + 1e-6:
+                        cross.append((ay, hw))
             except Exception:                         # noqa: BLE001 - a plan still being drawn
-                cols = []
+                pass
+            for fb in self.floor_free_beams():
+                if fb.get("cant") or len(fb.get("pts") or []) < 2:
+                    continue
+                (ax, ay), (bx, by) = fb["pts"][0][:2], fb["pts"][-1][:2]
+                hw = self._beam_half(self.floor)
+                if horiz and abs(ax - bx) < 1e-6 and min(ay, by) - 1e-6 <= mid[1] <= max(ay, by) + 1e-6:
+                    cross.append((ax, hw))
+                if not horiz and abs(ay - by) < 1e-6 and min(ax, bx) - 1e-6 <= mid[0] <= max(ax, bx) + 1e-6:
+                    cross.append((ay, hw))
             if horiz:
-                lo_, hi_ = float(home["x"]), float(home["x"]) + float(home["w"])
-                ylo, yhi = float(home["y"]), float(home["y"]) + float(home["d"])
-                gx = sorted({round(float(c["x"]), 4) for c in cols if lo_ - 1e-6 <= float(c["x"]) <= hi_ + 1e-6
-                             and ylo - 1e-6 <= float(c["y"]) <= yhi + 1e-6}     # this room's own columns
-                            | {round(lo_, 4), round(hi_, 4)})
-                g0 = max(v for v in gx if v <= mid[0] + 1e-6)
-                g1 = min(v for v in gx if v >= mid[0] - 1e-6 and v > g0 + 0.3) if any(
-                    v > g0 + 0.3 for v in gx) else hi_
+                lo_, hi_, c_ = float(home["x"]), float(home["x"]) + float(home["w"]), mid[0]
+            else:
+                lo_, hi_, c_ = float(home["y"]), float(home["y"]) + float(home["d"]), mid[1]
+            hb0 = self._beam_half(self.floor)
+            sup = [(lo_, hb0), (hi_, hb0)] + [(v, w) for v, w in cross if lo_ - 1e-6 <= v <= hi_ + 1e-6]
+            left_ = max((q for q in sup if q[0] <= c_ + 1e-6), key=lambda q: q[0])
+            right_ = min((q for q in sup if q[0] > left_[0] + 0.3), key=lambda q: q[0], default=(hi_, hb0))
+            g0, g1 = left_[0], right_[0]
+            if horiz:
                 a2, b2 = (g0, mid[1]), (g1, mid[1])
             else:
-                lo_, hi_ = float(home["y"]), float(home["y"]) + float(home["d"])
-                xlo, xhi = float(home["x"]), float(home["x"]) + float(home["w"])
-                gy = sorted({round(float(c["y"]), 4) for c in cols if lo_ - 1e-6 <= float(c["y"]) <= hi_ + 1e-6
-                             and xlo - 1e-6 <= float(c["x"]) <= xhi + 1e-6}
-                            | {round(lo_, 4), round(hi_, 4)})
-                g0 = max(v for v in gy if v <= mid[1] + 1e-6)
-                g1 = min(v for v in gy if v >= mid[1] - 1e-6 and v > g0 + 0.3) if any(
-                    v > g0 + 0.3 for v in gy) else hi_
                 a2, b2 = (mid[0], g0), (mid[0], g1)
-            hb = self._beam_half(self.floor)                 # from face to face of the beams it meets
+            drawn = [[a2[0], a2[1]], [b2[0], b2[1]]]      # the plan draws centre line to centre line
             if horiz:
-                a2, b2 = (a2[0] + hb, a2[1]), (b2[0] - hb, b2[1])
+                a2, b2 = (g0 + left_[1], mid[1]), (g1 - right_[1], mid[1])
             else:
-                a2, b2 = (a2[0], a2[1] + hb), (b2[0], b2[1] - hb)
-            return self.add_free_beam(a2, b2, z=self.floor * H)
+                a2, b2 = (mid[0], g0 + left_[1]), (mid[0], g1 - right_[1])
+            return self.add_free_beam(a2, b2, z=self.floor * H, drawn=drawn)
         # a cantilever: from the edge of the room it leaves, outward
         root_room = next((rm for rm in rooms if inside(a, rm, 0.01)), None)
         if root_room is None:
@@ -4501,9 +4517,10 @@ class BuildingPanel(QWidget):
                 if not ok:
                     return False
         hb = self._beam_half(level)                          # out from the beam's outer face
+        line0 = root
         root = (root[0] + sgn * hb, root[1]) if horiz else (root[0], root[1] + sgn * hb)
         tip = (root[0] + sgn * length, root[1]) if horiz else (root[0], root[1] + sgn * length)
-        return self.add_free_beam(root, tip, z=int(level) * H, cant=True,
+        return self.add_free_beam(root, tip, z=int(level) * H, cant=True, drawn=[list(line0), list(tip)],
                                   name=levels[int(level)].split(" (")[0])
 
     def floor_free_beams(self) -> list:
@@ -4563,7 +4580,7 @@ class BuildingPanel(QWidget):
         spec = lib.get("GB1" if int(level) == 0 else "B1") or lib.get("B1") or {}
         return float(spec.get("b", 0.2)) / 2
 
-    def add_free_beam(self, a, b, z=None, cant=False, name=None):
+    def add_free_beam(self, a, b, z=None, cant=False, name=None, drawn=None):
         """คานอิสระ on this floor: from ``a`` to ``b`` (plan, m) at the top of
         the floor (under the slab above), mark B1 — in the model, the plans,
         the BOQ and the calculation (data["free"])."""
@@ -4578,7 +4595,8 @@ class BuildingPanel(QWidget):
         free = dict(d.get("free") or {})
         beams = list(free.get("beams") or [])
         beams.append({"pts": [[a[0], a[1], z], [b[0], b[1], z]], "mark": "B1", "curved": False, "w": 0.0,
-                      "cant": bool(cant), "from": name or "", "added": True})
+                      "cant": bool(cant), "from": name or "", "added": True,
+                      **({"drawn": drawn} if drawn else {})})
         free["beams"] = beams
         d["free"] = free
         self._write(d)

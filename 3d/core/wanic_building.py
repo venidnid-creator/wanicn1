@@ -4626,12 +4626,11 @@ def roof_members(data) -> tuple[list, dict]:
         if not pl["closed"] and len(pl["path"]) == 2:
             pl = dict(pl, path=purlin_facing(pl["path"], lines["skin"],
                                              s.get("purlin_face", "ridge")))
-        # แปแค่แตะจันทัน (the owner): a level purlin on a sloping rafter bears
-        # on its lower edge — up by half its width × the slope
-        up_ = _profile_width(s["purlin"]) / 2 * math.tan(math.radians(float(s["pitch"])))
-        pl = dict(pl, path=[(p_[0], p_[1], p_[2] + up_) for p_ in pl["path"]])
+        # แปวางแนบเต็มหน้าจันทัน (owner, 2 Dec «วางแนบเต็มหน้าเหล็ก ตามหลักวิศวกรรม»): on a slope the purlin
+        # is turned by the pitch — its flange lies flat on the rafter's top, the web square to the roof
+        rot_ = float(s["pitch"]) if (not pl["closed"] and len(pl["path"]) == 2) else 0.0
         g = _member("roof", "purlin", "แป", fam, params, pl["path"],
-                    anchor="bc", ifc="IfcMember", closed=pl["closed"],
+                    anchor="bc", ifc="IfcMember", closed=pl["closed"], rotation=rot_,
                     key=f"แป {s['purlin']}",
                     name=f"แป {s['purlin']} · ยาว {L:.2f} ม.",
                     info=[("ชนิด", f"แป ({frame_word(s['purlin'])})"),

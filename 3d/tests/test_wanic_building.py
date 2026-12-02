@@ -896,3 +896,24 @@ def test_added_pieces_read_off_a_box_drawn_in_the_model(qapp=None):
     assert wl["t"] == 0.1 and wl["h"] == 3.0 and wl["pts"] == [[1.0, 2.05], [3.5, 2.05]]
     bm = panel.extra_from_box("beam", (0.0, 0.0, 2.6), (0.2, 4.0, 3.0))
     assert (bm["b"], bm["h"]) == (0.2, 0.4) and bm["pts"][0][2] == 3.0
+
+
+def test_a_free_beam_stops_at_the_face_of_the_beam_it_meets():
+    """Owner, 2 Dec: «คานอิสระ … ต้องไม่ล้ำคอนกรีต · ในเครื่องตอนสร้างให้เส้นชนเส้น» — the concrete stops at the faces
+    of the beams it meets (another free beam too); the plan draws the line to their centre lines."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_building import BuildingPanel
+    panel = BuildingPanel(_App(Scene()))
+    d = panel.data()
+    d["floors"][0]["rooms"] = [dict(id="r1", name="ห้องนอน", x=0, y=0, w=4.8, d=4.8)]
+    panel._write(d)
+    panel.place_free_beam((2.4, 0.2), (2.4, 4.6))           # across the room, along y
+    v = panel.data()["free"]["beams"][-1]
+    hb = panel._beam_half(0)
+    assert abs(v["pts"][0][1] - hb) < 1e-9 and abs(v["pts"][1][1] - (4.8 - hb)) < 1e-9
+    assert v["drawn"][0][1] == 0.0 and v["drawn"][1][1] == 4.8
+    panel.place_free_beam((0.3, 1.5), (2.0, 1.5))           # the left bay: up to the first free beam's face
+    h = panel.data()["free"]["beams"][-1]
+    assert abs(h["pts"][0][0] - hb) < 1e-9 and abs(h["pts"][1][0] - (2.4 - hb)) < 1e-9
+    assert h["drawn"][1][0] == 2.4
