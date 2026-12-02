@@ -570,10 +570,11 @@ def test_truss_members_butt_and_the_hip_stays_in_the_fascia_corner():
     s = B.settings_of(d)
     L = B.roof_lines(d)
     pw = B._dim(s["wallplate"], "B") / 2
-    # a tie stops on the wall plate's face, not inside it
+    # a tie runs the full width over the wall plates (owner, 2 Dec «ขื่อ ยังมีช่องว่าง ยืดเหล็กให้เต็ม»):
+    # out to the plate's outer face, no gap
     for a, b in L["tie"]:
-        assert math.isclose(min(a[0], b[0]), 0.0 + pw, abs_tol=1e-6) or \
-            math.isclose(min(a[1], b[1]), 0.0 + pw, abs_tol=1e-6)
+        assert math.isclose(min(a[0], b[0]), 0.0 - pw, abs_tol=1e-6) or \
+            math.isclose(min(a[1], b[1]), 0.0 - pw, abs_tol=1e-6)
     hp = B._dim(s["post"])
     hs = B._dim(s["strut"])
     posts = [(p[0][0], p[0][1]) for p in L["post"]]

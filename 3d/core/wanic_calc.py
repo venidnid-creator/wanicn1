@@ -1235,6 +1235,7 @@ def analyse(data) -> dict:
         from core import wanic_free as FR
         if FR.free_of(data)["beams"] or FR.free_of(data)["columns"]:
             free_cols = FR.analyse_free(data, b_, out, col_load, col_lv)
+            FR.split_panel_checks(data, b_, out)
     except Exception as e:                           # noqa: BLE001 - never stops the rest
         out.append(Member("beam", "ชิ้นส่วนเขียนอิสระ", f"คำนวณไม่ได้: {e}", "-", 9.9))
     # กฎกระทรวง 2566 ข้อ 13: the live load each level hands a column, cut by the level's place

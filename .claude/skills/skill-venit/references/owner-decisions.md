@@ -78,3 +78,12 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Seven languages: ไทย, English, ລາວ, Tiếng Việt, Bahasa Indonesia, 简体中文, 繁體中文 (台灣).
 - PDF import into the 2D program as DXF.
 - Paper blocks A0–A4 with a beautiful default font named «เวนิช» — chose base «ค. ลายมือ (Charm)».
+
+## 2 Dec 2026
+- Gable ends closed with a waterproof board on a frame (no brick); barge boards cover the purlin ends; purlins flat on the rafter; ties full length.
+- Roof styles: add Nordic (steep gable, short eaves); a shed (เพิงหมาแหงน) is locked at ≤ 10° and its walls close every side up to the roof, over a porch too.
+- Wiring always in surface conduit (ไม่เจาะผนัง) with the consumer unit; the BOQ measures the conduit drawn.
+- Every free beam and slab touching the building goes into the structural calculation.
+- Concrete roads: Road Note 29 only, compared with the DRR ทถ-2-201 sets; asphalt: AI 1970 only.
+- A button under «สร้าง/อัปเดตโมเดล» that rebuilds only what changed.
+- Thai roof: skirts (ปีกนก) ≤ 1 m on all four sides, gable ends included; every gable of every roof style closed by the board on its frame, front and back, with barge boards.

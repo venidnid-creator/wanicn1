@@ -166,3 +166,24 @@ def test_a_cantilever_has_the_bars_of_a_normal_beam():
     rows = [r for r in CT.items(E) if "คานยื่น" in r.mark]
     assert {r.bar for r in rows} >= {"เหล็กล่าง", "เหล็กปลอก"} and sum(r.count for r in rows) == sum(p["count"] for p in pcs)
     assert any(p["rings"] for p in pcs) and all(len(p["paths"]) == p["count"] for p in pcs if p["paths"])
+
+
+def test_free_beam_carries_the_slab_and_splits_the_panel():
+    """Owner, 2 Dec: «คานอิสระทุกตัว พื้นทุกตัว … ติดกับอาคารเดิม ให้นำไปคำนวณโครงสร้างด้วย» — a free beam
+    across a room takes the slab either side, hands it to the main beams, and the two half panels are
+    checked as slabs of their own."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_free as FR
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 4.0], 2)
+    H = float(B.settings_of(d)["floor_h"])
+    d["free"] = {"beams": [{"pts": [[2.0, 0.0, H], [2.0, 4.0, H]], "mark": "B1", "curved": False, "w": 0.0}]}
+    b_ = C.basis_of(d) if hasattr(C, "basis_of") else None
+    res = C.analyse(d)
+    fb = next(m for m in res["members"] if m.group == "beam" and "อิสระ" in m.name)
+    assert "รวมน้ำหนักพื้น" in fb.note
+    halves = [m for m in res["members"] if m.group == "slab" and "แบ่งด้วยคานอิสระ" in m.name]
+    assert len(halves) == 2 and all("2.00×4.00" in m.name for m in halves)
+    _ = b_, FR

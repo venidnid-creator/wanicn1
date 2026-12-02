@@ -395,6 +395,109 @@ def free_reactions(data, b_) -> list:
     return got
 
 
+def slab_on_free(data, b_, b) -> dict:
+    """The slab a free beam carries (owner, 2 Dec: «คานอิสระทุกตัว พื้นทุกตัว … ติดกับอาคารเดิม ให้นำไป
+    คำนวณโครงสร้างด้วย»): a straight free beam inside a room at a floor splits that room's slab in two
+    panels; each panel hands the beam its share by the same rule as the main beams (S/3 across the
+    short way, S/6·(3 − m²) along the long way). Returns {"wu", "wd", "wl", "room", "mark", "panels":
+    [(a, b)], "t", "dead"} — empty when the beam carries no suspended slab."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    pts = b.get("pts") or []
+    if b.get("cant") or len(pts) < 2:
+        return {}
+    (x0, y0), (x1, y1) = pts[0][:2], pts[-1][:2]
+    if abs(x1 - x0) > 1e-6 and abs(y1 - y0) > 1e-6:
+        return {}                                            # a slanting beam: carries no slab panel
+    horiz = abs(y1 - y0) <= 1e-6
+    H = float(B.settings_of(data)["floor_h"]) or 3.0
+    lvl = int(round(float(pts[0][2] if len(pts[0]) > 2 else 0.0) / H))
+    E = B.elements(data)
+    lib = B.library_of(data)
+    D_, L_ = C.factors(b_)
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    for sl in E["slabs"]:
+        rm = sl["room"]
+        if sl.get("floor", 0) != lvl:
+            continue
+        rx0, ry0 = float(rm["x"]), float(rm["y"])
+        rx1, ry1 = rx0 + float(rm["w"]), ry0 + float(rm["d"])
+        if not (rx0 + 1e-6 < mx < rx1 - 1e-6 and ry0 + 1e-6 < my < ry1 - 1e-6):
+            continue
+        spc = lib.get(sl["mark"], {})
+        if sl.get("ground") or spc.get("ground") or B.is_precast(spc):
+            return {}                                        # on the soil / planks span beam to beam
+        t = float(spc.get("t", 0.10))
+        dead = t * b_["concrete"] + b_["finish"]
+        run = abs(x1 - x0) if horiz else abs(y1 - y0)       # the beam's length across the room
+        if horiz:
+            sides = (my - ry0, ry1 - my)
+        else:
+            sides = (mx - rx0, rx1 - mx)
+        coef = 0.0
+        panels = []
+        for dd in sides:
+            S_, Lr = min(run, dd), max(run, dd)
+            if S_ <= 1e-6:
+                continue
+            m_ = S_ / Lr
+            along_long = run >= dd                            # the beam on the panel's long side
+            coef += S_ / 6.0 * (3 - m_ * m_) if along_long else S_ / 3.0
+            panels.append((round(run if horiz else dd, 3), round(dd if horiz else run, 3)))
+        return {"wu": (D_ * dead + L_ * b_["ll_floor"]) * coef, "wd": dead * coef, "wl": b_["ll_floor"] * coef,
+                "coef": coef, "room": rm, "mark": sl["mark"], "panels": panels, "t": t, "dead": dead,
+                "floor": lvl}
+    return {}
+
+
+def split_panel_checks(data, b_, out) -> None:
+    """The slab panels a free beam makes (the room's slab cut in two): each checked as a slab of its
+    own by the วสท. coefficient method, the free beam side continuous."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_rc as R
+    lib = B.library_of(data)
+    D_, L_ = C.factors(b_)
+    E = B.elements(data)
+    for i, b in enumerate(free_of(data)["beams"]):
+        sl = slab_on_free(data, b_, b)
+        if not sl:
+            continue
+        spc = lib.get(sl["mark"], {})
+        rooms = [s_["room"] for s_ in E["slabs"] if s_.get("floor", 0) == sl["floor"]]
+        disc0 = C.discontinuous_edges(sl["room"], rooms)
+        for pa, pb in sl["panels"]:
+            a, b2 = sorted((float(pa), float(pb)))
+            if a <= 0.05:
+                continue
+            disc = max(0, min(disc0, 3))                     # the free beam's edge is continuous
+            wu = D_ * sl["dead"] + L_ * b_["ll_floor"]
+            m_ = a / b2
+            if m_ < 0.5:
+                Mu, kind = wu * a * a / (10.0 if disc <= 2 else 8.0), "พื้นทางเดียว"
+            else:
+                Mu, kind = C.slab_moment(m_, disc) * wu * a * a, f"พื้นสองทาง กรณี {disc + 1} (m = {m_:.2f})"
+            bar = R.parse_bar(spc.get("bars"))
+            t = sl["t"]
+            d = t - R.COVER["slab"] - (bar.d / 2000.0 if bar else 0.005)
+            cap = 0.0
+            if bar and bar.s:
+                As = bar.area / bar.s
+                if b_["method"] == "SDM":
+                    aa = As * C.fy_of(bar, b_) / (0.85 * b_["fc"] * 100)
+                    cap = C.phi(b_, "flex") * As * C.fy_of(bar, b_) * (d * 100 - aa / 2) / 100
+                else:
+                    cap = As * C.fs_of(bar, b_) * 0.875 * d * 100 / 100
+            tmin = C.slab_tmin(a, b2, m_ < 0.5, disc, C.fy_of(bar, b_) if bar else b_["fy_rb"])
+            out.append(C.Member("slab", f"{sl['mark']} {sl['room'].get('name', '')} {a:.2f}×{b2:.2f} ม. "
+                                        f"(แบ่งด้วยคานอิสระ {b.get('mark') or 'B1'} #{i + 1})",
+                                f"Mu = {Mu:,.1f} กก.-ม./ม. ({kind})", f"φMn = {cap:,.1f} กก.-ม./ม.",
+                                max(Mu / cap if cap else 9.9, tmin / t if t else 9.9),
+                                f"wu = {wu:,.0f} กก./ตร.ม. · หนาขั้นต่ำ {tmin * 100:.1f} ซม. · "
+                                "แผ่นพื้นวางบนคานอิสระ — ขอบด้านคานอิสระต่อเนื่อง",
+                                qty=wu, qty_unit="กก./ตร.ม. (คน/ของวางเพิ่ม)", qty_factor=L_))
+
+
 def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
     """Free beams and columns into the calculation: each beam continuous
     over its supports, the load per horizontal metre (its own weight ÷ cos
@@ -435,11 +538,12 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
             continue
         sup = supports_of(b, cols)
         spans = []
+        slab_ = slab_on_free(data, b_, b)                   # the slab either side of it
         for a, c in zip(sup, sup[1:]):
             seg = pts[a:c + 1]
             Lh = length2(seg) or 1e-3
             L3 = length3(seg)
-            w = D_ * bw * bh * conc * L3 / Lh + (D_ * float(b.get("w") or 0.0))
+            w = D_ * bw * bh * conc * L3 / Lh + (D_ * float(b.get("w") or 0.0)) + float(slab_.get("wu") or 0.0)
             for wl in f["walls"]:                      # a free wall standing on this beam
                 if all(any(math.hypot(p[0] - q[0], p[1] - q[1]) < TOL for q in seg) for p in wl["pts"][:2]):
                     hh = float(wl.get("h") or 0.0) or float(s["floor_h"]) - bh
@@ -458,6 +562,9 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
                 res.Vmax / cap["V"] if cap["V"] else 9.9)
         kind = describe_beam(b)
         note = f"w = {', '.join(f'{sp.w:,.0f}' for sp in spans)} กก./ม. (ต่อเมตรแนวราบ)"
+        if slab_:
+            note += (f" · รวมน้ำหนักพื้น {slab_['mark']} {slab_['room'].get('name', '')} สองข้าง "
+                     f"{slab_['wu']:,.0f} กก./ม. (ช่วงรับ {slab_['coef']:.2f} ม.) — แรงปฏิกิริยาส่งเข้าคาน/เสาที่รองรับ")
         if b.get("curved"):
             note += " · คานโค้งมีแรงบิด — ให้วิศวกรตรวจแรงบิดและเหล็กปลอกปิด"
         out.append(C.Member("beam", f"{kind}อิสระ {mark} #{i + 1} · ยาว {length3(pts):.2f} ม. · {len(spans)} ช่วง",

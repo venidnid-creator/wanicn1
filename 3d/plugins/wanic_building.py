@@ -3820,6 +3820,7 @@ class BuildingPanel(QWidget):
         self.roof = QComboBox()
         for k, v in list(B.ROOF_TYPES.items()) + [("none", "ไม่สร้างหลังคา")]:
             self.roof.addItem(v, k)
+        self.roof.currentIndexChanged.connect(lambda _i: self._nordic_defaults())
         self.roof.currentIndexChanged.connect(lambda _i: self._save_settings())
         rff.addRow("แบบหลังคา", self.roof)
         fm = QWidget()
@@ -5537,6 +5538,15 @@ class BuildingPanel(QWidget):
         for ch in getattr(g, "children", []) or []:
             h.update(BuildingPanel._fingerprint(ch)[0].encode())
         return (h.hexdigest(),)
+
+    def _nordic_defaults(self) -> None:
+        """ทรงนอร์ดิก picked: a metal-sheet skin (the usual Nordic roof) and the gable ends boarded — the
+        steep pitch and short eaves are kept by the settings themselves."""
+        if self.roof.currentData() != "nordic" or not hasattr(self, "tile"):
+            return
+        i = self.tile.findData("R7")
+        if i >= 0:
+            self.tile.setCurrentIndex(i)
 
     def build(self, parts, incremental=False):
         from core.history import (CompoundCommand, DeleteGroupCommand,

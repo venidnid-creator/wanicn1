@@ -174,6 +174,41 @@ def ac_point(E, wl, unit=0.84) -> tuple:
     return (p0[0] + (p1[0] - p0[0]) * t / L, p0[1] + (p1[1] - p0[1]) * t / L)
 
 
+def lamp_points(E, rec) -> list:
+    """Where a room's ceiling lamps hang: a grid over the room, never in the stair opening above."""
+    from core import wanic_building as B
+    rm, k = rec["room"], rec["floor"]
+    x0, y0, x1, y1 = B.room_inner(E, rm, k)
+    n = rec["lights"]
+    cols = max(1, int(round(math.sqrt(n * (x1 - x0) / max(y1 - y0, 0.1)))))
+    rows = max(1, int(math.ceil(n / cols)))
+    holes = B.holes_by_floor(E).get(k + 1, [])
+
+    def in_hole(px, py, m=0.30):
+        return any(hx0 - m <= px <= hx1 + m and hy0 - m <= py <= hy1 + m for hx0, hy0, hx1, hy1 in holes)
+    pts = []
+    placed = 0
+    for j in range(rows):
+        for i in range(cols):
+            if placed >= n:
+                break
+            cx = x0 + (x1 - x0) * (i + 0.5) / cols
+            cy = y0 + (y1 - y0) * (j + 0.5) / rows
+            if in_hole(cx, cy):
+                cands = [(x0 + (x1 - x0) * a, y0 + (y1 - y0) * b)
+                         for a in (0.5, 0.2, 0.8) for b in (0.5, 0.2, 0.8)]
+                free = [q for q in cands if not in_hole(*q)]
+                if not free:
+                    placed += 1
+                    continue
+                cx, cy = max(free, key=lambda q: min(
+                    (max(abs(q[0] - (h[0] + h[2]) / 2) - (h[2] - h[0]) / 2,
+                         abs(q[1] - (h[1] + h[3]) / 2) - (h[3] - h[1]) / 2) for h in holes)))
+            pts.append((cx, cy))
+            placed += 1
+    return pts
+
+
 def members(data, E=None):
     """3D: the AC sets (indoor unit on the wall under the ceiling, outdoor
     unit on its pad outside) and the ceiling lights."""
@@ -192,45 +227,20 @@ def members(data, E=None):
         x0, y0, x1, y1 = B.room_inner(E, rm, k)
         # lights: a grid of downlights / panels on the ceiling
         n = rec["lights"]
-        cols = max(1, int(round(math.sqrt(n * (x1 - x0) / max(y1 - y0, 0.1)))))
-        rows = max(1, int(math.ceil(n / cols)))
         bx = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
         lamp = {"color": (1.0, 0.97, 0.80)}
         glow = {"color": (1.0, 0.93, 0.62)}
         ring = {"color": (0.93, 0.93, 0.92)}
         big = rec["kind"] in ("bed", "living", "other") and (x1 - x0) * (y1 - y0) >= 9.0
-        placed = 0
-        # never in the stair opening above (it would hang in the air over the
-        # stair): such a lamp moves to the free part of the room's ceiling
-        holes = B.holes_by_floor(E).get(k + 1, [])
-
-        def in_hole(px, py, m=0.30):
-            return any(hx0 - m <= px <= hx1 + m and hy0 - m <= py <= hy1 + m for hx0, hy0, hx1, hy1 in holes)
-        for j in range(rows):
-            for i in range(cols):
-                if placed >= n:
-                    break
-                cx = x0 + (x1 - x0) * (i + 0.5) / cols
-                cy = y0 + (y1 - y0) * (j + 0.5) / rows
-                if in_hole(cx, cy):
-                    cands = [(x0 + (x1 - x0) * a, y0 + (y1 - y0) * b)
-                             for a in (0.5, 0.2, 0.8) for b in (0.5, 0.2, 0.8)]
-                    free = [q for q in cands if not in_hole(*q)]
-                    if not free:
-                        placed += 1
-                        continue
-                    cx, cy = max(free, key=lambda q: min(
-                        (max(abs(q[0] - (h[0] + h[2]) / 2) - (h[2] - h[0]) / 2,
-                             abs(q[1] - (h[1] + h[3]) / 2) - (h[3] - h[1]) / 2) for h in holes)))
-                if big:
-                    # a round surface lamp: white rim, a glowing diffuser
-                    bx.frustum(cx, cy, 0.22, 0.22, 0.22, 0.22, zc - 0.05, zc, ring)
-                    bx.frustum(cx, cy, 0.19, 0.19, 0.21, 0.21, zc - 0.075, zc - 0.05, glow)
-                else:
-                    # a downlight: a trim ring and its lit disc
-                    bx.frustum(cx, cy, 0.09, 0.09, 0.09, 0.09, zc - 0.006, zc, ring)
-                    bx.frustum(cx, cy, 0.07, 0.07, 0.07, 0.07, zc - 0.008, zc - 0.006, glow)
-                placed += 1
+        for cx, cy in lamp_points(E, rec):
+            if big:
+                # a round surface lamp: white rim, a glowing diffuser
+                bx.frustum(cx, cy, 0.22, 0.22, 0.22, 0.22, zc - 0.05, zc, ring)
+                bx.frustum(cx, cy, 0.19, 0.19, 0.21, 0.21, zc - 0.075, zc - 0.05, glow)
+            else:
+                # a downlight: a trim ring and its lit disc
+                bx.frustum(cx, cy, 0.09, 0.09, 0.09, 0.09, zc - 0.006, zc, ring)
+                bx.frustum(cx, cy, 0.07, 0.07, 0.07, 0.07, zc - 0.008, zc - 0.006, glow)
         _ = lamp
         g = bx.group(f"ดวงโคม LED {n} ชุด · {rname} · ชั้น {k + 1}", "structure",
                      "light", "ดวงโคม", "IfcLightFixture")
@@ -340,6 +350,8 @@ def members(data, E=None):
     if g is not None:
         out.append((g, "light_out"))
     out += install_members(data, E, plan(data, E))
+    from core import wanic_wiring as WR                  # สายไฟร้อยท่อเดินลอย (ไม่สกัดผนัง)
+    out += WR.members(data, E)
     return out
 
 
@@ -1050,6 +1062,84 @@ def _pipes_group(B, legs, D, color, name, kind, info, fittings=False, sockets_at
     return g
 
 
+#: a surface-mounted device box (บ็อกลอย) stands this far off the wall face — wiring in surface
+#: conduit (owner, 2 Dec: «เดินร้อยท่อ … ไม่เจาะผนัง»), nothing is cut into the wall
+DEVICE_DEPTH = 0.040
+
+
+def room_devices(E, rec) -> list:
+    """A room's switches (beside each door, latch side, 15 cm off the frame) and outlets (spread over
+    the walls, clear of the openings): [{"kind", "p" (x, y on the wall face), "n" (into the room),
+    "z" (the box's middle), "box" (x0, y0, z0, x1, y1, z1, colour)}]."""
+    from core import wanic_building as B
+    H = E["H"]
+    drop = max(float(E["settings"].get("wet_drop") or 0.0), 0.0)
+    rm, k = rec["room"], rec["floor"]
+    x0, y0, x1, y1 = B.room_inner(E, rm, k)
+    z = k * H - (drop if rec["kind"] == "wet" else 0.0)
+    t = DEVICE_DEPTH
+    out = []
+    doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
+             and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
+    ops_here = [op for op in E["openings"] if op["floor"] == k and
+                B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
+    for op in doors[:max(rec["switches"], 1)]:
+        ox, oy = float(op["op"]["x"]), float(op["op"]["y"])
+        w = op["w"]
+        if abs(oy - float(rm["y"])) < 0.07 or abs(oy - float(rm["y"]) - float(rm["d"])) < 0.07:
+            sx = min(max(ox + w / 2 + 0.15, x0 + 0.1), x1 - 0.1)
+            sy = y0 if abs(oy - float(rm["y"])) < 0.07 else y1
+            ny = 1 if sy == y0 else -1
+            out.append({"kind": "switch", "p": (sx, sy), "n": (0, ny), "z": z + H_SWITCH,
+                        "box": (sx - 0.035, sy, z + H_SWITCH - 0.06, sx + 0.035,
+                                sy + ny * t, z + H_SWITCH + 0.06, "device")})
+        else:
+            sy = min(max(oy + w / 2 + 0.15, y0 + 0.1), y1 - 0.1)
+            sx = x0 if abs(ox - float(rm["x"])) < 0.07 else x1
+            nx = 1 if sx == x0 else -1
+            out.append({"kind": "switch", "p": (sx, sy), "n": (nx, 0), "z": z + H_SWITCH,
+                        "box": (sx, sy - 0.035, z + H_SWITCH - 0.06, sx + nx * t,
+                                sy + 0.035, z + H_SWITCH + 0.06, "device")})
+    hz = H_OUTLET_WET if rec["kind"] in ("wet", "kitchen") else H_OUTLET
+    cand = []
+    for (sx, sy), (ux, uy), L, (nx, ny) in _edges(x0, y0, x1, y1):
+        for f in (0.25, 0.75, 0.5):
+            px, py = sx + ux * L * f, sy + uy * L * f
+            if any(math.hypot(px - float(op["op"]["x"]), py - float(op["op"]["y"]))
+                   < op["w"] / 2 + 0.25 for op in ops_here):
+                continue
+            cand.append((px, py, nx, ny))
+    for px, py, nx, ny in cand[:rec["outlets"]]:
+        out.append({"kind": "outlet", "p": (px, py), "n": (nx, ny), "z": z + hz,
+                    "box": (px - 0.06 * abs(ny), py - 0.06 * abs(nx), z + hz - 0.04,
+                            px + 0.06 * abs(ny) + nx * t, py + 0.06 * abs(nx) + ny * t,
+                            z + hz + 0.04, "device")})
+    return out
+
+
+def panel_spot(E, rooms) -> dict:
+    """Where the consumer unit hangs: on the front wall (the room's low-y face) of the first living /
+    bed room with a door, 45 cm aside of that door, its bottom 1.50 m up: {"rec", "x", "y", "z"}."""
+    from core import wanic_building as B
+    for rec in rooms:
+        rm, k = rec["room"], rec["floor"]
+        if rec["kind"] not in ("living", "bed", "other", "pass"):
+            continue
+        doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
+                 and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
+        if not doors:
+            continue
+        x0, y0, x1, _y1 = B.room_inner(E, rm, k)
+        op = doors[0]
+        px = min(max(float(op["op"]["x"]) - op["w"] / 2 - 0.45, x0 + 0.25), x1 - 0.25)
+        return {"rec": rec, "x": px, "y": y0, "z": k * E["H"] + H_PANEL}
+    for rec in rooms:                                  # no door drawn yet: the first room's front wall
+        if rec["kind"] != "wet":
+            x0, y0, x1, _y1 = B.room_inner(E, rec["room"], rec["floor"])
+            return {"rec": rec, "x": x0 + 0.45, "y": y0, "z": rec["floor"] * E["H"] + H_PANEL}
+    return {}
+
+
 def install_members(data, E, rooms):
     """Switches, outlets, the consumer unit, water heaters, exhaust fans,
     supply and drain pipes, floor drains, the septic tank and grease trap,
@@ -1072,41 +1162,10 @@ def install_members(data, E, rooms):
         x0, y0, x1, y1 = B.room_inner(E, rm, k)
         z = k * H - (drop if rec["kind"] == "wet" else 0.0)
         rname = rm.get("name") or "ห้อง"
-        devs = []
-        # switches beside the doors, on the latch side, 15 cm off the frame
         doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
                  and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
-        ops_here = [op for op in E["openings"] if op["floor"] == k and
-                    B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
-        for op in doors[:max(rec["switches"], 1)]:
-            ox, oy = float(op["op"]["x"]), float(op["op"]["y"])
-            w = op["w"]
-            if abs(oy - float(rm["y"])) < 0.07 or abs(oy - float(rm["y"]) - float(rm["d"])) < 0.07:
-                sx = min(max(ox + w / 2 + 0.15, x0 + 0.1), x1 - 0.1)
-                sy = y0 if abs(oy - float(rm["y"])) < 0.07 else y1
-                ny = 1 if sy == y0 else -1
-                devs.append((sx - 0.035, sy, z + H_SWITCH - 0.06, sx + 0.035,
-                             sy + ny * 0.012, z + H_SWITCH + 0.06, "device"))
-            else:
-                sy = min(max(oy + w / 2 + 0.15, y0 + 0.1), y1 - 0.1)
-                sx = x0 if abs(ox - float(rm["x"])) < 0.07 else x1
-                nx = 1 if sx == x0 else -1
-                devs.append((sx, sy - 0.035, z + H_SWITCH - 0.06, sx + nx * 0.012,
-                             sy + 0.035, z + H_SWITCH + 0.06, "device"))
-        # outlets spread over the walls, clear of the openings
         hz = H_OUTLET_WET if rec["kind"] in ("wet", "kitchen") else H_OUTLET
-        cand = []
-        for (sx, sy), (ux, uy), L, (nx, ny) in _edges(x0, y0, x1, y1):
-            for f in (0.25, 0.75, 0.5):
-                px, py = sx + ux * L * f, sy + uy * L * f
-                if any(math.hypot(px - float(op["op"]["x"]), py - float(op["op"]["y"]))
-                       < op["w"] / 2 + 0.25 for op in ops_here):
-                    continue
-                cand.append((px, py, nx, ny))
-        for px, py, nx, ny in cand[:rec["outlets"]]:
-            devs.append((px - 0.06 * abs(ny), py - 0.06 * abs(nx), z + hz - 0.04,
-                         px + 0.06 * abs(ny) + nx * 0.012, py + 0.06 * abs(nx) + ny * 0.012,
-                         z + hz + 0.04, "device"))
+        devs = [d_["box"] for d_ in room_devices(E, rec)]
         g = _box(B, f"สวิตช์ {rec['switches']} · เต้ารับ {rec['outlets']} ชุด · {rname}",
                  "outlet", devs, [("สวิตช์", f"{rec['switches']} ชุด สูง {H_SWITCH:.2f} ม."),
                                   ("เต้ารับคู่มีกราวด์", f"{rec['outlets']} ชุด สูง {hz:.2f} ม."),
@@ -1115,9 +1174,9 @@ def install_members(data, E, rooms):
         if g is not None:
             out.append((g, "outlet"))
         # the consumer unit by the first door of the first living/bed room
-        if not panel_done and doors and rec["kind"] in ("living", "bed", "other", "pass"):
-            op = doors[0]
-            px = min(max(float(op["op"]["x"]) - op["w"] / 2 - 0.45, x0 + 0.25), x1 - 0.25)
+        spot = panel_spot(E, rooms)
+        if not panel_done and spot and spot["rec"] is rec:
+            px = spot["x"]
             g = _box(B, "ตู้ควบคุมไฟฟ้า (Consumer Unit)", "panel",
                      [(px - 0.20, y0, z + H_PANEL, px + 0.20, y0 + 0.11, z + H_PANEL + 0.40, "panel")],
                      [("ชนิด", "ตู้คอนซูมเมอร์ยูนิต พร้อมเมนเบรกเกอร์และกันดูด"),
@@ -1729,14 +1788,20 @@ def bill(data, E, add, labour) -> None:
     c_light = max(1, math.ceil(lights / 10))
     c_out = max(1, math.ceil(outlets / 8))
     circuits = c_light + c_out + len(acs) + heaters
-    wire = lights * 6.0 + switches * 3.0
-    add(g, "สาย VAF 2×1.5 ตร.มม. (วงจรแสงสว่าง)", wire, "ม.",
-        mat_key="สาย VAF 2×1.5 ตร.มม.", lab=lab("4.22", "1.5 sq"),
-        basis=f"{lights} ดวง × 6 ม. + {switches} สวิตช์ × 3 ม.", ref=f"{W480} 4.22")
-    wire2 = outlets * 6.0 + tvs * 8.0
-    add(g, "สาย VAF-G 2×2.5 ตร.มม. (วงจรเต้ารับ)", wire2, "ม.",
-        mat_key="สาย VAF-G 2×2.5 ตร.มม.", lab=lab("4.24"),
-        basis=f"{outlets} เต้ารับ × 6 ม.", ref=f"{W480} 4.24")
+    # สายไฟและท่อ วัดจากแนวท่อเดินลอยในโมเดล 3 มิติ (core/wanic_wiring) — L N G ทุกวงจร
+    from core import wanic_wiring as WR
+    lay = WR.layout(data, E)
+    slack = 0.5                                       # ม. ต่อปลายสายที่จุดต่อ
+    wire = 3 * (lay["light_m"] + slack * (lights + switches))
+    add(g, "สาย IEC 01 (THW) 1.5 ตร.มม. (วงจรแสงสว่าง L N G)", wire, "ม.",
+        mat_key="สาย THW 1.5 ตร.มม.", lab=lab("4.22", "1.5 sq"),
+        basis=f"ท่อวงจรแสงสว่างในโมเดล {lay['light_m']:.1f} ม. × 3 เส้น + เผื่อต่อสาย {slack} ม./จุด",
+        ref=f"วสท. 2001 · {W480} 4.22")
+    wire2 = 3 * (lay["power_m"] + slack * outlets) + tvs * 8.0
+    add(g, "สาย IEC 01 (THW) 2.5 ตร.มม. (วงจรเต้ารับ L N G)", wire2, "ม.",
+        mat_key="สาย THW 2.5 ตร.มม.", lab=lab("4.24"),
+        basis=f"ท่อวงจรเต้ารับในโมเดล {lay['power_m']:.1f} ม. × 3 เส้น + เผื่อต่อสาย {slack} ม./จุด",
+        ref=f"วสท. 2001 · {W480} 4.24")
     dedicated = (len(acs) + heaters) * 15.0
     by_size: dict = {}                                # วงจรเฉพาะ: each AC / heater on its own wire size
     for r in rooms:
@@ -1751,9 +1816,19 @@ def bill(data, E, add, labour) -> None:
             "ม.", mat_key=f"สาย THW {sz} ตร.มม.", lab=lab("4.22", f"{sz} sq"),
             basis=f"{cnt} วงจร × 15 ม. × 3 เส้น (L N G): " + ", ".join(names[:6]),
             ref=f"วสท. 2001 วงจรเฉพาะ · {W480} 4.22")
-    add(g, "ท่อร้อยสายไฟ PVC สีเหลือง Ø 20 มม.", wire + wire2 + dedicated, "ม.",
-        mat_key="ท่อ PVC ร้อยสายไฟ 20 มม. (สีเหลือง)", lab=lab("4.44", "20 mm"),
-        basis="เท่าความยาวสายทุกวงจร", ref=f"{W480} 4.44")
+    add(g, WR.CONDUIT, lay["length"] * 1.05 + dedicated, "ม.",
+        mat_key="ท่อ EMT 1/2 นิ้ว", lab=lab("4.44", "20 mm"),
+        basis=f"วัดแนวท่อในโมเดล {lay['length']:.1f} ม. × 1.05 (ต่อท่อ/ตัดเศษ) + วงจรเฉพาะ {dedicated:.0f} ม. "
+              "— เดินลอยบนผิวผนัง/ฝ้า ไม่สกัดผนัง", ref=f"วสท. 2001 · {W480} 4.44")
+    add(g, "กิ๊บจับท่อ EMT ½\" (Saddle) พร้อมพุกและสกรู", lay["clips"], "ตัว",
+        mat_key="กิ๊บจับท่อ EMT 1/2 นิ้ว", basis="ทุก 1.00 ม. และสองข้างของทุกจุดเลี้ยว",
+        ref="วสท. 2001 การยึดท่อ", note=unlisted)
+    add(g, "กล่องพักสาย 4\"×4\" (Junction Box) เดินลอย", len(lay["jboxes"]), "ใบ",
+        mat_key="กล่องพักสาย 4x4 นิ้ว", basis="1 ใบ ต่อจุดแยกลงสวิตช์/เต้ารับ บนท่อรอบห้อง",
+        ref="วสท. 2001", note=unlisted)
+    add(g, "บ็อกลอย 2\"×4\" สำหรับสวิตช์/เต้ารับติดลอย", switches + outlets, "ใบ",
+        mat_key="บ็อกลอย 2x4 นิ้ว", basis="สวิตช์ + เต้ารับทุกจุด (ติดลอย ไม่ฝังผนัง)",
+        ref="วสท. 2001", note=unlisted)
     add(g, f"ตู้ควบคุมไฟฟ้า (Consumer Unit) {circuits + 2} ช่อง พร้อมเมนเบรกเกอร์ "
            "และกันดูด (RCBO)", 1, "ชุด", mat_key="ตู้คอนซูมเมอร์ยูนิต (พร้อมเมน+RCBO)",
         lab=lab("4.57"), basis=f"วงจรแสงสว่าง {c_light} เต้ารับ {c_out} แอร์ {len(acs)} "

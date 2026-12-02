@@ -456,6 +456,16 @@ def stacked(data):
 def settings_of(data) -> dict:
     s = dict(DEFAULT_SETTINGS)
     s.update((data or {}).get("settings") or {})
+    if s.get("roof") == "shed":
+        # เพิงหมาแหงน (owner, 2 Dec «ความลาดเอียงไม่เกิน 10 องศา ล็อคได้เลย»): never steeper than 10°
+        s["pitch"] = min(float(s.get("pitch") or 0.0), SHED_MAX_PITCH) or SHED_MAX_PITCH
+    if s.get("roof") == "thai":
+        # ทรงไทย: the main gable at least THAI_PITCH everywhere (frame, tiles, boards), the skirts their own
+        s["pitch"] = max(float(s.get("pitch") or 0.0), THAI_PITCH)
+    if s.get("roof") == "nordic":
+        # a gable in every way, only steeper with short eaves (the frame, skin and quantities follow)
+        s["pitch"] = max(float(s.get("pitch") or 0.0), NORDIC_PITCH)
+        s["overhang"] = min(float(s.get("overhang") or 0.0), NORDIC_OVERHANG)
     return s
 
 
@@ -1309,9 +1319,17 @@ def _floor_name(k) -> str:
 #: the roof forms (แบบหลังคา) most built in Thailand
 ROOF_TYPES = {"hip": "ปั้นหยา", "gable": "จั่ว",
               "manila": "มะนิลา (ปั้นหยาผสมจั่ว)", "shed": "เพิงหมาแหงน (ลาดเดียว)",
-              "thai": "ทรงไทย (จั่วชัน + ปีกนก)", "double": "จั่วซ้อน (จั่วหน้าลดระดับ)"}
+              "thai": "ทรงไทย (จั่วชัน + ปีกนก)", "double": "จั่วซ้อน (จั่วหน้าลดระดับ)",
+              "nordic": "นอร์ดิก (จั่วชัน ชายสั้น)"}
+#: ทรงนอร์ดิก (owner, 2 Dec: «หลังคาอาคาร ให้เพิ่มทรงนอร์ดิกมาด้วย»): a gable at least this steep, its
+#: eaves and barges cut nearly flush with the walls, a metal-sheet skin, the gable ends boarded
+NORDIC_PITCH, NORDIC_OVERHANG = 45.0, 0.15
+#: เพิงหมาแหงน: the pitch locked at no more than this
+SHED_MAX_PITCH = 10.0
 #: ทรงไทย: the main gable at least this steep, the skirts (ปีกนก) this gentle
 THAI_PITCH, SKIRT_PITCH = 45.0, 20.0
+#: ปีกนก: out from the wall no more than this (owner, 2 Dec)
+SKIRT_MAX = 1.0
 
 #: the truss forms (แบบโครงถัก) the roof frame can be made as
 TRUSS_TYPES = {"kingpost": "ดั้งกลาง + ตุ๊กตา + ค้ำยัน (King Post)",
@@ -3787,12 +3805,20 @@ def _front_gable_rect(rect, s):
 
 
 def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
-    """ทรงไทย: a ปีกนก (skirt) along one long side, from just under the
-    main roof's eave at the wall out to its own eave, at SKIRT_PITCH."""
+    """ทรงไทย: a ปีกนก (skirt) along one side, from just under the main roof's eave at the wall out to its
+    own eave, at SKIRT_PITCH, reaching no more than SKIRT_MAX (owner, 2 Dec «ปีกนกไม่เกิน 1 เมตร»).
+    Sides 0 / 1 are the long sides, 2 / 3 the gable ends (owner: «ให้มีหลังคายื่นออกมารับ ด้านหลังด้วย
+    เพื่อไม่ให้ฝ้าเสียหาย») — an end skirt runs wall to wall, the side skirts lap past it."""
     ov = float(s["overhang"])
     tan = math.tan(math.radians(SKIRT_PITCH))
     x0, y0, x1, y1 = rect
     swap = (y1 - y0) > (x1 - x0)
+    if side in (2, 3):                              # an end: the skirt's wall is the short side
+        swap = not swap
+        side -= 2
+        ov_end = 0.0
+    else:
+        ov_end = None
     if swap:
         x0, y0, x1, y1 = y0, x0, y1, x1
 
@@ -3800,17 +3826,27 @@ def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
         return (y, x, z) if swap else (x, y, z)
     wall = y0 if side == 0 else y1
     sg = -1 if side == 0 else 1                    # outward
-    reach = ov + 0.35                              # past the main eave
-    ztop = z0 + lift - 0.08                        # tucked under it
-    xa, xb = x0 - ov, x1 + ov
+    reach = min(ov + 0.35, SKIRT_MAX)              # past the main eave, never more than 1 m
+    # tucked under the main eave: the skirt's plane passes 8 cm under the main roof's eave edge, so the
+    # main gable is never cut by it (its foot stayed short of the eave on one side, owner 2 Dec)
+    mo = min(ov, 0.40)
+    tan_m = math.tan(math.radians(max(float(s["pitch"]), SKIRT_PITCH)))
+    ztop = z0 + lift - 0.08 - mo * max(tan_m - tan, 0.0)
+    lap = reach if ov_end is None else ov_end      # the long sides run on over the end skirts
+    xa, xb = x0 - lap, x1 + lap
 
     def at(d):                                     # d out from the wall
         return wall + sg * d, ztop - d * tan
     out = {"ridge": [], "hip": [], "rafter": [], "purlin": [], "post": [],
            "skin": [], "eave": [], "barge": [], "tie": [], "rbeam": [],
            "strut": [], "brace": []}
-    _axis, xs, _st = _rafter_stations((x0, y0, x1, y1) if not swap else (y0, x0, y1, x1),
-                                      dict(s, roof="gable"), cols)
+    if ov_end is None:
+        _axis, xs, _st = _rafter_stations((x0, y0, x1, y1) if not swap else (y0, x0, y1, x1),
+                                          dict(s, roof="gable"), cols)
+    else:                                          # an end skirt: its rafters along the gable wall
+        sp_, _p = roof_spacing(s)
+        n_r = max(int(math.ceil((x1 - x0 - 0.10) / sp_ - 1e-9)), 1)
+        xs = [x0 + 0.05 + (x1 - x0 - 0.10) * i / n_r for i in range(n_r + 1)]
     yi, zi = at(-0.05)
     yo, zo = at(reach)
     for x in xs:
@@ -3819,7 +3855,8 @@ def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
     n_ = max(int(math.ceil(reach / max(psp, 0.2) - 1e-9)), 1)
     for i in range(n_ + 1):
         yy, zz = at(0.05 + (reach - 0.10) * i / n_)
-        out["purlin"].append({"closed": False, "path": [P3(xa, yy, zz), P3(xb, yy, zz)]})
+        out["purlin"].append({"closed": False, "path": [P3(xa, yy, zz), P3(xb, yy, zz)],
+                              "pitch": SKIRT_PITCH})
     e = [P3(xa, yi, zi), P3(xb, yi, zi), P3(xb, yo, zo), P3(xa, yo, zo)]
     out["eave"] = [[e[3], e[2]]]
     out["barge"] = [[e[0], e[3]], [e[1], e[2]]]
@@ -3831,6 +3868,16 @@ def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
     out["strut"] = [[] for _ in xs]
     out["brace"] = [[] for _ in xs]
     return out
+
+
+def _skirt_probe(rect, side):
+    """A plan point just outside the wall of a skirt side (as :func:`_roof_skirt` numbers them)."""
+    x0, y0, x1, y1 = rect
+    long_x = (x1 - x0) >= (y1 - y0)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    if (side in (0, 1)) == long_x:                  # walls along x
+        return (cx, y0 - 0.2) if side % 2 == 0 else (cx, y1 + 0.2)
+    return (x0 - 0.2, cy) if side % 2 == 0 else (x1 + 0.2, cy)
 
 
 def _overlap(a, b) -> float:
@@ -3950,10 +3997,19 @@ def _roof_lines_of(data, s, top, nfl):
         sm = dict(s, roof="gable", pitch=max(float(s["pitch"]), THAI_PITCH),
                   overhang=min(ov, 0.40))
         parts = [_roof_rect(rect, z0, sm, (), cols, lift, 0.0, grid) for rect in rects]
+        mo = float(sm["overhang"])
+        for rect, part in zip(rects, parts):          # the main gable reaches its own short eave only
+            part.setdefault("box", (rect[0] - mo, rect[1] - mo, rect[2] + mo, rect[3] + mo))
+        skirt_rects = []
         for rect in rects:
-            for side in (0, 1):
+            for side in (0, 1, 2, 3):
+                pt = _skirt_probe(rect, side)
+                if any(r[0] + 1e-6 < pt[0] < r[2] - 1e-6 and r[1] + 1e-6 < pt[1] < r[3] - 1e-6
+                       for r in rects if r is not rect):
+                    continue                        # another part of the roof is there: no skirt inside
                 parts.append(_roof_skirt(rect, z0, s, side, cols, lift))
-        rects = rects + [r for r in rects for _side in (0, 1)]
+                skirt_rects.append(rect)
+        rects = rects + skirt_rects
     elif s.get("roof") == "double":
         # จั่วซ้อน: the main gable, and in front of its first gable end a
         # second, narrower and lower gable whose ridge runs the same way
@@ -3962,6 +4018,9 @@ def _roof_lines_of(data, s, top, nfl):
             parts.append(_roof_rect(rect, z0, dict(s, roof="gable"), boxes[:i], cols, lift,
                                     pstep, grid))
             fr = _front_gable_rect(rect, s)
+            if fr is not None and any(min(fr[2], e[2]) - max(fr[0], e[0]) > 0.05 and
+                                      min(fr[3], e[3]) - max(fr[1], e[1]) > 0.05 for e in extra):
+                fr = None                           # an L / T: one front gable on that end is enough
             if fr is not None:
                 drop = 0.35 * math.tan(math.radians(float(s["pitch"]))) + 0.30
                 parts.append(_roof_rect(fr, z0 - drop, dict(s, roof="gable"), [], (), lift, 0.0))
@@ -4633,7 +4692,7 @@ def roof_members(data) -> tuple[list, dict]:
                                              s.get("purlin_face", "ridge")))
         # แปวางแนบเต็มหน้าจันทัน (owner, 2 Dec «วางแนบเต็มหน้าเหล็ก ตามหลักวิศวกรรม»): on a slope the purlin
         # is turned by the pitch — its flange lies flat on the rafter's top, the web square to the roof
-        rot_ = float(s["pitch"]) if (not pl["closed"] and len(pl["path"]) == 2) else 0.0
+        rot_ = float(pl.get("pitch") or s["pitch"]) if (not pl["closed"] and len(pl["path"]) == 2) else 0.0
         g = _member("roof", "purlin", "แป", fam, params, pl["path"],
                     anchor="bc", ifc="IfcMember", closed=pl["closed"], rotation=rot_,
                     key=f"แป {s['purlin']}",
@@ -4672,9 +4731,16 @@ def roof_members(data) -> tuple[list, dict]:
                   for p_ in lines["eave"]] + \
                  [("barge", "ปั้นลม", "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป (ปิดหัวแป)", barge_path(p_))
                   for p_ in lines["barge"]]
+        # มะนิลา (owner, 2 Dec «หลังคาทรงนี้วัสดุไม่ครบ … เชิงชายด้วย»): the small gable's foot, where its
+        # triangle stands on the hipped end, closed by a board in front of the gable like its rakes
+        foot_fp = dict(b=fp["b"], h=_mm(0.10))
+        for tri in (lines.get("gable") or []) if s.get("roof") == "manila" else []:
+            if len(tri) >= 3:
+                boards.append(("fascia", "เชิงชายตีนจั่ว", "เชิงชายตีนจั่ว ไม้สำเร็จรูป (ปิดตีนจั่วมะนิลา)",
+                               barge_path([tri[0], tri[1]])))
         for kind, label, what, path in boards:
             L = math.dist(path[0], path[-1])
-            g = _member("roof", kind, label, "rect", fp, path,
+            g = _member("roof", kind, label, "rect", foot_fp if label == "เชิงชายตีนจั่ว" else fp, path,
                         anchor="tc", ifc="IfcMember", key=label,
                         name=f"{label} · ยาว {L:.2f} ม.",
                         info=[("ชนิด", what), ("ความยาว", f"{L:.2f} ม."),
@@ -5157,6 +5223,43 @@ def gable_infill(data, lines=None) -> list:
                    for (a, za), (b, zb) in zip(keep, keep[1:]))
         out.append({"p0": c0, "p1": (c0[0] + ux * L, c0[1] + uy * L), "z0": z0,
                     "prof": keep, "t": sp["T"], "area": area, "wall": wl})
+    if s.get("roof") == "shed":
+        # ผนังให้เต็ม (owner, 2 Dec «เพิ่มเติมผนังให้เต็ม ด้านบน ด้านหน้า ด้านข้าง»): where the outline has no
+        # wall below (a porch, a veranda) the lean-to's high side and sloping sides are closed all the
+        # same, on the ring beam, up to the rafters
+        rooms_k = E["floors"][k]["rooms"]
+        walled = [(w_["p0"], w_["p1"]) for w_ in E["walls"] if w_["floor"] == k and w_.get("exterior")]
+
+        def covered(mx, my):
+            for a_, b_ in walled:
+                if abs((b_[0] - a_[0]) * (my - a_[1]) - (b_[1] - a_[1]) * (mx - a_[0])) < 1e-6 and \
+                        min(a_[0], b_[0]) - 1e-6 <= mx <= max(a_[0], b_[0]) + 1e-6 and \
+                        min(a_[1], b_[1]) - 1e-6 <= my <= max(a_[1], b_[1]) + 1e-6:
+                    return True
+            return False
+        for p0, p1 in outline_segments(rooms_k):
+            L = math.dist(p0, p1)
+            if L < 0.3 or covered((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2):
+                continue
+            ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
+            n_ = max(int(L / 0.05), 2)
+            prof = []
+            for i in range(n_ + 1):
+                a = L * i / n_
+                zz = skin_z(p0[0] + ux * a, p0[1] + uy * a, lines["skin"])
+                prof.append((a, (zz - under) if zz is not None else z0))
+            if max(zt - z0 for _a, zt in prof) < 0.25:
+                continue
+            keep = [prof[0]]
+            for i in range(1, len(prof) - 1):
+                (a0, z_0), (a1, z_1), (a2, z_2) = keep[-1], prof[i], prof[i + 1]
+                if abs((z_1 - z_0) * (a2 - a0) - (z_2 - z_0) * (a1 - a0)) > 1e-4:
+                    keep.append(prof[i])
+            keep.append(prof[-1])
+            keep = [(a, max(zt, z0)) for a, zt in keep]
+            area = sum((b - a) * ((za - z0) + (zb - z0)) / 2 for (a, za), (b, zb) in zip(keep, keep[1:]))
+            out.append({"p0": p0, "p1": p1, "z0": z0, "prof": keep, "t": sp["T"], "area": area,
+                        "wall": None, "open_side": True})
     return out
 
 
@@ -5192,8 +5295,21 @@ def gable_cladding(lines, s) -> list:
             if math.dist(top_a, top_b) > 0.02:
                 continue
             fa, fb = min(a_, key=lambda q: q[2]), min(b_, key=lambda q: q[2])
+            # a rake cut short where it runs into another roof (an L / T, จั่วซ้อน) still closes its gable
+            # (owner, 2 Dec «ให้มีแผ่นกันน้ำปิดด้วยพร้อมโครงยึด ทั้งด้านหน้าและหลัง»): carried on down its
+            # own line to the lower foot's height, the board fills the whole triangle
             if abs(fa[2] - fb[2]) > 0.05:
-                continue
+                lo_, hi_ = (fa, fb) if fa[2] < fb[2] else (fb, fa)
+                top_ = top_a
+                dz = top_[2] - hi_[2]
+                if dz < 0.05:
+                    continue
+                t_ = (top_[2] - lo_[2]) / dz
+                ext = (top_[0] + (hi_[0] - top_[0]) * t_, top_[1] + (hi_[1] - top_[1]) * t_, lo_[2])
+                if hi_ is fa:
+                    fa = ext
+                else:
+                    fb = ext
             used |= {i, j}
             L = math.dist(fa[:2], fb[:2])
             if L < 0.5:
@@ -5328,6 +5444,66 @@ def _wave(kind, period, amp, u):
     return amp * f
 
 
+def _convex_pieces(poly) -> list:
+    """A CCW 2-D polygon as convex pieces: itself when convex, else its ear-clipped triangles merged
+    back while they stay convex (an L / T roof's plane has a reflex corner at the valley — clipping the
+    tiles by it as if it were convex lost whole triangles of tiles, owner 2 Dec)."""
+    def cross(o, a_, b_):
+        return (a_[0] - o[0]) * (b_[1] - o[1]) - (a_[1] - o[1]) * (b_[0] - o[0])
+
+    def convex(pl):
+        n_ = len(pl)
+        return all(cross(pl[i], pl[(i + 1) % n_], pl[(i + 2) % n_]) >= -1e-9 for i in range(n_))
+    pts = [p for i, p in enumerate(poly) if math.dist(p, poly[i - 1]) > 1e-9]
+    if len(pts) < 3 or convex(pts):
+        return [pts]
+    idx = list(range(len(pts)))
+    tris = []
+    guard = 0
+    while len(idx) > 3 and guard < 10 * len(pts):
+        guard += 1
+        m = len(idx)
+        for j in range(m):
+            i0, i1, i2 = idx[j - 1], idx[j], idx[(j + 1) % m]
+            a_, b_, c_ = pts[i0], pts[i1], pts[i2]
+            if cross(a_, b_, c_) <= 1e-12:
+                continue
+            if any(cross(a_, b_, pts[q]) >= -1e-12 and cross(b_, c_, pts[q]) >= -1e-12
+                   and cross(c_, a_, pts[q]) >= -1e-12 for q in idx if q not in (i0, i1, i2)):
+                continue
+            tris.append([i0, i1, i2])
+            idx.pop(j)
+            break
+        else:
+            break
+    if len(idx) == 3:
+        tris.append(list(idx))
+    # merge neighbours sharing an edge while the union stays convex (fewer seams in the tiles)
+    pieces = [list(t) for t in tris]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(pieces)):
+            for j in range(i + 1, len(pieces)):
+                A, Bq = pieces[i], pieces[j]
+                for k in range(len(A)):
+                    u_, v_ = A[k], A[(k + 1) % len(A)]
+                    if any(Bq[t] == v_ and Bq[(t + 1) % len(Bq)] == u_ for t in range(len(Bq))):
+                        t = next(t for t in range(len(Bq)) if Bq[t] == v_)
+                        rest = [Bq[(t + 2 + r) % len(Bq)] for r in range(len(Bq) - 2)]
+                        U = A[:k + 1] + rest + A[k + 1:]
+                        if convex([pts[q] for q in U]):
+                            pieces[i] = U
+                            pieces.pop(j)
+                            merged = True
+                        break
+                if merged:
+                    break
+            if merged:
+                break
+    return [[pts[q] for q in pc] for pc in pieces]
+
+
 def _clip2(cell, poly):
     """Sutherland–Hodgman: a 2D polygon clipped by a convex one (CCW)."""
     out = cell
@@ -5401,6 +5577,8 @@ def roof_tiles(lines, s, lift):
             u, v = -u, -v
         ref = a3[0]
         uu0 = QVector3D.dotProduct(ref, u)
+        # this plane's own slope (a ปีกนก is gentler than the main roof): its rise ÷ its length
+        sin_p = math.sqrt(max(1.0 - nrm.z() ** 2, 0.0)) or 1.0
         vr0 = (ref.z() - eave_z) / sin_p
 
         def to2(p):
@@ -5436,12 +5614,17 @@ def roof_tiles(lines, s, lift):
             return o
         c0 = int(math.floor(umin / cw))
         c1 = int(math.ceil(umax / cw))
+        pieces = _convex_pieces(p2)
+        cells = []
         for va, vb, k in rows:
             for c in range(c0, c1):
                 ua, ub = c * cw, (c + 1) * cw
-                cell = _clip2([(ua, va), (ub, va), (ub, vb), (ua, vb)], p2)
-                if len(cell) < 3:
-                    continue
+                for pc in pieces:
+                    cell = _clip2([(ua, va), (ub, va), (ub, vb), (ua, vb)], pc)
+                    if len(cell) >= 3:
+                        cells.append((va, vb, k, cell))
+        for va, vb, k, cell in cells:
+            if True:
                 f = mesh.add_face([to3(x, y, off(x, y, k)) for x, y in cell])
                 if f is not None:
                     f.attrs.update(attrs)

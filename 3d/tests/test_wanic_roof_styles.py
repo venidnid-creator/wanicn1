@@ -127,3 +127,43 @@ def test_a_lean_to_drains_to_the_chosen_side_in_one_plane():
         # one plane: z is a function of that axis alone
         k = (hi[2] - lo[2]) / (hi[axis] - lo[axis])
         assert all(abs(p[2] - (lo[2] + k * (p[axis] - lo[axis]))) < 1e-6 for p in pts), drain
+
+
+def _l_plan(roof):
+    from core import wanic_building as B
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(id="r1", name="ห้องนอน", x=0, y=0, w=4.0, d=4.0),
+                               dict(id="r2", name="ห้องนอน 2", x=4.0, y=0, w=4.0, d=4.0),
+                               dict(id="r3", name="ห้องนั่งเล่น", x=0, y=4.0, w=8.0, d=4.0),
+                               dict(id="r4", name="ระเบียง", x=8.0, y=4.0, w=3.0, d=4.0)]
+    d["settings"].update(roof=roof, pitch=10.0 if roof == "thai" else 30.0, overhang=1.0)
+    return d
+
+
+def test_thai_skirts_all_round_within_a_metre_and_every_gable_boarded():
+    """Owner, 2 Dec: ปีกนกไม่เกิน 1 ม. · หลังคายื่นรับด้านหน้า-หลังจั่ว · แผ่นกันน้ำปิดจั่วพร้อมโครง."""
+    from core import wanic_building as B
+    d = _l_plan("thai")
+    s = B.settings_of(d)
+    assert s["pitch"] >= B.THAI_PITCH
+    L = B.roof_lines(d)
+    xs = [q[0] for p in L["skin"] for q in p]
+    assert min(xs) >= -B.SKIRT_MAX - 1e-6                 # the gable-end skirt, no more than 1 m out
+    assert any(all(q[0] < -0.3 for q in p) for p in L["skin"])
+    assert len(B.gable_cladding(L, s)) == 3                # both main gables and the porch's
+
+
+def test_double_gable_has_one_front_gable_and_all_gables_boarded():
+    from core import wanic_building as B
+    d = _l_plan("double")
+    s = B.settings_of(d)
+    L = B.roof_lines(d)
+    cl = B.gable_cladding(L, s)
+    assert len(cl) == 4 and all(c["area"] > 1.0 for c in cl)
+
+
+def test_shed_is_locked_at_ten_degrees_and_closed_over_the_porch():
+    from core import wanic_building as B
+    d = _l_plan("shed")
+    assert B.settings_of(d)["pitch"] <= B.SHED_MAX_PITCH
+    assert any(i.get("open_side") for i in B.gable_infill(d))

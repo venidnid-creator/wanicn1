@@ -935,3 +935,23 @@ def test_incremental_update_keeps_the_unchanged_pieces():
     c, _c = B.build(d, ("structure", "roof"))
     same = sum((Counter(fp(g) for g in a) & Counter(fp(g) for g in c)).values())
     assert 0 < same < len(c)
+
+
+def test_tiles_cover_a_plane_with_a_reflex_corner():
+    """Owner, 2 Dec (มะนิลา ตัว L/T): a roof plane with a valley corner is concave — its tiles are clipped
+    by convex pieces that together cover the whole plane, none lost."""
+    def area(pl):
+        return abs(sum(pl[i][0] * pl[(i + 1) % len(pl)][1] - pl[(i + 1) % len(pl)][0] * pl[i][1]
+                       for i in range(len(pl)))) / 2
+    L = [(0, 0), (6, 0), (6, 2), (2, 2), (2, 5), (0, 5)]
+    pcs = B._convex_pieces(L)
+    assert len(pcs) >= 2 and abs(sum(area(p) for p in pcs) - area(L)) < 1e-9
+    assert B._convex_pieces([(0, 0), (1, 0), (1, 1), (0, 1)]) == [[(0, 0), (1, 0), (1, 1), (0, 1)]]
+
+
+def test_nordic_roof_is_a_steep_gable_with_short_eaves():
+    d = B.default_data()
+    d["settings"].update(roof="nordic", pitch=30.0, overhang=1.0)
+    s = B.settings_of(d)
+    assert s["pitch"] >= B.NORDIC_PITCH and s["overhang"] <= B.NORDIC_OVERHANG
+    assert "nordic" in B.ROOF_TYPES

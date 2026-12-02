@@ -985,7 +985,7 @@ def compute(data, gate: bool = False) -> dict:
     lines = B.roof_lines(data)
     if lines:
         # a มะนิลา is hipped (its waste and tiling are the hip's)
-        roof = "hip" if s["roof"] == "manila" else s["roof"]
+        roof = "hip" if s["roof"] == "manila" else "gable" if s["roof"] == "nordic" else s["roof"]
         tcode, tile = CAT.roof_tile(s)
         per: dict[str, float] = {}
         for kind in ("ridge", "hip", "rafter", "post"):
@@ -1049,12 +1049,14 @@ def compute(data, gate: bool = False) -> dict:
                  basis="เส้นรอบรูปหน้าตัด × ความยาวทุกท่อน",
                  ref="หลักเกณฑ์ 4.1 ข้อ 6.4 · ว480 2.8.3")
         eave = sum(P.path_length(p) for p in lines["eave"])
+        if s.get("roof") == "manila":                  # เชิงชายตีนจั่วมะนิลา (the 3-D boards)
+            eave += sum(math.dist(t[0], t[1]) for t in lines.get("gable") or [] if len(t) >= 3)
         barge = sum(P.path_length(p) for p in lines["barge"])
         if s.get("fascia", True):
             fk = "เชิงชายไม้สำเร็จรูป 1\"×8\" + ทับเชิงชาย 1\"×6\""
             bill.add(g, "เชิงชาย + ทับเชิงชาย ไม้สำเร็จรูป (ไม้เทียม)", eave,
                      "ม.", mat_key=fk, lab_code="2.1.10a",
-                     basis="ความยาวตามแนวชายคาทุกด้าน",
+                     basis="ความยาวตามแนวชายคาทุกด้าน" + (" + ตีนจั่วมะนิลา" if s.get("roof") == "manila" else ""),
                      ref="ว480 2.1.10 (เชิงชาย + ทับเชิงชาย)")
             bill.add(g, "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป (ไม้เทียม)", barge,
                      "ม.", mat_key=fk, lab_code="2.1.10a",
