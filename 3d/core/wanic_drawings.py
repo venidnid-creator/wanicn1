@@ -3617,6 +3617,9 @@ def build_set(data, info=None,
             if sh_.title.startswith("แปลน") and TP.groups_of(sh_.title):
                 tsh = Sheet(sh_.code + "ก", f"รายการวัสดุที่ถอดได้ — {sh_.title}", "-", sh_.group)
                 plan2.append((tsh, lambda s__, _a, t=sh_.title: TP.page(s__, cache, t)))
+                if TP.plan_kind(sh_.title):
+                    wsh = Sheet(sh_.code + "ข", f"ตำแหน่งในอาคาร — {sh_.title}", "-", sh_.group)
+                    plan2.append((wsh, lambda s__, _a, t=sh_.title: TP.where_page(s__, cache, t)))
         plan[:] = plan2
     sheets = [s for s, _f in plan]
     for i, s in enumerate(sheets, 1):

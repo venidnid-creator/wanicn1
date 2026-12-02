@@ -219,3 +219,28 @@ def test_riser_and_load_schedule_match_the_panel():
     assert len(EES.floor_loads(E)) == E["n"]
     assert sum(f["lights"] for f in EES.floor_loads(E)) == sum(int(c["load"].split()[0]) for c in P["circuits"]
                                                                if c["kind"] == "light")
+
+
+def test_takeoff_pages_from_the_roof_to_the_piles():
+    """Owner, 2 Dec: «แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ … ครบ ตั้งแต่หลังคา ถึงเสาเข็ม» — behind every plan a page of
+    what was taken off, then a page showing where each piece is."""
+    import copy
+    from core import wanic_building as B
+    from core import wanic_drawings as D
+    d = B.default_data()
+    rooms = [dict(id="r1", name="บันได", x=0, y=0, w=4, d=5), dict(id="r2", name="ห้องนอน", x=4, y=0, w=5, d=5)]
+    d["floors"] = [dict(copy.deepcopy(d["floors"][0]), rooms=copy.deepcopy(rooms)) for _ in range(2)]
+    d["floors"][0]["stairs"] = [{"id": "s1", "x": 1.6, "y": 2.4, "type": "U"}]
+    sheets = D.build_set(d, {"project": "t", "takeoff_pages": True}, ("A", "S"))
+    titles = [s.title for s in sheets]
+    for plan in ("แปลนพื้นชั้น 1", "แปลนหลังคา", "แปลนฐานราก", "แปลนคานคอดิน พื้นชั้น 1", "แปลนคานหลังคา",
+                 "แปลนโครงหลังคา"):
+        i = titles.index(plan)
+        assert titles[i + 1] == f"รายการวัสดุที่ถอดได้ — {plan}" and titles[i + 2] == f"ตำแหน่งในอาคาร — {plan}"
+    t = " ".join(sheets[titles.index("รายการวัสดุที่ถอดได้ — แปลนฐานราก")].texts())
+    assert "C1 ชั้น 1" in t and "F1" in t and "PC1" in t
+    t = " ".join(sheets[titles.index("รายการวัสดุที่ถอดได้ — แปลนพื้นชั้น 1")].texts())
+    assert "ST.1" in t
+    t = " ".join(sheets[titles.index("รายการวัสดุที่ถอดได้ — แปลนโครงหลังคา")].texts())
+    assert "จันทัน" in t and "แป" in t
+    assert not any(s.title.startswith("รายการวัสดุ") for s in D.build_set(d, {"project": "t"}, ("A",)))
