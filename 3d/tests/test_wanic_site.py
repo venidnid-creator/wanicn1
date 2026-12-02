@@ -104,3 +104,13 @@ def test_lot_by_sides_by_area_and_the_building_placed():
     q = SI.to_survey(s, (0.0, 0.0))
     assert q[0] == pytest.approx(4.0)                        # 4 m in from the west road line
     assert SI.parse_bearing("90 30 00") == pytest.approx(90.5)
+
+
+def test_pegs_traced_on_the_deed_photo_and_named_with_numbers():
+    """Owner, 2 Dec: clicked on the deed's photo — scaled by the first side, turned to the deed's north."""
+    px = [(100, 500), (300, 500), (300, 200), (100, 200)]
+    p = SI.from_image(px, 20.0, 0.0)
+    assert p[1] == pytest.approx((20.0, 0.0)) and abs(SI.area(p)) == pytest.approx(600.0)
+    q = SI.from_image(px, 20.0, 90.0)                       # the deed's north to the photo's right
+    assert q[1][0] == pytest.approx(0.0, abs=1e-9) and q[1][1] == pytest.approx(20.0)
+    assert [n for n, _e, _n in SI.parse_pegs("หมุด 1 0 0\nหมุด 2 10 0\nหมุด 3 10 5")] == ["หมุด 1", "หมุด 2", "หมุด 3"]

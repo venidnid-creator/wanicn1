@@ -199,7 +199,9 @@ def parse_pegs(text: str) -> list:
             except ValueError:
                 pass
         if len(nums) >= 2:
-            name = " ".join(p for p in parts if not _isnum(p)) or f"หมุด {len(out) + 1}"
+            # the name is everything before the last two numbers («หมุด 1 700120 1520040» → «หมุด 1»)
+            idx = [i for i, p in enumerate(parts) if _isnum(p)][-2:]
+            name = " ".join(parts[:idx[0]]) or f"หมุด {len(out) + 1}"
             out.append((name, nums[-2], nums[-1]))
     return out
 
@@ -299,10 +301,9 @@ def fit_area(pts: list, area_m2: float) -> list:
     return [(e0 + (e - e0) * k, n0 + (n - n0) * k) for e, n in pts]
 
 
-def place(pts: list, road_edge: int, bbox: tuple, front: float, left: float) -> tuple:
-    """Where the building goes (owner: «วางอาคารในที่ดิน ระยะร่นจากแนวเขต»): its x axis along the road edge,
-    its front ``front`` metres in from the road line and its left side ``left`` metres along from the road
-    edge's first peg. ``bbox`` = the building's (x0, y0, x1, y1). Returns (origin (E, N), rot degrees)."""
+def road_frame(pts: list, road_edge: int) -> tuple:
+    """(the road edge's start peg, along it (unit), inward into the lot (unit)) — the frame the building's
+    setbacks are measured in (left along the road, front inward)."""
     n = len(pts)
     a, b = pts[road_edge % n], pts[(road_edge + 1) % n]
     L = math.dist(a, b) or 1.0
@@ -312,6 +313,28 @@ def place(pts: list, road_edge: int, bbox: tuple, front: float, left: float) -> 
     if not ccw:                                               # the building's +y must point inward
         ux, uy = -ux, -uy
         a = b
+    return a, (ux, uy), (ix, iy)
+
+
+def from_image(px_pts: list, side12: float = 0.0, north_deg: float = 0.0) -> list:
+    """Pegs clicked on a photo of the deed (pixels, y down) → metres (E, N): scaled so the first side is
+    ``side12`` long (0: left at 1 px = 1 m — fit it to the deed's area after), turned so the deed's north
+    (``north_deg`` clockwise from the photo's up) is north."""
+    if len(px_pts) < 2:
+        return []
+    q = [(x, -y) for x, y in px_pts]
+    k = side12 / (math.dist(q[0], q[1]) or 1.0) if side12 > 0 else 1.0
+    t = math.radians(north_deg)                               # turn counter-clockwise by the north's angle
+    c, s_ = math.cos(t), math.sin(t)
+    x0, y0 = q[0]
+    return [((x - x0) * k * c - (y - y0) * k * s_, (x - x0) * k * s_ + (y - y0) * k * c) for x, y in q]
+
+
+def place(pts: list, road_edge: int, bbox: tuple, front: float, left: float) -> tuple:
+    """Where the building goes (owner: «วางอาคารในที่ดิน ระยะร่นจากแนวเขต»): its x axis along the road edge,
+    its front ``front`` metres in from the road line and its left side ``left`` metres along from the road
+    edge's first peg. ``bbox`` = the building's (x0, y0, x1, y1). Returns (origin (E, N), rot degrees)."""
+    a, (ux, uy), (ix, iy) = road_frame(pts, road_edge)
     rot = math.degrees(math.atan2(uy, ux))
     x0, y0 = bbox[0], bbox[1]
     p = (a[0] + ux * left + ix * front, a[1] + uy * left + iy * front)

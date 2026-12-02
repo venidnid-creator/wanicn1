@@ -2746,7 +2746,8 @@ class SiteLotDialog(QDialog):
     the building set back from the road and the left side. A preview draws the lot and the building."""
 
     MODES = (("pegs", "พิกัดหมุดหลักเขต (E N)"), ("sides", "ความยาวด้าน + ภาคทิศ (จากโฉนด/รังวัด)"),
-             ("area", "เนื้อที่ตามโฉนด ไร่-งาน-ตร.ว. + รูปร่าง"))
+             ("area", "เนื้อที่ตามโฉนด ไร่-งาน-ตร.ว. + รูปร่าง"),
+             ("trace", "คลิกตามแปลงบนภาพโฉนด (ภาพด้านขวา)"))
 
     def __init__(self, panel, lot, parent=None):
         super().__init__(parent)
@@ -2803,6 +2804,24 @@ class SiteLotDialog(QDialog):
         self.frontw.setSpecialValueText("อัตโนมัติ (ลึก 1.5 เท่า)")
         f3.addRow("หน้ากว้างติดถนน", self.frontw)
         self.stack.addWidget(w3)
+        # 4 trace on the deed's photo (owner, 2 Dec «ทำทั้ง 2 อย่างเลย»)
+        w4 = QWidget()
+        f4 = QFormLayout(w4)
+        hint = QLabel("เลือกภาพโฉนดด้านล่าง แล้วคลิกมุมแปลงบนภาพด้านขวาตามลำดับหมุด 1 → 2 → 3 … "
+                      "(คลิกขวา = ลบจุดล่าสุด) · ระบุความยาวด้านหมุด 1-2 ตามโฉนดเพื่อกำหนดมาตราส่วน "
+                      "หรือติ๊ก «ปรับให้ได้เนื้อที่ตามโฉนด»")
+        hint.setWordWrap(True)
+        f4.addRow(hint)
+        self.side12 = _spin(0.0, 2000.0, float(lot.get("side12") or 0.0), 0.5, 2)
+        self.side12.setSpecialValueText("ไม่ระบุ (ใช้เนื้อที่ตามโฉนด)")
+        f4.addRow("ความยาวด้าน หมุด 1-2", self.side12)
+        self.north = _spin(-360.0, 360.0, float(lot.get("north_img") or 0.0), 1.0, 1, " °")
+        f4.addRow("ทิศเหนือในภาพ (ตามเข็มจากด้านบนภาพ)", self.north)
+        clr_ = QPushButton("ล้างจุดที่คลิก")
+        clr_.clicked.connect(lambda: (self.trace_px.clear(), self._update()))
+        f4.addRow(clr_)
+        self.trace_px = [tuple(q) for q in lot.get("trace_px") or []]
+        self.stack.addWidget(w4)
         left.addWidget(self.stack)
         self.fit = QCheckBox("ปรับให้ได้เนื้อที่ตามโฉนด (ขยาย/ย่อแปลงให้เนื้อที่เท่าโฉนด)")
         self.fit.setChecked(bool(lot.get("fit")))
@@ -2852,7 +2871,9 @@ class SiteLotDialog(QDialog):
         self._cleared = False
         for w_ in (self.pegs, self.sides):
             w_.textChanged.connect(self._update)
-        for w_ in (self.rai, self.ngan, self.wa, self.frontw, self.road_edge, self.road_w, self.front, self.lside):
+        self.img.textChanged.connect(lambda _t: self._update())
+        for w_ in (self.rai, self.ngan, self.wa, self.frontw, self.road_edge, self.road_w, self.front, self.lside,
+                   self.side12, self.north):
             w_.valueChanged.connect(self._update)
         self.shape.currentIndexChanged.connect(self._update)
         self.fit.toggled.connect(self._update)
@@ -2881,6 +2902,11 @@ class SiteLotDialog(QDialog):
             sd = SI.parse_sides(self.sides.toPlainText())
             pts = SI.lot_from_sides(sd)
             self._mis = SI.misclosure(sd) if len(sd) >= 3 else 0.0
+        elif m == "trace":
+            pts = SI.from_image(self.trace_px, self.side12.value(), self.north.value()) \
+                if len(self.trace_px) >= 3 else []
+            if pts and self.side12.value() <= 0:                  # no side given: the deed's area sets the scale
+                pts = SI.fit_area(pts, SI.area_of_rnw(self.rai.value(), self.ngan.value(), self.wa.value()))
         else:
             A = SI.area_of_rnw(self.rai.value(), self.ngan.value(), self.wa.value())
             pts = SI.lot_from_area(A, self.shape.currentData(), self.frontw.value())
@@ -2912,14 +2938,35 @@ class SiteLotDialog(QDialog):
                 "deed_no": self.deed_no.text().strip(), "deed_img": self.img.text().strip(),
                 "origin": [org[0], org[1]], "rot": rot, "road_edge": re_, "road_w": self.road_w.value(),
                 "road_name": self.road_name.text().strip() or "ถนนสาธารณะ",
-                "set_front": self.front.value(), "set_left": self.lside.value()}
+                "set_front": self.front.value(), "set_left": self.lside.value(),
+                "trace_px": [list(q) for q in self.trace_px], "side12": self.side12.value(),
+                "north_img": self.north.value()}
+
+    def nudge(self, de, dn):
+        """The building dragged in the preview by (de, dn) metres: the setbacks follow."""
+        from core import wanic_site as SI
+        pts, _n = self._pts()
+        if len(pts) < 3:
+            return
+        _a, u, inw = SI.road_frame(pts, (self.road_edge.value() - 1) % len(pts))
+        self.lside.setValue(max(self.lside.value() + de * u[0] + dn * u[1], 0.0))
+        self.front.setValue(max(self.front.value() + de * inw[0] + dn * inw[1], 0.0))
+
+    def add_trace(self, x, y, remove=False):
+        if remove:
+            if self.trace_px:
+                self.trace_px.pop()
+        else:
+            self.trace_px.append((x, y))
+        self._update()
 
     def _update(self):
         from core import wanic_site as SI
         self._mis = 0.0
         pts, _n = self._pts()
         if len(pts) < 3:
-            self.msg.setText("ยังไม่ครบ 3 หมุด/ด้าน")
+            self.msg.setText("ยังไม่ครบ 3 หมุด/ด้าน" + (f" — คลิกแล้ว {len(self.trace_px)} จุด"
+                                                          if self.mode.currentData() == "trace" else ""))
             self.preview.set(None, None)
             return
         A = abs(SI.area(pts))
@@ -2936,16 +2983,67 @@ class SiteLotDialog(QDialog):
 
 
 class _LotPreview(QWidget):
-    """The lot, its road edge and the building as placed, to scale."""
+    """The lot, its road edge and the building as placed, to scale — drag the building to move it (the setbacks
+    follow); in the «คลิกตามแปลงบนภาพโฉนด» mode the deed's photo, clicked peg by peg."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(300, 340)
+        self.setMinimumSize(340, 380)
+        self.dlg = parent
         self.lot, self.bbox = None, None
+        self._map = None                      # (e0, n0, k) of the plan view
+        self._img = None
+        self._img_path = ""
+        self._drag = None
 
     def set(self, lot, bbox):
         self.lot, self.bbox = lot, bbox
         self.update()
+
+    def _tracing(self):
+        return self.dlg is not None and self.dlg.mode.currentData() == "trace"
+
+    def _image(self):
+        path = self.dlg.img.text().strip() if self.dlg is not None else ""
+        if path != self._img_path:
+            self._img_path = path
+            self._img = QImage(path) if path else None
+            if self._img is not None and self._img.isNull():
+                self._img = None
+        return self._img
+
+    def _img_rect(self, im):
+        k = min((self.width() - 10) / im.width(), (self.height() - 30) / im.height())
+        return 5.0, 25.0, k
+
+    def mousePressEvent(self, ev):
+        pos = ev.position()
+        if self._tracing():
+            im = self._image()
+            if im is None:
+                return
+            ox, oy, k = self._img_rect(im)
+            x, y = (pos.x() - ox) / k, (pos.y() - oy) / k
+            if 0 <= x <= im.width() and 0 <= y <= im.height():
+                self.dlg.add_trace(x, y, ev.button() == Qt.RightButton)
+            return
+        if ev.button() == Qt.LeftButton and self._map is not None:
+            self._drag = pos
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, ev):
+        if self._drag is None or self._map is None:
+            return
+        pos = ev.position()
+        k = self._map[2]
+        de, dn = (pos.x() - self._drag.x()) / k, -(pos.y() - self._drag.y()) / k
+        if abs(de) + abs(dn) >= 0.05:
+            self._drag = pos
+            self.dlg.nudge(round(de / 0.05) * 0.05, round(dn / 0.05) * 0.05)
+
+    def mouseReleaseEvent(self, _ev):
+        self._drag = None
+        self.unsetCursor()
 
     def paintEvent(self, _ev):
         from PySide6.QtGui import QPainter, QPolygonF
@@ -2953,7 +3051,27 @@ class _LotPreview(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.fillRect(self.rect(), QColor("#FBFAF6"))
+        if self._tracing():
+            im = self._image()
+            if im is None:
+                p.drawText(self.rect(), Qt.AlignCenter, "เลือกภาพโฉนดก่อน (ปุ่ม «เลือกภาพโฉนด…»)")
+                return
+            ox, oy, k = self._img_rect(im)
+            p.drawImage(QRectF(ox, oy, im.width() * k, im.height() * k), im)
+            pts = [QPointF(ox + x * k, oy + y * k) for x, y in self.dlg.trace_px]
+            p.setPen(QPen(QColor("#DC2626"), 2))
+            if len(pts) >= 2:
+                p.drawPolyline(QPolygonF(pts + ([pts[0]] if len(pts) >= 3 else [])))
+            for i, q in enumerate(pts):
+                p.setBrush(QColor("#DC2626"))
+                p.drawEllipse(q, 4, 4)
+                p.drawText(q + QPointF(6, -6), str(i + 1))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QColor("#111827"))
+            p.drawText(QPointF(8, 16), f"คลิกมุมแปลงตามลำดับหมุด · คลิกขวาลบจุดล่าสุด ({len(pts)} จุด)")
+            return
         if not self.lot:
+            self._map = None
             p.drawText(self.rect(), Qt.AlignCenter, "ตัวอย่างผังบริเวณ")
             return
         s = {"origin": tuple(self.lot["origin"]), "rot": self.lot["rot"]}
@@ -2963,7 +3081,8 @@ class _LotPreview(QWidget):
         allp = lot + bld
         e0, e1 = min(q[0] for q in allp), max(q[0] for q in allp)
         n0, n1 = min(q[1] for q in allp), max(q[1] for q in allp)
-        k = min((self.width() - 40) / max(e1 - e0, 1e-6), (self.height() - 40) / max(n1 - n0, 1e-6))
+        k = min((self.width() - 40) / max(e1 - e0, 1e-6), (self.height() - 50) / max(n1 - n0, 1e-6))
+        self._map = (e0, n0, k)
 
         def V(q):
             return QPointF(20 + (q[0] - e0) * k, self.height() - 20 - (q[1] - n0) * k)
@@ -2977,10 +3096,15 @@ class _LotPreview(QWidget):
         p.drawPolygon(QPolygonF([V(q) for q in bld]))
         p.setBrush(Qt.NoBrush)
         p.setPen(QColor("#111827"))
+        names = self.lot.get("names") or []
         for i, q in enumerate(lot):
-            p.drawText(V(q) + QPointF(3, -3), (self.lot.get("names") or [])[i] if i < len(self.lot.get("names") or [])
-                       else str(i + 1))
-        p.drawText(QPointF(8, 16), "เส้นแดง = ด้านติดถนน · สีน้ำเงิน = อาคาร")
+            v_ = V(q)
+            t_ = names[i] if i < len(names) else str(i + 1)
+            dx_ = -p.fontMetrics().horizontalAdvance(t_) - 4 if v_.x() > self.width() * 0.6 else 4
+            p.drawText(v_ + QPointF(dx_, -4 if v_.y() > 40 else 14), t_)
+        p.drawText(QPointF(8, 16), "เส้นแดง = ด้านติดถนน · ลากอาคาร (สีน้ำเงิน) เพื่อเลื่อน")
+        p.drawText(QPointF(8, 32), f"ร่นจากถนน {self.lot.get('set_front', 0):.2f} ม. · "
+                                   f"จากหมุดต้น {self.lot.get('set_left', 0):.2f} ม.")
 
 
 class DrawingDialog(QDialog):
