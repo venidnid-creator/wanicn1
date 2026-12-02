@@ -3804,7 +3804,7 @@ def _front_gable_rect(rect, s):
     return (r[1], r[0], r[3], r[2]) if swap else r
 
 
-def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
+def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0, others=()):
     """ทรงไทย: a ปีกนก (skirt) along one side, from just under the main roof's eave at the wall out to its
     own eave, at SKIRT_PITCH, reaching no more than SKIRT_MAX (owner, 2 Dec «ปีกนกไม่เกิน 1 เมตร»).
     Sides 0 / 1 are the long sides, 2 / 3 the gable ends (owner: «ให้มีหลังคายื่นออกมารับ ด้านหลังด้วย
@@ -3831,7 +3831,9 @@ def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
     # main gable is never cut by it (its foot stayed short of the eave on one side, owner 2 Dec)
     mo = min(ov, 0.40)
     tan_m = math.tan(math.radians(max(float(s["pitch"]), SKIRT_PITCH)))
-    ztop = z0 + lift - 0.08 - mo * max(tan_m - tan, 0.0)
+    # under the main eave's fascia and barge boards too (they hang 20 cm), so no board pokes through it
+    gap = (float(s.get("fascia_h", 0.20)) + 0.05) if s.get("fascia", True) else 0.08
+    ztop = z0 + lift - gap - mo * max(tan_m - tan, 0.0)
     lap = reach if ov_end is None else ov_end      # the long sides run on over the end skirts
     xa, xb = x0 - lap, x1 + lap
 
@@ -3840,33 +3842,94 @@ def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
     out = {"ridge": [], "hip": [], "rafter": [], "purlin": [], "post": [],
            "skin": [], "eave": [], "barge": [], "tie": [], "rbeam": [],
            "strut": [], "brace": []}
-    if ov_end is None:
+    if ov_end is None and (y1 - y0) > 0.5:
         _axis, xs, _st = _rafter_stations((x0, y0, x1, y1) if not swap else (y0, x0, y1, x1),
                                           dict(s, roof="gable"), cols)
-    else:                                          # an end skirt: its rafters along the gable wall
+    else:                                          # along the wall, evenly
         sp_, _p = roof_spacing(s)
         n_r = max(int(math.ceil((x1 - x0 - 0.10) / sp_ - 1e-9)), 1)
         xs = [x0 + 0.05 + (x1 - x0 - 0.10) * i / n_r for i in range(n_r + 1)]
     yi, zi = at(-0.05)
     yo, zo = at(reach)
+    # มุมปีกนก (owner, 2 Dec «ปิดมุมด้วยวัสดุกันน้ำให้เรียบร้อย»): the skirts of two walls meet at the
+    # corner on a 45° hip — each one a trapezoid, wall-long at the wall, reach longer each end at the eave
+    _ = (xa, xb, lap)
+    hx0, hx1 = x0 - 0.05, x1 + 0.05
+
+    def exterior(xe):
+        """Whether the wall is outside at this end (a corner of the outline), not running on into
+        another part — only an outside corner gets the hip and the corner triangle."""
+        qx, qy = P3(xe, wall + sg * 0.2, 0.0)[:2]
+        return not any(r[0] + 1e-6 < qx < r[2] - 1e-6 and r[1] + 1e-6 < qy < r[3] - 1e-6 for r in others)
+    e0 = exterior(x0 - 0.2)                        # just past each end, outside the wall
+    e1 = exterior(x1 + 0.2)
+    d0 = (lambda d: d) if e0 else (lambda d: 0.0)
+    d1 = (lambda d: d) if e1 else (lambda d: 0.0)
+    # the corner triangles past the walls are the hips' (a gable's barge rafters out at the overhang
+    # would stand in the air over the next skirt)
+    xs = [x for x in xs if x0 - 1e-6 <= x <= x1 + 1e-6]
     for x in xs:
         out["rafter"].append([P3(x, yi, zi), P3(x, yo, zo)])
     _sp, psp = roof_spacing(s)
     n_ = max(int(math.ceil(reach / max(psp, 0.2) - 1e-9)), 1)
     for i in range(n_ + 1):
-        yy, zz = at(0.05 + (reach - 0.10) * i / n_)
-        out["purlin"].append({"closed": False, "path": [P3(xa, yy, zz), P3(xb, yy, zz)],
+        d_ = 0.05 + (reach - 0.10) * i / n_
+        yy, zz = at(d_)
+        out["purlin"].append({"closed": False, "path": [P3(x0 - d0(d_), yy, zz), P3(x1 + d1(d_), yy, zz)],
                               "pitch": SKIRT_PITCH})
-    e = [P3(xa, yi, zi), P3(xb, yi, zi), P3(xb, yo, zo), P3(xa, yo, zo)]
+    e = [P3(x0 + 0.05, yi, zi), P3(x1 - 0.05, yi, zi), P3(x1 + d1(reach), yo, zo), P3(x0 - d0(reach), yo, zo)]
     out["eave"] = [[e[3], e[2]]]
-    out["barge"] = [[e[0], e[3]], [e[1], e[2]]]
+    hz0, hz1 = P3(x0, wall, ztop), P3(x1, wall, ztop)
+    _ = (hx0, hx1)
+    # the corner hips carry their caps (owner, 2 Dec «ให้มีครอบด้วย เพื่อความสวยงาม») — kept apart so the
+    # trim of the L / T parts does not take them for creases of the main roofs
+    out["skirt_hip"] = ([[hz0, e[3]]] if e0 else []) + ([[hz1, e[2]]] if e1 else [])
     out["skin"] = [e if side == 1 else [e[1], e[0], e[3], e[2]]]
     lo, hi_ = sorted((yi, yo))
-    box = (xa, lo, xb, hi_)
+    box = (x0, lo, x1, hi_)                         # the corners are no one's to clip
     out["box"] = (box[1], box[0], box[3], box[2]) if swap else box
     out["tie"] = [[] for _ in xs]
     out["strut"] = [[] for _ in xs]
     out["brace"] = [[] for _ in xs]
+    return out
+
+
+def _outline_skirts(rects) -> list:
+    """The outside walls of a plan made of rectangles, merged where they run on: [(thin rect, side)] in
+    the form :func:`_roof_skirt` takes (a 0.1 m strip whose long side is the wall, side 0 / 1 the
+    outward one)."""
+    def inside(x, y):
+        return any(r[0] + 1e-6 < x < r[2] - 1e-6 and r[1] + 1e-6 < y < r[3] - 1e-6 for r in rects)
+    xs = sorted({v for r in rects for v in (r[0], r[2])})
+    ys = sorted({v for r in rects for v in (r[1], r[3])})
+    segs = []                                       # (axis, line, a, b, outward sign)
+    for y in ys:
+        for a, b in zip(xs, xs[1:]):
+            m = (a + b) / 2
+            lo, hi = inside(m, y - 0.05), inside(m, y + 0.05)
+            if lo != hi:
+                segs.append(("x", y, a, b, 1 if lo else -1))
+    for x in xs:
+        for a, b in zip(ys, ys[1:]):
+            m = (a + b) / 2
+            lo, hi = inside(x - 0.05, m), inside(x + 0.05, m)
+            if lo != hi:
+                segs.append(("y", x, a, b, 1 if lo else -1))
+    merged = []
+    for sg_ in sorted(segs, key=lambda t: (t[0], t[1], t[4], t[2])):
+        if merged and merged[-1][0] == sg_[0] and abs(merged[-1][1] - sg_[1]) < 1e-6 and \
+                merged[-1][4] == sg_[4] and abs(merged[-1][3] - sg_[2]) < 1e-6:
+            merged[-1] = (sg_[0], sg_[1], merged[-1][2], sg_[3], sg_[4])
+        else:
+            merged.append(sg_)
+    out = []
+    for ax, c, a, b, sgn in merged:
+        if b - a < 0.3:
+            continue
+        if ax == "x":
+            out.append(((a, c, b, c + 0.1), 0) if sgn < 0 else ((a, c - 0.1, b, c), 1))
+        else:
+            out.append(((c, a, c + 0.1, b), 0) if sgn < 0 else ((c - 0.1, a, c, b), 1))
     return out
 
 
@@ -4002,18 +4065,12 @@ def _roof_lines_of(data, s, top, nfl):
         mo = float(sm["overhang"])
         for rect, part in zip(rects, parts):          # the main gable reaches its own short eave only
             part.setdefault("box", (rect[0] - mo, rect[1] - mo, rect[2] + mo, rect[3] + mo))
+        # ปีกนก along the building's outline, one per straight outside wall (an L / T included): the walls
+        # of the union of the parts, each with its own skirt, a hip at every outside corner
         skirt_rects = []
-        for rect in rects:
-            for side in (0, 1, 2, 3):
-                # skipped only where the whole wall lies inside another part (an inner wall); a wall
-                # partly outside (the inner corner of an L, owner 2 Dec «ฝนสาด ฝ้าพังหมด») keeps its
-                # skirt and the clip trims what runs under the other roof
-                pts_ = _skirt_probe(rect, side)
-                if all(any(r[0] + 1e-6 < q[0] < r[2] - 1e-6 and r[1] + 1e-6 < q[1] < r[3] - 1e-6
-                           for r in rects if r is not rect) for q in pts_):
-                    continue
-                parts.append(_roof_skirt(rect, z0, s, side, cols, lift))
-                skirt_rects.append(rect)
+        for wall_rect, side in _outline_skirts(rects):
+            parts.append(_roof_skirt(wall_rect, z0, s, side, cols, lift, rects))
+            skirt_rects.append(wall_rect)
         rects = rects + skirt_rects
     elif s.get("roof") == "double":
         # จั่วซ้อน: the main gable, and in front of its first gable end a
@@ -4096,6 +4153,10 @@ def _roof_lines_of(data, s, top, nfl):
             for a, b in part[k]:
                 out[k] += RC.clip_segment(a, b, i, roofs) if many \
                     else [[a, b]]
+        for a, b in part.get("skirt_hip") or []:     # two skirts meet on one hip: one member, one cap
+            key_ = tuple(round(v, 3) for v in a + b)
+            if all(tuple(round(v, 3) for v in h0 + h1) != key_ for h0, h1 in out["hip"]):
+                out["hip"].append([a, b])
     out["eave"] = _merge_collinear(out["eave"])
     # one member from end to end: pieces of one line (a hip end and the
     # wing whose slope it shares, or bits a clip left) become one
