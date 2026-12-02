@@ -721,7 +721,16 @@ def compute(data, gate: bool = False) -> dict:
                 int_face += 2 * a
         # Brick infill from the top ring beam up to the roof on gable ends
         # and the sides of a shed roof (outside plaster on one face).
-        if s.get("roof") in B.ROOF_TYPES:
+        clad = B.cladding_quantities(data) if s.get("roof") in B.ROOF_TYPES else {"area": 0.0}
+        if clad["area"]:
+            # ปิดหน้าจั่วด้วยแผ่น (owner, 2 Dec): the boards and their frame — no brick infill then
+            bill.add("roof", f"ปิดหน้าจั่ว {B.CLAD_BOARD}", round(clad["area"] * 1.05, 2), "ตร.ม.",
+                     mat_key="แผ่นไฟเบอร์ซีเมนต์ 10 มม.", basis=f"พื้นที่หน้าจั่ว {clad['area']:.2f} ตร.ม. (เผื่อ 5%)",
+                     ref="งานหลังคา")
+            bill.add("roof", 'โครงเหล็กกล่อง 1"×2" × 1.2 มม. ปิดหน้าจั่ว ทาสีกันสนิม',
+                     round(clad["frame_kg"] * 1.05, 2), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                     basis=f"ยาว {clad['frame_m']:.2f} ม. @0.60 ม. (เผื่อ 5%)", ref="ว480 1.11.1")
+        if s.get("roof") in B.ROOF_TYPES and not clad["area"]:
             for inf in B.gable_infill(data):
                 a = float(inf["area"])
                 wall_a += a

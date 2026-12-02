@@ -115,6 +115,9 @@ DEFAULT_SETTINGS = {
     # วางเดี่ยว / วางคู่ (two C back to back) for อกไก่ ตะเฆ่สัน ตะเฆ่ราง ดั้ง อะเส
     "dbl_ridge": False, "dbl_hip": False, "dbl_valley": False, "dbl_post": False,
     "dbl_wallplate": False,
+    # ปิดหน้าจั่วด้วยแผ่น (owner, 2 Dec): a waterproof board on a steel frame closes each gable at the barge
+    # line, front and back — then no brick infill up to the rafters
+    "gable_clad": True,
     # outside: the walkway (ทางเท้า) from the outer face, the drain ring
     # (ท่อระบายน้ำ) this far out from the building
     "walk_w": 1.0, "drain_off": 1.5,
@@ -4645,9 +4648,27 @@ def roof_members(data) -> tuple[list, dict]:
         add(g, "purlin")
     if s.get("fascia", True):
         fp = dict(b=_mm(s.get("fascia_t", 0.025)), h=_mm(s.get("fascia_h", 0.20)))
+        # ปั้นลมปิดหัวแป (owner, 2 Dec «สร้างเชิงชายมาปิดที่แป»): on a gable the board stands in front of the
+        # purlins' ends — up by the purlin's depth over the rafters and out by half its own thickness
+        cos_ = math.cos(math.radians(float(s["pitch"]))) or 1.0
+        rise = _dim(s["purlin"]) / cos_
+        rects_ = lines.get("rects") or []
+        cx_ = (min(r[0] for r in rects_) + max(r[2] for r in rects_)) / 2 if rects_ else 0.0
+        cy_ = (min(r[1] for r in rects_) + max(r[3] for r in rects_)) / 2 if rects_ else 0.0
+        half_t = float(s.get("fascia_t", 0.025)) / 2
+
+        def barge_path(p_):
+            a_, b_ = p_[0], p_[-1]
+            if abs(a_[0] - b_[0]) < 1e-6:
+                dx_, dy_ = (half_t if a_[0] > cx_ else -half_t), 0.0
+            elif abs(a_[1] - b_[1]) < 1e-6:
+                dx_, dy_ = 0.0, (half_t if a_[1] > cy_ else -half_t)
+            else:
+                dx_ = dy_ = 0.0
+            return [(q[0] + dx_, q[1] + dy_, q[2] + rise) for q in p_]
         boards = [("fascia", "เชิงชาย", "เชิงชาย + ทับเชิงชาย ไม้สำเร็จรูป", p_)
                   for p_ in lines["eave"]] + \
-                 [("barge", "ปั้นลม", "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป", p_)
+                 [("barge", "ปั้นลม", "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป (ปิดหัวแป)", barge_path(p_))
                   for p_ in lines["barge"]]
         for kind, label, what, path in boards:
             L = math.dist(path[0], path[-1])
@@ -4727,9 +4748,13 @@ def roof_members(data) -> tuple[list, dict]:
     if s.get("soffit", True):
         for g in soffit_members(data, lines, s):
             add(g, ((g.ext or {}).get(EXT_KEY) or {}).get("kind", "soffit"))
-    for inf in gable_infill(data, lines):
+    clads = gable_cladding(lines, s) if s.get("gable_clad", True) else []
+    for cl in clads:
+        for g_ in cladding_members(cl):
+            add(g_, ((g_.ext or {}).get(EXT_KEY) or {}).get("kind", "gable_board"))
+    for inf in ([] if clads else gable_infill(data, lines)):
         add(infill_member(inf), "infill")
-    for st_ in gable_studs(data, lines):
+    for st_ in ([] if clads else gable_studs(data, lines)):
         # เสาเอ็นเหล็กกล่อง (owner, 30 Nov): a square steel tube welded on the column-head plate,
         # up to the rafters — its size checked in the calculation (wind on the gable wall)
         a_ = st_["a"]
@@ -5131,6 +5156,112 @@ def gable_infill(data, lines=None) -> list:
         out.append({"p0": c0, "p1": (c0[0] + ux * L, c0[1] + uy * L), "z0": z0,
                     "prof": keep, "t": sp["T"], "area": area, "wall": wl})
     return out
+
+
+#: the gable board and its frame (owner, 2 Dec «แผ่นวัสดุกันน้ำมาปิดพร้อมโครง»)
+CLAD_BOARD = "แผ่นไฟเบอร์ซีเมนต์ (สมาร์ทบอร์ด) หนา 10 มม. ทาสีกันน้ำ"
+CLAD_T = 0.010
+CLAD_FRAME = (0.025, 0.050, 0.0012)          # เหล็กกล่อง 1"×2" × 1.2 มม.
+CLAD_SP = 0.60
+
+
+def gable_cladding(lines, s) -> list:
+    """Each gable end of the roof closed with a board just inside its barge boards: [{"p0", "p1" (the base,
+    the foot of each rake), "zb", "apex" (along, z), "in" (unit, into the building), "area", "studs":
+    [((x, y, z0), (x, y, z1))], "runner": ((x, y, z), (x, y, z))}] — the board's top under the rafters."""
+    if not lines or not lines.get("barge"):
+        return []
+    cos_ = math.cos(math.radians(float(s["pitch"]))) or 1.0
+    under = _dim(s["rafter"]) / cos_ + 0.01
+    rects_ = lines.get("rects") or []
+    cx_ = (min(r[0] for r in rects_) + max(r[2] for r in rects_)) / 2 if rects_ else 0.0
+    cy_ = (min(r[1] for r in rects_) + max(r[3] for r in rects_)) / 2 if rects_ else 0.0
+    bars = [p_ for p_ in lines["barge"] if len(p_) >= 2]
+    used, out = set(), []
+    for i, a_ in enumerate(bars):
+        if i in used:
+            continue
+        top_a = max(a_, key=lambda q: q[2])
+        for j in range(i + 1, len(bars)):
+            if j in used:
+                continue
+            b_ = bars[j]
+            top_b = max(b_, key=lambda q: q[2])
+            if math.dist(top_a, top_b) > 0.02:
+                continue
+            fa, fb = min(a_, key=lambda q: q[2]), min(b_, key=lambda q: q[2])
+            if abs(fa[2] - fb[2]) > 0.05:
+                continue
+            used |= {i, j}
+            L = math.dist(fa[:2], fb[:2])
+            if L < 0.5:
+                break
+            ux, uy = (fb[0] - fa[0]) / L, (fb[1] - fa[1]) / L
+            nx, ny = -uy, ux
+            if (cx_ - fa[0]) * nx + (cy_ - fa[1]) * ny < 0:
+                nx, ny = -nx, -ny
+            inset = 0.03                                      # behind the barge board
+            p0 = (fa[0] + nx * inset, fa[1] + ny * inset)
+            p1 = (fb[0] + nx * inset, fb[1] + ny * inset)
+            zb = fa[2] - under
+            a_ap = ((top_a[0] - fa[0]) * ux + (top_a[1] - fa[1]) * uy)
+            zt = top_a[2] - under
+            if zt - zb < 0.3:
+                break
+            studs = []
+            n_ = max(int(L / CLAD_SP), 1)
+            fw = CLAD_FRAME[1] + 0.004                  # the tube's depth lies across the board: wholly behind it
+            for k in range(1, n_):
+                t = L * k / n_
+                ztop = zb + (zt - zb) * (t / a_ap if t <= a_ap else (L - t) / (L - a_ap))
+                if ztop - zb > 0.15:
+                    x_, y_ = p0[0] + ux * t + nx * (CLAD_T / 2 + fw / 2), p0[1] + uy * t + ny * (CLAD_T / 2 + fw / 2)
+                    studs.append(((x_, y_, zb + 0.05), (x_, y_, ztop - 0.02)))
+            rx0 = (p0[0] + nx * (CLAD_T / 2 + fw / 2), p0[1] + ny * (CLAD_T / 2 + fw / 2))
+            runner = ((rx0[0], rx0[1], zb), (rx0[0] + ux * L, rx0[1] + uy * L, zb))
+            out.append({"p0": p0, "p1": p1, "zb": zb, "apex": (a_ap, zt), "in": (nx, ny), "L": L,
+                        "area": L * (zt - zb) / 2, "studs": studs, "runner": runner})
+            break
+    return out
+
+
+def cladding_members(cl) -> list:
+    """The board (a thin prism of the triangle) and its frame of 1"×2" steel tubes."""
+    p0, p1, apex = cl["p0"], cl["p1"], cl["apex"]
+    ux, uy = (p1[0] - p0[0]) / cl["L"], (p1[1] - p0[1]) / cl["L"]
+    if -uy * cl["in"][0] + ux * cl["in"][1] > 0:            # the board's front face looks out (as a wall's)
+        p0, p1, apex = p1, p0, (cl["L"] - apex[0], apex[1])
+    inf = {"p0": p0, "p1": p1, "z0": cl["zb"],
+           "prof": [(0.0, cl["zb"]), apex, (cl["L"], cl["zb"])], "t": CLAD_T, "area": cl["area"]}
+    g = infill_member(inf)
+    g.name = "แผ่นปิดหน้าจั่ว"
+    g.ifc = {"class": "IfcPlate", "name": "แผ่นปิดหน้าจั่ว"}
+    g.material = {"color": (0.90, 0.88, 0.82), "mat": "แผ่นไฟเบอร์ซีเมนต์"}
+    g = _tag(g, "roof", "gable_board", "แผ่นปิดหน้าจั่ว",
+             [("ชนิด", CLAD_BOARD), ("พื้นที่", f"{cl['area']:.2f} ตร.ม."),
+              ("โครง", 'เหล็กกล่อง 1"×2" × 1.2 มม. @0.60 ม. ทาสีกันสนิม'),
+              ("รายการ BOQ", "หมวด 7 งานหลังคา")])
+    out = [g]
+    fw, fh, ft = CLAD_FRAME
+    for a_, b_ in cl["studs"] + [cl["runner"]]:
+        m = _member("roof", "gable_frame", "โครงปิดหน้าจั่ว", "box", dict(H=fh * 1000, B=fw * 1000, t=ft * 1000),
+                    [a_, b_], ifc="IfcMember", name="โครงเหล็กกล่องปิดหน้าจั่ว 1\"×2\"",
+                    info=[("ชนิด", 'เหล็กกล่อง 1"×2" × 1.2 มม. ทาสีกันสนิม')])
+        if m is not None:
+            out.append(m)
+    return out
+
+
+def cladding_quantities(data) -> dict:
+    """{"area" board m², "frame_m", "frame_kg"} — what the 3-D builds, for the BOQ."""
+    s = settings_of(data)
+    if not s.get("gable_clad", True):
+        return {"area": 0.0, "frame_m": 0.0, "frame_kg": 0.0}
+    cl = gable_cladding(roof_lines(data), s)
+    fw, fh, ft = CLAD_FRAME
+    m = sum(math.dist(a_, b_) for c in cl for a_, b_ in c["studs"] + [c["runner"]])
+    kg_m = (2 * (fw + fh) * ft - 4 * ft * ft) * 7850
+    return {"area": sum(c["area"] for c in cl), "frame_m": m, "frame_kg": m * kg_m}
 
 
 def infill_member(inf):
