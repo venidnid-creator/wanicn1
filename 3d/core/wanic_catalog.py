@@ -601,26 +601,37 @@ def bathroom_layout(w: float, d: float, wall: float = 0.08, ops=()) -> list:
     both — and, in a square room, the same along the other wall — the first that keeps every
     fitting out of each door's swing (its width + 10 cm, 0.85 m into the room). ``ops`` as
     ``furnish``: [(type, x, y, width)] on the room's edges, from its corner."""
-    return _luxury(_turned(_bathroom_layout, w, d, wall, ops))
+    return _turned(lambda w_, d_, wl_: _luxury(_bathroom_layout(w_, d_, wl_)), w, d, wall, ops)
 
 
 def _turned(layout, w, d, wall, ops):
     """``layout(w, d, wall)`` mirrored / turned so no item stands in a door's swing."""
     doors = [(ox, oy, max(float(ow), 0.6)) for t, ox, oy, ow in ops or () if str(t) == "door"]
+    # หน้าต่าง (owner, 2 Dec «สุขภัณฑ์หรือเฟอร์นิเจอร์ยังวางขวางประตูหรือหน้าต่าง»): nothing stands against a window
+    wins = [(ox, oy, max(float(ow), 0.4)) for t, ox, oy, ow in ops or () if str(t) == "window"]
     cands = [layout(w, d, wall)]
     if abs(w - d) < 0.05:
         cands.append([(c, y, x, 1 - dr) for c, x, y, dr in layout(d, w, wall)])
-    if not doors:
+    if not doors and not wins:
         return cands[0]
+    low = {"FD", "RUG", "WZ"}                                  # flat on the floor: never in the way
 
     def zone_hits(items):
         n = 0
-        for _c, x, y, _dr in items:
+        for c, x, y, _dr in items:
             for ox, oy, ow in doors:
                 if abs(oy) < 0.07 or abs(oy - d) < 0.07:          # a door on a wall along x
                     if abs(x - ox) < ow / 2 + 0.10 + 0.25 and abs(y - oy) < 0.85 + 0.20:
-                        n += 1
+                        n += 10
                 elif abs(x - ox) < 0.85 + 0.20 and abs(y - oy) < ow / 2 + 0.10 + 0.25:
+                    n += 10
+            if c in low:
+                continue
+            for ox, oy, ow in wins:                           # against the window's wall, within its width
+                if abs(oy) < 0.07 or abs(oy - d) < 0.07:
+                    if abs(x - ox) < ow / 2 + 0.15 and abs(y - oy) < 0.45:
+                        n += 1
+                elif abs(x - ox) < 0.45 and abs(y - oy) < ow / 2 + 0.15:
                     n += 1
         return n
     best = None

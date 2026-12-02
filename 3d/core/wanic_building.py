@@ -3550,11 +3550,13 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
                 # on the gable wall the wall plate is the tie: the post and
                 # struts stand on it (a second tie would lie in the plate)
                 out["tie"].append([])
+            # ขื่อเต็มช่วง (owner, 2 Dec «ขื่อยังมีช่องว่าง ยืดเหล็กให้เต็ม»): the tie runs over the wall plates to
+            # their outer faces — seated across them, welded, the heel closed under the rafters
             elif on_beam:
-                out["tie"].append([[P3(xx, y0 + ov + pw, z0), P3(xx, yc - wb, z0)],
-                                   [P3(xx, yc + wb, z0), P3(xx, y1 - ov - pw, z0)]])
+                out["tie"].append([[P3(xx, y0 + ov - pw, z0), P3(xx, yc - wb, z0)],
+                                   [P3(xx, yc + wb, z0), P3(xx, y1 - ov + pw, z0)]])
             else:
-                out["tie"].append([[P3(xx, y0 + ov + pw, z0), P3(xx, y1 - ov - pw, z0)]])
+                out["tie"].append([[P3(xx, y0 + ov - pw, z0), P3(xx, y1 - ov + pw, z0)]])
             st, br = [], []
             ttype = s.get("truss", "kingpost")
             if s.get("struts", True) and inner > 1.2 and ttype == "kingpost":

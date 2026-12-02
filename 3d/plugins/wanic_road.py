@@ -1828,12 +1828,12 @@ class PavementDesignDialog(QDialog):
         # จ ข้อ 30: ถนนลาดยาง → AI 1970 only, ถนน คสล. → Road Note 29 only (the road type of the panel)
         # (owner, 27 Nov: «เอาวิธีเดิมกลับมา» — every method can be chosen again; the road type only
         # picks the tab that opens first)
+        # (owner, 2 Dec «ถนน คสล. ใช้วิธี Road Note 29 เท่านั้น»): one method per road type — the other tab hidden
         idx = 1 if self.kind == "concrete" else 0
-        if saved.get("method") in ("ai", "rn29"):
-            idx = 1 if saved.get("method") == "rn29" else 0
         self.tabs.setCurrentIndex(idx)
-        which = QLabel(f"<b>{'ถนน คสล.' if self.kind == 'concrete' else 'ถนนลาดยาง'}</b> — เลือกวิธีออกแบบได้ทุกแท็บ "
-                       "(ลาดยาง: AI 1970 · คสล.: Road Note 29)"
+        self.tabs.setTabVisible(1 - idx, False)
+        which = QLabel(f"<b>{'ถนน คสล.' if self.kind == 'concrete' else 'ถนนลาดยาง'}</b> — ออกแบบด้วยวิธี "
+                       f"{'Road Note 29 เท่านั้น' if self.kind == 'concrete' else 'AI 1970 เท่านั้น'}"
                        "<br><span style='color:#6b7280;font-size:11px'>เปลี่ยนชนิดถนนที่แผงออกแบบถนน ข้อ 3</span>")
         left.insertWidget(1, which)
         self.tabs.currentChanged.connect(lambda _i: self.refresh())
