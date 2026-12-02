@@ -3871,13 +3871,15 @@ def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
 
 
 def _skirt_probe(rect, side):
-    """A plan point just outside the wall of a skirt side (as :func:`_roof_skirt` numbers them)."""
+    """Plan points just outside the wall of a skirt side (as :func:`_roof_skirt` numbers them)."""
     x0, y0, x1, y1 = rect
     long_x = (x1 - x0) >= (y1 - y0)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     if (side in (0, 1)) == long_x:                  # walls along x
-        return (cx, y0 - 0.2) if side % 2 == 0 else (cx, y1 + 0.2)
-    return (x0 - 0.2, cy) if side % 2 == 0 else (x1 + 0.2, cy)
+        yy = y0 - 0.2 if side % 2 == 0 else y1 + 0.2
+        return [(x0 + (x1 - x0) * f, yy) for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
+    xx = x0 - 0.2 if side % 2 == 0 else x1 + 0.2
+    return [(xx, y0 + (y1 - y0) * f) for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
 
 
 def _overlap(a, b) -> float:
@@ -4003,10 +4005,13 @@ def _roof_lines_of(data, s, top, nfl):
         skirt_rects = []
         for rect in rects:
             for side in (0, 1, 2, 3):
-                pt = _skirt_probe(rect, side)
-                if any(r[0] + 1e-6 < pt[0] < r[2] - 1e-6 and r[1] + 1e-6 < pt[1] < r[3] - 1e-6
-                       for r in rects if r is not rect):
-                    continue                        # another part of the roof is there: no skirt inside
+                # skipped only where the whole wall lies inside another part (an inner wall); a wall
+                # partly outside (the inner corner of an L, owner 2 Dec «ฝนสาด ฝ้าพังหมด») keeps its
+                # skirt and the clip trims what runs under the other roof
+                pts_ = _skirt_probe(rect, side)
+                if all(any(r[0] + 1e-6 < q[0] < r[2] - 1e-6 and r[1] + 1e-6 < q[1] < r[3] - 1e-6
+                           for r in rects if r is not rect) for q in pts_):
+                    continue
                 parts.append(_roof_skirt(rect, z0, s, side, cols, lift))
                 skirt_rects.append(rect)
         rects = rects + skirt_rects
