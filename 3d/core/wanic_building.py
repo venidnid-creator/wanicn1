@@ -164,7 +164,15 @@ def fish_joints(lines, s) -> list:
             x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
             out.append((x, y, c[2] + 0.02, (ux, uy), bw / 2))
         # the end on a hip or the ridge
+        ridges = [(c, d) for c, d in lines.get("ridge") or []]
         for end, sg in ((a, 1.0), (b, -1.0)):
+            if any(_point_seg(end[:2], c[:2], d[:2]) < 0.03 for c, d in ridges):
+                # the two rafters meet on the ridge's centre line (owner, 2 Dec «จันทันยังไม่ชนกัน จัดรูปให้
+                # เข้ารูป»): one pair of plates across the joint, centred on it, on the webs
+                key_ = (round(end[0], 3), round(end[1], 3))
+                if not any((round(j[0], 3), round(j[1], 3)) == key_ and j[5] == "apex" for j in out if len(j) > 5):
+                    out.append((end[0], end[1], end[2] - depth / 2, (ux, uy), bw / 2, "apex"))
+                continue
             on = any(_point_seg(end[:2], c[:2], d[:2]) < 0.03 for c, d in creases)
             if on:
                 back = 0.06 + FISH_PLATE[0] / 2
@@ -191,11 +199,14 @@ def fish_plates(lines, s):
     lp, hp, tp = FISH_PLATE
     steel = _paint("metal")
     bx = _Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
-    for x, y, z, (ux, uy), half in joints:
+    for j in joints:
+        x, y, z, (ux, uy), half = j[:5]
+        apex = len(j) > 5 and j[5] == "apex"
         bx.p0, bx.u, bx.n = (x, y), (ux, uy), (-uy, ux)          # this joint's frame
+        L_, H_ = (2 * lp, hp + 0.04) if apex else (lp, hp)        # the ridge plate spans both rafters
         for side in (1.0, -1.0):
             d0, d1 = sorted((side * half, side * (half + tp)))
-            bx.box(-lp / 2, lp / 2, d0, d1, z - hp / 2, z + hp / 2, steel)
+            bx.box(-L_ / 2, L_ / 2, d0, d1, z - H_ / 2, z + H_ / 2, steel)
     g = bx.group(f"เหล็กประกับหางปลา PL {lp * 1000:.0f}×{hp * 1000:.0f}×{tp * 1000:.0f} มม. · {len(joints)} จุด",
                  "roof", "fishplate", "เหล็กประกับหางปลา", "IfcPlate")
     if g is not None:
@@ -465,7 +476,7 @@ def settings_of(data) -> dict:
     if s.get("roof") == "nordic":
         # a gable in every way, only steeper with short eaves (the frame, skin and quantities follow)
         s["pitch"] = max(float(s.get("pitch") or 0.0), NORDIC_PITCH)
-        s["overhang"] = min(float(s.get("overhang") or 0.0), NORDIC_OVERHANG)
+        # the short eave is only where it starts (owner, 2 Dec «ชายคา … ช่วยแก้ไขให้ไม่ล็อค»): any overhang
     return s
 
 
@@ -4611,6 +4622,8 @@ def roof_members(data) -> tuple[list, dict]:
                                             len(lines["valleys"])) +
               [_profile_width(s["ridge"])] * len(lines["ridge"]))
     no_width = [0.0] * len(widths)
+    # a rafter runs to the ridge's centre line and meets its partner there in a plumb mitre
+    rafter_widths = widths[:len(widths) - len(lines["ridge"])] + [0.0] * len(lines["ridge"])
     ties = lines.get("tie") or []
 
     def truss_turn(path):
@@ -4681,7 +4694,7 @@ def roof_members(data) -> tuple[list, dict]:
                     g = cut_member(g, path, _apex_planes(path, lines, _end_planes(path, creases, no_width)))
                 elif kind in ("rafter", "valley", "ridge"):
                     g = cut_member(g, path, _end_planes(
-                        path, creases, widths if kind == "rafter" else no_width,
+                        path, creases, rafter_widths if kind == "rafter" else no_width,
                         own=bw if kind == "rafter" else 0.0))
                 elif kind == "post" and g is not None:
                     # under the ridge, and under the rafters that meet it there

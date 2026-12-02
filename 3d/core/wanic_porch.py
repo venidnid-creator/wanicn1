@@ -219,17 +219,21 @@ def members(data) -> list:
 
 #: the steps' bars (owner, 2 Dec «บันไดให้มีเหล็กเสริมตามหลักวิศวกรรม»): a mat in every tread, 5 cm under it
 STEP_BARS = "RB9@0.20"
+#: เหล็กพับตามขั้น (owner, 2 Dec «บันไดชุดนี้ยังไม่พบเหล็กเสริม ทำให้มีเหล็กเสริมตามมาตรฐาน»): the main bars bent
+#: along every riser and tread, anchored into the porch slab; the distribution bars along the steps
+STEP_MAIN = "DB10@0.20"
+STEP_ANCHOR = 0.40                       # m into the porch slab (≥ 40 d of DB10)
 
 
 def bar_pieces(data) -> list:
-    """The porch steps' bars: in every tread a mat both ways 0.05 m under the top — two bars along the
-    step, cross bars at ``STEP_BARS`` spacing over the going — [{"label", "bar", "shape", "length",
-    "count", "paths"}], the ground floor at z 0 as :func:`members`. The 3-D, the BOQ and the cutting
-    list read these."""
-    from core import wanic_building as B
+    """The porch steps' bars, the standard detail of a stepped concrete flight: main bars ``STEP_MAIN``
+    bent to the profile 5 cm inside every riser and tread, from ``STEP_ANCHOR`` into the porch slab down
+    to the ground; distribution bars ``STEP_BARS`` along the width at every nosing and mid-tread, inside
+    the main bars — [{"label", "bar", "shape", "length", "count", "paths"}], the ground floor at z 0 as
+    :func:`members`. The 3-D, the BOQ and the cutting list read these."""
     from core import wanic_rc as R
-    lift = B.floor_lift(B.settings_of(data))
-    bar = R.parse_bar(STEP_BARS)
+    main = R.parse_bar(STEP_MAIN)
+    dist = R.parse_bar(STEP_BARS)
     out = []
     for p in porch_of(data):
         st = p["steps"]
@@ -241,21 +245,30 @@ def bar_pieces(data) -> list:
         n, R_, g, w = st["n"], st["R"], st["g"], st["w"]
 
         def W(xx, dd, zz):
+            dd *= sgn
             return (mx + u[0] * xx + nv[0] * dd, my + u[1] * xx + nv[1] * dd, zz)
-        along, across = [], []
         c = 0.05
+        # the profile inside the concrete: riser j at dd = (j-1) g (top z_{j-1}), tread j at z_j = -j R
+        prof = [(-STEP_ANCHOR, -c)]
         for j in range(1, n):
-            a0, a1 = sorted((sgn * (j - 1) * g, sgn * j * g))
-            zt = -j * R_ - 0.05
-            for dd in (a0 + c, a1 - c):
-                along.append([W(-w / 2 + c, dd, zt), W(w / 2 - c, dd, zt)])
-            k = R.mesh_count(w, bar.s, c)
-            for i in range(k):
-                xx = -w / 2 + c + (w - 2 * c) * i / max(k - 1, 1)
-                across.append([W(xx, a0 + c, zt - 0.01), W(xx, a1 - c, zt - 0.01)])
-        if along:
-            out.append({"label": "เหล็กตามแนวขั้น (2 เส้น/ขั้น)", "bar": bar, "shape": "ตรง", "length": w - 2 * c,
-                        "count": len(along), "paths": along})
-            out.append({"label": f"เหล็กขวางขั้น @{bar.s:g}", "bar": bar, "shape": "ตรง", "length": g - 2 * c,
-                        "count": len(across), "paths": across})
+            prof += [((j - 1) * g - c, -(j - 1) * R_ - c), ((j - 1) * g - c, -j * R_ - c)]
+        prof += [((n - 1) * g - c, -(n - 1) * R_ - c), ((n - 1) * g - c, -n * R_ + c)]
+        k = R.mesh_count(w, main.s, c)
+        mains = []
+        for i in range(k):
+            xx = -w / 2 + c + (w - 2 * c) * i / max(k - 1, 1)
+            mains.append([W(xx, dd, zz) for dd, zz in prof])
+        L_main = sum(math.dist(a, b) for a, b in zip(prof, prof[1:]))
+        along = []
+        dz = (main.d + dist.d) / 2000.0
+        for j in range(1, n + 1):                              # at every nosing, inside the bend
+            along.append([W(-w / 2 + c, (j - 1) * g - c - dz, -(j - 1) * R_ - c - dz),
+                          W(w / 2 - c, (j - 1) * g - c - dz, -(j - 1) * R_ - c - dz)])
+            if j < n:                                          # and mid-tread
+                along.append([W(-w / 2 + c, (j - 0.5) * g, -j * R_ - c - dz),
+                              W(w / 2 - c, (j - 0.5) * g, -j * R_ - c - dz)])
+        out.append({"label": f"เหล็กพับตามขั้น {STEP_MAIN}", "bar": main, "shape": "พับตามลูกตั้ง-ลูกนอน",
+                    "length": L_main, "count": len(mains), "paths": mains})
+        out.append({"label": f"เหล็กตามแนวขั้น {STEP_BARS.split('@')[0]} (จมูกบันไดและกลางลูกนอน)", "bar": dist,
+                    "shape": "ตรง", "length": w - 2 * c, "count": len(along), "paths": along})
     return out

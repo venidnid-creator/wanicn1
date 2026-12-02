@@ -5534,7 +5534,9 @@ class BuildingPanel(QWidget):
             self.tile_color.setCurrentIndex(max(self.tile_color.findData(
                 s.get("tile_color", "ตามวัสดุ")), 0))
             self.tiles_3d.setChecked(bool(s.get("tiles_3d", True)))
+            self._loading_roof = True                      # a stored file: keep its own eave and tiles
             self.roof.setCurrentIndex(max(self.roof.findData(s["roof"]), 0))
+            self._loading_roof = False
             self.roof_mode.setCurrentIndex(
                 max(self.roof_mode.findData(s.get("roof_mode", "plan")), 0))
             self.shed_drain.setCurrentIndex(max(self.shed_drain.findData(s.get("shed_drain", "back")), 0))
@@ -5653,11 +5655,14 @@ class BuildingPanel(QWidget):
     def _nordic_defaults(self) -> None:
         """ทรงนอร์ดิก picked: a metal-sheet skin (the usual Nordic roof) and the gable ends boarded — the
         steep pitch and short eaves are kept by the settings themselves."""
-        if self.roof.currentData() != "nordic" or not hasattr(self, "tile"):
+        if self.roof.currentData() != "nordic" or not hasattr(self, "tile") or getattr(self, "_loading_roof", False):
             return
         i = self.tile.findData("R7")
         if i >= 0:
             self.tile.setCurrentIndex(i)
+        ov = (getattr(self, "fields", {}) or {}).get("overhang")
+        if ov is not None:                              # a short eave to start with — free to change after
+            ov.setValue(B.NORDIC_OVERHANG)
 
     def build(self, parts, incremental=False):
         from core.history import (CompoundCommand, DeleteGroupCommand,

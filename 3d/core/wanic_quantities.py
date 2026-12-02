@@ -1035,7 +1035,7 @@ def compute(data, gate: bool = False) -> dict:
                      ref="ว480 1.10.2 (บาท/ตัน ÷ 1,000)")
             paint_a += heads * 2 * hp["b"] * hp["b"]
         if s.get("fish_plate", True):
-            nf = len(B.fish_joints(lines, s))
+            nf = sum(2 if len(j) > 5 and j[5] == "apex" else 1 for j in B.fish_joints(lines, s))   # a ridge plate = 2
             if nf:
                 lp_, hp_, tp_ = B.FISH_PLATE
                 bill.add(g, f"เหล็กประกับหางปลา PL {lp_ * 1000:.0f}×{hp_ * 1000:.0f}×{tp_ * 1000:.0f} มม. "

@@ -953,5 +953,5 @@ def test_nordic_roof_is_a_steep_gable_with_short_eaves():
     d = B.default_data()
     d["settings"].update(roof="nordic", pitch=30.0, overhang=1.0)
     s = B.settings_of(d)
-    assert s["pitch"] >= B.NORDIC_PITCH and s["overhang"] <= B.NORDIC_OVERHANG
+    assert s["pitch"] >= B.NORDIC_PITCH and s["overhang"] == 1.0     # the eave is the owner's to set
     assert "nordic" in B.ROOF_TYPES

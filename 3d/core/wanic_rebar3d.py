@@ -37,52 +37,136 @@ def _frame(a, b):
     return u, v
 
 
+#: the bar's round section drawn with this many sides (owner, 2 Dec «เหล็กเสริมทุกชนิดต้องโค้งมน สวยงาม ไม่หัก»)
+SIDES = 8
+
+
 def _bar(mesh, a, b, dia_mm):
-    """A square prism of side ≈ the bar's diameter from a to b."""
+    """A round bar (an 8-sided prism) of the bar's diameter from a to b."""
     fr = _frame(a, b)
     if fr is None:
         return 0
     u, v = fr
     r = max(dia_mm, 6) / 2000.0
     A, Bp = QVector3D(*a), QVector3D(*b)
-    ca = [A + u * (sx * r) + v * (sy * r) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-    cb = [Bp + u * (sx * r) + v * (sy * r) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    ring = [(math.cos(2 * math.pi * (k + 0.5) / SIDES), math.sin(2 * math.pi * (k + 0.5) / SIDES))
+            for k in range(SIDES)]
+    ca = [A + u * (cx * r) + v * (cy * r) for cx, cy in ring]
+    cb = [Bp + u * (cx * r) + v * (cy * r) for cx, cy in ring]
     mesh.add_face(list(reversed(ca)))
     mesh.add_face(cb)
-    for i in range(4):
-        j = (i + 1) % 4
+    for i in range(SIDES):
+        j = (i + 1) % SIDES
         mesh.add_face([ca[i], ca[j], cb[j], cb[i]])
     return 1
 
 
-def _ring(mesh, pts, dia_mm):
-    """A closed tie / stirrup through the corner points."""
+def bend_radius(dia_mm: float) -> float:
+    """The bend's centre-line radius (m): the pin 4 d for bars up to 16 mm, 6 d above (มยผ. 1103 / ACI 318
+    ตาราง 25.3.1 — stirrups and ties 4 d), plus half the bar."""
+    pin = (4.0 if dia_mm <= 16 else 6.0) * dia_mm
+    return (pin / 2 + dia_mm / 2) / 1000.0
+
+
+def _poly(mesh, pts, dia_mm, closed=False):
+    """A bent bar through ``pts``: straight runs joined by round bends of :func:`bend_radius` — never a
+    sharp kink. A closed one (a stirrup) bends round every corner."""
+    P = [tuple(p) for p in pts]
+    if closed:
+        P = P + [P[0], P[1]]
+    if len(P) < 2:
+        return 0
+    rc = bend_radius(dia_mm)
+
+    def sub(p, q):
+        return [p[i] - q[i] for i in range(3)]
+
+    def norm(v):
+        L = math.sqrt(sum(x * x for x in v))
+        return ([x / L for x in v], L) if L > 1e-9 else ([0.0, 0.0, 0.0], 0.0)
+    out_pts = [P[0]] if not closed else []
+    arcs = []
+    for k in range(1, len(P) - 1):
+        a, c, b = P[k - 1], P[k], P[k + 1]
+        u1, L1 = norm(sub(a, c))
+        u2, L2 = norm(sub(b, c))
+        if L1 < 1e-6 or L2 < 1e-6:
+            continue
+        cos_t = max(-1.0, min(1.0, sum(u1[i] * u2[i] for i in range(3))))
+        th = math.acos(cos_t)                               # the angle between the two legs
+        if th > math.pi - 1e-3:                             # straight on: no bend
+            arcs.append([c])
+            continue
+        t = min(rc / math.tan(th / 2), 0.45 * L1, 0.45 * L2)
+        r_ = t * math.tan(th / 2)
+        p1 = [c[i] + u1[i] * t for i in range(3)]
+        p2 = [c[i] + u2[i] * t for i in range(3)]
+        bis, _l = norm([u1[i] + u2[i] for i in range(3)])
+        ctr = [c[i] + bis[i] * (r_ / math.sin(th / 2)) for i in range(3)]
+        sweep = math.pi - th
+        nseg = max(2, int(math.ceil(sweep / (math.pi / 8))))
+        e1, _l = norm(sub(p1, ctr))
+        e2, _l = norm(sub(p2, ctr))
+        arc = []
+        for j in range(nseg + 1):                           # slerp between the two radii
+            f = j / nseg
+            w1 = math.sin((1 - f) * sweep) / math.sin(sweep)
+            w2 = math.sin(f * sweep) / math.sin(sweep)
+            arc.append(tuple(ctr[i] + (e1[i] * w1 + e2[i] * w2) * r_ for i in range(3)))
+        arcs.append(arc)
+    for arc in arcs:
+        out_pts += arc
+    if not closed:
+        out_pts.append(P[-1])
+    else:
+        out_pts.append(out_pts[0])
     n = 0
-    for i in range(len(pts)):
-        n += _bar(mesh, pts[i], pts[(i + 1) % len(pts)], dia_mm)
-    return n
+    for p, q in zip(out_pts, out_pts[1:]):
+        n += _bar(mesh, p, q, dia_mm)
+    return min(n, 1)
 
 
-def _stirrup(mesh, pts, dia_mm, corner=3):
-    """A closed stirrup / tie with its two 135° seismic hooks at ``corner`` (มยผ. 1103-52: 6 d, at least
-    75 mm, bent into the core along the diagonal — owner, 2 Dec «เหล็กปลอก … ให้งอ 135 องศา»)."""
-    n = _ring(mesh, pts, dia_mm)
-    c = pts[corner % 4]
-    p1, p2 = pts[(corner + 1) % 4], pts[(corner - 1) % 4]
+def _ring(mesh, pts, dia_mm):
+    """A closed tie / stirrup through the corner points, its corners bent round."""
+    return _poly(mesh, pts, dia_mm, closed=True)
 
+
+def _stirrup(mesh, pts, dia_mm, corner=3, bar_mm=12.0):
+    """A closed stirrup / tie round the main bars, with its two 135° seismic hooks at ``corner`` (owner,
+    2 Dec «เหล็กปลอกทุกชนิด ต้องรัดอยู่ด้านนอกเหล็กยืน และงอ 135 องศาตามมาตรฐาน»).
+
+    ``pts`` are the four corner bars' centres: the tie runs round the OUTSIDE of them — its centre line a
+    bar radius plus a tie radius out from them — and at the hook corner both ends wrap the corner bar and
+    run into the core along the diagonal (135° from the legs), 6 d long and at least 75 mm (มยผ. 1103-52 /
+    ACI 318 ข้อ 25.3.2), the two tails side by side."""
     def unit(p, q):
         v = [q[i] - p[i] for i in range(3)]
         L = math.sqrt(sum(x * x for x in v)) or 1.0
         return [x / L for x in v]
-    u1, u2 = unit(c, p1), unit(c, p2)
+    off = (bar_mm + dia_mm) / 2000.0                     # bar radius + tie radius
+    ring = []
+    for k in range(4):
+        c = pts[k]
+        u1, u2 = unit(c, pts[(k + 1) % 4]), unit(c, pts[(k - 1) % 4])
+        ring.append(tuple(c[i] - (u1[i] + u2[i]) * off for i in range(3)))
+    n = _ring(mesh, ring, dia_mm)
+    k = corner % 4
+    c = pts[k]                                           # the corner bar the hooks wrap
+    u1, u2 = unit(c, pts[(k + 1) % 4]), unit(c, pts[(k - 1) % 4])
     dg = [u1[i] + u2[i] for i in range(3)]
     Ld = math.sqrt(sum(x * x for x in dg)) or 1.0
     dg = [x / Ld for x in dg]
+    side = [u1[i] - u2[i] for i in range(3)]
+    Ls = math.sqrt(sum(x * x for x in side)) or 1.0
+    side = [x / Ls for x in side]
     tail = max(6 * dia_mm / 1000.0, 0.075)
-    r = 1.5 * dia_mm / 1000.0
-    for u in (u1, u2):
-        a = tuple(c[i] + u[i] * r for i in range(3))
-        n += _bar(mesh, a, tuple(a[i] + dg[i] * tail for i in range(3)), dia_mm)
+    rb, rt = bar_mm / 2000.0, dia_mm / 2000.0
+    for sg in (1, -1):
+        # from the leg, round the bar (the bend) and on along the diagonal into the core
+        leg_end = tuple(c[i] - (u1[i] + u2[i]) * off + (u1 if sg > 0 else u2)[i] * (rb + rt) * 2.2
+                        for i in range(3))
+        start = tuple(c[i] + dg[i] * (rb + rt) + side[i] * sg * rt for i in range(3))
+        n += _poly(mesh, [leg_end, start, tuple(start[i] + dg[i] * tail for i in range(3))], dia_mm)
     return n
 
 
@@ -111,11 +195,11 @@ def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, u
         per = R.column_bar_points(b, h, cover, main.n)      # corners first, then the faces evenly
         for px, py in per:
             l_ = math.hypot(px, py) or 1.0
+            path = []
             if foot is not None:                      # down onto the footing mesh, 90° outwards
                 zf, hook = foot
                 zb = zf + main.d / 1000.0
-                n += _bar(mesh_m, (x + px, y + py, zb),
-                          (x + px + px / l_ * hook, y + py + py / l_ * hook, zb), main.d)
+                path.append((x + px + px / l_ * hook, y + py + py / l_ * hook, zb))
             else:
                 zb = z0
             zt = z1 - 0.02
@@ -123,10 +207,10 @@ def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, u
                 zt = z1 + up                          # lapped into the column above
             elif up is not None and up < 0:
                 zt = z1 - 0.05                        # under the roof beam's top bars
-            n += _bar(mesh_m, (x + px, y + py, zb), (x + px, y + py, zt), main.d)
+            path += [(x + px, y + py, zb), (x + px, y + py, zt)]
             if up is not None and up < 0:             # the top: 90° hook inwards into the beam
-                n += _bar(mesh_m, (x + px, y + py, zt),
-                          (x + px - px / l_ * (-up), y + py - py / l_ * (-up), zt), main.d)
+                path.append((x + px - px / l_ * (-up), y + py - py / l_ * (-up), zt))
+            n += _poly(mesh_m, path, main.d)          # one bar, its bends round
     if tie:
         s = tie.s or 0.15
         z = (foot[0] + 0.10) if foot is not None else z0 + 0.05
@@ -134,7 +218,8 @@ def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, u
         k_ = 0
         while z < z1 - 0.03:
             n += _stirrup(mesh_t, [(x - cx, y - cy, z), (x + cx, y - cy, z), (x + cx, y + cy, z),
-                                   (x - cx, y + cy, z)], tie.d, corner=k_ % 4)   # hooks staggered round
+                                   (x - cx, y + cy, z)], tie.d, corner=k_ % 4,   # hooks staggered round
+                          bar_mm=main.d if main else 12.0)
             k_ += 1
             for (ax, ay), (bx, by) in cross:                 # ปลอกกากบาท through the middle bars
                 n += _bar(mesh_t, (x + ax, y + ay, z + 0.005), (x + bx, y + by, z + 0.005), tie.d)
@@ -159,8 +244,11 @@ def rebar_groups(data) -> list:
         for c in items:
             sp = lib.get(c["mark"]) or {}
             b, h = float(sp.get("b", 0.2)), float(sp.get("h", sp.get("b", 0.2)))
-            cv = R.cover_of(sp, "column" if role == "column" else "stump") + 0.006
             main = R.parse_bar(sp.get("main"))
+            tie_ = R.parse_bar(sp.get("tie"))
+            # the bars' centres in from the face by the cover, the tie and half the bar: the tie outside them
+            cv = R.cover_of(sp, "column" if role == "column" else "stump") + \
+                ((tie_.d if tie_ else 6) + (main.d if main else 12) / 2) / 1000.0
             foot = None
             f = feet.get((round(c["x"], 3), round(c["y"], 3))) if role == "stump" else None
             if f is not None and main:
@@ -200,7 +288,9 @@ def rebar_groups(data) -> list:
     for e in E["beams"]:
         sp = lib.get(e["mark"]) or {}
         b, h = float(sp.get("b", 0.2)), float(sp.get("h", 0.4))
-        cv = R.cover_of(sp, "beam") + 0.006
+        st_ = R.parse_bar(sp.get("stir"))
+        mb_ = max((b_.d for b_ in (R.parse_bar(sp.get("top")), R.parse_bar(sp.get("bot"))) if b_), default=12)
+        cv = R.cover_of(sp, "beam") + ((st_.d if st_ else 6) + mb_ / 2) / 1000.0   # bars inside the stirrup
         (x0, y0), (x1, y1) = e["p0"], e["p1"]
         L = math.hypot(x1 - x0, y1 - y0)
         if L < 0.1:
@@ -220,11 +310,9 @@ def rebar_groups(data) -> list:
                 off = -b / 2 + cv + (b - 2 * cv) * (i / (bar.n - 1) if bar.n > 1 else 0.5)
                 a_ = (x0 + nx * off - (ux * ext if out0 else 0), y0 + ny * off - (uy * ext if out0 else 0), z)
                 b_ = (x1 + nx * off + (ux * ext if out1 else 0), y1 + ny * off + (uy * ext if out1 else 0), z)
-                n += _bar(mm, a_, b_, bar.d)
-                if out0:
-                    n += _bar(mm, a_, (a_[0], a_[1], z + leg), bar.d)
-                if out1:
-                    n += _bar(mm, b_, (b_[0], b_[1], z + leg), bar.d)
+                path = ([(a_[0], a_[1], z + leg)] if out0 else []) + [a_, b_] + \
+                    ([(b_[0], b_[1], z + leg)] if out1 else [])
+                n += _poly(mm, path, bar.d)
         st = R.parse_bar(sp.get("stir"))
         if st:
             zone, s_end = R.end_stirrups(sp)
@@ -235,7 +323,9 @@ def rebar_groups(data) -> list:
                 px, py = x0 + ux * t, y0 + uy * t
                 hw = b / 2 - cv
                 n += _stirrup(mt, [(px - nx * hw, py - ny * hw, zb), (px + nx * hw, py + ny * hw, zb),
-                                (px + nx * hw, py + ny * hw, zt), (px - nx * hw, py - ny * hw, zt)], st.d)
+                                (px + nx * hw, py + ny * hw, zt), (px - nx * hw, py - ny * hw, zt)], st.d,
+                              bar_mm=max((b_.d for b_ in (R.parse_bar(sp.get("top")), R.parse_bar(sp.get("bot")))
+                                          if b_), default=12.0))
                 t += s_end if (t < zone or t > L - zone) else s_mid
     # บันได (owner, 2 Dec): the stairs' bars as designed (ST.bar_pieces) — and the porch steps'
     from core import wanic_stair as ST_
@@ -244,16 +334,14 @@ def rebar_groups(data) -> list:
     ns_ = 0
     for pc in ST_.bar_pieces(data) + PO_.bar_pieces(data):
         for path in pc["paths"]:
-            for p_, q_ in zip(path, path[1:]):
-                ns_ += _bar(ms_, p_, q_, pc["bar"].d)
+            ns_ += _poly(ms_, path, pc["bar"].d)
     if ns_:
         out.append(_group(ms_, "stair_bars", "บันได", "เหล็กเสริมบันได", COLORS["main"]))
     # คานอิสระ / คานยื่น (owner, 1 Dec): the same bars as a normal beam's (FR.beam_bar_pieces)
     from core import wanic_free as FR
     for pc in FR.beam_bar_pieces(data):
         for path in pc["paths"]:
-            for p_, q_ in zip(path, path[1:]):
-                n += _bar(mm, p_, q_, pc["bar"].d)
+            n += _poly(mm, path, pc["bar"].d)
         for ring in pc["rings"]:
             n += _stirrup(mt, ring, pc["bar"].d)
     if n:
@@ -278,16 +366,12 @@ def rebar_groups(data) -> list:
         for i in range(nx_):
             px = x - w / 2 + cv + (w - 2 * cv) * (i / (nx_ - 1) if nx_ > 1 else 0.5)
             ya, yb = y - l_ / 2 + cv, y + l_ / 2 - cv
-            n += _bar(mm, (px, ya, z), (px, yb, z), bar.d)
-            n += _bar(mm, (px, ya, z), (px, ya, z + up), bar.d)
-            n += _bar(mm, (px, yb, z), (px, yb, z + up), bar.d)
+            n += _poly(mm, [(px, ya, z + up), (px, ya, z), (px, yb, z), (px, yb, z + up)], bar.d)
         z2 = z + bar.d / 1000.0
         for j in range(ny_):
             py = y - l_ / 2 + cv + (l_ - 2 * cv) * (j / (ny_ - 1) if ny_ > 1 else 0.5)
             xa, xb = x - w / 2 + cv, x + w / 2 - cv
-            n += _bar(mm, (xa, py, z2), (xb, py, z2), bar.d)
-            n += _bar(mm, (xa, py, z2), (xa, py, z2 + up), bar.d)
-            n += _bar(mm, (xb, py, z2), (xb, py, z2 + up), bar.d)
+            n += _poly(mm, [(xa, py, z2 + up), (xa, py, z2), (xb, py, z2), (xb, py, z2 + up)], bar.d)
         # เหล็กรัดรอบ (as S-09): a ring round the turned-up ends, half way up
         rc = cv - 0.012
         zr = z + up * 0.6
@@ -337,8 +421,7 @@ def rebar_groups(data) -> list:
         while x <= x1 - c + 1e-6 and k < 400:
             if "y" in bent and i_ % 2 == 1 and (i_ // 2) < bent["y"]["nb"]:   # คอม้า, every other bar
                 pts = [(x, y0 + u, zs + zz) for u, zz in bent["y"]["shape"]]
-                for p_, q_ in zip(pts, pts[1:]):
-                    n += _bar(mm, p_, q_, bar.d)
+                n += _poly(mm, pts, bar.d)
             else:
                 n += _bar(mm, (x, y0 + c, z), (x, y1 - c, z), bar.d)
             x += bar.s
@@ -349,8 +432,7 @@ def rebar_groups(data) -> list:
         while y <= y1 - c + 1e-6 and k < 800:
             if "x" in bent and i_ % 2 == 1 and (i_ // 2) < bent["x"]["nb"]:
                 pts = [(x0 + u, y, zs + zz + bar.d / 1000.0) for u, zz in bent["x"]["shape"]]
-                for p_, q_ in zip(pts, pts[1:]):
-                    n += _bar(mm, p_, q_, bar.d)
+                n += _poly(mm, pts, bar.d)
             else:
                 n += _bar(mm, (x0 + c, y, z + bar.d / 1000.0), (x1 - c, y, z + bar.d / 1000.0), bar.d)
             y += bar.s
@@ -374,9 +456,7 @@ def rebar_groups(data) -> list:
             px, py = a[0] + ux * t, a[1] + uy * t
             q0 = (px - nrm[0] * bw_ / 2, py - nrm[1] * bw_ / 2, zt)
             q1 = (px + nrm[0] * Lin, py + nrm[1] * Lin, zt)
-            nt += _bar(mt_, q0, q1, bar.d)
-            if hooked:
-                nt += _bar(mt_, q0, (q0[0], q0[1], zt - R.hook_90(bar)), bar.d)
+            nt += _poly(mt_, ([(q0[0], q0[1], zt - R.hook_90(bar))] if hooked else []) + [q0, q1], bar.d)
     if n:
         out.append(_group(mm, "slab_mesh", "พื้น", "เหล็กเสริมพื้น", COLORS["mesh"]))
     if nt:
@@ -387,4 +467,4 @@ def rebar_groups(data) -> list:
 
 
 #: the built concrete kinds that hold bars (made see-through while the bars show)
-CONCRETE_KINDS = ("footing", "stump", "column", "beam", "slab", "stair")
+CONCRETE_KINDS = ("footing", "stump", "column", "beam", "slab", "stair", "porch_step")
