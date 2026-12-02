@@ -3585,16 +3585,21 @@ class BuildingPanel(QWidget):
             m.addAction("🏠 เฉพาะหลังคา", lambda: _safe(self, lambda: self.build(("roof",))))
             m.exec(self.build_btn.mapToGlobal(at))
         self.build_btn.customContextMenuRequested.connect(_build_menu)
+        # owner, 2 Dec: «สร้าง/อัปเดตโมเดล … ให้สร้างเฉพาะโมเดลที่สร้างขึ้นมาใหม่ เพื่อให้การรันเร็วขึ้น»
+        self.update_btn = btn("⚡ อัปเดตเฉพาะส่วนที่เปลี่ยน",
+                              "หลังจากสร้างโมเดลแล้ว: คงชิ้นที่ไม่เปลี่ยนไว้ในโมเดล ลบเฉพาะชิ้นที่เปลี่ยน/หายไป "
+                              "และสร้างเฉพาะชิ้นใหม่ — เร็วกว่าสร้างใหม่ทั้งหลัง",
+                              lambda: self.build(("structure", "roof"), incremental=True), 1, 0, "#3E8E5F")
         btn("▦ สร้างผังจากกริด…", "กำหนดระยะแกน 1-2-3 / A-B-C และจำนวนชั้น — ห้องทุกช่อง เสาทุกจุดตัด "
             "คานตามแนวกริด (เหมือนปุ่ม «โหมดกริด» ในแท็บ คสล.)", self.open_grid, 0, 1, "#2E6E7E")
         btn("📊 BOQ ตามหลักเกณฑ์ 2569…",
             "ถอดปริมาณตามหลักเกณฑ์กรมบัญชีกลาง (เผื่อตามมาตรฐาน ค่าแรง ว480) "
-            "แล้วส่งเข้า ปร.1–ปร.4 · ประมาณราคาเอกชน 8 หมวด อยู่ในหน้าต่างนี้", None, 1, 0, "#7B3FA0",
+            "แล้วส่งเข้า ปร.1–ปร.4 · ประมาณราคาเอกชน 8 หมวด อยู่ในหน้าต่างนี้", None, 2, 0, "#7B3FA0",
             menu=(("📊 BOQ ตามหลักเกณฑ์ 2569 (ปร.1–ปร.4 · ราคาเอกชน 8 หมวด)…", self.open_boq),
                   ("🔌 งานระบบรายห้อง (ไฟฟ้า แอร์ น้ำอุ่น ขนาดสาย)…", self.open_mep),
                   ("💰 ผูกรายการราคากับชิ้นส่วนโมเดล (แท็บ ถอดปริมาณ)", self.send_rates)))
         btn("📐 ส่งออกแบบ…",
-            "แบบก่อสร้างจากโมเดล กระดาษ A3 พร้อมตารางชื่อแบบ (PDF / DXF)", None, 1, 1, "#8A5A00",
+            "แบบก่อสร้างจากโมเดล กระดาษ A3 พร้อมตารางชื่อแบบ (PDF / DXF)", None, 2, 1, "#8A5A00",
             menu=(("📐 แบบก่อสร้างครบชุด 2D (A · S · SN · EE · M)…", self.open_drawings),
                   ("🧾 แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ…", self.open_drawings_takeoff),
                   ("✂ รูปตัดอาคาร (แนว X / แนว Y)…", self.export_sections),
@@ -5515,7 +5520,25 @@ class BuildingPanel(QWidget):
             QTimer.singleShot(0, self.refresh)
 
     # ---- building -------------------------------------------------------------------
-    def build(self, parts):
+    @staticmethod
+    def _fingerprint(g) -> tuple:
+        """What a built piece is: its name, kind, colour and every vertex (mm) — the same piece built again
+        has the same fingerprint, a changed one does not."""
+        import hashlib
+        h = hashlib.blake2b(digest_size=16)
+        h.update(str(getattr(g, "name", "")).encode())
+        h.update(str(((g.ext or {}).get(B.EXT_KEY) or {}).get("kind", "")).encode())
+        h.update(str((getattr(g, "material", None) or {}).get("color", "")).encode())
+        mesh = getattr(g, "mesh", None)
+        if mesh is not None:
+            for v in getattr(mesh, "vertices", []) or []:
+                p_ = v.position
+                h.update(f"{round(p_.x() * 1000)},{round(p_.y() * 1000)},{round(p_.z() * 1000)};".encode())
+        for ch in getattr(g, "children", []) or []:
+            h.update(BuildingPanel._fingerprint(ch)[0].encode())
+        return (h.hexdigest(),)
+
+    def build(self, parts, incremental=False):
         from core.history import (CompoundCommand, DeleteGroupCommand,
                                   InsertGroupCommand)
         d = self.data()
@@ -5535,6 +5558,22 @@ class BuildingPanel(QWidget):
             return
         mode = B.settings_of(d).get("layer_mode", "name")
         by_layer = B.assign_layers(groups, mode)
+        kept = 0
+        if incremental and old:
+            # keep what is built already and has not changed; take out the changed and the gone, add the new
+            have: dict = {}
+            for g in old:
+                have.setdefault(self._fingerprint(g), []).append(g)
+            fresh = []
+            for g in groups:
+                lst = have.get(self._fingerprint(g))
+                if lst:
+                    lst.pop()
+                    kept += 1
+                else:
+                    fresh.append(g)
+            old = [g for lst in have.values() for g in lst]
+            groups = fresh
         stale = {g.layer for g in old if getattr(g, "layer", None)}
         cmds = [DeleteGroupCommand(g) for g in old]
         cmds += [InsertGroupCommand(g) for g in groups]
@@ -5548,7 +5587,10 @@ class BuildingPanel(QWidget):
         vp.update()
         stack, skipped = B.stacked(d)
         msg = (f"สร้างเสร็จ {len(stack)} ชั้น — {B.summary(count)}"
-               + (f" (แทนของเดิม {len(old)} ชิ้น)" if old else ""))
+               + (f" (แทนของเดิม {len(old)} ชิ้น)" if old and not incremental else ""))
+        if incremental:
+            msg = (f"อัปเดตเฉพาะส่วนที่เปลี่ยน: คงไว้ {kept} ชิ้น · สร้างใหม่ {len(groups)} ชิ้น · "
+                   f"ลบออก {len(old)} ชิ้น")
         if skipped:
             msg += (f"\nหมายเหตุ: ข้ามชั้นที่ยังไม่มีห้อง {skipped} ชั้น — ชั้นที่มีห้อง"
                     "เรียงต่อกันจากพื้นดินขึ้นไป")

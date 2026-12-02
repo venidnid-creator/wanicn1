@@ -2107,7 +2107,7 @@ class PavementDesignDialog(QDialog):
             key = "drr-ac"
         else:
             i = self.rn_input()
-            std = V.drr_rc_standard(i.adt, i.cbr, 1) or V.drr_rc_standard(i.adt, i.cbr, 2)
+            std = V.drr_rc_standard(i.adt, i.cbr, 2 if getattr(i, "subbase_kind", "") == "crushed" else 1)
             key = "drr-rc"
         if not std:
             QMessageBox.information(self, "แบบมาตรฐาน ทช.",

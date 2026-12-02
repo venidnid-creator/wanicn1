@@ -917,3 +917,21 @@ def test_a_free_beam_stops_at_the_face_of_the_beam_it_meets():
     h = panel.data()["free"]["beams"][-1]
     assert abs(h["pts"][0][0] - hb) < 1e-9 and abs(h["pts"][1][0] - (2.4 - hb)) < 1e-9
     assert h["drawn"][1][0] == 2.4
+
+
+def test_incremental_update_keeps_the_unchanged_pieces():
+    """«อัปเดตเฉพาะส่วนที่เปลี่ยน»: the same model built again matches piece for piece; a changed
+    room only changes some pieces, the rest keep their fingerprint."""
+    from collections import Counter
+    from plugins.wanic_building import BuildingPanel
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 3.0], 2)
+    fp = BuildingPanel._fingerprint
+    a, _c = B.build(d, ("structure", "roof"))
+    b, _c = B.build(d, ("structure", "roof"))
+    assert Counter(fp(g) for g in a) == Counter(fp(g) for g in b)
+    d["settings"]["roof"] = "hip" if d["settings"].get("roof") != "hip" else "gable"
+    c, _c = B.build(d, ("structure", "roof"))
+    same = sum((Counter(fp(g) for g in a) & Counter(fp(g) for g in c)).values())
+    assert 0 < same < len(c)

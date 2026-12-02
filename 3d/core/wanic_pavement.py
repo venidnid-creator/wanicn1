@@ -499,7 +499,7 @@ def design_rn29(inp: RNInput) -> RNResult:
         warn.append("Road Note 29 กำหนดคอนกรีต fc′ ≥ 280 กก./ตร.ซม. (ลูกบาศก์)")
     return RNResult(inp, lf, per_day, gsum, cum, vef_rows, esa_rows, esa, mm, slab, soil,
                     need, subbase, as_l, as_t, st_l, st_t, rn29_steel_kg(msa),
-                    joints_for(slab), drr_rc_standard(inp.adt, inp.cbr), warn)
+                    joints_for(slab), drr_rc_standard(inp.adt, inp.cbr, 2 if inp.subbase_kind == "crushed" else 1), warn)
 
 
 # --------------------------------------------------------------------------------------------
@@ -566,6 +566,72 @@ def drr_rc_standard(adt: float, cbr: float, kind: int = 1) -> Optional[dict]:
         layers.append(("ชั้นวัสดุคัดเลือก ก", sel))
     return {"sheet": "ทถ-2-201(1)" if kind == 1 else "ทถ-2-201(2)", "slab": slab,
             "adt": _adt, "cbr": c, "layers": layers}
+
+
+def drr_rc_tables_html(adt: float = None, cbr: float = None) -> str:
+    """The DRR concrete-road sets in full (owner, 2 Dec: «การเปรียบเทียบ ให้ใช้ ถนน คสล. ของ ทช.
+    มาเปรียบเทียบ»): ทถ-2-201(1) and ทถ-2-201(2) — every row, the job's own row highlighted."""
+    c = _cbr_class(cbr) if cbr else None
+    out = ["<h3>แบบมาตรฐาน ทช. ถนนคอนกรีตเสริมเหล็ก ทั้งชุด (หน่วย ซม.)</h3>"]
+    for kind, title, table in ((1, "ทถ-2-201(1) ประเภทที่ 1 — ชั้นรองพื้นทางลูกรัง + ทรายรองพื้น 10 ซม.", DRR_RC1),
+                               (2, "ทถ-2-201(2) ประเภทที่ 2 — ชั้นพื้นทางหินคลุก + ทรายรองพื้น 5 ซม.", DRR_RC2)):
+        pick = drr_rc_standard(adt, cbr, kind) if adt else None
+        out.append(f"<b>{title}</b><table class='t'><tr><th>ADT ไม่เกิน (คัน/วัน)</th><th>CBR ดินคันทาง</th>"
+                   "<th>ผิว คสล.</th>" + ("<th>พื้นทางหินคลุก</th>" if kind == 2 else "")
+                   + "<th>รองพื้นทาง</th><th>วัสดุคัดเลือก ก</th></tr>")
+        for slab, upto, by_cbr in table:
+            for cb in sorted(by_cbr):
+                v = by_cbr[cb]
+                sel, sub = v[0], v[1]
+                mine = bool(pick) and upto == pick["adt"] and cb == pick["cbr"]
+                st = " style='background:#fde68a'" if mine else ""
+                cbr_txt = (f"{cb}–{cb + 1.9:g} %" if cb < 8 else f"{cb}+ %") if len(by_cbr) > 1 else "ทุกค่า ≥ 4 %"
+                out.append(f"<tr{st}><td align='right'>{upto:,}</td><td>{cbr_txt}</td>"
+                           f"<td align='right'>{slab * 100:g}</td>"
+                           + (f"<td align='right'>{v[2] * 100:g}</td>" if kind == 2 else "")
+                           + f"<td align='right'>{sub * 100:g}</td>"
+                           f"<td align='right'>{(f'{sel * 100:g}' if sel else '-')}</td></tr>")
+        out.append("</table>")
+    out.append("<p style='font-size:9pt'>ที่มา: แบบมาตรฐานงานทาง กรมทางหลวงชนบท (ทถ-2-201(1), ทถ-2-201(2), "
+               "รอยต่อและเหล็กเสริม ทถ-2-202) — แถวสีเหลืองคือแถวที่ตรงกับปริมาณจราจรและ CBR ของงานนี้</p>")
+    return "".join(out)
+
+
+def rn29_vs_drr_html(res) -> str:
+    """Road Note 29's result beside the DRR concrete road for the same traffic and subgrade, layer by
+    layer, with a verdict for each (the design must be no thinner than the standard sheet)."""
+    i = res.inp
+    kind = 2 if getattr(i, "subbase_kind", "") == "crushed" else 1
+    std = drr_rc_standard(i.adt, i.cbr, kind)
+    if not std:
+        return ("<h3>3. เทียบแบบมาตรฐาน ทช. ถนน คสล. (ทถ-2-201)</h3>"
+                f"<p style='color:#b45309'>⚠ ADT {i.adt:,.0f} คัน/วัน เกินช่วงตารางแบบมาตรฐาน ทช. — "
+                "ใช้ผลการคำนวณ Road Note 29 เป็นหลัก</p>" + drr_rc_tables_html(i.adt, i.cbr))
+    mine = rn29_layers(res)
+
+    def find(word, layers):
+        return next((t for n, t in layers if word in n), 0.0)
+
+    rows = [("ผิวทางคอนกรีต", "คอนกรีต"), ("ทรายรองพื้น", "ทรายรองพื้น"), ("พื้นทางหินคลุก", "พื้นทางหินคลุก"),
+            ("ชั้นรองพื้นทาง", "รองพื้นทาง"), ("วัสดุคัดเลือก ก", "คัดเลือก")]
+    h = [f"<h3>3. เทียบแบบมาตรฐาน ทช. ถนน คสล. {std['sheet']}</h3>"
+         "<p class='ex'>ออกแบบด้วยวิธี Road Note 29 แล้วเทียบกับแบบมาตรฐานถนนคอนกรีตเสริมเหล็กของ"
+         f"กรมทางหลวงชนบท แถวที่ ADT ≤ {std['adt']:,} คัน/วัน · CBR {std['cbr']}% — ความหนาที่ออกแบบต้อง"
+         "ไม่น้อยกว่าแบบมาตรฐาน ถ้าน้อยกว่าให้พิจารณาเพิ่มตามแบบ ทช.</p>"
+         "<table class='t'><tr><th>ชั้นทาง</th><th>Road Note 29 (ซม.)</th><th>ทช. (ซม.)</th><th>ผล</th></tr>"]
+    for label, word in rows:
+        a = find(word, mine)
+        b = find(word, std["layers"])
+        if not a and not b:
+            continue
+        verdict = ("<span style='color:#15803d'>ตรงตามแบบ ทช.</span>" if abs(a - b) < 1e-6 else
+                   "<span style='color:#15803d'>หนากว่าแบบ ทช.</span>" if a > b else
+                   "<span style='color:#b91c1c'>บางกว่าแบบ ทช.</span>")
+        h.append(f"<tr><td>{label}</td><td align='right'>{(f'{a * 100:g}' if a else '-')}</td>"
+                 f"<td align='right'>{(f'{b * 100:g}' if b else '-')}</td><td>{verdict}</td></tr>")
+    h.append("</table>")
+    h.append(drr_rc_tables_html(i.adt, i.cbr))
+    return "".join(h)
 
 
 def drr_tables_html(adt: float = None, cbr: float = None) -> str:
@@ -901,10 +967,7 @@ def rn29_report(res: RNResult, project: str = "", signer=SIGNER, images: bool = 
         h.append(f"<br>ตาราง Temperature steel (หนา {ts['slab']} ซม.): ตามยาว {ts['long']} "
                  f"({ts['long_area']} มม.²/ม.) · ตามขวาง ช่องกว้าง {ts['lane']:g} ม. {ts['trans']} "
                  f"({ts['trans_area']} มม.²/ม.)")
-    if res.standard:
-        s = res.standard
-        h.append(f"<h3>3. เทียบแบบมาตรฐาน ทช. {s['sheet']}</h3>ADT ≤ {s['adt']:,} คัน/วัน, CBR {s['cbr']}% → "
-                 + " · ".join(f"{n} {t * 100:g} ซม." for n, t in s["layers"]))
+    h.append(rn29_vs_drr_html(res))
     for w in res.warnings:
         h.append(f"<p style='color:#b45309'>⚠ {w}</p>")
     h.append(f"<p><b>สรุป: {_ok(res.ok)}</b></p>")
