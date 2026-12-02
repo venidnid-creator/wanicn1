@@ -31,7 +31,8 @@ def test_scale_figure_left_of_origin_and_175():
         assert abs(anchor_x + 0.65) < 1e-6         # 65 cm left of the origin
         assert abs(anchor_y + 0.60) < 1e-6         # 60 cm toward the viewer
         assert min(zs) == 0.0                      # feet on the ground
-        assert abs(max(zs) - 1.70) < 1e-6          # the reference height
+        # the reference height: the owner 1.70 m, his picture 1.90 m with the RTK rover beside him
+        assert abs(max(zs) - 1.90) < 1e-6
     finally:
         win._saved_version = win.viewport.scene.version
         win.close()
