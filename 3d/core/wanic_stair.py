@@ -303,3 +303,97 @@ def advice_for(m, res_all, data) -> list:
                 return tips
             return suggest(dz["st"], s, b_)[2]
     return []
+
+
+# ---- เหล็กเสริมบันได (owner, 2 Dec: «แก้ไขบันไดให้มีเหล็กเสริมตามหลักวิศวกรรม») -----------------------
+
+def bar_pieces(data) -> list:
+    """Every stair's bars as built (the standard stair detail, the bars of its design ``st["bars"]`` /
+    ``st["temp"]``): [{"stair", "label", "bar" (R.Bar), "shape", "length", "count", "paths"
+    [[(x, y, z)…]]}] —
+    - main bars along each flight at the soffit, anchored 0.30 m into the floor / beam at the foot and
+      into the landing / floor at the head, turned to run level there;
+    - top bars over each support (Ln/4 along the slope + 0.30 m anchorage) under the steps;
+    - temperature bars across the width over the main bars, at their spacing along the slope;
+    - the landing: a mat both ways at the bottom.
+    The 3-D, the BOQ and the cutting list read these."""
+    from core import wanic_building as B
+    from core import wanic_rc as R
+    s = B.settings_of(data)
+    E = B.elements(data)
+    p = params(s)
+    t = float(s["stair_t"])
+    c = 0.025
+    out = []
+    for si, e in enumerate(E["stairs"]):
+        st = e["st"]
+        lay = B.stair_layout(st, s)
+        tl = B.landing_t(lay, t)
+        z = e["floor"] * E["H"]
+        bar = R.parse_bar(st.get("bars") or p["stair_bars"])
+        temp = R.parse_bar(st.get("temp") or p["stair_temp"])
+        if not bar or not bar.s:
+            continue
+        for fi, f in enumerate(lay["flights"]):
+            (x, y), (dx, dy) = f["p0"], f["d"]
+            nx, ny = dy, -dx
+            w, L, n = f["w"], f["L"], f["n"]
+            H = n * lay["R"]
+            m = H / L if L else 0.0
+            tv = max(t * math.sqrt(1 + m * m), tl if fi < len(lay["flights"]) - 1 else 0.0)
+            zz = z + f["z0"]
+            d_ = tl if f["z0"] > 1e-6 else 0.0
+            cv = c * math.sqrt(1 + m * m)
+
+            def P(u, zr, v, x=x, y=y, dx=dx, dy=dy, nx=nx, ny=ny, zz=zz):
+                return (x + dx * u + nx * v, y + dy * u + ny * v, zz + zr)
+            zlow = -d_ + c
+            u1 = (zlow - cv + tv) / m if m else 0.0
+            zh = m * L - tv + cv                            # the main bars' level at the head
+            main = [(-0.30, zlow), (max(u1, 0.0), zlow), (L, zh), (L + 0.30, zh)]
+            cnt = R.mesh_count(w, bar.s, c)
+            vs = [-w / 2 + c + (w - 2 * c) * k / max(cnt - 1, 1) for k in range(cnt)]
+            paths = [[P(u, zr, v) for u, zr in main] for v in vs]
+            ln = sum(math.dist(a, b) for a, b in zip(main, main[1:]))
+            out.append({"stair": si, "label": f"เหล็กหลักบันได ช่วงที่ {fi + 1}", "bar": bar,
+                        "shape": "ตามแนวลาด ปลายราบ 0.30 ม. 2 ปลาย", "length": ln, "count": cnt, "paths": paths})
+            # top bars at both supports, under the steps (the line through the steps' inner corners)
+            Ls = math.hypot(L, H)
+            run = (Ls / 4) / math.sqrt(1 + m * m)             # Ln/4 along the slope, in plan
+            for which, seg in (("ล่าง", [(-0.30, -c), (0.0, -c), (run, m * run - cv)]),
+                               ("บน", [(L - run, m * (L - run) - cv), (L, H - cv), (L + 0.30, H - cv)])):
+                lp = sum(math.dist(a, b) for a, b in zip(seg, seg[1:]))
+                out.append({"stair": si, "label": f"เหล็กบนเหนือที่รองรับ ({which}) ช่วงที่ {fi + 1}", "bar": bar,
+                            "shape": "Ln/4 + ฝัง 0.30 ม.", "length": lp, "count": cnt,
+                            "paths": [[P(u, zr, v) for u, zr in seg] for v in vs]})
+            if temp and temp.s:
+                k_ = max(int((ln - 0.30) / temp.s), 1)
+                tp = []
+                for j in range(k_ + 1):
+                    sdist = 0.15 + j * temp.s                  # along the main bars' path
+                    acc = 0.0
+                    for a, b in zip(main, main[1:]):
+                        sl = math.dist(a, b)
+                        if acc + sl >= sdist:
+                            f_ = (sdist - acc) / sl
+                            q = (a[0] + (b[0] - a[0]) * f_, a[1] + (b[1] - a[1]) * f_ + bar.d / 1000.0 + 0.005)
+                            tp.append([P(q[0], q[1], -w / 2 + c), P(q[0], q[1], w / 2 - c)])
+                            break
+                        acc += sl
+                out.append({"stair": si, "label": f"เหล็กกันร้าว ช่วงที่ {fi + 1}", "bar": temp, "shape": "ตรง",
+                            "length": w - 2 * c, "count": len(tp), "paths": tp})
+        for li, ld in enumerate(lay["landings"]):
+            xs = [q[0] for q in ld["pts"]]
+            ys = [q[1] for q in ld["pts"]]
+            x0_, x1_, y0_, y1_ = min(xs), max(xs), min(ys), max(ys)
+            zb = z + ld["z"] - tl + c
+            for axis, (A0, A1, B0, B1) in (("x", (x0_, x1_, y0_, y1_)), ("y", (y0_, y1_, x0_, x1_))):
+                k_ = R.mesh_count(B1 - B0, bar.s, c)
+                ps = []
+                for j in range(k_):
+                    v = B0 + c + (B1 - B0 - 2 * c) * j / max(k_ - 1, 1)
+                    zz_ = zb + (bar.d / 1000.0 if axis == "y" else 0.0)
+                    ps.append([(A0 + c, v, zz_), (A1 - c, v, zz_)] if axis == "x" else [(v, A0 + c, zz_), (v, A1 - c, zz_)])
+                out.append({"stair": si, "label": f"ตะแกรงชานพัก แนว {axis.upper()}", "bar": bar, "shape": "ตรง",
+                            "length": A1 - A0 - 2 * c, "count": k_, "paths": ps})
+    return out

@@ -4058,11 +4058,31 @@ class BuildingPanel(QWidget):
         s = B.settings_of(d)
         H = float(s["floor_h"])
         n = len(d.get("floors") or [])
-        if home is not None and inside(a, home, 0.01) and inside(b, home, 0.01):
+        # owner, 2 Dec: «ลากเส้นแล้ว ให้มีความยาวเท่ากับคานปกติ … ลากอยู่ที่จุดไหนให้สร้าง ณ จุดนั้น» — a
+        # line whose middle is in a room is a beam of that bay: from grid line to grid line (the column
+        # lines either side of the middle, within the room), on the line where it was drawn; an end
+        # drawn a little past the room's edge does not make it a cantilever
+        if home is not None and inside(mid, home, 0.01):
+            try:
+                cols = B.elements(d)["columns"]
+            except Exception:                         # noqa: BLE001 - a plan still being drawn
+                cols = []
             if horiz:
-                a2, b2 = (float(home["x"]), a[1]), (float(home["x"]) + float(home["w"]), a[1])
+                lo_, hi_ = float(home["x"]), float(home["x"]) + float(home["w"])
+                gx = sorted({round(float(c["x"]), 4) for c in cols if lo_ - 1e-6 <= float(c["x"]) <= hi_ + 1e-6}
+                            | {round(lo_, 4), round(hi_, 4)})
+                g0 = max(v for v in gx if v <= mid[0] + 1e-6)
+                g1 = min(v for v in gx if v >= mid[0] - 1e-6 and v > g0 + 0.3) if any(
+                    v > g0 + 0.3 for v in gx) else hi_
+                a2, b2 = (g0, mid[1]), (g1, mid[1])
             else:
-                a2, b2 = (a[0], float(home["y"])), (a[0], float(home["y"]) + float(home["d"]))
+                lo_, hi_ = float(home["y"]), float(home["y"]) + float(home["d"])
+                gy = sorted({round(float(c["y"]), 4) for c in cols if lo_ - 1e-6 <= float(c["y"]) <= hi_ + 1e-6}
+                            | {round(lo_, 4), round(hi_, 4)})
+                g0 = max(v for v in gy if v <= mid[1] + 1e-6)
+                g1 = min(v for v in gy if v >= mid[1] - 1e-6 and v > g0 + 0.3) if any(
+                    v > g0 + 0.3 for v in gy) else hi_
+                a2, b2 = (mid[0], g0), (mid[0], g1)
             return self.add_free_beam(a2, b2, z=self.floor * H)
         # a cantilever: from the edge of the room it leaves, outward
         root_room = next((rm for rm in rooms if inside(a, rm, 0.01)), None)

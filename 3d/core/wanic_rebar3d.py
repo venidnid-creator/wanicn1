@@ -63,6 +63,29 @@ def _ring(mesh, pts, dia_mm):
     return n
 
 
+def _stirrup(mesh, pts, dia_mm, corner=3):
+    """A closed stirrup / tie with its two 135° seismic hooks at ``corner`` (มยผ. 1103-52: 6 d, at least
+    75 mm, bent into the core along the diagonal — owner, 2 Dec «เหล็กปลอก … ให้งอ 135 องศา»)."""
+    n = _ring(mesh, pts, dia_mm)
+    c = pts[corner % 4]
+    p1, p2 = pts[(corner + 1) % 4], pts[(corner - 1) % 4]
+
+    def unit(p, q):
+        v = [q[i] - p[i] for i in range(3)]
+        L = math.sqrt(sum(x * x for x in v)) or 1.0
+        return [x / L for x in v]
+    u1, u2 = unit(c, p1), unit(c, p2)
+    dg = [u1[i] + u2[i] for i in range(3)]
+    Ld = math.sqrt(sum(x * x for x in dg)) or 1.0
+    dg = [x / Ld for x in dg]
+    tail = max(6 * dia_mm / 1000.0, 0.075)
+    r = 1.5 * dia_mm / 1000.0
+    for u in (u1, u2):
+        a = tuple(c[i] + u[i] * r for i in range(3))
+        n += _bar(mesh, a, tuple(a[i] + dg[i] * tail for i in range(3)), dia_mm)
+    return n
+
+
 def _group(mesh, kind, mark, label, color):
     from core.group import Group
     for e in getattr(mesh, "edges", []) or []:
@@ -108,9 +131,11 @@ def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, u
         s = tie.s or 0.15
         z = (foot[0] + 0.10) if foot is not None else z0 + 0.05
         cross = R.column_cross_ties(b, h, cover, main) if main else []
+        k_ = 0
         while z < z1 - 0.03:
-            n += _ring(mesh_t, [(x - cx, y - cy, z), (x + cx, y - cy, z), (x + cx, y + cy, z),
-                                (x - cx, y + cy, z)], tie.d)
+            n += _stirrup(mesh_t, [(x - cx, y - cy, z), (x + cx, y - cy, z), (x + cx, y + cy, z),
+                                   (x - cx, y + cy, z)], tie.d, corner=k_ % 4)   # hooks staggered round
+            k_ += 1
             for (ax, ay), (bx, by) in cross:                 # ปลอกกากบาท through the middle bars
                 n += _bar(mesh_t, (x + ax, y + ay, z + 0.005), (x + bx, y + by, z + 0.005), tie.d)
             z += s
@@ -209,9 +234,20 @@ def rebar_groups(data) -> list:
             while t < L - 0.03:
                 px, py = x0 + ux * t, y0 + uy * t
                 hw = b / 2 - cv
-                n += _ring(mt, [(px - nx * hw, py - ny * hw, zb), (px + nx * hw, py + ny * hw, zb),
+                n += _stirrup(mt, [(px - nx * hw, py - ny * hw, zb), (px + nx * hw, py + ny * hw, zb),
                                 (px + nx * hw, py + ny * hw, zt), (px - nx * hw, py - ny * hw, zt)], st.d)
                 t += s_end if (t < zone or t > L - zone) else s_mid
+    # บันได (owner, 2 Dec): the stairs' bars as designed (ST.bar_pieces) — and the porch steps'
+    from core import wanic_stair as ST_
+    from core import wanic_porch as PO_
+    ms_ = Mesh()
+    ns_ = 0
+    for pc in ST_.bar_pieces(data) + PO_.bar_pieces(data):
+        for path in pc["paths"]:
+            for p_, q_ in zip(path, path[1:]):
+                ns_ += _bar(ms_, p_, q_, pc["bar"].d)
+    if ns_:
+        out.append(_group(ms_, "stair_bars", "บันได", "เหล็กเสริมบันได", COLORS["main"]))
     # คานอิสระ / คานยื่น (owner, 1 Dec): the same bars as a normal beam's (FR.beam_bar_pieces)
     from core import wanic_free as FR
     for pc in FR.beam_bar_pieces(data):
@@ -219,7 +255,7 @@ def rebar_groups(data) -> list:
             for p_, q_ in zip(path, path[1:]):
                 n += _bar(mm, p_, q_, pc["bar"].d)
         for ring in pc["rings"]:
-            n += _ring(mt, ring, pc["bar"].d)
+            n += _stirrup(mt, ring, pc["bar"].d)
     if n:
         out.append(_group(mm, "beam_main", "คาน", "เหล็กบน-ล่างคาน", COLORS["main"]))
         out.append(_group(mt, "beam_stir", "คาน", "เหล็กปลอกคาน", COLORS["tie"]))

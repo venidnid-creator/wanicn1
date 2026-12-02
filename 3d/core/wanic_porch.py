@@ -215,3 +215,47 @@ def members(data) -> list:
             if g_ is not None:
                 out.append(g_)
     return out
+
+
+#: the steps' bars (owner, 2 Dec «บันไดให้มีเหล็กเสริมตามหลักวิศวกรรม»): a mat in every tread, 5 cm under it
+STEP_BARS = "RB9@0.20"
+
+
+def bar_pieces(data) -> list:
+    """The porch steps' bars: in every tread a mat both ways 0.05 m under the top — two bars along the
+    step, cross bars at ``STEP_BARS`` spacing over the going — [{"label", "bar", "shape", "length",
+    "count", "paths"}], the ground floor at z 0 as :func:`members`. The 3-D, the BOQ and the cutting
+    list read these."""
+    from core import wanic_building as B
+    from core import wanic_rc as R
+    lift = B.floor_lift(B.settings_of(data))
+    bar = R.parse_bar(STEP_BARS)
+    out = []
+    for p in porch_of(data):
+        st = p["steps"]
+        if not st:
+            continue
+        (mx, my), u, nrm = _step_frame(st)
+        sgn = 1.0 if (-u[1] * nrm[0] + u[0] * nrm[1]) > 0 else -1.0
+        nv = (-u[1], u[0])
+        n, R_, g, w = st["n"], st["R"], st["g"], st["w"]
+
+        def W(xx, dd, zz):
+            return (mx + u[0] * xx + nv[0] * dd, my + u[1] * xx + nv[1] * dd, zz)
+        along, across = [], []
+        c = 0.05
+        for j in range(1, n):
+            a0, a1 = sorted((sgn * (j - 1) * g, sgn * j * g))
+            zt = -j * R_ - 0.05
+            for dd in (a0 + c, a1 - c):
+                along.append([W(-w / 2 + c, dd, zt), W(w / 2 - c, dd, zt)])
+            k = R.mesh_count(w, bar.s, c)
+            for i in range(k):
+                xx = -w / 2 + c + (w - 2 * c) * i / max(k - 1, 1)
+                across.append([W(xx, a0 + c, zt - 0.01), W(xx, a1 - c, zt - 0.01)])
+        if along:
+            out.append({"label": "เหล็กตามแนวขั้น (2 เส้น/ขั้น)", "bar": bar, "shape": "ตรง", "length": w - 2 * c,
+                        "count": len(along), "paths": along})
+            out.append({"label": f"เหล็กขวางขั้น @{bar.s:g}", "bar": bar, "shape": "ตรง", "length": g - 2 * c,
+                        "count": len(across), "paths": across})
+    return out

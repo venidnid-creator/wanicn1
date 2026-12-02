@@ -630,16 +630,12 @@ def compute(data, gate: bool = False) -> dict:
             vol += sec * w
             slope = math.hypot(L, Hs)
             area += slope * w + 2 * sec + nr * (Hs / nr) * w
-            bars([("DB12", S.bar_count(w, 0.15) * slope),
-                  ("RB9", S.bar_count(slope, 0.20) * w)])
         for ld in lay["landings"]:
             xs = [q[0] for q in ld["pts"]]
             ys = [q[1] for q in ld["pts"]]
             a_ = (max(xs) - min(xs)) * (max(ys) - min(ys))
             vol += a_ * B.landing_t(lay, ts)
             area += a_ + 2 * (max(xs) - min(xs) + max(ys) - min(ys)) * ts
-            bars([("DB12", S.bar_count(max(ys) - min(ys), 0.15) * (max(xs) - min(xs))),
-                  ("RB9", S.bar_count(max(xs) - min(xs), 0.20) * (max(ys) - min(ys)))])
         z_ = e["floor"] * E["H"]
         for sb in B.stair_beams(e["st"], s, z_, B.stair_cols(E, e["floor"])):       # คานรับบันได SB1 / SB2
             Lb = math.dist(sb["p0"][:2], sb["p1"][:2])
@@ -651,6 +647,8 @@ def compute(data, gate: bool = False) -> dict:
             vol += sp_["b"] ** 2 * Hp
             area += 4 * sp_["b"] * Hp
             bars([("DB12", 4 * Hp), ("RB6", S.bar_count(Hp, 0.15) * 4 * sp_["b"])])
+    from core import wanic_stair as ST_
+    bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"]) for pc in ST_.bar_pieces(data)])
     if vol:
         concrete(g, "บันได", vol, "พื้นที่หน้าตัดขั้นบันได × กว้าง + ชานพัก + คาน/เสารับบันได")
         formwork(g, "บันได", area, "ท้องบันได + ข้าง 2 ด้าน + ลูกตั้ง")
@@ -1191,6 +1189,7 @@ def compute(data, gate: bool = False) -> dict:
             concrete(g, f"บันไดขึ้นหน้าบ้าน ({pq['risers']} ลูกตั้ง)", pq["conc"],
                      f"ขั้นบันไดตัน กว้าง × ลูกนอน {PO.GOING:.2f} ม. × สูงถึงดิน")
             formwork(g, "บันไดขึ้นหน้าบ้าน", pq["form"], "ข้างขั้นบันได 2 ด้าน + ลูกตั้ง")
+            bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"]) for pc in PO.bar_pieces(data)])
             bill.add(g, "บันไดขึ้นหน้าบ้าน: ปูกระเบื้องลูกนอน-ลูกตั้ง", pq["tread_area"], "ตร.ม.",
                      mat_key="กระเบื้องปูพื้นภายนอก (กันลื่น)", basis="ลูกนอน + ลูกตั้ง ทุกขั้น",
                      ref="ว480 งานปูกระเบื้อง", note="ราคาต่อ ตร.ม.")

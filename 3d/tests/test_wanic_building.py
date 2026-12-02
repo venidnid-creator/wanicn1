@@ -870,6 +870,12 @@ def test_free_beam_line_edge_to_edge_and_a_cantilever_from_a_chosen_beam(qapp=No
     names = [m.name for m in C.analyse(panel.data())["members"]]
     assert any(n.startswith("คานยื่นอิสระ") for n in names)
     assert any("เขียนอิสระ" in ln["desc"] for ln in Q.compute(panel.data())["lines"])
+    # owner, 2 Dec: a line drawn a little past the room's edge is still the bay's beam, at the drawn line
+    n0 = len(panel.data()["free"]["beams"])
+    panel.place_free_beam((x0 - 0.2, y0 + 2.0), (x0 + w + 0.15, y0 + 2.0))
+    fb2 = panel.data()["free"]["beams"][-1]
+    assert len(panel.data()["free"]["beams"]) == n0 + 1 and not fb2["cant"]
+    assert fb2["pts"][0][0] == x0 and fb2["pts"][1][0] == x0 + w and fb2["pts"][0][1] == y0 + 2.0
 
 
 def test_added_pieces_read_off_a_box_drawn_in_the_model(qapp=None):
