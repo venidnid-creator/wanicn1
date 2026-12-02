@@ -19,7 +19,29 @@ PLAN_GROUPS = (("แปลนฐานราก", ("earth", "column")),
                ("แปลนพื้น", ("slab", "wall", "opening", "finish", "stair")),
                ("แปลนระบบสุขาภิบาล", ("sanitary", "plumbing")),
                ("แปลนไฟฟ้า", ("electric",)),
-               ("แปลนเต้ารับ", ("electric",)))
+               ("แปลนเต้ารับ", ("electric",)),
+               ("ผังบริเวณ", ("prep", "external", "misc")),
+               ("ตำแหน่งเครื่องปรับอากาศ", ("hvac",)))
+
+
+def boq_lines(title, cache) -> list:
+    """The BOQ lines of the works on the plan ``title`` (a beam plan: its own level's beams)."""
+    gs = groups_of(title)
+    n = cache.E["n"]
+    lines = [ln for ln in cache.q["lines"] if ln["group"] in gs]
+    if title.startswith("แปลนคาน"):
+        lvl = _level_of(title, n)
+        word = "คอดิน" if lvl == 0 else "หลังคา" if lvl == n else None
+
+        def mine(ln):
+            dsc = ln["desc"]
+            if ln["group"] != "beam" or "อิสระ" in dsc:
+                return True
+            if word:
+                return word in dsc
+            return "คอดิน" not in dsc and "หลังคา" not in dsc
+        lines = [ln for ln in lines if mine(ln)]
+    return lines
 
 
 def groups_of(title: str) -> tuple:
@@ -393,19 +415,7 @@ def page(sh, cache, title):
                 ("เหล็กเสริม", 70, "left"), ("ตำแหน่ง (กริด)", max(W - 221, 40), "left")]
         y = D.table(sh, x0 + 4, y, cols, rows, 1.9, 5.0, 6.0) - 6
     # 2. the BOQ lines of these works
-    lines = [ln for ln in q["lines"] if ln["group"] in gs]
-    if title.startswith("แปลนคาน"):                        # this level's beams (and the free ones)
-        lvl = _level_of(title, n)
-        word = "คอดิน" if lvl == 0 else "หลังคา" if lvl == n else None
-
-        def mine(ln):
-            dsc = ln["desc"]
-            if ln["group"] != "beam" or "อิสระ" in dsc:
-                return True
-            if word:
-                return word in dsc
-            return "คอดิน" not in dsc and "หลังคา" not in dsc
-        lines = [ln for ln in lines if mine(ln)]
+    lines = boq_lines(title, cache)
     if lines:
         sh.text((x0 + 4, y), f"{'2' if rows else '1'}. รายการในบัญชีปริมาณงาน (BOQ) ของงานในแปลนนี้", 3.0, "left",
                 "text", True)

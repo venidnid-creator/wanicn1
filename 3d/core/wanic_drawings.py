@@ -3614,7 +3614,7 @@ def build_set(data, info=None,
         plan2 = []
         for sh_, fn_ in plan:
             plan2.append((sh_, fn_))
-            if sh_.title.startswith("แปลน") and TP.groups_of(sh_.title):
+            if TP.groups_of(sh_.title):
                 tsh = Sheet(sh_.code + "ก", f"รายการวัสดุที่ถอดได้ — {sh_.title}", "-", sh_.group)
                 plan2.append((tsh, lambda s__, _a, t=sh_.title: TP.page(s__, cache, t)))
                 if TP.plan_kind(sh_.title):
@@ -3622,7 +3622,7 @@ def build_set(data, info=None,
                     plan2.append((wsh, lambda s__, _a, t=sh_.title: TP.where_page(s__, cache, t)))
                 # owner, 2 Dec: a picture of every item — its bars in 3-D and its section
                 from core import wanic_takeoff_pics as TPX
-                for part in range(TPX.pages_for(sh_.title, E, data)):
+                for part in range(TPX.pages_for(sh_.title, cache)):
                     psh = Sheet(sh_.code + "ค" + (str(part + 1) if part else ""), f"รูปประกอบรายการ — {sh_.title}"
                                 + (f" ({part + 1})" if part else ""), "-", sh_.group)
                     plan2.append((psh, lambda s__, _a, t=sh_.title, pt=part: TPX.page(s__, cache, t, pt)))

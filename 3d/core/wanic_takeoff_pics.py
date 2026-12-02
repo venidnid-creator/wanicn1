@@ -73,8 +73,23 @@ def items_for(title, E, data) -> list:
     return out
 
 
-def pages_for(title, E, data) -> int:
-    n = len(items_for(title, E, data))
+def all_items(title, cache) -> list:
+    """The marks pictured from their specs, then every BOQ line of the plan's works (owner, 2 Dec «ทำต่อ»:
+    the architecture and the systems too — wall, door, window, tiles, ceiling, roof tiles, gutter, pipe, lamp …)."""
+    from core import wanic_takeoff_pages as TP
+    out = items_for(title, cache.E, cache.data)
+    seen = set()
+    for ln in TP.boq_lines(title, cache):
+        key = ln["desc"]
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"kind": "boq", "mark": "", "spec": {}, "line": ln, "label": ln["desc"]})
+    return out
+
+
+def pages_for(title, cache) -> int:
+    n = len(all_items(title, cache))
     return (n + PER_PAGE - 1) // PER_PAGE
 
 
@@ -232,6 +247,9 @@ def cage(item, E, data) -> list:
                 continue
             for path in pc["paths"][::2]:
                 segs += [(p, q, "rebar", 0.3) for p, q in zip(path, path[1:])]
+    elif kind == "boq":
+        from core import wanic_takeoff_sketch as SK
+        segs = SK.sketch_for(item["label"])
     elif kind == "steel":
         # a C channel a metre long, two back to back when laid double
         nm = str(sp.get("section") or "")
@@ -261,6 +279,14 @@ def section(sh, item, box):
     sp, kind = item["spec"], item["kind"]
     bx0, by0, bx1, by1 = box
     W, H = bx1 - bx0, by1 - by0
+    if kind == "boq":
+        ln = item["line"]
+        miss = ("ยังไม่มีราคา: " + ", ".join(ln.get("missing") or [])) if ln.get("missing") else "มีราคาครบ"
+        txt = [f"ปริมาณ {ln['qty']:,.2f} {ln['unit']}", str(ln.get("basis") or "")[:58],
+               str(ln.get("basis") or "")[58:116], miss]
+        for i, t_ in enumerate(t for t in txt if t):
+            sh.text((bx0 + 3, by1 - 4 - i * 3.8), t_, 2.0, "left", "text", i == 0)
+        return
     if kind in ("beam", "cant", "column"):
         b = float(sp.get("b", 0.2))
         h = float(sp.get("h", 0.4 if kind != "column" else b))
@@ -363,7 +389,7 @@ def page(sh, cache, title, part=0):
     from core import wanic_drawings as D
     E = cache.E
     data = cache.data
-    items = items_for(title, E, data)[part * PER_PAGE:(part + 1) * PER_PAGE]
+    items = all_items(title, cache)[part * PER_PAGE:(part + 1) * PER_PAGE]
     x0, y0, x1, y1 = D.drawing_area()
     sh.scale = "-"
     sh.text((x0 + 4, y1 - 6), f"รูปประกอบรายการ — {title}" + (f" ({part + 1})" if part else ""), 4.0, "left",
@@ -380,6 +406,12 @@ def page(sh, cache, title, part=0):
         by1 = y1 - 18 - r * ch
         bx1, by0 = bx0 + cw - 3, by1 - ch + 3
         sh.rect(bx0, by0, bx1, by1, "frame", 0.25)
-        sh.text((bx0 + 3, by1 - 5), f"{part * PER_PAGE + i + 1}. {it['label']}", 3.0, "left", "text", True)
-        _fit(sh, cage(it, E, data), (bx0 + 3, by0 + (by1 - by0) * 0.42, bx1 - 3, by1 - 8))
+        lab = f"{part * PER_PAGE + i + 1}. {it['label']}"
+        cut = 52
+        sh.text((bx0 + 3, by1 - 5), lab[:cut], 2.8 if len(lab) <= cut else 2.4, "left", "text", True)
+        top = by1 - 8
+        if len(lab) > cut:
+            sh.text((bx0 + 3, by1 - 8.6), lab[cut:cut * 2], 2.4, "left", "text", True)
+            top = by1 - 11
+        _fit(sh, cage(it, E, data), (bx0 + 3, by0 + (by1 - by0) * 0.42, bx1 - 3, top))
         section(sh, it, (bx0 + 3, by0 + 2, bx1 - 3, by0 + (by1 - by0) * 0.42 - 2))
