@@ -1339,6 +1339,9 @@ def compute(data, gate: bool = False) -> dict:
     if form_total[0]:
         for k, _q, u in S.FORMWORK_RECIPE:
             need.setdefault(k, u)
+    # แบบนำเข้าไม่สมบูรณ์ (owner, 3 Dec): what the program added says so on its lines and in the notes
+    from core import wanic_import_fill as IF
+    IF.boq_notes(data, bill.lines, notes)
     return {"lines": bill.lines, "groups": groups, "need": need,
             "totals": _totals(bill.lines), "rebar": rebar, "notes": notes,
             "province": province, "price_month": month,

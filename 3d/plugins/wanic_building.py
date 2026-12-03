@@ -3235,6 +3235,7 @@ class PdfPlanDialog(QDialog):
         for k_, th in B.ROOF_TYPES.items():
             roof.addItem(th, k_)
         guess = PP.roof_guess(self.path, self.pages)
+        self.roof_found = guess is not None
         roof.setCurrentIndex(max(roof.findData(guess or s_.get("roof")), 0))
         self.spec["roof"] = roof
         f.addRow(PP.SPEC_FIELDS["roof"] + (" (จากแปลนหลังคา)" if guess else ""), roof)
@@ -6828,15 +6829,26 @@ class BuildingPanel(QWidget):
         except ValueError as e:
             QMessageBox.warning(self, TITLE, str(e))
             return None
+        # แบบต้นฉบับไม่สมบูรณ์ (owner, 3 Dec): the program makes what is missing, and says what
+        from core import wanic_import_fill as IF
+        kind = os.path.splitext(str(src))[1].lstrip(".").upper() or "PDF"
+        added = IF.complete(d, dlg.pages, getattr(dlg, "roof_found", None), kind)
+        self.import_added = added
         self._write(d)
         self.floor = 0
         try:
             self.build(("structure", "roof"))
         except Exception:                                # noqa: BLE001 - the model follows on the next build
             pass
+        if added:
+            msg = IF.report(added, kind)
+            if not os.environ.get("WANIC_OFFLINE"):
+                box = QMessageBox(QMessageBox.Information, TITLE, msg.split("\n")[0], QMessageBox.Ok, self)
+                box.setInformativeText("\n".join(msg.split("\n")[1:]))
+                box.exec()
         n = sum(len(f["rooms"]) for f in d["floors"])
-        kind = os.path.splitext(str(src))[1].lstrip(".").upper() or "PDF"
-        self.status.setText(f"นำเข้าแบบแปลน {kind}: {len(d['floors'])} ชั้น · {n} ห้อง — สร้างโมเดลแล้ว "
+        self.status.setText(("ไฟล์ไม่สมบูรณ์ — สร้างเพิ่ม %d รายการ (ดูหมายเหตุ BOQ) · " % len(added) if added else "") +
+                            f"นำเข้าแบบแปลน {kind}: {len(d['floors'])} ชั้น · {n} ห้อง — สร้างโมเดลแล้ว "
                             "คำนวณโครงสร้าง / BOQ / ส่งออกแบบ ได้ทันที (ความสูงชั้นและวัสดุตั้งได้ในแผงนี้)")
         return d
 
