@@ -94,3 +94,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - The original ground shows as green grass on its own layer.
 - Wiring is fixed to walls or concrete columns, never hanging.
 - PDF plans import into the model floor by floor, roof to piles; then every tool (calc, BOQ, drawings) works on it.
+- DXF and DWG plans import the same way as PDF (one button), straight to the 3-D model.

@@ -4532,7 +4532,8 @@ class BuildingPanel(QWidget):
         btn("▦ สร้างผังจากกริด…", "กำหนดระยะแกน 1-2-3 / A-B-C และจำนวนชั้น — ห้องทุกช่อง เสาทุกจุดตัด "
             "คานตามแนวกริด (เหมือนปุ่ม «โหมดกริด» ในแท็บ คสล.)", self.open_grid, 0, 1, "#2E6E7E")
         # นำเข้าแบบแปลน PDF (owner, 3 Dec «เมื่อนำเข้าแล้วให้สร้างเป็นโมเดล 3D … แยกเป็นชั้น ๆ»)
-        btn("📄 นำเข้าแบบแปลน PDF…", "อ่านแบบแปลนพื้นจากไฟล์ PDF (พิมพ์จากโปรแกรม CAD) ทีละหน้า เป็นห้อง ประตู หน้าต่าง "
+        btn("📄 นำเข้าแบบแปลน PDF / DXF / DWG…", "อ่านแบบแปลนพื้นจากไฟล์ PDF หรือไฟล์ CAD (DXF / DWG — แยกแปลนแต่ละชุดใน "
+            "Model space ให้เอง มาตราส่วนตามหน่วยของไฟล์) เป็นห้อง ประตู หน้าต่าง "
             "แยกชั้นตามชื่อแปลน «ชั้น 1, ชั้น 2 …» แล้วสร้างโมเดล 3 มิติ — คำนวณโครงสร้าง BOQ แบบก่อสร้างต่อได้ทุกอย่าง",
             self.open_pdf_plan, 1, 1, "#4A5A8A")
         btn("📊 BOQ ตามหลักเกณฑ์ 2569…",
@@ -6804,13 +6805,19 @@ class BuildingPanel(QWidget):
         from PySide6.QtWidgets import QFileDialog
         from core import wanic_pdfplan as PP
         if path is None:
-            path, _f = QFileDialog.getOpenFileName(self, "นำเข้าแบบแปลน PDF", "", "PDF (*.pdf)")
+            path, _f = QFileDialog.getOpenFileName(self, "นำเข้าแบบแปลน PDF / DXF / DWG", "",
+                                                   "แบบแปลน (*.pdf *.dxf *.dwg);;PDF (*.pdf);;DXF / DWG (*.dxf *.dwg)")
             if not path:
                 return None
+        src = path
         try:
-            pages = PP.read(path)
+            if str(path).lower().endswith((".dxf", ".dwg")):
+                from core import wanic_cadplan as CP     # CAD: each drawing a page at its exact scale
+                path, pages = CP.read(path)
+            else:
+                pages = PP.read(path)
         except Exception as e:                           # noqa: BLE001 - shown, never a crash
-            QMessageBox.warning(self, TITLE, f"อ่านไฟล์ PDF ไม่ได้: {e}")
+            QMessageBox.warning(self, TITLE, f"อ่านไฟล์ {os.path.basename(str(src))} ไม่ได้: {e}")
             return None
         dlg = PdfPlanDialog(self, path, pages)
         if not os.environ.get("WANIC_OFFLINE") and dlg.exec() != QDialog.Accepted:
@@ -6828,7 +6835,8 @@ class BuildingPanel(QWidget):
         except Exception:                                # noqa: BLE001 - the model follows on the next build
             pass
         n = sum(len(f["rooms"]) for f in d["floors"])
-        self.status.setText(f"นำเข้าแบบแปลน PDF: {len(d['floors'])} ชั้น · {n} ห้อง — สร้างโมเดลแล้ว "
+        kind = os.path.splitext(str(src))[1].lstrip(".").upper() or "PDF"
+        self.status.setText(f"นำเข้าแบบแปลน {kind}: {len(d['floors'])} ชั้น · {n} ห้อง — สร้างโมเดลแล้ว "
                             "คำนวณโครงสร้าง / BOQ / ส่งออกแบบ ได้ทันที (ความสูงชั้นและวัสดุตั้งได้ในแผงนี้)")
         return d
 
