@@ -1994,8 +1994,16 @@ class PavementDesignDialog(QDialog):
         proj = self.project.text().strip()
         road = self.road_data()
         six = self.six_html(self.summary(res))
-        return V.ai_report(res, proj, road=road, six=six) if self.method() == "ai" else \
+        main = V.ai_report(res, proj, road=road, six=six) if self.method() == "ai" else \
             V.rn29_report(res, proj, images=True, road=road, six=six)
+        # ค5 (owner 3 Dec «ไม่ยกเลิกงาน 5 งานถนน»): the same job by AASHTO 1993, side by side (a check)
+        try:
+            from core import wanic_aashto as AA
+            main += ("<br><h2 style='page-break-before:always'>ภาคผนวก: ตรวจเทียบ AASHTO 1993</h2>"
+                     + AA.check_of(res, self.method(), proj))
+        except Exception:                                # noqa: BLE001 - the main sheet stands alone
+            pass
+        return main
 
     def _key(self) -> str:
         """The panel's road type when it is of this kind, else the DRR one."""

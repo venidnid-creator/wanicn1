@@ -289,6 +289,7 @@ def test_pavement_design_dialog_fills_the_layers_and_prints(tmp_path, monkeypatc
                  ("growth_pct", 6.5), ("years", 15), ("cbr", 5)):
         dlg.f[("ai", k)].setValue(v)
     assert "Design Traffic Number" in dlg.view.toPlainText() or "DTN" in dlg.view.toPlainText()
+    assert "AASHTO 1993" in dlg.view.toPlainText()                       # ค5: the check beside it
     dlg.apply_layers()
     assert panel.pavement.currentData() == "drr-ac"
     assert panel.layer_rows()[0][0] == "ผิวทางแอสฟัลต์คอนกรีต (AC)"

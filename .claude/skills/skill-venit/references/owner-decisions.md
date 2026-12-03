@@ -64,7 +64,7 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 
 ## Roads
 - Cross sections «ตามมาตรฐาน ทช. หรือ ทล.»; no 3D model without «6. สรุปการออกแบบ»; layer table waits for the design.
-- THAI-PAVE manual (uploaded PDF) for the steps. (3 Dec «ทำ ข และ ค») embankment slope stability added (Bishop/Ordinary/Janbu); AASHTO 1993 / PCA still not added (27 Nov).
+- THAI-PAVE manual (uploaded PDF) for the steps. (3 Dec «ทำ ข และ ค») embankment slope stability added (Bishop/Ordinary/Janbu); **(3 Dec, owner) «ไม่ยกเลิกงาน 5 งานถนน ให้คุณทำไปก่อน ผมจะตรวจดูอีกที» — overrides the 27 Nov PCA cancellation for now**: AASHTO 1993 added as a check appendix; PCA 1984 waits for a source of its equations/tables (the owner's PDF).
 - (27 Nov) Pavement methods: **only AI 1970 (asphalt) and Road Note 29 (concrete)**, both tabs selectable;
   PCA 1984 cancelled — do not add it. The owner will send a new brief for the whole road part.
 - Curves smooth, PC/PT/R/V shown in survey and plan; tables explained in plain words for everyone.
