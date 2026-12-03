@@ -76,9 +76,13 @@ def members(data, E=None) -> list:
         L = 0.0
         for r in rs:
             for a, b in zip(r["pts"], r["pts"][1:]):
-                bx.box(min(a[0], b[0]) - h, max(a[0], b[0]) + h, min(a[1], b[1]) - h, max(a[1], b[1]) + h,
-                       z - h, z + h, {"color": color})
-                L += math.dist(a, b)
+                Ls = math.dist(a, b)
+                if Ls < 1e-6:
+                    continue
+                u = ((b[0] - a[0]) / Ls, (b[1] - a[1]) / Ls)
+                bx.p0, bx.u, bx.n = (a[0], a[1]), u, (-u[1], u[0])     # along the piece, any direction
+                bx.box(-h, Ls + h, -h, h, z - h, z + h, {"color": color})
+                L += Ls
         g = bx.group(f"{name} ตามแบบ · ชั้น {k + 1} · {L:.1f} ม.", "structure", f"run_{kind}", LABEL[kind],
                      "IfcPipeSegment" if kind != "conduit" else "IfcCableCarrierSegment")
         if g is not None:

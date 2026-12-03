@@ -37,6 +37,9 @@ _TH_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 
 def clean(t: str) -> str:
     t = "".join(_PUA.get(ord(c), c) for c in str(t or ""))
+    # a font whose glyphs are mapped to Latin-1 codes (Thai drawn with a remapped font): unreadable, not text
+    if t and sum(1 for c in t if "\u0080" <= c <= "\u00ff") > 0.25 * len(t):
+        return ""
     t = t.replace("ํา", "ำ").replace("ํ้า", "้ำ")
     return "".join(c for c in t if not 0xE000 <= ord(c) <= 0xF8FF).strip()
 
