@@ -6735,7 +6735,12 @@ class BuildingPanel(QWidget):
         if not B.generated(self.app.scene):
             self.status.setText("ยังไม่มีอาคารที่สร้างไว้ — กด «✅ สร้าง/อัปเดตโมเดล» ก่อน แล้วจึงแสดง 4D")
             return
-        pl = open_player(self.app.viewport, self.data())
+        from PySide6.QtWidgets import QWidget
+        vp = self.app.viewport
+        if not isinstance(vp, QWidget) or getattr(vp, "camera", None) is None:
+            self.status.setText("แสดง 4D ได้ในหน้าต่างโมเดล 3 มิติเท่านั้น")
+            return
+        pl = open_player(vp, self.data())
         self.status.setText(f"🎬 4D: {pl.tl.days:.0f} วันทำงาน · {len(pl.tl.pieces)} ชิ้นส่วน "
                             "— ▶ เล่น / ⏸ หยุด / ลากแถบเวลา · ✕ ปิดแล้วกลับเป็นปกติ")
 
