@@ -1264,6 +1264,16 @@ def compute(data, gate: bool = False) -> dict:
     # วัตถุที่คัดลอกในโมเดล (owner, 27 Nov): more material and price, as built anew
     from core import wanic_copies as CP
     CP.copy_lines((data or {}).get("copies") or [], list(bill.lines), bill.add)
+    if form_total[0]:
+        # วัสดุในไม้แบบ (owner, 3 Dec «คิดไม้คร่าว ตะปู ฯลฯ ตามหลักเกณฑ์ราคากลาง»): what the m² of formwork above
+        # holds by ข้อ 3.1.1 — shown for checking, priced in those lines already (not counted twice)
+        A_ = form_total[0]
+        for k, q_, u in S.FORMWORK_RECIPE:
+            bill.add("slab" if any(ln["group"] == "slab" for ln in bill.lines) else "beam",
+                     f"วัสดุไม้แบบ (ปริมาณในไม้แบบรวม {A_:,.2f} ตร.ม.) — {k}", A_ * q_, u,
+                     basis=f"{A_:,.2f} ตร.ม. × {q_:g} {u}/ตร.ม.", only="none",
+                     ref="หลักเกณฑ์ราคากลาง 2569 เล่ม 2 ข้อ 3.1.1 A(0.133)+B(0.774)+C(0.25)",
+                     note="รวมอยู่ในราคาไม้แบบต่อ ตร.ม. แล้ว — แสดงปริมาณเพื่อตรวจสอบ ไม่คิดราคาซ้ำ")
     from core import wanic_categories as CG
     for ln in bill.lines:
         ln["cat"] = CG.line_category(ln["group"], ln["desc"])

@@ -3739,6 +3739,14 @@ class BuildingPanel(QWidget):
         self.rebar_btn.toggled.connect(
             lambda on: _safe(self, lambda: self.rebar_view(on)))
         vl.addWidget(self.rebar_btn, 0, 2, 1, 2)
+        # แสดงไม้แบบ (owner, 3 Dec «ผมต้องการเลเยอร์มีไม้แบบแสดงด้วย»): the forms on the layer «ไม้แบบ»
+        self.form_btn = QPushButton("🪵 แสดงไม้แบบ")
+        self.form_btn.setCheckable(True)
+        self.form_btn.setToolTip(
+            "ไม้แบบหล่อคอนกรีตรอบฐานราก ตอม่อ เสา คาน และท้องพื้น — ไม้อัดดำ 20 มม. ไม้คร่าว 1½\"×3\" @0.50 ม. "
+            "ไม้ค้ำยัน 1.5 ต้น/ม. ท้องคาน · 1.5 ต้น/ตร.ม. ท้องพื้น · พื้นที่ตรงกับ BOQ (หลักเกณฑ์ราคากลาง 2569 ข้อ 3.1)")
+        self.form_btn.toggled.connect(lambda on: _safe(self, lambda: self.formwork_view(on)))
+        vl.addWidget(self.form_btn, 3, 0, 1, 4)
         for i, (key, text) in enumerate((("iso", "3D"), ("top", "2D (บน)"),
                                          ("front", "รูปด้านหน้า"),
                                          ("back", "รูปด้านหลัง"),
@@ -4120,6 +4128,9 @@ class BuildingPanel(QWidget):
         from core.outliner import world_bounds
         los, his = [], []
         for ent in sel:
+            # the formwork and the bars are views, not parts to build from
+            if ((getattr(ent, "ext", None) or {}).get(B.EXT_KEY) or {}).get("part") in ("formwork", "rebar"):
+                continue
             bb = None
             if hasattr(ent, "mesh") and hasattr(ent, "name"):
                 try:
@@ -5950,6 +5961,32 @@ class BuildingPanel(QWidget):
                     ext.pop("wanic_rebar_view", None)
                     g.ext = ext
             msg = "ซ่อนเหล็กเสริมแล้ว — คอนกรีตทึบตามเดิม"
+        if cmds:
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+        self.app.viewport.update()
+        self.status.setText(msg)
+        return n
+
+    def formwork_view(self, on: bool) -> int:
+        """The formwork (on) on its own layer «ไม้แบบ» — or gone. Undoable; returns how many groups show."""
+        from core import wanic_formwork3d as F
+        from core.history import CompoundCommand, DeleteGroupCommand, InsertGroupCommand
+        scene = self.app.scene
+        cmds = [DeleteGroupCommand(g) for g in B.generated(scene, (F.PART,))]
+        n = 0
+        if on:
+            gs = F.groups(self.data())
+            if not gs:
+                self.status.setText("ยังไม่มีโครงสร้าง — กด «สร้าง/อัปเดตโมเดล» ก่อน")
+                return 0
+            cmds += [InsertGroupCommand(g) for g in gs]
+            cmds.append(_LayersCommand(["ไม้แบบ"], set()))
+            q = F.quantities(self.data())
+            n = len(gs)
+            msg = (f"ไม้แบบ {q['area']:,.2f} ตร.ม. · " + " · ".join(f"{nm} {v:,.2f} {u}" for nm, v, u in q["materials"])
+                   + f" · ไม้ค้ำยัน {q['props']:,.0f} ต้น (หลักเกณฑ์ราคากลาง 2569 ข้อ 3.1)")
+        else:
+            msg = "ซ่อนไม้แบบแล้ว"
         if cmds:
             self.app.viewport.history.execute(CompoundCommand(cmds))
         self.app.viewport.update()
