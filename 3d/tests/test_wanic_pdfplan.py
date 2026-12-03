@@ -1,0 +1,99 @@
+"""Owner, 3 Dec: «สร้างการนำเข้าแบบแปลน pdf เมื่อนำเข้าแล้วให้สร้างเป็นโมเดล 3D … แยกเป็นชั้น ๆ»."""
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+pymupdf = pytest.importorskip("pymupdf")
+
+from core import wanic_building as B  # noqa: E402
+from core import wanic_pdfplan as PP  # noqa: E402
+
+
+def _foreign_plan(path, floors):
+    """A plan PDF as another CAD program prints one: double-line walls (0.5 / 0.35 pt pens), door arcs, a window
+    with its glass line, room names, «แปลนพื้นชั้น N» and «1:100» — one page a floor."""
+    doc = pymupdf.open()
+    k = 72 / 25.4 * 1000 / 100                      # points per metre at 1:100
+    for n, rooms in enumerate(floors):
+        pg = doc.new_page(width=1190, height=842)
+        ox, oy = 150, 650
+
+        def P(x, y):
+            return pymupdf.Point(ox + x * k, oy - y * k)
+        sh = pg.new_shape()
+        t = 0.10
+        segs = set()
+        for x, y, w, d, _name in rooms:
+            for a, b in (((x, y), (x + w, y)), ((x + w, y), (x + w, y + d)), ((x, y + d), (x + w, y + d)),
+                         ((x, y), (x, y + d))):
+                segs.add((a, b))
+        door = (2.0, 0.0, 0.9)
+        window = (5.5, 0.0, 1.2)
+        for (a, b) in segs:
+            horiz = a[1] == b[1]
+            for off in (-t / 2, t / 2):
+                if horiz:
+                    cuts = [(a[0], b[0])]
+                    for cx, cy, w in (door, window):
+                        if abs(cy - a[1]) < 1e-9 and a[0] < cx < b[0] and n == 0:
+                            cuts = [(lo, hi) for lo, hi in cuts for lo, hi in ((lo, cx - w / 2), (cx + w / 2, hi))]
+                    for lo, hi in cuts:
+                        sh.draw_line(P(lo, a[1] + off), P(hi, a[1] + off))
+                else:
+                    sh.draw_line(P(a[0] + off, a[1]), P(a[0] + off, b[1]))
+        sh.finish(width=0.5, color=(0, 0, 0))
+        if n == 0:
+            cx, cy, w = door                                   # the swing: a quarter circle hinged at the left jamb
+            x0, kq = cx - w / 2, 0.5523
+            sh.draw_bezier(P(x0 + w, cy), P(x0 + w, cy - kq * w), P(x0 + kq * w, cy - w), P(x0, cy - w))
+            sh.draw_line(P(x0, cy), P(x0, cy - w))
+            sh.finish(width=0.25, color=(0, 0, 0))
+            cx, cy, w = window
+            sh.draw_line(P(cx - w / 2, cy), P(cx + w / 2, cy))
+            sh.finish(width=0.15, color=(0, 0, 0))
+        sh.commit()
+        for x, y, w, d, name in rooms:
+            p = P(x + w / 2 - 0.5, y + d / 2)
+            pg.insert_text(p, name, fontsize=9)
+        pg.insert_text(pymupdf.Point(500, 780), f"FLOOR {n + 1} PLAN  1:100", fontsize=16)
+    doc.save(path)
+
+
+def test_a_plan_from_another_program_becomes_floors_rooms_and_openings(tmp_path):
+    f1 = [(0, 0, 4.0, 4.0, "LIVING"), (4.0, 0, 3.5, 4.0, "BED"), (0, 4.0, 4.0, 3.0, "KITCHEN")]
+    f2 = [(0, 0, 4.0, 4.0, "BED 2"), (4.0, 0, 3.5, 4.0, "BED 3")]
+    path = str(tmp_path / "plan.pdf")
+    _foreign_plan(path, [f1, f2])
+    pages = PP.read(path)
+    assert [p.floor for p in pages] == [0, 1]
+    d = PP.to_building(pages, B.default_data())
+    got = [sorted((r["name"], round(r["x"], 2), round(r["y"], 2), round(r["w"], 2), round(r["d"], 2))
+                  for r in f["rooms"]) for f in d["floors"]]
+    assert got[0] == sorted((n, x, y, w, dd) for x, y, w, dd, n in f1)
+    assert got[1] == sorted((n, x, y, w, dd) for x, y, w, dd, n in f2)
+    ops = sorted((o["type"], round(o["x"], 2), round(o["y"], 2), round(o["w"], 2)) for o in d["floors"][0]["openings"])
+    assert ops == [("door", 2.0, 0.0, 0.9), ("window", 5.5, 0.0, 1.2)]
+    # and from there the program's own: the model, the calculation, the BOQ
+    E = B.elements(d)
+    assert E["n"] == 2 and E["columns"] and E["beams"]
+    from core import wanic_quantities as Q
+    assert Q.compute(d)["lines"]
+
+
+def test_a_scanned_page_says_it_cannot_be_read(tmp_path):
+    doc = pymupdf.open()
+    pg = doc.new_page()
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 50, 50), 0)
+    pix.clear_with(200)
+    pg.insert_image(pg.rect, pixmap=pix)
+    path = str(tmp_path / "scan.pdf")
+    doc.save(path)
+    p = PP.read_page(path, 0)
+    assert not p.is_plan and p.notes
+    with pytest.raises(ValueError):
+        PP.to_building(PP.read(path))

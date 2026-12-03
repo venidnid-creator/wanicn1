@@ -3093,6 +3093,112 @@ class SiteLotDialog(QDialog):
         self.preview.set(lot, self._bbox())
 
 
+class PdfPlanDialog(QDialog):
+    """What was read from each page of the plan PDF — floor by floor, a picture of the page with the rooms
+    found drawn over it — and which page is which floor (or left out)."""
+
+    def __init__(self, panel, path, pages, parent=None):
+        super().__init__(parent or panel)
+        from PySide6.QtWidgets import QListWidget, QScrollArea
+        from core import wanic_pdfplan as PP
+        self.setWindowTitle("นำเข้าแบบแปลน PDF — แยกชั้น")
+        self.resize(1100, 720)
+        self.path, self.pages = path, pages
+        root = QHBoxLayout(self)
+        left = QVBoxLayout()
+        root.addLayout(left, 2)
+        left.addWidget(QLabel("หน้าในไฟล์ — เลือกชั้นของแต่ละหน้า (ไม่ใช้ = ข้าม)"))
+        self.listw = QListWidget()
+        left.addWidget(self.listw, 1)
+        self.combos = {}
+        form = QFormLayout()
+        left.addLayout(form)
+        plans = [p for p in pages if p.is_plan]
+        nfl = max([p.floor for p in plans] + [len(plans) - 1, 0]) + 1
+        for p, line in zip(pages, PP.summary(pages)):
+            self.listw.addItem(line)
+            if not p.is_plan:
+                continue
+            cb = QComboBox()
+            cb.addItem("ไม่ใช้", None)
+            for k in range(max(nfl, 1) + 1):
+                cb.addItem(f"ชั้น {k + 1}", k)
+            cb.setCurrentIndex(max(cb.findData(p.floor), 0))
+            self.combos[p.index] = cb
+            form.addRow(f"หน้า {p.index + 1}", cb)
+        self.scale = QComboBox()
+        for v in (50, 75, 100, 125, 150, 200):
+            self.scale.addItem(f"1:{v}", float(v))
+        sc = plans[0].scale if plans else 100.0
+        self.scale.setCurrentIndex(max(self.scale.findData(float(sc)), 0))
+        self.scale.currentIndexChanged.connect(self._rescale)
+        form.addRow("มาตราส่วนแบบ", self.scale)
+        note = QLabel("ผนัง = เส้นคู่ · ประตู/หน้าต่างจากช่องว่างในผนัง ป/น หรือวงเปิดประตู · ห้องเป็นสี่เหลี่ยมตามแนวผนัง "
+                      "(ห้องรูปตัว L แบ่งเป็นหลายห้อง) · ภาพสแกนอ่านไม่ได้ · ตรวจภาพด้านขวาก่อนกดตกลง")
+        note.setWordWrap(True)
+        left.addWidget(note)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("สร้างโมเดล 3 มิติ")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        left.addWidget(bb)
+        self.view = QLabel()
+        self.view.setAlignment(Qt.AlignCenter)
+        sa = QScrollArea()
+        sa.setWidget(self.view)
+        sa.setWidgetResizable(True)
+        root.addWidget(sa, 3)
+        self.listw.currentRowChanged.connect(self._show)
+        first = next((i for i, p in enumerate(pages) if p.is_plan), 0)
+        self.listw.setCurrentRow(first)
+
+    def assign(self) -> dict:
+        return {i: cb.currentData() for i, cb in self.combos.items()}
+
+    def _rescale(self):
+        from core import wanic_pdfplan as PP
+        v = self.scale.currentData()
+        self.pages = [PP.read_page(self.path, p.index, v) if p.is_plan else p for p in self.pages]
+        self._show(self.listw.currentRow())
+
+    def _show(self, i):
+        """The page as a picture, the rooms read from it outlined and named over it."""
+        from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
+        if not 0 <= i < len(self.pages):
+            return
+        p = self.pages[i]
+        try:
+            import pymupdf
+            with pymupdf.open(self.path) as doc:
+                pg = doc[p.index]
+                pix = pg.get_pixmap(dpi=60)
+                H = pg.rect.height
+                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+        except Exception:                                  # noqa: BLE001
+            return
+        kpt = 60 / 72.0                                    # pixels per point
+        m2pt = 1.0 / (25.4 / 72.0 / 1000.0 * p.scale)      # points per metre
+
+        def px(x, y):
+            return x * m2pt * kpt, (H - y * m2pt) * kpt
+        qp = QPainter(img)
+        qp.setRenderHint(QPainter.Antialiasing)
+        qp.setFont(QFont("Tahoma", 9, QFont.Bold))
+        for r in p.rooms:
+            x0, y0 = px(r["x"], r["y"] + r["d"])
+            x1, y1 = px(r["x"] + r["w"], r["y"])
+            qp.setPen(QPen(QColor(220, 40, 40), 2))
+            qp.fillRect(int(x0), int(y0), int(x1 - x0), int(y1 - y0), QColor(255, 80, 80, 40))
+            qp.drawRect(int(x0), int(y0), int(x1 - x0), int(y1 - y0))
+            qp.drawText(int(x0) + 4, int(y0) + 14, f"{r['name']} {r['w']:.2f}×{r['d']:.2f}")
+        for o in p.openings:
+            cx, cy = px(o["x"], o["y"])
+            qp.setPen(QPen(QColor(30, 120, 220) if o["type"] == "door" else QColor(20, 160, 80), 4))
+            qp.drawEllipse(int(cx) - 5, int(cy) - 5, 10, 10)
+        qp.end()
+        self.view.setPixmap(QPixmap.fromImage(img))
+
+
 class _LotPreview(QWidget):
     """The lot, its road edge and the building as placed, to scale — drag the building to move it (the setbacks
     follow); in the «คลิกตามแปลงบนภาพโฉนด» mode the deed's photo, clicked peg by peg."""
@@ -3703,6 +3809,10 @@ class BuildingPanel(QWidget):
                               lambda: self.build(("structure", "roof"), incremental=True), 1, 0, "#3E8E5F")
         btn("▦ สร้างผังจากกริด…", "กำหนดระยะแกน 1-2-3 / A-B-C และจำนวนชั้น — ห้องทุกช่อง เสาทุกจุดตัด "
             "คานตามแนวกริด (เหมือนปุ่ม «โหมดกริด» ในแท็บ คสล.)", self.open_grid, 0, 1, "#2E6E7E")
+        # นำเข้าแบบแปลน PDF (owner, 3 Dec «เมื่อนำเข้าแล้วให้สร้างเป็นโมเดล 3D … แยกเป็นชั้น ๆ»)
+        btn("📄 นำเข้าแบบแปลน PDF…", "อ่านแบบแปลนพื้นจากไฟล์ PDF (พิมพ์จากโปรแกรม CAD) ทีละหน้า เป็นห้อง ประตู หน้าต่าง "
+            "แยกชั้นตามชื่อแปลน «ชั้น 1, ชั้น 2 …» แล้วสร้างโมเดล 3 มิติ — คำนวณโครงสร้าง BOQ แบบก่อสร้างต่อได้ทุกอย่าง",
+            self.open_pdf_plan, 1, 1, "#4A5A8A")
         btn("📊 BOQ ตามหลักเกณฑ์ 2569…",
             "ถอดปริมาณตามหลักเกณฑ์กรมบัญชีกลาง (เผื่อตามมาตรฐาน ค่าแรง ว480) "
             "แล้วส่งเข้า ปร.1–ปร.4 · ประมาณราคาเอกชน 8 หมวด อยู่ในหน้าต่างนี้", None, 2, 0, "#7B3FA0",
@@ -5966,6 +6076,38 @@ class BuildingPanel(QWidget):
         self.app.viewport.update()
         self.status.setText(msg)
         return n
+
+    def open_pdf_plan(self, path=None):
+        """แปลน PDF → the floors, rooms, doors and windows of this building, then the model built."""
+        from PySide6.QtWidgets import QFileDialog
+        from core import wanic_pdfplan as PP
+        if path is None:
+            path, _f = QFileDialog.getOpenFileName(self, "นำเข้าแบบแปลน PDF", "", "PDF (*.pdf)")
+            if not path:
+                return None
+        try:
+            pages = PP.read(path)
+        except Exception as e:                           # noqa: BLE001 - shown, never a crash
+            QMessageBox.warning(self, TITLE, f"อ่านไฟล์ PDF ไม่ได้: {e}")
+            return None
+        dlg = PdfPlanDialog(self, path, pages)
+        if not os.environ.get("WANIC_OFFLINE") and dlg.exec() != QDialog.Accepted:
+            return None
+        try:
+            d = PP.to_building(dlg.pages, self.data(), dlg.assign())
+        except ValueError as e:
+            QMessageBox.warning(self, TITLE, str(e))
+            return None
+        self._write(d)
+        self.floor = 0
+        try:
+            self.build(("structure", "roof"))
+        except Exception:                                # noqa: BLE001 - the model follows on the next build
+            pass
+        n = sum(len(f["rooms"]) for f in d["floors"])
+        self.status.setText(f"นำเข้าแบบแปลน PDF: {len(d['floors'])} ชั้น · {n} ห้อง — สร้างโมเดลแล้ว "
+                            "คำนวณโครงสร้าง / BOQ / ส่งออกแบบ ได้ทันที (ความสูงชั้นและวัสดุตั้งได้ในแผงนี้)")
+        return d
 
     def formwork_view(self, on: bool) -> int:
         """The formwork (on) on its own layer «ไม้แบบ» — or gone. Undoable; returns how many groups show."""

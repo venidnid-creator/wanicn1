@@ -1,0 +1,546 @@
+"""นำเข้าแบบแปลน PDF → โมเดล 3 มิติ (owner, 3 Dec: «สร้างการนำเข้าแบบแปลน pdf เมื่อนำเข้าแล้วให้สร้างเป็นโมเดล 3D … จากนั้น
+ใช้เครื่องมือที่มีอยู่ทั้งหมดในโปรแกรมดำเนินการต่อได้ เช่น คำนวณโครงสร้าง BOQ ทุกอย่าง» · «และแยกเป็นชั้น ๆ»).
+
+A vector floor-plan PDF (printed from a CAD program or this one) is read page by page into the building's own
+data — rooms, doors, windows, one floor a page — and from there the model, the structure, the calculation, the
+BOQ and the drawings are the program's own. What a page holds, by the usual drafting of a Thai house plan:
+
+* walls — two parallel solid lines 7–30 cm apart (the wall's two faces); their centre line is the room edge;
+* openings — a gap in a wall's line: a door when a swing arc is drawn in it, else a window;
+* columns — small filled squares (12–60 cm), used to tie the floors together;
+* room names — the text inside each room; the floor — «ชั้น N» in the page's title; the scale — «1:N».
+
+Rooms come out as rectangles (the program's room): an L-shaped space is cut into rectangles along its walls'
+lines. A scanned page (a picture, no lines) cannot be read — :func:`read_page` says so.
+"""
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+
+PT_M = 25.4 / 72.0 / 1000.0          # metres of paper per PDF point
+WALL_T = (0.07, 0.30)                # a wall's thickness range (m, in the building)
+OPEN_W = (0.45, 3.20)                # an opening's width range
+COL_W = (0.12, 0.60)                 # a column's side range
+SNAP = 0.03                          # coordinates this close are one line
+
+#: Thai private-use glyphs some PDF fonts give for the shifted marks → the real characters
+_PUA = {0xF700: "ฐ", 0xF701: "ิ", 0xF702: "ี", 0xF703: "ึ", 0xF704: "ื",
+        0xF705: "่", 0xF706: "้", 0xF707: "๊", 0xF708: "๋", 0xF709: "์",
+        0xF70A: "่", 0xF70B: "้", 0xF70C: "๊", 0xF70D: "๋", 0xF70E: "์",
+        0xF70F: "ญ", 0xF710: "ั", 0xF711: "ํ", 0xF712: "็", 0xF713: "่",
+        0xF714: "้", 0xF715: "๊", 0xF716: "๋", 0xF717: "์", 0xF718: "ุ",
+        0xF719: "ู", 0xF71A: "ฺ"}
+_TH_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+
+
+def clean(t: str) -> str:
+    t = "".join(_PUA.get(ord(c), c) for c in str(t or ""))
+    t = t.replace("ํา", "ำ").replace("ํ้า", "้ำ")
+    return "".join(c for c in t if not 0xE000 <= ord(c) <= 0xF8FF).strip()
+
+
+@dataclass
+class Wall:
+    axis: str                        # "x" (runs along x) / "y"
+    c: float                         # the centre line's other coordinate
+    a: float
+    b: float
+    t: float
+
+
+@dataclass
+class Page:
+    index: int
+    title: str = ""
+    floor: int | None = None         # 0-based, from the title («ชั้น 2» → 1)
+    scale: float = 100.0
+    walls: list = field(default_factory=list)
+    columns: list = field(default_factory=list)          # (x, y, side)
+    rooms: list = field(default_factory=list)            # {"name", "x", "y", "w", "d"}
+    openings: list = field(default_factory=list)        # {"type", "x", "y", "w", "h", "style"}
+    texts: list = field(default_factory=list)            # (x, y, text)
+    grid: dict = field(default_factory=dict)            # {"1": x, "A": y …}
+    raster: bool = False
+    notes: list = field(default_factory=list)
+
+    @property
+    def is_plan(self) -> bool:
+        return bool(self.rooms)
+
+
+def page_count(path: str) -> int:
+    import pymupdf
+    with pymupdf.open(path) as doc:
+        return doc.page_count
+
+
+def _scale_of(texts, default=100.0) -> float:
+    """«1:100» / «1 : 50» / «มาตราส่วน 1:100» — the plan's (the most common one on the page)."""
+    found = []
+    for _x, _y, t in texts:
+        for m in re.finditer(r"1\s*:\s*(\d{2,4})", t.translate(_TH_DIGITS)):
+            v = float(m.group(1))
+            if 20 <= v <= 500:
+                found.append(v)
+    if not found:
+        return default
+    return max(set(found), key=found.count)
+
+
+def _floor_of(title: str):
+    t = title.translate(_TH_DIGITS)
+    m = re.search(r"ชั้น(?:ที่)?\s*(\d+)", t) or re.search(r"(\d+)(?:st|nd|rd|th)?\s*FLOOR", t, re.I)
+    if m:
+        return max(int(m.group(1)) - 1, 0)
+    if re.search(r"ชั้นล่าง|GROUND", t, re.I):
+        return 0
+    return None
+
+
+def _cluster(vals, tol=SNAP):
+    vals = sorted(vals)
+    out = []
+    for v in vals:
+        if out and v - out[-1][-1] <= tol:
+            out[-1].append(v)
+        else:
+            out.append([v])
+    return [sum(g) / len(g) for g in out]
+
+
+def _snap(v, keys, tol=SNAP):
+    best = min(keys, key=lambda k: abs(k - v)) if keys else v
+    return best if abs(best - v) <= tol else v
+
+
+def read_page(path: str, index: int, scale: float | None = None) -> Page:
+    """Page ``index`` (0-based) read into walls, columns, openings and rooms, in metres of the building
+    (x to the right, y up), at the page's own scale unless ``scale`` is given."""
+    import pymupdf
+    pg_ = Page(index)
+    with pymupdf.open(path) as doc:
+        pg = doc[index]
+        H = pg.rect.height
+        raw = pg.get_text("dict")
+        texts_pt = []
+        for b in raw.get("blocks") or []:
+            for ln in b.get("lines") or []:
+                t = clean("".join(s.get("text", "") for s in ln.get("spans") or []))
+                if not t:
+                    continue
+                x0, y0, x1, y1 = ln["bbox"]
+                size = max((s.get("size", 0) for s in ln.get("spans") or []), default=0)
+                texts_pt.append(((x0 + x1) / 2, (y0 + y1) / 2, t, size))
+        drawings = pg.get_drawings()
+    pg_.scale = float(scale or _scale_of([(x, y, t) for x, y, t, _s in texts_pt]))
+    k = PT_M * pg_.scale
+
+    def P(x, y):
+        return (x * k, (H - y) * k)
+    pg_.texts = [(*P(x, y), t) for x, y, t, _s in texts_pt]
+    big = sorted(texts_pt, key=lambda q: -q[3])
+    pg_.title = next((t for _x, _y, t, _s in big if "แปลน" in t or "PLAN" in t.upper()), big[0][2] if big else "")
+    pg_.floor = _floor_of(pg_.title)
+    # the primitives: solid axis-aligned segments, filled squares, arcs
+    segs = {"x": [], "y": []}
+    arcs = []
+    if not drawings:
+        pg_.raster = True
+        pg_.notes.append("หน้านี้เป็นภาพสแกน (ไม่มีเส้น) — อ่านเป็นแปลนไม่ได้ ใช้ไฟล์ PDF ที่พิมพ์จากโปรแกรม CAD")
+        return pg_
+    for d in drawings:
+        dashed = bool(d.get("dashes")) and str(d.get("dashes")).strip() not in ("[] 0", "")
+        fill = d.get("fill")
+        pts_l = []
+        for it in d.get("items") or []:
+            if it[0] == "l":
+                pts_l.append((P(it[1].x, it[1].y), P(it[2].x, it[2].y)))
+            elif it[0] == "re":
+                r = it[1]
+                pts_l += _rect_edges(P(r.x0, r.y0), P(r.x1, r.y1))
+            elif it[0] == "qu":
+                q = it[1]
+                pts_l += _rect_edges(P(q.ul.x, q.ul.y), P(q.lr.x, q.lr.y))
+            elif it[0] == "c":
+                arcs.append((P(it[1].x, it[1].y), P(it[4].x, it[4].y), P(it[2].x, it[2].y), P(it[3].x, it[3].y)))
+        if fill and pts_l:
+            xs = [p[0] for s in pts_l for p in s]
+            ys = [p[1] for s in pts_l for p in s]
+            w, h = max(xs) - min(xs), max(ys) - min(ys)
+            if COL_W[0] <= w <= COL_W[1] and COL_W[0] <= h <= COL_W[1] and abs(w - h) < 0.6 * max(w, h):
+                pg_.columns.append(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(w, h)))
+            continue
+        if dashed:
+            continue
+        sw = float(d.get("width") or 0.0)
+        for a, b in pts_l:
+            if abs(a[1] - b[1]) < 1e-3 and abs(a[0] - b[0]) > 0.05:
+                segs["x"].append((a[1], min(a[0], b[0]), max(a[0], b[0]), sw))
+            elif abs(a[0] - b[0]) < 1e-3 and abs(a[1] - b[1]) > 0.05:
+                segs["y"].append((a[0], min(a[1], b[1]), max(a[1], b[1]), sw))
+    pg_.walls, thin = _walls(segs)
+    pg_.grid = _grid(pg_.texts, arcs)
+    _openings_and_rooms(pg_, arcs, thin)
+    if not pg_.rooms and not pg_.raster:
+        pg_.notes.append("ไม่พบห้องในหน้านี้ (ไม่ใช่แปลนพื้น หรือผนังไม่ได้เขียนเป็นเส้นคู่)")
+    return pg_
+
+
+def _rect_edges(p, q):
+    x0, x1 = sorted((p[0], q[0]))
+    y0, y1 = sorted((p[1], q[1]))
+    return [((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]
+
+
+def _walls(segs) -> tuple:
+    """Pairs of parallel segments WALL_T apart that overlap → walls (centre line, thickness, extent),
+    collinear pieces merged. A wall is drawn heavier than a window's frame or glass lines: the pairs are
+    taken among the segments at least 55 % of the heaviest common pair width; the rest is returned too
+    (the thin lines, to find the windows in the gaps)."""
+    def pairs(S):
+        out = []
+        S = sorted(S)
+        for i, (c1, a1, b1, w1) in enumerate(S):
+            for j in range(i + 1, len(S)):
+                c2, a2, b2, w2 = S[j]
+                if c2 - c1 > WALL_T[1] + 1e-6:
+                    break
+                if c2 - c1 < WALL_T[0] - 1e-6:
+                    continue
+                lo, hi = max(a1, a2), min(b1, b2)
+                if hi - lo < 0.15:
+                    continue
+                out.append((c1, c2, lo, hi, min(w1, w2)))
+        return out
+    allp = {ax: pairs(segs[ax]) for ax in ("x", "y")}
+    # the wall pen: the heaviest width that draws at least a fifth of all paired length
+    by_w: dict = {}
+    for ax in allp:
+        for c1, c2, lo, hi, w in allp[ax]:
+            by_w[round(w, 2)] = by_w.get(round(w, 2), 0.0) + (hi - lo)
+    total = sum(by_w.values()) or 1.0
+    heavy = max((w for w, L in by_w.items() if L >= 0.2 * total), default=0.0)
+    lim = 0.55 * heavy                               # interior walls a pen lighter; frames and glass much lighter
+    out = []
+    for axis in ("x", "y"):
+        for c1, c2, lo, hi, w in allp[axis]:
+            if w + 1e-6 >= lim:
+                out.append(Wall(axis, (c1 + c2) / 2, lo, hi, c2 - c1))
+    thin = {ax: [q for q in segs[ax] if q[3] + 1e-6 < lim] for ax in ("x", "y")}
+    merged = []
+    for w in sorted(out, key=lambda w: (w.axis, round(w.c, 2), w.a)):
+        m = merged[-1] if merged else None
+        if m and m.axis == w.axis and abs(m.c - w.c) <= SNAP and abs(m.t - w.t) <= 0.03 and w.a <= m.b + 0.02:
+            m.b = max(m.b, w.b)
+        else:
+            merged.append(Wall(w.axis, w.c, w.a, w.b, w.t))
+    return [w for w in merged if w.b - w.a >= 0.2], thin
+
+
+def _grid(texts, arcs) -> dict:
+    """Grid bubbles: a number (1, 2 …) or one Latin letter (A, B …) inside a small circle."""
+    # the bubbles' centres (a circle drawn as four quarter arcs: the centre of each)
+    centres = [g[0] for g in (_arc_geom(a) for a in arcs) if g and 0.15 <= g[1] <= 0.8]
+    out = {}
+    for x, y, t in texts:
+        if not re.fullmatch(r"\d{1,2}|[A-Z]", t) or not centres:
+            continue
+        c = min(centres, key=lambda q: math.dist(q, (x, y)))
+        if math.dist(c, (x, y)) < 0.5:
+            out.setdefault(t, c)                    # the circle's centre, not the text's (fonts sit off it)
+    return out
+
+
+def _arc_geom(arc):
+    """A quarter arc (p0, p3, c1, c2) → (centre, radius, p0, p3): the tangents at the ends meet at the
+    square's corner T, the centre is p0 + p3 − T."""
+    p0, p3, c1, c2 = arc
+    d1 = (c1[0] - p0[0], c1[1] - p0[1])
+    d2 = (c2[0] - p3[0], c2[1] - p3[1])
+    den = d1[0] * d2[1] - d1[1] * d2[0]
+    if abs(den) < 1e-12:
+        return None
+    t = ((p3[0] - p0[0]) * d2[1] - (p3[1] - p0[1]) * d2[0]) / den
+    T = (p0[0] + d1[0] * t, p0[1] + d1[1] * t)
+    c = (p0[0] + p3[0] - T[0], p0[1] + p3[1] - T[1])
+    r = (math.dist(c, p0) + math.dist(c, p3)) / 2
+    return c, r, p0, p3
+
+
+def _openings_and_rooms(pg: Page, arcs, thin=None):
+    walls = pg.walls
+    if not walls:
+        return
+    thin = thin or {"x": [], "y": []}
+    xs = _cluster([w.c for w in walls if w.axis == "y"])
+    ys = _cluster([w.c for w in walls if w.axis == "x"])
+    # the grid lines are the room lines: a wall's centre within 15 cm of one goes onto it
+    gx = sorted(v[0] for t, v in pg.grid.items() if t.isdigit())
+    gy = sorted(v[1] for t, v in pg.grid.items() if t.isalpha())
+    xs = sorted({_snap(v, gx, 0.15) for v in xs})
+    ys = sorted({_snap(v, gy, 0.15) for v in ys})
+    for w in walls:
+        w.c = _snap(w.c, xs if w.axis == "y" else ys, 0.15 if (gx if w.axis == "y" else gy) else SNAP)
+        lines_other = ys if w.axis == "y" else xs
+        w.a, w.b = _snap(w.a, lines_other, 0.20), _snap(w.b, lines_other, 0.20)
+    geo = [g for g in (_arc_geom(a_) for a_ in arcs) if g and 0.3 <= g[1] <= 1.6]
+    tags = [(x, y, t) for x, y, t in pg.texts if re.fullmatch(r"[ปนPDW]\.?\d{1,2}[a-zA-Z]?", t)]
+    # openings: gaps between collinear wall pieces on one line
+    by_line: dict = {}
+    for w in walls:
+        by_line.setdefault((w.axis, round(w.c, 3)), []).append(w)
+    opens = []
+    for (axis, c), ws in by_line.items():
+        ws.sort(key=lambda w: w.a)
+        for p, q in zip(ws, ws[1:]):
+            gap = q.a - p.b
+            if not OPEN_W[0] <= gap <= OPEN_W[1]:
+                continue
+            lo, hi = p.b, q.a
+            mid = (lo + hi) / 2
+
+            def along(pt):
+                return pt[0] if axis == "x" else pt[1]
+
+            def across(pt):
+                return pt[1] if axis == "x" else pt[0]
+            # door leaves: arcs hinged on this wall line in or at the gap — the opening spans hinge to leaf
+            spans = []
+            for cen, r, e0, e3 in geo:
+                if abs(across(cen) - c) > 0.25 or not (lo - 0.25 <= along(cen) <= hi + 0.25):
+                    continue
+                shut = e0 if abs(across(e0) - c) < abs(across(e3) - c) else e3
+                if abs(across(shut) - c) > 0.25:
+                    continue
+                spans.append(sorted((along(cen), along(shut))))
+            tag = min(tags, key=lambda q: math.dist(q[:2], ((mid, c) if axis == "x" else (c, mid))), default=None)
+            if tag is not None and math.dist(tag[:2], ((mid, c) if axis == "x" else (c, mid))) > 1.5:
+                tag = None
+            glass = any(abs(q[0] - c) <= 0.15 and q[1] <= lo + 0.05 and q[2] >= hi - 0.05
+                        for q in thin[axis])
+            if tag is not None:
+                kind = "door" if tag[2][0] in "ปPD" else "window"
+            elif spans:
+                kind = "door"
+            elif glass:
+                kind = "window"
+            else:
+                continue                                     # a break in the line, not an opening
+            if spans and kind == "door":
+                lo2, hi2 = min(s_[0] for s_ in spans), max(s_[1] for s_ in spans)
+                if hi2 - lo2 >= 0.5:
+                    lo, hi = lo2, hi2
+            mid = (lo + hi) / 2
+            cx, cy = (mid, c) if axis == "x" else (c, mid)
+            opens.append({"axis": axis, "c": c, "a": lo, "b": hi, "type": kind, "x": cx, "y": cy, "w": hi - lo})
+    # the edges that close a room: walls and the openings in them
+    closers = [(w.axis, w.c, w.a, w.b) for w in walls] + [(o["axis"], o["c"], o["a"], o["b"]) for o in opens]
+
+    def closed(axis, c, a, b):
+        L = b - a
+        cover = 0.0
+        for ax, cc, aa, bb in closers:
+            if ax == axis and abs(cc - c) <= SNAP:
+                cover += max(0.0, min(b, bb) - max(a, aa))
+        return cover >= 0.6 * L
+    X = _cluster(xs)
+    Y = _cluster(ys)
+    if len(X) < 2 or len(Y) < 2:
+        return
+    nx, ny = len(X) - 1, len(Y) - 1
+    # flood the cells; a region touching the outside is not a room
+    region = [[-1] * ny for _ in range(nx)]
+    regions = []
+    for i in range(nx):
+        for j in range(ny):
+            if region[i][j] >= 0:
+                continue
+            rid = len(regions)
+            stack, cells, outside = [(i, j)], [], False
+            region[i][j] = rid
+            while stack:
+                a, b = stack.pop()
+                cells.append((a, b))
+                for da, db, axis, c, lo, hi in ((-1, 0, "y", X[a], Y[b], Y[b + 1]), (1, 0, "y", X[a + 1], Y[b], Y[b + 1]),
+                                                (0, -1, "x", Y[b], X[a], X[a + 1]), (0, 1, "x", Y[b + 1], X[a], X[a + 1])):
+                    if closed(axis, c, lo, hi):
+                        continue
+                    na, nb = a + da, b + db
+                    if not (0 <= na < nx and 0 <= nb < ny):
+                        outside = True
+                        continue
+                    if region[na][nb] < 0:
+                        region[na][nb] = rid
+                        stack.append((na, nb))
+            regions.append((cells, outside))
+    rooms = []
+    for cells, outside in regions:
+        if outside:
+            continue
+        for (i0, j0, i1, j1) in _rectangles(cells):
+            x0, x1, y0, y1 = X[i0], X[i1 + 1], Y[j0], Y[j1 + 1]
+            if x1 - x0 < 0.6 or y1 - y0 < 0.6:
+                continue
+            name = _name_in(pg.texts, x0, y0, x1, y1)
+            rooms.append({"name": name, "x": round(x0, 3), "y": round(y0, 3),
+                          "w": round(x1 - x0, 3), "d": round(y1 - y0, 3)})
+    pg.rooms = rooms
+    # openings on a room's edge only (a gap in a fence or the title block is not one)
+    edge_ok = []
+    for o in opens:
+        on = any(_on_room_edge(r, o["x"], o["y"]) for r in rooms)
+        if on:
+            w = round(o["w"], 2)
+            if o["type"] == "door":
+                style = "D1" if w >= 0.85 else "D2" if w >= 0.75 else "D3"
+                h = 2.0
+            else:
+                style, h = "W1", 1.1
+            edge_ok.append({"type": o["type"], "style": style, "x": round(o["x"], 3), "y": round(o["y"], 3),
+                            "w": w, "h": h})
+    pg.openings = edge_ok
+
+
+def _arc_near(arc, cx, cy, gap) -> bool:
+    """A door's swing: a quarter arc whose ends are about the opening's width apart, near the opening."""
+    p0, p3 = arc[0], arc[1]
+    chord = math.dist(p0, p3)
+    r = chord / math.sqrt(2.0)
+    if not (0.6 * gap <= r <= 1.3 * gap):
+        return False
+    mx, my = (p0[0] + p3[0]) / 2, (p0[1] + p3[1]) / 2
+    return math.dist((mx, my), (cx, cy)) <= 1.2 * gap
+
+
+def _rectangles(cells) -> list:
+    """Cells of one region as few rectangles: grow along x, then y, greedily."""
+    left = set(cells)
+    out = []
+    while left:
+        i0, j0 = min(left)
+        i1 = i0
+        while (i1 + 1, j0) in left:
+            i1 += 1
+        j1 = j0
+        while all((i, j1 + 1) in left for i in range(i0, i1 + 1)):
+            j1 += 1
+        for i in range(i0, i1 + 1):
+            for j in range(j0, j1 + 1):
+                left.discard((i, j))
+        out.append((i0, j0, i1, j1))
+    return out
+
+
+#: not a room's name: numbers and levels (±0.00, 4.00), sheet / section marks (A-11, WC.1), grid letters
+_NOISE = re.compile(r"^[\d.,±+\-−\s/()]*$|^[A-Za-z]{1,3}[-.]?\d+$|^[A-Za-z]{1,2}$")
+
+
+def _name_in(texts, x0, y0, x1, y1) -> str:
+    inside = [t for x, y, t in texts if x0 < x < x1 and y0 < y < y1 and not _NOISE.match(t)]
+    inside = [t for t in inside if not re.fullmatch(r"[ปนห]\d+|WC\.?\d*|[ก-ฮ]", t)]
+    if not inside:
+        return "ห้อง"
+    return max(inside, key=len)[:40]
+
+
+def _on_room_edge(r, x, y, tol=0.06) -> bool:
+    x0, y0 = float(r["x"]), float(r["y"])
+    x1, y1 = x0 + float(r["w"]), y0 + float(r["d"])
+    on_x = (abs(y - y0) <= tol or abs(y - y1) <= tol) and x0 - tol <= x <= x1 + tol
+    on_y = (abs(x - x0) <= tol or abs(x - x1) <= tol) and y0 - tol <= y <= y1 + tol
+    return on_x or on_y
+
+
+# ---- the whole file → the building's floors ------------------------------------------------------
+
+def read(path: str, scale: float | None = None) -> list:
+    """Every page read; the plan pages (with rooms) in floor order — a page's «ชั้น N» first, else its order."""
+    pages = [read_page(path, i, scale) for i in range(page_count(path))]
+    plans = [p for p in pages if p.is_plan]
+    free = iter(range(len(plans) + 10))
+    used = {p.floor for p in plans if p.floor is not None}
+    for p in plans:
+        if p.floor is None:
+            f = next(free)
+            while f in used:
+                f = next(free)
+            p.floor = f
+            used.add(f)
+    return pages
+
+
+def _anchor(p: Page):
+    """A point every floor shares: the first grid lines (1 / A) where there are bubbles, else the lower-left
+    column, else the lower-left room corner."""
+    nums = sorted((t for t in p.grid if t.isdigit()), key=int)
+    lets = sorted(t for t in p.grid if t.isalpha())
+    if nums and lets:
+        gx = p.grid[nums[0]][0]
+        gy = p.grid[lets[0]][1]
+        xs = [r["x"] for r in p.rooms] + [r["x"] + r["w"] for r in p.rooms]
+        ys = [r["y"] for r in p.rooms] + [r["y"] + r["d"] for r in p.rooms]
+        return (min(xs, key=lambda v: abs(v - gx)), min(ys, key=lambda v: abs(v - gy)))
+    if p.columns:
+        c = min(p.columns, key=lambda c: (round(c[1], 1), c[0]))
+        return (c[0], c[1])
+    return (min(r["x"] for r in p.rooms), min(r["y"] for r in p.rooms))
+
+
+def to_building(pages: list, data: dict | None = None, assign: dict | None = None) -> dict:
+    """The plan pages as the building's floors (``assign`` {page index: floor index or None to skip}),
+    every floor moved so the shared anchor sits at the same place and the lowest room corner at (0, 0)."""
+    from core import wanic_building as B
+    d = data if data is not None else B.default_data()
+    plans = [p for p in pages if p.is_plan]
+    if assign:
+        for p in plans:
+            if p.index in assign:
+                p.floor = assign[p.index]
+        plans = [p for p in plans if p.floor is not None]
+    if not plans:
+        raise ValueError("ไม่พบแปลนพื้นในไฟล์ PDF")
+    n = max(p.floor for p in plans) + 1
+    floors = [B.new_floor() for _ in range(n)]
+    anchors = {p.index: _anchor(p) for p in plans}
+    base = next(p for p in sorted(plans, key=lambda p: p.floor))
+    bx, by = anchors[base.index]
+    shifted = []
+    for p in plans:
+        ax, ay = anchors[p.index]
+        dx, dy = bx - ax, by - ay
+        shifted.append((p, dx, dy))
+    minx = min(r["x"] + dx for p, dx, dy in shifted for r in p.rooms)
+    miny = min(r["y"] + dy for p, dx, dy in shifted for r in p.rooms)
+    k = 0
+    for p, dx, dy in shifted:
+        f = floors[p.floor]
+        for r in p.rooms:
+            k += 1
+            f["rooms"].append({"id": f"pdf{k}", "name": r["name"], "x": round(r["x"] + dx - minx, 3),
+                               "y": round(r["y"] + dy - miny, 3), "w": r["w"], "d": r["d"]})
+        for o in p.openings:
+            k += 1
+            f["openings"].append({"id": f"pdfo{k}", "type": o["type"], "style": o["style"],
+                                  "x": round(o["x"] + dx - minx, 3), "y": round(o["y"] + dy - miny, 3),
+                                  "w": o["w"], "h": o["h"]})
+    d["floors"] = floors
+    d.setdefault("drawing_info", {})["pdf_import"] = {"pages": [p.index + 1 for p in plans],
+                                                      "scale": [p.scale for p in plans]}
+    return d
+
+
+def summary(pages: list) -> list:
+    """One Thai line per page for the import dialog."""
+    out = []
+    for p in pages:
+        if p.raster:
+            out.append(f"หน้า {p.index + 1}: ภาพสแกน — อ่านไม่ได้")
+        elif not p.is_plan:
+            out.append(f"หน้า {p.index + 1}: {p.title[:30] or '—'} — ไม่ใช่แปลนพื้น (ข้าม)")
+        else:
+            doors = sum(1 for o in p.openings if o["type"] == "door")
+            out.append(f"หน้า {p.index + 1}: {p.title[:30]} → ชั้น {p.floor + 1} · มาตราส่วน 1:{p.scale:g} · "
+                       f"ห้อง {len(p.rooms)} · ประตู {doors} · หน้าต่าง {len(p.openings) - doors} · เสา {len(p.columns)}")
+    return out
