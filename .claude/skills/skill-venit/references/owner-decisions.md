@@ -104,3 +104,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - The password works once a year; at the end of each year the user asks for a new one.
 - Reading the drawing may go roof → piles or piles → roof, but the model is always BUILT from the piles up to the roof, floor by floor; an incomplete read makes a 3D that does not match the plans.
 - Before calculating the structure: check the model exists and is complete by building-engineering rules, count cantilever beams and slabs; say «ข้อมูลครบ พร้อมคำนวณโครงสร้าง» or say what is missing and fill it.
+- The structural values (piles to roof) are read from the drawing itself after import, from the text or, when the lettering is drawn as lines, by OCR; each value shows the page it came from and the user checks it.

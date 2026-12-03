@@ -271,6 +271,18 @@ for _sp in site.getsitepackages() + [site.getusersitepackages()]:
         break
 print('spec: mapbox_earcut native files: %d' % len(_earcut_libs))
 
+# อ่านตัวอักษรที่เขียนเป็นเส้น (OCR, owner 3 Dec «อ่านตั้งแต่เสาเข็มถึงหลังคา»): RapidOCR's models
+# (.onnx) and config.yaml are data files PyInstaller never picks up on its own; the engine is optional
+# (core.wanic_ocr.available) so a build without it still runs, only without reading drawings as pictures.
+try:
+    import rapidocr_onnxruntime  # noqa: F401
+    hiddenimports += collect_submodules('rapidocr_onnxruntime') + ['onnxruntime', 'cv2', 'pyclipper',
+                                                                  'shapely', 'yaml']
+    datas += collect_data_files('rapidocr_onnxruntime')
+    print('spec: rapidocr bundled')
+except Exception as _e:  # noqa: BLE001
+    print('spec: rapidocr not installed — no OCR in this build: %s' % _e)
+
 excludes = [
     'tkinter',
     'matplotlib',

@@ -897,6 +897,17 @@ def apply_spec(d: dict, spec: dict) -> dict:
         lib.setdefault("F1", {}).update(w=f[0], l=f[1], t=f[2])
     if spec.get("footing_depth"):
         lib.setdefault("F1", {}).update(depth=float(spec["footing_depth"]))
+    # คอนกรีต / เหล็ก as the drawing's notes say (fc′, SD40): the calculation uses them, not the auto values
+    if spec.get("fc") or spec.get("fy"):
+        from core import wanic_calc as C
+        calc = d.setdefault("calc", {})
+        if C.is_auto(calc):                              # the other design values stay what the auto set gave
+            for k, v in C.auto_values(calc).items():
+                calc.setdefault(k, v)
+        for k, key in (("fc", "fc"), ("fy", "fy_db")):
+            if spec.get(k):
+                calc[key] = float(spec[k])
+        calc["auto"] = False
     if spec.get("foundation") in ("spread", "pile", "auto"):
         d["foundation"] = spec["foundation"]
     if spec.get("foundation") == "pile":

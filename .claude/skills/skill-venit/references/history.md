@@ -112,3 +112,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 3 Dec: PDF sheet tab (thumbnails, kinds, floors); auto_pick by plan_like run when titles are outlines; reader: empty-square columns, wall-gap bridging, raster room fallback (`_rooms_raster`).
 - 3 Dec: «🏗 ก่อสร้างทีละขั้น» — `wanic_4d.sequence` (strict build order, floor by floor), auto-played after a PDF import.
 - 3 Dec: pre-check before «คำนวณโครงสร้างใหม่ทุกรายการ» (`core/wanic_precheck.py`): built? complete? cantilever beams/slabs counted; missing made, then calc.
+- 3 Dec: «🔎 อ่านค่าจากแบบ» — `core/wanic_ocr.py` (RapidOCR, optional, bundled via spec + CI pip) and `core/wanic_spec_read.py` (sheet codes/scales, piles, footing sizes, beam sections b×h by «mark 1:20» rule, levels → floor_lift/floor_h, fc′/SD); apply_spec sets calc fc/fy_db (auto off, other auto values kept).

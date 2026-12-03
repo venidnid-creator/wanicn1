@@ -3418,6 +3418,19 @@ class PdfPlanDialog(QDialog):
         w = QWidget()
         f = QFormLayout(w)
         self.spec = {}
+        self.spec_extra = {}
+        self.spec_found = {}
+        # อ่านค่าจากแบบ (owner, 3 Dec «อ่านตั้งแต่เสาเข็มถึงหลังคา»): the sheets' own values put in the fields
+        rd = QPushButton("🔎 อ่านค่าจากแบบ — เสาเข็ม ฐานราก ตอม่อ เสา คาน พื้น ระดับชั้น หลังคา")
+        rd.setStyleSheet("QPushButton{background:#0F766E;color:white;font-weight:bold;padding:6px;border-radius:5px}")
+        rd.setToolTip("อ่านหมายเลขแผ่น มาตราส่วน และค่าโครงสร้างจากแผ่น S / รูปด้าน / รูปตัด / รายการประกอบแบบ — "
+                      "แบบที่ตัวอักษรเป็นเส้นอ่านจากภาพ (OCR) ใช้เวลาประมาณ 1–3 นาที")
+        rd.clicked.connect(lambda _=False: self.read_spec())
+        f.addRow(rd)
+        self.spec_lbl = QLabel("กดปุ่มด้านบนให้โปรแกรมอ่านค่าจากแบบ หรือกรอกเองตามรูปตัดและตารางโครงสร้าง")
+        self.spec_lbl.setWordWrap(True)
+        self.spec_lbl.setStyleSheet("background:#ECFDF5;color:#065F46;border-radius:5px;padding:5px;")
+        f.addRow(self.spec_lbl)
         roof = QComboBox()
         for k_, th in B.ROOF_TYPES.items():
             roof.addItem(th, k_)
@@ -3473,8 +3486,85 @@ class PdfPlanDialog(QDialog):
         sa.setWidgetResizable(True)
         return sa
 
+    #: the fields the reader fills: key → the found value's key
+    _READ_KEYS = ("pitch", "floor_h", "floor_lift", "slab_t", "col", "b", "gb", "rb", "footing", "foundation",
+                  "pile_b", "pile_len")
+
+    def read_spec(self, ocr=None) -> dict:
+        """อ่านค่าจากแบบ: :mod:`core.wanic_spec_read` over the sheets (OCR where the letters are lines),
+        the fields set from what it found, the label saying each value's page."""
+        from core import wanic_spec_read as SR
+        from core import wanic_ocr as O
+        from PySide6.QtWidgets import QApplication, QProgressDialog
+        box = None
+        if not os.environ.get("WANIC_OFFLINE"):
+            box = QProgressDialog("กำลังอ่านค่าจากแบบ…", "หยุด", 0, 100, self)
+            box.setWindowTitle(TITLE)
+            box.setMinimumDuration(0)
+            box.setValue(0)
+
+        def prog(i, n, what):
+            if box is None:
+                return True
+            box.setLabelText(what)
+            box.setValue(int(100 * i / max(1, n)))
+            QApplication.processEvents()
+            return not box.wasCanceled()
+        try:
+            found = SR.read(self.path, self.pages, prog, ocr)
+        except Exception as e:                           # noqa: BLE001 - said, never a crash
+            found = {}
+            self.spec_lbl.setText(f"อ่านค่าจากแบบไม่ได้: {e}")
+        finally:
+            if box is not None:
+                box.close()
+        self.spec_found = found
+        cur = self.spec_values()
+        new = SR.to_spec(found, cur)
+        for k_ in self._READ_KEYS:
+            w_ = self.spec.get(k_)
+            if w_ is None or k_ not in new or new[k_] == cur.get(k_):
+                continue
+            if isinstance(w_, QComboBox):
+                w_.setCurrentIndex(max(w_.findData(new[k_]), 0))
+            elif isinstance(w_, QLineEdit):
+                w_.setText(str(new[k_]))
+            else:
+                w_.setValue(float(new[k_]))
+            w_.setStyleSheet("background:#D1FAE5; color:#064E3B; font-weight:bold;")
+        for k_ in ("fc", "fy"):
+            if k_ in found:
+                self.spec_extra[k_] = found[k_]["value"]
+        names = {"pile_b": "เสาเข็มขนาด", "pile_len": "เสาเข็มยาว", "footing_wl": "ฐานราก", "col": "เสา",
+                 "gb": "คานคอดิน", "b": "คาน", "rb": "คานหลังคา", "slab_t": "พื้นหนา", "floor_lift": "พื้นชั้น 1",
+                 "floor_h": "ความสูงชั้น", "pitch": "ความชันหลังคา", "fc": "คอนกรีต fc′ (กก./ตร.ซม.)",
+                 "fy": "เหล็ก fy (กก./ตร.ซม.)", "sections": "หน้าตัดคาน", "levels": "ระดับในรูปด้าน/รูปตัด"}
+        lines = []
+        for k_, nm in names.items():
+            if k_ in found:
+                v = found[k_]
+                pg = f" (หน้า {v['page']})" if v.get("page", 0) > 0 else ""
+                val = v["value"]
+                if k_ == "footing_wl" or k_ in ("sections", "levels"):
+                    val = v["text"]
+                lines.append(f"• {nm}: {val}{pg}")
+        coded = sum(1 for p in self.pages if getattr(p, "code", ""))
+        miss = [nm for k_, nm in (("pile_b", "เสาเข็ม"), ("footing_wl", "ฐานราก"), ("col", "เสา"),
+                                  ("b", "คาน"), ("floor_h", "ความสูงชั้น")) if k_ not in found]
+        head = (f"อ่านจากแบบได้ {len(lines)} รายการ · หมายเลขแผ่น {coded} แผ่น"
+                + ("" if O.available() else " · (เครื่องนี้ไม่มีตัวอ่าน OCR — อ่านได้เฉพาะแบบที่มีตัวอักษร)"))
+        self.spec_lbl.setText(head + "\n" + "\n".join(lines)
+                              + ("\nยังไม่พบในแบบ: " + ", ".join(miss) + " — ใช้ค่าในช่อง (ตรวจ/แก้ได้)" if miss else "")
+                              + "\nช่องสีเขียว = ค่าที่อ่านจากแบบ ตรวจก่อนกด OK")
+        if hasattr(self, "_refill_sheets"):
+            try:
+                self._refill_sheets()
+            except Exception:                            # noqa: BLE001 - the list follows on the next change
+                pass
+        return found
+
     def spec_values(self) -> dict:
-        out = {}
+        out = dict(getattr(self, "spec_extra", {}) or {})
         for k_, w in self.spec.items():
             if isinstance(w, QComboBox):
                 out[k_] = w.currentData()
