@@ -4500,7 +4500,7 @@ class BuildingPanel(QWidget):
         # Build buttons — one per job; the less used ones on its ▾ menu.
         bb = QGridLayout()
 
-        def btn(text, tip, fn, r, c, color, menu=None):
+        def btn(text, tip, fn, r, c, color, menu=None, span=1):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.setStyleSheet(f"QPushButton{{background:{color};color:white;"
@@ -4512,7 +4512,7 @@ class BuildingPanel(QWidget):
                 b.setMenu(m)                          # a click opens the menu
             else:
                 b.clicked.connect(lambda _=False: _safe(self, fn))
-            bb.addWidget(b, r, c)
+            bb.addWidget(b, r, c, 1, span)
             return b
         self.build_btn = btn("✅ สร้าง/อัปเดตโมเดล", "ฐานราก ตอม่อ เสา คาน พื้น ผนัง ทุกชั้น + หลังคา "
                              "— เฉพาะโครงสร้าง / เฉพาะหลังคา: คลิกขวาที่ปุ่มนี้",
@@ -4549,6 +4549,15 @@ class BuildingPanel(QWidget):
                   ("🧾 แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ…", self.open_drawings_takeoff),
                   ("✂ รูปตัดอาคาร (แนว X / แนว Y)…", self.export_sections),
                   ("🖼 PDF แบบ 2D + ภาพ 3D…", self.open_drawings_3d)))
+        # แสดงอาคาร 4D (owner, 3 Dec «เพิ่มอีก 1 ปุ่ม … แสดงอาคารที่สร้างให้โมเดลในรูป 4D สวยๆ อลังการ»)
+        b4 = btn("🎬 แสดงอาคาร 4D — ก่อสร้างตามแผนงานวันต่อวัน",
+                 "เล่นการก่อสร้างอาคารที่สร้างไว้ทีละขั้นตามแผนงาน CPM จาก BOQ: เข็ม ฐานราก ตอม่อ คานคอดิน "
+                 "เสา คาน พื้น ทีละชั้น → โครงหลังคา มุงหลังคา → ก่อผนัง ฉาบ → งานระบบ ประตูหน้าต่าง ฝ้า ทาสี "
+                 "งานภายนอก — แสดงวันที่ งานที่ทำ ความก้าวหน้า มูลค่างานสะสม กล้องหมุนรอบอาคาร",
+                 self.show_4d, 3, 0, "#C2410C", span=2)
+        b4.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #B91C1C,"
+                         "stop:0.5 #EA580C,stop:1 #D97706);color:white;font-weight:bold;font-size:13px;"
+                         "padding:8px;border-radius:7px}QPushButton:hover{background:#F97316}")
         lay.addLayout(bb)
         # The structure on its own, coloured by kind (as engineers check a
         # frame), and the standard looks at it: 3D, plan, four elevations.
@@ -6718,6 +6727,17 @@ class BuildingPanel(QWidget):
         if getattr(self, "opacity_label", None) is not None:
             self.opacity_label.setText(f"{pct} %")
         self.app.viewport.update()
+
+    def show_4d(self) -> None:
+        """แสดงอาคาร 4D: the built model put up day by day on the project's CPM plan, played over the 3D
+        view (core.wanic_4d_view); everything is put back as it was when it closes."""
+        from core.wanic_4d_view import open_player
+        if not B.generated(self.app.scene):
+            self.status.setText("ยังไม่มีอาคารที่สร้างไว้ — กด «✅ สร้าง/อัปเดตโมเดล» ก่อน แล้วจึงแสดง 4D")
+            return
+        pl = open_player(self.app.viewport, self.data())
+        self.status.setText(f"🎬 4D: {pl.tl.days:.0f} วันทำงาน · {len(pl.tl.pieces)} ชิ้นส่วน "
+                            "— ▶ เล่น / ⏸ หยุด / ลากแถบเวลา · ✕ ปิดแล้วกลับเป็นปกติ")
 
     def frame_view(self, on: bool) -> None:
         """Show the concrete frame alone, coloured by kind — or the whole
