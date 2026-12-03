@@ -68,7 +68,7 @@ def bend_radius(dia_mm: float) -> float:
     return (pin / 2 + dia_mm / 2) / 1000.0
 
 
-def _poly(mesh, pts, dia_mm, closed=False):
+def _poly(mesh, pts, dia_mm, closed=False, radius=None):
     """A bent bar through ``pts``: straight runs joined by round bends of :func:`bend_radius` — never a
     sharp kink. A closed one (a stirrup) bends round every corner."""
     P = [tuple(p) for p in pts]
@@ -76,7 +76,7 @@ def _poly(mesh, pts, dia_mm, closed=False):
         P = P + [P[0], P[1]]
     if len(P) < 2:
         return 0
-    rc = bend_radius(dia_mm)
+    rc = bend_radius(dia_mm) if radius is None else radius
 
     def sub(p, q):
         return [p[i] - q[i] for i in range(3)]
@@ -132,13 +132,12 @@ def _ring(mesh, pts, dia_mm):
 
 
 def _stirrup(mesh, pts, dia_mm, corner=3, bar_mm=12.0):
-    """A closed stirrup / tie round the main bars, with its two 135° seismic hooks at ``corner`` (owner,
-    2 Dec «เหล็กปลอกทุกชนิด ต้องรัดอยู่ด้านนอกเหล็กยืน และงอ 135 องศาตามมาตรฐาน»).
-
-    ``pts`` are the four corner bars' centres: the tie runs round the OUTSIDE of them — its centre line a
-    bar radius plus a tie radius out from them — and at the hook corner both ends wrap the corner bar and
-    run into the core along the diagonal (135° from the legs), 6 d long and at least 75 mm (มยผ. 1103-52 /
-    ACI 318 ข้อ 25.3.2), the two tails side by side."""
+    """A closed stirrup / tie bent from ONE bar round the outside of the main bars (owner, 2 Dec — the
+    picture of the usual beam / column stirrup): it starts at ``corner`` with a 135° hook whose tail lies
+    in the core along the diagonal, runs round the four sides outside the corner bars, and ends at the
+    same corner with the second 135° hook — the two ends lapped there one tie diameter apart (one passes
+    over the other), the tails side by side, 6 d long and at least 75 mm (มยผ. 1103-52 / ACI 318 25.3.2).
+    ``pts``: the four corner bars' centres. Every bend round (:func:`_poly`)."""
     def unit(p, q):
         v = [q[i] - p[i] for i in range(3)]
         L = math.sqrt(sum(x * x for x in v)) or 1.0
@@ -149,25 +148,32 @@ def _stirrup(mesh, pts, dia_mm, corner=3, bar_mm=12.0):
         c = pts[k]
         u1, u2 = unit(c, pts[(k + 1) % 4]), unit(c, pts[(k - 1) % 4])
         ring.append(tuple(c[i] - (u1[i] + u2[i]) * off for i in range(3)))
-    n = _ring(mesh, ring, dia_mm)
     k = corner % 4
-    c = pts[k]                                           # the corner bar the hooks wrap
-    u1, u2 = unit(c, pts[(k + 1) % 4]), unit(c, pts[(k - 1) % 4])
-    dg = [u1[i] + u2[i] for i in range(3)]
-    Ld = math.sqrt(sum(x * x for x in dg)) or 1.0
-    dg = [x / Ld for x in dg]
-    side = [u1[i] - u2[i] for i in range(3)]
-    Ls = math.sqrt(sum(x * x for x in side)) or 1.0
-    side = [x / Ls for x in side]
-    tail = max(6 * dia_mm / 1000.0, 0.075)
-    rb, rt = bar_mm / 2000.0, dia_mm / 2000.0
-    for sg in (1, -1):
-        # from the leg, round the bar (the bend) and on along the diagonal into the core
-        leg_end = tuple(c[i] - (u1[i] + u2[i]) * off + (u1 if sg > 0 else u2)[i] * (rb + rt) * 2.2
-                        for i in range(3))
-        start = tuple(c[i] + dg[i] * (rb + rt) + side[i] * sg * rt for i in range(3))
-        n += _poly(mesh, [leg_end, start, tuple(start[i] + dg[i] * tail for i in range(3))], dia_mm)
-    return n
+    bc = pts[k]                                            # the corner bar the hooks wrap
+    u1, u2 = unit(ring[k], ring[(k + 1) % 4]), unit(ring[k], ring[(k - 1) % 4])
+    nrm = [u1[1] * u2[2] - u1[2] * u2[1], u1[2] * u2[0] - u1[0] * u2[2], u1[0] * u2[1] - u1[1] * u2[0]]
+    Ln = math.sqrt(sum(x * x for x in nrm)) or 1.0
+    nrm = [x / Ln for x in nrm]
+    dg = [(u1[i] + u2[i]) / math.sqrt(2.0) for i in range(3)]
+    tail = max(6 * dia_mm / 1000.0, 0.075)                 # 6 d, at least 75 mm
+    lap = dia_mm / 1000.0                                  # the second end one tie over the first
+
+    def at(deg, lift=0.0):                                 # on the circle round the bar, in (u1, u2)
+        r_ = math.radians(deg)
+        return tuple(bc[i] + off * (math.cos(r_) * u1[i] + math.sin(r_) * u2[i]) + nrm[i] * lift
+                     for i in range(3))
+
+    def arc(d0, d1, lift=0.0, step=22.5):
+        n_ = max(2, int(math.ceil(abs(d1 - d0) / step)))
+        return [at(d0 + (d1 - d0) * j / n_, lift) for j in range(n_ + 1)]
+    # first end: the tail in the core, round the outside of the corner bar (135° → 270°), off along side 1
+    a1 = arc(135.0, 270.0)
+    t1 = tuple(a1[0][i] + dg[i] * tail for i in range(3))
+    # last end: down side 4 to the bar, round it (180° → 315°) one tie higher, the tail into the core
+    a2 = arc(180.0, 315.0, lap)
+    t2 = tuple(a2[-1][i] + dg[i] * tail for i in range(3))
+    path = [t1] + a1 + [ring[(k + j) % 4] for j in (1, 2, 3)] + a2 + [t2]
+    return _poly(mesh, path, dia_mm, radius=off)           # the other corners wrap their bars too
 
 
 def _group(mesh, kind, mark, label, color):
@@ -182,7 +188,7 @@ def _group(mesh, kind, mark, label, color):
     return B._tag(g, PART, kind, mark, [("ชนิด", label)], key=label)
 
 
-def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, up=None):
+def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, up=None, crank=None):
     """Main bars round the section, ties along the height. ``foot`` = (z of the footing mesh,
     hook length): the stump's bars run down into the footing onto its mesh and turn 90° outwards
     there (the standard footing detail — owner, 27 Nov), with ties inside the footing too.
@@ -206,10 +212,21 @@ def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, u
             if up is not None and up > 0:
                 zt = z1 + up                          # lapped into the column above
             elif up is not None and up < 0:
-                zt = z1 - 0.05                        # under the roof beam's top bars
-            path += [(x + px, y + py, zb), (x + px, y + py, zt)]
-            if up is not None and up < 0:             # the top: 90° hook inwards into the beam
-                path.append((x + px - px / l_ * (-up), y + py - py / l_ * (-up), zt))
+                zt = z1 - 0.08                        # under the roof beams' top bars (both ways)
+            if crank:                                     # in by 1.5 bars over the lap, then out 1 : 6
+                dd = 1.5 * main.d / 1000.0
+                ix = -math.copysign(dd, px) if abs(abs(px) - cx) < 1e-9 else 0.0
+                iy = -math.copysign(dd, py) if abs(abs(py) - cy) < 1e-9 else 0.0
+                zc = min(zb + crank, zt - 0.1)
+                path += [(x + px + ix, y + py + iy, zb), (x + px + ix, y + py + iy, zc),
+                         (x + px, y + py, zc + 6 * dd), (x + px, y + py, zt)]
+            else:
+                path += [(x + px, y + py, zb), (x + px, y + py, zt)]
+            if up is not None and up < 0:             # the top: 90° hook inwards along its face (clear of
+                if abs(abs(py) - cy) < 1e-9 and abs(px) > 1e-9:          # the beams' bars and end legs)
+                    path.append((x + px - math.copysign(-up, px), y + py, zt))
+                else:
+                    path.append((x + px, y + py - math.copysign(-up, py if abs(py) > 1e-9 else 1.0), zt))
             n += _poly(mesh_m, path, main.d)          # one bar, its bends round
     if tie:
         s = tie.s or 0.15
@@ -249,6 +266,10 @@ def rebar_groups(data) -> list:
             # the bars' centres in from the face by the cover, the tie and half the bar: the tie outside them
             cv = R.cover_of(sp, "column" if role == "column" else "stump") + \
                 ((tie_.d if tie_ else 6) + (main.d if main else 12) / 2) / 1000.0
+            # the lap with the bars below (owner, 2 Dec «เหล็กปลอกต้องรัดรอบเหล็กแกน ทุกปลอก»): this storey's
+            # bars are cranked in a bar's diameter over the lap (1 : 6), inside the bars coming up from below,
+            # every bar inside every tie
+            below = role == "column"
             foot = None
             f = feet.get((round(c["x"], 3), round(c["y"], 3))) if role == "stump" else None
             if f is not None and main:
@@ -263,7 +284,8 @@ def rebar_groups(data) -> list:
                     (role == "column" and (round(c["x"], 3), round(c["y"], 3), int(c["floor"]) + 1) in cols_at)
                 up = R.lap_length(main) if above else -max(12 * main.d / 1000.0, 0.15)
             n += _col_bars(mm, mt, c["x"], c["y"], float(c["z0"]), float(c["z1"]), b, h, cv,
-                           main, R.parse_bar(sp.get("tie")), foot, up)
+                           main, R.parse_bar(sp.get("tie")), foot, up,
+                           crank=R.lap_length(main) if (below and main) else None)
         if n:
             th = "เสา" if role == "column" else "ตอม่อ"
             out.append(_group(mm, role + "_main", th, f"เหล็กยืน{th}", COLORS["main"]))
@@ -285,6 +307,14 @@ def rebar_groups(data) -> list:
                 return True
         return False
     col_half = float((lib.get("C1") or {}).get("b", 0.2)) / 2
+    _cm = R.parse_bar((lib.get("C1") or {}).get("main"))
+    col_d = _cm.d if _cm else 12
+    _ct = R.parse_bar((lib.get("C1") or {}).get("tie"))
+    col_cv = R.cover_of(lib.get("C1") or {}, "column") + ((_ct.d if _ct else 6) + col_d / 2) / 1000.0
+    _ps = lib.get("PC1") or {}
+    _pm, _pt = R.parse_bar(_ps.get("main")), R.parse_bar(_ps.get("tie"))
+    stump_cx = float(_ps.get("b", 0.2)) / 2 - R.cover_of(_ps, "stump") - \
+        ((_pt.d if _pt else 6) + (_pm.d if _pm else 12) / 2) / 1000.0
     for e in E["beams"]:
         sp = lib.get(e["mark"]) or {}
         b, h = float(sp.get("b", 0.2)), float(sp.get("h", 0.4))
@@ -297,17 +327,30 @@ def rebar_groups(data) -> list:
             continue
         ux, uy = (x1 - x0) / L, (y1 - y0) / L
         nx, ny = -uy, ux
-        zt = float(e["z"]) - cv
-        zb = float(e["z"]) - h + cv
+        # no two bars in one place (owner, 2 Dec «เหล็ก RB DB จะไม่ขี่กันหรือกินเนื้อเหล็ก»): the beams one way
+        # keep their bars a bar's diameter inside the other way's where they cross; every beam's bars pass
+        # inside the column's bars (a column bar in from the side) and end inside its cage
+        y_way = abs(ux) < 0.5
+        dz_ = mb_ / 1000.0 if y_way else 0.0
+        # the cage the beam passes through: the column's (or the stump's, the smaller) bars from its middle
+        cx_col = min(col_half - col_cv, stump_cx if e.get("ground") else 9.0)
+        clr = (col_d + mb_) / 2000.0 + 0.0005             # bar to bar, touching
+        # y-way bars just inside the cage's corner bars; x-way bars and their end legs one bar further in
+        pos = cx_col - clr if y_way else cx_col - 2 * clr
+        lat = max(cv, b / 2 - pos)
+        # the slab's top bars (two layers) lie over the beam's stirrups
+        cv_top = max(cv, R.COVER["slab"] + 0.019 + ((st_.d if st_ else 6) + mb_ / 2) / 1000.0)
+        zt = float(e["z"]) - cv_top - dz_
+        zb = float(e["z"]) - h + cv + dz_
         out0, out1 = not goes_on(e, e["p0"]), not goes_on(e, e["p1"])
-        ext = col_half - cv
+        ext = cx_col - 2 * clr - (mb_ / 1000.0 if y_way else 0.0)
         for text, z, top in ((sp.get("top"), zt, True), (sp.get("bot"), zb, False)):
             bar = R.parse_bar(text)
             if not bar or not bar.n:
                 continue
             leg = R.beam_end_leg(bar, h, top) * (-1 if top else 1)
             for i in range(bar.n):
-                off = -b / 2 + cv + (b - 2 * cv) * (i / (bar.n - 1) if bar.n > 1 else 0.5)
+                off = -b / 2 + lat + (b - 2 * lat) * (i / (bar.n - 1) if bar.n > 1 else 0.5)
                 a_ = (x0 + nx * off - (ux * ext if out0 else 0), y0 + ny * off - (uy * ext if out0 else 0), z)
                 b_ = (x1 + nx * off + (ux * ext if out1 else 0), y1 + ny * off + (uy * ext if out1 else 0), z)
                 path = ([(a_[0], a_[1], z + leg)] if out0 else []) + [a_, b_] + \
@@ -318,10 +361,11 @@ def rebar_groups(data) -> list:
             zone, s_end = R.end_stirrups(sp)
             s_mid = st.s or 0.15
             zone = min(zone, L / 3)
-            t = 0.05
-            while t < L - 0.03:
+            t = col_half + 0.05                                # from the column's face, not in the joint
+            t_end = L - (0.03 if e.get("cant") else col_half + 0.03)
+            while t < t_end:
                 px, py = x0 + ux * t, y0 + uy * t
-                hw = b / 2 - cv
+                hw = b / 2 - lat
                 n += _stirrup(mt, [(px - nx * hw, py - ny * hw, zb), (px + nx * hw, py + ny * hw, zb),
                                 (px + nx * hw, py + ny * hw, zt), (px - nx * hw, py - ny * hw, zt)], st.d,
                               bar_mm=max((b_.d for b_ in (R.parse_bar(sp.get("top")), R.parse_bar(sp.get("bot")))
@@ -368,15 +412,17 @@ def rebar_groups(data) -> list:
             ya, yb = y - l_ / 2 + cv, y + l_ / 2 - cv
             n += _poly(mm, [(px, ya, z + up), (px, ya, z), (px, yb, z), (px, yb, z + up)], bar.d)
         z2 = z + bar.d / 1000.0
+        dd_ = bar.d / 1000.0 + bend_radius(bar.d)   # the other way's bars inside the first way's bends
         for j in range(ny_):
-            py = y - l_ / 2 + cv + (l_ - 2 * cv) * (j / (ny_ - 1) if ny_ > 1 else 0.5)
-            xa, xb = x - w / 2 + cv, x + w / 2 - cv
+            py = y - l_ / 2 + cv + dd_ + (l_ - 2 * cv - 2 * dd_) * (j / (ny_ - 1) if ny_ > 1 else 0.5)
+            xa, xb = x - w / 2 + cv + dd_, x + w / 2 - cv - dd_
             n += _poly(mm, [(xa, py, z2 + up), (xa, py, z2), (xb, py, z2), (xb, py, z2 + up)], bar.d)
         # เหล็กรัดรอบ (as S-09): a ring round the turned-up ends, half way up
-        rc = cv - 0.012
+        rc = cv - (bar.d + 9) / 2000.0 - 0.001           # hugging the turned-up legs, outside them
         zr = z + up * 0.6
-        n += _ring(mm, [(x - w / 2 + rc, y - l_ / 2 + rc, zr), (x + w / 2 - rc, y - l_ / 2 + rc, zr),
-                        (x + w / 2 - rc, y + l_ / 2 - rc, zr), (x - w / 2 + rc, y + l_ / 2 - rc, zr)], 9)
+        n += _poly(mm, [(x - w / 2 + rc, y - l_ / 2 + rc, zr), (x + w / 2 - rc, y - l_ / 2 + rc, zr),
+                        (x + w / 2 - rc, y + l_ / 2 - rc, zr), (x - w / 2 + rc, y + l_ / 2 - rc, zr)], 9,
+                   closed=True, radius=(bar.d + 9) / 2000.0)
     if n:
         out.append(_group(mm, "footing_mesh", "ฐานราก", "เหล็กตะแกรงฐานราก", COLORS["mesh"]))
     # slabs: both ways at the cover above the soffit
@@ -413,6 +459,7 @@ def rebar_groups(data) -> list:
         x0, y0 = float(rm["x"]), float(rm["y"])
         x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
         c = 0.05
+        bw_half = float((lib.get("B1") or {}).get("b", 0.2)) / 2
         k = 0
         bent = {bb["axis"]: bb for bb in R.slab_bent_bars(E) if bb["sl"] is sl}
         zs = float(sl.get("z", 0.0)) - t                         # the soffit
@@ -423,7 +470,9 @@ def rebar_groups(data) -> list:
                 pts = [(x, y0 + u, zs + zz) for u, zz in bent["y"]["shape"]]
                 n += _poly(mm, pts, bar.d)
             else:
-                n += _bar(mm, (x, y0 + c, z), (x, y1 - c, z), bar.d)
+                # the edge bars just clear of the beams' stirrups (not inside the beam)
+                xd = min(max(x, x0 + bw_half + 0.02), x1 - bw_half - 0.02)
+                n += _bar(mm, (xd, y0 + c, z), (xd, y1 - c, z), bar.d)
             x += bar.s
             k += 1
             i_ += 1
@@ -434,7 +483,8 @@ def rebar_groups(data) -> list:
                 pts = [(x0 + u, y, zs + zz + bar.d / 1000.0) for u, zz in bent["x"]["shape"]]
                 n += _poly(mm, pts, bar.d)
             else:
-                n += _bar(mm, (x0 + c, y, z + bar.d / 1000.0), (x1 - c, y, z + bar.d / 1000.0), bar.d)
+                yd = min(max(y, y0 + bw_half + 0.02), y1 - bw_half - 0.02)
+                n += _bar(mm, (x0 + c, yd, z + bar.d / 1000.0), (x1 - c, yd, z + bar.d / 1000.0), bar.d)
             y += bar.s
             k += 1
             i_ += 1
@@ -446,13 +496,23 @@ def rebar_groups(data) -> list:
     for sl, (a, b), nrm, Lin, hooked, bar, cnt in R.slab_top_pieces(E):
         sp = lib.get(sl["mark"]) or {}
         zt = float(sl.get("z", 0.0)) - R.COVER["slab"] - bar.d / 2000.0
+        if abs(nrm[0]) > 0.5:                    # the bars running along x lie under the ones along y
+            zt -= bar.d / 1000.0
         L_ = math.dist(a, b)
         ux, uy = (b[0] - a[0]) / L_, (b[1] - a[1]) / L_
         step = 2 if R.bentup_on(E) else 1        # คอม้า: the cranked bars between these
+        # the two slabs over one beam: their bars interleave (half a spacing apart), never on one line
+        S_ = bar.s * step
+        shift = S_ / 2 if (nrm[0] + nrm[1]) < 0 else 0.0
+        along = a[0] * ux + a[1] * uy
+        lo_t = col_half + 0.025                  # clear of the columns at the corners
+        t0 = lo_t + ((shift - along - lo_t) % S_)
         for i in range(cnt):
-            t = 0.05 + i * bar.s * step
-            if t > L_ - 0.05 + 1e-6:
-                break
+            t = t0 + i * S_
+            if t > L_ - lo_t + 1e-6:
+                t -= cnt * S_ if t - cnt * S_ >= lo_t else 0.0
+                if t > L_ - 0.02:
+                    break
             px, py = a[0] + ux * t, a[1] + uy * t
             q0 = (px - nrm[0] * bw_ / 2, py - nrm[1] * bw_ / 2, zt)
             q1 = (px + nrm[0] * Lin, py + nrm[1] * Lin, zt)
