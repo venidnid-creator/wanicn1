@@ -93,3 +93,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Free beams and every slab must pass and appear in the calc book; a free beam is sized on its own.
 - The original ground shows as green grass on its own layer.
 - Wiring is fixed to walls or concrete columns, never hanging.
+- PDF plans import into the model floor by floor, roof to piles; then every tool (calc, BOQ, drawings) works on it.

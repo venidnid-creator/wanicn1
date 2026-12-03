@@ -560,3 +560,83 @@ def summary(pages: list) -> list:
             out.append(f"หน้า {p.index + 1}: {p.title[:30]} → {fl} · มาตราส่วน 1:{p.scale:g} · "
                        f"ห้อง {len(p.rooms)} · ประตู {doors} · หน้าต่าง {len(p.openings) - doors} · เสา {len(p.columns)}")
     return out
+
+
+# ---- หลังคา → เสาเข็ม (owner, 3 Dec «เพิ่มเติม ตั้งแต่หลังคา ถึง เสาเข็ม») ----------------------------------------
+
+#: what the import sets besides the plans, as the drawing's schedules give it: {key: (label, default)}
+SPEC_FIELDS = {
+    "roof": "ทรงหลังคา", "pitch": "ความชันหลังคา (°)", "overhang": "ชายคายื่น (ม.)", "tile": "วัสดุมุง",
+    "floor_h": "ความสูงชั้น (ม.)", "floor_lift": "ระดับพื้นชั้น 1 จากดิน (ม.)", "slab_t": "พื้นหนา (ม.)",
+    "col": "เสา (ม.)", "stump": "ตอม่อ (ม.)", "b": "คานชั้นบน B1 กว้าง×ลึก", "gb": "คานคอดิน GB1 กว้าง×ลึก",
+    "rb": "คานหลังคา RB1 กว้าง×ลึก", "foundation": "ฐานราก", "footing": "ฐานราก F1 กว้าง×ยาว×หนา",
+    "footing_depth": "ฐานรากลึก (ม.)", "piles": "เสาเข็มต่อฐาน (ต้น)", "pile_b": "เสาเข็มขนาด (ม.)",
+    "pile_len": "เสาเข็มยาว (ม.)",
+}
+
+
+def roof_guess(path, pages) -> str | None:
+    """The roof's shape from the roof plan: hips (lines at 45° in plan) → «hip», a roof plan without them →
+    «gable»; None when no roof plan is found. The page titled «แปลนหลังคา» first, else the page with most
+    45° lines among those that are not floor plans."""
+    import pymupdf
+    best = None
+    with pymupdf.open(path) as doc:
+        for p in pages:
+            if p.raster or (p.is_plan and p.floor is not None):
+                continue
+            pg = doc[p.index]
+            M = pg.rotation_matrix
+            n = 0
+            for d in pg.get_drawings():
+                for it in d.get("items") or []:
+                    if it[0] != "l":
+                        continue
+                    a, b = it[1] * M, it[2] * M
+                    dx, dy = abs(b.x - a.x), abs(b.y - a.y)
+                    if dx > 25 and dy > 25 and abs(dx - dy) < 0.08 * max(dx, dy):
+                        n += 1
+            titled = bool(re.search(r"แปลนหลังคา|ROOF\s*PLAN", p.title or "", re.I))
+            score = (titled, n)
+            if best is None or score > best[0]:
+                best = (score, p.index)
+    if best is None or (not best[0][0] and best[0][1] < 4):
+        return None
+    return "hip" if best[0][1] >= 4 else "gable"
+
+
+def apply_spec(d: dict, spec: dict) -> dict:
+    """The drawing's roof-to-pile values into the building's settings and member library."""
+    s = d.setdefault("settings", {})
+    lib = d.setdefault("library", {})
+
+    def pair(text):
+        vals = [float(v) for v in re.findall(r"\d+(?:\.\d+)?", str(text or ""))]
+        return [v / 100.0 if v > 5 else v for v in vals]           # cm or m
+    for k in ("roof", "tile"):
+        if spec.get(k):
+            s[k] = spec[k]
+    for k in ("pitch", "overhang", "floor_h", "floor_lift", "slab_t", "col", "stump", "footing_depth"):
+        if spec.get(k) not in (None, ""):
+            s[k] = float(spec[k])
+    if spec.get("col"):
+        lib.setdefault("C1", {}).update(b=float(spec["col"]), h=float(spec["col"]))
+    if spec.get("stump"):
+        lib.setdefault("PC1", {}).update(b=float(spec["stump"]), h=float(spec["stump"]))
+    for key, mark, pre in (("b", "B1", "b"), ("gb", "GB1", "gb"), ("rb", "RB1", "rb")):
+        v = pair(spec.get(key))
+        if len(v) >= 2:
+            s[f"{pre}_b"], s[f"{pre}_h"] = v[0], v[1]
+            lib.setdefault(mark, {}).update(b=v[0], h=v[1])
+    f = pair(spec.get("footing"))
+    if len(f) >= 3:
+        s["footing_w"], s["footing_t"] = f[0], f[2]
+        lib.setdefault("F1", {}).update(w=f[0], l=f[1], t=f[2])
+    if spec.get("footing_depth"):
+        lib.setdefault("F1", {}).update(depth=float(spec["footing_depth"]))
+    if spec.get("foundation") in ("spread", "pile", "auto"):
+        d["foundation"] = spec["foundation"]
+    if spec.get("foundation") == "pile":
+        lib.setdefault("F1", {}).update(piles=int(spec.get("piles") or 2), pile_b=float(spec.get("pile_b") or 0.18),
+                                        pile_len=float(spec.get("pile_len") or 6.0))
+    return d

@@ -144,3 +144,22 @@ def test_tracing_on_a_page_that_cannot_be_read(tmp_path):
     # a known dimension clicked: everything traced keeps its place on the paper at the new scale
     dlg.calibrate(pt(5.0, 3.0), pt(8.5, 3.0), metres=7.0)
     assert abs(p.scale - 200.0) < 1e-6 and p.rooms[0]["w"] == 7.0
+
+
+def test_roof_to_piles_from_the_drawing():
+    """Owner, 3 Dec «เพิ่มเติม ตั้งแต่หลังคา ถึง เสาเข็ม»: the values from the sections and schedules go into the
+    building — the roof, the storey, the members and the piles — and the model follows them."""
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(id="r1", name="ห้องนอน", x=0, y=0, w=4.0, d=4.0)]
+    PP.apply_spec(d, {"roof": "gable", "pitch": 25.0, "overhang": 1.0, "tile": "R7", "floor_h": 3.2,
+                      "floor_lift": 0.5, "slab_t": 0.12, "col": 0.25, "stump": 0.25, "b": "20×50",
+                      "gb": "20×40", "rb": "15×30", "footing": "120×120×35", "footing_depth": 1.8,
+                      "foundation": "pile", "piles": 3, "pile_b": 0.22, "pile_len": 12.0})
+    s = B.settings_of(d)
+    lib = B.library_of(d)
+    assert (s["roof"], s["pitch"], s["overhang"], s["floor_h"]) == ("gable", 25.0, 1.0, 3.2)
+    assert (lib["B1"]["b"], lib["B1"]["h"], lib["RB1"]["h"], lib["C1"]["b"]) == (0.2, 0.5, 0.3, 0.25)
+    assert (lib["F1"]["w"], lib["F1"]["t"], lib["F1"]["piles"], lib["F1"]["pile_len"]) == (1.2, 0.35, 3, 12.0)
+    assert B.foundation_mode(d) == "pile"
+    E = B.elements(d)
+    assert E["footings"] and E["H"] == 3.2

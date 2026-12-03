@@ -3164,7 +3164,11 @@ class PdfPlanDialog(QDialog):
                       "จุดที่ลากดูดเข้าเส้นของแบบเอง")
         hint.setWordWrap(True)
         tl.addWidget(hint)
-        left.addWidget(tb)
+        from PySide6.QtWidgets import QTabWidget
+        tabs = QTabWidget()
+        tabs.addTab(tb, "ลากผังบนแบบ")
+        tabs.addTab(self._spec_form(panel), "หลังคา → เสาเข็ม")
+        left.addWidget(tabs)
         self.info = QLabel("")
         self.info.setWordWrap(True)
         left.addWidget(self.info)
@@ -3180,6 +3184,81 @@ class PdfPlanDialog(QDialog):
         self.listw.currentRowChanged.connect(self._show)
         first = next((i for i, p in enumerate(pages) if p.is_plan), 0)
         self.listw.setCurrentRow(first)
+
+    def _spec_form(self, panel):
+        """หลังคา → เสาเข็ม: what the plans do not show, typed from the drawing's sections and schedules — filled
+        with what the building has now, the roof's shape guessed from the roof plan."""
+        PP = self._PP
+        d = panel.data()
+        s_ = B.settings_of(d)
+        lib = B.library_of(d)
+        w = QWidget()
+        f = QFormLayout(w)
+        self.spec = {}
+        roof = QComboBox()
+        for k_, th in B.ROOF_TYPES.items():
+            roof.addItem(th, k_)
+        guess = PP.roof_guess(self.path, self.pages)
+        roof.setCurrentIndex(max(roof.findData(guess or s_.get("roof")), 0))
+        self.spec["roof"] = roof
+        f.addRow(PP.SPEC_FIELDS["roof"] + (" (จากแปลนหลังคา)" if guess else ""), roof)
+        tile = QComboBox()
+        for k_, t_ in CAT.ROOF_TILES.items():
+            tile.addItem(t_["name"], k_)
+        tile.setCurrentIndex(max(tile.findData(s_.get("tile")), 0))
+        self.spec["tile"] = tile
+        f.addRow(PP.SPEC_FIELDS["tile"], tile)
+        for k_, lo, hi, st in (("pitch", 5, 60, 1), ("overhang", 0, 3, 0.05), ("floor_h", 2.4, 6, 0.05),
+                               ("floor_lift", 0, 2, 0.05), ("slab_t", 0.08, 0.3, 0.01), ("col", 0.15, 0.6, 0.05),
+                               ("stump", 0.15, 0.6, 0.05), ("footing_depth", 0.8, 4, 0.1)):
+            sp = _spin(lo, hi, float(s_.get(k_, 0) or 0), st, 2, "")
+            self.spec[k_] = sp
+            f.addRow(PP.SPEC_FIELDS[k_], sp)
+        for k_, mark in (("b", "B1"), ("gb", "GB1"), ("rb", "RB1")):
+            e = QLineEdit(f"{float(lib[mark]['b']) * 100:g}×{float(lib[mark]['h']) * 100:g}")
+            e.setPlaceholderText("ซม. เช่น 20×40")
+            self.spec[k_] = e
+            f.addRow(PP.SPEC_FIELDS[k_], e)
+        F1 = lib["F1"]
+        e = QLineEdit(f"{float(F1['w']) * 100:g}×{float(F1.get('l', F1['w'])) * 100:g}×{float(F1['t']) * 100:g}")
+        e.setPlaceholderText("ซม. เช่น 120×120×35")
+        self.spec["footing"] = e
+        f.addRow(PP.SPEC_FIELDS["footing"], e)
+        fd = QComboBox()
+        for k_, th in (("auto", "ให้โปรแกรมเลือกตามดิน"), ("spread", "ฐานแผ่"), ("pile", "ฐานรากบนเสาเข็ม")):
+            fd.addItem(th, k_)
+        fd.setCurrentIndex(max(fd.findData(str(d.get("foundation") or "auto")), 0))
+        self.spec["foundation"] = fd
+        f.addRow(PP.SPEC_FIELDS["foundation"], fd)
+        for k_, lo, hi, st, v in (("piles", 1, 9, 1, int(F1.get("piles") or 2)),
+                                  ("pile_b", 0.12, 0.6, 0.01, float(F1.get("pile_b") or 0.18)),
+                                  ("pile_len", 2, 30, 0.5, float(F1.get("pile_len") or 6.0))):
+            sp = QSpinBox() if k_ == "piles" else _spin(lo, hi, v, st, 2, "")
+            if k_ == "piles":
+                sp.setRange(lo, hi)
+                sp.setValue(v)
+            self.spec[k_] = sp
+            f.addRow(PP.SPEC_FIELDS[k_], sp)
+        note = QLabel("กรอกตามรูปตัดและตารางโครงสร้างในแบบ (หน่วย ม. / ซม.) — ใช้กับทุกชั้นที่นำเข้า "
+                      "แล้วโปรแกรมคำนวณตรวจสอบและแก้ให้ผ่านได้ตามปกติ")
+        note.setWordWrap(True)
+        f.addRow(note)
+        from PySide6.QtWidgets import QScrollArea as _SA
+        sa = _SA()
+        sa.setWidget(w)
+        sa.setWidgetResizable(True)
+        return sa
+
+    def spec_values(self) -> dict:
+        out = {}
+        for k_, w in self.spec.items():
+            if isinstance(w, QComboBox):
+                out[k_] = w.currentData()
+            elif isinstance(w, QLineEdit):
+                out[k_] = w.text()
+            else:
+                out[k_] = w.value()
+        return out
 
     # ---- state -------------------------------------------------------------------------------
     def tool(self) -> str:
@@ -6522,6 +6601,7 @@ class BuildingPanel(QWidget):
             return None
         try:
             d = PP.to_building(dlg.pages, self.data(), dlg.assign())
+            PP.apply_spec(d, dlg.spec_values())
         except ValueError as e:
             QMessageBox.warning(self, TITLE, str(e))
             return None
