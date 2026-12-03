@@ -45,15 +45,19 @@ jobs:
         run: tools/libredwg-patches/build-vendor-windows.sh
       # LibreDWG took the 0.14.8597 release down (404, 1 Dec 2026): when the source is gone, the converters
       # this workflow built earlier (same patch, same version) are taken from that run instead
+      # the newest copy that has not expired (every run uploads it again, kept 90 days)
       - name: The earlier build of the converters (fallback)
         if: steps.xbuild.outcome != 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: libredwg-win64
-          path: cad/vendor/libredwg/win64
-          run-id: ${{ vars.LIBREDWG_RUN || '45629906678' }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          repository: ${{ github.repository }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=libredwg-win64&per_page=50" \
+               --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].id')
+          test -n "$id" && test "$id" != "null"
+          gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "$RUNNER_TEMP/ldwg.zip"
+          mkdir -p cad/vendor/libredwg/win64
+          unzip -o "$RUNNER_TEMP/ldwg.zip" -d cad/vendor/libredwg/win64
+          ls -la cad/vendor/libredwg/win64
       - uses: actions/upload-artifact@v4
         with:
           name: libredwg-win64
