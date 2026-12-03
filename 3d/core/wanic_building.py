@@ -3377,7 +3377,7 @@ def _rafter_stations(rect, s, cols):
 
 
 def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
-               grid=None):
+               grid=None, around=None):
     """The frame lines of one rectangular roof (see :func:`roof_lines`).
 
     A gable end that runs into another roof (``others``: their eave boxes)
@@ -3400,10 +3400,15 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
     def P3(x, y, z):
         return (y, x, z) if swap else (x, y, z)
 
-    def covered(xx):
+    def covered(xx, boxes_=None):
         px, py, _z = P3(xx, y0 + half, 0.0)
         return any(o[0] - 1e-6 <= px <= o[2] + 1e-6 and
-                   o[1] - 1e-6 <= py <= o[3] + 1e-6 for o in others)
+                   o[1] - 1e-6 <= py <= o[3] + 1e-6 for o in (others if boxes_ is None else boxes_))
+
+    # มะนิลา on an L / T (owner, 3 Dec «ตัดส่วนที่เกินออก»): an end that lies inside ANY other wing's roof —
+    # earlier or later — gets no small gable (it would stand up through that wing's slope); it is hipped
+    # right up to the ridge like the rest of the corner
+    around_ = list(others) + list(around or ())
 
     out = {"ridge": [], "hip": [], "rafter": [], "purlin": [], "post": [],
            "skin": [], "eave": [], "barge": [], "tie": [], "rbeam": [],
@@ -3418,8 +3423,8 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
     # how far each hipped end climbs: the whole half width on a hip; on a
     # มะนิลา (hip-and-gable) only part of it, a small gable above
     fm = min(max(float(s.get("manila_f", 0.5)), 0.2), 0.9)
-    dd0 = (half * fm if manila and not covered(x0) else half) if h0 else 0.0
-    dd1 = (half * fm if manila and not covered(x1) else half) if h1 else 0.0
+    dd0 = (half * fm if manila and not covered(x0, around_) else half) if h0 else 0.0
+    dd1 = (half * fm if manila and not covered(x1, around_) else half) if h1 else 0.0
     rx0 = x0 + dd0
     rx1 = x1 - dd1
     if rx1 < rx0:
@@ -4104,7 +4109,7 @@ def _roof_lines_of(data, s, top, nfl):
                 extra.append(fr)
         rects = rects + extra
     else:
-        parts = [_roof_rect(rect, z0, s, boxes[:i], cols, lift, pstep, grid)
+        parts = [_roof_rect(rect, z0, s, boxes[:i], cols, lift, pstep, grid, boxes[i + 1:])
                  for i, rect in enumerate(rects)]
     roofs = [RC.Roof(part.get("box") or (r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov),
                      part["skin"]) for r, part in zip(rects, parts)]
@@ -4180,6 +4185,28 @@ def _roof_lines_of(data, s, top, nfl):
                      merge_segments([pl["path"] for pl in out["purlin"]], gap=0.03)]
     out["rafter"] = merge_segments(out["rafter"], gap=0.03)
     out["ridge"] = merge_segments(out["ridge"])
+    # a ridge runs right to its small gable's apex (มะนิลา, owner 3 Dec «เติมส่วนนี้ให้เต็มชุด»): the crease
+    # test stops short of the gable plane, which left the last stretch of ridge with no ridge cap
+    for tri in out.get("gable") or []:
+        if len(tri) < 3:
+            continue
+        ap = tri[2]
+        for seg in out["ridge"]:
+            a, b = seg[0], seg[-1]
+            if abs(a[2] - ap[2]) > 0.02 or abs(b[2] - ap[2]) > 0.02:
+                continue
+            L = math.dist(a[:2], b[:2])
+            if L < 1e-6 or min(math.dist(a, ap), math.dist(b, ap)) < 1e-3:
+                continue
+            ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            t = (ap[0] - a[0]) * ux + (ap[1] - a[1]) * uy
+            off = abs(-(ap[0] - a[0]) * uy + (ap[1] - a[1]) * ux)
+            if off > 0.02:
+                continue
+            if L < t <= L + 3.0:
+                seg[-1] = tuple(ap)
+            elif -3.0 <= t < 0:
+                seg[0] = tuple(ap)
     # one คานรับดั้ง crossing another (an L / T plan): the later one butts
     # on the earlier one's sides instead of running through it
     if many and len(out["rbeam"]) > 1:
@@ -4883,13 +4910,16 @@ def roof_members(data) -> tuple[list, dict]:
                 add(cap_edge(path, lines["skin"], tcolor, up,
                              float(tile.get("verge") or each)), "cap")
         else:
+            mitres = cap_mitres(cap_lines)
             for kind, paths, name, piece in (
                     ("ridge", lines["ridge"], "ครอบสัน", each),
                     ("hip", cap_lines["hip"], "ครอบตะเข้สัน", each),
                     ("barge", lines["barge"], "ครอบข้าง",
                      float(tile.get("verge") or each))):
                 for path in paths:
-                    add(cap_pieces(path, 0.13, tcolor, name, up, piece), "cap")
+                    add(cap_pieces(path, 0.13, tcolor, name, up, piece,
+                                   [m for m in mitres if any(math.dist(m[0], q) < 0.05 for q in (path[0], path[-1]))]),
+                        "cap")
             for kind, pt, name in cap_specials(cap_lines):
                 add(cap_dome(pt, 0.15 if kind != "hip_end" else 0.13, tcolor,
                              name, up, kind), "cap")
@@ -5775,12 +5805,24 @@ def cap_barrel(path, radius, color, name, lift):
     return _tag(g, "roof", "cap", name)
 
 
-def _barrel(mesh, a, b, side, up, r0, r1, attrs, n=8, close=(True, True)):
-    """A half-round from ``a`` (radius r0) to ``b`` (r1) into ``mesh``."""
-    def ring(c, r):
-        return [c + side * (r * math.cos(math.pi * k / n)) +
-                up * (r * 0.75 * math.sin(math.pi * k / n)) for k in range(n + 1)]
-    ra, rb = ring(a, r0), ring(b, r1)
+def _barrel(mesh, a, b, side, up, r0, r1, attrs, n=8, close=(True, True), cut=(None, None)):
+    """A half-round from ``a`` (radius r0) to ``b`` (r1) into ``mesh``; ``cut`` (point, normal) planes
+    the ring at ``a`` / ``b`` is slid onto along the barrel's axis (a mitre)."""
+    from PySide6.QtGui import QVector3D
+    ax_ = b - a
+    ax_ = ax_.normalized() if ax_.length() > 1e-9 else ax_
+
+    def ring(c, r, pl):
+        pts = [c + side * (r * math.cos(math.pi * k / n)) +
+               up * (r * 0.75 * math.sin(math.pi * k / n)) for k in range(n + 1)]
+        if pl is None:
+            return pts
+        p0, nn = pl
+        den = QVector3D.dotProduct(ax_, nn)
+        if abs(den) < 1e-6:
+            return pts
+        return [v + ax_ * (QVector3D.dotProduct(p0 - v, nn) / den) for v in pts]
+    ra, rb = ring(a, r0, cut[0]), ring(b, r1, cut[1])
     for k in range(n):
         f = mesh.add_face([ra[k], rb[k], rb[k + 1], ra[k + 1]])
         if f is not None:
@@ -5810,10 +5852,12 @@ def _frame_of(path):
     return a, b, t, side, up
 
 
-def cap_pieces(path, radius, color, name, lift, piece=0.33):
+def cap_pieces(path, radius, color, name, lift, piece=0.33, mitres=()):
     """Ridge / hip / verge caps laid piece by piece: each piece
     ``piece`` m long (the maker's effective length), its lower end a
-    little wider where it laps over the piece below."""
+    little wider where it laps over the piece below. ``mitres``: (point,
+    normal) planes — the end of the cap at that point is cut on the plane,
+    so two caps meeting there close on one clean joint."""
     from core.group import Group
     from core.mesh import Mesh
     fr = _frame_of(path)
@@ -5823,16 +5867,27 @@ def cap_pieces(path, radius, color, name, lift, piece=0.33):
     if b.z() > a.z() + 1e-6:                     # lay from the low end up
         a, b, t, side = b, a, -t, -side
         up = up if up.z() >= 0 else -up
+    a0_, b0_ = a, b
     a, b = a + up * lift, b + up * lift
     L = (b - a).length()
     n = max(1, int(math.ceil(L / max(piece, 0.05) - 1e-9)))
     mesh = Mesh()
     attrs = {"color": tuple(color)}
+    from PySide6.QtGui import QVector3D
+    cut_a = cut_b = None
+    for pt, nrm in mitres or ():
+        P = QVector3D(*pt)
+        N = QVector3D(*nrm)
+        if (P - a0_).length() < 0.05:
+            cut_a = (P + up * lift, N)
+        elif (P - b0_).length() < 0.05:
+            cut_b = (P + up * lift, N)
     for k in range(n):
         p0 = a + (b - a) * (k / n)
         p1 = a + (b - a) * ((k + 1) / n)
         # the lap: the low (downhill) end of a piece is the wider one
-        _barrel(mesh, p1, p0, side, up, radius, radius * 1.07, attrs)
+        _barrel(mesh, p1, p0, side, up, radius, radius * 1.07, attrs,
+                cut=(cut_b if k == n - 1 else None, cut_a if k == 0 else None))
     if not mesh.faces:
         return None
     g = Group(mesh, name=f"{name} · {n} แผ่น ยาว {L:.2f} ม.")
@@ -5844,6 +5899,29 @@ def cap_pieces(path, radius, color, name, lift, piece=0.33):
 
 
 cap_barrel = cap_pieces            # the older name, used by older callers
+
+
+def cap_mitres(lines, tol=0.05) -> list:
+    """(point, normal) of the mitre where a มะนิลา verge's foot lands on its hip's top (owner, 3 Dec
+    «จัดรูปให้เข้าเหลี่ยมสวยงามทุกจุด»): the plane halving the angle between the two caps, each cut on it."""
+    out = []
+    for a, b in lines.get("barge", []):
+        lo, hi = (a, b) if a[2] <= b[2] else (b, a)
+        for c, d in lines.get("hip", []):
+            hlo, hhi = (c, d) if c[2] <= d[2] else (d, c)
+            if math.dist(lo, hhi) > tol:
+                continue
+            u1 = [hlo[k] - hhi[k] for k in range(3)]        # along the hip, away from the joint
+            u2 = [hi[k] - lo[k] for k in range(3)]          # along the verge, away from the joint
+            n1, n2 = math.sqrt(sum(v * v for v in u1)), math.sqrt(sum(v * v for v in u2))
+            if n1 < 1e-9 or n2 < 1e-9:
+                continue
+            nn = [u1[k] / n1 - u2[k] / n2 for k in range(3)]
+            m = math.sqrt(sum(v * v for v in nn))
+            if m < 1e-9:
+                continue
+            out.append((tuple(lo), tuple(v / m for v in nn)))
+    return out
 
 
 def cap_specials(lines, tol=0.05):
@@ -5860,10 +5938,14 @@ def cap_specials(lines, tol=0.05):
         lo, hi = (a, b) if a[2] <= b[2] else (b, a)
         pts.append((hi, "h"))
         out.append(("hip_end", lo, ACCESSORIES["hip_end"]))
+    hip_tops = [max((a, b), key=lambda q: q[2]) for a, b in lines.get("hip", [])]
     for a, b in lines.get("barge", []):
         lo, hi = (a, b) if a[2] <= b[2] else (b, a)
-        pts.append((hi, "b"))
-        out.append(("verge_end", lo, ACCESSORIES["verge_end"]))
+        pts += [(hi, "b"), (lo, "f")]
+        if not any(math.dist(lo, q) <= tol for q in hip_tops):
+            # a verge foot at the eave is closed (ครอบข้างปิดชาย); on a มะนิลา the verge foot turns onto the
+            # hip — one bend piece there, no end piece lying on the hip (owner, 3 Dec «จัดรูปให้เข้าเหลี่ยม»)
+            out.append(("verge_end", lo, ACCESSORIES["verge_end"]))
     clusters = []
     for p, k in pts:
         for c in clusters:
@@ -5874,7 +5956,7 @@ def cap_specials(lines, tol=0.05):
             clusters.append({"p": p, k: 1})
     from core.wanic_roofclip import junction
     for c in clusters:
-        kind = junction(c.get("r", 0), c.get("h", 0), c.get("b", 0))
+        kind = junction(c.get("r", 0), c.get("h", 0), c.get("b", 0), c.get("f", 0))
         if kind:
             out.append((kind, c["p"], ACCESSORIES[kind]))
     return out

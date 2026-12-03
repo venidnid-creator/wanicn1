@@ -232,12 +232,16 @@ def valley_length(pieces_by_roof, roofs, eps=0.01) -> float:
 # Roof accessories (special cap pieces) from the trimmed lines
 # ---------------------------------------------------------------------------
 
-def junction(r, h, b):
+def junction(r, h, b, f=0):
     """The special cap where ``r`` ridge ends, ``h`` hip tops and ``b``
     verge tops meet: four lines (a pyramid apex, or two ridges and two
     hips) take a four-way piece, three a three-way piece (a hip roof's
     ridge end, or a T where a wing's ridge meets a hip), a gable top the
-    gable-end piece, two ridges in line the two-way piece."""
+    gable-end piece, two ridges in line the two-way piece. The foot of a
+    มะนิลา's small gable (``f`` verge feet on a hip top) takes no piece: the
+    verge cap and the hip cap are cut to meet there (a mitre)."""
+    if f >= 1 and h >= 1 and not r:
+        return None
     if b >= 1 and r >= 1:
         return "gable_end"
     n = r + h
@@ -269,7 +273,7 @@ def accessories(lines, tol=0.05) -> dict:
         pts.append((*hi, "h"))
     for a, b in lines.get("barge", []):
         lo, hi = (a, b) if a[2] <= b[2] else (b, a)
-        pts.append((*hi, "b"))
+        pts += [(*hi, "b"), (*lo, "f")]
     clusters = []
     for x, y, z, k in pts:
         for c in clusters:
@@ -281,7 +285,7 @@ def accessories(lines, tol=0.05) -> dict:
     out = {k: 0 for k in ("four_way", "three_way", "gable_end", "two_way",
                           "hip_end", "verge_end")}
     for c in clusters:
-        kind = junction(c.get("r", 0), c.get("h", 0), c.get("b", 0))
+        kind = junction(c.get("r", 0), c.get("h", 0), c.get("b", 0), c.get("f", 0))
         if kind:
             out[kind] += 1
     eave_z = None

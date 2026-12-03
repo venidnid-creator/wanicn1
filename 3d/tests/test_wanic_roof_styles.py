@@ -167,3 +167,37 @@ def test_shed_is_locked_at_ten_degrees_and_closed_over_the_porch():
     d = _l_plan("shed")
     assert B.settings_of(d)["pitch"] <= B.SHED_MAX_PITCH
     assert any(i.get("open_side") for i in B.gable_infill(d))
+
+
+def _manila_L():
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(name="ห้องนอน", x=0, y=4, w=4, d=4), dict(name="ห้องนอน 2", x=4, y=4, w=4, d=4),
+                               dict(name="ห้องนั่งเล่น", x=8, y=4, w=4, d=4), dict(name="ระเบียง", x=0, y=0, w=4, d=4)]
+    d["settings"].update(roof="manila", pitch=45.0, overhang=0.5, tile="R7")
+    return d
+
+
+def test_manila_L_has_no_small_gable_inside_the_other_wing():
+    """Owner, 3 Dec «หลังคาทรงนี้ช่วยตัดส่วนที่เกิดออก»: the corner where two wings overlap is hipped."""
+    L = B.roof_lines(_manila_L())
+    boxes = [(r[0] - 0.5, r[1] - 0.5, r[2] + 0.5, r[3] + 0.5) for r in L["rects"]]
+    assert len(L["gable"]) == 2                       # the two free ends only
+    for tri in L["gable"]:
+        ax, ay = tri[2][0], tri[2][1]
+        assert sum(b[0] - 1e-6 <= ax <= b[2] + 1e-6 and b[1] - 1e-6 <= ay <= b[3] + 1e-6 for b in boxes) == 1
+
+
+def test_manila_ridge_reaches_the_gable_apex_and_the_caps_meet_on_a_mitre():
+    """«เติมส่วนนี้ให้เต็มชุด · จัดรูปให้เข้าเหลี่ยมสวยงามทุกจุด»."""
+    import math
+    L = B.roof_lines(_manila_L())
+    ends = [p for a, b in L["ridge"] for p in (a, b)]
+    for tri in L["gable"]:
+        assert any(math.dist(tri[2], p) < 1e-6 for p in ends)
+    kinds = [k for k, _p, _n in B.cap_specials(L)]
+    assert "verge_end" not in kinds                  # no end piece lying on a hip
+    feet = [min(seg, key=lambda q: q[2]) for seg in L["barge"]]
+    mit = B.cap_mitres(L)
+    assert len(mit) == len(feet) == 4
+    from core import wanic_roofclip as RC
+    assert RC.accessories(L)["verge_end"] == 0

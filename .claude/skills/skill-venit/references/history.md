@@ -103,3 +103,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 3 Dec (for 2026.12.03.1, not built yet): DXF/DWG plan import (`core/wanic_cadplan.py`): CAD drawings split per plan, rendered as calibrated PDF pages into the PDF import → 3-D model.
 - 3 Dec: incomplete-import filler (`core/wanic_import_fill.py`): doors, windows, front door, missing floors, stair, roof/structure/MEP notes; BOQ notes «สร้างเพิ่มเติม ไม่มีในต้นฉบับ».
 - 3 Dec: import corrections (`_fix_openings`): off-wall / overlapping / oversize / past-the-end openings, upper-floor doors to the open air → windows; BOQ «ได้แก้ไขให้แล้ว».
+- 3 Dec: manila L/T fixes — no small gable inside another wing, ridge to the gable apex, mitred verge/hip caps.
