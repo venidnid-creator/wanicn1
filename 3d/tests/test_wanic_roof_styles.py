@@ -201,3 +201,64 @@ def test_manila_ridge_reaches_the_gable_apex_and_the_caps_meet_on_a_mitre():
     assert len(mit) == len(feet) == 4
     from core import wanic_roofclip as RC
     assert RC.accessories(L)["verge_end"] == 0
+
+
+def _nordic_L():
+    d = _manila_L()
+    d["settings"].update(roof="nordic", overhang=0.15)
+    return d
+
+
+def test_cap_end_pieces_close_their_own_cap_along_its_line():
+    """Owner, 3 Dec «หลังคาทรงนี้แก้ไข ให้วัสดุ ถูกที่สวยงาม ปลายๆ ทุกอันครับ»: the verge foot (ปิดชาย) and the
+    ridge's gable end (ปิดจั่ว) are noses on their own cap, pointing out along it — no flat dome across the
+    slope, nothing behind the end, no wider than the cap."""
+    import math
+    from PySide6.QtGui import QVector3D
+    L = B.roof_lines(_nordic_L())
+    specials = B.cap_specials(L)
+    assert {k for k, _p, _n in specials} >= {"verge_end", "gable_end"}
+    r = 0.13 * 1.07
+    for kind, pt, name in specials:
+        far = B._end_line(L, kind, pt)
+        assert far is not None, kind                       # every end piece knows its cap
+        g = B.cap_end(pt, far, r, (0.2, 0.3, 0.4), name, 0.05)
+        _a, _b, t, side, up = B._frame_of([far, pt])
+        c = QVector3D(*pt) + up * 0.05
+        for f in g.mesh.faces:
+            for v in f.vertices:
+                p = getattr(v, "position", v)
+                assert QVector3D.dotProduct(p - c, t) >= -1e-6           # only out past the end
+                assert (p - c).length() <= r + 1e-6
+        assert math.isclose(QVector3D.dotProduct(t, QVector3D(*far) - QVector3D(*pt)),
+                            -(QVector3D(*far) - QVector3D(*pt)).length(), rel_tol=1e-6)
+
+
+def test_verge_caps_meet_on_a_plumb_mitre_and_the_gable_shows_no_plate():
+    L = B.roof_lines(_nordic_L())
+    mit = B.verge_mitres(L)
+    assert len(mit) == 3                                    # one at each gable's apex
+    for _p, n in mit:
+        assert abs(n[2]) < 1e-6                             # a plumb plane between the two verges
+    s = B.settings_of(_nordic_L())
+    apex = [j for j in B.fish_joints(L, s) if len(j) > 5 and j[5] == "apex"]
+    outer = [j for j in apex if j[6] is not None]
+    assert len(outer) == 3                                  # the apex joint of each of the 3 gables
+    for x, y, _z, (ux, uy), half, _k, side in outer:
+        # the plate's side of the rafter is the roof's side: a step that way is under the roof
+        px, py = x + (-uy) * side * 0.5, y + ux * side * 0.5
+        assert any(r[0] - 0.2 <= px <= r[2] + 0.2 and r[1] - 0.2 <= py <= r[3] + 0.2 for r in L["rects"])
+
+
+def test_double_gable_front_comes_down_to_the_eave_on_plates_and_a_tie():
+    """Owner, 3 Dec «หลังคาลงให้เต็ม มีเหล็กอะเส หรือ ขื่อรองรับ มีฝ้า ภายนอก»."""
+    d = _manila_L()
+    d["settings"].update(roof="double", overhang=0.5)
+    L = B.roof_lines(d)
+    assert len(L["front_rects"]) == 1
+    eave_z = {round(a[2], 3) for a, b in L["eave"]}
+    assert len(eave_z) == 1                                 # the front gable's eave is the main eave
+    fx0, fy0, fx1, fy1 = L["front_rects"][0][:4]
+    on = lambda p: fx0 - 0.7 <= p[0] <= fx1 + 0.7 and fy0 - 0.7 <= p[1] <= fy1 + 0.7   # noqa: E731
+    assert any(on(a) and on(b) for a, b in L["tie"])
+    assert sum(on(a) and on(b) for a, b in L["plate"]) >= 2

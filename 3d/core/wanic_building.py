@@ -171,7 +171,8 @@ def fish_joints(lines, s) -> list:
                 # เข้ารูป»): one pair of plates across the joint, centred on it, on the webs
                 key_ = (round(end[0], 3), round(end[1], 3))
                 if not any((round(j[0], 3), round(j[1], 3)) == key_ and j[5] == "apex" for j in out if len(j) > 5):
-                    out.append((end[0], end[1], end[2] - depth / 2, (ux, uy), bw / 2, "apex"))
+                    out.append((end[0], end[1], end[2] - depth / 2, (ux, uy), bw / 2, "apex",
+                                _verge_inside(path, end, lines)))
                 continue
             on = any(_point_seg(end[:2], c[:2], d[:2]) < 0.03 for c, d in creases)
             if on:
@@ -180,6 +181,25 @@ def fish_joints(lines, s) -> list:
                 z = end[2] + (b[2] - a[2]) / L * sg * back - depth / 2       # down the slope, mid-depth
                 out.append((x, y, z, (ux, uy), bw / 2))
     return out
+
+
+def _verge_inside(path, end, lines):
+    """For the last rafter of a gable (it lies on a verge): the side (+1 / -1 of its left normal) the roof
+    is on, so its ridge plates go on the inner web only and never show on the gable face (owner, 3 Dec
+    «ให้วัสดุถูกที่สวยงาม»); None for any other rafter (plates both sides)."""
+    a, b = path[0], path[-1]
+    if not any(_point_seg(a[:2], c[:2], d[:2]) < 0.03 and _point_seg(b[:2], c[:2], d[:2]) < 0.03
+               for c, d in lines.get("barge") or []):
+        return None
+    L = math.dist(a[:2], b[:2]) or 1.0
+    nx, ny = -(b[1] - a[1]) / L, (b[0] - a[0]) / L
+    for c, d in lines.get("ridge") or []:
+        for p, q in ((c, d), (d, c)):
+            if math.dist(p[:2], end[:2]) < 0.05:
+                dot = nx * (q[0] - p[0]) + ny * (q[1] - p[1])
+                if abs(dot) > 1e-6:
+                    return 1.0 if dot > 0 else -1.0
+    return None
 
 
 def _point_seg(p, a, b) -> float:
@@ -204,7 +224,8 @@ def fish_plates(lines, s):
         apex = len(j) > 5 and j[5] == "apex"
         bx.p0, bx.u, bx.n = (x, y), (ux, uy), (-uy, ux)          # this joint's frame
         L_, H_ = (2 * lp, hp + 0.04) if apex else (lp, hp)        # the ridge plate spans both rafters
-        for side in (1.0, -1.0):
+        inside = j[6] if len(j) > 6 else None
+        for side in ((1.0, -1.0) if inside is None else (inside,)):
             d0, d1 = sorted((side * half, side * (half + tp)))
             bx.box(-L_ / 2, L_ / 2, d0, d1, z - H_ / 2, z + H_ / 2, steel)
     g = bx.group(f"เหล็กประกับหางปลา PL {lp * 1000:.0f}×{hp * 1000:.0f}×{tp * 1000:.0f} มม. · {len(joints)} จุด",
@@ -3806,9 +3827,21 @@ def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None):
     return out
 
 
-def _front_gable_rect(rect, s):
-    """จั่วซ้อน: the front gable's plan — over the middle 60 % of the
-    first gable end, reaching out past the main roof's overhang."""
+def _front_gable_rect(rect, s, others=()):
+    """จั่วซ้อน: the front gable's plan — over the middle 60 % of a gable end that no other wing covers
+    (an L / T: never at an end lying in another wing's roof, owner 3 Dec), reaching FRONT_OUT past the wall,
+    and on inside far enough to tuck under the main roof (and to keep its ridge running the main ridge's
+    way). ``None`` when there is no free end."""
+    info = _front_gable(rect, s, others)
+    return info["rect"] if info else None
+
+
+FRONT_OUT = 0.60                   # จั่วหน้า: its wall line this far out past the building's gable wall
+
+
+def _front_gable(rect, s, others=()):
+    """The front gable's plan and where it stands: {"rect", "wall" (the gable wall line), "out" (its own
+    front line), "y0", "y1" (its two sides), "swap", "sg" (outward, ±1)} — or None."""
     ov = float(s["overhang"])
     x0, y0, x1, y1 = rect
     swap = (y1 - y0) > (x1 - x0)
@@ -3819,9 +3852,34 @@ def _front_gable_rect(rect, s):
         return None
     w = W * 0.6
     yc = (y0 + y1) / 2
-    # long the same way as the main ridge, so its own ridge runs that way too
-    r = (x0 - ov - 0.45, yc - w / 2, max(x0 + 0.8, x0 - ov - 0.45 + w + 0.3), yc + w / 2)
-    return (r[1], r[0], r[3], r[2]) if swap else r
+
+    def world(x, y):
+        return (y, x) if swap else (x, y)
+    for end, sg in ((x0, -1.0), (x1, 1.0)):
+        # this end runs into another wing, or is that wing's wall (an L's corner): no front gable there
+        if any(o[0] - 1e-6 <= px <= o[2] + 1e-6 and o[1] - 1e-6 <= py <= o[3] + 1e-6
+               for px, py in (world(end + sg * (ov + 0.30), yc), world(end - sg * 0.30, yc)) for o in others):
+            continue
+        out_ = end + sg * FRONT_OUT
+        in_ = end - sg * max(1.0, w + 0.3 - FRONT_OUT)
+        r = (min(out_, in_), yc - w / 2, max(out_, in_), yc + w / 2)
+        return {"rect": (r[1], r[0], r[3], r[2]) if swap else r, "wall": end, "out": out_,
+                "y0": yc - w / 2, "y1": yc + w / 2, "swap": swap, "sg": sg}
+    return None
+
+
+def front_gable_supports(info, z0, s) -> dict:
+    """จั่วหน้า carried (owner, 3 Dec «มีเหล็กอะเส หรือขื่อรองรับ … มีเหล็กยึดครบชุด»): an อะเส under each of
+    its two eaves from the front line back over the building's ring beam (end plates into the beam), and a
+    ขื่อ across the front from one to the other, its king post standing on it — at the rafters' seat."""
+    sw = info["swap"]
+
+    def P(x, y):
+        return (y, x, z0) if sw else (x, y, z0)
+    back = info["wall"] - info["sg"] * 0.10            # over the ring beam's middle
+    plates = [[P(info["out"], yy), P(back, yy)] for yy in (info["y0"], info["y1"])]
+    ties = [[P(info["out"], info["y0"]), P(info["out"], info["y1"])]]
+    return {"plate": plates, "tie": ties}
 
 
 def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0, others=()):
@@ -3989,7 +4047,7 @@ def roof_zones(data) -> list:
     return zones
 
 
-_LIST_KEYS = ("ridge", "hip", "rafter", "purlin", "post", "skin", "eave", "barge", "rects", "gable",
+_LIST_KEYS = ("ridge", "hip", "rafter", "purlin", "post", "skin", "eave", "barge", "rects", "gable", "front_rects",
               "valleys", "tie", "plate", "rbeam", "strut", "brace")
 
 
@@ -4099,15 +4157,26 @@ def _roof_lines_of(data, s, top, nfl):
         for i, rect in enumerate(rects):
             parts.append(_roof_rect(rect, z0, dict(s, roof="gable"), boxes[:i], cols, lift,
                                     pstep, grid))
-            fr = _front_gable_rect(rect, s)
-            if fr is not None and any(min(fr[2], e[2]) - max(fr[0], e[0]) > 0.05 and
-                                      min(fr[3], e[3]) - max(fr[1], e[1]) > 0.05 for e in extra):
-                fr = None                           # an L / T: one front gable on that end is enough
-            if fr is not None:
-                drop = 0.35 * math.tan(math.radians(float(s["pitch"]))) + 0.30
-                parts.append(_roof_rect(fr, z0 - drop, dict(s, roof="gable"), [], (), lift, 0.0))
-                extra.append(fr)
+        for i, rect in enumerate(rects):
+            if extra:
+                break                               # one front gable on the building
+            info = _front_gable(rect, s, boxes[:i] + boxes[i + 1:])
+            if info is None:
+                continue
+            fr = info["rect"]
+            # its eaves at the main eaves' level (owner, 3 Dec «หลังคาลงให้เต็ม»): narrower, so lower by itself
+            part = _roof_rect(fr, z0, dict(s, roof="gable"), [], (), lift, 0.0)
+            sup = front_gable_supports(info, z0, s)
+            part["post"] = [pp for pp in part["post"]
+                            if abs((pp[0][1] if info["swap"] else pp[0][0]) - info["out"]) < 0.05]
+            part["tie"] = [[] for _ in part["post"]]
+            part["strut"] = [[] for _ in part["post"]]
+            part["brace"] = [[] for _ in part["post"]]
+            part["front"] = sup
+            parts.append(part)
+            extra.append(fr)
         rects = rects + extra
+        out["front_rects"] = list(extra)
     else:
         parts = [_roof_rect(rect, z0, s, boxes[:i], cols, lift, pstep, grid, boxes[i + 1:])
                  for i, rect in enumerate(rects)]
@@ -4177,6 +4246,11 @@ def _roof_lines_of(data, s, top, nfl):
             key_ = tuple(round(v, 3) for v in a + b)
             if all(tuple(round(v, 3) for v in h0 + h1) != key_ for h0, h1 in out["hip"]):
                 out["hip"].append([a, b])
+    for part in parts:                                 # จั่วหน้า: its อะเส and ขื่อ
+        sup = part.get("front")
+        if sup:
+            out["plate"] = list(out.get("plate") or []) + sup["plate"]
+            out["tie"] = list(out.get("tie") or []) + sup["tie"]
     out["eave"] = _merge_collinear(out["eave"])
     # one member from end to end: pieces of one line (a hip end and the
     # wing whose slope it shares, or bits a clip left) become one
@@ -4917,12 +4991,18 @@ def roof_members(data) -> tuple[list, dict]:
                     ("barge", lines["barge"], "ครอบข้าง",
                      float(tile.get("verge") or each))):
                 for path in paths:
+                    mm = mitres + (verge_mitres(cap_lines) if kind == "barge" else [])
                     add(cap_pieces(path, 0.13, tcolor, name, up, piece,
-                                   [m for m in mitres if any(math.dist(m[0], q) < 0.05 for q in (path[0], path[-1]))]),
+                                   [m for m in mm if any(math.dist(m[0], q) < 0.05 for q in (path[0], path[-1]))]),
                         "cap")
             for kind, pt, name in cap_specials(cap_lines):
-                add(cap_dome(pt, 0.15 if kind != "hip_end" else 0.13, tcolor,
-                             name, up, kind), "cap")
+                # an end piece (ปิดชาย / หางมน / ปิดจั่ว) closes its own cap along that cap's line, the size
+                # of its last piece (owner, 3 Dec «ให้วัสดุถูกที่สวยงาม ปลายๆ ทุกอัน»); only a meeting of
+                # several caps (สองทาง สามทาง สี่ทาง) takes the round dome over the joint
+                line = _end_line(cap_lines, kind, pt)
+                g_ = (cap_end(pt, line, 0.13 * 1.07, tcolor, name, up) if line is not None
+                      else cap_dome(pt, 0.15, tcolor, name, up, kind))
+                add(g_, "cap")
     if s.get("gutters", True) and lines["eave"]:
         for g, kind in gutter_members(data, lines, s):
             add(g, kind)
@@ -5924,6 +6004,29 @@ def cap_mitres(lines, tol=0.05) -> list:
     return out
 
 
+def verge_mitres(lines, tol=0.05) -> list:
+    """(point, normal) where two verge caps meet at a gable's apex: each cut on the plumb plane between
+    them, so they close on one joint under the ridge's end piece and no barrel end sticks out past it."""
+    out, tops = [], []
+    for a, b in lines.get("barge", []):
+        lo, hi = (a, b) if a[2] <= b[2] else (b, a)
+        tops.append((hi, lo))
+    for i, (h1, l1) in enumerate(tops):
+        for h2, l2 in tops[i + 1:]:
+            if math.dist(h1, h2) > tol:
+                continue
+            u1 = [l1[k] - h1[k] for k in range(3)]
+            u2 = [l2[k] - h2[k] for k in range(3)]
+            n1, n2 = math.sqrt(sum(v * v for v in u1)), math.sqrt(sum(v * v for v in u2))
+            if n1 < 1e-9 or n2 < 1e-9:
+                continue
+            nn = [u1[k] / n1 - u2[k] / n2 for k in range(3)]
+            m = math.sqrt(sum(v * v for v in nn))
+            if m > 1e-9:
+                out.append((tuple(h1), tuple(v / m for v in nn)))
+    return out
+
+
 def cap_specials(lines, tol=0.05):
     """(kind, point, Thai name) of every special cap piece: the foot of a
     hip (ครอบโค้งหางมน) and of a verge (ครอบข้างปิดชาย), a ridge end at a
@@ -5960,6 +6063,57 @@ def cap_specials(lines, tol=0.05):
         if kind:
             out.append((kind, c["p"], ACCESSORIES[kind]))
     return out
+
+
+_END_SRC = {"verge_end": "barge", "hip_end": "hip", "gable_end": "ridge"}
+
+
+def _end_line(lines, kind, pt, tol=0.05):
+    """The far end of the cap line an end piece of ``kind`` closes at ``pt`` (None for a junction)."""
+    for a, b in lines.get(_END_SRC.get(kind, ""), []):
+        if math.dist(a, pt) <= tol:
+            return b
+        if math.dist(b, pt) <= tol:
+            return a
+    return None
+
+
+def cap_end(pt, far, radius, color, name, lift, n=8, m=4):
+    """The end piece that closes a half-round cap at ``pt`` (the cap runs from ``pt`` to ``far``): the
+    cap's own half-round section swung round to a rounded nose pointing out along the cap — a verge's
+    foot (ครอบข้างปิดชาย), a hip's tail (ครอบโค้งหางมน), a ridge's gable end (ครอบโค้งปิดจั่ว) — sitting
+    on the roof exactly where the cap ends, never across it."""
+    from PySide6.QtGui import QVector3D
+
+    from core.group import Group
+    from core.mesh import Mesh
+    fr = _frame_of([far, pt])                    # t points out, past the end
+    if fr is None:
+        return cap_dome(pt, radius, color, name, lift)
+    _a, _b, t, side, up = fr
+    c = QVector3D(*pt) + up * lift
+    mesh = Mesh()
+    attrs = {"color": tuple(color)}
+    rings = []
+    for i in range(m + 1):
+        ph = (math.pi / 2) * i / m
+        rings.append([c + side * (radius * math.cos(math.pi * k / n))
+                      + up * (radius * 0.75 * math.sin(math.pi * k / n) * math.cos(ph))
+                      + t * (radius * 0.75 * math.sin(math.pi * k / n) * math.sin(ph))
+                      for k in range(n + 1)])
+    for i in range(m):
+        for k in range(n):
+            f = mesh.add_face([rings[i][k], rings[i][k + 1], rings[i + 1][k + 1], rings[i + 1][k]])
+            if f is not None:
+                f.attrs.update(attrs)
+    f = mesh.add_face(list(rings[m]))           # the underside, on the roof
+    if f is not None:
+        f.attrs.update(attrs)
+    g = Group(mesh, name=name)
+    g.ifc = {"class": "IfcCovering", "name": name}
+    return _tag(g, "roof", "cap", name,
+                [("ชนิด", name), ("จำนวน", "1 แผ่น"),
+                 ("รายการ BOQ", "อุปกรณ์ครอบพิเศษ (นับตามจุดต่อ)")])
 
 
 def cap_dome(pt, radius, color, name, lift, kind=""):
@@ -6088,6 +6242,8 @@ def soffit_parts(data, lines=None, s=None) -> list:
         rects = [r for r in lines["rects"]
                  if any(r[0] - 1e-6 <= float(rm["x"]) + float(rm["w"]) / 2 <= r[2] + 1e-6 and
                         r[1] - 1e-6 <= float(rm["y"]) + float(rm["d"]) / 2 <= r[3] + 1e-6 for rm in rooms)]
+        if rects and nfl == max(n_ for _r, n_ in roof_zones(data)):
+            rects += [tuple(r) for r in lines.get("front_rects") or []]   # under the จั่วหน้า too
         if not rects:
             continue
         eaves = [(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rects]

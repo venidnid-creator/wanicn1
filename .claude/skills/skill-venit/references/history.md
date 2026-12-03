@@ -104,3 +104,5 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 3 Dec: incomplete-import filler (`core/wanic_import_fill.py`): doors, windows, front door, missing floors, stair, roof/structure/MEP notes; BOQ notes «สร้างเพิ่มเติม ไม่มีในต้นฉบับ».
 - 3 Dec: import corrections (`_fix_openings`): off-wall / overlapping / oversize / past-the-end openings, upper-floor doors to the open air → windows; BOQ «ได้แก้ไขให้แล้ว».
 - 3 Dec: manila L/T fixes — no small gable inside another wing, ridge to the gable apex, mitred verge/hip caps.
+- 3 Dec: จั่วซ้อน redesign — front gable down to the main eave on plates + tie, outside soffit, only on a free end.
+- 3 Dec: cap end pieces follow their cap (nordic verge foot, hip tail, ridge gable end); verge caps mitred at the apex; gable rafter's apex plate inside only.
