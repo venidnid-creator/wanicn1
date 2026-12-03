@@ -3524,7 +3524,7 @@ class PdfPlanDialog(QDialog):
         redone = []
         for i_, (p_, old_) in enumerate(zip(list(self.pages), before)):
             if (abs(p_.scale - old_) > 1e-6 and not getattr(p_, "calibrated", False)
-                    and (p_.rooms or p_.floor is not None)):
+                    and p_.floor is not None):           # only the floor plans (not the 1:20 details)
                 new_ = p_.scale
                 p_.scale = old_
                 self.pages[i_] = self._PP.reread(self.path, p_, new_)
