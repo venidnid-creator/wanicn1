@@ -4853,6 +4853,9 @@ class BuildingPanel(QWidget):
         self.stale_lbl.setStyleSheet("background:#FEF3C7; color:#92400E; border-radius:6px; padding:6px;")
         sr.addWidget(self.stale_lbl, 1)
         b = QPushButton("🔄 คำนวณโครงสร้างใหม่ทุกรายการ")
+        b.setToolTip("ตรวจก่อนว่ามีโมเดลจริงและครบตามหลักวิศวกรรมอาคาร (ฐานราก/เสาเข็ม ตอม่อ คานคอดิน เสา คาน "
+                     "ทุกชั้น คานรับหลังคา พื้น บันได หลังคา) นับคานยื่น พื้นยื่น — ขาดอะไรโปรแกรมเติมให้ "
+                     "แล้วคำนวณทุกรายการ")
         b.clicked.connect(lambda _=False: _safe(self, self.recalc_structure))
         sr.addWidget(b)
         self.stale_row.setVisible(False)
@@ -6617,8 +6620,46 @@ class BuildingPanel(QWidget):
         self.stale_row.setVisible(stale)
         return stale
 
+    def precheck_structure(self):
+        """ตรวจก่อนคำนวณ (owner, 3 Dec): the model built? complete by the rules of building engineering
+        (footings/piles, stumps, ground beams, columns and beams of every floor, roof beams, slabs, stair,
+        roof)? how many cantilever beams and slabs? What is missing is made, the model rebuilt.
+        Returns (report, the Thai text heading the result)."""
+        from core import wanic_precheck as PC
+        d = self.data()
+        built = bool(B.generated(self.app.scene, ("structure",)))
+        rep = PC.check(d, built)
+        if not any(it.count for it in rep.items[:1]):
+            return rep, ("✘ ยังไม่มีโมเดล — ยังไม่มีผังห้อง วาดห้องในแผงนี้ หรือ «นำเข้าแบบแปลน PDF / DXF / DWG» "
+                         "แล้วกด «สร้าง/อัปเดตโมเดล» ก่อนคำนวณโครงสร้าง")
+        head = (f"ตรวจโมเดลก่อนคำนวณ ({rep.floors} ชั้น) · คานยื่น {rep.cant_beams} ชุด · พื้นยื่น {rep.cant_slabs} ชุด\n"
+                + rep.text())
+        if rep.ok:
+            return rep, "✅ ข้อมูลครบ พร้อมคำนวณโครงสร้าง\n" + head
+        done = PC.fill(d, rep)
+        self._write(d)
+        try:
+            self.build(("structure", "roof"))
+        except Exception:                                # noqa: BLE001 - the model follows on the next build
+            pass
+        after = PC.check(self.data(), bool(B.generated(self.app.scene, ("structure",))))
+        msg = ("⚠ ข้อมูลยังไม่ครบ — ขาด: " + ", ".join(rep.missing) + "\n" + head
+               + ("\n\nโปรแกรมเติมให้แล้ว:\n" + "\n".join(f"• {t}" for t in done) if done else ""))
+        msg += ("\n\n✅ เติมครบแล้ว พร้อมคำนวณโครงสร้าง" if after.ok else
+                "\n\n✘ ยังขาด: " + ", ".join(after.missing) + " — แก้ในแผงนี้ แล้วกดคำนวณอีกครั้ง")
+        return after, msg
+
     def recalc_structure(self):
-        """Every item of the structure again; stamped when all pass."""
+        """Every item of the structure again; stamped when all pass — after the model is checked
+        complete (and completed) by :meth:`precheck_structure`."""
+        rep, pre = self.precheck_structure()
+        if not any(it.count for it in rep.items[:1]):
+            QMessageBox.warning(self, TITLE, pre)
+            return None
+        if rep.missing:
+            QMessageBox.warning(self, TITLE, pre)
+            return None
+        pre += "\n\n"
         d = self.data()
         bad, _res = B.recalc_all(d)
         fixed = []
@@ -6643,16 +6684,16 @@ class BuildingPanel(QWidget):
             names = "\n".join(f"• {m.name} (ใช้กำลัง {m.ratio * 100:.0f} %)" for m in bad[:12])
             more = f"\n… และอีก {len(bad) - 12} รายการ" if len(bad) > 12 else ""
             did = ("\n\nปรับให้แล้ว:\n" + "\n".join(f"• {t}" for t in fixed[:10])) if fixed else ""
-            QMessageBox.warning(self, TITLE, f"คำนวณใหม่และแก้อัตโนมัติแล้ว — ยังไม่ผ่าน {len(bad)} รายการ\n\n{names}{more}"
+            QMessageBox.warning(self, TITLE, pre + f"คำนวณใหม่และแก้อัตโนมัติแล้ว — ยังไม่ผ่าน {len(bad)} รายการ\n\n{names}{more}"
                                 f"{did}\n\nดูทางเลือกเพิ่มในแผง «คำนวณโครงสร้าง» (ปุ่ม «แก้ให้ผ่าน»)")
             return bad
         self._write(d)
         if fixed:
-            QMessageBox.information(self, TITLE, "คำนวณใหม่ทุกรายการ — ที่ไม่ผ่านแก้ให้ผ่านตามมาตรฐาน วสท. แล้ว:\n\n"
+            QMessageBox.information(self, TITLE, pre + "คำนวณใหม่ทุกรายการ — ที่ไม่ผ่านแก้ให้ผ่านตามมาตรฐาน วสท. แล้ว:\n\n"
                                     + "\n".join(f"• {t}" for t in fixed[:14])
                                     + ("\n…" if len(fixed) > 14 else "") + "\n\nย้อนกลับได้ด้วยปุ่ม «ย้อน»")
             return []
-        QMessageBox.information(self, TITLE, "คำนวณโครงสร้างใหม่ทุกรายการแล้ว — ผ่านทุกรายการ "
+        QMessageBox.information(self, TITLE, pre + "คำนวณโครงสร้างใหม่ทุกรายการแล้ว — ผ่านทุกรายการ "
                                 "แบบและ BOQ ที่ส่งออกต่อจากนี้ตรงกับรายการคำนวณ")
         return []
 

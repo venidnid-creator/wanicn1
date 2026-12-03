@@ -102,3 +102,5 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - A 4D button shows the finished model being built on the project's own plan (same CPM / S-curve / value as the BOQ), handsome and complete, and leaves the model as it was.
 - After 1 year the programs stop; to go on the user shows the computer's number (หมายเลขเครื่อง) and gets a user name and password from the owner (never share the key).
 - The password works once a year; at the end of each year the user asks for a new one.
+- Reading the drawing may go roof → piles or piles → roof, but the model is always BUILT from the piles up to the roof, floor by floor; an incomplete read makes a 3D that does not match the plans.
+- Before calculating the structure: check the model exists and is complete by building-engineering rules, count cantilever beams and slabs; say «ข้อมูลครบ พร้อมคำนวณโครงสร้าง» or say what is missing and fill it.

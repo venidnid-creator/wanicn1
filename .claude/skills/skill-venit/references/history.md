@@ -109,3 +109,6 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 3 Dec: «🎬 แสดงอาคาร 4D» — the built model played day by day on the CPM plan (core/wanic_4d.py, core/wanic_4d_view.py).
 - 2026.12.03.1 — run 47071774659, artifact 15702874970 (not published): formwork, PDF/DXF/DWG import with completion/fix notes, manila L/T, จั่วซ้อน, cap end pieces, 4D.
 - 3 Dec: renewal by user + password bound to หมายเลขเครื่อง (MachineGuid); tools/wanicnsurvey_code.py prints the password.
+- 3 Dec: PDF sheet tab (thumbnails, kinds, floors); auto_pick by plan_like run when titles are outlines; reader: empty-square columns, wall-gap bridging, raster room fallback (`_rooms_raster`).
+- 3 Dec: «🏗 ก่อสร้างทีละขั้น» — `wanic_4d.sequence` (strict build order, floor by floor), auto-played after a PDF import.
+- 3 Dec: pre-check before «คำนวณโครงสร้างใหม่ทุกรายการ» (`core/wanic_precheck.py`): built? complete? cantilever beams/slabs counted; missing made, then calc.
