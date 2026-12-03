@@ -3103,7 +3103,8 @@ class PdfPlanDialog(QDialog):
 
     TOOLS = (("room", "▭ ห้อง (ลากมุมถึงมุม)"), ("door", "🚪 ประตู"), ("window", "🪟 หน้าต่าง"),
              ("scale", "📏 ตั้งมาตราส่วน (คลิก 2 จุด)"), ("ref", "⊕ จุดกริด 1-A (จุดอ้างอิงชั้น)"),
-             ("elec", "💡 ไฟฟ้า (คลิกตามสัญลักษณ์ในแบบ)"), ("fixture", "🚽 สุขภัณฑ์ / เฟอร์นิเจอร์"))
+             ("elec", "💡 ไฟฟ้า (คลิกตามสัญลักษณ์ในแบบ)"), ("fixture", "🚽 สุขภัณฑ์ / เฟอร์นิเจอร์"),
+             ("stair", "🪜 บันได (ลากจากขั้นแรกไปทางขึ้น)"))
     ELEC = (("light", "ดวงโคม"), ("switch", "สวิตช์"), ("outlet", "เต้ารับ (ปลั๊ก)"), ("ac", "เครื่องปรับอากาศ"),
             ("panel", "ตู้คอนซูมเมอร์"))
     #: a mark on the picture for each kind
@@ -3127,7 +3128,7 @@ class PdfPlanDialog(QDialog):
         left.addLayout(f)
         self.floor_cb = QComboBox()
         self.floor_cb.addItem("ไม่ใช้", None)
-        for k in range(6):
+        for k in range(60):                                   # as many storeys as the drawing has
             self.floor_cb.addItem(f"ชั้น {k + 1}", k)
         self.floor_cb.currentIndexChanged.connect(self._set_floor)
         f.addRow("หน้านี้เป็น", self.floor_cb)
@@ -3314,7 +3315,8 @@ class PdfPlanDialog(QDialog):
         fl = "ไม่ใช้" if p.floor is None else f"ชั้น {p.floor + 1}"
         self.listw.item(i).setText(f"หน้า {p.index + 1}: {fl} · ห้อง {len(p.rooms)} · ประตู {doors} · "
                                    f"หน้าต่าง {len(p.openings) - doors} · ไฟฟ้า {len(p.elec)} · "
-                                   f"สุขภัณฑ์/เฟอร์นิเจอร์ {len(p.fixtures)}" + (" · ภาพสแกน" if p.raster else ""))
+                                   f"สุขภัณฑ์/เฟอร์นิเจอร์ {len(p.fixtures)} · บันได {len(p.stairs)}"
+                                   + (" · ภาพสแกน" if p.raster else ""))
         self.scale_lbl.setText(f"1:{p.scale:,.1f}" + ("" if getattr(p, "calibrated", False) or p.rooms else
                                                       " (ยังไม่ได้ตั้ง — ใช้ «ตั้งมาตราส่วน»)"))
         notes = [n for n in p.notes if not (p.rooms and n.startswith("ไม่พบห้อง"))]
@@ -3391,6 +3393,23 @@ class PdfPlanDialog(QDialog):
                            "w": round(w, 2), "h": 2.0 if kind == "door" else 1.1})
         self._refresh_line()
 
+    def add_stair(self, a, b, kind=None):
+        """A stair dragged over its symbol from the first step towards the way up: its middle, the way up,
+        its width (the drag's short side); a long narrow one straight, a squat one two flights (U)."""
+        p = self.page()
+        (x0, y0), (x1, y1) = self.to_m(p, *a), self.to_m(p, *b)
+        dx_, dy_ = x1 - x0, y1 - y0
+        L, W_ = max(abs(dx_), abs(dy_)), min(abs(dx_), abs(dy_))
+        if L < 1.0 or W_ < 0.6:
+            self.info.setText("ลากบันไดให้คลุมทั้งชุด (ยาว ≥ 1.0 ม. กว้าง ≥ 0.6 ม.)")
+            return
+        up = (0 if dx_ > 0 else 2) if abs(dx_) >= abs(dy_) else (1 if dy_ > 0 else 3)
+        typ = kind or ("straight" if L >= 2.2 * W_ else "U")
+        w = W_ if typ == "straight" else W_ / 2
+        p.stairs.append({"x": round((x0 + x1) / 2, 3), "y": round((y0 + y1) / 2, 3), "dir": up,
+                         "w": round(min(max(w, 0.8), 2.0), 2), "type": typ})
+        self._refresh_line()
+
     def add_elec(self, pt, kind=None):
         p = self.page()
         x, y = self.to_m(p, *pt)
@@ -3415,9 +3434,9 @@ class PdfPlanDialog(QDialog):
     def remove_at(self, pt):
         p = self.page()
         x, y = self.to_m(p, *pt)
-        for lst in (p.elec, p.fixtures):                  # the small things first
+        for lst in (p.elec, p.fixtures, p.stairs):        # the small things first
             for it in list(lst):
-                if math.hypot(it["x"] - x, it["y"] - y) <= 0.3:
+                if math.hypot(it["x"] - x, it["y"] - y) <= (0.6 if lst is p.stairs else 0.3):
                     lst.remove(it)
                     self._refresh_line()
                     return
@@ -3506,7 +3525,7 @@ class PdfPlanDialog(QDialog):
             for k_ in ("x", "y"):
                 o[k_] = round(o[k_] * f, 3)
             o["w"] = round(o["w"] * f, 2) if o.get("auto") else o["w"]
-        for it in p.elec + p.fixtures:
+        for it in p.elec + p.fixtures + p.stairs:
             it["x"], it["y"] = round(it["x"] * f, 3), round(it["y"] * f, 3)
         if getattr(p, "ref", None):
             p.ref = (p.ref[0] * f, p.ref[1] * f)
@@ -3685,6 +3704,11 @@ class _PdfTraceView(QWidget):
             qp.setBrush(Qt.NoBrush)
             qp.setPen(QPen(QColor(80, 40, 0), 1))
             qp.drawText(QRectF(c.x() - 9, c.y() - 7, 18, 14), Qt.AlignCenter, self.dlg.MARK.get(el["type"], "?"))
+        for st in p.stairs:
+            c = W(st["x"], st["y"])
+            qp.setPen(QPen(QColor(120, 60, 200), 2))
+            qp.drawText(QRectF(c.x() - 30, c.y() - 9, 60, 18), Qt.AlignCenter,
+                        f"🪜 {'→↑←↓'[st['dir']]} {st['w']:.2f}")
         for fx in p.fixtures:
             c = W(fx["x"], fx["y"])
             qp.setPen(QPen(QColor(0, 140, 160), 2))
@@ -3772,6 +3796,8 @@ class _PdfTraceView(QWidget):
         a, self._drag = self._drag, None
         if self.dlg.tool() == "scale":
             self.dlg.calibrate(a, b)
+        elif self.dlg.tool() == "stair":
+            self.dlg.add_stair(a, b)
         else:
             self.dlg.add_room(a, b)
         self.update()

@@ -202,3 +202,36 @@ def test_fittings_and_electrical_points_placed_on_the_drawing(tmp_path):
     from core import wanic_mep as M
     rec = M.plan(d)[0]
     assert rec["lights"] == 1 and rec["switches"] == 1
+
+
+def test_a_five_storey_set_comes_back_floor_by_floor(tmp_path):
+    """Owner, 3 Dec «การนำ pdf เข้ามาแล้วขึ้น 3d ให้รองรับอาคารได้หลายชั้น»: every floor plan of a five-storey set
+    (the top two smaller) read back to its own floor, rooms and openings as drawn; a stair placed per floor."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_drawings as D
+    from plugins.wanic_building import render_pdf
+    d = B.default_data()
+    base = [dict(name="ห้องโถง", x=0, y=0, w=4.0, d=4.0), dict(name="ห้องนอน", x=4.0, y=0, w=4.0, d=4.0),
+            dict(name="ห้องน้ำ", x=8.0, y=0, w=2.0, d=2.5), dict(name="ห้องเก็บของ", x=0, y=4.0, w=4.0, d=3.0)]
+    d["floors"] = []
+    for k in range(5):
+        f = B.new_floor()
+        f["rooms"] = [dict(r, id=f"r{k}{i}", name=f"{r['name']} {k + 1}") for i, r in enumerate(base if k < 3 else base[:2])]
+        f["openings"] = [dict(id=f"o{k}", type="door", style="D2", x=4.0, y=2.0, w=0.8, h=2.0)]
+        d["floors"].append(f)
+    path = str(tmp_path / "five.pdf")
+    render_pdf([s for s in D.build_set(d, {"project": "x"}, ("A",)) if s.title.startswith("แปลนพื้น")], path)
+    pages = PP.read(path)
+    assert [p.floor for p in pages] == [0, 1, 2, 3, 4]
+    for p in pages[:4]:
+        p.stairs.append({"x": 2.0 + p.rooms[0]["x"], "y": 5.5 + p.rooms[0]["y"], "dir": 0, "w": 1.0,
+                         "type": "straight"})
+    got = PP.to_building(pages, B.default_data())
+    assert len(got["floors"]) == 5
+    for f, g in zip(d["floors"], got["floors"]):
+        assert sorted((r["name"], r["x"], r["y"], r["w"], r["d"]) for r in f["rooms"]) == \
+            sorted((r["name"], round(r["x"], 2), round(r["y"], 2), round(r["w"], 2), round(r["d"], 2)) for r in g["rooms"])
+        assert [(o["type"], round(o["x"], 2), round(o["y"], 2)) for o in g["openings"]] == [("door", 4.0, 2.0)]
+    E = B.elements(got)
+    assert E["n"] == 5 and len({e["floor"] for e in E["stairs"]}) == 4

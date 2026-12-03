@@ -62,6 +62,7 @@ class Page:
     openings: list = field(default_factory=list)        # {"type", "x", "y", "w", "h", "style"}
     fixtures: list = field(default_factory=list)        # sanitary / furniture: {"type" (catalog code), "x", "y", "dir"}
     elec: list = field(default_factory=list)            # {"type": light/switch/outlet/ac/panel, "x", "y"}
+    stairs: list = field(default_factory=list)          # {"x", "y" (the middle), "dir" (up: 0 +x 1 +y 2 −x 3 −y), "w", "type"}
     texts: list = field(default_factory=list)            # (x, y, text)
     grid: dict = field(default_factory=dict)            # {"1": x, "A": y …}
     raster: bool = False
@@ -546,6 +547,11 @@ def to_building(pages: list, data: dict | None = None, assign: dict | None = Non
             k += 1
             f["fixtures"].append({"id": f"pdff{k}", "type": fx["type"], "dir": int(fx.get("dir", 0)),
                                   "x": round(fx["x"] + dx - minx, 3), "y": round(fx["y"] + dy - miny, 3)})
+        for st in p.stairs:                                   # the stair goes up from this floor
+            k += 1
+            f.setdefault("stairs", []).append({"id": f"pdfs{k}", "x": round(st["x"] + dx - minx, 3),
+                                               "y": round(st["y"] + dy - miny, 3), "dir": int(st["dir"]),
+                                               "w": st["w"], "type": st.get("type", "straight")})
         for el in p.elec:
             f.setdefault("elec", []).append({"type": el["type"], "x": round(el["x"] + dx - minx, 3),
                                              "y": round(el["y"] + dy - miny, 3)})
