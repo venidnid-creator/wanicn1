@@ -1114,7 +1114,51 @@ def room_devices(E, rec) -> list:
                     "box": (px - 0.06 * abs(ny), py - 0.06 * abs(nx), z + hz - 0.04,
                             px + 0.06 * abs(ny) + nx * t, py + 0.06 * abs(nx) + ny * t,
                             z + hz + 0.04, "device")})
+    # ไม่มีผนัง (a porch, an open side — owner, 2 Dec «สายไฟจะไม่วางแบบนี้ จะวางยึดติดกับผนัง หรือเสาคอนกรีต»):
+    # a device on a side with no wall goes on the face of the column at the nearer end of that side
+    half = float(E["lib"]["C1"]["b"]) / 2
+    for dv in out:
+        px, py = dv["p"]
+        if has_wall(E, k, px, py):
+            continue
+        rx0, ry0 = float(rm["x"]), float(rm["y"])
+        rx1, ry1 = rx0 + float(rm["w"]), ry0 + float(rm["d"])
+        nx, ny = dv["n"]
+        if abs(ny) > 0.5:                                  # a side along x: the column at x0 or x1
+            cxn = rx0 if abs(px - rx0) <= abs(px - rx1) else rx1
+            sgn = 1.0 if cxn == rx0 else -1.0
+            px, py = cxn + sgn * half, ry0 if abs(py - y0) < abs(py - y1) else ry1
+            py += ny * min(half, 0.08)
+            nx_, ny_ = sgn, 0.0
+        else:
+            cyn = ry0 if abs(py - ry0) <= abs(py - ry1) else ry1
+            sgn = 1.0 if cyn == ry0 else -1.0
+            px, py = rx0 if abs(px - x0) < abs(px - x1) else rx1, cyn + sgn * half
+            px += nx * min(half, 0.08)
+            nx_, ny_ = 0.0, sgn
+        zc_ = dv["z"]
+        hh = 0.06 if dv["kind"] == "switch" else 0.04
+        dv.update(p=(px, py), n=(nx_, ny_), on_column=True,
+                  box=(px - 0.06 * abs(ny_), py - 0.06 * abs(nx_), zc_ - hh,
+                       px + 0.06 * abs(ny_) + nx_ * t, py + 0.06 * abs(nx_) + ny_ * t, zc_ + hh, "device"))
     return out
+
+
+def has_wall(E, k, x, y, tol=0.12) -> bool:
+    """Whether a wall stands on floor ``k`` under the point (x, y) of a room's side (its grid line)."""
+    for wl in E["walls"]:
+        if wl["floor"] != k:
+            continue
+        (ax, ay), (bx, by) = wl["p0"], wl["p1"]
+        L = math.hypot(bx - ax, by - ay)
+        if L < 1e-9:
+            continue
+        t_ = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / (L * L)
+        if -0.02 <= t_ <= 1.02:
+            qx, qy = ax + (bx - ax) * t_, ay + (by - ay) * t_
+            if math.hypot(x - qx, y - qy) <= tol + float(E["lib"]["C1"]["b"]) / 2:
+                return True
+    return False
 
 
 def panel_spot(E, rooms) -> dict:
@@ -1368,6 +1412,9 @@ def install_members(data, E, rooms):
     # outline (L, T, U …), from the outer face of the columns
     for g, kind in outside_members(E, s):
         out.append((g, kind))
+    g = grass_member(data, E, s)
+    if g is not None:
+        out.append((g, "grass"))
     sx, sy = X0 + 1.0, Y0 - 4.0
     g = _box(B, "ป้ายประชาสัมพันธ์โครงการ 1.20×2.40 ม.", "sign",
              [(sx - 0.05, sy - 0.05, gl, sx + 0.05, sy + 0.05, gl + 2.80, "post"),
@@ -1472,6 +1519,85 @@ def _close_notches(rects, gap=3.0):
                 if 1e-6 < g1 - g0 < gap:
                     fill.append((g0, oy0, g1, oy1))
     return rects + fill
+
+
+GRASS = (0.36, 0.62, 0.26)
+GRASS_MARGIN = 6.0                                 # m round the building when there is no lot
+
+
+def grass_member(data, E, s):
+    """ดินเดิมปลูกหญ้า (owner, 2 Dec «สร้างเลเยอร์ดินขึ้นมา ปลูกหญ้าสีเขียว ผู้ใช้จะได้รู้ว่าระดับดินเดิมอยู่จุดไหน»):
+    a green lawn at the original ground level (GL) over the whole lot from the deed — or 6 m round the
+    building without one — less the building and its walkway; its own layer «ดินเดิม (หญ้า)»."""
+    from core import wanic_building as B
+    from core import wanic_site as SI
+    from PySide6.QtGui import QVector3D
+    from core.group import Group
+    from core.mesh import Mesh
+    if not E["floors"] or not E["floors"][0]["rooms"]:
+        return None
+    lib = E["lib"]
+    half = float(lib["C1"]["b"]) / 2
+    w = max(float(s.get("walk_w", 1.0) or 0.0), 0.0)
+    rooms = E["floors"][0]["rooms"]
+    holes = [(float(r["x"]) - half - w, float(r["y"]) - half - w,
+              float(r["x"]) + float(r["w"]) + half + w, float(r["y"]) + float(r["d"]) + half + w) for r in rooms]
+    lot = None
+    try:
+        lot = SI.lot_of(data)
+    except Exception:                                  # noqa: BLE001 - no lot: the margin round the building
+        lot = None
+    if lot and len(lot) >= 3:
+        poly = [(float(p[0]), float(p[1])) for p in lot]
+    else:
+        X0 = min(h[0] for h in holes) - GRASS_MARGIN
+        Y0 = min(h[1] for h in holes) - GRASS_MARGIN
+        X1 = max(h[2] for h in holes) + GRASS_MARGIN
+        Y1 = max(h[3] for h in holes) + GRASS_MARGIN
+        poly = [(X0, Y0), (X1, Y0), (X1, Y1), (X0, Y1)]
+    xs_p = [p[0] for p in poly]
+    ys_p = [p[1] for p in poly]
+    # cells on the holes' edges and a 2 m grid, each clipped to the lot (convex pieces), the holes left out
+    xs = sorted({min(xs_p), max(xs_p)} | {v for h in holes for v in (h[0], h[2])} |
+                {min(xs_p) + 2.0 * k for k in range(int((max(xs_p) - min(xs_p)) / 2.0) + 1)})
+    ys = sorted({min(ys_p), max(ys_p)} | {v for h in holes for v in (h[1], h[3])} |
+                {min(ys_p) + 2.0 * k for k in range(int((max(ys_p) - min(ys_p)) / 2.0) + 1)})
+    area2 = sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1]
+                for i in range(len(poly)))
+    ccw = poly if area2 > 0 else poly[::-1]
+    pieces = B._convex_pieces(ccw)
+    z = float(E.get("GL", 0.0)) - 0.055                # just under the walkway's top: the original ground
+    mesh = Mesh()
+    area = 0.0
+    for xa, xb in zip(xs, xs[1:]):
+        for ya, yb in zip(ys, ys[1:]):
+            cx_, cy_ = (xa + xb) / 2, (ya + yb) / 2
+            if any(h[0] - 1e-6 <= cx_ <= h[2] + 1e-6 and h[1] - 1e-6 <= cy_ <= h[3] + 1e-6 for h in holes):
+                continue
+            for pc in pieces:
+                cell = B._clip2([(xa, ya), (xb, ya), (xb, yb), (xa, yb)], pc)
+                if len(cell) < 3:
+                    continue
+                f = mesh.add_face([QVector3D(x_, y_, z) for x_, y_ in cell])
+                if f is not None:
+                    f.attrs.update({"color": GRASS})
+                area += abs(sum(cell[i][0] * cell[(i + 1) % len(cell)][1] - cell[(i + 1) % len(cell)][0] *
+                                cell[i][1] for i in range(len(cell)))) / 2
+    if not mesh.faces:
+        return None
+    for e in getattr(mesh, "edges", []) or []:
+        try:
+            e.soft = True                              # a lawn, not a grid of lines
+        except AttributeError:
+            pass
+    g = Group(mesh, name=f"ดินเดิม (หญ้า) ระดับ GL · {area:,.1f} ตร.ม.")
+    g.material = {"color": GRASS}
+    g.ifc = {"class": "IfcGeographicElement", "name": "ดินเดิม (หญ้า)"}
+    g = B._tag(g, "structure", "grass", "ดินเดิม (หญ้า)",
+               [("ชนิด", "ระดับดินเดิม (GL) ปลูกหญ้า"), ("ระดับ", f"{float(E.get('GL', 0.0)):+.2f} ม."),
+                ("พื้นที่", f"{area:,.2f} ตร.ม."),
+                ("หมายเหตุ", "ซ่อน/แสดงได้ที่เลเยอร์ «ดินเดิม (หญ้า)» — ฐานราก ตอม่อ ท่อ อยู่ใต้ระดับนี้")])
+    return g
 
 
 def outside_members(E, s):

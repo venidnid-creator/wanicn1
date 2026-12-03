@@ -52,3 +52,20 @@ def test_the_model_and_the_bill_measure_the_same_conduit():
     acs = sum(1 for r in M.plan(d, E) if r["ac"]) + sum(1 for r in M.plan(d, E) if r["heater"])
     assert abs(conduit - (lay["length"] * 1.05 + acs * 15.0)) < 1e-6
     assert not any("PVC สีเหลือง" in desc for desc, _q in rows)
+
+
+def test_an_open_porch_has_its_devices_on_the_columns_and_no_hanging_conduit():
+    """Owner, 2 Dec: «สายไฟฟ้าของอาคารทุกทรงจะไม่วางแบบนี้ จะวางยึดติดกับผนัง หรือเสาคอนกรีต»."""
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(id="r1", name="ห้องนอน", x=0, y=0, w=4.0, d=4.0),
+                               dict(id="r2", name="ระเบียง", x=4.0, y=0, w=3.0, d=4.0)]
+    E = B.elements(d)
+    porch = next(r for r in M.plan(d, E) if r["room"]["name"] == "ระเบียง")
+    for dv in M.room_devices(E, porch):
+        if not M.has_wall(E, 0, *dv["p"]):
+            assert dv.get("on_column")
+    lay = W.layout(d, E)
+    zc = B.soffit_z(E, porch["room"], 0) - 0.009
+    for p, q, name, use in lay["segs"]:
+        if name.startswith("ระเบียง") and use == "trunk":
+            assert abs(p[2] - (zc - W.R)) < 1e-6          # on the ceiling / the beam's soffit

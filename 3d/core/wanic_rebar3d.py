@@ -527,4 +527,4 @@ def rebar_groups(data) -> list:
 
 
 #: the built concrete kinds that hold bars (made see-through while the bars show)
-CONCRETE_KINDS = ("footing", "stump", "column", "beam", "slab", "stair", "porch_step")
+CONCRETE_KINDS = ("footing", "stump", "column", "beam", "slab", "stair", "porch_step", "grass")

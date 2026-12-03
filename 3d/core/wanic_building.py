@@ -6354,6 +6354,8 @@ def layer_name(g, mode: str = "name") -> str:
     name = (getattr(g, "name", "") or rec.get("key") or rec.get("mark") or "").strip()
     if not mode or not name:
         return ""
+    if rec.get("kind") == "grass":                    # always its own layer, to hide or show the ground
+        return "ดินเดิม (หญ้า)"
     parts = [p_.strip() for p_ in name.split(" · ")]
     if mode == "category":
         return CG.layer_title(CG.kind_category(rec.get("kind", "")))

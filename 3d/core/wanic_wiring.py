@@ -131,6 +131,12 @@ def layout(data, E=None) -> dict:
         loop = _loop(x0, y0, x1, y1)
         zc = B.soffit_z(E, rm, k) - 0.009
         zt = zc - UNDER
+        # a side with no wall (a porch): the conduit there is fixed to the ceiling / the beam's soffit
+        # and drops down the column faces — never along open air (owner, 2 Dec)
+        mids = [((x0 + x1) / 2, float(rm["y"])), ((x0 + x1) / 2, float(rm["y"]) + float(rm["d"])),
+                (float(rm["x"]), (y0 + y1) / 2), (float(rm["x"]) + float(rm["w"]), (y0 + y1) / 2)]
+        if not all(M.has_wall(E, k, mx_, my_) for mx_, my_ in mids):
+            zt = zc - R
         here = []
 
         def add(p, q, use):
