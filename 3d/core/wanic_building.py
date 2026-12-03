@@ -841,6 +841,8 @@ def pile_points(f, x, y):
     n = int(f.get("piles") or 0)
     if n <= 0:
         return []
+    if f.get("pile_xy"):                           # ฐานรากร่วมบนเสาเข็ม: laid out by its own design
+        return [(x + float(dx), y + float(dy)) for dx, dy in f["pile_xy"]][:n]
     e = f.get("pile_e")
     if e:                                          # laid out by pile_cap_size
         e = float(e)

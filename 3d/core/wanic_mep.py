@@ -219,22 +219,47 @@ def ac_point(E, wl, unit=0.84) -> tuple:
     return (p0[0] + (p1[0] - p0[0]) * t / L, p0[1] + (p1[1] - p0[1]) * t / L)
 
 
+def _out_of_holes(px, py, holes, box, m=0.35) -> tuple:
+    """The nearest point of the room's ceiling (``box``) at least ``m`` clear of every stair opening."""
+    x0, y0, x1, y1 = box
+    best = None
+    for hx0, hy0, hx1, hy1 in holes:
+        for qx, qy in ((hx0 - m, py), (hx1 + m, py), (px, hy0 - m), (px, hy1 + m)):
+            qx = min(max(qx, x0 + 0.15), x1 - 0.15)
+            qy = min(max(qy, y0 + 0.15), y1 - 0.15)
+            if any(a - m + 1e-6 < qx < c + m - 1e-6 and b - m + 1e-6 < qy < d - 1e-6 + m for a, b, c, d in holes):
+                continue
+            dd = (qx - px) ** 2 + (qy - py) ** 2
+            if best is None or dd < best[0]:
+                best = (dd, qx, qy)
+    return (best[1], best[2]) if best else (px, py)
+
+
 def lamp_points(E, rec) -> list:
     """Where a room's ceiling lamps hang: a grid over the room, never in the stair opening above."""
     from core import wanic_building as B
     rm, k = rec["room"], rec["floor"]
     x0, y0, x1, y1 = B.room_inner(E, rm, k)
-    if any(el["type"] == "light" for el in rec.get("placed") or []):
-        # placed on the drawing: where they were placed, inside the room's clear ceiling
-        return [(min(max(float(el["x"]), x0 + 0.15), x1 - 0.15), min(max(float(el["y"]), y0 + 0.15), y1 - 0.15))
-                for el in rec["placed"] if el["type"] == "light"]
-    n = rec["lights"]
-    cols = max(1, int(round(math.sqrt(n * (x1 - x0) / max(y1 - y0, 0.1)))))
-    rows = max(1, int(math.ceil(n / cols)))
     holes = B.holes_by_floor(E).get(k + 1, [])
 
     def in_hole(px, py, m=0.30):
         return any(hx0 - m <= px <= hx1 + m and hy0 - m <= py <= hy1 + m for hx0, hy0, hx1, hy1 in holes)
+    if any(el["type"] == "light" for el in rec.get("placed") or []):
+        # placed on the drawing: where they were placed, inside the room's clear ceiling — and a lamp the
+        # drawing puts over the stair opening (no ceiling there) moved to the ceiling beside it
+        out = []
+        for el in rec["placed"]:
+            if el["type"] != "light":
+                continue
+            px = min(max(float(el["x"]), x0 + 0.15), x1 - 0.15)
+            py = min(max(float(el["y"]), y0 + 0.15), y1 - 0.15)
+            if in_hole(px, py):
+                px, py = _out_of_holes(px, py, holes, (x0, y0, x1, y1))
+            out.append((px, py))
+        return out
+    n = rec["lights"]
+    cols = max(1, int(round(math.sqrt(n * (x1 - x0) / max(y1 - y0, 0.1)))))
+    rows = max(1, int(math.ceil(n / cols)))
     pts = []
     placed = 0
     for j in range(rows):

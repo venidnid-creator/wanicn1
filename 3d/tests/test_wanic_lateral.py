@@ -77,3 +77,18 @@ def test_standards_2566_seismic_provinces_and_phi():
     assert C.phi({"qc": False}, "tied") == 0.60 and C.phi({}, "shear") == 0.85
     spec = {"b": 0.25, "h": 0.25, "main": "6-DB16"}
     assert C.column_capacity(spec, {**C.DEFAULTS, "qc": False}, 240.0) < C.column_capacity(spec, C.DEFAULTS, 240.0)
+
+
+def test_fix_to_pass_stiffens_the_frame_until_the_drift_passes():
+    """ค2 (owner, 3 Dec): «แก้ให้ผ่าน» makes the columns (and beams) bigger when a storey drifts too far."""
+    from core import wanic_autodesign as AU
+    from core import wanic_building as B
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 4)
+    d["lateral"] = {"eq_on": True, "standard": "new", "Ss": 1.5, "S1": 0.6, "site": "D", "I": 1.0}
+    assert AU.drift_bad(d)
+    out = AU.design(d)
+    assert not AU.drift_bad(d)
+    assert any("drift" in line for line in out["lines"])
+    assert float(B.library_of(d)["C1"]["b"]) > 0.20

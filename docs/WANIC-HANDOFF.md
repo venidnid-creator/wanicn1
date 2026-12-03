@@ -536,3 +536,10 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - `core/wanic_precheck.py` `check`/`fill`; plugin `precheck_structure()` runs inside `recalc_structure()`; tests `tests/test_wanic_precheck.py` (in CI).
 - Next installer would be 2026.12.03.2 — only after the owner's «อนุมัติ»; no publish until «อนุมัติเผยแพร่».
 - 3 Dec (2): `core/wanic_ocr.py` + `core/wanic_spec_read.py`; dialog `read_spec()` button in the «หลังคา → เสาเข็ม» tab; tests `tests/test_wanic_spec_read.py` (CI). OCR adds rapidocr_onnxruntime 1.2.3 (+ onnxruntime, opencv) to the Windows build — larger installer; family8 read: pile 0.15×6.00, F 1.30×1.30 (9), B1/RB1 0.15×0.40, +0.60/+3.65 → 3.05 m, fc′ 210, SD40, 61 sheet codes; ~2½ min.
+
+### 3 Dec (ข/ค list, part 1)
+- ค1 lamps drawn in a stair opening move to the ceiling beside it (`core/wanic_mep.py` `_out_of_holes`).
+- ค2 `AU.drift_fix` runs inside «แก้ให้ผ่าน»: grows columns/stumps then beam depths in 5 cm steps until drift passes; then re-designs footings/columns.
+- ค3 overlapping pile caps → combined cap CF{i} (`CF.design_piles`, `AU._combine_piles`, `data['combined_footings']`, per-pile offsets `pile_xy`).
+- ค4 stair bars in the cutting list: already done 2 Dec (`ST.bar_pieces`).
+- Still open: ข1–ข6, ค5 (THAI-SLOPE + AASHTO 1993 / PCA).

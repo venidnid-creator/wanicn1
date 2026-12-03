@@ -121,9 +121,49 @@ def design_pile_footings(data, res) -> list:
     for (x, y), (n, pt, _sz) in need.items():
         _assign(data, x, y, "F", marks[(n, pt)])
         counts[marks[(n, pt)]] = counts.get(marks[(n, pt)], 0) + 1
-    return [f"{m} (ขั้น 2 ฐานรากบนเสาเข็ม): เข็ม {pt} {n} ต้น · ฐาน {new_lib[m]['w']:.2f}×{new_lib[m]['l']:.2f} ม. "
-            f"หนา {new_lib[m]['t']:.2f} ม. · {counts.get(m, 0)} ฐาน" for (n, pt), m in sorted(marks.items(),
-                                                                                       key=lambda t: t[1])]
+    out = [f"{m} (ขั้น 2 ฐานรากบนเสาเข็ม): เข็ม {pt} {n} ต้น · ฐาน {new_lib[m]['w']:.2f}×{new_lib[m]['l']:.2f} ม. "
+           f"หนา {new_lib[m]['t']:.2f} ม. · {counts.get(m, 0)} ฐาน" for (n, pt), m in sorted(marks.items(),
+                                                                                      key=lambda t: t[1])]
+    return out + _combine_piles(data, need, loads, D_, b_, types)
+
+
+def _combine_piles(data, need, loads, D_, b_, types) -> list:
+    """ค3 (owner, 3 Dec «ฐานรากร่วมบนเสาเข็ม»): two pile caps that overlap (or stand < 10 cm apart) on a grid
+    line become one cap on the piles both loads need — CF1.. in ``data["combined_footings"]``."""
+    from core import wanic_building as B
+    from core import wanic_combined as CF
+    from core import wanic_pile as PL
+    sq = {(round(x, 3), round(y, 3)): (float(sz["w"]), float(sz["l"])) for (x, y), (_n, _pt, sz) in need.items()}
+    hits, notes = CF.pairs(sq)
+    if not hits:
+        return [f"F (ฐานรากบนเสาเข็ม): {t}" for t in notes]
+    lib = B.library_of(data)
+    E = B.elements(data)
+    stumps = {(round(st["x"], 3), round(st["y"], 3)): float((lib.get(st["mark"]) or {}).get("b", 0.2))
+              for st in E["stumps"]}
+    new_lib = dict(data.get("library") or {})
+    cfs, lines = [], []
+    by_key = {(round(x, 3), round(y, 3)): v for (x, y), v in need.items()}
+    for i, (a, b2) in enumerate(hits, 1):
+        pt = "P2" if "P2" in (by_key[a][1], by_key[b2][1]) else "P1"
+        cap = PL.capacity(types[pt])
+        res_ = CF.design_piles(a, b2, loads.get(a, 0.0), loads.get(b2, 0.0), D_, stumps.get(a, 0.2),
+                               stumps.get(b2, 0.2), float(cap["b"]), cap["Qa"] * 1000.0, b_["concrete"],
+                               float(b_.get("fc", 240) or 240), float(b_.get("fy_db", 4000) or 4000),
+                               sq[a][0 if abs(a[1] - b2[1]) < 1e-6 else 1] / 2,
+                               sq[b2][0 if abs(a[1] - b2[1]) < 1e-6 else 1] / 2)
+        mark = f"CF{i}"
+        base = dict(lib.get("F1") or {})
+        new_lib[mark] = {**base, "kind": "footing", "w": res_["w"], "l": res_["l"], "t": res_["t"],
+                         "piles": res_["piles"], "pile": pt, "pile_xy": res_["pile_xy"],
+                         "bars": res_["bars"], "bars_y": res_["bars_y"], "top": res_["top"]}
+        new_lib[mark].pop("pile_e", None)
+        cfs.append({"mark": mark, "nodes": [list(a), list(b2)], "cx": res_["cx"], "cy": res_["cy"]})
+        lines.append(f"{mark} (ฐานรากร่วมบนเสาเข็ม) เสา ({a[0]:.2f}, {a[1]:.2f}) + ({b2[0]:.2f}, {b2[1]:.2f}): "
+                     + " · ".join(res_["notes"]))
+    data["library"] = new_lib
+    data["combined_footings"] = cfs
+    return lines + [f"F (ฐานรากบนเสาเข็ม): {t}" for t in notes]
 
 
 def design_footings(data, res) -> list:
@@ -408,6 +448,65 @@ def design_columns(data, res) -> list:
 
 # -- the whole loop ---------------------------------------------------------------------------
 
+def drift_bad(data) -> list:
+    """The storeys whose drift fails: [(direction, storey, D, limit)] — [] when the lateral check is off
+    (the drift is computed for the new seismic standard only) or every storey passes."""
+    try:
+        from core import wanic_lateral as L
+        lat = L.analyse(data)
+    except Exception:                                    # noqa: BLE001 - no lateral check: nothing to fix
+        return []
+    out = []
+    for d_, rows in (lat.get("drift") or {}).items():
+        for r in rows or []:
+            if not r.get("ok", True):
+                out.append((d_, r["storey"], r["D"], r["limit"]))
+    return out
+
+
+def drift_fix(data, step: float = 0.05, top: float = 0.60, beam_top: float = 0.80) -> list:
+    """The frame made stiffer 5 cm at a time — every column section (and the stumps under them) up to
+    ``top``, every beam deeper up to ``beam_top`` — until no storey drifts past the limit; the Thai lines
+    of what changed."""
+    from core import wanic_building as B
+    bad = drift_bad(data)
+    if not bad:
+        return []
+    lib = B.library_of(data)
+    cols = [mk for mk, sp in lib.items() if sp.get("kind") in ("column", "stump")]
+    beams = [mk for mk, sp in lib.items() if sp.get("kind") == "beam"]
+    start = {mk: (float(lib[mk]["b"]), float(lib[mk]["h"])) for mk in cols + beams}
+    for _i in range(12):
+        own = data.setdefault("library", {})
+        now = B.library_of(data)
+        grew = False
+        for mk in cols:
+            b, h = float(now[mk]["b"]), float(now[mk]["h"])
+            if max(b, h) + step <= top + 1e-9:
+                own.setdefault(mk, {}).update(b=round(b + step, 3), h=round(h + step, 3))
+                grew = True
+        for mk in beams:
+            h = float(now[mk]["h"])
+            if h + step <= beam_top + 1e-9:
+                own.setdefault(mk, {}).update(h=round(h + step, 3))
+                grew = True
+        if not grew:
+            break
+        bad = drift_bad(data)
+        if not bad:
+            break
+    after = B.library_of(data)
+    lines = []
+    for mk in cols + beams:
+        b0, h0 = start[mk]
+        b1, h1 = float(after[mk]["b"]), float(after[mk]["h"])
+        if (b1, h1) != (b0, h0):
+            lines.append(f"{mk} ขยายหน้าตัด {b0 * 100:g}×{h0 * 100:g} → {b1 * 100:g}×{h1 * 100:g} ซม. "
+                         + ("ให้การเคลื่อนตัวระหว่างชั้น (drift) ผ่าน" if not bad else
+                            "แล้ว drift ยังเกินเกณฑ์ — ต้องเพิ่มผนังรับแรงเฉือน/โครงค้ำยัน หรือเพิ่มแนวเสา"))
+    return lines
+
+
 def failing(res) -> list:
     return sorted((m for m in res["members"] if not m.ok), key=lambda m: -m.ratio)
 
@@ -486,6 +585,21 @@ def _design(data, rounds: int = 8) -> dict:
         res = C.analyse(data)
         if not failing(res):
             break
+    # ค2 (owner, 3 Dec): a storey that sways more than the code allows (drift Δ ≤ 0.020 / 0.015 / 0.010 hs,
+    # θ ≤ θmax) — the columns made stiffer until it does not, then the frame designed again on them
+    dl = drift_fix(data)
+    if dl:
+        for line in dl:
+            words[line.split(" ", 1)[0]] = line
+        for _k in range(3):
+            for line in design_footings(data, C.analyse(data)) + design_columns(data, C.analyse(data)):
+                if line.split(" ", 1)[0] not in words or not line.split(" ", 1)[0].startswith("C"):
+                    words[line.split(" ", 1)[0]] = line
+            for line in AD.apply_mark_fixes(data, rounds=3):
+                words.setdefault(line.split(" ", 1)[0], line)
+            res = C.analyse(data)
+            if not failing(res):
+                break
     if B.foundation_mode(data) == "pile":
         # the pile caps once more on the final loads: the pile count and the cap's size agree
         for line in design_pile_footings(data, res):

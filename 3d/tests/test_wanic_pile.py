@@ -77,3 +77,29 @@ def test_dialog_round_trip():
     assert d["piles"]["P1"]["method"] == "given" and "F1" in d["library"]
     dlg.deleteLater()
     QApplication.processEvents()
+
+
+def test_pile_caps_that_overlap_become_one_combined_cap():
+    """ค3 (owner, 3 Dec «ฐานรากร่วมบนเสาเข็ม»): two columns 1 m apart on piles share one cap, every pile
+    inside it, the piles enough for both loads, and the calc passes."""
+    from core import wanic_autodesign as AU
+    from core import wanic_building as B
+    from core import wanic_combined as CF
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [1.0, 4.0], [4.0, 4.0], 2)
+    d["foundation"] = "pile"
+    out = AU.design(d)
+    assert d.get("combined_footings") and not out["failing"]
+    E = B.elements(d)
+    lib = B.library_of(d)
+    cf = [f for f in E["footings"] if f.get("nodes")]
+    assert cf
+    for f in cf:
+        sp = lib[f["mark"]]
+        pts = B.pile_points(sp, f["x"], f["y"])
+        assert len(pts) == int(sp["piles"]) >= 2
+        for px, py in pts:
+            assert abs(px - f["x"]) <= float(sp["w"]) / 2 - 0.2 and abs(py - f["y"]) <= float(sp["l"]) / 2 - 0.2
+    r = CF.design_piles((0, 0), (0, 1.2), 30000, 50000, 1.4, 0.2, 0.25, 0.18, 20000)
+    assert r["ok"] and r["piles"] * 20000 >= (30000 + 50000) / 1.4

@@ -45,3 +45,25 @@ def test_points_placed_on_the_drawing_are_the_rooms_own():
     outs = [dv for dv in M.room_devices(E, rec) if dv["kind"] == "outlet"]
     assert len(outs) == 1 and outs[0]["n"] == (-1, 0)                  # on the east wall, facing in
     assert abs(M.panel_spot(E, [rec])["x"] - 0.6) < 0.3
+
+
+def test_a_lamp_drawn_over_the_stair_opening_moves_to_the_ceiling_beside_it():
+    """ค1 (owner, 3 Dec): no lamp hangs in the stair's opening, even one placed on the imported drawing."""
+    from core import wanic_building as B_
+    from core import wanic_mep as M_
+    from core import wanic_rc as R_
+    from core import wanic_stair_auto as SA
+    d = B_.default_data()
+    R_.apply_grid(d, [4.0, 4.0], [4.0, 3.0], 2)
+    st, _r = SA.design(d)
+    SA.apply(d, st)
+    E = B_.elements(d)
+    hx0, hy0, hx1, hy1 = B_.holes_by_floor(E)[1][0]
+    cx, cy = (hx0 + hx1) / 2, (hy0 + hy1) / 2
+    d["floors"][0].setdefault("elec", []).append({"type": "light", "x": cx, "y": cy})
+    E = B_.elements(d)
+    recs = [r for r in M_.plan(d, E) if r["floor"] == 0 and any(el["type"] == "light" for el in r.get("placed") or [])]
+    assert recs
+    for rec in recs:
+        for px, py in M_.lamp_points(E, rec):
+            assert not (hx0 - 0.3 < px < hx1 + 0.3 and hy0 - 0.3 < py < hy1 + 0.3)
