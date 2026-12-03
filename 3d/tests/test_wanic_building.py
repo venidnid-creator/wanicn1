@@ -955,3 +955,18 @@ def test_nordic_roof_is_a_steep_gable_with_short_eaves():
     s = B.settings_of(d)
     assert s["pitch"] >= B.NORDIC_PITCH and s["overhang"] == 1.0     # the eave is the owner's to set
     assert "nordic" in B.ROOF_TYPES
+
+
+def test_no_eave_soffit_on_floor_one_where_floor_two_goes_on_up():
+    """Owner, 3 Dec: a two-storey house — under the upper floor's walls the lower floor has no roof, and no
+    soffit; the lower roofs keep theirs."""
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(id="a", name="ห้องนั่งเล่น", x=0, y=0, w=4.0, d=4.0),
+                               dict(id="b", name="ห้องนอน", x=4.0, y=0, w=3.5, d=4.0),
+                               dict(id="c", name="ห้องครัว", x=0, y=4.0, w=4.0, d=3.0)]
+    d["floors"].append(B.new_floor())
+    d["floors"][1]["rooms"] = [dict(id="d", name="ห้องนอน 2", x=0, y=0, w=4.0, d=4.0),
+                               dict(id="e", name="ห้องนอน 3", x=4.0, y=0, w=3.5, d=4.0)]
+    parts = B.soffit_parts(d)
+    low = [cells for cells, z in parts if z < 4.0]
+    assert low and all(c[1] > 3.0 for cs in low for c in cs)        # only round the kitchen at the back

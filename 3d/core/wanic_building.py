@@ -6037,15 +6037,24 @@ def soffit_parts(data, lines=None, s=None) -> list:
                         continue
                 res.append(list(c))
             return res
-        cells = merge(merge(cells, 0), 1)
-        if not cells:
-            continue
         # this part's eaves: the eave lines lying on its own eave boxes
         own = [min(a[2], b[2]) for a, b in lines["eave"]
                if inside([(e[0] - 0.02, e[1] - 0.02, e[2] + 0.02, e[3] + 0.02) for e in eaves],
                          (a[0] + b[0]) / 2, (a[1] + b[1]) / 2)]
         z_e = min(own) if own else min(a[2] for a, _b in lines["eave"])
         z = z_e - float(s.get("fascia_h", 0.20) if s.get("fascia", True) else 0.0)
+        # only where this part's own roof is over it (owner, 3 Dec «อาคาร 2 ชั้นลักษณะนี้ไม่ต้องมีฝ้าภายนอกในชั้น 1»):
+        # along a face where the upper floor's wall goes on up there is no lower roof — and no soffit
+        reach = ov * math.tan(math.radians(max(float(s["pitch"]), 5.0))) + lift_of(s) + 0.6
+
+        def covered(c):
+            pts = [((c[0] + c[2]) / 2, (c[1] + c[3]) / 2)]
+            zs = [skin_z(x_, y_, lines["skin"]) for x_, y_ in pts]
+            return all(v is not None and v <= z_e + reach for v in zs)
+        cells = [c for c in cells if covered(c)]
+        cells = merge(merge(cells, 0), 1)
+        if not cells:
+            continue
         out.append(([tuple(c) for c in cells], z))
     return out
 
