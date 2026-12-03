@@ -40,6 +40,11 @@ def clean(t: str) -> str:
     # a font whose glyphs are mapped to Latin-1 codes (Thai drawn with a remapped font): unreadable, not text
     if t and sum(1 for c in t if "\u0080" <= c <= "\u00ff") > 0.25 * len(t):
         return ""
+    # Windows fonts (Tahoma): a no-break space for the space, and «น้ำ» read back as ํ + a control code + า
+    # — the code stands where the raised tone mark was (Windows run 47066470610): ไม้โท is the usual one
+    t = t.replace("ํ\x0bา", "้ำ")
+    t = "".join(" " if (c.isspace() or c == "\u00a0") else c for c in t if c in "\t\n " or c.isprintable()
+                or c == "\u00a0")
     t = t.replace("ํา", "ำ").replace("ํ้า", "้ำ")
     return "".join(c for c in t if not 0xE000 <= ord(c) <= 0xF8FF).strip()
 

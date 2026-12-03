@@ -128,3 +128,11 @@ def test_dwg_goes_through_the_converter():
         pytest.skip("no DWG sample or converter here")
     _pdf, S, _um, n = CP.to_pdf(str(dwg))
     assert n >= 1 and S > 0
+
+
+def test_text_as_windows_fonts_give_it_back_reads_right():
+    """Windows run 47066470610: Tahoma's text came back with a no-break space and «น้ำ» as ํ + a control + า."""
+    assert PP.clean("แปลนพื้นชั้น\xa01") == "แปลนพื้นชั้น 1"
+    assert PP.clean("ห้องนํ\x0bา 1") == "ห้องน้ำ 1"
+    assert PP.clean("ห้องนอน\xa02") == "ห้องนอน 2"
+    assert PP.clean("ห้องน้ำ") == "ห้องน้ำ"
