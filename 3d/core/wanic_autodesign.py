@@ -479,6 +479,10 @@ def _design(data, rounds: int = 8) -> dict:
         res = C.analyse(data)
         for line in roof_fixes(data, res):                  # อกไก่ แป จันทัน …: section / วางคู่
             words[line.split(":", 1)[0]] = line
+        # คานอิสระ (owner, 2 Dec «ให้รับน้ำหนักได้ด้วย»): each sized on its own after the frame
+        from core import wanic_free as FR
+        for line in FR.free_fixes(data, C.analyse(data)["basis"]):
+            words[line.split(":", 1)[0]] = line
         res = C.analyse(data)
         if not failing(res):
             break

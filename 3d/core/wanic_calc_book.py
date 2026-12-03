@@ -1087,6 +1087,11 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     chapter("beam")
     from core import wanic_building as B2
     beam_pages(bk, res_all, b_, fc, B2.elements(data)["n"])
+    # คานอิสระ / คานยื่น / พื้นที่คานอิสระแบ่ง (owner, 2 Dec «จัดทำในรายการคำนวณโครงสร้างด้วย รวมถึงพื้นทุกตัว»):
+    # every one of them, its load, its demand against its capacity and the result, on its own page
+    free_ms = [m for m in res_all["members"] if "อิสระ" in m.name]
+    if free_ms:
+        list_page(bk, "คานอิสระ คานยื่น และพื้นที่แบ่งด้วยคานอิสระ", "Free", free_ms)
     chapter("column")
     column_pages(bk, res_all, b_, fc)
     chapter("footing")

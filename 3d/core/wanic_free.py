@@ -133,7 +133,65 @@ def spec_of(el, lib, default="B1") -> dict:
     spec = dict(lib.get(el.get("mark"), lib[default]))
     if el.get("b") and el.get("h"):
         spec.update(b=float(el["b"]), h=float(el["h"]))
+    for k_ in ("top", "bot", "stir"):                       # its own bars, sized for it by the auto design
+        if el.get(k_):
+            spec[k_] = el[k_]
     return spec
+
+
+#: the free beam's own sizes the auto design tries, smallest first (owner, 2 Dec «คานอิสระ … ให้รับน้ำหนักได้»)
+FREE_BARS = ("2-DB12", "3-DB12", "2-DB16", "3-DB16", "4-DB16", "3-DB20", "4-DB20", "5-DB20")
+
+
+def free_fixes(data, b_) -> list:
+    """Every free beam that does not pass gets its own section and bars — the least that passes (width
+    0.20 → 0.30, depth in 5 cm steps to 1.00 m, the bars of :data:`FREE_BARS`, stirrups RB9@0.15 → DB10@0.10),
+    stored on the beam itself so the main beams' mark keeps its size. Returns the lines for the summary."""
+    from core import wanic_calc as C
+    from core import wanic_building as B
+    lib = B.library_of(data)
+    f = (data.get("free") or {})
+    beams = f.get("beams") or []
+    lines = []
+    limit = C.use_limit(b_) if hasattr(C, "use_limit") else 1.0
+
+    def ratio_of(i):
+        out = []
+        analyse_free(data, b_, out, {}, {})
+        tag = f"#{i + 1}"
+        rs = [m.ratio for m in out if m.group == "beam" and tag in m.name.split(" · ")[0]]
+        return max(rs) if rs else 0.0
+    for i, bm in enumerate(beams):
+        if len(bm.get("pts") or []) < 2:
+            continue
+        if ratio_of(i) <= limit + 1e-9:
+            continue
+        spec = spec_of(bm, lib, "B1")
+        b0, h0 = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
+        found = None
+        for w in sorted({max(b0, 0.20), max(b0, 0.25), max(b0, 0.30)}):
+            for k in range(0, 13):
+                h = round(h0 + 0.05 * k, 2)
+                if h > 1.0:
+                    break
+                for bars in FREE_BARS:
+                    for stir in ("RB9@0.15", "RB9@0.10", "DB10@0.10"):
+                        bm.update(b=w, h=h, top=bars, bot=bars, stir=stir)
+                        if ratio_of(i) <= limit + 1e-9:
+                            found = (w, h, bars, stir)
+                            break
+                    if found:
+                        break
+                if found:
+                    break
+            if found:
+                break
+        if found:
+            w, h, bars, stir = found
+            lines.append(f"คานอิสระ #{i + 1}: {w * 100:g}×{h * 100:g} ซม. เหล็กบน-ล่าง {bars} ปลอก {stir} — ผ่าน")
+        else:
+            lines.append(f"คานอิสระ #{i + 1}: ยังไม่ผ่านแม้ขนาด 30×100 ซม. — ต้องเพิ่มเสา/จุดรองรับ")
+    return lines
 
 
 def free_of(data) -> dict:
@@ -496,6 +554,10 @@ def split_panel_checks(data, b_, out) -> None:
                                 f"wu = {wu:,.0f} กก./ตร.ม. · หนาขั้นต่ำ {tmin * 100:.1f} ซม. · "
                                 "แผ่นพื้นวางบนคานอิสระ — ขอบด้านคานอิสระต่อเนื่อง",
                                 qty=wu, qty_unit="กก./ตร.ม. (คน/ของวางเพิ่ม)", qty_factor=L_))
+            out[-1].strength = Mu / cap if cap else 9.9
+            out[-1].picture = {"kind": "slab", "a": a, "b": b2, "t": t, "qd": sl["dead"], "ql": b_["ll_floor"],
+                               "qu": wu, "fd": D_, "fl": L_, "Mu": Mu, "cap": cap, "one_way": m_ < 0.5,
+                               "disc": disc, "mark": sl["mark"]}
 
 
 def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:

@@ -394,6 +394,8 @@ def mark_fixes(res_all, data) -> list:
         r = m.diagram
         if m.group != "beam" or r is None or not hasattr(r, "spec"):
             continue
+        if getattr(r, "free", False):                # a free beam is sized on its own (FR.free_fixes)
+            continue
         w = worst.setdefault(r.mark, _Worst(r))
         w.Mmax, w.Mmin, w.Vmax = max(w.Mmax, r.Mmax), min(w.Mmin, r.Mmin), max(w.Vmax, r.Vmax)
         dfl = (getattr(r, "caps", None) or {}).get("defl")

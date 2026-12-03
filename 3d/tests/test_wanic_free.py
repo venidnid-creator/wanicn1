@@ -187,3 +187,23 @@ def test_free_beam_carries_the_slab_and_splits_the_panel():
     halves = [m for m in res["members"] if m.group == "slab" and "แบ่งด้วยคานอิสระ" in m.name]
     assert len(halves) == 2 and all("2.00×4.00" in m.name for m in halves)
     _ = b_, FR
+
+
+def test_a_failing_free_beam_is_sized_on_its_own():
+    """Owner, 2 Dec: «คานอิสระ … เมื่อนำไปคำนวณโครงสร้างแล้ว ให้รับน้ำหนักได้ด้วย» — the auto design gives the
+    free beam its own section and bars until it passes; the main beams' mark is not touched by it."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_free as FR
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 4.0], 2)
+    H = float(B.settings_of(d)["floor_h"])
+    d["free"] = {"beams": [{"pts": [[8.0, 2.0, H], [10.0, 2.0, H]], "mark": "B1", "cant": True, "w": 1500.0}]}
+    res = C.analyse(d)
+    before = max(m.ratio for m in res["members"] if "อิสระ" in m.name)
+    lib0 = dict(B.library_of(d)["B1"])
+    lines = FR.free_fixes(d, res["basis"])
+    after = max(m.ratio for m in C.analyse(d)["members"] if "อิสระ" in m.name)
+    assert before > 1.0 >= after and lines and "ผ่าน" in lines[0]
+    assert d["free"]["beams"][0].get("top") and B.library_of(d)["B1"] == lib0
