@@ -163,3 +163,42 @@ def test_roof_to_piles_from_the_drawing():
     assert B.foundation_mode(d) == "pile"
     E = B.elements(d)
     assert E["footings"] and E["H"] == 3.2
+
+
+def test_fittings_and_electrical_points_placed_on_the_drawing(tmp_path):
+    """Owner, 3 Dec (item 1): ไฟฟ้า สุขภัณฑ์ เฟอร์นิเจอร์ placed where the drawing's symbols are, then in the floor."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel, PdfPlanDialog
+    import tests.test_wanic_building as TB
+    doc = pymupdf.open()
+    doc.new_page(width=1190, height=842).draw_rect(pymupdf.Rect(200, 200, 600, 500), width=0.3)
+    path = str(tmp_path / "p.pdf")
+    doc.save(path)
+    dlg = PdfPlanDialog(BuildingPanel(TB._App(Scene())), path, PP.read(path))
+    dlg.listw.setCurrentRow(0)
+    p = dlg.page()
+    k, H = dlg.k(p), dlg.view.H
+
+    def pt(x, y):
+        return (x / k, H - y / k)
+    dlg.set_ref(pt(5.0, 3.0))
+    dlg.grid_x.setText("3.00")
+    dlg.grid_y.setText("2.50")
+    dlg.room_name.setCurrentText("ห้องน้ำ")
+    dlg.add_room(dlg.view.snapped(dlg.view.to_w(*pt(5.0, 3.0))), dlg.view.snapped(dlg.view.to_w(*pt(8.0, 5.5))))
+    dlg.add_fixture(pt(5.5, 5.2), "WC1")
+    dlg.add_fixture(pt(7.6, 4.0), "LV")
+    dlg.add_elec(pt(6.5, 4.2), "light")
+    dlg.add_elec(pt(7.95, 3.4), "switch")
+    assert len(p.fixtures) == 2 and p.fixtures[0]["dir"] == 0 and p.fixtures[1]["dir"] == 1
+    dlg.remove_at(pt(7.6, 4.0))
+    assert [f["type"] for f in p.fixtures] == ["WC1"]
+    d = PP.to_building(dlg.pages, B.default_data(), dlg.assign())
+    f0 = d["floors"][0]
+    assert f0["fixtures"][0]["type"] == "WC1" and abs(f0["fixtures"][0]["x"] - 0.5) < 1e-6
+    assert sorted(e["type"] for e in f0["elec"]) == ["light", "switch"]
+    from core import wanic_mep as M
+    rec = M.plan(d)[0]
+    assert rec["lights"] == 1 and rec["switches"] == 1

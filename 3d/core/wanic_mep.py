@@ -119,8 +119,53 @@ def plan(data, E=None) -> list:
         rec["ac_wire"] = float(own.get("ac_wire") or ac_wire(rec["ac"])) if rec["ac"] else 0.0
         rec["heater_wire"] = float(own.get("heater_wire") or heater_wire(rec["heater_w"])) if rec["heater"] else 0.0
         rec["own"] = {k_: v for k_, v in own.items() if v is not None}
+        # the points placed on the drawing (data floors[k]["elec"]) are the room's, as many as placed
+        placed = placed_in(E, rm, k)
+        if placed:
+            rec["placed"] = placed
+            for kind_, key_ in (("light", "lights"), ("switch", "switches"), ("outlet", "outlets")):
+                n_ = sum(1 for el in placed if el["type"] == kind_)
+                if n_:                                   # a kind placed: as placed; a kind not: automatic
+                    rec[key_] = n_
+            acs = [el for el in placed if el["type"] == "ac"]
+            if acs:
+                rec["ac"] = rec["ac"] or ac_size(area, kind if ROOM_KINDS[kind][4] else "bed")
+                rec["ac_wall"] = _ac_wall_near(E, rm, k, acs[0]) or rec["ac_wall"] or _ac_wall(E, rm, k)
+                rec["ac_wire"] = float(own.get("ac_wire") or ac_wire(rec["ac"]))
         out.append(rec)
     return out
+
+
+#: what can be placed: label, the BOQ's word
+ELEC_TYPES = {"light": "ดวงโคม", "switch": "สวิตช์", "outlet": "เต้ารับ", "ac": "เครื่องปรับอากาศ",
+              "panel": "ตู้คอนซูมเมอร์"}
+
+
+def placed_in(E, rm, k) -> list:
+    """The electrical points placed on floor ``k`` inside the room (its grid rectangle, 5 cm round)."""
+    x0, y0 = float(rm["x"]) - 0.05, float(rm["y"]) - 0.05
+    x1, y1 = x0 + float(rm["w"]) + 0.10, y0 + float(rm["d"]) + 0.10
+    return [e["el"] for e in E.get("elec") or [] if e["floor"] == k and
+            x0 <= float(e["el"]["x"]) <= x1 and y0 <= float(e["el"]["y"]) <= y1]
+
+
+def _ac_wall_near(E, rm, k, el):
+    """The room's wall nearest the AC point placed (an exterior one first)."""
+    from core import wanic_building as B
+    best = None
+    for wl in E["walls"]:
+        if wl["floor"] != k:
+            continue
+        mx, my = (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2
+        if not B._on_edge(rm, mx, my):
+            continue
+        (ax, ay), (bx, by) = wl["p0"], wl["p1"]
+        L = math.hypot(bx - ax, by - ay) or 1.0
+        t = max(0.0, min(1.0, ((el["x"] - ax) * (bx - ax) + (el["y"] - ay) * (by - ay)) / (L * L)))
+        d_ = math.hypot(el["x"] - ax - (bx - ax) * t, el["y"] - ay - (by - ay) * t) - (0.3 if wl.get("exterior") else 0)
+        if best is None or d_ < best[0]:
+            best = (d_, wl)
+    return best[1] if best else None
 
 
 def _ac_wall(E, rm, k):
@@ -179,6 +224,10 @@ def lamp_points(E, rec) -> list:
     from core import wanic_building as B
     rm, k = rec["room"], rec["floor"]
     x0, y0, x1, y1 = B.room_inner(E, rm, k)
+    if any(el["type"] == "light" for el in rec.get("placed") or []):
+        # placed on the drawing: where they were placed, inside the room's clear ceiling
+        return [(min(max(float(el["x"]), x0 + 0.15), x1 - 0.15), min(max(float(el["y"]), y0 + 0.15), y1 - 0.15))
+                for el in rec["placed"] if el["type"] == "light"]
     n = rec["lights"]
     cols = max(1, int(round(math.sqrt(n * (x1 - x0) / max(y1 - y0, 0.1)))))
     rows = max(1, int(math.ceil(n / cols)))
@@ -1079,6 +1128,7 @@ def room_devices(E, rec) -> list:
     z = k * H - (drop if rec["kind"] == "wet" else 0.0)
     t = DEVICE_DEPTH
     out = []
+
     doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
              and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
     ops_here = [op for op in E["openings"] if op["floor"] == k and
@@ -1114,6 +1164,32 @@ def room_devices(E, rec) -> list:
                     "box": (px - 0.06 * abs(ny), py - 0.06 * abs(nx), z + hz - 0.04,
                             px + 0.06 * abs(ny) + nx * t, py + 0.06 * abs(nx) + ny * t,
                             z + hz + 0.04, "device")})
+    pl = [el for el in rec.get("placed") or [] if el["type"] in ("switch", "outlet")]
+    if pl:
+        # placed on the drawing: each on the room's wall face nearest the point — a kind placed replaces
+        # the automatic ones of that kind
+        kinds = {el["type"] for el in pl}
+        out = [dv for dv in out if dv["kind"] not in kinds]
+        hz_ = H_OUTLET_WET if rec["kind"] in ("wet", "kitchen") else H_OUTLET
+        for el in pl:
+            px, py = float(el["x"]), float(el["y"])
+            dists = ((abs(py - y0), "y0"), (abs(py - y1), "y1"), (abs(px - x0), "x0"), (abs(px - x1), "x1"))
+            side = min(dists)[1]
+            if side in ("y0", "y1"):
+                sy = y0 if side == "y0" else y1
+                ny = 1 if side == "y0" else -1
+                px = min(max(px, x0 + 0.08), x1 - 0.08)
+                p, n = (px, sy), (0, ny)
+            else:
+                sx = x0 if side == "x0" else x1
+                nx = 1 if side == "x0" else -1
+                py = min(max(py, y0 + 0.08), y1 - 0.08)
+                p, n = (sx, py), (nx, 0)
+            zc = z + (H_SWITCH if el["type"] == "switch" else hz_)
+            hh, hw = (0.06, 0.035) if el["type"] == "switch" else (0.04, 0.06)
+            box = (p[0] - hw * abs(n[1]), p[1] - hw * abs(n[0]), zc - hh,
+                   p[0] + hw * abs(n[1]) + n[0] * t, p[1] + hw * abs(n[0]) + n[1] * t, zc + hh, "device")
+            out.append({"kind": el["type"], "p": p, "n": n, "z": zc, "box": box})
     # ไม่มีผนัง (a porch, an open side — owner, 2 Dec «สายไฟจะไม่วางแบบนี้ จะวางยึดติดกับผนัง หรือเสาคอนกรีต»):
     # a device on a side with no wall goes on the face of the column at the nearer end of that side
     half = float(E["lib"]["C1"]["b"]) / 2
@@ -1165,6 +1241,12 @@ def panel_spot(E, rooms) -> dict:
     """Where the consumer unit hangs: on the front wall (the room's low-y face) of the first living /
     bed room with a door, 45 cm aside of that door, its bottom 1.50 m up: {"rec", "x", "y", "z"}."""
     from core import wanic_building as B
+    for rec in rooms:                                  # one placed on the drawing first
+        for el in rec.get("placed") or []:
+            if el["type"] == "panel":
+                x0, y0, x1, y1 = B.room_inner(E, rec["room"], rec["floor"])
+                px = min(max(float(el["x"]), x0 + 0.25), x1 - 0.25)
+                return {"rec": rec, "x": px, "y": y0, "z": rec["floor"] * E["H"] + H_PANEL}
     for rec in rooms:
         rm, k = rec["room"], rec["floor"]
         if rec["kind"] not in ("living", "bed", "other", "pass"):

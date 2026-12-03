@@ -3102,7 +3102,12 @@ class PdfPlanDialog(QDialog):
     floors. Every room and opening can be removed with a right click and traced again."""
 
     TOOLS = (("room", "▭ ห้อง (ลากมุมถึงมุม)"), ("door", "🚪 ประตู"), ("window", "🪟 หน้าต่าง"),
-             ("scale", "📏 ตั้งมาตราส่วน (คลิก 2 จุด)"), ("ref", "⊕ จุดกริด 1-A (จุดอ้างอิงชั้น)"))
+             ("scale", "📏 ตั้งมาตราส่วน (คลิก 2 จุด)"), ("ref", "⊕ จุดกริด 1-A (จุดอ้างอิงชั้น)"),
+             ("elec", "💡 ไฟฟ้า (คลิกตามสัญลักษณ์ในแบบ)"), ("fixture", "🚽 สุขภัณฑ์ / เฟอร์นิเจอร์"))
+    ELEC = (("light", "ดวงโคม"), ("switch", "สวิตช์"), ("outlet", "เต้ารับ (ปลั๊ก)"), ("ac", "เครื่องปรับอากาศ"),
+            ("panel", "ตู้คอนซูมเมอร์"))
+    #: a mark on the picture for each kind
+    MARK = {"light": "◎", "switch": "S", "outlet": "⊖", "ac": "AC", "panel": "▣"}
 
     def __init__(self, panel, path, pages, parent=None):
         super().__init__(parent or panel)
@@ -3155,6 +3160,22 @@ class PdfPlanDialog(QDialog):
         for w_ in (self.grid_x, self.grid_y):
             w_.textChanged.connect(lambda _t: self.view.update())
             tl.addWidget(w_)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ไฟฟ้า"))
+        self.elec_kind = QComboBox()
+        for k_, th in self.ELEC:
+            self.elec_kind.addItem(th, k_)
+        row.addWidget(self.elec_kind, 1)
+        tl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("สุขภัณฑ์/เฟอร์นิเจอร์"))
+        self.fx_kind = QComboBox()
+        for k_, v in CAT.SANITARY.items():
+            self.fx_kind.addItem(f"{k_} {v[0][:34]}", k_)
+        for k_, v in CAT.DECOR.items():
+            self.fx_kind.addItem(f"{k_} {v[0][:34]}", k_)
+        row.addWidget(self.fx_kind, 1)
+        tl.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(QLabel("กว้างประตู/หน้าต่าง"))
         self.open_w = _spin(0.4, 4.0, 0.9, 0.05, 2)
@@ -3292,7 +3313,8 @@ class PdfPlanDialog(QDialog):
         doors = sum(1 for o in p.openings if o["type"] == "door")
         fl = "ไม่ใช้" if p.floor is None else f"ชั้น {p.floor + 1}"
         self.listw.item(i).setText(f"หน้า {p.index + 1}: {fl} · ห้อง {len(p.rooms)} · ประตู {doors} · "
-                                   f"หน้าต่าง {len(p.openings) - doors}" + (" · ภาพสแกน" if p.raster else ""))
+                                   f"หน้าต่าง {len(p.openings) - doors} · ไฟฟ้า {len(p.elec)} · "
+                                   f"สุขภัณฑ์/เฟอร์นิเจอร์ {len(p.fixtures)}" + (" · ภาพสแกน" if p.raster else ""))
         self.scale_lbl.setText(f"1:{p.scale:,.1f}" + ("" if getattr(p, "calibrated", False) or p.rooms else
                                                       " (ยังไม่ได้ตั้ง — ใช้ «ตั้งมาตราส่วน»)"))
         notes = [n for n in p.notes if not (p.rooms and n.startswith("ไม่พบห้อง"))]
@@ -3369,9 +3391,36 @@ class PdfPlanDialog(QDialog):
                            "w": round(w, 2), "h": 2.0 if kind == "door" else 1.1})
         self._refresh_line()
 
+    def add_elec(self, pt, kind=None):
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        p.elec.append({"type": kind or self.elec_kind.currentData(), "x": round(x, 3), "y": round(y, 3)})
+        self._refresh_line()
+
+    def add_fixture(self, pt, code=None):
+        """A fitting / piece of furniture at the symbol's middle; it stands against the room's nearest wall
+        (along it), as the model places them."""
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        r = next((r for r in p.rooms if r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["d"]), None)
+        dir_ = 0
+        if r is not None:
+            dy_ = min(y - r["y"], r["y"] + r["d"] - y)
+            dx_ = min(x - r["x"], r["x"] + r["w"] - x)
+            dir_ = 0 if dy_ <= dx_ else 1                    # its long side along the nearer wall
+        p.fixtures.append({"type": code or self.fx_kind.currentData(), "x": round(x, 3), "y": round(y, 3),
+                           "dir": dir_})
+        self._refresh_line()
+
     def remove_at(self, pt):
         p = self.page()
         x, y = self.to_m(p, *pt)
+        for lst in (p.elec, p.fixtures):                  # the small things first
+            for it in list(lst):
+                if math.hypot(it["x"] - x, it["y"] - y) <= 0.3:
+                    lst.remove(it)
+                    self._refresh_line()
+                    return
         for o in list(p.openings):
             if math.hypot(o["x"] - x, o["y"] - y) <= max(o["w"] / 2, 0.3):
                 p.openings.remove(o)
@@ -3457,6 +3506,8 @@ class PdfPlanDialog(QDialog):
             for k_ in ("x", "y"):
                 o[k_] = round(o[k_] * f, 3)
             o["w"] = round(o["w"] * f, 2) if o.get("auto") else o["w"]
+        for it in p.elec + p.fixtures:
+            it["x"], it["y"] = round(it["x"] * f, 3), round(it["y"] * f, 3)
         if getattr(p, "ref", None):
             p.ref = (p.ref[0] * f, p.ref[1] * f)
         p.scale = new
@@ -3625,6 +3676,23 @@ class _PdfTraceView(QWidget):
                 a, b_ = W(min(gx_m or [0]) - 1.5, v), W(max(gx_m or [0]) + 1.5, v)
                 qp.drawLine(a, b_)
                 qp.drawText(a + QPointF(-14, 4), chr(ord("A") + j))
+        qp.setFont(QFont("Tahoma", 8, QFont.Bold))
+        for el in p.elec:
+            c = W(el["x"], el["y"])
+            qp.setPen(QPen(QColor(230, 150, 0), 2))
+            qp.setBrush(QColor(255, 230, 120, 200))
+            qp.drawEllipse(c, 7, 7)
+            qp.setBrush(Qt.NoBrush)
+            qp.setPen(QPen(QColor(80, 40, 0), 1))
+            qp.drawText(QRectF(c.x() - 9, c.y() - 7, 18, 14), Qt.AlignCenter, self.dlg.MARK.get(el["type"], "?"))
+        for fx in p.fixtures:
+            c = W(fx["x"], fx["y"])
+            qp.setPen(QPen(QColor(0, 140, 160), 2))
+            qp.setBrush(QColor(160, 230, 240, 190))
+            qp.drawRect(QRectF(c.x() - 9, c.y() - 7, 18, 14))
+            qp.setBrush(Qt.NoBrush)
+            qp.setPen(QPen(QColor(0, 60, 70), 1))
+            qp.drawText(QRectF(c.x() - 14, c.y() - 7, 28, 14), Qt.AlignCenter, str(fx["type"])[:3])
         if getattr(p, "ref", None):
             c = W(*p.ref)
             qp.setPen(QPen(QColor(200, 0, 200), 2))
@@ -3670,6 +3738,10 @@ class _PdfTraceView(QWidget):
         t = self.dlg.tool()
         if t in ("door", "window"):
             self.dlg.add_opening(pt, t)
+        elif t == "elec":
+            self.dlg.add_elec(self.to_pt(e.position()))        # where the symbol is, not snapped to lines
+        elif t == "fixture":
+            self.dlg.add_fixture(self.to_pt(e.position()))
         elif t == "ref":
             self.dlg.set_ref(pt)
         else:

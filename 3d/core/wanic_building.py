@@ -437,7 +437,7 @@ ROLE_KIND = {"F": "footing", "PC": "stump", "C": "column"}
 
 
 def new_floor() -> dict:
-    return {"rooms": [], "openings": [], "stairs": [], "fixtures": []}
+    return {"rooms": [], "openings": [], "stairs": [], "fixtures": [], "elec": []}
 
 
 def default_data() -> dict:
@@ -454,7 +454,7 @@ def stacked(data):
             out.append({"rooms": f.get("rooms") or [],
                         "openings": f.get("openings") or [],
                         "stairs": f.get("stairs") or [],
-                        "fixtures": f.get("fixtures") or [], "src": i})
+                        "fixtures": f.get("fixtures") or [], "elec": f.get("elec") or [], "src": i})
         else:
             skipped += 1
     # Empty floors above the last used one are not "skipped" — just unused.
@@ -747,6 +747,9 @@ def elements(data) -> dict:
             E["stairs"].append({"floor": k, "st": stp})
         for fx in f.get("fixtures") or []:
             E["fixtures"].append({"floor": k, "fx": fx})
+        # จุดไฟฟ้าที่วางเอง (owner, 3 Dec — from the PDF's plans): lights, switches, sockets, ACs, the consumer unit
+        for el in f.get("elec") or []:
+            E.setdefault("elec", []).append({"floor": k, "el": el})
     from core import wanic_free as FR
     E["free"] = FR.free_of(data)
     return E

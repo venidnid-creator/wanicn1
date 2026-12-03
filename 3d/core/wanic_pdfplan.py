@@ -60,6 +60,8 @@ class Page:
     columns: list = field(default_factory=list)          # (x, y, side)
     rooms: list = field(default_factory=list)            # {"name", "x", "y", "w", "d"}
     openings: list = field(default_factory=list)        # {"type", "x", "y", "w", "h", "style"}
+    fixtures: list = field(default_factory=list)        # sanitary / furniture: {"type" (catalog code), "x", "y", "dir"}
+    elec: list = field(default_factory=list)            # {"type": light/switch/outlet/ac/panel, "x", "y"}
     texts: list = field(default_factory=list)            # (x, y, text)
     grid: dict = field(default_factory=dict)            # {"1": x, "A": y …}
     raster: bool = False
@@ -540,6 +542,13 @@ def to_building(pages: list, data: dict | None = None, assign: dict | None = Non
             f["openings"].append({"id": f"pdfo{k}", "type": o["type"], "style": o["style"],
                                   "x": round(o["x"] + dx - minx, 3), "y": round(o["y"] + dy - miny, 3),
                                   "w": o["w"], "h": o["h"]})
+        for fx in p.fixtures:                                 # placed on the drawing: the floor's own
+            k += 1
+            f["fixtures"].append({"id": f"pdff{k}", "type": fx["type"], "dir": int(fx.get("dir", 0)),
+                                  "x": round(fx["x"] + dx - minx, 3), "y": round(fx["y"] + dy - miny, 3)})
+        for el in p.elec:
+            f.setdefault("elec", []).append({"type": el["type"], "x": round(el["x"] + dx - minx, 3),
+                                             "y": round(el["y"] + dy - miny, 3)})
     d["floors"] = floors
     d.setdefault("drawing_info", {})["pdf_import"] = {"pages": [p.index + 1 for p in plans],
                                                       "scale": [p.scale for p in plans]}
