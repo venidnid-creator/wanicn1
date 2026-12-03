@@ -3113,7 +3113,7 @@ class PdfPlanDialog(QDialog):
 
     def __init__(self, panel, path, pages, parent=None):
         super().__init__(parent or panel)
-        from PySide6.QtWidgets import QButtonGroup, QListWidget, QRadioButton
+        from PySide6.QtWidgets import QButtonGroup, QRadioButton
         from core import wanic_pdfplan as PP
         self.setWindowTitle("นำเข้าแบบแปลน PDF — แยกชั้น · ลากผังบนแบบ")
         self.resize(1320, 820)
@@ -3122,11 +3122,9 @@ class PdfPlanDialog(QDialog):
         root = QHBoxLayout(self)
         left = QVBoxLayout()
         root.addLayout(left, 2)
-        left.addWidget(QLabel("หน้าในไฟล์ (เลือกหน้าเพื่อดู/ลากผัง)"))
-        self.listw = QListWidget()
-        left.addWidget(self.listw, 1)
+        PP.auto_pick(pages)                                   # the sheets that make the most of the model
+        sheets = self._sheet_tab(pages)
         f = QFormLayout()
-        left.addLayout(f)
         self.floor_cb = QComboBox()
         self.floor_cb.addItem("ไม่ใช้", None)
         for k in range(60):                                   # as many storeys as the drawing has
@@ -3137,6 +3135,7 @@ class PdfPlanDialog(QDialog):
         f.addRow("มาตราส่วน", self.scale_lbl)
         tb = QGroupBox("เครื่องมือลากผัง")
         tl = QVBoxLayout(tb)
+        tl.addLayout(f)
         self.tool_group = QButtonGroup(self)
         for i, (key, text) in enumerate(self.TOOLS):
             rb = QRadioButton(text)
@@ -3202,9 +3201,11 @@ class PdfPlanDialog(QDialog):
         tl.addWidget(hint)
         from PySide6.QtWidgets import QTabWidget
         tabs = QTabWidget()
-        tabs.addTab(tb, "ลากผังบนแบบ")
+        tabs.addTab(sheets, "📑 เลือกแผ่น")
+        tabs.addTab(tb, "✏ ลากผังบนแบบ")
         tabs.addTab(self._spec_form(panel), "หลังคา → เสาเข็ม")
-        left.addWidget(tabs)
+        self.tabs = tabs
+        left.addWidget(tabs, 1)
         self.info = QLabel("")
         self.info.setWordWrap(True)
         left.addWidget(self.info)
@@ -3215,11 +3216,197 @@ class PdfPlanDialog(QDialog):
         left.addWidget(bb)
         self.view = _PdfTraceView(self)
         root.addWidget(self.view, 4)
-        for line in PP.summary(pages):
-            self.listw.addItem(line)
-        self.listw.currentRowChanged.connect(self._show)
-        first = next((i for i, p in enumerate(pages) if p.is_plan), 0)
+        self.listw.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._show(r))
+        first = next((i for i, p in enumerate(pages) if p.floor is not None), 0)
         self.listw.setCurrentRow(first)
+        self._sheet_summary()
+
+    def _sheet_tab(self, pages):
+        """📑 เลือกแผ่น (owner, 3 Dec «ในการเลือกแผ่นเพื่อขึ้นโมเดล จะต้องเลือกแผ่นได้ จึงจะขึ้นโมเดลได้มากที่สุด»):
+        every sheet a row — its picture, ☑ use it, its number and kind, the floor it is, what was found on it —
+        chosen for the most of the model at the start, changed one by one or many at once."""
+        from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QWidget
+        PP = self._PP
+
+        class _Sheets(QTableWidget):
+            def setCurrentRow(self, r):            # noqa: N802 - the list's spelling, kept for callers
+                self.setCurrentCell(r, 2)
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 4, 4, 4)
+        tip = QLabel("ติ๊ก ☑ แผ่นที่จะใช้ขึ้นโมเดล แล้วเลือกชั้น — แปลนพื้นเป็นผังของชั้น แบบไฟฟ้า (EE) / "
+                     "สุขาภิบาล (SN) ของชั้นเดียวกันเพิ่มดวงโคม ปลั๊ก สุขภัณฑ์ แนวท่อ · คลิกแถวเพื่อดูแผ่นด้านขวา")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        row = QHBoxLayout()
+        for text, fn, tip_ in (("✨ เลือกอัตโนมัติ", self._auto_sheets, "แปลนพื้นทุกชั้น + แบบไฟฟ้า/สุขาภิบาลของชั้นนั้น"),
+                               ("☑ ทุกแผ่นที่มีผัง", self._all_plans, "ทุกแผ่นที่อ่านพบห้อง"),
+                               ("☐ ล้าง", self._no_sheets, "ไม่ใช้ทุกแผ่น")):
+            b = QPushButton(text)
+            b.setToolTip(tip_)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("แผ่นที่เลือก (Ctrl/Shift+คลิก) เป็น"))
+        self.bulk_floor = QComboBox()
+        self.bulk_floor.addItem("ไม่ใช้", None)
+        for k in range(60):
+            self.bulk_floor.addItem(f"ชั้น {k + 1}", k)
+        self.bulk_floor.setCurrentIndex(1)
+        row.addWidget(self.bulk_floor)
+        b = QPushButton("ตั้ง")
+        b.clicked.connect(self._set_selected)
+        row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        t = _Sheets(len(pages), 5)
+        t.setHorizontalHeaderLabels(["ใช้", "แผ่น", "ชื่อแผ่น · ชนิด", "ชั้น", "พบในแผ่น"])
+        t.verticalHeader().hide()
+        t.setSelectionBehavior(QAbstractItemView.SelectRows)
+        t.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.setWordWrap(True)
+        hh = t.horizontalHeader()
+        for c, mode in enumerate((QHeaderView.ResizeToContents, QHeaderView.ResizeToContents, QHeaderView.Stretch,
+                                  QHeaderView.ResizeToContents, QHeaderView.Stretch)):
+            hh.setSectionResizeMode(c, mode)
+        t.verticalHeader().setDefaultSectionSize(64)
+        self.listw = t
+        self._thumbs = self._thumbnails(pages)
+        for r, p in enumerate(pages):
+            self._fill_sheet(r, p)
+        t.itemChanged.connect(self._sheet_checked)
+        lay.addWidget(t, 1)
+        self.sheet_info = QLabel("")
+        self.sheet_info.setWordWrap(True)
+        self.sheet_info.setStyleSheet("color:#2E7D4F;")
+        lay.addWidget(self.sheet_info)
+        return w
+
+    def _thumbnails(self, pages):
+        """A small picture of every sheet (the pages of a big set told apart at a glance)."""
+        from PySide6.QtGui import QImage, QPixmap
+        out = {}
+        try:
+            import pymupdf
+            with pymupdf.open(self.path) as doc:
+                for p in pages:
+                    pg = doc[p.index]
+                    z = 110.0 / max(pg.rect.width, pg.rect.height, 1.0)
+                    pix = pg.get_pixmap(matrix=pymupdf.Matrix(z, z), alpha=False)
+                    img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+                    out[p.index] = QPixmap.fromImage(img)
+        except Exception:                                    # noqa: BLE001 - pictures are a help, not a need
+            pass
+        return out
+
+    def _fill_sheet(self, r, p):
+        from PySide6.QtWidgets import QTableWidgetItem
+        PP = self._PP
+        t = self.listw
+        t.blockSignals(True)
+        use = QTableWidgetItem()
+        use.setFlags(use.flags() | Qt.ItemIsUserCheckable)
+        use.setCheckState(Qt.Checked if p.floor is not None else Qt.Unchecked)
+        t.setItem(r, 0, use)
+        pic = QTableWidgetItem(f"หน้า {p.index + 1}")
+        if p.index in self._thumbs:
+            pic.setData(Qt.DecorationRole, self._thumbs[p.index])
+        t.setItem(r, 1, pic)
+        kind = getattr(p, "kind", None) or PP.sheet_kind(p)
+        code = PP.sheet_code(p)
+        name = " · ".join(x for x in (code, (p.title or "")[:40], PP.SHEET_KINDS.get(kind, "")) if x)
+        t.setItem(r, 2, QTableWidgetItem(name))
+        cb = QComboBox()
+        cb.addItem("—", None)
+        for k in range(60):
+            cb.addItem(f"ชั้น {k + 1}", k)
+        cb.setCurrentIndex(max(cb.findData(p.floor), 0))
+        cb.currentIndexChanged.connect(lambda _i, row=r, c=cb: self._row_floor(row, c.currentData()))
+        t.setCellWidget(r, 3, cb)
+        doors = sum(1 for o in p.openings if o["type"] == "door")
+        found = [f"ห้อง {len(p.rooms)}" if p.rooms else "", f"ประตู {doors}" if doors else "",
+                 f"หน้าต่าง {len(p.openings) - doors}" if len(p.openings) > doors else "",
+                 f"ไฟฟ้า {len(p.elec)}" if p.elec else "", f"สุขภัณฑ์ {len(p.fixtures)}" if p.fixtures else "",
+                 f"บันได {len(p.stairs)}" if p.stairs else "", f"แนวท่อ {len(p.runs)}" if p.runs else "",
+                 "ภาพสแกน — ลากผังเอง" if p.raster else ""]
+        t.setItem(r, 4, QTableWidgetItem(" · ".join(x for x in found if x) or "—"))
+        t.blockSignals(False)
+
+    def _row_floor(self, r, floor):
+        if not 0 <= r < len(self.pages):
+            return
+        self.pages[r].floor = floor
+        self._fill_sheet(r, self.pages[r])
+        if r == self.listw.currentRow():
+            self._show(r)
+        self._sheet_summary()
+
+    def _sheet_checked(self, item):
+        if item.column() != 0:
+            return
+        r = item.row()
+        p = self.pages[r]
+        if item.checkState() == Qt.Checked and p.floor is None:
+            f = self._PP._floor_of(p.title or "")
+            used = {q.floor for q in self.pages if q.floor is not None and q.rooms}
+            if f is None:
+                f = 0
+                while p.rooms and f in used:
+                    f += 1
+            self._row_floor(r, f)
+        elif item.checkState() != Qt.Checked and p.floor is not None:
+            self._row_floor(r, None)
+
+    def _set_selected(self):
+        rows = sorted({i.row() for i in self.listw.selectedIndexes()})
+        for r in rows:
+            self._row_floor(r, self.bulk_floor.currentData())
+
+    def _auto_sheets(self):
+        self._PP.auto_pick(self.pages)
+        self._refill_sheets()
+
+    def _all_plans(self):
+        for p in self.pages:
+            if p.rooms and p.floor is None:
+                p.floor = self._PP._floor_of(p.title or "") or 0
+        self._refill_sheets()
+
+    def _no_sheets(self):
+        for p in self.pages:
+            p.floor = None
+        self._refill_sheets()
+
+    def _refill_sheets(self):
+        for r, p in enumerate(self.pages):
+            self._fill_sheet(r, p)
+        self._show(self.listw.currentRow())
+        self._sheet_summary()
+
+    def _sheet_summary(self):
+        """What the model is built of: each floor's sheets — and a floor with no plan said."""
+        by: dict = {}
+        for p in self.pages:
+            if p.floor is not None:
+                by.setdefault(p.floor, []).append(p)
+        if not by:
+            self.sheet_info.setText("ยังไม่ได้เลือกแผ่น — กด «✨ เลือกอัตโนมัติ» หรือติ๊ก ☑ แผ่นแปลนพื้น")
+            return
+        parts, gaps = [], []
+        for f in range(max(by) + 1):
+            ps = by.get(f, [])
+            if not ps:
+                gaps.append(f"ชั้น {f + 1}")
+                continue
+            plan = any(p.rooms for p in ps)
+            parts.append(f"ชั้น {f + 1}: " + ", ".join(f"หน้า {p.index + 1}" for p in ps)
+                         + ("" if plan else " (ยังไม่มีห้อง — ลากผังเอง)"))
+        txt = f"จะขึ้นโมเดล {len(by)} ชั้น จาก {sum(len(v) for v in by.values())} แผ่น — " + " · ".join(parts)
+        if gaps:
+            txt += f" · ยังไม่มีแผ่น: {', '.join(gaps)} (โปรแกรมจะใช้ผังชั้นล่างให้)"
+        self.sheet_info.setText(txt)
 
     def _spec_form(self, panel):
         """หลังคา → เสาเข็ม: what the plans do not show, typed from the drawing's sections and schedules — filled
@@ -3312,7 +3499,7 @@ class PdfPlanDialog(QDialog):
 
     def accept(self):
         if not any(p.rooms and p.floor is not None for p in self.pages):
-            QMessageBox.information(self, TITLE, "ยังไม่มีหน้าที่เลือกเป็นชั้น — เลือก «หน้านี้เป็น ชั้น …» หรือลากห้องบนแบบก่อน")
+            QMessageBox.information(self, TITLE, "ยังไม่มีแผ่นแปลนพื้นที่เลือกเป็นชั้น — ติ๊ก ☑ แผ่นในแท็บ «📑 เลือกแผ่น» (หรือกด «✨ เลือกอัตโนมัติ») หรือลากห้องบนแบบก่อน")
             return
         super().accept()
 
@@ -3327,12 +3514,9 @@ class PdfPlanDialog(QDialog):
         if p is None:
             return
         i = self.listw.currentRow()
-        doors = sum(1 for o in p.openings if o["type"] == "door")
-        fl = "ไม่ใช้" if p.floor is None else f"ชั้น {p.floor + 1}"
-        self.listw.item(i).setText(f"หน้า {p.index + 1}: {fl} · ห้อง {len(p.rooms)} · ประตู {doors} · "
-                                   f"หน้าต่าง {len(p.openings) - doors} · ไฟฟ้า {len(p.elec)} · "
-                                   f"สุขภัณฑ์/เฟอร์นิเจอร์ {len(p.fixtures)} · บันได {len(p.stairs)} · แนวท่อ/สาย {len(p.runs)}"
-                                   + (" · ภาพสแกน" if p.raster else ""))
+        if 0 <= i < len(self.pages):
+            self._fill_sheet(i, p)
+            self._sheet_summary()
         self.scale_lbl.setText(f"1:{p.scale:,.1f}" + ("" if getattr(p, "calibrated", False) or p.rooms else
                                                       " (ยังไม่ได้ตั้ง — ใช้ «ตั้งมาตราส่วน»)"))
         notes = [n for n in p.notes if not (p.rooms and n.startswith("ไม่พบห้อง"))]
@@ -4550,14 +4734,23 @@ class BuildingPanel(QWidget):
                   ("✂ รูปตัดอาคาร (แนว X / แนว Y)…", self.export_sections),
                   ("🖼 PDF แบบ 2D + ภาพ 3D…", self.open_drawings_3d)))
         # แสดงอาคาร 4D (owner, 3 Dec «เพิ่มอีก 1 ปุ่ม … แสดงอาคารที่สร้างให้โมเดลในรูป 4D สวยๆ อลังการ»)
-        b4 = btn("🎬 แสดงอาคาร 4D — ก่อสร้างตามแผนงานวันต่อวัน",
+        b4 = btn("🎬 แสดงอาคาร 4D (แผนงาน)",
                  "เล่นการก่อสร้างอาคารที่สร้างไว้ทีละขั้นตามแผนงาน CPM จาก BOQ: เข็ม ฐานราก ตอม่อ คานคอดิน "
                  "เสา คาน พื้น ทีละชั้น → โครงหลังคา มุงหลังคา → ก่อผนัง ฉาบ → งานระบบ ประตูหน้าต่าง ฝ้า ทาสี "
                  "งานภายนอก — แสดงวันที่ งานที่ทำ ความก้าวหน้า มูลค่างานสะสม กล้องหมุนรอบอาคาร",
-                 self.show_4d, 3, 0, "#C2410C", span=2)
+                 self.show_4d, 3, 0, "#C2410C")
         b4.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #B91C1C,"
                          "stop:0.5 #EA580C,stop:1 #D97706);color:white;font-weight:bold;font-size:13px;"
                          "padding:8px;border-radius:7px}QPushButton:hover{background:#F97316}")
+        # ลำดับขั้นตอนการก่อสร้าง (owner, 3 Dec «การสร้าง ให้สร้างจากเสาเข็มถึงหลังคา»)
+        bs = btn("🏗 ก่อสร้างทีละขั้น (เสาเข็ม → หลังคา)",
+                 "สร้างโมเดลขึ้นทีละขั้นตามลำดับการก่อสร้าง จากล่างขึ้นบน ทีละชั้น: ปักผัง → เสาเข็ม → ฐานราก "
+                 "→ ตอม่อ → คานคอดิน → พื้นชั้นล่าง → เสา คาน พื้น ชั้น 1, 2, … → คานรับหลังคา → โครงหลังคา "
+                 "→ มุงหลังคา → ก่อผนัง ฉาบ ทีละชั้น → งานระบบ ประตูหน้าต่าง ฝ้า พื้น ทาสี งานภายนอก",
+                 self.show_sequence, 3, 1, "#0F766E")
+        bs.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #115E59,"
+                         "stop:0.5 #0D9488,stop:1 #0891B2);color:white;font-weight:bold;font-size:13px;"
+                         "padding:8px;border-radius:7px}QPushButton:hover{background:#14B8A6}")
         lay.addLayout(bb)
         # The structure on its own, coloured by kind (as engineers check a
         # frame), and the standard looks at it: 3D, plan, four elevations.
@@ -6728,9 +6921,14 @@ class BuildingPanel(QWidget):
             self.opacity_label.setText(f"{pct} %")
         self.app.viewport.update()
 
-    def show_4d(self) -> None:
+    def show_sequence(self) -> None:
+        """ก่อสร้างทีละขั้น: the built model put up in the strict build order, piles → roof, floor by floor."""
+        self.show_4d("sequence")
+
+    def show_4d(self, mode: str = "plan") -> None:
         """แสดงอาคาร 4D: the built model put up day by day on the project's CPM plan, played over the 3D
-        view (core.wanic_4d_view); everything is put back as it was when it closes."""
+        view (core.wanic_4d_view); everything is put back as it was when it closes. ``mode="sequence"``:
+        one build step after the other from the piles to the roof (core.wanic_4d.SEQUENCE)."""
         from core.wanic_4d_view import open_player
         if not B.generated(self.app.scene):
             self.status.setText("ยังไม่มีอาคารที่สร้างไว้ — กด «✅ สร้าง/อัปเดตโมเดล» ก่อน แล้วจึงแสดง 4D")
@@ -6740,7 +6938,11 @@ class BuildingPanel(QWidget):
         if not isinstance(vp, QWidget) or getattr(vp, "camera", None) is None:
             self.status.setText("แสดง 4D ได้ในหน้าต่างโมเดล 3 มิติเท่านั้น")
             return
-        pl = open_player(vp, self.data())
+        pl = open_player(vp, self.data(), mode)
+        if mode == "sequence":
+            self.status.setText(f"🏗 ก่อสร้างทีละขั้น {len(pl.tl.steps)} ขั้น จากเสาเข็มถึงหลังคา · "
+                                f"{len(pl.tl.pieces)} ชิ้นส่วน — ▶ เล่น / ⏸ หยุด / ลากแถบเวลา · ✕ ปิด")
+            return
         self.status.setText(f"🎬 4D: {pl.tl.days:.0f} วันทำงาน · {len(pl.tl.pieces)} ชิ้นส่วน "
                             "— ▶ เล่น / ⏸ หยุด / ลากแถบเวลา · ✕ ปิดแล้วกลับเป็นปกติ")
 
@@ -6865,6 +7067,12 @@ class BuildingPanel(QWidget):
             self.build(("structure", "roof"))
         except Exception:                                # noqa: BLE001 - the model follows on the next build
             pass
+        # สร้าง 3D จากเสาเข็มถึงหลังคา (owner, 3 Dec): the model just made goes up step by step, floor by floor
+        if not os.environ.get("WANIC_OFFLINE"):
+            try:
+                self.show_4d("sequence")
+            except Exception:                            # noqa: BLE001 - the model is there either way
+                pass
         if added:
             msg = IF.report(added, kind)
             if not os.environ.get("WANIC_OFFLINE"):

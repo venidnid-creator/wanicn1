@@ -82,6 +82,12 @@ class Page:
         return bool(self.rooms)
 
 
+#: the longest gap in a wall line still taken as an opening of the room (a door / window the reader missed)
+BRIDGE = 2.6
+#: … and on the raster, where a window often fills the bay from column to column
+RASTER_SPAN = 4.2
+
+
 def page_count(path: str) -> int:
     import pymupdf
     with pymupdf.open(path) as doc:
@@ -192,6 +198,15 @@ def read_page(path: str, index: int, scale: float | None = None) -> Page:
         if dashed:
             continue
         sw = float(d.get("width") or 0.0)
+        # a column drawn as an empty square on a heavy pen (no fill): one rectangle, or four lines closing one
+        if not fill and sw >= 0.8 and 1 <= len(pts_l) <= 4:
+            xs = [p[0] for s_ in pts_l for p in s_]
+            ys = [p[1] for s_ in pts_l for p in s_]
+            w, h = max(xs) - min(xs), max(ys) - min(ys)
+            if COL_W[0] <= w <= COL_W[1] and COL_W[0] <= h <= COL_W[1] and abs(w - h) < 0.25 * max(w, h) \
+                    and (len(pts_l) == 4 or any(it[0] in ("re", "qu") for it in d.get("items") or [])):
+                pg_.columns.append(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(w, h)))
+                continue
         for a, b in pts_l:
             if abs(a[1] - b[1]) < 1e-3 and abs(a[0] - b[0]) > 0.05:
                 segs["x"].append((a[1], min(a[0], b[0]), max(a[0], b[0]), sw))
@@ -200,6 +215,8 @@ def read_page(path: str, index: int, scale: float | None = None) -> Page:
     pg_.walls, thin = _walls(segs)
     pg_.grid = _grid(pg_.texts, arcs)
     _openings_and_rooms(pg_, arcs, thin)
+    if not pg_.rooms and len(pg_.walls) >= 12:
+        _rooms_raster(pg_)                               # walls drawn broken / off the lines: the enclosed spaces
     pg_.is_auto = bool(pg_.rooms)
     if not pg_.rooms and not pg_.raster:
         pg_.notes.append("ไม่พบห้องในหน้านี้ (ไม่ใช่แปลนพื้น หรือผนังไม่ได้เขียนเป็นเส้นคู่)")
@@ -355,6 +372,12 @@ def _openings_and_rooms(pg: Page, arcs, thin=None):
             opens.append({"axis": axis, "c": c, "a": lo, "b": hi, "type": kind, "x": cx, "y": cy, "w": hi - lo})
     # the edges that close a room: walls and the openings in them
     closers = [(w.axis, w.c, w.a, w.b) for w in walls] + [(o["axis"], o["c"], o["a"], o["b"]) for o in opens]
+    # a gap between two pieces of one wall line closes a room too, even when the door or window in it is not
+    # drawn the way the reader knows (owner, 3 Dec «ถ้าอ่านไม่ครบ 3D ที่แสดงผลจะออกมาไม่ตรงแบบแปลน»)
+    for (axis, c), ws in by_line.items():
+        for p_, q_ in zip(ws, ws[1:]):
+            if 0 < q_.a - p_.b <= BRIDGE:
+                closers.append((axis, c, p_.b, q_.a))
 
     def closed(axis, c, a, b):
         L = b - a
@@ -419,6 +442,99 @@ def _openings_and_rooms(pg: Page, arcs, thin=None):
             edge_ok.append({"type": o["type"], "style": style, "x": round(o["x"], 3), "y": round(o["y"], 3),
                             "w": w, "h": h})
     pg.openings = edge_ok
+
+
+def _rooms_raster(pg: Page, res: float = 0.05) -> None:
+    """The rooms when the wall lines do not close on the plan's lines (each wall drawn a little off, the
+    doors and windows drawn without the swing or the glass the reader knows): the walls painted on a 5 cm
+    raster, the gaps of up to :data:`BRIDGE` along one wall line closed, the spaces the outside does not
+    reach taken as rooms (their bounding rectangles, overlaps and slivers left out)."""
+    import numpy as np
+    from collections import deque
+    ws = [w for w in pg.walls if w.b - w.a >= 0.3]
+    if len(ws) < 8:
+        return
+    # the building: where most of the wall length is (a title block, a key plan, notes lie away from it)
+    cx = sorted(((w.a + w.b) / 2 if w.axis == "x" else w.c) for w in ws)[len(ws) // 2]
+    cy = sorted(((w.a + w.b) / 2 if w.axis == "y" else w.c) for w in ws)[len(ws) // 2]
+    ws = [w for w in ws if abs(((w.a + w.b) / 2 if w.axis == "x" else w.c) - cx) < 25
+          and abs(((w.a + w.b) / 2 if w.axis == "y" else w.c) - cy) < 25]
+    pts = [(w.a, w.c) if w.axis == "x" else (w.c, w.a) for w in ws] + \
+          [(w.b, w.c) if w.axis == "x" else (w.c, w.b) for w in ws]
+    x0, y0 = min(p[0] for p in pts) - 1.0, min(p[1] for p in pts) - 1.0
+    x1, y1 = max(p[0] for p in pts) + 1.0, max(p[1] for p in pts) + 1.0
+    nx, ny = int((x1 - x0) / res) + 1, int((y1 - y0) / res) + 1
+    if nx * ny > 4_000_000:
+        return
+    wall = np.zeros((nx, ny), dtype=bool)
+
+    def paint(axis, c, a, b, t):
+        h = max(t, 0.10) / 2
+        if axis == "x":
+            i0, i1, j0, j1 = a, b, c - h, c + h
+        else:
+            i0, i1, j0, j1 = c - h, c + h, a, b
+        wall[max(0, int((i0 - x0) / res)):int((i1 - x0) / res) + 1,
+             max(0, int((j0 - y0) / res)):int((j1 - y0) / res) + 1] = True
+    for w in ws:
+        paint(w.axis, w.c, w.a, w.b, w.t)
+    # the columns hold the wall line too: a window or a door often runs from column to column
+    posts = []
+    for x, y, side in pg.columns:
+        if abs(x - cx) < 25 and abs(y - cy) < 25:
+            h = side / 2
+            posts += [Wall("x", y, x - h, x + h, side), Wall("y", x, y - h, y + h, side)]
+            paint("x", y, x - h, x + h, side)
+    for axis in ("x", "y"):                              # bridges: collinear pieces (within 15 cm) up to the span apart
+        line = sorted((w for w in ws + posts if w.axis == axis), key=lambda w: (w.c, w.a))
+        for i, p in enumerate(line):
+            best = None
+            for q in line:
+                if q is p or abs(q.c - p.c) > 0.15:
+                    continue
+                g = q.a - p.b
+                if 0 < g <= RASTER_SPAN and (best is None or g < best[0]):
+                    best = (g, q)
+            if best:
+                paint(axis, (p.c + best[1].c) / 2, p.b, best[1].a, min(p.t, best[1].t))
+    lab = np.full((nx, ny), -1, dtype=np.int32)
+    comps = []
+    for si in range(nx):
+        for sj in range(ny):
+            if wall[si, sj] or lab[si, sj] >= 0:
+                continue
+            k = len(comps)
+            lab[si, sj] = k
+            dq = deque([(si, sj)])
+            cells, out = 0, False
+            ii0 = ii1 = si
+            jj0 = jj1 = sj
+            while dq:
+                i, j = dq.popleft()
+                cells += 1
+                ii0, ii1, jj0, jj1 = min(ii0, i), max(ii1, i), min(jj0, j), max(jj1, j)
+                for a, b in ((i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)):
+                    if not (0 <= a < nx and 0 <= b < ny):
+                        out = True
+                        continue
+                    if not wall[a, b] and lab[a, b] < 0:
+                        lab[a, b] = k
+                        dq.append((a, b))
+            comps.append((out, cells, ii0, ii1, jj0, jj1))
+    rooms = []
+    for out, cells, i0, i1, j0, j1 in comps:
+        area = cells * res * res
+        if out or area < 1.5:
+            continue
+        bw, bd = (i1 - i0 + 1) * res, (j1 - j0 + 1) * res
+        if area < 0.6 * bw * bd or min(bw, bd) < 0.8:
+            continue
+        rx, ry = x0 + i0 * res - res / 2, y0 + j0 * res - res / 2
+        rooms.append({"name": _name_in(pg.texts, rx, ry, rx + bw, ry + bd), "x": round(rx, 3), "y": round(ry, 3),
+                      "w": round(bw + res, 3), "d": round(bd + res, 3)})
+    if len(rooms) >= 2:
+        pg.rooms = rooms
+        pg.notes.append(f"อ่านห้องจากพื้นที่ที่ผนังล้อมรอบ {len(rooms)} ห้อง (ผนังในแบบไม่ต่อกันตามเส้น) — ตรวจขนาดในแท็บลากผัง")
 
 
 def _arc_near(arc, cx, cy, gap) -> bool:
@@ -586,6 +702,111 @@ def to_building(pages: list, data: dict | None = None, assign: dict | None = Non
     d.setdefault("drawing_info", {})["pdf_import"] = {"pages": [p.index + 1 for p in plans],
                                                       "scale": [p.scale for p in plans]}
     return d
+
+
+#: sheet kinds the import tells apart: key → Thai name (owner, 3 Dec «เลือกแผ่นได้ จึงจะขึ้นโมเดลได้มากที่สุด»)
+SHEET_KINDS = {"plan": "แปลนพื้น", "elec": "ไฟฟ้า (EE)", "sani": "สุขาภิบาล (SN)", "roof": "แปลนหลังคา",
+               "struct": "โครงสร้าง (S)", "elev": "รูปด้าน / รูปตัด", "table": "ตาราง / รายละเอียด",
+               "scan": "ภาพสแกน", "other": "อื่น ๆ"}
+_CODE = re.compile(r"^\s*(EE|SN|SA|ME|AC|A|S|E|M|P|D)\s*[-.]?\s*(\d{1,3})\s*$", re.I)
+
+
+def sheet_code(p) -> str:
+    """The sheet's number in its title block («A-08», «EE-01», «SN-02», «S-03» …), "" when there is none."""
+    best = ""
+    for t in [p.title] + [t for *_xy, t in (p.texts or [])]:
+        m = _CODE.match(str(t or ""))
+        if m:
+            code = f"{m.group(1).upper()}-{int(m.group(2)):02d}"
+            if not best or len(code) > len(best):
+                best = code
+    return best
+
+
+def sheet_kind(p) -> str:
+    """What a sheet is, from its title, its sheet number and the words on it."""
+    if p.raster:
+        return "scan"
+    code = sheet_code(p)
+    words = " ".join([p.title or ""] + [str(t) for *_xy, t in (p.texts or [])][:400]).upper()
+    title = (p.title or "").upper()
+    pre = code.split("-")[0] if code else ""
+    if pre == "EE" or pre == "E" or re.search(r"ไฟฟ้า|ELECTRICAL|LIGHTING", title):
+        return "elec"
+    if pre in ("SN", "SA", "P") or re.search(r"สุขาภิบาล|ประปา|SANITARY|PLUMBING", title):
+        return "sani"
+    if re.search(r"หลังคา|ROOF", title):
+        return "roof"
+    if pre == "S" or re.search(r"โครงสร้าง|ฐานราก|STRUCTURE|FOUNDATION", title):
+        return "struct"
+    if re.search(r"รูปด้าน|รูปตัด|ELEVATION|SECTION", title):
+        return "elev"
+    if re.search(r"แปลนพื้น|FLOOR\s*PLAN", title) or (p.is_plan and re.search(r"แปลน|PLAN", title)):
+        return "plan"
+    if re.search(r"ตารางประตู|ตารางหน้าต่าง|ประตู.?หน้าต่าง|DOOR|WINDOW|SCHEDULE|ตาราง|รายละเอียด|DETAIL", words):
+        return "table"
+    if re.search(r"แปลนพื้น|FLOOR\s*PLAN", words) and p.is_plan:
+        return "plan"
+    return "plan" if p.is_plan and len(p.rooms) >= 2 and not code.startswith(("S", "E")) else "other"
+
+
+def plan_like(p) -> bool:
+    """A page that looks like a floor plan: at least 5 rooms, 30 m² of them, most of a room's size (the
+    middle one 3 m² or more) — a door schedule, a detail or a key plan has a few boxes or many small ones."""
+    if p.raster or len(p.rooms) < 5:
+        return False
+    a = sorted(float(r["w"]) * float(r["d"]) for r in p.rooms)
+    return sum(a) >= 30.0 and a[len(a) // 2] >= 3.0
+
+
+def auto_pick(pages: list) -> dict:
+    """The sheets that make the most of the model: every floor plan on its floor (the one with most rooms is
+    the floor's plan, a second one adds what it has), the electrical and sanitary sheets on the floor their
+    title names — the rest left out. Sets ``p.floor`` (None = not used) and returns {page index: floor}."""
+    used: dict = {}
+    for p in pages:
+        p.kind = sheet_kind(p)
+    plans = [p for p in pages if p.kind == "plan" and p.rooms]
+    named = {}
+    for p in plans:
+        f = _floor_of(p.title or "")
+        if f is None:
+            f = next((t for t in (_floor_of(str(x)) for *_xy, x in p.texts) if t is not None), None)
+        if f is not None:
+            named[p.index] = f
+    if not named:
+        # no sheet says which floor it is (titles drawn as lines, not text): the floor plans are the first run
+        # of pages that look like one — rooms of a house's size between the columns of a grid — one floor a
+        # page in page order; the details, schedules and the structural plans after them are left out
+        # (owner, 3 Dec «ถ้าอ่านไม่ครบ 3D ที่แสดงผลจะออกมาไม่ตรงแบบแปลน»)
+        good = [p for p in plans if plan_like(p)]
+        run = good[:1]
+        for p in good[1:]:
+            if p.index - run[-1].index > 2:
+                break
+            run.append(p)
+        plans = run
+        named = {p.index: i for i, p in enumerate(run)}
+    else:
+        plans = [p for p in plans if p.index in named or plan_like(p)]
+    nxt = 0
+    for p in plans:
+        f = named.get(p.index)
+        if f is None:
+            while nxt in used:
+                nxt += 1
+            f = nxt
+        p.floor = f
+        used.setdefault(f, []).append(p.index)
+    for p in pages:
+        if p.kind in ("elec", "sani"):
+            f = _floor_of(p.title or "")
+            if f is None:
+                f = next((t for t in (_floor_of(str(x)) for *_xy, x in p.texts) if t is not None), None)
+            p.floor = f if f is not None and f in used else None
+        elif p not in plans:
+            p.floor = None
+    return {p.index: p.floor for p in pages if p.floor is not None}
 
 
 def summary(pages: list) -> list:

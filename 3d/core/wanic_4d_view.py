@@ -145,7 +145,8 @@ class Player4D(QFrame):
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(5)
         top = QHBoxLayout()
-        t = QLabel("🎬 อาคาร 4D · ก่อสร้างตามแผนงาน")
+        t = QLabel("🏗 ก่อสร้างทีละขั้น · เสาเข็ม → หลังคา" if getattr(self.tl, "mode", "") == "sequence"
+                   else "🎬 อาคาร 4D · ก่อสร้างตามแผนงาน")
         t.setObjectName("title")
         top.addWidget(t)
         top.addStretch(1)
@@ -420,8 +421,9 @@ def bounds_of(g):
     return (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
 
 
-def timeline_for(scene, data):
-    """The 4D timeline of the building groups in ``scene`` on the plan of ``data``'s priced BOQ."""
+def timeline_for(scene, data, mode: str = "plan"):
+    """The 4D timeline of the building groups in ``scene`` on the plan of ``data``'s priced BOQ —
+    or, ``mode="sequence"``, in the strict build order from the piles to the roof, one step at a time."""
     from core import wanic_building as B
     from core import wanic_schedule as SC
     items = []
@@ -433,6 +435,11 @@ def timeline_for(scene, data):
         items.append((g, rec.get("part", ""), rec.get("kind", ""), rec.get("mark", ""), b))
     plan = None
     sv = (data or {}).get("schedule") or {}
+    if mode == "sequence":
+        tl = F4.sequence(items, int(sv.get("week", 6)))
+        for p, it in zip(tl.pieces, items):
+            p.bounds = it[4]
+        return tl
     try:
         from core import wanic_quantities as Q
         res = Q.priced(data)
@@ -447,15 +454,17 @@ def timeline_for(scene, data):
     return tl
 
 
-def open_player(viewport, data):
-    """Open (or reopen) the 4D panel on ``viewport`` for the building ``data``."""
+def open_player(viewport, data, mode: str = "plan"):
+    """Open (or reopen) the 4D panel on ``viewport`` for the building ``data`` (``mode``: "plan" — on
+    the CPM plan; "sequence" — step by step from the piles to the roof)."""
     old = getattr(viewport, "_player4d", None)
     if old is not None:
         try:
             old.close_player()
         except RuntimeError:
             pass
-    tl = timeline_for(viewport.scene, data)
+    tl = timeline_for(viewport.scene, data, mode)
+    tl.mode = mode
     start = str(((data or {}).get("schedule") or {}).get("start") or "")
     pl = Player4D(viewport, tl, start)
     viewport._player4d = pl

@@ -274,3 +274,102 @@ def date_of(start_iso: str, day: float, week: int = 6) -> str:
             n -= 1
     months = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.")
     return f"{d.day} {months[d.month - 1]} {d.year + 543}"
+
+
+# -- ลำดับขั้นตอนการก่อสร้าง (owner, 3 Dec «อ่านจากหลังคาถึงเสาเข็มหรือเสาเข็มถึงหลังคาก็ได้ แต่การสร้าง
+#    ให้สร้างจากเสาเข็มถึงหลังคา … ลำดับขั้นตอนการก่อสร้างมาได้เลย») ----------------------------------------
+#: the build order, one step after the other, never two at once: (task, step, per floor?, working days).
+#: Piles → footings → stumps → ground beams; then each floor's columns, beams and slab, floor by floor
+#: from the bottom up; then the roof from the head plates to the caps; then each floor's walls and
+#: plaster; then the services, doors and windows, ceilings, floors, paint and the outside works.
+SEQUENCE = [
+    ("site", 0, False, 3), ("earth", 0, False, 5), ("earth", 1, False, 6), ("earth", 2, False, 4),
+    ("frame", 0, False, 6), ("frame", 4, False, 4),
+    ("frame", 1, True, 5), ("frame", 2, True, 6), ("frame", 3, True, 5),
+    ("roof", 0, False, 1), ("roof", 1, False, 3), ("roof", 2, False, 5), ("roof", 3, False, 3),
+    ("roof", 4, False, 4), ("roof", 5, False, 2),
+    ("wall", 0, True, 8), ("wall", 1, True, 8),
+    ("mep", 0, False, 6), ("open", 0, False, 5), ("mep", 1, False, 4),
+    ("finish", 0, False, 3), ("finish", 1, False, 4), ("finish", 2, False, 2), ("finish", 3, False, 6),
+    ("paint", 0, False, 6), ("outside", 0, False, 5), ("outside", 1, False, 2), ("other", 0, False, 2),
+]
+
+#: the Gantt's rows in the sequence mode: (task, per floor?, Thai name)
+_SEQ_ROWS = {"site": "เตรียมพื้นที่", "earth": "เสาเข็ม ฐานราก ตอม่อ", "frame": "โครงสร้าง ค.ส.ล.",
+             "roof": "งานหลังคา", "wall": "ผนัง ฉาบปูน", "mep": "งานระบบ", "open": "ประตู หน้าต่าง",
+             "finish": "ฝ้า พื้น", "paint": "ทาสี", "outside": "งานภายนอก", "other": "งานอื่น ๆ"}
+
+
+def _seq_name(task, step, floor, nfl) -> str:
+    if (task, step) == ("frame", 4):
+        return "เทพื้นชั้นล่าง (ชั้น 1)"
+    name = STEP_NAMES.get((task, step), STEP_NAMES[("other", 0)])
+    if task == "frame" and step in (2, 3):                    # beams and slab sit on top of the floor
+        if floor == nfl - 1:
+            return "หล่อคานรับหลังคา" if step == 2 else f"{name} ดาดฟ้า"
+        return f"{name} ชั้น {floor + 2}"
+    if floor is not None and nfl > 1:
+        return f"{name} ชั้น {floor + 1}"
+    return name
+
+
+def sequence(items, week: int = 6) -> Timeline:
+    """The building put up in the strict construction order of :data:`SEQUENCE` — from the piles to the
+    roof, floor by floor, one step at a time (no overlap), each step's pieces from the bottom up and
+    along the building. Same ``items`` as :func:`build`; the HUD reads «ขั้นที่ n/N: …»."""
+    probe = build(items, None, week)                          # the floors and the task of every piece
+    feet = [b[2] for _r, _p, k, _m, b in items if (k or "") == "column"]
+    ground = min(feet) if feet else 0.0
+    by: dict = {}
+    for p in probe.pieces:
+        task = p.task.rstrip("0123456789")
+        p.task = task
+        if task == "frame" and p.step == 3 and p.zc < ground + 0.8:
+            p.step = 4                                        # the ground-floor slab: right after the ground beams
+        by.setdefault((task, p.step), []).append(p)
+    nfl = max([p.floor for p in probe.pieces if p.task in ("frame", "wall")] + [0]) + 1
+    order, i = [], 0
+    while i < len(SEQUENCE):
+        task, step, per_floor, days = SEQUENCE[i]
+        if not per_floor:
+            ps = by.pop((task, step), [])
+            if ps:
+                order.append((task, step, None, days, ps))
+            i += 1
+            continue
+        block = []                                    # consecutive per-floor steps go floor by floor
+        while i < len(SEQUENCE) and SEQUENCE[i][2]:
+            block.append(SEQUENCE[i])
+            i += 1
+        got = {(t, st): by.pop((t, st), []) for t, st, _f, _d in block}
+        floors = sorted({p.floor for ps in got.values() for p in ps})
+        for f in floors:
+            for t, st, _f, d in block:
+                ps = [p for p in got[(t, st)] if p.floor == f]
+                if ps:
+                    order.append((t, st, f, d, ps))
+    for (task, step), ps in sorted(by.items()):              # anything not in the list: at the end
+        order.append((task, step, None, 2, ps))
+    steps, rows, day = [], {}, 0.0
+    n = len(order)
+    for i, (task, step, floor, days, ps) in enumerate(order):
+        a, z = day, day + float(days)
+        group = sorted(ps, key=lambda q: (round(q.zc, 1), q.sweep))
+        for j, p in enumerate(group):
+            p.start = a + (z - a) * j / len(group)
+            p.day = a + (z - a) * (j + 1) / len(group)
+            p.task = task
+        key = f"{task}{floor}" if floor is not None else task
+        steps.append((a, z, key, step, f"ขั้นที่ {i + 1}/{n}: {_seq_name(task, step, floor, nfl)}"))
+        r0, r1 = rows.get(task, (a, z))
+        rows[task] = (min(r0, a), max(r1, z))
+        day = z
+    tasks = [_Bar(k, _SEQ_ROWS.get(k, STEP_NAMES[("other", 0)]), a, b)
+             for k, (a, b) in sorted(rows.items(), key=lambda kv: kv[1])]
+    return Timeline(probe.pieces, day, tasks, steps, week, 0.0, None)
+
+
+def sequence_text(items) -> list:
+    """The numbered build steps of this model (Thai), for the import dialog and the HUD."""
+    tl = sequence(items)
+    return [s[4] for s in tl.steps]

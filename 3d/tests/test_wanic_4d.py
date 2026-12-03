@@ -116,3 +116,18 @@ def test_4d_button_plays_the_building_and_puts_everything_back():
     assert not any(g.hidden for g in groups)
     assert all(getattr(g, "material", None) == mats[id(g)] for g in groups)
     assert (cam.target.x(), cam.target.y(), cam.distance, cam.yaw, cam.pitch) == before
+
+
+def test_sequence_builds_from_the_piles_to_the_roof_floor_by_floor():
+    """ลำดับขั้นตอนการก่อสร้าง (owner, 3 Dec «การสร้าง ให้สร้างจากเสาเข็มถึงหลังคา»): one step after the other."""
+    tl = F4.sequence(_items(None))
+    names = [s[4].split(": ", 1)[1] for s in tl.steps]
+    assert names[:3] == ["ขุดดิน เทฐานราก", "หล่อตอม่อ", "หล่อคานคอดิน"]
+    assert names.index("หล่อเสา ชั้น 1") < names.index("หล่อคาน ชั้น 2") < names.index("เทพื้น ค.ส.ล. ชั้น 2") \
+        < names.index("หล่อเสา ชั้น 2") < names.index("หล่อคานรับหลังคา") < names.index("โครงหลังคา จันทัน") \
+        < names.index("มุงหลังคา") < names.index("ก่อผนัง ชั้น 1")
+    for (a0, a1, *_r), (b0, _b1, *_s) in zip(tl.steps, tl.steps[1:]):
+        assert a1 <= b0 + 1e-9                                       # never two steps at once
+    by = {p.ref: p for p in tl.pieces}
+    assert by["g0"].day < by["g1"].day < by["g3"].day < by["g6"].day < by["g8"].day < by["g10"].day
+    assert tl.progress(tl.days) == 100.0 and tl.steps[0][4].startswith("ขั้นที่ 1/")

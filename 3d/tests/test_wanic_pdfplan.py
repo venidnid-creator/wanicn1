@@ -313,3 +313,19 @@ def test_runs_traced_on_a_systems_sheet_replace_the_automatic_ones(tmp_path):
     assert "run_supply" in kinds and "pipe_supply" not in kinds
     line = next(ln for ln in Q.compute(d)["lines"] if ln["desc"].startswith("ท่อประปา PVC"))
     assert "วัดแนวท่อตามแบบ 4.60" in line["basis"]
+
+
+def test_auto_pick_takes_the_floor_plans_not_the_details():
+    """ถ้าอ่านไม่ครบ 3D จะไม่ตรงแบบ (owner, 3 Dec): with no floor names on the sheets, the first run of pages
+    that look like floor plans are the floors; a door schedule, details and later structural plans are not."""
+    from core import wanic_pdfplan as PP
+
+    def page(i, rooms):
+        return PP.Page(i, title=str(i), rooms=[{"name": "ห้อง", "x": 4.0 * k, "y": 0.0, "w": w, "d": d}
+                                               for k, (w, d) in enumerate(rooms)])
+    house = [(4, 4), (3, 4), (3, 3), (2, 3), (4, 3), (1.2, 2)]
+    pages = [page(0, [(1, 1)] * 3), page(3, [(0.8, 1.2)] * 12), page(10, house), page(11, house[:5]),
+             page(14, [(1, 2.5)] * 4), page(30, [(1, 1.5)] * 30), page(36, house)]
+    got = PP.auto_pick(pages)
+    assert got == {10: 0, 11: 1}
+    assert not PP.plan_like(pages[1]) and PP.plan_like(pages[2])
