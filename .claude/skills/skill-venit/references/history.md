@@ -108,3 +108,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 3 Dec: cap end pieces follow their cap (nordic verge foot, hip tail, ridge gable end); verge caps mitred at the apex; gable rafter's apex plate inside only.
 - 3 Dec: «🎬 แสดงอาคาร 4D» — the built model played day by day on the CPM plan (core/wanic_4d.py, core/wanic_4d_view.py).
 - 2026.12.03.1 — run 47071774659, artifact 15702874970 (not published): formwork, PDF/DXF/DWG import with completion/fix notes, manila L/T, จั่วซ้อน, cap end pieces, 4D.
+- 3 Dec: renewal by user + password bound to หมายเลขเครื่อง (MachineGuid); tools/wanicnsurvey_code.py prints the password.

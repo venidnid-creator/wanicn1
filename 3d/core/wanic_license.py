@@ -22,6 +22,11 @@ with ``tools/wanicnsurvey_code.py`` and the same key.
 The same file is shipped in launcher/, cad/core/ and 3d/core/ (the three
 programs are frozen apart); a test keeps the copies identical.
 
+Owner, 3 Dec: the renewal is a user name and a password the developer gives for the computer's own
+number (หมายเลขเครื่อง, :func:`machine_number` — from Windows' MachineGuid, so a reinstall keeps it):
+``password_for(machine, user, n)`` = ``HMAC-SHA256(key, "WANICNSURVEY:<machine>:<USER>:<n>")`` cut to
+12 hex digits. The older code on the installation ID alone is still taken.
+
 This is a reminder to renew, not copy protection.
 """
 from __future__ import annotations
@@ -162,6 +167,46 @@ def renewal_code(install_id: str, n: int, key: str | None = None) -> str:
     return "-".join(digest[i:i + 4] for i in range(0, 12, 4))
 
 
+def _machine_guid() -> str:
+    """The computer's own ID: Windows' MachineGuid, else /etc/machine-id, else the network card's."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+            flags = winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0, flags) as k:
+                return str(winreg.QueryValueEx(k, "MachineGuid")[0])
+        except OSError:
+            pass
+    for f in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            t = Path(f).read_text().strip()
+            if t:
+                return t
+        except OSError:
+            pass
+    import uuid
+    return f"{uuid.getnode():012x}"
+
+
+def machine_number(guid: str | None = None) -> str:
+    """หมายเลขเครื่อง the user reads out to the developer: «WN-XXXX-XXXX» from the computer's own ID."""
+    g = (guid if guid is not None else _machine_guid()).strip().lower()
+    d = hashlib.sha256(f"{PRODUCT}:{g}".encode()).hexdigest()[:8].upper()
+    return f"WN-{d[:4]}-{d[4:]}"
+
+
+def _user(name: str) -> str:
+    return " ".join(str(name or "").split()).upper()
+
+
+def password_for(machine: str, user: str, n: int, key: str | None = None) -> str:
+    """The password of user ``user`` on computer ``machine`` for renewal ``n`` (the developer's tool)."""
+    m = _clean(machine)
+    digest = hmac.new((key or _KEY).encode(), f"{PRODUCT}:{m}:{_user(user)}:{n}".encode(),
+                      hashlib.sha256).hexdigest()[:12].upper()
+    return "-".join(digest[i:i + 4] for i in range(0, 12, 4))
+
+
 def _clean(code: str) -> str:
     return "".join(c for c in code.upper() if c.isalnum())
 
@@ -220,6 +265,21 @@ class License:
         return self.data["id"]
 
     @property
+    def machine(self) -> str:
+        """หมายเลขเครื่อง (kept with the record: the number this computer was first given)."""
+        if not self.data.get("machine"):
+            try:
+                self.data["machine"] = machine_number()
+            except Exception:
+                self.data["machine"] = "WN-" + self.install_id[:4] + "-" + self.install_id[4:8]
+            self._save(self.data)
+        return self.data["machine"]
+
+    @property
+    def user(self) -> str:
+        return str(self.data.get("user") or "")
+
+    @property
     def until(self) -> dt.date:
         return dt.date.fromisoformat(self.data["until"])
 
@@ -242,14 +302,21 @@ class License:
     def expired(self) -> bool:
         return self.days_left < 0
 
-    def renew(self, code: str) -> bool:
-        """Another year (from today, or from the old end when it is still
-        ahead) when ``code`` is the next renewal code of this installation."""
+    def renew(self, code: str, user: str = "") -> bool:
+        """Another year (from today, or from the old end when it is still ahead) when ``code`` is the
+        password the developer gave ``user`` for this computer's number and the next renewal — or, with no
+        user, the older renewal code of this installation."""
         n = int(self.data["n"]) + 1
-        if not hmac.compare_digest(_clean(code), _clean(renewal_code(self.install_id, n))):
+        if _user(user):
+            right = password_for(self.machine, user, n)
+        else:
+            right = renewal_code(self.install_id, n)
+        if not hmac.compare_digest(_clean(code), _clean(right)):
             return False
         start = max(self.today, self.until)
         self.data.update(n=n, until=(start + dt.timedelta(days=PERIOD_DAYS)).isoformat())
+        if _user(user):
+            self.data["user"] = " ".join(user.split())
         self._save(self.data)
         return True
 
@@ -271,7 +338,7 @@ def _dialog(lic: License, parent=None, warning: bool = False):
         def __init__(self):
             super().__init__(parent)
             self.setWindowTitle(f"{PRODUCT} — " + ("ใกล้หมดอายุการใช้งาน" if warning else "หมดอายุการใช้งาน"))
-            self.setFixedWidth(480)
+            self.setFixedWidth(540)
             self.setStyleSheet("QDialog, QLabel { background: white; color: #0F2A44; font-size: 11pt; }"
                                "QLineEdit { background:white; color:#0F2A44; border:1px solid #C9CED6;"
                                " border-radius:5px; padding:5px; font-size:13pt; }")
@@ -286,21 +353,43 @@ def _dialog(lic: License, parent=None, warning: bool = False):
             lay.addWidget(title)
             msg = QLabel("โปรแกรม WANICNSURVEY ใช้งานได้ครั้งละ 1 ปี นับจากวันที่เริ่มใช้งาน "
                          "(ติดตั้งทับหรือติดตั้งใหม่ ยังนับต่อเนื่อง) "
-                         "กรุณาติดต่อผู้พัฒนาเพื่อขอรหัสผ่านต่ออายุ โดยแจ้งรหัสเครื่องด้านล่าง")
+                         + ("เมื่อครบกำหนด โปรแกรมจะหยุดทำงาน " if warning else "")
+                         + "หากต้องการใช้งานต่อ กรุณาแจ้ง<b>หมายเลขเครื่อง</b>ด้านล่างแก่ผู้พัฒนา "
+                         "เพื่อขอ<b>ผู้ใช้</b>และ<b>รหัสผ่าน</b>")
             msg.setWordWrap(True)
             msg.setAlignment(Qt.AlignCenter)
+            msg.setMinimumHeight(msg.heightForWidth(540 - 48) + 8)
             lay.addWidget(msg)
-            idl = QLabel(f"รหัสเครื่อง: <b style='font-size:15pt'>{lic.install_id}</b> · ครั้งที่ต่ออายุ "
-                         f"<b>{lic.renewals + 1}</b>")
+            idl = QLabel(f"หมายเลขเครื่อง<br><b style='font-size:20pt; color:#1D4ED8'>{lic.machine}</b><br>"
+                         f"ครั้งที่ต่ออายุ <b>{lic.renewals + 1}</b>")
             idl.setAlignment(Qt.AlignCenter)
             idl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            idl.setStyleSheet("background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px; padding:8px;")
             lay.addWidget(idl)
+            mrow = QHBoxLayout()
+            mrow.addStretch(1)
+            cp = QPushButton("📋 คัดลอก")
+            cp.setToolTip("คัดลอกหมายเลขเครื่องและครั้งที่ต่ออายุ เพื่อส่งให้ผู้พัฒนาทาง LINE")
+
+            def _copy():
+                from PySide6.QtWidgets import QApplication
+                QApplication.clipboard().setText(f"{PRODUCT} หมายเลขเครื่อง {lic.machine} "
+                                                 f"ครั้งที่ต่ออายุ {lic.renewals + 1}")
+                cp.setText("✓ คัดลอกแล้ว")
+            cp.clicked.connect(_copy)
+            mrow.addWidget(cp)
+            mrow.addStretch(1)
+            lay.addLayout(mrow)
             contact = QLabel(f"ติดต่อผู้พัฒนา โทร <b>{CONTACT_PHONE}</b> · "
                              f"<a href='{CONTACT_LINE}'>LINE</a>")
             contact.setOpenExternalLinks(True)
             contact.setAlignment(Qt.AlignCenter)
             lay.addWidget(contact)
-            lay.addWidget(QLabel("รหัสผ่านต่ออายุ (จากผู้พัฒนา):"))
+            lay.addWidget(QLabel("ผู้ใช้ (จากผู้พัฒนา):"))
+            self.user = QLineEdit(lic.user)
+            self.user.setPlaceholderText("ชื่อผู้ใช้ที่ได้รับ")
+            lay.addWidget(self.user)
+            lay.addWidget(QLabel("รหัสผ่าน (จากผู้พัฒนา):"))
             self.code = QLineEdit()
             self.code.setPlaceholderText("XXXX-XXXX-XXXX")
             lay.addWidget(self.code)
@@ -319,11 +408,12 @@ def _dialog(lic: License, parent=None, warning: bool = False):
             self.code.returnPressed.connect(self.try_code)
 
         def try_code(self):
-            if lic.renew(self.code.text()):
+            if lic.renew(self.code.text(), self.user.text()):
                 QMessageBox.information(self, PRODUCT, f"ต่ออายุแล้ว ใช้งานได้ถึงวันที่ {thai_date(lic.until)}")
                 self.accept()
             else:
-                self.error.setText("รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา")
+                self.error.setText("ผู้ใช้หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา "
+                                   "(รหัสผ่านใช้ได้กับหมายเลขเครื่องนี้เท่านั้น)")
 
     return ExpiredDialog()
 

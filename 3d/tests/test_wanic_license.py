@@ -86,3 +86,34 @@ def test_no_trace_starts_today_and_traces_are_clamped(tmp_path, monkeypatch):
     assert L.earliest_trace([tmp_path], dt.date(2026, 12, 1)) == L.FIRST_RELEASE
     monkeypatch.setattr(L, "_born", lambda f: dt.date(2030, 1, 1))
     assert L.earliest_trace([tmp_path], dt.date(2026, 12, 1)) == dt.date(2026, 12, 1)
+
+
+def test_user_and_password_for_this_computers_number(tmp_path):
+    """Owner, 3 Dec «เมื่อครบ 1 ปี โปรแกรมจะหยุดทำงาน หากจะทำงานต่อ จะต้องรหัสผ่าน โดยให้ผู้ใช้แสดงหมายเลขเครื่อง
+    … เป็น ผู้ใช้ และ รหัสผ่าน ขอได้ที่ผม»."""
+    start = dt.date(2026, 1, 1)
+    lic = L.License(tmp_path / "a.json", today=start + dt.timedelta(days=400))
+    lic.data["until"] = (start + dt.timedelta(days=365)).isoformat()
+    assert lic.expired
+    m = lic.machine
+    assert m.startswith("WN-") and len(m) == 12
+    assert L.machine_number("abc") == L.machine_number(" ABC ") != L.machine_number("abd")
+    pw = L.password_for(m, "บริษัท ทดสอบ จำกัด", 1)
+    assert not lic.renew(pw, "บริษัท อื่น")                       # another user's name
+    assert not lic.renew(L.password_for("WN-0000-0000", "บริษัท ทดสอบ จำกัด", 1), "บริษัท ทดสอบ จำกัด")
+    assert lic.renew(pw.lower().replace("-", ""), "  บริษัท  ทดสอบ จำกัด ")  # spacing and case do not matter
+    assert not lic.expired and lic.renewals == 1 and lic.user == "บริษัท ทดสอบ จำกัด"
+    assert not lic.renew(pw, "บริษัท ทดสอบ จำกัด")                # one password, one year
+    again = L.License(tmp_path / "a.json", today=lic.today)
+    assert again.machine == m and again.user == "บริษัท ทดสอบ จำกัด" and again.renewals == 1
+
+
+def test_the_developers_tool_prints_the_password():
+    import importlib.util
+    from pathlib import Path
+    tool = Path(__file__).resolve().parents[2] / "tools" / "wanicnsurvey_code.py"
+    spec = importlib.util.spec_from_file_location("wcode", tool)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.main(["WN-1A2B-3C4D", "บริษัท", "ทดสอบ", "2"]) == L.password_for("WN-1A2B-3C4D", "บริษัท ทดสอบ", 2)
+    assert mod.main(["ABCD1234", "1", "--old"]) == L.renewal_code("ABCD1234", 1)
