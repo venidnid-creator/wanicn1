@@ -306,6 +306,8 @@ class License:
         """Another year (from today, or from the old end when it is still ahead) when ``code`` is the
         password the developer gave ``user`` for this computer's number and the next renewal — or, with no
         user, the older renewal code of this installation."""
+        if self.days_left > WARN_DAYS:
+            return False                     # once a year (owner, 3 Dec «ใช้ได้ปีละ 1 ครั้ง … ให้ขอใหม่ทุกปี»)
         n = int(self.data["n"]) + 1
         if _user(user):
             right = password_for(self.machine, user, n)
@@ -355,7 +357,8 @@ def _dialog(lic: License, parent=None, warning: bool = False):
                          "(ติดตั้งทับหรือติดตั้งใหม่ ยังนับต่อเนื่อง) "
                          + ("เมื่อครบกำหนด โปรแกรมจะหยุดทำงาน " if warning else "")
                          + "หากต้องการใช้งานต่อ กรุณาแจ้ง<b>หมายเลขเครื่อง</b>ด้านล่างแก่ผู้พัฒนา "
-                         "เพื่อขอ<b>ผู้ใช้</b>และ<b>รหัสผ่าน</b>")
+                         "เพื่อขอ<b>ผู้ใช้</b>และ<b>รหัสผ่าน</b> — รหัสผ่านใช้ได้ 1 ปี (ต่ออายุได้ปีละ 1 ครั้ง) "
+                         "เมื่อครบกำหนดต้องขอใหม่ทุกปี")
             msg.setWordWrap(True)
             msg.setAlignment(Qt.AlignCenter)
             msg.setMinimumHeight(msg.heightForWidth(540 - 48) + 8)
@@ -409,7 +412,8 @@ def _dialog(lic: License, parent=None, warning: bool = False):
 
         def try_code(self):
             if lic.renew(self.code.text(), self.user.text()):
-                QMessageBox.information(self, PRODUCT, f"ต่ออายุแล้ว ใช้งานได้ถึงวันที่ {thai_date(lic.until)}")
+                QMessageBox.information(self, PRODUCT, f"ต่ออายุแล้ว ใช้งานได้ถึงวันที่ {thai_date(lic.until)}"
+                                        " — เมื่อครบกำหนด กรุณาขอรหัสผ่านใหม่สำหรับปีถัดไป")
                 self.accept()
             else:
                 self.error.setText("ผู้ใช้หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา "

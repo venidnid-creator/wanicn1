@@ -117,3 +117,20 @@ def test_the_developers_tool_prints_the_password():
     spec.loader.exec_module(mod)
     assert mod.main(["WN-1A2B-3C4D", "บริษัท", "ทดสอบ", "2"]) == L.password_for("WN-1A2B-3C4D", "บริษัท ทดสอบ", 2)
     assert mod.main(["ABCD1234", "1", "--old"]) == L.renewal_code("ABCD1234", 1)
+
+
+def test_a_password_once_a_year_and_a_new_one_every_year(tmp_path):
+    """Owner, 3 Dec «การให้รหัสผ่าน จะสามารถใช้ได้ปีละ 1 ครั้ง … เมื่อครบกำหนด ให้ขอใหม่ทุกปี»."""
+    start = dt.date(2026, 1, 1)
+    lic = L.License(tmp_path / "a.json", today=start + dt.timedelta(days=370))
+    lic.data["until"] = (start + dt.timedelta(days=365)).isoformat()
+    m, u = lic.machine, "ผู้ใช้ ทดสอบ"
+    assert lic.renew(L.password_for(m, u, 1), u)
+    assert lic.days_left > L.WARN_DAYS
+    # next year's password, given early, does not stack a second year now
+    assert not lic.renew(L.password_for(m, u, 2), u) and lic.renewals == 1
+    assert not lic.renew(L.password_for(m, u, 1), u)                 # last year's never again
+    lic.today = lic.until + dt.timedelta(days=1)                     # a year on: stopped, ask again
+    assert lic.expired
+    assert not lic.renew(L.password_for(m, u, 1), u)
+    assert lic.renew(L.password_for(m, u, 2), u) and lic.renewals == 2 and not lic.expired

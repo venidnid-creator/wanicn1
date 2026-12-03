@@ -101,3 +101,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - จั่วซ้อน: the front gable comes down to the main eave, carried on steel wall plates and a tie with posts, soffit outside, fixings complete.
 - A 4D button shows the finished model being built on the project's own plan (same CPM / S-curve / value as the BOQ), handsome and complete, and leaves the model as it was.
 - After 1 year the programs stop; to go on the user shows the computer's number (หมายเลขเครื่อง) and gets a user name and password from the owner (never share the key).
+- The password works once a year; at the end of each year the user asks for a new one.
