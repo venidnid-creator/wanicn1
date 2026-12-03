@@ -543,3 +543,11 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - ค3 overlapping pile caps → combined cap CF{i} (`CF.design_piles`, `AU._combine_piles`, `data['combined_footings']`, per-pile offsets `pile_xy`).
 - ค4 stair bars in the cutting list: already done 2 Dec (`ST.bar_pieces`).
 - Still open: ข1–ข6, ค5 (THAI-SLOPE + AASHTO 1993 / PCA).
+
+### 3 Dec (ข/ค list, part 2)
+- ข3 OK reads the values once if «อ่านค่าจากแบบ» was not pressed (in tests only with WANIC_SPEC_AUTO).
+- ข6 pages whose title-block scale (OCR) differs are re-read at it (`PP.reread`; traced pages scaled with `PP.rescale`).
+- ข5 `PP.snap_rooms` on raster rooms: edges to wall centre / column / grid lines within 0.25 m.
+- ข4 footing labels per column (S-02) → `apply_footing_marks` (F1 commonest, F2… others, matched by the best shift; family8: 14/14, 6 sizes); ข1 thickness per size from the footing sections (family8: 0.20/0.25/0.30). Column size, GB, piles per footing are not written as values in family8 (rules exist for «C1 1:20»/«GB1 1:20»).
+- ข2 Thai room names: Tesseract `tha` (pytesseract). CI step «Thai OCR for 3D» (choco tesseract + tessdata_fast tha) → 3d/vendor/tesseract → bundled as _internal/tesseract. **Not yet verified in a Windows build.** family8: 9 of 16 rooms named (the rest have no room found under their name).
+- ค5 `core/wanic_slope.py` + «⛰ ตรวจเสถียรภาพลาดคันทาง» (road panel, section 3). AASHTO 1993 / PCA left out per the 27 Nov decision.

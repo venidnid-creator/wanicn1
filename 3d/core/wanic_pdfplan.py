@@ -88,6 +88,49 @@ BRIDGE = 2.6
 RASTER_SPAN = 4.2
 
 
+def rescale(p: Page, new: float) -> Page:
+    """Everything read on ``p`` moved from its scale to ``new`` (the paper stays where it is)."""
+    f = float(new) / float(p.scale or 100.0)
+    for r in p.rooms:
+        for k in ("x", "y", "w", "d"):
+            r[k] = round(r[k] * f, 3)
+    for o in p.openings:
+        o["x"], o["y"] = round(o["x"] * f, 3), round(o["y"] * f, 3)
+        if o.get("auto"):
+            o["w"] = round(o["w"] * f, 2)
+    for it in p.elec + p.fixtures + p.stairs:
+        it["x"], it["y"] = round(it["x"] * f, 3), round(it["y"] * f, 3)
+    for rn in p.runs:
+        rn["pts"] = [[round(x * f, 3), round(y * f, 3)] for x, y in rn["pts"]]
+    p.columns = [(x * f, y * f, s * f) for x, y, s in p.columns]
+    p.texts = [(x * f, y * f, t) for x, y, t in p.texts]
+    p.grid = {k: v * f for k, v in p.grid.items()}
+    if getattr(p, "ref", None):
+        p.ref = (p.ref[0] * f, p.ref[1] * f)
+    p.scale = float(new)
+    return p
+
+
+def reread(path: str, p: Page, new: float) -> Page:
+    """ข6 (owner 3 Dec): a plan read at the default 1:100 whose title block says another scale (read by
+    OCR) — read again at that scale, so the rooms' sizes and the gap/size rules in metres are right;
+    the floor, title and sheet number kept. A page the reader finds nothing on (traced by hand) is
+    scaled instead."""
+    try:
+        q = read_page(path, p.index, float(new))
+    except Exception:                                    # noqa: BLE001 - keep what there is
+        q = None
+    if q is None or not q.rooms:
+        return rescale(p, new)
+    q.floor = p.floor
+    q.title = p.title or q.title
+    for k in ("code", "has_text", "kind", "use", "is_auto", "ref"):
+        if hasattr(p, k):
+            setattr(q, k, getattr(p, k))
+    q.notes.append(f"อ่านแปลนใหม่ตามมาตราส่วนในหัวกระดาษ 1:{float(new):g}")
+    return q
+
+
 def page_count(path: str) -> int:
     import pymupdf
     with pymupdf.open(path) as doc:
@@ -217,10 +260,50 @@ def read_page(path: str, index: int, scale: float | None = None) -> Page:
     _openings_and_rooms(pg_, arcs, thin)
     if not pg_.rooms and len(pg_.walls) >= 12:
         _rooms_raster(pg_)                               # walls drawn broken / off the lines: the enclosed spaces
+        snap_rooms(pg_)
     pg_.is_auto = bool(pg_.rooms)
     if not pg_.rooms and not pg_.raster:
         pg_.notes.append("ไม่พบห้องในหน้านี้ (ไม่ใช่แปลนพื้น หรือผนังไม่ได้เขียนเป็นเส้นคู่)")
     return pg_
+
+
+def snap_rooms(pg_: Page, tol: float = 0.25) -> int:
+    """ข5 (owner 3 Dec «ขนาดห้องตรงแบบ»): a room found from the painted spaces stops at the wall's face
+    and on the 5 cm raster — each edge moved to the nearest wall centre line / column line / grid line
+    within ``tol``, so rooms meet on the wall line and the sizes are the drawing's (column to column).
+    Returns the number of edges moved."""
+    xs = [x for x, _y, _s in pg_.columns] + [w.c for w in pg_.walls if w.axis == "y"]
+    ys = [y for _x, y, _s in pg_.columns] + [w.c for w in pg_.walls if w.axis == "x"]
+    for k, v in (pg_.grid or {}).items():
+        (xs if str(k)[:1].isdigit() else ys).append(float(v))
+
+    def lines(vals):
+        vals = sorted(vals)
+        out, run = [], []
+        for v in vals:
+            if run and v - run[-1] > 0.06:
+                out.append(sum(run) / len(run))
+                run = []
+            run.append(v)
+        if run:
+            out.append(sum(run) / len(run))
+        return out
+    LX, LY = lines(xs), lines(ys)
+
+    def near(v, L):
+        best = min(L, key=lambda u: abs(u - v), default=None)
+        return best if best is not None and abs(best - v) <= tol else None
+    moved = 0
+    for r in pg_.rooms:
+        x0, x1, y0, y1 = r["x"], r["x"] + r["w"], r["y"], r["y"] + r["d"]
+        e = [near(x0, LX), near(x1, LX), near(y0, LY), near(y1, LY)]
+        nx0, nx1, ny0, ny1 = (v if v is not None else o for v, o in zip(e, (x0, x1, y0, y1)))
+        if nx1 - nx0 < 0.6 or ny1 - ny0 < 0.6:
+            continue
+        moved += sum(1 for v in e if v is not None)
+        r["x"], r["y"] = round(nx0, 3), round(ny0, 3)
+        r["w"], r["d"] = round(nx1 - nx0, 3), round(ny1 - ny0, 3)
+    return moved
 
 
 def _rect_edges(p, q):
@@ -868,6 +951,146 @@ def roof_guess(path, pages) -> str | None:
     return "hip" if best[0][1] >= 4 else "gable"
 
 
+#: room names a Thai plan writes — what the Thai OCR read is put right against these (ข2)
+ROOM_WORDS = ("ห้องนอน", "ห้องนอนใหญ่", "ห้องน้ำ", "ห้องน้ำ/ส้วม", "ห้องครัว", "ครัว", "ครัวไทย", "ห้องนั่งเล่น",
+              "นั่งเล่น", "พักผ่อน", "ห้องรับแขก", "รับแขก", "ทานอาหาร", "รับประทานอาหาร", "ห้องอาหาร", "ซักล้าง",
+              "ลานซักล้าง", "ซักล้าง/ตากผ้า", "เก็บของ", "ห้องเก็บของ", "จอดรถ", "โรงจอดรถ", "เฉลียง", "ระเบียง",
+              "ชาน", "บันได", "ห้องพระ", "ห้องทำงาน", "ห้องแต่งตัว", "ห้องอเนกประสงค์", "อเนกประสงค์", "โถง",
+              "โถงบันได", "ทางเดิน", "ห้องแม่บ้าน", "ห้องเอนกประสงค์", "ห้องสมุด", "ห้องเรียน", "สำนักงาน",
+              "ห้องประชุม", "ร้านค้า", "ห้องเครื่อง", "ส้วม", "ห้องอาบน้ำ", "ตากผ้า", "ลานจอดรถ", "ห้องโถง")
+
+
+def thai_word(text: str) -> str:
+    """The room name a Thai OCR line most likely says («ฑานอาหาร» → «ทานอาหาร», «ห้องน้า» → «ห้องน้ำ»),
+    or "" when it is not a room name."""
+    import difflib
+    t = re.sub(r"[^\u0E00-\u0E7F/]", "", str(text or ""))
+    if len(t) < 2:
+        return ""
+    best, score = "", 0.0
+    for w in ROOM_WORDS:
+        r = difflib.SequenceMatcher(None, t, w).ratio()
+        if r > score:
+            best, score = w, r
+    return best if score >= 0.6 else ""
+
+
+def name_rooms_thai(path: str, pg_: Page, lines=None) -> int:
+    """ข2 (owner 3 Dec): the rooms still called «ห้อง» on a plan whose lettering is drawn as lines get the
+    Thai name written inside them (Thai OCR). Returns the number named."""
+    from core import wanic_ocr as O
+    if not any(r.get("name") in ("", "ห้อง") for r in pg_.rooms):
+        return 0
+    import pymupdf
+    with pymupdf.open(path) as doc:
+        W, H = doc[pg_.index].rect.width, doc[pg_.index].rect.height
+    if lines is None:
+        lines = O.thai_lines(path, pg_.index, (0.0, 0.0, W * 0.84, H))     # not the title strip
+    k = PT_M * pg_.scale
+    named = 0
+    words = []
+    for x0, y0, x1, y1, t, _c in lines:
+        w = thai_word(t)
+        if w:
+            words.append(((x0 + x1) / 2 * k, (H - (y0 + y1) / 2) * k, w))
+    def gap(r, x, y):                                    # 0 inside the room, else the distance to it
+        return math.hypot(max(r["x"] - x, 0.0, x - r["x"] - r["w"]), max(r["y"] - y, 0.0, y - r["y"] - r["d"]))
+    used = set()
+    for reach in (0.0, 0.6):                             # the names inside first, then one just over a wall
+        for r in pg_.rooms:
+            if r.get("name") not in ("", "ห้อง"):
+                continue
+            near = sorted((gap(r, x, y), -len(w), i, w) for i, (x, y, w) in enumerate(words)
+                          if i not in used and gap(r, x, y) <= reach)
+            if near:
+                if reach == 0.0:
+                    used.update(i for g, _l, i, _w in near)
+                else:
+                    used.add(near[0][2])
+                r["name"] = near[0][3]
+                named += 1
+    return named
+
+
+def footing_labels(path: str, index: int, labels: list, reach: float = 2.5) -> list:
+    """ข4 (owner 3 Dec «ฐานรากแยกขนาดรายตำแหน่ง»): the footing plan's size labels («(F1.30x1.30),C1» at
+    a place on the page) → each on its nearest column of that plan, as (dx, dy, w, l) from the plan's
+    lowest-left column — the frame the building's own columns are matched in."""
+    import pymupdf
+    pg = read_page(path, index)
+    if not pg.columns:
+        return []
+    with pymupdf.open(path) as doc:
+        H = doc[index].rect.height
+    k = PT_M * pg.scale
+    x0 = min(x for x, _y, _s in pg.columns)
+    y0 = min(y for _x, y, _s in pg.columns)
+    out, used = [], set()
+    for lx, ly, w, l_ in labels:
+        mx, my = lx * k, (H - ly) * k
+        c = min(pg.columns, key=lambda q: math.hypot(q[0] - mx, q[1] - my))
+        if math.hypot(c[0] - mx, c[1] - my) > reach or (c[0], c[1]) in used:
+            continue
+        used.add((c[0], c[1]))
+        out.append((round(c[0] - x0, 3), round(c[1] - y0, 3), float(w), float(l_)))
+    return out
+
+
+def apply_footing_marks(d: dict, at: list, tol: float = 0.6, thick: list | None = None) -> int:
+    """The sizes from :func:`footing_labels` onto the building's footings (matched from the lowest-left
+    column): F1 the commonest size, F2 … the others, assigned per column. Nothing is changed when fewer
+    than 60 % of the labels find a footing (a plan drawn another way round). Returns the number set."""
+    from collections import Counter
+    from core import wanic_building as B
+    if not at:
+        return 0
+    pts = sorted({(round(f["x"], 3), round(f["y"], 3)) for f in B.elements(d).get("footings") or []
+                  if not f.get("nodes")})
+    if not pts:
+        return 0
+    def match(sx, sy):
+        out, used = [], set()
+        for dx, dy, w, l_ in at:
+            p = min(pts, key=lambda q: math.hypot(q[0] - sx - dx, q[1] - sy - dy))
+            if p not in used and math.hypot(p[0] - sx - dx, p[1] - sy - dy) <= tol:
+                used.add(p)
+                out.append((p, (w, l_)))
+        return out
+    # the shift that puts the most labels on a footing: every label-to-footing pair tried (the lowest-left
+    # corners first — the plan's own frame)
+    bx0, by0 = min(x for x, _y in pts), min(y for _x, y in pts)
+    hits = match(bx0, by0)
+    for dx, dy, _w, _l in at:
+        if len(hits) == len(at):
+            break
+        for px, py in pts:
+            h = match(px - dx, py - dy)
+            if len(h) > len(hits):
+                hits = h
+    if len(hits) < 0.6 * len(at):
+        return 0
+    lib = d.setdefault("library", {})
+    base = dict(lib.get("F1") or B.library_of(d).get("F1") or {})
+    sizes = [sz for sz, _n in Counter(s for _p, s in hits).most_common()]
+    marks = {}
+    for i, sz in enumerate(sizes):
+        mark = f"F{i + 1}"
+        rec = dict(base) if i else dict(lib.get("F1") or base)
+        rec.update(w=sz[0], l=sz[1])
+        for tw, tl, tt in thick or []:                   # ข1: each size's own thickness from its section
+            if abs(tw - sz[0]) < 1e-6 and abs(tl - sz[1]) < 1e-6:
+                rec["t"] = float(tt)
+        lib[mark] = rec
+        marks[sz] = mark
+    a = d.setdefault("assign", {})
+    for (x, y), sz in hits:
+        key = B.node_key(x, y)
+        rec = dict(a.get(key) or {})
+        rec["F"] = marks[sz]
+        a[key] = rec
+    return len(hits)
+
+
 def apply_spec(d: dict, spec: dict) -> dict:
     """The drawing's roof-to-pile values into the building's settings and member library."""
     s = d.setdefault("settings", {})
@@ -913,4 +1136,6 @@ def apply_spec(d: dict, spec: dict) -> dict:
     if spec.get("foundation") == "pile":
         lib.setdefault("F1", {}).update(piles=int(spec.get("piles") or 2), pile_b=float(spec.get("pile_b") or 0.18),
                                         pile_len=float(spec.get("pile_len") or 6.0))
+    if spec.get("footing_at"):
+        apply_footing_marks(d, spec["footing_at"], thick=spec.get("footing_t_by"))
     return d

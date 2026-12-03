@@ -19,6 +19,7 @@ bundled software rasterizer (``opengl32sw.dll``, shipped by the PySide6
 wheel) when the driver can't give a 3.3 core context — both paths satisfy
 the viewport's requirements, no forcing needed.
 """
+import os
 import site
 import sys
 from pathlib import Path
@@ -282,6 +283,17 @@ try:
     print('spec: rapidocr bundled')
 except Exception as _e:  # noqa: BLE001
     print('spec: rapidocr not installed — no OCR in this build: %s' % _e)
+
+# ข2 (owner 3 Dec «อ่านภาษาไทย»): Tesseract with its Thai model (vendor/tesseract, made by the CI) as
+# <app>/_internal/tesseract — core.wanic_ocr.thai_lines; without it the room names stay as read.
+try:
+    import pytesseract  # noqa: F401
+    hiddenimports += ['pytesseract']
+    if os.path.isdir(os.path.join('vendor', 'tesseract')):
+        datas += [(os.path.join('vendor', 'tesseract'), 'tesseract')]
+        print('spec: tesseract bundled')
+except Exception as _e:  # noqa: BLE001
+    print('spec: pytesseract not installed — no Thai OCR in this build: %s' % _e)
 
 excludes = [
     'tkinter',

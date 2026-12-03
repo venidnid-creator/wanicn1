@@ -776,6 +776,11 @@ class RoadPanel(QWidget):
                         "ใส่ผลลงตารางชั้นทาง และบันทึกรายการคำนวณเป็น PDF")
         calc.clicked.connect(lambda _=False: _safe(self, self.open_pavement_design))
         v.addWidget(calc)
+        slope = QPushButton("⛰ ตรวจเสถียรภาพลาดคันทาง (Bishop · Ordinary · Janbu)…")
+        slope.setToolTip("หาแนวเลื่อนวงกลมวิกฤตของลาดคันทาง ค่าความปลอดภัย FS ทั้ง 3 วิธี "
+                         "แนะนำความลาดที่ผ่าน และบันทึกรายการคำนวณเป็น PDF")
+        slope.clicked.connect(lambda _=False: _safe(self, self.open_slope_check))
+        v.addWidget(slope)
         note = QLabel("<span style='color:#6b7280;font-size:11px'>ตารางชั้นทางแสดงผลการออกแบบ (ข้อ 6 สรุปการออกแบบ) "
                       "ซึ่งใช้สร้างโมเดลและคิดปริมาณงาน — แก้ความหนาที่หน้าต่างออกแบบ · ดินตัด-ถมคิดถึงใต้ชั้นทาง</span>")
         note.setWordWrap(True)
@@ -883,6 +888,12 @@ class RoadPanel(QWidget):
     # ---- pavement layers -----------------------------------------------------------------
     def open_pavement_design(self):
         PavementDesignDialog(self).exec()
+        self.save()
+
+    def open_slope_check(self):
+        dlg = SlopeDialog(self)                          # computed on opening (the result kept on the panel)
+        if not os.environ.get("WANIC_OFFLINE"):
+            dlg.exec()
         self.save()
 
     def layer_rows(self) -> list:
@@ -1025,6 +1036,8 @@ class RoadPanel(QWidget):
                 "layers": [[n, t] for n, t, _c in self.layer_rows()]}
         if getattr(self, "pave_design", None):
             data["pave_design"] = self.pave_design
+        if getattr(self, "slope_design", None):
+            data["slope_design"] = self.slope_design
         if getattr(self, "pave_summary", None):
             data["pave_summary"] = self.pave_summary
         self._last = json.loads(json.dumps(data))
@@ -1062,6 +1075,7 @@ class RoadPanel(QWidget):
             self.pavement.setCurrentIndex(i)
             self.pavement.blockSignals(False)
         self.pave_design = data.get("pave_design")
+        self.slope_design = data.get("slope_design")
         self.pave_summary = data.get("pave_summary")
         self.set_layers(self.pave_summary["layers"] if self.pave_summary else [])
         self.grid.blockSignals(True)
@@ -2169,6 +2183,218 @@ def rn29_pictures(res, px_per_mm: float = 6.0) -> dict:
             p.end()
         out[name] = img
     return out
+
+
+class SlopeView(QWidget):
+    """The embankment section, the soil layers, the water table and the critical circles."""
+    COLORS = {"bishop": "#dc2626", "ordinary": "#2563eb", "janbu": "#16a34a"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.res = None
+        self.setMinimumSize(460, 260)
+
+    def show_result(self, res):
+        self.res = res
+        self.update()
+
+    def paintEvent(self, ev):
+        from core import wanic_slope as S
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        if self.res is None:
+            p.end()
+            return
+        i = self.res.inp
+        pts = S.section_points(i)
+        xmax = pts[-1][0]
+        circles = [c for c in self.res.crit.values() if c]
+        ytop = max([i.H] + [c.yc for c in circles]) + 0.5
+        xmin = min([-0.5] + [c.xc - 0.5 for c in circles])
+        ybot = -i.D - 0.5
+        W, H = self.width() - 20, self.height() - 20
+        k = min(W / (xmax - xmin), H / (ytop - ybot))
+
+        def xy(x, y):
+            return QPointF(10 + (x - xmin) * k, 10 + (ytop - y) * k)
+        fill = QPainterPath(xy(0, 0))
+        for x, y in pts[:3]:
+            fill.lineTo(xy(x, y))
+        fill.closeSubpath()
+        p.fillPath(fill, QColor("#fde68a"))
+        p.fillRect(QRectF(xy(min(0, xmin), 0), xy(xmax, -i.D)), QColor("#d6b98c"))
+        p.setPen(QPen(QColor("#6b4f2a"), 2))
+        p.drawLine(xy(min(0, xmin), -i.D), xy(xmax, -i.D))
+        p.setPen(QPen(QColor("#111827"), 2))
+        for a, b in zip(pts, pts[1:]):
+            p.drawLine(xy(*a), xy(*b))
+        if i.zw is not None:
+            p.setPen(QPen(QColor("#0284c7"), 1.5, Qt.DashLine))
+            p.drawLine(xy(min(0, xmin), -i.zw), xy(xmax, -i.zw))
+        for m, c in self.res.crit.items():
+            if not c:
+                continue
+            col = QColor(self.COLORS.get(m, "#000"))
+            p.setPen(QPen(col, 2))
+            arc = S.arc_points(c)
+            for a, b in zip(arc, arc[1:]):
+                p.drawLine(xy(*a), xy(*b))
+            p.setPen(QPen(col, 1, Qt.DotLine))
+            p.drawLine(xy(c.xc, c.yc), xy(*arc[len(arc) // 2]))
+            p.drawEllipse(xy(c.xc, c.yc), 3, 3)
+        p.setPen(QColor("#111827"))
+        y = 16
+        for m, t in S.METHODS:
+            c = self.res.crit.get(m)
+            if c:
+                p.setPen(QColor(self.COLORS[m]))
+                p.drawText(self.width() - 230, y, f"{t}  FS = {c.fs[m]:.3f}")
+                y += 16
+        p.end()
+
+
+class SlopeDialog(QDialog):
+    """ค5 (owner 3 Dec «THAI-SLOPE»): ตรวจเสถียรภาพลาดคันทาง — the section from the road (the highest
+    fill, the crest, the fill slope), the soils, the three methods, the picture, the sheet to PDF."""
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        from core import wanic_slope as S
+        self.panel = panel
+        self.res = None
+        self.setWindowTitle("ตรวจเสถียรภาพลาดคันทาง (Slope Stability)")
+        self.resize(1180, 720)
+        saved = dict(getattr(panel, "slope_design", None) or {})
+        st = panel.settings()
+        h_fill = 0.0
+        an = getattr(panel, "analysis", None)
+        for sec in (getattr(an, "sections", None) or []):
+            if sec.z_design is not None and sec.z_ground is not None:
+                h_fill = max(h_fill, sec.z_design - sec.z_ground)
+        d = S.SlopeInput()
+        lay = QHBoxLayout(self)
+        left = QVBoxLayout()
+        lay.addLayout(left, 0)
+        self.f = {}
+
+        def spin(form, key, label, lo, hi, val, dec=2, suf=""):
+            s = QDoubleSpinBox()
+            s.setRange(lo, hi)
+            s.setDecimals(dec)
+            s.setValue(float(saved.get(key) if saved.get(key) is not None else val))
+            if suf:
+                s.setSuffix(suf)
+            form.addRow(label, s)
+            self.f[key] = s
+            return s
+        gb = QGroupBox("1. รูปตัดคันทาง")
+        g = QFormLayout(gb)
+        spin(g, "H", "ความสูงคันทาง H", 0.1, 30, round(h_fill, 2) if h_fill > 0.1 else d.H, 2, " ม.")
+        spin(g, "b", "ครึ่งความกว้างหลังคันทาง b", 0.5, 30, st.finished_width / 2, 2, " ม.")
+        spin(g, "n", "ลาดด้านข้าง 1 :", 0.5, 10, st.fill_hv, 2)
+        spin(g, "D", "ความหนาดินฐานราก D", 0.0, 30, d.D, 2, " ม.")
+        spin(g, "q", "น้ำหนักจราจร q", 0.0, 50, d.q, 1, " kPa")
+        self.wet = QComboBox()
+        self.wet.addItem("ไม่มีน้ำใต้ดิน", False)
+        self.wet.addItem("มีน้ำใต้ดิน", True)
+        self.wet.setCurrentIndex(1 if saved.get("zw") is not None else 0)
+        g.addRow("น้ำใต้ดิน", self.wet)
+        spin(g, "zw", "ความลึกน้ำใต้ดิน", 0.0, 30, saved.get("zw") or 1.0, 2, " ม.")
+        left.addWidget(gb)
+        for key, soil in (("fill", d.fill), ("found", d.found)):
+            sv = dict(saved.get(key) or {})
+            gb = QGroupBox(f"2. {soil.name}")
+            g = QFormLayout(gb)
+            spin(g, key + ".gamma", "γ หน่วยน้ำหนัก", 10, 25, sv.get("gamma", soil.gamma), 1, " kN/ลบ.ม.")
+            spin(g, key + ".c", "c แรงยึดเกาะ", 0, 300, sv.get("c", soil.c), 1, " kPa")
+            spin(g, key + ".phi", "φ มุมเสียดทาน", 0, 45, sv.get("phi", soil.phi), 1, "°")
+            left.addWidget(gb)
+        gb = QGroupBox("3. เกณฑ์")
+        g = QFormLayout(gb)
+        self.case = QComboBox()
+        for k, t, v in S.CASES:
+            self.case.addItem(f"{t}  FS ≥ {v:.1f}", k)
+        self.case.setCurrentIndex(max(0, self.case.findData(saved.get("case", "long"))))
+        g.addRow("กรณี", self.case)
+        left.addWidget(gb)
+        row = QHBoxLayout()
+        b = QPushButton("🔍 คำนวณ")
+        b.clicked.connect(lambda _=False: _safe(self, self.run))
+        row.addWidget(b)
+        self.apply_btn = QPushButton("ใช้ลาดที่แนะนำ")
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.clicked.connect(lambda _=False: _safe(self, self.apply_slope))
+        row.addWidget(self.apply_btn)
+        b = QPushButton("📄 PDF")
+        b.clicked.connect(lambda _=False: _safe(self, self.save_pdf))
+        row.addWidget(b)
+        left.addLayout(row)
+        left.addStretch(1)
+        right = QVBoxLayout()
+        lay.addLayout(right, 1)
+        self.view = SlopeView()
+        right.addWidget(self.view, 1)
+        from PySide6.QtWidgets import QTextBrowser
+        self.sheet = QTextBrowser()
+        right.addWidget(self.sheet, 1)
+        self.suggest = None
+        self.run()
+
+    def inputs(self):
+        from core import wanic_slope as S
+        v = {k: float(w.value()) for k, w in self.f.items()}
+        return S.SlopeInput(H=v["H"], b=v["b"], n=v["n"], D=v["D"], q=v["q"],
+                            zw=v["zw"] if self.wet.currentData() else None,
+                            fill=S.Soil("ดินถมคันทาง", v["fill.gamma"], v["fill.c"], v["fill.phi"]),
+                            found=S.Soil("ดินฐานราก", v["found.gamma"], v["found.c"], v["found.phi"]),
+                            case=self.case.currentData())
+
+    def run(self):
+        from core import wanic_slope as S
+        i = self.inputs()
+        self.res = S.analyse(i)
+        self.suggest = None if self.res.ok() else S.suggest_n(i)
+        self.apply_btn.setEnabled(bool(self.suggest))
+        self.apply_btn.setText(f"ใช้ลาด 1:{self.suggest:g}" if self.suggest else "ใช้ลาดที่แนะนำ")
+        self.view.show_result(self.res)
+        self.sheet.setHtml(S.report(self.res, self._project()))
+        self.panel.slope_design = {
+            "H": i.H, "b": i.b, "n": i.n, "D": i.D, "q": i.q, "zw": i.zw, "case": i.case,
+            "fill": {"gamma": i.fill.gamma, "c": i.fill.c, "phi": i.fill.phi},
+            "found": {"gamma": i.found.gamma, "c": i.found.c, "phi": i.found.phi},
+            "fs": {m: round(c.fs[m], 3) for m, c in self.res.crit.items() if c}}
+
+    def _project(self) -> str:
+        return str(((getattr(self.panel, "pave_design", None) or {}).get("info") or {}).get("project", ""))
+
+    def apply_slope(self):
+        if not self.suggest:
+            return
+        self.f["n"].setValue(self.suggest)
+        if "fill_hv" in self.panel.spins:
+            self.panel.spins["fill_hv"].setValue(self.suggest)
+        self.run()
+
+    def save_pdf(self, path=None):
+        from core import wanic_slope as S
+        if self.res is None:
+            self.run()
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "บันทึกรายการคำนวณ", "รายการคำนวณเสถียรภาพคันทาง.pdf",
+                                                  "PDF (*.pdf)")
+        if not path:
+            return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QTextDocument
+        img = self.view.grab().toImage()
+        doc = QTextDocument()
+        doc.addResource(QTextDocument.ImageResource, QUrl("slope"), img)
+        html = S.report(self.res, self._project())
+        i = html.index("<h3>4.")
+        doc.setHtml(html[:i] + "<p><img src='slope' width='620'></p>" + html[i:])
+        save_html_pdf(doc, path)
+        self.panel._flash(f"บันทึก {path} แล้ว")
 
 
 def save_html_pdf(doc, path: str):

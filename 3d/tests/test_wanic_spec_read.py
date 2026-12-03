@@ -56,3 +56,42 @@ def test_the_tab_and_the_building_take_them():
 def test_sheet_numbers_and_scale_from_a_title_block():
     code, scales = SR._code_scale([_t(0, 0, "S - 02"), _t(0, 0, "1: 100"), _t(0, 0, "19/10/59")])
     assert code == "S-02" and scales == [100]
+
+
+def test_each_footing_takes_the_size_written_at_its_column():
+    """ข4 (owner 3 Dec): the footing plan's sizes per column onto the building's footings, F1 the commonest."""
+    from core import wanic_rc as R
+    f = SR.parse({33: FOOT}, {33: "S-02"})
+    assert len(f["footing_at"]["value"]) == 5 and f["footing_at"]["page"] == 34
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [3.0], 1)
+    at = [(0.0, 0.0, 1.3, 1.3), (4.0, 0.0, 1.3, 1.3), (8.0, 0.0, 1.5, 1.5),
+          (0.05, 3.0, 0.9, 0.9), (4.0, 2.95, 1.3, 1.3), (8.0, 3.0, 0.9, 0.9)]
+    shifted = [(x + 0.4, y - 0.2, w, l) for x, y, w, l in at]      # the plan's frame off the building's
+    assert PP.apply_footing_marks(d, shifted) == 6
+    lib = B.library_of(d)
+    got = {}
+    for ft in B.elements(d)["footings"]:
+        m = B.node_mark(d, lib, ft["x"], ft["y"], "F")
+        got[(round(ft["x"], 1), round(ft["y"], 1))] = (m, lib[m]["w"])
+    assert got[(0.0, 0.0)] == ("F1", 1.3) and got[(8.0, 0.0)][1] == 1.5 and got[(8.0, 3.0)][1] == 0.9
+    assert sorted(m for m, _w in got.values()).count("F1") == 3
+
+
+def test_each_footing_size_takes_the_thickness_beside_its_section():
+    """ข1 (owner 3 Dec): «F1.30x1.30  1:20» under a footing section — its thickness is the dimension left of
+    the footing (written across or up the side); not the stump's widths above it; F1 takes its own."""
+    sec = [_t(195, 402, "F1.30x1.30", 100, 10), _t(325, 401, "1:20", 20, 10),
+           _t(80, 268, "0.25", 18, 9), _t(226, 190, "0.20", 18, 9), _t(80, 150, "1.50", 18, 9),
+           _t(673, 401, "F0.60x0.60", 100, 10), _t(804, 401, "1:20", 20, 10), _t(630, 275, "+0.20→", 10, 32)]
+    f = SR.parse({43: sec, 33: FOOT}, {43: "S-13", 33: "S-02"})
+    assert f["footing_t_by"]["value"] == {(1.3, 1.3): 0.25, (0.6, 0.6): 0.20}
+    assert f["footing_t"]["value"] == 0.25                        # 1.30×1.30 is the commonest size
+    assert SR.to_spec(f, {"footing": "100×100×35"})["footing"] == "130×130×25"
+    d = B.default_data()
+    from core import wanic_rc as R
+    R.apply_grid(d, [4.0], [3.0], 1)
+    PP.apply_footing_marks(d, [(0, 0, 1.3, 1.3), (4, 0, 1.3, 1.3), (0, 3, 0.6, 0.6), (4, 3, 1.3, 1.3)],
+                           thick=[(1.3, 1.3, 0.25), (0.6, 0.6, 0.2)])
+    lib = B.library_of(d)
+    assert (lib["F1"]["t"], lib["F2"]["w"], lib["F2"]["t"]) == (0.25, 0.6, 0.2)

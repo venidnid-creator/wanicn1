@@ -3419,7 +3419,7 @@ class PdfPlanDialog(QDialog):
         f = QFormLayout(w)
         self.spec = {}
         self.spec_extra = {}
-        self.spec_found = {}
+        self.spec_found = None              # None: not read yet (read on OK, ข3)
         # อ่านค่าจากแบบ (owner, 3 Dec «อ่านตั้งแต่เสาเข็มถึงหลังคา»): the sheets' own values put in the fields
         rd = QPushButton("🔎 อ่านค่าจากแบบ — เสาเข็ม ฐานราก ตอม่อ เสา คาน พื้น ระดับชั้น หลังคา")
         rd.setStyleSheet("QPushButton{background:#0F766E;color:white;font-weight:bold;padding:6px;border-radius:5px}")
@@ -3510,6 +3510,7 @@ class PdfPlanDialog(QDialog):
             box.setValue(int(100 * i / max(1, n)))
             QApplication.processEvents()
             return not box.wasCanceled()
+        before = [p.scale for p in self.pages]
         try:
             found = SR.read(self.path, self.pages, prog, ocr)
         except Exception as e:                           # noqa: BLE001 - said, never a crash
@@ -3519,6 +3520,20 @@ class PdfPlanDialog(QDialog):
             if box is not None:
                 box.close()
         self.spec_found = found
+        # ข6: a plan read at 1:100 whose title block (OCR) gives another scale — read again at that scale
+        redone = []
+        for i_, (p_, old_) in enumerate(zip(list(self.pages), before)):
+            if (abs(p_.scale - old_) > 1e-6 and not getattr(p_, "calibrated", False)
+                    and (p_.rooms or p_.floor is not None)):
+                new_ = p_.scale
+                p_.scale = old_
+                self.pages[i_] = self._PP.reread(self.path, p_, new_)
+                redone.append(f"หน้า {p_.index + 1} 1:{old_:g} → 1:{new_:g}")
+        if redone:
+            try:
+                self._show(self.listw.currentRow())
+            except Exception:                            # noqa: BLE001 - the view follows on the next pick
+                pass
         cur = self.spec_values()
         new = SR.to_spec(found, cur)
         for k_ in self._READ_KEYS:
@@ -3535,8 +3550,22 @@ class PdfPlanDialog(QDialog):
         for k_ in ("fc", "fy"):
             if k_ in found:
                 self.spec_extra[k_] = found[k_]["value"]
+        # ข4: each footing size at its column of the footing plan
+        at_txt = ""
+        if found.get("footing_at"):
+            try:
+                rel = self._PP.footing_labels(self.path, found["footing_at"]["page"] - 1,
+                                              found["footing_at"]["value"])
+            except Exception:                            # noqa: BLE001 - one size for all, as before
+                rel = []
+            if rel:
+                self.spec_extra["footing_at"] = rel
+                if found.get("footing_t_by"):
+                    self.spec_extra["footing_t_by"] = [(a, b, t) for (a, b), t in found["footing_t_by"]["value"].items()]
+                at_txt = (f"• ฐานรากรายตำแหน่ง: {len(rel)} ต้น "
+                          f"{len({(w, l) for _x, _y, w, l in rel})} ขนาด (หน้า {found['footing_at']['page']})")
         names = {"pile_b": "เสาเข็มขนาด", "pile_len": "เสาเข็มยาว", "footing_wl": "ฐานราก", "col": "เสา",
-                 "gb": "คานคอดิน", "b": "คาน", "rb": "คานหลังคา", "slab_t": "พื้นหนา", "floor_lift": "พื้นชั้น 1",
+                 "gb": "คานคอดิน", "b": "คาน", "footing_t": "ฐานรากหนา", "footing_t_by": "ความหนาฐานรากแต่ละขนาด", "rb": "คานหลังคา", "slab_t": "พื้นหนา", "floor_lift": "พื้นชั้น 1",
                  "floor_h": "ความสูงชั้น", "pitch": "ความชันหลังคา", "fc": "คอนกรีต fc′ (กก./ตร.ซม.)",
                  "fy": "เหล็ก fy (กก./ตร.ซม.)", "sections": "หน้าตัดคาน", "levels": "ระดับในรูปด้าน/รูปตัด"}
         lines = []
@@ -3545,14 +3574,18 @@ class PdfPlanDialog(QDialog):
                 v = found[k_]
                 pg = f" (หน้า {v['page']})" if v.get("page", 0) > 0 else ""
                 val = v["value"]
-                if k_ == "footing_wl" or k_ in ("sections", "levels"):
+                if k_ in ("footing_wl", "footing_t_by") or k_ in ("sections", "levels"):
                     val = v["text"]
                 lines.append(f"• {nm}: {val}{pg}")
+        if at_txt:
+            lines.append(at_txt)
         coded = sum(1 for p in self.pages if getattr(p, "code", ""))
         miss = [nm for k_, nm in (("pile_b", "เสาเข็ม"), ("footing_wl", "ฐานราก"), ("col", "เสา"),
                                   ("b", "คาน"), ("floor_h", "ความสูงชั้น")) if k_ not in found]
         head = (f"อ่านจากแบบได้ {len(lines)} รายการ · หมายเลขแผ่น {coded} แผ่น"
                 + ("" if O.available() else " · (เครื่องนี้ไม่มีตัวอ่าน OCR — อ่านได้เฉพาะแบบที่มีตัวอักษร)"))
+        if redone:
+            head += "\nอ่านแปลนใหม่ตามมาตราส่วนในหัวกระดาษ: " + ", ".join(redone)
         self.spec_lbl.setText(head + "\n" + "\n".join(lines)
                               + ("\nยังไม่พบในแบบ: " + ", ".join(miss) + " — ใช้ค่าในช่อง (ตรวจ/แก้ได้)" if miss else "")
                               + "\nช่องสีเขียว = ค่าที่อ่านจากแบบ ตรวจก่อนกด OK")
@@ -3591,7 +3624,29 @@ class PdfPlanDialog(QDialog):
         if not any(p.rooms and p.floor is not None for p in self.pages):
             QMessageBox.information(self, TITLE, "ยังไม่มีแผ่นแปลนพื้นที่เลือกเป็นชั้น — ติ๊ก ☑ แผ่นในแท็บ «📑 เลือกแผ่น» (หรือกด «✨ เลือกอัตโนมัติ») หรือลากห้องบนแบบก่อน")
             return
+        # ข3 (owner 3 Dec): the values read from the drawing without a press — once, before the build
+        if getattr(self, "spec_found", None) is None and self.auto_read_spec():
+            try:
+                self.read_spec()
+            except Exception:                            # noqa: BLE001 - the fields as they are
+                pass
+            # ข2: the rooms still called «ห้อง» named from the Thai written in them (lettering as lines)
+            from core import wanic_ocr as O
+            if O.thai_available():
+                for p_ in self.pages:
+                    if p_.floor is not None and p_.rooms and not getattr(p_, "has_text", False):
+                        try:
+                            self._PP.name_rooms_thai(self.path, p_)
+                        except Exception:                # noqa: BLE001 - the names as they are
+                            pass
         super().accept()
+
+    def auto_read_spec(self) -> bool:
+        """Read on OK when the user did not press «อ่านค่าจากแบบ»: always in the app; in a test only with
+        WANIC_SPEC_AUTO (the OCR takes a minute on a full set)."""
+        if os.environ.get("WANIC_OFFLINE"):
+            return bool(os.environ.get("WANIC_SPEC_AUTO"))
+        return True
 
     def _set_floor(self, _i):
         p = self.page()

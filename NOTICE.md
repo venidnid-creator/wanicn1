@@ -26,6 +26,8 @@ Copyright © 2569 (2026) **นายเวนิช ธัมมะวงษ์*
 - `3d/` — **IngeTrazo** 0.6.2.1 (ปรับตามต้นฉบับล่าสุด 15 พ.ย. 2569)
   Copyright © 2026 Marco Sumari Tellez และผู้ร่วมพัฒนา IngeTrazo
   https://github.com/ingelibre/ingetrazo
+- ตัวอ่านตัวอักษรจากภาพที่ติดมากับ WANICNSURVEY 3D: **RapidOCR** (Apache-2.0) และ **Tesseract OCR** พร้อมแบบจำลองภาษาไทย
+  (Apache-2.0, https://github.com/tesseract-ocr/tesseract) — ใช้ตามสัญญาอนุญาตเดิม
 
 รายชื่อผู้ร่วมพัฒนาเดิมอยู่ในไฟล์ `cad/AUTHORS` และ `3d/AUTHORS`
 

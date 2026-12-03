@@ -329,3 +329,93 @@ def test_auto_pick_takes_the_floor_plans_not_the_details():
     got = PP.auto_pick(pages)
     assert got == {10: 0, 11: 1}
     assert not PP.plan_like(pages[1]) and PP.plan_like(pages[2])
+
+
+def test_a_plan_read_at_the_wrong_scale_is_read_again_at_the_title_blocks(tmp_path):
+    """ข6 (owner 3 Dec): the title block (OCR) says another scale than the one the rooms were read at —
+    the page is read again, the rooms come out at their true size, the floor kept."""
+    f1 = [(0, 0, 4.0, 4.0, "LIVING"), (4.0, 0, 3.5, 4.0, "BED"), (0, 4.0, 4.0, 3.0, "KITCHEN")]
+    path = str(tmp_path / "plan.pdf")
+    _foreign_plan(path, [f1])
+    p = PP.read_page(path, 0, 200.0)
+    p.floor = 0
+    assert max(r["w"] for r in p.rooms) > 7.5                     # twice the size at the wrong scale
+    q = PP.reread(path, p, 100.0)
+    assert q.floor == 0 and q.scale == 100.0
+    assert sorted(round(r["w"], 2) for r in q.rooms) == [3.5, 4.0, 4.0]
+    r = PP.rescale(PP.read_page(path, 0, 200.0), 100.0)          # a traced page: scaled instead
+    assert sorted(round(x["w"], 1) for x in r.rooms) == [3.5, 4.0, 4.0]
+
+
+def test_ok_reads_the_values_and_rereads_a_plan_at_its_title_scale(tmp_path, monkeypatch):
+    """ข3 + ข6 (owner 3 Dec): OK without «อ่านค่าจากแบบ» reads the values once; the plan whose title block
+    gives another scale is read again at it before the building is made."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    monkeypatch.setenv("WANIC_SPEC_AUTO", "1")
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_spec_read as SR
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel, PdfPlanDialog
+    import tests.test_wanic_building as TB
+    f1 = [(0, 0, 4.0, 4.0, "LIVING"), (4.0, 0, 3.5, 4.0, "BED"), (0, 4.0, 4.0, 3.0, "KITCHEN")]
+    path = str(tmp_path / "plan.pdf")
+    _foreign_plan(path, [f1])
+    p = PP.read_page(path, 0, 200.0)                     # read at the wrong scale
+    p.floor = 0
+    calls = []
+
+    def fake(path_, pages, progress=None, ocr=None):
+        calls.append(1)
+        pages[0].scale = 100.0                           # what the title block says
+        return {"pile_len": {"value": 6.0, "page": 34, "text": "6.00"}}
+    monkeypatch.setattr(SR, "read", fake)
+    dlg = PdfPlanDialog(BuildingPanel(TB._App(Scene())), path, [p])
+    dlg.pages[0].floor = 0                               # picked as floor 1 in the sheet tab
+    dlg.accept()
+    assert calls == [1]
+    q = dlg.pages[0]
+    assert q.floor == 0 and q.scale == 100.0
+    assert sorted(round(r["w"], 2) for r in q.rooms) == [3.5, 4.0, 4.0]
+    assert dlg.spec_values()["pile_len"] == 6.0
+    dlg.accept()
+    assert calls == [1]                                  # once only
+
+
+def test_rooms_from_the_painted_spaces_snap_to_the_wall_and_column_lines():
+    """ข5 (owner 3 Dec «ขนาดห้องตรงแบบ»): the raster finds a room from wall face to wall face on a 5 cm grid —
+    its edges go to the wall centre / column lines, neighbours meet, the size is column to column."""
+    p = PP.Page(0)
+    p.columns = [(0.0, 0.0, 0.2), (4.0, 0.0, 0.2), (7.5, 0.0, 0.2), (0.0, 4.0, 0.2), (4.0, 4.0, 0.2), (7.5, 4.0, 0.2)]
+    p.walls = [PP.Wall("y", 4.0, 0.0, 4.0, 0.1)]
+    p.rooms = [{"name": "A", "x": 0.05, "y": 0.10, "w": 3.90, "d": 3.85},
+               {"name": "B", "x": 4.10, "y": 0.05, "w": 3.35, "d": 3.90}]
+    assert PP.snap_rooms(p) == 8
+    assert [(r["x"], r["y"], r["w"], r["d"]) for r in p.rooms] == [(0.0, 0.0, 4.0, 4.0), (4.0, 0.0, 3.5, 4.0)]
+
+
+def test_rooms_without_a_name_take_the_thai_written_in_them(monkeypatch):
+    """ข2 (owner 3 Dec «อ่านภาษาไทย»): what the Thai OCR read, put right against the room names, names the
+    rooms still called «ห้อง» — inside first, then a name just over a wall."""
+    assert PP.thai_word("ฑานอาหาร") == "ทานอาหาร" and PP.thai_word("ห้องน้า") == "ห้องน้ำ"
+    assert PP.thai_word("ดูแบบขยาย") == "" and PP.thai_word("1:100") == ""
+    import pymupdf
+    import tempfile, os
+    path = os.path.join(tempfile.mkdtemp(), "t.pdf")
+    doc = pymupdf.open()
+    doc.new_page(width=1000, height=700)
+    doc.save(path)
+    p = PP.Page(0)
+    p.rooms = [{"name": "ห้อง", "x": 0.0, "y": 0.0, "w": 4.0, "d": 4.0},
+               {"name": "ห้อง", "x": 4.0, "y": 0.0, "w": 1.2, "d": 2.0},
+               {"name": "LIVING", "x": 0.0, "y": 4.0, "w": 4.0, "d": 3.0}]
+    k = PP.PT_M * p.scale
+
+    def at(x, y, t):                                     # a line centred on building (x, y) m
+        px, py = x / k, 700 - y / k
+        return (px - 10, py - 4, px + 10, py + 4, t, 90.0)
+    lines = [at(2.0, 2.0, "ห้องนอน"), at(5.6, 1.0, "ห้องน้า"), at(2.0, 5.5, "ครัว"), at(2.0, 1.0, "ดูแบบขยาย")]
+    assert PP.name_rooms_thai(path, p, lines) == 2
+    assert [r["name"] for r in p.rooms] == ["ห้องนอน", "ห้องน้ำ", "LIVING"]

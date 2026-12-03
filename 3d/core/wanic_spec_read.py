@@ -148,6 +148,7 @@ def parse(toks: dict, code_of: dict | None = None) -> dict:
             found[key] = {"value": value, "page": idx + 1, "text": str(text)[:140], "_w": weight}
     foot = Counter()
     foot_at: dict = {}
+    foot_pos: dict = {}                                  # page → [(x, y on the page, w, l)]: each label's place
     levels = Counter()
     for idx, tk in toks.items():
         page_levels = []
@@ -159,6 +160,7 @@ def parse(toks: dict, code_of: dict | None = None) -> dict:
                 if 0.4 <= w <= 4.0 and 0.4 <= l_ <= 4.0:
                     foot[(w, l_)] += 1
                     foot_at.setdefault((w, l_), Counter())[(idx, u)] += 1
+                    foot_pos.setdefault(idx, []).append(((x0 + x1) / 2, (y0 + y1) / 2, w, l_))
             # piles: «I-0.18x0.18x6.00», «เข็ม … 0.15 ม. … 6.00 ม.», «ø0.25 … 12.00»
             m = re.search(r"I\s*-?\s*(0\.\d{2})\s*x\s*0\.\d{2}\s*x\s*(\d{1,2}\.\d{2})", U)
             if m:
@@ -190,6 +192,31 @@ def parse(toks: dict, code_of: dict | None = None) -> dict:
         if len(page_levels) >= 3:                       # an elevation / section: its levels
             for v in set(page_levels):
                 levels[v] += 1
+        # ข1: a footing's own section («F0.60x0.60  1:20»): its thickness is the dimension written up the
+        # side of the footing (a tall box), left of and above the title
+        for x0, y0, x1, y1, t, _c in tk:
+            fm = _FOOT.search(_norm(t).upper())
+            if not fm:
+                continue
+            cy = (y0 + y1) / 2
+            if not any(_SCALE.search(_norm(q[4]).replace(" ", "")) and 0 < q[0] - x1 < 60
+                       and abs((q[1] + q[3]) / 2 - cy) < 8 for q in tk):
+                continue
+            cx = (x0 + x1) / 2
+            best = None
+            for q in tk:                                 # written up the side or across, left of the footing
+                dm = re.fullmatch(r"\W*(\d\.\d{2})\W*", _norm(q[4]))
+                if not dm:
+                    continue
+                v = float(dm.group(1))
+                qx, qy = (q[0] + q[2]) / 2, (q[1] + q[3]) / 2
+                if 0.15 <= v <= 1.20 and x0 - 220 <= qx <= x0 + 10 and -260 <= qy - cy <= -10:
+                    d = abs(qx - cx) + abs(qy - cy)
+                    if best is None or d < best[0]:
+                        best = (d, v)
+            if best:
+                sz = (float(fm.group(1)), float(fm.group(2)))
+                found.setdefault("footing_t_by", {"value": {}, "page": idx + 1, "text": ""})["value"][sz] = best[1]
         # the sections: a mark titled with its scale («B1  1:20») under its drawing; the width written
         # across the top of the drawing, the depth written up its side (a tall box)
         for x0, y0, x1, y1, t, _c in tk:
@@ -236,6 +263,16 @@ def parse(toks: dict, code_of: dict | None = None) -> dict:
         put("footing_wl", (w, l_), idx, f"ใช้มากที่สุด {w:.2f}×{l_:.2f} ({k} จุด) · ทุกขนาด: {sizes}", 3)
         if len(foot) > 1:
             found["footing_sizes"] = {"value": sorted(foot), "page": idx + 1, "text": sizes}
+            # ข4: each size where it is on the footing plan (mapped to the columns by the importer)
+            found["footing_at"] = {"value": list(foot_pos.get(idx, [])), "page": idx + 1,
+                                   "text": f"{len(foot_pos.get(idx, []))} ตำแหน่ง"}
+    if found.get("footing_t_by"):
+        by = found["footing_t_by"]["value"]
+        main = found.get("footing_wl", {}).get("value")
+        t_ = by.get(tuple(main)) if main else Counter(by.values()).most_common(1)[0][0]
+        found["footing_t_by"]["text"] = ", ".join(f"F{a:.2f}x{b:.2f} หนา {v:.2f}" for (a, b), v in sorted(by.items()))
+        if t_:                                           # only the size it was read for (a big one is thicker)
+            put("footing_t", t_, found["footing_t_by"]["page"] - 1, found["footing_t_by"]["text"], 2)
     if levels:
         lv = sorted(levels)
         lift = [v for v in lv if 0.15 <= v <= 1.50]
@@ -269,5 +306,7 @@ def to_spec(found: dict, spec: dict) -> dict:
         w, l_ = found["footing_wl"]["value"]
         t = re.findall(r"\d+(?:\.\d+)?", str(spec.get("footing") or ""))
         tt = t[2] if len(t) >= 3 else "30"
+        if "footing_t" in found:                         # ข1: the thickness from the footing's own section
+            tt = f"{found['footing_t']['value'] * 100:g}"
         out["footing"] = f"{w * 100:g}×{l_ * 100:g}×{tt}"
     return out

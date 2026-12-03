@@ -234,6 +234,9 @@ def test_every_button_of_the_road_panel(tmp_path, monkeypatch):
     assert pdf and open(pdf[-1], "rb").read(5) == b"%PDF-"          # the A3 sheet set (+ its DXF)
     assert any(p.endswith(".dxf") and os.path.exists(p) for p in saved)
     assert any(p.endswith(".csv") and os.path.exists(p) for p in saved)
+    # ค5: the embankment's slope checked from the road's own highest fill, crest and fill slope
+    assert panel.slope_design and panel.slope_design["fs"]["bishop"] > 0
+    assert panel.slope_design["n"] == pytest.approx(panel.settings().fill_hv)
     _click_all(panel.results)
     assert not wanic_ui.LAST_ERROR
     assert any(p.endswith(".kml") and os.path.exists(p) for p in saved)
@@ -256,6 +259,7 @@ def test_every_button_of_the_road_panel(tmp_path, monkeypatch):
     again.load()
     assert again.pavement.currentData() == "drr-rc" and again.layer_rows() == panel.layer_rows()
     assert again.pave_summary and again.pave_summary["kind"] == "concrete"
+    assert again.slope_design == panel.slope_design
     assert len(again.shots) == len(panel.shots) and [c for p in again.pvis() for c in p] == pytest.approx(
         [c for p in panel.pvis() for c in p])
 
