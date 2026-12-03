@@ -24,6 +24,8 @@ import copy
 import re
 
 ADDED = "สร้างเพิ่มเติม ไม่มีในต้นฉบับ"
+FIXED = "ได้แก้ไขให้แล้ว (ต้นฉบับวางผิด)"
+SNAP_M = 0.50                   # an opening this near a room's edge is moved onto it; farther, it is removed
 TOL = 0.06
 _WET = re.compile(r"ห้องน้ำ|ส้วม|สุขา|ซักล้าง|WC|TOILET|BATH", re.I)
 _LIVE = re.compile(r"นอน|นั่งเล่น|รับแขก|ครัว|ทำงาน|พระ|อาหาร|อเนกประสงค์|BED|LIVING|KITCHEN|DINING|STUDY", re.I)
@@ -39,6 +41,7 @@ BOQ_KEYS = {
     "structure": ({3, 4}, r""),
     "elec": ({12}, r""),
     "sani": ({11}, r""),
+    "fix": ({8}, r"ประตู|หน้าต่าง|ช่องแสง|W\d|D\d"),
 }
 
 
@@ -140,6 +143,12 @@ def complete(d: dict, pages=None, roof_found: bool | None = None, source: str = 
                                      for o in src.get("openings") or []
                                      if not (o["type"] == "door" and _front_door(src, o))]
             note("floor", k, f"แปลนชั้น {k + 1}", f"ไม่มีแปลนชั้นนี้ในต้นฉบับ — ใช้ผังเดียวกับชั้น {k}")
+    # 1b. what the drawing put in the wrong place — corrected (owner, 3 Dec «สิ่งที่ยังไม่ได้ทำ ให้แก้ไข
+    #     และทำได้เลย โดยแจ้งในหมายเหตุว่า ได้แก้ไขให้แล้ว»)
+    for k, f in enumerate(floors):
+        rooms = f.get("rooms") or []
+        if rooms:
+            _fix_openings(k, f, rooms, note)
     # 2–4. doors and windows
     for k, f in enumerate(floors):
         rooms = f.get("rooms") or []
@@ -245,6 +254,90 @@ def complete(d: dict, pages=None, roof_found: bool | None = None, source: str = 
     return added
 
 
+def _nearest_edge(rooms, o):
+    """(distance, the point on the nearest room edge) for an opening."""
+    best = None
+    for r in rooms:
+        for ax, c, a, b in _edges(r):
+            u, v = (o["x"], o["y"]) if ax == "x" else (o["y"], o["x"])
+            uu = min(max(u, a), b)
+            dist = ((u - uu) ** 2 + (v - c) ** 2) ** 0.5
+            pt = (uu, c) if ax == "x" else (c, uu)
+            if best is None or dist < best[0]:
+                best = (dist, pt)
+    return best
+
+
+def _line_of(rooms, o):
+    """(axis, c, a, b): the stretch of wall (the union of the room edges on that line) the opening lies in."""
+    hits = []
+    for r in rooms:
+        for ax, c, a, b in _edges(r):
+            u, v = (o["x"], o["y"]) if ax == "x" else (o["y"], o["x"])
+            if abs(v - c) <= TOL * 2 and a - TOL <= u <= b + TOL:
+                hits.append((abs(v - c), ax, c, a, b))
+    if not hits:
+        return None
+    _dv, ax, c, lo, hi = min(hits)                      # the wall it lies on (near a corner: the nearer one)
+    grown = True
+    while grown:                                         # walls continue across the next room's edge
+        grown = False
+        for q in rooms:
+            for ax2, c2, a2, b2 in _edges(q):
+                if ax2 == ax and abs(c2 - c) <= TOL and a2 <= hi + TOL and b2 >= lo - TOL and \
+                        (a2 < lo - 1e-6 or b2 > hi + 1e-6):
+                    lo, hi = min(lo, a2), max(hi, b2)
+                    grown = True
+    return ax, c, lo, hi
+    return None
+
+
+def _fix_openings(k, f, rooms, note):
+    """Openings off the walls moved onto them (or removed), overlapping ones removed, ones running past the
+    wall's end pulled in, and an upper floor's door to the open air (no balcony) made a window."""
+    keep = []
+    kind_th = {"door": "ประตู", "window": "หน้าต่าง"}
+    for o in f.get("openings") or []:
+        what = f"{kind_th.get(o['type'], 'ช่องเปิด')} {o.get('style', '')} กว้าง {float(o.get('w') or 0):.2f} ม."
+        if not any(_on_edge(r, o) for r in rooms):
+            near = _nearest_edge(rooms, o)
+            if near and near[0] <= SNAP_M:
+                o["x"], o["y"] = round(near[1][0], 3), round(near[1][1], 3)
+                o["src"] = "fixed"
+                note("fix", k, what, f"ไม่อยู่บนแนวผนัง (ห่าง {near[0]:.2f} ม.) — ย้ายเข้าแนวผนังให้แล้ว", o.get("style"))
+            else:
+                note("fix", k, what, "ลอยอยู่นอกผนังทุกด้าน — ตัดออกให้แล้ว")
+                continue
+        line = _line_of(rooms, o)
+        if line:
+            ax, c, a, b = line
+            w = float(o.get("w") or 0.9)
+            if w > b - a - 0.2:
+                o["w"] = w = round(max(b - a - 0.2, 0.5), 2)
+                o["src"] = "fixed"
+                note("fix", k, what, f"กว้างกว่าผนัง — ลดเหลือ {w:.2f} ม. ให้แล้ว", o.get("style"))
+            u = o["x"] if ax == "x" else o["y"]
+            uu = min(max(u, a + 0.1 + w / 2), b - 0.1 - w / 2)
+            if abs(uu - u) > 1e-3:
+                if ax == "x":
+                    o["x"] = round(uu, 3)
+                else:
+                    o["y"] = round(uu, 3)
+                o["src"] = "fixed"
+                note("fix", k, what, f"เลยปลายผนัง — เลื่อนเข้ามา {abs(uu - u):.2f} ม. ให้แล้ว", o.get("style"))
+            clash = next((q for q in keep if (line == _line_of(rooms, q)) and
+                          abs(((q["x"] - o["x"]) if ax == "x" else (q["y"] - o["y"]))) <
+                          (float(q.get("w") or 0.9) + w) / 2 - 0.02), None)
+            if clash is not None:
+                note("fix", k, what, f"ซ้อนทับกับ{kind_th.get(clash['type'], 'ช่องเปิด')}อีกบาน — ตัดออกให้แล้ว")
+                continue
+        if k >= 1 and o["type"] == "door" and _front_door(f, o):
+            o.update(type="window", style="W1", w=min(float(o.get("w") or 0.9), 1.2), h=1.1, src="fixed")
+            note("fix", k, what, "ประตูชั้นบนเปิดออกภายนอกโดยไม่มีระเบียงรองรับ — เปลี่ยนเป็นหน้าต่างให้แล้ว", "W1")
+        keep.append(o)
+    f["openings"] = keep
+
+
 def _front_door(f, o) -> bool:
     """A door on an outside wall of the floor."""
     rooms = f.get("rooms") or []
@@ -257,14 +350,24 @@ def _front_door(f, o) -> bool:
 
 
 def report(added: list, source: str = "PDF") -> str:
-    """The message to the user: the file is incomplete, what was missing, what the program made."""
+    """The message to the user: the file is incomplete, what was missing, what the program made — and what the
+    file had in the wrong place, corrected."""
     if not added:
         return ""
-    lines = [f"ไฟล์ {source} ที่นำเข้ายังไม่สมบูรณ์ — โปรแกรมสร้างส่วนที่ขาดให้แล้ว {len(added)} รายการ:"]
-    for a in added:
-        fl = f"ชั้น {a['floor'] + 1}: " if a.get("floor") is not None else ""
-        lines.append(f"• {fl}{a['what']} — {a['detail']}")
-    lines.append(f"ทุกรายการมีหมายเหตุใน BOQ ว่า «{ADDED}» · แก้ไข ย้าย หรือลบได้ตามปกติ "
+    made = [a for a in added if a["kind"] != "fix"]
+    fixed = [a for a in added if a["kind"] == "fix"]
+    head = f"ไฟล์ {source} ที่นำเข้ายังไม่สมบูรณ์ — "
+    head += " · ".join(x for x in (f"สร้างส่วนที่ขาดให้แล้ว {len(made)} รายการ" if made else "",
+                                    f"แก้ไขส่วนที่วางผิดให้แล้ว {len(fixed)} รายการ" if fixed else "") if x)
+    lines = [head + ":"]
+    for title, group in (("ส่วนที่ขาด — สร้างเพิ่มเติม", made), ("ส่วนที่วางผิด — ได้แก้ไขให้แล้ว", fixed)):
+        if not group:
+            continue
+        lines.append(f"【{title}】")
+        for a in group:
+            fl = f"ชั้น {a['floor'] + 1}: " if a.get("floor") is not None else ""
+            lines.append(f"• {fl}{a['what']} — {a['detail']}")
+    lines.append(f"BOQ มีหมายเหตุ «{ADDED}» / «{FIXED}» ทุกรายการที่เกี่ยวข้อง · แก้ไข ย้าย หรือลบได้ตามปกติ "
                  "แล้วคำนวณโครงสร้าง ถอดแบบ ส่งออกแบบต่อได้ทั้งหมด")
     return "\n".join(lines)
 
@@ -289,11 +392,20 @@ def boq_notes(data, lines: list, notes: list) -> None:
         n = len(items)
         for ln in lines:
             if (cats is None or ln.get("cat") in cats) and rx.search(str(ln.get("desc") or "")):
-                tag = f"{ADDED} (" + ({"door": f"ประตู {n} ชุด", "window": f"หน้าต่าง/ช่องแสง {n} ชุด"}
-                                       .get(kind) or what) + ")"
+                if kind == "fix":
+                    tag = f"{FIXED} {n} รายการ"
+                else:
+                    tag = f"{ADDED} (" + ({"door": f"ประตู {n} ชุด", "window": f"หน้าต่าง/ช่องแสง {n} ชุด"}
+                                           .get(kind) or what) + ")"
                 if tag not in (ln.get("note") or ""):
                     ln["note"] = (ln["note"] + " · " if ln.get("note") else "") + tag
     src = ((data or {}).get("drawing_info") or {}).get("import_source") or "ต้นฉบับ"
-    notes.append(f"แบบ {src} ที่นำเข้าไม่สมบูรณ์ — รายการต่อไปนี้{ADDED}: " +
-                 " · ".join((f"ชั้น {a['floor'] + 1} " if a.get("floor") is not None else "") + a["what"]
-                            for a in added))
+    def where(a):
+        return (f"ชั้น {a['floor'] + 1} " if a.get("floor") is not None else "") + a["what"]
+    made = [a for a in added if a["kind"] != "fix"]
+    fixed = [a for a in added if a["kind"] == "fix"]
+    if made:
+        notes.append(f"แบบ {src} ที่นำเข้าไม่สมบูรณ์ — รายการต่อไปนี้{ADDED}: " + " · ".join(map(where, made)))
+    if fixed:
+        notes.append(f"แบบ {src} ที่นำเข้ามีส่วนที่วางผิด — {FIXED}: " +
+                     " · ".join(f"{where(a)} ({a['detail']})" for a in fixed))

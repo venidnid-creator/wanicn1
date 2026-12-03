@@ -6847,7 +6847,10 @@ class BuildingPanel(QWidget):
                 box.setInformativeText("\n".join(msg.split("\n")[1:]))
                 box.exec()
         n = sum(len(f["rooms"]) for f in d["floors"])
-        self.status.setText(("ไฟล์ไม่สมบูรณ์ — สร้างเพิ่ม %d รายการ (ดูหมายเหตุ BOQ) · " % len(added) if added else "") +
+        n_fix = sum(1 for a in added if a["kind"] == "fix")
+        head = " · ".join(x for x in ((f"สร้างเพิ่ม {len(added) - n_fix} รายการ" if len(added) > n_fix else ""),
+                                       (f"แก้ไขให้แล้ว {n_fix} รายการ" if n_fix else "")) if x)
+        self.status.setText((f"ไฟล์ไม่สมบูรณ์ — {head} (ดูหมายเหตุ BOQ) · " if added else "") +
                             f"นำเข้าแบบแปลน {kind}: {len(d['floors'])} ชั้น · {n} ห้อง — สร้างโมเดลแล้ว "
                             "คำนวณโครงสร้าง / BOQ / ส่งออกแบบ ได้ทันที (ความสูงชั้นและวัสดุตั้งได้ในแผงนี้)")
         return d

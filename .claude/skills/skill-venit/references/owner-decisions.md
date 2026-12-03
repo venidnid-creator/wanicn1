@@ -96,3 +96,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - PDF plans import into the model floor by floor, roof to piles; then every tool (calc, BOQ, drawings) works on it.
 - DXF and DWG plans import the same way as PDF (one button), straight to the 3-D model.
 - An imported drawing that leaves parts out: the program builds them, tells the user what the file lacked, and every BOQ line involved says «สร้างเพิ่มเติม ไม่มีในต้นฉบับ».
+- What an imported drawing has in the wrong place is corrected too, and the notes say «ได้แก้ไขให้แล้ว».

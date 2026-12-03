@@ -102,3 +102,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 2026.12.02.3 — run 47006324381 (not published): LandsMaps site plan + legal setbacks, round bent rebar with true 135° ties and no clashes, stepped porch-step bars, rafters meeting at the ridge, free beams sized on their own + calc-book page, grass ground layer, wiring on walls/columns, RTK figure.
 - 3 Dec (for 2026.12.03.1, not built yet): DXF/DWG plan import (`core/wanic_cadplan.py`): CAD drawings split per plan, rendered as calibrated PDF pages into the PDF import → 3-D model.
 - 3 Dec: incomplete-import filler (`core/wanic_import_fill.py`): doors, windows, front door, missing floors, stair, roof/structure/MEP notes; BOQ notes «สร้างเพิ่มเติม ไม่มีในต้นฉบับ».
+- 3 Dec: import corrections (`_fix_openings`): off-wall / overlapping / oversize / past-the-end openings, upper-floor doors to the open air → windows; BOQ «ได้แก้ไขให้แล้ว».
