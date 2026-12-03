@@ -62,6 +62,7 @@ class Page:
     openings: list = field(default_factory=list)        # {"type", "x", "y", "w", "h", "style"}
     fixtures: list = field(default_factory=list)        # sanitary / furniture: {"type" (catalog code), "x", "y", "dir"}
     elec: list = field(default_factory=list)            # {"type": light/switch/outlet/ac/panel, "x", "y"}
+    runs: list = field(default_factory=list)            # {"type": supply/drain/soil/vent/conduit, "pts": [[x, y], …]}
     stairs: list = field(default_factory=list)          # {"x", "y" (the middle), "dir" (up: 0 +x 1 +y 2 −x 3 −y), "w", "type"}
     texts: list = field(default_factory=list)            # (x, y, text)
     grid: dict = field(default_factory=dict)            # {"1": x, "A": y …}
@@ -510,19 +511,33 @@ def to_building(pages: list, data: dict | None = None, assign: dict | None = Non
     every floor moved so the shared anchor sits at the same place and the lowest room corner at (0, 0)."""
     from core import wanic_building as B
     d = data if data is not None else B.default_data()
-    plans = [p for p in pages if p.is_plan and p.floor is not None]
+    def has_items(p):
+        return bool(p.rooms or p.fixtures or p.elec or p.stairs or p.runs)
+    plans = [p for p in pages if has_items(p) and p.floor is not None]
     if assign:
-        plans = [p for p in pages if p.is_plan]
+        plans = [p for p in pages if has_items(p)]
         for p in plans:
             if p.index in assign:
                 p.floor = assign[p.index]
         plans = [p for p in plans if p.floor is not None]
-    if not plans:
+    # one floor, several sheets (the plan, its EE and SN sheets): the sheet with the most rooms gives the rooms,
+    # the others add only what was placed on them (points, fittings, runs) — lined up through each sheet's ⊕
+    by_floor: dict = {}
+    for p in plans:
+        by_floor.setdefault(p.floor, []).append(p)
+    rooms_of = {fl: max(ps, key=lambda q: len(q.rooms)) for fl, ps in by_floor.items()}
+    plans = [p for p in plans if p.rooms and rooms_of[p.floor] is p] + \
+        [p for p in plans if not (p.rooms and rooms_of[p.floor] is p)]
+    if not any(p.rooms for p in plans):
         raise ValueError("ไม่พบแปลนพื้นในไฟล์ PDF")
+    for p in plans:
+        if not (p.rooms and rooms_of[p.floor] is p) and not getattr(p, "ref", None):
+            raise ValueError(f"หน้า {p.index + 1} (งานระบบของชั้น {p.floor + 1}) ต้องคลิก ⊕ จุดกริด 1-A "
+                             "ให้ตรงกับหน้าแปลนพื้นของชั้นนั้น เพื่อวางจุดให้ตรงตำแหน่ง")
     n = max(p.floor for p in plans) + 1
     floors = [B.new_floor() for _ in range(n)]
-    anchors = {p.index: _anchor(p) for p in plans}
-    base = next(p for p in sorted(plans, key=lambda p: p.floor))
+    anchors = {p.index: (_anchor(p) if p.rooms else tuple(p.ref)) for p in plans}
+    base = next(p for p in sorted(plans, key=lambda p: p.floor) if p.rooms)
     bx, by = anchors[base.index]
     shifted = []
     for p in plans:
@@ -534,11 +549,12 @@ def to_building(pages: list, data: dict | None = None, assign: dict | None = Non
     k = 0
     for p, dx, dy in shifted:
         f = floors[p.floor]
-        for r in p.rooms:
+        main = bool(p.rooms) and rooms_of[p.floor] is p
+        for r in (p.rooms if main else []):
             k += 1
             f["rooms"].append({"id": f"pdf{k}", "name": r["name"], "x": round(r["x"] + dx - minx, 3),
                                "y": round(r["y"] + dy - miny, 3), "w": r["w"], "d": r["d"]})
-        for o in p.openings:
+        for o in (p.openings if main else []):
             k += 1
             f["openings"].append({"id": f"pdfo{k}", "type": o["type"], "style": o["style"],
                                   "x": round(o["x"] + dx - minx, 3), "y": round(o["y"] + dy - miny, 3),
@@ -552,6 +568,9 @@ def to_building(pages: list, data: dict | None = None, assign: dict | None = Non
             f.setdefault("stairs", []).append({"id": f"pdfs{k}", "x": round(st["x"] + dx - minx, 3),
                                                "y": round(st["y"] + dy - miny, 3), "dir": int(st["dir"]),
                                                "w": st["w"], "type": st.get("type", "straight")})
+        for rn in p.runs:
+            f.setdefault("runs", []).append({"type": rn["type"], "pts": [[round(x + dx - minx, 3), round(y + dy - miny, 3)]
+                                                                         for x, y in rn["pts"]]})
         for el in p.elec:
             f.setdefault("elec", []).append({"type": el["type"], "x": round(el["x"] + dx - minx, 3),
                                              "y": round(el["y"] + dy - miny, 3)})

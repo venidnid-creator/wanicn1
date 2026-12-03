@@ -399,8 +399,18 @@ def members(data, E=None):
     if g is not None:
         out.append((g, "light_out"))
     out += install_members(data, E, plan(data, E))
+    from core import wanic_runs as RN                    # แนวท่อ/สายตามแบบ (item 3): a kind traced replaces its own
+    done = RN.traced(data)
+    if done & {"supply"}:
+        out = [(g, k) for g, k in out if k != "pipe_supply"]
+    if done & {"drain", "soil"}:
+        out = [(g, k) for g, k in out if not (k == "pipe_drain" and
+                                              (("น้ำทิ้ง" in g.name and "drain" in done) or
+                                               ("โสโครก" in g.name and "soil" in done)))]
     from core import wanic_wiring as WR                  # สายไฟร้อยท่อเดินลอย (ไม่สกัดผนัง)
-    out += WR.members(data, E)
+    if "conduit" not in done:
+        out += WR.members(data, E)
+    out += RN.members(data, E)
     return out
 
 
@@ -1915,12 +1925,18 @@ def bill(data, E, add, labour) -> None:
     wets = [r for r in rooms if r["kind"] == "wet"]
     kitchens = [r for r in rooms if r["kind"] == "kitchen"]
     points = n_fx + len(kitchens) + 2                    # + ก๊อกสนาม 2 จุด
+    from core import wanic_runs as RN
+    run_len = RN.lengths(data)
     if points:
         supply = points * 3.0 + perim / 2 + 10.0
+        sup_basis = f"{points} จุด × 3 ม. + ท่อเมนรอบอาคาร {perim / 2:.1f} ม. + จากมาตรวัด 10 ม."
+        if "supply" in run_len:                         # traced on the SN sheets: measured
+            supply = run_len["supply"] * 1.05 + points * RN.RUN_TYPES["supply"][3]
+            sup_basis = (f"วัดแนวท่อตามแบบ {run_len['supply']:.2f} ม. × 1.05 + ท่อขึ้นจุดใช้น้ำ {points} × "
+                         f"{RN.RUN_TYPES['supply'][3]:g} ม.")
         add(g, "ท่อประปา PVC ชั้น 13.5 ขนาด Ø ½\" พร้อมข้อต่อ", supply, "ม.",
             mat_key="ท่อ PVC ประปา ½\" ชั้น 13.5 (รวมข้อต่อ)", lab=lab("3.8", "1/2"),
-            basis=f"{points} จุด × 3 ม. + ท่อเมนรอบอาคาร {perim / 2:.1f} ม. + จากมาตรวัด 10 ม.",
-            ref=f"มยผ. 1201 · {W480} 3.8")
+            basis=sup_basis, ref=f"มยผ. 1201 · {W480} 3.8")
         add(g, "ประตูน้ำ/สต๊อปวาล์ว Ø ½\"", points, "ชุด", mat_key="สต๊อปวาล์ว ½\"",
             lab=lab("3.11", "STOP VALVE"), basis="1 ชุดต่อจุดใช้น้ำ", ref=f"{W480} 3.11")
         add(g, "ก๊อกสนาม Ø ½\"", 2, "ชุด", mat_key="ก๊อกสนาม ½\"",
@@ -1928,17 +1944,26 @@ def bill(data, E, add, labour) -> None:
         add(g, "มาตรวัดน้ำ Ø ½\" พร้อมประตูน้ำ", 1, "ชุด", mat_key="มาตรวัดน้ำ ½\"",
             lab=lab("3.12", "Dia 1/2"), basis="1 ชุดต่ออาคาร", ref=f"{W480} 3.12")
     drains = n_fx - wcs + len(kitchens)
-    if drains > 0:
-        add(g, "ท่อน้ำทิ้ง PVC ชั้น 8.5 ขนาด Ø 2\" พร้อมข้อต่อ", drains * 3.0 + 6.0, "ม.",
+    def measured(kind, n_pts, auto_q, auto_basis):
+        if kind not in run_len:
+            return auto_q, auto_basis
+        drop = RN.RUN_TYPES[kind][3]
+        return (run_len[kind] * 1.05 + n_pts * drop,
+                f"วัดแนวท่อตามแบบ {run_len[kind]:.2f} ม. × 1.05" + (f" + ท่อลงจุด {n_pts} × {drop:g} ม." if drop else ""))
+    if drains > 0 or "drain" in run_len:
+        q_, b_ = measured("drain", drains, drains * 3.0 + 6.0, f"{drains} จุด × 3 ม. + 6 ม. ถึงบ่อพัก")
+        add(g, "ท่อน้ำทิ้ง PVC ชั้น 8.5 ขนาด Ø 2\" พร้อมข้อต่อ", q_, "ม.",
             mat_key="ท่อ PVC 2\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 2\""),
-            basis=f"{drains} จุด × 3 ม. + 6 ม. ถึงบ่อพัก", ref=f"{W480} 3.7")
-    if wcs:
-        add(g, "ท่อโสโครก PVC ชั้น 8.5 ขนาด Ø 4\" พร้อมข้อต่อ", wcs * 3.0 + 4.0, "ม.",
+            basis=b_, ref=f"{W480} 3.7")
+    if wcs or "soil" in run_len:
+        q_, b_ = measured("soil", wcs, wcs * 3.0 + 4.0, f"{wcs} โถ × 3 ม. + 4 ม. ถึงถังบำบัด")
+        add(g, "ท่อโสโครก PVC ชั้น 8.5 ขนาด Ø 4\" พร้อมข้อต่อ", q_, "ม.",
             mat_key="ท่อ PVC 4\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 4\""),
-            basis=f"{wcs} โถ × 3 ม. + 4 ม. ถึงถังบำบัด", ref=f"{W480} 3.7")
-        add(g, "ท่ออากาศ PVC Ø 1½\"", wcs * 4.0, "ม.",
+            basis=b_, ref=f"{W480} 3.7")
+        q_, b_ = measured("vent", 0, wcs * 4.0, f"{wcs} โถ × 4 ม.")
+        add(g, "ท่ออากาศ PVC Ø 1½\"", q_, "ม.",
             mat_key="ท่อ PVC 1½\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 1 1/2"),
-            basis=f"{wcs} โถ × 4 ม.", ref=f"มยผ. 1201 · {W480} 3.7")
+            basis=b_, ref=f"มยผ. 1201 · {W480} 3.7")
     if wets:
         add(g, "ตะแกรงกันกลิ่น ฟลอร์เดรน (FD) Ø 2\"", len(wets), "ชุด",
             mat_key="ฟลอร์เดรนกันกลิ่น 2\"", lab=lab("3.13", "Dia 2\""),
@@ -2024,10 +2049,19 @@ def bill(data, E, add, labour) -> None:
             "ม.", mat_key=f"สาย THW {sz} ตร.มม.", lab=lab("4.22", f"{sz} sq"),
             basis=f"{cnt} วงจร × 15 ม. × 3 เส้น (L N G): " + ", ".join(names[:6]),
             ref=f"วสท. 2001 วงจรเฉพาะ · {W480} 4.22")
-    add(g, WR.CONDUIT, lay["length"] * 1.05 + dedicated, "ม.",
-        mat_key="ท่อ EMT 1/2 นิ้ว", lab=lab("4.44", "20 mm"),
-        basis=f"วัดแนวท่อในโมเดล {lay['length']:.1f} ม. × 1.05 (ต่อท่อ/ตัดเศษ) + วงจรเฉพาะ {dedicated:.0f} ม. "
-              "— เดินลอยบนผิวผนัง/ฝ้า ไม่สกัดผนัง", ref=f"วสท. 2001 · {W480} 4.44")
+    from core import wanic_runs as RN
+    rl = RN.lengths(data)
+    if "conduit" in rl:                                  # traced on the EE sheets: measured, a drop to each point
+        n_dev = lights + switches + outlets
+        add(g, WR.CONDUIT, rl["conduit"] * 1.05 + n_dev * RN.RUN_TYPES["conduit"][3] + dedicated, "ม.",
+            mat_key="ท่อ EMT 1/2 นิ้ว", lab=lab("4.44", "20 mm"),
+            basis=f"วัดแนวท่อตามแบบไฟฟ้า {rl['conduit']:.2f} ม. × 1.05 + ท่อลงจุด {n_dev} × "
+                  f"{RN.RUN_TYPES['conduit'][3]:g} ม. + วงจรเฉพาะ {dedicated:.0f} ม.", ref=f"วสท. 2001 · {W480} 4.44")
+    else:
+        add(g, WR.CONDUIT, lay["length"] * 1.05 + dedicated, "ม.",
+            mat_key="ท่อ EMT 1/2 นิ้ว", lab=lab("4.44", "20 mm"),
+            basis=f"วัดแนวท่อในโมเดล {lay['length']:.1f} ม. × 1.05 (ต่อท่อ/ตัดเศษ) + วงจรเฉพาะ {dedicated:.0f} ม. "
+                  "— เดินลอยบนผิวผนัง/ฝ้า ไม่สกัดผนัง", ref=f"วสท. 2001 · {W480} 4.44")
     add(g, "กิ๊บจับท่อ EMT ½\" (Saddle) พร้อมพุกและสกรู", lay["clips"], "ตัว",
         mat_key="กิ๊บจับท่อ EMT 1/2 นิ้ว", basis="ทุก 1.00 ม. และสองข้างของทุกจุดเลี้ยว",
         ref="วสท. 2001 การยึดท่อ", note=unlisted)

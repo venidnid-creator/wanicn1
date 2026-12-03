@@ -235,3 +235,81 @@ def test_a_five_storey_set_comes_back_floor_by_floor(tmp_path):
         assert [(o["type"], round(o["x"], 2), round(o["y"], 2)) for o in g["openings"]] == [("door", 4.0, 2.0)]
     E = B.elements(got)
     assert E["n"] == 5 and len({e["floor"] for e in E["stairs"]}) == 4
+
+
+def test_one_symbol_placed_finds_its_copies_on_every_floor(tmp_path):
+    """Owner, 3 Dec, item 2 «อ่านสัญลักษณ์อัตโนมัติ»: a lamp symbol (a circle with a cross) placed once is found
+    wherever the drawing repeats it, on every page chosen as a floor, and turned copies too."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel, PdfPlanDialog
+    import tests.test_wanic_building as TB
+    doc = pymupdf.open()
+    spots = [[(300, 300), (420, 300), (300, 420)], [(350, 350), (500, 360)]]
+    for page_spots in spots:
+        pg = doc.new_page(width=1190, height=842)
+        sh = pg.new_shape()
+        sh.draw_rect(pymupdf.Rect(200, 200, 700, 600))
+        for (x, y) in page_spots:                        # the lamp block: a circle, a cross, a tick
+            sh.draw_circle(pymupdf.Point(x, y), 5)
+            sh.draw_line(pymupdf.Point(x - 5, y), pymupdf.Point(x + 5, y))
+            sh.draw_line(pymupdf.Point(x, y - 5), pymupdf.Point(x, y + 5))
+            sh.draw_line(pymupdf.Point(x + 5, y), pymupdf.Point(x + 8, y + 3))
+        sh.draw_circle(pymupdf.Point(600, 500), 9)       # another symbol: not a lamp
+        sh.finish(width=0.3)
+        sh.commit()
+    path = str(tmp_path / "lamps.pdf")
+    doc.save(path)
+    dlg = PdfPlanDialog(BuildingPanel(TB._App(Scene())), path, PP.read(path))
+    for p, fl in zip(dlg.pages, (0, 1)):
+        p.floor = fl
+    dlg.listw.setCurrentRow(0)
+    dlg.add_elec((300.0, 300.0), "light", like=True)
+    assert len(dlg.pages[0].elec) == 3 and len(dlg.pages[1].elec) == 2
+    assert all(e["type"] == "light" for p in dlg.pages for e in p.elec)
+
+
+def test_runs_traced_on_a_systems_sheet_replace_the_automatic_ones(tmp_path):
+    """Owner, 3 Dec, item 3: the pipe and conduit runs traced on the SN/EE sheet of a floor (its own page, lined up
+    through grid 1-A) — measured into the BOQ and drawn in the model in place of the program's own routes."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from core import wanic_mep as M, wanic_quantities as Q
+    from plugins.wanic_building import BuildingPanel, PdfPlanDialog
+    import tests.test_wanic_building as TB
+    doc = pymupdf.open()
+    for _ in range(2):
+        doc.new_page(width=1190, height=842).draw_rect(pymupdf.Rect(200, 200, 600, 500), width=0.3)
+    path = str(tmp_path / "plan_and_sn.pdf")
+    doc.save(path)
+    dlg = PdfPlanDialog(BuildingPanel(TB._App(Scene())), path, PP.read(path))
+    dlg.listw.setCurrentRow(0)
+    p0 = dlg.page()
+    k, H = dlg.k(p0), dlg.view.H
+
+    def pt(x, y):
+        return (x / k, H - y / k)
+    dlg.set_ref(pt(5.0, 3.0))
+    dlg.grid_x.setText("3.00")
+    dlg.grid_y.setText("2.50")
+    dlg.room_name.setCurrentText("ห้องน้ำ")
+    dlg.add_room(dlg.view.snapped(dlg.view.to_w(*pt(5.0, 3.0))), dlg.view.snapped(dlg.view.to_w(*pt(8.0, 5.5))))
+    dlg.add_fixture(pt(5.5, 5.2), "WC1", like=False)
+    # the SN sheet: the same floor, its ⊕ on grid 1-A two metres further right on the paper
+    dlg.listw.setCurrentRow(1)
+    p1 = dlg.page()
+    p1.floor = 0
+    dlg.set_ref(pt(7.0, 3.0))
+    dlg.run_kind.setCurrentIndex(dlg.run_kind.findData("supply"))
+    for q in ((7.2, 3.2), (10.0, 3.2), (10.0, 5.0)):
+        dlg.run_point(pt(*q))
+    assert dlg.run_end() and p1.runs[0]["pts"] == [[7.2, 3.2], [10.0, 3.2], [10.0, 5.0]]
+    d = PP.to_building(dlg.pages, B.default_data(), dlg.assign())
+    f0 = d["floors"][0]
+    assert len(f0["rooms"]) == 1 and f0["runs"][0]["pts"] == [[0.2, 0.2], [3.0, 0.2], [3.0, 2.0]]
+    kinds = [k_ for _g, k_ in M.members(d)]
+    assert "run_supply" in kinds and "pipe_supply" not in kinds
+    line = next(ln for ln in Q.compute(d)["lines"] if ln["desc"].startswith("ท่อประปา PVC"))
+    assert "วัดแนวท่อตามแบบ 4.60" in line["basis"]

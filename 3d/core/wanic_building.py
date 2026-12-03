@@ -437,7 +437,7 @@ ROLE_KIND = {"F": "footing", "PC": "stump", "C": "column"}
 
 
 def new_floor() -> dict:
-    return {"rooms": [], "openings": [], "stairs": [], "fixtures": [], "elec": []}
+    return {"rooms": [], "openings": [], "stairs": [], "fixtures": [], "elec": [], "runs": []}
 
 
 def default_data() -> dict:
@@ -454,7 +454,8 @@ def stacked(data):
             out.append({"rooms": f.get("rooms") or [],
                         "openings": f.get("openings") or [],
                         "stairs": f.get("stairs") or [],
-                        "fixtures": f.get("fixtures") or [], "elec": f.get("elec") or [], "src": i})
+                        "fixtures": f.get("fixtures") or [], "elec": f.get("elec") or [],
+                        "runs": f.get("runs") or [], "src": i})
         else:
             skipped += 1
     # Empty floors above the last used one are not "skipped" — just unused.

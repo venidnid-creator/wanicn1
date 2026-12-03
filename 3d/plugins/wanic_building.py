@@ -3104,7 +3104,8 @@ class PdfPlanDialog(QDialog):
     TOOLS = (("room", "▭ ห้อง (ลากมุมถึงมุม)"), ("door", "🚪 ประตู"), ("window", "🪟 หน้าต่าง"),
              ("scale", "📏 ตั้งมาตราส่วน (คลิก 2 จุด)"), ("ref", "⊕ จุดกริด 1-A (จุดอ้างอิงชั้น)"),
              ("elec", "💡 ไฟฟ้า (คลิกตามสัญลักษณ์ในแบบ)"), ("fixture", "🚽 สุขภัณฑ์ / เฟอร์นิเจอร์"),
-             ("stair", "🪜 บันได (ลากจากขั้นแรกไปทางขึ้น)"))
+             ("stair", "🪜 บันได (ลากจากขั้นแรกไปทางขึ้น)"),
+             ("run", "〰 แนวท่อ/สาย (คลิกทีละจุด คลิกขวาจบเส้น)"))
     ELEC = (("light", "ดวงโคม"), ("switch", "สวิตช์"), ("outlet", "เต้ารับ (ปลั๊ก)"), ("ac", "เครื่องปรับอากาศ"),
             ("panel", "ตู้คอนซูมเมอร์"))
     #: a mark on the picture for each kind
@@ -3177,6 +3178,19 @@ class PdfPlanDialog(QDialog):
             self.fx_kind.addItem(f"{k_} {v[0][:34]}", k_)
         row.addWidget(self.fx_kind, 1)
         tl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("แนวท่อ/สาย"))
+        from core import wanic_runs as RN
+        self.run_kind = QComboBox()
+        for k_, v in RN.RUN_TYPES.items():
+            self.run_kind.addItem(v[0], k_)
+        row.addWidget(self.run_kind, 1)
+        tl.addLayout(row)
+        self.auto_like = QCheckBox("🔎 วางที่สัญลักษณ์แบบเดียวกันทุกหน้าที่เป็นชั้นให้อัตโนมัติ")
+        self.auto_like.setChecked(True)
+        self.auto_like.setToolTip("วาง 1 จุดบนสัญลักษณ์ในแบบ (ดวงโคม ปลั๊ก สุขภัณฑ์ …) แล้วโปรแกรมหาสัญลักษณ์ที่เหมือนกัน "
+                                  "ทุกตำแหน่ง ทุกมุมหมุน ในหน้าที่เลือกเป็นชั้น แล้ววางให้ — คลิกขวาลบตัวที่ไม่ต้องการ")
+        tl.addWidget(self.auto_like)
         row = QHBoxLayout()
         row.addWidget(QLabel("กว้างประตู/หน้าต่าง"))
         self.open_w = _spin(0.4, 4.0, 0.9, 0.05, 2)
@@ -3292,7 +3306,8 @@ class PdfPlanDialog(QDialog):
         return self.pages[i] if 0 <= i < len(self.pages) else None
 
     def assign(self) -> dict:
-        return {p.index: p.floor for p in self.pages if p.rooms}
+        return {p.index: p.floor for p in self.pages
+                if p.rooms or p.elec or p.fixtures or p.stairs or p.runs}
 
     def accept(self):
         if not any(p.rooms and p.floor is not None for p in self.pages):
@@ -3315,7 +3330,7 @@ class PdfPlanDialog(QDialog):
         fl = "ไม่ใช้" if p.floor is None else f"ชั้น {p.floor + 1}"
         self.listw.item(i).setText(f"หน้า {p.index + 1}: {fl} · ห้อง {len(p.rooms)} · ประตู {doors} · "
                                    f"หน้าต่าง {len(p.openings) - doors} · ไฟฟ้า {len(p.elec)} · "
-                                   f"สุขภัณฑ์/เฟอร์นิเจอร์ {len(p.fixtures)} · บันได {len(p.stairs)}"
+                                   f"สุขภัณฑ์/เฟอร์นิเจอร์ {len(p.fixtures)} · บันได {len(p.stairs)} · แนวท่อ/สาย {len(p.runs)}"
                                    + (" · ภาพสแกน" if p.raster else ""))
         self.scale_lbl.setText(f"1:{p.scale:,.1f}" + ("" if getattr(p, "calibrated", False) or p.rooms else
                                                       " (ยังไม่ได้ตั้ง — ใช้ «ตั้งมาตราส่วน»)"))
@@ -3393,6 +3408,33 @@ class PdfPlanDialog(QDialog):
                            "w": round(w, 2), "h": 2.0 if kind == "door" else 1.1})
         self._refresh_line()
 
+    def run_point(self, pt):
+        """One more point of the run being traced (a new run on the first)."""
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        cur = getattr(self, "_run", None)
+        if cur is None or cur.get("page") is not p:
+            cur = {"page": p, "type": self.run_kind.currentData(), "pts": []}
+            self._run = cur
+        if cur["pts"]:                                   # square to the last point, as pipes are laid
+            lx, ly = cur["pts"][-1]
+            if abs(x - lx) < abs(y - ly) * 0.27:
+                x = lx
+            elif abs(y - ly) < abs(x - lx) * 0.27:
+                y = ly
+        cur["pts"].append([round(x, 3), round(y, 3)])
+        self.view.update()
+
+    def run_end(self):
+        """The run being traced finished (right click): kept when it has two points or more."""
+        cur = getattr(self, "_run", None)
+        self._run = None
+        if cur and len(cur["pts"]) >= 2:
+            cur["page"].runs.append({"type": cur["type"], "pts": cur["pts"]})
+            self._refresh_line()
+            return True
+        return False
+
     def add_stair(self, a, b, kind=None):
         """A stair dragged over its symbol from the first step towards the way up: its middle, the way up,
         its width (the drag's short side); a long narrow one straight, a squat one two flights (U)."""
@@ -3410,30 +3452,87 @@ class PdfPlanDialog(QDialog):
                          "w": round(min(max(w, 0.8), 2.0), 2), "type": typ})
         self._refresh_line()
 
-    def add_elec(self, pt, kind=None):
+    def add_elec(self, pt, kind=None, like=None):
         p = self.page()
+        kind = kind or self.elec_kind.currentData()
         x, y = self.to_m(p, *pt)
-        p.elec.append({"type": kind or self.elec_kind.currentData(), "x": round(x, 3), "y": round(y, 3)})
+        self._put(p, "elec", kind, x, y)
+        if self.auto_like.isChecked() if like is None else like:
+            self._find_like(p, pt, "elec", kind, 0.25)
         self._refresh_line()
 
-    def add_fixture(self, pt, code=None):
+    def add_fixture(self, pt, code=None, like=None):
         """A fitting / piece of furniture at the symbol's middle; it stands against the room's nearest wall
         (along it), as the model places them."""
         p = self.page()
+        code = code or self.fx_kind.currentData()
         x, y = self.to_m(p, *pt)
+        self._put(p, "fixture", code, x, y)
+        if self.auto_like.isChecked() if like is None else like:
+            spec = CAT.SANITARY.get(code) or CAT.DECOR.get(code)
+            size = max(float(spec[3]), float(spec[4])) if spec and code in CAT.SANITARY else \
+                max(float(spec[1]), float(spec[2])) if spec else 0.6
+            self._find_like(p, pt, "fixture", code, min(max(0.55 * size, 0.25), 1.3))
+        self._refresh_line()
+
+    def _put(self, p, what, kind, x, y) -> bool:
+        """One item on page ``p`` (building metres) unless the same kind is already there."""
+        lst = p.elec if what == "elec" else p.fixtures
+        if any(it["type"] == kind and math.hypot(it["x"] - x, it["y"] - y) < 0.25 for it in lst):
+            return False
+        if what == "elec":
+            lst.append({"type": kind, "x": round(x, 3), "y": round(y, 3)})
+            return True
         r = next((r for r in p.rooms if r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["d"]), None)
         dir_ = 0
         if r is not None:
             dy_ = min(y - r["y"], r["y"] + r["d"] - y)
             dx_ = min(x - r["x"], r["x"] + r["w"] - x)
             dir_ = 0 if dy_ <= dx_ else 1                    # its long side along the nearer wall
-        p.fixtures.append({"type": code or self.fx_kind.currentData(), "x": round(x, 3), "y": round(y, 3),
-                           "dir": dir_})
-        self._refresh_line()
+        lst.append({"type": kind, "x": round(x, 3), "y": round(y, 3), "dir": dir_})
+        return True
+
+    def _segs(self, p):
+        """The page's line pieces, read once (item 2: «อ่านสัญลักษณ์อัตโนมัติ»)."""
+        from core import wanic_pdfsym as SY
+        cache = self.__dict__.setdefault("_sym_cache", {})
+        if p.index not in cache:
+            cache[p.index] = SY.Index(SY.page_segments(self.path, p.index))
+        return cache[p.index]
+
+    def _find_like(self, p, pt, what, kind, radius_m):
+        """The symbol under the point as a template; the same symbol everywhere on this page and on every page
+        chosen as a floor — each copy gets the same item."""
+        from core import wanic_pdfsym as SY
+        k0 = self.k(p)
+        tpl = SY.template(self._segs(p), pt[0], pt[1], radius_m / k0)
+        if len(tpl) < 3:
+            self.info.setText("ไม่พบเส้นของสัญลักษณ์ตรงจุดที่วาง — วางเฉพาะจุดนี้")
+            return 0
+        n = 0
+        pages = [q for q in self.pages if q is p or (q.floor is not None and not q.raster)]
+        import pymupdf
+        with pymupdf.open(self.path) as doc:
+            heights = {q.index: doc[q.index].rect.height for q in pages}
+        for q in pages:
+            Hq = heights[q.index]
+            for (x, y, _th) in SY.find_like(self._segs(q), tpl, 0.85):
+                kq = self.k(q)
+                n += self._put(q, what, kind, x * kq, (Hq - y) * kq)
+        self.info.setText(f"🔎 พบสัญลักษณ์เดียวกันอีก {n} ตำแหน่ง ใน {len(pages)} หน้า — วางให้แล้ว (คลิกขวาลบที่ไม่ใช่)")
+        return n
 
     def remove_at(self, pt):
         p = self.page()
         x, y = self.to_m(p, *pt)
+        for rn in list(p.runs):                             # a run under the pointer
+            for (ax, ay), (bx, by) in zip(rn["pts"], rn["pts"][1:]):
+                L2 = (bx - ax) ** 2 + (by - ay) ** 2 or 1e-9
+                t = max(0.0, min(1.0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L2))
+                if math.hypot(x - ax - (bx - ax) * t, y - ay - (by - ay) * t) <= 0.15:
+                    p.runs.remove(rn)
+                    self._refresh_line()
+                    return
         for lst in (p.elec, p.fixtures, p.stairs):        # the small things first
             for it in list(lst):
                 if math.hypot(it["x"] - x, it["y"] - y) <= (0.6 if lst is p.stairs else 0.3):
@@ -3527,6 +3626,8 @@ class PdfPlanDialog(QDialog):
             o["w"] = round(o["w"] * f, 2) if o.get("auto") else o["w"]
         for it in p.elec + p.fixtures + p.stairs:
             it["x"], it["y"] = round(it["x"] * f, 3), round(it["y"] * f, 3)
+        for rn in p.runs:
+            rn["pts"] = [[round(x_ * f, 3), round(y_ * f, 3)] for x_, y_ in rn["pts"]]
         if getattr(p, "ref", None):
             p.ref = (p.ref[0] * f, p.ref[1] * f)
         p.scale = new
@@ -3704,6 +3805,17 @@ class _PdfTraceView(QWidget):
             qp.setBrush(Qt.NoBrush)
             qp.setPen(QPen(QColor(80, 40, 0), 1))
             qp.drawText(QRectF(c.x() - 9, c.y() - 7, 18, 14), Qt.AlignCenter, self.dlg.MARK.get(el["type"], "?"))
+        from core import wanic_runs as RN
+        runs = list(p.runs) + ([getattr(self.dlg, "_run")] if getattr(self.dlg, "_run", None) and
+                               self.dlg._run.get("page") is p else [])
+        for rn in runs:
+            col = RN.RUN_TYPES[rn["type"]][2]
+            qp.setPen(QPen(QColor(int(col[0] * 255), int(col[1] * 255), int(col[2] * 255)), 3))
+            pts_ = [W(x_, y_) for x_, y_ in rn["pts"]]
+            for a_, b_ in zip(pts_, pts_[1:]):
+                qp.drawLine(a_, b_)
+            if pts_:
+                qp.drawText(pts_[0] + QPointF(4, -4), RN.LABEL[rn["type"]])
         for st in p.stairs:
             c = W(st["x"], st["y"])
             qp.setPen(QPen(QColor(120, 60, 200), 2))
@@ -3754,7 +3866,11 @@ class _PdfTraceView(QWidget):
             self._pan = (e.position(), QPointF(self.off))
             return
         if e.button() == Qt.RightButton:
-            self.dlg.remove_at(self.to_pt(e.position()))
+            if self.dlg.tool() == "run" and getattr(self.dlg, "_run", None):
+                self.dlg.run_end()                         # right click ends the run being traced
+            else:
+                self.dlg.remove_at(self.to_pt(e.position()))
+            self.update()
             return
         if e.button() != Qt.LeftButton:
             return
@@ -3766,6 +3882,8 @@ class _PdfTraceView(QWidget):
             self.dlg.add_elec(self.to_pt(e.position()))        # where the symbol is, not snapped to lines
         elif t == "fixture":
             self.dlg.add_fixture(self.to_pt(e.position()))
+        elif t == "run":
+            self.dlg.run_point(pt)
         elif t == "ref":
             self.dlg.set_ref(pt)
         else:
