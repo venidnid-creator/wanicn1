@@ -122,7 +122,8 @@ def read_page(path: str, index: int, scale: float | None = None) -> Page:
     pg_ = Page(index)
     with pymupdf.open(path) as doc:
         pg = doc[index]
-        H = pg.rect.height
+        H = pg.rect.height                               # the page as shown (rotated pages turned upright)
+        Mrot = pg.rotation_matrix
         raw = pg.get_text("dict")
         texts_pt = []
         for b in raw.get("blocks") or []:
@@ -130,16 +131,20 @@ def read_page(path: str, index: int, scale: float | None = None) -> Page:
                 t = clean("".join(s.get("text", "") for s in ln.get("spans") or []))
                 if not t:
                     continue
-                x0, y0, x1, y1 = ln["bbox"]
+                x0, y0, x1, y1 = pymupdf.Rect(ln["bbox"]) * Mrot
                 size = max((s.get("size", 0) for s in ln.get("spans") or []), default=0)
                 texts_pt.append(((x0 + x1) / 2, (y0 + y1) / 2, t, size))
         drawings = pg.get_drawings()
     pg_.scale = float(scale or _scale_of([(x, y, t) for x, y, t, _s in texts_pt]))
     k = PT_M * pg_.scale
 
-    def P(x, y):
+    def Q(x, y):                                         # shown-page points → building metres
         return (x * k, (H - y) * k)
-    pg_.texts = [(*P(x, y), t) for x, y, t, _s in texts_pt]
+
+    def P(x, y):                                         # stored (unrotated) points → building metres
+        q = pymupdf.Point(x, y) * Mrot
+        return Q(q.x, q.y)
+    pg_.texts = [(*Q(x, y), t) for x, y, t, _s in texts_pt]
     big = sorted(texts_pt, key=lambda q: -q[3])
     pg_.title = next((t for _x, _y, t, _s in big if "แปลน" in t or "PLAN" in t.upper()), big[0][2] if big else "")
     pg_.floor = _floor_of(pg_.title)
@@ -159,7 +164,7 @@ def read_page(path: str, index: int, scale: float | None = None) -> Page:
                 pts_l.append((P(it[1].x, it[1].y), P(it[2].x, it[2].y)))
             elif it[0] == "re":
                 r = it[1]
-                pts_l += _rect_edges(P(r.x0, r.y0), P(r.x1, r.y1))
+                pts_l += _rect_edges(P(r.x0, r.y0), P(r.x1, r.y1)) if Mrot.is_rectilinear else []
             elif it[0] == "qu":
                 q = it[1]
                 pts_l += _rect_edges(P(q.ul.x, q.ul.y), P(q.lr.x, q.lr.y))
@@ -183,6 +188,7 @@ def read_page(path: str, index: int, scale: float | None = None) -> Page:
     pg_.walls, thin = _walls(segs)
     pg_.grid = _grid(pg_.texts, arcs)
     _openings_and_rooms(pg_, arcs, thin)
+    pg_.is_auto = bool(pg_.rooms)
     if not pg_.rooms and not pg_.raster:
         pg_.notes.append("ไม่พบห้องในหน้านี้ (ไม่ใช่แปลนพื้น หรือผนังไม่ได้เขียนเป็นเส้นคู่)")
     return pg_
@@ -458,7 +464,13 @@ def _on_room_edge(r, x, y, tol=0.06) -> bool:
 def read(path: str, scale: float | None = None) -> list:
     """Every page read; the plan pages (with rooms) in floor order — a page's «ชั้น N» first, else its order."""
     pages = [read_page(path, i, scale) for i in range(page_count(path))]
-    plans = [p for p in pages if p.is_plan]
+    # a page takes a floor by itself only when its title says it is a plan (else it waits to be chosen:
+    # a structural or detail sheet can close a few «rooms» of lines too)
+    for p in pages:
+        if p.is_plan and not re.search(r"แปลน|PLAN", p.title or "", re.I):
+            p.floor = None
+            p.notes.append("ไม่พบชื่อแปลนในหน้านี้ — เลือกชั้นเองถ้าเป็นแปลนพื้น")
+    plans = [p for p in pages if p.is_plan and (re.search(r"แปลน|PLAN", p.title or "", re.I))]
     free = iter(range(len(plans) + 10))
     used = {p.floor for p in plans if p.floor is not None}
     for p in plans:
@@ -473,7 +485,9 @@ def read(path: str, scale: float | None = None) -> list:
 
 def _anchor(p: Page):
     """A point every floor shares: the first grid lines (1 / A) where there are bubbles, else the lower-left
-    column, else the lower-left room corner."""
+    column, else the lower-left room corner — or the point clicked on the page as the floors' reference."""
+    if getattr(p, "ref", None):
+        return tuple(p.ref)
     nums = sorted((t for t in p.grid if t.isdigit()), key=int)
     lets = sorted(t for t in p.grid if t.isalpha())
     if nums and lets:
@@ -493,8 +507,9 @@ def to_building(pages: list, data: dict | None = None, assign: dict | None = Non
     every floor moved so the shared anchor sits at the same place and the lowest room corner at (0, 0)."""
     from core import wanic_building as B
     d = data if data is not None else B.default_data()
-    plans = [p for p in pages if p.is_plan]
+    plans = [p for p in pages if p.is_plan and p.floor is not None]
     if assign:
+        plans = [p for p in pages if p.is_plan]
         for p in plans:
             if p.index in assign:
                 p.floor = assign[p.index]
@@ -541,6 +556,7 @@ def summary(pages: list) -> list:
             out.append(f"หน้า {p.index + 1}: {p.title[:30] or '—'} — ไม่ใช่แปลนพื้น (ข้าม)")
         else:
             doors = sum(1 for o in p.openings if o["type"] == "door")
-            out.append(f"หน้า {p.index + 1}: {p.title[:30]} → ชั้น {p.floor + 1} · มาตราส่วน 1:{p.scale:g} · "
+            fl = "ยังไม่เลือกชั้น" if p.floor is None else f"ชั้น {p.floor + 1}"
+            out.append(f"หน้า {p.index + 1}: {p.title[:30]} → {fl} · มาตราส่วน 1:{p.scale:g} · "
                        f"ห้อง {len(p.rooms)} · ประตู {doors} · หน้าต่าง {len(p.openings) - doors} · เสา {len(p.columns)}")
     return out

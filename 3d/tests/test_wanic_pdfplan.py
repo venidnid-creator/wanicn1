@@ -97,3 +97,50 @@ def test_a_scanned_page_says_it_cannot_be_read(tmp_path):
     assert not p.is_plan and p.notes
     with pytest.raises(ValueError):
         PP.to_building(PP.read(path))
+
+
+def test_tracing_on_a_page_that_cannot_be_read(tmp_path):
+    """A sheet whose lettering is outlines (or a scan): the grid typed from the drawing's dimension chain,
+    grid 1-A clicked, rooms dragged roughly — they land on the grid exactly; calibration rescales them."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel, PdfPlanDialog
+    import tests.test_wanic_building as TB
+    doc = pymupdf.open()
+    pg = doc.new_page(width=1190, height=842)
+    pg.draw_rect(pymupdf.Rect(200, 200, 600, 500), width=0.3)            # a few lines, no text
+    path = str(tmp_path / "outlined.pdf")
+    doc.save(path)
+    panel = BuildingPanel(TB._App(Scene()))
+    pages = PP.read(path)
+    dlg = PdfPlanDialog(panel, path, pages)
+    dlg.listw.setCurrentRow(0)
+    p = dlg.page()
+    k, H = dlg.k(p), dlg.view.H
+
+    def pt(x, y):
+        return (x / k, H - y / k)
+    dlg.set_ref(pt(5.0, 3.0))
+    dlg.grid_x.setText("3.50 3.00")
+    dlg.grid_y.setText("4.00 2.20")
+
+    def drag(x0, y0, x1, y1, name):
+        dlg.room_name.setCurrentText(name)
+        a = dlg.view.snapped(dlg.view.to_w(*pt(x0, y0)))
+        b = dlg.view.snapped(dlg.view.to_w(*pt(x1, y1)))
+        dlg.add_room(a, b)
+    drag(5.13, 2.9, 8.38, 7.08, "ห้องนอน")                # a sloppy hand, ±12 cm
+    drag(8.6, 3.1, 11.4, 6.9, "ห้องน้ำ")
+    assert [(r["name"], r["w"], r["d"]) for r in p.rooms] == [("ห้องนอน", 3.5, 4.0), ("ห้องน้ำ", 3.0, 4.0)]
+    dlg.open_w.setValue(0.8)
+    dlg.add_opening(pt(8.5, 5.0), "door")
+    assert p.openings and abs(p.openings[0]["x"] - 8.5) < 1e-6
+    dlg.edit_at(pt(6.0, 4.0), ("ห้องนอนใหญ่", 3.5, 4.0))
+    assert p.rooms[0]["name"] == "ห้องนอนใหญ่"
+    d = PP.to_building(dlg.pages, B.default_data(), dlg.assign())
+    assert sorted((r["name"], r["x"], r["y"], r["w"], r["d"]) for r in d["floors"][0]["rooms"]) == \
+        sorted([("ห้องน้ำ", 3.5, 0.0, 3.0, 4.0), ("ห้องนอนใหญ่", 0.0, 0.0, 3.5, 4.0)])
+    # a known dimension clicked: everything traced keeps its place on the paper at the new scale
+    dlg.calibrate(pt(5.0, 3.0), pt(8.5, 3.0), metres=7.0)
+    assert abs(p.scale - 200.0) < 1e-6 and p.rooms[0]["w"] == 7.0

@@ -20,6 +20,7 @@ import json
 import os
 
 import math
+import re
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
@@ -3094,109 +3095,535 @@ class SiteLotDialog(QDialog):
 
 
 class PdfPlanDialog(QDialog):
-    """What was read from each page of the plan PDF — floor by floor, a picture of the page with the rooms
-    found drawn over it — and which page is which floor (or left out)."""
+    """นำเข้าแบบแปลน PDF (owner, 3 Dec): each page with what was read from it drawn over its picture, which page is
+    which floor, and — where a page could not be read by itself (lettering drawn as outlines, a scanned sheet) —
+    tracing over it: the scale from one known dimension, the rooms dragged corner to corner (snapping to the
+    drawing's own lines), the doors and windows clicked on the rooms' edges, a reference point shared by the
+    floors. Every room and opening can be removed with a right click and traced again."""
+
+    TOOLS = (("room", "▭ ห้อง (ลากมุมถึงมุม)"), ("door", "🚪 ประตู"), ("window", "🪟 หน้าต่าง"),
+             ("scale", "📏 ตั้งมาตราส่วน (คลิก 2 จุด)"), ("ref", "⊕ จุดกริด 1-A (จุดอ้างอิงชั้น)"))
 
     def __init__(self, panel, path, pages, parent=None):
         super().__init__(parent or panel)
-        from PySide6.QtWidgets import QListWidget, QScrollArea
+        from PySide6.QtWidgets import QButtonGroup, QListWidget, QRadioButton
         from core import wanic_pdfplan as PP
-        self.setWindowTitle("นำเข้าแบบแปลน PDF — แยกชั้น")
-        self.resize(1100, 720)
+        self.setWindowTitle("นำเข้าแบบแปลน PDF — แยกชั้น · ลากผังบนแบบ")
+        self.resize(1320, 820)
         self.path, self.pages = path, pages
+        self._PP = PP
         root = QHBoxLayout(self)
         left = QVBoxLayout()
         root.addLayout(left, 2)
-        left.addWidget(QLabel("หน้าในไฟล์ — เลือกชั้นของแต่ละหน้า (ไม่ใช้ = ข้าม)"))
+        left.addWidget(QLabel("หน้าในไฟล์ (เลือกหน้าเพื่อดู/ลากผัง)"))
         self.listw = QListWidget()
         left.addWidget(self.listw, 1)
-        self.combos = {}
-        form = QFormLayout()
-        left.addLayout(form)
-        plans = [p for p in pages if p.is_plan]
-        nfl = max([p.floor for p in plans] + [len(plans) - 1, 0]) + 1
-        for p, line in zip(pages, PP.summary(pages)):
-            self.listw.addItem(line)
-            if not p.is_plan:
-                continue
-            cb = QComboBox()
-            cb.addItem("ไม่ใช้", None)
-            for k in range(max(nfl, 1) + 1):
-                cb.addItem(f"ชั้น {k + 1}", k)
-            cb.setCurrentIndex(max(cb.findData(p.floor), 0))
-            self.combos[p.index] = cb
-            form.addRow(f"หน้า {p.index + 1}", cb)
-        self.scale = QComboBox()
-        for v in (50, 75, 100, 125, 150, 200):
-            self.scale.addItem(f"1:{v}", float(v))
-        sc = plans[0].scale if plans else 100.0
-        self.scale.setCurrentIndex(max(self.scale.findData(float(sc)), 0))
-        self.scale.currentIndexChanged.connect(self._rescale)
-        form.addRow("มาตราส่วนแบบ", self.scale)
-        note = QLabel("ผนัง = เส้นคู่ · ประตู/หน้าต่างจากช่องว่างในผนัง ป/น หรือวงเปิดประตู · ห้องเป็นสี่เหลี่ยมตามแนวผนัง "
-                      "(ห้องรูปตัว L แบ่งเป็นหลายห้อง) · ภาพสแกนอ่านไม่ได้ · ตรวจภาพด้านขวาก่อนกดตกลง")
-        note.setWordWrap(True)
-        left.addWidget(note)
+        f = QFormLayout()
+        left.addLayout(f)
+        self.floor_cb = QComboBox()
+        self.floor_cb.addItem("ไม่ใช้", None)
+        for k in range(6):
+            self.floor_cb.addItem(f"ชั้น {k + 1}", k)
+        self.floor_cb.currentIndexChanged.connect(self._set_floor)
+        f.addRow("หน้านี้เป็น", self.floor_cb)
+        self.scale_lbl = QLabel("")
+        f.addRow("มาตราส่วน", self.scale_lbl)
+        tb = QGroupBox("เครื่องมือลากผัง")
+        tl = QVBoxLayout(tb)
+        self.tool_group = QButtonGroup(self)
+        for i, (key, text) in enumerate(self.TOOLS):
+            rb = QRadioButton(text)
+            rb.setProperty("tool", key)
+            self.tool_group.addButton(rb, i)
+            tl.addWidget(rb)
+            if key == "room":
+                rb.setChecked(True)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ชื่อห้อง"))
+        self.room_name = QComboBox()
+        self.room_name.setEditable(True)
+        self.room_name.addItems(list(B.ROOM_NAMES) if hasattr(B, "ROOM_NAMES") else
+                                ["ห้องนั่งเล่น", "ห้องนอน", "ห้องน้ำ", "ห้องครัว", "ห้องรับประทานอาหาร", "ห้องเก็บของ",
+                                 "ระเบียง", "ที่จอดรถ", "บันได", "ห้องอเนกประสงค์"])
+        row.addWidget(self.room_name, 1)
+        tl.addLayout(row)
+        # กริดตามแบบ: the dimension chain of the drawing typed in, from grid 1 / A (the point ⊕ clicked)
+        self.grid_x = QLineEdit()
+        self.grid_x.setPlaceholderText("ระยะกริดแนวนอน 1→2→3 เช่น 3.50 3.00")
+        self.grid_y = QLineEdit()
+        self.grid_y.setPlaceholderText("ระยะกริดแนวตั้ง A→B→C เช่น 1.50 4.00 2.20 3.00")
+        for w_ in (self.grid_x, self.grid_y):
+            w_.textChanged.connect(lambda _t: self.view.update())
+            tl.addWidget(w_)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("กว้างประตู/หน้าต่าง"))
+        self.open_w = _spin(0.4, 4.0, 0.9, 0.05, 2)
+        row.addWidget(self.open_w)
+        tl.addLayout(row)
+        hint = QLabel("ล้อเมาส์ = ซูม · ปุ่มกลาง/Shift+ลาก = เลื่อน · คลิกขวา = ลบห้อง/ช่องเปิดที่ชี้ · "
+                      "จุดที่ลากดูดเข้าเส้นของแบบเอง")
+        hint.setWordWrap(True)
+        tl.addWidget(hint)
+        left.addWidget(tb)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        left.addWidget(self.info)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("สร้างโมเดล 3 มิติ")
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         left.addWidget(bb)
-        self.view = QLabel()
-        self.view.setAlignment(Qt.AlignCenter)
-        sa = QScrollArea()
-        sa.setWidget(self.view)
-        sa.setWidgetResizable(True)
-        root.addWidget(sa, 3)
+        self.view = _PdfTraceView(self)
+        root.addWidget(self.view, 4)
+        for line in PP.summary(pages):
+            self.listw.addItem(line)
         self.listw.currentRowChanged.connect(self._show)
         first = next((i for i, p in enumerate(pages) if p.is_plan), 0)
         self.listw.setCurrentRow(first)
 
-    def assign(self) -> dict:
-        return {i: cb.currentData() for i, cb in self.combos.items()}
+    # ---- state -------------------------------------------------------------------------------
+    def tool(self) -> str:
+        b = self.tool_group.checkedButton()
+        return b.property("tool") if b is not None else "room"
 
-    def _rescale(self):
-        from core import wanic_pdfplan as PP
-        v = self.scale.currentData()
-        self.pages = [PP.read_page(self.path, p.index, v) if p.is_plan else p for p in self.pages]
-        self._show(self.listw.currentRow())
+    def page(self):
+        i = self.listw.currentRow()
+        return self.pages[i] if 0 <= i < len(self.pages) else None
+
+    def assign(self) -> dict:
+        return {p.index: p.floor for p in self.pages if p.rooms}
+
+    def accept(self):
+        if not any(p.rooms and p.floor is not None for p in self.pages):
+            QMessageBox.information(self, TITLE, "ยังไม่มีหน้าที่เลือกเป็นชั้น — เลือก «หน้านี้เป็น ชั้น …» หรือลากห้องบนแบบก่อน")
+            return
+        super().accept()
+
+    def _set_floor(self, _i):
+        p = self.page()
+        if p is not None:
+            p.floor = self.floor_cb.currentData()
+            self._refresh_line()
+
+    def _refresh_line(self):
+        p = self.page()
+        if p is None:
+            return
+        i = self.listw.currentRow()
+        doors = sum(1 for o in p.openings if o["type"] == "door")
+        fl = "ไม่ใช้" if p.floor is None else f"ชั้น {p.floor + 1}"
+        self.listw.item(i).setText(f"หน้า {p.index + 1}: {fl} · ห้อง {len(p.rooms)} · ประตู {doors} · "
+                                   f"หน้าต่าง {len(p.openings) - doors}" + (" · ภาพสแกน" if p.raster else ""))
+        self.scale_lbl.setText(f"1:{p.scale:,.1f}" + ("" if getattr(p, "calibrated", False) or p.rooms else
+                                                      " (ยังไม่ได้ตั้ง — ใช้ «ตั้งมาตราส่วน»)"))
+        notes = [n for n in p.notes if not (p.rooms and n.startswith("ไม่พบห้อง"))]
+        self.info.setText("\n".join(notes[-2:]))
+        self.view.update()
 
     def _show(self, i):
-        """The page as a picture, the rooms read from it outlined and named over it."""
-        from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
-        if not 0 <= i < len(self.pages):
+        p = self.page()
+        if p is None:
             return
-        p = self.pages[i]
+        self.floor_cb.blockSignals(True)
+        self.floor_cb.setCurrentIndex(max(self.floor_cb.findData(p.floor), 0))
+        self.floor_cb.blockSignals(False)
+        self.view.load(self.path, p)
+        self._refresh_line()
+
+    # ---- edits from the view (shown-page points) -----------------------------------------------------
+    def k(self, p) -> float:
+        return self._PP.PT_M * p.scale
+
+    def to_m(self, p, x, y):
+        return x * self.k(p), (self.view.H - y) * self.k(p)
+
+    def add_room(self, a, b):
+        p = self.page()
+        (x0, y0), (x1, y1) = self.to_m(p, *a), self.to_m(p, *b)
+        x0, x1 = sorted((x0, x1))
+        y0, y1 = sorted((y0, y1))
+        if x1 - x0 < 0.5 or y1 - y0 < 0.5:
+            return
+        name = self.room_name.currentText().strip() or "ห้อง"
+        if not getattr(p, "is_auto", False):
+            # traced by hand: the edges on 5 cm from the first room's corner (drawings are dimensioned so),
+            # and onto an edge of a room already traced when within 12 cm — rooms meet line on line
+            o = (p.rooms[0]["x"], p.rooms[0]["y"]) if p.rooms else (x0, y0)
+            ex = sorted({v for r in p.rooms for v in (r["x"], r["x"] + r["w"])})
+            ey = sorted({v for r in p.rooms for v in (r["y"], r["y"] + r["d"])})
+
+            gxs, gys = self.grid_lines()
+            ex = sorted(set(ex) | set(gxs))
+            ey = sorted(set(ey) | set(gys))
+
+            def fix(v, org, edges):
+                near = min(edges, key=lambda e: abs(e - v), default=None)
+                if near is not None and abs(near - v) <= 0.12:
+                    return near
+                return org + round((v - org) / 0.05) * 0.05
+            x0, x1 = fix(x0, o[0], ex), fix(x1, o[0], ex)
+            y0, y1 = fix(y0, o[1], ey), fix(y1, o[1], ey)
+        p.rooms.append({"name": name, "x": round(x0, 3), "y": round(y0, 3),
+                        "w": round(x1 - x0, 3), "d": round(y1 - y0, 3)})
+        if p.floor is None:
+            used = {q.floor for q in self.pages if q is not p and q.rooms}
+            p.floor = next(k for k in range(20) if k not in used)
+            self._show(self.listw.currentRow())
+        self._refresh_line()
+
+    def add_opening(self, pt, kind):
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        best = None
+        for r in p.rooms:                                   # the nearest room edge
+            x0, y0, x1, y1 = r["x"], r["y"], r["x"] + r["w"], r["y"] + r["d"]
+            for ex, ey, d_ in ((min(max(x, x0), x1), y0, abs(y - y0)), (min(max(x, x0), x1), y1, abs(y - y1)),
+                               (x0, min(max(y, y0), y1), abs(x - x0)), (x1, min(max(y, y0), y1), abs(x - x1))):
+                if best is None or d_ < best[2]:
+                    best = (ex, ey, d_)
+        if best is None or best[2] > 0.6:
+            self.info.setText("คลิกให้ใกล้ขอบห้อง (ลากห้องก่อน)")
+            return
+        w = self.open_w.value() if kind == "door" or self.open_w.value() != 0.9 else 1.2
+        style = ("D1" if w >= 0.85 else "D2" if w >= 0.75 else "D3") if kind == "door" else "W1"
+        p.openings.append({"type": kind, "style": style, "x": round(best[0], 3), "y": round(best[1], 3),
+                           "w": round(w, 2), "h": 2.0 if kind == "door" else 1.1})
+        self._refresh_line()
+
+    def remove_at(self, pt):
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        for o in list(p.openings):
+            if math.hypot(o["x"] - x, o["y"] - y) <= max(o["w"] / 2, 0.3):
+                p.openings.remove(o)
+                self._refresh_line()
+                return
+        for r in reversed(list(p.rooms)):
+            if r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["d"]:
+                p.rooms.remove(r)
+                self._refresh_line()
+                return
+
+    def edit_at(self, pt, values=None):
+        """Double click on a room: its name and its exact size typed from the drawing's dimensions (the left
+        and bottom edges stay)."""
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        r = next((r for r in reversed(p.rooms) if r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["d"]),
+                 None)
+        if r is None:
+            return
+        if values is None:
+            dlg = QDialog(self)
+            dlg.setWindowTitle("แก้ไขห้อง")
+            fl = QFormLayout(dlg)
+            nm = QLineEdit(r["name"])
+            ww = _spin(0.5, 50.0, r["w"], 0.05, 2)
+            dd = _spin(0.5, 50.0, r["d"], 0.05, 2)
+            fl.addRow("ชื่อห้อง", nm)
+            fl.addRow("กว้าง (ตามแบบ)", ww)
+            fl.addRow("ลึก (ตามแบบ)", dd)
+            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            fl.addRow(bb)
+            if dlg.exec() != QDialog.Accepted:
+                return
+            values = (nm.text().strip() or r["name"], ww.value(), dd.value())
+        r["name"], r["w"], r["d"] = values[0], round(float(values[1]), 3), round(float(values[2]), 3)
+        self._refresh_line()
+
+    def grid_lines(self):
+        """(xs, ys) of the typed grid in building metres from the page's ⊕ point, or ([], [])."""
+        p = self.page()
+        ref = getattr(p, "ref", None)
+        if not ref:
+            return [], []
+
+        def run(text, start):
+            out = [start]
+            for t in re.split(r"[\s,;]+", text.strip()):
+                try:
+                    v = float(t)
+                except ValueError:
+                    continue
+                if v > 0:
+                    out.append(out[-1] + v)
+            return out if len(out) > 1 else []
+        return run(self.grid_x.text(), ref[0]), run(self.grid_y.text(), ref[1])
+
+    def set_ref(self, pt):
+        p = self.page()
+        p.ref = self.to_m(p, *pt)
+        self._refresh_line()
+
+    def calibrate(self, a, b, metres=None):
+        """Two points of a known dimension → the page's scale; what was traced keeps its place on the paper."""
+        p = self.page()
+        d_pt = math.dist(a, b)
+        if d_pt < 3:
+            return
+        if metres is None:
+            from PySide6.QtWidgets import QInputDialog
+            metres, ok = QInputDialog.getDouble(self, "ตั้งมาตราส่วน", "ระยะจริงระหว่าง 2 จุด (ม.) เช่น กริด 1–3:",
+                                                3.0, 0.1, 500.0, 2)
+            if not ok:
+                return
+        new = metres / (d_pt * self._PP.PT_M)
+        f = new / p.scale
+        for r in p.rooms:
+            for k_ in ("x", "y", "w", "d"):
+                r[k_] = round(r[k_] * f, 3)
+        for o in p.openings:
+            for k_ in ("x", "y"):
+                o[k_] = round(o[k_] * f, 3)
+            o["w"] = round(o["w"] * f, 2) if o.get("auto") else o["w"]
+        if getattr(p, "ref", None):
+            p.ref = (p.ref[0] * f, p.ref[1] * f)
+        p.scale = new
+        p.calibrated = True
+        # the same scale for the other pages not set by hand (one set, one scale)
+        for q in self.pages:
+            if q is not p and not getattr(q, "calibrated", False) and not q.rooms:
+                q.scale = new
+        p.notes.append(f"มาตราส่วนจากระยะ {metres:g} ม. = 1:{new:,.1f}")
+        self._refresh_line()
+
+
+class _PdfTraceView(QWidget):
+    """The page's picture, what was read / traced over it, and the mouse for the dialog's tools."""
+
+    def __init__(self, dlg):
+        super().__init__(dlg)
+        self.dlg = dlg
+        self.img = None
+        self.H = 1.0
+        self.dpi = 100
+        self.zoom = 1.0
+        self.off = QPointF(0, 0)
+        self.snap_x, self.snap_y = [], []
+        self._drag = None
+        self._pan = None
+        self._clicks = []
+        self.setMouseTracking(True)
+        self.setMinimumSize(600, 500)
+        self._hover = None
+
+    def load(self, path, page):
+        """The page rendered upright, and the drawing's own axis lines for snapping (shown-page points)."""
+        from PySide6.QtGui import QImage
+        self.page = page
         try:
             import pymupdf
-            with pymupdf.open(self.path) as doc:
-                pg = doc[p.index]
-                pix = pg.get_pixmap(dpi=60)
-                H = pg.rect.height
-                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-        except Exception:                                  # noqa: BLE001
-            return
-        kpt = 60 / 72.0                                    # pixels per point
-        m2pt = 1.0 / (25.4 / 72.0 / 1000.0 * p.scale)      # points per metre
+            with pymupdf.open(path) as doc:
+                pg = doc[page.index]
+                self.H = pg.rect.height
+                self.dpi = 110 if pg.rect.width < 1800 else 70
+                pix = pg.get_pixmap(dpi=self.dpi)
+                self.img = QImage(pix.samples, pix.width, pix.height, pix.stride,
+                                  QImage.Format_RGB888 if pix.n == 3 else QImage.Format_RGBA8888).copy()
+                M = pg.rotation_matrix
+                xs, ys = set(), set()
+                for d in pg.get_drawings():
+                    for it in d.get("items") or []:
+                        if it[0] != "l":
+                            continue
+                        a, b = it[1] * M, it[2] * M
+                        if abs(a.x - b.x) < 0.05 and abs(a.y - b.y) > 4:
+                            xs.add(round(a.x, 1))
+                        elif abs(a.y - b.y) < 0.05 and abs(a.x - b.x) > 4:
+                            ys.add(round(a.y, 1))
+                self.snap_x, self.snap_y = sorted(xs), sorted(ys)
+                # first choice: the walls' centre lines (the middle of each double line) — a room dragged
+                # onto them sits on the grid exactly as drawn
+                km = self.dlg.k(page)
+                self.wall_x = sorted({round(w.c / km, 1) for w in page.walls if w.axis == "y"})
+                self.wall_y = sorted({round(self.H - w.c / km, 1) for w in page.walls if w.axis == "x"})
+        except Exception:                                  # noqa: BLE001 - shown blank
+            self.img = None
+        self.fit()
 
-        def px(x, y):
-            return x * m2pt * kpt, (H - y * m2pt) * kpt
-        qp = QPainter(img)
+    def fit(self):
+        if self.img is None:
+            return
+        s = self.img.width() / (self.H * 0 + self.img.width()) if self.img.width() else 1.0
+        _ = s
+        self.zoom = min(self.width() / max(self.img.width(), 1), self.height() / max(self.img.height(), 1))
+        self.off = QPointF(0, 0)
+        self.update()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.zoom <= 0:
+            self.fit()
+
+    # page points ↔ widget pixels
+    def _ppx(self) -> float:
+        return self.dpi / 72.0 * self.zoom
+
+    def to_w(self, x, y) -> QPointF:
+        k = self._ppx()
+        return QPointF(x * k + self.off.x(), y * k + self.off.y())
+
+    def to_pt(self, pos):
+        k = self._ppx()
+        return ((pos.x() - self.off.x()) / k, (pos.y() - self.off.y()) / k)
+
+    def snapped(self, pos):
+        x, y = self.to_pt(pos)
+        tol = 7.0 / self._ppx()
+
+        def near(v, arr):
+            if not arr:
+                return v
+            import bisect
+            i = bisect.bisect_left(arr, v)
+            best = min((arr[j] for j in (i - 1, i) if 0 <= j < len(arr)), key=lambda q: abs(q - v))
+            return best if abs(best - v) <= tol else v
+        gx_m, gy_m = self.dlg.grid_lines()
+        if gx_m or gy_m:                                    # the typed grid first: exact as dimensioned
+            km = self.dlg.k(self.page)
+            gx = sorted(v / km for v in gx_m)
+            gy = sorted(self.H - v / km for v in gy_m)
+            tol2 = 0.35 / km
+            sx = min(gx, key=lambda q: abs(q - x), default=None)
+            sy = min(gy, key=lambda q: abs(q - y), default=None)
+            if sx is not None and abs(sx - x) <= tol2:
+                x_ = sx
+            else:
+                x_ = None
+            if sy is not None and abs(sy - y) <= tol2:
+                y_ = sy
+            else:
+                y_ = None
+            if x_ is not None or y_ is not None:
+                return (x_ if x_ is not None else near(x, self.snap_x)), (y_ if y_ is not None else near(y, self.snap_y))
+        wx = near(x, getattr(self, "wall_x", []))
+        wy = near(y, getattr(self, "wall_y", []))
+        return (wx if wx != x else near(x, self.snap_x)), (wy if wy != y else near(y, self.snap_y))
+
+    # ---- painting ------------------------------------------------------------------------------
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QColor, QFont, QPainter, QPen
+        qp = QPainter(self)
+        qp.fillRect(self.rect(), QColor(70, 70, 74))
+        if self.img is None:
+            qp.end()
+            return
+        k = self._ppx()
+        qp.save()
+        qp.translate(self.off)
+        qp.scale(self.zoom, self.zoom)
+        qp.drawImage(0, 0, self.img)
+        qp.restore()
+        p = self.page
+        km = self.dlg.k(p)
+
+        def W(xm, ym):                                      # building metres → widget
+            return self.to_w(xm / km, self.H - ym / km)
         qp.setRenderHint(QPainter.Antialiasing)
         qp.setFont(QFont("Tahoma", 9, QFont.Bold))
         for r in p.rooms:
-            x0, y0 = px(r["x"], r["y"] + r["d"])
-            x1, y1 = px(r["x"] + r["w"], r["y"])
+            a, b = W(r["x"], r["y"] + r["d"]), W(r["x"] + r["w"], r["y"])
+            rr = QRectF(a, b).normalized()
+            qp.fillRect(rr, QColor(255, 80, 80, 45))
             qp.setPen(QPen(QColor(220, 40, 40), 2))
-            qp.fillRect(int(x0), int(y0), int(x1 - x0), int(y1 - y0), QColor(255, 80, 80, 40))
-            qp.drawRect(int(x0), int(y0), int(x1 - x0), int(y1 - y0))
-            qp.drawText(int(x0) + 4, int(y0) + 14, f"{r['name']} {r['w']:.2f}×{r['d']:.2f}")
+            qp.drawRect(rr)
+            qp.drawText(rr.adjusted(4, 2, 0, 0), Qt.AlignLeft | Qt.AlignTop,
+                        f"{r['name']}\n{r['w']:.2f}×{r['d']:.2f}")
         for o in p.openings:
-            cx, cy = px(o["x"], o["y"])
-            qp.setPen(QPen(QColor(30, 120, 220) if o["type"] == "door" else QColor(20, 160, 80), 4))
-            qp.drawEllipse(int(cx) - 5, int(cy) - 5, 10, 10)
+            c = W(o["x"], o["y"])
+            qp.setPen(QPen(QColor(30, 110, 230) if o["type"] == "door" else QColor(20, 150, 70), 4))
+            qp.drawEllipse(c, 6, 6)
+        gx_m, gy_m = self.dlg.grid_lines()
+        if gx_m or gy_m:
+            qp.setPen(QPen(QColor(0, 150, 220), 1, Qt.DashDotLine))
+            for i, v in enumerate(gx_m):
+                a, b_ = W(v, min(gy_m or [0]) - 1.5), W(v, max(gy_m or [0]) + 1.5)
+                qp.drawLine(a, b_)
+                qp.drawText(a + QPointF(-4, 14), str(i + 1))
+            for j, v in enumerate(gy_m):
+                a, b_ = W(min(gx_m or [0]) - 1.5, v), W(max(gx_m or [0]) + 1.5, v)
+                qp.drawLine(a, b_)
+                qp.drawText(a + QPointF(-14, 4), chr(ord("A") + j))
+        if getattr(p, "ref", None):
+            c = W(*p.ref)
+            qp.setPen(QPen(QColor(200, 0, 200), 2))
+            qp.drawLine(c + QPointF(-10, 0), c + QPointF(10, 0))
+            qp.drawLine(c + QPointF(0, -10), c + QPointF(0, 10))
+            qp.drawEllipse(c, 6, 6)
+        if self._drag is not None and self._hover is not None:
+            a = self.to_w(*self._drag)
+            b = self.to_w(*self._hover)
+            qp.setPen(QPen(QColor(255, 140, 0), 2, Qt.DashLine))
+            if self.dlg.tool() == "scale":
+                qp.drawLine(a, b)
+            else:
+                qp.drawRect(QRectF(a, b).normalized())
+        if self._hover is not None:
+            h = self.to_w(*self._hover)
+            qp.setPen(QPen(QColor(255, 140, 0), 1))
+            qp.drawLine(h + QPointF(-8, 0), h + QPointF(8, 0))
+            qp.drawLine(h + QPointF(0, -8), h + QPointF(0, 8))
+        _ = k
         qp.end()
-        self.view.setPixmap(QPixmap.fromImage(img))
+
+    # ---- mouse -------------------------------------------------------------------------------
+    def wheelEvent(self, e):
+        f = 1.2 if e.angleDelta().y() > 0 else 1 / 1.2
+        pos = e.position()
+        before = self.to_pt(pos)
+        self.zoom *= f
+        k = self._ppx()
+        self.off = QPointF(pos.x() - before[0] * k, pos.y() - before[1] * k)
+        self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and e.modifiers() & Qt.ShiftModifier):
+            self._pan = (e.position(), QPointF(self.off))
+            return
+        if e.button() == Qt.RightButton:
+            self.dlg.remove_at(self.to_pt(e.position()))
+            return
+        if e.button() != Qt.LeftButton:
+            return
+        pt = self.snapped(e.position())
+        t = self.dlg.tool()
+        if t in ("door", "window"):
+            self.dlg.add_opening(pt, t)
+        elif t == "ref":
+            self.dlg.set_ref(pt)
+        else:
+            self._drag = pt
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        if self._pan is not None:
+            p0, o0 = self._pan
+            self.off = o0 + (e.position() - p0)
+            self.update()
+            return
+        self._hover = self.snapped(e.position())
+        self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._drag = None
+            self.dlg.edit_at(self.to_pt(e.position()))
+
+    def mouseReleaseEvent(self, e):
+        if self._pan is not None:
+            self._pan = None
+            return
+        if self._drag is None or e.button() != Qt.LeftButton:
+            return
+        b = self.snapped(e.position())
+        a, self._drag = self._drag, None
+        if self.dlg.tool() == "scale":
+            self.dlg.calibrate(a, b)
+        else:
+            self.dlg.add_room(a, b)
+        self.update()
 
 
 class _LotPreview(QWidget):
