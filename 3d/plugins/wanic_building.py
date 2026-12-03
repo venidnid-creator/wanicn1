@@ -4579,7 +4579,12 @@ class BuildingPanel(QWidget):
                 if fb.get("cant") or len(fb.get("pts") or []) < 2:
                     continue
                 (ax, ay), (bx, by) = fb["pts"][0][:2], fb["pts"][-1][:2]
-                hw = self._beam_half(self.floor)
+                # its own width (the auto design may have widened it), not the mark's
+                try:
+                    from core import wanic_free as FR_
+                    hw = float(FR_.spec_of(fb, B.library_of(d), "B1").get("b", 0.2)) / 2
+                except Exception:                          # noqa: BLE001
+                    hw = self._beam_half(self.floor)
                 if horiz and abs(ax - bx) < 1e-6 and min(ay, by) - 1e-6 <= mid[1] <= max(ay, by) + 1e-6:
                     cross.append((ax, hw))
                 if not horiz and abs(ay - by) < 1e-6 and min(ax, bx) - 1e-6 <= mid[0] <= max(ax, bx) + 1e-6:
@@ -4589,7 +4594,11 @@ class BuildingPanel(QWidget):
             else:
                 lo_, hi_, c_ = float(home["y"]), float(home["y"]) + float(home["d"]), mid[1]
             hb0 = self._beam_half(self.floor)
-            sup = [(lo_, hb0), (hi_, hb0)] + [(v, w) for v, w in cross if lo_ - 1e-6 <= v <= hi_ + 1e-6]
+            # the room's edges are beams too: their own half width where a beam runs on that line (an edge
+            # beam of another mark — คานคอดิน, คานหลังคา — is not B1's width)
+            edge_hw = {round(v, 4): w for v, w in cross}
+            sup = [(lo_, edge_hw.get(round(lo_, 4), hb0)), (hi_, edge_hw.get(round(hi_, 4), hb0))] + \
+                [(v, w) for v, w in cross if lo_ + 1e-6 < v < hi_ - 1e-6]
             left_ = max((q for q in sup if q[0] <= c_ + 1e-6), key=lambda q: q[0])
             right_ = min((q for q in sup if q[0] > left_[0] + 0.3), key=lambda q: q[0], default=(hi_, hb0))
             g0, g1 = left_[0], right_[0]

@@ -89,3 +89,7 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Thai roof: skirts (ปีกนก) ≤ 1 m on all four sides, gable ends included; every gable of every roof style closed by the board on its frame, front and back, with barge boards.
 - The 3-D scale figure: the owner in his own clothes (no Thai dress) with an RTK rover beside him.
 - Site plan workflow: deed → จังหวัด/อำเภอ/เลขที่ → LandsMaps → ไร่-งาน-ตร.ว. → the lot (shape from the deed's drawing) → the building placed with the legal setbacks.
+- Rebar always round and bent round (no kinks); ties wrap outside the main bars, 135° hooks as the usual picture; no bar inside another.
+- Free beams and every slab must pass and appear in the calc book; a free beam is sized on its own.
+- The original ground shows as green grass on its own layer.
+- Wiring is fixed to walls or concrete columns, never hanging.
