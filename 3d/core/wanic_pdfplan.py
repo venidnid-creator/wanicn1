@@ -1070,12 +1070,13 @@ def apply_footing_marks(d: dict, at: list, tol: float = 0.6, thick: list | None 
     if len(hits) < 0.6 * len(at):
         return 0
     lib = d.setdefault("library", {})
-    base = dict(lib.get("F1") or B.library_of(d).get("F1") or {})
+    base = dict(B.library_of(d).get("F1") or {})        # the full record (kind, bars …), not the partial one
+    base.update(lib.get("F1") or {})
     sizes = [sz for sz, _n in Counter(s for _p, s in hits).most_common()]
     marks = {}
     for i, sz in enumerate(sizes):
         mark = f"F{i + 1}"
-        rec = dict(base) if i else dict(lib.get("F1") or base)
+        rec = dict(base)
         rec.update(w=sz[0], l=sz[1])
         for tw, tl, tt in thick or []:                   # ข1: each size's own thickness from its section
             if abs(tw - sz[0]) < 1e-6 and abs(tl - sz[1]) < 1e-6:

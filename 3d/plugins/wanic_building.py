@@ -7246,6 +7246,18 @@ class BuildingPanel(QWidget):
         from core import wanic_import_fill as IF
         kind = os.path.splitext(str(src))[1].lstrip(".").upper() or "PDF"
         added = IF.complete(d, dlg.pages, getattr(dlg, "roof_found", None), kind)
+        # ขนาดที่แบบไม่ได้เขียนเป็นตัวเลข (owner, 3 Dec): estimated close, said, sized for good by the calculation
+        try:
+            from core import wanic_estimate as ES
+            sf_ = getattr(dlg, "spec_found", None) or {}
+            found_ = set(sf_) | set(getattr(dlg, "spec_extra", None) or {})
+            found_ |= {str(r[0]) for r in ((sf_.get("sections") or {}).get("value") or [])}
+            for ln in ES.estimate_missing(d, found_):
+                added.append({"kind": "estimate", "floor": None, "what": ln.split(" (")[0], "detail": ln,
+                              "style": None})
+            d.setdefault("drawing_info", {})["import_added"] = added
+        except Exception:                                # noqa: BLE001 - the import stands without the estimate
+            pass
         self.import_added = added
         self._write(d)
         self.floor = 0

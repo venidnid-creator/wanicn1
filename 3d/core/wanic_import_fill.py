@@ -354,13 +354,18 @@ def report(added: list, source: str = "PDF") -> str:
     file had in the wrong place, corrected."""
     if not added:
         return ""
-    made = [a for a in added if a["kind"] != "fix"]
+    made = [a for a in added if a["kind"] not in ("fix", "estimate")]
     fixed = [a for a in added if a["kind"] == "fix"]
+    est = [a for a in added if a["kind"] == "estimate"]
     head = f"ไฟล์ {source} ที่นำเข้ายังไม่สมบูรณ์ — "
     head += " · ".join(x for x in (f"สร้างส่วนที่ขาดให้แล้ว {len(made)} รายการ" if made else "",
-                                    f"แก้ไขส่วนที่วางผิดให้แล้ว {len(fixed)} รายการ" if fixed else "") if x)
+                                    f"แก้ไขส่วนที่วางผิดให้แล้ว {len(fixed)} รายการ" if fixed else "",
+                                    f"ประมาณขนาดที่แบบไม่ได้เขียนเป็นตัวเลข {len(est)} รายการ" if est else "")
+                       if x)
     lines = [head + ":"]
-    for title, group in (("ส่วนที่ขาด — สร้างเพิ่มเติม", made), ("ส่วนที่วางผิด — ได้แก้ไขให้แล้ว", fixed)):
+    for title, group in (("ส่วนที่ขาด — สร้างเพิ่มเติม", made), ("ส่วนที่วางผิด — ได้แก้ไขให้แล้ว", fixed),
+                         ("ประมาณ — แบบไม่ได้เขียนเป็นตัวเลข (คำนวณโครงสร้างใหม่ทุกรายการ จะปรับให้ถูกต้อง)",
+                          est)):
         if not group:
             continue
         lines.append(f"【{title}】")
@@ -402,8 +407,11 @@ def boq_notes(data, lines: list, notes: list) -> None:
     src = ((data or {}).get("drawing_info") or {}).get("import_source") or "ต้นฉบับ"
     def where(a):
         return (f"ชั้น {a['floor'] + 1} " if a.get("floor") is not None else "") + a["what"]
-    made = [a for a in added if a["kind"] != "fix"]
+    made = [a for a in added if a["kind"] not in ("fix", "estimate")]
     fixed = [a for a in added if a["kind"] == "fix"]
+    est = [a for a in added if a["kind"] == "estimate"]
+    if est:
+        notes.append("ขนาดที่แบบไม่ได้เขียนเป็นตัวเลข — ประมาณไว้: " + " · ".join(a["detail"] for a in est))
     if made:
         notes.append(f"แบบ {src} ที่นำเข้าไม่สมบูรณ์ — รายการต่อไปนี้{ADDED}: " + " · ".join(map(where, made)))
     if fixed:
