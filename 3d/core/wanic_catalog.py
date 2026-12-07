@@ -264,11 +264,18 @@ DECOR.update({
     "NCH": ("ช่องวางของในผนังฝักบัว พร้อมไฟ LED", 0.60, 0.10, 1.10, 0.30),
     "RUG": ("พรมเช็ดเท้าหน้าอ่าง", 0.90, 0.55, 0.0, 0.01),
     "STL": ("เก้าอี้ไม้สักข้างอ่างอาบน้ำ + ถาดเทียน", 0.40, 0.40, 0.0, 0.45),
+    # the palette's other rooms (owner, 7 Dec)
+    "SB": ("ตู้ข้าง/ตู้โชว์ห้องอาหาร", 1.20, 0.45, 0.0, 0.85),
+    "ALT": ("โต๊ะหมู่บูชา หมู่ 9 + ตั่งรอง", 1.20, 0.50, 0.0, 1.40),
+    "SHF": ("ชั้นวางของเหล็ก 4 ชั้น", 1.20, 0.45, 0.0, 1.80),
+    "CAR": ("รถยนต์นั่ง (ตำแหน่งจอด)", 1.80, 4.60, 0.0, 1.45),
+    "OCH": ("ชุดโต๊ะเก้าอี้ระเบียง 2 ที่นั่ง", 1.20, 0.80, 0.0, 0.75),
 })
 #: the furniture / appliance codes (DECOR, not billed)
 FURNITURE = ("BED", "BED1", "NS", "WR", "ARM", "TB", "TV", "DK", "FR", "WM",
              "PC", "COF", "SOF", "CT", "WCH", "BS", "MT8", "MT12", "SCR", "PJ", "GT", "RCP",
-             "KB", "HOB", "MW", "DT", "WZ", "BN", "RSH", "LMR", "TWR", "NCH", "RUG", "STL")
+             "KB", "HOB", "MW", "DT", "WZ", "BN", "RSH", "LMR", "TWR", "NCH", "RUG", "STL",
+             "SB", "ALT", "SHF", "CAR", "OCH")
 
 
 class _Placer:
@@ -551,12 +558,38 @@ def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> l
         pl.place("ARM", quiet[1:] + quiet[:1], at=0.2)
         pl.place("PL", ("E", "W", "N", "S"), at=0.02)
         return pl.out
+    # the rooms of the palette that had no set (owner, 7 Dec «ให้มีอุปกรณ์ในห้องที่คลิกวาง»)
+    if n.startswith(("ห้องรับประทานอาหาร", "ห้องอาหาร")):
+        pl.centre("DT", 0 if w >= d else 1)
+        pl.place("SB", quiet, at=0.5)
+        pl.place("PL", ("E", "W", "N", "S"), at=0.02)
+        return pl.out
+    if n.startswith("ห้องพระ"):
+        pl.place("ALT", quiet, at=0.5, clear=0.9)
+        pl.place("RUG", tuple(reversed(quiet)), at=0.5)
+        return pl.out
+    if n.startswith("ห้องเก็บของ"):
+        for at in (0.2, 0.8, 0.2, 0.8):
+            pl.place("SHF", quiet + tuple(reversed(quiet)), at=at, clear=0.7)
+        return pl.out
+    if n.startswith(("ที่จอดรถ", "โรงจอดรถ")):
+        pl.centre("CAR", 0 if d >= w else 1)
+        return pl.out
+    if n.startswith("ระเบียง"):
+        pl.place("OCH", quiet, at=0.5)
+        pl.place("PL", ("E", "W", "N", "S"), at=0.02)
+        return pl.out
+    if n.startswith(("ห้องซักล้าง", "ซักล้าง", "ลานซักล้าง")):
+        pl.place("WM", quiet, at=0.2)
+        pl.place("SHF", quiet, at=0.8, clear=0.6)
+        return pl.out
     return []
 
 
 #: the room types that get a furniture set by ``furnish``
 FURNISHED = ("ห้องนอน", "ห้องครัว", "ห้องอาบน้ำ", "ห้องทำงาน", "ห้องประชุม", "ห้องสันทนาการ", "ห้องต้อนรับ", "ล็อบบี้",
-             "โถงต้อนรับ", "ห้องนั่งเล่น", "ห้องรับแขก")
+             "โถงต้อนรับ", "ห้องนั่งเล่น", "ห้องรับแขก", "ห้องรับประทานอาหาร", "ห้องอาหาร", "ห้องพระ",
+             "ห้องเก็บของ", "ที่จอดรถ", "โรงจอดรถ", "ระเบียง")
 
 #: The fittings «ชุดห้องน้ำมาตรฐาน» puts into a bathroom, with where along
 #: the room (fractions of w, d) each goes.

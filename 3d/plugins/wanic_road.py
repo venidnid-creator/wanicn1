@@ -843,6 +843,20 @@ class RoadPanel(QWidget):
         b.clicked.connect(lambda: _safe(self, self.build_model))
         row.addWidget(b)
         lay.addLayout(row)
+        # ชุดที่ 2 (owner, 7 Dec): the finished road — every layer, the lines, the signs, the guard rail
+        row = QHBoxLayout()
+        b = QPushButton("🛣 ถนนที่สร้างเสร็จ 3 มิติ (ชุดที่ 2)")
+        b.setStyleSheet("QPushButton{background:#1F6F43;color:white;font-weight:bold;padding:6px;border-radius:6px}")
+        b.setToolTip("ชั้นทางครบทุกชั้นตามผลการออกแบบ · เส้นจราจร (ทถ-3-110) · ป้ายเตือนโค้ง ป้ายโครงการ หลัก กม. "
+                     "หลักนำทาง · ราวกันอันตรายที่โค้งรัศมีแคบและคันทางสูง ≥ 3.00 ม. · จุดเริ่มต้น-สิ้นสุด พร้อมระยะทาง")
+        b.clicked.connect(lambda: _safe(self, self.build_finished))
+        row.addWidget(b)
+        b = QPushButton("📄 รายงาน + ปริมาณงาน (ชุดที่ 2)")
+        b.setToolTip("รายงานถนนที่สร้างเสร็จ แยกจากรายงานออกแบบ: ชั้นทาง ปริมาณงานตามหลักเกณฑ์กรมบัญชีกลาง "
+                     "ตำแหน่งป้าย ราวกันอันตราย เส้นจราจร")
+        b.clicked.connect(lambda: _safe(self, self.export_finished_report))
+        row.addWidget(b)
+        lay.addLayout(row)
         row = QHBoxLayout()
         b = QPushButton("💾 DXF")
         b.clicked.connect(lambda: _safe(self, self.export_dxf))
@@ -1336,8 +1350,88 @@ class RoadPanel(QWidget):
 
     def kml_text(self) -> str:
         zone, datum = self._zone_datum()
-        return R.kml_document(self.axis, self.settings(), zone, datum, self.analysis, self.shots,
-                              self._place)
+        doc = R.kml_document(self.axis, self.settings(), zone, datum, self.analysis, self.shots, self._place)
+        fr = self.finished_road()
+        if fr is not None:                               # owner, 7 Dec: the 3D road, its start, end and length
+            try:
+                doc = doc.replace("</Document></kml>", fr.kml_folder(zone, datum) + "</Document></kml>")
+            except Exception:                            # noqa: BLE001 - the design's KML stands alone
+                pass
+        return doc
+
+    def finished_road(self):
+        """The finished road (core.wanic_road_finished) of the analysed design — None before «6. สรุปการออกแบบ»."""
+        from core import wanic_road_finished as RFN
+        sm = getattr(self, "pave_summary", None)
+        an = getattr(self, "analysis", None)
+        if an is None or not sm or sm.get("kind") != R.pavement_kind(self.pavement.currentData()):
+            return None
+        return RFN.FinishedRoad(an)
+
+    def build_finished(self):
+        """ชุดที่ 2 (owner, 7 Dec «เพิ่มอีก 1 ชุดเป็นแนวถนนที่สร้างเสร็จแล้ว มีชั้นทางครบทุกชั้นตามที่ออกแบบ มีป้าย
+        มีเส้นจราจร»): the finished road as its own groups, one per layer / kind, beside the design model."""
+        sm = getattr(self, "pave_summary", None)
+        if not sm or sm.get("kind") != R.pavement_kind(self.pavement.currentData()):
+            QMessageBox.warning(self, TITLE, "ยังไม่มี «6. สรุปการออกแบบ» ของโครงสร้างชั้นทาง — กด «🧮 ออกแบบความหนา"
+                                "โครงสร้างทาง» แล้ว «✅ ใช้ผลการออกแบบ» ก่อน ชั้นทางของถนนที่สร้างเสร็จใช้ผลนั้น")
+            return None
+        an = self._ensure()
+        if an is None:
+            return None
+        import numpy as np
+
+        from core import wanic_road_finished as RFN
+        from core.group import Group
+        from core.history import (AddTextLabelCommand, CompoundCommand, DeleteGroupCommand,
+                                  InsertGroupCommand)
+        from core.mesh import Mesh
+        from core.textlabel import TextLabel
+        from PySide6.QtGui import QVector3D as _V
+        fr = RFN.FinishedRoad(an)
+        cmds = [DeleteGroupCommand(g) for g in list(self.app.scene.groups)
+                if ((getattr(g, "ext", None) or {}).get(KEY) or {}).get("finished")]
+        for layer, name, tris, colour in fr.parts:
+            mesh = Mesh()
+            pos = np.asarray([c for t in tris for c in t], dtype=np.float64)
+            n = len(tris)
+            mesh.add_faces_bulk(pos, np.full(n, 3, dtype=np.int64), np.ones(n, dtype=np.int64), None)
+            g = Group(mesh, name=f"{layer}: {name}" if not name.startswith(layer) else name)
+            g.material = {"color": colour}
+            g.ext = {KEY: {"origin": list(an.origin), "finished": True, "layer": layer}}
+            cmds.append(InsertGroupCommand(g))
+        for (x, y, z), text in fr.labels:
+            cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 1.5), text)))
+        self.app.viewport.history.execute(CompoundCommand(cmds))
+        nfy = getattr(self.app.viewport, "notify_scene_changed", None)
+        if callable(nfy):
+            nfy()
+        self.app.viewport.update()
+        self.finished = fr
+        rl = sum(b - a for a, b, _s, _w in fr.rails)
+        self._flash(f"ถนนที่สร้างเสร็จ: {len(an.settings.pavement_layers())} ชั้นทาง · ป้าย {len(fr.signs)} ชุด · "
+                    f"หลักนำทาง {len(fr.guides)} ต้น · ราวกันอันตราย {rl:,.1f} ม. · ระยะทาง {fr.s1 - fr.s0:,.2f} ม.")
+        return fr
+
+    def export_finished_report(self):
+        """รายงานชุดที่ 2: the finished road's report and take-off (HTML, opens in the browser / Word)."""
+        fr = self.finished_road()
+        if fr is None:
+            QMessageBox.warning(self, TITLE, "ยังไม่มีผลวิเคราะห์ หรือยังไม่มี «6. สรุปการออกแบบ» — "
+                                "กด «🔍 วิเคราะห์» และออกแบบความหนาโครงสร้างทางก่อน")
+            return None
+        if os.environ.get("WANIC_OFFLINE"):
+            return fr.report_html(self._place or "")
+        path, _ = QFileDialog.getSaveFileName(self, "บันทึกรายงานถนนที่สร้างเสร็จ", "รายงานถนนที่สร้างเสร็จ.html",
+                                              "HTML (*.html)")
+        if not path:
+            return None
+        Path(path).write_text(fr.report_html(self._place or ""), encoding="utf-8")
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        self._flash(f"บันทึก {path} แล้ว")
+        return path
 
     def open_google_earth(self):
         if self._centre() is None:

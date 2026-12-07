@@ -772,3 +772,57 @@ def beam_bar_pieces(data) -> list:
                         "shape": "ปลอกปิด ขอ 135°", "length": 2 * (b + h - 4 * R.COVER["beam"]) + 0.20,
                         "count": len(rings), "paths": [], "rings": rings})
     return out
+
+
+# ---- คำนวณโครงสร้างใหม่ทุกรายการ (owner, 4 Dec): what will be calculated, counted first ----------------------
+
+def _on_segment(p, a, b, tol=TOL) -> bool:
+    ax, ay, bx, by = a[0], a[1], b[0], b[1]
+    L2 = (bx - ax) ** 2 + (by - ay) ** 2
+    if L2 < 1e-12:
+        return math.hypot(p[0] - ax, p[1] - ay) <= tol
+    t = max(0.0, min(1.0, ((p[0] - ax) * (bx - ax) + (p[1] - ay) * (by - ay)) / L2))
+    return math.hypot(p[0] - ax - t * (bx - ax), p[1] - ay - t * (by - ay)) <= tol
+
+
+def beams_on_free(data) -> list:
+    """Indices of the free beams with an end resting on another free beam (not on a column)."""
+    f = free_of(data)
+    cols = column_points(data)
+    out = []
+    for i, b in enumerate(f["beams"]):
+        for p in (b["pts"][0], b["pts"][-1]):
+            if any(math.hypot(p[0] - x, p[1] - y) <= TOL for x, y in cols):
+                continue
+            if any(j != i and any(_on_segment(p, o["pts"][k], o["pts"][k + 1]) for k in range(len(o["pts"]) - 1))
+                   for j, o in enumerate(f["beams"])):
+                out.append(i)
+                break
+    return out
+
+
+def inventory(data) -> dict:
+    """What the model holds to calculate — only what is in it: {"rows": [(Thai name, n)], "total", "free",
+    "on_free"} (the free beams, and those of them resting on another free beam)."""
+    from core import wanic_building as B
+    E = B.elements(data)
+    f = free_of(data)
+    gb = sum(1 for b in E["beams"] if b.get("ground"))
+    rb = sum(1 for b in E["beams"] if b.get("roof"))
+    rows = [("ฐานราก", len(E["footings"]) + len(f["footings"])), ("ตอม่อ", len(E["stumps"])),
+            ("คานคอดิน", gb), ("เสา", len(E["columns"]) + len(f["columns"])),
+            ("คานชั้นบน", len(E["beams"]) - gb - rb), ("คานหลังคา", rb), ("พื้น", len(E["slabs"])),
+            ("บันได", len(E["stairs"]))]
+    rows = [(k, n) for k, n in rows if n]
+    free = len(f["beams"])
+    on = len(beams_on_free(data))
+    total = sum(n for _k, n in rows) + free
+    return {"rows": rows, "total": total, "free": free, "on_free": on}
+
+
+def inventory_text(inv) -> str:
+    lines = [f"รายการที่จะคำนวณตามโมเดล {inv['total']} รายการ (คำนวณเฉพาะที่มีในโมเดลเท่านั้น):"]
+    lines += [f"• {k} {n} รายการ" for k, n in inv["rows"]]
+    lines.append(f"• งานคานอิสระ {inv['free']} รายการ")
+    lines.append(f"• งานคานที่วางบนคานอิสระ {inv['on_free']} รายการ")
+    return "\n".join(lines)

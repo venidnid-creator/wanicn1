@@ -340,7 +340,12 @@ def test_openings_snap_to_three_places_and_heads_line_up():
     assert B.snap_opening(0.3, 0.05, 1.2, segs, 0.2)[:2] == (0.95, 0.0)
     assert B.snap_opening(2.0, 0.05, 1.2, segs, 0.2)[:2] == (2.4, 0.0)
     assert B.snap_opening(4.7, -0.1, 1.2, segs, 0.2)[:2] == (3.85, 0.0)
-    assert B.opening_slots((0, 0), (1.6, 0), 0.9, 0.2) == [0.8]  # short span: middle
+    # a short span (owner, 7 Dec): the door tight to the column at either edge, or the middle
+    assert [round(v, 3) for v in B.opening_slots((0, 0), (1.6, 0), 0.9, 0.2)] == [0.6, 0.8, 1.0]
+    assert B.snap_opening(1.5, 0.05, 0.7, [((0, 0), (1.5, 0))], 0.2)[:2] == (1.0, 0.0)    # 1.50 − 0.10 − 0.05 − 0.35
+    assert B.snap_opening(0.1, 0.05, 0.7, [((0, 0), (1.5, 0))], 0.2)[:2] == (0.5, 0.0)
+    assert B.snap_opening(0.8, 0.05, 0.7, [((0, 0), (1.5, 0))], 0.2)[:2] == (0.75, 0.0)
+    assert B.opening_slots((0, 0), (1.2, 0), 0.9, 0.2) == [0.6]  # no room beside: the middle
     s = B.settings_of(_data())
     assert B.window_sill(s, 1.10) == 0.9 and B.window_sill(s, 1.50) == 0.5
     op = {"type": "window", "style": "W9"}

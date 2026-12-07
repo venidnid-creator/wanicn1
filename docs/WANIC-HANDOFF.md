@@ -552,3 +552,7 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - ข2 Thai room names: Tesseract `tha` (pytesseract). CI step «Thai OCR for 3D» (choco tesseract + tessdata_fast tha) → 3d/vendor/tesseract → bundled as _internal/tesseract. **Not yet verified in a Windows build.** family8: 9 of 16 rooms named (the rest have no room found under their name).
 - ค5 `core/wanic_slope.py` + «⛰ ตรวจเสถียรภาพลาดคันทาง» (road panel, section 3). AASHTO 1993 / PCA left out per the 27 Nov decision.
 - ค5 (3 Dec, owner reversed the cancel): AASHTO 1993 appendix (`core/wanic_aashto.py`, `check_of`). AI: W18 = DTN×365×20. PCA 1984 pending — the equivalent-stress/erosion tables are needed (ask the owner for EB109 or the THAI-PAVE manual PDF again); the hosts with lecture notes are blocked here.
+
+### 4–7 Dec (ง list)
+- Done: estimate on import; layers (all kinds, formwork, rebar, hide/show-all ticks); door edge slots; room palette + furnishing; recalc inventory popup; BOQ from the shown model (incl. ปร.1–4 send); finished road set (3D, report, take-off, KML).
+- Open: road branching (1 start → 2 ends) following the original pins; building items (full soffit on the two-adjoining shed shape, minimalist roofs ×3, door/window style catalogue, interior finishes + BOQ); PCA 1984 (needs the owner's PDF); pre-existing combined-footing test.

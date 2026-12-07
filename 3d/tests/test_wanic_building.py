@@ -309,6 +309,7 @@ def test_panel_door_types_fixtures_fascia(monkeypatch):
     scene = Scene()
     app = _App(scene)
     panel = BuildingPanel(app)
+    panel.auto_furnish.setChecked(False)                # the sets laid later, by «ชุดมาตรฐาน»
     panel.resize(500, 900)
     panel.room_name.setCurrentText("ห้องนอน")
     panel.place_room(1.5, 1.5)
@@ -1013,3 +1014,62 @@ def test_switches_every_layer_formwork_and_the_two_ticks(monkeypatch):
     show_all.click()
     assert not any(g.hidden for g in B.generated(scene, B.VIEW_PARTS))
     assert not hide_all.isChecked()
+
+
+def test_room_palette_picks_places_and_furnishes(monkeypatch):
+    """owner, 7 Dec: a menu of room types instead of typing — pick, click on the plan, and the room comes with
+    its own furniture / fittings; a short wall still takes a door at either edge."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_catalog as CAT
+    from plugins.wanic_building import BuildingPanel
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    panel = BuildingPanel(_App(Scene()))
+    names = {n for n, _i, _s in B.ROOM_PALETTE}
+    assert {"ห้องนอน", "ห้องน้ำ", "ห้องรับประทานอาหาร", "ห้องครัว", "ที่จอดรถ"} <= names
+    for nm, _icon, sz in B.ROOM_PALETTE:
+        if nm in ("โถงทางเดิน", "บันได"):
+            continue
+        assert CAT.furnish(nm, *sz) or nm.startswith(("ห้องน้ำ", "ห้องครัว", "ห้องซักล้าง")), nm
+    panel.pick_room_type("ห้องรับประทานอาหาร", (3.5, 3.5))
+    assert panel.tool() == "room" and panel.room_w.value() == 3.5
+    rid = panel.place_room(2.0, 2.0)
+    rm = next(r for r in panel.rooms() if r["id"] == rid)
+    fx = panel.data()["floors"][0].get("fixtures") or []
+    inside = [it["type"] for it in fx if rm["x"] <= it["x"] <= rm["x"] + rm["w"]
+              and rm["y"] <= it["y"] <= rm["y"] + rm["d"]]
+    assert "DT" in inside
+    panel.pick_room_type("ที่จอดรถ", (3.0, 6.0))
+    rid = panel.place_room(8.0, 3.0)
+    assert any(it["type"] == "CAR" for it in panel.data()["floors"][0]["fixtures"])
+
+
+def test_boq_follows_the_model_shown(monkeypatch):
+    """owner, 4 Dec: the BOQ lists only what is in the model and shown — footings alone: the dig, the
+    concrete, the formwork and the bars of the footings, nothing of the hidden members."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_quantities as Q
+    from core.history import HideCommand
+    from plugins.wanic_building import BuildingPanel
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    scene = Scene()
+    panel = BuildingPanel(_App(scene))
+    for x, y in ((1.5, 1.5), (4.6, 1.4)):
+        panel.place_room(x, y)
+    full = Q.priced(panel.boq_data())                    # nothing built: the whole plan
+    panel.build(("structure", "roof"))
+    keep = [g for g in B.generated(scene) if ((g.ext or {}).get(B.EXT_KEY) or {}).get("kind") == "footing"]
+    panel.app.viewport.history.execute(HideCommand([g for g in B.generated(scene) if g not in keep], True))
+    assert panel.view_layers() == ["footing"]
+    res = Q.priced(panel.boq_data())
+    descs = [ln["desc"] for ln in res["lines"]]
+    assert any("ขุดดินฐานราก" in t for t in descs)
+    assert any(t.endswith("— ฐานราก") and t.startswith("คอนกรีตโครงสร้าง") for t in descs)
+    assert any(t.startswith("ไม้แบบหล่อคอนกรีต — ฐานราก") for t in descs)
+    assert any(t.startswith("เหล็กเสริม") for t in descs)
+    for bad in ("— เสา", "คานคอดิน", "ผนัง", "ฝ้า", "โครงหลังคา", "ดวงโคม", "ประตู"):
+        assert not any(bad in t for t in descs), bad
+    kg = sum(ln["qty"] for ln in res["lines"] if ln["desc"].startswith("เหล็กเสริม"))
+    kg_full = sum(ln["qty"] for ln in full["lines"] if ln["desc"].startswith("เหล็กเสริม"))
+    assert 0 < kg < kg_full

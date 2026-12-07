@@ -223,6 +223,16 @@ def test_every_button_of_the_road_panel(tmp_path, monkeypatch):
     assert not panel.layers.cellWidget(0, 1).isEnabled()                 # the design's, not typed here
     panel.build_model()
     assert len(scene.groups) == groups + 2
+    # ชุดที่ 2 (owner, 7 Dec): the finished road — the layers of the design, the lines, the signs, start and end
+    fr = panel.build_finished()
+    fin = [g for g in scene.groups if (g.ext or {}).get("wanic_road", {}).get("finished")]
+    names = " ".join(g.name for g in fin)
+    assert "ชั้นทรายรองพื้น" in names and "เส้นขอบทาง" in names and "ป้าย" in names and "จุดสิ้นสุด" in names
+    panel.build_finished()                                             # again: replaced, not doubled
+    assert len([g for g in scene.groups if (g.ext or {}).get("wanic_road", {}).get("finished")]) == len(fin)
+    assert any(q[0] == "งานเครื่องหมายจราจร" for q in fr.quantities())
+    assert "รายงานถนนที่สร้างเสร็จ" in panel.export_finished_report()
+    assert "ถนนที่สร้างเสร็จ 3 มิติ" in panel.kml_text() and "จุดเริ่มต้น" in panel.kml_text()
     from PySide6.QtWidgets import QDialog
 
     from plugins.wanic_road import PavementDesignDialog, RoadSheetsDialog

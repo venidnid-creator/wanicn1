@@ -105,3 +105,9 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Reading the drawing may go roof → piles or piles → roof, but the model is always BUILT from the piles up to the roof, floor by floor; an incomplete read makes a 3D that does not match the plans.
 - Before calculating the structure: check the model exists and is complete by building-engineering rules, count cantilever beams and slabs; say «ข้อมูลครบ พร้อมคำนวณโครงสร้าง» or say what is missing and fill it.
 - The structural values (piles to roof) are read from the drawing itself after import, from the text or, when the lettering is drawn as lines, by OCR; each value shows the page it came from and the user checks it.
+- Sizes a drawing does not give in numbers are estimated close (the structure is recalculated anyway); everything estimated is said.
+- Every material in the model has its own layer, location and price; formwork is a layer; two ticks hide all / show all.
+- The BOQ shows only what is in the model and shown; it goes to ปร.1–ปร.4 with the model as the source.
+- Doors snap to the left edge, the middle or the right edge of a wall span, by where the user clicks.
+- Rooms are picked from a menu and clicked onto the plan, furnished.
+- The road gets a second set: the finished road with every designed layer, signs, lines, guard rail, start/end and length (also in Google Earth), its own report and take-off.

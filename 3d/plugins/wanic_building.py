@@ -1245,7 +1245,7 @@ class BoqDialog(QDialog):
         self.resize(1180, 760)
         from core import wanic_quantities as Q
         self.bldg = -1                                   # -1 = every building together
-        self.result = Q.priced(panel.data())
+        self.result = Q.priced(panel.boq_data())
         lay = QVBoxLayout(self)
         # อาคารแยก (owner, 27 Nov): a BOQ of its own for every building
         n_b = len(B.buildings(panel.data()))
@@ -2294,13 +2294,13 @@ class BoqDialog(QDialog):
         from core import wanic_quantities as Q
         self.panel.sync_copies()
         d = self.panel.data()
-        self.result = Q.priced(self._scoped(d))
+        self.result = Q.priced(self.panel.boq_data(self._scoped(d)))
         if d.get("obec") and d.get("province"):
             st = O.load_store()
             got = O.fill(d, self.result, st.get("items") or [])
             if got["mat"] or got["lab"]:            # only the empty items
                 self.panel._write(d)
-                self.result = Q.priced(self._scoped(d))
+                self.result = Q.priced(self.panel.boq_data(self._scoped(d)))
                 if hasattr(self, "labour"):
                     self._fill_prices()
         self.tree.clear()
@@ -4710,6 +4710,18 @@ class BuildingPanel(QWidget):
             self, TITLE, "• " + t.replace(" · ", "\n• ")))
         hint.deleteLater()
         rp.addWidget(help_btn, 3, 0, 1, 4)
+        # พาเลตห้อง: one click picks the type and its size, the next click on the plan places it, furnished
+        pal = QGridLayout()
+        pal.setSpacing(3)
+        for i, (nm, icon, sz) in enumerate(B.ROOM_PALETTE):
+            b = QPushButton(f"{icon} {nm}")
+            b.setToolTip(f"เลือก «{nm}» {sz[0]:g}×{sz[1]:g} ม. แล้วคลิกบนผังเพื่อวาง — พร้อมเครื่องเรือน/สุขภัณฑ์")
+            b.clicked.connect(lambda _=False, n_=nm, z_=sz: _safe(self, lambda: self.pick_room_type(n_, z_)))
+            pal.addWidget(b, i // 3, i % 3)
+        rp.addLayout(pal, 4, 0, 1, 4)
+        self.auto_furnish = QCheckBox("วางเครื่องเรือน/สุขภัณฑ์ในห้องที่วางอัตโนมัติ")
+        self.auto_furnish.setChecked(True)
+        rp.addWidget(self.auto_furnish, 5, 0, 1, 4)
 
         tl = QHBoxLayout()
         tl.addWidget(QLabel("เครื่องมือ"))
@@ -5556,7 +5568,31 @@ class BuildingPanel(QWidget):
         rm = B.snap_room(rm, rooms, d["settings"]["grid"])
         rooms.append(rm)
         self._write(d)
+        # the room's own set with it (owner, 7 Dec «ให้มีอุปกรณ์ในห้องที่คลิกวาง»)
+        if getattr(self, "auto_furnish", None) is None or self.auto_furnish.isChecked():
+            try:
+                self.fill_standard_sets(only=rm["id"])
+            except Exception:                            # noqa: BLE001 - the room stands without its set
+                pass
         return rm["id"]
+
+    def pick_room_type(self, name, size=None):
+        """The palette (owner, 7 Dec «จากเดิมที่พิมพ์ใส่ เป็นให้มีเมนูให้เลือก และกดคลิกวางได้»): the type and its
+        usual size set, the tool on «วางห้อง» — the next click on the plan places it, furnished."""
+        self.room_name.setCurrentText(name)
+        if size:
+            i = self.size_box.findData(tuple(size))
+            if i >= 0:
+                self.size_box.setCurrentIndex(i)
+            else:
+                self.size_box.setCurrentIndex(self.size_box.count() - 1)
+            self.room_w.setValue(size[0])
+            self.room_d.setValue(size[1])
+        i = self.tool_box.findData("room")
+        if i >= 0:
+            self.tool_box.setCurrentIndex(i)
+        self.status.setText(f"คลิกบนผังเพื่อวาง «{name}» {self.room_w.value():g}×{self.room_d.value():g} ม. "
+                            "พร้อมเครื่องเรือน/สุขภัณฑ์ของห้อง (ลากย้าย · R หมุน · ดับเบิลคลิกแก้ขนาด)")
 
     def _edit(self, rid, fn):
         d = self.data()
@@ -6170,7 +6206,7 @@ class BuildingPanel(QWidget):
         self._write(d)
         return fid
 
-    def fill_standard_sets(self, relayout=False):
+    def fill_standard_sets(self, relayout=False, only=None):
         """Lay out every bathroom on this floor by its size (shower or
         freestanding bath, WC, one or two basins, mirror, rail, drain …) and
         put a sink into every kitchen — rooms that have no fittings yet, or
@@ -6180,6 +6216,8 @@ class BuildingPanel(QWidget):
         fx = f.setdefault("fixtures", [])
         added = 0
         for rm in f.get("rooms") or []:
+            if only is not None and rm.get("id") != only:
+                continue
             name = rm.get("name") or ""
             bath = name.startswith("ห้องน้ำ")
             bed = name.startswith(CAT.FURNISHED)       # bedrooms, offices, meeting, recreation, reception …
@@ -6493,6 +6531,25 @@ class BuildingPanel(QWidget):
             return
         rc.edit_grid()
 
+    def view_layers(self):
+        """The layers present in the built model and shown (core.wanic_building.VIEW_KINDS keys) — None when
+        nothing is built (the BOQ is then the whole plan)."""
+        gs = B.generated(self.app.scene, ("structure", "roof"))
+        if not gs:
+            return None
+        E = B.elements(self.data())
+        lift = B.floor_lift(E["settings"])
+        return sorted({B.view_key(g, E["H"], lift)[0] for g in gs if not getattr(g, "hidden", False)})
+
+    def boq_data(self, d=None):
+        """BOQ ตามโมเดล (owner, 4 Dec): the plan with the layers shown in the model, for the bill and ปร.1–ปร.4."""
+        import copy as _copy
+        d = _copy.deepcopy(self.data() if d is None else d)
+        v = self.view_layers()
+        if v is not None:
+            d["_view"] = v
+        return d
+
     def open_boq(self):
         d = self.data()
         if not any(f.get("rooms") for f in d["floors"]):
@@ -6513,7 +6570,7 @@ class BuildingPanel(QWidget):
         earlier send made (ids ``std…``)."""
         from core import wanic_quantities as Q
         from core.history import SetPluginDataCommand
-        result = result or Q.priced(self.data())
+        result = result or Q.priced(self.boq_data())
         tk = self.takeoff_data()
         tk["rates"] = [r for r in tk.get("rates", [])
                        if not str(r.get("id", "")).startswith("std")]
@@ -6804,7 +6861,16 @@ class BuildingPanel(QWidget):
         if rep.missing:
             QMessageBox.warning(self, TITLE, pre)
             return None
-        pre += "\n\n"
+        # the owner (4 Dec): first say what the model holds to calculate — items, free beams, beams on free beams
+        from core import wanic_free as FR
+        inv_txt = FR.inventory_text(FR.inventory(self.data()))
+        self.last_inventory = inv_txt
+        if self.isVisible() and not os.environ.get("WANIC_OFFLINE"):
+            ans = QMessageBox.question(self, TITLE, inv_txt + "\n\nคำนวณทุกรายการตอนนี้หรือไม่?",
+                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if ans != QMessageBox.Yes:
+                return None
+        pre += "\n\n" + inv_txt + "\n\n"
         d = self.data()
         bad, _res = B.recalc_all(d)
         fixed = []

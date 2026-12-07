@@ -207,3 +207,20 @@ def test_a_failing_free_beam_is_sized_on_its_own():
     after = max(m.ratio for m in C.analyse(d)["members"] if "อิสระ" in m.name)
     assert before > 1.0 >= after and lines and "ผ่าน" in lines[0]
     assert d["free"]["beams"][0].get("top") and B.library_of(d)["B1"] == lib0
+
+
+def test_inventory_counts_items_free_beams_and_beams_on_free_beams():
+    """owner, 4 Dec: «คำนวณโครงสร้างใหม่ทุกรายการ» first says how many items, free beams, beams on free beams."""
+    from core import wanic_building as B_
+    from core import wanic_free as F_
+    from core import wanic_rc as R_
+    d = B_.default_data()
+    R_.apply_grid(d, [4.0, 4.0], [4.0], 1)
+    d["free"] = {"beams": [{"pts": [[0.0, 0.0, 3.0], [0.0, 4.0, 3.0]], "mark": "B1"},
+                           {"pts": [[2.0, 9.0, 3.0], [2.0, 6.0, 3.0]], "mark": "B1"},
+                           {"pts": [[0.0, 6.0, 3.0], [4.0, 6.0, 3.0]], "mark": "B1"}]}
+    inv = F_.inventory(d)
+    assert inv["free"] == 3 and inv["on_free"] == 1
+    assert dict(inv["rows"])["เสา"] == 6 and inv["total"] >= 3 + 6
+    txt = F_.inventory_text(inv)
+    assert "คานอิสระ 3 รายการ" in txt and "วางบนคานอิสระ 1 รายการ" in txt

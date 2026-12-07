@@ -266,6 +266,74 @@ def missing_lines(result) -> list:
     return [ln for ln in (result or {}).get("lines") or [] if ln.get("missing")]
 
 
+#: a bill line's layer(s) (core.wanic_building.VIEW_KINDS) by its words: (words, kinds) — the first that matches
+_LINE_KINDS = [
+    (("ลวดผูกเหล็ก", "เหล็กเสริม DB", "เหล็กเสริม RB"), None),          # already the shown members' bars
+    (("หน้าบ้าน",), ("porch_step", "porch_rail")),
+    (("เสาเข็ม",), ("pile", "footing")),
+    (("— ฐานราก", "ฐานราก", "ก้นหลุม", "ถมดินคืน"), ("footing",)),
+    (("เสาตอม่อ",), ("stump",)),
+    (("คานคอดิน",), ("ground_beam",)),
+    (("— คานชั้นบน", "— คานหลังคา", "คานอิสระ"), ("beam",)),
+    (("— เสา", "เสา (เขียนอิสระ)"), ("column",)),
+    (("ท้องพื้น",), ("slab",)),
+    (("— พื้น", "พื้นวางบนดิน", "พื้นชั้นบน", "พื้นสำเร็จรูป"), ("slab",)),
+    (("ราวบันได",), ("stair_rail", "stair")),
+    (("บันได",), ("stair", "stair_beam", "stair_post")),
+    (("ฝ้าชายคา",), ("soffit", "soffit_frame")),
+    (("ฝ้า",), ("ceiling", "ceiling_frame")),
+    (("โครงหลังคา", "ทาสีกันสนิมโครงหลังคา", "ประกับ"), ("rafter", "purlin", "ridge", "hip", "valley",
+                                                          "wallplate", "tiebeam", "fishplate")),
+    (("เพลทหัวเสา", "J-bolt"), ("headplate",)),
+    (("เสาเอ็นผนังหน้าจั่ว",), ("gable", "gable_board", "infill")),
+    (("ครอบ",), ("cap",)),
+    (("มุง", "กระเบื้องคอนกรีต", "เมทัลชีท", "หลังคาเพิ่มเติม"), ("tiles", "skin", "sheet")),
+    (("รางน้ำ",), ("eave_gutter", "gutter")),
+    (("ท่อลงน้ำ",), ("downspout",)),
+    (("เชิงชาย", "ปิดนก", "ปั้นลม"), ("fascia",)),
+    (("ผนัง",), ("wall",)),
+    (("ฉาบปูน", "ทาสี"), ("plaster",)),
+    (("กระเบื้อง", "ปูพื้น"), ("slab", "plaster")),
+    (("ประตู", "หน้าต่าง", "ช่องแสง"), ("opening",)),
+    (("ดวงโคม", "หลอด"), ("light",)),
+    (("โคมไฟติดผนังภายนอก",), ("light_out",)),
+    (("สวิตช์", "เต้ารับ"), ("outlet",)),
+    (("สาย IEC", "ท่อร้อยสาย", "กิ๊บจับท่อ", "กล่องพักสาย", "บ็อกลอย"), ("conduit", "outlet", "light")),
+    (("ตู้ควบคุม", "เบรกเกอร์"), ("panel",)),
+    (("หลักดิน",), ("ground_rod",)),
+    (("มาตรวัดน้ำ",), ("meter", "pipe_supply")),
+    (("ก๊อกสนาม",), ("tap",)),
+    (("ท่อประปา", "ประตูน้ำ"), ("pipe_supply", "fixture")),
+    (("ท่อระบายน้ำ", "เจาะ/เชื่อมต่อท่อ"), ("drain_pipe",)),
+    (("บ่อพัก",), ("manhole",)),
+    (("ถังบำบัด",), ("septic",)),
+    (("ทางเท้า",), ("walkway",)),
+    (("ปรับอากาศ", "คอยล์"), ("ac",)),
+    (("รั้ว",), ("fence", "gate")),
+]
+
+#: the concrete members (a formwork material line stays while one of them shows)
+_CONCRETE = ("footing", "stump", "column", "ground_beam", "beam", "slab", "stair", "stair_beam")
+
+
+def line_shown(ln, view) -> bool:
+    """BOQ ตามโมเดล (owner, 4 Dec «แสดงเฉพาะปริมาณงานที่มีในโมเดลเท่านั้น … ที่ซ่อนแล้วไม่ให้แสดง»): is the line's
+    member in the model and shown? General lines (site preparation, cleaning …) always stay."""
+    if ln.get("cat") in (1, 15):
+        return True
+    if ln.get("furniture"):
+        return "furniture" in view or "fixture" in view
+    d = str(ln.get("desc") or "")
+    if d.startswith("วัสดุไม้แบบ") or d.startswith("ไม้แบบ") and "—" not in d:
+        return any(k in view for k in _CONCRETE)
+    if ln.get("cat") == 11 and not any(w in d for w in ("ท่อประปา", "ประตูน้ำ", "มาตรวัดน้ำ", "ก๊อกสนาม")):
+        return "fixture" in view
+    for words, kinds in _LINE_KINDS:
+        if any(w in d for w in words):
+            return True if kinds is None else any(k in view for k in kinds)
+    return True
+
+
 def compute(data, gate: bool = False) -> dict:
     """``{"lines", "groups", "totals", "rebar", "notes"}`` for the plan.
     ``gate``: no province chosen → no material price and no labour rate."""
@@ -289,9 +357,20 @@ def compute(data, gate: bool = False) -> dict:
     notes = []
     rebar: dict[str, float] = {}
 
+    # BOQ ตามโมเดล (owner, 4 Dec): with ``data["_view"]`` (the layers present and shown) only those members'
+    # bars count — each bar is booked to the member being billed (``cur``)
+    view = (data or {}).get("_view")
+    view = None if view is None else set(view)
+    cur = {"k": None}
+    rebar_by: dict = {}
+
     def bars(size_len):
         for size, length in size_len:
+            if view is not None and cur["k"] is not None and cur["k"] not in view:
+                continue
             rebar[size] = rebar.get(size, 0.0) + length
+            rebar_by.setdefault(cur["k"], {})
+            rebar_by[cur["k"]][size] = rebar_by[cur["k"]].get(size, 0.0) + length
 
     if not n:
         return {"lines": [], "groups": [], "totals": _totals([]),
@@ -331,6 +410,7 @@ def compute(data, gate: bool = False) -> dict:
                  note="ค่าแรงรวมในงานไม้แบบ")
 
     # --- 1. Earthwork and footings ----------------------------------------
+    cur["k"] = "footing"
     g = "earth"
     by_mark: dict[str, int] = {}
     for e in E["footings"]:
@@ -406,6 +486,7 @@ def compute(data, gate: bool = False) -> dict:
     gb_h = float(lib["GB1"]["h"])
     for kind, rows, label in (("stump", E["stumps"], "เสาตอม่อ"),
                               ("column", E["columns"], "เสา")):
+        cur["k"] = kind
         vol = area = 0.0
         basis = {}
         for e in rows:
@@ -442,6 +523,7 @@ def compute(data, gate: bool = False) -> dict:
     g = "beam"
     for which, title in (("ground", "คานคอดิน"), ("mid", "คานชั้นบน"),
                          ("roof", "คานหลังคา")):
+        cur["k"] = "ground_beam" if which == "ground" else "beam"
         vol = area = soffit = sand_gb = 0.0
         basis = {}
         for e in E["beams"]:
@@ -493,6 +575,7 @@ def compute(data, gate: bool = False) -> dict:
     from core import wanic_free as FR
     fr = FR.free_of(data)
     for key, g_, title in (("beams", "beam", "คานอิสระ / คานยื่น (เขียนอิสระ)"), ("columns", "column", "เสา (เขียนอิสระ)")):
+        cur["k"] = "beam" if key == "beams" else "column"
         vol = area = 0.0
         txt = []
         for el in fr[key]:
@@ -520,6 +603,7 @@ def compute(data, gate: bool = False) -> dict:
             formwork(g_, title, area, ("ท้อง + ข้าง 2 ด้าน" if key == "beams" else "รอบเสา") + " · สร้างเพิ่มเติม")
     # สร้างเพิ่มเติม (owner, 30 Nov): the roofs and footings added by hand — marked so in the bill
     aq = FR.added_quantities(data)
+    cur["k"] = "footing"
     if aq["footings"]:
         bill.add("earth", "งานขุดดินฐานรากเพิ่มเติม", aq["ft_dig"], "ลบ.ม.", lab_code="1.3.1c",
                  basis=f"{aq['footings']} ฐาน (เผื่อข้างละ 0.15 ม.)", ref="ว480 1.1", note="สร้างเพิ่มเติม")
@@ -534,6 +618,7 @@ def compute(data, gate: bool = False) -> dict:
                  basis=f"แปยาวรวม {aq['purlin_m']:.2f} ม. (เผื่อ 5%)", ref="ว480 1.11.1", note="สร้างเพิ่มเติม")
 
     # --- 4. Slabs --------------------------------------------------------
+    cur["k"] = "slab"
     g = "slab"
     holes = B.holes_by_floor(E)                       # ช่องบันได: not cast, not tiled, no ceiling
     for ground, title in ((True, "พื้นวางบนดิน"), (False, "พื้นชั้นบน")):
@@ -615,6 +700,7 @@ def compute(data, gate: bool = False) -> dict:
                   f"ท้องพื้น {soffit:.2f} ตร.ม. × 1.5")
 
     # --- 5. Stairs -------------------------------------------------------
+    cur["k"] = "stair"
     g = "stair"
     vol = area = 0.0
     for e in E["stairs"]:
@@ -664,6 +750,7 @@ def compute(data, gate: bool = False) -> dict:
                  ref="แบบมาตรฐานกรมโยธาธิการและผังเมือง (แบบขยายบันได)")
 
     # --- 6. Reinforcing bars by size --------------------------------------
+    cur["k"] = None
     g = "rebar"
     total_kg = 0.0
     for size in sorted(rebar, key=lambda k: (k[:2], int(k[2:]))):
@@ -1316,6 +1403,8 @@ def compute(data, gate: bool = False) -> dict:
             if ln is not None:
                 ln["cat"] = 16
                 ln["furniture"] = t
+    if view is not None:                                  # BOQ ตามโมเดล: only what is in it and shown
+        bill.lines[:] = [ln for ln in bill.lines if line_shown(ln, view)]
     groups = []
     if o.get("boq_by", "cat15") == "cat15":
         # the 15 หมวดงาน (งานเตรียมพื้นที่ … งานอื่นๆ)
