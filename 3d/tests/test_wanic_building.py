@@ -970,3 +970,46 @@ def test_no_eave_soffit_on_floor_one_where_floor_two_goes_on_up():
     parts = B.soffit_parts(d)
     low = [cells for cells, z in parts if z < 4.0]
     assert low and all(c[1] > 3.0 for cs in low for c in cs)        # only round the kitchen at the back
+
+
+def test_switches_every_layer_formwork_and_the_two_ticks(monkeypatch):
+    """owner, 4 Dec: the footing switch hides every footing and nothing else, the beams never take a footing,
+    every material has a named layer, ไม้แบบ is a layer, and the two ticks hide / show everything."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_building import BuildingPanel
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    scene = Scene()
+    panel = BuildingPanel(_App(scene))
+    for x, y in ((1.5, 1.5), (4.6, 1.4)):
+        panel.place_room(x, y)
+    panel.build(("structure", "roof"))
+    E = B.elements(panel.data())
+    names = {k for k, _t, _f in B.VIEW_KINDS}
+    for g in B.generated(scene, B.VIEW_PARTS):
+        assert B.view_key(g, E["H"], B.floor_lift(E["settings"]))[0] in names, g.name
+    panel.open_toggles()
+    lst = panel._toggle_list
+    items = {lst.item(i).data(Qt.UserRole): lst.item(i) for i in range(lst.count())}
+
+    def kind_of(g):
+        return ((g.ext or {}).get(B.EXT_KEY) or {}).get("kind")
+    items[("footing", None)].setCheckState(Qt.Unchecked)
+    gs = B.generated(scene)
+    assert all(g.hidden for g in gs if kind_of(g) == "footing")
+    assert not any(g.hidden for g in gs if kind_of(g) != "footing")
+    for k, it in items.items():
+        if k[0] == "beam":
+            it.setCheckState(Qt.Unchecked)
+    items[("footing", None)].setCheckState(Qt.Checked)
+    assert not any(g.hidden for g in gs if kind_of(g) == "footing")
+    # ไม้แบบ: not built yet — ticking builds it on its own layer
+    items[("formwork", None)].setCheckState(Qt.Checked)
+    assert B.generated(scene, ("formwork",))
+    hide_all, show_all = panel._toggle_all
+    hide_all.click()
+    assert all(g.hidden for g in B.generated(scene, B.VIEW_PARTS))
+    show_all.click()
+    assert not any(g.hidden for g in B.generated(scene, B.VIEW_PARTS))
+    assert not hide_all.isChecked()

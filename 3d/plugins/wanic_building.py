@@ -7035,25 +7035,44 @@ class BuildingPanel(QWidget):
         return len(recs)
 
     def open_toggles(self) -> None:
-        """เปิด-ปิดโครงสร้าง: a switch for every kind of member (floor by floor)."""
-        from PySide6.QtWidgets import QDialog, QHBoxLayout as _H, QListWidget, QListWidgetItem, QVBoxLayout as _V
+        """เปิด-ปิดโครงสร้าง: a switch for every kind of member (floor by floor) — every material of the model on
+        its own layer, the formwork and the bars too (owner, 4 Dec), and two ticks: hide all / show all."""
+        from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout as _H, QListWidget, QListWidgetItem,
+                                       QVBoxLayout as _V)
         from core.history import HideCommand
-        groups = B.generated(self.app.scene)
+        groups = B.generated(self.app.scene, B.VIEW_PARTS)
         if not groups:
             self.status.setText("ยังไม่มีชิ้นส่วนที่สร้างไว้ — กด «สร้าง/อัปเดตโมเดล» ก่อน")
             return
         d = self.data()
         E = B.elements(d)
-        cats = B.view_categories(groups, E["H"], B.floor_lift(E["settings"]), E["n"])
+
+        def cats_now():
+            return B.view_categories(B.generated(self.app.scene, B.VIEW_PARTS), E["H"],
+                                     B.floor_lift(E["settings"]), E["n"])
+        cats = cats_now()
         dlg = QDialog(self)
         dlg.setWindowTitle("เปิด-ปิดโครงสร้าง")
         lay = _V(dlg)
-        head = QLabel("ติ๊กเพื่อแสดง เอาติ๊กออกเพื่อซ่อน — ไม่ได้ลบ แค่การแสดงผล (เลิกทำได้)")
+        head = QLabel("ติ๊กเพื่อแสดง เอาติ๊กออกเพื่อซ่อน — ไม่ได้ลบ แค่การแสดงผล (เลิกทำได้) · "
+                      "ไม้แบบ / เหล็กเสริม: ติ๊กเพื่อสร้างและแสดงบนเลเยอร์ของตัวเอง")
         head.setWordWrap(True)
         lay.addWidget(head)
+        ticks = _H()
+        hide_all = QCheckBox("ซ่อนทั้งหมด")
+        show_all = QCheckBox("แสดงทั้งหมด")
+        ticks.addWidget(hide_all)
+        ticks.addWidget(show_all)
+        ticks.addStretch(1)
+        lay.addLayout(ticks)
         lst = QListWidget()
-        for key, label, gs in cats:
-            it = QListWidgetItem(f"{label}  ({len(gs)} ชิ้น)")
+        have = {key[0] for key, _l, _g in cats}
+        rows = list(cats)
+        for part, label in (("formwork", "ไม้แบบ"), ("rebar", "เหล็กเสริม")):
+            if part not in have:                         # not built yet: a switch that builds it
+                rows.append(((part, None), f"{label} (ยังไม่สร้าง — ติ๊กเพื่อสร้าง)", []))
+        for key, label, gs in rows:
+            it = QListWidgetItem(f"{label}  ({len(gs)} ชิ้น)" if gs else label)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             shown = any(not getattr(g, "hidden", False) for g in gs)
             it.setCheckState(Qt.Checked if shown else Qt.Unchecked)
@@ -7066,11 +7085,20 @@ class BuildingPanel(QWidget):
         def apply(item):
             if busy["on"]:
                 return
-            # fresh: copies made while the window is open are switched with their kind
-            now = B.view_categories(B.generated(self.app.scene), E["H"], B.floor_lift(E["settings"]), E["n"])
-            by.update({key: gs for key, _l, gs in now})
-            gs = by.get(item.data(Qt.UserRole)) or []
+            key = item.data(Qt.UserRole)
             hide = item.checkState() != Qt.Checked
+            # fresh: copies made while the window is open are switched with their kind
+            by.update({k: gs for k, _l, gs in cats_now()})
+            gs = by.get(key) or []
+            if not gs and not hide and key[0] in ("formwork", "rebar"):
+                (self.formwork_view if key[0] == "formwork" else self.rebar_view)(True)
+                by.update({k: gs for k, _l, gs in cats_now()})
+                gs = by.get(key) or []
+                busy["on"] = True
+                item.setText(f"{'ไม้แบบ' if key[0] == 'formwork' else 'เหล็กเสริม'}  ({len(gs)} ชิ้น)")
+                busy["on"] = False
+                self.app.viewport.update()
+                return
             self.app.viewport.history.execute(HideCommand(gs, hide))
             self.app.viewport.update()
         lst.itemChanged.connect(apply)
@@ -7079,25 +7107,29 @@ class BuildingPanel(QWidget):
             busy["on"] = True
             try:
                 for i in range(lst.count()):
-                    lst.item(i).setCheckState(Qt.Checked if on else Qt.Unchecked)
+                    it = lst.item(i)
+                    if on and not by.get(it.data(Qt.UserRole)):
+                        continue                         # «แสดงทั้งหมด» shows what is built, builds nothing
+                    it.setCheckState(Qt.Checked if on else Qt.Unchecked)
+                hide_all.setChecked(not on)
+                show_all.setChecked(on)
             finally:
                 busy["on"] = False
-            self.app.viewport.history.execute(HideCommand(B.generated(self.app.scene), not on))
+            self.app.viewport.history.execute(HideCommand(B.generated(self.app.scene, B.VIEW_PARTS), not on))
             self.app.viewport.update()
+        hide_all.clicked.connect(lambda c: set_all(False) if c else None)
+        show_all.clicked.connect(lambda c: set_all(True) if c else None)
         row = _H()
-        b1 = QPushButton("แสดงทั้งหมด")
-        b1.clicked.connect(lambda _=False: set_all(True))
-        b2 = QPushButton("ซ่อนทั้งหมด")
-        b2.clicked.connect(lambda _=False: set_all(False))
         b3 = QPushButton("ปิด")
         b3.clicked.connect(dlg.accept)
-        for b in (b1, b2, b3):
-            row.addWidget(b)
+        row.addStretch(1)
+        row.addWidget(b3)
         lay.addLayout(row)
-        dlg.resize(420, 620)
+        dlg.resize(440, 660)
         dlg.show()
         self._toggle_dialog = dlg
         self._toggle_list = lst
+        self._toggle_all = (hide_all, show_all)
 
     def set_transparency(self, pct: int) -> None:
         """The model's faces see-through by ``pct`` % (0 = solid)."""

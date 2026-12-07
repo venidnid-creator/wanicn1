@@ -6749,7 +6749,22 @@ VIEW_KINDS = [
     ("skin", "แผ่นหลังคา (ผิว)", False), ("fascia", "เชิงชาย/ปั้นลม", False),
     ("soffit", "ฝ้าชายคา", False), ("soffit_frame", "โครงฝ้าชายคา", False),
     ("eave_gutter", "รางน้ำ", False), ("downspout", "ท่อลงน้ำ", False),
+    # every other thing a build makes has its own named layer (owner, 4 Dec «ทุกวัสดุที่มีในโมเดลจะต้องมีเลเยอร์»)
+    ("soffit_fix", "อุปกรณ์ยึดฝ้าชายคา", False), ("gable", "ปิดหน้าจั่ว", False),
+    ("gable_board", "แผ่นปิดหน้าจั่ว", False), ("infill", "ผนังปิดหน้าจั่ว", False), ("gutter", "รางน้ำตะเข้", False),
+    ("sheet", "หลังคาเพิ่มเติม", False), ("band", "คานทับหลัง/เอ็นรัด", True), ("stair_post", "เสาบันได", True),
+    ("porch_step", "บันไดขึ้นหน้าบ้าน", False), ("porch_rail", "ราวบันไดหน้าบ้าน", False),
+    ("ac_bracket", "ขาแขวนคอยล์ร้อน", False), ("conduit", "ท่อร้อยสายไฟ", False),
+    ("panel", "ตู้ไฟ/ตู้ควบคุม", False), ("meter", "มาตรไฟ/มาตรน้ำ", False), ("ground_rod", "หลักดิน", False),
+    ("light_out", "โคมไฟภายนอก", False), ("pipe_supply", "ท่อประปา", False), ("tap", "ก๊อกน้ำภายนอก", False),
+    ("drain_pipe", "ท่อระบายน้ำ", False), ("manhole", "บ่อพัก", False), ("septic", "ถังบำบัด", False),
+    ("walkway", "ทางเดินภายนอก", False), ("fence", "รั้ว", False), ("gate", "ประตูรั้ว", False),
+    ("sign", "ป้าย", False), ("grass", "ดินเดิม (หญ้า)", False),
+    ("formwork", "ไม้แบบ", False), ("rebar", "เหล็กเสริม", False),
 ]
+
+#: the parts the switches list: the building, its roof, and the formwork and the bars shown on their own layers
+VIEW_PARTS = ("structure", "roof", "formwork", "rebar")
 
 
 HANGING = ("light", "ceiling", "ceiling_frame", "ac")
@@ -6759,6 +6774,8 @@ def view_key(g, H, lift=0.0) -> tuple:
     """(kind key, floor or None) of a generated group, for the switches."""
     wb = (g.ext or {}).get(EXT_KEY) or {}
     kind = str(wb.get("kind") or "")
+    if wb.get("part") in ("formwork", "rebar"):        # their own layers, never the member they wrap
+        return str(wb["part"]), None
     if kind == "beam" and str(wb.get("mark", "")).startswith("GB"):
         kind = "ground_beam"
     if kind in ("door", "window", "opening", "frame", "glass", "leaf"):
