@@ -57,7 +57,7 @@ DEFAULT_SETTINGS = {
     "walls": True, "wall_t": 0.10,
     # ผนังภายใน: False = only the outer walls (an open hall / warehouse)
     "inner_walls": True,
-    "roof": "hip", "pitch": 30.0, "overhang": 0.6,
+    "roof": "hip", "pitch": 30.0, "overhang": 0.6, "carport_gap": 4.5,
     "rafter_sp": 1.0, "purlin_sp": 0.32,
     "ridge": "C 150×65×20×3.2", "hip": "C 150×65×20×3.2",
     "rafter": "C 150×65×20×3.2", "purlin": "C 75×45×15×2.3",
@@ -4177,6 +4177,15 @@ def _split_plates(plates, cut):
     return out
 
 
+def band_paint(s) -> dict:
+    """The wood-look band under the minimal roof: oak, or the colour of the ready-made set (D23 ฟ้า)."""
+    from core import wanic_minimal as MN
+    if (s or {}).get("house_set") in MN.KITS:
+        nm, col = MN.kit_of(s)["band"]
+        return {"color": col, "mat": f"ไม้ฝาสำเร็จรูป{nm}"}
+    return {"color": MINI_OAK, "mat": "ไม้ฝาสำเร็จรูปลายไม้"}
+
+
 def ensure_carport(data) -> bool:
     """มินิมอล ชุดที่ 3: a car port beside the ground floor (on its right, flush with its front) when the
     plan has none; True when one was added. Under the same lean-to as the house, open on three sides."""
@@ -5354,7 +5363,7 @@ def step_closures(lines, s) -> list:
     seat = float(lines.get("seat") or 0.15)
     paint = {"color": COLORS_FASCIA()}
     if s.get("siding"):                                     # มินิมอล ชุดที่ 4: the band under the high roof in wood
-        paint = {"color": MINI_OAK, "mat": "ไม้ฝาสำเร็จรูปลายไม้"}
+        paint = band_paint(s)
     out = []
 
     def board(p0, u, pts, name, what):
@@ -5761,7 +5770,7 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
         for g_ in cladding_members(cl):
             add(g_, ((g_.ext or {}).get(EXT_KEY) or {}).get("kind", "gable_board"))
     for inf in ([] if clads else gable_infill(data, lines)):
-        add(infill_member(inf, siding=bool(s.get("siding"))), "infill")
+        add(infill_member(inf, siding=bool(s.get("siding")), s=s), "infill")
     for st_ in ([] if clads else gable_studs(data, lines)):
         # เสาเอ็นเหล็กกล่อง (owner, 30 Nov): a square steel tube welded on the column-head plate,
         # up to the rafters — its size checked in the calculation (wind on the gable wall)
@@ -6356,7 +6365,7 @@ def cladding_quantities(data) -> dict:
     return {"area": sum(c["area"] for c in cl), "frame_m": m, "frame_kg": m * kg_m}
 
 
-def infill_member(inf, siding=False):
+def infill_member(inf, siding=False, s=None):
     """One gable/shed infill wall as a closed prism, tagged a wall (``siding``: clad in wood-look boards,
     มินิมอล ชุดที่ 4)."""
     from PySide6.QtGui import QVector3D
@@ -6389,7 +6398,7 @@ def infill_member(inf, siding=False):
         mesh.add_face([front[i], front[j], back[j], back[i]])
     g = Group(mesh, name="ผนังก่ออิฐปิดหน้าจั่ว/ใต้หลังคา" + (" กรุไม้ฝาลายไม้" if siding else ""))
     g.ifc = {"class": "IfcWall", "name": "ผนังก่ออิฐปิดหน้าจั่ว"}
-    g.material = ({"color": MINI_OAK, "mat": "ไม้ฝาสำเร็จรูปลายไม้"} if siding else
+    g.material = (band_paint(s or {}) if siding else
                   {"color": (0.93, 0.91, 0.86), "mat": "ผนังฉาบปูนทาสี"})
     return _tag(g, "roof", "infill", "ผนังปิดหน้าจั่ว",
                 [("ชนิด", "ผนังก่ออิฐฉาบปูนปิดหน้าจั่ว / ใต้หลังคา (ก่อจากคานบนถึงใต้จันทัน)"),

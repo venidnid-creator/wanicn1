@@ -1356,6 +1356,12 @@ def test_a_free_standing_car_port_beside_any_house():
     L = CP.layout(d)
     s = B.settings_of(d)
     assert L["x0"] - CP.OVER - float(s["overhang"]) >= 9.0 + CP.CLEAR - 1e-6    # apart from the house
+    assert abs(L["x0"] - 9.0 - CP.GAP) < 1e-6 and abs(L["gap"] - 4.5) < 1e-6   # owner «ห่างประมาณ 4-5 เมตร»
+    d["settings"]["carport_gap"] = 3.0
+    assert abs(CP.layout(d)["x0"] - 12.0) < 1e-6
+    d["settings"]["carport_gap"] = 0.5                                          # never under the eave
+    assert CP.layout(d)["x0"] - CP.OVER - float(s["overhang"]) >= 9.0 + CP.CLEAR - 1e-6
+    d["settings"].pop("carport_gap")
     assert len(L["xs"]) == 3 and len(B.buildings(d)) == 1                        # not a room of the plan
     gs = [g for g in B.build(d)[0] if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == "carport"]
     assert len(gs) >= 6 and any("ระแนง" in g.name for g in gs)
@@ -1522,7 +1528,7 @@ def test_only_the_main_entrance_takes_a_canopy():
                and str(g.name).startswith("กันสาดหน้าประตู")) <= 1
 
 
-@pytest.mark.parametrize("code", ["D23", "D24", "D28", "D35"])
+@pytest.mark.parametrize("code", ["D23", "D23B", "D24", "D28", "D35"])
 def test_the_ready_made_minimal_houses(code):
     """Owner, 8 Dec «มินิมอลต้องเป็นแบบนี้ จัดชุดมาได้เลย» (MB D23 D24 D28 D35): the plan, the split lean-to with
     the wood-look band, the entry frame with its slats beside the round window, three fins and a vent on the
@@ -1542,7 +1548,8 @@ def test_the_ready_made_minimal_houses(code):
         assert not any(q[0] < cx < q[2] and q[1] < cy < q[3] for q in L["rects"])
     kit = MN.KITS[code]
     kinds = {pc["kind"] for pc in MN.pieces(d)}
-    want = {"frame", "slats", "porch_roof"} | ({"fins"} if kit["fins"] else set()) | ({"vent"} if kit["vent"] else set())
+    want = {"frame", "slats", "board", "ring", "porch_roof"} | ({"fins"} if kit["fins"] else set()) | \
+        ({"vent"} if kit["vent"] else set()) | ({"breeze"} if any(r["name"] == "ระเบียง" for r in porch) else set())
     assert kinds == want
     assert len([pc for pc in MN.pieces(d) if pc["kind"] == "slats"]) == (2 if kit["slats"] == "both" else 1)
     # the frame stands round the set's own feature window
@@ -1553,7 +1560,8 @@ def test_the_ready_made_minimal_houses(code):
     gs = B.build(d)[0]
     names = [str(g.name) for g in gs]
     show = {"frame": "ซุ้มกรอบหน้า", "slats": "ระแนงไม้ตกแต่ง", "fins": "ครีบตั้งตกแต่ง", "vent": "ช่องระบายอากาศ",
-            "porch_roof": "หลังคาระเบียง"}
+            "porch_roof": "หลังคาระเบียง", "board": "แผ่นผนังไม้หลังระแนง", "ring": "ขอบไม้หน้าต่างกลม",
+            "breeze": "เสาบล็อกช่องลม"}
     for k in want:
         assert any(x.startswith(show[k]) for x in names), k
     E = B.elements(d)
@@ -1569,6 +1577,8 @@ def test_the_ready_made_minimal_houses(code):
              MN.ROOF_SOFFIT_TEXT, MN.ROOF_FASCIA_TEXT, MN.ROOF_FLASH_TEXT]
     texts += [MN.FIN_TEXT] if kit["fins"] else []
     texts += [MN.VENT_TEXT] if kit["vent"] else []
+    texts += [MN.BOARD_TEXT, MN.RING_TEXT, MN.STEP_TEXT] if code != "D28" else [MN.BOARD_TEXT, MN.RING_TEXT]
+    texts += [MN.BREEZE_TEXT] if "breeze" in want else []
     for text in texts:                                  # «ถอด BOQ ได้ทุกรายการ»: every piece on its own line
         assert any(ln["desc"] == text and ln["net"] > 0 for ln in lines), text
     from core import wanic_drawings as D
@@ -1593,24 +1603,22 @@ def test_the_panel_lays_a_ready_made_minimal_house(monkeypatch):
 
 
 def test_every_minimal_set_is_its_own_and_locked():
-    """Owner, 8 Dec «ล็อครูปแบบไว้เลยว่าชุดอะไร · ทั้งประตูหน้าต่าง ห้อง อื่น ๆ จะแตกต่างจากชุดอื่น ๆ»: no two sets
-    share their plan, their doors and windows or their look; the set's roof and colours hold while it is
-    locked and are free once unlocked."""
+    """Owner, 8 Dec «ล็อครูปแบบไว้เลยว่าชุดอะไร» + «ออกแบบให้เหมือนที่สุด ทั้งสี ยื่น วัสดุ»: every set as its
+    reference — white walls, oak wood, light grey roof, the round window in a wood ring — its own plan (D23 ฟ้า:
+    the D23 plan in blue-grey), its roof and colours held while locked, free once unlocked."""
     from core import wanic_minimal as MN
-    seen = {}
+    plans = {}
     for code in MN.SETS:
         d = MN.set_data(code)
         rooms = tuple(sorted((r["name"], r["x"], r["y"], r["w"], r["d"]) for r in d["floors"][0]["rooms"]))
-        styles = tuple(sorted(str(o.get("style")) for o in d["floors"][0]["openings"]))
-        k = MN.KITS[code]
-        look = (k["feature"], k["frame"][0], k["wood"][0], k["slats"], k["fins"], k["vent"])
-        for what, v in (("plan", rooms), ("openings", styles), ("look", look)):
-            assert (what, v) not in seen, (code, what, seen.get((what, v)))
-            seen[(what, v)] = code
+        plans.setdefault(rooms, []).append(code)
+        assert MN.KITS[code]["feature"] == "W43" and MN.KITS[code]["tile"] == "เทาอ่อน"
+    assert sorted(map(sorted, plans.values())) == [["D23", "D23B"], ["D24"], ["D28"], ["D35"]]
+    assert B.band_paint({"house_set": "D23B"})["color"] != B.band_paint({"house_set": "D23"})["color"]
     d = MN.set_data("D23")
     d["settings"].update(roof="gable", tile_color="แดงอิฐ")
     s = B.settings_of(d)
-    assert s.get("minimal") == 4 and s["tile_color"] == "เทาดำ"
+    assert s.get("minimal") == 4 and s["tile_color"] == "เทาอ่อน"
     d["settings"]["set_lock"] = False
     s = B.settings_of(d)
     assert s["roof"] == "gable" and s["tile_color"] == "แดงอิฐ"

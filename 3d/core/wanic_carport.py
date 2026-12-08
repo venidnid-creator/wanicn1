@@ -32,7 +32,9 @@ STYLES = {"shed": "เพิงลาดเดียว (ตามหลัง�
 GABLE_PITCH = (15.0, 30.0)   # a gable car port: the house's pitch within these
 SIDES = {"right": "ด้านขวาของบ้าน", "left": "ด้านซ้ายของบ้าน"}
 TAG = "โรงจอดรถ"             # every BOQ line of the car port carries it (BOQ แยกรายอาคาร)
-CLEAR = 1.00                 # from the house's eave to the car port's roof edge
+GAP = 4.50                   # from the house wall to the car port floor (owner, 8 Dec «ระยะห่างประมาณ 4-5 เมตร»)
+GAP_RANGE = (1.50, 10.0)
+CLEAR = 1.00                 # the least from the house's eave to the car port's roof edge
 OVER = 0.30                  # the car port's roof past its frame, every side
 SET_IN = 0.50                # the columns in from the front and the back
 PITCH = 5.0
@@ -66,6 +68,15 @@ def side_of(data) -> str:
     return v if v in SIDES else "right"
 
 
+def gap_of(data) -> float:
+    """The clear gap house wall → car port floor (settings «carport_gap», default 4.50 m)."""
+    try:
+        v = float(((data or {}).get("settings") or {}).get("carport_gap") or GAP)
+    except (TypeError, ValueError):
+        v = GAP
+    return min(max(v, GAP_RANGE[0]), GAP_RANGE[1])
+
+
 def box_kg(b, h, t) -> float:
     """Weight of a steel box b × h × t (m) per metre."""
     return 7850.0 * (2 * (b + h) - 4 * t) * t
@@ -89,7 +100,8 @@ def layout(data) -> dict | None:
     W, D = SIZE[k]
     ov_house = float(s.get("overhang") or 0.0) if s.get("roof", "gable") != "none" else 0.0
     side = side_of(data)
-    x0 = (hx1 + ov_house + CLEAR + OVER) if side == "right" else (hx0 - ov_house - CLEAR - OVER - W)
+    off = max(gap_of(data), ov_house + CLEAR + OVER)  # never under the house eave
+    x0 = (hx1 + off) if side == "right" else (hx0 - off - W)
     y0 = hy0
     # in keeping with the house (owner, 8 Dec «โรงจอดรถให้กลมกลืนกับทรงหลังคาบ้าน»): its roof form, pitch,
     # colours and fascia
@@ -119,7 +131,7 @@ def layout(data) -> dict | None:
         if style == "gable":                          # the ridge across the middle, eaves front and back
             return z_back + (half - abs(y - ym)) * tan
         return z_back + (ys[1] - y) * tan             # high at the front (y0), falling to the back
-    return {"kind": k, "x0": x0, "y0": y0, "W": W, "D": D, "xs": xs, "ys": ys, "tan": tan,
+    return {"gap": abs((x0 - hx1) if side == "right" else (hx0 - x0 - W)), "kind": k, "x0": x0, "y0": y0, "W": W, "D": D, "xs": xs, "ys": ys, "tan": tan,
             "beam_top": beam_top, "cars": int(k), "side": side, "house_x": (hx0, hx1),
             "style": style, "pitch": pitch, "look": look, "fascia_h": fascia_h,
             # the points along the depth where the roof turns (from the front edge, 0 at y0)
@@ -222,7 +234,7 @@ def members(data) -> list:
     out = []
     size = f"{W:.2f} × {D:.2f} ม."
     info = [("ชนิด", KINDS[L["kind"]]), ("ขนาด", size),
-            ("ตำแหน่ง", f"แยกจากตัวอาคาร ห่างชายคาบ้าน {CLEAR:.2f} ม.")]
+            ("ตำแหน่ง", f"แยกจากตัวอาคาร ห่างผนังบ้าน {L['gap']:.2f} ม.")]
 
     def put(bx, name, ifc, what):
         g = bx.group(f"{name} · โรงจอดรถ {size}", "structure", "carport", "โรงจอดรถ", ifc)

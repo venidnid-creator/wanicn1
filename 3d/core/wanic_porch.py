@@ -89,11 +89,14 @@ def porch_of(data) -> list:
                 L = math.dist(edge[0], edge[1])
                 n = max(int(math.ceil(lift / RISER_MAX - 1e-9)), 1)
                 w = min(STEP_W, max(L - 0.40, 0.90))
+                if s.get("house_set") and s.get("set_lock") is not False:
+                    w = max(L - 0.10, 0.90)          # the references: wood steps the porch's whole width
                 mid = ((edge[0][0] + edge[1][0]) / 2, (edge[0][1] + edge[1][1]) / 2)
                 steps = {"n": n, "R": lift / n, "g": GOING, "w": w, "edge": edge, "mid": mid,
                          "run": (n - 1) * GOING}
             rails = []
-            for a, b, nrm in parts:
+            set_ = bool(s.get("house_set") and s.get("set_lock") is not False and lift <= 0.75)
+            for a, b, nrm in ([] if set_ else parts):     # a set as its references: open, no guard rail
                 horiz = abs(a[1] - b[1]) < 1e-9
                 ins = (a[0] - nrm[0] * INSET, a[1] - nrm[1] * INSET), (b[0] - nrm[0] * INSET, b[1] - nrm[1] * INSET)
                 pieces = [ins]
@@ -149,6 +152,9 @@ def members(data) -> list:
     s = B.settings_of(data)
     lift = B.floor_lift(s)
     conc = {"color": (0.80, 0.79, 0.76)}
+    if s.get("house_set") and s.get("set_lock") is not False:     # the sets' wood-look steps
+        from core import wanic_minimal as MN
+        conc = {"color": MN.kit_of(s)["wood"][1], "mat": "ไม้เทียมลายไม้ บนขั้น คสล."}
     steel = {"color": (0.13, 0.13, 0.14)}
     out = []
     for p in porch_of(data):

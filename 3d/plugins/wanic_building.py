@@ -5357,6 +5357,12 @@ class BuildingPanel(QWidget):
         cps.currentIndexChanged.connect(lambda _i: self._save_settings())
         self.combos["carport_side"] = cps
         rff.addRow("ตำแหน่งโรงจอดรถ", cps)
+        # ระยะห่างบ้าน–โรงจอดรถ (owner, 8 Dec «ระยะห่างประมาณ 4-5 เมตร»)
+        cpg = _spin(CP_.GAP_RANGE[0], CP_.GAP_RANGE[1], CP_.GAP, 0.25, 2, " ม.")
+        cpg.setToolTip("ระยะจากผนังบ้านถึงขอบพื้นโรงจอดรถ (ค่าเริ่มต้น 4.50 ม.) — ไม่น้อยกว่าพ้นชายคาบ้าน")
+        cpg.editingFinished.connect(self._save_settings)
+        self.fields["carport_gap"] = cpg
+        rff.addRow("ระยะห่างโรงจอดรถจากบ้าน", cpg)
         # ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
         sls = QComboBox()
         for k_, th_ in B.SLAB_SYSTEMS.items():

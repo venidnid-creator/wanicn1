@@ -1506,7 +1506,7 @@ def a_carport(sh, E):
     lab((gx, gy + (CP.SLAB_T + 0.02) * k2), (gx + 22, gy + 0.25 * k2), "เพลทฐานเสา 200×200×9 มม. + J-bolt 4-Ø12")
     caption(sh, (gx + 30, gy - f_[2] * k2 - 6), "รูปตัดฐานรากเสา", "1:25")
     notes_block(sh, x1 - 72, y0 + 62, "หมายเหตุ", [
-        f"1. โรงจอดรถตั้งแยกจากตัวอาคาร {CP.SIDES[L['side']]} ห่างชายคาบ้าน {CP.CLEAR:.2f} ม. ไม่ฝากโครงสร้างกับตัวบ้าน",
+        f"1. โรงจอดรถตั้งแยกจากตัวอาคาร {CP.SIDES[L['side']]} ห่างผนังบ้าน {L['gap']:.2f} ม. ไม่ฝากโครงสร้างกับตัวบ้าน",
         "2. เหล็กโครงสร้างทาสีกันสนิม 2 เที่ยว สีจริงโทนเข้ม 2 เที่ยว รอยเชื่อมเจียเรียบ",
         "3. คอนกรีต fc′ 240 กก./ตร.ซม. หุ้มเหล็ก 5 ซม. (ฐานราก) · พื้นตัดรอยต่อทุก 3.00 ม.",
         (f"4. หลังคาจั่วลาด {L['pitch']:g}° ตามทรงหลังคาบ้าน ลงรางน้ำหน้า-หลัง ต่อท่อลงบ่อพัก/ทางระบายน้ำ"
@@ -2049,8 +2049,10 @@ def _elev_facade(sh, data, side, u_of, P):
     they stand on, the porch canopy roof on every face — the pieces the 3-D builds, as outlines."""
     from core import wanic_minimal as MN
     nx, ny = side
-    notes = {"frame": "ซุ้มกรอบหน้า ค.ส.ล. ทาสีขาว", "slats": "ระแนงไม้สำเร็จรูปลายไม้",
-             "fins": "ครีบตั้งตกแต่ง", "vent": "ช่องระบายอากาศบานเกล็ด", "porch_roof": "หลังคาระเบียงเมทัลชีท"}
+    kit = MN.kit_of(data)
+    notes = {"frame": f"ซุ้มกรอบหน้า ค.ส.ล. ทาสี{kit['frame'][0]}", "slats": "ระแนงไม้สำเร็จรูปลายไม้",
+             "fins": "ครีบตั้งตกแต่ง", "vent": "ช่องระบายอากาศบานเกล็ด", "porch_roof": "หลังคาระเบียงเมทัลชีท",
+             "board": "", "ring": "ขอบไม้หน้าต่างกลม", "breeze": "เสาบล็อกช่องลม ทาสีขาว"}
     for pc in MN.pieces(data):
         (px, py), (ux, uy) = pc["p0"], pc["u"]
         vx, vy = -uy, ux
@@ -2063,7 +2065,17 @@ def _elev_facade(sh, data, side, u_of, P):
         else:
             if abs(vy * nx - vx * ny) > 1e-6 or (-vx * nx - vy * ny) < 0.5:
                 continue                                  # not on this face
-            boxes = pc["boxes"]
+            if pc["kind"] == "ring":                      # the wood ring: two circles
+                ss_ = [s for q in pc["ring"] for s, _z in q]
+                zz_ = [z for q in pc["ring"] for _s, z in q]
+                sc, zc, ro = (min(ss_) + max(ss_)) / 2, (min(zz_) + max(zz_)) / 2, (max(ss_) - min(ss_)) / 2
+                uc = u_of(px + ux * sc + vx * pc["d"][0], py + uy * sc + vy * pc["d"][0])
+                k_ = abs(P(uc + 1.0, zc)[0] - P(uc, zc)[0])     # sheet units per metre
+                sh.circle(P(uc, zc), ro * k_, "wall", 0.25)
+                sh.circle(P(uc, zc), (ro - MN.RING_W) * k_, "wall", 0.18)
+                sh.text(P(uc + ro + 0.1, zc + ro), notes["ring"], 1.6, "left", "text")
+                continue
+            boxes = list(pc["boxes"]) + list(pc.get("holes") or [])
         for s0, s1, d0, d1, z0, z1 in boxes:
             us = [u_of(px + ux * s + vx * d, py + uy * s + vy * d) for s in (s0, s1) for d in (d0, d1)]
             a, b = min(us), max(us)
@@ -2072,7 +2084,8 @@ def _elev_facade(sh, data, side, u_of, P):
             sh.rect(*P(a, z0), *P(b, z1), "wall", 0.25)
         s0, s1, d0, d1, z0, z1 = boxes[0]
         u_n = u_of(px + ux * s1 + vx * d0, py + uy * s1 + vy * d0)
-        sh.text(P(u_n, z1 + 0.15), notes[pc["kind"]], 1.6, "left", "text")
+        if notes.get(pc["kind"]):
+            sh.text(P(u_n, z1 + 0.15), notes[pc["kind"]], 1.6, "left", "text")
 
 
 def _elev_mini4(sh, E, L, side, u_of, P):

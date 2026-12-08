@@ -23,6 +23,8 @@ FRAME_OUT, FRAME_T = 0.35, 0.20          # the entry frame: out from the wall fa
 SLAT_W, SLAT_SP, SLAT_PANEL = 0.04, 0.075, 0.70
 FIN_W, FIN_OUT, FIN_SP, FIN_N = 0.05, 0.08, 0.13, 3
 VENT_W, VENT_H = 0.80, 0.35
+RING_W = 0.10                             # the wood ring round the round window
+BREEZE_W, BREEZE_D, BREEZE_HOLE = 0.40, 0.25, 0.10   # the breeze-block pier at the porch
 CANOPY_OVER, CANOPY_PITCH, CANOPY_RISE = 0.60, 3.0, 0.30   # porch roof: out past the posts, fall, top over the beam
 SHEET_T, SOFFIT_DROP = 0.04, 0.15
 
@@ -36,23 +38,30 @@ FRAME_PAINT_TEXT = "ทาสีซุ้มกรอบหน้าอาคา
 SLAT_TEXT = "ระแนงไม้สำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) 1\"×1.5\" ติดตั้งแนวตั้ง พร้อมโครงคร่าว"
 FIN_TEXT = "ครีบตั้งตกแต่ง ไฟเบอร์ซีเมนต์ 2\" ทาสีตามชุด"
 VENT_TEXT = "ช่องระบายอากาศบานเกล็ดอลูมิเนียม 0.80×0.35 ม. สีขาว"
+RING_TEXT = "ขอบหน้าต่างกลม ไม้สำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) กว้าง 0.10 ม. ดัดโค้ง"
+BOARD_TEXT = "แผ่นผนังไม้สำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) หลังระแนง พร้อมโครงคร่าว"
+BREEZE_TEXT = "เสาบล็อกช่องลมคอนกรีตสำเร็จรูป 0.40×0.25 ม. ฉาบเรียบทาสีขาว"
+STEP_TEXT = "ปูไม้เทียม (ไฟเบอร์ซีเมนต์ลายไม้) บนขั้นบันไดหน้าบ้าน ลูกนอน + ลูกตั้ง"
 
 #: each ready-made set its own look, locked under its name (owner, 8 Dec «ล็อครูปแบบไว้เลยว่าชุดอะไร · ทั้ง
 #: ประตูหน้าต่าง ห้อง อื่น ๆ จะแตกต่างจากชุดอื่น ๆ»): the feature window the entry frame stands round, the
 #: frame's paint, the wood tone, which side the slats are, the fins, the vent and the roof colour
 KITS = {
-    "D24": dict(name="ซุ้มขาว หน้าต่างกลม ระแนงโอ๊ค", feature="W43", tile="เทาอ่อน",
-                frame=("ขาว", (0.96, 0.96, 0.95)), wood=("โอ๊คอ่อน", (0.79, 0.58, 0.37)),
+    "D24": dict(name="ขาว-ไม้โอ๊ค หน้าต่างกลมขอบไม้ ระเบียงขวา", feature="W43", tile="เทาอ่อน",
+                frame=("ขาว", (0.96, 0.96, 0.95)), wood=("โอ๊ค", (0.79, 0.58, 0.37)), band=("ไม้โอ๊ค", (0.79, 0.58, 0.37)),
                 slats="left", fins=3, vent=True),
-    "D23": dict(name="ซุ้มเทาเข้ม หน้าต่างโค้ง ระแนงวอลนัท", feature="W42", tile="เทาดำ",
-                frame=("เทาเข้ม", (0.30, 0.31, 0.33)), wood=("วอลนัท", (0.55, 0.38, 0.24)),
-                slats="right", fins=5, vent=False),
-    "D35": dict(name="บ้านกว้าง 2 ปีก ซุ้มขาว หน้าต่างสี่เหลี่ยม ระแนงสักทอง 2 ข้าง", feature="W16", tile="เทาอ่อน",
-                frame=("ขาว", (0.96, 0.96, 0.95)), wood=("สักทอง", (0.66, 0.45, 0.26)),
-                slats="both", fins=0, vent=True),
-    "D28": dict(name="บ้านมีที่จอดรถ ซุ้มดำ หน้าต่างแถบสูง", feature="W12", tile="เทาดำ",
-                frame=("ดำด้าน", (0.15, 0.15, 0.16)), wood=("โอ๊ค", (0.79, 0.58, 0.37)),
-                slats="right", fins=3, vent=True),
+    "D23": dict(name="ขาว-ไม้โอ๊ค 2 ห้องน้ำ ห้องทานข้าว", feature="W43", tile="เทาอ่อน",
+                frame=("ขาว", (0.96, 0.96, 0.95)), wood=("โอ๊ค", (0.79, 0.58, 0.37)), band=("ไม้โอ๊ค", (0.79, 0.58, 0.37)),
+                slats="left", fins=3, vent=True),
+    "D23B": dict(name="โทนฟ้า (D23 ฟ้า) ซุ้มและแถบใต้ชายคาสีฟ้าเทา", feature="W43", tile="เทาอ่อน",
+                 frame=("ฟ้าเทา", (0.62, 0.72, 0.80)), wood=("โอ๊ค", (0.79, 0.58, 0.37)), band=("ฟ้าเทา", (0.56, 0.66, 0.75)),
+                 slats="left", fins=3, vent=True),
+    "D35": dict(name="ขาว-ไม้โอ๊ค 3 ห้องนอน บ้านลึก 10.50 ม.", feature="W43", tile="เทาอ่อน",
+                frame=("ขาว", (0.96, 0.96, 0.95)), wood=("โอ๊ค", (0.79, 0.58, 0.37)), band=("ไม้โอ๊ค", (0.79, 0.58, 0.37)),
+                slats="left", fins=3, vent=True),
+    "D28": dict(name="ขาว-ไม้โอ๊ค มีที่จอดรถหน้าบ้าน", feature="W43", tile="เทาอ่อน",
+                frame=("ขาว", (0.96, 0.96, 0.95)), wood=("โอ๊ค", (0.79, 0.58, 0.37)), band=("ไม้โอ๊ค", (0.79, 0.58, 0.37)),
+                slats="left", fins=3, vent=True),
 }
 DEFAULT_KIT = KITS["D24"]
 
@@ -172,10 +181,29 @@ def pieces(data) -> list:
         out.append({"kind": "frame", "p0": p0, "u": u, "boxes": frame,
                     "len": 2 * (H - t - 0.05) + 2 * W})
         kit = kit_of(data)
+        # the feature window in the frame (a round one with a wood ring, as the references)
+        from core import wanic_catalog as CAT
+        feat = None
+        for op in ((data.get("floors") or [{}])[0].get("openings") or []):
+            sp_ = CAT.OPENING_TYPES.get(str(op.get("style") or ""), {})
+            if (op.get("style") == kit["feature"] or sp_.get("shape") == "round") and \
+                    abs(float(op.get("y", -9)) - _f(fr, "y")) < 0.05 and xa < float(op.get("x", -9)) < xb:
+                feat = op
+                break
+        win = None
+        if feat is not None:
+            w_, h_, sill_ = B.opening_size(feat, s)
+            win = (float(feat["x"]) - xa, w_, sill_ + h_ / 2, h_)
         sides = {"left": ("l",), "right": ("r",), "both": ("l", "r")}.get(kit["slats"], ("l",))
         if W > 2 * t + len(sides) * SLAT_PANEL + 0.9:
             for side in sides:
                 a0 = (t + 0.15) if side == "l" else (W - t - 0.15 - SLAT_PANEL)
+                if win is not None and side == "l":        # clear of the window, 0.12 m off its edge
+                    a0 = min(a0, win[0] - win[1] / 2 - 0.12 - SLAT_PANEL - RING_W)
+                elif win is not None:
+                    a0 = max(a0, win[0] + win[1] / 2 + 0.12 + RING_W)
+                if a0 < t + 0.02 or a0 + SLAT_PANEL > W - t - 0.02:
+                    continue
                 slats, k = [], 0
                 while k * SLAT_SP + SLAT_W <= SLAT_PANEL + 1e-6:
                     s0 = a0 + k * SLAT_SP
@@ -183,6 +211,22 @@ def pieces(data) -> list:
                     k += 1
                 out.append({"kind": "slats", "p0": p0, "u": u, "boxes": slats,
                             "area": SLAT_PANEL * (H - t - 0.70)})
+                # the solid wood-look board behind the slats (the references: one tall wood panel)
+                out.append({"kind": "board", "p0": p0, "u": u,
+                            "boxes": [(a0 - 0.03, a0 + SLAT_PANEL + 0.03, -0.012, 0.03, 0.30, H - t - 0.30)],
+                            "area": (SLAT_PANEL + 0.06) * (H - t - 0.60)})
+        if win is not None and CAT.OPENING_TYPES.get(str(feat.get("style")), {}).get("shape") == "round":
+            sc, r_in, zc = win[0], win[1] / 2, win[2]
+            r_out, n = r_in + RING_W, 24
+            prisms = []
+            for i in range(n):
+                a1, a2 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+                prisms.append([(sc + r_in * math.cos(a1), zc + r_in * math.sin(a1)),
+                               (sc + r_out * math.cos(a1), zc + r_out * math.sin(a1)),
+                               (sc + r_out * math.cos(a2), zc + r_out * math.sin(a2)),
+                               (sc + r_in * math.cos(a2), zc + r_in * math.sin(a2))])
+            out.append({"kind": "ring", "p0": p0, "u": u, "ring": prisms, "d": (-0.05, 0.03),
+                        "len": 2 * math.pi * (r_in + RING_W / 2), "n": 1})
         # the wood-look band over the frame: up to the soffit there
         zs = B.skin_z(xa + W / 2, yo + 0.05, lines["skin"]) if lines else None
         top = (zs - 0.30) if zs is not None else H + 0.8
@@ -217,6 +261,23 @@ def pieces(data) -> list:
                     "prisms": [("sheet", sheet), ("soffit", sof), ("fascia", fascia)],
                     "area": L / math.cos(math.radians(CANOPY_PITCH)) * (wid + 0.10), "L": L, "wid": wid + 0.10,
                     "room": str(rm.get("name") or "")})
+    # the breeze-block pier (เสาบล็อกช่องลม) at the porch's outer back corner, white, square holes
+    for rm in (r for r in rooms if is_canopied(r) and any(w_ in str(r.get("name", "")) for w_ in PORCH_WORDS)):
+        hx = [(_f(h, "x"), _f(h, "x") + _f(h, "w")) for h in house]
+        xr = _f(rm, "x") + _f(rm, "w")
+        outer_right = not any(abs(a - xr) < 1e-6 for a, _b in hx)
+        yb = _f(rm, "y") + _f(rm, "d")                       # the porch's back wall line
+        xc = (xr - half - BREEZE_W) if outer_right else (_f(rm, "x") + half)
+        p0b = (xc, yb - half)
+        rows = int((H - 0.30) // (BREEZE_HOLE * 1.6))
+        holes = []
+        for j in range(rows):
+            z0_ = 0.25 + j * BREEZE_HOLE * 1.6
+            for c in (0.10, 0.22):
+                holes.append((c, c + BREEZE_HOLE * 0.9, -BREEZE_D - 0.002, -BREEZE_D + 0.03, z0_, z0_ + BREEZE_HOLE))
+        out.append({"kind": "breeze", "p0": p0b, "u": (1.0, 0.0),
+                    "boxes": [(0.0, BREEZE_W, -BREEZE_D, 0.0, 0.0, H)], "holes": holes,
+                    "area": BREEZE_W * H, "room": str(rm.get("name") or "")})
     return out
 
 
@@ -231,7 +292,10 @@ def members(data) -> list:
     dark = kit["tile"] == "เทาดำ"
     grey = {"color": (0.24, 0.25, 0.27) if dark else B.MINI_GREY, "mat": "เมทัลชีท/เชิงชาย สีตามชุด"}
     names = {"frame": ("ซุ้มกรอบหน้า", FRAME_TEXT, paint_), "slats": ("ระแนงไม้ตกแต่ง", SLAT_TEXT, oak),
-             "fins": ("ครีบตั้งตกแต่ง", FIN_TEXT, paint_), "vent": ("ช่องระบายอากาศ", VENT_TEXT, white)}
+             "fins": ("ครีบตั้งตกแต่ง", FIN_TEXT, paint_), "vent": ("ช่องระบายอากาศ", VENT_TEXT, white),
+             "board": ("แผ่นผนังไม้หลังระแนง", BOARD_TEXT, oak), "ring": ("ขอบไม้หน้าต่างกลม", RING_TEXT, oak),
+             "breeze": ("เสาบล็อกช่องลม", BREEZE_TEXT, white)}
+    hole = {"color": (0.30, 0.30, 0.31), "mat": "ช่องลม"}
     for pc in pieces(data):
         k = pc["kind"]
         bx = B._Boxes(pc["p0"], pc["u"], 0.0)
@@ -245,8 +309,12 @@ def members(data) -> list:
             kind = "canopy"
         else:
             name, text, paint = names[k]
-            for b in pc["boxes"]:
+            for b in pc.get("boxes") or []:
                 bx.box(*b, paint)
+            for b in pc.get("holes") or []:
+                bx.box(*b, hole)
+            for pts in pc.get("ring") or []:
+                bx.prism(pts, pc["d"][0], pc["d"][1], paint)
             info = [("ชนิด", text), ("รายการ BOQ", "หมวด 6 งานผนัง/ตกแต่งภายนอก")]
             kind = "facade"
         g = bx.group(name, "structure", kind, name, "IfcRoof" if k == "porch_roof" else "IfcCovering")
@@ -270,8 +338,8 @@ def quantities(data) -> list:
     every porch / car port roof, its steel frame, sheet, soffit, fascia and flashing."""
     kit = kit_of(data)
     rows = []
-    fr_len = sl_area = fin_len = 0.0
-    n_vent = 0
+    fr_len = sl_area = fin_len = bd_area = ring_len = br_h = 0.0
+    n_vent = n_ring = n_br = 0
     for pc in pieces(data):
         k = pc["kind"]
         if k == "frame":
@@ -282,6 +350,14 @@ def quantities(data) -> list:
             fin_len += pc["len"]
         elif k == "vent":
             n_vent += int(pc["n"])
+        elif k == "board":
+            bd_area += pc["area"]
+        elif k == "ring":
+            ring_len += pc["len"]
+            n_ring += 1
+        elif k == "breeze":
+            br_h += pc["area"] / BREEZE_W
+            n_br += 1
     if fr_len > 0:
         rows.append((FRAME_TEXT, round(fr_len, 3), "ม.", "", "ความยาวเสาซุ้ม 2 ข้าง + ทับหลัง + ธรณี", ""))
         rows.append((FRAME_PAINT_TEXT, round(fr_len * (2 * FRAME_OUT + FRAME_T), 3), "ตร.ม.", "",
@@ -294,6 +370,21 @@ def quantities(data) -> list:
                      f"{kit['fins']} ครีบ บนแถบไม้ฝาใต้ฝ้าชายคา · สี{kit['frame'][0]}", ""))
     if n_vent:
         rows.append((VENT_TEXT, float(n_vent), "ชุด", "", "เหนือซุ้มกรอบหน้า", ""))
+    if bd_area > 0:
+        rows.append((BOARD_TEXT, round(bd_area, 3), "ตร.ม.", "2.2.1", f"แผ่นหลังระแนง · ลาย{kit['wood'][0]}", ""))
+    if ring_len > 0:
+        rows.append((RING_TEXT, round(ring_len, 3), "ม.", "", f"{n_ring} วง รอบหน้าต่างกลม (ความยาวเส้นกลาง)", ""))
+    if br_h > 0:
+        rows.append((BREEZE_TEXT, round(br_h, 3), "ม.", "", f"{n_br} ต้น สูงจากพื้นถึงคานบน ข้างระเบียง", ""))
+    st_area = 0.0
+    if active(data):
+        from core import wanic_porch as PO
+        for p_ in PO.porch_of(data):
+            st = p_.get("steps")
+            if st and p_["floor"] == 0:
+                st_area += st["w"] * (st["n"] - 1) * st["g"] + st["w"] * st["n"] * st["R"]
+    if st_area > 0:
+        rows.append((STEP_TEXT, round(st_area, 3), "ตร.ม.", "", "กว้างบันได × (ลูกนอน + ลูกตั้งทุกขั้น)", ""))
     kg = sheet = soffit = fascia = flash = 0.0
     rooms_ = []
     for pc in pieces(data):
@@ -333,9 +424,18 @@ def _o(t, x, y, style=None):
 
 ROUND, TALL, PAIR, SLIDE, BACK = "W43", "W12", "W13", "D10", "D6"
 
+_D23_ROOMS = [("ห้องนอน", 0, 0, 3, 3.5), ("ห้องน้ำ", 0, 3.5, 3, 1.5), ("ห้องนอน", 0, 5, 3, 3.5),
+              ("ระเบียง", 3, 0, 3, 1.5), ("ห้องนั่งเล่น", 3, 1.5, 3, 3.5), ("ห้องน้ำ", 4.5, 5, 1.5, 1.5),
+              ("ห้องรับประทานอาหาร", 3, 5, 1.5, 1.5), ("ห้องครัว", 3, 6.5, 3, 2)]
+_D23_OPS = [_o("window", 1.9, 0, ROUND), _o("door", 4.5, 1.5, SLIDE), _o("window", 0, 1.75, TALL),
+            _o("window", 0, 6.75, TALL), _o("window", 0, 4.25, "W31"), _o("window", 6, 3.25, PAIR),
+            _o("window", 6, 5.75, "W31"), _o("door", 3.75, 8.5, BACK), _o("window", 5.0, 8.5, PAIR),
+            _o("door", 1.5, 3.5, "D3"), _o("door", 3, 2.5), _o("door", 3, 6.25), _o("door", 5.25, 6.5, "D3"),
+            _o("door", 3.75, 5), _o("door", 3.75, 6.5)]
+
+#: the plans as the reference houses (owner, 8 Dec «ออกแบบให้เหมือนที่สุด ทั้งสี ยื่น วัสดุ»)
 SETS = {
-    # ซุ้มขาว หน้าต่างกลม: the porch on the right, bedrooms down the left
-    "D24": ("D24 · 2 ห้องนอน 1 ห้องน้ำ · 6.00 × 8.50 ม. · ซุ้มขาว หน้าต่างกลม",
+    "D24": ("D24 · 2 ห้องนอน 1 ห้องน้ำ · 6.00 × 8.50 ม.",
             [("ห้องนอน", 0, 0, 3, 3.5), ("ห้องน้ำ", 0, 3.5, 3, 1.5), ("ห้องนอน", 0, 5, 3, 3.5),
              ("ระเบียง", 3, 0, 3, 1.5), ("ห้องนั่งเล่น", 3, 1.5, 3, 3.5), ("ห้องครัว", 3, 5, 3, 3.5)],
             [_o("window", 1.9, 0, ROUND), _o("door", 4.5, 1.5, SLIDE), _o("window", 0, 1.2, TALL),
@@ -343,35 +443,24 @@ SETS = {
              _o("window", 1.5, 8.5, PAIR), _o("window", 6, 3.25, PAIR), _o("door", 3.75, 8.5, BACK),
              _o("window", 5.0, 8.5, PAIR), _o("door", 1.5, 3.5, "D3"), _o("door", 3, 2.5),
              _o("door", 3, 6.25), _o("door", 4.5, 5)]),
-    # ซุ้มเทาเข้ม หน้าต่างโค้ง: mirrored — the porch on the left, wide sliding windows, a door with a transom
-    "D23": ("D23 · 2 ห้องนอน 2 ห้องน้ำ · 6.00 × 8.50 ม. · ซุ้มเทาเข้ม หน้าต่างโค้ง",
-            [("ห้องนอน", 3, 0, 3, 3.5), ("ห้องน้ำ", 3, 3.5, 3, 1.5), ("ห้องนอน", 3, 5, 3, 3.5),
-             ("ระเบียง", 0, 0, 3, 1.5), ("ห้องนั่งเล่น", 0, 1.5, 3, 3.5), ("ห้องน้ำ", 0, 5, 1.5, 1.5),
-             ("ห้องรับประทานอาหาร", 1.5, 5, 1.5, 1.5), ("ห้องครัว", 0, 6.5, 3, 2)],
-            [_o("window", 3.95, 0, "W42"), _o("door", 1.5, 1.5, "D14"), _o("window", 6, 1.75, "W14"),
-             _o("window", 6, 6.75, "W14"), _o("window", 6, 4.25, "W23"), _o("window", 0, 3.25, PAIR),
-             _o("window", 0, 5.75, "W23"), _o("door", 2.25, 8.5, "D11"), _o("window", 1.0, 8.5, PAIR),
-             _o("window", 4.5, 8.5, "W14"), _o("door", 4.5, 3.5, "D3"), _o("door", 3, 2.5), _o("door", 3, 6.25),
-             _o("door", 0.75, 6.5, "D3"), _o("door", 2.25, 5), _o("door", 2.25, 6.5)]),
-    # บ้านกว้าง 2 ปีก: the porch in the middle between two bedrooms, a 4-panel sliding door, square windows
-    "D35": ("D35 · 3 ห้องนอน 2 ห้องน้ำ 1 ห้องทำงาน · 9.00 × 8.00 ม. · บ้านกว้าง 2 ปีก ซุ้มขาว",
-            [("ห้องนอน", 0, 0, 3, 3.5), ("ระเบียง", 3, 0, 3, 1.5), ("ห้องนอน", 6, 0, 3, 3.5),
-             ("ห้องนั่งเล่น", 3, 1.5, 3, 3.5), ("ห้องน้ำ", 0, 3.5, 3, 1.5), ("ห้องน้ำ", 6, 3.5, 3, 1.5),
-             ("ห้องนอน", 0, 5, 3, 3), ("ห้องครัว", 3, 5, 3, 3), ("ห้องทำงาน", 6, 5, 3, 3)],
-            [_o("window", 1.5, 0, "W16"), _o("window", 7.5, 0, "W16"), _o("door", 4.5, 1.5, "D9"),
-             _o("window", 0, 1.75, PAIR), _o("window", 9, 1.75, PAIR), _o("window", 0, 4.25, "W23"),
-             _o("window", 9, 4.25, "W23"), _o("window", 0, 6.5, "W14"), _o("window", 9, 6.5, "W14"),
-             _o("door", 3.75, 8, "D11"), _o("window", 5.1, 8, PAIR), _o("window", 1.5, 8, PAIR),
-             _o("window", 7.5, 8, PAIR), _o("door", 3, 2.5), _o("door", 6, 2.5), _o("door", 3, 4.25, "D3"),
-             _o("door", 6, 4.25, "D3"), _o("door", 3, 5.6), _o("door", 6, 5.6), _o("door", 4.5, 5)]),
-    # บ้านมีที่จอดรถ ซุ้มดำ: the car port in front on the left, a tall slit window, a door with a side light
-    "D28": ("D28 · 2 ห้องนอน 1 ห้องน้ำ 1 ที่จอดรถ · 5.50 × 9.60 ม. · ซุ้มดำ หน้าต่างแถบสูง",
+    "D23": ("D23 · 2 ห้องนอน 2 ห้องน้ำ · 6.00 × 8.50 ม.", _D23_ROOMS, _D23_OPS),
+    "D23B": ("D23 ฟ้า · 2 ห้องนอน 2 ห้องน้ำ · 6.00 × 8.50 ม. · โทนฟ้า", _D23_ROOMS, _D23_OPS),
+    "D35": ("D35 · 3 ห้องนอน 2 ห้องน้ำ · 6.00 × 10.50 ม.",
+            [("ห้องนอน", 0, 0, 3, 3.5), ("ห้องน้ำ", 0, 3.5, 3, 1.5), ("ห้องนอน", 0, 5, 3, 3),
+             ("ห้องครัว", 0, 8, 3, 2.5), ("ระเบียง", 3, 0, 3, 1.5), ("ห้องนั่งเล่น", 3, 1.5, 3, 3.5),
+             ("ห้องน้ำ", 3, 5, 3, 1.5), ("ห้องนอน", 3, 6.5, 3, 4)],
+            [_o("window", 1.9, 0, ROUND), _o("door", 4.5, 1.5, SLIDE), _o("window", 0, 1.75, TALL),
+             _o("window", 0, 6.5, TALL), _o("window", 0, 4.25, "W31"), _o("window", 6, 3.25, PAIR),
+             _o("window", 6, 8.5, PAIR), _o("window", 6, 5.75, "W31"), _o("door", 1.5, 10.5, BACK),
+             _o("window", 4.5, 10.5, PAIR), _o("door", 1.5, 3.5, "D3"), _o("door", 3, 2.5),
+             _o("door", 1.5, 8), _o("door", 3, 7.5), _o("door", 4.5, 5, "D3"), _o("door", 1.5, 5)]),
+    "D28": ("D28 · 2 ห้องนอน 1 ห้องน้ำ 1 ที่จอดรถ · 5.50 × 9.60 ม.",
             [("ที่จอดรถ", 0, 0, 3, 4), ("ห้องนั่งเล่น", 3, 0, 2.5, 4), ("ห้องนอน", 0, 4, 3, 3),
              ("ห้องนอน", 3, 4, 2.5, 3), ("ห้องครัว", 0, 7, 3, 2.6), ("ห้องน้ำ", 3, 7, 2.5, 2.6)],
-            [_o("window", 3.9, 0, TALL), _o("door", 3, 2.0, "D13"), _o("window", 5.5, 2.0, "W14"),
-             _o("window", 0, 5.5, PAIR), _o("window", 5.5, 5.5, "W14"), _o("door", 1.5, 9.6, "D11"),
-             _o("window", 5.5, 8.3, "W23"), _o("door", 1.5, 4), _o("door", 4.25, 4), _o("door", 1.5, 7, None),
-             _o("door", 3, 8.3, "D3"), _o("window", 0.6, 9.6, "W23")]),
+            [_o("window", 4.6, 0, ROUND), _o("door", 3, 2.0, SLIDE), _o("window", 5.5, 2.0, PAIR),
+             _o("window", 0, 5.5, TALL), _o("window", 5.5, 5.5, PAIR), _o("door", 1.5, 9.6, BACK),
+             _o("window", 5.5, 8.3, "W31"), _o("door", 1.5, 4), _o("door", 4.25, 4), _o("door", 1.5, 7, None),
+             _o("door", 3, 8.3, "D3")]),
 }
 
 
