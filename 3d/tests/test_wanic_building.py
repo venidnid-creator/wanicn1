@@ -1135,6 +1135,21 @@ def test_minimal_roofs_three_sets():
     assert ys[1][0] == pytest.approx(4.0) and ys[0][1] > 4.0
     # the low roof's rafters run on under the high overhang up to the step wall
     assert any(min(a[1], b[1]) == pytest.approx(4.0, abs=0.05) for a, b in two["rafter"])
+    # two independent roofs (owner, 8 Dec «หลังคาแยกกันวัสดุมุง ทุกอย่าง ก็ต้องแยกกันเป็นอิสระ»): each its
+    # own covering, caps, purlins, rafters, plates — in the model and on the bill
+    groups, _c = B.roof_members(d2)
+    for kind in ("skin", "tiles", "rafter", "purlin", "wallplate", "fascia", "cap"):
+        for label in ("หลังคาสูง", "หลังคาต่ำ"):
+            assert any(label in g.name for g in groups
+                       if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == kind), (kind, label)
+    for g in groups:                                   # no plate or sheet runs across the step
+        if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") in ("skin", "tiles", "wallplate"):
+            ys = [v.position.y() for v in g.mesh.vertices]
+            assert max(ys) - min(ys) < 6.0, g.name
+    from core import wanic_quantities as Q
+    lines_ = Q.compute(d2)["lines"]
+    sheets = [ln for ln in lines_ if ln["group"] == "roof" and "เหล็กรีดลอน" in ln["desc"] and ln["unit"] == "ตร.ม."]
+    assert {ln["desc"].rsplit(" · ", 1)[-1] for ln in sheets} == {"หลังคาสูง", "หลังคาต่ำ"}
     # the two planes: the same slope, the upper one up by shed_step (≤ 1.00 m)
     s2 = B.settings_of(d2)
     assert 0.0 < s2["shed_step"] <= B.MINI_STEP_MAX

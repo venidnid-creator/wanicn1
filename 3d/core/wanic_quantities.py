@@ -337,6 +337,20 @@ def line_shown(ln, view) -> bool:
     return True
 
 
+class _RoofPart:
+    """A bill whose lines carry the roof's name (หลังคาสูง / หลังคาต่ำ) — the price stays the material's."""
+
+    def __init__(self, bill, label):
+        self.bill, self.label = bill, label
+
+    def add(self, group, desc, *a, **k):
+        if not self.label:
+            return self.bill.add(group, desc, *a, **k)
+        if not k.get("mat_key") and k.get("mat") is None and not k.get("lab_code"):
+            k["mat_key"] = desc
+        return self.bill.add(group, f"{desc} · {self.label}", *a, **k)
+
+
 def compute(data, gate: bool = False) -> dict:
     """``{"lines", "groups", "totals", "rebar", "notes"}`` for the plan.
     ``gate``: no province chosen → no material price and no labour rate."""
@@ -1087,176 +1101,182 @@ def compute(data, gate: bool = False) -> dict:
     g = "roof"
     lines = B.roof_lines(data)
     if lines:
-        # a มะนิลา is hipped (its waste and tiling are the hip's)
-        roof = "hip" if s["roof"] == "manila" else "gable" if s["roof"] == "nordic" else s["roof"]
-        tcode, tile = CAT.roof_tile(s)
-        per: dict[str, float] = {}
-        for kind in ("ridge", "hip", "rafter", "post"):
-            n2 = 2 if s.get(f"dbl_{kind}") else 1          # วางคู่: 2 ตัว
-            for path in lines[kind]:
-                per[s[kind]] = per.get(s[kind], 0.0) + n2 * P.path_length(path)
-        for path in lines.get("valleys") or []:          # ตะเฆ่ราง
-            n2 = 2 if s.get("dbl_valley") else 1
-            per[s["hip"]] = per.get(s["hip"], 0.0) + n2 * P.path_length(path)
-        for pl in lines["purlin"]:
-            per[s["purlin"]] = per.get(s["purlin"], 0.0) + \
-                P.path_length(pl["path"], pl["closed"])
-        for key, kind in (("wallplate", "plate"), ("tiebeam", "tie"),
-                          ("tiebeam", "rbeam"), ("strut", "strut"),
-                          ("strut", "brace")):    # อะเส ขื่อ คานรับดั้ง ตุ๊กตา ค้ำยัน
-            n2 = 2 if kind == "plate" and s.get("dbl_wallplate") else 1
-            for path in lines.get(kind) or []:
-                per[s[key]] = per.get(s[key], 0.0) + n2 * P.path_length(path)
-        paint_a = 0.0
-        for label, length in per.items():
-            fam, params = B.steel_lookup(label)
-            kgm = P.weight_per_m(fam, params)
-            with_w, pieces = S.steel_pieces(length, roof)
-            kg = pieces * S.STEEL_BAR_LENGTH * kgm
-            bill.add(g, f"โครงหลังคาเหล็ก {label}", kg, "กก.",
-                     mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
-                     basis=f"ยาว {length:.2f} ม. + {S.STEEL_ROOF_WASTE.get(roof, 3.0):g}%"
-                           f" = {with_w:.2f} ม. → {pieces} ท่อน × 6 ม. × "
-                           f"{kgm:.2f} กก./ม.",
-                     ref="หลักเกณฑ์ 4.1 ข้อ 6.3 · ว480 1.11.1")
-            paint_a += pieces * S.STEEL_BAR_LENGTH * _perimeter(fam, params)
-        heads = len(lines.get("heads") or []) if s.get("head_plate", True) and \
-            (lines.get("plate") or lines.get("tie")) else 0
-        if heads:
-            pk, bk = B.head_plate_kg()
-            hp = B.HEAD_PLATE
-            bill.add(g, f"เพลทหัวเสา PL {hp['b'] * 1000:.0f}×{hp['b'] * 1000:.0f}×"
-                        f"{hp['t'] * 1000:.0f} มม.", heads * pk, "กก.",
-                     mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
-                     basis=f"{heads} หัวเสา × {pk:.2f} กก.",
-                     ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
-            bill.add(g, f"J-bolt {hp['n']}-{hp['bolt']} ฝังหัวเสา {hp['embed']:.2f} ม.",
-                     heads * bk, "กก.", mat_key=hp["bolt"],
-                     lab=labour.get("1.10.2", 0.0) / 1000.0, lab_code="1.10.2",
-                     basis=f"{heads} หัวเสา × {hp['n']} เส้น × "
-                           f"{hp['embed'] + hp['hook'] + hp['stick']:.2f} ม. × 0.888 กก./ม.",
-                     ref="ว480 1.10.2 (บาท/ตัน ÷ 1,000)")
-            paint_a += heads * 2 * hp["b"] * hp["b"]
-        if s.get("fish_plate", True):
-            nf = sum(2 if len(j) > 5 and j[5] == "apex" else 1 for j in B.fish_joints(lines, s))   # a ridge plate = 2
-            if nf:
-                lp_, hp_, tp_ = B.FISH_PLATE
-                bill.add(g, f"เหล็กประกับหางปลา PL {lp_ * 1000:.0f}×{hp_ * 1000:.0f}×{tp_ * 1000:.0f} มม. "
-                            "(ยึดจันทันกับอะเส ตะเฆ่ อกไก่)", nf * B.fish_plate_kg(), "กก.",
+        # มินิมอล ชุด 2 (owner, 8 Dec «หลังคาแยกกัน … ทุกอย่างต้องแยกกันเป็นอิสระ»): each level's frame,
+        # covering, fascia and caps billed on their own lines; the gutters and soffits once
+        full = lines
+        parts = B.split_roof_lines(full, s) if full.get("split") else [("", full)]
+        for i_part, (r_label, lines) in enumerate(parts):
+            bl = _RoofPart(bill, r_label)
+            # a มะนิลา is hipped (its waste and tiling are the hip's)
+            roof = "hip" if s["roof"] == "manila" else "gable" if s["roof"] == "nordic" else s["roof"]
+            tcode, tile = CAT.roof_tile(s)
+            per: dict[str, float] = {}
+            for kind in ("ridge", "hip", "rafter", "post"):
+                n2 = 2 if s.get(f"dbl_{kind}") else 1          # วางคู่: 2 ตัว
+                for path in lines[kind]:
+                    per[s[kind]] = per.get(s[kind], 0.0) + n2 * P.path_length(path)
+            for path in lines.get("valleys") or []:          # ตะเฆ่ราง
+                n2 = 2 if s.get("dbl_valley") else 1
+                per[s["hip"]] = per.get(s["hip"], 0.0) + n2 * P.path_length(path)
+            for pl in lines["purlin"]:
+                per[s["purlin"]] = per.get(s["purlin"], 0.0) + \
+                    P.path_length(pl["path"], pl["closed"])
+            for key, kind in (("wallplate", "plate"), ("tiebeam", "tie"),
+                              ("tiebeam", "rbeam"), ("strut", "strut"),
+                              ("strut", "brace")):    # อะเส ขื่อ คานรับดั้ง ตุ๊กตา ค้ำยัน
+                n2 = 2 if kind == "plate" and s.get("dbl_wallplate") else 1
+                for path in lines.get(kind) or []:
+                    per[s[key]] = per.get(s[key], 0.0) + n2 * P.path_length(path)
+            paint_a = 0.0
+            for label, length in per.items():
+                fam, params = B.steel_lookup(label)
+                kgm = P.weight_per_m(fam, params)
+                with_w, pieces = S.steel_pieces(length, roof)
+                kg = pieces * S.STEEL_BAR_LENGTH * kgm
+                bl.add(g, f"โครงหลังคาเหล็ก {label}", kg, "กก.",
+                         mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                         basis=f"ยาว {length:.2f} ม. + {S.STEEL_ROOF_WASTE.get(roof, 3.0):g}%"
+                               f" = {with_w:.2f} ม. → {pieces} ท่อน × 6 ม. × "
+                               f"{kgm:.2f} กก./ม.",
+                         ref="หลักเกณฑ์ 4.1 ข้อ 6.3 · ว480 1.11.1")
+                paint_a += pieces * S.STEEL_BAR_LENGTH * _perimeter(fam, params)
+            heads = len(lines.get("heads") or []) if s.get("head_plate", True) and \
+                (lines.get("plate") or lines.get("tie")) else 0
+            if heads:
+                pk, bk = B.head_plate_kg()
+                hp = B.HEAD_PLATE
+                bl.add(g, f"เพลทหัวเสา PL {hp['b'] * 1000:.0f}×{hp['b'] * 1000:.0f}×"
+                            f"{hp['t'] * 1000:.0f} มม.", heads * pk, "กก.",
                          mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
-                         basis=f"{nf} จุด × 2 แผ่น × {B.fish_plate_kg() / 2:.2f} กก.",
+                         basis=f"{heads} หัวเสา × {pk:.2f} กก.",
                          ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
-                paint_a += nf * 2 * 2 * lp_ * hp_
-        bill.add(g, "ทาสีกันสนิมโครงหลังคาเหล็ก", paint_a, "ตร.ม.",
-                 mat_key="สีกันสนิม", lab_code="2.8.3",
-                 basis="เส้นรอบรูปหน้าตัด × ความยาวทุกท่อน",
-                 ref="หลักเกณฑ์ 4.1 ข้อ 6.4 · ว480 2.8.3")
-        eave = sum(P.path_length(p) for p in lines["eave"])
-        if s.get("roof") == "manila":                  # เชิงชายตีนจั่วมะนิลา (the 3-D boards)
-            eave += sum(math.dist(t[0], t[1]) for t in lines.get("gable") or [] if len(t) >= 3)
-        barge = sum(P.path_length(p) for p in lines["barge"])
-        if s.get("fascia", True):
-            fk = "เชิงชายไม้สำเร็จรูป 1\"×8\" + ทับเชิงชาย 1\"×6\""
-            bill.add(g, "เชิงชาย + ทับเชิงชาย ไม้สำเร็จรูป (ไม้เทียม)", eave,
-                     "ม.", mat_key=fk, lab_code="2.1.10a",
-                     basis="ความยาวตามแนวชายคาทุกด้าน" + (" + ตีนจั่วมะนิลา" if s.get("roof") == "manila" else ""),
-                     ref="ว480 2.1.10 (เชิงชาย + ทับเชิงชาย)")
-            bill.add(g, "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป (ไม้เทียม)", barge,
-                     "ม.", mat_key=fk, lab_code="2.1.10a",
-                     basis="ความยาวตามแนวลาดหน้าจั่ว",
-                     ref="ว480 2.1.10")
-            if tcode != "R7":
-                bill.add(g, "ปิดนก (P.V.C) สำเร็จรูป", eave, "ม.",
-                         mat_key="ปิดนก P.V.C สำเร็จรูป", lab_code="2.1.10b",
-                         basis="ความยาวตามแนวชายคา", ref="ว480 2.1.10")
-        slope = sum(_area3(p) for p in lines["skin"])
-        waste = S.ROOFING_WASTE.get(roof, 3.0)
-        la, lr, lv = tile["lab"]
-        if la == "2.1.1" and roof == "hip":
-            la = "2.1.1h"
-        if tile["unit"] == "ตร.ม.":
-            bill.add(g, tile["name"], slope, "ตร.ม.", waste=waste,
-                     mat_key=tile["name"], lab_code=la,
-                     basis="พื้นที่ตามแนวลาดเอียง",
-                     ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
-        else:
-            per = CAT.tiles_per_m2(tile, s)
-            ew, el = tile["eff"]
-            bill.add(g, tile["name"], slope * per, "แผ่น", waste=waste,
-                     mat_key=tile["name"],
-                     basis=f"พื้นที่ลาดเอียง {slope:.2f} ตร.ม. × {per:.2f} แผ่น/"
-                           f"ตร.ม. ตามคู่มือผู้ผลิต (ระยะใช้งาน {ew:.2f}×{el:.2f} ม./แผ่น)",
-                     ref=f"หลักเกณฑ์ 4.2 ข้อ 1.1 (เผื่อ {waste:g}%)")
-            bill.add(g, f"ค่าแรงมุง{tile['name']}", slope, "ตร.ม.",
-                     lab_code=la, basis="พื้นที่ตามแนวลาดเอียง",
-                     ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
-        # Special cap pieces where ridges, hips and verges meet (SCG/CPAC).
-        if s.get("caps", True) and tile["unit"] != "ตร.ม.":
-            from core import wanic_roofclip as RCL
-            acc = RCL.accessories(lines)
-            for key in ("gable_end", "verge_end", "hip_end", "two_way",
-                        "three_way", "four_way"):
-                if acc.get(key):
-                    nm = f"{CAT.ACCESSORIES[key]} ({tile['name'].split(' ')[0]})"
-                    bill.add(g, nm, acc[key], "แผ่น", mat_key=nm,
-                             basis="นับจากจุดต่อของสัน ตะเข้ และปั้นลม",
-                             ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (ค่าแรงรวมในงานครอบ)")
-        if s.get("gutters", True):
-            runs = B.gutter_runs(lines, s)
-            glen = sum(math.hypot(b_[0] - a_[0], b_[1] - a_[1]) for a_, b_, _n in runs)
-            if glen > 0.05:
-                bill.add(g, "รางน้ำชายคาไวนิล/สังกะสี 6\" พร้อมตะขอแขวนและข้อต่อ", glen, "ม.",
-                         mat_key="รางน้ำชายคา 6\" (รวมตะขอ/ข้อต่อ)", lab_code="2.1.10c",
-                         basis="ความยาวแนวชายคาที่น้ำไหลลง", ref="ว480 2.1.10")
-                spouts = B.downspout_count(runs)                  # the 3-D's own (joined gutters)
-                h_sp = E["n"] * E["H"] + B.floor_lift(s)
-                bill.add(g, "ท่อลงน้ำ (งวงช้าง) PVC Ø 3\" พร้อมแคลมป์และข้องอ", spouts * h_sp, "ม.",
-                         mat_key="ท่อลงน้ำ PVC 3\" (รวมแคลมป์/ข้องอ)",
-                         basis=f"{spouts} จุด × สูง {h_sp:.2f} ม.", ref="มยผ. 1201")
-        valley = float(lines.get("valley") or 0.0)
-        if valley > 0.05:
-            bill.add(g, "รางน้ำตะเข้สำเร็จรูป (สแตนเลส)", valley, "ม.",
-                     mat_key="รางน้ำตะเข้สำเร็จรูป (สแตนเลส)",
-                     lab_code="2.1.10c", basis="ความยาวแนวตะเข้ราง (หลังคาตัว L/T)",
-                     ref="ว480 2.1.10")
-            cut = {"2.1.3": "2.1.3c", "2.1.7": "2.1.7r"}.get(tile["lab"][0])
-            if cut:
-                bill.add(g, "ตัดกระเบื้องตะเข้ราง", valley, "ม.", lab_code=cut,
-                         basis="ความยาวแนวตะเข้ราง", ref=f"ว480 {cut[:5]}")
-        if s.get("soffit", True):
-            soffit = B.soffit_area(data)
-            if soffit > 0.01:
-                sp_, snote = rprice("5.41", prices)
-                bill.add(g, "ฝ้าชายคาระแนงไม้เทียม โครงคร่าวเหล็กชุบสังกะสี "
-                            "พร้อมมุ้งกันแมลง", soffit, "ตร.ม.", mat=sp_,
-                         lab_code="2.2.1c",
-                         basis="พื้นที่ใต้ชายคา จากหน้าคานถึงเชิงชาย",
-                         ref="หลักเกณฑ์ 4.2 ข้อ 2.1 · สูตรวัสดุ 5.41 · "
-                             "ว480 2.2.1 (ฝ้าตีเว้นร่อง ไม้เทียม)", note=snote)
-        if s.get("caps", True):
-            ridge = sum(P.path_length(p) for p in lines["ridge"])
-            hips = sum(P.path_length(p) for p in lines["hip"])
-            cap_unit = "ม." if tile["unit"] == "ตร.ม." else "แผ่น"
-            for label, length, lc in (("ครอบสัน", ridge, lr),
-                                      ("ครอบตะเข้สัน", hips, lr),
-                                      ("ครอบข้าง/ครอบปั้นลม", barge, lv)):
-                if length <= 0:
-                    continue
-                if cap_unit == "แผ่น":
-                    each = tile["verge"] if lc == lv else tile["cap"]
-                    pieces = length / each
-                    bill.add(g, f"{label} — {tile['cap_name']}", pieces,
-                             "แผ่น", waste=3.0, mat_key=tile["cap_name"],
-                             basis=f"ยาว {length:.2f} ม. × {1 / each:.1f} แผ่น/ม.",
-                             ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (เผื่อ 3%)")
-                else:
-                    bill.add(g, f"{label} — {tile['cap_name']}", length, "ม.",
-                             waste=3.0, mat_key=tile["cap_name"],
-                             basis=f"ยาว {length:.2f} ม.",
-                             ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (เผื่อ 3%)")
-                bill.add(g, f"ค่าแรง{label}", length, "ม.", lab_code=lc,
-                         basis="ความยาวตามแนวสัน/ตะเข้/ปั้นลม",
-                         ref=f"ว480 {lc[:5]}")
+                bl.add(g, f"J-bolt {hp['n']}-{hp['bolt']} ฝังหัวเสา {hp['embed']:.2f} ม.",
+                         heads * bk, "กก.", mat_key=hp["bolt"],
+                         lab=labour.get("1.10.2", 0.0) / 1000.0, lab_code="1.10.2",
+                         basis=f"{heads} หัวเสา × {hp['n']} เส้น × "
+                               f"{hp['embed'] + hp['hook'] + hp['stick']:.2f} ม. × 0.888 กก./ม.",
+                         ref="ว480 1.10.2 (บาท/ตัน ÷ 1,000)")
+                paint_a += heads * 2 * hp["b"] * hp["b"]
+            if s.get("fish_plate", True):
+                nf = sum(2 if len(j) > 5 and j[5] == "apex" else 1 for j in B.fish_joints(lines, s))   # a ridge plate = 2
+                if nf:
+                    lp_, hp_, tp_ = B.FISH_PLATE
+                    bl.add(g, f"เหล็กประกับหางปลา PL {lp_ * 1000:.0f}×{hp_ * 1000:.0f}×{tp_ * 1000:.0f} มม. "
+                                "(ยึดจันทันกับอะเส ตะเฆ่ อกไก่)", nf * B.fish_plate_kg(), "กก.",
+                             mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
+                             basis=f"{nf} จุด × 2 แผ่น × {B.fish_plate_kg() / 2:.2f} กก.",
+                             ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
+                    paint_a += nf * 2 * 2 * lp_ * hp_
+            bl.add(g, "ทาสีกันสนิมโครงหลังคาเหล็ก", paint_a, "ตร.ม.",
+                     mat_key="สีกันสนิม", lab_code="2.8.3",
+                     basis="เส้นรอบรูปหน้าตัด × ความยาวทุกท่อน",
+                     ref="หลักเกณฑ์ 4.1 ข้อ 6.4 · ว480 2.8.3")
+            eave = sum(P.path_length(p) for p in lines["eave"])
+            if s.get("roof") == "manila":                  # เชิงชายตีนจั่วมะนิลา (the 3-D boards)
+                eave += sum(math.dist(t[0], t[1]) for t in lines.get("gable") or [] if len(t) >= 3)
+            barge = sum(P.path_length(p) for p in lines["barge"])
+            if s.get("fascia", True):
+                fk = "เชิงชายไม้สำเร็จรูป 1\"×8\" + ทับเชิงชาย 1\"×6\""
+                bl.add(g, "เชิงชาย + ทับเชิงชาย ไม้สำเร็จรูป (ไม้เทียม)", eave,
+                         "ม.", mat_key=fk, lab_code="2.1.10a",
+                         basis="ความยาวตามแนวชายคาทุกด้าน" + (" + ตีนจั่วมะนิลา" if s.get("roof") == "manila" else ""),
+                         ref="ว480 2.1.10 (เชิงชาย + ทับเชิงชาย)")
+                bl.add(g, "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป (ไม้เทียม)", barge,
+                         "ม.", mat_key=fk, lab_code="2.1.10a",
+                         basis="ความยาวตามแนวลาดหน้าจั่ว",
+                         ref="ว480 2.1.10")
+                if tcode != "R7":
+                    bl.add(g, "ปิดนก (P.V.C) สำเร็จรูป", eave, "ม.",
+                             mat_key="ปิดนก P.V.C สำเร็จรูป", lab_code="2.1.10b",
+                             basis="ความยาวตามแนวชายคา", ref="ว480 2.1.10")
+            slope = sum(_area3(p) for p in lines["skin"])
+            waste = S.ROOFING_WASTE.get(roof, 3.0)
+            la, lr, lv = tile["lab"]
+            if la == "2.1.1" and roof == "hip":
+                la = "2.1.1h"
+            if tile["unit"] == "ตร.ม.":
+                bl.add(g, tile["name"], slope, "ตร.ม.", waste=waste,
+                         mat_key=tile["name"], lab_code=la,
+                         basis="พื้นที่ตามแนวลาดเอียง",
+                         ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
+            else:
+                per = CAT.tiles_per_m2(tile, s)
+                ew, el = tile["eff"]
+                bl.add(g, tile["name"], slope * per, "แผ่น", waste=waste,
+                         mat_key=tile["name"],
+                         basis=f"พื้นที่ลาดเอียง {slope:.2f} ตร.ม. × {per:.2f} แผ่น/"
+                               f"ตร.ม. ตามคู่มือผู้ผลิต (ระยะใช้งาน {ew:.2f}×{el:.2f} ม./แผ่น)",
+                         ref=f"หลักเกณฑ์ 4.2 ข้อ 1.1 (เผื่อ {waste:g}%)")
+                bl.add(g, f"ค่าแรงมุง{tile['name']}", slope, "ตร.ม.",
+                         lab_code=la, basis="พื้นที่ตามแนวลาดเอียง",
+                         ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
+            # Special cap pieces where ridges, hips and verges meet (SCG/CPAC).
+            if s.get("caps", True) and tile["unit"] != "ตร.ม.":
+                from core import wanic_roofclip as RCL
+                acc = RCL.accessories(lines)
+                for key in ("gable_end", "verge_end", "hip_end", "two_way",
+                            "three_way", "four_way"):
+                    if acc.get(key):
+                        nm = f"{CAT.ACCESSORIES[key]} ({tile['name'].split(' ')[0]})"
+                        bl.add(g, nm, acc[key], "แผ่น", mat_key=nm,
+                                 basis="นับจากจุดต่อของสัน ตะเข้ และปั้นลม",
+                                 ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (ค่าแรงรวมในงานครอบ)")
+            if i_part == 0 and s.get("gutters", True):
+                runs = B.gutter_runs(full, s)
+                glen = sum(math.hypot(b_[0] - a_[0], b_[1] - a_[1]) for a_, b_, _n in runs)
+                if glen > 0.05:
+                    bill.add(g, "รางน้ำชายคาไวนิล/สังกะสี 6\" พร้อมตะขอแขวนและข้อต่อ", glen, "ม.",
+                             mat_key="รางน้ำชายคา 6\" (รวมตะขอ/ข้อต่อ)", lab_code="2.1.10c",
+                             basis="ความยาวแนวชายคาที่น้ำไหลลง", ref="ว480 2.1.10")
+                    spouts = B.downspout_count(runs)                  # the 3-D's own (joined gutters)
+                    h_sp = E["n"] * E["H"] + B.floor_lift(s)
+                    bill.add(g, "ท่อลงน้ำ (งวงช้าง) PVC Ø 3\" พร้อมแคลมป์และข้องอ", spouts * h_sp, "ม.",
+                             mat_key="ท่อลงน้ำ PVC 3\" (รวมแคลมป์/ข้องอ)",
+                             basis=f"{spouts} จุด × สูง {h_sp:.2f} ม.", ref="มยผ. 1201")
+            valley = float(full.get("valley") or 0.0)
+            if i_part == 0 and valley > 0.05:
+                bill.add(g, "รางน้ำตะเข้สำเร็จรูป (สแตนเลส)", valley, "ม.",
+                         mat_key="รางน้ำตะเข้สำเร็จรูป (สแตนเลส)",
+                         lab_code="2.1.10c", basis="ความยาวแนวตะเข้ราง (หลังคาตัว L/T)",
+                         ref="ว480 2.1.10")
+                cut = {"2.1.3": "2.1.3c", "2.1.7": "2.1.7r"}.get(tile["lab"][0])
+                if cut:
+                    bill.add(g, "ตัดกระเบื้องตะเข้ราง", valley, "ม.", lab_code=cut,
+                             basis="ความยาวแนวตะเข้ราง", ref=f"ว480 {cut[:5]}")
+            if i_part == 0 and s.get("soffit", True):
+                soffit = B.soffit_area(data)
+                if soffit > 0.01:
+                    sp_, snote = rprice("5.41", prices)
+                    bill.add(g, "ฝ้าชายคาระแนงไม้เทียม โครงคร่าวเหล็กชุบสังกะสี "
+                                "พร้อมมุ้งกันแมลง", soffit, "ตร.ม.", mat=sp_,
+                             lab_code="2.2.1c",
+                             basis="พื้นที่ใต้ชายคา จากหน้าคานถึงเชิงชาย",
+                             ref="หลักเกณฑ์ 4.2 ข้อ 2.1 · สูตรวัสดุ 5.41 · "
+                                 "ว480 2.2.1 (ฝ้าตีเว้นร่อง ไม้เทียม)", note=snote)
+            if s.get("caps", True):
+                ridge = sum(P.path_length(p) for p in lines["ridge"])
+                hips = sum(P.path_length(p) for p in lines["hip"])
+                cap_unit = "ม." if tile["unit"] == "ตร.ม." else "แผ่น"
+                for label, length, lc in (("ครอบสัน", ridge, lr),
+                                          ("ครอบตะเข้สัน", hips, lr),
+                                          ("ครอบข้าง/ครอบปั้นลม", barge, lv)):
+                    if length <= 0:
+                        continue
+                    if cap_unit == "แผ่น":
+                        each = tile["verge"] if lc == lv else tile["cap"]
+                        pieces = length / each
+                        bl.add(g, f"{label} — {tile['cap_name']}", pieces,
+                                 "แผ่น", waste=3.0, mat_key=tile["cap_name"],
+                                 basis=f"ยาว {length:.2f} ม. × {1 / each:.1f} แผ่น/ม.",
+                                 ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (เผื่อ 3%)")
+                    else:
+                        bl.add(g, f"{label} — {tile['cap_name']}", length, "ม.",
+                                 waste=3.0, mat_key=tile["cap_name"],
+                                 basis=f"ยาว {length:.2f} ม.",
+                                 ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (เผื่อ 3%)")
+                    bl.add(g, f"ค่าแรง{label}", length, "ม.", lab_code=lc,
+                             basis="ความยาวตามแนวสัน/ตะเข้/ปั้นลม",
+                             ref=f"ว480 {lc[:5]}")
 
     # รั้วและประตูรั้ว (owner, 27 Nov — studied from the DPT house set): the same lines the 3-D
     # and the fence sheet use (wanic_fence)

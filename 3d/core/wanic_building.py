@@ -3941,6 +3941,22 @@ def _split_level(rects, s, rooms) -> tuple:
     return out, dzs, (ax, cut)
 
 
+def _split_plates(plates, cut):
+    """มินิมอล ชุด 2 (owner, 8 Dec «หลังคาแยกกัน … ทุกอย่างต้องแยกกันเป็นอิสระ»): each level its own อะเส —
+    the plates on the wall tops cut at the step, a piece under each roof (the posts carry each roof's
+    rafters up from its own plates)."""
+    ax, c = cut
+    out = []
+    for path in plates:
+        a, b = path[0], path[-1]
+        if (a[ax] - c) * (b[ax] - c) < -1e-9:
+            m = tuple(c if k == ax else a[k] + (b[k] - a[k]) * (c - a[ax]) / (b[ax] - a[ax]) for k in range(3))
+            out += [[a, m], [m, b]]
+        else:
+            out.append([a, b])
+    return out
+
+
 def ensure_carport(data) -> bool:
     """มินิมอล ชุดที่ 3: a car port beside the ground floor (on its right, flush with its front) when the
     plan has none; True when one was added. Under the same lean-to as the house, open on three sides."""
@@ -4351,6 +4367,7 @@ def _roof_lines_of(data, s, top, nfl):
             out["rects"] = rects
             if cut_ is not None:
                 out["split"] = cut_
+                out["plate"] = _split_plates(out["plate"], cut_)
         low_ = _shed_low(rects, s)
         parts = [_roof_shed(rect, z0 + dz, s, cols, lift, pstep, low_) for rect, dz in zip(rects, dzs)]
     elif s.get("roof") == "thai":
@@ -4934,12 +4951,121 @@ def purlin_facing(path, skins, face="ridge"):
     return path
 
 
-def roof_members(data) -> tuple[list, dict]:
+def split_roof_lines(lines, s) -> list:
+    """มินิมอล ชุด 2 (owner, 8 Dec «หลังคาแยกกันวัสดุมุง ทุกอย่าง ก็ต้องแยกกันเป็นอิสระ»): the roof lines
+    of each level on its own — ``[(label, lines)]``, the high roof first — so each gets its own covering,
+    caps, purlins, rafters, posts and plates. Every piece goes to the level whose eave box holds it (the
+    low one's stops at the step wall); under the high overhang, to the roof whose plane is nearer."""
+    ax, cut = lines["split"]
+    ov = float(s["overhang"])
+    rects = [tuple(r) for r in lines["rects"]]
+
+    def centre(pts):
+        return tuple(sum(p_[k] for p_ in pts) / len(pts) for k in range(3))
+
+    def pts_of(el):
+        if isinstance(el, dict):
+            return el.get("path") or []
+        if el and isinstance(el[0], (int, float)):
+            return [el]
+        return list(el)
+    skins = [[], []]
+    for poly in lines["skin"]:
+        c = centre(poly)
+        k = 0 if (c[ax] < cut) else 1
+        skins[k].append(poly)
+
+    def plane(polys):
+        if not polys:
+            return None
+        a3 = polys[0]
+        (x1, y1, z1), (x2, y2, z2), (x3, y3, z3) = a3[0], a3[1], a3[2]
+        ux, uy, uz = x2 - x1, y2 - y1, z2 - z1
+        vx, vy, vz = x3 - x1, y3 - y1, z3 - z1
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        if abs(nz) < 1e-12:
+            return None
+        return lambda x, y: z1 - (nx * (x - x1) + ny * (y - y1)) / nz
+    planes = [plane(sk) for sk in skins]
+    hz = [pl((rects[0][0] + rects[0][2]) / 2, (rects[0][1] + rects[0][3]) / 2) if pl else 0.0 for pl in planes]
+    high = 0 if hz[0] >= hz[1] else 1
+    boxes = []
+    for k in (0, 1):
+        mine = [r for r in rects if ((r[ax + 2] <= cut + 1e-6) if k == 0 else (r[ax] >= cut - 1e-6))]
+        lo_ = min((r[ax] for r in mine), default=cut) - ov
+        hi_ = max((r[ax + 2] for r in mine), default=cut) + ov
+        if k != high:                                   # the low roof stops at the step wall
+            lo_, hi_ = (lo_, cut) if k == 0 else (cut, hi_)
+        boxes.append((lo_, hi_, mine))
+
+    def part_of(el):
+        pts = pts_of(el)
+        if not pts:
+            return high
+        c = centre(pts)
+        inb = [k for k in (0, 1) if boxes[k][0] - 1e-6 <= c[ax] <= boxes[k][1] + 1e-6]
+        if len(inb) == 1:
+            return inb[0]
+        if len(pts[0]) < 3:
+            return high
+        d_ = [abs(planes[k](c[0], c[1]) - c[2]) if planes[k] else 1e9 for k in (0, 1)]
+        return 0 if d_[0] <= d_[1] else 1
+    subs = [dict(lines), dict(lines)]
+    for sub in subs:
+        sub.pop("split", None)
+    for key in _LIST_KEYS + ("heads",):
+        if key in ("rects", "front_rects"):
+            continue
+        vals = lines.get(key) or []
+        parts = [[], []]
+        for el in vals:
+            parts[0 if key == "skin" and el in skins[0] else
+                  1 if key == "skin" else part_of(el)].append(el)
+        subs[0][key], subs[1][key] = parts
+    for k in (0, 1):
+        subs[k]["rects"] = boxes[k][2]
+    order = [high, 1 - high]
+    return [(("หลังคาสูง" if k == high else "หลังคาต่ำ"), subs[k]) for k in order]
+
+
+def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
+    """Every roof member as a painted group. A split-level roof (มินิมอล ชุด 2) is built as two roofs, each
+    with its own frame and covering (``split_roof_lines``); its gutters, soffits and the step wall once."""
     s = settings_of(data)
-    lines = roof_lines(data)
+    lines = _lines if _lines is not None else roof_lines(data)
     out, count = [], {}
     if lines is None:
         return out, count
+    if _part is None and lines.get("split"):
+        for label, sub in split_roof_lines(lines, s):
+            gs, cs = roof_members(data, sub, "frame")
+            for g in gs:
+                g.name = f"{g.name} · {label}"
+                tag = (g.ext or {}).get(EXT_KEY)
+                if isinstance(tag, dict):
+                    tag["info"] = list(tag.get("info") or []) + [["หลังคา", label]]
+            out += gs
+            for k_, v_ in cs.items():
+                count[k_] = count.get(k_, 0) + v_
+        gs, cs = roof_members(data, lines, "rest")
+        # the soffits are each level's own too: name them by the roof they hang under
+        sof = [g for g in gs if (((g.ext or {}).get(EXT_KEY) or {}).get("kind") or "").startswith("soffit")]
+        if sof:
+            def zmid(g):
+                vs = [v.position.z() for v in g.mesh.vertices] if getattr(g, "mesh", None) else []
+                return sum(vs) / len(vs) if vs else 0.0
+            zs = sorted(zmid(g) for g in sof)
+            split_z = (zs[0] + zs[-1]) / 2
+            for g in sof:
+                g.name = f"{g.name} · {'หลังคาสูง' if zmid(g) > split_z else 'หลังคาต่ำ'}"
+        out += gs
+        for k_, v_ in cs.items():
+            count[k_] = count.get(k_, 0) + v_
+        return out, count
+    full = lines
+    if _part == "rest":
+        lines = {k_: ([] if isinstance(v_, list) else v_) for k_, v_ in lines.items()}
+        lines.pop("split", None)
 
     def add(g, kind):
         if g is not None:
@@ -5234,6 +5360,9 @@ def roof_members(data) -> tuple[list, dict]:
                 g_ = (cap_end(pt, line, 0.13 * 1.07, tcolor, name, up) if line is not None
                       else cap_dome(pt, 0.15, tcolor, name, up, kind))
                 add(g_, "cap")
+    if _part == "frame":
+        return out, count
+    lines = full
     if s.get("gutters", True) and lines["eave"]:
         for g, kind in gutter_members(data, lines, s):
             add(g, kind)
