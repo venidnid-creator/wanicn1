@@ -7115,6 +7115,10 @@ class BuildingPanel(QWidget):
         st = d.get("settings") or {}
         if "carport" in st or not self.isVisible():
             return False
+        import os
+        from PySide6.QtWidgets import QApplication
+        if os.environ.get("PYTEST_CURRENT_TEST") or QApplication.platformName() in ("offscreen", "minimal"):
+            return False                     # nobody to answer (tests, a headless run): no car port, as before
         box = QMessageBox(self)
         box.setWindowTitle(TITLE)
         box.setIcon(QMessageBox.Question)
