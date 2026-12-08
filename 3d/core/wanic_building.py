@@ -5376,6 +5376,10 @@ def step_closures(lines, s) -> list:
     o1 = max(r[o + 2] for r in rects) + ov
     # the high roof's overhang runs past the cut to its fascia line
     hi_rects = hi["rects"]
+    # …and only as wide as the high roof too: where the low roof runs on wider (D28) nothing hangs over
+    # the slot there, so no board stands loose on the low roof's sheets (owner, 8 Dec «เส้นที่เกินมา»)
+    o0 = max(o0, min(r[o] for r in hi_rects) - ov)
+    o1 = min(o1, max(r[o + 2] for r in hi_rects) + ov)
     beyond = (max(r[ax + 2] for r in hi_rects) + ov) if hi_rects[0][ax] < cut else \
         (min(r[ax] for r in hi_rects) - ov)
     om = (o0 + o1) / 2
