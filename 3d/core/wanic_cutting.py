@@ -185,6 +185,11 @@ def items(E) -> list:
         for pc in ST.bar_pieces(E["_data"]) + PO.bar_pieces(E["_data"]):
             add("บันได", f"บันได #{pc.get('stair', 0) + 1}" if "stair" in pc else "บันไดหน้าบ้าน", pc["label"],
                 pc["bar"], pc["shape"], pc["length"], pc["count"])
+    # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec): its footings and pedestals
+    if E.get("_data") is not None:
+        from core import wanic_carport as CP
+        for pc in CP.bar_pieces(E["_data"]):
+            add("โรงจอดรถ", "ฐานรากโรงจอดรถ", pc["label"], pc["bar"], pc["shape"], pc["length"], pc["count"])
     # slabs: the mesh both ways, hooked
     cv = R.COVER["slab"]
     for s_ in E["slabs"]:
@@ -211,7 +216,7 @@ def items(E) -> list:
     for sl, _e, _n, Lin, hooked, bar, cnt in R.slab_top_pieces(E):
         add("พื้น", sl["mark"], "เหล็กบนเหนือคาน " + ("ริมนอก Ln/4" if hooked else "ต่อเนื่อง Ln/3"), bar,
             "งอลง 90° ปลายริม" if hooked else "ตรง", Lin + bw_ / 2 + (R.hook_90(bar) if hooked else 0.0), cnt)
-    order = {"ฐานราก": 0, "ตอม่อ": 1, "เสา": 2, "คาน": 3, "พื้น": 4, "บันได": 5}
+    order = {"ฐานราก": 0, "ตอม่อ": 1, "เสา": 2, "คาน": 3, "พื้น": 4, "บันได": 5, "โรงจอดรถ": 6}
     return [Item(g, m, lb, sz, sh, L, n) for (g, m, lb, sz, sh, L), n in
             sorted(acc.items(), key=lambda kv: (order.get(kv[0][0], 9), kv[0][1], kv[0][2], -kv[0][5]))]
 

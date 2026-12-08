@@ -184,7 +184,8 @@ CHAPTERS = (("roof", "1", "โครงหลังคา", "Roof"), ("slab", "2
             ("column", "4", "เสา (ชั้นบน → ชั้นล่าง → ตอม่อ)", "Column"),
             ("footing", "5", "ฐานราก", "Footing"), ("pile", "6", "เสาเข็ม", "Pile"),
             ("lateral", "7", "แรงด้านข้าง (แผ่นดินไหว / ลม)", "Lateral"),
-            ("summary", "8", "สรุปผลการตรวจสอบ", "Summary"))
+            ("carport", "8", "โรงจอดรถ (แยกจากตัวอาคาร)", "Car port"),
+            ("summary", "9", "สรุปผลการตรวจสอบ", "Summary"))
 
 
 def _house_sketch(bk: Book, x, y, w, h):
@@ -1108,6 +1109,10 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
         lateral_pages(bk, LT.analyse(data))
     fire_page(bk, data)
     ms = res_all["members"]
+    cp = [m for m in ms if m.group == "carport"]
+    if cp:                                            # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec)
+        chapter("carport")
+        list_page(bk, "โรงจอดรถ — แป คาน เสา ฐานราก แรงยกจากลม", "CarPort", cp)
     chapter("summary")
     list_page(bk, "สรุปผลการตรวจสอบทุกชิ้นส่วน", "Summary", ms)
     reserve_page(bk, ms)

@@ -90,11 +90,39 @@ def _rates(data):
     return Q.prices_of(data), Q.labour_of(data)
 
 
+#: an object that is not a profile member is priced by what its name, layer or material say it is
+#: (owner, 8 Dec — «ทำให้ครบทั้งหมด»: every object, not only the profile members)
+_KINDS = [
+    (("เหล็ก", "steel", "Steel", "STEEL"), "steel"),
+    (("ไม้", "wood", "Wood", "timber", "Timber"), "wood"),
+    (("คอนกรีต", "คสล", "ค.ส.ล", "concrete", "Concrete", "CONCRETE", "ฐานราก", "ตอม่อ", "เสา", "คาน", "พื้น"),
+     "concrete"),
+]
+WOOD_KEY = "ไม้ยาง 1½\"×3\""          # the job's timber price (ลบ.ฟ.)
+WOOD_LAB = None                       # ว480 has no timber-framing item: the labour typed in the BOQ
+FT3 = 35.3147                         # cubic feet a cubic metre
+
+
+def _words(g) -> str:
+    mat = (getattr(g, "material", None) or {})
+    return " ".join(str(x) for x in (getattr(g, "name", ""), getattr(g, "layer", ""),
+                                      mat.get("mat", "") if isinstance(mat, dict) else ""))
+
+
+def _volume(g):
+    try:
+        from core.bim import face_set_volume
+        v = face_set_volume(list(g.mesh.faces))
+    except Exception:                                  # noqa: BLE001 — not a closed solid
+        v = None
+    return abs(float(v)) if v else None
+
+
 def quantity(g):
     """(what, qty, unit, material key, labour code) of an object, or None."""
     rec = _profile(g)
     if rec is None:
-        return None
+        return _generic(g)
     from core import wanic_profiles as P
     fam = rec.get("family") or ""
     params = rec.get("params") or {}
@@ -109,6 +137,28 @@ def quantity(g):
     return (f"คอนกรีต {rec.get('label', '')}".strip(), v, "ลบ.ม.", Q.CONCRETE, CONCRETE_LAB)
 
 
+def _generic(g):
+    """Any other object: by its kind (its words) and its solid volume; a component of no known kind is
+    priced by the set (its name the price key, typed in the BOQ's price list)."""
+    if (((getattr(g, "ext", None) or {}).get(BUILDING_KEY)) or {}).get("kind"):
+        return None                                   # a building part: its own prices (wanic_partprice)
+    words = _words(g)
+    kind = next((k for ws, k in _KINDS if any(w in words for w in ws)), None)
+    vol = _volume(g)
+    name = str(getattr(g, "name", "") or "วัตถุ").split(" · ")[0].strip() or "วัตถุ"
+    if kind and vol:
+        if kind == "steel":
+            return (f"{name} (เหล็ก)", vol * 7850.0, "กก.", STEEL_KEY, STEEL_LAB)
+        if kind == "wood":
+            return (f"{name} (ไม้)", vol * FT3, "ลบ.ฟ.", WOOD_KEY, WOOD_LAB)
+        from core import wanic_quantities as Q
+        return (f"{name} (คอนกรีต)", vol, "ลบ.ม.", Q.CONCRETE, CONCRETE_LAB)
+    is_comp = getattr(g, "is_component", None)
+    if callable(is_comp) and is_comp():
+        return (name, 1.0, "ชุด", name, "")
+    return None
+
+
 def price_rows(g, data) -> list:
     """The price rows of an object (empty when it is not one that can be priced this way)."""
     q = quantity(g)
@@ -117,7 +167,7 @@ def price_rows(g, data) -> list:
     what, qty, unit, mat_key, lab_code = q
     prices, labour = _rates(data)
     mat = float(prices.get(mat_key) or 0.0)
-    lab = float(labour.get(lab_code) or 0.0)
+    lab = float(labour.get(lab_code) or 0.0) if lab_code else 0.0
     obec = bool((data or {}).get("obec"))
     prov = str((data or {}).get("province") or "")
     src = ("บัญชี สพฐ." if obec else f"พาณิชย์จังหวัด{prov}" if prov else "ยังไม่ได้เลือกจังหวัด")
@@ -126,7 +176,9 @@ def price_rows(g, data) -> list:
             ["ปริมาณ", f"{qty:,.3f} {unit}"],
             ["ราคาวัสดุ/หน่วย", (f"{mat:,.2f} บาท/{unit} ({src})" if mat else
                                  f"ยังไม่มีราคา ({src} — เลือกจังหวัด/ใส่ราคาใน BOQ)")],
-            ["ค่าแรง/หน่วย", f"{lab:,.2f} บาท/{unit} ({lab_src} {lab_code})"],
+            ["ค่าแรง/หน่วย", (f"{lab:,.2f} บาท/{unit} ({lab_src} {lab_code})" if lab_code else
+                              "ไม่มีรายการใน ว480 — ใส่ค่าแรงใน BOQ" if lab_code is None else
+                              "รวมในราคาชุด (ติดตั้ง/ขนส่ง)")],
             ["ค่าวัสดุ", f"{qty * mat:,.2f} บาท"],
             ["ค่าแรง", f"{qty * lab:,.2f} บาท"],
             ["รวม", f"{qty * (mat + lab):,.2f} บาท (ยังไม่คูณ Factor F)"]]
@@ -135,9 +187,19 @@ def price_rows(g, data) -> list:
 def info_rows(g, scene) -> list:
     """Rows for the Properties panel of an object that is not a WANIC building part."""
     rec = _profile(g)
+    lay = ["เลเยอร์", str(getattr(g, "layer", "") or DEFAULT_LAYER)]
     if rec is None:
-        return []
+        if (((getattr(g, "ext", None) or {}).get(BUILDING_KEY)) or {}).get("kind"):
+            return []
+        vol = _volume(g)
+        rows = [["ชนิด", "วัตถุทั่วไป"], lay]
+        if vol:
+            rows.append(["ปริมาตร", f"{vol:,.4f} ลบ.ม."])
+        pr = price_rows(g, job_data(scene))
+        if not pr:
+            rows.append(["ราคา", "ตั้งชื่อหรือเลเยอร์ตามวัสดุ (คอนกรีต · เหล็ก · ไม้) เพื่อคิดราคาตาม "
+                                 "พาณิชย์จังหวัด/ว480 — หรือทำเป็นคอมโพเนนต์เพื่อคิดราคาเป็นชุด"])
+        return rows + pr
     rows = [["ชนิด", "ชิ้นส่วนโปรไฟล์"], ["หน้าตัด", str(rec.get("label") or "")],
-            ["ความยาว", f"{float(rec.get('length') or 0):,.3f} ม."],
-            ["เลเยอร์", str(getattr(g, "layer", "") or DEFAULT_LAYER)]]
+            ["ความยาว", f"{float(rec.get('length') or 0):,.3f} ม."], lay]
     return rows + price_rows(g, job_data(scene))

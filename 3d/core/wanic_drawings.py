@@ -1410,11 +1410,13 @@ def a_carport(sh, E):
         sh.line(p, q, "text", 0.13)
         sh.line(q, (q[0] + len(text) * 1.0 + 2, q[1]), "text", 0.13)
         sh.text((q[0] + 1, q[1] + 0.8), text, 2.0)
-    # 1) plan 1:75 (the front, to the drive, at the top)
-    px, py = x0 + 15, y1 - 34 - (D + 2 * o) * k
+    # 1) plan 1:75 (1:100 for three cars, its notes clear of the side elevation) — the front at the top
+    sp = 100 if W > 7.0 else 75
+    kp = 1000.0 / sp
+    px, py = x0 + 15, y1 - 34 - (D + 2 * o) * kp
 
     def P(a, b):
-        return (px + (a + o) * k, py + (D + o - b) * k)
+        return (px + (a + o) * kp, py + (D + o - b) * kp)
     sh.poly([P(0, 0), P(W, 0), P(W, D), P(0, D)], "wall", 0.35, True)
     sh.poly([P(-o, -o), P(W + o, -o), P(W + o, D + o), P(-o, D + o)], "roof", 0.18, True, True)
     for x in xs:
@@ -1431,7 +1433,7 @@ def a_carport(sh, E):
             q0, q1 = P(a_ - 0.30, D - 1.00), P(a_ + 0.30, D - 0.85)
             sh.rect(min(q0[0], q1[0]), min(q0[1], q1[1]), max(q0[0], q1[0]), max(q0[1], q1[1]), "wall", 0.25)
     for i, x in enumerate(xs):
-        sh.text((P(x, -o)[0], P(x, -o)[1] - 6), "ABC"[i], 2.6, "center", "grid", True)
+        sh.text((P(x, -o)[0], P(x, -o)[1] - 6), "ABCDEFGH"[i], 2.6, "center", "grid", True)
     vv = lambda a, b: P(a, b)                                           # noqa: E731 — the plan's own frame
     dim_chain(sh, vv, [0.0] + [x for x in xs[1:-1]] + [W], -o - 0.6, "x")
     dim_chain(sh, vv, [-o, 0.0, W, W + o], -o - 1.3, "x")
@@ -1439,7 +1441,7 @@ def a_carport(sh, E):
     lab(P(W * 0.7, D * 0.55), (P(W + o, 0)[0] + 6, P(0, D * 0.55)[1]), "พื้น คสล. หนา 0.10 ม. Wire Mesh Ø4 @0.20")
     lab(P(W * 0.25, D - 0.9), (P(W + o, 0)[0] + 6, P(0, D * 0.35)[1]), "กันล้อคอนกรีตสำเร็จรูป")
     lab(P(xs[-1], ys[0]), (P(W + o, 0)[0] + 6, P(0, D * 0.15)[1]), "เสาเหล็กกล่อง 100×100×3.2 มม.")
-    caption(sh, ((P(0, 0)[0] + P(W, 0)[0]) / 2, py - 12), f"แปลนโรงจอดรถ {L['cars']} คัน", "1:75")
+    caption(sh, ((P(0, 0)[0] + P(W, 0)[0]) / 2, py - 12), f"แปลนโรงจอดรถ {L['cars']} คัน", f"1:{sp}")
     # 2) side elevation 1:75 (the slope: high at the front)
     ex, ey = x0 + 182, y1 - 34 - (CP.SLAB_T + CP.CLEAR_H + 1.2) * k
     top = L["beam_top"]
@@ -1942,6 +1944,7 @@ def elevation(sh, E, L, side, box):
         marks.append((max(p[2] for poly in L["skin"] for p in poly), "ระดับหลังอกไก่"))
     face_u = [u for f in range(n) for w in _ext_walls(E, f, side) for u in (u_of(*w["p0"]), u_of(*w["p1"]))]
     STD.level_ruler(sh, P, min(face_u) if face_u else umin + 0.5, ox - lm + 16, marks)
+    _elev_mini4(sh, E, L, side, u_of, P)
     # notes
     if L and L.get("skin"):
         tile = CAT.roof_tile(E["settings"])[1]["name"]
@@ -2020,6 +2023,77 @@ def elevation(sh, E, L, side, box):
             if wdt > 0.6:
                 wall_tag(sh, P(um, f * H + H * 0.55), 1, 2.2)
     return sc
+
+
+def _clip_h(poly, z):
+    """The stretches of the horizontal line at ``z`` inside the polygon [(u, z)…]."""
+    us = []
+    for (a, za), (b, zb) in zip(poly, poly[1:] + poly[:1]):
+        if (za <= z < zb) or (zb <= z < za):
+            us.append(a + (z - za) / (zb - za) * (b - a))
+    us.sort()
+    return list(zip(us[::2], us[1::2]))
+
+
+def _elev_mini4(sh, E, L, side, u_of, P):
+    """มินิมอล ชุดที่ 4 on the elevations (owner, 8 Dec): the walls under the roof clad in wood-look boards
+    (ไม้ฝาลายไม้ — the lap lines @ 0.15 m) and the metal-sheet canopy over every outside door of the ground
+    floor, as the 3-D builds them."""
+    s_ = E["settings"]
+    data = E.get("_data")
+    nx, ny = side
+    u_max = max([u_of(*w[k]) for f in range(E["n"]) for w in _ext_walls(E, f, side) for k in ("p0", "p1")]
+                or [0.0]) + 0.3
+    if s_.get("siding") and data is not None and L and L.get("skin"):
+        n_top = E["n"] - 1
+        face = [w["p0"][0] * nx + w["p0"][1] * ny for w in _ext_walls(E, n_top, side)]
+        noted = False
+        for inf in B.gable_infill(data, L):
+            (x0, y0), (x1, y1) = inf["p0"], inf["p1"]
+            ln = math.hypot(x1 - x0, y1 - y0) or 1.0
+            ux, uy = (x1 - x0) / ln, (y1 - y0) / ln
+            if abs(ux * nx + uy * ny) > 0.1 or not face or x0 * nx + y0 * ny < max(face) - 0.05:
+                continue                                  # not a wall of this face
+            z0 = float(inf["z0"])
+            poly = [(u_of(x0 + ux * a, y0 + uy * a), float(z)) for a, z in inf["prof"]]
+            poly += [(u_of(x0 + ux * inf["prof"][-1][0], y0 + uy * inf["prof"][-1][0]), z0),
+                     (u_of(x0 + ux * inf["prof"][0][0], y0 + uy * inf["prof"][0][0]), z0)]
+            ztop = max(z for _u, z in poly)
+            z = z0 + 0.15
+            while z < ztop - 0.02:
+                for a, b in _clip_h(poly, z):
+                    sh.line(P(a, z), P(b, z), "hatch", 0.13)
+                z += 0.15
+            if not noted:
+                zm = z0 + 0.15 * max(1, int((ztop - z0) / 0.30))
+                a, b = max(_clip_h(poly, zm) or [(0.0, 0.0)], key=lambda ab: ab[1])
+                tip = P(b - 0.3, zm)
+                end = (max(P(u_max, 0)[0], tip[0]) + 12, tip[1])
+                sh.circle(tip, 0.5, "text", 0.18)
+                sh.line(tip, end, "text", 0.13)
+                sh.text((end[0] + 1, end[1] - 0.7), "กรุไม้ฝาสำเร็จรูปลายไม้", 1.9, "left", "text")
+                noted = True
+    if not s_.get("canopy"):
+        return
+    tan = math.tan(math.radians(B.CANOPY_PITCH))
+    for w in _ext_walls(E, 0, side):
+        for op in w["openings"]:
+            el = next((o for o in E["openings"] if o["op"] is op), None)
+            if el is None or el["op"].get("type") == "window":
+                continue
+            uc = u_of(float(op["x"]), float(op["y"]))
+            half = el["w"] / 2 + B.CANOPY_OVER
+            z_hi = el["sill"] + el["h"] + 0.30
+            z_lo = z_hi - B.CANOPY_DEPTH * tan
+            sh.rect(*P(uc - half, z_lo - 0.15), *P(uc + half, z_hi + 0.03), "wall", 0.35)
+            sh.line(P(uc - half, z_lo + 0.05), P(uc + half, z_lo + 0.05), "wall", 0.18)
+            for a in (uc - half + 0.10, uc + half - 0.10):
+                sh.line(P(a, z_lo - 0.15), P(a, z_lo - 0.55), "wall", 0.25)
+            tip = P(uc + half, z_lo - 0.05)
+            end = (max(P(u_max, 0)[0], tip[0]) + 12, tip[1])
+            sh.line(tip, end, "text", 0.13)
+            sh.circle(tip, 0.5, "text", 0.18)
+            sh.text((end[0] + 1, end[1] - 0.7), "กันสาดเมทัลชีท โครงเหล็กกล่อง", 1.9, "left", "text")
 
 
 ELEV_NAMES = {(0, -1): "รูปด้านหน้า", (1, 0): "รูปด้านขวา", (0, 1): "รูปด้านหลัง",

@@ -716,12 +716,22 @@ class MainWindow(QMainWindow):
         st = QSettings()
         state = st.value("ui/window_state")
         if state is None:
+            # a first run: the tray as wide as the factory layout says, once the tabs have settled (the
+            # tabs of the panels added since the layout was saved widened it)
+            self._tray_w_due = self.FACTORY_TRAY_WIDTH
             from core.paths import app_root
             factory = app_root() / "resources" / "ui" / "default_layout.state"
             if factory.is_file():
                 state = factory.read_bytes()
         if state:
             self.restoreState(state)
+            if getattr(self, "_tray_w_due", None) is None:
+                # the width it was left at (restoreState runs before the window has its size, and the
+                # tray came back at what its tabs ask for instead)
+                try:
+                    self._tray_w_due = int(st.value("ui/tray_width") or 0) or None
+                except (TypeError, ValueError):
+                    self._tray_w_due = None
         self._show_default_trays(st)
         self._place_new_toolbars(st)
         # Packed on the first show (see showEvent): the toolbars have no
@@ -743,6 +753,17 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:  # noqa: N802 — Qt override
         super().showEvent(event)
+        w_ = getattr(self, "_tray_w_due", None)
+        if w_ and getattr(self, "tray", None) is not None:
+            # the side tray's width once the window is laid out: the factory one on a first run, the one
+            # it was left at after that
+            self._tray_w_due = None
+            from PySide6.QtCore import QTimer
+            def again(n=3):
+                self.resizeDocks([self.tray], [w_], Qt.Horizontal)
+                if n:
+                    QTimer.singleShot(0, self, lambda: again(n - 1))
+            again()
         if not getattr(self, "_toolbars_packed", True):
             from PySide6.QtCore import QTimer
             self._toolbars_packed = True
@@ -11175,6 +11196,10 @@ class MainWindow(QMainWindow):
         act = getattr(self, "_act_clean_screen", None)
         clean_state = getattr(self, "_clean_screen_state", None)
         st = QSettings()
+        try:
+            st.setValue("ui/tray_width", int(self.tray.width()))
+        except Exception:                               # noqa: BLE001 — the layout still saves
+            pass
         st.setValue("ui/window_state",
                     clean_state if (act is not None and act.isChecked()
                                     and clean_state is not None)

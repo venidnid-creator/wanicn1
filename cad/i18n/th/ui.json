@@ -2112,6 +2112,7 @@
   "Paper Frame A0-A4 (Venit font)...": "กรอบกระดาษ A0–A4 (ฟอนต์เวนิช)...",
   "Project": "โครงการ",
   "Sheet title": "ชื่อแผ่น",
+  "Building owner": "เจ้าของอาคาร",
   "Sheet No.": "แผ่นที่",
   "Paper": "กระดาษ",
   "Paper frame {size} at 1:{scale} inserted at 0,0 — ATTEDIT fills its fields.": "แทรกกรอบกระดาษ {size} มาตราส่วน 1:{scale} ที่ 0,0 แล้ว — แก้ข้อความในตารางด้วย ATTEDIT"

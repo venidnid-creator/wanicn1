@@ -22,8 +22,10 @@ from __future__ import annotations
 import math
 
 KINDS = {"none": "ไม่มีโรงจอดรถ", "1": "โรงจอดรถแยกจากตัวอาคาร 1 คัน (3.50 × 6.00 ม.)",
-         "2": "โรงจอดรถแยกจากตัวอาคาร 2 คัน (6.00 × 6.00 ม.)"}
-SIZE = {"1": (3.50, 6.00), "2": (6.00, 6.00)}
+         "2": "โรงจอดรถแยกจากตัวอาคาร 2 คัน (6.00 × 6.00 ม.)",
+         "3": "โรงจอดรถแยกจากตัวอาคาร 3 คัน (8.50 × 6.00 ม.)"}
+SIZE = {"1": (3.50, 6.00), "2": (6.00, 6.00), "3": (8.50, 6.00)}
+BAY = 3.00                   # the most between two rows of columns (the purlins' span)
 SIDES = {"right": "ด้านขวาของบ้าน", "left": "ด้านซ้ายของบ้าน"}
 TAG = "โรงจอดรถ"             # every BOQ line of the car port carries it (BOQ แยกรายอาคาร)
 CLEAR = 1.00                 # from the house's eave to the car port's roof edge
@@ -83,9 +85,10 @@ def layout(data) -> dict | None:
     x0 = (hx1 + ov_house + CLEAR + OVER) if side == "right" else (hx0 - ov_house - CLEAR - OVER - W)
     y0 = hy0
     tan = math.tan(math.radians(PITCH))
-    xs = [x0 + COL[0] / 2, x0 + W - COL[0] / 2]
-    if W > 4.0:
-        xs.insert(1, x0 + W / 2)
+    # rows of columns across the width: two for one car, then one more every ≤ 3.00 m (the purlins' span)
+    n_bay = 1 if W <= 4.0 else int(math.ceil((W - COL[0]) / BAY - 1e-9))
+    a, b = x0 + COL[0] / 2, x0 + W - COL[0] / 2
+    xs = [a + (b - a) * i / n_bay for i in range(n_bay + 1)]
     ys = [y0 + SET_IN, y0 + D - SET_IN]
     # the top of the beams at the back column row: the clear height under them + the beam
     z_back = SLAB_T + CLEAR_H + BEAM[0]
@@ -120,10 +123,42 @@ def quantities(data) -> dict | None:
             "steel_kg": kg * 1.05, "sheet": sheet, "fascia": fascia,
             "gutter": W + 2 * OVER, "downpipe": L["beam_top"](ys[1]) + 0.10,
             "slats": (W - 0.10) * slat_h, "stops": 2 * L["cars"],
-            # the bars: a DB12 @ 0.15 mat each way in every footing, 4-DB12 in every pedestal
-            "db12_m": n_col * (2 * (int(FOOT[0] / 0.15) + 1) * (FOOT[0] - 0.10 + 0.20)
-                               + 4 * (FOOT[2] - FOOT[1] + SLAB_T + 0.30)),
-            "rb6_m": n_col * 4 * 0.25 * 4, "mesh": W * D}
+            # the bars: the cutting list's own pieces (bar_pieces)
+            "db12_m": sum(p["length"] * p["count"] for p in bar_pieces(data) if p["bar"].d == 12),
+            "rb6_m": sum(p["length"] * p["count"] for p in bar_pieces(data) if p["bar"].d == 6),
+            "mesh": W * D}
+
+
+FOOT_BARS, PED_BARS, PED_TIES = "DB12@0.15", "4-DB12", "RB6@0.15"
+PED = 0.25                   # the pedestal under each column, square
+
+
+def bar_pieces(data) -> list:
+    """The bars of the car port's footings and pedestals (the cutting list, the BOQ and the drawing read
+    them): a DB12 @ 0.15 mat each way bent up at both ends, 4-DB12 in the pedestal with a foot on the mat
+    and the anchor bolts' plate on top, RB6 ties @ 0.15."""
+    L = layout(data)
+    if L is None:
+        return []
+    from core import wanic_rc as R
+    n_col = len(L["xs"]) * len(L["ys"])
+    cv, cv_p = 0.075, 0.04
+    mesh, main, tie = R.parse_bar(FOOT_BARS), R.parse_bar(PED_BARS), R.parse_bar(PED_TIES)
+    up = FOOT[1] - 2 * cv + 0.10
+    n_mesh = int((FOOT[0] - 2 * cv) / mesh.s + 1e-9) + 1
+    h_ped = FOOT[2] - FOOT[1] + SLAB_T
+    leg = 0.20
+    n_tie = int(h_ped / tie.s) + 1
+    return [
+        {"label": "ตะแกรงฐานราก แนว X", "bar": mesh, "shape": "งอขึ้น 2 ปลาย",
+         "length": FOOT[0] - 2 * cv + 2 * up, "count": n_mesh * n_col},
+        {"label": "ตะแกรงฐานราก แนว Y", "bar": mesh, "shape": "งอขึ้น 2 ปลาย",
+         "length": FOOT[0] - 2 * cv + 2 * up, "count": n_mesh * n_col},
+        {"label": "เหล็กยืนตอม่อ", "bar": main, "shape": f"งอฉาก {leg:.2f} ม. ที่ฐาน",
+         "length": h_ped - cv - cv_p + leg, "count": main.n * n_col},
+        {"label": "ปลอกตอม่อ", "bar": tie, "shape": "ปลอกปิด ขอ 135°",
+         "length": 4 * (PED - 2 * cv_p) + 2 * 0.075, "count": n_tie * n_col},
+    ]
 
 
 def members(data) -> list:
@@ -222,4 +257,112 @@ def members(data) -> list:
         sc.box(0.05, W - 0.05, yb - SLAT[2], yb, z, z + SLAT[0], wood)
         z += SLAT[0] + SLAT[1]
     put(sc, "ผนังระแนงไม้เทียม", "IfcCovering", SLAT_TEXT)
+    return out
+
+
+# ---- the structural check (the calc book's chapter «โรงจอดรถ») ---------------------------------
+PURLIN_LBL, BEAM_LBL, COL_LBL = "C 75×45×15×2.3", "▭ 150×50×3.2", "□ 100×100×3.2"
+ROOF_DL = 8.0                # metal sheet 0.47 mm + PU foam, kg/m² of slope
+SLAT_DL = 12.0               # the wood-look slats and their frame, kg/m²
+SOIL_W = 1700.0              # backfill over the footings, kg/m³
+K_COL = 2.1                  # a column fixed at its base, free to sway at its top (a cantilever)
+
+
+def fa_steel(kl_r: float, fy: float, E: float) -> float:
+    """AISC ASD allowable axial stress (ksc) at a slenderness KL/r."""
+    cc = math.sqrt(2 * math.pi ** 2 * E / fy)
+    if kl_r <= cc:
+        q = kl_r / cc
+        return (1 - q * q / 2) * fy / (5 / 3 + 3 * q / 8 - q ** 3 / 8)
+    return 12 * math.pi ** 2 * E / (23 * kl_r ** 2)
+
+
+def checks(data, b_) -> list:
+    """Every member of the car port against its strength — purlin, beam, column, footing, the wind's
+    lift — as ``wanic_calc.Member`` of the group «carport» (service loads, ASD: Fb = 0.6 Fy, deflection
+    L/«defl», AISC column formula, the soil's allowable pressure)."""
+    L = layout(data)
+    if L is None:
+        return []
+    from core import wanic_calc as C
+    Mb = C.Member
+    out = []
+    fy, E = float(b_["fy_steel"]), float(b_["e_steel"])
+    cosp = math.cos(math.radians(PITCH))
+    wind = float(b_["wind"])
+    q = ROOF_DL + float(b_["ll_roof"]) * cosp                         # kg/m² of slope
+    xs, ys, W, D = L["xs"], L["ys"], L["W"], L["D"]
+    bay = max(b - a for a, b in zip(xs, xs[1:]))
+    lim_d = float(b_["defl"])
+
+    def flexural(name, span, w, sec, what, trib, unit, cant=0.0):
+        """A simple span (with an overhang of ``cant`` past each support) under ``w`` kg/m."""
+        M = max(w * span ** 2 / 8 - w * cant ** 2 / 2, w * cant ** 2 / 2)
+        cap = 0.6 * fy * 1e4 * sec["S"]
+        defl = 5 * w * span ** 4 / (384 * E * 1e4 * sec["I"]) if sec["I"] else 1e9
+        lim = span / lim_d
+        r_m = M / cap if cap else 9.9
+        res = C._simple(span, w)
+        res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = 0.6Fy·S", "defl": (defl, lim)}
+        m = Mb("carport", name, f"M = {M:,.1f} กก.-ม. · แอ่น {defl * 1000:.1f} มม. (ช่วง {span:.2f} ม.)",
+               f"Ma = {cap:,.1f} กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{lim_d:g})",
+               max(r_m, defl / lim if lim else 0.0), f"{what} · น้ำหนัก {w:,.1f} กก./ม. (ASD)", res,
+               qty=w / trib if trib else 0.0, qty_unit=unit)
+        m.strength = r_m
+        out.append(m)
+        return M
+    # purlins: across the rows of columns, every PURLIN_SP
+    sp = C.section(PURLIN_LBL)
+    wp = q * PURLIN_SP + sp["kg_m"]
+    flexural(f"แปโรงจอดรถ {PURLIN_LBL} @ {PURLIN_SP:.2f} ม.", bay, wp, sp,
+             f"หลังคา {ROOF_DL:g} + จร {b_['ll_roof']:g} กก./ตร.ม.", PURLIN_SP, "กก./ตร.ม. ของหลังคา")
+    # beams: along the depth, carrying a bay of roof, overhanging past the columns at both ends
+    sb = C.section(BEAM_LBL)
+    span_b = (ys[1] - ys[0]) / cosp
+    cant = (SET_IN + OVER) / cosp
+    # the width of roof each row of beams carries: half the bays either side, the edge rows the overhang too
+    edge = (xs[0] - L["x0"]) + OVER
+    tribs = [((b - a) / 2 if a is not None else edge) + ((c - b) / 2 if c is not None else edge)
+             for a, b, c in zip([None] + xs[:-1], xs, xs[1:] + [None])]
+    trib = max(tribs)
+    row = "แถวกลาง" if len(xs) > 2 and tribs.index(trib) not in (0, len(xs) - 1) else "แถวริม"
+    wb = q * trib + sp["kg_m"] * trib / PURLIN_SP + sb["kg_m"]
+    flexural(f"คานโรงจอดรถ {BEAM_LBL} ({row})", span_b, wb, sb,
+             f"รับหลังคากว้าง {trib:.2f} ม. ยื่นเลยเสา {cant:.2f} ม.", trib, "กก./ตร.ม. ของหลังคา", cant)
+    bay_w = trib
+    # columns: the beam's reaction, and the wind on the back screen and the fascia as a sway moment
+    sc = C.section(COL_LBL)
+    P = wb * (span_b + 2 * cant) / 2
+    h = L["beam_top"](ys[0]) - BEAM[0] - SLAB_T
+    n_col = len(xs) * len(ys)
+    H = wind * ((W - 0.10) * (2.40 - 0.30) + (W + 2 * OVER) * FASCIA_H) / n_col
+    M = H * h
+    A = sc["A"] * 1e4
+    r = math.sqrt(sc["I"] / sc["A"]) * 100
+    klr = K_COL * h * 100 / r
+    fa, Fa = P / A, fa_steel(klr, fy, E)
+    fb, Fb = M * 100 / (sc["S"] * 1e6), 0.6 * fy
+    ratio = (fa / Fa + fb / Fb) / (4 / 3)                              # D + L + W: × 4/3
+    out.append(Mb("carport", f"เสาโรงจอดรถ {COL_LBL} สูง {h:.2f} ม.",
+                  f"P = {P:,.0f} กก. · M ลม = {M:,.0f} กก.-ม. · KL/r = {klr:.0f} (K = {K_COL:g})",
+                  f"Fa = {Fa:,.0f} · Fb = {Fb:,.0f} กก./ตร.ซม. — fa/Fa + fb/Fb ≤ 1.33",
+                  ratio, f"fa = {fa:,.1f} · fb = {fb:,.1f} กก./ตร.ซม. · โคนเสายึดแผ่นเหล็ก + พุก 4 ตัว",
+                  qty=P, qty_unit="กก. ต่อเสา"))
+    # footings: the soil under the column load, and the wind's lift on the open roof (Cp 1.0)
+    af = FOOT[0] ** 2
+    wf = (FOOT[0] ** 2 * FOOT[1] + 0.25 ** 2 * (FOOT[2] - FOOT[1])) * 2400.0
+    ws = (af - 0.25 ** 2) * (FOOT[2] - FOOT[1]) * SOIL_W
+    qa = float(b_["soil"]) * 1000.0
+    p_soil = (P + h * sc["kg_m"] + wf + ws) / af
+    out.append(Mb("carport", f"ฐานรากโรงจอดรถ {FOOT[0]:.2f}×{FOOT[0]:.2f}×{FOOT[1]:.2f} ม. ลึก {FOOT[2]:.2f} ม.",
+                  f"แรงดันดิน {p_soil / 1000:,.2f} ตัน/ตร.ม.", f"ดินรับได้ {qa / 1000:,.2f} ตัน/ตร.ม.",
+                  p_soil / qa if qa else 9.9, "น้ำหนักเสา + ฐาน + ดินถม",
+                  qty=P / 1000.0, qty_unit="ตัน ต่อเสา"))
+    up = (1.0 * wind - ROOF_DL * cosp) * bay_w * (span_b + 2 * cant) / 2    # kg, per column
+    resist = wf + ws + h * sc["kg_m"] + (sp["kg_m"] * bay_w / PURLIN_SP + sb["kg_m"]) * (span_b + 2 * cant) / 2
+    out.append(Mb("carport", "ฐานรากโรงจอดรถ — แรงยกจากลม",
+                  f"แรงยก {max(up, 0.0):,.0f} กก. × FS 1.5 = {max(up, 0.0) * 1.5:,.0f} กก.",
+                  f"น้ำหนักต้าน {resist:,.0f} กก. (ฐาน ดินถม โครง)",
+                  max(up, 0.0) * 1.5 / resist if resist else 9.9,
+                  f"ลม {wind:g} กก./ตร.ม. × Cp 1.0 (หลังคาเปิดโล่ง) − น้ำหนักหลังคา"))
     return out

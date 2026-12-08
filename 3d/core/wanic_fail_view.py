@@ -35,7 +35,7 @@ def auto_enabled() -> bool:
 
 
 GROUP_TH = {"beam": "คาน", "column": "เสา", "slab": "พื้น", "footing": "ฐานราก", "roof": "โครงหลังคา",
-            "stair": "บันได"}
+            "stair": "บันได", "carport": "โรงจอดรถ"}
 
 
 def failing(res_all) -> list:

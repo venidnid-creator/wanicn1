@@ -1771,6 +1771,35 @@ def csv_text(result, status: dict | None = None) -> str:
     return buf.getvalue()
 
 
+def parts_summary(results) -> list:
+    """ใบสรุปรายอาคาร: [(label, material, labour, cost, Factor F, with F)] of every building, then the sum
+    (owner, 8 Dec «แยก BOQ ออกแต่ละอาคาร»: one page that adds them up)."""
+    rows = []
+    for lab, res_ in results:
+        t = (res_ or {}).get("totals") or _totals([])
+        rows.append((lab, t["mat"], t["lab"], t["total"], t["F"], t["with_f"]))
+    if rows:
+        rows.append(("รวมทุกอาคาร", *(round(sum(r[i] for r in rows), 2) for i in (1, 2, 3)), None,
+                     round(sum(r[5] for r in rows), 2)))
+    return rows
+
+
+SUMMARY_HEAD = ("อาคาร", "ค่าวัสดุ (บาท)", "ค่าแรง (บาท)", "ค่างานต้นทุน (บาท)", "Factor F", "ราคารวม Factor F (บาท)")
+
+
+def parts_summary_csv(rows, title: str = "") -> str:
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([f"สรุปราคาค่าก่อสร้างแยกรายอาคาร {title}".strip()])
+    w.writerow(SUMMARY_HEAD)
+    for r in rows:
+        w.writerow([r[0]] + [("" if v is None else f"{v:.4f}" if i == 3 else f"{v:.2f}")
+                             for i, v in enumerate(r[1:], 0)])
+    return buf.getvalue()
+
+
 def boq_parts(data) -> list:
     """BOQ แยกรายอาคาร (owner, 8 Dec): ``[(label, data)]`` — every separate building of the plan (without the
     car port), then the car port when there is one; one entry = the job is one building."""

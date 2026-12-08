@@ -592,8 +592,8 @@ def report_pdf(res, data, path) -> None:
          color="#B45309")
     y += 8
     names = {"roof": "โครงหลังคา", "slab": "พื้น", "beam": "คาน", "column": "เสา", "footing": "ฐานราก / เสาเข็ม",
-             "stair": "บันได คสล."}
-    for g in ("roof", "slab", "beam", "column", "footing", "stair"):
+             "stair": "บันได คสล.", "carport": "โรงจอดรถ (แยกจากตัวอาคาร)"}
+    for g in ("roof", "slab", "beam", "column", "footing", "stair", "carport"):
         ms = [m for m in res["members"] if m.group == g]
         if not ms:
             continue

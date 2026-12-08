@@ -23,7 +23,7 @@ THAI_MONTHS = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.",
 
 #: the title block's fields: (tag, label, default)
 FIELDS = [("OFFICE", "", "WANICNSURVEY"), ("PROJECT", "โครงการ", ""), ("LOCATION", "สถานที่", ""),
-          ("TITLE", "แสดงแบบ", ""), ("DESIGNER", "ผู้ออกแบบ", "นายเวนิช ธัมมะวงษ์"),
+          ("TITLE", "แสดงแบบ", ""), ("OWNER", "เจ้าของอาคาร", ""), ("DESIGNER", "ผู้ออกแบบ", "นายเวนิช ธัมมะวงษ์"),
           ("CHECKER", "ผู้ตรวจ", ""), ("SCALE", "มาตราส่วน", "1:100"), ("DATE", "วันที่", ""),
           ("SHEET", "แผ่นที่", "A-01")]
 
@@ -64,21 +64,21 @@ def define(doc, size: str = "A3", portrait: bool = False) -> str:
     blk.add_lwpolyline([(0, 0), (W, 0), (W, H), (0, H)], close=True, dxfattribs=dict(a, lineweight=13))
     blk.add_lwpolyline([(left, m), (W - m, m), (W - m, H - m), (left, H - m)], close=True,
                        dxfattribs=dict(a, lineweight=70))
-    # the title block: 180 × 56 mm on A0–A3, the frame's width on A4 portrait
+    # the title block: 180 × 64 mm on A0–A3, the frame's width on A4 portrait
     tw = min(180.0, W - left - m)
-    th = 56.0 if size != "A4" else 48.0
+    th = 64.0 if size != "A4" else 56.0
     x0, x1, y0 = W - m - tw, W - m, m
     y1 = y0 + th
     blk.add_lwpolyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], close=True, dxfattribs=dict(a, lineweight=50))
-    # rows: office (tall) · project · location · title · designer/checker · scale/date/sheet
-    rows = [y1 - 14, y1 - 22, y1 - 30, y1 - 38, y1 - 46]
+    # rows: office (tall) · project · location · title · owner · designer/checker · scale/date/sheet
+    rows = [y1 - 14, y1 - 22, y1 - 30, y1 - 38, y1 - 46, y1 - 54]
     for y in rows:
         blk.add_line((x0, y), (x1, y), dxfattribs=dict(a, lineweight=25))
     xm = x0 + tw / 2
-    blk.add_line((xm, rows[4]), (xm, rows[3]), dxfattribs=dict(a, lineweight=25))
+    blk.add_line((xm, rows[5]), (xm, rows[4]), dxfattribs=dict(a, lineweight=25))
     thirds = [x0 + tw / 3, x0 + 2 * tw / 3]
     for xx in thirds:
-        blk.add_line((xx, y0), (xx, rows[4]), dxfattribs=dict(a, lineweight=25))
+        blk.add_line((xx, y0), (xx, rows[5]), dxfattribs=dict(a, lineweight=25))
     lab_h, val_h = 2.2, 3.2
 
     def label(text, x, y):
@@ -104,10 +104,13 @@ def define(doc, size: str = "A3", portrait: bool = False) -> str:
     field("LOCATION", x0 + 22, rows[2] + 2.2)
     label("แสดงแบบ", x0, rows[3])
     field("TITLE", x0 + 22, rows[3] + 2.2, bold=True)
-    label("ผู้ออกแบบ", x0, rows[4])
-    field("DESIGNER", x0 + 18, rows[4] + 2.2)
-    label("ผู้ตรวจ", xm, rows[4])
-    field("CHECKER", xm + 14, rows[4] + 2.2)
+    # เจ้าของอาคาร (owner, 8 Dec «เพิ่มเจ้าของอาคาร») — the owner's name, signed for
+    label("เจ้าของอาคาร", x0, rows[4])
+    field("OWNER", x0 + 26, rows[4] + 2.2, bold=True)
+    label("ผู้ออกแบบ", x0, rows[5])
+    field("DESIGNER", x0 + 18, rows[5] + 2.2)
+    label("ผู้ตรวจ", xm, rows[5])
+    field("CHECKER", xm + 14, rows[5] + 2.2)
     for (tag, lab), xx in zip((("SCALE", "มาตราส่วน"), ("DATE", "วันที่"), ("SHEET", "แผ่นที่")),
                               (x0, thirds[0], thirds[1])):
         label(lab, xx, y0 + 5.5)

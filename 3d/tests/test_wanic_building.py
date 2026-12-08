@@ -1267,6 +1267,11 @@ def test_minimal_set_four_siding_and_door_canopy():
     can = [ln for ln in lines if B.CANOPY_TEXT in ln["desc"]]
     assert sid and sid[0]["net"] > 1.0 and sid[0]["lab_code"] == "2.2.1"
     assert can and can[0]["net"] > 1.0 and can[0]["lab_code"] == "2.1.8"
+    # and on the elevations (the 2-D as the 3-D)
+    from core import wanic_drawings as D
+    texts = " ".join(t for sh in D.build_set(d, {"project": "บ้าน"}, ("A",)) if sh.title.startswith("รูปด้าน")
+                     for t in sh.texts())
+    assert "กรุไม้ฝาสำเร็จรูปลายไม้" in texts and "กันสาดเมทัลชีท" in texts
 
 
 def test_a_free_standing_car_port_beside_any_house():
@@ -1317,3 +1322,36 @@ def test_the_bill_split_per_building_and_the_car_port_drawn():
     assert det and "รูปด้านข้างโรงจอดรถ" in det[0].texts()
     site = next(s for s in sheets if s.title.startswith("ผังบริเวณ"))
     assert "โรงจอดรถ 1 คัน" in site.texts()
+
+
+def test_the_car_port_calculated_cut_three_cars_and_the_summary_of_buildings():
+    """Owner, 8 Dec «ทำให้ครบทั้งหมดก่อน»: the car port in the calc book (purlin, beam, column, footing, the
+    wind's lift), its bars in the cutting list as in the BOQ, a size for three cars, and one page adding up
+    every building's bill."""
+    from core import wanic_calc as C
+    from core import wanic_carport as CP
+    from core import wanic_cutting as K
+    from core import wanic_quantities as Q
+    from core import wanic_takeoff as T
+    d = _mini("gable")
+    d["settings"]["carport"] = "3"
+    L = CP.layout(d)
+    assert L["W"] == 8.5 and len(L["xs"]) == 4
+    assert max(b - a for a, b in zip(L["xs"], L["xs"][1:])) <= CP.BAY + 1e-9
+    ms = [m for m in C.analyse(d)["members"] if m.group == "carport"]
+    names = " ".join(m.name for m in ms)
+    for w in ("แป", "คาน", "เสา", "ฐานราก", "แรงยก"):
+        assert w in names
+    assert all(m.ok for m in ms)
+    E = B.elements(d)
+    E["_data"] = d
+    cut = [it for it in K.items(E) if it.group == "โรงจอดรถ"]
+    db12 = sum(it.length * it.count for it in cut if it.size == "DB12")
+    assert cut and db12 == pytest.approx(CP.quantities(d)["db12_m"], abs=0.01 * sum(it.count for it in cut))
+    d["settings"]["carport"] = "1"
+    each = [(lab, Q.priced(sd)) for lab, sd in Q.boq_parts(d)]
+    rows = Q.parts_summary(each)
+    assert [r[0] for r in rows] == ["อาคารหลัก", "โรงจอดรถ", "รวมทุกอาคาร"]
+    assert rows[-1][3] == pytest.approx(rows[0][3] + rows[1][3])
+    assert "รวมทุกอาคาร" in Q.parts_summary_csv(rows)
+    assert T.parts_summary_xlsx_bytes(rows)[:2] == b"PK"

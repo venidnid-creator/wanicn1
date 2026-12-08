@@ -1093,6 +1093,20 @@ def boq_xlsx_bytes(result: dict, settings: dict, items=None) -> bytes:
     return _xlsx(pr_sheets(result, settings, items))
 
 
+def parts_summary_xlsx_bytes(rows, title: str = "") -> bytes:
+    """ใบสรุปรายอาคาร (wanic_quantities.parts_summary) as a one-sheet workbook."""
+    from core.wanic_quantities import SUMMARY_HEAD
+    sh = _Sheet("สรุปรายอาคาร")
+    sh.widths = [30, 18, 18, 20, 12, 24]
+    sh.add([f"สรุปราคาค่าก่อสร้างแยกรายอาคาร {title}".strip()], 2)
+    sh.add(list(SUMMARY_HEAD), 3)
+    for i, r in enumerate(rows):
+        last = i == len(rows) - 1 and len(rows) > 1
+        sh.add([r[0]] + ["" if v is None else v for v in r[1:]],
+               styles=[6 if last else 4] + [7 if last else 5] * 5)
+    return _xlsx([sh])
+
+
 def _xlsx(sheets) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:

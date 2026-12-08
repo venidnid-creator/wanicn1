@@ -2331,6 +2331,7 @@
   "Paper Frame A0-A4 (Venit font)...": "Marco de papel A0-A4 (fuente Venit)...",
   "Project": "Proyecto",
   "Sheet title": "Título del plano",
+  "Building owner": "Propietario del edificio",
   "Sheet No.": "N.º de plano",
   "Paper": "Papel",
   "Paper frame {size} at 1:{scale} inserted at 0,0 — ATTEDIT fills its fields.": "Marco {size} a 1:{scale} insertado en 0,0 — ATTEDIT rellena sus campos."

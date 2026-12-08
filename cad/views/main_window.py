@@ -7037,7 +7037,8 @@ class MainWindow(DocumentTabsMixin, QMainWindow):
             sc.addItems([f"1:{n}" for n in (1, 20, 25, 50, 100, 200, 250, 500, 1000)])
             sc.setCurrentText("1:100")
             fields = {}
-            for tag, label in (("PROJECT", tr("Project")), ("TITLE", tr("Sheet title")), ("SHEET", tr("Sheet No."))):
+            for tag, label in (("PROJECT", tr("Project")), ("OWNER", tr("Building owner")), ("TITLE", tr("Sheet title")),
+                               ("SHEET", tr("Sheet No."))):
                 fields[tag] = QLineEdit()
                 f.addRow(label, fields[tag])
             f.insertRow(0, tr("Paper"), sz)

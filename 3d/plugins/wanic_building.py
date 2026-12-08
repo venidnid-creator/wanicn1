@@ -2661,7 +2661,22 @@ class BoqDialog(QDialog):
         from core import wanic_takeoff as T
         out = []
         base = path[: -len(ext) - 1] if path.lower().endswith("." + ext) else path
-        for lab, res_ in self._each_results():
+        each = self._each_results()
+        if each:                                     # ใบสรุปรวม: every building's totals and their sum
+            rows = Q.parts_summary(each)
+            title = str((self.panel.data().get("settings") or {}).get("project") or "")
+            p_ = f"{base}_สรุปรายอาคาร.{ext}"
+            try:
+                if ext == "xlsx":
+                    with open(p_, "wb") as fh:
+                        fh.write(T.parts_summary_xlsx_bytes(rows, title))
+                else:
+                    with open(p_, "w", encoding="utf-8-sig", newline="") as fh:
+                        fh.write(Q.parts_summary_csv(rows, title))
+                out.append(p_)
+            except OSError:
+                pass
+        for lab, res_ in each:
             p_ = f"{base}_{lab.replace(' ', '')}.{ext}"
             try:
                 if ext == "xlsx":
@@ -7108,10 +7123,11 @@ class BuildingPanel(QWidget):
                     "(เปลี่ยนภายหลังได้ที่ «โรงจอดรถ» ในกลุ่มหลังคา)")
         b1 = box.addButton("1 คัน", QMessageBox.AcceptRole)
         b2 = box.addButton("2 คัน", QMessageBox.AcceptRole)
+        b3 = box.addButton("3 คัน", QMessageBox.AcceptRole)
         no = box.addButton("ไม่ต้องการ", QMessageBox.RejectRole)
         box.setDefaultButton(no)
         box.exec()
-        ans = {b1: "1", b2: "2"}.get(box.clickedButton(), "none")
+        ans = {b1: "1", b2: "2", b3: "3"}.get(box.clickedButton(), "none")
         d.setdefault("settings", {})["carport"] = ans
         self._write(d)
         cb = getattr(self, "combos", {}).get("carport")

@@ -694,14 +694,14 @@ def plain(acting: float, capacity: float, unit: str, what: str = "แรงท�
 
 #: plain names of the groups, for the owner's summary
 GROUP_PLAIN = {"slab": "พื้น", "beam": "คาน", "column": "เสา", "footing": "ฐานราก", "roof": "โครงหลังคา",
-               "stair": "บันได"}
+               "stair": "บันได", "carport": "โรงจอดรถ"}
 
 
 def reserve_summary(members) -> list:
     """For each kind of member, the weakest one in plain words:
     [(group, text, ok)] — what the building can still take."""
     out = []
-    for g in ("slab", "beam", "column", "footing", "roof", "stair"):
+    for g in ("slab", "beam", "column", "footing", "roof", "stair", "carport"):
         ms = [m for m in members if m.group == g and m.qty and m.qty_unit]
         if not ms:
             continue
@@ -916,6 +916,8 @@ def analyse(data) -> dict:
     conc = b_["concrete"]
     out: list = []
     roof_q = roof_checks(data, b_, out)                        # kg/m² of plan (service)
+    from core import wanic_carport as CP                       # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec)
+    out.extend(CP.checks(data, b_))
     floors = E["floors"]
     n = E["n"]
     # -- slabs: the วสท. coefficient method (ACI 318-63 Method 2) by how many
@@ -1444,7 +1446,7 @@ def analyse(data) -> dict:
         # members' strength (concrete, steel, timber)
         geo = m.group == "footing" and ("ฐานแผ่" in m.name or "เข็ม" in m.name)
         m.limit = 1.0 if geo else lim_
-        if kk_ > 1.0 and m.group == "roof":      # the roof is checked on service loads: raised here
+        if kk_ > 1.0 and m.group in ("roof", "carport"):      # the roof is checked on service loads: raised here
             if m.strength is not None:
                 m.strength *= kk_
                 m.ratio = max(m.ratio, m.strength)

@@ -280,7 +280,9 @@ class Scene:
         The index is rebuilt when the list is replaced, grows or shrinks,
         or a layer it found has been renamed."""
         layers = self.layers
-        sig = (id(layers), len(layers))
+        # the ends too: a layer deleted and another added in its place keeps the length (a stale hit
+        # found the deleted one)
+        sig = (id(layers), len(layers), id(layers[0]) if layers else 0, id(layers[-1]) if layers else 0)
         idx = self.__dict__.get("_layer_index")
         if idx is None or idx[0] != sig:
             idx = (sig, {ly.name: ly for ly in reversed(layers)})

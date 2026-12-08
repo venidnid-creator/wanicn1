@@ -78,3 +78,14 @@ def test_the_menu_command_inserts_and_undoes(qtbot=None):
 def _takes_doc(fn):
     import inspect
     return len(inspect.signature(fn).parameters) >= 1
+
+
+def test_the_title_block_has_the_building_owner():
+    """Owner, 8 Dec «เพิ่มเจ้าของอาคาร»: a field for the building's owner, filled on insert."""
+    import ezdxf
+    doc = ezdxf.new()
+    ref = PB.insert(doc, "A3", values={"OWNER": "นายทดสอบ"})
+    assert ("OWNER", "เจ้าของอาคาร", "") in PB.FIELDS
+    assert ref.get_attrib_text("OWNER") == "นายทดสอบ"
+    texts = [e.dxf.text for e in doc.blocks[PB.block_name("A3")] if e.dxftype() == "TEXT"]
+    assert "เจ้าของอาคาร" in texts

@@ -180,3 +180,33 @@ def test_a_new_object_goes_on_its_own_layer_with_its_price():
     g2.layer = "โครงหลังคา"
     InsertGroupCommand(g2).do(sc)
     assert g2.layer == "โครงหลังคา"
+
+
+def test_any_object_is_priced_by_its_material_words_and_volume():
+    """Owner, 8 Dec: «ทุกวัตถุ» priced — a plain solid named by its material takes its volume
+    (concrete ลบ.ม., steel กก., timber ลบ.ฟ.); an unknown solid says how to get a price."""
+    from core import wanic_objprice as O
+    sc = Scene()
+    sc.plugin_data["wanic_building"] = {"province": "ภูเก็ต"}
+
+    def solid(name):
+        g = P.build_member({"family": "rect", "params": P.default_params("rect"),
+                            "path": [(0, 0, 0), (2, 0, 0)], "closed": False})
+        assert not isinstance(g, str), g
+        g.ext = {}                                    # no longer a profile member: a plain solid
+        g.name = name
+        return g
+
+    vol = O._volume(solid("x"))
+    assert vol and vol > 0
+    q = O.quantity(solid("แท่นคอนกรีต"))
+    assert q[2] == "ลบ.ม." and q[1] == pytest.approx(vol) and q[4] == O.CONCRETE_LAB
+    q = O.quantity(solid("แผ่นเหล็ก"))
+    assert q[2] == "กก." and q[1] == pytest.approx(vol * 7850.0)
+    g = solid("คานไม้")
+    q = O.quantity(g)
+    assert q[2] == "ลบ.ฟ." and q[1] == pytest.approx(vol * O.FT3)
+    rows = dict((r[0], r[1]) for r in O.info_rows(g, sc))
+    assert rows["ชนิด"] == "วัตถุทั่วไป" and "ว480" in rows["ค่าแรง/หน่วย"]
+    rows = dict((r[0], r[1]) for r in O.info_rows(solid("ของตกแต่ง"), sc))
+    assert "ตั้งชื่อหรือเลเยอร์" in rows["ราคา"]

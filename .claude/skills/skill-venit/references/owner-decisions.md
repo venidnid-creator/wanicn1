@@ -126,3 +126,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Every house type may have a car port, standing apart from the house; the program asks whether one is wanted. Its design was left to us («ออกแบบมาได้เลย สวย ๆ»): modern steel frame, metal sheet, white fascia, wood-look slats.
 - BOQ is split per building (each separate building and the car port its own bill and files), with the combined one too.
 - Materials the commerce office does not list get a market reference price (marked as such), editable.
+- 8 Dec «ทำให้ครบทั้งหมดก่อนครับ»: finish every open item (car port calc + cutting list + 3 cars, per-building summary, mini4 on elevations, generic object prices, CAD owner field) before the next installer.
