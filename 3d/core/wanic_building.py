@@ -4401,6 +4401,18 @@ def _roof_lines_of(data, s, top, nfl):
                  for i, rect in enumerate(rects)]
     roofs = [RC.Roof(part.get("box") or (r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov),
                      part["skin"]) for r, part in zip(rects, parts)]
+    if out.get("split"):
+        # มินิมอล ชุด 2 (owner, 8 Dec «หลังแยกฝ้าภายนอกตั้งแยกกัน»): the low roof runs on under the high
+        # roof's overhang right up to the step wall (one roof each side, a flashing at the wall) — the
+        # high roof hides the low one only over its own rooms, not over its overhang past the cut
+        ax_c, cut_c = out["split"]
+        for r_, rf in zip(rects, roofs):
+            b_ = list(rf.box)
+            if r_[ax_c] >= cut_c - 1e-6:
+                b_[ax_c] = max(b_[ax_c], cut_c)
+            elif r_[ax_c + 2] <= cut_c + 1e-6:
+                b_[ax_c + 2] = min(b_[ax_c + 2], cut_c)
+            rf.box = tuple(b_)
     many = len(rects) > 1
     kept = {}
     for part in parts:
@@ -6477,16 +6489,44 @@ def soffit_parts(data, lines=None, s=None) -> list:
     if ov <= rb + 0.02:
         return []
     out = []
+    split = lines.get("split")
+    parts = []
     for rooms, nfl in roof_zones(data):
         rects = [r for r in lines["rects"]
                  if any(r[0] - 1e-6 <= float(rm["x"]) + float(rm["w"]) / 2 <= r[2] + 1e-6 and
                         r[1] - 1e-6 <= float(rm["y"]) + float(rm["d"]) / 2 <= r[3] + 1e-6 for rm in rooms)]
-        if rects and nfl == max(n_ for _r, n_ in roof_zones(data)):
+        if split and nfl == max(n_ for _r, n_ in roof_zones(data)):
+            # มินิมอล ชุด 2 (owner, 8 Dec «หลังแยกฝ้าภายนอกตั้งแยกกัน»): each level its own soffit at its own
+            # eave, the two meeting at the cut — no strip sloping from the high eave down to the low one
+            ax, cut = split
+            for side in (0, 1):
+                mine = [r for r in rects if ((r[ax] >= cut - 1e-6) if side else (r[ax + 2] <= cut + 1e-6))]
+                if mine:
+                    parts.append((rooms, nfl, mine, (ax, cut, side)))
+            continue
+        parts.append((rooms, nfl, rects, None))
+    for rooms, nfl, rects, clip in parts:
+        if rects and nfl == max(n_ for _r, n_ in roof_zones(data)) and not clip:
             rects += [tuple(r) for r in lines.get("front_rects") or []]   # under the จั่วหน้า too
         if not rects:
             continue
         eaves = [(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rects]
         standing = [rm for f in floors[max(nfl - 1, 0):] for rm in f["rooms"]]
+        if clip:
+            # each level its own rooms; the low level's soffit stops at the step wall, the high
+            # level's runs on under its overhang past the step (over the low roof)
+            ax, cut, side = clip
+            standing = [rm for rm in standing
+                        if any(r[0] - 1e-6 <= float(rm["x"]) + float(rm["w"]) / 2 <= r[2] + 1e-6 and
+                               r[1] - 1e-6 <= float(rm["y"]) + float(rm["d"]) / 2 <= r[3] + 1e-6
+                               for r in rects)]
+            def top_z(rs):
+                return max((skin_z((r_[0] + r_[2]) / 2, (r_[1] + r_[3]) / 2, lines["skin"]) or 0.0
+                            for r_ in rs), default=0.0)
+            others = [r_ for r_ in lines["rects"] if r_ not in rects]
+            if others and top_z(rects) < top_z(others):          # the low level
+                eaves = [tuple(cut if (k == ax + (0 if side else 2)) else v for k, v in enumerate(e))
+                         for e in eaves]
         walls = [(float(rm["x"]) - rb, float(rm["y"]) - rb,
                   float(rm["x"]) + float(rm["w"]) + rb,
                   float(rm["y"]) + float(rm["d"]) + rb) for rm in standing]

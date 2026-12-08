@@ -1127,6 +1127,14 @@ def test_minimal_roofs_three_sets():
     assert len(zs) >= 3                                    # the low eave, the upper roof's two
     step = [w for w in B.gable_infill(d2, two) if w.get("wall") and not w["wall"].get("exterior")]
     assert step, "the step between the two levels is closed by its wall"
+    # each level its own soffit (owner, 8 Dec «หลังแยกฝ้าภายนอกตั้งแยกกัน»): two parts, the low one
+    # starting at the step wall, the high one running on under its overhang past the step
+    sp = B.soffit_parts(d2, two)
+    assert len(sp) == 2
+    ys = sorted((min(c[1] for c in cells), max(c[3] for c in cells)) for cells, _z in sp)
+    assert ys[1][0] == pytest.approx(4.0) and ys[0][1] > 4.0
+    # the low roof's rafters run on under the high overhang up to the step wall
+    assert any(min(a[1], b[1]) == pytest.approx(4.0, abs=0.05) for a, b in two["rafter"])
     # the two planes: the same slope, the upper one up by shed_step (≤ 1.00 m)
     s2 = B.settings_of(d2)
     assert 0.0 < s2["shed_step"] <= B.MINI_STEP_MAX
