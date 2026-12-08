@@ -1243,6 +1243,15 @@ def compute(data, gate: bool = False) -> dict:
                 if cut:
                     bill.add(g, "ตัดกระเบื้องตะเข้ราง", valley, "ม.", lab_code=cut,
                              basis="ความยาวแนวตะเข้ราง", ref=f"ว480 {cut[:5]}")
+            if i_part == 0 and full.get("split") and s.get("fascia", True):
+                # มินิมอล ชุด 2: the boards closing the slot between the two roofs (the 3-D's own)
+                closing = sum(float(((g_.ext or {}).get(B.EXT_KEY) or {}).get("len") or 0.0)
+                              for g_ in B.step_closures(full, s))
+                if closing > 0.05:
+                    bill.add(g, "เชิงชาย/ปั้นลม ปิดช่องระหว่างหลังคาสูงกับหลังคาต่ำ ไม้สำเร็จรูป (ไม้เทียม)",
+                             closing, "ม.", mat_key="เชิงชายไม้สำเร็จรูป 1\"×8\" + ทับเชิงชาย 1\"×6\"",
+                             lab_code="2.1.10a", basis="ความยาวแผ่นปิดหน้า ข้าง และหัวหลังคาต่ำ ตามโมเดล",
+                             ref="ว480 2.1.10")
             if i_part == 0 and s.get("soffit", True):
                 soffit = B.soffit_area(data)
                 if soffit > 0.01:

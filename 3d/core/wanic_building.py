@@ -4970,10 +4970,13 @@ def split_roof_lines(lines, s) -> list:
             return [el]
         return list(el)
     skins = [[], []]
+    near = []
     for poly in lines["skin"]:
         c = centre(poly)
-        k = 0 if (c[ax] < cut) else 1
-        skins[k].append(poly)
+        if abs(c[ax] - cut) <= ov + 1e-6:              # by the step: placed by its plane below
+            near.append(poly)
+            continue
+        skins[0 if c[ax] < cut else 1].append(poly)
 
     def plane(polys):
         if not polys:
@@ -4987,7 +4990,14 @@ def split_roof_lines(lines, s) -> list:
             return None
         return lambda x, y: z1 - (nx * (x - x1) + ny * (y - y1)) / nz
     planes = [plane(sk) for sk in skins]
-    hz = [pl((rects[0][0] + rects[0][2]) / 2, (rects[0][1] + rects[0][3]) / 2) if pl else 0.0 for pl in planes]
+    for poly in near:
+        c = centre(poly)
+        d_ = [abs(planes[k](c[0], c[1]) - c[2]) if planes[k] else 1e9 for k in (0, 1)]
+        skins[0 if d_[0] <= d_[1] else 1].append(poly)
+    # the high roof is the one on top at the step (a lean-to's raised half can still be the lower one)
+    om_ = (min(r[1 - ax] for r in rects) + max(r[3 - ax] for r in rects)) / 2
+    at = (cut, om_) if ax == 0 else (om_, cut)
+    hz = [pl(*at) if pl else 0.0 for pl in planes]
     high = 0 if hz[0] >= hz[1] else 1
     boxes = []
     for k in (0, 1):
@@ -5028,6 +5038,97 @@ def split_roof_lines(lines, s) -> list:
     return [(("หลังคาสูง" if k == high else "หลังคาต่ำ"), subs[k]) for k in order]
 
 
+def step_closures(lines, s) -> list:
+    """มินิมอล ชุด 2 (owner, 8 Dec «เก็บคานให้เข้าไป ไม่ให้โผล่ออกมา และปิดช่องหน้าหลังคาด้วยเชิงชายให้สวยงาม»):
+    the slot between the high roof's overhang and the low roof closed with fascia boards — a board under
+    the high roof's fascia down onto the low roof's sheets, one at each side (in the verge's plane) and
+    one along the step wall's line that hides the low roof's upper end (rafters, purlins) where it runs out
+    past the walls — one box, the frame tucked in."""
+    if not lines.get("split") or not s.get("fascia", True):
+        return []
+    ax, cut = lines["split"]
+    o = 1 - ax
+    parts = split_roof_lines(lines, s)
+    (_lh, hi), (_ll, lo) = parts
+
+    def plane(sub):
+        a3 = sub["skin"][0]
+        (x1, y1, z1), (x2, y2, z2), (x3, y3, z3) = a3[0], a3[1], a3[2]
+        ux, uy, uz = x2 - x1, y2 - y1, z2 - z1
+        vx, vy, vz = x3 - x1, y3 - y1, z3 - z1
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        return lambda q_ax, q_o: z1 - (nx * ((q_ax if ax == 0 else q_o) - x1) +
+                                        ny * ((q_ax if ax == 1 else q_o) - y1)) / nz
+    if not hi.get("skin") or not lo.get("skin"):
+        return []
+    zh, zl = plane(hi), plane(lo)
+    ov = float(s["overhang"])
+    rects = lines["rects"]
+    o0 = min(r[o] for r in rects) - ov
+    o1 = max(r[o + 2] for r in rects) + ov
+    # the high roof's overhang runs past the cut to its fascia line
+    hi_rects = hi["rects"]
+    beyond = (max(r[ax + 2] for r in hi_rects) + ov) if hi_rects[0][ax] < cut else \
+        (min(r[ax] for r in hi_rects) - ov)
+    om = (o0 + o1) / 2
+    ft = float(s.get("fascia_t", 0.025))
+    fh = float(s.get("fascia_h", 0.20))
+    cos_ = math.cos(math.radians(float(s["pitch"]))) or 1.0
+    rise = _dim(s["purlin"]) / cos_
+    cover = _dim(s["purlin"]) + 0.012                      # the sheets ride on the purlins
+    seat = float(lines.get("seat") or 0.15)
+    paint = {"color": COLORS_FASCIA()}
+    out = []
+
+    def board(p0, u, pts, name, what):
+        bx = _Boxes(p0, u, 0.0)
+        bx.prism(pts, -ft / 2, ft / 2, paint)
+        L = max(q[0] for q in pts) - min(q[0] for q in pts)
+        g = bx.group(f"{name} · ยาว {L:.2f} ม.", "roof", "fascia", name, "IfcCovering")
+        if g is not None:
+            _tag(g, "roof", "fascia", name, [("ชนิด", what), ("ความยาว", f"{L:.2f} ม."),
+                                             ("ตำแหน่ง", "ช่องระหว่างหลังคาสูงกับหลังคาต่ำ"),
+                                             ("รายการ BOQ", "หมวด 7 งานหลังคา · ว480 2.1.10")])
+            g.ext[EXT_KEY]["len"] = round(L, 3)
+            out.append(g)
+        return L
+
+    def pt(a_v, o_v):
+        return (a_v, o_v) if ax == 0 else (o_v, a_v)
+    u_o = (0.0, 1.0) if ax == 0 else (1.0, 0.0)            # along the boards across the slope
+    u_a = (1.0, 0.0) if ax == 0 else (0.0, 1.0)
+    # (1) under the high fascia, down onto the low roof's sheets
+    z_e = zh(beyond, om)                                   # the eave line's height there
+    z_b = z_e - fh + 0.02                                  # just inside the fascia's foot
+    z_low = zl(beyond, om) + cover
+    if z_b > z_low + 0.02:
+        board(pt(beyond, o0), u_o, [(0.0, z_low), (o1 - o0, z_low), (o1 - o0, z_b), (0.0, z_b)],
+              "เชิงชายปิดช่องหลังคา", "เชิงชายไม้สำเร็จรูป ปิดช่องระหว่างชายคาหลังสูงกับหลังคาต่ำ")
+    # (2) both sides, in the verges' plane: from the low roof's sheets up to the high roof's verge board
+    a0, a1 = sorted((cut, beyond))
+    for ov_ in (o0, o1):
+        oo = ov_ + (ft / 2 if ov_ > om else -ft / 2)
+        n = 6
+        lo_pts = [(a0 + (a1 - a0) * k / n, zl(a0 + (a1 - a0) * k / n, oo) + cover) for k in range(n + 1)]
+        hi_pts = [(a0 + (a1 - a0) * k / n, zh(a0 + (a1 - a0) * k / n, oo) + rise - fh + 0.02)
+                  for k in range(n, -1, -1)]
+        pts = [(a_ - a0, z_) for a_, z_ in lo_pts + hi_pts]
+        board(pt(a0, oo), u_a, pts, "ปั้นลมปิดข้างช่องหลังคา",
+              "ปั้นลมไม้สำเร็จรูป ปิดข้างช่องระหว่างหลังคาสูงกับหลังคาต่ำ")
+    # (3) along the step wall's line: the low roof's upper end (its rafters and purlins) out of sight,
+    # from under the low soffit up to the high roof's frame
+    zb3 = zl(cut, om) - seat - 0.10
+    zt3 = zh(cut, om) - 0.01
+    board(pt(cut, o0), u_o, [(0.0, zb3), (o1 - o0, zb3), (o1 - o0, zt3), (0.0, zt3)],
+          "แผ่นปิดหัวหลังคาต่ำ", "เชิงชายไม้สำเร็จรูป ปิดหัวจันทัน-แปหลังคาต่ำ ตามแนวผนังต่างระดับ")
+    return out
+
+
+def COLORS_FASCIA():
+    from core.wanic_catalog import COLORS
+    return COLORS["fascia"]
+
+
 def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
     """Every roof member as a painted group. A split-level roof (มินิมอล ชุด 2) is built as two roofs, each
     with its own frame and covering (``split_roof_lines``); its gutters, soffits and the step wall once."""
@@ -5047,6 +5148,9 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
             out += gs
             for k_, v_ in cs.items():
                 count[k_] = count.get(k_, 0) + v_
+        for g in step_closures(lines, s):
+            out.append(g)
+            count["fascia"] = count.get("fascia", 0) + 1
         gs, cs = roof_members(data, lines, "rest")
         # the soffits are each level's own too: name them by the roof they hang under
         sof = [g for g in gs if (((g.ext or {}).get(EXT_KEY) or {}).get("kind") or "").startswith("soffit")]
@@ -6653,7 +6757,9 @@ def soffit_parts(data, lines=None, s=None) -> list:
                 return max((skin_z((r_[0] + r_[2]) / 2, (r_[1] + r_[3]) / 2, lines["skin"]) or 0.0
                             for r_ in rs), default=0.0)
             others = [r_ for r_ in lines["rects"] if r_ not in rects]
-            if others and top_z(rects) < top_z(others):          # the low level
+            # both levels stop at the step (owner, 8 Dec: the slot under the high overhang is closed by
+            # fascia boards — ``step_closures`` — so no soffit hides inside it)
+            if others:
                 eaves = [tuple(cut if (k == ax + (0 if side else 2)) else v for k, v in enumerate(e))
                          for e in eaves]
         walls = [(float(rm["x"]) - rb, float(rm["y"]) - rb,

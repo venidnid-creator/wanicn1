@@ -1127,12 +1127,12 @@ def test_minimal_roofs_three_sets():
     assert len(zs) >= 3                                    # the low eave, the upper roof's two
     step = [w for w in B.gable_infill(d2, two) if w.get("wall") and not w["wall"].get("exterior")]
     assert step, "the step between the two levels is closed by its wall"
-    # each level its own soffit (owner, 8 Dec «หลังแยกฝ้าภายนอกตั้งแยกกัน»): two parts, the low one
-    # starting at the step wall, the high one running on under its overhang past the step
+    # each level its own soffit (owner, 8 Dec «หลังแยกฝ้าภายนอกตั้งแยกกัน»): two parts meeting at the step
+    # wall (the slot under the high overhang is closed by boards, see below)
     sp = B.soffit_parts(d2, two)
     assert len(sp) == 2
     ys = sorted((min(c[1] for c in cells), max(c[3] for c in cells)) for cells, _z in sp)
-    assert ys[1][0] == pytest.approx(4.0) and ys[0][1] > 4.0
+    assert ys[1][0] == pytest.approx(4.0) and ys[0][1] == pytest.approx(4.0)
     # the low roof's rafters run on under the high overhang up to the step wall
     assert any(min(a[1], b[1]) == pytest.approx(4.0, abs=0.05) for a, b in two["rafter"])
     # two independent roofs (owner, 8 Dec «หลังคาแยกกันวัสดุมุง ทุกอย่าง ก็ต้องแยกกันเป็นอิสระ»): each its
@@ -1150,6 +1150,13 @@ def test_minimal_roofs_three_sets():
     lines_ = Q.compute(d2)["lines"]
     sheets = [ln for ln in lines_ if ln["group"] == "roof" and "เหล็กรีดลอน" in ln["desc"] and ln["unit"] == "ตร.ม."]
     assert {ln["desc"].rsplit(" · ", 1)[-1] for ln in sheets} == {"หลังคาสูง", "หลังคาต่ำ"}
+    # the slot between them closed with fascia boards (owner, 8 Dec «ปิดช่องหน้าหลังคาด้วยเชิงชาย»), billed
+    closing = B.step_closures(two, B.settings_of(d2))
+    assert len(closing) == 4                          # under the high fascia, two sides, the low roof's head
+    assert any("ปิดช่องระหว่างหลังคาสูงกับหลังคาต่ำ" in ln["desc"] and ln["net"] > 20 for ln in lines_)
+    # no soffit (nor its fixings) hidden inside the closed slot
+    for cells, _z in B.soffit_parts(d2, two):
+        assert all(not (c[1] > 4.0 + 1e-6 and c[3] <= 4.8 + 1e-6 and c[0] < 0 < c[2]) for c in cells)
     # the two planes: the same slope, the upper one up by shed_step (≤ 1.00 m)
     s2 = B.settings_of(d2)
     assert 0.0 < s2["shed_step"] <= B.MINI_STEP_MAX

@@ -117,3 +117,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Windows: the user picks from the 30-set chart (7 families) plus arched and round windows; what is picked is what the 3D shows and the BOQ prices.
 - On a split-level roof each level has its own soffit at its own eave; the low roof tucks under the high overhang up to the step wall.
 - Separate roofs are independent in everything (covering, caps, frame, plates, fascia, soffit) — in the model and in the BOQ.
+- Where two roof levels meet, no frame ends show: the slot is closed with fascia/barge boards.
