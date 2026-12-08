@@ -1364,6 +1364,147 @@ def _site_outfall(sh, v, E):
     sh.text((p_[0] + 2.5, p_[1] + 1.6), "บ่อพักสุดท้าย → ท่อสาธารณะ", 1.9, "left", "dim")
 
 
+def _carport_box(E):
+    """(x0, y0, x1, y1) of the car port's floor, or None (wanic_carport)."""
+    from core import wanic_carport as CP
+    L = CP.layout(E.get("_data")) if E.get("_data") is not None else None
+    return None if L is None else (L["x0"], L["y0"], L["x0"] + L["W"], L["y0"] + L["D"])
+
+
+def _site_carport(sh, v, E):
+    """โรงจอดรถแยกจากตัวอาคาร on the site plan: its floor, the columns, the roof's outline (dashed), its name."""
+    from core import wanic_carport as CP
+    L = CP.layout(E["_data"]) if E.get("_data") is not None else None
+    if L is None:
+        return
+    x0_, y0_, W, D = L["x0"], L["y0"], L["W"], L["D"]
+    pts = [(x0_, y0_), (x0_ + W, y0_), (x0_ + W, y0_ + D), (x0_, y0_ + D)]
+    sh.fill([v(*p) for p in pts], "hatch", 0.93)
+    sh.poly([v(*p) for p in pts], "wall", 0.35, True)
+    o = CP.OVER
+    sh.poly([v(x0_ - o, y0_ - o), v(x0_ + W + o, y0_ - o), v(x0_ + W + o, y0_ + D + o), v(x0_ - o, y0_ + D + o)],
+            "roof", 0.18, True, True)
+    for x in L["xs"]:
+        for y in L["ys"]:
+            q0, q1 = v(x - 0.05, y - 0.05), v(x + 0.05, y + 0.05)
+            sh.fill([q0, (q1[0], q0[1]), q1, (q0[0], q1[1])], "hatch", 0.30)
+    c = v(x0_ + W / 2, y0_ + D / 2)
+    sh.text((c[0], c[1] + 1.0), f"โรงจอดรถ {L['cars']} คัน", 2.4, "center", "text", True)
+    sh.text((c[0], c[1] - 2.4), f"{W:.2f} × {D:.2f} ม. (ดูแบบขยาย)", 1.8, "center", "text")
+
+
+def a_carport(sh, E):
+    """แบบขยายโรงจอดรถ (owner, 8 Dec — the free-standing car port of :mod:`core.wanic_carport`): the plan, the side
+    elevation (the slope, heights), the front elevation, the footing section and the notes — 1:75 / 1:25."""
+    import math as _m
+    from core import wanic_carport as CP
+    L = CP.layout(E["_data"])
+    x0, y0, x1, y1 = drawing_area()
+    W, D, tan = L["W"], L["D"], L["tan"]
+    o = CP.OVER
+    k = 1000.0 / 75
+    xs = [x - L["x0"] for x in L["xs"]]
+    ys = [y - L["y0"] for y in L["ys"]]
+
+    def lab(p, q, text):
+        sh.line(p, q, "text", 0.13)
+        sh.line(q, (q[0] + len(text) * 1.0 + 2, q[1]), "text", 0.13)
+        sh.text((q[0] + 1, q[1] + 0.8), text, 2.0)
+    # 1) plan 1:75 (the front, to the drive, at the top)
+    px, py = x0 + 15, y1 - 34 - (D + 2 * o) * k
+
+    def P(a, b):
+        return (px + (a + o) * k, py + (D + o - b) * k)
+    sh.poly([P(0, 0), P(W, 0), P(W, D), P(0, D)], "wall", 0.35, True)
+    sh.poly([P(-o, -o), P(W + o, -o), P(W + o, D + o), P(-o, D + o)], "roof", 0.18, True, True)
+    for x in xs:
+        for y in ys:
+            q0, q1 = P(x - 0.05, y - 0.05), P(x + 0.05, y + 0.05)
+            sh.fill([q0, (q1[0], q0[1]), q1, (q0[0], q1[1])], "hatch", 0.2)
+    yb = ys[1] - 0.05 - 0.03
+    sh.rect(P(0.05, yb)[0], P(0.05, yb)[1], P(W - 0.05, yb - 0.02)[0], P(W - 0.05, yb - 0.02)[1], "wall", 0.35)
+    for c in range(L["cars"]):                                          # the car outline, the wheel stops
+        cx = W / L["cars"] * (c + 0.5)
+        sh.poly([P(cx - 0.9, 0.6), P(cx + 0.9, 0.6), P(cx + 0.9, 5.1), P(cx - 0.9, 5.1)], "dim", 0.13, True, True)
+        for sd in (-1, 1):
+            a_ = cx + sd * 0.55
+            q0, q1 = P(a_ - 0.30, D - 1.00), P(a_ + 0.30, D - 0.85)
+            sh.rect(min(q0[0], q1[0]), min(q0[1], q1[1]), max(q0[0], q1[0]), max(q0[1], q1[1]), "wall", 0.25)
+    for i, x in enumerate(xs):
+        sh.text((P(x, -o)[0], P(x, -o)[1] - 6), "ABC"[i], 2.6, "center", "grid", True)
+    vv = lambda a, b: P(a, b)                                           # noqa: E731 — the plan's own frame
+    dim_chain(sh, vv, [0.0] + [x for x in xs[1:-1]] + [W], -o - 0.6, "x")
+    dim_chain(sh, vv, [-o, 0.0, W, W + o], -o - 1.3, "x")
+    lab(P(W * 0.3, yb), (P(W + o, 0)[0] + 6, P(0, D * 0.75)[1]), "ระแนงไม้เทียม 0.10 ม. เว้นร่อง 3 ซม.")
+    lab(P(W * 0.7, D * 0.55), (P(W + o, 0)[0] + 6, P(0, D * 0.55)[1]), "พื้น คสล. หนา 0.10 ม. Wire Mesh Ø4 @0.20")
+    lab(P(W * 0.25, D - 0.9), (P(W + o, 0)[0] + 6, P(0, D * 0.35)[1]), "กันล้อคอนกรีตสำเร็จรูป")
+    lab(P(xs[-1], ys[0]), (P(W + o, 0)[0] + 6, P(0, D * 0.15)[1]), "เสาเหล็กกล่อง 100×100×3.2 มม.")
+    caption(sh, ((P(0, 0)[0] + P(W, 0)[0]) / 2, py - 12), f"แปลนโรงจอดรถ {L['cars']} คัน", "1:75")
+    # 2) side elevation 1:75 (the slope: high at the front)
+    ex, ey = x0 + 182, y1 - 34 - (CP.SLAB_T + CP.CLEAR_H + 1.2) * k
+    top = L["beam_top"]
+
+    def S(b, z):                                                         # b along the depth from the front
+        return (ex + (b + o) * k, ey + z * k)
+    sh.line(S(-o - 1.0, 0.0), S(D + o + 1.0, 0.0), "cut", 0.5)
+    sh.rect(S(0, 0)[0], S(0, 0)[1], S(D, CP.SLAB_T)[0], S(D, CP.SLAB_T)[1], "cut", 0.35)
+    for y in ys:
+        sh.rect(S(y - 0.05, 0)[0], S(0, CP.SLAB_T)[1], S(y + 0.05, 0)[0], S(0, top(L["y0"] + y) - CP.BEAM[0])[1],
+                "wall", 0.35)
+    zt = [top(L["y0"] + b) + CP.PURLIN_H for b in (-o, D + o)]
+    sh.poly([S(-o, zt[0] - CP.PURLIN_H - CP.BEAM[0]), S(D + o, zt[1] - CP.PURLIN_H - CP.BEAM[0]),
+             S(D + o, zt[1] + 0.06), S(-o, zt[0] + 0.06)], "wall", 0.35, True)
+    sh.poly([S(-o, zt[0] + 0.06 - CP.FASCIA_H), S(D + o, zt[1] + 0.06 - CP.FASCIA_H),
+             S(D + o, zt[1] + 0.06), S(-o, zt[0] + 0.06)], "roof", 0.25, True)
+    sh.line(S(-o - 0.5, 0.0), S(-o - 0.5, CP.SLAB_T + CP.CLEAR_H), "dim", 0.13)
+    sh.text((S(-o - 0.5, 0)[0] - 1.5, S(0, (CP.SLAB_T + CP.CLEAR_H) / 2)[1]), f"{CP.CLEAR_H:.2f} (ช่องลอดใต้คาน)",
+            2.0, "center", "dim", angle=90)
+    lab(S(D * 0.4, top(L["y0"] + D * 0.4) + 0.05), (S(D * 0.4, 0)[0] + 10, S(0, zt[0] + 0.9)[1]),
+        f"เมทัลชีท 0.47 มม. บุฉนวน PU ลาด {CP.PITCH:g}°")
+    lab(S(-o, zt[0] - 0.1), (S(-o, 0)[0] - 4, S(0, zt[0] + 0.6)[1]), "เชิงชายไฟเบอร์ซีเมนต์ สูง 0.30 ม.")
+    lab(S(D * 0.7, top(L["y0"] + D * 0.7) - 0.08), (S(D * 0.45, 0)[0], S(0, zt[1] - 1.3)[1]),
+        "คาน □150×50×3.2 · แป C75×45 @0.80")
+    lab(S(D + o, zt[1] - 0.1), (S(D * 0.45, 0)[0], S(0, zt[1] - 1.9)[1]), "รางน้ำ + ท่อลง PVC Ø3\"")
+    caption(sh, (S(D / 2, 0)[0], ey - 10), "รูปด้านข้างโรงจอดรถ", "1:75")
+    # 3) front elevation 1:75 (from the drive), under the side elevation
+    fx, fy = ex, ey - 30 - (zt[0] + 0.1) * k
+
+    def F(a, z):
+        return (fx + (a + o) * k, fy + z * k)
+    sh.line(F(-o - 1.0, 0.0), F(W + o + 1.0, 0.0), "cut", 0.5)
+    for x in xs:
+        sh.rect(F(x - 0.05, 0)[0], F(0, CP.SLAB_T)[1], F(x + 0.05, 0)[0], F(0, top(L["y0"] + ys[0]) - CP.BEAM[0])[1],
+                "wall", 0.35)
+    sh.rect(F(-o, 0)[0], F(0, zt[0] + 0.06 - CP.FASCIA_H)[1], F(W + o, 0)[0], F(0, zt[0] + 0.06)[1], "roof", 0.35)
+    z = 0.30
+    while z + CP.SLAT[0] <= 2.40 + 1e-6:
+        sh.line(F(0.05, z), F(W - 0.05, z), "hatch", 0.13)
+        z += CP.SLAT[0] + CP.SLAT[1]
+    sh.line(F(-o - 0.4, 0.0), F(-o - 0.4, zt[0] + 0.06), "dim", 0.13)
+    sh.text((F(-o - 0.4, 0)[0] - 2.0, F(0, (zt[0] + 0.06) / 2)[1]), f"{zt[0] + 0.06:.2f}", 2.0, "center", "dim",
+            angle=90)
+    caption(sh, (F(W / 2, 0)[0], fy - 10), "รูปด้านหน้าโรงจอดรถ", "1:75")
+    # 4) footing section 1:25, bottom left
+    k2 = 1000.0 / 25
+    gx, gy = x0 + 40, y0 + 52
+    sh.line((gx - 30, gy), (gx + 30, gy), "cut", 0.5)
+    f_ = CP.FOOT
+    sh.rect(gx - f_[0] / 2 * k2, gy - f_[2] * k2, gx + f_[0] / 2 * k2, gy - (f_[2] - f_[1]) * k2, "cut", 0.35)
+    sh.rect(gx - 0.125 * k2, gy - (f_[2] - f_[1]) * k2, gx + 0.125 * k2, gy + CP.SLAB_T * k2, "cut", 0.35)
+    sh.rect(gx - 0.05 * k2, gy + CP.SLAB_T * k2, gx + 0.05 * k2, gy + (CP.SLAB_T + 0.6) * k2, "wall", 0.35)
+    lab((gx, gy - (f_[2] - 0.08) * k2), (gx + 22, gy - 0.5 * k2), "ฐานราก 0.80×0.80×0.20 ม. DB12@0.15 สองทาง")
+    lab((gx, gy - 0.3 * k2), (gx + 22, gy - 0.15 * k2), "ตอม่อ 0.25×0.25 ม. 4-DB12 ปลอก RB6@0.15")
+    lab((gx, gy + (CP.SLAB_T + 0.02) * k2), (gx + 22, gy + 0.25 * k2), "เพลทฐานเสา 200×200×9 มม. + J-bolt 4-Ø12")
+    caption(sh, (gx + 30, gy - f_[2] * k2 - 6), "รูปตัดฐานรากเสา", "1:25")
+    notes_block(sh, x1 - 72, y0 + 62, "หมายเหตุ", [
+        f"1. โรงจอดรถตั้งแยกจากตัวอาคาร {CP.SIDES[L['side']]} ห่างชายคาบ้าน {CP.CLEAR:.2f} ม. ไม่ฝากโครงสร้างกับตัวบ้าน",
+        "2. เหล็กโครงสร้างทาสีกันสนิม 2 เที่ยว สีจริงโทนเข้ม 2 เที่ยว รอยเชื่อมเจียเรียบ",
+        "3. คอนกรีต fc′ 240 กก./ตร.ซม. หุ้มเหล็ก 5 ซม. (ฐานราก) · พื้นตัดรอยต่อทุก 3.00 ม.",
+        f"4. หลังคาลาด {CP.PITCH:g}° ลงรางน้ำด้านหลัง ต่อท่อลงบ่อพัก/ทางระบายน้ำ",
+        "5. ราคาวัสดุที่พาณิชย์ไม่มีรายการ ใช้ราคาอ้างอิงท้องตลาด ปรับตามสืบราคาจริงได้",
+    ], 1.9, 40)
+
+
 def a_site(sh, E, info):
     from core import wanic_site as SI
     if E.get("_data") is not None and SI.lot_of(E["_data"]):
@@ -1371,8 +1512,11 @@ def a_site(sh, E, info):
     x0, y0, x1, y1 = drawing_area()
     bx = bbox(E)
     set_back = float(info.get("setback") or 3.0)
-    lot = (bx[0] - set_back, bx[1] - set_back - 2.0, bx[2] + set_back,
-           bx[3] + set_back)
+    cb = _carport_box(E)
+    ub = bx if cb is None else (min(bx[0], cb[0] - 0.3), min(bx[1], cb[1] - 0.3), max(bx[2], cb[2] + 0.3),
+                                max(bx[3], cb[3] + 0.3))
+    lot = (ub[0] - set_back, ub[1] - set_back - 2.0, ub[2] + set_back,
+           ub[3] + set_back)
     sc = fit_scale((lot[2] - lot[0] + 4, lot[3] - lot[1] + 4),
                    (x1 - x0 - 100, y1 - y0 - 20), (100, 150, 200, 250, 300,
                                                    400, 500))
@@ -1407,8 +1551,11 @@ def a_site(sh, E, info):
     for a, b in M._outline([(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rl]) or ():
         sh.line(v(*a), v(*b), "roof", 0.18, True)
     _site_outfall(sh, v, E)
-    dim_chain(sh, v, [lot[0], bx[0]], bx[1] + (bx[3] - bx[1]) / 2, "x")
-    dim_chain(sh, v, [bx[2], lot[2]], bx[1] + (bx[3] - bx[1]) / 2, "x")
+    _site_carport(sh, v, E)
+    cx_ = [lot[0], cb[0] if cb and cb[0] < bx[0] else bx[0]]
+    dim_chain(sh, v, cx_ + ([cb[2], bx[0]] if cb and cb[0] < bx[0] else []), bx[1] + (bx[3] - bx[1]) / 2, "x")
+    dim_chain(sh, v, [bx[2]] + ([cb[0], cb[2]] if cb and cb[0] > bx[2] else []) + [lot[2]],
+              bx[1] + (bx[3] - bx[1]) / 2, "x")
     dim_chain(sh, v, [lot[1], bx[1]], bx[0] + (bx[2] - bx[0]) / 2, "y")
     dim_chain(sh, v, [bx[3], lot[3]], bx[0] + (bx[2] - bx[0]) / 2, "y")
     c = v((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2)
@@ -1508,6 +1655,7 @@ def a_site_lot(sh, E, info):
         sh.line(v(*a), v(*b), "roof", 0.18, True)
     bx = bbox(E)
     _site_outfall(sh, v, E)
+    _site_carport(sh, v, E)
     bw_mm = (bx[2] - bx[0]) * k
     sh.text(v((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2), f"อาคาร {E['n']} ชั้น", 2.8 if bw_mm > 30 else 1.8,
             "center", "text", True)
@@ -3564,6 +3712,8 @@ def build_set(data, info=None,
             add("A", "แบบขยายราวกันตก", lambda sh, _a: STD.a_guardrail(sh, E), "1:25")
         if info.get("fence"):
             add("A", "แบบขยายรั้วและประตูรั้ว", lambda sh, _a: a_fence(sh, E, info["fence"]), "1:25")
+        if _carport_box(E) is not None:
+            add("A", "แบบขยายโรงจอดรถ", lambda sh, _a: a_carport(sh, E), "1:75")
         if L:
             add("A", "แบบขยายเชิงชาย ฝ้าชายคา โครงถักหลังคา",
                 lambda sh, _a: detail_eave_truss(sh, E, L), "1:20")

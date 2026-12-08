@@ -1287,3 +1287,33 @@ def test_a_free_standing_car_port_beside_any_house():
     assert any(CP.SHEET_TEXT in t for t in lines) and any("โรงจอดรถ 2 คัน: งานขุดดิน" in t for t in lines)
     d["settings"]["carport"] = "1"
     assert len(CP.layout(d)["xs"]) == 2 and CP.quantities(d)["cars"] == 1
+
+
+def test_the_bill_split_per_building_and_the_car_port_drawn():
+    """Owner, 8 Dec «ดำเนินการข้อจำกัดให้ครบ แยก BOQ ออกแต่ละอาคาร»: the car port on either side, its own
+    BOQ (the house's without it, the two adding up to the whole), priced where the commerce lists have no
+    row, on the site plan and on its own detail sheet."""
+    from core import wanic_carport as CP
+    from core import wanic_drawings as D
+    from core import wanic_quantities as Q
+    from core import wanic_std2569 as S
+    d = _mini("gable")
+    d["settings"]["carport"] = "1"
+    right = CP.layout(d)
+    d["settings"]["carport_side"] = "left"
+    left = CP.layout(d)
+    assert right["x0"] > 9.0 and left["x0"] + left["W"] < 0.0
+    parts = Q.boq_parts(d)
+    assert [lab for lab, _d in parts] == ["อาคารหลัก", "โรงจอดรถ"]
+    whole = Q.compute(d)["lines"]
+    house, cp = (Q.compute(sd)["lines"] for _lab, sd in parts)
+    assert len(house) + len(cp) == len(whole)
+    assert cp and all(CP.TAG in ln["desc"] for ln in cp) and not any(CP.TAG in ln["desc"] for ln in house)
+    assert any("เหล็กเสริม DB12" in ln["desc"] for ln in cp)
+    for key in (f"{CP.SHEET_TEXT} (วัสดุ)", CP.STOP_TEXT, CP.MESH_TEXT):
+        assert S.MARKET_REF[key] > 0 and Q.prices_of(d)[key] == S.MARKET_REF[key]
+    sheets = D.build_set(d, {"project": "บ้าน"}, ("A",))
+    det = [s for s in sheets if s.title == "แบบขยายโรงจอดรถ"]
+    assert det and "รูปด้านข้างโรงจอดรถ" in det[0].texts()
+    site = next(s for s in sheets if s.title.startswith("ผังบริเวณ"))
+    assert "โรงจอดรถ 1 คัน" in site.texts()

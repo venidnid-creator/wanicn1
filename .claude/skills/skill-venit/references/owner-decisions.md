@@ -124,3 +124,5 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Minimal set 4 (MB Design House references): split-level lean-to, wood-look siding under the roof, canopy over the front door — selectable among the roof types.
 - The title block has a «เจ้าของอาคาร» box (name + sign line).
 - Every house type may have a car port, standing apart from the house; the program asks whether one is wanted. Its design was left to us («ออกแบบมาได้เลย สวย ๆ»): modern steel frame, metal sheet, white fascia, wood-look slats.
+- BOQ is split per building (each separate building and the car port its own bill and files), with the combined one too.
+- Materials the commerce office does not list get a market reference price (marked as such), editable.

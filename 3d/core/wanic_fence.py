@@ -49,6 +49,11 @@ def lot_of(data, setback=None) -> tuple:
     from core import wanic_drawings as D
     E = B.elements(data)
     bx = D.bbox(E)
+    from core import wanic_carport as CP                 # the lot holds the car port too (owner, 8 Dec)
+    L = CP.layout(data)
+    if L is not None:
+        bx = (min(bx[0], L["x0"] - CP.OVER), min(bx[1], L["y0"] - CP.OVER),
+              max(bx[2], L["x0"] + L["W"] + CP.OVER), max(bx[3], L["y0"] + L["D"] + CP.OVER))
     sb = settings(data)["setback"] if setback is None else float(setback)
     return (bx[0] - sb, bx[1] - sb - 2.0, bx[2] + sb, bx[3] + sb), bx
 

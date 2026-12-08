@@ -437,6 +437,20 @@ SAMPLE_PRICES = {
 }
 
 
+#: ราคาอ้างอิงท้องตลาด (owner, 8 Dec «ราคาวัสดุตั้งต้น»): the materials the commerce office's provincial lists
+#: have no row for (metal sheet with insulation, fibre-cement boards, wood-look slats, wire mesh, wheel stops,
+#: canopies) — a market reference (บาท/หน่วย, 2569) so the line is priced; the user's own survey replaces it
+MARKET_REF = {
+    "หลังคาโรงจอดรถ เหล็กรีดลอน (Metal Sheet) 0.47 มม. บุฉนวนกันความร้อน PU (วัสดุ)": 320.0,
+    "เชิงชายโรงจอดรถ แผ่นไฟเบอร์ซีเมนต์เรียบ สูง 0.30 ม. ทาสี (วัสดุ)": 120.0,
+    "ผนังระแนงไม้เทียม (ไฟเบอร์ซีเมนต์ลายไม้) 0.10 ม. เว้นร่อง 3 ซม. ด้านหลังโรงจอดรถ พร้อมโครงคร่าว (วัสดุ)": 450.0,
+    "ตะแกรงเหล็กสำเร็จรูป (Wire Mesh) Ø 4 มม. @ 0.20 ม.": 45.0,
+    "กันล้อคอนกรีตสำเร็จรูป": 350.0,
+    "ไม้ฝาสำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) ตีซ้อนเกล็ด กรุผนังใต้หลังคา พร้อมโครงคร่าว (วัสดุ)": 380.0,
+    "กันสาดหน้าประตู โครงเหล็กกล่อง มุงเหล็กรีดลอน (Metal Sheet) 0.35 มม. พร้อมเชิงชาย (วัสดุ)": 950.0,
+}
+
+
 #: Sample prices for the keys made per item (doors, windows, fittings) and
 #: the recipe materials — again only so a first try is not all zeros.
 _SAMPLE_BY_WORD = [

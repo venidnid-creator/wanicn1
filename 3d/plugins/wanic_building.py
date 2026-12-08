@@ -1307,15 +1307,17 @@ class BoqDialog(QDialog):
         self.bldg = -1                                   # -1 = every building together
         self.result = Q.priced(panel.boq_data())
         lay = QVBoxLayout(self)
-        # อาคารแยก (owner, 27 Nov): a BOQ of its own for every building
-        n_b = len(B.buildings(panel.data()))
+        # อาคารแยก (owner, 27 Nov · 8 Dec «แยก BOQ ออกแต่ละอาคาร»): a BOQ of its own for every building and the
+        # car port; Excel/CSV save one file per building beside the combined one
+        self.parts_labels = [lab for lab, _d in Q.boq_parts(panel.data())]
+        n_b = len(self.parts_labels)
         if n_b > 1:
             row_b = QHBoxLayout()
-            row_b.addWidget(QLabel(f"<b>แปลนนี้มี {n_b} อาคารแยกกัน</b> — BOQ ของ:"))
+            row_b.addWidget(QLabel(f"<b>โครงการนี้มี {n_b} อาคาร ({' · '.join(self.parts_labels)})</b> — BOQ ของ:"))
             self.bldg_box = QComboBox()
             self.bldg_box.addItem("ทุกอาคารรวมกัน", -1)
-            for k in range(n_b):
-                self.bldg_box.addItem(f"อาคาร {k + 1}", k)
+            for k, lab in enumerate(self.parts_labels):
+                self.bldg_box.addItem(lab, k)
             self.bldg_box.currentIndexChanged.connect(lambda _i: self._pick_building())
             row_b.addWidget(self.bldg_box)
             row_b.addStretch(1)
@@ -2338,15 +2340,17 @@ class BoqDialog(QDialog):
         """The job, or one building of it (``self.bldg``)."""
         if getattr(self, "bldg", -1) < 0:
             return d
-        return B.building_data(d, self.bldg)
+        from core import wanic_quantities as Q
+        parts = Q.boq_parts(d)
+        return parts[self.bldg][1] if self.bldg < len(parts) else d
 
     def _pick_building(self):
         self.bldg = int(self.bldg_box.currentData())
         self.recompute()
         if self.bldg >= 0:
             self.result.setdefault("notes", []).insert(
-                0, f"BOQ ของอาคาร {self.bldg + 1} เท่านั้น (แปลนมีอาคารแยก) — งานส่วนกลางของโครงการ "
-                   "(ครุภัณฑ์ที่กรอกเพิ่ม วัตถุคัดลอก) อยู่กับอาคาร 1")
+                0, f"BOQ ของ{self.parts_labels[self.bldg]} เท่านั้น (BOQ แยกรายอาคาร) — งานส่วนกลางของโครงการ "
+                   "(ครุภัณฑ์ที่กรอกเพิ่ม วัตถุคัดลอก) อยู่กับอาคารแรก")
 
     def recompute(self):
         from PySide6.QtWidgets import QTreeWidgetItem
@@ -2635,8 +2639,46 @@ class BoqDialog(QDialog):
         res = T.compute([], td)
         with open(path, "wb") as fh:
             fh.write(T.boq_xlsx_bytes(res, T.settings_of(td)))
-        self.panel.status.setText(f"บันทึก {path} แล้ว")
+        done = [path] + self._save_each(path, "xlsx")
+        self.panel.status.setText(f"บันทึก {path} แล้ว" + (f" + แยกรายอาคาร {len(done) - 1} ไฟล์" if len(done) > 1 else ""))
         self._calc_note()
+
+    def _each_results(self):
+        """[(label, priced result)] of every building on its own — when the BOQ shows them all together and
+        the job has more than one building (the car port counts as one)."""
+        from core import wanic_quantities as Q
+        if getattr(self, "bldg", -1) >= 0 or len(getattr(self, "parts_labels", ())) < 2:
+            return []
+        out = []
+        for lab, sd in Q.boq_parts(self.panel.data()):
+            out.append((lab, Q.priced(self.panel.boq_data(sd))))
+        return out
+
+    def _save_each(self, path, ext):
+        """BOQ แยกรายอาคาร: beside the combined file, one file a building («…_อาคาร 1.xlsx», «…_โรงจอดรถ.xlsx»)."""
+        import os
+        from core import wanic_quantities as Q
+        from core import wanic_takeoff as T
+        out = []
+        base = path[: -len(ext) - 1] if path.lower().endswith("." + ext) else path
+        for lab, res_ in self._each_results():
+            p_ = f"{base}_{lab.replace(' ', '')}.{ext}"
+            try:
+                if ext == "xlsx":
+                    td = self.panel.takeoff_data()
+                    td["rates"] = Q.to_rates(res_)
+                    st = td.setdefault("settings", {})
+                    st["project"] = f"{st.get('project') or 'โครงการ'} — {lab}"
+                    with open(p_, "wb") as fh:
+                        fh.write(T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td)))
+                else:
+                    with open(p_, "w", encoding="utf-8-sig", newline="") as fh:
+                        fh.write(Q.csv_text(res_, Q.price_status(self.panel.data(), res_)))
+            except OSError:
+                continue
+            if os.path.exists(p_):
+                out.append(p_)
+        return out
 
     def _calc_note(self):
         """The owner: a changed model is calculated again, every item, with its BOQ."""
@@ -2658,6 +2700,7 @@ class BoqDialog(QDialog):
             return
         with open(path, "w", encoding="utf-8-sig", newline="") as fh:
             fh.write(Q.csv_text(self.result, st))
+        self._save_each(path, "csv")
         left = len(st["missing"])
         self.panel.status.setText(
             f"บันทึก CSV แล้ว — มีราคา {st['priced']}/{st['need']} ชนิด"
@@ -5258,6 +5301,12 @@ class BuildingPanel(QWidget):
         cpt.currentIndexChanged.connect(lambda _i: self._save_settings())
         self.combos["carport"] = cpt
         rff.addRow("โรงจอดรถ", cpt)
+        cps = QComboBox()
+        for k_, th_ in CP_.SIDES.items():
+            cps.addItem(th_, k_)
+        cps.currentIndexChanged.connect(lambda _i: self._save_settings())
+        self.combos["carport_side"] = cps
+        rff.addRow("ตำแหน่งโรงจอดรถ", cps)
         # ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
         sls = QComboBox()
         for k_, th_ in B.SLAB_SYSTEMS.items():

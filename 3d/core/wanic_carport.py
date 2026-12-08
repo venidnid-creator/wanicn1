@@ -24,6 +24,8 @@ import math
 KINDS = {"none": "ไม่มีโรงจอดรถ", "1": "โรงจอดรถแยกจากตัวอาคาร 1 คัน (3.50 × 6.00 ม.)",
          "2": "โรงจอดรถแยกจากตัวอาคาร 2 คัน (6.00 × 6.00 ม.)"}
 SIZE = {"1": (3.50, 6.00), "2": (6.00, 6.00)}
+SIDES = {"right": "ด้านขวาของบ้าน", "left": "ด้านซ้ายของบ้าน"}
+TAG = "โรงจอดรถ"             # every BOQ line of the car port carries it (BOQ แยกรายอาคาร)
 CLEAR = 1.00                 # from the house's eave to the car port's roof edge
 OVER = 0.30                  # the car port's roof past its frame, every side
 SET_IN = 0.50                # the columns in from the front and the back
@@ -41,11 +43,18 @@ SHEET_TEXT = "หลังคาโรงจอดรถ เหล็กรี�
 FRAME_TEXT = "โครงโรงจอดรถ เหล็กกล่อง (เสา 100×100×3.2 · คาน 150×50×3.2) + แป C 75×45×15×2.3 ทาสีกันสนิม + สีจริง"
 FASCIA_TEXT = "เชิงชายโรงจอดรถ แผ่นไฟเบอร์ซีเมนต์เรียบ สูง 0.30 ม. ทาสี"
 SLAT_TEXT = "ผนังระแนงไม้เทียม (ไฟเบอร์ซีเมนต์ลายไม้) 0.10 ม. เว้นร่อง 3 ซม. ด้านหลังโรงจอดรถ พร้อมโครงคร่าว"
+MESH_TEXT = "ตะแกรงเหล็กสำเร็จรูป (Wire Mesh) Ø 4 มม. @ 0.20 ม."
+STOP_TEXT = "กันล้อคอนกรีตสำเร็จรูป"
 
 
 def kind_of(data) -> str:
     k = str(((data or {}).get("settings") or {}).get("carport") or "none")
     return k if k in KINDS else "none"
+
+
+def side_of(data) -> str:
+    v = str(((data or {}).get("settings") or {}).get("carport_side") or "right")
+    return v if v in SIDES else "right"
 
 
 def box_kg(b, h, t) -> float:
@@ -65,11 +74,13 @@ def layout(data) -> dict | None:
     if not rooms or any(str(r.get("name", "")).startswith(("ที่จอดรถ", "โรงจอดรถ")) for r in rooms):
         return None
     s = B.settings_of(data)
+    hx0 = min(float(r["x"]) for r in rooms)
     hx1 = max(float(r["x"]) + float(r["w"]) for r in rooms)
     hy0 = min(float(r["y"]) for r in rooms)
     W, D = SIZE[k]
     ov_house = float(s.get("overhang") or 0.0) if s.get("roof", "gable") != "none" else 0.0
-    x0 = hx1 + ov_house + CLEAR + OVER
+    side = side_of(data)
+    x0 = (hx1 + ov_house + CLEAR + OVER) if side == "right" else (hx0 - ov_house - CLEAR - OVER - W)
     y0 = hy0
     tan = math.tan(math.radians(PITCH))
     xs = [x0 + COL[0] / 2, x0 + W - COL[0] / 2]
@@ -82,7 +93,7 @@ def layout(data) -> dict | None:
     def beam_top(y):                                  # high at the front (y0), falling to the back
         return z_back + (ys[1] - y) * tan
     return {"kind": k, "x0": x0, "y0": y0, "W": W, "D": D, "xs": xs, "ys": ys, "tan": tan,
-            "beam_top": beam_top, "cars": int(k)}
+            "beam_top": beam_top, "cars": int(k), "side": side, "house_x": (hx0, hx1)}
 
 
 def quantities(data) -> dict | None:
@@ -108,7 +119,11 @@ def quantities(data) -> dict | None:
             "slab": W * D * SLAB_T, "slab_area": W * D, "sand": W * D * 0.05,
             "steel_kg": kg * 1.05, "sheet": sheet, "fascia": fascia,
             "gutter": W + 2 * OVER, "downpipe": L["beam_top"](ys[1]) + 0.10,
-            "slats": (W - 0.10) * slat_h, "stops": 2 * L["cars"]}
+            "slats": (W - 0.10) * slat_h, "stops": 2 * L["cars"],
+            # the bars: a DB12 @ 0.15 mat each way in every footing, 4-DB12 in every pedestal
+            "db12_m": n_col * (2 * (int(FOOT[0] / 0.15) + 1) * (FOOT[0] - 0.10 + 0.20)
+                               + 4 * (FOOT[2] - FOOT[1] + SLAB_T + 0.30)),
+            "rb6_m": n_col * 4 * 0.25 * 4, "mesh": W * D}
 
 
 def members(data) -> list:
@@ -186,7 +201,8 @@ def members(data) -> list:
         rf.box(e1 - 0.02, e1 + 0.12, d_, d_ + 0.01, z1_ - 0.12, z1_ + 0.02, pvc)
     rf.box(e1 + 0.10, e1 + 0.12, -(W + OVER), OVER, z1_ - 0.12, z1_ + 0.02, pvc)
     put(rf, "หลังคาเมทัลชีทและรางน้ำ", "IfcRoof", SHEET_TEXT)
-    dp = B._Boxes((x0 + W + OVER - 0.15, y0 + e1 + 0.05), (1.0, 0.0), gz)
+    dpx = x0 + W + OVER - 0.15 if L["side"] == "right" else x0 - OVER + 0.15
+    dp = B._Boxes((dpx, y0 + e1 + 0.05), (1.0, 0.0), gz)
     dp.frustum(0.0, 0.0, 0.04, 0.04, 0.04, 0.04, SLAB_T - 0.10, z1_ - 0.12, pvc, n=12)
     put(dp, "ท่อลงน้ำ PVC Ø3\"", "IfcPipeSegment", "ท่อลงน้ำ PVC Ø 3\" พร้อมแคลมป์")
     # the fascia all round: level along the front and the back, sloped along the sides

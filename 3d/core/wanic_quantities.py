@@ -108,6 +108,7 @@ def prices_of(data) -> dict:
     p = S.empty_prices()
     obec = bool((data or {}).get("obec"))
     src = (data or {}).get("price_src") or {}
+    p.update({k: float(v) for k, v in S.MARKET_REF.items()})   # what the commerce lists do not price (owner, 8 Dec)
     p.update({k: sane_price(k, v) for k, v in ((data or {}).get("prices") or {})
               .items() if _isnum(v)
               # a สพฐ. price counts only in a สพฐ. job (ง6)
@@ -276,6 +277,7 @@ def missing_lines(result) -> list:
 
 #: a bill line's layer(s) (core.wanic_building.VIEW_KINDS) by its words: (words, kinds) — the first that matches
 _LINE_KINDS = [
+    (("โรงจอดรถ",), ("carport",)),                       # the car port's own lines (wanic_carport)
     (("ลวดผูกเหล็ก", "เหล็กเสริม DB", "เหล็กเสริม RB"), None),          # already the shown members' bars
     (("หน้าบ้าน",), ("porch_step", "porch_rail")),
     (("เสาเข็ม",), ("pile", "footing")),
@@ -1375,8 +1377,16 @@ def compute(data, gate: bool = False) -> dict:
                  basis="รางน้ำด้านหลัง + ท่อลง 1 จุด", ref="ว480 2.1.10")
         bill.add(g, f"{tag}: {CP.SLAT_TEXT}", cq["slats"], "ตร.ม.", waste=10.0, mat_key=f"{CP.SLAT_TEXT} (วัสดุ)",
                  lab_code="2.2.1", basis="กว้างโรงจอดรถ × สูง 2.10 ม.", ref="ว480 2.2.1")
-        bill.add(g, f"{tag}: กันล้อคอนกรีตสำเร็จรูป", cq["stops"], "ชิ้น", mat_key="กันล้อคอนกรีตสำเร็จรูป",
-                 basis="2 ชิ้นต่อคัน", note="ราคาต่อชิ้น รวมติดตั้ง")
+        bill.add(g, f"{tag}: {CP.STOP_TEXT}", cq["stops"], "ชิ้น", mat_key=CP.STOP_TEXT,
+                 only="mat", basis="2 ชิ้นต่อคัน", note="ราคาต่อชิ้น รวมติดตั้ง")
+        for size, m_ in (("DB12", cq["db12_m"]), ("RB6", cq["rb6_m"])):
+            w_ = float(S.REBAR_WASTE[size])
+            bill.add(g, f"{tag}: เหล็กเสริม {size} ฐานรากและตอม่อ", m_ * S.REBAR_KG_M[size], "กก.", waste=w_,
+                     mat_key=size, lab=labour.get(S.rebar_labour_key(size), 0.0) / 1000.0,
+                     lab_code=S.rebar_labour_key(size),
+                     basis=f"ยาวรวม {m_:.2f} ม. × {S.REBAR_KG_M[size]} กก./ม.", ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
+        bill.add(g, f"{tag}: {CP.MESH_TEXT} พื้น", cq["mesh"], "ตร.ม.", waste=5.0, mat_key=CP.MESH_TEXT,
+                 only="mat", basis="พื้นที่พื้นทั้งแผ่น", note="ค่าแรงรวมในงานเทคอนกรีตพื้น")
     # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov) — the studs the 3-D and the calculation use
     studs = B.gable_studs(data)
     if studs:
@@ -1513,6 +1523,11 @@ def compute(data, gate: bool = False) -> dict:
                 ln["furniture"] = t
     if view is not None:                                  # BOQ ตามโมเดล: only what is in it and shown
         bill.lines[:] = [ln for ln in bill.lines if line_shown(ln, view)]
+    # BOQ แยกรายอาคาร (owner, 8 Dec «แยก BOQ ออกแต่ละอาคาร»): the car port on its own, the buildings without it
+    scope = (data or {}).get("_scope")
+    if scope in ("carport", "main"):
+        from core import wanic_carport as CP_
+        bill.lines[:] = [ln for ln in bill.lines if (CP_.TAG in ln["desc"]) == (scope == "carport")]
     groups = []
     if o.get("boq_by", "cat15") == "cat15":
         # the 15 หมวดงาน (งานเตรียมพื้นที่ … งานอื่นๆ)
@@ -1674,7 +1689,8 @@ def to_rates(result) -> list[dict]:
 SOURCE_TH = {"พาณิชย์": "พาณิชย์จังหวัดที่ก่อสร้าง", "ข้างเคียง": "พาณิชย์จังหวัดข้างเคียง",
              "ส่วนกลาง": "ราคาส่วนกลาง (กรุงเทพมหานคร)", "สพฐ.": "บัญชีราคา สพฐ.",
              "ท้องตลาด": "สืบราคาท้องตลาด/กรอกเอง", "กรอกเอง": "สืบราคาท้องตลาด/กรอกเอง",
-             "ตัวอย่าง": "ราคาตัวอย่าง (ไม่ใช่ราคาจริง)"}
+             "ตัวอย่าง": "ราคาตัวอย่าง (ไม่ใช่ราคาจริง)",
+             "อ้างอิง": "ราคาอ้างอิงท้องตลาด (พาณิชย์ไม่มีรายการนี้ — แก้เป็นราคาสืบจริงได้)"}
 
 
 def price_status(data, result) -> dict:
@@ -1695,7 +1711,8 @@ def price_status(data, result) -> dict:
         if not float(prices.get(k) or 0) > 0:
             missing.append(k)
             continue
-        th = SOURCE_TH.get(src.get(k), "สืบราคาท้องตลาด/กรอกเอง")
+        th = SOURCE_TH.get(src.get(k) or ("อ้างอิง" if k in S.MARKET_REF and k not in (data.get("prices") or {})
+                                         else None), "สืบราคาท้องตลาด/กรอกเอง")
         by[th] = by.get(th, 0) + 1
         if src.get(k) == "ข้างเคียง":
             nb = str(item.get(k, "")).split(":", 1)[0].replace("จ.", "").strip() or "ไม่ระบุ"
@@ -1752,3 +1769,22 @@ def csv_text(result, status: dict | None = None) -> str:
                 "", ""])
     w.writerow([result.get("footer", footer())])
     return buf.getvalue()
+
+
+def boq_parts(data) -> list:
+    """BOQ แยกรายอาคาร (owner, 8 Dec): ``[(label, data)]`` — every separate building of the plan (without the
+    car port), then the car port when there is one; one entry = the job is one building."""
+    import copy as _copy
+    from core import wanic_carport as CP
+    n = len(B.buildings(data))
+    out = []
+    for k in range(max(n, 1)):
+        d = B.building_data(data, k) if n > 1 else _copy.deepcopy(data)
+        d["_scope"] = "main"
+        out.append((f"อาคาร {k + 1}" if n > 1 else "อาคารหลัก", d))
+    if CP.layout(data) is not None:
+        d = _copy.deepcopy(data)
+        d["_scope"] = "carport"
+        d["extra_items"], d["copies"] = [], []
+        out.append(("โรงจอดรถ", d))
+    return out
