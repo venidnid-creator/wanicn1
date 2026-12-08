@@ -4456,7 +4456,7 @@ class DrawingDialog(QDialog):
         self.fields = {}
         for key, th, default in (
                 ("project", "ชื่อโครงการ", tk.get("project") or "บ้านพักอาศัย"),
-                ("owner", "เจ้าของ / หน่วยงาน", tk.get("owner") or ""),
+                ("owner", "เจ้าของอาคาร / หน่วยงาน", tk.get("owner") or ""),
                 ("location", "สถานที่ก่อสร้าง", tk.get("location") or (
                     "จังหวัด" + panel.data().get("province")
                     if panel.data().get("province") else "")),
@@ -5247,6 +5247,17 @@ class BuildingPanel(QWidget):
         fen.currentIndexChanged.connect(lambda _i: self._save_settings())
         self.combos["fence"] = fen
         rff.addRow("รั้วรอบที่ดิน", fen)
+        # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec): every roof type — asked on the first build
+        from core import wanic_carport as CP_
+        cpt = QComboBox()
+        for k_, th_ in CP_.KINDS.items():
+            cpt.addItem(th_, k_)
+        cpt.setToolTip("โรงจอดรถโมเดิร์นตั้งแยกข้างบ้าน (ด้านขวา ห่างชายคาบ้าน 1.00 ม.) — เสา-คานเหล็กกล่องสีเข้ม "
+                       "หลังคาเมทัลชีทบุฉนวน ลาด 5° เชิงชายเรียบสีขาว ระแนงไม้เทียมด้านหลัง พื้น คสล. กันล้อ "
+                       "· คิดใน BOQ หมวดงานภายนอก")
+        cpt.currentIndexChanged.connect(lambda _i: self._save_settings())
+        self.combos["carport"] = cpt
+        rff.addRow("โรงจอดรถ", cpt)
         # ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
         sls = QComboBox()
         for k_, th_ in B.SLAB_SYSTEMS.items():
@@ -6808,6 +6819,8 @@ class BuildingPanel(QWidget):
         for k, c in self.steel.items():
             s[k] = c.currentText()
         for k, c in self.combos.items():
+            if k == "carport" and c.currentData() == "none" and "carport" not in s:
+                continue                                    # not answered yet: asked on the first build
             if c.currentData() is not None:
                 s[k] = c.currentData()
         for k, c in self.checks.items():
@@ -7032,6 +7045,33 @@ class BuildingPanel(QWidget):
         if ov is not None:                              # a short eave to start with — free to change after
             ov.setValue(B.NORDIC_OVERHANG)
 
+    def _ask_carport(self, d) -> bool:
+        """โรงจอดรถ (owner, 8 Dec «ถามผู้ใช้ว่าต้องการโรงจอดรถหรือไม่ แยกออกจากตัวอาคาร»): asked once, on the
+        first build of a house that has not answered yet; True when the answer was saved."""
+        st = d.get("settings") or {}
+        if "carport" in st or not self.isVisible():
+            return False
+        box = QMessageBox(self)
+        box.setWindowTitle(TITLE)
+        box.setIcon(QMessageBox.Question)
+        box.setText("ต้องการโรงจอดรถหรือไม่?\n\nโรงจอดรถตั้งแยกจากตัวอาคาร (ด้านขวาของบ้าน) "
+                    "โครงเหล็กกล่อง หลังคาเมทัลชีท ระแนงไม้เทียม พื้น คสล. — คิดใน BOQ ด้วย\n"
+                    "(เปลี่ยนภายหลังได้ที่ «โรงจอดรถ» ในกลุ่มหลังคา)")
+        b1 = box.addButton("1 คัน", QMessageBox.AcceptRole)
+        b2 = box.addButton("2 คัน", QMessageBox.AcceptRole)
+        no = box.addButton("ไม่ต้องการ", QMessageBox.RejectRole)
+        box.setDefaultButton(no)
+        box.exec()
+        ans = {b1: "1", b2: "2"}.get(box.clickedButton(), "none")
+        d.setdefault("settings", {})["carport"] = ans
+        self._write(d)
+        cb = getattr(self, "combos", {}).get("carport")
+        if cb is not None:
+            cb.blockSignals(True)
+            cb.setCurrentIndex(max(0, cb.findData(ans)))
+            cb.blockSignals(False)
+        return True
+
     def build(self, parts, incremental=False):
         from core.history import (CompoundCommand, DeleteGroupCommand,
                                   InsertGroupCommand)
@@ -7040,6 +7080,8 @@ class BuildingPanel(QWidget):
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — คลิกบนผังเพื่อ"
                                     "วางห้องก่อน")
             return
+        if "structure" in parts and self._ask_carport(d):
+            d = self.data()
         groups, count = B.build(d, parts)
         old = B.generated(self.app.scene, parts, copies=False)   # the user's copies stay
         old += B.generated(self.app.scene, ("rebar",))             # the bars of the old sizes go

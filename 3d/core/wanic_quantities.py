@@ -1348,6 +1348,35 @@ def compute(data, gate: bool = False) -> dict:
         bill.add(g, f"ประตูรั้วบานเลื่อน กว้าง {fq['gate_w']:.2f} ม. (เหล็กกล่อง + แผ่นเหล็ก 4 มม. + ล้อ Ø3\" + "
                     "ราง + กลอน)", 1, "ชุด", mat_key="ประตูรั้วบานเลื่อน",
                  basis=f"น้ำหนักเหล็กโดยประมาณ {fq['gate_kg']:.0f} กก.", note="กรอกราคาชุดในฐานข้อมูลราคา")
+    # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec): the lines the 3-D draws (wanic_carport)
+    from core import wanic_carport as CP
+    cq = CP.quantities(data)
+    if cq:
+        g = "external"
+        tag = f"โรงจอดรถ {cq['cars']} คัน"
+        bill.add(g, f"{tag}: งานขุดดินฐานรากเสา", cq["dig"], "ลบ.ม.", lab_code="1.3.1c",
+                 basis=f"{cq['cols']} ฐาน × 1.00×1.00×0.80 ม.", ref="ว480 1.1")
+        concrete(g, f"{tag}: ฐานรากเสา", cq["conc_foot"], f"{cq['cols']} ฐาน × 0.80×0.80×0.20 ม.")
+        concrete(g, f"{tag}: ตอม่อรับเสาเหล็ก", cq["conc_ped"], f"{cq['cols']} ต้น × 0.25×0.25 ม.")
+        concrete(g, f"{tag}: พื้นวางบนดิน หนา 0.10 ม.", cq["slab"],
+                 f"{cq['W']:.2f} × {cq['D']:.2f} × 0.10 ม.")
+        formwork(g, f"{tag}: ฐานรากและตอม่อ", cq["form"], "ผิวข้างฐานรากและตอม่อ")
+        bill.add(g, f"{tag}: ทรายรองพื้น หนา 0.05 ม.", cq["sand"], "ลบ.ม.", waste=25.0, mat_key="ทรายหยาบ",
+                 basis="ใต้พื้นทั้งแผ่น")
+        bill.add(g, f"{tag}: {CP.FRAME_TEXT}", cq["steel_kg"], "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)",
+                 lab_code="1.11.1", basis="เสา + คาน + แป × น้ำหนักต่อเมตร (เผื่อ 5%)", ref="ว480 1.11.1")
+        bill.add(g, f"{tag}: {CP.SHEET_TEXT}", cq["sheet"], "ตร.ม.", waste=5.0,
+                 mat_key=f"{CP.SHEET_TEXT} (วัสดุ)", lab_code="2.1.8", basis="พื้นที่ตามลาด รวมชายคา 0.30 ม.",
+                 ref="ว480 2.1.8")
+        bill.add(g, f"{tag}: {CP.FASCIA_TEXT}", cq["fascia"], "ม.", waste=5.0, mat_key=f"{CP.FASCIA_TEXT} (วัสดุ)",
+                 lab_code="2.1.10a", basis="ความยาวรอบหลังคา", ref="ว480 2.1.10")
+        bill.add(g, f"{tag}: รางน้ำ + ท่อลงน้ำ PVC Ø 3\"", cq["gutter"] + cq["downpipe"], "ม.",
+                 mat_key="รางน้ำชายคา 6\" (รวมตะขอ/ข้อต่อ)", lab_code="2.1.10c",
+                 basis="รางน้ำด้านหลัง + ท่อลง 1 จุด", ref="ว480 2.1.10")
+        bill.add(g, f"{tag}: {CP.SLAT_TEXT}", cq["slats"], "ตร.ม.", waste=10.0, mat_key=f"{CP.SLAT_TEXT} (วัสดุ)",
+                 lab_code="2.2.1", basis="กว้างโรงจอดรถ × สูง 2.10 ม.", ref="ว480 2.2.1")
+        bill.add(g, f"{tag}: กันล้อคอนกรีตสำเร็จรูป", cq["stops"], "ชิ้น", mat_key="กันล้อคอนกรีตสำเร็จรูป",
+                 basis="2 ชิ้นต่อคัน", note="ราคาต่อชิ้น รวมติดตั้ง")
     # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov) — the studs the 3-D and the calculation use
     studs = B.gable_studs(data)
     if studs:

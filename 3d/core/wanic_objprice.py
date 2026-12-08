@@ -55,15 +55,28 @@ def auto_layer(scene, g) -> str | None:
     name = layer_for(g)
     if not name or name == DEFAULT_LAYER:
         return None
-    g.layer = name
     layers = getattr(scene, "layers", None)
-    if layers is not None and name not in {getattr(ly, "name", None) for ly in layers}:
+    missing = layers is not None and name not in {getattr(ly, "name", None) for ly in layers}
+    if missing and _a_copy(scene, g):
+        # a copy of something already in the model (Paste, another copy of a component): it takes the layer
+        # named for it when there is one, but makes none — a new layer redoes every placement of a big model
+        return None
+    g.layer = name
+    if missing:
         try:
             from core.layers import Layer
         except ImportError:                           # pragma: no cover — older layer module
             from core.insert import Layer  # type: ignore
         layers.append(Layer(name))
     return name
+
+
+def _a_copy(scene, g) -> bool:
+    """Whether ``g`` shares its mesh with an object at the top of the model (an instance copy)."""
+    if getattr(g, "xform", None) is None:
+        return False
+    mesh = g.mesh
+    return any(o is not g and o.mesh is mesh for o in (getattr(scene, "groups", None) or ()))
 
 
 def job_data(scene) -> dict:

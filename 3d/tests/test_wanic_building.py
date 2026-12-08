@@ -1267,3 +1267,23 @@ def test_minimal_set_four_siding_and_door_canopy():
     can = [ln for ln in lines if B.CANOPY_TEXT in ln["desc"]]
     assert sid and sid[0]["net"] > 1.0 and sid[0]["lab_code"] == "2.2.1"
     assert can and can[0]["net"] > 1.0 and can[0]["lab_code"] == "2.1.8"
+
+
+def test_a_free_standing_car_port_beside_any_house():
+    """Owner, 8 Dec: every roof type may have a car port, asked, standing apart from the house — in the
+    model, clear of the house's eave, and on the bill."""
+    from core import wanic_carport as CP
+    from core import wanic_quantities as Q
+    d = _mini("hip")
+    assert CP.layout(d) is None and not [g for g in B.build(d)[0] if "โรงจอดรถ" in g.name]
+    d["settings"]["carport"] = "2"
+    L = CP.layout(d)
+    s = B.settings_of(d)
+    assert L["x0"] - CP.OVER - float(s["overhang"]) >= 9.0 + CP.CLEAR - 1e-6    # apart from the house
+    assert len(L["xs"]) == 3 and len(B.buildings(d)) == 1                        # not a room of the plan
+    gs = [g for g in B.build(d)[0] if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == "carport"]
+    assert len(gs) >= 6 and any("ระแนง" in g.name for g in gs)
+    lines = [ln["desc"] for ln in Q.compute(d)["lines"]]
+    assert any(CP.SHEET_TEXT in t for t in lines) and any("โรงจอดรถ 2 คัน: งานขุดดิน" in t for t in lines)
+    d["settings"]["carport"] = "1"
+    assert len(CP.layout(d)["xs"]) == 2 and CP.quantities(d)["cars"] == 1

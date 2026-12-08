@@ -186,12 +186,10 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
 
     # Project block (no government emblem: the owner's own drawing).
     band(30)
-    # จ39: the lines centred in their box whether or not there is an owner
-    lift = 0.0 if info.get("owner") else -3.5
-    sh.text((cx, y + 22 + lift), info.get("office") or "WANICNSURVEY", 3.2,
+    # จ39: the lines centred in their box (the owner has a box of their own below, 8 Dec)
+    sh.text((cx, y + 18.5), info.get("office") or "WANICNSURVEY", 3.2,
             "center", "title", True)
-    sh.text((cx, y + 15 + lift), "แบบก่อสร้าง", 3.0, "center", "title")
-    sh.text((cx, y + 8), info.get("owner") or "", 2.4, "center", "title")
+    sh.text((cx, y + 11.5), "แบบก่อสร้าง", 3.0, "center", "title")
     band(18)
     sh.text((x0 + 2, y + 14), "โครงการ", 2.0, "left", "title")
     proj = info.get("project") or "อาคาร"
@@ -236,6 +234,15 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
     sh.text((x0 + 2, y + 2.2), "เลขที่แบบ", 2.0, "left", "title")
     sh.text((x0 + 26, y + 2.2), info.get("drawing_no") or "-", 2.2, "left",
             "title")
+    # เจ้าของอาคาร (owner, 8 Dec «เพิ่มเจ้าของอาคารด้วย»): the building owner's name and a line to sign on,
+    # in the space above the sheet number
+    band(20)
+    sh.text((x0 + 2, y + 16), "เจ้าของอาคาร", 2.0, "left", "title")
+    sh.line((cx - 20, y + 8.5), (cx + 20, y + 8.5), "title", 0.13, True)
+    own = str(info.get("owner") or "").strip()
+    if own:
+        sh.text((cx, y + 4.6), f"({_wrap(own, 30)[0]})", 2.4, "center", "title", True)
+    sh.text((cx, y + 1.3), "เจ้าของอาคาร", 1.8, "center", "title")
     # Sheet code | number / total
     sh.line((x0 + TB_W * 0.58, m), (x0 + TB_W * 0.58, y), "title", 0.35)
     mid = (y + m) / 2

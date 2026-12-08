@@ -7216,6 +7216,11 @@ def build(data, parts=("structure", "roof")):
         groups += pg
         if pg:
             count["porch"] = len(pg)
+        from core import wanic_carport as CP               # โรงจอดรถแยกจากตัวอาคาร (when chosen)
+        cg = CP.members(data)
+        groups += cg
+        if cg:
+            count["carport"] = len(cg)
     if "roof" in parts:
         g, c = roof_members(data)
         groups += g
@@ -7238,7 +7243,7 @@ KIND_TH = [("footing", "ฐานราก"), ("pile", "เสาเข็ม"),
            ("tiebeam", "ขื่อ"), ("rbeam", "คานรับดั้ง"), ("strut", "ตุ๊กตา"),
            ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"),
            ("fascia", "เชิงชาย"),
-           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"),
+           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"),
            ("band", "เสาเอ็น-ทับหลัง"), ("plaster", "ผิวฉาบปูน"),
            ("fixture", "สุขภัณฑ์"), ("furniture", "เฟอร์นิเจอร์/เครื่องใช้ไฟฟ้า"), ("ceiling", "ฝ้าเพดาน"),
            ("ceiling_frame", "โครงคร่าวฝ้า"), ("skirting", "บัวเชิงผนัง"),
@@ -7411,7 +7416,7 @@ VIEW_KINDS = [
     ("panel", "ตู้ไฟ/ตู้ควบคุม", False), ("meter", "มาตรไฟ/มาตรน้ำ", False), ("ground_rod", "หลักดิน", False),
     ("light_out", "โคมไฟภายนอก", False), ("pipe_supply", "ท่อประปา", False), ("tap", "ก๊อกน้ำภายนอก", False),
     ("drain_pipe", "ท่อระบายน้ำ", False), ("manhole", "บ่อพัก", False), ("septic", "ถังบำบัด", False),
-    ("walkway", "ทางเดินภายนอก", False), ("fence", "รั้ว", False), ("gate", "ประตูรั้ว", False),
+    ("walkway", "ทางเดินภายนอก", False), ("fence", "รั้ว", False), ("gate", "ประตูรั้ว", False), ("carport", "โรงจอดรถ", False),
     ("sign", "ป้าย", False), ("grass", "ดินเดิม (หญ้า)", False),
     ("formwork", "ไม้แบบ", False), ("rebar", "เหล็กเสริม", False),
 ]

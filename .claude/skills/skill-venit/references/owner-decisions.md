@@ -122,3 +122,5 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Renewal/registration: the user sends e-mail + หมายเลขเครื่อง; the owner sets the password; e-mail, machine number and password work on one computer only; the start screen shows who the user is, with user/password boxes and a «จำ» tick.
 - Every object created goes on an automatic layer named for what it is; its price uses ว480 labour and the province's พาณิชย์จังหวัด material prices; with บัญชี สพฐ. chosen, both material and labour come from สพฐ.
 - Minimal set 4 (MB Design House references): split-level lean-to, wood-look siding under the roof, canopy over the front door — selectable among the roof types.
+- The title block has a «เจ้าของอาคาร» box (name + sign line).
+- Every house type may have a car port, standing apart from the house; the program asks whether one is wanted. Its design was left to us («ออกแบบมาได้เลย สวย ๆ»): modern steel frame, metal sheet, white fascia, wood-look slats.

@@ -77,6 +77,7 @@ def test_every_sheet_has_the_title_block_and_signature():
             f"/ {len(drawings)}" in t
         assert "บ้านพักอาศัย 2 ชั้น" in t and "WN-001" in t
         assert "(นายเวนิช ธัมมะวงษ์)" in t and "วิศวกรสำรวจ" in t
+        assert "เจ้าของอาคาร" in t and "(นายทดสอบ)" in t     # owner, 8 Dec: its own box
         for role in ("สถาปัตยกรรม", "โครงสร้าง", "สุขาภิบาล", "ไฟฟ้า",
                      "เครื่องกล"):
             assert role in t

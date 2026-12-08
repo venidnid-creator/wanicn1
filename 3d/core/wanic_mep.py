@@ -1659,6 +1659,10 @@ def grass_member(data, E, s):
     rooms = E["floors"][0]["rooms"]
     holes = [(float(r["x"]) - half - w, float(r["y"]) - half - w,
               float(r["x"]) + float(r["w"]) + half + w, float(r["y"]) + float(r["d"]) + half + w) for r in rooms]
+    from core import wanic_carport as CP                # the lawn round the car port too, not under its floor
+    cpl = CP.layout(data)
+    if cpl is not None:
+        holes.append((cpl["x0"], cpl["y0"], cpl["x0"] + cpl["W"], cpl["y0"] + cpl["D"]))
     lot = None
     try:
         lot = SI.lot_of(data)
