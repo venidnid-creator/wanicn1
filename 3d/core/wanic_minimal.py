@@ -233,7 +233,9 @@ def pieces(data) -> list:
         if top - H > 0.45:
             nf = int(kit["fins"])
             if nf:
-                fins = [(0.10 + i * FIN_SP, 0.10 + i * FIN_SP + FIN_W, -FIN_OUT, 0.0, H, top) for i in range(nf)]
+                f0 = t + 0.20                    # clear of the corner column (owner, 8 Dec «เส้นที่เกินมา»)
+                fins = [(f0 + i * FIN_SP, f0 + i * FIN_SP + FIN_W, -FIN_OUT - 0.035, -0.035, H, top)
+                        for i in range(nf)]
                 out.append({"kind": "fins", "p0": p0, "u": u, "boxes": fins, "len": nf * (top - H)})
             if kit["vent"]:
                 zc, sc = (H + top) / 2, W * 0.55

@@ -5433,8 +5433,18 @@ def step_closures(lines, s) -> list:
     # from under the low soffit up to the high roof's frame
     zb3 = zl(cut, om) - seat - 0.10
     zt3 = zh(cut, om) - 0.01
-    board(pt(cut, o0), u_o, [(0.0, zb3), (o1 - o0, zb3), (o1 - o0, zt3), (0.0, zt3)],
+    p0_, p1_ = o0, o1
+    if s.get("siding"):              # the wood band closes the step over the walls: no fin out under the
+        p0_, p1_ = o0 + ov, o1 - ov  # high roof's overhang (owner, 8 Dec «เส้นที่เกินมา»)
+    board(pt(cut, p0_), u_o, [(0.0, zb3), (p1_ - p0_, zb3), (p1_ - p0_, zt3), (0.0, zt3)],
           "แผ่นปิดหัวหลังคาต่ำ", "เชิงชายไม้สำเร็จรูป ปิดหัวจันทัน-แปหลังคาต่ำ ตามแนวผนังต่างระดับ")
+    if s.get("siding"):              # past the walls: a low fascia capping the low roof's upper end only
+        paint = {"color": COLORS_FASCIA()}
+        zc3 = zl(cut, om) + cover + 0.03
+        for q0, q1 in ((o0, p0_), (p1_, o1)):
+            if q1 - q0 > 0.05:
+                board(pt(cut, q0), u_o, [(0.0, zb3), (q1 - q0, zb3), (q1 - q0, zc3), (0.0, zc3)],
+                      "เชิงชายปิดหัวหลังคาต่ำ", "เชิงชายไม้สำเร็จรูป ปิดหัวหลังคาต่ำ ช่วงชายคาด้านข้าง")
     return out
 
 
@@ -6211,7 +6221,10 @@ def gable_infill(data, lines=None) -> list:
         prof = []
         for i in range(n_ + 1):
             a = L * i / n_
-            zz = skin_z(c0[0] + ux * a, c0[1] + uy * a, lines["skin"], z0 if f_ != k else None)
+            # an outside wall under a split roof: the roof right over it (the low one where the high one only
+            # overhangs it — owner, 8 Dec «เส้นที่เกินมา»), never up past the low roof to the high one
+            low_ = f_ != k or (bool(sp_) and not on_cut and bool(wl.get("exterior")))
+            zz = skin_z(c0[0] + ux * a, c0[1] + uy * a, lines["skin"], z0 if low_ else None)
             prof.append((a, (zz - under) if zz is not None else z0))
         if max(zt - z0 for _a, zt in prof) < 0.25:
             continue
@@ -6267,7 +6280,16 @@ def gable_infill(data, lines=None) -> list:
             area = sum((b - a) * ((za - z0) + (zb - z0)) / 2 for (a, za), (b, zb) in zip(keep, keep[1:]))
             out.append({"p0": p0, "p1": p1, "z0": z0, "prof": keep, "t": sp["T"], "area": area,
                         "wall": None, "open_side": True})
-    return out
+    # the same wall found twice (behind a porch and on a step): once only — no doubled faces
+    seen, uniq = set(), []
+    for inf in out:
+        key = (tuple(sorted((tuple(round(v, 4) for v in inf["p0"]), tuple(round(v, 4) for v in inf["p1"])))),
+               round(inf["z0"], 4))
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(inf)
+    return uniq
 
 
 #: the gable board and its frame (owner, 2 Dec «แผ่นวัสดุกันน้ำมาปิดพร้อมโครง»)
@@ -6401,6 +6423,8 @@ def infill_member(inf, siding=False, s=None):
     ux, uy = (x1 - x0) / L, (y1 - y0) / L
     nx, ny = -uy, ux
     t = inf["t"] / 2
+    if siding:                       # the boards on their battens cover the steel tie columns (owner, 8 Dec)
+        t = max(t, 0.085)
     z0 = inf["z0"]
     prof = [(a, z0) for a in (inf["prof"][-1][0], inf["prof"][0][0])]
     outline = [(a, z) for a, z in inf["prof"] if True]
@@ -7121,6 +7145,22 @@ def soffit_parts(data, lines=None, s=None) -> list:
                         piece = list(ext_)
                         piece[a_], piece[a_ + 2] = u0, u1
                         eaves.append(tuple(piece))
+                # the high level's soffit on out over the low roof at the two sides, past the walls, so its
+                # frame is out of sight there (owner, 8 Dec «เส้นที่เกินมา»: no fin board at the step)
+                if s.get("siding") and top_z(rects) > top_z(others) + 0.05:
+                    a_ = 1 - ax
+                    w0 = min(r_[a_] for r_ in others)
+                    w1 = max(r_[a_ + 2] for r_ in others)
+                    for e in full:
+                        lo_, hi_ = (cut, e[ax + 2]) if not side else (e[ax], cut)
+                        if hi_ - lo_ < 1e-6:
+                            continue
+                        for u0, u1 in ((e[a_], min(w0, e[a_ + 2])), (max(w1, e[a_]), e[a_ + 2])):
+                            if u1 - u0 > 0.05:
+                                piece = list(e)
+                                piece[ax], piece[ax + 2] = lo_, hi_
+                                piece[a_], piece[a_ + 2] = u0, u1
+                                eaves.append(tuple(piece))
         walls = [(float(rm["x"]) - rb, float(rm["y"]) - rb,
                   float(rm["x"]) + float(rm["w"]) + rb,
                   float(rm["y"]) + float(rm["d"]) + rb) for rm in standing]
