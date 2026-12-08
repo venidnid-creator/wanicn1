@@ -128,3 +128,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Materials the commerce office does not list get a market reference price (marked as such), editable.
 - 8 Dec «ทำให้ครบทั้งหมดก่อนครับ»: finish every open item (car port calc + cutting list + 3 cars, per-building summary, mini4 on elevations, generic object prices, CAD owner field) before the next installer.
 - 8 Dec «บ้านทรงมินิมอลจัดมาให้สวยๆ ตามภาพ · โรงจอดรถให้กลมกลืนกับทรงหลังคาบ้าน»: minimal = white walls, grey plinth, light grey sheet roof, oak boards, black frames; the car port takes the house's roof form (lean-to or gable), pitch and colours.
+- 8 Dec «เมื่อย้ายห้องให้ลบออกได้เลยครับ»: a moved room's leftover furniture/fixtures are deleted, not moved along; the roof list must keep the minimal choice (never show หมาแหงน).

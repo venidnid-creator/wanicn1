@@ -834,6 +834,40 @@ def test_box_select_takes_rooms_and_their_things_and_delete_leaves_no_orphans(qa
     assert room_fill("ห้องนอน 2").name() == room_fill("ห้องนอน").name() != room_fill("ห้องน้ำ").name()
 
 
+def test_moving_a_room_removes_what_it_left_behind_and_the_minimal_roof_stays(qapp=None):
+    """owner 8 Dec: «เมื่อย้ายห้องให้ลบออกได้เลยครับ» — the bed, WC and lights of a moved room do not stay
+    on the old spot; «เปลี่ยนไปหลังคาทรงมินิมอล แต่โปรแกรมกลับมาทรงหมาแหงน» — the roof list keeps the choice."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_building import BuildingPanel
+    panel = BuildingPanel(_App(Scene()))
+    a = panel.place_room(1.5, 1.5)
+    panel.place_room(4.5, 1.5)
+    d = panel.data()
+    f = d["floors"][0]
+    ra = next(r for r in f["rooms"] if r["id"] == a)
+    cx, cy = ra["x"] + ra["w"] / 2, ra["y"] + ra["d"] / 2
+    f["fixtures"] = [dict(id="x1", type="BED", x=cx, y=cy, dir=0), dict(id="x2", type="WC", x=4.5, y=1.5, dir=0)]
+    panel._write(d)
+    rooms = [dict(r, y=r["y"] + 8.0) if r["id"] == a else r for r in panel.rooms()]
+    panel.set_rooms(rooms)
+    f = panel.data()["floors"][0]
+    assert [x["id"] for x in f["fixtures"]] == ["x2"]
+    assert next(r for r in f["rooms"] if r["id"] == a)["y"] == ra["y"] + 8.0
+    # the minimal roof: the file and the list keep «มินิมอล», the frame is still worked out as a lean-to
+    for k in B.MINIMAL:
+        d = panel.data()
+        d["settings"]["roof"] = k
+        panel._write(d)
+        st = panel.data()["settings"]
+        assert st["roof"] == k and "minimal" not in st
+        assert B.settings_of(panel.data())["roof"] == "shed" and B.settings_of(panel.data())["minimal"] == B.MINIMAL[k]
+    # a file saved by the old version (the lean-to written back with its set number) reads as minimal again
+    old = dict(B.default_data(), settings=dict(B.DEFAULT_SETTINGS, roof="shed", minimal=3))
+    assert B.stored_settings(old)["roof"] == "mini3"
+    assert "minimal" not in B.settings_of(dict(B.default_data(), settings=dict(B.DEFAULT_SETTINGS, roof="hip", minimal=2)))
+
+
 def test_added_pieces_go_into_the_calculation_and_the_bill():
     """owner 30 Nov: buttons to add a wall, beam, column, roof, footing — in the calculation, priced,
     «สร้างเพิ่มเติม» in the BOQ."""

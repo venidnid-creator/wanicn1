@@ -496,6 +496,12 @@ def stacked(data):
 def settings_of(data) -> dict:
     s = dict(DEFAULT_SETTINGS)
     s.update((data or {}).get("settings") or {})
+    # a file saved while the minimal choice was written back as its shed frame (owner, 8 Dec «เปลี่ยนไป
+    # หลังคาทรงมินิมอล แต่โปรแกรมกลับมาทรงหมาแหงน»): the stored set number tells which minimal house it was
+    if s.get("roof") == "shed" and s.get("minimal") in MINIMAL.values():
+        s["roof"] = next(k for k, v in MINIMAL.items() if v == s["minimal"])
+    if s.get("roof") not in MINIMAL:
+        s.pop("minimal", None)
     if s.get("roof") in MINIMAL:
         s["minimal"] = MINIMAL[s["roof"]]
         s["roof"] = "shed"
@@ -521,6 +527,51 @@ def settings_of(data) -> dict:
         # a gable in every way, only steeper with short eaves (the frame, skin and quantities follow)
         s["pitch"] = max(float(s.get("pitch") or 0.0), NORDIC_PITCH)
         # the short eave is only where it starts (owner, 2 Dec «ชายคา … ช่วยแก้ไขให้ไม่ล็อค»): any overhang
+    return s
+
+
+def drop_left_behind(floor: dict, rooms: list) -> int:
+    """A room moved or resized to ``rooms``: the fixtures, furniture, lights and openings that stood in its old
+    place and now stand in no room are removed (owner, 8 Dec «เมื่อย้ายห้องให้ลบออกได้เลยครับ» — no bed
+    or WC left on the old spot, in the plan or in the 3-D model). Returns how many were removed."""
+    new = {r.get("id"): r for r in rooms}
+
+    def box(r):
+        return (float(r["x"]), float(r["y"]), float(r["x"]) + float(r["w"]), float(r["y"]) + float(r["d"]))
+
+    old = [box(r) for r in floor.get("rooms") or []
+           if r.get("id") in new and box(r) != box(new[r["id"]])]
+    old += [box(r) for r in floor.get("rooms") or [] if r.get("id") not in new]
+    if not old:
+        return 0
+    now = [box(r) for r in rooms]
+
+    def inside(b, x, y):
+        return b[0] - 1e-6 <= x <= b[2] + 1e-6 and b[1] - 1e-6 <= y <= b[3] + 1e-6
+
+    def left(it):
+        x, y = float(it.get("x", 0.0)), float(it.get("y", 0.0))
+        return any(inside(b, x, y) for b in old) and not any(inside(b, x, y) for b in now)
+    n = 0
+    for key in ("fixtures", "openings", "elec"):
+        keep = [it for it in floor.get(key) or [] if not left(it)]
+        n += len(floor.get(key) or []) - len(keep)
+        if key in floor:
+            floor[key] = keep
+    return n
+
+
+def stored_settings(data) -> dict:
+    """The settings to keep in the document: every default filled in and the rules of the roof applied,
+    but the user's own roof choice kept as chosen — a minimal house stays «มินิมอล ชุดที่ n» in the file and
+    in the roof list (its shed frame and forced pitch, sheet and colour are worked out on every read)."""
+    s = settings_of(data)
+    if s.get("minimal"):
+        raw = dict(DEFAULT_SETTINGS)
+        raw.update((data or {}).get("settings") or {})
+        raw["roof"] = next(k for k, v in MINIMAL.items() if v == s["minimal"])
+        raw.pop("minimal", None)
+        return raw
     return s
 
 

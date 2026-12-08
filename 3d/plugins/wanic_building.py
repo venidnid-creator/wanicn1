@@ -3554,7 +3554,7 @@ class PdfPlanDialog(QDialog):
             roof.addItem(th, k_)
         guess = PP.roof_guess(self.path, self.pages)
         self.roof_found = guess is not None
-        roof.setCurrentIndex(max(roof.findData(guess or s_.get("roof")), 0))
+        roof.setCurrentIndex(max(roof.findData(guess or B.stored_settings(d).get("roof")), 0))
         self.spec["roof"] = roof
         f.addRow(PP.SPEC_FIELDS["roof"] + (" (จากแปลนหลังคา)" if guess else ""), roof)
         tile = QComboBox()
@@ -5446,7 +5446,7 @@ class BuildingPanel(QWidget):
         d.setdefault("floors", [B.new_floor()])
         if not d["floors"]:
             d["floors"] = [B.new_floor()]
-        d["settings"] = B.settings_of(d)
+        d["settings"] = B.stored_settings(d)
         return d
 
     def _selection_box(self):
@@ -5652,7 +5652,9 @@ class BuildingPanel(QWidget):
     def set_rooms(self, rooms):
         self._preview = None
         d = self.data()
-        d["floors"][self.floor]["rooms"] = rooms
+        f = d["floors"][self.floor]
+        B.drop_left_behind(f, rooms)
+        f["rooms"] = rooms
         self._write(d)
 
     def _next_id(self, d):
