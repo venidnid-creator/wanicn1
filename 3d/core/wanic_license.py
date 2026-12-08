@@ -27,6 +27,16 @@ number (หมายเลขเครื่อง, :func:`machine_number` — f
 ``password_for(machine, user, n)`` = ``HMAC-SHA256(key, "WANICNSURVEY:<machine>:<USER>:<n>")`` cut to
 12 hex digits. The older code on the installation ID alone is still taken.
 
+Owner, 8 Dec «ผู้ใช้แจ้ง e-mail มา และรหัสเครื่อง · พาสเวอร์ผมจะกำหนดให้เอง · ทั้ง 3 จุดต้องใช้ในเครื่องเดียว
+เท่านั้น · โชว์ว่าใครเป็นผู้ใช้ มีช่องผู้ใช้กับพาสเวอร์ และจำ»: the user is the user's e-mail; the password is the
+developer's — the printed one, or a word he picks with a check of 4 characters on its end
+(:func:`custom_password`, «word-XXXX») — and works only for that e-mail on that computer. The record keeps
+the computer it was signed in on: a record carried to another computer (a copied settings folder) is not
+signed in there, and the CAD and 3D programs read the same record, so all three run on that one computer.
+A password for this year's number (:attr:`License.request_n` before the last 30 days) signs the user in;
+one for the next number, in the last 30 days or after the end, opens another year. «จำ» keeps the e-mail
+and the password for the next start.
+
 This is a reminder to renew, not copy protection.
 """
 from __future__ import annotations
@@ -208,7 +218,45 @@ def password_for(machine: str, user: str, n: int, key: str | None = None) -> str
 
 
 def _clean(code: str) -> str:
-    return "".join(c for c in code.upper() if c.isalnum())
+    return "".join(c for c in str(code or "").upper() if c.isalnum())
+
+
+def email_of(text: str) -> str:
+    """The e-mail as kept: trimmed, lower case."""
+    return "".join(str(text or "").split()).lower()
+
+
+def valid_email(text: str) -> bool:
+    e = email_of(text)
+    if e.count("@") != 1:
+        return False
+    name, _, host = e.partition("@")
+    return bool(name) and "." in host and not host.startswith(".") and not host.endswith(".")
+
+
+def _check(machine: str, user: str, n: int, word: str, key: str | None = None) -> str:
+    return hmac.new((key or _KEY).encode(), f"{PRODUCT}:{_clean(machine)}:{_user(user)}:{n}:{word}".encode(),
+                    hashlib.sha256).hexdigest()[:4].upper()
+
+
+def custom_password(machine: str, user: str, n: int, word: str, key: str | None = None) -> str:
+    """The developer's own password (owner, 8 Dec «พาสเวอร์ ผมจะกำหนดให้เอง»): the word he picks and a check
+    of 4 characters for this computer, e-mail and renewal — «word-XXXX»."""
+    w = "".join(str(word or "").split())
+    return f"{w}-{_check(machine, user, n, w, key)}"
+
+
+def password_ok(machine: str, user: str, n: int, pw: str, key: str | None = None) -> bool:
+    """``pw`` is the developer's password of ``user`` on ``machine`` for renewal ``n`` — printed or his own."""
+    if not _user(user) or not str(pw or "").strip():
+        return False
+    if hmac.compare_digest(_clean(pw).encode(), _clean(password_for(machine, user, n, key)).encode()):
+        return True
+    text = "".join(str(pw).split())
+    word, sep, chk = text.rpartition("-")
+    if not sep or not word or len(chk) != 4:
+        return False
+    return hmac.compare_digest(chk.upper().encode(), _check(machine, user, n, word, key).encode())
 
 
 class License:
@@ -266,18 +314,76 @@ class License:
 
     @property
     def machine(self) -> str:
-        """หมายเลขเครื่อง (kept with the record: the number this computer was first given)."""
-        if not self.data.get("machine"):
+        """หมายเลขเครื่อง of the computer this runs on (a record carried elsewhere does not bring its number)."""
+        m = getattr(self, "_machine", None)
+        if m is None:
             try:
-                self.data["machine"] = machine_number()
+                m = machine_number()
             except Exception:
-                self.data["machine"] = "WN-" + self.install_id[:4] + "-" + self.install_id[4:8]
-            self._save(self.data)
-        return self.data["machine"]
+                m = "WN-" + self.install_id[:4] + "-" + self.install_id[4:8]
+            self._machine = m
+            if not self.data.get("machine"):
+                self.data["machine"] = m
+                self._save(self.data)
+        return m
 
     @property
     def user(self) -> str:
         return str(self.data.get("user") or "")
+
+    @property
+    def elsewhere(self) -> bool:
+        """The record was signed in on another computer (owner, 8 Dec «ต้องใช้ในเครื่องเดียวเท่านั้น»)."""
+        bound = str(self.data.get("bound") or "")
+        return bool(bound) and _clean(bound) != _clean(self.machine)
+
+    @property
+    def signed_in(self) -> bool:
+        """A user is signed in on this computer."""
+        return bool(self.user) and bool(self.data.get("bound")) and not self.elsewhere
+
+    @property
+    def remember(self) -> bool:
+        return bool(self.data.get("remember"))
+
+    @property
+    def saved_password(self) -> str:
+        return str(self.data.get("pw") or "") if self.remember else ""
+
+    @property
+    def request_n(self) -> int:
+        """The renewal number the user asks the developer's password for: the next one in the last 30 days
+        (or after the end), this year's one before that (to sign in)."""
+        return self.renewals + (1 if self.days_left <= WARN_DAYS else 0)
+
+    def sign_in(self, email: str, pw: str, remember: bool = True) -> str:
+        """Sign ``email`` in on this computer with the developer's password: ``"renewed"`` (another year),
+        ``"signed"`` (this year's password), else the reason it failed — ``"email"``, ``"password"``."""
+        if not valid_email(email):
+            return "email"
+        e = email_of(email)
+        n = self.renewals
+        if self.days_left <= WARN_DAYS and password_ok(self.machine, e, n + 1, pw):
+            start = max(self.today, self.until)
+            self.data.update(n=n + 1, until=(start + dt.timedelta(days=PERIOD_DAYS)).isoformat())
+            result = "renewed"
+        elif password_ok(self.machine, e, n, pw):
+            result = "signed"
+        else:
+            return "password"
+        self.data.update(user=e, bound=self.machine, remember=bool(remember))
+        if remember:
+            self.data["pw"] = "".join(str(pw).split())
+        else:
+            self.data.pop("pw", None)
+        self._save(self.data)
+        return result
+
+    def forget(self) -> None:
+        """«จำ» off: the password is not kept (the e-mail stays as the computer's user)."""
+        self.data["remember"] = False
+        self.data.pop("pw", None)
+        self._save(self.data)
 
     @property
     def until(self) -> dt.date:
@@ -300,7 +406,7 @@ class License:
 
     @property
     def expired(self) -> bool:
-        return self.days_left < 0
+        return self.days_left < 0 or self.elsewhere
 
     def renew(self, code: str, user: str = "") -> bool:
         """Another year (from today, or from the old end when it is still ahead) when ``code`` is the
@@ -313,18 +419,42 @@ class License:
             right = password_for(self.machine, user, n)
         else:
             right = renewal_code(self.install_id, n)
-        if not hmac.compare_digest(_clean(code), _clean(right)):
+        if not hmac.compare_digest(_clean(code).encode(), _clean(right).encode()):
             return False
         start = max(self.today, self.until)
         self.data.update(n=n, until=(start + dt.timedelta(days=PERIOD_DAYS)).isoformat())
         if _user(user):
             self.data["user"] = " ".join(user.split())
+            self.data["bound"] = self.machine
         self._save(self.data)
         return True
 
 
+SIGN_IN_ERRORS = {
+    "email": "กรุณากรอกอีเมลให้ถูกต้อง เช่น name@example.com",
+    "password": "อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา (รหัสผ่านใช้ได้กับอีเมลนี้ บนเครื่องนี้เท่านั้น)",
+}
+
+
+def request_text(lic: License, email: str = "") -> str:
+    """What the user sends the developer for a password: e-mail, หมายเลขเครื่อง and the renewal number."""
+    e = email_of(email) or lic.user or "(อีเมลของท่าน)"
+    return f"{PRODUCT} อีเมล {e} หมายเลขเครื่อง {lic.machine} ครั้งที่ต่ออายุ {lic.request_n}"
+
+
+def user_text(lic: License) -> str:
+    """Who uses the program on this computer (the start screen's panel)."""
+    if lic.signed_in:
+        return f"ผู้ใช้: {lic.user}"
+    if lic.elsewhere:
+        return "ลงทะเบียนไว้กับเครื่องอื่น"
+    return "ยังไม่ได้ลงทะเบียนผู้ใช้"
+
+
 def badge_text(lic: License) -> tuple:
     """(text, colour) of the badge on the start screen."""
+    if lic.elsewhere:
+        return "🔑 ใช้ได้เฉพาะเครื่องที่ลงทะเบียน", "#DC2626"
     if lic.expired:
         return "🔑 หมดอายุการใช้งาน", "#DC2626"
     color = "#B45309" if lic.days_left <= WARN_DAYS else "#15803D"
@@ -333,8 +463,8 @@ def badge_text(lic: License) -> tuple:
 
 def _dialog(lic: License, parent=None, warning: bool = False):
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-                                   QVBoxLayout)
+    from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                                   QPushButton, QVBoxLayout)
 
     class ExpiredDialog(QDialog):
         def __init__(self):
@@ -347,24 +477,27 @@ def _dialog(lic: License, parent=None, warning: bool = False):
             lay = QVBoxLayout(self)
             lay.setContentsMargins(24, 20, 24, 18)
             head = (f"อายุการใช้งานจะหมดในอีก {lic.days_left} วัน (วันที่ {thai_date(lic.until)})"
-                    if warning else "หมดอายุการใช้งาน")
+                    if warning else "ใช้ได้เฉพาะเครื่องที่ลงทะเบียนไว้" if lic.elsewhere else "หมดอายุการใช้งาน")
             title = QLabel(head)
             title.setAlignment(Qt.AlignCenter)
             title.setWordWrap(True)
             title.setStyleSheet(f"font-size:17pt; font-weight:bold; color:{'#B45309' if warning else '#DC2626'};")
+            title.ensurePolished()
+            title.setMinimumHeight(int(title.heightForWidth(540 - 48) * 1.2) + 8)
             lay.addWidget(title)
             msg = QLabel("โปรแกรม WANICNSURVEY ใช้งานได้ครั้งละ 1 ปี นับจากวันที่เริ่มใช้งาน "
                          "(ติดตั้งทับหรือติดตั้งใหม่ ยังนับต่อเนื่อง) "
                          + ("เมื่อครบกำหนด โปรแกรมจะหยุดทำงาน " if warning else "")
-                         + "หากต้องการใช้งานต่อ กรุณาแจ้ง<b>หมายเลขเครื่อง</b>ด้านล่างแก่ผู้พัฒนา "
-                         "เพื่อขอ<b>ผู้ใช้</b>และ<b>รหัสผ่าน</b> — รหัสผ่านใช้ได้ 1 ปี (ต่ออายุได้ปีละ 1 ครั้ง) "
-                         "เมื่อครบกำหนดต้องขอใหม่ทุกปี")
+                         + "หากต้องการใช้งานต่อ กรุณาแจ้ง<b>อีเมล</b>และ<b>หมายเลขเครื่อง</b>ด้านล่างแก่ผู้พัฒนา "
+                         "เพื่อขอ<b>รหัสผ่าน</b> — อีเมล หมายเลขเครื่อง และรหัสผ่าน ใช้ได้กับเครื่องนี้เครื่องเดียว "
+                         "รหัสผ่านใช้ได้ 1 ปี (ต่ออายุได้ปีละ 1 ครั้ง) เมื่อครบกำหนดต้องขอใหม่ทุกปี")
             msg.setWordWrap(True)
             msg.setAlignment(Qt.AlignCenter)
-            msg.setMinimumHeight(msg.heightForWidth(540 - 48) + 8)
+            msg.ensurePolished()
+            msg.setMinimumHeight(int(msg.heightForWidth(540 - 48) * 1.3) + 16)   # Thai marks above and below
             lay.addWidget(msg)
             idl = QLabel(f"หมายเลขเครื่อง<br><b style='font-size:20pt; color:#1D4ED8'>{lic.machine}</b><br>"
-                         f"ครั้งที่ต่ออายุ <b>{lic.renewals + 1}</b>")
+                         f"ครั้งที่ต่ออายุ <b>{lic.request_n}</b>")
             idl.setAlignment(Qt.AlignCenter)
             idl.setTextInteractionFlags(Qt.TextSelectableByMouse)
             idl.setStyleSheet("background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px; padding:8px;")
@@ -372,12 +505,11 @@ def _dialog(lic: License, parent=None, warning: bool = False):
             mrow = QHBoxLayout()
             mrow.addStretch(1)
             cp = QPushButton("📋 คัดลอก")
-            cp.setToolTip("คัดลอกหมายเลขเครื่องและครั้งที่ต่ออายุ เพื่อส่งให้ผู้พัฒนาทาง LINE")
+            cp.setToolTip("คัดลอกอีเมล หมายเลขเครื่อง และครั้งที่ต่ออายุ เพื่อส่งให้ผู้พัฒนาทาง LINE")
 
             def _copy():
                 from PySide6.QtWidgets import QApplication
-                QApplication.clipboard().setText(f"{PRODUCT} หมายเลขเครื่อง {lic.machine} "
-                                                 f"ครั้งที่ต่ออายุ {lic.renewals + 1}")
+                QApplication.clipboard().setText(request_text(lic, self.user.text()))
                 cp.setText("✓ คัดลอกแล้ว")
             cp.clicked.connect(_copy)
             mrow.addWidget(cp)
@@ -388,14 +520,18 @@ def _dialog(lic: License, parent=None, warning: bool = False):
             contact.setOpenExternalLinks(True)
             contact.setAlignment(Qt.AlignCenter)
             lay.addWidget(contact)
-            lay.addWidget(QLabel("ผู้ใช้ (จากผู้พัฒนา):"))
+            lay.addWidget(QLabel("ผู้ใช้ (อีเมล):"))
             self.user = QLineEdit(lic.user)
-            self.user.setPlaceholderText("ชื่อผู้ใช้ที่ได้รับ")
+            self.user.setPlaceholderText("name@example.com")
             lay.addWidget(self.user)
             lay.addWidget(QLabel("รหัสผ่าน (จากผู้พัฒนา):"))
-            self.code = QLineEdit()
-            self.code.setPlaceholderText("XXXX-XXXX-XXXX")
+            self.code = QLineEdit(lic.saved_password)
+            self.code.setEchoMode(QLineEdit.Password)
+            self.code.setPlaceholderText("รหัสผ่านที่ได้รับ")
             lay.addWidget(self.code)
+            self.keep = QCheckBox("จำผู้ใช้และรหัสผ่าน")
+            self.keep.setChecked(lic.remember or not lic.user)
+            lay.addWidget(self.keep)
             self.error = QLabel("")
             self.error.setStyleSheet("color:#DC2626;")
             lay.addWidget(self.error)
@@ -411,13 +547,17 @@ def _dialog(lic: License, parent=None, warning: bool = False):
             self.code.returnPressed.connect(self.try_code)
 
         def try_code(self):
-            if lic.renew(self.code.text(), self.user.text()):
-                QMessageBox.information(self, PRODUCT, f"ต่ออายุแล้ว ใช้งานได้ถึงวันที่ {thai_date(lic.until)}"
-                                        " — เมื่อครบกำหนด กรุณาขอรหัสผ่านใหม่สำหรับปีถัดไป")
+            res = lic.sign_in(self.user.text(), self.code.text(), self.keep.isChecked())
+            if res in ("renewed", "signed") and not lic.expired:
+                QMessageBox.information(self, PRODUCT, (
+                    f"ต่ออายุแล้ว ใช้งานได้ถึงวันที่ {thai_date(lic.until)}"
+                    " — เมื่อครบกำหนด กรุณาขอรหัสผ่านใหม่สำหรับปีถัดไป") if res == "renewed" else
+                    f"ลงทะเบียนผู้ใช้ {lic.user} บนเครื่องนี้แล้ว ใช้งานได้ถึงวันที่ {thai_date(lic.until)}")
                 self.accept()
+            elif res in ("renewed", "signed"):
+                self.error.setText(f"รหัสผ่านนี้เป็นของปีปัจจุบัน — กรุณาขอรหัสผ่านต่ออายุ ครั้งที่ {lic.request_n}")
             else:
-                self.error.setText("ผู้ใช้หรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา "
-                                   "(รหัสผ่านใช้ได้กับหมายเลขเครื่องนี้เท่านั้น)")
+                self.error.setText(SIGN_IN_ERRORS[res])
 
     return ExpiredDialog()
 

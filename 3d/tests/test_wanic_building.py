@@ -1222,3 +1222,26 @@ def test_window_catalogue_thirty_sets_arch_and_round_in_3d_and_boq():
     lines = Q.compute(d)["lines"]
     assert any("W36" in ln["desc"] and "ลูกฟักกระจก" in ln["desc"] for ln in lines)
     assert any("W43" in ln["desc"] and "วงกบกลม" in (ln.get("basis") or "") for ln in lines)
+
+
+def test_split_roof_corners_flush():
+    """Owner, 8 Dec «เอาจุดนี้ออก มันโผล่ออกมา ปิดช่องนี้ให้เรียบร้อย»: at the step the high roof's barge, the
+    side closure and the fascia meet flush — the barge is cut plumb at the fascia's outer face (no fascia end
+    standing out), the side boards reach the same face, the low roof's barge stops at the step line."""
+    groups, _c = B.roof_members(_mini("mini2"))
+
+    def ext(name):
+        out = []
+        for g in groups:
+            if str(g.name).startswith(name):
+                ys = [v.position.y() for v in g.mesh.vertices]
+                out.append((round(min(ys), 3), round(max(ys), 3)))
+        return out
+    fascia_hi = max(b for a, b in ext("เชิงชาย · ") if 4.5 < a and b < 5.0)
+    hi_barge = [e for e in ext("ปั้นลม · ") if e[0] < 0]
+    lo_barge = [e for e in ext("ปั้นลม · ") if e[0] > 3]
+    assert hi_barge and all(b == pytest.approx(fascia_hi, abs=1e-3) for _a, b in hi_barge)
+    assert lo_barge and all(a == pytest.approx(4.0, abs=1e-3) for a, _b in lo_barge)
+    sides = ext("ปั้นลมปิดข้างช่องหลังคา")
+    assert len(sides) == 2 and all(a == pytest.approx(4.0) and b == pytest.approx(fascia_hi, abs=1e-3)
+                                   for a, b in sides)

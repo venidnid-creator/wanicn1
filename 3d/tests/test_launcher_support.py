@@ -48,3 +48,28 @@ def test_start_screen_support_panel(monkeypatch):
         Path(shots).mkdir(parents=True, exist_ok=True)
         win.resize(1220, 720)
         win.grab().save(str(Path(shots) / "start-screen.png"))
+
+
+def test_start_screen_shows_who_uses_this_computer(monkeypatch, tmp_path):
+    """Owner, 8 Dec «ให้โชว์ … ว่าใครเป็นผู้ใช้ ให้มีช่องผู้ใช้กับพาสเวอร์ และจำด้วย»."""
+    if not (ROOT / "launcher" / "launcher.py").exists():
+        pytest.skip("the launcher is not beside this checkout")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "ad"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lad"))
+    monkeypatch.setenv("WANIC_NO_REGISTRY", "1")
+    from PySide6.QtWidgets import QApplication, QCheckBox, QFrame, QLabel, QLineEdit
+    app = QApplication.instance() or QApplication([])
+    sys.path.insert(0, str(ROOT / "launcher"))
+    try:
+        import launcher as L
+    finally:
+        sys.path.pop(0)
+    win = L.StartWindow()
+    box = win.findChild(QFrame, "userBox")
+    assert box is not None
+    texts = " ".join(w.text() for w in box.findChildren(QLabel))
+    assert "ยังไม่ได้ลงทะเบียนผู้ใช้" in texts and "หมายเลขเครื่อง WN-" in texts.replace("<b>", "").replace("</b>", "")
+    edits = box.findChildren(QLineEdit)
+    assert len(edits) == 2 and edits[1].echoMode() == QLineEdit.Password
+    assert [c.text() for c in box.findChildren(QCheckBox)] == ["จำ"]
+    _ = app

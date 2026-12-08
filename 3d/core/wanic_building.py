@@ -4865,6 +4865,50 @@ def cut_member(g, path, planes):
     return g
 
 
+def _barge_end_planes(path, planes, lines, half_t):
+    """ปั้นลมชนเชิงชายเรียบ (owner, 8 Dec «เอาจุดนี้ออก มันโผล่ออกมา ปิดช่องนี้ให้เรียบร้อย»): a barge board
+    that comes down onto an eave is cut plumb (not square to its slope, which left the fascia's end
+    standing out below it) at the fascia's outer face, so it covers the fascia's end grain flush; on a
+    split-level roof a low roof's barge stops plumb at the step line instead of running into the slot."""
+    a, b = path[0], path[-1]
+    out = list(planes)
+    step = lines.get("step_cut")
+    for i, (end, far) in enumerate(((a, b), (b, a))):
+        if out[i] is not None:
+            continue
+        t = (end[0] - far[0], end[1] - far[1])
+        tl = math.hypot(*t)
+        if tl < 1e-9:
+            continue
+        t = (t[0] / tl, t[1] / tl)
+        best = None
+        for e in lines.get("eave") or []:
+            p0, p1 = e[0], e[-1]
+            ux, uy = p1[0] - p0[0], p1[1] - p0[1]
+            ul = math.hypot(ux, uy)
+            if ul < 1e-9:
+                continue
+            ux, uy = ux / ul, uy / ul
+            if abs(ux * t[0] + uy * t[1]) > 0.2:          # only an eave across the barge's end
+                continue
+            k = (end[0] - p0[0]) * ux + (end[1] - p0[1]) * uy
+            if k < -0.1 or k > ul + 0.1:
+                continue
+            qx, qy = p0[0] + ux * k, p0[1] + uy * k
+            dist = (qx - end[0]) * t[0] + (qy - end[1]) * t[1]   # how far on the eave line lies
+            if abs(dist) < 0.06 and (best is None or abs(dist) < abs(best[0])):
+                best = (dist, qx, qy)
+        if best is not None:
+            _d, qx, qy = best
+            out[i] = ((qx + t[0] * half_t, qy + t[1] * half_t), t)
+        elif step is not None:
+            ax, cut = step
+            if abs(end[ax] - cut) < 0.06:
+                pt_ = (cut, end[1]) if ax == 0 else (end[0], cut)
+                out[i] = (pt_, t)
+    return out
+
+
 def mitre_planes(path, others):
     """The vertical cut planes at the two ends of a fascia / barge board
     where it meets another board corner to corner: the plane through the
@@ -5034,6 +5078,8 @@ def split_roof_lines(lines, s) -> list:
         subs[0][key], subs[1][key] = parts
     for k in (0, 1):
         subs[k]["rects"] = boxes[k][2]
+        if k != high:
+            subs[k]["step_cut"] = (ax, cut)            # its barges stop plumb at the step line
     order = [high, 1 - high]
     return [(("หลังคาสูง" if k == high else "หลังคาต่ำ"), subs[k]) for k in order]
 
@@ -5106,6 +5152,10 @@ def step_closures(lines, s) -> list:
               "เชิงชายปิดช่องหลังคา", "เชิงชายไม้สำเร็จรูป ปิดช่องระหว่างชายคาหลังสูงกับหลังคาต่ำ")
     # (2) both sides, in the verges' plane: from the low roof's sheets up to the high roof's verge board
     a0, a1 = sorted((cut, beyond))
+    if beyond > cut:                                       # flush with the fascias' outer face
+        a1 += ft / 2
+    else:
+        a0 -= ft / 2
     for ov_ in (o0, o1):
         oo = ov_ + (ft / 2 if ov_ > om else -ft / 2)
         n = 6
@@ -5391,8 +5441,10 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
                         info=[("ชนิด", what), ("ความยาว", f"{L:.2f} ม."),
                               ("มุม", "ตัดเฉียงชนมุม (บากมุม 45°)"),
                               ("รายการ BOQ", "หมวด 7 งานหลังคา · ว480 2.1.10")])
-            add(cut_member(g, path, mitre_planes(path, [b[3] for b in boards])),
-                kind)
+            planes_ = mitre_planes(path, [b[3] for b in boards])
+            if kind == "barge":
+                planes_ = _barge_end_planes(path, planes_, lines, half_t)
+            add(cut_member(g, path, planes_), kind)
     from core.wanic_catalog import COLORS, roof_tile, tile_color
     _tc, tile = roof_tile(s)
     tcolor = tile_color(s)

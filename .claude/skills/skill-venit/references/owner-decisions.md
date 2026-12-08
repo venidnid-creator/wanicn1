@@ -118,3 +118,5 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - On a split-level roof each level has its own soffit at its own eave; the low roof tucks under the high overhang up to the step wall.
 - Separate roofs are independent in everything (covering, caps, frame, plates, fascia, soffit) — in the model and in the BOQ.
 - Where two roof levels meet, no frame ends show: the slot is closed with fascia/barge boards.
+- Roof corners at a level step must be flush: nothing (fascia ends, board ends) may stick out.
+- Renewal/registration: the user sends e-mail + หมายเลขเครื่อง; the owner sets the password; e-mail, machine number and password work on one computer only; the start screen shows who the user is, with user/password boxes and a «จำ» tick.

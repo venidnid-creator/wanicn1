@@ -134,3 +134,56 @@ def test_a_password_once_a_year_and_a_new_one_every_year(tmp_path):
     assert lic.expired
     assert not lic.renew(L.password_for(m, u, 1), u)
     assert lic.renew(L.password_for(m, u, 2), u) and lic.renewals == 2 and not lic.expired
+
+
+def test_email_machine_and_password_on_one_computer_only(tmp_path):
+    """Owner, 8 Dec «ผู้ใช้แจ้ง e-mail มา และรหัสเครื่อง · พาสเวอร์ผมจะกำหนดให้เอง · ทั้ง 3 จุดต้องใช้ในเครื่องเดียว
+    เท่านั้น · โชว์ว่าใครเป็นผู้ใช้ มีช่องผู้ใช้กับพาสเวอร์ และจำด้วย»."""
+    start = dt.date(2026, 1, 1)
+    f = tmp_path / "a.json"
+    lic = L.License(f, today=start + dt.timedelta(days=100))
+    lic._machine = "WN-AAAA-1111"
+    assert lic.request_n == 0 and not lic.signed_in
+    assert L.user_text(lic) == "ยังไม่ได้ลงทะเบียนผู้ใช้"
+    e = "Somchai@Example.com"
+    assert lic.sign_in("not-an-email", L.password_for(lic.machine, e, 0)) == "email"
+    assert lic.sign_in(e, L.password_for("WN-BBBB-2222", e, 0)) == "password"          # another computer's
+    assert lic.sign_in("other@example.com", L.password_for(lic.machine, e, 0)) == "password"
+    assert lic.sign_in(e, L.password_for(lic.machine, e, 1)) == "password"              # next year's, too early
+    # the developer's own word, with its check
+    pw = L.custom_password(lic.machine, e, 0, "venit2027")
+    assert pw.startswith("venit2027-") and len(pw) == len("venit2027-") + 4
+    assert lic.sign_in(" somchai@example.com ", "venit2027-0000") == "password"
+    assert lic.sign_in(" somchai@example.com ", pw, remember=True) == "signed"
+    assert lic.signed_in and lic.user == "somchai@example.com" and lic.renewals == 0
+    assert L.user_text(lic) == "ผู้ใช้: somchai@example.com"
+    again = L.License(f, today=lic.today)
+    again._machine = "WN-AAAA-1111"
+    assert again.signed_in and again.remember and again.saved_password == pw              # «จำ»
+    again.forget()
+    assert L.License(f, today=lic.today).saved_password == ""
+    # the record carried to another computer: not signed in there, and the programs stop
+    other = L.License(f, today=lic.today)
+    other._machine = "WN-BBBB-2222"
+    assert other.elsewhere and other.expired and not other.signed_in
+    assert L.badge_text(other)[0] == "🔑 ใช้ได้เฉพาะเครื่องที่ลงทะเบียน"
+    assert other.sign_in(e, L.password_for("WN-BBBB-2222", e, 0)) == "signed"            # a password for it
+    assert not other.expired and other.signed_in
+    # the last 30 days: the next number renews the year
+    lic2 = L.License(f, today=start + dt.timedelta(days=450))
+    lic2._machine = "WN-BBBB-2222"
+    assert lic2.request_n == 1
+    assert "หมายเลขเครื่อง WN-BBBB-2222 ครั้งที่ต่ออายุ 1" in L.request_text(lic2)
+    assert lic2.sign_in(e, L.custom_password("WN-BBBB-2222", e, 1, "ปี2")) == "renewed"
+    assert lic2.renewals == 1 and lic2.days_left > 300
+
+
+def test_the_developers_tool_with_his_own_password():
+    import importlib.util
+    tool = ROOT / "tools" / "wanicnsurvey_code.py"
+    spec = importlib.util.spec_from_file_location("wcode2", tool)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    out = mod.main(["WN-1A2B-3C4D", "A@B.co", "1", "--password", "mypass"])
+    assert out == L.custom_password("WN-1A2B-3C4D", "a@b.co", 1, "mypass")
+    assert L.password_ok("WN-1A2B-3C4D", "a@b.co", 1, out)
