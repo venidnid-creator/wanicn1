@@ -129,6 +129,72 @@ OPENING_TYPES = {
 }
 DEFAULT_STYLE = {"door": "D1", "window": "W1"}
 
+# -- หน้าต่างสำเร็จรูป 30 แบบ (owner, 6 Dec: the chart «หน้าต่างสำเร็จรูป 30 แบบ» — Minimal 5, Classic 5,
+# Loft 5, Café 3, Everyday 5, Japanese 4, Tropical 3) and the arched and round windows. Extra keys:
+# ``family`` (the chart's group), ``colour`` (the frame's paint: black / white / grey / alu /
+# wood / wood_dark), ``grid`` (muntins: columns × rows of panes in every glass leaf), ``frost``
+# (fluted / frosted glass), ``shape`` ("arch": a semicircular head, "round": an oculus).
+FAMILIES = ("มินิมอล", "คลาสสิก", "ลอฟต์", "คาเฟ่", "บ้านทั่วไป", "ญี่ปุ่น", "ทรอปิคอล", "โค้ง-กลม")
+
+
+def _w(family, name, w, h, sill, leaves, colour, frame="alu", slide=False, grid=None, **kw):
+    return dict(kind="window", name=f"{family}: {name}", w=w, h=h, sill=sill, frame=frame,
+                leaf=("none" if leaves == 0 else "wood" if frame == "wood" else "alu"), leaves=leaves,
+                glass=kw.pop("glass", 0.85), slide=slide, family=family, colour=colour, grid=grid, **kw)
+
+
+_SERIES = [
+    # มินิมอล: slim black aluminium, big clear panes
+    _w("มินิมอล", "บานติดตายสูง กรอบดำ", 0.80, 1.60, 0.50, 0, "black", glass=0.92),
+    _w("มินิมอล", "บานเปิดคู่ กรอบดำ", 1.20, 1.10, 0.90, 2, "black"),
+    _w("มินิมอล", "บานเลื่อน 2 บานกว้าง กรอบดำ", 1.80, 1.10, 0.90, 2, "black", slide=True),
+    _w("มินิมอล", "บานกระทุ้งแถบยาว 3 ช่อง กรอบดำ", 1.80, 0.50, 1.60, 3, "black"),
+    _w("มินิมอล", "บานติดตายสี่เหลี่ยม กรอบดำ", 1.00, 1.20, 0.80, 0, "black", glass=0.92),
+    # คลาสสิก: white frames, a muntin grid
+    _w("คลาสสิก", "บานเปิดคู่ลูกฟักกระจก 2x3 กรอบขาว", 1.20, 1.10, 0.90, 2, "white", grid=(2, 3)),
+    _w("คลาสสิก", "บานเปิดเดี่ยวทรงสูง ลูกฟัก 2x4", 0.60, 1.40, 0.70, 1, "white", grid=(2, 4)),
+    _w("คลาสสิก", "บานเปิดเดี่ยว ลูกฟัก 1x3", 0.60, 1.20, 0.80, 1, "white", grid=(1, 3)),
+    _w("คลาสสิก", "บานเปิด 4 บาน ลูกฟัก 2x3 กรอบขาว", 2.40, 1.20, 0.80, 4, "white", grid=(2, 3)),
+    _w("คลาสสิก", "บานฝรั่งเศสคู่ทรงสูง ลูกฟัก 2x4", 1.20, 1.80, 0.30, 2, "white", grid=(2, 4)),
+    # ลอฟต์: black steel-look frames, a heavy grid, fluted glass
+    _w("ลอฟต์", "บานติดตายตาราง 3x3 กรอบดำ", 1.20, 1.50, 0.60, 0, "black", grid=(3, 3), glass=0.90),
+    _w("ลอฟต์", "บานกระทุ้งคู่แถบเตี้ย กรอบดำ", 1.00, 0.50, 1.60, 2, "black"),
+    _w("ลอฟต์", "บานเปิดคู่ ลูกฟัก 1x2 + ช่องแสงบน", 1.20, 1.60, 0.50, 2, "black", grid=(1, 2), transom=0.40),
+    _w("ลอฟต์", "บานเปิด 3 บาน ลูกฟัก 1x3", 1.50, 1.50, 0.60, 3, "black", grid=(1, 3)),
+    _w("ลอฟต์", "บานเลื่อนกระจกลอนลูกฟูก กรอบดำ", 1.80, 1.00, 1.00, 2, "black", slide=True, frost=True),
+    # คาเฟ่: wide shopfront glass
+    _w("คาเฟ่", "บานใหญ่ 3 ช่อง (เลื่อน+ติดตาย) สูงจรดพื้น", 3.00, 2.10, 0.10, 3, "black", slide=True,
+       fixed=1, glass=0.92),
+    _w("คาเฟ่", "บานกระทุ้งคู่แนวยาว กรอบดำ", 1.80, 0.60, 1.10, 2, "black"),
+    _w("คาเฟ่", "บานติดตายตาราง 4x2 กรอบดำ", 1.80, 1.20, 0.80, 0, "black", grid=(4, 2), glass=0.90),
+    # บ้านทั่วไป: the everyday aluminium sets
+    _w("บ้านทั่วไป", "บานเลื่อน 2 บาน อลูมิเนียมสีธรรมชาติ", 1.20, 1.10, 0.90, 2, "alu", slide=True),
+    _w("บ้านทั่วไป", "บานเลื่อนแถบสูง (ห้องน้ำ/ครัว)", 1.20, 0.50, 1.60, 2, "alu", slide=True),
+    _w("บ้านทั่วไป", "ช่องระบายอากาศเล็ก 40x40", 0.40, 0.40, 1.80, 1, "alu"),
+    _w("บ้านทั่วไป", "บานเลื่อน 3 ช่อง อลูมิเนียมสีเทา", 1.80, 1.20, 0.80, 3, "grey", slide=True, fixed=1),
+    _w("บ้านทั่วไป", "บานกระทุ้งแถบยาว 3 ช่อง", 2.40, 0.50, 1.60, 3, "alu"),
+    # ญี่ปุ่น: dark wood, a fine grid (shoji)
+    _w("ญี่ปุ่น", "บานเลื่อนไม้ ตาราง 3x3 (โชจิ)", 1.50, 1.00, 0.90, 2, "wood_dark", frame="wood",
+       slide=True, grid=(3, 3), frost=True),
+    _w("ญี่ปุ่น", "บานติดตายไม้สี่เหลี่ยม ตาราง 3x3", 0.90, 0.90, 1.00, 0, "wood_dark", frame="wood",
+       grid=(3, 3), frost=True),
+    _w("ญี่ปุ่น", "บานเปิดไม้ 3 บาน ซี่ตั้ง", 1.20, 1.20, 0.80, 3, "wood_dark", frame="wood", grid=(2, 1)),
+    _w("ญี่ปุ่น", "บานเลื่อนไม้แถบเตี้ย ตาราง 3x2", 1.80, 0.60, 1.10, 2, "wood_dark", frame="wood",
+       slide=True, grid=(3, 2), frost=True),
+    # ทรอปิคอล: warm wood, tall leaves for the breeze
+    _w("ทรอปิคอล", "บานเปิดไม้ 3 บานทรงสูง", 1.50, 1.80, 0.40, 3, "wood", frame="wood", glass=0.7),
+    _w("ทรอปิคอล", "บานเปิดไม้ 3 บาน", 1.50, 1.00, 0.90, 3, "wood", frame="wood", glass=0.7),
+    _w("ทรอปิคอล", "บานเปิดคู่ไม้ ลูกฟัก 2x4 ทรงสูง", 1.20, 1.80, 0.40, 2, "wood", frame="wood",
+       grid=(2, 4), glass=0.7),
+    # โค้ง-กลม: the arched and the round window (owner: «เพิ่มหน้าต่างโค้ง หน้าต่างกลม»)
+    _w("โค้ง-กลม", "หน้าต่างโค้งบน (Arch) บานเปิดคู่ + ช่องแสงครึ่งวงกลม", 1.20, 1.80, 0.60, 2, "white",
+       shape="arch", glass=0.80),
+    _w("โค้ง-กลม", "หน้าต่างกลม (Oculus) ติดตาย", 0.80, 0.80, 1.40, 0, "white", shape="round",
+       glass=0.80 * 3.14159 / 4),
+]
+for _i, _sp in enumerate(_SERIES, start=12):
+    OPENING_TYPES[f"W{_i}"] = _sp
+
 
 def opening_sketch(spec) -> list:
     """The elevation of a type as boxes in 0..1 (x across, y up) for the
@@ -143,9 +209,24 @@ def opening_sketch(spec) -> list:
         out.append((0.04, top + 0.02, 0.96, 0.96, "fixed"))
     if spec.get("side"):
         out.append((right + 0.02, 0.04, 0.96, top - 0.02, "fixed"))
+    if spec.get("shape") in ("arch", "round"):
+        # the curved windows: the painter draws the shape itself
+        return [(0.0, 0.0, 1.0, 1.0, spec["shape"])]
     n = int(spec.get("leaves", 0))
+    grid = spec.get("grid")
+
+    def bars(x0, y0, x1, y1):
+        if not grid:
+            return
+        for i in range(1, int(grid[0])):
+            x = x0 + (x1 - x0) * i / grid[0]
+            out.append((x - 0.006, y0, x + 0.006, y1, "bar"))
+        for j in range(1, int(grid[1])):
+            y = y0 + (y1 - y0) * j / grid[1]
+            out.append((x0, y - 0.006, x1, y + 0.006, "bar"))
     if n == 0:
         out.append((0.04, 0.04, 0.96, top - 0.02, "fixed"))
+        bars(0.04, 0.04, 0.96, top - 0.02)
         return out
     lw = (right - 0.04 - 0.04) / n
     fixed = int(spec.get("fixed", 0))
@@ -154,6 +235,7 @@ def opening_sketch(spec) -> list:
         x1 = x0 + lw - 0.01
         what = "fixed" if k >= n - fixed else ("glass" if spec.get("glass") else "leaf")
         out.append((x0, 0.04, x1, top - 0.02, what))
+        bars(x0, 0.04, x1, top - 0.02)
         if what != "fixed":
             out.append((x0, 0.04, x1, top - 0.02,
                         "arrow" if spec.get("slide") else
@@ -171,6 +253,36 @@ def opening_type(op) -> tuple[str, dict]:
         code = DEFAULT_STYLE[kind]
         spec = OPENING_TYPES[code]
     return code, spec
+
+
+def grid_length(spec, w, h) -> float:
+    """Metres of muntin bars (ลูกฟักกระจก) in one set — every glass pane's
+    grid (the 3D's bars, both faces counted once)."""
+    grid = spec.get("grid")
+    if not grid:
+        return 0.0
+    n = max(int(spec.get("leaves", 0)), 1)
+    hh = h - float(spec.get("transom") or 0.0)
+    pw = w / n
+    return n * ((int(grid[0]) - 1) * hh + (int(grid[1]) - 1) * pw)
+
+
+def opening_extras(spec, w, h) -> str:
+    """What a catalogue set carries beyond a plain one, for the BOQ basis."""
+    out = []
+    if spec.get("family"):
+        out.append(f"ชุด{spec['family']}")
+    if spec.get("colour") in ("black", "white", "grey"):
+        out.append({"black": "สีดำ", "white": "สีขาว", "grey": "สีเทา"}[spec["colour"]])
+    if spec.get("grid"):
+        out.append(f"ลูกฟัก {spec['grid'][0]}x{spec['grid'][1]} ยาว {grid_length(spec, w, h):.2f} ม.")
+    if spec.get("frost"):
+        out.append("กระจกฝ้า/ลอนลูกฟูก")
+    if spec.get("shape") == "arch":
+        out.append("วงกบโค้งครึ่งวงกลม + ปูนปั้นรอบโค้ง")
+    elif spec.get("shape") == "round":
+        out.append("วงกบกลม + ปูนปั้นรอบวง")
+    return " · ".join(out)
 
 
 def types_of(kind) -> list[tuple[str, dict]]:
@@ -982,6 +1094,7 @@ COLORS = {
     "glass": (0.80, 0.90, 0.92), "concrete": (0.80, 0.80, 0.78),   # glass: soft pale aqua
     "metal": (0.30, 0.30, 0.32), "fascia": (0.95, 0.95, 0.93),
     "sanitary": (0.97, 0.97, 0.97),
+    "black": (0.13, 0.13, 0.14), "white": (0.95, 0.95, 0.94), "grey": (0.45, 0.47, 0.49),
 }
 
 

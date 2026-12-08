@@ -496,6 +496,15 @@ def stacked(data):
 def settings_of(data) -> dict:
     s = dict(DEFAULT_SETTINGS)
     s.update((data or {}).get("settings") or {})
+    if s.get("roof") in MINIMAL:
+        s["minimal"] = MINIMAL[s["roof"]]
+        s["roof"] = "shed"
+        s["pitch"] = min(float(s.get("pitch") or 0.0), MINI_PITCH) or MINI_PITCH
+        s["tile"] = "R7"
+        s["fascia"] = True
+        s["fascia_h"] = max(float(s.get("fascia_h") or 0.0), MINI_FASCIA)
+        s["shed_step"] = min(max(float(s.get("shed_step") or 0.80), 0.30), MINI_STEP_MAX)
+        s.setdefault("coffer", True)
     if s.get("roof") == "shed":
         # เพิงหมาแหงน (owner, 2 Dec «ความลาดเอียงไม่เกิน 10 องศา ล็อคได้เลย»): never steeper than 10°
         s["pitch"] = min(float(s.get("pitch") or 0.0), SHED_MAX_PITCH) or SHED_MAX_PITCH
@@ -1367,7 +1376,18 @@ def _floor_name(k) -> str:
 ROOF_TYPES = {"hip": "ปั้นหยา", "gable": "จั่ว",
               "manila": "มะนิลา (ปั้นหยาผสมจั่ว)", "shed": "เพิงหมาแหงน (ลาดเดียว)",
               "thai": "ทรงไทย (จั่วชัน + ปีกนก)", "double": "จั่วซ้อน (จั่วหน้าลดระดับ)",
-              "nordic": "นอร์ดิก (จั่วชัน ชายสั้น)"}
+              "nordic": "นอร์ดิก (จั่วชัน ชายสั้น)",
+              "mini1": "มินิมอล ชุดที่ 1 — หลังคาเรียบ (เพิงลาดต่ำ เชิงชายสูง)",
+              "mini2": "มินิมอล ชุดที่ 2 — เพิงต่างระดับ (ห่างกันไม่เกิน 1.00 ม.)",
+              "mini3": "มินิมอล ชุดที่ 3 — หลังคาเรียบ + โรงจอดรถ"}
+#: ทรงมินิมอล 3 ชุด (owner, 6 Dec «ชุดที่ 1 เป็นหลังคาเรียบ คล้ายทรงหมาแหงน ชุดที่ 2 คล้ายทรงหมาแหงนแต่มีหลังคา
+#: ต่างระดับ ห่างกันไม่เกิน 1 เมตร ชุดที่ 3 เพิ่มโรงจอดรถ» · แบบอ้างอิง MD014 MJ301 MD027 MD013): a lean-to
+#: in every way (frame, soffit, infill, BOQ), only nearly flat behind a tall plain fascia, a metal-sheet skin
+#: (a concrete tile needs ≥ 17°); set 2 split along a room wall, the far half up by ``shed_step``
+MINIMAL = {"mini1": 1, "mini2": 2, "mini3": 3}
+MINI_PITCH, MINI_FASCIA, MINI_STEP_MAX = 5.0, 0.40, 1.00
+#: ชุดที่ 3: the car port beside the house (one car, the standard 3.00 × 6.00 m … with room to open the doors)
+CARPORT = ("ที่จอดรถ", 3.50, 6.00)
 #: ทรงนอร์ดิก (owner, 2 Dec: «หลังคาอาคาร ให้เพิ่มทรงนอร์ดิกมาด้วย»): a gable at least this steep, its
 #: eaves and barges cut nearly flush with the walls, a metal-sheet skin, the gable ends boarded
 NORDIC_PITCH, NORDIC_OVERHANG = 45.0, 0.15
@@ -1597,6 +1617,11 @@ def structure_members(data) -> tuple[list, dict]:
     if s.get("skirting") or s.get("cornice"):
         for g, kind in trim_members(E):
             add(g, kind)
+    if data is not None and s.get("interior", True):
+        # งานตกแต่งภายใน (owner, 7 Dec): the tray ceilings with their LED cove, the stair finishes
+        from core import wanic_interior
+        for g in wanic_interior.members(data):
+            add(g, ((g.ext or {}).get(EXT_KEY) or {}).get("kind", "coffer"))
     try:
         from core import wanic_mep
         for g, kind in wanic_mep.members(data, E):
@@ -2593,6 +2618,48 @@ class _Boxes:
             if a and f is not None:
                 f.attrs.update(a)
 
+    def prism(self, pts, d0, d1, attrs=None):
+        """A flat piece of any outline ``pts`` [(s, z)] in the wall plane,
+        from ``d0`` to ``d1`` across it — the curved frames and the
+        masonry round them, one clean face each side (no slices)."""
+        clean = []
+        for q in pts:
+            if not clean or abs(q[0] - clean[-1][0]) + abs(q[1] - clean[-1][1]) > 1e-6:
+                clean.append(q)
+        if len(clean) > 1 and abs(clean[0][0] - clean[-1][0]) + abs(clean[0][1] - clean[-1][1]) <= 1e-6:
+            clean.pop()
+        pts = clean
+        if len(pts) < 3 or d1 - d0 < 1e-4:
+            return
+        cs = sum(q[0] for q in pts) / len(pts)
+        cz = sum(q[1] for q in pts) / len(pts)
+        cd = (d0 + d1) / 2
+
+        def put(loop_sdz, out):
+            q = [self.P(*v) for v in loop_sdz]
+            nx = ny = nz = 0.0
+            for i in range(len(q)):
+                a_, b_ = q[i], q[(i + 1) % len(q)]
+                nx += (a_.y() - b_.y()) * (a_.z() + b_.z())
+                ny += (a_.z() - b_.z()) * (a_.x() + b_.x())
+                nz += (a_.x() - b_.x()) * (a_.y() + b_.y())
+            o = self.P(*out)
+            c = self.P(cs, cd, cz)
+            if nx * (o.x() - c.x()) + ny * (o.y() - c.y()) + nz * (o.z() - c.z()) < 0:
+                q = q[::-1]
+            f = self.mesh.add_face(q)
+            if attrs and f is not None:
+                f.attrs.update(attrs)
+        put([(s_, d1, z_) for s_, z_ in pts], (cs, d1 + 1.0, cz))
+        put([(s_, d0, z_) for s_, z_ in pts], (cs, d0 - 1.0, cz))
+        for i in range(len(pts)):
+            (sa, za), (sb, zb) = pts[i], pts[(i + 1) % len(pts)]
+            if abs(sa - sb) + abs(za - zb) < 1e-6:
+                continue
+            ms, mz = (sa + sb) / 2, (za + zb) / 2
+            put([(sa, d0, za), (sb, d0, zb), (sb, d1, zb), (sa, d1, za)],
+                (ms + (ms - cs), cd, mz + (mz - cz)))
+
     def group(self, name, part, kind, mark, ifc):
         from core.group import Group
         if not self.mesh.faces:
@@ -2620,9 +2687,13 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
     fw = 0.04 if alu else 0.05                  # frame face
     fd = min(0.10, wt) / 2                      # frame depth (half)
     gap = 0.002
-    frame = _paint("alu" if alu else "wood_dark")
+    frame = _paint(spec.get("colour") or ("alu" if alu else "wood_dark"))
     door = spec["kind"] == "door"
     bottom = 0.0 if door else sill
+    if spec.get("shape") in ("arch", "round") and not door:
+        _curved_window(bx, spec, a, b, sill, top, fw, fd, frame)
+        name = opening_name(op, s)
+        return bx.group(name, "structure", "window", name, "IfcWindow")
     # Frame: two jambs and a head; a sill on a window.
     bx.box(a, a + fw, -fd, fd, bottom, top, frame)
     bx.box(b - fw, b, -fd, fd, bottom, top, frame)
@@ -2632,7 +2703,21 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
     i0, i1 = a + fw + gap, b - fw - gap
     j0, j1 = (bottom + 0.01 if door else sill + fw + gap), top - fw - gap
     n = max(int(spec["leaves"]), 0)
-    glass = _paint("glass", 0.24)
+    glass = _paint("glass", 0.62 if spec.get("frost") else 0.24)
+    grid = spec.get("grid")
+    bar = 0.022                                  # a muntin's face
+
+    def muntins(x0, x1, z0, z1, d=0.0):
+        """The grid bars (ลูกฟักกระจก) over one pane, both faces."""
+        if not grid:
+            return
+        nc, nr = int(grid[0]), int(grid[1])
+        for i in range(1, nc):
+            x = x0 + (x1 - x0) * i / nc
+            bx.box(x - bar / 2, x + bar / 2, d - 0.012, d + 0.012, z0, z1, frame)
+        for j in range(1, nr):
+            zz = z0 + (z1 - z0) * j / nr
+            bx.box(x0, x1, d - 0.012, d + 0.012, zz - bar / 2, zz + bar / 2, frame)
     # A fixed glass transom over the leaves and / or a side light, behind
     # a mullion of the frame section.
     tr = float(spec.get("transom") or 0.0)
@@ -2649,11 +2734,13 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
         i1 = mx - gap
     if n == 0:                                   # fixed glass
         bx.box(i0, i1, -0.003, 0.003, j0, j1, glass)
+        muntins(i0, i1, j0, j1)
     else:
         lw = (i1 - i0) / n
-        leaf_col = _paint("pvc" if spec["leaf"] == "prefab" else
-                          "alu" if spec["leaf"] == "alu" else
-                          "teak" if spec["leaf"] == "teak" else "wood")
+        leaf_col = _paint(spec.get("colour") or
+                          ("pvc" if spec["leaf"] == "prefab" else
+                           "alu" if spec["leaf"] == "alu" else
+                           "teak" if spec["leaf"] == "teak" else "wood"))
         for k in range(n):
             s0 = i0 + k * lw + gap
             s1 = i0 + (k + 1) * lw - gap
@@ -2683,6 +2770,7 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
                     g0 = j0 + st + 0.001
                 bx.box(s0 + st, s1 - st, -0.003 + d_off, 0.003 + d_off,
                        g0, j1 - st, glass)
+                muntins(s0 + st, s1 - st, g0, j1 - st, d_off)
             else:
                 bx.box(s0, s1, -0.0175 + d_off, 0.0175 + d_off, j0, j1,
                        leaf_col)
@@ -2723,6 +2811,66 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
     name = opening_name(op, s)
     return bx.group(name, "structure", kind, name,
                     "IfcDoor" if door else "IfcWindow")
+
+
+def _curved_window(bx, spec, a, b, sill, top, fw, fd, frame, n=28):
+    """An arched (a semicircular head over two casements) or a round window
+    (an oculus), its curved frame and glass as true curved pieces
+    (:meth:`_Boxes.prism`), the corners between the curve and the square opening filled with
+    rendered masonry (ปูนปั้นรอบวงกบ) so the wall reads closed."""
+    import math as _m
+    glass = _paint("glass", 0.24)
+    infill = _paint("fascia")
+    cx, r = (a + b) / 2, (b - a) / 2
+    if spec.get("shape") == "round":
+        r = min(r, (top - sill) / 2)
+        cz, z_lo, z_hi = (sill + top) / 2, (sill + top) / 2 - r, (sill + top) / 2 + r
+    else:
+        r = min(r, (top - sill) * 0.45)
+        cz, z_lo, z_hi = top - r, top - r, top
+        # the square part: a sill, two jambs, a springing bar, two casements
+        bx.box(a, a + fw, -fd, fd, sill, cz, frame)
+        bx.box(b - fw, b, -fd, fd, sill, cz, frame)
+        bx.box(a + fw, b - fw, -fd, fd, sill, sill + fw, frame)
+        bx.box(a + fw, b - fw, -fd, fd, cz - fw, cz, frame)
+        mid = (a + b) / 2
+        for s0, s1 in ((a + fw + 0.002, mid - 0.002), (mid + 0.002, b - fw - 0.002)):
+            st = 0.04
+            j0, j1 = sill + fw + 0.002, cz - fw - 0.002
+            bx.box(s0, s0 + st, -0.0175, 0.0175, j0, j1, frame)
+            bx.box(s1 - st, s1, -0.0175, 0.0175, j0, j1, frame)
+            bx.box(s0 + st, s1 - st, -0.0175, 0.0175, j0, j0 + st, frame)
+            bx.box(s0 + st, s1 - st, -0.0175, 0.0175, j1 - st, j1, frame)
+            bx.box(s0 + st, s1 - st, -0.003, 0.003, j0 + st, j1 - st, glass)
+        # a radial bar up the middle of the fanlight
+        bx.box(mid - 0.011, mid + 0.011, -0.012, 0.012, cz, cz + r - fw, frame)
+    ri = max(r - fw, 0.01)
+    rnd = spec.get("shape") == "round"
+
+    def arc(rad, t0, t1, k=n):
+        return [(cx + rad * _m.cos(_m.radians(t0 + (t1 - t0) * i / k)),
+                 cz + rad * _m.sin(_m.radians(t0 + (t1 - t0) * i / k))) for i in range(k + 1)]
+    if rnd:
+        # two halves of the ring, the glass disc, the masonry round it
+        for t0, t1 in ((90, 270), (270, 450)):
+            bx.prism(arc(r, t0, t1) + arc(ri, t1, t0), -fd, fd, frame)
+        bx.prism(arc(ri, 0, 360, 2 * n)[:-1], -0.003, 0.003, glass)
+        bx.prism([(cx, sill), (cx, cz - r)] + arc(r, 270, 90)[1:-1] +
+                 [(cx, cz + r), (cx, top), (a, top), (a, sill)], -fd, fd, infill)
+        bx.prism([(cx, sill), (b, sill), (b, top), (cx, top), (cx, cz + r)] +
+                 arc(r, 90, -90)[1:-1] + [(cx, cz - r)], -fd, fd, infill)
+        # a cross of glazing bars, as the reference oculus
+        bx.box(cx - 0.011, cx + 0.011, -0.012, 0.012, cz - ri, cz + ri, frame)
+        bx.box(cx - ri, cx + ri, -0.012, 0.012, cz - 0.011, cz + 0.011, frame)
+        return
+    # the arched head: the curved frame, the fanlight, the spandrels
+    bx.prism(arc(r, 0, 180) + arc(ri, 180, 0), -fd, fd, frame)
+    bx.prism(arc(ri, 0, 180), -0.003, 0.003, glass)
+    bx.prism([(a, cz), (cx - r, cz)] + arc(r, 180, 90)[1:] + [(a, top)], -fd, fd, infill)
+    bx.prism([(cx + r, cz), (b, cz), (b, top)] + arc(r, 90, 0)[:-1], -fd, fd, infill)
+    if cx - r > a + 1e-4:                        # a narrower arch: jambs up to the springing
+        bx.box(a, cx - r, -fd, fd, sill, cz, infill)
+        bx.box(cx + r, b, -fd, fd, sill, cz, infill)
 
 
 def opening_band(p0, u, z, a, b, sill, top, wt, band, wh, door):
@@ -3758,6 +3906,60 @@ def _shed_frame(drain):
     return swap, flip
 
 
+def _split_level(rects, s, rooms) -> tuple:
+    """มินิมอล ชุดที่ 2: the plan cut along the room wall nearest its middle, square to the slope, the
+    half away from the low eave raised ``shed_step`` (≤ 1.00 m): ``(rects, dz per rect, (axis, cut))``. The same
+    plane, two levels: the step between them is closed by the wall (gable_infill — an inside wall where
+    two roofs meet at a step). No wall far enough from both ends (1.50 m): one level."""
+    swap, flip = _shed_frame(s.get("shed_drain", "back"))
+    ax = 0 if swap else 1
+    lo = min(r[ax] for r in rects)
+    hi = max(r[ax + 2] for r in rects)
+    key, size = ("x", "w") if ax == 0 else ("y", "d")
+    edges = sorted({round(float(rm[key]), 4) for rm in rooms} |
+                   {round(float(rm[key]) + float(rm[size]), 4) for rm in rooms})
+    cands = [e for e in edges if lo + 1.5 <= e <= hi - 1.5]
+    if not cands:
+        return list(rects), [0.0] * len(rects), None
+    mid = (lo + hi) / 2
+    cut = min(cands, key=lambda e: abs(e - mid))
+    dz = min(float(s.get("shed_step") or 0.80), MINI_STEP_MAX)
+    out, dzs = [], []
+    for r in rects:
+        pieces = [tuple(r)]
+        if r[ax] < cut - 1e-6 < r[ax + 2]:
+            a = list(r)
+            b = list(r)
+            a[ax + 2] = cut
+            b[ax] = cut
+            pieces = [tuple(a), tuple(b)]
+        for p_ in pieces:
+            far = p_[ax] >= cut - 1e-6                  # beyond the cut, in world terms
+            high = far != flip                          # the low eave is at the small side unless flipped
+            out.append(p_)
+            dzs.append(dz if high else 0.0)
+    return out, dzs, (ax, cut)
+
+
+def ensure_carport(data) -> bool:
+    """มินิมอล ชุดที่ 3: a car port beside the ground floor (on its right, flush with its front) when the
+    plan has none; True when one was added. Under the same lean-to as the house, open on three sides."""
+    s = settings_of(data)
+    if int(s.get("minimal") or 0) != 3:
+        return False
+    floors = data.get("floors") or []
+    if not floors:
+        return False
+    rooms = floors[0].setdefault("rooms", [])
+    if any(str(r.get("name", "")).startswith(("ที่จอดรถ", "โรงจอดรถ")) for r in rooms) or not rooms:
+        return False
+    name, w, d = CARPORT
+    x1 = max(float(r["x"]) + float(r["w"]) for r in rooms)
+    y0 = min(float(r["y"]) for r in rooms)
+    rooms.append({"name": name, "x": x1, "y": y0, "w": w, "d": d})
+    return True
+
+
 def _shed_low(rects, s) -> float:
     """The low eave line of the whole roof in the shed's frame (one plane for every part)."""
     swap, flip = _shed_frame(s.get("shed_drain", "back"))
@@ -4143,8 +4345,14 @@ def _roof_lines_of(data, s, top, nfl):
         ax_, xs_, _st = _rafter_stations(rect, s, cols)
         grid[ax_] += xs_
     if s.get("roof") == "shed":
+        dzs = [0.0] * len(rects)
+        if int(s.get("minimal") or 0) == 2:
+            rects, dzs, cut_ = _split_level(rects, s, top)
+            out["rects"] = rects
+            if cut_ is not None:
+                out["split"] = cut_
         low_ = _shed_low(rects, s)
-        parts = [_roof_shed(rect, z0, s, cols, lift, pstep, low_) for rect in rects]
+        parts = [_roof_shed(rect, z0 + dz, s, cols, lift, pstep, low_) for rect, dz in zip(rects, dzs)]
     elif s.get("roof") == "thai":
         # ทรงไทย: a steep gable over the walls (a short overhang) and a
         # gentler ปีกนก on both long sides, tucked under its eave
@@ -5388,12 +5596,31 @@ def gable_infill(data, lines=None) -> list:
     under = _dim(s["rafter"]) / cosp + 0.01
     sp = wall_spec(s, True)
     out = []
+    z_top = z0
+
+    def upper_over(f, mx, my):
+        """A room of the floor above stands over this point (its wall goes on up: no roof here)."""
+        if f + 1 >= E["n"]:
+            return False
+        return any(float(r["x"]) - 1e-6 <= mx <= float(r["x"]) + float(r["w"]) + 1e-6 and
+                   float(r["y"]) - 1e-6 <= my <= float(r["y"]) + float(r["d"]) + 1e-6
+                   for r in E["floors"][f + 1]["rooms"])
     for wl in E["walls"]:
-        if wl["floor"] != k or wl["L"] < 0.3:
+        if wl["L"] < 0.3:
             continue
+        f_ = wl["floor"]
+        if f_ != k:
+            # a lower part with its own roof (two buildings joined, owner 5 Dec): its outside walls are
+            # closed up to that roof's rafters the same, where no floor stands over them
+            mx_, my_ = (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2
+            if not wl.get("exterior") or upper_over(f_, mx_, my_):
+                continue
+        z0 = (f_ + 1) * E["H"]
         p0, p1, L = wl["p0"], wl["p1"], wl["L"]
         ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
-        if not wl.get("exterior"):
+        sp_ = lines.get("split")
+        on_cut = bool(sp_) and abs(p0[sp_[0]] - sp_[1]) < 1e-4 and abs(p1[sp_[0]] - sp_[1]) < 1e-4
+        if not wl.get("exterior") and not on_cut:
             # an inside wall only where two roofs meet at a step (the
             # high side of one shed over the other): close the step
             mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
@@ -5411,7 +5638,7 @@ def gable_infill(data, lines=None) -> list:
         prof = []
         for i in range(n_ + 1):
             a = L * i / n_
-            zz = skin_z(c0[0] + ux * a, c0[1] + uy * a, lines["skin"])
+            zz = skin_z(c0[0] + ux * a, c0[1] + uy * a, lines["skin"], z0 if f_ != k else None)
             prof.append((a, (zz - under) if zz is not None else z0))
         if max(zt - z0 for _a, zt in prof) < 0.25:
             continue
@@ -5427,6 +5654,7 @@ def gable_infill(data, lines=None) -> list:
                    for (a, za), (b, zb) in zip(keep, keep[1:]))
         out.append({"p0": c0, "p1": (c0[0] + ux * L, c0[1] + uy * L), "z0": z0,
                     "prof": keep, "t": sp["T"], "area": area, "wall": wl})
+    z0 = z_top
     if s.get("roof") == "shed":
         # ผนังให้เต็ม (owner, 2 Dec «เพิ่มเติมผนังให้เต็ม ด้านบน ด้านหน้า ด้านข้าง»): where the outline has no
         # wall below (a porch, a veranda) the lean-to's high side and sloping sides are closed all the
@@ -6297,10 +6525,14 @@ def soffit_parts(data, lines=None, s=None) -> list:
         # along a face where the upper floor's wall goes on up there is no lower roof — and no soffit
         reach = ov * math.tan(math.radians(max(float(s["pitch"]), 5.0))) + lift_of(s) + 0.6
 
+        # a lean-to rises from its low eave to its high eave: under it, the soffit runs all round — the
+        # high side and both verges too (owner, 5 Dec «อาคารติดกัน 2 หลัง ฝ้าภายนอกไม่เต็ม»)
+        z_top = (max(own) if own else z_e) if s.get("roof") == "shed" else z_e
+
         def covered(c):
             pts = [((c[0] + c[2]) / 2, (c[1] + c[3]) / 2)]
-            zs = [skin_z(x_, y_, lines["skin"]) for x_, y_ in pts]
-            return all(v is not None and v <= z_e + reach for v in zs)
+            zs = [skin_z(x_, y_, lines["skin"], z_e - 0.5) for x_, y_ in pts]
+            return all(v is not None and v <= z_top + reach for v in zs)
         cells = [c for c in cells if covered(c)]
         cells = merge(merge(cells, 0), 1)
         if not cells:
@@ -6376,7 +6608,7 @@ def _soffit_part(data, lines, s, cells, z):
     if sloped:
         # a lean-to: the soffit goes up against the rafters, along the slope
         def zr(x, y):
-            v = skin_z(x, y, lines["skin"])
+            v = skin_z(x, y, lines["skin"], z)
             return (v if v is not None else z + bt + 2 * fh + rdepth) - rdepth
         boards = _UnderRafters(zr, bt + 2 * fh)
         frame = _UnderRafters(zr, bt + 2 * fh)
@@ -6421,7 +6653,7 @@ def _soffit_part(data, lines, s, cells, z):
     fix = _Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
     zinc = {"color": (0.55, 0.57, 0.60)}
     nh = 0
-    for x0, y0, x1, y1 in ([] if sloped else cells):
+    for x0, y0, x1, y1 in cells:
         along_x = (x1 - x0) >= (y1 - y0)
         runners = []
         if along_x:
@@ -6436,7 +6668,17 @@ def _soffit_part(data, lines, s, cells, z):
                 y += 2 * sp if sp < 0.6 else sp
         for pts in runners:
             for (hx, hy) in pts:
-                zr = skin_z(hx, hy, lines.get("skin") or [])
+                zr = skin_z(hx, hy, lines.get("skin") or [], z)
+                if sloped:
+                    # screwed straight up into the rafter: a clip (ตัวยึด) on the runner and a plate
+                    # (เพลทยึด) on the rafter's underside, self-drilling screws (owner, 5 Dec «อุปกรณ์ยึดครบชุด»)
+                    if zr is None:
+                        continue
+                    top = zr - rdepth
+                    fix.box(hx - 0.02, hx + 0.02, hy - 0.012, hy + 0.012, top - 0.020, top - 0.005, zinc)
+                    fix.box(hx - 0.03, hx + 0.03, hy - 0.03, hy + 0.03, top - 0.005, top, zinc)
+                    nh += 1
+                    continue
                 zb = z + bt + 2 * fh
                 if zr is None or zr - rdepth - zb < 0.03:
                     continue
@@ -6445,13 +6687,28 @@ def _soffit_part(data, lines, s, cells, z):
                 fix.box(hx - 0.02, hx + 0.02, hy - 0.012, hy + 0.012, zb, zb + 0.015, zinc)
                 fix.box(hx - 0.03, hx + 0.03, hy - 0.03, hy + 0.03, top - 0.006, top, zinc)
                 nh += 1
-    g = fix.group(f"อุปกรณ์ยึดฝ้าชายคา (สตัดแขวน {nh} จุด)", "roof", "soffit_fix",
+    # the edge angles (ฉากขอบ 25×25 มม.) the boards end on: along the wall and behind the fascia
+    angle = 0.0
+    for x0, y0, x1, y1 in cells:
+        along_x = (x1 - x0) >= (y1 - y0)
+        for e in ((y0, y0 + 0.025) if along_x else (x0, x0 + 0.025), (y1 - 0.025, y1) if along_x else (x1 - 0.025, x1)):
+            if sloped:
+                continue                                 # a lean-to's boards end on the frame's own edge runner
+            if along_x:
+                fix.box(x0, x1, e[0], e[1], z - 0.002, z + 0.025, zinc)
+                angle += x1 - x0
+            else:
+                fix.box(e[0], e[1], y0, y1, z - 0.002, z + 0.025, zinc)
+                angle += y1 - y0
+    g = fix.group(f"อุปกรณ์ยึดฝ้าชายคา ({'ตัวยึดใต้จันทัน' if sloped else 'สตัดแขวน'} {nh} จุด)", "roof", "soffit_fix",
                   "อุปกรณ์ยึดฝ้าชายคา", "IfcFastener")
     out = []
     if g is not None:
         out.append(_tag(g, "roof", "soffit_fix", "อุปกรณ์ยึดฝ้าชายคา",
-                        [("ชนิด", "สตัดเกลียว Ø 6 มม. + ตัวยึดโครงซีลาย + เพลทยึดใต้จันทัน"),
-                         ("จำนวน", f"{nh} จุด"), ("ระยะ", "ไม่เกิน 1.20 ม.")]))
+                        [("ชนิด", "ตัวยึดโครงซีลาย + เพลทยึดใต้จันทัน + สกรูปลายสว่าน (ยึดตรงใต้จันทัน ลาดตามหลังคา)"
+                          if sloped else "สตัดเกลียว Ø 6 มม. + ตัวยึดโครงซีลาย + เพลทยึดใต้จันทัน"),
+                         ("จำนวน", f"{nh} จุด"), ("ระยะ", "ไม่เกิน 1.20 ม."),
+                         ("ฉากขอบ", f"เหล็กฉากชุบสังกะสี 25×25 มม. ยาว {angle:.2f} ม." if angle else "—")]))
     info = [("ชนิด", "ฝ้าชายคาระแนงไม้เทียม เว้นร่อง 5 มม. + มุ้งกันแมลง"),
             ("พื้นที่", f"{area:.2f} ตร.ม."),
             ("ระดับ", "ลาดตามแนวจันทัน ยึดโครงคร่าวใต้จันทันโดยตรง" if sloped else f"{z:+.2f} ม."),
@@ -6478,9 +6735,18 @@ def lift_of(s) -> float:
     return float(prm.get("H", prm.get("D", prm.get("A", 150)))) / 1000.0
 
 
-def skin_z(x, y, skins):
+def skin_z(x, y, skins, above=None):
     """Height of the rafter-top surface at plan point (x, y) (the highest
-    facet over it), or None."""
+    facet over it), or None. With ``above``: the lowest facet at or above
+    that level instead -- a lower roof's own skin where a higher roof's
+    overhang runs over it too (its soffit hangs under its own rafters)."""
+    if above is not None:
+        zs = []
+        for poly in skins:
+            v = skin_z(x, y, [poly])
+            if v is not None and v >= above - 1e-6:
+                zs.append(v)
+        return min(zs) if zs else None
     best = None
     for poly in skins:
         if len(poly) < 3:
@@ -6559,6 +6825,7 @@ def build(data, parts=("structure", "roof")):
     building is generated with its ground floor at z = 0 and the ground at
     −floor_lift, then raised so the ground sits at z = 0 in the model."""
     groups, count = [], {}
+    ensure_carport(data)                                    # มินิมอล ชุดที่ 3: the car port, once
     if "structure" in parts:
         g, c = structure_members(data)
         groups += g
@@ -6759,7 +7026,8 @@ VIEW_KINDS = [
     ("soffit", "ฝ้าชายคา", False), ("soffit_frame", "โครงฝ้าชายคา", False),
     ("eave_gutter", "รางน้ำ", False), ("downspout", "ท่อลงน้ำ", False),
     # every other thing a build makes has its own named layer (owner, 4 Dec «ทุกวัสดุที่มีในโมเดลจะต้องมีเลเยอร์»)
-    ("soffit_fix", "อุปกรณ์ยึดฝ้าชายคา", False), ("gable", "ปิดหน้าจั่ว", False),
+    ("soffit_fix", "อุปกรณ์ยึดฝ้าชายคา", False), ("coffer", "ฝ้าหลุม", False), ("led_cove", "ไฟ LED หลืบฝ้า", False),
+    ("stair_finish", "ผิวบันได", False), ("gable", "ปิดหน้าจั่ว", False),
     ("gable_board", "แผ่นปิดหน้าจั่ว", False), ("infill", "ผนังปิดหน้าจั่ว", False), ("gutter", "รางน้ำตะเข้", False),
     ("sheet", "หลังคาเพิ่มเติม", False), ("band", "คานทับหลัง/เอ็นรัด", True), ("stair_post", "เสาบันได", True),
     ("porch_step", "บันไดขึ้นหน้าบ้าน", False), ("porch_rail", "ราวบันไดหน้าบ้าน", False),

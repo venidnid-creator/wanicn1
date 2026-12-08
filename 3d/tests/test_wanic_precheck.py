@@ -56,6 +56,8 @@ def test_the_button_checks_first_then_calculates(monkeypatch):
     said = []
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: said.append(a[2]))
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: said.append(a[2]))
+    asked = []                                          # ง4: the inventory, then «คำนวณทุกรายการตอนนี้หรือไม่?»
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or QMessageBox.Yes)
     win = MainWindow(defer_extensions=True)
     _KEEP.append(win)
     win.show()

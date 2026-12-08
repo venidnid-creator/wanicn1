@@ -278,6 +278,9 @@ _LINE_KINDS = [
     (("— เสา", "เสา (เขียนอิสระ)"), ("column",)),
     (("ท้องพื้น",), ("slab",)),
     (("— พื้น", "พื้นวางบนดิน", "พื้นชั้นบน", "พื้นสำเร็จรูป"), ("slab",)),
+    (("ผิวบันได",), ("stair_finish",)),
+    (("ฝ้าหลุม",), ("coffer",)),
+    (("ไฟ LED เส้น",), ("led_cove",)),
     (("ราวบันได",), ("stair_rail", "stair")),
     (("บันได",), ("stair", "stair_beam", "stair_post")),
     (("ฝ้าชายคา",), ("soffit", "soffit_frame")),
@@ -938,9 +941,11 @@ def compute(data, gate: bool = False) -> dict:
         area = w * h
         tag = f"{code} {spec['name']} {w:.2f}×{h:.2f} ม."
         ref = "หลักเกณฑ์ 4.2 ข้อ 5.1–5.2"
+        extra = CAT.opening_extras(spec, w, h)
         if spec["frame"] == "alu":
             bill.add(g, f"{tag} — ชุดอลูมิเนียมพร้อมกระจกและอุปกรณ์", cnt, "ชุด",
-                     mat_key=f"{tag} (ชุดอลูมิเนียม)", basis="นับตามแบบ",
+                     mat_key=f"{tag} (ชุดอลูมิเนียม)",
+                     basis="นับตามแบบ" + (f" · {extra}" if extra else ""),
                      ref=ref, note="ราคาวัสดุพร้อมติดตั้งจากการสืบราคา")
             continue
         fl = "2.5.2a" if door else "2.5.2b"
@@ -965,10 +970,16 @@ def compute(data, gate: bool = False) -> dict:
             bill.add(g, f"{tag} — อุปกรณ์ (ลูกบิด กุญแจ บานพับ กันชน)", cnt,
                      "ชุด", mat_key=f"{tag} — อุปกรณ์", lab_code="2.5.4",
                      basis="นับตามแบบ", ref=f"{ref} · ว480 2.5.4")
+        bars = CAT.grid_length(spec, w, h)
+        if bars > 0:
+            bill.add(g, f"{tag} — ลูกฟักกระจก (ซี่ตกแต่ง)", bars * cnt, "ม.",
+                     mat_key=f"{tag} — ลูกฟักกระจก", basis=f"{bars:.2f} ม./ชุด × {cnt}",
+                     ref=f"{ref} · ราคาตลาด")
         if spec["glass"] > 0:
             sqft = area * spec["glass"] * CAT.SQFT_PER_M2
-            bill.add(g, f"{tag} — กระจกใส 5 มม.", sqft * cnt, "ตร.ฟ.",
-                     mat_key="กระจกใส 5 มม.", lab_code="2.5.7",
+            gl = "กระจกฝ้า/ลอนลูกฟูก 5 มม." if spec.get("frost") else "กระจกใส 5 มม."
+            bill.add(g, f"{tag} — {gl}", sqft * cnt, "ตร.ฟ.",
+                     mat_key=gl, lab_code="2.5.7",
                      basis=f"{area * spec['glass']:.2f} ตร.ม. × 10.764 × {cnt}",
                      ref=f"{ref} (กระจกคิดเป็น ตร.ฟ.) · ว480 2.5.7")
 
@@ -1066,6 +1077,11 @@ def compute(data, gate: bool = False) -> dict:
                     L += 2 * ((x1 - x0) + (y1 - y0))
             bill.add(g, name, L, "ม.", mat_key=f"{name} (วัสดุ)", lab_code=lab,
                      basis="รอบห้องที่มีฝ้า", ref="ว480 2.2.5")
+
+    # งานตกแต่งภายใน (core.wanic_interior): ฝ้าหลุม + LED, ผิวบันได — the model's own geometry
+    if s.get("interior", True):
+        from core import wanic_interior as INT
+        INT.bill(E, bill)
 
     # --- 11. Roof --------------------------------------------------------
     g = "roof"

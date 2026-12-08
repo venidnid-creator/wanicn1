@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import math
 import os
+import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -1073,3 +1074,121 @@ def test_boq_follows_the_model_shown(monkeypatch):
     kg = sum(ln["qty"] for ln in res["lines"] if ln["desc"].startswith("เหล็กเสริม"))
     kg_full = sum(ln["qty"] for ln in full["lines"] if ln["desc"].startswith("เหล็กเสริม"))
     assert 0 < kg < kg_full
+
+
+def test_shed_roof_soffit_all_round_and_the_lower_part_closed():
+    """Owner, 5 Dec «ทรงนี้ อาคารติดกัน 2 หลัง ฝ้าภายนอกไม่เต็ม ดำเนินการให้เต็มด้วยครับ พร้อมอุปกรณ์ยึดครบชุด»:
+    a lean-to's soffit runs round the high side and both verges too, the lower building's under its own
+    rafters, with its fixings; the lower building's walls are closed up to its roof."""
+    import pytest
+    d = B.default_data()
+    d["settings"].update(roof="shed", pitch=10.0, overhang=1.0)
+    rooms = [dict(name="ห้องนอน", x=0, y=0, w=4, d=6), dict(name="ห้องนั่งเล่น", x=4, y=0, w=4, d=6),
+             dict(name="ห้องครัว", x=8, y=0, w=4, d=4)]
+    d["floors"] = [{"rooms": rooms}]
+    cells = [c for cs, _z in B.soffit_parts(d) for c in cs]
+    ring = (10.0 * 8.0 + 4.0 * 6.0) - (8.2 * 6.2 + 4.0 * 4.2)    # the eave outline less the walls' outer faces
+    assert sum((c[2] - c[0]) * (c[3] - c[1]) for c in cells) == pytest.approx(ring, abs=0.05)
+    assert any(c[1] == pytest.approx(-1.0) and c[3] == pytest.approx(-0.1) for c in cells)   # the high side
+    d["floors"].append({"rooms": [dict(name="ห้องนอน", x=0, y=0, w=8, d=6)]})
+    lines = B.roof_lines(d)
+    parts = B.soffit_parts(d, lines)
+    assert len(parts) == 2
+    low = min(parts, key=lambda p: p[1])
+    assert any(c[0] <= 8.1 and c[2] == pytest.approx(13.0) and c[1] == pytest.approx(-1.0) for c in low[0])
+    gs = B.soffit_members(d, lines, B.settings_of(d))
+    fix = [g for g in gs if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == "soffit_fix"]
+    assert fix and "ตัวยึดใต้จันทัน" in fix[0].name
+    walls = [w for w in B.gable_infill(d, lines) if w.get("wall") and w["wall"]["floor"] == 0]
+    assert walls and max(zt for w in walls for _a, zt in w["prof"]) < 4.3
+
+
+def _mini(roof):
+    d = B.default_data()
+    d["settings"].update(roof=roof, overhang=0.8)
+    d["floors"] = [{"rooms": [dict(name="ห้องนั่งเล่น", x=0, y=0, w=5, d=4), dict(name="ห้องนอน", x=5, y=0, w=4, d=4),
+                              dict(name="ห้องครัว", x=0, y=4, w=5, d=4), dict(name="ห้องนอน", x=5, y=4, w=4, d=4)]}]
+    return d
+
+
+def test_minimal_roofs_three_sets():
+    """Owner, 6 Dec: 3 minimalist sets — 1 flat lean-to, 2 two levels ≤ 1 m apart, 3 + a car port."""
+    for key in ("mini1", "mini2", "mini3"):
+        assert key in B.ROOF_TYPES
+        s = B.settings_of(_mini(key))
+        assert s["roof"] == "shed" and s["pitch"] <= B.MINI_PITCH and s["tile"] == "R7"
+        assert s["fascia_h"] >= B.MINI_FASCIA
+    one = B.roof_lines(_mini("mini1"))
+    assert len(one["rects"]) == 1
+    d2 = _mini("mini2")
+    two = B.roof_lines(d2)
+    assert len(two["rects"]) == 2 and two["split"] == (1, 4.0)
+    zs = sorted({round(a[2], 3) for a, _b in two["eave"]})
+    assert len(zs) >= 3                                    # the low eave, the upper roof's two
+    step = [w for w in B.gable_infill(d2, two) if w.get("wall") and not w["wall"].get("exterior")]
+    assert step, "the step between the two levels is closed by its wall"
+    # the two planes: the same slope, the upper one up by shed_step (≤ 1.00 m)
+    s2 = B.settings_of(d2)
+    assert 0.0 < s2["shed_step"] <= B.MINI_STEP_MAX
+    d3 = _mini("mini3")
+    assert B.ensure_carport(d3) and not B.ensure_carport(d3)          # once
+    cp = [r for r in d3["floors"][0]["rooms"] if r["name"] == "ที่จอดรถ"]
+    assert cp and cp[0]["x"] == pytest.approx(9.0) and (cp[0]["w"], cp[0]["d"]) == B.CARPORT[1:]
+    assert len(B.roof_lines(d3)["rects"]) == 2                       # the house and the car port, one plane
+
+
+def test_interior_tray_ceiling_led_and_stair_finish_in_model_and_boq():
+    """Owner, 7 Dec: ฝ้าหลุม + LED cove, ผิวบันได — in the model and the bill (the same geometry)."""
+    from core import wanic_interior as I
+    from core import wanic_quantities as Q
+    d = B.default_data()
+    d["floors"] = [{"rooms": _grid2x2(), "openings": [], "stairs": [{"id": "s1", "x": 1.5, "y": 1.5, "dir": 1}]},
+                   {"rooms": _grid2x2(), "openings": [], "stairs": []}]
+    E = B.elements(d)
+    area, led = I.coffer_quantities(E)
+    tr, ri = I.stair_quantities(E)
+    assert area > 0 and led > 0 and tr > 0 and ri > 0
+    groups, count = B.structure_members(d)
+    kinds = {(g.ext or {}).get(B.EXT_KEY, {}).get("kind") for g in groups}
+    assert {"coffer", "led_cove", "stair_finish"} <= kinds
+    res = Q.compute(d)
+    got = {ln["desc"]: ln for ln in res["lines"]}
+    assert got[I.COFFER_TEXT]["net"] == pytest.approx(area) and got[I.LED_TEXT]["net"] == pytest.approx(led)
+    assert got[I.TREAD_TEXT]["group"] == "stair" and got[I.RISER_TEXT]["net"] == pytest.approx(ri)
+    d["settings"]["interior"] = False
+    res = Q.compute(d)
+    assert not any(ln["desc"] == I.COFFER_TEXT for ln in res["lines"])
+
+
+def test_window_catalogue_thirty_sets_arch_and_round_in_3d_and_boq():
+    """Owner, 6 Dec: «เพิ่มเติมในส่วนประตู หน้าต่างให้ผู้ใช้เลือก» — the chart's 30 sets in 7 families,
+    plus an arched and a round window; each builds in 3D and prices in the bill."""
+    from core import wanic_catalog as C
+    from core import wanic_quantities as Q
+    fam = {}
+    for c, sp in C.types_of("window"):
+        if sp.get("family"):
+            fam.setdefault(sp["family"], []).append(c)
+    assert {k: len(v) for k, v in fam.items()} == {
+        "มินิมอล": 5, "คลาสสิก": 5, "ลอฟต์": 5, "คาเฟ่": 3, "บ้านทั่วไป": 5, "ญี่ปุ่น": 4,
+        "ทรอปิคอล": 3, "โค้ง-กลม": 2}
+    for sp in C.OPENING_TYPES.values():
+        sp["name"].encode("cp874")                       # sheet-safe names
+    codes = [c for v in fam.values() for c in v]
+    ops, x = [], 1.0
+    for i, c in enumerate(codes):
+        w = C.OPENING_TYPES[c]["w"]
+        ops.append({"id": f"o{i}", "type": "window", "style": c, "x": x + w / 2, "y": 0.0})
+        x += w + 1.0
+    d = B.default_data()
+    d["floors"] = [{"rooms": [dict(name="ห้องนั่งเล่น", x=0, y=0, w=round(x + 1), d=6)], "openings": ops}]
+    groups, _n = B.structure_members(d)
+    names = [g.name for g in groups if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == "window"]
+    for c in codes:
+        assert any(n.startswith(c + " ") for n in names), c
+    # the muntins and the curved sets in the bill
+    assert C.grid_length(C.OPENING_TYPES["W36"], 0.90, 0.90) == pytest.approx(2 * 0.90 * 2)
+    assert "วงกบกลม" in C.opening_extras(C.OPENING_TYPES["W43"], 0.8, 0.8)
+    lines = Q.compute(d)["lines"]
+    assert any("W36" in ln["desc"] and "ลูกฟักกระจก" in ln["desc"] for ln in lines)
+    assert any("W43" in ln["desc"] and "วงกบกลม" in (ln.get("basis") or "") for ln in lines)

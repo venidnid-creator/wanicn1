@@ -556,3 +556,8 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 ### 4–7 Dec (ง list)
 - Done: estimate on import; layers (all kinds, formwork, rebar, hide/show-all ticks); door edge slots; room palette + furnishing; recalc inventory popup; BOQ from the shown model (incl. ปร.1–4 send); finished road set (3D, report, take-off, KML).
 - Open: road branching (1 start → 2 ends) following the original pins; building items (full soffit on the two-adjoining shed shape, minimalist roofs ×3, door/window style catalogue, interior finishes + BOQ); PCA 1984 (needs the owner's PDF); pre-existing combined-footing test.
+
+### 7–8 Dec (ง list, finished except PCA)
+- Road: 1 start → ends along the original pins (`R.road_network`, J1 junction pins, branches from the main level at the junction); every road in the 3D set / report / KML. Shoulder and layer edges sloped by the template (`fill_hv`, default 1:2); concrete keeps a square edge + crushed-rock shoulder wedge.
+- Building: shed roof of two joined buildings (soffit all round, lower walls closed); minimal roofs mini1–mini3; interior `core/wanic_interior.py` (tray ceiling + LED, stair finishes, BOQ); window catalogue W12–W43 (30-set chart + arch + round; picker by family; 3D muntins / colours / curved frames; BOQ muntin + frosted glass lines).
+- Screenshots in the scratchpad await the owner's «อนุมัติ» before any installer. Open: PCA 1984 (excluded by the owner, needs the PDF).

@@ -888,8 +888,49 @@ def opening_icon(spec, size=96):
         return QRectF(ox + x0 * bw, oy + (1 - y1) * bh, (x1 - x0) * bw, (y1 - y0) * bh)
     alu = spec.get("frame") == "alu"
     frame = QColor("#9AA4AE") if alu else QColor("#7A4E2D")
+    if spec.get("colour") in CAT.COLORS:
+        frame = QColor.fromRgbF(*CAT.COLORS[spec["colour"]])
+        if spec["colour"] == "white":
+            frame = QColor("#D9DCDF")          # a white frame on a white icon
     for x0, y0, x1, y1, what in CAT.opening_sketch(spec):
         r = R(x0, y0, x1, y1)
+        if what in ("arch", "round"):
+            from PySide6.QtGui import QPainterPath
+            path = QPainterPath()
+            if what == "round":
+                path.addEllipse(r)
+            else:
+                rad = r.width() / 2
+                path.moveTo(r.left(), r.bottom())
+                path.lineTo(r.left(), r.top() + rad)
+                path.arcTo(QRectF(r.left(), r.top(), r.width(), 2 * rad), 180, -180)
+                path.lineTo(r.right(), r.bottom())
+                path.closeSubpath()
+            p.fillPath(path, frame)
+            inner = r.adjusted(5, 5, -5, -5)
+            ip = QPainterPath()
+            if what == "round":
+                ip.addEllipse(inner)
+            else:
+                rad = inner.width() / 2
+                ip.moveTo(inner.left(), inner.bottom())
+                ip.lineTo(inner.left(), inner.top() + rad)
+                ip.arcTo(QRectF(inner.left(), inner.top(), inner.width(), 2 * rad), 180, -180)
+                ip.lineTo(inner.right(), inner.bottom())
+                ip.closeSubpath()
+            p.fillPath(ip, QColor("#BFE3F2"))
+            p.setPen(QPen(frame, 2))
+            c = inner.center()
+            p.drawLine(QPointF(c.x(), inner.top()), QPointF(c.x(), inner.bottom()))
+            if what == "round":
+                p.drawLine(QPointF(inner.left(), c.y()), QPointF(inner.right(), c.y()))
+            else:
+                yy = inner.top() + inner.width() / 2
+                p.drawLine(QPointF(inner.left(), yy), QPointF(inner.right(), yy))
+            continue
+        if what == "bar":
+            p.fillRect(r, QColor("#8E969E") if spec.get("colour") == "white" else frame)
+            continue
         if what == "frame":
             p.fillRect(r, frame)
         elif what in ("glass", "fixed"):
@@ -922,8 +963,7 @@ class OpeningPicker(QDialog):
 
     def __init__(self, parent, kind, current=None):
         super().__init__(parent)
-        from PySide6.QtCore import QSize
-        from PySide6.QtWidgets import QScrollArea, QToolButton
+        from PySide6.QtWidgets import QScrollArea
         self.setWindowTitle({"window": "เลือกแบบหน้าต่าง", "door": "เลือกแบบประตู"}
                             .get(kind, "เลือกแบบประตู-หน้าต่าง"))
         self.resize(760, 560)
@@ -938,22 +978,42 @@ class OpeningPicker(QDialog):
         g = QGridLayout(inner)
         types = CAT.types_of(kind) if kind else \
             CAT.types_of("door") + CAT.types_of("window")
-        for i, (code, spec) in enumerate(types):
-            b = QToolButton()
-            b.setIcon(opening_icon(spec, 110))
-            b.setIconSize(QSize(110, 110))
-            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            b.setText(f"{code} {spec['name']}\n{spec['w']:.2f}×{spec['h']:.2f} ม.")
-            b.setMinimumSize(170, 170)
-            b.setCheckable(True)
-            b.setChecked(code == current)
-            b.clicked.connect(lambda _=False, c=code: self._pick(c))
-            g.addWidget(b, i // 4, i % 4)
+        # grouped as the catalogue chart: the standard sets first, then each
+        # family (มินิมอล, คลาสสิก, ลอฟต์ …) under its own heading
+        groups: dict = {}
+        for code, spec in types:
+            groups.setdefault(spec.get("family") or "มาตรฐาน", []).append((code, spec))
+        row = 0
+        for fam, items in groups.items():
+            hd = QLabel(f"<b>{fam}</b> · {len(items)} แบบ")
+            g.addWidget(hd, row, 0, 1, 4)
+            row += 1
+            for i, (code, spec) in enumerate(items):
+                b = self._button(code, spec, current)
+                g.addWidget(b, row + i // 4, i % 4)
+            row += (len(items) + 3) // 4
         area.setWidget(inner)
         lay.addWidget(area, 1)
         bb = QDialogButtonBox(QDialogButtonBox.Cancel)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+
+    def _button(self, code, spec, current):
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QToolButton
+        b = QToolButton()
+        b.setIcon(opening_icon(spec, 110))
+        b.setIconSize(QSize(110, 110))
+        b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        # the family is the heading above; the button shows the set's own name
+        name = spec["name"].split(": ", 1)[-1] if spec.get("family") else spec["name"]
+        b.setText(f"{code} {name}\n{spec['w']:.2f}×{spec['h']:.2f} ม.")
+        b.setToolTip(f"{code} {spec['name']}")
+        b.setMinimumSize(170, 170)
+        b.setCheckable(True)
+        b.setChecked(code == current)
+        b.clicked.connect(lambda _=False, c=code: self._pick(c))
+        return b
 
     def _pick(self, code):
         self.code = code
@@ -6801,7 +6861,7 @@ class BuildingPanel(QWidget):
             self.roof_mode.setCurrentIndex(
                 max(self.roof_mode.findData(s.get("roof_mode", "plan")), 0))
             self.shed_drain.setCurrentIndex(max(self.shed_drain.findData(s.get("shed_drain", "back")), 0))
-            self.shed_drain.setEnabled(s.get("roof") == "shed")
+            self.shed_drain.setEnabled(s.get("roof") == "shed" or s.get("roof") in B.MINIMAL)
             for k, c in self.steel.items():
                 i = c.findText(s[k])
                 c.setCurrentIndex(max(i, 0))

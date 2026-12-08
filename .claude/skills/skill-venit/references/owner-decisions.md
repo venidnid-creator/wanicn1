@@ -111,3 +111,7 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - Doors snap to the left edge, the middle or the right edge of a wall span, by where the user clicks.
 - Rooms are picked from a menu and clicked onto the plan, furnished.
 - The road gets a second set: the finished road with every designed layer, signs, lines, guard rail, start/end and length (also in Google Earth), its own report and take-off.
+- A road runs from one start along the original CL pins to its ends (main line + branches); every road gets the finished set, report and Google Earth.
+- Shoulders and layer edges slope by the standard (the template's side slope); a concrete slab keeps a square edge with a sloped crushed-rock shoulder beside it.
+- Minimal roofs come in 3 sets (flat shed, split-level ≤ 1 m, with a carport); interior finishes (tray ceiling + LED, stair finishes) are in the model and the BOQ.
+- Windows: the user picks from the 30-set chart (7 families) plus arched and round windows; what is picked is what the 3D shows and the BOQ prices.

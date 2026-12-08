@@ -81,3 +81,50 @@ def test_dr_and_ts_sheets_in_the_set():
             pts = [it[1][:2], it[1][2:]] if it[0] == "line" else it[1] if it[0] in ("poly", "fill") else []
             for x, y in pts:
                 assert -1 <= x <= D.PAPER[0] + 1 and -1 <= y <= D.PAPER[1] + 1, sh.code
+
+
+def test_one_start_two_ends_along_the_pins_and_the_sloped_shoulder():
+    """Owner, 7 Dec: «เริ่มจากจุดวงกลม … เริ่มต้น 1 จุด และสิ้นสุด 2 จุด ไล่ไปตามเส้นทางเดิม … เพิ่มค่าพิกัดได้
+    ให้อ้างอิงจากหมุดเดิม» and «ไหล่ทางให้มีสโลบ ตามมาตรฐาน»."""
+    from core import wanic_road_finished as FN
+    rows, num = [], 1
+    cl = [(E0 + 0.0, N0 + 20.0 * k) for k in range(16)]                      # the main line, north 300 m
+    cl += [(E0 + 13.0 + 18.0 * k, N0 + 150.0 + 6.0 * k) for k in range(0, 9)]  # a branch leaving between two pins
+    for x, y in cl:
+        rows.append(f"P{num},{x:.3f},{y:.3f},{100.0 + 0.01 * (y - N0):.3f},CL")
+        num += 1
+    for gx in range(-40, 200, 10):
+        for gy in range(-20, 320, 10):
+            rows.append(f"G{num},{E0 + gx:.3f},{N0 + gy:.3f},{99.6 + 0.01 * gy:.3f},N")
+            num += 1
+    shots = R.parse_points("\n".join(rows))
+    net = R.road_network(shots)
+    assert len(net.branches) == 1 and len(net.ends) == 2
+    assert net.start == pytest.approx((E0, N0)) and net.main[-1] == pytest.approx((E0, N0 + 300.0))
+    assert net.branches[0][-1] == pytest.approx(cl[-1])
+    # it left between P8 (N 140) and P9 (N 160): a pin added on the main line, square to the branch
+    assert net.added and net.added[0][0].startswith("J1 (P8–P9)")
+    q = net.added[0][1]
+    assert q[0] == pytest.approx(E0) and 140.0 < q[1] - N0 < 160.0 and net.branches[0][0] == q
+    assert net.junctions[0][1] == pytest.approx(q[1] - N0, abs=1e-3)
+    # a stray shot beside the road is not an end
+    stray = shots + [R.Shot("X", E0 + 2.5, N0 + 60.0, 100.0, "CL")]
+    assert len(R.road_network(stray).branches) == 1
+    # the sloped edge: asphalt layers widen downwards at the embankment slope; a concrete slab is square with a shoulder wedge
+    tin = R.build_tin(shots)
+    st = R.Settings()
+    an = R.analyse(shots, net.main, R.auto_pvis(tin, net.main), st, tin)
+    sec = an.sections[3]
+    polys = R.layer_polygons(sec.design, st.template(), st.pavement_layers())
+    top_w = polys[0][1][len(polys[0][1]) // 2 - 1][0] - polys[0][1][0][0]
+    low = polys[-1][1]
+    bot_w = low[len(low) // 2][0] - low[-1][0]
+    hv = st.template().fill_hv                         # the embankment's own side slope
+    assert bot_w == pytest.approx(top_w + 2 * hv * st.structure, abs=1e-6)
+    q0 = an.layer_quantities()
+    assert q0[1][2] > q0[0][2]                         # the lower layer's mean width is wider
+    st.pavement = "drr-rc"
+    an = R.analyse(shots, net.main, R.auto_pvis(tin, net.main), st, tin)
+    fr = FN.FinishedRoad(an)
+    assert fr.shoulder_slope and any(n.startswith(f"ไหล่ทางหินคลุก ลาดข้าง 1:{hv:g}") for _l, n, _t, _c in fr.parts)
+    assert any(d.startswith("ไหล่ทางหินคลุก") for _c, d, _q, _u, _n in fr.quantities())

@@ -592,3 +592,61 @@ def test_pavement_design_steps_traffic_by_class_and_design_cbr():
     dlg.info["designer"].setText("ผู้ออกแบบทดสอบ")
     assert "ผู้ออกแบบทดสอบ" in dlg.view.toPlainText()
     assert panel.pave_design["ai"]["classes"]["car"] == 14567 and panel.pave_design["ai"]["cbr_pct"] == 90.0
+
+
+def _y_survey() -> str:
+    """A main road north 300 m and a branch leaving it at N 150 east-north-east (CL pins), the ground around."""
+    E0, N0 = 700000.0, 1400000.0
+    rows, num = [], 1
+    cl = [(E0, N0 + 20.0 * k) for k in range(16)] + [(E0 + 13.0 + 18.0 * k, N0 + 150.0 + 6.0 * k) for k in range(9)]
+    for x, y in cl:
+        rows.append(f"P{num},{x:.3f},{y:.3f},{100.0 + 0.01 * (y - N0):.3f},CL")
+        num += 1
+    for gx in range(-40, 200, 10):
+        for gy in range(-20, 320, 10):
+            rows.append(f"G{num},{E0 + gx:.3f},{N0 + gy:.3f},{99.6 + 0.01 * gy + 0.004 * gx:.3f},N")
+            num += 1
+    return "\n".join(rows)
+
+
+def test_one_start_two_ends_in_the_panel_and_the_finished_road(tmp_path, monkeypatch):
+    """Owner, 7 Dec: 1 start, 2 ends along the CL pins — the main line and a branch, each a finished road."""
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+    from core.scene import Scene
+    from plugins.wanic_road import PavementDesignDialog, RoadPanel
+    from tests.test_wanic_buttons import _App
+
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    pts = tmp_path / "y.csv"
+    pts.write_text(_y_survey(), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(pts), "")))
+    msgs = []
+    for name in ("information", "warning"):
+        monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: msgs.append(a[2])))
+    scene = Scene()
+    app = _App(scene, "wanic_road")
+    panel = RoadPanel(app)
+    panel.import_points()
+    assert len(panel.branches) == 1 and "สายแยก 1" in panel.info.text()
+    assert any("จุดสิ้นสุด 2 จุด" in m and "เพิ่มหมุด J1" in m for m in msgs)
+    panel.save()
+    data = app.document_data(None) if callable(getattr(app, "document_data", None)) else None
+    if data:
+        assert len(data["branches"]) == 1
+    assert panel.analyse() is not None
+    panel.pavement.setCurrentIndex(panel.pavement.findData("drr-rc"))
+    dlg = PavementDesignDialog(panel)
+    for k, v in (("adt", 300), ("width", 6.0), ("heavy_pct", 5), ("cbr", 4)):
+        dlg.f[("rn", k)].setValue(v)
+    dlg.apply_layers()
+    assert panel.analyse() is not None                      # the pavement changed: analysed again
+    roads = panel.finished_roads()
+    assert len(roads) == 2 and roads[1].title == "สายแยก 1"
+    assert roads[1].s0 == pytest.approx(panel.analysis.settings.finished_width / 2.0, abs=0.01)
+    panel.build_finished()
+    names = [g.name for g in scene.groups if (g.ext or {}).get("wanic_road", {}).get("finished")]
+    assert any(n.startswith("สายแยก 1 · ชั้นทาง:") for n in names)
+    assert any("แยกจากสายหลัก" in n for n in names)
+    assert "สายแยก 1" in panel.kml_text() and "สายแยก 1" in panel.export_finished_report()

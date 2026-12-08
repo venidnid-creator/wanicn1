@@ -126,8 +126,14 @@ class FinishedRoad:
     """The finished road's parts: ``parts`` [(layer name, Thai name, triangles, colour)], ``labels``
     [((x, y, z), text)], and what they count (``signs``, ``rails``, ``lines``) for the bill and the report."""
 
-    def __init__(self, an, info=None, step: float = 5.0):
+    def __init__(self, an, info=None, step: float = 5.0, title: str = "", trim0: float = 0.0,
+                 start_text: str = ""):
+        """``title`` names a branch («สายแยก 1»); ``trim0`` starts it that far along its axis (a branch
+        leaves the main line at its centre pin: its own pavement starts past the main line's edge);
+        ``start_text`` replaces «จุดเริ่มต้น» (a branch starts at a junction, not at a start)."""
         self.an = an
+        self.title = title
+        self.start_text = start_text
         self.step = step
         self.fu = RF.Furniture(an, info)
         self.sec = _Sections(an)
@@ -135,7 +141,9 @@ class FinishedRoad:
         self.o = (ox, oy, oz)
         self.s0 = float(an.grade[0][0]) if an.grade else 0.0
         self.s1 = self.s0 + float(an.designed_length or 0.0)
+        self.s0 = min(self.s0 + max(0.0, trim0), self.s1)
         self.parts = []
+        self.shoulder_slope = None    # (thickness, H:V) of the shoulder wedge beside a concrete slab
         self.labels = []
         self.signs = []           # (s, side, kind, label)
         self.rails = []           # (s0, s1, side, why)
@@ -176,19 +184,38 @@ class FinishedRoad:
         layers = self.an.settings.pavement_layers()
         rings = {n: [] for n, _t, _c in layers}
         colours = {n: tuple(c) for n, _t, c in layers}
+        # a concrete slab is cast square against its forms: beside it the shoulder (หินคลุก) is filled to
+        # the slab's top and sloped down at the side slope (owner, 7 Dec «ไหล่ทางให้มีสโลบ ตามมาตรฐาน»)
+        slab = layers[0] if layers and R.rigid_layer(layers[0][0]) else None
+        hv = float(getattr(self.an.settings.template(), "fill_hv", 1.5) or 1.5)
+        wedge = {-1: [], 1: []}
         for s in self._stations():
             got = self.sec.at(s)
             if got is None:
                 for n in rings:
                     rings[n].append(None)
+                for k in wedge:
+                    wedge[k].append(None)
                 continue
             st, design, tpl, _zd, _zg = got
-            for name, outline, _c in R.layer_polygons(design, tpl, layers):
+            for name, outline, _c in R.layer_polygons(design, tpl, layers, hv):
                 rings[name].append([self._p(st, o, z) for o, z in outline])
+                if slab is not None and name == slab[0]:
+                    n2 = len(outline) // 2
+                    t = slab[1]
+                    for side, (o, z) in ((-1, outline[0]), (1, outline[n2 - 1])):
+                        tri = [(o, z), (o, z - t), (o + side * t * hv, z - t)]
+                        wedge[side].append([self._p(st, a, b) for a, b in (tri if side > 0 else tri[::-1])])
         for name, _t, _c in layers:
             tris = _loft(rings[name])
             if tris:
                 self.parts.append(("ชั้นทาง", f"ชั้นทาง: {name}", tris, colours[name]))
+        if slab is not None:
+            tris = _loft(wedge[-1]) + _loft(wedge[1])
+            if tris:
+                self.shoulder_slope = (slab[1], hv)
+                self.parts.append(("ชั้นทาง", f"ไหล่ทางหินคลุก ลาดข้าง 1:{hv:g} (ข้างแผ่นคอนกรีต)", tris,
+                                   (0.62, 0.60, 0.55)))
 
     # -- the lines on the pavement (ทถ-3-110) --------------------------------------------------------
     def _strip(self, a, b, off, colour, label, key):
@@ -333,8 +360,10 @@ class FinishedRoad:
     # -- the start and the end -----------------------------------------------------------------------
     def _ends(self):
         L = self.s1 - self.s0
-        for s, text, colour in ((self.s0, f"จุดเริ่มต้น {A.format_station(self.s0, 3)}", START_GREEN),
-                                (self.s1, f"จุดสิ้นสุด {A.format_station(self.s1, 3)} · ระยะทาง {L:,.2f} ม.",
+        t = f"{self.title} " if self.title else ""
+        for s, text, colour in ((self.s0, self.start_text or f"{t}จุดเริ่มต้น {A.format_station(self.s0, 3)}",
+                                 START_GREEN),
+                                (self.s1, f"{t}จุดสิ้นสุด {A.format_station(self.s1, 3)} · ระยะทาง {L:,.2f} ม.",
                                  END_RED)):
             got = self._top(s, 0.0)
             if got is None:
@@ -353,8 +382,12 @@ class FinishedRoad:
         L = self.s1 - self.s0
         out = []
         w = float(an.settings.finished_width)
+        hv = float(getattr(an.settings.template(), "fill_hv", 1.5) or 1.5)
+        depth = 0.0
         for i, (name, t, _c) in enumerate(an.settings.pavement_layers()):
-            ww = w + 2 * (t * 1.5) * i                        # the lower layers spread 1:1.5 each side
+            # the sloped edge (R.layer_polygons, «ไหล่ทางให้มีสโลบ»): the mean width at the layer's mid-depth
+            ww = w if R.rigid_layer(name) else w + 2.0 * hv * (depth + t / 2.0)
+            depth += t
             if i == 0 and R.pavement_kind(an.settings.pavement) == "concrete":
                 out.append(("งานผิวทาง", f"{name} หนา {t:.2f} ม.", round(w * L, 2), "ตร.ม.",
                             f"กว้าง {w:.2f} ม. × ยาว {L:,.2f} ม. (คิดเป็นพื้นที่ตามความหนาที่ออกแบบ)"))
@@ -363,6 +396,11 @@ class FinishedRoad:
             else:
                 out.append(("งานชั้นทาง", f"{name} หนา {t:.2f} ม.", round(ww * L * t, 3), "ลบ.ม.",
                             f"กว้างเฉลี่ย {ww:.2f} ม. × หนา {t:.2f} ม. × ยาว {L:,.2f} ม. (บดอัดแน่น)"))
+        if self.shoulder_slope:
+            t, hv = self.shoulder_slope
+            out.append(("งานชั้นทาง", f"ไหล่ทางหินคลุก ลาดข้าง 1:{hv:g} ข้างแผ่นคอนกรีต (2 ข้าง)",
+                        round(2 * 0.5 * t * t * hv * L, 3), "ลบ.ม.",
+                        f"2 × ½ × {t:.2f} × {t * hv:.2f} × {L:,.2f} (บดอัดแน่น)"))
         a = (self.lines["edge"] + self.lines["centre_solid"] + self.lines["centre_broken"]) * LINE_W
         out.append(("งานเครื่องหมายจราจร", "เส้นจราจร สีเทอร์โมพลาสติกสะท้อนแสง กว้าง 10 ซม.", round(a, 2), "ตร.ม.",
                     f"เส้นขอบทาง {self.lines['edge']:,.1f} ม. · เส้นแบ่งทิศทางทึบ {self.lines['centre_solid']:,.1f} ม. · "
@@ -401,10 +439,13 @@ class FinishedRoad:
                "table{border-collapse:collapse;width:100%;margin:6px 0 14px}td,th{border:1px solid #888;padding:3px 6px}"
                "th{background:#e8eef7}h1{font-size:20pt}h2{font-size:17pt;margin-top:16px}")
         return (f"<html><head><meta charset='utf-8'><style>{css}</style></head><body>"
-                f"<h1>รายงานถนนที่สร้างเสร็จ (ชุดที่ 2) — {R._esc(project)}</h1>"
+                f"<h1>รายงานถนนที่สร้างเสร็จ (ชุดที่ 2){' — ' + R._esc(self.title) if self.title else ''} — {R._esc(project)}</h1>"
                 f"<p>จุดเริ่มต้น {A.format_station(self.s0, 3)} · จุดสิ้นสุด {A.format_station(self.s1, 3)} · "
                 f"ระยะทาง <b>{L:,.2f} ม.</b> · ผิวจราจรกว้าง {an.settings.width:.2f} ม. ไหล่ทางข้างละ "
-                f"{an.settings.shoulder:.2f} ม.</p>"
+                f"{an.settings.shoulder:.2f} ม. · ขอบไหล่ทางและข้างชั้นทางลาด 1:"
+                f"{float(getattr(an.settings.template(), 'fill_hv', 1.5) or 1.5):g} (ตั้ง:ราบ) ต่อเนื่องกับลาดคันทาง"
+                + (" (แผ่นคอนกรีตขอบตั้งตามแบบหล่อ ข้างแผ่นถมไหล่ทางหินคลุกลาด)" if self.shoulder_slope else "")
+                + "</p>"
                 "<h2>1. โครงสร้างชั้นทางที่ก่อสร้าง (ตามผลการออกแบบ)</h2>"
                 f"<table><tr><th>ชั้นทาง (บนลงล่าง)</th><th>หนา (ม.)</th></tr>{lay}</table>"
                 "<h2>2. ปริมาณงาน (ถอดแบบตามหลักเกณฑ์กรมบัญชีกลาง)</h2>"
@@ -433,7 +474,7 @@ class FinishedRoad:
             lat, lon = R.utm_to_wgs84(p[0] + ox, p[1] + oy, zone, datum)
             return f"{lon:.8f},{lat:.8f},{p[2] + oz:.3f}"
         L = self.s1 - self.s0
-        out = [f"<Folder><name>ถนนที่สร้างเสร็จ 3 มิติ — ระยะทาง {L:,.2f} ม.</name><open>1</open>",
+        out = [f"<Folder><name>ถนนที่สร้างเสร็จ 3 มิติ{' — ' + self.title if self.title else ''} — ระยะทาง {L:,.2f} ม.</name><open>1</open>",
                f"<description>ระยะทาง {L:,.2f} ม. · จาก {A.format_station(self.s0, 3)} ถึง "
                f"{A.format_station(self.s1, 3)}</description>",
                '<Style id="pave"><LineStyle><width>0</width></LineStyle><PolyStyle><color>ffc8c8c8</color></PolyStyle></Style>',

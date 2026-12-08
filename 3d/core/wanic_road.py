@@ -257,6 +257,223 @@ def centerline_from_codes(shots: list[Shot], codes=CL_CODES) -> list[Point]:
     return clean
 
 
+
+# -- 2a'. one start, several ends: the road network along the original pins --------------
+# owner, 7 Dec: «จะต้องเริ่มจากจุดวงกลม มีเริ่มต้น และสิ้นสุด … วงกลมอยู่ 3 จุด หมายถึง มีจุดเริ่มต้น 1 จุด และ
+# สิ้นสุด 2 จุด ไล่ไปตามเส้นทางเดิม โดยยึดค่าพิกัดที่ได้มา … สามารถเพิ่มค่าพิกัดได้ ให้อ้างอิงจากหมุดเดิม»
+
+_START_RE = re.compile(r"(START|BEGIN|BOP|POB|SOP|BOR|เริ่ม)", re.I)
+
+
+@dataclass
+class RoadNetwork:
+    main: list                     # the main axis, start -> the farthest end
+    branches: list                 # [axis] each from its junction pin on the main line to its end
+    start: Optional[Point] = None
+    ends: list = field(default_factory=list)
+    junctions: list = field(default_factory=list)   # (point, station on the main line)
+    added: list = field(default_factory=list)       # (name, point, from_pin) pins added on the line
+
+    @property
+    def axes(self) -> list:
+        return [self.main] + list(self.branches)
+
+
+def _mst(pts: list) -> list:
+    """Prim's minimum spanning tree over the pins: the adjacency lists. The
+    road runs pin to nearest pin, so the tree is the surveyed line."""
+    n = len(pts)
+    adj = [[] for _ in range(n)]
+    best = [math.inf] * n
+    frm = [-1] * n
+    used = [False] * n
+    best[0] = 0.0
+    for _ in range(n):
+        u = min((i for i in range(n) if not used[i]), key=lambda i: best[i])
+        used[u] = True
+        if frm[u] >= 0:
+            adj[u].append(frm[u])
+            adj[frm[u]].append(u)
+        for v in range(n):
+            if not used[v]:
+                d = math.dist(pts[u], pts[v])
+                if d < best[v]:
+                    best[v], frm[v] = d, u
+    return adj
+
+
+def _untangle(adj: list, pts: list) -> list:
+    """No zigzag through a pin beside the line: a pin whose two tree neighbours lie at an acute angle from
+    it and near each other (the first pin of a branch, shot between two pins of the main line) is not
+    on the line -- the neighbours are joined directly and the pin hangs off the nearer one."""
+    for _ in range(len(pts)):
+        changed = False
+        for v in range(len(pts)):
+            nb = adj[v]
+            for i in range(len(nb)):
+                for j in range(i + 1, len(nb)):
+                    a, b = nb[i], nb[j]
+                    va = (pts[a][0] - pts[v][0], pts[a][1] - pts[v][1])
+                    vb = (pts[b][0] - pts[v][0], pts[b][1] - pts[v][1])
+                    da, db = math.hypot(*va), math.hypot(*vb)
+                    if da < 1e-9 or db < 1e-9:
+                        continue
+                    cos = (va[0] * vb[0] + va[1] * vb[1]) / (da * db)
+                    if cos > 0.0 and math.dist(pts[a], pts[b]) <= 1.5 * max(da, db):
+                        far, near = (b, a) if db >= da else (a, b)
+                        adj[v].remove(far)
+                        adj[far].remove(v)
+                        adj[near].append(far)
+                        adj[far].append(near)
+                        changed = True
+                        break
+                if changed:
+                    break
+            if changed:
+                break
+        if not changed:
+            break
+    return adj
+
+
+def _tree_path(adj: list, pts: list, a: int):
+    """Distances along the tree from pin ``a`` and the parent of each pin."""
+    dist = {a: 0.0}
+    par = {a: -1}
+    stack = [a]
+    while stack:
+        u = stack.pop()
+        for v in adj[u]:
+            if v not in dist:
+                dist[v] = dist[u] + math.dist(pts[u], pts[v])
+                par[v] = u
+                stack.append(v)
+    return dist, par
+
+
+def _walk(par: dict, b: int) -> list:
+    out = [b]
+    while par[out[-1]] >= 0:
+        out.append(par[out[-1]])
+    return out[::-1]
+
+
+def road_network(shots: list[Shot], codes=CL_CODES, min_branch: float = 15.0) -> RoadNetwork:
+    """The centreline pins as a road with one start and one or more ends.
+
+    The pins are joined pin to nearest pin (a minimum spanning tree), so the
+    line follows the survey and never jumps across. Its leaves are the ends
+    of the road (the circles on the owner's sketch): the start is the pin
+    coded START/BOP/POB/SOP when there is one, else the lowest-numbered
+    leaf, else the leaf farthest from the centre. The main line runs from
+    the start along the pins, at every fork the way that turns least (the
+    through road), to its end; every other end longer
+    than ``min_branch`` is a branch, starting at the pin where it leaves the
+    main line. Where that pin is not on the main line's own pins (a branch
+    leaving between two main pins), a pin is added on the main line,
+    square to the branch's first pin, and named after the two pins it lies
+    between -- referenced to the original pins, as the owner asked. Shorter
+    spurs (a stray shot beside the road) stay out. With two ends it is the
+    one road of ``centerline_from_codes``."""
+    cl = [s for s in shots if is_cl(s.code, codes)]
+    single = centerline_from_codes(shots, codes)
+    if len(cl) < 4:
+        return RoadNetwork(single, [], single[0] if single else None, single[-1:] if single else [])
+    pts, names, seen = [], [], set()
+    for s in cl:
+        k = (round(s.e, 6), round(s.n, 6))
+        if k not in seen:
+            seen.add(k)
+            pts.append((s.e, s.n))
+            names.append(s)
+    adj = _untangle(_mst(pts), pts)
+    leaves = [i for i in range(len(pts)) if len(adj[i]) == 1]
+    if len(leaves) <= 2:
+        return RoadNetwork(single, [], single[0] if single else None, single[-1:] if single else [])
+    flagged = [i for i in leaves if _START_RE.search(names[i].code or "") or _START_RE.search(names[i].name or "")]
+    keys = {i: _name_key(names[i].name) for i in leaves}
+    if flagged:
+        start = flagged[0]
+    elif all(keys[i] is not None for i in leaves):
+        start = min(leaves, key=lambda i: keys[i])
+    else:
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+        start = max(leaves, key=lambda i: math.dist(pts[i], (cx, cy)))
+    dist, par = _tree_path(adj, pts, start)
+    # the main line: from the start, at every fork the way that turns least (the through road; a branch
+    # leaves it at an angle) -- the one with the farther end when two turn alike within 10°
+    main_idx = [start]
+    while True:
+        u = main_idx[-1]
+        nxt = [v for v in adj[u] if v not in main_idx]
+        if not nxt:
+            break
+        if len(nxt) > 1 and len(main_idx) >= 2:
+            p0 = pts[main_idx[-2]]
+
+            def turn(v):
+                a1 = math.atan2(pts[u][1] - p0[1], pts[u][0] - p0[0])
+                a2 = math.atan2(pts[v][1] - pts[u][1], pts[v][0] - pts[u][0])
+                return abs((a2 - a1 + math.pi) % (2 * math.pi) - math.pi)
+
+            def reach(v):
+                sub, _p = _tree_path([[w for w in adj[i] if w != u] for i in range(len(adj))], pts, v)
+                return max(sub.values())
+            nxt.sort(key=lambda v: (round(math.degrees(turn(v)) / 10.0), -reach(v)))
+        main_idx.append(nxt[0])
+    far = main_idx[-1]
+    on_main = set(main_idx)
+    branches, ends, junctions, added = [], [pts[far]], [], []
+    main = [pts[i] for i in main_idx]
+    for leaf in sorted((i for i in leaves if i not in (start, far)), key=lambda i: -dist[i]):
+        path = _walk(par, leaf)                   # start ... junction ... leaf
+        j = max(k for k, i in enumerate(path) if i in on_main)
+        idx = path[j:]
+        length = sum(math.dist(pts[a], pts[b]) for a, b in zip(idx, idx[1:]))
+        if length < min_branch:
+            continue
+        jpin = pts[idx[0]]
+        branch = [pts[i] for i in idx]
+        # the branch leaves the main line where its first pin squares onto it
+        # (between two main pins) -- a pin added there, unless that is the pin itself
+        p1 = branch[1]
+        mi = main.index(jpin)
+        best = None
+        for a, b in zip(main[max(0, mi - 1):mi + 1], main[max(0, mi - 1) + 1:mi + 2]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L2 = dx * dx + dy * dy
+            if L2 < 1e-12:
+                continue
+            t = ((p1[0] - a[0]) * dx + (p1[1] - a[1]) * dy) / L2
+            if 0.05 < t < 0.95:
+                q = (a[0] + t * dx, a[1] + t * dy)
+                d = math.dist(q, p1)
+                if best is None or d < best[0]:
+                    best = (d, q, a, b)
+        if best is not None and best[0] < math.dist(jpin, p1) - 0.5:
+            _d, q, a, b = best
+            ins = main.index(b)
+            main.insert(ins, q)
+            na = names[pts.index(a)].name
+            nb = names[pts.index(b)].name
+            added.append((f"J{len(added) + 1} ({na}–{nb})", q, (na, nb)))
+            branch[0] = q
+            jpin = q
+        branches.append(branch)
+        ends.append(branch[-1])
+        junctions.append(jpin)
+    # stations of the junctions on the main line (as it now stands, with added pins)
+    js = []
+    for q in junctions:
+        s = 0.0
+        for a, b in zip(main, main[1:]):
+            if a == q:
+                break
+            s += math.dist(a, b)
+        js.append((q, round(s, 3)))
+    return RoadNetwork(main, branches, pts[start], ends, js, added)
+
 # -- 2b. the axis from the PI stakes ------------------------------------------------------
 
 _PI_RE = re.compile(r"^PI[-_.]?(\d*)(?:[-_.]?([ERT])[=:]?(\d+(?:\.\d+)?))?$")
@@ -1095,7 +1312,14 @@ class Analysis:
         the top layer's area m² as the fifth item."""
         w = self.settings.finished_width
         L = self.designed_length
-        return [(n, t, w, t * w * L, w * L) for n, t, _c in self.settings.pavement_layers()]
+        hv = float(getattr(self.settings.template(), "fill_hv", 1.5) or 1.5)
+        out, depth = [], 0.0
+        for n, t, _c in self.settings.pavement_layers():
+            # the sloped edge (layer_polygons): the layer's mean width, a concrete slab cast square
+            wm = w if rigid_layer(n) else w + 2.0 * hv * (depth + t / 2.0)
+            out.append((n, t, wm, t * wm * L, w * L))
+            depth += t
+        return out
 
     @property
     def length(self) -> float:
@@ -1134,7 +1358,12 @@ def formation(design: list, template: P.Template, total: float) -> list:
     return left + [mid[0]] + inner + [mid[-1]] + right
 
 
-def layer_polygons(design: list, template: P.Template, layers: list) -> list:
+def rigid_layer(name: str) -> bool:
+    """A concrete slab (cast against side forms: its edge is square, not sloped)."""
+    return "คอนกรีตเสริมเหล็ก" in str(name) or "JRCP" in str(name)
+
+
+def layer_polygons(design: list, template: P.Template, layers: list, edge_hv=None) -> list:
     """Each pavement layer across the finished width as a closed outline
     of (offset, z), top layer first, with its colour: ``[(name, pts, colour)]``."""
     top = template.top(0.0)
@@ -1143,12 +1372,24 @@ def layer_polygons(design: list, template: P.Template, layers: list) -> list:
     for o, z in design:
         if lo - 1e-9 <= o <= hi + 1e-9 and (not surface or abs(o - surface[-1][0]) > 1e-9):
             surface.append((o, z))
+    # owner, 7 Dec «ไหล่ทางให้มีสโลบ ตามมาตรฐาน»: the layers' outer faces are not vertical -- each layer
+    # widens downwards at the embankment's side slope (ทล./ทช. typical section: ลาดข้างชั้นทาง = ลาดคันทาง,
+    # 1:1.5 H:V unless set), so the shoulder edge runs on into the side slope as one face
+    hv = float(edge_hv if edge_hv is not None else (getattr(template, "fill_hv", 1.5) or 1.5))
     out = []
     depth = 0.0
+
+    def line(d, square):
+        pts = [(o, z - d) for o, z in surface]
+        if len(pts) >= 2 and not square:
+            pts[0] = (pts[0][0] - d * hv, pts[0][1])
+            pts[-1] = (pts[-1][0] + d * hv, pts[-1][1])
+        return pts
     for name, t, colour in layers:
-        upper = [(o, z - depth) for o, z in surface]
+        sq = rigid_layer(name)                   # a concrete slab is cast against forms: square edges
+        upper = line(depth, sq)
         depth += t
-        lower = [(o, z - depth) for o, z in surface]
+        lower = line(depth, sq)
         out.append((name, upper + list(reversed(lower)), colour))
     return out
 

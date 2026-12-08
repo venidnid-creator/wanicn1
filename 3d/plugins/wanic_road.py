@@ -1048,6 +1048,8 @@ class RoadPanel(QWidget):
                 "pavement": self.pavement.currentData(),
                 "grid": self.grid.currentIndex(), "place": self._place,
                 "layers": [[n, t] for n, t, _c in self.layer_rows()]}
+        if getattr(self, "branches", None):
+            data["branches"] = [[list(p) for p in b] for b in self.branches]
         if getattr(self, "pave_design", None):
             data["pave_design"] = self.pave_design
         if getattr(self, "slope_design", None):
@@ -1071,6 +1073,7 @@ class RoadPanel(QWidget):
         self.shots = [R.Shot(str(n), float(e), float(no), float(z), str(c))
                       for n, e, no, z, c in data.get("shots", [])]
         self.axis = [tuple(p) for p in data.get("axis", [])]
+        self.branches = [[tuple(p) for p in b] for b in data.get("branches", [])]
         self.pis, self.pi_curves = [], []
         if data.get("pis"):
             al = R.alignment_from_pis(R.stakes_of(data["pis"]))
@@ -1107,6 +1110,10 @@ class RoadPanel(QWidget):
             text += f" · แนวทางยาว {A.polyline_length(self.axis):,.3f} ม."
             if self.pis:
                 text += f" (ออกแบบผ่านหมุด PI {sum(1 for s in self.pis if s.kind == 'PI')} หมุด)"
+            brs = getattr(self, "branches", None) or []
+            if brs:
+                text += (f" · สายแยก {len(brs)} สาย (จุดสิ้นสุด {len(brs) + 1} จุด) ยาวรวม "
+                         f"{sum(A.polyline_length(b) for b in brs):,.3f} ม.")
         self.info.setText(text + (f"<br>{extra}" if extra else ""))
         if hasattr(self, "place"):
             self._show_place()
@@ -1138,7 +1145,7 @@ class RoadPanel(QWidget):
             QMessageBox.warning(self, TITLE, str(e))
             return
         self.analysis = None
-        self.axis = R.centerline_from_codes(self.shots, self._codes())
+        net = self._network()
         self.pis, self.pi_curves = [], []
         pi_notes = []
         if len(R.pi_stakes(self.shots)) >= 3:
@@ -1161,8 +1168,67 @@ class RoadPanel(QWidget):
                          "ใช้ได้ตามปกติ แต่ควรตั้งเลขจุดใหม่เพื่ออ้างอิงได้ถูกจุด")
         if self.pis:
             notes.append(self._pi_summary(pi_notes))
+        if net.branches:
+            notes.append(self._network_summary(net))
         if notes:
             QMessageBox.information(self, TITLE, "\n\n".join(notes))
+
+    def _network(self):
+        """The axis from the CL pins as a road with one start and its ends (R.road_network): the main line
+        is ``self.axis``, every other end a branch from its junction on it (owner, 7 Dec: «1 จุดเริ่มต้น
+        สิ้นสุด 2 จุด ไล่ไปตามเส้นทางเดิม»)."""
+        net = R.road_network(self.shots, self._codes())
+        self.axis = net.main
+        self.branches = net.branches
+        self.network = net
+        return net
+
+    def _network_summary(self, net) -> str:
+        lines = [f"แนวทางมีจุดเริ่มต้น 1 จุด และจุดสิ้นสุด {len(net.ends)} จุด (ไล่ตามหมุด CL เดิม):",
+                 f"  • สายหลัก: ยาว {A.polyline_length(net.main):,.3f} ม."]
+        for k, (b, (_q, js)) in enumerate(zip(net.branches, net.junctions), 1):
+            lines.append(f"  • สายแยก {k}: แยกที่ {A.format_station(js, 3)} ของสายหลัก · ยาว "
+                         f"{A.polyline_length(b):,.3f} ม.")
+        for name, (e, n), _src in net.added:
+            lines.append(f"  • เพิ่มหมุด {name}: E {e:,.3f} N {n:,.3f} — อยู่บนแนวระหว่างหมุดเดิม 2 หมุด "
+                         "ตั้งฉากกับสายแยก")
+        return "\n".join(lines)
+
+    def branch_analyses(self) -> list:
+        """[(analysis, title, junction station)] of every branch, with the main design: the grade starts
+        at the main line's design level at the junction, then follows the ground (R.auto_pvis)."""
+        main = getattr(self, "analysis", None)
+        brs = getattr(self, "branches", None) or []
+        if main is None or not brs:
+            return []
+        from core import wanic_road_finished as RFN
+        secs = RFN._Sections(main)
+        tin = main.tin
+        out = []
+        for k, b in enumerate(brs, 1):
+            if len(b) < 2:
+                continue
+            q = b[0]
+            js, best = 0.0, None
+            acc = 0.0
+            for a, c in zip(main.axis, main.axis[1:]):
+                dx, dy = c[0] - a[0], c[1] - a[1]
+                L2 = dx * dx + dy * dy or 1e-12
+                t = max(0.0, min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L2))
+                d = math.dist(q, (a[0] + t * dx, a[1] + t * dy))
+                if best is None or d < best:
+                    best, js = d, acc + t * math.sqrt(L2)
+                acc += math.sqrt(L2)
+            pv = R.auto_pvis(tin, b)
+            got = secs.at(js)
+            if pv and got is not None:
+                pv[0] = (0.0, round(float(got[3]), 3), 0.0)
+            try:
+                an = R.analyse(self.shots, b, pv, self.settings(), tin=tin)
+            except ValueError:
+                continue
+            out.append((an, f"สายแยก {k}", js))
+        return out
 
     def _design_through_pis(self, stakes=None) -> list:
         """Set the axis from the PI stakes (from the shots unless given);
@@ -1218,7 +1284,7 @@ class RoadPanel(QWidget):
         if not getattr(self, "_before_fit", None):
             return
         self.shots, self._before_fit = self._before_fit, None
-        self.axis = R.centerline_from_codes(self.shots, self._codes())
+        self._network()
         self.pis, self.pi_curves = [], []
         self.analysis = None
         self.undo_fit.setVisible(False)
@@ -1227,11 +1293,12 @@ class RoadPanel(QWidget):
         self._flash("คืนค่าจุด CL ตามที่สำรวจแล้ว")
 
     def axis_from_codes(self):
-        axis = R.centerline_from_codes(self.shots, self._codes())
-        if len(axis) < 2:
+        net = R.road_network(self.shots, self._codes())
+        if len(net.main) < 2:
             QMessageBox.information(self, TITLE, "ไม่พบจุดที่มีรหัสศูนย์กลางทางอย่างน้อย 2 จุด")
             return
-        self.axis = axis
+        self._network()
+        self.analysis = None
         self.pis, self.pi_curves = [], []
         self.save()
         self._report()
@@ -1351,13 +1418,25 @@ class RoadPanel(QWidget):
     def kml_text(self) -> str:
         zone, datum = self._zone_datum()
         doc = R.kml_document(self.axis, self.settings(), zone, datum, self.analysis, self.shots, self._place)
-        fr = self.finished_road()
-        if fr is not None:                               # owner, 7 Dec: the 3D road, its start, end and length
+        for fr in self.finished_roads():                 # owner, 7 Dec: the 3D road, its start, ends and length
             try:
                 doc = doc.replace("</Document></kml>", fr.kml_folder(zone, datum) + "</Document></kml>")
             except Exception:                            # noqa: BLE001 - the design's KML stands alone
                 pass
         return doc
+
+    def finished_roads(self) -> list:
+        """The main line's finished road and each branch's (from its junction, past the main line's edge)."""
+        fr = self.finished_road()
+        if fr is None:
+            return []
+        from core import wanic_road_finished as RFN
+        out = [fr]
+        half = self.analysis.settings.finished_width / 2.0
+        for an, title, js in self.branch_analyses():
+            out.append(RFN.FinishedRoad(an, title=title, trim0=half,
+                                        start_text=f"{title} แยกจากสายหลัก {A.format_station(js, 3)}"))
+        return out
 
     def finished_road(self):
         """The finished road (core.wanic_road_finished) of the analysed design — None before «6. สรุปการออกแบบ»."""
@@ -1388,19 +1467,25 @@ class RoadPanel(QWidget):
         from core.mesh import Mesh
         from core.textlabel import TextLabel
         from PySide6.QtGui import QVector3D as _V
-        fr = RFN.FinishedRoad(an)
+        roads = self.finished_roads() or [RFN.FinishedRoad(an)]
+        fr = roads[0]
         cmds = [DeleteGroupCommand(g) for g in list(self.app.scene.groups)
                 if ((getattr(g, "ext", None) or {}).get(KEY) or {}).get("finished")]
-        for layer, name, tris, colour in fr.parts:
+        parts = [(r.title, p) for r in roads for p in r.parts]
+        for title, (layer, name, tris, colour) in parts:
+            if not name.startswith(layer):
+                name = f"{layer}: {name}"
+            if title and title not in name:
+                name = f"{title} · {name}"
             mesh = Mesh()
             pos = np.asarray([c for t in tris for c in t], dtype=np.float64)
             n = len(tris)
             mesh.add_faces_bulk(pos, np.full(n, 3, dtype=np.int64), np.ones(n, dtype=np.int64), None)
-            g = Group(mesh, name=f"{layer}: {name}" if not name.startswith(layer) else name)
+            g = Group(mesh, name=name)
             g.material = {"color": colour}
-            g.ext = {KEY: {"origin": list(an.origin), "finished": True, "layer": layer}}
+            g.ext = {KEY: {"origin": list(an.origin), "finished": True, "layer": layer, "line": title or "สายหลัก"}}
             cmds.append(InsertGroupCommand(g))
-        for (x, y, z), text in fr.labels:
+        for (x, y, z), text in [lb for r in roads for lb in r.labels]:
             cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 1.5), text)))
         self.app.viewport.history.execute(CompoundCommand(cmds))
         nfy = getattr(self.app.viewport, "notify_scene_changed", None)
@@ -1408,9 +1493,13 @@ class RoadPanel(QWidget):
             nfy()
         self.app.viewport.update()
         self.finished = fr
-        rl = sum(b - a for a, b, _s, _w in fr.rails)
-        self._flash(f"ถนนที่สร้างเสร็จ: {len(an.settings.pavement_layers())} ชั้นทาง · ป้าย {len(fr.signs)} ชุด · "
-                    f"หลักนำทาง {len(fr.guides)} ต้น · ราวกันอันตราย {rl:,.1f} ม. · ระยะทาง {fr.s1 - fr.s0:,.2f} ม.")
+        self.finished_all = roads
+        rl = sum(b - a for r in roads for a, b, _s, _w in r.rails)
+        more = (f" · สายแยก {len(roads) - 1} สาย ยาวรวม {sum(r.s1 - r.s0 for r in roads[1:]):,.2f} ม."
+                if len(roads) > 1 else "")
+        self._flash(f"ถนนที่สร้างเสร็จ: {len(an.settings.pavement_layers())} ชั้นทาง · "
+                    f"ป้าย {sum(len(r.signs) for r in roads)} ชุด · หลักนำทาง {sum(len(r.guides) for r in roads)} ต้น · "
+                    f"ราวกันอันตราย {rl:,.1f} ม. · ระยะทาง {fr.s1 - fr.s0:,.2f} ม.{more}")
         return fr
 
     def export_finished_report(self):
@@ -1420,13 +1509,18 @@ class RoadPanel(QWidget):
             QMessageBox.warning(self, TITLE, "ยังไม่มีผลวิเคราะห์ หรือยังไม่มี «6. สรุปการออกแบบ» — "
                                 "กด «🔍 วิเคราะห์» และออกแบบความหนาโครงสร้างทางก่อน")
             return None
+        html = fr.report_html(self._place or "")
+        for br in self.finished_roads()[1:]:                # each branch: its own chapter, the same report
+            body = br.report_html(self._place or "")
+            body = body[body.index("<body>") + 6:body.rindex("</body>")]
+            html = html.replace("</body></html>", "<hr style='page-break-before:always'>" + body + "</body></html>")
         if os.environ.get("WANIC_OFFLINE"):
-            return fr.report_html(self._place or "")
+            return html
         path, _ = QFileDialog.getSaveFileName(self, "บันทึกรายงานถนนที่สร้างเสร็จ", "รายงานถนนที่สร้างเสร็จ.html",
                                               "HTML (*.html)")
         if not path:
             return None
-        Path(path).write_text(fr.report_html(self._place or ""), encoding="utf-8")
+        Path(path).write_text(html, encoding="utf-8")
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
