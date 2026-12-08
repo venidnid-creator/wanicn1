@@ -1283,9 +1283,13 @@ def stair_layout(st, s) -> dict:
             ld.append(((L1, -w / 2), (L1 + ldp, w / 2)))
             fl.append(((L1 + ldp / 2, sv * w / 2), (0.0, sv), n2, n1 * R_))
         else:
+            # ขั้นเหลื่อม (owner, 8 Dec «ท้องบันไดทะลุกัน»): the upper flight's first riser one going in on
+            # the landing — each flight's soffit meets the landing's soffit on its own line, the two never
+            # cross under the landing's edge; the landing one going deeper so the turn keeps its full depth
+            ldp += g
             far = sv * (w + STAIR_GAP + w / 2)
             ld.append(((L1, min(-sv * w / 2, far)), (L1 + ldp, max(-sv * w / 2, far))))
-            fl.append(((L1, sv * (w + STAIR_GAP)), (-1.0, 0.0), n2, n1 * R_))
+            fl.append(((L1 + g, sv * (w + STAIR_GAP)), (-1.0, 0.0), n2, n1 * R_))
     # the footprint in local coordinates
     rs, ts = [], []
     for (r0, t0), (dr, dt), k, _z in fl:

@@ -42,6 +42,13 @@ def test_turn_side():
     assert left["flights"][1]["d"] == (0.0, 1.0) and right["flights"][1]["d"] == (0.0, -1.0)
     u = B.stair_layout({"x": 0, "y": 0, "dir": 0, "type": "U"}, s)
     assert u["flights"][1]["d"][0] == -1.0
+    # owner 8 Dec «ท้องบันไดทะลุกัน»: the upper flight starts one going in on the landing — the two soffits
+    # meet the landing's soffit on their own lines, never crossing under its edge; the turn keeps its depth
+    f1, f2 = u["flights"]
+    top1 = f1["p0"][0] + f1["L"]
+    assert abs(f2["p0"][0] - (top1 + u["g"])) < 1e-9
+    xs = [q[0] for q in u["landings"][0]["pts"]]
+    assert abs(min(xs) - top1) < 1e-9 and max(xs) - f2["p0"][0] >= u["w"] - 1e-9
 
 
 def test_plan_model_and_boq():
