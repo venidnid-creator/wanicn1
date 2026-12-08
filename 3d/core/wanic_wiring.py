@@ -98,6 +98,78 @@ def _merge(iv):
     return out
 
 
+def _indoor_path(E, k, a, b) -> list:
+    """[(x, y)] from ``a`` to ``b`` in plan, every leg along x or y and inside the rooms of floor ``k``:
+    straight (x then y, or y then x) when that stays indoors, else room to room through the middles
+    of the walls they share."""
+    rects = [(float(r["x"]), float(r["y"]), float(r["x"]) + float(r["w"]), float(r["y"]) + float(r["d"]))
+             for r in (E["floors"][k]["rooms"] if k < len(E["floors"]) else [])]
+    tol = 0.05
+
+    def inside(x, y):
+        return any(r[0] - tol <= x <= r[2] + tol and r[1] - tol <= y <= r[3] + tol for r in rects)
+
+    def leg_in(p, q):
+        n = max(2, int(math.dist(p, q) / 0.25) + 1)
+        return all(inside(p[0] + (q[0] - p[0]) * i / n, p[1] + (q[1] - p[1]) * i / n) for i in range(n + 1))
+
+    def manhattan(p, q):
+        for c in ((q[0], p[1]), (p[0], q[1])):
+            if leg_in(p, c) and leg_in(c, q):
+                return [p, c, q]
+        return None
+    if not rects:
+        return [a, (b[0], a[1]), b]
+    m = manhattan(a, b)
+    if m:
+        return m
+
+    def room_of(p):
+        return next((i for i, r in enumerate(rects)
+                     if r[0] - tol <= p[0] <= r[2] + tol and r[1] - tol <= p[1] <= r[3] + tol), None)
+
+    def shared(i, j):
+        r, s = rects[i], rects[j]
+        if abs(r[2] - s[0]) < tol or abs(s[2] - r[0]) < tol:
+            x = r[2] if abs(r[2] - s[0]) < tol else r[0]
+            lo, hi = max(r[1], s[1]), min(r[3], s[3])
+            return (x, (lo + hi) / 2) if hi - lo > 0.3 else None
+        if abs(r[3] - s[1]) < tol or abs(s[3] - r[1]) < tol:
+            y = r[3] if abs(r[3] - s[1]) < tol else r[1]
+            lo, hi = max(r[0], s[0]), min(r[2], s[2])
+            return ((lo + hi) / 2, y) if hi - lo > 0.3 else None
+        return None
+    i0, i1 = room_of(a), room_of(b)
+    if i0 is None or i1 is None:
+        return [a, (b[0], a[1]), b]
+    prev, todo = {i0: None}, [i0]
+    while todo:
+        i = todo.pop(0)
+        if i == i1:
+            break
+        for j in range(len(rects)):
+            if j not in prev and shared(i, j):
+                prev[j] = i
+                todo.append(j)
+    if i1 not in prev:
+        return [a, (b[0], a[1]), b]
+    chain = [i1]
+    while prev[chain[-1]] is not None:
+        chain.append(prev[chain[-1]])
+    chain.reverse()
+    pts = [a] + [shared(i, j) for i, j in zip(chain, chain[1:])] + [b]
+    out = [a]
+    for p, q in zip(pts, pts[1:]):
+        c = (q[0], p[1]) if abs(p[1] - q[1]) > 1e-9 and abs(p[0] - q[0]) > 1e-9 else None
+        # within one room any x-then-y path stays in it; the joints sit on its walls
+        if c is not None and not (leg_in(p, c) and leg_in(c, q)):
+            c = (p[0], q[1])
+        if c is not None:
+            out.append(c)
+        out.append(q)
+    return out
+
+
 def layout(data, E=None) -> dict:
     """The whole wiring: {"segs": [(p, q, room name, use)], "jboxes": [(x, y, z, nx, ny, room)],
     "length": m of conduit, "light_m", "power_m" (conduit carrying each circuit kind), "clips",
@@ -212,7 +284,10 @@ def layout(data, E=None) -> dict:
             pts = [(px, py, ptop), (px, py, z_from)]
             if k != prec["floor"]:
                 pts.append((px, py, zv))
-            pts += [(ex, py, zv), (ex, ey, zv), (ex, ey, zt)]
+            # in the ceiling void through the rooms — never across open air (an L or U building's
+            # courtyard, owner 8 Dec «สายอะไรก็ไม่รู้»)
+            pts += [(x_, y_, zv) for x_, y_ in _indoor_path(E, k, (px, py), (ex, ey))[1:]]
+            pts += [(ex, ey, zt)]
             for p, q in zip(pts, pts[1:]):
                 if math.dist(p, q) > 1e-6:
                     add(p, q, "main")

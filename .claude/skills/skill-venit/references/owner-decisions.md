@@ -131,3 +131,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 8 Dec «เมื่อย้ายห้องให้ลบออกได้เลยครับ»: a moved room's leftover furniture/fixtures are deleted, not moved along; the roof list must keep the minimal choice (never show หมาแหงน).
 - 8 Dec «แก้ไขความโปร่งใส ให้เป็นแบบใส่เครื่องหมายถูก»: transparency is switched by a tick box; ticked = as clear as the footing in the rebar view (bars seen inside).
 - 8 Dec «ท้องบันไดทะลุกัน»: U stair flights staggered one tread at the landing, soffits never cross.
+- 8 Dec: fixtures only in ห้องนอน(ใหญ่) ห้องน้ำ ห้องอาบน้ำ ห้องครัว ห้องประชุม ห้องรับประทานอาหาร ห้องนั่งเล่น ห้องทำงาน ห้องซักล้าง ห้องพระ; every other room empty; a stair room holds only the stair; furniture never blocks doors/windows; wood treads on the concrete; U stair = picture 2 (upper flight soffit down to the landing soffit, one line) — no stagger.

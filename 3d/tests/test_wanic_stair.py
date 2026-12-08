@@ -42,13 +42,18 @@ def test_turn_side():
     assert left["flights"][1]["d"] == (0.0, 1.0) and right["flights"][1]["d"] == (0.0, -1.0)
     u = B.stair_layout({"x": 0, "y": 0, "dir": 0, "type": "U"}, s)
     assert u["flights"][1]["d"][0] == -1.0
-    # owner 8 Dec «ท้องบันไดทะลุกัน»: the upper flight starts one going in on the landing — the two soffits
-    # meet the landing's soffit on their own lines, never crossing under its edge; the turn keeps its depth
+    # owner 8 Dec (picture 2): the upper flight starts at the landing's edge and sits on it — its concrete
+    # from the landing's soffit up to the floor above, never lifted over its wood treads
     f1, f2 = u["flights"]
-    top1 = f1["p0"][0] + f1["L"]
-    assert abs(f2["p0"][0] - (top1 + u["g"])) < 1e-9
-    xs = [q[0] for q in u["landings"][0]["pts"]]
-    assert abs(min(xs) - top1) < 1e-9 and max(xs) - f2["p0"][0] >= u["w"] - 1e-9
+    assert abs(f2["p0"][0] - (f1["p0"][0] + f1["L"])) < 1e-9
+    tl = B.landing_t(u, float(s["stair_t"]))
+    zs = []
+    for g in B.stair_members({"x": 0, "y": 0, "dir": 0, "type": "U"}, s, 0.0)[:2]:
+        z = [v.position[2] if not callable(getattr(v.position, "z", None)) else v.position.z()
+             for v in g.mesh.vertices]
+        zs.append((min(z), max(z)))
+    assert abs(zs[0][0]) < 1e-6 and abs(zs[0][1] - u["landings"][0]["z"]) < 1e-3
+    assert abs(zs[1][0] - (u["landings"][0]["z"] - tl)) < 2e-3 and abs(zs[1][1] - u["H"]) < 2e-3
 
 
 def test_plan_model_and_boq():

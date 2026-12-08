@@ -510,6 +510,8 @@ def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> l
     [(code, x, y, dir)] from the room's corner. Each set only in its own room type —
     beds only in a bedroom, the office set only in an office … (owner, 27 Nov)."""
     n = str(name or "")
+    if not holds_fixtures(n):                        # a hall, corridor, balcony, store …: left empty
+        return []
     pl = _Placer(w, d, openings, wall)
     quiet = _quiet_sides(pl)
     if n.startswith("ห้องนอน"):
@@ -517,6 +519,13 @@ def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> l
         bed = "BED" if big else "BED1"
         head = quiet[0]
         p = pl.place(bed, (head,) + tuple(sd for sd in quiet if sd != head), clear=0.6, tall=True)
+        if not p:
+            # every wall has a door or a window: the bed's head under a window (low, its sill above),
+            # still clear of every door's way in
+            p = pl.place(bed, quiet, clear=0.6, tall=False)
+        if not p and big:
+            bed = "BED1"
+            p = pl.place(bed, quiet, clear=0.6, tall=False)
         if p:
             _n, bw, _bd, _z, _h = DECOR[bed]
             for sgn in (-1, 1):                      # the bedside tables each side of the head
@@ -698,10 +707,20 @@ def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> l
     return []
 
 
-#: the room types that get a furniture set by ``furnish``
-FURNISHED = ("ห้องนอน", "ห้องครัว", "ห้องอาบน้ำ", "ห้องทำงาน", "ห้องประชุม", "ห้องสันทนาการ", "ห้องต้อนรับ", "ล็อบบี้",
-             "โถงต้อนรับ", "ห้องนั่งเล่น", "ห้องรับแขก", "ห้องรับประทานอาหาร", "ห้องอาหาร", "ห้องพระ",
-             "ห้องเก็บของ", "ที่จอดรถ", "โรงจอดรถ", "ระเบียง")
+#: the room types that hold fixtures and furniture at all (owner, 8 Dec «ห้องที่มีอุปกรณ์ได้ มี ห้องนอน
+#: ห้องน้ำ ห้องอาบน้ำ ห้องครัว ห้องประชุม ห้องรับประทานอาหาร ห้องนั่งเล่น ห้องนอนใหญ่ ห้องทำงาน ห้องซักล้าง
+#: ห้องพระ ที่เหลือต้องเป็นห้องโล่ง ๆ ไม่มีอะไรวาง») — every other room (stair, hall, corridor, balcony,
+#: store, car park …) is left empty
+FIXTURE_ROOMS = ("ห้องนอน", "ห้องน้ำ", "ห้องอาบน้ำ", "ห้องครัว", "ห้องประชุม", "ห้องรับประทานอาหาร",
+                 "ห้องอาหาร", "ห้องนั่งเล่น", "ห้องทำงาน", "ห้องซักล้าง", "ซักล้าง", "ห้องพระ")
+#: the room types that get a furniture set by ``furnish`` (the bathrooms have their own layout)
+FURNISHED = ("ห้องนอน", "ห้องครัว", "ห้องอาบน้ำ", "ห้องทำงาน", "ห้องประชุม", "ห้องนั่งเล่น",
+             "ห้องรับประทานอาหาร", "ห้องอาหาร", "ห้องพระ")
+
+
+def holds_fixtures(name) -> bool:
+    """A room of this name may hold fixtures/furniture (``FIXTURE_ROOMS``); the rest stay empty."""
+    return str(name or "").strip().startswith(FIXTURE_ROOMS)
 
 #: The fittings «ชุดห้องน้ำมาตรฐาน» puts into a bathroom, with where along
 #: the room (fractions of w, d) each goes.

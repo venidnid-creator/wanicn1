@@ -868,6 +868,39 @@ def test_moving_a_room_removes_what_it_left_behind_and_the_minimal_roof_stays(qa
     assert "minimal" not in B.settings_of(dict(B.default_data(), settings=dict(B.DEFAULT_SETTINGS, roof="hip", minimal=2)))
 
 
+def test_only_the_living_rooms_hold_furniture_and_the_stair_room_has_the_stair_alone():
+    """owner 8 Dec: «ห้องที่มีอุปกรณ์ได้ มี ห้องนอน ห้องน้ำ ห้องอาบน้ำ ห้องครัว ห้องประชุม ห้องรับประทานอาหาร
+    ห้องนั่งเล่น ห้องนอนใหญ่ ห้องทำงาน ห้องซักล้าง ห้องพระ ที่เหลือต้องเป็นห้องโล่ง ๆ» · «ห้องบันไดจะมีแต่บันได»
+    · furniture never over a door's way in · the conduit never across open air."""
+    from core import wanic_catalog as CAT
+    from core import wanic_wiring as WR
+    for n in ("ระเบียง", "ทางเดิน", "ห้องเก็บของ", "ที่จอดรถ", "บันได", "ห้องสันทนาการ", "ห้องต้อนรับ"):
+        assert CAT.furnish(n, 5, 5) == [] and not CAT.holds_fixtures(n)
+    for n in ("ห้องนอน", "ห้องนอนใหญ่", "ห้องน้ำ", "ห้องอาบน้ำ", "ห้องครัว", "ห้องประชุม", "ห้องรับประทานอาหาร",
+              "ห้องนั่งเล่น", "ห้องทำงาน", "ห้องซักล้าง", "ห้องพระ"):
+        assert CAT.holds_fixtures(n)
+    # a bedroom with a door or window on every wall still gets its bed, clear of the doors
+    ops = [("door", 2.5, 0.0, 0.9), ("door", 2.5, 5.0, 0.9), ("door", 5.0, 2.5, 0.9), ("window", 0.0, 2.5, 1.2)]
+    assert any(c == "BED" for c, *_ in CAT.furnish("ห้องนอน", 5, 5, ops))
+    f = {"rooms": [dict(id="r1", name="บันได", x=0, y=0, w=5, d=5), dict(id="r2", name="ห้องนอน", x=0, y=5, w=5, d=5),
+                   dict(id="r3", name="ระเบียง", x=5, y=5, w=2, d=5), dict(id="r4", name="ห้องโถง", x=0, y=10, w=5, d=5)],
+         "openings": [dict(id="o1", type="door", x=2.5, y=5.0)],
+         "fixtures": [dict(id="x1", type="SOF", x=2.5, y=2.5, dir=0), dict(id="x2", type="BED", x=1.5, y=8.0, dir=0),
+                      dict(id="x3", type="WR", x=2.5, y=5.5, dir=0), dict(id="x4", type="OCH", x=6.0, y=7.0, dir=0),
+                      dict(id="x5", type="TB", x=2.5, y=12.5, dir=0), dict(id="x6", type="BED", x=9.0, y=9.0, dir=0)]}
+    s = B.settings_of(B.default_data())
+    kept = [x["id"] for x in B.fixtures_in_use(f, [dict(id="s1", x=2.5, y=2.5)], s)]
+    assert kept == ["x2"]
+    # the conduit of an L building goes room to room, never across the courtyard
+    E = {"floors": [{"rooms": [dict(x=0, y=0, w=3, d=10), dict(x=3, y=7, w=10, d=3)]}]}
+    path = WR._indoor_path(E, 0, (1.0, 1.0), (12.0, 8.5))
+    for p, q in zip(path, path[1:]):
+        assert p[0] == q[0] or p[1] == q[1]
+        for i in range(11):
+            x, y = p[0] + (q[0] - p[0]) * i / 10, p[1] + (q[1] - p[1]) * i / 10
+            assert (x <= 3.05) or (y >= 6.95), (p, q)
+
+
 def test_added_pieces_go_into_the_calculation_and_the_bill():
     """owner 30 Nov: buttons to add a wall, beam, column, roof, footing — in the calculation, priced,
     «สร้างเพิ่มเติม» in the BOQ."""

@@ -6201,6 +6201,7 @@ class BuildingPanel(QWidget):
                 f["openings"] = [o for o in f.get("openings") or [] if o.get("id") not in ids]
         f.setdefault("openings", []).append(op)
         self._write(d)
+        self.refit_rooms_at(op["x"], op["y"])
         if clash and ans == "keep":
             self.status.setText("⚠ วางซ้อนกับ " + ", ".join(
                 B.opening_name(o, s) for o in clash) + " — คลิกขวาที่ชิ้นที่ไม่ใช้เพื่อลบออก")
@@ -6350,19 +6351,34 @@ class BuildingPanel(QWidget):
         self._write(d)
         return fid
 
-    def fill_standard_sets(self, relayout=False, only=None):
+    def fill_standard_sets(self, relayout=False, only=None, refit=False):
         """Lay out every bathroom on this floor by its size (shower or
         freestanding bath, WC, one or two basins, mirror, rail, drain …) and
         put a sink into every kitchen — rooms that have no fittings yet, or
-        every bathroom again when ``relayout``."""
+        every bathroom again when ``relayout``. ``refit``: the room ``only`` laid out again (a door or
+        window was put in, a stair placed) — its set kept clear of them; a stair room, or a room
+        that takes no fixtures (owner, 8 Dec), is emptied."""
         d = self.data()
         f = d["floors"][self.floor]
         fx = f.setdefault("fixtures", [])
         added = 0
+        removed = 0
         for rm in f.get("rooms") or []:
             if only is not None and rm.get("id") != only:
                 continue
             name = rm.get("name") or ""
+            rx0, ry0 = float(rm["x"]), float(rm["y"])
+            rx1, ry1 = rx0 + float(rm["w"]), ry0 + float(rm["d"])
+            stair_in = any(rx0 - 1e-6 <= float(st_.get("x", 1e9)) <= rx1 + 1e-6
+                           and ry0 - 1e-6 <= float(st_.get("y", 1e9)) <= ry1 + 1e-6
+                           for st_ in f.get("stairs") or [])
+            if stair_in or not CAT.holds_fixtures(name):
+                # the stair alone in its room · a hall, corridor, balcony … left empty
+                keep = [it for it in fx if not (rx0 + 1e-6 < float(it["x"]) < rx1 - 1e-6
+                                                and ry0 + 1e-6 < float(it["y"]) < ry1 - 1e-6)]
+                removed += len(fx) - len(keep)
+                fx[:] = keep
+                continue
             bath = name.startswith("ห้องน้ำ")
             bed = name.startswith(CAT.FURNISHED)       # bedrooms, offices, meeting, recreation, reception …
             kit = True if (bath or bed) else [("WM", 0.20, 0.85)] \
@@ -6375,7 +6391,7 @@ class BuildingPanel(QWidget):
             def inside(it):
                 return x0 <= it["x"] <= x0 + w and y0 <= it["y"] <= y0 + dd
             if any(inside(it) for it in fx):
-                if not (relayout and bath):
+                if not ((relayout and bath) or refit):
                     continue
                 fx[:] = [it for it in fx if not inside(it)]
             if bed:                                   # its own set, clear of its doors and windows
@@ -6409,13 +6425,28 @@ class BuildingPanel(QWidget):
                            "x": B._r(x0 + w * fu), "y": B._r(y0 + dd * fv),
                            "dir": 0})
                 added += 1
-        if added:
+        if added or removed:
             self._write(d)
+        if refit:
+            return added
         self.status.setText(f"วางสุขภัณฑ์และเฟอร์นิเจอร์ชุดมาตรฐาน {added} ชิ้น (ตามประเภทห้อง หลบประตู-หน้าต่าง)"
                             if added else
                             "ไม่มีห้องที่ยังว่าง (ตั้งชื่อห้อง เช่น «ห้องน้ำ» «ห้องนอน» «ห้องทำงาน» «ห้องประชุม» "
                             "«ห้องสันทนาการ» «ห้องต้อนรับ» «ห้องครัว»)")
         return added
+
+    def refit_rooms_at(self, x, y, tol=0.06):
+        """The rooms at/around (x, y) laid out again (owner, 8 Dec): their sets clear of a door or window
+        just put in, a room a stair was put into emptied but for the stair."""
+        if getattr(self, "auto_furnish", None) is not None and not self.auto_furnish.isChecked():
+            return
+        for rm in list(self.rooms()):
+            x0, y0 = float(rm["x"]), float(rm["y"])
+            if x0 - tol <= x <= x0 + float(rm["w"]) + tol and y0 - tol <= y <= y0 + float(rm["d"]) + tol:
+                try:
+                    self.fill_standard_sets(only=rm["id"], refit=True)
+                except Exception:                            # noqa: BLE001 - the room keeps its set
+                    pass
 
     def room_pictures(self, save_dir=None):
         """ภาพ 3 มิติการจัดวาง: every bathroom / bedroom / kitchen of this
@@ -6492,6 +6523,7 @@ class BuildingPanel(QWidget):
             {"id": sid, "x": round(x / (g / 2)) * (g / 2),
              "y": round(y / (g / 2)) * (g / 2), "dir": 1})
         self._write(d)
+        self.refit_rooms_at(f["stairs"][-1]["x"], f["stairs"][-1]["y"], tol=0.0)
         n, L, _H = B.stair_geometry({}, d["settings"])
         if len(B.stacked(d)[0]) < 2 and not B.settings_of(d).get("stair_w"):
             self.status.setText("อาคาร 1 ชั้น: ค่าเริ่มต้นความกว้างบันได = 0 จึงไม่สร้างบันไดนี้ "
@@ -6516,6 +6548,8 @@ class BuildingPanel(QWidget):
             if st["id"] == sid:
                 st["x"], st["y"] = x, y
         self._write(d)
+        if str(sid).startswith("s"):
+            self.refit_rooms_at(x, y, tol=0.0)
 
     def _with_item(self, iid, fn):
         d = self.data()

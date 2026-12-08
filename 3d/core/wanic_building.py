@@ -561,6 +561,75 @@ def drop_left_behind(floor: dict, rooms: list) -> int:
     return n
 
 
+def _fixture_box(fx):
+    """(x0, y0, x1, y1, tall) of a fixture/furniture piece in plan, from the catalogue's size."""
+    from core import wanic_catalog as CAT
+    code = fx.get("type")
+    if code in CAT.DECOR:
+        _n, pw, pd, z0, ph = CAT.DECOR[code]
+    elif code in CAT.SANITARY:
+        _n, _i, _r, pw, pd, z0, ph = CAT.SANITARY[code]
+    else:
+        return None
+    if int(fx.get("dir", 0) or 0) % 2:
+        pw, pd = pd, pw
+    x, y = float(fx.get("x", 0.0)), float(fx.get("y", 0.0))
+    return (x - pw / 2, y - pd / 2, x + pw / 2, y + pd / 2, z0 + ph > 1.0 and z0 < 1.0)
+
+
+def fixtures_in_use(floor: dict, stairs: list, s: dict) -> list:
+    """The fixtures and furniture of a floor that the model shows (owner, 8 Dec «อุปกรณ์เกินมาเยอะ»):
+    · only in the room types of ``CAT.FIXTURE_ROOMS`` — the rest are left empty;
+    · none in a stair room — the room a stair stands in (or named «บันได…») holds the stair alone;
+    · no furniture over a door's way in (its width + 0.30 m, 1.00 m each side of the wall) nor a tall
+      piece in front of a window (0.60 m) — the sanitary ware keeps its own bathroom layout."""
+    from core import wanic_catalog as CAT
+    rooms = floor.get("rooms") or []
+    open_rooms = [(float(r["x"]), float(r["y"]), float(r["x"]) + float(r["w"]), float(r["y"]) + float(r["d"]))
+                  for r in rooms if CAT.holds_fixtures(r.get("name"))]
+    stair_rooms = []
+    for rm in rooms:
+        x0, y0 = float(rm["x"]), float(rm["y"])
+        x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
+        held = str(rm.get("name") or "").startswith(("บันได", "โถงบันได", "ห้องบันได", "ช่องบันได"))
+        for st in stairs or []:
+            if x0 - 1e-6 <= float(st.get("x", 1e9)) <= x1 + 1e-6 and y0 - 1e-6 <= float(st.get("y", 1e9)) <= y1 + 1e-6:
+                held = True
+        if held:
+            stair_rooms.append((x0, y0, x1, y1))
+    ways = []
+    for op in floor.get("openings") or []:
+        try:
+            w, _h, _sill = opening_size(op, s)
+        except Exception:                                   # noqa: BLE001 - an odd opening: no way kept
+            continue
+        ox, oy = float(op.get("x", 0.0)), float(op.get("y", 0.0))
+        door = op.get("type", "door") == "door"
+        half, deep = w / 2 + (0.15 if door else 0.05), (1.00 if door else 0.60)
+        # along which wall: the room edge it stands on
+        horiz = any(abs(oy - float(r["y"])) < 0.06 or abs(oy - float(r["y"]) - float(r["d"])) < 0.06
+                    for r in rooms if float(r["x"]) - 0.06 <= ox <= float(r["x"]) + float(r["w"]) + 0.06)
+        box = (ox - half, oy - deep, ox + half, oy + deep) if horiz else (ox - deep, oy - half, ox + deep, oy + half)
+        ways.append((box, door))
+    out = []
+    for fx in floor.get("fixtures") or []:
+        x, y = float(fx.get("x", 0.0)), float(fx.get("y", 0.0))
+        if any(a - 1e-6 <= x <= c + 1e-6 and b - 1e-6 <= y <= d_ + 1e-6 for a, b, c, d_ in stair_rooms):
+            continue
+        # only in the rooms that take fixtures — a piece in a hall, a corridor, on a balcony or in no
+        # room at all is not shown (on a shared wall line it belongs to the room that takes it)
+        if rooms and not any(a - 1e-6 <= x <= c + 1e-6 and b - 1e-6 <= y <= d_ + 1e-6 for a, b, c, d_ in open_rooms):
+            continue
+        if fx.get("type") in CAT.FURNITURE:
+            fb = _fixture_box(fx)
+            if fb is not None and any(
+                    (door or fb[4]) and fb[0] < bx[2] - 0.02 and bx[0] < fb[2] - 0.02
+                    and fb[1] < bx[3] - 0.02 and bx[1] < fb[3] - 0.02 for bx, door in ways):
+                continue
+        out.append(fx)
+    return out
+
+
 def stored_settings(data) -> dict:
     """The settings to keep in the document: every default filled in and the rules of the roof applied,
     but the user's own roof choice kept as chosen — a minimal house stays «มินิมอล ชุดที่ n» in the file and
@@ -840,7 +909,7 @@ def elements(data) -> dict:
             mine = [dict(st_, id=f"{st_.get('id', 's')}~{k}", inherited=True) for st_ in below]
         for stp in mine:
             E["stairs"].append({"floor": k, "st": stp})
-        for fx in f.get("fixtures") or []:
+        for fx in fixtures_in_use(f, [stp for stp in mine], s):
             E["fixtures"].append({"floor": k, "fx": fx})
         # จุดไฟฟ้าที่วางเอง (owner, 3 Dec — from the PDF's plans): lights, switches, sockets, ACs, the consumer unit
         for el in f.get("elec") or []:
@@ -1283,13 +1352,11 @@ def stair_layout(st, s) -> dict:
             ld.append(((L1, -w / 2), (L1 + ldp, w / 2)))
             fl.append(((L1 + ldp / 2, sv * w / 2), (0.0, sv), n2, n1 * R_))
         else:
-            # ขั้นเหลื่อม (owner, 8 Dec «ท้องบันไดทะลุกัน»): the upper flight's first riser one going in on
-            # the landing — each flight's soffit meets the landing's soffit on its own line, the two never
-            # cross under the landing's edge; the landing one going deeper so the turn keeps its full depth
-            ldp += g
+            # both flights' soffits meet the landing's soffit on one line at its inner edge (owner, 8 Dec,
+            # picture 2 — the upper flight starts right at the landing's edge)
             far = sv * (w + STAIR_GAP + w / 2)
             ld.append(((L1, min(-sv * w / 2, far)), (L1 + ldp, max(-sv * w / 2, far))))
-            fl.append(((L1 + g, sv * (w + STAIR_GAP)), (-1.0, 0.0), n2, n1 * R_))
+            fl.append(((L1, sv * (w + STAIR_GAP)), (-1.0, 0.0), n2, n1 * R_))
     # the footprint in local coordinates
     rs, ts = [], []
     for (r0, t0), (dr, dt), k, _z in fl:
@@ -3044,11 +3111,14 @@ def stair_members(stp, s, z, cols=None) -> list:
     for i, f in enumerate(lay["flights"]):
         (x, y), (dx, dy) = f["p0"], f["d"]
         nx, ny = dy, -dx
-        w, zz = f["w"], z + f["z0"]
-        path = [(x - nx * w / 2, y - ny * w / 2, zz), (x + nx * w / 2, y + ny * w / 2, zz)]
         last = i == len(lay["flights"]) - 1
         fill = dict(d=_mm(tl) if f["z0"] > 1e-6 else 0.0,     # on a landing: full down to its soffit
                     tl=0.0 if last else _mm(tl))               # into a landing: level with its soffit
+        # the profile is anchored at its bottom-left: a flight that runs on down to the landing's soffit
+        # starts that much lower (owner, 8 Dec — the upper flight sat 1 landing thickness too high, its
+        # concrete over the wood treads and its soffit short of the landing's)
+        w, zz = f["w"], z + f["z0"] - fill["d"] / 1000.0
+        path = [(x - nx * w / 2, y - ny * w / 2, zz), (x + nx * w / 2, y + ny * w / 2, zz)]
         out.append(_member("structure", "stair", "บันได คสล.", "stair",
                            dict(L=_mm(f["L"]), H=_mm(f["n"] * lay["R"]), n=f["n"], t=_mm(t), **fill), path,
                            anchor="bl", ifc="IfcStair",
