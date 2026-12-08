@@ -1355,3 +1355,33 @@ def test_the_car_port_calculated_cut_three_cars_and_the_summary_of_buildings():
     assert rows[-1][3] == pytest.approx(rows[0][3] + rows[1][3])
     assert "รวมทุกอาคาร" in Q.parts_summary_csv(rows)
     assert T.parts_summary_xlsx_bytes(rows)[:2] == b"PK"
+
+
+def test_the_car_port_in_keeping_with_the_house_and_the_minimal_look():
+    """Owner, 8 Dec «บ้านทรงมินิมอลจัดให้สวยตามภาพ · โรงจอดรถให้กลมกลืนกับทรงหลังคาบ้าน»: a lean-to like a
+    minimal house's (its pitch, its roof colour, its tall white fascia, white posts), a gable in the tile
+    colour for a gable/hip house; the minimal house white on a grey plinth under a light grey roof."""
+    from core import wanic_carport as CP
+    from core.wanic_catalog import tile_color
+    d = _mini("mini4")
+    d["settings"]["carport"] = "1"
+    s = B.settings_of(d)
+    L = CP.layout(d)
+    assert L["style"] == "shed" and L["pitch"] == s["pitch"] and L["fascia_h"] == s["fascia_h"]
+    assert L["look"]["roof"] == tuple(tile_color(s)) == (0.80, 0.81, 0.82)
+    assert L["look"]["frame"][0] > 0.9                       # white posts
+    gs = B.build(d)[0]
+    kinds = [(g.ext or {}).get(B.EXT_KEY, {}).get("kind") for g in gs]
+    assert "plinth" in kinds
+    ext = [g for g in gs if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == "plaster"
+           and "ภายนอก" in g.name]
+    assert ext and all(g.material and g.material["color"] == B.MINI_WHITE for g in ext)
+    d = _mini("hip")
+    d["settings"]["carport"] = "2"
+    L = CP.layout(d)
+    hs = B.settings_of(d)
+    assert L["style"] == "gable" and L["breaks"] == [L["D"] / 2]
+    assert L["look"]["roof"] == tuple(tile_color(hs)) and L["beam_lbl"].startswith("H")
+    prof = CP.profile(L)
+    assert prof[1][1] > prof[0][1] and prof[1][1] > prof[-1][1]      # the ridge in the middle
+    assert CP.quantities(d)["gutter"] == pytest.approx(2 * (L["W"] + 2 * CP.OVER))

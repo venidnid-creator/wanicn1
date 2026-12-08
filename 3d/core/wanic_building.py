@@ -505,6 +505,9 @@ def settings_of(data) -> dict:
         s["fascia_h"] = max(float(s.get("fascia_h") or 0.0), MINI_FASCIA)
         s["shed_step"] = min(max(float(s.get("shed_step") or 0.80), 0.30), MINI_STEP_MAX)
         s.setdefault("coffer", True)
+        # the look of the references (owner, 8 Dec «จัดมาให้สวย ๆ ตามภาพ»): a light grey sheet roof
+        if (s.get("tile_color") or "ตามวัสดุ") == "ตามวัสดุ":
+            s["tile_color"] = "เทาอ่อน"
         if s["minimal"] == 4:
             s.setdefault("siding", True)
             s.setdefault("canopy", True)
@@ -1397,6 +1400,8 @@ CANOPY_DEPTH, CANOPY_OVER, CANOPY_PITCH = 1.20, 0.40, 8.0
 SIDING_TEXT = "ไม้ฝาสำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) ตีซ้อนเกล็ด กรุผนังใต้หลังคา พร้อมโครงคร่าว"
 CANOPY_TEXT = "กันสาดหน้าประตู โครงเหล็กกล่อง มุงเหล็กรีดลอน (Metal Sheet) 0.35 มม. พร้อมเชิงชาย"
 MINI_PITCH, MINI_FASCIA, MINI_STEP_MAX = 5.0, 0.40, 1.00
+#: the minimal houses' colours (MB Design House references): white walls on a dark grey plinth, oak boards
+MINI_WHITE, MINI_GREY, MINI_OAK, MINI_PLINTH = (0.96, 0.96, 0.95), (0.42, 0.42, 0.43), (0.79, 0.58, 0.37), 0.45
 #: ชุดที่ 3: the car port beside the house (one car, the standard 3.00 × 6.00 m … with room to open the doors)
 CARPORT = ("ที่จอดรถ", 3.50, 6.00)
 #: ทรงนอร์ดิก (owner, 2 Dec: «หลังคาอาคาร ให้เพิ่มทรงนอร์ดิกมาด้วย»): a gable at least this steep, its
@@ -2491,7 +2496,7 @@ def _walls(E, add):
             for lname, d, pt in layers:
                 if pt <= 1e-4:
                     continue
-                add(_member("structure", "plaster", lname, "rect",
+                gp = _member("structure", "plaster", lname, "rect",
                             dict(b=_mm(pt), h=_mm(height)),
                             [at(a, z, d), at(b, z, d)], anchor="bc",
                             ifc="IfcCovering",
@@ -2505,8 +2510,23 @@ def _walls(E, add):
                                   ("ชั้น", floor_), ("ตำแหน่ง", where),
                                   ("พื้นที่", f"{area:.2f} ตร.ม."),
                                   ("ค่าแรง", "ว480 2.3.1.2 "
-                                   + ("ภายนอก" if "ภายนอก" in lname else "ภายใน"))]),
-                    "plaster")
+                                   + ("ภายนอก" if "ภายนอก" in lname else "ภายใน"))])
+                add(gp, "plaster")
+                if s.get("minimal") and ext and gp is not None and "ภายนอก" in lname:
+                    gp.material = {"color": MINI_WHITE, "mat": "สีทาภายนอก ขาว"}
+            # มินิมอล: a grey band along the foot of the outside walls (the references' plinth)
+            if s.get("minimal") and ext and wl["floor"] == 0 and z < MINI_PLINTH:
+                d0 = sgn * (t / 2 + sp["po"])
+                bx = _Boxes(c0, (ux, uy), 0.0)
+                bx.box(a, b, min(d0, d0 + sgn * 0.004), max(d0, d0 + sgn * 0.004), z,
+                       min(z + height, MINI_PLINTH), {"color": MINI_GREY, "mat": "สีทาภายนอก เทาเข้ม"})
+                g_ = bx.group(f"แถบสีฐานผนัง · {floor_} · {where}", "structure", "plinth", "แถบสีฐาน", "IfcCovering")
+                if g_ is not None:
+                    _tag(g_, "structure", "plinth", "แถบสีฐาน",
+                         [("ชนิด", "แถบสีทาฐานผนังภายนอก สีเทาเข้ม (มินิมอล)"),
+                          ("สูง", f"{MINI_PLINTH:.2f} ม. จากพื้นชั้น 1"),
+                          ("รายการ BOQ", "รวมในงานทาสีภายนอก")])
+                    add(g_, "plinth")
         band = float(s.get("band", 0.10))
         cur = half
         scur = half
@@ -2733,6 +2753,8 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
     fd = min(0.10, wt) / 2                      # frame depth (half)
     gap = 0.002
     frame = _paint(spec.get("colour") or ("alu" if alu else "wood_dark"))
+    if alu and s.get("minimal") and not spec.get("colour"):
+        frame = _paint("black")                 # มินิมอล: black frames, as the references
     door = spec["kind"] == "door"
     bottom = 0.0 if door else sill
     if spec.get("shape") in ("arch", "round") and not door:
@@ -5170,7 +5192,7 @@ def step_closures(lines, s) -> list:
     seat = float(lines.get("seat") or 0.15)
     paint = {"color": COLORS_FASCIA()}
     if s.get("siding"):                                     # มินิมอล ชุดที่ 4: the band under the high roof in wood
-        paint = {"color": (0.74, 0.52, 0.32), "mat": "ไม้ฝาสำเร็จรูปลายไม้"}
+        paint = {"color": MINI_OAK, "mat": "ไม้ฝาสำเร็จรูปลายไม้"}
     out = []
 
     def board(p0, u, pts, name, what):
@@ -6191,7 +6213,7 @@ def infill_member(inf, siding=False):
         mesh.add_face([front[i], front[j], back[j], back[i]])
     g = Group(mesh, name="ผนังก่ออิฐปิดหน้าจั่ว/ใต้หลังคา" + (" กรุไม้ฝาลายไม้" if siding else ""))
     g.ifc = {"class": "IfcWall", "name": "ผนังก่ออิฐปิดหน้าจั่ว"}
-    g.material = ({"color": (0.74, 0.52, 0.32), "mat": "ไม้ฝาสำเร็จรูปลายไม้"} if siding else
+    g.material = ({"color": MINI_OAK, "mat": "ไม้ฝาสำเร็จรูปลายไม้"} if siding else
                   {"color": (0.93, 0.91, 0.86), "mat": "ผนังฉาบปูนทาสี"})
     return _tag(g, "roof", "infill", "ผนังปิดหน้าจั่ว",
                 [("ชนิด", "ผนังก่ออิฐฉาบปูนปิดหน้าจั่ว / ใต้หลังคา (ก่อจากคานบนถึงใต้จันทัน)"),
@@ -7243,7 +7265,7 @@ KIND_TH = [("footing", "ฐานราก"), ("pile", "เสาเข็ม"),
            ("tiebeam", "ขื่อ"), ("rbeam", "คานรับดั้ง"), ("strut", "ตุ๊กตา"),
            ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"),
            ("fascia", "เชิงชาย"),
-           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"),
+           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"), ("plinth", "แถบสีฐานผนัง"),
            ("band", "เสาเอ็น-ทับหลัง"), ("plaster", "ผิวฉาบปูน"),
            ("fixture", "สุขภัณฑ์"), ("furniture", "เฟอร์นิเจอร์/เครื่องใช้ไฟฟ้า"), ("ceiling", "ฝ้าเพดาน"),
            ("ceiling_frame", "โครงคร่าวฝ้า"), ("skirting", "บัวเชิงผนัง"),
@@ -7410,7 +7432,7 @@ VIEW_KINDS = [
     ("soffit_fix", "อุปกรณ์ยึดฝ้าชายคา", False), ("coffer", "ฝ้าหลุม", False), ("led_cove", "ไฟ LED หลืบฝ้า", False),
     ("stair_finish", "ผิวบันได", False), ("gable", "ปิดหน้าจั่ว", False),
     ("gable_board", "แผ่นปิดหน้าจั่ว", False), ("infill", "ผนังปิดหน้าจั่ว", False), ("gutter", "รางน้ำตะเข้", False),
-    ("sheet", "หลังคาเพิ่มเติม", False), ("canopy", "กันสาดหน้าประตู", False), ("band", "คานทับหลัง/เอ็นรัด", True), ("stair_post", "เสาบันได", True),
+    ("sheet", "หลังคาเพิ่มเติม", False), ("canopy", "กันสาดหน้าประตู", False), ("plinth", "แถบสีฐานผนัง", True), ("band", "คานทับหลัง/เอ็นรัด", True), ("stair_post", "เสาบันได", True),
     ("porch_step", "บันไดขึ้นหน้าบ้าน", False), ("porch_rail", "ราวบันไดหน้าบ้าน", False),
     ("ac_bracket", "ขาแขวนคอยล์ร้อน", False), ("conduit", "ท่อร้อยสายไฟ", False),
     ("panel", "ตู้ไฟ/ตู้ควบคุม", False), ("meter", "มาตรไฟ/มาตรน้ำ", False), ("ground_rod", "หลักดิน", False),

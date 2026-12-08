@@ -1453,23 +1453,26 @@ def a_carport(sh, E):
     for y in ys:
         sh.rect(S(y - 0.05, 0)[0], S(0, CP.SLAB_T)[1], S(y + 0.05, 0)[0], S(0, top(L["y0"] + y) - CP.BEAM[0])[1],
                 "wall", 0.35)
-    zt = [top(L["y0"] + b) + CP.PURLIN_H for b in (-o, D + o)]
-    sh.poly([S(-o, zt[0] - CP.PURLIN_H - CP.BEAM[0]), S(D + o, zt[1] - CP.PURLIN_H - CP.BEAM[0]),
-             S(D + o, zt[1] + 0.06), S(-o, zt[0] + 0.06)], "wall", 0.35, True)
-    sh.poly([S(-o, zt[0] + 0.06 - CP.FASCIA_H), S(D + o, zt[1] + 0.06 - CP.FASCIA_H),
-             S(D + o, zt[1] + 0.06), S(-o, zt[0] + 0.06)], "roof", 0.25, True)
+    prof = [(b, z + CP.PURLIN_H) for b, z in CP.profile(L)]          # the roof as the house's: lean-to / gable
+    zt = [prof[0][1], prof[-1][1]]
+    zmax = max(z for _b, z in prof)
+    fh = L["fascia_h"]
+    sh.poly([S(b, z - CP.PURLIN_H - CP.BEAM[0]) for b, z in prof] + [S(b, z + 0.06) for b, z in prof[::-1]],
+            "wall", 0.35, True)
+    sh.poly([S(b, z + 0.06 - fh) for b, z in prof] + [S(b, z + 0.06) for b, z in prof[::-1]], "roof", 0.25, True)
     sh.line(S(-o - 0.5, 0.0), S(-o - 0.5, CP.SLAB_T + CP.CLEAR_H), "dim", 0.13)
     sh.text((S(-o - 0.5, 0)[0] - 1.5, S(0, (CP.SLAB_T + CP.CLEAR_H) / 2)[1]), f"{CP.CLEAR_H:.2f} (ช่องลอดใต้คาน)",
             2.0, "center", "dim", angle=90)
-    lab(S(D * 0.4, top(L["y0"] + D * 0.4) + 0.05), (S(D * 0.4, 0)[0] + 10, S(0, zt[0] + 0.9)[1]),
-        f"เมทัลชีท 0.47 มม. บุฉนวน PU ลาด {CP.PITCH:g}°")
-    lab(S(-o, zt[0] - 0.1), (S(-o, 0)[0] - 4, S(0, zt[0] + 0.6)[1]), "เชิงชายไฟเบอร์ซีเมนต์ สูง 0.30 ม.")
+    lab(S(D * 0.4, top(L["y0"] + D * 0.4) + 0.05), (S(D * 0.4, 0)[0] + 10, S(0, zmax + 0.9)[1]),
+        f"เมทัลชีท 0.47 มม. บุฉนวน PU ลาด {L['pitch']:g}° สีเดียวกับหลังคาบ้าน")
+    lab(S(-o, zt[0] - 0.1), (S(-o, 0)[0] - 4, S(0, max(z for _b, z in prof) + 0.6)[1]),
+        f"เชิงชายไฟเบอร์ซีเมนต์ สูง {fh:.2f} ม.")
     lab(S(D * 0.7, top(L["y0"] + D * 0.7) - 0.08), (S(D * 0.45, 0)[0], S(0, zt[1] - 1.3)[1]),
-        "คาน □150×50×3.2 · แป C75×45 @0.80")
+        f"คาน {L['beam_lbl'].replace(' ', '')} · แป C75×45 @0.80")
     lab(S(D + o, zt[1] - 0.1), (S(D * 0.45, 0)[0], S(0, zt[1] - 1.9)[1]), "รางน้ำ + ท่อลง PVC Ø3\"")
     caption(sh, (S(D / 2, 0)[0], ey - 10), "รูปด้านข้างโรงจอดรถ", "1:75")
     # 3) front elevation 1:75 (from the drive), under the side elevation
-    fx, fy = ex, ey - 30 - (zt[0] + 0.1) * k
+    fx, fy = ex, ey - 30 - (zmax + 0.1) * k
 
     def F(a, z):
         return (fx + (a + o) * k, fy + z * k)
@@ -1477,13 +1480,17 @@ def a_carport(sh, E):
     for x in xs:
         sh.rect(F(x - 0.05, 0)[0], F(0, CP.SLAB_T)[1], F(x + 0.05, 0)[0], F(0, top(L["y0"] + ys[0]) - CP.BEAM[0])[1],
                 "wall", 0.35)
-    sh.rect(F(-o, 0)[0], F(0, zt[0] + 0.06 - CP.FASCIA_H)[1], F(W + o, 0)[0], F(0, zt[0] + 0.06)[1], "roof", 0.35)
+    sh.rect(F(-o, 0)[0], F(0, zt[0] + 0.06 - fh)[1], F(W + o, 0)[0], F(0, zt[0] + 0.06)[1], "roof", 0.35)
+    ridge = max(z for _b, z in prof)
+    if ridge > zt[0] + 0.05:                                            # a gable: its slope rising behind
+        sh.rect(F(-o, 0)[0], F(0, zt[0] + 0.06)[1], F(W + o, 0)[0], F(0, ridge + 0.06)[1], "roof", 0.25)
+        sh.line(F(-o, ridge + 0.06), F(W + o, ridge + 0.06), "roof", 0.35)
     z = 0.30
     while z + CP.SLAT[0] <= 2.40 + 1e-6:
         sh.line(F(0.05, z), F(W - 0.05, z), "hatch", 0.13)
         z += CP.SLAT[0] + CP.SLAT[1]
-    sh.line(F(-o - 0.4, 0.0), F(-o - 0.4, zt[0] + 0.06), "dim", 0.13)
-    sh.text((F(-o - 0.4, 0)[0] - 2.0, F(0, (zt[0] + 0.06) / 2)[1]), f"{zt[0] + 0.06:.2f}", 2.0, "center", "dim",
+    sh.line(F(-o - 0.4, 0.0), F(-o - 0.4, ridge + 0.06), "dim", 0.13)
+    sh.text((F(-o - 0.4, 0)[0] - 2.0, F(0, (ridge + 0.06) / 2)[1]), f"{ridge + 0.06:.2f}", 2.0, "center", "dim",
             angle=90)
     caption(sh, (F(W / 2, 0)[0], fy - 10), "รูปด้านหน้าโรงจอดรถ", "1:75")
     # 4) footing section 1:25, bottom left
@@ -1502,7 +1509,9 @@ def a_carport(sh, E):
         f"1. โรงจอดรถตั้งแยกจากตัวอาคาร {CP.SIDES[L['side']]} ห่างชายคาบ้าน {CP.CLEAR:.2f} ม. ไม่ฝากโครงสร้างกับตัวบ้าน",
         "2. เหล็กโครงสร้างทาสีกันสนิม 2 เที่ยว สีจริงโทนเข้ม 2 เที่ยว รอยเชื่อมเจียเรียบ",
         "3. คอนกรีต fc′ 240 กก./ตร.ซม. หุ้มเหล็ก 5 ซม. (ฐานราก) · พื้นตัดรอยต่อทุก 3.00 ม.",
-        f"4. หลังคาลาด {CP.PITCH:g}° ลงรางน้ำด้านหลัง ต่อท่อลงบ่อพัก/ทางระบายน้ำ",
+        (f"4. หลังคาจั่วลาด {L['pitch']:g}° ตามทรงหลังคาบ้าน ลงรางน้ำหน้า-หลัง ต่อท่อลงบ่อพัก/ทางระบายน้ำ"
+         if L["style"] == "gable" else
+         f"4. หลังคาเพิงลาด {L['pitch']:g}° ตามทรงหลังคาบ้าน ลงรางน้ำด้านหลัง ต่อท่อลงบ่อพัก/ทางระบายน้ำ"),
         "5. ราคาวัสดุที่พาณิชย์ไม่มีรายการ ใช้ราคาอ้างอิงท้องตลาด ปรับตามสืบราคาจริงได้",
     ], 1.9, 40)
 

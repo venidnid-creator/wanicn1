@@ -1365,7 +1365,7 @@ def compute(data, gate: bool = False) -> dict:
         formwork(g, f"{tag}: ฐานรากและตอม่อ", cq["form"], "ผิวข้างฐานรากและตอม่อ")
         bill.add(g, f"{tag}: ทรายรองพื้น หนา 0.05 ม.", cq["sand"], "ลบ.ม.", waste=25.0, mat_key="ทรายหยาบ",
                  basis="ใต้พื้นทั้งแผ่น")
-        bill.add(g, f"{tag}: {CP.FRAME_TEXT}", cq["steel_kg"], "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)",
+        bill.add(g, f"{tag}: {CP.layout(data)['frame_text']}", cq["steel_kg"], "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)",
                  lab_code="1.11.1", basis="เสา + คาน + แป × น้ำหนักต่อเมตร (เผื่อ 5%)", ref="ว480 1.11.1")
         bill.add(g, f"{tag}: {CP.SHEET_TEXT}", cq["sheet"], "ตร.ม.", waste=5.0,
                  mat_key=f"{CP.SHEET_TEXT} (วัสดุ)", lab_code="2.1.8", basis="พื้นที่ตามลาด รวมชายคา 0.30 ม.",

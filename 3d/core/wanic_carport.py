@@ -26,6 +26,10 @@ KINDS = {"none": "ไม่มีโรงจอดรถ", "1": "โรงจ�
          "3": "โรงจอดรถแยกจากตัวอาคาร 3 คัน (8.50 × 6.00 ม.)"}
 SIZE = {"1": (3.50, 6.00), "2": (6.00, 6.00), "3": (8.50, 6.00)}
 BAY = 3.00                   # the most between two rows of columns (the purlins' span)
+#: the house roofs a gable car port goes with (the rest — มินิมอล, เพิง — take a lean-to like the house's)
+GABLE_HOUSES = ("hip", "gable", "manila", "thai", "double", "nordic")
+STYLES = {"shed": "เพิงลาดเดียว (ตามหลังคาบ้าน)", "gable": "หลังคาจั่ว (ตามหลังคาบ้าน)"}
+GABLE_PITCH = (15.0, 30.0)   # a gable car port: the house's pitch within these
 SIDES = {"right": "ด้านขวาของบ้าน", "left": "ด้านซ้ายของบ้าน"}
 TAG = "โรงจอดรถ"             # every BOQ line of the car port carries it (BOQ แยกรายอาคาร)
 CLEAR = 1.00                 # from the house's eave to the car port's roof edge
@@ -43,6 +47,9 @@ SLAT = (0.10, 0.03, 0.02)    # height, gap, thickness
 
 SHEET_TEXT = "หลังคาโรงจอดรถ เหล็กรีดลอน (Metal Sheet) 0.47 มม. บุฉนวนกันความร้อน PU"
 FRAME_TEXT = "โครงโรงจอดรถ เหล็กกล่อง (เสา 100×100×3.2 · คาน 150×50×3.2) + แป C 75×45×15×2.3 ทาสีกันสนิม + สีจริง"
+FRAME_TEXT_GABLE = ("โครงโรงจอดรถ เสาเหล็กกล่อง 100×100×3.2 · คานจั่วเหล็ก H 150×75×5×7 + แป C 75×45×15×2.3 "
+                    "ทาสีกันสนิม + สีจริง")
+BEAM_GABLE = (0.15, 0.075, 13.58)                      # H 150×75×5×7: height, flange, kg/m
 FASCIA_TEXT = "เชิงชายโรงจอดรถ แผ่นไฟเบอร์ซีเมนต์เรียบ สูง 0.30 ม. ทาสี"
 SLAT_TEXT = "ผนังระแนงไม้เทียม (ไฟเบอร์ซีเมนต์ลายไม้) 0.10 ม. เว้นร่อง 3 ซม. ด้านหลังโรงจอดรถ พร้อมโครงคร่าว"
 MESH_TEXT = "ตะแกรงเหล็กสำเร็จรูป (Wire Mesh) Ø 4 มม. @ 0.20 ม."
@@ -84,7 +91,19 @@ def layout(data) -> dict | None:
     side = side_of(data)
     x0 = (hx1 + ov_house + CLEAR + OVER) if side == "right" else (hx0 - ov_house - CLEAR - OVER - W)
     y0 = hy0
-    tan = math.tan(math.radians(PITCH))
+    # in keeping with the house (owner, 8 Dec «โรงจอดรถให้กลมกลืนกับทรงหลังคาบ้าน»): its roof form, pitch,
+    # colours and fascia
+    style = "gable" if s.get("roof") in GABLE_HOUSES else "shed"
+    hp = float(s.get("pitch") or PITCH)
+    pitch = (min(max(hp, GABLE_PITCH[0]), GABLE_PITCH[1]) if style == "gable"
+             else min(max(hp, PITCH), 10.0))
+    tan = math.tan(math.radians(pitch))
+    from core.wanic_catalog import COLORS, tile_color
+    mini = bool(s.get("minimal"))
+    look = {"roof": tuple(tile_color(s)), "fascia": tuple(COLORS["fascia"]),
+            "frame": tuple(COLORS["white"]) if mini else (0.16, 0.17, 0.19),
+            "wood": (0.80, 0.60, 0.40) if mini else (0.70, 0.48, 0.30)}
+    fascia_h = max(FASCIA_H, float(s.get("fascia_h") or 0.0)) if mini else FASCIA_H
     # rows of columns across the width: two for one car, then one more every ≤ 3.00 m (the purlins' span)
     n_bay = 1 if W <= 4.0 else int(math.ceil((W - COL[0]) / BAY - 1e-9))
     a, b = x0 + COL[0] / 2, x0 + W - COL[0] / 2
@@ -93,10 +112,29 @@ def layout(data) -> dict | None:
     # the top of the beams at the back column row: the clear height under them + the beam
     z_back = SLAB_T + CLEAR_H + BEAM[0]
 
-    def beam_top(y):                                  # high at the front (y0), falling to the back
-        return z_back + (ys[1] - y) * tan
+    ym = y0 + D / 2
+    half = (ys[1] - ys[0]) / 2
+
+    def beam_top(y):
+        if style == "gable":                          # the ridge across the middle, eaves front and back
+            return z_back + (half - abs(y - ym)) * tan
+        return z_back + (ys[1] - y) * tan             # high at the front (y0), falling to the back
     return {"kind": k, "x0": x0, "y0": y0, "W": W, "D": D, "xs": xs, "ys": ys, "tan": tan,
-            "beam_top": beam_top, "cars": int(k), "side": side, "house_x": (hx0, hx1)}
+            "beam_top": beam_top, "cars": int(k), "side": side, "house_x": (hx0, hx1),
+            "style": style, "pitch": pitch, "look": look, "fascia_h": fascia_h,
+            # the points along the depth where the roof turns (from the front edge, 0 at y0)
+            "breaks": [D / 2] if style == "gable" else [],
+            # a gable's beams span the slope at up to 30°: the deeper H 150×75 (the lean-to's box 150×50)
+            "beam_lbl": "H 150×75×5×7" if style == "gable" else "▭ 150×50×3.2",
+            "beam_b": BEAM_GABLE[1] if style == "gable" else BEAM[1],
+            "beam_kg": BEAM_GABLE[2] if style == "gable" else box_kg(BEAM[0], BEAM[1], BEAM[2]),
+            "frame_text": FRAME_TEXT_GABLE if style == "gable" else FRAME_TEXT}
+
+
+def profile(L) -> list:
+    """[(b, z)] the top of the beams along the depth, edge to edge (b from the front wall line)."""
+    bs = [-OVER] + list(L["breaks"]) + [L["D"] + OVER]
+    return [(b, L["beam_top"](L["y0"] + b)) for b in bs]
 
 
 def quantities(data) -> dict | None:
@@ -106,13 +144,15 @@ def quantities(data) -> dict | None:
     W, D, xs, ys = L["W"], L["D"], L["xs"], L["ys"]
     n_col = len(xs) * len(ys)
     col_h = sum(L["beam_top"](y) - BEAM[0] - SLAB_T for y in ys) * len(xs)
-    beam_len = (D + 2 * OVER - 0.10) / math.cos(math.radians(PITCH)) * len(xs)
+    cosp = math.cos(math.radians(L["pitch"]))
+    gable = L["style"] == "gable"
+    beam_len = (D + 2 * OVER - 0.10) / cosp * len(xs)
     n_pur = int(math.ceil((D + 2 * OVER - 0.10) / PURLIN_SP)) + 1
     pur_len = n_pur * (W + 2 * OVER - 0.04)
-    kg = (col_h * box_kg(COL[0], COL[0], COL[1]) + beam_len * box_kg(BEAM[0], BEAM[1], BEAM[2])
+    kg = (col_h * box_kg(COL[0], COL[0], COL[1]) + beam_len * L["beam_kg"]
           + pur_len * PURLIN_KG)
-    sheet = (W + 2 * OVER) * (D + 2 * OVER) / math.cos(math.radians(PITCH))
-    fascia = 2 * (W + 2 * OVER) + 2 * (D + 2 * OVER) / math.cos(math.radians(PITCH))
+    sheet = (W + 2 * OVER) * (D + 2 * OVER) / cosp
+    fascia = 2 * (W + 2 * OVER) + 2 * (D + 2 * OVER) / cosp
     slat_h = 2.40 - 0.30
     return {"cars": L["cars"], "W": W, "D": D, "cols": n_col,
             "dig": n_col * (FOOT[0] + 0.2) ** 2 * FOOT[2],
@@ -121,7 +161,8 @@ def quantities(data) -> dict | None:
             "form": n_col * (4 * FOOT[0] * FOOT[1] + 4 * 0.25 * (FOOT[2] - FOOT[1])),
             "slab": W * D * SLAB_T, "slab_area": W * D, "sand": W * D * 0.05,
             "steel_kg": kg * 1.05, "sheet": sheet, "fascia": fascia,
-            "gutter": W + 2 * OVER, "downpipe": L["beam_top"](ys[1]) + 0.10,
+            "gutter": (W + 2 * OVER) * (2 if gable else 1),
+            "downpipe": (L["beam_top"](L["y0"] + D + OVER) + 0.10) * (2 if gable else 1),
             "slats": (W - 0.10) * slat_h, "stops": 2 * L["cars"],
             # the bars: the cutting list's own pieces (bar_pieces)
             "db12_m": sum(p["length"] * p["count"] for p in bar_pieces(data) if p["bar"].d == 12),
@@ -172,10 +213,11 @@ def members(data) -> list:
     x0, y0, W, D, xs, ys, tan, top = L["x0"], L["y0"], L["W"], L["D"], L["xs"], L["ys"], L["tan"], L["beam_top"]
     conc = {"color": (0.80, 0.79, 0.76)}
     floor = {"color": (0.72, 0.71, 0.68)}
-    steel = {"color": (0.16, 0.17, 0.19)}
-    sheet = {"color": (0.30, 0.32, 0.35)}
-    white = {"color": (0.94, 0.94, 0.92)}
-    wood = {"color": (0.70, 0.48, 0.30), "mat": "ไม้เทียมลายไม้"}
+    lk = L["look"]                                     # the house's own colours
+    steel = {"color": lk["frame"]}
+    sheet = {"color": lk["roof"]}
+    white = {"color": lk["fascia"]}
+    wood = {"color": lk["wood"], "mat": "ไม้เทียมลายไม้"}
     pvc = {"color": (0.90, 0.90, 0.88)}
     out = []
     size = f"{W:.2f} × {D:.2f} ม."
@@ -212,10 +254,12 @@ def members(data) -> list:
             sb.box(dx - c2, dx + c2, dy - c2, dy + c2, SLAB_T, top(y) - BEAM[0], steel)
     bm = B._Boxes((x0, y0), (0.0, 1.0), gz)               # s along the depth, d = −x from x0
     a0, a1 = -OVER + 0.05, D + OVER - 0.05
+    pts = [a0] + list(L["breaks"]) + [a1]               # where the beams turn (the ridge of a gable)
     for x in xs:
         d_ = -(x - x0)
-        bm.prism([(a0, top(y0 + a0) - BEAM[0]), (a1, top(y0 + a1) - BEAM[0]),
-                  (a1, top(y0 + a1)), (a0, top(y0 + a0))], d_ - BEAM[1] / 2, d_ + BEAM[1] / 2, steel)
+        for p0, p1 in zip(pts, pts[1:]):
+            bm.prism([(p0, top(y0 + p0) - BEAM[0]), (p1, top(y0 + p1) - BEAM[0]),
+                      (p1, top(y0 + p1)), (p0, top(y0 + p0))], d_ - L["beam_b"] / 2, d_ + L["beam_b"] / 2, steel)
     n_pur = int(math.ceil((a1 - a0) / PURLIN_SP))
     for i in range(n_pur + 1):
         a = a0 + (a1 - a0) * i / n_pur
@@ -224,29 +268,41 @@ def members(data) -> list:
         bm.prism([(a - 0.0225, z), (a + 0.0225, z), (a + 0.0225, z + PURLIN_H), (a - 0.0225, z + PURLIN_H)],
                  -(W + OVER) + 0.02, OVER - 0.02, steel)
     put(sb, "เสาเหล็กกล่อง", "IfcColumn", "เสาเหล็กกล่อง 100×100×3.2 มม. บนเพลทฐานเสา")
-    put(bm, "คานและแปเหล็ก", "IfcBeam", "คานเหล็กกล่อง 150×50×3.2 มม. แป C 75×45×15×2.3 มม.")
-    # the roof sheet on the purlins
+    put(bm, "คานและแปเหล็ก", "IfcBeam", f"คานเหล็ก {L['beam_lbl']} มม. แป C 75×45×15×2.3 มม.")
+    # the roof sheet on the purlins, in the house's roof colour
     rf = B._Boxes((x0, y0), (0.0, 1.0), gz)
     e0, e1 = -OVER, D + OVER
-    z0_, z1_ = top(y0 + e0) + PURLIN_H, top(y0 + e1) + PURLIN_H
-    rf.prism([(e0, z0_), (e1, z1_), (e1, z1_ + 0.03), (e0, z0_ + 0.03)], -(W + OVER), OVER, sheet)
-    # the box gutter along the back edge and its downpipe
-    rf.box(e1 - 0.02, e1 + 0.12, -(W + OVER), OVER, z1_ - 0.12, z1_ - 0.10, pvc)
-    for d_ in (-(W + OVER), OVER - 0.01):
-        rf.box(e1 - 0.02, e1 + 0.12, d_, d_ + 0.01, z1_ - 0.12, z1_ + 0.02, pvc)
-    rf.box(e1 + 0.10, e1 + 0.12, -(W + OVER), OVER, z1_ - 0.12, z1_ + 0.02, pvc)
+    prof = [(b, z + PURLIN_H) for b, z in profile(L)]
+    for (p0, z0p), (p1, z1p) in zip(prof, prof[1:]):
+        rf.prism([(p0, z0p), (p1, z1p), (p1, z1p + 0.03), (p0, z0p + 0.03)], -(W + OVER), OVER, sheet)
+    z0_, z1_ = prof[0][1], prof[-1][1]
+    # the box gutters at the low edges (the back of a lean-to, both eaves of a gable) and their downpipes
+    lows = [(e1, z1_, 1.0)] + ([(e0, z0_, -1.0)] if L["style"] == "gable" else [])
+    for e, ze, sg in lows:
+        a, b = sorted((e - 0.02 * sg, e + 0.12 * sg))
+        rf.box(a, b, -(W + OVER), OVER, ze - 0.12, ze - 0.10, pvc)
+        for d_ in (-(W + OVER), OVER - 0.01):
+            rf.box(a, b, d_, d_ + 0.01, ze - 0.12, ze + 0.02, pvc)
+        c, c_ = sorted((e + 0.10 * sg, e + 0.12 * sg))
+        rf.box(c, c_, -(W + OVER), OVER, ze - 0.12, ze + 0.02, pvc)
     put(rf, "หลังคาเมทัลชีทและรางน้ำ", "IfcRoof", SHEET_TEXT)
     dpx = x0 + W + OVER - 0.15 if L["side"] == "right" else x0 - OVER + 0.15
-    dp = B._Boxes((dpx, y0 + e1 + 0.05), (1.0, 0.0), gz)
-    dp.frustum(0.0, 0.0, 0.04, 0.04, 0.04, 0.04, SLAB_T - 0.10, z1_ - 0.12, pvc, n=12)
+    dp = B._Boxes((dpx, y0), (1.0, 0.0), gz)
+    for e, ze, sg in lows:
+        dp.frustum(0.0, e + 0.05 * sg, 0.04, 0.04, 0.04, 0.04, SLAB_T - 0.10, ze - 0.12, pvc, n=12)
     put(dp, "ท่อลงน้ำ PVC Ø3\"", "IfcPipeSegment", "ท่อลงน้ำ PVC Ø 3\" พร้อมแคลมป์")
-    # the fascia all round: level along the front and the back, sloped along the sides
+    # the fascia all round, as tall and as white as the house's: level along the eaves, following the
+    # roof along the sides (the barge boards of a gable)
+    fh = L["fascia_h"]
     fa = B._Boxes((x0, y0), (1.0, 0.0), gz)
-    zt0, zt1 = z0_ + 0.06, z1_ + 0.06
-    fa.box(-OVER - 0.02, W + OVER + 0.02, -OVER - 0.02, -OVER, zt0 - FASCIA_H, zt0, white)
+    fa.box(-OVER - 0.02, W + OVER + 0.02, -OVER - 0.02, -OVER, z0_ + 0.06 - fh, z0_ + 0.06, white)
+    if L["style"] == "gable":
+        fa.box(-OVER - 0.02, W + OVER + 0.02, D + OVER, D + OVER + 0.02, z1_ + 0.06 - fh, z1_ + 0.06, white)
     side = B._Boxes((x0, y0), (0.0, 1.0), gz)
     for d_ in (OVER, -(W + OVER) - 0.02):
-        side.prism([(e0, zt0 - FASCIA_H), (e1, zt1 - FASCIA_H), (e1, zt1), (e0, zt0)], d_, d_ + 0.02, white)
+        for (p0, z0p), (p1, z1p) in zip(prof, prof[1:]):
+            side.prism([(p0, z0p + 0.06 - fh), (p1, z1p + 0.06 - fh), (p1, z1p + 0.06), (p0, z0p + 0.06)],
+                       d_, d_ + 0.02, white)
     put(fa, "เชิงชายหน้า", "IfcCovering", FASCIA_TEXT)
     put(side, "เชิงชายข้าง", "IfcCovering", FASCIA_TEXT)
     # the slat screen along the back, between the outer columns, just in front of the back row
@@ -288,7 +344,7 @@ def checks(data, b_) -> list:
     Mb = C.Member
     out = []
     fy, E = float(b_["fy_steel"]), float(b_["e_steel"])
-    cosp = math.cos(math.radians(PITCH))
+    cosp = math.cos(math.radians(L["pitch"]))
     wind = float(b_["wind"])
     q = ROOF_DL + float(b_["ll_roof"]) * cosp                         # kg/m² of slope
     xs, ys, W, D = L["xs"], L["ys"], L["W"], L["D"]
@@ -317,7 +373,7 @@ def checks(data, b_) -> list:
     flexural(f"แปโรงจอดรถ {PURLIN_LBL} @ {PURLIN_SP:.2f} ม.", bay, wp, sp,
              f"หลังคา {ROOF_DL:g} + จร {b_['ll_roof']:g} กก./ตร.ม.", PURLIN_SP, "กก./ตร.ม. ของหลังคา")
     # beams: along the depth, carrying a bay of roof, overhanging past the columns at both ends
-    sb = C.section(BEAM_LBL)
+    sb = C.section(L["beam_lbl"])
     span_b = (ys[1] - ys[0]) / cosp
     cant = (SET_IN + OVER) / cosp
     # the width of roof each row of beams carries: half the bays either side, the edge rows the overhang too
@@ -327,7 +383,7 @@ def checks(data, b_) -> list:
     trib = max(tribs)
     row = "แถวกลาง" if len(xs) > 2 and tribs.index(trib) not in (0, len(xs) - 1) else "แถวริม"
     wb = q * trib + sp["kg_m"] * trib / PURLIN_SP + sb["kg_m"]
-    flexural(f"คานโรงจอดรถ {BEAM_LBL} ({row})", span_b, wb, sb,
+    flexural(f"คานโรงจอดรถ {L['beam_lbl']} ({row})", span_b, wb, sb,
              f"รับหลังคากว้าง {trib:.2f} ม. ยื่นเลยเสา {cant:.2f} ม.", trib, "กก./ตร.ม. ของหลังคา", cant)
     bay_w = trib
     # columns: the beam's reaction, and the wind on the back screen and the fascia as a sway moment
@@ -335,7 +391,7 @@ def checks(data, b_) -> list:
     P = wb * (span_b + 2 * cant) / 2
     h = L["beam_top"](ys[0]) - BEAM[0] - SLAB_T
     n_col = len(xs) * len(ys)
-    H = wind * ((W - 0.10) * (2.40 - 0.30) + (W + 2 * OVER) * FASCIA_H) / n_col
+    H = wind * ((W - 0.10) * (2.40 - 0.30) + (W + 2 * OVER) * L["fascia_h"]) / n_col
     M = H * h
     A = sc["A"] * 1e4
     r = math.sqrt(sc["I"] / sc["A"]) * 100
