@@ -139,7 +139,11 @@ def quantities(data) -> dict:
         q["conc"] += sum(w * g * (lift - j * R) for j in range(1, n))
         q["form"] += 2 * sum(g * (lift - j * R) for j in range(1, n)) + n * w * R
         q["tread_area"] += (n - 1) * w * g + n * w * R
-        q["rail"] += 2 * math.hypot(st["run"] + 0.30, lift)                 # both handrails
+        s_ = B.settings_of(data)
+        if s_.get("house_set") and s_.get("set_lock") is not False and lift <= 0.75:
+            q["wood_steps"] = True                       # a ready-made set: wood-look boards, no handrails
+        else:
+            q["rail"] += 2 * math.hypot(st["run"] + 0.30, lift)             # both handrails
     for k in ("conc", "form", "tread_area", "rail"):
         q[k] = round(q[k], 3)
     return q
@@ -174,7 +178,10 @@ def members(data) -> list:
                           "structure", "porch_step", "บันไดหน้าบ้าน", "IfcStair")
             if g_ is not None:
                 out.append(g_)
-            # handrails both sides of the steps: post at the bottom and at the top, a sloped rail
+            # handrails both sides of the steps: post at the bottom and at the top, a sloped rail — none on a
+            # locked ready-made set (low, wide steps, as its references)
+            if s.get("house_set") and s.get("set_lock") is not False and lift <= 0.75:
+                continue
             hb = B._Boxes((mx, my), u, 0.0)
             run = st["run"]
             for side in (-1, 1):

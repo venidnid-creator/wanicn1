@@ -1414,9 +1414,10 @@ def compute(data, gate: bool = False) -> dict:
                      f"ขั้นบันไดตัน กว้าง × ลูกนอน {PO.GOING:.2f} ม. × สูงถึงดิน")
             formwork(g, "บันไดขึ้นหน้าบ้าน", pq["form"], "ข้างขั้นบันได 2 ด้าน + ลูกตั้ง")
             bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"]) for pc in PO.bar_pieces(data)])
-            bill.add(g, "บันไดขึ้นหน้าบ้าน: ปูกระเบื้องลูกนอน-ลูกตั้ง", pq["tread_area"], "ตร.ม.",
-                     mat_key="กระเบื้องปูพื้นภายนอก (กันลื่น)", basis="ลูกนอน + ลูกตั้ง ทุกขั้น",
-                     ref="ว480 งานปูกระเบื้อง", note="ราคาต่อ ตร.ม.")
+            if not pq.get("wood_steps"):                 # a ready-made set: wood-look boards (wanic_minimal)
+              bill.add(g, "บันไดขึ้นหน้าบ้าน: ปูกระเบื้องลูกนอน-ลูกตั้ง", pq["tread_area"], "ตร.ม.",
+                       mat_key="กระเบื้องปูพื้นภายนอก (กันลื่น)", basis="ลูกนอน + ลูกตั้ง ทุกขั้น",
+                       ref="ว480 งานปูกระเบื้อง", note="ราคาต่อ ตร.ม.")
         if pq["rail"]:
             bill.add(g, "ราวกันตก/ราวจับหน้าบ้าน เหล็กกล่องดำ สูง 0.90 ม. (ราว 2\"x2\" ซี่ 1\"x1\" @0.12 ม.) "
                         "พร้อมทาสี", pq["rail"], "ม.", mat_key="ราวกันตกเหล็กกล่อง (ม.)",

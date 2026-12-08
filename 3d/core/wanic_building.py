@@ -371,6 +371,13 @@ def open_edge(rooms_on, sides) -> bool:
     return (_named(a, OPEN_IN_WORDS) or _named(b, OPEN_IN_WORDS)) and _named(a, flow) and _named(b, flow)
 
 
+CARPORT_ABOVE = 0.10          # a car port floor: this much over the ground
+
+
+def is_parking(room) -> bool:
+    return str((room or {}).get("name") or "").startswith(("ที่จอดรถ", "โรงจอดรถ"))
+
+
 def is_wet(room) -> bool:
     name = str((room or {}).get("name") or "").lower()
     return any(w in name for w in WET_WORDS)
@@ -871,12 +878,29 @@ def elements(data) -> dict:
         E["beams"].append({"mark": mark, "level": lvl, "p0": p0, "p1": p1, "z": lvl * H,
                            "ground": lvl == 0, "roof": lvl == n, "cant": True})
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)
+    # ที่จอดรถบนดิน (owner, 8 Dec — D28 as its reference): a car port room of the ground floor is a slab on
+    # the ground, CARPORT_ABOVE over it, and the ground beam along its open edges goes down with it, so a
+    # car drives in
+    lift_ = floor_lift(s)
+    park_drop = max(lift_ - CARPORT_ABOVE, 0.0)
+    parks = [rm for rm in (rooms_of[0] if rooms_of else []) if is_parking(rm)] if park_drop > 0.05 else []
     for k, rooms in enumerate(rooms_of):
         for rm in rooms:
-            E["slabs"].append({"mark": slab_mark(lib, rm, k, floor_lift(s) >= 0.30, s.get("slab_system", "cast")),
+            park = k == 0 and any(rm is r_ for r_ in parks)
+            E["slabs"].append({"mark": slab_mark(lib, rm, k, lift_ >= 0.30 and not park,
+                                                 s.get("slab_system", "cast")),
                                "room": rm,
                                "floor": k, "z": k * H,
-                               "drop": drop if is_wet(rm) else 0.0})
+                               "drop": park_drop if park else drop if is_wet(rm) else 0.0,
+                               "parking": park})
+    if parks:
+        others = [r_ for r_ in rooms_of[0] if not any(r_ is q_ for q_ in parks)]
+        for e in E["beams"]:
+            if e["level"] != 0:
+                continue
+            mid = ((e["p0"][0] + e["p1"][0]) / 2, (e["p0"][1] + e["p1"][1]) / 2)
+            if any(_on_edge(r_, *mid) for r_ in parks) and not any(_on_edge(r_, *mid) for r_ in others):
+                e["z"] = -park_drop
     for k, f in enumerate(floors):
         for p0, p1 in segments(f["rooms"]):
             mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2

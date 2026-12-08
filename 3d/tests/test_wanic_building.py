@@ -1637,3 +1637,20 @@ def test_the_panel_shows_and_holds_the_locked_set(monkeypatch):
     assert B.settings_of(panel.data()).get("minimal") == 4
     panel.set_lock.setChecked(False)
     assert panel.data()["settings"]["set_lock"] is False and "ปลดล็อก" in panel.set_name.text()
+
+
+def test_a_car_port_room_lies_on_the_ground():
+    """D28 as its reference: the car port's floor is a slab on the ground (0.10 m over it), not at the
+    raised house floor, and the ground beam along its open edges goes down with it — a car drives in."""
+    from core import wanic_minimal as MN
+    d = MN.set_data("D28")
+    E = B.elements(d)
+    lift = B.floor_lift(B.settings_of(d))
+    park = [e for e in E["slabs"] if e["room"]["name"] == "ที่จอดรถ"][0]
+    assert abs(park["drop"] - (lift - B.CARPORT_ABOVE)) < 1e-9 and park["mark"] == B.ROLE_DEFAULT["S1"]
+    rm = park["room"]
+    low = [e for e in E["beams"] if e["level"] == 0 and e["z"] < 0]
+    assert low and all(abs(e["z"] + park["drop"]) < 1e-9 for e in low)
+    # the open front edge is down; the edge against the living room stays at the floor
+    assert any(e["p0"][1] == rm["y"] == e["p1"][1] for e in low)
+    assert not any(e["p0"][0] == e["p1"][0] == rm["x"] + rm["w"] for e in low)
