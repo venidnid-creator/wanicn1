@@ -155,3 +155,28 @@ def test_panel_builds_from_selected_edges(monkeypatch):
     app.viewport.history.undo()
     groups = [g for g in scene.groups if P.member_record(g)]
     assert P.member_record(groups[0])["params"]["b"] == 300
+
+
+def test_a_new_object_goes_on_its_own_layer_with_its_price():
+    """Owner, 8 Dec: every object made gets an automatic layer, ว480 labour and the province's material price;
+    in a สพฐ. job both come from the สพฐ. list."""
+    from core import wanic_objprice as O
+    sc = Scene()
+    g = P.build_member({"family": "l", "params": P.default_params("l"),
+                        "path": [(0, 0, 0), (10, 0, 0)], "closed": False})
+    assert not isinstance(g, str), g
+    InsertGroupCommand(g).do(sc)
+    name = P.FAMILIES["l"]["name"]
+    assert g.layer == name and name in {ly.name for ly in sc.layers}
+    sc.plugin_data["wanic_building"] = {"province": "ภูเก็ต", "prices": {O.STEEL_KEY: 32.5}}
+    rows = dict((r[0], r[1]) for r in O.info_rows(g, sc))
+    assert "พาณิชย์จังหวัดภูเก็ต" in rows["ราคาวัสดุ/หน่วย"] and "ว480 1.11.1" in rows["ค่าแรง/หน่วย"]
+    sc.plugin_data["wanic_building"]["obec"] = True
+    rows = dict((r[0], r[1]) for r in O.info_rows(g, sc))
+    assert "สพฐ." in rows["ราคาวัสดุ/หน่วย"]
+    # an object given a layer of its own keeps it
+    g2 = P.build_member({"family": "l", "params": P.default_params("l"),
+                         "path": [(0, 0, 0), (2, 0, 0)], "closed": False})
+    g2.layer = "โครงหลังคา"
+    InsertGroupCommand(g2).do(sc)
+    assert g2.layer == "โครงหลังคา"

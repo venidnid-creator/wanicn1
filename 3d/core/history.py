@@ -4297,6 +4297,11 @@ class InsertGroupCommand(Command):
                         carry_axes(self.group, inv)
         else:
             owner = scene.groups
+        try:                       # its own layer, made when missing (owner, 8 Dec «สร้างเลเยอร์ออโต้»)
+            from core.wanic_objprice import auto_layer
+            auto_layer(scene, self.group)
+        except Exception:          # noqa: BLE001 — never stop an insert
+            pass
         owner.append(self.group)
         self._owner = owner
         scene.selection.clear()

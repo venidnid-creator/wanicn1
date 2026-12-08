@@ -505,6 +505,9 @@ def settings_of(data) -> dict:
         s["fascia_h"] = max(float(s.get("fascia_h") or 0.0), MINI_FASCIA)
         s["shed_step"] = min(max(float(s.get("shed_step") or 0.80), 0.30), MINI_STEP_MAX)
         s.setdefault("coffer", True)
+        if s["minimal"] == 4:
+            s.setdefault("siding", True)
+            s.setdefault("canopy", True)
     if s.get("roof") == "shed":
         # เพิงหมาแหงน (owner, 2 Dec «ความลาดเอียงไม่เกิน 10 องศา ล็อคได้เลย»): never steeper than 10°
         s["pitch"] = min(float(s.get("pitch") or 0.0), SHED_MAX_PITCH) or SHED_MAX_PITCH
@@ -1379,12 +1382,20 @@ ROOF_TYPES = {"hip": "ปั้นหยา", "gable": "จั่ว",
               "nordic": "นอร์ดิก (จั่วชัน ชายสั้น)",
               "mini1": "มินิมอล ชุดที่ 1 — หลังคาเรียบ (เพิงลาดต่ำ เชิงชายสูง)",
               "mini2": "มินิมอล ชุดที่ 2 — เพิงต่างระดับ (ห่างกันไม่เกิน 1.00 ม.)",
-              "mini3": "มินิมอล ชุดที่ 3 — หลังคาเรียบ + โรงจอดรถ"}
+              "mini3": "มินิมอล ชุดที่ 3 — หลังคาเรียบ + โรงจอดรถ",
+              "mini4": "มินิมอล ชุดที่ 4 — โมเดิร์นต่างระดับ ผนังใต้หลังคากรุไม้ฝาลายไม้ + กันสาดหน้าประตู"}
 #: ทรงมินิมอล 3 ชุด (owner, 6 Dec «ชุดที่ 1 เป็นหลังคาเรียบ คล้ายทรงหมาแหงน ชุดที่ 2 คล้ายทรงหมาแหงนแต่มีหลังคา
 #: ต่างระดับ ห่างกันไม่เกิน 1 เมตร ชุดที่ 3 เพิ่มโรงจอดรถ» · แบบอ้างอิง MD014 MJ301 MD027 MD013): a lean-to
 #: in every way (frame, soffit, infill, BOQ), only nearly flat behind a tall plain fascia, a metal-sheet skin
 #: (a concrete tile needs ≥ 17°); set 2 split along a room wall, the far half up by ``shed_step``
-MINIMAL = {"mini1": 1, "mini2": 2, "mini3": 3}
+MINIMAL = {"mini1": 1, "mini2": 2, "mini3": 3, "mini4": 4}
+#: ชุดที่ 4 (owner, 8 Dec «เพิ่มทรงมินิมอล ปรับให้เลือกได้ในโปรแกรม» · แบบอ้างอิง D23 D24 D28 D35): the split
+#: lean-to of set 2, the wall between the ring beam and the roof clad in wood-look boards (ไม้ฝาสำเร็จรูป
+#: ลายไม้), and a small metal-sheet canopy (กันสาด) over every outside door of the ground floor
+SPLIT_SETS = (2, 4)
+CANOPY_DEPTH, CANOPY_OVER, CANOPY_PITCH = 1.20, 0.40, 8.0
+SIDING_TEXT = "ไม้ฝาสำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) ตีซ้อนเกล็ด กรุผนังใต้หลังคา พร้อมโครงคร่าว"
+CANOPY_TEXT = "กันสาดหน้าประตู โครงเหล็กกล่อง มุงเหล็กรีดลอน (Metal Sheet) 0.35 มม. พร้อมเชิงชาย"
 MINI_PITCH, MINI_FASCIA, MINI_STEP_MAX = 5.0, 0.40, 1.00
 #: ชุดที่ 3: the car port beside the house (one car, the standard 3.00 × 6.00 m … with room to open the doors)
 CARPORT = ("ที่จอดรถ", 3.50, 6.00)
@@ -2524,6 +2535,10 @@ def _walls(E, add):
             kind = "door" if door else "window"
             add(opening_set(op, s, c0, (ux, uy), z0, a, b, sill, top, T),
                 kind)
+            if door and ext and wl["floor"] == 0 and s.get("canopy"):
+                face = t / 2 + sp["po"]
+                add(canopy_member(at((a + b) / 2, z0, sgn * face), (-uy * sgn, ux * sgn), (ux, uy),
+                                  b - a, top), "canopy")
             cur = max(cur, b + band)
         piece(cur, L - half, z0, wh)
         skin(scur, L - half, z0, wh)
@@ -2667,6 +2682,36 @@ class _Boxes:
         g = Group(self.mesh, name=name)
         g.ifc = {"class": ifc, "name": name}
         return _tag(g, part, kind, mark)
+
+
+def canopy_member(foot, out, along, width, top):
+    """กันสาดหน้าประตู (มินิมอล ชุดที่ 4): a metal-sheet lean-to ``CANOPY_DEPTH`` out from the wall face over a
+    door, ``CANOPY_OVER`` wider each side, its high edge 0.30 m over the door head, a fascia board on its
+    front and two steel-tube arms under it."""
+    W = width + 2 * CANOPY_OVER
+    D = CANOPY_DEPTH
+    tan = math.tan(math.radians(CANOPY_PITCH))
+    z_hi = top + 0.30
+    z_lo = z_hi - D * tan
+    bx = _Boxes((foot[0], foot[1]), out, foot[2])
+    # across the canopy (along the wall): d; out from the wall: s
+    sheet = {"color": (0.50, 0.52, 0.55)}
+    steel = {"color": (0.18, 0.18, 0.20)}
+    board = _paint("fascia")
+    bx.prism([(0.0, z_hi), (D, z_lo), (D, z_lo + 0.03), (0.0, z_hi + 0.03)], -W / 2, W / 2, sheet)
+    bx.prism([(D - 0.025, z_lo - 0.15), (D, z_lo - 0.15), (D, z_lo + 0.05), (D - 0.025, z_lo + 0.05)],
+             -W / 2, W / 2, board)
+    for d_ in (-W / 2 + 0.10, W / 2 - 0.10):
+        bx.prism([(0.0, z_hi - 0.05), (D - 0.03, z_lo - 0.05), (D - 0.03, z_lo), (0.0, z_hi)],
+                 d_ - 0.025, d_ + 0.025, steel)
+    area = W * D / math.cos(math.radians(CANOPY_PITCH))
+    g = bx.group(f"กันสาดหน้าประตู · {W:.2f} × {D:.2f} ม.", "structure", "canopy", "กันสาด", "IfcRoof")
+    if g is not None:
+        _tag(g, "structure", "canopy", "กันสาด",
+             [("ชนิด", CANOPY_TEXT), ("ขนาด", f"{W:.2f} × {D:.2f} ม. ลาด {CANOPY_PITCH:g}°"),
+              ("พื้นที่", f"{area:.2f} ตร.ม."), ("รายการ BOQ", "หมวด 7 งานหลังคา · ว480 2.1.8")])
+        g.ext[EXT_KEY]["area"] = round(area, 3)
+    return g
 
 
 def _paint(key, opacity=None):
@@ -4362,7 +4407,7 @@ def _roof_lines_of(data, s, top, nfl):
         grid[ax_] += xs_
     if s.get("roof") == "shed":
         dzs = [0.0] * len(rects)
-        if int(s.get("minimal") or 0) == 2:
+        if int(s.get("minimal") or 0) in SPLIT_SETS:
             rects, dzs, cut_ = _split_level(rects, s, top)
             out["rects"] = rects
             if cut_ is not None:
@@ -5124,6 +5169,8 @@ def step_closures(lines, s) -> list:
     cover = _dim(s["purlin"]) + 0.012                      # the sheets ride on the purlins
     seat = float(lines.get("seat") or 0.15)
     paint = {"color": COLORS_FASCIA()}
+    if s.get("siding"):                                     # มินิมอล ชุดที่ 4: the band under the high roof in wood
+        paint = {"color": (0.74, 0.52, 0.32), "mat": "ไม้ฝาสำเร็จรูปลายไม้"}
     out = []
 
     def board(p0, u, pts, name, what):
@@ -5530,7 +5577,7 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
         for g_ in cladding_members(cl):
             add(g_, ((g_.ext or {}).get(EXT_KEY) or {}).get("kind", "gable_board"))
     for inf in ([] if clads else gable_infill(data, lines)):
-        add(infill_member(inf), "infill")
+        add(infill_member(inf, siding=bool(s.get("siding"))), "infill")
     for st_ in ([] if clads else gable_studs(data, lines)):
         # เสาเอ็นเหล็กกล่อง (owner, 30 Nov): a square steel tube welded on the column-head plate,
         # up to the rafters — its size checked in the calculation (wind on the gable wall)
@@ -6111,8 +6158,9 @@ def cladding_quantities(data) -> dict:
     return {"area": sum(c["area"] for c in cl), "frame_m": m, "frame_kg": m * kg_m}
 
 
-def infill_member(inf):
-    """One gable/shed infill wall as a closed prism, tagged a wall."""
+def infill_member(inf, siding=False):
+    """One gable/shed infill wall as a closed prism, tagged a wall (``siding``: clad in wood-look boards,
+    มินิมอล ชุดที่ 4)."""
     from PySide6.QtGui import QVector3D
 
     from core.group import Group
@@ -6141,9 +6189,10 @@ def infill_member(inf):
     for i in range(m):
         j = (i + 1) % m
         mesh.add_face([front[i], front[j], back[j], back[i]])
-    g = Group(mesh, name="ผนังก่ออิฐปิดหน้าจั่ว/ใต้หลังคา")
+    g = Group(mesh, name="ผนังก่ออิฐปิดหน้าจั่ว/ใต้หลังคา" + (" กรุไม้ฝาลายไม้" if siding else ""))
     g.ifc = {"class": "IfcWall", "name": "ผนังก่ออิฐปิดหน้าจั่ว"}
-    g.material = {"color": (0.93, 0.91, 0.86), "mat": "ผนังฉาบปูนทาสี"}
+    g.material = ({"color": (0.74, 0.52, 0.32), "mat": "ไม้ฝาสำเร็จรูปลายไม้"} if siding else
+                  {"color": (0.93, 0.91, 0.86), "mat": "ผนังฉาบปูนทาสี"})
     return _tag(g, "roof", "infill", "ผนังปิดหน้าจั่ว",
                 [("ชนิด", "ผนังก่ออิฐฉาบปูนปิดหน้าจั่ว / ใต้หลังคา (ก่อจากคานบนถึงใต้จันทัน)"),
                  ("พื้นที่", f"{inf['area']:.2f} ตร.ม."),
@@ -7189,7 +7238,7 @@ KIND_TH = [("footing", "ฐานราก"), ("pile", "เสาเข็ม"),
            ("tiebeam", "ขื่อ"), ("rbeam", "คานรับดั้ง"), ("strut", "ตุ๊กตา"),
            ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"),
            ("fascia", "เชิงชาย"),
-           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"),
+           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"),
            ("band", "เสาเอ็น-ทับหลัง"), ("plaster", "ผิวฉาบปูน"),
            ("fixture", "สุขภัณฑ์"), ("furniture", "เฟอร์นิเจอร์/เครื่องใช้ไฟฟ้า"), ("ceiling", "ฝ้าเพดาน"),
            ("ceiling_frame", "โครงคร่าวฝ้า"), ("skirting", "บัวเชิงผนัง"),
@@ -7356,7 +7405,7 @@ VIEW_KINDS = [
     ("soffit_fix", "อุปกรณ์ยึดฝ้าชายคา", False), ("coffer", "ฝ้าหลุม", False), ("led_cove", "ไฟ LED หลืบฝ้า", False),
     ("stair_finish", "ผิวบันได", False), ("gable", "ปิดหน้าจั่ว", False),
     ("gable_board", "แผ่นปิดหน้าจั่ว", False), ("infill", "ผนังปิดหน้าจั่ว", False), ("gutter", "รางน้ำตะเข้", False),
-    ("sheet", "หลังคาเพิ่มเติม", False), ("band", "คานทับหลัง/เอ็นรัด", True), ("stair_post", "เสาบันได", True),
+    ("sheet", "หลังคาเพิ่มเติม", False), ("canopy", "กันสาดหน้าประตู", False), ("band", "คานทับหลัง/เอ็นรัด", True), ("stair_post", "เสาบันได", True),
     ("porch_step", "บันไดขึ้นหน้าบ้าน", False), ("porch_rail", "ราวบันไดหน้าบ้าน", False),
     ("ac_bracket", "ขาแขวนคอยล์ร้อน", False), ("conduit", "ท่อร้อยสายไฟ", False),
     ("panel", "ตู้ไฟ/ตู้ควบคุม", False), ("meter", "มาตรไฟ/มาตรน้ำ", False), ("ground_rod", "หลักดิน", False),

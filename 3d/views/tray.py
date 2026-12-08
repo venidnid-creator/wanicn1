@@ -4222,7 +4222,7 @@ class EntityInfoPanel(QWidget):
                 title = tr("Solid Group") if vol is not None else tr("Group")
                 return (f"<b>{title}</b><br>"
                         f"{tr('Faces')}: {len(e.mesh.faces)}{solid}"
-                        f"{self._part_info(e)}")
+                        f"{self._part_info(e, self._window.viewport.scene)}")
             return f"<b>{tr('1 entity')}</b>"
         curve = self._describe_curve(sel)
         if curve is not None:
@@ -4254,7 +4254,7 @@ class EntityInfoPanel(QWidget):
         return text
 
     @staticmethod
-    def _part_info(group) -> str:
+    def _part_info(group, scene=None) -> str:
         """The rows a part made by WANIC ออกแบบอาคาร carries (type, mark,
         size, floor, grid location, quantity, BOQ item) — what the model
         browser's name stands for, ready for the takeoff."""
@@ -4262,7 +4262,19 @@ class EntityInfoPanel(QWidget):
         wb = (getattr(group, "ext", None) or {}).get("wanic_building") or {}
         rows = wb.get("info") or []
         if not rows:
-            return ""
+            # any other object priced too (owner, 8 Dec «ให้มีราคาค่าแรงตาม ว480 … ราคาวัสดุตามจังหวัด»)
+            try:
+                from core.wanic_objprice import info_rows
+                rows = info_rows(group, scene)
+            except Exception:                # noqa: BLE001 - nothing to show
+                rows = []
+            if not rows:
+                return ""
+            cells = "".join(
+                f"<tr><td style='color:#667;padding-right:8px'>{html.escape(str(k))}</td>"
+                f"<td>{html.escape(str(v))}</td></tr>" for k, v in rows)
+            return (f"<br><b>ข้อมูลชิ้นส่วนและราคา</b>"
+                    f"<table cellspacing='0' cellpadding='1'>{cells}</table>")
         try:                                 # measured again: a stretched part reads its new size
             from core.wanic_partprice import live_rows
             rows = live_rows(group) or rows

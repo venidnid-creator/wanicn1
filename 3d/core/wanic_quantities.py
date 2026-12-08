@@ -117,7 +117,15 @@ def prices_of(data) -> dict:
 
 def labour_of(data) -> dict:
     """ว480 rates, with the user's overrides (code → baht)."""
-    out = {k: float(v[2]) for k, v in S.LABOUR.items()}
+    out = {}
+    try:                                  # every ว480 row by its code (the first row of the code) …
+        from core import wanic_w480 as W
+        for r in W.ROWS:
+            if r[0] not in out and _isnum(r[4]):
+                out[r[0]] = float(r[4])
+    except Exception:                     # noqa: BLE001 — the table below still prices
+        pass
+    out.update({k: float(v[2]) for k, v in S.LABOUR.items()})   # … the house's own picks over it
     obec = bool((data or {}).get("obec"))
     lsrc = (data or {}).get("labour_src") or {}
     for k, v in ((data or {}).get("labour") or {}).items():
@@ -1096,6 +1104,32 @@ def compute(data, gate: bool = False) -> dict:
     if s.get("interior", True):
         from core import wanic_interior as INT
         INT.bill(E, bill)
+
+    # มินิมอล ชุดที่ 4 (owner, 8 Dec): the wall under the roof clad in wood-look boards; a canopy over each
+    # outside door of the ground floor — the same pieces the model shows
+    if s.get("siding"):
+        from core import wanic_w480 as W4
+        a_sid = sum(float(inf.get("area") or 0.0) for inf in B.gable_infill(data))
+        if a_sid > 0:
+            bill.add("roof", B.SIDING_TEXT, a_sid, "ตร.ม.", waste=10.0, mat_key=f"{B.SIDING_TEXT} (วัสดุ)",
+                     lab_code="2.2.1", lab=W4.rate("2.2.1", "ซ้อนเกล็ด") or None,
+                     basis="ผนังใต้หลังคาด้านนอก (จากคานบนถึงใต้จันทัน)", ref="ว480 2.2.1 (ตีซ้อนเกล็ด)")
+    if s.get("canopy"):
+        import math as _m
+        a_can, n_can = 0.0, 0
+        for wl in E["walls"]:
+            if wl["floor"] != 0 or not wl.get("exterior"):
+                continue
+            for op in wl["openings"]:
+                if op.get("type", "door") == "window":
+                    continue
+                w_, _h, _s = B.opening_size(op, s)
+                a_can += (w_ + 2 * B.CANOPY_OVER) * B.CANOPY_DEPTH / _m.cos(_m.radians(B.CANOPY_PITCH))
+                n_can += 1
+        if a_can > 0:
+            bill.add("roof", B.CANOPY_TEXT, a_can, "ตร.ม.", waste=5.0, mat_key=f"{B.CANOPY_TEXT} (วัสดุ)",
+                     lab_code="2.1.8", basis=f"{n_can} ชุด ยื่น {B.CANOPY_DEPTH:.2f} ม. กว้างประตู + "
+                                              f"{B.CANOPY_OVER:.2f} ม. ข้างละ", ref="ว480 2.1.8")
 
     # --- 11. Roof --------------------------------------------------------
     g = "roof"

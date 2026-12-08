@@ -1245,3 +1245,25 @@ def test_split_roof_corners_flush():
     sides = ext("ปั้นลมปิดข้างช่องหลังคา")
     assert len(sides) == 2 and all(a == pytest.approx(4.0) and b == pytest.approx(fascia_hi, abs=1e-3)
                                    for a, b in sides)
+
+
+def test_minimal_set_four_siding_and_door_canopy():
+    """Owner, 8 Dec (MB Design House references): set 4 — two levels like set 2, the wall under the roof clad
+    in wood-look boards, a canopy over each outside door; both on the bill."""
+    from core import wanic_quantities as Q
+    assert "mini4" in B.ROOF_TYPES and B.MINIMAL["mini4"] in B.SPLIT_SETS
+    d = _mini("mini4")
+    d["floors"][0]["openings"] = [{"room_a": 0, "kind": "door", "x": 2.5, "y": 0.0}]
+    s = B.settings_of(d)
+    assert s["roof"] == "shed" and s.get("siding") and s.get("canopy")
+    assert len(B.roof_lines(d)["rects"]) == 2
+    gs = B.build(d)[0]
+    kinds = [(g.ext or {}).get(B.EXT_KEY, {}).get("kind") for g in gs]
+    assert kinds.count("canopy") == 1
+    assert any("กรุไม้ฝาลายไม้" in g.name for g in gs)
+    r = Q.compute(d)
+    lines = r["lines"]
+    sid = [ln for ln in lines if B.SIDING_TEXT in ln["desc"]]
+    can = [ln for ln in lines if B.CANOPY_TEXT in ln["desc"]]
+    assert sid and sid[0]["net"] > 1.0 and sid[0]["lab_code"] == "2.2.1"
+    assert can and can[0]["net"] > 1.0 and can[0]["lab_code"] == "2.1.8"

@@ -351,7 +351,7 @@ class ProfilePanel(QWidget):
         cur = self.layer.currentData()
         self.layer.blockSignals(True)
         self.layer.clear()
-        self.layer.addItem("(เลเยอร์ปัจจุบัน/ค่าเริ่มต้น)", None)
+        self.layer.addItem("(อัตโนมัติตามชนิดชิ้นส่วน)", None)
         for lay in getattr(self.app.scene, "layers", []) or []:
             name = getattr(lay, "name", None)
             if name and name != "Layer 0":

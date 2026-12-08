@@ -83,7 +83,9 @@ def test_a_copy_starts_fresh_from_how_the_other_was_left(monkeypatch):
         a.locked = True
         b = _pick_and_place(win, pick, V(5, 0))
         assert b.mesh is a.mesh
-        assert b.material is None and b.layer is None and not b.locked
+        # its own layer by what it is (owner, 8 Dec: every new object goes on an automatic layer), not the
+        # one the other copy was moved to
+        assert b.material is None and b.layer == "Banco" and not b.locked
         assert b.uid != a.uid
     finally:
         _close(win)
