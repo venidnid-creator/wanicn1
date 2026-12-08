@@ -496,6 +496,9 @@ def stacked(data):
 def settings_of(data) -> dict:
     s = dict(DEFAULT_SETTINGS)
     s.update((data or {}).get("settings") or {})
+    if s.get("house_set"):                    # a ready-made minimal set keeps its look (owner, 8 Dec «ล็อครูปแบบ»)
+        from core import wanic_minimal as MN
+        s.update(MN.locked(s))
     # a file saved while the minimal choice was written back as its shed frame (owner, 8 Dec «เปลี่ยนไป
     # หลังคาทรงมินิมอล แต่โปรแกรมกลับมาทรงหมาแหงน»): the stored set number tells which minimal house it was
     if s.get("roof") == "shed" and s.get("minimal") in MINIMAL.values():
@@ -1830,6 +1833,10 @@ def ceiling_on(E, rm, k) -> str:
         return "none"
     if k < E["n"] - 1 and not is_wet(rm):
         return "none"
+    if k == 0 and int(E["settings"].get("minimal") or 0) == 4:
+        from core import wanic_minimal as MN           # the porch / car port: the canopy's own white soffit
+        if MN.is_canopied(rm):
+            return "none"
     return t
 
 
@@ -2553,6 +2560,7 @@ def wall_offset(E, wl) -> float:
 
 def _walls(E, add):
     s, lib, H = E["settings"], E["lib"], E["H"]
+    canopies = canopy_doors(E) if s.get("canopy") else set()
     G = Grid(E)
     half = float(lib["C1"]["b"]) / 2
     for wl in E["walls"]:
@@ -2677,7 +2685,7 @@ def _walls(E, add):
             kind = "door" if door else "window"
             add(opening_set(op, s, c0, (ux, uy), z0, a, b, sill, top, T),
                 kind)
-            if door and ext and wl["floor"] == 0 and s.get("canopy"):
+            if door and ext and wl["floor"] == 0 and s.get("canopy") and id(op) in canopies:
                 face = t / 2 + sp["po"]
                 add(canopy_member(at((a + b) / 2, z0, sgn * face), (-uy * sgn, ux * sgn), (ux, uy),
                                   b - a, top), "canopy")
@@ -2824,6 +2832,26 @@ class _Boxes:
         g = Group(self.mesh, name=name)
         g.ifc = {"class": ifc, "name": name}
         return _tag(g, part, kind, mark)
+
+
+def canopy_doors(E) -> set:
+    """``id()`` of the doors that take a canopy (มินิมอล ชุดที่ 4): the main entrance only — the ground-floor
+    outside door on the front face (the widest, then the leftmost); none on the sides and back — as in the owner's
+    MB references D23/D24/D28/D35, where the side and back doors have none (owner, 8 Dec «วัสดุที่เกินมา»)."""
+    cands = []
+    for wl in E["walls"]:
+        if wl["floor"] != 0 or not wl.get("exterior"):
+            continue
+        ox, oy = wl.get("out") or (0.0, 0.0)
+        for op in wl["openings"]:
+            if op.get("type", "door") == "window":
+                continue
+            if oy > -0.5:
+                continue                                 # side and back doors: none
+            front = 0
+            cands.append((front, -float(op.get("w") or 0.0), float(op.get("x") or 0.0),
+                          float(op.get("y") or 0.0), id(op)))
+    return {min(cands)[-1]} if cands else set()
 
 
 def canopy_member(foot, out, along, width, top):
@@ -4458,6 +4486,13 @@ def roof_zones(data) -> list:
     floors, _skipped = stacked(data)
     if not floors:
         return []
+    if int(settings_of(data).get("minimal") or 0) == 4:
+        # มินิมอล ชุดที่ 4 (owner, 8 Dec · MB D23/D24/D28/D35): the porch has its own flat canopy roof
+        # (wanic_minimal.porch_roofs), the house roof stops at the porch
+        from core import wanic_minimal as MN
+        kept = MN.roofed_rooms(floors[0]["rooms"])
+        if kept:
+            floors = [dict(floors[0], rooms=kept)] + floors[1:]
     zones = [(floors[-1]["rooms"], len(floors))]
     for k in range(len(floors) - 1):
         above = floors[k + 1]["rooms"]
@@ -5301,7 +5336,9 @@ def step_closures(lines, s) -> list:
         return []
     zh, zl = plane(hi), plane(lo)
     ov = float(s["overhang"])
-    rects = lines["rects"]
+    # only as long as the low roof runs (owner, 8 Dec «มีวัสดุที่เกินมา»): past its verge (the inner corner of
+    # an L) the high roof's own eave and soffit go on, with nothing hanging under them
+    rects = lo.get("rects") or lines["rects"]
     o0 = min(r[o] for r in rects) - ov
     o1 = max(r[o + 2] for r in rects) + ov
     # the high roof's overhang runs past the cut to its fascia line
@@ -6096,6 +6133,10 @@ def gable_infill(data, lines=None) -> list:
         return any(float(r["x"]) - 1e-6 <= mx <= float(r["x"]) + float(r["w"]) + 1e-6 and
                    float(r["y"]) - 1e-6 <= my <= float(r["y"]) + float(r["d"]) + 1e-6
                    for r in E["floors"][f + 1]["rooms"])
+    canopied = []
+    if int(s.get("minimal") or 0) == 4 and E["floors"]:
+        from core import wanic_minimal as MN
+        canopied = [r for r in E["floors"][0]["rooms"] if MN.is_canopied(r)] if k == 0 else []
     for wl in E["walls"]:
         if wl["L"] < 0.3:
             continue
@@ -6111,6 +6152,14 @@ def gable_infill(data, lines=None) -> list:
         ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
         sp_ = lines.get("split")
         on_cut = bool(sp_) and abs(p0[sp_[0]] - sp_[1]) < 1e-4 and abs(p1[sp_[0]] - sp_[1]) < 1e-4
+        if not wl.get("exterior") and not on_cut and canopied:
+            # มินิมอล ชุดที่ 4: the porch / car port under its own canopy — the house wall behind it is an
+            # outside wall up to the roof (owner, 8 Dec: no looking into the roof space over the porch)
+            mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
+            if any(float(r["x"]) - 1e-6 <= mx + sg * uy * 0.1 <= float(r["x"]) + float(r["w"]) + 1e-6 and
+                   float(r["y"]) - 1e-6 <= my - sg * ux * 0.1 <= float(r["y"]) + float(r["d"]) + 1e-6
+                   for r in canopied for sg in (1.0, -1.0)):
+                on_cut = True
         if not wl.get("exterior") and not on_cut:
             # an inside wall only where two roofs meet at a step (the
             # high side of one shed over the other): close the step
@@ -6151,6 +6200,8 @@ def gable_infill(data, lines=None) -> list:
         # wall below (a porch, a veranda) the lean-to's high side and sloping sides are closed all the
         # same, on the ring beam, up to the rafters
         rooms_k = E["floors"][k]["rooms"]
+        if canopied:
+            rooms_k = [r for r in rooms_k if r not in canopied] or rooms_k
         walled = [(w_["p0"], w_["p1"]) for w_ in E["walls"] if w_["floor"] == k and w_.get("exterior")]
 
         def covered(mx, my):
@@ -6993,6 +7044,9 @@ def soffit_parts(data, lines=None, s=None) -> list:
             continue
         eaves = [(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rects]
         standing = [rm for f in floors[max(nfl - 1, 0):] for rm in f["rooms"]]
+        if int(s.get("minimal") or 0) == 4:
+            from core import wanic_minimal as MN       # the porch under its own canopy: soffit over its edge too
+            standing = MN.roofed_rooms(standing) or standing
         if clip:
             # each level its own rooms; the low level's soffit stops at the step wall, the high
             # level's runs on under its overhang past the step (over the low roof)
@@ -7008,8 +7062,32 @@ def soffit_parts(data, lines=None, s=None) -> list:
             # both levels stop at the step (owner, 8 Dec: the slot under the high overhang is closed by
             # fascia boards — ``step_closures`` — so no soffit hides inside it)
             if others:
+                full = list(eaves)
                 eaves = [tuple(cut if (k == ax + (0 if side else 2)) else v for k, v in enumerate(e))
                          for e in eaves]
+                # …but only where the other level is: past its end (the inner corner of an L) this
+                # level's eave runs on out to its fascia (owner, 8 Dec «ฝ้าภายนอกไม่ครบ»)
+                o_ev = [(r_[0] - ov, r_[1] - ov, r_[2] + ov, r_[3] + ov) for r_ in others]
+                for e in full:
+                    lo_, hi_ = (e[ax], cut) if side else (cut, e[ax + 2])
+                    if hi_ - lo_ < 1e-6:
+                        continue
+                    ext_ = list(e)
+                    ext_[ax], ext_[ax + 2] = lo_, hi_
+                    ext_ = tuple(ext_)
+                    # the stretch of this band clear of every other-level eave box
+                    a_ = 1 - ax
+                    cuts_ = sorted({ext_[a_], ext_[a_ + 2]} |
+                                   {v for b_ in o_ev for v in (b_[a_], b_[a_ + 2])
+                                    if ext_[a_] < v < ext_[a_ + 2]})
+                    for u0, u1 in zip(cuts_, cuts_[1:]):
+                        um = (u0 + u1) / 2
+                        if any(b_[a_] - 1e-9 <= um <= b_[a_ + 2] + 1e-9 and
+                               b_[ax] < hi_ - 1e-6 and b_[ax + 2] > lo_ + 1e-6 for b_ in o_ev):
+                            continue
+                        piece = list(ext_)
+                        piece[a_], piece[a_ + 2] = u0, u1
+                        eaves.append(tuple(piece))
         walls = [(float(rm["x"]) - rb, float(rm["y"]) - rb,
                   float(rm["x"]) + float(rm["w"]) + rb,
                   float(rm["y"]) + float(rm["d"]) + rb) for rm in standing]
@@ -7040,8 +7118,9 @@ def soffit_parts(data, lines=None, s=None) -> list:
             return res
         # this part's eaves: the eave lines lying on its own eave boxes
         own = [min(a[2], b[2]) for a, b in lines["eave"]
-               if inside([(e[0] - 0.02, e[1] - 0.02, e[2] + 0.02, e[3] + 0.02) for e in eaves],
-                         (a[0] + b[0]) / 2, (a[1] + b[1]) / 2)]
+               if any(inside([(e[0] - 0.02, e[1] - 0.02, e[2] + 0.02, e[3] + 0.02) for e in eaves],
+                             a[0] + (b[0] - a[0]) * f_, a[1] + (b[1] - a[1]) * f_)
+                      for f_ in ((0.5,) if not clip else (0.1, 0.3, 0.5, 0.7, 0.9)))]
         z_e = min(own) if own else min(a[2] for a, _b in lines["eave"])
         z = z_e - float(s.get("fascia_h", 0.20) if s.get("fascia", True) else 0.0)
         # only where this part's own roof is over it (owner, 3 Dec «อาคาร 2 ชั้นลักษณะนี้ไม่ต้องมีฝ้าภายนอกในชั้น 1»):
@@ -7363,6 +7442,11 @@ def build(data, parts=("structure", "roof")):
         groups += pg
         if pg:
             count["porch"] = len(pg)
+        from core import wanic_minimal as MN               # มินิมอล ชุดที่ 4: ซุ้มหน้า ระแนง ครีบ ช่องลม หลังคาระเบียง
+        mg = MN.members(data)
+        groups += mg
+        if mg:
+            count["facade"] = len(mg)
         from core import wanic_carport as CP               # โรงจอดรถแยกจากตัวอาคาร (when chosen)
         cg = CP.members(data)
         groups += cg

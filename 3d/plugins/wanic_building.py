@@ -5278,6 +5278,34 @@ class BuildingPanel(QWidget):
         self.roof_mode.currentIndexChanged.connect(
             lambda _i: self._save_settings())
         rff.addRow("รูปหลังคา", self.roof_mode)
+        # ชุดบ้านมินิมอลสำเร็จรูป (owner, 8 Dec «มินิมอลต้องเป็นแบบนี้ จัดชุดมาได้เลย» · MB D23 D24 D28 D35)
+        from core import wanic_minimal as MN
+        hs = QWidget()
+        hsl = QHBoxLayout(hs)
+        hsl.setContentsMargins(0, 0, 0, 0)
+        self.house_set = QComboBox()
+        for code_, (title_, _r, _o) in MN.SETS.items():
+            self.house_set.addItem(title_, code_)
+        go_ = QPushButton("🏠 วางชุดนี้")
+        go_.setToolTip("วางผังห้อง ประตู หน้าต่าง หลังคามินิมอลชุดที่ 4 ซุ้มกรอบหน้า ระแนงไม้ ครีบ ช่องลม "
+                       "และหลังคาระเบียง ตามแบบอ้างอิง — แทนผังชั้น 1 เดิม แก้ไขต่อได้ทุกส่วน")
+        go_.clicked.connect(lambda _=False: _safe(self, lambda: self.load_house_set(self.house_set.currentData())))
+        hsl.addWidget(self.house_set, 1)
+        hsl.addWidget(go_)
+        rff.addRow("ชุดบ้านมินิมอล", hs)
+        # ล็อครูปแบบชุด (owner, 8 Dec «ล็อครูปแบบไว้เลยว่าชุดอะไร»): the set's roof, colours and facade stay
+        self.set_lock = QCheckBox("🔒 ล็อครูปแบบชุด")
+        self.set_lock.setToolTip("ล็อกหลังคา สี ซุ้มกรอบ ระแนง ครีบ ช่องลม และหลังคาระเบียงตามชุดที่วาง "
+                                 "— เปลี่ยนรูปหลังคาหรือสีได้เมื่อเอาเครื่องหมายออก")
+        self.set_lock.toggled.connect(lambda on: _safe(self, lambda: self._lock_set(on)))
+        self.set_name = QLabel("")
+        self.set_name.setWordWrap(True)
+        lk_ = QWidget()
+        lkl = QHBoxLayout(lk_)
+        lkl.setContentsMargins(0, 0, 0, 0)
+        lkl.addWidget(self.set_lock)
+        lkl.addWidget(self.set_name, 1)
+        rff.addRow("", lk_)
         # เพิงหมาแหงน: which side the rain runs off (owner, 27 Nov)
         self.shed_drain = QComboBox()
         for k_, th_ in B.SHED_DRAIN.items():
@@ -5633,6 +5661,54 @@ class BuildingPanel(QWidget):
         self._write(d)
         self.status.setText(f"สร้างเพิ่มเติมแล้ว: {dlg.windowTitle()} — กด «สร้าง/อัปเดตโมเดล» แล้วคำนวณใหม่ทุกรายการ")
         return el
+
+    def load_house_set(self, code):
+        """Put one of the ready-made minimal houses (wanic_minimal.SETS) on the plan: its rooms, doors and
+        windows replace the ground floor; the roof becomes มินิมอล ชุดที่ 4 with the facade kit."""
+        from core import wanic_minimal as MN
+        if code not in MN.SETS:
+            return None
+        d = self.data()
+        if any(f.get("rooms") for f in d.get("floors") or []) and not os.environ.get("WANIC_OFFLINE"):
+            if QMessageBox.question(self, TITLE, f"วางชุด {code} แทนผังเดิม?") != QMessageBox.Yes:
+                return None
+        new = MN.set_data(code)
+        d["floors"] = new["floors"]
+        d["settings"] = dict(d.get("settings") or {})
+        d["settings"].update(roof="mini4", overhang=1.0, mini_facade=True, house_set=code, set_lock=True,
+                             tile_color=MN.KITS[code]["tile"])
+        d["settings"].pop("minimal", None)
+        self.floor = 0
+        self._write(d)
+        self.status.setText(f"วางชุดบ้าน {MN.SETS[code][0]} แล้ว — กด «สร้าง/อัปเดตโมเดล»")
+        return d
+
+    def _lock_set(self, on):
+        """Lock / free the look of the ready-made set on the plan."""
+        d = self.data()
+        st = d.setdefault("settings", {})
+        if not st.get("house_set") or bool(st.get("set_lock", True)) == bool(on):
+            return
+        st["set_lock"] = bool(on)
+        self._write(d)
+
+    def _show_set(self, st):
+        """The set's name and its lock on the panel."""
+        from core import wanic_minimal as MN
+        lk, nm = getattr(self, "set_lock", None), getattr(self, "set_name", None)
+        if lk is None or nm is None:
+            return
+        code = str((st or {}).get("house_set") or "")
+        on = code in MN.SETS
+        lk.blockSignals(True)
+        lk.setEnabled(on)
+        lk.setChecked(on and st.get("set_lock") is not False)
+        lk.blockSignals(False)
+        if on:
+            nm.setText(f"ชุด {code} — {MN.KITS[code]['name']}"
+                       + ("" if st.get("set_lock") is not False else " (ปลดล็อกแล้ว)"))
+        else:
+            nm.setText("ยังไม่ได้วางชุด")
 
     def _write(self, d):
         self._loading = True
@@ -6933,8 +7009,16 @@ class BuildingPanel(QWidget):
         for k, c in self.checks.items():
             s[k] = c.isChecked()
         s["wall_t"] = round(B.wall_spec(s, True)["T"], 4)
+        from core import wanic_minimal as MN_
+        lk_ = MN_.locked(s)                           # a locked ready-made set keeps its look
+        if any(s.get(k_) != v_ for k_, v_ in lk_.items()):
+            s.update(lk_)
+            self.status.setText(f"ชุด {s.get('house_set')} ล็อครูปแบบอยู่ — เอาเครื่องหมาย «🔒 ล็อครูปแบบชุด» "
+                                "ออกก่อนจึงเปลี่ยนหลังคา/สีได้")
         if s != self.data()["settings"]:
             self._write(d)
+        elif lk_:
+            self.refresh()
 
     def refresh(self):
         d = self.data()
@@ -6947,6 +7031,7 @@ class BuildingPanel(QWidget):
                 self.floor_box.addItem(f"ชั้น {i + 1}  ({n} ห้อง)")
             self.floor_box.setCurrentIndex(self.floor)
             s = d["settings"]
+            self._show_set(s)
             for k, sp in self.fields.items():
                 sp.setValue(float(s[k]))
             self.walls.setChecked(bool(s["walls"]))
@@ -7173,8 +7258,15 @@ class BuildingPanel(QWidget):
         b3 = box.addButton("3 คัน", QMessageBox.AcceptRole)
         no = box.addButton("ไม่ต้องการ", QMessageBox.RejectRole)
         box.setDefaultButton(no)
+        picked = {"ans": "none"}                # the owner, 8 Dec «เลือกที่จอดรถ 1 คัน ไม่แสดงผล»: the answer
+        for b_, v_ in ((b1, "1"), (b2, "2"), (b3, "3"), (no, "none")):   # is kept from the click itself,
+            b_.clicked.connect(lambda _=False, v=v_: picked.__setitem__("ans", v))  # not looked up after
         box.exec()
-        ans = {b1: "1", b2: "2", b3: "3"}.get(box.clickedButton(), "none")
+        ans = picked["ans"]
+        cl = box.clickedButton()
+        for b_, v_ in ((b1, "1"), (b2, "2"), (b3, "3")):
+            if ans == "none" and cl is not None and cl.text() == b_.text():
+                ans = v_
         d.setdefault("settings", {})["carport"] = ans
         self._write(d)
         cb = getattr(self, "combos", {}).get("carport")

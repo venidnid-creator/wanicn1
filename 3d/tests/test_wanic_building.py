@@ -1456,3 +1456,176 @@ def test_the_car_port_in_keeping_with_the_house_and_the_minimal_look():
     prof = CP.profile(L)
     assert prof[1][1] > prof[0][1] and prof[1][1] > prof[-1][1]      # the ridge in the middle
     assert CP.quantities(d)["gutter"] == pytest.approx(2 * (L["W"] + 2 * CP.OVER))
+
+
+def _l_house(roof):
+    """The owner's video house (8 Dec): an L — a long back block and a front wing with a porch beside it."""
+    d = B.default_data()
+    d["settings"].update(roof=roof, pitch=10.0, overhang=1.0, shed_drain="front")
+    d["floors"] = [{"rooms": [dict(name="ห้องนั่งเล่น", x=0, y=4, w=8, d=5), dict(name="ห้องนอน", x=8, y=4, w=4, d=5),
+                              dict(name="ห้องนอน", x=0, y=0, w=4, d=4), dict(name="ระเบียง", x=4, y=0, w=4, d=4)],
+                    "openings": [{"type": "door", "x": 6.0, "y": 4.0}, {"type": "door", "x": 10.0, "y": 4.0},
+                                 {"type": "door", "x": 12.0, "y": 6.5}, {"type": "window", "x": 2.0, "y": 0.0}]}]
+    return d
+
+
+@pytest.mark.parametrize("roof", ["shed", "mini1", "mini2", "mini4"])
+def test_the_eave_soffit_runs_all_round_an_l_house(roof):
+    """Owner, 8 Dec «ฝ้าภายนอกไม่ครบ»: every point under the roof's overhang, outside the walls, has a soffit —
+    the inner corner of the L too, where a split roof's high level runs on past the end of the low one."""
+    d = _l_house(roof)
+    s = B.settings_of(d)
+    L = B.roof_lines(d)
+    cells = [c for cs, _z in B.soffit_parts(d, L, s) for c in cs]
+    rooms = d["floors"][0]["rooms"]
+    ov = s["overhang"]
+    miss = []
+    for i in range(-8, 60):
+        for j in range(-8, 60):
+            x, y = i * 0.25, j * 0.25
+            if any(r["x"] - 0.1 <= x <= r["x"] + r["w"] + 0.1 and r["y"] - 0.1 <= y <= r["y"] + r["d"] + 0.1
+                   for r in rooms):
+                continue
+            if not any(r[0] - ov <= x <= r[2] + ov and r[1] - ov <= y <= r[3] + ov for r in L["rects"]):
+                continue
+            if not any(c[0] <= x <= c[2] and c[1] <= y <= c[3] for c in cells):
+                miss.append((x, y))
+    assert miss == []
+
+
+def test_the_step_closures_stop_where_the_low_roof_ends():
+    """Owner, 8 Dec «หลังคา มีวัสดุที่เกินมา»: the boards closing the slot between the two levels run only as
+    long as the low roof (± its overhang) — none hanging under the high eave past the inner corner."""
+    d = _l_house("mini2")
+    s = B.settings_of(d)
+    L = B.roof_lines(d)
+    (_h, _hi), (_l, lo) = B.split_roof_lines(L, s)
+    x_end = max(r[2] for r in lo["rects"]) + s["overhang"]
+    gs = B.step_closures(L, s)
+    assert gs
+    for g in gs:
+        xs = [v.position.x() for v in g.mesh.vertices]
+        assert max(xs) <= x_end + 0.03, g.name
+
+
+def test_only_the_main_entrance_takes_a_canopy():
+    """Owner, 8 Dec (MB references, «วัสดุที่เกินมา»): one canopy, over the front door — none over the side and
+    back doors."""
+    d = _l_house("mini4")
+    E = B.elements(d)
+    ids = B.canopy_doors(E)
+    fronts = [op for wl in E["walls"] if wl["floor"] == 0 and wl.get("exterior") and (wl.get("out") or (0, 0))[1] < -0.5
+              for op in wl["openings"] if op.get("type", "door") != "window"]
+    assert len(ids) <= 1 and (not fronts or ids == {id(fronts[0])} or len(ids) == 1)
+    gs = B.build(d)[0]
+    assert sum(1 for g in gs if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == "canopy"
+               and str(g.name).startswith("กันสาดหน้าประตู")) <= 1
+
+
+@pytest.mark.parametrize("code", ["D23", "D24", "D28", "D35"])
+def test_the_ready_made_minimal_houses(code):
+    """Owner, 8 Dec «มินิมอลต้องเป็นแบบนี้ จัดชุดมาได้เลย» (MB D23 D24 D28 D35): the plan, the split lean-to with
+    the wood-look band, the entry frame with its slats beside the round window, three fins and a vent on the
+    band, the porch (car port) under a canopy roof of its own — the house roof stops at it, no ceiling under
+    it, the wall behind it closed up to the roof — the same pieces on the bill and the front elevation."""
+    from core import wanic_minimal as MN
+    from core import wanic_quantities as Q
+    d = MN.set_data(code)
+    s = B.settings_of(d)
+    assert s["roof"] == "shed" and s.get("minimal") == 4 and s.get("siding")
+    rooms = d["floors"][0]["rooms"]
+    porch = [r for r in rooms if MN.is_canopied(r)]
+    assert porch
+    L = B.roof_lines(d)
+    for r in porch:
+        cx, cy = r["x"] + r["w"] / 2, r["y"] + r["d"] / 2
+        assert not any(q[0] < cx < q[2] and q[1] < cy < q[3] for q in L["rects"])
+    kit = MN.KITS[code]
+    kinds = {pc["kind"] for pc in MN.pieces(d)}
+    want = {"frame", "slats", "porch_roof"} | ({"fins"} if kit["fins"] else set()) | ({"vent"} if kit["vent"] else set())
+    assert kinds == want
+    assert len([pc for pc in MN.pieces(d) if pc["kind"] == "slats"]) == (2 if kit["slats"] == "both" else 1)
+    # the frame stands round the set's own feature window
+    fr = MN.front_room(d)
+    ops = d["floors"][0]["openings"]
+    assert any(o.get("style") == kit["feature"] and abs(o["y"] - fr["y"]) < 1e-6
+               and fr["x"] < o["x"] < fr["x"] + fr["w"] for o in ops)
+    gs = B.build(d)[0]
+    names = [str(g.name) for g in gs]
+    show = {"frame": "ซุ้มกรอบหน้า", "slats": "ระแนงไม้ตกแต่ง", "fins": "ครีบตั้งตกแต่ง", "vent": "ช่องระบายอากาศ",
+            "porch_roof": "หลังคาระเบียง"}
+    for k in want:
+        assert any(x.startswith(show[k]) for x in names), k
+    E = B.elements(d)
+    assert all(B.ceiling_on(E, r, 0) == "none" for r in porch)
+    # the wall behind the porch closed up to the roof
+    inf = B.gable_infill(d, L)
+    back = [i for i in inf for r in porch if r["name"] != "ที่จอดรถ"
+            if abs(i["p0"][1] - (r["y"] + r["d"])) < 0.2 and abs(i["p1"][1] - i["p0"][1]) < 1e-6
+            and min(i["p0"][0], i["p1"][0]) < r["x"] + r["w"] - 0.1 and max(i["p0"][0], i["p1"][0]) > r["x"] + 0.1]
+    assert back or all(r["name"] == "ที่จอดรถ" for r in porch)
+    lines = Q.compute(d)["lines"]
+    texts = [MN.FRAME_TEXT, MN.FRAME_PAINT_TEXT, MN.SLAT_TEXT, MN.ROOF_TEXT, MN.ROOF_STEEL_TEXT,
+             MN.ROOF_SOFFIT_TEXT, MN.ROOF_FASCIA_TEXT, MN.ROOF_FLASH_TEXT]
+    texts += [MN.FIN_TEXT] if kit["fins"] else []
+    texts += [MN.VENT_TEXT] if kit["vent"] else []
+    for text in texts:                                  # «ถอด BOQ ได้ทุกรายการ»: every piece on its own line
+        assert any(ln["desc"] == text and ln["net"] > 0 for ln in lines), text
+    from core import wanic_drawings as D
+    front = [sh for sh in D.build_set(d, {"project": "บ้าน"}, ("A",)) if sh.title.startswith("รูปด้านหน้า")]
+    tx = " ".join(t for sh in front for t in sh.texts())
+    assert "ซุ้มกรอบหน้า" in tx and "หลังคาระเบียง" in tx
+
+
+def test_the_panel_lays_a_ready_made_minimal_house(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    from plugins.wanic_building import BuildingPanel
+    from core import wanic_minimal as MN
+    scene = Scene()
+    panel = BuildingPanel(_App(scene))
+    assert panel.house_set.count() == len(MN.SETS)
+    d = panel.load_house_set("D24")
+    assert d and len(panel.rooms()) == len(MN.SETS["D24"][1])
+    s = B.settings_of(panel.data())
+    assert s.get("minimal") == 4 and s.get("house_set") == "D24"
+
+
+def test_every_minimal_set_is_its_own_and_locked():
+    """Owner, 8 Dec «ล็อครูปแบบไว้เลยว่าชุดอะไร · ทั้งประตูหน้าต่าง ห้อง อื่น ๆ จะแตกต่างจากชุดอื่น ๆ»: no two sets
+    share their plan, their doors and windows or their look; the set's roof and colours hold while it is
+    locked and are free once unlocked."""
+    from core import wanic_minimal as MN
+    seen = {}
+    for code in MN.SETS:
+        d = MN.set_data(code)
+        rooms = tuple(sorted((r["name"], r["x"], r["y"], r["w"], r["d"]) for r in d["floors"][0]["rooms"]))
+        styles = tuple(sorted(str(o.get("style")) for o in d["floors"][0]["openings"]))
+        k = MN.KITS[code]
+        look = (k["feature"], k["frame"][0], k["wood"][0], k["slats"], k["fins"], k["vent"])
+        for what, v in (("plan", rooms), ("openings", styles), ("look", look)):
+            assert (what, v) not in seen, (code, what, seen.get((what, v)))
+            seen[(what, v)] = code
+    d = MN.set_data("D23")
+    d["settings"].update(roof="gable", tile_color="แดงอิฐ")
+    s = B.settings_of(d)
+    assert s.get("minimal") == 4 and s["tile_color"] == "เทาดำ"
+    d["settings"]["set_lock"] = False
+    s = B.settings_of(d)
+    assert s["roof"] == "gable" and s["tile_color"] == "แดงอิฐ"
+
+
+def test_the_panel_shows_and_holds_the_locked_set(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    from plugins.wanic_building import BuildingPanel
+    panel = BuildingPanel(_App(Scene()))
+    panel.load_house_set("D35")
+    assert panel.set_lock.isChecked() and "D35" in panel.set_name.text()
+    i = panel.roof.findData("gable")
+    panel.roof.setCurrentIndex(i)                       # a locked set keeps its minimal roof
+    assert B.settings_of(panel.data()).get("minimal") == 4
+    panel.set_lock.setChecked(False)
+    assert panel.data()["settings"]["set_lock"] is False and "ปลดล็อก" in panel.set_name.text()

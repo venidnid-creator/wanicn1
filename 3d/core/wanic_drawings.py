@@ -2044,6 +2044,37 @@ def _clip_h(poly, z):
     return list(zip(us[::2], us[1::2]))
 
 
+def _elev_facade(sh, data, side, u_of, P):
+    """มินิมอล ชุดที่ 4 ชุดสมบูรณ์ (wanic_minimal): the entry frame, the slats, the fins and the vent on the face
+    they stand on, the porch canopy roof on every face — the pieces the 3-D builds, as outlines."""
+    from core import wanic_minimal as MN
+    nx, ny = side
+    notes = {"frame": "ซุ้มกรอบหน้า ค.ส.ล. ทาสีขาว", "slats": "ระแนงไม้สำเร็จรูปลายไม้",
+             "fins": "ครีบตั้งตกแต่ง", "vent": "ช่องระบายอากาศบานเกล็ด", "porch_roof": "หลังคาระเบียงเมทัลชีท"}
+    for pc in MN.pieces(data):
+        (px, py), (ux, uy) = pc["p0"], pc["u"]
+        vx, vy = -uy, ux
+        if pc["kind"] == "porch_roof":
+            boxes = []
+            for _what, pts in pc["prisms"]:
+                zs_ = [z for _s, z in pts]
+                ss_ = [s for s, _z in pts]
+                boxes.append((min(ss_), max(ss_), -0.05, pc["w"] - 0.05, min(zs_), max(zs_)))
+        else:
+            if abs(vy * nx - vx * ny) > 1e-6 or (-vx * nx - vy * ny) < 0.5:
+                continue                                  # not on this face
+            boxes = pc["boxes"]
+        for s0, s1, d0, d1, z0, z1 in boxes:
+            us = [u_of(px + ux * s + vx * d, py + uy * s + vy * d) for s in (s0, s1) for d in (d0, d1)]
+            a, b = min(us), max(us)
+            if b - a < 1e-3:
+                continue
+            sh.rect(*P(a, z0), *P(b, z1), "wall", 0.25)
+        s0, s1, d0, d1, z0, z1 = boxes[0]
+        u_n = u_of(px + ux * s1 + vx * d0, py + uy * s1 + vy * d0)
+        sh.text(P(u_n, z1 + 0.15), notes[pc["kind"]], 1.6, "left", "text")
+
+
 def _elev_mini4(sh, E, L, side, u_of, P):
     """มินิมอล ชุดที่ 4 on the elevations (owner, 8 Dec): the walls under the roof clad in wood-look boards
     (ไม้ฝาลายไม้ — the lap lines @ 0.15 m) and the metal-sheet canopy over every outside door of the ground
@@ -2082,13 +2113,16 @@ def _elev_mini4(sh, E, L, side, u_of, P):
                 sh.line(tip, end, "text", 0.13)
                 sh.text((end[0] + 1, end[1] - 0.7), "กรุไม้ฝาสำเร็จรูปลายไม้", 1.9, "left", "text")
                 noted = True
+    if data is not None:
+        _elev_facade(sh, data, side, u_of, P)
     if not s_.get("canopy"):
         return
     tan = math.tan(math.radians(B.CANOPY_PITCH))
+    canopies = B.canopy_doors(E)
     for w in _ext_walls(E, 0, side):
         for op in w["openings"]:
             el = next((o for o in E["openings"] if o["op"] is op), None)
-            if el is None or el["op"].get("type") == "window":
+            if el is None or el["op"].get("type") == "window" or id(op) not in canopies:
                 continue
             uc = u_of(float(op["x"]), float(op["y"]))
             half = el["w"] / 2 + B.CANOPY_OVER

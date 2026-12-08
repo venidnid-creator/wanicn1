@@ -994,10 +994,10 @@ def compute(data, gate: bool = False) -> dict:
             bill.add(g, f"{tag} — อุปกรณ์ (ลูกบิด กุญแจ บานพับ กันชน)", cnt,
                      "ชุด", mat_key=f"{tag} — อุปกรณ์", lab_code="2.5.4",
                      basis="นับตามแบบ", ref=f"{ref} · ว480 2.5.4")
-        bars = CAT.grid_length(spec, w, h)
-        if bars > 0:
-            bill.add(g, f"{tag} — ลูกฟักกระจก (ซี่ตกแต่ง)", bars * cnt, "ม.",
-                     mat_key=f"{tag} — ลูกฟักกระจก", basis=f"{bars:.2f} ม./ชุด × {cnt}",
+        grid_m = CAT.grid_length(spec, w, h)        # not «bars»: that is the rebar tally of this function
+        if grid_m > 0:
+            bill.add(g, f"{tag} — ลูกฟักกระจก (ซี่ตกแต่ง)", grid_m * cnt, "ม.",
+                     mat_key=f"{tag} — ลูกฟักกระจก", basis=f"{grid_m:.2f} ม./ชุด × {cnt}",
                      ref=f"{ref} · ราคาตลาด")
         if spec["glass"] > 0:
             sqft = area * spec["glass"] * CAT.SQFT_PER_M2
@@ -1116,14 +1116,22 @@ def compute(data, gate: bool = False) -> dict:
             bill.add("roof", B.SIDING_TEXT, a_sid, "ตร.ม.", waste=10.0, mat_key=f"{B.SIDING_TEXT} (วัสดุ)",
                      lab_code="2.2.1", lab=W4.rate("2.2.1", "ซ้อนเกล็ด") or None,
                      basis="ผนังใต้หลังคาด้านนอก (จากคานบนถึงใต้จันทัน)", ref="ว480 2.2.1 (ตีซ้อนเกล็ด)")
+    # มินิมอล ชุดที่ 4 ชุดสมบูรณ์ (owner, 8 Dec · MB D23/D24/D28/D35): the entry frame, the slats, the fins, the
+    # vent and the porch canopy roof — the same pieces the model shows (wanic_minimal)
+    from core import wanic_minimal as MN
+    for desc_, q_, unit_, lab_, basis_, mk_ in MN.quantities(data):
+        bill.add("roof" if "หลังคา" in desc_.split(" ")[0] else "wall", desc_, q_, unit_,
+                 waste=5.0 if unit_ not in ("ชุด", "กก.") else 0.0, mat_key=mk_ or f"{desc_} (วัสดุ)",
+                 lab_code=lab_, basis=basis_, ref=("ว480 " + lab_) if lab_ else "")
     if s.get("canopy"):
         import math as _m
         a_can, n_can = 0.0, 0
+        canopies = B.canopy_doors(E)
         for wl in E["walls"]:
             if wl["floor"] != 0 or not wl.get("exterior"):
                 continue
             for op in wl["openings"]:
-                if op.get("type", "door") == "window":
+                if op.get("type", "door") == "window" or id(op) not in canopies:
                     continue
                 w_, _h, _s = B.opening_size(op, s)
                 a_can += (w_ + 2 * B.CANOPY_OVER) * B.CANOPY_DEPTH / _m.cos(_m.radians(B.CANOPY_PITCH))
