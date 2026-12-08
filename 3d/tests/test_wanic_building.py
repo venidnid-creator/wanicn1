@@ -774,8 +774,9 @@ def test_every_room_type_gets_its_own_set_clear_of_doors_and_windows():
     a hotel-style reception — never in front of the way in or a window."""
     from core import wanic_catalog as CAT
     cases = {"ห้องนอน": ({"BED", "NS", "WR"}, 4, 4), "ห้องทำงาน": ({"PC", "COF"}, 5, 4),
-             "ห้องประชุม": ({"MT12", "SCR", "PJ"}, 8, 5), "ห้องสันทนาการ": ({"TV", "GT"}, 6, 5),
-             "ห้องต้อนรับ": ({"RCP", "SOF"}, 5, 4)}
+             "ห้องประชุม": ({"MT12", "SCR", "PJ"}, 8, 5)}
+    # owner 8 Dec: only the listed room types take furniture — a recreation room, a reception … stay empty
+    assert CAT.furnish("ห้องสันทนาการ", 6, 5) == [] and CAT.furnish("ห้องต้อนรับ", 5, 4) == []
     for name, (want, w, d) in cases.items():
         ops = [("door", w - 0.6, 0.0, 0.9), ("window", w / 2, d, 1.2)]
         got = CAT.furnish(name, w, d, ops)
@@ -1098,7 +1099,10 @@ def test_room_palette_picks_places_and_furnishes(monkeypatch):
     for nm, _icon, sz in B.ROOM_PALETTE:
         if nm in ("โถงทางเดิน", "บันได"):
             continue
-        assert CAT.furnish(nm, *sz) or nm.startswith(("ห้องน้ำ", "ห้องครัว", "ห้องซักล้าง")), nm
+        if CAT.holds_fixtures(nm):          # owner 8 Dec: the rest (store, car park, balcony …) stay empty
+            assert CAT.furnish(nm, *sz) or nm.startswith(("ห้องน้ำ", "ห้องครัว", "ห้องซักล้าง")), nm
+        else:
+            assert CAT.furnish(nm, *sz) == [], nm
     panel.pick_room_type("ห้องรับประทานอาหาร", (3.5, 3.5))
     assert panel.tool() == "room" and panel.room_w.value() == 3.5
     rid = panel.place_room(2.0, 2.0)
@@ -1109,7 +1113,7 @@ def test_room_palette_picks_places_and_furnishes(monkeypatch):
     assert "DT" in inside
     panel.pick_room_type("ที่จอดรถ", (3.0, 6.0))
     rid = panel.place_room(8.0, 3.0)
-    assert any(it["type"] == "CAR" for it in panel.data()["floors"][0]["fixtures"])
+    assert not any(it["type"] == "CAR" for it in panel.data()["floors"][0]["fixtures"])   # owner 8 Dec: empty
 
 
 def test_boq_follows_the_model_shown(monkeypatch):
