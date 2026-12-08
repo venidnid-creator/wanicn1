@@ -699,6 +699,19 @@ def test_model_opacity_slider_and_show_everything():
     assert not g.hidden
     assert all(ly.visible for ly in scene.layers)
     assert panel.opacity_slider.value() == 0 and model_opacity(app.viewport) is None
+    assert not panel.opacity_chk.isChecked()
+    # owner 8 Dec «ความโปร่งใส ให้เป็นแบบใส่เครื่องหมายถูก»: a tick box, as clear as the rebar view's concrete
+    panel.opacity_chk.setChecked(True)
+    assert panel.opacity_slider.value() == panel.CLEAR_PCT
+    assert math.isclose(model_opacity(app.viewport), 1 - panel.CLEAR_PCT / 100)
+    panel.opacity_slider.setValue(40)
+    assert panel.opacity_chk.isChecked() and panel.opacity_label.text() == "40 %"
+    panel.opacity_chk.setChecked(False)
+    assert panel.opacity_slider.value() == 0 and model_opacity(app.viewport) is None
+    panel.opacity_slider.setValue(30)
+    assert panel.opacity_chk.isChecked()
+    panel.show_everything()
+    assert not panel.opacity_chk.isChecked()
 
 
 def test_per_tonne_prices_and_plaster_cement_are_read_right():

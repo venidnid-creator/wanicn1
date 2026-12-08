@@ -5071,7 +5071,14 @@ class BuildingPanel(QWidget):
         # hiding one object is Edit ▸ Hide of the program itself
         ol = QHBoxLayout()
         ol.setContentsMargins(0, 0, 0, 0)
-        ol.addWidget(QLabel("🪟 โปร่งใส"))
+        # โปร่งใส (owner, 8 Dec «แก้ไขความโปร่งใส ให้เป็นแบบใส่เครื่องหมายถูก»): a tick box — ticked, the whole
+        # model clear like the concrete of «แสดงเหล็กเสริม» (the bars inside seen), the slider fine-tunes it
+        self.opacity_chk = QCheckBox("🪟 โปร่งใส")
+        self.opacity_chk.setToolTip("ติ๊กเพื่อให้ทั้งโมเดลโปร่งใส เห็นเหล็กเสริมและชิ้นส่วนด้านใน "
+                                    "(เหมือนคอนกรีตในโหมดแสดงเหล็กเสริม) · ติ๊กออกเพื่อกลับเป็นทึบ · "
+                                    "เลื่อนแถบเพื่อปรับความใส")
+        self.opacity_chk.toggled.connect(lambda on: _safe(self, lambda: self.transparent(on)))
+        ol.addWidget(self.opacity_chk)
         self.opacity_slider = QSlider(Qt.Horizontal)
         self.opacity_slider.setRange(0, 100)
         self.opacity_slider.setSingleStep(5)
@@ -5092,12 +5099,12 @@ class BuildingPanel(QWidget):
                             "ซ่อนวัตถุที่เลือก: เมนู Edit ▸ Hide")
         show_all.clicked.connect(lambda _=False: _safe(self, self.show_everything))
         ol.addWidget(show_all)
-        vl.addLayout(ol, 3, 0, 1, 3)
+        vl.addLayout(ol, 4, 0, 1, 4)
         toggles = QPushButton("☑ เปิด-ปิดโครงสร้างทีละรายการ…")
         toggles.setToolTip("รายการทุกชนิดในโมเดลแยกตามชั้น (เสาเข็ม ฐานราก ตอม่อ คานคอดิน เสาชั้น 1 … ผนัง "
                            "อะเส จันทัน อกไก่ แป วัสดุมุง …) ติ๊กเพื่อแสดง/ซ่อน — ตรวจทีละรายการได้ง่าย")
         toggles.clicked.connect(lambda _=False: _safe(self, self.open_toggles))
-        vl.addWidget(toggles, 4, 0, 1, 3)
+        vl.addWidget(toggles, 5, 0, 1, 4)
         lay.addWidget(vb)
         rm = QPushButton("ลบสิ่งที่สร้างโดย ออกแบบอาคาร")
         rm.clicked.connect(lambda _=False: _safe(self, self.remove_built))
@@ -7370,9 +7377,28 @@ class BuildingPanel(QWidget):
         self._toggle_list = lst
         self._toggle_all = (hide_all, show_all)
 
+    #: the «โปร่งใส» tick's level: as clear as the concrete of the rebar view (RB.CONCRETE_OPACITY 0.22)
+    CLEAR_PCT = 78
+
+    def transparent(self, on: bool) -> None:
+        """The «🪟 โปร่งใส» tick box: the model clear (CLEAR_PCT, the rebar view's concrete) or solid again."""
+        sl = getattr(self, "opacity_slider", None)
+        if sl is None:
+            self.set_transparency(self.CLEAR_PCT if on else 0)
+            return
+        if on and sl.value() == 0:
+            sl.setValue(self.CLEAR_PCT)
+        elif not on and sl.value() != 0:
+            sl.setValue(0)
+
     def set_transparency(self, pct: int) -> None:
         """The model's faces see-through by ``pct`` % (0 = solid)."""
         pct = max(0, min(100, int(pct)))
+        chk = getattr(self, "opacity_chk", None)
+        if chk is not None and chk.isChecked() != (pct > 0):
+            chk.blockSignals(True)
+            chk.setChecked(pct > 0)
+            chk.blockSignals(False)
         self.app.viewport.model_opacity = 1.0 - pct / 100.0
         if getattr(self, "opacity_label", None) is not None:
             self.opacity_label.setText(f"{pct} %")
