@@ -170,7 +170,7 @@ def test_the_book_has_the_designer_the_loads_the_details(tmp_path):
     info = {k: C.basis(d).get(k, "") for k in C.INFO_KEYS}
     out = tmp_path / "b.pdf"
     make_book(C.analyse(d), d, out, info)
-    txt = subprocess.run(["pdftotext", str(out), "-"], capture_output=True, text=True).stdout
+    txt = subprocess.run(["pdftotext", "-enc", "UTF-8", str(out), "-"], capture_output=True).stdout.decode("utf-8", "replace")
     for tag in ("Info (", "Loads (", "Detail-column-1", "Detail-footing-1", "Detail-slab-1"):
         assert tag in txt
     assert "Tel. : 0999" in txt and "ภย.1" in txt and "Section A-A" in txt
