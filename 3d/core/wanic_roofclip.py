@@ -77,20 +77,21 @@ def _lerp(a, b, t):
 
 def clip_segment(a, b, i, roofs, step=0.05, min_len=0.03, edge=False):
     """The visible parts of the straight member a→b of roof ``i`` (``edge``: see ``hidden``)."""
+    on_edge = edge                  # the bisecting helper below is also called ``edge``
     L = math.dist(a, b)
     if L < 1e-9:
         return []
     n = max(2, int(math.ceil(L / step)))
     ts = [k / n for k in range(n + 1)]
-    vis = [not hidden(_lerp(a, b, t), i, roofs, edge=edge) for t in ts]
+    vis = [not hidden(_lerp(a, b, t), i, roofs, edge=on_edge) for t in ts]
     if all(vis):
         return [[a, b]]
 
     def edge(t0, t1):           # vis(t0) != vis(t1): bisect the change
-        v0 = not hidden(_lerp(a, b, t0), i, roofs, edge=edge)
+        v0 = not hidden(_lerp(a, b, t0), i, roofs, edge=on_edge)
         for _ in range(30):
             tm = (t0 + t1) / 2
-            if (not hidden(_lerp(a, b, tm), i, roofs, edge=edge)) == v0:
+            if (not hidden(_lerp(a, b, tm), i, roofs, edge=on_edge)) == v0:
                 t0 = tm
             else:
                 t1 = tm
