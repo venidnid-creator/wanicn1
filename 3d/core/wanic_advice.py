@@ -80,6 +80,30 @@ def fit_in_row(b, dia_mm, stir_mm=6) -> int:
     return max(2, int((room + clear) // (dia_mm + clear)))
 
 
+#: the beam bars the fix may use before it makes the beam bigger (house work: ≤ DB20, one row)
+BEAM_BAR_MAX = 20
+
+
+def beam_limits(L: float, h: float, b: float) -> tuple:
+    """(h_max, b_max) the fix may grow a beam to — «ไม่ให้โตจนเกินไป» (owner, 9 Dec): deep enough for
+    the span (L/8, never less than 0.40 m or the beam's own depth, never more than 0.80 m) and as wide as
+    half that depth (0.20–0.40 m)."""
+    h_max = min(max(0.40, math.ceil(L / 8 / 0.05 - 1e-9) * 0.05 if L > 0 else 0.40, h), max(0.80, h))
+    b_max = min(max(0.20, round(h_max / 2 / 0.05) * 0.05, b), max(0.40, b))
+    return round(h_max, 2), round(b_max, 2)
+
+
+def _fits(As, bar, bw) -> bool:
+    """The area can be laid in one row of bars no bigger than BEAM_BAR_MAX."""
+    if As <= (bar.n * bar.area if bar and bar.n else 0) + 1e-9:
+        return True
+    start = bar.d if bar else 12
+    for dia in [s_ for s_ in DB_SIZES if start <= s_ <= BEAM_BAR_MAX]:
+        if max(2, math.ceil(As / (math.pi * (dia / 10) ** 2 / 4))) <= fit_in_row(bw, dia):
+            return True
+    return False
+
+
 def _bars_for(As, bar, kind="DB", b=None):
     """(n, dia) — the same size first, as many as fit in one row of the
     beam (else up to 6), then larger sizes."""
@@ -242,6 +266,54 @@ def footing_advice(row, b_) -> list:
     if row["V2"] > row["Vc2"] or row["V1"] > row["Vc1"]:
         t_new = row["t"] + 0.05
         out.append(f"{mark} (ขั้น 2 ฐานราก): เพิ่มความหนาฐานเป็น {t_new * 100:.0f} ซม. (แรงเฉือนทะลุ/ทางเดียวเกิน)")
+    return out
+
+
+def roof_candidates(m, b_, doubles=None, margin: float = 1.0) -> list | None:
+    """[(kg/m, name)] of every section of the member's family that carries its moment and keeps its
+    deflection (the calc's own M and deflection, adjusted for the change of weight), within the use limit;
+    None for a member that is not a catalogued steel section."""
+    from core import wanic_building as B
+    label = m.name.split(" ", 1)[1].split(" — ")[0] if " " in m.name else ""
+    dbl_ok = "(วางคู่)" in label or "(วางเดี่ยว)" in label
+    label = label.replace(" (วางคู่)", "").replace(" (วางเดี่ยว)", "").replace(" (เพิงหมาแหงน)", "")
+    res = m.diagram
+    if res is None or not res.spans:
+        return None
+    try:
+        cur = C.section(label)
+    except Exception:                                      # noqa: BLE001 - not a catalogued section
+        return None
+    if cur["timber"]:
+        return None
+    L, w = res.spans[0].L, res.spans[0].w
+    E = b_["e_steel"]
+    fam = label.split(" ")[0]
+    caps = getattr(res, "caps", None) or {}
+    use = float(getattr(m, "limit", 1.0) or 1.0) * margin
+    nd0 = 2 if "(วางคู่)" in m.name else 1
+    kg0, I0 = cur["kg_m"] * nd0, cur["I"] * nd0
+    M0 = float(caps.get("M", max(res.Mmax, 1e-9)))
+    d0, lim0 = caps.get("defl") or (None, None)
+    out = []
+    for name, _f, _p in B.steel_presets():
+        if not name.startswith(fam):
+            continue
+        s_ = C.section(name)
+        if s_["timber"] or s_["S"] <= 0:
+            continue
+        for nd in (doubles if doubles is not None else ((1, 2) if dbl_ok else (1,))):
+            dk = s_["kg_m"] * nd - kg0
+            Mn = M0 + dk * L * L / 8.0
+            cap = 0.60 * b_["fy_steel"] * 1e4 * s_["S"] * nd
+            if d0 is not None and lim0 and I0 and s_["I"]:
+                defl, lim = (d0 + 5 * dk * L ** 4 / (384 * E * 1e4 * I0)) * I0 / (s_["I"] * nd), lim0
+            else:
+                ww = w - kg0 + s_["kg_m"] * nd
+                defl = 5 * ww * L ** 4 / (384 * E * 1e4 * s_["I"] * nd) if s_["I"] else 1e9
+                lim = L / b_["defl"]
+            if Mn <= cap * use and defl <= lim * use:
+                out.append((s_["kg_m"] * nd, name + (" วางคู่" if nd == 2 else ""), s_.get("h", 0)))
     return out
 
 
@@ -426,35 +498,59 @@ def mark_fixes(res_all, data) -> list:
             continue
         w = worst.setdefault(r.mark, _Worst(r))
         w.Mmax, w.Mmin, w.Vmax = max(w.Mmax, r.Mmax), min(w.Mmin, r.Mmin), max(w.Vmax, r.Vmax)
+        w.L = max(getattr(w, "L", 0.0), max((float(getattr(sp_, "L", 0) or 0) for sp_ in (r.spans or [])),
+                                            default=0.0))
         dfl = (getattr(r, "caps", None) or {}).get("defl")
         if dfl and dfl[1] and dfl[0] > dfl[1] * C.use_limit(b_) + 1e-9:
             w.defl = True                            # too shallow: deflects beyond L/240
     for mark, w in worst.items():
         spec = dict(lib.get(mark, w.spec))
         cap = C.beam_capacity(spec, b_, fc)
+        h_max, b_max = beam_limits(getattr(w, "L", 0.0), float(spec.get("h", 0.4)), float(spec.get("b", 0.2)))
         if getattr(w, "defl", False):
             # the owner (30 Nov): «แก้ให้ผ่าน» — a beam that deflects too much is made deeper
-            # (ACI 9.5(a)); the bars follow on the next round for the new depth
-            h = round(float(spec.get("h", 0.4)) + 0.05, 2)
-            spec["h"] = h
-            out.append((mark, {"h": h}, f"{mark}: ลึก {h * 100:.0f} ซม. (กันการแอ่นตัวเกิน L/240)"))
-            continue
+            # (ACI 9.5(a)); the bars follow on the next round for the new depth — never past h_max
+            h0 = float(spec.get("h", 0.4))
+            if h0 + 0.05 <= h_max + 1e-9:
+                h = round(h0 + 0.05, 2)
+                spec["h"] = h
+                out.append((mark, {"h": h}, f"{mark}: ลึก {h * 100:.0f} ซม. (กันการแอ่นตัวเกิน L/240)"))
+                continue
+            bot_ = R.parse_bar(spec.get("bot"))           # as deep as it may be: one more bottom bar (stiffer)
+            if bot_ and bot_.n and bot_.n < fit_in_row(float(spec.get("b", 0.2)), bot_.d):
+                ch_ = {"bot": f"{bot_.n + 1}-{bot_.kind}{bot_.d}"}
+                out.append((mark, ch_, f"{mark}: เหล็กล่าง {ch_['bot']} (ลึกเต็มที่ {h0 * 100:.0f} ซม. แล้ว)"))
+                continue
         av_short = bool(cap.get("Av")) and w.Vmax > 0.5 * cap["Vc"] and cap["Av_min"] > cap["Av"] + 1e-9
         if w.Mmax <= cap["bot"] and -min(w.Mmin, 0) <= cap["top"] and w.Vmax <= cap["V"] and not av_short:
             continue
         ch = {}
         bw, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
-        for _round in range(8):
+        for _round in range(16):
             d = R.beam_depth({**spec, **ch, "h": h})
             top, bot, st = R.parse_bar(spec.get("top")), R.parse_bar(spec.get("bot")), R.parse_bar(spec.get("stir"))
             Ab = _need_as(w.Mmax, bw, d, C.fy_of(bot, b_), fc, method)
             At = _need_as(-min(w.Mmin, 0), bw, d, C.fy_of(top, b_), fc, method)
-            amax = (0.75 * C.rho_bal(fc, C.fy_of(bot, b_)) * bw * 100 * d * 100) if method == "SDM" else 1e9
-            if not (math.isfinite(Ab) and math.isfinite(At)) or max(Ab, At) > amax:
-                h = round(h + 0.05, 2)
-                ch["h"] = h
-                spec["h"] = h
+            # the owner (9 Dec «เสริมเหล็กบน เหล็กล่างก่อน ตามหลักวิศวกรรม หากยังไม่ผ่านให้เพิ่มขนาดคาน แต่ไม่โต
+            # จนเกินไป»): bars first — as long as they stay a practical, ductile amount (ρ ≤ 0.5ρb, in one row,
+            # ≤ DB20); past that the beam deepens 5 cm at a time to h_max, then widens to b_max
+            amax = (0.75 if method == "SDM" else 1.0) * C.rho_bal(fc, C.fy_of(bot, b_)) * bw * 100 * d * 100
+            soft = 0.5 * C.rho_bal(fc, C.fy_of(bot, b_)) * bw * 100 * d * 100
+            ok_ = math.isfinite(Ab) and math.isfinite(At)
+            too_much = (not ok_) or max(Ab, At) > soft or not (_fits(Ab, bot, bw) and _fits(At, top, bw))
+            if too_much and (h + 0.05 <= h_max + 1e-9 or bw + 0.05 <= b_max + 1e-9):
+                if h + 0.05 <= h_max + 1e-9:
+                    h = round(h + 0.05, 2)
+                    ch["h"] = spec["h"] = h
+                else:
+                    bw = round(bw + 0.05, 2)
+                    ch["b"] = spec["b"] = bw
                 continue
+            if not ok_ or (method == "SDM" and max(Ab, At) > amax):     # at the limits and still over ρmax
+                h = round(h + 0.05, 2)
+                ch["h"] = spec["h"] = h
+                if _round < 15:
+                    continue
             if Ab > (bot.n * bot.area if bot else 0):
                 n, dia = _bars_for(Ab, bot, bot.kind if bot else "DB", bw)
                 ch["bot"] = spec["bot"] = f"{n}-{bot.kind if bot else 'DB'}{dia}"

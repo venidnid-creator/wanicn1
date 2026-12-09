@@ -688,3 +688,54 @@ def test_member_bar_panel_draws():
     img = QImage(600, 300, QImage.Format_ARGB32)
     w.render(img)
     assert w.res["kind"] == "_bar"
+
+
+def test_fix_adds_bars_first_then_grows_the_beam_within_limits():
+    """Owner, 9 Dec: «แก้ไขให้ผ่าน» — top/bottom bars first (ρ ≤ 0.5ρb, one row, ≤ DB20), then a deeper beam
+    up to h_max (L/8, 0.40–0.80 m), then wider to b_max — never bigger than that."""
+    from core import wanic_advice as A
+    assert A.beam_limits(4.0, 0.40, 0.20) == (0.50, 0.25)
+    assert A.beam_limits(6.0, 0.40, 0.20) == (0.75, 0.40)
+    assert A.beam_limits(9.0, 0.40, 0.20)[0] == 0.80
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 3.5], 1)
+    d["calc"] = dict(d.get("calc") or {}, soil=10.0)
+    A.apply_fixes(d)
+    lib = B.library_of(d)
+    assert lib["GB1"]["h"] == pytest.approx(0.40)              # 4 m spans: bars were enough, no deeper beam
+    assert not [m for m in C.analyse(d)["members"] if not m.ok]
+    d = B.default_data()
+    R.apply_grid(d, [5.0, 5.0], [5.0, 5.0], 2)
+    d["calc"] = dict(d.get("calc") or {}, soil=10.0, method="WSD")
+    A.apply_fixes(d)
+    lib = B.library_of(d)
+    for mk in ("GB1", "B1"):
+        assert lib[mk]["h"] <= A.beam_limits(5.0, 0.40, 0.20)[0] + 1e-9
+        assert max(R.parse_bar(lib[mk]["top"]).d, R.parse_bar(lib[mk]["bot"]).d) <= A.BEAM_BAR_MAX
+    assert not [m for m in C.analyse(d)["members"] if not m.ok]
+
+
+def test_roof_steel_made_as_light_as_still_passes():
+    """Owner, 9 Dec ข้อ 2: rafters/wall plate/hip no heavier than needed, every roof member still passing."""
+    from core import wanic_advice as A
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 3.5], 1)
+    d["settings"]["roof"] = "hip"
+    lines = A.apply_fixes(d)
+    s = B.settings_of(d)
+    assert C.section(s["rafter"])["kg_m"] < C.section("C 150×65×20×3.2")["kg_m"]
+    assert any("เบาลง ยังผ่าน" in ln for ln in lines)
+    roof = [m for m in C.analyse(d)["members"] if m.group == "roof"]
+    assert roof and all(m.ok for m in roof)
+
+
+def test_first_build_is_designed_once():
+    d = B.default_data()
+    R.apply_grid(d, [4.0], [4.0], 1)
+    assert B.needs_first_design(d)
+    d["auto_designed"] = True
+    assert not B.needs_first_design(d)
+    d2 = B.default_data()
+    R.apply_grid(d2, [4.0], [4.0], 1)
+    d2["library"] = {"C1": {"b": 0.3}}                           # the user's own sizes: never redesigned
+    assert not B.needs_first_design(d2)

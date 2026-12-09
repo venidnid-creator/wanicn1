@@ -563,6 +563,61 @@ def roof_fixes(data, res) -> list:
     return out
 
 
+#: the roof members the economy pass may make lighter (bending members), and the least depth (mm) each
+#: keeps for practice (a purlin C75, the others C100); ดั้ง ขื่อ ตุ๊กตา (struts/ties) are left as chosen
+ROOF_ECONOMY_MIN = {"purlin": 75, "rafter": 100, "ridge": 100, "hip": 100, "wallplate": 100}
+
+
+def _depth_mm(name: str) -> float:
+    import re
+    mm = re.search(r"(\d+(?:\.\d+)?)×", name)
+    return float(mm.group(1)) if mm else 0.0
+
+
+def roof_economy(data, res) -> list:
+    """The owner (9 Dec ข้อ 2 «โครงหลังคาเหล็กโตเกินจำเป็น»): every steel roof member set to the lightest
+    section of its family that still carries every member of that kind (moment and deflection within
+    the use limit), never shallower than ROOF_ECONOMY_MIN, single or double as it is laid now.
+    Written to the settings; one line per change."""
+    from core import wanic_advice as AD
+    b_ = res["basis"]
+    s = dict(data.get("settings") or {})
+    by_key: dict = {}
+    for m in res["members"]:
+        if m.group != "roof" or " — " in m.name:
+            continue
+        key = AD.ROOF_KEYS.get(m.name.split(" ")[0])
+        if key in ROOF_ECONOMY_MIN:
+            by_key.setdefault(key, []).append(m)
+    out = []
+    for key, ms in by_key.items():
+        if any(not m.ok for m in ms):
+            continue                                   # failing: roof_fixes sizes it up instead
+        common = None
+        for m in ms:
+            nd = (2,) if "(วางคู่)" in m.name else (1,)
+            c = AD.roof_candidates(m, b_, doubles=nd, margin=0.95)   # 5 % margin: never on the edge
+            if c is None:
+                common = None
+                break
+            names = {n_.replace(" วางคู่", ""): kg for kg, n_, _h in c if _depth_mm(n_) >= ROOF_ECONOMY_MIN[key]}
+            common = names if common is None else {n_: kg for n_, kg in common.items() if n_ in names}
+        if not common:
+            continue
+        best = min(common, key=lambda n_: (common[n_], _depth_mm(n_)))
+        old = str(s.get(key) or "")
+        try:
+            heavier = C.section(old)["kg_m"] > C.section(best)["kg_m"] + 1e-9
+        except Exception:                              # noqa: BLE001 - timber or unknown: leave it
+            heavier = False
+        if heavier:
+            s[key] = best
+            out.append(f"{ms[0].name.split(' ')[0]}: {old} → {best} (เบาลง ยังผ่าน)")
+    if out:
+        data["settings"] = s
+    return out
+
+
 def design(data, rounds: int = 8) -> dict:
     """Change ``data`` until every member passes. Returns {"lines": what
     changed (last word per mark), "failing": what still fails, "rounds"}."""
@@ -641,6 +696,20 @@ def _design(data, rounds: int = 8) -> dict:
             res = C.analyse(data)
             if not failing(res):
                 break
+    # ข้อ 2 (owner, 9 Dec): the roof steel made as light as still passes, then checked again — a lighter
+    # roof is a lighter load on the walls/beams too, so the frame is never left failing by it
+    eco = roof_economy(data, C.analyse(data))
+    if eco:
+        for line in eco:
+            words[line.split(":", 1)[0]] = line
+        for _k in range(3):
+            res = C.analyse(data)
+            fx = roof_fixes(data, res)
+            for line in fx:
+                words[line.split(":", 1)[0]] = line
+            if not fx:
+                break
+        res = C.analyse(data)
     if B.foundation_mode(data) == "pile":
         # the pile caps once more on the final loads: the pile count and the cap's size agree
         for line in design_pile_footings(data, res):

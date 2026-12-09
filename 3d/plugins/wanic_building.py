@@ -7293,6 +7293,20 @@ class BuildingPanel(QWidget):
             return
         if "structure" in parts and self._ask_carport(d):
             d = self.data()
+        designed = []
+        if "structure" in parts and B.needs_first_design(d):
+            # owner, 9 Dec (ข้อ 1): the structure is built the first time already designed to pass — the
+            # starting sizes are only a seed; the user's own sizes (a library) are never changed here
+            from core import wanic_autodesign as AU
+            import copy as _copy
+            d2 = _copy.deepcopy(d)
+            try:
+                designed = AU.design(d2)["lines"]
+            except Exception:                        # noqa: BLE001 - the plain sizes then, never a crash
+                designed = []
+            d2["auto_designed"] = True
+            self._write(d2)
+            d = self.data()
         groups, count = B.build(d, parts)
         old = B.generated(self.app.scene, parts, copies=False)   # the user's copies stay
         old += B.generated(self.app.scene, ("rebar",))             # the bars of the old sizes go
@@ -7338,6 +7352,8 @@ class BuildingPanel(QWidget):
         if incremental:
             msg = (f"อัปเดตเฉพาะส่วนที่เปลี่ยน: คงไว้ {kept} ชิ้น · สร้างใหม่ {len(groups)} ชิ้น · "
                    f"ลบออก {len(old)} ชิ้น")
+        if designed:
+            msg += (f"\nออกแบบให้ผ่านอัตโนมัติครั้งแรก ({len(designed)} รายการ) — ดูผลที่ «ออกแบบโครงสร้าง คสล.» ขั้น 9")
         if skipped:
             msg += (f"\nหมายเหตุ: ข้ามชั้นที่ยังไม่มีห้อง {skipped} ชั้น — ชั้นที่มีห้อง"
                     "เรียงต่อกันจากพื้นดินขึ้นไป")

@@ -658,6 +658,13 @@ def stored_settings(data) -> dict:
     return s
 
 
+def needs_first_design(data) -> bool:
+    """The structure is about to be built for the first time on the program's starting sizes (no library
+    of the user's own, not designed before): «สร้างโครงสร้าง» designs it to pass first (owner, 9 Dec)."""
+    d = data or {}
+    return not d.get("auto_designed") and not d.get("library") and any(f.get("rooms") for f in d.get("floors") or [])
+
+
 def library_of(data) -> dict:
     """mark → member spec: the defaults, sized from the older settings,
     then the user's own library entries on top."""
