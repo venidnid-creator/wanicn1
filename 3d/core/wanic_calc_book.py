@@ -1018,7 +1018,8 @@ def beam_pages(bk: Book, res_all, b_, fc, n_floors: int = 0):
         _diagram_strip(bk, 80, res, "shear")
         bk.text(40, 108, 70, 7, "Moment Diagram", 6.5)
         bk.text(40, 120, 80, 6, "(โมเมนต์บวกเขียนด้านล่าง = ด้านรับแรงดึง)", 4.4)
-        bk.text(120, 128, 210, 6, "เส้นประเขียว = กำลังที่หน้าตัดรับได้ (φMn / φVn) · เส้นจุดส้ม = φVc คอนกรีต · "
+        bk.text(120, 128, 210, 6, f"เส้นประเขียว = กำลังที่หน้าตัดรับได้ ({res.caps.get('lab_M', 'φMn')} / {res.caps.get('lab_V', 'φVn')}) · "
+                f"เส้นจุดส้ม = {res.caps.get('lab_Vc', 'φVc')} คอนกรีต · "
                 "แผนภาพต้องอยู่ภายในเส้นกำลัง", 4.6, GREEN)
         _diagram_strip(bk, 112, res, "moment")
         x = 12

@@ -225,11 +225,20 @@ def footing_advice(row, b_) -> list:
                        "และขยายฐานให้วางเข็มได้")
     else:
         if row["q"] > row["soil"] + 1e-6:
-            side = math.ceil(math.sqrt(load / (b_["soil"] * 1000)) * 10) / 10
+            # the same sizing as «ออกแบบอัตโนมัติ»: the footing's own weight and the soil on it counted
+            from core import wanic_autodesign as AU
+            side, t_ = AU.footing_side(row["P"], b_["soil"], float(row.get("depth") or 1.5), b_["concrete"])
+            fits = (row["P"] + side * side * t_ * b_["concrete"]) / (side * side) <= b_["soil"] * 1000 + 1e-6
             pc = row.get("pcap", b_["pile_cap"])
             n = math.ceil(load / (pc * 1000))
-            out.append(f"{mark} (ขั้น 2 ฐานราก): ขยายฐานเป็น {side:.2f}×{side:.2f} ม. "
-                       f"หรือใช้เสาเข็ม {n} ต้น ({pc:,.2f} ตัน/ต้น)")
+            if fits and side <= 4.0:
+                out.append(f"{mark} (ขั้น 2 ฐานราก): ขยายฐานเป็น {side:.2f}×{side:.2f} ม. หนา {t_ * 100:.0f} ซม. "
+                           f"หรือใช้เสาเข็ม {n} ต้น ({pc:,.2f} ตัน/ต้น)")
+            else:                                  # wider than a house bay can take: piles
+                out.append(f"{mark} (ขั้น 2 ฐานราก): ดินรับ {b_['soil']:g} ตัน/ตร.ม. ต้องใช้ฐานแผ่"
+                           + (f" {side:.2f}×{side:.2f} ม. หนา {t_ * 100:.0f} ซม." if fits else "ใหญ่เกินกว่าจะรับได้")
+                           + f" — ใช้ฐานรากบนเสาเข็ม {n} ต้น ({pc:,.2f} ตัน/ต้น) "
+                           "(ขั้น 2 ▸ ชนิดฐานราก: อัตโนมัติ หรือ เสาเข็ม)")
     if row["V2"] > row["Vc2"] or row["V1"] > row["Vc1"]:
         t_new = row["t"] + 0.05
         out.append(f"{mark} (ขั้น 2 ฐานราก): เพิ่มความหนาฐานเป็น {t_new * 100:.0f} ซม. (แรงเฉือนทะลุ/ทางเดียวเกิน)")
@@ -240,7 +249,7 @@ def roof_advice(m, b_) -> list:
     from core import wanic_building as B
     label = m.name.split(" ", 1)[1].split(" — ")[0] if " " in m.name else ""
     dbl_ok = "(วางคู่)" in label or "(วางเดี่ยว)" in label         # a member that can be laid double
-    label = label.replace(" (วางคู่)", "").replace(" (วางเดี่ยว)", "")
+    label = label.replace(" (วางคู่)", "").replace(" (วางเดี่ยว)", "").replace(" (เพิงหมาแหงน)", "")
     res = m.diagram
     if res is None or not res.spans:
         return []
@@ -256,19 +265,32 @@ def roof_advice(m, b_) -> list:
     E = b_["e_steel"]
     fam = label.split(" ")[0]
     cands = []
+    # the calc's own moment and deflection (the wall plate carries point loads, the hip a triangle —
+    # not wL²/8): the candidate gets the same M plus its change of weight, the deflection by its I
+    caps = getattr(res, "caps", None) or {}
+    use = float(getattr(m, "limit", 1.0) or 1.0)
+    nd0 = 2 if "(วางคู่)" in m.name else 1
+    kg0, I0 = cur["kg_m"] * nd0, cur["I"] * nd0
+    M0 = float(caps.get("M", M))
+    d0, lim0 = caps.get("defl") or (None, None)
     for name, _f, _p in B.steel_presets():
         if not name.startswith(fam):
             continue
         s = C.section(name)
         if s["timber"] or s["S"] <= 0:
             continue
-        w_own = w - (C.section(label)["kg_m"] * (2 if "(วางคู่)" in m.name else 1))
         for nd in ((1, 2) if dbl_ok else (1,)):                   # single, or two back to back
-            ww = w_own + s["kg_m"] * nd
-            Mn = ww * L * L / 8.0
+            dk = s["kg_m"] * nd - kg0
+            Mn = M0 + dk * L * L / 8.0
             cap = 0.60 * b_["fy_steel"] * 1e4 * s["S"] * nd
-            defl = 5 * ww * L ** 4 / (384 * E * 1e4 * s["I"] * nd) if s["I"] else 1e9
-            if Mn <= cap and defl <= L / b_["defl"]:
+            if d0 is not None and lim0 and I0 and s["I"]:
+                defl = (d0 + 5 * dk * L ** 4 / (384 * E * 1e4 * I0)) * I0 / (s["I"] * nd)
+                lim = lim0
+            else:
+                ww = w - kg0 + s["kg_m"] * nd
+                defl = 5 * ww * L ** 4 / (384 * E * 1e4 * s["I"] * nd) if s["I"] else 1e9
+                lim = L / b_["defl"]
+            if Mn <= cap * use and defl <= lim * use:
                 cands.append((s["kg_m"] * nd, name + (" วางคู่" if nd == 2 else "")))
     same = label + " วางคู่"
     if dbl_ok and "(วางเดี่ยว)" in m.name and any(n_ == same for _k, n_ in cands):
@@ -417,7 +439,8 @@ def mark_fixes(res_all, data) -> list:
             spec["h"] = h
             out.append((mark, {"h": h}, f"{mark}: ลึก {h * 100:.0f} ซม. (กันการแอ่นตัวเกิน L/240)"))
             continue
-        if w.Mmax <= cap["bot"] and -min(w.Mmin, 0) <= cap["top"] and w.Vmax <= cap["V"]:
+        av_short = bool(cap.get("Av")) and w.Vmax > 0.5 * cap["Vc"] and cap["Av_min"] > cap["Av"] + 1e-9
+        if w.Mmax <= cap["bot"] and -min(w.Mmin, 0) <= cap["top"] and w.Vmax <= cap["V"] and not av_short:
             continue
         ch = {}
         bw, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
@@ -456,6 +479,15 @@ def mark_fixes(res_all, data) -> list:
                     ch["stir"] = spec["stir"] = f"RB9@{max(s_, 0.05):.3f}".rstrip("0")
                 else:
                     ch["stir"] = spec["stir"] = f"{st.kind}{st.d}@{s_:.3f}".rstrip("0")
+            # Av ≥ 3.5·bw·s/fy where Vu > Vc/2 (ACI 11.5.5): the spacing closes to s ≤ Av·fy/(3.5·bw)
+            cap = C.beam_capacity(spec, b_, fc)
+            st = R.parse_bar(spec.get("stir"))
+            if st and st.s and cap.get("Av") and w.Vmax > 0.5 * cap["Vc"] and cap["Av_min"] > cap["Av"] + 1e-9:
+                s_av = math.floor(2 * st.area * C.fy_of(st, b_) / (3.5 * bw * 100) / 100 * 40) / 40
+                if s_av < 0.075:
+                    st = R.parse_bar("RB9@0.15")
+                    s_av = math.floor(2 * st.area * C.fy_of(st, b_) / (3.5 * bw * 100) / 100 * 40) / 40
+                ch["stir"] = spec["stir"] = f"{st.kind}{st.d}@{max(min(s_av, st.s), 0.05):.3f}".rstrip("0")
             break
         if ch:
             text = ", ".join(f"{_TH.get(k, k)} {v * 100:.0f} ซม." if k == "h" else f"{_TH.get(k, k)} {v}"
@@ -656,7 +688,7 @@ def apply_mark_fixes(data, rounds: int = 4) -> list:
 
 # ---- one member: the fields to change so it passes ---------------------------------------
 
-ROOF_KEYS = {"แป": "purlin", "จันทัน": "rafter", "อกไก่": "ridge", "ตะเฆ่สัน": "hip", "อะเส": "wallplate",
+ROOF_KEYS = {"แป": "purlin", "จันทัน": "rafter", "อกไก่": "ridge", "ตะเฆ่สัน": "hip", "ตะเฆ่ราง": "hip", "อะเส": "wallplate", "อเส": "wallplate",
              "ดั้ง": "post", "ขื่อ": "tiebeam", "ตุ๊กตา": "strut"}
 
 
@@ -784,7 +816,8 @@ def member_fix(res_all, data, m) -> dict | None:
         ch = {key: mm.group(1)} if key and mm else {}
         if key and mm and key in B.DOUBLE_KINDS:                 # วางคู่ / วางเดี่ยว goes with it
             nm = mm.group(1)
-            ch = {key: nm.replace(" วางคู่", ""), f"dbl_{key}": nm.endswith(" วางคู่")}
+            ch = {key: nm.replace(" วางคู่", ""),
+                  ("dbl_valley" if word == "ตะเฆ่ราง" else f"dbl_{key}"): nm.endswith(" วางคู่")}
         return {"target": "setting", "key": key or word, "kind": "roof", "changes": ch, "advice": tips}
     if m.group == "stair":
         from core import wanic_stair as ST

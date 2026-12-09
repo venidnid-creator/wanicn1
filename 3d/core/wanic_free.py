@@ -631,7 +631,7 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
             note += " · คานโค้งมีแรงบิด — ให้วิศวกรตรวจแรงบิดและเหล็กปลอกปิด"
         out.append(C.Member("beam", f"{kind}อิสระ {mark} #{i + 1} · ยาว {length3(pts):.2f} ม. · {len(spans)} ช่วง",
                             f"Mu+ {res.Mmax:,.0f} · Mu− {max(0.0, -res.Mmin):,.0f} กก.-ม. · Vu {res.Vmax:,.0f} กก.",
-                            f"φMn ล่าง {cap['bot']:,.0f} · บน {cap['top']:,.0f} · φVn {cap['V']:,.0f}",
+                            f"{res.caps['lab_M']} ล่าง {cap['bot']:,.0f} · บน {cap['top']:,.0f} · {res.caps['lab_V']} {cap['V']:,.0f}",
                             r, note, res, qty=max(sp.w for sp in spans) / ((D_ + L_) / 2.0),
                             qty_unit="กก. ต่อเมตรของคาน"))
         for idx, R_ in zip(sup, res.reactions):

@@ -1373,6 +1373,7 @@ def _wall_plate(s, b_, out, rooms, chain, cosp, shed):
     R_ = w_r * span_r / 2
     lbl = s.get("wallplate") or "C 150×65×20×3.2"
     sec = section(lbl)
+    nd = 2 if (s.get("dbl_wallplate") and not sec["timber"]) else 1     # วางคู่: as the 3D and the BOQ
     xs = sorted({round(v, 3) for r in rooms for v in (r["x"], r["x"] + r["w"])})
     ys = sorted({round(v, 3) for r in rooms for v in (r["y"], r["y"] + r["d"])})
     L = max([b - a for a, b in zip(xs, xs[1:])] + [b - a for a, b in zip(ys, ys[1:])] + [0.5])
@@ -1389,23 +1390,26 @@ def _wall_plate(s, b_, out, rooms, chain, cosp, shed):
             pts.append(a)
             a += sp_r
         M = max((sum(R_ * (x * (L - p) / L if x <= p else p * (L - x) / L) for p in pts)
-                 + sec["kg_m"] * x * (L - x) / 2) for x in [L / 2] + pts)
-        EI = E * 1e4 * sec["I"] if sec["I"] else 0.0
+                 + sec["kg_m"] * nd * x * (L - x) / 2) for x in [L / 2] + pts)
+        EI = E * 1e4 * sec["I"] * nd if sec["I"] else 0.0
         dfl = (sum(R_ * p * (3 * L * L - 4 * p * p) / 48 if p <= L / 2 else
                    R_ * (L - p) * (3 * L * L - 4 * (L - p) ** 2) / 48 for p in pts)
-               + 5 * sec["kg_m"] * L ** 4 / 384) / EI if EI else 1e9
+               + 5 * sec["kg_m"] * nd * L ** 4 / 384) / EI if EI else 1e9
         if best is None or M > best[0]:
             best = (M, dfl, len(pts))
     M, dfl, n = best
-    cap = fb * 1e4 * sec["S"]
+    cap = fb * 1e4 * sec["S"] * nd
     lim = L / defl_div(b_, "ridge")
-    res = _simple(L, sec["kg_m"] + R_ / sp_r)
-    res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (dfl, lim)}
+    res = _simple(L, sec["kg_m"] * nd + R_ / sp_r)
+    res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S" + (" × 2 (วางคู่)" if nd == 2 else ""),
+                "defl": (dfl, lim), "M": M}
     r_m = M / cap if cap else 9.9
-    out.append(Member("roof", f"อเส {lbl}" + (" (เพิงหมาแหงน)" if shed else ""),
+    out.append(Member("roof", f"อเส {lbl}" + (" (วางคู่)" if nd == 2 else " (วางเดี่ยว)")
+                      + (" (เพิงหมาแหงน)" if shed else ""),
                       f"แรงจุดจากจันทัน R = {R_:,.0f} กก. @ {sp_r:.2f} ม. ({n} จุด) · M = {M:,.1f} กก.-ม. · "
                       f"แอ่น {dfl * 1000:.1f} มม. (ช่วงเสา {L:.2f} ม.)",
-                      f"Ma = Fb·S {cap:,.1f} กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{defl_div(b_, 'ridge'):g})",
+                      f"Ma = Fb·S{' × 2' if nd == 2 else ''} {cap:,.1f} กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. "
+                      f"(L/{defl_div(b_, 'ridge'):g})",
                       max(r_m, dfl / lim if lim else 0.0),
                       f"แป → จันทัน (w {w_r:,.1f} กก./ม. ช่วง {span_r:.2f} ม.) → อเส → เสา · "
                       "แรงจุดวางตำแหน่งที่ให้โมเมนต์มากสุด", res, qty=R_, qty_unit="กก. ต่อจันทัน"))
@@ -1438,32 +1442,35 @@ def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, tru
     rise = half * math.tan(pitch)
     hipped = s.get("roof") in ("hip", "manila", "thai")
     valley = box - plan > 0.5                                 # an L / U outline: the roofs meet in valleys
-    for key, th, on in (("hip", "ตะเฆ่สัน", hipped), ("hip", "ตะเฆ่ราง", valley)):
+    for key, th, on, dk_ in (("hip", "ตะเฆ่สัน", hipped, "dbl_hip"), ("hip", "ตะเฆ่ราง", valley, "dbl_valley")):
         if not on:
             continue
         sec = section(s.get(key) or s["rafter"])
+        nd = 2 if (s.get(dk_) and not sec["timber"]) else 1    # วางคู่: as the 3D and the BOQ
         L = math.sqrt(2 * half * half + rise * rise)          # along the hip, corner → ridge end
         # the jack rafters of both slopes rest on it: half the two triangles' load (q·half²/2), growing
         # from nothing at the eaves corner to the most at the ridge (a triangle) — with the strut half
         # way the upper half carries ¾ of it
-        W = q_plan * half * half / 2 + sec["kg_m"] * L
+        W = q_plan * half * half / 2 + sec["kg_m"] * nd * L
         span = L / 2 if struts else L
         W_sp = W * (0.75 if struts else 1.0)
         w_eq = W_sp / span * cosp                             # across the member
         M = 0.1283 * W_sp * cosp * span if not struts else w_eq * span * span / 8
         fb = b_["fb_timber"] if sec["timber"] else 0.60 * b_["fy_steel"]
-        cap = fb * 1e4 * sec["S"]
+        cap = fb * 1e4 * sec["S"] * nd
         Zreq = M * 100 / fb                                   # cm³
         Ei = b_["e_timber"] if sec["timber"] else E
-        defl = 5 * w_eq * span ** 4 / (384 * Ei * 1e4 * sec["I"]) if sec["I"] else 1e9
+        defl = 5 * w_eq * span ** 4 / (384 * Ei * 1e4 * sec["I"] * nd) if sec["I"] else 1e9
         lim = span / defl_div(b_, "rafter")
         r = max(M / cap if cap else 9.9, defl / lim if lim else 0.0)
         res = _simple(span, w_eq)
-        res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (defl, lim)}
-        out.append(Member("roof", f"{th} {s.get(key) or s['rafter']}",
+        res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S" + (" × 2 (วางคู่)" if nd == 2 else ""),
+                    "defl": (defl, lim), "M": M}
+        out.append(Member("roof", f"{th} {s.get(key) or s['rafter']}" + (" (วางคู่)" if nd == 2 else " (วางเดี่ยว)"),
                           f"M = {M:,.1f} กก.-ม. · Z ต้องการ = M/Fb = {Zreq:,.2f} ซม.³ · แอ่น {defl * 1000:.1f} มม. "
                           f"(ช่วง {span:.2f} ม.)",
-                          f"Z = {sec['S'] * 1e6:,.2f} ซม.³ · A = {sec['A'] * 1e4:,.2f} ซม.² · W = {sec['kg_m']:.2f} กก./ม. · "
+                          f"Z = {sec['S'] * 1e6 * nd:,.2f} ซม.³{' (2 ตัว)' if nd == 2 else ''} · "
+                          f"A = {sec['A'] * 1e4:,.2f} ซม.² · W = {sec['kg_m']:.2f} กก./ม. · "
                           f"ยอมให้ {lim * 1000:.1f} มม.", r,
                           f"น้ำหนักจากจันทันพราง 2 ข้าง {W:,.0f} กก. (q {q_plan:,.0f} กก./ตร.ม. × ½·{half:.2f}²) "
                           f"ยาว {L:.2f} ม." + (" · มีค้ำยันกลางช่วง" if struts else ""), res,
@@ -2168,7 +2175,7 @@ def analyse(data) -> dict:
                 + (" + น้ำหนักเพิ่ม" if any(sp_.P or sp_.U for sp_ in spans) else ""))
         out.append(Member("beam", name,
                           f"Mu+ {res.Mmax:,.0f} · Mu− {max(0.0, -res.Mmin):,.0f} กก.-ม. · Vu {res.Vmax:,.0f} กก.",
-                          f"φMn ล่าง {cap['bot']:,.0f} · บน {cap['top']:,.0f} · φVn {cap['V']:,.0f}",
+                          f"{res.caps['lab_M']} ล่าง {cap['bot']:,.0f} · บน {cap['top']:,.0f} · {res.caps['lab_V']} {cap['V']:,.0f}",
                           r, f"w = {', '.join(f'{sp.w:,.0f}' for sp in spans)} กก./ม."
                           + (f" · ปลายริมติดเสา Mu− ≥ wL²/16 = {max(mext_l, mext_r):,.0f}" if max(mext_l, mext_r) else "")
                           + ("".join(f" · {t}" for t in dnote)), res,

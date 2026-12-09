@@ -600,3 +600,56 @@ def test_the_pile_75mm_off_is_a_check():
     piles = [m for m in res["members"] if m.group == "footing" and "เข็ม" in m.name and "ต้น" in m.name]
     assert piles and all(m.ok for m in piles)
     assert any("ข้อ 28" in m.note for m in piles)
+
+
+def _house(sx, sy, floors, method="SDM", foundation="spread"):
+    d = B.default_data()
+    R.apply_grid(d, sx, sy, floors)
+    d["foundation"] = foundation
+    d["calc"] = {"method": method}
+    return d
+
+
+def test_the_auto_design_closes_the_stirrups_for_av_min():
+    """Av ≥ 3.5·bw·s/fy where Vu > Vc/2 (ACI 11.5.5): a WSD ground beam that only lacked the least
+    stirrups stayed at 1.35 after «ออกแบบอัตโนมัติ» — the spacing now closes until it passes, and a WSD
+    beam's strength is written Ma / Va (not φMn / φVn)."""
+    from core import wanic_autodesign as AU
+    d = _house([4.9, 4.9], [4.9, 2.0], 1, "WSD")
+    out = AU.design(d)
+    gb = [m for m in out["res"]["members"] if m.group == "beam" and m.name.startswith("GB")]
+    assert gb and all(m.ok for m in gb)
+    assert all(m.capacity.startswith("Ma ล่าง") and "φ" not in m.capacity for m in gb)
+
+
+def test_the_wall_plate_and_the_hip_are_laid_double_when_the_largest_c_fails():
+    """อเส / ตะเฆ่สัน past the largest C of the catalogue: the auto-design lays the same C two back to back
+    (as the 3D and the BOQ already draw a «วางคู่» member) and the calc counts the two."""
+    from core import wanic_autodesign as AU
+    d = _house([6.0, 6.0], [5.0, 5.0], 1)
+    res = C.analyse(d)
+    assert any(m.name.startswith("อเส") and not m.ok for m in res["members"])
+    out = AU.design(d)
+    assert d["settings"].get("dbl_wallplate") is True
+    plate = [m for m in out["res"]["members"] if m.name.startswith("อเส")]
+    assert plate and all(m.ok and "(วางคู่)" in m.name for m in plate)
+    d2 = _house([3.5, 4.5, 3.5, 4.0], [4.0, 4.0, 3.0], 1)
+    d2.setdefault("settings", {})["roof"] = "hip"
+    out2 = AU.design(d2)
+    hips = [m for m in out2["res"]["members"] if m.name.startswith("ตะเฆ่สัน")]
+    assert hips and all(m.ok for m in hips)
+
+
+def test_a_spread_footing_too_big_for_the_bay_is_told_to_go_on_piles():
+    """Soil 5 t/m² under three storeys on a 6 m bay: the spread footing would need more than the bay —
+    the advice (with the footing's own weight, as the auto-design) says piles, not a too-small size."""
+    from core import wanic_advice as AD
+    from core import wanic_autodesign as AU
+    d = _house([6.0, 6.0], [5.0, 5.0], 3)
+    out = AU.design(d)
+    bad = [m for m in out["res"]["members"] if m.group == "footing" and not m.ok]
+    assert bad
+    tips = [t for _n, ts in AD.advise(out["res"], d) for t in ts if "ฐานราก" in t]
+    assert tips and all("เสาเข็ม" in t and "ขยายฐานเป็น 4." not in t for t in tips)
+    d2 = _house([6.0, 6.0], [5.0, 5.0], 3, foundation="auto")
+    assert not AU.design(d2)["failing"]
