@@ -33,7 +33,7 @@ def test_pairs_only_two_on_a_line():
 
 def _close_columns():
     d = B.default_data()
-    R.apply_grid(d, [4.0, 1.2, 4.0], [4.0], 2)
+    R.apply_grid(d, [4.0, 1.0, 4.0], [4.0], 2)   # 1.0 m: the pile caps clash (1.2 m fits two singles since the load-path fix)
     return d
 
 
@@ -47,7 +47,7 @@ def test_auto_design_makes_the_combined_footing_and_the_model_follows():
     assert len(cf) == 2 and all(f["mark"] == "CF1" for f in cf)
     assert len(E["footings"]) == 6 and len(E["stumps"]) == 8           # 8 columns, 6 footings
     # the grid stays on the columns, not on the footing's centre
-    assert B.Grid(E).xs == [0.0, 4.0, 5.2, 9.2]
+    assert B.Grid(E).xs == [0.0, 4.0, 5.0, 9.0]
     # the calculation carries both columns on it
     res = C.analyse(d)
     m = [x for x in res["members"] if x.group == "footing" and x.name.startswith("CF1")]

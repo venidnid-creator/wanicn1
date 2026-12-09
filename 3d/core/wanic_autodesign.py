@@ -142,9 +142,9 @@ def _combine_piles(data, need, loads, D_, b_, types) -> list:
     stumps = {(round(st["x"], 3), round(st["y"], 3)): float((lib.get(st["mark"]) or {}).get("b", 0.2))
               for st in E["stumps"]}
     new_lib = dict(data.get("library") or {})
-    cfs, lines = [], []
+    cfs, lines, kinds = [], [], {}
     by_key = {(round(x, 3), round(y, 3)): v for (x, y), v in need.items()}
-    for i, (a, b2) in enumerate(hits, 1):
+    for a, b2 in hits:
         pt = "P2" if "P2" in (by_key[a][1], by_key[b2][1]) else "P1"
         cap = PL.capacity(types[pt])
         res_ = CF.design_piles(a, b2, loads.get(a, 0.0), loads.get(b2, 0.0), D_, stumps.get(a, 0.2),
@@ -152,7 +152,10 @@ def _combine_piles(data, need, loads, D_, b_, types) -> list:
                                float(b_.get("fc", 240) or 240), float(b_.get("fy_db", 4000) or 4000),
                                sq[a][0 if abs(a[1] - b2[1]) < 1e-6 else 1] / 2,
                                sq[b2][0 if abs(a[1] - b2[1]) < 1e-6 else 1] / 2)
-        mark = f"CF{i}"
+        # alike caps share a mark, as the spread combined footings do (pile_xy is about the cap's centre)
+        key = (pt, res_["w"], res_["l"], res_["t"], res_["bars"], res_["bars_y"], res_["top"],
+               tuple(tuple(round(v, 3) for v in p_) for p_ in res_["pile_xy"]))
+        mark = kinds.setdefault(key, f"CF{len(kinds) + 1}")
         base = dict(lib.get("F1") or {})
         new_lib[mark] = {**base, "kind": "footing", "w": res_["w"], "l": res_["l"], "t": res_["t"],
                          "piles": res_["piles"], "pile": pt, "pile_xy": res_["pile_xy"],
