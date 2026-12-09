@@ -175,7 +175,7 @@ def test_the_expired_dialog_takes_the_code(tmp_path):
     d = ExpiredDialog(lic)
     d.code.setText("bad")
     d.try_code()
-    assert "ไม่ถูกต้อง" in d.error.text()
+    assert "อีเมล" in d.error.text()
     QMessageBox.information = staticmethod(lambda *a, **k: None)
     d.code.setText(license.renewal_code(lic.install_id, 1))
     d.try_code()
@@ -256,7 +256,7 @@ def test_license_badge_and_window(tmp_path):
     late = license.License(tmp_path / "l.json", today=day + dt.timedelta(days=350))
     assert late.status == "ใกล้หมดอายุ" and license_badge_text(late)[1] == "#B45309"
     d = LicenseDialog(late)
-    assert lic.install_id in d.text() and "18 พฤศจิกายน 2570" in d.text()
+    assert lic.machine in d.text() and lic.install_id in d.text() and "18 พฤศจิกายน 2570" in d.text()
     d.code.setText(license.renewal_code(lic.install_id, 1))
     d.try_code()
     assert late.until == dt.date(2028, 11, 17) and late.renewals == 1 and "ต่ออายุแล้ว" in d.error.text()
@@ -365,3 +365,33 @@ def test_user_box_like_wanicnsurvey(tmp_path):
     again = license.License(tmp_path / "u.json", dt.date(2027, 2, 1))
     assert again.signed_in and again.saved_password
     assert license.password_ok(lic.machine, "a@b.co", 0, license.custom_password(lic.machine, "a@b.co", 0, "abc"))
+
+
+def test_year_up_asks_the_developer_password_like_wanicnsurvey(tmp_path):
+    """Owner, 9 Dec «เมื่อครบ 1 ปี ให้แจ้งผู้ใช้ทราบและขอรหัสผ่านจากเวนิช เหมือนกับ Wanicnsurvey ทุกประการ»."""
+    import datetime as dt
+
+    from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
+
+    from readwanicn import license
+    from readwanicn.ui import ExpiredDialog, LicenseDialog
+    QApplication.instance() or QApplication([])
+    lic = license.License(tmp_path / "y.json", dt.date(2027, 1, 1))
+    lic.today = dt.date(2028, 1, 5)
+    assert lic.expired and lic.request_n == 1
+    d = ExpiredDialog(lic)
+    assert lic.machine in d.findChild(QLabel, "machineLabel").text()
+    assert "อีเมล" in license.request_text(lic, "a@b.co") and lic.machine in license.request_text(lic)
+    d.user.setText("a@b.co")
+    d.code.setText(license.password_for(lic.machine, "a@b.co", 0))     # this year's: not enough
+    d.try_code()
+    assert "ครั้งที่ 1" in d.error.text() and lic.expired
+    QMessageBox.information = staticmethod(lambda *a, **k: None)
+    d.code.setText(license.password_for(lic.machine, "a@b.co", 1))
+    d.try_code()
+    assert not lic.expired and lic.until == dt.date(2028, 1, 5) + dt.timedelta(days=365) and lic.signed_in
+    other = license.License(tmp_path / "y.json", dt.date(2028, 2, 1))
+    other._machine = "WN-0000-0000"                                    # the record carried to another computer
+    assert other.expired and other.elsewhere
+    w = LicenseDialog(lic)
+    assert lic.machine in w.text() and "a@b.co" in w.text()

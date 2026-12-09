@@ -328,7 +328,8 @@ class License:
 
     @property
     def expired(self) -> bool:
-        return self.days_left < 0
+        """The year is up, or the record was signed in on another computer (same as WANICNSURVEY)."""
+        return self.days_left < 0 or self.elsewhere
 
     def renew(self, code: str) -> bool:
         """Another year (from today, or from the old end when it is still
@@ -346,6 +347,12 @@ SIGN_IN_ERRORS = {
     "email": "กรุณากรอกอีเมลให้ถูกต้อง เช่น name@example.com",
     "password": "อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา (รหัสผ่านใช้ได้กับอีเมลนี้ บนเครื่องนี้เท่านั้น)",
 }
+
+
+def request_text(lic: License, email: str = "") -> str:
+    """What the user sends the developer for a password: e-mail, หมายเลขเครื่อง and the renewal number."""
+    e = email_of(email) or lic.user or "(อีเมลของท่าน)"
+    return f"{PRODUCT} อีเมล {e} หมายเลขเครื่อง {lic.machine} ครั้งที่ต่ออายุ {lic.request_n}"
 
 
 def user_text(lic: License) -> str:

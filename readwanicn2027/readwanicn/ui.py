@@ -549,48 +549,80 @@ def user_box(lic: "license.License | None" = None) -> QFrame | None:
 
 
 class ExpiredDialog(QDialog):
-    """A year is up: contact the developer for a renewal code, type it in."""
+    """A year is up (or 30 days before): the same window as WANICNSURVEY 2D/3D (owner, 9 Dec «เมื่อครบ 1 ปี
+    ให้แจ้งผู้ใช้ทราบและขอรหัสผ่านจากเวนิช เหมือนกับ Wanicnsurvey ทุกประการ») -- the e-mail and
+    หมายเลขเครื่อง to send the developer, his password, «จำ»."""
 
     def __init__(self, lic: "license.License", parent=None, warning: bool = False):
         super().__init__(parent)
         self.lic = lic
         self.setWindowTitle(f"{APP_NAME} — " + ("ใกล้หมดอายุการใช้งาน" if warning else "หมดอายุการใช้งาน"))
         self.setWindowIcon(QIcon(asset("logo.ico")))
-        self.setFixedWidth(460)
-        self.setStyleSheet("QDialog, QLabel { background: white; color: #0F2A44; }"
-                           "QLineEdit { background:white; color:#0F2A44; border:1px solid #C9CED6; border-radius:5px;"
-                           " padding:5px; font-size:13pt; }")
+        self.setFixedWidth(540)
+        self.setStyleSheet("QDialog, QLabel, QCheckBox { background: white; color: #0F2A44; font-size: 11pt; }"
+                           "QLineEdit { background:white; color:#0F2A44; border:1px solid #C9CED6;"
+                           " border-radius:5px; padding:5px; font-size:13pt; }")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(24, 20, 24, 18)
         logo = QLabel()
-        logo.setPixmap(logo_pixmap(72))
+        logo.setPixmap(logo_pixmap(64))
         logo.setAlignment(Qt.AlignCenter)
         lay.addWidget(logo)
-        if warning:
-            head = f"อายุการใช้งานจะหมดในอีก {lic.days_left} วัน (วันที่ {lic.until:%d/%m/%Y})"
-        else:
-            head = "หมดอายุการใช้งาน"
+        head = (f"อายุการใช้งานจะหมดในอีก {lic.days_left} วัน (วันที่ {license.thai_date(lic.until)})"
+                if warning else "ใช้ได้เฉพาะเครื่องที่ลงทะเบียนไว้" if lic.elsewhere else "หมดอายุการใช้งาน")
         title = QLabel(head)
         title.setAlignment(Qt.AlignCenter)
         title.setWordWrap(True)
         title.setStyleSheet(f"font-size:17pt; font-weight:bold; color:{'#B45309' if warning else '#DC2626'};")
+        title.ensurePolished()
+        title.setMinimumHeight(int(title.heightForWidth(540 - 48) * 1.2) + 8)
         lay.addWidget(title)
-        msg = QLabel("โปรแกรมนี้ใช้งานได้ครั้งละ 1 ปี กรุณาติดต่อผู้พัฒนาเพื่อขอรหัสผ่านต่ออายุการใช้งาน "
-                     "โดยแจ้งรหัสเครื่องด้านล่าง")
+        msg = QLabel(f"โปรแกรม {APP_NAME} ใช้งานได้ครั้งละ 1 ปี นับจากวันที่เริ่มใช้งาน "
+                     "(ติดตั้งทับหรือติดตั้งใหม่ ยังนับต่อเนื่อง) "
+                     + ("เมื่อครบกำหนด โปรแกรมจะหยุดทำงาน " if warning else "")
+                     + "หากต้องการใช้งานต่อ กรุณาแจ้ง<b>อีเมล</b>และ<b>หมายเลขเครื่อง</b>ด้านล่างแก่ผู้พัฒนา "
+                     "เพื่อขอ<b>รหัสผ่าน</b> — อีเมล หมายเลขเครื่อง และรหัสผ่าน ใช้ได้กับเครื่องนี้เครื่องเดียว "
+                     "รหัสผ่านใช้ได้ 1 ปี (ต่ออายุได้ปีละ 1 ครั้ง) เมื่อครบกำหนดต้องขอใหม่ทุกปี")
         msg.setWordWrap(True)
         msg.setAlignment(Qt.AlignCenter)
+        msg.ensurePolished()
+        msg.setMinimumHeight(int(msg.heightForWidth(540 - 48) * 1.3) + 16)
         lay.addWidget(msg)
-        idl = QLabel(f"รหัสเครื่อง: <b style='font-size:15pt'>{lic.install_id}</b> · ครั้งที่ต่ออายุ "
-                     f"<b>{int(lic.data['n']) + 1}</b>")
+        idl = QLabel(f"หมายเลขเครื่อง<br><b style='font-size:20pt; color:#1D4ED8'>{lic.machine}</b><br>"
+                     f"ครั้งที่ต่ออายุ <b>{lic.request_n}</b>")
+        idl.setObjectName("machineLabel")
         idl.setAlignment(Qt.AlignCenter)
         idl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        idl.setStyleSheet("background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px; padding:8px;")
         lay.addWidget(idl)
+        mrow = QHBoxLayout()
+        mrow.addStretch(1)
+        cp = QPushButton("📋 คัดลอก")
+        cp.setToolTip("คัดลอกอีเมล หมายเลขเครื่อง และครั้งที่ต่ออายุ เพื่อส่งให้ผู้พัฒนาทาง LINE")
+
+        def _copy():
+            QApplication.clipboard().setText(license.request_text(lic, self.user.text()))
+            cp.setText("✓ คัดลอกแล้ว")
+        cp.clicked.connect(_copy)
+        mrow.addWidget(cp)
+        mrow.addStretch(1)
+        lay.addLayout(mrow)
         lay.addWidget(contact_row())
-        lay.addWidget(QLabel("รหัสผ่านต่ออายุ (จากผู้พัฒนา):"))
-        self.code = QLineEdit()
-        self.code.setPlaceholderText("XXXX-XXXX-XXXX")
+        lay.addWidget(QLabel("ผู้ใช้ (อีเมล):"))
+        self.user = QLineEdit(lic.user)
+        self.user.setPlaceholderText("name@example.com")
+        lay.addWidget(self.user)
+        lay.addWidget(QLabel("รหัสผ่าน (จากผู้พัฒนา):"))
+        self.code = QLineEdit(lic.saved_password)
+        self.code.setEchoMode(QLineEdit.Password)
+        self.code.setPlaceholderText("รหัสผ่านที่ได้รับ")
         lay.addWidget(self.code)
+        from PySide6.QtWidgets import QCheckBox
+        self.keep = QCheckBox("จำผู้ใช้และรหัสผ่าน")
+        self.keep.setChecked(lic.remember or not lic.user)
+        lay.addWidget(self.keep)
         self.error = QLabel("")
+        self.error.setWordWrap(True)
         self.error.setStyleSheet("color:#DC2626;")
         lay.addWidget(self.error)
         row = QHBoxLayout()
@@ -605,11 +637,22 @@ class ExpiredDialog(QDialog):
         self.code.returnPressed.connect(self.try_code)
 
     def try_code(self):
-        if self.lic.renew(self.code.text()):
-            QMessageBox.information(self, APP_NAME, f"ต่ออายุแล้ว ใช้งานได้ถึงวันที่ {self.lic.until:%d/%m/%Y}")
+        lic = self.lic
+        if not self.user.text().strip() and lic.renew(self.code.text()):     # the older code of 2027.4.x
+            QMessageBox.information(self, APP_NAME, f"ต่ออายุแล้ว ใช้งานได้ถึงวันที่ {license.thai_date(lic.until)}")
             self.accept()
+            return
+        res = lic.sign_in(self.user.text(), self.code.text(), self.keep.isChecked())
+        if res in ("renewed", "signed") and not lic.expired:
+            QMessageBox.information(self, APP_NAME, (
+                f"ต่ออายุแล้ว ใช้งานได้ถึงวันที่ {license.thai_date(lic.until)}"
+                " — เมื่อครบกำหนด กรุณาขอรหัสผ่านใหม่สำหรับปีถัดไป") if res == "renewed" else
+                f"ลงทะเบียนผู้ใช้ {lic.user} บนเครื่องนี้แล้ว ใช้งานได้ถึงวันที่ {license.thai_date(lic.until)}")
+            self.accept()
+        elif res in ("renewed", "signed"):
+            self.error.setText(f"รหัสผ่านนี้เป็นของปีปัจจุบัน — กรุณาขอรหัสผ่านต่ออายุ ครั้งที่ {lic.request_n}")
         else:
-            self.error.setText("รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา")
+            self.error.setText(license.SIGN_IN_ERRORS[res])
 
 
 class LicenseDialog(QDialog):
@@ -642,32 +685,38 @@ class LicenseDialog(QDialog):
         self.grid.setContentsMargins(4, 6, 4, 6)
         self.grid.setVerticalSpacing(6)
         self.values = {}
-        for r, key in enumerate(("รหัสเครื่อง", "เริ่มใช้งาน", "ใช้งานได้ถึง", "ต่ออายุแล้ว", "ครั้งที่ต่ออายุถัดไป",
-                                 "รุ่นโปรแกรม")):
+        for r, key in enumerate(("หมายเลขเครื่อง", "ผู้ใช้", "เริ่มใช้งาน", "ใช้งานได้ถึง", "ต่ออายุแล้ว", "ครั้งที่ต่ออายุถัดไป",
+                                 "รหัสติดตั้ง", "รุ่นโปรแกรม")):
             k = QLabel(key)
             k.setStyleSheet("color:#555;")
             v = QLabel()
             v.setTextInteractionFlags(Qt.TextSelectableByMouse)
             for w_ in (k, v):
-                w_.setMinimumHeight(34 if key == "รหัสเครื่อง" else 26)
+                w_.setMinimumHeight(34 if key == "หมายเลขเครื่อง" else 26)
             self.grid.addWidget(k, r, 0)
             self.grid.addWidget(QLabel(":"), r, 1)
             self.grid.addWidget(v, r, 2)
             self.values[key] = v
         self.grid.setColumnStretch(2, 1)
         lay.addWidget(box)
-        copy = QPushButton("📋 คัดลอกรหัสเครื่อง")
+        copy = QPushButton("📋 คัดลอกอีเมลและหมายเลขเครื่อง")
         copy.clicked.connect(self._copy)
         lay.addWidget(copy, 0, Qt.AlignLeft)
         note = QLabel("โปรแกรมใช้งานได้ครั้งละ 1 ปี (365 วัน) · เตือนล่วงหน้า 30 วัน · ต่ออายุครั้งละ 1 ปี "
-                      "ต่อก่อนหมดอายุได้โดยไม่เสียวันที่เหลือ — แจ้งรหัสเครื่องและครั้งที่ต่ออายุกับผู้พัฒนาเพื่อขอรหัสผ่าน")
+                      "ต่อก่อนหมดอายุได้โดยไม่เสียวันที่เหลือ — แจ้งอีเมลและหมายเลขเครื่องแก่ผู้พัฒนา เพื่อขอรหัสผ่าน "
+                      "ใช้ได้กับเครื่องนี้เครื่องเดียว")
         note.setWordWrap(True)
         note.setStyleSheet("color:#555;")
         lay.addWidget(note)
         lay.addWidget(contact_row())
-        lay.addWidget(QLabel("รหัสผ่านต่ออายุ (จากผู้พัฒนา):"))
+        lay.addWidget(QLabel("ผู้ใช้ (อีเมล):"))
+        self.user = QLineEdit(lic.user)
+        self.user.setPlaceholderText("name@example.com")
+        lay.addWidget(self.user)
+        lay.addWidget(QLabel("รหัสผ่าน (จากผู้พัฒนา):"))
         self.code = QLineEdit()
-        self.code.setPlaceholderText("XXXX-XXXX-XXXX")
+        self.code.setEchoMode(QLineEdit.Password)
+        self.code.setPlaceholderText("รหัสผ่านที่ได้รับ")
         self.code.returnPressed.connect(self.try_code)
         lay.addWidget(self.code)
         self.error = QLabel("")
@@ -691,11 +740,13 @@ class LicenseDialog(QDialog):
         left = f"เหลือ {lic.days_left:,} วัน" if not lic.expired else f"เกินกำหนด {-lic.days_left:,} วัน"
         self.head.setText(f"<span style='font-size:17pt; font-weight:bold; color:{color}'>{lic.status}</span>"
                           f"<br><span style='font-size:13pt'>{left}</span>")
-        vals = {"รหัสเครื่อง": f"<b style='font-size:14pt'>{lic.install_id}</b>",
+        vals = {"หมายเลขเครื่อง": f"<b style='font-size:14pt'>{lic.machine}</b>",
+                "ผู้ใช้": (f"✓ {lic.user}" if lic.signed_in else license.user_text(lic)),
                 "เริ่มใช้งาน": license.thai_date(lic.start),
                 "ใช้งานได้ถึง": f"<b>{license.thai_date(lic.until)}</b>",
                 "ต่ออายุแล้ว": f"{lic.renewals} ครั้ง",
                 "ครั้งที่ต่ออายุถัดไป": f"<b>{lic.renewals + 1}</b>",
+                "รหัสติดตั้ง": lic.install_id,
                 "รุ่นโปรแกรม": VERSION}
         for k, v in vals.items():
             self.values[k].setText(v)
@@ -705,19 +756,25 @@ class LicenseDialog(QDialog):
 
     def _copy(self):
         from PySide6.QtWidgets import QApplication
-        QApplication.clipboard().setText(self.lic.install_id)
+        QApplication.clipboard().setText(license.request_text(self.lic, self.user.text()))
         self.error.setStyleSheet("color:#15803D;")
-        self.error.setText("คัดลอกรหัสเครื่องแล้ว")
+        self.error.setText("คัดลอกอีเมลและหมายเลขเครื่องแล้ว")
 
     def try_code(self):
-        if self.lic.renew(self.code.text()):
+        lic = self.lic
+        if not self.user.text().strip():
+            res = "renewed" if lic.renew(self.code.text()) else "email"     # the older code of 2027.4.x
+        else:
+            res = lic.sign_in(self.user.text(), self.code.text(), True)
+        if res in ("renewed", "signed"):
             self.code.clear()
             self.error.setStyleSheet("color:#15803D;")
-            self.error.setText(f"ต่ออายุแล้ว ใช้งานได้ถึง {license.thai_date(self.lic.until)}")
+            self.error.setText(f"ต่ออายุแล้ว ใช้งานได้ถึง {license.thai_date(lic.until)}" if res == "renewed" else
+                               f"ลงทะเบียนผู้ใช้บนเครื่องนี้แล้ว · ใช้ได้ถึง {license.thai_date(lic.until)}")
             self.refresh()
         else:
             self.error.setStyleSheet("color:#DC2626;")
-            self.error.setText("รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา")
+            self.error.setText(license.SIGN_IN_ERRORS[res])
 
 
 class UpdateDialog(QDialog):
@@ -787,6 +844,8 @@ class UpdateDialog(QDialog):
 
 def license_badge_text(lic: "license.License") -> tuple:
     """(text, colour) of the badge in the top bar."""
+    if lic.elsewhere:
+        return "🔑 ใช้ได้เฉพาะเครื่องที่ลงทะเบียน", "#DC2626"
     if lic.expired:
         return "🔑 หมดอายุการใช้งาน", "#DC2626"
     color = "#B45309" if lic.days_left <= license.WARN_DAYS else "#15803D"
@@ -922,7 +981,7 @@ class MainWindow(QMainWindow):
         col.addWidget(self.subtitle)
         lay.addWidget(titles)
         self.lic_btn = QPushButton()
-        self.lic_btn.setToolTip("อายุการใช้งาน รหัสเครื่อง และต่ออายุการใช้งาน")
+        self.lic_btn.setToolTip("อายุการใช้งาน หมายเลขเครื่อง และต่ออายุการใช้งาน")
         self.lic_btn.clicked.connect(self.open_license)
         lay.addWidget(self.lic_btn)
         self._show_license()
