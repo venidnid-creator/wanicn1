@@ -117,9 +117,10 @@ jobs:
           cat "$RUNNER_TEMP/pt.txt"
           # a crash while Qt tears down after every test passed (exit 139, 1 Dec run 46617812610):
           # the summary line says all passed, nothing failed — the tests are green
-          if [ $code -eq 139 ] && grep -Eq "^[0-9]+ passed" "$RUNNER_TEMP/pt.txt" \
+          # (exit 127 the same way, 9 Dec run 48226891357: 580 passed, then 127 — owner approved)
+          if { [ $code -eq 139 ] || [ $code -eq 127 ]; } && grep -Eq "^[0-9]+ passed" "$RUNNER_TEMP/pt.txt" \
              && ! grep -Eq "[0-9]+ (failed|error)" "$RUNNER_TEMP/pt.txt"; then
-            echo "::warning::pytest passed every test, then crashed on exit (139) — treated as passed"
+            echo "::warning::pytest passed every test, then crashed on exit ($code) — treated as passed"
             code=0
           fi
           if [ $code -ne 0 ]; then
