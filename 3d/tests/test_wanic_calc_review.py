@@ -653,3 +653,38 @@ def test_a_spread_footing_too_big_for_the_bay_is_told_to_go_on_piles():
     assert tips and all("เสาเข็ม" in t and "ขยายฐานเป็น 4." not in t for t in tips)
     d2 = _house([6.0, 6.0], [5.0, 5.0], 3, foundation="auto")
     assert not AU.design(d2)["failing"]
+
+
+def test_sizes_typed_wrong_never_stop_the_calc():
+    """Owner, 9 Dec: a roof beam typed a few cm deep stopped the calc («math domain error»). Now it is named as a
+    failing item, the rest is computed with the standard size, and «แก้ไขให้ผ่าน» puts the standard back."""
+    import copy
+    from core import wanic_advice as A
+    d = B.default_data()
+    R.apply_grid(d, [3.0, 3.0], [3.0], 1)
+    for v in (0.03, "", 40, "abc"):
+        d["library"] = {"RB1": {"h": v}, "C1": {"main": "xx"}}
+        res = C.analyse(d)
+        names = [m.name for m in res["members"] if not m.ok]
+        assert "RB1 ค่าที่ใส่ผิด: ลึก" in names and "C1 ค่าที่ใส่ผิด: เหล็ก main" in names
+        assert len(res["members"]) > 10
+    d["library"] = {"RB1": {"h": 0.03}}
+    d3 = copy.deepcopy(d)
+    A.apply_fixes(d3)
+    assert B.library_of(d3)["RB1"]["h"] >= 0.15
+    assert not [m for m in C.analyse(d3)["members"] if "ค่าที่ใส่ผิด" in m.name]
+
+
+def test_member_bar_panel_draws():
+    """A member with no force diagram shows its demand/capacity bar (never a blank panel)."""
+    from PySide6.QtGui import QImage, QPainter
+    from core import wanic_calc_view as V
+    d = B.default_data()
+    R.apply_grid(d, [3.0, 3.0], [3.0], 1)
+    ms = C.analyse(d)["members"]
+    w = V.DiagramWidget()
+    w.resize(600, 300)
+    w.show_member(ms[0])
+    img = QImage(600, 300, QImage.Format_ARGB32)
+    w.render(img)
+    assert w.res["kind"] == "_bar"

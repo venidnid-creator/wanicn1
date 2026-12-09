@@ -373,6 +373,11 @@ class RCPanel(QWidget):
         """The calculated members that belong to a step of the list."""
         out = []
         for m in ms:
+            own = getattr(m, "step", None)            # an item that names its own step (a size typed wrong)
+            if own:
+                if step in ("calc", own):
+                    out.append(m)
+                continue
             stump = "ตอม่อ" in m.name
             ground = "ชั้น ดิน" in m.name
             if step == "calc" or (
@@ -416,8 +421,9 @@ class RCPanel(QWidget):
         """✓ / ✗ beside every step of the list (red when something in it fails)."""
         ms = (self._calc or {}).get("members") or []
         lib_bad = []
+        E_ok = None
         try:
-            E_ = self.elements()
+            E_ = E_ok = self.elements()
             used = self._used_marks(E_)
             lib_bad = [m for m, r in R.check_library(E_["lib"]).items() if not r.ok and m in used]
         except Exception:                            # noqa: BLE001 - the marks only
@@ -426,9 +432,19 @@ class RCPanel(QWidget):
             it = self.steps.item(i)
             if it is None:
                 continue
-            if key == "grid" or not ms:
-                it.setText(label)
-                it.setForeground(QColor("#111827"))
+            if key == "grid":                        # the grid: ✓ once the plan has its lines (owner, 9 Dec)
+                ok_ = bool(E_ok and (E_ok.get("columns") or E_ok.get("walls")))
+                it.setText(label + ("   ✓" if ok_ else ""))
+                it.setForeground(QColor("#15803D") if ok_ else QColor("#111827"))
+                continue
+            if not ms:
+                if self._calc is None and E_ok and (E_ok.get("columns") or E_ok.get("walls")):
+                    it.setText(label + "   ✗")              # the calc could not be made: nothing is known to pass
+                    it.setForeground(QColor("#B91C1C"))
+                    it.setToolTip("คำนวณไม่ได้ — ดูข้อผิดพลาดที่ขั้น 9")
+                else:
+                    it.setText(label)
+                    it.setForeground(QColor("#111827"))
                 continue
             bad = [m for m in self._step_members(key, ms) if not m.ok]
             if key == "rebar":
@@ -654,7 +670,7 @@ class RCPanel(QWidget):
         self._flag_rows(fails)
         self.table.setProperty("marks", [])
         self.note.setText(f"เหล็กเสริมทั้งหลัง {T['kg']:,.1f} กก. (เผื่อเศษ {int(R.WASTE * 100)}%) · "
-                          f"ทาบเหล็ก 40d (DB) / 48d (RB) · "
+                          f"ทาบเหล็ก {R.LAP_D.get(R.DB_GRADE, 36)}d (DB) / {R.LAP_D['RB']}d (RB) ไม่น้อยกว่า 30 ซม. · "
                           + (f"⚠ เบอร์ที่ยังไม่ผ่านการตรวจ: {', '.join(bad)}" if bad else "✓ ทุกเบอร์ผ่านการตรวจ"))
 
     def _calc_step(self):
@@ -664,7 +680,11 @@ class RCPanel(QWidget):
             self._calc = C.analyse(self.data())
         except Exception as e:                       # noqa: BLE001 - shown, never a crash
             self._calc = None
-            self._fill(["ข้อผิดพลาด"], [(f"คำนวณไม่ได้: {e}",)])
+            import traceback
+            where = traceback.extract_tb(e.__traceback__)[-1]
+            self._fill(["ข้อผิดพลาด"], [(f"คำนวณไม่ได้: {e}",),
+                                        (f"ตำแหน่ง: {where.name} บรรทัด {where.lineno} — ส่งภาพนี้ให้ผู้พัฒนา",),
+                                        ("ตรวจค่าในขั้น 2–6 ว่าใส่เป็นเมตรและไม่เว้นว่าง แล้วกดคำนวณใหม่",)])
             return
         names = {"roof": "หลังคา", "slab": "พื้น", "beam": "คาน", "column": "เสา", "footing": "ฐานราก/เข็ม",
                  "stair": "บันได"}
@@ -713,6 +733,8 @@ class RCPanel(QWidget):
                 if 0 <= r < len(ms) else None
             if pic is not None:
                 self.diagram.show_result(pic, ms[r].name)
+            elif 0 <= r < len(ms):
+                self.diagram.show_member(ms[r])
             else:
                 self.diagram.show_result(None)
             if 0 <= r < len(ms):

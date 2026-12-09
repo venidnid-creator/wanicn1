@@ -11,14 +11,17 @@ from __future__ import annotations
 import math
 
 EXT = 2.50          # the lines run this far past the outermost grid line
-R = 0.42            # bubble radius
-DASH, GAP = 0.60, 0.25
-LINE_W = 0.04
-DIM_W = 0.025
-DOT = 0.07           # the dimension line's dot at each grid line
-Z = 0.02            # over the ground
-TEXT_H = 0.42
-DIM_H = 0.24
+R = 0.30            # bubble radius (owner, 9 Dec «ปรับกริดให้เล็กลง»)
+DASH, GAP = 0.45, 0.20
+LINE_W = 0.03
+DIM_W = 0.02
+DOT = 0.05           # the dimension line's dot at each grid line
+Z = 0.03            # over the ground
+#: the layers stacked well apart, so the bubble's name and the spacings never sink into the disc or the
+#: grass when seen from far (owner, 9 Dec: the bubbles showed blank)
+LIFT_PAPER, LIFT_TEXT = 0.02, 0.04
+TEXT_H = 0.34
+DIM_H = 0.26
 INK = (0.12, 0.30, 0.62)
 PAPER = (0.98, 0.98, 0.96)
 
@@ -109,8 +112,8 @@ def members(data) -> list:
 
     def bubble(m, cx, cy, name):
         _disc(m, cx, cy, gz, R, ink)
-        _disc(m, cx, cy, gz + 0.004, R - 0.05, paper)
-        _text(m, name, cx, cy, gz + 0.008, TEXT_H if len(name) == 1 else TEXT_H * 0.8, ink)
+        _disc(m, cx, cy, gz + LIFT_PAPER, R - 0.04, paper)
+        _text(m, name, cx, cy, gz + LIFT_TEXT, TEXT_H if len(name) == 1 else TEXT_H * 0.8, ink)
 
     for i, x in enumerate(xs):
         m = Mesh()
@@ -137,7 +140,7 @@ def members(data) -> list:
     m = Mesh()
 
     def tick(cx, cy):                                # a filled dot on every grid line (owner, 9 Dec «จุดเป็นวงกลม»)
-        _disc(m, cx, cy, gz + 0.002, DOT, ink, n=16)
+        _disc(m, cx, cy, gz + LIFT_PAPER, DOT, ink, n=16)
 
     def chain_x(vals, yl, ty):
         _strip(m, (vals[0] - 0.25, yl), (vals[-1] + 0.25, yl), gz, DIM_W, ink)
@@ -145,7 +148,7 @@ def members(data) -> list:
             _strip(m, (v, yl - 0.15), (v, yl + 0.25), gz, DIM_W, ink)
             tick(v, yl)
         for v0, v1 in zip(vals, vals[1:]):
-            _text(m, f"{v1 - v0:.2f}", (v0 + v1) / 2, ty, gz, DIM_H, ink)
+            _text(m, f"{v1 - v0:.2f} ม.", (v0 + v1) / 2, ty, gz + LIFT_TEXT, DIM_H, ink)
 
     def chain_y(vals, xl, tx):
         _strip(m, (xl, vals[0] - 0.25), (xl, vals[-1] + 0.25), gz, DIM_W, ink)
@@ -153,15 +156,15 @@ def members(data) -> list:
             _strip(m, (xl - 0.15, v), (xl + 0.25, v), gz, DIM_W, ink)
             tick(xl, v)
         for v0, v1 in zip(vals, vals[1:]):
-            _text(m, f"{v1 - v0:.2f}", tx, (v0 + v1) / 2, gz, DIM_H, ink)
+            _text(m, f"{v1 - v0:.2f} ม.", tx, (v0 + v1) / 2, gz + LIFT_TEXT, DIM_H, ink)
     yl = a_lo - 2 * R - 0.35                         # in front of the number bubbles
     chain_x(xs, yl, yl + 0.22)
     if len(xs) > 2:
         chain_x([xs[0], xs[-1]], yl - 0.80, yl - 0.58)
     xl = b_lo - 2 * R - 0.35                         # left of the letter bubbles
-    chain_y(ys, xl, xl - 0.45)
+    chain_y(ys, xl, xl - 0.60)
     if len(ys) > 2:
-        chain_y([ys[0], ys[-1]], xl - 1.10, xl - 1.55)
+        chain_y([ys[0], ys[-1]], xl - 1.40, xl - 2.00)
     if m.faces:
         g = Group(m, name="ระยะเส้นกริด")
         g.ifc = {"class": "IfcAnnotation", "name": "ระยะเส้นกริด"}

@@ -607,6 +607,7 @@ def apply_mark_fixes(data, rounds: int = 4) -> list:
     everything passes (the loads change with the sizes), then the detailing
     minimums; returns one line per changed mark with its final values."""
     from core import wanic_building as B
+    C.repair_inputs(data)
     before = B.library_of(data)
     for _ in range(rounds):
         res = C.analyse(data)

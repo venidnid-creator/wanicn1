@@ -534,9 +534,56 @@ class DiagramWidget(QWidget):
         self.res, self.title = res, title
         self.update()
 
+    def show_member(self, m):
+        """A member with no force diagram of its own (owner, 9 Dec «รูปไดอะแกรมหายไปไหน»): its demand against
+        its capacity as a bar, ✓ green / ✗ red, and what the check means — never a blank panel."""
+        self.res, self.title = {"kind": "_bar", "m": m}, m.name
+        self.update()
+
+    def _draw_bar(self, p, m):
+        r = QRectF(self.rect()).adjusted(16, 10, -16, -10)
+        ok = bool(m.ok)
+        col = QColor("#15803D") if ok else QColor("#B91C1C")
+        f = p.font()
+        f.setPointSizeF(10.5)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(col)
+        p.drawText(QRectF(r.left(), r.top(), r.width(), 22), Qt.AlignLeft | Qt.AlignVCenter,
+                   ("✓ ผ่าน  " if ok else "✗ ไม่ผ่าน  ") + m.name)
+        f.setBold(False)
+        f.setPointSizeF(9.5)
+        p.setFont(f)
+        p.setPen(QColor("#111827"))
+        y = r.top() + 30
+        p.drawText(QRectF(r.left(), y, r.width(), 20), Qt.AlignLeft, f"แรงที่กระทำ (Demand): {m.demand}")
+        p.drawText(QRectF(r.left(), y + 20, r.width(), 20), Qt.AlignLeft, f"กำลังที่รับได้ (Capacity): {m.capacity}")
+        # the bar: 0 … 1.0 = capacity, the ratio filled (capped at 1.5 for drawing)
+        bx, by, bw, bh = r.left(), y + 50, r.width() - 10, 26
+        full = bw / 1.5
+        p.setPen(QPen(QColor("#9CA3AF"), 1))
+        p.setBrush(QColor("#F3F4F6"))
+        p.drawRect(QRectF(bx, by, bw, bh))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#86EFAC") if ok else QColor("#FCA5A5"))
+        p.drawRect(QRectF(bx, by, min(max(float(m.ratio), 0.0), 1.5) * full, bh))
+        p.setPen(QPen(QColor("#111827"), 2))
+        p.drawLine(QPointF(bx + full, by - 6), QPointF(bx + full, by + bh + 6))
+        p.drawText(QRectF(bx + full - 60, by + bh + 6, 120, 18), Qt.AlignCenter, "รับได้ 100 %")
+        p.drawText(QRectF(bx + 6, by, bw, bh), Qt.AlignLeft | Qt.AlignVCenter,
+                   f"ใช้ไป {float(m.ratio) * 100:,.0f} %  (อัตราส่วน {float(m.ratio):.2f})")
+        if m.note:
+            p.setPen(QColor("#374151"))
+            p.drawText(QRectF(r.left(), by + bh + 30, r.width(), r.bottom() - by - bh - 30),
+                       Qt.AlignLeft | Qt.TextWordWrap, f"หลักการตรวจ: {m.note}")
+
     def paintEvent(self, _e):
         p = QPainter(self)
         p.fillRect(self.rect(), QColor("white"))
+        if isinstance(self.res, dict) and self.res.get("kind") == "_bar":
+            self._draw_bar(p, self.res["m"])
+            p.end()
+            return
         if self.res is None:
             p.setPen(QColor("#6B7280"))
             p.drawText(self.rect(), Qt.AlignCenter, "เลือกชิ้นส่วนในตาราง เพื่อดูพฤติกรรมแรง: คาน/หลังคา (DL LL แรงปฏิกิริยา "

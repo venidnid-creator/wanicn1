@@ -1632,7 +1632,7 @@ def beam_deflection(L, spec, b_, Mm, Ml, Mr) -> float:
     fr = 2.0 * math.sqrt(fc)
     Mcr = fr * Ig / (h / 2.0)                                                     # kg·cm
     nA = n * As
-    kd = (-nA + math.sqrt(nA * nA + 2 * bw * nA * d)) / bw
+    kd = (-nA + math.sqrt(max(nA * nA + 2 * bw * nA * d, 0.0))) / bw
     Icr = bw * kd ** 3 / 3.0 + nA * (d - kd) ** 2
     Ma = max(Mm, 1e-6) * 100.0
     Ie = Ig if Ma <= Mcr else min(Ig, (Mcr / Ma) ** 3 * Ig + (1 - (Mcr / Ma) ** 3) * Icr)
@@ -1667,10 +1667,101 @@ def _along(e, axis) -> tuple:
     return min(a, b), max(a, b)
 
 
+#: the least / most a size may be before it is surely a typing slip (m) — owner, 9 Dec: a roof beam typed
+#: a few cm deep stopped the whole calc with «math domain error»; now it is named and the rest computed
+_SIZE_RANGE = {"beam": {"b": (0.10, 1.50), "h": (0.15, 2.50)},
+               "column": {"b": (0.10, 1.50), "h": (0.10, 1.50)},
+               "stump": {"b": (0.10, 1.50), "h": (0.10, 1.50)},
+               "footing": {"w": (0.30, 8.00), "l": (0.30, 8.00), "t": (0.15, 2.00), "depth": (0.30, 6.00)},
+               "slab": {"t": (0.05, 0.60)}}
+_BAR_KEYS = {"beam": ("top", "bot", "stir"), "column": ("main", "tie"), "stump": ("main", "tie"),
+             "footing": ("bars",), "slab": ("bars",)}
+_SIZE_TH = {"b": "กว้าง", "h": "ลึก", "w": "กว้าง", "l": "ยาว", "t": "หนา", "depth": "ลึกถึงใต้ฐาน"}
+
+
+def input_problems(data):
+    """(data to compute with, [Member…]): every member size or bar of the library that cannot be right —
+    blank, not a number, a few centimetres, or typed in cm — is named as a failing item (ratio 9.9) and the
+    standard value used for the rest, so one slip never stops the whole calc."""
+    import copy
+    lib = B.library_of(data)
+    fixed, out = {}, []
+    for mark, spec in lib.items():
+        kind = spec.get("kind")
+        base = B.DEFAULT_LIB.get(mark) or next((v for v in B.DEFAULT_LIB.values() if v.get("kind") == kind), {})
+        for k, (lo, hi) in _SIZE_RANGE.get(kind, {}).items():
+            raw = spec.get(k)
+            try:
+                v = float(raw)
+                ok = lo - 1e-9 <= v <= hi + 1e-9 and math.isfinite(v)
+            except (TypeError, ValueError):
+                v, ok = None, False
+            if not ok and k in base:
+                fixed.setdefault(mark, {})[k] = base[k]
+                why = ("ว่างหรือไม่ใช่ตัวเลข" if v is None else
+                       f"{v:g} ม. น้อยเกินจริง (ไม่น้อยกว่า {lo:.2f} ม.)" if v < lo else
+                       f"{v:g} ม. มากเกินจริง — ใส่เป็นเมตร ไม่ใช่เซนติเมตร (ไม่เกิน {hi:.2f} ม.)")
+                out.append(Member(_GROUP_OF.get(kind, "beam"), f"{mark} ค่าที่ใส่ผิด: {_SIZE_TH.get(k, k)}",
+                                  f"{_SIZE_TH.get(k, k)} = {raw!r}" if v is None else f"{_SIZE_TH.get(k, k)} = {v:g} ม.",
+                                  f"{lo:.2f}–{hi:.2f} ม.", 9.9,
+                                  f"{why} — แก้ที่ตารางเบอร์ {mark} (ระหว่างนี้คำนวณด้วย {base[k]:g} ม.)"))
+        for k in _BAR_KEYS.get(kind, ()):
+            raw = spec.get(k)
+            bar = R.parse_bar(raw)
+            need_s = k in ("stir", "tie", "bars")
+            bad = bar is None or not bar.d or (need_s and not bar.s) or (not need_s and not bar.n)
+            if bad and k in base:
+                fixed.setdefault(mark, {})[k] = base[k]
+                out.append(Member(_GROUP_OF.get(kind, "beam"), f"{mark} ค่าที่ใส่ผิด: เหล็ก {k}",
+                                  f"«{raw}» อ่านไม่ได้", "เช่น 2-DB12 · RB6@0.15", 9.9,
+                                  f"เขียนเหล็กไม่ถูกแบบ — แก้ที่ตารางเบอร์ {mark} (ระหว่างนี้ใช้ {base[k]})"))
+        if kind == "footing":
+            try:
+                int(float(spec.get("piles") or 0))
+            except (TypeError, ValueError):
+                fixed.setdefault(mark, {})["piles"] = 0
+                out.append(Member("footing", f"{mark} ค่าที่ใส่ผิด: จำนวนเข็ม", f"«{spec.get('piles')}»",
+                                  "ตัวเลขจำนวนเต็ม", 9.9, "แก้ที่ตารางเบอร์ฐานราก (ระหว่างนี้คิดเป็นฐานแผ่)"))
+    for m in out:                                     # the step of the design list it belongs to
+        mk = m.name.split(" ", 1)[0]
+        kind = (lib.get(mk) or {}).get("kind")
+        m.step = {"footing": "footing", "stump": "stump", "column": "upper", "slab": "slab"}.get(
+            kind, "ground" if mk.startswith("GB") else "upper")
+    if not fixed:
+        return data, out
+    d2 = copy.deepcopy(data)
+    libd = d2.setdefault("library", {})
+    for mark, ch in fixed.items():
+        libd[mark] = dict(libd.get(mark) or {k: v for k, v in lib[mark].items()}, **ch)
+    return d2, out
+
+
+def repair_inputs(data) -> list:
+    """«แก้ไขให้ผ่าน» starts here: the sizes and bars typed wrong go back to the standard values in
+    ``data`` itself (then the design sizes them properly); one line per mark changed."""
+    d2, bad = input_problems(data)
+    if not bad:
+        return []
+    data["library"] = d2["library"]
+    return [f"{m.name.split(' ', 1)[0]}: {m.demand} ใส่ผิด → ใช้ค่ามาตรฐานแทน" for m in bad]
+
+
+_GROUP_OF = {"beam": "beam", "column": "column", "stump": "column", "footing": "footing", "slab": "slab"}
+
+
 def analyse(data) -> dict:
     """Every member's demand and capacity, the beam diagrams, the column
     loads and the footings: {"members": [Member…], "basis", "columns",
-    "beams": {name: BeamResult}}."""
+    "beams": {name: BeamResult}} — sizes typed wrong are named first, the rest computed with the standard."""
+    data_, bad = input_problems(data)
+    res = _analyse(data_)
+    if bad:
+        res["members"] = bad + list(res["members"])
+        res["input_problems"] = bad
+    return res
+
+
+def _analyse(data) -> dict:
     b_ = basis(data)
     E = B.elements(data)
     lib = E["lib"]

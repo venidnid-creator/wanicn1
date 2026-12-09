@@ -570,10 +570,12 @@ def design(data, rounds: int = 8) -> dict:
     from core import wanic_building as B
     # กำลังสำรอง (owner, 27 Nov): designed with the loads raised to 1/max_use — under the real
     # loads every member then uses at most max_use of its capacity
+    fixed_in = C.repair_inputs(data)                # sizes typed wrong (a few cm, cm for m, blank) first
     calc0 = data.get("calc")
     data["calc"] = dict(calc0 or {}, _design=True)
     try:
         out = _design(data, rounds)
+        out["lines"] = fixed_in + list(out.get("lines") or [])
     finally:
         if calc0 is None:
             data.pop("calc", None)

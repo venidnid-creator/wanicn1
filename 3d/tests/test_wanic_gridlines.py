@@ -29,7 +29,7 @@ def test_lies_on_the_ground_and_can_be_turned_off():
     lift = B.floor_lift(B.settings_of(d))
     for g in GL.members(d):
         zs = [v.position.z() for v in g.mesh.vertices]
-        assert -lift < min(zs) and max(zs) < -lift + 0.05
+        assert -lift < min(zs) and max(zs) < -lift + 0.10      # lifted clear of the grass (no z-fight)
     d["settings"]["grid_3d"] = False
     assert GL.members(d) == []
 
