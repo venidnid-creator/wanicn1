@@ -14,6 +14,7 @@ EXT = 2.50          # the lines run this far past the outermost grid line
 R = 0.42            # bubble radius
 DASH, GAP = 0.60, 0.25
 LINE_W = 0.04
+DIM_W = 0.025
 Z = 0.02            # over the ground
 TEXT_H = 0.42
 DIM_H = 0.24
@@ -130,18 +131,37 @@ def members(data) -> list:
         g.ifc = {"class": "IfcGrid", "name": f"เส้นกริด {name}"}
         out.append(B._tag(g, "structure", "grid", "เส้นกริด",
                           [("แนว", name), ("ตำแหน่ง y", f"{y:.2f} ม.")], key=f"grid-{name}"))
-    # the spacings (and the overall) beside the bubbles: in front and on the left
+    # the dimension lines (เส้นบอกระยะ) beside the bubbles, in front and on the left: a chain of the spacings
+    # with a 45° tick at every grid line and a short extension line, and the overall below it, as on the plans
     m = Mesh()
-    yd = a_lo - 2 * R - 0.35
-    for x0, x1 in zip(xs, xs[1:]):
-        _text(m, f"{x1 - x0:.2f}", (x0 + x1) / 2, yd, gz, DIM_H, ink)
+    T = 0.14                                         # half the tick's length
+
+    def tick(cx, cy):
+        _strip(m, (cx - T, cy - T), (cx + T, cy + T), gz, DIM_W * 1.6, ink)
+
+    def chain_x(vals, yl, ty):
+        _strip(m, (vals[0] - 0.25, yl), (vals[-1] + 0.25, yl), gz, DIM_W, ink)
+        for v in vals:
+            _strip(m, (v, yl - 0.15), (v, yl + 0.25), gz, DIM_W, ink)
+            tick(v, yl)
+        for v0, v1 in zip(vals, vals[1:]):
+            _text(m, f"{v1 - v0:.2f}", (v0 + v1) / 2, ty, gz, DIM_H, ink)
+
+    def chain_y(vals, xl, tx):
+        _strip(m, (xl, vals[0] - 0.25), (xl, vals[-1] + 0.25), gz, DIM_W, ink)
+        for v in vals:
+            _strip(m, (xl - 0.15, v), (xl + 0.25, v), gz, DIM_W, ink)
+            tick(xl, v)
+        for v0, v1 in zip(vals, vals[1:]):
+            _text(m, f"{v1 - v0:.2f}", tx, (v0 + v1) / 2, gz, DIM_H, ink)
+    yl = a_lo - 2 * R - 0.35                         # in front of the number bubbles
+    chain_x(xs, yl, yl + 0.22)
     if len(xs) > 2:
-        _text(m, f"{xs[-1] - xs[0]:.2f}", (xs[0] + xs[-1]) / 2, yd - 0.45, gz, DIM_H, ink)
-    xd = b_lo - 2 * R - 0.55
-    for y0, y1 in zip(ys, ys[1:]):
-        _text(m, f"{y1 - y0:.2f}", xd, (y0 + y1) / 2, gz, DIM_H, ink)
+        chain_x([xs[0], xs[-1]], yl - 0.80, yl - 0.58)
+    xl = b_lo - 2 * R - 0.35                         # left of the letter bubbles
+    chain_y(ys, xl, xl - 0.45)
     if len(ys) > 2:
-        _text(m, f"{ys[-1] - ys[0]:.2f}", xd - 1.30, (ys[0] + ys[-1]) / 2, gz, DIM_H, ink)
+        chain_y([ys[0], ys[-1]], xl - 1.10, xl - 1.55)
     if m.faces:
         g = Group(m, name="ระยะเส้นกริด")
         g.ifc = {"class": "IfcAnnotation", "name": "ระยะเส้นกริด"}
