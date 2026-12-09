@@ -70,7 +70,7 @@ def test_wsd_and_piles():
     assert res["basis"]["method"] == "WSD"
     f = [m for m in res["members"] if m.group == "footing"]
     assert f and all("เข็ม 2 ต้น" in m.name for m in f)
-    assert all(0.0 < m.ratio for m in res["members"])
+    assert all(0.0 < m.ratio for m in res["members"] if not m.name.startswith("พื้นที่หลังคา"))   # that row: information
 
 
 def test_pdf_report(tmp_path):
