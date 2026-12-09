@@ -2388,8 +2388,22 @@ def analyse(data) -> dict:
         P = sum(v for (kk, lv), v in col_lv.items() if kk == k_ and lv >= f + 1) - ll_cut(k_, f + 1)
         P += float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * float(s["floor_h"]) * \
             max(1, n - max(f, 0)) * D_
+        # the card's verdict is the members' own check (9 Dec «แก้ทั้ง 2 ข้อ»): P with the moment
+        # from the beams and the long-column effect — WSD fa/Fa + fb/Fb, SDM the P-M diagram
+        H_ = abs(float(c_["z1"]) - float(c_["z0"]))
+        Lu_ = max(H_ - float(lib.get("GB1" if f < 0 else "B1", {}).get("h", 0.4)), 0.3 if f < 0 else 0.5)
+        M_ = col_mom.get(k_, 0.0)
+        if b_["method"] == "SDM":
+            hh_ = max(float(spec.get("b", 0.2)), float(spec.get("h", 0.2)))
+            _sl, dl_ = column_magnifier(spec, b_, P, Lu_)
+            Mu_ = max(P * (0.015 + 0.03 * hh_), M_) * dl_
+            r_ = pm_ratio(pm_curve(spec, b_), Mu_, P)
+            txt_ = f"Mu = {Mu_:,.0f} กก.-ม. (δ = {dl_:.2f}) · ตรวจแผนภาพ P-M"
+        else:
+            wc_ = wsd_column_check(spec, b_, fc, P, M_, Lu_)
+            r_, txt_ = wc_["r"], wc_["text"]
         cards.append({"mark": c_["mark"], "x": c_["x"], "y": c_["y"], "floor": f, "P": P, "spec": spec,
-                      "H": abs(float(c_["z1"]) - float(c_["z0"]))})
+                      "H": H_, "M": M_, "Lu": Lu_, "r": r_, "check": txt_})
     stairs = stairs_pre
     for dz in stairs:
         out.extend(dz["members"])

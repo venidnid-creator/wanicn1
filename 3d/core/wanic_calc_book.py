@@ -1076,7 +1076,8 @@ def column_pages(bk: Book, res_all, b_, fc):
             else:
                 cap = 0.85 * Ag * (0.25 * fc + fs * Pg)
                 cap_lab = "0.85Ag(0.25fc′+fsPg)"
-            ok = c["P"] <= cap
+            r_c = float(c.get("r", c["P"] / cap if cap else 9.9))   # P with M and the long column (the members' check)
+            ok = r_c <= 1.0 + 1e-9
             yy = bk.table(x, y, [18, 22, 22, 20], [("NO.", "กว้าง(ซม.)", "ยาว(ซม.)", "สูง(ม.)"),
                                                    ((c["mark"], BLUE), (f"{b * 100:.0f}", BLUE),
                                                     (f"{h * 100:.0f}", BLUE), f"{c['H']:.2f}")], 7.5)
@@ -1090,9 +1091,9 @@ def column_pages(bk: Book, res_all, b_, fc):
             fl = "ตอม่อ" if c["floor"] < 0 else f"ชั้น {c['floor'] + 1}"
             bk.text(x, yy + 2 + 9 * 7.0, 82, 6, f"{fl}      Grid ({c['x']:.2f}, {c['y']:.2f})", 5.2)
             f_ = (sum(C.factors(b_)) / 2.0) or 1.0            # back to the load in use (no safety factor)
-            bk.plain(x, yy + 9 + 9 * 7.0, 82, [f"น้ำหนักที่ลงเสา ≈ {c['P'] / f_ / 1000:,.1f} ตัน",
-                                              f"เสารับได้ ≈ {cap / f_ / 1000:,.1f} ตัน",
-                                              f"ใช้กำลังไป {c['P'] / cap * 100 if cap else 999:,.0f} % → "
+            bk.plain(x, yy + 9 + 9 * 7.0, 82, [f"ลงเสา ≈ {c['P'] / f_ / 1000:,.1f} ตัน · M {c.get('M', 0.0) / f_:,.0f} กก.-ม.",
+                                              f"รับแรงอัดล้วนได้ ≈ {cap / f_ / 1000:,.1f} ตัน",
+                                              f"รวม M + ผลเสายาว ใช้กำลัง {r_c * 100:,.0f} % → "
                                               + ("ผ่าน" if ok else "ไม่ผ่าน")], ok, 5.0)
 
 

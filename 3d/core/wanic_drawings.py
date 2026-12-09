@@ -429,6 +429,14 @@ def col_cover_text(E) -> str:
     return f"{cv * 100:.1f} ซม." + (" (ทนไฟ ตาราง 18)" if cv > R.COVER["column"] + 1e-9 else "")
 
 
+def stump_cover_text(E) -> str:
+    """The stumps' cover: 4.0 ซม., 5.0 ซม. where a stump's bars are over 16 mm (มยผ. 1101-64 ตาราง 13)."""
+    from core import wanic_rc as R
+    marks = {c["mark"] for c in E.get("stumps", [])}
+    cv = max([R.cover_of(E["lib"].get(m, {}), "stump") for m in marks] + [R.COVER["stump"]])
+    return f"{cv * 100:.1f} ซม."
+
+
 def grids(E):
     from core import wanic_building as B
     pts = B.foot_nodes(E)
@@ -3024,8 +3032,8 @@ def s_notes(E):
         "ไม่น้อยกว่า 210 กก./ตร.ซม. (ลูกบาศก์ 240 กก./ตร.ซม.)",
         "2. เหล็กเสริม: Ø6, Ø9 มม. ใช้เหล็กกลม SR24 (fy ไม่น้อยกว่า 2,400 กก./ตร.ซม.) ตั้งแต่ "
         "Ø12 มม. ขึ้นไปใช้เหล็กข้ออ้อย SD40 (fy ไม่น้อยกว่า 4,000 กก./ตร.ซม.)",
-        f"3. ระยะหุ้มคอนกรีต: ฐานราก 7.5 ซม. เสา {col_cover_text(E)} คาน 3.0 ซม. พื้น 2.0 ซม. "
-        "(ตรวจสอบกับมาตรฐานที่ใช้ออกแบบ)",
+        f"3. ระยะหุ้มคอนกรีต: ฐานราก 7.5 ซม. ตอม่อ {stump_cover_text(E)} เสา {col_cover_text(E)} คาน 3.0 ซม. "
+        "พื้น 2.0 ซม. (มยผ. 1101-64 ตาราง 13)",
         f"4. ระยะทาบเหล็ก: {R.lap_text()} เหล็กกลมงอขอ",
         "5. ฐานราก มีคุณสมบัติดังนี้",
         "   5.1 " + ("ฐานรากเสาเข็ม (" + ", ".join(piles) + ") ความยาวเสาเข็มให้ตรวจสอบตามสภาพชั้นดิน "
@@ -3041,7 +3049,31 @@ def s_notes(E):
         "9. ขนาดชิ้นส่วนและเหล็กเสริมในแบบนี้มาจากคลังชิ้นส่วนของโปรแกรม วิศวกรผู้ออกแบบ"
         "ต้องคำนวณ ตรวจสอบ และลงนามรับรองก่อนนำไปใช้ขออนุญาตหรือก่อสร้าง",
     ]
+    lines += qc_notes(E)
     return lines
+
+
+def qc_notes(E) -> list:
+    """The note the law asks for when the calculation takes the higher values (owner, 9 Dec «แก้ทั้ง 2 ข้อ»):
+    φ of กฎกระทรวง 2566 ข้อ 8 (SDM) and, by WSD, an allowable concrete stress over 65 ksc
+    (ประกาศ มท. 2567 ข้อ (4)(ข)) — the drawings must state a quality-controlled construction and a mix
+    design certified by its engineer; with «qc» off the calculation keeps the lower values and no note."""
+    from core import wanic_calc as C
+    data = E.get("_data") or {}
+    try:
+        b_ = C.basis(data)
+    except Exception:                                            # noqa: BLE001
+        return []
+    if not b_.get("qc", True):
+        return []
+    # plain Thai/ASCII only: the DXF is written in the Thai code page (no φ, no ′)
+    why = ("ค่าตัวคูณลดกำลังชุดสูง 0.90/0.85/0.70 (กฎกระทรวง 2566 ข้อ 8)" if b_.get("method") == "SDM" else
+           f"หน่วยแรงอัดคอนกรีต 0.45 fc' = {C.wsd_fc(float(b_['fc'])):,.0f} กก./ตร.ซม."
+           + (" เกิน 65 กก./ตร.ซม. (ประกาศ มท. 2567)" if C.wsd_fc(float(b_["fc"])) > C.WSD_FC_CAP else
+              " (ประกาศ มท. 2567)"))
+    return ["10. การก่อสร้างนี้มีมาตรฐานงานก่อสร้างและการควบคุมคุณภาพวัสดุเป็นอย่างดี ผู้ควบคุมงานต้องจัดให้มี"
+            "เอกสารแสดงรายการคำนวณส่วนผสมคอนกรีตที่รับรองโดยวิศวกรผู้ออกแบบส่วนผสม และทดสอบกำลังอัด"
+            f"คอนกรีตตาม มยผ. 1101 — การคำนวณใช้{why} ตามเงื่อนไขนี้"]
 
 
 def s_index(sh, sheets, E):
@@ -5204,7 +5236,7 @@ def s_rebar_details(sh, E):
             sh.text((sx + b * ks / 2, Y - 9), f"รูปตัด {lab}", 2.2, "center", "text", True)
             _dim_h(sh, sx, sx + b * ks, Y + h * ks + 6, f"{b:.2f}")
     notes_block(sh, x1 - 120, y1 - 10, "หมายเหตุเหล็กเสริม", [
-        f"1. ระยะหุ้มคอนกรีต: ฐานราก 7.5 ซม. ตอม่อ/เสา {col_cover_text(E)} คาน 3.0 ซม. พื้น 2.0 ซม.",
+        f"1. ระยะหุ้มคอนกรีต: ฐานราก 7.5 ซม. ตอม่อ {stump_cover_text(E)} เสา {col_cover_text(E)} คาน 3.0 ซม. พื้น 2.0 ซม.",
         "2. เหล็กปลอกงอขอ 135° ยาวไม่น้อยกว่า 6d ระยะแรกห่างผิวเสา 5 ซม.",
         "3. ระยะทาบ: เหล็กข้ออ้อย 40d เหล็กเส้นกลม 48d (มีขอ) ห้ามต่อทาบในตำแหน่งเดียวกันเกิน 50%",
         "4. เหล็กเสริมตามมาตรฐาน มอก. 24 (SD40) และ มอก. 20 (SR24)"], width=118)

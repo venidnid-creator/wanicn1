@@ -588,3 +588,4 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - Pile caps: `B.pile_edge`, 3-pile centroid on the column, t ≥ 35 cm for groups, ข้อ 28 75 mm note (`C.pile_offset_over`), edge cover ≥ D/2.
 - Stump cover 50 mm when the bars are over 16 mm. Licence text per ข้อบังคับสภาวิศวกร 2566.
 - Tests: tests/test_wanic_calc_review.py (37+) has the course examples by hand.
+- Column cards in the book use the members' own check (`res["cards"][i]["r"]`). `calc.qc` on → note 10 on the structural notes (`D.qc_notes`); off → φ low set and WSD fc ≤ 65, no note.

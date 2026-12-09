@@ -456,3 +456,36 @@ def test_four_pile_cap_of_the_course():
     assert abs(r["Mu"] - 14164.3) < 1.0 and r["need"] == 14 and r["r_t"] < 1.0
     assert not any("3D" in x for x in r["extra"])
     assert B.pile_cap_size(4, 0.30)["t"] == 0.50 and B.pile_cap_size(1, 0.35)["t"] >= 0.70
+
+
+def test_the_column_card_in_the_book_uses_the_members_check():
+    # «แก้ทั้ง 2 ข้อ» 9 Dec: the card judged P alone while the members took M and the long column too
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 2)
+    d.setdefault("calc", {})["method"] = "WSD"
+    res = C.analyse(d)
+    cards = res["cards"]
+    assert cards and all("r" in c and "M" in c and c["Lu"] > 0 for c in cards)
+    b_ = res["basis"]
+    for c in cards:
+        cap = C.column_capacity(c["spec"], b_, b_["fc"])
+        assert c["r"] >= c["P"] / C.wsd_column_check(c["spec"], b_, b_["fc"], c["P"], 0.0, c["Lu"])["cap"] - 1e-9
+        assert cap > 0
+
+
+def test_the_drawings_state_quality_control_when_the_calculation_uses_it():
+    from core import wanic_drawings as D
+    d = B.default_data()
+    R.apply_grid(d, [4.0], [4.0], 1)
+    d.setdefault("calc", {})["method"] = "WSD"
+    note = D.qc_notes(B.elements(d))
+    assert note and "ควบคุมคุณภาพ" in note[0] and "65" in note[0]
+    d["calc"]["qc"] = False
+    assert D.qc_notes(B.elements(d)) == []
+    assert C.wsd_fc(240.0, False) == 65.0
+    # the stump cover on the notes: 5 cm when its bars are over 16 mm
+    lib = B.library_of(d)
+    st = next(m for m, v in lib.items() if v.get("kind") == "stump")
+    lib[st] = dict(lib[st], main="4-DB20")
+    d["library"] = lib
+    assert D.stump_cover_text(B.elements(d)) == "5.0 ซม."
