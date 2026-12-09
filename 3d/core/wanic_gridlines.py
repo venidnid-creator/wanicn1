@@ -15,6 +15,7 @@ R = 0.42            # bubble radius
 DASH, GAP = 0.60, 0.25
 LINE_W = 0.04
 DIM_W = 0.025
+DOT = 0.07           # the dimension line's dot at each grid line
 Z = 0.02            # over the ground
 TEXT_H = 0.42
 DIM_H = 0.24
@@ -132,12 +133,11 @@ def members(data) -> list:
         out.append(B._tag(g, "structure", "grid", "เส้นกริด",
                           [("แนว", name), ("ตำแหน่ง y", f"{y:.2f} ม.")], key=f"grid-{name}"))
     # the dimension lines (เส้นบอกระยะ) beside the bubbles, in front and on the left: a chain of the spacings
-    # with a 45° tick at every grid line and a short extension line, and the overall below it, as on the plans
+    # with a dot at every grid line and a short extension line, and the overall below it, as on the plans
     m = Mesh()
-    T = 0.14                                         # half the tick's length
 
-    def tick(cx, cy):
-        _strip(m, (cx - T, cy - T), (cx + T, cy + T), gz, DIM_W * 1.6, ink)
+    def tick(cx, cy):                                # a filled dot on every grid line (owner, 9 Dec «จุดเป็นวงกลม»)
+        _disc(m, cx, cy, gz + 0.002, DOT, ink, n=16)
 
     def chain_x(vals, yl, ty):
         _strip(m, (vals[0] - 0.25, yl), (vals[-1] + 0.25, yl), gz, DIM_W, ink)
