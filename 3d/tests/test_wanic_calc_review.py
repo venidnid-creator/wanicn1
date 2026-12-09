@@ -66,3 +66,61 @@ def test_the_model_fails_a_footing_the_book_fails():
             break
     else:
         raise AssertionError("no footing with its slab check")
+
+
+def _grid(stair=False, free=False):
+    from core import wanic_building as B
+    d = B.default_data()
+    R.apply_grid(d, [4.9, 4.9], [4.9, 2.0], 2)
+    d["foundation"] = "spread"
+    if stair:
+        d["floors"][0]["stairs"] = [{"id": "s1", "x": 5.2, "y": 0.3, "dir": 1}]
+    if free:
+        d["free"] = {"beams": [{"pts": [[2.45, 0, 3.0], [2.45, 4.9, 3.0]], "mark": "B1"}]}
+    return d
+
+
+def test_the_building_weighs_what_reaches_the_footings():
+    """Roof → slabs → beams → columns → footings, and back: the sum at the footings is the weight of
+    every part, by hand (9 Dec: the moment-equivalent slab load made it 15 % more, the roof 31 %)."""
+    from core import wanic_building as B
+    d = _grid()
+    res = C.analyse(d)
+    b_ = res["basis"]
+    D_, L_ = C.factors(b_)
+    E = B.elements(d)
+    s, lib, gc = E["settings"], E["lib"], b_["concrete"]
+    slab = sum((D_ * (float(lib[sl["mark"]].get("t", .1)) * gc + b_["finish"]) + L_ * b_["ll_floor"])
+               * sl["room"]["w"] * sl["room"]["d"] for sl in E["slabs"])
+    beams = sum(D_ * float(r.spec["b"]) * float(r.spec["h"]) * gc * sum(sp.L for sp in r.spans)
+                for r in res["beams"].values())
+    walls = sum(D_ * b_["wall_kg_m2"] * (float(s["floor_h"]) - 0.4) * math.dist(w["p0"], w["p1"])
+                for w in E["walls"])
+    o = float(s["overhang"])
+    roof = (D_ * C.tile_weight(s) / math.cos(math.radians(float(s["pitch"]))) + L_ * b_["ll_roof"]) * \
+        (9.8 + 2 * o) * (6.9 + 2 * o)
+    cols = sum(D_ * float(lib[c["mark"]]["b"]) * float(lib[c["mark"]]["h"]) * gc * abs(c["z1"] - c["z0"])
+               for c in E["columns"] + E["stumps"])
+    hand = slab + beams + walls + roof + cols
+    prog = sum(P for _k, P in res["columns"])
+    assert abs(prog - hand) / hand < 0.03, (prog, hand)
+    for r in res["beams"].values():                     # each beam: the loads on it = its reactions
+        assert abs(sum(C._span_loads(sp)[0] for sp in r.spans) - sum(r.reactions)) < 1.0
+
+
+def test_a_stair_weighs_on_the_columns():
+    a = sum(P for _k, P in C.analyse(_grid())["columns"])
+    b = sum(P for _k, P in C.analyse(_grid(stair=True))["columns"])
+    assert b > a + 1000
+
+
+def test_a_free_beam_slab_is_not_counted_twice():
+    a = sum(P for _k, P in C.analyse(_grid())["columns"])
+    b = sum(P for _k, P in C.analyse(_grid(free=True))["columns"])
+    own = 1.4 * 0.2 * 0.4 * 2400 * 4.9
+    assert own < b - a < own + 0.03 * a                # its own weight, no second copy of the slab
+
+
+def test_lipped_channel_from_the_table():
+    s = C.section("C 75×45×15×2.3")
+    assert s["table"] and abs(s["S"] - 9.32e-6) < 1e-12 and abs(s["kg_m"] - 3.08) < 1e-9

@@ -193,7 +193,8 @@ def slab_rows(res_all, data, critical=False) -> list:
         rm = sl["room"]
         t = float(sp.get("t", 0.10))
         S, Lg = sorted((float(rm["w"]), float(rm["d"])))
-        dead = t * b_["concrete"] + b_["finish"]
+        dead = t * b_["concrete"] + b_["finish"] + (res_all.get("wall_on_slab") or {}).get(
+            (int(sl.get("floor", 0)), round(rm["x"], 3), round(rm["y"], 3)), 0.0)    # walls on the slab
         wu = D_ * dead + L_ * b_["ll_floor"]
         disc = C.discontinuous_edges(rm, level_rooms.get(sl.get("floor", 0), []))
         m = S / Lg

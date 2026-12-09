@@ -37,7 +37,7 @@ def test_deflection_uncracked_matches_the_textbook():
     Ec = 15100 * math.sqrt(b_["fc"]) * 1e4                                     # kg/m²
     Ig = 0.3 * 0.6 ** 3 / 12
     di = 5 * w * L ** 4 / (384 * Ec * Ig)
-    d = (60 - 3 - 1.2) / 100
+    d = (60 - 3 - 0.6 - 0.8) / 100                                            # cover, RB6 stirrup, half a DB16
     As2 = 2 * math.pi * 1.2 ** 2 / 4
     lam = 2 / (1 + 50 * As2 / (30 * d * 100))
     assert abs(dd - di * (1 + lam)) / dd < 1e-6

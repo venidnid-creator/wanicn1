@@ -139,9 +139,9 @@ for res_ in res["beams"].values():
     for name, br in [(n, b) for n, b in res["beams"].items() if b is res_]:
         line = br.line
         if br.axis == "x" and abs(line - 4.9) < 1e-6:
-            reac += br.reactions[1]
+            reac += br.reactions_v[1]
         if br.axis == "y" and abs(line - 4.9) < 1e-6:
-            reac += br.reactions[1]
+            reac += br.reactions_v[1]
 self_w = D * cb * cb * gc * H * 2
 add(gc_, "แรงอัด Pu ที่เสาชั้นล่าง", "Σ แรงปฏิกิริยาของคานทุกชั้นที่เสา + น้ำหนักเสา 2 ชั้น", (reac + self_w) / 1000,
     Pu / 1000, "ตัน", 0.002)

@@ -232,8 +232,25 @@ def section(label: str) -> dict:
     ys = [y for _, y in outer]
     c = max(max(ys) - yc, yc - min(ys)) or 1e-6
     timber = B.is_timber(label)
+    tab = STEEL_TABLE.get(" ".join(label.replace("x", "×").split()))
+    if tab and not timber:                        # the maker's table (round corners) over the outline
+        a_, i_, z_, kg_ = tab
+        return {"A": a_ * 1e-4, "I": i_ * 1e-8, "S": z_ * 1e-6, "kg_m": kg_, "timber": False, "label": label,
+                "table": True}
     return {"A": A, "I": abs(Ixx), "S": abs(Ixx) / c, "kg_m": A * (800.0 if timber else 7850.0),
             "timber": timber, "label": label}
+
+
+#: มอก. 1228 / JIS G 3350 light lipped channels (A cm², Ix cm⁴, Zx cm³, kg/m) — the outline of square
+#: corners gave 3–12 % more than the table (9 Dec review)
+STEEL_TABLE = {
+    "C 75×45×15×2.3": (3.922, 34.9, 9.32, 3.08),
+    "C 100×50×20×2.3": (5.172, 80.7, 16.1, 4.06),
+    "C 100×50×20×3.2": (7.007, 107.0, 21.3, 5.50),
+    "C 125×50×20×3.2": (7.807, 181.0, 29.0, 6.13),
+    "C 150×50×20×3.2": (8.607, 280.0, 37.4, 6.76),
+    "C 150×65×20×3.2": (9.567, 332.0, 44.3, 7.51),
+}
 
 
 def tile_weight(s) -> float:
@@ -983,6 +1000,37 @@ def analyse(data) -> dict:
     for sl in E["slabs"]:
         level_rooms.setdefault(sl.get("floor", 0), []).append(sl["room"])
     pc_dir = {}                                       # พื้นสำเร็จรูป: id(room) → the span direction
+    # walls that stand on a slab with no beam under them (9 Dec review: their weight was lost): spread
+    # over the panel they stand in as a partition load, kg/m² of floor
+    wall_on_slab: dict = {}
+    wall_slab_key: dict = {}                          # the same by (floor, x, y) for the calc book
+    beam_lines = [(e["level"], e["p0"], e["p1"]) for e in E["beams"]]
+    for wl_ in E["walls"]:
+        f_ = wl_.get("floor", 0)
+        (x0_, y0_), (x1_, y1_) = wl_["p0"], wl_["p1"]
+        Lw = math.dist(wl_["p0"], wl_["p1"])
+        if Lw < 1e-3:
+            continue
+        held = 0.0
+        for lv_, (bx0, by0), (bx1, by1) in beam_lines:
+            if lv_ != f_:
+                continue
+            if abs(y0_ - y1_) < 1e-3 and abs(by0 - by1) < 1e-3 and abs(by0 - y0_) < 1e-3:
+                held += max(0.0, min(max(x0_, x1_), max(bx0, bx1)) - max(min(x0_, x1_), min(bx0, bx1)))
+            elif abs(x0_ - x1_) < 1e-3 and abs(bx0 - bx1) < 1e-3 and abs(bx0 - x0_) < 1e-3:
+                held += max(0.0, min(max(y0_, y1_), max(by0, by1)) - max(min(y0_, y1_), min(by0, by1)))
+        free_len = Lw - min(held, Lw)
+        if free_len < 0.05:
+            continue
+        mx_, my_ = (x0_ + x1_) / 2, (y0_ + y1_) / 2
+        for rm_ in level_rooms.get(f_, []):
+            if rm_["x"] - 1e-6 <= mx_ <= rm_["x"] + rm_["w"] + 1e-6 and \
+                    rm_["y"] - 1e-6 <= my_ <= rm_["y"] + rm_["d"] + 1e-6:
+                add_ = b_["wall_kg_m2"] * float(s["floor_h"]) * free_len / max(rm_["w"] * rm_["d"], 1e-6)
+                wall_on_slab[id(rm_)] = wall_on_slab.get(id(rm_), 0.0) + add_
+                kk_ = (f_, round(rm_["x"], 3), round(rm_["y"], 3))
+                wall_slab_key[kk_] = wall_slab_key.get(kk_, 0.0) + add_
+                break
     for sl in E["slabs"]:
         spc = lib.get(sl["mark"], {})
         rm = sl["room"]
@@ -1009,7 +1057,7 @@ def analyse(data) -> dict:
             continue
         t = float(spc.get("t", 0.10))
         a, b2 = sorted((float(rm["w"]), float(rm["d"])))
-        dead = t * conc + b_["finish"]
+        dead = t * conc + b_["finish"] + wall_on_slab.get(id(rm), 0.0)
         wu = D_ * dead + L_ * b_["ll_floor"]
         disc = discontinuous_edges(rm, level_rooms.get(sl.get("floor", 0), []))
         m_ = a / b2
@@ -1085,6 +1133,42 @@ def analyse(data) -> dict:
         runs.append((key, cur))
     split = {k for k, _s in runs if sum(1 for k2, _ in runs if k2 == k) > 1}
     rooms_by_level = {i: (f.get("rooms") or []) for i, f in enumerate(floors)}
+    # a free beam across a room splits its slab (9 Dec review: the room's whole slab still went to the
+    # main beams round it as well as half of it to the free beam — counted twice): the main beams
+    # take the panel beside them only
+    try:
+        from core import wanic_free as FR
+        Hh_ = float(s["floor_h"]) or 3.0
+        for fb in FR.free_of(data)["beams"]:
+            pts_ = fb.get("pts") or []
+            if fb.get("cant") or len(pts_) < 2:
+                continue
+            (fx0, fy0), (fx1, fy1) = pts_[0][:2], pts_[-1][:2]
+            if abs(fx1 - fx0) > 1e-6 and abs(fy1 - fy0) > 1e-6:
+                continue
+            lv_ = int(round(float(pts_[0][2] if len(pts_[0]) > 2 else 0.0) / Hh_))
+            hz = abs(fy1 - fy0) <= 1e-6
+            rms = rooms_by_level.get(lv_)
+            if not rms:
+                continue
+            new_ = []
+            for rm in rms:
+                rx0, ry0, rx1, ry1 = rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]
+                lo_f, hi_f = (sorted((fx0, fx1)) if hz else sorted((fy0, fy1)))
+                cf = fy0 if hz else fx0
+                inside = (ry0 + 0.05 < cf < ry1 - 0.05 and lo_f <= rx0 + 0.05 and hi_f >= rx1 - 0.05) if hz else \
+                    (rx0 + 0.05 < cf < rx1 - 0.05 and lo_f <= ry0 + 0.05 and hi_f >= ry1 - 0.05)
+                if not inside:
+                    new_.append(rm)
+                    continue
+                par = rm.get("_parent", rm)
+                if hz:
+                    new_ += [dict(rm, d=cf - ry0, _parent=par), dict(rm, y=cf, d=ry1 - cf, _parent=par)]
+                else:
+                    new_ += [dict(rm, w=cf - rx0, _parent=par), dict(rm, x=cf, w=rx1 - cf, _parent=par)]
+            rooms_by_level[lv_] = new_
+    except Exception:                                # noqa: BLE001 - the main frame still calculates
+        pass
     walls = E["walls"]
     beams_out = {}
     user_loads = list(B.beam_loads(data))
@@ -1126,6 +1210,11 @@ def analyse(data) -> dict:
             L = math.dist(e["p0"], e["p1"])
             w = D_ * bw * h * conc
             w_dl, w_ll = bw * h * conc, 0.0                   # service DL / LL (kg/m)
+            # the slab load for the reactions (shear-equivalent, w·S/4 and w·S/4·(2 − m)) less the
+            # moment-equivalent one (w·S/3, w·S/6·(3 − m²)) — 9 Dec review: the columns got the
+            # moment-equivalent load, 15 % more than the building weighs (33 % on a triangle)
+            dv = dv_d = dv_l = 0.0
+            slab_U = []                                  # panels over part of the span (free beams)
             # slabs either side (the floor this beam carries: the floor above its level)
             fl = level
             for rm in rooms_by_level.get(fl, []) if not e.get("roof") else []:
@@ -1136,48 +1225,115 @@ def analyse(data) -> dict:
                 hi = max(e["p0"][0], e["p1"][0]) if axis == "x" else max(e["p0"][1], e["p1"][1])
                 along = (rx0 - 1e-6 <= lo and hi <= rx1 + 1e-6) if axis == "x" else \
                     (ry0 - 1e-6 <= lo and hi <= ry1 + 1e-6)
+                if on and not along and "_parent" in rm:
+                    # a panel cut by a free beam over part of this beam: its load over that part
+                    pa, pb = (max(rx0, lo), min(rx1, hi)) if axis == "x" else (max(ry0, lo), min(ry1, hi))
+                    if pb - pa > 1e-3:
+                        q, qd, ql = slab_q.get(id(rm["_parent"]), (0.0, 0.0, 0.0))
+                        S_, Lr = min(rm["w"], rm["d"]), max(rm["w"], rm["d"])
+                        m_ = S_ / Lr
+                        par_ = (axis == "x" and rm["w"] >= rm["d"]) or (axis == "y" and rm["d"] > rm["w"])
+                        cf_ = S_ / 3.0 if not par_ else S_ / 6.0 * (3 - m_ * m_)
+                        slab_U.append((pa - lo, pb - lo, q * cf_, qd * cf_, ql * cf_))
+                    continue
                 if not (on and along):
                     continue
-                q, qd, ql = slab_q.get(id(rm), (D_ * (0.10 * conc + b_["finish"]) + L_ * b_["ll_floor"],
+                q, qd, ql = slab_q.get(id(rm.get("_parent", rm)), (D_ * (0.10 * conc + b_["finish"]) + L_ * b_["ll_floor"],
                                                 0.10 * conc + b_["finish"], b_["ll_floor"]))
                 S_ = min(rm["w"], rm["d"])
                 Lr = max(rm["w"], rm["d"])
                 m_ = S_ / Lr
                 parallel_long = (axis == "x" and rm["w"] >= rm["d"]) or (axis == "y" and rm["d"] > rm["w"])
                 coef = S_ / 3.0 if not parallel_long else S_ / 6.0 * (3 - m_ * m_)
-                if id(rm) in pc_dir:                  # planks: half the span onto each supporting beam
-                    d_ = pc_dir[id(rm)]
+                coef_v = S_ / 4.0 if not parallel_long else S_ / 4.0 * (2 - m_)
+                if id(rm.get("_parent", rm)) in pc_dir:   # planks: half the span onto each supporting beam
+                    d_ = pc_dir[id(rm.get("_parent", rm))]
                     coef = (rm["w"] / 2.0 if axis == "y" else 0.0) if d_ == "x" else \
                         (rm["d"] / 2.0 if axis == "x" else 0.0)
+                    coef_v = coef
                 w += q * coef
                 w_dl += qd * coef
                 w_ll += ql * coef
-            # the wall standing on it
+                dv += q * (coef_v - coef)
+                dv_d += qd * (coef_v - coef)
+                dv_l += ql * (coef_v - coef)
+            # the wall standing on it — any wall on the beam's line over the beam (9 Dec review: only a
+            # wall drawn with the beam's own two ends counted, a wall over two spans was lost)
+            lo_e, hi_e = _along(e, axis)
+            wall_U = []
             for wl in walls:
                 if wl["floor"] != level:
                     continue
-                if {tuple(map(lambda v: round(v, 3), wl["p0"])), tuple(map(lambda v: round(v, 3), wl["p1"]))} \
-                        == {tuple(map(lambda v: round(v, 3), e["p0"])), tuple(map(lambda v: round(v, 3), e["p1"]))}:
-                    w += D_ * b_["wall_kg_m2"] * (float(s["floor_h"]) - h)
-                    w_dl += b_["wall_kg_m2"] * (float(s["floor_h"]) - h)
-            # the roof on the top ring beams
+                (wx0, wy0), (wx1, wy1) = wl["p0"], wl["p1"]
+                if axis == "x":
+                    if abs(wy0 - c) > 1e-3 or abs(wy1 - c) > 1e-3:
+                        continue
+                    wa, wb = sorted((wx0, wx1))
+                else:
+                    if abs(wx0 - c) > 1e-3 or abs(wx1 - c) > 1e-3:
+                        continue
+                    wa, wb = sorted((wy0, wy1))
+                a2, b3 = max(wa, lo_e), min(wb, hi_e)
+                if b3 - a2 < 1e-3:
+                    continue
+                ww = b_["wall_kg_m2"] * (float(s["floor_h"]) - h)
+                if a2 - lo_e < 1e-3 and hi_e - b3 < 1e-3:
+                    w += D_ * ww
+                    w_dl += ww
+                else:
+                    wall_U.append((a2 - lo_e, b3 - lo_e, ww))
+            # the roof on the top ring beams — by the plan area each beam carries (the same 45°
+            # split as a slab panel: w·S/3 for the moments, w·S/4 for the reactions), the eaves'
+            # overhang on the outer beams only (9 Dec review: every ring beam got an eave strip,
+            # 31 % more than the roof weighs, the inner beams as much as the outer)
             if e.get("roof") and roof_q:
-                # an eave-side ring beam takes the roof from its wall half way up
-                # to the struts plus the overhang
                 fl_ = floors[-1]["rooms"] if floors else []
                 mid_ = ((e["p0"][0] + e["p1"][0]) / 2, (e["p0"][1] + e["p1"][1]) / 2)
                 for zr_, _nz in B.roof_zones(data):          # the roof this beam carries
                     if any(B._on_edge(r, *mid_) for r in zr_):
                         fl_ = zr_
                         break
-                half_ = min(max(r["x"] + r["w"] for r in fl_) - min(r["x"] for r in fl_),
-                            max(r["y"] + r["d"] for r in fl_) - min(r["y"] for r in fl_)) / 2 if fl_ else 2.0
-                trib_ = (half_ / 2 + float(s["overhang"])) / math.cos(math.radians(float(s["pitch"])))
-                w += (D_ * tile_weight(s) + L_ * b_["ll_roof"]) * trib_
-                w_dl += tile_weight(s) * trib_
-                w_ll += b_["ll_roof"] * trib_
+                cs_ = math.cos(math.radians(float(s["pitch"])))
+                qrd, qrl = tile_weight(s) / cs_, b_["ll_roof"]   # per m² of plan
+                qr = D_ * qrd + L_ * qrl
+                lo = min(e["p0"][0], e["p1"][0]) if axis == "x" else min(e["p0"][1], e["p1"][1])
+                hi = max(e["p0"][0], e["p1"][0]) if axis == "x" else max(e["p0"][1], e["p1"][1])
+                sides = 0
+                for rm in fl_:
+                    rx0, ry0, rx1, ry1 = rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]
+                    on = (abs(ry0 - c) < 1e-6 or abs(ry1 - c) < 1e-6) if axis == "x" else \
+                        (abs(rx0 - c) < 1e-6 or abs(rx1 - c) < 1e-6)
+                    along = (rx0 - 1e-6 <= lo and hi <= rx1 + 1e-6) if axis == "x" else \
+                        (ry0 - 1e-6 <= lo and hi <= ry1 + 1e-6)
+                    if not (on and along):
+                        continue
+                    sides += 1
+                    S_, Lr = min(rm["w"], rm["d"]), max(rm["w"], rm["d"])
+                    m_ = S_ / Lr
+                    par = (axis == "x" and rm["w"] >= rm["d"]) or (axis == "y" and rm["d"] > rm["w"])
+                    coef = S_ / 3.0 if not par else S_ / 6.0 * (3 - m_ * m_)
+                    coef_v = S_ / 4.0 if not par else S_ / 4.0 * (2 - m_)
+                    w += qr * coef
+                    w_dl += qrd * coef
+                    w_ll += qrl * coef
+                    dv += qr * (coef_v - coef)
+                    dv_d += qrd * (coef_v - coef)
+                    dv_l += qrl * (coef_v - coef)
+                if sides == 1:                                   # an outer beam: the eaves too
+                    ov = float(s["overhang"])
+                    w += qr * ov
+                    w_dl += qrd * ov
+                    w_ll += qrl * ov
             lo_, hi_ = _along(e, axis)
             sp_ = Span(L, w, wd=w_dl, wl=w_ll)
+            sp_.dv, sp_.dv_d, sp_.dv_l = dv, dv_d, dv_l
+            for a2, b3, ww in wall_U:                    # a wall over part of the span
+                sp_.U.append((a2, b3, D_ * ww))
+                sp_.Ud.append((a2, b3, ww))
+            for a2, b3, qq, qqd, qql in slab_U:
+                sp_.U.append((a2, b3, qq))
+                sp_.Ud.append((a2, b3, qqd))
+                sp_.Ul.append((a2, b3, qql))
             if e.get("cant"):
                 free = e["p1"][0] if axis == "x" else e["p1"][1]
                 sp_.cant = "L" if abs(free - lo_) < 1e-6 else "R"
@@ -1283,9 +1439,15 @@ def analyse(data) -> dict:
                     ends.append(lo_)
                 ends.append(hi_)
         pts = [((v, c) if axis == "x" else (c, v)) for v in ends]
-        ll_reac = ((getattr(res, "cases", None) or {}).get("LL") or None)
-        ll_reac = list(ll_reac.reactions) if ll_reac is not None else [0.0] * len(res.reactions)
-        for p, Rv, RL in zip(pts, res.reactions, ll_reac + [0.0] * len(res.reactions)):
+        # the reactions from the shear-equivalent slab load (what the slabs really weigh)
+        spans_v = [Span(sp.L, sp.w + getattr(sp, "dv", 0.0), list(sp.P), list(sp.U), sp.cant,
+                        sp.wd + getattr(sp, "dv_d", 0.0), sp.wl + getattr(sp, "dv_l", 0.0),
+                        list(sp.Pd), list(sp.Pl), list(sp.Ud), list(sp.Ul)) for sp in spans]
+        res_v = solve_beam(spans_v)
+        res.reactions_v = list(res_v.reactions)
+        ll_reac = (load_cases(spans_v, D_, L_) or {}).get("LL")
+        ll_reac = list(ll_reac.reactions) if ll_reac is not None else [0.0] * len(res_v.reactions)
+        for p, Rv, RL in zip(pts, res_v.reactions, ll_reac + [0.0] * len(res_v.reactions)):
             k_ = (round(p[0], 3), round(p[1], 3))
             col_load[k_] = col_load.get(k_, 0.0) + Rv
             col_lv[(k_, level)] = col_lv.get((k_, level), 0.0) + Rv
@@ -1309,6 +1471,38 @@ def analyse(data) -> dict:
             FR.split_panel_checks(data, b_, out)
     except Exception as e:                           # noqa: BLE001 - never stops the rest
         out.append(Member("beam", "ชิ้นส่วนเขียนอิสระ", f"คำนวณไม่ได้: {e}", "-", 9.9))
+    # -- the stairs' weight down to the columns (9 Dec review: the stairs were designed, their weight
+    # never reached the columns and the footings): each stair's flights and landing beam, less the slab
+    # its opening takes out of the floor above (that slab is counted with the room), shared by the
+    # four columns of the room round its opening
+    stairs_pre = []
+    try:
+        from core import wanic_stair as ST
+        stairs_pre = ST.designs(data, b_)
+        for dz in stairs_pre:
+            lay = dz["layout"]
+            Wst = sum(sum(f["res"].reactions) for f in dz["flights"]) * float(lay["w"])
+            if dz.get("beam"):
+                Wst += D_ * dz["beam"]["spec"]["b"] * dz["beam"]["spec"]["h"] * conc * dz["beam"]["L"]
+            hx0, hy0, hx1, hy1 = B.stair_hole(dz["st"], s)
+            up = int(dz.get("floor", 0)) + 1
+            cx_, cy_ = (hx0 + hx1) / 2, (hy0 + hy1) / 2
+            room_ = next((rm for rm in (floors[up]["rooms"] if up < len(floors) else floors[-1]["rooms"])
+                          if rm["x"] - 1e-6 <= cx_ <= rm["x"] + rm["w"] + 1e-6 and
+                          rm["y"] - 1e-6 <= cy_ <= rm["y"] + rm["d"] + 1e-6), None)
+            if room_ is None:
+                continue
+            q_hole = slab_q.get(id(room_), (0.0, 0.0, 0.0))[0] if up < len(floors) else 0.0
+            net = Wst - q_hole * (hx1 - hx0) * (hy1 - hy0)
+            if net <= 0:
+                continue
+            corners = [(round(room_["x"] + dx, 3), round(room_["y"] + dy, 3))
+                       for dx in (0.0, room_["w"]) for dy in (0.0, room_["d"])]
+            for k_ in corners:
+                col_load[k_] = col_load.get(k_, 0.0) + net / 4
+                col_lv[(k_, up)] = col_lv.get((k_, up), 0.0) + net / 4
+    except Exception:                                # noqa: BLE001 - never stops the rest
+        stairs_pre = []
     # กฎกระทรวง 2566 ข้อ 13: the live load each level hands a column, cut by the level's place
     # under the roof (level n the roof → 0)
     red_on = reduces_live(b_)
@@ -1353,6 +1547,38 @@ def analyse(data) -> dict:
                           + (f" · ลดน้ำหนักจร {cut:,.0f} กก. (กฎกระทรวง 2566 ข้อ 13)" if cut > 0.5 else ""), dia,
                           qty=Pu / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อเสา 1 ต้น"))
         cols_out.append((k_, Pu))
+    # -- the columns of the upper floors whose section or bars differ from the column under them
+    # (9 Dec review: only the ground floor's were checked — a smaller C2 upstairs never was)
+    below = {(round(c_["x"], 3), round(c_["y"], 3), int(c_.get("floor", 0))): c_ for c_ in E["columns"]}
+    for c_ in E["columns"]:
+        f = int(c_.get("floor", 0))
+        if f == 0:
+            continue
+        k_ = (round(c_["x"], 3), round(c_["y"], 3))
+        under = below.get((k_[0], k_[1], f - 1))
+        spec = lib.get(c_["mark"], {})
+        if under is not None and lib.get(under["mark"], {}) == spec:
+            continue
+        cut = ll_cut(k_, f + 1)
+        Pu = sum(v for (kk, lv), v in col_lv.items() if kk == k_ and lv >= f + 1) - cut + \
+            D_ * float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * float(s["floor_h"]) * max(1, n - f)
+        hh = max(float(spec.get("b", 0.2)), float(spec.get("h", 0.2)))
+        Mu = max(Pu * (0.015 + 0.03 * hh), col_mom.get(k_, 0.0))
+        Lu = max(float(s["floor_h"]) - float(lib.get("B1", {}).get("h", 0.4)), 0.5)
+        slender, delta = column_magnifier(spec, b_, Pu, Lu)
+        Mu *= delta
+        cap = column_capacity(spec, b_, fc)
+        if b_["method"] == "SDM":
+            curve = pm_curve(spec, b_)
+            r, dia = pm_ratio(curve, Mu, Pu), PMResult(curve, Mu, Pu)
+            dia.M0, dia.Lu = (Mu / delta if delta < 9.9 else Mu / 9.9), Lu
+            capt = f"φPn {cap / 1000:,.2f} ตัน (แรงอัดล้วน) · ตรวจด้วยแผนภาพ P-M"
+        else:
+            r, dia, capt = Pu / cap if cap else 9.9, None, f"P ยอมให้ {cap / 1000:,.2f} ตัน"
+        out.append(Member("column", f"{c_['mark']} ชั้น {f + 1} ที่ ({c_['x']:.2f}, {c_['y']:.2f})",
+                          f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
+                          "เสาชั้นบนที่หน้าตัด/เหล็กต่างจากเสาชั้นล่าง: รับน้ำหนักจากชั้นที่อยู่เหนือขึ้นไป", dia,
+                          qty=Pu / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อเสา 1 ต้น"))
     # -- stumps (ตอม่อ): the ground-floor column's load plus its own weight, checked as a short column
     stump_pu = {}
     col_at = dict(cols_out)
@@ -1474,12 +1700,7 @@ def analyse(data) -> dict:
             max(1, n - max(f, 0)) * D_
         cards.append({"mark": c_["mark"], "x": c_["x"], "y": c_["y"], "floor": f, "P": P, "spec": spec,
                       "H": abs(float(c_["z1"]) - float(c_["z0"]))})
-    stairs = []
-    try:
-        from core import wanic_stair as ST
-        stairs = ST.designs(data, b_)
-    except Exception:                                # noqa: BLE001 - the stairs never stop the rest
-        stairs = []
+    stairs = stairs_pre
     for dz in stairs:
         out.extend(dz["members"])
     # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov): the wind on the gable wall it holds, a simple
@@ -1544,6 +1765,7 @@ def analyse(data) -> dict:
             except (AttributeError, TypeError):
                 pass
     return {"members": out, "basis": b_, "beams": beams_out, "columns": cols_out, "cards": cards,
+            "wall_on_slab": wall_slab_key,
             "stairs": stairs,
             "levels": levels}
 

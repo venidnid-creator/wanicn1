@@ -34,7 +34,7 @@ def test_two_and_three_equal_spans():
 
 def test_section_properties_of_a_lip_channel_and_timber():
     s = C.section("C 75×45×15×2.3")
-    assert s["kg_m"] == pytest.approx(3.35, abs=0.05)                 # the steel tables: 3.25-3.4 kg/m
+    assert s["kg_m"] == pytest.approx(3.08, abs=0.01)                 # มอก. 1228 / JIS G 3350 table: 3.08 kg/m
     assert 3.0e-7 < s["I"] < 4.5e-7
     t = C.section('ไม้ 2"×6" (50×150)')
     assert t["timber"] and t["I"] == pytest.approx(0.05 * 0.15 ** 3 / 12, rel=1e-3)
