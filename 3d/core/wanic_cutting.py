@@ -8,7 +8,7 @@ from stock bars by first-fit decreasing: the bars to buy, the offcut and
 the cutting patterns.
 
 Rules (the program's detailing, as the drawings): covers ``R.COVER``; laps
-``R.lap_length`` (40d deformed, 48d round, ≥ 0.30 m); 90° hooks 12d at
+``R.lap_length`` (SD40 36d, round 52d, ≥ 0.30 m); 90° hooks 12d at
 the ends of beam and slab bars and the column feet (0.25 m on the
 footing mesh, as S-09); stirrups and ties closed with two 135° hooks of
 6d ≥ 75 mm; a bar longer than a stock bar is cut in pieces lapped by its

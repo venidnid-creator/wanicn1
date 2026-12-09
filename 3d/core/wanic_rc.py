@@ -50,6 +50,15 @@ def cover_of(spec, kind="column") -> float:
         if main and main.d > 16:
             base = 0.050
     return max(v, base) if v else base
+
+
+def col_clear(b: float, h: float, main, tie_d: float = 6, cover: float = 0.035):
+    """The clear gap (m) between the main bars of a tied column and the least it may be — ACI 318 25.2.3 /
+    วสท. 1008: ≥ 1.5 db and ≥ 4 cm. The bars run evenly around the four faces (⌈n/4⌉+1 a face)."""
+    k = math.ceil(main.n / 4) + 1
+    side = min(b, h) - 2 * cover - 2 * tie_d / 1000.0
+    gap = (side - k * main.d / 1000.0) / (k - 1)
+    return gap, max(0.04, 1.5 * main.d / 1000.0)
 WASTE = 0.05                                    # cutting waste on the take-off
 TIE_WIRE_KG_PER_T = 20.0                        # ลวดผูกเหล็ก
 
@@ -187,14 +196,15 @@ def parse_bar(text) -> Bar | None:
     return Bar(kind, int(m.group(3)), int(m.group(1) or 0), float(m.group(4) or 0.0), str(text).strip())
 
 
-#: มยผ. 1103-52 ข้อ 5.5.3.1 (owner, 1 Dec «ให้ได้มาตรฐาน»): the lap of a bar — round bars 40 d (their
-#: ends hooked), deformed SD30 30 d · SD40 36 d · SD50 45 d — never under 0.30 m
-LAP_D = {"RB": 40, "SD30": 30, "SD40": 36, "SD50": 45}
+#: มยผ. 1103-52 ข้อ 5.5.3.1 (owner, 1 Dec «ให้ได้มาตรฐาน»): the lap of a bar — deformed SD30 30 d · SD40 36 d ·
+#: SD50 45 d — never under 0.30 m. Round bars: the owner's own general notes (แบบ S-01 «สำหรับเหล็กกลมให้ใช้ระยะทาบ
+#: 2 เท่าของเหล็กข้ออ้อย SD30» = 2 × 26 d) are stricter than มยผ.'s 40 d — the stricter one, 52 d
+LAP_D = {"RB": 52, "SD30": 30, "SD40": 36, "SD50": 45}
 DB_GRADE = "SD40"                       # the deformed bars of the job (fy 4,000 — วสท. / มอก. 24)
 
 
 def lap_length(bar: Bar, grade: str = None) -> float:
-    """Tension lap (ม.) by มยผ. 1103-52: RB 40 d (hooked), SD30 30 d, SD40 36 d, SD50 45 d, ≥ 0.30 m."""
+    """Tension lap (ม.): RB 52 d (the owner's notes, 2 × SD30), SD30 30 d, SD40 36 d, SD50 45 d (มยผ. 1103-52), ≥ 0.30 m."""
     k = LAP_D["RB"] if bar.kind != "DB" else LAP_D.get(grade or DB_GRADE, 36)
     return max(k * bar.d / 1000.0, 0.30)
 
@@ -203,7 +213,7 @@ def lap_text() -> str:
     """The lap rule as the notes print it — the same numbers ``lap_length`` uses (one source)."""
     k = LAP_D.get(DB_GRADE, 36)
     return (f"เหล็กข้ออ้อย {DB_GRADE} ไม่น้อยกว่า {k} เท่า เหล็กกลมไม่น้อยกว่า {LAP_D['RB']} เท่า "
-            "ของเส้นผ่านศูนย์กลาง และไม่น้อยกว่า 30 ซม. (มยผ. 1103-52)")
+            "ของเส้นผ่านศูนย์กลาง และไม่น้อยกว่า 30 ซม. (มยผ. 1103-52 · เหล็กกลม 2 เท่าของ SD30)")
 
 
 def hook_90(bar: Bar) -> float:
@@ -433,7 +443,13 @@ def check(mark: str, spec: dict) -> Result:
             C(_need(main.n >= 4, f"เหล็กยืน {main.n} เส้น (อย่างน้อย 4)", f"เหล็กยืน {main.n} เส้น — น้อยกว่า 4"))
             C(_need(main.d >= 12, f"เหล็กยืน Ø{main.d} มม. (ไม่เล็กกว่า 12)",
                     f"เหล็กยืน Ø{main.d} มม. เล็กกว่า 12 มม."))
-            C(Check(True, f"ทาบเหล็กยืน {lap_length(main):.2f} ม. ({'40' if main.kind == 'DB' else '48'}d)"))
+            if main.n >= 4 and min(b, h) > 0:
+                gap, gmin = col_clear(b, h, main, tie.d if tie else 6, cover_of(spec, kind))
+                C(_need(gap >= gmin - 1e-9, f"ระยะช่องว่างเหล็กยืน {gap * 100:.1f} ≥ {gmin * 100:.1f} ซม. (1.5d, 4 ซม.)",
+                        f"เหล็กยืน {main.n}-{main.kind}{main.d} แน่นไป — ช่องว่าง {gap * 100:.1f} ซม. "
+                        f"น้อยกว่า {gmin * 100:.1f} ซม. (1.5d, 4 ซม.)"))
+            k = LAP_D["RB"] if main.kind != "DB" else LAP_D.get(DB_GRADE, 36)
+            C(Check(True, f"ทาบเหล็กยืน {lap_length(main):.2f} ม. ({k}d)"))
         if not tie or not tie.s:
             C(Check(False, f"เหล็กปลอก «{spec.get('tie', '')}» อ่านไม่ได้ — เขียนแบบ RB6@0.15"))
         elif main and main.n:

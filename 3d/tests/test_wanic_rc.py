@@ -23,7 +23,9 @@ def test_bars_read_as_the_drawings_write_them():
     assert R.parse_bar("hello") is None
     assert R.parse_bar("DB12").kg_m == pytest.approx(0.888, abs=0.001)
     assert R.lap_length(R.parse_bar("DB12")) == pytest.approx(0.432)       # มยผ. 1103-52: SD40 36 d
-    assert R.lap_length(R.parse_bar("RB6")) == pytest.approx(0.30)          # never under 0.30 m
+    assert R.lap_length(R.parse_bar("RB6")) == pytest.approx(0.312)         # 52 d (≥ 0.30 m)
+    assert R.lap_length(R.parse_bar("DB6")) == pytest.approx(0.30)          # never under 0.30 m
+    assert R.lap_length(R.parse_bar("RB9")) == pytest.approx(0.468)        # owner's S-01: round bars 2 × SD30 26 d = 52 d
 
 
 def test_the_standard_marks_and_what_fails():
@@ -206,3 +208,13 @@ def test_bent_up_slab_bars_one_source():
     bent = R.slab_bent_bars(res["1"][4])
     assert bent and all(b["shape"][0][1] > b["shape"][2][1] or b["outer"][0] for b in bent)
     assert any("คอม้า" in r.bar for r in res["1"][3]) and not R.slab_bent_bars(res["0"][4])
+
+
+def test_column_bars_keep_the_clear_gap():
+    """ACI 25.2.3 / วสท.: column bars ≥ 1.5 db and ≥ 4 cm apart — 12-DB12 in 25×25 is too tight (≈ 3.7 cm)."""
+    tight = R.check("PC2", {"kind": "stump", "b": 0.25, "h": 0.25, "main": "12-DB12", "tie": "RB6@0.15"})
+    assert any(not c.ok and "แน่นไป" in c.text for c in tight.checks)
+    ok = R.check("PC2", {"kind": "stump", "b": 0.25, "h": 0.25, "main": "8-DB16", "tie": "RB6@0.15"})
+    assert all(c.ok for c in ok.checks if "ช่องว่าง" in c.text)
+    gap, gmin = R.col_clear(0.25, 0.25, R.parse_bar("12-DB12"), 6, 0.04)
+    assert gap == pytest.approx(0.0367, abs=1e-3) and gmin == pytest.approx(0.04)

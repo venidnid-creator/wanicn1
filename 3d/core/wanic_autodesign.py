@@ -425,8 +425,10 @@ def design_columns(data, res, target: float = 0.98) -> list:
                 As_ = n * math.pi * (d / 10) ** 2 / 4
                 if As_ > RHO_MAX * b * b * 1e4 or As_ < 0.01 * b * b * 1e4:     # 1 % ≤ ρ ≤ 4 % (ACI 10.9)
                     continue
-                if 4 * math.pi * (d / 10) ** 2 / 4 > 0 and (b * 100 - 2 * 4.0) < (n / 4 + 1) * (d / 10 + 2.5):
-                    continue                               # the bars must fit with 2.5 cm gaps
+                gap, gmin = R.col_clear(b, b, R.parse_bar(f"{n}-DB{d}"), 6,
+                                        R.cover_of({"main": f"{n}-DB{d}"}, "stump" if role == "PC" else "column"))
+                if gap < gmin - 1e-9:
+                    continue                               # clear gap ≥ 1.5 db and 4 cm (ACI 25.2.3 / วสท.)
                 sp = dict(spec0, main=f"{n}-DB{d}")
                 if all(_ratio(m, sp, b_) <= target for m in ms):  # 2 % margin: never on the edge
                     pick = (n * (d ** 2), n, d)
