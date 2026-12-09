@@ -50,7 +50,7 @@ DEFAULT_SETTINGS = {
     "footing_w": 1.0, "footing_t": 0.3, "footing_depth": 1.5,
     # ระดับพื้นชั้น 1 สูงจากดินเดิม (ม.): ใต้คานคอดินเหลือช่องเดินท่อประปา
     # และท่อน้ำทิ้ง (ใต้ถุน) — ท่อไม่ฝังในคาน
-    "floor_lift": 0.60,
+    "floor_lift": 0.60, "grid_3d": True,
     "stump": 0.2, "col": 0.2,
     "gb_b": 0.2, "gb_h": 0.4, "b_b": 0.2, "b_h": 0.4,
     "rb_b": 0.2, "rb_h": 0.4, "slab_t": 0.10,
@@ -7532,6 +7532,8 @@ def build(data, parts=("structure", "roof")):
         groups += cg
         if cg:
             count["carport"] = len(cg)
+        from core import wanic_gridlines as GL             # เส้นกริดบนพื้นดิน (owner, 9 Dec)
+        groups += GL.members(data)
     if "roof" in parts:
         g, c = roof_members(data)
         groups += g
@@ -7727,7 +7729,7 @@ VIEW_KINDS = [
     ("panel", "ตู้ไฟ/ตู้ควบคุม", False), ("meter", "มาตรไฟ/มาตรน้ำ", False), ("ground_rod", "หลักดิน", False),
     ("light_out", "โคมไฟภายนอก", False), ("pipe_supply", "ท่อประปา", False), ("tap", "ก๊อกน้ำภายนอก", False),
     ("drain_pipe", "ท่อระบายน้ำ", False), ("manhole", "บ่อพัก", False), ("septic", "ถังบำบัด", False),
-    ("walkway", "ทางเดินภายนอก", False), ("fence", "รั้ว", False), ("gate", "ประตูรั้ว", False), ("carport", "โรงจอดรถ", False),
+    ("walkway", "ทางเดินภายนอก", False), ("fence", "รั้ว", False), ("gate", "ประตูรั้ว", False), ("carport", "โรงจอดรถ", False), ("grid", "เส้นกริด", False),
     ("sign", "ป้าย", False), ("grass", "ดินเดิม (หญ้า)", False),
     ("formwork", "ไม้แบบ", False), ("rebar", "เหล็กเสริม", False),
 ]
