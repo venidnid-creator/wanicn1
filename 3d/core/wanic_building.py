@@ -1607,6 +1607,7 @@ def _mm(v):
 def structure_members(data) -> tuple[list, dict]:
     """The concrete frame, piles, walls, doors, windows and stairs as
     groups, and a count per kind — sized from the member library."""
+    from core import wanic_rc as R                   # the pile head into the cap (wanic_rc imports this lazily)
     E = elements(data)
     s, lib = E["settings"], E["lib"]
     out, count = [], {}
@@ -1642,7 +1643,8 @@ def structure_members(data) -> tuple[list, dict]:
             rnd = f.get("pile_shape") == "round"
             add(_member("structure", "pile", "เสาเข็ม", "pile" if rnd else "rect",
                         dict(D=pb) if rnd else dict(b=pb, h=pb),
-                        [(px, py, e["z0"] - pl), (px, py, e["z0"])],
+                        # the head into the cap (กฎกระทรวงฐานราก 2566 ข้อ 22), the length kept
+                        [(px, py, e["z0"] + R.pile_embed(f) - pl), (px, py, e["z0"] + R.pile_embed(f))],
                         ifc="IfcPile",
                         name=f"{f.get('pile_name') or f'เสาเข็ม {pb / 10:g}×{pb / 10:g} ซม.'} ยาว {pl:g} ม. · "
                              f"ฐาน {e['mark']} {G.point(e['x'], e['y'])}",

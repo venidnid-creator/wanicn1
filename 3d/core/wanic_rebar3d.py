@@ -276,7 +276,7 @@ def rebar_groups(data) -> list:
             f = feet.get((round(c["x"], 3), round(c["y"], 3))) if role == "stump" else None
             if f is not None and main:
                 fb = R.parse_bar((lib.get(f["mark"]) or {}).get("bars"))
-                zf = float(f["z0"]) + R.COVER["footing"] + 2 * ((fb.d if fb else 12) / 1000.0)
+                zf = float(f["z0"]) + R.mesh_bottom_cover(lib.get(f["mark"]) or {}) + 2 * ((fb.d if fb else 12) / 1000.0)
                 fw = float((lib.get(f["mark"]) or {}).get("w", 1.0))
                 room = fw / 2 - R.COVER["footing"] - b / 2 + cv
                 foot = (zf, R.foot_leg(main, room))                  # 90° leg ≥ 12 d, ≥ 0.30 m (มยผ. 1103-52)
@@ -403,12 +403,13 @@ def rebar_groups(data) -> list:
         if not bar or not bar.s:
             continue
         cv = R.COVER["footing"]
-        z = float(f["z0"]) + cv
+        cvb = R.mesh_bottom_cover(sp)                 # on the pile heads under a single pile
+        z = float(f["z0"]) + cvb
         x, y = float(f["x"]), float(f["y"])
         nx_ = R.mesh_count(w, bar.s)
         ny_ = R.mesh_count(l_, bar.s)
         t_ = float(sp.get("t", 0.3))
-        up = max(t_ - 2 * cv, 0.05)                 # the mesh bars turn up at the sides (standard detail)
+        up = max(t_ - cv - cvb, 0.05)               # the mesh bars turn up at the sides (standard detail)
         for i in range(nx_):
             px = x - w / 2 + cv + (w - 2 * cv) * (i / (nx_ - 1) if nx_ > 1 else 0.5)
             ya, yb = y - l_ / 2 + cv, y + l_ / 2 - cv

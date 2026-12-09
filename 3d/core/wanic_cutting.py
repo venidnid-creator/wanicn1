@@ -99,7 +99,7 @@ def items(E) -> list:
     for f in E["footings"]:
         sp = lib.get(f["mark"], {})
         w, l_, t = (float(sp.get(k, 0) or 0) for k in ("w", "l", "t"))
-        up = max(0.15, t - 2 * cv)
+        up = max(0.15, t - cv - R.mesh_bottom_cover(sp))
         for label, txt, span, across in (("ตะแกรงล่าง แนว X", sp.get("bars"), w, l_),
                                          ("ตะแกรงล่าง แนว Y", sp.get("bars_y") or sp.get("bars"), l_, w)):
             bar = R.parse_bar(txt)

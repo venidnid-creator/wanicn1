@@ -590,3 +590,4 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - Tests: tests/test_wanic_calc_review.py (37+) has the course examples by hand.
 - Column cards in the book use the members' own check (`res["cards"][i]["r"]`). `calc.qc` on → note 10 on the structural notes (`D.qc_notes`); off → φ low set and WSD fc ≤ 65, no note.
 - Columns bent both ways: `col_mxy` → `wsd_column_check(..., Mxy)` / `biaxial_ratio` (only ever raises the ratio); auto-design (`AU._ratio`) uses the same, WSD included (Member `.wsd`). Lateral checks magnify sway moments by δs = 1/(1 − Q). Slab crack spacing `R.crack_smax`. Drawing notes: soil value from the calc (`D.soil_of`), pile embedment 7.5/15 cm. ข้อ 28 (75 mm) is a note only — its reading needs a civil engineer.
+- Pile heads into the cap (ข้อ 22): `R.pile_embed` / `R.mesh_bottom_cover` — one value for the 3D pile and mesh, the calc d, the S-09 detail and the cutting list.

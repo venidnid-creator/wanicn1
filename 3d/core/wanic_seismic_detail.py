@@ -59,7 +59,7 @@ def checks(data) -> list:
             out.append((mark, kind, not bad, "; ".join(bad) if bad else
                         f"{b * 100:.0f}×{h * 100:.0f} ซม. {sp.get('main')} ({rho * 100:.2f} %) · ปลอก "
                         f"{tie.kind}{tie.d}@{END_S:.2f} ช่วงปลาย {COL_END * 100:.0f} ซม. บน-ล่าง (ตามแบบ) · "
-                        f"@{min(tie.s, MID_S):.2f} ช่วงกลาง · ในข้อต่อ ≥ 3 ปลอก · ขอ 135° ยาว 6d"))
+                        f"@{min(tie.s, MID_S):.2f} ช่วงกลาง · ในข้อต่อ ≥ 3 ปลอก · ขอ 135° ยาว 6d ≥ 5 ซม."))
         elif kind == "beam":
             b = float(sp.get("b", 0) or 0)
             top, bot, st = (R.parse_bar(sp.get(k)) for k in ("top", "bot", "stir"))

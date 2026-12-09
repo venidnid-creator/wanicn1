@@ -150,6 +150,22 @@ def column_tie_count(L: float, s: float, seismic: bool = False) -> int:
     return len(column_tie_z(0.0, L, s, seismic))
 
 
+def pile_embed(spec) -> float:
+    """How far the pile heads go into the cap (m): กฎกระทรวงฐานราก 2566 ข้อ 22 — 0.15 m under a single
+    pile, 0.075 m in a group; 0 for a footing on the soil."""
+    try:
+        n = int((spec or {}).get("piles") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    return 0.0 if n <= 0 else (0.15 if n == 1 else 0.075)
+
+
+def mesh_bottom_cover(spec) -> float:
+    """The footing mesh's height over the underside (m): the cover, or on the pile heads when they go
+    in deeper (a single pile) — one value for the calc, the 3D bars, the drawings and the cutting list."""
+    return max(COVER["footing"], pile_embed(spec))
+
+
 def mesh_count(width: float, s: float, cover: float | None = None) -> int:
     """Bars of a footing mesh at spacing ``s`` across ``width`` inside the
     cover — one count for the calc book, the drawings, the BOQ and the

@@ -2590,9 +2590,10 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     c = 0.035
     mb = R.parse_bar(stsp.get("main") or "4-DB12") or R.parse_bar("4-DB12")
     leg = R.foot_leg(mb, w / 2 - b / 2 - 0.075)        # = the 3-D, the take-off, the cutting list
+    cvb = R.mesh_bottom_cover(sp)                       # the mesh on the pile heads (single pile: 0.15)
     for uu in (-b / 2 + c, b / 2 - c):
-        sh.line(P(uu, top), P(uu, zt - t + 0.075), "rebar", 0.35)
-        sh.line(P(uu, zt - t + 0.075), P(uu + (leg if uu > 0 else -leg), zt - t + 0.075), "rebar", 0.35)
+        sh.line(P(uu, top), P(uu, zt - t + cvb), "rebar", 0.35)
+        sh.line(P(uu, zt - t + cvb), P(uu + (leg if uu > 0 else -leg), zt - t + cvb), "rebar", 0.35)
     z_ = zt - 0.05
     while z_ > zt - t + 0.1:
         sh.line(P(-b / 2 + 0.02, z_), P(b / 2 - 0.02, z_), "rebar", 0.15)
@@ -2616,15 +2617,15 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         sh.circle(P(uu + 0.03, zb - lean - sand / 2), 0.15, "hatch", 0.1)
     # the mesh: the bars along the cut with both ends bent up (the original), the cross bars as dots
     cov = 0.075
-    hook = max(0.15, t - 2 * cov)
-    sh.poly([P(-w / 2 + cov, zb + cov + hook), P(-w / 2 + cov, zb + cov), P(w / 2 - cov, zb + cov),
-             P(w / 2 - cov, zb + cov + hook)], "rebar", 0.5, closed=False)
+    hook = max(0.15, t - cov - cvb)                     # = the cutting list
+    sh.poly([P(-w / 2 + cov, zb + cvb + hook), P(-w / 2 + cov, zb + cvb), P(w / 2 - cov, zb + cvb),
+             P(w / 2 - cov, zb + cvb + hook)], "rebar", 0.5, closed=False)
     n_, name, _d, s_ = D._bars(sp.get("bars"))
     s_ = s_ or 0.15
     m = int((w - 2 * cov) / s_)
     for i in range(m + 1):
         uu = -w / 2 + cov + 0.03 + i * (w - 2 * cov - 0.06) / max(m, 1)
-        _dot(sh, P(uu, zb + cov + 0.025), 0.5)
+        _dot(sh, P(uu, zb + cvb + 0.025), 0.5)
     # the ring bar (เหล็กรัดรอบ) round the top of the footing: a bar along the cut, a dot at each end
     ring = sp.get("ring") or "RB9"
     zr = zt - cov
@@ -2642,8 +2643,10 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         ytop_, ybot_ = P(0, zb - lean - sand)[1], P(0, zb - lean - sand - plen)[1]
         sh.line((x_a, ytop_), (x_a, ybot_), "cut", 0.45)
         sh.line((x_b, ytop_), (x_b, ybot_), "cut", 0.45)
-        sh.line((x_a, P(0, zb)[1]), (x_a, ytop_), "cut", 0.3)              # into the footing 0.05+
-        sh.line((x_b, P(0, zb)[1]), (x_b, ytop_), "cut", 0.3)
+        emb_ = P(0, zb + R.pile_embed(sp))[1]                                # the head into the cap (ข้อ 22)
+        sh.line((x_a, emb_), (x_a, ytop_), "cut", 0.3)
+        sh.line((x_b, emb_), (x_b, ytop_), "cut", 0.3)
+        sh.line((x_a, emb_), (x_b, emb_), "cut", 0.3)
         mx = (x_a + x_b) / 2                                                   # the break (S) line
         sh.poly([(x_a - 1, ybot_), (mx - 0.8, ybot_), (mx, ybot_ + 1.2), (mx + 0.4, ybot_ - 1.2),
                  (mx + 0.8, ybot_), (x_b + 1, ybot_)], "cut", 0.3, closed=False)
@@ -2651,16 +2654,16 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     tx = P(w / 2 + 0.55, 0)[0]
     labels = [((b / 2, (top + zt) / 2), "ตอม่อ ดูขยายเสา"),
               ((w / 2 - cov - 0.02, zr - 0.02), f"เหล็กรัดรอบ {ring} มม."),
-              ((w / 2 - cov, zb + cov + hook * 0.6), "งอขึ้นปลายเหล็กตะแกรง"),
-              ((b / 2 - 0.035 + leg * 0.7, zb + 0.075), f"เหล็กยืนตอม่องอฉาก {leg:.2f} ม. "
+              ((w / 2 - cov, zb + cvb + hook * 0.6), "งอขึ้นปลายเหล็กตะแกรง"),
+              ((b / 2 - 0.035 + leg * 0.7, zb + cvb), f"เหล็กยืนตอม่องอฉาก {leg:.2f} ม. "
                f"({'12d' if leg > 0.30 + 1e-6 else 'ไม่น้อยกว่า 0.30'})"),
-              ((w / 2 - cov - 0.05, zb + cov + 0.02), f"เหล็กตะแกรง {D._bars(sp.get('bars'))[1]} มม.@{R.spacing(D._bars(sp.get('bars'))[3] or 0.15)} 2 ทาง"),
+              ((w / 2 - cov - 0.05, zb + cvb + 0.02), f"เหล็กตะแกรง {D._bars(sp.get('bars'))[1]} มม.@{R.spacing(D._bars(sp.get('bars'))[3] or 0.15)} 2 ทาง"),
               ((w / 2, zb - lean / 2), f"คอนกรีตหยาบ 1:3:5 หนา {lean:.2f} ม."),
               ((w / 2, zb - lean - sand / 2), f"ทรายหยาบอัดแน่น หนา {sand:.2f} ม.")]
     if piles:
         labels.append(((max(p_[0] for p_ in pts) + pb / 2, zb - lean - sand - 0.6),
                        f"{sp.get('pile_name') or f'เสาเข็ม {pb:.2f}x{pb:.2f} ม.'} ยาว {float(sp.get('pile_len', 6)):.0f} ม."
-                       f" จำนวน {piles} ต้น"))
+                       f" จำนวน {piles} ต้น ฝังหัวเข็มในฐาน {R.pile_embed(sp) * 100:g} ซม."))
     last = None
     for (uu, zz), lab in labels:                         # top first, kept 4.5 mm apart
         q = P(uu, zz)

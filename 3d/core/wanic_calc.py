@@ -682,7 +682,7 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
     n = int(float(spec.get("piles") or 0))
     w, l, t = (float(spec.get(k, 0) or 0) for k in ("w", "l", "t"))
     bar = R.parse_bar(spec.get("bars"))
-    d = t - R.COVER["footing"] - (bar.d / 1000 if bar else 0.012)
+    d = t - R.mesh_bottom_cover(spec) - (bar.d / 1000 if bar else 0.012)    # on the pile heads (ข้อ 22)
     z = {"Mu": 0.0, "As": 0.0, "need": 0, "nbar": 0, "V1": 0.0, "Vc1": 0.0, "V2": 0.0, "Vc2": 0.0,
          "bar": bar, "d": d, "r": 9.9, "extra": []}
     if n <= 0 or w <= 0 or l <= 0 or d <= 0:

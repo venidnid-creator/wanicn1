@@ -551,3 +551,22 @@ def test_the_footing_notes_follow_the_calculation():
     import inspect
     from core import wanic_std_sheets as SS
     assert "0.075 ม. (เข็มกลุ่ม) / 0.15 ม. (เข็มเดี่ยว)" in inspect.getsource(SS.footing_notes)
+
+
+def test_the_pile_heads_go_into_the_cap():
+    """กฎกระทรวงฐานราก 2566 ข้อ 22: a group 7.5 cm, a single pile 15 cm into the cap — the 3D pile, the
+    mesh on the heads, the calc's d and the cutting list's turn-up all agree; the pile length kept."""
+    assert R.pile_embed({"piles": 4}) == 0.075 and R.pile_embed({"piles": 1}) == 0.15
+    assert R.pile_embed({}) == 0.0 and R.mesh_bottom_cover({}) == R.COVER["footing"]
+    assert R.mesh_bottom_cover({"piles": 1}) == 0.15
+    d = _grid()
+    lib = dict(B.library_of(d)["F1"], piles=4)
+    d.setdefault("library", {})["F1"] = lib
+    E = B.elements(d)
+    f0 = next(f for f in E["footings"] if f["mark"] == "F1")
+    emb = R.pile_embed(lib)
+    mem, _ = B.structure_members(d)
+    g = next(m for m in mem if "เสาเข็ม" in m.name)
+    zs = [float(getattr(v, "co", v).z()) for f in g.mesh.faces for v in f.vertices]
+    assert max(zs) == pytest.approx(float(f0["z0"]) + emb, abs=1e-4)
+    assert max(zs) - min(zs) == pytest.approx(float(lib.get("pile_len") or 6.0), abs=1e-4)
