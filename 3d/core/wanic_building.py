@@ -449,8 +449,10 @@ DEFAULT_LIB = {
             "tie": "RB6@0.15"},
     "C1": {"kind": "column", "b": 0.2, "h": 0.2, "main": "4-DB12",
            "tie": "RB6@0.15"},
+    # the ground beam's bottom 3-DB12 by default (owner's roadmap «ค่าเริ่มต้น GB1 3-DB12»): it carries the
+    # walls on the soil-free span, the top 2-DB12 as before
     "GB1": {"kind": "beam", "b": 0.2, "h": 0.4, "top": "2-DB12",
-            "bot": "2-DB12", "stir": "RB6@0.15"},
+            "bot": "3-DB12", "stir": "RB6@0.15"},
     "B1": {"kind": "beam", "b": 0.2, "h": 0.4, "top": "2-DB12",
            "bot": "2-DB12", "stir": "RB6@0.15"},
     "RB1": {"kind": "beam", "b": 0.2, "h": 0.4, "top": "2-DB12",
