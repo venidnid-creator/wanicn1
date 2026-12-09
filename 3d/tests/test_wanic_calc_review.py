@@ -171,3 +171,64 @@ def test_the_book_has_the_designer_the_loads_the_details(tmp_path):
     for tag in ("Info (", "Loads (", "Detail-column-1", "Detail-footing-1", "Detail-slab-1"):
         assert tag in txt
     assert "Tel. : 0999" in txt and "ภย.1" in txt and "Section A-A" in txt
+
+
+# ---- 9 Dec: QuickDesign (DrawExcel / EST) ----
+
+def test_beam_moments_go_into_the_columns_by_their_stiffness():
+    res = C.analyse(_grid())
+    assert res["col_frame"] and all(v >= 0 for v in res["col_frame"].values())
+    assert any(abs(m) > 50 for r in res["beams"].values() for m in (getattr(r, "joint_M", None) or []))
+    # a spring at a joint: the fixed-end moment shared, the far span gets less than a pin would give it
+    sp = [C.Span(4.0, 1000.0), C.Span(4.0, 1000.0)]
+    free, held = C.solve_beam(sp), C.solve_beam(sp, springs=[1e9, 0.0, 1e9])
+    assert held.joint_M[0] < -100 and held.Mmax < free.Mmax
+
+
+def test_hipped_roof_lists_hip_rafters_king_posts_and_the_sloping_area():
+    d = _grid()
+    d.setdefault("settings", {})["roof"] = "hip"
+    names = [m.name for m in C.analyse(d)["members"] if m.group == "roof"]
+    assert any(n.startswith("พื้นที่หลังคา") for n in names)
+    assert any("ตะเฆ่สัน" in n for n in names) and any("ดั้ง" in n for n in names)
+
+
+def test_private_boq_takes_the_preliminaries_site_and_air_con():
+    from core import wanic_private_est as P
+    d = _grid()
+    base = P.compute(d)["total"]
+    d["private_est"] = {"extras": {"ค่าเซ็นแบบวิศวกร": {"qty": 1, "lab": 10000},
+                                   "เครื่องปรับอากาศ 12,000 BTU พร้อมติดตั้ง": {"qty": 2, "mat": 15000},
+                                   "รั้วอิฐบล็อก": {"qty": 0, "mat": 900}}}
+    r = P.compute(d)
+    got = {ln["desc"]: ln for _n, _c, lines in r["cats"] for ln in lines if ln.get("extra")}
+    assert set(got) == {"ค่าเซ็นแบบวิศวกร", "เครื่องปรับอากาศ 12,000 BTU พร้อมติดตั้ง"}   # qty 0 is left out
+    assert got["เครื่องปรับอากาศ 12,000 BTU พร้อมติดตั้ง"]["total"] == 30000 and r["total"] > base + 40000
+
+
+def test_one_footing_size_for_the_whole_building():
+    from core import wanic_autodesign as AU
+    d = _grid()
+    AU.design(d)
+    marks = {f["mark"] for f in B.elements(d)["footings"] if not f["mark"].startswith("CF")}
+    d2 = _grid()
+    d2["footing_one_size"] = True
+    AU.design(d2)
+    used = {f["mark"] for f in B.elements(d2)["footings"] if not f["mark"].startswith("CF")}
+    assert len(used) == 1 and len(marks) >= 1                 # footings that overlap still combine (CF)
+    side = float(B.library_of(d2)[used.pop()]["w"])
+    assert side >= max(float(B.library_of(d)[m]["w"]) for m in marks) - 1e-9
+
+
+def test_a_timber_stair_checks_its_treads_and_stringers():
+    from core import wanic_stair as ST
+    d = _grid(stair=True)
+    d["floors"][0]["stairs"][0].update(material="timber")
+    dz = ST.designs(d)[0]
+    names = [m.name for m in dz["members"]]
+    assert dz["timber"] and any("ลูกนอนไม้" in n for n in names) and any("แม่บันไดไม้" in n for n in names)
+    assert not any("คานรับชานพัก" in n for n in names) and not ST.bar_pieces(d)
+    thin = dict(d["floors"][0]["stairs"][0], stringer="0.025x0.10")
+    worse = ST.design(thin, B.settings_of(d), C.basis(d))
+    assert max(m.ratio for m in worse["members"] if "แม่บันได" in m.name) > \
+        max(m.ratio for m in dz["members"] if "แม่บันได" in m.name)

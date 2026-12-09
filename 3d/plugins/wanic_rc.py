@@ -95,6 +95,13 @@ class RCPanel(QWidget):
                                   "ฐานแผ่: ขยายขนาดฐานให้ดินรับได้ · เสาเข็ม: จำนวนเข็มและขนาดฐานตามน้ำหนัก")
         self.found_box.activated.connect(lambda _i: self.set_foundation(self.found_box.currentData()))
         srow.addWidget(self.found_box)
+        # QuickDesign (9 Dec) «ใช้ฐานราก F2B เท่านั้น»: one footing size for the whole building
+        from PySide6.QtWidgets import QCheckBox as _QCB1
+        self.one_size = _QCB1("ฐานรากขนาดเดียวทั้งหลัง")
+        self.one_size.setToolTip("ใช้ขนาดฐานราก (หรือจำนวนเข็ม) ของฐานที่รับน้ำหนักมากที่สุดกับทุกฐาน — "
+                                 "ตอกเข็ม/ผูกเหล็ก/ตั้งแบบง่าย หน้างานไม่สับสน แลกกับคอนกรีตเพิ่มขึ้น")
+        self.one_size.toggled.connect(self._one_size_toggled)
+        srow.addWidget(self.one_size)
         srow.addStretch(1)
         col.addLayout(srow)
         self.checks = QTextEdit()
@@ -231,7 +238,13 @@ class RCPanel(QWidget):
         lay.addLayout(col, 1)
         self.steps.setCurrentRow(1)
 
-    def set_foundation(self, mode: str) -> str:
+    def _one_size_toggled(self, on: bool):
+        bp = self.building()
+        if bp is None or bool(bp.data().get("footing_one_size")) == bool(on):
+            return
+        self.set_foundation(str(bp.data().get("foundation") or "auto"), one_size=bool(on))
+
+    def set_foundation(self, mode: str, one_size=None) -> str:
         """Use spread footings or footings on piles: every footing designed again to pass
         (and the columns/beams the new loads need), the model rebuilt. Returns the words."""
         from core import wanic_autodesign as AU
@@ -240,6 +253,8 @@ class RCPanel(QWidget):
             return ""
         d = bp.data()
         d["foundation"] = mode
+        if one_size is not None:
+            d["footing_one_size"] = bool(one_size)
         out = AU.design(d)
         bp._write(d)
         self._calc = None
@@ -443,6 +458,10 @@ class RCPanel(QWidget):
         self.soil_lbl.setVisible(self.step in ("footing", "calc"))
         self.found_box.setVisible(self.step in ("footing", "calc"))
         self.found_lbl.setVisible(self.step in ("footing", "calc"))
+        self.one_size.setVisible(self.step in ("footing", "calc"))
+        self.one_size.blockSignals(True)
+        self.one_size.setChecked(bool(self.data().get("footing_one_size")))
+        self.one_size.blockSignals(False)
         i_ = self.found_box.findData(str(self.data().get("foundation") or "auto"))
         if i_ >= 0:
             self.found_box.setCurrentIndex(i_)

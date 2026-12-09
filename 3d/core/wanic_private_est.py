@@ -32,7 +32,30 @@ WASTE_TH = {"RB": "เหล็กกลม RB", "DB12-16": "เหล็กข�
             "DB25+": "เหล็กข้ออ้อย DB25 ขึ้นไป", "concrete": "คอนกรีต", "roofing": "วัสดุมุงหลังคา",
             "steel": "เหล็กรูปพรรณ / โครงหลังคาเหล็ก"}
 
-DEFAULTS = {"overhead": 5.0, "vat": True, "waste": {}, "prices": {}, "steel_price": 0.0, "steel_lab": 0.0}
+DEFAULTS = {"overhead": 5.0, "vat": True, "waste": {}, "prices": {}, "steel_price": 0.0, "steel_lab": 0.0,
+            "extras": {}}
+
+#: รายการนอกโมเดล (QuickDesign EST, 9 Dec): the costs no drawing measures — the preliminaries, the site
+#: works, air-conditioning — each with a quantity and unit prices the user enters; a line counts only
+#: when its quantity is above nought (the BOQ never shows what the job does not have)
+EXTRA_ITEMS = (
+    (1, "ประกันภัยงานก่อสร้าง", "รายการ"), (1, "ค่าเขียนแบบ", "รายการ"), (1, "ค่าเซ็นแบบวิศวกร", "รายการ"),
+    (1, "ค่าเซ็นแบบสถาปนิก", "รายการ"), (1, "ค่าธรรมเนียมขออนุญาตก่อสร้าง", "รายการ"),
+    (1, "แบบแสดงงานก่อสร้างจริง (As-Built Drawing)", "รายการ"), (1, "ค่าหนังสือค้ำประกัน", "รายการ"),
+    (1, "ค่าควบคุมงาน", "เดือน"), (1, "ค่าที่ปรึกษา", "รายการ"),
+    (1, "ขอไฟฟ้าชั่วคราว", "รายการ"), (1, "ขอประปาชั่วคราว", "รายการ"),
+    (1, "บ้านพักคนงานก่อสร้าง", "รายการ"), (1, "สำนักงานสนาม", "รายการ"), (1, "ห้องน้ำชั่วคราว", "รายการ"),
+    (1, "โรงเก็บวัสดุ (สโตร์)", "รายการ"), (1, "ค่าไฟฟ้าระหว่างก่อสร้าง", "เดือน"),
+    (1, "ค่าน้ำประปาระหว่างก่อสร้าง", "เดือน"), (1, "ค่ารักษาความปลอดภัย", "เดือน"),
+    (6, "เครื่องปรับอากาศ 9,000 BTU พร้อมติดตั้ง", "ชุด"), (6, "เครื่องปรับอากาศ 12,000 BTU พร้อมติดตั้ง", "ชุด"),
+    (6, "เครื่องปรับอากาศ 18,000 BTU พร้อมติดตั้ง", "ชุด"), (6, "เครื่องปรับอากาศ 24,000 BTU พร้อมติดตั้ง", "ชุด"),
+    (6, "ท่อน้ำยาและสายไฟเครื่องปรับอากาศ (ส่วนเกิน)", "ม."), (6, "พัดลมระบายอากาศ", "ชุด"),
+    (7, "รั้วอิฐบล็อก", "ม."), (7, "รั้วตาข่าย/ลวดหนาม", "ม."), (7, "ประตูรั้ว", "บาน"),
+    (7, "ท่อระบายน้ำรอบอาคาร", "ม."), (7, "บ่อพักน้ำ", "บ่อ"), (7, "ถนนภายใน คสล.", "ตร.ม."),
+    (7, "ลานจอดรถ คสล.", "ตร.ม."), (7, "ทางเท้า/ลานหินล้าง", "ตร.ม."), (7, "ปลูกหญ้า จัดสวน", "ตร.ม."),
+    (7, "ถมดิน ปรับระดับ", "ลบ.ม."),
+    (8, "ทำความสะอาดก่อนส่งมอบ", "รายการ"),
+)
 
 
 def settings(data) -> dict:
@@ -137,6 +160,15 @@ def compute(data) -> dict:
         lines.append({"cat": 2, "desc": sl["desc"], "net": sl["net"], "waste": w, "kind": "steel", "qty": qty,
                       "unit": sl["unit"], "mat": mat, "lab": lab, "mat_total": round(qty * mat, 2),
                       "lab_total": round(qty * lab, 2)})
+    for cat, desc, unit in EXTRA_ITEMS:
+        ex = (st.get("extras") or {}).get(desc) or {}
+        qty = float(ex.get("qty") or 0.0)
+        if qty <= 0:
+            continue
+        mat, lab = float(ex.get("mat") or 0.0), float(ex.get("lab") or 0.0)
+        lines.append({"cat": cat, "desc": desc, "net": qty, "waste": 0.0, "kind": "", "qty": qty, "unit": unit,
+                      "mat": mat, "lab": lab, "mat_total": round(qty * mat, 2), "lab_total": round(qty * lab, 2),
+                      "extra": True})
     for ln in lines:
         ln["total"] = round(ln["mat_total"] + ln["lab_total"], 2)
     cats = [(no, th, [ln for ln in lines if ln["cat"] == no]) for no, th in CATS]

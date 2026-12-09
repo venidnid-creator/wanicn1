@@ -71,6 +71,71 @@ def _capacity(bar, t, b_):
     return cap, d, As
 
 
+# ---- บันไดไม้ (QuickDesign STAIR, 9 Dec): ลูกนอนไม้พาดแม่บันไดสองข้าง ----------------------------------
+TIMBER = {"fb": 120.0, "fv": 12.0, "E": 120000.0, "rho": 1000.0}   # ไม้เนื้อแข็ง กก./ตร.ซม., กก./ลบ.ม.
+TIMBER_DEFAULTS = {"tread": "0.0375x0.25", "stringer": "0.05x0.20"}   # ลูกนอน 1½"×10" · แม่บันได 2"×8"
+MATERIALS = {"rc": "คอนกรีตเสริมเหล็ก", "timber": "ไม้"}
+
+
+def is_timber(st) -> bool:
+    return str((st or {}).get("material") or "rc") == "timber"
+
+
+def _wood(text, dflt):
+    try:
+        a, b = (float(v) for v in str(text or dflt).lower().replace("×", "x").split("x"))
+        return a, b
+    except ValueError:
+        return _wood(dflt, dflt)
+
+
+def timber_members(st, lay, s, title) -> list:
+    """The timber parts of a timber stair (ASD, allowable stresses of TIMBER):
+    - ลูกนอน: a plank (thickness × depth along the going) simply supported on the two stringers across the
+      stair's width, the walking load on its going and its own weight; bending, shear, deflection L/360;
+    - แม่บันได: each of two stringers carries half the width — dead (treads, its own weight, finish) + live
+      on the plan, simply supported over the run of the flight (inclined, moments on the plan projection);
+      bending, shear 1.5V/A, deflection L/360 along the slope."""
+    p = params(s)
+    ll = p["stair_ll"]
+    w, R_, g = lay["w"], lay["R"], lay["g"]
+    tt, tw = _wood(st.get("tread"), TIMBER_DEFAULTS["tread"])          # thickness, width (going)
+    sb, sh = _wood(st.get("stringer"), TIMBER_DEFAULTS["stringer"])
+    fb, fv, E, rho = TIMBER["fb"], TIMBER["fv"], TIMBER["E"], TIMBER["rho"]
+    out = []
+    # ลูกนอน: span = width between the stringers' centres
+    L = max(0.3, w - sb)
+    q = ll * max(tw, g) + rho * tt * tw                                # kg/m along the tread
+    M, V = q * L * L / 8, q * L / 2
+    S, A, I = tw * 100 * (tt * 100) ** 2 / 6, tw * tt * 1e4, tw * 100 * (tt * 100) ** 3 / 12
+    defl = 5 * (q / 100) * (L * 100) ** 4 / (384 * E * I)
+    r = max(M * 100 / S / fb, 1.5 * V / A / fv, defl / (L * 100 / 360))
+    out.append(C.Member("stair", f"{title} · ลูกนอนไม้ {tt * 100:.1f}×{tw * 100:.0f} ซม.",
+                        f"M = {M:,.1f} กก.-ม. · V = {V:,.0f} กก. (ช่วง {L:.2f} ม.)",
+                        f"fb = {M * 100 / S:,.0f} ≤ {fb:g} · fv = {1.5 * V / A:,.1f} ≤ {fv:g} กก./ตร.ซม. · "
+                        f"Δ {defl * 10:.1f} ≤ {L * 1000 / 360:.1f} มม.", r,
+                        f"w = {ll:g}×{max(tw, g):.2f} + น้ำหนักไม้ = {q:,.0f} กก./ม. · ไม้เนื้อแข็ง E {E:,.0f}"))
+    # แม่บันได: each flight's run, half the width
+    tread_w = rho * tt * tw / g                                         # kg/m² of plan
+    for i, f in enumerate(lay["flights"]):
+        run = f["L"]
+        cos = g / math.hypot(g, R_)
+        wl = (ll + tread_w + 30.0) * w / 2 + rho * sb * sh / cos         # kg/m of plan
+        M, V = wl * run * run / 8, wl * run / 2
+        Ls = run / cos
+        S, A, I = sb * 100 * (sh * 100) ** 2 / 6, sb * sh * 1e4, sb * 100 * (sh * 100) ** 3 / 12
+        defl = 5 * (wl * cos * cos / 100) * (Ls * 100) ** 4 / (384 * E * I)
+        r = max(M * 100 / S / fb, 1.5 * V / A / fv, defl / (Ls * 100 / 360))
+        nm = f"{title} · แม่บันไดไม้ {sb * 100:.0f}×{sh * 100:.0f} ซม." + (f" ช่วงที่ {i + 1}" if len(lay["flights"]) > 1 else "")
+        out.append(C.Member("stair", nm,
+                            f"M = {M:,.0f} กก.-ม. · V = {V:,.0f} กก. (ช่วงราบ {run:.2f} ม. · ตามลาด {Ls:.2f} ม.)",
+                            f"fb = {M * 100 / S:,.0f} ≤ {fb:g} · fv = {1.5 * V / A:,.1f} ≤ {fv:g} กก./ตร.ซม. · "
+                            f"Δ {defl * 10:.1f} ≤ {Ls * 1000 / 360:.1f} มม.", r,
+                            f"แม่บันได 2 ข้าง รับข้างละครึ่งความกว้าง: w = {wl:,.0f} กก./ม. "
+                            f"(จร {ll:g} + ลูกนอน {tread_w:.0f} + ราวและยึด 30 กก./ตร.ม.)"))
+    return out
+
+
 def design(st, s, b_, title="บันได") -> dict:
     """One stair: its layout, the step checks, every flight's span, loads,
     moments, steel and shear, the landing beam; and Members for the
@@ -166,7 +231,12 @@ def design(st, s, b_, title="บันได") -> dict:
                                max(R_ / 0.20, 0.22 / g, 0.80 / w,
                                    max(f["n"] for f in lay["flights"]) * R_ / 3.0),
                                "; ".join(f"{a} {v} ({lim})" for a, v, lim, _o in bad) or "ผ่านทุกข้อ"))
-    return {"title": title, "layout": lay, "t": t, "dead_inc": dead_inc, "dead_land": dead_land, "ll": ll,
+    if is_timber(st):                  # บันไดไม้: the timber parts take the place of the slab and its beam
+        members = members[:1] + timber_members(st, lay, s, title)
+        for f in flights:
+            f["ratio"], f["notes"], f["t_min"] = 0.0, [], 0.0
+        beam = None
+    return {"timber": is_timber(st), "title": title, "layout": lay, "t": t, "dead_inc": dead_inc, "dead_land": dead_land, "ll": ll,
             "wu_inc": wu_inc, "wu_land": wu_land, "bars": st.get("bars") or p["stair_bars"],
             "temp": st.get("temp") or p["stair_temp"], "As": As, "As_min": as_min, "As_temp": as_temp,
             "As_tmin": as_tmin, "d": d, "flights": flights, "beam": beam, "geo": geo, "members": members,
@@ -265,8 +335,8 @@ def apply_all(data) -> list:
     s = B.settings_of(data)
     out = []
     for dz in designs(data, b_):
-        if all(m.ok for m in dz["members"][1:]):
-            continue
+        if all(m.ok for m in dz["members"][1:]) or dz.get("timber"):
+            continue                   # a timber stair: its sizes are the user's (the table says which fail)
         ch, beam, _tips = suggest(dz["st"], s, b_)
         stp = find_stair(data, dz["st"].get("id"))
         if stp is not None and ch:
@@ -289,6 +359,10 @@ def advice_for(m, res_all, data) -> list:
     s = B.settings_of(data)
     for dz in res_all.get("stairs") or []:
         if m.name.startswith(dz["title"]):
+            if dz.get("timber") and "ไม้" in m.name:
+                return ["ลูกนอนไม้ไม่ผ่าน — เพิ่มความหนาลูกนอน (เช่น 0.05x0.25) หรือเพิ่มแม่บันไดตัวกลางลดช่วง"
+                        if "ลูกนอน" in m.name else
+                        "แม่บันไดไม้ไม่ผ่าน — เพิ่มขนาด (เช่น 0.05x0.25 หรือ 0.075x0.25) หรือใส่เสา/คานรับกลางช่วง"]
             if "ขนาดขั้น" in m.name:
                 tips = []
                 lay = dz["layout"]
@@ -327,6 +401,8 @@ def bar_pieces(data) -> list:
     out = []
     for si, e in enumerate(E["stairs"]):
         st = e["st"]
+        if is_timber(st):
+            continue                   # บันไดไม้: no reinforcement
         lay = B.stair_layout(st, s)
         tl = B.landing_t(lay, t)
         z = e["floor"] * E["H"]

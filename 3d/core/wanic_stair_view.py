@@ -16,7 +16,8 @@ from core import wanic_building as B
 from core import wanic_calc as C
 from core import wanic_stair as ST
 
-HEADS = ["ชั้น", "ตำแหน่ง (ม.)", "แบบบันได", "เลี้ยว", "กว้าง (ม.)", "หนาท้องบันได (ม.)", "เหล็กหลัก", "เหล็กกันร้าว"]
+HEADS = ["ชั้น", "ตำแหน่ง (ม.)", "แบบบันได", "เลี้ยว", "กว้าง (ม.)", "หนาท้องบันได (ม.)", "เหล็กหลัก", "เหล็กกันร้าว", "วัสดุ",
+         "ลูกนอนไม้ หนา×กว้าง (ม.)", "แม่บันไดไม้ กว้าง×ลึก (ม.)"]
 TURN_TH = {"left": "ซ้าย", "right": "ขวา"}
 
 
@@ -120,6 +121,14 @@ class StairDialog(QDialog):
                 self._item(r, 5, f"{float(stp.get('t') or s['stair_t']):g}")
                 self._item(r, 6, stp.get("bars") or p["stair_bars"])
                 self._item(r, 7, stp.get("temp") or p["stair_temp"])
+                mb = QComboBox()                          # QuickDesign (9 Dec): คสล. หรือ ไม้
+                for key, th in ST.MATERIALS.items():
+                    mb.addItem(th, key)
+                mb.setCurrentIndex(1 if ST.is_timber(stp) else 0)
+                mb.currentIndexChanged.connect(self.update_view)
+                self.table.setCellWidget(r, 8, mb)
+                self._item(r, 9, stp.get("tread") or ST.TIMBER_DEFAULTS["tread"])
+                self._item(r, 10, stp.get("stringer") or ST.TIMBER_DEFAULTS["stringer"])
         self.table.itemChanged.connect(self.update_view)
         self.table.currentCellChanged.connect(lambda *_: self.update_view())
         lay.addWidget(self.table, 1)
@@ -201,6 +210,12 @@ class StairDialog(QDialog):
             out["bars"] = txt(6)
         if txt(7):
             out["temp"] = txt(7)
+        mb = self.table.cellWidget(r, 8)
+        out["material"] = mb.currentData() if mb else "rc"
+        if txt(9):
+            out["tread"] = txt(9)
+        if txt(10):
+            out["stringer"] = txt(10)
         return out
 
     def settings(self) -> dict:
@@ -240,7 +255,9 @@ class StairDialog(QDialog):
                         f"<span style='color:#475569'>{m.note}</span>"
                         + (f" · <span style='color:{col}'>{m.reserve_text()}</span>" if m.qty else "") + "<br>")
         if not all(m.ok for m in dz["members"]):
-            tips = ST.suggest(st, s, self.b_)[2]
+            tips = [t for m in dz["members"] if not m.ok and "ไม้" in m.name
+                    for t in ST.advice_for(m, {"basis": self.b_, "stairs": [dz]}, self.data)] \
+                if dz.get("timber") else ST.suggest(st, s, self.b_)[2]
             html.append("<br><b style='color:#B45309'>คำแนะนำ:</b><br>" + "<br>".join(f"→ {t}" for t in tips))
         self.report.setHtml("".join(html))
 
@@ -249,6 +266,9 @@ class StairDialog(QDialog):
         if not (0 <= r < len(self.rows)):
             return
         st = dict(self.rows[r], **self._row_values(r))
+        if ST.is_timber(st):                          # timber sizes are the user's; the advice says what to try
+            self.update_view()
+            return
         s = B.settings_of(dict(self.data, settings=self.settings()))
         ch, beam, _tips = ST.suggest(st, s, self.b_)
         self.table.blockSignals(True)

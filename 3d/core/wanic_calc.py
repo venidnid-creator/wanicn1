@@ -385,7 +385,7 @@ def load_cases(spans: list, fd: float = 1.4, fl: float = 1.7) -> dict:
     return out
 
 
-def solve_beam(spans: list, fixed_ends=(False, False), n=24) -> BeamResult:
+def solve_beam(spans: list, fixed_ends=(False, False), n=24, springs=None) -> BeamResult:
     """A continuous beam over its supports: stiffness method on the
     rotations (supports do not settle); uniform, part-length uniform and
     point loads per span; a first span marked cant "L" or a last one
@@ -408,6 +408,12 @@ def solve_beam(spans: list, fixed_ends=(False, False), n=24) -> BeamResult:
                 K[i + a][i + b] += kk[a][b]
         F[i] -= fem[i][0]
         F[i + 1] -= fem[i][1]
+    # the columns at the supports (QuickDesign «MD»: Hardy Cross with the column stiffness): a
+    # rotational spring per support, Σ 4·EIc/h in the beam's EI units — the joint then hands
+    # its columns k·θ (``res.joint_M``)
+    if springs:
+        for j in range(min(ndof, len(springs))):
+            K[j][j] += float(springs[j] or 0.0)
     # a cantilever hands its support a known moment (hogging Mc)
     Mc_l = Mc_r = 0.0
     if lc is not None:
@@ -471,8 +477,11 @@ def solve_beam(spans: list, fixed_ends=(False, False), n=24) -> BeamResult:
             xs.append(x0 + x)
             V.append(v)
             M.append(mm)
-    return BeamResult(spans, xs, V, M, reactions, max(M) if M else 0.0, min(M) if M else 0.0,
-                      max((abs(v) for v in V), default=0.0), supports)
+    out = BeamResult(spans, xs, V, M, reactions, max(M) if M else 0.0, min(M) if M else 0.0,
+                     max((abs(v) for v in V), default=0.0), supports)
+    out.joint_M = [float((springs[j] if springs and j < len(springs) else 0.0) or 0.0) * th[j]
+                   for j in range(ndof)]
+    return out
 
 
 # ---- RC section design (SDM / WSD) ---------------------------------------------------------
@@ -958,7 +967,93 @@ def roof_checks(data, b_, out):
                       ("2 ตัวประกบหลังชนกัน: S และ I เป็น 2 เท่า" if nd == 2 else "ตัวเดียว"), res,
                       qty=w, qty_unit="กก. ต่อเมตรของอกไก่"))
     out[-1].strength = r_m
+    _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w, truss, nd)
     return q_slope / cosp                                      # kg/m² of plan, service
+
+
+def _aisc_fa(KLr: float, fy: float, E: float) -> float:
+    """AISC ASD allowable axial stress (ksc) at a slenderness KL/r."""
+    Cc = math.sqrt(2 * math.pi ** 2 * E / fy)
+    if KLr <= Cc:
+        x = KLr / Cc
+        fs = 5 / 3 + 3 * x / 8 - x ** 3 / 8
+        return (1 - x * x / 2) * fy / fs
+    return 12 * math.pi ** 2 * E / (23 * KLr * KLr)
+
+
+def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, truss, nd):
+    """QuickDesign's roof list, the rest of it: the roof's sloping area, the hip rafters (ตะเฆ่สัน) of a
+    hipped roof, the valley rafters (ตะเฆ่ราง) where two roofs meet in an L, and the king posts (ดั้ง)
+    under the ridge — each with its load, span, moment, the section's Z against Z = M/Fb, deflection."""
+    E = b_["e_steel"]
+    q_plan = q_slope / cosp                                   # kg/m² of plan (service)
+    x0 = min(r["x"] for r in rooms)
+    x1 = max(r["x"] + r["w"] for r in rooms)
+    y0 = min(r["y"] for r in rooms)
+    y1 = max(r["y"] + r["d"] for r in rooms)
+    ov = float(s.get("overhang", 0.6) or 0.0)
+    plan = sum(float(r["w"]) * float(r["d"]) for r in rooms)
+    box = (x1 - x0) * (y1 - y0)
+    # the outline's perimeter (a rectangle or an L) × the eaves + the corners
+    per = 2 * ((x1 - x0) + (y1 - y0))
+    area = (plan + per * ov + 4 * ov * ov) / cosp
+    out.append(Member("roof", "พื้นที่หลังคา (เอียง)", f"{area:,.2f} ตร.ม. (รวมชายคา {ov:.2f} ม.)",
+                      f"น้ำหนักหลังคารวม ≈ {area * q_slope / 1000:,.2f} ตัน", 0.0,
+                      f"พื้นที่ผังหลังคา {plan:,.2f} ตร.ม. ÷ cos {math.degrees(pitch):.0f}°",
+                      qty=area, qty_unit="ตร.ม."))
+    struts = s.get("struts", True)
+    rise = half * math.tan(pitch)
+    hipped = s.get("roof") in ("hip", "manila", "thai")
+    valley = box - plan > 0.5                                 # an L / U outline: the roofs meet in valleys
+    for key, th, on in (("hip", "ตะเฆ่สัน", hipped), ("hip", "ตะเฆ่ราง", valley)):
+        if not on:
+            continue
+        sec = section(s.get(key) or s["rafter"])
+        L = math.sqrt(2 * half * half + rise * rise)          # along the hip, corner → ridge end
+        # the jack rafters of both slopes rest on it: half the two triangles' load (q·half²/2), growing
+        # from nothing at the eaves corner to the most at the ridge (a triangle) — with the strut half
+        # way the upper half carries ¾ of it
+        W = q_plan * half * half / 2 + sec["kg_m"] * L
+        span = L / 2 if struts else L
+        W_sp = W * (0.75 if struts else 1.0)
+        w_eq = W_sp / span * cosp                             # across the member
+        M = 0.1283 * W_sp * cosp * span if not struts else w_eq * span * span / 8
+        fb = b_["fb_timber"] if sec["timber"] else 0.60 * b_["fy_steel"]
+        cap = fb * 1e4 * sec["S"]
+        Zreq = M * 100 / fb                                   # cm³
+        Ei = b_["e_timber"] if sec["timber"] else E
+        defl = 5 * w_eq * span ** 4 / (384 * Ei * 1e4 * sec["I"]) if sec["I"] else 1e9
+        lim = span / b_["defl"]
+        r = max(M / cap if cap else 9.9, defl / lim if lim else 0.0)
+        res = _simple(span, w_eq)
+        res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (defl, lim)}
+        out.append(Member("roof", f"{th} {s.get(key) or s['rafter']}",
+                          f"M = {M:,.1f} กก.-ม. · Z ต้องการ = M/Fb = {Zreq:,.2f} ซม.³ · แอ่น {defl * 1000:.1f} มม. "
+                          f"(ช่วง {span:.2f} ม.)",
+                          f"Z = {sec['S'] * 1e6:,.2f} ซม.³ · A = {sec['A'] * 1e4:,.2f} ซม.² · W = {sec['kg_m']:.2f} กก./ม. · "
+                          f"ยอมให้ {lim * 1000:.1f} มม.", r,
+                          f"น้ำหนักจากจันทันพราง 2 ข้าง {W:,.0f} กก. (q {q_plan:,.0f} กก./ตร.ม. × ½·{half:.2f}²) "
+                          f"ยาว {L:.2f} ม." + (" · มีค้ำยันกลางช่วง" if struts else ""), res,
+                          qty=w_eq, qty_unit="กก./ม."))
+    # ดั้ง: the post under the ridge at each truss, from the ceiling tie up to the ridge
+    if s.get("roof") in B.ROOF_TYPES and rise > 0.2:
+        sec = section(s.get("post") or "C 100×50×20×2.3")
+        P = w_ridge * truss + sec["kg_m"] * rise              # the ridge's reaction per post
+        r_min = math.sqrt(sec.get("Iy", sec["I"]) / sec["A"]) * 100 if sec["A"] else 1.0   # cm
+        KLr = rise * 100 / max(r_min, 1e-3)
+        if sec["timber"]:
+            Fa = b_["fb_timber"] * 0.6
+        else:
+            Fa = _aisc_fa(KLr, b_["fy_steel"], E)
+        cap = Fa * sec["A"] * 1e4
+        r = P / cap if cap else 9.9
+        if KLr > 200:
+            r = max(r, KLr / 200)
+        out.append(Member("roof", f"ดั้ง {s.get('post') or 'C 100×50×20×2.3'}",
+                          f"P = {P:,.0f} กก. (แรงจากอกไก่ช่วงโครงถัก {truss:.2f} ม.) · สูง {rise:.2f} ม.",
+                          f"Pa = Fa·A = {cap:,.0f} กก. · KL/r = {KLr:.0f} (≤ 200)", r,
+                          f"Fa ตาม AISC ASD ที่ KL/r {KLr:.0f}" + (" · อกไก่วางคู่" if nd == 2 else ""),
+                          qty=P, qty_unit="กก."))
 
 
 def stacked_floors(data):
@@ -1273,6 +1368,12 @@ def analyse(data) -> dict:
         pass
     col_load: dict = {}
     col_mom: dict = {}
+    col_frame: dict = {}                             # the gravity frame's moment into each column
+    # the columns and the stumps by place and floor, for the frame's springs
+    colspec = {((round(c_["x"], 3), round(c_["y"], 3)), int(c_.get("floor", 0))): lib.get(c_["mark"], {})
+               for c_ in E["columns"]}
+    stumpspec = {(round(st_["x"], 3), round(st_["y"], 3)): lib.get(st_["mark"], {}) for st_ in E["stumps"]}
+    stump_h = max((abs(float(st_["z1"]) - float(st_["z0"])) for st_ in E["stumps"]), default=1.0)
     col_lv: dict = {}
     col_live: dict = {}                              # the factored live part, per column and level
     for key, segs in runs:
@@ -1527,6 +1628,38 @@ def analyse(data) -> dict:
             col_load[k_] = col_load.get(k_, 0.0) + Rv
             col_lv[(k_, level)] = col_lv.get((k_, level), 0.0) + Rv
             col_live[(k_, level)] = col_live.get((k_, level), 0.0) + L_ * RL
+        # the frame: the beam line again with the columns above and below each support as rotational
+        # springs (QuickDesign «MD», moment distribution with Kc) — what each column really takes from
+        # the beams under gravity, exterior and interior (unequal spans, unequal loads); the beam is still
+        # designed on the hinged analysis enveloped with −wL²/16 at the ends (the safer of the two)
+        try:
+            Ib = float(spec.get("b", 0.2)) * float(spec.get("h", 0.4)) ** 3 / 12 * 0.35   # cracked beam
+            ks, shares = [], []
+            for p in pts:
+                k_ = (round(p[0], 3), round(p[1], 3))
+                kk_ = []
+                for fl_c, hgt in ((level - 1, float(s["floor_h"])), (level, float(s["floor_h"]))):
+                    cs_ = colspec.get((k_, fl_c))
+                    if cs_ is None and fl_c == -1:
+                        cs_, hgt = stumpspec.get(k_), stump_h
+                    if cs_ is None:
+                        continue
+                    bb_, hh_ = float(cs_.get("b", 0.2)), float(cs_.get("h", 0.2))
+                    bend = bb_ if axis == "y" else hh_            # the column's depth in the beam's plane
+                    other = hh_ if axis == "y" else bb_
+                    Ic = other * bend ** 3 / 12 * 0.70             # cracked column
+                    kk_.append(4 * Ic / max(hgt, 0.3) / Ib)
+                ks.append(sum(kk_))
+                shares.append(max(kk_) / sum(kk_) if kk_ and sum(kk_) else 0.0)
+            if any(ks) and len(ks) == len(res.reactions):
+                res_f = solve_beam(spans, springs=ks)
+                res.joint_M = list(res_f.joint_M)
+                for p, mj, sh in zip(pts, res_f.joint_M, shares):
+                    k_ = (round(p[0], 3), round(p[1], 3))
+                    col_mom[k_] = max(col_mom.get(k_, 0.0), abs(mj) * sh)
+                    col_frame[k_] = max(col_frame.get(k_, 0.0), abs(mj) * sh)
+        except Exception:                                 # noqa: BLE001 — the coefficient still holds
+            pass
         # the moment a beam end hands its column (ACI coefficient wL²/16 at an
         # end built into a column, shared by the columns above and below)
         for p, sp_ in ((pts[0], spans[0]), (pts[-1], spans[-1])):
@@ -1614,7 +1747,7 @@ def analyse(data) -> dict:
             r, dia, capt = Pu / cap if cap else 9.9, None, f"P ยอมให้ {cap / 1000:,.2f} ตัน"
         out.append(Member("column", f"{c_['mark']} ที่ ({c_['x']:.2f}, {c_['y']:.2f})",
                           f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
-                          "Mu = ค่ามากกว่าของ Pu·emin และโมเมนต์จากปลายคาน (wL²/16 แบ่งเสาบน-ล่าง)"
+                          "Mu = ค่ามากกว่าของ Pu·emin และโมเมนต์จากคาน (ค่ามากกว่าของ wL²/16 แบ่งเสาบน-ล่าง และการกระจายโมเมนต์คาน-เสาตามความแข็งเสา)"
                           + (f" · เสาชะลูด kLu/r = {slender:.0f} > 22 → ขยายโมเมนต์ δ = {delta:.2f} "
                              "(โครงไม่เซ k = 1.0 — ถ้าโครงเซได้ ให้วิศวกรตรวจเพิ่ม)" if delta > 1.0
                              else f" · kLu/r = {slender:.0f} ≤ 22 ไม่ต้องขยายโมเมนต์")
@@ -1839,7 +1972,7 @@ def analyse(data) -> dict:
                 m.diagram.reserve = m.reserve_text()
             except (AttributeError, TypeError):
                 pass
-    return {"members": out, "basis": b_, "beams": beams_out, "columns": cols_out, "cards": cards,
+    return {"members": out, "basis": b_, "col_frame": col_frame, "beams": beams_out, "columns": cols_out, "cards": cards,
             "wall_on_slab": wall_slab_key,
             "stairs": stairs,
             "levels": levels}

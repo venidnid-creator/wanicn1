@@ -105,6 +105,9 @@ def design_pile_footings(data, res) -> list:
         need[(f["x"], f["y"])] = (min(n, 9), pt, B.pile_cap_size(min(n, 9), cap["b"]))
     if not need:
         return []
+    if (data or {}).get("footing_one_size"):              # one pile cap for the whole building: the worst
+        n1, pt1, _sz = max(need.values(), key=lambda v: (v[1], v[0]))
+        need = {k: (n1, pt1, B.pile_cap_size(n1, PL.capacity(types[pt1])["b"])) for k in need}
     kinds = sorted({(n, pt) for n, pt, _sz in need.values()}, key=lambda t: (t[1], t[0]))
     new_lib = dict(data.get("library") or {})
     for old in [m for m, v in lib.items() if v.get("kind") == "footing" and m != "F1"]:
@@ -209,6 +212,8 @@ def design_footings(data, res) -> list:
     if str((data or {}).get("foundation") or "auto") == "auto":
         data["foundation_auto"] = "spread"
     sizes = _groups([s for s, _t in need.values()])
+    if (data or {}).get("footing_one_size"):              # QuickDesign «ใช้ฐานราก F… เท่านั้น»: one mark for all
+        sizes = [max(sizes)]
     new_lib = dict(data.get("library") or {})
     for old in [m for m, v in lib.items() if v.get("kind") == "footing" and m != "F1"]:
         new_lib.pop(old, None)                            # regrouped from scratch

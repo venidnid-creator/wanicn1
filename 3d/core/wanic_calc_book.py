@@ -1019,6 +1019,10 @@ def beam_pages(bk: Book, res_all, b_, fc, n_floors: int = 0):
         bk.text(336, 34, 60, 6, f"แบบขยายคาน {res.mark}", 5.6, bold=True)
         section_sketch(bk, 336, 40, 60, bb_, hb_, top_, bot_, st_, "Section A-A (หัวเสา)")
         section_sketch(bk, 336, 84, 60, bb_, hb_, top_, bot_, st_, "Section B-B (กลางช่วง)")
+        jm = getattr(res, "joint_M", None)
+        if jm:
+            t_ = "M ส่งเข้าเสา (คาน-เสา): " + " / ".join(f"{abs(v):,.0f}" for v in jm) + " กก.-ม."
+            bk.text(272, 127, 124, 6, t_, bk.fit(t_, 124, 4.6), BLUE)
         lines, ok_all = beam_plain(res)
         bk.text(272, 133, 124, 6, "อธิบายง่าย: แรงที่กระทำ เทียบกับ แรงที่รับได้", 5.6, bold=True)
         y_p = bk.plain(272, 140, 124, lines + [m.plain_text()], ok_all and m.ok, 4.9)
