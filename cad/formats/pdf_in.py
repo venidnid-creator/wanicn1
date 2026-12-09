@@ -30,6 +30,7 @@ class Result:
     polylines: int = 0
     texts: int = 0
     fills: int = 0
+    hatches: int = 0
     raster_only: bool = False
     size: tuple = (0.0, 0.0)            # the page in drawing units
     notes: list = field(default_factory=list)
@@ -171,6 +172,13 @@ def convert(pdf_path: str, out_path: str | None = None, page: int = 0, scale: fl
                 else:
                     msp.add_lwpolyline(pts, close=closed, dxfattribs=attribs)
                     res.polylines += 1
+                if fill and closed and len(pts) >= 3:
+                    # the filled area itself, as a solid hatch in its fill colour (owner's roadmap «PDF
+                    # fills as hatches»): walls, columns and poché come in solid, not just outlined
+                    h = msp.add_hatch(dxfattribs={"layer": "PDF_FILLS"})
+                    h.set_solid_fill(color=7, rgb=None if fill == (0, 0, 0) else fill)
+                    h.paths.add_polyline_path(pts, is_closed=True)
+                    res.hatches += 1
                 if attribs["layer"] == "PDF_FILLS":
                     res.fills += 1
         for block in pg.get_text("dict").get("blocks", []):

@@ -107,7 +107,16 @@ def _remember_system_accent(app) -> None:
         _system_accent = QColor(app.palette().color(role))
 
 
+#: the start screen's five themes (launcher WANIC_THEME) → this window's (owner's roadmap «ธีม 5 แบบในหน้าต่าง
+#: โปรแกรม 2D/3D»): the program opens in the look the start screen was in
+LAUNCHER_THEMES = {"blueprint": SLATE, "light": LIGHT, "dark": DARK, "gold": SAND, "green": LIGHT}
+
+
 def saved_theme() -> str:
+    import os
+    lt = os.environ.get("WANIC_THEME", "")
+    if lt in LAUNCHER_THEMES:
+        return LAUNCHER_THEMES[lt]
     from core import general_settings
     mode = str(general_settings.value(_KEY, DARK) or DARK)
     return mode if mode in THEMES else DARK

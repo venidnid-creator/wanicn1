@@ -13,6 +13,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.fixture(autouse=True)
+def _no_theme_left_behind(monkeypatch):
+    """A card sets WANIC_THEME / WANIC_LANG in this process: gone again after each test."""
+    for k in ("WANIC_THEME", "WANIC_LANG", "WANIC_START_PANEL"):
+        monkeypatch.setenv(k, "")                 # recorded, so the teardown puts back what was there
+        monkeypatch.delenv(k)
+
+
 def _launcher():
     if not (ROOT / "launcher" / "launcher.py").exists():
         pytest.skip("the launcher is not beside this checkout")
@@ -98,3 +106,36 @@ def test_five_more_languages_from_the_menu(monkeypatch, tmp_path):
     assert started == ["zh-TW"]
     win.set_lang("th")
     win.close()
+
+
+def test_the_programs_open_in_the_start_screens_theme(monkeypatch):
+    """Roadmap «ธีม 5 แบบในหน้าต่างโปรแกรม 2D/3D»: a card passes the start screen's theme (WANIC_THEME); the
+    3-D window maps each of the five onto its own chrome, the 2-D window onto its palette."""
+    L = _launcher()
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(L.StartWindow, "_fetch_stats", lambda self, count: None)
+    seen = []
+    monkeypatch.setattr(L, "start", lambda which, files=(): seen.append(os.environ.get("WANIC_THEME")) or True)
+    win = L.StartWindow()
+    win.set_theme("gold")
+    win.launch("3d")
+    assert seen == ["gold"]
+    win.set_theme(L.DEFAULT_THEME)
+    win.close()
+    from views import theme as TH
+    assert set(TH.LAUNCHER_THEMES) == set(L.THEMES)
+    for key in L.THEMES:
+        monkeypatch.setenv("WANIC_THEME", key)
+        mode = TH.saved_theme()
+        assert mode == TH.LAUNCHER_THEMES[key] and mode in TH.THEMES
+        assert TH.is_dark(mode, None) == bool(L.THEMES[key]["dark"])
+    cad = ROOT / "cad" / "main.py"
+    if cad.exists():
+        import ast
+        tree = ast.parse(cad.read_text(encoding="utf-8"))
+        node = next(n for n in tree.body if isinstance(n, ast.Assign) and
+                    getattr(n.targets[0], "id", "") == "LAUNCHER_THEMES")
+        table = ast.literal_eval(node.value)
+        assert set(table) == set(L.THEMES)
+        assert all((v[4] == "dark") == bool(L.THEMES[k]["dark"]) for k, v in table.items())

@@ -1133,6 +1133,7 @@ class StartWindow(QWidget):
 
     def launch(self, which: str, files=(), panel: str = "") -> None:
         os.environ["WANIC_LANG"] = self.lang
+        os.environ["WANIC_THEME"] = self.theme          # the programs open in the start screen's theme
         if panel:
             os.environ["WANIC_START_PANEL"] = panel
         else:

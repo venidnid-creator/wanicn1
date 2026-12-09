@@ -49,6 +49,24 @@ def test_lines_polylines_curves_and_text_at_the_drawing_scale(tmp_path):
     assert ln.dxf.start.y == pytest.approx((595 - 72) * PI.PT_MM * 100 / 1000, rel=1e-6)
 
 
+def test_filled_areas_come_in_as_solid_hatches(tmp_path):
+    """Roadmap «PDF fills as hatches»: a filled area (a cut wall, a column) comes in as a solid hatch in
+    its fill colour on PDF_FILLS, with its outline; an unfilled rectangle gets no hatch."""
+    src = tmp_path / "fills.pdf"
+    doc = pymupdf.open()
+    pg = doc.new_page(width=842, height=595)
+    pg.draw_rect(pymupdf.Rect(100, 100, 200, 150), color=None, fill=(0, 0, 0))
+    pg.draw_rect(pymupdf.Rect(300, 100, 400, 150), color=None, fill=(1, 0, 0))
+    pg.draw_rect(pymupdf.Rect(500, 100, 600, 150), color=(0, 0, 0), width=1)
+    doc.save(str(src))
+    res = PI.convert(str(src), page=0, scale=100)
+    assert res.hatches == 2 and res.fills == 2
+    msp = ezdxf.readfile(res.path).modelspace()
+    hs = list(msp.query("HATCH"))
+    assert len(hs) == 2 and all(h.dxf.layer == "PDF_FILLS" and h.dxf.solid_fill == 1 for h in hs)
+    assert any(h.dxf.hasattr("true_color") and h.dxf.true_color == ezdxf.colors.rgb2int((255, 0, 0)) for h in hs)
+
+
 def test_thai_marks_and_unreadable_codes():
     assert PI.clean_text("วิศวกรสํารวจ") == ("วิศวกรสำรวจ", 0)
     assert PI.clean_text("ผู้") == ("ผู้้", 0)                   # a lowered mai tho → ้

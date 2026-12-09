@@ -65,6 +65,17 @@ def _configure_surface_format() -> None:
     QSurfaceFormat.setDefaultFormat(fmt)
 
 
+#: the start screen's themes (launcher WANIC_THEME) for the 2D window: (window, base, text, highlight, scheme);
+#: the drawing area stays dark (model space), only the chrome follows
+LAUNCHER_THEMES = {
+    "blueprint": ((14, 34, 56), (11, 31, 51), (230, 238, 247), (245, 180, 0), "dark"),
+    "dark": ((45, 45, 48), (37, 37, 40), (224, 224, 224), (42, 93, 143), "dark"),
+    "light": ((244, 246, 249), (255, 255, 255), (28, 39, 51), (31, 111, 235), "light"),
+    "gold": ((243, 238, 228), (251, 248, 242), (15, 42, 68), (176, 132, 40), "light"),
+    "green": ((238, 245, 239), (255, 255, 255), (20, 83, 45), (21, 128, 61), "light"),
+}
+
+
 def _apply_dark_theme(app: QApplication) -> None:
     """Force dark UI chrome regardless of the desktop theme.
 
@@ -73,14 +84,15 @@ def _apply_dark_theme(app: QApplication) -> None:
     bar, native menus); the Fusion style + palette cover every widget so the
     look does not depend on whatever desktop theme is installed.
     """
-    app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
+    lt = LAUNCHER_THEMES.get(os.environ.get("WANIC_THEME", ""), LAUNCHER_THEMES["dark"])
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark if lt[4] == "dark" else Qt.ColorScheme.Light)
     app.setStyle("Fusion")
 
-    window = QColor(45, 45, 48)
-    base = QColor(37, 37, 40)
-    text = QColor(224, 224, 224)
+    window = QColor(*lt[0])
+    base = QColor(*lt[1])
+    text = QColor(*lt[2])
     disabled = QColor(128, 128, 128)
-    highlight = QColor(42, 93, 143)
+    highlight = QColor(*lt[3])
 
     p = QPalette()
     p.setColor(QPalette.Window, window)
@@ -92,7 +104,7 @@ def _apply_dark_theme(app: QApplication) -> None:
     p.setColor(QPalette.Button, window)
     p.setColor(QPalette.ButtonText, text)
     p.setColor(QPalette.BrightText, QColor(255, 96, 96))
-    p.setColor(QPalette.ToolTipBase, QColor(58, 58, 61))
+    p.setColor(QPalette.ToolTipBase, QColor(58, 58, 61) if lt[4] == "dark" else QColor(255, 255, 225))
     p.setColor(QPalette.ToolTipText, text)
     p.setColor(QPalette.Highlight, highlight)
     p.setColor(QPalette.HighlightedText, QColor(255, 255, 255))
