@@ -66,7 +66,8 @@ tmin = 2 * (4.9 + 4.9) / 180
 add("พื้น S2 (สองทาง 4.90×4.90 ม.)", "ความหนาขั้นต่ำกันแอ่น", "เส้นรอบรูป / 180", tmin * 100,
     num(s2.note, r"หนาขั้นต่ำ \(กันแอ่น\) ([\d.]+)"), "ซม.", 0.005)
 s1w = member(lambda m: m.group == "slab" and "2.00×4.90" in m.name)
-add("พื้น S2 (ทางเดียว 2.00×4.90 ม.)", "Mu พื้นทางเดียว (ต่อเนื่องด้านเดียว)", "wu·S² / 10", wu * 2.0 ** 2 / 10,
+# ACI / course Lesson 6: one long edge continuous = the first interior support of two spans, wS²/9
+add("พื้น S2 (ทางเดียว 2.00×4.90 ม.)", "Mu พื้นทางเดียว (ต่อเนื่องด้านเดียว)", "wu·S² / 9", wu * 2.0 ** 2 / 9,
     num(s1w.demand, r"Mu = ([\d,.]+)"), "กก.-ม./ม.")
 
 # ---- 2. beam B1, level 2, line y = 0 (two equal spans 4.90 m) ----
