@@ -570,3 +570,33 @@ def test_the_pile_heads_go_into_the_cap():
     zs = [float(getattr(v, "co", v).z()) for f in g.mesh.faces for v in f.vertices]
     assert max(zs) == pytest.approx(float(f0["z0"]) + emb, abs=1e-4)
     assert max(zs) - min(zs) == pytest.approx(float(lib.get("pile_len") or 6.0), abs=1e-4)
+
+
+def test_a_frame_column_bends_in_double_curvature():
+    """The course (Lesson 12, no sway): single curvature R = 1.07 − 0.008·lu/r, double curvature
+    R = 1.32 − 0.006·lu/r — a storey column held by beams at both ends; a stump keeps the single."""
+    spec = {"b": 0.2, "h": 0.2, "main": "4-DB12", "tie": "RB6@0.15"}
+    one = C.wsd_column_check(spec, WSD, 240.0, 12000.0, 300.0, 3.0)
+    two = C.wsd_column_check(spec, WSD, 240.0, 12000.0, 300.0, 3.0, double=True)
+    lu_r = 300.0 / (20.0 / math.sqrt(12.0))
+    assert one["R"] == pytest.approx(min(1.0, 1.07 - 0.008 * lu_r))
+    assert two["R"] == pytest.approx(min(1.0, 1.32 - 0.006 * lu_r)) and two["r"] < one["r"]
+    d = _grid()
+    d["calc"] = {"method": "WSD"}
+    res = C.analyse(d)
+    col = next(m for m in res["members"] if m.group == "column" and "ตอม่อ" not in m.name)
+    stump = next(m for m in res["members"] if m.group == "column" and "ตอม่อ" in m.name)
+    assert "โค้งสองทาง" in col.note and "โค้งทางเดียว" in stump.note
+
+
+def test_the_pile_75mm_off_is_a_check():
+    """กฎกระทรวงฐานราก 2566 ข้อ 28: the most loaded pile with one pile 75 mm off ≤ 1.10 × its safe load —
+    part of the pile member's ratio; the auto-design adds a pile when it is not."""
+    d = _grid()
+    d["foundation"] = "pile"
+    from core import wanic_advice as AD
+    AD.apply_fixes(d)
+    res = C.analyse(d)
+    piles = [m for m in res["members"] if m.group == "footing" and "เข็ม" in m.name and "ต้น" in m.name]
+    assert piles and all(m.ok for m in piles)
+    assert any("ข้อ 28" in m.note for m in piles)

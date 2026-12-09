@@ -97,6 +97,13 @@ def design_pile_footings(data, res) -> list:
                 sz = B.pile_cap_size(n, cap["b"])
                 total = P + sz["w"] * sz["l"] * sz["t"] * conc
                 n2 = max(1, math.ceil(total / qa - 1e-9)) if qa > 0 else 99
+                if n2 <= n and n >= 2 and qa > 0:
+                    # กฎกระทรวงฐานราก 2566 ข้อ 28: one pile 75 mm off — the most loaded pile ≤ 1.10 × its
+                    # safe load, as the calculation checks it; else one pile more
+                    pts_ = B.pile_points({"w": sz["w"], "l": sz["l"], "piles": n, "pile_b": cap["b"],
+                                          "pile_e": sz["e"]}, 0.0, 0.0)
+                    if total / n * (1.0 + C.pile_offset_over(pts_, 0.075)) > 1.10 * qa + 1e-6:
+                        n2 = n + 1
                 if n2 <= n:
                     break
                 n = n2
@@ -365,7 +372,8 @@ def _ratio(m, spec, b_) -> float:
     when the beams of both directions bend it), WSD the members' own ACI 318-63 check (9 Dec)."""
     w_ = getattr(m, "wsd", None)
     if w_:
-        return C.wsd_column_check(spec, b_, float(b_["fc"]), w_["P"], w_["M"], w_["Lu"], w_.get("Mxy"))["r"]
+        return C.wsd_column_check(spec, b_, float(b_["fc"]), w_["P"], w_["M"], w_["Lu"], w_.get("Mxy"),
+                                  bool(w_.get("dbl")))["r"]
     dia = m.diagram
     if dia is None:
         return m.ratio
@@ -382,7 +390,7 @@ def _ratio(m, spec, b_) -> float:
     return r
 
 
-def design_columns(data, res) -> list:
+def design_columns(data, res, target: float = 0.98) -> list:
     """The ground-floor columns and the stumps share one section (and the
     ground beams its width); every column point gets the least bars that
     pass, the points grouped into C1.. / PC1.. by those bars."""
@@ -420,7 +428,7 @@ def design_columns(data, res) -> list:
                 if 4 * math.pi * (d / 10) ** 2 / 4 > 0 and (b * 100 - 2 * 4.0) < (n / 4 + 1) * (d / 10 + 2.5):
                     continue                               # the bars must fit with 2.5 cm gaps
                 sp = dict(spec0, main=f"{n}-DB{d}")
-                if all(_ratio(m, sp, b_) <= 0.98 for m in ms):  # 2 % margin: never on the edge
+                if all(_ratio(m, sp, b_) <= target for m in ms):  # 2 % margin: never on the edge
                     pick = (n * (d ** 2), n, d)
                     break
             if pick is None:
@@ -570,6 +578,18 @@ def design(data, rounds: int = 8) -> dict:
         else:
             data["calc"] = calc0
     out["res"] = C.analyse(data)
+    # a column under the real loads: with less P it takes less M (tension governs), so the share of its
+    # strength need not fall with the loads raised for the reserve — checked again on the real loads
+    for _k in range(3):
+        bad = [m for m in failing(out["res"]) if m.group == "column"]
+        if not bad:
+            break
+        lim = min(float(getattr(m, "limit", 1.0) or 1.0) for m in bad)
+        lines = design_columns(data, out["res"], target=0.98 * lim)
+        for line in lines:
+            mk = line.split(" ", 1)[0]
+            out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
+        out["res"] = C.analyse(data)
     out["failing"] = failing(out["res"])
     return out
 
