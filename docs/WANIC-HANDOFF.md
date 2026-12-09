@@ -11,7 +11,7 @@
 - ห้ามเผยแพร่ GitHub Release เอง ยกเว้นผู้ใช้สั่ง (ReadWanicn: workflow_dispatch `release=true`)
 
 ## ReadWanicn2027 (โฟลเดอร์ `readwanicn2027/`)
-- รุ่นล่าสุดที่เผยแพร่: **2027.3.0** (Release `readwanicn-v2027.3.0`) — workflow `readwanicn-windows.yml`
+- รุ่นล่าสุดที่เผยแพร่: **2027.4.13** (Release `readwanicn-v2027.4.13`; 2027.4.12 ขาดเมนู 2027.4.x — แทนด้วย 4.13) — workflow `readwanicn-windows.yml`
 - คีย์ใบอนุญาตอยู่ใน GitHub secret `READWANICN_LICENSE_KEY` (ตั้งแล้ว) · รหัสต่ออายุ: `tools/readwanicn_code.py`
 
 ## WANICNSURVEY (cad/ 3d/ launcher/) — workflow `build-windows.yml`
@@ -43,6 +43,7 @@
 - [x] (9 ธ.ค.) เจ้าของ «อนุมัติเผยแพร่ทุกเวอร์ชัน»: สร้าง 2026.12.09.2 release=true (รวม 2026.12.08.2/.3/.4 และ 2026.12.09.1 ที่ยังไม่เผยแพร่ + หลังคาซ้อน/ทางลาด/เส้นกริด)
 - [x] (9 ธ.ค.) ยกเลิกรัน 48222264704 (เจ้าของขอดูภาพก่อน + ขอเส้นบอกระยะ) · เพิ่มเส้นบอกระยะกริด (chain + ระยะรวม จุดวงกลมทึบที่ทุกกริดตามที่เจ้าของสั่ง) · รอ «อนุมัติ» ก่อนสร้าง 2026.12.09.2 ใหม่
 - [x] (9 ธ.ค.) CAD tests 0 ล้ม (2,626 ผ่าน): main_window showMessage→command_line.echo · test_smoke ใช้ branding.APP_NAME · wanic_license.py ยกเว้นใน test_windows_ready (ไฟล์ใบอนุญาตใช้ร่วมกับ 3D/launcher) · marker needs_gl (conftest.gl_works) ข้ามเทสต์พิกเซลเมื่อไม่มี OpenGL · georef BNG round trip 2e-8 · ReadWanicn 2027.4.12 build release=false (run 48225892134) — การเผยแพร่ ReadWanicn ถูกระบบตรวจสิทธิ์ปฏิเสธ รอเจ้าของสั่งชัดเจน
+- [!] (9 ธ.ค.) ReadWanicn 2027.4.12 ที่เผยแพร่ไป (run 48226894504) สร้างจากสาขานี้ซึ่งไม่มีงาน 2027.4.0–4.11 (อยู่ในสาขา claude/zen-feynman-ptcfng: ว651/ว124/ว78 ถอดแบบ BOQ ตาราง Excel 5 ภาษา) — รวม readwanicn2027/ + workflow + iss จากสาขานั้นกลับมา ใส่ธีม WANIC_THEME ซ้ำ ทดสอบ 61 ผ่าน · changelog ReadWanicn 2027.4.0–4.11 + 2027.4.13 · ออก 2027.4.13 แก้ไข · **ต่อจากนี้ ReadWanicn พัฒนาในสาขานี้เท่านั้น**
 - [x] (8 ธ.ค.) ตัวติดตั้ง 2026.12.08.2 สร้างผ่าน (run 48010672543, release=false) รอผู้ใช้ทดสอบ/«อนุมัติเผยแพร่» · ก่อนหน้า 2026.12.08.1 ล้มที่ test_wanic_buttons (ค่าแรงฝ้าหลุม 2.2.3) — แก้แล้วใน `labour_of` · เพิ่มเลเยอร์อัตโนมัติ+ราคา (`core/wanic_objprice.py`) มินิมอลชุดที่ 4 · ช่องเจ้าของอาคารในกรอบชื่อแบบ · โรงจอดรถแยกอาคาร (`core/wanic_carport.py`: 1/2/3 คัน, `checks` คำนวณ, `bar_pieces` ตัดเหล็ก) · BOQ แยกรายอาคาร + ใบสรุปรายอาคาร · ราคาวัตถุทั่วไป (`_generic`) · ไม้ฝา/กันสาดในรูปด้าน · OWNER ในกรอบ CAD (`cad/core/paper_blocks.py`) · โทนมินิมอลตามภาพ + โรงจอดรถทรงตามหลังคาบ้าน (เพิง/จั่ว) · รอเจ้าของ «อนุมัติ» ภาพ แล้วสร้างตัวติดตั้งใหม่
 - [x] พื้นแบบสัมประสิทธิ์ วสท. (Method 2) — `slab_moment`, `discontinuous_edges`
 - [x] เสา: แรงอัดร่วมโมเมนต์ แผนภาพ P-M — `pm_curve`, `pm_ratio`, `draw_pm`

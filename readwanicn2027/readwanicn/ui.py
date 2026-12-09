@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from . import APP_NAME, DEVELOPER, VERSION, auth, cadimport, license, measure, pdfedit, pdfops, themes, update, usage
+from . import APP_NAME, DEVELOPER, REPO, TAG_PREFIX, VERSION, auth, cadimport, license, measure, pdfedit, pdfops, themes, update, usage
 from .canvas import TOOLS, PdfCanvas
 from .model3d import ModelView, load_model
 from .dialogs import TextDialog, UsageDialog
@@ -188,6 +188,14 @@ class StatsBox(QFrame):
         self.body.setWordWrap(True)
         self.body.setTextFormat(Qt.RichText)
         lay.addWidget(self.body)
+        self.download = QPushButton("⬇ ดาวน์โหลดรุ่นล่าสุด")
+        self.download.setToolTip("ดาวน์โหลดตัวติดตั้งรุ่นล่าสุด แล้วติดตั้งทับได้เลย — อายุการใช้งานนับต่อจากวันที่ติดตั้งครั้งแรก")
+        self.download.setStyleSheet("QPushButton { background:#1D4ED8; color:white; border:none; border-radius:6px;"
+                                    " padding:6px 10px; font-weight:bold; } QPushButton:hover { background:#2563EB; }")
+        self.download.clicked.connect(self.open_download)
+        self.download.hide()                       # shown only when a newer version is published
+        lay.addWidget(self.download)
+        self._info = None
         self.link = QLabel("<a href='#' style='color:#5AA9FF'>↻ อัปเดตตัวเลข</a>")
         self.link.setAlignment(Qt.AlignRight)
         self.link.linkActivated.connect(lambda _h: self.refresh())
@@ -226,15 +234,35 @@ class StatsBox(QFrame):
                 self.body.setText("ยังไม่มีข้อมูล (ออฟไลน์)")
         QTimer.singleShot(300, poll)
 
+    def download_url(self) -> str:
+        """The latest installer itself; without release data, the releases page."""
+        info = self._info
+        if info and getattr(info, "installer_url", ""):
+            return info.installer_url
+        if info and info.latest:
+            return update.ASSET.format(repo=REPO, tag=f"{TAG_PREFIX}{info.latest}",
+                                       name=f"readwanicn2027-setup-{info.latest}.exe")
+        return f"https://github.com/{REPO}/releases/latest"
+
+    def open_download(self):
+        QDesktopServices.openUrl(QUrl(self.download_url()))
+
     def show_info(self, info, cached=False):
-        lines = []
+        self._info = info
+        ahead = bool(info.latest) and update._key(VERSION) > update._key(info.latest)
+        lines = [f"รุ่นที่ใช้อยู่: <b style='color:#5AA9FF'>v{VERSION}</b>"]
         if info.latest:
             day = f" ({info.published_th})" if getattr(info, "published_th", "") else ""
-            lines.append(f"<span style='color:#E7A93B'>ปรับปรุงล่าสุด v{info.latest}{day}</span>")
-            state = "✓ เป็นรุ่นล่าสุดแล้ว" if not info.newer else "⬇ มีรุ่นใหม่ให้ดาวน์โหลด"
-            lines.append(f"<span style='color:#5AA9FF'>รุ่นที่ใช้อยู่: v{VERSION} {state}</span>")
-        else:
-            lines.append(f"รุ่นที่ใช้อยู่: v{VERSION}")
+            lines.append(f"รุ่นล่าสุดที่ให้ดาวน์โหลด: <b style='color:#E7A93B'>v{info.latest}</b>{day}")
+            if info.newer:
+                state = "<span style='color:#FBBF24'>⬇ มีรุ่นใหม่ — กดปุ่มด้านล่างเพื่อดาวน์โหลด</span>"
+            elif ahead:
+                state = "<span style='color:#8FA8C2'>✓ รุ่นที่ใช้อยู่ใหม่กว่า (รุ่นทดสอบ)</span>"
+            else:
+                state = "<span style='color:#4ADE80'>✓ ใช้รุ่นล่าสุดอยู่แล้ว</span>"
+            lines.append(state)
+            self.download.setText(f"⬇ ดาวน์โหลดรุ่น v{info.latest}")
+            self.download.setVisible(bool(info.newer))  # only when there is something newer to get
         lines.append(f"ดาวน์โหลดสะสม <b>{info.downloads:,}</b> ครั้ง")
         if info.latest:
             lines.append(f"รุ่นล่าสุด v{info.latest}: {info.latest_downloads:,} ครั้ง")
@@ -303,10 +331,23 @@ class CombineDialog(QDialog):
 
 
 class CompressDialog(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, pages: int = 0, selected: int = 0, files: int = 1, on_all_pages=None):
         super().__init__(parent)
         self.setWindowTitle("บีบอัดไฟล์ PDF")
         lay = QVBoxLayout(self)
+        from PySide6.QtWidgets import QCheckBox
+        self.all_pages = QCheckBox(f"เลือกทุกแผ่น (ทั้ง {pages:,} หน้า)")
+        self.all_pages.setChecked(True)
+        self.all_pages.setToolTip("ติ๊กไว้ = บีบอัดทุกแผ่นของไฟล์ (โปรแกรมเลือกทุกหน้าให้)\n"
+                                  f"ไม่ติ๊ก = บีบอัดเฉพาะหน้าที่เลือกในแผง «หน้า» ({selected:,} หน้า) เป็นไฟล์ใหม่")
+        if on_all_pages:
+            self.all_pages.toggled.connect(on_all_pages)
+            on_all_pages(True)
+        lay.addWidget(self.all_pages)
+        self.all_files = QCheckBox(f"บีบอัดทุกไฟล์ที่เปิดอยู่ ({files:,} ไฟล์) — บันทึกลงโฟลเดอร์เดียวกัน")
+        self.all_files.setVisible(files > 1)
+        self.all_files.toggled.connect(lambda on: self.all_pages.setEnabled(not on))
+        lay.addWidget(self.all_files)
         lay.addWidget(QLabel("เลือกระดับคุณภาพ:"))
         self.group = QButtonGroup(self)
         for key, (label, dpi, q) in pdfops.QUALITIES.items():
@@ -480,6 +521,187 @@ class ExpiredDialog(QDialog):
             self.error.setText("รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา")
 
 
+class LicenseDialog(QDialog):
+    """อายุการใช้งาน: everything about this installation's year, and the place to type a renewal code
+    at any time (before the year is up the new year starts from the old end — no day is lost)."""
+
+    def __init__(self, lic: "license.License", parent=None):
+        super().__init__(parent)
+        self.lic = lic
+        self.setWindowTitle(f"{APP_NAME} — อายุการใช้งาน")
+        self.setWindowIcon(QIcon(asset("logo.ico")))
+        self.setMinimumWidth(500)
+        self.setStyleSheet("QDialog, QLabel { background: white; color: #0F2A44; }"
+                           "QLineEdit { background:white; color:#0F2A44; border:1px solid #C9CED6; border-radius:5px;"
+                           " padding:5px; font-size:13pt; }"
+                           "QPushButton { background:#EEF2F8; color:#0F2A44; border:1px solid #C9CED6;"
+                           " border-radius:6px; padding:6px 12px; }")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 18, 24, 16)
+        logo = QLabel()
+        logo.setPixmap(logo_pixmap(64))
+        logo.setAlignment(Qt.AlignCenter)
+        lay.addWidget(logo)
+        self.head = QLabel()
+        self.head.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.head)
+        from PySide6.QtWidgets import QGridLayout
+        box = QWidget()
+        self.grid = QGridLayout(box)
+        self.grid.setContentsMargins(4, 6, 4, 6)
+        self.grid.setVerticalSpacing(6)
+        self.values = {}
+        for r, key in enumerate(("รหัสเครื่อง", "เริ่มใช้งาน", "ใช้งานได้ถึง", "ต่ออายุแล้ว", "ครั้งที่ต่ออายุถัดไป",
+                                 "รุ่นโปรแกรม")):
+            k = QLabel(key)
+            k.setStyleSheet("color:#555;")
+            v = QLabel()
+            v.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            for w_ in (k, v):
+                w_.setMinimumHeight(34 if key == "รหัสเครื่อง" else 26)
+            self.grid.addWidget(k, r, 0)
+            self.grid.addWidget(QLabel(":"), r, 1)
+            self.grid.addWidget(v, r, 2)
+            self.values[key] = v
+        self.grid.setColumnStretch(2, 1)
+        lay.addWidget(box)
+        copy = QPushButton("📋 คัดลอกรหัสเครื่อง")
+        copy.clicked.connect(self._copy)
+        lay.addWidget(copy, 0, Qt.AlignLeft)
+        note = QLabel("โปรแกรมใช้งานได้ครั้งละ 1 ปี (365 วัน) · เตือนล่วงหน้า 30 วัน · ต่ออายุครั้งละ 1 ปี "
+                      "ต่อก่อนหมดอายุได้โดยไม่เสียวันที่เหลือ — แจ้งรหัสเครื่องและครั้งที่ต่ออายุกับผู้พัฒนาเพื่อขอรหัสผ่าน")
+        note.setWordWrap(True)
+        note.setStyleSheet("color:#555;")
+        lay.addWidget(note)
+        lay.addWidget(contact_row())
+        lay.addWidget(QLabel("รหัสผ่านต่ออายุ (จากผู้พัฒนา):"))
+        self.code = QLineEdit()
+        self.code.setPlaceholderText("XXXX-XXXX-XXXX")
+        self.code.returnPressed.connect(self.try_code)
+        lay.addWidget(self.code)
+        self.error = QLabel("")
+        self.error.setStyleSheet("color:#DC2626;")
+        lay.addWidget(self.error)
+        row = QHBoxLayout()
+        ok = QPushButton("ยืนยันรหัสผ่าน")
+        ok.setStyleSheet("background:#C9A14A; color:white; border:none; border-radius:6px; padding:7px 14px;")
+        ok.clicked.connect(self.try_code)
+        row.addWidget(ok)
+        row.addStretch(1)
+        close = QPushButton("ปิด")
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        lay.addLayout(row)
+        self.refresh()
+
+    def refresh(self):
+        lic = self.lic
+        color = {"ใช้งานได้": "#15803D", "ใกล้หมดอายุ": "#B45309"}.get(lic.status, "#DC2626")
+        left = f"เหลือ {lic.days_left:,} วัน" if not lic.expired else f"เกินกำหนด {-lic.days_left:,} วัน"
+        self.head.setText(f"<span style='font-size:17pt; font-weight:bold; color:{color}'>{lic.status}</span>"
+                          f"<br><span style='font-size:13pt'>{left}</span>")
+        vals = {"รหัสเครื่อง": f"<b style='font-size:14pt'>{lic.install_id}</b>",
+                "เริ่มใช้งาน": license.thai_date(lic.start),
+                "ใช้งานได้ถึง": f"<b>{license.thai_date(lic.until)}</b>",
+                "ต่ออายุแล้ว": f"{lic.renewals} ครั้ง",
+                "ครั้งที่ต่ออายุถัดไป": f"<b>{lic.renewals + 1}</b>",
+                "รุ่นโปรแกรม": VERSION}
+        for k, v in vals.items():
+            self.values[k].setText(v)
+
+    def text(self) -> str:
+        return " ".join(v.text() for v in self.values.values())
+
+    def _copy(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self.lic.install_id)
+        self.error.setStyleSheet("color:#15803D;")
+        self.error.setText("คัดลอกรหัสเครื่องแล้ว")
+
+    def try_code(self):
+        if self.lic.renew(self.code.text()):
+            self.code.clear()
+            self.error.setStyleSheet("color:#15803D;")
+            self.error.setText(f"ต่ออายุแล้ว ใช้งานได้ถึง {license.thai_date(self.lic.until)}")
+            self.refresh()
+        else:
+            self.error.setStyleSheet("color:#DC2626;")
+            self.error.setText("รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา")
+
+
+class UpdateDialog(QDialog):
+    """มีเวอร์ชันใหม่: what is new, a direct download of the installer, and the promise that the
+    year of use carries on from the first installation (an update never starts a new year)."""
+
+    def __init__(self, info, lic: "license.License", parent=None):
+        super().__init__(parent)
+        self.info = info
+        self.setWindowTitle(f"{APP_NAME} — มีเวอร์ชันใหม่")
+        self.setWindowIcon(QIcon(asset("logo.ico")))
+        self.setMinimumWidth(480)
+        self.setStyleSheet("QDialog, QLabel, QCheckBox { background: white; color: #0F2A44; }"
+                           "QTextBrowser { background:#F6F8FB; color:#0F2A44; border:1px solid #DDE3EA; }"
+                           "QPushButton { background:#EEF2F8; color:#0F2A44; border:1px solid #C9CED6;"
+                           " border-radius:6px; padding:7px 14px; }")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 18, 24, 16)
+        logo = QLabel()
+        logo.setPixmap(logo_pixmap(64))
+        logo.setAlignment(Qt.AlignCenter)
+        lay.addWidget(logo)
+        head = QLabel(f"<span style='font-size:17pt; font-weight:bold; color:#1D4ED8'>มีเวอร์ชันใหม่ "
+                      f"v{info.latest}</span><br>รุ่นที่ใช้อยู่ v{VERSION}"
+                      + (f" · ออกเมื่อ {info.published_th}" if info.published_th else ""))
+        head.setAlignment(Qt.AlignCenter)
+        lay.addWidget(head)
+        if info.notes.strip():
+            from PySide6.QtWidgets import QTextBrowser
+            notes = QTextBrowser()
+            notes.setMarkdown(info.notes)
+            notes.setMaximumHeight(170)
+            lay.addWidget(notes)
+        keep = QLabel(f"✔ อัปเดตแล้วยังใช้งานได้ถึง <b>{license.thai_date(lic.until)}</b> เหมือนเดิม "
+                      f"(นับ 1 ปีจากวันที่ติดตั้งครั้งแรก {license.thai_date(lic.start)} ไม่เริ่มนับใหม่) "
+                      "· งานและการตั้งค่าที่บันทึกไว้อยู่ครบ")
+        keep.setWordWrap(True)
+        keep.setStyleSheet("background:#ECFDF5; color:#065F46; border-radius:6px; padding:8px;")
+        lay.addWidget(keep)
+        how = QLabel("วิธีอัปเดต: กด «ดาวน์โหลดตัวติดตั้ง» → ปิดโปรแกรม → เปิดไฟล์ที่ดาวน์โหลดแล้วกดติดตั้งทับได้เลย")
+        how.setWordWrap(True)
+        lay.addWidget(how)
+        from PySide6.QtWidgets import QCheckBox
+        self.skip = QCheckBox(f"ไม่ต้องเตือนรุ่น v{info.latest} อีก")
+        lay.addWidget(self.skip)
+        row = QHBoxLayout()
+        go = QPushButton("⬇ ดาวน์โหลดตัวติดตั้ง")
+        go.setStyleSheet("background:#C9A14A; color:white; border:none; border-radius:6px; padding:8px 16px;"
+                         " font-weight:bold;")
+        go.clicked.connect(self.download)
+        row.addWidget(go)
+        page = QPushButton("หน้ารายละเอียด")
+        page.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(info.url)) if info.url else None)
+        row.addWidget(page)
+        row.addStretch(1)
+        later = QPushButton("ภายหลัง")
+        later.clicked.connect(self.reject)
+        row.addWidget(later)
+        lay.addLayout(row)
+
+    def download(self):
+        url = self.info.installer_url or self.info.url
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
+        self.accept()
+
+
+def license_badge_text(lic: "license.License") -> tuple:
+    """(text, colour) of the badge in the top bar."""
+    if lic.expired:
+        return "🔑 หมดอายุการใช้งาน", "#DC2626"
+    color = "#B45309" if lic.days_left <= license.WARN_DAYS else "#15803D"
+    return f"🔑 ใช้ได้ถึง {license.thai_date(lic.until, short=True)} · เหลือ {lic.days_left:,} วัน", color
+
+
 def check_license(parent=None, lic: "license.License | None" = None) -> bool:
     """False when the year is up and no renewal code was given."""
     lic = lic or license.License()
@@ -503,6 +725,27 @@ class OpenFile:
     @property
     def name(self) -> str:
         return Path(self.path).name
+
+
+def _swatch(color: str) -> QIcon:
+    """A round dot of the theme's colour for its button."""
+    from PySide6.QtGui import QColor, QPainter
+    pm = QPixmap(28, 28)
+    pm.fill(Qt.transparent)
+    g = QPainter(pm)
+    g.setRenderHint(QPainter.Antialiasing)
+    g.setPen(QColor("#ffffff"))
+    g.setBrush(QColor(color))
+    g.drawEllipse(3, 3, 22, 22)
+    g.end()
+    return QIcon(pm)
+
+
+def _pills(pills: dict, on: str) -> None:
+    for key, b in pills.items():
+        b.setProperty("on", key == on)
+        b.style().unpolish(b)
+        b.style().polish(b)
 
 
 def _button(text: str, icon: str, tip: str, checkable=False) -> QToolButton:
@@ -554,6 +797,8 @@ class MainWindow(QMainWindow):
         self.status = self.statusBar()
         self.set_tool("pan")
         self.apply_theme(themes.from_launcher() or self.settings.value("theme", themes.DEFAULT))
+        from . import lang
+        self.set_lang(lang.current())
         self.status.showMessage(f"ยินดีต้อนรับ คุณ {user} · {TOOLS['pan']}")
         QTimer.singleShot(400, self.check_updates)
         from PySide6.QtGui import QKeySequence, QShortcut
@@ -561,9 +806,10 @@ class MainWindow(QMainWindow):
 
     # -- building
     def _top_bar(self):
+        from .fit import FlowLayout
         bar = QFrame()
         bar.setObjectName("TopBar")
-        lay = QHBoxLayout(bar)
+        lay = FlowLayout(bar, 0, 6, 4)
         lay.setContentsMargins(10, 6, 10, 6)
         self.menu_btn = QPushButton("☰ เมนู")
         self.menu_btn.setToolTip("ซ่อน/แสดงแถบเครื่องมือ")
@@ -572,7 +818,10 @@ class MainWindow(QMainWindow):
         logo = QLabel()
         logo.setPixmap(logo_pixmap(44))
         lay.addWidget(logo)
-        col = QVBoxLayout()
+        titles = QWidget()
+        titles.setStyleSheet("background:transparent;")
+        col = QVBoxLayout(titles)
+        col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
         t = QLabel(APP_NAME)
         t.setObjectName("Title")
@@ -580,8 +829,12 @@ class MainWindow(QMainWindow):
         self.subtitle = QLabel("ยังไม่ได้เปิดไฟล์")
         self.subtitle.setObjectName("Subtitle")
         col.addWidget(self.subtitle)
-        lay.addLayout(col)
-        lay.addStretch(1)
+        lay.addWidget(titles)
+        self.lic_btn = QPushButton()
+        self.lic_btn.setToolTip("อายุการใช้งาน รหัสเครื่อง และต่ออายุการใช้งาน")
+        self.lic_btn.clicked.connect(self.open_license)
+        lay.addWidget(self.lic_btn)
+        self._show_license()
         self.stats = QLabel("📊 ดาวน์โหลดสะสม — ")
         self.stats.setToolTip("จำนวนครั้งที่ดาวน์โหลดตัวติดตั้งจากหน้า Releases")
         lay.addWidget(self.stats)
@@ -590,6 +843,16 @@ class MainWindow(QMainWindow):
         self.update_btn.hide()
         self.update_btn.clicked.connect(self.open_update)
         lay.addWidget(self.update_btn)
+        pb = QPushButton("🏗 ปรับลดราคา ว651 · ว124 · ว78")
+        pb.setToolTip("รับใบแจ้งปริมาณงาน (ตารางคำนวณ / เอกสาร / PDF) → ราคากลาง ราคาเสนอ → "
+                      "รายงาน ว651 ปรับลดราคา · ว124 แผนการทำงาน · ว78 แผนการใช้พัสดุในประเทศ")
+        pb.clicked.connect(lambda: self._safe(self.open_procure, "ปรับลดราคา ว651/ว124/ว78"))
+        lay.addWidget(pb)
+        bq = QPushButton("📐 ถอดแบบตาม BOQ")
+        bq.setToolTip("อ่านแบบ PDF ที่เปิดอยู่ทั้งชุด (สถาปัตย์ โครงสร้าง ไฟฟ้า สุขาภิบาล …) → CSV แบบ ปร.1 "
+                      "แยกงานอาคาร งานทาง งานชลประทาน พร้อมรายงานแผ่นที่อ่านไม่ได้/ไม่ชัด")
+        bq.clicked.connect(lambda: self._safe(self.open_boq, "ถอดแบบตาม BOQ"))
+        lay.addWidget(bq)
         ub = QPushButton("📊 สถิติการใช้งาน")
         ub.setToolTip("สถิติการใช้งานทุกเมนู รายวัน รายสัปดาห์ รายเดือน รายปี และออกรายงาน")
         ub.clicked.connect(lambda: self._safe(lambda: UsageDialog(self, self.usage).exec()))
@@ -599,29 +862,47 @@ class MainWindow(QMainWindow):
             b = QPushButton(text)
             b.clicked.connect(fn)
             lay.addWidget(b)
-        lay.addWidget(QLabel("ธีม:"))
-        self.theme = QComboBox()
-        self.theme.addItems(list(themes.THEMES))
-        self.theme.currentTextChanged.connect(self.apply_theme)
-        lay.addWidget(self.theme)
+        # ธีม 5 แบบ และ ไทย/EN เป็นปุ่มกลม แบบหน้าเริ่มต้น WANICNSURVEY
+        lay.addWidget(QLabel("ธีม"))
+        self.theme_pills = {}
+        for name, c in themes.THEMES.items():
+            b = QPushButton(name)
+            b.setObjectName("pill")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setIcon(_swatch(c["accent"]))
+            b.clicked.connect(lambda _=False, n=name: self.apply_theme(n))
+            self.theme_pills[name] = b
+            lay.addWidget(b)
+        from . import lang
+        self.lang_pills = {}
+        for code, label in lang.LANGS:
+            b = QPushButton(label)
+            b.setObjectName("pill")
+            b.setProperty("_th_text", label)             # never translated
+            b.setMinimumWidth(54)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, k=code: self.set_lang(k))
+            self.lang_pills[code] = b
+            lay.addWidget(b)
         who = QLabel(f"👤 {self.user}")
         lay.addWidget(who)
         return bar
 
     def _row(self, buttons):
+        """A tool row that wraps onto a second line when the window is narrow (never past its edge)."""
+        from .fit import FlowLayout
         row = QFrame()
         row.setObjectName("ToolRow")
-        lay = QHBoxLayout(row)
+        lay = FlowLayout(row, 0, 2, 2)
         lay.setContentsMargins(8, 2, 8, 2)
-        lay.setSpacing(2)
         for b in buttons:
             if b is None:
                 sep = QFrame()
                 sep.setFrameShape(QFrame.VLine)
+                sep.setFixedHeight(40)
                 lay.addWidget(sep)
             else:
                 lay.addWidget(b)
-        lay.addStretch(1)
         return row
 
     def _file_row(self):
@@ -663,6 +944,19 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, k=key: self.set_tool(k))
             self.tool_buttons[key] = b
             buttons.append(b)
+        from PySide6.QtWidgets import QMenu
+        self.shape_btn = _button("รูปทรง ▾", "⬚", "เมนูรูปทรงยึดตามเส้นแบบ: สี่เหลี่ยม · วงกลม · สามเหลี่ยม · "
+                                 "อ่านรูปทรงจากแบบ (คลิกในรูปแล้วอ่านขนาดให้ทันที)", checkable=True)
+        menu = QMenu(self.shape_btn)
+        self.shape_names = {"auto": ("อ่านรูปทรงจากแบบ (คลิกในรูป)", "🎯"), "rect": ("สี่เหลี่ยม", "▭"),
+                            "circle": ("วงกลม", "◯"), "tri": ("สามเหลี่ยม", "△")}
+        for key, (name, icon) in self.shape_names.items():
+            act = menu.addAction(f"{icon}  {name}")
+            act.setToolTip(TOOLS[key])
+            act.triggered.connect(lambda _=False, k=key: self.set_tool(k))
+        self.shape_btn.setMenu(menu)
+        self.shape_btn.setPopupMode(QToolButton.InstantPopup)
+        buttons.append(self.shape_btn)
         self.snap_btn = _button("ยึดจุด", "🧲", "ยึดจุดปลาย จุดกึ่งกลาง จุดตัด จุดศูนย์กลาง และบนเส้นของแบบ\n"
                                 "เปิด/ปิด: F3 · กด Shift ค้างไว้ = คลิกอิสระชั่วคราว", checkable=True)
         self.snap_btn.setChecked(True)
@@ -747,6 +1041,9 @@ class MainWindow(QMainWindow):
         self.scroll.setAlignment(Qt.AlignCenter)
         self.canvas = PdfCanvas()
         self.canvas.finished.connect(self.add_measurement)
+        self.canvas.shapeFinished.connect(self.add_shape)
+        self.canvas.shapeMissed.connect(lambda: self.status.showMessage(
+            "ไม่พบรูปปิดรอบจุดที่คลิก — ลองคลิกให้อยู่ภายในเส้นขอบ หรือใช้ สี่เหลี่ยม/วงกลม/สามเหลี่ยม", 6000))
         self.canvas.calibrate.connect(self.calibrate)
         self.canvas.zoomRequested.connect(self.zoom_by)
         self.canvas.panBy.connect(self._pan)
@@ -761,7 +1058,8 @@ class MainWindow(QMainWindow):
         w3 = QWidget()
         l3 = QVBoxLayout(w3)
         l3.setContentsMargins(0, 0, 0, 0)
-        row = QHBoxLayout()
+        from .fit import FlowLayout
+        row = FlowLayout(None, 0, 4, 4)
         for text, fn in (("📂 เปิดโมเดล (.stl .obj)", self.open_model), ("⟲ หมุนซ้าย", lambda: self.model.rotate(-15)),
                          ("⟳ หมุนขวา", lambda: self.model.rotate(15)), ("⏯ หมุนอัตโนมัติ", self.toggle_spin),
                          ("⌂ มุมมองเริ่มต้น", lambda: self.model.reset_view())):
@@ -778,9 +1076,15 @@ class MainWindow(QMainWindow):
         from .docedit import DocEditor
         from .sheet import SheetEditor
         self.doc_editor = DocEditor(asset, self.usage.record)
-        self.tabs.addTab(self.doc_editor, "สร้างเอกสาร")
         self.sheet = SheetEditor(self.doc_editor.family, self.usage.record)
-        self.tabs.addTab(self.sheet, "ตารางคำนวณ")
+        self.office_tabs = []
+        for widget, name in ((self.doc_editor, "สร้างเอกสาร"), (self.sheet, "ตารางคำนวณ")):
+            wrap = QScrollArea()                    # a small screen scrolls the tab, not past the window
+            wrap.setWidgetResizable(True)
+            wrap.setFrameShape(QFrame.NoFrame)
+            wrap.setWidget(widget)
+            self.office_tabs.append(wrap)
+            self.tabs.addTab(wrap, name)
         self.tabs.currentChanged.connect(self._tab_changed)
         return self.tabs
 
@@ -790,7 +1094,7 @@ class MainWindow(QMainWindow):
         outer = QScrollArea()
         outer.setWidgetResizable(True)
         outer.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        outer.setMinimumWidth(320)
+        outer.setMinimumWidth(240)
         outer.setWidget(w)
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 6, 8, 6)
@@ -852,7 +1156,7 @@ class MainWindow(QMainWindow):
     def _tab_changed(self, i):
         """The office tabs want the width: the file and measuring panels and the PDF tool rows go away there."""
         self.usage.record(f"เปิดแท็บ {self.tabs.tabText(i)}")
-        office = self.tabs.widget(i) in (getattr(self, "doc_editor", None), getattr(self, "sheet", None))
+        office = self.tabs.widget(i) in getattr(self, "office_tabs", [])
         for w in (self.left, self.right, self.tool_rows):
             w.setVisible(not office)
 
@@ -866,6 +1170,34 @@ class MainWindow(QMainWindow):
             import traceback
             traceback.print_exc()
             QMessageBox.critical(self, APP_NAME, f"ทำงานไม่สำเร็จ:\n{type(e).__name__}: {e}")
+
+    def _show_license(self):
+        try:
+            text, color = license_badge_text(license.License())
+        except OSError:
+            text, color = "🔑 อายุการใช้งาน", "#555555"
+        self.lic_btn.setText(text)
+        self.lic_btn.setStyleSheet(f"QPushButton {{ color:white; background:{color}; border:none; "
+                                   f"border-radius:12px; padding:4px 12px; font-weight:bold; }}")
+
+    def open_license(self):
+        LicenseDialog(license.License(), self).exec()
+        self._show_license()
+
+    def open_procure(self):
+        from .procure_view import ProcureDialog
+        dlg = ProcureDialog(self.doc_editor.family, self.usage.record, self)
+        dlg.exec()
+
+    def open_boq(self):
+        f = self._need()
+        if not f:
+            return
+        if not str(f.path).lower().endswith(".pdf"):
+            QMessageBox.information(self, APP_NAME, "ถอดแบบตาม BOQ ใช้กับไฟล์แบบ PDF")
+            return
+        from .boqread_view import BoqDialog
+        BoqDialog(f.path, self.usage.record, self).exec()
 
     def _pan(self, dx, dy):
         h, v = self.scroll.horizontalScrollBar(), self.scroll.verticalScrollBar()
@@ -887,11 +1219,17 @@ class MainWindow(QMainWindow):
         self.zoom_label.setStyleSheet(f"font-weight:bold;font-size:11pt;background:transparent;"
                                       f"color:{c['bar_text']};")
         self.model.set_colors(c["canvas"], "#D8E2EC" if name != "ทองเวนิช" else "#E9DDBF", c["border"])
-        if self.theme.currentText() != name:
-            self.theme.blockSignals(True)
-            self.theme.setCurrentText(name)
-            self.theme.blockSignals(False)
+        _pills(self.theme_pills, name)
         self.settings.setValue("theme", name)
+
+    def set_lang(self, code: str):
+        """ไทย / EN for the program's screens (the official forms and reports stay in Thai)."""
+        from . import lang
+        lang.set_current(code)
+        _pills(self.lang_pills, code)
+        lang.apply(self)
+        self._show_scale()
+        self.status.showMessage(lang.tr(TOOLS[self.canvas.tool]))
 
     # -- files
     def open_files(self, paths=None):
@@ -1032,23 +1370,63 @@ class MainWindow(QMainWindow):
         f = self._need()
         if not f:
             return
-        dlg = CompressDialog(self)
+        pdfs = [x for x in self.files if x.doc is not None]
+        selected = sorted({i.row() for i in self.page_list.selectedIndexes()}) or [f.page]
+
+        def all_pages(on):                          # the «หน้า» panel shows what will be compressed
+            self.page_list.clearSelection()
+            if on:
+                self.page_list.selectAll()
+            else:
+                for r in selected:
+                    it = self.page_list.item(r)
+                    if it:
+                        it.setSelected(True)
+        dlg = CompressDialog(self, f.doc.page_count, len(selected), len(pdfs), all_pages)
         if dlg.exec() != QDialog.Accepted:
             return
         level = dlg.level()
         name = {"high": "สูง", "medium": "กลาง", "low": "ต่ำ"}[level]
-        path = self._save_path("บันทึกไฟล์ที่บีบอัด", f"{Path(f.path).stem}-บีบอัด{name}.pdf", "PDF (*.pdf)")
+        if dlg.all_files.isChecked():
+            folder = QFileDialog.getExistingDirectory(self, "เลือกโฟลเดอร์สำหรับไฟล์ที่บีบอัด", self._dir())
+            if not folder:
+                return
+            lines, before, after = [], 0, 0
+            for x in pdfs:
+                out = str(Path(folder) / f"{Path(x.path).stem}-บีบอัด{name}.pdf")
+                r = self._compress_one(x, out, level, None)
+                before, after = before + r.before, after + r.after
+                lines.append(f"{Path(out).name}: {r.before / 1024:,.0f} → {r.after / 1024:,.0f} KB")
+            saved = (1 - after / before) * 100 if before else 0
+            QMessageBox.information(self, "บีบอัดไฟล์", f"บีบอัด {len(pdfs)} ไฟล์ · รวม {before / 1024:,.0f} KB → "
+                                    f"{after / 1024:,.0f} KB (เล็กลง {saved:.1f}%)\n\n" + "\n".join(lines))
+            return
+        pages = None if dlg.all_pages.isChecked() else selected
+        suffix = "" if pages is None else f"-{len(pages)}หน้า"
+        path = self._save_path("บันทึกไฟล์ที่บีบอัด", f"{Path(f.path).stem}-บีบอัด{name}{suffix}.pdf", "PDF (*.pdf)")
         if not path:
             return
+        r = self._compress_one(f, path, level, pages)
+        QMessageBox.information(self, "บีบอัดไฟล์", f"ก่อน {r.before / 1024:,.0f} KB → หลัง {r.after / 1024:,.0f} KB "
+                                f"(เล็กลง {r.saved_percent:.1f}%)\n{path}")
+
+    def _compress_one(self, f, path, level, pages):
         src = f.path
-        if f.dirty:
+        if f.dirty or pages is not None or not str(f.path).lower().endswith(".pdf"):
             src = path + ".src.pdf"
-            f.doc.save(src)
+            if pages is None:
+                f.doc.save(src)
+            else:                                   # only the pages chosen in the «หน้า» panel
+                import pymupdf
+                part = pymupdf.open()
+                for p in pages:
+                    part.insert_pdf(f.doc, from_page=p, to_page=p)
+                part.save(src)
+                part.close()
         r = pdfops.compress(src, path, level)
         if src != f.path:
             os.remove(src)
-        QMessageBox.information(self, "บีบอัดไฟล์", f"ก่อน {r.before / 1024:,.0f} KB → หลัง {r.after / 1024:,.0f} KB "
-                                f"(เล็กลง {r.saved_percent:.1f}%)\n{path}")
+        return r
 
     def delete_pages(self):
         f = self._need()
@@ -1136,15 +1514,27 @@ class MainWindow(QMainWindow):
     def set_tool(self, key):
         if key != getattr(self.canvas, "tool", None) and hasattr(self, "usage") and key != "pan":
             self.usage.record({"scale": "ตั้งสเกล", "length": "วัดความยาว", "area": "คิดพื้นที่",
-                               "count": "นับจำนวน", "edit": "แก้ไขข้อความและรูปภาพ"}.get(key, key))
+                               "count": "นับจำนวน", "edit": "แก้ไขข้อความและรูปภาพ", "rect": "รูปทรงสี่เหลี่ยม",
+                               "circle": "รูปทรงวงกลม", "tri": "รูปทรงสามเหลี่ยม",
+                               "auto": "อ่านรูปทรงจากแบบ"}.get(key, key))
         for k, b in self.tool_buttons.items():
             b.setChecked(k == key)
+        if hasattr(self, "shape_btn"):
+            self.shape_btn.setChecked(key in self.shape_names)
+            name, icon = self.shape_names.get(key, ("รูปทรง", "⬚"))
+            self.shape_btn.setText(f"{icon}\n{name.split(' (')[0]} ▾" if key in self.shape_names else "⬚\nรูปทรง ▾")
         self.canvas.set_tool(key)
-        self.status.showMessage(TOOLS[key])
+        from . import lang
+        if getattr(self, "lang_pills", None) and lang.current() != "th":
+            lang.apply(self.shape_btn) if hasattr(self, "shape_btn") else None
+        self.status.showMessage(lang.tr(TOOLS[key]))
         self.canvas.setFocus()
 
     def _show_scale(self):
-        self.scale_label.setText(f"สเกลที่ใช้: <b>{self.scale.label}</b>")
+        from . import lang
+        word = lang.scale_word()
+        self.scale_label.setText(f"{word}: <b>{self.scale.label}</b>")
+        self.scale_label.setProperty("_th_text", None)
 
     def use_scale(self):
         n = self.scale_combo.currentData()
@@ -1169,6 +1559,17 @@ class MainWindow(QMainWindow):
         self.refresh_table()
         self.status.showMessage(f"{measure.KINDS[kind]}: {m.text()}", 6000)
 
+    def add_shape(self, shape, points):
+        """A shape from the «รูปทรง» menu: an area with its size (กว้าง × ยาว, Ø, sides)."""
+        if not self.current:
+            return
+        m = measure.Measurement("area", self.current.page, [tuple(p) for p in points], self.scale,
+                                self.item_name.text().strip(), self.current.name, shape=shape)
+        self.current.measurements.append(m)
+        self.canvas.update()
+        self.refresh_table()
+        self.status.showMessage(f"{measure.SHAPES.get(shape, 'รูปทรง')}: {m.text()}", 10000)
+
     def all_measurements(self):
         return [m for f in self.files for m in f.measurements]
 
@@ -1176,7 +1577,8 @@ class MainWindow(QMainWindow):
         items = self.current.measurements if self.current else []
         self.table.setRowCount(len(items))
         for r, m in enumerate(items):
-            for c, v in enumerate((str(m.page + 1), measure.KINDS[m.kind], m.name or "-", m.text())):
+            kind = measure.SHAPES.get(m.shape, measure.KINDS[m.kind])
+            for c, v in enumerate((str(m.page + 1), kind, m.name or "-", m.text())):
                 self.table.setItem(r, c, QTableWidgetItem(v))
         t = measure.totals(self.all_measurements())
         if any(t.values()):
@@ -1227,7 +1629,7 @@ class MainWindow(QMainWindow):
             return
         data = {"app": APP_NAME, "version": VERSION, "files": [
             {"path": f.path, "measurements": [
-                {"kind": m.kind, "page": m.page, "points": m.points, "name": m.name,
+                {"kind": m.kind, "page": m.page, "points": m.points, "name": m.name, "shape": m.shape,
                  "m_per_pt": m.scale.m_per_pt, "scale": m.scale.label} for m in f.measurements]}
             for f in self.files if f.measurements]}
         Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1243,7 +1645,7 @@ class MainWindow(QMainWindow):
             for m in entry["measurements"]:
                 f.measurements.append(measure.Measurement(
                     m["kind"], m["page"], [tuple(p) for p in m["points"]],
-                    measure.Scale(m["m_per_pt"], m["scale"]), m.get("name", ""), f.name))
+                    measure.Scale(m["m_per_pt"], m["scale"]), m.get("name", ""), f.name, m.get("shape", "")))
         self.select_file(self.file_list.currentRow())
 
     # -- snapping, drawings from CAD, printing
@@ -1423,11 +1825,17 @@ class MainWindow(QMainWindow):
         if info.newer:
             self.update_btn.setText(f"⬇ มีเวอร์ชันใหม่ {info.latest}")
             self.update_btn.show()
+            if str(self.settings.value("update/skip", "")) != info.latest:
+                QTimer.singleShot(800, lambda: self.open_update(auto=True))
 
-    def open_update(self):
+    def open_update(self, auto: bool = False):
         info = getattr(self, "_release", None)
-        if info and info.url:
-            QDesktopServices.openUrl(QUrl(info.url))
+        if not info or not info.newer:
+            return
+        dlg = UpdateDialog(info, license.License(), self)
+        dlg.exec()
+        if dlg.skip.isChecked():
+            self.settings.setValue("update/skip", info.latest)
 
     # -- drag and drop
     def dragEnterEvent(self, e):
