@@ -139,3 +139,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 8 Dec «ระยะห่าง ประมาณ 4-5 เมตร»: car port 4.50 m from the house wall by default, adjustable.
 - 8 Dec «เก็บรายละเอียด เส้นที่เกินมาให้เรียบร้อย»: no frame, stud, duplicate wall or stray board showing at the split-roof step; the high soffit runs out to the side fascia.
 - 9 Dec «ทุกข้อครับ» (all open items): J11 Muji set built from the 18 MB J11 references sent 8 Dec.
+- 9 Dec «ทำให้ครบค่อยรันทีเดียว»: finish every open item (incl. the full CAD 2D translation into the 7 start-screen languages) before building one installer (release=false); still needs «อนุมัติ» for the build and «อนุมัติเผยแพร่» to publish.
