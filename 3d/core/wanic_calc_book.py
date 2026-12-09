@@ -86,10 +86,20 @@ class Book:
         p.setBrush(Qt.NoBrush)
         p.drawRect(QRectF(0, 0, self.W, self.H))
         p.setFont(_font(9 * mm))
-        p.drawText(QRectF(14 * mm, 6 * mm, 260 * mm, 12 * mm), Qt.AlignLeft | Qt.AlignVCenter,
+        p.drawText(QRectF(14 * mm, 6 * mm, 140 * mm, 12 * mm), Qt.AlignLeft | Qt.AlignVCenter,
                    f"Project : {self.info.get('project', '')}")
-        p.drawText(QRectF(8 * mm, 17 * mm, 300 * mm, 12 * mm), Qt.AlignLeft | Qt.AlignVCenter,
+        p.drawText(QRectF(8 * mm, 17 * mm, 250 * mm, 12 * mm), Qt.AlignLeft | Qt.AlignVCenter,
                    f"รายการคำนวณ : {title}")
+        # the job and the designer on every page, the way a permit book carries them
+        # (ตรวจรายการคำนวณตัวอย่าง 9 Dec: Owner · Location · Engineer · Tel. on each sheet)
+        i = self.info
+        own = f"Owner : {i.get('owner', '') or '-'}   Location : {i.get('place', '') or '-'}"
+        eng = (f"Engineer : {i.get('engineer', '')}" + (f" ({i['license_no']})" if i.get("license_no") else "")
+               + f"   Tel. : {i.get('phone', '') or '-'}")
+        self.text(150, 6, 122, 12, own, self.fit(own, 122, 7.0), INK)
+        self.text(self.W / mm - 140, 17, 132, 12, eng, self.fit(eng, 132, 7.0), INK, Qt.AlignRight | Qt.AlignVCenter)
+        p.setFont(_font(9 * mm))
+        p.setPen(INK)
         p.drawText(QRectF(self.W - 130 * mm, 6 * mm, 122 * mm, 12 * mm), Qt.AlignRight | Qt.AlignVCenter,
                    f"Page : {tag}  ({self.n})")
         if sign:
@@ -419,6 +429,346 @@ def basis_page(bk: Book, b_: dict):
     bk.text(14, y + 6, 380, 10, "เอกสารนี้ต้องให้วิศวกรโยธาผู้มีใบอนุญาตตรวจสอบและลงนามรับรองก่อนก่อสร้าง", 7, RED)
 
 
+def designer_page(bk: Book, data, b_: dict):
+    """ข้อมูลโครงการและผู้ออกแบบ: what the building is and who designed it — the page a permit
+    book opens with (ตรวจรายการคำนวณตัวอย่าง 9 Dec)."""
+    from core import wanic_building as B
+    bk.page("ข้อมูลโครงการและผู้ออกแบบ", "Info")
+    i = bk.info
+    try:
+        fl = C.stacked_floors(data)
+        area = sum(float(r["w"]) * float(r["d"]) for f in fl for r in f["rooms"])
+        n_fl = len(fl)
+        n_rooms = sum(len(f["rooms"]) for f in fl)
+    except Exception:                                  # noqa: BLE001 — the page still prints
+        area, n_fl, n_rooms = 0.0, 0, 0
+    use = next((th for k, th, _ll, _n in C.OCCUPANCY if k == b_.get("use")), "บ้านพักอาศัย")
+    sdm = b_["method"] == "SDM"
+    s = B.settings_of(data) if data else {}
+    rows = [("ข้อมูลโครงการ", ""),
+            ("ชื่อโครงการ", i.get("project", "") or "-"), ("เจ้าของ", i.get("owner", "") or "-"),
+            ("สถานที่ก่อสร้าง", i.get("place", "") or "-"),
+            ("ประเภทอาคาร", f"{use} คสล. {n_fl} ชั้น"),
+            ("พื้นที่ใช้สอย", f"{area:,.0f} ตร.ม. · {n_rooms} ห้อง"),
+            ("โครงสร้างหลัก", "คอนกรีตเสริมเหล็ก" + (" · โครงหลังคาเหล็กรูปพรรณ" if s.get("roof") else "")),
+            ("วิธีออกแบบ คอนกรีต", "วิธีกำลัง (SDM) วสท. 011008" if sdm else "วิธีหน่วยแรงใช้งาน (WSD)"),
+            ("วิธีออกแบบ เหล็กรูปพรรณ", "ASD (AISC) · Fb = 0.60Fy"),
+            ("มาตรฐาน", "พ.ร.บ.ควบคุมอาคาร 2522 · กฎกระทรวง 2566 · วสท. · มยผ."),
+            ("วัสดุ", f"คอนกรีต fc′ {b_['fc']:,.0f} ksc (ทรงกระบอก 15×30 ซม. อายุ 28 วัน)"),
+            ("", f"เหล็กเสริม SD{b_.get('fy_db', 4000) / 100:.0f} · SR24 · เหล็กรูปพรรณ มอก. / SS400"),
+            ("ดิน / เสาเข็ม", f"ดินรับได้ {b_['soil']:g} ตัน/ตร.ม. · เข็ม {b_['pile_cap']:g} ตัน/ต้น "
+                             "(ต้องยืนยันด้วยผลเจาะสำรวจดิน/ทดสอบเข็ม)")]
+    y = bk.table(14, 36, [70, 300], rows, 8.6, left=True)
+    who = [("ผู้ออกแบบ / ผู้คำนวณ", ""),
+           ("ชื่อ", i.get("engineer", "") or "-"),
+           ("คุณวุฒิ / ตำแหน่ง", i.get("qualification", "") or "-"),
+           ("ระดับใบอนุญาต", i.get("license", "") or "(กรอกใน «ค่าที่ใช้ออกแบบ…»)"),
+           ("เลขทะเบียน กว.", i.get("license_no", "") or "-"),
+           ("การศึกษา", i.get("education", "") or "-"),
+           ("โทรศัพท์", i.get("phone", "") or "-"), ("ติดต่อ", i.get("contact", "") or "-")]
+    bk.table(14, y + 8, [70, 300], who, 8.6, left=True)
+    bk.text(14, 262, 380, 8, "เอกสารนี้ต้องให้วิศวกรโยธาผู้มีใบอนุญาตตรวจสอบและลงนามรับรองก่อนก่อสร้าง", 6.5, RED)
+
+
+#: น้ำหนักวัสดุ (กก./ลบ.ม. · กก./ตร.ม.) — the usual Thai table a calc book prints before it starts
+LOAD_TABLE = (
+    ("วัสดุ", (("คอนกรีตล้วน", "2,320 กก./ลบ.ม."), ("คอนกรีตเสริมเหล็ก", "2,400 กก./ลบ.ม."),
+               ("ไม้", "500–1,200 กก./ลบ.ม."), ("เหล็ก", "7,850 กก./ลบ.ม."))),
+    ("วัสดุมุงหลังคา", (("เมทัลชีท / สังกะสีลอน", "5–6 กก./ตร.ม."), ("กระเบื้องลอนคู่", "14 กก./ตร.ม."),
+                         ("กระเบื้องคอนกรีต", "50 กก./ตร.ม."), ("กระเบื้องดินเผา / เซรามิก", "55 กก./ตร.ม."))),
+    ("วัสดุปูผิว", (("ซีเมนต์ขัดมันหนา 2.5 ซม.", "50 กก./ตร.ม."), ("กระเบื้องปูพื้น + ปูนทราย", "100 กก./ตร.ม."),
+                     ("หินอ่อน หินแกรนิต", "150 กก./ตร.ม."), ("ฝ้าเพดาน", "15 กก./ตร.ม."))),
+    ("ผนัง", (("อิฐมอญครึ่งแผ่น ฉาบสองด้าน", "180 กก./ตร.ม."), ("อิฐมอญเต็มแผ่น ฉาบสองด้าน", "360 กก./ตร.ม."),
+              ("อิฐบล็อกหนา 7 ซม.", "120 กก./ตร.ม."), ("อิฐบล็อกหนา 9 ซม.", "160 กก./ตร.ม."),
+              ("อิฐมวลเบา", "90 กก./ตร.ม."), ("ยิปซัมโครงเหล็ก", "25 กก./ตร.ม."))),
+)
+
+
+def loads_page(bk: Book, b_: dict, data=None):
+    """น้ำหนักบรรทุก: the dead loads of the materials, the live loads by use and the wind by
+    height — and, marked ✓, the values this job uses."""
+    bk.page("น้ำหนักบรรทุก", "Loads")
+    rows = [("น้ำหนักบรรทุกคงที่ (Dead Load)", "")]
+    for head, items in LOAD_TABLE:
+        rows.append((f"  {head}", ""))
+        rows += [(f"      {a}", b) for a, b in items]
+    y = bk.table(14, 36, [100, 60], rows, 6.6, left=True)
+    tile = 0.0
+    try:
+        from core import wanic_building as B
+        tile = C.tile_weight(B.settings_of(data)) if data else 0.0
+    except Exception:                                  # noqa: BLE001
+        tile = 0.0
+    used = [("ค่าที่ใช้ในงานนี้ ✓", ""),
+            ("คอนกรีตเสริมเหล็ก", (f"{b_['concrete']:,.0f} กก./ลบ.ม.", BLUE)),
+            ("วัสดุมุงหลังคา", (f"{tile:g} กก./ตร.ม." if tile else "-", BLUE)),
+            ("วัสดุปูพื้น + ฝ้า", (f"{b_['finish']:g} กก./ตร.ม.", BLUE)),
+            ("ผนัง", (f"{b_['wall_kg_m2']:g} กก./ตร.ม. × ความสูงผนัง", BLUE)),
+            ("น้ำหนักจร พื้น", (f"{b_['ll_floor']:g} กก./ตร.ม.", BLUE)),
+            ("น้ำหนักจร หลังคา", (f"{b_['ll_roof']:g} กก./ตร.ม.", BLUE)),
+            ("แรงลม", (f"{b_['wind']:g} กก./ตร.ม.", BLUE)),
+            ("แรงลมตั้งฉากหลังคา", ("P(n) = p·2sinθ / (1 + sin²θ)", BLUE))]
+    bk.table(14, y + 6, [100, 60], used, 6.6, left=True)
+    live = [("น้ำหนักบรรทุกจร (กฎกระทรวง 2566 ข้อ 11)", "")] + \
+        [(th if len(th) < 70 else th[:68] + "…", f"{ll:,.0f} กก./ตร.ม.") for th, ll in C.LIVE_LOADS] + \
+        [("หลังคา · กันสาด/หลังคา คสล. · ดาดฟ้า", "50 · 100 · 200 กก./ตร.ม.")]
+    y2 = bk.table(185, 36, [170, 40], live, 6.6, left=True)
+    wind = [("แรงลม (กฎกระทรวง 2566 / ข้อบัญญัติ กทม.)", ""),
+            ("ส่วนของอาคารสูงไม่เกิน 10 ม.", "50–60 กก./ตร.ม."),
+            ("สูงเกิน 10 ม. ไม่เกิน 20 ม.", "80 กก./ตร.ม."),
+            ("สูงเกิน 20 ม. ไม่เกิน 40 ม.", "120 กก./ตร.ม."),
+            ("สูงเกิน 40 ม.", "160 กก./ตร.ม."),
+            ("พื้นที่โล่ง / ชายฝั่งทะเล", "เพิ่มตาม มยผ. 1311-50")]
+    bk.table(185, y2 + 6, [170, 40], wind, 6.6, left=True)
+
+
+def precast_rows(res_all, data) -> list:
+    """พื้นสำเร็จรูป: per plank slab — the span, the loads laid on it, what the maker's table must
+    give, the topping and its mesh, the bearing on the beams."""
+    from core import wanic_building as B
+    E = B.elements(data)
+    lib = E["lib"]
+    b_ = res_all["basis"]
+    out = []
+    for sl in E["slabs"]:
+        sp = lib.get(sl["mark"], {})
+        if not B.is_precast(sp):
+            continue
+        rm = sl["room"]
+        d_ = B.precast_dir(sp, rm)
+        span = float(rm["w"] if d_ == "x" else rm["d"])
+        width = float(rm["d"] if d_ == "x" else rm["w"])
+        own = float(sp.get("pc_weight") or 240.0)
+        top = float(sp.get("topping") or 0.05)
+        sup = b_["finish"] + b_["ll_floor"]
+        allow, mx = float(sp.get("pc_allow") or 0), float(sp.get("pc_span") or 0)
+        w_all = own + sup
+        M = w_all * span * span / 8                                # kg·m per metre width (service)
+        V = w_all * span / 2
+        bar = R.parse_bar(sp.get("bars") or "RB6@0.20")
+        as_min = (0.0025 if bar and bar.kind == "RB" else 0.0018) * 100 * top * 100
+        as_have = bar.area / bar.s if bar and bar.s else 0.0
+        r = max(sup / allow, span / mx) if allow and mx else 9.9
+        out.append({"mark": sl["mark"], "name": rm.get("name", ""), "floor": int(sl.get("floor", 0)),
+                    "dir": d_, "span": span, "width": width, "own": own, "top": top, "sup": sup, "allow": allow,
+                    "mx": mx, "M": M, "V": V, "bar": bar, "as_min": as_min, "as_have": as_have,
+                    "ok": r <= 1.0 and as_have >= as_min - 1e-9, "r": r})
+    return out
+
+
+def precast_page(bk: Book, res_all, data):
+    rows = precast_rows(res_all, data)
+    if not rows:
+        return
+    per = 4
+    for start in range(0, len(rows), per):
+        bk.page("พื้นสำเร็จรูป (แผ่นพื้นวางบนคาน)", f"Plank-{start // per + 1}")
+        for i, r in enumerate(rows[start:start + per]):
+            x = 12 + i * 97
+            bar = r["bar"]
+            body = [(f"{r['mark']} ชั้น {r['floor'] + 1}", "", (r["name"], BLUE)),
+                    ("ทิศวางแผ่น (พาด)", "", f"แนว {r['dir'].upper()}"),
+                    ("ช่วงพาด L", "m.", f"{r['span']:.2f}"), ("กว้าง", "m.", f"{r['width']:.2f}"),
+                    ("แผ่น + topping", "kg/m²", f"{r['own']:,.0f}"),
+                    ("topping หนา", "cm.", f"{r['top'] * 100:.0f}"),
+                    ("ปูพื้น + ฝ้า + น้ำหนักจร", "kg/m²", f"{r['sup']:,.0f}"),
+                    ("ผู้ผลิตรับรอง", "kg/m²", (f"{r['allow']:,.0f}" if r["allow"] else "ยังไม่กรอก", BLUE)),
+                    ("ช่วงพาดสูงสุด", "m.", (f"{r['mx']:.2f}" if r["mx"] else "ยังไม่กรอก", BLUE)),
+                    ("M = wL²/8 (ต่อ 1 ม.)", "kg-m", f"{r['M']:,.1f}"),
+                    ("V = wL/2 (ต่อ 1 ม.)", "kg.", f"{r['V']:,.1f}"),
+                    ("เหล็กผิวบน topping", "", (f"{bar.kind}{bar.d}@{_sp(bar.s)}" if bar and bar.s else "-", BLUE)),
+                    ("As มี / ขั้นต่ำ", "cm²/m", f"{r['as_have']:.2f} / {r['as_min']:.2f}"),
+                    ("ผล", "", ("OK" if r["ok"] else "NG", GREEN if r["ok"] else RED))]
+            yy = bk.table(x, 40, [40, 16, 32], body, 7.0, left=True)
+            bk.plain(x, yy + 3, 88, [
+                f"แผ่นพื้นรับน้ำหนักวางเพิ่ม {r['sup']:,.0f} กก./ตร.ม.",
+                (f"ผู้ผลิตรับรอง {r['allow']:,.0f} กก./ตร.ม. ที่ช่วง ≤ {r['mx']:.2f} ม." if r["allow"]
+                 else "กรอกค่าจากตารางผู้ผลิตที่ใช้จริงก่อนยื่น"),
+                "→ ผ่าน" if r["ok"] else "→ ตรวจสอบ — เลือกแผ่นที่รับได้มากขึ้น/ลดช่วงพาด"], r["ok"], 5.0)
+        bk.text(12, 238, 380, 6, "แผ่นพื้นวางพาดทางเดียวบนคาน 2 ด้าน ระยะวางบนคาน ≥ 5 ซม. · ค่ารับน้ำหนักและช่วงพาดตาม"
+                "ตารางของผู้ผลิต (มอก. 828) · topping หนา ≥ 5 ซม.", 5.0)
+        bk.text(12, 244, 380, 6, "เหล็กเสริมผิวบน topping ≥ 0.0025bt (SR24) / 0.0018bt (SD40) สองทาง · "
+                "เหล็กหนวดกุ้งยึดแผ่นกับคาน (ประกาศ มท. 2567 ข้อ 29)", 5.0)
+
+
+# ---- แบบขยาย (details) after each member's calculation -------------------------------------
+
+def section_sketch(bk: Book, x, y, w_mm, b, h, top, bot, tie, title: str, cover=0.03):
+    """A rectangular RC section ``b`` × ``h`` (m) drawn inside ``w_mm``: the stirrup, the top and the
+    bottom bars as dots, the sizes and the bars written beside it. Returns the y below it."""
+    mm, p = bk.mm, bk.p
+    sc = min(w_mm * 0.35 / max(b, 1e-3), 34.0 / max(h, 1e-3))      # mm per metre
+    bw, hh = b * sc, h * sc
+    x0, y0 = x + 4, y + 7
+    bk.text(x, y, w_mm, 6, title, 5.4, BLUE, bold=True)
+    p.setPen(QPen(INK, 1.6))
+    p.setBrush(QColor("#F3F4F6"))
+    p.drawRect(QRectF(x0 * mm, y0 * mm, bw * mm, hh * mm))
+    c = cover * sc
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(BLUE, 1.2))
+    p.drawRoundedRect(QRectF((x0 + c) * mm, (y0 + c) * mm, (bw - 2 * c) * mm, (hh - 2 * c) * mm), 0.8 * mm, 0.8 * mm)
+    p.setBrush(INK)
+    p.setPen(QPen(INK, 1))
+    for bar_, yy in ((top, y0 + c + 1.4), (bot, y0 + hh - c - 1.4)):
+        n = bar_.n if bar_ and bar_.n else 0
+        for k in range(n):
+            xx = x0 + c + 1.4 + (bw - 2 * c - 2.8) * (k / (n - 1) if n > 1 else 0.5)
+            p.drawEllipse(QPointF(xx * mm, yy * mm), 0.9 * mm, 0.9 * mm)
+    p.setBrush(Qt.NoBrush)
+    tx = x0 + bw + 3
+    lab = lambda br: f"{br.n}-{br.kind}{br.d}" if br and br.n else "-"     # noqa: E731
+    bk.text(tx, y0 - 1, w_mm - bw - 7, 6, f"{b * 100:.0f}×{h * 100:.0f} ซม.", 5.0)
+    bk.text(tx, y0 + 5, w_mm - bw - 7, 6, f"บน {lab(top)}", 5.0)
+    bk.text(tx, y0 + 11, w_mm - bw - 7, 6, f"ล่าง {lab(bot)}", 5.0)
+    if tie:
+        bk.text(tx, y0 + 17, w_mm - bw - 7, 6, f"ปลอก {tie.kind}{tie.d}@{_sp(tie.s)}", 5.0)
+    return y0 + hh + 3
+
+
+def column_sketch(bk: Book, x, y, w_mm, b, h, main, tie, title: str, cover=0.03):
+    """A column section: the ties and the bars round the perimeter."""
+    mm, p = bk.mm, bk.p
+    sc = min(30.0 / max(b, 1e-3), 30.0 / max(h, 1e-3))
+    bw, hh = b * sc, h * sc
+    x0, y0 = x + 4, y + 7
+    bk.text(x, y, w_mm, 6, title, 5.4, BLUE, bold=True)
+    p.setPen(QPen(INK, 1.6))
+    p.setBrush(QColor("#F3F4F6"))
+    p.drawRect(QRectF(x0 * mm, y0 * mm, bw * mm, hh * mm))
+    c = cover * sc
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(BLUE, 1.2))
+    p.drawRect(QRectF((x0 + c) * mm, (y0 + c) * mm, (bw - 2 * c) * mm, (hh - 2 * c) * mm))
+    n = main.n if main and main.n else 4
+    # bars round the tie: four corners, the rest shared along the long sides then the short ones
+    pts = []
+    ix0, iy0, ix1, iy1 = x0 + c + 1.2, y0 + c + 1.2, x0 + bw - c - 1.2, y0 + hh - c - 1.2
+    per_side = max(n - 4, 0)
+    pts += [(ix0, iy0), (ix1, iy0), (ix0, iy1), (ix1, iy1)]
+    along = [(ix0 + (ix1 - ix0) * k / (per_side // 2 + 1), yy) for yy in (iy0, iy1)
+             for k in range(1, per_side // 2 + 1)]
+    pts += along[:per_side]
+    p.setBrush(INK)
+    p.setPen(QPen(INK, 1))
+    for px_, py_ in pts[:max(n, 4)]:
+        p.drawEllipse(QPointF(px_ * mm, py_ * mm), 0.9 * mm, 0.9 * mm)
+    p.setBrush(Qt.NoBrush)
+    tx = x0 + bw + 3
+    bk.text(tx, y0 - 1, w_mm - bw - 7, 6, f"{b * 100:.0f}×{h * 100:.0f} ซม.", 5.0)
+    bk.text(tx, y0 + 5, w_mm - bw - 7, 6, f"{main.n}-{main.kind}{main.d}" if main else "-", 5.0)
+    if tie:
+        bk.text(tx, y0 + 11, w_mm - bw - 7, 6, f"ปลอก {tie.kind}{tie.d}@{_sp(tie.s)}", 5.0)
+    return y0 + hh + 3
+
+
+def footing_sketch(bk: Book, x, y, w_mm, f: dict, c: float, title: str):
+    """A footing: the plan with its mat and the stub, and the section with the depth."""
+    mm, p = bk.mm, bk.p
+    W, L, t = float(f.get("w", 1)), float(f.get("l", 1)), float(f.get("t", 0.3))
+    bar = R.parse_bar(f.get("bars"))
+    sc = min(36.0 / max(W, 1e-3), 36.0 / max(L, 1e-3))
+    x0, y0 = x + 4, y + 7
+    bk.text(x, y, w_mm, 6, title, 5.4, BLUE, bold=True)
+    p.setPen(QPen(INK, 1.4))
+    p.drawRect(QRectF(x0 * mm, y0 * mm, W * sc * mm, L * sc * mm))
+    p.setPen(QPen(BLUE, 0.8))
+    n = R.mesh_count(min(W, L), bar.s) if bar and bar.s else 5
+    for k in range(n):
+        f_ = (k + 0.5) / n
+        p.drawLine(QPointF((x0 + 1.5) * mm, (y0 + L * sc * f_) * mm), QPointF((x0 + W * sc - 1.5) * mm, (y0 + L * sc * f_) * mm))
+        p.drawLine(QPointF((x0 + W * sc * f_) * mm, (y0 + 1.5) * mm), QPointF((x0 + W * sc * f_) * mm, (y0 + L * sc - 1.5) * mm))
+    p.setPen(QPen(INK, 1.2, Qt.DashLine))
+    cc = c * sc
+    p.drawRect(QRectF((x0 + (W * sc - cc) / 2) * mm, (y0 + (L * sc - cc) / 2) * mm, cc * mm, cc * mm))
+    bk.text(x0, y0 + L * sc + 1, W * sc, 5, f"{W:.2f}", 4.8, align=Qt.AlignCenter)
+    # the section beside the plan
+    sx = x0 + W * sc + 6
+    sw = max(w_mm - W * sc - 12, 20)
+    ss = sw / max(W, 1e-3)
+    ty = y0 + 18
+    p.setPen(QPen(INK, 1.4))
+    p.setBrush(QColor("#F3F4F6"))
+    p.drawRect(QRectF(sx * mm, ty * mm, sw * mm, t * ss * mm))
+    p.drawRect(QRectF((sx + sw / 2 - c * ss / 2) * mm, (ty - 16) * mm, c * ss * mm, 16 * mm))
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(BLUE, 1.2))
+    cv = 0.075 * ss
+    yb = ty + t * ss - cv
+    p.drawPolyline(QPolygonF([QPointF((sx + cv) * mm, (yb - t * ss * 0.4) * mm), QPointF((sx + cv) * mm, yb * mm),
+                              QPointF((sx + sw - cv) * mm, yb * mm),
+                              QPointF((sx + sw - cv) * mm, (yb - t * ss * 0.4) * mm)]))
+    bk.text(sx, ty + t * ss + 1, sw, 5, f"หนา {t * 100:.0f} ซม. · {bar.kind}{bar.d}@{_sp(bar.s)} สองทาง"
+            if bar and bar.s else f"หนา {t * 100:.0f} ซม.", 4.6, align=Qt.AlignCenter)
+    return y0 + max(L * sc, 30) + 8
+
+
+def detail_page(bk: Book, kind: str, data, res_all):
+    """แบบขยาย after a chapter: one sketch per mark — the columns (section), the footings (plan and
+    section) or the slabs (the strip with its bars), the way a permit book closes each member."""
+    from core import wanic_building as B
+    E = B.elements(data)
+    lib = E["lib"]
+    items = []
+    if kind == "column":
+        seen = {}
+        for c in res_all.get("cards") or []:
+            seen.setdefault(c["mark"], c["spec"])
+        items = sorted(seen.items())
+        title = "แบบขยายเสา"
+    elif kind == "footing":
+        seen = {}
+        stumps = {(round(s["x"], 3), round(s["y"], 3)): s["mark"] for s in E["stumps"]}
+        for f in E["footings"]:
+            st = lib.get(stumps.get((round(f["x"], 3), round(f["y"], 3))), {})
+            seen.setdefault(f["mark"], (lib.get(f["mark"], {}), float(st.get("b", 0.2) or 0.2)))
+        items = sorted(seen.items())
+        title = "แบบขยายฐานราก"
+    else:
+        seen = {}
+        for sl in E["slabs"]:
+            sp = lib.get(sl["mark"], {})
+            if B.is_precast(sp):
+                continue
+            seen.setdefault(sl["mark"], sp)
+        items = sorted(seen.items())
+        title = "แบบขยายพื้น"
+    if not items:
+        return
+    per = 8 if kind != "footing" else 6
+    for start in range(0, len(items), per):
+        bk.page(title, f"Detail-{kind}-{start // per + 1}")
+        for i, (mark, spec) in enumerate(items[start:start + per]):
+            cols = 4 if kind != "footing" else 3
+            x = 14 + (i % cols) * (380 / cols)
+            y = 40 + (i // cols) * (110 if kind == "footing" else 100)
+            if kind == "column":
+                column_sketch(bk, x, y, 380 / cols - 6, float(spec.get("b", 0.2)), float(spec.get("h", 0.2)),
+                              R.parse_bar(spec.get("main")), R.parse_bar(spec.get("tie")), f"{mark}")
+            elif kind == "footing":
+                sp, c = spec
+                footing_sketch(bk, x, y, 380 / cols - 6, sp, c, f"{mark}")
+            else:
+                t = float(spec.get("t", 0.10))
+                bar = R.parse_bar(spec.get("bars"))
+                mm, p = bk.mm, bk.p
+                bk.text(x, y, 90, 6, f"{mark}", 5.4, BLUE, bold=True)
+                L_ = 70.0
+                hh = max(t * 120, 8)
+                p.setPen(QPen(INK, 1.4))
+                p.setBrush(QColor("#F3F4F6"))
+                p.drawRect(QRectF((x + 4) * mm, (y + 10) * mm, L_ * mm, hh * mm))
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(BLUE, 1.2))
+                yb = y + 10 + hh - 2.5
+                p.drawLine(QPointF((x + 6) * mm, yb * mm), QPointF((x + 2 + L_) * mm, yb * mm))
+                for xx in (x + 4, x + 4 + L_ * 0.75):               # top bars over the supports, ¼ span
+                    p.drawLine(QPointF(xx * mm, (y + 12.5) * mm), QPointF((xx + L_ * 0.25) * mm, (y + 12.5) * mm))
+                lab = f"{bar.kind}{bar.d}@{_sp(bar.s)}" if bar and bar.s else "-"
+                bk.text(x + 4, y + 11 + hh, L_, 6, f"หนา {t * 100:.0f} ซม. · ล่าง {lab} สองทาง · บน {lab} ยาว L/4", 4.8)
+        bk.text(12, 262, 380, 6, "ระยะหุ้ม: คาน เสา 3 ซม. · พื้น 2.5 ซม. · ฐานราก 7.5 ซม. · ต่อทาบเหล็ก ≥ 40D", 5.0)
+
+
 def _span_rows(res, i, b_, fc):
     """The table of one span: moments, steel, shear, stirrups."""
     spec = res.spec
@@ -662,6 +1012,13 @@ def beam_pages(bk: Book, res_all, b_, fc, n_floors: int = 0):
                     GREEN if ok else RED)
             bottom = max(bottom, y_ok + 6)
             x += 128
+        # แบบขยายคาน: the section at the support (A-A) and at mid-span (B-B), beside the diagrams
+        sp_ = res.spec or {}
+        top_, bot_, st_ = R.parse_bar(sp_.get("top")), R.parse_bar(sp_.get("bot")), R.parse_bar(sp_.get("stir"))
+        bb_, hb_ = float(sp_.get("b", 0.2)), float(sp_.get("h", 0.4))
+        bk.text(336, 34, 60, 6, f"แบบขยายคาน {res.mark}", 5.6, bold=True)
+        section_sketch(bk, 336, 40, 60, bb_, hb_, top_, bot_, st_, "Section A-A (หัวเสา)")
+        section_sketch(bk, 336, 84, 60, bb_, hb_, top_, bot_, st_, "Section B-B (กลางช่วง)")
         lines, ok_all = beam_plain(res)
         bk.text(272, 133, 124, 6, "อธิบายง่าย: แรงที่กระทำ เทียบกับ แรงที่รับได้", 5.6, bold=True)
         y_p = bk.plain(272, 140, 124, lines + [m.plain_text()], ok_all and m.ok, 4.9)
@@ -1056,7 +1413,9 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     cover(bk, res_all)
     if starts is not None:
         contents_page(bk, starts)
+    designer_page(bk, data, b_)
     basis_page(bk, b_)
+    loads_page(bk, b_, data)
     standards_page(bk)
     # 1 roof: the roof members, the truss, the purlins, the steel frame
     chapter("roof")
@@ -1081,6 +1440,8 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     # 2 slabs and stairs
     chapter("slab")
     CC.slab_pages(bk, res_all, data, critical)
+    precast_page(bk, res_all, data)
+    detail_page(bk, "slab", data, res_all)
     behaviour_pages(bk, [m for m in res_all["members"] if m.group == "slab"], "พฤติกรรมแรง — พื้น", "SlabLoad")
     if (data or {}).get("flatslab"):
         from core import wanic_flatslab as FS
@@ -1101,8 +1462,10 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
         list_page(bk, "คานอิสระ คานยื่น และพื้นที่แบ่งด้วยคานอิสระ", "Free", free_ms)
     chapter("column")
     column_pages(bk, res_all, b_, fc)
+    detail_page(bk, "column", data, res_all)
     chapter("footing")
     CC.footing_pages(bk, res_all, data, critical)
+    detail_page(bk, "footing", data, res_all)
     behaviour_pages(bk, [m for m in res_all["members"] if m.group == "footing"], "พฤติกรรมแรง — ฐานราก",
                     "FootLoad")
     chapter("pile")

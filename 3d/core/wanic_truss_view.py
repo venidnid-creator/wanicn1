@@ -291,7 +291,8 @@ class TrussDialog(QDialog):
         from core import wanic_calc as C
         from core.wanic_calc_book import Book
         b_ = C.basis(self.data)
-        bk = Book(path, {k: b_.get(k, "") for k in ("project", "owner", "place", "engineer", "qualification")})
+        from core.wanic_calc import INFO_KEYS
+        bk = Book(path, {k: b_.get(k, "") for k in INFO_KEYS})
         truss_pages(bk, self.params(), self.d)
         bk.close()
         self.info.append(f"\nบันทึกแล้ว: {path}")

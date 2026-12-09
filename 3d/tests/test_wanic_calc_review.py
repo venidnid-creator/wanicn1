@@ -2,6 +2,7 @@
 """A user's review, 9 Dec «รายการคำนวณยังไม่ค่อยถูก … ต้องเชคดีๆ»: the checks the calculation was missing."""
 import math
 
+from core import wanic_building as B
 from core import wanic_calc as C
 from core import wanic_rc as R
 
@@ -124,3 +125,49 @@ def test_a_free_beam_slab_is_not_counted_twice():
 def test_lipped_channel_from_the_table():
     s = C.section("C 75×45×15×2.3")
     assert s["table"] and abs(s["S"] - 9.32e-6) < 1e-12 and abs(s["kg_m"] - 3.08) < 1e-9
+
+
+# ---- 9 Dec: the seven items from the reference calc book (ตรวจรายการคำนวณตัวอย่าง) ----
+
+def test_purlin_bends_both_axes_and_takes_the_wind_across_the_slope():
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 3.0], 2)
+    res = C.analyse(d)
+    pur = next(m for m in res["members"] if m.group == "roof" and m.name.startswith("แป ")
+               and "แรงยก" not in m.name)
+    assert "My" in pur.demand and "แกนรอง" in pur.demand and "P(n)" in pur.note
+    raf = next(m for m in res["members"] if m.group == "roof" and m.name.startswith("จันทัน ")
+               and "แรงยก" not in m.name)
+    assert "P(n)" in raf.note and "My" not in raf.demand
+
+
+def test_a_section_knows_its_weak_axis_and_its_deep_way():
+    c = C.section("C 100×50×20×2.3")
+    assert 5.5e-6 < c["Sy"] < 7.0e-6                      # JIS Zy 6.06 cm³
+    box = C.section("▭ 100×50×2.3")
+    assert box["S"] > box["Sy"] and 15e-6 < box["S"] < 19e-6
+
+
+def test_footing_bond_and_anchorage_like_the_reference():
+    from core import wanic_rc as R
+    b_ = C.basis({"calc": {"method": "WSD", "fc": 173.0, "fy_db": 4000.0}})
+    bd = C.bond(R.parse_bar("DB12@0.25"), b_, 173.0, 2815.12, 0.20, 3, 0.40 - 0.075)
+    assert abs(bd["u"] - 35.0) < 1e-9 and abs(bd["ld"] - 14.57) < 0.01      # the reference F1
+    assert bd["r"] < 1.0 and not bd["hook"]
+
+
+def test_the_book_has_the_designer_the_loads_the_details(tmp_path):
+    import subprocess
+    from core import wanic_rc as R
+    from core.wanic_calc_book import make_book
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 3.0], 2)
+    d.setdefault("calc", {}).update(owner="เจ้าของ", phone="0999", license_no="ภย.1")
+    info = {k: C.basis(d).get(k, "") for k in C.INFO_KEYS}
+    out = tmp_path / "b.pdf"
+    make_book(C.analyse(d), d, out, info)
+    txt = subprocess.run(["pdftotext", str(out), "-"], capture_output=True, text=True).stdout
+    for tag in ("Info (", "Loads (", "Detail-column-1", "Detail-footing-1", "Detail-slab-1"):
+        assert tag in txt
+    assert "Tel. : 0999" in txt and "ภย.1" in txt and "Section A-A" in txt

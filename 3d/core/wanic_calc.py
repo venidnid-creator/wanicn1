@@ -63,7 +63,12 @@ DEFAULTS = {
     # the booklet's signature (editable in «ค่าที่ใช้ออกแบบ…»)
     "engineer": "นายเวนิช ธัมมะวงษ์", "qualification": "วิศวกรสำรวจ",
     "project": "", "owner": "", "place": "",
+    # หน้าข้อมูลผู้ออกแบบ + หัวกระดาษทุกหน้า (ตรวจรายการคำนวณตัวอย่าง 9 Dec)
+    "license": "", "license_no": "", "education": "", "phone": "", "contact": "",
 }
+#: what the calc book prints about the job and the designer (cover, header, the designer page)
+INFO_KEYS = ("project", "owner", "place", "engineer", "qualification", "license", "license_no", "education",
+             "phone", "contact")
 
 
 #: ชุดค่ามาตรฐาน (preset) of the design basis
@@ -209,36 +214,51 @@ def section(label: str) -> dict:
     outer, holes = P.profile_outline(fam, prm)
 
     def props(poly):
-        a = cx = cy = ixx = 0.0
+        a = cx = cy = ixx = iyy = 0.0
         n = len(poly)
         for i in range(n):
             x0, y0 = poly[i]
             x1, y1 = poly[(i + 1) % n]
             cr = x0 * y1 - x1 * y0
             a += cr
+            cx += (x0 + x1) * cr
             cy += (y0 + y1) * cr
             ixx += (y0 * y0 + y0 * y1 + y1 * y1) * cr
+            iyy += (x0 * x0 + x0 * x1 + x1 * x1) * cr
         a /= 2.0
-        return a, cy / 6.0, ixx / 12.0
-    A = Sy = Ixx = 0.0
+        return a, cx / 6.0, cy / 6.0, ixx / 12.0, iyy / 12.0
+    A = Sx_ = Sy = Ixx = Iyy = 0.0
     for poly, sg in [(outer, 1)] + [(h, 1) for h in holes]:
-        a, sy, ix = props(poly)
+        a, sx, sy, ix, iy = props(poly)
         A += a
+        Sx_ += sx
         Sy += sy
         Ixx += ix
+        Iyy += iy
     A = abs(A)
     yc = Sy / A if A else 0.0
+    xc = Sx_ / A if A else 0.0
     Ixx = abs(Ixx) - A * yc * yc
+    Iyy = abs(Iyy) - A * xc * xc
     ys = [y for _, y in outer]
+    xs = [x for x, _ in outer]
     c = max(max(ys) - yc, yc - min(ys)) or 1e-6
+    cxw = max(max(xs) - xc, xc - min(xs)) or 1e-6
+    # the weak axis (แรงดัดแกนรอง: the slope-wise share of the load on a purlin) — the smaller section
+    # modulus, at the far fibre (the lips of a channel)
+    Iw, Sw = abs(Iyy), abs(Iyy) / cxw
+    Is, Ss = abs(Ixx), abs(Ixx) / c
+    if Iw > Is:                                   # an outline drawn lying down (□ 100×50): the deep way is strong
+        Is, Ss, Iw, Sw = Iw, Sw, Is, Ss
     timber = B.is_timber(label)
     tab = STEEL_TABLE.get(" ".join(label.replace("x", "×").split()))
     if tab and not timber:                        # the maker's table (round corners) over the outline
         a_, i_, z_, kg_ = tab
+        k_ = a_ * 1e-4 / A if A else 1.0          # the weak axis from the outline, scaled to the table's area
         return {"A": a_ * 1e-4, "I": i_ * 1e-8, "S": z_ * 1e-6, "kg_m": kg_, "timber": False, "label": label,
-                "table": True}
-    return {"A": A, "I": abs(Ixx), "S": abs(Ixx) / c, "kg_m": A * (800.0 if timber else 7850.0),
-            "timber": timber, "label": label}
+                "table": True, "Iy": Iw * k_, "Sy": Sw * k_}
+    return {"A": A, "I": Is, "S": Ss, "kg_m": A * (800.0 if timber else 7850.0),
+            "timber": timber, "label": label, "Iy": Iw, "Sy": Sw}
 
 
 #: มอก. 1228 / JIS G 3350 light lipped channels (A cm², Ix cm⁴, Zx cm³, kg/m) — the outline of square
@@ -537,9 +557,46 @@ def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float) -> dict
     V2 = qu * max(A - (c + d) ** 2, 0.0)
     # punching: SDM φ 1.06 √fc′ (2 × 0.53) · WSD 0.53 √fc′ (วสท. WSD, not 2 × 0.29)
     Vc2 = ph * (1.06 if b_["method"] == "SDM" else 0.53) * math.sqrt(fc) * b0 * 100 * d * 100
-    r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 else 9.9, need / nbar if nbar else 9.9)
+    # การยึดเหนี่ยวและระยะฝัง (ตรวจรายการคำนวณตัวอย่าง 9 Dec): the bars must hold the force at the column face
+    # (a cap on piles is a strut-and-tie block checked by the pile design — the spread footing only)
+    bd = bond(bar, b_, fc, qu * min(w, l) * arm, d, nbar, arm - R.COVER["footing"]) \
+        if not int(float(spec.get("piles") or 0)) else bond(None, b_, fc, 0.0, d, 0, 0.0)
+    r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 else 9.9, need / nbar if nbar else 9.9, bd["r"])
     return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
-            "bar": bar, "d": d, "r": r}
+            "bar": bar, "d": d, "r": r, "bond": bd}
+
+
+def bond(bar, b_: dict, fc: float, V: float, d: float, n: int, avail: float) -> dict:
+    """Bond and anchorage of a footing's (or a cantilever's) bars. ``V`` the shear at the column face (kg,
+    factored in SDM), ``d`` m, ``n`` bars across, ``avail`` m from the face to the bar's end.
+
+    WSD (ข้อบัญญัติ กทม. 2522 / วสท. WSD): u = 3.23√fc′/D ≤ 35 ksc for deformed bars (1.72√fc′/D ≤ 11 plain);
+    Σo ≥ V/(u·j·d); ld = D·fs/(4u).  SDM (วสท. 011008 / ACI 318): flexural bond is not checked;
+    ld = 0.06·Ab·fy/√fc′ ≥ 0.0057·D·fy (cm).  A bar too short to develop straight gets a 90° hook,
+    which adds 12D of tail (the drawings bend the mat's ends up)."""
+    if bar is None or not bar.d or n <= 0:
+        return {"u": 0.0, "so_need": 0.0, "so_have": 0.0, "ld": 0.0, "avail": avail, "hook": False, "r": 0.0}
+    D = bar.d / 10.0                                              # cm
+    sq = math.sqrt(fc)
+    plain = bar.kind == "RB"
+    if b_["method"] == "SDM":
+        fy = fy_of(bar, b_)
+        ld = max(0.06 * bar.area * fy / sq, 0.0057 * D * fy)
+        u = so_need = 0.0
+        so_have = n * math.pi * D
+        r_b = 0.0
+    else:
+        fs = fs_of(bar, b_)
+        u = min(1.72 * sq / D, 11.0) if plain else min(3.23 * sq / D, 35.0)
+        so_need = V / (u * 0.875 * d * 100) if u and d > 0 else 0.0
+        so_have = n * math.pi * D
+        ld = D * fs / (4 * u) if u else 0.0
+        r_b = so_need / so_have if so_have else 9.9
+    av = avail * 100
+    hook = ld > av
+    r_l = ld / (av + (12 * D if hook else 0.0)) if av > 0 else 9.9
+    return {"u": u, "so_need": so_need, "so_have": so_have, "ld": ld, "avail": av, "hook": hook,
+            "r": max(r_b, r_l)}
 
 
 def column_capacity(spec: dict, b_: dict, fc: float) -> float:
@@ -827,21 +884,39 @@ def roof_checks(data, b_, out):
         if key == "rafter":
             # wall plate → strut (half way) → ridge: the longer of the two bays
             span = (half / 2) / cosp if s.get("struts", True) else half / cosp
-        w = q_slope * trib + sec["kg_m"]                       # kg/m along the member (service)
-        res = _simple(span, w)
-        M = res.Mmax
+        w = q_slope * trib + sec["kg_m"]                       # kg/m along the member (service), gravity
+        # the gravity load split on the slope (ตรวจรายการคำนวณตัวอย่าง 9 Dec): w·cosθ across the slope
+        # bends the strong axis, w·sinθ down the slope bends a purlin's weak axis (Wx / Wy, fbx/Fb + fby/Fb);
+        # a rafter is held sideways by the purlins, so only its strong axis bends.
+        sinp = math.sin(pitch)
+        wn, wt = w * cosp, w * sinp
+        # the wind pressing on the slope, ข้อบัญญัติ กทม. 2522: P(n) = p·2sinθ / (1 + sin²θ), added across
+        # the slope (D + L + W, ASD with the one-third increase for wind)
+        pn = b_["wind"] * 2 * sinp / (1 + sinp * sinp)
+        wn_w = wn + pn * trib
         fb = b_["fb_timber"] if sec["timber"] else 0.60 * b_["fy_steel"]
         cap = fb * 1e4 * sec["S"]                              # kg·m
+        capy = fb * 1e4 * sec.get("Sy", sec["S"])
+        weak = key == "purlin"
+        My = wt * span * span / 8 if weak else 0.0
+        r_g = (wn * span * span / 8) / cap + (My / capy if capy and weak else 0.0)
+        r_w = ((wn_w * span * span / 8) / cap + (My / capy if capy and weak else 0.0)) / (4.0 / 3.0)
+        w_gov = wn_w if r_w > r_g else wn
+        res = _simple(span, w_gov)
+        M = res.Mmax
         Ei = b_["e_timber"] if sec["timber"] else E
-        defl = 5 * w * span ** 4 / (384 * Ei * 1e4 * sec["I"]) if sec["I"] else 1e9
+        defl = 5 * wn_w * span ** 4 / (384 * Ei * 1e4 * sec["I"]) if sec["I"] else 1e9
         lim = span / b_["defl"]
-        r_m = M / cap if cap else 9.9
+        r_m = max(r_g, r_w) if cap else 9.9
         r = max(r_m, defl / lim if lim else 0.0)
         res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (defl, lim)}
+        biax = (f" · My = {My:,.1f} กก.-ม. (แกนรอง, w·sinθ {wt:,.1f} กก./ม.)" if weak else "")
         out.append(Member("roof", f"{th} {s[key]}",
-                          f"M = {M:,.1f} กก.-ม. · แอ่น {defl * 1000:.1f} มม. (ช่วง {span:.2f} ม.)",
-                          f"Ma = {cap:,.1f} กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{b_['defl']:g})",
-                          r, f"น้ำหนัก {w:,.1f} กก./ม. (ASD)", res,
+                          f"Mx = {M:,.1f} กก.-ม.{biax} · แอ่น {defl * 1000:.1f} มม. (ช่วง {span:.2f} ม.)",
+                          f"Ma = Fb·Sx {cap:,.1f}" + (f" · Fb·Sy {capy:,.1f}" if weak else "")
+                          + f" กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{b_['defl']:g})",
+                          r, f"น้ำหนัก {w:,.1f} กก./ม. (ASD) · w·cosθ {wn:,.1f} + ลมกด P(n) {pn:,.1f} กก./ตร.ม. "
+                             f"× {trib:.2f} ม. · D+L {r_g:.2f} / D+L+W {r_w:.2f} (เพิ่ม ⅓)", res,
                           qty=w / trib if trib else 0.0, qty_unit="กก./ตร.ม. ของหลังคา"))
         out[-1].strength = r_m
         # D + W: the wind's suction on the slope (Cp 0.7) less the covering's

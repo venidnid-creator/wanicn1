@@ -94,6 +94,7 @@ def footing_rows(res_all, data, critical=False) -> list:
         bar, d = fs_["bar"], fs_["d"]
         Mu, As, need, nbar = fs_["Mu"], fs_["As"], fs_["need"], fs_["nbar"]
         V1, Vc1, V2, Vc2 = fs_["V1"], fs_["Vc1"], fs_["V2"], fs_["Vc2"]
+        bd = fs_.get("bond") or {}
         if f.get("nodes"):                            # ฐานรากร่วม: the beam along the two columns
             from core import wanic_combined as CF
             (ax_, ay_), (bx_, by_) = f["nodes"]
@@ -110,6 +111,7 @@ def footing_rows(res_all, data, critical=False) -> list:
             nbar = R.mesh_count(wide, bar.s) if bar and bar.s else need
             V1, Vc1, V2, Vc2 = ck["V1"], ck["Vc1"], ck["V2"], ck["Vc2"]
             k = (ax_, ay_)
+            bd = {}
         piles = int(sp.get("piles") or 0)
         from core import wanic_pile as PL
         pcap = PL.cap_of(sp, data, b_)
@@ -117,8 +119,9 @@ def footing_rows(res_all, data, critical=False) -> list:
         out.append({"pcap": pcap, "ptype": PL.type_of_spec(sp), "mark": f["mark"], "x": f["x"], "y": f["y"], "w": w, "l": l, "t": t, "depth": depth,
                     "P": P, "q": q, "soil": b_["soil"] * 1000, "cap": cap, "piles": piles, "stump": stumps.get(k, "-"),
                     "c": c, "Mu": Mu, "As": As, "bar": bar, "nbar": nbar, "need": need, "V1": V1, "Vc1": Vc1,
-                    "V2": V2, "Vc2": Vc2,
-                    "ok": (P + self_w) <= cap and V1 <= Vc1 and V2 <= Vc2 and nbar >= need})
+                    "V2": V2, "Vc2": Vc2, "bond": bd,
+                    "ok": (P + self_w) <= cap and V1 <= Vc1 and V2 <= Vc2 and nbar >= need
+                    and bd.get("r", 0.0) <= 1.0 + 1e-9})
     if critical:
         best = {}
         for r in out:
@@ -158,6 +161,12 @@ def footing_pages(bk, res_all, data, critical=False):
                     ("φVc ทางเดียว", "kg.", f"{r['Vc1']:,.0f}"),
                     ("เฉือนทะลุ Vu", "kg.", f"{r['V2']:,.0f}"),
                     ("φVc ทะลุ", "kg.", f"{r['Vc2']:,.0f}")]
+            bd = r.get("bond") or {}
+            if bd.get("ld"):
+                if bd.get("u"):
+                    body.append(("ยึดเหนี่ยว Σo ต้องการ/มี", "cm.", f"{bd['so_need']:.2f} / {bd['so_have']:.2f}"))
+                body.append(("ระยะฝัง ld / มี", "cm.", f"{bd['ld']:.1f} / {bd['avail']:.1f}"
+                             + (" +ขอ" if bd.get("hook") else "")))
             bk.table(x, yy + 2, [34, 18, 36], body, 7.0, left=True)
             bk.text(x, yy + 4 + len(body) * 7.0, 86, 6, f"Grid ({r['x']:.2f}, {r['y']:.2f})", 5.2)
             shear = max(r["V1"] / r["Vc1"] if r["Vc1"] else 0.0, r["V2"] / r["Vc2"] if r["Vc2"] else 0.0)
@@ -172,6 +181,8 @@ def footing_pages(bk, res_all, data, critical=False):
                 r["ok"], 5.0)
         bk.text(12, 238, 290, 6, "อ้างอิง วสท. 011008 / ACI 318: แรงดันดินจากน้ำหนักใช้งาน · โมเมนต์ที่ผิวตอม่อ · φVc ทางเดียว = φ0.53√fc′bd", 5.0)
         bk.text(12, 244, 290, 6, "เฉือนทางเดียวที่ระยะ d · เฉือนทะลุที่ d/2 รอบตอม่อ φVc = φ1.06√fc′b0d (WSD 0.53√fc′b0d) · As ≥ 0.0018bt", 5.0)
+        bk.text(12, 250, 380, 6, "ยึดเหนี่ยว (WSD) u = 3.23√fc′/D ≤ 35 ksc · Σo ≥ V/(u·j·d) · ระยะฝัง ld = D·fs/4u "
+                "(SDM ld = 0.06Ab·fy/√fc′ ≥ 0.0057D·fy) · ฝังไม่พอให้งอขอ 90° (+12D)", 5.0)
 
 
 # ---- slabs ---------------------------------------------------------------------------

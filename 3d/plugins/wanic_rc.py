@@ -970,7 +970,9 @@ class RCPanel(QWidget):
         from PySide6.QtWidgets import QLineEdit
         texts = {}
         for key, th in (("project", "โครงการ"), ("owner", "เจ้าของ"), ("place", "สถานที่"),
-                        ("engineer", "ผู้คำนวณ (ลงนาม)"), ("qualification", "คุณวุฒิ / เลขทะเบียน")):
+                        ("engineer", "ผู้คำนวณ (ลงนาม)"), ("qualification", "คุณวุฒิ / ตำแหน่ง"),
+                        ("license", "ระดับใบอนุญาต (ภาคี/สามัญ/วุฒิ)"), ("license_no", "เลขทะเบียน กว."),
+                        ("education", "การศึกษา"), ("phone", "โทรศัพท์"), ("contact", "ติดต่อ (Line/อีเมล)")):
             ed = QLineEdit(str(b_.get(key, "") or ""))
             texts[key] = ed
             form.addRow(th, ed)
@@ -1344,7 +1346,8 @@ class RCPanel(QWidget):
             return
         d = self.data()
         b_ = C.basis(d)
-        info = {k: b_.get(k, "") for k in ("project", "owner", "place", "engineer", "qualification")}
+        from core.wanic_calc import INFO_KEYS
+        info = {k: b_.get(k, "") for k in INFO_KEYS}
         crit = QMessageBox.question(
             self, "รูปเล่มรายการคำนวณ",
             "พิมพ์เฉพาะชิ้นส่วนที่รับน้ำหนักมากที่สุดของแต่ละเบอร์ (คาน เสา พื้น ฐานราก)?\n"
