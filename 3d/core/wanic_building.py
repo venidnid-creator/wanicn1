@@ -4751,7 +4751,7 @@ def _roof_lines_of(data, s, top, nfl):
             out["skin"] += kept[i]
         for k in ("eave", "barge"):
             for a, b in part[k]:
-                out[k] += RC.clip_segment(a, b, i, roofs) if many \
+                out[k] += RC.clip_segment(a, b, i, roofs, edge=True) if many \
                     else [[a, b]]
         for a, b in part.get("skirt_hip") or []:     # two skirts meet on one hip: one member, one cap
             key_ = tuple(round(v, 3) for v in a + b)
@@ -7528,7 +7528,7 @@ def build(data, parts=("structure", "roof")):
         if mg:
             count["facade"] = len(mg)
         from core import wanic_carport as CP               # โรงจอดรถแยกจากตัวอาคาร (when chosen)
-        cg = CP.members(data)
+        cg = CP.members(data) + CP.ramp_members(data)    # + ทางลาดรถขึ้น (owner, 9 Dec)
         groups += cg
         if cg:
             count["carport"] = len(cg)

@@ -1395,6 +1395,13 @@ def compute(data, gate: bool = False) -> dict:
                      basis=f"ยาวรวม {m_:.2f} ม. × {S.REBAR_KG_M[size]} กก./ม.", ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
         bill.add(g, f"{tag}: {CP.MESH_TEXT} พื้น", cq["mesh"], "ตร.ม.", waste=5.0, mat_key=CP.MESH_TEXT,
                  only="mat", basis="พื้นที่พื้นทั้งแผ่น", note="ค่าแรงรวมในงานเทคอนกรีตพื้น")
+    # ทางลาดรถขึ้น (owner, 9 Dec «ให้มีสโลบ ทางรถขึ้นไปจอดด้วย»): the wedges the 3-D draws (wanic_carport.ramps)
+    for r_ in CP.ramps(data):
+        own = CP.layout(data) is not None and r_["rise"] == CP.SLAB_T and r_["side"] == "front" \
+            and abs(r_["x0"] - CP.layout(data)["x0"]) < 1e-6
+        tag_ = f"โรงจอดรถ {CP.layout(data)['cars']} คัน: " if own else ""
+        concrete("external", f"{tag_}{CP.RAMP_TEXT}", r_["edge"] * r_["len"] * r_["rise"] / 2,
+                 f"{r_['edge']:.2f} × {r_['len']:.2f} × {r_['rise']:.2f} ม. ÷ 2 (ลาด 1 : {CP.RAMP_RUN:g})")
     # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov) — the studs the 3-D and the calculation use
     studs = B.gable_studs(data)
     if studs:

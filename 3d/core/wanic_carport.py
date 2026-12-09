@@ -56,6 +56,11 @@ FASCIA_TEXT = "เชิงชายโรงจอดรถ แผ่นไฟ�
 SLAT_TEXT = "ผนังระแนงไม้เทียม (ไฟเบอร์ซีเมนต์ลายไม้) 0.10 ม. เว้นร่อง 3 ซม. ด้านหลังโรงจอดรถ พร้อมโครงคร่าว"
 MESH_TEXT = "ตะแกรงเหล็กสำเร็จรูป (Wire Mesh) Ø 4 มม. @ 0.20 ม."
 STOP_TEXT = "กันล้อคอนกรีตสำเร็จรูป"
+#: ทางลาดรถขึ้น (owner, 9 Dec «ให้มีสโลบ ทางรถขึ้นไปจอดด้วย»): a concrete wedge the car port's full width at
+#: its drive-in edge, from the floor's top down to the ground at 1 : RAMP_RUN
+RAMP_RUN = 8.0
+RAMP_MIN = 0.80
+RAMP_TEXT = "ทางลาดรถขึ้น คอนกรีตเสริมตะแกรงเหล็ก ผิวขูดกันลื่น"
 
 
 def kind_of(data) -> str:
@@ -212,6 +217,92 @@ def bar_pieces(data) -> list:
         {"label": "ปลอกตอม่อ", "bar": tie, "shape": "ปลอกปิด ขอ 135°",
          "length": 4 * (PED - 2 * cv_p) + 2 * 0.075, "count": n_tie * n_col},
     ]
+
+
+def ramps(data) -> list:
+    """Every car ramp of the plan: {"x0", "y0", "x1", "y1" (the wedge in plan), "rise", "dir" (outward, a
+    unit plan vector), "edge" (its high edge's length), "len"} — the free-standing car port's front edge,
+    and the open drive-in edge of a car port room of the ground floor (D28 · มินิมอล ชุดที่ 3)."""
+    from core import wanic_building as B
+    out = []
+
+    def add(x0, y0, x1, y1, side, rise):
+        L_ = max(rise * RAMP_RUN, RAMP_MIN)
+        if side == "front":
+            r = (x0, y0 - L_, x1, y0, (0.0, -1.0), x1 - x0)
+        elif side == "back":
+            r = (x0, y1, x1, y1 + L_, (0.0, 1.0), x1 - x0)
+        elif side == "left":
+            r = (x0 - L_, y0, x0, y1, (-1.0, 0.0), y1 - y0)
+        else:
+            r = (x1, y0, x1 + L_, y1, (1.0, 0.0), y1 - y0)
+        out.append({"x0": r[0], "y0": r[1], "x1": r[2], "y1": r[3], "dir": r[4], "edge": r[5],
+                    "rise": rise, "len": L_, "side": side})
+    L = layout(data)
+    if L is not None:
+        add(L["x0"], L["y0"], L["x0"] + L["W"], L["y0"] + L["D"], "front", SLAB_T)
+    floors = (data or {}).get("floors") or []
+    rooms = list((floors[0].get("rooms") or [])) if floors else []
+    s = B.settings_of(data)
+    rise = B.CARPORT_ABOVE if B.floor_lift(s) - B.CARPORT_ABOVE > 0.05 else B.floor_lift(s)
+    for rm in rooms:
+        if not B.is_parking(rm) or rise < 0.02:
+            continue
+        x0, y0 = float(rm["x"]), float(rm["y"])
+        x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
+        others = [r_ for r_ in rooms if r_ is not rm]
+
+        def free(side):                       # no other room along the whole of that edge
+            n = 8
+            for k in range(n):
+                t_ = (k + 0.5) / n
+                px, py = {"front": (x0 + (x1 - x0) * t_, y0 - 0.05), "back": (x0 + (x1 - x0) * t_, y1 + 0.05),
+                          "left": (x0 - 0.05, y0 + (y1 - y0) * t_),
+                          "right": (x1 + 0.05, y0 + (y1 - y0) * t_)}[side]
+                if any(float(o["x"]) < px < float(o["x"]) + float(o["w"])
+                       and float(o["y"]) < py < float(o["y"]) + float(o["d"]) for o in others):
+                    return False
+            return True
+        # a car drives in along the room's length: its short edges first, the front before the back
+        long_y = (y1 - y0) >= (x1 - x0)
+        order = ("front", "back", "left", "right") if long_y else ("left", "right", "front", "back")
+        side = next((sd for sd in order if free(sd)), None)
+        if side:
+            add(x0, y0, x1, y1, side, rise)
+    return out
+
+
+def ramp_volume(data) -> float:
+    return sum(r["edge"] * r["len"] * r["rise"] / 2 for r in ramps(data))
+
+
+def ramp_members(data) -> list:
+    """The car ramps as 3-D groups (part «structure», kind «carport»), the ground at −floor_lift."""
+    from core import wanic_building as B
+    gz = -B.floor_lift(B.settings_of(data))
+    out = []
+    conc = {"color": (0.74, 0.73, 0.70), "mat": "คอนกรีต"}
+    for i, r in enumerate(ramps(data)):
+        # s outward from the high edge, d along it
+        if r["side"] == "front":                       # d runs along n = (−u_y, u_x)
+            p0, u = (r["x0"], r["y1"]), (0.0, -1.0)
+        elif r["side"] == "back":
+            p0, u = (r["x1"], r["y0"]), (0.0, 1.0)
+        elif r["side"] == "left":
+            p0, u = (r["x1"], r["y1"]), (-1.0, 0.0)
+        else:
+            p0, u = (r["x0"], r["y0"]), (1.0, 0.0)
+        bx = B._Boxes(p0, u, gz)
+        bx.prism([(0.0, 0.0), (r["len"], 0.0), (0.0, r["rise"])], 0.0, r["edge"], conc)
+        name = f"ทางลาดรถขึ้น {r['edge']:.2f} × {r['len']:.2f} ม."
+        g = bx.group(name, "structure", "carport", "ทางลาดรถขึ้น", "IfcRamp")
+        if g is None:
+            continue
+        B._tag(g, "structure", "carport", "ทางลาดรถขึ้น",
+               [("ชนิด", RAMP_TEXT), ("ขนาด", f"กว้าง {r['edge']:.2f} ม. ยาว {r['len']:.2f} ม."),
+                ("ความสูง", f"{r['rise']:.2f} ม. (ลาด 1 : {r['len'] / r['rise']:.0f})")], key=f"ramp{i}")
+        out.append(g)
+    return out
 
 
 def members(data) -> list:

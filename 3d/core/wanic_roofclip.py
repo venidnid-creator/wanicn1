@@ -51,8 +51,11 @@ class Roof:
         return min(a * x + b * y + c for a, b, c in self.planes)
 
 
-def hidden(pt, i, roofs, tol=TOL) -> bool:
-    """Whether a point of roof ``i`` lies under another roof's surface."""
+def hidden(pt, i, roofs, tol=TOL, edge=False) -> bool:
+    """Whether a point of roof ``i`` lies under another roof's surface. ``edge``: the point is on an
+    eave or verge — one lying out in the face of another roof in the same plane is no edge of the
+    whole roof (owner, 9 Dec «หลังคาซ้อนกัน»: the house's back eave and fascia ran on across the car
+    port's sheets of มินิมอล ชุดที่ 3), whichever of the two came first."""
     x, y, z = pt
     for j, r in enumerate(roofs):
         if j == i:
@@ -63,6 +66,8 @@ def hidden(pt, i, roofs, tol=TOL) -> bool:
         # Where two roofs share a plane the earlier one keeps it.
         if h > z + tol or (j < i and abs(h - z) <= tol):
             return True
+        if edge and abs(h - z) <= tol and r.inside(x, y, strict=True):
+            return True
     return False
 
 
@@ -70,22 +75,22 @@ def _lerp(a, b, t):
     return tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
 
 
-def clip_segment(a, b, i, roofs, step=0.05, min_len=0.03):
-    """The visible parts of the straight member a→b of roof ``i``."""
+def clip_segment(a, b, i, roofs, step=0.05, min_len=0.03, edge=False):
+    """The visible parts of the straight member a→b of roof ``i`` (``edge``: see ``hidden``)."""
     L = math.dist(a, b)
     if L < 1e-9:
         return []
     n = max(2, int(math.ceil(L / step)))
     ts = [k / n for k in range(n + 1)]
-    vis = [not hidden(_lerp(a, b, t), i, roofs) for t in ts]
+    vis = [not hidden(_lerp(a, b, t), i, roofs, edge=edge) for t in ts]
     if all(vis):
         return [[a, b]]
 
     def edge(t0, t1):           # vis(t0) != vis(t1): bisect the change
-        v0 = not hidden(_lerp(a, b, t0), i, roofs)
+        v0 = not hidden(_lerp(a, b, t0), i, roofs, edge=edge)
         for _ in range(30):
             tm = (t0 + t1) / 2
-            if (not hidden(_lerp(a, b, tm), i, roofs)) == v0:
+            if (not hidden(_lerp(a, b, tm), i, roofs, edge=edge)) == v0:
                 t0 = tm
             else:
                 t1 = tm
