@@ -189,3 +189,13 @@ def test_remember_password_signs_in_without_typing(tmp_path):
     again.try_login()
     third = LoginDialog(users_path=users, settings=settings, fetch=False)
     assert third.password.text() == "" and not third.remember.isChecked()
+
+
+def test_the_start_screens_theme_is_taken(monkeypatch):
+    """In step with WANICNSURVEY: the start screen's five theme keys name these five themes."""
+    from readwanicn import themes
+    assert set(themes.LAUNCHER_KEYS.values()) == set(themes.THEMES)
+    monkeypatch.setenv("WANIC_THEME", "gold")
+    assert themes.from_launcher() == "ทองเวนิช"
+    monkeypatch.setenv("WANIC_THEME", "")
+    assert themes.from_launcher() is None

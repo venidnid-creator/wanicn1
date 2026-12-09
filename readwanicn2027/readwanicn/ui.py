@@ -553,7 +553,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.status = self.statusBar()
         self.set_tool("pan")
-        self.apply_theme(self.settings.value("theme", themes.DEFAULT))
+        self.apply_theme(themes.from_launcher() or self.settings.value("theme", themes.DEFAULT))
         self.status.showMessage(f"ยินดีต้อนรับ คุณ {user} · {TOOLS['pan']}")
         QTimer.singleShot(400, self.check_updates)
         from PySide6.QtGui import QKeySequence, QShortcut

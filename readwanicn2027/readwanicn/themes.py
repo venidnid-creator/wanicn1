@@ -20,6 +20,15 @@ THEMES = {
                        hover="#DCEFE0", input="#FFFFFF", bar_text="#ECFDF3"),
 }
 DEFAULT = "บลูพริ้นท์"
+#: the WANICNSURVEY start screen's theme keys (WANIC_THEME) → these themes: the same five, so a ReadWanicn
+#: opened from there (or with the variable set) is in step with the other programs
+LAUNCHER_KEYS = {"blueprint": "บลูพริ้นท์", "light": "สว่าง", "dark": "มืด", "gold": "ทองเวนิช", "green": "เขียวสำรวจ"}
+
+
+def from_launcher():
+    """The theme the start screen passed (WANIC_THEME), or None."""
+    import os
+    return LAUNCHER_KEYS.get(os.environ.get("WANIC_THEME", ""))
 
 _QSS = """
 QWidget {{ background: {bg}; color: {text}; font-size: 10pt; }}
