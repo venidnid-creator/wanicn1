@@ -1,0 +1,363 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 นายเวนิช ธัมมะวงษ์ (วิศวกรสำรวจ) — WANICNSURVEY
+"""แปลนประกอบรายการคำนวณ (course review, 9 Dec — the backups a Thai calc book carries, drawn by hand in
+the course): for every floor
+
+- the slab panels with their marks, the 45° lines that share a panel's load to its beams and the load;
+- the beams with their marks, the uniform load and the point loads other beams put on them;
+- the columns with the plan area each carries (tributary) and the load that goes down;
+
+then the footing plan (each footing's load in tonnes, its size, the mesh or the piles), the table of the
+load each column takes floor by floor (น้ำหนักลงเสา) and whether the building is งานวิศวกรรมควบคุม
+(กฎกระทรวงกำหนดวิศวกรรมควบคุม พ.ศ. 2550 · ข้อบังคับสภาวิศวกร พ.ศ. 2551)."""
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPen
+
+from core import wanic_calc as C
+from core import wanic_rc as R
+
+SLAB_FILL = QColor("#EEF2FF")
+LINE45 = QColor("#9CA3AF")
+BEAM = QColor("#B45309")
+COL = QColor("#111827")
+LOADC = QColor("#DC2626")
+
+
+# ---- controlled work ----------------------------------------------------------------------
+
+def control_work(data, res_all=None) -> dict:
+    """งานวิศวกรรมควบคุม (กฎกระทรวงกำหนดวิศวกรรมควบคุม พ.ศ. 2550 ข้อ (๑)): a building 3 storeys or more,
+    a storey 4 m or taller, or a beam span of 5 m or more. The designer then needs a civil engineering
+    licence — ภาคีวิศวกรโยธา up to 4 storeys with no storey over 5 m (every beam span), else สามัญ / วุฒิ
+    (ข้อบังคับสภาวิศวกร พ.ศ. 2551)."""
+    from core import wanic_building as B
+    used, _sk = B.stacked(data)
+    s = B.settings_of(data)
+    storeys = max(len(used), 1)
+    fh = float(s.get("floor_h", 3.0))
+    span = 0.0
+    for m in (res_all or {}).get("members") or []:
+        if m.group == "beam" and getattr(m, "diagram", None) is not None:
+            span = max([span] + [sp.L for sp in getattr(m.diagram, "spans", [])])
+    if not span:
+        for f in used:
+            for rm in f["rooms"]:
+                span = max(span, float(rm["w"]), float(rm["d"]))
+    why = []
+    if storeys >= 3:
+        why.append(f"สูง {storeys} ชั้น (≥ 3 ชั้น)")
+    if fh >= 4.0 - 1e-9:
+        why.append(f"ชั้นสูง {fh:.2f} ม. (≥ 4 ม.)")
+    if span >= 5.0 - 1e-9:
+        why.append(f"ช่วงคาน {span:.2f} ม. (≥ 5 ม.)")
+    controlled = bool(why)
+    if not controlled:
+        level = "ไม่เป็นงานวิศวกรรมควบคุม — ผู้ออกแบบไม่ต้องมีใบอนุญาต (แนะนำให้วิศวกรโยธาตรวจ)"
+    elif storeys <= 4 and fh <= 5.0 + 1e-9:
+        level = "ภาคีวิศวกรโยธาขึ้นไป (ออกแบบได้ สูงไม่เกิน 4 ชั้น ชั้นสูงไม่เกิน 5 ม. ช่วงคานทุกขนาด)"
+    else:
+        level = "สามัญวิศวกรโยธาขึ้นไป (เกินขอบเขตภาคีวิศวกร)"
+    return {"storeys": storeys, "floor_h": fh, "span": span, "controlled": controlled, "why": why,
+            "level": level}
+
+
+def control_page(bk, data, res_all, b_):
+    from core.wanic_calc_book import GREEN, ORANGE
+    cw = control_work(data, res_all)
+    bk.page("ขอบเขตงานวิศวกรรมควบคุม และผู้ลงนาม", "Control")
+    rows = [("รายการ", "ค่าของอาคารนี้", "เกณฑ์งานวิศวกรรมควบคุม"),
+            ("จำนวนชั้น", f"{cw['storeys']} ชั้น", "ตั้งแต่ 3 ชั้นขึ้นไป"),
+            ("ความสูงชั้นมากที่สุด", f"{cw['floor_h']:.2f} ม.", "ชั้นใดชั้นหนึ่งสูงตั้งแต่ 4 ม. ขึ้นไป"),
+            ("ช่วงคานยาวที่สุด", f"{cw['span']:.2f} ม.", "ช่วงคานตั้งแต่ 5 ม. ขึ้นไป"),
+            ("ผล", ("เป็นงานวิศวกรรมควบคุม — " + ", ".join(cw["why"]), ORANGE) if cw["controlled"]
+             else ("ไม่เป็นงานวิศวกรรมควบคุม", GREEN), ""),
+            ("ผู้ออกแบบและคำนวณต้องเป็น", cw["level"], ""),
+            ("ผู้ลงนามในเล่มนี้", f"{b_.get('engineer', '')} · {b_.get('qualification', '')}"
+             + (f" · ใบอนุญาต {b_.get('license', '')} {b_.get('license_no', '')}" if b_.get("license_no") else
+                " · (ยังไม่ได้กรอกเลขใบอนุญาต)"), "")]
+    bk.table(14, 36, [70, 190, 110], rows, 10, left=True)
+    if cw["controlled"] and not b_.get("license_no"):
+        bk.text(14, 36 + len(rows) * 10 + 6, 370, 8,
+                "⚠ งานนี้เป็นงานวิศวกรรมควบคุม: ต้องให้วิศวกรโยธาผู้ได้รับใบอนุญาตตามระดับข้างต้นตรวจและลงนาม "
+                "ก่อนยื่นขออนุญาต", 6.0, QColor("#DC2626"))
+    bk.text(14, 240, 380, 6, "อ้างอิง: กฎกระทรวงกำหนดวิศวกรรมควบคุม พ.ศ. 2550 (อาคาร ข้อ ๑) · ข้อบังคับสภาวิศวกร "
+            "ว่าด้วยหลักเกณฑ์และคุณสมบัติของผู้ประกอบวิชาชีพวิศวกรรมควบคุม สาขาวิศวกรรมโยธา พ.ศ. 2551", 5.0)
+
+
+# ---- the plans ----------------------------------------------------------------------------
+
+class _Frame:
+    """Plan metres → page millimetres, fitted into a box."""
+
+    def __init__(self, bk, x0, y0, x1, y1, box=(14.0, 34.0, 290.0, 232.0)):
+        self.bk = bk
+        bx0, by0, bx1, by1 = box
+        sx = (bx1 - bx0) / max(x1 - x0, 1e-6)
+        sy = (by1 - by0) / max(y1 - y0, 1e-6)
+        self.s = min(sx, sy)
+        self.ox = bx0 + ((bx1 - bx0) - (x1 - x0) * self.s) / 2 - x0 * self.s
+        self.oy = by1 - ((by1 - by0) - (y1 - y0) * self.s) / 2 + y0 * self.s     # y up on the plan
+
+    def X(self, x):
+        return (self.ox + x * self.s) * self.bk.mm
+
+    def Y(self, y):
+        return (self.oy - y * self.s) * self.bk.mm
+
+    def P(self, x, y):
+        return QPointF(self.X(x), self.Y(y))
+
+
+def _extent(data):
+    from core import wanic_building as B
+    used, _sk = B.stacked(data)
+    xs, ys = [], []
+    for f in used:
+        for rm in f["rooms"]:
+            xs += [rm["x"], rm["x"] + rm["w"]]
+            ys += [rm["y"], rm["y"] + rm["d"]]
+    if not xs:
+        return 0.0, 0.0, 1.0, 1.0
+    return min(xs) - 0.6, min(ys) - 0.6, max(xs) + 0.6, max(ys) + 0.6
+
+
+def tributary(nodes, rooms) -> dict:
+    """The plan area (m²) each column node carries: half way to the next column line each way, only the
+    quarters that fall inside a room (the grid of the house)."""
+    xs = sorted({round(x, 3) for x, _y in nodes})
+    ys = sorted({round(y, 3) for _x, y in nodes})
+
+    def inside(x, y):
+        return any(rm["x"] - 1e-6 <= x <= rm["x"] + rm["w"] + 1e-6 and rm["y"] - 1e-6 <= y <= rm["y"] + rm["d"] + 1e-6
+                   for rm in rooms)
+    out = {}
+    for x, y in nodes:
+        x, y = round(x, 3), round(y, 3)
+        i, j = xs.index(x), ys.index(y)
+        left = (x - xs[i - 1]) / 2 if i > 0 else 0.0
+        right = (xs[i + 1] - x) / 2 if i < len(xs) - 1 else 0.0
+        down = (y - ys[j - 1]) / 2 if j > 0 else 0.0
+        up = (ys[j + 1] - y) / 2 if j < len(ys) - 1 else 0.0
+        a = 0.0
+        for dx, sx in ((left, -1), (right, 1)):
+            for dy, sy in ((down, -1), (up, 1)):
+                if dx > 0 and dy > 0 and inside(x + sx * dx / 2, y + sy * dy / 2):
+                    a += dx * dy
+        out[(x, y)] = a
+    return out
+
+
+def _arrow(p, at: QPointF, mm, color):
+    p.setPen(QPen(color, 1.4))
+    p.drawLine(QPointF(at.x(), at.y() - 6 * mm), at)
+    p.drawLine(at, QPointF(at.x() - 1.2 * mm, at.y() - 2 * mm))
+    p.drawLine(at, QPointF(at.x() + 1.2 * mm, at.y() - 2 * mm))
+
+
+def key_plan_pages(bk, res_all, data):
+    """One plan per floor (top down): slabs + 45° lines, beams + loads, columns + tributary areas."""
+    from core import wanic_building as B
+    from core.wanic_calc_book import BLUE, INK
+    E = B.elements(data)
+    lib = E["lib"]
+    b_ = res_all["basis"]
+    n = E["n"]
+    f_ = (sum(C.factors(b_)) / 2.0) or 1.0
+    x0, y0, x1, y1 = _extent(data)
+    rooms_of = {}
+    for sl in E["slabs"]:
+        rooms_of.setdefault(sl.get("floor", 0), []).append(sl)
+    beams_of = {}
+    for m in res_all["members"]:
+        d = getattr(m, "diagram", None)
+        if m.group == "beam" and d is not None and hasattr(d, "line"):
+            beams_of.setdefault(int(getattr(d, "level", 0)), []).append(d)
+    cards_of = {}
+    for c in res_all.get("cards") or []:
+        cards_of.setdefault(int(c["floor"]), []).append(c)
+    levels = sorted(set(rooms_of) | set(beams_of), reverse=True)
+    for lv in levels:
+        name = "คานรับหลังคา" if lv >= n else ("ชั้นล่าง / คานคอดิน" if lv == 0 else f"ชั้น {lv + 1}")
+        bk.page(f"แปลนประกอบ — {name}", f"Plan-{lv + 1}")
+        fr = _Frame(bk, x0, y0, x1, y1)
+        p, mm = bk.p, bk.mm
+        legend = []
+        # slabs: the panel, its 45° lines, the mark and the load
+        for sl in rooms_of.get(lv, []):
+            rm, sp = sl["room"], lib.get(sl["mark"], {})
+            ax0, ay0, ax1, ay1 = rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]
+            r = QRectF(fr.P(ax0, ay1), fr.P(ax1, ay0))
+            p.fillRect(r, SLAB_FILL)
+            p.setPen(QPen(LINE45, 0.8, Qt.DashLine))
+            S = min(rm["w"], rm["d"])
+            if rm["w"] / max(rm["d"], 1e-6) >= 2 or rm["d"] / max(rm["w"], 1e-6) >= 2:
+                pass                                        # one way: the load goes to the long sides
+            elif rm["w"] >= rm["d"]:
+                ya = ay0 + S / 2
+                p.drawLine(fr.P(ax0, ay0), fr.P(ax0 + S / 2, ya))
+                p.drawLine(fr.P(ax0, ay1), fr.P(ax0 + S / 2, ya))
+                p.drawLine(fr.P(ax1, ay0), fr.P(ax1 - S / 2, ya))
+                p.drawLine(fr.P(ax1, ay1), fr.P(ax1 - S / 2, ya))
+                p.drawLine(fr.P(ax0 + S / 2, ya), fr.P(ax1 - S / 2, ya))
+            else:
+                xa = ax0 + S / 2
+                p.drawLine(fr.P(ax0, ay0), fr.P(xa, ay0 + S / 2))
+                p.drawLine(fr.P(ax1, ay0), fr.P(xa, ay0 + S / 2))
+                p.drawLine(fr.P(ax0, ay1), fr.P(xa, ay1 - S / 2))
+                p.drawLine(fr.P(ax1, ay1), fr.P(xa, ay1 - S / 2))
+                p.drawLine(fr.P(xa, ay0 + S / 2), fr.P(xa, ay1 - S / 2))
+            if B.is_precast(sp):
+                q = float(sp.get("pc_weight") or 240.0) + b_["finish"] + b_["ll_floor"]
+            else:
+                q = float(sp.get("t", 0.10)) * b_["concrete"] + b_["finish"] + b_["ll_floor"]
+            cx, cy = (ax0 + ax1) / 2, (ay0 + ay1) / 2
+            bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 6, 40, 5, sl["mark"], 5.6, BLUE,
+                    Qt.AlignCenter, bold=True)
+            bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 1, 40, 5, f"w {q:,.0f} กก./ตร.ม.", 4.4, INK, Qt.AlignCenter)
+        # beams: the line, the mark, the uniform load and the point loads on it
+        for d in beams_of.get(lv, []):
+            pos = float(getattr(d, "lo", 0.0))
+            p.setPen(QPen(BEAM, 2.2))
+            for sp_ in d.spans:
+                a, b2 = pos, pos + sp_.L
+                pa = fr.P(a, d.line) if d.axis == "x" else fr.P(d.line, a)
+                pb = fr.P(b2, d.line) if d.axis == "x" else fr.P(d.line, b2)
+                p.setPen(QPen(BEAM, 2.2))
+                p.drawLine(pa, pb)
+                mid = QPointF((pa.x() + pb.x()) / 2, (pa.y() + pb.y()) / 2)
+                w_s = sp_.w / f_
+                bk.text(mid.x() / mm - 18, mid.y() / mm + (1 if d.axis == "x" else -2.5), 36, 4,
+                        f"{d.mark} {w_s:,.0f} กก./ม.", 3.8, BEAM, Qt.AlignCenter)
+                for at, P_ in getattr(sp_, "P", []) or []:
+                    xp = a + at
+                    q_ = fr.P(xp, d.line) if d.axis == "x" else fr.P(d.line, xp)
+                    _arrow(p, q_, mm, LOADC)
+                    bk.text(q_.x() / mm - 12, q_.y() / mm - 10, 24, 4, f"P {P_ / f_:,.0f} กก.", 3.8, LOADC,
+                            Qt.AlignCenter)
+                    legend.append(P_)
+                pos = b2
+        # columns under this floor: the tributary area and the load going down
+        cards = cards_of.get(lv - 1, []) if lv > 0 else cards_of.get(-1, [])
+        nodes = [(c["x"], c["y"]) for c in cards]
+        rooms = [sl["room"] for sl in rooms_of.get(lv, [])] or [sl["room"] for sl in rooms_of.get(lv - 1, [])]
+        trib = tributary(nodes, rooms) if nodes else {}
+        for c in cards:
+            q_ = fr.P(c["x"], c["y"])
+            sz = 2.4 * mm
+            p.fillRect(QRectF(q_.x() - sz / 2, q_.y() - sz / 2, sz, sz), COL)
+            A = trib.get((round(c["x"], 3), round(c["y"], 3)), 0.0)
+            bk.text(q_.x() / mm + 1.5, q_.y() / mm + 1, 34, 4, f"{c['mark']} A {A:.2f} ตร.ม.", 3.8, INK)
+            bk.text(q_.x() / mm + 1.5, q_.y() / mm + 4.5, 34, 4, f"P {c['P'] / f_ / 1000:,.2f} ตัน", 3.8, LOADC)
+        # the legend on the right
+        lx = 296
+        bk.text(lx, 36, 100, 6, "สัญลักษณ์", 5.6, INK, bold=True)
+        p.fillRect(QRectF(lx * mm, 44 * mm, 8 * mm, 5 * mm), SLAB_FILL)
+        bk.text(lx + 10, 43.5, 90, 6, "พื้น · เส้นประ = แบ่งน้ำหนัก 45°", 4.6)
+        p.setPen(QPen(BEAM, 2.2))
+        p.drawLine(QPointF(lx * mm, 53.5 * mm), QPointF((lx + 8) * mm, 53.5 * mm))
+        bk.text(lx + 10, 51, 90, 6, "คาน · น้ำหนักแผ่ (ใช้งาน) กก./ม.", 4.6)
+        _arrow(p, QPointF((lx + 4) * mm, 64 * mm), mm, LOADC)
+        bk.text(lx + 10, 58.5, 90, 6, "แรงจุดจากคานซอย/ผนัง (ใช้งาน)", 4.6)
+        p.fillRect(QRectF((lx + 3) * mm, 67 * mm, 2.4 * mm, 2.4 * mm), COL)
+        bk.text(lx + 10, 65.5, 90, 6, "เสา · A พื้นที่รับน้ำหนัก · P ลงเสา", 4.6)
+        for k_, ln in enumerate(["น้ำหนักใช้งาน = น้ำหนักที่คำนวณ",
+                                 "÷ ตัวคูณเฉลี่ย" + (f" ({f_:.2f})" if f_ != 1.0 else ""),
+                                 "พื้นที่รับน้ำหนักเสา: ครึ่งระยะถึงเสา",
+                                 "ข้างเคียงทุกทิศ เฉพาะส่วนที่อยู่ในห้อง"]):
+            bk.text(lx, 76 + k_ * 5, 100, 5, ln, 4.4)
+
+
+def footing_plan_page(bk, res_all, data):
+    """แปลนฐานราก: every footing at its place with its load (t), the size, the mesh or the piles."""
+    from core import wanic_calc_cards as CC
+    from core.wanic_calc_book import BLUE, INK
+    rows = CC.footing_rows(res_all, data)
+    if not rows:
+        return
+    bk.page("แปลนฐานราก — น้ำหนักลงตอม่อ ขนาด เหล็ก", "Plan-F")
+    x0, y0, x1, y1 = _extent(data)
+    fr = _Frame(bk, x0, y0, x1, y1)
+    p, mm = bk.p, bk.mm
+    marks = {}
+    for r in rows:
+        w, l = r["w"], r["l"]
+        rect = QRectF(fr.P(r["x"] - w / 2, r["y"] + l / 2), fr.P(r["x"] + w / 2, r["y"] - l / 2))
+        p.setPen(QPen(INK, 1.0))
+        p.setBrush(QColor("#F3F4F6"))
+        p.drawRect(rect)
+        p.setBrush(Qt.NoBrush)
+        c = r.get("c", 0.2)
+        p.fillRect(QRectF(fr.P(r["x"] - c / 2, r["y"] + c / 2), fr.P(r["x"] + c / 2, r["y"] - c / 2)), INK)
+        if r["piles"]:                                        # the piles under the cap
+            from core import wanic_building as B
+            sp_ = {"piles": r["piles"], "w": w, "l": l, "pile_e": r.get("pile_e")}
+            p.setPen(QPen(QColor("#6B7280"), 0.8))
+            for px_, py_ in B.pile_points(sp_, r["x"], r["y"]):
+                q_ = fr.P(px_, py_)
+                p.drawEllipse(q_, 1.1 * mm, 1.1 * mm)
+        bk.text(rect.right() / mm + 0.5, rect.top() / mm - 1, 30, 4, r["mark"], 4.6, BLUE, bold=True)
+        bk.text(rect.right() / mm + 0.5, rect.top() / mm + 3, 30, 4, f"{r['P'] / 1000:,.2f} ตัน", 4.0, LOADC)
+        marks.setdefault(r["mark"], r)
+    tab = [("ฐาน", "กว้าง×ยาว×หนา (ม.)", "เหล็กตะแกรง", "เข็ม / ดิน")]
+    for mk, r in sorted(marks.items()):
+        bar = r["bar"]
+        tab.append((mk, f"{r['w']:.2f}×{r['l']:.2f}×{r['t']:.2f}",
+                    f"{bar.kind}{bar.d}@{R.spacing(bar.s)} ({r['nbar']} เส้น)" if bar and bar.s else "-",
+                    f"{r['piles']} ต้น ({r.get('ptype', 'P1')})" if r["piles"] else f"q {r['soil'] / 1000:g} ตัน/ตร.ม."))
+    bk.table(294, 36, [14, 30, 34, 26], tab, 6.5, left=True)
+    bk.text(294, 36 + len(tab) * 6.5 + 3, 104, 6, "ตัวเลขสีแดง = น้ำหนักใช้งานที่ลงตอม่อ (ตัน)", 4.4, LOADC)
+
+
+def column_load_pages(bk, res_all, data):
+    """ตารางน้ำหนักลงเสา: each column line, the load each floor adds (service, t), the stump, the footing's
+    own weight and the total on the footing — the course's backup table."""
+    from core import wanic_building as B
+    from core.wanic_calc_book import BLUE
+    cards = res_all.get("cards") or []
+    if not cards:
+        return
+    b_ = res_all["basis"]
+    f_ = (sum(C.factors(b_)) / 2.0) or 1.0
+    E = B.elements(data)
+    lib = E["lib"]
+    by = {}
+    for c in cards:
+        by.setdefault((round(c["x"], 3), round(c["y"], 3)), {})[int(c["floor"])] = c
+    floors = sorted({int(c["floor"]) for c in cards}, reverse=True)
+    foot = {}
+    for f in E["footings"]:
+        sp = lib.get(f["mark"], {})
+        w, l, t = (float(sp.get(k, 0) or 0) for k in ("w", "l", "t"))
+        foot[(round(f["x"], 3), round(f["y"], 3))] = (f["mark"], w * l * t * b_["concrete"])
+    heads = ["เสา (x, y)"] + [("ตอม่อ" if fl < 0 else f"ชั้น {fl + 1}") for fl in floors] + ["ฐานราก (นน.ฐาน)",
+                                                                                          "รวมลงฐาน"]
+    rows = []
+    for (x, y), byf in sorted(by.items()):
+        mark = byf[max(byf)]["mark"] + (f"/{byf[-1]['mark']}" if -1 in byf and max(byf) >= 0 else "")
+        cells = [f"{mark} ({x:.2f}, {y:.2f})"]
+        above = 0.0
+        for fl in floors:
+            c = byf.get(fl)
+            if c is None:
+                cells.append("-")
+                continue
+            P = c["P"] / f_
+            cells.append(f"{(P - above) / 1000:,.2f} (Σ {P / 1000:,.2f})")
+            above = P
+        fm, fw = foot.get((x, y), ("-", 0.0))
+        cells.append(f"{fm} {fw / 1000:,.2f}")
+        cells.append((f"{(above + fw) / 1000:,.2f}", BLUE))
+        rows.append(tuple(cells))
+    per = 26
+    wcol = max(30.0, min(52.0, 300.0 / max(len(floors), 1)))
+    widths = [44] + [wcol] * len(floors) + [34, 24]
+    for start in range(0, len(rows), per):
+        bk.page("ตารางน้ำหนักลงเสา แยกชั้น (ตัน, ใช้งาน)", f"ColLoad-{start // per + 1}")
+        bk.table(10, 34, widths, [tuple(heads)] + rows[start:start + per], 7.0, left=False)
+        bk.text(10, 34 + (min(per, len(rows) - start) + 1) * 7.0 + 3, 380, 6,
+                "แต่ละชั้น: น้ำหนักที่ชั้นนั้นเพิ่มลงเสา (Σ = สะสมจากหลังคาถึงชั้นนั้น) · ฐานราก: น้ำหนักตัวฐาน · "
+                "รวมลงฐาน = Σ ถึงตอม่อ + น้ำหนักฐาน", 4.8)

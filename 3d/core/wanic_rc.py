@@ -423,7 +423,8 @@ def check(mark: str, spec: dict) -> Result:
         if not bar or not bar.s:
             C(Check(False, f"เหล็กเสริม «{spec.get('bars', '')}» อ่านไม่ได้ — เขียนแบบ RB9@0.20"))
             return r
-        rho = 0.0018 if bar.kind == "DB" else 0.0025
+        # วสท. 3407 (course, Lessons 6–7): SR24 0.0025 · SD30 0.0020 · SD40 / wire mesh 0.0018 of b·t
+        rho = 0.0025 if bar.kind == "RB" else (0.0020 if float(getattr(bar, "fy", 4000) or 4000) < 3500 else 0.0018)
         need = rho * 100 * t * 100
         have = bar.area / bar.s
         C(_need(have >= need - 1e-9, f"เหล็กเสริม {have:.2f} ≥ {need:.2f} ตร.ซม./ม. ({rho} bt)",

@@ -1001,6 +1001,7 @@ def pile_cap_size(n: int, b: float) -> dict:
     else:
         w = l_ = 2 * s + 2 * e
     t = 0.40 if n <= 1 else 0.50 if n <= 4 else 0.60 if n <= 6 else 0.75
+    t = max(t, math.ceil(2 * b * 20 - 1e-9) / 20)       # at least twice the pile (course, Lesson 16)
 
     def up(v):
         return math.ceil(v * 20 - 1e-9) / 20

@@ -189,7 +189,8 @@ class Book:
 # ---- the pages ---------------------------------------------------------------------------
 
 #: the chapters of the book, roof to piles (the order of the pages)
-CHAPTERS = (("roof", "1", "โครงหลังคา", "Roof"), ("slab", "2", "พื้น คสล. / บันได", "Slab"),
+CHAPTERS = (("plans", "0", "แปลนประกอบรายการคำนวณ (พื้น คาน เสา ฐานราก) · งานวิศวกรรมควบคุม", "Plans"),
+            ("roof", "1", "โครงหลังคา", "Roof"), ("slab", "2", "พื้น คสล. / บันได", "Slab"),
             ("beam", "3", "คาน (หลังคา → ชั้นบน → คานคอดิน)", "Beam"),
             ("column", "4", "เสา (ชั้นบน → ชั้นล่าง → ตอม่อ)", "Column"),
             ("footing", "5", "ฐานราก", "Footing"), ("pile", "6", "เสาเข็ม", "Pile"),
@@ -800,14 +801,13 @@ def _span_rows(res, i, b_, fc):
             rho = 0.85 * fc / fy * (1 - math.sqrt(max(disc, 0.0)))
             return rho * bw * 100 * d * 100
         fs = C.fs_of(bar, b_)
-        return Mx * 100 / (fs * 0.88 * d * 100)
+        return Mx * 100 / (fs * C.wsd_j(fc, fs) * d * 100)
     if sdm:
         rho_b = 0.85 * 0.85 * fc / 4000 * 6120 / (6120 + 4000)
         Mc = 0.9 * 0.75 * rho_b * 4000 * (1 - 0.59 * 0.75 * rho_b * 4000 / fc) * bw * 100 * (d * 100) ** 2 / 100
     else:
-        n_ = 2.04e6 / (15100 * math.sqrt(fc))
-        k = 1 / (1 + 1700 / (n_ * 0.375 * fc))
-        Mc = 0.5 * 0.375 * fc * k * (1 - k / 3) * bw * 100 * (d * 100) ** 2 / 100
+        fs_b = C.fs_of(bot, b_) if bot else 1700.0
+        Mc = C.wsd_mc(fc, fs_b, bw * 100, d * 100) / 100
     # where the moment changes sign, measured from each end
     zl = next((xs[j] - x0 for j in range(1, len(M)) if M[j - 1] < -1.0 <= M[j] + 1.0 and M[j] >= 0), 0.0)
     zr = next((xs[-1] - xs[j] for j in range(len(M) - 1, 0, -1) if M[j] < -1.0 and M[j - 1] >= 0), 0.0)
@@ -849,8 +849,27 @@ def _span_rows(res, i, b_, fc):
             ("เหล็กปลอก@", (f"{st.kind}{st.d}" if st else "-", BLUE), (f"{st.s:.2f}" if st else "-", BLUE),
              (f"{st.s:.2f}" if st else "-", BLUE), (f"{st.s:.2f}" if st else "-", BLUE)),
             ("Vs", "kg", f2(vs), f2(vs), f2(vs))]
-    ok = max(ML, MR) <= Mc and Mm <= Mc and need(max(ML, MR), top) <= ast_used + 1e-6 and \
-        need(Mm, bot) <= asb_used + 1e-6 and max(Rd_l, Rd_r) <= vc + vs
+    if sdm:
+        ok = max(ML, MR) <= Mc and Mm <= Mc and need(max(ML, MR), top) <= ast_used + 1e-6 and \
+            need(Mm, bot) <= asb_used + 1e-6 and max(Rd_l, Rd_r) <= vc + vs
+    else:
+        # WSD past Mc = Rbd²: a doubly reinforced beam (course, Lesson 11) — As3 = (M − Mc)/(fs(d − d′)),
+        # As′ = As3/2·(1 − k)/(k − d′/d); the section holds what C.wsd_moment gives
+        dp = max(h - d, 0.03)
+        fs_b = C.fs_of(bot, b_) if bot else 1700.0
+        _n, kk, _j, _r = C.wsd_kjr(fc, fs_b)
+
+        def asc(Mx):
+            if Mx <= Mc or kk <= dp / d:
+                return 0.0
+            As3 = (Mx - Mc) * 100 / (fs_b * (d - dp) * 100)
+            return As3 / 2 * (1 - kk) / (kk - dp / d)
+        body.append(("As′ (รับแรงอัด)", "cm²", f2(asc(ML)), f2(asc(Mm)), f2(asc(MR))))
+
+        def cap_(As_t, As_c):
+            return C.wsd_moment(As_t, As_c, fs_b, bw * 100, d * 100, dp * 100, fc) / 100
+        ok = max(ML, MR) <= cap_(ast_used, asb_used) + 1e-6 and Mm <= cap_(asb_used, ast_used) + 1e-6 \
+            and max(Rd_l, Rd_r) <= vc + vs
     return head, body, ok
 
 
@@ -1165,9 +1184,15 @@ def pile_page(bk: Book, data, b_):
         for ln in c["lines"]:
             bk.text(16, y, 380, 6.5, ln, 5.8)
             y += 6.8
+        if t.get("method") == "spt":                   # the course's table: Qa against the length (FS 3)
+            cur = PL.spt_curve(t.get("log") or PL.EXAMPLE_LOG, t.get("section", "I18"), c["FS"])
+            for i0 in range(0, len(cur), 12):
+                bk.text(16, y, 380, 6.5, "Qa (ตัน) ตามความยาว: " + " · ".join(
+                    f"{L_:g} ม. = {q_:,.1f}" for L_, q_ in cur[i0:i0 + 12]), 5.4)
+                y += 6.8
         bk.text(16, y, 380, 7, f"ใช้กับฐานราก: {', '.join(used[k])}", 5.8, GREEN, bold=True)
         y += 13
-    bk.text(12, 244, 380, 6, "Qa = Qult / FS (สถิต 2.0 · พลวัต 2.5 · สูตรการตอก 3.0 · ข้อมูลดิน 2.5) และไม่เกินกำลังตัวเข็ม "
+    bk.text(12, 244, 380, 6, "Qa = Qult / FS (สถิต 2.0 · พลวัต 2.5 · สูตรการตอก 3.0 · ข้อมูลดิน 2.5 · SPT 3.0) และไม่เกินกำลังตัวเข็ม "
             "0.25 fc′ Ac · ผลทดสอบต้องมาจากเข็มทดสอบในพื้นที่จริง รับรองโดยวิศวกร", 5.0)
 
 
@@ -1421,6 +1446,12 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     basis_page(bk, b_)
     loads_page(bk, b_, data)
     standards_page(bk)
+    # 0 the key plans of every floor, the footing plan and the controlled-work check (course review 9 Dec)
+    from core import wanic_calc_plans as KP
+    chapter("plans")
+    KP.control_page(bk, data, res_all, b_)
+    KP.key_plan_pages(bk, res_all, data)
+    KP.footing_plan_page(bk, res_all, data)
     # 1 roof: the roof members, the truss, the purlins, the steel frame
     chapter("roof")
     CC.roof_page(bk, res_all)
@@ -1466,6 +1497,7 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
         list_page(bk, "คานอิสระ คานยื่น และพื้นที่แบ่งด้วยคานอิสระ", "Free", free_ms)
     chapter("column")
     column_pages(bk, res_all, b_, fc)
+    KP.column_load_pages(bk, res_all, data)
     detail_page(bk, "column", data, res_all)
     chapter("footing")
     CC.footing_pages(bk, res_all, data, critical)

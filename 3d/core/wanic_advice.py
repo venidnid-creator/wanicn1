@@ -55,7 +55,7 @@ def _need_as(M, b, d, fy, fc, method):
     Mc = 0.5 * 0.375 * fc * k * (1 - k / 3) * b * 100 * (d * 100) ** 2 / 100
     if M > Mc:
         return float("inf")
-    return M * 100 / (fs * 0.875 * d * 100)
+    return M * 100 / (fs * (1 - k / 3) * d * 100)
 
 
 def _depth_for(M, b, fy, fc, method):

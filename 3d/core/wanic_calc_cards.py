@@ -7,7 +7,7 @@ the critical member of each mark.
 Standards (as the basis page states):
 - concrete: วสท. 011008 / ACI 318 — SDM U = 1.4D + 1.7L, φ 0.90 bending,
   0.85 shear; or WSD (ข้อบัญญัติ กทม. 2522) fs = 0.5 fy ≤ 1,700 ksc,
-  fc = 0.375 fc′, j ≈ 0.875;
+  fc = 0.375 fc′, j = 1 − k/3 of the section;
 - footings: soil pressure on the service load; bending at the column face,
   one-way shear at d from the face (Vc = 0.53 √fc′ b d), punching at d/2
   round the stump (Vc = 1.06 √fc′ b0 d) — φ 0.85 (SDM);
@@ -49,7 +49,8 @@ def _as_need(M, b_cm, d_cm, bar, b_):
         if disc <= 0:
             return float("inf")
         return 0.85 * fc / fy * (1 - math.sqrt(disc)) * b_cm * d_cm
-    return M * 100 / (C.fs_of(bar, b_) * 0.875 * d_cm)
+    fs = C.fs_of(bar, b_)
+    return M * 100 / (fs * C.wsd_j(b_["fc"], fs) * d_cm)
 
 
 def _spacing(As_per_m, bar, t):
@@ -90,7 +91,9 @@ def footing_rows(res_all, data, critical=False) -> list:
         q = (P + self_w) / A if A else 0.0                        # kg/m², service
         st = lib.get(stumps.get(k), {}) if stumps.get(k) else {}
         c = float(st.get("b", 0.2))
-        fs_ = C.footing_struct(sp, Pu, c, b_, fc)
+        from core import wanic_pile as PL
+        pb_ = PL.spec_geometry(sp, data, b_)["pile_b"] if int(sp.get("piles") or 0) else None
+        fs_ = C.footing_struct(sp, Pu, c, b_, fc, pb_)
         bar, d = fs_["bar"], fs_["d"]
         Mu, As, need, nbar = fs_["Mu"], fs_["As"], fs_["need"], fs_["nbar"]
         V1, Vc1, V2, Vc2 = fs_["V1"], fs_["Vc1"], fs_["V2"], fs_["Vc2"]
@@ -119,9 +122,10 @@ def footing_rows(res_all, data, critical=False) -> list:
         out.append({"pcap": pcap, "ptype": PL.type_of_spec(sp), "mark": f["mark"], "x": f["x"], "y": f["y"], "w": w, "l": l, "t": t, "depth": depth,
                     "P": P, "q": q, "soil": b_["soil"] * 1000, "cap": cap, "piles": piles, "stump": stumps.get(k, "-"),
                     "c": c, "Mu": Mu, "As": As, "bar": bar, "nbar": nbar, "need": need, "V1": V1, "Vc1": Vc1,
-                    "V2": V2, "Vc2": Vc2, "bond": bd,
+                    "V2": V2, "Vc2": Vc2, "bond": bd, "extra": [] if f.get("nodes") else fs_.get("extra") or [], "pile_e": sp.get("pile_e"),
                     "ok": (P + self_w) <= cap and V1 <= Vc1 and V2 <= Vc2 and nbar >= need
-                    and bd.get("r", 0.0) <= 1.0 + 1e-9})
+                    and bd.get("r", 0.0) <= 1.0 + 1e-9
+                    and (f.get("nodes") or fs_.get("r_t", 0.0) <= 1.0 + 1e-9)})
     if critical:
         best = {}
         for r in out:
@@ -167,7 +171,12 @@ def footing_pages(bk, res_all, data, critical=False):
                     body.append(("ยึดเหนี่ยว Σo ต้องการ/มี", "cm.", f"{bd['so_need']:.2f} / {bd['so_have']:.2f}"))
                 body.append(("ระยะฝัง ld / มี", "cm.", f"{bd['ld']:.1f} / {bd['avail']:.1f}"
                              + (" +ขอ" if bd.get("hook") else "")))
+            if r["piles"]:                               # the cap on piles (course, Lessons 16–17)
+                body.insert(9, ("แรงต่อเข็ม P", "kg.", f"{r['P'] / max(r['piles'], 1):,.0f}"))
             bk.table(x, yy + 2, [34, 18, 36], body, 7.0, left=True)
+            for j_, tx_ in enumerate(r.get("extra") or []):
+                bk.text(x, yy + 4 + (len(body) + 0.9 * j_) * 7.0 - 1, 88, 5, tx_, 4.4)
+            yy += 0.9 * 7.0 * len(r.get("extra") or [])
             bk.text(x, yy + 4 + len(body) * 7.0, 86, 6, f"Grid ({r['x']:.2f}, {r['y']:.2f})", 5.2)
             shear = max(r["V1"] / r["Vc1"] if r["Vc1"] else 0.0, r["V2"] / r["Vc2"] if r["Vc2"] else 0.0)
             bk.plain(x, yy + 11 + len(body) * 7.0, 88, [
@@ -180,7 +189,8 @@ def footing_pages(bk, res_all, data, critical=False):
                                          and (r["P"] <= r["cap"]) else "→ ไม่ผ่าน — ขยายฐาน/เพิ่มเข็ม")],
                 r["ok"], 5.0)
         bk.text(12, 238, 290, 6, "อ้างอิง วสท. 011008 / ACI 318: แรงดันดินจากน้ำหนักใช้งาน · โมเมนต์ที่ผิวตอม่อ · φVc ทางเดียว = φ0.53√fc′bd", 5.0)
-        bk.text(12, 244, 290, 6, "เฉือนทางเดียวที่ระยะ d · เฉือนทะลุที่ d/2 รอบตอม่อ φVc = φ1.06√fc′b0d (WSD 0.53√fc′b0d) · As ≥ 0.0018bt", 5.0)
+        bk.text(12, 244, 290, 6, "เฉือนทางเดียวที่ระยะ d · เฉือนทะลุที่ d/2 รอบตอม่อ φVc = φ1.06√fc′b0d (WSD 0.53√fc′b0d) · "
+                "As ≥ min(14/fy·bd, 1.34As) และ ≥ 0.0018bt · ฐานเข็ม: M = ΣP·L₀, เข็มคร่อมหน้าตัด (x + b/2)/b", 5.0)
         bk.text(12, 250, 380, 6, "ยึดเหนี่ยว (WSD) u = 3.23√fc′/D ≤ 35 ksc · Σo ≥ V/(u·j·d) · ระยะฝัง ld = D·fs/4u "
                 "(SDM ld = 0.06Ab·fy/√fc′ ≥ 0.0057D·fy) · ฝังไม่พอให้งอขอ 90° (+12D)", 5.0)
 

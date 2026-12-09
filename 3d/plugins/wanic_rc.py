@@ -892,6 +892,27 @@ class RCPanel(QWidget):
             sp_.setValue(float(b_[key]))
             spins[key] = sp_
             form.addRow(th, sp_)
+        # แรงลมตามกฎกระทรวง 2566 by the terrain and the height (course review 9 Dec); «กำหนดค่าเอง» the spin
+        terr = QComboBox()
+        for k_, th_ in C.TERRAINS:
+            terr.addItem(th_, k_)
+        terr.setCurrentIndex(max(0, terr.findData(b_.get("terrain", "urban"))))
+        wsp = QDoubleSpinBox()
+        wsp.setRange(0, 400)
+        wsp.setDecimals(1)
+        wsp.setValue(float(b_.get("wind", 60.0)))
+        wsp.setToolTip("กฎกระทรวง 2566: เขตเมือง สูง ≤ 10 ม. 60 · 10–20 ม. 80 · 20–40 ม. 120 กก./ตร.ม.\n"
+                       "ที่โล่ง/ชายทะเล 100 · 120 · 160 กก./ตร.ม.")
+
+        def _terr():
+            man = terr.currentData() == "manual"
+            wsp.setEnabled(man)
+            if not man:
+                wsp.setValue(C.wind_by_law(terr.currentData(), float(b_.get("height", 4.5))))
+        terr.currentIndexChanged.connect(lambda _i: _terr())
+        _terr()
+        form.addRow("สภาพภูมิประเทศ (แรงลม)", terr)
+        form.addRow("แรงลม (กก./ตร.ม.)", wsp)
         llr = QCheckBox("ลดน้ำหนักบรรทุกจรที่ลงเสา ตอม่อ ฐานราก ตามชั้น (กฎกระทรวง 2566 ข้อ 13)")
         llr.setToolTip("หลังคาและสองชั้นถัดลงมา 0 % · ชั้นที่ 3 ลด 10 % · 4 → 20 % · 5 → 30 % · 6 → 40 % · "
                        "7 ลงไป 50 %\nห้ามใช้ (ข้อ 14): " + C.LL_NO_REDUCTION +
@@ -1007,6 +1028,9 @@ class RCPanel(QWidget):
         calc["method"] = meth.currentData()
         calc["qc"] = qc.isChecked()
         calc["ll_reduce"] = llr.isChecked() and llr.isEnabled()
+        calc["terrain"] = terr.currentData()
+        if terr.currentData() == "manual":
+            calc["wind"] = wsp.value()
         calc["use"] = use.currentData() or calc.get("use", "")
         for k, sp_ in spins.items():
             calc[k] = sp_.value()

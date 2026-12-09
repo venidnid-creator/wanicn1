@@ -22,9 +22,28 @@ FIELDS = {
               ("S", "ทรุดเฉลี่ย 10 ครั้งสุดท้าย S (มม./ครั้ง)", 0.1, 100, 0.5, 1),
               ("C", "ยุบตัวชั่วคราว C (มม.)", 0, 60, 1, 1), ("eff", "ประสิทธิภาพตุ้ม e", 0.3, 1, 0.05, 2),
               ("FS", "อัตราส่วนปลอดภัย FS", 1, 5, 0.1, 2)],
+    "spt": [("FS", "อัตราส่วนปลอดภัย FS", 1, 5, 0.1, 2), ("need", "น้ำหนักที่ต้องการต่อต้น (ตัน) — หาความยาว", 0, 500, 0.5, 2)],
     "soil": [("qb", "แรงแบกทานปลายเข็ม qb (ตัน/ตร.ม.)", 0, 2000, 5, 1), ("FS", "อัตราส่วนปลอดภัย FS", 1, 5, 0.1, 2)],
 }
 DEFAULT_VAL = {"Qa": 8.0, "Qult": 40.0, "W": 1.5, "H": 0.5, "S": 10.0, "C": 25.0, "eff": 0.8, "qb": 200.0}
+
+
+def parse_log(text: str) -> list:
+    """«1.5 CL 3; 4.5 SM 12 0» → [[1.5, "CL", 3, 0], …] (ลึกถึง ม. · ชนิดดิน USCS · ค่า N · Su ตัน/ตร.ม.)."""
+    out = []
+    for part in (text or "").replace("\n", ";").split(";"):
+        f = part.replace(",", " ").split()
+        if len(f) >= 3:
+            try:
+                out.append([float(f[0]), f[1].upper(), float(f[2]), float(f[3]) if len(f) > 3 else 0.0])
+            except ValueError:
+                continue
+    return out or [list(r) for r in PL.EXAMPLE_LOG]
+
+
+def log_text(log) -> str:
+    return "; ".join(f"{float(a[0]):g} {a[1]} {float(a[2]):g}" + (f" {float(a[3]):g}" if len(a) > 3 and a[3] else "")
+                     for a in log)
 
 
 def parse_layers(text: str, L: float) -> list:
@@ -97,6 +116,13 @@ class PileBox(QGroupBox):
             sp.valueChanged.connect(self.changed)
             self.edits[key] = sp
             self.form.addRow(lab, sp)
+        if m == "spt":
+            ed = QLineEdit(log_text(self.t.get("log") or PL.EXAMPLE_LOG))
+            ed.setToolTip("Boring log ทีละชั้นจากผิวดิน คั่นด้วย ; — ลึกถึง(ม.) ชนิดดิน(USCS เช่น CL CH SM SP) "
+                          "ค่า N [Su ตัน/ตร.ม. ถ้ามีผลทดสอบ]\nเช่น 1.5 CL 3; 4.5 CL 5; 7.5 SM 12")
+            ed.textChanged.connect(self.changed)
+            self.edits["log"] = ed
+            self.form.addRow("Boring log (ลึก ชนิด N [Su])", ed)
         if m == "soil":
             ed = QLineEdit(", ".join(f"{a:g}:{b:g}" for a, b in (self.t.get("layers") or [[4, 1.0], [4, 2.5]])))
             ed.setToolTip("ชั้นดินจากผิวดินลงไป — ความหนา (ม.) : แรงเสียดทาน fs (ตัน/ตร.ม.) คั่นด้วยจุลภาค")
@@ -109,13 +135,23 @@ class PileBox(QGroupBox):
     def values(self) -> dict:
         out = {"section": self.sec.currentData(), "len": self.len.value(), "method": self.meth.currentData()}
         for k, w in self.edits.items():
-            out[k] = parse_layers(w.text(), self.len.value()) if k == "layers" else w.value()
+            out[k] = parse_layers(w.text(), self.len.value()) if k == "layers" else \
+                parse_log(w.text()) if k == "log" else w.value()
         return out
 
     def changed(self, *_a):
-        c = PL.capacity(self.values())
-        self.res.setText("<br>".join(c["lines"]).replace(f"ใช้ Qa = {c['Qa']:,.2f}",
-                                                           f"<b>ใช้ Qa = {c['Qa']:,.2f}</b>"))
+        v = self.values()
+        c = PL.capacity(v)
+        txt = "<br>".join(c["lines"]).replace(f"ใช้ Qa = {c['Qa']:,.2f}", f"<b>ใช้ Qa = {c['Qa']:,.2f}</b>")
+        if v.get("method") == "spt":                 # the allowable load down the log, and the length to use
+            cur = PL.spt_curve(v.get("log"), v["section"], float(v.get("FS") or 3.0))
+            txt += "<br>Qa ตามความยาวเข็ม: " + " · ".join(f"{L:g} ม. {q:,.1f}" for L, q in cur)
+            need = float(v.get("need") or 0)
+            if need > 0:
+                Ln = PL.spt_length(v.get("log"), v["section"], need, float(v.get("FS") or 3.0))
+                txt += (f"<br><b>ต้องการ {need:g} ตัน/ต้น → เข็มยาวอย่างน้อย {Ln:g} ม.</b>" if Ln else
+                        f"<br><b>ต้องการ {need:g} ตัน/ต้น — ลึกเกินผลเจาะสำรวจ ใช้หน้าตัดใหญ่ขึ้นหรือเจาะลึกขึ้น</b>")
+        self.res.setText(txt)
         self.on_change()
 
 

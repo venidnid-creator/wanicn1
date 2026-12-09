@@ -51,12 +51,16 @@ DEFAULTS = {
     #: ลดน้ำหนักบรรทุกจรที่ถ่ายลงเสา ตอม่อ ฐานราก ตามชั้น (กฎกระทรวง 2566 ข้อ 13) — off: the full
     #: live load (the safe side); never for the uses of ข้อ 14 nor a live load over 500 kg/m²
     "ll_reduce": False,
-    "wind": 50.0,                    # kg/m² on the roof (uplift / pressure, informative)
+    "wind": 60.0,                    # kg/m² on the roof — set from «terrain» and the height (กฎกระทรวง 2566)
+    #: สภาพภูมิประเทศ for the wind pressure: "urban" เขตเมือง · "open" ที่โล่ง ชายทะเล · "manual" the «wind» typed
+    "terrain": "urban",
     "finish": 50.0,                  # floor finish + ceiling, kg/m²
     "wall_kg_m2": 180.0,             # half-brick wall plastered both sides
     "soil": 5.0,                     # allowable soil pressure, t/m² (the owner: default 5, the user enters the site value)
     "pile_cap": 8.0,                 # safe load per pile, t
-    "defl": 180.0,                   # roof member deflection limit L/…
+    "defl": 180.0,                   # roof member deflection limit L/… (the least; the course's per member below)
+    #: per member (course, Lessons 4–5): แป L/240 · จันทัน (and the hips / valleys) L/360 · อกไก่ L/240
+    "defl_purlin": 240.0, "defl_rafter": 360.0, "defl_ridge": 240.0,
     #: a member passes when it uses at most this share of its strength: 1.0 = วสท. alone (the
     #: owner, 27 Nov: «ใช้มาตรฐาน วสท.»); 0.5 = a reserve of 1× more (an option)
     "max_use": 1.0,
@@ -69,6 +73,32 @@ DEFAULTS = {
 #: what the calc book prints about the job and the designer (cover, header, the designer page)
 INFO_KEYS = ("project", "owner", "place", "engineer", "qualification", "license", "license_no", "education",
              "phone", "contact")
+
+
+#: แรงลมขั้นต่ำ (kg/m²) by the height of the building — กฎกระทรวง 2566 (course, Lesson 4: the purlins took
+#: 50 under the old rule): (height to, urban, open / coastal)
+WIND_LAW = ((10.0, 60.0, 100.0), (20.0, 80.0, 120.0), (40.0, 120.0, 160.0), (80.0, 160.0, 200.0))
+TERRAINS = (("urban", "เขตเมือง (มีอาคาร/ต้นไม้บัง)"), ("open", "ที่โล่ง ทุ่งนา ชายทะเล"),
+            ("manual", "กำหนดค่าเอง"))
+
+
+def wind_by_law(terrain: str, height: float) -> float:
+    """The least wind pressure for a building ``height`` m tall in ``terrain``."""
+    col = 2 if terrain == "open" else 1
+    for row in WIND_LAW:
+        if height <= row[0] + 1e-9:
+            return row[col]
+    return WIND_LAW[-1][col]
+
+
+def building_height(data) -> float:
+    """Ground to the roof's top, roughly: the used floors × the storey height + the roof (1.5 m)."""
+    try:
+        used, _sk = B.stacked(data)
+        s_ = B.settings_of(data)
+        return max(len(used), 1) * float(s_.get("floor_h", 3.0)) + 1.5
+    except Exception:                                          # noqa: BLE001
+        return 4.5
 
 
 #: ชุดค่ามาตรฐาน (preset) of the design basis
@@ -186,12 +216,23 @@ def basis(data) -> dict:
     if is_auto(calc_):
         b.update(auto_values(calc_))
         b["auto"] = True
+    if "wind" in calc_ and "terrain" not in calc_:           # a file with its own wind typed: kept
+        b["terrain"] = "manual"
+    if b.get("terrain", "urban") != "manual":
+        b["height"] = building_height(data)
+        b["wind"] = wind_by_law(b.get("terrain", "urban"), b["height"])
     b["max_use"] = min(max(float(b.get("max_use") or 1.0), 0.2), 1.0)
     if b.get("_design") and b["max_use"] < 1.0:
         # designing for the reserve: every factored load × 1/max_use — what passes here uses at
         # most max_use of its strength under the real loads (the soil and the piles: their own FS)
         b["load_mult"] = 1.0 / b["max_use"]
     return b
+
+
+def defl_div(b_, key: str) -> float:
+    """L/… of a roof member: its own (course) limit, never looser than the basis «defl»."""
+    own = {"purlin": "defl_purlin", "rafter": "defl_rafter", "ridge": "defl_ridge"}.get(key)
+    return max(float(b_.get("defl", 180.0)), float(b_.get(own, 0.0) or 0.0) if own else 0.0)
 
 
 def factors(b) -> tuple:
@@ -489,6 +530,43 @@ def solve_beam(spans: list, fixed_ends=(False, False), n=24, springs=None) -> Be
 beam_depth = R.beam_depth
 
 
+# ---- WSD (หน่วยแรงใช้งาน): k, j, R of the real section — the course method (fc = 0.375 fc′,
+# n = Es/Ec, k = 1/(1 + fs/(n·fc)), j = 1 − k/3, R = ½·fc·k·j; Mc = R·b·d²), 9 Dec course review
+
+def wsd_kjr(fc: float, fs: float) -> tuple:
+    """(n, k, j, R ksc) of a WSD section for fc′ ``fc`` and the steel stress ``fs``."""
+    n = 2.04e6 / (15100.0 * math.sqrt(max(fc, 1.0)))
+    fcw = 0.375 * fc
+    k = 1.0 / (1.0 + fs / (n * fcw))
+    j = 1.0 - k / 3.0
+    return n, k, j, 0.5 * fcw * k * j
+
+
+def wsd_moment(As: float, Asc: float, fs: float, b_cm: float, d_cm: float, dp_cm: float, fc: float) -> float:
+    """Allowable moment (kg·cm) of a WSD section: tension steel As (cm²) at its real j while the
+    concrete holds (M ≤ Mc = Rbd²); past Mc the extra tension steel works only with the compression
+    steel Asc at fs′ = 2fs(k − d′/d)/(1 − k) ≤ fs — a doubly reinforced beam."""
+    if As <= 0 or d_cm <= 0:
+        return 0.0
+    _n, k, j, Rr = wsd_kjr(fc, fs)
+    Mc = Rr * b_cm * d_cm * d_cm
+    As1 = Mc / (fs * j * d_cm)
+    if As <= As1:
+        return As * fs * j * d_cm
+    kp = k - dp_cm / d_cm
+    fsc = min(2.0 * fs * kp / (1.0 - k), fs) if kp > 0 else 0.0
+    return Mc + min((As - As1) * fs, Asc * fsc) * max(d_cm - dp_cm, 0.0)
+
+
+def wsd_mc(fc: float, fs: float, b_cm: float, d_cm: float) -> float:
+    """Mc = R·b·d² (kg·cm) — the moment the concrete alone holds at the balanced steel."""
+    return wsd_kjr(fc, fs)[3] * b_cm * d_cm * d_cm
+
+
+def wsd_j(fc: float, fs: float) -> float:
+    return wsd_kjr(fc, fs)[2]
+
+
 def rho_bal(fc: float, fy: float) -> float:
     """ρb of a rectangular section (ACI 318 / วสท.), β1 = 0.85 to 280 ksc, less 0.05 per 70 ksc."""
     b1 = max(0.65, min(0.85, 0.85 - 0.05 * (fc - 280.0) / 70.0))
@@ -518,8 +596,12 @@ def beam_capacity(spec: dict, b_: dict, fc: float) -> dict:
             a = As * fy / (0.85 * fc * bw * 100)    # cm
             Mn = As * fy * (d * 100 - a / 2) / 100  # kg·m
             out[key] = phi(b_, "flex") * Mn
-        else:                                       # WSD: fs = 0.5 fy ≤ 1,700 ksc, j ≈ 0.875
-            out[key] = As * fs_of(bar, b_) * 0.875 * d * 100 / 100
+        else:                                       # WSD: fs = 0.5 fy ≤ 1,700 ksc, real k j, Mc = Rbd² (+ As′)
+            other = R.parse_bar(spec.get("top" if key == "bot" else "bot"))
+            Asc = other.n * other.area if other and other.n else 0.0
+            dp = max(float(spec.get("h", 0.4) or 0.4) - d, 0.03)
+            out[key] = wsd_moment(As, Asc, fs_of(bar, b_), bw * 100, d * 100, dp * 100, fc) / 100
+            out.setdefault("Mc", wsd_mc(fc, fs_of(bar, b_), bw * 100, d * 100) / 100)
     st = R.parse_bar(spec.get("stir"))
     vc = (0.53 if b_["method"] == "SDM" else 0.29) * math.sqrt(fc) * bw * 100 * d * 100
     vs = 0.0
@@ -527,17 +609,103 @@ def beam_capacity(spec: dict, b_: dict, fc: float) -> dict:
         vs = 2 * st.area * (fy_of(st, b_) if b_["method"] == "SDM" else fs_of(st, b_)) * d * 100 / (st.s * 100)
         if b_["method"] == "SDM":
             vs = min(vs, 2.1 * math.sqrt(fc) * bw * 100 * d * 100)
+        else:                                       # WSD: v = vc + vs ≤ 1.32 √fc′ (the section's limit)
+            vs = min(vs, (1.32 - 0.29) * math.sqrt(fc) * bw * 100 * d * 100)
+        # Av ≥ 3.5·bw·s/fy where the shear passes half of Vc (ACI 11.5.5 / วสท.)
+        out["Av"], out["Av_min"] = 2 * st.area, 3.5 * bw * 100 * st.s * 100 / fy_of(st, b_)
     out["V"] = (phi(b_, "shear") if b_["method"] == "SDM" else 1.0) * (vc + vs)
     out["Vc"] = (phi(b_, "shear") if b_["method"] == "SDM" else 1.0) * vc
     out["d"] = d
     return out
 
 
-def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float) -> dict:
+def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b: float) -> dict:
+    """The cap on piles (course, Lessons 16–17): each pile hands Pu/n up; the moment at the stump face
+    M = Σ P·L₀ (L₀ pile centre → face); one-way shear at d from the face and punching at d/2 take a pile
+    whole when outside the section, none inside, and (x + b/2)/b of it across (the course's (x + 15)/30
+    for a 30 cm pile); bond u = 3.23√fc′/D; the cap at least twice the pile thick; one pile: the cap is a
+    short column — its mesh ≥ 0.5 % of the section."""
+    n = int(float(spec.get("piles") or 0))
+    w, l, t = (float(spec.get(k, 0) or 0) for k in ("w", "l", "t"))
+    bar = R.parse_bar(spec.get("bars"))
+    d = t - R.COVER["footing"] - (bar.d / 1000 if bar else 0.012)
+    z = {"Mu": 0.0, "As": 0.0, "need": 0, "nbar": 0, "V1": 0.0, "Vc1": 0.0, "V2": 0.0, "Vc2": 0.0,
+         "bar": bar, "d": d, "r": 9.9, "extra": []}
+    if n <= 0 or w <= 0 or l <= 0 or d <= 0:
+        return z
+    pts = B.pile_points({**spec, "w": w, "l": l, "piles": n}, 0.0, 0.0)
+    Pp = Pu / n
+    sdm = b_["method"] == "SDM"
+    ph = phi(b_, "shear") if sdm else 1.0
+    pb = max(pile_b, 0.05)
+
+    def frac(x, crit):                       # the share of a pile (centre x) beyond the section at crit
+        return min(max((x - crit) / pb + 0.5, 0.0), 1.0)
+    Mu = V1 = 0.0
+    width = l
+    for ax in (0, 1):                        # both directions; the worse governs
+        # the piles on each side of the column separately (the larger side)
+        M_ = max(sum(Pp * (p_[ax] - c / 2) for p_ in pts if p_[ax] > c / 2 + 1e-9),
+                 sum(Pp * (-p_[ax] - c / 2) for p_ in pts if -p_[ax] > c / 2 + 1e-9), 0.0)
+        V_ = max(sum(Pp * frac(p_[ax], c / 2 + d) for p_ in pts),
+                 sum(Pp * frac(-p_[ax], c / 2 + d) for p_ in pts))
+        if M_ > Mu:
+            Mu, width = M_, (l if ax == 0 else w)
+        V1 = max(V1, V_)
+    fy = fy_of(bar, b_)
+    if sdm:
+        Rn = Mu * 100 / (phi(b_, "flex") * width * 100 * (d * 100) ** 2) if Mu else 0.0
+        disc = 1 - 2 * Rn / (0.85 * fc)
+        As = float("inf") if disc <= 0 else 0.85 * fc / fy * (1 - math.sqrt(disc)) * width * 100 * d * 100
+    else:
+        fs = fs_of(bar, b_)
+        Mc = wsd_mc(fc, fs, width * 100, d * 100) / 100
+        As = float("inf") if Mu > Mc else Mu * 100 / (fs * wsd_j(fc, fs) * d * 100)
+    if math.isfinite(As):
+        As = max(min(14.0 / fy * width * 100 * d * 100, 1.34 * As), As, 0.0018 * width * 100 * t * 100)
+    need = math.ceil(As / bar.area) if bar and math.isfinite(As) else 999
+    nbar = R.mesh_count(width, bar.s) if bar and bar.s else need
+    vf = 0.53 if sdm else 0.29
+    Vc1 = ph * vf * math.sqrt(fc) * width * 100 * d * 100
+    cr = c / 2 + d / 2
+    V2 = sum(Pp * max(frac(abs(p_[0]), cr), frac(abs(p_[1]), cr)) for p_ in pts)
+    b0 = 4 * (c + d)
+    Vc2 = ph * (1.06 if sdm else 0.53) * math.sqrt(fc) * b0 * 100 * d * 100
+    Vface = max(sum(Pp for p_ in pts if p_[0] > c / 2 + 1e-9), sum(Pp for p_ in pts if p_[1] > c / 2 + 1e-9))
+    bd = bond(bar, b_, fc, Vface, d, nbar, max(w, l) / 2 - c / 2 - R.COVER["footing"]) \
+        if n > 1 else bond(None, b_, fc, 0.0, d, 0, 0.0)
+    r_t = 2 * pile_b / t if t else 9.9
+    extra = [f"ฐานหนา {t * 100:.0f} ซม. ≥ 2 เท่าหน้าตัดเข็ม {2 * pile_b * 100:.0f} ซม."
+             + ("" if r_t <= 1 + 1e-9 else " — ไม่ผ่าน เพิ่มความหนาฐาน"),
+             f"แรงต่อเข็ม P = {Pp:,.0f} กก. · M = ΣP·L₀ ที่ขอบตอม่อ = {Mu:,.0f} กก.-ม."]
+    r_sc = 0.0
+    if n == 1:
+        # one pile (course, Lesson 16): the cap is a short column on it — Ag its plan, Ast the mesh both ways,
+        # P = 0.85·Ag·(0.25fc′ + fs·ρg) (SDM: 0.80φ(0.85fc′(Ag − Ast) + fy·Ast)); ρg ≥ 0.5 % advised
+        Ag = w * l * 1e4
+        Ast = 2 * nbar * (bar.area if bar else 0.0)
+        rg = Ast / Ag if Ag else 0.0
+        if sdm:
+            Psc = 0.80 * phi(b_, "tied") * (0.85 * fc * (Ag - Ast) + fy * Ast)
+        else:
+            Psc = 0.85 * Ag * (0.25 * fc + fs_of(bar, b_) * rg)
+        r_sc = Pu / Psc if Psc else 9.9
+        extra.append(f"เข็มต้นเดียว: ตรวจฐานแบบเสาสั้น P ยอมให้ {Psc:,.0f} กก. · ρg = {rg * 100:.2f} %"
+                     + (" (ACI แนะนำ ≥ 0.5 % — ควรเสริมตะแกรงบนเพิ่ม)" if rg < 0.005 else " ≥ 0.5 %"))
+    r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 and n > 1 else 0.0,
+            need / nbar if nbar else 9.9, bd["r"], r_t, r_sc)
+    return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
+            "bar": bar, "d": d, "r": r, "bond": bd, "extra": extra, "r_t": r_t, "Pp": Pp}
+
+
+def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b: Optional[float] = None) -> dict:
     """The slab of a single square/rectangular footing under a column ``c`` wide, factored load Pu (kg):
     bending at the column face, one-way shear at d, punching at d/2 (ACI 318 / วสท.) -- the one formula
     of the calculation (pass/fail in the model) and the calc book's footing card (a 9 Dec review: the
     model checked the soil only). Returns Mu, As, need, nbar, V1, Vc1, V2, Vc2 and ``r`` the largest use."""
+    if int(float(spec.get("piles") or 0)) > 0:          # a cap on piles: the piles' reactions (course)
+        return pile_cap_struct(spec, Pu, c, b_, fc,
+                               float(pile_b if pile_b is not None else spec.get("pile_b") or 0.18))
     w, l, t = (float(spec.get(k, 0) or 0) for k in ("w", "l", "t"))
     A = w * l
     bar = R.parse_bar(spec.get("bars"))
@@ -554,8 +722,12 @@ def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float) -> dict
         disc = 1 - 2 * Rn / (0.85 * fc)
         As = float("inf") if disc <= 0 else 0.85 * fc / fy * (1 - math.sqrt(disc)) * min(w, l) * 100 * d * 100
     else:
-        As = Mu * 100 / (fs_of(bar, b_) * 0.875 * d * 100)
-    As = max(As, 0.0018 * min(w, l) * 100 * t * 100)
+        As = Mu * 100 / (fs_of(bar, b_) * wsd_j(fc, fs_of(bar, b_)) * d * 100)
+    # the least steel (course, Lesson 15): As,min = min(14/fy·bd, 1.34·As) for bending, never under the
+    # shrinkage steel 0.0018·b·t
+    if math.isfinite(As):
+        As = max(min(14.0 / fy_of(bar, b_) * min(w, l) * 100 * d * 100, 1.34 * As), As,
+                 0.0018 * min(w, l) * 100 * t * 100)
     need = math.ceil(As / bar.area) if bar and math.isfinite(As) else 999
     nbar = R.mesh_count(min(w, l), bar.s) if bar and bar.s else need
     ph = phi(b_, "shear") if b_["method"] == "SDM" else 1.0
@@ -915,7 +1087,8 @@ def roof_checks(data, b_, out):
         M = res.Mmax
         Ei = b_["e_timber"] if sec["timber"] else E
         defl = 5 * wn_w * span ** 4 / (384 * Ei * 1e4 * sec["I"]) if sec["I"] else 1e9
-        lim = span / b_["defl"]
+        dv_ = defl_div(b_, key)
+        lim = span / dv_
         r_m = max(r_g, r_w) if cap else 9.9
         r = max(r_m, defl / lim if lim else 0.0)
         res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (defl, lim)}
@@ -923,7 +1096,7 @@ def roof_checks(data, b_, out):
         out.append(Member("roof", f"{th} {s[key]}",
                           f"Mx = {M:,.1f} กก.-ม.{biax} · แอ่น {defl * 1000:.1f} มม. (ช่วง {span:.2f} ม.)",
                           f"Ma = Fb·Sx {cap:,.1f}" + (f" · Fb·Sy {capy:,.1f}" if weak else "")
-                          + f" กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{b_['defl']:g})",
+                          + f" กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{dv_:g})",
                           r, f"น้ำหนัก {w:,.1f} กก./ม. (ASD) · w·cosθ {wn:,.1f} + ลมกด P(n) {pn:,.1f} กก./ตร.ม. "
                              f"× {trib:.2f} ม. · D+L {r_g:.2f} / D+L+W {r_w:.2f} (เพิ่ม ⅓)", res,
                           qty=w / trib if trib else 0.0, qty_unit="กก./ตร.ม. ของหลังคา"))
@@ -957,12 +1130,12 @@ def roof_checks(data, b_, out):
     cap = (b_["fb_timber"] if sec["timber"] else 0.6 * b_["fy_steel"]) * 1e4 * sec["S"] * nd
     Ei = b_["e_timber"] if sec["timber"] else E
     defl = 5 * w * truss ** 4 / (384 * Ei * 1e4 * sec["I"] * nd) if sec["I"] else 1e9
-    lim = truss / b_["defl"]
+    lim = truss / defl_div(b_, "ridge")
     res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S" + (" × 2 (วางคู่)" if nd == 2 else ""), "defl": (defl, lim)}
     r_m = res.Mmax / cap if cap else 9.9
     out.append(Member("roof", f"อกไก่ {s['ridge']}" + (" (วางคู่)" if nd == 2 else " (วางเดี่ยว)"),
                       f"M = {res.Mmax:,.1f} กก.-ม. · แอ่น {defl * 1000:.1f} มม. (ช่วงโครงถัก {truss:.2f} ม.)",
-                      f"Ma = {cap:,.1f} กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{b_['defl']:g})",
+                      f"Ma = {cap:,.1f} กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{defl_div(b_, 'ridge'):g})",
                       max(r_m, defl / lim if lim else 0.0),
                       ("2 ตัวประกบหลังชนกัน: S และ I เป็น 2 เท่า" if nd == 2 else "ตัวเดียว"), res,
                       qty=w, qty_unit="กก. ต่อเมตรของอกไก่"))
@@ -1023,7 +1196,7 @@ def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, tru
         Zreq = M * 100 / fb                                   # cm³
         Ei = b_["e_timber"] if sec["timber"] else E
         defl = 5 * w_eq * span ** 4 / (384 * Ei * 1e4 * sec["I"]) if sec["I"] else 1e9
-        lim = span / b_["defl"]
+        lim = span / defl_div(b_, "rafter")
         r = max(M / cap if cap else 9.9, defl / lim if lim else 0.0)
         res = _simple(span, w_eq)
         res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (defl, lim)}
@@ -1074,11 +1247,37 @@ def beam_hmin(L: float, cont_l: bool, cont_r: bool, cant: bool, fy: float) -> fl
     return L / div * fy_factor(fy)
 
 
-def slab_tmin(a: float, b: float, oneway: bool, disc: int, fy: float) -> float:
-    """Minimum slab thickness (m): one-way per ACI 9.5(a); two-way as
-    วสท. practice — perimeter / 180 and never under 9 cm."""
-    if oneway:
-        div = 20.0 if disc >= 3 else 24.0
+def slab_notes(rm, sl, t: float, dead: float, live: float, wall: float, E=None, s=None) -> list:
+    """The course's rules a slab is told about (Lessons 6–7): an outside / roof slab two layers of bars and
+    12 cm; a wall standing on the slab wants a beam under it; the live load ≤ 3 × the dead load of a two-way
+    slab; a stair opening wants beams around it."""
+    out = []
+    name = str(rm.get("name") or "")
+    if any(w_ in name for w_ in B.OPEN_OUT_WORDS + ("ดาดฟ้า", "หลังคา")):
+        out.append("พื้นภายนอก/หลังคา: เสริมเหล็ก 2 ชั้น (บนกันร้าวจากอุณหภูมิ)"
+                   + (f" และควรหนา ≥ 12 ซม. (ตอนนี้ {t * 100:.0f})" if t < 0.12 - 1e-9 else ""))
+    if wall > 1.0:
+        out.append(f"มีผนังก่อวางบนพื้น (+{wall:,.0f} กก./ตร.ม.) — ควรใส่คานรับใต้แนวผนัง กันพื้นแอ่น ผนังร้าว")
+    if dead > 0 and live > 3.0 * dead:
+        out.append(f"น้ำหนักจร {live:,.0f} > 3 เท่าน้ำหนักคงที่ {dead:,.0f} — เกินขอบเขตวิธีสัมประสิทธิ์")
+    if E is not None and s is not None:
+        try:
+            holes = B.holes_by_floor(E).get(sl.get("floor", 0)) or []
+        except Exception:                                      # noqa: BLE001 — a note, never the calc
+            holes = []
+        x0, y0, x1, y1 = rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]
+        for hx0, hy0, hx1, hy1 in holes:
+            if min(x1, hx1) - max(x0, hx0) > 0.05 and min(y1, hy1) - max(y0, hy0) > 0.05:
+                out.append("มีช่องเปิด (บันได) ในพื้น — ใส่คานรอบช่องเปิด กันพื้นฉีกที่มุม")
+                break
+    return out
+
+
+def slab_tmin(a: float, b: float, oneway: bool, disc: int, fy: float, cant: bool = False) -> float:
+    """Minimum slab thickness (m): one-way per ACI 9.5(a) — simple L/20, one end continuous L/24, both
+    L/28, a cantilever L/10; two-way as วสท. practice — perimeter / 180 and never under 9 cm."""
+    if oneway or cant:
+        div = 10.0 if cant else 20.0 if disc >= 3 else 24.0 if disc == 2 else 28.0
         return max(0.08, a / div * fy_factor(fy))
     return max(0.09, 2 * (a + b) / 180.0)
 
@@ -1232,8 +1431,11 @@ def analyse(data) -> dict:
         disc = discontinuous_edges(rm, level_rooms.get(sl.get("floor", 0), []))
         m_ = a / b2
         if m_ < 0.5:
-            Mu = wu * a * a / (10.0 if disc <= 2 else 8.0)
-            kind = "พื้นทางเดียว"
+            # ACI coefficients (course, Lesson 6): simple span wL²/8 · one long edge continuous — the first
+            # interior support of two spans wL²/9 · both long edges continuous wL²/10
+            div_ = 8.0 if disc >= 3 else 9.0 if disc == 2 else 10.0
+            Mu = wu * a * a / div_
+            kind = f"พื้นทางเดียว wL²/{div_:.0f}"
         else:
             Mu = slab_moment(m_, disc) * wu * a * a
             kind = f"พื้นสองทาง กรณี {disc + 1} (ขอบไม่ต่อเนื่อง {disc} ด้าน, m = {m_:.2f})"
@@ -1244,8 +1446,8 @@ def analyse(data) -> dict:
             if b_["method"] == "SDM":
                 aa = As * fy_of(bar, b_) / (0.85 * fc * 100)
                 cap = phi(b_, "flex") * As * fy_of(bar, b_) * (d * 100 - aa / 2) / 100
-            else:
-                cap = As * fs_of(bar, b_) * 0.875 * d * 100 / 100
+            else:                       # WSD: real j, never over Mc = Rbd² (course: else a thicker slab)
+                cap = wsd_moment(As, 0.0, fs_of(bar, b_), 100.0, d * 100, 0.0, fc) / 100
         else:
             cap = 0.0
         # the long-span bars lie on the short-span ones: d less one bar, M = C(m = 1) w S²
@@ -1259,18 +1461,29 @@ def analyse(data) -> dict:
                 aa = As_ * fy_of(bar, b_) / (0.85 * fc * 100)
                 capl = phi(b_, "flex") * As_ * fy_of(bar, b_) * (dl * 100 - aa / 2) / 100
             else:
-                capl = As_ * fs_of(bar, b_) * 0.875 * dl * 100 / 100
+                capl = wsd_moment(As_, 0.0, fs_of(bar, b_), 100.0, dl * 100, 0.0, fc) / 100
             r_long = Ml / capl if capl > 0 else 9.9
         tmin = slab_tmin(a, b2, m_ < 0.5, disc, fy_of(bar, b_) if bar else b_["fy_rb"])
         r_t = tmin / t if t else 9.9
+        # shear per metre (course, Lessons 6–8): one way V = wS/2 · two way the short span V = wS/3, the long
+        # span V = wS/3·(3 − m²)/2 — against Vc = 0.29√fc′bd (WSD) / φ0.53√fc′bd (SDM)
+        Vs_ = wu * a / 2.0 if m_ < 0.5 else wu * a / 3.0 * max(1.0, (3.0 - m_ * m_) / 2.0)
+        Vc_ = (phi(b_, "shear") * 0.53 if b_["method"] == "SDM" else 0.29) * math.sqrt(fc) * 100 * max(d, 0) * 100
+        r_v = Vs_ / Vc_ if Vc_ > 0 else 9.9
+        notes_ = slab_notes(rm, sl, t, dead - b_["finish"] - wall_on_slab.get(id(rm), 0.0) + b_["finish"],
+                            b_["ll_floor"], wall_on_slab.get(id(rm), 0.0), E, s)
         if not sl.get("ground") and not spc.get("ground"):
             out.append(Member("slab", f"{sl['mark']} {rm.get('name', '')} {a:.2f}×{b2:.2f} ม.",
                               f"Mu = {Mu:,.1f} กก.-ม./ม. ({kind})", f"φMn = {cap:,.1f} กก.-ม./ม.",
-                              max(Mu / cap if cap else 9.9, r_long, r_t),
+                              max(Mu / cap if cap else 9.9, r_long, r_t, r_v),
                               f"wu = {wu:,.0f} กก./ตร.ม. · หนาขั้นต่ำ (กันแอ่น) {tmin * 100:.1f} ซม."
-                              + (f" — บางกว่า ต้องหนา ≥ {math.ceil(tmin * 100 - 1e-6):.0f} ซม." if r_t > 1 else ""),
+                              + (f" — บางกว่า ต้องหนา ≥ {math.ceil(tmin * 100 - 1e-6):.0f} ซม." if r_t > 1 else "")
+                              + f" · V = {Vs_:,.0f} กก./ม. ≤ Vc {Vc_:,.0f}" + (" — เฉือนไม่ผ่าน เพิ่มความหนา"
+                                                                              if r_v > 1 else "")
+                              + "".join(f" · {x}" for x in notes_),
                               qty=wu, qty_unit="กก./ตร.ม. (คน/ของวางเพิ่ม)", qty_factor=L_))
-            out[-1].strength = max(Mu / cap if cap else 9.9, r_long)
+            out[-1].strength = max(Mu / cap if cap else 9.9, r_long, r_v)
+            out[-1].notes = notes_
             out[-1].picture = {"kind": "slab", "a": a, "b": b2, "t": t, "qd": dead, "ql": b_["ll_floor"],
                                "qu": wu, "fd": D_, "fl": L_, "Mu": Mu, "cap": cap, "one_way": m_ < 0.5,
                                "disc": disc, "mark": sl["mark"]}
@@ -1537,6 +1750,7 @@ def analyse(data) -> dict:
         res = solve_beam(spans)
         res.cases = load_cases(spans, D_, L_)
         res.mark, res.spec, res.level, res.axis, res.line = mark, spec, level, axis, c
+        res.lo = _along(segs[0], axis)[0] if segs else 0.0            # where the run starts (the key plans)
         res.ground = bool(segs[0].get("ground"))
         res.z = float(segs[0].get("z", 0.0))
         cap = beam_capacity(spec, b_, fc)
@@ -1576,6 +1790,13 @@ def analyse(data) -> dict:
         r_str = max(res.Mmax / cap["bot"] if cap["bot"] else 9.9,
                     -res.Mmin / cap["top"] if cap["top"] and res.Mmin < 0 else 0.0,
                     res.Vmax / cap["V"] if cap["V"] else 9.9)
+        # Av ≥ 3.5·bw·s/fy where Vu > Vc/2 (course, Lesson 9 / ACI 11.5.5)
+        r_av = cap["Av_min"] / cap["Av"] if cap.get("Av") and res.Vmax > 0.5 * cap["Vc"] else 0.0
+        if r_av > 1.0:
+            dnote.append(f"ปลอก Av {cap['Av']:.2f} < Av,min 3.5bws/fy = {cap['Av_min']:.2f} ตร.ซม. — ปลอกถี่ขึ้น")
+        r_str = max(r_str, r_av)
+        if cap.get("Mc") and max(res.Mmax, -res.Mmin) > cap["Mc"]:
+            dnote.append(f"M เกิน Mc = Rbd² {cap['Mc']:,.0f} กก.-ม. — คิดเป็นคานเสริมเหล็กรับแรงอัด (As′)")
         r = max(r_str, rd)
         lvl_name = ("ดิน" if segs[0].get("ground") else
                     "หลังคา" if level >= n or all(e.get("roof") for e in segs) else f"{level + 1}")
@@ -1832,7 +2053,11 @@ def analyse(data) -> dict:
             st_mark = next((s_["mark"] for s_ in E["stumps"]
                             if (round(s_["x"], 3), round(s_["y"], 3)) == k_), None)
             c_w = float(lib.get(st_mark, {}).get("b", 0.2)) if st_mark else 0.2
-            fs_ = footing_struct(spec, Pu, c_w, b_, fc)
+            pb_ = None
+            if int(spec.get("piles") or 0):
+                from core import wanic_pile as PL
+                pb_ = PL.spec_geometry(spec, data, b_)["pile_b"]
+            fs_ = footing_struct(spec, Pu, c_w, b_, fc, pb_)
         if piles:
             from core import wanic_pile as PL
             pc = PL.cap_of(spec, data, b_)
@@ -1862,7 +2087,8 @@ def analyse(data) -> dict:
             m_.note = (m_.note + " · " if m_.note else "") + (
                 f"แผ่นฐาน d = {fs_['d'] * 100:.1f} ซม.: เฉือนทางเดียว {fs_['V1']:,.0f}/{fs_['Vc1']:,.0f} · "
                 f"เฉือนทะลุ {fs_['V2']:,.0f}/{fs_['Vc2']:,.0f} กก. · เหล็กตะแกรง {fs_['nbar']} เส้น "
-                f"(ต้องการ {fs_['need'] if fs_['need'] < 999 else '—'})")
+                f"(ต้องการ {fs_['need'] if fs_['need'] < 999 else '—'})") + "".join(
+                f" · {x}" for x in fs_.get("extra") or [])
             if m_.picture is not None:
                 m_.picture["struct"] = fs_
     # single footings that overlap: one combined footing is needed (ข12)

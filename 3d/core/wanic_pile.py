@@ -22,7 +22,9 @@ SECTIONS = {
     "I22": ("เข็มตัวไอ I-0.22", "I", 0.22, 0.0340, 0.96, 350),
     "I26": ("เข็มตัวไอ I-0.26", "I", 0.26, 0.0470, 1.12, 350),
     "I30": ("เข็มตัวไอ I-0.30", "I", 0.30, 0.0620, 1.30, 350),
+    "S22": ("เข็มสี่เหลี่ยมตัน 0.22×0.22", "square", 0.22, 0.0484, 0.88, 350),
     "S25": ("เข็มสี่เหลี่ยมตัน 0.25×0.25", "square", 0.25, 0.0625, 1.00, 350),
+    "S26": ("เข็มสี่เหลี่ยมตัน 0.26×0.26", "square", 0.26, 0.0676, 1.04, 350),
     "S30": ("เข็มสี่เหลี่ยมตัน 0.30×0.30", "square", 0.30, 0.0900, 1.20, 350),
     "S35": ("เข็มสี่เหลี่ยมตัน 0.35×0.35", "square", 0.35, 0.1225, 1.40, 350),
     "S40": ("เข็มสี่เหลี่ยมตัน 0.40×0.40", "square", 0.40, 0.1600, 1.60, 350),
@@ -36,8 +38,76 @@ SECTIONS = {
 }
 METHODS = {"given": "กำหนดค่ารับน้ำหนักปลอดภัยเอง", "static": "ทดสอบแบบสถิต (Static Load Test)",
            "dynamic": "ทดสอบแบบพลวัต (Dynamic Load Test)", "hiley": "บันทึกการตอก (สูตร Hiley)",
-           "soil": "ข้อมูลเจาะสำรวจดิน (แรงเสียดทาน + แรงแบกทาน)"}
-FS_DEFAULT = {"given": 1.0, "static": 2.0, "dynamic": 2.5, "hiley": 3.0, "soil": 2.5}
+           "soil": "ข้อมูลเจาะสำรวจดิน (แรงเสียดทาน + แรงแบกทาน)",
+           "spt": "ผลเจาะสำรวจดิน SPT (Boring log) — ค่า N ทุกชั้น"}
+FS_DEFAULT = {"given": 1.0, "static": 2.0, "dynamic": 2.5, "hiley": 3.0, "soil": 2.5, "spt": 3.0}
+
+#: the soil groups (USCS) of a boring log read as clay (cohesive) — the rest sand / silt / gravel
+CLAYS = ("CL", "CH", "OL", "OH", "MH", "CL-ML", "PT")
+#: an example boring log (depth to m, USCS, SPT N, Su t/m² or 0 = from N) — the course's DH1 kind
+EXAMPLE_LOG = [[1.5, "CL", 3, 0], [4.5, "CL", 5, 0], [7.5, "SM", 12, 0], [10.5, "SM", 18, 0],
+               [13.5, "SP", 26, 0], [16.5, "SP", 32, 0]]
+
+
+def spt_unit(soil: str, N: float, Su: float = 0.0) -> tuple:
+    """(fs skin t/m², qb end t/m² per unit L/B ignored here, kind) of one layer from its SPT N.
+
+    Clay (α-method): Su = 0.6·N t/m² when not tested (Terzaghi–Peck qu ≈ N/8 tsf), α = 1.0 to Su 2.5,
+    0.5 from 7.5 t/m², fs = α·Su, qb = 9·Su.  Sand / silt (Meyerhof 1976, driven piles): fs = 0.2·N ≤ 10 t/m²,
+    qb = 40·N·(Lb/B) ≤ 40·N t/m² — the end term is finished by :func:`spt_capacity`."""
+    soil = str(soil or "").upper().strip()
+    N = max(float(N or 0), 0.0)
+    if soil in CLAYS:
+        su = float(Su or 0) or 0.6 * N
+        a = 1.0 if su <= 2.5 else 0.5 if su >= 7.5 else 1.0 - 0.5 * (su - 2.5) / 5.0
+        return a * su, 9.0 * su, "clay"
+    return min(0.2 * N, 10.0), 40.0 * N, "sand"
+
+
+def spt_capacity(log, section: str, L: float, FS: float = 3.0) -> dict:
+    """Qult and Qa (t) of a driven pile ``L`` m long from a boring log [[depth to, USCS, N, Su], …]."""
+    _n, _sh, b, A, per, _fc = SECTIONS.get(section, SECTIONS["I18"])
+    skin, top, tip = 0.0, 0.0, None
+    rows = sorted(([float(r[0]), str(r[1]), float(r[2]), float(r[3]) if len(r) > 3 else 0.0]
+                   for r in (log or []) if r), key=lambda r: r[0])
+    for dep, soil, N, Su in rows:
+        th = min(dep, L) - top
+        if th > 0:
+            fs, _qb, _k = spt_unit(soil, N, Su)
+            skin += fs * per * th
+        if tip is None and L <= dep + 1e-9:
+            tip = (soil, N, Su)
+        top = dep
+        if top >= L:
+            break
+    if tip is None and rows:
+        tip = (rows[-1][1], rows[-1][2], rows[-1][3])
+    end = 0.0
+    if tip:
+        _fs, qb, kind = spt_unit(*tip)
+        if kind == "sand":                         # Meyerhof: 40N·Lb/B ≤ 40N (Lb the embedment, ≥ B)
+            qb = min(qb * max(L, b) / max(10.0 * b, 1e-6), qb)
+        end = qb * A
+    Qult = skin + end
+    return {"skin": skin, "end": end, "Qult": Qult, "Qa": Qult / FS if FS else 0.0, "tip": tip}
+
+
+def spt_curve(log, section: str, FS: float = 3.0, step: float = 1.0) -> list:
+    """[(depth m, Qa t)] down the boring log — the allowable load against the pile's length."""
+    deepest = max((float(r[0]) for r in (log or []) if r), default=0.0)
+    out, L = [], step
+    while L <= deepest + 1e-9:
+        out.append((L, spt_capacity(log, section, L, FS)["Qa"]))
+        L += step
+    return out
+
+
+def spt_length(log, section: str, need_t: float, FS: float = 3.0, step: float = 0.5):
+    """The shortest pile (m, by ``step``) whose Qa reaches ``need_t``, else None."""
+    for L, Qa in spt_curve(log, section, FS, step):
+        if Qa >= need_t - 1e-9:
+            return L
+    return None
 
 DEFAULT_TYPES = {
     "P1": {"section": "I18", "len": 6.0, "method": "given", "Qa": 8.0},
@@ -85,6 +155,15 @@ def capacity(t: dict) -> dict:
         lines.append(f"Hiley: Qu = e·W·H / (S + C/2) = {e:g}×{W:g}×{H * 1000:g} / ({S:g} + {Cc:g}/2) = "
                      f"{Qult:,.2f} ตัน · FS = {FS:g} → Qa = {Qa_geo:,.2f} ตัน/ต้น")
         lines.append(f"(ตุ้ม {W:g} ตัน ยกสูง {H:.2f} ม. · ทรุดเฉลี่ย 10 ครั้งสุดท้าย {S:g} มม./ครั้ง)")
+    elif m == "spt":
+        log = t.get("log") or EXAMPLE_LOG
+        r = spt_capacity(log, t.get("section", "I18"), L, FS)
+        Qult, Qa_geo = r["Qult"], r["Qa"]
+        lines.append("Boring log: " + " · ".join(f"≤{float(a[0]):g} ม. {a[1]} N{float(a[2]):g}" for a in log[:8])
+                     + (" …" if len(log) > 8 else ""))
+        lines.append(f"แรงเสียดทาน (ดินเหนียว α·Su, Su = 0.6N · ทราย 0.2N ≤ 10 ตัน/ตร.ม.) = {r['skin']:,.2f} ตัน · "
+                     f"ปลายเข็ม (ดินเหนียว 9Su · ทราย 40N) = {r['end']:,.2f} ตัน")
+        lines.append(f"Qult = {Qult:,.2f} ตัน · FS = {FS:g} → Qa = {Qa_geo:,.2f} ตัน/ต้น")
     else:                                                                  # soil
         layers = t.get("layers") or [[L, 2.0]]
         qb = float(t.get("qb") or 0.0)
