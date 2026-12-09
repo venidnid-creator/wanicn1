@@ -124,7 +124,9 @@ def level_rows(res):
 
 
 def check_rows(res):
-    return [(str(c["floor"] + 1), c["action"], c["dir"], f"{c['V'] / 1000:,.2f}", str(c["n"]), c["col"],
+    # the sway magnifier δs = 1/(1 − Q) beside the direction when it raises the moment (9 Dec)
+    return [(str(c["floor"] + 1), c["action"],
+             c["dir"] + (f" δs {c['ds']:.2f}" if c.get("ds", 1.0) > 1.005 else ""), f"{c['V'] / 1000:,.2f}", str(c["n"]), c["col"],
              f"{c['Pu'] / 1000:,.2f}", f"{c['Mu'] / 1000:,.3f}", f"{c['ratio']:.2f}") for c in res["checks"]]
 
 

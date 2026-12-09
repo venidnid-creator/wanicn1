@@ -361,16 +361,25 @@ def _combine(data, need, sizes, marks, loads, D_, b_, base, counts) -> list:
 # -- columns and stumps: one section, the steel by load ------------------------------------------
 
 def _ratio(m, spec, b_) -> float:
+    """The column's ratio for a candidate ``spec``: SDM the P-M curve (and the two-axis load contour
+    when the beams of both directions bend it), WSD the members' own ACI 318-63 check (9 Dec)."""
+    w_ = getattr(m, "wsd", None)
+    if w_:
+        return C.wsd_column_check(spec, b_, float(b_["fc"]), w_["P"], w_["M"], w_["Lu"], w_.get("Mxy"))["r"]
     dia = m.diagram
     if dia is None:
         return m.ratio
-    mu = dia.Mu
+    mu, dl = dia.Mu, 1.0
     if hasattr(dia, "M0"):
         _sl, dl = C.column_magnifier(spec, b_, dia.Pu, dia.Lu)
         if dl >= 9.9:
             return 9.9
         mu = dia.M0 * dl
-    return C.pm_ratio(C.pm_curve(spec, b_), mu, dia.Pu)
+    r = C.pm_ratio(C.pm_curve(spec, b_), mu, dia.Pu)
+    mxy = getattr(dia, "Mxy", None)
+    if mxy and min(mxy) > 1.0:
+        r = max(r, C.biaxial_ratio(spec, b_, dia.Pu, mxy[0] * dl, mxy[1] * dl))
+    return r
 
 
 def design_columns(data, res) -> list:
@@ -384,7 +393,7 @@ def design_columns(data, res) -> list:
     col0 = {(round(c["x"], 3), round(c["y"], 3)): c for c in E["columns"] if c.get("floor", 0) == 0}
     by_point = {}                                          # (x, y, role) → [members]
     for m in res["members"]:
-        if m.group != "column" or m.diagram is None:
+        if m.group != "column" or (m.diagram is None and not getattr(m, "wsd", None)):
             continue
         try:
             xy = m.name.split("(")[1].split(")")[0]

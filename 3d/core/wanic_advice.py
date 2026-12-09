@@ -160,13 +160,17 @@ def column_advice(m, data, b_) -> list:
 
     def ratio_of(sp):
         """P-M ratio of a candidate, its slender magnifier worked out again for its own size."""
-        mu = Mu
+        mu, dl = Mu, 1.0
         if hasattr(dia, "M0"):
             _sl, dl = C.column_magnifier(sp, b_, Pu, dia.Lu)
             if dl >= 9.9:
                 return 9.9
             mu = dia.M0 * dl
-        return C.pm_ratio(C.pm_curve(sp, b_), mu, Pu)
+        r_ = C.pm_ratio(C.pm_curve(sp, b_), mu, Pu)
+        mxy = getattr(dia, "Mxy", None)
+        if mxy and min(mxy) > 1.0:          # the beams of both directions: the load contour too
+            r_ = max(r_, C.biaxial_ratio(sp, b_, Pu, mxy[0] * dl, mxy[1] * dl))
+        return r_
     main = R.parse_bar(spec.get("main"))
     b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
     kind = main.kind if main else "DB"
@@ -418,7 +422,7 @@ def mark_fixes(res_all, data) -> list:
         ch = {}
         bw, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
         for _round in range(8):
-            d = R.beam_depth(dict(spec, h=h, **ch))
+            d = R.beam_depth({**spec, **ch, "h": h})
             top, bot, st = R.parse_bar(spec.get("top")), R.parse_bar(spec.get("bot")), R.parse_bar(spec.get("stir"))
             Ab = _need_as(w.Mmax, bw, d, C.fy_of(bot, b_), fc, method)
             At = _need_as(-min(w.Mmin, 0), bw, d, C.fy_of(top, b_), fc, method)

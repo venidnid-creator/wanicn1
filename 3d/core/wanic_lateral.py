@@ -227,7 +227,7 @@ def analyse(data) -> dict:
     checks = []
     nfl = len(lv)
     # ข12: the frames of each direction share the force by their stiffness
-    # (rigid floor), not every column an equal share
+    # (rigid floor), not every column an equal share; the sway moments magnified by δs = 1/(1 − Q)
     from core import wanic_frame as FR
     acts_all = (("แผ่นดินไหว", eq, 1.0), ("ลม", wd, 1.6)) if p.get("eq_on") else (("ลม", wd, 1.6),)
     fr = {}
@@ -257,6 +257,16 @@ def analyse(data) -> dict:
             for d_ in ("X", "Y"):
                 Vs = sum(res[d_]["F"][f:])                       # the storey shear under level f+1 and up
                 f_ = fr.get((act, d_))
+                # โครงเซ (9 Dec «เสาโครงเซ»): the storey's stability index Q = ΣP·Δo/(Vus·lc) from the
+                # frame's own elastic drift under these forces, the sway moments magnified by
+                # δs = 1/(1 − Q) ≥ 1 (ACI 318 6.6.4.6.2); Q > 1/3 → the storey is unstable
+                Q = 0.0
+                dl_ = (f_ or {}).get("delta") or []
+                if f < len(dl_) and Vs > 0:
+                    de_ = abs(dl_[f] - (dl_[f - 1] if f > 0 else 0.0))
+                    sumP = sum((0.75 if b_["method"] == "SDM" else 0.75 * 1.55) * c_["P"] for c_ in cols)
+                    Q = sumP * de_ / (Vs * H) if H > 0 else 0.0
+                ds = 1.0 / (1.0 - Q) if Q < 1.0 / 3.0 else 9.9
                 worst = None
                 for c in cols:
                     got = (f_ or {}).get("cols", {}).get((round(c["x"], 3), round(c["y"], 3), f))
@@ -265,20 +275,22 @@ def analyse(data) -> dict:
                     else:
                         Vc = Vs / len(cols)
                         Mc = Vc * H / 2
-                    curve = C.pm_curve(c["spec"], b_)
+                    # a frame along X bends its columns across b (the side along x), along Y across h
+                    curve = C.pm_curve(c["spec"], b_, depth="b" if d_ == "X" else "h")
                     if b_["method"] == "SDM":
                         P_hi = 0.75 * c["P"]                          # 0.75(1.4D + 1.7L)
                         P_lo = 0.9 * c["P"] / 1.4                     # 0.9D (the gravity load all dead: ÷ 1.4)
                     else:
                         P_hi, P_lo = 0.75 * 1.55 * c["P"], 0.9 * c["P"]
-                    Mu = fac * Mc
+                    Mu = fac * Mc * min(ds, 9.9)
                     for Pu in (P_hi, P_lo):
-                        r = C.pm_ratio(curve, Mu, Pu)
+                        r = C.pm_ratio(curve, Mu, Pu) if ds < 9.9 else 9.9
                         if worst is None or r > worst[0]:
                             worst = (r, c, Pu, Mu, Vc)
                 r, c, Pu, Mu, Vc = worst
                 checks.append({"floor": f, "action": act, "dir": d_, "V": Vs, "Vc": Vc, "Mu": Mu, "Pu": Pu,
-                               "ratio": r, "col": f"{c['mark']} ({c['x']:.2f}, {c['y']:.2f})", "n": len(cols)})
+                               "ratio": r, "col": f"{c['mark']} ({c['x']:.2f}, {c['y']:.2f})", "n": len(cols),
+                               "Q": Q, "ds": ds})
     method = "frame" if any(fr.values()) else "equal"
     return {"params": p, "levels": lv, "eq": eq, "wind": wd, "checks": checks, "size": (Lx, Ly), "H": H,
             "drift": drift, "method": method,

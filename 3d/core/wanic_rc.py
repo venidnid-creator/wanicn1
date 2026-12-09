@@ -27,6 +27,16 @@ SIZES = {"RB": (6, 9, 12, 15, 19, 25), "DB": (10, 12, 16, 20, 25, 28, 32)}
 COVER = {"footing": 0.075, "stump": 0.040, "column": 0.035, "beam": 0.030, "slab": 0.020}
 
 
+def crack_smax(bar, cover: float) -> float:
+    """The bar spacing (m) that keeps the cracks fine — ACI 318 24.3.2 (beams and one-way slabs):
+    s ≤ 380(280/fs) − 2.5cc ≤ 300(280/fs) mm, fs = ⅔fy in MPa (the code's own service stress),
+    cc the clear cover to the bar (mm). SR24 ≈ 0.53 m, SD40 ≈ 0.32 m (9 Dec «รอยร้าวหลัง fs 2000»)."""
+    fy = float(getattr(bar, "fy", 0) or FY.get(getattr(bar, "kind", "DB"), 4000.0))
+    fs = 2.0 / 3.0 * fy * 0.0980665                                            # MPa
+    cc = cover * 1000.0
+    return min(380.0 * 280.0 / fs - 2.5 * cc, 300.0 * 280.0 / fs) / 1000.0
+
+
 def cover_of(spec, kind="column") -> float:
     """The cover of a column / stump mark: its own (ทนไฟ, ประกาศ มท. 2567 ตาราง 18) or the default;
     a stump stands in the soil — มยผ. 1101-64 ตาราง 13 (2): 40 mm for bars ≤ 16 mm, 50 mm above."""
@@ -469,6 +479,9 @@ def check(mark: str, spec: dict) -> Result:
         smax = min(3 * t, 0.45)
         C(_need(bar.s <= smax + 1e-9, f"ระยะเรียง {bar.s:.2f} ≤ {smax:.2f} ม. (3t, 0.45 ม.)",
                 f"ระยะเรียง {bar.s:.2f} ม. ห่างเกิน {smax:.2f} ม."))
+        sc = crack_smax(bar, COVER["slab"])
+        C(_need(bar.s <= sc + 1e-9, f"ระยะเรียง {bar.s:.2f} ≤ {sc:.2f} ม. (คุมรอยร้าว ACI 318 24.3.2)",
+                f"ระยะเรียง {bar.s:.2f} ม. ห่างเกิน {sc:.2f} ม. — รอยร้าวกว้าง (ACI 318 24.3.2)"))
     return r
 
 

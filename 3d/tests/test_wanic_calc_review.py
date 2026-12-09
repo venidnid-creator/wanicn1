@@ -2,6 +2,8 @@
 """A user's review, 9 Dec «รายการคำนวณยังไม่ค่อยถูก … ต้องเชคดีๆ»: the checks the calculation was missing."""
 import math
 
+import pytest
+
 from core import wanic_building as B
 from core import wanic_calc as C
 from core import wanic_rc as R
@@ -489,3 +491,63 @@ def test_the_drawings_state_quality_control_when_the_calculation_uses_it():
     lib[st] = dict(lib[st], main="4-DB20")
     d["library"] = lib
     assert D.stump_cover_text(B.elements(d)) == "5.0 ซม."
+
+
+def test_a_column_bent_both_ways_is_checked_on_both_axes():
+    """9 Dec «เสารับโมเมนต์สองแกน»: the beams of both directions bend a corner column at once —
+    WSD fa/Fa + fbx/Fb + fby/Fb (ACI 318-63 1404), SDM the load contour (Bresler, α 1.15); never
+    less than the old one-axis check."""
+    spec = {"b": 0.2, "h": 0.2, "main": "4-DB12", "tie": "RB6@0.15"}
+    one = C.wsd_column_check(spec, WSD, 240.0, 12000.0, 400.0, 2.6)
+    two = C.wsd_column_check(spec, WSD, 240.0, 12000.0, 400.0, 2.6, (400.0, 400.0))
+    assert two["r"] > one["r"] and "สองแกน" in two["text"]
+    assert C.wsd_column_check(spec, WSD, 240.0, 12000.0, 400.0, 2.6, (400.0, 0.0))["r"] == pytest.approx(one["r"])
+    r1 = C.pm_ratio(C.pm_curve(spec, SDM), 800.0, 15000.0)
+    r2 = C.biaxial_ratio(spec, SDM, 15000.0, 800.0, 800.0)
+    assert r2 > r1 > 0
+    # a rectangular column: the curve across its long side is the stronger one
+    rect = dict(spec, b=0.2, h=0.4, main="6-DB12")
+    assert C.pm_mcap(C.pm_curve(rect, SDM, depth="h"), 10000.0) > C.pm_mcap(C.pm_curve(rect, SDM, depth="b"), 10000.0)
+
+
+def test_the_corner_column_of_the_house_gets_its_two_moments():
+    d = _grid()
+    d["calc"] = {"method": "WSD"}
+    res = C.analyse(d)
+    corner = next(m for m in res["members"] if m.group == "column" and "(0.00, 0.00)" in m.name)
+    assert "สองแกน" in corner.note and len(corner.capacity) < 50      # the table cell short, the working in the note
+    assert getattr(corner, "wsd", None) and min(corner.wsd["Mxy"]) > 0
+
+
+def test_the_sway_moments_are_magnified():
+    """9 Dec «เสาโครงเซ»: Q = ΣP·Δ/(V·h) of the storey from the frame's own drift, δs = 1/(1 − Q)."""
+    from core import wanic_lateral as LT
+    d = _grid()
+    d["lateral"] = {"eq_on": True}
+    for c in LT.analyse(d)["checks"]:
+        assert c["ds"] >= 1.0 and c["Q"] >= 0.0
+        if c["Q"] < 1 / 3:
+            assert c["ds"] == pytest.approx(1 / (1 - c["Q"]))
+
+
+def test_the_slab_bars_keep_the_cracks_fine():
+    """ACI 318 24.3.2 with fs = ⅔fy: SD40 ≤ 0.32 m, SR24 ≤ 0.53 m (the 3t / 0.45 m rule governs it)."""
+    assert R.crack_smax(R.parse_bar("DB12@0.20"), 0.02) == pytest.approx(0.321, abs=0.002)
+    assert R.crack_smax(R.parse_bar("RB9@0.20"), 0.02) == pytest.approx(0.535, abs=0.002)
+    bad = R.check("S9", {"kind": "slab", "t": 0.15, "bars": "DB12@0.35"})
+    assert any("รอยร้าว" in c.text and not c.ok for c in bad.checks)
+
+
+def test_the_footing_notes_follow_the_calculation():
+    """9 Dec: the spread-footing note said 10 t/m² while the calculation took the 5 entered; the pile
+    heads go 7.5 cm (group) / 15 cm (single) into the cap (กฎกระทรวงฐานราก 2566 ข้อ 22), not 5 cm."""
+    from core import wanic_drawings as D
+    d = _grid()
+    d["calc"] = {"soil": 7.0}
+    E = B.elements(d)
+    E["_data"] = d
+    assert D.soil_of(E) == 7.0
+    assert any("7 ตัน/ตร.ม." in ln for ln in D.s_notes(E) if isinstance(ln, str))
+    import inspect
+    from core import wanic_std_sheets as SS
+    assert "0.075 ม. (เข็มกลุ่ม) / 0.15 ม. (เข็มเดี่ยว)" in inspect.getsource(SS.footing_notes)

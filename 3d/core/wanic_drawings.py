@@ -3038,7 +3038,8 @@ def s_notes(E):
         "5. ฐานราก มีคุณสมบัติดังนี้",
         "   5.1 " + ("ฐานรากเสาเข็ม (" + ", ".join(piles) + ") ความยาวเสาเข็มให้ตรวจสอบตามสภาพชั้นดิน "
                      "และทดสอบการรับน้ำหนักตามที่วิศวกรกำหนด" if piles else
-                     "ฐานรากแผ่ ใช้ในกรณีที่ดินรับน้ำหนักบรรทุกปลอดภัยได้ไม่น้อยกว่า 10 ตัน/ตร.ม."),
+                     "ฐานรากแผ่ ใช้ในกรณีที่ดินรับน้ำหนักบรรทุกปลอดภัยได้ไม่น้อยกว่า "
+                     f"{soil_of(E):g} ตัน/ตร.ม. (ค่าที่ใช้ในรายการคำนวณ)"),
         "   5.2 หากดินรับน้ำหนักได้น้อยกว่าที่กำหนด ให้เปลี่ยนเป็นฐานรากเสาเข็มตามการคำนวณของวิศวกร",
         "   5.3 ชนิดฐานรากในอาคารเดียวกันให้ใช้ชนิดเดียว",
         "6. เหล็กรูปพรรณโครงหลังคา: fy ไม่น้อยกว่า 2,400 กก./ตร.ซม. เชื่อมไฟฟ้าตลอดแนวสัมผัส "
@@ -3051,6 +3052,16 @@ def s_notes(E):
     ]
     lines += qc_notes(E)
     return lines
+
+
+def soil_of(E) -> float:
+    """The allowable soil pressure (t/m²) the calculation designed the footings for — the note on the
+    drawings says the same value (9 Dec: it said 10 while the calculation used the 5 entered)."""
+    from core import wanic_calc as C
+    try:
+        return float(C.basis(E.get("_data") or {}).get("soil") or 5.0)
+    except Exception:                                            # noqa: BLE001
+        return 5.0
 
 
 def qc_notes(E) -> list:

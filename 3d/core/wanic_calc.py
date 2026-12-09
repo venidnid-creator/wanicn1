@@ -856,15 +856,11 @@ def bond(bar, b_: dict, fc: float, V: float, d: float, n: int, avail: float) -> 
             "r": max(r_b, r_l)}
 
 
-def wsd_column_check(spec: dict, b_: dict, fc: float, P: float, M: float, Lu: float) -> dict:
-    """A tied column by WSD (ACI 318-63 ch. 14 as the course teaches it, Lesson 12–14):
-    the long-column factor R = 1.07 − 0.008·lu/r ≤ 1 (no sway, single curvature — the safe side; r = t/√12),
-    P/R and M/R; the axial load against P = 0.85·Ag·(0.25fc′ + fs·ρg); with a moment, compression governs
-    when e ≤ eb = (0.67ρg·m + 0.17)·d → fa/Fa + fb/Fb ≤ 1 with Fa = 0.34(1 + ρg·m)fc′, Fb = 0.45fc′ and
-    I of the transformed section ((2n − 1)·As of the bars); past eb tension governs →
-    M ≤ M0 + (Mb − M0)·P/Pb, M0 = 0.40·As·fy·(d − d′) of one face. Returns {r, R, lu_r, e, eb, text}."""
+def _wsd_bend(spec: dict, b_: dict, fc: float, Pr: float, Mr: float, t: float, w: float) -> tuple:
+    """One axis of the WSD column (ACI 318-63 ch. 14): bending across the side ``t`` (m) of a section
+    ``w`` wide, P/R = ``Pr`` kg and M/R = ``Mr`` kg·m. Returns (ratio, how, compression governs?,
+    fb/Fb, e, eb) — the ratio fa/Fa + fb/Fb when compression governs, M/Ma when tension does."""
     b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
-    t, w = min(b, h), max(b, h)                          # bending about the weak axis (the safe side)
     bar = R.parse_bar(spec.get("main"))
     nb = bar.n if bar and bar.n else 0
     Ag = b * h * 1e4
@@ -873,15 +869,6 @@ def wsd_column_check(spec: dict, b_: dict, fc: float, P: float, M: float, Lu: fl
     fy = fy_of(bar, b_)
     m = fy / (0.85 * fc)
     n_ = 2.04e6 / (15100.0 * math.sqrt(fc))
-    rr = t / math.sqrt(12.0)
-    lu_r = Lu * 100.0 / (rr * 100.0) if rr else 99.0
-    Rf = min(1.0, 1.07 - 0.008 * lu_r)
-    cap = column_capacity(spec, b_, fc)
-    if Rf <= 0.05 or cap <= 0:
-        return {"r": 9.9, "R": Rf, "lu_r": lu_r, "e": 0.0, "eb": 0.0,
-                "text": f"lu/r = {lu_r:.0f} — เสายาวเกินไป ต้องขยายหน้าตัด"}
-    Pr, Mr = P / Rf, max(M, 0.0) / Rf
-    r_ax = Pr / cap
     dp = (R.cover_of(spec, "stump" if spec.get("kind") == "stump" else "column") + 0.006
           + (bar.d if bar else 12) / 2000.0) * 100                                          # cm
     tc = t * 100
@@ -895,20 +882,93 @@ def wsd_column_check(spec: dict, b_: dict, fc: float, P: float, M: float, Lu: fl
     eb = (0.67 * rg * m + 0.17) * d
     e = Mr * 100 / Pr if Pr > 0 else 0.0
     if Mr <= 0:
-        r_m, how = 0.0, ""
-    elif e <= eb:
-        r_m = Pr / Ag / Fa + Mr * 100 * c / I / Fb
-        how = f"e = {e:.1f} ≤ eb = {eb:.1f} ซม. (แรงอัดควบคุม): fa/Fa + fb/Fb = {r_m:.2f}"
-    else:
-        Pb = 1.0 / (1.0 / (Ag * Fa) + eb * c / (I * Fb))
-        Mb = Pb * eb / 100
-        M0 = 0.40 * As_face * fy * (d - dp) / 100
-        Ma = M0 + (Mb - M0) * min(Pr / Pb, 1.0)
-        r_m = Mr / Ma if Ma > 0 else 9.9
-        how = f"e = {e:.1f} > eb = {eb:.1f} ซม. (แรงดึงควบคุม): M ≤ M0 + (Mb − M0)P/Pb = {Ma:,.0f} กก.-ม."
+        return 0.0, "", True, 0.0, e, eb
+    fbFb = Mr * 100 * c / I / Fb
+    if e <= eb:
+        r_m = Pr / Ag / Fa + fbFb
+        return (r_m, f"e = {e:.1f} ≤ eb = {eb:.1f} ซม. (แรงอัดควบคุม): fa/Fa + fb/Fb = {r_m:.2f}",
+                True, fbFb, e, eb)
+    Pb = 1.0 / (1.0 / (Ag * Fa) + eb * c / (I * Fb))
+    Mb = Pb * eb / 100
+    M0 = 0.40 * As_face * fy * (d - dp) / 100
+    Ma = M0 + (Mb - M0) * min(Pr / Pb, 1.0)
+    r_m = Mr / Ma if Ma > 0 else 9.9
+    return (r_m, f"e = {e:.1f} > eb = {eb:.1f} ซม. (แรงดึงควบคุม): M ≤ M0 + (Mb − M0)P/Pb = {Ma:,.0f} กก.-ม.",
+            False, fbFb, e, eb)
+
+
+def wsd_column_check(spec: dict, b_: dict, fc: float, P: float, M: float, Lu: float,
+                     Mxy: tuple | list | None = None) -> dict:
+    """A tied column by WSD (ACI 318-63 ch. 14 as the course teaches it, Lesson 12–14):
+    the long-column factor R = 1.07 − 0.008·lu/r ≤ 1 (no sway, single curvature — the safe side; r = t/√12),
+    P/R and M/R; the axial load against P = 0.85·Ag·(0.25fc′ + fs·ρg); with a moment, compression governs
+    when e ≤ eb = (0.67ρg·m + 0.17)·d → fa/Fa + fb/Fb ≤ 1 with Fa = 0.34(1 + ρg·m)fc′, Fb = 0.45fc′ and
+    I of the transformed section ((2n − 1)·As of the bars); past eb tension governs →
+    M ≤ M0 + (Mb − M0)·P/Pb, M0 = 0.40·As·fy·(d − d′) of one face.
+    ``M`` (the larger beam moment) is checked about the weak axis (the safe side); ``Mxy`` = (from the
+    beams along x — across b, from the beams along y — across h) adds the two-axis check of ACI 318-63
+    1404: fa/Fa + fbx/Fb + fby/Fb ≤ 1 when compression governs both ways, else the sum of each axis's
+    share Mx/Max + My/May (9 Dec «เสารับโมเมนต์สองแกน»). Returns {r, R, lu_r, e, eb, text, cap}."""
+    b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
+    t, w = min(b, h), max(b, h)                          # bending about the weak axis (the safe side)
+    Ag = b * h * 1e4
+    rr = t / math.sqrt(12.0)
+    lu_r = Lu * 100.0 / (rr * 100.0) if rr else 99.0
+    Rf = min(1.0, 1.07 - 0.008 * lu_r)
+    cap = column_capacity(spec, b_, fc)
+    if Rf <= 0.05 or cap <= 0:
+        return {"r": 9.9, "R": Rf, "lu_r": lu_r, "e": 0.0, "eb": 0.0,
+                "text": f"lu/r = {lu_r:.0f} — เสายาวเกินไป ต้องขยายหน้าตัด", "cap": cap}
+    Pr, Mr = P / Rf, max(M, 0.0) / Rf
+    r_ax = Pr / cap
+    r_m, how, _c, _f, e, eb = _wsd_bend(spec, b_, fc, Pr, Mr, t, w)
+    r_bi, how_bi = 0.0, ""
+    if Mxy and min(float(Mxy[0]), float(Mxy[1])) > 1.0:
+        rx = _wsd_bend(spec, b_, fc, Pr, float(Mxy[0]) / Rf, b, h)
+        ry = _wsd_bend(spec, b_, fc, Pr, float(Mxy[1]) / Rf, h, b)
+        if rx[2] and ry[2]:
+            bar = R.parse_bar(spec.get("main"))
+            rg = (bar.n * bar.area if bar and bar.n else 0.0) / Ag if Ag else 0.0
+            Fa = 0.34 * (1 + rg * fy_of(bar, b_) / (0.85 * fc)) * fc
+            r_bi = Pr / Ag / Fa + rx[3] + ry[3]
+            how_bi = f"สองแกน fa/Fa + fbx/Fb + fby/Fb = {r_bi:.2f}"
+        else:
+            def share(r_):          # an axis's own share: its bending part only where compression governs
+                return r_[3] if r_[2] else r_[0]
+            r_bi = share(rx) + share(ry)
+            r_bi = max(r_bi, rx[0], ry[0])
+            how_bi = f"สองแกน Mx/Max + My/May = {r_bi:.2f}"
+        how_bi = (f" · Mx {float(Mxy[0]):,.0f} / My {float(Mxy[1]):,.0f} กก.-ม. → " + how_bi)
     text = (f"lu/r = {lu_r:.0f} → R = {Rf:.2f}" + (" (เสายาว: P/R, M/R)" if Rf < 1 else " (เสาสั้น)")
-            + f" · P/R = {Pr:,.0f} / P ยอมให้ {cap:,.0f} กก." + (f" · {how}" if how else ""))
-    return {"r": max(r_ax, r_m), "R": Rf, "lu_r": lu_r, "e": e, "eb": eb, "text": text, "cap": cap}
+            + f" · P/R = {Pr:,.0f} / P ยอมให้ {cap:,.0f} กก." + (f" · {how}" if how else "") + how_bi)
+    return {"r": max(r_ax, r_m, r_bi), "R": Rf, "lu_r": lu_r, "e": e, "eb": eb, "text": text, "cap": cap}
+
+
+def pm_mcap(curve: list, Pu: float) -> float:
+    """φMn (kg·m) of the interaction curve at the axial load Pu: 0 past the curve's top."""
+    best = 0.0
+    for (m0, p0), (m1, p1) in zip(curve, curve[1:]):
+        lo, hi = min(p0, p1), max(p0, p1)
+        if lo - 1e-9 <= Pu <= hi + 1e-9:
+            f = 0.0 if abs(p1 - p0) < 1e-12 else (Pu - p0) / (p1 - p0)
+            best = max(best, m0 + (m1 - m0) * f)
+    return best
+
+
+def biaxial_ratio(spec: dict, b_: dict, Pu: float, Mx: float, My: float, alpha: float = 1.15) -> float:
+    """SDM two-axis check by the load contour (Bresler / PCA, α = 1.15 the safe value for a tied
+    column): (Mux/φMnx)^α + (Muy/φMny)^α ≤ 1, φMn at Pu on each axis's own P-M curve; Mx from
+    the beams along x (bending across b), My from the beams along y (across h). Returned as the
+    ratio (… )^(1/α), comparable with pm_ratio."""
+    if Mx <= 0 and My <= 0:
+        return 0.0
+    cx = pm_curve(spec, b_, depth="b")
+    cy = pm_curve(spec, b_, depth="h")
+    mx, my = pm_mcap(cx, Pu), pm_mcap(cy, Pu)
+    if (Mx > 0 and mx <= 0) or (My > 0 and my <= 0):
+        return 9.9
+    s_ = (Mx / mx if mx else 0.0) ** alpha + (My / my if my else 0.0) ** alpha
+    return s_ ** (1.0 / alpha)
 
 
 def column_capacity(spec: dict, b_: dict, fc: float) -> float:
@@ -980,10 +1040,14 @@ def discontinuous_edges(rm, rooms) -> int:
 
 # ---- columns: axial load and moment (P-M) ---------------------------------------------------
 
-def pm_curve(spec: dict, b_: dict, steps: int = 40) -> list:
-    """The column's design interaction curve [(φMn kg·m, φPn kg)…] about
-    its stronger axis: strain compatibility, the bars half on each face."""
+def pm_curve(spec: dict, b_: dict, steps: int = 40, depth: str = "h") -> list:
+    """The column's design interaction curve [(φMn kg·m, φPn kg)…] bending
+    across ``depth`` ("h", the side along y — a beam along y bends it; "b",
+    the side along x — a beam along x): strain compatibility, the bars half
+    on each face."""
     b, h = float(spec["b"]), float(spec["h"])
+    if depth == "b":
+        b, h = h, b
     bar = R.parse_bar(spec.get("main"))
     fc = b_["fc"]
     n_ = bar.n if bar and bar.n else 4
@@ -1834,6 +1898,21 @@ def analyse(data) -> dict:
     col_load: dict = {}
     col_mom: dict = {}
     col_frame: dict = {}                             # the gravity frame's moment into each column
+    # the same moments kept per direction (9 Dec «เสารับโมเมนต์สองแกน»): [from the beams along x
+    # (bending across b), from the beams along y (across h)] — a corner column takes both at once
+    col_mxy: dict = {}
+
+    def _mxy(k_, axis_, m_):
+        v_ = col_mxy.setdefault(k_, [0.0, 0.0])
+        i_ = 0 if axis_ == "x" else 1
+        v_[i_] = max(v_[i_], m_)
+
+    def _biax(spec_, Pu_, k_, dl_):
+        """SDM: the two-axis load contour when the beams of both directions bend the column."""
+        mx_, my_ = col_mxy.get(k_, (0.0, 0.0))
+        if min(mx_, my_) <= 1.0 or dl_ >= 9.9:
+            return 0.0
+        return biaxial_ratio(spec_, b_, Pu_, mx_ * dl_, my_ * dl_)
     # the columns and the stumps by place and floor, for the frame's springs
     colspec = {((round(c_["x"], 3), round(c_["y"], 3)), int(c_.get("floor", 0))): lib.get(c_["mark"], {})
                for c_ in E["columns"]}
@@ -2118,8 +2197,10 @@ def analyse(data) -> dict:
                     if cs_ is None:
                         continue
                     bb_, hh_ = float(cs_.get("b", 0.2)), float(cs_.get("h", 0.2))
-                    bend = bb_ if axis == "y" else hh_            # the column's depth in the beam's plane
-                    other = hh_ if axis == "y" else bb_
+                    # the column's depth in the beam's plane: b runs along x (the bars are laid out so),
+                    # a beam along x bends the column across b (9 Dec: was the other way round)
+                    bend = bb_ if axis == "x" else hh_
+                    other = hh_ if axis == "x" else bb_
                     Ic = other * bend ** 3 / 12 * 0.70             # cracked column
                     kk_.append(4 * Ic / max(hgt, 0.3) / Ib)
                 ks.append(sum(kk_))
@@ -2131,6 +2212,7 @@ def analyse(data) -> dict:
                     k_ = (round(p[0], 3), round(p[1], 3))
                     col_mom[k_] = max(col_mom.get(k_, 0.0), abs(mj) * sh)
                     col_frame[k_] = max(col_frame.get(k_, 0.0), abs(mj) * sh)
+                    _mxy(k_, axis, abs(mj) * sh)
         except Exception:                                 # noqa: BLE001 — the coefficient still holds
             pass
         # the moment a beam end hands its column (ACI coefficient wL²/16 at an
@@ -2141,8 +2223,10 @@ def analyse(data) -> dict:
                 tot_, mom_ = _span_loads(sp_)
                 mc_ = tot_ * sp_.L - mom_ if sp_.cant == "L" else mom_
                 col_mom[k_] = max(col_mom.get(k_, 0.0), mc_ / 2.0)
+                _mxy(k_, axis, mc_ / 2.0)
             else:
                 col_mom[k_] = max(col_mom.get(k_, 0.0), sp_.w * sp_.L ** 2 / 16.0 / 2.0)
+                _mxy(k_, axis, sp_.w * sp_.L ** 2 / 16.0 / 2.0)
     # -- เขียนแบบอิสระ: free beams (reactions into col_load) and free columns
     free_cols = []
     try:
@@ -2212,13 +2296,15 @@ def analyse(data) -> dict:
         Mu *= delta
         if b_["method"] == "SDM":
             curve = pm_curve(spec, b_)
-            r = pm_ratio(curve, Mu, Pu)
+            r = max(pm_ratio(curve, Mu, Pu), _biax(spec, Pu, k_, delta))
             dia = PMResult(curve, Mu, Pu)
             dia.M0, dia.Lu = Mu / delta if delta < 9.9 else Mu / 9.9, Lu   # for the advice: δ again per size
+            dia.Mxy = col_mxy.get(k_)                                      # the two-axis check per size too
             capt = f"φPn {cap / 1000:,.2f} ตัน (แรงอัดล้วน) · ตรวจด้วยแผนภาพ P-M"
         else:
-            wc_ = wsd_column_check(spec, b_, fc, Pu, col_mom.get(k_, 0.0), Lu)
-            r, dia, capt = wc_["r"], None, f"P ยอมให้ {cap / 1000:,.2f} ตัน · {wc_['text']}"
+            wc_ = wsd_column_check(spec, b_, fc, Pu, col_mom.get(k_, 0.0), Lu, col_mxy.get(k_))
+            r, dia = wc_["r"], None
+            capt = f"P ยอมให้ {cap / 1000:,.2f} ตัน · R {wc_['R']:.2f} · P+M"
         out.append(Member("column", f"{c_['mark']} ที่ ({c_['x']:.2f}, {c_['y']:.2f})",
                           f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
                           "Mu = ค่ามากกว่าของ Pu·emin และโมเมนต์จากคาน (ค่ามากกว่าของ wL²/16 แบ่งเสาบน-ล่าง และการกระจายโมเมนต์คาน-เสาตามความแข็งเสา)"
@@ -2228,6 +2314,9 @@ def analyse(data) -> dict:
                           + (" — เสาโก่งเดาะ (Pu ≥ 0.75Pc) ต้องขยายหน้าตัด" if delta >= 9.9 else "")
                           + (f" · ลดน้ำหนักจร {cut:,.0f} กก. (กฎกระทรวง 2566 ข้อ 13)" if cut > 0.5 else ""), dia,
                           qty=Pu / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อเสา 1 ต้น"))
+        if b_["method"] != "SDM":       # the WSD demand kept for the auto-design (a size tried again)
+            out[-1].wsd = {"P": Pu, "M": col_mom.get(k_, 0.0), "Lu": Lu, "Mxy": col_mxy.get(k_)}
+            out[-1].note = wc_["text"] + " · " + out[-1].note      # the working in full, the table cell short
         cols_out.append((k_, Pu))
     # -- the columns of the upper floors whose section or bars differ from the column under them
     # (9 Dec review: only the ground floor's were checked — a smaller C2 upstairs never was)
@@ -2252,16 +2341,21 @@ def analyse(data) -> dict:
         cap = column_capacity(spec, b_, fc)
         if b_["method"] == "SDM":
             curve = pm_curve(spec, b_)
-            r, dia = pm_ratio(curve, Mu, Pu), PMResult(curve, Mu, Pu)
+            r, dia = max(pm_ratio(curve, Mu, Pu), _biax(spec, Pu, k_, delta)), PMResult(curve, Mu, Pu)
             dia.M0, dia.Lu = (Mu / delta if delta < 9.9 else Mu / 9.9), Lu
+            dia.Mxy = col_mxy.get(k_)
             capt = f"φPn {cap / 1000:,.2f} ตัน (แรงอัดล้วน) · ตรวจด้วยแผนภาพ P-M"
         else:
-            wc_ = wsd_column_check(spec, b_, fc, Pu, col_mom.get(k_, 0.0), Lu)
-            r, dia, capt = wc_["r"], None, f"P ยอมให้ {cap / 1000:,.2f} ตัน · {wc_['text']}"
+            wc_ = wsd_column_check(spec, b_, fc, Pu, col_mom.get(k_, 0.0), Lu, col_mxy.get(k_))
+            r, dia = wc_["r"], None
+            capt = f"P ยอมให้ {cap / 1000:,.2f} ตัน · R {wc_['R']:.2f} · P+M"
         out.append(Member("column", f"{c_['mark']} ชั้น {f + 1} ที่ ({c_['x']:.2f}, {c_['y']:.2f})",
                           f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
                           "เสาชั้นบนที่หน้าตัด/เหล็กต่างจากเสาชั้นล่าง: รับน้ำหนักจากชั้นที่อยู่เหนือขึ้นไป", dia,
                           qty=Pu / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อเสา 1 ต้น"))
+        if b_["method"] != "SDM":       # the WSD demand kept for the auto-design (a size tried again)
+            out[-1].wsd = {"P": Pu, "M": col_mom.get(k_, 0.0), "Lu": Lu, "Mxy": col_mxy.get(k_)}
+            out[-1].note = wc_["text"] + " · " + out[-1].note      # the working in full, the table cell short
     # -- stumps (ตอม่อ): the ground-floor column's load plus its own weight, checked as a short column
     stump_pu = {}
     col_at = dict(cols_out)
@@ -2279,18 +2373,24 @@ def analyse(data) -> dict:
         cap = column_capacity(spec, b_, fc)
         if b_["method"] == "SDM":
             curve = pm_curve(spec, b_)
-            r, dia = pm_ratio(curve, Mu, Pu), PMResult(curve, Mu, Pu)
+            r, dia = max(pm_ratio(curve, Mu, Pu), _biax(spec, Pu, k_, delta)), PMResult(curve, Mu, Pu)
             dia.M0 = Mu / delta if delta < 9.9 else Mu / 9.9
             dia.Lu = max(Ls - float(lib.get("GB1", {}).get("h", 0.4)), 0.3)
+            dia.Mxy = col_mxy.get(k_)
             capt = f"φPn {cap / 1000:,.2f} ตัน (แรงอัดล้วน) · ตรวจด้วยแผนภาพ P-M"
         else:
             wc_ = wsd_column_check(spec, b_, fc, Pu, col_mom.get(k_, 0.0),
-                                   max(Ls - float(lib.get("GB1", {}).get("h", 0.4)), 0.3))
-            r, dia, capt = wc_["r"], None, f"P ยอมให้ {cap / 1000:,.2f} ตัน · {wc_['text']}"
+                                   max(Ls - float(lib.get("GB1", {}).get("h", 0.4)), 0.3), col_mxy.get(k_))
+            r, dia = wc_["r"], None
+            capt = f"P ยอมให้ {cap / 1000:,.2f} ตัน · R {wc_['R']:.2f} · P+M"
         out.append(Member("column", f"{st_['mark']} ตอม่อ ที่ ({st_['x']:.2f}, {st_['y']:.2f})",
                           f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
                           f"ตอม่อรับแรงจากเสาชั้นล่าง + น้ำหนักตัวเอง (สูง {Ls:.2f} ม.)", dia,
                           qty=Pu / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อตอม่อ 1 ต้น"))
+        if b_["method"] != "SDM":
+            out[-1].wsd = {"P": Pu, "M": col_mom.get(k_, 0.0), "Mxy": col_mxy.get(k_),
+                           "Lu": max(Ls - float(lib.get("GB1", {}).get("h", 0.4)), 0.3)}
+            out[-1].note = wc_["text"] + " · " + out[-1].note
         stump_pu[k_] = Pu
     cols_out = [(k_, stump_pu.get(k_, P)) for k_, P in cols_out]
     # -- footings: the service load on the soil or the piles
@@ -2397,10 +2497,10 @@ def analyse(data) -> dict:
             hh_ = max(float(spec.get("b", 0.2)), float(spec.get("h", 0.2)))
             _sl, dl_ = column_magnifier(spec, b_, P, Lu_)
             Mu_ = max(P * (0.015 + 0.03 * hh_), M_) * dl_
-            r_ = pm_ratio(pm_curve(spec, b_), Mu_, P)
+            r_ = max(pm_ratio(pm_curve(spec, b_), Mu_, P), _biax(spec, P, k_, dl_))
             txt_ = f"Mu = {Mu_:,.0f} กก.-ม. (δ = {dl_:.2f}) · ตรวจแผนภาพ P-M"
         else:
-            wc_ = wsd_column_check(spec, b_, fc, P, M_, Lu_)
+            wc_ = wsd_column_check(spec, b_, fc, P, M_, Lu_, col_mxy.get(k_))
             r_, txt_ = wc_["r"], wc_["text"]
         cards.append({"mark": c_["mark"], "x": c_["x"], "y": c_["y"], "floor": f, "P": P, "spec": spec,
                       "H": H_, "M": M_, "Lu": Lu_, "r": r_, "check": txt_})
