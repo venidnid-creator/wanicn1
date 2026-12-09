@@ -334,3 +334,34 @@ def test_the_start_screens_theme_is_taken(monkeypatch):
     assert themes.from_launcher() == "ทองเวนิช"
     monkeypatch.setenv("WANIC_THEME", "")
     assert themes.from_launcher() is None
+
+
+def test_user_box_like_wanicnsurvey(tmp_path):
+    """Owner, 9 Dec «เพิ่มเติมจุดนี้ ให้เหมือน wanicnsurvey»: the user box under the support panel."""
+    import datetime as dt
+
+    from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QLineEdit, QPushButton
+
+    from readwanicn import license
+    from readwanicn.ui import user_box
+    QApplication.instance() or QApplication([])
+    lic = license.License(tmp_path / "u.json", dt.date(2027, 1, 1))
+    assert lic.machine.startswith("WN-")
+    box = user_box(lic)
+    who = box.findChild(QLabel, "userWho")
+    assert "ยังไม่ได้ลงทะเบียนผู้ใช้" in who.text() and lic.machine in who.text()
+    email, pw = box.findChild(QLineEdit, "userEmail"), box.findChild(QLineEdit, "userPassword")
+    assert email.placeholderText() == "ผู้ใช้ (อีเมล)" and pw.placeholderText() == "รหัสผ่าน (จากผู้พัฒนา)"
+    assert box.findChild(QCheckBox, "userKeep").text() == "จำ"
+    assert box.findChild(QPushButton, "userSignIn").text() == "ลงชื่อใช้งาน"
+    assert "ลงทะเบียน ครั้งที่ 0" in box.findChild(QLabel, "userNote").text()
+    email.setText("a@b.co")
+    pw.setText("wrong")
+    box.sign_in()
+    assert "ไม่ถูกต้อง" in box.findChild(QLabel, "userNote").text()
+    pw.setText(license.password_for(lic.machine, "a@b.co", 0))
+    box.sign_in()
+    assert lic.signed_in and "✓ ผู้ใช้: a@b.co" in who.text()
+    again = license.License(tmp_path / "u.json", dt.date(2027, 2, 1))
+    assert again.signed_in and again.saved_password
+    assert license.password_ok(lic.machine, "a@b.co", 0, license.custom_password(lic.machine, "a@b.co", 0, "abc"))

@@ -454,6 +454,97 @@ def support_panel() -> QFrame:
     thanks.setAlignment(Qt.AlignCenter)
     thanks.setStyleSheet("font-size:11px; color:#55657A;")
     col.addWidget(thanks)
+    user = user_box()
+    if user is not None:
+        col.addWidget(user)
+    return box
+
+
+def user_box(lic: "license.License | None" = None) -> QFrame | None:
+    """ผู้ใช้งานเครื่องนี้ -- the same box as under the WANICNSURVEY support panel (owner, 9 Dec
+    «เพิ่มเติมจุดนี้ ให้เหมือน wanicnsurvey»): who is signed in, หมายเลขเครื่อง, the e-mail and the
+    developer's password, «จำ» and «ลงชื่อใช้งาน»."""
+    try:
+        lic = lic or license.License()
+        lic.machine
+    except Exception:                                 # noqa: BLE001 -- never block the start page
+        return None
+    from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLineEdit
+    box = QFrame()
+    box.setObjectName("userBox")
+    box.setStyleSheet("QFrame#userBox { background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; }"
+                      "QFrame#userBox QLabel { background: transparent; color: #0F2A44; }"
+                      "QFrame#userBox QLineEdit { background: white; color: #0F2A44; border: 1px solid #C9CED6;"
+                      " border-radius: 5px; padding: 3px 6px; font-size: 13px; }"
+                      "QFrame#userBox QCheckBox { background: transparent; color: #0F2A44; font-size: 13px; }"
+                      "QFrame#userBox QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #64748B;"
+                      " border-radius: 3px; background: white; }"
+                      "QFrame#userBox QCheckBox::indicator:checked { background: #1D4ED8; border-color: #1D4ED8; }")
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(10, 8, 10, 8)
+    lay.setSpacing(4)
+    who = QLabel()
+    who.setObjectName("userWho")
+    who.setAlignment(Qt.AlignCenter)
+    who.setWordWrap(True)
+    who.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    lay.addWidget(who)
+    email = QLineEdit(lic.user)
+    email.setObjectName("userEmail")
+    email.setPlaceholderText("ผู้ใช้ (อีเมล)")
+    lay.addWidget(email)
+    pw = QLineEdit(lic.saved_password)
+    pw.setObjectName("userPassword")
+    pw.setEchoMode(QLineEdit.Password)
+    pw.setPlaceholderText("รหัสผ่าน (จากผู้พัฒนา)")
+    lay.addWidget(pw)
+    row = QHBoxLayout()
+    keep = QCheckBox("จำ")
+    keep.setObjectName("userKeep")
+    keep.setChecked(lic.remember or not lic.user)
+    row.addWidget(keep)
+    row.addStretch(1)
+    go = QPushButton("ลงชื่อใช้งาน")
+    go.setObjectName("userSignIn")
+    go.setCursor(Qt.PointingHandCursor)
+    go.setStyleSheet(f"QPushButton {{ background: {BRASS}; color: white; border: none; border-radius: 6px;"
+                     " padding: 0 10px; min-height: 28px; font-size: 13px; }")
+    row.addWidget(go)
+    lay.addLayout(row)
+    note = QLabel()
+    note.setObjectName("userNote")
+    note.setWordWrap(True)
+    note.setAlignment(Qt.AlignCenter)
+    lay.addWidget(note)
+
+    def show(msg: str = "", bad: bool = False) -> None:
+        mark = "✓ " if lic.signed_in else ""
+        who.setText(f"<b style='font-size:14px; color:{'#15803D' if lic.signed_in else '#B45309'}'>"
+                    f"{mark}{license.user_text(lic)}</b><br>"
+                    f"<span style='font-size:12px'>หมายเลขเครื่อง <b>{lic.machine}</b></span>")
+        n = lic.request_n
+        note.setText(msg or "แจ้งอีเมลและหมายเลขเครื่องแก่ผู้พัฒนา เพื่อขอรหัสผ่าน "
+                            + (f"(ต่ออายุครั้งที่ {n})" if n else "(ลงทะเบียน ครั้งที่ 0)")
+                            + " — ใช้ได้กับเครื่องนี้เครื่องเดียว")
+        note.setStyleSheet(f"font-size: 11px; color: {'#DC2626' if bad else '#55657A'};")
+
+    def sign() -> None:
+        res = lic.sign_in(email.text(), pw.text(), keep.isChecked())
+        if res == "renewed":
+            show(f"ต่ออายุแล้ว ใช้ได้ถึง {license.thai_date(lic.until)}")
+        elif res == "signed":
+            show(f"ลงทะเบียนผู้ใช้บนเครื่องนี้แล้ว · ใช้ได้ถึง {license.thai_date(lic.until)}")
+        else:
+            show(license.SIGN_IN_ERRORS[res], True)
+
+    def keep_changed(on) -> None:
+        if not on and lic.remember:
+            lic.forget()
+    go.clicked.connect(sign)
+    pw.returnPressed.connect(sign)
+    keep.toggled.connect(keep_changed)
+    box.sign_in = sign
+    show()
     return box
 
 

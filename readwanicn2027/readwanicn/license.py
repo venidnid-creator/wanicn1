@@ -20,6 +20,7 @@ import hmac
 import json
 import os
 import secrets
+import sys
 from pathlib import Path
 
 PERIOD_DAYS = 365
@@ -105,7 +106,86 @@ def renewal_code(install_id: str, n: int, key: str | None = None) -> str:
 
 
 def _clean(code: str) -> str:
-    return "".join(c for c in code.upper() if c.isalnum())
+    return "".join(c for c in str(code or "").upper() if c.isalnum())
+
+
+PRODUCT = "ReadWanicn2027"
+
+
+def _machine_guid() -> str:
+    """The computer's own ID: Windows' MachineGuid, else /etc/machine-id, else the network card's."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+            flags = winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0, flags) as k:
+                return str(winreg.QueryValueEx(k, "MachineGuid")[0])
+        except OSError:
+            pass
+    for f in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            t = Path(f).read_text().strip()
+            if t:
+                return t
+        except OSError:
+            pass
+    import uuid
+    return f"{uuid.getnode():012x}"
+
+
+def machine_number(guid: str | None = None) -> str:
+    """หมายเลขเครื่อง «WN-XXXX-XXXX» -- the same number WANICNSURVEY shows on the same computer
+    (owner, 9 Dec «ให้เหมือน wanicnsurvey»)."""
+    g = (guid if guid is not None else _machine_guid()).strip().lower()
+    d = hashlib.sha256(f"WANICNSURVEY:{g}".encode()).hexdigest()[:8].upper()
+    return f"WN-{d[:4]}-{d[4:]}"
+
+
+def _user(name: str) -> str:
+    return " ".join(str(name or "").split()).upper()
+
+
+def email_of(text: str) -> str:
+    return "".join(str(text or "").split()).lower()
+
+
+def valid_email(text: str) -> bool:
+    e = email_of(text)
+    if e.count("@") != 1:
+        return False
+    name, _, host = e.partition("@")
+    return bool(name) and "." in host and not host.startswith(".") and not host.endswith(".")
+
+
+def password_for(machine: str, user: str, n: int, key: str | None = None) -> str:
+    """The developer's password of ``user`` on computer ``machine`` for renewal ``n`` (a WANICNSURVEY
+    password does not open ReadWanicn2027)."""
+    digest = hmac.new((key or _KEY).encode(), f"{PRODUCT}:{_clean(machine)}:{_user(user)}:{n}".encode(),
+                      hashlib.sha256).hexdigest()[:12].upper()
+    return "-".join(digest[i:i + 4] for i in range(0, 12, 4))
+
+
+def _check(machine: str, user: str, n: int, word: str, key: str | None = None) -> str:
+    return hmac.new((key or _KEY).encode(), f"{PRODUCT}:{_clean(machine)}:{_user(user)}:{n}:{word}".encode(),
+                    hashlib.sha256).hexdigest()[:4].upper()
+
+
+def custom_password(machine: str, user: str, n: int, word: str, key: str | None = None) -> str:
+    """The developer's own word with a check of 4 characters: «word-XXXX»."""
+    w = "".join(str(word or "").split())
+    return f"{w}-{_check(machine, user, n, w, key)}"
+
+
+def password_ok(machine: str, user: str, n: int, pw: str, key: str | None = None) -> bool:
+    if not _user(user) or not str(pw or "").strip():
+        return False
+    if hmac.compare_digest(_clean(pw).encode(), _clean(password_for(machine, user, n, key)).encode()):
+        return True
+    text = "".join(str(pw).split())
+    word, sep, chk = text.rpartition("-")
+    if not sep or not word or len(chk) != 4:
+        return False
+    return hmac.compare_digest(chk.upper().encode(), _check(machine, user, n, word, key).encode())
 
 
 class License:
@@ -154,6 +234,72 @@ class License:
         return self.data["id"]
 
     @property
+    def machine(self) -> str:
+        """หมายเลขเครื่อง of the computer this runs on."""
+        m = getattr(self, "_machine", None)
+        if m is None:
+            try:
+                m = machine_number()
+            except Exception:
+                m = "WN-" + self.install_id[:4] + "-" + self.install_id[4:8]
+            self._machine = m
+        return m
+
+    @property
+    def user(self) -> str:
+        return str(self.data.get("user") or "")
+
+    @property
+    def elsewhere(self) -> bool:
+        bound = str(self.data.get("bound") or "")
+        return bool(bound) and _clean(bound) != _clean(self.machine)
+
+    @property
+    def signed_in(self) -> bool:
+        return bool(self.user) and bool(self.data.get("bound")) and not self.elsewhere
+
+    @property
+    def remember(self) -> bool:
+        return bool(self.data.get("remember"))
+
+    @property
+    def saved_password(self) -> str:
+        return str(self.data.get("pw") or "") if self.remember else ""
+
+    @property
+    def request_n(self) -> int:
+        """The renewal number to ask the developer's password for."""
+        return self.renewals + (1 if self.days_left <= WARN_DAYS else 0)
+
+    def sign_in(self, email: str, pw: str, remember: bool = True) -> str:
+        """``"renewed"`` (another year), ``"signed"`` (this year's password), else ``"email"`` / ``"password"``."""
+        if not valid_email(email):
+            return "email"
+        e = email_of(email)
+        n = self.renewals
+        if self.days_left <= WARN_DAYS and password_ok(self.machine, e, n + 1, pw):
+            start = max(self.today, self.until)
+            self.data.update(n=n + 1, until=(start + dt.timedelta(days=PERIOD_DAYS)).isoformat())
+            result = "renewed"
+        elif password_ok(self.machine, e, n, pw):
+            result = "signed"
+        else:
+            return "password"
+        self.data.update(user=e, bound=self.machine, remember=bool(remember))
+        if remember:
+            self.data["pw"] = "".join(str(pw).split())
+        else:
+            self.data.pop("pw", None)
+        self._save(self.data)
+        return result
+
+    def forget(self) -> None:
+        """«จำ» off: the password is not kept."""
+        self.data["remember"] = False
+        self.data.pop("pw", None)
+        self._save(self.data)
+
+    @property
     def until(self) -> dt.date:
         return dt.date.fromisoformat(self.data["until"])
 
@@ -194,3 +340,17 @@ class License:
         self.data.update(n=n, until=(start + dt.timedelta(days=PERIOD_DAYS)).isoformat())
         self._save(self.data)
         return True
+
+
+SIGN_IN_ERRORS = {
+    "email": "กรุณากรอกอีเมลให้ถูกต้อง เช่น name@example.com",
+    "password": "อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา (รหัสผ่านใช้ได้กับอีเมลนี้ บนเครื่องนี้เท่านั้น)",
+}
+
+
+def user_text(lic: License) -> str:
+    if lic.signed_in:
+        return f"ผู้ใช้: {lic.user}"
+    if lic.elsewhere:
+        return "ลงทะเบียนไว้กับเครื่องอื่น"
+    return "ยังไม่ได้ลงทะเบียนผู้ใช้"
