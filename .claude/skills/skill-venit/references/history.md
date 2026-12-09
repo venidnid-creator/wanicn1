@@ -145,3 +145,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 9 Dec: launcher `launch` sets WANIC_THEME; 3d `views.theme.LAUNCHER_THEMES` (blueprint→slate, light→light, dark→dark, gold→sand, green→light) read first by `saved_theme`; cad `main.LAUNCHER_THEMES` palettes in `_apply_dark_theme`. `pdf_in.convert`: closed filled paths also a solid HATCH (fill rgb) on PDF_FILLS, `Result.hatches`.
 - 9 Dec: cad/i18n packs vi id zh-CN zh-TW ru ja ms (maintained false): 87 menu titles + common commands each (source TSV generated in session); the rest falls back to English. `main._init_language` already picks a pack by folder.
 - 9 Dec: ReadWanicn2027 `themes.LAUNCHER_KEYS`/`from_launcher()` — WANIC_THEME picks the same theme as the start screen (not released; released separately as readwanicn-v…).
+- 9 Dec: DEFAULT_LIB GB1 bot 3-DB12 (2-DB12 failed 14/fy); calc book `advice_page` breaks to a new page before the footer note (y > 234).

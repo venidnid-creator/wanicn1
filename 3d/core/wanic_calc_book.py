@@ -983,6 +983,9 @@ def advice_page(bk: Book, res_all, data):
         bk.text(12, y, 380, 6.5, f"✗ {name}", 5.8, RED, bold=True)
         y += 6.5
         for ln in lines:
+            if y > 234:
+                bk.page("รายการที่ไม่ผ่าน และคำแนะนำการแก้ไข", "Advice")
+                y = 34
             bk.text(20, y, 372, 6, f"→ {ln}", 5.4)
             y += 6
         y += 1.5
@@ -1000,6 +1003,9 @@ def advice_page(bk: Book, res_all, data):
         bk.text(12, y, 380, 7, "สรุปการแก้ตามเบอร์ (คำนวณซ้ำแล้วผ่านทุกรายการ):", 6.2, GREEN, bold=True)
         y += 8
         for t in done:
+            if y > 234:                                  # clear of the footer note at 244
+                bk.page("รายการที่ไม่ผ่าน และคำแนะนำการแก้ไข", "Advice")
+                y = 34
             bk.text(20, y, 372, 6, f"• {t}", 5.4)
             y += 6
     bk.text(12, 244, 290, 6, "คำแนะนำคิดตามเกณฑ์เดียวกับรายการคำนวณ (วสท. 011008 / ACI 318 · AISC ASD) — "

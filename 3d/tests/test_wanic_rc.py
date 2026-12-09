@@ -29,7 +29,8 @@ def test_bars_read_as_the_drawings_write_them():
 def test_the_standard_marks_and_what_fails():
     lib = B.DEFAULT_LIB
     assert R.check("F1", lib["F1"]).ok and R.check("C1", lib["C1"]).ok and R.check("S1", lib["S1"]).ok
-    gb = R.check("GB1", lib["GB1"])
+    assert R.check("GB1", lib["GB1"]).ok and lib["GB1"]["bot"] == "3-DB12"     # the default passes as it is
+    gb = R.check("GB", dict(lib["GB1"], bot="2-DB12"))
     assert not gb.ok and any("14/fy" in line for line in gb.lines())          # 2-DB12 in 0.20×0.40
     assert not R.check("C", dict(kind="column", b=0.3, h=0.3, main="4-DB12", tie="RB6@0.15")).ok
     assert not R.check("S", dict(kind="slab", t=0.10, bars="RB6@0.30")).ok
