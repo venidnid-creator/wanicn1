@@ -5681,8 +5681,7 @@ class BuildingPanel(QWidget):
         new = MN.set_data(code)
         d["floors"] = new["floors"]
         d["settings"] = dict(d.get("settings") or {})
-        d["settings"].update(roof="mini4", overhang=1.0, mini_facade=True, house_set=code, set_lock=True,
-                             tile_color=MN.KITS[code]["tile"])
+        d["settings"].update(MN.set_settings(code))
         d["settings"].pop("minimal", None)
         self.floor = 0
         self._write(d)

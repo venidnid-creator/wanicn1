@@ -138,3 +138,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 8 Dec «คุณออกแบบให้เหมือนที่สุด ทั้งสี ยื่น วัสดุ อื่นๆ»: the minimal sets follow the MB references as closely as possible (white, oak, light grey roof, round window with wood ring, wood steps, breeze-block pier).
 - 8 Dec «ระยะห่าง ประมาณ 4-5 เมตร»: car port 4.50 m from the house wall by default, adjustable.
 - 8 Dec «เก็บรายละเอียด เส้นที่เกินมาให้เรียบร้อย»: no frame, stud, duplicate wall or stray board showing at the split-roof step; the high soffit runs out to the side fascia.
+- 9 Dec «ทุกข้อครับ» (all open items): J11 Muji set built from the 18 MB J11 references sent 8 Dec.

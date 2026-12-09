@@ -2051,8 +2051,11 @@ def _elev_facade(sh, data, side, u_of, P):
     nx, ny = side
     kit = MN.kit_of(data)
     notes = {"frame": f"ซุ้มกรอบหน้า ค.ส.ล. ทาสี{kit['frame'][0]}", "slats": "ระแนงไม้สำเร็จรูปลายไม้",
-             "fins": "ครีบตั้งตกแต่ง", "vent": "ช่องระบายอากาศบานเกล็ด", "porch_roof": "หลังคาระเบียงเมทัลชีท",
-             "board": "", "ring": "ขอบไม้หน้าต่างกลม", "breeze": "เสาบล็อกช่องลม ทาสีขาว"}
+             "fins": "ครีบตั้งตกแต่ง", "vent": "ช่องระบายอากาศบานเกล็ด",
+             "porch_roof": (f"ชายหลังคาคลุมระเบียง กระเบื้องสี{kit['tile']}" if kit.get("skirt")
+                            else "หลังคาระเบียงเมทัลชีท"),
+             "board": "", "ring": (f"ขอบหน้าต่างกลมสี{kit['ring'][0]}" if kit.get("ring") else "ขอบไม้หน้าต่างกลม"),
+             "breeze": "เสาบล็อกช่องลม ทาสีขาว"}
     for pc in MN.pieces(data):
         (px, py), (ux, uy) = pc["p0"], pc["u"]
         vx, vy = -uy, ux

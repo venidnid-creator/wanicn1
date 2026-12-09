@@ -1587,6 +1587,46 @@ def test_the_ready_made_minimal_houses(code):
     assert "ซุ้มกรอบหน้า" in tx and "หลังคาระเบียง" in tx
 
 
+def test_the_muji_j11_set():
+    """Owner, 8 Dec (MB J11 «Muji เจแปน»): one gable of sage tiles over the whole plan (gable ends at the
+    sides), white walls, the front bedroom's frame filled with oak slats round a round window in a white ring,
+    a breeze-block pier at each front corner of the porch, a low skirt of the same tiles over the porch and
+    wood-look steps; locked like the other sets; every piece on the bill and on the front elevation."""
+    from core import wanic_minimal as MN
+    from core import wanic_quantities as Q
+    d = MN.set_data("J11")
+    s = B.settings_of(d)
+    assert s["roof"] == "gable" and not s.get("minimal") and s["tile_color"] == "เขียวเซจ" and MN.active(d)
+    L = B.roof_lines(d)
+    ridge = L["ridge"][0]
+    assert abs(ridge[0][1] - ridge[1][1]) < 1e-6 and abs(ridge[0][0] - ridge[1][0]) > 5    # along the 7 m
+    ps = MN.pieces(d)
+    kinds = [pc["kind"] for pc in ps]
+    assert sorted(set(kinds)) == ["board", "breeze", "frame", "porch_roof", "ring", "slats"]
+    assert kinds.count("breeze") == 2
+    sk = [pc for pc in ps if pc["kind"] == "porch_roof"][0]
+    assert sk.get("skirt") and sk["u"] == (0.0, -1.0)
+    ev = min(L["eave"], key=lambda e: e[0][1])
+    tops = [z for _w, pts in sk["prisms"] for _s, z in pts]
+    assert max(tops) <= ev[0][2] + 0.25 and min(tops) < ev[0][2] - 0.3      # tucked under, on down past the eave
+    d["settings"]["roof"] = "hip"
+    assert B.settings_of(d)["roof"] == "gable"           # locked
+    d["settings"]["roof"] = "gable"
+    gs = B.build(d)[0]
+    names = [str(g.name) for g in gs]
+    for nm in ("ชายหลังคาคลุมระเบียง", "ระแนงไม้ตกแต่ง", "ขอบหน้าต่างกลม", "เสาบล็อกช่องลม", "ซุ้มกรอบหน้า"):
+        assert any(x.startswith(nm) for x in names), nm
+    lines = Q.compute(d)["lines"]
+    for text in (MN.SKIRT_TEXT, MN.SKIRT_STEEL_TEXT, MN.SLAT_TEXT, MN.BOARD_TEXT, MN.RING_WHITE_TEXT,
+                 MN.BREEZE_TEXT, MN.STEP_TEXT, MN.FRAME_TEXT):
+        assert any(ln["desc"] == text and ln["net"] > 0 for ln in lines), text
+    assert not any(ln["desc"] == MN.ROOF_TEXT for ln in lines)
+    from core import wanic_drawings as D
+    front = [sh for sh in D.build_set(d, {"project": "บ้าน"}, ("A",)) if sh.title.startswith("รูปด้านหน้า")]
+    tx = " ".join(t for sh in front for t in sh.texts())
+    assert "ชายหลังคาคลุมระเบียง" in tx
+
+
 def test_the_panel_lays_a_ready_made_minimal_house(monkeypatch):
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
@@ -1612,8 +1652,9 @@ def test_every_minimal_set_is_its_own_and_locked():
         d = MN.set_data(code)
         rooms = tuple(sorted((r["name"], r["x"], r["y"], r["w"], r["d"]) for r in d["floors"][0]["rooms"]))
         plans.setdefault(rooms, []).append(code)
-        assert MN.KITS[code]["feature"] == "W43" and MN.KITS[code]["tile"] == "เทาอ่อน"
-    assert sorted(map(sorted, plans.values())) == [["D23", "D23B"], ["D24"], ["D28"], ["D35"]]
+        assert MN.KITS[code]["feature"] == "W43"
+        assert MN.KITS[code]["tile"] == ("เขียวเซจ" if code == "J11" else "เทาอ่อน")
+    assert sorted(map(sorted, plans.values())) == [["D23", "D23B"], ["D24"], ["D28"], ["D35"], ["J11"]]
     assert B.band_paint({"house_set": "D23B"})["color"] != B.band_paint({"house_set": "D23"})["color"]
     d = MN.set_data("D23")
     d["settings"].update(roof="gable", tile_color="แดงอิฐ")

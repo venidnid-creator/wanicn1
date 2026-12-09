@@ -4519,7 +4519,8 @@ def roof_zones(data) -> list:
     floors, _skipped = stacked(data)
     if not floors:
         return []
-    if int(settings_of(data).get("minimal") or 0) == 4:
+    from core import wanic_minimal as MN_
+    if MN_.own_canopy(settings_of(data)):
         # มินิมอล ชุดที่ 4 (owner, 8 Dec · MB D23/D24/D28/D35): the porch has its own flat canopy roof
         # (wanic_minimal.porch_roofs), the house roof stops at the porch
         from core import wanic_minimal as MN
@@ -7105,8 +7106,8 @@ def soffit_parts(data, lines=None, s=None) -> list:
             continue
         eaves = [(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rects]
         standing = [rm for f in floors[max(nfl - 1, 0):] for rm in f["rooms"]]
-        if int(s.get("minimal") or 0) == 4:
-            from core import wanic_minimal as MN       # the porch under its own canopy: soffit over its edge too
+        from core import wanic_minimal as MN
+        if MN.own_canopy(s):                           # the porch under its own canopy: soffit over its edge too
             standing = MN.roofed_rooms(standing) or standing
         if clip:
             # each level its own rooms; the low level's soffit stops at the step wall, the high

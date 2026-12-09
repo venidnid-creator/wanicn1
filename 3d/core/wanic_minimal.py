@@ -23,6 +23,9 @@ FRAME_OUT, FRAME_T = 0.35, 0.20          # the entry frame: out from the wall fa
 SLAT_W, SLAT_SP, SLAT_PANEL = 0.04, 0.075, 0.70
 FIN_W, FIN_OUT, FIN_SP, FIN_N = 0.05, 0.08, 0.13, 3
 VENT_W, VENT_H = 0.80, 0.35
+SKIRT_L = 0.90                             # J11: the tile skirt past the gable's eave
+TILE_T = 0.05
+TILE_LAP = 0.32
 RING_W = 0.10                             # the wood ring round the round window
 BREEZE_W, BREEZE_D, BREEZE_HOLE = 0.40, 0.25, 0.10   # the breeze-block pier at the porch
 CANOPY_OVER, CANOPY_PITCH, CANOPY_RISE = 0.60, 3.0, 0.30   # porch roof: out past the posts, fall, top over the beam
@@ -39,8 +42,11 @@ SLAT_TEXT = "ระแนงไม้สำเร็จรูปลายไม�
 FIN_TEXT = "ครีบตั้งตกแต่ง ไฟเบอร์ซีเมนต์ 2\" ทาสีตามชุด"
 VENT_TEXT = "ช่องระบายอากาศบานเกล็ดอลูมิเนียม 0.80×0.35 ม. สีขาว"
 RING_TEXT = "ขอบหน้าต่างกลม ไม้สำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) กว้าง 0.10 ม. ดัดโค้ง"
+RING_WHITE_TEXT = "ขอบหน้าต่างกลม ไฟเบอร์ซีเมนต์ดัดโค้ง กว้าง 0.10 ม. ทาสีขาว"
 BOARD_TEXT = "แผ่นผนังไม้สำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) หลังระแนง พร้อมโครงคร่าว"
 BREEZE_TEXT = "เสาบล็อกช่องลมคอนกรีตสำเร็จรูป 0.40×0.25 ม. ฉาบเรียบทาสีขาว"
+SKIRT_TEXT = "ชายหลังคาคลุมระเบียง ต่อจากหลังคาจั่ว มุงกระเบื้องคอนกรีตสีตามชุด บนโครงเหล็กกล่อง ฝ้าใต้ชายคาไฟเบอร์ซีเมนต์ทาสีขาว"
+SKIRT_STEEL_TEXT = "โครงชายหลังคาคลุมระเบียง เหล็กกล่อง (จันทันต่อ 50×50×2.3 @ 0.60 ม. + ระแนง/แปรับกระเบื้อง) ทาสีกันสนิม"
 STEP_TEXT = "ปูไม้เทียม (ไฟเบอร์ซีเมนต์ลายไม้) บนขั้นบันไดหน้าบ้าน ลูกนอน + ลูกตั้ง"
 
 #: each ready-made set its own look, locked under its name (owner, 8 Dec «ล็อครูปแบบไว้เลยว่าชุดอะไร · ทั้ง
@@ -62,6 +68,13 @@ KITS = {
     "D28": dict(name="ขาว-ไม้โอ๊ค มีที่จอดรถหน้าบ้าน", feature="W43", tile="เทาอ่อน",
                 frame=("ขาว", (0.96, 0.96, 0.95)), wood=("โอ๊ค", (0.79, 0.58, 0.37)), band=("ไม้โอ๊ค", (0.79, 0.58, 0.37)),
                 slats="left", fins=3, vent=True),
+    # Muji เจแปน (owner, 8 Dec, MB J11): a gable of sage concrete tiles, white walls, a white arched frame
+    # filled with oak slats round a round window in a white ring, breeze-block piers at the porch's front
+    # corners and a low skirt of the same tiles over the porch
+    "J11": dict(name="Muji เจแปน จั่วกระเบื้องเขียวเซจ ผนังขาว ระแนงโอ๊ค", feature="W43", tile="เขียวเซจ",
+                frame=("ขาว", (0.96, 0.96, 0.95)), wood=("โอ๊ค", (0.79, 0.58, 0.37)), band=("ไม้โอ๊ค", (0.79, 0.58, 0.37)),
+                slats="full", fins=0, vent=False, roof="gable", ring=("ขาว", (0.96, 0.96, 0.95)),
+                breeze="front", skirt=True),
 }
 DEFAULT_KIT = KITS["D24"]
 
@@ -79,8 +92,29 @@ def locked(settings) -> dict:
     if code not in KITS or (settings or {}).get("set_lock") is False:
         return {}
     k = KITS[code]
+    if k.get("roof") == "gable":                     # J11: one gable over the whole plan, porch included
+        return {"roof": "gable", "overhang": 0.6, "pitch": 30.0, "roof_mode": "bbox", "mini_facade": True,
+                "siding": False, "canopy": True, "tile_color": k["tile"]}
     return {"roof": "mini4", "overhang": 1.0, "mini_facade": True, "siding": True, "canopy": True,
             "tile_color": k["tile"]}
+
+
+def set_settings(code) -> dict:
+    """What a set puts in the file's settings when it is placed on the plan."""
+    k = KITS[code]
+    out = dict(locked({"house_set": code}), house_set=code, set_lock=True)
+    if k.get("roof") != "gable":
+        out["roof"] = "mini4"
+    return out
+
+
+def own_canopy(s) -> bool:
+    """The porch (and car port) under the set's own canopy, the house roof stopping at it: มินิมอล ชุดที่ 4
+    and a locked gable set (J11, its tile skirt over the porch)."""
+    s = s or {}
+    if int(s.get("minimal") or 0) == 4:
+        return True
+    return KITS.get(str(s.get("house_set") or ""), {}).get("roof") == "gable" and s.get("set_lock") is not False
 
 
 def _B():
@@ -95,7 +129,7 @@ def is_canopied(room) -> bool:
 
 def active(data) -> bool:
     s = _B().settings_of(data)
-    return int(s.get("minimal") or 0) == 4 and s.get("roof") in _B().ROOF_TYPES and s.get("mini_facade", True)
+    return own_canopy(s) and s.get("roof") in _B().ROOF_TYPES and s.get("mini_facade", True)
 
 
 def roofed_rooms(rooms) -> list:
@@ -195,7 +229,34 @@ def pieces(data) -> list:
             w_, h_, sill_ = B.opening_size(feat, s)
             win = (float(feat["x"]) - xa, w_, sill_ + h_ / 2, h_)
         sides = {"left": ("l",), "right": ("r",), "both": ("l", "r")}.get(kit["slats"], ("l",))
-        if W > 2 * t + len(sides) * SLAT_PANEL + 0.9:
+        if kit["slats"] == "full":
+            # J11: the whole frame filled with oak slats on an oak board, the round window cut out of it
+            a0, a1 = t + 0.02, W - t - 0.02
+            zb, zt_ = 0.08, H - t - 0.02
+            slats, k = [], 0
+            while a0 + k * SLAT_SP + SLAT_W <= a1 + 1e-6:
+                s0 = a0 + k * SLAT_SP
+                k += 1
+                if win is not None and abs(s0 + SLAT_W / 2 - win[0]) < win[1] / 2 + RING_W + 0.02:
+                    zl_, zh_ = win[2] - win[3] / 2 - RING_W - 0.02, win[2] + win[3] / 2 + RING_W + 0.02
+                    slats.append((s0, s0 + SLAT_W, -0.06, -0.01, zb, zl_))
+                    slats.append((s0, s0 + SLAT_W, -0.06, -0.01, zh_, zt_))
+                else:
+                    slats.append((s0, s0 + SLAT_W, -0.06, -0.01, zb, zt_))
+            area = (a1 - a0) * (zt_ - zb)
+            if win is not None:
+                area -= math.pi * (win[1] / 2 + RING_W) ** 2
+            out.append({"kind": "slats", "p0": p0, "u": u, "boxes": slats, "area": area})
+            if win is not None:
+                sc, r_ = win[0], win[1] / 2 + RING_W + 0.02
+                zl_, zh_ = win[2] - r_, win[2] + r_
+                bd = [(a0, sc - r_, -0.012, 0.0, zb, zt_), (sc + r_, a1, -0.012, 0.0, zb, zt_),
+                      (sc - r_, sc + r_, -0.012, 0.0, zb, zl_), (sc - r_, sc + r_, -0.012, 0.0, zh_, zt_)]
+            else:
+                bd = [(a0, a1, -0.012, 0.0, zb, zt_)]
+            out.append({"kind": "board", "p0": p0, "u": u, "boxes": bd, "area": area})
+            sides = ()
+        if sides and W > 2 * t + len(sides) * SLAT_PANEL + 0.9:
             for side in sides:
                 a0 = (t + 0.15) if side == "l" else (W - t - 0.15 - SLAT_PANEL)
                 if win is not None and side == "l":        # clear of the window, 0.12 m off its edge
@@ -243,7 +304,36 @@ def pieces(data) -> list:
                             "boxes": [(sc - VENT_W / 2, sc + VENT_W / 2, -0.04, 0.0, zc - VENT_H / 2,
                                        zc + VENT_H / 2)], "n": 1})
     # the porch / car port canopy roof
-    for rm in (r for r in rooms if is_canopied(r)):
+    if kit_of(data).get("skirt"):
+        # J11: the gable's front slope runs on down past its eave over the porch — a low skirt of the same
+        # tiles, as wide as the porch (owner's references «ชายหลังคาต่ำคลุมระเบียง»)
+        ev = [(a, b) for a, b in (lines or {}).get("eave", []) if abs(a[1] - b[1]) < 1e-6]
+        for rm in (r for r in rooms if is_canopied(r)):
+            if not ev:
+                break
+            a, b = min(ev, key=lambda e: e[0][1])
+            ye, ze = a[1], a[2]
+            tan = math.tan(math.radians(float(s["pitch"])))
+            back = 0.30                          # tucked up under the main tiles: one roof, not an awning
+            L = SKIRT_L + back
+            wid = _f(rm, "w") + 2 * half + 0.20
+            p0 = (_f(rm, "x") - half - 0.10, ye + back)
+            zt = ze + back * tan - 0.01
+            zo = zt - L * tan
+            sheet = [(0.0, zt - 0.02), (L, zo - 0.02), (L, zo - TILE_T), (0.0, zt - TILE_T)]
+            courses = []                         # the tile courses: each lap a wedge, thick at its foot
+            n_c = max(int(math.ceil(L / TILE_LAP)), 1)
+            for i in range(n_c):
+                a_, b_ = L * i / n_c, L * (i + 1) / n_c
+                za, zb = zt - a_ * tan, zt - b_ * tan
+                courses.append(("tile", [(a_, za - 0.02), (b_, zb - 0.02), (b_, zb + 0.035), (a_, za + 0.005)]))
+            sof = [(0.0, zt - 0.20), (L, zo - 0.20), (L, zo - 0.212), (0.0, zt - 0.212)]
+            fascia = [(L - 0.025, zo), (L, zo), (L, zo - 0.22), (L - 0.025, zo - 0.22)]
+            out.append({"kind": "porch_roof", "p0": p0, "u": (0.0, -1.0), "w": wid,
+                        "prisms": [("sheet", sheet)] + courses + [("soffit", sof), ("fascia", fascia)],
+                        "area": L / math.cos(math.radians(float(s["pitch"]))) * wid, "L": L, "wid": wid,
+                        "room": str(rm.get("name") or ""), "skirt": True})
+    for rm in (r for r in rooms if is_canopied(r) and not kit_of(data).get("skirt")):
         nx, ny = _canopy_dir(rm, rooms)
         nb = (-ny, nx)
         cx, cy = _f(rm, "x") + _f(rm, "w") / 2, _f(rm, "y") + _f(rm, "d") / 2
@@ -264,7 +354,20 @@ def pieces(data) -> list:
                     "area": L / math.cos(math.radians(CANOPY_PITCH)) * (wid + 0.10), "L": L, "wid": wid + 0.10,
                     "room": str(rm.get("name") or "")})
     # the breeze-block pier (เสาบล็อกช่องลม) at the porch's outer back corner, white, square holes
+    kit_ = kit_of(data)
     for rm in (r for r in rooms if is_canopied(r) and any(w_ in str(r.get("name", "")) for w_ in PORCH_WORDS)):
+        if kit_.get("breeze") == "front":      # J11: a pier at each front corner of the porch
+            rows = int((H - 0.30) // (BREEZE_HOLE * 1.6))
+            for xc in (_f(rm, "x") + half, _f(rm, "x") + _f(rm, "w") - half - BREEZE_W):
+                holes = []
+                for j in range(rows):
+                    z0_ = 0.25 + j * BREEZE_HOLE * 1.6
+                    for c in (0.10, 0.22):
+                        holes.append((c, c + BREEZE_HOLE * 0.9, -0.002, 0.03, z0_, z0_ + BREEZE_HOLE))
+                out.append({"kind": "breeze", "p0": (xc, _f(rm, "y") - half), "u": (1.0, 0.0),
+                            "boxes": [(0.0, BREEZE_W, 0.0, BREEZE_D, 0.0, H)], "holes": holes,
+                            "area": BREEZE_W * H, "room": str(rm.get("name") or "")})
+            continue
         hx = [(_f(h, "x"), _f(h, "x") + _f(h, "w")) for h in house]
         xr = _f(rm, "x") + _f(rm, "w")
         outer_right = not any(abs(a - xr) < 1e-6 for a, _b in hx)
@@ -295,13 +398,26 @@ def members(data) -> list:
     grey = {"color": (0.24, 0.25, 0.27) if dark else B.MINI_GREY, "mat": "เมทัลชีท/เชิงชาย สีตามชุด"}
     names = {"frame": ("ซุ้มกรอบหน้า", FRAME_TEXT, paint_), "slats": ("ระแนงไม้ตกแต่ง", SLAT_TEXT, oak),
              "fins": ("ครีบตั้งตกแต่ง", FIN_TEXT, paint_), "vent": ("ช่องระบายอากาศ", VENT_TEXT, white),
-             "board": ("แผ่นผนังไม้หลังระแนง", BOARD_TEXT, oak), "ring": ("ขอบไม้หน้าต่างกลม", RING_TEXT, oak),
+             "board": ("แผ่นผนังไม้หลังระแนง", BOARD_TEXT, oak),
+             "ring": ("ขอบไม้หน้าต่างกลม" if not kit.get("ring") else "ขอบหน้าต่างกลม",
+                      RING_WHITE_TEXT if kit.get("ring") else RING_TEXT,
+                      {"color": kit["ring"][1], "mat": f"ขอบหน้าต่างกลม สี{kit['ring'][0]}"} if kit.get("ring") else oak),
              "breeze": ("เสาบล็อกช่องลม", BREEZE_TEXT, white)}
     hole = {"color": (0.30, 0.30, 0.31), "mat": "ช่องลม"}
     for pc in pieces(data):
         k = pc["kind"]
         bx = B._Boxes(pc["p0"], pc["u"], 0.0)
-        if k == "porch_roof":
+        if k == "porch_roof" and pc.get("skirt"):
+            from core.wanic_catalog import TILE_COLORS
+            tile_ = {"color": TILE_COLORS.get(kit["tile"]) or B.MINI_GREY, "mat": f"กระเบื้องคอนกรีต สี{kit['tile']}"}
+            for what, pts in pc["prisms"]:
+                bx.prism(pts, -0.05, pc["w"] - 0.05,
+                         {"sheet": tile_, "tile": tile_, "soffit": white, "fascia": white}[what])
+            name, text = "ชายหลังคาคลุมระเบียง", SKIRT_TEXT
+            info = [("ชนิด", text), ("คลุม", pc["room"]), ("พื้นที่", f"{pc['area']:.2f} ตร.ม."),
+                    ("รายการ BOQ", "หมวด 7 งานหลังคา")]
+            kind = "canopy"
+        elif k == "porch_roof":
             paint = {"sheet": grey, "soffit": white, "fascia": grey}
             for what, pts in pc["prisms"]:
                 bx.prism(pts, -0.05, pc["w"] - 0.05, paint[what])
@@ -375,7 +491,7 @@ def quantities(data) -> list:
     if bd_area > 0:
         rows.append((BOARD_TEXT, round(bd_area, 3), "ตร.ม.", "2.2.1", f"แผ่นหลังระแนง · ลาย{kit['wood'][0]}", ""))
     if ring_len > 0:
-        rows.append((RING_TEXT, round(ring_len, 3), "ม.", "", f"{n_ring} วง รอบหน้าต่างกลม (ความยาวเส้นกลาง)", ""))
+        rows.append((RING_WHITE_TEXT if kit.get("ring") else RING_TEXT, round(ring_len, 3), "ม.", "", f"{n_ring} วง รอบหน้าต่างกลม (ความยาวเส้นกลาง)", ""))
     if br_h > 0:
         rows.append((BREEZE_TEXT, round(br_h, 3), "ม.", "", f"{n_br} ต้น สูงจากพื้นถึงคานบน ข้างระเบียง", ""))
     st_area = 0.0
@@ -393,6 +509,15 @@ def quantities(data) -> list:
         if pc["kind"] != "porch_roof":
             continue
         L, w = pc["L"], pc["wid"]
+        if pc.get("skirt"):
+            n_r = int(math.ceil(w / RAFTER_SP - 1e-9)) + 1
+            kg_ = (n_r * L + w * math.ceil(L / 0.32)) * box_kg(0.05, 0.05, 0.0023) * 1.05
+            rows.append((SKIRT_STEEL_TEXT, round(kg_, 2), "กก.", "1.11.1",
+                         f"จันทันต่อทุก {RAFTER_SP:.2f} ม. ยาว {L:.2f} ม. + แปทุก 0.32 ม. (เผื่อ 5%) · {pc['room']}",
+                         "เหล็กรูปพรรณ (ทั่วไป)"))
+            rows.append((SKIRT_TEXT, round(pc["area"], 3), "ตร.ม.", "", f"พื้นที่ตามลาด {L:.2f} ม. × กว้าง {w:.2f} ม. · {pc['room']}", ""))
+            rows.append((ROOF_FASCIA_TEXT, round(w + 2 * L, 3), "ม.", "2.1.10a", "หน้า + 2 ข้าง ชายหลังคาคลุมระเบียง", ""))
+            continue
         n_r = int(math.ceil(w / RAFTER_SP - 1e-9)) + 1
         kg += (2 * L + 2 * w) * box_kg(0.10, 0.05, 0.0023) + n_r * L * box_kg(0.05, 0.05, 0.0023)
         sheet += pc["area"]
@@ -456,6 +581,13 @@ SETS = {
              _o("window", 6, 8.5, PAIR), _o("window", 6, 5.75, "W31"), _o("door", 1.5, 10.5, BACK),
              _o("window", 4.5, 10.5, PAIR), _o("door", 1.5, 3.5, "D3"), _o("door", 3, 2.5),
              _o("door", 1.5, 8), _o("door", 3, 7.5), _o("door", 4.5, 5, "D3"), _o("door", 1.5, 5)]),
+    "J11": ("J11 · Muji เจแปน · 2 ห้องนอน 1 ห้องน้ำ · 7.00 × 6.00 ม.",
+            [("ห้องนอน", 0, 0, 3.4, 3), ("ห้องนอน", 0, 3, 3.4, 3), ("ระเบียง", 3.4, 0, 3.6, 1.3),
+             ("ห้องนั่งเล่น", 3.4, 1.3, 3.6, 2.5), ("ห้องน้ำ", 3.4, 3.8, 1.6, 2.2), ("ห้องครัว", 5.0, 3.8, 2.0, 2.2)],
+            [_o("window", 1.7, 0, ROUND), _o("door", 5.2, 1.3, SLIDE), _o("window", 0, 1.5, PAIR),
+             _o("window", 0, 4.5, PAIR), _o("window", 7, 2.0, TALL), _o("window", 7, 2.9, TALL),
+             _o("window", 7, 5.0, PAIR), _o("door", 6.0, 6, BACK), _o("window", 4.2, 6, "W31"),
+             _o("door", 3.4, 2.3), _o("door", 3.4, 4.5), _o("door", 4.2, 3.8, "D3"), _o("door", 6.0, 3.8)]),
     "D28": ("D28 · 2 ห้องนอน 1 ห้องน้ำ 1 ที่จอดรถ · 5.50 × 9.60 ม.",
             [("ที่จอดรถ", 0, 0, 3, 4), ("ห้องนั่งเล่น", 3, 0, 2.5, 4), ("ห้องนอน", 0, 4, 3, 3),
              ("ห้องนอน", 3, 4, 2.5, 3), ("ห้องครัว", 0, 7, 3, 2.6), ("ห้องน้ำ", 3, 7, 2.5, 2.6)],
@@ -472,8 +604,7 @@ def set_data(code) -> dict:
     B = _B()
     title, rooms, ops = SETS[code]
     d = B.default_data()
-    d["settings"].update(roof="mini4", overhang=1.0, mini_facade=True, house_set=code, set_lock=True,
-                         tile_color=KITS[code]["tile"])
+    d["settings"].update(set_settings(code))
     f = B.new_floor() if hasattr(B, "new_floor") else {}
     f["rooms"] = [{"id": f"r{i + 1}", "name": n, "x": float(x), "y": float(y), "w": float(w), "d": float(dd)}
                   for i, (n, x, y, w, dd) in enumerate(rooms)]
