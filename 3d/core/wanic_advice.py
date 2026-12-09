@@ -98,7 +98,7 @@ def beam_advice(m, b_) -> list:
     res = m.diagram
     spec = res.spec
     bw, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
-    d = h - R.COVER["beam"] - 0.012
+    d = R.beam_depth(spec)
     fc, method = b_["fc"], b_["method"]
     top, bot, st = R.parse_bar(spec.get("top")), R.parse_bar(spec.get("bot")), R.parse_bar(spec.get("stir"))
     fy_t, fy_b = C.fy_of(top, b_), C.fy_of(bot, b_)
@@ -416,11 +416,12 @@ def mark_fixes(res_all, data) -> list:
         ch = {}
         bw, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
         for _round in range(8):
-            d = h - R.COVER["beam"] - 0.012
+            d = R.beam_depth(dict(spec, h=h, **ch))
             top, bot, st = R.parse_bar(spec.get("top")), R.parse_bar(spec.get("bot")), R.parse_bar(spec.get("stir"))
             Ab = _need_as(w.Mmax, bw, d, C.fy_of(bot, b_), fc, method)
             At = _need_as(-min(w.Mmin, 0), bw, d, C.fy_of(top, b_), fc, method)
-            if not (math.isfinite(Ab) and math.isfinite(At)):
+            amax = (0.75 * C.rho_bal(fc, C.fy_of(bot, b_)) * bw * 100 * d * 100) if method == "SDM" else 1e9
+            if not (math.isfinite(Ab) and math.isfinite(At)) or max(Ab, At) > amax:
                 h = round(h + 0.05, 2)
                 ch["h"] = h
                 spec["h"] = h
@@ -527,9 +528,7 @@ def mark_fixes(res_all, data) -> list:
             from core import wanic_autodesign as AU
             side, t_ = AU.footing_side(r["P"], b_["soil"], float(r.get("depth") or 1.5), b_["concrete"])
             ch["w"] = ch["l"] = side
-        if r["V2"] > r["Vc2"] or r["V1"] > r["Vc1"] or ch.get("w"):
-            side = ch.get("w", r["w"])
-            ch["t"] = max(r["t"], math.ceil(max(0.25, side / 5) * 20) / 20)
+        _footing_slab(r, ch)
         if ch:
             text = ", ".join(f"{_TH.get(k, k)} {v}" for k, v in ch.items())
             out.append((mark, ch, f"{mark}: {text}"))
@@ -655,6 +654,26 @@ ROOF_KEYS = {"แป": "purlin", "จันทัน": "rafter", "อกไก�
              "ดั้ง": "post", "ขื่อ": "tiebeam", "ตุ๊กตา": "strut"}
 
 
+def _footing_slab(r, ch: dict) -> None:
+    """The footing slab (a 9 Dec review): a footing that fails in shear is made at least 5 cm thicker,
+    one short of mesh bars gets the spacing that gives the bars it needs."""
+    if r["V2"] > r["Vc2"] or r["V1"] > r["Vc1"] or ch.get("w"):
+        side = ch.get("w", r["w"])
+        t = max(r["t"], math.ceil(max(0.25, side / 5) * 20) / 20)
+        if r["V2"] > r["Vc2"] or r["V1"] > r["Vc1"]:
+            t = max(t, round(r["t"] + 0.05, 2))
+        if t != r["t"]:
+            ch["t"] = max(t, ch.get("t", 0))
+    bar, need = r.get("bar"), r.get("need", 0)
+    if bar and bar.s and 0 < need < 999 and r.get("nbar", 0) < need and not ch.get("w"):
+        width = min(r["w"], r["l"]) - 2 * R.COVER["footing"]
+        s_ = math.floor(width / max(need - 1, 1) * 40) / 40
+        if s_ >= 0.10:
+            ch["bars"] = f"{bar.kind}{bar.d}@{s_:.3f}".rstrip("0")
+        else:
+            ch["bars"] = f"{bar.kind}{min(bar.d + 4, 20)}@{max(bar.s, 0.10):.3f}".rstrip("0")
+
+
 def _footing_change(r, b_) -> dict:
     load = r["P"] * 1.10
     ch = {}
@@ -667,11 +686,7 @@ def _footing_change(r, b_) -> dict:
         side, t_ = AU.footing_side(r["P"], b_["soil"], float(r.get("depth") or 1.5), b_["concrete"])
         ch["w"] = ch["l"] = side
         ch["t"] = max(r["t"], t_)
-    if r["V2"] > r["Vc2"] or r["V1"] > r["Vc1"] or ch.get("w"):
-        side = ch.get("w", r["w"])
-        t = max(r["t"], math.ceil(max(0.25, side / 5) * 20) / 20)
-        if t != r["t"]:
-            ch["t"] = t
+    _footing_slab(r, ch)
     return ch
 
 

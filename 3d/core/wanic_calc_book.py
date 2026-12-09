@@ -428,7 +428,7 @@ def _span_rows(res, i, b_, fc):
     V = res.V[i * (n + 1):(i + 1) * (n + 1)]
     M = res.M[i * (n + 1):(i + 1) * (n + 1)]
     bw, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
-    d = h - R.COVER["beam"] - 0.012
+    d = R.beam_depth(spec)
     x0 = xs[0]
     ML, MR = max(0.0, -M[0]), max(0.0, -M[-1])
     ext = getattr(res, "Mext", (0.0, 0.0))                 # exterior ends built into columns: wL²/16

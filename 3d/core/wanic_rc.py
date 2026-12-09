@@ -74,6 +74,15 @@ def spacing(s) -> str:
     return t if len(t.split(".")[1]) >= 2 else f"{float(s):.2f}"
 
 
+def beam_depth(spec) -> float:
+    """d (m) of a beam: h less the cover, the stirrup and half the bottom bar -- the one value of the
+    calculation, the calc book and the drawings (a 9 Dec review: it was 6 + 6 mm or 12 mm by place,
+    whatever the bars)."""
+    h = float(spec.get("h", 0.4) or 0.4)
+    st, main = parse_bar(spec.get("stir")), parse_bar(spec.get("bot"))
+    return h - COVER["beam"] - (st.d if st else 6) / 1000.0 - (main.d if main else 12) / 2000.0
+
+
 def end_stirrups(spec) -> tuple:
     """(zone m, spacing m) of the closer stirrups at each end of a beam —
     over 2h from the support, at min(s, d/4) taken down to 2.5 cm (at
@@ -81,7 +90,7 @@ def end_stirrups(spec) -> tuple:
     h = float(spec.get("h", 0.4) or 0.4)
     st = parse_bar(spec.get("stir"))
     s = (st.s if st and st.s else 0.15)
-    d = h - COVER["beam"] - 0.012
+    d = beam_depth(spec)
     e = min(s, d / 4)
     e = max(math.floor(e / 0.025 + 1e-9) * 0.025, 0.05)
     return 2 * h, min(e, s)
@@ -376,7 +385,7 @@ def check(mark: str, spec: dict) -> Result:
     elif kind == "beam":
         b, h = float(spec.get("b", 0) or 0), float(spec.get("h", 0) or 0)
         top, bot, stir = (parse_bar(spec.get(k)) for k in ("top", "bot", "stir"))
-        d = h - COVER["beam"] - 0.006 - 0.006                   # to the bars' centre
+        d = beam_depth(spec)
         C(_need(b >= 0.15 and h >= 0.25, f"หน้าตัด {b:.2f}×{h:.2f} ม.",
                 f"หน้าตัด {b:.2f}×{h:.2f} ม. — เล็กกว่า 0.15×0.25 ม."))
         for name, bar in (("เหล็กล่าง", bot), ("เหล็กบน", top)):

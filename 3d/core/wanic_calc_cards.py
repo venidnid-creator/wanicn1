@@ -90,23 +90,10 @@ def footing_rows(res_all, data, critical=False) -> list:
         q = (P + self_w) / A if A else 0.0                        # kg/m², service
         st = lib.get(stumps.get(k), {}) if stumps.get(k) else {}
         c = float(st.get("b", 0.2))
-        bar = R.parse_bar(sp.get("bars"))
-        d = t - R.COVER["footing"] - (bar.d / 1000 if bar else 0.012)
-        qu = (Pu / A) if A else 0.0                               # net factored upward pressure
-        arm = (max(w, l) - c) / 2
-        Mu = qu * min(w, l) * arm * arm / 2                       # kg·m across the full width
-        As = max(_as_need(Mu, min(w, l) * 100, d * 100, bar, b_), 0.0018 * min(w, l) * 100 * t * 100)
-        need = math.ceil(As / bar.area) if bar else 0
-        # the bars the drawing shows (the spacing in the settings): the calc book reports
-        # those and fails the footing when they are fewer than needed — never more than drawn
-        nbar = R.mesh_count(min(w, l), bar.s) if bar and bar.s else need
-        phi = C.phi(b_, "shear") if b_["method"] == "SDM" else 1.0
-        vf = 0.53 if b_["method"] == "SDM" else 0.29
-        V1 = qu * min(w, l) * max(arm - d, 0.0)
-        Vc1 = phi * vf * math.sqrt(fc) * min(w, l) * 100 * d * 100
-        b0 = 4 * (c + d)
-        V2 = qu * max(A - (c + d) ** 2, 0.0)
-        Vc2 = phi * 2 * vf * math.sqrt(fc) * b0 * 100 * d * 100
+        fs_ = C.footing_struct(sp, Pu, c, b_, fc)
+        bar, d = fs_["bar"], fs_["d"]
+        Mu, As, need, nbar = fs_["Mu"], fs_["As"], fs_["need"], fs_["nbar"]
+        V1, Vc1, V2, Vc2 = fs_["V1"], fs_["Vc1"], fs_["V2"], fs_["Vc2"]
         if f.get("nodes"):                            # ฐานรากร่วม: the beam along the two columns
             from core import wanic_combined as CF
             (ax_, ay_), (bx_, by_) = f["nodes"]
@@ -184,7 +171,7 @@ def footing_pages(bk, res_all, data, critical=False):
                                          and (r["P"] <= r["cap"]) else "→ ไม่ผ่าน — ขยายฐาน/เพิ่มเข็ม")],
                 r["ok"], 5.0)
         bk.text(12, 238, 290, 6, "อ้างอิง วสท. 011008 / ACI 318: แรงดันดินจากน้ำหนักใช้งาน · โมเมนต์ที่ผิวตอม่อ · φVc ทางเดียว = φ0.53√fc′bd", 5.0)
-        bk.text(12, 244, 290, 6, "เฉือนทางเดียวที่ระยะ d · เฉือนทะลุที่ d/2 รอบตอม่อ φVc = φ1.06√fc′b0d · As ≥ 0.0018bt", 5.0)
+        bk.text(12, 244, 290, 6, "เฉือนทางเดียวที่ระยะ d · เฉือนทะลุที่ d/2 รอบตอม่อ φVc = φ1.06√fc′b0d (WSD 0.53√fc′b0d) · As ≥ 0.0018bt", 5.0)
 
 
 # ---- slabs ---------------------------------------------------------------------------
@@ -225,13 +212,15 @@ def slab_rows(res_all, data, critical=False) -> list:
             Ml_n, Ml_p = max(ln, ld) * wu * S * S, lp * wu * S * S
             kind = "Two-way Slab"
         dcm = d * 100
-        need = {k: max(_as_need(v, 100, dcm, bar, b_), asmin) if v > 0 else asmin
+        dlong = dcm - (bar.d / 10.0 if bar else 1.0)      # the long-span bars lie on the short-span ones
+        need = {k: max(_as_need(v, 100, dcm if k[0] == "s" else dlong, bar, b_), asmin) if v > 0 else asmin
                 for k, v in (("s+", Ms_p), ("s-", Ms_n), ("l+", Ml_p), ("l-", Ml_n))}
         sp_ = {k: _spacing(v, bar, t) for k, v in need.items()}
         ok = bar is not None and bar.s and all(bar.s <= s + 1e-6 for s in sp_.values() if s)
         # what the slab can carry: the steel laid against the steel the moments need
         prov = bar.area / bar.s if bar and bar.s else 0.0       # cm² per metre width
-        need_m = max((_as_need(v, 100, dcm, bar, b_) for v in (Ms_p, Ms_n, Ml_p, Ml_n) if v > 0), default=0.0)
+        need_m = max((_as_need(v, 100, dd_, bar, b_) for v, dd_ in ((Ms_p, dcm), (Ms_n, dcm), (Ml_p, dlong),
+                                                                      (Ml_n, dlong)) if v > 0), default=0.0)
         use = need_m / prov if prov else 9.99
         live_cap = max((wu / use - D_ * dead) / L_, 0.0) if use > 0 else 0.0
         out.append({"mark": sl["mark"], "name": rm.get("name", ""), "floor": int(sl.get("floor", 0)), "S": S, "L": Lg, "m": m, "t": t, "d": d,

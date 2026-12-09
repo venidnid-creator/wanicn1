@@ -440,11 +440,23 @@ def solve_beam(spans: list, fixed_ends=(False, False), n=24) -> BeamResult:
 
 # ---- RC section design (SDM / WSD) ---------------------------------------------------------
 
+beam_depth = R.beam_depth
+
+
+def rho_bal(fc: float, fy: float) -> float:
+    """ρb of a rectangular section (ACI 318 / วสท.), β1 = 0.85 to 280 ksc, less 0.05 per 70 ksc."""
+    b1 = max(0.65, min(0.85, 0.85 - 0.05 * (fc - 280.0) / 70.0))
+    return 0.85 * b1 * fc / fy * 6120.0 / (6120.0 + fy)
+
+
 def beam_capacity(spec: dict, b_: dict, fc: float) -> dict:
-    """φMn for the bottom and top bars, φVn with the stirrups, kg·m / kg."""
-    bw, h = float(spec["b"]), float(spec["h"])
-    d = h - R.COVER["beam"] - 0.006 - 0.006
-    out = {}
+    """φMn for the bottom and top bars, φVn with the stirrups, kg·m / kg.
+
+    SDM: the tension steel counts up to 0.75 ρb (the section stays under-reinforced -- more steel
+    gives no more strength, ``over`` notes it); Vs ≤ 2.1 √fc′ bw d (ACI 11.5.6.9)."""
+    bw = float(spec["b"])
+    d = beam_depth(spec)
+    out = {"over": []}
     for key in ("bot", "top"):
         bar = R.parse_bar(spec.get(key))
         if not bar or not bar.n:
@@ -453,6 +465,10 @@ def beam_capacity(spec: dict, b_: dict, fc: float) -> dict:
         As = bar.n * bar.area                       # cm²
         fy = fy_of(bar, b_)
         if b_["method"] == "SDM":
+            amax = 0.75 * rho_bal(fc, fy) * bw * 100 * d * 100
+            if As > amax:
+                out["over"].append(key)
+                As = amax
             a = As * fy / (0.85 * fc * bw * 100)    # cm
             Mn = As * fy * (d * 100 - a / 2) / 100  # kg·m
             out[key] = phi(b_, "flex") * Mn
@@ -463,10 +479,50 @@ def beam_capacity(spec: dict, b_: dict, fc: float) -> dict:
     vs = 0.0
     if st and st.s:
         vs = 2 * st.area * (fy_of(st, b_) if b_["method"] == "SDM" else fs_of(st, b_)) * d * 100 / (st.s * 100)
+        if b_["method"] == "SDM":
+            vs = min(vs, 2.1 * math.sqrt(fc) * bw * 100 * d * 100)
     out["V"] = (phi(b_, "shear") if b_["method"] == "SDM" else 1.0) * (vc + vs)
     out["Vc"] = (phi(b_, "shear") if b_["method"] == "SDM" else 1.0) * vc
     out["d"] = d
     return out
+
+
+def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float) -> dict:
+    """The slab of a single square/rectangular footing under a column ``c`` wide, factored load Pu (kg):
+    bending at the column face, one-way shear at d, punching at d/2 (ACI 318 / วสท.) -- the one formula
+    of the calculation (pass/fail in the model) and the calc book's footing card (a 9 Dec review: the
+    model checked the soil only). Returns Mu, As, need, nbar, V1, Vc1, V2, Vc2 and ``r`` the largest use."""
+    w, l, t = (float(spec.get(k, 0) or 0) for k in ("w", "l", "t"))
+    A = w * l
+    bar = R.parse_bar(spec.get("bars"))
+    d = t - R.COVER["footing"] - (bar.d / 1000 if bar else 0.012)
+    if A <= 0 or d <= 0:
+        return {"Mu": 0.0, "As": 0.0, "need": 0, "nbar": 0, "V1": 0.0, "Vc1": 0.0, "V2": 0.0, "Vc2": 0.0,
+                "bar": bar, "d": d, "r": 9.9}
+    qu = Pu / A                                               # net factored upward pressure
+    arm = (max(w, l) - c) / 2
+    Mu = qu * min(w, l) * arm * arm / 2                       # kg·m across the full width
+    if b_["method"] == "SDM":
+        fy = fy_of(bar, b_)
+        Rn = Mu * 100 / (phi(b_, "flex") * min(w, l) * 100 * (d * 100) ** 2)
+        disc = 1 - 2 * Rn / (0.85 * fc)
+        As = float("inf") if disc <= 0 else 0.85 * fc / fy * (1 - math.sqrt(disc)) * min(w, l) * 100 * d * 100
+    else:
+        As = Mu * 100 / (fs_of(bar, b_) * 0.875 * d * 100)
+    As = max(As, 0.0018 * min(w, l) * 100 * t * 100)
+    need = math.ceil(As / bar.area) if bar and math.isfinite(As) else 999
+    nbar = R.mesh_count(min(w, l), bar.s) if bar and bar.s else need
+    ph = phi(b_, "shear") if b_["method"] == "SDM" else 1.0
+    vf = 0.53 if b_["method"] == "SDM" else 0.29
+    V1 = qu * min(w, l) * max(arm - d, 0.0)
+    Vc1 = ph * vf * math.sqrt(fc) * min(w, l) * 100 * d * 100
+    b0 = 4 * (c + d)
+    V2 = qu * max(A - (c + d) ** 2, 0.0)
+    # punching: SDM φ 1.06 √fc′ (2 × 0.53) · WSD 0.53 √fc′ (วสท. WSD, not 2 × 0.29)
+    Vc2 = ph * (1.06 if b_["method"] == "SDM" else 0.53) * math.sqrt(fc) * b0 * 100 * d * 100
+    r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 else 9.9, need / nbar if nbar else 9.9)
+    return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
+            "bar": bar, "d": d, "r": r}
 
 
 def column_capacity(spec: dict, b_: dict, fc: float) -> float:
@@ -858,7 +914,7 @@ def beam_deflection(L, spec, b_, Mm, Ml, Mr) -> float:
     λ = 2 / (1 + 50ρ′)."""
     fc = b_["fc"]
     bw, h = float(spec.get("b", 0.2)) * 100, float(spec.get("h", 0.4)) * 100     # cm
-    d = h - R.COVER["beam"] * 100 - 1.2
+    d = R.beam_depth(spec) * 100
     Ec = 15100.0 * math.sqrt(fc)                                                   # ksc
     n = 2.04e6 / Ec
     bot, top = R.parse_bar(spec.get("bot")), R.parse_bar(spec.get("top"))
@@ -974,16 +1030,29 @@ def analyse(data) -> dict:
                 cap = As * fs_of(bar, b_) * 0.875 * d * 100 / 100
         else:
             cap = 0.0
+        # the long-span bars lie on the short-span ones: d less one bar, M = C(m = 1) w S²
+        # (ACI 318-63 Method 2 — a 9 Dec review: only the short span was checked)
+        r_long = 0.0
+        if m_ >= 0.5 and bar and bar.s and cap > 0:
+            Ml = max(slab_moment(1.0, disc), 0.0) * wu * a * a
+            dl = d - bar.d / 1000.0
+            As_ = bar.area / bar.s
+            if b_["method"] == "SDM":
+                aa = As_ * fy_of(bar, b_) / (0.85 * fc * 100)
+                capl = phi(b_, "flex") * As_ * fy_of(bar, b_) * (dl * 100 - aa / 2) / 100
+            else:
+                capl = As_ * fs_of(bar, b_) * 0.875 * dl * 100 / 100
+            r_long = Ml / capl if capl > 0 else 9.9
         tmin = slab_tmin(a, b2, m_ < 0.5, disc, fy_of(bar, b_) if bar else b_["fy_rb"])
         r_t = tmin / t if t else 9.9
         if not sl.get("ground") and not spc.get("ground"):
             out.append(Member("slab", f"{sl['mark']} {rm.get('name', '')} {a:.2f}×{b2:.2f} ม.",
                               f"Mu = {Mu:,.1f} กก.-ม./ม. ({kind})", f"φMn = {cap:,.1f} กก.-ม./ม.",
-                              max(Mu / cap if cap else 9.9, r_t),
+                              max(Mu / cap if cap else 9.9, r_long, r_t),
                               f"wu = {wu:,.0f} กก./ตร.ม. · หนาขั้นต่ำ (กันแอ่น) {tmin * 100:.1f} ซม."
                               + (f" — บางกว่า ต้องหนา ≥ {math.ceil(tmin * 100 - 1e-6):.0f} ซม." if r_t > 1 else ""),
                               qty=wu, qty_unit="กก./ตร.ม. (คน/ของวางเพิ่ม)", qty_factor=L_))
-            out[-1].strength = Mu / cap if cap else 9.9
+            out[-1].strength = max(Mu / cap if cap else 9.9, r_long)
             out[-1].picture = {"kind": "slab", "a": a, "b": b2, "t": t, "qd": dead, "ql": b_["ll_floor"],
                                "qu": wu, "fd": D_, "fl": L_, "Mu": Mu, "cap": cap, "one_way": m_ < 0.5,
                                "disc": disc, "mark": sl["mark"]}
@@ -1324,6 +1393,12 @@ def analyse(data) -> dict:
         w_, l_, t_ = (float(spec.get(k, 0)) for k in ("w", "l", "t"))
         P += w_ * l_ * t_ * conc
         piles = int(spec.get("piles") or 0)
+        fs_ = None
+        if not f.get("nodes"):                       # the slab of the footing (ฐานรากร่วม: wanic_combined)
+            st_mark = next((s_["mark"] for s_ in E["stumps"]
+                            if (round(s_["x"], 3), round(s_["y"], 3)) == k_), None)
+            c_w = float(lib.get(st_mark, {}).get("b", 0.2)) if st_mark else 0.2
+            fs_ = footing_struct(spec, Pu, c_w, b_, fc)
         if piles:
             from core import wanic_pile as PL
             pc = PL.cap_of(spec, data, b_)
@@ -1346,6 +1421,16 @@ def analyse(data) -> dict:
             out[-1].picture = {"kind": "footing", "P": P, "w": w_, "l": l_, "t": t_, "q": q, "qa": b_["soil"],
                                "self": w_ * l_ * t_ * conc, "mark": f["mark"],
                                "col": float((lib.get("PC1") or {}).get("b", 0.2))}
+        if fs_ is not None:                          # the footing slab: shear, punching, the mesh
+            m_ = out[-1]
+            m_.strength = max(m_.ratio, fs_["r"])
+            m_.ratio = m_.strength
+            m_.note = (m_.note + " · " if m_.note else "") + (
+                f"แผ่นฐาน d = {fs_['d'] * 100:.1f} ซม.: เฉือนทางเดียว {fs_['V1']:,.0f}/{fs_['Vc1']:,.0f} · "
+                f"เฉือนทะลุ {fs_['V2']:,.0f}/{fs_['Vc2']:,.0f} กก. · เหล็กตะแกรง {fs_['nbar']} เส้น "
+                f"(ต้องการ {fs_['need'] if fs_['need'] < 999 else '—'})")
+            if m_.picture is not None:
+                m_.picture["struct"] = fs_
     # single footings that overlap: one combined footing is needed (ข12)
     from core import wanic_combined as CF
     single = {(round(f["x"], 3), round(f["y"], 3)): (float(lib.get(f["mark"], {}).get("w", 1) or 1),
