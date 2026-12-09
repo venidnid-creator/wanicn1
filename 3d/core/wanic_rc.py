@@ -24,7 +24,7 @@ FY = {"RB": 2400.0, "DB": 4000.0}
 GRADE = {"RB": "SR24", "DB": "SD40"}
 #: Bar sizes on the Thai market (mm).
 SIZES = {"RB": (6, 9, 12, 15, 19, 25), "DB": (10, 12, 16, 20, 25, 28, 32)}
-COVER = {"footing": 0.075, "stump": 0.040, "column": 0.035, "beam": 0.030, "slab": 0.020}
+COVER = {"footing": 0.075, "stump": 0.040, "column": 0.035, "beam": 0.030, "slab": 0.020, "slab_ext": 0.030}
 
 
 def crack_smax(bar, cover: float) -> float:
@@ -35,6 +35,28 @@ def crack_smax(bar, cover: float) -> float:
     fs = 2.0 / 3.0 * fy * 0.0980665                                            # MPa
     cc = cover * 1000.0
     return min(380.0 * 280.0 / fs - 2.5 * cc, 300.0 * 280.0 / fs) / 1000.0
+
+
+#: rooms open to the weather (as wanic_building.OPEN_OUT_WORDS) — their slab is «พื้นภายนอก»
+OUT_ROOM_WORDS = ("ระเบียง", "ที่จอดรถ", "โรงรถ", "ชานบ้าน", "หน้าบ้าน", "ทางเดินภายนอก", "ลานซักล้าง", "ซักล้าง",
+                  "ดาดฟ้า", "กันสาด")
+
+
+def slab_cover(spec=None, room=None) -> float:
+    """The cover of a slab (m) — the owner's general notes (แบบ S-01 ข้อ 5): พื้นภายใน 20 มม. · พื้นภายนอก 30 มม.
+    A slab is «ภายนอก» when its mark says so (``exterior`` 1 — ระเบียง, ที่จอดรถ, ดาดฟ้า) or it is cast on
+    the ground (``ground`` 1: its underside against the soil) or its room is open to the weather (ระเบียง,
+    ที่จอดรถ, ดาดฟ้า … by the room's name); its own ``cover`` when larger."""
+    sp = spec or {}
+
+    def _f(k):
+        try:
+            return float(sp.get(k) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    out = any(w in str((room or {}).get("name") or "") for w in OUT_ROOM_WORDS)
+    base = COVER["slab_ext"] if (_f("exterior") or _f("ground") or out) else COVER["slab"]
+    return max(base, _f("cover"))
 
 
 def cover_of(spec, kind="column") -> float:
@@ -302,7 +324,7 @@ def slab_bent_bars(E) -> list:
             continue
         rm = sl["room"]
         t = float(sp.get("t", 0.10))
-        c = COVER["slab"]
+        c = slab_cover(sp, sl.get("room"))
         zb, zt = c + bar.d / 2000.0, t - c - bar.d / 2000.0
         hr = zt - zb                                         # the crank's rise (45°)
         for axis, L, W, oa, ob in (("x", float(rm["w"]), float(rm["d"]), (1.0, 0.0), (-1.0, 0.0)),
@@ -511,7 +533,7 @@ def check(mark: str, spec: dict) -> Result:
         smax = min(3 * t, 0.45)
         C(_need(bar.s <= smax + 1e-9, f"ระยะเรียง {bar.s:.2f} ≤ {smax:.2f} ม. (3t, 0.45 ม.)",
                 f"ระยะเรียง {bar.s:.2f} ม. ห่างเกิน {smax:.2f} ม."))
-        sc = crack_smax(bar, COVER["slab"])
+        sc = crack_smax(bar, slab_cover(spec))
         C(_need(bar.s <= sc + 1e-9, f"ระยะเรียง {bar.s:.2f} ≤ {sc:.2f} ม. (คุมรอยร้าว ACI 318 24.3.2)",
                 f"ระยะเรียง {bar.s:.2f} ม. ห่างเกิน {sc:.2f} ม. — รอยร้าวกว้าง (ACI 318 24.3.2)"))
     return r
@@ -668,7 +690,7 @@ def takeoff(E) -> dict:
         mark_rec(s_["mark"])["concrete"] += a * b_ * t
         conc["slab"] = conc.get("slab", 0.0) + a * b_ * t
         run(s_["mark"], lambda sp=sp, a=a, b_=b_: _mesh(bars, parse_bar(sp.get("bars")), a, b_,
-                                                       COVER["slab"]))
+                                                       slab_cover(sp, s_.get("room"))))
         if B_.is_precast(sp) and sp.get("dowel"):
             # เหล็กหนวดกุ้ง (owner, 1 Dec): along the beams round the planks, into the beam and lapped over
             dw = parse_bar(sp.get("dowel"))
@@ -680,7 +702,7 @@ def takeoff(E) -> dict:
         for pc in FR_.beam_bar_pieces(E["_data"]):
             run(pc["mark"], lambda pc=pc: _add(bars, pc["bar"], pc["length"] * pc["count"]))
     for bb in slab_bent_bars(E):                                       # เหล็กคอม้า: instead of straight bars
-        cv_ = COVER["slab"]
+        cv_ = slab_cover(lib.get(bb["sl"]["mark"], {}), bb["sl"].get("room"))
         straight = bb["L"] - 2 * cv_ + 2 * hook_90(bb["bar"])
         run(bb["sl"]["mark"], lambda bb=bb, straight=straight: _add(bars, bb["bar"], bb["nb"] * (bb["len"] - straight)))
     for sl, _e, _n, Lin, hooked, bar, cnt in slab_top_pieces(E):      # เหล็กบนพื้นเหนือคาน

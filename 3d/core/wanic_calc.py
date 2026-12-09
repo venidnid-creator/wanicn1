@@ -1534,7 +1534,7 @@ def _ground_slab(out, sl, spc, rm, t, bar, fc):
     out.append(Member("slab", f"{sl['mark']} {rm.get('name', '')} พื้นวางบนดิน {a:.2f}×{b2:.2f} ม.",
                       f"หนา {t * 100:.0f} ซม. · As {As:.2f} ซม.²/ม. · @{(bar.s if bar and bar.s else 0) * 100:.0f} ซม.",
                       f"≥ 10 ซม. · As,min {rho:g}bt = {As_min:.2f} · ระยะ ≤ 3t = {s_max * 100:.0f} ซม. · fc′ ≥ 150",
-                      r, "พื้นวางบนดินบดอัดแน่น (ไม่ใช่ดินเหนียว) ระยะหุ้ม 2.5 ซม. ≤ c ≤ t/2 (Lesson 10, มยผ. 1103-64)"
+                      r, "พื้นวางบนดินบดอัดแน่น (ไม่ใช่ดินเหนียว) ระยะหุ้ม 3 ซม. (พื้นภายนอก/วางบนดิน) ≤ c ≤ t/2 (Lesson 10, มยผ. 1103-64)"
                       + "".join(f" · {x}" for x in notes),
                       qty=t * 100, qty_unit="ซม. (หนา)"))
     out[-1].strength = r
@@ -1763,7 +1763,7 @@ def analyse(data) -> dict:
             Mu = slab_moment(m_, disc) * wu * a * a
             kind = f"พื้นสองทาง กรณี {disc + 1} (ขอบไม่ต่อเนื่อง {disc} ด้าน, m = {m_:.2f})"
         bar = R.parse_bar(spc.get("bars"))
-        d = t - R.COVER["slab"] - (bar.d / 2000.0 if bar else 0.005)
+        d = t - R.slab_cover(spc, rm) - (bar.d / 2000.0 if bar else 0.005)
         if bar and bar.s:
             As = bar.area / bar.s                                  # cm²/m
             if b_["method"] == "SDM":

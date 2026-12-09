@@ -341,7 +341,7 @@ def rebar_groups(data) -> list:
         pos = cx_col - clr if y_way else cx_col - 2 * clr
         lat = max(cv, b / 2 - pos)
         # the slab's top bars (two layers) lie over the beam's stirrups
-        cv_top = max(cv, R.COVER["slab"] + 0.019 + ((st_.d if st_ else 6) + mb_ / 2) / 1000.0)
+        cv_top = max(cv, R.COVER["slab_ext" if e.get("ground") else "slab"] + 0.019 + ((st_.d if st_ else 6) + mb_ / 2) / 1000.0)
         zt = float(e["z"]) - cv_top - dz_
         zb = float(e["z"]) - h + cv + dz_
         out0, out1 = not goes_on(e, e["p0"]), not goes_on(e, e["p1"])
@@ -438,7 +438,7 @@ def rebar_groups(data) -> list:
             continue
         rm = sl["room"]
         t = float(sp.get("t", 0.10))
-        z = float(sl.get("z", 0.0)) - t + R.COVER["slab"] + bar.d / 2000.0
+        z = float(sl.get("z", 0.0)) - t + R.slab_cover(sp, sl.get("room")) + bar.d / 2000.0
         if B.is_precast(sp):
             # พื้นสำเร็จรูป: the topping's mesh half way up it, and the dowels (หนวดกุ้ง) from the beams
             z = float(sl.get("z", 0.0)) - float(sp.get("topping") or 0.05) / 2
@@ -498,7 +498,7 @@ def rebar_groups(data) -> list:
     bw_ = float((lib.get("B1") or {}).get("b", 0.2))
     for sl, (a, b), nrm, Lin, hooked, bar, cnt in R.slab_top_pieces(E):
         sp = lib.get(sl["mark"]) or {}
-        zt = float(sl.get("z", 0.0)) - R.COVER["slab"] - bar.d / 2000.0
+        zt = float(sl.get("z", 0.0)) - R.slab_cover(sp, sl.get("room")) - bar.d / 2000.0
         if abs(nrm[0]) > 0.5:                    # the bars running along x lie under the ones along y
             zt -= bar.d / 1000.0
         L_ = math.dist(a, b)

@@ -220,7 +220,7 @@ def slab_rows(res_all, data, critical=False) -> list:
         disc = C.discontinuous_edges(rm, level_rooms.get(sl.get("floor", 0), []))
         m = S / Lg
         bar = R.parse_bar(sp.get("bars"))
-        d = t - R.COVER["slab"] - (bar.d / 2000.0 if bar else 0.005)
+        d = t - R.slab_cover(sp, rm) - (bar.d / 2000.0 if bar else 0.005)
         asmin = (0.0025 if bar and bar.kind == "RB" else 0.0018) * 100 * t * 100
         if m < 0.5:
             Ms_p = wu * S * S / (10.0 if disc <= 2 else 8.0)

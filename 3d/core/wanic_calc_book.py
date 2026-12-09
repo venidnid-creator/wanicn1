@@ -770,7 +770,8 @@ def detail_page(bk: Book, kind: str, data, res_all):
                     p.drawLine(QPointF(xx * mm, (y + 12.5) * mm), QPointF((xx + L_ * 0.25) * mm, (y + 12.5) * mm))
                 lab = f"{bar.kind}{bar.d}@{_sp(bar.s)}" if bar and bar.s else "-"
                 bk.text(x + 4, y + 11 + hh, L_, 6, f"หนา {t * 100:.0f} ซม. · ล่าง {lab} สองทาง · บน {lab} ยาว L/4", 4.8)
-        bk.text(12, 262, 380, 6, "ระยะหุ้ม: คาน เสา 3 ซม. · พื้น 2.5 ซม. · ฐานราก 7.5 ซม. · ต่อทาบเหล็ก ≥ 40D", 5.0)
+        bk.text(12, 262, 380, 6, f"ระยะหุ้ม: คาน เสา 3 ซม. · พื้นภายใน 2 ซม. · พื้นภายนอก/วางบนดิน 3 ซม. · ฐานราก 7.5 ซม. · "
+                 f"ต่อทาบเหล็ก ≥ {R.LAP_D.get(R.DB_GRADE, 36)}d (DB) / {R.LAP_D['RB']}d (RB)", 5.0)
 
 
 def _span_rows(res, i, b_, fc):

@@ -178,6 +178,7 @@ def s_stair_detail(sh, E, e):
     """รายละเอียดบันได คสล.: the waist slab and landing in section with the
     main and distribution bars, and the landing beam."""
     from core import wanic_drawings as D
+    from core import wanic_rc as R
     s = E["settings"]
     st = e["st"]
     lay = B.stair_layout(st, s)
@@ -228,7 +229,7 @@ def s_stair_detail(sh, E, e):
         f"เหล็กกันร้าว {st.get('temp') or p['stair_temp']} (ตามขวาง)",
         f"คานรับชานพัก BS1 {p['stair_beam']}" if land else "ไม่มีชานพัก",
         f"น้ำหนักจรบันได {float(p['stair_ll']):,.0f} กก./ตร.ม.",
-        "ระยะหุ้มเหล็ก 2.0 ซม. ทาบเหล็ก 40d (DB) / 48d (RB)",
+        f"ระยะหุ้มเหล็ก 2.0 ซม. ทาบเหล็ก {R.LAP_D.get(R.DB_GRADE, 36)}d (DB) / {R.LAP_D['RB']}d (RB)",
         "รายการคำนวณ: ดูรูปเล่มรายการคำนวณหน้าบันได",
     ], 2.4, 80)
     D.caption(sh, ((x0 + x1) / 2, y0 + 4), "รายละเอียดบันได ค.ส.ล.", "1:20")

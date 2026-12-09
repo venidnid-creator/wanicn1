@@ -195,9 +195,9 @@ def items(E) -> list:
         for pc in CP.bar_pieces(E["_data"]):
             add("โรงจอดรถ", "ฐานรากโรงจอดรถ", pc["label"], pc["bar"], pc["shape"], pc["length"], pc["count"])
     # slabs: the mesh both ways, hooked
-    cv = R.COVER["slab"]
     for s_ in E["slabs"]:
         sp = lib.get(s_["mark"], {})
+        cv = R.slab_cover(sp, s_.get("room"))
         rm = s_["room"]
         a, b = float(rm["w"]), float(rm["d"])
         bar = R.parse_bar(sp.get("bars"))

@@ -218,3 +218,14 @@ def test_column_bars_keep_the_clear_gap():
     assert all(c.ok for c in ok.checks if "ช่องว่าง" in c.text)
     gap, gmin = R.col_clear(0.25, 0.25, R.parse_bar("12-DB12"), 6, 0.04)
     assert gap == pytest.approx(0.0367, abs=1e-3) and gmin == pytest.approx(0.04)
+
+
+def test_slab_cover_inside_and_outside():
+    """Owner's S-01 ข้อ 5: พื้นภายใน 20 มม. · พื้นภายนอก (and on the ground) 30 มม. — the calc d follows."""
+    assert R.slab_cover({"kind": "slab", "ground": 0}) == pytest.approx(0.020)
+    assert R.slab_cover({"kind": "slab", "ground": 1}) == pytest.approx(0.030)
+    assert R.slab_cover({"kind": "slab", "exterior": 1}) == pytest.approx(0.030)
+    assert R.slab_cover({"kind": "slab", "exterior": "1", "cover": 0.04}) == pytest.approx(0.040)
+    assert R.slab_cover(None) == pytest.approx(0.020)
+    assert R.slab_cover({"kind": "slab", "ground": 0}, {"name": "ระเบียง 1"}) == pytest.approx(0.030)
+    assert R.slab_cover({"kind": "slab", "ground": 0}, {"name": "ห้องนอน 1"}) == pytest.approx(0.020)

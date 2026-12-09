@@ -537,7 +537,7 @@ def split_panel_checks(data, b_, out) -> None:
                 Mu, kind = C.slab_moment(m_, disc) * wu * a * a, f"พื้นสองทาง กรณี {disc + 1} (m = {m_:.2f})"
             bar = R.parse_bar(spc.get("bars"))
             t = sl["t"]
-            d = t - R.COVER["slab"] - (bar.d / 2000.0 if bar else 0.005)
+            d = t - R.slab_cover(spc) - (bar.d / 2000.0 if bar else 0.005)
             cap = 0.0
             if bar and bar.s:
                 As = bar.area / bar.s
