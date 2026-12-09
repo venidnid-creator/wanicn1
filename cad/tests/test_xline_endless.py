@@ -16,6 +16,10 @@ import pytest
 
 from render.batches import ConstructionLine, construction_extensions
 
+import pytest as _pytest_gl
+
+pytestmark = _pytest_gl.mark.needs_gl
+
 RECT = (-1000.0, -1000.0, 1000.0, 1000.0)
 
 

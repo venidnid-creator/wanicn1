@@ -77,7 +77,9 @@ def test_nothing_else_builds_the_config_folder_by_hand():
     for folder in APP_DIRS:
         for path in (ROOT / folder).rglob("*.py"):
             rel = path.relative_to(ROOT).as_posix()
-            if rel in EXEMPT or rel == "core/paths.py":
+            # the licence file is shared with WANICNSURVEY 3D and the start screen (one copy of
+            # wanic_license.py each, one path for all three): it keeps its own folder rule
+            if rel in EXEMPT or rel in ("core/paths.py", "core/wanic_license.py"):
                 continue
             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 code = line.split("#", 1)[0]

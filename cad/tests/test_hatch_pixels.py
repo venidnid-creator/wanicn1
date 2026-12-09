@@ -13,6 +13,10 @@ import time
 
 import pytest
 
+import pytest as _pytest_gl
+
+pytestmark = _pytest_gl.mark.needs_gl
+
 
 @pytest.fixture
 def win(qapp, clean_settings):

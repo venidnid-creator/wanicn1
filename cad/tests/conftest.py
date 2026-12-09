@@ -37,6 +37,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
 
+_GL = None
+
+
+def gl_works() -> bool:
+    """Whether this Qt platform can give the viewport a real OpenGL context. The headless «offscreen»
+    platform on a Linux box without a GPU driver (a cloud container) cannot: the drawing stays blank
+    there, so the tests that read the viewport's pixels are skipped rather than failed (they pass under
+    a display, e.g. ``xvfb-run``, and on Windows)."""
+    global _GL
+    if _GL is None:
+        try:
+            from PySide6.QtGui import QOffscreenSurface, QOpenGLContext
+            from PySide6.QtWidgets import QApplication
+            _app = QApplication.instance() or QApplication([])
+            ctx = QOpenGLContext()
+            surf = QOffscreenSurface()
+            surf.create()
+            _GL = bool(ctx.create() and ctx.makeCurrent(surf))
+            if _GL:
+                ctx.doneCurrent()
+        except Exception:                                  # noqa: BLE001
+            _GL = False
+    return _GL
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "needs_gl: reads the viewport's pixels; skipped without OpenGL")
+
+
+def pytest_collection_modifyitems(config, items):
+    if not any(it.get_closest_marker("needs_gl") for it in items):
+        return
+    if gl_works():
+        return
+    skip = pytest.mark.skip(reason="no OpenGL on this Qt platform (run under a display)")
+    for it in items:
+        if it.get_closest_marker("needs_gl"):
+            it.add_marker(skip)
+
 
 @pytest.fixture(scope="session")
 def qapp():

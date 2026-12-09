@@ -53,7 +53,8 @@ def test_language_switch_retranslates_menus(qapp):
         win._set_language("es")
         menus = [a.text() for a in win._menu_bar.actions()]
         assert "Archivo" in menus and "Herramientas" in menus
-        assert win.windowTitle() == "IngeCAD — Sin nombre"
+        from core.branding import APP_NAME
+        assert win.windowTitle() == f"{APP_NAME} — Sin nombre"
     finally:
         i18n.set_language("en")
         win.close()
@@ -79,7 +80,8 @@ def test_open_path_loads_async(qapp, tmp_path):
         qapp.processEvents()
         time.sleep(0.01)
     assert win.document is not None
-    assert win.windowTitle() == "IngeCAD — plan.dxf"
+    from core.branding import APP_NAME
+    assert win.windowTitle() == f"{APP_NAME} — plan.dxf"
     assert win.viewport._scene is not None and not win.viewport._scene.is_empty
     win.close()
 

@@ -184,6 +184,7 @@ def test_files_absolute_paths_and_overwrite_needs_a_yes(win, tmp_path):
     assert r["exported"] == str(pdf) and pdf.read_bytes()[:4] == b"%PDF"
 
 
+@pytest.mark.needs_gl
 def test_capture_is_a_png(win, qapp):
     ai.call(win, "draw_circle", {"center": [0, 0], "radius": 10})
     ai.call(win, "zoom")

@@ -7008,7 +7008,7 @@ class MainWindow(DocumentTabsMixin, QMainWindow):
             return None
         self.open_path(Path(res.path))
         try:
-            self.statusBar().showMessage(msg.split("\n")[0], 8000)
+            self.command_line.echo(msg.split("\n")[0])
         except Exception:                                         # noqa: BLE001
             pass
         if res.notes:

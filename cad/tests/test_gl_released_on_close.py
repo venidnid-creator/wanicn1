@@ -12,6 +12,10 @@ from __future__ import annotations
 
 from tests.test_image_surgical import _wait_regen, _win_with_image
 
+import pytest as _pytest_gl
+
+pytestmark = _pytest_gl.mark.needs_gl
+
 
 def test_closing_the_window_destroys_the_image_textures(qapp, tmp_path):
     win = _win_with_image(qapp, tmp_path)
