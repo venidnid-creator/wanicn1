@@ -739,3 +739,19 @@ def test_first_build_is_designed_once():
     R.apply_grid(d2, [4.0], [4.0], 1)
     d2["library"] = {"C1": {"b": 0.3}}                           # the user's own sizes: never redesigned
     assert not B.needs_first_design(d2)
+
+
+def test_beams_never_wider_than_the_columns():
+    """Owner, 9 Dec: a beam the fix widened is never wider than its columns — the columns grow to it (and get
+    the bars of the bigger section)."""
+    from core import wanic_advice as A
+    d = B.default_data()
+    R.apply_grid(d, [6.0, 6.0], [5.0], 2)
+    d["calc"] = dict(d.get("calc") or {}, soil=10.0, method="WSD")
+    A.apply_fixes(d)
+    lib = B.library_of(d)
+    wb = max(v["b"] for v in lib.values() if v["kind"] == "beam")
+    wc = min(v["b"] for v in lib.values() if v["kind"] in ("column", "stump"))
+    assert wb <= wc + 1e-9
+    assert not [m for m in C.analyse(d)["members"] if not m.ok]
+    assert all(r.ok for r in R.check_library(lib).values())

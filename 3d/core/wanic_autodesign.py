@@ -416,6 +416,11 @@ def design_columns(data, res, target: float = 0.98) -> list:
     base_c = dict(lib.get(cmark) or lib.get("C1") or {})
     base_p = dict(lib.get("PC1") or {})
     b = max(float(base_c.get("b", 0.2)), float(base_p.get("b", 0.2)))
+    # the owner (9 Dec): a beam is never wider than the column it frames into — when «แก้ไขให้ผ่าน» had to
+    # widen a beam, the columns (and stumps) grow to it and get the bars of the bigger section (ρ ≥ 1 %)
+    wide = max((float(v.get("b", 0) or 0) for v in lib.values() if v.get("kind") == "beam"), default=0.0)
+    if wide > b + 1e-6:
+        b = round(math.ceil(wide / 0.05 - 1e-9) * 0.05, 2)
     for _grow in range(10):
         bars, ok = {}, True
         for (x, y, role), ms in by_point.items():
@@ -427,7 +432,7 @@ def design_columns(data, res, target: float = 0.98) -> list:
                     continue
                 gap, gmin = R.col_clear(b, b, R.parse_bar(f"{n}-DB{d}"), 6,
                                         R.cover_of({"main": f"{n}-DB{d}"}, "stump" if role == "PC" else "column"))
-                if gap < gmin - 1e-9:
+                if gap < gmin - 5e-4:
                     continue                               # clear gap ≥ 1.5 db and 4 cm (ACI 25.2.3 / วสท.)
                 sp = dict(spec0, main=f"{n}-DB{d}")
                 if all(_ratio(m, sp, b_) <= target for m in ms):  # 2 % margin: never on the edge

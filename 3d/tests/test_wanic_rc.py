@@ -229,3 +229,14 @@ def test_slab_cover_inside_and_outside():
     assert R.slab_cover(None) == pytest.approx(0.020)
     assert R.slab_cover({"kind": "slab", "ground": 0}, {"name": "ระเบียง 1"}) == pytest.approx(0.030)
     assert R.slab_cover({"kind": "slab", "ground": 0}, {"name": "ห้องนอน 1"}) == pytest.approx(0.020)
+
+
+def test_suggest_never_crowds_a_column():
+    """9 Dec: a crowded stump got «one more bar» until 40-DB28 in 25×25 — now fewer, bigger bars (≤ DB25) or
+    a bigger section, the tie sized for the bars."""
+    for sp in ({"kind": "stump", "b": 0.25, "h": 0.25, "main": "12-DB12", "tie": "RB6@0.15"},
+               {"kind": "column", "b": 0.25, "h": 0.25, "main": "20-DB20", "tie": "RB6@0.15"}):
+        o = R.suggest(sp)
+        assert R.check("x", o).ok
+        m = R.parse_bar(o["main"])
+        assert m.d <= 25 and m.n * m.area <= 0.08 * o["b"] * o["h"] * 1e4

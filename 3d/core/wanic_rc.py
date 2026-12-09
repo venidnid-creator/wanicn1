@@ -467,7 +467,8 @@ def check(mark: str, spec: dict) -> Result:
                     f"เหล็กยืน Ø{main.d} มม. เล็กกว่า 12 มม."))
             if main.n >= 4 and min(b, h) > 0:
                 gap, gmin = col_clear(b, h, main, tie.d if tie else 6, cover_of(spec, kind))
-                C(_need(gap >= gmin - 1e-9, f"ระยะช่องว่างเหล็กยืน {gap * 100:.1f} ≥ {gmin * 100:.1f} ซม. (1.5d, 4 ซม.)",
+                # to the half millimetre (as drawn)
+                C(_need(gap >= gmin - 5e-4, f"ระยะช่องว่างเหล็กยืน {gap * 100:.1f} ≥ {gmin * 100:.1f} ซม. (1.5d, 4 ซม.)",
                         f"เหล็กยืน {main.n}-{main.kind}{main.d} แน่นไป — ช่องว่าง {gap * 100:.1f} ซม. "
                         f"น้อยกว่า {gmin * 100:.1f} ซม. (1.5d, 4 ซม.)"))
             k = LAP_D["RB"] if main.kind != "DB" else LAP_D.get(DB_GRADE, 36)
@@ -563,10 +564,44 @@ def suggest(spec: dict) -> dict:
             if not st or st.s <= 0.05:
                 break
             out["stir"] = f"{st.kind}{st.d}@{st.s - 0.025:.3f}".rstrip("0")
+        elif kind in ("stump", "column") and "ปลอก Ø" in bad and "เล็กไป" in bad:
+            # the tie too thin for the main bars (ACI 7.10.5): the tie size it asks for, the spacing kept
+            m = parse_bar(out.get("main"))
+            st = parse_bar(out.get("tie"))
+            dt = 6 if not m or m.d <= 20 else 9 if m.d <= 32 else 12
+            kind_t = "RB" if dt <= 9 else "DB"
+            out["tie"] = f"{kind_t}{dt}@{(st.s if st and st.s else 0.15):.3f}".rstrip("0")
+        elif kind in ("stump", "column") and "แน่นไป" in bad:
+            # bars too close (< 1.5 db / 4 cm): the same area in fewer, bigger bars — never more bars
+            # (9 Dec: «one more bar» here grew a 25×25 stump to 40-DB28); none fits → the section 5 cm bigger
+            m = parse_bar(out.get("main"))
+            if not m:
+                break
+            bb, hh = float(out.get("b", 0.2) or 0.2), float(out.get("h", 0.2) or 0.2)
+            tie_ = parse_bar(out.get("tie"))
+            cv_ = cover_of(out, kind)
+            area = m.n * m.area
+            pick = None
+            for d_ in [x for x in SIZES["DB"] if m.d < x <= 25]:          # house columns: ≤ DB25
+                a_ = math.pi * (d_ / 10) ** 2 / 4
+                n_ = max(4, math.ceil(area / a_ / 4 - 1e-9) * 4)
+                cand = parse_bar(f"{n_}-DB{d_}")
+                gap, gmin = col_clear(bb, hh, cand, tie_.d if tie_ else 6, cv_)
+                if gap >= gmin - 5e-4:
+                    pick = f"{n_}-{m.kind}{d_}"
+                    break
+            if pick:
+                out["main"] = pick
+            else:
+                out["b"], out["h"] = round(bb + 0.05, 2), round(hh + 0.05, 2)
         elif kind in ("stump", "column") and "เหล็กยืน" in bad:
             m = parse_bar(out.get("main"))
             if not m:
                 break
+            bb, hh = float(out.get("b", 0.2) or 0.2), float(out.get("h", 0.2) or 0.2)
+            if m.n and m.n * m.area > 0.08 * bb * hh * 1e4:   # over 8 %: a bigger section, never more bars
+                out["b"], out["h"] = round(bb + 0.05, 2), round(hh + 0.05, 2)
+                continue
             n = m.n + 2 if m.n >= 4 else 4
             out["main"] = f"{n}-{m.kind}{max(m.d, 12)}"
         elif kind in ("stump", "column") and "ปลอก" in bad:
