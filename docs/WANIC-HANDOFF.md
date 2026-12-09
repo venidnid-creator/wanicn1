@@ -581,3 +581,10 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - Road: 1 start → ends along the original pins (`R.road_network`, J1 junction pins, branches from the main level at the junction); every road in the 3D set / report / KML. Shoulder and layer edges sloped by the template (`fill_hv`, default 1:2); concrete keeps a square edge + crushed-rock shoulder wedge.
 - Building: shed roof of two joined buildings (soffit all round, lower walls closed); minimal roofs mini1–mini3; interior `core/wanic_interior.py` (tray ceiling + LED, stair finishes, BOQ); window catalogue W12–W43 (30-set chart + arch + round; picker by family; 3D muntins / colours / curved frames; BOQ muntin + frosted glass lines).
 - Screenshots in the scratchpad await the owner's «อนุมัติ» before any installer. Open: PCA 1984 (excluded by the owner, needs the PDF).
+
+### 9 Dec (course examples checked by hand + laws read in full)
+- WSD allowable stresses follow ประกาศ มท. 30 ส.ค. 2567: `C.wsd_fc/wsd_fs/wsd_fs_col` (0.45fc′ ≤ 65 unless QC · SD40 2,000 · SD30 1,500 · RB 1,200 · column steel 0.40fy). One source for every WSD formula.
+- WSD columns: `C.wsd_column_check` (long-column R, fa/Fa + fb/Fb, e vs eb) — the column members use it.
+- Pile caps: `B.pile_edge`, 3-pile centroid on the column, t ≥ 35 cm for groups, ข้อ 28 75 mm note (`C.pile_offset_over`), edge cover ≥ D/2.
+- Stump cover 50 mm when the bars are over 16 mm. Licence text per ข้อบังคับสภาวิศวกร 2566.
+- Tests: tests/test_wanic_calc_review.py (37+) has the course examples by hand.

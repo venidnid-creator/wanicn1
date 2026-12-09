@@ -139,7 +139,7 @@ def test_presets_and_bar_grade_follow_the_basis():
         b_ = C.basis(d)
         assert C.fy_of(bar, b_) == b_["fy_db"]
     assert C.fs_of(bar, {"fy_db": 3000.0}) == 1500.0
-    assert C.fs_of(bar, {"fy_db": 4000.0}) == 1700.0                  # 0.5 fy capped at 1,700
+    assert C.fs_of(bar, {"fy_db": 4000.0}) == 2000.0                  # ประกาศ มท. 2567: fy ≥ 4,000 → 2,000
     assert C.fs_of(R.parse_bar("RB9@0.15"), {"fy_rb": 2400.0}) == 1200.0
     d["calc"] = dict(C.PRESETS["sdm"][1])
     hi = C.analyse(d)

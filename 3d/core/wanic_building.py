@@ -982,17 +982,24 @@ def footings_crowd(sides: dict, gap: float = None) -> bool:
     return False
 
 
+def pile_edge(b: float) -> float:
+    """The pile centre from the cap edge (m): b/2 + 0.15 (the course), the concrete beside the pile
+    at least half the pile (กฎกระทรวงฐานราก 2566 ข้อ 22 (2)) and never under 0.25."""
+    return max(b / 2 + 0.15, b, 0.25)
+
+
 def pile_cap_size(n: int, b: float) -> dict:
-    """Pile cap for ``n`` piles of width ``b``: spacing ≥ 3b (≥ 0.60 m), the pile centre
-    ≥ b/2 + 0.15 m from the cap edge; {"w", "l", "t", "s", "e"} (m)."""
+    """Pile cap for ``n`` piles of width ``b``: spacing ≥ 3b (≥ 0.60 m, กฎกระทรวงฐานราก 2566 ข้อ 21), the
+    pile centre ≥ b/2 + 0.15 m from the cap edge and the concrete beside the pile ≥ b/2 (ข้อ 22 (2));
+    {"w", "l", "t", "s", "e"} (m)."""
     s = max(3.0 * b, 0.60)
-    e = max(b / 2 + 0.15, 0.25)
+    e = pile_edge(b)
     if n <= 1:
-        w = l_ = 2 * e
+        w = l_ = max(2 * e, 2 * b)                     # F1: at least twice the pile (course, Lesson 16)
     elif n == 2:
         w, l_ = s + 2 * e, 2 * e
-    elif n == 3:
-        w, l_ = s + 2 * e, s * 0.866 + 2 * e
+    elif n == 3:                                       # the triangle's centroid on the column (course F3):
+        w, l_ = s + 2 * e, s * 0.866 / 0.75 + 2 * e      # the pair H/3 below it, the apex 2H/3 above
     elif n == 4:
         w = l_ = s + 2 * e
     elif n == 5:
@@ -1002,7 +1009,8 @@ def pile_cap_size(n: int, b: float) -> dict:
     else:
         w = l_ = 2 * s + 2 * e
     t = 0.40 if n <= 1 else 0.50 if n <= 4 else 0.60 if n <= 6 else 0.75
-    t = max(t, math.ceil(2 * b * 20 - 1e-9) / 20)       # at least twice the pile (course, Lesson 16)
+    if n <= 1:                                         # F1 on one pile: as thick as twice the pile (course, Lesson 16)
+        t = max(t, math.ceil(2 * b * 20 - 1e-9) / 20)
 
     def up(v):
         return math.ceil(v * 20 - 1e-9) / 20
@@ -1017,8 +1025,9 @@ def pile_points(f, x, y):
     if f.get("pile_xy"):                           # ฐานรากร่วมบนเสาเข็ม: laid out by its own design
         return [(x + float(dx), y + float(dy)) for dx, dy in f["pile_xy"]][:n]
     e = f.get("pile_e")
-    if not e and n >= 5:                           # 5 piles and more: the cap's own layout, never only 4
-        e = max(float(f.get("pile_b") or 0.18) / 2 + 0.15, 0.25)
+    if not e and n >= 2:                           # the cap's own layout: the pile centre b/2 + 0.15 from the edge
+        e = pile_edge(float(f.get("pile_b") or 0.18))                # (course F2–F5: 1.50 cap, D30 → 0.90 apart)
+        e = min(e, (float(f["w"]) if n == 2 else min(float(f["w"]), float(f["l"]))) / 4)   # never closer than w/2
     if e:                                          # laid out by pile_cap_size
         e = float(e)
         hx, hy = float(f["w"]) / 2 - e, float(f["l"]) / 2 - e
@@ -1026,8 +1035,8 @@ def pile_points(f, x, y):
             return [(x, y)]
         if n == 2:
             return [(x - hx, y), (x + hx, y)]
-        if n == 3:
-            return [(x - hx, y - hy), (x + hx, y - hy), (x, y + hy)]
+        if n == 3:                                 # the group's centroid on the column: H = 1.5·hy
+            return [(x - hx, y - hy / 2), (x + hx, y - hy / 2), (x, y + hy)]
         if n == 4:
             return [(x - hx, y - hy), (x + hx, y - hy), (x + hx, y + hy), (x - hx, y + hy)]
         if n == 5:
@@ -1041,7 +1050,7 @@ def pile_points(f, x, y):
     if n == 2:
         return [(x - dx, y), (x + dx, y)]
     if n == 3:
-        return [(x - dx, y - dy), (x + dx, y - dy), (x, y + dy)]
+        return [(x - dx, y - dy / 2), (x + dx, y - dy / 2), (x, y + dy)]
     return [(x - dx, y - dy), (x + dx, y - dy), (x + dx, y + dy),
             (x - dx, y + dy)][:4]
 

@@ -49,10 +49,10 @@ def _need_as(M, b, d, fy, fc, method):
         if rho > 0.75 * rho_b:
             return float("inf")
         return rho * b * 100 * d * 100
-    fs = min(0.5 * fy, 1700.0)
+    fs = C.wsd_fs(fy)
     n = 2.04e6 / (15100 * math.sqrt(fc))
-    k = 1 / (1 + fs / (n * 0.375 * fc))
-    Mc = 0.5 * 0.375 * fc * k * (1 - k / 3) * b * 100 * (d * 100) ** 2 / 100
+    k = 1 / (1 + fs / (n * C.wsd_fc(fc)))
+    Mc = 0.5 * C.wsd_fc(fc) * k * (1 - k / 3) * b * 100 * (d * 100) ** 2 / 100
     if M > Mc:
         return float("inf")
     return M * 100 / (fs * (1 - k / 3) * d * 100)
@@ -65,10 +65,10 @@ def _depth_for(M, b, fy, fc, method):
         rho = 0.375 * rho_b
         Rn = 0.9 * rho * fy * (1 - 0.59 * rho * fy / fc)
     else:
-        fs = min(0.5 * fy, 1700.0)
+        fs = C.wsd_fs(fy)
         n = 2.04e6 / (15100 * math.sqrt(fc))
-        k = 1 / (1 + fs / (n * 0.375 * fc))
-        Rn = 0.5 * 0.375 * fc * k * (1 - k / 3)
+        k = 1 / (1 + fs / (n * C.wsd_fc(fc)))
+        Rn = 0.5 * C.wsd_fc(fc) * k * (1 - k / 3)
     return math.sqrt(M * 100 / (Rn * b * 100)) / 100
 
 

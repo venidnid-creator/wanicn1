@@ -32,8 +32,9 @@ LOADC = QColor("#DC2626")
 def control_work(data, res_all=None) -> dict:
     """งานวิศวกรรมควบคุม (กฎกระทรวงกำหนดวิศวกรรมควบคุม พ.ศ. 2550 ข้อ (๑)): a building 3 storeys or more,
     a storey 4 m or taller, or a beam span of 5 m or more. The designer then needs a civil engineering
-    licence — ภาคีวิศวกรโยธา up to 4 storeys with no storey over 5 m (every beam span), else สามัญ / วุฒิ
-    (ข้อบังคับสภาวิศวกร พ.ศ. 2551)."""
+    licence — ภาคีวิศวกรโยธา up to 4 storeys with no storey over 5 m (every beam span), not a public
+    building, and in the seismic areas only after the earthquake-design training, else สามัญ / วุฒิ
+    (ข้อบังคับสภาวิศวกร ว่าด้วยหลักเกณฑ์ … สาขาวิศวกรรมโยธา พ.ศ. 2566 ข้อ 7 (1) (ก), (ฎ))."""
     from core import wanic_building as B
     used, _sk = B.stacked(data)
     s = B.settings_of(data)
@@ -58,7 +59,14 @@ def control_work(data, res_all=None) -> dict:
     if not controlled:
         level = "ไม่เป็นงานวิศวกรรมควบคุม — ผู้ออกแบบไม่ต้องมีใบอนุญาต (แนะนำให้วิศวกรโยธาตรวจ)"
     elif storeys <= 4 and fh <= 5.0 + 1e-9:
-        level = "ภาคีวิศวกรโยธาขึ้นไป (ออกแบบได้ สูงไม่เกิน 4 ชั้น ชั้นสูงไม่เกิน 5 ม. ช่วงคานทุกขนาด)"
+        level = ("ภาคีวิศวกรโยธาขึ้นไป (ข้อบังคับสภาวิศวกร 2566: สูงไม่เกิน 4 ชั้น ชั้นสูงไม่เกิน 5 ม. ช่วงคานทุกขนาด "
+                 "ไม่เป็นอาคารสาธารณะ)")
+        try:
+            from core import wanic_seismic_detail as SD
+            if SD.applies(data):
+                level += " · พื้นที่แผ่นดินไหว: ภาคีวิศวกรต้องผ่านการอบรมออกแบบต้านทานแผ่นดินไหว"
+        except Exception:                                        # noqa: BLE001
+            pass
     else:
         level = "สามัญวิศวกรโยธาขึ้นไป (เกินขอบเขตภาคีวิศวกร)"
     return {"storeys": storeys, "floor_h": fh, "span": span, "controlled": controlled, "why": why,

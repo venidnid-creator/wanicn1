@@ -105,7 +105,7 @@ def building_height(data) -> float:
 PRESETS = {
     "sdm": ("วสท. 011008 วิธีกำลัง (SDM) — fc′ 240 · SD40 · U = 1.4D + 1.7L",
             {"method": "SDM", "fc": 240.0, "fy_db": 4000.0, "fy_rb": 2400.0}),
-    "wsd": ("ข้อบัญญัติ กทม. 2522 หน่วยแรงใช้งาน (WSD) — fc′ 173 · SD30 · fs ≤ 1,500",
+    "wsd": ("ประกาศ มท. 2567 หน่วยแรงใช้งาน (WSD) — fc′ 173 · SD30 · fc 0.45fc′ · fs ≤ 1,500",
             {"method": "WSD", "fc": 173.0, "fy_db": 3000.0, "fy_rb": 2400.0}),
 }
 #: กฎกระทรวงกำหนดการออกแบบโครงสร้างอาคาร … พ.ศ. 2566 ข้อ 11 — the minimum live load by use (kg/m²)
@@ -180,9 +180,37 @@ def fy_of(bar, b_) -> float:
     return float(b_.get("fy_rb" if bar.kind == "RB" else "fy_db", bar.fy))
 
 
+# ---- WSD allowable stresses by ประกาศกระทรวงมหาดไทย 30 ส.ค. 2567 (ราชกิจจาฯ เล่ม 141 ตอนพิเศษ 237 ง
+# หน้า 60–61, under กฎกระทรวงการรับน้ำหนัก … 2566) ข้อ (4): concrete in flexure ≤ 45 % fc′ and ≤ 65 ksc unless the
+# drawings state a quality-controlled construction with a certified mix design; steel in tension:
+# RB ≤ 1,200 · deformed bars fy < 4,000: 50 % fy ≤ 1,500 · fy ≥ 4,000: ≤ 2,000; column steel in compression:
+# spiral 40 % fy ≤ 2,100, tied 85 % of that ≤ 1,750 ksc.
+WSD_FC_RATIO = 0.45
+WSD_FC_CAP = 65.0
+
+
+def wsd_fc(fc: float, qc: bool = True) -> float:
+    """Allowable concrete stress in flexure (ksc) for fc′ ``fc``."""
+    f = WSD_FC_RATIO * fc
+    return f if qc else min(f, WSD_FC_CAP)
+
+
+def wsd_fs(fy: float, kind: str = "DB") -> float:
+    """Allowable steel stress in tension (ksc) for yield ``fy``; ``kind`` "RB" for round bars."""
+    if kind == "RB":
+        return min(0.5 * fy, 1200.0)
+    return min(0.5 * fy, 1500.0) if fy < 4000.0 else 2000.0
+
+
+def wsd_fs_col(fy: float) -> float:
+    """Column steel in compression as used in P = 0.85·Ag·(0.25fc′ + fs·ρg): 0.40 fy ≤ 2,100,
+    and with the 0.85 of a tied column not over 1,750 ksc."""
+    return min(0.40 * fy, 2100.0, 1750.0 / 0.85)
+
+
 def fs_of(bar, b_) -> float:
-    """WSD allowable steel stress: 0.5 fy, not over 1,700 ksc."""
-    return min(0.5 * fy_of(bar, b_), 1700.0)
+    """WSD allowable steel stress of ``bar`` (ประกาศ มท. 2567)."""
+    return wsd_fs(fy_of(bar, b_), bar.kind if bar is not None else "DB")
 
 
 #: the values «ค่าออกแบบอัตโนมัติ» sets (owner, 1 Dec) — from the code set and the use of the building:
@@ -530,25 +558,26 @@ def solve_beam(spans: list, fixed_ends=(False, False), n=24, springs=None) -> Be
 beam_depth = R.beam_depth
 
 
-# ---- WSD (หน่วยแรงใช้งาน): k, j, R of the real section — the course method (fc = 0.375 fc′,
+# ---- WSD (หน่วยแรงใช้งาน): k, j, R of the real section — the course method (fc = 0.45 fc′,
 # n = Es/Ec, k = 1/(1 + fs/(n·fc)), j = 1 − k/3, R = ½·fc·k·j; Mc = R·b·d²), 9 Dec course review
 
-def wsd_kjr(fc: float, fs: float) -> tuple:
+def wsd_kjr(fc: float, fs: float, qc: bool = True) -> tuple:
     """(n, k, j, R ksc) of a WSD section for fc′ ``fc`` and the steel stress ``fs``."""
     n = 2.04e6 / (15100.0 * math.sqrt(max(fc, 1.0)))
-    fcw = 0.375 * fc
+    fcw = wsd_fc(fc, qc)
     k = 1.0 / (1.0 + fs / (n * fcw))
     j = 1.0 - k / 3.0
     return n, k, j, 0.5 * fcw * k * j
 
 
-def wsd_moment(As: float, Asc: float, fs: float, b_cm: float, d_cm: float, dp_cm: float, fc: float) -> float:
+def wsd_moment(As: float, Asc: float, fs: float, b_cm: float, d_cm: float, dp_cm: float, fc: float,
+               qc: bool = True) -> float:
     """Allowable moment (kg·cm) of a WSD section: tension steel As (cm²) at its real j while the
     concrete holds (M ≤ Mc = Rbd²); past Mc the extra tension steel works only with the compression
     steel Asc at fs′ = 2fs(k − d′/d)/(1 − k) ≤ fs — a doubly reinforced beam."""
     if As <= 0 or d_cm <= 0:
         return 0.0
-    _n, k, j, Rr = wsd_kjr(fc, fs)
+    _n, k, j, Rr = wsd_kjr(fc, fs, qc)
     Mc = Rr * b_cm * d_cm * d_cm
     As1 = Mc / (fs * j * d_cm)
     if As <= As1:
@@ -558,13 +587,13 @@ def wsd_moment(As: float, Asc: float, fs: float, b_cm: float, d_cm: float, dp_cm
     return Mc + min((As - As1) * fs, Asc * fsc) * max(d_cm - dp_cm, 0.0)
 
 
-def wsd_mc(fc: float, fs: float, b_cm: float, d_cm: float) -> float:
+def wsd_mc(fc: float, fs: float, b_cm: float, d_cm: float, qc: bool = True) -> float:
     """Mc = R·b·d² (kg·cm) — the moment the concrete alone holds at the balanced steel."""
-    return wsd_kjr(fc, fs)[3] * b_cm * d_cm * d_cm
+    return wsd_kjr(fc, fs, qc)[3] * b_cm * d_cm * d_cm
 
 
-def wsd_j(fc: float, fs: float) -> float:
-    return wsd_kjr(fc, fs)[2]
+def wsd_j(fc: float, fs: float, qc: bool = True) -> float:
+    return wsd_kjr(fc, fs, qc)[2]
 
 
 def rho_bal(fc: float, fy: float) -> float:
@@ -596,12 +625,12 @@ def beam_capacity(spec: dict, b_: dict, fc: float) -> dict:
             a = As * fy / (0.85 * fc * bw * 100)    # cm
             Mn = As * fy * (d * 100 - a / 2) / 100  # kg·m
             out[key] = phi(b_, "flex") * Mn
-        else:                                       # WSD: fs = 0.5 fy ≤ 1,700 ksc, real k j, Mc = Rbd² (+ As′)
+        else:                                       # WSD: fs by ประกาศ มท. 2567 (wsd_fs), real k j, Mc = Rbd² (+ As′)
             other = R.parse_bar(spec.get("top" if key == "bot" else "bot"))
             Asc = other.n * other.area if other and other.n else 0.0
             dp = max(float(spec.get("h", 0.4) or 0.4) - d, 0.03)
-            out[key] = wsd_moment(As, Asc, fs_of(bar, b_), bw * 100, d * 100, dp * 100, fc) / 100
-            out.setdefault("Mc", wsd_mc(fc, fs_of(bar, b_), bw * 100, d * 100) / 100)
+            out[key] = wsd_moment(As, Asc, fs_of(bar, b_), bw * 100, d * 100, dp * 100, fc, b_.get("qc", True)) / 100
+            out.setdefault("Mc", wsd_mc(fc, fs_of(bar, b_), bw * 100, d * 100, b_.get("qc", True)) / 100)
     st = R.parse_bar(spec.get("stir"))
     vc = (0.53 if b_["method"] == "SDM" else 0.29) * math.sqrt(fc) * bw * 100 * d * 100
     vs = 0.0
@@ -617,6 +646,31 @@ def beam_capacity(spec: dict, b_: dict, fc: float) -> dict:
     out["Vc"] = (phi(b_, "shear") if b_["method"] == "SDM" else 1.0) * vc
     out["d"] = d
     return out
+
+
+def pile_offset_over(pts: list, dev: float = 0.075) -> float:
+    """กฎกระทรวงฐานราก 2566 ข้อ 28: one pile driven ``dev`` off its place (each pile, both ways, both axes);
+    the rigid cap's pile loads under the column at the origin, P_i = P/n·(1 + n·(−x̄)(x_i − x̄)/Σ(x − x̄)²)
+    per axis — returns the worst pile's extra share of P/n (0.10 = 10 %)."""
+    n = len(pts)
+    worst = 0.0
+    # an axis along which the piles stand in one line carries no moment across it — the ground beams
+    # take that one (ข้อ 28 วรรคสอง); only the axes the group spans are checked
+    axes = [a for a in (0, 1) if max(p_[a] for p_ in pts) - min(p_[a] for p_ in pts) > 1e-6]
+    for k in range(n):
+        for ax in axes:
+            for sgn in (-1.0, 1.0):
+                q = [list(p_) for p_ in pts]
+                q[k][ax] += sgn * dev
+                f = 1.0
+                for a in axes:
+                    m = sum(p_[a] for p_ in q) / n
+                    I_ = sum((p_[a] - m) ** 2 for p_ in q)
+                    if I_ > 1e-9:
+                        f_a = max(1 + n * (-m) * (p_[a] - m) / I_ for p_ in q)
+                        f = max(f, f_a)
+                worst = max(worst, f - 1.0)
+    return worst
 
 
 def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b: float) -> dict:
@@ -659,8 +713,8 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
         As = float("inf") if disc <= 0 else 0.85 * fc / fy * (1 - math.sqrt(disc)) * width * 100 * d * 100
     else:
         fs = fs_of(bar, b_)
-        Mc = wsd_mc(fc, fs, width * 100, d * 100) / 100
-        As = float("inf") if Mu > Mc else Mu * 100 / (fs * wsd_j(fc, fs) * d * 100)
+        Mc = wsd_mc(fc, fs, width * 100, d * 100, b_.get("qc", True)) / 100
+        As = float("inf") if Mu > Mc else Mu * 100 / (fs * wsd_j(fc, fs, b_.get("qc", True)) * d * 100)
     if math.isfinite(As):
         As = max(min(14.0 / fy * width * 100 * d * 100, 1.34 * As), As, 0.0018 * width * 100 * t * 100)
     need = math.ceil(As / bar.area) if bar and math.isfinite(As) else 999
@@ -674,8 +728,11 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
     Vface = max(sum(Pp for p_ in pts if p_[0] > c / 2 + 1e-9), sum(Pp for p_ in pts if p_[1] > c / 2 + 1e-9))
     bd = bond(bar, b_, fc, Vface, d, nbar, max(w, l) / 2 - c / 2 - R.COVER["footing"]) \
         if n > 1 else bond(None, b_, fc, 0.0, d, 0, 0.0)
-    r_t = 2 * pile_b / t if t else 9.9
-    extra = [f"ฐานหนา {t * 100:.0f} ซม. ≥ 2 เท่าหน้าตัดเข็ม {2 * pile_b * 100:.0f} ซม."
+    # F1 on one pile: the cap as thick as twice the pile (course, Lesson 16); a cap on 2 piles or more ≥ 35 cm
+    t_min = 2 * pile_b if n == 1 else 0.35
+    r_t = t_min / t if t else 9.9
+    extra = [f"ฐานหนา {t * 100:.0f} ซม. ≥ " + (f"2 เท่าหน้าตัดเข็ม {t_min * 100:.0f} ซม." if n == 1
+                                               else "35 ซม. (ฐานรากเข็มกลุ่ม)")
              + ("" if r_t <= 1 + 1e-9 else " — ไม่ผ่าน เพิ่มความหนาฐาน"),
              f"แรงต่อเข็ม P = {Pp:,.0f} กก. · M = ΣP·L₀ ที่ขอบตอม่อ = {Mu:,.0f} กก.-ม."]
     r_sc = 0.0
@@ -688,17 +745,31 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
         if sdm:
             Psc = 0.80 * phi(b_, "tied") * (0.85 * fc * (Ag - Ast) + fy * Ast)
         else:
-            Psc = 0.85 * Ag * (0.25 * fc + fs_of(bar, b_) * rg)
+            Psc = 0.85 * Ag * (0.25 * fc + wsd_fs_col(fy_of(bar, b_)) * rg)
         r_sc = Pu / Psc if Psc else 9.9
         extra.append(f"เข็มต้นเดียว: ตรวจฐานแบบเสาสั้น P ยอมให้ {Psc:,.0f} กก. · ρg = {rg * 100:.2f} %"
                      + (" (ACI แนะนำ ≥ 0.5 % — ควรเสริมตะแกรงบนเพิ่ม)" if rg < 0.005 else " ≥ 0.5 %"))
+    # กฎกระทรวงฐานราก 2566 ข้อ 22 (2): the concrete beside the edge pile at least half the pile
+    side = min(min(w / 2 - abs(p_[0]), l / 2 - abs(p_[1])) for p_ in pts) - pb / 2
+    r_e = (pb / 2) / side if side > 1e-6 else 9.9
+    if r_e > 1 + 1e-9:
+        extra.append(f"คอนกรีตหุ้มขอบเข็ม {max(side, 0) * 100:.1f} ซม. < ครึ่งหน้าตัดเข็ม {pb * 50:.1f} ซม. "
+                     "(กฎกระทรวงฐานราก 2566 ข้อ 22) — ขยายฐาน")
     if n > 1:
-        # the piles at least 3 × the pile apart, centre to centre (course, Lessons 16–18)
+        # the piles at least 3 × the pile apart, centre to centre (course, Lessons 16–18; กฎกระทรวง ข้อ 21)
         smin = min(math.hypot(a[0] - b[0], a[1] - b[1]) for i, a in enumerate(pts) for b in pts[i + 1:])
         if smin < 3 * pb - 0.005:
             extra.append(f"ระยะเข็ม {smin:.2f} ม. < 3D = {3 * pb:.2f} ม. — ขยายฐานให้เข็มห่างกันพอ")
+        # ข้อ 28: a pile driven 75 mm off its place — the worst pile's load, at most 10 % over the design
+        over = pile_offset_over(pts, 0.075)
+        extra.append(f"เข็มเยื้องศูนย์ 75 มม. (กฎกระทรวงฐานราก 2566 ข้อ 28): เข็มรับเพิ่ม ≈ {over * 100:.0f} %"
+                     + (" ≤ 10 %" if over <= 0.10 + 1e-9 else
+                        " > 10 % — ให้คานคอดิน (GB) ยึดฐานรับโมเมนต์ หรือขยายระยะเข็ม"))
+    else:
+        extra.append(f"เข็มต้นเดียว: เผื่อเข็มเยื้องศูนย์ 75 มม. → M = {Pu * 0.075:,.0f} กก.-ม. ให้คานคอดิน (GB) "
+                     "ทั้งสองทิศรับ (กฎกระทรวงฐานราก 2566 ข้อ 28)")
     r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 and n > 1 else 0.0,
-            need / nbar if nbar else 9.9, bd["r"], r_t, r_sc)
+            need / nbar if nbar else 9.9, bd["r"], r_t, r_sc, r_e)
     return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
             "bar": bar, "d": d, "r": r, "bond": bd, "extra": extra, "r_t": r_t, "Pp": Pp}
 
@@ -727,7 +798,7 @@ def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b:
         disc = 1 - 2 * Rn / (0.85 * fc)
         As = float("inf") if disc <= 0 else 0.85 * fc / fy * (1 - math.sqrt(disc)) * min(w, l) * 100 * d * 100
     else:
-        As = Mu * 100 / (fs_of(bar, b_) * wsd_j(fc, fs_of(bar, b_)) * d * 100)
+        As = Mu * 100 / (fs_of(bar, b_) * wsd_j(fc, fs_of(bar, b_), b_.get("qc", True)) * d * 100)
     # the least steel (course, Lesson 15): As,min = min(14/fy·bd, 1.34·As) for bending, never under the
     # shrinkage steel 0.0018·b·t
     if math.isfinite(As):
@@ -785,6 +856,61 @@ def bond(bar, b_: dict, fc: float, V: float, d: float, n: int, avail: float) -> 
             "r": max(r_b, r_l)}
 
 
+def wsd_column_check(spec: dict, b_: dict, fc: float, P: float, M: float, Lu: float) -> dict:
+    """A tied column by WSD (ACI 318-63 ch. 14 as the course teaches it, Lesson 12–14):
+    the long-column factor R = 1.07 − 0.008·lu/r ≤ 1 (no sway, single curvature — the safe side; r = t/√12),
+    P/R and M/R; the axial load against P = 0.85·Ag·(0.25fc′ + fs·ρg); with a moment, compression governs
+    when e ≤ eb = (0.67ρg·m + 0.17)·d → fa/Fa + fb/Fb ≤ 1 with Fa = 0.34(1 + ρg·m)fc′, Fb = 0.45fc′ and
+    I of the transformed section ((2n − 1)·As of the bars); past eb tension governs →
+    M ≤ M0 + (Mb − M0)·P/Pb, M0 = 0.40·As·fy·(d − d′) of one face. Returns {r, R, lu_r, e, eb, text}."""
+    b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
+    t, w = min(b, h), max(b, h)                          # bending about the weak axis (the safe side)
+    bar = R.parse_bar(spec.get("main"))
+    nb = bar.n if bar and bar.n else 0
+    Ag = b * h * 1e4
+    As = nb * (bar.area if bar else 0.0)
+    rg = As / Ag if Ag else 0.0
+    fy = fy_of(bar, b_)
+    m = fy / (0.85 * fc)
+    n_ = 2.04e6 / (15100.0 * math.sqrt(fc))
+    rr = t / math.sqrt(12.0)
+    lu_r = Lu * 100.0 / (rr * 100.0) if rr else 99.0
+    Rf = min(1.0, 1.07 - 0.008 * lu_r)
+    cap = column_capacity(spec, b_, fc)
+    if Rf <= 0.05 or cap <= 0:
+        return {"r": 9.9, "R": Rf, "lu_r": lu_r, "e": 0.0, "eb": 0.0,
+                "text": f"lu/r = {lu_r:.0f} — เสายาวเกินไป ต้องขยายหน้าตัด"}
+    Pr, Mr = P / Rf, max(M, 0.0) / Rf
+    r_ax = Pr / cap
+    dp = (R.cover_of(spec, "stump" if spec.get("kind") == "stump" else "column") + 0.006
+          + (bar.d if bar else 12) / 2000.0) * 100                                          # cm
+    tc = t * 100
+    d = tc - dp
+    zi = tc / 2 - dp
+    n_face = nb // 4 + 1 if nb >= 4 else max(nb // 2, 1)
+    As_face = n_face * (bar.area if bar else 0.0)
+    I = w * 100 * tc ** 3 / 12.0 + (2 * n_ - 1) * 2 * As_face * zi * zi                  # cm⁴
+    c = tc / 2
+    Fa, Fb = 0.34 * (1 + rg * m) * fc, 0.45 * fc
+    eb = (0.67 * rg * m + 0.17) * d
+    e = Mr * 100 / Pr if Pr > 0 else 0.0
+    if Mr <= 0:
+        r_m, how = 0.0, ""
+    elif e <= eb:
+        r_m = Pr / Ag / Fa + Mr * 100 * c / I / Fb
+        how = f"e = {e:.1f} ≤ eb = {eb:.1f} ซม. (แรงอัดควบคุม): fa/Fa + fb/Fb = {r_m:.2f}"
+    else:
+        Pb = 1.0 / (1.0 / (Ag * Fa) + eb * c / (I * Fb))
+        Mb = Pb * eb / 100
+        M0 = 0.40 * As_face * fy * (d - dp) / 100
+        Ma = M0 + (Mb - M0) * min(Pr / Pb, 1.0)
+        r_m = Mr / Ma if Ma > 0 else 9.9
+        how = f"e = {e:.1f} > eb = {eb:.1f} ซม. (แรงดึงควบคุม): M ≤ M0 + (Mb − M0)P/Pb = {Ma:,.0f} กก.-ม."
+    text = (f"lu/r = {lu_r:.0f} → R = {Rf:.2f}" + (" (เสายาว: P/R, M/R)" if Rf < 1 else " (เสาสั้น)")
+            + f" · P/R = {Pr:,.0f} / P ยอมให้ {cap:,.0f} กก." + (f" · {how}" if how else ""))
+    return {"r": max(r_ax, r_m), "R": Rf, "lu_r": lu_r, "e": e, "eb": eb, "text": text, "cap": cap}
+
+
 def column_capacity(spec: dict, b_: dict, fc: float) -> float:
     """φPn (kg) of a tied column, axial only (the usual check of a house column)."""
     b, h = float(spec["b"]), float(spec["h"])
@@ -794,7 +920,7 @@ def column_capacity(spec: dict, b_: dict, fc: float) -> float:
     fy = fy_of(bar, b_)
     if b_["method"] == "SDM":
         return 0.80 * phi(b_, "tied") * (0.85 * fc * (Ag - Ast) + fy * Ast)
-    return 0.85 * (0.25 * fc * Ag + 0.40 * fy * Ast)
+    return 0.85 * (0.25 * fc * Ag + wsd_fs_col(fy) * Ast)
 
 
 # ---- slabs: the coefficient method ---------------------------------------------------------
@@ -1571,7 +1697,7 @@ def analyse(data) -> dict:
                 aa = As * fy_of(bar, b_) / (0.85 * fc * 100)
                 cap = phi(b_, "flex") * As * fy_of(bar, b_) * (d * 100 - aa / 2) / 100
             else:                       # WSD: real j, never over Mc = Rbd² (course: else a thicker slab)
-                cap = wsd_moment(As, 0.0, fs_of(bar, b_), 100.0, d * 100, 0.0, fc) / 100
+                cap = wsd_moment(As, 0.0, fs_of(bar, b_), 100.0, d * 100, 0.0, fc, b_.get("qc", True)) / 100
         else:
             cap = 0.0
         # the long-span bars lie on the short-span ones: d less one bar, M = C(m = 1) w S²
@@ -1585,7 +1711,7 @@ def analyse(data) -> dict:
                 aa = As_ * fy_of(bar, b_) / (0.85 * fc * 100)
                 capl = phi(b_, "flex") * As_ * fy_of(bar, b_) * (dl * 100 - aa / 2) / 100
             else:
-                capl = wsd_moment(As_, 0.0, fs_of(bar, b_), 100.0, dl * 100, 0.0, fc) / 100
+                capl = wsd_moment(As_, 0.0, fs_of(bar, b_), 100.0, dl * 100, 0.0, fc, b_.get("qc", True)) / 100
             r_long = Ml / capl if capl > 0 else 9.9
         tmin = slab_tmin(a, b2, m_ < 0.5, disc, fy_of(bar, b_) if bar else b_["fy_rb"])
         r_t = tmin / t if t else 9.9
@@ -2091,7 +2217,8 @@ def analyse(data) -> dict:
             dia.M0, dia.Lu = Mu / delta if delta < 9.9 else Mu / 9.9, Lu   # for the advice: δ again per size
             capt = f"φPn {cap / 1000:,.2f} ตัน (แรงอัดล้วน) · ตรวจด้วยแผนภาพ P-M"
         else:
-            r, dia, capt = Pu / cap if cap else 9.9, None, f"P ยอมให้ {cap / 1000:,.2f} ตัน"
+            wc_ = wsd_column_check(spec, b_, fc, Pu, col_mom.get(k_, 0.0), Lu)
+            r, dia, capt = wc_["r"], None, f"P ยอมให้ {cap / 1000:,.2f} ตัน · {wc_['text']}"
         out.append(Member("column", f"{c_['mark']} ที่ ({c_['x']:.2f}, {c_['y']:.2f})",
                           f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
                           "Mu = ค่ามากกว่าของ Pu·emin และโมเมนต์จากคาน (ค่ามากกว่าของ wL²/16 แบ่งเสาบน-ล่าง และการกระจายโมเมนต์คาน-เสาตามความแข็งเสา)"
@@ -2129,7 +2256,8 @@ def analyse(data) -> dict:
             dia.M0, dia.Lu = (Mu / delta if delta < 9.9 else Mu / 9.9), Lu
             capt = f"φPn {cap / 1000:,.2f} ตัน (แรงอัดล้วน) · ตรวจด้วยแผนภาพ P-M"
         else:
-            r, dia, capt = Pu / cap if cap else 9.9, None, f"P ยอมให้ {cap / 1000:,.2f} ตัน"
+            wc_ = wsd_column_check(spec, b_, fc, Pu, col_mom.get(k_, 0.0), Lu)
+            r, dia, capt = wc_["r"], None, f"P ยอมให้ {cap / 1000:,.2f} ตัน · {wc_['text']}"
         out.append(Member("column", f"{c_['mark']} ชั้น {f + 1} ที่ ({c_['x']:.2f}, {c_['y']:.2f})",
                           f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
                           "เสาชั้นบนที่หน้าตัด/เหล็กต่างจากเสาชั้นล่าง: รับน้ำหนักจากชั้นที่อยู่เหนือขึ้นไป", dia,
@@ -2156,7 +2284,9 @@ def analyse(data) -> dict:
             dia.Lu = max(Ls - float(lib.get("GB1", {}).get("h", 0.4)), 0.3)
             capt = f"φPn {cap / 1000:,.2f} ตัน (แรงอัดล้วน) · ตรวจด้วยแผนภาพ P-M"
         else:
-            r, dia, capt = Pu / cap if cap else 9.9, None, f"P ยอมให้ {cap / 1000:,.2f} ตัน"
+            wc_ = wsd_column_check(spec, b_, fc, Pu, col_mom.get(k_, 0.0),
+                                   max(Ls - float(lib.get("GB1", {}).get("h", 0.4)), 0.3))
+            r, dia, capt = wc_["r"], None, f"P ยอมให้ {cap / 1000:,.2f} ตัน · {wc_['text']}"
         out.append(Member("column", f"{st_['mark']} ตอม่อ ที่ ({st_['x']:.2f}, {st_['y']:.2f})",
                           f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
                           f"ตอม่อรับแรงจากเสาชั้นล่าง + น้ำหนักตัวเอง (สูง {Ls:.2f} ม.)", dia,

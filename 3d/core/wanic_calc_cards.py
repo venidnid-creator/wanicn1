@@ -6,8 +6,8 @@ the critical member of each mark.
 
 Standards (as the basis page states):
 - concrete: วสท. 011008 / ACI 318 — SDM U = 1.4D + 1.7L, φ 0.90 bending,
-  0.85 shear; or WSD (ข้อบัญญัติ กทม. 2522) fs = 0.5 fy ≤ 1,700 ksc,
-  fc = 0.375 fc′, j = 1 − k/3 of the section;
+  0.85 shear; or WSD (ประกาศ มท. 2567) fs = 0.5 fy ≤ 1,500 · SD40 ≤ 2,000 ksc,
+  fc = 0.45 fc′ (ประกาศ มท. 2567), j = 1 − k/3 of the section;
 - footings: soil pressure on the service load; bending at the column face,
   one-way shear at d from the face (Vc = 0.53 √fc′ b d), punching at d/2
   round the stump (Vc = 1.06 √fc′ b0 d) — φ 0.85 (SDM);
@@ -50,7 +50,7 @@ def _as_need(M, b_cm, d_cm, bar, b_):
             return float("inf")
         return 0.85 * fc / fy * (1 - math.sqrt(disc)) * b_cm * d_cm
     fs = C.fs_of(bar, b_)
-    return M * 100 / (fs * C.wsd_j(b_["fc"], fs) * d_cm)
+    return M * 100 / (fs * C.wsd_j(b_["fc"], fs, b_.get("qc", True)) * d_cm)
 
 
 def _spacing(As_per_m, bar, t):

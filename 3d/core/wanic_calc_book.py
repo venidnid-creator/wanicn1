@@ -37,7 +37,7 @@ ORANGE = QColor("#B45309")
 INK = QColor("#111827")
 
 #: Steel's allowable tensile stress in WSD (ksc), by bar.
-FS = {"RB": 1200.0, "DB": 1700.0}
+FS = {"RB": 1200.0, "DB": 2000.0}      # ประกาศ มท. 2567 (DB fy ≥ 4,000; below it 0.5fy ≤ 1,500)
 
 
 def latin_digits(f):
@@ -387,18 +387,18 @@ def basis_page(bk: Book, b_: dict):
     fc = b_["fc"]
     n = 2.04e6 / (15100 * math.sqrt(fc))
     rows = [("ข้อกำหนดในการออกแบบ", ""),
-            ("วิธีออกแบบ", "กำลัง (SDM) วสท. 011008" if sdm else "หน่วยแรงใช้งาน (WSD) ข้อบัญญัติ กทม. 2522"),
+            ("วิธีออกแบบ", "กำลัง (SDM) วสท. 011008" if sdm else "หน่วยแรงใช้งาน (WSD) ประกาศ มท. 2567"),
             ("เกณฑ์ผ่าน", "ใช้กำลังได้ไม่เกิน 100 % ตามมาตรฐาน วสท." if float(b_.get("max_use", 1.0)) >= 1.0
              else f"ใช้กำลังได้ไม่เกิน {float(b_['max_use']) * 100:.0f} % (เหลือกำลังสำรอง — เข้มกว่า วสท.)"),
-            ("fc′ คอนกรีต", f"{fc:,.2f} ksc"), ("fc = 0.375 fc′ (WSD)", f"{0.375 * fc:,.2f} ksc"),
+            ("fc′ คอนกรีต", f"{fc:,.2f} ksc"),
+            ("fc = 0.45 fc′ (WSD ประกาศ มท. 2567)" + ("" if b_.get("qc", True) else " ≤ 65"),
+             f"{C.wsd_fc(fc, b_.get('qc', True)):,.2f} ksc"),
             ("ตัวคูณน้ำหนักคงที่ / น้ำหนักจร", "1.40 / 1.70" if sdm else "1.00 / 1.00")]
     # เหล็กกลม RB (SR24) and ข้ออ้อย DB with the fy the design uses (owner, 1 Dec «เพิ่มเหล็ก Rb แสดงกำลังที่ใช้»)
     for name, fy in (("SR24 (RB เหล็กกลม)", float(b_.get("fy_rb", 2400.0))), ("SD30 (DB)", 3000.0),
                      ("SD40 (DB)", 4000.0)):
-        fs = 1200.0 if name.startswith("SR24") else (1500.0 if name.startswith("SD30") else 1700.0)
-        k = 1 / (1 + fs / (n * 0.375 * fc))
-        j = 1 - k / 3
-        Rr = 0.5 * 0.375 * fc * k * j
+        fs = C.wsd_fs(fy, "RB" if name.startswith("SR24") else "DB")
+        _n, k, j, Rr = C.wsd_kjr(fc, fs, b_.get("qc", True))
         used = name.startswith("SR24") or abs(fy - float(b_.get("fy_db", 4000.0))) < 1
         rows.append((f"เหล็กเสริม {name}" + (" ✓ ใช้" if used else ""),
                      f"fy {fy:,.0f} · fs {fs:,.0f} ksc · n {n:.0f} · k {k:.2f} · j {j:.2f} · R {Rr:.2f} ksc"))
@@ -804,13 +804,13 @@ def _span_rows(res, i, b_, fc):
             rho = 0.85 * fc / fy * (1 - math.sqrt(max(disc, 0.0)))
             return rho * bw * 100 * d * 100
         fs = C.fs_of(bar, b_)
-        return Mx * 100 / (fs * C.wsd_j(fc, fs) * d * 100)
+        return Mx * 100 / (fs * C.wsd_j(fc, fs, b_.get("qc", True)) * d * 100)
     if sdm:
         rho_b = 0.85 * 0.85 * fc / 4000 * 6120 / (6120 + 4000)
         Mc = 0.9 * 0.75 * rho_b * 4000 * (1 - 0.59 * 0.75 * rho_b * 4000 / fc) * bw * 100 * (d * 100) ** 2 / 100
     else:
-        fs_b = C.fs_of(bot, b_) if bot else 1700.0
-        Mc = C.wsd_mc(fc, fs_b, bw * 100, d * 100) / 100
+        fs_b = C.fs_of(bot, b_) if bot else C.wsd_fs(C.fy_of(None, b_))
+        Mc = C.wsd_mc(fc, fs_b, bw * 100, d * 100, b_.get("qc", True)) / 100
     # where the moment changes sign, measured from each end
     zl = next((xs[j] - x0 for j in range(1, len(M)) if M[j - 1] < -1.0 <= M[j] + 1.0 and M[j] >= 0), 0.0)
     zr = next((xs[-1] - xs[j] for j in range(len(M) - 1, 0, -1) if M[j] < -1.0 and M[j - 1] >= 0), 0.0)
@@ -859,8 +859,8 @@ def _span_rows(res, i, b_, fc):
         # WSD past Mc = Rbd²: a doubly reinforced beam (course, Lesson 11) — As3 = (M − Mc)/(fs(d − d′)),
         # As′ = As3/2·(1 − k)/(k − d′/d); the section holds what C.wsd_moment gives
         dp = max(h - d, 0.03)
-        fs_b = C.fs_of(bot, b_) if bot else 1700.0
-        _n, kk, _j, _r = C.wsd_kjr(fc, fs_b)
+        fs_b = C.fs_of(bot, b_) if bot else C.wsd_fs(C.fy_of(None, b_))
+        _n, kk, _j, _r = C.wsd_kjr(fc, fs_b, b_.get("qc", True))
 
         def asc(Mx):
             if Mx <= Mc or kk <= dp / d:
@@ -870,7 +870,7 @@ def _span_rows(res, i, b_, fc):
         body.append(("As′ (รับแรงอัด)", "cm²", f2(asc(ML)), f2(asc(Mm)), f2(asc(MR))))
 
         def cap_(As_t, As_c):
-            return C.wsd_moment(As_t, As_c, fs_b, bw * 100, d * 100, dp * 100, fc) / 100
+            return C.wsd_moment(As_t, As_c, fs_b, bw * 100, d * 100, dp * 100, fc, b_.get("qc", True)) / 100
         ok = max(ML, MR) <= cap_(ast_used, asb_used) + 1e-6 and Mm <= cap_(asb_used, ast_used) + 1e-6 \
             and max(Rd_l, Rd_r) <= vc + vs
     return head, body, ok
@@ -1069,7 +1069,7 @@ def column_pages(bk: Book, res_all, b_, fc):
             Ag = b * h * 1e4
             As = (main.n * main.area) if main and main.n else 0.0
             Pg = As / Ag if Ag else 0.0
-            fs = C.fs_of(main, b_)
+            fs = C.wsd_fs_col(C.fy_of(main, b_))
             if b_["method"] == "SDM":
                 cap = 0.80 * C.phi(b_, "tied") * (0.85 * fc * (Ag - As) + C.fy_of(main, b_) * As)
                 cap_lab = "φPn (กก.)"
@@ -1328,7 +1328,7 @@ def column_capacity(spec, b_) -> float:
     As = (main.n * main.area) if main and main.n else 0.0
     if b_["method"] == "SDM":
         return 0.80 * C.phi(b_, "tied") * (0.85 * fc * (Ag - As) + C.fy_of(main, b_) * As)
-    return 0.85 * Ag * (0.25 * fc + C.fs_of(main, b_) * (As / Ag if Ag else 0.0))
+    return 0.85 * Ag * (0.25 * fc + C.wsd_fs_col(C.fy_of(main, b_)) * (As / Ag if Ag else 0.0))
 
 
 def checkload_page(bk: Book, res_all, data):

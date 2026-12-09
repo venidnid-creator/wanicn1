@@ -84,7 +84,8 @@ def _as(M, b, h, d, fc, fy, method):
         rho = 0.85 * fc / fy * (1 - math.sqrt(disc))
         As = rho * bc * dc
     else:
-        fs = min(0.5 * fy, 1700.0)
+        from core import wanic_calc as C
+        fs = C.wsd_fs(fy)
         As = Mc / (fs * 0.875 * dc)
     return max(As, 0.0018 * bc * h * 100)
 

@@ -153,7 +153,8 @@ def test_footing_bond_and_anchorage_like_the_reference():
     from core import wanic_rc as R
     b_ = C.basis({"calc": {"method": "WSD", "fc": 173.0, "fy_db": 4000.0}})
     bd = C.bond(R.parse_bar("DB12@0.25"), b_, 173.0, 2815.12, 0.20, 3, 0.40 - 0.075)
-    assert abs(bd["u"] - 35.0) < 1e-9 and abs(bd["ld"] - 14.57) < 0.01      # the reference F1
+    # the reference F1 used fs 1,700 (ld 14.57); ประกาศ มท. 2567 gives SD40 fs 2,000 → ld = 2000·1.2/(4·35)
+    assert abs(bd["u"] - 35.0) < 1e-9 and abs(bd["ld"] - 2000.0 * 1.2 / (4 * 35.0)) < 0.01
     assert bd["r"] < 1.0 and not bd["hook"]
 
 
@@ -249,9 +250,9 @@ def test_wind_follows_the_terrain_and_the_height():
 
 
 def test_wsd_beam_stops_at_mc_without_compression_steel():
-    fc, fs, b, dd, dp = 240.0, 1700.0, 20.0, 35.0, 4.0
+    fc, fs, b, dd, dp = 240.0, 2000.0, 20.0, 35.0, 4.0
     _n, k, j, Rr = C.wsd_kjr(fc, fs)
-    assert abs(k - 1 / (1 + fs / (2.04e6 / (15100 * math.sqrt(fc)) * 0.375 * fc))) < 1e-9
+    assert abs(k - 1 / (1 + fs / (2.04e6 / (15100 * math.sqrt(fc)) * 0.45 * fc))) < 1e-9
     assert abs(j - (1 - k / 3)) < 1e-12
     Mc = Rr * b * dd * dd
     small = 1.0
@@ -268,8 +269,8 @@ def test_pile_cap_is_checked_like_the_course():
     r = C.pile_cap_struct(spec, 30000.0, 0.2, b_, 240.0, 0.22)
     assert r["Mu"] > 0 and r["As"] > 0 and r["r"] < 9.9 and "Pp" in r
     assert abs(r["Pp"] - 15000.0) < 1e-6
-    # the cap at least twice the pile thick
-    assert B.pile_cap_size(2, 0.26)["t"] >= 0.52 - 1e-9
+    # F1 on one pile at least twice the pile thick; a cap on more piles ≥ 35 cm
+    assert B.pile_cap_size(1, 0.26)["t"] >= 0.52 - 1e-9 and B.pile_cap_size(2, 0.26)["t"] >= 0.35
 
 
 def test_slab_notes_follow_the_course():
@@ -408,3 +409,50 @@ def test_column_ties_closer_at_the_ends_in_the_seismic_area():
     n0 = ties()
     d["province"] = "เชียงใหม่"
     assert ties() > n0 > 0
+
+
+# ---- the course's worked examples by hand (owner, 9 Dec «ตรวจสอบหมดแล้ว เข้าใจถูกแล้วใช่หรือไม่») ----
+
+def test_wsd_allowable_stresses_of_the_2024_notice():
+    # ประกาศ มท. 30 ส.ค. 2567: fc ≤ 0.45 fc′ (≤ 65 ksc without the quality-control note); RB ≤ 1,200;
+    # deformed fy < 4,000: 0.5 fy ≤ 1,500; fy ≥ 4,000: ≤ 2,000; column steel 0.40 fy ≤ 2,100 (tied ≤ 1,750)
+    assert C.wsd_fc(240.0) == 108.0 and C.wsd_fc(240.0, qc=False) == 65.0
+    assert C.wsd_fs(2400.0, "RB") == 1200.0 and C.wsd_fs(3000.0) == 1500.0
+    assert C.wsd_fs(3900.0) == 1500.0 and C.wsd_fs(4000.0) == 2000.0
+    assert C.wsd_fs_col(4000.0) == 1600.0 and C.wsd_fs_col(6000.0) * 0.85 <= 1750.0 + 1e-9
+    # the course sheet (fc′ 210, SD40 fs 1,500): n 9.31 · k 0.370 · j 0.877 · R 15.32 ksc
+    n, k, j, Rr = C.wsd_kjr(210.0, 1500.0)
+    assert abs(n - 9.31) < 0.02 and abs(k - 0.370) < 0.002 and abs(j - 0.877) < 0.002 and abs(Rr - 15.32) < 0.05
+    # Lesson 11 stair slab d 8.5 cm, DB12@0.10: Mc = Rbd² 1,106.6 · Ms 1,264.3 kg-m
+    assert abs(C.wsd_mc(210.0, 1500.0, 100.0, 8.5) / 100 - 1106.6) < 2.0
+    assert abs(11.31 * 1500.0 * j * 8.5 / 100 - 1264.3) < 1.0
+
+
+def test_short_column_of_the_course():
+    # C2 20×20, 4-DB12, fc′ 173, SD40: P = 0.85·Ag·(0.25fc′ + 0.40fy·ρg) = 20,857.5 kg
+    b_ = {"method": "WSD", "fc": 173.0, "fy_db": 4000.0, "fy_rb": 2400.0}
+    assert abs(C.column_capacity({"b": 0.2, "h": 0.2, "main": "4-DB12"}, b_, 173.0) - 20857.5) < 1.0
+
+
+def test_slender_column_of_the_course():
+    # 30×30, 8-DB20, lu 5 m, P 30 t, M 1 t-m (fc′ 240, fy 3,900): lu/r 57.7 → R 0.608, P/R 49,332;
+    # e 3.3 < eb ≈ 13.1 cm → compression governs, fa/Fa + fb/Fb ≈ 0.65–0.67 (the course 0.652)
+    b_ = {"method": "WSD", "fc": 240.0, "fy_db": 3900.0, "fy_rb": 2350.0}
+    w = C.wsd_column_check({"b": 0.3, "h": 0.3, "main": "8-DB20"}, b_, 240.0, 30000.0, 1000.0, 5.0)
+    assert abs(w["lu_r"] - 57.74) < 0.05 and abs(w["R"] - 0.608) < 0.001
+    assert abs(w["eb"] - 13.06) < 0.3 and 0.64 < w["r"] < 0.70
+    # a much shorter one is a short column: R = 1
+    assert C.wsd_column_check({"b": 0.3, "h": 0.3, "main": "8-DB20"}, b_, 240.0, 30000.0, 0.0, 0.5)["R"] == 1.0
+
+
+def test_four_pile_cap_of_the_course():
+    # F4: 1.50 × 1.50 × 0.50, four I-30 piles 0.90 apart, column 25, P 87,165 kg (fc′ 210, fy 3,900):
+    # M = n·P·L₀ = 2 × 21,791 × 0.325 = 14,164 kg-m → 14-DB16; t ≥ 35 cm (not 2 × the pile: that is F1's)
+    b_ = {"method": "WSD", "fc": 210.0, "fy_db": 3900.0, "fy_rb": 2350.0}
+    sp = {"w": 1.5, "l": 1.5, "t": 0.5, "piles": 4, "bars": "14-DB16", "pile_b": 0.3}
+    pts = B.pile_points(sp, 0.0, 0.0)
+    assert abs(abs(pts[0][0]) - 0.45) < 1e-9
+    r = C.pile_cap_struct(sp, 87165.0, 0.25, b_, 210.0, 0.30)
+    assert abs(r["Mu"] - 14164.3) < 1.0 and r["need"] == 14 and r["r_t"] < 1.0
+    assert not any("3D" in x for x in r["extra"])
+    assert B.pile_cap_size(4, 0.30)["t"] == 0.50 and B.pile_cap_size(1, 0.35)["t"] >= 0.70

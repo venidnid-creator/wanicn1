@@ -28,12 +28,18 @@ COVER = {"footing": 0.075, "stump": 0.040, "column": 0.035, "beam": 0.030, "slab
 
 
 def cover_of(spec, kind="column") -> float:
-    """The cover of a column / stump mark: its own (ทนไฟ, ประกาศ มท. 2567 ตาราง 18) or the default."""
+    """The cover of a column / stump mark: its own (ทนไฟ, ประกาศ มท. 2567 ตาราง 18) or the default;
+    a stump stands in the soil — มยผ. 1101-64 ตาราง 13 (2): 40 mm for bars ≤ 16 mm, 50 mm above."""
     try:
         v = float((spec or {}).get("cover") or 0)
     except (TypeError, ValueError):
         v = 0.0
-    return max(v, COVER[kind]) if v else COVER[kind]
+    base = COVER[kind]
+    if kind == "stump":
+        main = parse_bar((spec or {}).get("main"))
+        if main and main.d > 16:
+            base = 0.050
+    return max(v, base) if v else base
 WASTE = 0.05                                    # cutting waste on the take-off
 TIE_WIRE_KG_PER_T = 20.0                        # ลวดผูกเหล็ก
 
