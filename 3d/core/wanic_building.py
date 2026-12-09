@@ -439,7 +439,8 @@ LIB_FIELDS = {
              ("precast", "พื้นสำเร็จรูป (1/0)"), ("pc_weight", "น้ำหนักแผ่น + topping (กก./ตร.ม.)"),
              ("pc_allow", "รับน้ำหนักเพิ่มได้ตามตารางผู้ผลิต (กก./ตร.ม.)"),
              ("pc_span", "ช่วงพาดสูงสุดของแผ่นตามตารางผู้ผลิต (ม.)"),
-             ("pc_dir", "ทิศวางแผ่น auto / x / y"), ("topping", "คอนกรีตทับหน้า topping (ม.)")],
+             ("pc_dir", "ทิศวางแผ่น auto / x / y"),
+             ("pc_type", "รุ่นแผ่น auto (เลือกจากตาราง CPAC) / manual / HC60x600/204 …"), ("topping", "คอนกรีตทับหน้า topping (ม.)")],
 }
 DEFAULT_LIB = {
     "F1": {"kind": "footing", "w": 1.0, "l": 1.0, "t": 0.3, "depth": 1.5,
@@ -462,7 +463,7 @@ DEFAULT_LIB = {
     # พื้นสำเร็จรูป (owner, 1 Dec): planks on the beams, a 5 cm topping with a wire mesh 4/6 mm
     # @0.15/0.20 on mortar spacers, «เหล็กหนวดกุ้ง» DB12 @0.20 m along the beams, 1.50 m long
     "PS1": {"kind": "slab", "t": 0.10, "precast": 1, "topping": 0.05, "bars": "RB6@0.20", "ground": 0,
-            "pc_weight": 240.0, "pc_allow": 300.0, "pc_span": 4.0, "pc_dir": "auto",
+            "pc_weight": 240.0, "pc_allow": 300.0, "pc_span": 4.0, "pc_dir": "auto", "pc_type": "auto",
             "dowel": "DB12@0.20", "dowel_L": 1.50},
 }
 #: ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
@@ -1016,6 +1017,8 @@ def pile_points(f, x, y):
     if f.get("pile_xy"):                           # ฐานรากร่วมบนเสาเข็ม: laid out by its own design
         return [(x + float(dx), y + float(dy)) for dx, dy in f["pile_xy"]][:n]
     e = f.get("pile_e")
+    if not e and n >= 5:                           # 5 piles and more: the cap's own layout, never only 4
+        e = max(float(f.get("pile_b") or 0.18) / 2 + 0.15, 0.25)
     if e:                                          # laid out by pile_cap_size
         e = float(e)
         hx, hy = float(f["w"]) / 2 - e, float(f["l"]) / 2 - e

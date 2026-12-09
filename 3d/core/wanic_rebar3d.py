@@ -188,7 +188,8 @@ def _group(mesh, kind, mark, label, color):
     return B._tag(g, PART, kind, mark, [("ชนิด", label)], key=label)
 
 
-def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, up=None, crank=None):
+def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, up=None, crank=None,
+              seismic=False):
     """Main bars round the section, ties along the height. ``foot`` = (z of the footing mesh,
     hook length): the stump's bars run down into the footing onto its mesh and turn 90° outwards
     there (the standard footing detail — owner, 27 Nov), with ties inside the footing too.
@@ -233,14 +234,13 @@ def _col_bars(mesh_m, mesh_t, x, y, z0, z1, b, h, cover, main, tie, foot=None, u
         z = (foot[0] + 0.10) if foot is not None else z0 + 0.05
         cross = R.column_cross_ties(b, h, cover, main) if main else []
         k_ = 0
-        while z < z1 - 0.03:
+        for z in R.column_tie_z(z, z1 - 0.03, s, seismic):
             n += _stirrup(mesh_t, [(x - cx, y - cy, z), (x + cx, y - cy, z), (x + cx, y + cy, z),
                                    (x - cx, y + cy, z)], tie.d, corner=k_ % 4,   # hooks staggered round
                           bar_mm=main.d if main else 12.0)
             k_ += 1
             for (ax, ay), (bx, by) in cross:                 # ปลอกกากบาท through the middle bars
                 n += _bar(mesh_t, (x + ax, y + ay, z + 0.005), (x + bx, y + by, z + 0.005), tie.d)
-            z += s
     return n
 
 
@@ -252,7 +252,9 @@ def rebar_groups(data) -> list:
     out = []
     if not E["n"]:
         return out
-    # columns and stumps
+    # columns and stumps (ties closer over 50 cm at both ends in the seismic law's area)
+    from core import wanic_seismic_detail as SD
+    seis_ = SD.applies(data)
     for role, items in (("column", E["columns"]), ("stump", E["stumps"])):
         mm, mt = Mesh(), Mesh()
         n = 0
@@ -285,7 +287,7 @@ def rebar_groups(data) -> list:
                 up = R.lap_length(main) if above else -max(12 * main.d / 1000.0, 0.15)
             n += _col_bars(mm, mt, c["x"], c["y"], float(c["z0"]), float(c["z1"]), b, h, cv,
                            main, R.parse_bar(sp.get("tie")), foot, up,
-                           crank=R.lap_length(main) if (below and main) else None)
+                           crank=R.lap_length(main) if (below and main) else None, seismic=seis_)
         if n:
             th = "เสา" if role == "column" else "ตอม่อ"
             out.append(_group(mm, role + "_main", th, f"เหล็กยืน{th}", COLORS["main"]))

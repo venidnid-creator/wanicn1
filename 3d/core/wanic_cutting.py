@@ -114,6 +114,8 @@ def items(E) -> list:
     # stumps and columns: the main bars a storey each with the lap above, the foot on the
     # footing mesh, the hook into the top beam; the ties
     n_fl = int(E["n"])
+    from core import wanic_seismic_detail as SD
+    seis_ = bool(E.get("_data")) and SD.applies(E["_data"])
     for group, rows in (("ตอม่อ", E["stumps"]), ("เสา", E["columns"])):
         for c in rows:
             sp = lib.get(c["mark"], {})
@@ -132,10 +134,12 @@ def items(E) -> list:
                 add(group, c["mark"], "เหล็กยืน", main, shape, length, main.n)
             if tie and tie.s:
                 cv_ = R.cover_of(sp, "stump" if group == "ตอม่อ" else "column")
-                add(group, c["mark"], "ปลอก", tie, "ปลอกปิด ขอ 135°", _tie(tie, b, h, cv_), int(L / tie.s) + 1)
+                nt_ = R.column_tie_count(L, tie.s, seis_) if seis_ else int(L / tie.s) + 1
+                add(group, c["mark"], "ปลอก", tie, "ปลอกปิด ขอ 135°" + (" (ปลายถี่ @0.10)" if seis_ else ""),
+                    _tie(tie, b, h, cv_), nt_)
                 for a_, b2_ in R.column_cross_ties(b, h, cv_, main):
                     add(group, c["mark"], "ปลอกกากบาท", tie, "ตรง ขอ 135° 2 ปลาย",
-                        math.dist(a_, b2_) + 2 * R.stirrup_hook(tie), int(L / tie.s) + 1)
+                        math.dist(a_, b2_) + 2 * R.stirrup_hook(tie), nt_)
     # beams: collinear spans of a mark on a level are one run — the top bars continuous over
     # it, the bottom bars span by span, both with 90° hooks into the end columns
     runs: dict = {}

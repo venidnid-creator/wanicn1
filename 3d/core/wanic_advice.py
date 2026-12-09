@@ -335,10 +335,12 @@ def advice_by_member(res_all, data) -> dict:
                 tips = [f"{m.name.split(' ')[0]}: {m.note} — กด «แก้ไขให้ผ่าน» (ตั้งระยะหุ้มให้อัตโนมัติ)"]
             elif " ทนไฟ ชั้น " in m.name:
                 tips = [f"{m.name.split(' ')[0]}: {m.note} — กด «แก้ไขให้ผ่าน»"]
+            elif m.group == "slab" and "พื้นวางบนดิน" in m.name:
+                tips = ground_slab_fix(data, m.name.split(" ")[0])[1]
             elif m.group == "slab" and "พื้นสำเร็จรูป" in m.name:
                 mark = m.name.split(" ")[0]
-                tips = [f"{mark} (ขั้น 5 พื้น — พื้นสำเร็จรูป): กรอกค่ารับน้ำหนักเพิ่มและช่วงพาดสูงสุดจากตารางผู้ผลิต "
-                 "หรือเลือกแผ่นรุ่นที่หนากว่า / ลดช่วงด้วยคานซอย — โปรแกรมไม่เปลี่ยนรุ่นแผ่นให้เอง"]
+                tips = [f"{mark} (ขั้น 5 พื้น — พื้นสำเร็จรูป): ตั้งรุ่นแผ่นเป็น auto ให้โปรแกรมเลือกแผ่นและลวดอัดแรงจาก"
+                 "ตาราง CPAC เอง — ถ้าไม่มีรุ่นที่รับได้ ลดช่วงพาดด้วยคานซอย"]
             elif m.group == "slab":
                 mark = m.name.split(" ")[0]
                 dims = re.search(r"([\d.]+)×([\d.]+) ม\.", m.name)
@@ -724,11 +726,15 @@ def member_fix(res_all, data, m) -> dict | None:
         tips = beam_advice(m, b_) if m.group == "beam" else column_advice(m, data, b_)
         ch = fixes[0][1] if fixes else {}
         return {"target": "lib", "key": mark, "kind": m.group, "changes": ch, "advice": tips}  # balanced in mark_fixes
+    if m.group == "slab" and "พื้นวางบนดิน" in m.name:
+        mark = m.name.split(" ")[0]
+        ch, tips = ground_slab_fix(data, mark)
+        return {"target": "lib", "key": mark, "kind": "slab", "changes": ch, "advice": tips}
     if m.group == "slab" and "พื้นสำเร็จรูป" in m.name:
         mark = m.name.split(" ")[0]
-        return {"target": "lib", "key": mark, "kind": "slab", "changes": {},
-                "advice": [f"{mark} (ขั้น 5 พื้น — พื้นสำเร็จรูป): กรอกค่ารับน้ำหนักเพิ่มและช่วงพาดสูงสุดจากตารางผู้ผลิต "
-                 "หรือเลือกแผ่นรุ่นที่หนากว่า / ลดช่วงด้วยคานซอย — โปรแกรมไม่เปลี่ยนรุ่นแผ่นให้เอง"]}
+        return {"target": "lib", "key": mark, "kind": "slab", "changes": {"pc_type": "auto"},
+                "advice": [f"{mark} (ขั้น 5 พื้น — พื้นสำเร็จรูป): ตั้งรุ่นแผ่นเป็น auto ให้โปรแกรมเลือกแผ่นและลวดอัดแรงจาก"
+                 "ตาราง CPAC เอง — ถ้าไม่มีรุ่นที่รับได้ ลดช่วงพาดด้วยคานซอย"]}
     if m.group == "slab":
         mark = m.name.split(" ")[0]
         dims = re.search(r"([\d.]+)×([\d.]+) ม\.", m.name)
@@ -851,3 +857,20 @@ def balanced_changes(full_before: dict, changes: dict) -> dict:
     if after.get("kind") and not R.check("?", after).ok:       # the detailing minimums too
         after = balance_spec(R.suggest(after))
     return {k: v for k, v in after.items() if full_before.get(k) != v}
+
+
+def ground_slab_fix(data, mark: str):
+    """พื้นวางบนดิน (Lesson 10): ≥ 10 cm, bars ≥ 0.0025bt spaced ≤ 3t — the lib change and the tip."""
+    from core import wanic_building as B
+    from core import wanic_rc as R
+    sp = B.library_of(data).get(mark, {})
+    t = max(float(sp.get("t", 0.10) or 0.10), 0.10)
+    bar = R.parse_bar(sp.get("bars") or "RB9@0.20")
+    kind, dia = (bar.kind, bar.d) if bar else ("RB", 9)
+    area = math.pi * (dia / 10.0) ** 2 / 4
+    s_ = min(3 * t, area / (0.0025 * 100 * t * 100))
+    s_ = math.floor(s_ * 40 + 1e-9) / 40                          # down to 2.5 cm steps
+    bars = f"{kind}{dia}@{s_:.3f}".rstrip("0").rstrip(".")
+    return ({"t": t, "bars": bars},
+            [f"{mark} (ขั้น 5 พื้น — พื้นวางบนดิน): หนา {t * 100:.0f} ซม. เหล็ก {bars} "
+             "(As ≥ 0.0025bt ระยะ ≤ 3t ตาม Lesson 10)"])

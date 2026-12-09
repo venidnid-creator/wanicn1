@@ -692,6 +692,11 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
         r_sc = Pu / Psc if Psc else 9.9
         extra.append(f"เข็มต้นเดียว: ตรวจฐานแบบเสาสั้น P ยอมให้ {Psc:,.0f} กก. · ρg = {rg * 100:.2f} %"
                      + (" (ACI แนะนำ ≥ 0.5 % — ควรเสริมตะแกรงบนเพิ่ม)" if rg < 0.005 else " ≥ 0.5 %"))
+    if n > 1:
+        # the piles at least 3 × the pile apart, centre to centre (course, Lessons 16–18)
+        smin = min(math.hypot(a[0] - b[0], a[1] - b[1]) for i, a in enumerate(pts) for b in pts[i + 1:])
+        if smin < 3 * pb - 0.005:
+            extra.append(f"ระยะเข็ม {smin:.2f} ม. < 3D = {3 * pb:.2f} ม. — ขยายฐานให้เข็มห่างกันพอ")
     r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 and n > 1 else 0.0,
             need / nbar if nbar else 9.9, bd["r"], r_t, r_sc)
     return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
@@ -1058,14 +1063,19 @@ def roof_checks(data, b_, out):
         return 0.0
     half = min(max(r["x"] + r["w"] for r in rooms) - min(r["x"] for r in rooms),
                max(r["y"] + r["d"] for r in rooms) - min(r["y"] for r in rooms)) / 2
+    shed = s.get("roof") == "shed"
+    # เพิงหมาแหงน: one slope across the whole width — the rafters run wall plate (อเส) to wall plate
+    run = 2 * half if shed else half
+    chain = {}
     for key, th, span, trib, extra in (
             ("purlin", "แป", sp_r, sp_p, 0.0),
             ("rafter", "จันทัน", None, sp_r, 0.0)):
         sec = section(s[key])
         if key == "rafter":
             # wall plate → strut (half way) → ridge: the longer of the two bays
-            span = (half / 2) / cosp if s.get("struts", True) else half / cosp
+            span = (run / 2) / cosp if s.get("struts", True) else run / cosp
         w = q_slope * trib + sec["kg_m"]                       # kg/m along the member (service), gravity
+        chain[key] = (w, span, trib)
         # the gravity load split on the slope (ตรวจรายการคำนวณตัวอย่าง 9 Dec): w·cosθ across the slope
         # bends the strong axis, w·sinθ down the slope bends a purlin's weak axis (Wx / Wy, fbx/Fb + fby/Fb);
         # a rafter is held sideways by the purlins, so only its strong axis bends.
@@ -1119,6 +1129,11 @@ def roof_checks(data, b_, out):
                 out.append(Member("roof", "จุดยึดจันทันกับอะเส — แรงยก",
                                   f"แรงยก {lift:,.0f} กก./จุด", "ต้องยึดด้วยเพลท/สลักให้รับได้", 0.0,
                                   "ตรวจขนาดเพลทและรอยเชื่อม/สลักตามรายละเอียดแบบ"))
+    _wall_plate(s, b_, out, rooms, chain, cosp, shed)
+    if shed:
+        # a lean-to has no ridge, no hips and no king posts: the roof's area is all that is left
+        _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, 0.0, 4.0, 1, area_only=True)
+        return q_slope / cosp
     # ridge and wall plate: they carry the rafters between the trusses
     sec = section(s["ridge"])
     # วางคู่ (owner, 1 Dec «ตรวจสอบกรณีใช้อกไก่คู่»): two C back to back — twice S, I and the weight
@@ -1154,7 +1169,58 @@ def _aisc_fa(KLr: float, fy: float, E: float) -> float:
     return 12 * math.pi ** 2 * E / (23 * KLr * KLr)
 
 
-def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, truss, nd):
+def _wall_plate(s, b_, out, rooms, chain, cosp, shed):
+    """อเส (wall plate) — the last link of แป → จันทัน → อเส (course, Lesson 5 · the lean-to chain): the
+    rafters at their spacing set their end reactions on it as point loads, the plate spans between the
+    columns of the top floor. The point loads are placed where the rafters sit (the worst of a rafter at
+    mid-span or two straddling it) and the moment, deflection (L/240) taken from them."""
+    if not s.get("wall_plate") or "rafter" not in chain:
+        return
+    w_r, span_r, sp_r = chain["rafter"]
+    # the rafter's end reaction: a simple bay plate → strut (or plate → plate on a lean-to without struts)
+    R_ = w_r * span_r / 2
+    lbl = s.get("wallplate") or "C 150×65×20×3.2"
+    sec = section(lbl)
+    xs = sorted({round(v, 3) for r in rooms for v in (r["x"], r["x"] + r["w"])})
+    ys = sorted({round(v, 3) for r in rooms for v in (r["y"], r["y"] + r["d"])})
+    L = max([b - a for a, b in zip(xs, xs[1:])] + [b - a for a, b in zip(ys, ys[1:])] + [0.5])
+    E = b_["e_timber"] if sec["timber"] else b_["e_steel"]
+    fb = b_["fb_timber"] if sec["timber"] else 0.60 * b_["fy_steel"]
+    best = None
+    for off in (0.0, sp_r / 2):                     # a rafter at mid-span, or two either side of it
+        pts = []
+        a = L / 2 - off
+        while a > 1e-6:
+            a -= sp_r
+        a += sp_r
+        while a < L - 1e-6:
+            pts.append(a)
+            a += sp_r
+        M = max((sum(R_ * (x * (L - p) / L if x <= p else p * (L - x) / L) for p in pts)
+                 + sec["kg_m"] * x * (L - x) / 2) for x in [L / 2] + pts)
+        EI = E * 1e4 * sec["I"] if sec["I"] else 0.0
+        dfl = (sum(R_ * p * (3 * L * L - 4 * p * p) / 48 if p <= L / 2 else
+                   R_ * (L - p) * (3 * L * L - 4 * (L - p) ** 2) / 48 for p in pts)
+               + 5 * sec["kg_m"] * L ** 4 / 384) / EI if EI else 1e9
+        if best is None or M > best[0]:
+            best = (M, dfl, len(pts))
+    M, dfl, n = best
+    cap = fb * 1e4 * sec["S"]
+    lim = L / defl_div(b_, "ridge")
+    res = _simple(L, sec["kg_m"] + R_ / sp_r)
+    res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (dfl, lim)}
+    r_m = M / cap if cap else 9.9
+    out.append(Member("roof", f"อเส {lbl}" + (" (เพิงหมาแหงน)" if shed else ""),
+                      f"แรงจุดจากจันทัน R = {R_:,.0f} กก. @ {sp_r:.2f} ม. ({n} จุด) · M = {M:,.1f} กก.-ม. · "
+                      f"แอ่น {dfl * 1000:.1f} มม. (ช่วงเสา {L:.2f} ม.)",
+                      f"Ma = Fb·S {cap:,.1f} กก.-ม. · ยอมให้ {lim * 1000:.1f} มม. (L/{defl_div(b_, 'ridge'):g})",
+                      max(r_m, dfl / lim if lim else 0.0),
+                      f"แป → จันทัน (w {w_r:,.1f} กก./ม. ช่วง {span_r:.2f} ม.) → อเส → เสา · "
+                      "แรงจุดวางตำแหน่งที่ให้โมเมนต์มากสุด", res, qty=R_, qty_unit="กก. ต่อจันทัน"))
+    out[-1].strength = r_m
+
+
+def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, truss, nd, area_only=False):
     """QuickDesign's roof list, the rest of it: the roof's sloping area, the hip rafters (ตะเฆ่สัน) of a
     hipped roof, the valley rafters (ตะเฆ่ราง) where two roofs meet in an L, and the king posts (ดั้ง)
     under the ridge — each with its load, span, moment, the section's Z against Z = M/Fb, deflection."""
@@ -1174,6 +1240,8 @@ def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, tru
                       f"น้ำหนักหลังคารวม ≈ {area * q_slope / 1000:,.2f} ตัน", 0.0,
                       f"พื้นที่ผังหลังคา {plan:,.2f} ตร.ม. ÷ cos {math.degrees(pitch):.0f}°",
                       qty=area, qty_unit="ตร.ม."))
+    if area_only:
+        return
     struts = s.get("struts", True)
     rise = half * math.tan(pitch)
     hipped = s.get("roof") in ("hip", "manila", "thai")
@@ -1245,6 +1313,61 @@ def beam_hmin(L: float, cont_l: bool, cont_r: bool, cant: bool, fy: float) -> fl
     """Minimum beam depth that needs no deflection calculation (m)."""
     div = 8.0 if cant else 21.0 if (cont_l and cont_r) else 18.5 if (cont_l or cont_r) else 16.0
     return L / div * fy_factor(fy)
+
+
+def _ground_slab(out, sl, spc, rm, t, bar, fc):
+    """พื้นวางบนดิน (GS, course Lesson 10): ≥ 10 cm, fc′ ≥ 150 ksc, the bars ≥ 0.0025bt (the course's
+    figure, either grade — a welded mesh SW485/515 0.0015bt), spaced ≤ 3t, 2.5 cm ≤ cover ≤ t/2; a panel
+    ≤ 9 m (else a joint 2–2.5 cm), on compacted soil that is not clay; outside, the edge thickened 1.5t."""
+    a, b2 = sorted((float(rm["w"]), float(rm["d"])))
+    mesh = bool(bar) and str(spc.get("bars", "")).upper().startswith(("WM", "MESH"))
+    rho = 0.0015 if mesh else 0.0025
+    As_min = rho * 100 * t * 100
+    As = bar.area / bar.s if bar and bar.s else 0.0
+    s_max = 3 * t
+    r = max(0.10 / t if t else 9.9, As_min / As if As else 9.9,
+            (bar.s / s_max) if bar and bar.s else 9.9, 150.0 / fc if fc else 9.9)
+    notes = []
+    if b2 > 9.0 + 1e-9:
+        notes.append(f"แผ่นยาว {b2:.2f} ม. > 9 ม. — เว้นรอยต่อกว้าง 2–2.5 ซม.")
+    if any(w_ in str(rm.get("name") or "") for w_ in B.OPEN_OUT_WORDS):
+        notes.append(f"พื้นภายนอก: ขอบพื้นหนา ≥ 1.5t = {1.5 * t * 100:.0f} ซม. กันดินไหล")
+    out.append(Member("slab", f"{sl['mark']} {rm.get('name', '')} พื้นวางบนดิน {a:.2f}×{b2:.2f} ม.",
+                      f"หนา {t * 100:.0f} ซม. · As {As:.2f} ซม.²/ม. · @{(bar.s if bar and bar.s else 0) * 100:.0f} ซม.",
+                      f"≥ 10 ซม. · As,min {rho:g}bt = {As_min:.2f} · ระยะ ≤ 3t = {s_max * 100:.0f} ซม. · fc′ ≥ 150",
+                      r, "พื้นวางบนดินบดอัดแน่น (ไม่ใช่ดินเหนียว) ระยะหุ้ม 2.5 ซม. ≤ c ≤ t/2 (Lesson 10, มยผ. 1103-64)"
+                      + "".join(f" · {x}" for x in notes),
+                      qty=t * 100, qty_unit="ซม. (หนา)"))
+    out[-1].strength = r
+    out[-1].notes = notes
+
+
+def precast_choice(spc: dict, span: float, need: float) -> dict:
+    """พื้นสำเร็จรูป: the plank for ``span`` carrying ``need`` (kg/m² laid on top). ``pc_type`` "auto" picks
+    the lightest plank + wire set from the maker's table (:mod:`wanic_precast_catalog`), a catalogue
+    key (e.g. ``HC60x600/204``) picks its wire set; anything else keeps the typed pc_allow / pc_span.
+    Returns {own (plank + topping kg/m²), allow, mx, label, key, wire}."""
+    from core import wanic_precast_catalog as PC
+    typ = str(spc.get("pc_type") or "manual").strip()
+    top = float(spc.get("topping") or 0.05)
+    if typ == "auto" or typ in PC.TABLES:
+        fam = typ if typ in PC.TABLES else ""
+        c = PC.select(span, need, top, family=fam) if not fam else \
+            (PC.select(span, need, top, family=fam) or {})
+        if fam and not c:
+            # the chosen plank does not carry it: report the strongest wire set so the card shows NG
+            e = PC.TABLES[fam]
+            extra = max(round(top * 100) - e["topping"], 0) / 100.0 * PC.CONC
+            w_ = max(e["rows"], key=lambda k: PC.allow_at(e, k, span))
+            c = {"key": fam, "wire": w_, "kg": e["kg"] + extra, "allow": max(PC.allow_at(e, w_, span) - extra, 0.0),
+                 "mx": PC.max_span(e, w_, need + extra), "t": e["t"], "w": e["w"]}
+        if c:
+            return {"own": c["kg"], "allow": c["allow"] or 1e-6, "mx": c["mx"] or 1e-6, "key": c["key"],
+                    "wire": c["wire"], "label": f"แผ่น HC {c['t']}x{c['w']} มม. ลวด {c['wire']} (ตาราง CPAC)"}
+        return {"own": float(spc.get("pc_weight") or 240.0), "allow": 1e-6, "mx": 1e-6, "key": "", "wire": "",
+                "label": "ไม่มีแผ่นในตารางผู้ผลิตที่รับได้ — ลดช่วงพาด/เพิ่มคาน"}
+    return {"own": float(spc.get("pc_weight") or 240.0), "allow": float(spc.get("pc_allow") or 0),
+            "mx": float(spc.get("pc_span") or 0), "key": "", "wire": "", "label": "ค่าจากตารางผู้ผลิตที่กรอกเอง"}
 
 
 def slab_notes(rm, sl, t: float, dead: float, live: float, wall: float, E=None, s=None) -> list:
@@ -1408,16 +1531,17 @@ def analyse(data) -> dict:
             # table — the safe superimposed load at the span and the longest span [ผู้ผลิต]
             d_ = B.precast_dir(spc, rm)
             span = float(rm["w"] if d_ == "x" else rm["d"])
-            dead = float(spc.get("pc_weight") or 240.0) + b_["finish"]
             need = b_["finish"] + b_["ll_floor"]
-            allow, mx = float(spc.get("pc_allow") or 0), float(spc.get("pc_span") or 0)
+            pc_ = precast_choice(spc, span, need)
+            dead = pc_["own"] + b_["finish"]
+            allow, mx = pc_["allow"], pc_["mx"]
             r = max(need / allow, span / mx) if allow and mx else 9.9
             top = float(spc.get("topping") or 0.05)
             out.append(Member("slab", f"{sl['mark']} {rm.get('name', '')} พื้นสำเร็จรูป ช่วง {span:.2f} ม. (แนว {d_.upper()})",
                               f"น้ำหนักเพิ่ม {need:,.0f} กก./ตร.ม. · ช่วง {span:.2f} ม.",
                               (f"ผู้ผลิตรับรอง {allow:,.0f} กก./ตร.ม. · ช่วงสูงสุด {mx:.2f} ม." if allow and mx
                                else "ยังไม่ได้กรอกค่ารับน้ำหนัก/ช่วงพาดจากตารางผู้ผลิต"), r,
-                              f"แผ่นวางทางเดียวบนคาน 2 ด้าน · น้ำหนักแผ่น+topping {dead - b_['finish']:,.0f} กก./ตร.ม. · "
+                              f"แผ่นวางทางเดียวบนคาน 2 ด้าน · {pc_['label']} · น้ำหนักแผ่น+topping {dead - b_['finish']:,.0f} กก./ตร.ม. · "
                               f"topping หนา {top * 100:.0f} ซม. เหล็กเสริมผิวบน {spc.get('bars', 'RB6@0.20')} สองทาง "
                               "(ประกาศ มท. 2567 ข้อ 29)",
                               qty=need, qty_unit="กก./ตร.ม. (น้ำหนักวางเพิ่ม)"))
@@ -1487,6 +1611,8 @@ def analyse(data) -> dict:
             out[-1].picture = {"kind": "slab", "a": a, "b": b2, "t": t, "qd": dead, "ql": b_["ll_floor"],
                                "qu": wu, "fd": D_, "fl": L_, "Mu": Mu, "cap": cap, "one_way": m_ < 0.5,
                                "disc": disc, "mark": sl["mark"]}
+        else:
+            _ground_slab(out, sl, spc, rm, t, bar, fc)
         slab_q[id(rm)] = (D_ * dead + L_ * b_["ll_floor"], dead, b_["ll_floor"])
     # -- beams: collinear runs on the same level, continuous over the columns
     runs0: dict = {}

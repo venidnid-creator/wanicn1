@@ -335,7 +335,7 @@ def column_ranges(E) -> list:
     return out
 
 
-def column_section(sh, x, y, spec, mark, k=SECTION_K):
+def column_section(sh, x, y, spec, mark, k=SECTION_K, seismic=False):
     b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
     n, name = _count(spec.get("main"))
     w, hh = b * k, h * k
@@ -362,19 +362,24 @@ def column_section(sh, x, y, spec, mark, k=SECTION_K):
     sh.text((x + w / 2, y - 8.8), mark, 2.0, "center", "struct", True)
     from core import wanic_rc as R
     sh.text((x + w / 2, y - 14), f"ป. {tname}@{R.spacing(ts)}" if ts else "", 1.7, "center", "rebar")
+    if seismic and ts:                                # the seismic manual: closer over 50 cm at both ends
+        sh.text((x + w / 2, y - 21), f"ปลาย {R.COL_END_ZONE * 100:.0f} ซม. @{R.spacing(min(ts, R.COL_END_S))}",
+                1.5, "center", "rebar")
     sh.text((x + w / 2, y - 17.5), f"ขนาด {b * 100:.0f}×{h * 100:.0f} ซม.", 1.6, "center")
 
 
 def s_column_details(sh, E):
     x0, y0, x1, y1 = D.drawing_area()
     lib = E["lib"]
+    from core import wanic_seismic_detail as SD
+    seis_ = bool(E.get("_data")) and SD.applies(E["_data"])
     y = y1 - 12
     for title, marks in column_ranges(E):
         sh.rect(x0 + 6, y - 2, x0 + 56, y + 5, "text", 0.3)
         sh.text((x0 + 31, y), title, 2.6, "center", "text", True)
         hmax = max(float(lib.get(m, {}).get("h", 0.2)) for m in marks) * SECTION_K
         for i, m in enumerate(marks):
-            column_section(sh, x0 + 75 + i * 40, y - hmax + 6, lib.get(m, {}), m)
+            column_section(sh, x0 + 75 + i * 40, y - hmax + 6, lib.get(m, {}), m, seismic=seis_)
         y -= hmax + 32
         if y < y0 + 30:
             break

@@ -108,6 +108,32 @@ def stirrup_count(L: float, spec) -> int:
     return 2 * int(math.ceil(zone / e - 1e-9)) + int(math.ceil(mid / s - 1e-9)) + 1
 
 
+#: เสาในพื้นที่เสี่ยงแผ่นดินไหว (คู่มืออาคารขนาดเล็ก กรมโยธาธิการฯ): ปลอก @≤ 0.10 ม. ช่วง 0.50 ม. บน-ล่าง
+#: ของทุกชั้น, ช่วงกลาง @≤ 0.20 ม.
+COL_END_ZONE, COL_END_S, COL_MID_S = 0.50, 0.10, 0.20
+
+
+def column_tie_z(z0: float, z1: float, s: float, seismic: bool = False) -> list:
+    """The levels of a column's ties from ``z0`` up to ``z1`` (both ends included): at the spacing ``s``,
+    or — in the seismic law's area — closer over 50 cm at the top and the bottom. One rule for the
+    drawings, the BOQ and the cutting list."""
+    s = s if s and s > 0 else 0.15
+    if not seismic:
+        n = int(math.floor((z1 - z0) / s + 1e-9))
+        return [z0 + i * s for i in range(n + 1)]
+    e, m = min(s, COL_END_S), min(s, COL_MID_S)
+    out, z = [], z0
+    while z <= z1 + 1e-9:
+        out.append(z)
+        near = (z - z0) < COL_END_ZONE - 1e-9 or (z1 - z) <= COL_END_ZONE + 1e-9
+        z += e if near or (z1 - (z + m)) < COL_END_ZONE - 1e-9 else m
+    return out
+
+
+def column_tie_count(L: float, s: float, seismic: bool = False) -> int:
+    return len(column_tie_z(0.0, L, s, seismic))
+
+
 def mesh_count(width: float, s: float, cover: float | None = None) -> int:
     """Bars of a footing mesh at spacing ``s`` across ``width`` inside the
     cover — one count for the calc book, the drawings, the BOQ and the
@@ -382,6 +408,11 @@ def check(mark: str, spec: dict) -> Result:
             smax = min(16 * main.d / 1000.0, 48 * tie.d / 1000.0, min(b, h))
             C(_need(tie.s <= smax + 1e-9, f"ปลอก @{spacing(tie.s)} ≤ {smax:.2f} ม. (16d, 48dปลอก, ด้านแคบ)",
                     f"ปลอก @{spacing(tie.s)} ม. ห่างเกิน {smax:.2f} ม. (16d, 48dปลอก, ด้านแคบ)"))
+            # the tie's size by the main bars (course, Lesson 14 · ACI 7.10.5): ≥ 6 mm for bars to 20 mm,
+            # ≥ 9 mm for 25–32 mm, ≥ 12 mm past that
+            dt = 6 if main.d <= 20 else 9 if main.d <= 32 else 12
+            C(_need(tie.d >= dt, f"ปลอก Ø{tie.d} มม. ≥ {dt} มม. (เหล็กยืน Ø{main.d})",
+                    f"ปลอก Ø{tie.d} มม. เล็กไป — เหล็กยืน Ø{main.d} ต้องใช้ปลอก ≥ {dt} มม."))
     elif kind == "beam":
         b, h = float(spec.get("b", 0) or 0), float(spec.get("h", 0) or 0)
         top, bot, stir = (parse_bar(spec.get(k)) for k in ("top", "bot", "stir"))

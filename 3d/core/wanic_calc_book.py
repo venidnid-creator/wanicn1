@@ -539,10 +539,10 @@ def precast_rows(res_all, data) -> list:
         d_ = B.precast_dir(sp, rm)
         span = float(rm["w"] if d_ == "x" else rm["d"])
         width = float(rm["d"] if d_ == "x" else rm["w"])
-        own = float(sp.get("pc_weight") or 240.0)
         top = float(sp.get("topping") or 0.05)
         sup = b_["finish"] + b_["ll_floor"]
-        allow, mx = float(sp.get("pc_allow") or 0), float(sp.get("pc_span") or 0)
+        pc_ = C.precast_choice(sp, span, sup)
+        own, allow, mx = pc_["own"], pc_["allow"], pc_["mx"]
         w_all = own + sup
         M = w_all * span * span / 8                                # kg·m per metre width (service)
         V = w_all * span / 2
@@ -553,7 +553,8 @@ def precast_rows(res_all, data) -> list:
         out.append({"mark": sl["mark"], "name": rm.get("name", ""), "floor": int(sl.get("floor", 0)),
                     "dir": d_, "span": span, "width": width, "own": own, "top": top, "sup": sup, "allow": allow,
                     "mx": mx, "M": M, "V": V, "bar": bar, "as_min": as_min, "as_have": as_have,
-                    "ok": r <= 1.0 and as_have >= as_min - 1e-9, "r": r})
+                    "ok": r <= 1.0 and as_have >= as_min - 1e-9, "r": r, "label": pc_["label"],
+                    "key": pc_["key"], "wire": pc_["wire"]})
     return out
 
 
@@ -569,6 +570,7 @@ def precast_page(bk: Book, res_all, data):
             bar = r["bar"]
             body = [(f"{r['mark']} ชั้น {r['floor'] + 1}", "", (r["name"], BLUE)),
                     ("ทิศวางแผ่น (พาด)", "", f"แนว {r['dir'].upper()}"),
+                    ("แผ่น / ลวดอัดแรง", "", ((f"{r['key'].split('/')[0]} {r['wire']}" if r["key"] else "กรอกเอง"), BLUE)),
                     ("ช่วงพาด L", "m.", f"{r['span']:.2f}"), ("กว้าง", "m.", f"{r['width']:.2f}"),
                     ("แผ่น + topping", "kg/m²", f"{r['own']:,.0f}"),
                     ("topping หนา", "cm.", f"{r['top'] * 100:.0f}"),
@@ -586,8 +588,9 @@ def precast_page(bk: Book, res_all, data):
                 (f"ผู้ผลิตรับรอง {r['allow']:,.0f} กก./ตร.ม. ที่ช่วง ≤ {r['mx']:.2f} ม." if r["allow"]
                  else "กรอกค่าจากตารางผู้ผลิตที่ใช้จริงก่อนยื่น"),
                 "→ ผ่าน" if r["ok"] else "→ ตรวจสอบ — เลือกแผ่นที่รับได้มากขึ้น/ลดช่วงพาด"], r["ok"], 5.0)
-        bk.text(12, 238, 380, 6, "แผ่นพื้นวางพาดทางเดียวบนคาน 2 ด้าน ระยะวางบนคาน ≥ 5 ซม. · ค่ารับน้ำหนักและช่วงพาดตาม"
-                "ตารางของผู้ผลิต (มอก. 828) · topping หนา ≥ 5 ซม.", 5.0)
+        bk.text(12, 238, 380, 6, "แผ่นพื้นวางพาดทางเดียวบนคาน 2 ด้าน ระยะวางบนคาน ≥ 5 ซม. · ค่ารับน้ำหนักปลอดภัยและช่วงพาดตาม"
+                "ตาราง Safe superimposed load ของผู้ผลิต (CPAC Hollow core, แผ่น 6 ซม. ค่าไม่ค้ำยัน) อ่านที่ช่วงยาวถัดไป"
+                " · topping หนาเกินตารางหักออกจากค่ารับได้", 5.0)
         bk.text(12, 244, 380, 6, "เหล็กเสริมผิวบน topping ≥ 0.0025bt (SR24) / 0.0018bt (SD40) สองทาง · "
                 "เหล็กหนวดกุ้งยึดแผ่นกับคาน (ประกาศ มท. 2567 ข้อ 29)", 5.0)
 
@@ -1115,6 +1118,30 @@ def fire_page(bk, data):
         y += 7.5
 
 
+def seismic_detail_page(bk, data):
+    """รายละเอียดเสริมเหล็กต้านแผ่นดินไหว (คู่มืออาคารขนาดเล็ก กรมโยธาฯ · กฎกระทรวง 2564) — only in the
+    seismic law's area."""
+    from core import wanic_seismic_detail as SD
+    if not SD.applies(data):
+        return
+    rows = SD.checks(data)
+    bk.page("รายละเอียดเสริมเหล็กต้านแผ่นดินไหว (กฎกระทรวง 2564 · คู่มืออาคารขนาดเล็ก กรมโยธาธิการฯ)", "Seismic")
+    kinds = {"column": "เสา", "stump": "ตอม่อ", "beam": "คาน", "footing": "ฐานราก"}
+    body = [("ชิ้นส่วน", "ชนิด", "รายละเอียดที่ต้องทำ / ผลตรวจ", "ผล")]
+    for mark, kind, ok, text in rows:
+        body.append((mark, kinds.get(kind, kind), text, ("ผ่าน", GREEN) if ok else ("ไม่ผ่าน", RED)))
+    y = bk.table(10, 36, [24, 22, 320, 24], body, 7.0, left=True)
+    for k_, ln in enumerate([
+            "เสา: ด้านแคบ ≥ 20 ซม. · เหล็กยืน 1–6 % ≥ 4 เส้น Ø ≥ 12 มม. · ปลอก @≤ 10 ซม. ช่วง 50 ซม. บน-ล่างของ"
+            "ทุกชั้น (กลาง ≤ 20 ซม.) · ในข้อต่อคาน-เสา ≥ 3 ปลอก · ทาบเหล็ก ≥ 50 ซม.",
+            "คาน (ช่วง ≤ 5 ม.): กว้าง ≥ 15 ซม. · เหล็ก ≥ 4 เส้น Ø ≥ 12 มม. · ปลอก @≤ 10 ซม. ช่วง 80 ซม. จาก"
+            "หน้าเสาทั้งสองปลาย (กลาง ≤ 20 ซม.)",
+            "ขอปลอกงอ 135° ปลายยื่น 6 เท่าของเหล็กปลอก ไม่น้อยกว่า 5 ซม. · ปลอก Ø ≥ 6 มม.",
+            "ฐานรากแผ่หนา ≥ 20 ซม. ก้นฐานลึก ≥ 1.00 ม. · เหล็กเดือย Ø12 มม. ฝังในฐาน ≥ 45 ซม. · ฐานเข็ม: ยึดหัวเข็ม"
+            "เข้าฐานรับแรงด้านข้าง"]):
+        bk.text(12, y + 4 + k_ * 6.5, 380, 6, ln, 5.2)
+
+
 def list_page(bk: Book, title: str, tag: str, members):
     bk.page(title, tag)
     rows = [("ชิ้นส่วน", "แรงที่กระทำ", "แรงที่รับได้", "อัตราส่วน", "อธิบายง่าย")]
@@ -1513,6 +1540,7 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
         chapter("lateral")
         lateral_pages(bk, LT.analyse(data))
     fire_page(bk, data)
+    seismic_detail_page(bk, data)
     ms = res_all["members"]
     cp = [m for m in ms if m.group == "carport"]
     if cp:                                            # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec)

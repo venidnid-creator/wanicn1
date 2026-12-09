@@ -511,6 +511,9 @@ def compute(data, gate: bool = False) -> dict:
     # --- 2. Stumps and columns --------------------------------------------
     g = "column"
     gb_h = float(lib["GB1"]["h"])
+    from core import wanic_rc as RC_
+    from core import wanic_seismic_detail as SD_
+    seis_ = SD_.applies(data)                       # the column ties closer at the ends (seismic manual)
     for kind, rows, label in (("stump", E["stumps"], "เสาตอม่อ"),
                               ("column", E["columns"], "เสา")):
         cur["k"] = kind
@@ -540,7 +543,8 @@ def compute(data, gate: bool = False) -> dict:
                 bars([(sp[1], sp[0] * height)])
             tp = S.parse_bar(c.get("tie", ""))
             if tp and tp[2]:
-                bars([(tp[1], S.bar_count(height, tp[2]) * 2 * (b + h))])
+                nt_ = RC_.column_tie_count(height, tp[2], True) if seis_ else S.bar_count(height, tp[2])
+                bars([(tp[1], nt_ * 2 * (b + h))])
         txt = "; ".join(f"{m}: {lib[m]['b']:g}×{lib[m]['h']:g}×{hh:g} × {k}"
                         for (m, hh), k in basis.items())
         concrete(g, label, vol, txt)

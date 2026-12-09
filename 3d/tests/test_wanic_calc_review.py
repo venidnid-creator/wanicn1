@@ -232,3 +232,179 @@ def test_a_timber_stair_checks_its_treads_and_stringers():
     worse = ST.design(thin, B.settings_of(d), C.basis(d))
     assert max(m.ratio for m in worse["members"] if "แม่บันได" in m.name) > \
         max(m.ratio for m in dz["members"] if "แม่บันได" in m.name)
+
+
+# ---- course items (Lessons 1–18 WSD 2024) — 9 Dec «ทำทั้งหมดเลยครับ» ---------------------------
+
+def test_wind_follows_the_terrain_and_the_height():
+    # กฎกระทรวง 2566: in town 60/80/120/160 by ≤ 10/20/40/80 m; open land and the coast 100/120/160/200
+    assert C.wind_by_law("urban", 8.0) == 60.0 and C.wind_by_law("urban", 15.0) == 80.0
+    assert C.wind_by_law("urban", 30.0) == 120.0 and C.wind_by_law("open", 8.0) == 100.0
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 2)
+    d.setdefault("calc", {})["terrain"] = "open"
+    assert C.analyse(d)["basis"]["wind"] == 100.0
+    d["calc"] = {"wind": 75.0}                                 # typed by hand, no terrain: kept
+    assert C.analyse(d)["basis"]["wind"] == 75.0
+
+
+def test_wsd_beam_stops_at_mc_without_compression_steel():
+    fc, fs, b, dd, dp = 240.0, 1700.0, 20.0, 35.0, 4.0
+    _n, k, j, Rr = C.wsd_kjr(fc, fs)
+    assert abs(k - 1 / (1 + fs / (2.04e6 / (15100 * math.sqrt(fc)) * 0.375 * fc))) < 1e-9
+    assert abs(j - (1 - k / 3)) < 1e-12
+    Mc = Rr * b * dd * dd
+    small = 1.0
+    assert abs(C.wsd_moment(small, 0.0, fs, b, dd, dp, fc) - small * fs * j * dd) < 1e-6
+    # much more tension steel and no compression bars: never past Mc = Rbd²
+    assert abs(C.wsd_moment(20.0, 0.0, fs, b, dd, dp, fc) - Mc) < 1e-6
+    # with compression steel it carries more
+    assert C.wsd_moment(20.0, 6.0, fs, b, dd, dp, fc) > Mc
+
+
+def test_pile_cap_is_checked_like_the_course():
+    b_ = C.basis(B.default_data())
+    spec = {"kind": "footing", "w": 1.4, "l": 0.6, "t": 0.5, "piles": 2, "bars": "DB16@0.15", "pile_b": 0.22}
+    r = C.pile_cap_struct(spec, 30000.0, 0.2, b_, 240.0, 0.22)
+    assert r["Mu"] > 0 and r["As"] > 0 and r["r"] < 9.9 and "Pp" in r
+    assert abs(r["Pp"] - 15000.0) < 1e-6
+    # the cap at least twice the pile thick
+    assert B.pile_cap_size(2, 0.26)["t"] >= 0.52 - 1e-9
+
+
+def test_slab_notes_follow_the_course():
+    rm = {"name": "ระเบียง", "x": 0.0, "y": 0.0, "w": 3.0, "d": 1.5}
+    n = C.slab_notes(rm, {"floor": 1}, 0.10, 290.0, 300.0, 0.0)
+    assert any("2 ชั้น" in s for s in n)
+    rm2 = {"name": "ห้องเก็บของ", "x": 0.0, "y": 0.0, "w": 4.0, "d": 4.0}
+    assert any("3" in s and "DL" in s.upper() or "3 เท่า" in s for s in C.slab_notes(rm2, {"floor": 1}, 0.10, 100.0, 400.0, 0.0))
+    # one-way minimum: simple L/20 · one end continuous L/24 · both L/28 · cantilever L/10
+    fy = 4000.0
+    t20 = C.slab_tmin(2.0, 6.0, True, 4, fy)
+    t28 = C.slab_tmin(2.0, 6.0, True, 0, fy)
+    assert t20 > t28
+    assert C.slab_tmin(1.0, 4.0, True, 3, fy, cant=True) >= C.slab_tmin(1.0, 4.0, True, 3, fy)
+
+
+def test_roof_deflection_limits_per_member():
+    b_ = {"defl": 180.0, "defl_purlin": 240.0, "defl_rafter": 360.0, "defl_ridge": 240.0}
+    assert C.defl_div(b_, "purlin") == 240.0 and C.defl_div(b_, "rafter") == 360.0
+    assert C.defl_div(dict(b_, defl=400.0), "purlin") == 400.0      # never looser than the basis
+
+
+def test_lean_to_chain_purlin_rafter_wall_plate():
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 3.0], 1)
+    d.setdefault("settings", {})["roof"] = "shed"
+    names = [m.name for m in C.analyse(d)["members"] if m.group == "roof"]
+    assert any(n.startswith("แป") for n in names) and any(n.startswith("จันทัน") for n in names)
+    assert any(n.startswith("อเส") for n in names)
+    assert not any(n.startswith(("อกไก่", "ดั้ง", "ตะเฆ่")) for n in names)
+    plate = next(m for m in C.analyse(d)["members"] if m.name.startswith("อเส"))
+    assert "แรงจุดจากจันทัน" in plate.demand
+
+
+def test_key_plan_tributary_and_controlled_work():
+    from core import wanic_calc_plans as KP
+    rooms = [{"x": 0.0, "y": 0.0, "w": 4.0, "d": 4.0}]
+    t = KP.tributary([(0, 0), (4, 0), (0, 4), (4, 4)], rooms)
+    assert all(abs(a - 4.0) < 1e-9 for a in t.values())
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 3)
+    cw = KP.control_work(d)
+    assert cw["controlled"] and "ภาคี" in cw["level"]
+    d2 = B.default_data()
+    R.apply_grid(d2, [4.0, 4.0], [4.0], 1)
+    assert not KP.control_work(d2)["controlled"]
+
+
+def test_spt_piles_and_the_new_sections():
+    from core import wanic_pile as P
+    assert P.SECTIONS["S22"][3] == 0.0484 and P.SECTIONS["S26"][3] == 0.0676
+    log = P.EXAMPLE_LOG
+    a, b = P.spt_capacity(log, "S22", 6.0), P.spt_capacity(log, "S22", 10.0)
+    assert b["Qa"] > a["Qa"] > 0 and abs(a["Qa"] - a["Qult"] / 3.0) < 1e-9
+    L = P.spt_length(log, "S22", 15.0)
+    assert L is not None and P.spt_capacity(log, "S22", L)["Qa"] >= 15.0 * 1000 - 1e-6 or \
+        P.spt_capacity(log, "S22", L)["Qa"] >= 15.0 - 1e-6
+    # clay: skin α·Su, tip 9Su · sand (Meyerhof): skin 0.2N ≤ 10, tip 40N
+    assert P.spt_unit("CL", 5)[2] == "clay" and abs(P.spt_unit("CL", 5)[1] - 9 * 3.0) < 1e-9
+    assert P.spt_unit("SM", 60)[0] == 10.0
+
+
+def test_precast_planks_from_the_maker_table():
+    from core import wanic_precast_catalog as PC
+    c = PC.select(4.0, 300.0)
+    assert c and c["allow"] >= 300.0 and c["mx"] >= 4.0
+    # read at the next longer tabulated span, never in between
+    e = PC.TABLES["HC80x300/205.6"]
+    assert PC.allow_at(e, "2Ø4", 2.1) == 930.0 and PC.allow_at(e, "2Ø4", 9.0) == 0.0
+    assert not PC.select(30.0, 300.0)
+    # the house's PS1 picks its plank by itself
+    spc = dict(B.DEFAULT_LIB["PS1"])
+    ch = C.precast_choice(spc, 3.5, 250.0)
+    assert ch["key"] and ch["allow"] >= 250.0 and "CPAC" in ch["label"]
+    assert C.precast_choice(dict(spc, pc_type="manual"), 3.5, 250.0)["allow"] == 300.0
+
+
+def test_ground_slab_follows_lesson_10():
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 1)
+    for rm in d["floors"][0]["rooms"]:
+        rm["slab"] = "S1"
+    gs = [m for m in C.analyse(d)["members"] if "พื้นวางบนดิน" in m.name]
+    assert gs and all(m.ok for m in gs)
+    lib = B.library_of(d)
+    lib["S1"] = dict(lib["S1"], t=0.08, bars="RB9@0.35")
+    d["library"] = lib
+    bad = [m for m in C.analyse(d)["members"] if "พื้นวางบนดิน" in m.name]
+    assert bad and not any(m.ok for m in bad)
+    from core import wanic_advice as A
+    ch, _tips = A.ground_slab_fix(d, "S1")
+    assert ch["t"] >= 0.10 and R.parse_bar(ch["bars"]).s <= 0.30 + 1e-9
+
+
+def test_column_tie_size_by_the_main_bars():
+    ok = R.check("C1", {"kind": "column", "b": 0.3, "h": 0.3, "main": "4-DB25", "tie": "RB9@0.20"})
+    small = R.check("C1", {"kind": "column", "b": 0.3, "h": 0.3, "main": "4-DB25", "tie": "RB6@0.20"})
+    assert ok.ok and not small.ok and any("ปลอก ≥ 9" in c.text or "≥ 9 มม." in c.text for c in small.checks)
+
+
+def test_five_piles_are_five_and_spacing_is_checked():
+    assert len(B.pile_points({"piles": 5, "w": 1.5, "l": 1.5, "pile_b": 0.22}, 0, 0)) == 5
+    b_ = C.basis(B.default_data())
+    tight = {"w": 0.9, "l": 0.5, "t": 0.5, "piles": 2, "bars": "DB16@0.15"}
+    r = C.pile_cap_struct(tight, 20000.0, 0.2, b_, 240.0, 0.22)
+    assert any("3D" in x for x in r["extra"])
+
+
+def test_seismic_detailing_from_the_small_building_manual():
+    from core import wanic_seismic_detail as SD
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 2)
+    d["province"] = "เชียงใหม่"
+    assert SD.applies(d)
+    rows = {m: (k, ok, t) for m, k, ok, t in SD.checks(d)}
+    assert rows["C1"][1] and "@0.10" in rows["C1"][2] and "135°" in rows["C1"][2]
+    lib = B.library_of(d)
+    lib["C1"] = dict(lib["C1"], b=0.15, h=0.15)
+    d["library"] = lib
+    rows = {m: (k, ok, t) for m, k, ok, t in SD.checks(d)}
+    assert not rows["C1"][1] and "20 ซม." in rows["C1"][2]
+
+
+def test_column_ties_closer_at_the_ends_in_the_seismic_area():
+    zs = R.column_tie_z(0.0, 3.0, 0.15, True)
+    gaps = [(a, b - a) for a, b in zip(zs, zs[1:])]
+    assert all(g <= 0.10 + 1e-9 for a, g in gaps if a < 0.5 - 1e-9 or a >= 2.5 - 1e-9)
+    assert all(g <= 0.20 + 1e-9 for _a, g in gaps)
+    assert R.column_tie_count(3.0, 0.15) == 21 and R.column_tie_count(3.0, 0.15, True) > 21
+    from core import wanic_cutting as CU
+    d = B.default_data()
+    R.apply_grid(d, [4.0], [4.0], 1)
+
+    def ties():
+        return sum(it.count for it in CU.items(B.elements(d)) if it.bar == "ปลอก" and it.group == "เสา")
+    n0 = ties()
+    d["province"] = "เชียงใหม่"
+    assert ties() > n0 > 0

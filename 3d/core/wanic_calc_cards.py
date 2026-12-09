@@ -316,7 +316,7 @@ def roof_page(bk, res_all):
     bk.page("โครงหลังคา", "Roof-1")
     y = 36
     for m in ms:
-        if y > 235:
+        if y + 29 > 236:                                       # the card ends above the references
             bk.page("โครงหลังคา", "Roof-2")
             y = 36
         bk.text(14, y, 250, 7, m.name, 6.4, bold=True)
@@ -326,7 +326,7 @@ def roof_page(bk, res_all):
         bk.text(24, y + 13, 370, 6, f"กำลังที่รับได้: {m.capacity}" + (f"   ·   {m.note}" if m.note else ""), 5.6)
         bk.plain(24, y + 19.5, 370, m.plain_text(), m.ok, 5.4)
         y += 30
-    bk.text(12, 238, 290, 6, "อ้างอิง AISC ASD: Fb = 0.60Fy (เหล็กรูปพรรณ) · Z ต้องการ = M / Fb · การแอ่นตัวไม่เกิน L/180", 5.0)
+    bk.text(12, 238, 290, 6, "อ้างอิง AISC ASD: Fb = 0.60Fy (เหล็กรูปพรรณ) · Z ต้องการ = M / Fb · แอ่นตัว แป/อกไก่/อเส L/240 · จันทัน L/360", 5.0)
     bk.text(12, 244, 290, 6, "แรงลมคิดแรงยก Cp 0.7 ใช้หน่วยแรงเพิ่ม ⅓ · ไม้ตามค่าที่ใช้ออกแบบ", 5.0)
 
 

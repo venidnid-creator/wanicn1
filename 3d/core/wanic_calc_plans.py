@@ -112,6 +112,25 @@ class _Frame:
         return QPointF(self.X(x), self.Y(y))
 
 
+def _free_spot(x0, y0, x1, y1, segs):
+    """A point in the room for its mark: the centre, or the quarter point farthest from the
+    beams running through it (a room larger than the grid has beams across its middle)."""
+    def gap(px, py):
+        g = 1e9
+        for ax, line, a, b in segs:
+            if ax == "x":
+                dx = max(a - px, 0.0, px - b)
+                g = min(g, math.hypot(dx, py - line) if dx else abs(py - line))
+            else:
+                dy = max(a - py, 0.0, py - b)
+                g = min(g, math.hypot(dy, px - line) if dy else abs(px - line))
+        return g
+    w, d = x1 - x0, y1 - y0
+    cands = [(x0 + w * fx, y0 + d * fy) for fy in (0.5, 0.25, 0.75) for fx in (0.5, 0.25, 0.75)]
+    best = max(cands, key=lambda c: (round(gap(*c), 2), -abs(c[0] - x0 - w / 2) - abs(c[1] - y0 - d / 2)))
+    return best
+
+
 def _extent(data):
     from core import wanic_building as B
     used, _sk = B.stacked(data)
@@ -180,13 +199,20 @@ def key_plan_pages(bk, res_all, data):
     for c in res_all.get("cards") or []:
         cards_of.setdefault(int(c["floor"]), []).append(c)
     levels = sorted(set(rooms_of) | set(beams_of), reverse=True)
+    segs_of = {}
     for lv in levels:
         name = "คานรับหลังคา" if lv >= n else ("ชั้นล่าง / คานคอดิน" if lv == 0 else f"ชั้น {lv + 1}")
         bk.page(f"แปลนประกอบ — {name}", f"Plan-{lv + 1}")
-        fr = _Frame(bk, x0, y0, x1, y1)
+        fr = _Frame(bk, x0, y0, x1, y1, box=(14.0, 34.0, 252.0, 232.0))
         p, mm = bk.p, bk.mm
         legend = []
         # slabs: the panel, its 45° lines, the mark and the load
+        if lv not in segs_of:
+            segs_of[lv] = []
+            for d in beams_of.get(lv, []):
+                a = float(getattr(d, "lo", 0.0))
+                b2 = a + sum(sp_.L for sp_ in d.spans)
+                segs_of[lv].append((d.axis, d.line, a, b2))
         for sl in rooms_of.get(lv, []):
             rm, sp = sl["room"], lib.get(sl["mark"], {})
             ax0, ay0, ax1, ay1 = rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]
@@ -211,13 +237,15 @@ def key_plan_pages(bk, res_all, data):
                 p.drawLine(fr.P(ax1, ay1), fr.P(xa, ay1 - S / 2))
                 p.drawLine(fr.P(xa, ay0 + S / 2), fr.P(xa, ay1 - S / 2))
             if B.is_precast(sp):
-                q = float(sp.get("pc_weight") or 240.0) + b_["finish"] + b_["ll_floor"]
+                d_ = B.precast_dir(sp, rm)
+                q = C.precast_choice(sp, float(rm["w"] if d_ == "x" else rm["d"]),
+                                     b_["finish"] + b_["ll_floor"])["own"] + b_["finish"] + b_["ll_floor"]
             else:
                 q = float(sp.get("t", 0.10)) * b_["concrete"] + b_["finish"] + b_["ll_floor"]
-            cx, cy = (ax0 + ax1) / 2, (ay0 + ay1) / 2
-            bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 6, 40, 5, sl["mark"], 5.6, BLUE,
+            cx, cy = _free_spot(ax0, ay0, ax1, ay1, segs_of.get(lv, []))
+            bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 10, 40, 5, sl["mark"], 5.6, BLUE,
                     Qt.AlignCenter, bold=True)
-            bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 1, 40, 5, f"w {q:,.0f} กก./ตร.ม.", 4.4, INK, Qt.AlignCenter)
+            bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 5, 40, 5, f"w {q:,.0f} กก./ตร.ม.", 4.4, INK, Qt.AlignCenter)
         # beams: the line, the mark, the uniform load and the point loads on it
         for d in beams_of.get(lv, []):
             pos = float(getattr(d, "lo", 0.0))
@@ -230,8 +258,14 @@ def key_plan_pages(bk, res_all, data):
                 p.drawLine(pa, pb)
                 mid = QPointF((pa.x() + pb.x()) / 2, (pa.y() + pb.y()) / 2)
                 w_s = sp_.w / f_
-                bk.text(mid.x() / mm - 18, mid.y() / mm + (1 if d.axis == "x" else -2.5), 36, 4,
-                        f"{d.mark} {w_s:,.0f} กก./ม.", 3.8, BEAM, Qt.AlignCenter)
+                # along x: centred above the line · along y: right-aligned left of the line, so the
+                # column labels (right of and under each column) never sit on them
+                if d.axis == "x":
+                    bk.text(mid.x() / mm - 18, mid.y() / mm - 4.6, 36, 4,
+                            f"{d.mark} {w_s:,.0f} กก./ม.", 3.8, BEAM, Qt.AlignCenter)
+                else:
+                    bk.text(mid.x() / mm - 37, mid.y() / mm + 2, 36, 4,
+                            f"{d.mark} {w_s:,.0f} กก./ม.", 3.8, BEAM, Qt.AlignRight | Qt.AlignVCenter)
                 for at, P_ in getattr(sp_, "P", []) or []:
                     xp = a + at
                     q_ = fr.P(xp, d.line) if d.axis == "x" else fr.P(d.line, xp)
@@ -280,7 +314,7 @@ def footing_plan_page(bk, res_all, data):
         return
     bk.page("แปลนฐานราก — น้ำหนักลงตอม่อ ขนาด เหล็ก", "Plan-F")
     x0, y0, x1, y1 = _extent(data)
-    fr = _Frame(bk, x0, y0, x1, y1)
+    fr = _Frame(bk, x0, y0, x1, y1, box=(14.0, 34.0, 255.0, 232.0))
     p, mm = bk.p, bk.mm
     marks = {}
     for r in rows:
