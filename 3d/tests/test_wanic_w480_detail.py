@@ -452,7 +452,7 @@ def test_building_sections_and_the_front_matter():
     assert len(S) == E["n"] and S[0].title == "รูปตัด ก-ก รูปตัด ข-ข"
     t = " ".join(S[0].texts())
     for want in ("รูปตัด ก-ก (ตัดผ่านห้องน้ำ)", "รูปตัด ข-ข", "ระดับพื้นชั้น 1",
-                 "ระดับหลังคานหลังคา", "ระดับหลังอกไก่", "ห้องน้ำ", "2.60", "ระดับดินเดิม"):
+                 "ระดับหลังคานหลังคา", "ระดับหลังอกไก่", "ห้องน้ำ", "2600", "ระดับดินเดิม"):
         assert want in t, want
     one = [s for s in D.build_set(d, {"project": "บ้านทดสอบ"}, ("A",)) if s.title.startswith("รูปตัด") and "ห้องน้ำ" not in s.title]
     assert [s.title for s in one][:2] == ["รูปตัด ก-ก", "รูปตัด ข-ข"]      # one to a sheet, 1:100

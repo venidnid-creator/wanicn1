@@ -106,7 +106,7 @@ def test_floor_plan_content():
     for name in ("ห้องนั่งเล่น", "ห้องครัว", "ห้องน้ำ", "ห้องนอน"):
         assert name in t
     assert "ป1" in t and "น1" in t                 # door / window codes
-    assert "5.00" in t and "3.50" in t             # grid dimensions
+    assert "5000" in t and "3500" in t             # grid dimensions (mm, owner 10 Dec)
     assert {"1", "2", "3", "A", "B"} <= set(t)     # grid bubbles
     assert p1.count("arc") >= 2                    # door swings
     assert p1.scale == "1:100"
