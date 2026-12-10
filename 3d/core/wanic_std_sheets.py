@@ -2522,8 +2522,12 @@ def s_schedules_std(sh, E):
     hmax = max([float(lib[m].get("h", 0.4)) for m in beams] or [0.4]) * k
     cols = sorted(m for m in used if lib.get(m, {}).get("kind") in ("column", "stump"))
     nb, nc = -(-len(beams) // per), -(-len(cols) // per)
+    # the footing and slab schedules along the bottom (the sheet's title names them — review 10 Dec item 6)
+    fms = sorted(m for m in used if lib.get(m, {}).get("kind") == "footing")
+    sms = sorted(m for m in used if lib.get(m, {}).get("kind") == "slab")
+    band = (6.5 + 5.5 * max(len(fms), len(sms), 1) + 14) if (fms or sms) else 0.0
     # the rows spread over the whole height (the original fills the sheet)
-    rh = max(hmax + 34, (y1 - y0 - 24) / max(nb + nc, 1))
+    rh = max(hmax + 34, (y1 - y0 - 24 - band) / max(nb + nc, 1))
     names = {"GB": "คานคอดิน", "B": "คานชั้นบน", "RB": "คานหลังคา", "BX": "คานยื่น"}
     for i, m in enumerate(beams):
         r, c = divmod(i, per)
@@ -2549,6 +2553,31 @@ def s_schedules_std(sh, E):
         sh.line((cxp - 22, yt - 11.8), (cxp + 24, yt - 11.8), "text", 0.4)
         sh.text((cxp + 1, yt - 17), "(ตอม่อ ฐานราก – พื้นชั้น 1)" if sp.get("kind") == "stump"
                 else "(เสา พื้นชั้น 1 – อะเส)", 2.6, "center")
+    if band:
+        yb = y0 + band + 2
+        if fms:
+            sh.text((bx0, yb), "ตารางฐานราก", 3.2, "left", "text", True)
+            rows = []
+            for m in fms:
+                sp = lib[m]
+                piles = int(sp.get("piles") or 0)
+                rows.append((m, f"{float(sp['w']):.2f}×{float(sp.get('l', sp['w'])):.2f}",
+                             f"{float(sp.get('t', 0)):.2f}", f"{float(sp.get('depth', 0) or 0):.2f}",
+                             str(sp.get("bars", "")),
+                             f"{piles} ต้น" if piles else ("ฐานร่วม" if sp.get("combined") else "ฐานแผ่"),
+                             str(sum(1 for f in E["footings"] if f["mark"] == m))))
+            D.table(sh, bx0, yb - 3, [("เบอร์", 14, "center"), ("กว้าง×ยาว (ม.)", 26, "center"),
+                                      ("หนา", 12, "center"), ("ลึก", 12, "center"),
+                                      ("เหล็กตะแกรง", 30, "center"), ("ชนิด / เข็ม", 20, "center"),
+                                      ("จำนวน", 13, "center")], rows, 2.1, 5.5, 6.5)
+        if sms:
+            sx = bx0 + 140
+            sh.text((sx, yb), "ตารางพื้น", 3.2, "left", "text", True)
+            rows = [(m, f"{float(lib[m].get('t', 0)):.2f}", str(lib[m].get("bars", "")),
+                     "วางบนดิน" if int(lib[m].get("ground") or 0) else "วางบนคาน") for m in sms]
+            D.table(sh, sx, yb - 3, [("เบอร์", 14, "center"), ("หนา (ม.)", 16, "center"),
+                                     ("เหล็กเสริม 2 ทาง", 34, "center"), ("ชนิด", 20, "center")],
+                    rows, 2.1, 5.5, 6.5)
     sh.scale = "1:20"
     return 20
 

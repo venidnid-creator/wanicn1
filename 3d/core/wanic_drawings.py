@@ -5453,12 +5453,21 @@ def s_rebar_details(sh, E):
             sh.text((sx + b * ks + 1.5, Y + h * ks / 2), st_bar, 1.6, "left")
             sh.text((sx + b * ks / 2, Y - 9), f"รูปตัด {lab}", 2.2, "center", "text", True)
             _dim_h(sh, sx, sx + b * ks, Y + h * ks + 6, mm(b))
-    notes_block(sh, x1 - 120, y1 - 10, "หมายเหตุเหล็กเสริม", [
+    # the notes in the free corner right of the beam's sections — a combined footing's long section fills the
+    # top of the sheet (review 10 Dec: the notes lay over CF2)
+    nx, ny = x1 - 120, y1 - 10
+    if kinds:
+        b_ = kinds[0][1]
+        b, h = float(b_["b"]), float(b_["h"])
+        sx_end = x0 + 22 + (3.0 + 0.4) * (1000.0 / 30) + 25 + (b * 1000.0 / 15 + 32) + b * 1000.0 / 15 + 6
+        if sx_end + 4 <= x1 - 90:
+            nx, ny = max(sx_end + 4, x1 - 100), yb + max(h * 1000.0 / 15 + 6, (h + 0.4) * 1000.0 / 30 + 2)
+    notes_block(sh, nx, ny, "หมายเหตุเหล็กเสริม", [
         f"1. ระยะหุ้มคอนกรีต: ฐานราก 7.5 ซม. ตอม่อ {stump_cover_text(E)} เสา {col_cover_text(E)} คาน 3.0 ซม. พื้นภายใน 2.0 ซม. พื้นภายนอก/วางบนดิน 3.0 ซม.",
         "2. เหล็กปลอกงอขอ 135° ปลายยาว 6d ≥ 75 มม. ระยะแรกห่างผิวเสา 5 ซม.",
         f"3. ระยะทาบ: เหล็กข้ออ้อย {R.LAP_D.get(R.DB_GRADE, 36)}d เหล็กเส้นกลม {R.LAP_D['RB']}d (มีขอ) "
         "ไม่น้อยกว่า 30 ซม. ห้ามต่อทาบในตำแหน่งเดียวกันเกิน 50%",
-        "4. เหล็กเสริมตามมาตรฐาน มอก. 24 (SD40) และ มอก. 20 (SR24)"], width=74)     # inside the frame (S-07)
+        "4. เหล็กเสริมตามมาตรฐาน มอก. 24 (SD40) และ มอก. 20 (SR24)"], width=58 if nx > x1 - 101 else 74)     # inside the frame (S-07)
     caption(sh, ((x0 + x1) / 2, y0 + 4), "แบบขยายเหล็กเสริมฐานรากและคาน", "ตามระบุ")
     return True
 
