@@ -137,7 +137,7 @@ def test_every_change_is_symmetric_and_balanced():
             assert sp["b"] == sp["h"] and R.parse_bar(sp["main"]).n % 4 == 0, mark
         if sp.get("kind") == "beam":
             assert R.parse_bar(sp["top"]).d == R.parse_bar(sp["bot"]).d, mark
-        if sp.get("kind") == "footing" and int(sp.get("piles") or 0) not in (2, 3):   # 2-/3-pile caps are oblong
+        if sp.get("kind") == "footing" and int(sp.get("piles") or 0) not in (2, 3) and not sp.get("combined"):   # 2-/3-pile caps and CF are oblong
             assert sp["w"] == sp["l"], mark
     res = C.analyse(d)
     assert all(m.ok for m in res["members"])
