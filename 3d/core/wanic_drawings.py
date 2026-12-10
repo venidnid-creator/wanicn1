@@ -389,7 +389,7 @@ def axis_name(i: int) -> str:
 
 def s_cutting(sh, E):
     """สรุปตารางตัดเหล็ก (ข12): the bars to buy (10 m stock) and the list by member."""
-    from core import wanic_cutting as CT
+    from core import wanic_cutting as CT, wanic_rc as R
     x0, y0, x1, y1 = drawing_area()
     rows = CT.items(E)
     pl = CT.plans(rows)
@@ -417,7 +417,7 @@ def s_cutting(sh, E):
           lst[:44], 2.0, 4.6, 6.0)
     if len(lst) > 44:
         sh.text((xr, y0 + 20), f"… และอีก {len(lst) - 44} รายการ — ดูไฟล์ตารางตัดเหล็ก (.xlsx)", 2.2)
-    sh.text((x0 + 10, y0 + 12), "ทาบตาม มยผ. 1103-52: SD40 36d · SD30 30d · RB 40d (งอขอ) ไม่น้อยกว่า 0.30 ม. · ขอ 90 องศา 12d · ปลอกขอ 135 องศา 6d ไม่น้อยกว่า 75 มม. · "
+    sh.text((x0 + 10, y0 + 12), "ทาบ: " + R.lap_short() + " · ขอ 90 องศา 12d · ปลอกขอ 135 องศา 6d ไม่น้อยกว่า 75 มม. · "
             "ตัดแบบ first-fit decreasing", 2.2)
 
 
@@ -1572,14 +1572,30 @@ def a_site(sh, E, info):
     _site_outfall(sh, v, E)
     _site_carport(sh, v, E)
     cx_ = [lot[0], cb[0] if cb and cb[0] < bx[0] else bx[0]]
-    dim_chain(sh, v, cx_ + ([cb[2], bx[0]] if cb and cb[0] < bx[0] else []), bx[1] + (bx[3] - bx[1]) / 2, "x")
+    dim_chain(sh, v, cx_ + ([cb[2], bx[0]] if cb and cb[0] < bx[0] else []), bx[1] + (bx[3] - bx[1]) * 0.3, "x")
     dim_chain(sh, v, [bx[2]] + ([cb[0], cb[2]] if cb and cb[0] > bx[2] else []) + [lot[2]],
-              bx[1] + (bx[3] - bx[1]) / 2, "x")
-    dim_chain(sh, v, [lot[1], bx[1]], bx[0] + (bx[2] - bx[0]) / 2, "y")
-    dim_chain(sh, v, [bx[3], lot[3]], bx[0] + (bx[2] - bx[0]) / 2, "y")
+              bx[1] + (bx[3] - bx[1]) * 0.3, "x")
+    dim_chain(sh, v, [lot[1], bx[1]], bx[0] + (bx[2] - bx[0]) * 0.3, "y")
+    dim_chain(sh, v, [bx[3], lot[3]], bx[0] + (bx[2] - bx[0]) * 0.3, "y")
+    # the building's and the lot's overall sizes, the levels, the open space (10 Dec review: none shown)
+    dim_chain(sh, v, [bx[0], bx[2]], bx[3] + min(1.2, set_back / 2), "x")
+    dim_chain(sh, v, [bx[1], bx[3]], bx[2] + min(1.2, set_back / 2), "y")
+    dim_chain(sh, v, [lot[0], lot[2]], lot[3] + 0.9, "x")
+    dim_chain(sh, v, [lot[1], lot[3]], lot[0] - 0.9, "y")
     c = v((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2)
     sh.text(c, "อาคาร", 3.0, "center", "text", True)
-    sh.text(v((lot[0] + lot[2]) / 2, lot[1] + 0.6), "ทางเข้า / ถนนสาธารณะ", 2.6,
+    gl_ = float(E.get("GL", 0.0) or 0.0)
+    masked_text(sh, (c[0], c[1] - 4.5), "ระดับพื้นชั้น 1 ±0.00", 2.2)
+    sh.text(v(lot[0], lot[1] - 1.8), f"ระดับดินเดิม {'+' if gl_ >= 0 else '−'}{abs(gl_):.2f} ม. "
+            "(อ้างอิงระดับพื้นชั้น 1 ±0.00)", 2.0, "left")
+    a_lot = (lot[2] - lot[0]) * (lot[3] - lot[1])
+    a_bld = sum(float(r["w"]) * float(r["d"]) for f in E["floors"][:1] for r in f["rooms"])
+    if cb is not None:
+        a_bld += (cb[2] - cb[0]) * (cb[3] - cb[1])
+    if a_lot > 0:
+        sh.text(v(lot[0], lot[1] - 2.6), f"ที่ดิน (สมมติ) {a_lot:,.2f} ตร.ม. · อาคารคลุมดิน {a_bld:,.2f} ตร.ม. · "
+                f"ที่ว่าง {(1 - a_bld / a_lot) * 100:.0f} % (ต้อง ≥ 30 %)", 2.0, "left")
+    sh.text(v(lot[0] + (lot[2] - lot[0]) * 0.55, lot[1] + 0.6), "ทางเข้า / ถนนสาธารณะ", 2.6,
             "center")
     north(sh, (x1 - 110, y1 - 15))
     caption(sh, ((x0 + x1 - 100) / 2, y0 + 8), "ผังบริเวณ", f"1:{sc}")
@@ -1592,7 +1608,8 @@ def a_site(sh, E, info):
         "4. ต้องมีที่ว่างไม่น้อยกว่า 30% ของพื้นที่ดิน (อาคารอยู่อาศัย)",
         "5. ระยะร่นจากถนนสาธารณะ ระดับดิน และการระบายน้ำ ให้เป็นไปตามกฎหมายควบคุม"
         "อาคารและข้อบัญญัติท้องถิ่น",
-        f"6. ระยะในแบบแสดงระยะร่นสมมติ {set_back:.2f} ม. รอบอาคาร",
+        f"6. ระยะในแบบแสดงระยะร่นสมมติ {set_back:.2f} ม. รอบอาคาร วัดจากแนวผนัง — ชายคายื่น {ov:.2f} ม. "
+        f"จึงห่างแนวเขต {max(set_back - ov, 0):.2f} ม. (ตรวจข้อบัญญัติท้องถิ่นเรื่องระยะชายคา)",
     ], 2.2, 50)
 
 
@@ -1829,20 +1846,140 @@ def a_floor(sh, E, k, codes, fcodes, sheets=None):
     return sc
 
 
+def _skin_planes(skin):
+    """(polygon xy, z(x, y)) of every roof face, for the hidden lines of the roof plan."""
+    out = []
+    for poly in skin:
+        if len(poly) < 3 or any(len(p) < 3 for p in poly):
+            continue
+        p0 = poly[0]
+        n = None
+        for i in range(1, len(poly) - 1):
+            ux, uy, uz = (poly[i][k] - p0[k] for k in range(3))
+            vx, vy, vz = (poly[i + 1][k] - p0[k] for k in range(3))
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            if abs(nz) > 1e-9:
+                n = (nx, ny, nz)
+                break
+        if n is None:                                  # a vertical face (a gable): hides nothing from above
+            continue
+        out.append(([(p[0], p[1]) for p in poly], n, p0))
+    return out
+
+
+def _in_poly(x, y, pts):
+    inside = False
+    j = len(pts) - 1
+    for i in range(len(pts)):
+        (xi, yi), (xj, yj) = pts[i], pts[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / ((yj - yi) or 1e-12) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _top(planes, x, y):
+    """(a, b, c) of the roof face on top at (x, y) — z = a·x + b·y + c — or None off the roof."""
+    best, bz = None, -1e9
+    for pts, (nx, ny, nz), p0 in planes:
+        if _in_poly(x, y, pts):
+            a_, b_ = -nx / nz, -ny / nz
+            c_ = p0[2] - a_ * p0[0] - b_ * p0[1]
+            z = a_ * x + b_ * y + c_
+            if z > bz:
+                best, bz = (a_, b_, c_), z
+    return best
+
+
+def visible_runs(planes, a, b, steps=None, crease=False):
+    """The parts of the 3-D segment a→b not under another roof face, seen from above (10 Dec review: the
+    roof plan of an L house drew each hip roof whole, one roof's eave running across the other)."""
+    if len(a) < 3 or len(b) < 3:
+        return [(a, b)]
+    L_ = math.hypot(b[0] - a[0], b[1] - a[1])
+    n = steps or max(int(L_ / 0.05), 2)
+
+    ux, uy = (b[0] - a[0]) / (L_ or 1.0), (b[1] - a[1]) / (L_ or 1.0)
+
+    def seen(t):
+        x, y, z = (a[k] + (b[k] - a[k]) * t for k in range(3))
+        for pts, (nx, ny, nz), p0 in planes:
+            zf = p0[2] - (nx * (x - p0[0]) + ny * (y - p0[1])) / nz
+            if zf > z + 0.02 and _in_poly(x, y, pts):
+                return False
+        if crease:                 # a seam between two pieces of one roof plane is no line on the plan
+            f1, f2 = _top(planes, x - uy * 0.03, y + ux * 0.03), _top(planes, x + uy * 0.03, y - ux * 0.03)
+            if f1 and f2 and all(abs(p_ - q_) < 1e-3 for p_, q_ in zip(f1[:2], f2[:2])) and \
+                    abs(f1[2] - f2[2]) < 0.01:
+                return False
+        return True
+    out, t0 = [], None
+    for i in range(n + 1):
+        t = i / n
+        if seen(t):
+            t0 = t if t0 is None else t0
+        elif t0 is not None:
+            out.append((t0, (i - 1) / n))
+            t0 = None
+    if t0 is not None:
+        out.append((t0, 1.0))
+
+    def at(t):
+        return tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
+    return [(at(t0), at(t1)) for t0, t1 in out if t1 - t0 > 1e-9]
+
+
 def a_roof(sh, E, L):
     v, sc = plan_view(sh, E, pad=3.2)
     draw_grid(sh, v, E, dims=True)
     s = E["settings"]
     if L:
+        planes = _skin_planes(L["skin"])
+
+        def seg(a, b, w, dash=False, crease=False):
+            for p, q in visible_runs(planes, a, b, crease=crease):
+                sh.line(v(p[0], p[1]), v(q[0], q[1]), "roof", w, dash)
         for poly in L["skin"]:
-            sh.poly([v(p[0], p[1]) for p in poly], "roof", 0.25)
+            for i in range(len(poly)):
+                seg(poly[i], poly[(i + 1) % len(poly)], 0.25, crease=True)
         for k in ("ridge", "hip"):
             for a, b in L[k]:
-                sh.line(v(a[0], a[1]), v(b[0], b[1]), "roof", 0.5)
+                seg(a, b, 0.5, crease=True)
         for a, b in L.get("valleys") or []:           # ตะเข้ราง
             sh.line(v(a[0], a[1]), v(b[0], b[1]), "roof", 0.5, True)
         for a, b in L.get("eave") or []:
-            sh.line(v(a[0], a[1]), v(b[0], b[1]), "roof", 0.5)
+            seg(a, b, 0.5)
+        # the ridge level on each ridge and the eaves' overhang from the grid (10 Dec review: neither shown)
+        done_z = set()
+        for a, b in L["ridge"]:
+            if len(a) < 3 or math.hypot(b[0] - a[0], b[1] - a[1]) < 0.3:
+                continue
+            zr = round(float(a[2]), 2)
+            if zr in done_z:
+                continue
+            done_z.add(zr)
+            m_ = v((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            if abs(b[0] - a[0]) >= abs(b[1] - a[1]) and abs(b[0] - a[0]) > 2.0:   # a long ridge along x: above it
+                sh.text((m_[0], m_[1] + 1.2), f"สันหลังคา +{zr:.2f}", 2.0, "center", "dim")
+            else:                                      # short or along y: a leader off it, clear of the hips
+                q_ = (m_[0] - 7.0, m_[1] + 7.0)
+                sh.line(m_, q_, "dim", 0.13)
+                masked_text(sh, (q_[0] - 0.5, q_[1] + 0.3), f"สันหลังคา +{zr:.2f}", 2.0, "right")
+        xs_g, ys_g = grids(E)
+        pts_e = [p_ for e_ in (L.get("eave") or []) for p_ in e_]
+        if xs_g and ys_g and pts_e:
+            ex0, ex1 = min(p_[0] for p_ in pts_e), max(p_[0] for p_ in pts_e)
+            ey0 = min(p_[1] for p_ in pts_e)
+            for xa, xb in ((ex0, xs_g[0]), (xs_g[-1], ex1)):       # under the roof, left and right
+                if xb - xa < 0.05:
+                    continue
+                pa, pb = v(xa, ey0), v(xb, ey0)
+                y_ = pa[1] - 6.0
+                sh.line((pa[0], y_), (pb[0], y_), "dim", 0.13)
+                for q_ in (pa, pb):
+                    sh.line((q_[0], y_ - 1.2), (q_[0], y_ + 1.2), "dim", 0.13)
+                    sh.line((q_[0] - 0.7, y_ - 0.7), (q_[0] + 0.7, y_ + 0.7), "dim", 0.25)
+                sh.text(((pa[0] + pb[0]) / 2, y_ - 3.0), f"{xb - xa:.2f}", 1.9, "center", "dim")
         for r in L["rects"]:
             cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
             for dx, dy in ((0, -1), (0, 1)):
@@ -2727,8 +2864,9 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
         if hi_z - lo_z > 0.3:
             STD.slope_angle(sh, P, min(ru), lo_z, float(s.get("pitch") or 0), 1, k)
             # the eaves' overhangs above the roof (as the standard) and the eave detail tag
-            wt = float(s.get("wall_t") or 0.1) / 2
-            for ue, uw in ((min(ru), grid_u[0] - wt), (max(ru), grid_u[-1] + wt)):
+            # from the grid line (the column axis), as the roof plan, the elevations and the eave detail
+            # give it (10 Dec review: the sections measured from the wall face — 0.55 against 0.60)
+            for ue, uw in ((min(ru), grid_u[0]), (max(ru), grid_u[-1])):
                 y = P(0, lo_z + 1.0)[1]
                 a_, b_ = sorted((P(ue, 0)[0], P(uw, 0)[0]))
                 sh.line((a_, y), (b_, y), "dim", 0.13)
@@ -3229,6 +3367,11 @@ def s_beams(sh, E, lvl):
             c = v(cx, cy)
             sh.circle(c, 4, "struct", 0.25)
             sh.text((c[0], c[1] - 1.1), sl["mark"], 2.6, "center", "struct", True)
+            dr = float(sl.get("drop") or 0.0)
+            if dr > 1e-6:                                         # a wet room set down (10 Dec review: S-03)
+                zt = float(sl["z"]) - dr
+                sh.text((c[0], c[1] - 6.2), f"ลดระดับ {dr * 100:.0f} ซม. ({'+' if zt >= 0 else '−'}{abs(zt):.2f})",
+                        2.0, "center", "struct")
         for hx0, hy0, hx1, hy1 in holes:
             sh.rect(*v(hx0, hy0), *v(hx1, hy1), "struct", 0.3)
             crossed(hx0, hy0, hx1, hy1, "ช่องบันได")
@@ -5220,7 +5363,7 @@ def s_rebar_details(sh, E):
                 f"รูปขยายคาน {', '.join(marks)} {b:.2f}×{h:.2f} ม. 1:30", 2.8, "center",
                 "text", True)
         sh.text((bx0 + (cw + span / 2) * kb, Y - 17),
-                "ต่อทาบเหล็กบนช่วงกลางคาน เหล็กล่างที่หัวเสา ระยะทาบ 36d (SD40) / 40d (RB) ตาม มยผ. 1103-52",
+                "ต่อทาบเหล็กบนช่วงกลางคาน เหล็กล่างที่หัวเสา ระยะทาบ " + R.lap_short(),
                 1.8, "center")
         for cxm, lab in ((cw + 0.6, "A"), (cw + span / 2, "B")):
             xx = bx0 + cxm * kb
@@ -5857,6 +6000,9 @@ def g_contents(sh, E, info, sheets, boq):
     sh.fill([(cx - 50, H_ - 57), (cx + 50, H_ - 57), (cx + 50, H_ - 49), (cx - 50, H_ - 49)],
             "hatch", 0.85)
     sh.text((cx, H_ - 55), sub, 3.6, "center", "title", True)
+    # the «/ N» of every title block counts the drawings only (10 Dec review: «/59» on a 61-page file)
+    sh.text((cx, H_ - 64), f"แบบ {len(sheets)} แผ่น (ไม่นับปกและสารบัญ)"
+            + (f" · ประมาณราคา {len(boq)} แผ่น" if boq else ""), 2.8, "center", "text")
     cols = [(m + 30, m + 175), (cx + 15, W - m - 30)]
     left = [g for g in ("A", "S", "SN", "EE", "M") if any(s.group == g for s in sheets)]
     y = H_ - 78

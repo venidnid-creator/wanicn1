@@ -2672,7 +2672,7 @@ def _analyse(data) -> dict:
               for f in E["footings"] if not f.get("nodes")}
     for a, b2 in CF.pairs(single)[0]:
         out.append(Member("footing", f"ฐานรากซ้อนกัน ({a[0]:.2f}, {a[1]:.2f}) กับ ({b2[0]:.2f}, {b2[1]:.2f})",
-                          "ฐานเดี่ยวสองฐานซ้อนกัน / ห่างไม่ถึง 10 ซม.", "ต้องเป็นฐานรากร่วม", 1.5,
+                          f"ฐานเดี่ยวสองฐานซ้อนกัน / ห่างไม่เกิน {CF.GAP * 100:.0f} ซม.", "ต้องเป็นฐานรากร่วม", 1.5,
                           "กด «แก้ไขให้ผ่าน» เพื่อออกแบบฐานรากร่วม (CF)"))
     # footings under the free columns that stand on the ground (mark F1)
     grid_feet = {(round(f["x"], 3), round(f["y"], 3)) for f in E["footings"]}

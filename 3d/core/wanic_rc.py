@@ -231,6 +231,19 @@ def lap_length(bar: Bar, grade: str = None) -> float:
     return max(k * bar.d / 1000.0, 0.30)
 
 
+def lap_short() -> str:
+    """The lap rule in one line for tables and details: «SD40 36d · RB 52d (งอขอ) ≥ 0.30 ม.» (10 Dec review: the
+    sheets said RB 40d while the cutting list cut 52d — every text now reads LAP_D)."""
+    return (f"{DB_GRADE} {LAP_D.get(DB_GRADE, 36)}d · RB {LAP_D['RB']}d (งอขอ) ≥ 0.30 ม.")
+
+
+def cover_text() -> str:
+    """The covers as the drawings use them (COVER) — one text for the calc book and the general notes."""
+    c = {k: v * 100 for k, v in COVER.items()}
+    return (f"คาน {c['beam']:g} ซม. · เสา {c['column']:g} ซม. · ตอม่อ {c['stump']:g} ซม. · พื้นภายใน {c['slab']:g} ซม. · "
+            f"พื้นภายนอก/วางบนดิน {c['slab_ext']:g} ซม. · ฐานราก {c['footing']:g} ซม.")
+
+
 def lap_text() -> str:
     """The lap rule as the notes print it — the same numbers ``lap_length`` uses (one source)."""
     k = LAP_D.get(DB_GRADE, 36)

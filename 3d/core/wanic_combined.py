@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import math
 
-GAP = 0.10                     # clear distance below which two footings are combined, m
+GAP = 0.30                     # clear distance up to which two footings are combined, m (10 Dec review: two
+#                                footings 10 cm apart cannot be dug and formed apart — one combined footing)
 COVER = 0.075                  # to the bar centre, m
 BAR_AREA = 1.131               # DB12, cm²
 STEP = 0.05
@@ -31,8 +32,8 @@ def _up(v, step=STEP):
 
 def overlap(p1, s1, p2, s2) -> bool:
     """Two footings (centre, (w, l)) closer than GAP clear."""
-    return abs(p1[0] - p2[0]) < (s1[0] + s2[0]) / 2 + GAP and \
-        abs(p1[1] - p2[1]) < (s1[1] + s2[1]) / 2 + GAP
+    return abs(p1[0] - p2[0]) < (s1[0] + s2[0]) / 2 + GAP + 1e-9 and \
+        abs(p1[1] - p2[1]) < (s1[1] + s2[1]) / 2 + GAP + 1e-9
 
 
 def pairs(sq: dict) -> tuple:

@@ -169,13 +169,19 @@ def tributary(nodes, rooms) -> dict:
         right = (xs[i + 1] - x) / 2 if i < len(xs) - 1 else 0.0
         down = (y - ys[j - 1]) / 2 if j > 0 else 0.0
         up = (ys[j + 1] - y) / 2 if j < len(ys) - 1 else 0.0
-        a = 0.0
+        a = full = 0.0
         for dx, sx in ((left, -1), (right, 1)):
             for dy, sy in ((down, -1), (up, 1)):
-                if dx > 0 and dy > 0 and inside(x + sx * dx / 2, y + sy * dy / 2):
-                    a += dx * dy
-        out[(x, y)] = a
-    return out
+                if dx > 0 and dy > 0:
+                    full += dx * dy
+                    if inside(x + sx * dx / 2, y + sy * dy / 2):
+                        a += dx * dy
+        out[(x, y)] = (a, full)
+    # rooms that do not cover the column grid (a drawn plan whose rooms stop at the wall faces, a roof
+    # level with no slab) gave «A 0.00» on every column (10 Dec review): then the plain half-way areas
+    if not any(a for a, _f in out.values()):
+        return {k: f for k, (_a, f) in out.items()}
+    return {k: a for k, (a, _f) in out.items()}
 
 
 def _arrow(p, at: QPointF, mm, color):

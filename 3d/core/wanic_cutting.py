@@ -297,7 +297,7 @@ def write_xlsx(E, path) -> dict:
         kg += w
         s3.add([p.size, p.bars, round(p.used, 2), round(p.waste_pct, 1), round(w, 1), p.pieces])
     s3.add(["รวม", sum(p.bars for p in pl), "", "", round(kg, 1), ""])
-    s3.add(["ตัดจากเหล็กเส้นยาว 10 ม. แบบ first-fit decreasing · ทาบตาม มยผ. 1103-52: SD40 36d / SD30 30d / RB 40d (งอขอ) ≥ 0.30 ม. · "
+    s3.add(["ตัดจากเหล็กเส้นยาว 10 ม. แบบ first-fit decreasing · ทาบ " + R.lap_short() + " · "
             "ขอ 90° 12d · ปลอก 135° 6d ≥ 75 มม.", "", "", "", "", ""])
     Path(path).write_bytes(_xlsx([s1, s2, s3]))
     return {"items": len(rows), "bars": sum(p.bars for p in pl), "kg": kg}
