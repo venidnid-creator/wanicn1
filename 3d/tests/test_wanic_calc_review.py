@@ -302,7 +302,11 @@ def test_lean_to_chain_purlin_rafter_wall_plate():
     names = [m.name for m in C.analyse(d)["members"] if m.group == "roof"]
     assert any(n.startswith("แป") for n in names) and any(n.startswith("จันทัน") for n in names)
     assert any(n.startswith("อเส") for n in names)
-    assert not any(n.startswith(("อกไก่", "ดั้ง", "ตะเฆ่")) for n in names)
+    assert not any(n.startswith(("อกไก่", "ตะเฆ่", "คานรับดั้ง", "ค้ำยัน")) for n in names)
+    # the 3-D's lean-to frame (a tie, the post at the high wall, the strut half way) is designed too
+    mem = [m for m in C.analyse(d)["members"] if m.group == "roof"]
+    assert any(m.name.startswith("ขื่อ") for m in mem)
+    assert all("ผนังสูง" in m.note for m in mem if m.name.startswith("ดั้ง"))
     plate = next(m for m in C.analyse(d)["members"] if m.name.startswith("อเส"))
     assert "แรงจุดจากจันทัน" in plate.demand
 

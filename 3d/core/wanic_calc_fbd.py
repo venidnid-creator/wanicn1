@@ -123,14 +123,14 @@ def panel(bk, x0, y0, w, h, res, title: str, note: str = "") -> None:
             _fbd(bk, X, base, res, sup, R)
         elif k == 1:                                  # + shear up
             base = (top + rh * 0.58) * mm
-            _curve(bk, X, base, rh * 0.30 * mm, res.xs, res.V, BLUE, 1, "V")
+            _curve(bk, X, base, rh * 0.30 * mm, res.xs, res.V, BLUE, 1, "V", ymin=top + 5)
         elif k == 2:                                  # + (sagging) moment drawn on the tension side, below
             base = (top + rh * 0.45) * mm
-            _curve(bk, X, base, rh * 0.32 * mm, res.xs, res.M, RED, -1, "M")
+            _curve(bk, X, base, rh * 0.32 * mm, res.xs, res.M, RED, -1, "M", ymin=top + 5)
         else:
             base = (top + rh * 0.45) * mm
             v = _deflected(res)
-            _curve(bk, X, base, rh * 0.30 * mm, res.xs, v, GREEN, 1, "δ", fill=False)
+            _curve(bk, X, base, rh * 0.30 * mm, res.xs, v, GREEN, 1, "δ", fill=False, ymin=top + 5)
             # inflection points (M changes sign) — where the shape turns over
             for i in range(1, len(res.M)):
                 a, b = res.M[i - 1], res.M[i]
@@ -190,7 +190,8 @@ def _fbd(bk, X, base, res, sup, R):
         bk.text(lab_x, base / mm + 8.2 + lvl * 4.4, 22, 4.4, f"R{i + 1} {r:,.0f}", 4.2, BLUE, Qt.AlignCenter)
 
 
-def _curve(bk, X, base, amp, xs, vals, col, sgn, sym, fill=True):
+def _curve(bk, X, base, amp, xs, vals, col, sgn, sym, fill=True, ymin=-1e9):
+    """``ymin`` (mm): no value label above it — the row's own caption sits there."""
     mm, p = bk.mm, bk.p
     big = max([abs(v) for v in vals] + [1e-9])
     sc = amp / big
@@ -209,7 +210,7 @@ def _curve(bk, X, base, amp, xs, vals, col, sgn, sym, fill=True):
     if sym == "δ":
         i = max(range(len(vals)), key=lambda j: abs(vals[j]))
         bk.text(min(max(pts[i].x() / mm - 22, X(xs[0]) / mm + 2), X(xs[-1]) / mm - 46),
-                pts[i].y() / mm + (0.6 if vals[i] < 0 else -5.4), 44, 4.6,
+                max(pts[i].y() / mm + (0.6 if vals[i] < 0 else -5.4), ymin), 44, 4.6,
                 f"โก่งมากสุดที่ x = {xs[i]:.2f} ม.", 4.2, col, Qt.AlignCenter)
         return
     for i in {max(range(len(vals)), key=lambda j: vals[j]), min(range(len(vals)), key=lambda j: vals[j])}:
@@ -217,7 +218,7 @@ def _curve(bk, X, base, amp, xs, vals, col, sgn, sym, fill=True):
             continue
         up = (-sgn * vals[i]) < 0
         xl = min(max(pts[i].x() / mm - 15, X(xs[0]) / mm + 2), X(xs[-1]) / mm - 32)
-        bk.text(xl, pts[i].y() / mm + (-5.2 if up else 0.6), 30, 4.6,
+        bk.text(xl, max(pts[i].y() / mm + (-5.2 if up else 0.6), ymin), 30, 4.6,
                 f"{sym} = {vals[i]:,.0f}", 4.3, col, Qt.AlignCenter)
 
 

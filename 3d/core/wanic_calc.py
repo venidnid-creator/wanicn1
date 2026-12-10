@@ -1344,6 +1344,12 @@ def roof_checks(data, b_, out):
         if key == "rafter":
             # wall plate → strut (half way) → ridge: the longer of the two bays
             span = (run / 2) / cosp if s.get("struts", True) else run / cosp
+            if shed:
+                # a lean-to's rafter runs wall plate to wall plate; the strut at mid width (when the 3-D has
+                # one) holds it on the tie below, the two sharing the load by stiffness (_shed_frame)
+                span = run / cosp
+                a_ = shed_share(s, b_, run, pitch)
+                red_m, red_d = 1 - 1.25 * a_, 1 - a_
         w = q_slope * trib + sec["kg_m"]                       # kg/m along the member (service), gravity
         chain[key] = (w, span, trib)
         # the gravity load split on the slope (ตรวจรายการคำนวณตัวอย่าง 9 Dec): w·cosθ across the slope
@@ -1360,13 +1366,18 @@ def roof_checks(data, b_, out):
         capy = fb * 1e4 * sec.get("Sy", sec["S"])
         weak = key == "purlin"
         My = wt * span * span / 8 if weak else 0.0
-        r_g = (wn * span * span / 8) / cap + (My / capy if capy and weak else 0.0)
-        r_w = ((wn_w * span * span / 8) / cap + (My / capy if capy and weak else 0.0)) / (4.0 / 3.0)
+        rm_, rd_ = (red_m, red_d) if (shed and key == "rafter") else (1.0, 1.0)
+        r_g = (wn * span * span / 8 * rm_) / cap + (My / capy if capy and weak else 0.0)
+        r_w = ((wn_w * span * span / 8 * rm_) / cap + (My / capy if capy and weak else 0.0)) / (4.0 / 3.0)
         w_gov = wn_w if r_w > r_g else wn
-        res = _simple(span, w_gov)
+        if rm_ < 1.0:
+            # the strut's push up at mid span, 5/8·wL·α (α the tie's share of the stiffness)
+            res = solve_beam([Span(span, w_gov, P=[(span / 2, -(1.0 - rd_) * 0.625 * w_gov * span)])])
+        else:
+            res = _simple(span, w_gov)
         M = res.Mmax
         Ei = b_["e_timber"] if sec["timber"] else E
-        defl = 5 * wn_w * span ** 4 / (384 * Ei * 1e4 * sec["I"]) if sec["I"] else 1e9
+        defl = 5 * wn_w * span ** 4 / (384 * Ei * 1e4 * sec["I"]) * rd_ if sec["I"] else 1e9
         dv_ = defl_div(b_, key)
         lim = span / dv_
         r_m = max(r_g, r_w) if cap else 9.9
@@ -1400,6 +1411,7 @@ def roof_checks(data, b_, out):
     if shed:
         # a lean-to has no ridge, no hips and no king posts: the roof's area is all that is left
         _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, 0.0, 4.0, 1, area_only=True)
+        _shed_frame(b_, out, s, run, q_slope / cosp, pitch)
         return q_slope / cosp
     # ridge and wall plate: they carry the rafters between the trusses
     sec = section(s["ridge"])
@@ -1606,6 +1618,195 @@ def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, tru
                           f"Pa = Fa·A = {cap:,.0f} กก. · KL/r = {KLr:.0f} (≤ 200)", r,
                           f"Fa ตาม AISC ASD ที่ KL/r {KLr:.0f}" + (" · อกไก่วางคู่" if nd == 2 else ""),
                           qty=P, qty_unit="กก."))
+        _truss_webs(b_, out, s, half, rise, q_plan, cosp, P, truss, struts)
+
+
+def _axial_cap(sec, L, b_):
+    """(Pa, KL/r) of a member in compression, length L (m) — AISC ASD Fa (steel) / 0.6 Fb (timber)."""
+    r_min = math.sqrt(sec.get("Iy", sec["I"]) / sec["A"]) * 100 if sec["A"] else 1.0
+    KLr = L * 100 / max(r_min, 1e-3)
+    Fa = b_["fb_timber"] * 0.6 if sec["timber"] else _aisc_fa(KLr, b_["fy_steel"], b_["e_steel"])
+    return Fa * sec["A"] * 1e4, KLr
+
+
+def truss2d(nodes, members, fixed, loads) -> list:
+    """A pin-jointed plane truss by the stiffness method: ``nodes`` [(x, z)], ``members`` [(i, j, EA)],
+    ``fixed`` the restrained dof indices (2·node + 0 x / 1 z), ``loads`` {dof: kg}. Returns each
+    member's axial force, kg (tension +)."""
+    n = 2 * len(nodes)
+    K = [[0.0] * n for _ in range(n)]
+    geo = []
+    for a, b, EA in members:
+        (xa, za), (xb, zb) = nodes[a], nodes[b]
+        L = math.hypot(xb - xa, zb - za)
+        c, s_ = (xb - xa) / L, (zb - za) / L
+        k = EA / L
+        geo.append((a, b, c, s_, k))
+        dofs = (2 * a, 2 * a + 1, 2 * b, 2 * b + 1)
+        v = (-c, -s_, c, s_)
+        for p_ in range(4):
+            for q_ in range(4):
+                K[dofs[p_]][dofs[q_]] += k * v[p_] * v[q_]
+    free = [d for d in range(n) if d not in fixed]
+    A = [[K[r][c_] for c_ in free] + [float(loads.get(r, 0.0))] for r in free]
+    m = len(free)
+    for col in range(m):                                   # Gaussian elimination, partial pivoting
+        piv = max(range(col, m), key=lambda r: abs(A[r][col]))
+        A[col], A[piv] = A[piv], A[col]
+        if abs(A[col][col]) < 1e-12:
+            continue
+        for r in range(m):
+            if r != col and A[r][col]:
+                f = A[r][col] / A[col][col]
+                A[r] = [x - f * y for x, y in zip(A[r], A[col])]
+    u = [0.0] * n
+    for k_, d in enumerate(free):
+        u[d] = A[k_][m] / A[k_][k_] if abs(A[k_][k_]) > 1e-12 else 0.0
+    return [k * ((u[2 * b] - u[2 * a]) * c + (u[2 * b + 1] - u[2 * a + 1]) * s_) for a, b, c, s_, k in geo]
+
+
+def _truss_webs(b_, out, s, half, rise, q_plan, cosp, P_post, truss, struts):
+    """ขื่อ คานรับดั้ง ตุ๊กตา ค้ำยัน — the king-post truss the 3-D draws under the ridge (owner 10 Dec «ทุกทรงหลังคา
+    จะต้องไม่มีวัสดุที่ไม่เกี่ยวข้อง อยู่ในโมเดล»: every member in the model is designed, none «ยังไม่ได้ใช้»).
+
+    The truss as the 3-D builds it (wanic_building._roof_rect): the tie wall to wall, the post at mid span
+    from the tie to the ridge, a strut (ตุ๊กตา) at each quarter point up to the rafter half way, a brace
+    (ค้ำยัน) from the post's foot to each strut's head — solved as a pin-jointed plane truss
+    (:func:`truss2d`, the stiffness method) under the ridge's load on the apex and the rafter's middle
+    support on each strut head. Each member is then checked for its own force: the tie in tension plus
+    its own weight over a panel, the struts and braces in compression (AISC ASD Fa, KL/r ≤ 200)."""
+    L_t = 2 * half
+    if L_t < 1.0 or rise < 0.3:
+        return
+    E = b_["e_steel"]
+    fy = b_["fy_steel"]
+    name_t = s.get("tiebeam") or s.get("ridge") or "C 150×65×20×3.2"
+    name_s = s.get("strut") or s.get("post") or "C 100×50×20×2.3"
+    name_r = s.get("rafter") or "C 150×65×20×3.2"
+    name_p = s.get("post") or "C 100×50×20×2.3"
+    st, ss, sr, sp_ = section(name_t), section(name_s), section(name_r), section(name_p)
+    has_webs = bool(struts) and half > 1.2 and rise > 0.7
+    sp_r = float(s.get("rafter_sp") or 1.0)
+    R_mid = 1.25 * q_plan * sp_r * (half / 2)            # the in-plane rafter's middle support
+    nodes = [(0.0, 0.0), (L_t / 4, 0.0), (L_t / 2, 0.0), (3 * L_t / 4, 0.0), (L_t, 0.0),
+             (L_t / 4, rise / 2), (L_t / 2, rise), (3 * L_t / 4, rise / 2)]
+
+    def ea(sec):
+        return (b_["e_timber"] if sec["timber"] else E) * 1e4 * max(sec["A"], 1e-6)
+    mem = [(0, 1, ea(st)), (1, 2, ea(st)), (2, 3, ea(st)), (3, 4, ea(st)),
+           (0, 5, ea(sr)), (5, 6, ea(sr)), (6, 7, ea(sr)), (7, 4, ea(sr)), (2, 6, ea(sp_))]
+    if has_webs:
+        mem += [(1, 5, ea(ss)), (3, 7, ea(ss)), (2, 5, ea(ss)), (2, 7, ea(ss))]
+    loads = {2 * 6 + 1: -P_post}
+    if has_webs:
+        loads.update({2 * 5 + 1: -R_mid, 2 * 7 + 1: -R_mid})
+    N = truss2d(nodes, mem, {0, 1, 9}, loads)
+    # ขื่อ: tension + its own weight over one panel (L/4)
+    Nt = max(N[0:4])
+    Lp = L_t / 4
+    ft = (b_["fb_timber"] if st["timber"] else 0.60 * fy)
+    fb = ft
+    M_t = st["kg_m"] * Lp ** 2 / 8
+    r_t = (max(Nt, 0.0) / (ft * st["A"] * 1e4) if st["A"] else 9.9) + (M_t / (fb * 1e4 * st["S"]) if st["S"] else 0.0)
+    Nc_t = -min(N[0:4])
+    if Nc_t > 1e-6:                                      # a tie in compression (a load case that pushes it)
+        cap_c, _klr = _axial_cap(st, Lp, b_)
+        r_t = max(r_t, Nc_t / cap_c if cap_c else 9.9)
+    out.append(Member("roof", f"ขื่อ {name_t}",
+                      f"แรงดึง T = {Nt:,.0f} กก. (โครงถักวิเคราะห์แบบข้อหมุน) + M น้ำหนักตัวเอง {M_t:,.1f} กก.-ม. "
+                      f"(ช่วงแผง {Lp:.2f} ม.)",
+                      f"Ta = 0.60Fy·A = {ft * st['A'] * 1e4:,.0f} กก. · Ma = Fb·S = {fb * 1e4 * st['S']:,.0f} กก.-ม.",
+                      r_t, f"ยาว {L_t:.2f} ม. · T/Ta + M/Ma ≤ 1", _simple(Lp, st["kg_m"]), qty=Nt, qty_unit="กก."))
+    # คานรับดั้ง: a seat along the ridge on the ties, the posts over the ties — its own weight between the
+    # ties, the post's load passing straight through (bearing / shear of the web)
+    M_r = st["kg_m"] * truss ** 2 / 8
+    Va = 0.40 * fy * st.get("Aw", st["A"] / 2) * 1e4 if not st["timber"] else b_["fb_timber"] * 0.1 * st["A"] * 1e4
+    r_r = max(M_r / (fb * 1e4 * st["S"]) if st["S"] else 9.9, P_post / Va if Va else 9.9)
+    out.append(Member("roof", f"คานรับดั้ง {name_t}",
+                      f"P ดั้ง {P_post:,.0f} กก. ลงตรงขื่อ · M น้ำหนักตัวเอง {M_r:,.1f} กก.-ม. (ช่วง {truss:.2f} ม.)",
+                      f"Va = 0.40Fy·Aw = {Va:,.0f} กก. · Ma = {fb * 1e4 * st['S']:,.0f} กก.-ม.", r_r,
+                      "ดั้งตั้งตรงแนวขื่อ — คานเป็นที่รองดั้ง", _simple(truss, st["kg_m"]), qty=P_post, qty_unit="กก."))
+    if not has_webs:
+        return
+    for idx, th, L_ in ((range(9, 11), "ตุ๊กตา", rise / 2), (range(11, 13), "ค้ำยัน", math.hypot(L_t / 4, rise / 2))):
+        F = [N[k] for k in idx]
+        Nc = max(0.0, -min(F))
+        Nt_ = max(0.0, max(F))
+        cap_c, klr = _axial_cap(ss, L_, b_)
+        cap_t = (b_["fb_timber"] if ss["timber"] else 0.60 * fy) * ss["A"] * 1e4
+        # the slenderness limit counts too (KL/r ≤ 200): a zero-force member still has to be stiff enough
+        r_ = max(Nc / cap_c if cap_c else 9.9, Nt_ / cap_t if cap_t else 0.0, klr / 200)
+        if max(Nc, Nt_) < 1.0:
+            what = "แรงเป็นศูนย์ตามโครงถักข้อหมุน — ชิ้นส่วนยึดรั้ง ลดช่วงขื่อ/จันทัน"
+        else:
+            what = f"แรงอัด C = {Nc:,.0f} กก." if Nc >= Nt_ else f"แรงดึง T = {Nt_:,.0f} กก."
+        out.append(Member("roof", f"{th} {name_s}", f"{what} · ยาว {L_:.2f} ม.",
+                          f"Pa = Fa·A = {cap_c:,.0f} กก. · KL/r = {klr:.0f} (≤ 200)", r_,
+                          f"โครงถักข้อหมุน: แรงอกไก่ {P_post:,.0f} กก. ที่ยอด + จันทันกึ่งกลาง {R_mid:,.0f} กก. ×2",
+                          qty=max(Nc, Nt_), qty_unit="กก."))
+
+
+def shed_share(s, b_, run, pitch) -> float:
+    """α — the tie's share of a lean-to rafter's mid-span load through the strut (0 when the 3-D has no
+    strut: the rafter's middle less than 0.3 m above the tie). Deflection compatibility of the rafter and
+    the tie, both spanning the full run: P = 5/8·wL·α, α = EIt / (EIr + EIt)."""
+    if run * math.tan(pitch) / 2 <= 0.3 or not s.get("struts", True):
+        return 0.0
+    sr = section(s.get("rafter") or "C 150×65×20×3.2")
+    st = section(s.get("tiebeam") or s.get("ridge") or "C 150×65×20×3.2")
+    kr = (b_["e_timber"] if sr["timber"] else b_["e_steel"]) * sr["I"]
+    kt = (b_["e_timber"] if st["timber"] else b_["e_steel"]) * st["I"]
+    return kt / (kr + kt) if kr + kt > 0 else 0.0
+
+
+def _shed_frame(b_, out, s, run, q_plan, pitch):
+    """The lean-to's frame at each grid line (owner 10 Dec «ทุกทรงหลังคา จะต้องไม่มีวัสดุที่ไม่เกี่ยวข้อง»), as the 3-D
+    builds it (wanic_building._roof_shed): a tie (ขื่อ) wall plate to wall plate, a post (ดั้ง) on it at the
+    high wall up to the rafter, a strut (ตุ๊กตา) at mid width under the rafter. The rafter is then a beam of
+    beam on the walls held at mid span by the strut, which shares the load with the tie below by their
+    stiffness (deflection compatibility); the tie is a beam on the two walls with the strut's load at mid
+    span plus its own weight."""
+    rise = run * math.tan(pitch)
+    if run < 1.0 or rise < 0.2:
+        return
+    fy = b_["fy_steel"]
+    name_t = s.get("tiebeam") or s.get("ridge") or "C 150×65×20×3.2"
+    name_p = s.get("post") or "C 100×50×20×2.3"
+    name_s = s.get("strut") or name_p
+    st, sp_, ss = section(name_t), section(name_p), section(name_s)
+    sp_r = float(s.get("rafter_sp") or 1.0)
+    w = q_plan * sp_r                                     # kg/m of plan along a rafter
+    l_ = run / 2
+    # the strut ties the rafter's middle to the tie's: the two beams (both run wall to wall) share the
+    # load by stiffness — the rafter's mid-span sag under w less P equals the tie's under P,
+    # 5wL⁴/384EIr − PL³/48EIr = PL³/48EIt → P = 5/8·wL · EIt/(EIr + EIt)
+    a_ = shed_share(s, b_, run, pitch)
+    strut_on = a_ > 0
+    R_mid = 0.625 * w * run * a_
+    R_end = w * run / 2 - R_mid / 2
+    fb = b_["fb_timber"] if st["timber"] else 0.60 * fy
+    # ขื่อ: the strut's load at mid span + its own weight, a beam on the two walls
+    res = solve_beam([Span(run, st["kg_m"], P=[(run / 2, R_mid)] if R_mid else [])])
+    Ma = fb * 1e4 * st["S"]
+    E = b_["e_timber"] if st["timber"] else b_["e_steel"]
+    dl = (R_mid * (run * 100) ** 3 / (48 * E * st["I"] * 1e8) if st["I"] else 0.0) + \
+        (5 * st["kg_m"] / 100 * (run * 100) ** 4 / (384 * E * st["I"] * 1e8) if st["I"] else 0.0)
+    r_t = max(res.Mmax / Ma if Ma else 9.9, dl / (run * 100 / 360))
+    out.append(Member("roof", f"ขื่อ {name_t}",
+                      f"P ตุ๊กตา {R_mid:,.0f} กก. กลางช่วง + น้ำหนักตัวเอง · M = {res.Mmax:,.1f} กก.-ม. · "
+                      f"โก่ง {dl:.2f} ซม.",
+                      f"Ma = Fb·S = {Ma:,.0f} กก.-ม. · L/360 = {run * 100 / 360:.2f} ซม.", r_t,
+                      f"เพิงหมาแหงน: ขื่อพาดผนังถึงผนัง {run:.2f} ม.", res, qty=R_mid, qty_unit="กก."))
+    for nm, sec, L_, P_, th in ((name_p, sp_, rise, R_end, "ดั้ง"), (name_s, ss, rise / 2, R_mid, "ตุ๊กตา")):
+        if th == "ตุ๊กตา" and not strut_on:
+            continue
+        cap, klr = _axial_cap(sec, L_, b_)
+        r_ = max(P_ / cap if cap else 9.9, klr / 200)
+        out.append(Member("roof", f"{th} {nm}",
+                          f"P = {P_:,.0f} กก. (จันทันพาด {run:.2f} ม. ร่วมกับขื่อตามความแข็ง EI) · สูง {L_:.2f} ม.",
+                          f"Pa = Fa·A = {cap:,.0f} กก. · KL/r = {klr:.0f} (≤ 200)", r_,
+                          ("เสารับจันทันที่ผนังสูง" if th == "ดั้ง" else "รับจันทันกึ่งกลาง ถ่ายลงขื่อ")
+                          + f" · w = {w:,.1f} กก./ม.", qty=P_, qty_unit="กก."))
 
 
 def stacked_floors(data):

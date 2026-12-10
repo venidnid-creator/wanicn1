@@ -629,7 +629,11 @@ class RCPanel(QWidget):
         for i, row in enumerate(rows):
             ratio = None
             if i < len(keys):
-                ws = [m.ratio for m in rm if m.name.startswith(row[0] + " ")]
+                # the names the calculation gives each row (อะเส is written อเส there; a tie and the beam on the
+                # ties share a row, so do the struts and braces)
+                pref = {"อะเส": ("อะเส", "อเส"), "ขื่อ / คานรับดั้ง": ("ขื่อ", "คานรับดั้ง"),
+                        "ตุ๊กตา / ค้ำยัน": ("ตุ๊กตา", "ค้ำยัน")}.get(row[0], (row[0],))
+                ws = [m.ratio for m in rm if any(m.name.startswith(p_ + " ") for p_ in pref)]
                 ratio = max(ws) if ws else None
             fails.append(ratio is not None and ratio > self._lim() + 1e-9)
             out.append(tuple(row) + ((self._verdict(ratio),) if i < len(keys) else ("",)))
