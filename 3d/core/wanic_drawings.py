@@ -621,11 +621,20 @@ def draw_grid(sh, v, E, dims=True, bubbles=True, ext=2.2, at=(0.8, 1.4), both=Fa
             dim_chain(sh, v, ys, x1 + at[0], "y")
 
 
+def mm(v) -> str:
+    """A distance (m) as the dimension text in millimetres (owner, 10 Dec: «ระยะ» in mm)."""
+    return f"{round(float(v) * 1000):d}"
+
+
 def dim_chain(sh, v, vals, at, axis):
-    """A chain of dimensions along x (at model y) or y (at model x)."""
+    """A chain of dimensions along x (at model y) or y (at model x).  Each one is
+    also kept on ``sh.dims`` (the item tuples it is drawn with), so a DXF writes
+    it as one DIMENSION a CAD can pick and edit (10 Dec review, item 18)."""
     if len(vals) < 2:
         return
     for a, b in zip(vals, vals[1:]):
+        n0 = len(sh.items)
+        txt = mm(b - a)
         if axis == "x":
             p, q = v(a, at), v(b, at)
             sh.line(p, q, "dim", 0.13)
@@ -633,8 +642,8 @@ def dim_chain(sh, v, vals, at, axis):
                 sh.line((t[0] - 0.8, t[1] - 0.8), (t[0] + 0.8, t[1] + 0.8),
                         "dim", 0.25)
                 sh.line((t[0], t[1] - 1.2), (t[0], t[1] + 1.2), "dim", 0.13)
-            sh.text(((p[0] + q[0]) / 2, p[1] + 0.9), f"{b - a:.2f}", 2.2,
-                    "center", "dim")
+            mid = ((p[0] + q[0]) / 2, p[1] + 0.9)
+            sh.text(mid, txt, 2.2, "center", "dim")
         else:
             p, q = v(at, a), v(at, b)
             sh.line(p, q, "dim", 0.13)
@@ -642,8 +651,12 @@ def dim_chain(sh, v, vals, at, axis):
                 sh.line((t[0] - 0.8, t[1] - 0.8), (t[0] + 0.8, t[1] + 0.8),
                         "dim", 0.25)
                 sh.line((t[0] - 1.2, t[1]), (t[0] + 1.2, t[1]), "dim", 0.13)
-            sh.text((p[0] - 0.9, (p[1] + q[1]) / 2), f"{b - a:.2f}", 2.2,
-                    "center", "dim", angle=90)
+            mid = (p[0] - 0.9, (p[1] + q[1]) / 2)
+            sh.text(mid, txt, 2.2, "center", "dim", angle=90)
+        if not hasattr(sh, "dims"):
+            sh.dims = []
+        sh.dims.append({"items": sh.items[n0:], "p": p, "q": q, "mid": mid, "text": txt,
+                        "angle": 0.0 if axis == "x" else 90.0})
 
 
 #: wall types tagged on the plans (a triangle with the number)
@@ -1079,7 +1092,7 @@ def plan_view(sh, E, box=None, pad=3.4, scale=None):
 # ---------------------------------------------------------------------------
 
 A_NOTES = [
-    "1. ขนาดในแบบเป็นเมตร ยกเว้นระบุเป็นอย่างอื่น ระยะทั้งหมดให้ตรวจสอบที่หน้างานก่อนก่อสร้าง",
+    "1. ระยะในเส้นบอกระยะเป็นมิลลิเมตร ระดับและขนาดอื่นเป็นเมตร ยกเว้นระบุเป็นอย่างอื่น ระยะทั้งหมดให้ตรวจสอบที่หน้างานก่อนก่อสร้าง",
     "2. ระดับ ±0.00 คือระดับพื้นชั้นล่างสำเร็จ ระดับดินเดิมให้ตรวจสอบที่หน้างาน",
     "3. ผนังก่ออิฐมอญครึ่งแผ่น ฉาบปูนเรียบทั้งสองด้าน มีเสาเอ็นและคานทับหลัง ค.ส.ล. 0.10 ม. รอบช่องเปิดและทุกระยะไม่เกิน 3.00 ม.",
     "4. วัสดุพื้น ผนัง ฝ้า ตามตารางวัสดุตกแต่ง (พ/ฝ) และสัญลักษณ์ในแปลน",
@@ -1313,7 +1326,7 @@ def a_fence(sh, E, fc):
     sh.line((ox, gy - 6), (ox + sp * k, gy - 6), "dim", 0.18)
     sh.text((ox + sp * k / 2, gy - 9), f"{sp:.2f} (ระยะเสาไม่เกิน)", 2.2, "center", "dim")
     sh.line((ox - 6, gy), (ox - 6, gy + h * k), "dim", 0.18)
-    sh.text((ox - 8, gy + h * k / 2), f"{h:.2f}", 2.2, "center", "dim", angle=90)
+    sh.text((ox - 8, gy + h * k / 2), mm(h), 2.2, "center", "dim", angle=90)
     caption(sh, (ox + sp * k / 2, y0 + 8 + (oy - y0) * 0 + (y1 - y0) * 0.5 - 6), "รูปด้านรั้ว", "1:25")
     # 2) the fence section 1:25, with the post footing
     sx = ox + sp * k + 95
@@ -1347,7 +1360,7 @@ def a_fence(sh, E, fc):
     lab((gx + 0.35 * k, gy2 + 0.04 * k), (gx + gw * k + 8, gy2 - 0.2 * k), "ล้อเหล็ก Ø 3\" บนรางเหล็กฝังพื้น")
     lab((gx + 3, gy2 + 1.0 * k), (gx + gw * k + 8, gy2 + 1.1 * k), "กลอนประตู + แผ่นเหล็ก 9 มม. เจาะรูคล้องกุญแจ")
     sh.line((gx, gy2 - 6), (gx + gw * k, gy2 - 6), "dim", 0.18)
-    sh.text((gx + gw * k / 2, gy2 - 9), f"{gw:.2f}", 2.2, "center", "dim")
+    sh.text((gx + gw * k / 2, gy2 - 9), mm(gw), 2.2, "center", "dim")
     caption(sh, (gx + gw * k / 2, y0 + 8), "รูปด้านประตูรั้วบานเลื่อน", "1:25")
     notes_block(sh, x1 - 95, y0 + 70, "หมายเหตุ", [
         "1. เหล็กกล่องทุกชิ้นทาสีกันสนิม 1 เที่ยว สีน้ำมันทับหน้า 2 เที่ยว",
@@ -1498,7 +1511,7 @@ def a_carport(sh, E):
         sh.line(F(0.05, z), F(W - 0.05, z), "hatch", 0.13)
         z += CP.SLAT[0] + CP.SLAT[1]
     sh.line(F(-o - 0.4, 0.0), F(-o - 0.4, ridge + 0.06), "dim", 0.13)
-    sh.text((F(-o - 0.4, 0)[0] - 2.0, F(0, (ridge + 0.06) / 2)[1]), f"{ridge + 0.06:.2f}", 2.0, "center", "dim",
+    sh.text((F(-o - 0.4, 0)[0] - 2.0, F(0, (ridge + 0.06) / 2)[1]), mm(ridge + 0.06), 2.0, "center", "dim",
             angle=90)
     caption(sh, (F(W / 2, 0)[0], fy - 10), "รูปด้านหน้าโรงจอดรถ", "1:75")
     # 4) footing section 1:25, bottom left
@@ -1573,8 +1586,9 @@ def a_site(sh, E, info):
     _site_carport(sh, v, E)
     cx_ = [lot[0], cb[0] if cb and cb[0] < bx[0] else bx[0]]
     dim_chain(sh, v, cx_ + ([cb[2], bx[0]] if cb and cb[0] < bx[0] else []), bx[1] + (bx[3] - bx[1]) * 0.3, "x")
+    # below the building: the overall depth dimension on the right is not crossed by it
     dim_chain(sh, v, [bx[2]] + ([cb[0], cb[2]] if cb and cb[0] > bx[2] else []) + [lot[2]],
-              bx[1] + (bx[3] - bx[1]) * 0.3, "x")
+              bx[1] - min(0.8, (bx[1] - lot[1]) / 2), "x")
     dim_chain(sh, v, [lot[1], bx[1]], bx[0] + (bx[2] - bx[0]) * 0.3, "y")
     dim_chain(sh, v, [bx[3], lot[3]], bx[0] + (bx[2] - bx[0]) * 0.3, "y")
     # the building's and the lot's overall sizes, the levels, the open space (10 Dec review: none shown)
@@ -1979,7 +1993,7 @@ def a_roof(sh, E, L):
                 for q_ in (pa, pb):
                     sh.line((q_[0], y_ - 1.2), (q_[0], y_ + 1.2), "dim", 0.13)
                     sh.line((q_[0] - 0.7, y_ - 0.7), (q_[0] + 0.7, y_ + 0.7), "dim", 0.25)
-                sh.text(((pa[0] + pb[0]) / 2, y_ - 3.0), f"{xb - xa:.2f}", 1.9, "center", "dim")
+                sh.text(((pa[0] + pb[0]) / 2, y_ - 3.0), mm(xb - xa), 1.9, "center", "dim")
         for r in L["rects"]:
             cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
             for dx, dy in ((0, -1), (0, 1)):
@@ -2737,7 +2751,7 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
             sh.line(za_, zb_, "dim", 0.13)
             for q in (za_, zb_):
                 sh.line((q[0] - 0.7, q[1] - 0.7), (q[0] + 0.7, q[1] + 0.7), "dim", 0.25)
-            sh.text((za_[0] - 0.8, (za_[1] + zb_[1]) / 2), f"{zc - z:.2f}", 1.9, "center", "dim", angle=90)
+            sh.text((za_[0] - 0.8, (za_[1] + zb_[1]) / 2), mm(zc - z), 1.9, "center", "dim", angle=90)
         from core import wanic_std_sheets as STD
         sl_ = next((x for x in E["slabs"] if x["room"] is rm), sl)
         # the tag clear of the doors and windows on the far wall
@@ -2874,7 +2888,7 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
                     sh.line((xq, y - 1.2), (xq, y + 1.2), "dim", 0.13)
                     sh.line((xq - 0.7, y - 0.7), (xq + 0.7, y + 0.7), "dim", 0.25)
                     sh.line((xq, y - 1.2), (xq, P(0, lo_z)[1]), "dim", 0.1, True)
-                sh.text(((a_ + b_) / 2, y + 0.9), f"{abs(uw - ue):.2f}", 1.9, "center", "dim")
+                sh.text(((a_ + b_) / 2, y + 0.9), mm(abs(uw - ue)), 1.9, "center", "dim")
             ref = STD.sheet_ref(sheets, "แบบขยายเชิงชาย")
             if ref:
                 q = P(min(ru), lo_z + 1.9)
@@ -3307,6 +3321,10 @@ def s_foundation(sh, E):
             sh.circle(v(px, py), v.len(float(spec.get("pile_b", 0.18)) / 2),
                       "struct", 0.18)
         pos, txt, al = place(fb, [f"({ft['mark']} {w:.2f}x{l_:.2f}),{col}", f"{ft['mark']},{col}", ft["mark"]])
+        tw = len(txt) * 2.0 * 0.56 + 0.8                           # a white patch: no grid line through it
+        tx0 = pos[0] - tw / 2 if al == "center" else (pos[0] - 0.4 if al == "left" else pos[0] - tw + 0.4)
+        sh.fill([(tx0, pos[1] - 0.7), (tx0 + tw, pos[1] - 0.7), (tx0 + tw, pos[1] + 2.1), (tx0, pos[1] + 2.1)],
+                "mask", 0.0)
         sh.text(pos, txt, 2.0, al, "struct")
     x0, y0, x1, y1 = drawing_area()
     STD.caption_marks(sh, ((x0 + x1) / 2 - 50, y0 + 14), "แปลนฐานราก", f"1:{sc}", None, None, 100.0)
@@ -4457,7 +4475,7 @@ def detail_eave_truss(sh, E, L):
         sh.line((xq - 0.7, yd - 0.7), (xq + 0.7, yd + 0.7), "dim", 0.25)
         sh.line((xq, yd - 1.2), (xq, yd + 1.2), "dim", 0.13)
     sh.line((P(ov + 0.025, 0)[0], yd + 1.2), P(ov + 0.025, ze - 0.2), "dim", 0.1, True)
-    sh.text(((P(0, 0)[0] + P(ov, 0)[0]) / 2, yd + 0.9), f"{ov:.2f}", 2.2, "center", "dim")
+    sh.text(((P(0, 0)[0] + P(ov, 0)[0]) / 2, yd + 0.9), mm(ov), 2.2, "center", "dim")
     sh.circle((P(0, 0)[0], yd - 8), 3.2, "grid", 0.25)
     from core import wanic_std_sheets as STD
     STD.caption_marks(sh, (ox - 60, y0 + 14), "แบบขยาย เชิงชาย ฝ้าชายคา และหัวเสา", "1:20", None, None, 120.0)
@@ -4818,10 +4836,10 @@ def septic_section(sh, ox, oy, k):
                  ((X(0.12), Y(zi - 0.35)), "ท่อ T เข้า"),
                  ((X(0.2), Y(wl_)), "ระดับน้ำในถัง")], X(-0.85), "left")
     # dimensions
-    _dim_v(sh, X(-0.55), Y(0), Y(Hh), f"{Hh:.2f}")
-    _dim_v(sh, X(-0.55), Y(Hh), gl, f"{soil:.2f}")
-    _dim_v(sh, X(-0.55), Y(-0.15), Y(0), "0.15")
-    _dim_h(sh, X(0), X(W), Y(-0.15) - 6, f"Ø {W:.2f}")
+    _dim_v(sh, X(-0.55), Y(0), Y(Hh), mm(Hh))
+    _dim_v(sh, X(-0.55), Y(Hh), gl, mm(soil))
+    _dim_v(sh, X(-0.55), Y(-0.15), Y(0), "150")
+    _dim_h(sh, X(0), X(W), Y(-0.15) - 6, f"Ø {mm(W)}")
     sh.text((X(-0.9), gl + 1.2), "±0.00 ระดับดิน", 1.8)
 
 
@@ -4868,9 +4886,9 @@ def a_safety(sh, E):
             sh.line(a, b, "elec", 0.18)
             sh.line((a[0], b[1]), (b[0], a[1]), "elec", 0.18)
     for i in range(bays):
-        _dim_h(sh, ox + i * 2.0 * k, ox + (i + 1) * 2.0 * k, oy - 5, "2.00")
+        _dim_h(sh, ox + i * 2.0 * k, ox + (i + 1) * 2.0 * k, oy - 5, "2000")
     for j in range(tiers):
-        _dim_v(sh, ox - 1.0 * k - 4, oy + j * 2.0 * k, oy + (j + 1) * 2.0 * k, "2.00")
+        _dim_v(sh, ox - 1.0 * k - 4, oy + j * 2.0 * k, oy + (j + 1) * 2.0 * k, "2000")
     sh.line((ox + 2.6 * k, oy + 7.2 * k), (ox + W + 2.0 * k, oy + Hh + 0.6 * k), "text", 0.13)
     sh.text((ox + W + 2.3 * k, oy + Hh + 0.5 * k),
             "โครงเหล็ก Ø 1½\" หนา 3.2 มม. ระยะห่าง 2.00 ม.", 2.0)
@@ -4890,7 +4908,7 @@ def a_safety(sh, E):
                      (0.0, "ฐานรองรับเหล็กแผ่น 0.30×0.30 ม. หนา 6 มม. ทุกจุด")):
         sh.line((sx, oy + zz), (sx + 6, oy + zz + 2), "text", 0.13)
         sh.text((sx + 7, oy + zz + 1.4), text, 1.9)
-    _dim_v(sh, sx - 6, oy + Hh - 1.2 * k, oy + Hh + 0.8 * k, "2.00 (min)")
+    _dim_v(sh, sx - 6, oy + Hh - 1.2 * k, oy + Hh + 0.8 * k, "2000 (min)")
     caption(sh, (sx + 20, oy - 14), "รูปตัด ก", "1:100")
     # fire-hose cabinet and extinguisher at 1:20
     k2 = 1000.0 / 20
@@ -4904,17 +4922,17 @@ def a_safety(sh, E):
                 cy + 0.75 * k2, "fixture", 0.13)
     sh.rect(cx + 0.72 * k2, cy + 0.12 * k2, cx + 0.84 * k2, cy + 0.60 * k2, "elec", 0.25)
     sh.line((cx + 0.20 * k2, cy + 0.95 * k2), (cx + 0.70 * k2, cy + 0.95 * k2), "fixture", 0.3)
-    _dim_h(sh, cx, cx + 1.00 * k2, cy + 1.20 * k2 + 5, "1.00")
-    _dim_v(sh, cx + 1.00 * k2 + 6, cy, cy + 1.20 * k2, "1.20")
+    _dim_h(sh, cx, cx + 1.00 * k2, cy + 1.20 * k2 + 5, "1000")
+    _dim_v(sh, cx + 1.00 * k2 + 6, cy, cy + 1.20 * k2, "1200")
     sh.rect(cx + 1.00 * k2 + 18, cy, cx + 1.35 * k2 + 18, cy + 1.20 * k2, "cut", 0.4)
-    _dim_h(sh, cx + 1.00 * k2 + 18, cx + 1.35 * k2 + 18, cy + 1.20 * k2 + 5, "0.35")
+    _dim_h(sh, cx + 1.00 * k2 + 18, cx + 1.35 * k2 + 18, cy + 1.20 * k2 + 5, "350")
     caption(sh, (cx + 0.65 * k2 + 10, cy - 14), "ตู้ใส่อุปกรณ์ดับเพลิง (สายฉีด ขวาน ถังดับเพลิง)", "1:20")
     ex = cx + 1.35 * k2 + 75
     sh.line((ex - 20, cy), (ex + 30, cy), "cut", 0.5)
     sh.text((ex - 20, cy + 1.2), "±0.00", 1.9)
     sh.rect(ex - 4, cy + 1.00 * k2, ex + 4, cy + 1.45 * k2, "elec", 0.35)
     sh.circle((ex, cy + 1.50 * k2), 2.5, "elec", 0.25)
-    _dim_v(sh, ex + 14, cy, cy + 1.50 * k2, "1.50")
+    _dim_v(sh, ex + 14, cy, cy + 1.50 * k2, "1500")
     caption(sh, (ex + 5, cy - 14), "ถังดับเพลิงพร้อมอุปกรณ์ติดตั้ง", "1:20")
     notes_block(sh, x0 + 205, y0 + 92, "หมายเหตุความปลอดภัย", SAFETY_NOTES, 2.0, 62)
     _ = E
@@ -5065,9 +5083,9 @@ def bath_elevation(sh, E, k, rm, side, ox, oy, sc=50):
     sh.line(P(-0.15, 0), P(W + 0.15, 0), "cut", 0.7)
     sh.line(P(-0.15, zc), P(W + 0.15, zc), "cut", 0.35)
     sh.text(P(W / 2, th + (zc - th) / 2 - 0.05), "ฉาบปูนเรียบ ทาสีกันชื้น", 1.8, "center")
-    _dim_h(sh, P(0, 0)[0], P(W, 0)[0], P(0, -0.50)[1], f"{W:.2f}")
-    _dim_v(sh, P(W + 0.30, 0)[0], P(0, 0)[1], P(0, th)[1], f"{th:.2f}")
-    _dim_v(sh, P(W + 0.55, 0)[0], P(0, 0)[1], P(0, zc)[1], f"{zc:.2f}")
+    _dim_h(sh, P(0, 0)[0], P(W, 0)[0], P(0, -0.50)[1], mm(W))
+    _dim_v(sh, P(W + 0.30, 0)[0], P(0, 0)[1], P(0, th)[1], mm(th))
+    _dim_v(sh, P(W + 0.55, 0)[0], P(0, 0)[1], P(0, zc)[1], mm(zc))
     _level(sh, P(0, 0), -0.05, "พื้นห้องน้ำ", left=True)
     _level(sh, P(0, zc), zc, "ใต้ฝ้า", left=True)
     return W * kk
@@ -5305,9 +5323,9 @@ def s_rebar_details(sh, E):
         sh.text((tx, fb - 1.5), f"คอนกรีตหยาบ {lean:.2f} ม. · ทรายอัดแน่น {sand:.2f} ม.", 1.8)
         sh.text((tx, gy - 6), f"ตอม่อ {stump['b']:.2f}×{stump['h']:.2f} ม.", 1.8)
         sh.text((tx, gy - 9), f"{stump.get('main', '')} ปลอก {stump.get('tie', '')}", 1.8)
-        _dim_h(sh, x, x + w * k, base - 3, f"{w:.2f}")
-        _dim_v(sh, x - 6, fb, fb + t * k, f"{t:.2f}")
-        _dim_v(sh, x - 11, fb + t * k, gy, f"{(gy - fb - t * k) / k:.2f}")
+        _dim_h(sh, x, x + w * k, base - 3, mm(w))
+        _dim_v(sh, x - 6, fb, fb + t * k, mm(t))
+        _dim_v(sh, x - 11, fb + t * k, gy, mm((gy - fb - t * k) / k))
         sh.text((x + w * k / 2, base - 12), f"รูปตัดฐานราก {m}", 2.8, "center", "text", True)
         sh.text((x + w * k / 2, base - 16), f"{w:.2f}×{l:.2f}×{t:.2f} ม. · ลึก {depth:.2f} ม. · 1:25",
                 2.0, "center")
@@ -5326,7 +5344,7 @@ def s_rebar_details(sh, E):
             sh.line((x + c_, by), (x + pw - c_, by), "rebar", 0.18)
         sh.rect(x + pw / 2 - sb * k * 0.3, py + pl / 2 - sb * k * 0.3,
                 x + pw / 2 + sb * k * 0.3, py + pl / 2 + sb * k * 0.3, "cut", 0.35)
-        sh.text((x + pw / 2, py - 5), f"แปลนเหล็กเสริมฐานราก {m} 1:40", 2.2, "center",
+        sh.text((x + pw / 2, py - 5), f"แปลนเหล็กเสริมฐานราก {m} · 1:40", 2.2, "center",
                 "text", True)
         x += max(w * k, pw) + 80
     # beams: a typical span 1:30 and two sections 1:15
@@ -5341,7 +5359,7 @@ def s_rebar_details(sh, E):
         kinds.append((m, sp_, [mm for mm in beams if (lib[mm].get("b"), lib[mm].get("h"),
                                                      lib[mm].get("top"), lib[mm].get("bot"),
                                                      lib[mm].get("stir")) == key]))
-    yb = y0 + 78
+    yb = y0 + 72
     if len(kinds) > 1:
         sh.text((x0 + 2, y0 + 20), "คานเบอร์อื่น: รายละเอียดการเสริมเหล็กเหมือนรูปขยายนี้ "
                 "ขนาดและจำนวนเหล็กตามตารางคาน", 2.0)
@@ -5382,14 +5400,14 @@ def s_rebar_details(sh, E):
         _dim_h(sh, bx0 + (cw + q) * kb, bx0 + (cw + span - q) * kb, Y - 5, f"กลางช่วง @{R.spacing(st_sp)}")
         _dim_h(sh, bx0 + (cw + span - q) * kb, bx0 + (cw + span) * kb, Y - 5,
                f"2h @{R.spacing(e_sp)}")
-        sh.text((bx0 + (cw + span / 2) * kb, Y + h * kb + 7),
+        sh.text((bx0 + (cw + span / 2) * kb, Y + (h + 0.4) * kb + 3),      # above the columns (S-07 review)
                 f"เหล็กบน {b_.get('top', '')} · เหล็กล่าง {b_.get('bot', '')} · "
                 f"ปลอก {st_bar} (ปลายคานช่วง 2h = {2 * h:.2f} ม. @{R.spacing(e_sp)} กลางช่วง @{R.spacing(st_sp)})",
                 2.0, "center")
         sh.text((bx0 + (cw + span / 2) * kb, Y - 13),
-                f"รูปขยายคาน {', '.join(marks)} {b:.2f}×{h:.2f} ม. 1:30", 2.8, "center",
+                f"รูปขยายคาน {', '.join(marks)} · {b:.2f}×{h:.2f} ม. · 1:30", 2.8, "center",
                 "text", True)
-        sh.text((bx0 + (cw + span / 2) * kb, Y - 17),
+        sh.text((bx0 + (cw + span / 2) * kb, Y - 0.5 * kb - 5),           # below the columns
                 "ต่อทาบเหล็กบนช่วงกลางคาน เหล็กล่างที่หัวเสา ระยะทาบ " + R.lap_short(),
                 1.8, "center")
         for cxm, lab in ((cw + 0.6, "A"), (cw + span / 2, "B")):
@@ -5415,13 +5433,13 @@ def s_rebar_details(sh, E):
             sh.text((sx + b * ks / 2, Y - 3.5), b_.get("bot", ""), 1.8, "center")
             sh.text((sx + b * ks + 1.5, Y + h * ks / 2), st_bar, 1.6, "left")
             sh.text((sx + b * ks / 2, Y - 9), f"รูปตัด {lab}", 2.2, "center", "text", True)
-            _dim_h(sh, sx, sx + b * ks, Y + h * ks + 6, f"{b:.2f}")
+            _dim_h(sh, sx, sx + b * ks, Y + h * ks + 6, mm(b))
     notes_block(sh, x1 - 120, y1 - 10, "หมายเหตุเหล็กเสริม", [
         f"1. ระยะหุ้มคอนกรีต: ฐานราก 7.5 ซม. ตอม่อ {stump_cover_text(E)} เสา {col_cover_text(E)} คาน 3.0 ซม. พื้นภายใน 2.0 ซม. พื้นภายนอก/วางบนดิน 3.0 ซม.",
-        "2. เหล็กปลอกงอขอ 135° ยาวไม่น้อยกว่า 6d ระยะแรกห่างผิวเสา 5 ซม.",
+        "2. เหล็กปลอกงอขอ 135° ปลายยาว 6d ≥ 75 มม. ระยะแรกห่างผิวเสา 5 ซม.",
         f"3. ระยะทาบ: เหล็กข้ออ้อย {R.LAP_D.get(R.DB_GRADE, 36)}d เหล็กเส้นกลม {R.LAP_D['RB']}d (มีขอ) "
         "ไม่น้อยกว่า 30 ซม. ห้ามต่อทาบในตำแหน่งเดียวกันเกิน 50%",
-        "4. เหล็กเสริมตามมาตรฐาน มอก. 24 (SD40) และ มอก. 20 (SR24)"], width=118)
+        "4. เหล็กเสริมตามมาตรฐาน มอก. 24 (SD40) และ มอก. 20 (SR24)"], width=74)     # inside the frame (S-07)
     caption(sh, ((x0 + x1) / 2, y0 + 4), "แบบขยายเหล็กเสริมฐานรากและคาน", "ตามระบุ")
     return True
 
@@ -6341,7 +6359,7 @@ def _set_scale(sh, sc):
 # ---------------------------------------------------------------------------
 
 #: Fill layers that exist for the PDF's photograph only.
-DXF_SKIP_FILLS = {"halo", "photo"}
+DXF_SKIP_FILLS = {"halo", "photo", "mask"}            # mask: the PDF's white patches under text
 
 
 def _dxf_layer(name):
@@ -6432,83 +6450,136 @@ def dxf_bytes(sheets, gap=30.0) -> bytes:
     code(4, "")
     code(0, "ENDTAB")
     code(0, "ENDSEC")
+    # the dimensions (dim_chain): each one's lines and text in an anonymous block *Dn and one
+    # DIMENSION entity on it — a CAD picks the dimension as one object (10 Dec review, item 18).
+    # Only a dimension whose items are all still on the sheet unchanged; any other stays plain lines.
+    dims, taken = [], []
+    for i, sh in enumerate(sheets):
+        ids = {id(it) for it in sh.items}
+        skip = set()
+        for dm in getattr(sh, "dims", []) or []:
+            if dm["items"] and all(id(it) in ids for it in dm["items"]):
+                dims.append((i, dm))
+                skip.update(id(it) for it in dm["items"])
+        taken.append(skip)
+    code(0, "SECTION")
+    code(2, "BLOCKS")
+    for n, (i, dm) in enumerate(dims, 1):
+        ox = i * (PAPER[0] + gap)
+        code(0, "BLOCK")
+        code(8, "0")
+        code(2, f"*D{n}")
+        code(70, 1)
+        code(10, 0.0)
+        code(20, 0.0)
+        code(30, 0.0)
+        code(3, f"*D{n}")
+        for it in dm["items"]:
+            _dxf_item(code, it, ox)
+        code(0, "ENDBLK")
+        code(8, "0")
+    code(0, "ENDSEC")
     code(0, "SECTION")
     code(2, "ENTITIES")
+    for n, (i, dm) in enumerate(dims, 1):
+        ox = i * (PAPER[0] + gap)
+        (px, py), (qx, qy), (mx, my) = dm["p"], dm["q"], dm["mid"]
+        code(0, "DIMENSION")
+        code(8, "DIM")
+        code(2, f"*D{n}")
+        code(10, round(qx + ox, 4))
+        code(20, round(qy, 4))
+        code(11, round(mx + ox, 4))
+        code(21, round(my, 4))
+        code(70, 32)                          # rotated (horizontal / vertical), its block its own
+        code(1, dxf_text(dm["text"]))
+        code(13, round(px + ox, 4))
+        code(23, round(py, 4))
+        code(14, round(qx + ox, 4))
+        code(24, round(qy, 4))
+        code(50, dm["angle"])
     for i, sh in enumerate(sheets):
         ox = i * (PAPER[0] + gap)
         for it in sh.items:
-            kind = it[0]
-            if kind == "line":
-                (x0, y0, x1, y1), layer, _w, dash = it[1], it[2], it[3], it[4]
-                code(0, "LINE")
-                code(8, _dxf_layer(layer))
-                if dash:
-                    code(6, "DASHED")
-                code(10, round(x0 + ox, 4))
-                code(20, round(y0, 4))
-                code(11, round(x1 + ox, 4))
-                code(21, round(y1, 4))
-            elif kind == "poly":
-                pts, layer, _w, closed, dash = it[1], it[2], it[3], it[4], it[5]
-                code(0, "POLYLINE")
-                code(8, _dxf_layer(layer))
-                if dash:
-                    code(6, "DASHED")
-                code(66, 1)
-                code(70, 1 if closed else 0)
-                for x, y in pts:
-                    code(0, "VERTEX")
-                    code(8, _dxf_layer(layer))
-                    code(10, round(x + ox, 4))
-                    code(20, round(y, 4))
-                code(0, "SEQEND")
-            elif kind == "fill":
-                pts, layer = it[1], it[2]
-                # a CAD has no photograph under the lines: the dark plates
-                # that keep labels readable on it, white fills and the grey
-                # stand-in for the picture would only hide the drawing
-                white = (len(it) > 4 and tuple(it[4]) == (255, 255, 255)) or it[3] >= 0.99
-                if layer in DXF_SKIP_FILLS or white:
-                    continue
-                if len(pts) in (3, 4):
-                    q = pts if len(pts) == 4 else pts + [pts[-1]]
-                    code(0, "SOLID")
-                    code(8, _dxf_layer(layer))
-                    for j, (x, y) in zip((0, 1, 3, 2), q):
-                        code(10 + j, round(x + ox, 4))
-                        code(20 + j, round(y, 4))
-            elif kind == "circle":
-                (cx, cy, r), layer = it[1], it[2]
-                code(0, "CIRCLE")
-                code(8, _dxf_layer(layer))
-                code(10, round(cx + ox, 4))
-                code(20, round(cy, 4))
-                code(40, round(r, 4))
-            elif kind == "arc":
-                (cx, cy, r, a0, a1), layer = it[1], it[2]
-                code(0, "ARC")
-                code(8, _dxf_layer(layer))
-                code(10, round(cx + ox, 4))
-                code(20, round(cy, 4))
-                code(40, round(r, 4))
-                code(50, round(a0, 3))
-                code(51, round(a1, 3))
-            elif kind == "text":
-                (x, y), s, h, align, layer, _b, ang = it[1], it[2], it[3], \
-                    it[4], it[5], it[6], it[7]
-                code(0, "TEXT")
-                code(8, _dxf_layer(layer))
-                code(7, "THAI")
-                code(10, round(x + ox, 4))
-                code(20, round(y, 4))
-                code(40, round(h, 3))
-                code(1, dxf_text(s))
-                if ang:
-                    code(50, ang)
-                if align in ("center", "right"):
-                    code(72, 1 if align == "center" else 2)
-                    code(11, round(x + ox, 4))
-                    code(21, round(y, 4))
+            if id(it) in taken[i]:
+                continue
+            _dxf_item(code, it, ox)
     code(0, "ENDSEC")
     code(0, "EOF")
     return "".join(out).encode("cp874", errors="replace")
+
+
+def _dxf_item(code, it, ox):
+    """One sheet item as DXF entities, moved ``ox`` mm along x."""
+    kind = it[0]
+    if kind == "line":
+        (x0, y0, x1, y1), layer, _w, dash = it[1], it[2], it[3], it[4]
+        code(0, "LINE")
+        code(8, _dxf_layer(layer))
+        if dash:
+            code(6, "DASHED")
+        code(10, round(x0 + ox, 4))
+        code(20, round(y0, 4))
+        code(11, round(x1 + ox, 4))
+        code(21, round(y1, 4))
+    elif kind == "poly":
+        pts, layer, _w, closed, dash = it[1], it[2], it[3], it[4], it[5]
+        code(0, "POLYLINE")
+        code(8, _dxf_layer(layer))
+        if dash:
+            code(6, "DASHED")
+        code(66, 1)
+        code(70, 1 if closed else 0)
+        for x, y in pts:
+            code(0, "VERTEX")
+            code(8, _dxf_layer(layer))
+            code(10, round(x + ox, 4))
+            code(20, round(y, 4))
+        code(0, "SEQEND")
+    elif kind == "fill":
+        pts, layer = it[1], it[2]
+        # a CAD has no photograph under the lines: the dark plates
+        # that keep labels readable on it, white fills and the grey
+        # stand-in for the picture would only hide the drawing
+        white = (len(it) > 4 and tuple(it[4]) == (255, 255, 255)) or it[3] >= 0.99
+        if layer in DXF_SKIP_FILLS or white:
+            return
+        if len(pts) in (3, 4):
+            q = pts if len(pts) == 4 else pts + [pts[-1]]
+            code(0, "SOLID")
+            code(8, _dxf_layer(layer))
+            for j, (x, y) in zip((0, 1, 3, 2), q):
+                code(10 + j, round(x + ox, 4))
+                code(20 + j, round(y, 4))
+    elif kind == "circle":
+        (cx, cy, r), layer = it[1], it[2]
+        code(0, "CIRCLE")
+        code(8, _dxf_layer(layer))
+        code(10, round(cx + ox, 4))
+        code(20, round(cy, 4))
+        code(40, round(r, 4))
+    elif kind == "arc":
+        (cx, cy, r, a0, a1), layer = it[1], it[2]
+        code(0, "ARC")
+        code(8, _dxf_layer(layer))
+        code(10, round(cx + ox, 4))
+        code(20, round(cy, 4))
+        code(40, round(r, 4))
+        code(50, round(a0, 3))
+        code(51, round(a1, 3))
+    elif kind == "text":
+        (x, y), s, h, align, layer, _b, ang = it[1], it[2], it[3], \
+            it[4], it[5], it[6], it[7]
+        code(0, "TEXT")
+        code(8, _dxf_layer(layer))
+        code(7, "THAI")
+        code(10, round(x + ox, 4))
+        code(20, round(y, 4))
+        code(40, round(h, 3))
+        code(1, dxf_text(s))
+        if ang:
+            code(50, ang)
+        if align in ("center", "right"):
+            code(72, 1 if align == "center" else 2)
+            code(11, round(x + ox, 4))
+            code(21, round(y, 4))

@@ -18,6 +18,7 @@ from __future__ import annotations
 from core import wanic_building as B
 from core import wanic_catalog as CAT
 from core import wanic_drawings as D
+from core.wanic_drawings import mm
 from core import wanic_rc as R
 
 ROW = 6.2                     # the standard's ruled row (mm on A3)
@@ -585,7 +586,7 @@ def level_ruler(sh, P, u_wall, x_rule, marks):
             for yy in (ya, yb):
                 sh.line((x - 0.8, yy - 0.8), (x + 0.8, yy + 0.8), "dim", 0.25)
                 sh.line((x - 1.2, yy), (x + 1.2, yy), "dim", 0.13)
-            sh.text((x - 0.9, (ya + yb) / 2), f"{zb - za:.2f}", 2.0, "center", "dim", angle=90)
+            sh.text((x - 0.9, (ya + yb) / 2), mm(zb - za), 2.0, "center", "dim", angle=90)
     return ys
 
 
@@ -597,7 +598,7 @@ def bottom_chain(sh, P, us, z, umin_roof, umax_roof, y_off=7.0):
     xs = [P(u, z)[0] for u in stops]
     for (a, ua), (b, ub) in zip(zip(xs, stops), zip(xs[1:], stops[1:])):
         sh.line((a, y), (b, y), "dim", 0.13)
-        sh.text(((a + b) / 2, y + 0.9), f"{ub - ua:.2f}", 2.0, "center", "dim")
+        sh.text(((a + b) / 2, y + 0.9), mm(ub - ua), 2.0, "center", "dim")
     for x in xs:
         sh.line((x, y - 1.2), (x, y + 1.2), "dim", 0.13)
         sh.line((x - 0.8, y - 0.8), (x + 0.8, y + 0.8), "dim", 0.25)
@@ -609,7 +610,7 @@ def bottom_chain(sh, P, us, z, umin_roof, umax_roof, y_off=7.0):
         for x in (a, b):
             sh.line((x, y2 - 1.2), (x, y2 + 1.2), "dim", 0.13)
             sh.line((x - 0.8, y2 - 0.8), (x + 0.8, y2 + 0.8), "dim", 0.25)
-        sh.text(((a + b) / 2, y2 + 0.9), f"{g[-1] - g[0]:.2f}", 2.0, "center", "dim")
+        sh.text(((a + b) / 2, y2 + 0.9), mm(g[-1] - g[0]), 2.0, "center", "dim")
     return y - 5.5
 
 
@@ -664,7 +665,7 @@ def roof_notes(sh, P, L, u_of, label, pitch, wall_u, z_eave):
                 sh.line((x, y - 1.2), (x, y + 1.2), "dim", 0.13)
                 sh.line((x - 0.7, y - 0.7), (x + 0.7, y + 0.7), "dim", 0.25)
                 sh.line((x, y - 1.2), (x, P(0, ze)[1]), "dim", 0.1, True)
-            sh.text(((pa + pb) / 2, y + 0.9), f"{b - a:.2f}", 1.9, "center", "dim")
+            sh.text(((pa + pb) / 2, y + 0.9), mm(b - a), 1.9, "center", "dim")
     # the slope, when the ridge is seen end-on (gable / hip end)
     tops = [p[0] for p in pts if p[1] > zt - 0.02]
     if pitch and tops and (max(tops) - min(tops)) < 0.5 * (u1 - u0):
@@ -1060,7 +1061,7 @@ def a_openings(sh, E, codes, cards):
         for xq in (a, b):
             sh.line((xq, yt - 1.2), (xq, yt + 1.2), "dim", 0.13)
             sh.line((xq - 0.7, yt - 0.7), (xq + 0.7, yt + 0.7), "dim", 0.25)
-        sh.text(((a + b) / 2, yt + 0.9), f"{w:.2f}", 2.2, "center", "dim")
+        sh.text(((a + b) / 2, yt + 0.9), mm(w), 2.2, "center", "dim")
         n_leaf = int(spec.get("leaves") or 1)
         if n_leaf >= 3:
             sh.text(((a + b) / 2, yt + 4.0), f"แบ่ง {n_leaf} ช่อง เท่าๆ กัน", 2.0, "center", "dim")
@@ -1072,14 +1073,14 @@ def a_openings(sh, E, codes, cards):
             for yq in (pa, pb):
                 sh.line((xl - 0.7, yq - 0.7), (xl + 0.7, yq + 0.7), "dim", 0.25)
                 sh.line((xl - 1.2, yq), (a - 1, yq), "dim", 0.1)
-            sh.text((xl - 0.9, (pa + pb) / 2), f"{zb - za:.2f}", 2.0, "center", "dim", angle=90)
+            sh.text((xl - 0.9, (pa + pb) / 2), mm(zb - za), 2.0, "center", "dim", angle=90)
         if sill > 0.01:
             xt = xl - 5
             pa, pb = P(0, 0)[1], P(0, sill + h)[1]
             sh.line((xt, pa), (xt, pb), "dim", 0.13)
             for yq in (pa, pb):
                 sh.line((xt - 0.7, yq - 0.7), (xt + 0.7, yq + 0.7), "dim", 0.25)
-            sh.text((xt - 0.9, (pa + pb) / 2), f"{sill + h:.2f}", 2.0, "center", "dim", angle=90)
+            sh.text((xt - 0.9, (pa + pb) / 2), mm(sill + h), 2.0, "center", "dim", angle=90)
         # the plan symbol at the top of the card
         D.opening_sample(sh, (mid, cy1 - 11), el["op"], w, 75, word=False)
         # the number, then the rows
@@ -1778,7 +1779,7 @@ def bath_section(sh, E, k, rm, side, ox, oy, sc, num, ref_sheet, names):
             for yq in (pa, pb):
                 sh.line((xmm - 0.7, yq - 0.7), (xmm + 0.7, yq + 0.7), "dim", 0.25)
                 sh.line((xmm - 1.2, yq), (xmm + 1.2, yq), "dim", 0.13)
-            sh.text((xmm - 0.9, (pa + pb) / 2), f"{zb - za:.2f}", 2.0, "center", "dim", angle=90)
+            sh.text((xmm - 0.9, (pa + pb) / 2), mm(zb - za), 2.0, "center", "dim", angle=90)
     xl = P(-t - 1.15, 0)[0]
     chain(xl - 8, [0.0] + [z_ for z_ in keyz if 0 < z_ < zc] + [th, zc])
     chain(xl - 15, [0.0, th, zc])
@@ -1788,7 +1789,7 @@ def bath_section(sh, E, k, rm, side, ox, oy, sc, num, ref_sheet, names):
     xs_ = [P(-t, 0)[0], P(0, 0)[0], P(W, 0)[0], P(W + t, 0)[0]]
     for xa, xb, val in zip(xs_, xs_[1:], (t, W, t)):
         sh.line((xa, yb), (xb, yb), "dim", 0.13)
-        sh.text(((xa + xb) / 2, yb + 0.9), f"{val:.2f}", 1.9, "center", "dim")
+        sh.text(((xa + xb) / 2, yb + 0.9), mm(val), 1.9, "center", "dim")
     for x_ in xs_:
         sh.line((x_ - 0.7, yb - 0.7), (x_ + 0.7, yb + 0.7), "dim", 0.25)
         sh.line((x_, yb - 1.2), (x_, yb + 1.2), "dim", 0.13)
@@ -1798,7 +1799,7 @@ def bath_section(sh, E, k, rm, side, ox, oy, sc, num, ref_sheet, names):
     for x_ in (xa, xb):
         sh.line((x_ - 0.7, yb2 - 0.7), (x_ + 0.7, yb2 + 0.7), "dim", 0.25)
         sh.line((x_, yb2 - 1.2), (x_, yb2 + 1.2), "dim", 0.13)
-    sh.text(((xa + xb) / 2, yb2 + 0.9), f"{W + t:.2f}", 1.9, "center", "dim")
+    sh.text(((xa + xb) / 2, yb2 + 0.9), mm(W + t), 1.9, "center", "dim")
     gx, gy = D.grids(E)
     axes = []
     for s_w, pt in ((-t / 2, a_), (W + t / 2, b_)):
@@ -1953,10 +1954,10 @@ def stair_plan_view(sh, E, e, k, box, sc, upper, sec_ref, num):
             cxp = v(bx_, 0)[0] > v((min(rx) + max(rx)) / 2, 0)[0]
             mid = v(bx_ + (0.62 if cxp else -0.62), (pts[0][1] + pts[-1][1]) / 2)
         if abs(dx) > abs(dy):
-            sh.text((mid[0], mid[1] - 0.8), f"{f['n']} @ {g:.2f} = {f['n'] * g:.2f}", 2.0, "center", "dim")
+            sh.text((mid[0], mid[1] - 0.8), f"{f['n']} @ {mm(g)} = {mm(f['n'] * g)}", 2.0, "center", "dim")
         else:                                            # under the chain's foot, level (no clash with walls)
             lo_ = min(v(*pts[0])[1], v(*pts[-1])[1])
-            sh.text((v(bx_, 0)[0], lo_ - 4.0), f"{f['n']} @ {g:.2f} = {f['n'] * g:.2f}", 2.0, "center", "dim")
+            sh.text((v(bx_, 0)[0], lo_ - 4.0), f"{f['n']} @ {mm(g)} = {mm(f['n'] * g)}", 2.0, "center", "dim")
     # the stair's overall sizes and the axes in the picture
     D.dim_chain(sh, v, [min(rx), max(rx)], min(ry) - 0.6, "x")
     xs, ys = D.grids(E)
@@ -2126,7 +2127,7 @@ def a_stair_section(sh, E, e, idx):
         sh.line((xq, yb - 1.2), (xq, yb + 1.2), "dim", 0.13)
     sh.line(P(0, 0)[0:1] + (yb,), (P(L1, 0)[0], yb), "dim", 0.13)
     for i in range(n1):                              # each going written up the chain (the original)
-        sh.text((P((i + 0.5) * g, 0)[0] + 0.7, yb + 1.2), f"{g:.2f}", 1.8, "left", "dim", angle=90)
+        sh.text((P((i + 0.5) * g, 0)[0] + 0.7, yb + 1.2), mm(g), 1.8, "left", "dim", angle=90)
     for i in range(n1 + 1):                          # the treads' edges dashed down to the chain
         top_z = i * R_ if i else 0.0
         sh.line(P(i * g, top_z), (P(i * g, 0)[0], yb + 1.2), "grid", 0.1, True)
@@ -2138,10 +2139,10 @@ def a_stair_section(sh, E, e, idx):
         for j in range(n2 + 1):
             xq = P(L1 - j * g, 0)[0]
             sh.line((xq, P(0, n1 * R_ + j * R_)[1]), (xq, P(0, n1 * R_ - ts - 0.05)[1]), "grid", 0.08, True)
-    sh.text((P(L1 / 2, 0)[0], yb - 4.2), f"{n1} @ {g:.2f} = {L1:.2f}", 2.2, "center", "dim")
+    sh.text((P(L1 / 2, 0)[0], yb - 4.2), f"{n1} @ {mm(g)} = {mm(L1)}", 2.2, "center", "dim")
     if land:
         sh.line((P(L1, 0)[0], yb), (P(L1 + land, 0)[0], yb), "dim", 0.13)
-        sh.text((P(L1 + land / 2, 0)[0], yb + 0.9), f"{land:.2f}", 1.8, "center", "dim")
+        sh.text((P(L1 + land / 2, 0)[0], yb + 0.9), mm(land), 1.8, "center", "dim")
         sh.line((P(L1 + land, 0)[0] - 0.6, yb - 0.6), (P(L1 + land, 0)[0] + 0.6, yb + 0.6), "dim", 0.2)
     # the detail tags ① ② ③ as the original: a dash-dot circle round the place,
     # a leader with an arrow, «ดูแบบขยาย» on a rule ending in the split circle
@@ -2193,10 +2194,10 @@ def a_stair_section(sh, E, e, idx):
         xq = Q(-0.35, 0)[0]
         sh.line((xq, a), (xq, b), "dim", 0.13)
         sh.line((xq - 0.6, a - 0.6), (xq + 0.6, a + 0.6), "dim", 0.2)
-        sh.text((xq - 1.0, (a + b) / 2 - 0.7), f"{zb - za:.2f}", 1.8, "right", "dim")
+        sh.text((xq - 1.0, (a + b) / 2 - 0.7), mm(zb - za), 1.8, "right", "dim")
     xq = Q(-0.6, 0)[0]
     sh.line((xq, Q(0, 0)[1]), (xq, Q(0, hr)[1]), "dim", 0.13)
-    sh.text((xq - 0.9, Q(0, hr / 2)[1]), f"{hr:.2f}", 1.9, "center", "dim", angle=90)
+    sh.text((xq - 0.9, Q(0, hr / 2)[1]), mm(hr), 1.9, "center", "dim", angle=90)
     for z, lab in ((hr + 0.05, "ราวบันไดไม้เนื้อแข็ง 2\"x4\" วางนอน"), (0.5, "ลูกกรงเหล็กแป๊บดำ 1\" ทาสี"),
                    (0.2, "เหล็กแป๊บ 1\" x 2\" ยึดพื้น")):
         q = Q(0.03, z)
@@ -2277,17 +2278,17 @@ def a_guardrail(sh, E):
         sh.line((xl, a), (xl, b), "dim", 0.13)
         for yq in (a, b):
             sh.line((xl - 0.7, yq - 0.7), (xl + 0.7, yq + 0.7), "dim", 0.25)
-        sh.text((xl - 1.0, (a + b) / 2 - 0.7), f"{zb - za:.2f}", 2.0, "right", "dim")
+        sh.text((xl - 1.0, (a + b) / 2 - 0.7), mm(zb - za), 2.0, "right", "dim")
     xt = xl - 12
     sh.line((xt, P(0, 0)[1]), (xt, P(0, hr + 0.05)[1]), "dim", 0.13)
-    sh.text((xt - 1.0, P(0, hr / 2)[1]), f"{hr + 0.05:.2f}", 2.0, "center", "dim", angle=90)
+    sh.text((xt - 1.0, P(0, hr / 2)[1]), mm(hr + 0.05), 2.0, "center", "dim", angle=90)
     yb = P(0, -t)[1] - 6
     for i in range(n + 1):
         xq = P(i * Lr / n, 0)[0]
         sh.line((xq - 0.6, yb - 0.6), (xq + 0.6, yb + 0.6), "dim", 0.2)
         sh.line((xq, yb - 1.2), (xq, yb + 1.2), "dim", 0.13)
         if i < n:
-            sh.text((xq + Lr / n * k / 2, yb + 0.9), f"{Lr / n:.2f}", 1.8, "center", "dim")
+            sh.text((xq + Lr / n * k / 2, yb + 0.9), mm(Lr / n), 1.8, "center", "dim")
     sh.line((P(0, 0)[0], yb), (P(Lr, 0)[0], yb), "dim", 0.13)
     # the labels stacked over the rail, each to its point (the leaders never cross)
     lx = P(0.2, 0)[0]
@@ -2318,7 +2319,7 @@ def a_guardrail(sh, E):
         sh.line((xq, a), (xq, b), "dim", 0.13)
         for yq in (a, b):
             sh.line((xq - 0.7, yq - 0.7), (xq + 0.7, yq + 0.7), "dim", 0.25)
-        sh.text((xq + 1.2, (a + b) / 2 - 0.7), f"{zb - za:.2f}", 2.0, "left", "dim")
+        sh.text((xq + 1.2, (a + b) / 2 - 0.7), mm(zb - za), 2.0, "left", "dim")
     sh.text(Q(0.10, -t - 0.35), "ช่องบันได", 2.2, "left", "text", True)
     tx2 = Q(0.80, 0)[0]
     for z, lab in ((hr + 0.025, 'ราวไม้ 2"x4" วางนอน'), (0.5, 'ลูกกรงแป๊บดำ Ø 1"'),
@@ -2359,13 +2360,13 @@ def sec_dims(sh, x, y, w, hh, b, h, size=2.3):
     for xq in (x, x + w):
         sh.line((xq, y + hh + 0.8), (xq, ya + 1.2), "dim", 0.13)            # extension line
         sh.line((xq - 0.8, ya - 0.8), (xq + 0.8, ya + 0.8), "dim", 0.3)     # tick
-    sh.text((x + w / 2, ya + 0.8), f"{b:.2f}", size, "center", "dim")
+    sh.text((x + w / 2, ya + 0.8), mm(b), size, "center", "dim")
     xa = x - 3.0
     sh.line((xa, y), (xa, y + hh), "dim", 0.15)
     for yq in (y, y + hh):
         sh.line((x - 0.8, yq), (xa - 1.2, yq), "dim", 0.13)
         sh.line((xa - 0.8, yq - 0.8), (xa + 0.8, yq + 0.8), "dim", 0.3)
-    sh.text((xa - 0.8, y + hh / 2), f"{h:.2f}", size, "center", "dim", angle=90)
+    sh.text((xa - 0.8, y + hh / 2), mm(h), size, "center", "dim", angle=90)
 
 
 def stirrup(sh, x0, y0, x1, y1, r=1.4):
@@ -2697,7 +2698,7 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         for yq in (a, b2):
             sh.line((xl - 1.2, yq), (P(-w / 2, 0)[0] - 1.0, yq), "dim", 0.13)       # extension line
             sh.line((xl - 0.8, yq - 0.8), (xl + 0.8, yq + 0.8), "dim", 0.3)
-        sh.text((xl - 1.2, (a + b2) / 2 - 0.9), f"{zb_ - za:.2f}", 2.3, "right", "dim")
+        sh.text((xl - 1.2, (a + b2) / 2 - 0.9), mm(zb_ - za), 2.3, "right", "dim")
     # the width under it and the section's name
     yb = P(0, zb - lean - sand - (1.1 if piles else 0.15))[1] - 4
     # the chain: through the pile centres when on piles (the original), else the stump faces
@@ -2844,7 +2845,7 @@ def combined_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         sh.line((xl, a), (xl, b2), "dim", 0.15)
         for yq in (a, b2):
             sh.line((xl - 0.8, yq - 0.8), (xl + 0.8, yq + 0.8), "dim", 0.3)
-        sh.text((xl - 1.2, (a + b2) / 2 - 0.9), f"{zb_ - za:.2f}", 2.3, "right", "dim")
+        sh.text((xl - 1.2, (a + b2) / 2 - 0.9), mm(zb_ - za), 2.3, "right", "dim")
     yb = P(0, zb - lean - sand - 0.15)[1] - 4
     D.dim_chain(sh, lambda x_, y_: (P(x_, 0)[0], yb), [-Lg / 2, us[0], us[1], Lg / 2], 0.0, "x")
     D.dim_chain(sh, lambda x_, y_: (P(x_, 0)[0], yb - 5), [-Lg / 2, Lg / 2], 0.0, "x")
@@ -3085,18 +3086,18 @@ def slab_section(sh, E, mark, cx, ytop, k=50.0, slot=150.0):
         _break_v(sh, P(L + bb / 2 + 0.25, 0)[0], P(0, -t)[1], P(0, 0)[1])
         ya = P(0, 0)[1] + 3.5
         small = sc >= 40                                            # a narrow slot: the values only
-        _hdim(sh, P(bb / 2, 0)[0], P(bb / 2 + l4, 0)[0], ya, f"{l4:.2f}" if small else f"Ln/4={l4:.2f}")
-        _hdim(sh, P(L - bb / 2 - l3, 0)[0], P(L - bb / 2, 0)[0], ya, f"{l3:.2f}" if small else f"Ln/3={l3:.2f}")
+        _hdim(sh, P(bb / 2, 0)[0], P(bb / 2 + l4, 0)[0], ya, mm(l4) if small else f"Ln/4={mm(l4)}")
+        _hdim(sh, P(L - bb / 2 - l3, 0)[0], P(L - bb / 2, 0)[0], ya, mm(l3) if small else f"Ln/3={mm(l3)}")
         lab = f"{bname} มม.@{R.spacing(s_)}#"
         um = L / 2 + s_ / 2
         _leader(sh, P(bb / 2 + l4 * 0.5, -c), P(bb / 2 + l4 * 0.5, 0)[0] + 2, P(0, 0)[1] + (13 if small else 10),
                 lab + (" (บน Ln/4, Ln/3)" if small else ""))
         _leader(sh, P(um, -t + c), P(um, 0)[0] + 2, P(0, -t)[1] - 8, lab)
-        _vdim(sh, P(L + bb / 2 + 0.25, 0)[0] + 6, P(0, -t)[1], P(0, 0)[1], f"{t:.2f}")
+        _vdim(sh, P(L + bb / 2 + 0.25, 0)[0] + 6, P(0, -t)[1], P(0, 0)[1], mm(t))
     yb = P(0, -hd)[1] - 9
     for uc in (0.0, L):                                         # the span between the beam centres
         sh.line(P(uc, -hd - 0.04), (P(uc, 0)[0], yb - 1.4), "dim", 0.12)
-    _hdim(sh, P(0, 0)[0], P(L, 0)[0], yb, f"{L:.2f}")
+    _hdim(sh, P(0, 0)[0], P(L, 0)[0], yb, mm(L))
     sh.text((P(L / 2, 0)[0], yb - 3.8), f"{mark} (ด้านสั้น)", 2.4, "center")
     _title(sh, P(L / 2, 0)[0], yb - 13, mark, f"1:{sc}")
     return yb - 20
@@ -3156,8 +3157,8 @@ def precast_detail(sh, E, mark, cx, ytop, k=1000.0 / 15):
     _leader(sh, P(bb / 2, -t - hd * 0.6), P(bb + W * 0.3, 0)[0], yb + 4, f"คาน {bmk}")
     _leader(sh, P(-W * 0.6, -(t + tp) / 2), P(-W, 0)[0] - 2, yb - 4,
             f"แผ่นพื้นสำเร็จรูป หนา {(t - tp) * 100:.0f} ซม. วางบนคาน {seat * 100:.0f} ซม.")
-    _vdim(sh, P(-W, 0)[0] - 5, P(0, -tp)[1], P(0, 0)[1], f"{tp:.2f}", left=True)
-    _vdim(sh, P(-W, 0)[0] - 13, P(0, -t)[1], P(0, 0)[1], f"{t:.2f}", left=True)
+    _vdim(sh, P(-W, 0)[0] - 5, P(0, -tp)[1], P(0, 0)[1], mm(tp), left=True)
+    _vdim(sh, P(-W, 0)[0] - 13, P(0, -t)[1], P(0, 0)[1], mm(t), left=True)
     _title(sh, P(bb / 2, 0)[0], yb - 17, f"{mark} พื้นสำเร็จรูป", f"1:{round(1000 / k)}",
            f"(topping {tp * 100:.0f} ซม. เทพร้อมคาน)")
     return yb - 25
@@ -3196,8 +3197,8 @@ def ground_slab(sh, E, mark, x, ytop, k=50.0):
     _leader(sh, P(0.005, -0.01), P(0.45, 0)[0], P(0, 0)[1] + 11, "รอยต่ออุดด้วยแอสฟัลท์ หนา 1 ซม.")
     _leader(sh, P(0.6, -c), P(0.8, 0)[0], P(0, 0)[1] + 5.5, f"{bname} มม.@{R.spacing(s_)} #")
     sh.text((P(W / 2 + 0.2, 0)[0], P(0, -t - sand / 2)[1] - 0.9), "ทรายหยาบบดอัดแน่น", 2.3, "center")
-    _vdim(sh, P(W, 0)[0] + 5, P(0, -t)[1], P(0, 0)[1], f"{t:.2f}")
-    _vdim(sh, P(W, 0)[0] + 5, P(0, -t - sand)[1], P(0, -t)[1], f"{sand:.2f}")
+    _vdim(sh, P(W, 0)[0] + 5, P(0, -t)[1], P(0, 0)[1], mm(t))
+    _vdim(sh, P(W, 0)[0] + 5, P(0, -t - sand)[1], P(0, -t)[1], mm(sand))
     _title(sh, P(W / 2, 0)[0], P(0, -0.40)[1] - 14, mark, note="(พื้นวางบนดิน)")
 
 
@@ -3233,11 +3234,11 @@ def column_joint(sh, E, x, ytop, kind, k=50.0):
         while z_ < -c - 0.05:
             sh.line(P(c - 0.01, z_), P(b - c + 0.01, z_), "rebar", 0.2)
             z_ += 0.15
-        _hdim(sh, P(c, 0)[0], P(c + 0.30, 0)[0], P(0, 0)[1] + 5, "0.30")
+        _hdim(sh, P(c, 0)[0], P(c + 0.30, 0)[0], P(0, 0)[1] + 5, "300")
         _leader(sh, P(b - c, -bh - 0.5), P(b + 0.5, 0)[0], P(0, -bh - 0.5)[1], f"{cm} ({n} {cname} มม.)")
         _leader(sh, P(b + 0.6, -bh / 2), P(b + 0.95, 0)[0] + 3, P(0, 0)[1] + 7, f"คาน {bmark}")
-        _hdim(sh, P(0, 0)[0], P(b, 0)[0], P(0, -bh - 0.9)[1] - 5, f"{b:.2f}")
-        _vdim(sh, P(b + 0.9, 0)[0] + 7, P(0, -bh)[1], P(0, 0)[1], f"{bh:.2f}")
+        _hdim(sh, P(0, 0)[0], P(b, 0)[0], P(0, -bh - 0.9)[1] - 5, mm(b))
+        _vdim(sh, P(b + 0.9, 0)[0] + 7, P(0, -bh)[1], P(0, 0)[1], mm(bh))
         _title(sh, P(b / 2 + 0.3, 0)[0], P(0, -bh - 0.9)[1] - 15, f"รอยต่อเสา {cm} กับคาน {bmark}",
                note=f"หมายเหตุ เสา {cm} ขึ้นจากฐานราก ถึงคานหลังคา {bmark} · เหล็กยืนงอฉากเข้าคาน ยาว 0.30 ม.")
     else:
@@ -3260,13 +3261,13 @@ def column_joint(sh, E, x, ytop, kind, k=50.0):
         while z_ < lap + 0.38:
             sh.line(P(c - 0.01, z_), P(b - c + 0.01, z_), "rebar", 0.2)
             z_ += 0.10 if 0 <= z_ <= lap else 0.15
-        _vdim(sh, P(0, 0)[0] - 6, P(0, 0)[1], P(0, lap)[1], f"{lap:.2f}", left=True)
+        _vdim(sh, P(0, 0)[0] - 6, P(0, 0)[1], P(0, lap)[1], mm(lap), left=True)
         sh.text((P(0, 0)[0] - 8, P(0, lap / 2)[1] - 5.5), f"({kd}d)", 2.2, "right", "dim")
         _leader(sh, P(b + 0.5, -bh / 2), P(b + 0.85, 0)[0] + 3, P(0, 0)[1] + 5, f"คาน {bmark}")
         _leader(sh, P(b - c, lap * 0.75), P(b + 0.4, 0)[0], P(0, lap + 0.3)[1],     # above the rib's level
                 "ทาบเหล็กยืนเหนือพื้น · ปลอกเสริม @0.10")
-        _hdim(sh, P(0, 0)[0], P(b, 0)[0], P(0, -bh - 0.7)[1] - 5, f"{b:.2f}")
-        _vdim(sh, P(b + 0.8, 0)[0] + 7, P(0, -bh)[1], P(0, 0)[1], f"{bh:.2f}")
+        _hdim(sh, P(0, 0)[0], P(b, 0)[0], P(0, -bh - 0.7)[1] - 5, mm(b))
+        _vdim(sh, P(b + 0.8, 0)[0] + 7, P(0, -bh)[1], P(0, 0)[1], mm(bh))
         _title(sh, P(b / 2 + 0.3, 0)[0], P(0, -bh - 0.7)[1] - 15, f"รอยต่อเสา {cm} ที่ระดับพื้นชั้น 2",
                note=f"หมายเหตุ ทาบเหล็กยืนเหนือพื้น {kd} เท่า = {lap:.2f} ม. · ปลอกเสริมช่วงทาบ @0.10")
 
@@ -3299,9 +3300,9 @@ def edge_rib(sh, E, x, ytop, k=50.0):
     _leader(sh, P(0.05, (zr - bh) / 2), P(0.6, 0)[0] + 4, P(0, (zr - bh) / 2)[1], "Ø9 มม.@0.25")
     _leader(sh, P(0.07, zr + 0.06), P(0.6, 0)[0] + 4, P(0, zr)[1] - 2, "1 DB12 มม.")
     _leader(sh, P(bw / 2 + 0.1, -bh * 0.6), P(0.6, 0)[0] + 4, P(0, -bh * 0.6)[1], f"คาน {gb}")
-    _vdim(sh, P(bw + 0.9, 0)[0] + 6, P(0, -bh)[1], P(0, 0)[1], f"{bh:.2f}")
-    _vdim(sh, P(bw + 0.9, 0)[0] + 6, P(0, zr)[1], P(0, -bh)[1], f"{-bh - zr:.2f}")
-    _hdim(sh, P(0, 0)[0], P(0.10, 0)[0], P(0, zr)[1] - 5, "0.10")
+    _vdim(sh, P(bw + 0.9, 0)[0] + 6, P(0, -bh)[1], P(0, 0)[1], mm(bh))
+    _vdim(sh, P(bw + 0.9, 0)[0] + 6, P(0, zr)[1], P(0, -bh)[1], mm(-bh - zr))
+    _hdim(sh, P(0, 0)[0], P(0.10, 0)[0], P(0, zr)[1] - 5, "100")
     _title(sh, P(0.2, 0)[0], P(0, zr)[1] - 16, "แบบขยายครีบ คสล. รอบอาคาร")
 
 
@@ -3424,9 +3425,9 @@ def drop_detail(sh, E, cx, ytop, k=50.0, drop=0.05):
             sh.line(q, qa, "dim", 0.13)
         sh.poly([qa, (qa[0] - 1.4, qa[1] + 2.2), (qa[0] + 1.4, qa[1] + 2.2)], "dim", 0.2)
         sh.text((qa[0] + 2.0, qa[1] + 1.0), txt, 2.3, "left", "dim")
-    _vdim(sh, P(bb + W, 0)[0] + 6, P(0, -drop)[1], P(0, 0)[1], f"{drop:.2f}")
+    _vdim(sh, P(bb + W, 0)[0] + 6, P(0, -drop)[1], P(0, 0)[1], mm(drop))
     sh.line(P(bb, 0), (P(bb + W, 0)[0] + 7.4, P(0, 0)[1]), "dim", 0.12, True)
-    _vdim(sh, P(-W, 0)[0] - 4, P(0, -t)[1], P(0, 0)[1], f"{t:.2f}", left=True)
-    _hdim(sh, P(0, 0)[0], P(bb, 0)[0], P(0, -bh)[1] - 5, f"{bb:.2f}")
+    _vdim(sh, P(-W, 0)[0] - 4, P(0, -t)[1], P(0, 0)[1], mm(t), left=True)
+    _hdim(sh, P(0, 0)[0], P(bb, 0)[0], P(0, -bh)[1] - 5, mm(bb))
     _title(sh, P(bb / 2, 0)[0], P(0, -bh)[1] - 15, "ขยาย 1", f"1:{round(1000 / k)}",
            f"(พื้นห้องน้ำลดระดับ {drop:.2f} ม.)")

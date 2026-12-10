@@ -870,7 +870,7 @@ def sn_plan_std(sh, E, k):
         ytop_d = v(0, Y1)[1] + 4
         sh.line(v(X1, Y1), (v(X1, 0)[0], ytop_d + 1.4), "dim", 0.12)
         sh.line(v(bx1, by1), (v(bx1, 0)[0], ytop_d + 1.4), "dim", 0.12)
-        STD._hdim(sh, v(bx1, 0)[0], v(X1, 0)[0], ytop_d, f"{o:.2f}")
+        STD._hdim(sh, v(bx1, 0)[0], v(X1, 0)[0], ytop_d, D.mm(o))
         notes.append((v(X1, (Y0 + Y1) / 2 + 0.6), ["ท่อคอนกรีตท้องตลาด Ø0.20 ม. ลาด 1 : 200"]))
         notes.append(((v(X1, Y1)[0] + 2.2, v(X1, Y1)[1]), ["จุดต้นท่อลึก 0.60 ม."]))
         cb_note = min(cbs, key=lambda c: (abs(c[0] - X1), -c[1] if c[1] < Y1 else 9))
@@ -1125,8 +1125,8 @@ def _bath_one(sh, E, k, rm, cx, ytop, k_mm, no):
     for f in fxs:
         STD.fixture_plan(sh, v, f, inner)
     # the sizes, wall to wall
-    STD._hdim(sh, v(rm["x"], 0)[0], v(rm["x"] + W, 0)[0], v(0, rm["y"])[1] - 8, f"{W:.2f}")
-    STD._vdim(sh, v(rm["x"], 0)[0] - 9, v(0, rm["y"])[1], v(0, rm["y"] + Dd)[1], f"{Dd:.2f}", left=True)
+    STD._hdim(sh, v(rm["x"], 0)[0], v(rm["x"] + W, 0)[0], v(0, rm["y"])[1] - 8, D.mm(W))
+    STD._vdim(sh, v(rm["x"], 0)[0] - 9, v(0, rm["y"])[1], v(0, rm["y"] + Dd)[1], D.mm(Dd), left=True)
     p = v(rm["x"] + W * 0.42, rm["y"] + Dd * 0.42)
     lv = float(k) * float(E["H"]) - 0.05
     D.masked_text(sh, (p[0], p[1] + 1.2), rm.get("name") or "ห้องน้ำ", 2.6, "center", True)

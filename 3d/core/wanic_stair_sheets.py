@@ -12,6 +12,7 @@ import math
 
 from core import wanic_building as B
 from core import wanic_stair as ST
+from core.wanic_drawings import mm
 
 
 def _sp(s):
@@ -381,28 +382,28 @@ def s_stair_flight(sh, E, e, fi, no=1):
     yt = P(0, H)[1] + 26
     chain = ([u_lo] if land_lo else []) + [0.0, u_top] + ([u_hi] if land_hi else [])
     for a_, b_ in zip(chain, chain[1:]):
-        txt = f"{n - 1}@{g:.2f} = {u_top:.2f}" if (a_, b_) == (0.0, u_top) else f"{b_ - a_:.2f}"
+        txt = f"{n - 1}@{mm(g)} = {mm(u_top)}" if (a_, b_) == (0.0, u_top) else mm(b_ - a_)
         STD._hdim(sh, P(a_, 0)[0], P(b_, 0)[0], yt, txt)
-    STD._hdim(sh, P(chain[0], 0)[0], P(chain[-1], 0)[0], yt + 7, f"{chain[-1] - chain[0]:.2f}")
+    STD._hdim(sh, P(chain[0], 0)[0], P(chain[-1], 0)[0], yt + 7, mm(chain[-1] - chain[0]))
     for uq in chain:                                        # dashed down to the stair
         zq = 0.0 if uq <= 0.0 else (H if uq >= u_top else uq * R_ / g)
         sh.line(P(uq, zq), (P(uq, 0)[0], yt + (8.4 if uq in (chain[0], chain[-1]) else 1.4)), "dim", 0.12, True)
     sh.line(P(chain[0], H), P(chain[-1], H), "dim", 0.12, True)          # the upper level across (the standard)
     cosA = math.cos(ang)
     so = R_ * k * cosA + 9                                  # clear of the steps
-    STD.adim(sh, P(0.0, -c), P(l4, l4 * R_ / g - cs), so, f"{l4 / cosA:.2f}")
-    STD.adim(sh, P(uk - l4, (uk - l4) * R_ / g - cs), P(uk, H - c), so, f"{l4 / cosA:.2f}")
+    STD.adim(sh, P(0.0, -c), P(l4, l4 * R_ / g - cs), so, mm(l4 / cosA))
+    STD.adim(sh, P(uk - l4, (uk - l4) * R_ / g - cs), P(uk, H - c), so, mm(l4 / cosA))
     if land_lo:
-        STD._hdim(sh, P(u_lo + bs["b"], 0)[0], P(0.0, 0)[0], P(0, -ts)[1] - 5, f"{-u_lo - bs['b']:.2f}")
+        STD._hdim(sh, P(u_lo + bs["b"], 0)[0], P(0.0, 0)[0], P(0, -ts)[1] - 5, mm(-u_lo - bs['b']))
         xl = P(u_lo, 0)[0] - 7
-        STD._vdim(sh, xl, P(0, -ts)[1], P(0, 0)[1], f"{ts:.2f}", left=True)
-        STD._vdim(sh, xl - 9, P(0, -bs["h"])[1], P(0, 0)[1], f"{bs['h']:.2f}", left=True)
+        STD._vdim(sh, xl, P(0, -ts)[1], P(0, 0)[1], mm(ts), left=True)
+        STD._vdim(sh, xl - 9, P(0, -bs["h"])[1], P(0, 0)[1], mm(bs['h']), left=True)
     if land_hi:
-        STD._hdim(sh, P(uk, 0)[0], P(u_hi - bs["b"], 0)[0], P(0, H - ts)[1] - 5, f"{u_hi - bs['b'] - uk:.2f}")
+        STD._hdim(sh, P(uk, 0)[0], P(u_hi - bs["b"], 0)[0], P(0, H - ts)[1] - 5, mm(u_hi - bs['b'] - uk))
     um2 = u_top * 0.10                                       # the waist, square to the slope
     pa = (um2, um2 * R_ / g - off)
     pb = (pa[0] - ts * math.sin(ang), pa[1] + ts * math.cos(ang))
-    STD.adim(sh, P(*pb), P(*pa), 5, f"{ts:.3f}".rstrip("0"))
+    STD.adim(sh, P(*pb), P(*pa), 5, mm(ts))
     xv = tx + 64                                             # the rise, beyond the labels
     STD._vdim(sh, xv, P(0, 0)[1], P(0, H)[1], "")
     sh.line(P(u_hi, H), (xv + 1.4, P(0, H)[1]), "dim", 0.12, True)

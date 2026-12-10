@@ -130,3 +130,21 @@ def test_combined_footing_narrows_to_the_room_beside_it():
     assert free["l"] > 1.0 >= tight["l"] and tight["w"] >= free["w"]
     s = AD.balance_spec({"kind": "footing", "w": tight["w"], "l": tight["l"], "combined": True})
     assert s["w"] != s["l"]
+
+
+def test_dxf_dimensions_are_real_dimension_objects_in_mm():
+    """18: a dimension chain is one DIMENSION a CAD can pick (its lines and text in a *D block), its text in mm."""
+    import ezdxf
+    from ezdxf import recover
+    import io
+    from core import wanic_drawings as D
+    sh = D.Sheet("A-01", "t")
+    D.dim_chain(sh, lambda x, y: (10 + x * 10, 10 + y * 10), [0.0, 4.0, 7.5], 0.0, "x")
+    b = D.dxf_bytes([sh])
+    doc, aud = recover.read(io.BytesIO(b))
+    assert not aud.has_errors
+    dims = doc.modelspace().query("DIMENSION")
+    assert [d.dxf.text for d in dims] == ["4000", "3500"]
+    assert len(doc.modelspace().query("LINE")) == 0              # every line of it inside the blocks
+    assert all(len(list(d.get_geometry_block())) == 6 for d in dims)
+    assert ezdxf.__version__
