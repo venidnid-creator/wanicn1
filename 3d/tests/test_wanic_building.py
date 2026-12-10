@@ -1268,7 +1268,7 @@ def test_window_catalogue_thirty_sets_arch_and_round_in_3d_and_boq():
     from core import wanic_quantities as Q
     fam = {}
     for c, sp in C.types_of("window"):
-        if sp.get("family"):
+        if sp.get("family") and int(c[1:]) < 101:          # the 6 Dec chart (the 10 Dec styles are W101…)
             fam.setdefault(sp["family"], []).append(c)
     assert {k: len(v) for k, v in fam.items()} == {
         "มินิมอล": 5, "คลาสสิก": 5, "ลอฟต์": 5, "คาเฟ่": 3, "บ้านทั่วไป": 5, "ญี่ปุ่น": 4,

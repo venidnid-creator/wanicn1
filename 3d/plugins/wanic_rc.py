@@ -870,9 +870,22 @@ class RCPanel(QWidget):
         b_ = C.basis(d)
         dlg = QDialog(self)
         dlg.setWindowTitle("ค่าที่ใช้ออกแบบ")
-        form = QFormLayout(dlg)
+        # the fields scroll inside a window that fits the screen, the OK/Cancel buttons always in view
+        # (owner, 10 Dec «ui ในการกรอก ทำให้เล็กลงอีกนิดมองไม่เห็นด้านล่าง»)
+        from PySide6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
+        outer = QVBoxLayout(dlg)
+        outer.setContentsMargins(6, 6, 6, 6)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        from PySide6.QtCore import Qt as _Qt
+        scroll.setHorizontalScrollBarPolicy(_Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        form = QFormLayout(inner)
+        form.setVerticalSpacing(3)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
         from PySide6.QtWidgets import QCheckBox as _QCB
-        auto = _QCB("ค่าออกแบบอัตโนมัติ — ตามมาตรฐาน วสท. 011008 และประเภทการใช้อาคาร (กฎกระทรวง 2566)")
+        auto = _QCB("ค่าออกแบบอัตโนมัติ (วสท. 011008 · กฎกระทรวง 2566)")
         auto.setToolTip("ติ๊ก: fc′ 240 · SD40 4,000 · SR24 2,400 · น้ำหนักจรตามประเภทอาคาร · หลังคา 50 · "
                         "ปูพื้น+ฝ้า 50 · ผนัง 180 · SS400 2,450 ตั้งให้เอง (ดินและเสาเข็มกรอกตามผลเจาะสำรวจดิน)\n"
                         "ไม่ติ๊ก: กรอกเองทุกช่อง")
@@ -895,7 +908,7 @@ class RCPanel(QWidget):
         meth.setCurrentIndex(0 if b_["method"] == "SDM" else 1)
         form.addRow("วิธีออกแบบคอนกรีต", meth)
         from PySide6.QtWidgets import QCheckBox
-        qc = QCheckBox("ระบุมาตรฐานงานก่อสร้างและควบคุมคุณภาพวัสดุเป็นอย่างดี (SDM φ 0.90/0.85/0.70 · WSD fc 0.45fc′ เกิน 65)")
+        qc = QCheckBox("ควบคุมคุณภาพวัสดุเป็นอย่างดี (φ 0.90/0.85/0.70 · WSD 0.45fc′)")
         qc.setToolTip("กฎกระทรวง 2566 ข้อ 8 / ประกาศ มท. 2567 — ติ๊ก: แบบโครงสร้างพิมพ์หมายเหตุข้อ 10 "
                       "(ควบคุมคุณภาพ + เอกสารส่วนผสมคอนกรีตรับรองโดยวิศวกร) · ไม่ติ๊ก: φ ชุดต่ำ 0.75/0.70/0.60 "
                       "และ WSD fc ไม่เกิน 65 กก./ตร.ซม. (ปลอดภัยกว่า)")
@@ -941,7 +954,7 @@ class RCPanel(QWidget):
         _terr()
         form.addRow("สภาพภูมิประเทศ (แรงลม)", terr)
         form.addRow("แรงลม (กก./ตร.ม.)", wsp)
-        llr = QCheckBox("ลดน้ำหนักบรรทุกจรที่ลงเสา ตอม่อ ฐานราก ตามชั้น (กฎกระทรวง 2566 ข้อ 13)")
+        llr = QCheckBox("ลดน้ำหนักจรที่ลงเสา/ฐานรากตามชั้น (กฎกระทรวง 2566 ข้อ 13)")
         llr.setToolTip("หลังคาและสองชั้นถัดลงมา 0 % · ชั้นที่ 3 ลด 10 % · 4 → 20 % · 5 → 30 % · 6 → 40 % · "
                        "7 ลงไป 50 %\nห้ามใช้ (ข้อ 14): " + C.LL_NO_REDUCTION +
                        " และพื้นที่น้ำหนักจรเกิน 500 กก./ตร.ม. (โปรแกรมไม่ลดให้เอง)\nไม่ติ๊ก: คิดน้ำหนักจรเต็ม (ปลอดภัยกว่า)")
@@ -968,19 +981,37 @@ class RCPanel(QWidget):
         used.setMinimumHeight(40)
 
         def show_used(_=None):
+            # owner, 10 Dec «เหล็ก RB DB … ค่าที่ใช้จะอยู่ 50 เปอร์เซ็นต์ ตรวจคอนกรีต และเหล็กรูปพรรณ»: the box holds
+            # the yield strength fy (มอก. 20 / 24); what each method really allows is written out here
             r_, d_ = fyr.value(), fy.value()
+            fc_ = spins["fc"].value()
+            fys = spins["fy_steel"].value()
+            fs_r, fs_d = C.wsd_fs(r_, "RB"), C.wsd_fs(d_, "DB")
+            steel = (f"เหล็กรูปพรรณ (ASD มยผ. 1251 / วสท.): ดัด Fb 0.60Fy = {0.6 * fys:,.0f} · "
+                     f"เฉือน Fv 0.40Fy = {0.4 * fys:,.0f} · ดึง Ft 0.60Fy = {0.6 * fys:,.0f}")
             if meth.currentData() == "SDM":
-                used.setText(f"fy = กำลังที่จุดคราก (ค่าเต็ม) · วิธีกำลังคูณตัวคูณลดกำลัง φ\n"
-                             f"ดัด ×0.90: DB {0.9 * d_:,.0f} · RB {0.9 * r_:,.0f}  |  เฉือน (ปลอก) ×0.85: "
-                             f"RB {0.85 * r_:,.0f} · DB {0.85 * d_:,.0f}  (กก./ตร.ซม.)")
+                used.setText(
+                    f"เหล็กเสริม: ช่อง fy คือกำลังที่จุดคราก (มอก.) — วิธีกำลัง (วสท. 011008) ใช้ fy เต็ม × φ "
+                    f"และคูณน้ำหนักด้วย 1.4D + 1.7L\nดัด φ0.90: DB {0.9 * d_:,.0f} · RB {0.9 * r_:,.0f} · "
+                    f"เฉือน φ0.85: RB {0.85 * r_:,.0f} · DB {0.85 * d_:,.0f} — เทียบที่น้ำหนักใช้งานจริง "
+                    f"≈ {0.9 / 1.55 * 100:.0f} % ของ fy (ใกล้ 50 % แบบหน่วยแรงใช้งาน)\n"
+                    f"คอนกรีต: 0.85fc′ = {0.85 * fc_:,.0f} (บล็อกหน่วยแรง) · fc′ {fc_:,.0f}\n" + steel)
             else:
-                fs_d = 1700.0 if d_ >= 4000 else (1500.0 if d_ >= 3000 else 1200.0)
-                used.setText(f"fy = กำลังที่จุดคราก (ค่าเต็ม) · วิธีหน่วยแรงใช้งานใช้หน่วยแรงที่ยอมให้ fs\n"
-                             f"RB 1,200 · DB {fs_d:,.0f}  (กก./ตร.ซม.)")
+                fcw = C.wsd_fc(fc_, qc.isChecked())
+                used.setText(
+                    f"เหล็กเสริม (วิธีหน่วยแรงใช้งาน ประกาศ มท. 2567): fs = 50 % fy — RB {fs_r:,.0f} (≤ 1,200) · "
+                    f"DB {fs_d:,.0f} ({'≤ 1,500' if d_ < 4000 else 'fy ≥ 4,000 ใช้ 2,000'}) · "
+                    f"เสารับแรงอัด 0.40fy ≤ 2,100\n"
+                    f"คอนกรีต: fc = 0.45fc′{'' if qc.isChecked() else ' ไม่เกิน 65 (ไม่ได้ระบุการควบคุมคุณภาพ)'}"
+                    f" = {fcw:,.0f} กก./ตร.ซม.\n" + steel)
+            used.setMinimumHeight(used.sizeHint().height())
         form.addRow("ค่าที่ใช้ออกแบบจริง", used)
         fy.valueChanged.connect(show_used)
         fyr.valueChanged.connect(show_used)
         meth.currentIndexChanged.connect(show_used)
+        spins["fc"].valueChanged.connect(show_used)
+        spins["fy_steel"].valueChanged.connect(show_used)
+        qc.toggled.connect(show_used)
         show_used()
 
         def follow_auto(_=None):
@@ -1049,7 +1080,14 @@ class RCPanel(QWidget):
         box.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
         box.accepted.connect(dlg.accept)
         box.rejected.connect(dlg.reject)
-        form.addRow(box)
+        outer.addWidget(box)
+        for cb_ in inner.findChildren(QComboBox):        # long choices do not widen the window
+            cb_.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cb_.setMinimumContentsLength(24)
+        scr = dlg.screen().availableGeometry() if dlg.screen() else None
+        if scr is not None:
+            dlg.resize(min(max(inner.sizeHint().width() + 40, 680), int(scr.width() * 0.9)),
+                       min(inner.sizeHint().height() + 70, int(scr.height() * 0.82)))
         if dlg.exec() != QDialog.Accepted:
             return
         calc = dict(d.get("calc") or {})

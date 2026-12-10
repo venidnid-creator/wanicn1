@@ -208,3 +208,49 @@ def test_pdf_import_lines_sheets_on_grid_and_adds_missed_rooms():
     assert names == ["ห้องนอน", "ห้องน้ำ"]
     bed = next(r for r in d["floors"][0]["rooms"] if r["name"] == "ห้องนอน")
     assert abs(bed["x"] - 2.0) < 1e-6 and abs(bed["y"]) < 1e-6
+
+
+def test_two_hundred_doors_and_windows_build_and_price():
+    """Owner, 10 Dec «เพิ่มเติมประตู ทรงมินิมอล ทรงนอดิก ทรงสแปน … สัก 200 ตัวอย่าง หน้าต่างด้วย»: 200 doors
+    (D101–D300) and 200 windows (W101–W300) in the popular styles; each builds in 3D, prices in the bill and
+    its name prints on a sheet (cp874)."""
+    from core import wanic_catalog as C, wanic_building as B, wanic_quantities as Q
+    for kind, p in (("door", "D"), ("window", "W")):
+        codes = [c for c in C.OPENING_TYPES if c[0] == p and int(c[1:]) >= 101]
+        assert len(codes) == 200
+        fams = {C.OPENING_TYPES[c]["family"] for c in codes}
+        assert {"มินิมอล", "นอร์ดิก", "สเปน", "โมเดิร์น", "ลอฟต์", "ญี่ปุ่น-มูจิ"} <= fams
+        assert len({C.OPENING_TYPES[c]["name"] + str(C.OPENING_TYPES[c]["w"]) for c in codes}) == 200
+        for c in codes:
+            sp = C.OPENING_TYPES[c]
+            sp["name"].encode("cp874")
+            assert sp["frame"] in ("alu", "wood", "teak") and sp["leaf"] in ("alu", "wood", "teak", "prefab", "none")
+        for k0 in range(0, 200, 50):                       # four walls' worth at a time
+            ops, x = [], 1.0
+            for i, c in enumerate(codes[k0:k0 + 50]):
+                w = C.OPENING_TYPES[c]["w"]
+                ops.append({"id": f"o{i}", "type": kind, "style": c, "x": x + w / 2, "y": 0.0})
+                x += w + 0.8
+            d = B.default_data()
+            d["floors"] = [{"rooms": [dict(name="ห้องนั่งเล่น", x=0, y=0, w=round(x + 1), d=6)], "openings": ops}]
+            groups, _n = B.structure_members(d)
+            names = [g.name for g in groups if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == kind]
+            for c in codes[k0:k0 + 50]:
+                assert any(n.startswith(c + " ") for n in names), c
+            lines = Q.compute(d)["lines"]
+            for c in codes[k0:k0 + 50]:
+                assert any(ln["desc"].startswith(c + " ") for ln in lines), c
+
+
+def test_design_stresses_follow_the_standards():
+    """Owner, 10 Dec «เหล็ก RB DB … ค่าที่ใช้จะอยู่ 50 เปอร์เซ็นต์ ตรวจคอนกรีตด้วย และเหล็กรูปพรรณ»: fy is the yield
+    strength (มอก. 20/24); WSD allows half of it (ประกาศ มท. 2567), SDM uses it × φ; concrete 0.45fc′ (≤ 65 without
+    quality control); structural steel ASD 0.60Fy."""
+    from core import wanic_calc as C
+    assert C.wsd_fs(2400.0, "RB") == 1200.0                     # 50 % of SR24
+    assert C.wsd_fs(4000.0, "DB") == 2000.0                     # 50 % of SD40
+    assert C.wsd_fs(3000.0, "DB") == 1500.0                     # 50 % of SD30
+    assert abs(C.wsd_fc(240.0, True) - 108.0) < 1e-9
+    assert C.wsd_fc(240.0, False) == 65.0
+    b = C.basis({})
+    assert (b["fy_db"], b["fy_rb"], b["fc"], b["fy_steel"]) == (4000.0, 2400.0, 240.0, 2450.0)

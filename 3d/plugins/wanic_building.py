@@ -892,6 +892,15 @@ def opening_icon(spec, size=96):
         frame = QColor.fromRgbF(*CAT.COLORS[spec["colour"]])
         if spec["colour"] == "white":
             frame = QColor("#D9DCDF")          # a white frame on a white icon
+    leaf_c = QColor("#C08A5A")
+    if spec.get("leaf") == "prefab":
+        leaf_c = QColor("#ECEAE4")
+    if spec.get("colour") in CAT.COLORS:
+        leaf_c = QColor.fromRgbF(*CAT.COLORS[spec["colour"]])
+        if spec["colour"] == "white":
+            leaf_c = QColor("#F1F1EE")
+        elif spec["colour"] in ("wood", "teak"):
+            leaf_c = leaf_c.lighter(120)
     for x0, y0, x1, y1, what in CAT.opening_sketch(spec):
         r = R(x0, y0, x1, y1)
         if what in ("arch", "round"):
@@ -933,14 +942,31 @@ def opening_icon(spec, size=96):
             continue
         if what == "frame":
             p.fillRect(r, frame)
+        elif what == "glass" and float(spec.get("glass") or 0) < 0.5:
+            # a solid leaf with a glass strip (the minimal / service doors): the leaf, the strip up its middle
+            p.fillRect(r, leaf_c)
+            gs = r.adjusted(r.width() * 0.38, r.height() * 0.12, -r.width() * 0.38, -r.height() * 0.12)
+            p.fillRect(gs, QColor("#E4EEF2") if spec.get("frost") else QColor("#BFE3F2"))
+            p.setPen(QPen(QColor("#5B3A1E"), 1))
+            p.drawRect(r)
         elif what in ("glass", "fixed"):
-            p.fillRect(r, QColor("#BFE3F2") if what == "glass" else QColor("#D8EEF6"))
+            p.fillRect(r, (QColor("#E4EEF2") if spec.get("frost") else QColor("#BFE3F2")) if what == "glass"
+                       else QColor("#D8EEF6"))
             p.setPen(QPen(QColor("#5B6B78"), 1))
             p.drawRect(r)
         elif what == "leaf":
-            p.fillRect(r, QColor("#C08A5A"))
+            p.fillRect(r, leaf_c)
             p.setPen(QPen(QColor("#5B3A1E"), 1))
             p.drawRect(r)
+            if spec.get("panels"):
+                # raised panels (ลูกฟัก): two columns of three
+                pen_ = QPen(leaf_c.darker(150), 1)
+                p.setPen(pen_)
+                cw_, chh = r.width() * 0.34, r.height() * 0.27
+                for ci in (0, 1):
+                    for ri in range(3):
+                        p.drawRect(QRectF(r.left() + r.width() * (0.11 + 0.44 * ci), r.top() + r.height() *
+                                          (0.05 + 0.32 * ri), cw_, chh))
         elif what == "arrow":
             p.setPen(QPen(QColor("#1F4E79"), 1.6))
             cy = r.center().y()
@@ -966,37 +992,57 @@ class OpeningPicker(QDialog):
         from PySide6.QtWidgets import QScrollArea
         self.setWindowTitle({"window": "เลือกแบบหน้าต่าง", "door": "เลือกแบบประตู"}
                             .get(kind, "เลือกแบบประตู-หน้าต่าง"))
-        self.resize(760, 560)
         self.code = current
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("<b>คลิกเลือกแบบ</b> — ขนาดมาตรฐานตามแคตตาล็อก "
                              "(แก้ขนาดได้ภายหลัง) · ลูกศร = บานเลื่อน · เส้นประ = "
                              "บานเปิด (ด้านบานพับ)"))
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        inner = QWidget()
-        g = QGridLayout(inner)
         types = CAT.types_of(kind) if kind else \
             CAT.types_of("door") + CAT.types_of("window")
-        # grouped as the catalogue chart: the standard sets first, then each
-        # family (มินิมอล, คลาสสิก, ลอฟต์ …) under its own heading
-        groups: dict = {}
+        # grouped as the catalogue chart: the standard sets first, then each family (มินิมอล นอร์ดิก สเปน …);
+        # about two hundred of each (owner, 10 Dec) — a style box shows one family at a time
+        self._groups: dict = {}
         for code, spec in types:
-            groups.setdefault(spec.get("family") or "มาตรฐาน", []).append((code, spec))
+            self._groups.setdefault(spec.get("family") or "มาตรฐาน", []).append((code, spec))
+        top = QHBoxLayout()
+        top.addWidget(QLabel("ทรง/สไตล์"))
+        self.fam = QComboBox()
+        self.fam.addItem(f"ทั้งหมด ({len(types)} แบบ)", "")
+        for fam, items in self._groups.items():
+            self.fam.addItem(f"{fam} ({len(items)} แบบ)", fam)
+        cur_fam = (CAT.OPENING_TYPES.get(current or "", {}) or {}).get("family") or "มาตรฐาน"
+        self.fam.setCurrentIndex(max(0, self.fam.findData(cur_fam)))
+        top.addWidget(self.fam, 1)
+        lay.addLayout(top)
+        self.area = QScrollArea()
+        self.area.setWidgetResizable(True)
+        lay.addWidget(self.area, 1)
+        self._current = current
+        self.fam.currentIndexChanged.connect(lambda _i: self._fill())
+        self._fill()
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        scr = self.screen().availableGeometry() if self.screen() else None
+        self.resize(780, min(600, int(scr.height() * 0.85)) if scr is not None else 560)
+
+    def _fill(self):
+        inner = QWidget()
+        g = QGridLayout(inner)
+        want = self.fam.currentData()
         row = 0
-        for fam, items in groups.items():
+        for fam, items in self._groups.items():
+            if want and fam != want:
+                continue
             hd = QLabel(f"<b>{fam}</b> · {len(items)} แบบ")
             g.addWidget(hd, row, 0, 1, 4)
             row += 1
             for i, (code, spec) in enumerate(items):
-                b = self._button(code, spec, current)
+                b = self._button(code, spec, self._current)
                 g.addWidget(b, row + i // 4, i % 4)
             row += (len(items) + 3) // 4
-        area.setWidget(inner)
-        lay.addWidget(area, 1)
-        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
+        self.area.setWidget(inner)
 
     def _button(self, code, spec, current):
         from PySide6.QtCore import QSize
