@@ -34,3 +34,17 @@ def test_open_sides_steps_and_rails():
     assert any("บันไดขึ้นหน้าบ้าน" in g.name for g in PO.members(d)) and kinds
     lines = [ln["desc"] for ln in Q.compute(d)["lines"]]
     assert any("บันไดขึ้นหน้าบ้าน" in t for t in lines) and any("ราวกันตก/ราวจับหน้าบ้าน" in t for t in lines)
+
+
+def test_porch_steps_and_muntin_windows_price_together():
+    # owner 10 Dec: BOQ / export stopped with «'float' object is not callable» — the window muntin length
+    # was stored in «bars», the rebar tally the porch steps call after it (fixed 8 Dec, kept by this test)
+    from core import wanic_catalog as C
+    d = _house()
+    w = C.OPENING_TYPES["W36"]["w"]
+    d["floors"][0].setdefault("openings", []).append({"id": "ow", "type": "window", "style": "W36",
+                                                      "x": 2.4, "y": 7.2})
+    assert C.grid_length(C.OPENING_TYPES["W36"], w, w) > 0
+    res = Q.priced(d)
+    descs = [ln["desc"] for ln in res["lines"]]
+    assert any("ลูกฟักกระจก" in s for s in descs) and any("บันไดขึ้นหน้าบ้าน" in s for s in descs)
