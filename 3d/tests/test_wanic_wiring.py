@@ -69,3 +69,31 @@ def test_an_open_porch_has_its_devices_on_the_columns_and_no_hanging_conduit():
     for p, q, name, use in lay["segs"]:
         if name.startswith("ระเบียง") and use == "trunk":
             assert abs(p[2] - (zc - W.R)) < 1e-6          # on the ceiling / the beam's soffit
+
+
+def test_circuits_junctions_flex_and_wireway():
+    """owner 10 Dec «เพิ่มเติมงานระบบไฟฟ้า และจุดต่อ นำไปประยุกต์ใช้» (Electrical Studio pictures): the runs are
+    named by their circuit (LP-01-nn as in the panel), each lamp has an octagon box and a flexible conduit,
+    each branch off the trunk a junction box, the unit's home runs rise in a wireway — and the bill counts
+    exactly what the model draws."""
+    d = _house()
+    E = B.elements(d)
+    lay = W.layout(d, E)
+    lamps = sum(len(M.lamp_points(E, r)) for r in M.plan(d, E))
+    assert len(lay["lampboxes"]) == lamps > 0
+    assert len(lay["tags"]) == len(lay["segs"])
+    assert all(c in {cc["no"] for cc in lay["circuits"]} for c in lay["tags"] if c)
+    # a box where every lamp feed leaves the trunk
+    for p, q, _n, use in lay["segs"]:
+        if use == "lamp" and abs(p[2] - q[2]) > 1e-6:
+            assert any(abs(p[0] - j[0]) < 0.12 and abs(p[1] - j[1]) < 0.12 for j in lay["jboxes"])
+    assert lay["wireway"] and lay["wireway_m"] > 0
+    names = [g.name for g, _k in W.members(d, E)]
+    assert any(n.startswith("LP-01-01 ") for n in names)
+    assert any("Wireway" in n for n in names)
+    rows = {}
+    M.bill(d, E, lambda g, desc, qty, unit, **kw: rows.__setitem__(desc, qty), None)
+    assert rows[next(k for k in rows if k.startswith("กล่องแปดเหลี่ยม"))] == lamps
+    assert rows[next(k for k in rows if k.startswith("กล่องพักสาย"))] == len(lay["jboxes"])
+    assert abs(rows[next(k for k in rows if k.startswith("รางเดินสาย"))] - lay["wireway_m"]) < 1e-9
+    assert abs(rows[next(k for k in rows if k.startswith("ท่ออ่อน"))] - lay["flex_m"] * 1.10) < 1e-9

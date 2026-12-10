@@ -1510,6 +1510,9 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
         from core import wanic_steel as S
         from core.wanic_steel_view import steel_pages
         steel_pages(bk, S.design_building(data))
+    # แรงกระทำ – แรงปฏิกิริยา (owner 10 Dec «แผ่นกราฟ … พฤติกรรมแรงแอกชั่น และ รีแอกชั่น»): free body, V, M, deflection
+    from core import wanic_calc_fbd as FBD
+    FBD.pages(bk, res_all["members"], {"roof"}, "แรงกระทำ–แรงปฏิกิริยา — โครงหลังคา", "RoofFBD", 10)
     # 2 slabs and stairs
     chapter("slab")
     CC.slab_pages(bk, res_all, data, critical)
@@ -1528,6 +1531,7 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     chapter("beam")
     from core import wanic_building as B2
     beam_pages(bk, res_all, b_, fc, B2.elements(data)["n"])
+    FBD.pages(bk, res_all["members"], {"beam"}, "แรงกระทำ–แรงปฏิกิริยา — คาน", "BeamFBD", 12)
     # คานอิสระ / คานยื่น / พื้นที่คานอิสระแบ่ง (owner, 2 Dec «จัดทำในรายการคำนวณโครงสร้างด้วย รวมถึงพื้นทุกตัว»):
     # every one of them, its load, its demand against its capacity and the result, on its own page
     free_ms = [m for m in res_all["members"] if "อิสระ" in m.name]
@@ -1558,6 +1562,7 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     if cp:                                            # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec)
         chapter("carport")
         list_page(bk, "โรงจอดรถ — แป คาน เสา ฐานราก แรงยกจากลม", "CarPort", cp)
+        FBD.pages(bk, cp, {"carport"}, "แรงกระทำ–แรงปฏิกิริยา — โรงจอดรถ", "CarPortFBD", 4)
     chapter("summary")
     # «เฉพาะแนววิกฤต» prints one card per beam mark and level; the summary still lists every beam line,
     # so each can be traced to its numbers (10 Dec review: the other lines could not be checked)

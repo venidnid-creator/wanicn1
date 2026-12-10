@@ -2095,7 +2095,24 @@ def bill(data, E, add, labour) -> None:
         mat_key="กิ๊บจับท่อ EMT 1/2 นิ้ว", basis="ทุก 1.00 ม. และสองข้างของทุกจุดเลี้ยว",
         ref="วสท. 2001 การยึดท่อ", note=unlisted)
     add(g, "กล่องพักสาย 4\"×4\" (Junction Box) เดินลอย", len(lay["jboxes"]), "ใบ",
-        mat_key="กล่องพักสาย 4x4 นิ้ว", basis="1 ใบ ต่อจุดแยกลงสวิตช์/เต้ารับ บนท่อรอบห้อง",
+        mat_key="กล่องพักสาย 4x4 นิ้ว", basis="1 ใบ ต่อจุดแยกลงสวิตช์/เต้ารับ และจุดแยกไปดวงโคม บนท่อรอบห้อง",
+        ref="วสท. 2001", note=unlisted)
+    if lay.get("lampboxes"):                         # จุดต่อดวงโคม (owner 10 Dec «งานระบบไฟฟ้า และจุดต่อ»)
+        add(g, "กล่องแปดเหลี่ยม 4\" (Octagon Box) ติดฝ้า สำหรับจุดต่อดวงโคม", len(lay["lampboxes"]), "ใบ",
+            mat_key="กล่องแปดเหลี่ยม 4 นิ้ว", basis="1 ใบ ต่อดวงโคมทุกดวง (จุดต่อสายเข้าดวงโคม)",
+            ref="วสท. 2001", note=unlisted)
+    if lay.get("flex_m"):
+        add(g, "ท่ออ่อนร้อยสายไฟ (Flexible Conduit) ½\" พร้อมข้อต่อ", lay["flex_m"] * 1.10, "ม.",
+            mat_key="ท่ออ่อนเหล็ก 1/2 นิ้ว", basis=f"จากกล่องแปดเหลี่ยมถึงดวงโคม {len(lay['flex'])} จุด × "
+                                                 f"{lay['flex_m'] / max(len(lay['flex']), 1):.2f} ม. × 1.10",
+            ref="วสท. 2001", note=unlisted)
+    if lay.get("wireway_m"):
+        add(g, "รางเดินสาย (Wireway) 50×100 มม. พร้อมฝาปิด", lay["wireway_m"], "ม.",
+            mat_key="รางเดินสาย 50x100 มม.", basis="เหนือตู้คอนซูมเมอร์ถึงฝ้า (สายวงจรย่อยทุกวงจร)",
+            ref="วสท. 2001", note=unlisted)
+    n_ends = 2 * len(lay["jboxes"]) + len(lay.get("lampboxes") or []) + switches + outlets
+    add(g, "คอนเนคเตอร์ท่อ EMT ½\" (Connector) เข้ากล่อง", n_ends, "ตัว",
+        mat_key="คอนเนคเตอร์ EMT 1/2 นิ้ว", basis="ทุกปลายท่อที่เข้ากล่องพักสาย/กล่องแปดเหลี่ยม/บ็อกลอย",
         ref="วสท. 2001", note=unlisted)
     add(g, "บ็อกลอย 2\"×4\" สำหรับสวิตช์/เต้ารับติดลอย", switches + outlets, "ใบ",
         mat_key="บ็อกลอย 2x4 นิ้ว", basis="สวิตช์ + เต้ารับทุกจุด (ติดลอย ไม่ฝังผนัง)",
