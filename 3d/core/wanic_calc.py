@@ -54,7 +54,7 @@ DEFAULTS = {
     "wind": 60.0,                    # kg/m² on the roof — set from «terrain» and the height (กฎกระทรวง 2566)
     #: สภาพภูมิประเทศ for the wind pressure: "urban" เขตเมือง · "open" ที่โล่ง ชายทะเล · "manual" the «wind» typed
     "terrain": "urban",
-    "finish": 50.0,                  # floor finish + ceiling, kg/m²
+    "finish": 100.0,                 # floor finish + ceiling, kg/m² — tile + mortar 100 (the loads table; 10 Dec review: 50 was low)
     "wall_kg_m2": 180.0,             # half-brick wall plastered both sides
     "soil": 5.0,                     # allowable soil pressure, t/m² (the owner: default 5, the user enters the site value)
     "pile_cap": 8.0,                 # safe load per pile, t
@@ -74,6 +74,23 @@ DEFAULTS = {
 INFO_KEYS = ("project", "owner", "place", "engineer", "qualification", "license", "license_no", "education",
              "phone", "contact")
 
+
+
+def book_info(data) -> dict:
+    """The calc book's project box: what was typed in «ค่าที่ใช้ออกแบบ…», else what the drawings carry
+    (ชื่อโครงการ เจ้าของ สถานที่ of the export) and the province — the book and the drawings of one job
+    name it the same (owner, 10 Dec review: the drawings said «บ้านพักอาศัย … พังงา», the book «-»)."""
+    from core import wanic_province as PV
+    b_ = basis(data)
+    info = {k: b_.get(k, "") for k in INFO_KEYS}
+    di = dict((data or {}).get("drawing_info") or {})
+    for k, k_di in (("project", "project"), ("owner", "owner"), ("place", "location")):
+        if not str(info.get(k) or "").strip() and str(di.get(k_di) or "").strip():
+            info[k] = str(di[k_di]).strip()
+    prov = PV.site_of(data)
+    if not str(info.get("place") or "").strip() and prov:
+        info["place"] = "จังหวัด" + prov
+    return info
 
 #: แรงลมขั้นต่ำ (kg/m²) by the height of the building — กฎกระทรวง 2566 (course, Lesson 4: the purlins took
 #: 50 under the old rule): (height to, urban, open / coastal)
@@ -215,7 +232,7 @@ def fs_of(bar, b_) -> float:
 
 #: the values «ค่าออกแบบอัตโนมัติ» sets (owner, 1 Dec) — from the code set and the use of the building:
 #: วสท. 011008 SDM, fc′ 240, SD40 4,000 / SR24 2,400, the floor live load of กฎกระทรวง 2566 ข้อ 11 by
-#: the use, roof 50, finishes 50, half-brick wall 180, SS400 2,450; the soil and the piles stay the
+#: the use, roof 50, finishes 100 (10 Dec review; was 50), half-brick wall 180, SS400 2,450; the soil and the piles stay the
 #: user's (they come from the site's soil test)
 AUTO_KEYS = ("method", "fc", "fy_db", "fy_rb", "ll_floor", "ll_roof", "finish", "wall_kg_m2", "fy_steel")
 
@@ -226,7 +243,12 @@ def is_auto(calc) -> bool:
     calc = calc or {}
     if "auto" in calc:
         return bool(calc["auto"])
-    return not any(k in calc and calc[k] != DEFAULTS.get(k) for k in AUTO_KEYS)
+    return not any(k in calc and calc[k] != DEFAULTS.get(k) and calc[k] not in _OLD_DEFAULTS.get(k, ())
+                   for k in AUTO_KEYS)
+
+
+#: the defaults of older versions: a file carrying one of them was not typed by hand
+_OLD_DEFAULTS = {"finish": (50.0,)}
 
 
 def auto_values(calc) -> dict:
@@ -234,7 +256,7 @@ def auto_values(calc) -> dict:
     v = dict(PRESETS["sdm"][1])                       # วสท. 011008, วิธีกำลัง
     use = str(calc.get("use") or "house")
     v["ll_floor"] = next((ll for k, _th, ll, _n in OCCUPANCY if k == use), 200.0)
-    v.update(ll_roof=50.0, finish=50.0, wall_kg_m2=180.0, fy_steel=2450.0)
+    v.update(ll_roof=50.0, finish=100.0, wall_kg_m2=180.0, fy_steel=2450.0)
     return v
 
 
@@ -771,6 +793,52 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
             need / nbar if nbar else 9.9, bd["r"], r_t, r_sc, r_e)
     return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
             "bar": bar, "d": d, "r": r, "bond": bd, "extra": extra, "r_t": r_t, "Pp": Pp}
+
+
+def combined_struct(f, spec, E, lib, loads, b_, fc) -> dict:
+    """ฐานรากร่วมสองเสาบนดิน (10 Dec review: the model checked only the soil of CF1): the footing as a
+    beam along the two columns — M+ (bottom, the cantilevers) and M− (top, between the columns) against
+    the mesh and the top bars, one-way shear at d and punching at d/2 round each column (wanic_combined)."""
+    from core import wanic_combined as CF
+    (ax_, ay_), (bx_, by_) = [tuple(n_) for n_ in f["nodes"]]
+    along_x = abs(bx_ - ax_) >= abs(by_ - ay_)
+    stumps = {(round(s_["x"], 3), round(s_["y"], 3)): s_["mark"] for s_ in E["stumps"]}
+    cs = [float(lib.get(stumps.get((round(x_, 3), round(y_, 3))), {}).get("b", 0.2) or 0.2)
+          for x_, y_ in ((ax_, ay_), (bx_, by_))]
+    w, l, t = (float(spec.get(k, 0) or 0) for k in ("w", "l", "t"))
+    L, Bw = (w, l) if along_x else (l, w)
+    Pu1, Pu2 = loads.get((round(ax_, 3), round(ay_, 3)), 0.0), loads.get((round(bx_, 3), round(by_, 3)), 0.0)
+    ck = CF.check(math.dist((ax_, ay_), (bx_, by_)), math.dist((ax_, ay_), (f["x"], f["y"])), L, Bw, t,
+                  Pu1, Pu2, cs[0], cs[1], fc)
+    d = ck["d"]
+    fy = float(b_.get("fy_db", 4000) or 4000)
+
+    def need(M):                                       # cm², the same rule as the design (wanic_combined)
+        return max(M * 100 / (0.9 * fy * 0.9 * d) if M > 0 else 0.0, 0.0018 * Bw * 100 * t * 100)
+
+    def have(txt):
+        bar = R.parse_bar(txt or "")
+        if bar is None:
+            return 0.0, None
+        if bar.s:
+            return Bw / bar.s * bar.area, bar
+        return bar.n * bar.area, bar
+    As_b, bar = have(spec.get("bars") if along_x else spec.get("bars_y") or spec.get("bars"))
+    As_t, _bt = have(spec.get("top"))
+    r_b = need(ck["Mpos"]) / As_b if As_b else 9.9
+    # a negative moment worth top bars: not the few kg·m the slicing of the soil load leaves when the
+    # resultant sits between the columns (the design adds top bars the same way, from 50 kg·m)
+    neg = ck["Mneg"] > max(50.0, 0.05 * ck["Mpos"])
+    r_t = (need(ck["Mneg"]) / As_t if As_t else 9.9) if neg else 0.0
+    extra = [f"ฐานรากร่วม: M+ {ck['Mpos']:,.0f} กก.-ม. (เหล็กล่าง ต้องการ {need(ck['Mpos']):.2f} มี {As_b:.2f} ซม.²)"
+             + (f" · M− {ck['Mneg']:,.0f} กก.-ม. ระหว่างเสา (เหล็กบน {spec.get('top') or 'ไม่มี'}: ต้องการ "
+                f"{need(ck['Mneg']):.2f} มี {As_t:.2f} ซม.²)" if neg else " · ไม่มีโมเมนต์ลบระหว่างเสา")]
+    nbar = int(round(As_b / bar.area)) if bar else 0
+    return {"Mu": max(ck["Mpos"], ck["Mneg"]), "As": need(max(ck["Mpos"], ck["Mneg"])), "need": nbar,
+            "nbar": nbar, "V1": ck["V1"], "Vc1": ck["Vc1"], "V2": ck["V2"], "Vc2": ck["Vc2"], "bar": bar,
+            "d": d / 100, "r": max(ck["V1"] / ck["Vc1"] if ck["Vc1"] else 9.9,
+                                   ck["V2"] / ck["Vc2"] if ck["Vc2"] else 9.9, r_b, r_t),
+            "bond": {"r": 0.0}, "extra": extra, "r_t": r_t}
 
 
 def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b: Optional[float] = None) -> dict:
@@ -2549,6 +2617,8 @@ def _analyse(data) -> dict:
                 from core import wanic_pile as PL
                 pb_ = PL.spec_geometry(spec, data, b_)["pile_b"]
             fs_ = footing_struct(spec, Pu, c_w, b_, fc, pb_)
+        elif len(on) == 2 and not int(spec.get("piles") or 0):
+            fs_ = combined_struct(f, spec, E, lib, dict(cols_out), b_, fc)
         if piles:
             from core import wanic_pile as PL
             pc = PL.cap_of(spec, data, b_)

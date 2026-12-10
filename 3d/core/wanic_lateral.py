@@ -99,13 +99,22 @@ def params_of(data) -> dict:
     earthquake is on unless the user turned it off, with the area's
     stand-in Ss / S1 until the district's are entered."""
     own = dict((data or {}).get("lateral") or {})
-    area = seismic_area((data or {}).get("province", ""))
+    from core import wanic_province as PV
+    area = seismic_area(PV.site_of(data))
     base = dict(DEFAULTS)
     if area:
         base.update(eq_on=True, **AREA_DEFAULTS[area])
     out = {**base, **own}
     out["area"] = area
     return out
+
+
+def wanted(data) -> bool:
+    """The lateral check runs: the user set it up («แรงด้านข้าง…»), or the job stands in a province of
+    กฎกระทรวงแผ่นดินไหว 2564 — automatic there, as the book says (10 Dec review: it ran only after the
+    dialog was opened, so a house in พังงา had no earthquake check)."""
+    from core import wanic_province as PV
+    return bool((data or {}).get("lateral")) or seismic_area(PV.site_of(data)) > 0
 
 
 def level_weights(data) -> list:

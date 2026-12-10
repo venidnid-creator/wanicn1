@@ -25,7 +25,7 @@ lib = B.library_of(d)
 # ---- the basis (as stated in the design sheet) ----
 fc, fy, fyr, gc = 240.0, 4000.0, 2400.0, 2400.0
 D, L = 1.4, 1.7
-LL, fin, wall, H = C.basis(d)["ll_floor"], 50.0, 180.0, 3.0      # 200 — กฎกระทรวง 2566 ข้อ 11
+LL, fin, wall, H = C.basis(d)["ll_floor"], C.basis(d).get("finish", 100.0), 180.0, 3.0   # finish 100 (review 10 Dec)
 rows = []
 
 
@@ -49,7 +49,7 @@ t = float(lib["S2"]["t"])
 q_dead = t * gc + fin
 wu = D * q_dead + L * LL
 s2 = member(lambda m: m.group == "slab" and "4.90×4.90" in m.name)
-add("พื้น S2 (สองทาง 4.90×4.90 ม.)", "น้ำหนักประลัย wu", f"1.4×({t:g}×2400+50) + 1.7×{LL:g}", wu, num(s2.note, r"wu = ([\d,]+)"),
+add("พื้น S2 (สองทาง 4.90×4.90 ม.)", "น้ำหนักประลัย wu", f"1.4×({t:g}×2400+{fin:g}) + 1.7×{LL:g}", wu, num(s2.note, r"wu = ([\d,]+)"),
     "กก./ตร.ม.", 0.002)
 Mu = 0.049 * wu * 4.9 ** 2
 add("พื้น S2 (สองทาง 4.90×4.90 ม.)", "Mu− ขอบต่อเนื่อง (ACI 318-63 วิธีที่ 2 กรณี 3, m = 1.0)",
@@ -85,16 +85,19 @@ add(g, "โมเมนต์บวกสูงสุด", "9wL²/128", 9 * w * 
 add(g, "แรงเฉือนสูงสุด", "5wL/8", 5 * w * 4.9 / 8, b1.diagram.Vmax, "กก.")
 add(g, "แรงปฏิกิริยาที่เสากลาง", "10wL/8", 10 * w * 4.9 / 8, b1.diagram.reactions[1], "กก.")
 add(g, "โมเมนต์ลบขั้นต่ำที่ปลายริมติดเสา (ใหม่)", "wL²/16 (ACI)", w * 4.9 ** 2 / 16, b1.diagram.Mext[0], "กก.-ม.")
-dd = (bh - 0.03 - 0.006 - 0.020 / 2) * 100           # cover, RB6 stirrup, half a DB20
-for key, txt, n_ in (("bot", "ล่าง 2-DB20", 2), ("top", "บน 3-DB20", 3)):
-    As = n_ * math.pi * 2.0 ** 2 / 4
+# the bars the design chose for B1 (heavier finish 10 Dec → it may step up from 2-DB20 / RB6@0.075)
+_bb, _bt, _st = (RC.parse_bar(lib["B1"][k]) for k in ("bot", "top", "stir"))
+dd = (bh - 0.03 - _st.d / 1000 - _bb.d / 1000 / 2) * 100       # cover, stirrup, half a main bar
+for key, br in (("bot", _bb), ("top", _bt)):
+    As = br.n * br.area
     a = As * fy / (0.85 * fc * bw * 100)
     phiMn = 0.9 * As * fy * (dd - a / 2) / 100
     prog = b1.diagram.caps["M+" if key == "bot" else "M-"]
-    add(g, f"กำลังดัด φMn เหล็ก{txt}", "φ = 0.90 · a = As·fy/(0.85fc′b)", phiMn, prog, "กก.-ม.")
+    add(g, f"กำลังดัด φMn เหล็ก{'ล่าง' if key == 'bot' else 'บน'} {lib['B1'][key]}", "φ = 0.90 · a = As·fy/(0.85fc′b)",
+        phiMn, prog, "กก.-ม.")
 vc = 0.53 * math.sqrt(fc) * bw * 100 * dd
-vs = 2 * math.pi * 0.6 ** 2 / 4 * fyr * dd / 7.5
-add(g, "กำลังเฉือน φVn (RB6@0.075)", "0.85·(0.53√fc′·b·d + Av·fy·d/s)", 0.85 * (vc + vs), b1.diagram.caps["V"], "กก.")
+vs = 2 * _st.area * fyr * dd / (_st.s * 100)
+add(g, f"กำลังเฉือน φVn ({lib['B1']['stir']})", "0.85·(0.53√fc′·b·d + Av·fy·d/s)", 0.85 * (vc + vs), b1.diagram.caps["V"], "กก.")
 
 # ---- 3. beam B1 line x = 4.90 (unequal spans 4.90 + 2.00 m): three-moment equation ----
 bx = member(lambda m: m.group == "beam" and m.name.startswith("B1 ชั้น 2 · แนวตั้ง x = 4.90"))

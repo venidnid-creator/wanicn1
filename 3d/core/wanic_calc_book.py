@@ -348,11 +348,17 @@ STANDARDS_MAP = (
 )
 
 
-def standards_page(bk: Book):
+def standards_page(bk: Book, data=None):
     bk.page("มาตรฐานที่ใช้ และใช้ตรงไหน (หลังคา → เสาเข็ม)", "Standards")
     mm, p = bk.mm, bk.p
     widths = [42, 104, 240]
     rows = [("ส่วนของอาคาร", "มาตรฐาน / ข้อ", "ใช้อย่างไร")] + [tuple(r) for r in STANDARDS_MAP]
+    if data is not None:                                 # the values of THIS job, not the program's defaults
+        from core import wanic_calc as C
+        b_ = C.basis(data)
+        rows = [(r[0], r[1], f"แรงดันดิน q = (P + น้ำหนักฐาน) / A ≤ qa = {b_['soil']:g} ตัน/ตร.ม. (ค่าสุทธิ: ดินถม"
+                 " กลับแทนดินที่ขุดออก — ต้องยืนยันด้วยผลเจาะสำรวจดิน) · เฉือนทางเดียว/ทะลุ φ 0.85 · "
+                 "ฐานแต่ละจุดออกแบบตามแรงของตัวเอง") if r[0] == "5 ฐานราก" else r for r in rows]
     y = 32.0
     flags = int(Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap)
     for k, row in enumerate(rows):                       # the cells wrap: every word of the clause shows
@@ -1467,7 +1473,7 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
         """A chapter starts on the next page; the one before is dropped when
         it wrote no page (a flat roof, no piles)."""
         if last and bk.n < at[last[-1]]:
-            del at[last[-1]]
+            del at[last.pop()]
         if key:
             at[key] = bk.n + 1
             last.append(key)
@@ -1477,7 +1483,7 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     designer_page(bk, data, b_)
     basis_page(bk, b_)
     loads_page(bk, b_, data)
-    standards_page(bk)
+    standards_page(bk, data)
     # 0 the key plans of every floor, the footing plan and the controlled-work check (course review 9 Dec)
     from core import wanic_calc_plans as KP
     chapter("plans")
@@ -1539,11 +1545,12 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     chapter("pile")
     pile_page(bk, data, b_)
     # 7 lateral, 8 summary
-    if (data or {}).get("lateral"):
-        from core import wanic_lateral as LT
+    from core import wanic_lateral as LT
+    if LT.wanted(data):
         from core.wanic_lateral_view import lateral_pages
         chapter("lateral")
         lateral_pages(bk, LT.analyse(data))
+    chapter()                                         # the pile chapter only when it wrote a page (10 Dec review)
     fire_page(bk, data)
     seismic_detail_page(bk, data)
     ms = res_all["members"]

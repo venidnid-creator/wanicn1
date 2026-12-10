@@ -133,6 +133,32 @@ for _a, _bs in _BORDERS.items():
 NEIGHBOURS = {k: sorted(set(v), key=PROVINCES.index) for k, v in NEIGHBOURS.items()}
 
 
+def find_in(text: str) -> str:
+    """The province named in a free text («ต.โคกกลอย อ.ตะกั่วทุ่ง จ.พังงา», «กทม.») — '' when none."""
+    t = str(text or "")
+    if any(k in t for k in ("กรุงเทพ", "กทม")):
+        return "กรุงเทพมหานคร"
+    hits = [p for p in PROVINCES if p in t]
+    # the longest name wins («นครปฐม» is not «นคร…» of another); the last written wins a tie (… จ.พังงา)
+    return max(hits, key=lambda p: (len(p), t.rfind(p)), default="")
+
+
+def site_of(data) -> str:
+    """The province of the job for the loads (แผ่นดินไหว ลม): the one chosen for the prices, else the one
+    written as the place of the drawings or of the calc book (owner, 10 Dec review: the drawings said
+    «พังงา» but the calculation had no province, so the earthquake was never checked)."""
+    d = data or {}
+    p = find_in(d.get("province") or "")
+    if p:
+        return p
+    for txt in ((d.get("drawing_info") or {}).get("location"), (d.get("calc") or {}).get("place"),
+                ((d.get("takeoff") or {}).get("settings") or {}).get("location")):
+        p = find_in(txt or "")
+        if p:
+            return p
+    return ""
+
+
 def neighbours(province: str) -> list:
     """The provinces bordering ``province`` (in the regions' order)."""
     return list(NEIGHBOURS.get(province, []))

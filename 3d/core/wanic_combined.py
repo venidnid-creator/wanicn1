@@ -73,12 +73,17 @@ def _shear(x, up, downs):
 
 
 def _bars(Mu, b, t, d_cm, fy) -> tuple:
-    """(text, As cm²) — DB12 spacing for Mu kg·m on a width b m."""
+    """(text, As cm²) — the bar spacing for Mu kg·m on a width b m: DB12, and a bigger bar when DB12 at
+    0.10 m is not enough (10 Dec: the top bars of a 2.50 m pair came out 13.01 for 13.37 cm² needed)."""
     As = Mu * 100 / (0.9 * fy * 0.9 * d_cm) if Mu > 0 else 0.0
     As = max(As, 0.0018 * b * 100 * t * 100)
-    s = b * BAR_AREA / As if As else 0.25
-    s = max(0.10, min(0.25, math.floor(s / 0.025 + 1e-9) * 0.025))
-    return f"DB12@{s:.3f}".rstrip("0").rstrip("."), As
+    for db in (12, 16, 20, 25):
+        a_ = math.pi * (db / 10) ** 2 / 4
+        s = b * a_ / As if As else 0.25
+        s = max(0.10, min(0.25, math.floor(s / 0.025 + 1e-9) * 0.025))
+        if b / s * a_ >= As - 1e-9:
+            break
+    return f"DB{db}@{s:.3f}".rstrip("0").rstrip("."), As
 
 
 def check(s, xr, L, B_, t, Pu1, Pu2, c1, c2, fc=240.0) -> dict:
@@ -141,7 +146,7 @@ def design(p1, p2, Pu1, Pu2, D_, c1, c2, qa_t, conc=2400.0, fc=240.0, fy=4000.0,
     bars, _as = _bars(max(m_pos, m_neg), B_, t, d, fy)
     m_tr = max(Pi / B_ * ((B_ - c) / 2) ** 2 / 2 for Pi, c in ((Pu1, c1), (Pu2, c2)))
     bars_tr, _ = _bars(m_tr, max(c1, c2) + d / 100, t, d, fy)
-    top = _bars(m_neg, B_, t, d, fy)[0] if m_neg > 1.0 else ""
+    top = _bars(m_neg, B_, t, d, fy)[0] if m_neg > max(50.0, 0.05 * m_pos) else ""
     q = (P + B_ * L * t * conc) / (B_ * L) / 1000.0
     cx, cy = p1[0] + ux * xr, p1[1] + uy * xr
     notes = [f"แรงลัพธ์ห่างเสาแรก {xr:.2f} ม. · ยาว {L:.2f} กว้าง {B_:.2f} หนา {t:.2f} ม. · "
@@ -213,7 +218,7 @@ def design_piles(p1, p2, Pu1, Pu2, D_, c1, c2, pile_b, qa_pile, conc=2400.0, fc=
     bars, _as = _bars(max(m_pos, m_neg), B_, t, d, fy)
     m_tr = max(Pi / B_ * ((B_ - c) / 2) ** 2 / 2 for Pi, c in ((Pu1, c1), (Pu2, c2)))
     bars_tr, _ = _bars(m_tr, max(c1, c2) + d / 100, t, d, fy)
-    top = _bars(m_neg, B_, t, d, fy)[0] if m_neg > 1.0 else ""
+    top = _bars(m_neg, B_, t, d, fy)[0] if m_neg > max(50.0, 0.05 * m_pos) else ""
     cx, cy = p1[0] + ux * xr, p1[1] + uy * xr
     w, l_ = (L, B_) if along_x else (B_, L)
     per_pile = (P + B_ * L * t * conc) / n

@@ -1,5 +1,6 @@
 """Owner, 9 Dec «ต้องการให้มีเส้นกริดในโมเดลด้วย ผู้ใช้จะได้เข้าใจได้ง่าย»: the plan's grid on the ground of the
 3-D model, numbered 1, 2, 3 … left to right and A, B, C … front to back (from the front-left corner)."""
+import math
 import os
 
 os.environ.setdefault("WANIC_OFFLINE", "1")
@@ -40,3 +41,27 @@ def test_in_the_build_with_its_own_layer():
     grid = [g for g in groups if ((g.ext or {}).get(B.EXT_KEY) or {}).get("kind") == "grid"]
     assert len(grid) == len(GL.members(d))
     assert "grid" in {k for k, _t, _f in B.VIEW_KINDS}
+
+
+def test_bubbles_flat_half_size_and_the_names_face_up():
+    # owner, 10 Dec «ใส่ตัวอักษรในกริดลายมาด้วย ทำให้กริดลายเล็กลง กึ่งหนึ่ง ตัวอักษรให้ชัด»: the name showed
+    # blank — the white disc lay on top of it on some graphics cards, and «A» faced down
+    assert GL.R == 0.15
+    from core.mesh import Mesh
+    for name in ("A", "B", "4", "8", "12", "AA"):
+        m = Mesh()
+        GL._bubble(m, 0.0, 0.0, 0.0, name, {"k": "ink"}, {"k": "paper"})
+        assert all(f.normal().z() > 0.99 for f in m.faces), name          # every face looks up
+        zs = {round(v.position.z(), 9) for f in m.faces for v in f.loop}
+        assert zs == {0.0}                                                 # one layer, nothing stacked
+        ink = [f for f in m.faces if f.attrs.get("k") == "ink"]
+        assert len(ink) >= 1 + len(name)                                   # the ring and every letter
+        # the name fits inside the white disc
+        assert all(math.hypot(v.position.x(), v.position.y()) < GL.R - GL.RING + 1e-9
+                   for f in ink[1:] for v in f.loop)
+
+
+def test_grid_distances_are_in_millimetres():
+    """Owner 10 Dec: «เปลี่ยนระยะจากเมตรเป็นมิลลิเมตร» — 3.00 m reads 3000, 1.5 m reads 1500."""
+    from core import wanic_gridlines as G
+    assert G._mm(3.0) == "3000" and G._mm(1.5) == "1500" and G._mm(4.875) == "4875"

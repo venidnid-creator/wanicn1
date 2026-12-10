@@ -1412,9 +1412,7 @@ class RCPanel(QWidget):
         if not path:
             return
         d = self.data()
-        b_ = C.basis(d)
-        from core.wanic_calc import INFO_KEYS
-        info = {k: b_.get(k, "") for k in INFO_KEYS}
+        info = C.book_info(d)
         crit = QMessageBox.question(
             self, "รูปเล่มรายการคำนวณ",
             "พิมพ์เฉพาะชิ้นส่วนที่รับน้ำหนักมากที่สุดของแต่ละเบอร์ (คาน เสา พื้น ฐานราก)?\n"

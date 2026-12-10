@@ -335,9 +335,9 @@ def roof_page(bk, res_all):
 def attach_lateral_moments(res_all, data):
     """Me (kg·m) on each beam end from the portal method: the column moments
     above and below a joint (V·h/2 each) shared by the beams that meet there."""
-    if not (data or {}).get("lateral"):
-        return
     from core import wanic_lateral as LT
+    if not LT.wanted(data):
+        return
     lat = LT.analyse(data)
     by_floor = {}
     for c in lat["checks"]:
