@@ -2987,6 +2987,7 @@ def _leader(sh, p, tx, ty, text, right=True, size=2.5):
 
 def _vdim(sh, x, ya, yb, text, size=2.3, left=False):
     """A vertical size with ticks and its text."""
+    n0 = len(sh.items)
     sh.line((x, ya), (x, yb), "dim", 0.15)
     for yq in (ya, yb):
         sh.line((x - 1.4, yq), (x + 1.4, yq), "dim", 0.13)
@@ -2995,14 +2996,17 @@ def _vdim(sh, x, ya, yb, text, size=2.3, left=False):
         sh.text((x - 1.2, (ya + yb) / 2 - 0.9), text, size, "right", "dim")
     else:
         sh.text((x + 1.6, (ya + yb) / 2 - 0.9), text, size, "left", "dim")
+    D.record_dim(sh, n0, (x, ya), (x, yb), (x + (-1.2 if left else 1.6), (ya + yb) / 2 - 0.9), text, 90.0)
 
 
 def _hdim(sh, xa, xb, y, text, size=2.3):
+    n0 = len(sh.items)
     sh.line((xa, y), (xb, y), "dim", 0.15)
     for xq in (xa, xb):
         sh.line((xq, y - 1.4), (xq, y + 1.4), "dim", 0.13)
         sh.line((xq - 0.8, y - 0.8), (xq + 0.8, y + 0.8), "dim", 0.3)
     sh.text(((xa + xb) / 2, y + 0.9), text, size, "center", "dim")
+    D.record_dim(sh, n0, (xa, y), (xb, y), ((xa + xb) / 2, y + 0.9), text, 0.0)
 
 
 def _title(sh, x, y, name, scale="1:20", note=""):
@@ -3370,6 +3374,7 @@ def adim(sh, p, q, off, text, size=2.3):
     for s0, s1 in ((p, a), (q, b)):
         sh.line((s0[0] + nx * sg * 1.0, s0[1] + ny * sg * 1.0), (s1[0] + nx * sg * 1.4, s1[1] + ny * sg * 1.4),
                 "dim", 0.13)
+    n0 = len(sh.items) - 2                      # with its two extension lines
     sh.line(a, b, "dim", 0.15)
     for t in (a, b):
         sh.line((t[0] - 0.8 * (ux + nx), t[1] - 0.8 * (uy + ny)), (t[0] + 0.8 * (ux + nx), t[1] + 0.8 * (uy + ny)),
@@ -3379,6 +3384,7 @@ def adim(sh, p, q, off, text, size=2.3):
         ang += 180
     m = ((a[0] + b[0]) / 2 + nx * sg * 0.9, (a[1] + b[1]) / 2 + ny * sg * 0.9)
     sh.text(m, text, size, "center", "dim", angle=ang)
+    D.record_dim(sh, n0, a, b, m, text, ang)
 
 
 def drop_detail(sh, E, cx, ytop, k=50.0, drop=0.05):

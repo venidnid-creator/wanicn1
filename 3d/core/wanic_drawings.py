@@ -30,6 +30,7 @@ from __future__ import annotations
 import datetime
 import os
 import math
+import re
 
 from core import wanic_building as B
 from core import wanic_catalog as CAT
@@ -626,6 +627,15 @@ def mm(v) -> str:
     return f"{round(float(v) * 1000):d}"
 
 
+def record_dim(sh, n0, p, q, mid, text, angle=0.0):
+    """The items drawn since ``n0`` are one dimension from ``p`` to ``q`` (paper mm): kept on ``sh.dims``
+    so the DXF writes them as one DIMENSION (owner, 10 Dec: every size, the details too)."""
+    if not hasattr(sh, "dims"):
+        sh.dims = []
+    sh.dims.append({"items": sh.items[n0:], "p": tuple(p), "q": tuple(q), "mid": tuple(mid),
+                    "text": str(text), "angle": float(angle)})
+
+
 def dim_chain(sh, v, vals, at, axis):
     """A chain of dimensions along x (at model y) or y (at model x).  Each one is
     also kept on ``sh.dims`` (the item tuples it is drawn with), so a DXF writes
@@ -653,10 +663,7 @@ def dim_chain(sh, v, vals, at, axis):
                 sh.line((t[0] - 1.2, t[1]), (t[0] + 1.2, t[1]), "dim", 0.13)
             mid = (p[0] - 0.9, (p[1] + q[1]) / 2)
             sh.text(mid, txt, 2.2, "center", "dim", angle=90)
-        if not hasattr(sh, "dims"):
-            sh.dims = []
-        sh.dims.append({"items": sh.items[n0:], "p": p, "q": q, "mid": mid, "text": txt,
-                        "angle": 0.0 if axis == "x" else 90.0})
+        record_dim(sh, n0, p, q, mid, txt, 0.0 if axis == "x" else 90.0)
 
 
 #: wall types tagged on the plans (a triangle with the number)
@@ -1382,7 +1389,8 @@ def _site_outfall(sh, v, E):
     sh.rect(q0[0], q0[1], q1[0], q1[1], "wall", 0.3)
     sh.line(q0, q1, "wall", 0.15)
     p_ = v(*of["mh"])
-    sh.text((p_[0] + 2.5, p_[1] + 1.6), "บ่อพักสุดท้าย → ท่อสาธารณะ", 1.9, "left", "dim")
+    # its note on a white patch, written after the site's dimensions so none of them runs through it
+    sh._late_notes = getattr(sh, "_late_notes", []) + [((p_[0] + 2.5, p_[1] + 1.6), "บ่อพักสุดท้าย → ท่อสาธารณะ")]
 
 
 def _carport_box(E):
@@ -1589,8 +1597,13 @@ def a_site(sh, E, info):
     # below the building: the overall depth dimension on the right is not crossed by it
     dim_chain(sh, v, [bx[2]] + ([cb[0], cb[2]] if cb and cb[0] > bx[2] else []) + [lot[2]],
               bx[1] - min(0.8, (bx[1] - lot[1]) / 2), "x")
-    dim_chain(sh, v, [lot[1], bx[1]], bx[0] + (bx[2] - bx[0]) * 0.3, "y")
-    dim_chain(sh, v, [bx[3], lot[3]], bx[0] + (bx[2] - bx[0]) * 0.3, "y")
+    # the front and back setbacks just left of the building: the overall width chains over and under
+    # it are not crossed by them (10 Dec: «3000» ran over «11500»)
+    xs_ = bx[0] - min(0.8, (bx[0] - lot[0]) / 2)
+    dim_chain(sh, v, [lot[1], bx[1]], xs_, "y")
+    dim_chain(sh, v, [bx[3], lot[3]], xs_, "y")
+    for pos_, txt_ in getattr(sh, "_late_notes", []):
+        masked_text(sh, pos_, txt_, 1.9, "left")
     # the building's and the lot's overall sizes, the levels, the open space (10 Dec review: none shown)
     dim_chain(sh, v, [bx[0], bx[2]], bx[3] + min(1.2, set_back / 2), "x")
     dim_chain(sh, v, [bx[1], bx[3]], bx[2] + min(1.2, set_back / 2), "y")
@@ -1742,6 +1755,8 @@ def a_site_lot(sh, E, info):
     sh.poly([rot(0, r_), rot(r_ * 0.45, -r_ * 0.6), rot(0, -r_ * 0.25)], "text", 0.25)
     tn = rot(0, r_ + 3.0)
     sh.text((tn[0], tn[1] - 1.2), "N", 3.0, "center", "text", True)
+    for pos_, txt_ in getattr(sh, "_late_notes", []):
+        masked_text(sh, pos_, txt_, 1.9, "left")
     caption(sh, ((x0 + x1 - side) / 2, y0 + 8), "ผังบริเวณ (SITE PLAN)", f"1:{sc}")
     # the tables: pegs, edges, the area and the checks
     tx = x1 - side + 4
@@ -4949,19 +4964,23 @@ def bathrooms(E):
 
 
 def _dim_h(sh, a, b, y, text, layer="dim"):
+    n0 = len(sh.items)
     sh.line((a, y), (b, y), layer, 0.13)
     for t in (a, b):
         sh.line((t - 0.8, y - 0.8), (t + 0.8, y + 0.8), layer, 0.25)
         sh.line((t, y - 1.2), (t, y + 1.2), layer, 0.13)
     sh.text(((a + b) / 2, y + 0.9), text, 2.0, "center", layer)
+    record_dim(sh, n0, (a, y), (b, y), ((a + b) / 2, y + 0.9), text, 0.0)
 
 
 def _dim_v(sh, x, a, b, text, layer="dim"):
+    n0 = len(sh.items)
     sh.line((x, a), (x, b), layer, 0.13)
     for t in (a, b):
         sh.line((x - 0.8, t - 0.8), (x + 0.8, t + 0.8), layer, 0.25)
         sh.line((x - 1.2, t), (x + 1.2, t), layer, 0.13)
     sh.text((x - 0.9, (a + b) / 2), text, 2.0, "center", layer, angle=90)
+    record_dim(sh, n0, (x, a), (x, b), (x - 0.9, (a + b) / 2), text, 90.0)
 
 
 #: how a fixture shows in an elevation: (bottom, height) when the catalogue
@@ -6457,7 +6476,7 @@ def dxf_bytes(sheets, gap=30.0) -> bytes:
     for i, sh in enumerate(sheets):
         ids = {id(it) for it in sh.items}
         skip = set()
-        for dm in getattr(sh, "dims", []) or []:
+        for dm in (getattr(sh, "dims", []) or []) + _auto_dims(sh):
             if dm["items"] and all(id(it) in ids for it in dm["items"]):
                 dims.append((i, dm))
                 skip.update(id(it) for it in dm["items"])
@@ -6507,6 +6526,63 @@ def dxf_bytes(sheets, gap=30.0) -> bytes:
     code(0, "ENDSEC")
     code(0, "EOF")
     return "".join(out).encode("cp874", errors="replace")
+
+
+_DIM_NUM = re.compile(r"^\s*\d{2,6}\s*$")
+
+
+def _auto_dims(sh) -> list:
+    """The sizes drawn by hand (a number on the dim layer over its own line with ticks at both ends) that
+    were not recorded as one: found here so the DXF still writes every size as a DIMENSION — the number,
+    the line under it along the same direction, and the short ticks / extension stubs at its two ends."""
+    known = set()
+    for dm in getattr(sh, "dims", []) or []:
+        known.update(id(it) for it in dm["items"])
+    lines = [it for it in sh.items if it[0] == "line" and it[2] == "dim" and id(it) not in known]
+    out, used = [], set()
+    for it in sh.items:
+        if it[0] != "text" or it[5] != "dim" or id(it) in known or not _DIM_NUM.match(str(it[2])):
+            continue
+        (tx, ty), ang = it[1], float(it[7] or 0.0)
+        vert = abs(abs(ang) - 90.0) < 1.0
+        if not vert and abs(ang) > 1.0:
+            continue
+        best = None
+        for ln, vert in [(ln_, vert) for ln_ in lines] + \
+                ([(ln_, True) for ln_ in lines] if not vert else []):   # a level's text beside its upright line
+            if id(ln) in used:
+                continue
+            x0, y0, x1, y1 = ln[1]
+            if vert and not abs(abs(ang) - 90.0) < 1.0:
+                if abs(x1 - x0) > 0.05 or abs(y1 - y0) < 1.5:
+                    continue
+                d_ = 3.0 + abs(x0 - tx) / 10                       # after any line under the text
+                inside = min(y0, y1) - 0.5 <= ty <= max(y0, y1) + 0.5 and abs(x0 - tx) <= 12.0
+            elif vert:
+                if abs(x1 - x0) > 0.05 or abs(y1 - y0) < 1.5:
+                    continue
+                d_ = abs(x0 - tx)
+                inside = min(y0, y1) - 0.5 <= ty <= max(y0, y1) + 0.5
+            else:
+                if abs(y1 - y0) > 0.05 or abs(x1 - x0) < 1.5:
+                    continue
+                d_ = abs(y0 - ty)
+                inside = min(x0, x1) - 0.5 <= tx <= max(x0, x1) + 0.5
+            if inside and d_ <= 4.3 and (best is None or d_ < best[0]):
+                best = (d_, ln, vert)
+        if best is None:
+            continue
+        ln, vert = best[1], best[2]
+        x0, y0, x1, y1 = ln[1]
+        p, q = ((x0, min(y0, y1)), (x0, max(y0, y1))) if vert else ((min(x0, x1), y0), (max(x0, x1), y0))
+        ticks = [o for o in lines if o is not ln and id(o) not in used and
+                 max(abs(o[1][2] - o[1][0]), abs(o[1][3] - o[1][1])) <= 3.0 and
+                 any(math.dist(((o[1][0] + o[1][2]) / 2, (o[1][1] + o[1][3]) / 2), e) <= 0.3 for e in (p, q))]
+        used.add(id(ln))
+        used.update(id(o) for o in ticks)
+        out.append({"items": [ln] + ticks + [it], "p": p, "q": q, "mid": (tx, ty), "text": str(it[2]),
+                    "angle": 90.0 if vert else 0.0})
+    return out
 
 
 def _dxf_item(code, it, ox):

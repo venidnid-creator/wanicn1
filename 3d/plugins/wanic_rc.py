@@ -921,6 +921,10 @@ class RCPanel(QWidget):
         for k_, th_ in C.TERRAINS:
             terr.addItem(th_, k_)
         terr.setCurrentIndex(max(0, terr.findData(b_.get("terrain", "urban"))))
+        if "terrain" not in (d.get("calc") or {}) and b_.get("terrain") == "open":
+            # the coastal typhoon provinces (10 Dec): shown as the calculation uses it, and why
+            terr.setToolTip("ตั้งเป็นที่โล่ง/ชายทะเลอัตโนมัติ: จังหวัดของงานอยู่ในกลุ่มลม 4A (ชายฝั่งภาคใต้) "
+                            "— เลือกเองได้")
         wsp = QDoubleSpinBox()
         wsp.setRange(0, 400)
         wsp.setDecimals(1)

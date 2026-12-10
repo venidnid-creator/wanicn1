@@ -35,6 +35,15 @@ _PUA = {0xF700: "ฐ", 0xF701: "ิ", 0xF702: "ี", 0xF703: "ึ", 0xF704: "ื
 _TH_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 
 
+_TONE_OF = {"\x19": "\u0e49", "'": "\u0e49", "#": "\u0e48", "!": "\u0e48", "4": "\u0e48", ",": "\u0e48",
+            "\x90": "\u0e4a"}
+#: a stray code right after a Thai consonant or an upper vowel and before another Thai letter
+_TONE_STRAY = re.compile("([\u0e01-\u0e2e\u0e31\u0e34-\u0e37\u0e4d])([\x19'#!4,\x90])(?=[\u0e01-\u0e4e])")
+
+
+_NAM = re.compile("(ห้อง|อาบ|ท่อ|ถัง|บ่อ|ราง|ระบาย|ประปา|เครื่องทำ|รางระบาย)นำ(?![\u0e48-\u0e4b])")
+
+
 def clean(t: str) -> str:
     t = "".join(_PUA.get(ord(c), c) for c in str(t or ""))
     # a font whose glyphs are mapped to Latin-1 codes (Thai drawn with a remapped font): unreadable, not text
@@ -43,9 +52,15 @@ def clean(t: str) -> str:
     # Windows fonts (Tahoma): a no-break space for the space, and «น้ำ» read back as ํ + a control code + า
     # — the code stands where the raised tone mark was (Windows run 47066470610): ไม้โท is the usual one
     t = t.replace("ํ\x0bา", "้ำ")
+    # Qt's own PDFs (WANICNSURVEY's drawings read back, owner 10 Dec): the raised tone marks of a subset font
+    # come back as a stray code between two Thai letters — ไม้โท as \x19 or ', ไม้เอก as # ! 4 or , ,
+    # ไม้ตรี as \x90 (พื้น ชั้น น้ำ · เครื่อง เลขที่ นั่ง · ปลั๊ก)
+    t = _TONE_STRAY.sub(lambda m: m.group(1) + _TONE_OF[m.group(2)], t)
     t = "".join(" " if (c.isspace() or c == "\u00a0") else c for c in t if c in "\t\n " or c.isprintable()
                 or c == "\u00a0")
     t = t.replace("ํา", "ำ").replace("ํ้า", "้ำ")
+    # the tone mark dropped with no code left in its place («ห้องอาบนํา»): น้ำ after the words that take it
+    t = _NAM.sub(r"\1น้ำ", t)
     return "".join(c for c in t if not 0xE000 <= ord(c) <= 0xF8FF).strip()
 
 
@@ -261,6 +276,9 @@ def read_page(path: str, index: int, scale: float | None = None) -> Page:
     if not pg_.rooms and len(pg_.walls) >= 12:
         _rooms_raster(pg_)                               # walls drawn broken / off the lines: the enclosed spaces
         snap_rooms(pg_)
+    elif pg_.rooms and pg_.grid:
+        # rooms traced from the wall faces: onto the grid lines too (bathrooms of the owner's 10 Dec file)
+        snap_rooms(pg_)
     pg_.is_auto = bool(pg_.rooms)
     if not pg_.rooms and not pg_.raster:
         pg_.notes.append("ไม่พบห้องในหน้านี้ (ไม่ใช่แปลนพื้น หรือผนังไม่ได้เขียนเป็นเส้นคู่)")
@@ -274,11 +292,14 @@ def snap_rooms(pg_: Page, tol: float = 0.25) -> int:
     Returns the number of edges moved."""
     xs = [x for x, _y, _s in pg_.columns] + [w.c for w in pg_.walls if w.axis == "y"]
     ys = [y for _x, y, _s in pg_.columns] + [w.c for w in pg_.walls if w.axis == "x"]
+    gx, gy = [], []
     for k, v in (pg_.grid or {}).items():
         # a bubble is its circle's centre (x, y): a number gives a line along y (its x), a letter along x
         num = str(k)[:1].isdigit()
         val = (v[0] if num else v[1]) if isinstance(v, (tuple, list)) else v
-        (xs if num else ys).append(float(val))
+        (gx if num else gy).append(float(val))
+    xs += gx
+    ys += gy
 
     def lines(vals):
         vals = sorted(vals)
@@ -292,14 +313,21 @@ def snap_rooms(pg_: Page, tol: float = 0.25) -> int:
             out.append(sum(run) / len(run))
         return out
     LX, LY = lines(xs), lines(ys)
+    GX, GY = lines(gx), lines(gy)
 
-    def near(v, L):
+    def near(v, L, G=()):
+        # a grid line within reach wins over a closer wall line: the fittings, counters and shower screens of
+        # a bathroom draw short lines that are not its walls (owner's file 10 Dec — ห้องน้ำ 1.80 / 1.32 for 2.00
+        # / 1.50 between grid lines); the face of a 0.10–0.20 wall is ≤ 0.10 + a 0.05 raster from its line
+        g = min(G, key=lambda u: abs(u - v), default=None)
+        if g is not None and abs(g - v) <= tol:
+            return g
         best = min(L, key=lambda u: abs(u - v), default=None)
         return best if best is not None and abs(best - v) <= tol else None
     moved = 0
     for r in pg_.rooms:
         x0, x1, y0, y1 = r["x"], r["x"] + r["w"], r["y"], r["y"] + r["d"]
-        e = [near(x0, LX), near(x1, LX), near(y0, LY), near(y1, LY)]
+        e = [near(x0, LX, GX), near(x1, LX, GX), near(y0, LY, GY), near(y1, LY, GY)]
         nx0, nx1, ny0, ny1 = (v if v is not None else o for v, o in zip(e, (x0, x1, y0, y1)))
         if nx1 - nx0 < 0.6 or ny1 - ny0 < 0.6:
             continue
@@ -697,6 +725,18 @@ def read(path: str, scale: float | None = None) -> list:
     return pages
 
 
+def _grid_point(p: Page):
+    """Where grid line 1 crosses grid line A on the page (from the bubbles), or None."""
+    nums = sorted((t for t in p.grid if t.isdigit()), key=int)
+    lets = sorted(t for t in p.grid if t.isalpha())
+    if not (nums and lets):
+        return None
+    vx, vy = p.grid[nums[0]], p.grid[lets[0]]
+    gx = vx[0] if isinstance(vx, (tuple, list)) else vx
+    gy = vy[1] if isinstance(vy, (tuple, list)) else vy
+    return (float(gx), float(gy))
+
+
 def _anchor(p: Page):
     """A point every floor shares: the first grid lines (1 / A) where there are bubbles, else the lower-left
     column, else the lower-left room corner — or the point clicked on the page as the floors' reference."""
@@ -714,6 +754,23 @@ def _anchor(p: Page):
         c = min(p.columns, key=lambda c: (round(c[1], 1), c[0]))
         return (c[0], c[1])
     return (min(r["x"] for r in p.rooms), min(r["y"] for r in p.rooms))
+
+
+_ROOM_WORD = re.compile(r"^(ห้อง|ระเบียง|ครัว|โถง|ซักล้าง|ลาน|ที่จอด|โรงรถ|ห้องเก็บ|นอน|นั่งเล่น|พระ|"
+                        r"BED|LIVING|KITCHEN|TOILET|BATH|STORE|TERRACE|PORCH)", re.I)
+
+
+def _thai(s) -> bool:
+    return any("\u0e01" <= c <= "\u0e5b" for c in str(s or ""))
+
+
+def _overlap(a, b) -> float:
+    """Shared area of two (x, y, w, d) rectangles over the smaller one's area."""
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    return w * h / max(min(a[2] * a[3], b[2] * b[3]), 1e-9)
 
 
 def to_building(pages: list, data: dict | None = None, assign: dict | None = None) -> dict:
@@ -735,18 +792,25 @@ def to_building(pages: list, data: dict | None = None, assign: dict | None = Non
     by_floor: dict = {}
     for p in plans:
         by_floor.setdefault(p.floor, []).append(p)
-    rooms_of = {fl: max(ps, key=lambda q: len(q.rooms)) for fl, ps in by_floor.items()}
+    # the floor plan sheet gives the rooms (an EE sheet's circuit labels «8/LP» are not rooms), else the most
+    rooms_of = {fl: max(ps, key=lambda q: (getattr(q, "kind", "plan") in ("plan", None), len(q.rooms)))
+                for fl, ps in by_floor.items()}
     plans = [p for p in plans if p.rooms and rooms_of[p.floor] is p] + \
         [p for p in plans if not (p.rooms and rooms_of[p.floor] is p)]
     if not any(p.rooms for p in plans):
         raise ValueError("ไม่พบแปลนพื้นในไฟล์ PDF")
+    # every sheet has the grid bubbles 1 and A (a set drawn by one program): line the sheets up on that grid
+    # point without a click — the EE/SN sheets of a set from WANICNSURVEY need none (owner's file, 10 Dec)
+    on_grid = all(_grid_point(p) for p in plans) and not any(getattr(p, "ref", None) for p in plans)
     for p in plans:
+        if on_grid:
+            continue
         if not (p.rooms and rooms_of[p.floor] is p) and not getattr(p, "ref", None):
             raise ValueError(f"หน้า {p.index + 1} (งานระบบของชั้น {p.floor + 1}) ต้องคลิก ⊕ จุดกริด 1-A "
                              "ให้ตรงกับหน้าแปลนพื้นของชั้นนั้น เพื่อวางจุดให้ตรงตำแหน่ง")
     n = max(p.floor for p in plans) + 1
     floors = [B.new_floor() for _ in range(n)]
-    anchors = {p.index: (_anchor(p) if p.rooms else tuple(p.ref)) for p in plans}
+    anchors = {p.index: (_grid_point(p) if on_grid else _anchor(p) if p.rooms else tuple(p.ref)) for p in plans}
     base = next(p for p in sorted(plans, key=lambda p: p.floor) if p.rooms)
     bx, by = anchors[base.index]
     shifted = []
@@ -784,6 +848,23 @@ def to_building(pages: list, data: dict | None = None, assign: dict | None = Non
         for el in p.elec:
             f.setdefault("elec", []).append({"type": el["type"], "x": round(el["x"] + dx - minx, 3),
                                              "y": round(el["y"] + dy - miny, 3)})
+    # a room the plan sheet missed (its name over a hatch, a wall drawn broken) but another sheet of the floor
+    # traced on the same grid — owner's file 10 Dec: ห้องพระ and ห้องนั่งเล่น only on the M / EE sheets
+    if on_grid:
+        for p, dx, dy in shifted:
+            if rooms_of[p.floor] is p:
+                continue
+            f = floors[p.floor]
+            for r in p.rooms:
+                if not _ROOM_WORD.match(str(r.get("name") or "")) or min(r["w"], r["d"]) < 0.9:
+                    continue
+                x, y = r["x"] + dx - minx, r["y"] + dy - miny
+                if any(_overlap((x, y, r["w"], r["d"]), (q["x"], q["y"], q["w"], q["d"])) > 0.15
+                       for q in f["rooms"]):
+                    continue
+                k += 1
+                f["rooms"].append({"id": f"pdf{k}", "name": r["name"], "x": round(x, 3), "y": round(y, 3),
+                                   "w": r["w"], "d": r["d"]})
     d["floors"] = floors
     d.setdefault("drawing_info", {})["pdf_import"] = {"pages": [p.index + 1 for p in plans],
                                                       "scale": [p.scale for p in plans]}
@@ -855,9 +936,12 @@ def auto_pick(pages: list) -> dict:
     plans = [p for p in pages if p.kind == "plan" and p.rooms]
     named = {}
     for p in plans:
-        f = _floor_of(p.title or "")
+        # the floor from the sheet's title «แปลนพื้นชั้น 1» — not from any note that says «ชั้น 1» (a detail's
+        # «ระดับพื้นชั้น 1»), which put every detail sheet on floor 1 once the tone marks read back (10 Dec)
+        f = _floor_of(p.title or "") if "แปลน" in (p.title or "") or not _thai(p.title) else None
         if f is None:
-            f = next((t for t in (_floor_of(str(x)) for *_xy, x in p.texts) if t is not None), None)
+            f = next((t for t in (_floor_of(str(x)) for *_xy, x in p.texts if "แปลน" in str(x))
+                      if t is not None), None)
         if f is not None:
             named[p.index] = f
     if not named:
@@ -874,7 +958,7 @@ def auto_pick(pages: list) -> dict:
         plans = run
         named = {p.index: i for i, p in enumerate(run)}
     else:
-        plans = [p for p in plans if p.index in named or plan_like(p)]
+        plans = [p for p in plans if p.index in named]
     nxt = 0
     for p in plans:
         f = named.get(p.index)

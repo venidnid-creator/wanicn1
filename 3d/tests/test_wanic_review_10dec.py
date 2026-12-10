@@ -168,3 +168,43 @@ def test_pdf_import_snaps_rooms_to_grid_bubble_centres():
     PP.snap_rooms(pg)
     r = pg.rooms[0]
     assert abs(r["x"]) < 1e-9 and abs(r["x"] + r["w"] - 3.5) < 1e-9 and abs(r["y"]) < 1e-9
+
+
+def test_pdf_import_thai_tone_marks_from_qt_pdf():
+    """Qt-exported PDFs read back the raised tone marks as stray codes — restore them (owner 10 Dec)."""
+    from core.wanic_pdfplan import clean
+    assert clean("แปลนพื'นชั'น") == "แปลนพื้นชั้น"
+    assert clean("ห้องนั4งเล่น") == "ห้องนั่งเล่น"
+    assert clean("ห้องนั,งเล่น") == "ห้องนั่งเล่น"
+    assert clean("เครื#องกล") == "เครื่องกล"
+    assert clean("เลขที!แบบ") == "เลขที่แบบ"
+    assert clean("พื\x19น") == "พื้น"
+    assert clean("ห้องนํ'า") == "ห้องน้ำ"
+    # ordinary text keeps its digits and commas
+    assert clean("ชั้น 4 ห้อง") == "ชั้น 4 ห้อง"
+    assert clean("2,400") == "2,400"
+    assert clean("ห้องอาบนํา") == "ห้องอาบน้ำ"
+    assert clean("นำเข้า") == "นำเข้า"
+
+
+def test_pdf_import_lines_sheets_on_grid_and_adds_missed_rooms():
+    """Sheets of one floor with grid bubbles line up without a click; a room the plan sheet missed comes from
+    another sheet of that floor; the EE sheet's circuit labels are not rooms; bathrooms snap to grid lines."""
+    from core import wanic_pdfplan as PP
+    g = {"1": (10.0, 30.0), "2": (12.0, 30.0), "3": (14.0, 30.0), "A": (5.0, 10.0), "B": (5.0, 13.0)}
+    plan = PP.Page(index=0, title="แปลนพื้นชั้น 1", grid=dict(g),
+                   rooms=[{"name": "ห้องน้ำ", "x": 10.1, "y": 10.1, "w": 1.8, "d": 2.8}])
+    plan.kind = "plan"
+    PP.snap_rooms(plan)
+    assert (plan.rooms[0]["w"], plan.rooms[0]["d"]) == (2.0, 3.0)
+    # the EE sheet: drawn 5 m to the right, same grid
+    g2 = {k: (v[0] + 5, v[1]) for k, v in g.items()}
+    ee = PP.Page(index=1, title="แปลนไฟฟ้า ชั้น 1", grid=g2, elec=[{"type": "light", "x": 16, "y": 11}],
+                 rooms=[{"name": "ห้องนอน", "x": 17.0, "y": 10.0, "w": 2.0, "d": 3.0},
+                        {"name": "8/LP", "x": 15.0, "y": 10.0, "w": 2.0, "d": 3.0}])
+    ee.kind = "elec"
+    d = PP.to_building([plan, ee], None, {0: 0, 1: 0})
+    names = sorted(r["name"] for r in d["floors"][0]["rooms"])
+    assert names == ["ห้องนอน", "ห้องน้ำ"]
+    bed = next(r for r in d["floors"][0]["rooms"] if r["name"] == "ห้องนอน")
+    assert abs(bed["x"] - 2.0) < 1e-6 and abs(bed["y"]) < 1e-6

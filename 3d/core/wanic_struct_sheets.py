@@ -136,10 +136,12 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
         sh.rect(px - cb / 2, ytopbeam, px + cb / 2, ytopbeam + 4, "struct", 0.3, True)
     for (a, b_, m, _z) in spans:
         pa, pb = x + (a - s0) * k, x + (b_ - s0) * k
+        n0 = len(sh.items)
         sh.line((pa, ytopbeam + 9), (pb, ytopbeam + 9), "dim", 0.13)
         for t in (pa, pb):
             sh.line((t - 0.7, ytopbeam + 8.3), (t + 0.7, ytopbeam + 9.7), "dim", 0.25)
-        sh.text(((pa + pb) / 2, ytopbeam + 9.7), f"{b_ - a:.2f}", 2.0, "center", "dim")
+        sh.text(((pa + pb) / 2, ytopbeam + 9.7), D.mm(b_ - a), 2.0, "center", "dim")
+        D.record_dim(sh, n0, (pa, ytopbeam + 9), (pb, ytopbeam + 9), ((pa + pb) / 2, ytopbeam + 9.7), D.mm(b_ - a))
         sh.rect((pa + pb) / 2 - 5, ytopbeam + 3, (pa + pb) / 2 + 5, ytopbeam + 7, "struct", 0.25)
         sh.text(((pa + pb) / 2, ytopbeam + 3.9), m, 2.2, "center", "struct", True)
     # the beam and its bars
@@ -274,9 +276,8 @@ def s_footing_details(sh, E):
         sb = float(stump.get("b", 0.2))
         sh.rect(cx - sb * k / 2, top - l * k / 2 - sb * k / 2, cx + sb * k / 2, top - l * k / 2 + sb * k / 2,
                 "struct", 0.3)
-        sh.line((cx - w * k / 2, top + 3), (cx + w * k / 2, top + 3), "dim", 0.13)
-        sh.text((cx, top + 3.8), f"{w:.2f}", 2.0, "center", "dim")
-        sh.text((cx - w * k / 2 - 2, top - l * k / 2), f"{l:.2f}", 2.0, "center", "dim", angle=90)
+        D._dim_h(sh, cx - w * k / 2, cx + w * k / 2, top + 3, D.mm(w))
+        D._dim_v(sh, cx - w * k / 2 - 3, top - l * k, top, D.mm(l))
         piles = int(f.get("piles") or 0)
         if piles:
             pb = float(f.get("pile_b") or 0.18)
@@ -309,8 +310,8 @@ def s_footing_details(sh, E):
         sh.text((cx + w * k / 2 + 1, zb + 1), f"{nbar}-{bname} ทั้งสองทาง", 1.7, "left", "rebar")
         sh.text((cx + w * k / 2 + 1, fb - t * k - (lean + sand) * k - 0.5),
                 f"ทราย {sand:.2f} คอนกรีตหยาบ {lean:.2f}", 1.6)
-        sh.text((cx - w * k / 2 - 3, (gy + fb) / 2), f"{depth:.2f}", 1.8, "center", "dim", angle=90)
-        sh.text((cx - w * k / 2 - 3, fb - t * k / 2), f"{t:.2f}", 1.8, "center", "dim", angle=90)
+        D._dim_v(sh, cx - w * k / 2 - 3, fb, gy, D.mm(depth))
+        D._dim_v(sh, cx - w * k / 2 - 3, fb - t * k, fb, D.mm(t))
         sh.circle((cx, fb - t * k - (lean + sand) * k - 8), 3.0, "struct", 0.25)
         sh.text((cx, fb - t * k - (lean + sand) * k - 8.9), m, 2.2, "center", "struct", True)
         if piles:
@@ -353,9 +354,8 @@ def column_section(sh, x, y, spec, mark, k=SECTION_K, seismic=False):
             pts.append((a[0] + (b_[0] - a[0]) * t, a[1] + (b_[1] - a[1]) * t))
     for p in pts:
         sh.circle(p, 0.6, "rebar", 0.35)
-    sh.line((x, y + hh + 2), (x + w, y + hh + 2), "dim", 0.13)
-    sh.text((x + w / 2, y + hh + 2.7), f"{b:.2f}", 1.7, "center", "dim")
-    sh.text((x - 2.4, y + hh / 2), f"{h:.2f}", 1.7, "center", "dim", angle=90)
+    D._dim_h(sh, x, x + w, y + hh + 2, D.mm(b))
+    D._dim_v(sh, x - 2.4, y, y + hh, D.mm(h))
     sh.text((x + w / 2, y - 3), f"{n}-{name}", 1.8, "center", "rebar")
     _n, tname, _d, ts = D._bars(spec.get("tie"))
     sh.circle((x + w / 2, y - 8), 2.6, "struct", 0.25)
@@ -409,7 +409,7 @@ def s_slab_details(sh, E):
             sh.line((xa + 1, y - t * k / 2), (xa + L * k - 1, y - t * k / 2), "rebar", 0.4)
             sh.text((xa + L * k + 3, y - t * k / 2), f"{bname}@{_sp(sp)} ทั้งสองทาง (หรือตะแกรงเหล็ก)", 1.8)
             sh.text((xa + L * k + 3, y - t * k - 2.5), "พื้นวางบนดิน · ทรายอัดแน่นหนา 0.05 ม.", 1.7)
-            sh.text((xa - 2.5, y - t * k / 2), f"{t:.2f}", 1.7, "center", "dim", angle=90)
+            D._dim_v(sh, xa - 2.5, y - t * k, y, D.mm(t))
             y -= t * k + 22
             continue
         L = 2.6                                          # two spans drawn short, labelled L
@@ -431,7 +431,7 @@ def s_slab_details(sh, E):
                 sh.text(((b_ + bx) / 2, y + 1.2), "L/4", 1.6, "center", "dim")
         sh.text((xa + L * kk / 2, y - t * kk - 14), f"เหล็กล่าง {bname}@{_sp(sp)}", 1.7, "center", "rebar")
         sh.text((xa + L * kk, y + 4.0), f"เหล็กบน {bname}@{_sp(sp)}", 1.7, "center", "rebar")
-        sh.text((xa + tot * kk + 2.5, y - t * kk / 2), f"{t:.2f}", 1.7, "center", "dim", angle=90)
+        D._dim_v(sh, xa + tot * kk + 2.5, y - t * kk, y, D.mm(t))
         sh.text((xa + tot * kk + 6, y - t * kk - 3), "L = ช่วงสั้นของแผ่นพื้น", 1.6, "left")
         y -= t * kk + 26
         if y < y0 + 26:
