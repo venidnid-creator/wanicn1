@@ -275,7 +275,10 @@ def snap_rooms(pg_: Page, tol: float = 0.25) -> int:
     xs = [x for x, _y, _s in pg_.columns] + [w.c for w in pg_.walls if w.axis == "y"]
     ys = [y for _x, y, _s in pg_.columns] + [w.c for w in pg_.walls if w.axis == "x"]
     for k, v in (pg_.grid or {}).items():
-        (xs if str(k)[:1].isdigit() else ys).append(float(v))
+        # a bubble is its circle's centre (x, y): a number gives a line along y (its x), a letter along x
+        num = str(k)[:1].isdigit()
+        val = (v[0] if num else v[1]) if isinstance(v, (tuple, list)) else v
+        (xs if num else ys).append(float(val))
 
     def lines(vals):
         vals = sorted(vals)

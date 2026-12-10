@@ -268,6 +268,16 @@ def basis(data) -> dict:
         b["auto"] = True
     if "wind" in calc_ and "terrain" not in calc_:           # a file with its own wind typed: kept
         b["terrain"] = "manual"
+    if "terrain" not in calc_ and "wind" not in calc_:
+        # a coastal typhoon province (wind zone 4A, owner 10 Dec): the roof's wind as open / coastal
+        # ground, the same ground the lateral chapter uses — the user's own choice is kept
+        try:
+            from core import wanic_province as PV
+            from core import wanic_lateral as LT
+            if LT.wind_zone_of(PV.site_of(data)) == "4A":
+                b["terrain"] = "open"
+        except Exception:                                    # noqa: BLE001 - no province: the default ground
+            pass
     if b.get("terrain", "urban") != "manual":
         b["height"] = building_height(data)
         b["wind"] = wind_by_law(b.get("terrain", "urban"), b["height"])

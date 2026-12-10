@@ -148,3 +148,23 @@ def test_dxf_dimensions_are_real_dimension_objects_in_mm():
     assert len(doc.modelspace().query("LINE")) == 0              # every line of it inside the blocks
     assert all(len(list(d.get_geometry_block())) == 6 for d in dims)
     assert ezdxf.__version__
+
+
+def test_coastal_province_roof_wind_is_open_ground():
+    """The roof's wind in a 4A province as open / coastal ground (100 kg/m²), as the lateral chapter."""
+    from core import wanic_calc as C
+    d = _l_house()
+    assert C.basis(d)["terrain"] == "open" and C.basis(d)["wind"] >= 100
+    d["drawing_info"]["location"] = "จ.ขอนแก่น"
+    assert C.basis(d)["terrain"] == "urban"
+
+
+def test_pdf_import_snaps_rooms_to_grid_bubble_centres():
+    """The owner's own exported plan (10 Dec) crashed the import: a grid bubble is its (x, y) centre."""
+    from types import SimpleNamespace
+    from core import wanic_pdfplan as PP
+    pg = SimpleNamespace(columns=[], walls=[], grid={"1": (0.0, 9.0), "2": (3.5, 9.0), "A": (-1.0, 0.0)},
+                         rooms=[{"x": 0.05, "y": 0.04, "w": 3.40, "d": 2.0}])
+    PP.snap_rooms(pg)
+    r = pg.rooms[0]
+    assert abs(r["x"]) < 1e-9 and abs(r["x"] + r["w"] - 3.5) < 1e-9 and abs(r["y"]) < 1e-9
