@@ -112,7 +112,7 @@ def check(s, xr, L, B_, t, Pu1, Pu2, c1, c2, fc=240.0) -> dict:
 
 
 def design(p1, p2, Pu1, Pu2, D_, c1, c2, qa_t, conc=2400.0, fc=240.0, fy=4000.0,
-           s1=(1.0, 1.0), s2=(1.0, 1.0), t0=0.30) -> dict:
+           s1=(1.0, 1.0), s2=(1.0, 1.0), t0=0.30, b_max=None) -> dict:
     """The combined footing of columns at ``p1``, ``p2`` (m) with factored
     loads Pu1, Pu2 (kg; service = Pu / D_), column sides c1, c2 (m), single
     footings s1, s2 (w, l): {"w", "l", "t", "cx", "cy", "bars", "bars_tr",
@@ -130,6 +130,12 @@ def design(p1, p2, Pu1, Pu2, D_, c1, c2, qa_t, conc=2400.0, fc=240.0, fy=4000.0,
     B_ = max(c1, c2) + 0.30
     for _ in range(8):
         B_ = max(_up((P + B_ * L * t * conc) / (qa_t * 1000.0 * L)), max(c1, c2) + 0.30)
+    # the footing next door across the line leaves only ``b_max`` (10 Dec: two combined footings 2.00 m apart
+    # overlapped): narrower, and longer along the columns for the same bearing
+    if b_max and B_ > b_max + 1e-9:
+        B_ = max(math.floor(b_max / STEP + 1e-9) * STEP, max(c1, c2) + 0.30)
+        for _ in range(8):
+            L = max(L, _up((P + B_ * L * t * conc) / (qa_t * 1000.0 * B_)))
     ok = False
     for _ in range(40):
         ck = check(s, xr, L, B_, t, Pu1, Pu2, c1, c2, fc)

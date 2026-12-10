@@ -122,7 +122,7 @@ def footing_rows(res_all, data, critical=False) -> list:
         out.append({"pcap": pcap, "ptype": PL.type_of_spec(sp), "mark": f["mark"], "x": f["x"], "y": f["y"], "w": w, "l": l, "t": t, "depth": depth,
                     "P": P, "q": q, "soil": b_["soil"] * 1000, "cap": cap, "piles": piles, "stump": stumps.get(k, "-"),
                     "c": c, "Mu": Mu, "As": As, "bar": bar, "nbar": nbar, "need": need, "V1": V1, "Vc1": Vc1,
-                    "V2": V2, "Vc2": Vc2, "bond": bd, "extra": [] if f.get("nodes") else fs_.get("extra") or [], "pile_e": sp.get("pile_e"),
+                    "V2": V2, "Vc2": Vc2, "bond": bd, "extra": [] if f.get("nodes") else fs_.get("extra") or [], "pile_e": sp.get("pile_e"), "nodes": f.get("nodes"),
                     "ok": (P + self_w) <= cap and V1 <= Vc1 and V2 <= Vc2 and nbar >= need
                     and bd.get("r", 0.0) <= 1.0 + 1e-9
                     and (f.get("nodes") or fs_.get("r_t", 0.0) <= 1.0 + 1e-9)})

@@ -65,6 +65,19 @@ AREA_DEFAULTS = {1: {"Ss": 0.50, "S1": 0.15, "site": "D"}, 2: {"Ss": 0.40, "S1":
                  3: {"Ss": 1.00, "S1": 0.30, "site": "D"}}
 
 
+#: the provinces of the southern peninsula and the gulf coast where มยผ. 1311-50 ตารางที่ ก-1 puts whole
+#: provinces or some of their districts in the typhoon groups 4A / 4B. Until the user picks the group of
+#: the district (the lateral dialog) these take the severest, 4A (V50 25 m/s × TF 1.2 — over group 3's
+#: 29 m/s), and the book says so (10 Dec review: the program used group 1 everywhere)
+TYPHOON_PROVINCES = ("เพชรบุรี", "ประจวบคีรีขันธ์", "ชุมพร", "ระนอง", "สุราษฎร์ธานี", "พังงา", "ภูเก็ต", "กระบี่",
+                     "นครศรีธรรมราช", "ตรัง", "พัทลุง", "สตูล", "สงขลา", "ปัตตานี", "ยะลา", "นราธิวาส")
+
+
+def wind_zone_of(province: str) -> str:
+    p = str(province or "").replace("จังหวัด", "").replace("จ.", "").strip()
+    return "4A" if p in TYPHOON_PROVINCES else "1"
+
+
 def seismic_area(province: str) -> int:
     """บริเวณ 1/2/3 of กฎกระทรวงแผ่นดินไหว 2564, 0 outside it."""
     p = str(province or "").replace("จังหวัด", "").replace("จ.", "").strip()
@@ -104,8 +117,11 @@ def params_of(data) -> dict:
     base = dict(DEFAULTS)
     if area:
         base.update(eq_on=True, **AREA_DEFAULTS[area])
+    site = PV.site_of(data)
+    base["wind_zone"] = wind_zone_of(site)
     out = {**base, **own}
     out["area"] = area
+    out["wind_assumed"] = "wind_zone" not in own and out["wind_zone"] == "4A"
     return out
 
 
@@ -210,7 +226,8 @@ def wind(p: dict, levels: list, B_: float, top_extra: float = 0.0) -> dict:
         q = 0.5 * 1.25 * V50 ** 2 / 9.81
         text = (f"มยผ. 1311-50 · เขตลม {p['wind_zone']} V50 {V50:g} ม./วินาที · q = {q:.1f} กก./ตร.ม. · TF {Tf:g} · "
                 f"ภูมิประเทศ {'A โล่ง' if p['terrain'] == 'A' else 'B ชานเมือง'} · Iw {p['Iw']:g} · Cg 2.0 · "
-                f"Cp 0.8 + 0.5")
+                f"Cp 0.8 + 0.5" + (" · จังหวัดชายฝั่งภาคใต้: ใช้กลุ่ม 4A (รุนแรงสุด) จนกว่าจะเลือกกลุ่มของอำเภอ"
+                                   "ตาม มยผ. 1311-50 ตารางที่ ก-1" if p.get("wind_assumed") else ""))
     else:
         text = "กฎกระทรวง ฉบับที่ 6 (2527) (สูตรเดิม) · ≤10 ม. 50 · 10–20 ม. 80 · 20–40 ม. 120 · >40 ม. 160 กก./ตร.ม."
     return {"V": sum(F), "F": F, "p": ps, "text": text, "H": H}

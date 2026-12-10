@@ -974,6 +974,31 @@ def foundation_mode(data) -> str:
     return "pile" if (data or {}).get("foundation_auto") == "pile" else "spread"
 
 
+def crowd_pairs(sides: dict, gap: float = None) -> list:
+    """The pairs of square footings closer than ``gap`` clear (``sides`` {(x, y): side m})."""
+    gap = CROWD_GAP if gap is None else gap
+    pts = list(sides.items())
+    out = []
+    for i, ((xa, ya), sa) in enumerate(pts):
+        for (xb, yb), sb in pts[i + 1:]:
+            dx, dy = abs(xa - xb), abs(ya - yb)
+            half = (sa + sb) / 2
+            if dx < half + gap and dy < half + gap:
+                out.append(((xa, ya), (xb, yb)))
+    return out
+
+
+def crowd_needs_piles(sides: dict, gap: float = None) -> bool:
+    """Spread footings that crowd go on piles only when a pair cannot make one combined footing: a
+    footing crowding two others (a row of them) — a lone close pair is combined (10 Dec review: two
+    columns 1.00 m apart sent the whole house onto piles)."""
+    seen = {}
+    for a, b in crowd_pairs(sides, gap):
+        for k in (a, b):
+            seen[k] = seen.get(k, 0) + 1
+    return any(n > 1 for n in seen.values())
+
+
 def footings_crowd(sides: dict, gap: float = None) -> bool:
     """``sides`` {(x, y): side m}: two square footings closer than ``gap`` (clear, m) on a grid
     line — the spread footings «ติดกัน» the owner sends to piles."""

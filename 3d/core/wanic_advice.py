@@ -658,7 +658,7 @@ def mark_fixes(res_all, data) -> list:
         ch = {}
         if r["piles"]:
             ch["piles"] = max(r["piles"], math.ceil(load / (r.get("pcap", b_["pile_cap"]) * 1000)))
-        elif r["q"] > r["soil"]:
+        elif r["q"] > r["soil"] and not r.get("nodes"):       # a CF is sized by wanic_combined
             from core import wanic_autodesign as AU
             side, t_ = AU.footing_side(r["P"], b_["soil"], float(r.get("depth") or 1.5), b_["concrete"])
             ch["w"] = ch["l"] = side
@@ -816,7 +816,7 @@ def _footing_change(r, b_) -> dict:
         n = math.ceil(load / (r.get("pcap", b_["pile_cap"]) * 1000))
         if n > r["piles"]:
             ch["piles"] = n
-    elif r["q"] > r["soil"]:                  # its own weight and the soil on it counted (wanic_autodesign)
+    elif r["q"] > r["soil"] and not r.get("nodes"):  # a CF: wanic_combined · its own weight and the soil on it counted (wanic_autodesign)
         from core import wanic_autodesign as AU
         side, t_ = AU.footing_side(r["P"], b_["soil"], float(r.get("depth") or 1.5), b_["concrete"])
         ch["w"] = ch["l"] = side
@@ -980,7 +980,9 @@ def balance_spec(spec: dict, keep_shape: bool = False) -> dict:
                 s["bot"] = f"{nb}-{bot.kind}{dia}"
     elif kind == "footing":
         w, l = float(s.get("w", 1.0)), float(s.get("l", 1.0))
-        if not keep_shape and (not int(s.get("piles") or 0) or int(s.get("piles") or 0) in (1, 4, 9)):
+        # a combined footing (CF) stays long and narrow (10 Dec: squared, two of them overlapped)
+        if not keep_shape and not s.get("combined") and \
+                (not int(s.get("piles") or 0) or int(s.get("piles") or 0) in (1, 4, 9)):
             s["w"] = s["l"] = max(w, l)
     return s
 

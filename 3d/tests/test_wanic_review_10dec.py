@@ -104,3 +104,29 @@ def test_footing_plan_labels_do_not_overlap():
     for i, a in enumerate(boxes):
         for b in boxes[i + 1:]:
             assert not (a[0] < b[2] - 0.2 and b[0] < a[2] - 0.2 and a[1] < b[3] - 0.2 and b[1] < a[3] - 0.2), (a, b)
+
+
+def test_southern_coast_takes_wind_zone_4a():
+    """6 (มยผ. 1311-50): the typhoon provinces of the south default to zone 4A, the rest to zone 1."""
+    from core import wanic_lateral as L
+    assert L.wind_zone_of("จ.พังงา") == "4A" and L.wind_zone_of("ภูเก็ต") == "4A"
+    assert L.wind_zone_of("ขอนแก่น") == "1"
+
+
+def test_a_lone_close_pair_is_combined_not_piled():
+    """2: one close pair → a combined footing; a row of three crowding → piles."""
+    pair = {(0.0, 0.0): 1.0, (1.0, 0.0): 1.0, (5.0, 0.0): 1.0}
+    row = {(0.0, 0.0): 1.0, (1.0, 0.0): 1.0, (2.0, 0.0): 1.0}
+    assert B.crowd_pairs(pair) and not B.crowd_needs_piles(pair)
+    assert B.crowd_needs_piles(row)
+
+
+def test_combined_footing_narrows_to_the_room_beside_it():
+    """3: a combined footing with another 1.70 m beside it is made narrower and longer, never squared."""
+    from core import wanic_combined as CF
+    from core import wanic_advice as AD
+    free = CF.design((0.0, 0.0), (1.0, 0.0), 60000, 60000, 1.5, 0.2, 0.2, 10.0)
+    tight = CF.design((0.0, 0.0), (1.0, 0.0), 60000, 60000, 1.5, 0.2, 0.2, 10.0, b_max=1.0)
+    assert free["l"] > 1.0 >= tight["l"] and tight["w"] >= free["w"]
+    s = AD.balance_spec({"kind": "footing", "w": tight["w"], "l": tight["l"], "combined": True})
+    assert s["w"] != s["l"]

@@ -210,12 +210,13 @@ def design_footings(data, res) -> list:
     if not need:
         return []
     if str((data or {}).get("foundation") or "auto") == "auto" and \
-            B.footings_crowd({k: s for k, (s, _t) in need.items()}):
+            B.crowd_needs_piles({k: s for k, (s, _t) in need.items()}):
         # the owner (30 Nov): spread footings that crowd each other → I piles, whatever the storeys
         data["foundation_auto"] = "pile"
         data["combined_footings"] = []
         lines = design_pile_footings(data, res)
-        return [f"F (ฐานราก): ฐานแผ่ที่ดินรับได้ชิดกันจนเว้นไม่ถึง {B.CROWD_GAP:.2f} ม. — ใช้ฐานรากบนเสาเข็มตัวไอ"] + lines
+        return [f"F (ฐานราก): ฐานแผ่ที่ดินรับได้ชิดกันต่อเนื่องหลายฐาน (เว้นไม่ถึง {B.CROWD_GAP:.2f} ม.) — "
+                "ใช้ฐานรากบนเสาเข็มตัวไอ (ชิดกันเพียงคู่เดียว = ฐานรากร่วม)"] + lines
     if str((data or {}).get("foundation") or "auto") == "auto":
         data["foundation_auto"] = "spread"
     sizes = _groups([s for s, _t in need.values()])
@@ -345,10 +346,23 @@ def _combine(data, need, sizes, marks, loads, D_, b_, base, counts) -> list:
         for p_ in (a, b2):
             st = lib.get(B.node_mark(data, lib, p_[0], p_[1], "PC")) or {}
             cs.append(max(float(st.get("b", 0.2) or 0.2), float(st.get("h", 0.2) or 0.2)))
+        # the room across the line: half way to a footing beside it (its own share), less the gap
+        ax = abs(a[1] - b2[1]) < 1e-6                     # the pair along x
+        lo, hi = (min(a[0], b2[0]), max(a[0], b2[0])) if ax else (min(a[1], b2[1]), max(a[1], b2[1]))
+        b_max = None
+        for k_, (sw, _sl) in sq.items():
+            if k_ in (a, b2):
+                continue
+            along, perp = (k_[0], abs(k_[1] - a[1])) if ax else (k_[1], abs(k_[0] - a[0]))
+            if perp < 1e-6 or not (lo - sw < along < hi + sw):
+                continue
+            room = min(perp - CF.GAP, 2 * (perp - sw / 2 - CF.GAP))
+            b_max = room if b_max is None else min(b_max, room)
         r = CF.design(a, b2, loads.get(a, 0.0), loads.get(b2, 0.0), D_, cs[0], cs[1], b_["soil"],
                       b_["concrete"], float(b_.get("fc", 240) or 240), float(b_.get("fy_db", 4000) or 4000),
                       sq[a], sq[b2], max([t_ for k_, (_s, t_) in need.items()
-                                            if (round(k_[0], 3), round(k_[1], 3)) in (a, b2)] + [0.30]))
+                                            if (round(k_[0], 3), round(k_[1], 3)) in (a, b2)] + [0.30]),
+                      b_max=b_max)
         key = (r["w"], r["l"], r["t"], r["bars"], r["bars_y"], r["top"]) if r["along_x"] else \
             (r["l"], r["w"], r["t"], r["bars_y"], r["bars"], r["top"])
         mark = kinds.setdefault(key, f"CF{len(kinds) + 1}")
