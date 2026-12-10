@@ -14,11 +14,13 @@ from __future__ import annotations
 from views import prompts as _prompts
 
 import datetime
+import functools
 import math
 import re
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import (QEvent, QLineF, QPoint, QPointF, QRectF, QSize,
+                            QSizeF, Qt, QTimer)
 from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QKeySequence,
                            QPageLayout, QPageSize, QPainter, QPalette,
                            QPdfWriter,
@@ -29,32 +31,35 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,
                                QGraphicsScene, QGraphicsView, QHBoxLayout,
                                QLabel, QLineEdit, QMainWindow,
                                QMessageBox, QPlainTextEdit, QPushButton,
-                               QStackedWidget, QTabBar, QTableWidget,
+                               QSpinBox, QStackedWidget, QTabBar, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout,
                                QWidget)
 
-from core.composition import (COMMON_SCALES, NEW_FRAME_STYLE, PAPER_SIZES_MM, RENDER_DPI,
+from core.composition import (COMMON_SCALES, CUSTOM_PAPER, CUSTOM_PAPER_MAX_MM,
+                              CUSTOM_PAPER_MIN_MM, NEW_FRAME_STYLE, PAPER_SIZES_MM, RENDER_DPI,
                               AddItemCommand, BarraEscala, Cajetin,
                               ComposerHistory, Composicion, CompoundCommand, CotaAngularItem, CotaItem,
                               CotaRadialItem,
                               EditItemCommand, EtiquetaItem, expand_fields, local_field_names, set_field_context, FlechaNorte, FormaItem, LlamadaItem, NivelItem,
-                              ImagenItem, Leyenda, MarcoVista,
+                              ImagenItem, IndiceLaminas, Leyenda, MarcoVista,
                               PerfilTerreno, RemoveItemCommand, TextoItem,
                               apply_frame_camera, cota_line_deg,
-                              format_scale, parse_scale,
+                              IMPERIAL_SCALES, format_scale, parse_scale,
                               readable_deg, snap_mm)
 from views.color_dialog import get_color
 from core.i18n import tr
 from views.theme import style as theme_style
 from core.composition import pen_px
-from core.saved_views import apply_shadow_state, georef_objects
-from PySide6.QtWidgets import QGraphicsLineItem, QGridLayout, QWidget as _QWidget  # noqa: E402
+from core.saved_views import (apply_shadow_state, georef_objects,
+                              visibility_sig)
+from PySide6.QtWidgets import QGraphicsLineItem, QGraphicsRectItem, QGridLayout, QWidget as _QWidget  # noqa: E402
 from views.filedialogs import file_dialogs
 from views.icons import toolbar_icon_px
 
 PT_TO_MM = 25.4 / 72.0
 _HANDLE_MM = 3.0          # corner resize handle, in paper mm
 _SNAP_MM = 2.0
+_MIN_W_MM, _MIN_H_MM = 10.0, 6.0   # the least a corner drag leaves
 
 #: Standard views offered as frame sources (label key → camera.set_view key).
 _STD_VIEWS = (
@@ -253,6 +258,20 @@ def apply_frame_shadows(frame, scene) -> None:
     apply_shadow_state(scene, state)
 
 
+def _resync_visibility(vp) -> None:
+    """Make the viewport look at the layers and objects again before its
+    next draw. ``_with_frame_camera`` switches them for a frame and back
+    WITHOUT a version bump, and the consolidated face / edge buffers
+    (``Viewport._sync_edges``) are kept for as long as the version holds.
+    The instanced placements re-key on the layer states by themselves, but
+    glass never draws instanced: a frame whose scene hid a floor drew that
+    floor's window panes floating, with their edges, until something else
+    bumped the version (issue #1520). Rebuilt only when the content key
+    really moved; an unchanged visibility costs the key, not a rebuild."""
+    if hasattr(vp, "_edges_version"):
+        vp._edges_version = -1
+
+
 def frame_title_text(frame: MarcoVista) -> str:
     """The automatic title: view name — scale («Planta — 1:100»). A
     perspective frame has no scale to give, so it says what it is."""
@@ -283,7 +302,8 @@ def view_title_texts(frame: MarcoVista) -> dict:
         "subtitle": ex(getattr(frame, "title_subtitle", "")),
         "scale": ("" if not getattr(frame, "title_scale", True)
                   else tr("NO SCALE") if persp
-                  else "ESC. " + format_scale(frame.scale_n)),
+                  else tr("SCALE {escala}").replace(
+                      "{escala}", format_scale(frame.scale_n))),
         "number": ex(getattr(frame, "title_number", "")),
         "sheet": ex(getattr(frame, "title_sheet", "")),
     }
@@ -532,6 +552,17 @@ class _SheetContext:
         self.paper = paper
 
 
+def _annot_text_width_mm(text: str, size: float) -> float:
+    """How wide :func:`_paint_annots_mm` writes a ``("text", …)`` value
+    (mm): bold Sans Serif at ``size`` — what keeps a model dimension's
+    words clear of its own lines."""
+    from PySide6.QtGui import QFontMetricsF
+    font = QFont("Sans Serif")
+    font.setPixelSize(100)
+    font.setBold(True)
+    return QFontMetricsF(font).horizontalAdvance(text) * size / 100.0 * 0.75
+
+
 def _paint_annots_mm(painter: QPainter, frame: MarcoVista, annots) -> None:
     """Model dimensions, leader texts and traced paths projected into the
     frame (mm): ``("line", x0, y0, x1, y1)``,
@@ -771,14 +802,17 @@ def dxf_groups_by_layer(drawing, view_layer: str, hidden_lines: bool,
         weight = style[2] if len(style) > 2 and not suffix else None
         if suffix == "-CORTE":
             linetype = "continuous"
-        if linetype in DXF_LINETYPES:
+        pattern = style[4] if len(style) > 4 else ()
+        if linetype in DXF_LINETYPES or not pattern:
+            # A continuous line type of the document's own (a colour of its
+            # own, no dashes) is the CAD's CONTINUOUS: nothing to declare.
             groups.append((tag + suffix, drawing.segs[ids],
-                           DXF_LINETYPES[linetype], rgb, None, weight))
+                           DXF_LINETYPES.get(linetype, "CONTINUOUS"), rgb,
+                           None, weight))
             continue
         # The document's own line type: declared in the file, by its name,
         # its pattern in drawing units as the standard ones are (paper mm
         # at 1:100 — the CAD's line type scale adapts it).
-        pattern = style[4] if len(style) > 4 else ()
         name = re.sub(r"[^A-Za-z0-9_]+", "_",
                       linetype.split(":", 1)[-1]).upper()[:31] or "OWN"
         from core.layers import file_dashes
@@ -1162,7 +1196,8 @@ def paint_frame_mm(painter: QPainter, frame: MarcoVista,
                    image: Optional[QImage], hlr=None, annots=None,
                    screen: bool = False, kinds=None, fills=None,
                    budget=None, missing: Optional[str] = None,
-                   styles=None, fill_styles=None) -> None:
+                   styles=None, fill_styles=None,
+                   dpi: float = RENDER_DPI) -> None:
     r = QRectF(0, 0, frame.w_mm, frame.h_mm)
     if missing is not None:
         # The frame names a scene the model no longer has. It used to
@@ -1200,8 +1235,8 @@ def paint_frame_mm(painter: QPainter, frame: MarcoVista,
         # keeps an undistorted drawing (#80). What no longer fits is
         # hidden and the new area is paper; when the frame has not
         # changed since the render the two rects coincide (a 1:1 blit).
-        img_r = QRectF(0, 0, image.width() * 25.4 / RENDER_DPI,
-                       image.height() * 25.4 / RENDER_DPI)
+        img_r = QRectF(0, 0, image.width() * 25.4 / dpi,
+                       image.height() * 25.4 / dpi)
         if (abs(img_r.width() - r.width()) < 0.1
                 and abs(img_r.height() - r.height()) < 0.1):
             painter.drawImage(r, image)
@@ -1258,8 +1293,29 @@ def paint_frame_mm(painter: QPainter, frame: MarcoVista,
         _paint_scale_label_mm(painter, frame)
 
 
+def scalebar_ink_rect(sb: BarraEscala) -> QRectF:
+    """What a scale bar inks (mm, item coordinates): the boxes, the end
+    labels that hang past them and the caption under them."""
+    from PySide6.QtGui import QFontMetricsF
+    font = QFont("Sans Serif")
+    font.setPixelSize(100)
+    fm = QFontMetricsF(font)
+    s = 2.6 / 100.0 * 0.75                  # the scale _draw_text_mm applies
+    seg_m = sb.segment_m()
+    first = fm.horizontalAdvance("0") * s
+    last = fm.horizontalAdvance(f"{sb.segments * seg_m:g}") * s
+    cap = fm.horizontalAdvance(
+        tr("metres — scale 1:{n}", n=f"{sb.scale_n:g}")) * s
+    w = sb.w_mm
+    left = min(-first / 2.0, (w - cap) / 2.0, 0.0)
+    right = max(w + last / 2.0, (w + cap) / 2.0, w)
+    bottom = 2.4 + 4.6 + fm.height() * s
+    return QRectF(left, -0.15, right - left, bottom + 0.15)
+
+
 def paint_scalebar_mm(painter: QPainter, sb: BarraEscala) -> None:
     """Alternating black/white boxes + metre labels + the 1:N caption."""
+    paint_item_bg(painter, sb)
     seg_mm = sb.segment_mm()
     seg_m = sb.segment_m()
     bar_h = 2.4
@@ -1443,6 +1499,7 @@ def paint_norte_mm(painter: QPainter, n: FlechaNorte) -> None:
     compass. The compass is centred in the box and sized so the letter
     stays inside the box at every angle: the item paints nothing beyond
     its own bounds."""
+    paint_item_bg(painter, n)
     sz = n.size_mm
     c = sz / 2.0
     rad = sz * 0.30
@@ -1470,9 +1527,121 @@ def paint_norte_mm(painter: QPainter, n: FlechaNorte) -> None:
     painter.restore()
 
 
+def _entry_rgb(sw: dict, default: QColor) -> QColor:
+    rgb = sw.get("color")
+    if isinstance(rgb, (list, tuple)) and len(rgb) >= 3:
+        try:
+            return QColor.fromRgbF(*[max(0.0, min(1.0, float(c)))
+                                     for c in rgb[:3]])
+        except (TypeError, ValueError):
+            pass
+    return QColor(default)
+
+
+def _entry_pattern(sw: dict) -> list:
+    from core.layers import LINETYPES
+    return list(sw.get("pattern") or LINETYPES.get(sw.get("linetype"), ()))
+
+
+def _sample_pen(color: QColor, width: float, pattern) -> QPen:
+    """A legend sample's line: the line type shrunk to fit the 4 mm box,
+    as the legend always drew it."""
+    pen = QPen(color, width)
+    pen.setCapStyle(Qt.FlatCap)
+    if pattern:
+        pen.setDashPattern([max(0.05, d) / width * 0.4 for d in pattern])
+    return pen
+
+
+def _paint_entry_hatch(painter: QPainter, sw: dict, box: QRectF) -> None:
+    """The layer's cut hatch over its colour, as on the cut."""
+    hatch = sw.get("hatch")
+    if not hatch:
+        return
+    from PySide6.QtGui import QPainterPath
+    from views.hatch_paint import paint_hatch
+    path = QPainterPath()
+    path.addRect(box)
+    under = sw.get("hatch_ground")
+    own = sw.get("hatch_color")
+    paint_hatch(painter, path, hatch,
+                QColor.fromRgbF(*[float(c) for c in own[:3]])
+                if isinstance(own, (list, tuple)) and len(own) >= 3
+                else QColor(30, 36, 44), 0.12, 0.6,
+                angle=float(sw.get("hatch_angle", 0.0) or 0.0),
+                families=sw.get("hatch_families"),
+                ground=(QColor.fromRgbF(*[float(c) for c in under[:3]])
+                        if isinstance(under, (list, tuple))
+                        and len(under) >= 3
+                        else QColor(255, 255, 255)
+                        if hatch != "solid" else None))
+    painter.setPen(QPen(QColor(30, 36, 44), 0.2))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawRect(box)
+
+
+def paint_legend_sample(painter: QPainter, sw: dict, box: QRectF) -> None:
+    """One legend row's sample in ``box`` (mm): the layer's own look, or
+    the line / fill / line-and-fill the user picked for the row (Marco,
+    19-11: «como lo hace QGIS»)."""
+    ink = QColor(30, 36, 44)
+    symbol = sw.get("symbol", "") or ""
+    mid = box.center().y()
+    if symbol == "line":
+        painter.setPen(_sample_pen(_entry_rgb(sw, ink), 0.35,
+                                   _entry_pattern(sw)))
+        painter.drawLine(QPointF(box.left(), mid), QPointF(box.right(), mid))
+        return
+    if symbol == "line_fill":
+        col = _entry_rgb(sw, ink)
+        fill = QColor(col)
+        fill.setAlphaF(0.35)
+        painter.setBrush(QBrush(fill))
+        painter.setPen(_sample_pen(col, 0.35, _entry_pattern(sw)))
+        painter.drawRect(box)
+        return
+    painter.setBrush(QBrush(_entry_rgb(sw, QColor(226, 232, 238))))
+    painter.setPen(QPen(ink, 0.2))
+    painter.drawRect(box)
+    _paint_entry_hatch(painter, sw, box)
+    if symbol == "fill":
+        return
+    pattern = _entry_pattern(sw)
+    if pattern:
+        # The layer's line type, drawn across the swatch.
+        painter.setPen(_sample_pen(ink, 0.25, pattern))
+        painter.drawLine(QPointF(box.left(), mid), QPointF(box.right(), mid))
+
+
+def item_bg_rect(m) -> Optional[QRectF]:
+    """Where an item's background fill goes (mm, item coordinates), or None
+    when it has none: the drawing's own extent plus the margin."""
+    if not (getattr(m, "bg_color", "") or ""):
+        return None
+    pad = max(0.0, float(getattr(m, "bg_margin_mm", 0.0) or 0.0))
+    if isinstance(m, BarraEscala):
+        r = scalebar_ink_rect(m)
+    elif isinstance(m, FlechaNorte):
+        r = QRectF(0, 0, m.size_mm, m.size_mm)
+    else:
+        r = QRectF(0, 0, m.w_mm, m.h_mm)
+    return r.adjusted(-pad, -pad, pad, pad)
+
+
+def paint_item_bg(painter: QPainter, m) -> None:
+    """The fill behind a scale bar, a north arrow or a legend — painted
+    first, so the drawing sits on it on the canvas and in every export."""
+    r = item_bg_rect(m)
+    if r is None:
+        return
+    painter.fillRect(r, _with_opacity(m.bg_color,
+                                      getattr(m, "bg_opacity", 1.0)))
+
+
 def paint_leyenda_mm(painter: QPainter, le: Leyenda) -> None:
+    from core.composition import legend_entries
     r = QRectF(0, 0, le.w_mm, le.h_mm)
-    painter.fillRect(r, QColor(255, 255, 255))
+    paint_item_bg(painter, le)
     pen = QPen(QColor(30, 36, 44))
     pen.setWidthF(0.3)
     painter.setPen(pen)
@@ -1481,54 +1650,91 @@ def paint_leyenda_mm(painter: QPainter, le: Leyenda) -> None:
     _draw_text_mm(painter, QRectF(2, 1.4, le.w_mm - 4, 5), le.title,
                   3.2, bold=True)
     y = 7.5
-    rows = le.rows or [tr("(no layers)")]
-    from core.layers import LINETYPES
-    swatches = getattr(le, "swatches", None) or {}
-    for name in rows:
-        sw = swatches.get(name) or {}
-        rgb = sw.get("color")
-        fill = (QColor.fromRgbF(*[float(c) for c in rgb[:3]])
-                if isinstance(rgb, (list, tuple)) and len(rgb) >= 3
-                else QColor(226, 232, 238))
-        painter.setBrush(QBrush(fill))
-        painter.setPen(QPen(QColor(30, 36, 44), 0.2))
-        painter.drawRect(QRectF(2.2, y + 0.8, 4.0, 3.2))
-        hatch = sw.get("hatch")
-        if hatch:
-            # The layer's cut hatch over its colour, as on the cut.
-            from PySide6.QtGui import QPainterPath
-            from views.hatch_paint import paint_hatch
-            box = QPainterPath()
-            box.addRect(QRectF(2.2, y + 0.8, 4.0, 3.2))
-            under = sw.get("hatch_ground")
-            own = sw.get("hatch_color")
-            paint_hatch(painter, box, hatch,
-                        QColor.fromRgbF(*[float(c) for c in own[:3]])
-                        if isinstance(own, (list, tuple)) and len(own) >= 3
-                        else QColor(30, 36, 44), 0.12, 0.6,
-                        angle=float(sw.get("hatch_angle", 0.0) or 0.0),
-                        families=sw.get("hatch_families"),
-                        ground=(QColor.fromRgbF(*[float(c)
-                                                  for c in under[:3]])
-                                if isinstance(under, (list, tuple))
-                                and len(under) >= 3
-                                else QColor(255, 255, 255)
-                                if hatch != "solid" else None))
-            painter.setPen(QPen(QColor(30, 36, 44), 0.2))
-            painter.setBrush(Qt.NoBrush)
-            painter.drawRect(QRectF(2.2, y + 0.8, 4.0, 3.2))
-        pattern = (sw.get("pattern")
-                   or LINETYPES.get(sw.get("linetype"), ()))
-        if pattern:
-            # The layer's line type, drawn across the swatch.
-            line = QPen(QColor(30, 36, 44), 0.25)
-            line.setCapStyle(Qt.FlatCap)
-            line.setDashPattern([max(0.05, d) / 0.25 * 0.4 for d in pattern])
-            painter.setPen(line)
-            painter.drawLine(QPointF(2.2, y + 2.4), QPointF(6.2, y + 2.4))
+    entries = legend_entries(le) or [{"label": tr("(no layers)")}]
+    for sw in entries:
+        paint_legend_sample(painter, sw, QRectF(2.2, y + 0.8, 4.0, 3.2))
         _draw_text_mm(painter, QRectF(8, y + 0.7, le.w_mm - 10, 5),
-                      name, 2.8)
+                      str(sw.get("label", "")), 2.8)
         y += 5.5
+
+
+def toc_page_empty(ix: IndiceLaminas, rows, page: int, pages: int) -> bool:
+    """A split index's element whose page lies past the end: no rows yet."""
+    return ix.per_page > 0 and page > pages and not rows
+
+
+def paint_indice_mm(painter: QPainter, ix: IndiceLaminas, rows,
+                    page: int = 1, pages: int = 1) -> None:
+    """A sheet index (issue #1409): the title, then one row per sheet —
+    its name, a dotted (or plain) leader and its number at the right
+    edge. Folder rows (tree layout) are bold, without a number.
+
+    A split index's element set to a page past the end has nothing to
+    list yet: nothing is drawn — no frame, no title — until the document
+    grows enough to fill that page (see :func:`toc_slice`)."""
+    from PySide6.QtGui import QFontMetricsF
+    if toc_page_empty(ix, rows, page, pages):
+        return
+    w = ix.w_mm
+    h = ix.height_mm(len(rows))
+    ink = QColor(30, 36, 44)
+    if ix.border:
+        r = QRectF(0, 0, w, h)
+        painter.fillRect(r, QColor(255, 255, 255))
+        pen = QPen(ink)
+        pen.setWidthF(0.3)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRect(r)
+    pad = ix.PAD_MM
+    size = ix.text_mm()
+    y = pad
+    if ix.show_title:
+        title = ix.title or tr("SHEET INDEX")
+        if pages > 1:
+            title += f"  ({page}/{pages})"
+        _draw_text_mm(painter, QRectF(pad, y, w - 2 * pad, ix.title_mm()),
+                      title, size * 1.15, bold=True)
+        y += ix.title_mm()
+    # Measured the way _draw_text_mm draws: a 100 px font scaled by s.
+    s = size / 100.0 * 0.75
+    row_h = ix.row_mm()
+    right = w - pad
+    gap = size * 0.4
+    for e in rows:
+        font = QFont("Sans Serif")
+        font.setPixelSize(100)
+        font.setBold(e.folder)
+        fm = QFontMetricsF(font)
+        x0 = pad + e.level * size * 1.5
+        num_w = 0.0
+        if ix.show_numbers and e.number:
+            num_w = fm.horizontalAdvance(e.number) * s
+            _draw_text_mm(painter, QRectF(right - num_w - size, y,
+                                          num_w + size, row_h),
+                          e.number, size, align=Qt.AlignRight | Qt.AlignTop)
+        avail = max(0.0, right - x0 - (num_w + gap if num_w else 0.0))
+        label = fm.elidedText(e.label, Qt.ElideRight, avail / s)
+        _draw_text_mm(painter, QRectF(x0, y, avail + size, row_h), label,
+                      size, bold=e.folder)
+        lead_x0 = x0 + fm.horizontalAdvance(label) * s + gap
+        lead_x1 = right - num_w - gap
+        if (ix.leader != "none" and num_w and not e.folder
+                and lead_x1 - lead_x0 > size):
+            base = y + fm.ascent() * s
+            if ix.leader == "line":
+                lpen = QPen(ink, max(0.08, size * 0.05))
+                base -= size * 0.05
+            else:
+                dot = max(0.12, size * 0.1)
+                lpen = QPen(ink, dot)
+                lpen.setCapStyle(Qt.RoundCap)
+                # dashes of next to nothing with round caps: a row of dots
+                lpen.setDashPattern([0.001, size * 0.45 / dot])
+                base -= dot / 2
+            painter.setPen(lpen)
+            painter.drawLine(QPointF(lead_x0, base), QPointF(lead_x1, base))
+        y += row_h
 
 
 def paint_forma_mm(painter: QPainter, f: FormaItem) -> None:
@@ -2422,9 +2628,52 @@ def paint_sheet_border_mm(painter: QPainter, comp) -> None:
     painter.restore()
 
 
+#: Qt's own page ids for the named papers, so a printer driver sees «Letter»
+#: or «Arch D» and not an anonymous size.
+_QT_PAGE_IDS = {"ANSI A": "Letter", "ANSI B": "Tabloid", "ANSI C": "AnsiC",
+                "ANSI D": "AnsiD", "ANSI E": "AnsiE", "ARCH A": "ArchA",
+                "ARCH B": "ArchB", "ARCH C": "ArchC", "ARCH D": "ArchD",
+                "ARCH E": "ArchE"}
+
+
+def sheet_page_size(comp) -> QPageSize:
+    """The QPageSize (portrait) a sheet prints and exports on: Qt's named
+    page for ISO, ANSI and ARCH, an exact millimetre size otherwise."""
+    qt_id = getattr(QPageSize, _QT_PAGE_IDS.get(comp.paper, comp.paper), None)
+    if comp.paper in PAPER_SIZES_MM and isinstance(qt_id, QPageSize.PageSizeId):
+        return QPageSize(qt_id)
+    w, h = comp.paper_size_mm()
+    return QPageSize(QSizeF(w, h), QPageSize.Millimeter, "",
+                     QPageSize.ExactMatch)
+
+
+@functools.lru_cache(maxsize=512)
+def _wrapped_text_h_mm(text: str, width_mm: float, size_mm: float,
+                       bold: bool, family: str) -> float:
+    return _laid_out_height_mm(text, width_mm, size_mm, bold, family)
+
+
+def text_box_h_mm(item: TextoItem) -> float:
+    """Height of a text block on the sheet: every line its words wrap to
+    in its width, or the height its corner was dragged to if taller. The
+    old count saw only typed line breaks, so a paragraph typed on one line
+    showed its first two lines and lost the rest (#1770)."""
+    size_mm = item.size_pt * PT_TO_MM
+    text = expand_fields(item.text, getattr(item, "frame_uid", "") or "")
+    lines = item.text.count("\n") + 1
+    auto = max(6.0, size_mm * 1.4 * lines)
+    if text:
+        auto = max(auto, _wrapped_text_h_mm(
+            text, round(float(item.w_mm), 3), round(size_mm, 4),
+            bool(item.bold), getattr(item, "family", "") or "Sans Serif")
+            + 0.2 * size_mm)
+    return max(auto, float(getattr(item, "h_mm", 0.0) or 0.0))
+
+
 def paint_text_mm(painter: QPainter, item: TextoItem) -> None:
     size_mm = item.size_pt * PT_TO_MM
     text = expand_fields(item.text, getattr(item, "frame_uid", "") or "")
+    box_h = text_box_h_mm(item)
     bg = getattr(item, "bg_color", "") or ""
     if bg:
         # The fill is as tall as the wrapped words really are (auto-wrapped
@@ -2433,6 +2682,8 @@ def paint_text_mm(painter: QPainter, item: TextoItem) -> None:
         # blank band; Marco, 2026-09-14).
         y0, y1 = text_bg_span_mm(text, float(item.w_mm), size_mm, item.bold,
                                  getattr(item, "family", "") or "Sans Serif")
+        if float(getattr(item, "h_mm", 0.0) or 0.0) > 0.0:
+            y1 = max(y1, box_h)          # a box dragged taller is filled
         painter.save()
         painter.setPen(Qt.NoPen)
         painter.setBrush(QBrush(_with_opacity(
@@ -2441,7 +2692,8 @@ def paint_text_mm(painter: QPainter, item: TextoItem) -> None:
                                 item.w_mm + 2 * TEXT_BG_PAD_MM,
                                 max(1.0, y1 - y0)))
         painter.restore()
-    rect = QRectF(0, 0, item.w_mm, size_mm * 1.35 * (text.count("\n") + 3))
+    rect = QRectF(0, 0, item.w_mm,
+                  max(box_h, size_mm * 1.35 * (text.count("\n") + 3)))
     align = {"left": Qt.AlignLeft, "center": Qt.AlignHCenter,
              "right": Qt.AlignRight}.get(item.align, Qt.AlignLeft)
     _draw_text_mm(painter, rect, text, size_mm, item.bold,
@@ -2632,14 +2884,15 @@ def paint_cajetin_mm(painter: QPainter, c: Cajetin) -> None:
     heavy.setWidthF(c.border_mm)
     light = QPen(line_color)
     light.setWidthF(c.line_mm)
-    campos = c.campos or [[label, getattr(c, attr)]
-                          for label, attr in Cajetin.FIELDS]
-    # Dynamic fields in the values; an empty ESCALA row reads the sheet's
-    # main frame by itself (the title block that never lies about scale).
+    campos = c.campos or c.default_rows()
+    # Dynamic fields in the values; an empty scale row (in whichever
+    # language it is labelled) reads the sheet's main frame by itself —
+    # the title block that never lies about scale.
+    scale_labels = Cajetin.field_labels("escala")
     expanded = []
     for label, value in campos:
         v = expand_fields(str(value or ""))
-        if not v and str(label).strip().lower() in ("escala", "scale"):
+        if not v and str(label).strip().upper() in scale_labels:
             v = expand_fields("{escala}")
         expanded.append([label, v])
     campos = expanded
@@ -3350,6 +3603,17 @@ class _SheetItem(QGraphicsItem):
                 and abs(pos.x() - w) <= _HANDLE_MM
                 and abs(pos.y() - h) <= _HANDLE_MM)
 
+    def _free_size(self, pos: QPointF) -> tuple[float, float]:
+        """The size a corner dragged to ``pos`` gives, each axis snapped on
+        its own."""
+        w = max(_MIN_W_MM, pos.x())
+        h = max(_MIN_H_MM, pos.y())
+        targets_x = self.composer.snap_targets_x(exclude=self)
+        targets_y = self.composer.snap_targets_y(exclude=self)
+        w = snap_mm(self.pos().x() + w, targets_x, _SNAP_MM) - self.pos().x()
+        h = snap_mm(self.pos().y() + h, targets_y, _SNAP_MM) - self.pos().y()
+        return w, h
+
     def _set_drag_cache(self, on: bool) -> None:
         """Put every frame being dragged into its FAST mode, and take it
         out again when the mouse comes up.
@@ -3396,12 +3660,7 @@ class _SheetItem(QGraphicsItem):
 
     def mouseMoveEvent(self, event) -> None:
         if self._resizing:
-            w = max(10.0, event.pos().x())
-            h = max(6.0, event.pos().y())
-            targets_x = self.composer.snap_targets_x(exclude=self)
-            targets_y = self.composer.snap_targets_y(exclude=self)
-            w = snap_mm(self.pos().x() + w, targets_x, _SNAP_MM) - self.pos().x()
-            h = snap_mm(self.pos().y() + h, targets_y, _SNAP_MM) - self.pos().y()
+            w, h = self._free_size(event.pos())
             self.prepareGeometryChange()
             self.model.w_mm = w
             if hasattr(self.model, "h_mm"):
@@ -3535,11 +3794,19 @@ class FrameItem(_SheetItem):
         event.accept()
 
 
+def _with_bg_bounds(rect: QRectF, model) -> QRectF:
+    """An item's bounds grown to take its background and margin in."""
+    bg = item_bg_rect(model)
+    return rect if bg is None else rect.united(bg.adjusted(-0.5, -0.5,
+                                                           0.5, 0.5))
+
+
 class ScaleBarItem(_SheetItem):
     RESIZABLE = False
 
     def boundingRect(self) -> QRectF:
-        return QRectF(-12.5, -0.5, self.model.w_mm + 25.0, 12.0)
+        return _with_bg_bounds(
+            QRectF(-12.5, -0.5, self.model.w_mm + 25.0, 12.0), self.model)
 
     def paint(self, painter, option, widget=None) -> None:
         paint_scalebar_mm(painter, self.model)
@@ -3558,9 +3825,7 @@ class TextItem(_SheetItem):
     RESIZABLE = True
 
     def size_mm(self):
-        size_mm = self.model.size_pt * PT_TO_MM
-        lines = self.model.text.count("\n") + 1
-        return self.model.w_mm, max(6.0, size_mm * 1.4 * lines)
+        return self.model.w_mm, text_box_h_mm(self.model)
 
     def boundingRect(self) -> QRectF:
         r = super().boundingRect()
@@ -3583,6 +3848,70 @@ class ImageItem(_SheetItem):
     #: An image dropped over a view has to sit ON something (Rafael, 40:50).
     SNAPS_TO_DRAWING = True
 
+    #: Where the corner was last dragged to, so Shift can act without a move.
+    _resize_pos: Optional[QPointF] = None
+
+    def mousePressEvent(self, event) -> None:
+        self._resize_pos = None
+        super().mousePressEvent(event)
+        if self._resizing:
+            self.composer.show_image_resize_hint(True)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        self.composer.show_image_resize_hint(False)
+
+    def mouseMoveEvent(self, event) -> None:
+        if not self._resizing:
+            super().mouseMoveEvent(event)
+            return
+        self._resize_pos = QPointF(event.pos())
+        self._resize_to(self._resize_pos,
+                        bool(event.modifiers() & Qt.ShiftModifier))
+
+    def resize_shift_changed(self, down: bool) -> None:
+        """Shift went down or up in the middle of a resize: show the other
+        mode where the cursor already is."""
+        if self._resizing and self._resize_pos is not None:
+            self._resize_to(self._resize_pos, down)
+
+    def _resize_to(self, pos: QPointF, free: bool) -> None:
+        """Drag the corner to ``pos``: in proportion, or ``free`` (Shift) to
+        stretch each axis on its own (#448)."""
+        size = None if free else self._proportional_size(pos)
+        if size is None:
+            size = self._free_size(pos)
+        self.prepareGeometryChange()
+        self.model.w_mm, self.model.h_mm = size
+        self.composer.on_item_geometry(self)
+        self.update()
+
+    def _proportional_size(self, pos: QPointF) -> Optional[tuple[float, float]]:
+        """The box the drag began with, scaled to follow the cursor along its
+        diagonal. One edge snaps (the nearer to its target) and the other
+        follows. The box, not the picture, gives the proportion: an image
+        stretched on purpose stays so, and Cover and Contain keep theirs.
+        ``None`` when there is no proportion to keep."""
+        before = self._press_state or {}
+        w0, h0 = before.get("w_mm", 0.0), before.get("h_mm", 0.0)
+        if w0 <= 0.0 or h0 <= 0.0:
+            return None
+        # A box already under the minimum is not made to jump up to it.
+        least = min(1.0, max(_MIN_W_MM / w0, _MIN_H_MM / h0))
+        scale = max(least, (pos.x() * w0 + pos.y() * h0) / (w0 * w0 + h0 * h0))
+        snapped = []
+        for origin, full, targets in (
+                (self.pos().x(), w0, self.composer.snap_targets_x(exclude=self)),
+                (self.pos().y(), h0, self.composer.snap_targets_y(exclude=self))):
+            edge = origin + full * scale
+            hit = snap_mm(edge, targets, _SNAP_MM)
+            hit_scale = (hit - origin) / full
+            if (hit != edge or edge in targets) and hit_scale >= least:
+                snapped.append((abs(hit - edge), hit_scale))
+        if snapped:
+            scale = min(snapped)[1]
+        return w0 * scale, h0 * scale
+
     def paint(self, painter, option, widget=None) -> None:
         paint_image_mm(painter, self.model,
                        self.composer.image_cache(self.model.path))
@@ -3596,6 +3925,9 @@ class CajetinItem(_SheetItem):
 
 
 class NorteItem(_SheetItem):
+    def boundingRect(self) -> QRectF:
+        return _with_bg_bounds(super().boundingRect(), self.model)
+
     def paint(self, painter, option, widget=None) -> None:
         paint_norte_mm(painter, self.model)
         self._paint_selection(painter)
@@ -3611,6 +3943,9 @@ class NorteItem(_SheetItem):
 
 
 class LeyendaItem(_SheetItem):
+    def boundingRect(self) -> QRectF:
+        return _with_bg_bounds(super().boundingRect(), self.model)
+
     def mouseMoveEvent(self, event) -> None:
         if self._resizing:
             self.prepareGeometryChange()
@@ -3624,17 +3959,202 @@ class LeyendaItem(_SheetItem):
         self._paint_selection(painter)
 
 
+class IndiceCanvasItem(_SheetItem):
+    """A sheet index on the canvas: its height follows the rows it shows,
+    only the width is dragged (like the legend)."""
+
+    def _rows(self):
+        return self.composer.toc_rows(self.model)
+
+    def size_mm(self):
+        rows, _p, _n = self._rows()
+        return self.model.w_mm, self.model.height_mm(len(rows))
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._resizing:
+            self.prepareGeometryChange()
+            self.model.w_mm = max(30.0, event.pos().x())
+            self.update()
+            return
+        super(_SheetItem, self).mouseMoveEvent(event)
+
+    def paint(self, painter, option, widget=None) -> None:
+        rows, page, pages = self._rows()
+        if toc_page_empty(self.model, rows, page, pages):
+            # Nothing prints, but on screen the element must stay visible
+            # and pickable: a faint dashed box, never exported.
+            w, h = self.size_mm()
+            pen = QPen(QColor(150, 158, 168), 0.25, Qt.DashLine)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRect(QRectF(0, 0, w, h))
+        else:
+            paint_indice_mm(painter, self.model, rows, page, pages)
+        self._paint_selection(painter)
+
+
 class FormaCanvasItem(_SheetItem):
-    def boundingRect(self) -> QRectF:
-        r = super().boundingRect()
+    _LINE_KINDS = frozenset(("linea", "flecha", "terreno"))
+    _drag_end_idx: Optional[int] = None
+    _fixed_pt: Optional[QPointF] = None
+
+    def _is_line(self) -> bool:
+        return self.model.kind in self._LINE_KINDS
+
+    def _endpoints(self) -> tuple[QPointF, QPointF]:
         m = self.model
-        if m.kind == "terreno":
-            # the ground hangs under the line, outside the item's box
-            below = max(m.tick_mm, m.band_mm) + 1.0
-            r.setBottom(r.bottom() + below)
-            r.setLeft(r.left() - below)
-            r.setRight(r.right() + below)
-        return r
+        return (QPointF(0.0, m.h_mm if m.invert else 0.0),
+                QPointF(m.w_mm, 0.0 if m.invert else m.h_mm))
+
+    def _line_handle_at(self, pos: QPointF) -> Optional[int]:
+        if getattr(self.model, "locked", False) or not self._is_line():
+            return None
+        a, b = self._endpoints()
+        for idx, pt in ((1, b), (0, a)):
+            if (abs(pos.x() - pt.x()) <= _HANDLE_MM
+                    and abs(pos.y() - pt.y()) <= _HANDLE_MM):
+                return idx
+        return None
+
+    def _on_resize_handle(self, pos: QPointF) -> bool:
+        if self._is_line():
+            return self._line_handle_at(pos) is not None
+        return super()._on_resize_handle(pos)
+
+    def hoverMoveEvent(self, event) -> None:
+        if self._is_line():
+            if self._line_handle_at(event.pos()) is not None:
+                self.setCursor(Qt.SizeAllCursor)
+            else:
+                self.unsetCursor()
+            QGraphicsItem.hoverMoveEvent(self, event)
+            return
+        super().hoverMoveEvent(event)
+
+    def boundingRect(self) -> QRectF:
+        m = self.model
+        if self._is_line():
+            pad = _HANDLE_MM
+            r = QRectF(-pad, -pad, m.w_mm + 2 * pad, m.h_mm + 2 * pad)
+            if m.kind == "terreno":
+                below = max(m.tick_mm, m.band_mm) + 1.0
+                r.setBottom(max(r.bottom(), m.h_mm + below))
+                r.setLeft(min(r.left(), -below))
+                r.setRight(max(r.right(), m.w_mm + below))
+            return r
+        return super().boundingRect()
+
+    def shape(self):
+        if not self._is_line():
+            return super().shape()
+        from PySide6.QtGui import QPainterPath, QPainterPathStroker
+        a, b = self._endpoints()
+        line = QPainterPath(a)
+        line.lineTo(b)
+        stroker = QPainterPathStroker()
+        stroker.setWidth(2.0 * _HANDLE_MM)
+        stroker.setCapStyle(Qt.RoundCap)
+        path = stroker.createStroke(line)
+        if self.isSelected():
+            for p in (a, b):
+                path.addRect(QRectF(p.x() - _HANDLE_MM, p.y() - _HANDLE_MM,
+                                    2 * _HANDLE_MM, 2 * _HANDLE_MM))
+        return path
+
+    def _paint_selection(self, painter: QPainter) -> None:
+        if not self._is_line():
+            super()._paint_selection(painter)
+            return
+        if not self.isSelected():
+            return
+        if not getattr(self.model, "locked", False):
+            a, b = self._endpoints()
+            painter.setBrush(QBrush(QColor(58, 110, 165)))
+            painter.setPen(QPen(QColor(255, 255, 255), 0.3))
+            for p in (a, b):
+                painter.drawRect(QRectF(p.x() - 1.2, p.y() - 1.2, 2.4, 2.4))
+
+    def _snap_line_endpoint(self, raw_x: float, raw_y: float,
+                            fx: float, fy: float, mods) -> tuple[float, float]:
+        mx, my = raw_x, raw_y
+        snapped_geom = False
+        near = getattr(self.composer, "nearest_snap_point", None)
+        views = self.scene().views() if self.scene() is not None else []
+        if callable(near) and views:
+            thr = 7.0 / max(views[0].transform().m11(), 1e-6)
+            hit = near(mx, my, thr)
+            if hit is not None:
+                mx, my = hit[0], hit[1]
+                snapped_geom = True
+        targets_x = self.composer.snap_targets_x(exclude=self)
+        targets_y = self.composer.snap_targets_y(exclude=self)
+        if mods & Qt.ShiftModifier:
+            if abs(mx - fx) >= abs(my - fy):
+                my = fy
+                if not snapped_geom:
+                    mx = snap_mm(mx, targets_x, _SNAP_MM)
+            else:
+                mx = fx
+                if not snapped_geom:
+                    my = snap_mm(my, targets_y, _SNAP_MM)
+        elif not snapped_geom:
+            if abs(my - fy) <= _SNAP_MM and abs(mx - fx) >= 1.0:
+                my = fy
+            else:
+                my = snap_mm(my, targets_y, _SNAP_MM)
+            if abs(mx - fx) <= _SNAP_MM and abs(my - fy) >= 1.0:
+                mx = fx
+            else:
+                mx = snap_mm(mx, targets_x, _SNAP_MM)
+        return mx, my
+
+    def mousePressEvent(self, event) -> None:
+        if self._is_line():
+            self._drag_end_idx = self._line_handle_at(event.pos())
+            if self._drag_end_idx is not None:
+                a, b = self._endpoints()
+                opp = b if self._drag_end_idx == 0 else a
+                self._fixed_pt = QPointF(self.model.x_mm + opp.x(),
+                                         self.model.y_mm + opp.y())
+            else:
+                self._fixed_pt = None
+        super().mousePressEvent(event)
+        if self._is_line() and self._press_state is not None:
+            self._press_state["invert"] = self.model.invert
+
+    def mouseMoveEvent(self, event) -> None:
+        if (self._resizing and self._is_line()
+                and self._drag_end_idx is not None
+                and self._fixed_pt is not None):
+            fx, fy = self._fixed_pt.x(), self._fixed_pt.y()
+            raw = self.pos() + event.pos()
+            mx, my = self._snap_line_endpoint(
+                raw.x(), raw.y(), fx, fy, event.modifiers())
+            if math.hypot(mx - fx, my - fy) < 1.0:
+                return
+            p0 = QPointF(mx, my) if self._drag_end_idx == 0 else self._fixed_pt
+            p1 = self._fixed_pt if self._drag_end_idx == 0 else QPointF(mx, my)
+            nx, ny = min(p0.x(), p1.x()), min(p0.y(), p1.y())
+            nw, nh = abs(p1.x() - p0.x()), abs(p1.y() - p0.y())
+            ninvert = (p1.x() < p0.x()) != (p1.y() < p0.y())
+            self.prepareGeometryChange()
+            self.model.x_mm, self.model.y_mm = nx, ny
+            self.model.w_mm, self.model.h_mm = nw, nh
+            self.model.invert = ninvert
+            self._nudging = True
+            try:
+                self.setPos(nx, ny)
+            finally:
+                self._nudging = False
+            self.composer.on_item_geometry(self)
+            self.update()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag_end_idx = None
+        self._fixed_pt = None
+        super().mouseReleaseEvent(event)
 
     def paint(self, painter, option, widget=None) -> None:
         paint_forma_mm(painter, self.model)
@@ -4673,6 +5193,7 @@ class ComposerCanvasView(QGraphicsView):
     #: sacar una distancia me gustaría que apretando Shift me restrinja de
     #: forma ortogonal» — AutoCAD's Ortho, an axis lock).
     _ORTHO_TOOLS = frozenset(("linea", "flecha", "terreno"))
+    _LINE_PREVIEW_TOOLS = frozenset(("linea", "flecha", "terreno", "cota"))
 
     #: Tools whose Shift forces the DIMENSION straight instead of moving
     #: the point: the second point stays on the geometry it snapped to and
@@ -4781,18 +5302,24 @@ class ComposerCanvasView(QGraphicsView):
 
     def _constrain(self, pos, mods):
         """*pos* locked to the horizontal or the vertical through the
-        anchor (whichever the cursor is closer to) while Shift is held;
-        untouched otherwise. Snapping runs first, so a snapped point still
-        lands on the locked axis."""
-        if not (mods & Qt.ShiftModifier):
-            return pos
+        anchor (whichever the cursor is closer to) while Shift is held,
+        or gently snapped to an axis when near it without a model snap.
+        Snapping runs first, so a snapped point still lands on the
+        locked axis."""
         a = self._ortho_anchor()
         if a is None:
             return pos
         dx, dy = pos.x() - a.x(), pos.y() - a.y()
-        if abs(dx) >= abs(dy):
-            return QPointF(pos.x(), a.y())
-        return QPointF(a.x(), pos.y())
+        if mods & Qt.ShiftModifier:
+            if abs(dx) >= abs(dy):
+                return QPointF(pos.x(), a.y())
+            return QPointF(a.x(), pos.y())
+        if self._last_hit is None:
+            if abs(dy) <= _SNAP_MM and abs(dx) > _SNAP_MM:
+                return QPointF(pos.x(), a.y())
+            if abs(dx) <= _SNAP_MM and abs(dy) > _SNAP_MM:
+                return QPointF(a.x(), pos.y())
+        return pos
 
     def _snap_thr_mm(self) -> float:
         """The snap radius in page mm: ~7 px on screen at the current zoom."""
@@ -5133,6 +5660,9 @@ class ComposerCanvasView(QGraphicsView):
             if self._band_item.scene() is not None:
                 self.scene().removeItem(self._band_item)
             self._band_item = None
+            # The view repaints only what the scene marks dirty; repaint it
+            # all once so no trace of the box is left behind (#1859).
+            self.viewport().update()
         self._band_start = None
         self._band_vp = None
         self._band_zoom = False
@@ -5226,6 +5756,14 @@ class ComposerCanvasView(QGraphicsView):
             return
         raw = self.mapToScene(event.position().toPoint())
         if self._band_start is not None:
+            if not (event.buttons() & Qt.LeftButton):
+                # The release never came (a dialog, a window switch or a
+                # screenshot took the pointer mid-band): the box stayed on
+                # the sheet and followed the cursor for ever (#1859). The
+                # buttons actually down are the truth, as for the pan.
+                self._drop_band()
+                event.accept()
+                return
             if (event.position().toPoint() - self._band_vp).manhattanLength() \
                     >= self._BAND_CLICK_PX:
                 self._update_band(raw)
@@ -5249,6 +5787,8 @@ class ComposerCanvasView(QGraphicsView):
         pos = self._constrain(pos, mods)
         self.composer.update_cursor_label(pos.x(), pos.y())
         mode = self.composer.tool_mode
+        if self._drag_start is not None and not self._typed:
+            self._show_live_size()
         if mode in self._RUN_TOOLS and self._chain_pts:
             self._chain_axis = self._run_axis(pos, mods)
         elif mode in self._STRAIGHT_TOOLS and (mods & Qt.ShiftModifier):
@@ -5275,12 +5815,23 @@ class ComposerCanvasView(QGraphicsView):
             self._update_sep_preview(pos)
             return True
         if self._drag_start is not None:
-            if self._preview is None:
+            want_line = mode in self._LINE_PREVIEW_TOOLS
+            want_cls = QGraphicsLineItem if want_line else QGraphicsRectItem
+            if not isinstance(self._preview, want_cls):
+                if self._preview is not None:
+                    self.scene().removeItem(self._preview)
                 pen = QPen(QColor(58, 110, 165), 0.3, Qt.DashLine)
-                self._preview = self.scene().addRect(QRectF(), pen)
+                self._preview = (
+                    self.scene().addLine(QLineF(), pen)
+                    if want_line
+                    else self.scene().addRect(QRectF(), pen)
+                )
                 self._preview.setZValue(100000)
-            r = QRectF(self._drag_start, pos).normalized()
-            self._preview.setRect(r)
+            if want_line:
+                self._preview.setLine(QLineF(self._drag_start, pos))
+            else:
+                self._preview.setRect(
+                    QRectF(self._drag_start, pos).normalized())
             return True
         return False
 
@@ -5932,9 +6483,129 @@ class ComposerCanvasView(QGraphicsView):
         self._band_vp = None
         self._band_zoom = False
 
+    # ---- typed sizes ---------------------------------------------------------
+    #: What has been typed for a shape's size (the value box).
+    _typed = ""
+
+    def _typed_target(self):
+        """The kind of shape a typed size goes to: the one being drawn, or
+        the one just drawn (``last`` True). ``(None, False)`` when none."""
+        composer = self.composer
+        mode = getattr(composer, "tool_mode", "select")
+        shapes = getattr(composer, "SHAPE_TOOLS", ())
+        if self._drag_start is not None and mode in shapes:
+            return mode, False
+        finder = getattr(composer, "last_drawn_shape", None)
+        last = finder() if finder is not None else None
+        if last is not None:
+            return last[0].kind, True
+        return None, False
+
+    def _set_typed(self, text: str, kind=None) -> None:
+        self._typed = text
+        show = getattr(self.composer, "show_typed_size", None)
+        if show is None:
+            return
+        if kind is None:
+            kind, _last = self._typed_target()
+        if text:
+            show(kind, text, typing=True)
+        elif kind is not None and self._drag_start is not None \
+                and self._last_raw is not None:
+            self._show_live_size()
+        else:
+            show(None)
+
+    def _typed_key(self, event) -> bool:
+        """A key for the value box: digits, separators, units, Enter,
+        Backspace and Esc. False when it is not for it."""
+        kind, last = self._typed_target()
+        if kind is None:
+            if self._typed:
+                self._set_typed("")
+            return False
+        key, text, buf = event.key(), event.text(), self._typed
+        if key in (Qt.Key_Return, Qt.Key_Enter):
+            if not buf:
+                return False
+            self._apply_typed(kind, last, event.modifiers())
+            return True
+        if key == Qt.Key_Backspace and buf:
+            self._set_typed(buf[:-1], kind)
+            return True
+        if key == Qt.Key_Escape and buf:
+            self._set_typed("", kind)
+            return True
+        from views.viewport._support import _is_chord
+        if _is_chord(event.modifiers()) or len(text) != 1:
+            return False
+        has_digit = any(c.isdigit() for c in buf)
+        if (text.isdigit() or text in ".,;=-+*/()"
+                or (has_digit and (text.isalpha() or text in " '\""))):
+            self._set_typed(buf + text, kind)
+            return True
+        return False
+
+    def _apply_typed(self, kind, last, mods) -> None:
+        """Enter: the typed size gives the shape its far point."""
+        from views.viewport.value_input import ValueInputMixin
+        line = kind in self.composer.LINE_TOOLS
+        value = ValueInputMixin._parse_value_buffer(
+            self._typed, comma_lists=not line, unit="mm")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = (value,) if line else (value, value)
+        ok = (isinstance(value, tuple) and len(value) == (1 if line else 2)
+              and all(isinstance(v, (int, float)) and abs(v) > 1e-9
+                      for v in value))
+        if not ok:
+            self.composer.statusBar().showMessage(
+                tr("Type one value") if line else tr("Type a value"), 4000)
+            return
+        sizes = [v * 1000.0 for v in value]          # metres → paper mm
+        if last:
+            _item, start, end = self.composer.last_drawn_shape()
+            toward = QPointF(*end)
+            start = QPointF(*start)
+        else:
+            start = self._drag_start
+            toward, _ = self._snapped(self._last_raw or start)
+            toward = self._constrain(toward, mods)
+        dx, dy = toward.x() - start.x(), toward.y() - start.y()
+        if line:
+            length = math.hypot(dx, dy)
+            ux, uy = (dx / length, dy / length) if length > 1e-9 else (1.0, 0.0)
+            end = QPointF(start.x() + ux * sizes[0], start.y() + uy * sizes[0])
+        else:
+            sx = -1.0 if dx < 0 else 1.0
+            sy = -1.0 if dy < 0 else 1.0
+            end = QPointF(start.x() + sx * sizes[0], start.y() + sy * sizes[1])
+        self._set_typed("", kind)
+        if last:
+            self.composer.resize_last_drawn((end.x(), end.y()))
+        else:
+            self._finish_placement(end)
+        self._set_typed("")
+
+    def _show_live_size(self) -> None:
+        """The value box while a shape is drawn: its size so far."""
+        mode = self.composer.tool_mode
+        start = self._drag_start
+        show = getattr(self.composer, "show_typed_size", None)
+        if show is None or start is None or self._typed \
+                or mode not in getattr(self.composer, "SHAPE_TOOLS", ()):
+            return
+        pos, _ = self._snapped(self._last_raw)
+        dx, dy = pos.x() - start.x(), pos.y() - start.y()
+        if mode in self.composer.LINE_TOOLS:
+            show(mode, f"{math.hypot(dx, dy):.1f} mm")
+        else:
+            show(mode, f"{abs(dx):.1f}; {abs(dy):.1f} mm")
+
     def cancel_placement(self) -> None:
         """Drop an in-progress two-point placement (Esc / tool switch); a
         chain in progress is FINISHED, not dropped — its cotas are placed."""
+        if self._typed or getattr(self.composer, "show_typed_size", None):
+            self._set_typed("")
         if self._chain_pts or self._chain_cotas:
             self.finish_chain()
         self._drag_start = None
@@ -5954,7 +6625,13 @@ class ComposerCanvasView(QGraphicsView):
 
     def _shift_changed(self, down: bool) -> None:
         """Shift went down or up while a segment is being drawn: redraw
-        the rubber band locked (or freed) where the cursor already is."""
+        the rubber band locked (or freed) where the cursor already is. An
+        image being resized is freed (or put back in proportion) too."""
+        scene = self.scene()
+        grabber = scene.mouseGrabberItem() if scene is not None else None
+        if isinstance(grabber, ImageItem):
+            grabber.resize_shift_changed(down)
+            return
         busy = (self._ortho_anchor() is not None or bool(self._chain_pts)
                 or self._second_pt is not None)
         if self._last_raw is not None and busy:
@@ -5999,6 +6676,9 @@ class ComposerCanvasView(QGraphicsView):
                     getattr(self.composer, slot)()
                     event.accept()
                     return
+            if self._typed_key(event):
+                event.accept()
+                return
         if (event.key() == Qt.Key_Escape
                 and getattr(self.composer, "cancel_drag", None) is not None
                 and self.composer.cancel_drag()):
@@ -6207,7 +6887,8 @@ class _PanelTabs(QTabWidget):
     #: tab shows its icon and name, the others their icon alone (the name
     #: their tooltip) — so all fit on the bar (Marco, 2026-11-12).
     PAGE_ICONS = {"layout": "sheet_layout", "items": "sheet_items",
-                  "props": "panel_properties", "views": "sheet_views"}
+                  "props": "panel_properties", "views": "sheet_views",
+                  "scenes": "scenes_thumbs"}
 
     def __init__(self, composer, side: str) -> None:
         super().__init__()
@@ -6396,6 +7077,30 @@ class ComposerWindow(QMainWindow):
                             QEvent.PaletteChange) and hasattr(self, "_view"):
             self._apply_desk_colour()
         super().changeEvent(event)
+        if event.type() in (QEvent.ActivationChange,
+                            QEvent.WindowStateChange):
+            self._model_window_covered()
+
+    # Whether this window covers the model window decides whether that one
+    # paints (MainWindow.sync_covered_paint): a covered window's repaints
+    # wait ~1 s each on the compositor, six per sheet rendered (19-11).
+    def moveEvent(self, event) -> None:  # noqa: N802 — Qt override
+        super().moveEvent(event)
+        self._model_window_covered()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 — Qt override
+        super().resizeEvent(event)
+        self._model_window_covered()
+
+    def hideEvent(self, event) -> None:  # noqa: N802 — Qt override
+        super().hideEvent(event)
+        self._model_window_covered()
+
+    def _model_window_covered(self) -> None:
+        sync = getattr(getattr(self, "_window", None), "sync_covered_paint",
+                       None)
+        if sync is not None:
+            sync()
 
     def __init__(self, main_window) -> None:
         # A window of its own, not one OWNED by the model window: an owned
@@ -6453,6 +7158,12 @@ class ComposerWindow(QMainWindow):
         self._images: dict[str, QImage] = {}
         self._updating = False
         self.history = ComposerHistory(on_change=self._on_history_change)
+        # A script (run_python, the console) that edits a sheet's content:
+        # see _on_sheets_edited_outside. Held weakly.
+        import weakref
+        from core.history import SHEET_CONTENT_LISTENERS
+        SHEET_CONTENT_LISTENERS.append(
+            weakref.WeakMethod(self._on_sheets_edited_outside))
 
         scene = main_window.viewport.scene
         if not scene.compositions:
@@ -6489,10 +7200,25 @@ class ComposerWindow(QMainWindow):
         # «Views and sheets» on the left, the page in the middle, the
         # properties on the right: the two side panels fold away the same
         # way, each with its handle on the splitter line and its key.
-        from views.outliner import SheetsPanel
-        self.views_panel = SheetsPanel(main_window, composer=self)
+        # The same Scenes-above-Sheets page as the main window's Sheets tab
+        # (views/sheet_browser.py). Its key stays «views», so a side and
+        # place the user gave it are kept.
+        from views.sheet_browser import SheetsTab
+        self.views_panel = SheetsTab(main_window, composer=self)
         self._pages["views"] = self.views_panel
-        self._page_titles["views"] = tr("Views and sheets")
+        self._page_titles["views"] = tr("Sheets")
+        # The scenes on a page of their own, beside the sheets (Marco,
+        # 20-11): together, a double-click meant for a sheet placed a scene.
+        self._pages["scenes"] = self.views_panel.scenes_page
+        self._page_titles["scenes"] = tr("Scenes")
+        # The sheets as pages (Marco, 19-11: «como un gestor de laminas … que
+        # se muestren en miniatura»): the explorer's Thumbnails mode — the
+        # same panel as the folders and the Print switch (PR #932), not a
+        # second «Sheets» tab. A sheet's picture follows what the canvas
+        # shows: any change on it (an edit, a render that landed, a new
+        # paper) paints it again, 300 ms after the last one.
+        self.canvas.changed.connect(
+            lambda *_a: self._touch_sheet_page(self.comp))
         self._left_tabs = _PanelTabs(self, "left")
         left = QWidget()
         left_lay = QVBoxLayout(left)
@@ -6521,7 +7247,12 @@ class ComposerWindow(QMainWindow):
                              on_sheet=self.show_sheet,
                              on_new=self._new_sheet_tab,
                              on_menu=lambda i, pos: self.sheet_tab_menu(
-                                 i, pos, self))
+                                 i, pos, self),
+                             on_move=self.move_sheet)
+        # Its messages are short and timed («Saved.»): the sheet tabs get
+        # the room the main window keeps for its standing hint (Marco,
+        # 21-11: about three tabs showed with the bar half empty).
+        bar.set_message_reserve(12)
         self.setStatusBar(bar)
         self._build_window_actions()
         self._build_sidebar_handle()
@@ -6547,6 +7278,16 @@ class ComposerWindow(QMainWindow):
         self.auto_check.setChecked(self._auto_render)
         self.auto_check.toggled.connect(self._set_auto_render)
         self.statusBar().addPermanentWidget(self.auto_check)
+        # The value box (#…): a shape's size while it is drawn, or what is
+        # typed for it -- the 3D view's measurements box, on the sheet.
+        self._vcb_name = QLabel("")
+        theme_style(self._vcb_name, "color:{muted}; padding:0 4px;")
+        self._vcb_value = QLabel("")
+        self._vcb_value.setMinimumWidth(110)
+        self._vcb_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.statusBar().addPermanentWidget(self._vcb_name)
+        self.statusBar().addPermanentWidget(self._vcb_value)
+        self.show_typed_size(None)
         self._pos_label = QLabel("")
         self.statusBar().addPermanentWidget(self._pos_label)
         # QGIS-style zoom combo: fit modes + presets, editable percentage.
@@ -6640,6 +7381,9 @@ class ComposerWindow(QMainWindow):
         ("escala", "comp_escala", "Add a graphic scale bar", False),
         ("norte", "comp_norte", "Add a north arrow", False),
         ("leyenda", "comp_leyenda", "Add the layer legend", False),
+        ("indice", "comp_indice",
+         "Add a sheet index: the table of contents of the document's "
+         "sheets, kept up to date", False),
         ("perfil", "comp_perfil",
          "Add a terrain profile along a traced path (two clicks or drag)", True),
         ("linea", "line", "Draw a line (two clicks or drag; Shift locks it horizontal or vertical)", True),
@@ -6690,6 +7434,7 @@ class ComposerWindow(QMainWindow):
         "nivel": "Level mark", "llamada": "Detail callout", "imagen": "Image",
         "cajetin": "Title block", "escala": "Scale bar",
         "norte": "North arrow", "leyenda": "Layer legend",
+        "indice": "Sheet index",
         "perfil": "Terrain profile", "linea": "Line", "flecha": "Arrow",
         "terreno": "Ground line", "rect": "Rectangle", "elipse": "Ellipse",
         "poligono": "Polygon", "cota": "Dimension",
@@ -6908,37 +7653,106 @@ class ComposerWindow(QMainWindow):
             from core.layers import legend_rows
             rows, swatches = legend_rows(self._scene())
             item = Leyenda(x_mm=x0, y_mm=y0, rows=rows, swatches=swatches)
+        elif mode == "indice":
+            item = IndiceLaminas(x_mm=x0, y_mm=y0, title=tr("SHEET INDEX"))
         elif mode == "perfil":
             paths = getattr(self._scene(), "geo_paths", None) or []
             item = PerfilTerreno(x_mm=x, y_mm=y, w_mm=max(w, 80.0),
                                  h_mm=max(h, 40.0),
                                  path_index=self._perfil_default_path(paths))
-        elif mode in ("linea", "flecha", "terreno", "rect", "elipse",
-                      "poligono"):
-            kind = mode
-            invert = (x1 < x0) != (y1 < y0)
-            if kind in ("linea", "flecha", "terreno"):
-                # a line's box legitimately degenerates to zero in one
-                # axis — clamping tilted every snapped horizontal by 2 mm
-                item = FormaItem(kind=kind, x_mm=x, y_mm=y,
-                                 w_mm=w, h_mm=h, invert=invert)
-                if kind == "terreno":
-                    # a ground line reads as ground: a heavier pen and the
-                    # sheet's remembered look
-                    item.stroke_mm = 0.5
-                    for k, v in (getattr(self, "_last_ground_style", None)
-                                 or {}).items():
-                        setattr(item, k, v)
-            else:
-                item = FormaItem(kind=kind, x_mm=x, y_mm=y,
-                                 w_mm=max(w, 2.0), h_mm=max(h, 2.0))
+        elif mode in self.SHAPE_TOOLS:
+            item = FormaItem(kind=mode,
+                             **self._shape_box(mode, x0, y0, x1, y1))
+            if mode == "terreno":
+                # a ground line reads as ground: a heavier pen and the
+                # sheet's remembered look
+                item.stroke_mm = 0.5
+                for k, v in (getattr(self, "_last_ground_style", None)
+                             or {}).items():
+                    setattr(item, k, v)
         elif mode == "cota":
             item = self._new_cota((x0, y0), (x1, y1), sep_mm, anchors, axis)
         if item is not None:
             item.z = self._next_z()         # new items land on top (QGIS)
             self._pending_sel = item
-            self.history.execute(AddItemCommand(self.comp, item))
+            cmd = AddItemCommand(self.comp, item)
+            self.history.execute(cmd)
+            if mode in self.SHAPE_TOOLS:
+                self._last_drawn = (item, (x0, y0), (x1, y1), cmd)
         self._after_place()
+
+    #: The drawing shapes. Lines run corner to corner of their box.
+    SHAPE_TOOLS = ("linea", "flecha", "terreno", "rect", "elipse",
+                   "poligono")
+    LINE_TOOLS = ("linea", "flecha", "terreno")
+
+    @classmethod
+    def _shape_box(cls, kind, x0, y0, x1, y1) -> dict:
+        """The box of a shape drawn from (x0, y0) to (x1, y1)."""
+        x, y, w, h = min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)
+        if kind in cls.LINE_TOOLS:
+            # a line's box legitimately degenerates to zero in one
+            # axis — clamping tilted every snapped horizontal by 2 mm
+            return {"x_mm": x, "y_mm": y, "w_mm": w, "h_mm": h,
+                    "invert": (x1 < x0) != (y1 < y0)}
+        return {"x_mm": x, "y_mm": y, "w_mm": max(w, 2.0),
+                "h_mm": max(h, 2.0)}
+
+    # ---- typed sizes (the value box) ---------------------------------------
+    _VCB_IDLE_STYLE = (
+        "color:#0F141B; background:#FFFFFF; border:1px solid #9aa3ad;"
+        "border-radius:3px; padding:2px 8px;")
+    _VCB_ACTIVE_STYLE = (
+        "color:#0F141B; background:#FFF3C4; border:1px solid #E0A800;"
+        "border-radius:3px; padding:2px 8px;")
+
+    def show_typed_size(self, kind, text: str = "",
+                        typing: bool = False) -> None:
+        """The value box: hidden when ``kind`` is None, else «Length» or
+        «Dimensions» and ``text`` (what is typed, highlighted)."""
+        name, value = getattr(self, "_vcb_name", None), \
+            getattr(self, "_vcb_value", None)
+        if name is None or value is None:
+            return
+        shown = kind is not None
+        name.setVisible(shown)
+        value.setVisible(shown)
+        if not shown:
+            return
+        name.setText(tr("Length") if kind in self.LINE_TOOLS
+                     else tr("Dimensions"))
+        value.setText(text)
+        value.setStyleSheet(self._VCB_ACTIVE_STYLE if typing
+                            else self._VCB_IDLE_STYLE)
+
+    def last_drawn_shape(self):
+        """``(item, start, end)`` of the shape just drawn while a typed
+        size may still change it: nothing done since, and it is the one
+        item selected. Else None."""
+        last = getattr(self, "_last_drawn", None)
+        if last is None or self.tool_mode != "select":
+            return None
+        item, start, end, cmd = last
+        top = self.history._undo[-1] if self.history._undo else None
+        selected = [it.model for it in self.canvas.selectedItems()
+                    if isinstance(it, _SheetItem)]
+        if top is not cmd or selected != [item] or item not in self.comp.shapes:
+            return None
+        return item, start, end
+
+    def resize_last_drawn(self, end) -> None:
+        """Give the shape just drawn the new far point ``end``: its first
+        point stays. One undo step."""
+        item, start, _end, _cmd = self._last_drawn
+        after = self._shape_box(item.kind, start[0], start[1], end[0], end[1])
+        before = {k: getattr(item, k) for k in after}
+        cmd = EditItemCommand(item, after, before)
+        self._pending_sel = item
+        self.history.execute(cmd)
+        self._mark_dirty()
+        self._rebuild_canvas()
+        self._reselect([item])
+        self._last_drawn = (item, start, tuple(end), cmd)
 
     def _new_cota(self, a, b, sep_mm: float, anchors=None,
                   axis: str = "") -> CotaItem:
@@ -7215,9 +8029,39 @@ class ComposerWindow(QMainWindow):
         # Page
         form = QFormLayout()
         self.paper_combo = QComboBox()
-        self.paper_combo.addItems(list(PAPER_SIZES_MM))
-        self.paper_combo.currentTextChanged.connect(self._on_page_changed)
+        # ISO, then ANSI and ARCH (#1799), then a size of one's own.
+        prev = None
+        for key in PAPER_SIZES_MM:
+            series = key.split(" ")[0] if " " in key else "ISO"
+            if prev is not None and series != prev:
+                self.paper_combo.insertSeparator(self.paper_combo.count())
+            prev = series
+            self.paper_combo.addItem(key, key)
+        self.paper_combo.insertSeparator(self.paper_combo.count())
+        self.paper_combo.addItem(tr("Custom size"), CUSTOM_PAPER)
+        self.paper_combo.currentIndexChanged.connect(self._on_page_changed)
         form.addRow(tr("Paper"), self.paper_combo)
+        # Width × height of a custom paper, shown only for that one.
+        self.paper_w_spin = QDoubleSpinBox()
+        self.paper_h_spin = QDoubleSpinBox()
+        for sp in (self.paper_w_spin, self.paper_h_spin):
+            sp.setRange(CUSTOM_PAPER_MIN_MM, CUSTOM_PAPER_MAX_MM)
+            sp.setDecimals(1)
+            sp.setSuffix(" mm")
+            sp.setKeyboardTracking(False)       # rebuild once, not per key
+            sp.valueChanged.connect(self._on_custom_paper_changed)
+        self.paper_w_spin.setToolTip(tr("Paper width"))
+        self.paper_h_spin.setToolTip(tr("Paper height"))
+        size_row = QWidget()
+        size_lay = QHBoxLayout(size_row)
+        size_lay.setContentsMargins(0, 0, 0, 0)
+        size_lay.addWidget(self.paper_w_spin, 1)
+        size_lay.addWidget(QLabel("×"))
+        size_lay.addWidget(self.paper_h_spin, 1)
+        self._paper_size_row = size_row
+        self._paper_form = form
+        form.addRow(tr("Size"), size_row)
+        form.setRowVisible(size_row, False)
         self.landscape_check = QCheckBox(tr("Landscape"))
         self.landscape_check.toggled.connect(self._on_page_changed)
         form.addRow("", self.landscape_check)
@@ -7367,6 +8211,7 @@ class ComposerWindow(QMainWindow):
         self.props.addWidget(_top_aligned(self._page_nivel()))     # 13
         self.props.addWidget(_top_aligned(self._page_llamada()))   # 14
         self.props.addWidget(_top_aligned(self._page_cota_rad()))  # 15
+        self.props.addWidget(_top_aligned(self._page_indice()))    # 16
         self._tabs.addTab(self.props, tr("Item properties"))
         #: Every side-panel page by key, and its tab title — the tabs can
         #: be reordered and moved to the other side (see ``move_page``).
@@ -7535,8 +8380,14 @@ class ComposerWindow(QMainWindow):
         form.addRow(tr("View"), self.view_combo)
         self.scale_combo = QComboBox()
         self.scale_combo.setEditable(True)
+        # Enter keeps the typed scale in the box; the document's list takes
+        # it (_on_scale_committed), not the combo's own list after «Custom…».
+        self.scale_combo.setInsertPolicy(QComboBox.NoInsert)
+        self.scale_combo.setToolTip(tr(
+            "Pick a scale, or type one: 1:75, 10:1, 1/4\" = 1'-0\""))
         self._reload_scale_options()
         self.scale_combo.currentTextChanged.connect(self._on_frame_props)
+        self.scale_combo.activated.connect(self._on_scale_activated)
         # A typed scale beyond the presets joins the document's list once
         # committed (Enter / focus out), so every frame offers it again.
         self.scale_combo.lineEdit().editingFinished.connect(
@@ -7932,18 +8783,178 @@ class ComposerWindow(QMainWindow):
         self.norte_angle.setSuffix(" °")
         self.norte_angle.valueChanged.connect(self._on_norte_props)
         form.addRow(tr("Angle"), self.norte_angle)
+        self._add_bg_rows(form, "norte")
         return w
 
+    def _add_bg_rows(self, form: QFormLayout, prefix: str) -> None:
+        """Background, its colour, opacity and margin — for the items that
+        get lost over an orthophoto (Marco, 19-11: «debería poder
+        configurarse su fondo de algún color como blanco u otro»). The
+        same rows a text or a label has; white is the first colour."""
+        check = QCheckBox(tr("Background"))
+        btn = QPushButton()
+        btn.setFixedHeight(22)
+        check.toggled.connect(
+            lambda on, b=btn: self._toggle_item_bg("bg_color", on, b))
+        btn.clicked.connect(
+            lambda _=False, c=check, b=btn: self._pick_item_bg(
+                "bg_color", c, b))
+        form.addRow("", check)
+        form.addRow(tr("Background colour"), btn)
+        opacity = self._opacity_spin("bg_opacity")
+        form.addRow(tr("Background opacity"), opacity)
+        margin = QDoubleSpinBox()
+        margin.setRange(0.0, 20.0)
+        margin.setSingleStep(0.5)
+        margin.setSuffix(" mm")
+        margin.valueChanged.connect(self._on_bg_margin)
+        form.addRow(tr("Background margin"), margin)
+        setattr(self, f"{prefix}_bg_check", check)
+        setattr(self, f"{prefix}_bg_btn", btn)
+        setattr(self, f"{prefix}_bg_opacity", opacity)
+        setattr(self, f"{prefix}_bg_margin", margin)
+
+    def _sync_bg_rows(self, prefix: str, m) -> None:
+        """Show item ``m``'s background in its page's rows (``_updating`` is
+        already on)."""
+        bg = getattr(m, "bg_color", "") or ""
+        getattr(self, f"{prefix}_bg_check").setChecked(bool(bg))
+        getattr(self, f"{prefix}_bg_btn").setStyleSheet(
+            f"QAbstractButton {{ background: {bg}; }}" if bg else "")
+        getattr(self, f"{prefix}_bg_opacity").setValue(
+            100.0 * float(getattr(m, "bg_opacity", 1.0)))
+        getattr(self, f"{prefix}_bg_margin").setValue(
+            float(getattr(m, "bg_margin_mm", 0.0) or 0.0))
+
+    def _on_bg_margin(self, value: float) -> None:
+        item = self._selected_item()
+        if (self._updating or item is None
+                or not hasattr(item.model, "bg_margin_mm")):
+            return
+        self._panel_edit(item, {"bg_margin_mm": float(value)})
+
     def _page_leyenda(self) -> QWidget:
+        from PySide6.QtWidgets import QListWidget, QMenu, QToolButton
         w = QWidget()
         form = QFormLayout(w)
         self.ley_title = QLineEdit()
         self.ley_title.editingFinished.connect(self._on_leyenda_props)
         form.addRow(tr("Title"), self.ley_title)
+        # The rows, QGIS-style: a list with + − ↑ ↓ under it and the
+        # selected row's text and sample below (Marco, 19-11: «debería
+        # poder editar cada capa en lámina cambiando el nombre, color del
+        # layer… como agregar otras capas o líneas en leyenda, algo así
+        # como lo hace QGIS»). It edits the legend only, never the layer.
+        form.addRow(QLabel(tr("Rows")))
+        self.ley_rows = QListWidget()
+        self.ley_rows.setIconSize(QSize(24, 16))
+        self.ley_rows.setFixedHeight(140)
+        self.ley_rows.currentRowChanged.connect(self._on_ley_row_selected)
+        form.addRow(self.ley_rows)
+        bar = QHBoxLayout()
+        self.ley_add_btn = QToolButton()
+        self.ley_add_btn.setText("+")
+        self.ley_add_btn.setToolTip(tr("Add a row"))
+        self.ley_add_menu = QMenu(self.ley_add_btn)
+        self.ley_add_menu.aboutToShow.connect(self._fill_ley_add_menu)
+        self.ley_add_btn.setMenu(self.ley_add_menu)
+        self.ley_add_btn.setPopupMode(QToolButton.InstantPopup)
+        bar.addWidget(self.ley_add_btn)
+        for attr, text, tip, slot in (
+                ("ley_del_btn", "\u2212", "Remove row", self._on_ley_remove),
+                ("ley_up_btn", "\u2191", "Move row up",
+                 lambda: self._on_ley_move(-1)),
+                ("ley_down_btn", "\u2193", "Move row down",
+                 lambda: self._on_ley_move(1))):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tr(tip))
+            b.clicked.connect(slot)
+            bar.addWidget(b)
+            setattr(self, attr, b)
+        bar.addStretch(1)
+        form.addRow(bar)
+        self.ley_label = QLineEdit()
+        self.ley_label.setToolTip(tr(
+            "Only the legend changes: the model's layer stays as it is."))
+        self.ley_label.editingFinished.connect(self._on_ley_label)
+        form.addRow(tr("Text"), self.ley_label)
+        self.ley_color_btn = QPushButton()
+        self.ley_color_btn.setFixedHeight(22)
+        self.ley_color_btn.clicked.connect(self._on_ley_color)
+        form.addRow(tr("Colour"), self.ley_color_btn)
+        self.ley_symbol = QComboBox()
+        for key, label in (("", "As the layer"), ("line", "Line"),
+                           ("fill", "Fill"), ("line_fill", "Line and fill")):
+            self.ley_symbol.addItem(tr(label), key)
+        self.ley_symbol.currentIndexChanged.connect(self._on_ley_symbol)
+        form.addRow(tr("Symbol"), self.ley_symbol)
+        self.ley_linetype = QComboBox()
+        self.ley_linetype.currentIndexChanged.connect(self._on_ley_linetype)
+        form.addRow(tr("Line type"), self.ley_linetype)
         btn = QPushButton(tr("Refresh layers"))
-        btn.setToolTip(tr("Re-read the visible layers of the model."))
+        btn.setToolTip(tr(
+            "Re-read the visible layers of the model. Rows you edited and "
+            "your own rows stay as they are; new layers are added at the "
+            "end."))
         btn.clicked.connect(self._on_leyenda_refresh)
         form.addRow(btn)
+        self._add_bg_rows(form, "ley")
+        return w
+
+    def _page_indice(self) -> QWidget:
+        """The sheet index's properties (issue #1409)."""
+        w = QWidget()
+        form = QFormLayout(w)
+        self.ix_title = QLineEdit()
+        self.ix_title.editingFinished.connect(self._on_indice_props)
+        form.addRow(tr("Title"), self.ix_title)
+        self.ix_show_title = QCheckBox(tr("Show the title"))
+        self.ix_show_title.toggled.connect(self._on_indice_props)
+        form.addRow(self.ix_show_title)
+        self.ix_size = QDoubleSpinBox()
+        self.ix_size.setRange(4.0, 36.0)
+        self.ix_size.setSingleStep(0.5)
+        self.ix_size.setSuffix(" pt")
+        self.ix_size.valueChanged.connect(self._on_indice_props)
+        form.addRow(tr("Text size"), self.ix_size)
+        self.ix_leader = QComboBox()
+        for key, label in (("dots", "Dotted"), ("line", "Line"),
+                           ("none", "None")):
+            self.ix_leader.addItem(tr(label), key)
+        self.ix_leader.currentIndexChanged.connect(self._on_indice_props)
+        form.addRow(tr("Leader"), self.ix_leader)
+        self.ix_numbers = QCheckBox(tr("Show sheet numbers"))
+        self.ix_numbers.toggled.connect(self._on_indice_props)
+        form.addRow(self.ix_numbers)
+        self.ix_layout = QComboBox()
+        self.ix_layout.addItem(tr("Flat list"), "flat")
+        self.ix_layout.addItem(tr("By folder"), "tree")
+        self.ix_layout.setToolTip(tr(
+            "By folder lists the sheets under their folders, indented. "
+            "Sheets outside any folder are listed flat."))
+        self.ix_layout.currentIndexChanged.connect(self._on_indice_props)
+        form.addRow(tr("Layout"), self.ix_layout)
+        self.ix_self = QCheckBox(tr("List this sheet too"))
+        self.ix_self.toggled.connect(self._on_indice_props)
+        form.addRow(self.ix_self)
+        self.ix_border = QCheckBox(tr("Border"))
+        self.ix_border.toggled.connect(self._on_indice_props)
+        form.addRow(self.ix_border)
+        self.ix_per_page = QSpinBox()
+        self.ix_per_page.setRange(0, 999)
+        self.ix_per_page.setSpecialValueText(tr("All"))
+        self.ix_per_page.setToolTip(tr(
+            "Split a long index over several sheets: put one index on "
+            "each and pick the page each one shows."))
+        self.ix_per_page.valueChanged.connect(self._on_indice_props)
+        form.addRow(tr("Entries per page"), self.ix_per_page)
+        self.ix_page = QSpinBox()
+        self.ix_page.setRange(1, 999)
+        self.ix_page.valueChanged.connect(self._on_indice_props)
+        form.addRow(tr("Index page"), self.ix_page)
+        self.ix_info = QLabel()
+        form.addRow(self.ix_info)
         return w
 
     def _page_forma(self) -> QWidget:
@@ -8744,6 +9755,7 @@ class ComposerWindow(QMainWindow):
         self.sb_segments.setDecimals(0)
         self.sb_segments.valueChanged.connect(self._on_scalebar_props)
         form.addRow(tr("Segments"), self.sb_segments)
+        self._add_bg_rows(form, "sb")
         return w
 
     def _page_perfil(self) -> QWidget:
@@ -8824,6 +9836,7 @@ class ComposerWindow(QMainWindow):
             if self.comp in self._scene().compositions else 0)
         self._updating = False
         self._refresh_sheet_tabs()      # added / renamed / deleted sheets
+        self._refresh_toc_items()       # ...and every sheet index with them
 
     def _on_comp_switched(self, idx: int) -> None:
         QTimer.singleShot(0, self._auto_render_stale)
@@ -8832,9 +9845,49 @@ class ComposerWindow(QMainWindow):
         comps = self._scene().compositions
         if 0 <= idx < len(comps):
             self.comp = comps[idx]
-            self.history = ComposerHistory(on_change=self._on_history_change)
+            self.history = self._history_for_another_sheet()
             self._rebuild_canvas()
             self._refresh_sheet_tabs()
+
+    def _history_for_another_sheet(self):
+        """A fresh undo for the sheet just opened — what was done on the
+        last one stays with it — that still holds the steps made to the SET
+        of sheets (added, copied, deleted, renamed, moved — the Sheets tab
+        and the strip): opening another page in the Sheets tab, as one does
+        all the time, must not lose the undo of the paste just made."""
+        from views.sheet_pages import SheetOrderCommand, SheetSetCommand
+        new = ComposerHistory(on_change=self._on_history_change)
+        old = getattr(self, "history", None)
+        if old is not None:
+            new._undo = [c for c in old._undo
+                         if isinstance(c, (SheetSetCommand,
+                                           SheetOrderCommand))]
+        return new
+
+    def _on_sheets_edited_outside(self, scene, sheets) -> None:
+        """A script's step (``run_python``, the console) changed these
+        sheets' content, or undo/redo put it back.
+
+        The rule between the two histories: such a step belongs to the
+        DOCUMENT's history (the model window's Ctrl+Z and the bridge's
+        ``undo``), never to this window's. This window's item steps for
+        the open sheet end where it begins, as they do when another sheet
+        is opened: their before/after values were taken from a sheet the
+        script has since changed, and undoing one now would overwrite the
+        script's edit field by field. The steps on the SET of sheets
+        stay. The frames, texts and lists are still the same objects (the
+        step restores them in place), so only the canvas is redrawn."""
+        if scene is not self._scene():
+            return
+        if any(s is self.comp for s in sheets):
+            self.history = self._history_for_another_sheet()
+        QTimer.singleShot(0, self._after_outside_sheet_edit)
+
+    def _after_outside_sheet_edit(self) -> None:
+        if self.comp not in self._scene().compositions:
+            return                  # the open sheet went (undo of a paste…)
+        self._reload_comp_combo()   # a renamed sheet: combo, tabs, indices
+        self._rebuild_canvas()
 
     # ---- Model / sheet tabs (the strip at the bottom) -----------------------
     def _refresh_sheet_tabs(self) -> None:
@@ -8846,6 +9899,8 @@ class ComposerWindow(QMainWindow):
         comps = self._scene().compositions
         cur = comps.index(self.comp) if self.comp in comps else 0
         tabs.refresh([c.name for c in comps], cur)
+        # (the Sheets panel follows through the main window's refresh,
+        # which catches the changes made over there too)
         sync = getattr(self._window, "_refresh_sheet_tabs", None)
         if sync is not None:
             sync()
@@ -8940,30 +9995,154 @@ class ComposerWindow(QMainWindow):
         self.delete_sheet(comps.index(self.comp), self)
 
     # ---- sheet management, shared with the Model | sheets strips -------------
+    # Each of these is ONE step of this window's undo (SheetSetCommand),
+    # however many sheets it touches (Marco, 20-11: the Sheets tab as the
+    # pages of a PDF reader — move, copy, paste, delete).
+    def _sheet_set_step(self, change) -> bool:
+        """Run ``change()`` on the set of sheets as one undo step; whether
+        it changed anything (nothing changed: no step, and the document is
+        not marked modified)."""
+        from views.sheet_pages import SheetSetCommand
+        cmd = SheetSetCommand(self._scene(), change, composer=self,
+                              after=self._after_sheet_set)
+        if not cmd.run():
+            return False
+        self.history._undo.append(cmd)
+        self.history._redo.clear()
+        self._after_sheet_set(cmd, None)
+        self._on_history_change()
+        return True
+
+    def _after_sheet_set(self, cmd, opened) -> None:
+        """The set of sheets changed (a step done, undone or redone): the
+        sheet shown, the strips, the sheet numbers and the pages follow.
+        The canvas is rebuilt — once — by the history's own change call
+        (:meth:`_on_history_change`), which also marks the document."""
+        from views.sheet_pages import holds
+        scene = self._scene()
+        comps = scene.compositions
+        if opened is not None and opened is not self.comp:
+            self.comp = opened
+        elif not holds(comps, self.comp) and comps:
+            self.comp = comps[0]
+        # This window made the change and follows it here: the sheet strip's
+        # call back (sheet_browser.sync_composer) need not rebuild the
+        # canvas again — the history's change call does, once.
+        from core import outliner
+        self._synced_shape = outliner.sheets_shape(scene)
+        self._reload_comp_combo()
+        # Numbers ({hoja}) may have changed on every page after the first
+        # one that moved: those pages are painted again.
+        before = cmd._before["sheets"] if cmd._before else []
+        for i, c in enumerate(comps):
+            if i >= len(before) or before[i] is not c:
+                self._touch_sheet_page(c)
+        panel = getattr(getattr(self, "views_panel", None), "sheets", None)
+        if panel is not None:
+            panel.refresh(force=True)
+
     def rename_sheet(self, index: int, name: str) -> None:
         comps = self._scene().compositions
         name = (name or "").strip()
         if not (0 <= index < len(comps)) or not name or comps[index].name == name:
             return
-        comps[index].name = name
-        self._mark_dirty()
-        self._reload_comp_combo()
+        sheet = comps[index]
+
+        def change():
+            sheet.name = name
+        self._sheet_set_step(change)
+
+    def _copy_of(self, data: dict, name: str):
+        dup = Composicion.from_dict(data)
+        dup.name = name + tr(" (copy)")
+        return dup
 
     def duplicate_sheet(self, index: int, show: bool = False) -> None:
         """A copy of sheet *index*, right after it; ``show`` opens it here."""
         comps = self._scene().compositions
         if not (0 <= index < len(comps)):
             return
-        src = comps[index]
-        dup = Composicion.from_dict(src.to_dict())
-        dup.name = src.name + tr(" (copy)")
-        comps.insert(index + 1, dup)
-        if show:
-            self.comp = dup
-        self._mark_dirty()
-        self._reload_comp_combo()
-        if show:
+        made = self.duplicate_sheets([comps[index]])
+        if show and made:
+            self.comp = made[0]
+            self._reload_comp_combo()
             self._rebuild_canvas()
+
+    def duplicate_sheets(self, sheets) -> list:
+        """A copy of each of ``sheets`` right after it, in its folder — one
+        undo step. Returns the copies. Sheets are told apart by identity:
+        two copies of one sheet are equal."""
+        from views.sheet_pages import holds, index_of, place_block
+        scene = self._scene()
+        sheets = [c for c in scene.compositions if holds(sheets, c)]
+        made: list = []
+
+        def change():
+            for src in sheets:
+                dup = self._copy_of(src.to_dict(), src.name)
+                comps = list(scene.compositions)
+                at = index_of(comps, src) + 1
+                place_block(scene, comps[:at] + [dup] + comps[at:], [dup])
+                made.append(dup)
+        self._sheet_set_step(change)
+        return made
+
+    def paste_sheets(self, data: list, after=None) -> list:
+        """Copies of the sheets in ``data`` (``to_dict()`` of each) right
+        after sheet ``after`` (``None``: the open one), in its folder —
+        one undo step. Returns the new sheets."""
+        from views.sheet_pages import holds, index_of, place_block
+        scene = self._scene()
+        if not data:
+            return []
+        anchor = after if holds(scene.compositions, after) else self.comp
+        made = [self._copy_of(d, d.get("name") or tr("Sheet"))
+                for d in data]
+
+        def change():
+            comps = list(scene.compositions)
+            at = index_of(comps, anchor)
+            at = at + 1 if at >= 0 else len(comps)
+            for c in made:
+                c.folder_id = getattr(anchor, "folder_id", None)
+            place_block(scene, comps[:at] + made + comps[at:], made)
+        self._sheet_set_step(change)
+        return made
+
+    def move_sheets(self, sheets, gap: int) -> bool:
+        """``sheets`` (in the order of the set) to place ``gap`` between
+        two sheets (0: the front, ``len``: the end) — a drag in the Sheets
+        tab — as one undo step. The sheet open here stays open."""
+        from views.sheet_pages import holds, moved_order, place_block
+        scene = self._scene()
+        comps = list(scene.compositions)
+        block = [c for c in comps if holds(sheets, c)]
+        if not block:
+            return False
+        order = moved_order(comps, block, gap)
+        if [id(c) for c in order] == [id(c) for c in comps]:
+            return False
+        return self._sheet_set_step(lambda: place_block(scene, order, block))
+
+    def new_sheet_after(self, after=None):
+        """A new sheet — as the «+» tab makes it — right after sheet
+        ``after`` (``None``: at the end), opened here; one undo step."""
+        from views.sheet_pages import index_of, place_block
+        scene = self._scene()
+        made: list = []
+
+        def change():
+            self._on_comp_add()             # appends it and opens it
+            new = scene.compositions[-1]
+            made.append(new)
+            comps = [c for c in scene.compositions if c is not new]
+            k = index_of(comps, after) if after is not None else -1
+            at = k + 1 if k >= 0 else len(comps)
+            new.folder_id = getattr(after, "folder_id", None) \
+                if k >= 0 else None
+            place_block(scene, comps[:at] + [new] + comps[at:], [new])
+        self._sheet_set_step(change)
+        return made[0] if made else None
 
     def delete_sheet(self, index: int, parent=None) -> bool:
         """Delete sheet *index* after asking; a document keeps at least
@@ -8971,28 +10150,171 @@ class ComposerWindow(QMainWindow):
         comps = self._scene().compositions
         if not (0 <= index < len(comps)):
             return False
-        if len(comps) <= 1:
+        return self.delete_sheets([comps[index]], parent)
+
+    def delete_sheets(self, sheets, parent=None) -> bool:
+        """Delete ``sheets`` after asking once — one undo step; a document
+        keeps at least one sheet. If this window showed one of them, the
+        sheet after it (or before) takes over."""
+        from views.sheet_pages import holds, index_of
+        scene = self._scene()
+        comps = scene.compositions
+        victims = [c for c in comps if holds(sheets, c)]
+        if not victims:
+            return False
+        if len(victims) >= len(comps):
             QMessageBox.information(
                 parent or self, tr("Delete sheet"),
                 tr("A document keeps at least one sheet."))
             return False
-        victim = comps[index]
-        if QMessageBox.question(
-                parent or self, tr("Delete sheet"),
-                tr("Delete '{name}'?", name=victim.name)) \
-                != QMessageBox.Yes:
+        question = (tr("Delete '{name}'?", name=victims[0].name)
+                    if len(victims) == 1 else
+                    tr("Delete these {n} sheets?", n=len(victims)))
+        if QMessageBox.question(parent or self, tr("Delete sheet"),
+                                question) != QMessageBox.Yes:
             return False
-        comps.remove(victim)
-        if self.comp is victim:
-            self.comp = comps[min(index, len(comps) - 1)]
-            self.history = ComposerHistory(on_change=self._on_history_change)
-            self._mark_dirty()
-            self._reload_comp_combo()
-            self._rebuild_canvas()
-        else:
-            self._mark_dirty()
-            self._reload_comp_combo()
-        return True
+        gone = {id(c) for c in victims}
+
+        def change():
+            if id(self.comp) in gone:
+                at = index_of(comps, self.comp)
+                rest = ([c for c in comps[at:] if id(c) not in gone]
+                        + [c for c in reversed(comps[:at])
+                           if id(c) not in gone])
+                self.comp = rest[0]
+            comps[:] = [c for c in comps if id(c) not in gone]
+        return self._sheet_set_step(change)
+
+    def move_sheet(self, index: int, to: int) -> None:
+        """Sheet ``index`` to place ``to`` — a tab dragged along the strip
+        or a page in the Sheets panel (Marco, 19-11) — as one undo step.
+        The sheet open here stays open."""
+        comps = self._scene().compositions
+        if not (0 <= index < len(comps)) or index == to:
+            return
+        from views.sheet_pages import SheetOrderCommand
+        self.history.execute(SheetOrderCommand(
+            self._scene(), comps[index], to, after=self._after_sheet_order))
+
+    def _after_sheet_order(self, old: int, new: int) -> None:
+        """A sheet went from ``old`` to ``new`` (or back, on undo)."""
+        scene = self._scene()
+        # The move bumped the version itself: ours, not a model change —
+        # taken for one it made every frame stale and re-rendered them.
+        own = self.__dict__.setdefault("_sheet_versions", set())
+        own.add(scene.version)
+        self._sheet_version = scene.version
+        # The sheets in between changed number ({hoja}): their pictures.
+        comps = scene.compositions
+        for i in range(min(old, new), max(old, new) + 1):
+            if 0 <= i < len(comps):
+                self._touch_sheet_page(comps[i])
+        self._reload_comp_combo()
+
+    def _touch_sheet_page(self, comp) -> None:
+        panel = getattr(self, "views_panel", None)
+        sheets = getattr(panel, "sheets", None)
+        if sheets is not None and comp is not None:
+            sheets.touch_picture(comp)
+
+    def _touch_frame_sheet(self, frame) -> None:
+        """The sheet holding ``frame`` changed its picture (a render of it
+        landed) — that sheet, not merely the open one; a frame of no sheet
+        (a scene's or a page's own small render) touches nothing."""
+        if any(f is frame for f in getattr(self.comp, "frames", ()) or ()):
+            self._touch_sheet_page(self.comp)
+            return
+        for comp in getattr(self._scene(), "compositions", None) or ():
+            if any(f is frame for f in comp.frames):
+                self._touch_sheet_page(comp)
+                return
+
+    #: The dpi of a frame's small render for its page's picture: a page
+    #: in the Sheets tab is ~300 px wide on a 420 mm sheet (18 dpi); 50
+    #: leaves room for a wide panel and a sharp screen.
+    THUMB_RENDER_DPI = 50
+
+    def _thumb_store(self):
+        """The pages' small renders (:class:`views.sheet_pages.ThumbRenders`)."""
+        store = self.__dict__.get("_thumb_renders")
+        if store is None:
+            from views.sheet_pages import ThumbRenders
+            store = self.__dict__["_thumb_renders"] = ThumbRenders()
+        return store
+
+    def thumbnail_missing(self, comp):
+        """The first frame of ``comp`` whose page picture still has nothing
+        to show — no render or drawing of its own in this window and no
+        small render either (or an old one: the model changed since) — or
+        ``None``. A frame whose scene is missing shows that already."""
+        store = self._thumb_store()
+        for f in comp.frames:
+            if not isinstance(f, MarcoVista):
+                continue
+            key = id(f)
+            if key in self.render_cache:
+                continue                # even an old one: the canvas shows it
+            if f.style == "vectorial" and self.hlr_cache.get(key) is not None:
+                continue
+            if store.fresh(f):
+                continue
+            if self.missing_scene(f) is not None:
+                continue
+            return f
+        return None
+
+    def thumbnail_render(self, frame):
+        """A small render of ``frame`` for its page's picture alone, kept
+        apart from the frame's own render (the canvas and the export never
+        see it). A vector frame renders as technical lines: its exact
+        hidden-line pass costs seconds. Returns the picture (``None``:
+        it would not render — not tried again until the model changes)."""
+        import copy
+        tmp = copy.copy(frame)
+        if tmp.style == "vectorial":
+            tmp.style = "lineas"
+        self.__dict__["_render_dpi"] = self.THUMB_RENDER_DPI
+        image = annots = None
+        try:
+            image = self.render_frame(tmp)
+        except Exception:                            # noqa: BLE001
+            image = None
+        finally:
+            self.__dict__["_render_dpi"] = None
+            annots = self.annot_cache.pop(id(tmp), None)
+            for cache in (self.render_cache, self.hlr_cache):
+                cache.pop(id(tmp), None)
+            self._stale.discard(id(tmp))
+        if image is not None and image.isNull():
+            image = None
+        self._thumb_store().put(frame, image, annots)
+        return image
+
+    def _forget_thumbnail_renders(self) -> None:
+        """The model changed: every small render is old (kept on show until
+        its new one lands)."""
+        self._thumb_store().forget()
+        panel = getattr(getattr(self, "views_panel", None), "sheets", None)
+        if panel is not None and panel.pictures is not None:
+            panel.pictures.kick_later()
+
+    def sheet_thumbnail(self, comp, w_px: int, h_px: int):
+        """``comp`` as a ``w_px``×``h_px`` picture, painted from what this
+        window already holds — the frames' cached renders and drawings, as
+        the export prints them, and the small renders made for the pages
+        (:meth:`thumbnail_render`) where a frame has none. Never a render
+        of its own: the Sheets tab calls this for every sheet."""
+        from views.sheet_pages import paint_thumbnail
+        small = self._thumb_store()
+        try:
+            return paint_thumbnail(
+                lambda painter, c: self._paint_sheet(painter, c,
+                                                     small=small),
+                comp, w_px, h_px)
+        finally:
+            # _paint_sheet points the sheet fields ({hoja}, {lamina}…) at
+            # the sheet it paints; the canvas reads them for the open one.
+            self._set_field_context(self.comp)
 
     def sheet_tab_menu(self, index: int, global_pos, parent) -> None:
         """The right-click menu of a sheet tab (either window's strip)."""
@@ -9055,7 +10377,12 @@ class ComposerWindow(QMainWindow):
         self.canvas.setSceneRect(-20, -20, pw + 40, ph + 40)
         if hasattr(self, "_view"):
             self._view.update_pan_range()            # the paper may have changed
-        shadow = self.canvas.addRect(2.0, 2.0, pw, ph, QPen(Qt.NoPen),
+            # The view repaints only what the scene marks dirty, and the
+            # items cleared above may lie outside the new, smaller sheet:
+            # going from A3 to A4 left the right half of the A3 sheet
+            # painted until a scroll or a resize (#1741). Repaint it all.
+            self._view.viewport().update()
+        shadow =self.canvas.addRect(2.0, 2.0, pw, ph, QPen(Qt.NoPen),
                                      QBrush(QColor(0, 0, 0, 70)))
         shadow.setZValue(-100003)
         page = self.canvas.addRect(0, 0, pw, ph,
@@ -9087,6 +10414,8 @@ class ComposerWindow(QMainWindow):
             self.canvas.addItem(NorteItem(self, n))
         for le in self.comp.leyendas:
             self.canvas.addItem(LeyendaItem(self, le))
+        for ix in getattr(self.comp, "indices", []) or []:
+            self.canvas.addItem(IndiceCanvasItem(self, ix))
         for fo in self.comp.shapes:
             self.canvas.addItem(FormaCanvasItem(self, fo))
         for ct in self.comp.cotas:
@@ -9115,8 +10444,7 @@ class ComposerWindow(QMainWindow):
                 if isinstance(it, _SheetItem) and any(it.model is m for m in keep):
                     it.force_select()
 
-        self.paper_combo.setCurrentText(self.comp.paper)
-        self.landscape_check.setChecked(self.comp.landscape)
+        self._sync_paper_panel()
         if hasattr(self, "border_check"):
             self._sync_border_panel()
         self._refresh_items_list()
@@ -9163,7 +10491,7 @@ class ComposerWindow(QMainWindow):
                 f: MarcoVista = item.model
                 idx = self.view_combo.findData(f.view_key)
                 self.view_combo.setCurrentIndex(max(idx, 0))
-                self.scale_combo.setCurrentText(format_scale(f.scale_n))
+                self._show_scale(f.scale_n)
                 self.persp_check.setChecked(
                     bool(getattr(f, "perspective", False)))
                 self.fov_spin.setValue(
@@ -9333,14 +10661,34 @@ class ComposerWindow(QMainWindow):
             elif isinstance(item, ScaleBarItem):
                 self.sb_scale.setCurrentText(f"1:{item.model.scale_n:g}")
                 self.sb_segments.setValue(item.model.segments)
+                self._sync_bg_rows("sb", item.model)
                 self.props.setCurrentIndex(5)
             elif isinstance(item, NorteItem):
                 self.norte_size.setValue(item.model.size_mm)
                 self.norte_angle.setValue(item.model.angle_deg)
+                self._sync_bg_rows("norte", item.model)
                 self.props.setCurrentIndex(6)
             elif isinstance(item, LeyendaItem):
                 self.ley_title.setText(item.model.title)
+                self._sync_bg_rows("ley", item.model)
+                self._ley_reload(item.model)
                 self.props.setCurrentIndex(7)
+            elif isinstance(item, IndiceCanvasItem):
+                ix = item.model
+                self.ix_title.setText(ix.title)
+                self.ix_show_title.setChecked(bool(ix.show_title))
+                self.ix_size.setValue(float(ix.size_pt))
+                self.ix_leader.setCurrentIndex(
+                    max(0, self.ix_leader.findData(ix.leader)))
+                self.ix_numbers.setChecked(bool(ix.show_numbers))
+                self.ix_layout.setCurrentIndex(
+                    max(0, self.ix_layout.findData(ix.layout)))
+                self.ix_self.setChecked(bool(ix.include_self))
+                self.ix_border.setChecked(bool(ix.border))
+                self.ix_per_page.setValue(int(ix.per_page))
+                self.ix_page.setValue(int(ix.page))
+                self._sync_indice_info(item)
+                self.props.setCurrentIndex(16)
             elif isinstance(item, FormaCanvasItem):
                 fm = item.model
                 fillable = fm.kind in ("rect", "elipse", "poligono")
@@ -9638,6 +10986,7 @@ class ComposerWindow(QMainWindow):
         if set_cache is not None:
             set_cache(False)
         grabber.ungrabMouse()
+        self.show_image_resize_hint(False)
         self._drag_snapshot = None
         return True
 
@@ -9692,13 +11041,14 @@ class ComposerWindow(QMainWindow):
 
     def add_scale_label(self, frame) -> TextoItem:
         """A movable scale label for *frame*: a bound text block under its
-        bottom-right corner, "ESC. {escala}", bold."""
+        bottom-right corner, «SCALE {escala}» in the interface's language,
+        bold."""
         import uuid
         if not frame.uid:
             frame.uid = uuid.uuid4().hex
         item = TextoItem(x_mm=frame.x_mm + frame.w_mm - 40.0,
                          y_mm=frame.y_mm + frame.h_mm + 1.5, w_mm=40.0,
-                         text="ESC. {escala}", size_pt=10.0, bold=True,
+                         text=tr("SCALE {escala}"), size_pt=10.0, bold=True,
                          align="right", frame_uid=frame.uid, follow=True)
         item.z = self._next_z()
         self._pending_sel = item
@@ -9753,6 +11103,17 @@ class ComposerWindow(QMainWindow):
             self.fw_spin.setValue(item.model.w_mm)
             self.fh_spin.setValue(item.model.h_mm)
             self._updating = False
+
+    def show_image_resize_hint(self, on: bool) -> None:
+        """Say what Shift does while an image's corner is dragged, and take
+        it back — unless another message has come up since."""
+        hint = tr("Keeps the image's proportions. Shift = stretch freely.")
+        bar = self.statusBar()
+        if on:
+            # Timed, so that clearing it brings the standing text back.
+            bar.showMessage(hint, 60000)
+        elif bar.currentMessage() == hint:
+            bar.clearMessage()
 
     def on_item_moved(self, item: _SheetItem) -> None:
         """A finished move: the picture travels with the frame (paint_frame_mm
@@ -9939,8 +11300,20 @@ class ComposerWindow(QMainWindow):
 
     @staticmethod
     def _item_box(it) -> tuple:
-        w, h = it.size_mm()
         m = it.model
+        if isinstance(m, CotaItem):
+            # What Align / Distribute line up for a cota is its DIMENSION
+            # LINE, not the two measured points (#1089): a vertical cota's
+            # line sits at ``x_mm + sep_mm`` whatever ``x_mm`` says, so
+            # two cotas sharing ``x_mm`` with different ``sep_mm`` looked
+            # already aligned while their lines stood millimetres apart.
+            # The box is the line's own box (its ends from line_points(),
+            # so a negative dx/dy puts it on the side it is drawn on).
+            (ax, ay), (bx, by) = m.line_points()
+            x0 = float(m.x_mm) + min(ax, bx)
+            y0 = float(m.y_mm) + min(ay, by)
+            return (x0, y0, abs(bx - ax), abs(by - ay))
+        w, h = it.size_mm()
         return (float(m.x_mm), float(m.y_mm), float(w), float(h))
 
     def nudge_selected(self, dx_mm: float, dy_mm: float) -> bool:
@@ -9994,16 +11367,36 @@ class ComposerWindow(QMainWindow):
         return True
 
     def _apply_moves(self, moves: list) -> None:
-        """``moves`` = [(item, new_x, new_y)] → one undo step, rebuilt canvas,
-        selection kept."""
+        """``moves`` = [(item, new_box_x, new_box_y)] → one undo step,
+        rebuilt canvas, selection kept.
+
+        The targets are _item_box() positions. For a cota the box is its
+        dimension line (#1089), and a move ACROSS the line — sideways for
+        a vertical cota, up/down for a horizontal one — is done by
+        changing ``sep_mm``, never by dragging the measured points off
+        the geometry they measure: ``x_mm``/``y_mm`` stay put, and an
+        anchored cota keeps its anchor (reprojection only rewrites the
+        points, never ``sep_mm``, so the alignment survives the rebuild
+        this method triggers). A move ALONG the line still slides the
+        points, as for any other item."""
         cmds = []
         for it, nx, ny in moves:
             m = it.model
+            bx, by, _w, _h = self._item_box(it)
+            dx, dy = nx - bx, ny - by
             changes = {}
-            if abs(nx - m.x_mm) > 1e-9:
-                changes["x_mm"] = nx
-            if abs(ny - m.y_mm) > 1e-9:
-                changes["y_mm"] = ny
+            if isinstance(m, CotaItem) and m.axis == "v" \
+                    and abs(dx) > 1e-9:
+                changes["sep_mm"] = float(m.sep_mm) + dx
+                dx = 0.0
+            elif isinstance(m, CotaItem) and m.axis == "h" \
+                    and abs(dy) > 1e-9:
+                changes["sep_mm"] = float(m.sep_mm) + dy
+                dy = 0.0
+            if abs(dx) > 1e-9:
+                changes["x_mm"] = float(m.x_mm) + dx
+            if abs(dy) > 1e-9:
+                changes["y_mm"] = float(m.y_mm) + dy
             if changes:
                 cmds.append(EditItemCommand(m, changes))
         if not cmds:
@@ -10018,7 +11411,8 @@ class ComposerWindow(QMainWindow):
 
     def align_selected(self, mode: str) -> None:
         """left | right | top | bottom | hcenter | vcenter, against the
-        selection's bounding box (QGIS)."""
+        selection's bounding box (QGIS). A cota counts by its dimension
+        line, and lines up by ``sep_mm`` across it (#1089)."""
         items = self._selected_sheet_items()
         if len(items) < 2:
             return
@@ -10047,7 +11441,8 @@ class ComposerWindow(QMainWindow):
         self._apply_moves(moves)
 
     def distribute_selected(self, axis: str) -> None:
-        """Equal gaps between the selected items along ``x`` or ``y``."""
+        """Equal gaps between the selected items along ``x`` or ``y``.
+        Cotas take part by their dimension lines, as in align (#1089)."""
         items = self._selected_sheet_items()
         if len(items) < 3:
             return
@@ -10692,7 +12087,7 @@ class ComposerWindow(QMainWindow):
         """Zoom Extents: centre the whole model in the frame at the
         largest common scale that still fits it."""
         import numpy as np
-        from core.hlr import _to_cam, camera_basis
+        from core.hlr import _to_cam, drawing_basis
         frame = item.model
         scene = self._scene()
         lo, hi = scene.bounds()
@@ -10707,7 +12102,7 @@ class ComposerWindow(QMainWindow):
 
         def run():
             cam = self._window.viewport.camera
-            eye, right, up, fwd = camera_basis(cam)
+            eye, right, up, fwd = drawing_basis(cam)
             return _to_cam(corners, eye, right, up, fwd)
         c = self._with_frame_camera(frame, run)
         ext_w = float(c[:, 0].max() - c[:, 0].min())
@@ -10748,18 +12143,20 @@ class ComposerWindow(QMainWindow):
             self._mark_dirty()
         self._after_view_edit(item, final=True)
         self.on_selection_changed()          # the scale combo follows
-        # The rebuild kills the item (and drops _view_edit with it): remember
-        # first whether the view was being edited, then pick the frame's NEW
-        # item back up — otherwise every wheel notch or drag ended the edit
-        # and the next one needed another double-click (Marco, 2026-09-07:
-        # «solo en el primer scroll, después tengo que hacer doble clic»).
-        editing = self._view_edit is not None
-        self._rebuild_canvas()               # anchored cotas reproject
-        if editing:
-            self._view_edit = self._item_for(frame)
-            if self._view_edit is not None:
-                self._view_edit.force_select()
-                self._view_edit.update()
+        self._rebuild_preserving_view_edit()  # anchored cotas reproject
+
+    def _rebuild_preserving_view_edit(self) -> None:
+        # Canvas items are replaced on rebuild. Keep editing the same model
+        # when a navigation commit or deferred refresh recreates its item.
+        active = self._view_edit
+        frame = active.model if active is not None else None
+        self._rebuild_canvas()
+        if frame is not None:
+            item = self._item_for(frame)
+            if isinstance(item, FrameItem) and item.isVisible() and not frame.locked:
+                self._view_edit = item
+                item.force_select()
+                item.update()
 
     def start_view_drag(self, item, pos_mm, pos_px, orbit: bool = False,
                         mode: str | None = None) -> None:
@@ -10915,12 +12312,12 @@ class ComposerWindow(QMainWindow):
         import math
         import numpy as np
         from core.composition import frame_page_projector
-        from core.hlr import _to_cam, camera_basis
+        from core.hlr import _to_cam, drawing_basis
 
         def run():
             vp = self._window.viewport
             scene = vp.scene
-            eye, right, up, fwd = camera_basis(vp.camera)
+            eye, right, up, fwd = drawing_basis(vp.camera)
             # One projector for every overlay: the scale for a parallel
             # frame, the depth divide for a perspective one.
             to_page = frame_page_projector(frame, vp.camera)
@@ -10952,15 +12349,21 @@ class ComposerWindow(QMainWindow):
             for dim in getattr(scene, "dimensions", []) or []:
                 if not scene.entity_visible(dim):
                     continue
+                if getattr(dim, "arc_points", None) is not None:
+                    out.extend(self._angle_dimension_marks(
+                        dim, pt, style, size))
+                    continue
                 ap, bp = dim.line_points()
-                a, b = pt(dim.a), pt(dim.b)
                 a2, b2 = pt(ap), pt(bp)
-                out.append(("line", a[0], a[1], a2[0], a2[1]))
-                out.append(("line", b[0], b[1], b2[0], b2[1]))
+                for start, end in dim.extension_segments(ap, bp):
+                    out.append(("line", *pt(start), *pt(end)))
                 out.append(("line", a2[0], a2[1], b2[0], b2[1]))
                 ang = math.atan2(b2[1] - a2[1], b2[0] - a2[0])
                 ends = style.get("ends", "arrow") or "arrow"
-                for (x, y), heading in ((a2, ang), (b2, ang + math.pi)):
+                tips = ((a2, ang), (b2, ang + math.pi))
+                if getattr(dim, "kind", None) == "radius":
+                    tips = tips[1:]
+                for (x, y), heading in tips:
                     if ends == "tick":                # oblique ticks
                         t, k = 1.6, oblique_tick_angle(ang)
                         out.append(("line",
@@ -10974,8 +12377,26 @@ class ComposerWindow(QMainWindow):
                 text = (dim.display_text(measured)
                         if hasattr(dim, "display_text") else measured)
                 deg = readable_deg(b2[0] - a2[0], b2[1] - a2[1])
-                out.append(("text", (a2[0] + b2[0]) / 2, (a2[1] + b2[1]) / 2,
-                            deg, text, size))
+                tx, ty = pt(dim.label_point())
+                if (getattr(dim, "kind", None) == "diameter"
+                        and not dim.label_outside):
+                    # Not on the centre — it belongs to the axes (rule 3)
+                    # — but halfway out along the half the text reads
+                    # towards, as the sheet's own diameter cota does
+                    # (Marco, 2026-09-20).
+                    # A small circle keeps the words inside its arrows.
+                    h = math.radians(deg)
+                    r = math.hypot(b2[0] - a2[0], b2[1] - a2[1]) / 2.0
+                    half = max(0.0, min(r / 2.0, r - 1.8
+                                        - _annot_text_width_mm(text, size) / 2.0))
+                    tx, ty = tx + math.cos(h) * half, ty + math.sin(h) * half
+                if dim.label_outside:
+                    side = -1 if b2[0] < a2[0] else 1
+                    landing = tx + side * size * 1.5
+                    out.append(("line", tx, ty, landing, ty))
+                    tx = landing + side * size * (0.5 + len(text) * 0.3)
+                    deg = 0
+                out.append(("text", tx, ty, deg, text, size))
             for lab in getattr(scene, "text_labels", []) or []:
                 if not scene.entity_visible(lab):
                     continue
@@ -10991,6 +12412,58 @@ class ComposerWindow(QMainWindow):
                                 line, size))
             return out
         return self._with_frame_camera(frame, run)
+
+    @staticmethod
+    def _angle_dimension_marks(dim, pt, style: dict, size: float) -> list:
+        """A model angular dimension, projected onto the frame: extension
+        lines, the arc as short lines, its ends and the value at its
+        middle (sheet millimetres, the frame's own ``pt``)."""
+        import math
+        pts = [pt(p) for p in dim.arc_points()]
+        if len(pts) < 2:
+            return []
+        out = []
+        for p, q in dim.extension_lines():
+            (x0, y0), (x1, y1) = pt(p), pt(q)
+            out.append(("line", x0, y0, x1, y1))
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            out.append(("line", x0, y0, x1, y1))
+        ends = style.get("ends", "arrow") or "arrow"
+        for (x, y), (ix, iy) in ((pts[0], pts[1]), (pts[-1], pts[-2])):
+            dx, dy = ix - x, iy - y
+            ln = math.hypot(dx, dy)
+            if ln < 1e-9:
+                continue
+            if ends == "tick":
+                ang = math.atan2(dy, dx)
+                t, k = 1.6, oblique_tick_angle(ang)
+                out.append(("line", x - t * math.cos(k), y - t * math.sin(k),
+                            x + t * math.cos(k), y + t * math.sin(k)))
+            elif ends != "none":
+                out.append(("arrow", x, y, dx / ln, dy / ln))
+        text = dim.display_text(dim.formatted_value(style))
+        mx, my = pt(dim.label_point())
+        deg, lift = 0.0, 0.0
+        f = dim.frame()
+        if f is not None:
+            # Along the arc and ABOVE it, read anticlockwise like a linear
+            # dimension's (rules 1 and 2): flat on the page, the value
+            # straddled the arc wherever it ran steep.
+            half = math.radians(dim.value()) * 0.5
+            (x0, y0) = pt(dim._arc_at(half - 0.01, f))
+            (x1, y1) = pt(dim._arc_at(half + 0.01, f))
+            deg = readable_deg(x1 - x0, y1 - y0)
+            vx, vy = pt(f[0])
+            rad = math.hypot(mx - vx, my - vy)
+            ux, uy = math.sin(math.radians(deg)), -math.cos(math.radians(deg))
+            if rad > 1e-9 and (ux * (mx - vx) + uy * (my - vy)) < 0.0:
+                # «Above» is the arc's hollow side: lift the words by how
+                # far the arc bends back within their half-width.
+                w = _annot_text_width_mm(text, size)
+                lift = rad - math.sqrt(max(rad * rad - (w / 2.0) ** 2, 0.0))
+                mx, my = mx + ux * lift, my + uy * lift
+        out.append(("text", mx, my, deg, text, size))
+        return out
 
     def _extension_marks(self, frame: MarcoVista, scene, pt) -> list:
         """The extensions' own sheet items (``add_sheet_annotations``),
@@ -11094,7 +12567,10 @@ class ComposerWindow(QMainWindow):
         to the view has no trace and gets none): the plane's trace on
         paper, clipped to the model's extent plus a margin, the paper
         direction the section looks along (its arrows), the plane's
-        letter (its symbol, else A, B, C… by order) and the text size."""
+        letter (its symbol, else A, B, C… by order) and the text size.
+        A plane on a layer the frame's scene hides leaves no mark — the
+        same rule that already takes its cut away (#316) — so a sheet can
+        show the main sections and leave the detail planes out."""
         import math
         import numpy as np
         out: list = []
@@ -11128,7 +12604,10 @@ class ComposerWindow(QMainWindow):
         if bx1 <= bx0 or by1 <= by0:
             return out
         margin = 6.0
+        layer_state = getattr(scene, "_layer_state", None)
         for i, sp in enumerate(planes):
+            if layer_state is not None and not layer_state(sp)[0]:
+                continue                       # its layer is off here
             n = np.array([sp.normal.x(), sp.normal.y(), sp.normal.z()],
                          dtype=float)
             if abs(float(np.dot(n, fwd))) > 0.999:
@@ -11260,6 +12739,7 @@ class ComposerWindow(QMainWindow):
         for comp in getattr(self._scene(), "compositions", []) or []:
             for f in comp.frames:
                 self._stale.add(id(f))
+        self._forget_thumbnail_renders()
         self.refresh_items()          # the stale badges are painted BY the items
         if self._auto_render and self.isVisible():
             self._auto_timer.start()
@@ -11290,7 +12770,7 @@ class ComposerWindow(QMainWindow):
                 self.render_frame(f)
                 done = True
         if done:
-            self._rebuild_canvas()
+            self._rebuild_preserving_view_edit()
         else:
             self.canvas.update()
 
@@ -11316,7 +12796,7 @@ class ComposerWindow(QMainWindow):
         QTimer.singleShot(0, self._rebuild_after_change)
 
     def _rebuild_after_change(self) -> None:
-        self._rebuild_canvas()
+        self._rebuild_preserving_view_edit()
         if self._auto_render and any(self._render_outgrown(f)
                                      for f in self.comp.frames):
             self._auto_timer.start()
@@ -11326,6 +12806,27 @@ class ComposerWindow(QMainWindow):
                     it.force_select()
                     break
         self._pending_sel = None
+
+    def _own_view_bump(self, scene) -> None:
+        """A frame's view-only bump (its scene's hidden objects in and
+        out), counted as OURS like a sheet edit: taken for a model change,
+        it made every frame stale, the re-render bumped again, and the
+        sheet never stopped rendering — ~1.5 s passes for as long as it
+        was open (final plaza, 19-11). Only when the composer had already
+        seen the version before it: a real edit not yet reported must
+        still reach :meth:`_on_model_version`."""
+        before = scene.version
+        known = (before == getattr(self, "_last_model_version", None)
+                 or before == getattr(self, "_sheet_version", None)
+                 or before in self.__dict__.get("_sheet_versions", ()))
+        # Shown, not merely viewed: the caches of what the model draws key
+        # on geometry_version, which a view bump does not move (20-11).
+        getattr(scene, "bump_shown", scene.bump_view)()
+        if known:
+            own = self.__dict__.setdefault("_sheet_versions", set())
+            own.add(scene.version)
+            if len(own) > 256:
+                own.difference_update(sorted(own)[:128])
 
     def _mark_dirty(self) -> None:
         scene = self._scene()
@@ -11421,36 +12922,103 @@ class ComposerWindow(QMainWindow):
             pw, ph = self.comp.page_size_mm()      # keep it docked
             m = self.comp.margin_mm
             c.x_mm, c.y_mm = pw - m - c.w_mm, ph - m - c.h_mm
-        c.set_field("FECHA", datetime.date.today().strftime("%d/%m/%Y"))
+        c.set_field("fecha", datetime.date.today().strftime("%d/%m/%Y"))
         if self.comp.frames:
             f = self.comp.frames[0]
-            c.set_field("ESCALA", f"1:{f.scale_n:g}")
+            c.set_field("escala", f"1:{f.scale_n:g}")
         c.z = self._next_z()
         self.history.execute(AddItemCommand(self.comp, c))
 
     # ---- property edits ------------------------------------------------------
+    #: The data of the scale list's «Custom…» entry.
+    _CUSTOM_SCALE = "custom"
+
     def _scale_options(self) -> list:
-        """1:N presets plus the scales this document has collected."""
+        """1:N presets plus the scales this document has collected (those
+        an imperial entry already offers are listed there instead)."""
         custom = getattr(self._scene(), "custom_scales", None) or []
+        imperial = [n for _l, n in IMPERIAL_SCALES]
         return sorted(set(float(n) for n in COMMON_SCALES)
-                      | set(float(n) for n in custom))
+                      | {float(n) for n in custom
+                         if not any(abs(float(n) - k) < 1e-6
+                                    for k in imperial)})
+
+    def _known_scale(self, n: float) -> bool:
+        return any(abs(n - k) < 1e-6 for k in self._scale_options()) or \
+            any(abs(n - k) < 1e-6 for _l, k in IMPERIAL_SCALES)
 
     def _reload_scale_options(self) -> None:
+        """Metric 1:N, then the imperial scales (#1799), then «Custom…»,
+        which asks for any other one — typing it in the box works too,
+        but nothing said so (#1479)."""
         combo = self.scale_combo
         combo.blockSignals(True)
         current = combo.currentText()
         combo.clear()
-        combo.addItems([format_scale(n) for n in self._scale_options()])
-        if current:
+        for n in self._scale_options():
+            combo.addItem(format_scale(n), float(n))
+        combo.insertSeparator(combo.count())
+        for label, n in IMPERIAL_SCALES:
+            combo.addItem(label, float(n))
+            combo.setItemData(combo.count() - 1, format_scale(n),
+                              Qt.ToolTipRole)
+        combo.insertSeparator(combo.count())
+        combo.addItem(tr("Custom scale…"), self._CUSTOM_SCALE)
+        if current and current != tr("Custom scale…"):
             combo.setCurrentText(current)
         combo.blockSignals(False)
+
+    def _show_scale(self, n: float) -> None:
+        """Put the scale ``n`` in the box: its entry in the list when it has
+        one (an imperial scale reads as such), else ``1:N`` typed in."""
+        combo = self.scale_combo
+        for i in range(combo.count()):
+            d = combo.itemData(i)
+            if isinstance(d, float) and abs(d - float(n)) < 1e-6:
+                combo.setCurrentIndex(i)
+                if combo.currentText() != combo.itemText(i):
+                    combo.setCurrentText(combo.itemText(i))
+                return
+        combo.setCurrentText(format_scale(n))
+
+    def _frame_scale_now(self) -> float:
+        item = self._selected_item()
+        if isinstance(item, FrameItem):
+            return float(item.model.scale_n)
+        return 100.0
+
+    def _ask_custom_scale(self, current: float) -> Optional[float]:
+        """The scale the user types in the «Custom…» dialog, or None."""
+        from PySide6.QtWidgets import QInputDialog
+        text, ok = QInputDialog.getText(
+            self, tr("Custom scale"),
+            tr("Scale (1:N, N:1 or 1/4\" = 1'-0\"):"),
+            text=format_scale(current))
+        if not ok:
+            return None
+        n = parse_scale(text, -1.0)
+        return n if n > 0 else None
+
+    def _on_scale_activated(self, index: int) -> None:
+        """«Custom…» picked: ask for the scale, then take it as if typed."""
+        if self.scale_combo.itemData(index) != self._CUSTOM_SCALE:
+            return
+        before = self._frame_scale_now()
+        n = self._ask_custom_scale(before)
+        if n is None:
+            self.scale_combo.blockSignals(True)
+            self._show_scale(before)
+            self.scale_combo.blockSignals(False)
+            return
+        self._show_scale(n)
+        self._on_scale_committed()
 
     def _on_scale_committed(self) -> None:
         """Enter / focus-out on the scale box: remember a new 1:N in the
         document (not only the presets; here a project's odd
         scale, say 1:75, is one click away on the next frame)."""
         n = round(self._current_scale_n(), 3)
-        if any(abs(n - k) < 1e-6 for k in self._scale_options()):
+        if self._known_scale(n):
             return
         scales = getattr(self._scene(), "custom_scales", None)
         if scales is None:
@@ -11460,13 +13028,54 @@ class ComposerWindow(QMainWindow):
         self._reload_scale_options()
 
     def _current_scale_n(self) -> float:
-        return parse_scale(self.scale_combo.currentText(), 100.0)
+        text = self.scale_combo.currentText()
+        if text == tr("Custom scale…"):          # asking: the frame keeps its own
+            return self._frame_scale_now()
+        return parse_scale(text, 100.0)
+
+    def _sync_paper_panel(self) -> None:
+        """The Paper row, the custom size and Landscape as the sheet has
+        them (no signals: showing is not editing)."""
+        c = self.comp
+        idx = self.paper_combo.findData(c.paper)
+        if idx < 0:
+            idx = self.paper_combo.findData("A4")
+        custom = c.paper == CUSTOM_PAPER
+        pw, ph = c.page_size_mm()
+        for w, call in ((self.paper_combo, lambda: self.paper_combo.setCurrentIndex(idx)),
+                        (self.landscape_check, lambda: self.landscape_check.setChecked(bool(c.landscape))),
+                        (self.paper_w_spin, lambda: self.paper_w_spin.setValue(pw)),
+                        (self.paper_h_spin, lambda: self.paper_h_spin.setValue(ph))):
+            w.blockSignals(True)
+            try:
+                call()
+            finally:
+                w.blockSignals(False)
+        self._paper_form.setRowVisible(self._paper_size_row, custom)
 
     def _on_page_changed(self, *_a) -> None:
         if self._updating:
             return
-        self.comp.paper = self.paper_combo.currentText()
+        key = self.paper_combo.currentData()
+        if key is None:                      # a separator, never a paper
+            return
+        if key == CUSTOM_PAPER and self.comp.paper != CUSTOM_PAPER:
+            # Start from the paper the sheet had: switching to a custom
+            # size changes nothing on the page until a size is typed.
+            self.comp.paper_w_mm, self.comp.paper_h_mm = \
+                self.comp.paper_size_mm()
+        self.comp.paper = key
         self.comp.landscape = self.landscape_check.isChecked()
+        self._mark_dirty()
+        self._rebuild_canvas()
+
+    def _on_custom_paper_changed(self, *_a) -> None:
+        """Width × height typed for a custom paper, as the page lies on the
+        screen (the wider side across turns Landscape on)."""
+        if self._updating or self.comp.paper != CUSTOM_PAPER:
+            return
+        self.comp.set_custom_page_mm(self.paper_w_spin.value(),
+                                     self.paper_h_spin.value())
         self._mark_dirty()
         self._rebuild_canvas()
 
@@ -12158,13 +13767,318 @@ class ComposerWindow(QMainWindow):
         self._panel_edit(item, {"title": self.ley_title.text()})
 
     def _on_leyenda_refresh(self) -> None:
+        """Re-read the model's layers. A legend never edited takes them as
+        it always did; an edited one keeps the rows the user touched and
+        his own rows, refreshes the others and gains the new layers at the
+        end (see ``refreshed_legend_entries``)."""
         item = self._selected_item()
         if not isinstance(item, LeyendaItem):
             return
         item.prepareGeometryChange()
+        from core.composition import refreshed_legend_entries
         from core.layers import legend_rows
         rows, swatches = legend_rows(self._scene())
-        self._panel_edit(item, {"rows": rows, "swatches": swatches})
+        changes = {"rows": rows, "swatches": swatches}
+        if item.model.entries is None:
+            self._panel_edit(item, changes)
+        else:
+            # this legend's own rows: not copied to other selected legends
+            changes["entries"] = refreshed_legend_entries(
+                item.model.entries, rows, swatches)
+            self.history.execute(EditItemCommand(item.model, changes),
+                                 notify=False)
+            self._mark_dirty()
+            item.update()
+        self._ley_reload(item.model)
+
+    # ---- legend rows (Marco, 19-11) -----------------------------------------
+    def _ley_item(self) -> Optional["LeyendaItem"]:
+        item = self._selected_item()
+        return item if isinstance(item, LeyendaItem) else None
+
+    def _ley_set_entries(self, item: "LeyendaItem", entries: list,
+                         row: Optional[int] = None) -> None:
+        """One undo step per row edit — never coalesced: an added row and
+        its retyping are two steps, as they were two actions."""
+        item.prepareGeometryChange()
+        self.history.execute(EditItemCommand(item.model,
+                                             {"entries": entries}),
+                             notify=False)
+        self._mark_dirty()
+        item.update()
+        self._ley_reload(item.model, row)
+
+    def _ley_current(self):
+        """(item, entries, row) of the legend row selected in the panel, or
+        None. ``entries`` is a fresh copy to edit and hand back."""
+        from core.composition import legend_entries
+        item = self._ley_item()
+        if item is None:
+            return None
+        entries = legend_entries(item.model)
+        row = self.ley_rows.currentRow()
+        if not 0 <= row < len(entries):
+            return None
+        return item, entries, row
+
+    def _ley_reload(self, model, row: Optional[int] = None) -> None:
+        """Fill the rows list and the selected row's editors."""
+        from PySide6.QtWidgets import QListWidgetItem
+        from core.composition import legend_entries
+        entries = legend_entries(model)
+        if row is None:
+            row = getattr(self, "_ley_row", 0)
+        row = max(0, min(int(row), len(entries) - 1))
+        was = self._updating
+        self._updating = True
+        try:
+            self.ley_rows.clear()
+            for e in entries:
+                it = QListWidgetItem(self._ley_icon(e),
+                                     str(e.get("label", "")))
+                layer = e.get("layer", "") or ""
+                it.setToolTip(tr("Layer: {name}", name=layer) if layer
+                              else tr("Own row (no layer)"))
+                self.ley_rows.addItem(it)
+            if entries:
+                self.ley_rows.setCurrentRow(row)
+        finally:
+            self._updating = was
+        self._ley_row = row
+        self._ley_sync_row(entries[row] if entries else None)
+
+    def _ley_icon(self, entry: dict):
+        from PySide6.QtGui import QIcon, QPixmap
+        pm = QPixmap(24, 16)
+        pm.fill(QColor(255, 255, 255))
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(4.0, 4.0)
+        paint_legend_sample(p, entry, QRectF(0.5, 0.6, 5.0, 2.8))
+        p.end()
+        return QIcon(pm)
+
+    def _ley_sync_row(self, entry: Optional[dict]) -> None:
+        from views.layers_panel import LayersPanel
+        on = entry is not None
+        for wdg in (self.ley_label, self.ley_color_btn, self.ley_symbol,
+                    self.ley_linetype, self.ley_del_btn, self.ley_up_btn,
+                    self.ley_down_btn):
+            wdg.setEnabled(on)
+        was = self._updating
+        self._updating = True
+        try:
+            self.ley_linetype.clear()
+            for key, label in LayersPanel.LINETYPE_LABELS:
+                self.ley_linetype.addItem(tr(label), key)
+            if not on:
+                self.ley_label.clear()
+                self.ley_color_btn.setStyleSheet("")
+                return
+            self.ley_label.setText(str(entry.get("label", "")))
+            col = _entry_rgb(entry, QColor(226, 232, 238))
+            self.ley_color_btn.setStyleSheet(
+                f"QAbstractButton {{ background: {col.name()}; }}")
+            self.ley_symbol.setCurrentIndex(max(0, self.ley_symbol.findData(
+                entry.get("symbol", "") or "")))
+            lt = entry.get("linetype") or "continuous"
+            i = self.ley_linetype.findData(lt)
+            if i < 0:
+                # a custom line type of the layer: offered as it is
+                self.ley_linetype.addItem(str(lt).split(":", 1)[-1], lt)
+                i = self.ley_linetype.count() - 1
+            self.ley_linetype.setCurrentIndex(i)
+        finally:
+            self._updating = was
+
+    def _on_ley_row_selected(self, row: int) -> None:
+        if self._updating:
+            return
+        from core.composition import legend_entries
+        item = self._ley_item()
+        if item is None:
+            return
+        entries = legend_entries(item.model)
+        self._ley_row = row
+        self._ley_sync_row(entries[row] if 0 <= row < len(entries) else None)
+
+    def _ley_edit_row(self, changes: dict) -> None:
+        cur = self._ley_current()
+        if cur is None or self._updating:
+            return
+        item, entries, row = cur
+        e = entries[row]
+        if all(e.get(k) == v for k, v in changes.items()):
+            return
+        e.update(changes)
+        e["edited"] = True
+        self._ley_set_entries(item, entries, row)
+
+    def _on_ley_label(self) -> None:
+        cur = self._ley_current()
+        if cur is None or self._updating:
+            return
+        text = self.ley_label.text().strip()
+        if not text:
+            text = cur[1][cur[2]].get("layer", "") or ""
+        self._ley_edit_row({"label": text})
+
+    def _on_ley_color(self) -> None:
+        cur = self._ley_current()
+        if cur is None:
+            return
+        e = cur[1][cur[2]]
+        col = get_color(_entry_rgb(e, QColor(30, 36, 44)), self, tr("Colour"))
+        if col.isValid():
+            self._ley_edit_row({"color": [round(col.redF(), 4),
+                                          round(col.greenF(), 4),
+                                          round(col.blueF(), 4)]})
+
+    def _on_ley_symbol(self, *_a) -> None:
+        if self._updating:
+            return
+        self._ley_edit_row({"symbol": self.ley_symbol.currentData() or ""})
+
+    def _on_ley_linetype(self, *_a) -> None:
+        cur = self._ley_current()
+        if cur is None or self._updating:
+            return
+        key = self.ley_linetype.currentData() or "continuous"
+        item, entries, row = cur
+        e = entries[row]
+        if e.get("linetype") == key:
+            return
+        e["linetype"] = key
+        # a custom layer pattern belongs to the layer's own line type only
+        if not str(key).startswith("lin:"):
+            e.pop("pattern", None)
+        e["edited"] = True
+        self._ley_set_entries(item, entries, row)
+
+    def _ley_missing_layers(self) -> list:
+        """The model's layers the legend does not list, in model order."""
+        from core.composition import legend_entries
+        item = self._ley_item()
+        if item is None:
+            return []
+        listed = {e.get("layer") for e in legend_entries(item.model)}
+        return [ly for ly in getattr(self._scene(), "layers", ())
+                if ly.name not in listed]
+
+    def _fill_ley_add_menu(self) -> None:
+        menu = self.ley_add_menu
+        menu.clear()
+        missing = self._ley_missing_layers()
+        for ly in missing:
+            menu.addAction(ly.name,
+                           lambda _=False, n=ly.name: self.add_legend_layer(n))
+        if not missing:
+            act = menu.addAction(tr("Every layer is in the legend"))
+            act.setEnabled(False)
+        menu.addSeparator()
+        menu.addAction(tr("Free entry"), self.add_legend_free_row)
+
+    def _ley_insert(self, entry: dict) -> None:
+        from core.composition import legend_entries
+        item = self._ley_item()
+        if item is None:
+            return
+        entries = legend_entries(item.model)
+        row = self.ley_rows.currentRow()
+        at = row + 1 if 0 <= row < len(entries) else len(entries)
+        entries.insert(at, entry)
+        self._ley_set_entries(item, entries, at)
+
+    def add_legend_layer(self, name: str) -> None:
+        """Add model layer ``name`` to the selected legend, under the
+        selected row — kept by «Refresh layers» even if hidden later."""
+        from core.composition import layer_legend_entry
+        from core.layers import layer_swatch
+        ly = next((ly for ly in getattr(self._scene(), "layers", ())
+                   if ly.name == name), None)
+        if ly is None:
+            return
+        entry = layer_legend_entry(name, {name: layer_swatch(self._scene(),
+                                                             ly)})
+        entry["edited"] = True
+        self._ley_insert(entry)
+
+    def add_legend_free_row(self) -> None:
+        """A row of the legend's own, under the selected one; its text is
+        ready to type."""
+        from core.composition import free_legend_entry
+        self._ley_insert(free_legend_entry(tr("New entry")))
+        self.ley_label.setFocus()
+        self.ley_label.selectAll()
+
+    def _on_ley_remove(self) -> None:
+        cur = self._ley_current()
+        if cur is None:
+            return
+        item, entries, row = cur
+        del entries[row]
+        self._ley_set_entries(item, entries, min(row, len(entries) - 1))
+
+    def _on_ley_move(self, step: int) -> None:
+        cur = self._ley_current()
+        if cur is None:
+            return
+        item, entries, row = cur
+        to = row + step
+        if not 0 <= to < len(entries):
+            return
+        entries[row], entries[to] = entries[to], entries[row]
+        self._ley_set_entries(item, entries, to)
+
+    def _on_indice_props(self, *_a) -> None:
+        item = self._selected_item()
+        if self._updating or not isinstance(item, IndiceCanvasItem):
+            return
+        self._panel_edit(item, {
+            "title": self.ix_title.text(),
+            "show_title": self.ix_show_title.isChecked(),
+            "size_pt": self.ix_size.value(),
+            "leader": self.ix_leader.currentData() or "dots",
+            "show_numbers": self.ix_numbers.isChecked(),
+            "layout": self.ix_layout.currentData() or "flat",
+            "include_self": self.ix_self.isChecked(),
+            "border": self.ix_border.isChecked(),
+            "per_page": int(self.ix_per_page.value()),
+            "page": int(self.ix_page.value())})
+        self._sync_indice_info(item)
+
+    def _sync_indice_info(self, item) -> None:
+        """The page spin only means something on a split index; the line
+        under it says how many rows and pages the index has."""
+        from core.composition import toc_entries, toc_page_count
+        ix = item.model
+        n = len(toc_entries(self._scene().compositions, ix, self.comp,
+                            getattr(self._scene(), "sheet_folders", None)))
+        pages = toc_page_count(n, ix.per_page)
+        self.ix_page.setEnabled(ix.per_page > 0)
+        self.ix_info.setText(tr("{n} entries on {pages} page(s)").format(
+            n=n, pages=pages))
+
+    def toc_rows(self, ix: IndiceLaminas, comp=None) -> tuple:
+        """``(rows, page, pages)`` of sheet index *ix* sitting on *comp*
+        (the open sheet by default), read from the document now."""
+        from core.composition import toc_entries, toc_slice
+        comps = getattr(self._scene(), "compositions", None) or []
+        here = comp if comp is not None else self.comp
+        return toc_slice(toc_entries(
+            comps, ix, here, getattr(self._scene(), "sheet_folders", None)),
+            ix)
+
+    def _refresh_toc_items(self) -> None:
+        """A sheet added, renamed, moved or deleted: every index on the
+        canvas re-reads the sheets (its height may change too)."""
+        canvas = getattr(self, "canvas", None)
+        if canvas is None:
+            return
+        for it in canvas.items():
+            if isinstance(it, IndiceCanvasItem):
+                it.prepareGeometryChange()
+                it.update()
 
     def _on_forma_props(self, *_a) -> None:
         item = self._selected_item()
@@ -12551,6 +14465,8 @@ class ComposerWindow(QMainWindow):
             return tr("Terrain profile") + (": " + model.title if model.title else "")
         if isinstance(model, Leyenda):
             return model.title or tr("Legend")
+        if isinstance(model, IndiceLaminas):
+            return model.title or tr("Sheet index")
         if isinstance(model, FormaItem):
             return {"linea": tr("Line"), "flecha": tr("Arrow"),
                     "terreno": tr("Ground line"),
@@ -13030,11 +14946,25 @@ class ComposerWindow(QMainWindow):
         keep = (cam.target, cam.distance, cam.yaw, cam.pitch, cam.fov_deg,
                 cam.perspective, cam.aspect, cam.up,
                 [(ly, ly.visible) for ly in scene.layers])
+        # A scene puts its two-point switch and its lens (shift, roll,
+        # clipping, frame, sensor) on the camera too: they come back as
+        # well, or a scene's picture left the live view in its lens.
+        keep_two_point = getattr(cam, "two_point", None)
+        keep_lens = (cam.lens_dict() if hasattr(cam, "lens_dict") else None)
+        keep_sensor = getattr(cam, "sensor", None)
         keep_section = (
             scene.active_section() if hasattr(scene, "active_section")
             else None,
             getattr(scene, "show_section_planes", True),
             getattr(scene, "show_section_cuts", True))
+        # And each group's own cut (#1776): a scene switches them too.
+        keep_group_cuts = [(sp, sp.active) for sp in
+                           getattr(scene, "section_planes", None) or ()
+                           if getattr(sp, "owner", None) is not None]
+        # The section box too: a scene brings its own (or none) to cut,
+        # and the one cutting live must come back.
+        live_box = (scene.active_section_box()
+                    if hasattr(scene, "active_section_box") else None)
         keep_style = getattr(scene, "display_style", None)
         # Base map / terrain / survey: a scene records their visibility too
         # (a plan sheet WITH the map next to a detail WITHOUT it).
@@ -13044,6 +14974,21 @@ class ComposerWindow(QMainWindow):
         # with shadows; the live viewport gets its own settings back.
         shadows = getattr(scene, "shadows", None)
         keep_shadows = shadows.to_dict() if shadows is not None else None
+        # The objects a scene hides (hidden_objects sets ``hidden`` on
+        # every group of the tree, nested ones too) and its «show hidden»
+        # switches come back as well: they did not, and a detail sheet
+        # left the live model with its 3 402 groups hidden — the next
+        # sheet drew the pergola over a missing fountain, the model tab
+        # lost the plaza while orbiting (Marco, 16/19-11, final plaza).
+        hides = (saved_view is not None
+                 and (getattr(saved_view, "hidden_objects", None) is not None
+                      or getattr(saved_view, "hidden_shown", None) is not None))
+        keep_hidden = ([(g, bool(getattr(g, "hidden", False)))
+                        for g in scene.groups_by_uid().values()]
+                       if hides else None)
+        keep_hidden_shown = (getattr(scene, "show_hidden_objects", False),
+                             getattr(scene, "show_hidden_geometry", False))
+        hidden_moved = False
         # ``Scene.bounds()`` caches by version, and swapping layer
         # visibility here does not bump it: a bounds read during the frame
         # would outlive it, and Zoom Extents would frame the sheet's view
@@ -13052,14 +14997,44 @@ class ComposerWindow(QMainWindow):
         try:
             apply_frame_camera(cam, frame, saved_view, scene)
             apply_frame_shadows(frame, scene)
+            if keep_hidden is not None:
+                # What is drawn, picked and collected keys on the version:
+                # objects shown or hidden by the scene must be seen (the
+                # edges of hidden lamp posts drew on the fountain's sheet).
+                # A view-only bump — the document is not edited — and only
+                # when something changed: the usual frame is the live view.
+                hidden_moved = (
+                    any(bool(getattr(g, "hidden", False)) != was
+                        for g, was in keep_hidden)
+                    or keep_hidden_shown != (
+                        getattr(scene, "show_hidden_objects", False),
+                        getattr(scene, "show_hidden_geometry", False)))
+                if hidden_moved and hasattr(scene, "bump_view"):
+                    self._own_view_bump(scene)
+            # The scene's group cuts (#1776) change what is drawn the same
+            # way: the caches must see them, and the live ones after.
+            group_cuts_in = any(sp.active != was
+                                for sp, was in keep_group_cuts)
+            if (group_cuts_in and not hidden_moved
+                    and hasattr(scene, "bump_view")):
+                self._own_view_bump(scene)
             # A layer set not to print stays out of every sheet, whatever
             # the frame's scene shows (the visibility comes back below).
-            from core.layers import hide_unprinted
-            hide_unprinted(scene)
+            # A scene's picture in the Scenes tab is the screen, where
+            # those layers show.
+            if not getattr(frame, "screen", False):
+                from core.layers import hide_unprinted
+                hide_unprinted(scene)
+            _resync_visibility(vp)
             return fn()
         finally:
             (cam.target, cam.distance, cam.yaw, cam.pitch, cam.fov_deg,
              cam.perspective, cam.aspect, cam.up) = keep[:8]
+            if keep_two_point is not None:
+                cam.two_point = keep_two_point
+            if keep_lens is not None:
+                cam.apply_lens(keep_lens)
+                cam.sensor = keep_sensor
             for ly, visible in keep[8]:
                 ly.visible = visible
             scene._bounds_cache = None
@@ -13067,13 +15042,42 @@ class ComposerWindow(QMainWindow):
                 scene.set_active_section(keep_section[0])
                 scene.show_section_planes = keep_section[1]
                 scene.show_section_cuts = keep_section[2]
+            group_cuts_moved = False
+            for sp, was in keep_group_cuts:
+                group_cuts_moved |= sp.active != was
+                sp.active = was
+            if hasattr(scene, "set_active_section_box"):
+                scene.set_active_section_box(live_box)
             if hasattr(scene, "display_style"):
                 scene.display_style = keep_style
             for obj, visible in keep_georef:
                 obj.visible = visible
             if keep_shadows is not None:
                 apply_shadow_state(scene, keep_shadows)
-            vp.update()
+            if keep_hidden is not None:
+                for g, was in keep_hidden:
+                    g.hidden = was
+                (scene.show_hidden_objects,
+                 scene.show_hidden_geometry) = keep_hidden_shown
+                if hidden_moved and hasattr(scene, "bump_view"):
+                    self._own_view_bump(scene)
+            if (group_cuts_moved and not hidden_moved
+                    and hasattr(scene, "bump_view")):
+                # The cuts drawn key on the version: the live ones must
+                # be seen again.
+                self._own_view_bump(scene)
+            # And back: the live view draws its own layers' glass again.
+            _resync_visibility(vp)
+            # The live view gets its camera and objects back — redrawn now
+            # when it shows, when it comes back when this window covers it:
+            # a repaint of the covered model window waits ~1 s on the
+            # compositor, once per frame rendered or cota reprojected (6 s
+            # to open a sheet of the final plaza, 0.7 s of it work, 19-11).
+            later = getattr(self._window, "update_viewport_when_seen", None)
+            if later is not None:
+                later()
+            else:
+                vp.update()
 
     def frame_is_perspective(self, frame) -> bool:
         """Whether *frame* renders with a vanishing point. A plain read of
@@ -13092,16 +15096,31 @@ class ComposerWindow(QMainWindow):
         """collect_geometry(scene), cached — camera-independent, so every
         frame (and every re-snap) shares one collection. Follows the same
         staleness rule as the frame renders: refreshed when the composer
-        reopens or a frame is explicitly refreshed, not on sheet edits."""
+        reopens or a frame is explicitly refreshed, not on sheet edits.
+        Keyed on the visibility too: a frame whose scene matches the live
+        one shares it, but the live layers may have moved since it was
+        built — a scene recalled while the version signal is still on its
+        way — and serving the old collection would draw the old layers
+        (#1450: a copied frame came back with the ORIGINAL portal's
+        layers). A rebuild then re-collects from the layers as they are
+        now, not from the pick index: the index OMITS the faces of hidden
+        layers outright, so re-reading it under the new layers still
+        shows the old ones."""
         cached = getattr(self, "_geom_cache", None)
-        if cached is not None:
+        sig = self._visibility_sig()
+        if cached is not None and getattr(self, "_geom_cache_sig", None) == sig:
             return cached
         vp = self._window.viewport
-        fast = getattr(vp, "hlr_geometry", None)
-        if fast is not None:
-            self._geom_cache = fast()               # arrays, ~30 ms
-        else:                                       # stub viewports (tests)
-            self._geom_cache = self._collect_geometry_arrays()
+        now = getattr(vp, "hlr_geometry_now", None)
+        if now is not None and getattr(self, "_geom_cache_sig", None) is not None:
+            self._geom_cache = now()   # layers as they are switched NOW
+        else:
+            fast = getattr(vp, "hlr_geometry", None)
+            if fast is not None:
+                self._geom_cache = fast()           # arrays, ~30 ms
+            else:                                   # stub viewports (tests)
+                self._geom_cache = self._collect_geometry_arrays()
+        self._geom_cache_sig = sig
         return self._geom_cache
 
     def _collect_geometry_arrays(self):
@@ -13122,13 +15141,12 @@ class ComposerWindow(QMainWindow):
                        dtype=np.float64).reshape(-1, 2, 3))
 
     def _visibility_sig(self) -> tuple:
-        """Which layers and map / terrain objects are switched on, now."""
-        scene = self._scene()
-        return (tuple((ly.name, bool(ly.visible))
-                      for ly in getattr(scene, "layers", []) or []),
-                tuple(bool(getattr(obj, "visible", True))
-                      for _k, obj in georef_objects(scene)
-                      if obj is not None))
+        """Which layers and map / terrain objects are switched on, now —
+        and which objects are hidden: a detail scene hides all but one, and
+        a frame of it collected the live model's lines (the edges of hidden
+        posts and pines drew on the fountain's sheet, 16-11). See
+        :func:`core.saved_views.visibility_sig` (#1450)."""
+        return visibility_sig(self._scene())
 
     def _frame_geometry(self, live_sig: tuple):
         """The geometry a frame shows — called with its camera applied.
@@ -13171,6 +15189,7 @@ class ComposerWindow(QMainWindow):
         """The model may have changed: drop the collected geometry and
         every frame's snap set (renders are handled by their own caches)."""
         self._geom_cache = None
+        self._geom_cache_sig = None
         self._geom_by_sig = None
         self._circles_cache = None
         self.snap_cache.clear()
@@ -13193,7 +15212,7 @@ class ComposerWindow(QMainWindow):
             self.circle_cache[id(frame)] = []
             return []
         from core.composition import frame_page_projector
-        from core.hlr import _to_cam, camera_basis
+        from core.hlr import _to_cam, camera_basis, drawing_basis
         circles = self._scene_circles()
 
         def run():
@@ -13208,9 +15227,10 @@ class ComposerWindow(QMainWindow):
                 c3 = np.array([c.x(), c.y(), c.z()], dtype=np.float64)
                 # the centre and a point one radius away ALONG THE VIEW's
                 # right, which lies in the face's plane: their distance on
-                # paper is the radius at the frame's scale
+                # paper is the radius at the frame's scale (placed as the
+                # frame draws them: an oblique view slides both alike)
                 pts = _to_cam(np.stack([c3, c3 + right * r]),
-                              eye, right, up, fwd)
+                              *drawing_basis(vp.camera))
                 px, py = local(pts[0][0], pts[0][1], pts[0][2])
                 qx, qy = local(pts[1][0], pts[1][1], pts[1][2])
                 out.append((frame.x_mm + float(px), frame.y_mm + float(py),
@@ -13269,7 +15289,9 @@ class ComposerWindow(QMainWindow):
                             None)
         else:
             return False
-        return getattr(style, "face_mode", "") in ("wireframe", "xray")
+        # X-ray is a flag of the style since #1218, not a face mode.
+        from core.style import sees_through_faces
+        return style is not None and sees_through_faces(style)
 
     def frame_snap_points(self, frame: MarcoVista):
         """Snappable geometry points of *frame*'s view — an ``(M, 2)`` array
@@ -13288,7 +15310,7 @@ class ComposerWindow(QMainWindow):
             return cached[1]
 
         from core.composition import frame_page_projector
-        from core.hlr import KIND_HIDDEN, _to_cam, camera_basis, hlr_drawing
+        from core.hlr import KIND_HIDDEN, _to_cam, drawing_basis, hlr_drawing
 
         live_sig = self._visibility_sig()       # taken OUTSIDE the frame
 
@@ -13361,7 +15383,7 @@ class ComposerWindow(QMainWindow):
                                 np.asarray(soft, dtype=np.float64)])
             if not len(E):
                 return np.empty((0, 2)), np.empty((0, 3))
-            eye, right, up, fwd = camera_basis(vp.camera)
+            eye, right, up, fwd = drawing_basis(vp.camera)
             a3 = _to_cam(E[:, 0, :], eye, right, up, fwd)
             b3 = _to_cam(E[:, 1, :], eye, right, up, fwd)
             to_page = page_mapper()
@@ -13408,7 +15430,7 @@ class ComposerWindow(QMainWindow):
             return cached[1]
 
         from core.composition import frame_page_projector
-        from core.hlr import _to_cam, camera_basis, hlr_view
+        from core.hlr import _to_cam, drawing_basis, hlr_view
 
         live_sig = self._visibility_sig()       # taken OUTSIDE the frame
         empty = (np.empty((0, 4)), np.empty((0, 2, 3)), None)
@@ -13436,7 +15458,7 @@ class ComposerWindow(QMainWindow):
                                         np.asarray(soft, dtype=np.float64)])
                 if not len(world):
                     return empty
-                eye, right, up, fwd = camera_basis(vp.camera)
+                eye, right, up, fwd = drawing_basis(vp.camera)
                 a = _to_cam(world[:, 0, :], eye, right, up, fwd)
                 b = _to_cam(world[:, 1, :], eye, right, up, fwd)
                 depth = None
@@ -13460,11 +15482,11 @@ class ComposerWindow(QMainWindow):
         *frame*'s camera — the inverse trip of a snap hit."""
         import numpy as np
         from core.composition import frame_page_projector
-        from core.hlr import _to_cam, camera_basis
+        from core.hlr import _to_cam, drawing_basis
 
         def run():
             vp = self._window.viewport
-            eye, right, up, fwd = camera_basis(vp.camera)
+            eye, right, up, fwd = drawing_basis(vp.camera)
             cam = _to_cam(np.asarray(world_pts, dtype=np.float64),
                           eye, right, up, fwd)
             to_page = frame_page_projector(frame, vp.camera)
@@ -13926,20 +15948,24 @@ class ComposerWindow(QMainWindow):
 
     def scene_thumbnail(self, name: str):
         """A small picture of scene ``name`` (cached by name; ``forget``
-        it with :meth:`forget_thumbnails`) — the same render a frame gets,
-        at a size for a list. ``None`` when it cannot render."""
+        it with :meth:`forget_thumbnails`) — the scene as the screen shows
+        it when it is recalled, at a size for a list. ``None`` when it
+        cannot render.
+
+        It used to be the render of a sheet frame: always parallel, at the
+        scale that fits the WHOLE model, 3:2 and on white paper — a scene
+        saved close up, or in perspective, came out as another, farther
+        view. Now the frame is the screen's: the scene's own projection,
+        field of view and distance, the viewport's shape and the scene's
+        background (:meth:`screen_frame`)."""
         cache = self.__dict__.setdefault("_thumbs", {})
         if name in cache:
             return cache[name]
-        from core import outliner
         scene = self._scene()
         view = next((v for v in scene.saved_views if v.name == name), None)
         if view is None:
             return None
-        tmp = MarcoVista(w_mm=36.0, h_mm=24.0, view_key=f"scene:{name}",
-                         style="sombreado", paper_bg=True)
-        tmp.scale_n = outliner.fit_scale(scene, view, tmp.w_mm, tmp.h_mm,
-                                         fill=0.95)
+        tmp = self.screen_frame(view)
         image = None
         try:
             image = self.render_frame(tmp)
@@ -13958,6 +15984,42 @@ class ComposerWindow(QMainWindow):
 
     def forget_thumbnails(self) -> None:
         self.__dict__["_thumbs"] = {}
+
+    #: The height of a scene's picture frame, in paper mm: at RENDER_DPI it
+    #: renders ~280 px tall, four times the list's picture.
+    _SCREEN_FRAME_H_MM = 24.0
+
+    def screen_frame(self, view) -> MarcoVista:
+        """A frame that renders ``view`` (a saved scene) as the screen
+        shows it when the scene is recalled: its projection, field of view
+        and distance — a parallel scene at the height its distance gives
+        the live camera, not a fit to the model — in the shape of the
+        viewport, on the scene's own background, with every layer the
+        scene shows (``screen``: :meth:`_with_frame_camera` does not hide
+        the layers set not to print, :meth:`render_frame` draws the
+        screen's hairlines and shadows)."""
+        aspect = 1.5
+        vp = getattr(self._window, "viewport", None)
+        try:
+            w, h = vp.width(), vp.height()
+            if w > 0 and h > 0:
+                aspect = w / h
+        except (AttributeError, RuntimeError):
+            pass
+        aspect = max(0.25, min(4.0, aspect))
+        h_mm = self._SCREEN_FRAME_H_MM
+        frame = MarcoVista(w_mm=h_mm * aspect, h_mm=h_mm,
+                           view_key=f"scene:{view.name}", style="sombreado",
+                           paper_bg=False, perspective=bool(view.perspective),
+                           cam_distance=float(view.distance),
+                           cam_fov=float(view.fov_deg))
+        # The live camera's parallel half-height is distance·tan(fov/2)
+        # (core/camera.py); 1:N on a frame h_mm tall shows h_mm·N/1000 m.
+        model_h = 2.0 * float(view.distance) * math.tan(
+            math.radians(float(view.fov_deg)) / 2.0)
+        frame.scale_n = max(model_h * 1000.0 / h_mm, 1e-6)
+        frame.screen = True
+        return frame
 
     def missing_scene(self, frame) -> Optional[str]:
         """The name of the scene *frame* shows when the model no longer
@@ -13985,11 +16047,21 @@ class ComposerWindow(QMainWindow):
         self.annot_cache[id(frame)] = self.compute_annotations(frame)
         if frame.style == "vectorial" and not self.frame_is_perspective(frame):
             self.compute_hlr(frame)
+            self._touch_frame_sheet(frame)      # its picture in Sheets
             return None
 
         def run():
             vp = self._window.viewport
+            # The model view's own style, put back afterwards: a frame
+            # render must not clear a style the window had set.
+            prev = (getattr(vp, "plano_style", None),
+                    getattr(vp, "style_override", None),
+                    getattr(vp, "_export_edge_px", 1),
+                    getattr(vp, "_export_profile_px", 1))
             try:
+                # The frame draws in its own style only.
+                vp.plano_style = None
+                vp.style_override = None
                 if frame.style in ("tecnico", "lineas"):
                     vp.plano_style = frame.style
                 elif frame.style == "vectorial":
@@ -14009,20 +16081,22 @@ class ComposerWindow(QMainWindow):
                     vp.style_override = replace(
                         vp._effective_style(), background=(1.0, 1.0, 1.0),
                         sky=False)
-                w_px, h_px = frame.render_px(RENDER_DPI)
+                # A page picture's small render asks for its own dpi.
+                dpi = self.__dict__.get("_render_dpi") or RENDER_DPI
+                w_px, h_px = frame.render_px(dpi)
+                screen = getattr(frame, "screen", False)
                 # The edge / profile pens, in pixels at the render dpi:
-                # the GL pass thickens its one-pixel lines to match.
-                vp._export_edge_px = pen_px(
-                    getattr(frame, "pen_edge_mm", 0.18), RENDER_DPI)
-                vp._export_profile_px = pen_px(
-                    getattr(frame, "pen_profile_mm", 0.35), RENDER_DPI)
+                # the GL pass thickens its one-pixel lines to match. A
+                # picture of the screen keeps the screen's hairlines.
+                vp._export_edge_px = 1 if screen else pen_px(
+                    getattr(frame, "pen_edge_mm", 0.18), dpi)
+                vp._export_profile_px = 1 if screen else pen_px(
+                    getattr(frame, "pen_profile_mm", 0.35), dpi)
                 return vp.render_image(w_px, h_px, overlays=False,
-                                       sharp_shadows=True)
+                                       sharp_shadows=not screen)
             finally:
-                vp.plano_style = None
-                vp.style_override = None
-                vp._export_edge_px = 1
-                vp._export_profile_px = 1
+                (vp.plano_style, vp.style_override,
+                 vp._export_edge_px, vp._export_profile_px) = prev
 
         image = self._with_frame_camera(frame, run)
         if image is not None and image.hasAlphaChannel():
@@ -14045,22 +16119,32 @@ class ComposerWindow(QMainWindow):
         if image is not None:
             self.render_cache[id(frame)] = image
         self._stale.discard(id(frame))
+        self._touch_frame_sheet(frame)          # its picture in Sheets
         return image
 
     def _on_renumber(self) -> None:
         for i, comp in enumerate(self._scene().compositions):
             if comp.cajetin is not None:
-                comp.cajetin.set_field("LÁMINA", f"L-{i + 1:02d}")
+                comp.cajetin.set_field("lamina", f"L-{i + 1:02d}")
         self._mark_dirty()
         self._rebuild_canvas()
 
     def _on_export_all(self) -> None:
+        """Export all: the sheets marked for printing in the sheet
+        explorer, in its order — the same set its Export all and Print all
+        take."""
+        from core.sheet_folders import printed_sheets
+        sheets = printed_sheets(self._scene())
+        if not sheets:
+            self.statusBar().showMessage(
+                tr("No sheet is marked for printing"), 4000)
+            return
         path, _ = file_dialogs.getSaveFileName(
-            self, tr("Export all sheets (PDF)…"), "laminas.pdf",
+            self, tr("Export all sheets (PDF)…"), self.default_pdf_path(),
             "PDF (*.pdf)")
         if not path:
             return
-        troubled = self.export_all_pdf(path)
+        troubled = self.export_all_pdf(path, sheets)
         if troubled:
             self.statusBar().showMessage(
                 tr("Exported {name} — but a view would not render on {sheets}",
@@ -14240,10 +16324,20 @@ class ComposerWindow(QMainWindow):
         return n
 
     # ---- export --------------------------------------------------------------
+    def default_pdf_path(self) -> str:
+        """Where a PDF export is offered to go: named after the project,
+        beside it («Casa.igz» → «Casa.pdf»); ``sheets.pdf`` for a document
+        never saved."""
+        current = getattr(self._window, "_current_path", None)
+        if current:
+            from pathlib import Path
+            return str(Path(current).with_suffix(".pdf"))
+        return "sheets.pdf"
+
     def _on_export_pdf(self) -> None:
         self.refresh_all_frames()
         path, _ = file_dialogs.getSaveFileName(
-            self, tr("Export PDF…"), "lamina.pdf", "PDF (*.pdf)")
+            self, tr("Export PDF…"), self.default_pdf_path(), "PDF (*.pdf)")
         if not path:
             return
         self.export_pdf(path)
@@ -14319,15 +16413,28 @@ class ComposerWindow(QMainWindow):
         from PySide6.QtGui import QPageLayout, QPageSize
         from PySide6.QtPrintSupport import QPrinter
         printer = QPrinter(QPrinter.HighResolution)
-        printer.setPageSize(QPageSize(getattr(QPageSize, self.comp.paper)))
+        self._sheet_page_on(printer)
+        return printer
+
+    def _sheet_page_on(self, printer) -> None:
+        """Give *printer* the current sheet's paper and orientation."""
+        from PySide6.QtGui import QPageLayout, QPageSize
+        printer.setFullPage(True)         # the sheet carries its own margins
+        printer.setPageSize(sheet_page_size(self.comp))
         printer.setPageOrientation(QPageLayout.Landscape if self.comp.landscape
                                    else QPageLayout.Portrait)
-        printer.setFullPage(True)         # the sheet carries its own margins
-        return printer
 
     def _paint_to_printer(self, printer) -> None:
         """Paint the current sheet on *printer* (preview or real print) at
-        its resolution, in mm space like the PDF export."""
+        its resolution, in mm space like the PDF export.
+
+        The sheet's paper and orientation go on the printer again first:
+        picking another printer in the system's dialog brings that
+        printer's own defaults with it (Letter, portrait), and an A4
+        landscape sheet printed cut off. The sheet is drawn 1:1 in mm, so
+        its own page is the only one it fits — as printing several sheets
+        already does page by page."""
+        self._sheet_page_on(printer)
         painter = QPainter(printer)
         try:
             dpi = float(printer.resolution() or RENDER_DPI)
@@ -14359,12 +16466,28 @@ class ComposerWindow(QMainWindow):
         dlg.resize(1100, 800)
         dlg.exec()
 
-    def export_pdf(self, path: str) -> None:
+    def export_pdf(self, path: str, *, archival: bool = False) -> None:
         """Write the current sheet to ``path`` with exact physical page
         metrics. Every item paints through the same mm-space painters the
         canvas uses; the painter is scaled device-px-per-mm once."""
+        if archival:
+            for frame in self.comp.frames:
+                if not frame.view_key.startswith(("std:", "scene:")):
+                    raise ValueError("Delivery frames must reference a standard or saved model view")
+                if frame.style != "vectorial" or self.frame_is_perspective(frame):
+                    raise ValueError("Delivery PDF/A requires parallel vector frames")
+                if self.missing_scene(frame) is not None or frame.hidden:
+                    raise ValueError("Delivery sheet requires visible frames with existing model views")
+                self.render_frame(frame)
+                if id(frame) not in self.hlr_cache:
+                    raise ValueError("Delivery view could not be rendered")
         writer = QPdfWriter(path)
-        writer.setPageSize(QPageSize(getattr(QPageSize, self.comp.paper)))
+        if archival:
+            from PySide6.QtGui import QPagedPaintDevice
+            writer.setPdfVersion(QPagedPaintDevice.PdfVersion_A1b)
+            writer.setTitle(self.comp.name)
+            writer.setCreator("IngeTrazo")
+        writer.setPageSize(sheet_page_size(self.comp))
         if self.comp.landscape:
             writer.setPageOrientation(QPageLayout.Landscape)
         writer.setResolution(RENDER_DPI)
@@ -14374,6 +16497,12 @@ class ComposerWindow(QMainWindow):
             self._paint_sheet(painter, self.comp)
         finally:
             painter.end()
+
+        if archival:
+            del painter
+            del writer
+            from formats.pdfa import normalize_qt_metadata
+            normalize_qt_metadata(path)
 
     def export_all_pdf(self, path: str, sheets=None) -> list:
         """The atlas: every sheet of the document into ONE PDF, each on
@@ -14395,6 +16524,12 @@ class ComposerWindow(QMainWindow):
             comps = [c for c in comps if id(c) in wanted]
         writer = QPdfWriter(path)
         writer.setResolution(RENDER_DPI)
+        return self._paint_atlas(writer, comps, RENDER_DPI)
+
+    def _paint_atlas(self, device, comps, dpi) -> list:
+        """Paint ``comps`` on ``device`` (a PDF writer or a printer), one
+        page each at its own paper size and orientation. Returns the names
+        of the sheets where a frame would not render."""
         painter = None
         troubled: list = []
         try:
@@ -14412,21 +16547,61 @@ class ComposerWindow(QMainWindow):
                             troubled.append(comp.name)
                     finally:
                         self.comp = saved
-                writer.setPageSize(QPageSize(getattr(QPageSize, comp.paper)))
-                writer.setPageOrientation(
+                device.setPageSize(sheet_page_size(comp))
+                device.setPageOrientation(
                     QPageLayout.Landscape if comp.landscape
                     else QPageLayout.Portrait)
                 if painter is None:
-                    painter = QPainter(writer)
+                    painter = QPainter(device)
                 else:
-                    writer.newPage()
+                    device.newPage()
                 painter.resetTransform()
-                painter.scale(RENDER_DPI / 25.4, RENDER_DPI / 25.4)
+                painter.scale(dpi / 25.4, dpi / 25.4)
                 self._paint_sheet(painter, comp)
         finally:
             if painter is not None:
                 painter.end()
         return troubled
+
+    def print_sheets(self, sheets, parent=None, printer=None) -> bool:
+        """Print ``sheets`` — the printer dialog once, then one page per
+        sheet at its own paper size and orientation, as the PDF atlas lays
+        them out. ``printer`` skips the dialog (tests print to a PDF file).
+        Without Qt's print module it says so and points at Export all,
+        which gives the same pages. True if anything went to print."""
+        sheets = [c for c in sheets if c in self._scene().compositions]
+        if not sheets:
+            return False
+        mod = self.print_support()
+        if mod is None and printer is None:
+            QMessageBox.information(
+                parent or self, tr("Print all…"),
+                tr("This build of IngeTrazo has no printing support "
+                   "(Qt's print module is missing), so the sheets cannot "
+                   "be printed from here.\n\nExport all (PDF) gives you "
+                   "the same sheets, each at its exact paper size, ready "
+                   "to print."))
+            return False
+        if printer is None:
+            from PySide6.QtGui import QPageLayout, QPageSize
+            printer = mod.QPrinter(mod.QPrinter.HighResolution)
+            printer.setFullPage(True)     # the sheets carry their margins
+            first = sheets[0]
+            printer.setPageSize(sheet_page_size(first))
+            printer.setPageOrientation(
+                QPageLayout.Landscape if first.landscape
+                else QPageLayout.Portrait)
+            dlg = mod.QPrintDialog(printer, parent or self)
+            dlg.setWindowTitle(tr("Print all…"))
+            if not dlg.exec():                   # cancelled
+                return False
+        dpi = float(printer.resolution() or RENDER_DPI)
+        troubled = self._paint_atlas(printer, sheets, dpi)
+        if troubled:
+            self.statusBar().showMessage(
+                tr("Printed — but a view would not render on {sheets}",
+                   sheets=", ".join(troubled)), 10000)
+        return True
 
     def _set_field_context(self, comp) -> None:
         comps = list(getattr(self._scene(), "compositions", []) or [])
@@ -14435,15 +16610,35 @@ class ComposerWindow(QMainWindow):
                           path=getattr(self._window, "_current_path", None),
                           index=idx, total=len(comps))
 
-    def _paint_sheet(self, painter: QPainter, comp: Composicion) -> None:
+    def _paint_sheet(self, painter: QPainter, comp: Composicion,
+                     small=None) -> None:
         """Draw one sheet's items in mm space (painter already scaled), in
-        STACKING order (z) — the print must layer exactly like the canvas."""
+        STACKING order (z) — the print must layer exactly like the canvas.
+        ``small``: the pages' own small renders, for a frame that has no
+        render or drawing here (a page's picture only)."""
         self._set_field_context(comp)
         def paint(m) -> None:
             if isinstance(m, MarcoVista):
-                paint_frame_mm(painter, m, self.render_cache.get(id(m)),
-                               hlr=self.hlr_cache.get(id(m)),
-                               annots=self.annot_cache.get(id(m)),
+                image = self.render_cache.get(id(m))
+                hlr = self.hlr_cache.get(id(m))
+                annots = self.annot_cache.get(id(m))
+                held = (small.get(m) if small is not None
+                        and image is None and not (
+                            m.style == "vectorial" and hlr is not None)
+                        else None)
+                if held is not None:
+                    shot, shot_annots = held
+                    if shot is not None:
+                        if m.style == "vectorial":
+                            import copy
+                            m = copy.copy(m)
+                            m.style = "lineas"
+                        paint_frame_mm(painter, m, shot, annots=shot_annots,
+                                       dpi=self.THUMB_RENDER_DPI)
+                        return
+                paint_frame_mm(painter, m, image,
+                               hlr=hlr,
+                               annots=annots,
                                kinds=self.hlr_kinds.get(id(m)),
                                fills=self.hlr_fills.get(id(m)),
                                missing=self.missing_scene(m),
@@ -14461,6 +16656,8 @@ class ComposerWindow(QMainWindow):
                 paint_norte_mm(painter, m)
             elif isinstance(m, Leyenda):
                 paint_leyenda_mm(painter, m)
+            elif isinstance(m, IndiceLaminas):
+                paint_indice_mm(painter, m, *self.toc_rows(m, comp))
             elif isinstance(m, FormaItem):
                 paint_forma_mm(painter, m)
             elif isinstance(m, CotaItem):
@@ -14535,8 +16732,8 @@ class ComposerWindow(QMainWindow):
         self._act_views = views
         clean = QAction(tr("Clean screen"), self)
         clean.setStatusTip(tr(
-            "Fold away every toolbar, panel and bar so only the sheet "
-            "shows; once more brings them all back."))
+            "Fold away every toolbar and panel so only the sheet and the "
+            "status bar show; once more brings them all back."))
         clean.setShortcut(QKeySequence("Ctrl+0"))
         clean.setCheckable(True)
         clean.toggled.connect(self._toggle_clean_screen)
@@ -14566,7 +16763,8 @@ class ComposerWindow(QMainWindow):
     #: left side starts empty and folded, and opens when a tab is dragged
     #: there.
     _DEFAULT_SIDES = {"left": [],
-                      "right": ["layout", "views", "items", "props"]}
+                      "right": ["layout", "views", "scenes", "items",
+                                "props"]}
 
     def _side_tabs(self, side: str):
         return self._left_tabs if side == "left" else self._tabs
@@ -14600,8 +16798,21 @@ class ComposerWindow(QMainWindow):
                         if k in self._pages and k not in seen]
                 seen.update(keys)
                 layout[side] = keys
+            # A page younger than the saved layout goes where its factory
+            # neighbour is: Scenes (20-11) right after the Sheets page,
+            # wherever the user put that.
             for side, keys in self._DEFAULT_SIDES.items():
-                layout[side] += [k for k in keys if k not in seen]
+                for k in keys:
+                    if k in seen:
+                        continue
+                    seen.add(k)
+                    after = "views" if k == "scenes" else None
+                    home = next((sd for sd in ("left", "right")
+                                 if after in layout[sd]), side)
+                    if after is not None and after in layout[home]:
+                        layout[home].insert(layout[home].index(after) + 1, k)
+                    else:
+                        layout[home].append(k)
         for side in ("left", "right"):
             tabs = self._side_tabs(side)
             for i, key in enumerate(layout[side]):
@@ -14824,24 +17035,32 @@ class ComposerWindow(QMainWindow):
 
     def _toggle_clean_screen(self, on: bool) -> None:
         from PySide6.QtWidgets import QToolBar
+        # The status bar stays (the hint), and so do the hidden bars'
+        # and menus' shortcuts: views/clean_screen.py.
+        from views.clean_screen import keep_shortcuts_alive, release_shortcuts
         if on:
             self._clean_screen_state = self.saveState()
             self._clean_screen_panel = self._act_sidebar.isChecked()
             self._clean_screen_views = self._act_views.isChecked()
+            release_shortcuts(self, getattr(self, "_clean_screen_actions", None))
+            self._clean_screen_actions = keep_shortcuts_alive(self)
             for tb in self.findChildren(QToolBar):
                 tb.hide()
             self._panel.hide()
             self._left_panel.hide()
-            self.statusBar().hide()
+            self.statusBar().show()
             self.ruler_h.hide()
             self.ruler_v.hide()
-            self._clean_screen_exit_button().show()
+            self._clean_screen_exit_button()
+            self._clean_exit_fader.start()      # shows it, gone in 3 s
             self._place_clean_screen_exit()
             self._sidebar_handle.hide()
         else:
-            btn = getattr(self, "_clean_exit_btn", None)
-            if btn is not None:
-                btn.hide()
+            fader = getattr(self, "_clean_exit_fader", None)
+            if fader is not None:
+                fader.stop()                    # hides the button too
+            release_shortcuts(self, getattr(self, "_clean_screen_actions", None))
+            self._clean_screen_actions = []
             state = getattr(self, "_clean_screen_state", None)
             if state is not None:
                 self.restoreState(state)
@@ -14874,6 +17093,10 @@ class ComposerWindow(QMainWindow):
         btn.clicked.connect(lambda: self._act_clean_screen.setChecked(False))
         btn.hide()
         self._clean_exit_btn = btn
+        # Goes after a few seconds, back with the mouse near its corner.
+        from views.clean_screen import ExitButtonFader
+        self._clean_exit_fader = ExitButtonFader(btn, self._view)
+        self._clean_exit_fader.shown.connect(self._place_clean_screen_exit)
         self._view.installEventFilter(self)
         return btn
 
@@ -14952,10 +17175,13 @@ class SceneThumbnailer:
     render_frame = ComposerWindow.render_frame
     scene_thumbnail = ComposerWindow.scene_thumbnail
     forget_thumbnails = ComposerWindow.forget_thumbnails
+    screen_frame = ComposerWindow.screen_frame
+    _SCREEN_FRAME_H_MM = ComposerWindow._SCREEN_FRAME_H_MM
     missing_scene = ComposerWindow.missing_scene
     frame_is_perspective = ComposerWindow.frame_is_perspective
     _with_frame_camera = ComposerWindow._with_frame_camera
     _scene = ComposerWindow._scene
+    comp = None            # no open sheet: read by the borrowed render_frame
 
     def __init__(self, window) -> None:
         self._window = window
@@ -14967,5 +17193,22 @@ class SceneThumbnailer:
     def compute_annotations(self, frame):
         return []                     # a list picture carries no paper text
 
+    def _touch_frame_sheet(self, frame) -> None:
+        """No Sheets panel here either (see :meth:`_touch_sheet_page`)."""
+
+    def _touch_sheet_page(self, comp) -> None:
+        """No Sheets panel here: the borrowed ``render_frame`` tells the
+        composer's panel that a sheet's picture changed (19-11), and this
+        list picture has neither the panel nor a sheet to tell."""
+
     def compute_hlr(self, frame):
         return None                   # pictures are shaded, never vector
+
+    def _own_view_bump(self, scene) -> None:
+        """The borrowed ``_with_frame_camera`` bumps the view when a scene
+        hides objects, through the composer's own counting (19-11). There
+        is no composer here to count it: a plain view bump. Without it the
+        picture raised half way, the live view kept the scene's hidden
+        objects in its caches and the sheets drew a detail scene's objects
+        (Marco, final plaza, 20-11)."""
+        getattr(scene, "bump_shown", scene.bump_view)()

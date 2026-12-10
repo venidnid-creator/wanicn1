@@ -64,6 +64,7 @@ def _customised(path):
     st.setValue("new_document/scale_figure", "0")
     st.setValue("nav/invert_wheel", "1")
     st.setValue("nav/invert_orbit_y", "1")
+    st.setValue("nav/free_orbit", "1")
     st.setValue("walk/look_sensitivity", 80)
     st.setValue("display/msaa", 0)
     st.setValue("import/obj_unit", "ft")
@@ -133,6 +134,7 @@ def test_restore_puts_every_control_back_to_its_default(settings_file):
     assert dlg._scale_figure.isChecked()
     assert not dlg._invert.isChecked()
     assert not dlg._invert_orbit.isChecked()
+    assert not dlg._free_orbit.isChecked()
     assert dlg._look_sens.value() == 25
     assert dlg._cursor_style.currentData() == "tool"
     assert dlg._msaa.currentData() == 4
@@ -205,3 +207,16 @@ def test_the_button_asks_first(settings_file, monkeypatch):
                         lambda *a, **k: QMessageBox.Ok)
     dlg._defaults_btn.click()
     assert dlg._obj_unit.currentData() == "m"
+
+
+def test_every_3d_mouse_action_has_its_own_label(settings_file):
+    """PR #1406 added Orbit Z to ndof.ACTIONS: each entry of a 3D mouse axis
+    list must carry its own name, or "Disabled" lands on Orbit Z."""
+    from core.ndof import ACTIONS
+    dlg = PreferencesDialog(_Win())
+    action, _invert, _speed = next(iter(dlg._ndof_axes.values()))
+    keys = [action.itemData(i) for i in range(action.count())]
+    texts = [action.itemText(i) for i in range(action.count())]
+    assert keys == list(ACTIONS)
+    assert texts[keys.index("disabled")] == "Disabled"
+    assert texts[keys.index("orbit_z")] == "Orbit Z"

@@ -15,20 +15,55 @@ Model units are METRES; composer units are MILLIMETRES of paper.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
 from core.i18n import current_language
 from core.i18n import tr as _tr
 
-#: ISO 216 portrait sizes, mm (width, height).
+#: Portrait paper sizes, mm (width, height): ISO 216, then the US ANSI
+#: (engineering) and ARCH (architectural) series (#1799, #1479).
 PAPER_SIZES_MM = {
     "A4": (210.0, 297.0),
     "A3": (297.0, 420.0),
     "A2": (420.0, 594.0),
     "A1": (594.0, 841.0),
     "A0": (841.0, 1189.0),
+    "ANSI A": (215.9, 279.4),          # 8½ × 11 in (Letter)
+    "ANSI B": (279.4, 431.8),          # 11 × 17 in (Tabloid)
+    "ANSI C": (431.8, 558.8),          # 17 × 22 in
+    "ANSI D": (558.8, 863.6),          # 22 × 34 in
+    "ANSI E": (863.6, 1117.6),         # 34 × 44 in
+    "ARCH A": (228.6, 304.8),          # 9 × 12 in
+    "ARCH B": (304.8, 457.2),          # 12 × 18 in
+    "ARCH C": (457.2, 609.6),          # 18 × 24 in
+    "ARCH D": (609.6, 914.4),          # 24 × 36 in
+    "ARCH E": (914.4, 1219.2),         # 36 × 48 in
 }
+
+#: The paper of a sheet sized by hand: its own width × height in mm
+#: (``Composicion.paper_w_mm`` / ``paper_h_mm``).
+CUSTOM_PAPER = "custom"
+
+#: The papers every IngeTrazo up to 0.6.4.2 knows. The .igz writes one of
+#: these under ``"paper"`` whatever the sheet uses — those versions look the
+#: name up and fail on any other — and the real paper apart, under
+#: ``"paper_size"``, which they ignore.
+LEGACY_PAPERS = ("A4", "A3", "A2", "A1", "A0")
+
+#: Bounds of a hand-sized paper, mm (a business card to a 5 m plotter roll).
+CUSTOM_PAPER_MIN_MM = 20.0
+CUSTOM_PAPER_MAX_MM = 5000.0
+
+
+def nearest_legacy_paper(w_mm: float, h_mm: float) -> str:
+    """The ISO paper an older IngeTrazo opens a sheet of ``w × h`` mm on:
+    the one closest in size, whatever the orientation."""
+    a, b = sorted((float(w_mm), float(h_mm)))
+    return min(LEGACY_PAPERS,
+               key=lambda k: abs(PAPER_SIZES_MM[k][0] - a)
+               + abs(PAPER_SIZES_MM[k][1] - b))
 
 #: Scales offered in the UI; any positive N is legal.
 #: The scale list, as DENOMINATORS of 1:N. Below 1 they are enlargements:
@@ -37,6 +72,40 @@ PAPER_SIZES_MM = {
 #: ampliación… no la tienes en la lista» (Rafael, 34:00).
 COMMON_SCALES = (0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 25,
                  50, 100, 200, 250, 500, 1000, 2000)
+
+
+#: Imperial architectural and engineering scales, ``(label, 1:N)``: the
+#: drawing's inches on paper to the model's feet (#1799, #1479).
+IMPERIAL_SCALES = (
+    ('1/16" = 1\'-0"', 192.0), ('3/32" = 1\'-0"', 128.0),
+    ('1/8" = 1\'-0"', 96.0), ('3/16" = 1\'-0"', 64.0),
+    ('1/4" = 1\'-0"', 48.0), ('3/8" = 1\'-0"', 32.0),
+    ('1/2" = 1\'-0"', 24.0), ('3/4" = 1\'-0"', 16.0),
+    ('1" = 1\'-0"', 12.0), ('1 1/2" = 1\'-0"', 8.0),
+    ('3" = 1\'-0"', 4.0),
+    ('1" = 10\'', 120.0), ('1" = 20\'', 240.0), ('1" = 30\'', 360.0),
+    ('1" = 40\'', 480.0), ('1" = 50\'', 600.0), ('1" = 100\'', 1200.0),
+)
+
+_IMPERIAL_RE = re.compile(
+    r"""^\s*(?P<paper>[\d./ ]+?)\s*(?:"|''|in)\s*=\s*"""
+    r"""(?P<ft>\d+(?:\.\d+)?)\s*(?:'|ft)\s*"""
+    r"""(?:-?\s*(?P<inch>[\d./ ]+?)\s*(?:"|''|in))?\s*$""")
+
+
+def _inches(text: str) -> float:
+    """``1 1/2`` → 1.5, ``3/4`` → 0.75, ``2`` → 2.0; ValueError if not."""
+    total = 0.0
+    parts = text.split()
+    if not parts:
+        raise ValueError(text)
+    for part in parts:
+        if "/" in part:
+            a, _, b = part.partition("/")
+            total += float(a) / float(b)
+        else:
+            total += float(part)
+    return total
 
 
 def format_scale(n: float) -> str:
@@ -59,8 +128,29 @@ def format_scale(n: float) -> str:
 def parse_scale(text: str, default: float = 100.0) -> float:
     """The denominator a typed scale means. ``1:50`` → 50, ``10:1`` → 0.1,
     ``50`` → 50. Reading only what follows the colon turned a typed
-    ``10:1`` into 1:1 — silently, on a technical drawing."""
-    s = str(text or "").strip().replace(",", ".")
+    ``10:1`` into 1:1 — silently, on a technical drawing.
+
+    Imperial scales read too: ``1/4" = 1'-0"`` → 48, ``1" = 20'`` → 240;
+    so does a list entry that carries its ratio, ``… (1:48)``."""
+    s = str(text or "").strip()
+    m = re.search(r"\(([^()]*)\)\s*$", s)
+    if m:
+        inner = parse_scale(m.group(1), -1.0)
+        if inner > 0:
+            return inner
+        s = s[:m.start()].strip()
+    m = _IMPERIAL_RE.match(s.replace("”", '"').replace("’", "'"))
+    if m:
+        try:
+            paper_in = _inches(m.group("paper"))
+            real_in = float(m.group("ft")) * 12.0 + (
+                _inches(m.group("inch")) if m.group("inch") else 0.0)
+        except (ValueError, ZeroDivisionError):
+            return default
+        if paper_in <= 0 or real_in <= 0:
+            return default
+        return real_in / paper_in
+    s = s.replace(",", ".")
     if ":" in s:
         left, _, right = s.partition(":")
         try:
@@ -284,9 +374,10 @@ class MarcoVista:
     #: points, anchored cotas, section marks, the DXF) turns with it.
     rot_deg: float = 0.0
     #: Draw the model's own dimensions and leader texts in the frame
-    #: (the model's own annotations). Opt-in per frame; their layers decide
-    #: per scene which ones.
-    annotations: bool = False
+    #: (the model's own annotations). On for new frames since 0.6.5; a
+    #: saved frame keeps its own value (one saved without the key, from
+    #: before the option, loads off). Their layers decide per scene which.
+    annotations: bool = True
     annot_text_mm: float = 2.8             # their text height on paper
     #: Section marks: the trace of every section plane of the model that
     #: cuts across this view, drawn as the cut line with arrows toward the
@@ -391,6 +482,10 @@ class TextoItem:
     #: Hidden from the sheet — not drawn, not printed, not picked;
     #: shown again from the Items list's eye (QGIS; Marco, 26-09).
     hidden: bool = False
+    #: The box's height when dragged taller by its corner (#1770); 0: as
+    #: tall as its words. Never shorter than its words either way. Last,
+    #: so a block built field by field in order keeps its meaning.
+    h_mm: float = 0.0
 
 
 @dataclass
@@ -477,24 +572,56 @@ class Cajetin:
                    "label_mm", "border_mm", "line_mm")
 
     #: (label, field-name) legacy rows — the pre-editable schema, kept to
-    #: migrate old documents into ``campos``.
+    #: migrate old documents into ``campos``; the labels are the Spanish
+    #: ones those documents were written with.
     FIELDS = (("PROYECTO", "proyecto"), ("AUTOR", "autor"),
               ("FECHA", "fecha"), ("ESCALA", "escala"),
               ("LÁMINA", "lamina"))
+    #: Each field's label as a NEW title block shows it — the English
+    #: source, translated into the interface's language when the title
+    #: block is made. A label the user typed, or one a document was saved
+    #: with, stays as it is: the rows are the sheet's own text.
+    FIELD_LABELS = {"proyecto": "PROJECT", "autor": "AUTHOR",
+                    "fecha": "DATE", "escala": "SCALE", "lamina": "SHEET"}
 
     def __post_init__(self) -> None:
         if not self.campos:
-            self.campos = [[label, getattr(self, attr)]
-                           for label, attr in self.FIELDS]
+            self.campos = self.default_rows()
+
+    def default_rows(self) -> list:
+        """The rows a new title block starts with, labelled in the
+        interface's language."""
+        return [[_tr(self.FIELD_LABELS[attr]), getattr(self, attr)]
+                for _label, attr in self.FIELDS]
+
+    @classmethod
+    def field_labels(cls, key: str) -> set:
+        """Every spelling a row of field ``key`` (``fecha``, ``escala``,
+        ``lamina``…) may carry, upper-cased: the Spanish one of older
+        documents, the English source and the interface's translation."""
+        legacy = next((label for label, attr in cls.FIELDS if attr == key),
+                      key)
+        source = cls.FIELD_LABELS.get(key, key)
+        return {s.strip().upper() for s in (legacy, source, _tr(source))}
 
     def set_field(self, label: str, value: str) -> None:
-        """Set the first row whose label matches (case-insensitive); add
-        the row if the title block does not have it yet."""
+        """Set the first row of field ``label`` — a field key (``fecha``,
+        ``escala``, ``lamina``…) matches that field's label in Spanish, in
+        English or in the interface's language; anything else matches a
+        row's label as written (case-insensitive). The row is added, with
+        the label in the interface's language, if the title block does not
+        have it yet."""
+        key = label if label in self.FIELD_LABELS else next(
+            (attr for legacy, attr in self.FIELDS
+             if legacy == label.strip().upper()), None)
+        wanted = (self.field_labels(key) if key is not None
+                  else {label.strip().upper()})
         for row in self.campos:
-            if str(row[0]).strip().upper() == label.strip().upper():
+            if str(row[0]).strip().upper() in wanted:
                 row[1] = value
                 return
-        self.campos.append([label, value])
+        self.campos.append([_tr(self.FIELD_LABELS[key]) if key is not None
+                            else label, value])
 
     def look(self) -> dict:
         return {k: getattr(self, k) for k in self.LOOK_FIELDS}
@@ -571,6 +698,15 @@ class BarraEscala:
     #: Hidden from the sheet — not drawn, not printed, not picked;
     #: shown again from the Items list's eye (QGIS; Marco, 26-09).
     hidden: bool = False
+    #: A fill behind it, so it still reads over an orthophoto or a busy
+    #: plan (Marco, 19-11: «barra de escala gráfica como brújula cuando la
+    #: pongo sobre un mapa como que se pierde, por lo que debería poder
+    #: configurarse su fondo de algún color como blanco u otro»). "" = none,
+    #: the look it always had; else a colour, its opacity (0..1) and how far
+    #: past the drawing it reaches (mm).
+    bg_color: str = ""
+    bg_opacity: float = 1.0
+    bg_margin_mm: float = 1.0
 
     def segment_m(self) -> float:
         """A round model length per segment so the whole bar prints close
@@ -624,6 +760,15 @@ class FlechaNorte:
     #: Hidden from the sheet — not drawn, not printed, not picked;
     #: shown again from the Items list's eye (QGIS; Marco, 26-09).
     hidden: bool = False
+    #: A fill behind it, so it still reads over an orthophoto or a busy
+    #: plan (Marco, 19-11: «barra de escala gráfica como brújula cuando la
+    #: pongo sobre un mapa como que se pierde, por lo que debería poder
+    #: configurarse su fondo de algún color como blanco u otro»). "" = none,
+    #: the look it always had; else a colour, its opacity (0..1) and how far
+    #: past the drawing it reaches (mm).
+    bg_color: str = ""
+    bg_opacity: float = 1.0
+    bg_margin_mm: float = 1.0
 
     @property
     def w_mm(self) -> float:
@@ -676,12 +821,27 @@ class Leyenda:
     x_mm: float = 20.0
     y_mm: float = 20.0
     w_mm: float = 55.0
-    title: str = "LEYENDA"
+    # In the interface's language when the item is made; a saved sheet
+    # keeps the text it was written with.
+    title: str = field(default_factory=lambda: _tr("LEGEND"))
     rows: list = field(default_factory=list)
     #: Each row's swatch, snapshotted with the rows: ``{name: {"color":
     #: [r, g, b], "linetype": str}}`` (core.layers). A row without one
     #: keeps the plain grey box older legends drew.
     swatches: dict = field(default_factory=dict)
+    #: The rows as the user edited them on the sheet, QGIS-style (Marco,
+    #: 19-11: «debería poder editar cada capa en lámina cambiando el
+    #: nombre, color del layer y cosas así, como agregar otras capas o
+    #: líneas en leyenda»): a list of ``{"label", "layer", "color",
+    #: "symbol", "linetype", "edited", …swatch keys}`` (see
+    #: :func:`legend_entries`). ``None`` = never edited: the rows are
+    #: ``rows`` + ``swatches``, exactly as older legends drew them. Only the
+    #: legend changes — the model's layers stay as they are.
+    entries: Optional[list] = None
+    #: The box's fill. Legends were always white; "" leaves the box clear.
+    bg_color: str = "#ffffff"
+    bg_opacity: float = 1.0
+    bg_margin_mm: float = 0.0
     z: float = 0.0            # stacking order on the page (higher = on top)
     locked: bool = False         # locked: shown but not movable/resizable
     group_id: str = ""            # sheet group (Ctrl+G); "" = ungrouped
@@ -694,7 +854,242 @@ class Leyenda:
 
     @property
     def h_mm(self) -> float:
-        return 7.5 + 5.5 * max(len(self.rows), 1)
+        n = len(self.rows) if self.entries is None else len(self.entries)
+        return 7.5 + 5.5 * max(n, 1)
+
+
+#: How a legend row's sample is drawn. "" = as the layer's own: a box in
+#: its colour, its hatch, its line type across — what every legend drew
+#: before rows could be edited.
+LEGEND_SYMBOLS = ("", "line", "fill", "line_fill")
+
+
+def legend_entries(le: "Leyenda") -> list:
+    """The rows a legend shows, as entry records. A legend never edited
+    builds them from its ``rows`` + ``swatches`` snapshot — fresh copies, so
+    an edit made on them never reaches the stored legend by accident."""
+    import copy
+    if le.entries is not None:
+        return copy.deepcopy(list(le.entries))
+    out = []
+    for name in le.rows:
+        e = copy.deepcopy(dict((le.swatches or {}).get(name) or {}))
+        e["label"] = name
+        e["layer"] = name
+        out.append(e)
+    return out
+
+
+def layer_legend_entry(name: str, swatches: dict) -> dict:
+    """The entry of model layer ``name`` from a ``legend_rows`` snapshot."""
+    import copy
+    e = copy.deepcopy(dict((swatches or {}).get(name) or {}))
+    e["label"] = name
+    e["layer"] = name
+    return e
+
+
+def free_legend_entry(label: str) -> dict:
+    """A row of the legend's own, tied to no layer (a property limit, a
+    planned road…): a dark continuous line until the user styles it."""
+    return {"label": label, "layer": "", "color": [0.118, 0.141, 0.173],
+            "symbol": "line", "linetype": "continuous", "edited": True}
+
+
+def refreshed_legend_entries(entries: list, rows: list,
+                             swatches: dict) -> list:
+    """«Refresh layers» over an edited legend: what the user did stays.
+
+    - a row the user edited or added by hand (``edited``) and a free row
+      are kept exactly as they are, in their place;
+    - an untouched layer row takes the layer's current colour and line
+      type, and goes away when the layer is no longer shown or printed;
+    - the model's visible layers the legend does not list yet are added at
+      the end, in the model's order."""
+    import copy
+    out, listed = [], set()
+    shown = set(rows)
+    for e in entries:
+        layer = e.get("layer", "") or ""
+        if layer:
+            listed.add(layer)
+        if not layer or e.get("edited"):
+            out.append(copy.deepcopy(e))
+        elif layer in shown:
+            out.append(layer_legend_entry(layer, swatches))
+    for name in rows:
+        if name not in listed:
+            out.append(layer_legend_entry(name, swatches))
+    return out
+
+
+@dataclass
+class IndiceLaminas:
+    """A table of contents of the document's sheets (issue #1409): one row
+    per sheet — its name, a leader and its sheet number — read LIVE from
+    the document every time it is drawn, so renaming, adding or reordering
+    sheets never leaves a stale index on paper.
+
+    A long index is split over several sheets the way a drawing set does
+    it: ``per_page`` rows on each element (0 = all of them) and ``page``
+    says which slice this element shows — put one element on sheet 1 with
+    page 1, another on sheet 2 with page 2, and so on.
+
+    ``layout`` = ``"tree"`` lists the sheets under their folders, indented
+    by depth: the sheet browser's folders (PR #932), read through
+    :func:`sheet_folder`; a document without folders lists flat."""
+
+    x_mm: float = 20.0
+    y_mm: float = 20.0
+    w_mm: float = 90.0
+    title: str = ""
+    show_title: bool = True
+    size_pt: float = 9.0
+    #: What fills the gap between a sheet's name and its number.
+    leader: str = "dots"          # dots | line | none
+    show_numbers: bool = True
+    layout: str = "flat"          # flat | tree (by sheet folder)
+    #: Rows on this element; 0 = every sheet on one element.
+    per_page: int = 0
+    #: Which slice of ``per_page`` rows this element shows, from 1.
+    page: int = 1
+    #: List the sheet the index itself sits on.
+    include_self: bool = True
+    border: bool = True
+    z: float = 0.0            # stacking order on the page (higher = on top)
+    locked: bool = False         # locked: shown but not movable/resizable
+    group_id: str = ""            # sheet group (Ctrl+G); "" = ungrouped
+    #: The name the user gave it in the Items list (issue #93); "" =
+    #: the automatic one (its kind and what it shows).
+    list_name: str = ""
+    #: Hidden from the sheet — not drawn, not printed, not picked;
+    #: shown again from the Items list's eye (QGIS; Marco, 26-09).
+    hidden: bool = False
+
+    # Row geometry, in multiples of the text height.
+    PAD_MM = 2.0
+    ROW_FACTOR = 1.6
+    TITLE_FACTOR = 1.15 * 1.6
+
+    def text_mm(self) -> float:
+        return max(0.5, float(self.size_pt)) * PT_TO_MM
+
+    def row_mm(self) -> float:
+        return self.text_mm() * self.ROW_FACTOR
+
+    def title_mm(self) -> float:
+        return self.text_mm() * self.TITLE_FACTOR if self.show_title else 0.0
+
+    def height_mm(self, n_rows: int) -> float:
+        """The box for ``n_rows`` rows: it grows with the index, like the
+        layer legend does. A paged element keeps the height of a FULL page
+        so the slices on every sheet line up."""
+        if self.per_page > 0:
+            n_rows = max(n_rows, self.per_page)
+        return (2 * self.PAD_MM + self.title_mm()
+                + self.row_mm() * max(n_rows, 1))
+
+
+@dataclass(frozen=True)
+class TocEntry:
+    """One row of a sheet index: a sheet, or (tree layout) a folder."""
+
+    label: str
+    number: str = ""              # the sheet number; "" for a folder
+    level: int = 0                # indentation depth
+    folder: bool = False
+    current: bool = False         # the sheet the index sits on
+
+
+def sheet_folder(comp, folders=None) -> tuple:
+    """The folder path of a sheet as a tuple of names, ``()`` at the top.
+
+    The one place the index reads folders from. Since the sheet browser
+    (PR #932, merged with this one on 19-11) a sheet names its folder by
+    ``folder_id`` among the document's ``sheet_folders`` — pass those as
+    ``folders`` and the path is read up their parents. Without them, a
+    ``folder`` attribute (a ``"A/B"`` path or a list of names) still
+    works, as this PR first proposed."""
+    fid = getattr(comp, "folder_id", None)
+    if fid is not None and folders:
+        by_id = {getattr(f, "id", None): f for f in folders}
+        names: list = []
+        seen: set = set()
+        while fid is not None and fid in by_id and fid not in seen:
+            seen.add(fid)
+            f = by_id[fid]
+            names.append(str(f.name))
+            fid = getattr(f, "parent_id", None)
+        return tuple(n.strip() for n in reversed(names) if n.strip())
+    raw = getattr(comp, "folder", None) or ()
+    parts = (raw if isinstance(raw, (list, tuple))
+             else str(raw).replace("\\", "/").split("/"))
+    return tuple(str(p).strip() for p in parts if str(p).strip())
+
+
+def toc_entries(comps, toc: IndiceLaminas, here=None, folders=None) -> list:
+    """Every row of index *toc* over the sheets *comps* (the document's
+    order), *here* being the sheet the index sits on. Sheet numbers are
+    the sheets' positions — what ``{hoja}`` prints on each of them.
+    ``folders``: the document's ``sheet_folders``, for the By folder
+    layout (:func:`sheet_folder`)."""
+    comps = list(comps or [])
+
+    def path_of(c):
+        return sheet_folder(c, folders)
+    rows = [(i, c) for i, c in enumerate(comps)
+            if toc.include_self or c is not here]
+    if toc.layout != "tree":
+        return [TocEntry(c.name, str(i + 1), 0, False, c is here)
+                for i, c in rows]
+    # By folder: sheets at the top first, then each folder in the order
+    # its first sheet appears, sub-folders inside it; the document's order
+    # within a folder. A folder heading is written when its branch opens.
+    first: dict = {}
+    for _i, c in rows:
+        path = path_of(c)
+        for k in range(1, len(path) + 1):
+            first.setdefault(path[:k], len(first))
+    rows.sort(key=lambda r: tuple(first[path_of(r[1])[:k]]
+                                  for k in range(1, len(path_of(r[1])) + 1)))
+    out: list = []
+    open_path: tuple = ()
+    for i, c in rows:
+        path = path_of(c)
+        same = 0
+        while (same < min(len(path), len(open_path))
+               and path[same] == open_path[same]):
+            same += 1
+        for depth in range(same, len(path)):
+            out.append(TocEntry(path[depth], "", depth, True))
+        open_path = path
+        out.append(TocEntry(c.name, str(i + 1), len(path), False, c is here))
+    return out
+
+
+def toc_page_count(n_entries: int, per_page: int) -> int:
+    if per_page <= 0:
+        return 1
+    return max(1, math.ceil(n_entries / per_page))
+
+
+def toc_slice(entries: list, toc: IndiceLaminas) -> tuple:
+    """``(rows, page, pages)``: the rows element *toc* shows, the page it
+    shows and how many pages the index takes.
+
+    A page past the end shows NO rows (it is not clamped to the last
+    page): an element set to page 3 of an index that only fills two
+    stays empty, and starts listing sheets by itself once the document
+    grows enough to need a third page. Clamping repeated the last slice,
+    so two sheets printed the same rows."""
+    pages = toc_page_count(len(entries), toc.per_page)
+    if toc.per_page <= 0:
+        return list(entries), 1, pages
+    page = max(1, int(toc.page or 1))
+    if page > pages:
+        return [], page, pages
+    start = (page - 1) * toc.per_page
+    return list(entries[start:start + toc.per_page]), page, pages
 
 
 @dataclass
@@ -747,7 +1142,7 @@ class EtiquetaItem:
     w_mm: float = 50.0
     ax_mm: float = -20.0         # the pointed-at spot, relative to the block
     ay_mm: float = 15.0
-    text: str = "Texto"
+    text: str = field(default_factory=lambda: _tr("Text"))
     size_pt: float = 11.0
     bold: bool = False
     italic: bool = False
@@ -819,7 +1214,9 @@ class NivelItem:
     ax_mm: float = 0.0           # the model point, relative to the apex
     ay_mm: float = 0.0           # (a thin leader joins them when apart)
     symbol: str = "triangle"     # triangle | circle
-    text: str = "N.P.T. {z}"     # {z} = the signed level
+    # {z} = the signed level; «FFL» (finished floor level) is «N.P.T.»
+    # in Spanish — in the interface's language when the item is made.
+    text: str = field(default_factory=lambda: _tr("FFL {z}"))
     z_m: float = 0.0             # the level when free (metres)
     datum_m: float = 0.0         # the project's ±0.00, in model metres
     units: str = "m"             # how {z} reads; "" / missing stays metres
@@ -1345,13 +1742,22 @@ class CotaRadialItem:
         return self.auto_label()
 
 
-@dataclass
+@dataclass(eq=False)
 class Composicion:
-    """One sheet: a page plus its items."""
+    """One sheet: a page plus its items.
 
-    name: str = "Lámina 1"
+    A sheet is itself, not its content (``eq=False``: ``==``, ``in`` and
+    ``index`` compare identity): two copies of one sheet — pasted twice,
+    Ctrl+D twice — are equal field by field, and as equals Delete took
+    both, F2 renamed the other one and a drag moved the two (20-11)."""
+
+    name: str = field(default_factory=lambda: _tr("Sheet {n}", n=1))
     paper: str = "A4"
     landscape: bool = True
+    #: The size of a ``paper == CUSTOM_PAPER`` sheet, PORTRAIT like the
+    #: table (short side first); ``landscape`` turns it as any other paper.
+    paper_w_mm: float = 0.0
+    paper_h_mm: float = 0.0
     margin_mm: float = 10.0
     frames: list = field(default_factory=list)
     texts: list = field(default_factory=list)
@@ -1367,6 +1773,8 @@ class Composicion:
     perfiles: list = field(default_factory=list)
     niveles: list = field(default_factory=list)
     llamadas: list = field(default_factory=list)
+    #: Tables of contents of the document's sheets (issue #1409).
+    indices: list = field(default_factory=list)
     cajetin: Optional[Cajetin] = None
     #: Sheet border drawn on the margin rectangle: width, colour, rounded
     #: corners and line type (single | double | dashed).
@@ -1381,10 +1789,36 @@ class Composicion:
     # implementar eso en composición»).
     guides_v: list = field(default_factory=list)
     guides_h: list = field(default_factory=list)
+    #: The sheet explorer's folder this sheet sits in (``None``: the top;
+    #: see :mod:`core.sheet_folders`).
+    folder_id: Optional[str] = None
+    #: Whether Print all and Export all take this sheet.
+    print_in_all: bool = True
+
+    def paper_size_mm(self) -> tuple[float, float]:
+        """The paper, portrait (before ``landscape`` turns it). A name this
+        version does not know reads as A4 instead of failing."""
+        if self.paper == CUSTOM_PAPER:
+            w, h = float(self.paper_w_mm or 0.0), float(self.paper_h_mm or 0.0)
+            if w > 0.0 and h > 0.0:
+                return w, h
+        return PAPER_SIZES_MM.get(self.paper, PAPER_SIZES_MM["A4"])
 
     def page_size_mm(self) -> tuple[float, float]:
-        w, h = PAPER_SIZES_MM[self.paper]
+        w, h = self.paper_size_mm()
         return (h, w) if self.landscape else (w, h)
+
+    def set_custom_page_mm(self, width: float, height: float) -> None:
+        """Make this a hand-sized sheet of ``width × height`` mm as it lies
+        on the screen: the wider side across sets ``landscape``, so an older
+        IngeTrazo, which only reads ``landscape`` and an ISO name, still
+        opens it the right way round."""
+        lo, hi = CUSTOM_PAPER_MIN_MM, CUSTOM_PAPER_MAX_MM
+        width = min(hi, max(lo, float(width)))
+        height = min(hi, max(lo, float(height)))
+        self.paper = CUSTOM_PAPER
+        self.landscape = width > height
+        self.paper_w_mm, self.paper_h_mm = sorted((width, height))
 
     def default_frame(self) -> MarcoVista:
         """A frame filling the page inside the margins (the C1 starter)."""
@@ -1409,7 +1843,7 @@ class Composicion:
                + list(self.cotas_ang) + list(self.cotas_rad)
                + list(self.etiquetas)
                + list(self.perfiles) + list(self.niveles)
-               + list(self.llamadas))
+               + list(self.llamadas) + list(self.indices))
         if self.cajetin is not None:
             out.append(self.cajetin)
         return out
@@ -1420,13 +1854,27 @@ class Composicion:
         d = {"name": self.name, "paper": self.paper,
              "landscape": self.landscape, "margin_mm": self.margin_mm,
              "frames": [asdict(f) for f in self.frames]}
+        if self.paper not in LEGACY_PAPERS:
+            # ANSI, ARCH or a hand-sized paper: 0.6.4.2 and older read
+            # ``paper`` straight into their ISO table, so they get the
+            # nearest ISO size there and the real paper goes apart.
+            w, h = self.paper_size_mm()
+            d["paper"] = nearest_legacy_paper(w, h)
+            d["paper_size"] = {
+                "name": (self.paper if self.paper in PAPER_SIZES_MM
+                         else CUSTOM_PAPER),
+                "w_mm": round(w, 3), "h_mm": round(h, 3)}
         if self.border:
             d["border"] = {"on": True, "mm": self.border_mm,
                            "color": self.border_color,
                            "radius_mm": self.border_radius_mm,
                            "style": self.border_style}
         if self.texts:
-            d["texts"] = [asdict(t) for t in self.texts]
+            # h_mm only when the box was dragged taller (#1770): a document
+            # without one saves byte for byte as before.
+            d["texts"] = [{k: v for k, v in asdict(t).items()
+                           if k != "h_mm" or v}
+                          for t in self.texts]
         if self.images:
             d["images"] = [asdict(i) for i in self.images]
         if self.scalebars:
@@ -1438,7 +1886,8 @@ class Composicion:
                          ("etiquetas", self.etiquetas),
                          ("perfiles", self.perfiles),
                          ("niveles", self.niveles),
-                         ("llamadas", self.llamadas)):
+                         ("llamadas", self.llamadas),
+                         ("indices", self.indices)):
             if lst:
                 d[key] = [asdict(it) for it in lst]
         if self.cajetin is not None:
@@ -1446,6 +1895,12 @@ class Composicion:
         if self.guides_v or self.guides_h:
             d["guides"] = {"v": [float(x) for x in self.guides_v],
                            "h": [float(y) for y in self.guides_h]}
+        # Only when not the default, so a sheet outside any folder and in
+        # Print all saves exactly as before.
+        if self.folder_id is not None:
+            d["folder_id"] = self.folder_id
+        if not self.print_in_all:
+            d["print_in_all"] = False
         return d
 
     @classmethod
@@ -1453,10 +1908,11 @@ class Composicion:
         """Rebuild a sheet from its .igz record. Keys this version does not
         know (a sheet saved by a newer IngeTrazo) are dropped, not fatal:
         the model must open whatever the sheets carry."""
-        c = cls(name=d.get("name", "Lámina 1"),
+        c = cls(name=d.get("name") or _tr("Sheet {n}", n=1),
                 paper=d.get("paper", "A4"),
                 landscape=bool(d.get("landscape", True)),
                 margin_mm=float(d.get("margin_mm", 10.0)))
+        _load_paper(c, d)
         b = d.get("border")
         if isinstance(b, dict) and b.get("on"):
             c.border = True
@@ -1477,6 +1933,7 @@ class Composicion:
         c.perfiles = _items(PerfilTerreno, d.get("perfiles"))
         c.niveles = _items(NivelItem, d.get("niveles"))
         c.llamadas = _items(LlamadaItem, d.get("llamadas"))
+        c.indices = _items(IndiceLaminas, d.get("indices"))
         c.cotas = _items(CotaItem, d.get("cotas"))
         if isinstance(d.get("cajetin"), dict):
             c.cajetin = _build(Cajetin, d["cajetin"])
@@ -1484,8 +1941,36 @@ class Composicion:
         if isinstance(g, dict):
             c.guides_v = [float(x) for x in (g.get("v") or [])]
             c.guides_h = [float(y) for y in (g.get("h") or [])]
+        fid = d.get("folder_id")
+        c.folder_id = str(fid) if fid is not None else None
+        c.print_in_all = bool(d.get("print_in_all", True))
         _migrate_fixed_scale_labels(c)
         return c
+
+
+def _load_paper(c: "Composicion", d: dict) -> None:
+    """The sheet's paper from its record: ``paper_size`` when there is one
+    (ANSI, ARCH, hand-sized), else the ISO name under ``paper``. A name
+    nobody knows and no usable size fall back to the ``paper`` given, then
+    to A4 — the sheet opens on some paper rather than not at all."""
+    ps = d.get("paper_size")
+    if isinstance(ps, dict):
+        name = ps.get("name")
+        if isinstance(name, str) and name in PAPER_SIZES_MM:
+            c.paper = name
+            return
+        try:
+            w, h = float(ps.get("w_mm", 0)), float(ps.get("h_mm", 0))
+        except (TypeError, ValueError):
+            w = h = 0.0
+        if w > 0.0 and h > 0.0 and math.isfinite(w) and math.isfinite(h):
+            c.paper = CUSTOM_PAPER
+            c.paper_w_mm, c.paper_h_mm = sorted(
+                (min(CUSTOM_PAPER_MAX_MM, max(CUSTOM_PAPER_MIN_MM, w)),
+                 min(CUSTOM_PAPER_MAX_MM, max(CUSTOM_PAPER_MIN_MM, h))))
+            return
+    if not isinstance(c.paper, str) or c.paper not in PAPER_SIZES_MM:
+        c.paper = "A4"
 
 
 def _build(kind, raw):
@@ -1501,6 +1986,11 @@ def _items(kind, raw_list) -> list:
     record (a corrupt entry) is skipped."""
     if not isinstance(raw_list, list):
         return []
+    if kind is MarcoVista:
+        # Frames saved before the model's annotations existed showed none:
+        # keep them so now that new frames start with them on.
+        raw_list = [dict(r, annotations=r.get("annotations", False))
+                    if isinstance(r, dict) else r for r in raw_list]
     return [_build(kind, r) for r in raw_list if isinstance(r, dict)]
 
 
@@ -1732,6 +2222,8 @@ class AddItemCommand(ComposerCommand):
             return self.comp.niveles
         if isinstance(self.item, LlamadaItem):
             return self.comp.llamadas
+        if isinstance(self.item, IndiceLaminas):
+            return self.comp.indices
         return None
 
     def do(self) -> None:
@@ -1784,6 +2276,8 @@ class RemoveItemCommand(ComposerCommand):
             return self.comp.niveles
         if isinstance(self.item, LlamadaItem):
             return self.comp.llamadas
+        if isinstance(self.item, IndiceLaminas):
+            return self.comp.indices
         return None
 
     def do(self) -> None:
@@ -1960,6 +2454,10 @@ def apply_frame_camera(camera, frame: MarcoVista,
     elif frame.view_key.startswith("std:"):
         key = frame.view_key[4:]
         camera.set_view(key)
+        if getattr(camera, "oblique", None) is not None:
+            # A standard view on a sheet is the plain elevation or plan,
+            # whatever oblique view the live camera shows (#1257).
+            camera.oblique = None
         if key in ("top", "bottom"):
             # The interactive preset stops at 89° to dodge the lookAt
             # singularity with up = +Z. On paper that 1° writes double

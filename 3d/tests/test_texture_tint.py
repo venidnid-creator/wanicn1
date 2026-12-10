@@ -70,6 +70,26 @@ def test_shift_moves_the_hue_without_flattening(stone):
     assert b > r
 
 
+def test_tint_keeps_a_coloured_texture_s_vivid_and_dull_parts(tmp_path):
+    """TINT re-hues a coloured texture without washing it out: a vivid
+    pixel stays more saturated than a dull one of about the same
+    lightness. One saturation for every pixel flattened them to the same
+    pale colour."""
+    import colorsys
+    rows = [[(200, 60, 60, 255), (140, 120, 120, 255)]]
+    p = tmp_path / "acrilico.png"
+    p.write_bytes(_png(rows))
+    out = colorize_image(p.read_bytes(), (166, 135, 175), COLORIZE_TINT)
+    px = _read(out)
+    vivo, apagado = (colorsys.rgb_to_hls(*(c / 255 for c in px[0][x][:3]))
+                     for x in (0, 1))
+    assert vivo[2] > apagado[2] + 0.2, "the saturation variation was lost"
+    # And the vivid one now carries the colour's hue (purple: red and
+    # blue over green).
+    r, g, b = px[0][0][:3]
+    assert r > g and b > g
+
+
 def test_alpha_survives_so_a_cutout_stays_a_cutout(tmp_path):
     rows = [[(120, 118, 116, 255), (150, 148, 145, 0)]]
     p = tmp_path / "reja.png"
@@ -168,3 +188,66 @@ def test_restamping_a_material_reaches_faces_inside_components():
         "Piedra laja", Material("Piedra laja", color=(0.9, 0.2, 0.1))))
     assert suelta.attrs["color"] == (0.9, 0.2, 0.1)
     assert dentro.attrs["color"] == (0.9, 0.2, 0.1), "nested face missed"
+
+
+def test_tinting_a_material_colours_its_image_once_not_per_face(
+        stone, tmp_path, monkeypatch):
+    """#1840: every face wearing a material has its own texture dict, and
+    the edit colourized the same image once per face (and again on redo):
+    70 faces on a 2048 px concrete froze the window for minutes. One
+    colourize per image and colour; the faces share the result, and the
+    picture is the same as colouring it on its own."""
+    import core.texture as texture
+    from core.history import EditTexturedMaterialCommand, History
+    from core.materials import Material
+    from core.scene import Scene
+
+    monkeypatch.setenv("INGETRAZO_TEXTURE_CACHE", str(tmp_path / "cache"))
+    calls = []
+    real = texture.colorize_image
+
+    def counted(*args, **kwargs):
+        calls.append(args[1:])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(texture, "colorize_image", counted)
+    tex = {"path": str(stone), "sw": 1.0, "sh": 1.0, "rot": 0.0}
+    scene = Scene()
+    scene.materials["Concreto"] = Material("Concreto", texture=dict(tex))
+    for i in range(70):
+        f = scene.mesh.add_face([V(3 * i, 0), V(3 * i + 2, 0),
+                                 V(3 * i + 2, 2), V(3 * i, 2)])
+        f.attrs["mat"] = "Concreto"
+        f.attrs["texture"] = {**tex, "rot": float(i)}   # each its own dict
+    history = History(scene)
+    history.execute(EditTexturedMaterialCommand("Concreto", (0.8, 0.4, 0.3),
+                                                COLORIZE_TINT))
+    assert len(calls) == 1, f"colourized {len(calls)} times for one image"
+    paths = {f.attrs["texture"]["path"] for f in scene.mesh.faces}
+    assert len(paths) == 1
+    tinted = paths.pop()
+    assert tinted != str(stone)
+    assert _read(open(tinted, "rb").read()) == _read(
+        real(stone.read_bytes(), (204, 102, 76), COLORIZE_TINT))
+    # Each face keeps its own placement.
+    assert sorted(f.attrs["texture"]["rot"] for f in scene.mesh.faces) == \
+        [float(i) for i in range(70)]
+
+    history.undo()
+    assert {f.attrs["texture"]["path"] for f in scene.mesh.faces} == \
+        {str(stone)}
+    history.redo()
+    assert len(calls) == 1, "redo colourized the image again"
+    assert {f.attrs["texture"]["path"] for f in scene.mesh.faces} == {tinted}
+
+    # Another colour is another picture; an image changed on disk is
+    # coloured again rather than served stale.
+    tinted_texture(tex, (0.1, 0.6, 0.3), COLORIZE_TINT)
+    assert len(calls) == 2
+    import os
+    st = stone.stat()
+    stone.write_bytes(_png([[(10, 20, 30, 255), (200, 210, 220, 255)]]))
+    os.utime(stone, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    again = tinted_texture(tex, (0.8, 0.4, 0.3), COLORIZE_TINT)
+    assert len(calls) == 3
+    assert again["path"] != tinted

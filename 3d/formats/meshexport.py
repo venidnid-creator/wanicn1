@@ -126,14 +126,38 @@ def _shown(face, paint) -> dict:
     return effective_attrs(face.attrs, paint) or {}
 
 
-def _placements_facing(group, toward, figures: bool = True):
+def _shown_placements(scene, group):
+    """The ids of the placements of ``group`` the viewport draws
+    (:func:`core.group.visible_placements`), or ``None`` when ``scene``
+    cannot say (a bare mesh holder): then every placement counts."""
+    if scene is None or not hasattr(scene, "layer"):
+        return None
+    from core.group import visible_placements
+    return {id(p) for p, _m in visible_placements(scene, group)}
+
+
+def _drawn(face) -> bool:
+    """Whether a face is drawn: Hide on a face (``attrs["hidden"]``) takes
+    it out of the view, and so out of every file and render made from it.
+    A render showed a hidden 470 m² face, upside down and so nearly black,
+    that the view never drew (Marco's plaza, 05-12)."""
+    attrs = face.attrs
+    return not (attrs and attrs.get("hidden"))
+
+
+def _placements_facing(group, toward, figures: bool = True, scene=None):
     """Every placement of ``group`` in world space as ``(face, attrs)``,
     face-me figures (at any depth) turned toward the camera: a cut-out
     outline (``"mesh"``) by :func:`_turned_toward`, a simple quad rebuilt by
     :func:`_facing_quad`. ``figures=False`` leaves the figures out
-    (:func:`faceme_figures`)."""
+    (:func:`faceme_figures`). With ``scene``, what the view leaves out
+    stays out: a hidden nested piece, one on a hidden layer, a hidden
+    face."""
     from core.group import iter_painted_placements, transformed_mesh
+    shown = _shown_placements(scene, group)
     for g, m, paint in iter_painted_placements(group):
+        if shown is not None and id(g) not in shown:
+            continue
         kind = getattr(g, "billboard", False)
         if kind and not figures:
             continue
@@ -143,10 +167,11 @@ def _placements_facing(group, toward, figures: bool = True):
         elif kind:
             mesh = _facing_quad(mesh, toward)
         for f in mesh.faces:
-            yield f, _shown(f, paint)
+            if _drawn(f):
+                yield f, _shown(f, paint)
 
 
-def _group_faces(group):
+def _group_faces(group, scene=None):
     """A group's faces in world space as ``(face, attrs)``, each with the
     paint it shows: the face's own, else its piece's, else the nearest
     painted container's above it.
@@ -155,18 +180,30 @@ def _group_faces(group):
     paint and comes through :func:`core.group.world_mesh` in a single
     vectorized pass; only a group with painted pieces is walked piece by
     piece (each through its own transform), since the merged mesh no longer
-    knows which piece a face came from."""
+    knows which piece a face came from.
+
+    With ``scene``, only what the view draws: no nested piece it leaves out
+    (hidden, or on a hidden layer) and no hidden face."""
     from core.group import iter_painted_placements, transformed_mesh, world_mesh
     pieces = list(iter_painted_placements(group))
+    shown = _shown_placements(scene, group)
+    placements = None                   # all of them
+    if shown is not None and len(shown) < len(pieces):
+        pieces = [piece for piece in pieces if id(piece[0]) in shown]
+        placements = [(p, m) for p, m, _paint in pieces]
+    if not pieces:
+        return
     if not any(getattr(p, "material", None) for p, _m, _paint in pieces[1:]):
         paint = getattr(group, "material", None)
-        for f in world_mesh(group).faces:
-            yield f, _shown(f, paint)
+        for f in world_mesh(group, placements).faces:
+            if _drawn(f):
+                yield f, _shown(f, paint)
         return
     for p, m, paint in pieces:
         mesh = p.mesh if m is None else transformed_mesh(p.mesh, m)
         for f in mesh.faces:
-            yield f, _shown(f, paint)
+            if _drawn(f):
+                yield f, _shown(f, paint)
 
 
 def _feet(mesh):
@@ -194,9 +231,10 @@ def faceme_figures(scene, toward):
     for group in getattr(scene, "groups", []):
         if not scene.entity_visible(group) or not _has_billboard(group):
             continue
+        shown = _shown_placements(scene, group)
         for g, m in iter_placements(group):
             kind = getattr(g, "billboard", False)
-            if not kind:
+            if not kind or (shown is not None and id(g) not in shown):
                 continue
             mesh = g.mesh if m is None else transformed_mesh(g.mesh, m)
             feet = _feet(mesh)
@@ -242,11 +280,62 @@ def world_faces_painted(scene, face_me=None, figures: bool = True):
         if not scene.entity_visible(g):
             continue
         if face_me is not None and _has_billboard(g):
-            yield from _placements_facing(g, face_me, figures)
+            yield from _placements_facing(g, face_me, figures, scene)
         elif face_me is None and getattr(g, "billboard", False):
             continue             # a file has no camera for a figure to face
         else:
-            yield from _group_faces(g)
+            yield from _group_faces(g, scene)
+
+
+def objects_painted(scene, face_me):
+    """:func:`world_faces_painted` without the figures, one object at a
+    time, as ``(name, faces)``: the loose geometry and each top-level group
+    or component — a chest of drawers is one thing, drawers and all. When
+    the whole model sits inside a single group, its pieces are the objects.
+
+    For a render that tells them apart (its object colours, Cryptomatte)."""
+    from core.group import iter_painted_placements, transformed_mesh
+    from core.i18n import tr
+
+    def name(g):
+        return getattr(g, "name", "") or tr("Group")
+
+    groups = [g for g in getattr(scene, "groups", [])
+              if scene.entity_visible(g)]
+    loose = [(f, f.attrs) for f in scene.loose_mesh.faces
+             if scene.entity_visible(f)]
+    if loose:
+        yield tr("Loose geometry"), loose
+    if loose or len(groups) != 1 or not getattr(groups[0], "children", None):
+        for g in groups:
+            yield name(g), (_placements_facing(g, face_me, False, scene)
+                            if _has_billboard(g) else _group_faces(g, scene))
+        return
+    # One group holds it all: open it, and any other that only wraps one.
+    group, world, paint = groups[0], None, None
+    while True:
+        m = getattr(group, "xform", None)
+        if m is not None:
+            world = m if world is None else world * m
+        paint = getattr(group, "material", None) or paint
+        kids = list(group.children)
+        if group.mesh.faces or len(kids) != 1 or not kids[0].children:
+            break
+        group = kids[0]
+    shown = _shown_placements(scene, groups[0])
+    mesh = group.mesh if world is None else transformed_mesh(group.mesh, world)
+    yield name(group), [(f, _shown(f, paint)) for f in mesh.faces
+                        if _drawn(f)]
+    for kid in kids:
+        faces = []
+        for p, m, worn in iter_painted_placements(kid, world, paint):
+            if shown is not None and id(p) not in shown:
+                continue
+            if not getattr(p, "billboard", False):
+                mesh = p.mesh if m is None else transformed_mesh(p.mesh, m)
+                faces += [(f, _shown(f, worn)) for f in mesh.faces
+                          if _drawn(f)]
+        yield name(kid), faces
 
 
 def collect_geometry(scene, face_me=None):
@@ -265,7 +354,9 @@ def collect_geometry(scene, face_me=None):
 
     ``key`` is ``("color", rgb)`` or ``("tex", basename)`` (see
     :func:`material_key`) — identical to the OBJ exporter's material keys,
-    so painted colours and textures survive.
+    so painted colours and textures survive. A face painted on both sides
+    with its own materials adds its back under a single-sided variant of
+    the back's key (see :func:`_add_face`).
     """
     materials: dict[tuple, dict] = {}
     prims: dict[tuple, list] = {}
@@ -276,19 +367,30 @@ def collect_geometry(scene, face_me=None):
     return materials, prims
 
 
-def collect_geometry_split(scene, face_me):
+def collect_geometry_split(scene, face_me, by_object=False):
     """:func:`collect_geometry` with the face-me figures apart: returns
     ``(materials, prims, figures)`` where ``prims`` holds everything else
     and each figure is ``{"prims": …, "feet": QVector3D, "yaw": float}``
-    (see :func:`faceme_figures`); ``materials`` covers all of them."""
+    (see :func:`faceme_figures`); ``materials`` covers all of them.
+    ``by_object``: ``prims`` is a list of ``(name, prims)``, one per object
+    (:func:`objects_painted`)."""
     materials: dict[tuple, dict] = {}
-    prims: dict[tuple, list] = {}
     smoother = SmoothNormals()
-    for face, attrs in world_faces_painted(scene, face_me, figures=False):
-        _add_face(face, materials, prims, attrs, smoother)
+    if by_object:
+        prims = []
+        for name, faces in objects_painted(scene, face_me):
+            own: dict[tuple, list] = {}
+            for face, attrs in faces:
+                _add_face(face, materials, own, attrs, smoother)
+            if own:
+                prims.append((name, own))
+    else:
+        prims = {}
+        for face, attrs in world_faces_painted(scene, face_me, figures=False):
+            _add_face(face, materials, prims, attrs, smoother)
     figures = []
     for faces, feet, yaw in faceme_figures(scene, face_me):
-        own: dict[tuple, list] = {}
+        own = {}
         for face in faces:
             _add_face(face, materials, own, smoother=smoother)
         if own:
@@ -455,24 +557,77 @@ def _worn_outright(attrs: dict) -> dict:
     return attrs
 
 
+#: Element appended to a material key for the single-sided copy of a
+#: material: one side of a face painted differently on its two sides
+#: (#1270). A plain material key never ends in a bare string, so the
+#: marker cannot collide with one.
+_SINGLE_SIDED = "single-sided"
+
+
+def base_material_key(key: tuple) -> tuple:
+    """``key`` without its single-sided marker (see :func:`_add_face`)."""
+    if key and key[-1] == _SINGLE_SIDED:
+        return key[:-1]
+    return key
+
+
 def _add_face(face, materials, prims, attrs=None, smoother=None) -> None:
     """One face's triangles into ``prims`` under its material's key, each
     corner with its normal: the face's own, or the surface's at a corner on
     a soft edge (:class:`SmoothNormals`). ``attrs`` is what the face shows
-    (:func:`world_faces_painted`), its own by default."""
+    (:func:`world_faces_painted`), its own by default.
+
+    A face painted on both sides, each side with its OWN material, goes
+    out as two copies (#1270): the front as it is, and the back turned
+    round — winding reversed, normals negated — under the back's own key.
+    Both copies sit under single-sided variants of their keys and their
+    material entries are flagged ``"single_sided"``, so the glTF writer
+    gives them ``doubleSided: false`` materials while the same paint on a
+    one-sided face keeps the classic double-sided one. The front must be
+    the face's own paint: a front that only shows a container's paint
+    keeps the one-material rule, the container's look on both sides, as
+    in 0.6.1. Every other face follows :func:`_worn_outright`."""
+    from core.materials import has_own_material
+    shown = (face.attrs if attrs is None else attrs) or {}
+    back = shown.get("back")
+    if (isinstance(back, dict) and has_own_material(back)
+            and has_own_material(face.attrs or {})):
+        front_key = material_key(shown)
+        back_key = material_key(back)
+        if front_key != back_key:
+            sides = ((shown, front_key, False), (back, back_key, True))
+            for side, side_key, turned in sides:
+                key = side_key + (_SINGLE_SIDED,)
+                _add_side(face, side, materials, prims, smoother, key=key,
+                          reverse=turned)
+                materials[key]["single_sided"] = True
+            return
+    _add_side(face, _worn_outright(shown), materials, prims, smoother)
+
+
+def _add_side(face, attrs, materials, prims, smoother=None, key=None,
+              reverse: bool = False) -> None:
+    """One side of ``face`` into ``prims``: its triangles under ``key``
+    (the side's own material key by default), textured or plain as
+    ``attrs`` says. ``reverse`` turns the copy round — corners in the
+    opposite order, every normal negated — for the back of a two-sided
+    face; its UVs are still projected from the front, as the viewport
+    draws the back's picture."""
     from core.texture import affine_uv, planar_uv
-    attrs = _worn_outright(face.attrs if attrs is None else attrs)
     smoother = smoother or SmoothNormals()
-    n = smoother.flat(face)
+    flat = smoother.flat(face)
     smooth = smoother.corners(face)
+    out_flat = -flat if reverse else flat
 
     def nrm(p):
-        return smooth.get(_corner(p), n) if smooth else n
+        base = smooth.get(_corner(p), flat) if smooth else flat
+        return -base if reverse else base
 
     op = attrs.get("opacity")
     op = None if op is None or float(op) >= 0.999 else round(float(op), 3)
     tex = attrs.get("texture")
-    key = material_key(attrs)
+    if key is None:
+        key = material_key(attrs)
     if tex is not None and tex.get("path"):
         src = Path(tex["path"])
         materials.setdefault(key, {"color": (1.0, 1.0, 1.0),
@@ -486,10 +641,13 @@ def _add_face(face, materials, prims, attrs=None, smoother=None) -> None:
         uvw = tex.get("uvw")
         for tri in export_triangles(face):
             pts = list(tri)
-            uv = affine_uv(uvw, pts) if uvw else planar_uv(n, pts, sw, sh, rot)
-            prims.setdefault(key, []).append(
-                (n, [(pts[k], (uv[k][0], uv[k][1]), nrm(pts[k]))
-                     for k in range(3)]))
+            uv = affine_uv(uvw, pts) if uvw else planar_uv(
+                flat, pts, sw, sh, rot)
+            corners = [(pts[k], (uv[k][0], uv[k][1]), nrm(pts[k]))
+                       for k in range(3)]
+            if reverse:
+                corners.reverse()
+            prims.setdefault(key, []).append((out_flat, corners))
     else:
         # RGB: the AI recipes paint (r, g, b, 1.0) and every writer reads
         # three channels (transparency is attrs["opacity"], above).
@@ -500,20 +658,42 @@ def _add_face(face, materials, prims, attrs=None, smoother=None) -> None:
             materials[key]["mat"] = attrs["mat"]
         for tri in export_triangles(face):
             pts = list(tri)
-            prims.setdefault(key, []).append(
-                (n, [(pts[k], None, nrm(pts[k])) for k in range(3)]))
+            corners = [(pts[k], None, nrm(pts[k])) for k in range(3)]
+            if reverse:
+                corners.reverse()
+            prims.setdefault(key, []).append((out_flat, corners))
 
 
 def _resolve_finishes(scene, materials) -> None:
     """Each material's finish (core.finish): the one chosen for its named
-    material in the document, or guessed from its name and picture."""
+    material in the document, or guessed from its name and picture — and
+    the adjustments «Material for the render» made to it (#194)."""
     from core.finish import resolve
     registry = getattr(scene, "materials", None) or {}
     for info in materials.values():
         name = info.get("mat")
-        chosen = getattr(registry.get(name), "finish", None) if name else None
+        mat = registry.get(name) if name else None
+        chosen = getattr(mat, "finish", None)
         info["finish"] = resolve(chosen, name, info.get("map"),
                                  info.get("opacity"))
+        # «Material for the render» (#194): its own adjustments, if any.
+        info["render"] = getattr(mat, "render", None) or None
+        # Its maps are laid as its picture is: without one there is no place
+        # for them. The opacity map is already in the picture.
+        maps = getattr(mat, "maps", None) if info.get("map") else None
+        # A plain colour with maps goes out in the same colour as without:
+        # as a colour, or cut out in a picture that looks like it.
+        info["plain"] = None
+        if maps:
+            from core.material_maps import brightened, plain_color
+            from core.texture import image_has_cutout
+            mask = (maps.get("opacity") or {}).get("texture") or {}
+            info["plain"] = plain_color(mask.get("base") or info["src"])
+            if info["plain"] and image_has_cutout(str(info["src"])):
+                info["plain"] = None
+                info["src"] = Path(brightened(info["src"]))
+        info["maps"] = {k: v for k, v in (maps or {}).items()
+                        if k != "opacity"} or None
 
 
 def export_names(materials) -> dict:
