@@ -156,7 +156,18 @@ def summary(res) -> list:
              "หน้าตัดแตกร้าว เสา 0.70Ig คาน 0.35Ig) โมเมนต์และแรงเฉือนของเสาแต่ละต้นจากโครง"
              if res.get("method") == "frame" else "ตรวจเสา: แรงเฉือนชั้นแบ่งให้เสาเท่ากัน M = V·h/2") +
             " · U = 0.75(1.4D + 1.7L) + 1.0E / 0.75(1.4D + 1.7L) + 1.6W และ 0.9D บนเส้นโค้ง P-M — " +
-            ("✓ ผ่านทุกชั้น" if not bad else f"✗ ไม่ผ่าน {bad} รายการ (เพิ่มขนาด/เหล็กเสาในขั้น 6)")] + _drift_line(res)
+            ("✓ ผ่านทุกชั้น" if not bad else f"✗ ไม่ผ่าน {bad} รายการ (เพิ่มขนาด/เหล็กเสาในขั้น 6)")] + _drift_line(res) \
+        + _foot_line(res)
+
+
+def _foot_line(res) -> list:
+    fs = res.get("footings") or []
+    if not fs:
+        return []
+    bad = sum(1 for f in fs if f["ratio"] > 1 + 1e-9)
+    return [f"ฐานรากแผ่ {len(fs)} ฐานรับโมเมนต์/แรงเฉือนที่โคนเสา: แรงดันดิน 2 ขอบ (ไม่ยก) · เลื่อนไถล ≥ 1.5 · "
+            "พลิกคว่ำ ≥ 1.75 · แผ่นฐาน — " +
+            ("✓ ผ่านทุกฐาน" if not bad else f"✗ ไม่ผ่าน {bad} ฐาน (ขยายฐาน/เพิ่มความหนา หรือใช้เข็ม)")]
 
 
 def _drift_line(res) -> list:
@@ -274,6 +285,8 @@ class LateralDialog(QDialog):
         self.tabs.addTab(self.t_ck, "ตรวจเสา (P-M)")
         self.t_dr = self._table(DRIFT_HEAD)
         self.tabs.addTab(self.t_dr, "การเคลื่อนตัวระหว่างชั้น (drift)")
+        self.t_ft = self._table(FOOT_HEAD)
+        self.tabs.addTab(self.t_ft, "ฐานรากรับแรงด้านข้าง")
         right.addWidget(self.tabs, 2)
         lay.addLayout(right, 1)
         self.res = None
@@ -309,7 +322,7 @@ class LateralDialog(QDialog):
         self.res = L.analyse({**self.data, "lateral": p})
         self.view.set(self.res, self.dir.currentData())
         for t, rows, rc in ((self.t_lv, level_rows(self.res), None), (self.t_ck, check_rows(self.res), 8),
-                            (self.t_dr, drift_rows(self.res), 7)):
+                            (self.t_dr, drift_rows(self.res), 7), (self.t_ft, footing_rows(self.res), 8)):
             t.setRowCount(len(rows))
             for r, row in enumerate(rows):
                 for c, v in enumerate(row):
@@ -332,6 +345,7 @@ class LateralDialog(QDialog):
         from core.wanic_calc import INFO_KEYS
         bk = Book(path, {k: b_.get(k, "") for k in INFO_KEYS})
         lateral_pages(bk, self.res)
+        footing_pages(bk, self.res)
         bk.close()
         self.info.setText(self.info.text() + f"\nบันทึกแล้ว: {path}")
 
@@ -370,3 +384,40 @@ def lateral_pages(bk, res):
                 "โครงข้อแข็งทุกแนวกริด วิธีสติฟเนส (เสายึดแน่นที่ฐาน พื้นแข็งเกร็ง หน้าตัดแตกร้าว 0.70Ig เสา 0.35Ig คาน "
                 "ตาม ACI 318) · Δa = 0.020hs (I = 1.0) / 0.015hs (I = 1.25) / 0.010hs (I = 1.5) · θ > 0.10 ต้องคิด P-Δ",
                 5.0)
+
+
+FOOT_HEAD = ("ฐาน", "ตำแหน่ง (ม.)", "แรง", "ทิศ", "ชุดน้ำหนัก", "q สูงสุด/ต่ำสุด (ตัน/ตร.ม.)",
+             "FS เลื่อนไถล", "FS พลิกคว่ำ", "อัตราส่วน")
+
+
+def footing_rows(res) -> list:
+    rows = []
+    for f in res.get("footings") or []:
+        r = f["res"]
+        rows.append((str(f["mark"]), f"({f['x']:.2f}, {f['y']:.2f})", f["action"], f["dir"], f["case"],
+                     f"{r['qmax']:,.2f} / {r['qmin']:,.2f}", f"{min(r['fs_slide'], 99):.2f}",
+                     f"{min(r['fs_ot_x'], r['fs_ot_y'], 99):.2f}", f"{f['ratio']:.2f}"))
+    return rows
+
+
+def footing_pages(bk, res):
+    """ฐานรากแผ่รับแรงด้านข้าง: every spread footing's worst case, then the worst one in full."""
+    from core.wanic_calc_book import GREEN, RED
+    rows = footing_rows(res)
+    if not rows:
+        return
+    rows = [r[:8] + ((r[8], GREEN if float(r[8]) <= 1 else RED),) for r in rows]
+    for k in range(0, len(rows), 28):
+        bk.page("แรงด้านข้าง — ฐานรากแผ่รับโมเมนต์และแรงเฉือนจากโครงข้อแข็ง", "Lateral")
+        bk.table(10, 34, [18, 36, 26, 14, 40, 64, 32, 32, 30], [tuple(FOOT_HEAD)] + rows[k:k + 28], 7.0)
+    worst = max(res["footings"], key=lambda f: f["ratio"])
+    bk.page(f"ฐานราก {worst['mark']} ที่ ({worst['x']:.2f}, {worst['y']:.2f}) — {worst['action']} ทิศ {worst['dir']} · "
+            f"{worst['case']}", "Lateral")
+    y = 34
+    for ln in worst["lines"]:
+        bk.text(12, y, 380, 6.4, ln, 5.4)
+        y += 7.0
+    bk.text(12, y + 3, 380, 6.0,
+            "วิธีตามรายการ Isolate Foundation Design: q = T3/A ± 6MX/(Ly·Lx²) ± 6MY/(Lx·Ly²) ≤ qa และ ≥ 0 · "
+            "เลื่อนไถล μT2/H ≥ 1.5, μT3/H ≥ 2.0 · พลิกคว่ำ T2·L/2 ÷ M ≥ 1.75 · แผ่นฐาน ACI 318 φ 0.90/0.85 · "
+            "ชุดน้ำหนักกฎกระทรวง 2566 ข้อ 6–7", 5.0)

@@ -318,6 +318,64 @@ def analyse(data) -> dict:
                                "ratio": r, "col": f"{c['mark']} ({c['x']:.2f}, {c['y']:.2f})", "n": len(cols),
                                "Q": Q, "ds": ds})
     method = "frame" if any(fr.values()) else "equal"
+    foots = footing_checks(data, grav, fr, b_, acts_all)
     return {"params": p, "levels": lv, "eq": eq, "wind": wd, "checks": checks, "size": (Lx, Ly), "H": H,
+            "footings": foots,
             "drift": drift, "method": method,
             "frame_lines": {d_: (fr.get(("ลม", d_)) or {}).get("lines", 0) for d_ in ("X", "Y")}}
+
+
+def footing_checks(data, grav, fr, b_, acts) -> list:
+    """ฐานรากแผ่ใต้เสาชั้นล่างรับแรงด้านข้าง (owner 10 Dec, «Isolate_Foundation_Design»): each spread footing
+    under the column's own share of the storey shear in its frame (Vc) and the moment it brings down
+    (Mc), with the gravity load — soil pressure both edges, sliding, overturning, the slab
+    (:mod:`wanic_footing_pm`). กฎกระทรวง 2566 ข้อ 6/7: service D + 0.75(L + W) and 0.6D + W (wind),
+    D + 0.7E and 0.6D + 0.7E (seismic) on the soil; factored 0.75(1.4D + 1.7L) + 1.6W / + 1.0E on the slab.
+    A pile cap and a combined footing are left to their own checks."""
+    from core import wanic_footing_pm as FP
+    from core import wanic_rc as R
+    out = []
+    lib = (data or {}).get("library") or {}
+    conc = 2.4
+    fc = float(b_.get("fc", 240) or 240)
+    fy = float(b_.get("fy_db", 4000) or 4000)
+    for m in grav["members"]:
+        pic = getattr(m, "picture", None) or {}
+        if m.group != "footing" or pic.get("kind") != "footing" or pic.get("combined") or "x" not in pic:
+            continue
+        spec = pic.get("spec") or {}
+        w_, l_, t_ = float(pic["w"]), float(pic["l"]), float(pic["t"])
+        P_s = (float(pic["P"]) - float(pic.get("self", 0.0))) / 1000.0        # the column's, tonnes
+        Pu_g = float(pic.get("Pu", 0.0)) / 1000.0
+        depth = float(spec.get("depth", 1.5) or 1.5)
+        cb = float(pic.get("col", 0.2) or 0.2)
+        bar = R.parse_bar(spec.get("bars"))
+        worst = None
+        for act, _res, fac in acts:
+            ks = 0.75 if act == "ลม" else 0.7                 # the service share of W / E
+            for d_ in ("X", "Y"):
+                f_ = fr.get((act, d_)) or {}
+                got = (f_.get("cols") or {}).get((round(pic["x"], 3), round(pic["y"], 3), 0))
+                if not got:
+                    continue
+                Mc, Vc = (v / 1000.0 for v in got)                         # tonnes, t·m
+                for k_low in (1.0, 0.6):                                    # D + 0.75(L + W) · 0.6D + W
+                    kk = ks if k_low == 1.0 else (1.0 if act == "ลม" else 0.7)
+                    f = FP.FootingPM(P=k_low * P_s, fc=fc, fy=fy, gc=conc, Lx=w_, Ly=l_, Lz=t_,
+                                     Cx=cb, Cy=cb, C1=0.0, C2=max(depth - t_, 0.0), qa=float(b_["soil"]),
+                                     db=(bar.d / 1000.0) if bar else 0.012,
+                                     Pu=0.75 * Pu_g if Pu_g else 1.2 * P_s)
+                    if d_ == "X":
+                        f.Hx, f.My, f.Hux, f.Muy = kk * Vc, kk * Mc, fac * Vc, fac * Mc
+                    else:
+                        f.Hy, f.Mx, f.Huy, f.Mux = kk * Vc, kk * Mc, fac * Vc, fac * Mc
+                    r = FP.design(f)
+                    if worst is None or r["ratio"] > worst["ratio"]:
+                        worst = {"ratio": r["ratio"], "res": r, "inp": f, "action": act, "dir": d_,
+                                 "case": "D + 0.75(L + W)" if (k_low == 1.0 and act == "ลม") else
+                                 "0.6D + W" if act == "ลม" else ("D + 0.7E" if k_low == 1.0 else "0.6D + 0.7E")}
+        if worst:
+            worst.update({"mark": spec.get("mark") or pic.get("mark", "F"), "x": pic["x"], "y": pic["y"],
+                          "lines": FP.lines(worst["inp"], worst["res"])})
+            out.append(worst)
+    return out

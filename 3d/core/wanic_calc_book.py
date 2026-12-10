@@ -282,6 +282,18 @@ def cover(bk: Book, res_all=None):
         bk.text(bx + 2, 201, 62, 7, "(..........................................)", 5.6, align=Qt.AlignCenter)
         bk.text(bx + 2, 208, 62, 7, i.get("engineer", "") if k == 0 else "เลขทะเบียน ...................", 5.0,
                 QColor("#374151"), Qt.AlignCenter)
+    # ตารางแก้ไขเอกสาร (REVISION, like the owner's «Calculation_Rev_0» cover): REV · date · reason
+    revs = i.get("revisions") or [(str(i.get("revision") or "0"), i.get("date") or _thai_date(_dt.date.today()),
+                                   i.get("rev_note") or "ISSUED FOR APPROVAL · ออกเพื่อขออนุญาตก่อสร้าง")]
+    tx, ty, cw = 250, 220, (12, 42, 84)
+    p.setPen(QPen(INK, 0.8))
+    for r_, row in enumerate([("REV.", "วันที่", "REASON FOR REVISION / รายละเอียด")] + list(revs)[-4:]):
+        x_ = tx
+        for c_, w_ in enumerate(cw):
+            p.drawRect(QRectF(x_ * mm, (ty + r_ * 7) * mm, w_ * mm, 7 * mm))
+            bk.text(x_ + 1, ty + r_ * 7, w_ - 2, 7, str(row[c_]), 4.4 if r_ else 4.6,
+                    INK if r_ else QColor("#374151"), Qt.AlignLeft | Qt.AlignVCenter, r_ == 0)
+            x_ += w_
     bk.text(16, 262, 300, 8, "เอกสารนี้ต้องให้วิศวกรโยธาผู้มีใบอนุญาตตรวจสอบและลงนามรับรองก่อนก่อสร้าง", 5.8, ORANGE)
     bk.text(200, 262, 196, 8, "คำนวณโครงสร้างโดย WANICNSURVEY", 6, align=Qt.AlignRight | Qt.AlignVCenter)
 
@@ -385,6 +397,27 @@ def contents_page(bk: Book, starts: dict):
         rows.append((num, th, str(starts[key])) if key in starts
                     else ((num, QColor("#9CA3AF")), (th + " — ไม่มีในโครงการนี้", QColor("#9CA3AF")), ""))
     bk.table(60, 40, [24, 220, 30], rows, 10, left=True)
+
+
+def combos_page(bk: Book):
+    """ชุดน้ำหนักบรรทุก (owner 10 Dec, «DEFINE_LOAD» / «Calculation_Rev_A1» 4.0 LOAD COMBINATIONS): the load
+    cases and every combination — กฎกระทรวง 2566 ข้อ 6 (หน่วยแรงที่ยอมให้ 101–125) and ข้อ 7 (กำลัง
+    201–222), the seismic ones 100 % one way + 30 % the other — the same numbers the STAAD.Pro export
+    writes (:mod:`wanic_staad`)."""
+    from core.wanic_staad import COMBOS
+    bk.page("ชุดน้ำหนักบรรทุก (Load Combinations) — กฎกระทรวง 2566 ข้อ 6–7", "Combos")
+    cases = ("1 DL น้ำหนักบรรทุกคงที่ (รวมน้ำหนักตัวเอง)", "2 LL น้ำหนักบรรทุกจร", "3 S(+X) แผ่นดินไหว",
+             "4 S(−X)", "5 S(+Z)", "6 S(−Z)", "7 WL(+X) แรงลม", "8 WL(−X)", "9 WL(+Z)", "10 WL(−Z)")
+    bk.text(10, 32, 380, 6, "กรณีน้ำหนักบรรทุก (LOAD CASE): " + " · ".join(cases), 5.0, BLUE)
+    serv = [c for c in COMBOS if c[0] < 200]
+    ult = [c for c in COMBOS if c[0] >= 200]
+    head = ("เลขที่", "ชุดน้ำหนักใช้งาน นง. (ASD) — ข้อ 6")
+    bk.table(10, 40, [16, 170], [head] + [(str(n), t) for n, t, _p in serv], 8.0, left=True)
+    head2 = ("เลขที่", "ชุดน้ำหนักประลัย นป. (SDM) — ข้อ 7")
+    bk.table(204, 40, [16, 176], [head2] + [(str(n), t) for n, t, _p in ult], 8.0, left=True)
+    bk.text(204, 40 + 8.0 * (len(ult) + 1) + 3, 190, 6,
+            "0.75(1.4D + 1.7L) + 1.6W = 1.05D + 1.275L + 1.6W · แผ่นดินไหวรวมสองทิศ 100% + 30% · "
+            "1.2D + 1.0L + 1.6W ตาม ACI 318 ตรวจเพิ่ม", 4.8)
 
 
 def basis_page(bk: Book, b_: dict):
@@ -1482,6 +1515,7 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
         contents_page(bk, starts)
     designer_page(bk, data, b_)
     basis_page(bk, b_)
+    combos_page(bk)
     loads_page(bk, b_, data)
     standards_page(bk, data)
     # 0 the key plans of every floor, the footing plan and the controlled-work check (course review 9 Dec)
@@ -1553,7 +1587,10 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     if LT.wanted(data):
         from core.wanic_lateral_view import lateral_pages
         chapter("lateral")
-        lateral_pages(bk, LT.analyse(data))
+        lat_ = LT.analyse(data)
+        lateral_pages(bk, lat_)
+        from core.wanic_lateral_view import footing_pages
+        footing_pages(bk, lat_)
     chapter()                                         # the pile chapter only when it wrote a page (10 Dec review)
     fire_page(bk, data)
     seismic_detail_page(bk, data)

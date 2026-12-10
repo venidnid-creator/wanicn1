@@ -87,6 +87,9 @@ def book_info(data) -> dict:
     for k, k_di in (("project", "project"), ("owner", "owner"), ("place", "location")):
         if not str(info.get(k) or "").strip() and str(di.get(k_di) or "").strip():
             info[k] = str(di[k_di]).strip()
+    for k in ("revision", "rev_note", "revisions"):        # ตารางแก้ไขเอกสารบนปก (REV / REASON FOR REVISION)
+        if di.get(k):
+            info[k] = di[k]
     prov = PV.site_of(data)
     if not str(info.get("place") or "").strip() and prov:
         info["place"] = "จังหวัด" + prov
@@ -2898,7 +2901,9 @@ def _analyse(data) -> dict:
                               qty=P / 1000.0, qty_unit="ตัน ต่อฐาน 1 ฐาน"))
             out[-1].picture = {"kind": "footing", "P": P, "w": w_, "l": l_, "t": t_, "q": q, "qa": b_["soil"],
                                "self": w_ * l_ * t_ * conc, "mark": f["mark"],
-                               "col": float((lib.get("PC1") or {}).get("b", 0.2))}
+                               "col": float((lib.get("PC1") or {}).get("b", 0.2)),
+                               "x": f["x"], "y": f["y"], "spec": dict(spec), "Pu": Pu,
+                               "combined": bool(f.get("nodes"))}
         if fs_ is not None:                          # the footing slab: shear, punching, the mesh
             m_ = out[-1]
             m_.strength = max(m_.ratio, fs_["r"])

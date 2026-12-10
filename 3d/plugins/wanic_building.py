@@ -5053,6 +5053,7 @@ class BuildingPanel(QWidget):
             menu=(("📐 แบบก่อสร้างครบชุด 2D (A · S · SN · EE · M)…", self.open_drawings),
                   ("🧾 แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ…", self.open_drawings_takeoff),
                   ("✂ รูปตัดอาคาร (แนว X / แนว Y)…", self.export_sections),
+                  ("🧮 ส่งออกโครงอาคารเป็น STAAD.Pro (.std)…", self.export_staad),
                   ("🖼 PDF แบบ 2D + ภาพ 3D…", self.open_drawings_3d)))
         # แสดงอาคาร 4D (owner, 3 Dec «เพิ่มอีก 1 ปุ่ม … แสดงอาคารที่สร้างให้โมเดลในรูป 4D สวยๆ อลังการ»)
         b4 = btn("🎬 แสดงอาคาร 4D (แผนงาน)",
@@ -6762,6 +6763,24 @@ class BuildingPanel(QWidget):
         self.status.setText(f"บันทึกเบอร์ {mark} แล้ว — กด «สร้าง/อัปเดต» เพื่อปรับโมเดล")
 
     # ---- 2D drawing set -----------------------------------------------------------
+    def export_staad(self):
+        """ส่งออก STAAD.Pro (owner 10 Dec «DEFINE_LOAD»): the RC frame, DL/LL from the calculation, wind and
+        seismic per level, the กฎกระทรวง 2566 combinations 101–125 / 201–222 (:mod:`wanic_staad`)."""
+        from PySide6.QtWidgets import QFileDialog
+        from core import wanic_staad as ST
+        d = self.data()
+        if not any(f.get("rooms") for f in d["floors"]):
+            QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — วางห้องก่อน")
+            return ""
+        path, _f = QFileDialog.getSaveFileName(self, "บันทึกไฟล์ STAAD.Pro", "โครงอาคาร.std", "STAAD.Pro (*.std)")
+        if not path:
+            return ""
+        ST.write(d, path, str((d.get("drawing_info") or {}).get("project") or "WANIC BUILDING")[:60])
+        m = ST.model(d)
+        self.status.setText(f"ส่งออก STAAD.Pro: {len(m['joints'])} จุดต่อ · {len(m['members'])} ชิ้นส่วน · "
+                            f"ชุดน้ำหนัก 101–125 (หน่วยแรงที่ยอมให้) / 201–222 (กำลัง) — {path}")
+        return path
+
     def export_sections(self):
         """The building sections alone (รูปตัดอาคาร), floor by floor."""
         import os
