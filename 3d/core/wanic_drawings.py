@@ -3260,7 +3260,34 @@ def s_foundation(sh, E):
     v, sc = plan_view(sh, E, pad=5.0)
     draw_grid(sh, v, E, ext=3.7, at=(2.2, 2.9))
     lib = E["lib"]
+    # the footings' boxes on the sheet first: every label is placed clear of them and of the labels
+    # already written (10 Dec review: «(F1 …),C1» of close footings ran over each other)
+    boxes = []
     for ft in E["footings"]:
+        spec = lib.get(ft["mark"], {})
+        w, l_ = float(spec.get("w", 1)), float(spec.get("l", spec.get("w", 1)))
+        a_, c_ = v(ft["x"] - w / 2, ft["y"] - l_ / 2), v(ft["x"] + w / 2, ft["y"] + l_ / 2)
+        boxes.append((min(a_[0], c_[0]), min(a_[1], c_[1]), max(a_[0], c_[0]), max(a_[1], c_[1])))
+    taken = list(boxes)
+
+    def free(bx_):
+        return not any(bx_[0] < t[2] and t[0] < bx_[2] and bx_[1] < t[3] and t[1] < bx_[3] for t in taken)
+
+    def place(fb, texts, hgt=2.0):
+        """The first spot round the footing box ``fb`` where one of ``texts`` (longest first) fits."""
+        for txt in texts:
+            tw = len(txt) * hgt * 0.66 + 1.0                  # the font runs a little wider than 0.56 h
+            cx, cy = (fb[0] + fb[2]) / 2, (fb[1] + fb[3]) / 2
+            for (x, y, al) in ((cx, fb[3] + 1.0, "center"), (cx, fb[1] - 1.0 - hgt, "center"),
+                               (fb[2] + 1.0, cy - hgt / 2, "left"), (fb[0] - 1.0, cy - hgt / 2, "right")):
+                xa = x - tw / 2 if al == "center" else (x if al == "left" else x - tw)
+                bx_ = (xa, y - 0.3, xa + tw, y + hgt * 1.1)
+                if free(bx_):
+                    taken.append(bx_)
+                    return (x, y), txt, al
+        txt = texts[-1]                                  # nowhere clear: above, as before
+        return ((fb[0] + fb[2]) / 2, fb[3] + 1.0), txt, "center"
+    for ft, fb in zip(E["footings"], boxes):
         spec = lib.get(ft["mark"], {})
         w, l_ = float(spec.get("w", 1)), float(spec.get("l", spec.get("w", 1)))
         sh.rect(*v(ft["x"] - w / 2, ft["y"] - l_ / 2),
@@ -3279,8 +3306,8 @@ def s_foundation(sh, E):
         for px, py in B.pile_points(spec, ft["x"], ft["y"]):
             sh.circle(v(px, py), v.len(float(spec.get("pile_b", 0.18)) / 2),
                       "struct", 0.18)
-        p = v(ft["x"], ft["y"] + l_ / 2)
-        sh.text((p[0], p[1] + 1.2), f"({ft['mark']} {w:.2f}x{l_:.2f}),{col}", 2.0, "center", "struct")
+        pos, txt, al = place(fb, [f"({ft['mark']} {w:.2f}x{l_:.2f}),{col}", f"{ft['mark']},{col}", ft["mark"]])
+        sh.text(pos, txt, 2.0, al, "struct")
     x0, y0, x1, y1 = drawing_area()
     STD.caption_marks(sh, ((x0 + x1) / 2 - 50, y0 + 14), "แปลนฐานราก", f"1:{sc}", None, None, 100.0)
 

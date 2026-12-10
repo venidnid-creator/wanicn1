@@ -372,4 +372,4 @@ def critical_members(res_all) -> dict:
         if key not in cb or c["P"] > cb[key]["P"]:
             cb[key] = c
     cards = list(cb.values())
-    return {**res_all, "members": keep, "cards": cards}
+    return {**res_all, "members": keep, "cards": cards, "_all_members": list(res_all["members"])}

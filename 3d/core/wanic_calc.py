@@ -1384,11 +1384,8 @@ def roof_checks(data, b_, out):
                               f"M = {resw.Mmax:,.1f} กก.-ม. (แรงยกสุทธิ {up:,.1f} กก./ตร.ม.)",
                               f"Ma × 4/3 = {capw:,.1f} กก.-ม.", rw,
                               f"ลม {b_['wind']:g} กก./ตร.ม. × Cp 0.7 − น้ำหนักวัสดุมุง", resw))
-            if key == "rafter":
-                lift = up * trib * (half / cosp) / 2
-                out.append(Member("roof", "จุดยึดจันทันกับอะเส — แรงยก",
-                                  f"แรงยก {lift:,.0f} กก./จุด", "ต้องยึดด้วยเพลท/สลักให้รับได้", 0.0,
-                                  "ตรวจขนาดเพลทและรอยเชื่อม/สลักตามรายละเอียดแบบ"))
+
+    _roof_anchor(s, b_, out, 0.7 * b_["wind"] - tile * cosp, sp_r, run, cosp, rooms)
     _wall_plate(s, b_, out, rooms, chain, cosp, shed)
     if shed:
         # a lean-to has no ridge, no hips and no king posts: the roof's area is all that is left
@@ -1417,6 +1414,43 @@ def roof_checks(data, b_, out):
     out[-1].strength = r_m
     _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w, truss, nd)
     return q_slope / cosp                                      # kg/m² of plan, service
+
+
+#: จุดยึดหลังคา (10 Dec review: the uplift was only stated): the rafter welded to the wall plate (fillet
+#: 4 mm both sides, 2 × 50 mm), the wall plate on the column-head plate on 4 J-bolts DB12 (B.HEAD_PLATE)
+SEAT_WELD = (0.4, 10.0)                       # fillet leg (cm), total length (cm)
+FU_WELD = 4900.0                              # E70xx electrode, kg/cm²
+
+
+def _roof_anchor(s, b_, out, up, sp_r, run, cosp, rooms):
+    """The roof held down against the wind's uplift (D + W, ASD with ⅓ more): the seat of a rafter (its
+    weld to the wall plate) and the column head (the J-bolts into the column). ``up`` the net suction on
+    the slope (kg/m², may be ≤ 0); the eave also takes the wind pushing up under it (Cp 0.8)."""
+    ov = float(s.get("overhang") or 0.0)
+    eave = 0.8 * b_["wind"] * sp_r * ov                          # under the overhang
+    lift = max(up * sp_r * (run / 2 + ov) / cosp + eave, 0.0)   # kg at one rafter seat: the lower bay + eave
+    leg, Lw = SEAT_WELD
+    cap_w = 0.3 * FU_WELD * 0.707 * leg * Lw * 4.0 / 3.0
+    out.append(Member("roof", "จุดยึดจันทันกับอะเส — แรงยกจากลม",
+                      f"T = {up:,.1f} × {sp_r:.2f} × ({run / 2:.2f} + {ov:.2f}) / cosθ + 0.8 × {b_['wind']:g} × "
+                      f"{sp_r:.2f} × {ov:.2f} = {lift:,.0f} กก./จุด",
+                      f"เชื่อม {leg * 10:.0f} มม. ยาวรวม {Lw * 10:.0f} มม.: 0.3·Fu·0.707·t·L × 4/3 = {cap_w:,.0f} กก.",
+                      lift / cap_w if cap_w else 9.9,
+                      "แรงยกสุทธิ = ลม × Cp 0.7 − น้ำหนักวัสดุมุง · เชื่อมจันทันกับอะเสสองข้าง (เหล็กประกับหางปลา)"))
+    hp = B.HEAD_PLATE
+    bay = max([max(float(r["w"]), float(r["d"])) for r in rooms] or [4.0])
+    n_seat = max(int(math.ceil(bay / sp_r)), 1)
+    T = lift * n_seat                                            # every seat between two columns, on one head
+    bar = R.parse_bar(hp["bolt"])
+    fy = float(b_.get("fy_db") or 4000.0)
+    Ta = 0.5 * fy * bar.area * hp["n"] * 4.0 / 3.0               # WSD tension, the wind's ⅓
+    ld = max(0.06 * bar.area * fy / math.sqrt(b_["fc"]), 0.0057 * bar.d / 10 * fy, 30.0) / 100   # m, ACI 318-63
+    r_ = max(T / Ta if Ta else 9.9, ld / hp["embed"] if hp["embed"] else 9.9)
+    out.append(Member("roof", "เพลทหัวเสา + J-bolt — แรงยกจากลม",
+                      f"T = {lift:,.0f} × {n_seat} จุด (ช่วงเสา {bay:.2f} ม.) = {T:,.0f} กก./หัวเสา",
+                      f"{hp['n']}-{hp['bolt']} × 0.5fy × 4/3 = {Ta:,.0f} กก. · ฝัง {hp['embed']:.2f} ≥ ld {ld:.2f} ม.",
+                      r_, f"เพลท {hp['b'] * 1000:.0f}×{hp['b'] * 1000:.0f}×{hp['t'] * 1000:.0f} มม. "
+                      "ไม่หักน้ำหนักอะเสและเสา (ปลอดภัย)"))
 
 
 def _aisc_fa(KLr: float, fy: float, E: float) -> float:

@@ -1559,7 +1559,10 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
         chapter("carport")
         list_page(bk, "โรงจอดรถ — แป คาน เสา ฐานราก แรงยกจากลม", "CarPort", cp)
     chapter("summary")
-    list_page(bk, "สรุปผลการตรวจสอบทุกชิ้นส่วน", "Summary", ms)
+    # «เฉพาะแนววิกฤต» prints one card per beam mark and level; the summary still lists every beam line,
+    # so each can be traced to its numbers (10 Dec review: the other lines could not be checked)
+    list_page(bk, "สรุปผลการตรวจสอบทุกชิ้นส่วน" + (" (คานครบทุกแนว)" if critical else ""), "Summary",
+              res_all.get("_all_members") or ms)
     reserve_page(bk, ms)
     checkload_page(bk, res_all, data)
     advice_page(bk, res_all, data)

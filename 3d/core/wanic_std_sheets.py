@@ -2377,8 +2377,18 @@ def stirrup(sh, x0, y0, x1, y1, r=1.4):
         sh.line((ax, ay), (ax - L * 0.707, ay - L * 0.707), "rebar", 0.25)
 
 
-def column_cell(sh, cx, cy, spec, k):
-    """A column section centred at (cx, cy) with its size and bars."""
+def _seismic(E) -> bool:
+    """The job stands in the seismic law's area: the column ties closer over 50 cm at each end."""
+    try:
+        from core import wanic_seismic_detail as SD
+        return bool(E.get("_data")) and SD.applies(E["_data"])
+    except Exception:                                  # noqa: BLE001 — a drawing never stops on it
+        return False
+
+
+def column_cell(sh, cx, cy, spec, k, seismic=False):
+    """A column section centred at (cx, cy) with its size and bars; in the seismic area the end zones'
+    ties too (10 Dec review: the seismic page said @0.10 over 50 cm, the drawings @0.15 all along)."""
     from core import wanic_struct_sheets as SS
     b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
     x, y = cx - b * k / 2, cy - h * k / 2 + 4
@@ -2398,6 +2408,10 @@ def column_cell(sh, cx, cy, spec, k):
     sec_dims(sh, x, y, w, hh, b, h)
     sh.text((cx, y - 4.6), _bar_th(spec.get("main")), 2.6, "center")
     sh.text((cx, y - 8.8), _bar_th(spec.get("tie")), 2.6, "center")
+    tie = R.parse_bar(spec.get("tie") or "")
+    if seismic and tie and tie.s:
+        sh.text((cx, y - 12.6), f"ปลาย {R.COL_END_ZONE * 100:.0f} ซม. บน-ล่าง @{R.spacing(min(tie.s, R.COL_END_S))}",
+                2.3, "center")
 
 
 def column_schedule(sh, E, x, ytop, ybot, w=70.0):
@@ -2456,7 +2470,7 @@ def column_schedule(sh, E, x, ytop, ybot, w=70.0):
                 sh.line((cxp, cyp + 6), (cxp - 2, cyp + 3.5), "text", 0.3)
                 sh.line((cxp, cyp + 6), (cxp + 2, cyp + 3.5), "text", 0.3)
             else:
-                column_cell(sh, cxp, cyp, spec, k)
+                column_cell(sh, cxp, cyp, spec, k, _seismic(E))
         above = cells
     sh.text((x + 1.5, ybot + 1.5), "ฐานราก", 2.6, "left", "text", True)
     caption_marks(sh, (x + 8, ybot - 12), "ตารางเสา", "1:20", None, None, W - 16)
@@ -2524,8 +2538,10 @@ def s_schedules_std(sh, E):
         hh = float(sp.get("h", 0.25)) * k
         cxp = bx0 + c * cw + cw / 2 - 6
         cyp = y1 - 12 - (nb + r) * rh - rh / 2 + 10
-        column_cell(sh, cxp, cyp, sp, k)
+        column_cell(sh, cxp, cyp, sp, k, _seismic(E))
         yt = cyp - hh / 2 - 6
+        if _seismic(E):
+            yt -= 4
         yt -= 4
         sh.text((cxp - 20, yt - 10), m, 4.0, "left", "text", True)
         sh.text((cxp + 22, yt - 10), f"1:{1000 / k:.0f}", 3.6, "right")
