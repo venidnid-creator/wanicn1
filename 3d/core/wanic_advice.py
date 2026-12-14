@@ -36,26 +36,9 @@ def _step(res) -> str:
 
 
 def _need_as(M, b, d, fy, fc, method):
-    """cm² for M (kg·m) on b, d (m); inf when the section cannot take it."""
-    if M <= 0:
-        return 0.0
-    if method == "SDM":
-        Rn = M * 100 / (0.9 * b * 100 * (d * 100) ** 2)
-        disc = 1 - 2 * Rn / (0.85 * fc)
-        if disc <= 0:
-            return float("inf")
-        rho = 0.85 * fc / fy * (1 - math.sqrt(disc))
-        rho_b = 0.85 * 0.85 * fc / fy * 6120 / (6120 + fy)
-        if rho > 0.75 * rho_b:
-            return float("inf")
-        return rho * b * 100 * d * 100
-    fs = C.wsd_fs(fy)
-    n = 2.04e6 / (15100 * math.sqrt(fc))
-    k = 1 / (1 + fs / (n * C.wsd_fc(fc)))
-    Mc = 0.5 * C.wsd_fc(fc) * k * (1 - k / 3) * b * 100 * (d * 100) ** 2 / 100
-    if M > Mc:
-        return float("inf")
-    return M * 100 / (fs * (1 - k / 3) * d * 100)
+    """cm² for M (kg·m) on b, d (m); inf when the section cannot take it — with As,min (14/fy·bd or 4/3)."""
+    a = C.need_as(M, b, d, fy, fc, method)
+    return max(a, C.beam_as_min(a, b, d, fy, fc)) if math.isfinite(a) else a
 
 
 def _depth_for(M, b, fy, fc, method):
@@ -522,6 +505,15 @@ def mark_fixes(res_all, data) -> list:
                 out.append((mark, ch_, f"{mark}: เหล็กล่าง {ch_['bot']} (ลึกเต็มที่ {h0 * 100:.0f} ซม. แล้ว)"))
                 continue
         av_short = bool(cap.get("Av")) and w.Vmax > 0.5 * cap["Vc"] and cap["Av_min"] > cap["Av"] + 1e-9
+        st0 = R.parse_bar(spec.get("stir"))
+        sm0 = C.stir_smax(w.Vmax, cap, fc, float(spec.get("b", 0.2)), b_)
+        av_short = av_short or bool(st0 and st0.s and sm0 and st0.s > sm0 + 1e-9)
+        d0 = cap["d"]
+        for k0, M0 in (("bot", w.Mmax), ("top", -min(w.Mmin, 0))):
+            b0 = R.parse_bar(spec.get(k0))
+            if b0 and b0.n and M0 > 0 and _need_as(M0, float(spec.get("b", 0.2)), d0, C.fy_of(b0, b_), fc,
+                                                   method) > b0.n * b0.area + 1e-9:
+                av_short = True
         if w.Mmax <= cap["bot"] and -min(w.Mmin, 0) <= cap["top"] and w.Vmax <= cap["V"] and not av_short:
             continue
         ch = {}
@@ -584,6 +576,12 @@ def mark_fixes(res_all, data) -> list:
                     st = R.parse_bar("RB9@0.15")
                     s_av = math.floor(2 * st.area * C.fy_of(st, b_) / (3.5 * bw * 100) / 100 * 40) / 40
                 ch["stir"] = spec["stir"] = f"{st.kind}{st.d}@{max(min(s_av, st.s), 0.05):.3f}".rstrip("0")
+            # s ≤ d/2 (d/4 at high shear), ACI 11.4.5
+            cap = C.beam_capacity(spec, b_, fc)
+            st = R.parse_bar(spec.get("stir"))
+            sm = C.stir_smax(w.Vmax, cap, fc, bw, b_)
+            if st and st.s and sm and st.s > sm + 1e-9:
+                ch["stir"] = spec["stir"] = f"{st.kind}{st.d}@{max(math.floor(sm * 40) / 40, 0.05):.3f}".rstrip("0")
             break
         if ch:
             text = ", ".join(f"{_TH.get(k, k)} {v * 100:.0f} ซม." if k == "h" else f"{_TH.get(k, k)} {v}"

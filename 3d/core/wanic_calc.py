@@ -672,6 +672,51 @@ def rho_bal(fc: float, fy: float) -> float:
     return 0.85 * b1 * fc / fy * 6120.0 / (6120.0 + fy)
 
 
+def need_as(M, b, d, fy, fc, method):
+    """Tension steel, cm², for M (kg·m) on b, d (m); inf when the section cannot take it
+    (SDM over 0.75ρb, WSD over Mc = Rbd²)."""
+    if M <= 0:
+        return 0.0
+    if method == "SDM":
+        Rn = M * 100 / (0.9 * b * 100 * (d * 100) ** 2)
+        disc = 1 - 2 * Rn / (0.85 * fc)
+        if disc <= 0:
+            return float("inf")
+        rho = 0.85 * fc / fy * (1 - math.sqrt(disc))
+        if rho > 0.75 * rho_bal(fc, fy):
+            return float("inf")
+        return rho * b * 100 * d * 100
+    fs = wsd_fs(fy)
+    n = 2.04e6 / (15100 * math.sqrt(fc))
+    k = 1 / (1 + fs / (n * wsd_fc(fc)))
+    Mc = 0.5 * wsd_fc(fc) * k * (1 - k / 3) * b * 100 * (d * 100) ** 2 / 100
+    if M > Mc:
+        return float("inf")
+    return M * 100 / (fs * (1 - k / 3) * d * 100)
+
+
+def beam_as_min(As_req, b, d, fy, fc):
+    """ACI 318 10.5 / วสท. (รายการคำนวณจริง ไม้ขาว p.55 «14/fy»): As,min = max(0.8√fc′, 14)/fy·bw·d, cm²,
+    except that 4/3 of the steel the moment needs is enough (10.5.3); 0 where no moment."""
+    if As_req <= 0:
+        return 0.0
+    amin = max(0.8 * math.sqrt(fc), 14.0) / fy * b * 100 * d * 100
+    return min(amin, 4.0 / 3.0 * As_req)
+
+
+def stir_smax(Vu, cap, fc, bw, b_):
+    """The stirrup spacing limit, m (ACI 11.4.5 / วสท.): d/2 ≤ 60 cm, d/4 ≤ 30 cm where Vs > 1.1√fc′·bw·d;
+    None where Vu ≤ φVc/2 (no stirrups needed by the shear)."""
+    d = cap["d"]
+    if Vu <= 0.5 * cap["Vc"]:
+        return None
+    ph = phi(b_, "shear") if b_["method"] == "SDM" else 1.0
+    vs = (Vu - cap["Vc"]) / ph
+    if vs > 1.1 * math.sqrt(fc) * bw * 100 * d * 100:
+        return min(d / 4, 0.30)
+    return min(d / 2, 0.60)
+
+
 def beam_capacity(spec: dict, b_: dict, fc: float) -> dict:
     """φMn for the bottom and top bars, φVn with the stirrups, kg·m / kg.
 
@@ -1406,8 +1451,9 @@ def roof_checks(data, b_, out):
         wn_w = wn + pn * trib
         fb = fb_allow(sec, b_)
         cap = fb * 1e4 * sec["S"]                              # kg·m
-        capy = fb * 1e4 * sec.get("Sy", sec["S"])
         weak = key == "purlin"
+        fby = fby_allow(sec, b_) if weak else fb
+        capy = fby * 1e4 * sec.get("Sy", sec["S"])
         My = wt * span * span / 8 if weak else 0.0
         rm_, rd_ = (red_m, red_d) if (shed and key == "rafter") else (1.0, 1.0)
         r_g = (wn * span * span / 8 * rm_) / cap + (My / capy if capy and weak else 0.0)
@@ -1431,7 +1477,7 @@ def roof_checks(data, b_, out):
         biax = (f" · My = {My:,.1f} กก.-ม. (แกนรอง, w·sinθ {wt:,.1f} กก./ม.)" if weak else "")
         out.append(Member("roof", f"{th} {s[key]}",
                           f"Mx = {M:,.1f} กก.-ม.{biax} · V = {V_:,.0f} กก. · แอ่น {defl * 1000:.1f} มม. (ช่วง {span:.2f} ม.)",
-                          f"Ma = Fb·Sx {cap:,.1f}" + (f" · Fb·Sy {capy:,.1f}" if weak else "")
+                          f"Ma = Fb·Sx {cap:,.1f}" + (f" · Fby·Sy {capy:,.1f}" if weak else "")
                           + f" กก.-ม. · Va = 0.6Fy·Aw/Ω {Va_:,.0f} กก. · ยอมให้ {lim * 1000:.1f} มม. (L/{dv_:g})",
                           r, f"น้ำหนัก {w:,.1f} กก./ม. (ASD) · w·cosθ {wn:,.1f} + ลมกด P(n) {pn:,.1f} กก./ตร.ม. "
                              f"× {trib:.2f} ม. · D+L {r_g:.2f} / D+L+W {r_w:.2f} (เพิ่ม ⅓)", res,
@@ -1583,6 +1629,21 @@ def fb_allow(sec, b_) -> float:
         return b_["fb_timber"]
     a = aisc_b4(sec.get("label", ""), b_["fy_steel"], b_["e_steel"]) if sec.get("label") else None
     return 0.60 * b_["fy_steel"] * (a["kb"] if a else 1.0)
+
+
+def fby_allow(sec, b_) -> float:
+    """Allowable weak-axis bending stress, ksc. AISC 360 F6 (I/H/channels about the minor axis):
+    Mn = Fy·Zy ≤ 1.6Fy·Sy — with compact flanges the classic ASD 0.75Fy (AISC ASD F2-1, used by the
+    engineer's set ไม้ขาว p.47 for purlins) stays under it; a noncompact/slender flange or any other
+    section (box F7, pipe, angle) keeps fb_allow."""
+    if sec["timber"]:
+        return b_["fb_timber"]
+    a = aisc_b4(sec.get("label", ""), b_["fy_steel"], b_["e_steel"]) if sec.get("label") else None
+    if a and a["fam"] in ("lc", "c", "h", "i"):
+        n, l_, lp = a["els"][0][:3]
+        if l_ <= lp:
+            return 0.75 * b_["fy_steel"]
+    return fb_allow(sec, b_)
 
 
 def va_allow(sec, b_) -> float:
@@ -2811,6 +2872,26 @@ def _analyse(data) -> dict:
         if r_av > 1.0:
             dnote.append(f"ปลอก Av {cap['Av']:.2f} < Av,min 3.5bws/fy = {cap['Av_min']:.2f} ตร.ซม. — ปลอกถี่ขึ้น")
         r_str = max(r_str, r_av)
+        # As,min = 14/fy·bw·d (or 4/3 of the need) and the stirrup spacing ≤ d/2 (d/4 at high shear) —
+        # รายการคำนวณจริง (ไม้ขาว p.55) checks both on every beam
+        for key_, M_ in (("bot", res.Mmax), ("top", -min(res.Mmin, 0.0))):
+            bar_ = R.parse_bar(spec.get(key_))
+            if not bar_ or not bar_.n or M_ <= 0:
+                continue
+            Ar = need_as(M_, float(spec["b"]), cap["d"], fy_of(bar_, b_), fc, b_["method"])
+            if not math.isfinite(Ar):
+                continue
+            amin = beam_as_min(Ar, float(spec["b"]), cap["d"], fy_of(bar_, b_), fc)
+            Ap = bar_.n * bar_.area
+            if amin > Ap + 1e-9:
+                r_str = max(r_str, amin / Ap)
+                dnote.append(f"เหล็ก{'ล่าง' if key_ == 'bot' else 'บน'} {Ap:.2f} < As,min 14/fy·bd "
+                             f"(หรือ 4/3 As) = {amin:.2f} ตร.ซม.")
+        st_ = R.parse_bar(spec.get("stir"))
+        smax = stir_smax(res.Vmax, cap, fc, float(spec["b"]), b_)
+        if st_ and st_.s and smax and st_.s > smax + 1e-9:
+            r_str = max(r_str, st_.s / smax)
+            dnote.append(f"ระยะปลอก {st_.s * 100:.1f} > Smax {smax * 100:.1f} ซม. (d/2 หรือ d/4)")
         if cap.get("Mc") and max(res.Mmax, -res.Mmin) > cap["Mc"]:
             dnote.append(f"M เกิน Mc = Rbd² {cap['Mc']:,.0f} กก.-ม. — คิดเป็นคานเสริมเหล็กรับแรงอัด (As′)")
         r = max(r_str, rd)

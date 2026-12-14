@@ -104,3 +104,23 @@ def test_apartment_corridors_and_stairs_carry_400():
     assert C.room_live(house, {"name": "ทางเดิน"})[0] == 200.0
     assert ST.params({}, condo)["stair_ll"] == 400.0
     assert ST.params({}, house)["stair_ll"] == ST.LL_STAIR
+
+
+def test_purlin_weak_axis_uses_075fy_when_flange_compact():
+    b_ = C.basis({})
+    fy = b_["fy_steel"]
+    c = C.section("C 150×50×20×2.3")
+    assert abs(C.fby_allow(c, b_) - 0.75 * fy) < 1e-6
+    box = C.section("▭ 100×50×2.3")
+    assert C.fby_allow(box, b_) == C.fb_allow(box, b_)
+
+
+def test_beam_min_steel_and_stirrup_spacing():
+    from core import wanic_rc as R
+    b_ = C.basis({})
+    # 4/3 of the need is enough; otherwise 14/fy·bd
+    assert abs(C.beam_as_min(1.0, 0.2, 0.34, 4000, 240) - 4 / 3) < 1e-9
+    assert abs(C.beam_as_min(5.0, 0.2, 0.34, 4000, 240) - 14 / 4000 * 20 * 34) < 1e-9
+    cap = C.beam_capacity({"b": 0.2, "h": 0.4, "bot": "2-DB12", "top": "2-DB12", "stir": "RB6@0.20"}, b_, 240)
+    assert C.stir_smax(0.4 * cap["Vc"], cap, 240, 0.2, b_) is None
+    assert abs(C.stir_smax(cap["Vc"], cap, 240, 0.2, b_) - cap["d"] / 2) < 1e-9

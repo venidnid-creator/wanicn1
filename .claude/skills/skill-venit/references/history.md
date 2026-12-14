@@ -187,3 +187,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 10 Dec (owner's reference set: Calculation Rev 0/A1, Isolate Foundation, DEFINE_LOAD, Steel Design Rev 10, laws 2564/2566): footing P+M+H module, lateral→footing link, STAAD export, combos page, cover revisions.
 - 14 Dec: minimal roofs pass (inner-beam struts), AISC 360 B4.1 + shear, solar load (21-step guide), two-hook stirrups, bars in DXF, beam section cut marks.
 - 14 Dec (2): per-room live load by use (C.room_live), stair LL by building use — from the real ไม้ขาว set.
+- 14 Dec (3): beam As,min 14/fy and stirrup Smax checks (+ auto-fix), purlin Fby 0.75Fy — from the real set.
