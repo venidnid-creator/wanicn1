@@ -141,3 +141,21 @@ def test_stirrups_have_two_hooks_and_bars_reach_the_dxf():
     D._dxf_item(lambda c, v: out.append((c, v)), ("fill", dot, "hatch", 0.0), 0.0)
     assert sum(1 for c, v in out if c == 0 and v == "SOLID") == 10
     assert any(c == 0 and v == "POLYLINE" for c, v in out)
+
+
+def test_s01_bar_table_and_one_way_span_arrow():
+    from core import wanic_drawings as D
+    rows = D.bar_rows()
+    assert [r[0] for r in rows][:3] == ["RB6", "RB9", "DB12"]
+    assert rows[2][2] == "144 มม."                       # 12d of DB12
+
+    class Sh:
+        def __init__(self):
+            self.n = 0
+
+        def line(self, *a, **k):
+            self.n += 1
+    v = lambda x, y: (x * 10, y * 10)                    # noqa: E731
+    sh = Sh()
+    assert D.span_arrow(sh, v, {"x": 0, "y": 0, "w": 1.5, "d": 4.0}, (7.5, 20)) and sh.n == 5
+    assert not D.span_arrow(Sh(), v, {"x": 0, "y": 0, "w": 3.0, "d": 4.0}, (15, 20))

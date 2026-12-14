@@ -3290,6 +3290,31 @@ def s_index(sh, sheets, E):
             y -= 4.0
             first = False
         y -= 1.2
+    if y - 8 - 52 >= y0 + 2:                      # room under the notes (A3 always; A4 may not)
+        bar_table(sh, xr, y - 8)
+
+
+def bar_rows():
+    """The standard bend and lap of each bar size (มยผ. 1103-52 ข้อ 5.3.4, the lap of ``R.lap_length``) —
+    the table the engineer's sets carry on S-01 (ไม้ขาว/A01 S-01): [(bar, lap, 90°, 180°, stirrup 135°)]."""
+    from core import wanic_rc as R
+    out = []
+    for txt in ("RB6", "RB9", "DB12", "DB16", "DB20", "DB25"):
+        b = R.parse_bar(txt)
+        st = (f"{max(6 * b.d, 75):.0f} มม." if b.d <= 16 else "-")
+        h180 = f"{R.hook_180(b) * 1000:.0f} มม." if b.kind == "RB" else "-"
+        out.append((txt, f"{R.lap_length(b):.2f} ม.", f"{R.hook_90(b) * 1000:.0f} มม.", h180, st))
+    return out
+
+
+def bar_table(sh, x, ytop):
+    """S-01: «ระยะทาบและการงอขอเหล็กมาตรฐาน» under the notes (A01 S-01)."""
+    from core import wanic_rc as R
+    sh.text((x, ytop + 2.5), "ระยะทาบและการงอขอเหล็กมาตรฐาน (มยผ. 1103-52)", 2.8, "left", "text", True)
+    yb = table(sh, x, ytop, [("ขนาด", 18.0, "center"), ("ระยะทาบ", 24.0, "center"), ("งอฉาก 90° (12d)", 32.0, "center"),
+                             ("งอขอ 180° (4d ≥ 60)", 34.0, "center"), ("ปลอกงอ 135° (6d ≥ 75)", 38.0, "center")],
+               bar_rows(), h=2.2, row_h=6.0, head_h=7.0)
+    sh.text((x, yb - 4), f"ทาบ {R.lap_short()} · ปลอกงอขอ 135° ทั้งสองปลาย โอบเหล็กมุม", 2.1)
 
 
 def s_foundation(sh, E):
@@ -3353,6 +3378,31 @@ def s_foundation(sh, E):
         sh.text(pos, txt, 2.0, al, "struct")
     x0, y0, x1, y1 = drawing_area()
     STD.caption_marks(sh, ((x0 + x1) / 2 - 50, y0 + 14), "แปลนฐานราก", f"1:{sc}", None, None, 100.0)
+
+
+def span_arrow(sh, v, rm, c):
+    """A one-way slab (short/long < 0.5, as the calculation takes it) gets the span arrow across its short
+    side beside the tag, both heads on the supporting beams' side (A01 S-05…S-07: «SP1 ←→»); a two-way
+    slab keeps the diagonal only."""
+    w, d = float(rm["w"]), float(rm["d"])
+    if min(w, d) <= 0 or min(w, d) / max(w, d) >= 0.5:
+        return False
+    a = v(rm["x"], rm["y"])
+    b = v(rm["x"] + rm["w"], rm["y"] + rm["d"])
+    along_x = w < d                                    # the span runs across the short side
+    half = (abs(b[0] - a[0]) if along_x else abs(b[1] - a[1])) * 0.35
+    off = 6.5
+    if along_x:
+        p0, p1 = (c[0] - half, c[1] - off), (c[0] + half, c[1] - off)
+        heads = [(p0, (1, 0)), (p1, (-1, 0))]
+    else:
+        p0, p1 = (c[0] + off, c[1] - half), (c[0] + off, c[1] + half)
+        heads = [(p0, (0, 1)), (p1, (0, -1))]
+    sh.line(p0, p1, "struct", 0.25)
+    for (px, py), (ux, uy) in heads:
+        for sgn in (1, -1):
+            sh.line((px, py), (px + 1.8 * ux - 0.8 * sgn * uy, py + 1.8 * uy + 0.8 * sgn * ux), "struct", 0.25)
+    return True
 
 
 def s_beams(sh, E, lvl):
@@ -3437,6 +3487,7 @@ def s_beams(sh, E, lvl):
             c = v(cx, cy)
             sh.circle(c, 4, "struct", 0.25)
             sh.text((c[0], c[1] - 1.1), sl["mark"], 2.6, "center", "struct", True)
+            span_arrow(sh, v, rm, c)
             dr = float(sl.get("drop") or 0.0)
             if dr > 1e-6:                                         # a wet room set down (10 Dec review: S-03)
                 zt = float(sl["z"]) - dr
