@@ -167,6 +167,35 @@ OCCUPANCY = (("house", "บ้านพักอาศัย", 200.0, False),
              ("parking_bus", "ลานจอดรถโดยสาร / รถบรรทุกเปล่า", 800.0, True))
 
 
+#: กฎกระทรวง 2566 ข้อ 11 — the parts of a building that carry more than its rooms (owner 14 Dec, the
+#: engineer's set «ไม้ขาว»: ห้องโถง บันได ทางเดิน 400 in an อาคารอยู่อาศัยรวม): (keywords, {use: kg/m²}, default)
+ROOM_LIVE = (
+    (("ทางเดิน", "โถง", "บันได", "ล็อบบี้", "lobby", "corridor"),
+     {"house": 200.0, "condo": 400.0, "office": 300.0, "shophouse": 300.0, "retail": 400.0, "school": 400.0,
+      "hospital": 400.0, "assembly": 500.0, "library": 500.0}, 400.0),
+    (("เก็บของ", "คลัง", "เก็บเอกสาร", "พัสดุ", "store"), {"house": 200.0}, 500.0),
+    (("ครัวกลาง", "ซักรีด", "สโมสร", "ห้องอาหาร", "ภัตตาคาร", "ร้าน", "สันทนาการ", "ฟิตเนส"),
+     {"house": 200.0, "school": 300.0, "hospital": 300.0}, 400.0),
+    (("ที่จอดรถ", "โรงรถ", "จอดรถ", "parking"), {}, 300.0),
+    (("ห้องทำงาน", "สำนักงาน", "office"), {"house": 200.0}, 250.0),
+)
+
+
+def room_live(b_, rm) -> tuple:
+    """(kg/m², the reason) of a room's floor: the building's use, raised for the room's own part
+    (ห้องโถง บันได ทางเดิน · พื้นที่เก็บของ · พื้นที่บริการ · ที่จอดรถ) by กฎกระทรวง 2566 ข้อ 11."""
+    base = float((b_ or {}).get("ll_floor", 200.0) or 200.0)
+    name = str((rm or {}).get("name", "") or "").lower()
+    use = str((b_ or {}).get("use") or "house")
+    for keys, by_use, dflt in ROOM_LIVE:
+        if any(k.lower() in name for k in keys):
+            ll = by_use.get(use, dflt)
+            if ll > base:
+                return ll, f"{rm.get('name', '')} {ll:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11)"
+            break
+    return base, ""
+
+
 def no_reduction_use(b_) -> str:
     """The name of the building's use when ข้อ 14 forbids the reduction, else ""."""
     use = str((b_ or {}).get("use") or "")
@@ -2348,12 +2377,13 @@ def _analyse(data) -> dict:
     for sl in E["slabs"]:
         spc = lib.get(sl["mark"], {})
         rm = sl["room"]
+        ll_rm, ll_why = room_live(b_, rm)
         if B.is_precast(spc):
             # precast planks (ข12): one way between two beams, checked against the supplier's
             # table — the safe superimposed load at the span and the longest span [ผู้ผลิต]
             d_ = B.precast_dir(spc, rm)
             span = float(rm["w"] if d_ == "x" else rm["d"])
-            need = b_["finish"] + b_["ll_floor"]
+            need = b_["finish"] + ll_rm
             pc_ = precast_choice(spc, span, need)
             dead = pc_["own"] + b_["finish"]
             allow, mx = pc_["allow"], pc_["mx"]
@@ -2368,12 +2398,12 @@ def _analyse(data) -> dict:
                               "(ประกาศ มท. 2567 ข้อ 29)",
                               qty=need, qty_unit="กก./ตร.ม. (น้ำหนักวางเพิ่ม)"))
             pc_dir[id(rm)] = d_
-            slab_q[id(rm)] = (D_ * dead + L_ * b_["ll_floor"], dead, b_["ll_floor"])
+            slab_q[id(rm)] = (D_ * dead + L_ * ll_rm, dead, ll_rm)
             continue
         t = float(spc.get("t", 0.10))
         a, b2 = sorted((float(rm["w"]), float(rm["d"])))
         dead = t * conc + b_["finish"] + wall_on_slab.get(id(rm), 0.0)
-        wu = D_ * dead + L_ * b_["ll_floor"]
+        wu = D_ * dead + L_ * ll_rm
         disc = discontinuous_edges(rm, level_rooms.get(sl.get("floor", 0), []))
         m_ = a / b2
         if m_ < 0.5:
@@ -2417,7 +2447,7 @@ def _analyse(data) -> dict:
         Vc_ = (phi(b_, "shear") * 0.53 if b_["method"] == "SDM" else 0.29) * math.sqrt(fc) * 100 * max(d, 0) * 100
         r_v = Vs_ / Vc_ if Vc_ > 0 else 9.9
         notes_ = slab_notes(rm, sl, t, dead - b_["finish"] - wall_on_slab.get(id(rm), 0.0) + b_["finish"],
-                            b_["ll_floor"], wall_on_slab.get(id(rm), 0.0), E, s)
+                            ll_rm, wall_on_slab.get(id(rm), 0.0), E, s)
         if not sl.get("ground") and not spc.get("ground"):
             out.append(Member("slab", f"{sl['mark']} {rm.get('name', '')} {a:.2f}×{b2:.2f} ม.",
                               f"Mu = {Mu:,.1f} กก.-ม./ม. ({kind})", f"φMn = {cap:,.1f} กก.-ม./ม.",
@@ -2426,16 +2456,17 @@ def _analyse(data) -> dict:
                               + (f" — บางกว่า ต้องหนา ≥ {math.ceil(tmin * 100 - 1e-6):.0f} ซม." if r_t > 1 else "")
                               + f" · V = {Vs_:,.0f} กก./ม. ≤ Vc {Vc_:,.0f}" + (" — เฉือนไม่ผ่าน เพิ่มความหนา"
                                                                               if r_v > 1 else "")
+                              + (f" · น้ำหนักจร {ll_why}" if ll_why else "")
                               + "".join(f" · {x}" for x in notes_),
                               qty=wu, qty_unit="กก./ตร.ม. (คน/ของวางเพิ่ม)", qty_factor=L_))
             out[-1].strength = max(Mu / cap if cap else 9.9, r_long, r_v)
             out[-1].notes = notes_
-            out[-1].picture = {"kind": "slab", "a": a, "b": b2, "t": t, "qd": dead, "ql": b_["ll_floor"],
+            out[-1].picture = {"kind": "slab", "a": a, "b": b2, "t": t, "qd": dead, "ql": ll_rm,
                                "qu": wu, "fd": D_, "fl": L_, "Mu": Mu, "cap": cap, "one_way": m_ < 0.5,
                                "disc": disc, "mark": sl["mark"]}
         else:
             _ground_slab(out, sl, spc, rm, t, bar, fc)
-        slab_q[id(rm)] = (D_ * dead + L_ * b_["ll_floor"], dead, b_["ll_floor"])
+        slab_q[id(rm)] = (D_ * dead + L_ * ll_rm, dead, ll_rm)
     # -- beams: collinear runs on the same level, continuous over the columns
     runs0: dict = {}
     for e in E["beams"]:

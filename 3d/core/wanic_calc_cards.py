@@ -216,7 +216,8 @@ def slab_rows(res_all, data, critical=False) -> list:
         S, Lg = sorted((float(rm["w"]), float(rm["d"])))
         dead = t * b_["concrete"] + b_["finish"] + (res_all.get("wall_on_slab") or {}).get(
             (int(sl.get("floor", 0)), round(rm["x"], 3), round(rm["y"], 3)), 0.0)    # walls on the slab
-        wu = D_ * dead + L_ * b_["ll_floor"]
+        ll_rm = C.room_live(b_, rm)[0]                # ห้องโถง บันได ทางเดิน … (กฎกระทรวง 2566 ข้อ 11)
+        wu = D_ * dead + L_ * ll_rm
         disc = C.discontinuous_edges(rm, level_rooms.get(sl.get("floor", 0), []))
         m = S / Lg
         bar = R.parse_bar(sp.get("bars"))
@@ -246,7 +247,7 @@ def slab_rows(res_all, data, critical=False) -> list:
         use = need_m / prov if prov else 9.99
         live_cap = max((wu / use - D_ * dead) / L_, 0.0) if use > 0 else 0.0
         out.append({"mark": sl["mark"], "name": rm.get("name", ""), "floor": int(sl.get("floor", 0)), "S": S, "L": Lg, "m": m, "t": t, "d": d,
-                    "bar": bar, "wu": wu, "dead": dead, "ll": b_["ll_floor"], "fin": b_["finish"], "kind": kind,
+                    "bar": bar, "wu": wu, "dead": dead, "ll": ll_rm, "fin": b_["finish"], "kind": kind,
                     "M": {"s+": Ms_p, "s-": Ms_n, "l+": Ml_p, "l-": Ml_n}, "As": need, "s": sp_, "ok": ok,
                     "disc": disc, "use": use, "live_cap": live_cap})
     if critical:

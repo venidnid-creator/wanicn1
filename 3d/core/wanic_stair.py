@@ -21,12 +21,18 @@ DEFAULTS = {"stair_bars": "DB12@0.15", "stair_temp": "RB9@0.15", "stair_ll": LL_
 COVER = 0.020
 
 
-def params(s) -> dict:
+def params(s, b_=None) -> dict:
+    """The stair settings; with the design basis ``b_`` the live load is never under the law's for the
+    building's use (กฎกระทรวง 2566 ข้อ 11 ห้องโถง บันได ช่องทางเดิน: อาคารอยู่อาศัยรวม/หอพัก 400 · สำนักงาน 300 ·
+    หอประชุม 500 — owner 14 Dec, the engineer's set «ไม้ขาว»)."""
     out = dict(DEFAULTS)
     for k in DEFAULTS:
         if s.get(k) not in (None, ""):
             out[k] = s[k]
     out["stair_ll"] = float(out["stair_ll"])
+    if b_:
+        from core import wanic_calc as C
+        out["stair_ll"] = max(out["stair_ll"], C.room_live(b_, {"name": "บันได"})[0])
     return out
 
 
@@ -89,14 +95,14 @@ def _wood(text, dflt):
         return _wood(dflt, dflt)
 
 
-def timber_members(st, lay, s, title) -> list:
+def timber_members(st, lay, s, title, b_=None) -> list:
     """The timber parts of a timber stair (ASD, allowable stresses of TIMBER):
     - ลูกนอน: a plank (thickness × depth along the going) simply supported on the two stringers across the
       stair's width, the walking load on its going and its own weight; bending, shear, deflection L/360;
     - แม่บันได: each of two stringers carries half the width — dead (treads, its own weight, finish) + live
       on the plan, simply supported over the run of the flight (inclined, moments on the plan projection);
       bending, shear 1.5V/A, deflection L/360 along the slope."""
-    p = params(s)
+    p = params(s, b_)
     ll = p["stair_ll"]
     w, R_, g = lay["w"], lay["R"], lay["g"]
     tt, tw = _wood(st.get("tread"), TIMBER_DEFAULTS["tread"])          # thickness, width (going)
@@ -141,7 +147,7 @@ def design(st, s, b_, title="บันได") -> dict:
     moments, steel and shear, the landing beam; and Members for the
     calculation table."""
     lay = B.stair_layout(st, s)
-    p = params(s)
+    p = params(s, b_)
     D_, L_ = C.factors(b_)
     conc = float(b_.get("concrete", 2400.0))
     t = float(st.get("t") or s["stair_t"])
@@ -232,7 +238,7 @@ def design(st, s, b_, title="บันได") -> dict:
                                    max(f["n"] for f in lay["flights"]) * R_ / 3.0),
                                "; ".join(f"{a} {v} ({lim})" for a, v, lim, _o in bad) or "ผ่านทุกข้อ"))
     if is_timber(st):                  # บันไดไม้: the timber parts take the place of the slab and its beam
-        members = members[:1] + timber_members(st, lay, s, title)
+        members = members[:1] + timber_members(st, lay, s, title, b_)
         for f in flights:
             f["ratio"], f["notes"], f["t_min"] = 0.0, [], 0.0
         beam = None

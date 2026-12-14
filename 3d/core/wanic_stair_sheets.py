@@ -15,6 +15,15 @@ from core import wanic_stair as ST
 from core.wanic_drawings import mm
 
 
+def _basis(E):
+    """The design basis of the job the sheet draws (the stair's live load follows the building's use)."""
+    try:
+        from core import wanic_calc as C
+        return C.basis(E["_data"]) if E.get("_data") is not None else None
+    except Exception:                                  # noqa: BLE001 — a sheet never stops on it
+        return None
+
+
 def _sp(s):
     """A spacing as the calc book writes it (wanic_rc.spacing)."""
     from core import wanic_rc
@@ -183,7 +192,7 @@ def s_stair_detail(sh, E, e):
     s = E["settings"]
     st = e["st"]
     lay = B.stair_layout(st, s)
-    p = ST.params(s)
+    p = ST.params(s, _basis(E))
     x0, y0, x1, y1 = D.drawing_area()
     R_, g = lay["R"], lay["g"]
     fl = lay["flights"]
@@ -249,7 +258,7 @@ def s_stair_flight(sh, E, e, fi, no=1):
     s = E["settings"]
     st = e["st"]
     lay = B.stair_layout(st, s)
-    p = ST.params(s)
+    p = ST.params(s, _basis(E))
     fl = lay["flights"]
     R_, g = lay["R"], lay["g"]
     n = fl[fi]["n"]

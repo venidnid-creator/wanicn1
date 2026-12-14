@@ -90,3 +90,17 @@ def test_load_path_links_every_member_roof_to_soil():
     for need in ("โครงหลังคา", "คาน", "เสา", "ฐานราก"):
         assert need in links
     assert links.index("โครงหลังคา") < links.index("คาน") < links.index("เสา") < links.index("ฐานราก")
+
+
+def test_apartment_corridors_and_stairs_carry_400():
+    """กฎกระทรวง 2566 ข้อ 11 กลุ่มอยู่อาศัย: อาคารอยู่อาศัยรวม/หอพัก ห้องโถง บันได ช่องทางเดิน 400, ห้องนอน 200;
+    บ้านพักอาศัย บันได 200 (the engineer's set «ไม้ขาว» used 400 for its corridors)."""
+    from core import wanic_stair as ST
+    condo = {"ll_floor": 200.0, "use": "condo"}
+    house = {"ll_floor": 200.0, "use": "house"}
+    assert C.room_live(condo, {"name": "ทางเดินกลาง"})[0] == 400.0
+    assert C.room_live(condo, {"name": "ห้องนอน 1"})[0] == 200.0
+    assert C.room_live(condo, {"name": "ห้องเก็บของ"})[0] == 500.0
+    assert C.room_live(house, {"name": "ทางเดิน"})[0] == 200.0
+    assert ST.params({}, condo)["stair_ll"] == 400.0
+    assert ST.params({}, house)["stair_ll"] == ST.LL_STAIR
