@@ -191,3 +191,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 14 Dec (4): compared A01 (43 sheets): S-01 bar lap/hook table, one-way slab span arrows.
 - 14 Dec (5): location map, exit signs + emergency lights (3+ storeys / dorm), slab opening detail.
 - 14 Dec (6): smaller upper-storey columns (CU1, assign «C:k») chosen by auto-design when every member still passes; S-08 shows the floor ranges and the crank/dowel note.
+- 14 Dec (7): footing pages in the AFES format of the real set; punching by ACI 11-33/34/35 with b0 clipped at the footing edges; pile punching shear; mesh checked in X and Y.

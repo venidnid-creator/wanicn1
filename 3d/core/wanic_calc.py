@@ -788,6 +788,69 @@ def pile_offset_over(pts: list, dev: float = 0.075) -> float:
     return worst
 
 
+def punch_vc(fc: float, b0: float, d: float, ph: float, sdm: bool, beta: float = 1.0, alpha: float = 40.0):
+    """Two-way (punching) shear strength, ACI 318-05 11.12.2.1 (318-19 22.6.5.2) in kg with b0, d in m —
+    the least of (a) 0.53(1 + 2/βc)√fc′·b0·d, (b) 0.27(αs·d/b0 + 2)√fc′·b0·d and (c) 1.06√fc′·b0·d; βc the
+    long/short side of the column or pile, αs 40 inside / 30 at an edge / 20 at a corner (the AFES sheet
+    5.4–5.5 of the real set). WSD takes half (0.53√fc′, วสท. WSD). Returns (φVc, (φVc1, φVc2, φVc3))."""
+    base = math.sqrt(max(fc, 0.0)) * b0 * 100 * d * 100
+    k = ph * (1.0 if sdm else 0.5)
+    v1 = 0.53 * (1 + 2 / max(beta, 1.0)) * base
+    v2 = 0.27 * (alpha * d / b0 + 2) * base if b0 > 0 else v1
+    v3 = 1.06 * base
+    vs = (k * v1, k * v2, k * v3)
+    return min(vs), vs
+
+
+def crit_b0(px: float, py: float, side: float, w: float, l: float) -> tuple:
+    """The punching perimeter of a ``side`` square centred at (px, py) on a w × l footing centred at the
+    origin: only the sides inside the footing count (AFES 5.4.2 / 5.5.2 clip b0 at the edges). Returns
+    (b0, sides inside, αs 40/30/20)."""
+    h = side / 2
+    x0, x1 = max(px - h, -w / 2), min(px + h, w / 2)
+    y0, y1 = max(py - h, -l / 2), min(py + h, l / 2)
+    sides = [(px - h > -w / 2, y1 - y0), (px + h < w / 2, y1 - y0),
+             (py - h > -l / 2, x1 - x0), (py + h < l / 2, x1 - x0)]
+    b0 = sum(max(ln, 0.0) for inside, ln in sides if inside)
+    n_in = sum(1 for inside, _ln in sides if inside)
+    return b0, n_in, {4: 40, 3: 30}.get(n_in, 20)
+
+
+def pile_punch(pts, pb: float, d: float, w: float, l: float, Pp: float, fc: float, ph: float, sdm: bool) -> dict:
+    """Punching of each pile up through the cap (AFES 5.5 Pile Punching Shear): the critical square
+    (pile + d) round the pile, clipped by the cap's edges — only the sides inside the cap count in b0, αs
+    40 / 30 / 20 for 4 / 3 / 2 sides; Vu the whole pile reaction. Returns the worst pile."""
+    worst = {"Vu": 0.0, "Vc": 0.0, "b0": 0.0, "alpha": 40, "r": 0.0, "eq": (0.0, 0.0, 0.0), "at": (0.0, 0.0)}
+    for px, py in pts:
+        b0, n_in, alpha = crit_b0(px, py, pb + d, w, l)
+        if n_in < 2 or b0 <= 0:
+            continue                                   # a pile at the edge cut off: one-way shear governs
+        vc, eq = punch_vc(fc, b0, d, ph, sdm, 1.0, alpha)
+        r = Pp / vc if vc else 9.9
+        if r >= worst["r"]:
+            worst = {"Vu": Pp, "Vc": vc, "b0": b0, "alpha": alpha, "r": r, "eq": eq, "at": (px, py)}
+    return worst
+
+
+def mesh_need(Mu: float, width: float, d: float, t: float, bar, b_: dict, fc: float) -> tuple:
+    """The mesh across ``width`` (m) for Mu (kg·m): As by analysis, the least steel min(14/fy·bd, 4/3·As)
+    (ACI 10.5.3) and never under the shrinkage steel 0.0018·b·t (ACI 7.12.2). Returns (As_req, As2, As3,
+    As4, As_t, As) in cm²."""
+    if b_["method"] == "SDM":
+        fy = fy_of(bar, b_)
+        Rn = Mu * 100 / (phi(b_, "flex") * width * 100 * (d * 100) ** 2) if Mu else 0.0
+        disc = 1 - 2 * Rn / (0.85 * fc)
+        a2 = float("inf") if disc <= 0 else 0.85 * fc / fy * (1 - math.sqrt(disc)) * width * 100 * d * 100
+    else:
+        fs = fs_of(bar, b_)
+        a2 = Mu * 100 / (fs * wsd_j(fc, fs, b_.get("qc", True)) * d * 100)
+    a3 = 1.333 * a2
+    a4 = 14.0 / fy_of(bar, b_) * width * 100 * d * 100
+    at = 0.0018 * width * 100 * t * 100
+    As = a2 if not math.isfinite(a2) else max(min(a4, a3), a2, at)
+    return a2, a3, a4, at, As
+
+
 def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b: float) -> dict:
     """The cap on piles (course, Lessons 16–17): each pile hands Pu/n up; the moment at the stump face
     M = Σ P·L₀ (L₀ pile centre → face); one-way shear at d from the face and punching at d/2 take a pile
@@ -812,12 +875,14 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
         return min(max((x - crit) / pb + 0.5, 0.0), 1.0)
     Mu = V1 = 0.0
     width = l
+    axes = []
     for ax in (0, 1):                        # both directions; the worse governs
         # the piles on each side of the column separately (the larger side)
         M_ = max(sum(Pp * (p_[ax] - c / 2) for p_ in pts if p_[ax] > c / 2 + 1e-9),
                  sum(Pp * (-p_[ax] - c / 2) for p_ in pts if -p_[ax] > c / 2 + 1e-9), 0.0)
         V_ = max(sum(Pp * frac(p_[ax], c / 2 + d) for p_ in pts),
                  sum(Pp * frac(-p_[ax], c / 2 + d) for p_ in pts))
+        axes.append((M_, l if ax == 0 else w))
         if M_ > Mu:
             Mu, width = M_, (l if ax == 0 else w)
         V1 = max(V1, V_)
@@ -838,8 +903,9 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
     Vc1 = ph * vf * math.sqrt(fc) * width * 100 * d * 100
     cr = c / 2 + d / 2
     V2 = sum(Pp * max(frac(abs(p_[0]), cr), frac(abs(p_[1]), cr)) for p_ in pts)
-    b0 = 4 * (c + d)
-    Vc2 = ph * (1.06 if sdm else 0.53) * math.sqrt(fc) * b0 * 100 * d * 100
+    b0, _n_in, al_ = crit_b0(0.0, 0.0, c + d, w, l)          # clipped at the cap's edges (AFES 5.4.2)
+    Vc2 = punch_vc(fc, b0, d, ph, sdm, 1.0, al_)[0] if b0 > 0 else 0.0
+    pp_ = pile_punch(pts, pb, d, w, l, Pp, fc, ph, sdm)
     Vface = max(sum(Pp for p_ in pts if p_[0] > c / 2 + 1e-9), sum(Pp for p_ in pts if p_[1] > c / 2 + 1e-9))
     bd = bond(bar, b_, fc, Vface, d, nbar, max(w, l) / 2 - c / 2 - R.COVER["footing"]) \
         if n > 1 else bond(None, b_, fc, 0.0, d, 0, 0.0)
@@ -882,10 +948,20 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
     else:
         extra.append(f"เข็มต้นเดียว: เผื่อเข็มเยื้องศูนย์ 75 มม. → M = {Pu * 0.075:,.0f} กก.-ม. ให้คานคอดิน (GB) "
                      "ทั้งสองทิศรับ (กฎกระทรวงฐานราก 2566 ข้อ 28)")
+    r_ax = 0.0                                          # both directions (AFES 5.2.2 X and Y)
+    if bar and bar.s:
+        for M_, wd_ in axes:
+            a_ = mesh_need(M_, wd_, d, t, bar, b_, fc)[-1]
+            r_ax = max(r_ax, (math.ceil(a_ / bar.area) if math.isfinite(a_) else 999)
+                       / max(R.mesh_count(wd_, bar.s), 1))
+    if pp_["Vc"]:
+        extra.append(f"เฉือนทะลุรอบหัวเข็ม (ACI 11.12.2.1): Vu = {pp_['Vu']:,.0f} ≤ φVc = {pp_['Vc']:,.0f} กก. "
+                     f"(b0 {pp_['b0'] * 100:.0f} ซม. αs {pp_['alpha']})"
+                     + ("" if pp_["r"] <= 1 + 1e-9 else " — ไม่ผ่าน เพิ่มความหนาฐาน"))
     r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 and n > 1 else 0.0,
-            need / nbar if nbar else 9.9, bd["r"], r_t, r_sc, r_e)
+            need / nbar if nbar else 9.9, bd["r"], r_t, r_sc, r_e, pp_["r"], r_ax)
     return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
-            "bar": bar, "d": d, "r": r, "bond": bd, "extra": extra, "r_t": r_t, "Pp": Pp}
+            "bar": bar, "d": d, "r": r, "bond": bd, "extra": extra, "r_t": r_t, "Pp": Pp, "pile_punch": pp_}
 
 
 def combined_struct(f, spec, E, lib, loads, b_, fc) -> dict:
@@ -970,15 +1046,25 @@ def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b:
     vf = 0.53 if b_["method"] == "SDM" else 0.29
     V1 = qu * min(w, l) * max(arm - d, 0.0)
     Vc1 = ph * vf * math.sqrt(fc) * min(w, l) * 100 * d * 100
-    b0 = 4 * (c + d)
-    V2 = qu * max(A - (c + d) ** 2, 0.0)
-    # punching: SDM φ 1.06 √fc′ (2 × 0.53) · WSD 0.53 √fc′ (วสท. WSD, not 2 × 0.29)
-    Vc2 = ph * (1.06 if b_["method"] == "SDM" else 0.53) * math.sqrt(fc) * b0 * 100 * d * 100
+    b0, _n_in, al_ = crit_b0(0.0, 0.0, c + d, w, l)          # clipped at the footing's edges (AFES 5.4.2)
+    V2 = qu * max(A - min(c + d, w) * min(c + d, l), 0.0)
+    # punching: the least of ACI 11-33/34/35 (SDM φ 1.06 √fc′ for a square stump · WSD 0.53 √fc′, วสท. WSD)
+    Vc2 = punch_vc(fc, b0, d, ph, b_["method"] == "SDM", 1.0, al_)[0] if b0 > 0 else 0.0
     # การยึดเหนี่ยวและระยะฝัง (ตรวจรายการคำนวณตัวอย่าง 9 Dec): the bars must hold the force at the column face
     # (a cap on piles is a strut-and-tie block checked by the pile design — the spread footing only)
     bd = bond(bar, b_, fc, qu * min(w, l) * arm, d, nbar, arm - R.COVER["footing"]) \
         if not int(float(spec.get("piles") or 0)) else bond(None, b_, fc, 0.0, d, 0, 0.0)
-    r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 else 9.9, need / nbar if nbar else 9.9, bd["r"])
+    # the other direction (AFES 5.2.2 checks X and Y): the short arm across the long side
+    r_y = 0.0
+    if abs(w - l) > 1e-6 and bar and bar.s:
+        arm_s = (min(w, l) - c) / 2
+        My = qu * max(w, l) * arm_s * arm_s / 2
+        As_y = mesh_need(My, max(w, l), d, t, bar, b_, fc)[-1]
+        need_y = math.ceil(As_y / bar.area) if math.isfinite(As_y) else 999
+        nbar_y = R.mesh_count(max(w, l), bar.s)
+        r_y = need_y / nbar_y if nbar_y else 9.9
+    r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 else (0.0 if V2 <= 0 else 9.9),
+            need / nbar if nbar else 9.9, bd["r"], r_y)
     return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
             "bar": bar, "d": d, "r": r, "bond": bd}
 

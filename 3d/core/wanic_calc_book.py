@@ -1607,6 +1607,7 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     detail_page(bk, "column", data, res_all)
     chapter("footing")
     CC.footing_pages(bk, res_all, data, critical)
+    CC.footing_afes_pages(bk, res_all, data)          # the AFES sheet of the real set, one per mark
     detail_page(bk, "footing", data, res_all)
     behaviour_pages(bk, [m for m in res_all["members"] if m.group == "footing"], "พฤติกรรมแรง — ฐานราก",
                     "FootLoad")

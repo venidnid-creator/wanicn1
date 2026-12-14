@@ -125,7 +125,8 @@ def footing_rows(res_all, data, critical=False) -> list:
                     "V2": V2, "Vc2": Vc2, "bond": bd, "extra": [] if f.get("nodes") else fs_.get("extra") or [], "pile_e": sp.get("pile_e"), "nodes": f.get("nodes"),
                     "ok": (P + self_w) <= cap and V1 <= Vc1 and V2 <= Vc2 and nbar >= need
                     and bd.get("r", 0.0) <= 1.0 + 1e-9
-                    and (f.get("nodes") or fs_.get("r_t", 0.0) <= 1.0 + 1e-9)})
+                    and (f.get("nodes") or fs_.get("r_t", 0.0) <= 1.0 + 1e-9)
+                    and (f.get("nodes") or fs_.get("r", 0.0) <= 1.0 + 1e-9)})
     if critical:
         best = {}
         for r in out:
@@ -193,6 +194,175 @@ def footing_pages(bk, res_all, data, critical=False):
                 "As ≥ min(14/fy·bd, 1.34As) และ ≥ 0.0018bt · ฐานเข็ม: M = ΣP·L₀, เข็มคร่อมหน้าตัด (x + b/2)/b", 5.0)
         bk.text(12, 250, 380, 6, "ยึดเหนี่ยว (WSD) u = 3.23√fc′/D ≤ 35 ksc · Σo ≥ V/(u·j·d) · ระยะฝัง ld = D·fs/4u "
                 "(SDM ld = 0.06Ab·fy/√fc′ ≥ 0.0057D·fy) · ฝังไม่พอให้งอขอ 90° (+12D)", 5.0)
+
+
+def footing_afes(r: dict, sp: dict, data, b_: dict) -> dict:
+    """The footing worked through the way the real set's AFES sheets do (ไม้ขาว pp. 67–112, ACI 318-05):
+    stability (pile reaction R = ΣFz/Np ± ΣMy·X/ΣX² ± ΣMx·Y/ΣY², or the soil), the design moment and
+    shear at the stump face in X and Y, the required steel (As by analysis, 4/3·As, 14/fy·bd, 0.0018·b·t),
+    one-way shear X/Y, two-way shear by ACI 11-33/34/35 and the punching round the pile heads. The same
+    formulas as :func:`wanic_calc.footing_struct` (the model's pass/fail)."""
+    from core import wanic_building as B
+    from core import wanic_pile as PL
+    fc = b_["fc"]
+    D_, _L = C.factors(b_)
+    sdm = b_["method"] == "SDM"
+    ph = C.phi(b_, "shear") if sdm else 1.0
+    w, l, t, c = r["w"], r["l"], r["t"], r["c"]
+    Pu = r["P"] * D_
+    n = int(r["piles"] or 0)
+    pb = PL.spec_geometry(sp, data, b_)["pile_b"] if n else 0.0
+    fs_ = C.footing_struct(sp, Pu, c, b_, fc, pb if n else None)
+    bar, d = fs_["bar"], fs_["d"]
+    Wf = w * l * t * b_["concrete"]
+    out = {"Pu": Pu, "P": r["P"], "Wf": Wf, "d": d, "bar": bar, "n": n, "pb": pb, "fs": fs_, "dirs": []}
+    if n:
+        pts = B.pile_points({**sp, "w": w, "l": l, "piles": n}, 0.0, 0.0)
+        Fz = r["P"] + Wf
+        sx2 = sum(p_[0] ** 2 for p_ in pts)
+        sy2 = sum(p_[1] ** 2 for p_ in pts)
+        Rm = Fz / n
+        out["stab"] = {"Fz": Fz, "sx2": sx2, "sy2": sy2, "Rmax": Rm, "Rmin": Rm, "Ra": r["pcap"] * 1000,
+                       "ok": Rm <= r["pcap"] * 1000 + 1e-6 and Rm >= 0}
+        Pp = Pu / n
+
+        def frac(x, crit):
+            return min(max((x - crit) / max(pb, 0.05) + 0.5, 0.0), 1.0)
+    else:
+        q = (r["P"] + Wf) / (w * l)
+        out["stab"] = {"q": q, "qa": r["soil"], "ok": q <= r["soil"] + 1e-6}
+        qu = Pu / (w * l)
+    vf = 0.53 if sdm else 0.29
+    for ax, name in ((0, "X"), (1, "Y")):
+        along, B_ = (w, l) if ax == 0 else (l, w)
+        arm = (along - c) / 2
+        if n:
+            Mu = max(sum(Pp * (p_[ax] - c / 2) for p_ in pts if p_[ax] > c / 2 + 1e-9),
+                     sum(Pp * (-p_[ax] - c / 2) for p_ in pts if -p_[ax] > c / 2 + 1e-9), 0.0)
+            Vu = max(sum(Pp * frac(p_[ax], c / 2 + d) for p_ in pts),
+                     sum(Pp * frac(-p_[ax], c / 2 + d) for p_ in pts))
+        else:
+            Mu = qu * B_ * arm * arm / 2
+            Vu = qu * B_ * max(arm - d, 0.0)
+        a2, a3, a4, at, As = C.mesh_need(Mu, B_, d, t, bar, b_, fc)
+        nb = R.mesh_count(B_, bar.s) if bar and bar.s else 0
+        have = nb * (bar.area if bar else 0.0)
+        Vc = ph * vf * math.sqrt(fc) * B_ * 100 * d * 100
+        out["dirs"].append({"dir": name, "B": B_, "arm": arm, "Mu": Mu, "a2": a2, "a3": a3, "a4": a4, "at": at,
+                            "As": As, "nb": nb, "have": have, "ok": have >= As - 1e-6, "Vu": Vu, "Vc": Vc,
+                            "v_ok": Vu <= Vc + 1e-6})
+    b0, _n_in, al_ = C.crit_b0(0.0, 0.0, c + d, w, l)
+    vc, eq = C.punch_vc(fc, b0, d, ph, sdm, 1.0, al_) if b0 > 0 else (0.0, (0.0, 0.0, 0.0))
+    out["punch"] = {"b0": b0, "Vu": fs_["V2"], "Vc": vc, "eq": eq, "beta": 1.0, "alpha": al_,
+                    "ok": fs_["V2"] <= vc + 1e-6 or (n == 1)}
+    out["pile_punch"] = fs_.get("pile_punch")
+    return out
+
+
+def footing_afes_pages(bk, res_all, data):
+    """รายละเอียดการคำนวณฐานราก one page per footing mark (its most loaded footing), set out as the AFES
+    «Calculation Sheet of Foundation» of the real set: 1 ข้อมูล · 2 น้ำหนัก · 3 เสถียรภาพ · 4 โมเมนต์/เหล็กเสริม
+    X–Y · 5 เฉือนทางเดียว · 6 เฉือนทะลุรอบตอม่อ · 7 เฉือนทะลุรอบหัวเข็ม."""
+    from core import wanic_building as B
+    from core.wanic_calc_book import BLUE, GREEN, RED
+    b_ = res_all["basis"]
+    lib = B.elements(data)["lib"]
+    sdm = b_["method"] == "SDM"
+    fc = b_["fc"]
+
+    def res(ok):
+        return ("OK", GREEN) if ok else ("NG", RED)
+    for r in footing_rows(res_all, data, True):
+        if r.get("nodes"):
+            continue                                  # ฐานรากร่วม: its own beam check (wanic_combined)
+        sp = lib.get(r["mark"], {})
+        A = footing_afes(r, sp, data, b_)
+        bar, d = A["bar"], A["d"]
+        bk.page(f"ฐานราก {r['mark']} — รายละเอียดการคำนวณ (AFES)", f"F-{r['mark']}")
+        x, y = 10, 30
+        bk.text(x, y, 190, 7, "1. ข้อมูลฐานราก (FOUNDATION DATA)", 6.2, BLUE, bold=True)
+        fy = C.fy_of(bar, b_)
+        rows = [("ฐานราก / ตอม่อ", f"{r['mark']} / {r['stump']}"),
+                ("ขนาด กว้าง × ยาว × หนา", f"{r['w']:.2f} × {r['l']:.2f} × {r['t']:.2f} ม."),
+                ("ตอม่อ (Pl × Pw)", f"{r['c'] * 100:.0f} × {r['c'] * 100:.0f} ซม."),
+                ("ระดับหลังฐานลึก", f"{r['depth']:.2f} ม."),
+                ("คอนกรีต fc′ / เหล็ก fy", f"{fc:,.0f} / {fy:,.0f} กก./ซม.²"),
+                ("ความลึกประสิทธิผล d", f"{d * 1000:,.1f} มม."),
+                ("เหล็กตะแกรง", f"{bar.kind}{bar.d} @{bar.s:.3f} ม. สองทาง" if bar and bar.s else str(sp.get("bars", "-"))),
+                ("วิธีออกแบบ", ("กำลัง (SDM) φ ดัด " + f"{C.phi(b_, 'flex'):.2f} เฉือน {C.phi(b_, 'shear'):.2f}")
+                 if sdm else "หน่วยแรงใช้งาน (WSD)")]
+        if A["n"]:
+            rows.append(("เสาเข็ม", f"{r['ptype'] or 'เข็ม'} {A['pb'] * 100:.0f} ซม. × {A['n']} ต้น · "
+                                    f"Ra {r['pcap']:.1f} ตัน/ต้น"))
+        else:
+            rows.append(("ดินรับน้ำหนักปลอดภัย qa", f"{r['soil']:,.0f} กก./ม.²"))
+        yy = bk.table(x, y + 8, [70, 118], rows, 6.6, left=True)
+        bk.text(x, yy + 3, 190, 7, "2. น้ำหนักและชุดน้ำหนัก (LOAD COMBINATION)", 6.2, BLUE, bold=True)
+        yy = bk.table(x, yy + 11, [22, 96, 70], [
+            ("Comb.", "ชุดน้ำหนัก", "ΣFz (กก.)"),
+            ("101", "1.0DL + 1.0LL (ตรวจเสถียรภาพ) + น้ำหนักฐาน", f"{A['P'] + A['Wf']:,.0f}"),
+            ("201", ("1.4DL + 1.7LL (ออกแบบเหล็กเสริม) กฎกระทรวง 2566 ข้อ 7" if sdm else
+                     "1.0DL + 1.0LL (WSD)"), f"{A['Pu']:,.0f}")], 6.6, left=True)
+        bk.text(x, yy + 3, 190, 7, "3. ตรวจเสถียรภาพ (CHECK OF STABILITY)", 6.2, BLUE, bold=True)
+        st = A["stab"]
+        if A["n"]:
+            bk.text(x, yy + 10, 188, 5, "R = ΣFz/Np ± ΣMy·X/ΣXi² ± ΣMx·Y/ΣYi² · Ru = Rmax ≤ Ra", 4.8)
+            bk.text(x, yy + 15.5, 188, 5, "Uf = min(0, Rmin) ≥ 0 ไม่มีแรงถอน · Mx = My = 0 (แรงด้านข้าง: หมวด 7)", 4.8)
+            yy = bk.table(x, yy + 21, [16, 26, 26, 30, 30, 30, 30], [
+                ("Np", "ΣXi² ม.²", "ΣYi² ม.²", "Rmax กก.", "Rmin กก.", "Ra กก.", "ผล"),
+                (str(A["n"]), f"{st['sx2']:.3f}", f"{st['sy2']:.3f}", f"{st['Rmax']:,.0f}", f"{st['Rmin']:,.0f}",
+                 f"{st['Ra']:,.0f}", res(st["ok"]))], 6.6)
+        else:
+            bk.text(x, yy + 10, 190, 6, "q = (P + Wฐาน)/A ≤ qa (น้ำหนักใช้งาน · ดินถมแทนดินที่ขุดออก)", 4.8)
+            yy = bk.table(x, yy + 17, [40, 40, 40, 40, 28], [
+                ("ΣFz กก.", "A ม.²", "q กก./ม.²", "qa กก./ม.²", "ผล"),
+                (f"{A['P'] + A['Wf']:,.0f}", f"{r['w'] * r['l']:.2f}", f"{st['q']:,.0f}", f"{st['qa']:,.0f}",
+                 res(st["ok"]))], 6.6)
+        # right column
+        x, y = 206, 30
+        bk.text(x, y, 190, 7, "4. โมเมนต์ออกแบบและเหล็กเสริม (REQUIRED REINFORCEMENT)", 6.0, BLUE,
+                bold=True)
+        bk.text(x, y + 7.5, 188, 5, "โมเมนต์ที่ผิวตอม่อ · As2 = ρ·b·d (วิเคราะห์) · As3 = 1.333·As2 · As4 = 14/fy·b·d (ACI 10.5.3)", 4.6)
+        bk.text(x, y + 12.8, 188, 5, "Ast = 0.0018·b·t (ACI 7.12.2) · As ต้องการ = max(As2, Ast, min(As3, As4))", 4.6)
+        rws = [("ทิศ", "b ม.", "Mu กก.-ม.", "As2", "As3", "As4", "Ast", "As ต้อง", "ใช้", "As มี", "ผล")]
+        for dd in A["dirs"]:
+            fmt = (lambda v: "—" if not math.isfinite(v) else f"{v:.2f}")
+            rws.append((dd["dir"], f"{dd['B']:.2f}", f"{dd['Mu']:,.0f}", fmt(dd["a2"]), fmt(dd["a3"]), fmt(dd["a4"]),
+                        fmt(dd["at"]), fmt(dd["As"]), f"{dd['nb']}-{bar.kind}{bar.d}" if bar else "-",
+                        f"{dd['have']:.2f}", res(dd["ok"])))
+        yy = bk.table(x, y + 19, [10, 14, 22, 16, 16, 16, 16, 18, 24, 16, 14], rws, 6.6)
+        bk.text(x + 150, yy, 40, 5, "หน่วย ซม.²", 4.2, align=0x0002 | 0x0080)
+        bk.text(x, yy + 4, 190, 7, "5. เฉือนทางเดียว (ONE-WAY SHEAR) ACI 11.3.1.1", 6.0, BLUE, bold=True)
+        bk.text(x, yy + 11, 190, 6, f"ที่ระยะ d จากผิวตอม่อ · φVc = φ·{0.53 if sdm else 0.29}√fc′·b·d"
+                + (" · เข็มคร่อมหน้าตัดคิด (x + D/2)/D ของแรงเข็ม" if A["n"] else ""), 4.6)
+        rws = [("ทิศ", "b ม.", "d มม.", "Vu กก.", "φVc กก.", "ผล")]
+        for dd in A["dirs"]:
+            rws.append((dd["dir"], f"{dd['B']:.2f}", f"{d * 1000:.1f}", f"{dd['Vu']:,.0f}", f"{dd['Vc']:,.0f}",
+                        res(dd["v_ok"])))
+        yy = bk.table(x, yy + 17, [14, 24, 26, 42, 42, 30], rws, 6.6)
+        pn = A["punch"]
+        bk.text(x, yy + 4, 190, 7, "6. เฉือนสองทางรอบตอม่อ (TWO-WAY SHEAR) ACI 11.12.2.1", 6.0, BLUE,
+                bold=True)
+        k_ = "" if sdm else "½ × "
+        bk.text(x, yy + 11, 188, 5, f"φVc1 = {k_}φ0.53(1 + 2/βc)√fc′·b0·d (11-33) · φVc2 = {k_}φ0.27(αs·d/b0 + 2)√fc′·b0·d (11-34)", 4.6)
+        bk.text(x, yy + 16.3, 188, 5, f"φVc3 = {k_}φ1.06√fc′·b0·d (11-35) · φVc = min · Vu = ΣFz·(A − Ap)/A ≤ φVc", 4.6)
+        yy = bk.table(x, yy + 22, [24, 20, 16, 24, 24, 24, 24, 22, 12], [
+            ("b0 มม.", "d มม.", "βc/αs", "φVc1", "φVc2", "φVc3", "φVc", "Vu", "ผล"),
+            (f"{pn['b0'] * 1000:,.0f}", f"{d * 1000:.1f}", f"1/{pn['alpha']}", *(f"{v:,.0f}" for v in pn["eq"]),
+             f"{pn['Vc']:,.0f}", f"{pn['Vu']:,.0f}", res(pn["ok"]))], 6.6)
+        pp_ = A.get("pile_punch")
+        if A["n"] and pp_ and pp_.get("Vc"):
+            bk.text(x, yy + 4, 190, 7, "7. เฉือนทะลุรอบหัวเข็ม (PILE PUNCHING SHEAR)", 6.0, BLUE, bold=True)
+            bk.text(x, yy + 11, 190, 6, "เส้นวิกฤตห่างหัวเข็ม d/2 นับเฉพาะด้านที่อยู่ในฐาน · αs 40/30/20 · Vu = แรงเข็มทั้งต้น", 4.4)
+            yy = bk.table(x, yy + 17, [24, 20, 16, 24, 24, 24, 24, 22, 12], [
+                ("b0 มม.", "d มม.", "βc/αs", "φVc1", "φVc2", "φVc3", "φVc", "Vu", "ผล"),
+                (f"{pp_['b0'] * 1000:,.0f}", f"{d * 1000:.1f}", f"1/{pp_['alpha']}", *(f"{v:,.0f}" for v in pp_["eq"]),
+                 f"{pp_['Vc']:,.0f}", f"{pp_['Vu']:,.0f}", res(pp_["r"] <= 1 + 1e-9))], 6.6)
+        elif A["n"]:
+            yy = bk.plain(x, yy + 4, 188, ["7. เฉือนทะลุรอบหัวเข็ม: เส้นวิกฤตเลยขอบฐาน · ตรวจเป็นเฉือนทางเดียว (ข้อ 5)"], True, 4.8) - 2
+        ok = r["ok"]
+        bk.plain(x, yy + 6, 188, [f"สรุป {r['mark']}: " + ("ผ่านทุกข้อ" if ok else "ไม่ผ่าน — ดูข้อที่ขึ้น NG"),
+                                  "เหมือนการ์ดฐานรากและผลผ่าน/ไม่ผ่านในโมเดล (สูตรเดียวกัน)"], ok, 5.0)
 
 
 # ---- slabs ---------------------------------------------------------------------------

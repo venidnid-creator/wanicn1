@@ -759,3 +759,47 @@ def test_beams_never_wider_than_the_columns():
     assert wb <= wc + 1e-9
     assert not [m for m in C.analyse(d)["members"] if not m.ok]
     assert all(r.ok for r in R.check_library(lib).values())
+
+
+def test_punching_matches_the_afes_sheet_of_the_real_set():
+    """ไม้ขาว p. 89 (AFES 5.5.2, F1 on one PHC 0.25 pile): fc′ 280, b0 2,774.6 mm, d 443.65 mm, φ 0.85 —
+    φVc1 278,537 · φVc2 389,760 · φVc3 185,691 kg; φVc the least."""
+    import pytest
+    from core import wanic_calc as C
+    vc, (v1, v2, v3) = C.punch_vc(280.0, 2.7746, 0.44365, 0.85, True, 1.0, 40)
+    assert v1 == pytest.approx(278537, rel=0.005)
+    assert v2 == pytest.approx(389760, rel=0.025)
+    assert v3 == pytest.approx(185691, rel=0.005)
+    assert vc == min(v1, v2, v3)
+    # the perimeter clipped at the footing's edges: a 0.25 stump on a 0.50-wide two-pile cap, d 0.41
+    b0, n_in, al = C.crit_b0(0.0, 0.0, 0.25 + 0.41, 1.10, 0.50)
+    assert n_in == 2 and al == 20 and b0 == pytest.approx(2 * 0.50)
+    b0, n_in, al = C.crit_b0(0.0, 0.0, 0.66, 1.6, 1.6)
+    assert n_in == 4 and al == 40 and b0 == pytest.approx(4 * 0.66)
+
+
+def test_footing_afes_page_numbers_agree_with_the_card():
+    from core import wanic_building as B, wanic_rc as R, wanic_advice as A, wanic_calc as C
+    from core import wanic_calc_cards as CC
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 2)
+    d["foundation"] = "pile"
+    A.apply_fixes(d)
+    res = C.analyse(d)
+    lib = B.elements(d)["lib"]
+    rows = CC.footing_rows(res, d, True)
+    assert rows
+    for r in rows:
+        if r.get("nodes"):
+            continue
+        af = CC.footing_afes(r, lib[r["mark"]], d, res["basis"])
+        ok = af["stab"]["ok"] and all(x["ok"] and x["v_ok"] for x in af["dirs"]) and af["punch"]["ok"]
+        pp = af.get("pile_punch") or {}
+        ok = ok and pp.get("r", 0.0) <= 1 + 1e-9
+        assert ok == r["ok"], r["mark"]
+        assert max(x["Mu"] for x in af["dirs"]) == pytest_approx(r["Mu"])
+
+
+def pytest_approx(v):
+    import pytest
+    return pytest.approx(v, rel=1e-6, abs=1e-6)
