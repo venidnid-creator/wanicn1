@@ -115,3 +115,29 @@ def test_one_change_updates_the_calc_the_drawings_the_boq_and_the_cutting_list()
     d["library"]["GB1"]["stir"] = "RB6@0.15"
     got2 = [it for it in CU.items(B.elements(d)) if it.mark == "GB1" and it.bar == "เหล็กปลอก"]
     assert sum(it.count for it in got2) > before_cut and kg(d) > before_kg
+
+
+def test_stirrups_have_two_hooks_and_bars_reach_the_dxf():
+    """Owner 14 Dec: «ต้องมี 2 งอ ไม่ใช่ 1 งอ» and «ใส่เหล็กยืนมาด้วย» — every stirrup closes with two 135°
+    hooks; the round bars (fills) come out in the DXF; each beam section is cut and named on the elevation."""
+    from core import wanic_drawings as D
+
+    class Sh:
+        def __init__(self):
+            self.items = []
+
+        def line(self, a, b, layer="x", w=0.2, dash=False):
+            self.items.append(("line", (a[0], a[1], b[0], b[1]), layer, w, dash))
+
+    sh = Sh()
+    D.stirrup_hooks(sh, 10.0, 10.0, 50.0)
+    hooks = [it for it in sh.items if it[0] == "line"]
+    assert len(hooks) == 2
+    (ax, ay, bx, by), (cx, cy, dx, dy) = hooks[0][1], hooks[1][1]
+    assert (ax, ay) != (cx, cy) and abs((bx - ax) - (dx - cx)) < 1e-9          # side by side, parallel
+    out = []
+    dot = [(5 + 0.7 * __import__("math").cos(i * 0.5236), 5 + 0.7 * __import__("math").sin(i * 0.5236))
+           for i in range(12)]
+    D._dxf_item(lambda c, v: out.append((c, v)), ("fill", dot, "hatch", 0.0), 0.0)
+    assert sum(1 for c, v in out if c == 0 and v == "SOLID") == 10
+    assert any(c == 0 and v == "POLYLINE" for c, v in out)

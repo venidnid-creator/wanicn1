@@ -59,6 +59,8 @@ DEFAULT_SETTINGS = {
     "inner_walls": True,
     "roof": "hip", "pitch": 30.0, "overhang": 0.6, "carport_gap": 4.5,
     "rafter_sp": 1.0, "purlin_sp": 0.32,
+    # แผงโซลาร์เซลล์บนหลังคา (คู่มือ 21 ขั้น ขั้นที่ 5: รวมเป็น Dead Load ของแป) กก./ตร.ม. ของหลังคา
+    "solar_kg": 0.0,
     "ridge": "C 150×65×20×3.2", "hip": "C 150×65×20×3.2",
     "rafter": "C 150×65×20×3.2", "purlin": "C 75×45×15×2.3",
     "post": "C 100×50×20×2.3", "skin": True, "roof_mode": "plan",
@@ -524,6 +526,8 @@ def settings_of(data) -> dict:
         s["fascia"] = True
         s["fascia_h"] = max(float(s.get("fascia_h") or 0.0), MINI_FASCIA)
         s["shed_step"] = min(max(float(s.get("shed_step") or 0.80), 0.30), MINI_STEP_MAX)
+        # จันทันถี่ขึ้น (owner 10 Dec «เพิ่มจันทัน»): a low-pitched minimal roof spans far — rafters ≤ 0.80 m apart
+        s["rafter_sp"] = min(float(s.get("rafter_sp") or 1.0), MINI_RAFTER_SP)
         s.setdefault("coffer", True)
         # the look of the references (owner, 8 Dec «จัดมาให้สวย ๆ ตามภาพ»): a light grey sheet roof
         if (s.get("tile_color") or "ตามวัสดุ") == "ตามวัสดุ":
@@ -1588,6 +1592,7 @@ ROOF_TYPES = {"hip": "ปั้นหยา", "gable": "จั่ว",
 #: ต่างระดับ ห่างกันไม่เกิน 1 เมตร ชุดที่ 3 เพิ่มโรงจอดรถ» · แบบอ้างอิง MD014 MJ301 MD027 MD013): a lean-to
 #: in every way (frame, soffit, infill, BOQ), only nearly flat behind a tall plain fascia, a metal-sheet skin
 #: (a concrete tile needs ≥ 17°); set 2 split along a room wall, the far half up by ``shed_step``
+MINI_RAFTER_SP = 0.80
 MINIMAL = {"mini1": 1, "mini2": 2, "mini3": 3, "mini4": 4}
 #: ชุดที่ 4 (owner, 8 Dec «เพิ่มทรงมินิมอล ปรับให้เลือกได้ในโปรแกรม» · แบบอ้างอิง D23 D24 D28 D35): the split
 #: lean-to of set 2, the wall between the ring beam and the roof clad in wood-look boards (ไม้ฝาสำเร็จรูป
@@ -4290,6 +4295,19 @@ def _shed_low(rects, s) -> float:
     return min(vals) - ov
 
 
+def shed_inner_lines(r, cols, swap, flip) -> list:
+    """The inner beam lines of a lean-to part in its own frame (``r`` already swapped / flipped): the local y
+    of every row of two or more columns across the slope strictly inside the walls."""
+    rows = {}
+    for c in cols:
+        x_ = c[1] if swap else c[0]
+        y_ = c[0] if swap else c[1]
+        y_ = -y_ if flip else y_
+        if r[0] - 1e-4 <= x_ <= r[2] + 1e-4 and r[1] + 0.3 < y_ < r[3] - 0.3:
+            rows.setdefault(round(y_, 3), set()).add(round(x_, 3))
+    return sorted(y for y, xs_ in rows.items() if len(xs_) >= 2)
+
+
 def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None):
     """A เพิงหมาแหงน (shed / lean-to): one slope, the low eave on the side the rain is to run off
     (``s["shed_drain"]``: back · left · right · front), high on the opposite wall; every part of
@@ -4343,6 +4361,18 @@ def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None):
     pw = _dim(s["wallplate"], "B") / 2 if s.get("wall_plate") else 0.0
     hs = _dim(s.get("strut", s["post"]))
     z_w = z0 + lift                                  # the wall top (tie level) — every part alike
+    # ตุ๊กตาบนคานภายใน (owner 10 Dec «เพิ่มจันทัน ตุ๊กตาและขื่อชุดมินิมอลให้ผ่าน»): a lean-to's rafters run far;
+    # every inner beam line across the slope (a row of columns) holds each rafter on a strut standing on
+    # the ring beam — the rafter spans beam line to beam line (wanic_calc.shed_info designs it so)
+    inner = shed_inner_lines(r, cols, swap, flip)
+    rx_in = [v for v in xs if r[0] - 1e-6 <= v <= r[2] + 1e-6]
+    for yl in inner:
+        segs = []
+        for x in rx_in:
+            zt_ = hy(yl - hs / 2) - dra / cosp
+            if zt_ - z0 > 0.05:
+                segs.append([P3(x, yl, z0), P3(x, yl, zt_)])
+        out["strut"].append(segs)
     for st in stations:
         yh = y1 - ov                                   # the high wall
         zt = hy(yh - _dim(s["post"]) / 2) - dra / cosp
@@ -4353,7 +4383,8 @@ def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None):
                             P3(st, yh - pw - _dim(s["post"]) / 2, zt)])
         q = y0 + ov + (W - 2 * ov) / 2
         zq = hy(q - hs / 2) - dra / cosp
-        out["strut"].append([[P3(st, q, z0), P3(st, q, zq)]] if zq - z0 > 0.3 else [])
+        # the half-way strut on the tie only where no inner beam line holds the rafters already
+        out["strut"].append([[P3(st, q, z0), P3(st, q, zq)]] if (zq - z0 > 0.3 and not inner) else [])
         out["brace"].append([])
     del z_w
     return out

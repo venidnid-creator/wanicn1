@@ -635,9 +635,16 @@ class RCPanel(QWidget):
                         "ตุ๊กตา / ค้ำยัน": ("ตุ๊กตา", "ค้ำยัน")}.get(row[0], (row[0],))
                 ws = [m.ratio for m in rm if any(m.name.startswith(p_ + " ") for p_ in pref)]
                 ratio = max(ws) if ws else None
+            else:
+                pref = ("",)
             fails.append(ratio is not None and ratio > self._lim() + 1e-9)
-            out.append(tuple(row) + ((self._verdict(ratio),) if i < len(keys) else ("",)))
-        self._fill(["ชิ้นส่วน", "ขนาด", "วัสดุ", "ผลคำนวณ (ผ่าน/ไม่ผ่าน)"], out)
+            path = ""
+            if i < len(keys):
+                from core import wanic_calc as C_
+                fr, to = C_.load_path(pref[0], "roof")
+                path = f"{fr} → {to}" if fr else ""
+            out.append(tuple(row) + ((self._verdict(ratio), path) if i < len(keys) else ("", "")))
+        self._fill(["ชิ้นส่วน", "ขนาด", "วัสดุ", "ผลคำนวณ (ผ่าน/ไม่ผ่าน)", "รับน้ำหนักจาก → ถ่ายลง"], out)
         for r, bad in enumerate(fails):
             it = self.table.item(r, 3)
             if it is not None and it.text():

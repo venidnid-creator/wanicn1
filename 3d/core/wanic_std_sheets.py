@@ -2350,6 +2350,7 @@ def _dot(sh, c, r):
     """A main bar in a section: a filled round dot."""
     import math as _m
     sh.fill([(c[0] + r * _m.cos(i * _m.pi / 6), c[1] + r * _m.sin(i * _m.pi / 6)) for i in range(12)], "hatch", 0.0)
+    sh.circle(c, r, "rebar", 0.25)
 
 
 def sec_dims(sh, x, y, w, hh, b, h, size=2.3):
@@ -2369,13 +2370,11 @@ def sec_dims(sh, x, y, w, hh, b, h, size=2.3):
     sh.text((xa - 0.8, y + hh / 2), mm(h), size, "center", "dim", angle=90)
 
 
-def stirrup(sh, x0, y0, x1, y1, r=1.4):
+def stirrup(sh, x0, y0, x1, y1, k=50.0):
     """The stirrup (ป.) with its 135° hooks in the top right corner, as the
     standard and the original: two short legs bent into the core."""
     sh.rect(x0, y0, x1, y1, "rebar", 0.25)
-    L = r * 2.2
-    for (ax, ay) in ((x1 - r, y1), (x1, y1 - r)):
-        sh.line((ax, ay), (ax - L * 0.707, ay - L * 0.707), "rebar", 0.25)
+    D.stirrup_hooks(sh, x1, y1, k)
 
 
 def _seismic(E) -> bool:
@@ -2397,7 +2396,7 @@ def column_cell(sh, cx, cy, spec, k, seismic=False):
     w, hh = b * k, h * k
     sh.rect(x, y, x + w, y + hh, "struct", 0.45)
     c = 0.035 * k
-    stirrup(sh, x + c * 0.7, y + c * 0.7, x + w - c * 0.7, y + hh - c * 0.7, max(1.0, c * 0.6))
+    stirrup(sh, x + c * 0.7, y + c * 0.7, x + w - c * 0.7, y + hh - c * 0.7, k)
     n = max(n, 4)
     per = [n // 4 + (1 if i < n % 4 else 0) for i in range(4)]
     corners = [(x + c, y + c), (x + w - c, y + c), (x + w - c, y + hh - c), (x + c, y + hh - c)]
@@ -2488,9 +2487,9 @@ def beam_card(sh, mark, spec, x, y, k=1000.0 / 20, note=""):
     bn, bname = SS._count(spec.get("bot"))
     sh.rect(x, y, x + w, y + hh, "struct", 0.45)
     c = 0.03 * k
-    stirrup(sh, x + c * 0.7, y + c * 0.7, x + w - c * 0.7, y + hh - c * 0.7, max(1.0, c * 0.6))
-    for n, yy in ((tn, y + hh - c), (bn, y + c)):
-        for i in range(max(n, 1)):
+    stirrup(sh, x + c * 0.7, y + c * 0.7, x + w - c * 0.7, y + hh - c * 0.7, k)
+    for n, yy in ((max(tn, 2), y + hh - c), (max(bn, 2), y + c)):     # every stirrup corner holds a bar
+        for i in range(n):
             bx = x + c + (w - 2 * c) * (i / (n - 1) if n > 1 else 0.5)
             _dot(sh, (bx, yy), 0.75)
     sec_dims(sh, x, y, w, hh, b, h)

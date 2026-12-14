@@ -101,7 +101,8 @@ def section_bars(sh, x, y, b, h, top_n, bot_n, k=SECTION_K, cov=0.035):
     sh.rect(x, y, x + w, y + hh, "struct", 0.35)
     c = cov * k
     sh.rect(x + c * 0.7, y + c * 0.7, x + w - c * 0.7, y + hh - c * 0.7, "rebar", 0.18)
-    for n, yy in ((top_n, y + hh - c), (bot_n, y + c)):
+    D.stirrup_hooks(sh, x + w - c * 0.7, y + hh - c * 0.7, k, "rebar", 0.18)
+    for n, yy in ((max(int(top_n), 2), y + hh - c), (max(int(bot_n), 2), y + c)):
         n = max(int(n), 0)
         for i in range(n):
             bx = x + c + (w - 2 * c) * (i / (n - 1) if n > 1 else 0.5)
@@ -196,25 +197,39 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
             sh.text(((pa + pb) / 2, yb - 6.0),
                     f"ป.{sname} ปลายคาน 2h @{R.spacing(es)} · กลางช่วง @{R.spacing(ss)}", 1.6, "center", "rebar")
     # sections at the start, the middle and the end of each span
+    # (owner 14 Dec, the ground-beam sheet circled — as the DPT standard set): each section is cut on the
+    # elevation (a numbered cut mark through the beam) and named under it «ตัด n-n», with its stirrups
     ys = yb - 13
     sec_h = 0
+    no = 0
+    from core import wanic_rc as R
     for (a, b_, m, _z) in spans:
         spec = lib.get(m, {})
         b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
         nt, tname = _count(spec.get("top"))
         nb, bname = _count(spec.get("bot"))
+        _n, sname, _d, ss = D._bars(spec.get("stir"))
+        es = R.end_stirrups(spec)[1] if ss else 0.0
         pa, pb = x + (a - s0) * k, x + (b_ - s0) * k
         sk = min(SECTION_K, (pb - pa) / 3 / max(b + 0.25, 0.3))
         for frac, tn, bn in ((0.12, nt, nb), (0.5, nt, nb), (0.88, nt, nb)):       # as the calc book's L, M, R
+            no += 1
             cx = pa + (pb - pa) * frac
+            for y_a, y_b in ((ytopbeam + 0.6, ytopbeam + 2.6), (yb - 0.3, yb - 1.2)):   # the cut mark
+                sh.line((cx, y_a), (cx, y_b), "cut", 0.5)
+            sh.text((cx + 0.7, ytopbeam + 0.9), str(no), 1.6, "left", "cut", True)
             sx = cx - b * sk / 2
             sy = ys - h * sk
             section_bars(sh, sx, sy, b, h, tn, bn, sk)
-            sh.text((cx, ys + 1.2), f"{tn}-{tname}", 1.5, "center", "rebar")
-            sh.text((cx, sy - 2.6), f"{bn}-{bname}", 1.5, "center", "rebar")
+            sh.text((cx, ys + 1.2), f"{max(tn, 2)}-{tname}", 1.6, "center", "rebar")
+            sh.text((cx, sy - 2.6), f"{max(bn, 2)}-{bname}", 1.6, "center", "rebar")
+            if ss:
+                sh.text((cx + b * sk / 2 + 0.8, sy + h * sk / 2 - 0.6),
+                        f"ป.{sname}@{R.spacing(ss if frac == 0.5 else es)}", 1.4, "left", "rebar")
+            sh.text((cx, sy - 5.4), f"ตัด {no}-{no}", 1.7, "center", "text", True)
             sec_h = max(sec_h, h * sk)
-        sh.text(((pa + pb) / 2, ys - sec_h - 6.0), f"{b * 100:.0f}×{h * 100:.0f} ซม.", 1.6, "center", "struct")
-    return ys - sec_h - 12
+        sh.text(((pa + pb) / 2, ys - sec_h - 8.6), f"{b * 100:.0f}×{h * 100:.0f} ซม.", 1.6, "center", "struct")
+    return ys - sec_h - 14
 
 
 def s_beam_details(sh, E, lines):
@@ -343,6 +358,7 @@ def column_section(sh, x, y, spec, mark, k=SECTION_K, seismic=False):
     sh.rect(x, y, x + w, y + hh, "struct", 0.4)
     c = 0.035 * k
     sh.rect(x + c * 0.7, y + c * 0.7, x + w - c * 0.7, y + hh - c * 0.7, "rebar", 0.18)
+    D.stirrup_hooks(sh, x + w - c * 0.7, y + hh - c * 0.7, k, "rebar", 0.18)
     n = max(n, 4)
     per = [n // 4 + (1 if i < n % 4 else 0) for i in range(4)]
     pts = []

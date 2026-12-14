@@ -333,6 +333,16 @@ def caption(sh, p, title, scale_txt):
     sh.text((p[0], p[1] - 6), f"มาตราส่วน {scale_txt}", 2.6, "center")
 
 
+def stirrup_hooks(sh, x1, y1, k, layer="rebar", w=0.25):
+    """The two 135° hooks of a closed stirrup at its top right corner (x1, y1) (owner 14 Dec: «ต้องมี 2 งอ
+    ไม่ใช่ 1 งอ»): each end of the bar bends into the core, the ends side by side 2 bar widths apart,
+    6d ≥ 75 mm long (มยผ. 1103, ACI 7.1.3). ``k`` mm of paper per metre."""
+    off = max(0.6, 0.020 * k)
+    L = max(1.8, 0.075 * k)
+    for ax, ay in ((x1 - off, y1), (x1, y1 - off)):
+        sh.line((ax, ay), (ax - L * 0.7071, ay - L * 0.7071), layer, w)
+
+
 def notes_block(sh, x, y, title, lines, h=2.4, width=60):
     """A numbered/plain notes column; returns the y below it."""
     sh.text((x, y), title, 3.4, "left", "text", True)
@@ -3631,6 +3641,7 @@ def _section_sketch(sh, p, b, h, bars, mark, k=60.0):
     c = 3.0
     sh.rect(x + c * 0.6, y + c * 0.6, x + w - c * 0.6, y + hh - c * 0.6,
             "rebar", 0.13)
+    stirrup_hooks(sh, x + w - c * 0.6, y + hh - c * 0.6, k)
     for bx, by in ((x + c, y + c), (x + w - c, y + c), (x + c, y + hh - c),
                    (x + w - c, y + hh - c)):
         sh.circle((bx, by), 0.6, "rebar", 0.25)
@@ -5441,8 +5452,7 @@ def s_rebar_details(sh, E):
             sh.rect(sx, Y, sx + b * ks, Y + h * ks, "cut", 0.5)
             sh.rect(sx + cv * ks, Y + cv * ks, sx + (b - cv) * ks, Y + (h - cv) * ks,
                     "rebar", 0.25)
-            sh.line((sx + (b - cv) * ks, Y + (h - cv) * ks),
-                    (sx + (b - cv - 0.05) * ks, Y + (h - cv - 0.05) * ks), "rebar", 0.25)
+            stirrup_hooks(sh, sx + (b - cv) * ks, Y + (h - cv) * ks, ks)
             for nn, yy in ((max(n_top, 2), Y + (h - cv - 0.012) * ks),
                            (max(n_bot, 2), Y + (cv + 0.012) * ks)):
                 for j in range(nn):
@@ -6594,6 +6604,26 @@ def _auto_dims(sh) -> list:
     return out
 
 
+def _small_convex(pts, size=8.0) -> bool:
+    """A filled polygon a few mm across and convex (a dot): safe to write as a fan of triangles."""
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    if max(xs) - min(xs) > size or max(ys) - min(ys) > size:
+        return False
+    sgn = 0
+    n = len(pts)
+    for i in range(n):
+        (x0, y0), (x1, y1), (x2, y2) = pts[i], pts[(i + 1) % n], pts[(i + 2) % n]
+        cr = (x1 - x0) * (y2 - y1) - (y1 - y0) * (x2 - x1)
+        if abs(cr) < 1e-12:
+            continue
+        s = 1 if cr > 0 else -1
+        if sgn and s != sgn:
+            return False
+        sgn = s
+    return True
+
+
 def _dxf_item(code, it, ox):
     """One sheet item as DXF entities, moved ``ox`` mm along x."""
     kind = it[0]
@@ -6636,6 +6666,16 @@ def _dxf_item(code, it, ox):
             for j, (x, y) in zip((0, 1, 3, 2), q):
                 code(10 + j, round(x + ox, 4))
                 code(20 + j, round(y, 4))
+        elif len(pts) > 4 and _small_convex(pts):
+            # a bar in a section, a symbol's dot (owner 14 Dec: «ใส่เหล็กยืนมาด้วย» — the round fills were
+            # left out of the DXF, the sections showed no bars): a fan of SOLIDs and its outline
+            for a, b in zip(pts[1:], pts[2:]):
+                code(0, "SOLID")
+                code(8, _dxf_layer(layer))
+                for j, (x, y) in zip((0, 1, 3, 2), (pts[0], a, b, b)):
+                    code(10 + j, round(x + ox, 4))
+                    code(20 + j, round(y, 4))
+            _dxf_item(code, ("poly", pts, layer, 0.1, True, False), ox)
     elif kind == "circle":
         (cx, cy, r), layer = it[1], it[2]
         code(0, "CIRCLE")

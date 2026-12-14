@@ -420,6 +420,32 @@ def combos_page(bk: Book):
             "1.2D + 1.0L + 1.6W ตาม ACI 318 ตรวจเพิ่ม", 4.8)
 
 
+def load_path_page(bk: Book, res: dict):
+    """เส้นทางการถ่ายน้ำหนัก (owner 14 Dec «รับแรงมาจากไหน ถ่ายลงอะไร รับน้ำหนักได้ไหม»): every link of the
+    chain from the roof covering to the soil, what it carries, what it hands on, how many pieces, the worst
+    use — one link failing would bring the rest down, so the whole chain is read in one table."""
+    rows = C.path_summary(res.get("members") or [])
+    if not rows:
+        return
+    bk.page("เส้นทางการถ่ายน้ำหนัก (Load Path)", "LoadPath")
+    head = ("ลำดับ", "ชิ้นส่วน", "รับน้ำหนักจาก", "ถ่ายน้ำหนักลง", "จำนวน", "ใช้กำลังสูงสุด", "ผล")
+    body = []
+    for i, (th, fr, to, n, r, nm) in enumerate(rows, 1):
+        body.append((str(i), th, fr, to, str(n), f"{r * 100:.0f} % ({nm[:34]})", "ผ่าน" if r <= 1.0 + 1e-9 else "ไม่ผ่าน"))
+    bk.table(10, 34, [12, 34, 92, 74, 16, 120, 18], [head] + body, 9.0, left=True)
+    roof = [m for m in (res.get("members") or []) if m.group == "roof"]
+    if roof:
+        y = 34 + 9.0 * (len(body) + 1) + 8
+        bk.text(10, y, 380, 6, "โครงหลังคา รายชิ้น", 5.6, BLUE)
+        rr = [("ชิ้นส่วน", "รับน้ำหนักจาก", "ถ่ายน้ำหนักลง", "ใช้กำลัง")]
+        for m in roof:
+            if m.name.startswith("พื้นที่หลังคา") or "แรงยก)" in m.name:     # the area; uplift has its anchor rows
+                continue
+            fr, to = C.load_path(m.name, "roof")
+            rr.append((m.name[:40], fr, to, f"{m.ratio * 100:.0f} %"))
+        bk.table(10, y + 7, [96, 120, 130, 22], rr[:18], 7.0, left=True)       # clear of the signature
+
+
 def basis_page(bk: Book, b_: dict):
     bk.page("ข้อกำหนดในการออกแบบ", "Design")
     sdm = b_["method"] == "SDM"
@@ -533,15 +559,18 @@ def loads_page(bk: Book, b_: dict, data=None):
         rows.append((f"  {head}", ""))
         rows += [(f"      {a}", b) for a, b in items]
     y = bk.table(14, 36, [100, 60], rows, 6.6, left=True)
-    tile = 0.0
+    tile = solar = 0.0
     try:
         from core import wanic_building as B
-        tile = C.tile_weight(B.settings_of(data)) if data else 0.0
+        s_ = B.settings_of(data) if data else {}
+        solar = float(s_.get("solar_kg") or 0.0)
+        tile = C.tile_weight(s_) - solar if data else 0.0
     except Exception:                                  # noqa: BLE001
         tile = 0.0
     used = [("ค่าที่ใช้ในงานนี้ ✓", ""),
             ("คอนกรีตเสริมเหล็ก", (f"{b_['concrete']:,.0f} กก./ลบ.ม.", BLUE)),
             ("วัสดุมุงหลังคา", (f"{tile:g} กก./ตร.ม." if tile else "-", BLUE)),
+            ("แผงโซลาร์เซลล์บนหลังคา", (f"{solar:g} กก./ตร.ม." if solar else "ไม่มี", BLUE)),
             ("วัสดุปูพื้น + ฝ้า", (f"{b_['finish']:g} กก./ตร.ม.", BLUE)),
             ("ผนัง", (f"{b_['wall_kg_m2']:g} กก./ตร.ม. × ความสูงผนัง", BLUE)),
             ("น้ำหนักจร พื้น", (f"{b_['ll_floor']:g} กก./ตร.ม.", BLUE)),
@@ -1516,6 +1545,7 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     designer_page(bk, data, b_)
     basis_page(bk, b_)
     combos_page(bk)
+    load_path_page(bk, res_all)
     loads_page(bk, b_, data)
     standards_page(bk, data)
     # 0 the key plans of every floor, the footing plan and the controlled-work check (course review 9 Dec)
