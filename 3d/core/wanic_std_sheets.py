@@ -3209,6 +3209,215 @@ def precast_detail(sh, E, mark, cx, ytop, k=1000.0 / 15):
            f"(topping {tp * 100:.0f} ซม. เทพร้อมคาน)")
     return yb - 25
 
+
+#: ลักษณะการวางพื้นสำเร็จรูป — the standard sets' S-13/S-14 (บ้านครอบครัวไทยร่วมสมัย 2 / 8): the planks
+#: (SP) and cast slabs (S) round a beam; (left, right, drop of the right side m, caption)
+SP_CASES = (("sp", "sp", 0.0, "ภายใน"),
+            ("sp", "s", 0.0, "ติดพื้นหล่อในที่ (S)"),
+            ("sp", "s", 0.10, "ติดพื้นห้องน้ำ"),
+            ("sp", None, 0.0, "บริเวณริมคาน"),
+            ("sp", "sp", 0.40, "ต่างระดับกัน"))
+
+
+def sp_case(sh, E, cx, ytop, left, right, drop, caption, mark=None, k=1000.0 / 15):
+    """One bearing of the precast planks (the standard's S-13/S-14 ลักษณะการวางพื้น): the beam, each side
+    a plank seated ≥ 5 cm with the topping over it, or a cast slab, or nothing (the edge); the right side
+    ``drop`` lower; the mesh in the topping and the extra bars over the beam ≥ 1.00 m each side."""
+    lib = E["lib"]
+    sp = lib.get(mark, {}) if mark else {}
+    t = float(sp.get("t", 0.10) or 0.10)
+    tp = float(sp.get("topping") or 0.05)
+    _n, bname, _d, s_ = D._bars(sp.get("bars") or "DB6@0.20")
+    s_ = s_ or 0.20
+    _n, dname, _d, ds = D._bars(sp.get("dowel") or "DB12@0.20")
+    bmk = next((b["mark"] for b in E["beams"] if b["level"] >= 1 and b["mark"] in lib), "B1")
+    bb = float(lib.get(bmk, {}).get("b", 0.2) or 0.2)
+    hb = max(float(lib.get(bmk, {}).get("h", 0.4) or 0.4), drop + 0.30)
+    W = 0.55
+    seat = 0.05
+    x = cx - bb * k / 2
+
+    def P(u, z):
+        return (x + u * k, ytop + z * k)
+
+    def side(kind, sg, z0):
+        """the slab on side sg (−1 left / +1 right), its top at z0."""
+        a, b_ = (-W, seat) if sg < 0 else (bb - seat, bb + W)
+        far = -W if sg < 0 else bb + W
+        near = 0.0 if sg < 0 else bb
+        if kind == "sp":
+            sh.rect(*P(a, z0 - t), *P(b_, z0 - tp), "cut", 0.4)                  # the plank
+            sh.line(P(far, z0), P(near, z0), "cut", 0.5)                         # the topping's top
+            sh.text(((P(a, 0)[0] + P(b_, 0)[0]) / 2, P(0, z0 - (t + tp) / 2)[1] - 1.0), "SP", 2.4, "center")
+            zm = z0 - tp / 2
+            sh.line(P(far, zm), P(near + sg * 0.0, zm), "rebar", 0.3)            # the mesh
+        else:
+            sh.rect(*P(min(far, near), z0 - t), *P(max(far, near), z0), "cut", 0.4)
+            sh.text((P((far + near) / 2, 0)[0], P(0, z0 - t / 2)[1] - 1.0), "S", 2.4, "center")
+            zm = z0 - 0.025
+            sh.line(P(far, z0 - t + 0.025), P(near, z0 - t + 0.025), "rebar", 0.3)
+        _break_v(sh, P(far, 0)[0], P(0, z0 - t)[1], P(0, z0)[1])
+        return zm
+    zr = -drop
+    zt = max(0.0, zr)
+    sh.poly([P(0, 0), P(0, -hb), P(bb, -hb), P(bb, zr if right else 0)], "cut", 0.5, closed=False)  # the beam
+    if not right:
+        sh.line(P(bb, 0), P(bb, -hb), "cut", 0.5)
+        sh.line(P(0, 0), P(bb, 0), "cut", 0.5)
+    else:
+        sh.line(P(0, 0), P(bb, 0 if not drop else 0), "cut", 0.5)
+        if drop:
+            sh.line(P(bb, 0), P(bb, zr), "cut", 0.5)
+    c = 0.03
+    sh.rect(*P(c, -hb + c), *P(bb - c, -c), "rebar", 0.25)                       # the stirrup
+    for uu in (c + 0.012, bb - c - 0.012):
+        _dot(sh, P(uu, -c - 0.012), 0.5)
+        _dot(sh, P(uu, -hb + c + 0.012), 0.5)
+    zl = side(left, -1, 0.0)
+    if right:
+        side(right, 1, zr)
+    _break_h(sh, P(0, -hb)[1], P(0, 0)[0], P(bb, 0)[0])
+    # the extra bars over the beam (the standard: ≥ 1.00 m each side, «เสริมพิเศษ»)
+    zb = -0.015
+    if right and not drop:
+        sh.line(P(-W + 0.02, zb), P(bb + W - 0.02, zb), "rebar", 0.45)
+    elif right:
+        sh.poly([P(-W + 0.02, zb), P(bb - 0.04, zb), P(bb - 0.04, zr - 0.015), P(bb + W - 0.02, zr - 0.015)],
+                "rebar", 0.45, closed=False)
+    else:
+        sh.poly([P(-W + 0.02, zb), P(bb - 0.04, zb), P(bb - 0.04, -hb * 0.6)], "rebar", 0.45, closed=False)
+    yl = P(0, 0)[1]
+    _leader(sh, P(-W * 0.5, zb), P(-W, 0)[0] - 4, yl + 10, f"เสริมพิเศษ {dname} มม.@{R.spacing(ds or 0.20)}")
+    _hdim(sh, P(-W + 0.02, 0)[0], P(0, 0)[0], yl + 4, "≥1.00")
+    if left == "sp":
+        _leader(sh, P(-W * 0.8, -tp / 2), P(-W, 0)[0] - 4, yl + 16, f"คอนกรีต TOPPING ตะแกรง {bname} มม.@{R.spacing(s_)}")
+    zlow = min(zr - t, -t) if right else -t                  # under the lower slab, right of the beam
+    tx_ = P(bb + 0.06, 0)[0]
+    _leader(sh, P(bb - seat / 2 if right == "sp" and not drop else seat / 2, -t + 0.01) if False else
+            P(seat / 2 - 0.005, -t + 0.012), tx_, P(0, zlow)[1] - 5, "SP วางบนคาน ≥ 0.05 ม.*")
+    _leader(sh, P(bb * 0.7, -hb * 0.7), tx_, P(0, zlow)[1] - 11, f"คาน {bmk} ป. RB6 มม.@0.20")
+    if drop:
+        _vdim(sh, P(bb + W, 0)[0] + 4, P(0, zr)[1], P(0, 0)[1], f"{drop:.2f}")
+    _title(sh, P(bb / 2, 0)[0], P(0, -hb)[1] - 9, f"การวางพื้น SP {caption}", f"1:{round(1000 / k)}")
+    return P(0, -hb)[1] - 16
+
+
+def s_precast_std(sh, E):
+    """ขยายการวางพื้นสำเร็จรูป (the standard sets' S-13/S-14): the six bearings of the planks — inside,
+    beside a cast slab, at the bathroom drop, at the edge beam, between two levels, a cast slab lower than
+    the beam's top — the seat ≥ 5 cm and the extra bars ≥ 1.00 m each side."""
+    x0, y0, x1, y1 = D.drawing_area()
+    lib = E["lib"]
+    mark = next((s["mark"] for s in E["slabs"] if B.is_precast(lib.get(s["mark"], {}))), None)
+    W, H = x1 - x0, y1 - y0
+    for i, (lf, rt, dr, cap) in enumerate(SP_CASES):
+        r, c = divmod(i, 3)
+        sp_case(sh, E, x0 + W * (c + 0.5) / 3 + 10 - 9 * c, y1 - 34 - r * H * 0.47, lf, rt, dr, cap, mark)
+    sh.text((x0 + 4, y0 + 10), "หมายเหตุ  * หรือเป็นไปตามข้อกำหนดการวางพื้นสำเร็จรูปของผู้ผลิต โดยต้องวางบนคานไม่น้อยกว่า "
+            "0.05 ม. · เหล็กเสริมพิเศษเหนือคานยาวข้างละไม่น้อยกว่า 1.00 ม. · เทคอนกรีต TOPPING พร้อมคาน", 2.4, "left")
+    sh.scale = "1:15"
+    return 15
+
+
+
+def a_porch_steps(sh, data, E):
+    """แบบขยายบันไดหน้าบ้าน (the standard sets' A-14/A-15 ST.1 ST.2): each porch's entry steps — the plan
+    at 1:25 (the width, the goings, «ขึ้น», the handrails) and the section at 1:15 (the porch slab on its
+    ground beam, the risers R and the goings, the bent main bars anchored into the slab, the bars along
+    the steps, lean concrete and sand on the ground, ±0.00 and the ground level); the numbers of the
+    model, the BOQ and the cutting list (:mod:`wanic_porch`)."""
+    from core import wanic_porch as PO
+    x0, y0, x1, y1 = D.drawing_area()
+    lift = B.floor_lift(E["settings"])
+    flights = [p for p in PO.porch_of(data) if p.get("steps")]
+    W = x1 - x0
+    per = max(len(flights[:2]), 1)
+    gb = next((b["mark"] for b in E["beams"] if b["level"] == 0 and b["mark"] in E["lib"]), "GB1")
+    gbs = E["lib"].get(gb, {})
+    bw, bh = float(gbs.get("b", 0.2) or 0.2), float(gbs.get("h", 0.4) or 0.4)
+    for i, p in enumerate(flights[:2]):
+        st = p["steps"]
+        n, R_, g, w = st["n"], st["R"], st["g"], st["w"]
+        name = f"บันไดหน้าบ้าน {(p['room'].get('name') or '').strip() or ''}".strip()
+        cx = x0 + W * (i + 0.5) / per
+        # ---- the plan, 1:25
+        kp = 40.0
+        run = (n - 1) * g
+        px, py = cx - w * kp / 2, y1 - 30
+        sh.line((px - 0.4 * kp, py), (px + (w + 0.4) * kp, py), "cut", 0.5)          # the porch's edge
+        sh.text((cx, py + 4), p["room"].get("name") or "ระเบียง", 2.6, "center")
+        for j in range(n):                                                               # the nosings
+            yy = py - j * g * kp
+            sh.line((px, yy), (px + w * kp, yy), "cut" if j == 0 else "line", 0.3)
+        sh.rect(px, py - run * kp - 0.02 * kp, px + w * kp, py, "cut", 0.35)
+        sh.line((cx, py - run * kp - 2), (cx, py - 1), "dim", 0.2)
+        sh.poly([(cx - 1.2, py - 3.5), (cx, py - 1), (cx + 1.2, py - 3.5)], "dim", 0.2, closed=False)
+        sh.text((cx + 2, py - run * kp - 5.5), "ขึ้น", 2.4, "left")
+        if not (E["settings"].get("house_set") and E["settings"].get("set_lock") is not False):
+            for xr in (px + 0.05 * kp, px + (w - 0.05) * kp):                            # the handrails
+                sh.line((xr, py - run * kp), (xr, py + 0.3 * kp), "line", 0.35)
+        _hdim(sh, px, px + w * kp, py - run * kp - 11, f"{w:.2f}")
+        for j in range(n - 1):
+            _vdim(sh, px + w * kp + 6, py - (j + 1) * g * kp, py - j * g * kp, f"{g:.2f}")
+        _title(sh, cx, py - run * kp - 20, f"แปลน{name}", "1:25")
+        # ---- the section, 1:15
+        ks = 1000.0 / 15
+        ox = cx - (run * ks) / 2 + 10
+        oy = py - run * kp - 52
+
+        def P(dd, z):
+            return (ox + dd * ks, oy + z * ks)
+        t = float(E["lib"].get(next((sl["mark"] for sl in E["slabs"] if sl.get("floor", 0) == 0), ""), {})
+                  .get("t", 0.10) or 0.10)
+        Lp = 0.70
+        sh.rect(*P(-Lp, -t), *P(0, 0), "cut", 0.5)                                      # the porch slab
+        sh.rect(*P(-bw, -bh), *P(0, -t), "cut", 0.5)                                    # its ground beam
+        _break_v(sh, P(-Lp, 0)[0], P(0, -t)[1], P(0, 0)[1])
+        prof = [P(0, 0)]
+        for j in range(1, n):
+            prof += [P((j - 1) * g, -j * R_), P(j * g, -j * R_)]
+        prof += [P((n - 1) * g, -lift), P(0, -lift)]
+        sh.poly(prof, "cut", 0.5)                                                       # the steps
+        zg = -lift
+        sh.rect(*P(0, zg - 0.10), *P(run, zg - 0.05), "cut", 0.25)                     # lean concrete
+        sh.rect(*P(0, zg - 0.05), *P(run, zg), "cut", 0.2)
+        _sand(sh, *P(0, zg - 0.05), *P(run, zg))
+        sh.line(P(-Lp, zg), P(0, zg), "cut", 0.3)
+        sh.line(P(run, zg), P(run + 0.45, zg), "cut", 0.3)
+        _soil(sh, P(run, 0)[0], P(run + 0.45, 0)[0], P(0, zg)[1], 3.0)
+        _soil(sh, P(-Lp, 0)[0], P(-bw, 0)[0], P(0, zg)[1], 3.0)
+        c = 0.05
+        bar = [P(-PO.STEP_ANCHOR, -c)]                                                  # the bent main bar
+        for j in range(1, n):
+            bar += [P((j - 1) * g - c, -(j - 1) * R_ - c), P((j - 1) * g - c, -j * R_ - c)]
+        bar[-1:] = bar[-1:]
+        bar += [P((n - 1) * g - c, -(n - 1) * R_ - c), P((n - 1) * g - c, -lift + c)]
+        sh.poly(bar, "rebar", 0.5, closed=False)
+        for j in range(1, n):                                                           # bars along the steps
+            _dot(sh, P((j - 1) * g - c - 0.012, -(j - 1) * R_ - c - 0.012), 0.45)
+            _dot(sh, P((j - 0.5) * g, -j * R_ - c - 0.012), 0.45)
+        for zz, txt in ((0.0, "±0.00 ระดับพื้น"), (zg, f"{-lift:+.2f} ระดับดิน")):
+            q = P(-Lp - 0.15, zz)
+            sh.poly([q, (q[0] - 1.4, q[1] + 2.2), (q[0] + 1.4, q[1] + 2.2)], "dim", 0.2)
+            sh.text((q[0] - 2, q[1] + 0.8), txt, 2.3, "right", "dim")
+        xr = P(run + 0.5, 0)[0]
+        for j in range(n):
+            _vdim(sh, xr, P(0, -(j + 1) * R_)[1], P(0, -j * R_)[1], f"{R_:.3f}")
+        for j in range(n - 1):
+            _hdim(sh, P(j * g, 0)[0], P((j + 1) * g, 0)[0], P(0, 0)[1] + 3, f"{g:.2f}")
+        _leader(sh, P(-0.25, -c), P(-0.05, 0)[0], P(0, 0)[1] + 10,
+                f"เหล็กพับตามขั้น {PO.STEP_MAIN.replace('@', ' มม.@')} ฝังในพื้น {PO.STEP_ANCHOR:.2f} ม.", right=False)
+        _leader(sh, P((n - 1.5) * g, -(n - 1) * R_ - c - 0.012), xr + 12, P(0, -(n - 1) * R_)[1] + 2,
+                f"เหล็กตามแนวขั้น {PO.STEP_BARS.replace('@', ' มม.@')}")
+        _leader(sh, P(run * 0.5, zg - 0.075), P(-Lp, 0)[0] - 2, P(0, zg)[1] - 9,
+                "คอนกรีตหยาบ 0.05 ม. ทรายอัดแน่น 0.05 ม.", right=False)
+        _leader(sh, P(-bw / 2, -bh * 0.6), P(-Lp, 0)[0] - 2, P(0, -bh * 0.6)[1] - 2, f"คาน {gb}", right=False)
+        _title(sh, P(run / 2, 0)[0], P(0, zg - 0.10)[1] - 10, f"รูปตัด{name}", "1:15",
+               f"ลูกตั้ง {R_ * 100:.1f} ซม. {n} ขั้น · ลูกนอน {g * 100:.0f} ซม. · คอนกรีต fc′ ตามรายการประกอบแบบ")
+    sh.scale = "ตามระบุ"
+    return 25
+
+
 def ground_slab(sh, E, mark, x, ytop, k=50.0):
     """A slab on the ground (the standard's S0): against the ground beam with
     an asphalt joint, one mesh, compacted sand under it, the soil."""

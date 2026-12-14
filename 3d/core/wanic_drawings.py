@@ -4182,6 +4182,9 @@ def build_set(data, info=None,
             for i in range(0, len(baths), 2):
                 add("A", "รูปด้านภายในห้องน้ำ" + (f" ({i // 2 + 1})" if len(baths) > 2 else ""),
                     lambda sh, _a, rr=baths[i:i + 2]: a_bath_elevations(sh, E, rr), "1:50")
+        from core import wanic_porch as PO_
+        if any(p_.get("steps") for p_ in PO_.porch_of(data)):     # the standard's ST.1/ST.2 entry steps
+            add("A", "แบบขยายบันไดหน้าบ้าน", lambda sh, _a: STD.a_porch_steps(sh, data, E), "ตามระบุ")
         if E["n"] >= 2 and E["stairs"]:                  # the guard rail round the stair opening
             add("A", "แบบขยายราวกันตก", lambda sh, _a: STD.a_guardrail(sh, E), "1:25")
         if info.get("fence"):
@@ -4215,6 +4218,8 @@ def build_set(data, info=None,
                 lambda sh, _a, ms=fmarks[i_:i_ + 2]: _set_scale(sh, STD.s_footings_std(sh, E, ms)), "1:25")
         # รายละเอียดเสา: in ตารางเสา (S-07), as the standard set — no sheet of its own
         add("S", "รายละเอียดพื้น รอยต่อเสา ครีบ คสล.", lambda sh, _a: _set_scale(sh, STD.s_slab_std(sh, E)), "1:20")
+        if any(B.is_precast(E["lib"].get(sl["mark"], {})) for sl in E["slabs"]):   # the standard's S-13/S-14
+            add("S", "ขยายการวางพื้นสำเร็จรูป", lambda sh, _a: _set_scale(sh, STD.s_precast_std(sh, E)), "1:15")
         from core import wanic_stair_sheets as STS
         for i, e in enumerate(STS.stairs_to_detail(E)):     # one flight a sheet (the standard's S-14, S-15)
             nfl = len(B.stair_layout(e["st"], E["settings"])["flights"])

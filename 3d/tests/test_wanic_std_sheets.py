@@ -136,3 +136,25 @@ def test_m_fans_and_air_conditioners_as_the_standard():
     assert m and all(s.title.startswith("ตำแหน่งเครื่องปรับอากาศและพัดลมระบายอากาศ ชั้น") for s in m)
     t = " ".join(x for s in m for x in s.texts())
     assert "CEILING FAN" in t and "WALL TYPE" in t
+
+
+def test_precast_bearing_and_porch_step_sheets_like_the_dpt_sets():
+    """กรมโยธา บ้านครอบครัวไทยร่วมสมัย 2/8: S-13/S-14 ลักษณะการวางพื้น SP and A-14/A-15 บันไดหน้าบ้าน."""
+    from core import wanic_building as B, wanic_drawings as D, wanic_rc as R, wanic_advice as A
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 2)
+    d.setdefault("settings", {})["slab_system"] = "precast"
+    A.apply_fixes(d)
+    titles = [s.title for s in D.build_set(d, {"project": "t"}, ("S",))]
+    assert "ขยายการวางพื้นสำเร็จรูป" in titles
+    d2 = B.default_data()
+    d2["floors"][0]["rooms"] = [dict(id="r3", name="ห้องนอน", x=0, y=2.4, w=4.8, d=4.8),
+                                dict(id="r4", name="ห้องหน้าบ้าน", x=0, y=0, w=4.8, d=2.4)]
+    sh = [s for s in D.build_set(d2, {"project": "t"}, ("A",)) if s.title == "แบบขยายบันไดหน้าบ้าน"]
+    assert sh
+    txt = " ".join(str(it) for it in sh[0].items)
+    assert "เหล็กพับตามขั้น" in txt and "ขึ้น" in txt
+    # a cast-in-place house has neither the precast sheet
+    d3 = B.default_data()
+    R.apply_grid(d3, [4.0, 4.0], [4.0], 1)
+    assert "ขยายการวางพื้นสำเร็จรูป" not in [s.title for s in D.build_set(d3, {"project": "t"}, ("S",))]
