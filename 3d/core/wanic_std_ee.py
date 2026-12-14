@@ -104,6 +104,15 @@ def _sym(kind):
             sh.line((x - 5, y), (x + 5, y), "elec", 0.3)
             for xx in (x - 1.5, x + 1.5):
                 sh.line((xx - 0.6, y - 1.2), (xx + 0.6, y + 1.2), "elec", 0.25)
+        elif kind == "emer":                                         # twin-head emergency light
+            sh.rect(x - 2.6, y - 1.2, x + 2.6, y + 1.2, "elec", 0.35)
+            sh.circle((x - 1.4, y + 2.2), 1.0, "elec", 0.25)
+            sh.circle((x + 1.4, y + 2.2), 1.0, "elec", 0.25)
+            sh.text((x, y - 0.7), "EM", 1.4, "center", "elec", True)
+        elif kind == "exit":                                         # exit sign with its arrow
+            sh.rect(x - 3.6, y - 1.5, x + 3.6, y + 1.5, "elec", 0.35)
+            sh.text((x - 0.6, y - 0.8), "EXIT", 1.5, "center", "elec", True)
+            sh.fill([(x + 3.3, y), (x + 2.2, y + 0.8), (x + 2.2, y - 0.8)], "elec", 0.0)
         elif kind == "home":
             sh.line((x - 5, y), (x + 3, y), "elec", 0.3)
             sh.fill([(x + 5, y), (x + 2.6, y + 1.0), (x + 2.6, y - 1.0)], "elec", 0.0)
@@ -124,6 +133,8 @@ SYMBOLS = [
     ("bell", "กริ่งไฟฟ้า ติดผนังต่ำกว่าฝ้าเพดานประมาณ 0.20 ม."),
     ("sb", "สวิตช์กริ่ง ชนิดกันน้ำ ติดเสาประตูรั้ว สูงจากพื้น 1.50 ม."),
     ("lp", "แผงเมนสวิตช์ (LP) ติดผนัง สูงจากพื้นถึงขอบบนตู้ 1.80 ม."),
+    ("emer", "โคมไฟฟ้าแสงสว่างฉุกเฉิน LED 2 หัว แบตเตอรี่สำรองไม่น้อยกว่า 2 ชม. ติดผนังสูง 2.40 ม. (ทางเดิน บันได)"),
+    ("exit", "ป้ายบอกทางหนีไฟ «ทางหนีไฟ / FIRE EXIT» มีไฟในตัวและแบตเตอรี่สำรอง ติดเหนือประตูทางออก/บันได"),
     ("run", "แนวเดินสายไฟฟ้าในท่อร้อยสาย (ขีด = จำนวนสาย)"),
     ("home", "สายวงจรย่อยกลับแผง (เลขวงจรตามแผงเมนสวิตช์)"),
 ]
@@ -434,6 +445,7 @@ def ee_light_plan(sh, E, k):
     recs = [r for r in MEP.plan({}, E)]
     allc = _assign(P["circuits"], "light", [r["lights"] for r in recs])
     boxes = D.stair_boxes(E, k)
+    ex = exit_points(E, k)
     letter = 0
     homes = set()
     for rec, nums in zip(recs, allc):
@@ -453,7 +465,7 @@ def ee_light_plan(sh, E, k):
         lt = "abcdefghijklmnopqrstuvwxyz"[letter % 26]
         letter += 1
         sw = _switch_spot(E, k, rm, inner)
-        _room_label(sh, v, E, k, rm, _free_spot(rm, pts + [sw], boxes))
+        _room_label(sh, v, E, k, rm, _free_spot(rm, pts + [sw] + [(x_, y_) for _k, x_, y_ in ex], boxes))
         q = v(*sw)
         _sym("sw1")(sh, *q)
         sh.text((q[0] + 1.6, q[1] + 1.2), lt, 2.3, "left", "elec", True)
@@ -472,13 +484,59 @@ def ee_light_plan(sh, E, k):
     if k == 0:
         lp = _lp_spot(E)
         _sym("lp")(sh, *v(*lp))
-    _side_notes(sh, x1 - 66, y1 - 10, [
+    for kind, x, y in ex:
+        _sym(kind)(sh, *v(x, y))
+    notes = [
         "1. ตัวอักษร a, b, c … ที่ดวงโคม คือสวิตช์ที่ควบคุมดวงโคมนั้น",
         "2. n/LP คือสายวงจรย่อยที่ n กลับแผงเมนสวิตช์ LP (ดูรายละเอียดแผงเมนสวิตช์)",
         "3. สายวงจรแสงสว่าง 2-2.5/G2.5 IEC 01 ในท่อ uPVC Ø15 มม. เดินเหนือฝ้า",
-        "4. สวิตช์สูงจากพื้น 1.20 ม. ดวงโคมตามสัญลักษณ์งานระบบไฟฟ้า"])
+        "4. สวิตช์สูงจากพื้น 1.20 ม. ดวงโคมตามสัญลักษณ์งานระบบไฟฟ้า"]
+    if ex:
+        notes.append("5. EM โคมไฟฉุกเฉิน และ EXIT ป้ายบอกทางหนีไฟ ต่อจากวงจรแสงสว่างก่อนสวิตช์ (ไฟเลี้ยงตลอดเวลา) "
+                     "ตามกฎกระทรวงฉบับที่ 39 (2537)/47 (2540) และมาตรฐาน วสท. ไฟฉุกเฉินและป้ายทางออก")
+    _side_notes(sh, x1 - 66, y1 - 10, notes)
     STD.caption_marks(sh, ((x0 + x1 - 70) / 2 - 50, y0 + 12), f"แปลนไฟฟ้าแสงสว่าง ชั้น {k + 1}", f"1:{sc}",
                       None, None, 100.0)
+
+
+def exit_points(E, k) -> list:
+    """[(kind, x, y)] — «emer» lights along each corridor/hall/stair room (one per 10 m of its length) and
+    at each stair; «exit» signs at each stair and, on the ground floor, over the outer doors of the
+    corridors/halls — only when wanic_fire.exit_lighting says the building needs them."""
+    from core import wanic_building as B
+    from core import wanic_fire as FI
+    data = E.get("_data")
+    if data is None or not FI.exit_lighting(data)["applies"]:
+        return []
+    out = []
+    rooms = [sl["room"] for sl in E["slabs"] if sl["floor"] == k]
+    for rm in rooms:
+        if not FI.is_corridor(rm):
+            continue
+        x0, y0, x1, y1 = B.room_inner(E, rm, k)
+        L = max(x1 - x0, y1 - y0)
+        n = max(1, math.ceil(L / 10.0))
+        for i in range(n):
+            t = (i + 0.5) / n
+            if x1 - x0 >= y1 - y0:
+                out.append(("emer", x0 + (x1 - x0) * t, y1 - 0.35))
+            else:
+                out.append(("emer", x1 - 0.35, y0 + (y1 - y0) * t))
+    for bx0, by0, bx1, by1 in D.stair_boxes(E, k):
+        out.append(("emer", (bx0 + bx1) / 2, by1 - 0.3))
+        out.append(("exit", (bx0 + bx1) / 2, by0 + 0.3))
+    if k == 0 and rooms:
+        gx0 = min(r["x"] for r in rooms)
+        gy0 = min(r["y"] for r in rooms)
+        gx1 = max(r["x"] + r["w"] for r in rooms)
+        gy1 = max(r["y"] + r["d"] for r in rooms)
+        for rm in (r for r in rooms if FI.is_corridor(r)):
+            for op in _doors(E, k, rm):
+                x, y = float(op["op"]["x"]), float(op["op"]["y"])
+                if min(abs(x - gx0), abs(x - gx1), abs(y - gy0), abs(y - gy1)) < 0.08:
+                    e, (nx, ny) = _edge_of(rm, x, y)
+                    out.append(("exit", x + nx * 0.45, y + ny * 0.45))
+    return out
 
 
 def _lp_spot(E):

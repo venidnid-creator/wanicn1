@@ -492,5 +492,46 @@ def s_typical_beam(sh, E):
              " · ไม่ต่อทาบเหล็กบนกลางช่วงและเหล็กล่างที่หัวเสา",
              "ปลอกช่วง L/4 จากหัวเสาให้ใช้ระยะตามแบบ ช่วงกลางคานไม่เกิน d/2",
              "ระยะหุ้มคอนกรีต: " + R.cover_text()]
-    D.notes_block(sh, x0 + 10, yb - 32, "ข้อกำหนดการเสริมเหล็กคานทั่วไป", notes, 2.4, 120)
+    yn = D.notes_block(sh, x0 + 10, yb - 32, "ข้อกำหนดการเสริมเหล็กคานทั่วไป", notes, 2.4, 120)
+    if yn - (y0 + 16) >= 70:
+        slab_opening_detail(sh, x0 + 30, yn - 10)
     D.caption(sh, ((x0 + x1) / 2, y0 + 6), "รายละเอียดการเสริมเหล็กคานทั่วไป", "1:50")
+
+
+def slab_opening_detail(sh, x, ytop, k=1000.0 / 40):
+    """การเสริมเหล็กรอบช่องเปิดในพื้น (A01 S-03, ACI 318 / วสท.): the bars the opening cuts put back
+    beside it, 2-DB12 trimmers along every side running past the corners by the lap (≥ 0.60 m), 2-DB12
+    diagonals across each corner — plan at 1:40, with the rule. Returns the y below it."""
+    from core import wanic_rc as R
+    lap = max(0.60, R.lap_length(R.parse_bar("DB12")))
+    o = 0.80                                              # a typical opening, m
+    m = lap + 0.25
+    W = o + 2 * m
+    ox, oy = x + m * k, ytop - (m + o) * k                # the opening's lower-left, paper
+    sh.rect(x, ytop - W * k, x + W * k, ytop, "struct", 0.18, True)
+    sh.rect(ox, oy, ox + o * k, oy + o * k, "struct", 0.45)
+    sh.line((ox, oy), (ox + o * k, oy + o * k), "struct", 0.13)
+    sh.line((ox, oy + o * k), (ox + o * k, oy), "struct", 0.13)
+    off = 0.08 * k
+    for d_ in (off, off + 2.0):                           # 2 trimmers each side
+        sh.line((ox - lap * k, oy - d_), (ox + (o + lap) * k, oy - d_), "rebar", 0.45)
+        sh.line((ox - lap * k, oy + o * k + d_), (ox + (o + lap) * k, oy + o * k + d_), "rebar", 0.45)
+        sh.line((ox - d_, oy - lap * k), (ox - d_, oy + (o + lap) * k), "rebar", 0.45)
+        sh.line((ox + o * k + d_, oy - lap * k), (ox + o * k + d_, oy + (o + lap) * k), "rebar", 0.45)
+    h = 0.60 * k / math.sqrt(2)                           # half of a 1.20 m diagonal, each axis
+    for cx_, cy_, sx, sy in ((ox, oy, -1, -1), (ox + o * k, oy, 1, -1), (ox, oy + o * k, -1, 1),
+                             (ox + o * k, oy + o * k, 1, 1)):
+        for e in (0.0, 1.8):                              # across the corner, outside the trimmers
+            mx, my = cx_ + sx * (off + 5 + e), cy_ + sy * (off + 5 + e)
+            sh.line((mx - h * sx, my + h * sy), (mx + h * sx, my - h * sy), "rebar", 0.45)
+    D._dim_h(sh, ox, ox + o * k, ytop + 3, f"{o * 1000:.0f}")
+    D._dim_h(sh, ox + o * k, ox + (o + lap) * k, ytop - W * k - 3, f"≥{lap * 1000:.0f}")
+    tx = x + W * k + 8
+    lines = [f"1. เหล็กเสริมรอบช่องเปิด 2-DB12 ทุกด้าน ยาวเลยมุมช่องเปิดไม่น้อยกว่า {lap:.2f} ม.",
+             "2. เหล็กทแยงมุม 2-DB12 ยาว 1.20 ม. ทุกมุม วางทั้งตะแกรงบนและล่าง",
+             "3. เหล็กพื้นที่ถูกช่องเปิดตัด ให้เสริมคืนรอบช่องเปิดไม่น้อยกว่าจำนวนที่ถูกตัด",
+             "4. ช่องเปิดเกิน 1.00 ม. หรือช่องเปิดที่ตัดคาน ให้วิศวกรออกแบบคานรับขอบช่องเปิด",
+             "5. ท่องานระบบผ่านพื้นให้ฝังปลอกท่อ (SLEEVE) ก่อนเทคอนกรีต ห้ามเจาะภายหลัง"]
+    yy = D.notes_block(sh, tx, ytop - 2, "การเสริมเหล็กรอบช่องเปิดในพื้น", lines, 2.2, 70)
+    D.caption(sh, (x + W * k / 2, ytop - W * k - 12), "แปลนเสริมเหล็กรอบช่องเปิดพื้น", "1:40")
+    return min(ytop - W * k - 16, yy)

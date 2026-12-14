@@ -126,3 +126,31 @@ def checks(data, cover_col_m: float = 0.035) -> list:
                 out.append(("cover", c["mark"], f, "ระยะหุ้มเสา", COVER_COLUMN[h], have,
                             f"ทนไฟ {h} ชม. ระยะหุ้มเหล็กต้อง ≥ {COVER_COLUMN[h] / 10:.0f} ซม. (ตาราง 18)"))
     return out
+
+
+#: the uses that sleep many people or gather them (อาคารอยู่อาศัยรวม หอพัก โรงแรม สถานพยาบาล หอประชุม)
+EXIT_USES = {"condo", "hospital", "assembly", "school"}
+CORRIDOR_WORDS = ("ทางเดิน", "โถง", "บันได", "ล็อบบี้", "lobby", "corridor")
+
+
+def exit_lighting(data) -> dict:
+    """ป้ายบอกทางหนีไฟและไฟฟ้าแสงสว่างฉุกเฉิน (the engineer's set A01 A-04, a 3-storey dormitory): needed for
+    a building of three storeys or more and for the uses that sleep or gather many people — กฎกระทรวง
+    ฉบับที่ 39 (พ.ศ. 2537) / ฉบับที่ 47 (พ.ศ. 2540) ออกตาม พ.ร.บ.ควบคุมอาคาร and the วสท. standard for
+    emergency lighting and exit signs. {"applies", "why"} — the designer confirms the building's class."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    E = B.elements(data or {})
+    use = str(C.basis(data or {}).get("use") or "")
+    n = int(E["n"])
+    why = []
+    if n >= 3:
+        why.append(f"อาคารสูง {n} ชั้น (ตั้งแต่ 3 ชั้นขึ้นไป)")
+    if use in EXIT_USES:
+        why.append("อาคารที่ใช้พักอาศัยหรือชุมนุมคนจำนวนมาก (หอพัก อาคารชุด โรงแรม สถานพยาบาล สถานศึกษา หอประชุม)")
+    return {"applies": bool(why), "why": why}
+
+
+def is_corridor(rm) -> bool:
+    name = str(rm.get("name") or "").lower()
+    return any(w in name for w in CORRIDOR_WORDS)

@@ -189,3 +189,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 14 Dec (2): per-room live load by use (C.room_live), stair LL by building use — from the real ไม้ขาว set.
 - 14 Dec (3): beam As,min 14/fy and stirrup Smax checks (+ auto-fix), purlin Fby 0.75Fy — from the real set.
 - 14 Dec (4): compared A01 (43 sheets): S-01 bar lap/hook table, one-way slab span arrows.
+- 14 Dec (5): location map, exit signs + emergency lights (3+ storeys / dorm), slab opening detail.

@@ -1555,6 +1555,33 @@ def a_carport(sh, E):
     ], 1.9, 40)
 
 
+def location_map(sh, x, ytop, w, h, info, road=""):
+    """แผนที่สังเขป (A01 A-01: «SITE LOCATION») — a key map not to scale in a ruled box: the public road
+    the lot fronts, the side road, the site hatched with «สถานที่ก่อสร้าง», the north and the place
+    (info «location»). The surveyor redraws it from the real map when one is at hand."""
+    yb = ytop - h
+    sh.rect(x, yb, x + w, ytop, "text", 0.35)
+    sh.text((x + 2, ytop - 4.5), "แผนที่สังเขป (ไม่ตามมาตราส่วน)", 2.8, "left", "text", True)
+    ry = yb + h * 0.30                                   # the main road across the box
+    for dy in (0.0, 7.0):
+        sh.line((x + 3, ry + dy), (x + w - 3, ry + dy), "grid", 0.35)
+    sh.text((x + w / 2, ry + 2.3), (road or "ถนนสาธารณะ")[:40], 2.0, "center")
+    sx = x + w * 0.22                                    # a side road up from it
+    for dx in (0.0, 5.0):
+        sh.line((sx + dx, ry + 7.0), (sx + dx, ytop - 8), "grid", 0.25)
+    bx0, by0 = x + w * 0.52, ry + 11
+    bx1, by1 = bx0 + w * 0.22, by0 + h * 0.26
+    pts = [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)]
+    sh.fill(pts, "hatch", 0.55)
+    sh.poly(pts, "wall", 0.5, True)
+    sh.line((bx0 + 3, by1), (bx0 - 1, by1 + 4), "text", 0.18)
+    sh.text((bx0 - 14, by1 + 4.6), "สถานที่ก่อสร้าง", 2.2, "left", "text", True)
+    north(sh, (x + w - 8, yb + 12), 4.0)
+    loc = str(info.get("location") or "").strip()
+    sh.text((x + 2, yb + 3), ("ที่ตั้ง " + loc)[:60] if loc else "ที่ตั้ง (ระบุตำบล อำเภอ จังหวัด)", 2.0)
+    return yb
+
+
 def a_site(sh, E, info):
     from core import wanic_site as SI
     if E.get("_data") is not None and SI.lot_of(E["_data"]):
@@ -1636,7 +1663,7 @@ def a_site(sh, E, info):
             "center")
     north(sh, (x1 - 110, y1 - 15))
     caption(sh, ((x0 + x1 - 100) / 2, y0 + 8), "ผังบริเวณ", f"1:{sc}")
-    notes_block(sh, x1 - 95, y1 - 6, "หลักเกณฑ์ผังบริเวณประกอบการขออนุญาต", [
+    yb_ = notes_block(sh, x1 - 95, y1 - 6, "หลักเกณฑ์ผังบริเวณประกอบการขออนุญาต", [
         "1. แนวเขตที่ดินในแบบเป็นแนวสมมติ ให้ปรับตามโฉนด/หนังสือรับรองจริง",
         "2. ผนังที่มีช่องเปิด ประตู หน้าต่าง ช่องระบายอากาศ ระเบียง ต้องห่างแนวเขตที่ดิน"
         "ไม่น้อยกว่า 2.00 ม. (อาคารสูงไม่เกิน 9.00 ม.) และ 3.00 ม. (สูงเกิน 9.00 ม. "
@@ -1648,6 +1675,9 @@ def a_site(sh, E, info):
         f"6. ระยะในแบบแสดงระยะร่นสมมติ {set_back:.2f} ม. รอบอาคาร วัดจากแนวผนัง — ชายคายื่น {ov:.2f} ม. "
         f"จึงห่างแนวเขต {max(set_back - ov, 0):.2f} ม. (ตรวจข้อบัญญัติท้องถิ่นเรื่องระยะชายคา)",
     ], 2.2, 50)
+    hm = min(70.0, yb_ - 6 - (y0 + 16))
+    if hm >= 45:
+        location_map(sh, x1 - 95, yb_ - 6, 90.0, hm, info)
 
 
 def a_site_lot(sh, E, info):
@@ -1807,6 +1837,9 @@ def a_site_lot(sh, E, info):
         lines.insert(0, (f"โฉนดที่ดินเลขที่ {raw_s['deed_no']} " if raw_s.get("deed_no") else "") + where_)
     yb = notes_block(sh, tx, yy - 4, "ข้อมูลที่ดินและการตรวจสอบ", lines, 2.1, 52)
     img = str(raw_s.get("deed_img") or "")
+    hm = min(70.0, yb - 6 - (y0 + 8))
+    if not (img and os.path.isfile(img)) and hm >= 45:
+        location_map(sh, tx, yb - 6, side - 8, hm, info, str(S.get("road_name") or ""))
     if img and os.path.isfile(img) and yb - (y0 + 8) > 30:
         # the deed's photo / scan beside the plan (owner, 2 Dec — as the site plan of his video)
         try:
@@ -5012,7 +5045,51 @@ def a_safety(sh, E):
     _dim_v(sh, ex + 14, cy, cy + 1.50 * k2, "1500")
     caption(sh, (ex + 5, cy - 14), "ถังดับเพลิงพร้อมอุปกรณ์ติดตั้ง", "1:20")
     notes_block(sh, x0 + 205, y0 + 92, "หมายเหตุความปลอดภัย", SAFETY_NOTES, 2.0, 62)
-    _ = E
+    exit_details(sh, E, x0 + 266, y1 - 8)
+
+
+def exit_details(sh, E, x, ytop):
+    """ป้ายบอกทางหนีไฟ and the emergency light at 1:10, stacked in the sheet's top-right column (A01 A-04)
+    — only when wanic_fire.exit_lighting finds the building needs them. Returns True when drawn."""
+    from core import wanic_fire as FI
+    data = E.get("_data")
+    if data is None:
+        return False
+    req = FI.exit_lighting(data)
+    if not req["applies"]:
+        return False
+    k = 100.0                                            # 1:10
+    w, h = 0.35 * k, 0.18 * k
+    sy = ytop - 8 - h
+    sh.rect(x, sy, x + w, sy + h, "cut", 0.5)
+    sh.rect(x + 1.2, sy + 1.2, x + w - 1.2, sy + h - 1.2, "elec", 0.25)
+    sh.text((x + w / 2 - 3, sy + h * 0.55), "ทางหนีไฟ", 3.0, "center", "elec", True)
+    sh.text((x + w / 2 - 3, sy + h * 0.18), "FIRE EXIT", 2.6, "center", "elec", True)
+    ax = x + w - 6
+    sh.fill([(ax + 3.5, sy + h / 2), (ax, sy + h / 2 + 3), (ax, sy + h / 2 - 3)], "elec", 0.0)
+    _dim_h(sh, x, x + w, sy + h + 3, "350")
+    _dim_v(sh, x + w + 4, sy, sy + h, "180")
+    yy = sy - 4
+    for ln in ("พื้นสีเขียว อักษรสีขาว มีไฟในตัว", "และแบตเตอรี่สำรอง ติดเหนือประตูทางออก"):
+        sh.text((x, yy), ln, 1.8)
+        yy -= 3.0
+    caption(sh, (x + w / 2, yy - 6), "ป้ายบอกทางหนีไฟ", "1:10")
+    lw, lh = 0.30 * k, 0.10 * k
+    ly = yy - 36
+    sh.rect(x, ly, x + lw, ly + lh, "cut", 0.5)
+    for cx_ in (x + 7, x + lw - 7):
+        sh.circle((cx_, ly + lh + 4.5), 4.0, "elec", 0.3)
+    sh.text((x + lw / 2, ly + 2.5), "EMERGENCY", 2.0, "center", "elec", True)
+    yy = ly - 4
+    for ln in ("LED 2 หัว แบตเตอรี่สำรอง ≥ 2 ชม.", "ติดผนังสูง 2.40 ม. ทางเดิน บันได"):
+        sh.text((x, yy), ln, 1.8)
+        yy -= 3.0
+    caption(sh, (x + lw / 2, yy - 6), "โคมไฟฟ้าแสงสว่างฉุกเฉิน", "1:10")
+    yy -= 16
+    for ln in _wrap("ต้องติดตั้งเพราะ: " + " · ".join(req["why"]), 44):
+        sh.text((x, yy), ln, 1.8)
+        yy -= 3.0
+    return True
 
 
 # ---------------------------------------------------------------------------

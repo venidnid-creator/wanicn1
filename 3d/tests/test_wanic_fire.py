@@ -72,3 +72,27 @@ def test_the_cover_is_set_by_the_fix_and_used_everywhere():
     assert abs(tie.length - (2 * (0.2 + 0.2 - 4 * 0.05) + 2 * 0.075)) < 1e-6
     from core import wanic_drawings as D
     assert "5.0 ซม. (ทนไฟ" in D.col_cover_text(B.elements(d))
+
+
+def test_exit_signs_and_emergency_lights_for_a_dormitory():
+    from core import wanic_building as B, wanic_rc as R, wanic_fire as FI, wanic_std_ee as EE
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [3.5, 1.5, 3.5], 1)
+    assert not FI.exit_lighting(d)["applies"]                     # a one-storey house: none
+    d.setdefault("calc", {})["use"] = "condo"
+    for f in d["floors"]:
+        f["rooms"] = [dict(name="ห้องนอน 1", x=0, y=0, w=8, d=3.5), dict(name="ทางเดิน", x=0, y=3.5, w=8, d=1.5),
+                      dict(name="ห้องนอน 2", x=0, y=5, w=8, d=3.5)]
+    assert FI.exit_lighting(d)["applies"]
+    E = B.elements(d)
+    E["_data"] = d
+    pts = EE.exit_points(E, 0)
+    assert any(k == "emer" for k, _x, _y in pts)
+
+
+def test_location_map_and_opening_detail_draw():
+    from core import wanic_drawings as D, wanic_struct_sheets as SS
+
+    sh = D.Sheet("t", "t")
+    assert D.location_map(sh, 0, 100, 90, 60, {"location": "จ.ภูเก็ต"}) == 40
+    assert SS.slab_opening_detail(D.Sheet("t", "t"), 0, 100) < 100
