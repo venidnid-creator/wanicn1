@@ -3099,15 +3099,17 @@ def _analyse(data) -> dict:
         cols_out.append((k_, Pu))
     # -- the columns of the upper floors whose section or bars differ from the column under them
     # (9 Dec review: only the ground floor's were checked — a smaller C2 upstairs never was)
+    # — every storey of an upper band is checked (its moments differ storey to storey); a column the same as
+    # the ground floor's at its point is covered by that one (it carries the most)
     below = {(round(c_["x"], 3), round(c_["y"], 3), int(c_.get("floor", 0))): c_ for c_ in E["columns"]}
     for c_ in E["columns"]:
         f = int(c_.get("floor", 0))
         if f == 0:
             continue
         k_ = (round(c_["x"], 3), round(c_["y"], 3))
-        under = below.get((k_[0], k_[1], f - 1))
+        ground = below.get((k_[0], k_[1], 0))
         spec = lib.get(c_["mark"], {})
-        if under is not None and lib.get(under["mark"], {}) == spec:
+        if ground is not None and lib.get(ground["mark"], {}) == spec:
             continue
         cut = ll_cut(k_, f + 1)
         Pu = sum(v for (kk, lv), v in col_lv.items() if kk == k_ and lv >= f + 1) - cut + \

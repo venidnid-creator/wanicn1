@@ -422,6 +422,8 @@ def design_columns(data, res, target: float = 0.98) -> list:
             x, y = (round(float(v), 3) for v in xy.split(","))
         except (IndexError, ValueError):
             continue
+        if " ชั้น " in m.name:                             # an upper storey's own section (upper_columns)
+            continue
         role = "PC" if "ตอม่อ" in m.name else "C"
         by_point.setdefault((x, y, role), []).append(m)
     if not by_point:
@@ -466,7 +468,7 @@ def design_columns(data, res, target: float = 0.98) -> list:
     for role, base, prefix in (("C", base_c, "C"), ("PC", base_p, "PC")):
         picks = sorted({v for k, v in bars.items() if k[2] == role})
         for old in [mk for mk, v in lib.items() if v.get("kind") == ("column" if role == "C" else "stump")
-                    and mk not in (f"{prefix}1",)]:
+                    and mk not in (f"{prefix}1",) and not mk.startswith(UPPER)]:
             new_lib.pop(old, None)
         names = {}
         for i, (_a, n, d) in enumerate(picks, 1):
@@ -490,6 +492,103 @@ def design_columns(data, res, target: float = 0.98) -> list:
             lines.append(f"{mk} (ขั้น 4 คานคอดิน): กว้าง {b * 100:.0f} ซม. เท่าเสา/ตอม่อ")
     data["library"] = new_lib
     return lines
+
+
+# -- the upper storeys' columns: one smaller section (owner 14 Dec, as the engineer's set A01 S-09) --------
+
+UPPER = "CU"                                 # the upper storeys' column marks (never renamed by design_columns)
+MIN_COL = 0.20
+
+
+def _clear_upper(data):
+    for rec in (data.get("assign") or {}).values():
+        if isinstance(rec, dict):
+            for k in [k for k in rec if k.startswith("C:")]:
+                rec.pop(k)
+    lib = data.get("library") or {}
+    for mk in [mk for mk in lib if mk.startswith(UPPER)]:
+        lib.pop(mk)
+
+
+def upper_columns(data, target: float = 0.98) -> list:
+    """From the second storey up, one smaller column section «CU1» where it passes (the least size no
+    narrower than the beams framing in, ≥ 20 cm, with 1 % ≤ ρ ≤ 4 % and the clear gap), checked by a fresh
+    analysis of every upper storey — the ground floor's section stays below it. A building of one storey,
+    or one whose upper columns cannot be smaller, is left as it is. The Thai line of what changed."""
+    from core import wanic_building as B
+    _clear_upper(data)
+    E = B.elements(data)
+    n = int(E["n"])
+    if n < 2:
+        return []
+    lib = B.library_of(data)
+    col0 = [c for c in E["columns"] if int(c.get("floor", 0)) == 0]
+    if not col0:
+        return []
+    b0 = max(min(float(lib[c["mark"]].get("b", 0.2)), float(lib[c["mark"]].get("h", 0.2))) for c in col0)
+    bw = max([float(lib.get(bm["mark"], {}).get("b", 0.2)) for bm in E["beams"] if int(bm.get("level", 0)) >= 1]
+             or [MIN_COL])
+    lo = max(MIN_COL, math.ceil(bw / SECTION_STEP - 1e-9) * SECTION_STEP)
+    sizes = [round(lo + i * SECTION_STEP, 2) for i in range(20) if lo + i * SECTION_STEP < b0 - 1e-6]
+    if not sizes:
+        return []
+    base = dict(lib[col0[0]["mark"]])
+    drift0 = bool(drift_bad(data))
+    bars4 = [t for t in BARS if t[0] % 4 == 0]                 # square columns: bars alike on every face
+    pts = sorted({(round(c["x"], 3), round(c["y"], 3)) for c in E["columns"] if int(c.get("floor", 0)) >= 1})
+    upper_floors = range(1, n)
+    for b in sizes:
+        # a first try with the most bars that fit, for the demands; then the least bars that pass
+        trial = None
+        for nb, d in sorted(bars4, key=lambda t: -t[0] * t[1] ** 2):
+            As_ = nb * math.pi * (d / 10) ** 2 / 4
+            if As_ > RHO_MAX * b * b * 1e4 or As_ < 0.01 * b * b * 1e4:
+                continue
+            gap, gmin = R.col_clear(b, b, R.parse_bar(f"{nb}-DB{d}"), 6, R.cover_of({"main": f"{nb}-DB{d}"}, "column"))
+            if gap >= gmin - 5e-4:
+                trial = (nb, d)
+                break
+        if trial is None:
+            continue
+        mk = f"{UPPER}1"
+        data.setdefault("library", {})[mk] = {**base, "kind": "column", "b": b, "h": b,
+                                              "main": f"{trial[0]}-DB{trial[1]}"}
+        a = data.setdefault("assign", {})
+        for x, y in pts:
+            rec = dict(a.get(_node(x, y)) or {})
+            for f in upper_floors:
+                rec[f"C:{f}"] = mk
+            a[_node(x, y)] = rec
+        res = C.analyse(data)
+        b_ = res["basis"]
+        ms = [m for m in res["members"] if m.group == "column" and m.name.startswith(mk + " ")]
+        if not ms or any(_ratio(m, data["library"][mk], b_) > target for m in ms):
+            _clear_upper(data)
+            continue
+        pick = None
+        for nb, d in bars4:
+            As_ = nb * math.pi * (d / 10) ** 2 / 4
+            if As_ > RHO_MAX * b * b * 1e4 or As_ < 0.01 * b * b * 1e4:
+                continue
+            gap, gmin = R.col_clear(b, b, R.parse_bar(f"{nb}-DB{d}"), 6, R.cover_of({"main": f"{nb}-DB{d}"}, "column"))
+            if gap < gmin - 5e-4:
+                continue
+            sp = dict(data["library"][mk], main=f"{nb}-DB{d}")
+            if all(_ratio(m, sp, b_) <= target for m in ms):
+                pick = sp
+                break
+        if pick is None:
+            _clear_upper(data)
+            continue
+        data["library"][mk] = pick
+        res = C.analyse(data)
+        if any(not m.ok for m in res["members"] if m.group == "column" and m.name.startswith(mk + " ")) or \
+                (drift_bad(data) and not drift0):          # the storey drift passes with it too
+            _clear_upper(data)
+            continue
+        return [f"{mk} (ขั้น 6 เสาชั้นบน): ชั้น {'2' if n == 2 else f'2–{n}'} หน้าตัด {b * 100:.0f}×{b * 100:.0f} ซม. เหล็กยืน {pick['main']} "
+                f"(เสาชั้น 1 {b0 * 100:.0f}×{b0 * 100:.0f} ซม.) · {len(pts) * (n - 1)} ต้น"]
+    return []
 
 
 # -- the whole loop ---------------------------------------------------------------------------
@@ -668,6 +767,10 @@ def design(data, rounds: int = 8) -> dict:
             mk = line.split(" ", 1)[0]
             out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
         out["res"] = C.analyse(data)
+    if any(m.name.startswith(UPPER) for m in failing(out["res"])):
+        _clear_upper(data)
+        out["lines"] = [w for w in out["lines"] if not w.startswith(UPPER)]
+        out["res"] = C.analyse(data)
     out["failing"] = failing(out["res"])
     return out
 
@@ -735,6 +838,14 @@ def _design(data, rounds: int = 8) -> dict:
             words[line.split(" ", 1)[0]] = line
         for line in footing_bars(data, C.analyse(data)):
             words[line.split(" ", 1)[0]] = line
+        res = C.analyse(data)
+    bad0 = {m.name.split(" ", 1)[-1] for m in failing(C.analyse(data))}
+    for line in upper_columns(data):
+        words[line.split(" ", 1)[0]] = line
+    res = C.analyse(data)
+    if any(m.name.split(" ", 1)[-1] not in bad0 for m in failing(res)):   # never worse: back to one section
+        _clear_upper(data)
+        words.pop(f"{UPPER}1", None)
         res = C.analyse(data)
     after = B.library_of(data)
     changed = [mk for mk in after if before.get(mk) != after[mk]]

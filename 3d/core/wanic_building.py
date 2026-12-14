@@ -719,9 +719,14 @@ def span_key(level, p0, p1) -> str:
     return f"S:{int(level)}:{a[0]:.3f},{a[1]:.3f},{b[0]:.3f},{b[1]:.3f}"
 
 
-def node_mark(data, lib, x, y, role) -> str:
-    """The F / PC / C mark at a column point."""
+def node_mark(data, lib, x, y, role, floor=None) -> str:
+    """The F / PC / C mark at a column point; a column of ``floor`` takes its own storey's mark
+    («C:k», the upper storeys' smaller section — owner 14 Dec, as the engineer's set A01) when set."""
     rec = ((data or {}).get("assign") or {}).get(node_key(x, y)) or {}
+    if role == "C" and floor is not None:
+        m_ = rec.get(f"C:{int(floor)}")
+        if m_ in lib and lib[m_].get("kind") == "column":
+            return m_
     mark = rec.get(role)
     if mark in lib and lib[mark].get("kind") == ROLE_KIND[role]:
         return mark
@@ -856,7 +861,7 @@ def elements(data) -> dict:
         for j in range(k, n):
             pts |= set(nodes(rooms_of[j]))
         for (x, y) in sorted(pts):
-            E["columns"].append({"mark": node_mark(data, lib, x, y, "C"),
+            E["columns"].append({"mark": node_mark(data, lib, x, y, "C", k),
                                  "x": x, "y": y, "z0": k * H,
                                  "z1": (k + 1) * H, "floor": k})
     beam_at = {}

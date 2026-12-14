@@ -379,7 +379,7 @@ class PlanCanvas(QWidget):
         # Columns where the build will put them, sized by their mark.
         p.setPen(Qt.NoPen)
         for x, y in B.nodes(rooms):
-            cm = lib[B.node_mark(data, lib, x, y, "C")]
+            cm = lib[B.node_mark(data, lib, x, y, "C", self.panel.floor)]
             cw = max(4.0, float(cm["b"]) * self.scale)
             ch = max(4.0, float(cm["h"]) * self.scale)
             q = self.to_screen(x, y)
