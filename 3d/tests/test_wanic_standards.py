@@ -199,6 +199,8 @@ def test_a_column_pulled_up_is_checked_not_crashed():
     assert cols and all(m.ratio < 9.0 for m in cols)
     out = AU.design(d)
     assert not [m for m in out["failing"] if "แรงถอน" in m.name or m.group in ("column", "footing")]
+    # the shed roof over the 6 m bay: with C 200 / C 250 in the tables the whole house passes
+    assert not out["failing"]
 
 
 def test_pm_curve_runs_to_pure_tension():
