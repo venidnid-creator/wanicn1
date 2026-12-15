@@ -204,3 +204,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 15 Dec: ไม้ขาว building re-modelled in our program and compared; our loads 8–24 % above the set's; frame-line now adds the crossing beams' reactions.
 - 15 Dec: standards conformance check clause by clause; fixed exterior/ground cover (40/50 mm, มยผ. 1101-64 ตาราง 13), seismic Cs lower bounds and steel period; tests/test_wanic_standards.py.
 - 15 Dec: exterior beam cover 40/50 mm by mark; impact loads ข้อ 16 (lift/motor/reciprocating/hung) on beam loads.
+- 15 Dec: test installer 2026.12.15.1 built (run 49469291317), not published.
