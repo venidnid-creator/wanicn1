@@ -84,13 +84,13 @@ def test_one_room_house_quantities():
     assert close(fill["net"], 7.8 - 4 * 0.3 - 4 * 0.2 * 0.2 * 1.2)
     sand = _by(r, "ทรายรองก้นหลุม")[0]
     assert sand["waste"] == 25 and sand["qty"] == S.q2(4 * 0.05 * 1.25)
-    footing = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 240 กก./ตร.ซม. — ฐานราก")[0]
+    footing = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์) — ฐานราก")[0]
     assert close(footing["net"], 4 * 0.3) and footing["lab"] == 421
     # Beams between column faces: 4 spans × (3 − 0.2) at each level.
-    gb = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 240 กก./ตร.ซม. — คานคอดิน")[0]
+    gb = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์) — คานคอดิน")[0]
     assert close(gb["net"], 4 * 2.8 * 0.2 * 0.4)
     # Slab between beams.
-    s1 = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 240 กก./ตร.ซม. — พื้นวางบนดิน")[0]
+    s1 = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์) — พื้นวางบนดิน")[0]
     assert close(s1["net"], 2.8 * 2.8 * 0.10)
     # Walls: (c-c − column) × (floor to floor − roof beam), no openings.
     wall = _by(r, "ผนังภายนอก — ผนังก่ออิฐมอญ")[0]
@@ -158,7 +158,7 @@ def test_member_library_and_marks():
     assert marks == ["F1", "F1", "F1", "F2"]
     assert B.marks_of(B.library_of(d), "footing") == ["F1", "F2"]
     r = Q.compute(d)
-    footing = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 240 กก./ตร.ซม. — ฐานราก")[0]
+    footing = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์) — ฐานราก")[0]
     assert close(footing["net"], 3 * 0.3 + 1.5 * 1.5 * 0.4)
     piles = _by(r, "เสาเข็ม")[0]
     assert piles["qty"] == 4 and piles["unit"] == "ต้น"
@@ -479,3 +479,12 @@ def test_por4_of_the_lines_still_without_a_price():
     assert pages
     t = " ".join(" ".join(p.texts()) for p in pages)
     assert "แบบ ปร.4" in t and "ยังไม่มี" in t and "วัสดุที่ยังไม่มีราคา" in t and "ค่างานต้นทุน × Factor F" not in t
+
+
+def test_boq_concrete_is_cube_280_as_the_design():
+    """Owner 15 Dec «ใช้คอนกรีตลูกบาศก์ 280»: the calc designs at fc′ 240 (cylinder) = cube 280, so the BOQ
+    prices cube 280 ready-mixed, or ค.4 (240 cylinder / 280 cube) when mixed on site."""
+    from core import wanic_quantities as Q, wanic_recipes2569 as RC, wanic_std2569 as S
+    assert "280" in Q.CONCRETE and "ลูกบาศก์" in Q.CONCRETE
+    assert Q.CONCRETE in dict(S.PRICE_KEYS)
+    assert "280 กก./ตร.ซม. รูปลูกบาศก์" in RC.find("2.3")["name"]

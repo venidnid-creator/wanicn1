@@ -177,7 +177,7 @@ def unit_rates(data) -> dict:
     conc_lab = ("1.7b" if n > 1 else "1.7a") if o["ready_mix"] else \
         ("1.6.2b" if n > 1 else "1.6.2a")
     conc_mat = prices.get(Q.CONCRETE, 0.0) if o["ready_mix"] else \
-        Q.recipe_price("2.2", prices)[0]
+        Q.recipe_price("2.3", prices)[0]
     r = {"concrete": (conc_mat, labour.get(conc_lab, 0.0), "ลบ.ม.", conc_lab,
                       "คอนกรีต (ไม่รวมไม้แบบ เหล็กเสริม)")}
     r["timber"] = (prices.get("ไม้เนื้อแข็ง (โครงหลังคา)", 0.0), 0.0, "ลบ.ฟ.", "",

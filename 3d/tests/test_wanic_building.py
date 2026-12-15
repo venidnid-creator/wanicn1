@@ -472,7 +472,7 @@ def test_choosing_a_province_fills_the_bill_at_once(monkeypatch, tmp_path):
         return ([("ทรายหยาบ", "ลบ.ม.", 620.0),
                  ("เหล็กข้ออ้อย SD40 ขนาด 12 มม.", "กก.", 24.4),
                  ("เหล็กเส้นกลม SR24 ขนาด 6 มม.", "กก.", 27.1),
-                 ("คอนกรีตผสมเสร็จ 240 ksc. (ลูกบาศก์)", "ลบ.ม.", 2450.0)],
+                 ("คอนกรีตผสมเสร็จ 280 ksc. (ลูกบาศก์)", "ลบ.ม.", 2450.0)],
                 "ก.ย. 2569", "https://dataapi.moc.go.th/…")
     monkeypatch.setattr(P, "fetch_online", fake)
     panel = BuildingPanel(_App(Scene()))

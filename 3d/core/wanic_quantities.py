@@ -57,7 +57,9 @@ GROUPS = [
 ]
 GROUP_TH = dict(GROUPS)
 
-CONCRETE = "คอนกรีตผสมเสร็จ 240 กก./ตร.ซม. (ลูกบาศก์)"
+#: the structural concrete the BOQ prices: cube 280 = cylinder fc′ 240, the strength the calc designs with
+#: (owner, 15 Dec «ใช้คอนกรีตลูกบาศก์ 280»)
+CONCRETE = "คอนกรีตผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์)"
 
 DEFAULT_OPTIONS = {"finishes": True, "paint": True, "roofing": "tile",
                    "ready_mix": True, "wall_recipe": "6.1",
@@ -414,9 +416,9 @@ def compute(data, gate: bool = False) -> dict:
     conc_lab = ("1.7b" if multi else "1.7a") if o["ready_mix"] else \
         ("1.6.2b" if multi else "1.6.2a")
     conc_mat = prices.get(CONCRETE, 0.0) if o["ready_mix"] else \
-        rprice("2.2", prices)[0]
-    conc_desc = "คอนกรีตโครงสร้าง " + ("ผสมเสร็จ 240 กก./ตร.ซม." if
-                                       o["ready_mix"] else "ค.3 (ผสมเอง)")
+        rprice("2.3", prices)[0]
+    conc_desc = "คอนกรีตโครงสร้าง " + ("ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์)" if
+                                       o["ready_mix"] else "ค.4 (ผสมเอง)")
     form_total = [0.0]
 
     def concrete(group, what, vol, basis):

@@ -148,3 +148,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 15 Dec «อนุมัติหน้าโครงข้อแข็ง»: the plane-frame pages per grid line (d3b5aff — summary + most loaded line each way, deflection/reaction/shear/moment/axial per case) are approved — keep this layout.
 - 15 Dec «ตรวจสอบกับ วสท กับ มยผ …»: values follow the standards' texts; where the program and the owner's older notes differ (exterior slab cover 30 → 40 mm, ground beams 40/50 mm by มยผ. 1101-64 ตาราง 13), the standard wins.
 - 15 Dec «ทำทั้ง 2 ข้อเลย»: exterior beams 40 mm cover (ตาราง 13 (2)); impact loads of ข้อ 16 selectable on extra beam loads.
+- 15 Dec: «ใช้คอนกรีตลูกบาศก์ 280» — the BOQ prices structural concrete as ready-mixed cube 280 กก./ตร.ซม. (= cylinder fc′ 240, the design strength); mixed on site it is ค.4 (recipe 2.3). Price key «คอนกรีตผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์)» (sample 2,450). The design stays at fc′ 240.
