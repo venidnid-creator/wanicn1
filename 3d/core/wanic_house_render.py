@@ -409,7 +409,7 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
     s = B.settings_of(data)
     st = G.STYLES.get(s.get("house_style")) or G.STYLES[G.DEFAULT_STYLE]
     car = str(s.get("carport") or "")
-    boxes = [("รหัสแบบบ้าน", code), ("ขนาด", f"กว้าง {sx['W']:.2f}\nลึก {sx['D']:.2f} ม."),
+    boxes = [("รหัสแบบบ้าน", code.replace("WANICNSURVEY-", "WANICNSURVEY-\n", 1)), ("ขนาด", f"กว้าง {sx['W']:.2f}\nลึก {sx['D']:.2f} ม."),
              ("ห้อง", f"{sx['bed']} นอน {sx['bath']} น้ำ" + (f"\nจอดรถ {car} คัน" if car in ("1", "2", "3") else "")
               + f"\nพื้นที่ {sx['area']:.0f} ตร.ม."),
              ("งบก่อสร้างโดยประมาณ", f"{_money(budget(data))}\n(ราคาจริงดู BOQ)"),
@@ -421,7 +421,7 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
         p.setPen(QColor(50, 50, 50))
         p.setFont(QFont("Tahoma", 12, QFont.Bold))
         p.drawText(QRectF(r.left(), r.top() + 10, r.width(), 30), Qt.AlignCenter, head)
-        p.setFont(QFont("Tahoma", 22 if k == 0 else 14, QFont.Bold if k == 0 else QFont.Normal))
+        p.setFont(QFont("Tahoma", 17 if k == 0 else 14, QFont.Bold if k == 0 else QFont.Normal))
         p.drawText(QRectF(r.left() + 6, r.top() + 44, r.width() - 12, r.height() - 50),
                    Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, body)
     p.setFont(QFont("Tahoma", 9))
