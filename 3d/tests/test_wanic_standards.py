@@ -123,3 +123,38 @@ def test_seismic_dpt_1301_1302_61_lower_bounds_and_period():
     st = LT.seismic(dict(p, system="steel_omf"), levels, 10.0)
     assert st["T"] == pytest.approx(min(0.03 * 6.0, 0.0466 * 6.0 ** 0.9))
     assert sum(r["F"]) == pytest.approx(r["V"])
+
+
+def test_exterior_beams_take_the_weather_cover():
+    from core import wanic_building as B
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(name="a", x=0, y=0, w=4, d=4), dict(name="b", x=4, y=0, w=4, d=4)]
+    lib = B.library_of(d)
+    assert "RB1" in B.outer_beam_marks(d, lib) and lib["RB1"].get("exterior") == 1
+    assert R.cover_of(lib["RB1"], "beam") == 0.040                          # ตาราง 13 (2)
+    assert R.cover_of(dict(lib["RB1"], bot="2-DB20"), "beam") == 0.050
+    assert R.cover_of({"kind": "beam", "bot": "2-DB12"}, "beam") == 0.030  # inside: ตาราง 13 (3)
+
+
+def test_impact_loads_clause_16_raise_the_beam_load():
+    from core import wanic_building as B
+    from core import wanic_beamload_view as V
+    assert B.impact_factor({"impact": "lift"}) == 2.0 and B.impact_factor({"impact": "motor"}) == 1.2
+    assert B.impact_factor({"impact": "recip"}) == 1.5 and B.impact_factor({"impact": "hung"}) == 1.33
+    assert B.impact_factor({}) == 1.0
+    q = {"level": 1, "axis": "x", "line": 0.0, "a": 2.0, "b": 2.0, "P": 1000.0, "type": "D", "note": "ลิฟต์",
+         "impact": "lift"}
+    assert V.row_to_load(V.load_to_row(q)) == q
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(name="a", x=0, y=0, w=4, d=4)]
+    base = C.analyse(d)["beams"]
+    d["beam_loads"] = [dict(q, level=1)]
+    with_ = C.analyse(d)["beams"]
+    d["beam_loads"] = [dict(q, level=1, impact="")]
+    plain = C.analyse(d)["beams"]
+
+    def total(beams):
+        return sum(sum(r.reactions) for r in beams.values())
+    extra = total(with_) - total(base)
+    assert extra == pytest.approx(2.0 * (total(plain) - total(base)), rel=1e-6)   # +100 % of the same load
+    assert total(plain) > total(base)

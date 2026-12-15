@@ -2960,16 +2960,17 @@ def _analyse(data) -> dict:
                 if q.get("level", 1) != level or q.get("axis") != axis or abs(float(q.get("line", 0)) - c) > 1e-3:
                     continue
                 fac = D_ if q.get("type", "D") == "D" else L_
+                imp = B.impact_factor(q)                   # แรงกระแทก กฎกระทรวง 2566 ข้อ 16
                 a_, b2_ = sorted((float(q.get("a", 0)), float(q.get("b", q.get("a", 0)))))
                 if "P" in q and b2_ - a_ < 1e-9:
                     if lo_ - 1e-9 <= a_ < hi_ - 1e-9 or (abs(a_ - hi_) < 1e-9 and e is segs[-1]):
-                        sp_.P.append((a_ - lo_, fac * float(q["P"])))
-                        (sp_.Pd if fac == D_ else sp_.Pl).append((a_ - lo_, float(q["P"])))
+                        sp_.P.append((a_ - lo_, fac * imp * float(q["P"])))
+                        (sp_.Pd if fac == D_ else sp_.Pl).append((a_ - lo_, imp * float(q["P"])))
                 elif "w" in q:
                     ca, cb_ = max(a_, lo_), min(b2_, hi_)
                     if cb_ - ca > 1e-6:
-                        sp_.U.append((ca - lo_, cb_ - lo_, fac * float(q["w"])))
-                        (sp_.Ud if fac == D_ else sp_.Ul).append((ca - lo_, cb_ - lo_, float(q["w"])))
+                        sp_.U.append((ca - lo_, cb_ - lo_, fac * imp * float(q["w"])))
+                        (sp_.Ud if fac == D_ else sp_.Ul).append((ca - lo_, cb_ - lo_, imp * float(q["w"])))
             spans.append(sp_)
         if not spans:
             continue

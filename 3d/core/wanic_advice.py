@@ -129,8 +129,20 @@ def beam_advice(m, b_) -> list:
                        f"ยาวเข้าช่วง L/4 (As ต้องการ {As:.2f} ซม.²)")
         else:
             deeper = max(deeper, _depth_for(-res.Mmin, bw, fy_t, fc, method))
+    # As,min (14/fy·bd or 4/3 As) — the calc's own check, so the advice names a fix for it too
+    for key_, M_, bar_, fy_ in (("bot", res.Mmax, bot, fy_b), ("top", -min(res.Mmin, 0.0), top, fy_t)):
+        if not bar_ or not bar_.n or M_ <= 0 or M_ > cap[key_] + 1e-6:
+            continue
+        Ar = _need_as(M_, bw, d, fy_, fc, method)
+        if not math.isfinite(Ar):
+            continue
+        amin = C.beam_as_min(Ar, bw, d, fy_, fc)
+        if amin > bar_.n * bar_.area + 1e-9:
+            n, dia = _bars_for(amin, bar_, bar_.kind, bw)
+            out.append(f"{where}: เหล็ก{'ล่าง' if key_ == 'bot' else 'บน'}ไม่ถึง As,min — เพิ่มเป็น {n}-{bar_.kind}{dia} "
+                       f"(As,min {amin:.2f} ซม.²)")
     if deeper:
-        h_new = math.ceil((deeper + R.COVER["beam"] + 0.012) * 20) / 20
+        h_new = math.ceil((deeper + R.cover_of(spec, "beam") + 0.012) * 20) / 20
         out.append(f"{where}: หน้าตัดเล็กเกินไปสำหรับโมเมนต์ — เพิ่มความลึกคานเป็นอย่างน้อย {h_new * 100:.0f} ซม. "
                    f"(หรือกว้างขึ้น) แล้วคำนวณเหล็กใหม่")
     if res.Vmax > cap["V"] + 1e-6:

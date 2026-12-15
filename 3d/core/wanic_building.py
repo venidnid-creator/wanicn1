@@ -438,7 +438,7 @@ LIB_FIELDS = {
              ("bot", "เหล็กล่าง"), ("stir", "เหล็กปลอก")],
     "slab": [("t", "หนา (ม.)"), ("bars", "เหล็กเสริม 2 ทาง"),
              ("ground", "พื้นวางบนดิน (1/0) — ระยะหุ้ม 3 ซม."),
-             ("exterior", "พื้นภายนอก ระเบียง/ดาดฟ้า/ที่จอดรถ (1/0) — ระยะหุ้ม 3 ซม. (ภายใน 2 ซม.)"),
+             ("exterior", "พื้นภายนอก ระเบียง/ดาดฟ้า/ที่จอดรถ (1/0) — ระยะหุ้ม 4 ซม. (ภายใน 2 ซม.)"),
              ("precast", "พื้นสำเร็จรูป (1/0)"), ("pc_weight", "น้ำหนักแผ่น + topping (กก./ตร.ม.)"),
              ("pc_allow", "รับน้ำหนักเพิ่มได้ตามตารางผู้ผลิต (กก./ตร.ม.)"),
              ("pc_span", "ช่วงพาดสูงสุดของแผ่นตามตารางผู้ผลิต (ม.)"),
@@ -694,6 +694,11 @@ def library_of(data) -> dict:
         # a คานคอดิน touches the soil — its cover by มยผ. 1101-64 ตาราง 13 (2) (wanic_rc.cover_of)
         if spec.get("kind") == "beam" and str(mark).upper().startswith("GB"):
             spec.setdefault("ground", 1)
+    for mark in outer_beam_marks(data, lib):
+        # a beam on the building's outer edge has a face in the sun and rain — ตาราง 13 (2) 40 mm; the
+        # mark is one design, so every beam of that mark takes it (the safe side, owner 15 Dec)
+        if lib[mark].get("kind") == "beam" and not lib[mark].get("ground"):
+            lib[mark].setdefault("exterior", 1)
     if (data or {}).get("piles"):
         # เสาเข็ม 2 ขนาด: a footing on piles takes its pile's size and length from its type
         from core import wanic_pile as PL
@@ -738,6 +743,29 @@ def node_mark(data, lib, x, y, role, floor=None) -> str:
     return ROLE_DEFAULT[role]
 
 
+def outer_beam_marks(data, lib) -> set:
+    """The marks of the beams on the outer edge of a storey (a span on the edge of one room only) above
+    the ground — their outer face is in the weather (มยผ. 1101-64 ตาราง 13 (2))."""
+    try:
+        floors, _sk = stacked(data)
+    except Exception:
+        return set()
+    n = len(floors)
+    rooms_of = [f["rooms"] for f in floors]
+    out = set()
+    for lvl in range(1, n + 1):
+        below = rooms_of[lvl - 1]
+        here = rooms_of[lvl] if lvl < n else []
+        for p0, p1 in segments(below + here):
+            mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
+            n_below = sum(1 for r in below if _on_edge(r, mx, my))
+            n_here = sum(1 for r in here if _on_edge(r, mx, my))
+            if (n_below <= 1 and n_here <= 1) and (n_below or n_here):
+                roof = lvl == n or not n_here
+                out.add(beam_mark(data, lib, lvl, n, p0, p1, roof))
+    return {m for m in out if m in lib}
+
+
 def beam_mark(data, lib, level, n, p0, p1, roof=None) -> str:
     """``roof``: the span carries a roof, not a floor (the top of a lower,
     separate part); by default only the top level does."""
@@ -780,6 +808,19 @@ def cantilevers(data) -> list:
     """คานยื่น: [{"level", "x", "y" (the column it sticks out of), "dir",
     "L" (m), "mark" (optional)}]."""
     return [c for c in ((data or {}).get("cantilevers") or []) if isinstance(c, dict) and "x" in c and "y" in c]
+
+
+#: แรงกระแทก — กฎกระทรวง 2566 ข้อ 16: the load is raised by (key → (rate, Thai name))
+IMPACT = {"": (0.0, "ไม่มี"),
+          "lift": (1.00, "ลิฟต์ ระบบลิฟต์ กว้าน +100%"),
+          "motor": (0.20, "เครื่องจักรเบา เพลา/มอเตอร์ +20%"),
+          "recip": (0.50, "เครื่องจักรลูกสูบ เครื่องกำเนิดกำลัง +50%"),
+          "hung": (0.33, "พื้น/ระเบียงแขวน +33%")}
+
+
+def impact_factor(q) -> float:
+    """1 + the impact rate of a beam load (ข้อ 16), 1 when none."""
+    return 1.0 + IMPACT.get(str((q or {}).get("impact") or ""), (0.0, ""))[0]
 
 
 def beam_loads(data) -> list:
