@@ -1066,6 +1066,52 @@ class OpeningPicker(QDialog):
         self.accept()
 
 
+class HousePicker(QDialog):
+    """แบบบ้านตัวอย่าง (owner, 15 Dec): every sample on a card — its site plan and the picture of the house
+    under the roof and style chosen, side by side; a click picks it."""
+
+    def __init__(self, parent, style, roof, current=None):
+        super().__init__(parent)
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QIcon, QPixmap
+        from PySide6.QtWidgets import QToolButton
+        from core import wanic_house_gallery as G
+        self.setWindowTitle("เลือกแบบบ้านตัวอย่าง")
+        self.code = current
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("<b>คลิกเลือกแบบบ้าน</b> — ซ้าย: ผังบริเวณ (ด้านหน้าอยู่ล่าง) · ขวา: ภาพบ้านที่จะสร้าง "
+                             f"ทรงหลังคาและสไตล์ตามที่เลือก ({G.STYLES[style]['name']})"))
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        inner = QWidget()
+        g = QGridLayout(inner)
+        for i, (code, sm) in enumerate(G.SAMPLES.items()):
+            b = QToolButton()
+            b.setIcon(QIcon(QPixmap.fromImage(G.card_image(code, style, roof, (560, 245)))))
+            b.setIconSize(QSize(560, 245))
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            sm_ = G.summary(code)
+            b.setText(f"{code} · {sm['name']}\n{sm_['floors']} ชั้น · {sm_['bed']} ห้องนอน · {sm_['bath']} ห้องน้ำ · "
+                      f"พื้นที่ใช้สอย ≈ {sm_['area']:.0f} ตร.ม.")
+            b.setCheckable(True)
+            b.setChecked(code == current)
+            b.clicked.connect(lambda _=False, c=code: self._pick(c))
+            g.addWidget(b, i // 2, i % 2)
+        area.setWidget(inner)
+        lay.addWidget(area, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        scr = self.screen().availableGeometry() if self.screen() else None
+        self.resize(min(1220, int(scr.width() * 0.9)) if scr is not None else 1200,
+                    min(720, int(scr.height() * 0.85)) if scr is not None else 680)
+
+    def _pick(self, code):
+        self.code = code
+        self.accept()
+
+
 class RoomDialog(QDialog):
     def __init__(self, room, parent=None, slabs=()):
         super().__init__(parent)
@@ -5247,6 +5293,47 @@ class BuildingPanel(QWidget):
         self.stale_row.setVisible(False)
         lay.addWidget(self.stale_row)
 
+        # สร้างบ้านจากแบบตัวอย่าง (owner, 15 Dec «1.เลือกทรงหลังคา 2.เลือกสไตล์ 3.ตัวอย่างบ้านที่จะสร้าง … กดให้
+        # สร้างขึ้นทันที») — at most 2 storeys, every room with its doors and windows, furnished and designed
+        from core import wanic_house_gallery as HG
+        hg = QGroupBox("🏡 สร้างบ้านจากแบบตัวอย่าง (ไม่เกิน 2 ชั้น)")
+        hgf = QFormLayout(hg)
+        self.hg_roof = QComboBox()
+        for k_, v_ in HG.ROOFS.items():
+            self.hg_roof.addItem(v_, k_)
+        self.hg_style = QComboBox()
+        for k_, v_ in HG.STYLES.items():
+            self.hg_style.addItem(v_["name"], k_)
+        smp = QWidget()
+        sml = QHBoxLayout(smp)
+        sml.setContentsMargins(0, 0, 0, 0)
+        self.hg_sample = QComboBox()
+        for k_, v_ in HG.SAMPLES.items():
+            self.hg_sample.addItem(f"{k_} · {v_['name']}", k_)
+        pick_ = QPushButton("🖼 เลือกจากรูป…")
+        pick_.setToolTip("ดูทุกแบบเป็นรูป: ผังบริเวณคู่กับภาพบ้านที่จะสร้าง แล้วคลิกเลือก")
+        pick_.clicked.connect(lambda _=False: _safe(self, self.pick_house))
+        sml.addWidget(self.hg_sample, 1)
+        sml.addWidget(pick_)
+        hgf.addRow("1. ทรงหลังคา", self.hg_roof)
+        hgf.addRow("2. สไตล์", self.hg_style)
+        hgf.addRow("3. แบบบ้าน", smp)
+        self.hg_preview = QLabel()
+        self.hg_preview.setAlignment(Qt.AlignCenter)
+        self.hg_preview.setToolTip("ซ้าย: ผังบริเวณ · ขวา: ภาพด้านหน้าบ้านที่จะสร้าง")
+        hgf.addRow(self.hg_preview)
+        go_h = QPushButton("🏗 สร้างบ้านทันที")
+        go_h.setStyleSheet("background:#2E7D4F; color:white; font-weight:bold; padding:6px;")
+        go_h.setToolTip("วางห้อง ประตู หน้าต่าง ห้องนอน ห้องน้ำ ทางเดิน บันได (บ้าน 2 ชั้น) เฟอร์นิเจอร์และสุขภัณฑ์ "
+                        "ตามแบบที่เลือก ออกแบบโครงสร้างให้ผ่าน แล้วสร้างโมเดล 3 มิติทันที — แทนผังเดิม")
+        go_h.clicked.connect(lambda _=False: _safe(self, self.build_sample_house))
+        hgf.addRow(go_h)
+        self.hg_style.currentIndexChanged.connect(lambda _i: self._house_style_changed())
+        self.hg_roof.currentIndexChanged.connect(lambda _i: self._house_preview())
+        self.hg_sample.currentIndexChanged.connect(lambda _i: self._house_preview())
+        self._house_style_changed()
+        lay.addWidget(hg)
+
         # Settings.
         self.fields = {}
         st = QGroupBox("ชั้นและผนัง")
@@ -5796,6 +5883,80 @@ class BuildingPanel(QWidget):
         self._write(d)
         self.status.setText(f"วางชุดบ้าน {MN.SETS[code][0]} แล้ว — กด «สร้าง/อัปเดตโมเดล»")
         return d
+
+    # ---- แบบบ้านตัวอย่าง (owner, 15 Dec) -------------------------------------------------------------
+    def _house_choice(self):
+        from core import wanic_house_gallery as HG
+        return (self.hg_sample.currentData() or HG.DEFAULT_SAMPLE, self.hg_style.currentData() or HG.DEFAULT_STYLE,
+                self.hg_roof.currentData())
+
+    def _house_style_changed(self):
+        """A style brings its usual roof (the user can still choose another)."""
+        from core import wanic_house_gallery as HG
+        st = HG.STYLES.get(self.hg_style.currentData()) or HG.STYLES[HG.DEFAULT_STYLE]
+        i = self.hg_roof.findData(st["roof"])
+        if i >= 0:
+            self.hg_roof.blockSignals(True)
+            self.hg_roof.setCurrentIndex(i)
+            self.hg_roof.blockSignals(False)
+        self._house_preview()
+
+    def _house_preview(self):
+        from PySide6.QtGui import QPixmap
+        from core import wanic_house_gallery as HG
+        lbl = getattr(self, "hg_preview", None)
+        if lbl is None:
+            return
+        try:
+            code, style, roof = self._house_choice()
+            lbl.setPixmap(QPixmap.fromImage(HG.card_image(code, style, roof, (400, 175))))
+        except Exception as e:                       # noqa: BLE001 - a picture never stops the panel
+            lbl.setText(f"(แสดงรูปไม่ได้: {e})")
+
+    def pick_house(self):
+        code, style, roof = self._house_choice()
+        dlg = HousePicker(self, style, roof, code)
+        if dlg.exec() and dlg.code:
+            i = self.hg_sample.findData(dlg.code)
+            if i >= 0:
+                self.hg_sample.setCurrentIndex(i)
+
+    def build_sample_house(self, code=None, style=None, roof=None, build=True):
+        """«สร้างบ้านทันที»: the sample in the style under the roof replaces the plan — rooms, doors,
+        windows, the stair of a 2-storey house — every room furnished (bathrooms, kitchen, bedrooms …),
+        then the structure is designed to pass and the 3-D model built."""
+        from core import wanic_house_gallery as HG
+        c0, s0, r0 = self._house_choice()
+        code, style, roof = code or c0, style or s0, roof or r0
+        d = self.data()
+        if any(f.get("rooms") for f in d.get("floors") or []) and not os.environ.get("WANIC_OFFLINE"):
+            if QMessageBox.question(self, TITLE, f"สร้างบ้านแบบ {code} แทนผังเดิม?") != QMessageBox.Yes:
+                return None
+        new = HG.house_data(code, style, roof)
+        for k_ in ("floors", "settings", "title"):
+            d[k_] = new[k_]
+        # what belonged to the old plan's geometry goes; prices, province and the title block stay
+        for k_ in ("library", "auto_designed", "combined_footings", "calc_stamp", "calc_at", "free",
+                   "extra_items", "copies", "gable"):
+            d.pop(k_, None)                          # the new house is designed afresh on «สร้าง»
+        self.floor = 0
+        self._write(d)
+        n_fx = 0
+        for k_ in range(len(d["floors"])):           # sanitary ware, kitchen, beds … room by room
+            self.floor = k_
+            try:
+                self.fill_standard_sets()
+            except Exception:                        # noqa: BLE001 - an empty room never stops the house
+                pass
+            n_fx += len((self.data()["floors"][k_]).get("fixtures") or [])
+        self.floor = 0
+        self._write(self.data())
+        sm = HG.SAMPLES[code]
+        self.status.setText(f"สร้างบ้าน {code} · {sm['name']} · {HG.STYLES[style]['name']} · "
+                            f"{HG.ROOFS.get(roof, roof)} — ห้อง ประตู หน้าต่าง เฟอร์นิเจอร์ {n_fx} ชิ้น ครบแล้ว")
+        if build:
+            self.build(("structure", "roof"))
+        return self.data()
 
     def _lock_set(self, on):
         """Lock / free the look of the ready-made set on the plan."""

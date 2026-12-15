@@ -1,0 +1,674 @@
+"""แบบบ้านตัวอย่าง (owner, 15 Dec «สร้างปุ่มขึ้นมาใหม่ 1.เลือกทรงหลังคา 2.เลือกสไตล์ 3.ตัวอย่างบ้านที่จะสร้าง …
+เป็นบ้านไม่เกิน 2 ชั้น ตัวอย่างให้ผังบริเวณและรูปภาพที่จะสร้างให้อยู่ด้วยกัน เมื่อผู้ใช้เลือก กดให้สร้างขึ้นทันที
+โดยใส่ประตูหน้าต่าง ห้องน้ำ ห้องนอน ทางเดิน และอื่น ๆ ให้ครบ»).
+
+A house is three choices: a sample plan (``SAMPLES``: rooms per floor, at most 2 floors, the stair room of a
+2-storey house), a style (``STYLES``: the doors and windows from the catalogue, the tile colour, the pitch and
+the eave) and a roof (``B.ROOF_TYPES``). ``house_data`` makes the whole building document: the rooms, a door
+into every room from the hall / living room (a bathroom from the hall or its bedroom), the front door from the
+porch, a back door from the kitchen, windows on every outside wall (a small high one for a bathroom), the
+stair of a 2-storey house and the settings of the style. ``plan_image`` draws the site plan (lawn, gravel,
+the walk to the steps, trees) and ``view_image`` the front of the house with the roof chosen — the two go
+side by side on the sample's card.
+"""
+from __future__ import annotations
+
+import copy
+
+from core import wanic_building as B
+
+#: the rooms a door leads from, in order of preference, per kind of room
+HALL, LIVING, PORCH = "โถงทางเดิน", "ห้องนั่งเล่น", "ระเบียง"
+STAIR = "บันได"
+
+# ---------------------------------------------------------------------------
+# styles: the look the user picks (doors and windows of the catalogue)
+# ---------------------------------------------------------------------------
+
+#: front · inner · bathroom · back door, big · normal · small window, a feature window on the front, the tile
+#: colour, the roof the style usually has, its pitch and eave
+STYLES = {
+    "modern": dict(name="โมเดิร์น มินิมอล (กรอบดำ กระจกบานใหญ่)", front="D108", inner="D101", bath="D3",
+                   back="D6", big="W14", win="W13", small="W31", feature="W12", tile="เทาดำ",
+                   roof="mini1", pitch=30.0, overhang=0.6, canopy=True, wall=(0.95, 0.95, 0.94),
+                   trim=(0.18, 0.18, 0.20)),
+    "muji": dict(name="Muji ญี่ปุ่น (ไม้โอ๊ค หน้าต่างกลม)", front="D10", inner="D1", bath="D3", back="D6",
+                 big="W35", win="W38", small="W31", feature="W43", tile="เขียวเซจ", roof="gable",
+                 pitch=30.0, overhang=0.6, canopy=False, wall=(0.97, 0.97, 0.96), trim=(0.79, 0.58, 0.37)),
+    "nordic": dict(name="นอร์ดิก (ประตูหน้าต่างลูกฟักสีขาว)", front="D129", inner="D123", bath="D3",
+                   back="D124", big="W21", win="W17", small="W19", feature="W21", tile="เทาอ่อน",
+                   roof="nordic", pitch=45.0, overhang=0.3, canopy=False, wall=(0.93, 0.94, 0.95),
+                   trim=(0.98, 0.98, 0.98)),
+    "tropical": dict(name="ไทยร่วมสมัย ทรอปิคอล (ไม้สัก ชายคายื่น)", front="D16", inner="D15", bath="D3",
+                     back="D1", big="W39", win="W40", small="W5", feature="W41", tile="น้ำตาลไม้",
+                     roof="hip", pitch=35.0, overhang=1.0, canopy=False, wall=(0.96, 0.92, 0.84),
+                     trim=(0.45, 0.27, 0.13)),
+    "classic": dict(name="คลาสสิก (ลูกฟักกรอบขาว กระเบื้องส้ม)", front="D148", inner="D145", bath="D3",
+                    back="D6", big="W20", win="W17", small="W19", feature="W42", tile="ส้มอิฐ",
+                    roof="hip", pitch=30.0, overhang=0.6, canopy=False, wall=(0.98, 0.95, 0.88),
+                    trim=(0.98, 0.98, 0.98)),
+    "general": dict(name="บ้านทั่วไป (อลูมิเนียม บานเลื่อน)", front="D7", inner="D1", bath="D3", back="D6",
+                    big="W33", win="W30", small="W31", feature="W30", tile="แดงอิฐ", roof="hip",
+                    pitch=30.0, overhang=0.6, canopy=True, wall=(0.97, 0.96, 0.93),
+                    trim=(0.80, 0.80, 0.78)),
+}
+DEFAULT_STYLE = "modern"
+
+#: the roofs on the panel (the same keys as the building's roof combo)
+ROOFS = {k: v for k, v in B.ROOF_TYPES.items() if k != "none"}
+
+# ---------------------------------------------------------------------------
+# sample plans (front = y 0, x to the right): rooms per floor (name, x, y, w, d)
+# ---------------------------------------------------------------------------
+
+SAMPLES = {
+    "H1": dict(
+        name="ชั้นเดียว 2 ห้องนอน 2 ห้องน้ำ ชานหน้าบ้าน · 9.00 × 10.00 ม.",
+        floors=[[(PORCH, 0, 0, 5.2, 1.5), (LIVING, 0, 1.5, 4.0, 4.5), ("ห้องครัว", 0, 6.0, 4.0, 4.0),
+                 (HALL, 4.0, 1.5, 1.2, 8.5), ("ห้องนอนใหญ่", 5.2, 0, 3.8, 4.0), ("ห้องน้ำ", 5.2, 4.0, 1.9, 2.0),
+                 ("ห้องน้ำ", 7.1, 4.0, 1.9, 2.0), ("ห้องนอน", 5.2, 6.0, 3.8, 4.0)]],
+        # the second bathroom belongs to the back bedroom (owner's picture: 2 bedrooms, 2 bathrooms)
+        prefer={6: "ห้องนอน"}),
+    "H2": dict(
+        name="ชั้นเดียว 3 ห้องนอน 2 ห้องน้ำ ห้องทำงาน · 9.50 × 12.00 ม.",
+        floors=[[(PORCH, 0, 0, 5.7, 1.5), (LIVING, 0, 1.5, 4.5, 4.5), ("ห้องครัว", 0, 6.0, 4.5, 3.0),
+                 ("ห้องทำงาน", 0, 9.0, 4.5, 3.0), (HALL, 4.5, 1.5, 1.2, 7.5), ("ห้องนอนใหญ่", 5.7, 0, 3.8, 3.5),
+                 ("ห้องน้ำ", 5.7, 3.5, 2.0, 2.0), ("ห้องน้ำ", 7.7, 3.5, 1.8, 2.0), ("ห้องนอน", 5.7, 5.5, 3.8, 3.5),
+                 ("ห้องนอน", 4.5, 9.0, 5.0, 3.0)]],
+        prefer={7: "ห้องนอนใหญ่"}),
+    "H3": dict(
+        name="2 ชั้น 4 ห้องนอน 3 ห้องน้ำ ระเบียงชั้นบน · 8.00 × 9.50 ม.",
+        floors=[[(PORCH, 0, 0, 4.5, 1.5), (LIVING, 0, 1.5, 4.5, 4.5), ("ห้องครัว", 0, 6.0, 4.5, 3.5),
+                 ("ห้องนอน", 4.5, 0, 3.5, 3.5), (HALL, 4.5, 3.5, 3.5, 1.5), (STAIR, 4.5, 5.0, 2.0, 3.0),
+                 ("ห้องน้ำ", 6.5, 5.0, 1.5, 3.0), ("ห้องเก็บของ", 4.5, 8.0, 3.5, 1.5)],
+                [(PORCH, 0, 0, 4.5, 1.5), ("ห้องนอน", 0, 1.5, 3.0, 3.5), ("ห้องน้ำ", 3.0, 1.5, 1.5, 2.0),
+                 ("ห้องนอน", 4.5, 0, 3.5, 3.5), (HALL, 3.0, 3.5, 5.0, 1.5), (STAIR, 4.5, 5.0, 2.0, 3.0),
+                 ("ห้องน้ำ", 6.5, 5.0, 1.5, 3.0), ("ห้องนอนใหญ่", 0, 5.0, 4.5, 4.5),
+                 ("ห้องเก็บของ", 4.5, 8.0, 3.5, 1.5)]],
+        prefer={(0, 7): "ห้องครัว", (1, 8): "ห้องนอนใหญ่"}),
+    "H4": dict(
+        name="2 ชั้น 3 ห้องนอน 3 ห้องน้ำ ทางเดินกลาง · 8.20 × 9.00 ม.",
+        floors=[[(PORCH, 0, 0, 4.0, 1.5), (LIVING, 0, 1.5, 4.0, 4.5), ("ห้องรับประทานอาหาร", 0, 6.0, 4.0, 3.0),
+                 (HALL, 4.0, 0, 1.2, 9.0), (STAIR, 5.2, 0, 3.0, 2.0), ("ห้องน้ำ", 5.2, 2.0, 3.0, 2.0),
+                 ("ห้องนอน", 5.2, 4.0, 3.0, 3.0), ("ห้องครัว", 5.2, 7.0, 3.0, 2.0)],
+                [(PORCH, 0, 0, 4.0, 1.5), ("ห้องนอนใหญ่", 0, 1.5, 4.0, 4.5), ("ห้องน้ำ", 0, 6.0, 2.0, 3.0),
+                 ("ห้องเก็บของ", 2.0, 6.0, 2.0, 3.0), (HALL, 4.0, 0, 1.2, 9.0), (STAIR, 5.2, 0, 3.0, 2.0),
+                 ("ห้องน้ำ", 5.2, 2.0, 3.0, 2.0), ("ห้องนอน", 5.2, 4.0, 3.0, 2.5), ("ห้องนอน", 5.2, 6.5, 3.0, 2.5)]],
+        prefer={(1, 2): "ห้องนอนใหญ่"}),
+}
+DEFAULT_SAMPLE = "H1"
+
+#: rooms that get no door of their own on the way in (the porch is outside, the stair is open to the hall)
+_NO_DOOR = (PORCH, STAIR)
+#: rooms a door into another room is taken from, best first
+_HUBS = (HALL, LIVING, "ห้องรับประทานอาหาร", "ห้องครัว")
+
+
+def _wet(name) -> bool:
+    return name.startswith(("ห้องน้ำ", "ห้องอาบน้ำ"))
+
+
+def _width(code, fallback=0.9) -> float:
+    from core import wanic_catalog as CAT
+    spec = CAT.OPENING_TYPES.get(code) or {}
+    return float(spec.get("w") or fallback)
+
+
+def _edges(r):
+    """The 4 edges of a room: (axis, line, a, b, side) — axis "x": the wall on x = line from y a to b."""
+    x0, y0, x1, y1 = r["x"], r["y"], r["x"] + r["w"], r["y"] + r["d"]
+    return [("y", y0, x0, x1, "front"), ("y", y1, x0, x1, "back"), ("x", x0, y0, y1, "left"),
+            ("x", x1, y0, y1, "right")]
+
+
+def shared(r1, r2):
+    """The wall two rooms share: (axis, line, a, b) or None (touching at a corner only)."""
+    for ax, ln, a, b, _ in _edges(r1):
+        for ax2, ln2, a2, b2, _ in _edges(r2):
+            if ax == ax2 and abs(ln - ln2) < 1e-6:
+                lo, hi = max(a, a2), min(b, b2)
+                if hi - lo > 1e-6:
+                    return ax, ln, lo, hi
+    return None
+
+
+def _free(r, rooms):
+    """The outside stretches of a room's walls: [(axis, line, a, b, side)] — no room of the floor beyond."""
+    out = []
+    for ax, ln, a, b, side in _edges(r):
+        cover = []
+        for o in rooms:
+            if o is r:
+                continue
+            s = shared(r, o)
+            if s and s[0] == ax and abs(s[1] - ln) < 1e-6:
+                cover.append((s[2], s[3]))
+        cover.sort()
+        t = a
+        for lo, hi in cover:
+            if lo > t + 1e-6:
+                out.append((ax, ln, t, lo, side))
+            t = max(t, hi)
+        if b > t + 1e-6:
+            out.append((ax, ln, t, b, side))
+    return out
+
+
+def _at(ax, ln, m):
+    return (m, ln) if ax == "y" else (ln, m)
+
+
+def _door(ax, ln, lo, hi, code, fallback="D1"):
+    """A door in the middle of a wall stretch — the style's door when it fits (25 cm each side), else the
+    plain one, else none."""
+    L = hi - lo
+    for c in (code, fallback, "D3"):
+        if _width(c) + 0.30 <= L + 1e-6:
+            x, y = _at(ax, ln, (lo + hi) / 2)
+            return {"type": "door", "x": round(x, 3), "y": round(y, 3), "style": c}
+    return None
+
+
+def openings(rooms, st, floor=0, prefer=None, top=False) -> list:
+    """Doors and windows of one floor: a door into every room from its hub (``prefer`` names the room a
+    bathroom / store opens from), the front door from the porch (or the living room's front wall), a back
+    door from the kitchen, a door from every bedroom onto an upper balcony, windows on the outside walls."""
+    prefer = prefer or {}
+    out = []
+
+    def add(o):
+        if o:
+            out.append(o)
+
+    names = [r["name"] for r in rooms]
+    porch = [r for r in rooms if r["name"] == PORCH]
+    # 1. into every room
+    for i, r in enumerate(rooms):
+        n = r["name"]
+        if n in _NO_DOOR or n == HALL:
+            continue
+        want = prefer.get((floor, i), prefer.get(i))
+        cands = []
+        if want:
+            cands += [o for o in rooms if o is not r and o["name"] == want]
+        if n == LIVING:
+            cands += [o for o in rooms if o["name"] == HALL]
+        else:
+            for h in _HUBS:
+                cands += [o for o in rooms if o is not r and o["name"] == h and o not in cands]
+            if _wet(n) or n == "ห้องเก็บของ":
+                cands += [o for o in rooms if o is not r and o["name"].startswith("ห้องนอน")]
+        for o in cands:
+            s = shared(r, o)
+            if s and s[3] - s[2] >= 1.0 - 1e-6:
+                code = st["bath"] if _wet(n) else st["inner"]
+                if n == LIVING and o["name"] == HALL:
+                    code = st["inner"]
+                add(_door(*s, code))
+                break
+    # the stair room open to the hall on its foot side: a plain doorway
+    for r in rooms:
+        if r["name"] == STAIR:
+            for o in rooms:
+                if o["name"] == HALL:
+                    s = shared(r, o)
+                    if s and s[3] - s[2] >= 1.0:
+                        add(_door(*s, st["inner"]))
+                        break
+    # 2. the front door (ground) / the balcony doors (upper floor)
+    if floor == 0:
+        done = False
+        for p in porch:
+            for o in rooms:
+                if o["name"] in (LIVING, HALL):
+                    s = shared(p, o)
+                    if s and s[3] - s[2] >= 1.2:
+                        add(_door(*s, st["front"]))
+                        done = True
+                        break
+            if done:
+                break
+        if not done:
+            for r in rooms:
+                if r["name"] in (LIVING, HALL):
+                    fr = [e for e in _free(r, rooms) if e[4] == "front"]
+                    if fr:
+                        add(_door(*fr[0][:4], st["front"]))
+                        break
+        for r in rooms:
+            if r["name"] == "ห้องครัว":
+                back = sorted(_free(r, rooms), key=lambda e: (e[4] != "back", -(e[3] - e[2])))
+                if back:
+                    add(_door(*back[0][:4], st["back"], "D6"))
+                break
+    else:
+        for p in porch:
+            for o in rooms:
+                if o["name"].startswith("ห้องนอน") or o["name"] == HALL:
+                    s = shared(p, o)
+                    if s and s[3] - s[2] >= 1.5:
+                        add(_door(*s, "D10" if _width(st["front"]) > 1.0 else st["front"]))
+                        break
+    # 3. windows on the outside walls
+    feature_done = False
+    for r in rooms:
+        n = r["name"]
+        if n in (PORCH, STAIR, HALL) and not (n == HALL and floor > 0):
+            continue
+        for ax, ln, lo, hi, side in _free(r, rooms):
+            L = hi - lo
+            if L < 0.9:
+                continue
+            if any(abs(o.get("x", 0) - _at(ax, ln, (lo + hi) / 2)[0]) < 0.5
+                   and abs(o.get("y", 0) - _at(ax, ln, (lo + hi) / 2)[1]) < 0.5 for o in out):
+                continue                                   # the back door is there
+            if _wet(n) or n in ("ห้องเก็บของ", HALL):
+                code = st["small"]
+            elif n.startswith("ห้องนอน") and side == "front" and not feature_done:
+                code, feature_done = st["feature"], True
+            elif n in (LIVING, "ห้องนอนใหญ่") and L >= 3.0:
+                code = st["big"]
+            else:
+                code = st["win"]
+            for c in (code, st["win"], "W3"):
+                if _width(c) + 0.40 <= L + 1e-6:
+                    x, y = _at(ax, ln, (lo + hi) / 2)
+                    out.append({"type": "window", "x": round(x, 3), "y": round(y, 3), "style": c})
+                    break
+    return out
+
+
+def _stair(rooms, sample):
+    """The U stair in the middle of the stair room, its foot on the hall."""
+    for r in rooms:
+        if r["name"] != STAIR:
+            continue
+        cx, cy = r["x"] + r["w"] / 2, r["y"] + r["d"] / 2
+        hall = [o for o in rooms if o["name"] == HALL]
+        side = None
+        for h in hall:
+            s = shared(r, h)
+            if s:
+                ax, ln = s[0], s[1]
+                side = ("front" if ln <= r["y"] + 1e-6 else "back") if ax == "y" else \
+                    ("left" if ln <= r["x"] + 1e-6 else "right")
+                break
+        along_y = r["d"] >= r["w"]
+        if along_y:
+            d_ = 3 if side == "back" else 1
+        else:
+            d_ = 2 if side == "right" else 0
+        return {"id": "sa1", "x": round(cx, 3), "y": round(cy, 3), "dir": d_, "w": 1.0, "type": "U",
+                "turn": "left", "auto": True}
+    return None
+
+
+def style_settings(style, roof) -> dict:
+    st = STYLES.get(style) or STYLES[DEFAULT_STYLE]
+    s = {"roof": roof or st["roof"], "tile_color": st["tile"], "pitch": st["pitch"],
+         "overhang": st["overhang"], "canopy": bool(st["canopy"]), "house_style": style,
+         "door_w": 0.9, "win_w": 1.2}
+    if str(s["roof"]).startswith("mini"):
+        s["overhang"] = max(s["overhang"], 0.6)
+    if roof in ("nordic", "thai") and s["pitch"] < 40:
+        s["pitch"] = 45.0
+    return s
+
+
+def house_data(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None) -> dict:
+    """The whole building document of a sample in a style under a roof (at most 2 floors)."""
+    sm = SAMPLES.get(sample) or SAMPLES[DEFAULT_SAMPLE]
+    st = STYLES.get(style) or STYLES[DEFAULT_STYLE]
+    d = B.default_data()
+    d["settings"].update(style_settings(style, roof or st["roof"]))
+    d["settings"].pop("house_set", None)
+    floors = []
+    for k, plan in enumerate(sm["floors"][:2]):
+        f = B.new_floor()
+        f["rooms"] = [{"id": f"r{i + 1}", "name": n, "x": float(x), "y": float(y), "w": float(w), "d": float(dd)}
+                      for i, (n, x, y, w, dd) in enumerate(plan)]
+        ops = openings(f["rooms"], st, k, sm.get("prefer"), top=k == len(sm["floors"]) - 1)
+        f["openings"] = [dict(o, id=f"o{i + 1}") for i, o in enumerate(ops)]
+        floors.append(f)
+    d["floors"] = floors
+    if len(floors) > 1:
+        stair = _stair(floors[0]["rooms"], sm)
+        if stair:
+            from core import wanic_stair_auto as SA
+            SA.apply(d, stair)
+    d["title"] = f"{sample} · {sm['name']} · {st['name']}"
+    return d
+
+
+def summary(sample) -> dict:
+    """{"floors", "bed", "bath", "size"} of a sample (the card's line)."""
+    sm = SAMPLES[sample]
+    allr = [r for fl in sm["floors"] for r in fl]
+    bed = sum(1 for r in allr if r[0].startswith("ห้องนอน"))
+    bath = sum(1 for r in allr if _wet(r[0]))
+    g = sm["floors"][0]
+    W = max(x + w for _, x, _, w, _ in g) - min(x for _, x, _, _, _ in g)
+    D = max(y + dd for _, _, y, _, dd in g) - min(y for _, _, y, _, _ in g)
+    area = sum(w * dd for fl in sm["floors"] for n, _, _, w, dd in fl if n != PORCH)
+    return {"floors": len(sm["floors"]), "bed": bed, "bath": bath, "W": W, "D": D, "area": area}
+
+
+# ---------------------------------------------------------------------------
+# pictures: the site plan and the front of the house, side by side on a card
+# ---------------------------------------------------------------------------
+
+ROOM_FILL = {"ห้องนอน": (0.93, 0.90, 0.84), "ห้องน้ำ": (0.80, 0.90, 0.96), "ห้องครัว": (0.96, 0.92, 0.80),
+             LIVING: (0.95, 0.93, 0.88), HALL: (0.92, 0.92, 0.92), STAIR: (0.85, 0.85, 0.85),
+             PORCH: (0.78, 0.62, 0.45), "ห้องเก็บของ": (0.88, 0.88, 0.86), "ห้องทำงาน": (0.90, 0.92, 0.86),
+             "ห้องรับประทานอาหาร": (0.95, 0.90, 0.82)}
+
+
+def _fill(name):
+    for k, v in ROOM_FILL.items():
+        if name.startswith(k):
+            return v
+    return (0.93, 0.93, 0.93)
+
+
+def _qc(c, a=255):
+    from PySide6.QtGui import QColor
+    return QColor(int(c[0] * 255), int(c[1] * 255), int(c[2] * 255), a)
+
+
+def plan_image(sample, style=DEFAULT_STYLE, size=(320, 280), floor=0):
+    """The site plan of a sample: the lot in lawn, a gravel band round the house, the walk to the porch
+    steps, trees, the rooms in colour with their names, the doors and the windows."""
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QBrush, QFont, QImage, QPainter, QPen
+    d = house_data(sample, style)
+    fl = d["floors"][min(floor, len(d["floors"]) - 1)]
+    rooms = fl["rooms"]
+    x0 = min(r["x"] for r in rooms)
+    y0 = min(r["y"] for r in rooms)
+    x1 = max(r["x"] + r["w"] for r in rooms)
+    y1 = max(r["y"] + r["d"] for r in rooms)
+    W, H = size
+    margin = 2.5                                         # the yard round the house (m)
+    sc = min((W - 8) / (x1 - x0 + 2 * margin), (H - 8) / (y1 - y0 + 2 * margin + 1.5))
+    ox = (W - (x1 - x0) * sc) / 2 - x0 * sc
+    oy = 4 + (margin + 1.5) * sc - y0 * sc               # extra room in front for the walk
+
+    def P(x, y):                                         # plan y 0 = the front, drawn at the bottom
+        return QPointF(ox + x * sc, H - (oy + y * sc))
+
+    img = QImage(W, H, QImage.Format_ARGB32)
+    img.fill(_qc((0.55, 0.74, 0.42)))                    # the lawn
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    # flip so the front is at the bottom: y measured up from the bottom edge
+    def R(xa, ya, xb, yb):
+        a, b = P(xa, ya), P(xb, yb)
+        return QRectF(min(a.x(), b.x()), min(a.y(), b.y()), abs(b.x() - a.x()), abs(b.y() - a.y()))
+
+    # gravel band and the walk
+    p.setPen(Qt.NoPen)
+    p.setBrush(_qc((0.82, 0.80, 0.76)))
+    p.drawRect(R(x0 - 1.0, y0 - 1.0, x1 + 1.0, y1 + 1.0))
+    porch = [r for r in rooms if r["name"] == PORCH]
+    px = (porch[0]["x"] + porch[0]["w"] / 2) if porch else (x0 + x1) / 2
+    p.setBrush(_qc((0.70, 0.68, 0.64)))
+    p.drawRect(R(px - 0.6, y0 - margin - 1.5, px + 0.6, y0))
+    # trees
+    p.setBrush(_qc((0.30, 0.52, 0.28)))
+    for tx, ty in ((x0 - 1.8, y0 - 1.6), (x1 + 1.8, y0 - 1.6), (x1 + 1.8, y1 + 1.6), (x0 - 1.8, y1 + 1.6)):
+        c = P(tx, ty)
+        p.drawEllipse(c, 0.8 * sc, 0.8 * sc)
+    # rooms
+    font = QFont()
+    font.setPixelSize(max(8, int(sc * 0.42)))
+    p.setFont(font)
+    for r in rooms:
+        rect = R(r["x"], r["y"], r["x"] + r["w"], r["y"] + r["d"])
+        p.setBrush(_qc(_fill(r["name"])))
+        p.setPen(QPen(_qc((0.25, 0.25, 0.25)), max(1.5, sc * 0.10)))
+        p.drawRect(rect)
+        if r["name"] == STAIR:
+            p.setPen(QPen(_qc((0.45, 0.45, 0.45)), 1))
+            n = int(r["d"] / 0.25) if r["d"] >= r["w"] else int(r["w"] / 0.25)
+            for k in range(1, n):
+                if r["d"] >= r["w"]:
+                    yy = r["y"] + k * r["d"] / n
+                    p.drawLine(P(r["x"], yy), P(r["x"] + r["w"], yy))
+                else:
+                    xx = r["x"] + k * r["w"] / n
+                    p.drawLine(P(xx, r["y"]), P(xx, r["y"] + r["d"]))
+        p.setPen(_qc((0.15, 0.15, 0.15)))
+        f_ = QFont(font)
+        f_.setPixelSize(max(7, min(font.pixelSize(), int(rect.width() / max(len(r["name"]), 1) * 1.9))))
+        p.setFont(f_)
+        p.drawText(rect, Qt.AlignCenter | Qt.TextWordWrap, r["name"])
+        p.setFont(font)
+    # doors (a gap in brown) and windows (blue)
+    for o in fl.get("openings") or []:
+        from core import wanic_catalog as CAT
+        w = float((CAT.OPENING_TYPES.get(o.get("style")) or {}).get("w") or 0.9)
+        horiz = any(abs(o["y"] - e[1]) < 1e-6 and e[0] == "y" for r in rooms for e in _edges(r)
+                    if e[2] - 1e-6 <= o["x"] <= e[3] + 1e-6)
+        col = (0.55, 0.35, 0.18) if o["type"] == "door" else (0.25, 0.55, 0.90)
+        p.setPen(QPen(_qc(col), max(2.5, sc * 0.16)))
+        if horiz:
+            p.drawLine(P(o["x"] - w / 2, o["y"]), P(o["x"] + w / 2, o["y"]))
+        else:
+            p.drawLine(P(o["x"], o["y"] - w / 2), P(o["x"], o["y"] + w / 2))
+    # the steps in front of the porch
+    if porch:
+        pr = porch[0]
+        p.setPen(QPen(_qc((0.4, 0.4, 0.4)), 1))
+        p.setBrush(_qc((0.80, 0.78, 0.74)))
+        p.drawRect(R(px - 0.9, pr["y"] - 0.6, px + 0.9, pr["y"]))
+    p.setPen(_qc((0.1, 0.1, 0.1)))
+    small = QFont()
+    small.setPixelSize(11)
+    p.setFont(small)
+    p.drawText(QRectF(4, H - 16, W - 8, 14), Qt.AlignLeft,
+               "ผังบริเวณ" + (f" · ชั้น {floor + 1}" if len(d["floors"]) > 1 else "") + " · ด้านหน้าอยู่ล่าง")
+    p.end()
+    return img
+
+
+def view_image(sample, style=DEFAULT_STYLE, roof=None, size=(320, 280)):
+    """The front of the house as it will be built: the walls of each floor in the style's colour, the
+    front doors and windows, the porch and its steps, and the chosen roof's shape in the tile colour."""
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QFont, QImage, QLinearGradient, QPainter, QPen, QPolygonF
+    from core import wanic_catalog as CAT
+    d = house_data(sample, style, roof)
+    s = d["settings"]
+    st = STYLES.get(style) or STYLES[DEFAULT_STYLE]
+    roof = s["roof"]
+    nf = len(d["floors"])
+    g = d["floors"][0]["rooms"]
+    x0 = min(r["x"] for r in g)
+    x1 = max(r["x"] + r["w"] for r in g)
+    fh = float(s.get("floor_h") or 3.0)
+    lift = float(s.get("floor_lift") or 0.6)
+    ov = float(s.get("overhang") or 0.6)
+    import math
+    span = x1 - x0
+    rise = {"shed": 0.12, "mini1": 0.10, "mini2": 0.16, "mini3": 0.10, "mini4": 0.16}.get(roof)
+    rise_h = (span * rise) if rise else (span / 2 + ov) * math.tan(math.radians(float(s.get("pitch") or 30)))
+    if roof in ("hip", "manila", "double"):
+        rise_h = min(rise_h, span * 0.35)
+    Htot = lift + nf * fh + rise_h + 0.6
+    W, H = size
+    sc = min((W - 30) / (span + 2 * ov + 2.0), (H - 40) / Htot)
+    gx = W / 2 - (x0 + x1) / 2 * sc
+    gy = H - 26
+
+    def P(x, z):
+        return QPointF(gx + x * sc, gy - z * sc)
+
+    img = QImage(W, H, QImage.Format_ARGB32)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    sky = QLinearGradient(0, 0, 0, H)
+    sky.setColorAt(0, _qc((0.62, 0.80, 0.95)))
+    sky.setColorAt(1, _qc((0.92, 0.96, 0.99)))
+    p.fillRect(0, 0, W, H, sky)
+    p.fillRect(QRectF(0, gy, W, H - gy), _qc((0.52, 0.72, 0.40)))
+    # walls, floor by floor (the upper floor's own width)
+    wall, trim, tile = _qc(st["wall"]), _qc(st["trim"]), _qc(CAT.TILE_COLORS.get(st["tile"]) or (0.5, 0.5, 0.5))
+    edge = QPen(_qc((0.30, 0.30, 0.30)), 1.2)
+    top_x0, top_x1 = x0, x1
+    for k, fl in enumerate(d["floors"]):
+        rs = fl["rooms"]
+        fx0 = min(r["x"] for r in rs)
+        fx1 = max(r["x"] + r["w"] for r in rs)
+        z0 = lift + k * fh
+        porch = [r for r in rs if r["name"] == PORCH]
+        p.setPen(edge)
+        p.setBrush(wall)
+        p.drawRect(QRectF(P(fx0, z0 + fh), P(fx1, z0)))
+        p.setBrush(_qc((0.75, 0.75, 0.73)))
+        p.drawRect(QRectF(P(fx0 - 0.1, z0), P(fx1 + 0.1, z0 - 0.15)))
+        for pr in porch:                                 # the porch: an open front, a rail upstairs
+            p.setBrush(_qc((0.55, 0.40, 0.28)) if k == 0 else _qc((0.90, 0.90, 0.90)))
+            if k == 0:
+                p.drawRect(QRectF(P(pr["x"], z0), P(pr["x"] + pr["w"], z0 - lift)))
+                for j in range(3):                       # steps
+                    zz = z0 - lift * (j + 1) / 4
+                    p.drawLine(P(pr["x"] + pr["w"] / 2 - 0.9, zz), P(pr["x"] + pr["w"] / 2 + 0.9, zz))
+            else:
+                p.setPen(QPen(trim, 2))
+                p.drawLine(P(pr["x"], z0 + 1.0), P(pr["x"] + pr["w"], z0 + 1.0))
+                p.setPen(edge)
+        # front openings: on the front-most wall line of each room
+        fy = min(r["y"] for r in rs)
+        for o in fl.get("openings") or []:
+            spec = CAT.OPENING_TYPES.get(o.get("style")) or {}
+            w_ = float(spec.get("w") or 0.9)
+            on_front = any(abs(o["y"] - r["y"]) < 1e-6 and r["x"] - 1e-6 <= o["x"] <= r["x"] + r["w"] + 1e-6
+                           and (abs(r["y"] - fy) < 1e-6 or any(q["name"] == PORCH and abs(q["y"] + q["d"] - o["y"])
+                                                               < 1e-6 for q in rs)) for r in rs)
+            if not on_front:
+                continue
+            if o["type"] == "door":
+                h_, sill = float(spec.get("h") or 2.0), 0.0
+            else:
+                h_, sill = float(spec.get("h") or 1.1), float(spec.get("sill") or 0.9)
+            p.setPen(QPen(trim, 2))
+            p.setBrush(_qc((0.55, 0.70, 0.82)) if (spec.get("glass") or 0) > 0.3 else _qc((0.55, 0.38, 0.22)))
+            if spec.get("shape") == "round":
+                c = P(o["x"], z0 + sill + h_ / 2)
+                p.drawEllipse(c, w_ / 2 * sc, h_ / 2 * sc)
+            else:
+                p.drawRect(QRectF(P(o["x"] - w_ / 2, z0 + sill + h_), P(o["x"] + w_ / 2, z0 + sill)))
+        if k == nf - 1:
+            top_x0, top_x1 = fx0, fx1
+    # the roof
+    zt = lift + nf * fh
+    a, b = top_x0 - ov, top_x1 + ov
+    mid = (a + b) / 2
+    p.setPen(QPen(_qc((0.25, 0.25, 0.25)), 1.4))
+    p.setBrush(tile)
+    poly = []
+    if roof == "gable" or roof == "nordic":
+        poly = [P(a, zt - 0.1), P(mid, zt + rise_h), P(b, zt - 0.1)]
+    elif roof == "hip":
+        q = (b - a) * 0.22
+        poly = [P(a, zt - 0.1), P(a + q, zt + rise_h), P(b - q, zt + rise_h), P(b, zt - 0.1)]
+    elif roof == "manila":
+        q = (b - a) * 0.22
+        poly = [P(a, zt - 0.1), P(a + q, zt + rise_h * 0.6), P(mid - 0.3, zt + rise_h * 0.6),
+                P(mid, zt + rise_h), P(mid + 0.3, zt + rise_h * 0.6), P(b - q, zt + rise_h * 0.6), P(b, zt - 0.1)]
+    elif roof == "thai":
+        e = (b - a) * 0.12
+        poly = [P(a - e, zt - 0.4), P(a + e, zt + rise_h * 0.25), P(mid, zt + rise_h * 1.1),
+                P(b - e, zt + rise_h * 0.25), P(b + e, zt - 0.4)]
+    elif roof == "double":
+        poly = [P(a, zt - 0.1), P(mid, zt + rise_h), P(b, zt - 0.1)]
+        p.drawPolygon(QPolygonF(poly))
+        c0, c1 = a + (b - a) * 0.15, a + (b - a) * 0.55
+        poly = [P(c0, zt - 0.3), P((c0 + c1) / 2, zt + rise_h * 0.55), P(c1, zt - 0.3)]
+    elif roof in ("shed", "mini1", "mini3"):
+        poly = [P(a, zt), P(a, zt + rise_h + 0.5), P(b, zt + 0.5), P(b, zt)]
+    elif roof in ("mini2", "mini4"):
+        poly = [P(a, zt), P(a, zt + rise_h * 0.6 + 0.4), P(mid, zt + 0.4), P(mid, zt)]
+        p.drawPolygon(QPolygonF(poly))
+        poly = [P(mid - 0.2, zt), P(mid - 0.2, zt + rise_h + 0.9), P(b, zt + 0.9), P(b, zt)]
+        if roof == "mini4":
+            p.setBrush(_qc((0.79, 0.58, 0.37)))
+            p.drawRect(QRectF(P(mid - 0.2, zt + 0.9), P(b, zt + 0.4)))
+            p.setBrush(tile)
+    else:
+        poly = [P(a, zt - 0.1), P(a + 0.2, zt + rise_h), P(b - 0.2, zt + rise_h), P(b, zt - 0.1)]
+    if poly:
+        p.drawPolygon(QPolygonF(poly))
+    # the fascia / eave line
+    p.setPen(QPen(trim, max(2.0, sc * 0.12)))
+    p.drawLine(P(a, zt - 0.1), P(b, zt - 0.1))
+    p.setPen(_qc((0.1, 0.1, 0.1)))
+    f = QFont()
+    f.setPixelSize(11)
+    p.setFont(f)
+    p.drawText(QRectF(4, H - 16, W - 8, 14), Qt.AlignLeft,
+               f"ภาพด้านหน้า · {ROOFS.get(roof, roof).split(' —')[0]} · {nf} ชั้น")
+    p.end()
+    return img
+
+
+def card_image(sample, style=DEFAULT_STYLE, roof=None, size=(640, 280)):
+    """The site plan and the picture of the house together on one card (owner: «ให้อยู่ด้วยกัน»)."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QImage, QPainter
+    W, H = size
+    img = QImage(W, H, QImage.Format_ARGB32)
+    img.fill(0xFFFFFFFF)
+    p = QPainter(img)
+    p.drawImage(QPointF(0, 0), plan_image(sample, style, (W // 2 - 2, H)))
+    p.drawImage(QPointF(W // 2 + 2, 0), view_image(sample, style, roof, (W // 2 - 2, H)))
+    p.end()
+    return img
+
+
+def check(data) -> list:
+    """What a built house misses (empty = complete): every room reached by a door, a bedroom and a bathroom,
+    a front door, windows, a stair for 2 floors — the test and the panel's report use it."""
+    probs = []
+    floors = data.get("floors") or []
+    if not floors or len(floors) > 2:
+        probs.append("จำนวนชั้นต้อง 1–2 ชั้น")
+    names = [r["name"] for f in floors for r in f.get("rooms") or []]
+    if not any(n.startswith("ห้องนอน") for n in names):
+        probs.append("ไม่มีห้องนอน")
+    if not any(_wet(n) for n in names):
+        probs.append("ไม่มีห้องน้ำ")
+    for k, f in enumerate(floors):
+        rooms = f.get("rooms") or []
+        ops = f.get("openings") or []
+        for r in rooms:
+            if r["name"] in (PORCH, STAIR, HALL):
+                continue
+            on = [o for o in ops if o["type"] == "door" and any(
+                e[0] == "y" and abs(o["y"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["x"] <= e[3] + 1e-6 or
+                e[0] == "x" and abs(o["x"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["y"] <= e[3] + 1e-6
+                for e in _edges(r))]
+            if not on:
+                probs.append(f"ชั้น {k + 1}: {r['name']} ไม่มีประตู")
+        if not any(o["type"] == "window" for o in ops):
+            probs.append(f"ชั้น {k + 1}: ไม่มีหน้าต่าง")
+    if len(floors) == 2 and not (floors[0].get("stairs")):
+        probs.append("บ้าน 2 ชั้นไม่มีบันได")
+    return probs
+
+
+def copy_of(data) -> dict:
+    return copy.deepcopy(data)
+
+
+def designed_house(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None) -> tuple:
+    """(data, report) — the house of ``house_data`` with every member sized to pass (wanic_autodesign), as
+    «สร้างบ้านทันที» puts it on the plan; ``report`` has "failing" (what still fails) and "lines"."""
+    from core import wanic_autodesign as AU
+    d = house_data(sample, style, roof)
+    try:
+        out = AU.design(d)
+    except Exception as e:                               # the plan still goes in; the calc tab tells why
+        out = {"lines": [], "failing": [], "error": str(e)}
+    return d, {"lines": list(out.get("lines") or []), "failing": list(out.get("failing") or []),
+               "error": out.get("error")}

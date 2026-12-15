@@ -78,6 +78,7 @@ Reference files (read the one you need):
   > 16 mm — all through `R.cover_of(spec, kind)`; `R.beam_depth` uses it.
 - Impact loads ข้อ 16: `B.IMPACT` / `B.impact_factor` on extra beam loads (lift +100, motor +20, recip +50, hung +33).
 - Plane frame per grid line (`core/wanic_frame_line.py`) in the calc book — layout approved by the owner.
+- Sample houses (15 Dec): `core/wanic_house_gallery.py` — roof · style · sample (≤ 2 storeys) → a complete house (rooms, doors, windows, stair, furniture) built at once from the panel group «🏡 สร้างบ้านจากแบบตัวอย่าง»; tests `3d/tests/test_wanic_house_gallery.py`.
 
 ### Before an installer build (lesson of 15 Dec)
 

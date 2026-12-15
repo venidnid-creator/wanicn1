@@ -1,0 +1,112 @@
+"""แบบบ้านตัวอย่าง (owner, 15 Dec «เลือกทรงหลังคา เลือกสไตล์ ตัวอย่างบ้านที่จะสร้าง … กดให้สร้างขึ้นทันที
+โดยใส่ประตูหน้าต่าง ห้องน้ำ ห้องนอน ทางเดิน และอื่น ๆ ให้ครบ»)."""
+from __future__ import annotations
+
+import pytest
+
+from core import wanic_building as B
+from core import wanic_house_gallery as G
+
+
+@pytest.mark.parametrize("code", list(G.SAMPLES))
+def test_every_sample_is_a_complete_house_of_at_most_two_storeys(code):
+    for style in G.STYLES:
+        d = G.house_data(code, style)
+        assert 1 <= len(d["floors"]) <= 2
+        assert G.check(d) == [], (code, style, G.check(d))
+        names = [r["name"] for f in d["floors"] for r in f["rooms"]]
+        assert any(n.startswith("ห้องนอน") for n in names) and "ห้องน้ำ" in names
+        assert G.HALL in names                                  # a corridor / hall to every room
+        ops = [o for f in d["floors"] for o in f["openings"]]
+        assert sum(o["type"] == "door" for o in ops) >= 5 and sum(o["type"] == "window" for o in ops) >= 5
+        st = G.STYLES[style]
+        # the style's own doors and windows from the catalogue
+        styles = {o.get("style") for o in ops}
+        assert st["inner"] in styles and st["bath"] in styles
+        assert d["settings"]["tile_color"] == st["tile"]
+
+
+def test_doors_sit_on_a_wall_both_rooms_share():
+    d = G.house_data("H1", "modern")
+    rooms = d["floors"][0]["rooms"]
+    bath = [r for r in rooms if r["name"] == "ห้องน้ำ"]
+    for r in bath:                                            # each bathroom has its own door
+        assert any(o["type"] == "door" and o["style"] == "D3" and (
+            abs(o["x"] - r["x"]) < 1e-6 or abs(o["x"] - r["x"] - r["w"]) < 1e-6 or
+            abs(o["y"] - r["y"]) < 1e-6 or abs(o["y"] - r["y"] - r["d"]) < 1e-6)
+            for o in d["floors"][0]["openings"])
+    front = [o for o in d["floors"][0]["openings"] if o.get("style") == G.STYLES["modern"]["front"]]
+    assert front and front[0]["y"] == 1.5                     # the front door from the porch
+
+
+def test_a_two_storey_sample_has_its_stair_in_the_stair_room():
+    d = G.house_data("H3", "muji", "gable")
+    st = d["floors"][0]["stairs"]
+    assert len(st) == 1
+    room = [r for r in d["floors"][0]["rooms"] if r["name"] == G.STAIR][0]
+    lay = B.stair_layout(st[0], B.settings_of(d))
+    xs = [p[0] for p in lay["rect"]]
+    ys = [p[1] for p in lay["rect"]]
+    assert room["x"] - 1e-6 <= min(xs) and max(xs) <= room["x"] + room["w"] + 1e-6
+    assert room["y"] - 1e-6 <= min(ys) and max(ys) <= room["y"] + room["d"] + 1e-6
+    assert lay["R"] <= 0.20 and lay["g"] >= 0.22               # กฎกระทรวง ฉบับที่ 55
+    assert d["settings"]["roof"] == "gable"
+
+
+@pytest.mark.parametrize("code,roof", [("H1", "hip"), ("H2", "mini4"), ("H3", "nordic"), ("H4", "thai")])
+def test_the_sample_is_designed_to_pass(code, roof):
+    d, rep = G.designed_house(code, "tropical", roof)
+    assert rep["error"] is None
+    assert rep["failing"] == [], [(m.name, round(m.ratio, 2)) for m in rep["failing"]]
+
+
+def test_a_tall_king_post_gets_a_section_that_carries_it():
+    """A 45° roof: the king post 4.75 m tall — KL/r over 200 on a C 100 — becomes a box tube."""
+    from core import wanic_advice as AD
+    from core import wanic_calc as C
+    d = G.house_data("H2", "nordic", "nordic")
+    res = C.analyse(d)
+    post = [m for m in res["members"] if m.name.startswith("ดั้ง")][0]
+    assert not post.ok
+    fx = AD.member_fix(res, d, post)
+    assert fx["changes"].get("post")
+    d["settings"].update(fx["changes"])
+    post2 = [m for m in C.analyse(d)["members"] if m.name.startswith("ดั้ง")][0]
+    assert post2.ok
+
+
+def test_the_site_plan_and_the_picture_go_together_on_the_card():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    for code in G.SAMPLES:
+        for roof in ("hip", "gable", "shed", "mini4", "thai", "manila", "double"):
+            img = G.card_image(code, "classic", roof, (480, 210))
+            assert img.width() == 480 and not img.isNull()
+            # the left half is the plan (lawn green somewhere), the right half the picture (sky)
+            left = img.pixelColor(4, 4)
+            right = img.pixelColor(480 - 6, 4)
+            assert left.green() > left.red() and right.blue() > right.red()
+
+
+def test_the_panel_builds_the_chosen_house_at_once(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    panel = BuildingPanel(_App(Scene()))
+    assert panel.hg_sample.count() == len(G.SAMPLES) and panel.hg_style.count() == len(G.STYLES)
+    panel.hg_style.setCurrentIndex(panel.hg_style.findData("muji"))
+    assert panel.hg_roof.currentData() == "gable"            # the style brings its roof
+    panel.hg_roof.setCurrentIndex(panel.hg_roof.findData("hip"))
+    panel.hg_sample.setCurrentIndex(panel.hg_sample.findData("H3"))
+    built = {}
+    monkeypatch.setattr(panel, "build", lambda parts, incremental=False: built.setdefault("parts", parts))
+    d = panel.build_sample_house()
+    assert built["parts"] == ("structure", "roof")
+    assert len(d["floors"]) == 2 and d["settings"]["roof"] == "hip"
+    assert d["settings"]["tile_color"] == G.STYLES["muji"]["tile"]
+    fx = [it for f in d["floors"] for it in f.get("fixtures") or []]
+    assert len(fx) >= 10                                     # bathrooms, kitchen, beds … furnished
+    assert d["floors"][0]["stairs"]

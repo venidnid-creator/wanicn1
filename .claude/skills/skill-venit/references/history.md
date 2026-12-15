@@ -208,3 +208,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 15 Dec: reviewed the owner's house 20 output (calc/drawings/DXF); fixed WSD wind combos (ข้อ 6, no ⅓), S-01 fc′ note, DXF non-cp874 chars, narrow-footing leg label.
 - 15 Dec: 3-D grid names/spacings in a built-in 5×7 dot font (blank on the owner's Windows).
 - 15 Dec: uplift on columns/footings (3-storey math domain error), P-M into tension.
+- 15 Dec: new «🏡 สร้างบ้านจากแบบตัวอย่าง» group (roof · style · sample + picture picker · build at once), core/wanic_house_gallery.py; tall king post (KL/r > 200) fix-to-pass picks a C/□ section (AD.axial_candidate).

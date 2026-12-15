@@ -23,6 +23,7 @@ designer where its mark is edited, and the numbers."""
 from __future__ import annotations
 
 import math
+import re
 
 from core import wanic_calc as C
 from core import wanic_rc as R
@@ -834,6 +835,32 @@ def apply_mark_fixes(data, rounds: int = 4) -> list:
 
 # ---- one member: the fields to change so it passes ---------------------------------------
 
+#: roof members checked in compression only (no bending diagram)
+AXIAL_ROOF = ("ดั้ง", "ตุ๊กตา")
+
+
+def axial_candidate(m, b_) -> str | None:
+    """The lightest C or box section that carries the post's load (``m.qty`` kg) over its height (the
+    «สูง … ม.» of the demand) within the use limit, KL/r ≤ 200; None when none does."""
+    from core import wanic_building as B
+    mm = re.search(r"สูง ([\d.]+) ม", m.demand or "")
+    if not mm or not m.qty:
+        return None
+    L, P = float(mm.group(1)), float(m.qty)
+    use = float(getattr(m, "limit", 1.0) or 1.0)
+    cands = []
+    for name, _f, _p in B.steel_presets():
+        if not name.startswith(("C ", "□ ")):
+            continue
+        sec = C.section(name)
+        if sec["timber"] or not sec["A"]:
+            continue
+        cap, klr = C._axial_cap(sec, L, b_)
+        if klr <= 200 and P <= cap * use:
+            cands.append((sec["kg_m"], name))
+    return min(cands)[1] if cands else None
+
+
 ROOF_KEYS = {"แป": "purlin", "จันทัน": "rafter", "อกไก่": "ridge", "ตะเฆ่สัน": "hip", "ตะเฆ่ราง": "hip", "อะเส": "wallplate", "อเส": "wallplate",
              "ดั้ง": "post", "ขื่อ": "tiebeam", "ตุ๊กตา": "strut"}
 
@@ -960,6 +987,16 @@ def member_fix(res_all, data, m) -> dict | None:
         return {"target": "lib", "key": mark, "kind": "footing",
                 "changes": balanced_changes(lib.get(mark, {}), _footing_change(worst, b_)),
                 "advice": footing_advice(here[0], b_)}
+    if m.group == "roof" and m.diagram is None and m.name.split(" ")[0] in AXIAL_ROOF:
+        # ดั้ง / ตุ๊กตา: a post in compression, no bending diagram — the lightest C or box tube whose Pa
+        # carries P at its length with KL/r ≤ 200 (a 45° roof's tall king post, owner 15 Dec)
+        word = m.name.split(" ")[0]
+        key = ROOF_KEYS.get(word)
+        best = axial_candidate(m, b_)
+        tips = ([f"{m.name}: เปลี่ยนเป็น {best} (ขั้น 7 / แผงออกแบบอาคาร ▸ หลังคา) — ดั้งสูง KL/r ≤ 200"]
+                if best else [f"{m.name}: เพิ่มค้ำยันกลางความสูงดั้ง หรือใช้เหล็กรูปพรรณหน้าตัดใหญ่"])
+        return {"target": "setting", "key": key or word, "kind": "roof",
+                "changes": {key: best} if key and best else {}, "advice": tips}
     if m.group == "roof":
         tips = roof_advice(m, b_)
         word = m.name.split(" ")[0]
