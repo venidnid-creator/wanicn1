@@ -142,3 +142,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 9 Dec «ทำให้ครบค่อยรันทีเดียว»: finish every open item (incl. the full CAD 2D translation into the 7 start-screen languages) before building one installer (release=false); still needs «อนุมัติ» for the build and «อนุมัติเผยแพร่» to publish.
 - 9 Dec: every car port gets a drive-in ramp (owner «ให้มีสโลบ ทางรถขึ้นไปจอดด้วย»); a minimal-3 roof is one plane with no inner eaves (owner «หลังคาซ้อนกัน … ไม่ให้ซ้อนกัน»).
 - 9 Dec: the 3-D model shows the plan grid (1,2,3 left→right, A,B,C front→back from the front-left corner) — owner «เส้นกริดในโมเดล ผู้ใช้จะได้เข้าใจได้ง่าย».
+- 15 Dec «อนุมัติ title block»: the redesigned title block (licence numbers under each sign line, เขียนแบบ, revision table, owner/office addresses, copyright footer) is approved — keep this layout.
