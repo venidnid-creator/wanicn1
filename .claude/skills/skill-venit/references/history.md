@@ -195,3 +195,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 14 Dec (8): DPT sets compared again: added the precast-slab bearing sheet (S-13/S-14 cases) and the porch entry-step detail (ST.1/ST.2).
 - 15 Dec: full test suite run; 25 failures all pre-existing (24 environment-only). Fixed the real one: the fix proposal for a footing showed only its new bars, not that it was made larger.
 - 15 Dec: Piboon catalogue added (HC 80×600, solid plank 50×350); the slab chooses its maker (`pc_maker` CPAC / Piboon).
+- 15 Dec: owner decided exports warn only while items fail (not blocked); calc book stays blocked.

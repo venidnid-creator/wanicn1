@@ -33,7 +33,7 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - (25 Nov) «รายการที่ออกแบบผ่านแล้ว แบบ PDF และ DXF ต้องตรงกัน โดยยึดรายการคำนวณเป็นหลัก».
 - (25 Nov) «เมื่อมีการเปลี่ยนโมเดล ต้องคำนวณโครงสร้างใหม่ ทุกรายการ ทุกรายการต้องสัมพันธ์กัน».
 - (25 Nov) «รวมไปถึงการถอดแบบแปลนเพื่อประมาณราคาด้วย แก้ไข 1 จุด อัปเดตทั้งหมด».
-- Open question for the owner: should exports be **blocked** while items fail (now: warn only; the calc book is blocked)?
+- Decided 15 Dec («ไม่ต้องห้ามส่งออก ให้เตือนเหมือนเดิม»): exports (drawings, DXF, PDF, BOQ) are **not** blocked while items fail — they warn only, as now; the calc book stays blocked.
 
 ## Model and drawings (30 Nov – 1 Dec)
 - Stairs: every storey reaches the next (a storey without a stair takes the one below); rails on **both** sides,
