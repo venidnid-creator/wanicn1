@@ -232,6 +232,25 @@ def slab_advice(row, b_) -> list:
             f"{tmin * 100:.1f} ซม.) แล้วตรวจเหล็กใหม่"]
 
 
+def uplift_side(m, spec: dict, col_b: float = 0.2) -> tuple:
+    """(side, tip) for a footing that fails «แรงถอน» (a column pulling up, 15 Dec): the square footing
+    whose own weight and the soil over it hold 1.5 × the pull, at the same depth and thickness."""
+    T = float(m.qty or 0.0) * 1000.0
+    t = float(spec.get("t", 0.3) or 0.3)
+    dep = float(spec.get("depth", 1.5) or 1.5)
+    side = max(float(spec.get("w", 1.0) or 1.0), float(spec.get("l", 1.0) or 1.0))
+    while side < 6.0 and side * side * t * 2400.0 + max(side * side - col_b ** 2, 0.0) * max(dep - t, 0.0) * 1800.0 \
+            < 1.5 * T:
+        side = round(side + 0.10, 2)
+    mark = m.name.split(" ")[0]
+    if int(spec.get("piles") or 0):
+        return side, (f"{mark} (ขั้น 2 ฐานราก): เสาถูกดึงขึ้น {T / 1000:,.2f} ตัน — เพิ่มเสาเข็มเป็น "
+                      f"{int(spec['piles']) + 1} ต้น (ฐานใหญ่ขึ้น หนักขึ้น) ฝังเหล็กเสาเข็มยึดเข้าฐาน "
+                      "หรือจัดระยะเสาให้ช่วงคานใกล้เคียงกัน")
+    return side, (f"{mark} (ขั้น 2 ฐานราก): เสาถูกดึงขึ้น {T / 1000:,.2f} ตัน — ขยายฐานเป็น {side:.2f} × {side:.2f} ม. "
+                  "ให้น้ำหนักฐานและดินถมต้านแรงถอนได้ 1.5 เท่า (หรือจัดระยะเสาให้ช่วงคานใกล้เคียงกัน)")
+
+
 def footing_advice(row, b_) -> list:
     mark = row["mark"]
     out = []
@@ -410,6 +429,7 @@ def advice_by_member(res_all, data) -> dict:
     calculation table (beams, columns, slabs, footings, roof members)."""
     from core import wanic_calc_cards as CC
     import re
+    from core import wanic_building as B
     b_ = res_all["basis"]
     out = {}
     slabs = CC.slab_rows(res_all, data)
@@ -447,6 +467,8 @@ def advice_by_member(res_all, data) -> dict:
             elif m.group == "footing" and m.name.startswith("ฐานรากซ้อนกัน"):
                 tips = ["ฐานราก (ขั้น 2): ฐานเดี่ยวสองฐานซ้อนกัน — กด «แก้ไขให้ผ่าน» เพื่อออกแบบเป็นฐานรากร่วม (CF) "
                         "รับเสา 2 ต้น จุดศูนย์กลางที่แรงลัพธ์"]
+            elif m.group == "footing" and "แรงถอน" in m.name:
+                tips = [uplift_side(m, B.library_of(data).get(m.name.split(" ")[0], {}))[1]]
             elif m.group == "footing":
                 xy = re.search(r"\(([-\d.]+), ([-\d.]+)\)", m.name)
                 rows = [r for r in feet if xy and abs(r["x"] - float(xy.group(1))) < 0.01
@@ -676,6 +698,23 @@ def mark_fixes(res_all, data) -> list:
         if ch:
             text = ", ".join(f"{_TH.get(k, k)} {v}" for k, v in ch.items())
             out.append((mark, ch, f"{mark}: {text}"))
+    lib_u = B.library_of(data)
+    for m in res_all["members"]:                          # a column pulling up its footing (15 Dec)
+        if m.group == "footing" and "แรงถอน" in m.name and not m.ok:
+            mark = m.name.split(" ")[0]
+            side, _tip = uplift_side(m, lib_u.get(mark, {}))
+            hit = next((i for i, o in enumerate(out) if o[0] == mark), None)
+            np_ = int(lib_u.get(mark, {}).get("piles") or 0)
+            if np_:
+                if hit is None:
+                    out.append((mark, {"piles": np_ + 1}, f"{mark}: เสาเข็ม {np_ + 1} ต้น (แรงถอน)"))
+                continue
+            if hit is None:
+                out.append((mark, {"w": side, "l": side}, f"{mark}: กว้าง {side} ยาว {side} (แรงถอน)"))
+            else:
+                m_, ch_, t_ = out[hit]
+                sd = max(side, float(ch_.get("w", 0) or 0), float(ch_.get("l", 0) or 0))
+                out[hit] = (m_, dict(ch_, w=sd, l=sd), t_ + " · แรงถอน")
     lib0 = B.library_of(data)
     bal = []
     for mark, ch, text in out:
@@ -903,6 +942,12 @@ def member_fix(res_all, data, m) -> dict | None:
         return {"target": "combine", "key": "", "kind": "footing", "changes": {"combine": True},
                 "advice": ["ฐานราก (ขั้น 2): ฐานเดี่ยวสองฐานซ้อนกัน — ออกแบบเป็นฐานรากร่วม (CF) รับเสา 2 ต้น "
                            "จุดศูนย์กลางที่แรงลัพธ์"]}
+    if m.group == "footing" and "แรงถอน" in m.name:
+        mark = m.name.split(" ")[0]
+        sp_ = lib.get(mark, {})
+        side, tip = uplift_side(m, sp_)
+        ch_u = {"piles": int(sp_.get("piles") or 0) + 1} if int(sp_.get("piles") or 0) else {"w": side, "l": side}
+        return {"target": "lib", "key": mark, "kind": "footing", "changes": ch_u, "advice": [tip]}
     if m.group == "footing":
         mark = m.name.split(" ")[0]
         xy = re.search(r"\(([-\d.]+), ([-\d.]+)\)", m.name)

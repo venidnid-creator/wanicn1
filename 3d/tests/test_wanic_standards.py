@@ -180,3 +180,30 @@ def test_concrete_note_follows_the_calc_fc_and_dxf_keeps_fc_prime():
     t = D.dxf_text("fc′ 240 ≥ 30 ✓")
     assert "?" not in t and t.startswith("fc'") and "\\U+2265" in t and "\\U+2713" in t
     t.encode("cp874")
+
+
+def test_a_column_pulled_up_is_checked_not_crashed():
+    """Owner 15 Dec (3 storeys, a 1.5 m bay beside 6 m): «math domain error» — the short end span is lifted
+    by the long one, the column pulls up on its footing. The calc now goes on: the column in tension on the
+    P-M line to φAs·fy, the footing's weight and soil against the pull (FS 1.5), and the auto-design sizes it."""
+    from core import wanic_autodesign as AU
+    from core import wanic_building as B
+    d = B.default_data()
+    R.apply_grid(d, [3.5] * 8, [1.5, 6.0], 3)
+    d["settings"]["roof"] = "shed"
+    d["settings"]["soil"] = 10.0
+    res = C.analyse(d)
+    up = [m for m in res["members"] if "แรงถอน" in m.name]
+    assert up and all(m.qty > 0 for m in up)
+    cols = [m for m in res["members"] if m.group == "column" and m.demand.startswith("Pu = -")]
+    assert cols and all(m.ratio < 9.0 for m in cols)
+    out = AU.design(d)
+    assert not [m for m in out["failing"] if "แรงถอน" in m.name or m.group in ("column", "footing")]
+
+
+def test_pm_curve_runs_to_pure_tension():
+    spec = {"b": 0.2, "h": 0.2, "main": "4-DB12"}
+    b_ = C.basis({})
+    cur = C.pm_curve(spec, b_)
+    assert cur[-1][0] == 0.0 and cur[-1][1] == pytest.approx(-0.90 * 4 * 1.131 * 4000, rel=0.01)
+    assert C.pm_ratio(cur, 0.0, -0.5 * 0.90 * 4 * 1.131 * 4000) == pytest.approx(0.5, rel=0.02)

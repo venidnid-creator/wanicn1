@@ -272,10 +272,16 @@ def draw_pm(p: QPainter, rect: QRectF, res, title: str = "") -> None:
                    title + " — แผนภาพ P-M")
         p.setFont(f)
         top += 22
-    Mx = max(max(m for m, _ in res.curve), abs(res.Mu)) * 1.15 or 1.0
-    Px = max(max(q for _, q in res.curve), res.Pu) * 1.10 or 1.0
-    left, bottom = rect.left() + 70, rect.bottom() - 26
-    W, H = rect.right() - 20 - left, bottom - top - 6
+    # the tension part of the curve (15 Dec) only when the column is pulled: below the M axis
+    curve = list(res.curve) if res.Pu < 0 else [(m, q) for m, q in res.curve if q >= 0]
+    Mx = max(max(m for m, _ in curve), abs(res.Mu)) * 1.15 or 1.0
+    Px = max(max(q for _, q in curve), res.Pu) * 1.10 or 1.0
+    Pn_ = min(min(q for _, q in curve), res.Pu, 0.0) * 1.10
+    left, bottom0 = rect.left() + 70, rect.bottom() - 26
+    H0 = bottom0 - top - 6
+    H = H0 * Px / (Px - Pn_)
+    bottom = top + 6 + H                                       # where P = 0 lies
+    W = rect.right() - 20 - left
 
     def P(m, q):
         return QPointF(left + W * m / Mx, bottom - H * q / Px)
@@ -283,7 +289,7 @@ def draw_pm(p: QPainter, rect: QRectF, res, title: str = "") -> None:
     p.drawLine(P(0, 0), P(Mx, 0))
     p.drawLine(P(0, 0), P(0, Px))
     p.setPen(QColor("#374151"))
-    p.drawText(QRectF(left, bottom + 4, W, 16), Qt.AlignRight, "φMn (กก.-ม.)")
+    p.drawText(QRectF(left, min(bottom + 4, bottom0 + 4), W, 16), Qt.AlignRight, "φMn (กก.-ม.)")
     p.drawText(QRectF(rect.left(), top, 66, 16), Qt.AlignLeft, "φPn (ตัน)")
     for k in range(1, 5):
         q = Px * k / 5
@@ -294,7 +300,7 @@ def draw_pm(p: QPainter, rect: QRectF, res, title: str = "") -> None:
     fill.setAlpha(35)
     p.setBrush(fill)
     p.setPen(QPen(BMD_COLOR, 1.8))
-    p.drawPolygon(QPolygonF([P(0, 0)] + [P(m, q) for m, q in res.curve]))
+    p.drawPolygon(QPolygonF([P(0, 0)] + [P(m, q) for m, q in curve]))
     pt = P(abs(res.Mu), res.Pu)
     p.setPen(QPen(SFD_COLOR, 1.2, Qt.DashLine))
     p.drawLine(P(0, 0), pt)

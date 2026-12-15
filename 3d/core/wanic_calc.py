@@ -1077,6 +1077,17 @@ def combined_struct(f, spec, E, lib, loads, b_, fc) -> dict:
             "bond": {"r": 0.0}, "extra": extra, "r_t": r_t}
 
 
+def pile_weight(spec: dict, data, b_) -> float:
+    """kg: the piles' own weight under a cap (they hang on it when the column pulls up)."""
+    from core import wanic_pile as PL
+    try:
+        c = PL.capacity(PL.types_of(data, b_)[PL.type_of_spec(spec)])
+        sec = PL.SECTIONS.get(PL.types_of(data, b_)[PL.type_of_spec(spec)].get("section"), PL.SECTIONS["I18"])
+        return int(spec.get("piles") or 0) * float(sec[3]) * float(c.get("len") or 6.0) * 2400.0
+    except Exception:                                   # noqa: BLE001
+        return 0.0
+
+
 def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b: Optional[float] = None) -> dict:
     """The slab of a single square/rectangular footing under a column ``c`` wide, factored load Pu (kg):
     bending at the column face, one-way shear at d, punching at d/2 (ACI 318 / วสท.) -- the one formula
@@ -1401,14 +1412,18 @@ def pm_curve(spec: dict, b_: dict, steps: int = 40, depth: str = "h") -> list:
         pts.append(q)
     if pts[-1][1] > 0:
         pts.append((pts[-1][0], 0.0))
+    # into tension (15 Dec: a column the long bay beside a short one pulls up — the check stopped at
+    # P = 0 and read 9.9): a straight line to pure tension φ·As·fy (φ 0.90, กฎกระทรวง 2566 ข้อ 8), on the
+    # safe side of the true curve
+    pts.append((0.0, -phi(b_, "tension") * Ast * fy))
     return pts
 
 
 def pm_ratio(curve, Mu, Pu) -> float:
     """How far out the point (Mu, Pu) lies along its ray from the origin:
     ≤ 1.0 inside the curve."""
-    Mu, Pu = abs(Mu), max(Pu, 0.0)
-    if Mu < 1e-9 and Pu < 1e-9:
+    Mu = abs(Mu)
+    if Mu < 1e-9 and abs(Pu) < 1e-9:
         return 0.0
     ang = math.atan2(Pu, Mu)
     best = None
@@ -3386,11 +3401,11 @@ def _analyse(data) -> dict:
             out[-1].picture = {"kind": "pile", "P": P, "n": piles, "pc": pc * 1000, "w": w_, "l": l_, "t": t_,
                                "self": w_ * l_ * t_ * conc, "mark": f["mark"]}
         else:
-            q = P / (w_ * l_) / 1000 if w_ * l_ else 99.0
+            q = max(P, 0.0) / (w_ * l_) / 1000 if w_ * l_ else 99.0
+            need_ = math.sqrt(max(P, 0.0) / 1000 / b_['soil']) if b_['soil'] else 0.0
             out.append(Member("footing", f"{f['mark']} ที่ ({f['x']:.2f}, {f['y']:.2f}) · ฐานแผ่ {w_:.2f}×{l_:.2f} ม.",
                               f"q = {q:,.2f} ตัน/ตร.ม.", f"ดินรับได้ {b_['soil']:g} ตัน/ตร.ม.", q / b_["soil"],
-                              f"ต้องใช้ฐานอย่างน้อย {math.sqrt(P / 1000 / b_['soil']):.2f} × "
-                              f"{math.sqrt(P / 1000 / b_['soil']):.2f} ม.",
+                              f"ต้องใช้ฐานอย่างน้อย {need_:.2f} × {need_:.2f} ม.",
                               qty=P / 1000.0, qty_unit="ตัน ต่อฐาน 1 ฐาน"))
             out[-1].picture = {"kind": "footing", "P": P, "w": w_, "l": l_, "t": t_, "q": q, "qa": b_["soil"],
                                "self": w_ * l_ * t_ * conc, "mark": f["mark"],
@@ -3408,6 +3423,26 @@ def _analyse(data) -> dict:
                 f" · {x}" for x in fs_.get("extra") or [])
             if m_.picture is not None:
                 m_.picture["struct"] = fs_
+        if Pu < 0:
+            # 15 Dec (owner's 3-storey row with a 1.5 m balcony bay beside a 6 m bay): the short end span is
+            # lifted by the long one — the column pulls UP on its footing (math domain error before). The
+            # footing and the soil over it hold it down, with a factor of safety 1.5.
+            T_ = -Pu / D_
+            dep_ = float(spec.get("depth", 1.5) or 1.5)
+            cb_ = float((lib.get("PC1") or {}).get("b", 0.2))
+            wf_ = w_ * l_ * t_ * conc
+            ws_ = max(w_ * l_ - cb_ * cb_, 0.0) * max(dep_ - t_, 0.0) * 1800.0
+            wp_ = pile_weight(spec, data, b_) if piles else 0.0
+            hold = wf_ + ws_ + wp_
+            out.append(Member("footing", f"{f['mark']} ที่ ({f['x']:.2f}, {f['y']:.2f}) · แรงถอน (เสาดึงขึ้น)",
+                              f"แรงถอน T = {T_ / 1000:,.2f} ตัน × FS 1.5 = {1.5 * T_ / 1000:,.2f} ตัน",
+                              f"น้ำหนักฐาน {wf_ / 1000:,.2f} + ดินถม {ws_ / 1000:,.2f}"
+                              + (f" + เสาเข็ม {wp_ / 1000:,.2f}" if piles else "") + f" = {hold / 1000:,.2f} ตัน",
+                              1.5 * T_ / hold if hold else 9.9,
+                              "ช่วงคานสั้นข้างช่วงยาวถูกยกขึ้น — ถ้าไม่ผ่าน ขยายฐานหรือฐานลึกขึ้น "
+                              "หรือปรับระยะเสาให้ช่วงใกล้เคียงกัน" + (" · ไม่นับแรงเสียดทานเสาเข็มต้านแรงถอน (ปลอดภัย) "
+                              "เหล็กเสาเข็มต้องฝังยึดเข้าฐาน" if piles else ""),
+                              qty=T_ / 1000.0, qty_unit="ตัน แรงถอน"))
     # single footings that overlap: one combined footing is needed (ข12)
     from core import wanic_combined as CF
     single = {(round(f["x"], 3), round(f["y"], 3)): (float(lib.get(f["mark"], {}).get("w", 1) or 1),

@@ -98,8 +98,9 @@ def test_column_interaction_curve_and_ratio():
     curve = C.pm_curve(B.DEFAULT_LIB["C1"], C.basis({}))
     p0 = curve[0][1]
     assert p0 == pytest.approx(0.8 * 0.7 * (0.85 * 240 * (400 - 4.52) + 4000 * 4.52), rel=0.01)
-    assert curve[-1][1] == 0.0 and curve[-1][0] > 0                  # pure bending at the end
-    assert max(m for m, _ in curve) > curve[-1][0]                    # the balance point bulges out
+    assert curve[-2][1] == 0.0 and curve[-2][0] > 0                  # pure bending …
+    assert curve[-1][0] == 0.0 and curve[-1][1] < 0                  # … then on to pure tension (15 Dec)
+    assert max(m for m, _ in curve) > curve[-2][0]                    # the balance point bulges out
     assert C.pm_ratio(curve, 0.0, p0 / 2) == pytest.approx(0.5, abs=0.01)
     assert C.pm_ratio(curve, 5000.0, 10000.0) > 1.0
 

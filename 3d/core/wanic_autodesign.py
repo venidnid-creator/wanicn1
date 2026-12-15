@@ -109,6 +109,17 @@ def design_pile_footings(data, res) -> list:
                 n = n2
             if n <= 6 or pt == "P2":
                 break
+        if P < 0:                       # the column pulls up (15 Dec): cap + soil + piles hold 1.5 × T
+            dep_ = float(base.get("depth") or 1.5)
+            cb = float((lib.get("PC1") or {}).get("b", 0.2))
+            while n < 9:
+                sz = B.pile_cap_size(n, cap["b"])
+                hold = (sz["w"] * sz["l"] * sz["t"] * conc
+                        + max(sz["w"] * sz["l"] - cb * cb, 0.0) * max(dep_ - sz["t"], 0.0) * 1800.0
+                        + C.pile_weight({"piles": n, "pile": pt}, data, b_))
+                if hold >= -1.5 * P:
+                    break
+                n += 1
         need[(f["x"], f["y"])] = (min(n, 9), pt, B.pile_cap_size(min(n, 9), cap["b"]))
     if not need:
         return []
@@ -205,8 +216,14 @@ def design_footings(data, res) -> list:
         k = (round(f["x"], 3), round(f["y"], 3))
         P = loads.get(k, 0.0) / D_
         sp = lib.get(f["mark"], base)
-        need[(f["x"], f["y"])] = footing_side(P, b_["soil"], float(sp.get("depth") or base.get("depth") or 1.5),
-                                              b_["concrete"])
+        dep_ = float(sp.get("depth") or base.get("depth") or 1.5)
+        side_, t_ = footing_side(P, b_["soil"], dep_, b_["concrete"])
+        if P < 0:                                          # the column pulls up (15 Dec): weight holds 1.5 × T
+            cb = float((lib.get("PC1") or {}).get("b", 0.2))
+            while side_ < 6.0 and (side_ * side_ * t_ * b_["concrete"]
+                                   + max(side_ * side_ - cb * cb, 0.0) * max(dep_ - t_, 0.0) * 1800.0) < -1.5 * P:
+                side_ = round(side_ + 0.10, 2)
+        need[(f["x"], f["y"])] = (side_, t_)
     if not need:
         return []
     if str((data or {}).get("foundation") or "auto") == "auto" and \
