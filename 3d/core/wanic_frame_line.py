@@ -131,6 +131,48 @@ def model(data, res=None) -> list:
                                 "I": b * h ** 3 / 12, "name": run["mark"], "spans": [(lo, hi, sp)]})
             if not any(m["kind"] == "beam" for m in mem):
                 continue
+            # the beams across the line hand their end reactions to it (the «Ny» of the ไม้ขาว model):
+            # at a joint as a joint load, along a beam of the line as a point load on that beam
+            other = "y" if axis == "x" else "x"
+            for run in res.get("beam_runs") or []:
+                if run["axis"] != other or run["ground"]:
+                    continue
+                lev = int(run["level"])
+                if lev <= 0 or lev > nlev:
+                    continue
+                at = float(run["line"])                        # where it meets this frame, along it
+                for (lo, hi), sp in run["segs"]:
+                    L_ = hi - lo
+                    if L_ < 1e-6:
+                        continue
+                    for end, x_end in ((0, lo), (1, hi)):
+                        if abs(x_end - ln) > 1e-3:
+                            continue
+                        if sp.cant and ((sp.cant == "L") != (end == 1)):
+                            continue                           # the free end of a cantilever
+                        R = []
+                        for dl_, ll_ in ((1.0, 0.0), (0.0, 1.0)):
+                            pts_ = _point_loads(sp, dl_, ll_)
+                            tot = sum(P for _a, P in pts_)
+                            if sp.cant:
+                                R.append(tot)
+                            else:
+                                R.append(sum(P * (a if end == 1 else L_ - a) for a, P in pts_) / L_ or 0.0)
+                            if not sp.cant:
+                                R[-1] = R[-1] if tot else 0.0
+                        k_ = (round(at, 3), lev)
+                        if k_ in idx:
+                            jl = loads.setdefault(idx[k_], [0.0, 0.0])
+                            jl[0] += R[0]
+                            jl[1] += R[1]
+                            continue
+                        for m in mem:
+                            if m["kind"] != "beam":
+                                continue
+                            (xa, za), (xb, zb) = nodes[m["i"]], nodes[m["j"]]
+                            if abs(za - lev * H) < 1e-6 and xa < at < xb:
+                                m.setdefault("extra", []).append((at - xa, R[0], R[1]))
+                                break
             fixed = {i for (p_, lev), i in idx.items() if lev == 0}
             share = sum(1 for c in on if int(c["floor"]) == 0) / n_tot
             # the floor spreads the level's wind over the column heads of the line (a rigid diaphragm)
@@ -188,6 +230,7 @@ def solve(fr: dict, dl: float, ll: float, wl: float) -> dict:
         pts = []
         for lo, hi, sp in m["spans"]:
             pts += [(a, P) for a, P in _point_loads(sp, dl, ll)]
+        pts += [(a, dl * Pd + ll * Pl) for a, Pd, Pl in m.get("extra", [])]
         V1, M1, V2, M2 = _fef(L, pts) if pts else (0.0, 0.0, 0.0, 0.0)
         fef = np.array([0.0, V1, M1, 0.0, V2, M2])
         Fv[dofs] -= T.T @ fef

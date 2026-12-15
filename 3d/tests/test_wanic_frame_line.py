@@ -32,6 +32,7 @@ def test_every_grid_line_frame_balances_and_agrees_with_the_beam_design():
         fr = f["frame"]
         load = sum(P for m in fr["members"] for _lo, _hi, sp in m["spans"] for _a, P in FL._point_loads(sp, 1, 1))
         load += sum(a + b for a, b in fr["joint_loads"].values())
+        load += sum(Pd + Pl for m in fr["members"] for _a, Pd, Pl in m.get("extra", []))
         cases = {cid: sol for cid, _t, sol in f["cases"]}
         assert set(cases) == {"U1", "U2", "U3", "U4", "U5", "U6"}
         # ΣFz = 0 under DL + LL, ΣFx = 0 under the wind
