@@ -33,6 +33,13 @@ STEP_KINDS = {"footing": ("footing", "pile", "cap", "lean", "sand"), "stump": ("
                        "brace", "rbeam", "valley")}
 
 
+def _QL_note(text):
+    from PySide6.QtWidgets import QLabel
+    lb = QLabel(text)
+    lb.setStyleSheet("color:#8FB8DE")
+    return lb
+
+
 class RCPanel(QWidget):
     def __init__(self, app):
         super().__init__()
@@ -878,6 +885,9 @@ class RCPanel(QWidget):
         if bp is None:
             return
         d = bp.data()
+        last = C.remembered() if not d.get("calc") else {}
+        if last:                                          # (ข) a new project starts from the last values
+            d = {**d, "calc": last}
         b_ = C.basis(d)
         dlg = QDialog(self)
         dlg.setWindowTitle("ค่าที่ใช้ออกแบบ")
@@ -912,7 +922,11 @@ class RCPanel(QWidget):
         for k_, th, ll, no_ in C.OCCUPANCY:
             use.addItem(f"{th} — {ll:g} กก./ตร.ม." + (" · ห้ามลดน้ำหนักจร (ข้อ 14)" if no_ else ""), k_)
         use.setCurrentIndex(max(0, use.findData(str(b_.get("use") or ""))))
-        form.addRow("ประเภทการใช้อาคาร", use)
+        if b_.get("use_guessed"):
+            use.setToolTip("เลือกให้อัตโนมัติจากชื่อห้องในแปลน — เปลี่ยนเองได้")
+        form.addRow("ประเภทการใช้อาคาร" + (" (อัตโนมัติจากชื่อห้อง)" if b_.get("use_guessed") else ""), use)
+        if last:
+            form.addRow(_QL_note("เริ่มจากค่าที่ใช้ครั้งล่าสุด (จำไว้ให้อัตโนมัติ)"))
         meth = QComboBox()
         meth.addItem("กำลัง (SDM) วสท. 011008", "SDM")
         meth.addItem("หน่วยแรงใช้งาน (WSD)", "WSD")
@@ -1115,7 +1129,10 @@ class RCPanel(QWidget):
             calc[k] = ed.text().strip()
         calc["max_use"] = round(mu.value() / 100.0, 3)
         calc["auto"] = auto.isChecked()
+        if calc["auto"] and b_.get("use_guessed") and calc.get("use") == b_.get("use"):
+            calc["use"] = ""                              # still read from the rooms as the plan changes
         d["calc"] = calc
+        C.remember(calc)                                  # (ข) the next new project starts from these
         bp._write(d)
         self.refresh()
 

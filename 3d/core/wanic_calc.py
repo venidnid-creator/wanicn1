@@ -292,10 +292,77 @@ def auto_values(calc) -> dict:
     return v
 
 
+#: (ค) «ค่าเริ่มต้นที่ใช้ในการออกแบบ ทำให้เป็นออโต้» (owner, 15 Dec): with no use chosen the program reads it
+#: from the room names, first match wins — (keywords, use)
+USE_HINTS = (
+    (("ห้องผู้ป่วย", "ตรวจโรค", "ห้องผ่าตัด", "พยาบาล", "คลินิก", "ward"), "hospital"),
+    (("ห้องเรียน", "ห้องปฏิบัติการ", "classroom"), "school"),
+    (("หอประชุม", "ห้องประชุมใหญ่", "โรงมหรสพ", "อัฒจันทร์", "auditorium"), "assembly"),
+    (("ห้องสมุด", "หอสมุด", "พิพิธภัณฑ์", "library"), "library"),
+    (("คลังสินค้า", "โรงงาน", "warehouse"), "warehouse"),
+    (("ร้านค้า", "พื้นที่ขาย", "ขายปลีก", "showroom"), "retail"),
+    (("หอพัก", "ห้องพัก", "อาคารชุด", "โรงแรม", "dorm"), "condo"),
+    (("สำนักงาน", "ห้องทำงานรวม", "office"), "office"),
+)
+
+
+def guess_use(data) -> str:
+    """The use of the building from its room names (USE_HINTS); a house when nothing else matches.
+    Rooms called «ห้องพัก …» / «หอพัก» or 6 bedrooms and more on one storey → condo (หอพัก)."""
+    names = [str(r.get("name") or "") for f in (data or {}).get("floors") or [] for r in f.get("rooms") or []]
+    low = [n.lower() for n in names]
+    for keys, use in USE_HINTS:
+        if any(k.lower() in n for n in low for k in keys):
+            return use
+    for f in (data or {}).get("floors") or []:
+        if sum("ห้องนอน" in str(r.get("name") or "") for r in f.get("rooms") or []) >= 6:
+            return "condo"
+    return "house"
+
+
+#: (ข) the values used last time (owner, 15 Dec) — a new project starts from them; not the project's own
+#: names (project, owner, place)
+REMEMBER_KEYS = AUTO_KEYS + ("auto", "qc", "ll_reduce", "terrain", "soil", "pile_cap", "max_use",
+                             "engineer", "qualification", "license", "license_no", "education", "phone",
+                             "contact")
+
+
+def _last_path():
+    import os
+    base = os.environ.get("WANIC_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".wanicnsurvey")
+    return os.path.join(base, "calc_last.json")
+
+
+def remember(calc) -> None:
+    import json, os
+    v = {k: calc[k] for k in REMEMBER_KEYS if k in (calc or {})}
+    try:
+        p = _last_path()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(v, fh, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+
+
+def remembered() -> dict:
+    import json
+    try:
+        with open(_last_path(), encoding="utf-8") as fh:
+            v = json.load(fh)
+        return {k: v[k] for k in REMEMBER_KEYS if k in v} if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def basis(data) -> dict:
     calc_ = (data or {}).get("calc") or {}
     b = {**DEFAULTS, **calc_}
     if is_auto(calc_):
+        if not calc_.get("use"):
+            calc_ = {**calc_, "use": guess_use(data)}
+            b["use"] = calc_["use"]
+            b["use_guessed"] = True
         b.update(auto_values(calc_))
         b["auto"] = True
     if "wind" in calc_ and "terrain" not in calc_:           # a file with its own wind typed: kept

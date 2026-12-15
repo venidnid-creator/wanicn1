@@ -823,3 +823,21 @@ def test_footing_afes_page_numbers_agree_with_the_card():
 def pytest_approx(v):
     import pytest
     return pytest.approx(v, rel=1e-6, abs=1e-6)
+
+
+def test_design_values_auto_use_from_rooms_and_remembered(tmp_path, monkeypatch):
+    """Owner 15 Dec «ค่าเริ่มต้นที่ใช้ในการออกแบบ ทำให้เป็นออโต้» (ก)(ข)(ค)."""
+    from core import wanic_calc as C
+    room = lambda n: {"name": n, "x": 0, "y": 0, "w": 3, "d": 3}
+    assert C.guess_use({"floors": [{"rooms": [room("ห้องนอน 1"), room("ห้องน้ำ")]}]}) == "house"
+    assert C.guess_use({"floors": [{"rooms": [room("ห้องพัก 101")]}]}) == "condo"
+    assert C.guess_use({"floors": [{"rooms": [room("ห้องเรียน 1")]}]}) == "school"
+    assert C.guess_use({"floors": [{"rooms": [room(f"ห้องนอน {i}") for i in range(6)]}]}) == "condo"
+    b = C.basis({"floors": [{"rooms": [room("ห้องสมุด")]}]})
+    assert b["use"] == "library" and b["ll_floor"] == 600.0 and b["use_guessed"]
+    b = C.basis({"calc": {"use": "office"}, "floors": [{"rooms": [room("ห้องสมุด")]}]})
+    assert b["use"] == "office"                       # the user's choice is kept
+    monkeypatch.setenv("WANIC_CONFIG_DIR", str(tmp_path))
+    assert C.remembered() == {}
+    C.remember({"fc": 280.0, "soil": 12.0, "project": "บ้านนาย ก", "engineer": "นาย ข"})
+    assert C.remembered() == {"fc": 280.0, "soil": 12.0, "engineer": "นาย ข"}
