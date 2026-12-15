@@ -158,7 +158,9 @@ def test_startup_resolves_the_saved_choice(saved, tmp_path, monkeypatch,
     before = i18n.current_language()
     try:
         main._init_language()
-        expected = "de" if saved == "de" else "fr"
+        from core import branding
+        # WANICNSURVEY starts in Thai while nothing is saved; «system» still follows the OS
+        expected = "de" if saved == "de" else branding.DEFAULT_LANGUAGE if saved is None else "fr"
         assert i18n.current_language() == expected
         assert installed == [expected]
     finally:
