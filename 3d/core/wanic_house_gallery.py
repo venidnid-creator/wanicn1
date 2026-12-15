@@ -51,6 +51,33 @@ STYLES = {
                     big="W33", win="W30", small="W31", feature="W30", tile="แดงอิฐ", roof="hip",
                     pitch=30.0, overhang=0.6, canopy=True, wall=(0.97, 0.96, 0.93),
                     trim=(0.80, 0.80, 0.78)),
+    # from the owner's pictures (15 Dec): the white house with black arched windows, the cottage with a dark
+    # metal gable and French windows, the mint-tile gable with a round window in wood slats, the wood-band
+    # split shed and the small chapel-like gable with brown tiles
+    "colonial": dict(name="โมเดิร์นโคโลเนียล (ผนังขาว หน้าต่างโค้งกรอบดำ)", front="D12", inner="D101", bath="D3",
+                     back="D6", big="W42", win="W42", small="W31", feature="W42", tile="เทาดำ", roof="hip",
+                     pitch=30.0, overhang=0.6, canopy=True, wall=(0.98, 0.98, 0.97), trim=(0.12, 0.12, 0.13)),
+    "cottage": dict(name="คอทเทจ (หลังคาเมทัลชีทดำ ผนังขาว หน้าต่างฝรั่งเศส)", front="D124", inner="D123",
+                    bath="D3", back="D124", big="W21", win="W21", small="W19", feature="W17", tile="เทาดำ",
+                    roof="gable", pitch=40.0, overhang=0.4, canopy=False, wall=(0.97, 0.97, 0.96),
+                    trim=(0.14, 0.14, 0.15)),
+    "mint": dict(name="มินท์เซจ (กระเบื้องเขียวเซจ หน้าต่างกลม ระแนงไม้)", front="D10", inner="D1", bath="D3",
+                 back="D6", big="W14", win="W13", small="W31", feature="W43", tile="เขียวเซจ", roof="gable",
+                 pitch=35.0, overhang=0.5, canopy=True, wall=(0.97, 0.96, 0.93), trim=(0.62, 0.43, 0.26)),
+    "woodshed": dict(name="เพิงไม้โมเดิร์น (แถบไม้ กรอบดำ)", front="D118", inner="D101", bath="D3", back="D6",
+                     big="W27", win="W14", small="W31", feature="W12", tile="เทาดำ", roof="mini4", pitch=20.0,
+                     overhang=0.6, canopy=False, wall=(0.93, 0.93, 0.91), trim=(0.55, 0.36, 0.20)),
+    "chapel": dict(name="บ้านโบสถ์น้อย (กระเบื้องน้ำตาล ประตูกระจก หน้าต่างกลม)", front="D12", inner="D145",
+                   bath="D3", back="D6", big="W42", win="W21", small="W19", feature="W43", tile="น้ำตาลไม้",
+                   roof="nordic", pitch=45.0, overhang=0.3, canopy=False, wall=(0.99, 0.98, 0.95),
+                   trim=(0.40, 0.26, 0.15)),
+    "mediterranean": dict(name="เมดิเตอร์เรเนียน (ผนังขาว หน้าต่างโค้งกรอบไม้ กระเบื้องส้ม)", front="D145",
+                          inner="D1", bath="D3", back="D6", big="W42", win="W42", small="W19", feature="W42",
+                          tile="ส้มอิฐ", roof="gable", pitch=30.0, overhang=0.5, canopy=False,
+                          wall=(0.99, 0.98, 0.96), trim=(0.55, 0.35, 0.18)),
+    "nordic_dark": dict(name="นอร์ดิกลอฟท์ (ผนังเทาเข้ม ไม้ กรอบดำ)", front="D108", inner="D101", bath="D3",
+                        back="D6", big="W27", win="W22", small="W31", feature="W22", tile="เทาดำ", roof="nordic",
+                        pitch=45.0, overhang=0.3, canopy=False, wall=(0.36, 0.36, 0.38), trim=(0.62, 0.42, 0.24)),
 }
 DEFAULT_STYLE = "modern"
 
@@ -64,17 +91,17 @@ ROOFS = {k: v for k, v in B.ROOF_TYPES.items() if k != "none"}
 SAMPLES = {
     "H1": dict(
         name="ชั้นเดียว 2 ห้องนอน 2 ห้องน้ำ ชานหน้าบ้าน · 9.00 × 10.00 ม.",
-        floors=[[(PORCH, 0, 0, 5.2, 1.5), (LIVING, 0, 1.5, 4.0, 4.5), ("ห้องครัว", 0, 6.0, 4.0, 4.0),
+        floors=[[(PORCH, 0, 0, 4.0, 1.5), (LIVING, 0, 1.5, 4.0, 4.5), ("ห้องครัว", 0, 6.0, 4.0, 4.0),
                  (HALL, 4.0, 1.5, 1.2, 8.5), ("ห้องนอนใหญ่", 5.2, 0, 3.8, 4.0), ("ห้องน้ำ", 5.2, 4.0, 1.9, 2.0),
                  ("ห้องน้ำ", 7.1, 4.0, 1.9, 2.0), ("ห้องนอน", 5.2, 6.0, 3.8, 4.0)]],
         # the second bathroom belongs to the back bedroom (owner's picture: 2 bedrooms, 2 bathrooms)
         prefer={6: "ห้องนอน"}),
     "H2": dict(
         name="ชั้นเดียว 3 ห้องนอน 2 ห้องน้ำ ห้องทำงาน · 9.50 × 12.00 ม.",
-        floors=[[(PORCH, 0, 0, 5.7, 1.5), (LIVING, 0, 1.5, 4.5, 4.5), ("ห้องครัว", 0, 6.0, 4.5, 3.0),
+        floors=[[(PORCH, 0, 0, 4.5, 1.5), (LIVING, 0, 1.5, 4.5, 4.5), ("ห้องครัว", 0, 6.0, 4.5, 3.0),
                  ("ห้องทำงาน", 0, 9.0, 4.5, 3.0), (HALL, 4.5, 1.5, 1.2, 7.5), ("ห้องนอนใหญ่", 5.7, 0, 3.8, 3.5),
                  ("ห้องน้ำ", 5.7, 3.5, 2.0, 2.0), ("ห้องน้ำ", 7.7, 3.5, 1.8, 2.0), ("ห้องนอน", 5.7, 5.5, 3.8, 3.5),
-                 ("ห้องนอน", 4.5, 9.0, 5.0, 3.0)]],
+                 ("ห้องนอน", 4.5, 9.0, 3.0, 3.0), ("ห้องเก็บของ", 7.5, 9.0, 2.0, 3.0)]],
         prefer={7: "ห้องนอนใหญ่"}),
     "H3": dict(
         name="2 ชั้น 4 ห้องนอน 3 ห้องน้ำ ระเบียงชั้นบน · 8.00 × 9.50 ม.",
@@ -315,13 +342,35 @@ def style_settings(style, roof) -> dict:
     return s
 
 
-def house_data(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None) -> dict:
-    """The whole building document of a sample in a style under a roof (at most 2 floors)."""
-    sm = SAMPLES.get(sample) or SAMPLES[DEFAULT_SAMPLE]
+def sample_of(code) -> dict:
+    """The sample plan of ``code``: H1–H4 or a house of the catalogue (wanic_house_catalog, HIP-1-001 …)."""
+    if code in SAMPLES:
+        return SAMPLES[code]
+    from core import wanic_house_catalog as HC
+    return HC.catalog().get(code) or SAMPLES[DEFAULT_SAMPLE]
+
+
+def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirror=False) -> dict:
+    """The whole building document of a sample in a style under a roof (at most 2 floors); a catalogue house
+    keeps its own style and roof unless others are given. The user's own choices on top (owner, 15 Dec
+    «ให้ผู้ใช้เลือกให้พอใจ»): ``carport`` "" / "1" / "2" (None = as the sample has it) and ``mirror`` (the plan
+    left for right)."""
+    sm = sample_of(sample)
+    if carport is not None or mirror:
+        sm = dict(sm)
+        if carport is not None:
+            sm["carport"] = str(carport)
+        if mirror:
+            from core import wanic_house_catalog as HC
+            sm["floors"] = HC._mirror(sm["floors"])
+    style = style or sm.get("style") or DEFAULT_STYLE
+    roof = roof or sm.get("roof")
     st = STYLES.get(style) or STYLES[DEFAULT_STYLE]
     d = B.default_data()
     d["settings"].update(style_settings(style, roof or st["roof"]))
     d["settings"].pop("house_set", None)
+    if sm.get("carport"):                            # the catalogue's car port, 1.50 m off the house's side
+        d["settings"].update(carport=str(sm["carport"]), carport_side="right", carport_gap=1.5)
     floors = []
     for k, plan in enumerate(sm["floors"][:2]):
         f = B.new_floor()
@@ -342,7 +391,10 @@ def house_data(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None) -> dict:
 
 def summary(sample) -> dict:
     """{"floors", "bed", "bath", "size"} of a sample (the card's line)."""
-    sm = SAMPLES[sample]
+    return summary_of(sample_of(sample))
+
+
+def summary_of(sm) -> dict:
     allr = [r for fl in sm["floors"] for r in fl]
     bed = sum(1 for r in allr if r[0].startswith("ห้องนอน"))
     bath = sum(1 for r in allr if _wet(r[0]))
@@ -375,12 +427,12 @@ def _qc(c, a=255):
     return QColor(int(c[0] * 255), int(c[1] * 255), int(c[2] * 255), a)
 
 
-def plan_image(sample, style=DEFAULT_STYLE, size=(320, 280), floor=0):
+def plan_image(sample, style=DEFAULT_STYLE, size=(320, 280), floor=0, carport=None, mirror=False):
     """The site plan of a sample: the lot in lawn, a gravel band round the house, the walk to the porch
     steps, trees, the rooms in colour with their names, the doors and the windows."""
     from PySide6.QtCore import QPointF, QRectF, Qt
     from PySide6.QtGui import QBrush, QFont, QImage, QPainter, QPen
-    d = house_data(sample, style)
+    d = house_data(sample, style, carport=carport, mirror=mirror)
     fl = d["floors"][min(floor, len(d["floors"]) - 1)]
     rooms = fl["rooms"]
     x0 = min(r["x"] for r in rooms)
@@ -471,13 +523,13 @@ def plan_image(sample, style=DEFAULT_STYLE, size=(320, 280), floor=0):
     return img
 
 
-def view_image(sample, style=DEFAULT_STYLE, roof=None, size=(320, 280)):
+def view_image(sample, style=DEFAULT_STYLE, roof=None, size=(320, 280), carport=None, mirror=False):
     """The front of the house as it will be built: the walls of each floor in the style's colour, the
     front doors and windows, the porch and its steps, and the chosen roof's shape in the tile colour."""
     from PySide6.QtCore import QPointF, QRectF, Qt
     from PySide6.QtGui import QFont, QImage, QLinearGradient, QPainter, QPen, QPolygonF
     from core import wanic_catalog as CAT
-    d = house_data(sample, style, roof)
+    d = house_data(sample, style, roof, carport=carport, mirror=mirror)
     s = d["settings"]
     st = STYLES.get(style) or STYLES[DEFAULT_STYLE]
     roof = s["roof"]
@@ -671,4 +723,4 @@ def designed_house(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None) -> tup
     except Exception as e:                               # the plan still goes in; the calc tab tells why
         out = {"lines": [], "failing": [], "error": str(e)}
     return d, {"lines": list(out.get("lines") or []), "failing": list(out.get("failing") or []),
-               "error": out.get("error")}
+               "error": out.get("error"), "res": out.get("res")}

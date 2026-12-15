@@ -1066,46 +1066,206 @@ class OpeningPicker(QDialog):
         self.accept()
 
 
+class _RenderJobs:
+    """The 3-D pictures of the sample houses, made one after another off the screen's thread (a house takes a
+    few seconds): ``ask(key, fn)`` runs ``fn`` and ``done`` gives (key, result) back on the screen's thread.
+    WANIC_RENDER_SYNC makes them at once (the tests)."""
+    _one = None
+
+    @classmethod
+    def get(cls):
+        if cls._one is None:
+            cls._one = cls()
+        return cls._one
+
+    def __init__(self):
+        from PySide6.QtCore import QObject, Signal
+
+        class _Sig(QObject):
+            done = Signal(str, object)
+        self.sig = _Sig()
+        self.done = self.sig.done
+        self.jobs = []
+        self.thread = None
+
+    def ask(self, key, fn, first=False):
+        if os.environ.get("WANIC_RENDER_SYNC"):
+            try:
+                res = fn()
+            except Exception:                            # noqa: BLE001 - no picture, the card keeps its sketch
+                res = None
+            self.done.emit(key, res)
+            return
+        self.jobs = [j for j in self.jobs if j[0] != key]
+        if first:
+            self.jobs.insert(0, (key, fn))
+        else:
+            self.jobs.append((key, fn))
+        if self.thread is None or not self.thread.is_alive():
+            import threading
+            self.thread = threading.Thread(target=self._run, daemon=True)
+            self.thread.start()
+
+    def drop(self, prefix):
+        self.jobs = [j for j in self.jobs if not j[0].startswith(prefix)]
+
+    def _run(self):
+        while self.jobs:
+            key, fn = self.jobs.pop(0)
+            try:
+                res = fn()
+            except Exception:                            # noqa: BLE001
+                res = None
+            self.done.emit(key, res)
+
+
+def _house_card(plan, shot, size):
+    """The site plan and the 3-D picture of a house side by side on one card."""
+    from PySide6.QtCore import QPointF
+    W, H = size
+    img = QImage(W, H, QImage.Format_ARGB32)
+    img.fill(0xFFFFFFFF)
+    p = QPainter(img)
+    wp = int(H * 0.86)
+    p.drawImage(QPointF(0, 0), plan.scaled(wp, H, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+    p.drawImage(QPointF(wp + 3, 0), shot.scaled(W - wp - 3, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+    p.end()
+    return img
+
+
 class HousePicker(QDialog):
-    """แบบบ้านตัวอย่าง (owner, 15 Dec): every sample on a card — its site plan and the picture of the house
-    under the roof and style chosen, side by side; a click picks it."""
+    """แบบบ้าน 1,600 หลัง (owner, 15 Dec «ทุกทรงอย่างละ 100 หลัง ทั้ง 1 ชั้นและ 2 ชั้น … รูปภาพที่ให้ผู้ใช้เลือกให้เป็นรูป
+    ลักษณะนี้ จะได้ดึงดูดผู้ใช้»): the roof family and the storeys filter the catalogue, 12 houses a page, each
+    card the site plan beside the 3-D picture of the house (rendered in the background, kept on disk)."""
+    PAGE = 12
 
     def __init__(self, parent, style, roof, current=None):
         super().__init__(parent)
-        from PySide6.QtCore import QSize
-        from PySide6.QtGui import QIcon, QPixmap
-        from PySide6.QtWidgets import QToolButton
-        from core import wanic_house_gallery as G
-        self.setWindowTitle("เลือกแบบบ้านตัวอย่าง")
-        self.code = current
+        from core import wanic_house_catalog as HC
+        self.setWindowTitle("เลือกแบบบ้าน — 8 ทรงหลังคา × (ชั้นเดียว 100 + 2 ชั้น 100) หลัง")
+        self.code, self.style0, self.roof0 = current, style, roof
+        self.page = 0
+        self.buttons = {}
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("<b>คลิกเลือกแบบบ้าน</b> — ซ้าย: ผังบริเวณ (ด้านหน้าอยู่ล่าง) · ขวา: ภาพบ้านที่จะสร้าง "
-                             f"ทรงหลังคาและสไตล์ตามที่เลือก ({G.STYLES[style]['name']})"))
+        top = QHBoxLayout()
+        self.fam = QComboBox()
+        for k_, (tn, _r, _s) in HC.FAMILIES.items():
+            self.fam.addItem(f"ทรง{tn}", k_)
+        self.fam.addItem("แบบเริ่มต้น H1–H4", "")
+        self.storeys = QComboBox()
+        for t_, v_ in (("ชั้นเดียว", 1), ("2 ชั้น", 2), ("ทั้ง 1 และ 2 ชั้น", 0)):
+            self.storeys.addItem(t_, v_)
+        fam0 = HC.family_of(current, roof)
+        self.fam.setCurrentIndex(max(0, self.fam.findData(fam0)))
+        e0 = HC.catalog().get(current or "")
+        self.storeys.setCurrentIndex(max(0, self.storeys.findData(e0["storeys"] if e0 else 1)))
+        self.prev_b, self.next_b = QPushButton("◀ ก่อนหน้า"), QPushButton("ถัดไป ▶")
+        self.page_l = QLabel()
+        top.addWidget(QLabel("ทรงหลังคา"))
+        top.addWidget(self.fam)
+        top.addWidget(QLabel("จำนวนชั้น"))
+        top.addWidget(self.storeys)
+        top.addStretch(1)
+        top.addWidget(self.prev_b)
+        top.addWidget(self.page_l)
+        top.addWidget(self.next_b)
+        lay.addLayout(top)
+        lay.addWidget(QLabel("คลิกเลือกแบบบ้าน — ซ้าย: ผังบริเวณ (ด้านหน้าอยู่ล่าง) · ขวา: ภาพ 3 มิติของบ้าน (กำลังเรนเดอร์ "
+                             "จะแสดงภาพร่างไว้ก่อน) · ทุกหลังไม่เกิน 2 ชั้น ช่วงคานไม่ถึง 5 ม. ไม่เป็นงานวิศวกรรมควบคุม"))
         area = QScrollArea()
         area.setWidgetResizable(True)
-        inner = QWidget()
-        g = QGridLayout(inner)
-        for i, (code, sm) in enumerate(G.SAMPLES.items()):
-            b = QToolButton()
-            b.setIcon(QIcon(QPixmap.fromImage(G.card_image(code, style, roof, (560, 245)))))
-            b.setIconSize(QSize(560, 245))
-            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            sm_ = G.summary(code)
-            b.setText(f"{code} · {sm['name']}\n{sm_['floors']} ชั้น · {sm_['bed']} ห้องนอน · {sm_['bath']} ห้องน้ำ · "
-                      f"พื้นที่ใช้สอย ≈ {sm_['area']:.0f} ตร.ม.")
-            b.setCheckable(True)
-            b.setChecked(code == current)
-            b.clicked.connect(lambda _=False, c=code: self._pick(c))
-            g.addWidget(b, i // 2, i % 2)
-        area.setWidget(inner)
+        self.inner = QWidget()
+        self.grid = QGridLayout(self.inner)
+        area.setWidget(self.inner)
         lay.addWidget(area, 1)
         bb = QDialogButtonBox(QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+        self.jobs = _RenderJobs.get()
+        self.jobs.done.connect(self._rendered)
+        self.fam.currentIndexChanged.connect(lambda _i: self._filter())
+        self.storeys.currentIndexChanged.connect(lambda _i: self._filter())
+        self.prev_b.clicked.connect(lambda _=False: self._go(-1))
+        self.next_b.clicked.connect(lambda _=False: self._go(1))
         scr = self.screen().availableGeometry() if self.screen() else None
-        self.resize(min(1220, int(scr.width() * 0.9)) if scr is not None else 1200,
-                    min(720, int(scr.height() * 0.85)) if scr is not None else 680)
+        self.resize(min(1500, int(scr.width() * 0.92)) if scr is not None else 1400,
+                    min(860, int(scr.height() * 0.88)) if scr is not None else 800)
+        self.cols = max(1, min(3, (self.width() - 40) // 465))
+        codes = self.codes()
+        if current in codes:
+            self.page = codes.index(current) // self.PAGE
+        self._show()
+
+    def codes(self):
+        from core import wanic_house_catalog as HC
+        from core import wanic_house_gallery as G
+        fam, n = self.fam.currentData(), self.storeys.currentData() or None
+        if not fam:
+            return [c for c in G.SAMPLES if n is None or len(G.SAMPLES[c]["floors"]) == n]
+        return HC.codes(fam, n)
+
+    def _filter(self):
+        self.page = 0
+        self._show()
+
+    def _go(self, step):
+        n = max(1, -(-len(self.codes()) // self.PAGE))
+        self.page = (self.page + step) % n
+        self._show()
+
+    def _show(self):
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QIcon, QPixmap
+        from PySide6.QtWidgets import QToolButton
+        from core import wanic_house_gallery as G
+        from core import wanic_house_render as R
+        self.jobs.drop("pick|")
+        while self.grid.count():
+            w_ = self.grid.takeAt(0).widget()
+            if w_ is not None:
+                w_.deleteLater()
+        self.buttons = {}
+        codes = self.codes()
+        pages = max(1, -(-len(codes) // self.PAGE))
+        self.page_l.setText(f"หน้า {self.page + 1}/{pages} · {len(codes)} แบบ")
+        for i, code in enumerate(codes[self.page * self.PAGE:(self.page + 1) * self.PAGE]):
+            sm = G.sample_of(code)
+            style = self.style0 if code in G.SAMPLES else sm["style"]
+            roof = self.roof0 if code in G.SAMPLES else sm["roof"]
+            plan = G.plan_image(code, style, (210, 240))
+            sketch = G.view_image(code, style, roof, (300, 240))
+            b = QToolButton()
+            b.setIcon(QIcon(QPixmap.fromImage(_house_card(plan, sketch, (440, 220)))))
+            b.setIconSize(QSize(440, 220))
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setText(f"{code} · {sm['name']}\n{G.STYLES[style]['name']} · {G.ROOFS.get(roof, roof)}")
+            b.setCheckable(True)
+            b.setChecked(code == self.code)
+            b.clicked.connect(lambda _=False, c=code: self._pick(c))
+            self.grid.addWidget(b, i // self.cols, i % self.cols)
+            self.buttons[code] = (b, plan)
+            d = G.house_data(code, style, roof)
+            self.jobs.ask(f"pick|{code}", lambda c=code, d_=d: R.cached(c, d_, (300, 240)))
+
+    def _rendered(self, key, img):
+        from PySide6.QtGui import QIcon, QPixmap
+        if not key.startswith("pick|") or img is None:
+            return
+        got = self.buttons.get(key[5:])
+        if got:
+            try:
+                got[0].setIcon(QIcon(QPixmap.fromImage(_house_card(got[1], img, (440, 220)))))
+            except RuntimeError:                         # the card went with its page
+                pass
+
+    def done(self, r):
+        try:
+            self.jobs.drop("pick|")
+            self.jobs.done.disconnect(self._rendered)
+        except (RuntimeError, TypeError):
+            pass
+        super().done(r)
 
     def _pick(self, code):
         self.code = code
@@ -5307,21 +5467,70 @@ class BuildingPanel(QWidget):
         smp = QWidget()
         sml = QHBoxLayout(smp)
         sml.setContentsMargins(0, 0, 0, 0)
+        self.hg_floors = QComboBox()
+        for t_, v_ in (("ทุกแบบ", 0), ("ชั้นเดียว", 1), ("2 ชั้น", 2)):
+            self.hg_floors.addItem(t_, v_)
         self.hg_sample = QComboBox()
-        for k_, v_ in HG.SAMPLES.items():
-            self.hg_sample.addItem(f"{k_} · {v_['name']}", k_)
+        self._fill_house_samples()
         pick_ = QPushButton("🖼 เลือกจากรูป…")
-        pick_.setToolTip("ดูทุกแบบเป็นรูป: ผังบริเวณคู่กับภาพบ้านที่จะสร้าง แล้วคลิกเลือก")
+        pick_.setToolTip("ดูแบบบ้าน 1,600 หลัง (8 ทรงหลังคา × ชั้นเดียว 100 + 2 ชั้น 100) เป็นรูป: ผังบริเวณคู่กับ"
+                         "ภาพ 3 มิติ แล้วคลิกเลือก")
         pick_.clicked.connect(lambda _=False: _safe(self, self.pick_house))
+        sml.addWidget(self.hg_floors)
         sml.addWidget(self.hg_sample, 1)
         sml.addWidget(pick_)
         hgf.addRow("1. ทรงหลังคา", self.hg_roof)
         hgf.addRow("2. สไตล์", self.hg_style)
         hgf.addRow("3. แบบบ้าน", smp)
+        # ปรับเพิ่มให้พอใจ (owner, 15 Dec «ให้ผู้ใช้เลือกให้พอใจ»): the car port and the plan left for right
+        opt = QWidget()
+        opl = QHBoxLayout(opt)
+        opl.setContentsMargins(0, 0, 0, 0)
+        self.hg_car = QComboBox()
+        for t_, v_ in (("โรงจอดรถตามแบบ", None), ("ไม่มีโรงจอดรถ", ""), ("โรงจอดรถ 1 คัน", "1"),
+                       ("โรงจอดรถ 2 คัน", "2")):
+            self.hg_car.addItem(t_, v_)
+        self.hg_mirror = QCheckBox("กลับผังซ้าย–ขวา")
+        opl.addWidget(self.hg_car)
+        opl.addWidget(self.hg_mirror)
+        opl.addStretch(1)
+        hgf.addRow("ปรับเพิ่ม", opt)
+        # 4. ผังบริเวณคู่กับภาพ 3 มิติ — ดูได้ทั้ง 4 ด้าน (owner, 15 Dec «เพิ่มรูปภาพให้เห็นทั้ง 4 ด้านด้วย»)
+        pv = QWidget()
+        pvl = QHBoxLayout(pv)
+        pvl.setContentsMargins(0, 0, 0, 0)
+        self.hg_plan = QLabel()
+        self.hg_plan.setToolTip("ผังบริเวณ (ด้านหน้าอยู่ล่าง)")
         self.hg_preview = QLabel()
         self.hg_preview.setAlignment(Qt.AlignCenter)
-        self.hg_preview.setToolTip("ซ้าย: ผังบริเวณ · ขวา: ภาพด้านหน้าบ้านที่จะสร้าง")
-        hgf.addRow(self.hg_preview)
+        self.hg_preview.setMinimumSize(380, 250)
+        self.hg_preview.setToolTip("ภาพ 3 มิติของบ้านที่จะสร้าง — กดปุ่มด้านล่างเพื่อดูแต่ละด้าน")
+        pvl.addWidget(self.hg_plan)
+        pvl.addWidget(self.hg_preview, 1)
+        hgf.addRow("4. ผังบริเวณ / ภาพ", pv)
+        sides = QWidget()
+        sdl = QHBoxLayout(sides)
+        sdl.setContentsMargins(0, 0, 0, 0)
+        from core import wanic_house_render as HR
+        self.hg_side_b = []
+        self._hg_side, self._hg_views, self._hg_key = 0, None, None
+        for k_, (nm_, _az) in enumerate(HR.SIDES):
+            b_ = QPushButton(nm_)
+            b_.setCheckable(True)
+            b_.setChecked(k_ == 0)
+            b_.clicked.connect(lambda _=False, k=k_: self._house_side(k))
+            sdl.addWidget(b_)
+            self.hg_side_b.append(b_)
+        sheet_b = QPushButton("📄 แผ่นแบบ 4 ด้าน + ผัง + งบประมาณ…")
+        sheet_b.setToolTip("ภาพ 4 ด้าน ผังห้อง ขนาด ห้องนอน/ห้องน้ำ พื้นที่ และงบก่อสร้างโดยประมาณ ในแผ่นเดียว "
+                           "(บันทึกเป็นรูปได้)")
+        sheet_b.clicked.connect(lambda _=False: _safe(self, self.house_sheet))
+        sdl.addWidget(sheet_b)
+        self.hg_side_b_sheet = sheet_b
+        hgf.addRow("", sides)
+        self._hg_pending = None
+        self.hg_preview.installEventFilter(self)
+        _RenderJobs.get().done.connect(self._house_rendered)
         go_h = QPushButton("🏗 สร้างบ้านทันที")
         go_h.setStyleSheet("background:#2E7D4F; color:white; font-weight:bold; padding:6px;")
         go_h.setToolTip("วางห้อง ประตู หน้าต่าง ห้องนอน ห้องน้ำ ทางเดิน บันได (บ้าน 2 ชั้น) เฟอร์นิเจอร์และสุขภัณฑ์ "
@@ -5329,8 +5538,11 @@ class BuildingPanel(QWidget):
         go_h.clicked.connect(lambda _=False: _safe(self, self.build_sample_house))
         hgf.addRow(go_h)
         self.hg_style.currentIndexChanged.connect(lambda _i: self._house_style_changed())
-        self.hg_roof.currentIndexChanged.connect(lambda _i: self._house_preview())
-        self.hg_sample.currentIndexChanged.connect(lambda _i: self._house_preview())
+        self.hg_roof.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
+        self.hg_floors.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
+        self.hg_sample.currentIndexChanged.connect(lambda _i: self._house_sample_changed())
+        self.hg_car.currentIndexChanged.connect(lambda _i: self._house_preview())
+        self.hg_mirror.toggled.connect(lambda _on: self._house_preview())
         self._house_style_changed()
         lay.addWidget(hg)
 
@@ -5890,36 +6102,180 @@ class BuildingPanel(QWidget):
         return (self.hg_sample.currentData() or HG.DEFAULT_SAMPLE, self.hg_style.currentData() or HG.DEFAULT_STYLE,
                 self.hg_roof.currentData())
 
+    def _house_extra(self) -> dict:
+        """The user's own choices on top of the sample (car port, mirrored plan)."""
+        car = getattr(self, "hg_car", None)
+        mir = getattr(self, "hg_mirror", None)
+        return {"carport": car.currentData() if car is not None else None,
+                "mirror": bool(mir.isChecked()) if mir is not None else False}
+
+    def _fill_house_samples(self, keep=None):
+        """H1–H4 and the catalogue houses of the roof family chosen (and the storeys)."""
+        from core import wanic_house_catalog as HC
+        from core import wanic_house_gallery as HG
+        cb = self.hg_sample
+        n = self.hg_floors.currentData() if hasattr(self, "hg_floors") else 0
+        fam = HC.family_of(None, self.hg_roof.currentData())
+        keep = keep or cb.currentData()
+        cb.blockSignals(True)
+        cb.clear()
+        for k_, v_ in HG.SAMPLES.items():
+            if not n or len(v_["floors"]) == n:
+                cb.addItem(f"{k_} · {v_['name']}", k_)
+        for c_ in HC.codes(fam, n or None):
+            cb.addItem(f"{c_} · {HC.catalog()[c_]['name']}", c_)
+        i = cb.findData(keep)
+        cb.setCurrentIndex(i if i >= 0 else 0)
+        cb.blockSignals(False)
+
+    def _house_roof_changed(self):
+        self._fill_house_samples()
+        self._house_sample_changed(roof_too=False)
+
+    def _house_sample_changed(self, roof_too=True):
+        """A catalogue house brings its own style (and roof of its family)."""
+        from core import wanic_house_catalog as HC
+        e = HC.catalog().get(self.hg_sample.currentData() or "")
+        if e:
+            for cb, v in ((self.hg_style, e["style"]),) + (((self.hg_roof, e["roof"]),) if roof_too else ()):
+                i = cb.findData(v)
+                if i >= 0 and cb.currentIndex() != i:
+                    cb.blockSignals(True)
+                    cb.setCurrentIndex(i)
+                    cb.blockSignals(False)
+        self._house_preview()
+
     def _house_style_changed(self):
-        """A style brings its usual roof (the user can still choose another)."""
+        """A style brings its usual roof to the H1–H4 samples (the user can still choose another)."""
         from core import wanic_house_gallery as HG
         st = HG.STYLES.get(self.hg_style.currentData()) or HG.STYLES[HG.DEFAULT_STYLE]
-        i = self.hg_roof.findData(st["roof"])
-        if i >= 0:
-            self.hg_roof.blockSignals(True)
-            self.hg_roof.setCurrentIndex(i)
-            self.hg_roof.blockSignals(False)
+        if (self.hg_sample.currentData() or HG.DEFAULT_SAMPLE) in HG.SAMPLES:
+            i = self.hg_roof.findData(st["roof"])
+            if i >= 0:
+                self.hg_roof.blockSignals(True)
+                self.hg_roof.setCurrentIndex(i)
+                self.hg_roof.blockSignals(False)
+                self._fill_house_samples()
         self._house_preview()
 
     def _house_preview(self):
+        """The site plan now, the four 3-D sides when rendered (in the background, kept on disk)."""
         from PySide6.QtGui import QPixmap
         from core import wanic_house_gallery as HG
+        from core import wanic_house_render as HR
         lbl = getattr(self, "hg_preview", None)
         if lbl is None:
             return
         try:
             code, style, roof = self._house_choice()
-            lbl.setPixmap(QPixmap.fromImage(HG.card_image(code, style, roof, (400, 175))))
+            ex = self._house_extra()
+            self.hg_plan.setPixmap(QPixmap.fromImage(HG.plan_image(code, style, (190, 250), **ex)))
+            lbl.setPixmap(QPixmap.fromImage(HG.view_image(code, style, roof, (380, 250), **ex)))
+            self._hg_views = None
+            self._hg_key = self._house_key()
+            for b_ in self.hg_side_b:
+                b_.setEnabled(False)
+            d = HG.house_data(code, style, roof, **ex)
+            _RenderJobs.get().drop("panel|")
+            job = (self._hg_key, lambda c=code, d_=d: HR.cached(c, d_, (380, 250), sides=True))
+            if lbl.isVisible() or os.environ.get("WANIC_RENDER_SYNC"):
+                self._hg_pending = None
+                _RenderJobs.get().ask(*job, first=True)
+            else:                                    # rendered when the picture is first shown
+                self._hg_pending = job
         except Exception as e:                       # noqa: BLE001 - a picture never stops the panel
             lbl.setText(f"(แสดงรูปไม่ได้: {e})")
+
+    def eventFilter(self, obj, ev):
+        from PySide6.QtCore import QEvent
+        if obj is getattr(self, "hg_preview", None) and ev.type() == QEvent.Show and \
+                getattr(self, "_hg_pending", None):
+            job, self._hg_pending = self._hg_pending, None
+            _RenderJobs.get().ask(*job, first=True)
+        return super().eventFilter(obj, ev)
+
+    def _house_key(self):
+        code, style, roof = self._house_choice()
+        ex = self._house_extra()
+        return f"panel|{code}|{style}|{roof}|{ex['carport']}|{int(ex['mirror'])}"
+
+    def _house_rendered(self, key, res):
+        if key != getattr(self, "_hg_key", None) or not res:
+            return
+        try:
+            self._hg_views = res
+            for b_ in self.hg_side_b:
+                b_.setEnabled(True)
+            self._house_side(self._hg_side)
+        except RuntimeError:                         # the panel is gone
+            pass
+
+    def _house_side(self, k):
+        """Show side ``k`` (หน้า ขวา หลัง ซ้าย) of the house."""
+        from PySide6.QtGui import QPixmap
+        self._hg_side = k
+        for i, b_ in enumerate(self.hg_side_b):
+            b_.setChecked(i == k)
+        if self._hg_views:
+            self.hg_preview.setPixmap(QPixmap.fromImage(self._hg_views[k][1]))
+
+    def house_sheet(self, show=True):
+        """The sheet of the house chosen (4 sides, the plan, the boxes) — shown with «บันทึกรูป…»."""
+        from PySide6.QtGui import QPixmap
+        from core import wanic_house_gallery as HG
+        from core import wanic_house_render as HR
+        code, style, roof = self._house_choice()
+        ex = self._house_extra()
+        d = HG.house_data(code, style, roof, **ex)
+        views_ = self._hg_views if self._hg_views and self._hg_key == self._house_key() else \
+            HR.cached(code, d, (380, 250), sides=True)
+        img = HR.sheet(code, d, views_, HG.plan_image(code, style, (420, 520), **ex))
+        if not show:
+            return img
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"แผ่นแบบ {code}")
+        lay_ = QVBoxLayout(dlg)
+        lb = QLabel()
+        lb.setPixmap(QPixmap.fromImage(img.scaledToWidth(1100, Qt.SmoothTransformation)))
+        lay_.addWidget(lb)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Close)
+        bb.button(QDialogButtonBox.Save).setText("บันทึกรูป…")
+        bb.button(QDialogButtonBox.Close).setText("ปิด")
+
+        def save():
+            from PySide6.QtWidgets import QFileDialog
+            fn, _f = QFileDialog.getSaveFileName(dlg, "บันทึกแผ่นแบบ", f"{code}.png", "PNG (*.png)")
+            if fn:
+                img.save(fn)
+        bb.accepted.connect(save)
+        bb.rejected.connect(dlg.reject)
+        lay_.addWidget(bb)
+        dlg.exec()
+        return img
 
     def pick_house(self):
         code, style, roof = self._house_choice()
         dlg = HousePicker(self, style, roof, code)
         if dlg.exec() and dlg.code:
-            i = self.hg_sample.findData(dlg.code)
-            if i >= 0:
-                self.hg_sample.setCurrentIndex(i)
+            self.choose_house(dlg.code)
+
+    def choose_house(self, code):
+        """Put ``code`` on the panel: its roof (family), its storeys, its style."""
+        from core import wanic_house_catalog as HC
+        e = HC.catalog().get(code)
+        if e:
+            for cb, v in ((self.hg_roof, e["roof"]), (self.hg_style, e["style"])):
+                i = cb.findData(v)
+                if i >= 0:
+                    cb.blockSignals(True)
+                    cb.setCurrentIndex(i)
+                    cb.blockSignals(False)
+            j = self.hg_floors.findData(0)
+            self.hg_floors.blockSignals(True)
+            self.hg_floors.setCurrentIndex(j)
+            self.hg_floors.blockSignals(False)
+        self._fill_house_samples(keep=code)
+        self._house_preview()
 
     def build_sample_house(self, code=None, style=None, roof=None, build=True):
         """«สร้างบ้านทันที»: the sample in the style under the roof replaces the plan — rooms, doors,
@@ -5932,7 +6288,7 @@ class BuildingPanel(QWidget):
         if any(f.get("rooms") for f in d.get("floors") or []) and not os.environ.get("WANIC_OFFLINE"):
             if QMessageBox.question(self, TITLE, f"สร้างบ้านแบบ {code} แทนผังเดิม?") != QMessageBox.Yes:
                 return None
-        new = HG.house_data(code, style, roof)
+        new = HG.house_data(code, style, roof, **self._house_extra())
         for k_ in ("floors", "settings", "title"):
             d[k_] = new[k_]
         # what belonged to the old plan's geometry goes; prices, province and the title block stay
@@ -5951,7 +6307,7 @@ class BuildingPanel(QWidget):
             n_fx += len((self.data()["floors"][k_]).get("fixtures") or [])
         self.floor = 0
         self._write(self.data())
-        sm = HG.SAMPLES[code]
+        sm = HG.sample_of(code)
         self.status.setText(f"สร้างบ้าน {code} · {sm['name']} · {HG.STYLES[style]['name']} · "
                             f"{HG.ROOFS.get(roof, roof)} — ห้อง ประตู หน้าต่าง เฟอร์นิเจอร์ {n_fx} ชิ้น ครบแล้ว")
         if build:

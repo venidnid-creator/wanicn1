@@ -1,0 +1,283 @@
+"""แค็ตตาล็อกแบบบ้าน 1,600 หลัง (owner, 15 Dec «สร้างตัวอย่างมา ทุกทรงอย่างละ 100 หลัง ทั้งทรง ปั้นหยา มินิมอล จั่ว
+นอดิก เพิงหมาแหงน มะลิลา ทรงไทย จั่วซ้อน … ทั้ง 1 ชั้นและ 2 ชั้น … และไม่เข้าข่ายวิศวกรรมควบคุม»).
+
+Eight roof families × (100 one-storey + 100 two-storey houses). Every plan is made by rule, the same for every
+run (the code says which house it is: ``HIP-1-001`` … ``DOUBLE-2-100``):
+
+* one storey — the side-hall house: the front porch, the living room, a dining room and the kitchen in one
+  column, a 1.20 m hall, the bedrooms and the bathrooms in the other column (1–4 bedrooms, 1–2 bathrooms), left
+  or right handed;
+* two storeys — the stair beside the hall (the 2 × 3 m U stair of the 3.00 m storey) in two patterns: the
+  front bedroom with the hall behind it (balcony, 3 bedrooms upstairs) or the full-depth hall (master bedroom,
+  2 bedrooms upstairs).
+
+Not งานวิศวกรรมควบคุม (กฎกระทรวงกำหนดวิศวกรรมควบคุม พ.ศ. 2550 ข้อ ๑): at most 2 storeys, the storey 3.00 m
+(under 4 m) and every room side at most 4.80 m (a room corner is a column, so no beam spans 5 m or more —
+the hall's long sides have the room corners of both columns along them). ``wanic_calc_plans.control_work``
+checks the built house the same way (the tests run it on houses of every family).
+"""
+from __future__ import annotations
+
+import itertools
+import random
+
+#: family → (Thai name, the roofs of the family, the styles that suit it)
+FAMILIES = {
+    "hip": ("ปั้นหยา", ("hip",), ("classic", "tropical", "general", "colonial", "modern", "mediterranean")),
+    "minimal": ("มินิมอล", ("mini1", "mini2", "mini3", "mini4"), ("modern", "woodshed", "muji", "colonial", "mint")),
+    "gable": ("จั่ว", ("gable",), ("muji", "cottage", "mint", "modern", "general", "mediterranean")),
+    "nordic": ("นอร์ดิก", ("nordic",), ("nordic", "cottage", "chapel", "mint", "nordic_dark")),
+    "shed": ("เพิงหมาแหงน", ("shed",), ("modern", "woodshed", "muji", "general")),
+    "manila": ("มะนิลา", ("manila",), ("tropical", "general", "classic", "colonial")),
+    "thai": ("ทรงไทย", ("thai",), ("tropical", "classic", "general")),
+    "double": ("จั่วซ้อน", ("double",), ("mint", "modern", "nordic", "cottage", "muji", "mediterranean")),
+}
+PER = 100                                   # houses per family per number of storeys
+MAX_SIDE = 4.80                             # the longest room side (beam span < 5 m)
+
+HALL, LIVING, PORCH, STAIR = "โถงทางเดิน", "ห้องนั่งเล่น", "ระเบียง", "บันได"
+BED, MASTER, BATH, KITCHEN, DINING, STORE, STUDY = ("ห้องนอน", "ห้องนอนใหญ่", "ห้องน้ำ", "ห้องครัว",
+                                                     "ห้องรับประทานอาหาร", "ห้องเก็บของ", "ห้องทำงาน")
+
+
+def _r(v):
+    return round(float(v) + 1e-9, 2)
+
+
+def _split(total, names, first=1.25, lines=(), y0=1.5):
+    """Depths of the rooms of a column that fill ``total`` (the first one a little deeper, to 0.25 m), the
+    walls moved onto the wall ``lines`` of the other column when one is within 0.75 m (a wall beside a wall:
+    one column line, no short beam between two columns close together), or None."""
+    w = [first] + [1.0] * (len(names) - 1)
+    out = [round(total * k / sum(w) / 0.25) * 0.25 for k in w]
+    out[-1] = total - sum(out[:-1])
+    y, cuts = y0, []
+    for v in out[:-1]:
+        y += v
+        near = [ln for ln in lines if abs(ln - y) <= 0.75 + 1e-9]
+        cuts.append(min(near, key=lambda ln: abs(ln - y)) if near else y)
+    ys = [y0] + cuts + [y0 + total]
+    out = [_r(b - a) for a, b in zip(ys, ys[1:])]
+    if any(v > MAX_SIDE + 1e-6 or v < 2.5 - 1e-6 for v in out):
+        return None
+    return out
+
+
+def _mirror(floors):
+    W = max(x + w for fl in floors for _n, x, _y, w, _d in fl)
+    return [[(n, _r(W - x - w), y, w, d) for n, x, y, w, d in fl] for fl in floors]
+
+
+# ---------------------------------------------------------------------------
+# one storey: the side-hall house
+# ---------------------------------------------------------------------------
+
+def _one(a, b, beds, baths, deep, extra):
+    """(floors, prefer) of the side-hall house, or None when a room would be too long or too small."""
+    h = 1.2
+    xp = a + h                                         # the private column
+    rows = []                                          # (kind, depth) from the front
+    bd = (4.0, 3.5, 3.0)[deep] if beds > 1 else 4.0
+    rows.append((MASTER, 4.0 if deep == 0 else 3.5))
+    rows.append(("bath", 2.0))
+    for _k in range(min(beds, 3) - 1):
+        rows.append((BED, bd))
+    if beds == 1:
+        rows.append((STUDY, 3.0))
+    D = _r(sum(d for _k, d in rows))
+    lines = list(itertools.accumulate(d for _k, d in rows))[:-1]
+    pub = [LIVING] + ([DINING] if extra else []) + [KITCHEN] + ([BED] if beds == 4 else [])
+    deps = _split(D - 1.5, pub, lines=lines)
+    while deps is None and len(pub) < 5:
+        pub.insert(-1 if beds == 4 else len(pub), STORE if DINING in pub else DINING)
+        deps = _split(D - 1.5, pub, lines=lines)
+    if deps is None:
+        return None
+    rooms = [(PORCH, 0.0, 0.0, a, 1.5)]
+    y = 1.5
+    for n, dd in zip(pub, deps):
+        rooms.append((n, 0.0, _r(y), a, dd))
+        y += dd
+    rooms.append((HALL, a, 1.5, h, _r(D - 1.5)))
+    y = 0.0
+    prefer = {}
+    for kind, dd in rows:
+        if kind == "bath":
+            if baths >= 2:
+                rooms.append((BATH, _r(xp), _r(y), _r(b / 2), dd))
+                rooms.append((BATH, _r(xp + b / 2), _r(y), _r(b - b / 2), dd))
+                prefer[len(rooms) - 1] = MASTER        # the outer bathroom belongs to the master bedroom
+            else:
+                rooms.append((BATH, _r(xp), _r(y), 2.0, dd))
+                rooms.append((STORE, _r(xp + 2.0), _r(y), _r(b - 2.0), dd))
+        else:
+            rooms.append((kind, _r(xp), _r(y), b, dd))
+        y += dd
+    return [rooms], prefer
+
+
+def _small(a, b, beds, d):
+    """The small house of the owner's pictures (15 Dec, 6 × 7 m, 2 bedrooms 1 bathroom, 37–56 ตร.ม.): no
+    hall — the bedrooms and the bathroom in one column open off the living room and the kitchen in the
+    other, the porch in front of the living room."""
+    rows = [(BED if k else MASTER, d) for k in range(beds)] + [(BATH, 2.0)]
+    D = _r(sum(dd for _n, dd in rows))
+    lines = list(itertools.accumulate(dd for _n, dd in rows))[:-1]
+    pub = [LIVING, KITCHEN] if D - 1.5 >= 5.0 - 1e-9 else [LIVING]
+    deps = _split(D - 1.5, pub, lines=[ln for ln in lines if ln > 1.5], first=1.1)
+    if deps is None:
+        return None
+    rooms, y = [], 0.0
+    for n, dd in rows:
+        rooms.append((n, 0.0, _r(y), b, dd))
+        y += dd
+    rooms.append((PORCH, b, 0.0, a, 1.5))
+    y = 1.5
+    for n, dd in zip(pub, deps):
+        rooms.append((n, b, _r(y), a, dd))
+        y += dd
+    return [rooms], {}
+
+
+def _one_storey_plans():
+    out = []
+    for a, b, beds, d, mir in itertools.product((3.0, 3.5, 4.0), (2.8, 3.0, 3.2), (1, 2), (3.0, 3.5),
+                                                (False, True)):
+        got = _small(a, b, beds, d)
+        if got:
+            out.append((_mirror(got[0]) if mir else got[0], got[1]))
+    for a, b, beds, baths, deep, extra, mir in itertools.product(
+            (3.5, 4.0, 4.5), (3.0, 3.5, 4.0), (1, 2, 3, 4), (1, 2), (0, 1, 2), (False, True), (False, True)):
+        if beds == 1 and baths == 2 or beds >= 3 and baths == 1 or beds == 1 and deep:
+            continue
+        got = _one(a, b, beds, baths, deep, extra)
+        if not got:
+            continue
+        floors, prefer = got
+        out.append((_mirror(floors) if mir else floors, prefer))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# two storeys
+# ---------------------------------------------------------------------------
+
+def _two_a(a, c, f, s, outer):
+    """The front bedroom with the hall and the stair behind it; upstairs the balcony, 3 bedrooms, 2 baths.
+    The living room ends on the hall's back wall (one column line across the house); ``outer`` puts the
+    stair on the outside wall and the bathroom beside the living room."""
+    D = _r(f + 1.5 + 3.0 + s)
+    xs, xb = (_r(a + c - 2.0), a) if outer else (a, _r(a + 2.0))
+    g = [(PORCH, 0.0, 0.0, a, 1.5), (LIVING, 0.0, 1.5, a, f), (KITCHEN, 0.0, _r(f + 1.5), a, _r(D - f - 1.5)),
+         (BED, a, 0.0, c, f), (HALL, a, f, c, 1.5), (STAIR, xs, _r(f + 1.5), 2.0, 3.0),
+         (BATH, xb, _r(f + 1.5), _r(c - 2.0), 3.0)]
+    prefer = {}
+    if s:
+        g.append((STORE, a, _r(f + 4.5), c, s))
+        prefer[(0, len(g) - 1)] = KITCHEN
+    u = [(PORCH, 0.0, 0.0, a, 1.5), (BED, 0.0, 1.5, _r(a - 1.5), f), (BATH, _r(a - 1.5), 1.5, 1.5, _r(f - 1.5)),
+         (BED, a, 0.0, c, f), (HALL, _r(a - 1.5), f, _r(c + 1.5), 1.5), (STAIR, xs, _r(f + 1.5), 2.0, 3.0),
+         (BATH, xb, _r(f + 1.5), _r(c - 2.0), 3.0), (MASTER, 0.0, _r(f + 1.5), a, _r(D - f - 1.5))]
+    if s:
+        u.append((STORE, a, _r(f + 4.5), c, s))
+        prefer[(1, len(u) - 1)] = MASTER
+    return [g, u], prefer
+
+
+def _two_b(a, D, L):
+    """The full-depth hall beside the living room, the stair at the front of the other column; upstairs the
+    master bedroom over the living room and 2 bedrooms."""
+    c, h = 3.0, 1.2
+    xr = _r(a + h)
+    r1 = L                                      # here L is the ground-floor bedroom's depth
+    L = 4.5                                     # the living room under the master bedroom (one wall line)
+    if D - 4.0 - r1 < 2.0 - 1e-9:
+        return None
+    g = [(PORCH, 0.0, 0.0, a, 1.5), (LIVING, 0.0, 1.5, a, L), (DINING, 0.0, _r(1.5 + L), a, _r(D - 1.5 - L)),
+         (HALL, a, 0.0, h, D), (STAIR, xr, 0.0, c, 2.0), (BATH, xr, 2.0, c, 2.0), (BED, xr, 4.0, c, r1),
+         (KITCHEN, xr, _r(4.0 + r1), c, _r(D - 4.0 - r1))]
+    M = 4.5
+    rest = _r(D - 1.5 - M)
+    half = _r((D - 4.0) / 2)
+    u = [(PORCH, 0.0, 0.0, a, 1.5), (MASTER, 0.0, 1.5, a, M), (BATH, 0.0, _r(1.5 + M), _r(a / 2), rest),
+         (STORE, _r(a / 2), _r(1.5 + M), _r(a - a / 2), rest), (HALL, a, 0.0, h, D), (STAIR, xr, 0.0, c, 2.0),
+         (BATH, xr, 2.0, c, 2.0), (BED, xr, 4.0, c, half), (BED, xr, _r(4.0 + half), c, _r(D - 4.0 - half))]
+    if any(max(w, d) > MAX_SIDE + 1e-6 for fl in (g, u) for n, _x, _y, w, d in fl if n != HALL):
+        return None
+    return [g, u], {(1, 2): MASTER}
+
+
+def _two_storey_plans():
+    out = []
+    for a, c, f, s, k, mir in itertools.product((4.0, 4.5), (3.5, 4.0), (3.0, 3.5, 4.0), (0.0, 1.5),
+                                                (False, True), (False, True)):
+        got = _two_a(a, c, f, s, k)
+        if got:
+            out.append((_mirror(got[0]) if mir else got[0], got[1]))
+    for a, D, L, mir in itertools.product((3.5, 4.0, 4.5), (9.0, 10.0), (3.0, 3.5), (False, True)):
+        got = _two_b(a, D, L)
+        if got:
+            out.append((_mirror(got[0]) if mir else got[0], got[1]))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# the catalogue
+# ---------------------------------------------------------------------------
+
+_CACHE = {}
+
+
+def catalog() -> dict:
+    """{code: entry} of all 1,600 houses; entry = name, floors, prefer, style, roof, family, storeys."""
+    if _CACHE:
+        return _CACHE
+    from core import wanic_house_gallery as G
+    plans = {1: _one_storey_plans(), 2: _two_storey_plans()}
+    for fam, (tname, roofs, styles) in FAMILIES.items():
+        for n in (1, 2):
+            rng = random.Random(f"wanic-{fam}-{n}")
+            pairs = [(i, st) for i in range(len(plans[n])) for st in styles]
+            rng.shuffle(pairs)
+            seen_plans = set()
+            pick = []
+            for i, st in pairs:                 # every plan once before any plan twice
+                if i not in seen_plans:
+                    seen_plans.add(i)
+                    pick.append((i, st))
+                if len(pick) == PER:
+                    break
+            for i, st in pairs:
+                if len(pick) == PER:
+                    break
+                if (i, st) not in pick:
+                    pick.append((i, st))
+            for k, (i, st) in enumerate(pick):
+                floors, prefer = plans[n][i]
+                code = f"{fam.upper()}-{n}-{k + 1:03d}"
+                roof = roofs[k % len(roofs)]
+                # a car port beside one house in three (the owner's pictures: «1 ที่จอดรถ», «2 จอดรถ»)
+                car = "2" if k % 7 == 3 else "1" if k % 3 == 1 else ""
+                e = dict(floors=floors, prefer=prefer, style=st, roof=roof, family=fam, storeys=n, carport=car)
+                sm = G.summary_of(e)
+                e["name"] = (f"{tname} {'ชั้นเดียว' if n == 1 else '2 ชั้น'} {sm['bed']} ห้องนอน {sm['bath']} ห้องน้ำ"
+                             + (f" จอดรถ {car} คัน" if car else "")
+                             + f" · {sm['W']:.2f} × {sm['D']:.2f} ม. · {sm['area']:.0f} ตร.ม.")
+                _CACHE[code] = e
+    return _CACHE
+
+
+def codes(family=None, storeys=None) -> list:
+    return [c for c, e in catalog().items()
+            if (family is None or e["family"] == family) and (storeys is None or e["storeys"] == storeys)]
+
+
+def family_of(code=None, roof=None) -> str:
+    """The roof family of a catalogue house, else of a roof (mini1–mini4 → minimal)."""
+    e = catalog().get(code or "")
+    if e:
+        return e["family"]
+    for fam, (_t, roofs, _s) in FAMILIES.items():
+        if roof in roofs:
+            return fam
+    return "hip"

@@ -784,6 +784,19 @@ def design(data, rounds: int = 8) -> dict:
             mk = line.split(" ", 1)[0]
             out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
         out["res"] = C.analyse(data)
+    # a pile cap just over its piles under the real loads (the columns resized after the caps were sized,
+    # 15 Dec: 1.001 on 2-storey sample houses) — the caps sized again on the loads as they now are
+    for _k in range(2):
+        bad = [m for m in failing(out["res"]) if m.group == "footing" and "เข็ม" in m.name]
+        if not bad:
+            break
+        lines = design_pile_footings(data, out["res"])
+        if not lines:
+            break
+        for line in lines:
+            mk = line.split(" ", 1)[0]
+            out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
+        out["res"] = C.analyse(data)
     if any(m.name.startswith(UPPER) for m in failing(out["res"])):
         _clear_upper(data)
         out["lines"] = [w for w in out["lines"] if not w.startswith(UPPER)]

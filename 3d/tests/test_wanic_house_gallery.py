@@ -96,7 +96,7 @@ def test_the_panel_builds_the_chosen_house_at_once(monkeypatch):
     from plugins.wanic_building import BuildingPanel
     from tests.test_wanic_building import _App
     panel = BuildingPanel(_App(Scene()))
-    assert panel.hg_sample.count() == len(G.SAMPLES) and panel.hg_style.count() == len(G.STYLES)
+    assert panel.hg_sample.count() == len(G.SAMPLES) + 200 and panel.hg_style.count() == len(G.STYLES)
     panel.hg_style.setCurrentIndex(panel.hg_style.findData("muji"))
     assert panel.hg_roof.currentData() == "gable"            # the style brings its roof
     panel.hg_roof.setCurrentIndex(panel.hg_roof.findData("hip"))
@@ -110,3 +110,123 @@ def test_the_panel_builds_the_chosen_house_at_once(monkeypatch):
     fx = [it for f in d["floors"] for it in f.get("fixtures") or []]
     assert len(fx) >= 10                                     # bathrooms, kitchen, beds … furnished
     assert d["floors"][0]["stairs"]
+
+
+# ---------------------------------------------------------------------------
+# the catalogue of 1,600 houses, the 3-D pictures of the four sides
+# ---------------------------------------------------------------------------
+
+from core import wanic_house_catalog as HC  # noqa: E402
+
+
+def test_the_catalogue_has_100_houses_of_each_roof_family_and_storeys():
+    c = HC.catalog()
+    assert len(c) == 8 * 2 * 100
+    for fam in HC.FAMILIES:
+        for n in (1, 2):
+            got = HC.codes(fam, n)
+            assert len(got) == 100 and all(c[k]["storeys"] == n and len(c[k]["floors"]) == n for k in got)
+            assert len({(str(c[k]["floors"]), c[k]["style"]) for k in got}) == 100     # 100 different houses
+    assert {c[k]["roof"] for k in HC.codes("minimal")} == {"mini1", "mini2", "mini3", "mini4"}
+
+
+def test_every_catalogue_house_is_complete_and_not_controlled_work_by_its_rooms():
+    for code, e in HC.catalog().items():
+        d = G.house_data(code)
+        assert G.check(d) == [], code
+        assert len(d["floors"]) <= 2 and float(d["settings"].get("floor_h", 3.0)) < 4.0
+        for f in d["floors"]:
+            for r in f["rooms"]:
+                if r["name"] != HC.HALL:                 # a hall has the room corners of both sides along it
+                    assert max(r["w"], r["d"]) <= HC.MAX_SIDE + 1e-6, (code, r)
+        if len(d["floors"]) == 2:
+            assert d["floors"][0]["stairs"]
+
+
+@pytest.mark.parametrize("fam", list(HC.FAMILIES))
+def test_a_house_of_each_family_designs_to_pass_and_is_not_controlled_work(fam):
+    from core import wanic_calc_plans as CP
+    for n in (1, 2):
+        code = HC.codes(fam, n)[(len(fam) * 7 + n) % 100]
+        d, rep = G.designed_house(code)
+        assert not rep["error"] and not rep["failing"], (code, [m.name for m in rep["failing"]])
+        cw = CP.control_work(d, rep["res"])
+        assert not cw["controlled"], (code, cw["why"])
+
+
+def test_four_sides_are_rendered_and_kept(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_RENDER_CACHE", str(tmp_path))
+    from core import wanic_house_render as R
+    d = G.house_data("SHED-1-001")
+    got = R.cached("SHED-1-001", d, (160, 110), sides=True)
+    assert [n for n, _i in got] == ["ด้านหน้า", "ด้านขวา", "ด้านหลัง", "ด้านซ้าย"]
+    for _n, img in got:
+        assert img.width() == 160 and not img.isNull()
+        sky, lawn = img.pixelColor(80, 2), img.pixelColor(80, 108)
+        assert sky.blue() > sky.red() and lawn.green() > lawn.red()
+    assert got[0][1] != got[2][1]                            # the front is not the back
+    assert len(list(tmp_path.iterdir())) == 4
+    again = R.cached("SHED-1-001", d, (160, 110), sides=True)     # from the folder this time
+    assert again[1][1].size() == got[1][1].size()
+
+
+def test_the_panel_shows_the_four_sides_and_the_picker_pages(tmp_path, monkeypatch):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    monkeypatch.setenv("WANIC_RENDER_SYNC", "1")
+    from core import wanic_house_render as R
+    calls = []
+
+    def fake(code, data, size=(480, 320), sides=False):
+        calls.append(code)
+        img = QImage(size[0], size[1], QImage.Format_ARGB32)
+        img.fill(0xFF6699CC)
+        return [(n, img) for n, _a in R.SIDES] if sides else img
+    monkeypatch.setattr(R, "cached", fake)
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel, HousePicker
+    from tests.test_wanic_building import _App
+    panel = BuildingPanel(_App(Scene()))
+    panel.choose_house("THAI-2-007")
+    assert panel.hg_sample.currentData() == "THAI-2-007" and panel.hg_roof.currentData() == "thai"
+    assert panel.hg_style.currentData() == HC.catalog()["THAI-2-007"]["style"]
+    assert len(panel._hg_views) == 4 and all(b.isEnabled() for b in panel.hg_side_b)
+    panel._house_side(2)
+    assert panel.hg_side_b[2].isChecked() and not panel.hg_side_b[0].isChecked()
+    panel.hg_floors.setCurrentIndex(panel.hg_floors.findData(1))
+    assert all(c[0] == "H" and c in ("H1", "H2") or c.startswith("THAI-1-")
+               for c in (panel.hg_sample.itemData(i) for i in range(panel.hg_sample.count())))
+    panel.hg_car.setCurrentIndex(panel.hg_car.findData("2"))
+    panel.hg_mirror.setChecked(True)
+    d0 = G.house_data("THAI-2-007")
+    d1 = G.house_data("THAI-2-007", **panel._house_extra())
+    assert d1["settings"]["carport"] == "2"
+    W = max(r["x"] + r["w"] for r in d0["floors"][0]["rooms"])
+    assert sorted(round(W - r["x"] - r["w"], 2) for r in d0["floors"][0]["rooms"]) == \
+        sorted(round(r["x"], 2) for r in d1["floors"][0]["rooms"])        # the plan left for right
+    assert G.check(d1) == []
+    sheet = panel.house_sheet(show=False)
+    assert sheet.width() == 1400 and not sheet.isNull()
+    dlg = HousePicker(panel, "modern", "thai", "THAI-2-007")
+    assert dlg.fam.currentData() == "thai" and dlg.storeys.currentData() == 2
+    assert dlg.page_l.text().startswith("หน้า 1/9") and len(dlg.buttons) == 12
+    dlg._go(1)
+    assert "THAI-2-013" in dlg.buttons and dlg.page_l.text().startswith("หน้า 2/9")
+    dlg.fam.setCurrentIndex(dlg.fam.findData("minimal"))
+    assert all(c.startswith("MINIMAL-2-") for c in dlg.buttons)
+    dlg._pick("MINIMAL-2-003")
+    panel.choose_house(dlg.code)
+    assert panel.hg_roof.currentData() == HC.catalog()["MINIMAL-2-003"]["roof"]
+
+
+def test_the_rough_budget_follows_the_area_like_the_owners_pictures():
+    from core import wanic_house_render as R
+    small = [c for c in HC.codes("gable", 1) if HC.catalog()[c]["carport"] == ""
+             and G.summary(c)["area"] < 50][0]
+    d = G.house_data(small)
+    b = R.budget(d)
+    assert 400_000 < b < 900_000                      # 0.6–0.7 ลบ. for 42–48 ตร.ม. in the owner's pictures
