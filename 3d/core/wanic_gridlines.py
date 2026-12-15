@@ -22,7 +22,6 @@ Z = 0.03            # over the ground
 #: and white again in a letter's counter — side by side, never stacked: stacked faces fought on some
 #: graphics cards and the letters vanished under the white (owner, 9–10 Dec: the bubbles showed blank)
 LIFT_PAPER, LIFT_TEXT = 0.0, 0.0
-TEXT_H = 0.18
 DIM_H = 0.22
 INK = (0.12, 0.30, 0.62)
 PAPER = (0.98, 0.98, 0.96)
@@ -53,37 +52,96 @@ def _mm(d):
     return f"{round(d * 1000):d}"
 
 
-def _glyphs(text, cx, cy, z, h):
-    """The text's outlines lying flat, centred on (cx, cy): [(outer, [holes])] per glyph face."""
-    from PySide6.QtGui import QVector3D as V
+#: The grid's own 5 × 7 dot font (review 15 Dec: on the owner's Windows the bubbles and the spacings showed
+#: blank — the names came from the system font through Qt, and nothing came back there). Every letter is
+#: rows of cells: the white disc holds ONE square hole the size of the name, and that square is tiled with
+#: ink and white cells side by side — one flat layer, no face on another, no font needed.
+FONT5x7 = {
+    "0": ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
+    "1": ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
+    "2": ("01110", "10001", "00001", "00010", "00100", "01000", "11111"),
+    "3": ("11111", "00010", "00100", "00010", "00001", "10001", "01110"),
+    "4": ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
+    "5": ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
+    "6": ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
+    "7": ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
+    "8": ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
+    "9": ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
+    "A": ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "B": ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
+    "C": ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
+    "D": ("11100", "10010", "10001", "10001", "10001", "10010", "11100"),
+    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "F": ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
+    "G": ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
+    "H": ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
+    "I": ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
+    "J": ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
+    "K": ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+    "N": ("10001", "10001", "11001", "10101", "10011", "10001", "10001"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "P": ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
+    "Q": ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
+    "R": ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
+    "S": ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
+    "T": ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
+    "U": ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "V": ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
+    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
+    "X": ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
+    "Y": ("10001", "10001", "10001", "01010", "00100", "00100", "00100"),
+    "Z": ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
+    "-": ("00000", "00000", "00000", "11111", "00000", "00000", "00000"),
+    ".": ("00000", "00000", "00000", "00000", "00000", "01100", "01100"),
+    " ": ("00000",) * 7,
+}
 
-    from core.text3d import build_text_mesh
-    tm = build_text_mesh(text, "", True, False, h, 0.0)
-    if not tm.faces:
-        return []
-    vs = [v.position for f in tm.faces for v in f.loop]
-    x0, x1 = min(p.x() for p in vs), max(p.x() for p in vs)
-    z0_, z1_ = min(p.z() for p in vs), max(p.z() for p in vs)
-    ox, oy = cx - (x0 + x1) / 2, cy - (z0_ + z1_) / 2
+
+def _cells(text):
+    """The name as 7 rows of 0/1 (top row first), one empty column between letters."""
+    rows = [""] * 7
+    for k, ch in enumerate(str(text).upper()):
+        g = FONT5x7.get(ch, FONT5x7["-"])
+        for r in range(7):
+            rows[r] += ("0" if k else "") + g[r]
+    return rows
+
+
+def _runs(text, cx, cy, h, both=False):
+    """Rectangles (x0, y0, x1, y1, ink) tiling the name's box, centred on (cx, cy), letters ``h`` tall:
+    a row's cells of one colour merged into one strip; ``both`` keeps the white strips too."""
+    rows = _cells(text)
+    p = h / 7.0
+    w = len(rows[0]) * p
+    x_0, y_top = cx - w / 2, cy + h / 2
     out = []
-    for f in tm.faces:
-        outer = _up([V(p.x() + ox, p.z() + oy, z) for p in f.vertices])
-        holes = [_up([V(p.x() + ox, p.z() + oy, z) for p in h_]) for h_ in (f.holes if f.hole_loops else [])]
-        out.append((outer, holes))
+    for r, row in enumerate(rows):
+        y1 = y_top - r * p
+        c = 0
+        while c < len(row):
+            c1 = c
+            while c1 < len(row) and row[c1] == row[c]:
+                c1 += 1
+            if row[c] == "1" or both:
+                out.append((x_0 + c * p, y1 - p, x_0 + c1 * p, y1, row[c] == "1"))
+            c = c1
     return out
 
 
+def _rect(mesh, x0, y0, x1, y1, z, attrs):
+    from PySide6.QtGui import QVector3D as V
+    f = mesh.add_face([V(x0, y0, z), V(x1, y0, z), V(x1, y1, z), V(x0, y1, z)])
+    if f is not None:
+        f.attrs.update(attrs)
+
+
 def _text(mesh, text, cx, cy, z, h, attrs, fill=None):
-    """Flat text lying on the ground, centred on (cx, cy), read from the front; with ``fill`` (attrs)
-    the counters of the letters (the hole of «A», «4», «0» …) are filled with it, side by side."""
-    for outer, holes in _glyphs(text, cx, cy, z, h):
-        nf = mesh.add_face(outer, holes or None)
-        if nf is not None:
-            nf.attrs.update(attrs)
-        for h_ in (holes if fill else []):
-            pf = mesh.add_face(h_)
-            if pf is not None:
-                pf.attrs.update(fill)
+    """Flat text lying on the ground, centred on (cx, cy), read from the front, in the grid's dot font
+    (``fill``: the white cells too, side by side)."""
+    for x0, y0, x1, y1, ink_ in _runs(text, cx, cy, h, both=bool(fill)):
+        _rect(mesh, x0, y0, x1, y1, z, attrs if ink_ else fill)
 
 
 def _disc(mesh, cx, cy, z, r, attrs, n=28):
@@ -106,23 +164,19 @@ def _bubble(mesh, cx, cy, z, name, ink, paper):
     f = mesh.add_face(outer, [inner[::-1]])
     if f is not None:
         f.attrs.update(ink)
-    h = TEXT_H if len(name) == 1 else TEXT_H * 0.72
-    gl = _glyphs(name, cx, cy, z, h)
-    room = (R - RING) * 0.90                     # the name stays inside the white, clear of the ring
-    far = max((math.hypot(v.x() - cx, v.y() - cy) for o, _h in gl for v in o), default=0.0)
-    if far > room:
-        gl = _glyphs(name, cx, cy, z, h * room / far)
-    f = mesh.add_face(inner, [o[::-1] for o, _h in gl] or None)
+    rows = _cells(name)
+    nc = len(rows[0])
+    room = (R - RING) * 0.92                     # the name's box stays inside the white, clear of the ring
+    p = room / math.hypot(nc / 2, 3.5)
+    h = 7 * p
+    w = nc * p
+    box = [(cx - w / 2, cy - h / 2), (cx + w / 2, cy - h / 2), (cx + w / 2, cy + h / 2), (cx - w / 2, cy + h / 2)]
+    from PySide6.QtGui import QVector3D as V
+    f = mesh.add_face(inner, [[V(x, y, z) for x, y in box][::-1]])
     if f is not None:
         f.attrs.update(paper)
-    for o, holes in gl:
-        nf = mesh.add_face(o, [h_[::-1] for h_ in holes] or None)
-        if nf is not None:
-            nf.attrs.update(ink)
-        for h_ in holes:
-            pf = mesh.add_face(h_)
-            if pf is not None:
-                pf.attrs.update(paper)
+    for x0, y0, x1, y1, ink_ in _runs(name, cx, cy, h, both=True):
+        _rect(mesh, x0, y0, x1, y1, z, ink if ink_ else paper)
 
 
 def _strip(mesh, a, b, z, w, attrs):

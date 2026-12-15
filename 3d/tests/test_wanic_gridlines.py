@@ -3,6 +3,8 @@
 import math
 import os
 
+import pytest
+
 os.environ.setdefault("WANIC_OFFLINE", "1")
 
 from core import wanic_building as B
@@ -65,3 +67,25 @@ def test_grid_distances_are_in_millimetres():
     """Owner 10 Dec: «เปลี่ยนระยะจากเมตรเป็นมิลลิเมตร» — 3.00 m reads 3000, 1.5 m reads 1500."""
     from core import wanic_gridlines as G
     assert G._mm(3.0) == "3000" and G._mm(1.5) == "1500" and G._mm(4.875) == "4875"
+
+
+def test_names_and_spacings_need_no_system_font(monkeypatch):
+    """Owner 15 Dec «ยังไม่มีตัวอักษร ตัวเลขกำกับ»: on Windows the bubbles and the spacings came out blank
+    (the system font gave no outlines). The grid now writes its own 5 × 7 dot font — it shows even when
+    the font engine returns nothing."""
+    import core.text3d as T
+    from core.mesh import Mesh
+    monkeypatch.setattr(T, "build_text_mesh", lambda *a, **k: Mesh())
+    m = Mesh()
+    GL._bubble(m, 0.0, 0.0, 0.0, "A", {"k": "ink"}, {"k": "paper"})
+    ink = [f for f in m.faces if f.attrs.get("k") == "ink"]
+    assert len(ink) > 5                                        # the ring + the cells of «A»
+    d = MN.set_data("D24")
+    dims = [g for g in GL.members(d) if g.name == "ระยะเส้นกริด"][0]
+    assert len(dims.mesh.faces) > 60                           # lines, dots and the digits of every spacing
+    # the cells tile the name's box exactly once: ink + white = the box
+    m = Mesh()
+    GL._text(m, "3000", 0.0, 0.0, 0.0, 0.22, {"k": "ink"}, fill={"k": "paper"})
+    area = sum(abs(f.loop[2].position.x() - f.loop[0].position.x()) * abs(f.loop[2].position.y() - f.loop[0].position.y())
+               for f in m.faces)
+    assert area == pytest.approx((0.22 / 7 * 23) * 0.22)
