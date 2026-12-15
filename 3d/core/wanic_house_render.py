@@ -485,7 +485,7 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
              ("ห้อง", f"{sx['bed']} นอน {sx['bath']} น้ำ" + (f"\nจอดรถ {car} คัน" if car in ("1", "2", "3") else "")
               + f"\nพื้นที่ {sx['area']:.0f} ตร.ม."),
              ("งบก่อสร้างโดยประมาณ", f"{_money(budget(data))}\n(ราคาจริงดู BOQ)"),
-             ("สไตล์ / หลังคา", f"{st['name'].split(' (')[0]}\n{G.ROOFS.get(s.get('roof'), s.get('roof'))[:22]}")]
+             ("สไตล์ / หลังคา", f"{st['name'].split(' (')[0]}\n{G.ROOFS.get(s.get('roof'), s.get('roof')).split(' (')[0]}")]
     bw = (W - 2 * m - gap * (len(boxes) - 1)) / len(boxes)
     for k, (head, body) in enumerate(boxes):
         r = QRectF(m + k * (bw + gap), top + 6, bw, H - top - m - 6)
