@@ -193,3 +193,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 14 Dec (6): smaller upper-storey columns (CU1, assign «C:k») chosen by auto-design when every member still passes; S-08 shows the floor ranges and the crank/dowel note.
 - 14 Dec (7): footing pages in the AFES format of the real set; punching by ACI 11-33/34/35 with b0 clipped at the footing edges; pile punching shear; mesh checked in X and Y.
 - 14 Dec (8): DPT sets compared again: added the precast-slab bearing sheet (S-13/S-14 cases) and the porch entry-step detail (ST.1/ST.2).
+- 15 Dec: full test suite run; 25 failures all pre-existing (24 environment-only). Fixed the real one: the fix proposal for a footing showed only its new bars, not that it was made larger.

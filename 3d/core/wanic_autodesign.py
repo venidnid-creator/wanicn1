@@ -775,6 +775,21 @@ def design(data, rounds: int = 8) -> dict:
     return out
 
 
+BARS_SEP = " · เหล็ก "
+
+
+def _footing_word(words: dict, line: str) -> None:
+    """The bars line of a footing mark kept WITH its size line, never in place of it: the
+    owner reads «F1 กว้าง 1.60 × 1.60 หนา 0.35 · เหล็ก DB12@0.145 …», not only the bars of a
+    footing that was also made larger."""
+    mk = line.split(" ", 1)[0]
+    prev = words.get(mk, "")
+    if "ฐานราก): กว้าง" in prev or "ฐานรากบนเสาเข็ม): เข็ม" in prev:
+        words[mk] = prev.split(BARS_SEP, 1)[0] + BARS_SEP + line.split(": ", 1)[-1]
+    else:
+        words[mk] = line
+
+
 def _design(data, rounds: int = 8) -> dict:
     from core import wanic_advice as AD
     from core import wanic_building as B
@@ -788,7 +803,7 @@ def _design(data, rounds: int = 8) -> dict:
         for line in design_footings(data, res) + design_columns(data, C.analyse(data)) + fire_sizes(data):
             words[line.split(" ", 1)[0]] = line
         for line in footing_bars(data, C.analyse(data)):
-            words[line.split(" ", 1)[0]] = line
+            _footing_word(words, line)
         for line in AD.apply_mark_fixes(data, rounds=3):
             mk = line.split(" ", 1)[0]
             if mk not in words or not mk.startswith(("F", "C", "PC")):
@@ -837,7 +852,7 @@ def _design(data, rounds: int = 8) -> dict:
         for line in design_pile_footings(data, res):
             words[line.split(" ", 1)[0]] = line
         for line in footing_bars(data, C.analyse(data)):
-            words[line.split(" ", 1)[0]] = line
+            _footing_word(words, line)
         res = C.analyse(data)
     bad0 = {m.name.split(" ", 1)[-1] for m in failing(C.analyse(data))}
     for line in upper_columns(data):
