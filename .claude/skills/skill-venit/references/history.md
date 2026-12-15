@@ -198,3 +198,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 15 Dec: owner decided exports warn only while items fail (not blocked); calc book stays blocked.
 - 15 Dec: fire law updated to กฎกระทรวง 2563 (repeals 47/2540): exit-sign letters 100 mm, buildings of ข้อ 5, extinguisher rule. PCA 1984 cancelled by the owner.
 - 15 Dec: title block redesigned (licence numbers, drawn by, revision table, owner and office addresses, copyright) with its own input window.
+- 15 Dec: furniture kept inside the room walls in the 3-D model; carport question no longer crashes on «ไม่ต้องการ»; Rb question closed (fy RB already in the dialog).

@@ -135,3 +135,33 @@ def test_title_block_prints_licences_drawn_by_revision_and_addresses():
     for w in ("เลขทะเบียน สย. 999", "นาย ข", "เขียนแบบ", "นาย ค", "แก้ไขครั้งที่", "แก้ไขตามความเห็น",
               "1 หมู่ 2 จ.ภูเก็ต", "โทร. 0", "ลิขสิทธิ์"):
         assert w in texts, w
+
+
+def test_furniture_stays_inside_the_room_walls_in_the_model():
+    """Owner 15 Dec: a wardrobe stuck out through the wall — every piece is slid back inside."""
+    from core import wanic_building as B, wanic_rc as R
+    d = B.default_data(); R.apply_grid(d, [3.0, 3.0], [3.0], 1)
+    f = d["floors"][0]
+    f["rooms"] = [dict(id="r1", name="ห้องนอน 1", x=0, y=0, w=3, d=3),
+                  dict(id="r2", name="ห้องนอน 2", x=3, y=0, w=3, d=3)]
+    f["fixtures"] = [{"id": "x1", "type": "WR", "x": 0.05, "y": 1.5, "dir": 1},
+                     {"id": "x2", "type": "WR", "x": 2.9, "y": 1.5, "dir": 1},
+                     {"id": "x3", "type": "WR", "x": 1.5, "y": 2.95, "dir": 0}]
+    E = B.elements(d)
+    rm = f["rooms"][0]
+    ix0, iy0, ix1, iy1 = B.room_inner(E, rm, 0)
+    got = [e for e in E["fixtures"] if e["fx"]["id"] in ("x1", "x2", "x3")]
+    assert len(got) == 3
+    for e in got:
+        x0, y0, x1, y1 = B._fixture_box(e["fx"])[:4]
+        assert ix0 - 1e-6 <= x0 and x1 <= ix1 + 1e-6 and iy0 - 1e-6 <= y0 and y1 <= iy1 + 1e-6
+    assert f["fixtures"][0]["x"] == 0.05            # the document is not changed
+
+
+def test_carport_question_reads_the_clicked_button_before_it_is_deleted():
+    import inspect
+    from plugins import wanic_building as P
+    src = inspect.getsource(P)
+    i = src.index("def _ask_carport")
+    body = src[i:i + 4000]
+    assert "buttonClicked.connect" in body and "clickedButton()" not in body

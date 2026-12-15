@@ -962,9 +962,44 @@ def elements(data) -> dict:
         # จุดไฟฟ้าที่วางเอง (owner, 3 Dec — from the PDF's plans): lights, switches, sockets, ACs, the consumer unit
         for el in f.get("elec") or []:
             E.setdefault("elec", []).append({"floor": k, "el": el})
+    E["fixtures"] = fit_fixtures_in_rooms(E)
     from core import wanic_free as FR
     E["free"] = FR.free_of(data)
     return E
+
+
+def fit_fixtures_in_rooms(E) -> list:
+    """Every piece of furniture inside its room's plastered wall faces (owner, 15 Dec: «ตอนขึ้นโมเดล
+    ยังมีส่วนที่ล้ำออกมาอยู่ ช่วยปรับให้อยู่ในห้องไม่ล้ำผนัง»): a piece whose footprint crosses a wall —
+    left there when the room was moved or made smaller — is slid back in; one that no longer fits the
+    room is not shown. Sanitary ware keeps its own bathroom layout. The document is not changed."""
+    from core import wanic_catalog as CAT
+    out = []
+    for e in E.get("fixtures") or []:
+        fx = e["fx"]
+        if fx.get("type") not in CAT.FURNITURE:
+            out.append(e)
+            continue
+        k = e["floor"]
+        rooms = E["floors"][k]["rooms"] if k < len(E["floors"]) else []
+        x, y = float(fx.get("x", 0.0)), float(fx.get("y", 0.0))
+        rm = next((r for r in rooms if CAT.holds_fixtures(r.get("name")) and
+                   float(r["x"]) - 1e-6 <= x <= float(r["x"]) + float(r["w"]) + 1e-6 and
+                   float(r["y"]) - 1e-6 <= y <= float(r["y"]) + float(r["d"]) + 1e-6), None)
+        fb = _fixture_box(fx)
+        if rm is None or fb is None:
+            out.append(e)
+            continue
+        ix0, iy0, ix1, iy1 = room_inner(E, rm, k)
+        bw, bd = fb[2] - fb[0], fb[3] - fb[1]
+        if bw > ix1 - ix0 + 1e-6 or bd > iy1 - iy0 + 1e-6:
+            continue                                  # too big for the room: not shown
+        nx = min(max(x, ix0 + bw / 2), ix1 - bw / 2)
+        ny = min(max(y, iy0 + bd / 2), iy1 - bd / 2)
+        if abs(nx - x) > 1e-6 or abs(ny - y) > 1e-6:
+            e = dict(e, fx=dict(fx, x=round(nx, 4), y=round(ny, 4)))
+        out.append(e)
+    return out
 
 
 #: ฐานราก (owner, 27 Nov): «ให้ผู้ใช้เลือก ใช้ฐานรากที่ขยายโตขึ้น หรือใช้เสาเข็ม» — auto (owner, 30 Nov):

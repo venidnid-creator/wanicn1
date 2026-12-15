@@ -7391,14 +7391,14 @@ class BuildingPanel(QWidget):
         no = box.addButton("ไม่ต้องการ", QMessageBox.RejectRole)
         box.setDefaultButton(no)
         picked = {"ans": "none"}                # the owner, 8 Dec «เลือกที่จอดรถ 1 คัน ไม่แสดงผล»: the answer
+        by_text = {"1 คัน": "1", "2 คัน": "2", "3 คัน": "3", "ไม่ต้องการ": "none"}
         for b_, v_ in ((b1, "1"), (b2, "2"), (b3, "3"), (no, "none")):   # is kept from the click itself,
             b_.clicked.connect(lambda _=False, v=v_: picked.__setitem__("ans", v))  # not looked up after
+        # the owner, 15 Dec: «ไม่ต้องการ» (RejectRole) — Qt deletes the buttons once the box closes, so nothing
+        # is read from them after exec() (that raised «Internal C++ object … already deleted»)
+        box.buttonClicked.connect(lambda b: picked.__setitem__("ans", by_text.get(b.text(), picked["ans"])))
         box.exec()
         ans = picked["ans"]
-        cl = box.clickedButton()
-        for b_, v_ in ((b1, "1"), (b2, "2"), (b3, "3")):
-            if ans == "none" and cl is not None and cl.text() == b_.text():
-                ans = v_
         d.setdefault("settings", {})["carport"] = ans
         self._write(d)
         cb = getattr(self, "combos", {}).get("carport")
