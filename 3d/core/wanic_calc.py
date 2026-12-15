@@ -2746,6 +2746,7 @@ def _analyse(data) -> dict:
         pass
     walls = E["walls"]
     beams_out = {}
+    beam_runs = []
     user_loads = list(B.beam_loads(data))
     # คานอิสระวางบนคานหลัก (the owner): an end of a free beam that rests on a
     # main beam (not on a column) hands its reaction to that main beam as a
@@ -3070,6 +3071,10 @@ def _analyse(data) -> dict:
                           qty_unit="กก. ต่อเมตรของคาน"))
         out[-1].strength = r_str
         beams_out[name] = res
+        # the run as the frame-line analysis takes it (ไม้ขาว pp. 8–46): its segments and their loads
+        beam_runs.append({"name": name, "level": level, "axis": axis, "line": c, "mark": mark,
+                          "ground": bool(segs[0].get("ground")),
+                          "segs": [(_along(e, axis), sp_) for e, sp_ in zip(segs, spans)]})
         # reactions to the columns at the supports
         x = 0.0
         ends = []
@@ -3518,7 +3523,7 @@ def _analyse(data) -> dict:
                 m.diagram.reserve = m.reserve_text()
             except (AttributeError, TypeError):
                 pass
-    return {"members": out, "basis": b_, "col_frame": col_frame, "beams": beams_out, "columns": cols_out, "cards": cards,
+    return {"members": out, "basis": b_, "col_frame": col_frame, "beams": beams_out, "beam_runs": beam_runs, "columns": cols_out, "cards": cards,
             "wall_on_slab": wall_slab_key,
             "stairs": stairs,
             "levels": levels}

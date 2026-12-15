@@ -200,3 +200,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 15 Dec: title block redesigned (licence numbers, drawn by, revision table, owner and office addresses, copyright) with its own input window.
 - 15 Dec: furniture kept inside the room walls in the 3-D model; carport question no longer crashes on «ไม่ต้องการ»; Rb question closed (fy RB already in the dialog).
 - 15 Dec: design defaults made automatic — use of the building read from room names, last values remembered for the next project.
+- 15 Dec: ไม้ขาว set checked page by page (112 pp.); errors in it listed for the owner; the plane-frame analysis per grid line (U1–U6 deflection/reaction/shear/moment/axial) added to the calc book.

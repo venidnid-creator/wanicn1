@@ -1546,6 +1546,12 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     basis_page(bk, b_)
     combos_page(bk)
     load_path_page(bk, res_all)
+    # โครงข้อแข็งตามแนวกริด (owner 15 Dec, the ไม้ขาว set pp. 8–46): every grid line as a plane frame
+    try:
+        from core import wanic_frame_line as FL
+        FL.pages(bk, data, res_all)
+    except Exception:                                # noqa: BLE001 - the rest of the book still prints
+        pass
     loads_page(bk, b_, data)
     standards_page(bk, data)
     # 0 the key plans of every floor, the footing plan and the controlled-work check (course review 9 Dec)
