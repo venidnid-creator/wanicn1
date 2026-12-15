@@ -4540,6 +4540,51 @@ class _LotPreview(QWidget):
                                    f"จากหมุดต้น {self.lot.get('set_left', 0):.2f} ม.")
 
 
+class SignersDialog(QDialog):
+    """หัวกระดาษ: each architect/engineer's name and licence number (เลขทะเบียน), who drew the set,
+    the owner's and the office's address, and the revision — what the title block prints."""
+
+    KEYS = ("signers", "licences", "drawn_by", "owner_addr", "office_addr", "revision", "rev_note")
+
+    def __init__(self, cur, parent=None):
+        super().__init__(parent)
+        from core import wanic_drawings as D
+        self.setWindowTitle("หัวกระดาษแบบ — ผู้ลงนามและเลขทะเบียน")
+        cur = dict(cur or {})
+        f = QFormLayout(self)
+        self.rows = {}
+        for l1, l2, who in D.SIGN_ROLES:
+            key = l1 + l2
+            n = QLineEdit(str((cur.get("signers") or {}).get(key, "")))
+            n.setPlaceholderText(f"ชื่อ{who}")
+            lic = QLineEdit(str((cur.get("licences") or {}).get(key, "")))
+            lic.setPlaceholderText("เลขทะเบียน เช่น ภ-สถ. 12345 / สย. 12345")
+            row = QHBoxLayout()
+            row.addWidget(n, 3)
+            row.addWidget(lic, 2)
+            f.addRow(f"{l1}{l2}", row)
+            self.rows[key] = (n, lic)
+        self.edits = {}
+        for key, th, default in (("drawn_by", "ผู้เขียนแบบ", D.NAME),
+                                 ("owner_addr", "ที่อยู่เจ้าของอาคาร", ""),
+                                 ("office_addr", "ที่อยู่ / โทร. สำนักงาน", ""),
+                                 ("revision", "แก้ไขครั้งที่", ""),
+                                 ("rev_note", "รายการแก้ไข", "")):
+            e = QLineEdit(str(cur.get(key) or default))
+            self.edits[key] = e
+            f.addRow(th, e)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def result(self) -> dict:
+        out = {"signers": {k: n.text().strip() for k, (n, _l) in self.rows.items() if n.text().strip()},
+               "licences": {k: l_.text().strip() for k, (_n, l_) in self.rows.items() if l_.text().strip()}}
+        out.update({k: e.text().strip() for k, e in self.edits.items()})
+        return {k: v for k, v in out.items() if v not in ("", {})}
+
+
 class DrawingDialog(QDialog):
     """Project data for the title block, the sheet families, PDF / DXF."""
 
@@ -4569,6 +4614,12 @@ class DrawingDialog(QDialog):
             e = QLineEdit(str(info.get(key) or default))
             self.fields[key] = e
             f.addRow(th, e)
+        # หัวกระดาษ (owner 15 Dec «Title block คุณออกแบบมาได้เลย»): signers + licence numbers, drawn by,
+        # addresses, revision — in a window of their own so this one stays short
+        self._sign = {k: info.get(k) for k in SignersDialog.KEYS if info.get(k) not in (None, "", {})}
+        self.sign_btn = QPushButton("✎ ผู้ลงนาม · เลขทะเบียน · ผู้เขียนแบบ · ที่อยู่ · แก้ไขครั้งที่…")
+        self.sign_btn.clicked.connect(self._edit_sign)
+        f.addRow("หัวกระดาษ (Title block)", self.sign_btn)
         self.setback = _spin(0.5, 20.0, float(info.get("setback") or 3.0), 0.5)
         f.addRow("ระยะร่นรอบอาคาร (ผังบริเวณ)", self.setback)
         # ที่ดินตามโฉนด (owner, 1–2 Dec «ผังบริเวณ»): its own window — pegs, sides, or the deed's area
@@ -4690,8 +4741,14 @@ class DrawingDialog(QDialog):
             self._site = dlg.result_lot()
             self._site_label()
 
+    def _edit_sign(self):
+        dlg = SignersDialog(self._sign, self)
+        if dlg.exec() == QDialog.Accepted:
+            self._sign = dlg.result()
+
     def info(self) -> dict:
         i = {k: e.text().strip() for k, e in self.fields.items()}
+        i.update(self._sign or {})
         i["setback"] = self.setback.value()
         i["takeoff_pages"] = bool(getattr(self.panel, "_takeoff_pages", False))
         i["site_lot"] = self._site or None

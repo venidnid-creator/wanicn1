@@ -191,6 +191,8 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
     sh.text((cx, y + 18.5), info.get("office") or "WANICNSURVEY", 3.2,
             "center", "title", True)
     sh.text((cx, y + 11.5), "แบบก่อสร้าง", 3.0, "center", "title")
+    for i, ln in enumerate(_wrap(str(info.get("office_addr") or ""), 40)[:2]):   # ที่อยู่ / โทร (A01)
+        sh.text((cx, y + 6.0 - i * 2.6), ln, 1.6, "center", "title")
     band(18)
     sh.text((x0 + 2, y + 14), "โครงการ", 2.0, "left", "title")
     proj = info.get("project") or "อาคาร"
@@ -202,17 +204,43 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
     sh.text((x0 + 14, y + 5.5), (info.get("location") or "")[:30], 2.2,
             "left", "title")
     for l1, l2, who in (roles or SIGN_ROLES):
-        band(11)
-        sh.line((x0 + 22, y), (x0 + 22, y + 11), "title", 0.18)
-        sh.text((x0 + 2, y + 7), l1, 2.0, "left", "title")
+        # a cell to sign in, the signer's name and «เลขทะเบียน» under the line (A01 set; the permit drawings
+        # carry the name and licence number of each architect/engineer)
+        band(13)
+        sh.line((x0 + 22, y), (x0 + 22, y + 13), "title", 0.18)
+        sh.text((x0 + 2, y + 8.5), l1, 2.0, "left", "title")
         # a long second line (โครงสร้าง/ระบายน้ำ) is set smaller to stay in its cell
-        sh.text((x0 + 2, y + 2.8), l2, 2.0 if len(l2) <= 12 else 1.6, "left", "title")
+        sh.text((x0 + 2, y + 4.3), l2, 2.0 if len(l2) <= 12 else 1.6, "left", "title")
         # จ39: a line to sign on, its title at the end of it
-        sh.line((x0 + 25, y + 3.0), (x1 - 3 - len(who) * 1.8 * 0.62 - 1.5, y + 3.0), "title", 0.13, True)
-        sh.text((x1 - 2, y + 2.4), who, 1.8, "right", "title")
+        sh.line((x0 + 25, y + 5.0), (x1 - 3 - len(who) * 1.8 * 0.62 - 1.5, y + 5.0), "title", 0.13, True)
+        sh.text((x1 - 2, y + 4.4), who, 1.8, "right", "title")
         name = (info.get("signers") or {}).get(l1 + l2, "")
         if name:
-            sh.text((x0 + 24, y + 6), name, 2.0, "left", "title")
+            sh.text((x0 + 24, y + 8.0), name[:26], 2.0, "left", "title")
+        lic = (info.get("licences") or {}).get(l1 + l2, "")
+        sh.text((x0 + 24, y + 1.3), "เลขทะเบียน " + (lic or "……………………"), 1.6, "left", "title")
+    band(7)                                            # เขียนแบบ (A01)
+    sh.text((x0 + 2, y + 2.2), "เขียนแบบ", 2.0, "left", "title")
+    sh.text((x0 + 18, y + 2.2), str(info.get("drawn_by") or NAME)[:30], 2.0, "left", "title")
+    # แก้ไขครั้งที่ (A01, and the calc book's revision table): the latest two
+    band(15)
+    revs = list(info.get("revisions") or [])
+    if not revs and str(info.get("rev_note") or "").strip():
+        revs = [(str(info.get("revision") or "1"), info.get("date") or "", info["rev_note"])]
+    sh.text((x0 + 2, y + 11.5), "แก้ไขครั้งที่", 1.8, "left", "title")
+    sh.text((x0 + 17, y + 11.5), "วันที่", 1.8, "left", "title")
+    sh.text((x0 + 31, y + 11.5), "รายการแก้ไข", 1.8, "left", "title")
+    sh.line((x0, y + 10.2), (x1, y + 10.2), "title", 0.13)
+    for i in range(2):
+        yy = y + 6.6 - i * 4.6
+        if i < len(revs[-2:]):
+            r_ = list(revs[-2:][i]) + ["", "", ""]
+            sh.text((x0 + 6, yy), str(r_[0])[:4], 1.8, "center", "title")
+            sh.text((x0 + 17, yy), str(r_[1])[:12], 1.6, "left", "title")
+            sh.text((x0 + 31, yy), _wrap(str(r_[2]), 21)[0] if str(r_[2]) else "", 1.6, "left", "title")
+        sh.line((x0, yy - 1.4), (x1, yy - 1.4), "title", 0.1, True)
+    sh.line((x0 + 15.5, y), (x0 + 15.5, y + 15), "title", 0.13)
+    sh.line((x0 + 29.5, y), (x0 + 29.5, y + 15), "title", 0.13)
     # The program's signature (every development carries it).
     band(16, 0.35)
     # room to sign above the name (the label is left out on purpose)
@@ -241,6 +269,9 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
     sh.text((x0 + 2, y + 16), "เจ้าของอาคาร", 2.0, "left", "title")
     sh.line((cx - 20, y + 8.5), (cx + 20, y + 8.5), "title", 0.13, True)
     own = str(info.get("owner") or "").strip()
+    addr = str(info.get("owner_addr") or "").strip()
+    if addr:
+        sh.text((x0 + 2, y + 12.6), _wrap(addr, 44)[0], 1.6, "left", "title")
     if own:
         sh.text((cx, y + 4.6), f"({_wrap(own, 30)[0]})", 2.4, "center", "title", True)
     sh.text((cx, y + 1.3), "เจ้าของอาคาร", 1.8, "center", "title")
@@ -254,8 +285,8 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
     sh.text((x0 + TB_W * 0.79, mid - 5.5), f"/ {total}", 2.4, "center",
             "title")
     # footer
-    sh.text((m + 1, m - 4.5), f"จัดทำด้วย WANICNSURVEY · {FULL}", 1.8,
-            "left", "title")
+    sh.text((m + 1, m - 4.5), f"จัดทำด้วย WANICNSURVEY · {FULL} · ลิขสิทธิ์แบบแปลนเป็นของผู้ออกแบบ "
+            "ห้ามนำไปใช้หรือดัดแปลงโดยไม่ได้รับอนุญาต", 1.8, "left", "title")
     sh.text((x0 - 2, m - 4.5), "A3  " + sh.scale, 1.8, "right", "title")
 
 

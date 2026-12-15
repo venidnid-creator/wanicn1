@@ -120,3 +120,18 @@ def test_fire_law_2563_replaces_47_and_lists_its_buildings():
     import inspect
     from core import wanic_std_ee as EE
     assert "47 (2540)" not in inspect.getsource(EE).replace("แทนฉบับที่ 47 (2540)", "")
+
+
+def test_title_block_prints_licences_drawn_by_revision_and_addresses():
+    """Owner 15 Dec «Title block คุณออกแบบมาได้เลย»: licence under each sign line, เขียนแบบ, แก้ไขครั้งที่,
+    owner's and office's address (A01 set), copyright note."""
+    from core import wanic_drawings as D
+    sh = D.Sheet("A-01", "ทดสอบ", "1:100")
+    info = {"project": "บ้าน", "owner": "นาย ก", "owner_addr": "1 หมู่ 2 จ.ภูเก็ต", "office_addr": "โทร. 0",
+            "signers": {"วิศวกรรมโครงสร้าง": "นาย ข"}, "licences": {"วิศวกรรมโครงสร้าง": "สย. 999"},
+            "revision": "2", "rev_note": "แก้ไขตามความเห็น", "drawn_by": "นาย ค"}
+    D.frame(sh, info, 1)
+    texts = " | ".join(str(it) for it in sh.items if it[0] == "text")
+    for w in ("เลขทะเบียน สย. 999", "นาย ข", "เขียนแบบ", "นาย ค", "แก้ไขครั้งที่", "แก้ไขตามความเห็น",
+              "1 หมู่ 2 จ.ภูเก็ต", "โทร. 0", "ลิขสิทธิ์"):
+        assert w in texts, w
