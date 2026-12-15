@@ -273,3 +273,10 @@ def test_heights_in_mm():
     from core import wanic_house_render as R
     lv = R.levels({"floor_h": 3.0, "floor_lift": 0.6}, 2, 9.524)
     assert [mm for _n, mm in lv] == [0, 600, 3600, 6600, 9524]
+
+
+def test_sheet_says_the_price_depends_on_the_province():
+    """Owner 15 Dec: «ราคาค่าก่อสร้างขึ้นอยู่กับราคาวัสดุและค่าแรงแต่ละจังหวัด» under the rough budget."""
+    from core import wanic_house_render as R
+    import inspect
+    assert "แต่ละจังหวัด" in R.PRICE_NOTE and "PRICE_NOTE" in inspect.getsource(R.sheet)

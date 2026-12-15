@@ -437,6 +437,10 @@ def _money(v) -> str:
     return f"{v / 1e6:.2f} ลบ." if v >= 1e6 else f"{v / 1e5:.1f} แสน"
 
 
+#: under the rough budget on the sheet (owner, 15 Dec)
+PRICE_NOTE = "ราคาค่าก่อสร้างขึ้นอยู่กับราคาวัสดุและค่าแรงแต่ละจังหวัด"
+
+
 def sheet(code, data, views_, plan, size=(1400, 990)):
     """The house on one sheet like the owner's pictures (15 Dec): the front large, the other three sides, the
     plan, and the boxes — the code, the style and roof, the size, bedrooms and bathrooms, the area and the rough
@@ -496,6 +500,12 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
         p.setFont(QFont("Tahoma", 17 if k == 0 else 14, QFont.Bold if k == 0 else QFont.Normal))
         p.drawText(QRectF(r.left() + 6, r.top() + 44, r.width() - 12, r.height() - 50),
                    Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, body)
+        if k == 3:                                    # owner, 15 Dec: the price is not the same everywhere
+            p.setFont(QFont("Tahoma", 11))
+            p.setPen(QColor(150, 40, 30))
+            p.drawText(QRectF(r.left() + 10, r.top() + 112, r.width() - 20, r.height() - 120),
+                       Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, PRICE_NOTE)
+            p.setPen(QColor(50, 50, 50))
     p.setFont(QFont("Tahoma", 9))
     p.setPen(QColor(90, 90, 90))
     p.drawText(QRectF(m, H - m + 4, W - 2 * m, 18), Qt.AlignRight,
