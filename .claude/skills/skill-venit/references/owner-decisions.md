@@ -145,3 +145,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 15 Dec «อนุมัติ title block»: the redesigned title block (licence numbers under each sign line, เขียนแบบ, revision table, owner/office addresses, copyright footer) is approved — keep this layout.
 - 15 Dec: Rb answered — fy เหล็กกลม RB 2400 in the design-values dialog is what the owner meant; furniture must never cross a wall in the model.
 - 15 Dec «ทำ 4.(ก)(ข)(ค)»: design values automatic by building use, the last values remembered for new projects, and the use read from the room names.
+- 15 Dec «อนุมัติหน้าโครงข้อแข็ง»: the plane-frame pages per grid line (d3b5aff — summary + most loaded line each way, deflection/reaction/shear/moment/axial per case) are approved — keep this layout.
