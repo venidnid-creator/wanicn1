@@ -1599,9 +1599,13 @@ def roof_checks(data, b_, out):
         sinp = math.sin(pitch)
         wn, wt = w * cosp, w * sinp
         # the wind pressing on the slope, ข้อบัญญัติ กทม. 2522: P(n) = p·2sinθ / (1 + sin²θ), added across
-        # the slope (D + L + W, ASD with the one-third increase for wind)
+        # the slope — กฎกระทรวง 2566 ข้อ 6 (WSD): D + 0.75L + 0.75W at the plain allowable stress (the 0.75
+        # takes the place of the old one-third increase; review 15 Dec)
         pn = b_["wind"] * 2 * sinp / (1 + sinp * sinp)
-        wn_w = wn + pn * trib
+        wn_w = wn + pn * trib                                  # service D + L + W (deflection)
+        w_d = tile * trib + sec["kg_m"]
+        w_c = w_d + 0.75 * (w - w_d)                           # D + 0.75L
+        wn_u2, wt_u2 = w_c * cosp + 0.75 * pn * trib, w_c * sinp
         fb = fb_allow(sec, b_)
         cap = fb * 1e4 * sec["S"]                              # kg·m
         weak = key == "purlin"
@@ -1610,8 +1614,9 @@ def roof_checks(data, b_, out):
         My = wt * span * span / 8 if weak else 0.0
         rm_, rd_ = (red_m, red_d) if (shed and key == "rafter") else (1.0, 1.0)
         r_g = (wn * span * span / 8 * rm_) / cap + (My / capy if capy and weak else 0.0)
-        r_w = ((wn_w * span * span / 8 * rm_) / cap + (My / capy if capy and weak else 0.0)) / (4.0 / 3.0)
-        w_gov = wn_w if r_w > r_g else wn
+        My_w = wt_u2 * span * span / 8 if weak else 0.0
+        r_w = (wn_u2 * span * span / 8 * rm_) / cap + (My_w / capy if capy and weak else 0.0)
+        w_gov = wn_u2 if r_w > r_g else wn
         if rm_ < 1.0:
             # the strut's push up at mid span, 5/8·wL·α (α the tie's share of the stiffness)
             res = solve_beam([Span(span, w_gov, P=[(span / 2, -(1.0 - rd_) * 0.625 * w_gov * span)])])
@@ -1623,7 +1628,7 @@ def roof_checks(data, b_, out):
         dv_ = defl_div(b_, key)
         lim = span / dv_
         r_m = max(r_g, r_w) if cap else 9.9
-        V_ = max(wn, wn_w / (4.0 / 3.0)) * span / 2
+        V_ = max(wn, wn_u2) * span / 2
         Va_ = va_allow(sec, b_)
         r = max(r_m, defl / lim if lim else 0.0, V_ / Va_ if Va_ else 0.0)
         res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (defl, lim)}
@@ -1633,24 +1638,24 @@ def roof_checks(data, b_, out):
                           f"Ma = Fb·Sx {cap:,.1f}" + (f" · Fby·Sy {capy:,.1f}" if weak else "")
                           + f" กก.-ม. · Va = 0.6Fy·Aw/Ω {Va_:,.0f} กก. · ยอมให้ {lim * 1000:.1f} มม. (L/{dv_:g})",
                           r, f"น้ำหนัก {w:,.1f} กก./ม. (ASD) · w·cosθ {wn:,.1f} + ลมกด P(n) {pn:,.1f} กก./ตร.ม. "
-                             f"× {trib:.2f} ม. · D+L {r_g:.2f} / D+L+W {r_w:.2f} (เพิ่ม ⅓)", res,
+                             f"× {trib:.2f} ม. · D+L {r_g:.2f} / D+0.75L+0.75W {r_w:.2f}", res,
                           qty=w / trib if trib else 0.0, qty_unit="กก./ตร.ม. ของหลังคา"))
         out[-1].strength = r_m
-        # D + W: the wind's suction on the slope (Cp 0.7) less the covering's
-        # weight; ASD with the one-third increase for wind
-        up = 0.7 * b_["wind"] - (tile + 0.0) * cosp
+        # 0.6D + W (กฎกระทรวง 2566 ข้อ 6): the wind's suction on the slope (Cp 0.7) less 0.6 of the
+        # covering's weight, at the plain allowable stress (review 15 Dec: was full D with ⅓ more)
+        up = 0.7 * b_["wind"] - 0.6 * tile * cosp
         if up > 0:
-            ww = up * trib - sec["kg_m"] * cosp
+            ww = up * trib - 0.6 * sec["kg_m"] * cosp
             resw = _simple(span, max(ww, 0.0))
-            capw = cap * 4.0 / 3.0
-            resw.caps = {"M+": capw, "M-": capw, "lab_M": "Ma × 4/3"}
+            capw = cap
+            resw.caps = {"M+": capw, "M-": capw, "lab_M": "Ma (0.6D + W)"}
             rw = resw.Mmax / capw if capw else 9.9
             out.append(Member("roof", f"{th} {s[key]} — แรงลม (แรงยก)",
                               f"M = {resw.Mmax:,.1f} กก.-ม. (แรงยกสุทธิ {up:,.1f} กก./ตร.ม.)",
-                              f"Ma × 4/3 = {capw:,.1f} กก.-ม.", rw,
-                              f"ลม {b_['wind']:g} กก./ตร.ม. × Cp 0.7 − น้ำหนักวัสดุมุง", resw))
+                              f"Ma = {capw:,.1f} กก.-ม.", rw,
+                              f"0.6D + W: ลม {b_['wind']:g} กก./ตร.ม. × Cp 0.7 − 0.6 × น้ำหนักวัสดุมุง", resw))
 
-    _roof_anchor(s, b_, out, 0.7 * b_["wind"] - tile * cosp, sp_r, run, cosp, rooms)
+    _roof_anchor(s, b_, out, 0.7 * b_["wind"] - 0.6 * tile * cosp, sp_r, run, cosp, rooms)
     _wall_plate(s, b_, out, rooms, chain, cosp, shed)
     aisc_rows(s, b_, out)
     if shed:
@@ -1690,32 +1695,32 @@ FU_WELD = 4900.0                              # E70xx electrode, kg/cm²
 
 
 def _roof_anchor(s, b_, out, up, sp_r, run, cosp, rooms):
-    """The roof held down against the wind's uplift (D + W, ASD with ⅓ more): the seat of a rafter (its
+    """The roof held down against the wind's uplift (0.6D + W, กฎกระทรวง 2566 ข้อ 6, no ⅓ more): the seat of a rafter (its
     weld to the wall plate) and the column head (the J-bolts into the column). ``up`` the net suction on
     the slope (kg/m², may be ≤ 0); the eave also takes the wind pushing up under it (Cp 0.8)."""
     ov = float(s.get("overhang") or 0.0)
     eave = 0.8 * b_["wind"] * sp_r * ov                          # under the overhang
     lift = max(up * sp_r * (run / 2 + ov) / cosp + eave, 0.0)   # kg at one rafter seat: the lower bay + eave
     leg, Lw = SEAT_WELD
-    cap_w = 0.3 * FU_WELD * 0.707 * leg * Lw * 4.0 / 3.0
+    cap_w = 0.3 * FU_WELD * 0.707 * leg * Lw
     out.append(Member("roof", "จุดยึดจันทันกับอะเส — แรงยกจากลม",
                       f"T = {up:,.1f} × {sp_r:.2f} × ({run / 2:.2f} + {ov:.2f}) / cosθ + 0.8 × {b_['wind']:g} × "
                       f"{sp_r:.2f} × {ov:.2f} = {lift:,.0f} กก./จุด",
-                      f"เชื่อม {leg * 10:.0f} มม. ยาวรวม {Lw * 10:.0f} มม.: 0.3·Fu·0.707·t·L × 4/3 = {cap_w:,.0f} กก.",
+                      f"เชื่อม {leg * 10:.0f} มม. ยาวรวม {Lw * 10:.0f} มม.: 0.3·Fu·0.707·t·L = {cap_w:,.0f} กก.",
                       lift / cap_w if cap_w else 9.9,
-                      "แรงยกสุทธิ = ลม × Cp 0.7 − น้ำหนักวัสดุมุง · เชื่อมจันทันกับอะเสสองข้าง (เหล็กประกับหางปลา)"))
+                      "0.6D + W: แรงยกสุทธิ = ลม × Cp 0.7 − 0.6 × น้ำหนักวัสดุมุง · เชื่อมจันทันกับอะเสสองข้าง (เหล็กประกับหางปลา)"))
     hp = B.HEAD_PLATE
     bay = max([max(float(r["w"]), float(r["d"])) for r in rooms] or [4.0])
     n_seat = max(int(math.ceil(bay / sp_r)), 1)
     T = lift * n_seat                                            # every seat between two columns, on one head
     bar = R.parse_bar(hp["bolt"])
     fy = float(b_.get("fy_db") or 4000.0)
-    Ta = 0.5 * fy * bar.area * hp["n"] * 4.0 / 3.0               # WSD tension, the wind's ⅓
+    Ta = 0.5 * fy * bar.area * hp["n"]                           # WSD tension (0.6D + W, no ⅓ more)
     ld = max(0.06 * bar.area * fy / math.sqrt(b_["fc"]), 0.0057 * bar.d / 10 * fy, 30.0) / 100   # m, ACI 318-63
     r_ = max(T / Ta if Ta else 9.9, ld / hp["embed"] if hp["embed"] else 9.9)
     out.append(Member("roof", "เพลทหัวเสา + J-bolt — แรงยกจากลม",
                       f"T = {lift:,.0f} × {n_seat} จุด (ช่วงเสา {bay:.2f} ม.) = {T:,.0f} กก./หัวเสา",
-                      f"{hp['n']}-{hp['bolt']} × 0.5fy × 4/3 = {Ta:,.0f} กก. · ฝัง {hp['embed']:.2f} ≥ ld {ld:.2f} ม.",
+                      f"{hp['n']}-{hp['bolt']} × 0.5fy = {Ta:,.0f} กก. · ฝัง {hp['embed']:.2f} ≥ ld {ld:.2f} ม.",
                       r_, f"เพลท {hp['b'] * 1000:.0f}×{hp['b'] * 1000:.0f}×{hp['t'] * 1000:.0f} มม. "
                       "ไม่หักน้ำหนักอะเสและเสา (ปลอดภัย)"))
 

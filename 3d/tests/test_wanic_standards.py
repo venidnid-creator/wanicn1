@@ -158,3 +158,25 @@ def test_impact_loads_clause_16_raise_the_beam_load():
     extra = total(with_) - total(base)
     assert extra == pytest.approx(2.0 * (total(plain) - total(base)), rel=1e-6)   # +100 % of the same load
     assert total(plain) > total(base)
+
+
+def test_wind_uplift_uses_06D_plus_W_without_one_third_increase():
+    """กฎกระทรวง 2566 ข้อ 6 (WSD) U3 = 0.6D + W: the uplift on a purlin is the suction less 0.6 of
+    the dead load, checked at the plain allowable stress (review of the 15 Dec calc book)."""
+    import math
+    from core import wanic_purlin as P
+    s = P.CATALOG[0]
+    L, sp, pitch, dead, wind = 1.2, 1.0, 20.0, 10.0, 60.0
+    ru = P.purlin_check(s, L, sp, pitch, dead, 0.0, wind, 0)[3]
+    up = 0.7 * wind * sp - 0.6 * (dead * sp + s.kg_m) * math.cos(math.radians(pitch))
+    assert ru == pytest.approx(up * L * L / 8 * 100 / s.Sx / (0.60 * P.FY))
+
+
+def test_concrete_note_follows_the_calc_fc_and_dxf_keeps_fc_prime():
+    """Review 15 Dec: the S-01 note said cylinder 210 while the calc used fc′ 240; the DXF wrote «fc?»."""
+    from core import wanic_drawings as D
+    assert D.cube_of(240) == 280 and D.cube_of(210) == 240 and D.cube_of(180) == 210
+    assert D.fc_of({"_data": {}}) == pytest.approx(240.0)
+    t = D.dxf_text("fc′ 240 ≥ 30 ✓")
+    assert "?" not in t and t.startswith("fc'") and "\\U+2265" in t and "\\U+2713" in t
+    t.encode("cp874")

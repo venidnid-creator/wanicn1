@@ -2715,7 +2715,7 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
               ((w / 2 - cov - 0.02, zr - 0.02), f"เหล็กรัดรอบ {ring} มม."),
               ((w / 2 - cov, zb + cvb + hook * 0.6), "งอขึ้นปลายเหล็กตะแกรง"),
               ((b / 2 - 0.035 + leg * 0.7, zb + cvb), f"เหล็กยืนตอม่องอฉาก {leg:.2f} ม. "
-               f"({'12d' if leg > 0.30 + 1e-6 else 'ไม่น้อยกว่า 0.30'})"),
+               f"({'12d' if leg > 0.30 + 1e-6 else 'ไม่น้อยกว่า 0.30' if leg >= 0.30 - 1e-6 else '≥ 12d · ฐานแคบ ยาวเต็มฐาน'})"),
               ((w / 2 - cov - 0.05, zb + cvb + 0.02), f"เหล็กตะแกรง {D._bars(sp.get('bars'))[1]} มม.@{R.spacing(D._bars(sp.get('bars'))[3] or 0.15)} 2 ทาง"),
               ((w / 2, zb - lean / 2), f"คอนกรีตหยาบ 1:3:5 หนา {lean:.2f} ม."),
               ((w / 2, zb - lean - sand / 2), f"ทรายหยาบอัดแน่น หนา {sand:.2f} ม.")]

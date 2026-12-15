@@ -501,10 +501,11 @@ def checks(data, b_) -> list:
     klr = K_COL * h * 100 / r
     fa, Fa = P / A, fa_steel(klr, fy, E)
     fb, Fb = M * 100 / (sc["S"] * 1e6), 0.6 * fy
-    ratio = (fa / Fa + fb / Fb) / (4 / 3)                              # D + L + W: × 4/3
+    # กฎกระทรวง 2566 ข้อ 6: D + 0.75L + 0.75W at the plain allowable (fa counts the roof's L as D: safe)
+    ratio = max(fa / Fa, fa / Fa + 0.75 * fb / Fb)
     out.append(Mb("carport", f"เสาโรงจอดรถ {COL_LBL} สูง {h:.2f} ม.",
                   f"P = {P:,.0f} กก. · M ลม = {M:,.0f} กก.-ม. · KL/r = {klr:.0f} (K = {K_COL:g})",
-                  f"Fa = {Fa:,.0f} · Fb = {Fb:,.0f} กก./ตร.ซม. — fa/Fa + fb/Fb ≤ 1.33",
+                  f"Fa = {Fa:,.0f} · Fb = {Fb:,.0f} กก./ตร.ซม. — D + 0.75L + 0.75W: fa/Fa + 0.75·fb/Fb ≤ 1.0",
                   ratio, f"fa = {fa:,.1f} · fb = {fb:,.1f} กก./ตร.ซม. · โคนเสายึดแผ่นเหล็ก + พุก 4 ตัว",
                   qty=P, qty_unit="กก. ต่อเสา"))
     # footings: the soil under the column load, and the wind's lift on the open roof (Cp 1.0)
@@ -517,11 +518,14 @@ def checks(data, b_) -> list:
                   f"แรงดันดิน {p_soil / 1000:,.2f} ตัน/ตร.ม.", f"ดินรับได้ {qa / 1000:,.2f} ตัน/ตร.ม.",
                   p_soil / qa if qa else 9.9, "น้ำหนักเสา + ฐาน + ดินถม",
                   qty=P / 1000.0, qty_unit="ตัน ต่อเสา"))
-    up = (1.0 * wind - ROOF_DL * cosp) * bay_w * (span_b + 2 * cant) / 2    # kg, per column
-    resist = wf + ws + h * sc["kg_m"] + (sp["kg_m"] * bay_w / PURLIN_SP + sb["kg_m"]) * (span_b + 2 * cant) / 2
+    # 0.6D + W (กฎกระทรวง 2566 ข้อ 6): the wind's lift against 0.6 of everything that holds it down
+    area_c = bay_w * (span_b + 2 * cant) / 2
+    up = 1.0 * wind * area_c                                             # kg, per column
+    resist = (wf + ws + h * sc["kg_m"] + (sp["kg_m"] * bay_w / PURLIN_SP + sb["kg_m"]) * (span_b + 2 * cant) / 2
+              + ROOF_DL * cosp * area_c)
     out.append(Mb("carport", "ฐานรากโรงจอดรถ — แรงยกจากลม",
-                  f"แรงยก {max(up, 0.0):,.0f} กก. × FS 1.5 = {max(up, 0.0) * 1.5:,.0f} กก.",
-                  f"น้ำหนักต้าน {resist:,.0f} กก. (ฐาน ดินถม โครง)",
-                  max(up, 0.0) * 1.5 / resist if resist else 9.9,
-                  f"ลม {wind:g} กก./ตร.ม. × Cp 1.0 (หลังคาเปิดโล่ง) − น้ำหนักหลังคา"))
+                  f"แรงยก W = {up:,.0f} กก.",
+                  f"0.6 × น้ำหนักต้าน {resist:,.0f} = {0.6 * resist:,.0f} กก. (ฐาน ดินถม โครง หลังคา)",
+                  up / (0.6 * resist) if resist else 9.9,
+                  f"0.6D + W: ลม {wind:g} กก./ตร.ม. × Cp 1.0 (หลังคาเปิดโล่ง)"))
     return out

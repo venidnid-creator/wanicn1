@@ -3269,8 +3269,9 @@ def s_notes(E):
     lines = [
         "ให้ใช้มาตรฐานกรมโยธาธิการและผังเมือง มยผ. 1101–1106 และมาตรฐาน วสท. "
         "(วสท. 011008 อาคารคอนกรีตเสริมเหล็กโดยวิธีกำลัง) เป็นรายการประกอบแบบทั่วไป",
-        "1. คอนกรีต: หากไม่ระบุเป็นอย่างอื่น ใช้ ค.3 กำลังอัดประลัยทรงกระบอกอายุ 28 วัน "
-        "ไม่น้อยกว่า 210 กก./ตร.ซม. (ลูกบาศก์ 240 กก./ตร.ซม.)",
+        "1. คอนกรีต: หากไม่ระบุเป็นอย่างอื่น ใช้กำลังอัดประลัยทรงกระบอกอายุ 28 วัน "
+        f"ไม่น้อยกว่า {fc_of(E):,.0f} กก./ตร.ซม. (ลูกบาศก์ {cube_of(fc_of(E)):,.0f} กก./ตร.ซม.) "
+        "ตามค่า fc′ ที่ใช้ในรายการคำนวณ",
         "2. เหล็กเสริม: Ø6, Ø9 มม. ใช้เหล็กกลม SR24 (fy ไม่น้อยกว่า 2,400 กก./ตร.ซม.) ตั้งแต่ "
         "Ø12 มม. ขึ้นไปใช้เหล็กข้ออ้อย SD40 (fy ไม่น้อยกว่า 4,000 กก./ตร.ซม.)",
         f"3. ระยะหุ้มคอนกรีต: ฐานราก 7.5 ซม. ตอม่อ {stump_cover_text(E)} เสา {col_cover_text(E)} คาน 3.0 ซม. "
@@ -3294,6 +3295,28 @@ def s_notes(E):
     ]
     lines += qc_notes(E)
     return lines
+
+
+def fc_of(E) -> float:
+    """fc′ (cylinder, ksc) the calculation designed with — the note says the same value (review 15 Dec:
+    the note said cylinder 210 while the calculation used 240)."""
+    from core import wanic_calc as C
+    try:
+        return float(C.basis(E.get("_data") or {}).get("fc") or 240.0)
+    except Exception:                                            # noqa: BLE001
+        return 240.0
+
+
+#: the cube strength sold for a cylinder strength (the ready-mix grades, กรมการค้าภายใน price codes)
+CUBE_OF = ((140, 180), (180, 210), (210, 240), (240, 280), (250, 300), (280, 320), (300, 350), (350, 400))
+
+
+def cube_of(fc: float) -> float:
+    """The smallest ready-mix cube grade whose cylinder strength is at least ``fc``."""
+    for cyl, cube in CUBE_OF:
+        if cyl >= fc - 1e-6:
+            return float(cube)
+    return round(fc / 0.85 / 10) * 10.0
 
 
 def soil_of(E) -> float:
@@ -6576,15 +6599,25 @@ def _dxf_layer(name):
 
 _DXF_SUB = {"Ø": "%%c", "ø": "%%c", "±": "%%p", "°": "%%d", "×": "x",
             "½": "1/2", "¾": "3/4", "¼": "1/4", "—": "-", "–": "-", "·": "-",
-            "…": "...", "²": "2", "“": '"', "”": '"', "’": "'", "ไม่น้อยกว่า ": ">=",
+            "…": "...", "²": "2", "“": '"', "”": '"', "’": "'", "′": "'",
             "≤": "<=", "→": "->", "\n": " ",
             # outside cp874: AutoCAD's own Unicode escapes
             "√": "\\U+221A", "Δ": "\\U+0394", "≥": "\\U+2265", "−": "-", "«": "\"", "»": "\""}
 
 
 def dxf_text(s: str) -> str:
-    """Text a Thai (ANSI_874) DXF can hold: CAD codes for Ø ± °."""
-    return "".join(_DXF_SUB.get(c, c) for c in str(s))
+    """Text a Thai (ANSI_874) DXF can hold: CAD codes for Ø ± °, and AutoCAD's \\U+XXXX for any other
+    character outside cp874 (review 15 Dec: «fc′» came out «fc?»)."""
+    out = []
+    for c in str(s).replace("ไม่น้อยกว่า ", ">="):
+        c = _DXF_SUB.get(c, c)
+        if len(c) == 1:
+            try:
+                c.encode("cp874")
+            except UnicodeEncodeError:
+                c = f"\\U+{ord(c):04X}"
+        out.append(c)
+    return "".join(out)
 
 
 def dxf_bytes(sheets, gap=30.0) -> bytes:
