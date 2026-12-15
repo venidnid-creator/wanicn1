@@ -397,7 +397,9 @@ def design_data(an, info):
     grades = P.grade_slopes([(s, z) for s, z, *_ in an.pvis]) if len(an.pvis) > 1 else []
     rmin = min((c.radius for c in an.hcurves if c.radius > 0), default=0)
     from core import wanic_pavement as V
-    layers = ", ".join(f"{V.label(n)} {t * 100:.0f} ซม." for n, t, _c in st.pavement_layers())
+    # one row per layer (a Thai + English name is long: on one line it ran past the cell into the title block)
+    layers = [f"{V.label(n)} {t * 100:.0f} ซม." for n, t, _c in st.pavement_layers()] or ["-"]
+    layer_rows = [("ชั้นโครงสร้างทาง" if i == 0 else "", t) for i, t in enumerate(layers)]
     return [
         ("ความยาวทาง", f"{an.length:,.2f} ม. (0+000 – {sta(an.length)})"),
         ("ความยาวที่ออกแบบระดับ", f"{_val(an.designed_length):,.2f} ม."),
@@ -409,7 +411,7 @@ def design_data(an, info):
         ("ความชันสูงสุด", f"{max((abs(g) for g in grades), default=0):.2f}%"),
         ("รัศมีโค้งราบต่ำสุด", f"{rmin:,.2f} ม." if rmin else "-"),
         ("จำนวนโค้งราบ / โค้งดิ่ง", f"{len(an.hcurves)} / {len(an.curves)}"),
-        ("ชั้นโครงสร้างทาง", layers or "-"),
+    ] + layer_rows + [
         ("ปริมาณดินขุดรวม", f"{an.cut_total:,.2f} ลบ.ม."),
         ("ปริมาณดินถมรวม", f"{an.fill_total:,.2f} ลบ.ม."),
         ("ระบบพิกัด", info.get("crs") or "UTM WGS84 โซน 47N · ระดับ MSL"),

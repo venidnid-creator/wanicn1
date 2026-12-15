@@ -131,10 +131,31 @@ class Book:
                     cell, col = cell
                 p.setPen(QPen(INK, 1))
                 p.drawRect(QRectF(cx * mm, (y + r * h) * mm, wd * mm, h * mm))
-                self.text(cx + 1, y + r * h, wd - 2, h, str(cell), self.fit(str(cell), wd - 2, 5.2), col,
-                          Qt.AlignRight | Qt.AlignVCenter if (c and not left) else Qt.AlignLeft | Qt.AlignVCenter)
+                al = Qt.AlignRight | Qt.AlignVCenter if (c and not left) else Qt.AlignLeft | Qt.AlignVCenter
+                t = str(cell)
+                two = self._split2(t, wd - 2, 5.2)
+                if two:
+                    # too long for one line even when small (a wider font, e.g. on Windows): two lines at « · »
+                    for k_, part in enumerate(two):
+                        self.text(cx + 1, y + r * h + k_ * h / 2, wd - 2, h / 2, part,
+                                  self.fit(part, wd - 2, min(5.2, h / 2 / 1.35), 0.3), col, al)
+                else:
+                    self.text(cx + 1, y + r * h, wd - 2, h, t, self.fit(t, wd - 2, 5.2), col, al)
                 cx += wd
         return y + len(rows) * h
+
+    def _split2(self, t: str, w: float, px: float, least: float = 0.6):
+        """(first, second) halves at the « · » nearest the middle when ``t`` would need to shrink below
+        ``least`` of ``px`` to fit ``w`` on one line; None when one line is fine or there is no « · »."""
+        from PySide6.QtGui import QFontMetricsF
+        if " · " not in t:
+            return None
+        need = QFontMetricsF(_font(px * self.mm)).horizontalAdvance(t)
+        if need <= w * self.mm / least:
+            return None
+        parts = t.split(" · ")
+        best = min(range(1, len(parts)), key=lambda i: abs(len(" · ".join(parts[:i])) - len(t) / 2))
+        return " · ".join(parts[:best]), " · ".join(parts[best:])
 
     def fit(self, t: str, w: float, px: float, least: float = 0.45) -> float:
         """The text size that keeps ``t`` inside a cell ``w`` wide — never over the next cell

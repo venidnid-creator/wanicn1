@@ -87,7 +87,9 @@ add(g, "แรงปฏิกิริยาที่เสากลาง", "10
 add(g, "โมเมนต์ลบขั้นต่ำที่ปลายริมติดเสา (ใหม่)", "wL²/16 (ACI)", w * 4.9 ** 2 / 16, b1.diagram.Mext[0], "กก.-ม.")
 # the bars the design chose for B1 (heavier finish 10 Dec → it may step up from 2-DB20 / RB6@0.075)
 _bb, _bt, _st = (RC.parse_bar(lib["B1"][k]) for k in ("bot", "top", "stir"))
-dd = (bh - 0.03 - _st.d / 1000 - _bb.d / 1000 / 2) * 100       # cover, stirrup, half a main bar
+# cover by มยผ. 1101-64 ตาราง 13: 3 cm inside, 4 cm for a beam on the outside (a face in the weather), 5 cm bars > 16 mm
+_cv = (0.05 if max(_bb.d, _bt.d) > 16 else 0.04) if lib["B1"].get("exterior") else 0.03
+dd = (bh - _cv - _st.d / 1000 - _bb.d / 1000 / 2) * 100       # cover, stirrup, half a main bar
 for key, br in (("bot", _bb), ("top", _bt)):
     As = br.n * br.area
     a = As * fy / (0.85 * fc * bw * 100)
