@@ -60,15 +60,40 @@ Reference files (read the one you need):
 4. Screenshot, send, ask for «อนุมัติ»; commit `[skip ci]`, push; log in the handoff.
 5. Installer only when ordered or after approval of a batch — `release=false`, check with `send_later`.
 
-## 5. Current state (1 Dec 2026)
+## 5. Current state (15 Dec 2026)
 
-- Installer **2026.12.01.1** ordered after the owner's «อนุมัติ» (not published) — see `references/history.md` §6 for
-  the run/artifact once built. 2026.11.25.1 (run 45629906678) was the previous one.
-- Done 27 Nov – 1 Dec: family10 study (fence, roof framing plan, simple sections, EE riser); the owner's list of 30 Nov
-  (auto-fix, soil-decided foundations, +2 footing bars, every slab in the book, stairs, porch, gutters, steel gable
-  studs, «สร้างเพิ่มเติม» buttons, ปร.4 of unpriced lines, plan tints, box-select delete …). Details:
-  `references/history.md` §5b and `references/owner-decisions.md` (Model and drawings).
-- The cloud environment has a setup script (Qt libs + requirements) — 3-D screenshots work with `xvfb-run`.
+- Published: **2026.12.09.2** (latest Release). Owner 15 Dec «เผยแพร่ทุกเวอร์ชั่น ยกเว้นเวอร์ชั่นล่าสุด» → asked, answer:
+  publish only **2026.12.09.3** (run 48354645087, commit 7e195d2); the 8 older test builds 12.02.1–12.09.1 stay
+  unpublished. Pushing the tag from the session was refused (the git proxy only takes the working branch) — the
+  owner creates the Release on GitHub (tag v2026.12.09.3, target 7e195d2); the tag run then builds and attaches.
+- Test installer **2026.12.15.1** built (run 49469291317, artifact 16847682811, 410 MB) — the owner is trying it;
+  publish only on «อนุมัติเผยแพร่ 2026.12.15.1».
+- **Standards conformance (15 Dec)**: `3d/tests/test_wanic_standards.py` pins every clause value — กฎกระทรวง 2566
+  ข้อ 6/7/8/11/13/14/16, ประกาศ มท. 2567 WSD, ACI/วสท. limits, มยผ. 1101-64 ตาราง 13 covers, มยผ. 1311-50 wind,
+  มยผ. 1301/1302-61 seismic. A change that breaks one of these breaks conformance — fix the code, not the test.
+  Not yet verified against the original text (owner to send the PDFs): วสท. 011008/1007, มยผ. 1311-50,
+  มยผ. 1301/1302-61 (ACI 318 / ASCE 7 values used, safe side).
+- Covers (มยผ. 1101-64 ตาราง 13): indoor slab 2 · beam 3 · column 3.5 · footing 7.5 · stump 4/5 · exterior and
+  on-ground slab 4 · ground beam (`ground`) and exterior beam (`exterior`, from `B.outer_beam_marks`) 4, 5 for bars
+  > 16 mm — all through `R.cover_of(spec, kind)`; `R.beam_depth` uses it.
+- Impact loads ข้อ 16: `B.IMPACT` / `B.impact_factor` on extra beam loads (lift +100, motor +20, recip +50, hung +33).
+- Plane frame per grid line (`core/wanic_frame_line.py`) in the calc book — layout approved by the owner.
+
+### Before an installer build (lesson of 15 Dec)
+
+1. Run **the workflow's own pytest list** (`.github/workflows/build-windows.yml`, the `python -m pytest` line) locally
+   with `-n 2` — not a hand-picked subset. Add every new test file to that list.
+2. Long text in book tables or sheet tables must fit with the **Windows** font (wider than the container's):
+   `Book.table` wraps a cell at « · » (`_split2`); sheet tables: one item per row.
+3. Dispatch `release=false` with the version `YYYY.MM.DD.N`; wait for the run with a background until-loop.
+
+### Publishing a version (only on «อนุมัติเผยแพร่ …»)
+
+- The current branch's code: dispatch `build-windows.yml` with `release=true`.
+- An **older tested build**: a tag `vX.Y.Z.N` at that run's `head_sha` — the tag run rebuilds that code and
+  publishes with that commit's `installer/release-notes.md`. The session cannot create it (tag pushes and
+  `gh api git/refs` are refused): the owner makes it on GitHub — Releases → Draft a new release → tag
+  `vX.Y.Z.N`, Target = the commit → Publish.
 
 ## 6. Roadmap (confirm with the owner before starting)
 
@@ -77,6 +102,7 @@ Reference files (read the one you need):
    item 28 outside drain. Fire law now per กฎกระทรวง 2563 (47 repealed); PCA 1984 cancelled; title block designed by us
    (owner 15 Dec). Exports: warn only, decided 15 Dec.
 3. No open questions (15 Dec): Rb = fy RB in the design-values dialog; «ค่าเริ่มต้น…ออโต้» done as (ก)(ข)(ค).
+   Waiting on the owner: test of 2026.12.15.1; PDFs of วสท. 011008/1007, มยผ. 1311-50, มยผ. 1301/1302-61.
 4. Thai-Slope if ordered; PDF fills as hatches; 2D catalogs for the new languages; ReadWanicn2027 in step.
 
 When the owner gives a new request: restate it in Thai, plan if large, build → test → screenshot → approval →
