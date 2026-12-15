@@ -74,8 +74,8 @@ Reference files (read the one you need):
 
 1. Owner's test of 2026.12.01.1 → fixes → publish on order (`release=true`).
 2. (Checked 15 Dec) the 30 Nov list is done: bathing room, owner figure, road AI 1970/ทช., LandsMaps, 7 languages,
-   item 28 outside drain. Still with the owner: fire-law clause (กฎกระทรวง 39/47) check, the title-block DXF,
-   PCA 1984 PDF. (Exports: warn only, decided 15 Dec.)
+   item 28 outside drain. Fire law now per กฎกระทรวง 2563 (47 repealed); PCA 1984 cancelled; title block designed by us
+   (owner 15 Dec). Exports: warn only, decided 15 Dec.
 3. Questions still with the owner: «ค่าเริ่มต้นที่ใช้ในการออกแบบ ทำให้เป็นออโต้» (meaning?), «ยังไม่พบเหล็ก Rb» (where?).
 4. Thai-Slope if ordered; PDF fills as hatches; 2D catalogs for the new languages; ReadWanicn2027 in step.
 

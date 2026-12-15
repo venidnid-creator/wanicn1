@@ -128,27 +128,59 @@ def checks(data, cover_col_m: float = 0.035) -> list:
     return out
 
 
-#: the uses that sleep many people or gather them (อาคารอยู่อาศัยรวม หอพัก โรงแรม สถานพยาบาล หอประชุม)
-EXIT_USES = {"condo", "hospital", "assembly", "school"}
+#: กฎกระทรวงการแก้ไขอาคาร … อัคคีภัย พ.ศ. 2563 (ราชกิจจานุเบกษา 137 ตอน 98 ก, 3 ธ.ค. 2563) — ข้อ 1 ยกเลิก
+#: ฉบับที่ 47 (พ.ศ. 2540); ข้อ 5 lists the buildings that must have the fire-safety systems: อาคารสูง อาคารขนาดใหญ่
+#: (พิเศษ) อาคารสาธารณะ อาคารชุมนุมคน อาคารชุด หอพัก อาคารอยู่อาศัยรวม โรงงาน ภัตตาคาร สำนักงาน คลังสินค้า.
+FIRE_LAW = ("กฎกระทรวงฉบับที่ 39 (พ.ศ. 2537) และกฎกระทรวงการแก้ไขอาคารที่อาจไม่ปลอดภัยจากอัคคีภัย พ.ศ. 2563 "
+            "ข้อ 5 (แทนฉบับที่ 47 พ.ศ. 2540)")
+EXIT_USES = {"condo": "อาคารชุด หอพัก อาคารอยู่อาศัยรวม โรงแรม (ข้อ 5)",
+             "hospital": "อาคารสาธารณะ — โรงพยาบาล (ข้อ 2, 5)",
+             "school": "อาคารสาธารณะ — สถานศึกษา (ข้อ 2, 5)",
+             "assembly": "อาคารสาธารณะ/ชุมนุมคน — โรงมหรสพ หอประชุม (ข้อ 2, 5)",
+             "library": "อาคารสาธารณะ — หอสมุด (ข้อ 2, 5)",
+             "retail": "อาคารสาธารณะ — ตลาด ห้างสรรพสินค้า ศูนย์การค้า (ข้อ 2, 5)",
+             "parking": "อาคารสาธารณะ — อาคารจอดรถ (ข้อ 2, 5)",
+             "parking_bus": "อาคารสาธารณะ — อาคารจอดรถ สถานีรถ (ข้อ 2, 5)",
+             "warehouse": "โรงงาน / คลังสินค้า (ข้อ 2, 5)"}
+OFFICE_AREA = 300.0             # «สำนักงาน» ตั้งแต่ 300 ตร.ม. (ข้อ 2)
+LARGE_AREA, LARGE_AREA_15M = 2000.0, 1000.0      # «อาคารขนาดใหญ่» (ข้อ 2)
 CORRIDOR_WORDS = ("ทางเดิน", "โถง", "บันได", "ล็อบบี้", "lobby", "corridor")
+SIGN_LETTER = 0.10              # ข้อ 5 (2): อักษรป้ายบอกชั้น/ทางหนีไฟ ไม่เล็กกว่า 10 ซม.
+
+
+def floor_area(E) -> tuple:
+    """(total of every floor, the largest floor) m² — the rooms of each floor."""
+    per = {}
+    for sl in E.get("slabs") or []:
+        rm = sl["room"]
+        per[sl["floor"]] = per.get(sl["floor"], 0.0) + float(rm.get("w") or 0) * float(rm.get("d") or 0)
+    return sum(per.values()), max(per.values(), default=0.0)
 
 
 def exit_lighting(data) -> dict:
-    """ป้ายบอกทางหนีไฟและไฟฟ้าแสงสว่างฉุกเฉิน (the engineer's set A01 A-04, a 3-storey dormitory): needed for
-    a building of three storeys or more and for the uses that sleep or gather many people — กฎกระทรวง
-    ฉบับที่ 39 (พ.ศ. 2537) / ฉบับที่ 47 (พ.ศ. 2540) ออกตาม พ.ร.บ.ควบคุมอาคาร and the วสท. standard for
-    emergency lighting and exit signs. {"applies", "why"} — the designer confirms the building's class."""
+    """ไฟส่องสว่างสำรองและป้ายบอกชั้น/ป้ายบอกทางหนีไฟ — กฎกระทรวง พ.ศ. 2563 ข้อ 5 (2) for the buildings of
+    ข้อ 5 (uses above, «อาคารขนาดใหญ่» > 2,000 ตร.ม. or ≥ 15 ม. with > 1,000 ตร.ม., สำนักงาน ≥ 300 ตร.ม.,
+    อาคารสูง ≥ 23 ม.); also three storeys or more as the engineer's set A01 (A-04) does — stricter than the law,
+    kept for safety. {"applies", "why"} — the designer confirms the building's class."""
     from core import wanic_building as B
     from core import wanic_calc as C
     E = B.elements(data or {})
     use = str(C.basis(data or {}).get("use") or "")
     n = int(E["n"])
+    height = n * float(E.get("H") or 3.0)
+    total, biggest = floor_area(E)
     why = []
-    if n >= 3:
-        why.append(f"อาคารสูง {n} ชั้น (ตั้งแต่ 3 ชั้นขึ้นไป)")
+    if height >= 23.0:
+        why.append(f"อาคารสูง (สูง {height:.1f} ม. ≥ 23 ม.)")
+    if max(total, biggest) > LARGE_AREA or (height >= 15.0 and max(total, biggest) > LARGE_AREA_15M):
+        why.append(f"อาคารขนาดใหญ่ (พื้นที่รวม {total:,.0f} ตร.ม.)")
     if use in EXIT_USES:
-        why.append("อาคารที่ใช้พักอาศัยหรือชุมนุมคนจำนวนมาก (หอพัก อาคารชุด โรงแรม สถานพยาบาล สถานศึกษา หอประชุม)")
-    return {"applies": bool(why), "why": why}
+        why.append(EXIT_USES[use])
+    if use == "office" and total >= OFFICE_AREA:
+        why.append(f"สำนักงาน พื้นที่ {total:,.0f} ตร.ม. (≥ {OFFICE_AREA:.0f} ตร.ม.)")
+    if n >= 3 and not why:
+        why.append(f"อาคารสูง {n} ชั้น (ตั้งแต่ 3 ชั้น ตามแนวปฏิบัติชุดแบบวิศวกร — เข้มกว่ากฎหมาย)")
+    return {"applies": bool(why), "why": why, "law": FIRE_LAW}
 
 
 def is_corridor(rm) -> bool:

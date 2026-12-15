@@ -196,3 +196,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 15 Dec: full test suite run; 25 failures all pre-existing (24 environment-only). Fixed the real one: the fix proposal for a footing showed only its new bars, not that it was made larger.
 - 15 Dec: Piboon catalogue added (HC 80×600, solid plank 50×350); the slab chooses its maker (`pc_maker` CPAC / Piboon).
 - 15 Dec: owner decided exports warn only while items fail (not blocked); calc book stays blocked.
+- 15 Dec: fire law updated to กฎกระทรวง 2563 (repeals 47/2540): exit-sign letters 100 mm, buildings of ข้อ 5, extinguisher rule. PCA 1984 cancelled by the owner.

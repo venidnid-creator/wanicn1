@@ -96,3 +96,27 @@ def test_location_map_and_opening_detail_draw():
     sh = D.Sheet("t", "t")
     assert D.location_map(sh, 0, 100, 90, 60, {"location": "จ.ภูเก็ต"}) == 40
     assert SS.slab_opening_detail(D.Sheet("t", "t"), 0, 100) < 100
+
+
+def test_fire_law_2563_replaces_47_and_lists_its_buildings():
+    """กฎกระทรวงการแก้ไขอาคาร … อัคคีภัย พ.ศ. 2563 (sent by the owner): ข้อ 1 repeals ฉบับที่ 47 (2540);
+    ข้อ 2 «อาคารขนาดใหญ่» > 2,000 ตร.ม., «สำนักงาน» ≥ 300 ตร.ม.; ข้อ 5 (2) sign letters ≥ 10 cm."""
+    from core import wanic_building as B, wanic_rc as R, wanic_fire as FI
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 1)
+    assert not FI.exit_lighting(d)["applies"]
+    d.setdefault("calc", {})["use"] = "office"                    # 32 ตร.ม. office: below 300
+    assert not FI.exit_lighting(d)["applies"]
+    d["floors"][0]["rooms"] = [dict(name="สำนักงาน", x=0, y=0, w=20, d=16)]   # 320 ตร.ม.
+    r = FI.exit_lighting(d)
+    assert r["applies"] and "สำนักงาน" in r["why"][0] and "2563" in r["law"] and "47" in r["law"]
+    d["calc"]["use"] = "warehouse"
+    d["floors"][0]["rooms"] = [dict(name="คลังสินค้า", x=0, y=0, w=10, d=8)]
+    assert FI.exit_lighting(d)["applies"]
+    d["calc"]["use"] = "house"
+    d["floors"][0]["rooms"] = [dict(name="โถง", x=0, y=0, w=50, d=45)]          # 2,250 ตร.ม.
+    assert "อาคารขนาดใหญ่" in FI.exit_lighting(d)["why"][0]
+    assert FI.SIGN_LETTER >= 0.10
+    import inspect
+    from core import wanic_std_ee as EE
+    assert "47 (2540)" not in inspect.getsource(EE).replace("แทนฉบับที่ 47 (2540)", "")
