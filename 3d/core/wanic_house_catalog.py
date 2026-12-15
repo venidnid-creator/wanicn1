@@ -2,7 +2,7 @@
 นอดิก เพิงหมาแหงน มะลิลา ทรงไทย จั่วซ้อน … ทั้ง 1 ชั้นและ 2 ชั้น … และไม่เข้าข่ายวิศวกรรมควบคุม»).
 
 Eight roof families × (100 one-storey + 100 two-storey houses). Every plan is made by rule, the same for every
-run (the code says which house it is: ``HIP-1-001`` … ``DOUBLE-2-100``):
+run (the code says which house it is: ``WANICNSURVEY-HIP-1-001`` … ``WANICNSURVEY-DOUBLE-2-100``):
 
 * one storey — the side-hall house: the front porch, the living room, a dining room and the kitchen in one
   column, a 1.20 m hall, the bedrooms and the bathrooms in the other column (1–4 bedrooms, 1–2 bathrooms), left
@@ -254,7 +254,7 @@ def catalog() -> dict:
                     pick.append((i, st))
             for k, (i, st) in enumerate(pick):
                 floors, prefer = plans[n][i]
-                code = f"{fam.upper()}-{n}-{k + 1:03d}"
+                code = f"WANICNSURVEY-{fam.upper()}-{n}-{k + 1:03d}"
                 roof = roofs[k % len(roofs)]
                 # a car port beside one house in three (the owner's pictures: «1 ที่จอดรถ», «2 จอดรถ»)
                 car = "2" if k % 7 == 3 else "1" if k % 3 == 1 else ""

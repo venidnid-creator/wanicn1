@@ -159,8 +159,8 @@ def test_four_sides_are_rendered_and_kept(tmp_path, monkeypatch):
     QApplication.instance() or QApplication([])
     monkeypatch.setenv("WANIC_RENDER_CACHE", str(tmp_path))
     from core import wanic_house_render as R
-    d = G.house_data("SHED-1-001")
-    got = R.cached("SHED-1-001", d, (160, 110), sides=True)
+    d = G.house_data("WANICNSURVEY-SHED-1-001")
+    got = R.cached("WANICNSURVEY-SHED-1-001", d, (160, 110), sides=True)
     assert [n for n, _i in got] == ["ด้านหน้า", "ด้านขวา", "ด้านหลัง", "ด้านซ้าย"]
     for _n, img in got:
         assert img.width() == 160 and not img.isNull()
@@ -168,7 +168,7 @@ def test_four_sides_are_rendered_and_kept(tmp_path, monkeypatch):
         assert sky.blue() > sky.red() and lawn.green() > lawn.red()
     assert got[0][1] != got[2][1]                            # the front is not the back
     assert len(list(tmp_path.iterdir())) == 4
-    again = R.cached("SHED-1-001", d, (160, 110), sides=True)     # from the folder this time
+    again = R.cached("WANICNSURVEY-SHED-1-001", d, (160, 110), sides=True)     # from the folder this time
     assert again[1][1].size() == got[1][1].size()
 
 
@@ -191,19 +191,19 @@ def test_the_panel_shows_the_four_sides_and_the_picker_pages(tmp_path, monkeypat
     from plugins.wanic_building import BuildingPanel, HousePicker
     from tests.test_wanic_building import _App
     panel = BuildingPanel(_App(Scene()))
-    panel.choose_house("THAI-2-007")
-    assert panel.hg_sample.currentData() == "THAI-2-007" and panel.hg_roof.currentData() == "thai"
-    assert panel.hg_style.currentData() == HC.catalog()["THAI-2-007"]["style"]
+    panel.choose_house("WANICNSURVEY-THAI-2-007")
+    assert panel.hg_sample.currentData() == "WANICNSURVEY-THAI-2-007" and panel.hg_roof.currentData() == "thai"
+    assert panel.hg_style.currentData() == HC.catalog()["WANICNSURVEY-THAI-2-007"]["style"]
     assert len(panel._hg_views) == 4 and all(b.isEnabled() for b in panel.hg_side_b)
     panel._house_side(2)
     assert panel.hg_side_b[2].isChecked() and not panel.hg_side_b[0].isChecked()
     panel.hg_floors.setCurrentIndex(panel.hg_floors.findData(1))
-    assert all(c[0] == "H" and c in ("H1", "H2") or c.startswith("THAI-1-")
+    assert all(c[0] == "H" and c in ("H1", "H2") or c.startswith("WANICNSURVEY-THAI-1-")
                for c in (panel.hg_sample.itemData(i) for i in range(panel.hg_sample.count())))
     panel.hg_car.setCurrentIndex(panel.hg_car.findData("2"))
     panel.hg_mirror.setChecked(True)
-    d0 = G.house_data("THAI-2-007")
-    d1 = G.house_data("THAI-2-007", **panel._house_extra())
+    d0 = G.house_data("WANICNSURVEY-THAI-2-007")
+    d1 = G.house_data("WANICNSURVEY-THAI-2-007", **panel._house_extra())
     assert d1["settings"]["carport"] == "2"
     W = max(r["x"] + r["w"] for r in d0["floors"][0]["rooms"])
     assert sorted(round(W - r["x"] - r["w"], 2) for r in d0["floors"][0]["rooms"]) == \
@@ -211,16 +211,16 @@ def test_the_panel_shows_the_four_sides_and_the_picker_pages(tmp_path, monkeypat
     assert G.check(d1) == []
     sheet = panel.house_sheet(show=False)
     assert sheet.width() == 1400 and not sheet.isNull()
-    dlg = HousePicker(panel, "modern", "thai", "THAI-2-007")
+    dlg = HousePicker(panel, "modern", "thai", "WANICNSURVEY-THAI-2-007")
     assert dlg.fam.currentData() == "thai" and dlg.storeys.currentData() == 2
     assert dlg.page_l.text().startswith("หน้า 1/9") and len(dlg.buttons) == 12
     dlg._go(1)
-    assert "THAI-2-013" in dlg.buttons and dlg.page_l.text().startswith("หน้า 2/9")
+    assert "WANICNSURVEY-THAI-2-013" in dlg.buttons and dlg.page_l.text().startswith("หน้า 2/9")
     dlg.fam.setCurrentIndex(dlg.fam.findData("minimal"))
-    assert all(c.startswith("MINIMAL-2-") for c in dlg.buttons)
-    dlg._pick("MINIMAL-2-003")
+    assert all(c.startswith("WANICNSURVEY-MINIMAL-2-") for c in dlg.buttons)
+    dlg._pick("WANICNSURVEY-MINIMAL-2-003")
     panel.choose_house(dlg.code)
-    assert panel.hg_roof.currentData() == HC.catalog()["MINIMAL-2-003"]["roof"]
+    assert panel.hg_roof.currentData() == HC.catalog()["WANICNSURVEY-MINIMAL-2-003"]["roof"]
 
 
 def test_the_rough_budget_follows_the_area_like_the_owners_pictures():

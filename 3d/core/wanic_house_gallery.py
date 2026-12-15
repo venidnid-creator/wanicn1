@@ -343,7 +343,7 @@ def style_settings(style, roof) -> dict:
 
 
 def sample_of(code) -> dict:
-    """The sample plan of ``code``: H1–H4 or a house of the catalogue (wanic_house_catalog, HIP-1-001 …)."""
+    """The sample plan of ``code``: H1–H4 or a house of the catalogue (wanic_house_catalog, WANICNSURVEY-HIP-1-001 …)."""
     if code in SAMPLES:
         return SAMPLES[code]
     from core import wanic_house_catalog as HC
