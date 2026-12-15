@@ -202,3 +202,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 15 Dec: design defaults made automatic — use of the building read from room names, last values remembered for the next project.
 - 15 Dec: ไม้ขาว set checked page by page (112 pp.); errors in it listed for the owner; the plane-frame analysis per grid line (U1–U6 deflection/reaction/shear/moment/axial) added to the calc book.
 - 15 Dec: ไม้ขาว building re-modelled in our program and compared; our loads 8–24 % above the set's; frame-line now adds the crossing beams' reactions.
+- 15 Dec: standards conformance check clause by clause; fixed exterior/ground cover (40/50 mm, มยผ. 1101-64 ตาราง 13), seismic Cs lower bounds and steel period; tests/test_wanic_standards.py.

@@ -690,6 +690,10 @@ def library_of(data) -> dict:
         base.update(spec)
         if base.get("kind") in LIB_KINDS:
             lib[str(mark)] = base
+    for mark, spec in lib.items():
+        # a คานคอดิน touches the soil — its cover by มยผ. 1101-64 ตาราง 13 (2) (wanic_rc.cover_of)
+        if spec.get("kind") == "beam" and str(mark).upper().startswith("GB"):
+            spec.setdefault("ground", 1)
     if (data or {}).get("piles"):
         # เสาเข็ม 2 ขนาด: a footing on piles takes its pile's size and length from its type
         from core import wanic_pile as PL

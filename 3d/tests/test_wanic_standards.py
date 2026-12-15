@@ -1,0 +1,125 @@
+"""The program against the standards, clause by clause (owner 15 Dec «ตรวจสอบกับ วสท กับ มยผ …»):
+กฎกระทรวงการรับน้ำหนัก … 2566 ข้อ 6–8, 11, 13, 14 · ประกาศ มท. 2567 (WSD) · วสท. 011008 / ACI 318 (SDM) ·
+มยผ. 1101-64 ตาราง 13 (ระยะหุ้ม) · มยผ. 1311-50 (ลม) · มยผ. 1301/1302-61 (แผ่นดินไหว). Every number here was
+read from the standard's own text; a change that breaks one of them breaks the conformance."""
+import math
+
+import pytest
+
+from core import wanic_calc as C
+from core import wanic_frame_line as FL
+from core import wanic_lateral as LT
+from core import wanic_rc as R
+
+
+def test_phi_by_ministerial_regulation_2566_clause_8():
+    assert C.PHI == {"flex": (0.90, 0.75), "tension": (0.90, 0.75), "spiral": (0.75, 0.625),
+                     "tied": (0.70, 0.60), "shear": (0.85, 0.70), "bearing": (0.70, 0.60)}
+    assert C.phi({"qc": True}, "flex") == 0.90 and C.phi({"qc": False}, "flex") == 0.75
+
+
+def test_load_combinations_clause_6_and_7():
+    w = {c[0]: c[2:] for c in FL.COMBOS["WSD"]}
+    s = {c[0]: c[2:] for c in FL.COMBOS["SDM"]}
+    assert w["U1"] == (1.0, 1.0, 0.0) and w["U2"] == (1.0, 0.75, 0.75) and w["U3"] == (0.6, 0.0, 1.0)
+    assert s["U4"] == (1.4, 1.7, 0.0) and s["U6"] == (0.9, 0.0, 1.6)
+    assert s["U5"] == pytest.approx((0.75 * 1.4, 0.75 * 1.7, 1.6))
+
+
+def test_live_loads_clause_11_minimums():
+    occ = {k: ll for k, _th, ll, _no in C.OCCUPANCY}
+    law = {"house": 200, "condo": 200, "office": 250, "shophouse": 300, "retail": 400, "school": 250,
+           "assembly": 400, "library": 600, "warehouse": 500, "parking": 300, "parking_bus": 800}
+    for k, v in law.items():
+        assert occ[k] >= v, k
+    assert occ["hospital"] >= 300                      # ห้องพักผู้ป่วยรวม 300, โถง 400
+    lobby = C.ROOM_LIVE[0][1]
+    assert lobby["condo"] >= 400 and lobby["office"] >= 300 and lobby["assembly"] >= 500
+    assert C.LL_CANOPY == 100.0
+
+
+def test_live_load_reduction_clause_13_and_14():
+    assert C.LL_REDUCTION == (0.0, 0.0, 0.0, 0.10, 0.20, 0.30, 0.40, 0.50)
+    for use in ("school", "hospital", "assembly", "library", "warehouse", "parking"):
+        assert C.no_reduction_use({"use": use}), use
+    assert not C.reduces_live({"use": "house", "ll_reduce": True, "ll_floor": 600.0})   # > 500 kg/m²
+
+
+def test_wsd_allowables_interior_ministry_2567():
+    assert C.wsd_fc(240) == pytest.approx(108.0) and C.wsd_fc(240, qc=False) == pytest.approx(65.0)
+    assert C.wsd_fs(2400, "RB") == 1200.0 and C.wsd_fs(3000) == 1500.0 and C.wsd_fs(4000) == 2000.0
+    assert C.wsd_fs_col(4000) == pytest.approx(1600.0) and C.wsd_fs_col(6000) * 0.85 <= 1750.0 + 1e-9
+
+
+def test_sdm_flexure_and_shear_limits_aci_318_eit():
+    assert C.rho_bal(240, 4000) == pytest.approx(0.0262, abs=2e-4)
+    assert C.rho_bal(350, 4000) < C.rho_bal(280, 4000) * 350 / 280          # β1 drops above 280 ksc
+    b, d = 0.20, 0.35
+    assert C.beam_as_min(10.0, b, d, 4000, 240) == pytest.approx(14 / 4000 * 20 * 35)
+    assert C.beam_as_min(1.0, b, d, 4000, 240) == pytest.approx(4 / 3)       # ACI 10.5.3
+    cap = {"d": d, "Vc": 0.85 * 0.53 * math.sqrt(240) * 20 * 35}
+    bb = {"method": "SDM", "qc": True}
+    assert C.stir_smax(cap["Vc"] * 1.2, cap, 240, b, bb) == pytest.approx(d / 2)
+    assert C.stir_smax(cap["Vc"] * 5.0, cap, 240, b, bb) == pytest.approx(d / 4)
+    assert C.stir_smax(cap["Vc"] * 0.4, cap, 240, b, bb) is None
+
+
+def test_punching_shear_aci_11_12():
+    v, (v1, v2, v3) = C.punch_vc(240, 1.6, 0.2, 1.0, True)
+    base = math.sqrt(240) * 160 * 20
+    assert v1 == pytest.approx(1.59 * base) and v2 == pytest.approx(0.27 * 7 * base) and v3 == pytest.approx(1.06 * base)
+    assert v == v3
+    assert C.punch_vc(240, 1.6, 0.2, 1.0, False)[0] == pytest.approx(v / 2)
+
+
+def test_slab_method_2_coefficients_and_minimum_thickness():
+    assert C.SLAB_COEF[0][0] == (0.033, 0.025, 0.0) and C.SLAB_COEF[4][5] == (0.0, 0.083, 0.055)
+    assert C.slab_tmin(4.0, 5.0, False, 0, 4000) == pytest.approx(0.10)
+    assert C.slab_tmin(2.0, 2.0, False, 0, 4000) == pytest.approx(0.09)
+    assert C.slab_tmin(2.4, 6.0, True, 3, 4000) == pytest.approx(max(0.08, 2.4 / 20 * C.fy_factor(4000)))
+    assert C.beam_hmin(4.2, False, False, False, 4000) == pytest.approx(4.2 / 16 * C.fy_factor(4000))
+    assert C.beam_hmin(4.2, True, True, False, 4000) == pytest.approx(4.2 / 21 * C.fy_factor(4000))
+    assert C.fy_factor(4218.4) == pytest.approx(1.0, abs=1e-3)               # ACI table is for 60 ksi
+
+
+def test_cover_by_dpt_1101_64_table_13():
+    assert R.COVER["footing"] == 0.075 and R.COVER["slab"] == 0.020
+    assert R.COVER["beam"] == 0.030 and R.COVER["column"] == 0.035
+    assert R.COVER["slab_ext"] == 0.040                                     # (2) สัมผัสดินหรือถูกแดดฝน
+    assert R.cover_of({"main": "4-DB12"}, "stump") == 0.040 and R.cover_of({"main": "4-DB20"}, "stump") == 0.050
+    gb = {"kind": "beam", "ground": 1, "top": "2-DB12", "bot": "3-DB12", "h": 0.4, "stir": "RB6@0.15"}
+    assert R.cover_of(gb, "beam") == 0.040
+    assert R.cover_of(dict(gb, bot="3-DB20"), "beam") == 0.050
+    assert R.beam_depth(gb) == pytest.approx(0.4 - 0.040 - 0.006 - 0.006)
+    assert R.beam_depth(dict(gb, ground=0)) == pytest.approx(0.4 - 0.030 - 0.006 - 0.006)
+
+
+def test_ground_beams_carry_their_soil_cover_from_the_library():
+    from core import wanic_building as B
+    lib = B.library_of({})
+    assert lib["GB1"].get("ground") == 1 and not lib["B1"].get("ground")
+
+
+def test_wind_dpt_1311_50_and_the_2566_table():
+    assert C.WIND_LAW[:3] == ((10.0, 60.0, 100.0), (20.0, 80.0, 120.0), (40.0, 120.0, 160.0))
+    assert LT.WIND_ZONES["1"] == (25.0, 1.0) and LT.WIND_ZONES["4A"] == (25.0, 1.2)
+    p = dict(LT.DEFAULTS, wind_std="new", wind_zone="1", terrain="A", Iw=1.0)
+    out = LT.wind(p, [(1, 3.0, 1000.0)], 10.0)
+    q = 0.5 * 1.25 * 25 ** 2 / 9.81
+    assert out["p"][0] == pytest.approx(q * 0.9 * 2.0 * 1.3)
+
+
+def test_seismic_dpt_1301_1302_61_lower_bounds_and_period():
+    assert LT.site_factors("D", 0.25, 0.1) == (1.6, 2.4)
+    assert {k: v[1] for k, v in LT.SYSTEMS.items()} == {"rc_omf": 3.0, "rc_imf": 5.0, "rc_smf": 8.0, "steel_omf": 3.5}
+    levels = [(1, 3.0, 50000.0), (2, 6.0, 40000.0)]
+    p = dict(LT.DEFAULTS, eq_on=True, standard="new", Ss=1.5, S1=0.7, site="B", system="rc_smf", I=1.0)
+    r = LT.seismic(p, levels, 10.0)
+    SDS, SD1 = 2 / 3 * 1.0 * 1.5, 2 / 3 * 1.0 * 0.7
+    assert r["T"] == pytest.approx(0.02 * 6.0)
+    assert r["C"] >= 0.044 * SDS - 1e-12 and r["C"] >= 0.5 * 0.7 / 8.0 - 1e-12
+    low = dict(p, Ss=0.05, S1=0.02, site="A")
+    assert LT.seismic(low, levels, 10.0)["C"] == pytest.approx(0.01)
+    st = LT.seismic(dict(p, system="steel_omf"), levels, 10.0)
+    assert st["T"] == pytest.approx(min(0.03 * 6.0, 0.0466 * 6.0 ** 0.9))
+    assert sum(r["F"]) == pytest.approx(r["V"])

@@ -6,7 +6,7 @@ columns' check under them.
 Earthquake (แรงสถิตเทียบเท่า):
 - มยผ. 1301/1302-61 (current): SDS = ⅔·Fa·Ss, SD1 = ⅔·Fv·S1 (Ss, S1 of the
   district from the standard's table; Fa, Fv by the site class), T = 0.02·H
-  (RC frame) / 0.0466·H^0.9 (steel), Sa = SDS (T ≤ SD1/SDS) else SD1/T,
+  (RC frame) / min(0.03H, 0.0466·H^0.9) (steel), Sa = SDS (T ≤ SD1/SDS) else SD1/T,
   Cs = Sa·I/R, V = Cs·W, Fx = V·wx·hx^k / Σ wi·hi^k (k 1 → 2 for T 0.5 → 2.5 s);
 - กฎกระทรวง 2550 (old, the option): V = Z·I·K·C·S·W, C = 1/(15√T) ≤ 0.12,
   T = 0.09·hn/√D, C·S ≤ 0.14, Ft = 0.07·T·V ≤ 0.25V when T > 0.7 s.
@@ -172,12 +172,18 @@ def seismic(p: dict, levels: list, D: float) -> dict:
     if p["standard"] == "new":
         Fa, Fv = site_factors(p["site"], p["Ss"], p["S1"])
         SDS, SD1 = 2 / 3 * Fa * p["Ss"], 2 / 3 * Fv * p["S1"]
-        T = 0.0466 * hn ** 0.9 if steel else 0.02 * hn
+        # มยผ. 1301/1302-61: T ≈ 0.02H (RC frame), 0.03H (steel frame); the steel one also
+        # bounded by ASCE 7's 0.0466H^0.9 — the shorter T, the larger Sa (safe side)
+        T = min(0.03 * hn, 0.0466 * hn ** 0.9) if steel else 0.02 * hn
         Ts = SD1 / SDS if SDS else 0.0
         Sa = SDS if T <= Ts else (SD1 / T if T else SDS)
         R = SYSTEMS[p["system"]][1]
         Cs = Sa * p["I"] / R
-        Cs = max(Cs, 0.01)
+        # the lower bounds of the standard (from ASCE 7-05 12.8-5/-6): Cs ≥ 0.044·SDS·I ≥ 0.01,
+        # and Cs ≥ 0.5·S1·I/R where S1 ≥ 0.6 g
+        Cs = max(Cs, 0.044 * SDS * p["I"], 0.01)
+        if p["S1"] >= 0.6:
+            Cs = max(Cs, 0.5 * p["S1"] * p["I"] / R)
         V = Cs * W
         k = 1.0 if T <= 0.5 else (2.0 if T >= 2.5 else 1 + (T - 0.5) / 2)
         Ft = 0.0

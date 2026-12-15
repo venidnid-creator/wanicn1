@@ -24,7 +24,11 @@ FY = {"RB": 2400.0, "DB": 4000.0}
 GRADE = {"RB": "SR24", "DB": "SD40"}
 #: Bar sizes on the Thai market (mm).
 SIZES = {"RB": (6, 9, 12, 15, 19, 25), "DB": (10, 12, 16, 20, 25, 28, 32)}
-COVER = {"footing": 0.075, "stump": 0.040, "column": 0.035, "beam": 0.030, "slab": 0.020, "slab_ext": 0.030}
+#: มยผ. 1101-64 ตาราง 13 (คอนกรีตหล่อในที่): (1) หล่อติดดิน 75 · (2) สัมผัสดินหรือถูกแดดฝน 40 (เหล็ก ≤ 16 มม.),
+#: 50 (> 16 มม.) · (3) ไม่สัมผัสดิน/แดดฝน: พื้น 20 · คาน 30 · เสา 35 มม. — พื้นภายนอก/วางบนดิน and คานคอดิน
+#: are (2): 40 mm (the 15 Dec standards check; it was 30)
+COVER = {"footing": 0.075, "stump": 0.040, "column": 0.035, "beam": 0.030, "slab": 0.020, "slab_ext": 0.040,
+         "beam_ground": 0.040}
 
 
 def crack_smax(bar, cover: float) -> float:
@@ -71,6 +75,10 @@ def cover_of(spec, kind="column") -> float:
         main = parse_bar((spec or {}).get("main"))
         if main and main.d > 16:
             base = 0.050
+    elif kind == "beam" and (spec or {}).get("ground"):
+        # คานคอดิน stands in the soil: ตาราง 13 (2) 40 mm, 50 mm for bars over 16 mm
+        big = max((b_.d for b_ in (parse_bar((spec or {}).get(k)) for k in ("top", "bot")) if b_), default=0)
+        base = 0.050 if big > 16 else COVER["beam_ground"]
     return max(v, base) if v else base
 
 
@@ -127,7 +135,7 @@ def beam_depth(spec) -> float:
     whatever the bars)."""
     h = float(spec.get("h", 0.4) or 0.4)
     st, main = parse_bar(spec.get("stir")), parse_bar(spec.get("bot"))
-    return h - COVER["beam"] - (st.d if st else 6) / 1000.0 - (main.d if main else 12) / 2000.0
+    return h - cover_of(spec, "beam") - (st.d if st else 6) / 1000.0 - (main.d if main else 12) / 2000.0
 
 
 def end_stirrups(spec) -> tuple:
@@ -241,7 +249,8 @@ def cover_text() -> str:
     """The covers as the drawings use them (COVER) — one text for the calc book and the general notes."""
     c = {k: v * 100 for k, v in COVER.items()}
     return (f"คาน {c['beam']:g} ซม. · เสา {c['column']:g} ซม. · ตอม่อ {c['stump']:g} ซม. · พื้นภายใน {c['slab']:g} ซม. · "
-            f"พื้นภายนอก/วางบนดิน {c['slab_ext']:g} ซม. · ฐานราก {c['footing']:g} ซม.")
+            f"พื้นภายนอก/วางบนดิน {c['slab_ext']:g} ซม. · คานคอดิน {c['beam_ground']:g} ซม. (เหล็ก > 16 มม. 5 ซม.) · "
+            f"ฐานราก {c['footing']:g} ซม. (มยผ. 1101-64 ตาราง 13)")
 
 
 def lap_text() -> str:
