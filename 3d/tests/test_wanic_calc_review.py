@@ -354,6 +354,26 @@ def test_precast_planks_from_the_maker_table():
     assert C.precast_choice(dict(spc, pc_type="manual"), 3.5, 250.0)["allow"] == 300.0
 
 
+def test_piboon_solid_and_hollow_planks_from_their_catalogue():
+    """Piboon Concrete catalogue (2 pages from the owner): HC 80×600 untopped/5 cm topping and the
+    solid plank 50×350 — case 1 (no props) picked by auto, case 3 (propped) only by name."""
+    from core import wanic_precast_catalog as PC
+    sp = PC.TABLES["PB-SP50x350/240"]
+    assert PC.allow_at(sp, "6Ø4", 3.0) == 808.0 and PC.allow_at(sp, "4Ø4", 3.5) == 0.0
+    assert PC.allow_at(PC.TABLES["PB-HC80x600/260"], "8Ø5", 5.0) == 427.0
+    assert PC.allow_at(PC.TABLES["PB-HC80x600/140"], "6Ø5", 3.0) == 737.0
+    c = PC.select(3.0, 400.0, 0.05, maker="Piboon")
+    assert c["key"] == "PB-SP50x350/240" and c["wire"] == "4Ø4" and c["allow"] == 437.0
+    assert PC.select(4.2, 300.0, 0.05, maker="Piboon")["key"] == "PB-HC80x600/260"   # past the unpropped plank
+    assert not PC.select(4.2, 300.0, 0.05, maker="Piboon").get("key", "").endswith("ค้ำยัน")
+    assert PC.select(3.0, 400.0)["key"].startswith("HC")                         # CPAC stays the default
+    spc = dict(B.DEFAULT_LIB["PS1"], pc_maker="Piboon")
+    ch = C.precast_choice(spc, 3.0, 400.0)
+    assert "แผ่นตัน 50x350" in ch["label"] and "พิบูลย์คอนกรีต" in ch["label"]
+    ch = C.precast_choice(dict(spc, pc_type="PB-SP50x350/240-ค้ำยัน"), 4.0, 300.0)
+    assert ch["allow"] == 301.0 and "ค้ำยัน" in ch["label"]
+
+
 def test_ground_slab_follows_lesson_10():
     d = B.default_data()
     R.apply_grid(d, [4.0, 4.0], [4.0], 1)

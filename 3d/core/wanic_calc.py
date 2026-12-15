@@ -2259,8 +2259,7 @@ def precast_choice(spc: dict, span: float, need: float) -> dict:
     top = float(spc.get("topping") or 0.05)
     if typ == "auto" or typ in PC.TABLES:
         fam = typ if typ in PC.TABLES else ""
-        c = PC.select(span, need, top, family=fam) if not fam else \
-            (PC.select(span, need, top, family=fam) or {})
+        c = PC.select(span, need, top, family=fam, maker=str(spc.get("pc_maker") or "CPAC"))
         if fam and not c:
             # the chosen plank does not carry it: report the strongest wire set so the card shows NG
             e = PC.TABLES[fam]
@@ -2270,7 +2269,7 @@ def precast_choice(spc: dict, span: float, need: float) -> dict:
                  "mx": PC.max_span(e, w_, need + extra), "t": e["t"], "w": e["w"]}
         if c:
             return {"own": c["kg"], "allow": c["allow"] or 1e-6, "mx": c["mx"] or 1e-6, "key": c["key"],
-                    "wire": c["wire"], "label": f"แผ่น HC {c['t']}x{c['w']} มม. ลวด {c['wire']} (ตาราง CPAC)"}
+                    "wire": c["wire"], "label": PC.label(c["key"], c["wire"])}
         return {"own": float(spc.get("pc_weight") or 240.0), "allow": 1e-6, "mx": 1e-6, "key": "", "wire": "",
                 "label": "ไม่มีแผ่นในตารางผู้ผลิตที่รับได้ — ลดช่วงพาด/เพิ่มคาน"}
     return {"own": float(spc.get("pc_weight") or 240.0), "allow": float(spc.get("pc_allow") or 0),

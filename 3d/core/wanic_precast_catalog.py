@@ -1691,6 +1691,56 @@ TABLES = \
                                         397,
                                         333]}}}
 
+# Piboon Concrete (พิบูลย์คอนกรีต, มอก. 576-2546 / 828-2546) — catalogue «พื้นสำเร็จรูปแบบตัน» 2 pages
+# sent by the owner (26/2/2564): the hollow core HC 80 × 600 without / with a 5 cm topping (Mb = 0.90 Mn,
+# ACI 318-99 1.7 DL + 2.0 LL), and the solid plank 50 × 350 — case 1 (no props, 5 cm topping) is the one
+# the program picks; case 3 (a prop at mid-span while the topping is cast) only when chosen by name.
+# Case 2 (propped, no topping) is not taken: its 3.50 m column rises above 3.25 m (a misprint).
+TABLES.update({
+    "PB-HC80x600/140": {"maker": "Piboon", "t": 80, "w": 600, "kg": 140.0, "topping": 0,
+                        "spans": [2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0, 4.25, 4.5, 4.75, 5.0],
+                        "rows": {"4Ø4": [458, 359, 283, 224, 177, 140, 109],
+                                 "6Ø4": [717, 572, 462, 377, 309, 254, 210, 173, 141, 115],
+                                 "8Ø4": [956, 770, 629, 519, 431, 361, 303, 256, 215, 182, 153],
+                                 "6Ø5": [1112, 899, 737, 611, 511, 430, 364, 309, 264, 225, 192],
+                                 "8Ø5": [1530, 1244, 1027, 858, 724, 616, 527, 454, 392, 340, 296]}},
+    "PB-HC80x600/260": {"maker": "Piboon", "t": 80, "w": 600, "kg": 260.0, "topping": 5,
+                        "spans": [2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0, 4.25, 4.5, 4.75, 5.0],
+                        "rows": {"4Ø4": [840, 657, 518, 410, 324, 254],
+                                 "6Ø4": [1336, 1067, 862, 703, 577, 475, 391, 303],
+                                 "8Ø4": [1756, 1414, 1154, 952, 791, 662, 555, 468, 346],
+                                 "6Ø5": [2042, 1651, 1353, 1121, 937, 789, 667, 560, 476, 367],
+                                 "8Ø5": [2606, 2116, 1744, 1454, 1225, 1039, 887, 762, 656, 536, 427]}},
+    "PB-SP50x350/240": {"maker": "Piboon", "solid": True, "t": 50, "w": 350, "kg": 240.0, "topping": 5,
+                        "spans": [2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75],
+                        "rows": {"4Ø4": [1441, 1095, 848, 665, 437, 240],
+                                 "5Ø4": [1772, 1357, 1060, 841, 651, 422, 240],
+                                 "6Ø4": [2075, 1596, 1254, 1001, 808, 598, 392, 140],
+                                 "7Ø4": [2349, 1813, 1430, 1146, 930, 762, 540, 281]}},
+    "PB-SP50x350/240-ค้ำยัน": {"maker": "Piboon", "solid": True, "shored": True, "t": 50, "w": 350,
+                               "kg": 240.0, "topping": 5,
+                               "spans": [2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0, 4.25, 4.5],
+                               "rows": {"4Ø4": [1441, 1095, 848, 665, 526, 418, 342, 263, 182, 152],
+                                        "5Ø4": [1772, 1357, 1060, 841, 674, 544, 441, 357, 301, 202, 181],
+                                        "6Ø4": [2075, 1596, 1254, 1001, 808, 658, 539, 444, 367, 300, 259],
+                                        "7Ø4": [2349, 1813, 1430, 1146, 930, 762, 629, 522, 434, 361, 316]}},
+})
+
+MAKERS = {"CPAC": "CPAC", "Piboon": "พิบูลย์คอนกรีต"}
+
+
+def maker_of(entry: dict) -> str:
+    return entry.get("maker", "CPAC")
+
+
+def label(key: str, wire: str) -> str:
+    """«แผ่น HC 80x600 มม. ลวด 6Ø4 (ตาราง CPAC)» / «แผ่นตัน 50x350 มม. … (ตาราง พิบูลย์คอนกรีต)»."""
+    e = TABLES[key]
+    kind = "แผ่นตัน" if e.get("solid") else "แผ่น HC"
+    prop = " ค้ำยันกลางช่วงขณะเททับหน้า" if e.get("shored") else ""
+    return f"{kind} {e['t']}x{e['w']} มม. ลวด {wire}{prop} (ตาราง {MAKERS.get(maker_of(e), maker_of(e))})"
+
+
 CONC = 2400.0
 
 
@@ -1713,9 +1763,10 @@ def max_span(entry: dict, wire: str, load: float) -> float:
     return best
 
 
-def select(span: float, load: float, topping_m: float = 0.05, family: str = "") -> dict:
+def select(span: float, load: float, topping_m: float = 0.05, family: str = "", maker: str = "CPAC") -> dict:
     """The lightest plank + wire set for ``span`` (m) carrying ``load`` (kg/m², laid on top: finish +
-    live) with ``topping_m`` of concrete topping. ``family`` (e.g. ``"HC60x"``) narrows the choice.
+    live) with ``topping_m`` of concrete topping. ``family`` (e.g. ``"HC60x"``) narrows the choice;
+    without it only ``maker``'s unpropped planks are looked at (``"CPAC"`` / ``"Piboon"``).
     Returns {key, t, w, wire, kg (with the topping laid), allow (net of any extra topping), mx, ratio}
     or {} when no table carries it."""
     top_cm = round(topping_m * 100)
@@ -1723,6 +1774,8 @@ def select(span: float, load: float, topping_m: float = 0.05, family: str = "") 
     for key, e in TABLES.items():
         if family and not key.startswith(family):
             continue
+        if not family and (maker_of(e) != (maker or "CPAC") or e.get("shored")):
+            continue                          # auto: one maker's planks, never a propped case
         if (e["topping"] > 0) != (top_cm > 0) or e["topping"] > top_cm:
             continue
         extra = (top_cm - e["topping"]) / 100.0 * CONC
