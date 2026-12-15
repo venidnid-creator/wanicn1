@@ -1119,16 +1119,17 @@ class _RenderJobs:
             self.done.emit(key, res)
 
 
-def _house_card(plan, shot, size):
-    """The site plan and the 3-D picture of a house side by side on one card."""
+def _house_card(plan, shot, h=270):
+    """The furnished plans (every floor) and the 3-D picture of a house side by side on one card, both
+    ``h`` pixels high."""
     from PySide6.QtCore import QPointF
-    W, H = size
-    img = QImage(W, H, QImage.Format_ARGB32)
+    wp = max(1, round(plan.width() * h / max(1, plan.height())))
+    ws = max(1, round(shot.width() * h / max(1, shot.height())))
+    img = QImage(wp + 3 + ws, h, QImage.Format_ARGB32)
     img.fill(0xFFFFFFFF)
     p = QPainter(img)
-    wp = int(H * 0.86)
-    p.drawImage(QPointF(0, 0), plan.scaled(wp, H, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-    p.drawImage(QPointF(wp + 3, 0), shot.scaled(W - wp - 3, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+    p.drawImage(QPointF(0, 0), plan.scaled(wp, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+    p.drawImage(QPointF(wp + 3, 0), shot.scaled(ws, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
     p.end()
     return img
 
@@ -1191,7 +1192,7 @@ class HousePicker(QDialog):
         scr = self.screen().availableGeometry() if self.screen() else None
         self.resize(min(1500, int(scr.width() * 0.92)) if scr is not None else 1400,
                     min(860, int(scr.height() * 0.88)) if scr is not None else 800)
-        self.cols = max(1, min(3, (self.width() - 40) // 465))
+        self.cols = max(1, min(3, (self.width() - 40) // 590))
         codes = self.codes()
         if current in codes:
             self.page = codes.index(current) // self.PAGE
@@ -1229,15 +1230,19 @@ class HousePicker(QDialog):
         codes = self.codes()
         pages = max(1, -(-len(codes) // self.PAGE))
         self.page_l.setText(f"หน้า {self.page + 1}/{pages} · {len(codes)} แบบ")
-        for i, code in enumerate(codes[self.page * self.PAGE:(self.page + 1) * self.PAGE]):
+        page = codes[self.page * self.PAGE:(self.page + 1) * self.PAGE]
+        two = any(len(G.house_data(c)["floors"]) > 1 for c in page)
+        self.cols = max(1, min(3, (self.width() - 40) // (830 if two else 590)))
+        for i, code in enumerate(page):
             sm = G.sample_of(code)
             style = self.style0 if code in G.SAMPLES else sm["style"]
             roof = self.roof0 if code in G.SAMPLES else sm["roof"]
-            plan = G.plan_image(code, style, (210, 240))
+            plan = G.plans_image(code, style, (240 * len(G.house_data(code)["floors"]), 280))
             sketch = G.view_image(code, style, roof, (300, 240))
             b = QToolButton()
-            b.setIcon(QIcon(QPixmap.fromImage(_house_card(plan, sketch, (440, 220)))))
-            b.setIconSize(QSize(440, 220))
+            card = _house_card(plan, sketch)
+            b.setIcon(QIcon(QPixmap.fromImage(card)))
+            b.setIconSize(card.size())
             b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             b.setText(f"{code} · {sm['name']}\n{G.STYLES[style]['name']} · {G.ROOFS.get(roof, roof)}")
             b.setCheckable(True)
@@ -1255,7 +1260,7 @@ class HousePicker(QDialog):
         got = self.buttons.get(key[5:])
         if got:
             try:
-                got[0].setIcon(QIcon(QPixmap.fromImage(_house_card(got[1], img, (440, 220)))))
+                got[0].setIcon(QIcon(QPixmap.fromImage(_house_card(got[1], img))))
             except RuntimeError:                         # the card went with its page
                 pass
 
@@ -6169,7 +6174,8 @@ class BuildingPanel(QWidget):
         try:
             code, style, roof = self._house_choice()
             ex = self._house_extra()
-            self.hg_plan.setPixmap(QPixmap.fromImage(HG.plan_image(code, style, (190, 250), **ex)))
+            nf = len(HG.house_data(code, style, **ex)["floors"])
+            self.hg_plan.setPixmap(QPixmap.fromImage(HG.plans_image(code, style, (210 * nf, 250), **ex)))
             lbl.setPixmap(QPixmap.fromImage(HG.view_image(code, style, roof, (380, 250), **ex)))
             self._hg_views = None
             self._hg_key = self._house_key()
@@ -6229,7 +6235,7 @@ class BuildingPanel(QWidget):
         d = HG.house_data(code, style, roof, **ex)
         views_ = self._hg_views if self._hg_views and self._hg_key == self._house_key() else \
             HR.cached(code, d, (380, 250), sides=True)
-        img = HR.sheet(code, d, views_, HG.plan_image(code, style, (420, 520), **ex))
+        img = HR.sheet(code, d, views_, HG.plans_image(code, style, (420, 740 if len(d["floors"]) > 1 else 520), **ex))
         if not show:
             return img
         dlg = QDialog(self)

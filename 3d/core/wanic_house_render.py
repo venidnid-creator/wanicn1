@@ -124,7 +124,7 @@ def build_groups(data):
     return groups, B.settings_of(d)
 
 
-def render(data, size=(640, 420), style=None, azimuth=-32.0, elevation=7.0, groups=None):
+def render(data, size=(640, 420), style=None, azimuth=-32.0, elevation=7.0, groups=None, heights=True):
     """The house of ``data`` as a picture: perspective from the front-left corner (azimuth from the front,
     degrees), the sun from the front-right; the lot in lawn with a gravel band and a walk to the porch."""
     from PySide6.QtCore import QPointF, QRectF, Qt
@@ -278,8 +278,80 @@ def render(data, size=(640, 420), style=None, azimuth=-32.0, elevation=7.0, grou
         p.setBrush(gr)
         p.setPen(Qt.NoPen)
         p.drawEllipse(QPointF(tx2, ty2), r, r * 0.9)
+    if heights:
+        _heights(p, proj, s, len(data.get("floors") or [1]), plan_lo, plan_hi, g0, hi[2], W, H)
     p.end()
     return img
+
+
+def levels(settings, storeys, ridge):
+    """The levels of a house above the ground, in mm: [(name, mm)] — the floor of each storey, the top of
+    the walls (the eave) and the ridge (owner, 15 Dec «เพิ่มเติมให้มีความสูงด้วย»)."""
+    fh = float(settings.get("floor_h") or 3.0)
+    lift = float(settings.get("floor_lift") or 0.6)
+    out = [("ดิน", 0)]
+    for k in range(storeys):
+        out.append((f"พื้นชั้น {k + 1}", round((lift + k * fh) * 1000)))
+    out.append(("ชายคา", round((lift + storeys * fh) * 1000)))
+    if ridge * 1000 > out[-1][1] + 150:
+        out.append(("สันหลังคา", round(ridge * 1000)))
+    return out
+
+
+def _heights(p, proj, s, storeys, lo, hi, g0, ztop, W, H):
+    """A height chain in mm beside the corner of the house on the left of the picture: a tick at each
+    level, the level written beside it and the height of each step between."""
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QFontMetrics, QPen
+    corners = [np.array([x, y]) for x in (lo[0], hi[0]) for y in (lo[1], hi[1])]
+    xy = [float(proj(np.array([c_[0], c_[1], g0]))[0][0, 0]) for c_ in corners]
+    k = int(np.argmin(xy))
+    lv = levels(s, storeys, ztop - g0)
+    pts = [proj(np.array([corners[k][0], corners[k][1], g0 + mm / 1000.0]))[0][0] for _n, mm in lv]
+    fpx = max(8, min(13, int(H / 30)))
+    f = QFont()
+    f.setPixelSize(fpx)
+    f.setBold(True)
+    fm = QFontMetrics(f)
+    lw = max(fm.horizontalAdvance(f"+{mm}") for _n, mm in lv) + 6
+    # the chain stands just left of the house, never closer to the edge than its labels need
+    xl = max(min(float(x) for x, _y in pts) - 10.0, lw + 10.0 + W * 0.12)   # clear of a cropped edge
+    pts = [(xl, float(y)) for _x, y in pts]
+    p.setFont(f)
+    ink = QColor(170, 30, 30)
+    p.setPen(QPen(ink, 1.4))
+    p.drawLine(QPointF(*pts[0]), QPointF(*pts[-1]))
+    used = []
+    for i, ((name, mm), (x, y)) in enumerate(zip(lv, pts)):
+        p.setPen(QPen(ink, 1.4))
+        p.drawLine(QPointF(x - 5, y), QPointF(x + 5, y))
+        t = "±0" if mm == 0 else f"+{mm}"
+        w = fm.horizontalAdvance(t) + 6
+        box = QRectF(x - w - 6, y - fpx * 0.7, w, fpx * 1.4)
+        if i == 0 and len(pts) > 1 and abs(pts[1][1] - y) < fpx * 1.5:
+            box.moveTop(y + 2)                           # the ground under its tick, the floor above
+        if box.top() < H * 0.11:                         # clear of the side's name in the corner
+            box.moveTop(H * 0.11)
+        if any(box.intersects(u) for u in used):
+            continue
+        used.append(box)
+        p.fillRect(box, QColor(255, 255, 255, 215))
+        p.setPen(ink)
+        p.drawText(box, Qt.AlignCenter, t)
+    # the height of each step, beside the line
+    f2 = QFont(f)
+    f2.setBold(False)
+    f2.setPixelSize(max(7, fpx - 2))
+    p.setFont(f2)
+    for (n0, a), (n1, b), (x0, y0), (x1, y1) in zip(lv, lv[1:], pts, pts[1:]):
+        if abs(y1 - y0) < fpx * 1.6:
+            continue
+        t = f"{b - a}"
+        tw = QFontMetrics(f2).horizontalAdvance(t) + 4
+        box = QRectF((x0 + x1) / 2 + 4, (y0 + y1) / 2 - fpx * 0.6, tw, fpx * 1.2)
+        p.fillRect(box, QColor(255, 255, 255, 190))
+        p.setPen(QColor(60, 60, 60))
+        p.drawText(box, Qt.AlignCenter, t)
 
 
 #: the four sides of the house the user can look at: (name, azimuth from the front, degrees)
@@ -320,7 +392,7 @@ def cache_dir() -> str:
 
 
 def cache_key(code, data, size) -> str:
-    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 1},
+    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 2},
                      sort_keys=True, ensure_ascii=False, default=str)
     return f"{code}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:12]}.png"
 

@@ -431,7 +431,7 @@ def plan_image(sample, style=DEFAULT_STYLE, size=(320, 280), floor=0, carport=No
     """The site plan of a sample: the lot in lawn, a gravel band round the house, the walk to the porch
     steps, trees, the rooms in colour with their names, the doors and the windows."""
     from PySide6.QtCore import QPointF, QRectF, Qt
-    from PySide6.QtGui import QBrush, QFont, QImage, QPainter, QPen
+    from PySide6.QtGui import QBrush, QFont, QFontMetrics, QImage, QPainter, QPen
     d = house_data(sample, style, carport=carport, mirror=mirror)
     fl = d["floors"][min(floor, len(d["floors"]) - 1)]
     rooms = fl["rooms"]
@@ -464,63 +464,201 @@ def plan_image(sample, style=DEFAULT_STYLE, size=(320, 280), floor=0, carport=No
     porch = [r for r in rooms if r["name"] == PORCH]
     px = (porch[0]["x"] + porch[0]["w"] / 2) if porch else (x0 + x1) / 2
     p.setBrush(_qc((0.70, 0.68, 0.64)))
-    p.drawRect(R(px - 0.6, y0 - margin - 1.5, px + 0.6, y0))
+    if floor == 0:
+        p.drawRect(R(px - 0.6, y0 - margin - 1.5, px + 0.6, y0))
     # trees
     p.setBrush(_qc((0.30, 0.52, 0.28)))
     for tx, ty in ((x0 - 1.8, y0 - 1.6), (x1 + 1.8, y0 - 1.6), (x1 + 1.8, y1 + 1.6), (x0 - 1.8, y1 + 1.6)):
         c = P(tx, ty)
         p.drawEllipse(c, 0.8 * sc, 0.8 * sc)
-    # rooms
-    font = QFont()
-    font.setPixelSize(max(8, int(sc * 0.42)))
-    p.setFont(font)
+    # the flower bed along the front (the ground floor)
+    from core import wanic_house_furnish as FU
+    if floor == 0:
+        FU.flowers(p, P, sc, x0, x1, y0 - 0.55, (px, 0.95))
+    # the floors, the furniture, the walls with their doors and windows (owner, 15 Dec «ใส่เฟอร์นิเจอร์
+    # และอุปกรณ์ตามตัวอย่างให้น่าสนใจ»)
+    openings = fl.get("openings") or []
     for r in rooms:
-        rect = R(r["x"], r["y"], r["x"] + r["w"], r["y"] + r["d"])
-        p.setBrush(_qc(_fill(r["name"])))
-        p.setPen(QPen(_qc((0.25, 0.25, 0.25)), max(1.5, sc * 0.10)))
-        p.drawRect(rect)
+        FU.floor(p, P, sc, r, FU.kind_of(r["name"]))
+    anchors = {}
+    for k, r in enumerate(rooms):
         if r["name"] == STAIR:
             p.setPen(QPen(_qc((0.45, 0.45, 0.45)), 1))
             n = int(r["d"] / 0.25) if r["d"] >= r["w"] else int(r["w"] / 0.25)
-            for k in range(1, n):
+            for j in range(1, n):
                 if r["d"] >= r["w"]:
-                    yy = r["y"] + k * r["d"] / n
+                    yy = r["y"] + j * r["d"] / n
                     p.drawLine(P(r["x"], yy), P(r["x"] + r["w"], yy))
                 else:
-                    xx = r["x"] + k * r["w"] / n
+                    xx = r["x"] + j * r["w"] / n
                     p.drawLine(P(xx, r["y"]), P(xx, r["y"] + r["d"]))
-        p.setPen(_qc((0.15, 0.15, 0.15)))
+            # the arrow up
+            a_, b_ = ((P(r["x"] + r["w"] / 2, r["y"] + 0.3), P(r["x"] + r["w"] / 2, r["y"] + r["d"] - 0.3))
+                      if r["d"] >= r["w"] else (P(r["x"] + 0.3, r["y"] + r["d"] / 2), P(r["x"] + r["w"] - 0.3, r["y"] + r["d"] / 2)))
+            p.setPen(QPen(_qc((0.20, 0.20, 0.20)), 1.2))
+            p.drawLine(a_, b_)
+            p.setBrush(_qc((0.20, 0.20, 0.20)))
+            p.drawEllipse(b_, 2.5, 2.5)
+        else:
+            anchors[k] = FU.furnish(p, P, sc, r, openings, k)
+    FU.walls(p, P, sc, rooms, openings, FU.TILE)
+    # the names and sizes on a soft label
+    font = QFont()
+    font.setPixelSize(max(7, min(15, int(sc * 0.30))))
+    font.setBold(True)
+    for k, r in enumerate(rooms):
+        if r["name"] == STAIR:
+            continue
+        rect = R(r["x"], r["y"], r["x"] + r["w"], r["y"] + r["d"])
         f_ = QFont(font)
         f_.setPixelSize(max(7, min(font.pixelSize(), int(rect.width() / max(len(r["name"]), 1) * 1.9))))
+        fm = QFontMetrics(f_)
+        dim = f"{r['w'] * 1000:.0f}×{r['d'] * 1000:.0f}"
+        f2 = QFont(f_)
+        f2.setBold(False)
+        f2.setPixelSize(max(7, int(f_.pixelSize() * 0.82)))
+        fm2 = QFontMetrics(f2)
+        show_dim = fm2.horizontalAdvance(dim) < rect.width() - 4 and rect.height() > 3.0 * f_.pixelSize()
+        tw = max(fm.horizontalAdvance(r["name"]), fm2.horizontalAdvance(dim) if show_dim else 0) + 8
+        th = f_.pixelSize() * 1.35 + (f2.pixelSize() * 1.25 if show_dim else 0)
+        at = P(*anchors[k]) if anchors.get(k) else rect.center()
+        cy = min(max(at.y(), rect.top() + th / 2 + 2), rect.bottom() - th / 2 - 2)
+        lab = QRectF(rect.center().x() - tw / 2, cy - th / 2, tw, th)
+        if lab.width() > rect.width():
+            lab = QRectF(rect.left() + 1, lab.top(), rect.width() - 2, th)
+        p.setPen(Qt.NoPen)
+        p.setBrush(_qc((1.0, 1.0, 1.0), 185))
+        p.drawRoundedRect(lab, 4, 4)
+        p.setPen(_qc((0.12, 0.12, 0.12)))
         p.setFont(f_)
-        p.drawText(rect, Qt.AlignCenter | Qt.TextWordWrap, r["name"])
-        p.setFont(font)
-    # doors (a gap in brown) and windows (blue)
-    for o in fl.get("openings") or []:
-        from core import wanic_catalog as CAT
-        w = float((CAT.OPENING_TYPES.get(o.get("style")) or {}).get("w") or 0.9)
-        horiz = any(abs(o["y"] - e[1]) < 1e-6 and e[0] == "y" for r in rooms for e in _edges(r)
-                    if e[2] - 1e-6 <= o["x"] <= e[3] + 1e-6)
-        col = (0.55, 0.35, 0.18) if o["type"] == "door" else (0.25, 0.55, 0.90)
-        p.setPen(QPen(_qc(col), max(2.5, sc * 0.16)))
-        if horiz:
-            p.drawLine(P(o["x"] - w / 2, o["y"]), P(o["x"] + w / 2, o["y"]))
-        else:
-            p.drawLine(P(o["x"], o["y"] - w / 2), P(o["x"], o["y"] + w / 2))
+        p.drawText(QRectF(lab.left(), lab.top() + 1, lab.width(), f_.pixelSize() * 1.3), Qt.AlignCenter, r["name"])
+        if show_dim:
+            p.setFont(f2)
+            p.setPen(_qc((0.40, 0.22, 0.10)))
+            p.drawText(QRectF(lab.left(), lab.top() + f_.pixelSize() * 1.25, lab.width(), f2.pixelSize() * 1.3),
+                       Qt.AlignCenter, f"({dim})")
     # the steps in front of the porch
-    if porch:
+    if porch and floor == 0:
         pr = porch[0]
         p.setPen(QPen(_qc((0.4, 0.4, 0.4)), 1))
         p.setBrush(_qc((0.80, 0.78, 0.74)))
         p.drawRect(R(px - 0.9, pr["y"] - 0.6, px + 0.9, pr["y"]))
+    _plan_grid(p, rooms, P, sc, x0, y0, x1, y1)
     p.setPen(_qc((0.1, 0.1, 0.1)))
     small = QFont()
-    small.setPixelSize(11)
+    small.setPixelSize(11 if W >= 300 else 9)
     p.setFont(small)
     p.drawText(QRectF(4, H - 16, W - 8, 14), Qt.AlignLeft,
-               "ผังบริเวณ" + (f" · ชั้น {floor + 1}" if len(d["floors"]) > 1 else "") + " · ด้านหน้าอยู่ล่าง")
+               ("ผังบริเวณ · " if W >= 300 else "") + (f"ชั้น {floor + 1} · " if len(d["floors"]) > 1 else "")
+               + f"{(x1 - x0) * 1000:.0f} × {(y1 - y0) * 1000:.0f} มม." + (" · ด้านหน้าอยู่ล่าง" if W >= 300 else ""))
     p.end()
     return img
+
+
+def plans_image(sample, style=DEFAULT_STYLE, size=(320, 280), carport=None, mirror=False):
+    """The furnished plan of every floor in one picture: one floor alone, two floors side by side (or one
+    above the other when the picture is tall) — owner, 15 Dec «ในผังบริเวณ ชั้น 1 ชั้น 2 ใส่เฟอร์นิเจอร์»."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QImage, QPainter
+    d = house_data(sample, style, carport=carport, mirror=mirror)
+    n = len(d["floors"])
+    W, H = size
+    if n < 2:
+        return plan_image(sample, style, size, 0, carport, mirror)
+    tall = H > W * 1.25
+    part = (W, H // 2) if tall else (W // 2, H)
+    img = QImage(W, H, QImage.Format_ARGB32)
+    img.fill(_qc((0.55, 0.74, 0.42)))
+    p = QPainter(img)
+    for k in range(2):
+        im = plan_image(sample, style, part, k, carport, mirror)
+        p.drawImage(QPointF(0, k * part[1]) if tall else QPointF(k * part[0], 0), im)
+    p.setPen(_qc((1, 1, 1)))
+    if tall:
+        p.drawLine(0, part[1], W, part[1])
+    else:
+        p.drawLine(part[0], 0, part[0], H)
+    p.end()
+    return img
+
+
+def grid_lines(rooms, merge=0.30):
+    """The grid of a plan: the wall lines across (x) and along (y) the house, lines closer than
+    ``merge`` metres taken as one, as two sorted lists in metres."""
+    def lines(vals):
+        out = []
+        for v in sorted(vals):
+            if not out or v - out[-1] > merge:
+                out.append(round(v, 3))
+        return out
+    return (lines([r["x"] for r in rooms] + [r["x"] + r["w"] for r in rooms]),
+            lines([r["y"] for r in rooms] + [r["y"] + r["d"] for r in rooms]))
+
+
+def _plan_grid(p, rooms, P, sc, x0, y0, x1, y1):
+    """Grid lines with bubbles (1, 2, 3 … across, A, B, C … along) and the dimension chain between
+    them in millimetres, at the back and on the left of the plan, so the sizes can be read off."""
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QFontMetrics, QPen
+    xs, ys = grid_lines(rooms)
+    red, ink = QColor(180, 40, 40), QColor(40, 40, 40)
+    fpx = max(7, min(12, int(sc * 0.36)))
+    f = QFont()
+    f.setPixelSize(fpx)
+    fm = QFontMetrics(f)
+    rb = max(fpx * 0.75, 0.30 * sc)                      # the bubble radius (px)
+    ext_d, ext_b = 0.85, 0.85 + 2 * rb / sc + 0.25      # the dim line and the bubbles, metres out
+    pen = QPen(red, 1, Qt.DashDotLine)
+    p.setFont(f)
+    # the grid lines across the plan, from the bubble to the far side
+    p.setPen(pen)
+    for x in xs:
+        p.drawLine(P(x, y1 + ext_b - rb / sc), P(x, y0 - 0.4))
+    for y in ys:
+        p.drawLine(P(x0 - ext_b + rb / sc, y), P(x1 + 0.4, y))
+    # the bubbles
+    for k, x in enumerate(xs):
+        c = P(x, y1 + ext_b)
+        p.setPen(QPen(red, 1.2))
+        p.setBrush(QColor(255, 255, 255))
+        p.drawEllipse(c, rb, rb)
+        p.setPen(red)
+        p.drawText(QRectF(c.x() - rb, c.y() - rb, 2 * rb, 2 * rb), Qt.AlignCenter, str(k + 1))
+    for k, y in enumerate(ys):
+        c = P(x0 - ext_b, y)
+        p.setPen(QPen(red, 1.2))
+        p.setBrush(QColor(255, 255, 255))
+        p.drawEllipse(c, rb, rb)
+        p.setPen(red)
+        p.drawText(QRectF(c.x() - rb, c.y() - rb, 2 * rb, 2 * rb), Qt.AlignCenter, chr(65 + k % 26))
+    # the dimension chains (mm) with ticks
+    p.setPen(QPen(ink, 1))
+    a, b = P(xs[0], y1 + ext_d), P(xs[-1], y1 + ext_d)
+    p.drawLine(a, b)
+    for x in xs:
+        q = P(x, y1 + ext_d)
+        p.drawLine(q.x() - 3, q.y() + 3, q.x() + 3, q.y() - 3)
+    for xa, xb in zip(xs, xs[1:]):
+        t = f"{(xb - xa) * 1000:.0f}"
+        qa, qb = P(xa, y1 + ext_d), P(xb, y1 + ext_d)
+        if fm.horizontalAdvance(t) < qb.x() - qa.x() + 6:
+            p.drawText(QRectF(qa.x(), qa.y() - fpx * 1.35, qb.x() - qa.x(), fpx * 1.3),
+                       Qt.AlignHCenter | Qt.AlignBottom, t)
+    a, b = P(x0 - ext_d, ys[0]), P(x0 - ext_d, ys[-1])
+    p.drawLine(a, b)
+    for y in ys:
+        q = P(x0 - ext_d, y)
+        p.drawLine(q.x() - 3, q.y() + 3, q.x() + 3, q.y() - 3)
+    for ya, yb in zip(ys, ys[1:]):
+        t = f"{(yb - ya) * 1000:.0f}"
+        qa, qb = P(x0 - ext_d, ya), P(x0 - ext_d, yb)
+        h = qa.y() - qb.y()
+        if fm.horizontalAdvance(t) < h + 6:
+            p.save()
+            p.translate(qa.x() - 2, (qa.y() + qb.y()) / 2)
+            p.rotate(-90)
+            p.drawText(QRectF(-h / 2, -fpx * 1.3, h, fpx * 1.3), Qt.AlignHCenter | Qt.AlignBottom, t)
+            p.restore()
 
 
 def view_image(sample, style=DEFAULT_STYLE, roof=None, size=(320, 280), carport=None, mirror=False):

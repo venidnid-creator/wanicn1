@@ -230,3 +230,46 @@ def test_the_rough_budget_follows_the_area_like_the_owners_pictures():
     d = G.house_data(small)
     b = R.budget(d)
     assert 400_000 < b < 900_000                      # 0.6–0.7 ลบ. for 42–48 ตร.ม. in the owner's pictures
+
+
+def test_plan_has_grid_and_sizes_in_mm():
+    """Owner 15 Dec «แปลน ให้มีกริดลายบอกระยะด้วย … ความกว้าง ความยาวห้องกี่มิลลิเมตร»: the grid lines are the
+    wall lines of the plan, the spans between them add up to the house, and the plan shows the red grid."""
+    d = G.house_data("WANICNSURVEY-HIP-2-012")
+    rooms = d["floors"][0]["rooms"]
+    xs, ys = G.grid_lines(rooms)
+    assert len(xs) >= 3 and len(ys) >= 3
+    assert abs((xs[-1] - xs[0]) - (max(r["x"] + r["w"] for r in rooms) - min(r["x"] for r in rooms))) < 1e-6
+    assert all(b - a > 0.30 for a, b in zip(xs, xs[1:])) and all(b - a > 0.30 for a, b in zip(ys, ys[1:]))
+    img = G.plan_image("WANICNSURVEY-HIP-2-012", None, (420, 520))
+    red = sum(1 for x in range(0, 420, 2) for y in range(0, 520, 2)
+              if (lambda c: c.red() > 150 and c.green() < 90 and c.blue() < 90)(img.pixelColor(x, y)))
+    assert red > 50
+
+
+def test_furnished_plans_of_both_floors():
+    """Owner 15 Dec «ในผังบริเวณ ชั้น 1 ชั้น 2 ใส่เฟอร์นิเจอร์ และอุปกรณ์ตามตัวอย่าง»: every room kind gets its
+    pieces, the head wall has no door, and a two-storey house shows both floors in one picture."""
+    from core import wanic_house_furnish as FU
+    d = G.house_data("WANICNSURVEY-HIP-2-012")
+    for fl in d["floors"]:
+        for r in fl["rooms"]:
+            dr = FU.doors_of(r, fl["openings"])
+            side = FU.head_side(r, dr)
+            assert side in dr
+            if any(not v for v in dr.values()):
+                assert not dr[side]
+    one = G.plans_image("WANICNSURVEY-NORDIC-1-005", None, (240, 280))
+    two = G.plans_image("WANICNSURVEY-HIP-2-012", None, (480, 280))
+    assert one.width() == 240 and two.width() == 480
+    # wood floors of the bedrooms are in the picture
+    wood = sum(1 for x in range(0, 480, 3) for y in range(0, 280, 3)
+               if (lambda c: 0.70 < c.redF() < 0.86 and 0.52 < c.greenF() < 0.68 and c.blueF() < 0.50)(two.pixelColor(x, y)))
+    assert wood > 100
+
+
+def test_heights_in_mm():
+    """Owner 15 Dec «เพิ่มเติมให้มีความสูงด้วย»: the levels of each floor, the eave and the ridge."""
+    from core import wanic_house_render as R
+    lv = R.levels({"floor_h": 3.0, "floor_lift": 0.6}, 2, 9.524)
+    assert [mm for _n, mm in lv] == [0, 600, 3600, 6600, 9524]
