@@ -225,7 +225,11 @@ def test_fascia_doors_windows_sanitary_and_bathroom_tiles():
     base = _by(r, "ฉาบปูนทรายรองพื้น")[0]
     assert close(base["net"], tile["net"])
     # Floors by room type: 8"x8" in the bathroom.
-    assert _by(r, "พื้นปูกระเบื้องดินเผาเคลือบเซรามิค (สีธรรมดา) ขนาด 8")
+    # ห้องน้ำ: ceramic 12" dry process in เทาอ่อน on a 4 cm screed, with waterproofing (owner, 16 Dec)
+    fl = [ln for ln in r["lines"] if ln["desc"].startswith("พื้นปูกระเบื้องดินเผาเคลือบเซรามิค (สีธรรมดา) ขนาด 12")]
+    assert fl and fl[0]["desc"].endswith("สีเทาอ่อน")
+    assert [ln for ln in r["lines"] if "(หนา 4 ซม.)" in ln["desc"] and ln["desc"].startswith("ปูนทรายรองพื้น")]
+    assert _by(r, CAT.WATERPROOF_TEXT)
     # เชิงชาย around the hip roof's eaves (with the 0.6 m overhang).
     fascia = _by(r, "เชิงชาย")[0]
     assert close(fascia["net"], 2 * (6 + 1.2) + 2 * (3 + 1.2))

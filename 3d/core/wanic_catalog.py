@@ -1220,36 +1220,100 @@ def _bathroom_layout(w: float, d: float, wall: float = 0.08) -> list:
 # Room finishes
 # ---------------------------------------------------------------------------
 
-#: room type → (floor recipe, wall tile recipe or "", tile height m,
-#: ceiling: True/False)
+#: room type → (floor recipe, wall tile recipe or "", tile height m, ceiling: True/False) — by the room's use
+#: (owner, 16 Dec «เพิ่มวัสดุ ปูน + ปูกระเบื้อง และวัสดุที่เกี่ยวข้องกับการปูกระเบื้อง ในห้องแต่ละห้อง ตามการใช้งาน»):
+#: the DRY PROCESS recipes of กรมบัญชีกลาง (กระเบื้อง + ปูนกาวซีเมนต์ + ยาแนว, ไม่รวมปูนทรายปรับระดับ) on their own
+#: screed (:data:`SCREED`), anti-slip ceramic in the wet rooms, granite tiles in the living rooms, unglazed
+#: clay tiles outside; the ห้องน้ำ tiled to 2.00 ม., the kitchen's counter wall to 0.60 ม.
 ROOM_FINISH = {
-    "ห้องน้ำ": ("9.26", "7.16", 2.00, True),
-    "ห้องอาบน้ำ": ("9.26", "7.16", 2.00, True),
-    "ห้องครัว": ("9.30", "7.16", 0.60, True),
-    "ห้องซักล้าง": ("9.26", "7.16", 1.20, True),
-    "ระเบียง": ("9.26", "", 0.0, False),
-    "ชานพัก": ("9.26", "", 0.0, False),
+    "ห้องน้ำ": ("9.61", "7.16", 2.00, True),
+    "ห้องอาบน้ำ": ("9.61", "7.16", 2.00, True),
+    "ห้องส้วม": ("9.61", "7.16", 2.00, True),
+    "ห้องครัว": ("9.70", "7.16", 0.60, True),
+    "ห้องซักล้าง": ("9.61", "7.16", 1.20, True),
+    "ลานซักล้าง": ("9.61", "", 0.0, False),
+    "ระเบียง": ("9.48", "", 0.0, False),
+    "ชานพัก": ("9.48", "", 0.0, False),
     "ที่จอดรถ": ("9.3", "", 0.0, False),
+    "ห้องนอน": ("9.72", "", 0.0, True),
+    "ห้องนั่งเล่น": ("9.72", "", 0.0, True),
+    "ห้องรับแขก": ("9.72", "", 0.0, True),
+    "ห้องรับประทานอาหาร": ("9.72", "", 0.0, True),
+    "ห้องทำงาน": ("9.71", "", 0.0, True),
+    "โถง": ("9.72", "", 0.0, True),
+    "ห้องเก็บของ": ("9.69", "", 0.0, True),
 }
 DEFAULT_FINISH = ("9.30", "", 0.0, True)
+#: ปูนทรายปรับระดับ under a tile laid by the dry process (recipes 9.1 / 9.2): 4 cm in the wet rooms (the fall
+#: to the floor drain), 3 cm elsewhere
+SCREED = {"dry": "9.1", "wet": "9.2"}
+WATERPROOF_TEXT = "กันซึมพื้นห้องน้ำ ซีเมนต์กันซึมชนิดยืดหยุ่น 2 ชั้น (พื้น + ผนังสูง 0.30 ม.)"
+WATERPROOF_UP = 0.30
+#: tile colours the user picks (ห้องละสี, owner 16 Dec «ให้ผู้ใช้เลือกสีได้»): name → rgb of the 3-D
+FLOOR_COLORS = {
+    "ขาว": (0.95, 0.95, 0.93), "ขาวมุก": (0.93, 0.92, 0.88), "ครีม": (0.92, 0.87, 0.76),
+    "เบจ": (0.84, 0.77, 0.65), "เทาอ่อน": (0.80, 0.80, 0.78), "เทา": (0.62, 0.62, 0.61),
+    "เทาเข้ม": (0.38, 0.38, 0.38), "ดำ": (0.16, 0.16, 0.17), "ลายไม้โอ๊ค": (0.74, 0.58, 0.40),
+    "ลายไม้วอลนัท": (0.47, 0.33, 0.22), "ลายหินอ่อนขาว": (0.91, 0.90, 0.88), "ลายหินทราย": (0.80, 0.72, 0.58),
+    "ดินเผา": (0.72, 0.42, 0.28), "ฟ้า": (0.62, 0.78, 0.88), "เขียวเซจ": (0.66, 0.73, 0.62),
+}
+#: room type → (floor colour, wall tile colour) when the room has none of its own
+ROOM_COLORS = {"ห้องน้ำ": ("เทาอ่อน", "ขาว"), "ห้องอาบน้ำ": ("เทาอ่อน", "ขาว"), "ห้องส้วม": ("เทาอ่อน", "ขาว"),
+               "ห้องครัว": ("ครีม", "ขาว"), "ห้องซักล้าง": ("เทา", "ขาว"), "ลานซักล้าง": ("เทา", ""),
+               "ระเบียง": ("ดินเผา", ""), "ชานพัก": ("ดินเผา", ""), "ที่จอดรถ": ("เทา", ""),
+               "ห้องนอน": ("ลายไม้โอ๊ค", ""), "ห้องทำงาน": ("ลายไม้โอ๊ค", ""), "ห้องเก็บของ": ("เทา", "")}
+DEFAULT_COLORS = ("ครีม", "ขาว")
 
 
-def finish_of(room, default_floor=None) -> dict:
+def _use_of(table, name, default):
+    for key, val in table.items():
+        if name.startswith(key):
+            return val
+    return default
+
+
+def is_dry_process(code) -> bool:
+    """A floor recipe laid on its own screed (DRY PROCESS … ไม่รวมค่าปูนทรายปรับระดับ)."""
+    from core import wanic_recipes2569 as RC
+    rc = RC.find(code or "") or {}
+    return "ไม่รวมค่าปูนทราย" in rc.get("name", "") or "DRY PROCESS" in rc.get("name", "")
+
+
+def finish_of(room, default_floor=None, settings=None) -> dict:
     """The room's finishes: its own choices over its type's defaults
-    (``default_floor`` replaces the floor of rooms with no type default)."""
+    (``default_floor`` replaces the floor of rooms with no type default):
+    floor recipe, screed recipe ("" when the floor recipe carries its own levelling), waterproofing, wall
+    tile recipe and height, ceiling, the floor and wall tile colours (``settings["floor_color"]`` the
+    building's colour of the dry rooms)."""
     name = (room.get("name") or "").strip()
     base = DEFAULT_FINISH
     if default_floor:
         base = (default_floor,) + DEFAULT_FINISH[1:]
-    for key, val in ROOM_FINISH.items():
-        if name.startswith(key):
-            base = val
-            break
+    base = _use_of(ROOM_FINISH, name, base)
     fl, wt, th, ce = base
     f = room.get("finish") or {}
-    return {"floor": f.get("floor", fl), "wall_tile": f.get("wall_tile", wt),
+    floor = f.get("floor", fl)
+    wet = any(w in name for w in ("ห้องน้ำ", "ห้องอาบน้ำ", "ส้วม", "ซักล้าง"))
+    screed = f.get("screed", (SCREED["wet"] if wet else SCREED["dry"]) if is_dry_process(floor) else "")
+    fc, wc = _use_of(ROOM_COLORS, name, DEFAULT_COLORS)
+    own_fc = (settings or {}).get("floor_color") if not wet else None
+    return {"floor": floor, "wall_tile": f.get("wall_tile", wt),
             "tile_h": float(f.get("tile_h", th)),
-            "ceiling": bool(f.get("ceiling", ce))}
+            "ceiling": bool(f.get("ceiling", ce)),
+            "screed": screed, "waterproof": bool(f.get("waterproof", wet and name.startswith(("ห้องน้ำ", "ห้องอาบน้ำ", "ห้องส้วม")))),
+            "floor_color": f.get("floor_color") or own_fc or fc,
+            "wall_color": f.get("wall_color") or wc or "ขาว"}
+
+
+def tile_size(code) -> float:
+    """The side (m) of a recipe's tile, from its name (12"x12" → 0.30 m; 30 x 60 ซม. → 0.30), 0 when none."""
+    from core import wanic_recipes2569 as RC
+    name = (RC.find(code or "") or {}).get("name", "")
+    s = _inches(name)
+    if s:
+        return round(s * 0.0254, 3)
+    m = re.search(r"(\d+)\s*x\s*(\d+)\s*ซม", name)
+    return float(m.group(1)) / 100 if m else 0.0
 
 
 def _inches(name) -> float:

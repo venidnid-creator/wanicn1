@@ -82,6 +82,7 @@ DEFAULT_SETTINGS = {
     # of the columns, interior walls on the grid line
     "ext_wall": "6.1", "int_wall": "6.1", "plaster_t": 0.015,
     "ext_plaster_t": 0.015, "plaster_3d": True, "wall_flush": True,
+    "edge_bead": "steel", "edge_mortar": "site",          # จับเซี้ยม (owner, 16 Dec)
     # layers: every generated part on a layer of its own name ("name"),
     # one per type and size ("type"), per type and floor ("floor") or per
     # work category ("category"); "" leaves them on the default layer
@@ -1923,6 +1924,10 @@ def structure_members(data) -> tuple[list, dict]:
     if s.get("skirting") or s.get("cornice"):
         for g, kind in trim_members(E):
             add(g, kind)
+    # ปูนทรายปรับระดับ + กระเบื้องพื้น + กระเบื้องผนัง ห้องละชุดตามการใช้งาน (owner, 16 Dec)
+    from core import wanic_tiling
+    for g, kind in wanic_tiling.members(E):
+        add(g, kind)
     if data is not None and s.get("interior", True):
         # งานตกแต่งภายใน (owner, 7 Dec): the tray ceilings with their LED cove, the stair finishes
         from core import wanic_interior
@@ -7727,7 +7732,8 @@ KIND_TH = [("footing", "ฐานราก"), ("pile", "เสาเข็ม"),
            ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"),
            ("fascia", "เชิงชาย"),
            ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"),
-           ("pool", "สระว่ายน้ำ"), ("pool_equip", "อุปกรณ์สระว่ายน้ำ"), ("plinth", "แถบสีฐานผนัง"),
+           ("pool", "สระว่ายน้ำ"), ("pool_equip", "อุปกรณ์สระว่ายน้ำ"),
+           ("screed", "ปูนทรายปรับระดับ"), ("floor_tile", "กระเบื้องพื้น"), ("wall_tile", "กระเบื้องผนัง"), ("plinth", "แถบสีฐานผนัง"),
            ("band", "เสาเอ็น-ทับหลัง"), ("plaster", "ผิวฉาบปูน"),
            ("fixture", "สุขภัณฑ์"), ("furniture", "เฟอร์นิเจอร์/เครื่องใช้ไฟฟ้า"), ("ceiling", "ฝ้าเพดาน"),
            ("ceiling_frame", "โครงคร่าวฝ้า"), ("skirting", "บัวเชิงผนัง"),
@@ -7901,7 +7907,8 @@ VIEW_KINDS = [
     ("light_out", "โคมไฟภายนอก", False), ("pipe_supply", "ท่อประปา", False), ("tap", "ก๊อกน้ำภายนอก", False),
     ("drain_pipe", "ท่อระบายน้ำ", False), ("manhole", "บ่อพัก", False), ("septic", "ถังบำบัด", False),
     ("walkway", "ทางเดินภายนอก", False), ("fence", "รั้ว", False), ("gate", "ประตูรั้ว", False), ("carport", "โรงจอดรถ", False),
-    ("pool", "สระว่ายน้ำ", False), ("pool_equip", "อุปกรณ์สระว่ายน้ำ", False), ("grid", "เส้นกริด", False),
+    ("pool", "สระว่ายน้ำ", False), ("pool_equip", "อุปกรณ์สระว่ายน้ำ", False),
+    ("screed", "ปูนทรายปรับระดับ", True), ("floor_tile", "กระเบื้องพื้น", True), ("wall_tile", "กระเบื้องผนัง", True), ("grid", "เส้นกริด", False),
     ("sign", "ป้าย", False), ("grass", "ดินเดิม (หญ้า)", False),
     ("formwork", "ไม้แบบ", False), ("rebar", "เหล็กเสริม", False),
 ]

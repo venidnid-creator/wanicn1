@@ -1333,11 +1333,33 @@ class RoomDialog(QDialog):
         self.tile_h = _spin(0.0, 4.0, fin["tile_h"], 0.1)
         self.ceiling = QCheckBox("มีฝ้าเพดาน")
         self.ceiling.setChecked(fin["ceiling"])
+        # สีกระเบื้อง ปูนทรายปรับระดับ กันซึม (owner, 16 Dec «ให้ผู้ใช้เลือกสีได้»)
+        self.floor_color = QComboBox()
+        self.wall_color = QComboBox()
+        for cb, key in ((self.floor_color, "floor_color"), (self.wall_color, "wall_color")):
+            cb.addItem("ตามประเภทห้อง", None)
+            for nm in CAT.FLOOR_COLORS:
+                cb.addItem(nm, nm)
+            cb.setCurrentIndex(max(cb.findData(own.get(key)), 0) if key in own else 0)
+        self.screed = QComboBox()
+        self.screed.addItem("ตามประเภทห้อง", None)
+        self.screed.addItem("9.1 ปูนทรายรองพื้น หนา 3 ซม.", "9.1")
+        self.screed.addItem("9.2 ปูนทรายรองพื้น หนา 4 ซม. (ห้องเปียก)", "9.2")
+        self.screed.addItem("ไม่มี", "")
+        self.screed.setCurrentIndex(max(self.screed.findData(own.get("screed")), 0)
+                                    if "screed" in own else 0)
+        self.waterproof = QCheckBox("ทากันซึมพื้น + ผนังสูง 0.30 ม.")
+        self.waterproof.setChecked(bool(fin["waterproof"]))
         f.addRow("พื้นผิว", self.floor_fin)
+        f.addRow("สีกระเบื้องพื้น", self.floor_color)
+        f.addRow("ปูนทรายปรับระดับ", self.screed)
+        f.addRow(self.waterproof)
         f.addRow("ผนังบุกระเบื้อง", self.tile)
+        f.addRow("สีกระเบื้องผนัง", self.wall_color)
         f.addRow("บุสูง", self.tile_h)
         f.addRow(self.ceiling)
-        hint = QLabel(f"ตอนนี้: พื้น {fin['floor']} · กระเบื้องผนัง "
+        hint = QLabel(f"ตอนนี้: พื้น {fin['floor']} สี{fin['floor_color']} · ปูนทราย "
+                      f"{fin['screed'] or '-'} · กระเบื้องผนัง "
                       f"{fin['wall_tile'] or '-'} สูง {fin['tile_h']:g} ม. · "
                       f"ฝ้า {'มี' if fin['ceiling'] else 'ไม่มี'}")
         hint.setStyleSheet("color: palette(mid);")
@@ -5666,6 +5688,9 @@ class BuildingPanel(QWidget):
         pl = [(v, f"{v * 100:g} ซม.") for v in B.PLASTER_T]
         combo("ext_plaster_t", "ฉาบปูนผนังภายนอก หนา", pl)
         combo("plaster_t", "ฉาบปูนผนังภายใน หนา", pl)
+        from core import wanic_arris as AR
+        combo("edge_bead", "จับเซี้ยม มุมเสา-ขอบช่องเปิด", [(k, v[0]) for k, v in AR.METHODS.items()])
+        combo("edge_mortar", "ปูนจับเซี้ยม", list(AR.MORTARS.items()))
         check("wall_flush", "ผนังภายนอกชิดผิวนอกเสา (ผนังภายในอยู่กึ่งกลางเสา)",
               "ตามแบบมาตรฐาน มยผ./วสท.: ผิวนอกผนังก่อเสมอผิวนอกเสาและคาน "
               "เพื่อให้ฉาบปูนต่อเนื่องไม่มีบ่า")
@@ -6594,6 +6619,12 @@ class BuildingPanel(QWidget):
                 fin["tile_h"] = dlg.tile_h.value()
             if dlg.ceiling.isChecked() != base["ceiling"]:
                 fin["ceiling"] = dlg.ceiling.isChecked()
+            for key, cb in (("floor_color", dlg.floor_color), ("wall_color", dlg.wall_color),
+                            ("screed", dlg.screed)):
+                if cb.currentData() is not None:
+                    fin[key] = cb.currentData()
+            if dlg.waterproof.isChecked() != bool(base["waterproof"]):
+                fin["waterproof"] = dlg.waterproof.isChecked()
             if fin:
                 rm["finish"] = fin
             else:

@@ -948,16 +948,44 @@ def compute(data, gate: bool = False) -> dict:
                          basis="(เส้นรอบห้อง − กว้างเสา) × ความสูงบุ − ช่องเปิด",
                          ref=f"หลักเกณฑ์ 4.2 ข้อ 3.3 · สูตรวัสดุ {code} · "
                              "ว480 2.3.1.3", note=tnote)
+        # ฉาบปูนโครงสร้าง เสา คาน ขอบช่องเปิด + จับเซี้ยม 3 ซม. (owner, 16 Dec)
+        from core import wanic_arris as AR
+        aq = AR.quantities(E, s, B)
+        pi_ = B.wall_spec(s, False)["pi"] or 0.015
+        for key, what, code in (("col_int", "เสา ค.ส.ล. ภายใน", "2.3.1.2c"),
+                                ("col_ext", "เสา ค.ส.ล. ภายนอก", "2.3.1.2e"),
+                                ("beam_int", "คาน ค.ส.ล. ภายใน", "2.3.1.2c"),
+                                ("beam_ext", "คาน ค.ส.ล. ภายนอก", "2.3.1.2e")):
+            ext_ = key.endswith("ext")
+            bill.add(g, f"ฉาบปูนโครงสร้าง {what} (รวมงานขับเซี้ยม)", aq[key], "ตร.ม.",
+                     mat=pp * ((po if ext_ else pi_) / 0.015), lab_code=code,
+                     basis=("(4 × กว้างเสา − ส่วนที่ผนังชน) × (สูงเสา − ลึกคาน)" if key.startswith("col")
+                            else "(ยาวผนัง − กว้างเสา) × ลึกคาน ทั้งสองด้านของผนัง"),
+                     ref=f"ว480 2.3.1.2 ฉาบปูนโครงสร้าง (รวมงานขับเซี้ยม) · สูตรวัสดุ {o['plaster_recipe']}",
+                     note=pnote)
+        bill.add(g, "ฉาบปูนขอบช่องเปิด ประตู-หน้าต่าง (ข้างช่อง-หลังวงกบ รวมงานขับเซี้ยม)", aq["reveal"],
+                 "ตร.ม.", mat=pp, lab_code="2.3.1.2c",
+                 basis="เส้นรอบช่องเปิด (ประตูไม่มีด้านพื้น) × ความหนาผนังรวมปูนฉาบ",
+                 ref=f"ว480 2.3.1.2 (รวมงานขับเซี้ยม) · สูตรวัสดุ {o['plaster_recipe']}", note=pnote)
+        edge_mat, edge_txt, edge_basis = AR.edge_rate(s, prices, pp, pi_)
+        for key, what in (("col_edge", "มุมเสา (จับเหลี่ยมเสา)"),
+                          ("open_edge", "ขอบช่องเปิด ประตู-หน้าต่าง ทั้งสองด้านผนัง")):
+            bill.add(g, f"จับเซี้ยม {what}: {edge_txt} กว้างด้านละ {AR.EDGE_W * 100:.0f} ซม.",
+                     aq[key], "ม.", mat=edge_mat, only="mat", basis=edge_basis,
+                     ref="ว480 2.3.1.2 — ค่าแรงรวมในฉาบปูนโครงสร้าง (รวมงานขับเซี้ยม)",
+                     note="ค่าวัสดุอย่างเดียว (ค่าแรงรวมในฉาบปูนโครงสร้าง/ขอบช่องเปิด)")
+        struct_int = aq["col_int"] + aq["beam_int"] + aq["reveal"]
+        struct_ext = aq["col_ext"] + aq["beam_ext"]
         if o["paint"]:
             bill.add(g, "ทาสีน้ำอะครีลิค ภายใน (รองพื้น 1 + จริง 2 เที่ยว)",
-                     int_face - tile_a, "ตร.ม.",
+                     int_face - tile_a + struct_int, "ตร.ม.",
                      mat_key="สีน้ำอะครีลิค ภายใน (ต่อ ตร.ม.)",
-                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน",
+                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน + ฉาบโครงสร้างภายใน",
                      ref="สูตรวัสดุ 10.2 · ว480 2.8.1")
             bill.add(g, "ทาสีน้ำอะครีลิค ภายนอก (รองพื้น 1 + จริง 2 เที่ยว)",
-                     ext_face, "ตร.ม.",
+                     ext_face + struct_ext, "ตร.ม.",
                      mat_key="สีน้ำอะครีลิค ภายนอก (ต่อ ตร.ม.)",
-                     lab_code="2.8.1b", basis="เท่าพื้นที่ฉาบภายนอก",
+                     lab_code="2.8.1b", basis="เท่าพื้นที่ฉาบภายนอก + ฉาบโครงสร้างภายนอก",
                      ref="สูตรวัสดุ 10.1 · ว480 2.8.1")
 
     # --- 8. Doors and windows: frame, leaves, hardware, glass ------------
@@ -1031,26 +1059,38 @@ def compute(data, gate: bool = False) -> dict:
     g = "finish"
     if o["finishes"]:
         wt = float(s["wall_t"])
-        floors: dict[str, float] = {}
         ceiling = 0.0
         for e in E["slabs"]:
             rm = e["room"]
-            fin = CAT.finish_of(rm, o["floor_recipe"])
+            if not CAT.finish_of(rm, o["floor_recipe"])["ceiling"]:
+                continue
             a = max(float(rm["w"]) - wt, 0) * max(float(rm["d"]) - wt, 0)
-            a = max(a - B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
-                                    holes.get(e["floor"]) or []), 0.0)
-            floors[fin["floor"]] = floors.get(fin["floor"], 0.0) + a
-            if fin["ceiling"]:
-                ceiling += a
-        for code, a in floors.items():
+            ceiling += max(a - B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
+                                           holes.get(e["floor"]) or []), 0.0)
+        # ปูนทรายปรับระดับ + กระเบื้องพื้น ห้องละสี + กันซึม (owner, 16 Dec «เพิ่มวัสดุ ปูน + ปูกระเบื้อง และวัสดุที่
+        # เกี่ยวข้องกับการปูกระเบื้อง ในห้องแต่ละห้อง ตามการใช้งาน โดยให้ผู้ใช้เลือกสีได้ และให้มี Boq ด้วย»)
+        from core import wanic_tiling as TL
+        tq = TL.quantities(E, o["floor_recipe"], holes)
+        for code, a in sorted(tq["screed"].items()):
+            rc = RC.find(code)
+            name = rc["name"] if rc else f"ปูนทรายรองพื้น (สูตร {code})"
+            fp, fnote = rprice(code, prices)
+            bill.add(g, name, a, "ตร.ม.", mat=fp, lab_code="2.4.1",
+                     basis="พื้นที่ริมผนังถึงริมผนัง ใต้กระเบื้องปูแห้ง · " + TL.materials_text(code, a),
+                     ref=f"หลักเกณฑ์ 4.2 ข้อ 4.2 · สูตรวัสดุ {code} · ว480 2.4.1", note=fnote)
+        for (code, col), a in sorted(tq["floor"].items()):
             rc = RC.find(code)
             name = rc["name"] if rc else f"พื้น (สูตร {code})"
             fp, fnote = rprice(code, prices)
             lc = CAT.floor_labour_code(code, name)
-            bill.add(g, name, a, "ตร.ม.", mat=fp, lab_code=lc,
-                     basis="พื้นที่ริมผนังถึงริมผนัง",
+            colour = f" สี{col}" if code not in ("9.3", "9.4", "9.5", "9.6") else ""
+            bill.add(g, name + colour, a, "ตร.ม.", mat=fp, lab_code=lc,
+                     basis="พื้นที่ริมผนังถึงริมผนัง · " + TL.materials_text(code, a),
                      ref=f"หลักเกณฑ์ 4.2 ข้อ 4.2 · สูตรวัสดุ {code} · "
                          f"ว480 {lc[:5]}", note=fnote)
+        if tq["waterproof"]:
+            bill.add(g, CAT.WATERPROOF_TEXT, tq["waterproof"], "ตร.ม.", waste=5.0, mat_key=CAT.WATERPROOF_TEXT,
+                     basis="พื้นห้องน้ำ + ผนังรอบห้องสูง 0.30 ม. ก่อนเทปูนทรายปรับระดับ")
         # interior ceilings by type (dry rooms / wet rooms), with the
         # frame, wall angle and hangers (ครบชุด) in the material price
         ceil: dict = {}
