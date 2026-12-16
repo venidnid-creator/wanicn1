@@ -109,10 +109,10 @@ def test_one_room_house_quantities():
     # Roof steel in 6 m pieces, hip waste 5 %.
     steel = _by(r, "โครงหลังคาเหล็ก")
     assert steel and all("ท่อน" in ln["basis"] for ln in steel)
-    roofing = _by(r, "กระเบื้องคอนกรีต ซีแพคโมเนีย")[0]
+    roofing = _by(r, "กระเบื้องคอนกรีต (ลอนสเปน)")[0]
     assert roofing["waste"] == 5 and roofing["unit"] == "แผ่น"
     area = _by(r, "ค่าแรงมุงกระเบื้องคอนกรีต")[0]
-    assert close(roofing["net"], area["net"] * 10.0)       # CPAC: 10 แผ่น/ตร.ม.
+    assert close(roofing["net"], area["net"] * 10.0)       # 10 แผ่น/ตร.ม. (คู่มือผู้ผลิต)
     assert area["lab"] == 76
     caps = _by(r, "ครอบตะเข้สัน —")[0]
     assert caps["waste"] == 3 and caps["unit"] == "แผ่น"
