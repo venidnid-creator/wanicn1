@@ -31,6 +31,7 @@ class Report:
     cant_slabs: int = 0
     floors: int = 0
     built: bool = True
+    law: list = field(default_factory=list)            # ขนาดห้องที่ไม่ถึงเกณฑ์กฎกระทรวง (a warning)
 
     @property
     def ok(self) -> bool:
@@ -135,6 +136,13 @@ def check(data, built: bool = True) -> Report:
     if unknown:
         rep.items.append(Item("รายการหน้าตัด (ไลบรารี)", len(unknown), False, "ไม่มีข้อมูล: " + ", ".join(unknown[:6])))
         rep.missing.append("หน้าตัด " + ", ".join(unknown[:6]))
+    # ขนาดห้องตามกฎหมายควบคุมอาคาร (owner 16 Dec): a warning, the owner's plan is his to change
+    from core import wanic_house_gallery as G
+    law = G.room_law(data)
+    rep.law = law
+    rep.items.append(Item("ขนาดห้องตามกฎกระทรวง (ฉบับที่ 55, 39)", rooms, not law,
+                          "ทุกห้องผ่านขนาดขั้นต่ำ" if not law else
+                          f"{len(law)} รายการไม่ถึงเกณฑ์: " + "; ".join(law[:3]) + (" …" if len(law) > 3 else "")))
     # คานยื่น พื้นยื่น: counted, and calculated with the rest
     free_c = [b for b in FR.free_of(data)["beams"] if b.get("cant")]
     rep.cant_beams = sum(1 for b in E["beams"] if b.get("cant")) + len(free_c)

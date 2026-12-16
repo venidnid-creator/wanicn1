@@ -375,3 +375,41 @@ def test_the_panel_lists_the_rows_by_kind(monkeypatch):
     assert panel.hg_roof.currentData() == HC.catalog()[panel.hg_sample.currentData()]["roof"]
     panel.choose_house("WANICNSURVEY-ROW2-1-005")
     assert panel.hg_kind.currentData() == "row2" and panel.hg_sample.currentData() == "WANICNSURVEY-ROW2-1-005"
+
+
+def test_every_room_of_every_catalogue_house_is_as_large_as_the_law_asks():
+    """owner 16 Dec «ตรวจดูว่า แต่ละห้องที่สร้างขึ้นมา มีความกว้าง หรือ มีพื้นที่ ไม่น้อยกว่า พรบ.ควบคุมอาคาร และ
+    กฎกระทรวง… เช่น ห้องนอน ต้องไม่น้อยกว่า 8 ตารางเมตร»: ห้องนอน ≥ 8 ตร.ม. กว้าง ≥ 2.50 ม., ห้องน้ำ ≥ 1.50 ตร.ม.
+    กว้าง ≥ 0.90 ม. in all 1,900 plans; the doors and windows of a sample of each kind ≥ 10 % of the room."""
+    from core import wanic_house_catalog as HC
+    law = HC.ROOM_LAW
+    for code, e in HC.catalog().items():
+        for k, fl in enumerate(e["floors"]):
+            for n, _x, _y, w, d in fl:
+                if n.startswith("ห้องนอน"):
+                    assert w * d >= law["bed_area"] - 1e-6 and min(w, d) >= law["bed_side"] - 1e-6, (code, k, n, w, d)
+                if n.startswith("ห้องน้ำ"):
+                    assert w * d >= law["bath_area"] - 1e-6 and min(w, d) >= law["bath_side"] - 1e-6, (code, k, w, d)
+        if HC.is_row(code):
+            W = max(x + w for _n, x, _y, w, _d in e["floors"][0])
+            assert W / e["units"] >= law["row_front"] - 1e-6, code
+    for code in ("H1", "H2", "H3", "H4", "WANICNSURVEY-HIP-1-041", "WANICNSURVEY-HIP-2-010",
+                 "WANICNSURVEY-MINIMAL-1-055", "WANICNSURVEY-ROW2-1-003", "WANICNSURVEY-ROW2-2-005",
+                 "WANICNSURVEY-ROW4-2-007"):
+        assert G.room_law(G.house_data(code)) == [], code
+
+
+def test_room_law_names_a_small_bedroom_and_the_precheck_warns():
+    from core import wanic_precheck as PC
+    d = G.house_data("H1")
+    bed = next(r for r in d["floors"][0]["rooms"] if r["name"].startswith("ห้องนอน"))
+    bed["w"], bed["d"] = 2.4, 3.0
+    got = G.room_law(d)
+    assert any("เล็กกว่า 8 ตร.ม." in p for p in got) and any("2.50 ม." in p for p in got), got
+    d["settings"]["floor_h"] = 2.4
+    assert any("ระยะดิ่ง" in p for p in G.room_law(d))
+    rep = PC.check(d, built=False)
+    it = next(i for i in rep.items if i.name.startswith("ขนาดห้องตามกฎกระทรวง"))
+    assert not it.ok and "ไม่ถึงเกณฑ์" in it.note and rep.law
+    assert not any("ขนาดห้อง" in m for m in rep.missing)          # a warning: the calculation is not blocked
+    assert G.room_law_lines(G.house_data("H2"))[-1] == "ทุกห้องผ่านขนาดขั้นต่ำตามกฎหมาย"

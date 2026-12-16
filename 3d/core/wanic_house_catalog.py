@@ -33,6 +33,11 @@ FAMILIES = {
     "double": ("จั่วซ้อน", ("double",), ("mint", "modern", "nordic", "cottage", "muji", "mediterranean")),
 }
 PER = 100                                   # houses per family per number of storeys
+#: the smallest rooms of a house (กฎกระทรวงฉบับที่ 55 (พ.ศ. 2543) ออกตาม พ.ร.บ.ควบคุมอาคาร: ห้องนอน กว้าง ≥ 2.50 ม.
+#: พื้นที่ ≥ 8 ตร.ม., ระยะดิ่งห้องนอน/ห้องพักอาศัย ≥ 2.60 ม., ห้องน้ำ/ห้องส้วม ≥ 2.00 ม.; ห้องน้ำ-ส้วมรวมกัน
+#: ≥ 1.50 ตร.ม. กว้าง ≥ 0.90 ม.; ห้องแถว/บ้านแถว หน้ากว้าง ≥ 4.00 ม.; ช่องเปิดระบายอากาศ ≥ 10 % ของพื้นที่ห้อง)
+ROOM_LAW = {"bed_area": 8.0, "bed_side": 2.5, "bath_area": 1.5, "bath_side": 0.9, "living_clear": 2.6,
+            "wet_clear": 2.0, "row_front": 4.0, "vent": 0.10}
 MAX_SIDE = 4.80                             # the longest room side (beam span < 5 m)
 
 HALL, LIVING, PORCH, STAIR = "โถงทางเดิน", "ห้องนั่งเล่น", "ระเบียง", "บันได"
@@ -175,8 +180,10 @@ def _two_a(a, c, f, s, outer):
     if s:
         g.append((STORE, a, _r(f + 4.5), c, s))
         prefer[(0, len(g) - 1)] = KITCHEN
-    u = [(PORCH, 0.0, 0.0, a, 1.5), (BED, 0.0, 1.5, _r(a - 1.5), f), (BATH, _r(a - 1.5), 1.5, 1.5, _r(f - 1.5)),
-         (BED, a, 0.0, c, f), (HALL, _r(a - 1.5), f, _r(c + 1.5), 1.5), (STAIR, xs, _r(f + 1.5), 2.0, 3.0),
+    # ห้องนอน ≥ 8 ตร.ม. ด้านแคบ ≥ 2.50 ม. (กฎกระทรวงฉบับที่ 55): a narrower bathroom when 1.50 m would leave less
+    bw = 1.5 if (a - 1.5) * f >= ROOM_LAW["bed_area"] - 1e-6 else 1.25
+    u = [(PORCH, 0.0, 0.0, a, 1.5), (BED, 0.0, 1.5, _r(a - bw), f), (BATH, _r(a - bw), 1.5, bw, _r(f - 1.5)),
+         (BED, a, 0.0, c, f), (HALL, _r(a - bw), f, _r(c + bw), 1.5), (STAIR, xs, _r(f + 1.5), 2.0, 3.0),
          (BATH, xb, _r(f + 1.5), _r(c - 2.0), 3.0), (MASTER, 0.0, _r(f + 1.5), a, _r(D - f - 1.5))]
     if s:
         u.append((STORE, a, _r(f + 4.5), c, s))
@@ -198,10 +205,14 @@ def _two_b(a, D, L):
          (KITCHEN, xr, _r(4.0 + r1), c, _r(D - 4.0 - r1))]
     M = 4.5
     rest = _r(D - 1.5 - M)
-    half = _r((D - 4.0) / 2)
+    bd = 2.0                                    # the upstairs bathroom; 1.50 m deep when the 2 bedrooms behind
+    if c * (D - 4.0) / 2 < ROOM_LAW["bed_area"] - 1e-6:     # it would be under 8 ตร.ม. (กฎกระทรวงฉบับที่ 55)
+        bd = 1.5
+    y0 = _r(2.0 + bd)
+    half = _r(round((D - y0) / 2 / 0.25) * 0.25)
     u = [(PORCH, 0.0, 0.0, a, 1.5), (MASTER, 0.0, 1.5, a, M), (BATH, 0.0, _r(1.5 + M), _r(a / 2), rest),
          (STORE, _r(a / 2), _r(1.5 + M), _r(a - a / 2), rest), (HALL, a, 0.0, h, D), (STAIR, xr, 0.0, c, 2.0),
-         (BATH, xr, 2.0, c, 2.0), (BED, xr, 4.0, c, half), (BED, xr, _r(4.0 + half), c, _r(D - 4.0 - half))]
+         (BATH, xr, 2.0, c, bd), (BED, xr, y0, c, half), (BED, xr, _r(y0 + half), c, _r(D - y0 - half))]
     if any(max(w, d) > MAX_SIDE + 1e-6 for fl in (g, u) for n, _x, _y, w, d in fl if n != HALL):
         return None
     return [g, u], {(1, 2): MASTER}
@@ -256,11 +267,30 @@ def _row(floors, units):
     return out, unit_of
 
 
+def _row_lit(floors) -> bool:
+    """Every room people live in of a row unit reaches the front or the back of the unit (a window there) or
+    opens onto the porch — the side walls are party walls between units, no window there (ช่องเปิด ≥ 10 %
+    of the room, กฎกระทรวงฉบับที่ 39)."""
+    from core import wanic_house_gallery as G
+    for fl in floors:
+        rooms = [{"name": n, "x": x, "y": y, "w": w, "d": d} for n, x, y, w, d in fl]
+        for r in rooms:
+            if not r["name"].startswith(G._LIVED):
+                continue
+            fb = [e for e in G._free(r, rooms) if e[4] in ("front", "back") and e[3] - e[2] >= 1.6 - 1e-6]
+            porch = [q for q in rooms if q["name"] == PORCH and (G.shared(r, q) or (0, 0, 0, 0))[3] -
+                     (G.shared(r, q) or (0, 0, 0, 0))[2] >= 1.2 - 1e-6]
+            if not fb and not porch:
+                return False
+    return True
+
+
 def _row_entries(fam, tname, units, plans):
     from core import wanic_house_gallery as G
     out = {}
     for n in (1, 2):
-        ok = [p for p in plans[n] if max(x + w for _n, x, _y, w, _d in p[0][0]) <= ROW_UNIT_MAX + 1e-6]
+        ok = [p for p in plans[n] if max(x + w for _n, x, _y, w, _d in p[0][0]) <= ROW_UNIT_MAX + 1e-6
+              and _row_lit(p[0])]
         rng = random.Random(f"wanic-{fam}-{n}")
         order = list(range(len(ok)))
         rng.shuffle(order)

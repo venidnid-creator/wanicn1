@@ -152,3 +152,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 15 Dec «ทำ»: ทาบเหล็ก = ค่ามากกว่าของ มยผ. 1103-52 กับ ACI 318 class B (SD40 51d/62d) · แรงดันใต้ฐานรากรวมดินถมบนฐาน (qa แบบ gross) — ฝั่งปลอดภัย
 - 16 Dec: «เลือกจังหวัดที่สร้าง ในช่องที่ 4 ใต้ 3 และให้นำรายการคำนวณโครงสร้างของแต่ละจังหวัดเข้ามาใช้ เพื่อความปลอดภัยของผู้อยู่อาศัย» — the sample house is built only after a province is chosen; its wind group and seismic area size the structure.
 - 16 Dec: «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง หลังคาหลายๆ ทรง อย่าง 100 แบบ» — 100 per number of units; «เพิ่มข้อความ ค่าก่อสร้าง ตารางเมตรละ....บาท» on the sheet (R.RATE 14,000 / 14,500).
+- 16 Dec: «ตรวจดูว่า แต่ละห้องที่สร้างขึ้นมา มีความกว้าง หรือ มีพื้นที่ ไม่น้อยกว่า พรบ.ควบคุมอาคาร และกฎกระทรวง… ห้องนอนต้องไม่น้อยกว่า 8 ตารางเมตร» — every generated room meets กฎกระทรวง 55/39 minimums; a user-drawn plan gets a warning (not a block).

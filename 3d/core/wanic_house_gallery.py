@@ -120,7 +120,7 @@ SAMPLES = {
                  ("ห้องนอน", 5.2, 4.0, 3.0, 3.0), ("ห้องครัว", 5.2, 7.0, 3.0, 2.0)],
                 [(PORCH, 0, 0, 4.0, 1.5), ("ห้องนอนใหญ่", 0, 1.5, 4.0, 4.5), ("ห้องน้ำ", 0, 6.0, 2.0, 3.0),
                  ("ห้องเก็บของ", 2.0, 6.0, 2.0, 3.0), (HALL, 4.0, 0, 1.2, 9.0), (STAIR, 5.2, 0, 3.0, 2.0),
-                 ("ห้องน้ำ", 5.2, 2.0, 3.0, 2.0), ("ห้องนอน", 5.2, 4.0, 3.0, 2.5), ("ห้องนอน", 5.2, 6.5, 3.0, 2.5)]],
+                 ("ห้องน้ำ", 5.2, 2.0, 3.0, 1.5), ("ห้องนอน", 5.2, 3.5, 3.0, 2.75), ("ห้องนอน", 5.2, 6.25, 3.0, 2.75)]],
         prefer={(1, 2): "ห้องนอนใหญ่"}),
 }
 DEFAULT_SAMPLE = "H1"
@@ -302,7 +302,106 @@ def openings(rooms, st, floor=0, prefer=None, top=False) -> list:
                     x, y = _at(ax, ln, (lo + hi) / 2)
                     out.append({"type": "window", "x": round(x, 3), "y": round(y, 3), "style": c})
                     break
+    _vent_fix(rooms, out, st)
     return out
+
+
+def _vent(r, rooms, ops) -> float:
+    """ช่องเปิดสู่ภายนอกของห้อง (ตร.ม.): its windows and its doors that open outside (or onto the porch)."""
+    v = 0.0
+    for o in ops:
+        if not _on_edge(o, r):
+            continue
+        if o.get("type") == "door" and any(q is not r and q.get("name") != PORCH and _on_edge(o, q) for q in rooms):
+            continue
+        w, h = _opening_size(o)
+        v += w * h
+    return v
+
+
+def _vent_fix(rooms, out, st, banned=()):
+    """ช่องเปิด ≥ 10 % ของพื้นที่ห้อง (กฎกระทรวงฉบับที่ 39): a lived room short of it gets its windows made
+    larger (the style's big window, then the 1.80 / 2.40 m sliding ones) and then 2 windows on a long wall
+    stretch, or a window on an outside stretch that has none; ``banned`` the x of the party walls of a row."""
+    from core import wanic_house_catalog as HC
+    law = HC.ROOM_LAW["vent"]
+
+    def area(c):
+        o = {"style": c, "type": "window"}
+        w, h = _opening_size(o)
+        return w * h
+
+    for r in rooms:
+        if not (r.get("name") or "").startswith(_LIVED):
+            continue
+        need = law * float(r["w"]) * float(r["d"])
+        if _vent(r, rooms, out) >= need - 1e-6:
+            continue
+        free = [e for e in _free(r, rooms) if not (e[0] == "x" and any(abs(e[1] - b) < 1e-6 for b in banned))]
+
+        def stretch(o):
+            for e in free:
+                ax, ln, lo, hi, _sd = e
+                m, c = (o["x"], o["y"]) if ax == "y" else (o["y"], o["x"])
+                if abs(c - ln) < 1e-6 and lo - 1e-6 <= m <= hi + 1e-6:
+                    return e
+            return None
+
+        wins = [o for o in out if o.get("type") == "window" and stretch(o)]
+        for o in wins:                                          # 1. larger windows
+            L = stretch(o)[3] - stretch(o)[2]
+            short = need - _vent(r, rooms, out)
+            fits = [c for c in (st.get("big"), "W7", "W6")
+                    if c and _width(c) + 0.40 <= L + 1e-6 and area(c) > area(o["style"]) + 1e-6]
+            enough = [c for c in fits if area(c) - area(o["style"]) >= short - 1e-6]
+            if enough or fits:                       # the style's own window when it is enough, else the largest
+                o["style"] = enough[0] if enough else max(fits, key=area)
+            if _vent(r, rooms, out) >= need - 1e-6:
+                break
+        if _vent(r, rooms, out) >= need - 1e-6:
+            continue
+        for o in wins:                                          # 2. two windows on one long stretch
+            ax, ln, lo, hi, _sd = stretch(o)
+            L = hi - lo
+            if 2 * _width(o["style"]) + 0.80 <= L + 1e-6:
+                for f in (0.25, 0.75):
+                    x, y = _at(ax, ln, lo + f * L)
+                    if f == 0.25:
+                        o["x"], o["y"] = round(x, 3), round(y, 3)
+                    else:
+                        out.append({"type": "window", "x": round(x, 3), "y": round(y, 3), "style": o["style"]})
+            if _vent(r, rooms, out) >= need - 1e-6:
+                break
+        if _vent(r, rooms, out) >= need - 1e-6:
+            continue
+        for e in free:                                          # 3. a window in the free part of a wall
+            ax, ln, lo, hi, _sd = e
+            used = []
+            for o in out:
+                m, c = (o["x"], o["y"]) if ax == "y" else (o["y"], o["x"])
+                if abs(c - ln) < 1e-6 and lo - 1e-6 <= m <= hi + 1e-6:
+                    half = _opening_size(o)[0] / 2 + 0.20
+                    used.append((m - half, m + half))
+            used.sort()
+            gaps, t = [], lo
+            for g0, g1 in used:
+                if g0 > t:
+                    gaps.append((t, g0))
+                t = max(t, g1)
+            if hi > t:
+                gaps.append((t, hi))
+            for g0, g1 in sorted(gaps, key=lambda g: g[0] - g[1]):
+                short = need - _vent(r, rooms, out)
+                fits = [c for c in ("W6", "W7", st.get("win"), "W2", "W3") if c and _width(c) + 0.20 <= g1 - g0 + 1e-6]
+                if not fits:
+                    continue
+                enough = [c for c in reversed(fits) if area(c) >= short - 1e-6]
+                c = enough[0] if enough else fits[0]
+                x, y = _at(ax, ln, (g0 + g1) / 2)
+                out.append({"type": "window", "x": round(x, 3), "y": round(y, 3), "style": c})
+                break
+            if _vent(r, rooms, out) >= need - 1e-6:
+                break
 
 
 def _row_openings(rooms, unit_of, st, floor, prefer, top) -> list:
@@ -314,10 +413,13 @@ def _row_openings(rooms, unit_of, st, floor, prefer, top) -> list:
     party = [span[u][0] for u in units[1:] if any(abs(span[v][1] - span[u][0]) < 1e-6 for v in units)]
     out = []
     for u in units:
+        mine = []
         for o in openings(groups[u], st, floor, prefer, top=top):
             if any(abs(o["x"] - x) < 1e-6 for x in party):
                 continue
-            out.append(o)
+            mine.append(o)
+        _vent_fix(groups[u], mine, st, banned=party)
+        out += mine
     return out
 
 
@@ -401,6 +503,8 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         f["openings"] = [dict(o, id=f"o{i + 1}") for i, o in enumerate(ops)]
         floors.append(f)
     d["floors"] = floors
+    if unit_of:
+        d["settings"]["row_units"] = int(sm.get("units") or len(set(unit_of[0])))
     if len(floors) > 1:
         from core import wanic_stair_auto as SA
         groups = [[r for r, u in zip(floors[0]["rooms"], unit_of[0]) if u == u_] for u_ in sorted(set(unit_of[0]))] \
@@ -870,7 +974,78 @@ def check(data) -> list:
             probs.append(f"ชั้น {k + 1}: ไม่มีหน้าต่าง")
     if len(floors) == 2 and not (floors[0].get("stairs")):
         probs.append("บ้าน 2 ชั้นไม่มีบันได")
+    return probs + room_law(data)
+
+
+def _opening_size(o) -> tuple:
+    from core import wanic_catalog as CAT
+    spec = CAT.OPENING_TYPES.get(o.get("style")) or {}
+    w = float(o.get("w") or spec.get("w") or (0.9 if o.get("type") == "door" else 1.2))
+    h = float(o.get("h") or spec.get("h") or (2.0 if o.get("type") == "door" else 1.1))
+    return w, h
+
+
+def _on_edge(o, r) -> bool:
+    return any(e[0] == "y" and abs(o["y"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["x"] <= e[3] + 1e-6 or
+               e[0] == "x" and abs(o["x"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["y"] <= e[3] + 1e-6
+               for e in _edges(r))
+
+
+#: the rooms people live in (ช่องระบายอากาศ ≥ 10 % — กฎกระทรวงฉบับที่ 39)
+_LIVED = ("ห้องนอน", LIVING, "ห้องรับประทานอาหาร", "ห้องครัว", "ห้องทำงาน")
+
+
+def room_law(data) -> list:
+    """ขนาดห้องตามกฎหมายควบคุมอาคาร (owner 16 Dec «ตรวจดูว่า แต่ละห้อง… ไม่น้อยกว่า พรบ.ควบคุมอาคาร และ
+    กฎกระทรวง… กำหนด»): the problems of a house (empty = every room complies) —
+    กฎกระทรวงฉบับที่ 55 (พ.ศ. 2543): ห้องนอนกว้าง ≥ 2.50 ม. พื้นที่ ≥ 8 ตร.ม.; ระยะดิ่ง (พื้นถึงพื้น) ห้องนอน/
+    ห้องพักอาศัย ≥ 2.60 ม.; ห้องแถว/บ้านแถว หน้ากว้าง ≥ 4.00 ม.; ห้องน้ำ-ส้วมรวมในห้องเดียว ≥ 1.50 ตร.ม.
+    กว้าง ≥ 0.90 ม.; กฎกระทรวงฉบับที่ 39 (พ.ศ. 2537): ประตู หน้าต่าง ช่องระบายอากาศสู่ภายนอก ≥ 10 % ของ
+    พื้นที่ห้อง."""
+    from core import wanic_house_catalog as HC
+    law = HC.ROOM_LAW
+    probs = []
+    floors = data.get("floors") or []
+    H = float((data.get("settings") or {}).get("floor_h") or 3.0)
+    if H < law["living_clear"] - 1e-6:
+        probs.append(f"ความสูงชั้น {H:.2f} ม. ต่ำกว่าระยะดิ่ง {law['living_clear']:.2f} ม. (กฎกระทรวงฉบับที่ 55)")
+    for k, f in enumerate(floors):
+        rooms = f.get("rooms") or []
+        ops = f.get("openings") or []
+        for r in rooms:
+            n, w, d = r.get("name") or "", float(r["w"]), float(r["d"])
+            a, side = w * d, min(w, d)
+            at = f"ชั้น {k + 1}: {n} {w:.2f} × {d:.2f} ม. ({a:.2f} ตร.ม.)"
+            if n.startswith("ห้องนอน"):
+                if a < law["bed_area"] - 1e-6:
+                    probs.append(f"{at} เล็กกว่า {law['bed_area']:.0f} ตร.ม. (กฎกระทรวงฉบับที่ 55)")
+                if side < law["bed_side"] - 1e-6:
+                    probs.append(f"{at} ด้านแคบน้อยกว่า {law['bed_side']:.2f} ม. (กฎกระทรวงฉบับที่ 55)")
+            elif _wet(n):
+                if a < law["bath_area"] - 1e-6 or side < law["bath_side"] - 1e-6:
+                    probs.append(f"{at} เล็กกว่า {law['bath_area']:.2f} ตร.ม. หรือกว้างน้อยกว่า "
+                                 f"{law['bath_side']:.2f} ม.")
+            if n.startswith(_LIVED):
+                vent = _vent(r, rooms, ops)
+                if vent < law["vent"] * a - 1e-6:
+                    probs.append(f"{at} ช่องเปิดสู่ภายนอก {vent:.2f} ตร.ม. น้อยกว่า 10 % ของพื้นที่ห้อง "
+                                 f"(กฎกระทรวงฉบับที่ 39)")
+    units = data.get("units") or (data.get("settings") or {}).get("row_units")
+    if units and floors:
+        W = max(float(r["x"]) + float(r["w"]) for r in floors[0].get("rooms") or [{"x": 0, "w": 0}])
+        if W / int(units) < law["row_front"] - 1e-6:
+            probs.append(f"ห้องแถวหน้ากว้างห้องละ {W / int(units):.2f} ม. น้อยกว่า {law['row_front']:.2f} ม. "
+                         f"(กฎกระทรวงฉบับที่ 55)")
     return probs
+
+
+def room_law_lines(data) -> list:
+    """The panel's/calc book's lines: what was checked and the problems, or that every room complies."""
+    probs = room_law(data)
+    head = ("ตรวจขนาดห้องตามกฎกระทรวงฉบับที่ 55 (พ.ศ. 2543) และฉบับที่ 39 (พ.ศ. 2537) ออกตาม พ.ร.บ.ควบคุมอาคาร "
+            "พ.ศ. 2522: ห้องนอน ≥ 8 ตร.ม. กว้าง ≥ 2.50 ม., ห้องน้ำ ≥ 1.50 ตร.ม. กว้าง ≥ 0.90 ม., "
+            "ระยะดิ่ง ≥ 2.60 ม., ช่องเปิด ≥ 10 % ของพื้นที่ห้อง")
+    return [head] + (probs or ["ทุกห้องผ่านขนาดขั้นต่ำตามกฎหมาย"])
 
 
 def copy_of(data) -> dict:
