@@ -331,7 +331,7 @@ _VW = {LIVING: (4.0, 4.75), DINING: (3.5, 4.75), KITCHEN: (3.0, 4.0), MASTER: (4
        BATH: (2.0, 3.0), STAIR: (2.0, 2.0), STORE: (1.5, 3.0), STUDY: (3.0, 4.5)}
 
 
-def _villa_rows(beds, storeys, lw, bw, v=0):
+def _villa_rows(beds, storeys, lw, bw, v=0, rot=0):
     """The rooms of every row of every floor, by name and width: [[front, back] per floor]."""
     W = dict((k, v[0]) for k, v in _VW.items())
     W[LIVING], W[BED] = lw, bw
@@ -360,6 +360,11 @@ def _villa_rows(beds, storeys, lw, bw, v=0):
     add_beds(uf, ub, beds - 1 - down - (1 if v else 0))
     if commons > 1:
         ub.append([BATH, W[BATH]])
+    if rot:                                            # the upstairs rooms in another order (their walls on
+        k_ = rot % len(uf)                             # the ground floor's: one column line)
+        uf = uf[k_:] + uf[:k_]
+        k_ = rot % len(ub)
+        ub = ub[k_:] + ub[:k_]
     ub.append([STAIR, W[STAIR]])
     return [[gf, gb], [uf, ub]]
 
@@ -410,11 +415,11 @@ def _snap(cuts, ref, row):
     return xs
 
 
-def _villa(beds, storeys, lw, bw, F, K, v=0):
+def _villa(beds, storeys, lw, bw, F, K, v=0, rot=0):
     """(floors, prefer, pool) of a pool villa: the long bar of the owner's pictures — the porch in front of
     the living room, the rooms of the front row, a 1.20 m hall the whole length, the rooms of the back row
     (dining room, kitchen, bathrooms, the stair at the end) opening onto the pool deck behind; or None."""
-    rows = [[[list(it) for it in r] for r in fl] for fl in _villa_rows(beds, storeys, lw, bw, v)]
+    rows = [[[list(it) for it in r] for r in fl] for fl in _villa_rows(beds, storeys, lw, bw, v, rot)]
     L = _r(max(sum(w for _n, w in r) for fl in rows for r in fl))
     for k, fl in enumerate(rows):
         for r in fl:
@@ -438,7 +443,7 @@ def _villa(beds, storeys, lw, bw, F, K, v=0):
             if n == BATH:
                 prefer[(k, len(g) - 1)] = MASTER       # the bathroom beside the master bedroom is its own
             x += w
-        lw_ = front[0][1]
+        lw_ = rows[0][0][0][1]                         # the balcony over the porch, as wide as it
         g.insert(0, (PORCH, 0.0, 0.0, _r(lw_), 1.5))
         prefer = {(kk, i + 1 if kk == k else i): v for (kk, i), v in prefer.items()}
         g.append((HALL, 0.0, y_h, L, h))
@@ -452,6 +457,8 @@ def _villa(beds, storeys, lw, bw, F, K, v=0):
     if any(sum(1 for r in fl if r[0] == STAIR) != (1 if storeys == 2 else 0) for fl in floors):
         return None
     if storeys == 2:
+        if not rows[1][0][0][0].startswith(BED) or rows[1][0][0][1] < 1.5:
+            return None                                # the balcony opens from a bedroom
         st = [[r for r in fl if r[0] == STAIR][0] for fl in floors]
         if abs(st[0][1] - st[1][1]) > 1e-6:
             return None
@@ -493,6 +500,20 @@ def _pool_entries(plans):
     return out
 
 
+def _villa_cols_apart(floors, gap=1.0) -> bool:
+    """The upper floor's walls on the ground floor's walls of the same row, or at least ``gap`` from them
+    (the columns go down to the ground): no two columns so close that their footings run into one combined
+    footing too wide to design (16 Dec: 9 two-storey villas had a CF 8 m wide)."""
+    if len(floors) < 2:
+        return True
+    for y in sorted({_y for n, _x, _y, _w, _d in floors[0] if n not in (PORCH, HALL)}):
+        xs = sorted({_r(v) for fl in floors for n, x, yy, w, _d in fl if n not in (PORCH, HALL) and abs(yy - y) < 1e-6
+                     for v in (x, x + w)})
+        if any(b - a < gap - 1e-6 for a, b in zip(xs, xs[1:])):
+            return False
+    return True
+
+
 def _villa_plans():
     """{(beds, storeys): [(floors, prefer)]} every villa plan that meets the room law."""
     from core import wanic_house_gallery as G
@@ -500,10 +521,10 @@ def _villa_plans():
     for beds in (2, 3, 4, 5, 6):
         for n in (1, 2):
             got, seen = [], set()
-            for lw, bw, F, K, w_ in itertools.product((4.0, 4.5), (3.0, 3.5, 4.0), (3.5, 4.0, 4.5), (3.0, 3.5, 4.0),
-                                                      (0, 1)):
-                v = _villa(beds, n, lw, bw, F, K, w_)
-                if not v:
+            for lw, bw, F, K, w_, rot in itertools.product((4.0, 4.5), (3.0, 3.5, 4.0), (3.5, 4.0, 4.5),
+                                                           (3.0, 3.5, 4.0), (0, 1), (0, 1, 2, 3) if n == 2 else (0,)):
+                v = _villa(beds, n, lw, bw, F, K, w_, rot)
+                if not v or not _villa_cols_apart(v[0]):
                     continue
                 key = repr(v[0])
                 if key in seen:
