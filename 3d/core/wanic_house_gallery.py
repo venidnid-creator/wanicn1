@@ -233,6 +233,8 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False, public=Fals
             s = shared(r, o)
             if s and s[3] - s[2] >= 1.0 - 1e-6:
                 code = st["bath"] if _wet(n) else st["inner"]
+                if _wet(n) and any(w in n for w in ACCESS_WORDS):      # ห้องน้ำผู้พิการ: ประตูกว้าง ≥ 0.90 ม.
+                    code = "D1"
                 if n == LIVING and o["name"] == HALL:
                     code = st["inner"]
                 add(_door(*s, code))
@@ -1151,6 +1153,59 @@ def room_law(data) -> list:
             probs.append(f"บ้านแถว {u} คูหา ยาว {W:.2f} ม. เกิน {law['row_units']} คูหา หรือ {law['row_len']:.0f} ม. "
                          f"(กฎกระทรวงฉบับที่ 55 ข้อ 4)")
     return probs
+
+
+#: อารยสถาปัตย์ — สิ่งอำนวยความสะดวกสำหรับผู้พิการ ผู้สูงอายุ และคนทุกวัย (กฎกระทรวงกำหนดสิ่งอำนวยความสะดวกในอาคาร
+#: สำหรับผู้พิการหรือทุพพลภาพ และคนชรา พ.ศ. 2548 แก้ไขฉบับที่ 2 พ.ศ. 2564) — the figures as the DPT draws them in its
+#: own แบบบ้านอารยสถาปัตย์ 1 (รายการประกอบแบบ «ข้อแนะนำการออกแบบ» แผ่น 3 และแบบขยายห้องน้ำ WC1 แผ่น 19)
+ACCESS = dict(ramp=12.0,        # ทางลาดความชัน 1:12
+              step=0.02,        # a level difference the wheelchair takes without a ramp (ลาดเอียงที่ขอบประตู)
+              door=0.90,        # ประตูกว้างอย่างน้อย 90 ซม. (บานเลื่อน หรือบานเปิดออก)
+              turn=1.50,        # วงหมุนรถเข็น ø 1.50 ม. ในห้องน้ำ
+              rail_h=0.80, rail_d=(0.03, 0.04), rail_gap=0.05,   # ราวจับสูง 80 ซม. ø 3–4 ซม. ห่างผนัง ≥ 5 ซม.
+              switch=0.90, socket=0.45)                          # สวิตช์สูงไม่เกิน 90 ซม. ปลั๊กสูง ≥ 45 ซม.
+ACCESS_WORDS = ("ผู้พิการ", "คนพิการ", "ผู้สูงอายุ", "อารย")
+
+
+def access_lines(data) -> list:
+    """What a public building (settings building_kind "public") needs for wheelchair users, checked on the model:
+    a ramp at 1:12 up to the floor, an accessible toilet that holds the ø 1.50 m turning circle with a door ≥ 0.90 m,
+    the doors of the ground floor ≥ 0.90 m — lines for the panel and the calc book (advice: it does not stop the
+    build; the agency's own drawing keeps its ramp and fittings)."""
+    if (data.get("settings") or {}).get("building_kind") != "public":
+        return []
+    A = ACCESS
+    src = "(กฎกระทรวงสิ่งอำนวยความสะดวกฯ พ.ศ. 2548 · แบบอารยสถาปัตย์ กรมโยธาธิการและผังเมือง)"
+    out = []
+    lift = float((data.get("settings") or {}).get("floor_lift") or 0.0)
+    if lift > A["step"] + 1e-9:
+        L = lift * A["ramp"]
+        out.append(f"ทางลาดผู้ใช้รถเข็นขึ้นพื้นอาคาร +{lift:.2f} ม.: ความชัน 1:{A['ramp']:g} ยาวอย่างน้อย {L:.2f} ม. "
+                   f"ราวจับสองข้างสูง {A['rail_h']:.2f} ม. ø {A['rail_d'][0] * 100:g}–{A['rail_d'][1] * 100:g} ซม. "
+                   f"ห่างผนัง ≥ {A['rail_gap'] * 100:g} ซม. {src}")
+    floors = data.get("floors") or []
+    g = floors[0] if floors else {}
+    rooms = g.get("rooms") or []
+    acc = [r for r in rooms if _wet(r.get("name") or "") and any(w in (r.get("name") or "") for w in ACCESS_WORDS)]
+    if not acc:
+        out.append(f"ไม่มีห้องน้ำสำหรับผู้พิการที่ชั้น 1 — จัดอย่างน้อย 1 ห้อง กว้างพอวงหมุนรถเข็น ø {A['turn']:.2f} ม. "
+                   f"ประตูกว้าง ≥ {A['door']:.2f} ม. บานเลื่อนหรือเปิดออก {src}")
+    for r in acc:
+        side = min(float(r["w"]), float(r["d"]))
+        if side < A["turn"] - 1e-6:
+            out.append(f"ชั้น 1: {r['name']} ด้านแคบ {side:.2f} ม. น้อยกว่าวงหมุนรถเข็น ø {A['turn']:.2f} ม. {src}")
+        doors = [o for o in g.get("openings") or [] if o.get("type") == "door" and _on_edge(o, r)]
+        if doors and max(_opening_size(o)[0] for o in doors) < A["door"] - 1e-6:
+            out.append(f"ชั้น 1: ประตู{r['name']} กว้าง {max(_opening_size(o)[0] for o in doors):.2f} ม. "
+                       f"น้อยกว่า {A['door']:.2f} ม. {src}")
+    wet = [r for r in rooms if _wet(r.get("name") or "") and r not in acc]
+    narrow = sorted({round(_opening_size(o)[0], 2) for o in g.get("openings") or []
+                     if o.get("type") == "door" and _opening_size(o)[0] < A["door"] - 1e-6
+                     and not any(_on_edge(o, r) for r in wet)})
+    if narrow:
+        out.append("ชั้น 1: ประตูกว้าง " + ", ".join(f"{w:.2f}" for w in narrow) +
+                   f" ม. — ทางที่ผู้ใช้รถเข็นผ่านต้องกว้าง ≥ {A['door']:.2f} ม. {src}")
+    return out
 
 
 def room_law_lines(data) -> list:

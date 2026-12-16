@@ -601,3 +601,14 @@ def test_the_septic_tank_keeps_3_m_from_the_pool():
     keep = (0.0, 0.0, 4.0, 8.0)
     assert not M.clear_of_pool((4.0 + 2.9 + M.TANK_R, 4.0), M.TANK_R, keep)
     assert M.clear_of_pool((4.0 + 3.0 + M.TANK_R, 4.0), M.TANK_R, keep)
+
+
+def test_public_access_lines():
+    """อารยสถาปัตย์ในอาคารสาธารณะ: ทางลาด 1:12 ถึงพื้นอาคาร ห้องน้ำผู้พิการมีวงหมุน ø 1.50 ม. และประตู ≥ 0.90 ม."""
+    from core import wanic_house_gallery as G
+    d = G.house_data("GOV-SAO-1")
+    lines = G.access_lines(d)
+    assert any("1:12" in t and "8.40" in t for t in lines)
+    assert not any("ห้องน้ำสำหรับผู้พิการ" in t for t in lines)       # its door is 0.90, the room 2.00 m wide
+    assert any("ไม่มีห้องน้ำสำหรับผู้พิการ" in t for t in G.access_lines(G.house_data("DPT-458")))
+    assert G.access_lines(G.house_data("DPT-426")) == []               # a house: not a public building
