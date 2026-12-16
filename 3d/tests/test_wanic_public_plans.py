@@ -10,8 +10,8 @@ from core import wanic_public_plans as PP
 
 def test_every_design_of_the_dpt_site_is_listed_with_its_link():
     dpt = [e for e in PP.entries() if e["code"].startswith("DPT-")]
-    assert len(dpt) == 103                                   # 65 houses + 12 shophouses + 26 religious buildings
-    assert {g: len(PP.entries(g)) for g in PP.DPT_GROUPS} == {"dpt_house": 65, "dpt_row": 12, "dpt_temple": 26}
+    assert len(dpt) == 103                                   # 65 houses (8 of them earthquake-resistant) + 12 shophouses + 26 religious buildings
+    assert {g: len(PP.entries(g)) for g in PP.DPT_GROUPS} == {"dpt_house": 57, "dpt_quake": 8, "dpt_row": 12, "dpt_temple": 26}
     assert len({e["code"] for e in dpt}) == 103
     for e in dpt:
         assert e["url"].startswith("https://townsquare.dpt.go.th/arch/plan/") and e["title"]

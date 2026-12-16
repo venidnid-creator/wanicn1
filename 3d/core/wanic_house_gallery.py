@@ -162,12 +162,13 @@ def shared(r1, r2):
 
 
 def _free(r, rooms):
-    """The outside stretches of a room's walls: [(axis, line, a, b, side)] — no room of the floor beyond."""
+    """The outside stretches of a room's walls: [(axis, line, a, b, side)] — no room of the floor beyond (an
+    open space such as a ชาน or ใต้ถุน is outside: a DPT room has its windows onto it)."""
     out = []
     for ax, ln, a, b, side in _edges(r):
         cover = []
         for o in rooms:
-            if o is r:
+            if o is r or (o.get("name") in OPEN_SPACES and r.get("name") not in OPEN_SPACES):
                 continue
             s = shared(r, o)
             if s and s[0] == ax and abs(s[1] - ln) < 1e-6:
@@ -322,7 +323,8 @@ def _vent(r, rooms, ops) -> float:
     for o in ops:
         if not _on_edge(o, r):
             continue
-        if o.get("type") == "door" and any(q is not r and q.get("name") != PORCH and _on_edge(o, q) for q in rooms):
+        if o.get("type") == "door" and any(q is not r and q.get("name") != PORCH and q.get("name") not in OPEN_SPACES
+                                           and _on_edge(o, q) for q in rooms):
             continue
         w, h = _opening_size(o)
         v += w * h
