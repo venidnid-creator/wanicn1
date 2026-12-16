@@ -82,6 +82,35 @@ def _pieces(lo, hi, cuts, h):
     return out
 
 
+def _wall_joints(wb, axis, face, inward, lo, a, b, z0, z1, top, size, gr):
+    """ร่องยาแนวผนัง (owner, 16 Dec «เพิ่มร่องยาแนวผนัง»): the joints of one tiled piece a..b × z0..z1 on the
+    wall plane ``face``, on the tile grid laid from the room's corner ``lo`` and the floor ``top``, standing
+    a hair proud of the tile face so they show."""
+    if size < 0.1:                                  # a mosaic: its sheet reads as one face
+        return
+    f0, f1 = sorted((face, face + inward * 0.0008))
+    n = 0
+    v = lo + size * max(int((a - lo) / size), 0)
+    while v < b - 0.02 and n < MAX_JOINTS:          # vertical joints
+        if v > a + 0.02:
+            if axis == "y":
+                wb.box(v - GROUT_W / 2, v + GROUT_W / 2, f0, f1, z0, z1, gr)
+            else:
+                wb.box(f0, f1, v - GROUT_W / 2, v + GROUT_W / 2, z0, z1, gr)
+            n += 1
+        v += size
+    n = 0
+    z = top + size * max(int((z0 - top) / size), 0)
+    while z < z1 - 0.02 and n < MAX_JOINTS:         # horizontal joints
+        if z > z0 + 0.02:
+            if axis == "y":
+                wb.box(a, b, f0, f1, z - GROUT_W / 2, z + GROUT_W / 2, gr)
+            else:
+                wb.box(f0, f1, a, b, z - GROUT_W / 2, z + GROUT_W / 2, gr)
+            n += 1
+        z += size
+
+
 def members(E) -> list:
     """[(group, kind)] the screed, the floor tiles with their joints and the wall tiles of every room."""
     from core import wanic_building as B
@@ -145,14 +174,20 @@ def members(E) -> list:
             cuts = _cuts(E, rm, k)
             wb = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
             t = WALL_TILE_T
-            for a, b, z0, z1 in _pieces(x0, x1, cuts["front"], th):
-                wb.box(a, b, y0, y0 + t, top + z0, top + z1, wc)
-            for a, b, z0, z1 in _pieces(x0, x1, cuts["back"], th):
-                wb.box(a, b, y1 - t, y1, top + z0, top + z1, wc)
-            for a, b, z0, z1 in _pieces(y0 + t, y1 - t, cuts["left"], th):
-                wb.box(x0, x0 + t, a, b, top + z0, top + z1, wc)
-            for a, b, z0, z1 in _pieces(y0 + t, y1 - t, cuts["right"], th):
-                wb.box(x1 - t, x1, a, b, top + z0, top + z1, wc)
+            wsize = CAT.tile_size(fin["wall_tile"])
+            wg = {"color": _grout(wc["color"])}
+            # (edge, along-from, along-to, the tile's wall plane: fixed axis, inner face, the face's step inward)
+            sides = (("front", x0, x1, "y", y0 + t, +1), ("back", x0, x1, "y", y1 - t, -1),
+                     ("left", y0 + t, y1 - t, "x", x0 + t, +1), ("right", y0 + t, y1 - t, "x", x1 - t, -1))
+            for edge, lo, hi, axis, face, inward in sides:
+                back = face - inward * t
+                for a, b, z0, z1 in _pieces(lo, hi, cuts[edge], th):
+                    f0, f1 = sorted((back, face))
+                    if axis == "y":
+                        wb.box(a, b, f0, f1, top + z0, top + z1, wc)
+                    else:
+                        wb.box(f0, f1, a, b, top + z0, top + z1, wc)
+                    _wall_joints(wb, axis, face, inward, lo, a, b, top + z0, top + z1, top, wsize, wg)
             rw = RC.find(fin["wall_tile"]) or {}
             g = wb.group(f"{rw.get('name', fin['wall_tile'])[:60]} สี{fin['wall_color']} · {where}", "structure",
                          "wall_tile", "กระเบื้องผนัง", "IfcCovering")

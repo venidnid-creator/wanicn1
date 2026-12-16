@@ -103,3 +103,17 @@ def test_edge_methods_from_the_owner_clip():
     d = _house()
     d["settings"]["edge_bead"] = "pvc"
     assert "เซี้ยม PVC" in _lines(Q.compute(d), "จับเซี้ยม มุมเสา")[0]["desc"]
+
+
+def test_wall_tiles_have_grout_joints():
+    """ร่องยาแนวผนัง (owner, 16 Dec): the wall tile group carries the joints on the tile grid."""
+    d = _house()
+    E = B.elements(d)
+    wall = [g for g, k in TL.members(E) if k == "wall_tile"]
+    bare = dict(d)
+    import copy
+    bare = copy.deepcopy(d)
+    bare["floors"][0]["rooms"][1]["finish"] = {"wall_tile": "7.12"}     # mosaic: no joints drawn
+    wall2 = [g for g, k in TL.members(B.elements(bare)) if k == "wall_tile"]
+    assert wall and wall2
+    assert len(wall[0].mesh.faces) > len(wall2[0].mesh.faces) * 3
