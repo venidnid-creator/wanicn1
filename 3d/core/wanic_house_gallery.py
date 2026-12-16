@@ -514,6 +514,8 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         d["settings"]["floor_lift"] = float(sm["lift"])
     if sm.get("settings"):                           # … and its storey height
         d["settings"].update(sm["settings"])
+    if sm.get("use"):                                # แบบสาธารณะ: ประเภทการใช้อาคาร (กฎกระทรวง 2566 ข้อ 11)
+        d["calc"] = {**(d.get("calc") or {}), "use": str(sm["use"])}
     if sm.get("pool"):                               # พูลวิลล่า: the pool behind the house (wanic_pool)
         d["settings"]["pool"] = dict(sm["pool"])
     floors = []

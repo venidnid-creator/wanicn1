@@ -173,7 +173,12 @@ ROOM_LIVE = (
     (("ทางเดิน", "โถง", "บันได", "ล็อบบี้", "lobby", "corridor"),
      {"house": 200.0, "condo": 400.0, "office": 300.0, "shophouse": 300.0, "retail": 400.0, "school": 400.0,
       "hospital": 400.0, "assembly": 500.0, "library": 500.0}, 400.0),
-    (("เก็บของ", "คลัง", "เก็บเอกสาร", "พัสดุ", "store"), {"house": 200.0}, 500.0),
+    (("เก็บของ", "คลัง", "เก็บเอกสาร", "พัสดุ", "สารบบ", "เก็บหลักฐาน", "เก็บระวาง", "store"), {"house": 200.0}, 500.0),
+    (("ห้องเก็บหนังสือ", "ชั้นเก็บหนังสือ"), {}, 600.0),
+    (("เวที", "stage"), {"house": 200.0}, 500.0),
+    # ห้องประชุม หอประชุม และที่ชุมนุมทางศาสนา (ห้องประชุมที่นั่งไม่ยึดติด) 400 — ที่นั่งยึดติด 300
+    (("ห้องประชุม", "หอประชุม", "ห้องสัมมนา", "ละหมาด", "นมัสการ", "โถงพิธี", "อเนกประสงค์", "เอนกประสงค์",
+      "meeting"), {"house": 200.0, "shophouse": 300.0}, 400.0),
     (("ครัวกลาง", "ซักรีด", "สโมสร", "ห้องอาหาร", "ภัตตาคาร", "ร้าน", "สันทนาการ", "ฟิตเนส"),
      {"house": 200.0, "school": 300.0, "hospital": 300.0}, 400.0),
     (("ที่จอดรถ", "โรงรถ", "จอดรถ", "parking"), {}, 300.0),
@@ -306,11 +311,16 @@ USE_HINTS = (
 )
 
 
+NOT_LODGING = ("รับรอง", "พักผ่อน", "เจ้าหน้าที่", "พนักงาน", "พักครู", "พักแพทย์", "พักพยาบาล", "พักคอย", "พักขยะ")
+
+
 def guess_use(data) -> str:
     """The use of the building from its room names (USE_HINTS); a house when nothing else matches.
     Rooms called «ห้องพัก …» / «หอพัก» or 6 bedrooms and more on one storey → condo (หอพัก)."""
     names = [str(r.get("name") or "") for f in (data or {}).get("floors") or [] for r in f.get("rooms") or []]
     low = [n.lower() for n in names]
+    # ห้องพักรับรอง ห้องพักเจ้าหน้าที่ ห้องพักครู … of an office or a school are not the rooms of a หอพัก
+    low = [n for n in low if not ("พัก" in n and any(w in n for w in NOT_LODGING))]
     for keys, use in USE_HINTS:
         if any(k.lower() in n for n in low for k in keys):
             return use

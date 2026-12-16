@@ -886,3 +886,19 @@ def test_ground_beams_hold_the_column_feet_and_footings_stay_dpt_size():
     assert sides and max(sides) <= 2.0 + 1e-9
     f = FR.frames(d, "X", lat["eq"]["X"]["F"], 240.0)
     assert f["pinned"] > 0 and f["base"] and all(v[0] < 1.0 for v in f["base"].values())   # pinned feet: M ≈ 0
+
+
+def test_public_building_use_and_room_live():
+    """แบบสาธารณะ: ประเภทการใช้อาคารตามกฎกระทรวง 2566 ข้อ 11 (วัด มัสยิด โบสถ์ = ที่ชุมนุมคน 400, สำนักงาน 250,
+    ตึกแถว 300) และห้องประชุม/ที่ละหมาด/ห้องเก็บสารบบ ในอาคารอื่นได้น้ำหนักจรของห้องนั้น"""
+    from core import wanic_public_plans as PP, wanic_calc as C
+    assert PP.use_of("DPT-375") == "assembly" and PP.use_of("DPT-458") == "assembly"
+    assert PP.use_of("GOV-SAO-1") == "office" and PP.use_of("DPT-362") == "shophouse"
+    assert PP.use_of("DPT-426") == ""
+    b = {"use": "office", "ll_floor": 250.0}
+    assert C.room_live(b, {"name": "ห้องประชุมสภา"})[0] == 400.0
+    assert C.room_live(b, {"name": "ห้องเก็บสารบบ"})[0] == 500.0
+    assert C.room_live({"use": "house", "ll_floor": 200.0}, {"name": "ห้องอเนกประสงค์"})[0] == 200.0
+    data = {"floors": [{"rooms": [{"name": "ห้องพักรับรอง"}, {"name": "ห้องสำนักงาน 1"}]}]}
+    assert C.guess_use(data) == "office"
+    assert any("ข้อ 11" in t for t in PP.source_lines("DPT-457"))
