@@ -121,7 +121,7 @@ from core import wanic_house_catalog as HC  # noqa: E402
 
 def test_the_catalogue_has_100_houses_of_each_roof_family_and_storeys():
     c = HC.catalog()
-    assert len(c) == 8 * 2 * 100
+    assert len(c) == 8 * 2 * 100 + 3 * 100                 # + the rows of 2 / 3 / 4 units (owner 16 Dec)
     for fam in HC.FAMILIES:
         for n in (1, 2):
             got = HC.codes(fam, n)
@@ -310,3 +310,68 @@ def test_a_house_designed_for_the_province_passes_its_wind_and_earthquake(prov):
     d, rep = G.designed_house("WANICNSURVEY-HIP-2-001", province=prov)
     assert not rep["failing"] and L.wanted(d)
     assert AU.lateral_bad(d) == ([], [])
+
+
+# ---------------------------------------------------------------------------
+# ห้องแถว 2 / 3 / 4 ห้อง (owner 16 Dec «หลังคาหลายๆ ทรง อย่าง 100 แบบ»)
+# ---------------------------------------------------------------------------
+
+def test_rows_of_2_3_4_units_100_each_under_many_roofs():
+    c = HC.catalog()
+    for fam, (_t, units) in HC.ROW_FAMILIES.items():
+        got = HC.codes(fam)
+        assert len(got) == 100 and all(c[k]["units"] == units for k in got)
+        assert len({c[k]["roof"] for k in got}) >= 10                       # every roof shape
+        assert len({(str(c[k]["floors"]), c[k]["roof"], c[k]["style"]) for k in got}) == 100
+        assert {c[k]["storeys"] for k in got} == {1, 2}
+
+
+@pytest.mark.parametrize("code", ["WANICNSURVEY-ROW2-1-001", "WANICNSURVEY-ROW3-2-004", "WANICNSURVEY-ROW4-1-007"])
+def test_a_row_has_a_front_door_and_stair_per_unit_and_nothing_on_a_party_wall(code):
+    e = HC.catalog()[code]
+    d = G.house_data(code)
+    assert G.check(d) == []
+    st = G.STYLES[e["style"]]
+    g0 = d["floors"][0]
+    spans = sorted({(min(r["x"] for r, u in zip(g0["rooms"], e["unit_of"][0]) if u == k),
+                     max(r["x"] + r["w"] for r, u in zip(g0["rooms"], e["unit_of"][0]) if u == k))
+                    for k in range(e["units"])})
+    party = [a for a, _b in spans[1:]]
+    for f in d["floors"]:
+        assert not [o for o in f["openings"] if any(abs(o["x"] - x) < 1e-6 for x in party)]
+    for a, b in spans:                                   # each unit its own front door
+        assert any(o["type"] == "door" and o["style"] == st["front"] and a < o["x"] < b for o in g0["openings"])
+    if e["storeys"] == 2:
+        assert len(g0["stairs"]) == e["units"]
+
+
+@pytest.mark.parametrize("code", ["WANICNSURVEY-ROW2-2-001", "WANICNSURVEY-ROW3-1-010", "WANICNSURVEY-ROW4-1-002"])
+def test_a_row_designs_to_pass_and_is_not_controlled_work(code):
+    from core import wanic_calc_plans as CP
+    d, rep = G.designed_house(code)
+    assert not rep["failing"], [(m.name, m.ratio) for m in rep["failing"]]
+    assert not CP.control_work(d, rep["res"])["controlled"]
+
+
+def test_sheet_says_the_cost_per_square_metre():
+    """Owner 16 Dec «เพิ่มข้อความ ค่าก่อสร้าง ตารางเมตรละ....บาท»."""
+    from core import wanic_house_render as R
+    d1, d2 = G.house_data("WANICNSURVEY-NORDIC-1-005"), G.house_data("WANICNSURVEY-HIP-2-001")
+    assert R.rate_text(d1) == "ค่าก่อสร้าง ตารางเมตรละ 14,000 บาท"
+    assert R.rate_text(d2) == "ค่าก่อสร้าง ตารางเมตรละ 14,500 บาท"
+
+
+def test_the_panel_lists_the_rows_by_kind(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    panel = BuildingPanel(_App(Scene()))
+    panel.hg_kind.setCurrentIndex(panel.hg_kind.findData("row3"))
+    codes = [panel.hg_sample.itemData(i) for i in range(panel.hg_sample.count())]
+    assert len(codes) == 100 and all(HC.catalog()[c]["units"] == 3 for c in codes)
+    assert panel.hg_roof.currentData() == HC.catalog()[panel.hg_sample.currentData()]["roof"]
+    panel.choose_house("WANICNSURVEY-ROW2-1-005")
+    assert panel.hg_kind.currentData() == "row2" and panel.hg_sample.currentData() == "WANICNSURVEY-ROW2-1-005"

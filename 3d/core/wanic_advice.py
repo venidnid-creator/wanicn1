@@ -837,14 +837,14 @@ def apply_mark_fixes(data, rounds: int = 4) -> list:
 # ---- one member: the fields to change so it passes ---------------------------------------
 
 #: roof members checked in compression only (no bending diagram)
-AXIAL_ROOF = ("ดั้ง", "ตุ๊กตา")
+AXIAL_ROOF = ("ดั้ง", "ตุ๊กตา", "ค้ำยัน")
 
 
 def axial_candidate(m, b_) -> str | None:
     """The lightest C or box section that carries the post's load (``m.qty`` kg) over its height (the
     «สูง … ม.» of the demand) within the use limit, KL/r ≤ 200; None when none does."""
     from core import wanic_building as B
-    mm = re.search(r"สูง ([\d.]+) ม", m.demand or "")
+    mm = re.search(r"(?:สูง|ยาว) ([\d.]+) ม", m.demand or "")
     if not mm or not m.qty:
         return None
     L, P = float(mm.group(1)), float(m.qty)
@@ -863,7 +863,7 @@ def axial_candidate(m, b_) -> str | None:
 
 
 ROOF_KEYS = {"แป": "purlin", "จันทัน": "rafter", "อกไก่": "ridge", "ตะเฆ่สัน": "hip", "ตะเฆ่ราง": "hip", "อะเส": "wallplate", "อเส": "wallplate",
-             "ดั้ง": "post", "ขื่อ": "tiebeam", "ตุ๊กตา": "strut"}
+             "ดั้ง": "post", "ขื่อ": "tiebeam", "ตุ๊กตา": "strut", "ค้ำยัน": "strut"}
 
 
 def _footing_slab(r, ch: dict) -> None:

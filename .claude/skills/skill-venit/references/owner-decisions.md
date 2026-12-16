@@ -151,3 +151,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 15 Dec: «ใช้คอนกรีตลูกบาศก์ 280» — the BOQ prices structural concrete as ready-mixed cube 280 กก./ตร.ซม. (= cylinder fc′ 240, the design strength); mixed on site it is ค.4 (recipe 2.3). Price key «คอนกรีตผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์)» (sample 2,450). The design stays at fc′ 240.
 - 15 Dec «ทำ»: ทาบเหล็ก = ค่ามากกว่าของ มยผ. 1103-52 กับ ACI 318 class B (SD40 51d/62d) · แรงดันใต้ฐานรากรวมดินถมบนฐาน (qa แบบ gross) — ฝั่งปลอดภัย
 - 16 Dec: «เลือกจังหวัดที่สร้าง ในช่องที่ 4 ใต้ 3 และให้นำรายการคำนวณโครงสร้างของแต่ละจังหวัดเข้ามาใช้ เพื่อความปลอดภัยของผู้อยู่อาศัย» — the sample house is built only after a province is chosen; its wind group and seismic area size the structure.
+- 16 Dec: «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง หลังคาหลายๆ ทรง อย่าง 100 แบบ» — 100 per number of units; «เพิ่มข้อความ ค่าก่อสร้าง ตารางเมตรละ....บาท» on the sheet (R.RATE 14,000 / 14,500).

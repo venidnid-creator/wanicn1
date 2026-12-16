@@ -1143,7 +1143,8 @@ class HousePicker(QDialog):
     def __init__(self, parent, style, roof, current=None):
         super().__init__(parent)
         from core import wanic_house_catalog as HC
-        self.setWindowTitle("เลือกแบบบ้าน — 8 ทรงหลังคา × (ชั้นเดียว 100 + 2 ชั้น 100) หลัง")
+        self.setWindowTitle("เลือกแบบบ้าน — 8 ทรงหลังคา × (ชั้นเดียว 100 + 2 ชั้น 100) หลัง · ห้องแถว 2 / 3 / 4 ห้อง "
+                            "อย่างละ 100 แบบ")
         self.code, self.style0, self.roof0 = current, style, roof
         self.page = 0
         self.buttons = {}
@@ -1152,6 +1153,8 @@ class HousePicker(QDialog):
         self.fam = QComboBox()
         for k_, (tn, _r, _s) in HC.FAMILIES.items():
             self.fam.addItem(f"ทรง{tn}", k_)
+        for k_, (tn, _u) in HC.ROW_FAMILIES.items():
+            self.fam.addItem(f"{tn} (หลายทรงหลังคา)", k_)
         self.fam.addItem("แบบเริ่มต้น H1–H4", "")
         self.storeys = QComboBox()
         for t_, v_ in (("ชั้นเดียว", 1), ("2 ชั้น", 2), ("ทั้ง 1 และ 2 ชั้น", 0)):
@@ -1162,7 +1165,7 @@ class HousePicker(QDialog):
         self.storeys.setCurrentIndex(max(0, self.storeys.findData(e0["storeys"] if e0 else 1)))
         self.prev_b, self.next_b = QPushButton("◀ ก่อนหน้า"), QPushButton("ถัดไป ▶")
         self.page_l = QLabel()
-        top.addWidget(QLabel("ทรงหลังคา"))
+        top.addWidget(QLabel("ทรงหลังคา / ห้องแถว"))
         top.addWidget(self.fam)
         top.addWidget(QLabel("จำนวนชั้น"))
         top.addWidget(self.storeys)
@@ -5472,6 +5475,14 @@ class BuildingPanel(QWidget):
         smp = QWidget()
         sml = QHBoxLayout(smp)
         sml.setContentsMargins(0, 0, 0, 0)
+        # ประเภท (owner 16 Dec «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง หลังคาหลายๆ ทรง อย่าง 100 แบบ»)
+        from core import wanic_house_catalog as HC_
+        self.hg_kind = QComboBox()
+        self.hg_kind.addItem("บ้านเดี่ยว", "house")
+        for k_, (tn_, _u) in HC_.ROW_FAMILIES.items():
+            self.hg_kind.addItem(tn_, k_)
+        self.hg_kind.setToolTip("บ้านเดี่ยว 1,600 หลัง หรือห้องแถว 2 / 3 / 4 ห้อง อย่างละ 100 แบบ (หลายทรงหลังคา) "
+                                "— ทุกแบบไม่เกิน 2 ชั้น ช่วงคานไม่ถึง 5 ม. ไม่เป็นงานวิศวกรรมควบคุม")
         self.hg_floors = QComboBox()
         for t_, v_ in (("ทุกแบบ", 0), ("ชั้นเดียว", 1), ("2 ชั้น", 2)):
             self.hg_floors.addItem(t_, v_)
@@ -5481,6 +5492,7 @@ class BuildingPanel(QWidget):
         pick_.setToolTip("ดูแบบบ้าน 1,600 หลัง (8 ทรงหลังคา × ชั้นเดียว 100 + 2 ชั้น 100) เป็นรูป: ผังบริเวณคู่กับ"
                          "ภาพ 3 มิติ แล้วคลิกเลือก")
         pick_.clicked.connect(lambda _=False: _safe(self, self.pick_house))
+        sml.addWidget(self.hg_kind)
         sml.addWidget(self.hg_floors)
         sml.addWidget(self.hg_sample, 1)
         sml.addWidget(pick_)
@@ -5571,6 +5583,7 @@ class BuildingPanel(QWidget):
         self.hg_style.currentIndexChanged.connect(lambda _i: self._house_style_changed())
         self.hg_roof.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
         self.hg_floors.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
+        self.hg_kind.currentIndexChanged.connect(lambda _i: self._house_kind_changed())
         self.hg_sample.currentIndexChanged.connect(lambda _i: self._house_sample_changed())
         self.hg_car.currentIndexChanged.connect(lambda _i: self._house_preview())
         self.hg_mirror.toggled.connect(lambda _on: self._house_preview())
@@ -6176,11 +6189,12 @@ class BuildingPanel(QWidget):
         from core import wanic_house_gallery as HG
         cb = self.hg_sample
         n = self.hg_floors.currentData() if hasattr(self, "hg_floors") else 0
-        fam = HC.family_of(None, self.hg_roof.currentData())
+        kind = self.hg_kind.currentData() if hasattr(self, "hg_kind") else "house"
+        fam = HC.family_of(None, self.hg_roof.currentData()) if kind == "house" else kind
         keep = keep or cb.currentData()
         cb.blockSignals(True)
         cb.clear()
-        for k_, v_ in HG.SAMPLES.items():
+        for k_, v_ in (HG.SAMPLES.items() if kind == "house" else ()):
             if not n or len(v_["floors"]) == n:
                 cb.addItem(f"{k_} · {v_['name']}", k_)
         for c_ in HC.codes(fam, n or None):
@@ -6188,6 +6202,11 @@ class BuildingPanel(QWidget):
         i = cb.findData(keep)
         cb.setCurrentIndex(i if i >= 0 else 0)
         cb.blockSignals(False)
+
+    def _house_kind_changed(self):
+        """บ้านเดี่ยว / ห้องแถว: the list of that kind; a row brings its own roof and style."""
+        self._fill_house_samples()
+        self._house_sample_changed(roof_too=True)
 
     def _house_roof_changed(self):
         self._fill_house_samples()
@@ -6326,7 +6345,7 @@ class BuildingPanel(QWidget):
         from core import wanic_house_catalog as HC
         e = HC.catalog().get(code)
         if e:
-            for cb, v in ((self.hg_roof, e["roof"]), (self.hg_style, e["style"])):
+            for cb, v in ((self.hg_roof, e["roof"]), (self.hg_style, e["style"]), (self.hg_kind, HC.kind_of(code))):
                 i = cb.findData(v)
                 if i >= 0:
                     cb.blockSignals(True)

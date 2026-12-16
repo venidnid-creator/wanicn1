@@ -305,6 +305,22 @@ def openings(rooms, st, floor=0, prefer=None, top=False) -> list:
     return out
 
 
+def _row_openings(rooms, unit_of, st, floor, prefer, top) -> list:
+    """The doors and windows of a ห้องแถว floor: each unit on its own (its front door, its back door, a door
+    into every room), then nothing on a party wall — no window or door between two units."""
+    units = sorted(set(unit_of))
+    groups = {u: [r for r, uu in zip(rooms, unit_of) if uu == u] for u in units}
+    span = {u: (min(r["x"] for r in g), max(r["x"] + r["w"] for r in g)) for u, g in groups.items()}
+    party = [span[u][0] for u in units[1:] if any(abs(span[v][1] - span[u][0]) < 1e-6 for v in units)]
+    out = []
+    for u in units:
+        for o in openings(groups[u], st, floor, prefer, top=top):
+            if any(abs(o["x"] - x) < 1e-6 for x in party):
+                continue
+            out.append(o)
+    return out
+
+
 def _stair(rooms, sample):
     """The U stair in the middle of the stair room, its foot on the hall."""
     for r in rooms:
@@ -372,19 +388,29 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
     if sm.get("carport"):                            # the catalogue's car port, 1.50 m off the house's side
         d["settings"].update(carport=str(sm["carport"]), carport_side="right", carport_gap=1.5)
     floors = []
+    unit_of = sm.get("unit_of")
     for k, plan in enumerate(sm["floors"][:2]):
         f = B.new_floor()
         f["rooms"] = [{"id": f"r{i + 1}", "name": n, "x": float(x), "y": float(y), "w": float(w), "d": float(dd)}
                       for i, (n, x, y, w, dd) in enumerate(plan)]
-        ops = openings(f["rooms"], st, k, sm.get("prefer"), top=k == len(sm["floors"]) - 1)
+        top_ = k == len(sm["floors"]) - 1
+        if unit_of:
+            ops = _row_openings(f["rooms"], unit_of[k], st, k, sm.get("prefer"), top_)
+        else:
+            ops = openings(f["rooms"], st, k, sm.get("prefer"), top=top_)
         f["openings"] = [dict(o, id=f"o{i + 1}") for i, o in enumerate(ops)]
         floors.append(f)
     d["floors"] = floors
     if len(floors) > 1:
-        stair = _stair(floors[0]["rooms"], sm)
-        if stair:
-            from core import wanic_stair_auto as SA
-            SA.apply(d, stair)
+        from core import wanic_stair_auto as SA
+        groups = [[r for r, u in zip(floors[0]["rooms"], unit_of[0]) if u == u_] for u_ in sorted(set(unit_of[0]))] \
+            if unit_of else [floors[0]["rooms"]]
+        stairs = [s_ for s_ in (_stair(g, sm) for g in groups) if s_]
+        if stairs:
+            SA.apply(d, stairs[0])
+            for j, s_ in enumerate(stairs[1:], 2):          # a ห้องแถว: one stair in every unit
+                for k, f in enumerate(d["floors"][:-1]):
+                    f["stairs"].append(dict(s_, id=f"{SA.AUTO_ID}{k + 1}u{j}"))
     d["title"] = f"{sample} · {sm['name']} · {st['name']}"
     return d
 

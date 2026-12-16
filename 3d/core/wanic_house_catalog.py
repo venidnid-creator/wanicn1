@@ -1,4 +1,4 @@
-"""แค็ตตาล็อกแบบบ้าน 1,600 หลัง (owner, 15 Dec «สร้างตัวอย่างมา ทุกทรงอย่างละ 100 หลัง ทั้งทรง ปั้นหยา มินิมอล จั่ว
+"""แค็ตตาล็อกแบบบ้าน 1,600 หลัง + ห้องแถว 300 แบบ (2 / 3 / 4 ห้อง อย่างละ 100, owner 16 Dec) (owner, 15 Dec «สร้างตัวอย่างมา ทุกทรงอย่างละ 100 หลัง ทั้งทรง ปั้นหยา มินิมอล จั่ว
 นอดิก เพิงหมาแหงน มะลิลา ทรงไทย จั่วซ้อน … ทั้ง 1 ชั้นและ 2 ชั้น … และไม่เข้าข่ายวิศวกรรมควบคุม»).
 
 Eight roof families × (100 one-storey + 100 two-storey houses). Every plan is made by rule, the same for every
@@ -225,6 +225,59 @@ def _two_storey_plans():
 # the catalogue
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# ห้องแถว 2 / 3 / 4 ห้อง (owner 16 Dec «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง หลังคาหลายๆ ทรง อย่าง 100 แบบ»)
+# ---------------------------------------------------------------------------
+
+#: row family → (Thai name, units)
+ROW_FAMILIES = {"row2": ("ห้องแถว 2 ห้อง", 2), "row3": ("ห้องแถว 3 ห้อง", 3), "row4": ("ห้องแถว 4 ห้อง", 4)}
+#: the roofs a row takes in turn — every roof of the program
+ROW_ROOFS = ("hip", "gable", "mini1", "shed", "manila", "double", "nordic", "mini2", "thai", "mini3", "mini4")
+ROW_STYLES = ("modern", "muji", "tropical", "classic", "general", "colonial", "cottage", "mint", "mediterranean",
+              "nordic")
+ROW_PER = {1: 60, 2: 40}                         # 100 rows of each number of units
+ROW_UNIT_MAX = 8.5                               # a unit at most 8.50 m wide (the frontage of a ห้องแถว)
+
+
+def _row(floors, units):
+    """(floors, unit_of) — ``units`` copies of one unit plan side by side, every other one mirrored (the
+    owner's picture: the living rooms back to back, the bedrooms at the ends), one party wall between two
+    units; ``unit_of[k][i]`` the unit of room i of floor k."""
+    W = max(x + w for fl in floors for _n, x, _y, w, _d in fl)
+    mir = _mirror(floors)
+    out = [[] for _ in floors]
+    unit_of = [[] for _ in floors]
+    for u in range(units):
+        src = mir if u % 2 == 0 else floors
+        for k, fl in enumerate(src):
+            for n, x, y, w, d in fl:
+                out[k].append((n, _r(x + u * W), y, w, d))
+                unit_of[k].append(u)
+    return out, unit_of
+
+
+def _row_entries(fam, tname, units, plans):
+    from core import wanic_house_gallery as G
+    out = {}
+    for n in (1, 2):
+        ok = [p for p in plans[n] if max(x + w for _n, x, _y, w, _d in p[0][0]) <= ROW_UNIT_MAX + 1e-6]
+        rng = random.Random(f"wanic-{fam}-{n}")
+        order = list(range(len(ok)))
+        rng.shuffle(order)
+        for k in range(ROW_PER[n]):
+            unit, prefer = ok[order[k % len(order)]]
+            floors, unit_of = _row(unit, units)
+            code = f"WANICNSURVEY-{fam.upper()}-{n}-{k + 1:03d}"
+            e = dict(floors=floors, prefer=prefer, units=units, unit_of=unit_of,
+                     style=ROW_STYLES[(k * 7 + units) % len(ROW_STYLES)],
+                     roof=ROW_ROOFS[(k + units) % len(ROW_ROOFS)], family=fam, storeys=n, carport="")
+            sm = G.summary_of(e)
+            e["name"] = (f"{tname} {'ชั้นเดียว' if n == 1 else '2 ชั้น'} · ห้องละ {sm['bed'] // units} นอน "
+                         f"{sm['bath'] // units} น้ำ · {sm['W']:.2f} × {sm['D']:.2f} ม. · {sm['area']:.0f} ตร.ม.")
+            out[code] = e
+    return out
+
+
 _CACHE = {}
 
 
@@ -264,12 +317,24 @@ def catalog() -> dict:
                              + (f" จอดรถ {car} คัน" if car else "")
                              + f" · {sm['W']:.2f} × {sm['D']:.2f} ม. · {sm['area']:.0f} ตร.ม.")
                 _CACHE[code] = e
+    for fam, (tname, units) in ROW_FAMILIES.items():
+        _CACHE.update(_row_entries(fam, tname, units, plans))
     return _CACHE
 
 
 def codes(family=None, storeys=None) -> list:
     return [c for c, e in catalog().items()
             if (family is None or e["family"] == family) and (storeys is None or e["storeys"] == storeys)]
+
+
+def is_row(code) -> bool:
+    return bool((catalog().get(code or "") or {}).get("units"))
+
+
+def kind_of(code) -> str:
+    """"house" or the row family ("row2" …) of a catalogue code (the panel's «ประเภท»)."""
+    e = catalog().get(code or "") or {}
+    return e["family"] if e.get("units") else "house"
 
 
 def family_of(code=None, roof=None) -> str:

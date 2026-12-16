@@ -433,6 +433,15 @@ def budget(data) -> float:
     return area * RATE.get(min(len(floors), 2) or 1, 14000.0) + extra
 
 
+def rate_of(data) -> float:
+    """บาท/ตร.ม. the rough budget uses (owner 16 Dec «เพิ่มข้อความ ค่าก่อสร้าง ตารางเมตรละ....บาท»)."""
+    return RATE.get(min(len(data.get("floors") or []), 2) or 1, 14000.0)
+
+
+def rate_text(data) -> str:
+    return f"ค่าก่อสร้าง ตารางเมตรละ {rate_of(data):,.0f} บาท"
+
+
 def _money(v) -> str:
     return f"{v / 1e6:.2f} ลบ." if v >= 1e6 else f"{v / 1e5:.1f} แสน"
 
@@ -486,7 +495,9 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
     st = G.STYLES.get(s.get("house_style")) or G.STYLES[G.DEFAULT_STYLE]
     car = str(s.get("carport") or "")
     boxes = [("รหัสแบบบ้าน", code.replace("WANICNSURVEY-", "WANICNSURVEY-\n", 1)), ("ขนาด", f"กว้าง {sx['W']:.2f}\nลึก {sx['D']:.2f} ม."),
-             ("ห้อง", f"{sx['bed']} นอน {sx['bath']} น้ำ" + (f"\nจอดรถ {car} คัน" if car in ("1", "2", "3") else "")
+             ("ห้อง", (f"{sm['units']} ห้อง · ห้องละ {sx['bed'] // sm['units']} นอน {sx['bath'] // sm['units']} น้ำ"
+                      if sm.get("units") else f"{sx['bed']} นอน {sx['bath']} น้ำ")
+              + (f"\nจอดรถ {car} คัน" if car in ("1", "2", "3") else "")
               + f"\nพื้นที่ {sx['area']:.0f} ตร.ม."),
              ("งบก่อสร้างโดยประมาณ", f"{_money(budget(data))}\n(ราคาจริงดู BOQ)"),
              ("สไตล์ / หลังคา", f"{st['name'].split(' (')[0]}\n{G.ROOFS.get(s.get('roof'), s.get('roof')).split(' (')[0]}")]
@@ -501,9 +512,14 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
         p.drawText(QRectF(r.left() + 6, r.top() + 44, r.width() - 12, r.height() - 50),
                    Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, body)
         if k == 3:                                    # owner, 15 Dec: the price is not the same everywhere
+            # owner 16 Dec «เพิ่มข้อความ ค่าก่อสร้าง ตารางเมตรละ....บาท»: the rate the budget uses
+            p.setFont(QFont("Tahoma", 12, QFont.Bold))
+            p.setPen(QColor(30, 90, 55))
+            p.drawText(QRectF(r.left() + 6, r.top() + 106, r.width() - 12, 48),
+                       Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, rate_text(data).replace(" ตาราง", "\nตาราง", 1))
             p.setFont(QFont("Tahoma", 11))
             p.setPen(QColor(150, 40, 30))
-            p.drawText(QRectF(r.left() + 10, r.top() + 112, r.width() - 20, r.height() - 120),
+            p.drawText(QRectF(r.left() + 10, r.top() + 156, r.width() - 20, r.height() - 162),
                        Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, PRICE_NOTE)
             p.setPen(QColor(50, 50, 50))
     p.setFont(QFont("Tahoma", 9))
