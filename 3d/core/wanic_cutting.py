@@ -135,7 +135,7 @@ def items(E) -> list:
             if tie and tie.s:
                 cv_ = R.cover_of(sp, "stump" if group == "ตอม่อ" else "column")
                 nt_ = R.column_tie_count(L, tie.s, seis_) if seis_ else int(L / tie.s) + 1
-                add(group, c["mark"], "ปลอก", tie, "ปลอกปิด ขอ 135°" + (" (ปลายถี่ @0.10)" if seis_ else ""),
+                add(group, c["mark"], "ปลอก", tie, "ปลอกปิด ขอ 135°" + (f" (ปลายถี่ @{R.COL_END_S:g})" if seis_ else ""),
                     _tie(tie, b, h, cv_), nt_)
                 for a_, b2_ in R.column_cross_ties(b, h, cv_, main):
                     add(group, c["mark"], "ปลอกกากบาท", tie, "ตรง ขอ 135° 2 ปลาย",

@@ -412,7 +412,7 @@ def test_seismic_detailing_from_the_small_building_manual():
     d["province"] = "เชียงใหม่"
     assert SD.applies(d)
     rows = {m: (k, ok, t) for m, k, ok, t in SD.checks(d)}
-    assert rows["C1"][1] and "@0.10" in rows["C1"][2] and "135°" in rows["C1"][2]
+    assert rows["C1"][1] and "@0.075" in rows["C1"][2] and "135°" in rows["C1"][2]
     lib = B.library_of(d)
     lib["C1"] = dict(lib["C1"], b=0.15, h=0.15)
     d["library"] = lib
@@ -423,7 +423,7 @@ def test_seismic_detailing_from_the_small_building_manual():
 def test_column_ties_closer_at_the_ends_in_the_seismic_area():
     zs = R.column_tie_z(0.0, 3.0, 0.15, True)
     gaps = [(a, b - a) for a, b in zip(zs, zs[1:])]
-    assert all(g <= 0.10 + 1e-9 for a, g in gaps if a < 0.5 - 1e-9 or a >= 2.5 - 1e-9)
+    assert all(g <= 0.075 + 1e-9 for a, g in gaps if a < 0.5 - 1e-9 or a >= 2.5 - 1e-9)
     assert all(g <= 0.20 + 1e-9 for _a, g in gaps)
     assert R.column_tie_count(3.0, 0.15) == 21 and R.column_tie_count(3.0, 0.15, True) > 21
     from core import wanic_cutting as CU
@@ -841,3 +841,21 @@ def test_design_values_auto_use_from_rooms_and_remembered(tmp_path, monkeypatch)
     assert C.remembered() == {}
     C.remember({"fc": 280.0, "soil": 12.0, "project": "บ้านนาย ก", "engineer": "นาย ข"})
     assert C.remembered() == {"fc": 280.0, "soil": 12.0, "engineer": "นาย ข"}
+
+
+def test_earthquake_columns_get_bars_before_a_bigger_section():
+    """Owner 16 Dec (the DPT earthquake house 2, 2 storeys, 20×20 cm columns 4-DB16): in เชียงใหม่ the
+    sway is taken by more bars first — the columns no longer grow to 60×60 cm with the least bars."""
+    from core import wanic_house_gallery as G
+    from core import wanic_autodesign as AU
+    from core import wanic_lateral as LT
+    d = G.house_data("DPT-413")
+    d["province"] = "เชียงใหม่"
+    out = AU.design(d)
+    assert not out["failing"]
+    lib = B.library_of(d)
+    cols = [sp for sp in lib.values() if sp.get("kind") in ("column", "stump")]
+    assert max(float(sp["b"]) for sp in cols) <= 0.30 + 1e-9
+    assert "_lat_as" not in d
+    assert not AU.lateral_bad(d)[0]
+    assert all(c["ratio"] <= 1.0 for c in LT.analyse(d)["checks"])

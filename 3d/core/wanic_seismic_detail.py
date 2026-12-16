@@ -6,7 +6,7 @@ When the building stands in the seismic law's area (``wanic_lateral.params_of(da
 mark of the library is held to the manual's detailing:
 
 * เสา — the narrow side ≥ 20 cm, the main bars 1–6 % of the section, ≥ 4 bars of ≥ 12 mm, ties ≥ 6 mm
-  at ≤ 10 cm over 50 cm at the top and the bottom of each storey (≤ 20 cm between), at least 3 ties
+  at 7.5 cm (the manual ≤ 10 cm; the DPT earthquake houses and 8 d_b of DB12) over 50 cm at the top and the bottom of each storey (≤ 20 cm between), at least 3 ties
   through the beam joint, 135° hooks running on 6 d_b (≥ 5 cm), the laps ≥ 50 cm.
 * คาน (span ≤ 5 m) — ≥ 15 cm wide, ≥ 4 bars of ≥ 12 mm, stirrups ≥ 6 mm at ≤ 10 cm over 80 cm from each
   column (≤ 20 cm between), 135° hooks 6 d_b (≥ 5 cm).
@@ -58,7 +58,7 @@ def checks(data) -> list:
                 bad.append(f"ปลอกช่วงกลาง @{tie.s:.2f} > {MID_S:.2f} ม.")
             out.append((mark, kind, not bad, "; ".join(bad) if bad else
                         f"{b * 100:.0f}×{h * 100:.0f} ซม. {sp.get('main')} ({rho * 100:.2f} %) · ปลอก "
-                        f"{tie.kind}{tie.d}@{END_S:.2f} ช่วงปลาย {COL_END * 100:.0f} ซม. บน-ล่าง (ตามแบบ) · "
+                        f"{tie.kind}{tie.d}@{R.COL_END_S:.3f} ช่วงปลาย {COL_END * 100:.0f} ซม. บน-ล่าง (ตามแบบ) · "
                         f"@{min(tie.s, MID_S):.2f} ช่วงกลาง · ในข้อต่อ ≥ 3 ปลอก · ขอ 135° ยาว 6d ≥ 75 มม."))
         elif kind == "beam":
             b = float(sp.get("b", 0) or 0)

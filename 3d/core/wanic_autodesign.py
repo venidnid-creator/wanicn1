@@ -522,6 +522,8 @@ def design_columns(data, res, target: float = 0.98) -> list:
                                         R.cover_of({"main": f"{n}-DB{d}"}, "stump" if role == "PC" else "column"))
                 if gap < gmin - 5e-4:
                     continue                               # clear gap ≥ 1.5 db and 4 cm (ACI 25.2.3 / วสท.)
+                if As_ < float((data.get("_lat_as") or {}).get(role, 0.0)) - 1e-6:
+                    continue                               # the bars the wind / earthquake needs (lateral_fix)
                 sp = dict(spec0, main=f"{n}-DB{d}")
                 if all(_ratio(m, sp, b_) <= target for m in ms):  # 2 % margin: never on the edge
                     pick = (n * (d ** 2), n, d)
@@ -740,6 +742,20 @@ def lateral_bad(data) -> tuple:
             [f for f in lat.get("footings") or [] if f.get("ratio", 0.0) > 1.0])
 
 
+def _bar_options(b: float, role: str) -> list:
+    """[(As cm², n, d)] of a square column ``b`` m: 1 % ≤ ρ ≤ 4 % and the clear gap, lightest first."""
+    out = []
+    for n, d in BARS:
+        As_ = n * math.pi * (d / 10) ** 2 / 4
+        if As_ > RHO_MAX * b * b * 1e4 or As_ < 0.01 * b * b * 1e4:
+            continue
+        gap, gmin = R.col_clear(b, b, R.parse_bar(f"{n}-DB{d}"), 6,
+                                R.cover_of({"main": f"{n}-DB{d}"}, "stump" if role == "PC" else "column"))
+        if gap >= gmin - 5e-4:
+            out.append((As_, n, d))
+    return sorted(out)
+
+
 def lateral_fix(data, step: float = 0.05, top: float = 0.60, foot_top: float = 4.0) -> list:
     """Owner 16 Dec «นำรายการคำนวณโครงสร้างของแต่ละจังหวัดมาใช้ … เพื่อความปลอดภัย»: the columns (and the
     stumps) made 5 cm larger while a column fails under the province's wind or earthquake (P-M with the
@@ -753,16 +769,43 @@ def lateral_fix(data, step: float = 0.05, top: float = 0.60, foot_top: float = 4
     cols = [mk for mk, sp in lib.items() if sp.get("kind") in ("column", "stump")]
     start = {mk: (float(sp.get("b", 0) or 0), float(sp.get("h", sp.get("l", 0)) or 0), float(sp.get("w", 0) or 0),
                   float(sp.get("l", 0) or 0)) for mk, sp in lib.items()}
-    for _i in range(15):
+    main0 = {mk: sp.get("main") for mk, sp in lib.items()}
+    floor_as = data.setdefault("_lat_as", {})          # the bars the sway needs: design_columns keeps them
+    for _i in range(40):
         own = data.setdefault("library", {})
         now = B.library_of(data)
         grew = False
         if cols_bad:
-            for mk in cols:
-                b, h = float(now[mk]["b"]), float(now[mk]["h"])
-                if max(b, h) + step <= top + 1e-9:
-                    own.setdefault(mk, {}).update(b=round(b + step, 3), h=round(h + step, 3))
+            # owner 16 Dec (DPT earthquake house: 20×20 cm columns 4-DB16): more bars first, the section
+            # 5 cm larger only when the bars at this size are used up (ρ ≤ 4 %, the clear gap)
+            bad_marks = {c["col"].split(" ", 1)[0] for c in cols_bad}
+            grow_marks = [mk for mk in cols if mk in bad_marks or (now[mk].get("kind") == "stump"
+                          and any(not m.startswith(UPPER) for m in bad_marks))]
+            for mk in grow_marks:
+                sp = now[mk]
+                b, h = float(sp["b"]), float(sp["h"])
+                role = "PC" if sp.get("kind") == "stump" else "C"
+                cur = R.parse_bar(sp.get("main"))
+                cur_as = cur.n * cur.area if cur and cur.n else 0.0
+                nxt = next((o for o in _bar_options(b, role) if o[0] > cur_as + 1e-6), None)
+                if nxt is not None:
+                    own.setdefault(mk, {}).update(main=f"{nxt[1]}-DB{nxt[2]}")
                     grew = True
+                elif max(b, h) + step <= top + 1e-9:
+                    b1 = round(max(b, h) + step, 3)
+                    first = _bar_options(b1, role)
+                    upd = dict(b=b1, h=b1)
+                    if first:
+                        upd["main"] = f"{first[0][1]}-DB{first[0][2]}"
+                    own.setdefault(mk, {}).update(**upd)
+                    grew = True
+            now = B.library_of(data)
+            for role in ("C", "PC"):
+                got = [R.parse_bar(now[mk].get("main")) for mk in grow_marks if not mk.startswith(UPPER)
+                       and ("PC" if now[mk].get("kind") == "stump" else "C") == role]
+                got = [g.n * g.area for g in got if g and g.n]
+                if got:
+                    floor_as[role] = max(got)
         for mk in {f["mark"] for f in foots_bad}:
             sp = now.get(mk) or {}
             if sp.get("kind") != "footing" or int(sp.get("piles") or 0):
@@ -782,7 +825,11 @@ def lateral_fix(data, step: float = 0.05, top: float = 0.60, foot_top: float = 4
         sp = after.get(mk) or {}
         if sp.get("kind") in ("column", "stump") and (float(sp["b"]), float(sp["h"])) != (b0, h0):
             lines.append(f"{mk} ขยายหน้าตัด {b0 * 100:g}×{h0 * 100:g} → {float(sp['b']) * 100:g}×"
-                         f"{float(sp['h']) * 100:g} ซม. ให้รับแรงลม/แผ่นดินไหวของจังหวัดที่ก่อสร้างได้")
+                         f"{float(sp['h']) * 100:g} ซม. เหล็กยืน {sp.get('main')} (เพิ่มเหล็กเต็มที่แล้วจึงขยาย) "
+                         "ให้รับแรงลม/แผ่นดินไหวของจังหวัดที่ก่อสร้างได้")
+        elif sp.get("kind") in ("column", "stump") and sp.get("main") != main0.get(mk):
+            lines.append(f"{mk} เพิ่มเหล็กยืน {main0.get(mk)} → {sp.get('main')} (หน้าตัด {b0 * 100:g}×{h0 * 100:g} ซม. "
+                         "เท่าเดิม) ให้รับแรงลม/แผ่นดินไหวของจังหวัดที่ก่อสร้างได้")
         elif sp.get("kind") == "footing" and (float(sp.get("w", 0)), float(sp.get("l", 0))) != (w0, l0):
             lines.append(f"{mk} ขยายฐาน {w0:.2f}×{l0:.2f} → {float(sp['w']):.2f}×{float(sp['l']):.2f} ม. "
                          "ให้รับแรงลม/แผ่นดินไหวของจังหวัดที่ก่อสร้างได้ (แรงดันดิน การเลื่อน การพลิกคว่ำ)")
@@ -918,6 +965,7 @@ def design(data, rounds: int = 8) -> dict:
     # กำลังสำรอง (owner, 27 Nov): designed with the loads raised to 1/max_use — under the real
     # loads every member then uses at most max_use of its capacity
     fixed_in = C.repair_inputs(data)                # sizes typed wrong (a few cm, cm for m, blank) first
+    data.pop("_lat_as", None)                       # the sway's bars found again on this model
     calc0 = data.get("calc")
     data["calc"] = dict(calc0 or {}, _design=True)
     try:
@@ -967,6 +1015,7 @@ def design(data, rounds: int = 8) -> dict:
     if not lateral_bad(data)[0] and not lateral_bad(data)[1]:
         out["lines"] = [w for w in out["lines"] if not w.startswith("แรงลม/แผ่นดินไหวของจังหวัดยังเกิน")]
     out["failing"] = failing(out["res"])
+    data.pop("_lat_as", None)
     return out
 
 
