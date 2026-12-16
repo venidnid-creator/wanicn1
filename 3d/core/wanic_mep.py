@@ -849,6 +849,55 @@ TANK_RING = 1.60                       # tank centre beyond the drain ring
 MH_OFF = TANK_R + 0.55                 # MH-01 centre, tank side of the ring
 
 
+#: a septic tank / grease trap at least this far from the pool (owner, 16 Dec «ให้ห่างจากสระไม่น้อยกว่า 3 เมตร
+#: … ทุกอาคารที่มีสระ»: the tank had landed inside the pool)
+POOL_CLEAR = 3.0
+
+
+def pool_keepout(data):
+    """(x0, y0, x1, y1) of the pool's shell with its coping and the equipment pit — None without a pool."""
+    try:
+        from core import wanic_pool as PO
+        lay = PO.layout(data)
+    except Exception:                                # noqa: BLE001
+        return None
+    if not lay:
+        return None
+    c = PO.COPING
+    x0, y0 = lay["x0"] - c, lay["y0"] - c
+    x1, y1 = lay["x0"] + lay["W"] + c, lay["y0"] + lay["D"] + c
+    px, py = lay["pit"]
+    x0, x1 = min(x0, px), max(x1, px + PO.PIT[0])
+    y0, y1 = min(y0, py), max(y1, py + PO.PIT[1])
+    return (x0, y0, x1, y1)
+
+
+def clear_of_pool(pt, r, keep) -> bool:
+    """A round thing of radius ``r`` at ``pt`` lies ≥ POOL_CLEAR from the pool's edge."""
+    if keep is None:
+        return True
+    x0, y0, x1, y1 = keep
+    dx = max(x0 - pt[0], 0.0, pt[0] - x1)
+    dy = max(y0 - pt[1], 0.0, pt[1] - y1)
+    return math.hypot(dx, dy) - r >= POOL_CLEAR - 1e-6
+
+
+def tank_spot(sp, box, far, keep, r=TANK_R):
+    """The tank beyond the drain ring, nearest the bathroom's soil point ``sp`` — on the side of the house
+    closest to it, slid along that side (or another side) until it is POOL_CLEAR from the pool."""
+    sx, sy = sp
+    X0, Y0, X1, Y1 = box
+    cands = []
+    for k in range(0, 41):
+        for sg in ((1,) if k == 0 else (1, -1)):
+            o = sg * 0.5 * k
+            ys_, xs_ = min(max(sy + o, Y0), Y1), min(max(sx + o, X0), X1)
+            cands += [(abs(sx - X0) + abs(o), (X0 - far, ys_)), (abs(X1 - sx) + abs(o), (X1 + far, ys_)),
+                      (abs(sy - Y0) + abs(o), (xs_, Y0 - far)), (abs(Y1 - sy) + abs(o), (xs_, Y1 + far))]
+    ok = [c for c in cands if clear_of_pool(c[1], r, keep)]
+    return min(ok or cands, key=lambda c: c[0])[1]
+
+
 def tank_axes(tank, box):
     """(toward the building, along the building) unit vectors at the tank."""
     tx, ty = tank
@@ -1465,9 +1514,7 @@ def install_members(data, E, rooms):
     if soil_points:
         sx, sy = soil_points[0]
         far = half_c + d_off + TANK_RING
-        dists = [(sx - X0, (X0 - far, sy)), (X1 - sx, (X1 + far, sy)),
-                 (sy - Y0, (sx, Y0 - far)), (Y1 - sy, (sx, Y1 + far))]
-        tank = min(dists)[1]
+        tank = tank_spot((sx, sy), (X0, Y0, X1, Y1), far, pool_keepout(data))
         from core import wanic_sanitary as SAN
         st_ = SAN.design(data)["septic"]
         for g, kind in septic_members(B, tank, (X0, Y0, X1, Y1), half_c, d_off, gl,
@@ -1520,6 +1567,9 @@ def install_members(data, E, rooms):
         cx = float(rm["x"]) + float(rm["w"]) / 2
         far = half_c + d_off + 0.70
         gy = Y1 + far if float(rm["y"]) + float(rm["d"]) >= Y1 - 1e-6 else Y0 - far
+        keep_ = pool_keepout(data)
+        if not clear_of_pool((cx, gy), 0.36, keep_):  # never by the pool (16 Dec): the nearest clear spot
+            cx, gy = tank_spot((cx, float(rm["y"]) + float(rm["d"]) / 2), (X0, Y0, X1, Y1), far, keep_, 0.36)
         g = _box(B, "บ่อดักไขมันสำเร็จรูป", "grease",
                  [(cx - 0.25, gy - 0.25, gl - 0.60, cx + 0.25, gy + 0.25, gl + 0.05, "tank")],
                  [("ชนิด", "บ่อดักไขมันสำเร็จรูป"), ("รายการ BOQ", "หมวด 11")], "IfcInterceptor")

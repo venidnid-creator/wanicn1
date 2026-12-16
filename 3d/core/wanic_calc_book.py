@@ -75,6 +75,7 @@ class Book:
         self.info = info
         self.first = True
         self.n = 0
+        self.signed = False
 
     def page(self, title: str, tag: str, sign: bool = True):
         if not self.first:
@@ -102,6 +103,7 @@ class Book:
         p.setPen(INK)
         p.drawText(QRectF(self.W - 130 * mm, 6 * mm, 122 * mm, 12 * mm), Qt.AlignRight | Qt.AlignVCenter,
                    f"Page : {tag}  ({self.n})")
+        self.signed = bool(sign)
         if sign:
             self.sign()
 
@@ -114,8 +116,17 @@ class Book:
         p.drawText(QRectF(self.W - 120 * mm, self.H - 34 * mm, 110 * mm, 12 * mm), Qt.AlignLeft, who)
         p.drawText(QRectF(self.W - 120 * mm, self.H - 22 * mm, 110 * mm, 12 * mm), Qt.AlignLeft, qual)
 
+    def sign_box(self):
+        """(x0, y0) in sheet mm where the signature block starts — nothing else is written right of x0
+        below y0 (owner, 16 Dec «ขยับตัวหนังสือ ตัวอักษร ไม่ให้ทับกัน»: footnotes ran over the name)."""
+        return self.W / self.mm - 122.0, self.H / self.mm - 36.0
+
     def text(self, x, y, w, h, t, px=6.0, color=INK, align=Qt.AlignLeft | Qt.AlignVCenter, bold=False):
         mm = self.mm
+        sx0, sy0 = self.sign_box()
+        if self.signed and y + h > sy0 and x < sx0 and x + w > sx0 and t:
+            w = sx0 - 2.0 - x                            # stop short of the signature, smaller if need be
+            px = self.fit(t, w, px)
         self.p.setFont(_font(px * mm, bold))
         self.p.setPen(color)
         self.p.drawText(QRectF(x * mm, y * mm, w * mm, h * mm), int(align), t)
@@ -157,6 +168,24 @@ class Book:
         best = min(range(1, len(parts)), key=lambda i: abs(len(" · ".join(parts[:i])) - len(t) / 2))
         return " · ".join(parts[:best]), " · ".join(parts[best:])
 
+    def wrap(self, t: str, w: float, px: float) -> list:
+        """``t`` broken into lines no wider than ``w`` (sheet mm) at « · » or spaces."""
+        from PySide6.QtGui import QFontMetricsF
+        fm = QFontMetricsF(_font(px * self.mm))
+        room = w * self.mm
+        out, cur = [], ""
+        for tok in t.replace(" · ", " ·\x00").split("\x00"):
+            for word in tok.split(" "):
+                cand = (cur + " " + word) if cur else word
+                if cur and fm.horizontalAdvance(cand) > room:
+                    out.append(cur)
+                    cur = word
+                else:
+                    cur = cand
+        if cur:
+            out.append(cur)
+        return out
+
     def fit(self, t: str, w: float, px: float, least: float = 0.45) -> float:
         """The text size that keeps ``t`` inside a cell ``w`` wide — never over the next cell
         (down to ``least`` of ``px``)."""
@@ -174,6 +203,7 @@ class Book:
         lines = [t for t in lines if t]
         if not lines:
             return y
+        given = list(lines)
         mm, p = self.mm, self.p
         # wrap at « · » where a line is wider than the box
         from PySide6.QtGui import QFontMetricsF
@@ -192,9 +222,21 @@ class Book:
                 else:
                     cur = cand
             wrapped.append(lead + cur)
-        lines = wrapped
+        # a piece still wider than the box (no « · » in it) breaks at its spaces — never past the box edge
+        lines = []
+        for t in wrapped:
+            if fm.horizontalAdvance(t) <= room:
+                lines.append(t)
+                continue
+            lead = t[:len(t) - len(t.lstrip())]
+            for j_, ln in enumerate(self.wrap(t.strip(), w - 3 - len(lead) * 0.8, px)):
+                lines.append(lead + ("   " if j_ else "") + ln)
         lh = px * 1.25
         h = lh * len(lines) + 2.4
+        if getattr(self, "signed", False) and px > 3.4:
+            sx, sy = self.sign_box()
+            if x + w > sx and y + h > sy - 1.0:       # never into the signature: smaller type (16 Dec)
+                return self.plain(x, y, w, given, ok, px * 0.92)
         p.setPen(QPen(GREEN if ok else RED, 1))
         p.setBrush(QColor("#ECFDF5") if ok else QColor("#FEF2F2"))
         p.drawRoundedRect(QRectF(x * mm, y * mm, w * mm, h * mm), 1.6 * mm, 1.6 * mm)
@@ -210,14 +252,33 @@ class Book:
 # ---- the pages ---------------------------------------------------------------------------
 
 #: the chapters of the book, roof to piles (the order of the pages)
-CHAPTERS = (("plans", "0", "แปลนประกอบรายการคำนวณ (พื้น คาน เสา ฐานราก) · งานวิศวกรรมควบคุม", "Plans"),
-            ("roof", "1", "โครงหลังคา", "Roof"), ("slab", "2", "พื้น คสล. / บันได", "Slab"),
-            ("beam", "3", "คาน (หลังคา → ชั้นบน → คานคอดิน)", "Beam"),
-            ("column", "4", "เสา (ชั้นบน → ชั้นล่าง → ตอม่อ)", "Column"),
-            ("footing", "5", "ฐานราก", "Footing"), ("pile", "6", "เสาเข็ม", "Pile"),
-            ("lateral", "7", "แรงด้านข้าง (แผ่นดินไหว / ลม)", "Lateral"),
-            ("carport", "8", "โรงจอดรถ (แยกจากตัวอาคาร)", "Car port"),
-            ("summary", "9", "สรุปผลการตรวจสอบ", "Summary"))
+def chapters(n: int = 2) -> tuple:
+    """The chapters of the book in the order the load goes down (owner, 16 Dec «จัดเรียงหน้ารายงานใหม่ ให้เรียง
+    เริ่มต้นตั้งแต่หลังคา ถึงฐานราก … ผู้ใช้ได้ไล่น้ำหนักได้ง่าย»): the roof, the roof beams and the top columns,
+    then each floor — its slabs and stairs, its beams, the columns under it — the ground beams and the stumps,
+    the footings, the piles."""
+    n = max(int(n or 1), 1)
+    out = [("plans", "0", "แปลนประกอบรายการคำนวณ (พื้น คาน เสา ฐานราก) · งานวิศวกรรมควบคุม", "Plans"),
+           ("trace", "1", "เส้นทางถ่ายน้ำหนักทีละจุด (หลังคา → เสาเข็ม)", "Trace"),
+           ("roof", "2", "โครงหลังคา", "Roof"),
+           (f"lv{n}", "3", f"คานหลังคา → เสาชั้น {n}", "Roof beam")]
+    k = 4
+    for lv in range(n - 1, 0, -1):
+        out.append((f"lv{lv}", str(k), f"ชั้น {lv + 1}: พื้น บันได คาน → เสาชั้น {lv}", f"Floor {lv + 1}"))
+        k += 1
+    out.append(("lv0", str(k), "ชั้น 1: พื้นชั้นล่าง คานคอดิน → ตอม่อ", "Ground"))
+    k += 1
+    for key, th, en in (("footing", "ฐานราก", "Footing"), ("pile", "เสาเข็ม", "Pile"),
+                        ("lateral", "แรงด้านข้าง (แผ่นดินไหว / ลม)", "Lateral"),
+                        ("carport", "โรงจอดรถ (แยกจากตัวอาคาร)", "Car port"),
+                        ("summary", "สรุปผลการตรวจสอบ", "Summary")):
+        out.append((key, str(k), th, en))
+        k += 1
+    return tuple(out)
+
+
+#: the chapters of a two-storey house (the old name; the book uses ``chapters(n)``)
+CHAPTERS = chapters(2)
 
 
 def _house_sketch(bk: Book, x, y, w, h):
@@ -278,9 +339,15 @@ def cover(bk: Book, res_all=None):
     bk.text(250, 176, 140, 8, "ลำดับรายการคำนวณ: จากหลังคา ลงถึงเสาเข็ม", 5.8, BLUE, Qt.AlignCenter)
     y = 132
     bk.text(16, y, 220, 9, "เนื้อหาในเล่ม", 7.5, BLUE, bold=True)
-    for k, (_key, num, th, _en) in enumerate(CHAPTERS):
-        bk.text(20, y + 10 + k * 8.2, 210, 8, f"{num}.  {th}", 6.4)
-    y2 = y + 10 + len(CHAPTERS) * 8.2 + 4
+    chs = chapters(getattr(bk, "n_floors", 2))
+    # two columns: one chapter a floor makes the list long (the 16 Dec book: the result box ran into the
+    # note at the foot of the cover)
+    rows_ = (len(chs) + 1) // 2
+    step = min(8.2, 64.0 / max(rows_, 1))
+    for k, (_key, num, th, _en) in enumerate(chs):
+        t_ = f"{num}.  {th}"
+        bk.text(20 + (k // rows_) * 110, y + 10 + (k % rows_) * step, 106, 8, t_, bk.fit(t_, 106, min(6.0, step * 0.74)))
+    y2 = y + 10 + rows_ * step + 4
     bk.text(16, y2, 220, 8, "มาตรฐานที่ใช้", 7.0, BLUE, bold=True)
     bk.text(20, y2 + 7, 216, 7, "วสท. 011008 (คอนกรีต SDM) · ACI 318 · มยผ. 1301/1302-61 (แผ่นดินไหว)", 5.6)
     bk.text(20, y2 + 13, 216, 7, "มยผ. 1311-50 (ลม) · กฎกระทรวงกำหนดการรับน้ำหนัก ความต้านทาน ความคงทนของอาคาร", 5.6)
@@ -414,7 +481,7 @@ def contents_page(bk: Book, starts: dict):
     """สารบัญ: every chapter with the page it starts on (from a first pass)."""
     bk.page("สารบัญ", "Contents")
     rows = [("ลำดับ", "รายการ", "หน้า")]
-    for key, num, th, _en in CHAPTERS:
+    for key, num, th, _en in chapters(getattr(bk, "n_floors", 2)):
         rows.append((num, th, str(starts[key])) if key in starts
                     else ((num, QColor("#9CA3AF")), (th + " — ไม่มีในโครงการนี้", QColor("#9CA3AF")), ""))
     bk.table(60, 40, [24, 220, 30], rows, 10, left=True)
@@ -969,7 +1036,9 @@ def _span_rows(res, i, b_, fc):
 def _diagram_strip(bk: Book, y, res, kind):
     """One strip (load / shear / moment) across the page, values labelled."""
     mm, p = bk.mm, bk.p
-    left, right = 120 * mm, 330 * mm
+    # ends 34 mm short of the section sketches (x 336): room for the φVn / φMn labels (16 Dec: they ran
+    # into «Section B-B»)
+    left, right = 120 * mm, 300 * mm
     L = res.xs[-1] or 1.0
 
     def X(x):
@@ -980,11 +1049,11 @@ def _diagram_strip(bk: Book, y, res, kind):
         x = 0.0
         for sp in res.spans:
             p.fillRect(QRectF(X(x), base - 1.5 * mm, X(x + sp.L) - X(x), 3 * mm), GREEN)
-            bk.text((X(x) / mm), y - 9, (X(x + sp.L) - X(x)) / mm, 6,
-                    f"{'ยื่น ' if sp.cant else ''}W={sp.w:,.0f}" if sp.cant else f"W={sp.w:,.1f} kg/m", 5,
-                    align=Qt.AlignCenter)
-            bk.text((X(x) / mm), y + 2, (X(x + sp.L) - X(x)) / mm, 6, f"L= {sp.L:.2f} m.", 5,
-                    align=Qt.AlignCenter)
+            sw_ = (X(x + sp.L) - X(x)) / mm
+            t_w = f"{'ยื่น ' if sp.cant else ''}W={sp.w:,.0f}" if sp.cant else f"W={sp.w:,.1f} kg/m"
+            bk.text((X(x) / mm), y - 9, sw_, 6, t_w, bk.fit(t_w, sw_ - 1, 5), align=Qt.AlignCenter)
+            t_l = f"L= {sp.L:.2f} m."
+            bk.text((X(x) / mm), y + 2, sw_, 6, t_l, bk.fit(t_l, sw_ - 1, 5), align=Qt.AlignCenter)
             x += sp.L
         ends = [0.0]
         for sp in res.spans:
@@ -1034,28 +1103,41 @@ def _diagram_strip(bk: Book, y, res, kind):
         p.drawLine(QPointF(left, yy), QPointF(right, yy))
         if lab:
             below = col is ORANGE or "ล่าง" in lab
-            bk.text(right / mm + 1, yy / mm + (0.3 if below else -5.6), 62, 5.4, f"{lab} = {abs(c):,.0f}", 4.4, col)
+            t_c = f"{lab} = {abs(c):,.0f}"
+            bk.text(right / mm + 1, yy / mm + (0.3 if below else -5.6), 33, 5.4, t_c, bk.fit(t_c, 33, 4.4), col)
     p.setPen(QPen(INK, 1.4))
     p.drawPolyline(QPolygonF(pts))
     n = 24
     said = set()                                   # an inner support: one M− label, not one a span
+    placed_m, placed_p = [], []                    # labels placed: (x, row) — a near one goes a row away
     for i in range(len(res.spans)):
         seg = list(range(i * (n + 1), (i + 1) * (n + 1)))
         if kind == "shear":
-            for j, lab in ((seg[0], "R"), (seg[-1], "R")):
-                bk.text(pts[j].x() / mm - 12, pts[j].y() / mm - 7 * (1 if vals[j] > 0 else -0.2), 24, 6,
-                        f"R={abs(vals[j]):,.2f}", 4.6, align=Qt.AlignCenter)
+            # the span's left reaction to the right of its support, its right one to the left — at an
+            # inner support the two never sit on each other (16 Dec)
+            sw_ = max((pts[seg[-1]].x() - pts[seg[0]].x()) / mm / 2.0 - 0.5, 6.0)
+            for j, al in ((seg[0], Qt.AlignLeft), (seg[-1], Qt.AlignRight)):
+                t_r = f"R={abs(vals[j]):,.2f}"
+                x_r = pts[j].x() / mm + 0.5 if al == Qt.AlignLeft else pts[j].x() / mm - 0.5 - sw_
+                bk.text(x_r, pts[j].y() / mm - 7 * (1 if vals[j] > 0 else -0.2), sw_, 6, t_r,
+                        bk.fit(t_r, sw_, 4.6), align=al | Qt.AlignVCenter)
         else:
             jm = max(seg, key=lambda j: vals[j])
             if vals[jm] > 1e-6:
-                bk.text(pts[jm].x() / mm - 15, pts[jm].y() / mm + 1, 30, 6, f"M+={vals[jm]:,.1f}", 4.6,
+                xp = pts[jm].x() / mm
+                low = any(abs(xp - a2) < 30.0 and lv2 == 0 for a2, lv2 in placed_p)
+                placed_p.append((xp, 1 if low else 0))
+                bk.text(xp - 15, pts[jm].y() / mm + (6.0 if low else 1), 30, 6, f"M+={vals[jm]:,.1f}", 4.6,
                         align=Qt.AlignCenter)
             for j in (seg[0], seg[-1]):
                 at = round(pts[j].x() / mm, 1)
                 if vals[j] < -1e-6 and at not in said:
+                    # two supports closer than a label: the second one higher (16 Dec «ไม่ให้ทับกัน»)
+                    up = any(abs(at - a2) < 30.0 and lv2 == 0 for a2, lv2 in placed_m)
+                    placed_m.append((at, 1 if up else 0))
                     said.add(at)
-                    bk.text(pts[j].x() / mm - 15, pts[j].y() / mm - 7, 30, 6, f"M−={abs(vals[j]):,.1f}", 4.6,
-                            align=Qt.AlignCenter)
+                    bk.text(pts[j].x() / mm - 15, pts[j].y() / mm - (12.5 if up else 7), 30, 6,
+                            f"M−={abs(vals[j]):,.1f}", 4.6, align=Qt.AlignCenter)
 
 
 def beam_plain(res) -> tuple:
@@ -1089,15 +1171,17 @@ def beam_plain(res) -> tuple:
     return out, ok_all
 
 
-def beam_pages(bk: Book, res_all, b_, fc, n_floors: int = 0):
-    k = 0
+def beam_pages(bk: Book, res_all, b_, fc, n_floors: int = 0, levels=None):
+    k = getattr(bk, "beam_k", 0)
     beams = [m for m in res_all["members"]
-             if m.group == "beam" and m.diagram is not None and hasattr(m.diagram, "spec")]
+             if m.group == "beam" and m.diagram is not None and hasattr(m.diagram, "spec")
+             and (levels is None or (0 if m.diagram.ground else int(m.diagram.level)) in levels)]
     # จากบนลงล่าง: the roof ring beams, the upper floors, the ground beams last
     beams.sort(key=lambda m: (bool(m.diagram.ground), -int(m.diagram.level)))
     for m in beams:
         res = m.diagram
         k += 1
+        bk.beam_k = k
         lvl = ("ดิน (คานคอดิน)" if res.ground else
                "หลังคา (คานหลังคา)" if n_floors and int(res.level) >= n_floors else f"{int(res.level) + 1}")
         bk.page(f"คาน   ชั้น {lvl}", f"Beam{k}")
@@ -1108,9 +1192,9 @@ def beam_pages(bk: Book, res_all, b_, fc, n_floors: int = 0):
         _diagram_strip(bk, 80, res, "shear")
         bk.text(40, 108, 70, 7, "Moment Diagram", 6.5)
         bk.text(40, 120, 80, 6, "(โมเมนต์บวกเขียนด้านล่าง = ด้านรับแรงดึง)", 4.4)
-        bk.text(120, 128, 210, 6, f"เส้นประเขียว = กำลังที่หน้าตัดรับได้ ({res.caps.get('lab_M', 'φMn')} / {res.caps.get('lab_V', 'φVn')}) · "
+        bk.text(40, 128.5, 228, 6, f"เส้นประเขียว = กำลังที่หน้าตัดรับได้ ({res.caps.get('lab_M', 'φMn')} / {res.caps.get('lab_V', 'φVn')}) · "
                 f"เส้นจุดส้ม = {res.caps.get('lab_Vc', 'φVc')} คอนกรีต · "
-                "แผนภาพต้องอยู่ภายในเส้นกำลัง", 4.6, GREEN)
+                "แผนภาพต้องอยู่ภายในเส้นกำลัง", bk.fit("x" * 118, 228, 4.6), GREEN)
         _diagram_strip(bk, 112, res, "moment")
         x = 12
         bottom = 0.0
@@ -1138,19 +1222,22 @@ def beam_pages(bk: Book, res_all, b_, fc, n_floors: int = 0):
             bk.text(272, 127, 124, 6, t_, bk.fit(t_, 124, 4.6), BLUE)
         lines, ok_all = beam_plain(res)
         bk.text(272, 133, 124, 6, "อธิบายง่าย: แรงที่กระทำ เทียบกับ แรงที่รับได้", 5.6, bold=True)
-        y_p = bk.plain(272, 140, 124, lines + [m.plain_text()], ok_all and m.ok, 4.9)
+        # the plain box ends above the signature (16 Dec: a long one ran into it, its last line cut)
+        bk.plain(272, 140, 124, lines + [m.plain_text()], ok_all and m.ok, 4.9)
         if len(res.spans) > 2:
-            # beside the tables, under the plain box — never over a table, never off the page
-            bk.text(272, y_p + 2, 124, 6, f"(แสดง 2 ช่วงแรกจาก {len(res.spans)} ช่วง", 5, RED)
-            bk.text(272, y_p + 7.5, 124, 6, "ช่วงที่เหลือดูในรายการคำนวณแบบสรุป)", 5, RED)
+            # under the grid line name, clear of the tables, the box and the signature
+            bk.text(40, 54, 78, 6, f"(แสดง 2 ช่วงแรกจาก {len(res.spans)} ช่วง —", 4.8, RED)
+            bk.text(40, 59, 78, 6, "ช่วงที่เหลือดูในตารางสรุปท้ายเล่ม)", 4.8, RED)
 
 
-def column_pages(bk: Book, res_all, b_, fc):
+def column_pages(bk: Book, res_all, b_, fc, floors=None):
     # จากบนลงล่าง: the top floor's columns first, the stumps (floor −1) last
-    cards = sorted(res_all.get("cards") or [], key=lambda c: (-c["floor"], c["x"], c["y"]))
+    cards = sorted([c for c in res_all.get("cards") or [] if floors is None or int(c["floor"]) in floors],
+                   key=lambda c: (-c["floor"], c["x"], c["y"]))
     per_page = 6
     for start in range(0, len(cards), per_page):
-        bk.page("เสา", f"Column-{start // per_page + 1}")
+        fl0 = int(cards[start]["floor"])
+        bk.page("ตอม่อ" if fl0 < 0 else f"เสาชั้น {fl0 + 1}", f"Column-{bk.n + 1}")
         for i, c in enumerate(cards[start:start + per_page]):
             col, row = i % 3, i // 3
             x, y = 12 + col * 92, 40 + row * 112
@@ -1470,8 +1557,10 @@ def checkload_page(bk: Book, res_all, data):
                 f"{heavy['W'] / 1000:,.1f} ตัน" + (f" · รับได้ {cap:,.1f} ตัน · ใช้กำลังไป {heavy['W'] / 1000 / cap * 100:,.0f} %"
                                                    if cap else "")],
                 bool(cap) and heavy["W"] / 1000 <= cap, 5.4)
-        bk.text(12, 244, 380, 6, "Wcol = น้ำหนักใช้งานที่ลงเสาจากการคำนวณคาน · Wcol-Area = พื้นที่รับ × ค่าเฉลี่ยทั้งอาคาร · "
-                "Wfloor = Wcol ÷ พื้นที่ — ค่าที่ต่างมากแสดงว่ามีน้ำหนักพิเศษหรือข้อมูลผิด ควรตรวจทาน", 5.0)
+        y_n = y + (22 if k == 0 else 3)
+        bk.text(12, y_n, 380, 6, "Wcol = น้ำหนักใช้งานที่ลงเสาจากการคำนวณคาน · Wcol-Area = พื้นที่รับ × ค่าเฉลี่ยทั้งอาคาร · "
+                "Wfloor = Wcol ÷ พื้นที่", 5.0)
+        bk.text(12, y_n + 6, 380, 6, "ค่าที่ต่างมากแสดงว่ามีน้ำหนักพิเศษหรือข้อมูลผิด ควรตรวจทาน", 5.0)
 
 
 def advice_page(bk: Book, res_all, data):
@@ -1549,6 +1638,11 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     fc = b_["fc"]
     from core import wanic_calc_cards as CC
     bk = Book(path, info)
+    from core import wanic_building as B2
+    try:
+        bk.n_floors = max(int(B2.elements(data)["n"]), 1)
+    except Exception:                                # noqa: BLE001
+        bk.n_floors = 1
     at = {}
     last = []
 
@@ -1582,6 +1676,16 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     KP.key_plan_pages(bk, res_all, data)
     KP.footing_plan_page(bk, res_all, data)
     # 1 roof: the roof members, the truss, the purlins, the steel frame
+    # the load trace, step by step from the roof to the piles (owner 16 Dec «แต่ละจุดที่ส่งถ่ายน้ำหนักให้เขียน
+    # ขั้น … รับน้ำหนักมาจากชุดหลังคา ลงบนเสาบน มีกี่กิโลกรัม … เสารับน้ำหนักได้กี่กิโลกรัม และถ่ายน้ำหนักไปไหนต่อ»)
+    chapter("trace")
+    try:
+        from core import wanic_calc_trace as TR
+        TR.pages(bk, res_all, data)
+    except Exception:                                # noqa: BLE001 - the rest of the book still prints
+        pass
+    KP.column_load_pages(bk, res_all, data)
+    # 1 roof: the roof members, the truss, the purlins, the steel frame
     chapter("roof")
     CC.roof_page(bk, res_all)
     if (data or {}).get("truss"):
@@ -1604,34 +1708,46 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     # แรงกระทำ – แรงปฏิกิริยา (owner 10 Dec «แผ่นกราฟ … พฤติกรรมแรงแอกชั่น และ รีแอกชั่น»): free body, V, M, deflection
     from core import wanic_calc_fbd as FBD
     FBD.pages(bk, res_all["members"], {"roof"}, "แรงกระทำ–แรงปฏิกิริยา — โครงหลังคา", "RoofFBD", 10)
-    # 2 slabs and stairs
-    chapter("slab")
-    CC.slab_pages(bk, res_all, data, critical)
-    precast_page(bk, res_all, data)
-    detail_page(bk, "slab", data, res_all)
-    behaviour_pages(bk, [m for m in res_all["members"] if m.group == "slab"], "พฤติกรรมแรง — พื้น", "SlabLoad")
-    if (data or {}).get("flatslab"):
-        from core import wanic_flatslab as FS
-        from core.wanic_flatslab_view import flatslab_pages
-        fp, fr = FS.design_of(data)
-        flatslab_pages(bk, fp, fr)
-    for dz in res_all.get("stairs") or []:
-        if not critical or not all(m.ok for m in dz["members"]):
-            stair_page(bk, dz, b_)
-    # 3 beams, 4 columns, 5 footings, 6 piles
-    chapter("beam")
-    from core import wanic_building as B2
-    beam_pages(bk, res_all, b_, fc, B2.elements(data)["n"])
-    FBD.pages(bk, res_all["members"], {"beam"}, "แรงกระทำ–แรงปฏิกิริยา — คาน", "BeamFBD", 12)
-    # คานอิสระ / คานยื่น / พื้นที่คานอิสระแบ่ง (owner, 2 Dec «จัดทำในรายการคำนวณโครงสร้างด้วย รวมถึงพื้นทุกตัว»):
-    # every one of them, its load, its demand against its capacity and the result, on its own page
-    free_ms = [m for m in res_all["members"] if "อิสระ" in m.name]
-    if free_ms:
-        list_page(bk, "คานอิสระ คานยื่น และพื้นที่แบ่งด้วยคานอิสระ", "Free", free_ms)
-    chapter("column")
-    column_pages(bk, res_all, b_, fc)
-    KP.column_load_pages(bk, res_all, data)
-    detail_page(bk, "column", data, res_all)
+    # 2… then level by level, the way the load goes down (owner 16 Dec «จัดเรียงหน้ารายงานใหม่ ให้เรียง
+    # เริ่มต้นตั้งแต่หลังคา ถึงฐานราก»): the slabs and the stairs of a floor, the beams they rest on, the
+    # columns under those beams — the roof beams first, the ground beams and the stumps last
+    nf = bk.n_floors
+    lvl_of = (lambda m: 0 if m.diagram.ground else min(int(m.diagram.level), nf))   # noqa: E731
+    beams_all = [m for m in res_all["members"]
+                 if m.group == "beam" and m.diagram is not None and hasattr(m.diagram, "spec")]
+    slab_common = 1 if nf > 1 else 0                  # the slab notes once, after the first floor slab cards
+    for lv in range(nf, -1, -1):
+        chapter(f"lv{lv}")
+        if lv < nf:
+            CC.slab_pages(bk, res_all, data, critical, floors={lv})
+            for dz in res_all.get("stairs") or []:
+                if int(dz.get("floor", 0)) + 1 == lv and (not critical or not all(m.ok for m in dz["members"])):
+                    stair_page(bk, dz, b_)
+            if lv == slab_common:
+                precast_page(bk, res_all, data)
+                detail_page(bk, "slab", data, res_all)
+                behaviour_pages(bk, [m for m in res_all["members"] if m.group == "slab"], "พฤติกรรมแรง — พื้น",
+                                "SlabLoad")
+                if (data or {}).get("flatslab"):
+                    from core import wanic_flatslab as FS
+                    from core.wanic_flatslab_view import flatslab_pages
+                    fp, fr = FS.design_of(data)
+                    flatslab_pages(bk, fp, fr)
+        lv_beams = [m for m in beams_all if lvl_of(m) == lv]
+        beam_pages(bk, res_all, b_, fc, nf, levels={lv} if lv < nf else set(range(nf, nf + 9)))
+        if lv_beams:
+            bk.fbd_k = getattr(bk, "fbd_k", 0) + FBD.pages(
+                bk, lv_beams, {"beam"},
+                f"แรงกระทำ–แรงปฏิกิริยา — คาน{'คอดิน' if lv == 0 else 'หลังคา' if lv == nf else f'ชั้น {lv + 1}'}",
+                "BeamFBD", 4, getattr(bk, "fbd_k", 0) + 1)
+        if lv == 0:
+            # คานอิสระ / คานยื่น / พื้นที่คานอิสระแบ่ง (owner, 2 Dec): every one of them on its own page
+            free_ms = [m for m in res_all["members"] if "อิสระ" in m.name]
+            if free_ms:
+                list_page(bk, "คานอิสระ คานยื่น และพื้นที่แบ่งด้วยคานอิสระ", "Free", free_ms)
+        column_pages(bk, res_all, b_, fc, floors={lv - 1})
+        if lv == 0:
+            detail_page(bk, "column", data, res_all)
     chapter("footing")
     CC.footing_pages(bk, res_all, data, critical)
     CC.footing_afes_pages(bk, res_all, data)          # the AFES sheet of the real set, one per mark

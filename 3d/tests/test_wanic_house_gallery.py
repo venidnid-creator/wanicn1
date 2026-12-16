@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from core import wanic_building as B
+from core import wanic_house_render as HR  # noqa: E402
 from core import wanic_house_gallery as G
 
 
@@ -210,7 +211,7 @@ def test_the_panel_shows_the_four_sides_and_the_picker_pages(tmp_path, monkeypat
         sorted(round(r["x"], 2) for r in d1["floors"][0]["rooms"])        # the plan left for right
     assert G.check(d1) == []
     sheet = panel.house_sheet(show=False)
-    assert sheet.width() == 1400 and not sheet.isNull()
+    assert sheet.width() == 1400 * HR.SHEET_K and not sheet.isNull()      # drawn twice as sharp (16 Dec)
     dlg = HousePicker(panel, "modern", "thai", "WANICNSURVEY-THAI-2-007")
     assert dlg.fam.currentData() == "thai" and dlg.storeys.currentData() == 2
     assert dlg.page_l.text().startswith("หน้า 1/9") and len(dlg.buttons) == 12
@@ -514,3 +515,89 @@ def test_model_in_the_colours_of_its_picture():
     assert {c for c, glass in seen["window"] if glass} == {G.GLASS}
     plain = B.default_data()                            # a house the user draws keeps its own colours
     assert G.paint_model(B.build(plain, ("structure",))[0], B.settings_of(plain)) == 0
+
+
+def test_the_panel_shows_two_sections_through_a_bathroom(monkeypatch):
+    """Owner, 16 Dec «เพิ่มปุ่มรูปตัดอาคารให้ตัดผ่านห้องน้ำและให้แสดงรูปตัดอาคาร อย่างน้อย ให้เห็น 2 รูป»."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    from core import wanic_drawings as D
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    d = G.house_data("WANICNSURVEY-HIP-1-020")
+    sh = D.build_sections(d)[0]
+    texts = " ".join(sh.texts())
+    assert "รูปตัด ก-ก (ตัดผ่านห้องน้ำ)" in texts and "รูปตัด ข-ข" in texts
+    panel = BuildingPanel(_App(Scene()))
+    i = panel.hg_sample.findData("WANICNSURVEY-HIP-1-020")
+    if i >= 0:
+        panel.hg_sample.setCurrentIndex(i)
+    assert len(panel.hg_cut_bs) == 2
+    img = panel._house_sections(0)                     # a 3-D cut-away, not the drawing sheet
+    assert img is not None and (img.width(), img.height()) == (900, 600)
+    assert panel.hg_cut_bs[0].isChecked() and not panel.hg_cut_bs[1].isChecked()
+    assert not any(b.isChecked() for b in panel.hg_side_b)
+    assert panel.hg_preview.pixmap() is not None and not panel.hg_preview.pixmap().isNull()
+    img2 = panel._house_sections(1)
+    assert img2 is not None and img2 is not img and panel.hg_cut_bs[1].isChecked()
+    panel._house_side(1)                                # a side again: the section buttons let go
+    assert not any(b.isChecked() for b in panel.hg_cut_bs) and panel.hg_side_b[1].isChecked()
+    assert panel._house_sections_big() is not None
+
+
+def test_cut_away_through_the_bathroom():
+    """The first cut passes through a bathroom; the second through a room, not the corridor; both pictures
+    show what is inside (fixtures and furniture) and the cut drops the faces on the eye's side."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    import numpy as np
+    from core import wanic_building as B
+    from core import wanic_house_render as HR
+    d = G.house_data("WANICNSURVEY-HIP-1-020")
+    cuts = HR.section_cuts(d)
+    assert [c["title"] for c in cuts] == list(HR.CUT_TITLES)
+    rooms = B.elements(d)["floors"][0]["rooms"]
+
+    def crossed(c):
+        ax = c["axis"]
+        return [r for r in rooms if (float(r[ax]) <= c["at"] <= float(r[ax]) + float(r["w" if ax == "x" else "d"]))]
+    assert any(B.is_wet(r) for r in crossed(cuts[0]))
+    assert all(r["name"] != "โถงทางเดิน" for r in crossed(cuts[1]))
+    sq = np.array([[0, 0, 0], [2, 0, 0], [2, 0, 1], [0, 0, 1]], float)     # a wall across the cut
+    faces, lines = HR._cut_faces([(sq, [], (1, 1, 1), np.array([0, 1.0, 0]))], 0, 1.0, 1.0)
+    assert faces and float(np.min(faces[0][0][:, 0])) >= 1.0 - 1e-9 and lines
+    views = HR.section_views(d, (300, 200))
+    assert len(views) == 2 and all(img.width() == 300 for _t, img in views)
+
+
+def test_the_septic_tank_keeps_3_m_from_the_pool():
+    """owner 16 Dec «ขยับสระออกมาอีก อย่าให้ทับกับถังบำบัดน้ำเสีย … ให้ห่างจากสระไม่น้อยกว่า 3 เมตร … ทุกอาคารที่มีสระ»:
+    the tank (and the grease trap) at least 3 m from the pool's coping and its pit, in every pool house."""
+    from core import wanic_mep as M
+    got = []
+    orig = M.tank_spot
+
+    def spy(*a, **k):
+        r = orig(*a, **k)
+        got.append((r, a[3], k.get("r", a[4] if len(a) > 4 else M.TANK_R)))
+        return r
+    pools = [c for c in HC.codes() if HC.is_pool(c)]
+    assert pools
+    for code in pools[::25]:
+        got.clear()
+        d = G.house_data(code)
+        E = B.elements(d)
+        M.tank_spot = spy
+        try:
+            M.install_members(d, E, M.plan(d, E))
+        finally:
+            M.tank_spot = orig
+        assert got and M.pool_keepout(d) is not None, code
+        for pt, keep, r in got:
+            assert M.clear_of_pool(pt, r, keep), (code, pt, keep)
+    # the rule itself: 2.9 m from the edge fails, 3.0 m passes
+    keep = (0.0, 0.0, 4.0, 8.0)
+    assert not M.clear_of_pool((4.0 + 2.9 + M.TANK_R, 4.0), M.TANK_R, keep)
+    assert M.clear_of_pool((4.0 + 3.0 + M.TANK_R, 4.0), M.TANK_R, keep)

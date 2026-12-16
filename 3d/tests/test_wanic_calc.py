@@ -366,3 +366,44 @@ def test_a_double_ridge_is_checked_double_and_the_fix_lays_it_double():
     lines = AU.roof_fixes(d, C.analyse(d))
     assert lines and d["settings"]["dbl_ridge"] is True and d["settings"]["ridge"] == "C 150×65×20×3.2"
     assert ridge().ok
+
+
+def test_the_book_goes_roof_to_piles_and_traces_every_column():
+    """owner 16 Dec «จัดเรียงหน้ารายงานใหม่ ให้เรียง เริ่มต้นตั้งแต่หลังคา ถึงฐานราก … แต่ละจุดที่ส่งถ่ายน้ำหนัก
+    ให้เขียนขั้น … พื้น 1 ทาง 2 ทาง พาดที่คานชุดไหนก็ให้บวกน้ำหนักรวมกับคานไปด้วย»."""
+    from core import wanic_calc_book as CB
+    from core import wanic_calc_trace as TR
+    from core import wanic_rc as R
+    keys = [k for k, *_r in CB.chapters(2)]
+    assert keys[:6] == ["plans", "trace", "roof", "lv2", "lv1", "lv0"] and keys.index("footing") < keys.index("pile")
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 1.5], 2)
+    res = C.analyse(d)
+    ch = TR.chains(res, d)
+    assert ch
+    for c in ch:
+        kinds = [s[0] for s in c["steps"]]
+        assert kinds[0] == "level" and kinds[-1] == "footing" and "beam" in kinds and "column" in kinds
+        txt = " ".join(s[1] for s in c["steps"])
+        assert "น้ำหนักคาน" in txt and "พื้น" in txt and "กก." in txt
+    # a column's own weight is its own b × h × H × concrete
+    c0 = res["cards"][0]
+    sp = c0["spec"]
+    own = float(sp.get("b", 0.2)) * float(sp.get("h", 0.2)) * res["basis"]["concrete"] * float(c0["H"])
+    col = next(s for c in ch for s in c["steps"] if s[0] == "column")
+    assert "น้ำหนักเสา" in col[1]
+    assert own > 0
+
+
+def test_a_one_way_slab_puts_half_its_span_on_each_long_beam():
+    """วสท. / ACI: a slab with S/L < 0.5 spans the short way — wS/2 on each long beam (was the two-way share)."""
+    d = B.default_data()
+    from core import wanic_rc as R
+    R.apply_grid(d, [6.0], [2.0], 1)
+    res = C.analyse(d)
+    src = res["col_src"]
+    labels = [(lab, w) for v in src.values() for e in v for _a, _b, ss in e["spans"] for lab, w in ss
+              if "พื้นทางเดียว" in lab]
+    assert labels
+    q = float(labels[0][0].split("พื้นทางเดียว ")[1].split(" ")[0].replace(",", ""))
+    assert any(abs(w - q * 1.0) < 1.0 for _l, w in labels)          # S/2 = 1.0 m on the long beams

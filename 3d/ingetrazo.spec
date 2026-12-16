@@ -42,6 +42,8 @@ datas = [
     ('resources/mime/*.xml',       'resources/mime'),
     ('resources/colors/*.json',    'resources/colors'),
     ('resources/bim/*.json',       'resources/bim'),
+    # 1.1 แบบกรมโยธาธิการและผังเมือง: the designs' pictures (wanic_public_plans)
+    ('resources/publicplans/*.jpg', 'resources/publicplans'),
     ('resources/textures/*.png',   'resources/textures'),
     ('resources/textures/library.json', 'resources/textures'),
     # Factory window layout (Marco's toolbar arrangement, harvested

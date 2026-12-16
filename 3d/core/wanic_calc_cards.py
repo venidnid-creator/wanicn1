@@ -141,11 +141,12 @@ def footing_rows(res_all, data, critical=False) -> list:
 def footing_pages(bk, res_all, data, critical=False):
     from core.wanic_calc_book import BLUE, GREEN, RED
     rows = footing_rows(res_all, data, critical)
-    per = 4
+    per = 3                                         # three a page: the notes fit their column (16 Dec)
     for start in range(0, len(rows), per):
         bk.page("ฐานราก", f"Foot-{start // per + 1}")
+        low = 0.0
         for i, r in enumerate(rows[start:start + per]):
-            x, y = 12 + i * 97, 40
+            x, y = 12 + i * 92, 38
             yy = bk.table(x, y, [20, 22, 22, 20], [("NO.", "กว้าง(ซม.)", "ยาว(ซม.)", "หนา(ซม.)"),
                                                    ((r["mark"], BLUE), (f"{r['w'] * 100:.0f}", BLUE),
                                                     (f"{r['l'] * 100:.0f}", BLUE), (f"{r['t'] * 100:.0f}", BLUE))], 7.5)
@@ -176,13 +177,16 @@ def footing_pages(bk, res_all, data, critical=False):
                              + (" +ขอ" if bd.get("hook") else "")))
             if r["piles"]:                               # the cap on piles (course, Lessons 16–17)
                 body.insert(9, ("แรงต่อเข็ม P", "kg.", f"{r['P'] / max(r['piles'], 1):,.0f}"))
-            bk.table(x, yy + 2, [34, 18, 36], body, 7.0, left=True)
-            for j_, tx_ in enumerate(r.get("extra") or []):
-                bk.text(x, yy + 4 + (len(body) + 0.9 * j_) * 7.0 - 1, 88, 5, tx_, 4.4)
-            yy += 0.9 * 7.0 * len(r.get("extra") or [])
-            bk.text(x, yy + 4 + len(body) * 7.0, 86, 6, f"Grid ({r['x']:.2f}, {r['y']:.2f})", 5.2)
+            yb = bk.table(x, yy + 2, [34, 18, 36], body, 6.2, left=True)
+            # the notes of the cap wrapped in the card's own width — never into the next card (16 Dec)
+            ln_ = [ln for tx_ in (r.get("extra") or []) for ln in bk.wrap(tx_, 88, 4.3)]
+            for j_, tx_ in enumerate(ln_):
+                bk.text(x, yb + 1 + j_ * 4.3, 88, 4.3, tx_, 4.3)
+            yb += 1 + len(ln_) * 4.3
+            bk.text(x, yb + 1, 86, 6, f"Grid ({r['x']:.2f}, {r['y']:.2f})", 5.2)
+            yy = yb + 7 - 11 - len(body) * 7.0       # the box below comes at yb + 7
             shear = max(r["V1"] / r["Vc1"] if r["Vc1"] else 0.0, r["V2"] / r["Vc2"] if r["Vc2"] else 0.0)
-            bk.plain(x, yy + 11 + len(body) * 7.0, 88, [
+            yp_ = bk.plain(x, yy + 11 + len(body) * 7.0, 88, [
                 f"น้ำหนักที่ลงฐาน ≈ {r['P'] / 1000:,.1f} ตัน",
                 ("เสาเข็ม" if r["piles"] else "ดินใต้ฐาน") + f"รับได้ ≈ {r['cap'] / 1000:,.1f} ตัน",
                 f"ใช้กำลังไป {r['P'] / r['cap'] * 100 if r['cap'] else 999:,.0f} % · "
@@ -191,10 +195,12 @@ def footing_pages(bk, res_all, data, critical=False):
                 "→ ผ่าน" if r["ok"] else ("→ ไม่ผ่าน — ลดระยะเรียงเหล็กฐานราก" if r["nbar"] < r.get("need", 0)
                                          and (r["P"] <= r["cap"]) else "→ ไม่ผ่าน — ขยายฐาน/เพิ่มเข็ม")],
                 r["ok"], 5.0)
-        bk.text(12, 238, 290, 6, "อ้างอิง วสท. 011008 / ACI 318: แรงดันดินจากน้ำหนักใช้งาน · โมเมนต์ที่ผิวตอม่อ · φVc ทางเดียว = φ0.53√fc′bd", 5.0)
-        bk.text(12, 244, 290, 6, "เฉือนทางเดียวที่ระยะ d · เฉือนทะลุที่ d/2 รอบตอม่อ φVc = φ1.06√fc′b0d (WSD 0.53√fc′b0d) · "
+            low = max(low, yp_)
+        y_f = max(low + 2, 200.0)
+        bk.text(12, y_f, 262, 6, "อ้างอิง วสท. 011008 / ACI 318: แรงดันดินจากน้ำหนักใช้งาน · โมเมนต์ที่ผิวตอม่อ · φVc ทางเดียว = φ0.53√fc′bd", 5.0)
+        bk.text(12, y_f + 6, 262, 6, "เฉือนทางเดียวที่ระยะ d · เฉือนทะลุที่ d/2 รอบตอม่อ φVc = φ1.06√fc′b0d (WSD 0.53√fc′b0d) · "
                 "As ≥ min(14/fy·bd, 1.34As) และ ≥ 0.0018bt · ฐานเข็ม: M = ΣP·L₀, เข็มคร่อมหน้าตัด (x + b/2)/b", 5.0)
-        bk.text(12, 250, 380, 6, "ยึดเหนี่ยว (WSD) u = 3.23√fc′/D ≤ 35 ksc · Σo ≥ V/(u·j·d) · ระยะฝัง ld = D·fs/4u "
+        bk.text(12, y_f + 12, 262, 6, "ยึดเหนี่ยว (WSD) u = 3.23√fc′/D ≤ 35 ksc · Σo ≥ V/(u·j·d) · ระยะฝัง ld = D·fs/4u "
                 "(SDM ld = 0.06Ab·fy/√fc′ ≥ 0.0057D·fy) · ฝังไม่พอให้งอขอ 90° (+12D)", 5.0)
 
 
@@ -433,18 +439,20 @@ def slab_rows(res_all, data, critical=False) -> list:
     return out
 
 
-def slab_pages(bk, res_all, data, critical=False):
+def slab_pages(bk, res_all, data, critical=False, floors=None):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QPen
 
     from core.wanic_calc_book import BLUE, GREEN, INK, RED
     # the owner (30 Nov): «แสดงรายการคำนวณพื้นทุกชิ้น ทุกชั้น … ให้แสดงด้วยว่าเป็นพื้นอะไร» — every
     # slab of every floor (the critical book too), named by its floor and its room
-    rows = sorted(slab_rows(res_all, data, False), key=lambda r: (r["floor"], r["mark"]))
+    rows = sorted([r for r in slab_rows(res_all, data, False) if floors is None or int(r["floor"]) in floors],
+                  key=lambda r: (r["floor"], r["mark"]))
     per = 4
     mm = bk.mm
     for start in range(0, len(rows), per):
-        bk.page("พื้น", f"Slab-{start // per + 1}")
+        bk.slab_k = getattr(bk, "slab_k", 0) + 1
+        bk.page(f"พื้นชั้น {int(rows[start]['floor']) + 1}", f"Slab-{bk.slab_k}")
         for i, r in enumerate(rows[start:start + per]):
             x = 12 + i * 97
             sc = 60.0 / max(r["L"], 1.0)                       # the panel drawn ≤ 60 mm

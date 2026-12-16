@@ -500,7 +500,8 @@ def slab_on_free(data, b_, b) -> dict:
                 continue
             m_ = S_ / Lr
             along_long = run >= dd                            # the beam on the panel's long side
-            coef += S_ / 6.0 * (3 - m_ * m_) if along_long else S_ / 3.0
+            # พื้นทางเดียว (S/L < 0.5): half the short span onto the long beam, wS/2 (as wanic_calc)
+            coef += (S_ / 2.0 if m_ < 0.5 else S_ / 6.0 * (3 - m_ * m_)) if along_long else S_ / 3.0
             panels.append((round(run if horiz else dd, 3), round(dd if horiz else run, 3)))
         return {"wu": (D_ * dead + L_ * b_["ll_floor"]) * coef, "wd": dead * coef, "wl": b_["ll_floor"] * coef,
                 "coef": coef, "room": rm, "mark": sl["mark"], "panels": panels, "t": t, "dead": dead,

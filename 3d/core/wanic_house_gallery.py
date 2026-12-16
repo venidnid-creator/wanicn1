@@ -473,6 +473,9 @@ def sample_of(code) -> dict:
         return code
     if code in SAMPLES:
         return SAMPLES[code]
+    from core import wanic_public_plans as PP        # 1.1 / 1.2: the DPT's and the agencies' own designs
+    if PP.is_public(code) and PP.has_layout(code):
+        return PP.sample(code)
     from core import wanic_house_catalog as HC
     return HC.catalog().get(code) or SAMPLES[DEFAULT_SAMPLE]
 
@@ -498,6 +501,10 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
     d["settings"].pop("house_set", None)
     if sm.get("carport"):                            # the catalogue's car port, 1.50 m off the house's side
         d["settings"].update(carport=str(sm["carport"]), carport_side="right", carport_gap=1.5)
+    if sm.get("lift") is not None:                   # a DPT house on posts (ใต้ถุน): its floor level
+        d["settings"]["floor_lift"] = float(sm["lift"])
+    if sm.get("settings"):                           # … and its storey height
+        d["settings"].update(sm["settings"])
     if sm.get("pool"):                               # พูลวิลล่า: the pool behind the house (wanic_pool)
         d["settings"]["pool"] = dict(sm["pool"])
     floors = []

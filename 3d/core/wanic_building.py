@@ -1112,6 +1112,10 @@ def pile_edge(b: float) -> float:
     return max(b / 2 + 0.15, b, 0.25)
 
 
+#: ACI 318 13.4.2.1: a pile cap at least 30 cm deep over its bottom bars
+PILE_CAP_D_MIN = 0.30
+
+
 def pile_cap_size(n: int, b: float) -> dict:
     """Pile cap for ``n`` piles of width ``b``: spacing ≥ 3b (≥ 0.60 m, กฎกระทรวงฐานราก 2566 ข้อ 21), the
     pile centre ≥ b/2 + 0.15 m from the cap edge and the concrete beside the pile ≥ b/2 (ข้อ 22 (2));
@@ -1135,6 +1139,9 @@ def pile_cap_size(n: int, b: float) -> dict:
     t = 0.40 if n <= 1 else 0.50 if n <= 4 else 0.60 if n <= 6 else 0.75
     if n <= 1:                                         # F1 on one pile: as thick as twice the pile (course, Lesson 16)
         t = max(t, math.ceil(2 * b * 20 - 1e-9) / 20)
+    # the depth over the bottom bars ≥ 30 cm on piles (ACI 318 13.4.2.1 · วสท. ฐานราก; 16 Dec review of the
+    # owner's 2-storey pool villa: F1 0.40 m thick had d = 23.4 cm): over the pile heads and a DB16 mesh
+    t = max(t, math.ceil((PILE_CAP_D_MIN + (0.15 if n <= 1 else 0.075) + 0.016) * 20 - 1e-9) / 20)
 
     def up(v):
         return math.ceil(v * 20 - 1e-9) / 20

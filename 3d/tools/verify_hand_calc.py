@@ -148,8 +148,12 @@ for res_ in res["beams"].values():
             reac += br.reactions_v[1]
         if br.axis == "y" and abs(line - 4.9) < 1e-6:
             reac += br.reactions_v[1]
-self_w = D * cb * cb * gc * H * 2
-add(gc_, "แรงอัด Pu ที่เสาชั้นล่าง", "Σ แรงปฏิกิริยาของคานทุกชั้นที่เสา + น้ำหนักเสา 2 ชั้น", (reac + self_w) / 1000,
+# the weight of the two columns over the footing, each its own section (the upper one may be smaller —
+# CU1 20×20 over C1 25×25; 16 Dec: the hand sum took C1 twice)
+_E = B.elements(d)
+self_w = D * gc * sum(float(lib[c_["mark"]]["b"]) * float(lib[c_["mark"]]["h"]) * abs(c_["z1"] - c_["z0"])
+                      for c_ in _E["columns"] if abs(c_["x"] - 4.9) < 1e-6 and abs(c_["y"] - 4.9) < 1e-6)
+add(gc_, "แรงอัด Pu ที่เสาชั้นล่าง", "Σ แรงปฏิกิริยาของคานทุกชั้นที่เสา + น้ำหนักเสาทั้ง 2 ชั้น (หน้าตัดของแต่ละชั้น)", (reac + self_w) / 1000,
     Pu / 1000, "ตัน", 0.002)
 # ---- the stump (ตอม่อ) under it — a check added after this comparison found it missing ----
 stm = member(lambda m: m.group == "column" and "ตอม่อ" in m.name and "(4.90, 4.90)" in m.name)

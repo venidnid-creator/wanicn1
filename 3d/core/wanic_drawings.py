@@ -2908,7 +2908,10 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
                 s0 = max(s0, hi_b)
             best = max(free)
             ut = best[1] if best[0] >= 2.1 else (a + b) / 2
-        STD.room_tag(sh, P(ut, z + 0.62), E, rm, sl_, finish_codes(E), knockout=True)
+        # a narrow room (a corridor 1.20 m) has its tag higher, clear of the tags beside it (owner's
+        # บ้านญี่ปุ่น 16 Dec: «โถงทางเดิน» showed as «โถงทาง» under the bathroom's tag)
+        zt = z + (1.12 if (b - a) < 0.25 * len(str(rm.get("name") or "")) else 0.62)
+        STD.room_tag(sh, P(ut, zt), E, rm, sl_, finish_codes(E), knockout=True)
     from core import wanic_std_sheets as STD
     STD.section_stairs(sh, E, P, U, C, at, rect)
     # roof: the skin cut, the frame beyond (rafters, ties, posts), the

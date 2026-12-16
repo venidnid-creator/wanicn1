@@ -120,7 +120,7 @@ class _Frame:
         return QPointF(self.X(x), self.Y(y))
 
 
-def _free_spot(x0, y0, x1, y1, segs):
+def _free_spot(x0, y0, x1, y1, segs, tags=(), half=(0.0, 0.0)):
     """A point in the room for its mark: the centre, or the quarter point farthest from the
     beams running through it (a room larger than the grid has beams across its middle)."""
     def gap(px, py):
@@ -134,8 +134,13 @@ def _free_spot(x0, y0, x1, y1, segs):
                 g = min(g, math.hypot(dy, px - line) if dy else abs(px - line))
         return g
     w, d = x1 - x0, y1 - y0
-    cands = [(x0 + w * fx, y0 + d * fy) for fy in (0.5, 0.25, 0.75) for fx in (0.5, 0.25, 0.75)]
-    best = max(cands, key=lambda c: (round(gap(*c), 2), -abs(c[0] - x0 - w / 2) - abs(c[1] - y0 - d / 2)))
+    cands = [(x0 + w * fx, y0 + d * fy) for fy in (0.5, 0.25, 0.75, 0.15, 0.85) for fx in (0.5, 0.25, 0.75)]
+    hx, hy = half
+
+    def clear(c):
+        """The label (±hx across, 0…2hy above the point) off every column tag (16 Dec «ไม่ให้ทับกัน»)."""
+        return all(c[0] + hx <= a or c[0] - hx >= b or c[1] + 2 * hy <= lo or c[1] >= hi for a, lo, b, hi in tags)
+    best = max(cands, key=lambda c: (clear(c), round(gap(*c), 2), -abs(c[0] - x0 - w / 2) - abs(c[1] - y0 - d / 2)))
     return best
 
 
@@ -217,7 +222,9 @@ def key_plan_pages(bk, res_all, data):
     for lv in levels:
         name = "คานรับหลังคา" if lv >= n else ("ชั้นล่าง / คานคอดิน" if lv == 0 else f"ชั้น {lv + 1}")
         bk.page(f"แปลนประกอบ — {name}", f"Plan-{lv + 1}")
-        fr = _Frame(bk, x0, y0, x1, y1, box=(14.0, 34.0, 252.0, 232.0))
+        # the plan as large as the page lets it (16 Dec «ไม่ให้ทับกัน»): down to the foot of the sheet left of
+        # the signature, the legend at the right
+        fr = _Frame(bk, x0, y0, x1, y1, box=(30.0, 36.0, 278.0, 272.0))
         p, mm = bk.p, bk.mm
         legend = []
         # slabs: the panel, its 45° lines, the mark and the load
@@ -227,6 +234,18 @@ def key_plan_pages(bk, res_all, data):
                 a = float(getattr(d, "lo", 0.0))
                 b2 = a + sum(sp_.L for sp_ in d.spans)
                 segs_of[lv].append((d.axis, d.line, a, b2))
+        # the column tags of this plan (right of and under each column), which a slab mark keeps off
+        tags_ = [(c["x"], c["y"] - 9.0 / fr.s, c["x"] + 36.0 / fr.s, c["y"])
+                 for c in (cards_of.get(lv - 1, []) if lv > 0 else cards_of.get(-1, []))]
+        for d in beams_of.get(lv, []):                # and the beam labels
+            pos = float(getattr(d, "lo", 0.0))
+            for sp_ in d.spans:
+                mid_ = pos + sp_.L / 2
+                if d.axis == "x":
+                    tags_.append((mid_ - 18.0 / fr.s, d.line, mid_ + 18.0 / fr.s, d.line + 5.0 / fr.s))
+                else:
+                    tags_.append((d.line - 37.0 / fr.s, mid_ - 6.5 / fr.s, d.line, mid_ - 1.5 / fr.s))
+                pos += sp_.L
         for sl in rooms_of.get(lv, []):
             rm, sp = sl["room"], lib.get(sl["mark"], {})
             ax0, ay0, ax1, ay1 = rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]
@@ -256,10 +275,20 @@ def key_plan_pages(bk, res_all, data):
                                      b_["finish"] + b_["ll_floor"])["own"] + b_["finish"] + b_["ll_floor"]
             else:
                 q = float(sp.get("t", 0.10)) * b_["concrete"] + b_["finish"] + b_["ll_floor"]
-            cx, cy = _free_spot(ax0, ay0, ax1, ay1, segs_of.get(lv, []))
-            bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 10, 40, 5, sl["mark"], 5.6, BLUE,
-                    Qt.AlignCenter, bold=True)
-            bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 5, 40, 5, f"w {q:,.0f} กก./ตร.ม.", 4.4, INK, Qt.AlignCenter)
+            ph_ = abs(fr.Y(ay1) - fr.Y(ay0)) / mm
+            pw_ = abs(fr.X(ax1) - fr.X(ax0)) / mm
+            narrow = ph_ < 32.0                        # a balcony, a corridor: one line, the mark and w
+            lw_ = min(pw_ - 6, 40.0)
+            cx, cy = _free_spot(ax0, ay0, ax1, ay1, segs_of.get(lv, []), tags_,
+                                ((lw_ / 2 if narrow else 20.0) / fr.s, (2.5 if narrow else 10.0) / fr.s))
+            if narrow:
+                t_ = f"{sl['mark']} · w {q:,.0f} กก./ตร.ม."
+                bk.text(fr.X(cx) / mm - lw_ / 2, fr.Y(cy) / mm - 5, lw_, 5, t_,
+                        bk.fit(t_, lw_, 4.6), BLUE, Qt.AlignCenter, bold=True)
+            else:
+                bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 10, 40, 5, sl["mark"], 5.6, BLUE,
+                        Qt.AlignCenter, bold=True)
+                bk.text(fr.X(cx) / mm - 20, fr.Y(cy) / mm - 5, 40, 5, f"w {q:,.0f} กก./ตร.ม.", 4.4, INK, Qt.AlignCenter)
         # beams: the line, the mark, the uniform load and the point loads on it
         for d in beams_of.get(lv, []):
             pos = float(getattr(d, "lo", 0.0))
@@ -274,12 +303,20 @@ def key_plan_pages(bk, res_all, data):
                 w_s = sp_.w / f_
                 # along x: centred above the line · along y: right-aligned left of the line, so the
                 # column labels (right of and under each column) never sit on them
+                # each label inside its own span / clear of the next beam line to the left (a 1.2 m
+                # corridor: two lines' labels ran over each other, 16 Dec)
+                t_b = f"{d.mark} {w_s:,.0f} กก./ม."
                 if d.axis == "x":
-                    bk.text(mid.x() / mm - 18, mid.y() / mm - 4.6, 36, 4,
-                            f"{d.mark} {w_s:,.0f} กก./ม.", 3.8, BEAM, Qt.AlignCenter)
+                    lw_ = max(min(36.0, sp_.L * fr.s - 2.0), 10.0)
+                    bk.text(mid.x() / mm - lw_ / 2, mid.y() / mm - 4.6, lw_, 4, t_b, bk.fit(t_b, lw_, 3.8, 0.3),
+                            BEAM, Qt.AlignCenter)
                 else:
-                    bk.text(mid.x() / mm - 37, mid.y() / mm + 2, 36, 4,
-                            f"{d.mark} {w_s:,.0f} กก./ม.", 3.8, BEAM, Qt.AlignRight | Qt.AlignVCenter)
+                    ym_ = a + sp_.L / 2
+                    left_ = [d.line - ln_ for ax_, ln_, a_, b_2 in segs_of.get(lv, [])
+                             if ax_ == "y" and ln_ < d.line - 1e-6 and a_ - 1e-6 <= ym_ <= b_2 + 1e-6]
+                    lw_ = max(min([36.0] + [g_ * fr.s - 3.0 for g_ in left_]), 10.0)
+                    bk.text(mid.x() / mm - lw_ - 1, mid.y() / mm + 2, lw_, 4, t_b, bk.fit(t_b, lw_, 3.8, 0.3),
+                            BEAM, Qt.AlignRight | Qt.AlignVCenter)
                 for at, P_ in getattr(sp_, "P", []) or []:
                     xp = a + at
                     q_ = fr.P(xp, d.line) if d.axis == "x" else fr.P(d.line, xp)
@@ -298,8 +335,14 @@ def key_plan_pages(bk, res_all, data):
             sz = 2.4 * mm
             p.fillRect(QRectF(q_.x() - sz / 2, q_.y() - sz / 2, sz, sz), COL)
             A = trib.get((round(c["x"], 3), round(c["y"], 3)), 0.0)
-            bk.text(q_.x() / mm + 1.5, q_.y() / mm + 1, 34, 4, f"{c['mark']} A {A:.2f} ตร.ม.", 3.8, INK)
-            bk.text(q_.x() / mm + 1.5, q_.y() / mm + 4.5, 34, 4, f"P {c['P'] / f_ / 1000:,.2f} ตัน", 3.8, LOADC)
+            # the tag stops short of the next column to the right on its row (0.25 m apart in some
+            # plans: the two tags ran over each other, 16 Dec)
+            nx_ = [fr.P(o["x"], o["y"]).x() / mm for o in cards
+                   if o is not c and abs(fr.P(o["x"], o["y"]).y() - q_.y()) / mm < 9.0 and fr.P(o["x"], o["y"]).x() > q_.x() + 0.5]
+            tw_ = max(min([34.0] + [v - q_.x() / mm - 2.5 for v in nx_]), 10.0)
+            t1_, t2_ = f"{c['mark']} A {A:.2f} ตร.ม.", f"P {c['P'] / f_ / 1000:,.2f} ตัน"
+            bk.text(q_.x() / mm + 1.5, q_.y() / mm + 1, tw_, 4, t1_, bk.fit(t1_, tw_, 3.8, 0.3), INK)
+            bk.text(q_.x() / mm + 1.5, q_.y() / mm + 4.5, tw_, 4, t2_, bk.fit(t2_, tw_, 3.8, 0.3), LOADC)
         # the legend on the right
         lx = 296
         bk.text(lx, 36, 100, 6, "สัญลักษณ์", 5.6, INK, bold=True)
@@ -331,9 +374,15 @@ def footing_plan_page(bk, res_all, data):
     fr = _Frame(bk, x0, y0, x1, y1, box=(14.0, 34.0, 255.0, 232.0))
     p, mm = bk.p, bk.mm
     marks = {}
-    for r in rows:
+    rects_ = [QRectF(fr.P(r["x"] - r["w"] / 2, r["y"] + r["l"] / 2), fr.P(r["x"] + r["w"] / 2, r["y"] - r["l"] / 2))
+              for r in rows]
+    for i_r, r in enumerate(rows):
         w, l = r["w"], r["l"]
-        rect = QRectF(fr.P(r["x"] - w / 2, r["y"] + l / 2), fr.P(r["x"] + w / 2, r["y"] - l / 2))
+        rect = rects_[i_r]
+        # the mark and the load right of the footing, stopping short of the next footing (16 Dec)
+        gaps_ = [(o.left() - rect.right()) / mm - 1.5 for o in rects_
+                 if o.left() > rect.right() and o.top() < rect.top() + 8 * mm and o.bottom() > rect.top() - 2 * mm]
+        lw_ = max(min([30.0] + gaps_), 9.0)
         p.setPen(QPen(INK, 1.0))
         p.setBrush(QColor("#F3F4F6"))
         p.drawRect(rect)
@@ -347,8 +396,10 @@ def footing_plan_page(bk, res_all, data):
             for px_, py_ in B.pile_points(sp_, r["x"], r["y"]):
                 q_ = fr.P(px_, py_)
                 p.drawEllipse(q_, 1.1 * mm, 1.1 * mm)
-        bk.text(rect.right() / mm + 0.5, rect.top() / mm - 1, 30, 4, r["mark"], 4.6, BLUE, bold=True)
-        bk.text(rect.right() / mm + 0.5, rect.top() / mm + 3, 30, 4, f"{r['P'] / 1000:,.2f} ตัน", 4.0, LOADC)
+        bk.text(rect.right() / mm + 0.5, rect.top() / mm - 1, lw_, 4, r["mark"], bk.fit(r["mark"], lw_, 4.6, 0.3), BLUE,
+                bold=True)
+        t_p = f"{r['P'] / 1000:,.2f} ตัน"
+        bk.text(rect.right() / mm + 0.5, rect.top() / mm + 3, lw_, 4, t_p, bk.fit(t_p, lw_, 4.0, 0.3), LOADC)
         marks.setdefault(r["mark"], r)
     tab = [("ฐาน", "กว้าง×ยาว×หนา (ม.)", "เหล็กตะแกรง", "เข็ม / ดิน")]
     for mk, r in sorted(marks.items()):

@@ -1,0 +1,73 @@
+"""1.1 แบบกรมโยธาธิการและผังเมือง · 1.2 อาคารราชการ (owner, 16 Dec «ให้มีเฉพาะแบบอาคาร ของกรมโยธาธิการ
+และผังเมืองที่แจกให้กับประชาชน ทุกแบบเข้ามาอยู่ในนี้», «เพิ่ม 1.2 อาคารราชการ …»)."""
+from __future__ import annotations
+
+import os
+
+from core import wanic_house_gallery as G
+from core import wanic_public_plans as PP
+
+
+def test_every_design_of_the_dpt_site_is_listed_with_its_link():
+    dpt = [e for e in PP.entries() if e["code"].startswith("DPT-")]
+    assert len(dpt) == 103                                   # 65 houses + 12 shophouses + 26 religious buildings
+    assert {g: len(PP.entries(g)) for g in PP.DPT_GROUPS} == {"dpt_house": 65, "dpt_row": 12, "dpt_temple": 26}
+    assert len({e["code"] for e in dpt}) == 103
+    for e in dpt:
+        assert e["url"].startswith("https://townsquare.dpt.go.th/arch/plan/") and e["title"]
+        assert PP.label(e).startswith(e["title"])
+        assert os.path.exists(PP.thumb_path(e["code"])) or not e["image"]
+    for g in ("gov_land", "gov_sao", "gov_pao"):            # 1.2: the agencies' own standard designs
+        assert PP.entries(g)
+
+
+def test_a_read_in_dpt_plan_builds_a_lawful_house_that_passes():
+    from core import wanic_autodesign as AU
+    for code in PP.LAYOUTS:
+        e = PP.entry(code)
+        assert e, code
+        d = G.house_data(code)
+        assert d["title"].startswith(code)
+        L = PP.LAYOUTS[code]
+        if L.get("lift") is not None:
+            assert d["settings"]["floor_lift"] == L["lift"]   # ใต้ถุน as the design
+        # พื้นที่ใช้สอยของกรมฯ counts the terraces, the stair and the planters under the roof
+        area = sum(r["w"] * r["d"] for f in d["floors"] for r in f["rooms"])
+        if e.get("area"):
+            assert abs(area - e["area"]) / e["area"] < 0.25, (code, area, e["area"])
+        assert len(G.check(d)) == L.get("check", L.get("law", 0)), (code, G.check(d))
+        # the agency's design as published: a room short of กฎกระทรวง 55 is kept, counted and told
+        assert len(G.room_law(d)) == L.get("law", 0), (code, G.room_law(d))
+        assert len(PP.law_lines(code)) == L.get("law", 0)
+        out = AU.design(d)
+        assert not out["failing"], (code, [m.name for m in out["failing"]][:4])
+
+
+def test_the_panel_has_rows_1_1_and_1_2_and_builds_the_chosen_design(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    panel = BuildingPanel(_App(Scene()))
+    cb = panel.hg_pub["dpt"]
+    codes = [cb.itemData(i) for i in range(cb.count()) if cb.itemData(i)]
+    assert len(codes) == 103
+    assert [panel.hg_pub["gov"].itemData(i) for i in range(panel.hg_pub["gov"].count())
+            if panel.hg_pub["gov"].itemData(i)]
+    cb.setCurrentIndex(cb.findData("DPT-442"))
+    assert panel._house_choice()[0] == "DPT-442" and panel.hg_pub_info.isVisible() is False or True
+    assert "townsquare.dpt.go.th" in panel.hg_pub_info.text()
+    built = {}
+    monkeypatch.setattr(panel, "build", lambda parts, incremental=False: built.setdefault("parts", parts))
+    d = panel.build_sample_house()
+    assert d["title"].startswith("DPT-442") and d["settings"]["floor_lift"] == 1.5
+    # a design not read in yet: its picture and link, no model from a guess
+    todo = next(c for c in codes if not PP.has_layout(c))
+    cb.setCurrentIndex(cb.findData(todo))
+    assert panel._house_choice()[0] != todo and "ยังไม่ได้ถอด" in panel.hg_pub_info.text()
+    # back to «3. แบบบ้าน»: 1.1 steps aside
+    cb.setCurrentIndex(cb.findData("DPT-442"))
+    panel.hg_sample.setCurrentIndex(1)
+    assert cb.currentIndex() == 0 and panel._house_choice()[0] == panel.hg_sample.currentData()

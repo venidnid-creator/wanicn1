@@ -99,6 +99,9 @@ def test_spread_footings_or_piles_both_designed_to_pass():
         assert len(pts) == int(v["piles"])
         assert all(abs(x) <= v["w"] / 2 and abs(y) <= v["l"] / 2 for x, y in pts)
     d["foundation"] = "spread"
+    # 16 Dec: with the columns' own weight added the 5 t/m² soil left the middle pair 0.00 m apart (a combined
+    # footing 10.25 m long — not real); spread footings need firmer soil here, the site value the user enters
+    d.setdefault("calc", {})["soil"] = 7.0
     out = AU.design(d)
     feet = {k: v for k, v in B.library_of(d).items() if v["kind"] == "footing"}
     assert not out["failing"] and all(int(v.get("piles") or 0) == 0 for v in feet.values())

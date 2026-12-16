@@ -1030,10 +1030,20 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
         extra.append(f"เฉือนทะลุรอบหัวเข็ม (ACI 11.12.2.1): Vu = {pp_['Vu']:,.0f} ≤ φVc = {pp_['Vc']:,.0f} กก. "
                      f"(b0 {pp_['b0'] * 100:.0f} ซม. αs {pp_['alpha']})"
                      + ("" if pp_["r"] <= 1 + 1e-9 else " — ไม่ผ่าน เพิ่มความหนาฐาน"))
-    r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 and n > 1 else 0.0,
-            need / nbar if nbar else 9.9, bd["r"], r_t, r_sc, r_e, pp_["r"], r_ax)
+    r_d = B.PILE_CAP_D_MIN / d
+    extra.append(f"ความลึกเหนือเหล็กล่าง d = {d * 100:.1f} ซม. {'≥' if r_d <= 1 + 1e-9 else '<'} "
+                 f"{B.PILE_CAP_D_MIN * 100:.0f} ซม. (ฐานรากบนเสาเข็ม ACI 318 ข้อ 13.4.2.1)"
+                 + ("" if r_d <= 1 + 1e-9 else " — ไม่ผ่าน เพิ่มความหนาฐาน"))
+    named = {"เฉือนทางเดียว": V1 / Vc1 if Vc1 else 9.9, "เฉือนทะลุรอบตอม่อ": V2 / Vc2 if Vc2 and n > 1 else 0.0,
+             "เหล็กตะแกรง": need / nbar if nbar else 9.9, "แรงยึดเหนี่ยว": bd["r"],
+             f"ความหนาฐาน ≥ {t_min * 100:.0f} ซม.": r_t, "ฐานแบบเสาสั้น": r_sc, "คอนกรีตหุ้มขอบเข็ม": r_e,
+             "เฉือนทะลุรอบหัวเข็ม": pp_["r"], "เหล็กตะแกรงสองทิศ": r_ax,
+             f"ความลึก d ≥ {B.PILE_CAP_D_MIN * 100:.0f} ซม.": r_d}
+    gov = max(named, key=named.get)
+    r = named[gov]
     return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
-            "bar": bar, "d": d, "r": r, "bond": bd, "extra": extra, "r_t": r_t, "Pp": Pp, "pile_punch": pp_}
+            "bar": bar, "d": d, "r": r, "bond": bd, "extra": extra, "r_t": r_t, "Pp": Pp, "pile_punch": pp_,
+            "gov": gov}
 
 
 # ACI 318-19 13.3.1.2 (วสท. ฐานราก): the depth of a footing on soil above its bottom bars at least 150 mm
@@ -1154,10 +1164,13 @@ def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b:
         need_y = math.ceil(As_y / bar.area) if math.isfinite(As_y) else 999
         nbar_y = R.mesh_count(max(w, l), bar.s)
         r_y = need_y / nbar_y if nbar_y else 9.9
-    r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 else (0.0 if V2 <= 0 else 9.9),
-            need / nbar if nbar else 9.9, bd["r"], r_y, D_MIN_SOIL / d)
+    named = {"เฉือนทางเดียว": V1 / Vc1 if Vc1 else 9.9,
+             "เฉือนทะลุ": V2 / Vc2 if Vc2 else (0.0 if V2 <= 0 else 9.9),
+             "เหล็กตะแกรง": need / nbar if nbar else 9.9, "แรงยึดเหนี่ยว": bd["r"], "เหล็กตะแกรงด้านสั้น": r_y,
+             f"ความลึก d ≥ {D_MIN_SOIL * 100:.0f} ซม.": D_MIN_SOIL / d}
+    gov = max(named, key=named.get)
     return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
-            "bar": bar, "d": d, "r": r, "bond": bd}
+            "bar": bar, "d": d, "r": named[gov], "bond": bd, "gov": gov}
 
 
 def bond(bar, b_: dict, fc: float, V: float, d: float, n: int, avail: float) -> dict:
@@ -2620,9 +2633,17 @@ def _analyse(data) -> dict:
                 kk_ = (f_, round(rm_["x"], 3), round(rm_["y"], 3))
                 wall_slab_key[kk_] = wall_slab_key.get(kk_, 0.0) + add_
                 break
+    voids = B.holes_by_floor(E)
     for sl in E["slabs"]:
         spc = lib.get(sl["mark"], {})
         rm = sl["room"]
+        # the stair well (ช่องบันได): no slab is cast there — the model, the BOQ and the drawings leave it
+        # open, and so does the calc (16 Dec review: the pool villa's floor 2 had «S2 บันได 2.00×3.00»)
+        a_rm = float(rm["w"]) * float(rm["d"])
+        if a_rm > 0 and B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
+                                    voids.get(sl.get("floor", 0)) or []) >= 0.9 * a_rm:
+            slab_q[id(rm)] = (0.0, 0.0, 0.0)                  # nothing on the beams round it but the stair
+            continue
         ll_rm, ll_why = room_live(b_, rm)
         if B.is_precast(spc):
             # precast planks (ข12): one way between two beams, checked against the supplier's
@@ -2852,6 +2873,8 @@ def _analyse(data) -> dict:
     stump_h = max((abs(float(st_["z1"]) - float(st_["z0"])) for st_ in E["stumps"]), default=1.0)
     col_lv: dict = {}
     col_live: dict = {}                              # the factored live part, per column and level
+    col_src: dict = {}                               # (column, level) → [what each beam hands it] (the book)
+    slab_mark_of = {id(sl_["room"]): sl_["mark"] for sl_ in E["slabs"]}
     for key, segs in runs:
         level, mark, axis, c = key
         segs.sort(key=lambda e: min(e["p0"][0], e["p1"][0]) if axis == "x" else min(e["p0"][1], e["p1"][1]))
@@ -2867,6 +2890,10 @@ def _analyse(data) -> dict:
             # moment-equivalent load, 15 % more than the building weighs (33 % on a triangle)
             dv = dv_d = dv_l = 0.0
             slab_U = []                                  # panels over part of the span (free beams)
+            # where the load of this span comes from (service, kg/m of beam as it reaches the supports) —
+            # the book's step-by-step load path (owner, 16 Dec «แต่ละจุดที่ส่งถ่ายน้ำหนักให้เขียนขั้น …
+            # พื้น 1 ทาง 2 ทาง พาดที่คานชุดไหนก็ให้บวกน้ำหนักรวมกับคานไปด้วย»)
+            src = [(f"น้ำหนักคาน {mark} {bw * 100:.0f}×{h * 100:.0f} ซม.", bw * h * conc)]
             # slabs either side (the floor this beam carries: the floor above its level)
             fl = level
             for rm in rooms_by_level.get(fl, []) if not e.get("roof") else []:
@@ -2886,7 +2913,11 @@ def _analyse(data) -> dict:
                         m_ = S_ / Lr
                         par_ = (axis == "x" and rm["w"] >= rm["d"]) or (axis == "y" and rm["d"] > rm["w"])
                         cf_ = S_ / 3.0 if not par_ else S_ / 6.0 * (3 - m_ * m_)
+                        if m_ < 0.5 and par_:
+                            cf_ = S_ / 2.0                 # พื้นทางเดียว: half the short span onto each long beam
                         slab_U.append((pa - lo, pb - lo, q * cf_, qd * cf_, ql * cf_))
+                        src.append((f"พื้น {slab_mark_of.get(id(rm['_parent']), '')} {rm.get('name', '')} "
+                                    f"(ช่วง {pb - pa:.2f} ม.)", (qd + ql) * cf_ * (pb - pa) / max(L, 1e-6)))
                     continue
                 if not (on and along):
                     continue
@@ -2898,11 +2929,22 @@ def _analyse(data) -> dict:
                 parallel_long = (axis == "x" and rm["w"] >= rm["d"]) or (axis == "y" and rm["d"] > rm["w"])
                 coef = S_ / 3.0 if not parallel_long else S_ / 6.0 * (3 - m_ * m_)
                 coef_v = S_ / 4.0 if not parallel_long else S_ / 4.0 * (2 - m_)
+                if m_ < 0.5 and parallel_long:
+                    # พื้นทางเดียว (S/L < 0.5, วสท. / ACI): the slab spans the short way — each long beam takes
+                    # half of it, wS/2 (was the two-way share S/4·(2 − m), ~16 % short); the short beams keep
+                    # their two-way share as well — the safe side
+                    coef = coef_v = S_ / 2.0
                 if id(rm.get("_parent", rm)) in pc_dir:   # planks: half the span onto each supporting beam
                     d_ = pc_dir[id(rm.get("_parent", rm))]
                     coef = (rm["w"] / 2.0 if axis == "y" else 0.0) if d_ == "x" else \
                         (rm["d"] / 2.0 if axis == "x" else 0.0)
                     coef_v = coef
+                if qd + ql > 0:
+                    way_ = "พื้นสำเร็จรูป" if id(rm.get("_parent", rm)) in pc_dir else \
+                        "พื้นทางเดียว" if m_ < 0.5 else "พื้นสองทาง"
+                    src.append((f"พื้น {slab_mark_of.get(id(rm.get('_parent', rm)), '')} {rm.get('name', '')} "
+                                f"{float(rm['w']):.2f}×{float(rm['d']):.2f} ม. ({way_} "
+                                f"{qd + ql:,.0f} กก./ตร.ม.)", (qd + ql) * coef_v))
                 w += q * coef
                 w_dl += qd * coef
                 w_ll += ql * coef
@@ -2934,6 +2976,7 @@ def _analyse(data) -> dict:
                     w_dl += ww
                 else:
                     wall_U.append((a2 - lo_e, b3 - lo_e, ww))
+                src.append((f"ผนังก่อบนคาน ยาว {b3 - a2:.2f} ม.", ww * (b3 - a2) / max(L, 1e-6)))
             # the roof on the top ring beams — by the plan area each beam carries (the same 45°
             # split as a slab panel: w·S/3 for the moments, w·S/4 for the reactions), the eaves'
             # overhang on the outer beams only (9 Dec review: every ring beam got an eave strip,
@@ -2968,17 +3011,20 @@ def _analyse(data) -> dict:
                     w += qr * coef
                     w_dl += qrd * coef
                     w_ll += qrl * coef
+                    src.append((f"หลังคา (โครงหลังคา + วัสดุมุง {qrd + qrl:,.0f} กก./ตร.ม.)", (qrd + qrl) * coef_v))
                     dv += qr * (coef_v - coef)
                     dv_d += qrd * (coef_v - coef)
                     dv_l += qrl * (coef_v - coef)
                 if sides == 1:                                   # an outer beam: the eaves too
                     ov = float(s["overhang"])
+                    src.append((f"ชายคายื่น {ov:.2f} ม.", (qrd + qrl) * ov))
                     w += qr * ov
                     w_dl += qrd * ov
                     w_ll += qrl * ov
             lo_, hi_ = _along(e, axis)
             sp_ = Span(L, w, wd=w_dl, wl=w_ll)
             sp_.dv, sp_.dv_d, sp_.dv_l = dv, dv_d, dv_l
+            sp_.src = src
             for a2, b3, ww in wall_U:                    # a wall over part of the span
                 sp_.U.append((a2, b3, D_ * ww))
                 sp_.Ud.append((a2, b3, ww))
@@ -2997,11 +3043,15 @@ def _analyse(data) -> dict:
                 a_, b2_ = sorted((float(q.get("a", 0)), float(q.get("b", q.get("a", 0)))))
                 if "P" in q and b2_ - a_ < 1e-9:
                     if lo_ - 1e-9 <= a_ < hi_ - 1e-9 or (abs(a_ - hi_) < 1e-9 and e is segs[-1]):
+                        sp_.src.append((f"น้ำหนักเพิ่ม (จุด) {imp * float(q['P']):,.0f} กก.",
+                                        imp * float(q["P"]) / max(L, 1e-6)))
                         sp_.P.append((a_ - lo_, fac * imp * float(q["P"])))
                         (sp_.Pd if fac == D_ else sp_.Pl).append((a_ - lo_, imp * float(q["P"])))
                 elif "w" in q:
                     ca, cb_ = max(a_, lo_), min(b2_, hi_)
                     if cb_ - ca > 1e-6:
+                        sp_.src.append((f"น้ำหนักเพิ่ม {imp * float(q['w']):,.0f} กก./ม. ยาว {cb_ - ca:.2f} ม.",
+                                        imp * float(q["w"]) * (cb_ - ca) / max(L, 1e-6)))
                         sp_.U.append((ca - lo_, cb_ - lo_, fac * imp * float(q["w"])))
                         (sp_.Ud if fac == D_ else sp_.Ul).append((ca - lo_, cb_ - lo_, imp * float(q["w"])))
             spans.append(sp_)
@@ -3132,11 +3182,23 @@ def _analyse(data) -> dict:
         res.reactions_v = list(res_v.reactions)
         ll_reac = (load_cases(spans_v, D_, L_) or {}).get("LL")
         ll_reac = list(ll_reac.reactions) if ll_reac is not None else [0.0] * len(res_v.reactions)
-        for p, Rv, RL in zip(pts, res_v.reactions, ll_reac + [0.0] * len(res_v.reactions)):
+        dl_reac = (load_cases(spans_v, D_, L_) or {}).get("DL")
+        dl_reac = list(dl_reac.reactions) if dl_reac is not None else None
+        for j_, (p, Rv, RL) in enumerate(zip(pts, res_v.reactions, ll_reac + [0.0] * len(res_v.reactions))):
             k_ = (round(p[0], 3), round(p[1], 3))
             col_load[k_] = col_load.get(k_, 0.0) + Rv
             col_lv[(k_, level)] = col_lv.get((k_, level), 0.0) + Rv
             col_live[(k_, level)] = col_live.get((k_, level), 0.0) + L_ * RL
+            # the spans that rest on this support and what loads them (service)
+            pv_ = p[0] if axis == "x" else p[1]
+            near_ = []
+            for e_, sp2 in zip(segs, spans):
+                a3, b4 = _along(e_, axis)
+                if abs(a3 - pv_) < 1e-6 or abs(b4 - pv_) < 1e-6:
+                    near_.append((a3, b4, getattr(sp2, "src", [])))
+            Rs_ = (dl_reac[j_] + RL) if dl_reac is not None and j_ < len(dl_reac) else Rv / ((D_ + L_) / 2.0)
+            col_src.setdefault((k_, level), []).append({"beam": name, "mark": mark, "R": Rv, "Rs": Rs_,
+                                                        "spans": near_})
         # the frame: the beam line again with the columns above and below each support as rotational
         # springs (QuickDesign «MD», moment distribution with Kc) — what each column really takes from
         # the beams under gravity, exterior and interior (unequal spans, unequal loads); the beam is still
@@ -3236,6 +3298,9 @@ def _analyse(data) -> dict:
             for k_ in corners:
                 col_load[k_] = col_load.get(k_, 0.0) + net / 4
                 col_lv[(k_, up)] = col_lv.get((k_, up), 0.0) + net / 4
+                col_src.setdefault((k_, up), []).append({"beam": "บันได (น้ำหนักบันไดลงมุมช่องบันได)", "mark": "",
+                                                         "R": net / 4, "Rs": net / 4 / ((D_ + L_) / 2.0),
+                                                         "spans": []})
     except Exception:                                # noqa: BLE001 - never stops the rest
         stairs_pre = []
     # กฎกระทรวง 2566 ข้อ 13: the live load each level hands a column, cut by the level's place
@@ -3246,6 +3311,19 @@ def _analyse(data) -> dict:
         if not red_on:
             return 0.0
         return sum(v * ll_reduction(n - lv) for (kk, lv), v in col_live.items() if kk == k_ and lv >= from_level)
+    # the weight of the columns themselves (16 Dec «ดูให้ละเอียดตามมาตรฐาน»): every column at the point from
+    # storey f up, each its own section and its own height — was this column's section × floor_h × storeys
+    # (an upper CU1 20×20 weighed as a C1 25×25, a 1.60 m stump as a 3.00 m storey ×2)
+    own_by = {}
+    for c_ in E["columns"]:
+        k_ = (round(c_["x"], 3), round(c_["y"], 3))
+        sp_ = lib.get(c_["mark"], {})
+        own_by.setdefault(k_, []).append((int(c_.get("floor", 0)), float(sp_.get("b", 0.2)) * float(sp_.get("h", 0.2))
+                                          * conc * abs(float(c_["z1"]) - float(c_["z0"]))))
+
+    def own_above(k_, f):
+        """Service kg of the columns at k_ from storey f up (f = −1: the columns only, the stump apart)."""
+        return sum(w for ff, w in own_by.get(k_, ()) if ff >= max(f, 0))
     # -- columns: everything above, per column line (the ground floor's carries it all)
     cols_out = []
     for c_ in E["columns"]:
@@ -3254,8 +3332,7 @@ def _analyse(data) -> dict:
         k_ = (round(c_["x"], 3), round(c_["y"], 3))
         spec = lib.get(c_["mark"], {})
         cut = ll_cut(k_)
-        Pu = col_load.get(k_, 0.0) - cut + D_ * float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * \
-            conc * float(s["floor_h"]) * n
+        Pu = col_load.get(k_, 0.0) - cut + D_ * own_above(k_, 0)
         cap = column_capacity(spec, b_, fc)
         hh = max(float(spec.get("b", 0.2)), float(spec.get("h", 0.2)))
         Mu = max(Pu * (0.015 + 0.03 * hh), colM(k_, 0)[0])      # e_min = 15 mm + 0.03 h
@@ -3303,8 +3380,7 @@ def _analyse(data) -> dict:
         if ground is not None and lib.get(ground["mark"], {}) == spec:
             continue
         cut = ll_cut(k_, f + 1)
-        Pu = sum(v for (kk, lv), v in col_lv.items() if kk == k_ and lv >= f + 1) - cut + \
-            D_ * float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * float(s["floor_h"]) * max(1, n - f)
+        Pu = sum(v for (kk, lv), v in col_lv.items() if kk == k_ and lv >= f + 1) - cut + D_ * own_above(k_, f)
         hh = max(float(spec.get("b", 0.2)), float(spec.get("h", 0.2)))
         Mu = max(Pu * (0.015 + 0.03 * hh), colM(k_, f)[0])
         Lu = max(float(s["floor_h"]) - float(lib.get("B1", {}).get("h", 0.4)), 0.5)
@@ -3434,6 +3510,10 @@ def _analyse(data) -> dict:
                                "combined": bool(f.get("nodes"))}
         if fs_ is not None:                          # the footing slab: shear, punching, the mesh
             m_ = out[-1]
+            if fs_["r"] > m_.ratio + 1e-9 and fs_.get("gov"):
+                # the row shows the load on the soil / the piles; say which check of the slab governs
+                # (16 Dec review: F1 3.43 t on an 8 t pile read 90 % — its thickness rule)
+                m_.capacity = f"{m_.capacity} · ควบคุมโดยแผ่นฐาน: {fs_['gov']} ({fs_['r'] * 100:.0f} %)"
             m_.strength = max(m_.ratio, fs_["r"])
             m_.ratio = m_.strength
             m_.note = (m_.note + " · " if m_.note else "") + (
@@ -3504,8 +3584,9 @@ def _analyse(data) -> dict:
         spec = lib.get(c_["mark"], {})
         f = -1 if c_ in E["stumps"] else int(c_.get("floor", 0))
         P = sum(v for (kk, lv), v in col_lv.items() if kk == k_ and lv >= f + 1) - ll_cut(k_, f + 1)
-        P += float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * float(s["floor_h"]) * \
-            max(1, n - max(f, 0)) * D_
+        P += own_above(k_, f) * D_
+        if f < 0:                                     # the stump's own weight on top of the columns over it
+            P += float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * abs(float(c_["z1"]) - float(c_["z0"])) * D_
         # the card's verdict is the members' own check (9 Dec «แก้ทั้ง 2 ข้อ»): P with the moment
         # from the beams and the long-column effect — WSD fa/Fa + fb/Fb, SDM the P-M diagram
         H_ = abs(float(c_["z1"]) - float(c_["z0"]))
@@ -3587,7 +3668,7 @@ def _analyse(data) -> dict:
             except (AttributeError, TypeError):
                 pass
     return {"members": out, "basis": b_, "col_frame": col_frame, "beams": beams_out, "beam_runs": beam_runs, "columns": cols_out, "cards": cards,
-            "wall_on_slab": wall_slab_key,
+            "wall_on_slab": wall_slab_key, "col_src": col_src,
             "stairs": stairs,
             "levels": levels}
 

@@ -271,9 +271,49 @@ def design_footings(data, res) -> list:
         m = marks[next(v for v in sizes if v >= s - 1e-9)]
         counts[m] = counts.get(m, 0) + 1
     cf_lines = _combine(data, need, sizes, marks, loads, D_, b_, base, counts)
+    tight = footing_clashes(data, need, marks, sizes)
+    if tight:
+        what = "; ".join(tight[:3]) + (f" และอีก {len(tight) - 3} คู่" if len(tight) > 3 else "")
+        if str((data or {}).get("foundation") or "auto") == "auto":
+            # the owner (16 Dec): «การขยายฐานรากต้องไม่ชนกัน หากชนกัน หรือชิดกันมาก ให้ใช้เสาเข็มแทน»
+            data["foundation_auto"] = "pile"
+            data["combined_footings"] = []
+            data["library"] = {k: v for k, v in data["library"].items()
+                               if not (k.startswith("CF") and k[2:].isdigit())}
+            return [f"F (ฐานราก): ขยายฐานรากแผ่แล้วชนหรือชิดกันเกินไป (เว้นไม่ถึง {B.CROWD_GAP:.2f} ม.: {what}) — "
+                    "ใช้ฐานรากบนเสาเข็มแทน"] + design_pile_footings(data, res)
+        cf_lines.append(f"F (ฐานราก): ฐานรากแผ่ชนหรือชิดกันเกินไป ({what}) — เลือกฐานแผ่ไว้ "
+                        "ควรเปลี่ยนเป็นฐานรากบนเสาเข็ม")
     return [f"{m} (ขั้น 2 ฐานราก): กว้าง {side:.2f} × ยาว {side:.2f} ม. หนา {new_lib[m]['t']:.2f} ม. · {counts.get(m, 0)} ฐาน "
             f"(ดินรับ {b_['soil']:g} ตัน/ตร.ม.)" for side, m in sorted((s, m) for s, m in marks.items())
             if counts.get(m)] + cf_lines
+
+
+def footing_clashes(data, need, marks, sizes) -> list:
+    """The footings as laid after the sizing and the combining — each single square footing on its column,
+    each combined one (``data["combined_footings"]``) its w × l round its centre — the pairs whose clear
+    distance is under ``B.CROWD_GAP`` in both directions (they touch, overlap or crowd). Returns words."""
+    from core import wanic_building as B
+    lib = data.get("library") or {}
+    rects = []
+    inside = set()
+    for cf in data.get("combined_footings") or []:
+        sp = lib.get(cf["mark"]) or {}
+        rects.append((cf["mark"], float(cf["cx"]), float(cf["cy"]), float(sp.get("w") or 0), float(sp.get("l") or 0)))
+        inside |= {(round(n_[0], 3), round(n_[1], 3)) for n_ in cf["nodes"]}
+    for (x, y), (s_, _t) in need.items():
+        if (round(x, 3), round(y, 3)) in inside:
+            continue
+        side = next(v for v in sizes if v >= s_ - 1e-9)
+        rects.append((marks[side], float(x), float(y), side, side))
+    out = []
+    for i, (ma, xa, ya, wa, la) in enumerate(rects):
+        for mb, xb, yb, wb, lb in rects[i + 1:]:
+            gx = abs(xa - xb) - (wa + wb) / 2
+            gy = abs(ya - yb) - (la + lb) / 2
+            if gx < B.CROWD_GAP - 1e-6 and gy < B.CROWD_GAP - 1e-6:
+                out.append(f"{ma} ({xa:.2f}, {ya:.2f}) กับ {mb} ({xb:.2f}, {yb:.2f}) ห่าง {max(gx, gy, 0.0):.2f} ม.")
+    return out
 
 
 FOOTING_SPARE_BARS = 2          # the owner (30 Nov): «ต้องการ 19 เส้น … เพิ่มอีก 2 เส้น เป็น 21 เส้น ทุกฐาน»
@@ -388,6 +428,13 @@ def _combine(data, need, sizes, marks, loads, D_, b_, base, counts) -> list:
                       sq[a], sq[b2], max([t_ for k_, (_s, t_) in need.items()
                                             if (round(k_[0], 3), round(k_[1], 3)) in (a, b2)] + [0.30]),
                       b_max=b_max, depth=float(base.get("depth") or 1.5))
+        if max(r["w"], r["l"]) > C._SIZE_RANGE["footing"]["l"][1] + 1e-9:
+            # longer than a footing can be (16 Dec: a 3.70 × 10.25 m CF under columns 4 m apart was reset to
+            # 1.00 m by the input check and failed) — no combined footing: the singles stay and the clash
+            # rule below puts the house on piles (auto) or warns (spread chosen)
+            notes.append(f"ฐานรากร่วมเสา ({a[0]:.2f}, {a[1]:.2f}) + ({b2[0]:.2f}, {b2[1]:.2f}) ต้องยาว "
+                         f"{max(r['w'], r['l']):.2f} ม. เกินจริง — ไม่ใช้ฐานรากร่วม ควรใช้ฐานรากบนเสาเข็ม")
+            continue
         key = (r["w"], r["l"], r["t"], r["bars"], r["bars_y"], r["top"]) if r["along_x"] else \
             (r["l"], r["w"], r["t"], r["bars_y"], r["bars"], r["top"])
         mark = kinds.setdefault(key, f"CF{len(kinds) + 1}")

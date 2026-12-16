@@ -97,3 +97,64 @@ def test_lean_to_room_is_clear_to_the_board_underside():
     d["settings"]["roof"] = "gable"
     E = B.elements(d)
     assert D.ceiling_under(E, k) == B.ceiling_z(E, k)
+
+
+def _crowded():
+    """Columns 1.20 m and 1.50 m apart at one corner (the owner's บ้านญี่ปุ่น grid 4.5 / 5.7, 0 / 1.5): the
+    single footings grown for the load touch two others — no pair can be combined."""
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [
+        dict(id="a", name="ห้องนอน", x=0, y=0, w=4.5, d=1.5), dict(id="b", name="ห้องน้ำ", x=4.5, y=0, w=1.2, d=1.5),
+        dict(id="c", name="ห้องนอน", x=5.7, y=0, w=3.5, d=1.5), dict(id="e", name="ห้องนั่งเล่น", x=0, y=1.5, w=9.2, d=4)]
+    d.setdefault("calc", {})["soil"] = 10.0
+    return d
+
+
+def test_footing_clashes_finds_touching_footings():
+    need = {(0.0, 0.0): (1.0, 0.3), (1.2, 0.0): (1.0, 0.3), (5.0, 0.0): (1.0, 0.3)}
+    out = AU.footing_clashes({"library": {}}, need, {1.0: "F1"}, [1.0])
+    assert len(out) == 1 and "ห่าง 0.20 ม." in out[0]
+
+
+def test_crowded_spread_footings_go_on_piles():
+    # the owner, 16 Dec: «การขยายฐานรากต้องไม่ชนกัน หากชนกัน หรือชิดกันมาก ให้ใช้เสาเข็มแทน»
+    d = _crowded()
+    out = AU.design(d)
+    assert B.foundation_mode(d) == "pile", out["lines"][:5]
+    assert any("ใช้ฐานรากบนเสาเข็มแทน" in ln or "เสาเข็ม" in ln for ln in out["lines"] if ln.startswith("F"))
+    assert not out["failing"], [(m.name, m.ratio) for m in out["failing"]]
+    forced = _crowded()
+    forced["foundation"] = "spread"                     # the user's own choice stays, with the warning
+    out = AU.design(forced)
+    assert B.foundation_mode(forced) == "spread"
+    tight = [ln for ln in out["lines"] if "ชนหรือชิดกันเกินไป" in ln]
+    assert not tight or "ควรเปลี่ยนเป็นฐานรากบนเสาเข็ม" in tight[0]
+
+
+def test_pile_cap_deep_enough_over_its_bars():
+    """16 Dec review of the owner's 2-storey pool villa: F1 on one pile 0.40 m thick had d = 23.4 cm — a
+    cap on piles is at least 30 cm deep over its bottom bars (ACI 318 13.4.2.1), and the row says which
+    check of the cap governs."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    for n in (1, 2, 3, 4):
+        assert B.pile_cap_size(n, 0.18)["t"] >= 0.50 - 1e-9
+    b_ = C.basis({})
+    thin = {"w": 0.50, "l": 0.50, "t": 0.40, "piles": 1, "bars": "DB16@0.115"}
+    r = C.footing_struct(thin, 9859.0, 0.25, b_, 240.0, 0.18)
+    assert r["d"] < 0.30 and r["r"] > 1.0 and "ความลึก d" in r["gov"]
+    ok = dict(thin, t=0.50)
+    assert C.footing_struct(ok, 9859.0, 0.25, b_, 240.0, 0.18)["d"] >= 0.30 - 1e-9
+
+
+def test_no_slab_designed_in_the_stair_well():
+    """The calc leaves the stair well open like the model and the BOQ (16 Dec review: «S2 บันได 2.00×3.00»
+    on floor 2)."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_house_gallery as G
+    d = G.house_data("WANICNSURVEY-GABLE-2-086")
+    assert B.holes_by_floor(B.elements(d)).get(1)
+    ms = C.analyse(d)
+    ms = ms if isinstance(ms, list) else ms.get("members", ms)
+    assert sum(1 for m in ms if m.group == "slab" and "บันได" in m.name) == 1     # the ground slab only

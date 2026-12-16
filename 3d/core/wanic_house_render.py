@@ -63,8 +63,14 @@ def _kind_color(kind, pal, area):
     return pal["concrete"]
 
 
-def _faces(groups, s, style):
-    """[(points (n,3) array, holes [arrays], rgb)] of every visible face of the model."""
+#: what a cut-away picture shows inside the house besides (owner, 16 Dec «รูปตัด… ให้สวยๆ»)
+INSIDE = {"fixture", "furniture", "stair", "stair_finish", "stair_rail", "slab", "beam"}
+
+
+def _faces(groups, s, style, inside=False):
+    """[(points (n,3) array, holes [arrays], rgb)] of every visible face of the model (``inside``: the
+    fittings, furniture, stairs and floors too — the cut-away picture)."""
+    hidden = HIDDEN - INSIDE if inside else HIDDEN
     from core.group import world_mesh
     from core import wanic_catalog as CAT
     from core import wanic_house_gallery as G
@@ -77,7 +83,7 @@ def _faces(groups, s, style):
     def walk(g, kind=None):
         e = (g.ext or {}).get("wanic_building") if isinstance(getattr(g, "ext", None), dict) else None
         k = (e or {}).get("kind") or kind
-        if k in HIDDEN or getattr(g, "hidden", False):
+        if k in hidden or getattr(g, "hidden", False):
             return
         mesh = world_mesh(g) if g.mesh is not None else None
         own = (g.material or {}).get("color") if isinstance(g.material, dict) else None
@@ -94,6 +100,8 @@ def _faces(groups, s, style):
                 if k in ROOF_SKIN:                       # the tile colour of the style, not the sarking's
                     col = pal["tile"] if k != "cap" else tuple(ch * 0.85 for ch in pal["tile"])
                 if col is None and k in ("pool", "pool_equip", "carport"):   # their own colours, as the model
+                    col = (f.attrs or {}).get("color")
+                if col is None and inside and k in INSIDE:          # the fittings in their own colours
                     col = (f.attrs or {}).get("color")
                 col = col or own or _kind_color(k, pal, area)
                 out.append((pts, holes, tuple(col), n))
@@ -126,7 +134,7 @@ def build_groups(data):
     return groups, B.settings_of(d)
 
 
-def render(data, size=(640, 420), style=None, azimuth=-32.0, elevation=7.0, groups=None, heights=True):
+def render(data, size=(640, 420), style=None, azimuth=-32.0, elevation=7.0, groups=None, heights=True, cut=None):
     """The house of ``data`` as a picture: perspective from the front-left corner (azimuth from the front,
     degrees), the sun from the front-right; the lot in lawn with a gravel band and a walk to the porch."""
     from PySide6.QtCore import QPointF, QRectF, Qt
@@ -139,7 +147,11 @@ def render(data, size=(640, 420), style=None, azimuth=-32.0, elevation=7.0, grou
     else:
         from core import wanic_building as B
         s = B.settings_of(data)
-    faces = _faces(groups, s, style)
+    faces = _faces(groups, s, style, inside=bool(cut))
+    cut_lines = []
+    ztop = max((float(np.max(f[0][:, 2])) for f in faces), default=0.0)   # the ridge before the cut
+    if cut:                                         # the cut-away: the part on the eye's side taken off
+        faces, cut_lines = _cut_faces(faces, "xyz".index(cut["axis"]), float(cut["at"]), float(cut["keep"]))
     W, H = size
     img = QImage(W, H, QImage.Format_ARGB32)
     p = QPainter(img)
@@ -249,6 +261,11 @@ def render(data, size=(640, 420), style=None, azimuth=-32.0, elevation=7.0, grou
         p.setBrush(QColor(*rgb))
         p.setPen(edge)
         p.drawPath(path)
+    if cut_lines:                                   # the cut walls, floors and roof: dark and bold
+        p.setPen(QPen(QColor(38, 36, 34), max(1.6, W / 360.0)))
+        for a_, b_ in cut_lines:
+            xy, _z = proj(np.array([a_, b_]))
+            p.drawLine(QPointF(*xy[0]), QPointF(*xy[1]))
     # shrubs along the front (when the front is seen), a tree on each flank of the picture
     front_seen = d_[1] < -0.2
     for k, fx in enumerate(np.linspace(plan_lo[0] - 0.6, plan_hi[0] + 0.6, 7)):
@@ -281,9 +298,189 @@ def render(data, size=(640, 420), style=None, azimuth=-32.0, elevation=7.0, grou
         p.setPen(Qt.NoPen)
         p.drawEllipse(QPointF(tx2, ty2), r, r * 0.9)
     if heights:
-        _heights(p, proj, s, len(data.get("floors") or [1]), plan_lo, plan_hi, g0, hi[2], W, H)
+        _heights(p, proj, s, len(data.get("floors") or [1]), plan_lo, plan_hi, 0.0, max(ztop, hi[2]), W, H)   # ±0 the ground of the model, not the lowest face (a pool, a footing)
+    if cut and cut.get("title"):
+        from PySide6.QtGui import QFont
+        f = QFont("Tahoma")
+        f.setPixelSize(max(11, int(H / 18)))
+        f.setBold(True)
+        p.setFont(f)
+        tw = p.fontMetrics().horizontalAdvance(cut["title"]) + 16
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 215))
+        p.drawRoundedRect(QRectF(W - tw - 10, 8, tw, H / 18 + 12), 5, 5)
+        p.setPen(QColor(150, 30, 30))
+        p.drawText(QRectF(W - tw - 10, 8, tw, H / 18 + 12), Qt.AlignCenter, cut["title"])
     p.end()
     return img
+
+
+def _clip(pts, i, at, keep):
+    """``pts`` (n, 3) clipped to the half ``keep`` × (p[i] − at) ≥ 0 (Sutherland–Hodgman); None when nothing
+    is left."""
+    out = []
+    n = len(pts)
+    for j in range(n):
+        a, b = pts[j], pts[(j + 1) % n]
+        da, db = keep * (a[i] - at), keep * (b[i] - at)
+        if da >= -1e-9:
+            out.append(a)
+        if (da >= -1e-9) != (db >= -1e-9):
+            t = da / (da - db)
+            q = a + (b - a) * t
+            q[i] = at
+            out.append(q)
+    return np.array(out) if len(out) >= 3 else None
+
+
+def _cut_faces(faces, i, at, keep):
+    """The faces on the kept side of the plane p[i] = ``at``, those across it clipped; and the segments they
+    leave on the plane (the lines of the cut)."""
+    out, lines = [], []
+    for pts, holes, col, n in faces:
+        d = keep * (pts[:, i] - at)
+        if d.min() >= -1e-9:
+            out.append((pts, holes, col, n))
+            continue
+        if d.max() <= 1e-9:
+            continue
+        c = _clip(pts.copy(), i, at, keep)
+        if c is None:
+            continue
+        hs = [h_ for h_ in (_clip(h.copy(), i, at, keep) for h in holes) if h_ is not None]
+        out.append((c, hs, col, n))
+        on = np.abs(c[:, i] - at) < 1e-6
+        for j in range(len(c)):
+            if on[j] and on[(j + 1) % len(c)]:
+                lines.append((c[j], c[(j + 1) % len(c)]))
+    return out, lines
+
+
+def furnished(data):
+    """A copy of ``data`` with the bathrooms, bedrooms and kitchens fitted out as «สร้างบ้านทันที» does
+    (wanic_building panel's fill_standard_sets: CAT.bathroom_layout / CAT.furnish, clear of the doors)."""
+    import copy
+    from core import wanic_building as B
+    from core import wanic_catalog as CAT
+    d = copy.deepcopy(data)
+    st_ = B.settings_of(d)
+    n = 0
+    for f in d.get("floors") or []:
+        fx = f.setdefault("fixtures", [])
+        if fx:
+            continue
+        for rm in f.get("rooms") or []:
+            name = rm.get("name") or ""
+            x0, y0, w, dd = float(rm["x"]), float(rm["y"]), float(rm["w"]), float(rm["d"])
+            if any(x0 - 1e-6 <= float(s_.get("x", 1e9)) <= x0 + w + 1e-6 and
+                   y0 - 1e-6 <= float(s_.get("y", 1e9)) <= y0 + dd + 1e-6 for s_ in f.get("stairs") or []) \
+                    or not CAT.holds_fixtures(name):
+                continue
+            ops = []
+            for op in f.get("openings") or []:
+                ox, oy = float(op["x"]) - x0, float(op["y"]) - y0
+                if -0.06 <= ox <= w + 0.06 and -0.06 <= oy <= dd + 0.06 and \
+                        (abs(ox) < 0.06 or abs(ox - w) < 0.06 or abs(oy) < 0.06 or abs(oy - dd) < 0.06):
+                    ops.append((op.get("type", "door"), ox, oy, B.opening_size(op, st_)[0]))
+            if name.startswith("ห้องน้ำ"):
+                items = CAT.bathroom_layout(w, dd, ops=ops)
+            elif name.startswith(CAT.FURNISHED):
+                items = CAT.furnish(name, w, dd, ops)
+            else:
+                continue
+            for code, px, py, dir_ in items:
+                n += 1
+                fx.append({"id": f"cx{n}", "type": code, "x": round(x0 + px, 3), "y": round(y0 + py, 3),
+                           "dir": dir_})
+    return d
+
+
+CUT_V = 1                                           # the cut-away cache: raise when the cuts change
+CUT_TITLES = ("รูปตัด ก-ก (ผ่านห้องน้ำ)", "รูปตัด ข-ข")
+
+
+def section_cuts(data) -> list:
+    """The two cut-away pictures' cuts: [{"axis", "at", "keep", "title"}] — ก-ก through a bathroom across
+    the long side, ข-ข the other way through the middle (wanic_drawings.section_cuts); each keeps the
+    bigger part of the house, seen from the side taken away."""
+    from core import wanic_building as B
+    from core import wanic_drawings as D
+    E = B.elements(data)
+    rooms = E["floors"][0]["rooms"] if E["floors"] else []
+    if not rooms:
+        return []
+    cuts = [list(c) for c in D.section_cuts(E, 0)]
+    wet = [r for r in rooms if B.is_wet(r)]
+    if wet and cuts:                                 # ก-ก through the bathroom (the drawings may take the stair)
+        r = wet[0]
+        lo, hi = (float(r["x"]), float(r["x"]) + float(r["w"])) if cuts[0][0] == "x" else \
+            (float(r["y"]), float(r["y"]) + float(r["d"]))
+        cuts[0][1] = lo + (hi - lo) * 0.45
+    xs = [float(r["x"]) for r in rooms] + [float(r["x"]) + float(r["w"]) for r in rooms]
+    ys = [float(r["y"]) for r in rooms] + [float(r["y"]) + float(r["d"]) for r in rooms]
+    out = []
+    for (axis, at, _nm, _thr), title in zip(cuts, CUT_TITLES):
+        lo, hi = (min(xs), max(xs)) if axis == "x" else (min(ys), max(ys))
+        keep = 1.0 if hi - at >= at - lo else -1.0
+        # the cut just inside the near wall of the room it passes through: the whole room is seen to its
+        # far wall (a cut a hand's width off a wall showed only that wall)
+        span = [((float(r["x"]), float(r["x"]) + float(r["w"])) if axis == "x" else
+                 (float(r["y"]), float(r["y"]) + float(r["d"])), r) for r in rooms]
+        here = [sp for sp, r in span if sp[0] - 1e-6 <= at <= sp[1] + 1e-6
+                and (r in wet or title != CUT_TITLES[0] or not wet)]
+        if here:
+            pick = min if title == CUT_TITLES[0] else max    # ข-ข: the biggest room it crosses
+            a_, b_ = pick(here, key=lambda sp: sp[1] - sp[0])
+            if b_ - a_ < 1.6 and title != CUT_TITLES[0]:     # a corridor: look into the rooms beyond it
+                nxt = [sp for sp, _r in span if (sp[0] >= b_ - 1e-6 if keep > 0 else sp[1] <= a_ + 1e-6)
+                       and sp[1] - sp[0] >= 1.6]
+                if nxt:
+                    a_, b_ = (min(nxt) if keep > 0 else max(nxt, key=lambda sp: sp[1]))
+            at = a_ + 0.22 if keep > 0 else b_ - 0.22
+        out.append({"axis": axis, "at": float(at), "keep": keep, "title": title})
+    return out
+
+
+def _cut_view(cut):
+    """(azimuth, elevation) of the eye for ``cut``: on the side taken away, a little to the left, above."""
+    if cut["axis"] == "y":
+        az = -24.0 if cut["keep"] > 0 else 156.0
+    else:
+        az = -66.0 if cut["keep"] > 0 else 66.0
+    return az, 16.0
+
+
+def section_views(data, size=(480, 320), style=None):
+    """[(title, picture)] of the cut-away pictures (owner, 16 Dec «เพิ่มปุ่มรูปตัดอาคารให้ตัดผ่านห้องน้ำ…
+    อย่างน้อยให้เห็น 2 รูป … ให้สวยๆ แบบนี้ ไม่ใช่รูปตัดใน pdf»), the house furnished and built once."""
+    import copy
+    from core import wanic_building as B
+    d = furnished(data)
+    d2 = copy.deepcopy(d)
+    d2["settings"] = dict(d2.get("settings") or {}, **FAST)
+    groups, _n = B.build(d2, ("structure", "roof"))
+    out = []
+    for c in section_cuts(data):
+        az, el = _cut_view(c)
+        out.append((c["title"], render(d, size, style, azimuth=az, elevation=el, groups=groups, cut=c)))
+    return out
+
+
+def cached_sections(code, data, size=(480, 320)):
+    """The cut-away pictures from the cache, rendered and kept the first time."""
+    from PySide6.QtGui import QImage
+    key = cache_key(code, data, size)[:-4]
+    paths = [os.path.join(cache_dir(), f"{key}_cut{k}v{CUT_V}.png") for k in range(len(CUT_TITLES))]
+    imgs = [QImage(pth) if os.path.exists(pth) else None for pth in paths]
+    if all(i is not None and not i.isNull() for i in imgs):
+        return list(zip(CUT_TITLES, imgs))
+    got = section_views(data, size)
+    for pth, (_n, img) in zip(paths, got):
+        try:
+            img.save(pth)
+        except Exception:                               # noqa: BLE001 - no cache, still a picture
+            pass
+    return got
 
 
 def levels(settings, storeys, ridge):
@@ -394,7 +591,7 @@ def cache_dir() -> str:
 
 
 def cache_key(code, data, size) -> str:
-    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 3},
+    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 4},
                      sort_keys=True, ensure_ascii=False, default=str)
     return f"{code}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:12]}.png"
 
@@ -460,7 +657,11 @@ def _money(v) -> str:
 PRICE_NOTE = "ราคาค่าก่อสร้างขึ้นอยู่กับราคาวัสดุและค่าแรงแต่ละจังหวัด"
 
 
-def sheet(code, data, views_, plan, size=(1400, 990)):
+SHEET_VIEW = (1200, 760)                             # the sides of the sheet, rendered for it (sharp, not blown up)
+SHEET_K = 2                                         # the sheet painted at twice its size (owner, 16 Dec «ภาพชัด ๆ»)
+
+
+def sheet(code, data, views_, plan, size=(1400, 990), k=SHEET_K):
     """The house on one sheet like the owner's pictures (15 Dec): the front large, the other three sides, the
     plan, and the boxes — the code, the style and roof, the size, bedrooms and bathrooms, the area and the rough
     budget."""
@@ -469,11 +670,13 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
     from core import wanic_building as B
     from core import wanic_house_gallery as G
     W, H = size
-    img = QImage(W, H, QImage.Format_ARGB32)
+    img = QImage(int(W * k), int(H * k), QImage.Format_ARGB32)
+    img.setDevicePixelRatio(k)                       # painted in the sheet's units, k pixels each
     img.fill(QColor(250, 248, 242))
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
     p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.setRenderHint(QPainter.TextAntialiasing)
     m, gap = 24, 14
     top = H * 0.74
     pw = (W - 2 * m - gap) * 0.30
@@ -484,9 +687,10 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
     sw = (vw - 2 * gap) / 3
     rects = [big] + [QRectF(m + pw + gap + k * (sw + gap), big.bottom() + gap, sw, small_h) for k in range(3)]
     for (name, im), r in zip(views_, rects):
-        sc = im.scaled(int(r.width()), int(r.height()), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        sx, sy = (sc.width() - r.width()) / 2, (sc.height() - r.height()) / 2
-        p.drawImage(r, sc, QRectF(sx, sy, r.width(), r.height()))
+        sc = im.scaled(int(r.width() * k), int(r.height() * k), Qt.KeepAspectRatioByExpanding,
+                       Qt.SmoothTransformation)
+        sx, sy = (sc.width() - r.width() * k) / 2, (sc.height() - r.height() * k) / 2
+        p.drawImage(r, sc, QRectF(sx, sy, r.width() * k, r.height() * k))
         p.setPen(QPen(QColor(255, 255, 255), 3))
         p.setBrush(Qt.NoBrush)
         p.drawRect(r)
@@ -495,10 +699,10 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
         p.fillRect(QRectF(r.left() + 6, r.top() + 6, 90 if r is big else 70, 22), QColor(255, 255, 255, 200))
         p.drawText(QRectF(r.left() + 6, r.top() + 6, 90 if r is big else 70, 22), Qt.AlignCenter, name)
     pr = QRectF(m, m, pw, top - m - gap)
-    pl = plan.scaled(int(pr.width()), int(pr.height()), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    pl = plan.scaled(int(pr.width() * k), int(pr.height() * k), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    plw, plh = pl.width() / k, pl.height() / k
     p.fillRect(pr, QColor(236, 240, 228))
-    p.drawImage(QRectF(pr.left() + (pr.width() - pl.width()) / 2, pr.top() + (pr.height() - pl.height()) / 2,
-                       pl.width(), pl.height()), pl)
+    p.drawImage(QRectF(pr.left() + (pr.width() - plw) / 2, pr.top() + (pr.height() - plh) / 2, plw, plh), pl)
     sm = G.sample_of(code)
     sx = G.summary_of(sm)
     s = B.settings_of(data)
@@ -528,7 +732,7 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
             p.setPen(QColor(30, 90, 55))
             p.drawText(QRectF(r.left() + 6, r.top() + 106, r.width() - 12, 48),
                        Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, rate_text(data).replace(" ตาราง", "\nตาราง", 1))
-            p.setFont(QFont("Tahoma", 11))
+            p.setFont(QFont("Tahoma", 10))
             p.setPen(QColor(150, 40, 30))
             p.drawText(QRectF(r.left() + 10, r.top() + 156, r.width() - 20, r.height() - 162),
                        Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, PRICE_NOTE)
@@ -538,4 +742,5 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
     p.drawText(QRectF(m, H - m + 4, W - 2 * m, 18), Qt.AlignRight,
                "ไม่เกิน 2 ชั้น · ช่วงคานไม่ถึง 5 ม. · ไม่เป็นงานวิศวกรรมควบคุม (กฎกระทรวง พ.ศ. 2550) · WANICNSURVEY")
     p.end()
+    img.setDevicePixelRatio(1)                       # a plain picture of W·k × H·k pixels from here on
     return img

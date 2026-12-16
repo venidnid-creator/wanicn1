@@ -236,12 +236,12 @@ def _picks(members, groups, limit):
     return sorted(best.values(), key=lambda m: m.name)[:limit]
 
 
-def pages(bk, members, groups, title: str, tag: str, limit: int = 12) -> int:
-    """Two members a page; returns the pages written."""
+def pages(bk, members, groups, title: str, tag: str, limit: int = 12, first: int = 1) -> int:
+    """Two members a page; returns the pages written (numbered from ``first``)."""
     picks = _picks(members, groups, limit)
     n = 0
     for start in range(0, len(picks), 2):
-        bk.page(title, f"{tag}-{start // 2 + 1}")
+        bk.page(title, f"{tag}-{start // 2 + first}")
         n += 1
         for i, m in enumerate(picks[start:start + 2]):
             ok = "ผ่าน" if m.ok else "ไม่ผ่าน"

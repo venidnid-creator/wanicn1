@@ -3069,6 +3069,9 @@ def a4_factor() -> float:
     return 297.0 / 420.0
 
 
+CUT_SIZE = (900, 600)                               # the cut-away pictures of the sample-house panel
+
+
 def paint_sheet(painter, sh, P, k, font):
     """Paint a sheet's items: ``P(x, y)`` paper mm → device point, ``k``
     device units per mm, ``font(h, bold)`` a QFont for a text height."""
@@ -5546,6 +5549,35 @@ class BuildingPanel(QWidget):
         sml.addWidget(self.hg_sample, 1)
         sml.addWidget(pick_)
         hgf.addRow("1. ทรงหลังคา", self.hg_roof)
+        # 1.1 แบบกรมโยธาธิการและผังเมือง · 1.2 อาคารราชการ (owner 16 Dec «ให้มีเฉพาะแบบอาคาร ของกรมโยธาธิการและ
+        # ผังเมืองที่แจกให้กับประชาชน ทุกแบบเข้ามาอยู่ในนี้», «เพิ่ม 1.2 อาคารราชการ …») — wanic_public_plans
+        from core import wanic_public_plans as PP_
+        self._pub_code = None
+        self.hg_pub = {}
+        for key_, groups_, first_ in (("dpt", PP_.DPT_GROUPS, "— เลือกแบบของกรมโยธาธิการและผังเมือง (103 แบบ) —"),
+                                      ("gov", PP_.GOV_GROUPS, "— เลือกอาคารราชการ —")):
+            cbx = QComboBox()
+            cbx.addItem(first_, "")
+            for g_ in groups_:
+                es_ = PP_.entries(g_)
+                if not es_:
+                    continue
+                cbx.insertSeparator(cbx.count())
+                cbx.addItem(f"【{PP_.GROUPS[g_]}】", "")
+                cbx.setItemData(cbx.count() - 1, 0, Qt.UserRole - 1)      # a heading, not a choice
+                for e_ in es_:
+                    cbx.addItem("   " + PP_.label(e_), e_["code"])
+            cbx.setMaxVisibleItems(24)
+            cbx.currentIndexChanged.connect(lambda _i, k=key_: self._house_public_changed(k))
+            self.hg_pub[key_] = cbx
+        self.hg_pub_info = QLabel()
+        self.hg_pub_info.setWordWrap(True)
+        self.hg_pub_info.setOpenExternalLinks(True)
+        self.hg_pub_info.setStyleSheet("color:#1F4E79;")
+        self.hg_pub_info.setVisible(False)
+        hgf.addRow("1.1 แบบกรมโยธาฯ", self.hg_pub["dpt"])
+        hgf.addRow("1.2 อาคารราชการ", self.hg_pub["gov"])
+        hgf.addRow("", self.hg_pub_info)
         hgf.addRow("2. สไตล์", self.hg_style)
         hgf.addRow("3. แบบบ้าน", smp)
         # 4. จังหวัดที่สร้าง (owner 16 Dec «ให้นำรายการคำนวณโครงสร้างของแต่ละจังหวัดเข้ามาใช้ เพื่อความปลอดภัยของ
@@ -5613,6 +5645,18 @@ class BuildingPanel(QWidget):
             b_.clicked.connect(lambda _=False, k=k_: self._house_side(k))
             sdl.addWidget(b_)
             self.hg_side_b.append(b_)
+        self.hg_cut_bs = []                          # the cut-away pictures, ก-ก through a bathroom and ข-ข
+        for k_, (nm_, tip_) in enumerate((("✂ รูปตัด ก-ก", "ภาพ 3 มิติ ตัดผ่านห้องน้ำ เห็นห้องภายใน สุขภัณฑ์ เฟอร์นิเจอร์"),
+                                          ("✂ รูปตัด ข-ข", "ภาพ 3 มิติ ตัดอีกแนวตั้งฉากกัน ผ่านห้องนอน/ห้องใหญ่"))):
+            cb_ = QPushButton(nm_)
+            cb_.setCheckable(True)
+            cb_.setEnabled(False)
+            cb_.setToolTip(tip_ + " — กดที่ภาพเพื่อดูขยายทั้ง 2 รูป")
+            cb_.clicked.connect(lambda _=False, k=k_: _safe(self, lambda: self._house_sections(k)))
+            sdl.addWidget(cb_)
+            self.hg_cut_bs.append(cb_)
+        self.hg_cut_b = self.hg_cut_bs[0]
+        self._hg_cut, self._hg_cut_k = None, None
         sheet_b = QPushButton("📄 แผ่นแบบ 4 ด้าน + ผัง + งบประมาณ…")
         sheet_b.setToolTip("ภาพ 4 ด้าน ผังห้อง ขนาด ห้องนอน/ห้องน้ำ พื้นที่ และงบก่อสร้างโดยประมาณ ในแผ่นเดียว "
                            "(บันทึกเป็นรูปได้)")
@@ -5633,7 +5677,7 @@ class BuildingPanel(QWidget):
         self.hg_roof.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
         self.hg_floors.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
         self.hg_kind.currentIndexChanged.connect(lambda _i: self._house_kind_changed())
-        self.hg_sample.currentIndexChanged.connect(lambda _i: self._house_sample_changed())
+        self.hg_sample.currentIndexChanged.connect(lambda _i: self._house_sample_picked())
         self.hg_car.currentIndexChanged.connect(lambda _i: self._house_preview())
         self.hg_mirror.toggled.connect(lambda _on: self._house_preview())
         self._house_style_changed()
@@ -6193,8 +6237,52 @@ class BuildingPanel(QWidget):
         return d
 
     # ---- แบบบ้านตัวอย่าง (owner, 15 Dec) -------------------------------------------------------------
+    def _house_public_changed(self, key):
+        """1.1 / 1.2 chosen: that design is the house to build (step 2 on as for any sample); the other list and
+        the sample list's choice step aside. A design whose plan is not read in yet shows its picture and link."""
+        from PySide6.QtGui import QPixmap
+        from core import wanic_public_plans as PP
+        cb = self.hg_pub[key]
+        code = cb.currentData() or ""
+        other = self.hg_pub["gov" if key == "dpt" else "dpt"]
+        if code:
+            other.blockSignals(True)
+            other.setCurrentIndex(0)
+            other.blockSignals(False)
+        self._pub_code = code if code and PP.has_layout(code) else None
+        e = PP.entry(code) if code else None
+        if not e:
+            self.hg_pub_info.setVisible(False)
+            self._house_preview()
+            return
+        lines = PP.source_lines(code)
+        if e.get("detail"):
+            lines.insert(1, e["detail"])
+        link = f'<a href="{e["url"]}">เปิดแบบต้นฉบับ (แบบแปลน รายการ ประมาณราคา)</a>'
+        if not PP.has_layout(code):
+            lines.append("ผังห้องของแบบนี้ยังไม่ได้ถอดเข้าโปรแกรม (แบบต้นฉบับเป็นภาพสแกน) — ยังสร้างโมเดลไม่ได้")
+        self.hg_pub_info.setText("<br>".join(lines[:1] + lines[2:]) + "<br>" + link)
+        self.hg_pub_info.setVisible(True)
+        if self._pub_code:
+            L = PP.LAYOUTS[code]
+            for cbx, v in ((self.hg_style, L.get("style")), (self.hg_roof, L.get("roof"))):
+                i = cbx.findData(v)
+                if v and i >= 0:
+                    cbx.blockSignals(True)
+                    cbx.setCurrentIndex(i)
+                    cbx.blockSignals(False)
+            self._house_preview()
+        else:
+            pm = QPixmap(PP.thumb_path(code))
+            if not pm.isNull():
+                self.hg_preview.setPixmap(pm.scaled(self.hg_preview.size(), Qt.KeepAspectRatio,
+                                                    Qt.SmoothTransformation))
+            self.hg_plan.clear()
+
     def _house_choice(self):
         from core import wanic_house_gallery as HG
+        if getattr(self, "_pub_code", None):         # 1.1 / 1.2: a design of the DPT or an agency
+            return self._pub_code, self.hg_style.currentData() or HG.DEFAULT_STYLE, self.hg_roof.currentData()
         return (self.hg_sample.currentData() or HG.DEFAULT_SAMPLE, self.hg_style.currentData() or HG.DEFAULT_STYLE,
                 self.hg_roof.currentData())
 
@@ -6264,6 +6352,17 @@ class BuildingPanel(QWidget):
         self._fill_house_samples()
         self._house_sample_changed(roof_too=False)
 
+    def _house_sample_picked(self):
+        """A house of «3. แบบบ้าน» picked: 1.1 / 1.2 step aside."""
+        self._pub_code = None
+        for c in getattr(self, "hg_pub", {}).values():
+            c.blockSignals(True)
+            c.setCurrentIndex(0)
+            c.blockSignals(False)
+        if hasattr(self, "hg_pub_info"):
+            self.hg_pub_info.setVisible(False)
+        self._house_sample_changed()
+
     def _house_sample_changed(self, roof_too=True):
         """A catalogue house brings its own style (and roof of its family)."""
         from core import wanic_house_catalog as HC
@@ -6306,25 +6405,35 @@ class BuildingPanel(QWidget):
             lbl.setPixmap(QPixmap.fromImage(HG.view_image(code, style, roof, (380, 250), **ex)))
             self._hg_views = None
             self._hg_key = self._house_key()
-            for b_ in self.hg_side_b:
+            self._hg_cut, self._hg_cut_k = None, None
+            for b_ in getattr(self, "hg_cut_bs", []):
+                b_.setChecked(False)
+            for b_ in self.hg_side_b + getattr(self, "hg_cut_bs", []):
                 b_.setEnabled(False)
             d = HG.house_data(code, style, roof, **ex)
             _RenderJobs.get().drop("panel|")
             job = (self._hg_key, lambda c=code, d_=d: HR.cached(c, d_, (380, 250), sides=True))
+            cut = (self._hg_key + "|cut", lambda c=code, d_=d: HR.cached_sections(c, d_, CUT_SIZE))
             if lbl.isVisible() or os.environ.get("WANIC_RENDER_SYNC"):
                 self._hg_pending = None
                 _RenderJobs.get().ask(*job, first=True)
+                _RenderJobs.get().ask(*cut)
             else:                                    # rendered when the picture is first shown
-                self._hg_pending = job
+                self._hg_pending = (job, cut)
         except Exception as e:                       # noqa: BLE001 - a picture never stops the panel
             lbl.setText(f"(แสดงรูปไม่ได้: {e})")
 
     def eventFilter(self, obj, ev):
         from PySide6.QtCore import QEvent
+        if obj is getattr(self, "hg_preview", None) and ev.type() == QEvent.MouseButtonPress and \
+                getattr(self, "_hg_cut_k", None) is not None and getattr(self, "_hg_cut", None):
+            _safe(self, self._house_sections_big)
+            return True
         if obj is getattr(self, "hg_preview", None) and ev.type() == QEvent.Show and \
                 getattr(self, "_hg_pending", None):
-            job, self._hg_pending = self._hg_pending, None
+            (job, cut), self._hg_pending = self._hg_pending, None
             _RenderJobs.get().ask(*job, first=True)
+            _RenderJobs.get().ask(*cut)
         return super().eventFilter(obj, ev)
 
     def _house_key(self):
@@ -6333,13 +6442,21 @@ class BuildingPanel(QWidget):
         return f"panel|{code}|{style}|{roof}|{ex['carport']}|{int(ex['mirror'])}"
 
     def _house_rendered(self, key, res):
-        if key != getattr(self, "_hg_key", None) or not res:
+        if not res or not str(key).startswith(str(getattr(self, "_hg_key", None))):
             return
         try:
+            if key == self._hg_key + "|cut":                 # the cut-away pictures are ready
+                self._hg_cut = res
+                for b_ in getattr(self, "hg_cut_bs", []):
+                    b_.setEnabled(True)
+                return
+            if key != self._hg_key:
+                return
             self._hg_views = res
             for b_ in self.hg_side_b:
                 b_.setEnabled(True)
-            self._house_side(self._hg_side)
+            if getattr(self, "_hg_cut_k", None) is None:     # a cut-away stays up while shown
+                self._house_side(self._hg_side)
         except RuntimeError:                         # the panel is gone
             pass
 
@@ -6347,10 +6464,59 @@ class BuildingPanel(QWidget):
         """Show side ``k`` (หน้า ขวา หลัง ซ้าย) of the house."""
         from PySide6.QtGui import QPixmap
         self._hg_side = k
+        self._hg_cut_k = None
         for i, b_ in enumerate(self.hg_side_b):
             b_.setChecked(i == k)
+        for b_ in getattr(self, "hg_cut_bs", []):
+            b_.setChecked(False)
         if self._hg_views:
             self.hg_preview.setPixmap(QPixmap.fromImage(self._hg_views[k][1]))
+
+    def _house_sections(self, k=0):
+        """«✂ รูปตัด ก-ก / ข-ข»: the house chosen cut open in 3-D — ก-ก through a bathroom, ข-ข the other
+        way (owner, 16 Dec «เพิ่มปุ่มรูปตัดอาคารให้ตัดผ่านห้องน้ำ … อย่างน้อยให้เห็น 2 รูป» · «ผมหมายถึงการสร้าง
+        รูปตัดให้สวยๆ แบบนี้ครับ ไม่ใช่รูปตัดใน pdf»), rendered in the background with the four sides."""
+        from PySide6.QtGui import QPixmap
+        if not self._hg_cut:
+            from core import wanic_house_gallery as HG
+            from core import wanic_house_render as HR
+            code, style, roof = self._house_choice()
+            self._hg_cut = HR.cached_sections(code, HG.house_data(code, style, roof, **self._house_extra()),
+                                              CUT_SIZE)
+        if not self._hg_cut or k >= len(self._hg_cut):
+            self.hg_preview.setText("(ยังไม่มีรูปตัดของแบบนี้)")
+            return None
+        self._hg_cut_k = k
+        for b_ in self.hg_side_b:
+            b_.setChecked(False)
+        for i, b_ in enumerate(self.hg_cut_bs):
+            b_.setEnabled(True)
+            b_.setChecked(i == k)
+        img = self._hg_cut[k][1]
+        sz = self.hg_preview.size()
+        self.hg_preview.setPixmap(QPixmap.fromImage(img).scaled(max(sz.width(), 380), max(sz.height(), 250),
+                                                                 Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        return img
+
+    def _house_sections_big(self):
+        """Both cut-away pictures of the panel at a readable size, side by side."""
+        from PySide6.QtGui import QPixmap
+        dlg = QDialog(self)
+        dlg.setWindowTitle(" · ".join(t for t, _i in self._hg_cut))
+        lay_ = QVBoxLayout(dlg)
+        row = QHBoxLayout()
+        for _t, img in self._hg_cut:
+            lb = QLabel()
+            lb.setPixmap(QPixmap.fromImage(img.scaledToWidth(720, Qt.SmoothTransformation)))
+            row.addWidget(lb)
+        lay_.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.button(QDialogButtonBox.Close).setText("ปิด")
+        bb.rejected.connect(dlg.reject)
+        lay_.addWidget(bb)
+        if not os.environ.get("WANIC_OFFLINE"):
+            dlg.exec()
+        return dlg
 
     def house_sheet(self, show=True):
         """The sheet of the house chosen (4 sides, the plan, the boxes) — shown with «บันทึกรูป…»."""
@@ -6360,16 +6526,23 @@ class BuildingPanel(QWidget):
         code, style, roof = self._house_choice()
         ex = self._house_extra()
         d = HG.house_data(code, style, roof, **ex)
-        views_ = self._hg_views if self._hg_views and self._hg_key == self._house_key() else \
-            HR.cached(code, d, (380, 250), sides=True)
-        img = HR.sheet(code, d, views_, HG.plans_image(code, style, (420, 740 if len(d["floors"]) > 1 else 520), **ex))
+        # its own sharp pictures (owner, 16 Dec «รูปภาพหลายภาพยังมั่ว ๆ ให้ภาพชัด ๆ»): the panel's small ones blown
+        # up were blurred — the sides rendered for the sheet (kept on disk) and the plan at twice the size
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            views_ = HR.cached(code, d, HR.SHEET_VIEW, sides=True)
+            nf = len(d["floors"])
+            img = HR.sheet(code, d, views_, HG.plans_image(code, style, (840, 1480 if nf > 1 else 1040), **ex))
+        finally:
+            QGuiApplication.restoreOverrideCursor()
         if not show:
             return img
         dlg = QDialog(self)
         dlg.setWindowTitle(f"แผ่นแบบ {code}")
         lay_ = QVBoxLayout(dlg)
         lb = QLabel()
-        lb.setPixmap(QPixmap.fromImage(img.scaledToWidth(1100, Qt.SmoothTransformation)))
+        lb.setPixmap(QPixmap.fromImage(img.scaledToWidth(1300, Qt.SmoothTransformation)))
         lay_.addWidget(lb)
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Close)
         bb.button(QDialogButtonBox.Save).setText("บันทึกรูป…")
