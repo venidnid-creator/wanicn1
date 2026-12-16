@@ -129,7 +129,7 @@ def test_landsmaps_box_is_read_and_the_law_sets_the_setbacks():
     assert S.landsmaps_query("พังงา", "ตะกั่วทุ่ง", "3630") == "พังงา ตะกั่วทุ่ง 3630"
     lot = S.fit_area(S.lot_from_area(500.0, "rect"), info["area"])
     assert abs(abs(S.area(lot)) - 952.4) < 1e-3
-    assert S.road_setback(4.0)[0] == 1.0 and abs(S.road_setback(8.0)[0] - 0.8) < 1e-9
+    assert S.road_setback(4.0)[0] == 1.0 and S.road_setback(8.0)[0] == 0.0
     law = S.legal_setbacks(4.0)
     assert law["front"] == 2.0 and law["side"] == 2.0
     assert S.legal_setbacks(4.0, tall=True)["side"] == 3.0
@@ -146,3 +146,41 @@ def test_a_narrow_lot_puts_the_building_where_every_side_keeps_two_metres():
     assert not (ins and ds >= 2.0)                       # half a metre nearer the road would not pass
     wide = [(0, 0), (20, 0), (20, 30), (0, 30)]
     assert S.legal_place(wide, 0, (0, 0, 8, 10), 2.0, 2.0)["front"] == 2.0
+
+
+def test_setbacks_follow_ministerial_regulation_55_as_amended_to_68():
+    """owner 16 Dec (กฎกระทรวงฉบับที่ 55 แก้ไขถึงฉบับที่ 68): ข้อ 41 ถนน < 6 ม. ห่างกึ่งกลาง 3 ม.; อาคารสูงเกิน
+    2 ชั้น/8 ม. หรืออาคารแถว: ถนน < 10 ม. ห่างกึ่งกลาง 6 ม., 10–20 ม. 1/10 ของความกว้าง, > 20 ม. 2 ม.;
+    ข้อ 42 แหล่งน้ำ 3 / 6 / 12 ม.; ข้อ 36 บ้านแถว หน้า 3 ม. หลัง 2 ม.; ข้อ 44 สูงไม่เกิน 2 เท่าของระยะถึงเขตถนน
+    ฝั่งตรงข้าม; ข้อ 33 ที่ว่าง ≥ 30 % ของพื้นที่ชั้นที่มากที่สุด."""
+    from core import wanic_site as S
+    assert abs(S.road_setback(5.0)[0] - 0.5) < 1e-9
+    assert S.road_setback(6.0)[0] == 0.0 and S.road_setback(6.0, big=True)[0] == 3.0
+    assert S.road_setback(4.0, big=True)[0] == 4.0
+    assert abs(S.road_setback(15.0, big=True)[0] - 1.5) < 1e-9 and S.road_setback(30.0, big=True)[0] == 2.0
+    assert S.is_big(3, 9.0) and S.is_big(2, 8.5) and not S.is_big(2, 6.0) and S.is_big(1, 3.0, row=True)
+    assert [S.water_setback(w)[0] for w in (5.0, 12.0)] == [3.0, 6.0] and S.water_setback(0, True)[0] == 12.0
+    law = S.legal_setbacks(8.0, row=True, water_w=8.0)
+    assert law["front"] == 3.0 and law["back"] == 2.0 and law["water"] == 3.0
+    assert any("ข้อ 36" in t for t in law["notes"]) and any("ข้อ 42" in t for t in law["notes"])
+    assert S.height_limit(2.0, 4.0) == 12.0
+
+
+def test_the_lot_dialog_takes_a_public_water_and_a_row_house_gets_its_setbacks(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    from core.scene import Scene
+    from core import wanic_house_gallery as G
+    from plugins.wanic_building import BuildingPanel, SiteLotDialog
+    from tests.test_wanic_building import _App
+    panel = BuildingPanel(_App(Scene()))
+    panel._write(G.house_data("WANICNSURVEY-ROW3-1-001"))
+    dlg = SiteLotDialog(panel, {"mode": "pegs", "pegs_text": "0 0\n30 0\n30 30\n0 30", "road_w": 8.0})
+    dlg.water_edge.setValue(3)
+    dlg.water_w.setValue(12.0)
+    dlg._legal_setbacks()
+    txt = dlg.lm_msg.text()
+    assert "ข้อ 41 (2)" in txt and "ข้อ 36" in txt and "ข้อ 42" in txt and "6.00 ม." in txt
+    v = dlg.result_lot()
+    assert v["water_edge"] == 2 and v["water_w"] == 12.0 and v["water_large"] is False

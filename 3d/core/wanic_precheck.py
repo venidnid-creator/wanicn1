@@ -140,7 +140,7 @@ def check(data, built: bool = True) -> Report:
     from core import wanic_house_gallery as G
     law = G.room_law(data)
     rep.law = law
-    rep.items.append(Item("ขนาดห้องตามกฎกระทรวง (ฉบับที่ 55, 39)", rooms, not law,
+    rep.items.append(Item("ขนาดห้องตามกฎกระทรวง (ฉบับที่ 55 ข้อ 3, 4, 20–22)", rooms, not law,
                           "ทุกห้องผ่านขนาดขั้นต่ำ" if not law else
                           f"{len(law)} รายการไม่ถึงเกณฑ์: " + "; ".join(law[:3]) + (" …" if len(law) > 3 else "")))
     # คานยื่น พื้นยื่น: counted, and calculated with the rest

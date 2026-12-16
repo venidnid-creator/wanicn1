@@ -320,7 +320,7 @@ def _vent(r, rooms, ops) -> float:
 
 
 def _vent_fix(rooms, out, st, banned=()):
-    """ช่องเปิด ≥ 10 % ของพื้นที่ห้อง (กฎกระทรวงฉบับที่ 39): a lived room short of it gets its windows made
+    """ช่องเปิด ≥ 10 % ของพื้นที่ห้อง (เกณฑ์การระบายอากาศ): a lived room short of it gets its windows made
     larger (the style's big window, then the 1.80 / 2.40 m sliding ones) and then 2 windows on a long wall
     stretch, or a window on an outside stretch that has none; ``banned`` the x of the party walls of a row."""
     from core import wanic_house_catalog as HC
@@ -991,24 +991,22 @@ def _on_edge(o, r) -> bool:
                for e in _edges(r))
 
 
-#: the rooms people live in (ช่องระบายอากาศ ≥ 10 % — กฎกระทรวงฉบับที่ 39)
+#: the rooms people live in (ช่องเปิดสู่ภายนอก ≥ 10 % ของพื้นที่ห้อง)
 _LIVED = ("ห้องนอน", LIVING, "ห้องรับประทานอาหาร", "ห้องครัว", "ห้องทำงาน")
 
 
 def room_law(data) -> list:
     """ขนาดห้องตามกฎหมายควบคุมอาคาร (owner 16 Dec «ตรวจดูว่า แต่ละห้อง… ไม่น้อยกว่า พรบ.ควบคุมอาคาร และ
-    กฎกระทรวง… กำหนด»): the problems of a house (empty = every room complies) —
-    กฎกระทรวงฉบับที่ 55 (พ.ศ. 2543): ห้องนอนกว้าง ≥ 2.50 ม. พื้นที่ ≥ 8 ตร.ม.; ระยะดิ่ง (พื้นถึงพื้น) ห้องนอน/
-    ห้องพักอาศัย ≥ 2.60 ม.; ห้องแถว/บ้านแถว หน้ากว้าง ≥ 4.00 ม.; ห้องน้ำ-ส้วมรวมในห้องเดียว ≥ 1.50 ตร.ม.
-    กว้าง ≥ 0.90 ม.; กฎกระทรวงฉบับที่ 39 (พ.ศ. 2537): ประตู หน้าต่าง ช่องระบายอากาศสู่ภายนอก ≥ 10 % ของ
-    พื้นที่ห้อง."""
+    กฎกระทรวง… กำหนด»): the problems of a house (empty = every room complies), by กฎกระทรวงฉบับที่ 55
+    (พ.ศ. 2543) แก้ไขถึงฉบับที่ 68 — ข้อ 20 ห้องนอน, ข้อ 21 ทางเดิน, ข้อ 22 ระยะดิ่ง, ข้อ 3/4 บ้านแถว — and the
+    design minimums of the bathroom and the openings (see :data:`wanic_house_catalog.ROOM_LAW`)."""
     from core import wanic_house_catalog as HC
     law = HC.ROOM_LAW
     probs = []
     floors = data.get("floors") or []
     H = float((data.get("settings") or {}).get("floor_h") or 3.0)
     if H < law["living_clear"] - 1e-6:
-        probs.append(f"ความสูงชั้น {H:.2f} ม. ต่ำกว่าระยะดิ่ง {law['living_clear']:.2f} ม. (กฎกระทรวงฉบับที่ 55)")
+        probs.append(f"ความสูงชั้น {H:.2f} ม. ต่ำกว่าระยะดิ่ง {law['living_clear']:.2f} ม. (กฎกระทรวงฉบับที่ 55 ข้อ 22)")
     for k, f in enumerate(floors):
         rooms = f.get("rooms") or []
         ops = f.get("openings") or []
@@ -1018,33 +1016,47 @@ def room_law(data) -> list:
             at = f"ชั้น {k + 1}: {n} {w:.2f} × {d:.2f} ม. ({a:.2f} ตร.ม.)"
             if n.startswith("ห้องนอน"):
                 if a < law["bed_area"] - 1e-6:
-                    probs.append(f"{at} เล็กกว่า {law['bed_area']:.0f} ตร.ม. (กฎกระทรวงฉบับที่ 55)")
+                    probs.append(f"{at} เล็กกว่า {law['bed_area']:.0f} ตร.ม. (กฎกระทรวงฉบับที่ 55 ข้อ 20)")
                 if side < law["bed_side"] - 1e-6:
-                    probs.append(f"{at} ด้านแคบน้อยกว่า {law['bed_side']:.2f} ม. (กฎกระทรวงฉบับที่ 55)")
+                    probs.append(f"{at} ด้านแคบน้อยกว่า {law['bed_side']:.2f} ม. (กฎกระทรวงฉบับที่ 55 ข้อ 20)")
             elif _wet(n):
                 if a < law["bath_area"] - 1e-6 or side < law["bath_side"] - 1e-6:
                     probs.append(f"{at} เล็กกว่า {law['bath_area']:.2f} ตร.ม. หรือกว้างน้อยกว่า "
-                                 f"{law['bath_side']:.2f} ม.")
+                                 f"{law['bath_side']:.2f} ม. (เกณฑ์ออกแบบห้องน้ำรวมส้วม)")
+            elif n == HALL and side < law["hall"] - 1e-6:
+                probs.append(f"{at} ทางเดินกว้างน้อยกว่า {law['hall']:.2f} ม. (กฎกระทรวงฉบับที่ 55 ข้อ 21)")
             if n.startswith(_LIVED):
                 vent = _vent(r, rooms, ops)
                 if vent < law["vent"] * a - 1e-6:
                     probs.append(f"{at} ช่องเปิดสู่ภายนอก {vent:.2f} ตร.ม. น้อยกว่า 10 % ของพื้นที่ห้อง "
-                                 f"(กฎกระทรวงฉบับที่ 39)")
+                                 f"(เกณฑ์การระบายอากาศ)")
     units = data.get("units") or (data.get("settings") or {}).get("row_units")
     if units and floors:
-        W = max(float(r["x"]) + float(r["w"]) for r in floors[0].get("rooms") or [{"x": 0, "w": 0}])
-        if W / int(units) < law["row_front"] - 1e-6:
-            probs.append(f"ห้องแถวหน้ากว้างห้องละ {W / int(units):.2f} ม. น้อยกว่า {law['row_front']:.2f} ม. "
-                         f"(กฎกระทรวงฉบับที่ 55)")
+        g = floors[0].get("rooms") or [{"x": 0, "y": 0, "w": 0, "d": 0}]
+        u = int(units)
+        W = max(float(r["x"]) + float(r["w"]) for r in g)
+        D = max(float(r["y"]) + float(r["d"]) for r in g) - min(float(r["y"]) for r in g)
+        ground = sum(float(r["w"]) * float(r["d"]) for r in g) / u
+        lo, hi = law["row_depth"]
+        if W / u < law["row_front"] - 1e-6:
+            probs.append(f"บ้านแถวกว้างคูหาละ {W / u:.2f} ม. น้อยกว่า {law['row_front']:.2f} ม. (กฎกระทรวงฉบับที่ 55 ข้อ 3)")
+        if not lo - 1e-6 <= D <= hi + 1e-6:
+            probs.append(f"บ้านแถวลึก {D:.2f} ม. ต้อง {lo:.0f}–{hi:.0f} ม. (กฎกระทรวงฉบับที่ 55 ข้อ 3)")
+        if ground < law["row_ground"] - 1e-6:
+            probs.append(f"บ้านแถวพื้นที่ชั้นล่างคูหาละ {ground:.2f} ตร.ม. น้อยกว่า {law['row_ground']:.0f} ตร.ม. "
+                         f"(กฎกระทรวงฉบับที่ 55 ข้อ 3)")
+        if u > law["row_units"] or W > law["row_len"] + 1e-6:
+            probs.append(f"บ้านแถว {u} คูหา ยาว {W:.2f} ม. เกิน {law['row_units']} คูหา หรือ {law['row_len']:.0f} ม. "
+                         f"(กฎกระทรวงฉบับที่ 55 ข้อ 4)")
     return probs
 
 
 def room_law_lines(data) -> list:
     """The panel's/calc book's lines: what was checked and the problems, or that every room complies."""
     probs = room_law(data)
-    head = ("ตรวจขนาดห้องตามกฎกระทรวงฉบับที่ 55 (พ.ศ. 2543) และฉบับที่ 39 (พ.ศ. 2537) ออกตาม พ.ร.บ.ควบคุมอาคาร "
-            "พ.ศ. 2522: ห้องนอน ≥ 8 ตร.ม. กว้าง ≥ 2.50 ม., ห้องน้ำ ≥ 1.50 ตร.ม. กว้าง ≥ 0.90 ม., "
-            "ระยะดิ่ง ≥ 2.60 ม., ช่องเปิด ≥ 10 % ของพื้นที่ห้อง")
+    head = ("ตรวจขนาดห้องตามกฎกระทรวงฉบับที่ 55 (พ.ศ. 2543) แก้ไขถึงฉบับที่ 68 (พ.ศ. 2563) ออกตาม พ.ร.บ.ควบคุมอาคาร "
+            "พ.ศ. 2522: ข้อ 20 ห้องนอน ≥ 8 ตร.ม. ด้านแคบ ≥ 2.50 ม. · ข้อ 21 ทางเดิน ≥ 1.00 ม. · ข้อ 22 ระยะดิ่ง ≥ 2.60 ม. · "
+            "ข้อ 3, 4 บ้านแถว · เกณฑ์ออกแบบ: ห้องน้ำ ≥ 1.50 ตร.ม. กว้าง ≥ 0.90 ม., ช่องเปิด ≥ 10 % ของพื้นที่ห้อง")
     return [head] + (probs or ["ทุกห้องผ่านขนาดขั้นต่ำตามกฎหมาย"])
 
 

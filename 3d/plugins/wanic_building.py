@@ -3261,6 +3261,21 @@ class SiteLotDialog(QDialog):
         row.addWidget(self.road_w)
         row.addWidget(self.road_name, 1)
         f2.addRow("ถนนติดที่ดิน", row)
+        # ข้อ 42 กฎกระทรวงฉบับที่ 55: a public water beside the lot (0 = none)
+        self.water_edge = QSpinBox(); self.water_edge.setRange(0, 99)
+        we = lot.get("water_edge")
+        self.water_edge.setValue(0 if we in (None, "", -1) else int(we) + 1)
+        self.water_edge.setSpecialValueText("ไม่มี")
+        self.water_w = _spin(0.0, 500.0, float(lot.get("water_w") or 0.0), 0.5)
+        self.water_large = QCheckBox("บึง ทะเลสาบ ทะเล")
+        self.water_large.setChecked(bool(lot.get("water_large")))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ด้านที่"))
+        row.addWidget(self.water_edge)
+        row.addWidget(QLabel("กว้าง"))
+        row.addWidget(self.water_w)
+        row.addWidget(self.water_large, 1)
+        f2.addRow("แหล่งน้ำสาธารณะ", row)
         self.front = _spin(0.0, 200.0, float(lot.get("set_front") or 3.0), 0.5)
         self.lside = _spin(0.0, 500.0, float(lot.get("set_left") or 2.0), 0.5)
         row = QHBoxLayout()
@@ -3351,7 +3366,12 @@ class SiteLotDialog(QDialog):
         except Exception:                                  # noqa: BLE001 - a plan still being drawn
             pass
         tall = bool(E) and E["n"] * E["H"] > 9.0
-        law = SI.legal_setbacks(self.road_w.value(), tall)
+        row_ = bool((d.get("settings") or {}).get("row_units"))
+        big = bool(E) and SI.is_big(E["n"], E["n"] * E["H"], row_)
+        we = self.water_edge.value()
+        law = SI.legal_setbacks(self.road_w.value(), tall, big=big, row=row_,
+                                water_w=self.water_w.value() if we else None,
+                                water_large=bool(we) and self.water_large.isChecked())
         pts, _n = self._pts()
         where = ""
         if len(pts) >= 3:
@@ -3426,6 +3446,8 @@ class SiteLotDialog(QDialog):
                 "deed_no": self.deed_no.text().strip(), "deed_img": self.img.text().strip(),
                 "origin": [org[0], org[1]], "rot": rot, "road_edge": re_, "road_w": self.road_w.value(),
                 "road_name": self.road_name.text().strip() or "ถนนสาธารณะ",
+                "water_edge": (self.water_edge.value() - 1) % len(pts) if self.water_edge.value() else None,
+                "water_w": self.water_w.value(), "water_large": self.water_large.isChecked(),
                 "set_front": self.front.value(), "set_left": self.lside.value(),
                 "trace_px": [list(q) for q in self.trace_px], "side12": self.side12.value(),
                 "north_img": self.north.value(), "province": self.province.currentText().strip(),

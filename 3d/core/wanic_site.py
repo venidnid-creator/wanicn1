@@ -21,7 +21,9 @@ NGAN = 400.0          # ตร.ม. ต่องาน
 WA = 4.0              # ตร.ม. ต่อตารางวา
 SIDE_MIN = 2.00       # ผนังมีช่องเปิด ห่างแนวเขต (อาคารสูงไม่เกิน 9 ม.)
 SIDE_MIN_TALL = 3.00  # สูงเกิน 9 ม.
-OPEN_MIN = 0.30       # ที่ว่างไม่น้อยกว่า 30 % (อาคารอยู่อาศัย)
+OPEN_MIN = 0.30       # ที่ว่างไม่น้อยกว่า 30 ใน 100 ของพื้นที่ชั้นที่มากที่สุด (ข้อ 33 (1), อาคารอยู่อาศัย)
+BIG_H = 8.00          # ข้อ 41 วรรคสอง: อาคารสูงเกินสองชั้นหรือเกิน 8 ม. (และห้องแถว ตึกแถว บ้านแถว)
+ROW_FRONT, ROW_BACK = 3.00, 2.00   # ข้อ 36: บ้านแถว ที่ว่างด้านหน้า ≥ 3 ม. ด้านหลัง ≥ 2 ม.
 
 
 def site_of(data) -> dict | None:
@@ -39,7 +41,9 @@ def site_of(data) -> dict | None:
     return {"pts": pts, "names": list(s.get("names") or [f"หมุด {i + 1}" for i in range(len(pts))]),
             "origin": (float(o[0]), float(o[1])), "rot": float(s.get("rot") or 0.0),
             "road_edge": int(s.get("road_edge") or 0) % len(pts), "road_w": float(s.get("road_w") or 6.0),
-            "road_name": str(s.get("road_name") or "ถนนสาธารณะ")}
+            "road_name": str(s.get("road_name") or "ถนนสาธารณะ"),
+            "water_edge": (int(s["water_edge"]) % len(pts)) if s.get("water_edge") not in (None, "", -1) else None,
+            "water_w": float(s.get("water_w") or 0.0), "water_large": bool(s.get("water_large"))}
 
 
 def area(pts) -> float:
@@ -143,8 +147,15 @@ def checks(data, E=None) -> dict:
     pts = footprint(E)
     built = sum(float(r["w"]) * float(r["d"]) for f in E["floors"][:1] for r in f["rooms"])
     la = area(lot)
-    tall = E["n"] * E["H"] > 9.0
+    height = E["n"] * E["H"]
+    tall = height > 9.0
     need = SIDE_MIN_TALL if tall else SIDE_MIN
+    row = bool((E.get("settings") or {}).get("row_units"))
+    big = is_big(E["n"], height, row)
+    road_need, road_why = road_setback(s["road_w"], big)
+    road_need = max(road_need, need, ROW_FRONT if row else 0.0)
+    w_i = s.get("water_edge")
+    w_need = water_setback(s["water_w"], s["water_large"])[0] if w_i is not None else None
     raw = s["pts"]
     road_i = s["road_edge"]
     ccw = la > 0
@@ -157,12 +168,21 @@ def checks(data, E=None) -> dict:
         (d, foot), frm = best
         L = math.dist(a, b) or 1e-9
         out_n = ((b[1] - a[1]) / L, -(b[0] - a[0]) / L) if ccw else (-(b[1] - a[1]) / L, (b[0] - a[0]) / L)
+        nd = road_need if i == road_i else (max(need, w_need) if i == w_i else need)
         edges.append({"i": i, "a": a, "b": b, "len": math.dist(a, b), "out": out_n,
                       "bearing": bearing(raw[i], raw[(i + 1) % n]), "dist": d, "from": frm, "foot": foot,
-                      "need": need, "ok": d >= need - 1e-6, "road": i == road_i})
+                      "need": nd, "ok": d >= nd - 1e-6, "road": i == road_i, "water": i == w_i})
+    # ข้อ 33 (1): ที่ว่าง ≥ 30 ใน 100 ของพื้นที่ชั้นใดชั้นหนึ่งที่มากที่สุด (not of the lot)
+    biggest = max([sum(float(r["w"]) * float(r["d"]) for r in f["rooms"]) for f in E["floors"]] or [built])
+    open_need = OPEN_MIN * biggest
+    front = next((e["dist"] for e in edges if e["road"]), 0.0)
+    hmax = height_limit(front, s["road_w"])
     return {"lot_area": la, "rng": rai_ngan_wa(la), "built": built,
-            "open_pct": (la - built) / la * 100 if la else 0.0, "open_ok": la - built >= OPEN_MIN * la,
-            "inside": all(_inside(p, lot) for p in pts), "edges": edges, "tall": tall}
+            "open_pct": (la - built) / la * 100 if la else 0.0, "open_ok": la - built >= open_need - 1e-6,
+            "open": la - built, "open_need": open_need, "biggest": biggest,
+            "inside": all(_inside(p, lot) for p in pts), "edges": edges, "tall": tall, "big": big, "row": row,
+            "road_need": road_need, "road_why": road_why, "height": height, "height_max": hmax,
+            "height_ok": height <= hmax + 1e-6}
 
 
 def gate_on_road(data, width: float):
@@ -403,34 +423,77 @@ def landsmaps_query(province: str, amphoe: str, deed: str) -> str:
                                 str(deed or "").strip()) if p)
 
 
-#: ระยะร่นตามกฎหมาย (กฎกระทรวงฉบับที่ 55 พ.ศ. 2543 ออกตาม พ.ร.บ.ควบคุมอาคาร)
-LAW = ("กฎกระทรวงฉบับที่ 55 (พ.ศ. 2543) ข้อ 41 ระยะร่นจากถนนสาธารณะ · ข้อ 50 ผนังมีหน้าต่าง ประตู ช่องระบาย"
-       "อากาศ ห่างแนวเขตที่ดิน 2.00 ม. (อาคารสูงไม่เกิน 9 ม.) / 3.00 ม. (สูงเกิน 9 ม.) — "
-       "ตรวจกับข้อบัญญัติท้องถิ่น/ผังเมืองรวมอีกครั้ง")
+#: ระยะร่นตามกฎหมาย (กฎกระทรวงฉบับที่ 55 พ.ศ. 2543 ออกตาม พ.ร.บ.ควบคุมอาคาร แก้ไขถึงฉบับที่ 68 พ.ศ. 2563 —
+#: the owner's copy, 16 Dec)
+LAW = ("กฎกระทรวงฉบับที่ 55 (พ.ศ. 2543) แก้ไขถึงฉบับที่ 68 (พ.ศ. 2563): ข้อ 33 ที่ว่าง · ข้อ 36 บ้านแถว · "
+       "ข้อ 41 ร่นแนวอาคารจากถนนสาธารณะ · ข้อ 42 แหล่งน้ำสาธารณะ · ข้อ 44 ความสูงไม่เกิน 2 เท่าของระยะถึง"
+       "เขตถนนฝั่งตรงข้าม · ข้อ 50 ผนังมีหน้าต่าง ประตู ช่องระบายอากาศ ห่างแนวเขตที่ดิน 2.00 ม. (สูงไม่เกิน 9 ม.) / "
+       "3.00 ม. (สูงเกิน 9 ม.) — ตรวจกับข้อบัญญัติท้องถิ่น/ผังเมืองรวมอีกครั้ง")
 
 
-def road_setback(road_w: float) -> tuple:
+def is_big(storeys: int, height: float, row: bool = False) -> bool:
+    """ข้อ 41 วรรคสอง: สูงเกินสองชั้นหรือเกิน 8 ม., ห้องแถว ตึกแถว บ้านแถว (also commercial and public
+    buildings — not drawn by this program's houses)."""
+    return int(storeys) > 2 or float(height) > BIG_H + 1e-6 or bool(row)
+
+
+def road_setback(road_w: float, big: bool = False) -> tuple:
     """ข้อ 41: the building line back from the road's edge (the lot line on the road) for a public road
-    of this width: (m from the lot line, why)."""
+    of this width: (m from the lot line, why). Every building on a road under 6 m: 3 m from the road's
+    centre; a big one (:func:`is_big`): a road under 10 m 6 m from the centre, 10–20 m 1/10 of its width
+    from its edge, over 20 m 2 m from its edge; a house on a road of 6 m or more: no ข้อ 41 setback."""
     w = float(road_w or 0.0)
+    if big:
+        if w < 10.0:
+            need = max(6.0 - w / 2.0, 0.0)
+            return need, (f"ข้อ 41 (2): ถนนกว้าง {w:.2f} ม. (< 10 ม.) อาคารสูงเกิน 2 ชั้น/8 ม. หรืออาคารแถว: "
+                          f"ห่างกึ่งกลางถนน ≥ 6.00 ม. = จากแนวเขต {need:.2f} ม.")
+        if w <= 20.0:
+            need = w / 10.0
+            return need, f"ข้อ 41 (2): ถนนกว้าง {w:.2f} ม. (10–20 ม.): ห่างเขตถนน ≥ 1/10 ของความกว้าง = {need:.2f} ม."
+        return 2.0, f"ข้อ 41 (3): ถนนกว้าง {w:.2f} ม. (> 20 ม.): ห่างเขตถนน ≥ 2.00 ม."
     if w < 6.0:
         need = max(3.0 - w / 2.0, 0.0)
-        return need, f"ถนนกว้าง {w:.2f} ม. (< 6 ม.): ห่างกึ่งกลางถนน ≥ 3.00 ม. = จากแนวเขต {need:.2f} ม."
-    if w <= 10.0:
-        need = w / 10.0
-        return need, f"ถนนกว้าง {w:.2f} ม. (6–10 ม.): ห่างเขตถนน ≥ 1/10 ของความกว้าง = {need:.2f} ม."
-    return 1.0, f"ถนนกว้าง {w:.2f} ม. (> 10 ม.): ห่างเขตถนน ≥ 1.00 ม."
+        return need, f"ข้อ 41: ถนนกว้าง {w:.2f} ม. (< 6 ม.): ห่างกึ่งกลางถนน ≥ 3.00 ม. = จากแนวเขต {need:.2f} ม."
+    return 0.0, f"ข้อ 41: ถนนกว้าง {w:.2f} ม. (≥ 6 ม.) อาคารไม่เกิน 2 ชั้น/8 ม.: ไม่ต้องร่นตามข้อ 41 (ใช้ข้อ 50)"
 
 
-def legal_setbacks(road_w: float, tall: bool = False) -> dict:
-    """The least setbacks the law asks of a house with openings in its walls: {"front", "side", "notes"}
-    — the front the larger of the road rule and the opening rule."""
+def water_setback(water_w: float, large: bool = False) -> tuple:
+    """ข้อ 42: from the edge of a public water (แม่น้ำ คู คลอง ลำราง): narrower than 10 m 3 m, else 6 m; a
+    large one (บึง ทะเลสาบ ทะเล) 12 m. (m, why)."""
+    w = float(water_w or 0.0)
+    if large:
+        return 12.0, "ข้อ 42: แหล่งน้ำสาธารณะขนาดใหญ่ (บึง ทะเลสาบ ทะเล): ร่นจากเขต ≥ 12.00 ม."
+    if w < 10.0:
+        return 3.0, f"ข้อ 42: แหล่งน้ำกว้าง {w:.2f} ม. (< 10 ม.): ร่นจากเขต ≥ 3.00 ม."
+    return 6.0, f"ข้อ 42: แหล่งน้ำกว้าง {w:.2f} ม. (≥ 10 ม.): ร่นจากเขต ≥ 6.00 ม."
+
+
+def height_limit(front: float, road_w: float) -> float:
+    """ข้อ 44: the highest the building may be — twice the level distance from its front to the far line of
+    the road (for a gable or hip roof the height is to the top of the highest wall)."""
+    return 2.0 * (float(front) + float(road_w or 0.0))
+
+
+def legal_setbacks(road_w: float, tall: bool = False, big: bool = False, row: bool = False,
+                   water_w: float | None = None, water_large: bool = False) -> dict:
+    """The least setbacks the law asks of a house with openings in its walls: {"front", "side", "back",
+    "water", "notes"} — the front the larger of ข้อ 41, ข้อ 50 and (บ้านแถว) ข้อ 36."""
     opening = SIDE_MIN_TALL if tall else SIDE_MIN
-    rs, why = road_setback(road_w)
-    front = max(rs, opening)
-    return {"front": front, "side": opening,
-            "notes": [why, f"ผนังมีช่องเปิดห่างแนวเขต ≥ {opening:.2f} ม. (อาคาร{'สูงเกิน' if tall else 'สูงไม่เกิน'} 9 ม.)",
-                      f"ใช้ระยะร่นด้านถนน {front:.2f} ม. · ด้านข้าง {opening:.2f} ม.", LAW]}
+    rs, why = road_setback(road_w, big or row)
+    front = max(rs, opening, ROW_FRONT if row else 0.0)
+    back = max(opening, ROW_BACK if row else 0.0)
+    notes = [why, f"ข้อ 50: ผนังมีช่องเปิดห่างแนวเขต ≥ {opening:.2f} ม. (อาคาร{'สูงเกิน' if tall else 'สูงไม่เกิน'} 9 ม.) "
+                  "— ผนังทึบห่าง ≥ 0.50 ม. หรือชิดเขตเมื่อเจ้าของที่ดินข้างเคียงยินยอมเป็นหนังสือ"]
+    if row:
+        notes.append(f"ข้อ 36: บ้านแถว ที่ว่างด้านหน้า ≥ {ROW_FRONT:.2f} ม. ด้านหลัง ≥ {ROW_BACK:.2f} ม.")
+    water = None
+    if water_w is not None or water_large:
+        water, wwhy = water_setback(water_w or 0.0, water_large)
+        notes.append(wwhy)
+    notes += [f"ใช้ระยะร่นด้านถนน {front:.2f} ม. · ด้านข้าง {opening:.2f} ม. · ด้านหลัง {back:.2f} ม."
+              + (f" · ด้านแหล่งน้ำ {water:.2f} ม." if water is not None else ""), LAW]
+    return {"front": front, "side": opening, "back": back, "water": water, "notes": notes}
 
 
 def _rect_corners(pts, road_edge, bbox, front, left):
