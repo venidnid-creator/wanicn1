@@ -354,7 +354,8 @@ OPEN_IN_WORDS = ("ทางเดิน", "โถง", "บันได", "ช�
 FLOW_WORDS = ("นั่งเล่น", "รับแขก", "รับประทานอาหาร", "ทานข้าว")
 #: a large room of a public building read in grid pieces of one name (the columns on its grid, 16 Dec: the
 #: 22 × 11 m ห้องเก็บสารบบ of a land office) — no wall between two pieces of the same name
-SPLIT_WORDS = ("สารบบ", "เอนกประสงค์", "ห้องประชุม", "ห้องทำงาน", "สำนักงาน", "ห้องเก็บระวาง", "ห้องสมุด")
+SPLIT_WORDS = ("สารบบ", "เอนกประสงค์", "ห้องประชุม", "ห้องทำงาน", "สำนักงาน", "ห้องเก็บระวาง", "ห้องสมุด", "กลุ่มงาน",
+               "ฝ่าย", "ห้องคอมพิวเตอร์", "เจ้าพนักงานที่ดิน", "ห้องเก็บหลักฐาน", "ห้องเก็บเอกสาร")
 
 
 def split_room(name) -> bool:
