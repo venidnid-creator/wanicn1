@@ -2166,7 +2166,7 @@ def elevation(sh, E, L, side, box):
     sh.scale = f"1:{sc}"
     k = 1000.0 / sc
     ox = box[0] + 4 + lm + (bw - (umax - umin) * k) / 2
-    oy = box[1] + 44 + max(0.0, (bh - (ztop - zmin) * k) / 2) * 0.25
+    oy = box[1] + 44 + max(0.0, (bh - (ztop - zmin) * k) / 2) * 0.8   # centred as the DPT sets (16 Dec)
 
     def P(u, z):
         return (ox + (u - umin) * k, oy + (z - zmin) * k)
@@ -2700,7 +2700,8 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
     sc = fit_scale((umax - umin, ztop - zmin), (bw, bh), (100, 125, 150, 200))   # 1:100 as the standard
     k = 1000.0 / sc
     ox = box[0] + 10 + lab_mm + (bw - (umax - umin) * k) / 2
-    oy = box[1] + 34
+    # centred up the sheet as the DPT sets (owner 16 Dec: our section sat at the foot of an empty sheet)
+    oy = box[1] + 34 + max(0.0, (bh - (ztop - zmin) * k) / 2) * 0.8
 
     def P(u, z):
         return (ox + (u - umin) * k, oy + (z - zmin) * k)
@@ -2840,6 +2841,7 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
     for r_ in late:                                   # the beams cut, over the walls' ends
         rect(*r_, fill=0.70)
     # rooms crossed: name, the doors / windows on the far wall, the ceiling
+    _out_tags = {}                                   # floor → tags already put outside on a leader
     for sl in E["slabs"]:
         rm, kf = sl["room"], sl["floor"]
         lo, hi = (rm["x"], rm["x"] + rm["w"]) if axis == "x" else (rm["y"], rm["y"] + rm["d"])
@@ -2893,8 +2895,12 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
                 stair_here = True
         if stair_here:
             # the stair fills the room: the tag outside, on a leader (as the standard)
-            tip = P(b - 0.3, z + 1.5)
-            q = (P(grid_u[-1], 0)[0] + 16, tip[1])
+            # two rooms the stair fills on one floor (the stair and the hall beside it) — their tags one
+            # under the other, never on top of each other (16 Dec: «โถง» «บันได» «ใต้ถุน» in one blot)
+            k_out = _out_tags.get(kf, 0)
+            _out_tags[kf] = k_out + 1
+            tip = P(b - 0.3, z + 1.5 - 0.55 * k_out)
+            q = (P(grid_u[-1], 0)[0] + 16, P(0, z + 1.5)[1] - 11.0 * k_out)
             sh.circle(tip, 0.45, "text", 0.18)
             sh.line(tip, (q[0] - 14, q[1]), "text", 0.13)
             STD_ = __import__("core.wanic_std_sheets", fromlist=["x"])

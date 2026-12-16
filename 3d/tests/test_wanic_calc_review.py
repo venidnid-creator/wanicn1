@@ -859,3 +859,30 @@ def test_earthquake_columns_get_bars_before_a_bigger_section():
     assert "_lat_as" not in d
     assert not AU.lateral_bad(d)[0]
     assert all(c["ratio"] <= 1.0 for c in LT.analyse(d)["checks"])
+
+
+def test_ground_beams_hold_the_column_feet_and_footings_stay_dpt_size():
+    """Owner 16 Dec (the DPT earthquake house 2, ดินรับได้ 10 ตัน/ตร.ม., ฐานลึก 1.00 ม.: F1.00–F1.60): the
+    stumps stand pinned on their spread footings and the ground beams take the column feet, so the
+    footings are not sized for the whole base moment; the sway's footing sizes survive the gravity
+    re-run and every lateral check passes."""
+    from core import wanic_house_gallery as G
+    from core import wanic_autodesign as AU
+    from core import wanic_lateral as LT
+    from core import wanic_frame as FR
+    d = G.house_data("DPT-413")
+    d["province"] = "เชียงใหม่"
+    d["foundation"] = "spread"
+    d.setdefault("calc", {})["soil"] = 10.0
+    d.setdefault("library", {}).setdefault("F1", {})["depth"] = 1.0
+    out = AU.design(d)
+    assert not out["failing"]
+    lat = LT.analyse(d)
+    assert lat["ground_beams"] and all(g["ratio"] <= 1.0 for g in lat["ground_beams"])
+    assert all(f["ratio"] <= 1.0 for f in lat["footings"])
+    lib = B.library_of(d)
+    sides = [float(sp["w"]) for sp in lib.values() if sp.get("kind") == "footing" and not str(sp.get("mark", "")).startswith("CF")
+             and float(sp.get("w", 0)) == float(sp.get("l", -1))]
+    assert sides and max(sides) <= 2.0 + 1e-9
+    f = FR.frames(d, "X", lat["eq"]["X"]["F"], 240.0)
+    assert f["pinned"] > 0 and f["base"] and all(v[0] < 1.0 for v in f["base"].values())   # pinned feet: M ≈ 0

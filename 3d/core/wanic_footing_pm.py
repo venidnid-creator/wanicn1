@@ -59,6 +59,9 @@ class FootingPM:
     qa: float = 15.0
     mu: float = 0.4
     db: float = 0.012
+    #: the height above the footing's top at which H and M are given — None: at the pedestal's top
+    #: (C1 + C2); 0 when the frame gives the stump's own foot (owner 16 Dec, the stump in the frame)
+    H_at: float | None = None
     out: dict = field(default_factory=dict)
 
 
@@ -70,7 +73,7 @@ def _rho(Ru, fc, fy):
 def design(f: FootingPM) -> dict:
     A = f.Lx * f.Ly
     h_ped = f.C1 + f.C2
-    arm = h_ped + f.Lz
+    arm = (h_ped if f.H_at is None else f.H_at) + f.Lz
     W_ftg = A * f.Lz * f.gc + f.Cx * f.Cy * h_ped * f.gc
     W_soil = (A - f.Cx * f.Cy) * f.C2 * f.gs
     T1 = f.P

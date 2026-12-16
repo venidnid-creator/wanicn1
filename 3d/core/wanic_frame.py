@@ -50,10 +50,11 @@ def _rot(c, s):
     return t
 
 
-def solve(nodes, members, fixed, loads):
+def solve(nodes, members, fixed, loads, pinned=()):
     """``nodes`` [(x, z)], ``members`` [(i, j, E, A, I)], ``fixed`` node
     indices, ``loads`` {node: (Fx, Fz, M)} → ``(disp, forces)``: disp[n] =
-    (u, w, θ); forces[m] = local end forces (N1, V1, M1, N2, V2, M2)."""
+    (u, w, θ); forces[m] = local end forces (N1, V1, M1, N2, V2, M2).
+    ``pinned`` nodes hold u and w only (free to turn)."""
     import numpy as np
     n = len(nodes)
     K = np.zeros((3 * n, 3 * n))
@@ -68,7 +69,8 @@ def solve(nodes, members, fixed, loads):
         geo.append((L, T, dofs, E, A, I))
     for node, f in loads.items():
         F[3 * node:3 * node + 3] += f
-    free = [d for d in range(3 * n) if d // 3 not in fixed]
+    pinned = set(pinned)
+    free = [d for d in range(3 * n) if d // 3 not in fixed and not (d // 3 in pinned and d % 3 < 2)]
     U = np.zeros(3 * n)
     U[free] = np.linalg.solve(K[np.ix_(free, free)], F[free])
     forces = [_local_k(L, E, A, I) @ (T @ U[dofs]) for (L, T, dofs, E, A, I) in geo]
@@ -109,7 +111,34 @@ def frames(data, direction: str, forces: list, fc: float = 240.0) -> dict | None
             nodes.append((offset.get(line, 0.0) + pos, lev * H))
         return idx[k]
 
+    # the stumps and the ground beams (owner 16 Dec, the DPT earthquake house: the ground beams take the
+    # column's base moment, a footing on the soil turns): where the building has both, the ground floor
+    # is no fixed base — each stump stands on its footing, pinned on the soil, fixed on a pile cap
+    # (the piles hold it from turning), the ground beams join the stump heads rigidly
+    stumps = {(round(st["x"], 3), round(st["y"], 3)): st for st in E_.get("stumps") or []}
+    gbeams = [bm for bm in E_["beams"] if int(bm.get("level", 0)) == 0]
+    base_model = bool(stumps) and bool(gbeams)
+    piled = set()
+    for ft in E_.get("footings") or []:
+        if int(float((lib.get(ft.get("mark")) or {}).get("piles") or 0)):
+            piled.add((round(ft["x"], 3), round(ft["y"], 3)))
     members, col_ref = [], []
+    base_nodes, pin_nodes, stump_ref = set(), set(), []
+    if base_model:
+        for k_, st in stumps.items():
+            ln, pos = key(k_), k_[ax]
+            if not any(int(c.get("floor", 0)) == 0 and (round(c["x"], 3), round(c["y"], 3)) == k_ for c in cols):
+                continue
+            Ls = max(float(st.get("z1", 0.0)) - float(st.get("z0", -1.0)), 0.3)
+            kb = (ln, round(pos, 3), -1)
+            idx[kb] = len(nodes)
+            nodes.append((offset.get(ln, 0.0) + pos, -Ls))
+            (base_nodes if k_ in piled else pin_nodes).add(idx[kb])
+            sp = lib.get(st.get("mark")) or {}
+            b, h = float(sp.get("b", 0.2) or 0.2), float(sp.get("h", 0.2) or 0.2)
+            dim, wid = min(b, h), max(b, h)
+            members.append((idx[kb], node(ln, pos, 0), Ec_, b * h, COL_CRACK * wid * dim ** 3 / 12))
+            stump_ref.append((len(members) - 1, k_))
     for c in cols:
         f = int(c["floor"])
         if f >= nlev:
@@ -121,9 +150,10 @@ def frames(data, direction: str, forces: list, fc: float = 240.0) -> dict | None
         i, j = node(ln, pos, f), node(ln, pos, f + 1)
         members.append((i, j, Ec_, b * h, COL_CRACK * wid * dim ** 3 / 12))
         col_ref.append((len(members) - 1, (round(c["x"], 3), round(c["y"], 3), f)))
+    gb_ref = []
     for bm in E_["beams"]:
         lev = int(bm.get("level", 0))
-        if lev <= 0 or lev > nlev:
+        if lev < 0 or lev > nlev or (lev == 0 and not base_model):
             continue                                # the ground beams: the base is fixed
         p0, p1 = bm["p0"], bm["p1"]
         if abs(p0[1 - ax] - p1[1 - ax]) > 1e-6:
@@ -140,6 +170,8 @@ def frames(data, direction: str, forces: list, fc: float = 240.0) -> dict | None
             if s1 - s0 > 1e-6:
                 members.append((node(ln, s0, lev), node(ln, s1, lev), Ec_, b * h,
                                 BEAM_CRACK * b * h ** 3 / 12))
+                if lev == 0:
+                    gb_ref.append((len(members) - 1, bm["mark"]))
     # the floor ties the frames level by level (stiff along, no bending)
     lead = {}
     for lev in range(1, nlev + 1):
@@ -152,15 +184,31 @@ def frames(data, direction: str, forces: list, fc: float = 240.0) -> dict | None
             members.append((i, j, Ec_, 10.0, 1e-9))
         if heads:
             lead[lev] = heads[0]
-    fixed = {i for k, i in idx.items() if k[2] == 0}
+    if base_model:
+        # a ground-floor node with no stump under it (a column on a beam) stays fixed as before
+        col_feet = {(ln_, round(p_, 3)) for ln_, p_ in ((key((c["x"], c["y"])), (c["x"], c["y"])[ax])
+                    for c in cols if int(c.get("floor", 0)) == 0)}
+        fixed = set(base_nodes) | {i for k, i in idx.items() if k[2] == 0 and (k[0], k[1]) in col_feet
+                                   and (k[0], k[1], -1) not in idx}
+    else:
+        fixed = {i for k, i in idx.items() if k[2] == 0}
     loads = {lead[lev]: (forces[lev - 1], 0.0, 0.0) for lev in lead}
-    disp, fr = solve(nodes, members, fixed, loads)
+    disp, fr = solve(nodes, members, fixed, loads, pin_nodes)
     delta = [disp[lead[lev]][0] if lev in lead else 0.0 for lev in range(1, nlev + 1)]
     out = {}
     for m, k in col_ref:
         f = fr[m]
         out[k] = (max(abs(float(f[2])), abs(float(f[5]))), abs(float(f[1])))
-    return {"delta": delta, "cols": out, "lines": len(lines)}
+    base = {}
+    for m, k in stump_ref:                         # the stump: its foot's moment (0 when pinned), its shear,
+        f = fr[m]                                  # its head's moment
+        base[k] = (abs(float(f[2])), abs(float(f[1])), abs(float(f[5])))
+    gb = {}
+    for m, mk in gb_ref:
+        f = fr[m]
+        gb[mk] = max(gb.get(mk, 0.0), abs(float(f[2])), abs(float(f[5])))
+    return {"delta": delta, "cols": out, "lines": len(lines), "base": base, "gb": gb,
+            "pinned": len(pin_nodes), "piled": len(base_nodes)}
 
 
 def drifts(delta: list, H: float, Cd: float, I: float, V: list, P_above: list) -> list:

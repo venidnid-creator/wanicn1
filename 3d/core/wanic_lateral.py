@@ -325,10 +325,56 @@ def analyse(data) -> dict:
                                "Q": Q, "ds": ds})
     method = "frame" if any(fr.values()) else "equal"
     foots = footing_checks(data, grav, fr, b_, acts_all)
+    gbs = ground_beam_checks(data, grav, fr, b_, acts_all)
     return {"params": p, "levels": lv, "eq": eq, "wind": wd, "checks": checks, "size": (Lx, Ly), "H": H,
-            "footings": foots,
+            "footings": foots, "ground_beams": gbs,
             "drift": drift, "method": method,
             "frame_lines": {d_: (fr.get(("ลม", d_)) or {}).get("lines", 0) for d_ in ("X", "Y")}}
+
+
+def ground_beam_checks(data, grav, fr, b_, acts) -> list:
+    """คานคอดินรับโมเมนต์โคนเสาจากแรงด้านข้าง (owner 16 Dec, the DPT earthquake house): with the stumps
+    standing on their footings the ground beams hold the column feet — each mark's largest end moment
+    under the sway (1.0E / 1.6W) on 0.75 of its own factored gravity moment, against φMn of the top and
+    the bottom bars (the sway turns both ways): [{"mark", "action", "dir", "ME", "Mg", "ratio", "top",
+    "bot"}]."""
+    from core import wanic_calc as C
+    lib = B_lib(data)
+    out = []
+    marks = set()
+    for v in fr.values():
+        marks |= set((v or {}).get("gb") or {})
+    for mk in sorted(marks):
+        sp = lib.get(mk) or {}
+        if not sp:
+            continue
+        cap = C.beam_capacity(sp, b_, float(b_.get("fc", 240) or 240))
+        mg_neg = mg_pos = 0.0
+        for m in grav["members"]:
+            if m.group == "beam" and m.name.split(" ", 1)[0] == mk and getattr(m, "diagram", None) is not None:
+                mg_neg = max(mg_neg, abs(float(m.diagram.Mmin or 0.0)))
+                mg_pos = max(mg_pos, abs(float(m.diagram.Mmax or 0.0)))
+        worst = None
+        for act, _res, fac in acts:
+            for d_ in ("X", "Y"):
+                ME = fac * float(((fr.get((act, d_)) or {}).get("gb") or {}).get(mk, 0.0))
+                if ME <= 0:
+                    continue
+                k = 0.75 if b_["method"] == "SDM" else 0.75 * 1.55
+                r_top = (k * mg_neg + ME) / cap["top"] if cap.get("top") else 9.9
+                r_bot = max(ME - 0.9 / 1.4 * mg_neg, 0.0) / cap["bot"] if cap.get("bot") else 9.9
+                r = max(r_top, r_bot)
+                if worst is None or r > worst["ratio"]:
+                    worst = {"mark": mk, "action": act, "dir": d_, "ME": ME, "Mg": mg_neg, "ratio": r,
+                             "top": cap.get("top", 0.0), "bot": cap.get("bot", 0.0)}
+        if worst:
+            out.append(worst)
+    return out
+
+
+def B_lib(data) -> dict:
+    from core import wanic_building as B
+    return B.library_of(data or {})
 
 
 def footing_checks(data, grav, fr, b_, acts) -> list:
@@ -361,7 +407,13 @@ def footing_checks(data, grav, fr, b_, acts) -> list:
             ks = 0.75 if act == "ลม" else 0.7                 # the service share of W / E
             for d_ in ("X", "Y"):
                 f_ = fr.get((act, d_)) or {}
-                got = (f_.get("cols") or {}).get((round(pic["x"], 3), round(pic["y"], 3), 0))
+                k_ = (round(pic["x"], 3), round(pic["y"], 3))
+                got = (f_.get("base") or {}).get(k_)
+                at_foot = bool(got)
+                if got:                                  # the stump's foot (pinned on the soil: M = 0)
+                    got = got[:2]
+                else:
+                    got = (f_.get("cols") or {}).get((k_[0], k_[1], 0))
                 if not got:
                     continue
                 Mc, Vc = (v / 1000.0 for v in got)                         # tonnes, t·m
@@ -370,7 +422,8 @@ def footing_checks(data, grav, fr, b_, acts) -> list:
                     f = FP.FootingPM(P=k_low * P_s, fc=fc, fy=fy, gc=conc, Lx=w_, Ly=l_, Lz=t_,
                                      Cx=cb, Cy=cb, C1=0.0, C2=max(depth - t_, 0.0), qa=float(b_["soil"]),
                                      db=(bar.d / 1000.0) if bar else 0.012,
-                                     Pu=0.75 * Pu_g if Pu_g else 1.2 * P_s)
+                                     Pu=0.75 * Pu_g if Pu_g else 1.2 * P_s,
+                                     H_at=0.0 if at_foot else None)
                     if d_ == "X":
                         f.Hx, f.My, f.Hux, f.Muy = kk * Vc, kk * Mc, fac * Vc, fac * Mc
                     else:

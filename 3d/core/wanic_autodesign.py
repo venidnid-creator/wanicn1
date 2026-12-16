@@ -231,6 +231,7 @@ def design_footings(data, res) -> list:
             while side_ < 6.0 and (side_ * side_ * t_ * b_["concrete"]
                                    + max(side_ * side_ - cb * cb, 0.0) * max(dep_ - t_, 0.0) * 1800.0) < -1.5 * P:
                 side_ = round(side_ + 0.10, 2)
+        side_ = max(side_, float((data.get("_lat_foot") or {}).get(f"{k[0]},{k[1]}", 0.0)))  # the sway's (lateral_fix)
         need[(f["x"], f["y"])] = (side_, t_)
     if not need:
         return []
@@ -742,6 +743,70 @@ def lateral_bad(data) -> tuple:
             [f for f in lat.get("footings") or [] if f.get("ratio", 0.0) > 1.0])
 
 
+def ground_beams_bad(data) -> list:
+    """The ground beams whose end moment under the sway fails (wanic_lateral.ground_beam_checks)."""
+    try:
+        from core import wanic_lateral as L
+        if not L.wanted(data):
+            return []
+        return [g for g in L.analyse(data).get("ground_beams") or [] if g.get("ratio", 0.0) > 1.0]
+    except Exception:                                    # noqa: BLE001 - no lateral check: nothing to fix
+        return []
+
+
+GB_BARS = [(n, d) for d in (12, 16, 20) for n in (2, 3, 4, 5)]
+
+
+def ground_beam_fix(data, step: float = 0.05, top: float = 0.80) -> list:
+    """Owner 16 Dec: a ground beam that cannot hold the column feet under the province's earthquake/wind
+    gets more top and bottom bars first (as the DPT earthquake house, 3-DB16 over the supports), 5 cm
+    deeper only when one layer is full; the Thai lines of what changed."""
+    from core import wanic_building as B
+    bad = ground_beams_bad(data)
+    if not bad:
+        return []
+    lib0 = copy.deepcopy(B.library_of(data))
+    for _i in range(30):
+        own = data.setdefault("library", {})
+        now = B.library_of(data)
+        grew = False
+        for g in bad:
+            mk = g["mark"]
+            sp = now.get(mk) or {}
+            b = float(sp.get("b", 0.2) or 0.2)
+            upd = {}
+            for key in ("top", "bot"):
+                cur = R.parse_bar(sp.get(key))
+                cur_as = cur.n * cur.area if cur and cur.n else 0.0
+                for n, d in sorted(GB_BARS, key=lambda t: t[0] * t[1] ** 2):
+                    bar = R.parse_bar(f"{n}-DB{d}")
+                    gap = (b - 2 * 0.04 - 2 * 0.009 - n * d / 1000) / max(n - 1, 1)
+                    if n * bar.area > cur_as + 1e-6 and gap >= max(0.025, d / 1000) - 1e-9:
+                        upd[key] = f"{n}-DB{d}"
+                        break
+            if upd:
+                own.setdefault(mk, {}).update(**upd)
+                grew = True
+            elif float(sp.get("h", 0.4)) + step <= top + 1e-9:
+                own.setdefault(mk, {}).update(h=round(float(sp.get("h", 0.4)) + step, 3))
+                grew = True
+        if not grew:
+            break
+        bad = ground_beams_bad(data)
+        if not bad:
+            break
+    after = B.library_of(data)
+    lines = []
+    for mk, sp in after.items():
+        s0 = lib0.get(mk) or {}
+        if sp.get("kind") == "beam" and any(sp.get(k) != s0.get(k) for k in ("top", "bot", "h")):
+            lines.append(f"{mk} (คานคอดินรับโมเมนต์โคนเสาจากแรงแผ่นดินไหว/ลม): {float(sp['b']) * 100:g}×"
+                         f"{float(sp['h']) * 100:g} ซม. บน {sp.get('top')} ล่าง {sp.get('bot')}")
+    if bad:
+        lines.append("คานคอดินยังรับโมเมนต์โคนเสาจากแรงด้านข้างไม่ได้หลังเพิ่มเหล็ก/ความลึกเต็มที่ — วิศวกรออกแบบเอง")
+    return lines
+
+
 def _bar_options(b: float, role: str) -> list:
     """[(As cm², n, d)] of a square column ``b`` m: 1 % ≤ ρ ≤ 4 % and the clear gap, lightest first."""
     out = []
@@ -814,6 +879,11 @@ def lateral_fix(data, step: float = 0.05, top: float = 0.60, foot_top: float = 4
             if max(w, l_) + 0.10 <= foot_top + 1e-9:
                 own.setdefault(mk, {}).update(w=round(w + 0.10, 2), l=round(l_ + 0.10, 2))
                 grew = True
+                lf = data.setdefault("_lat_foot", {})      # design_footings keeps the size at these points
+                for f_ in foots_bad:
+                    if f_["mark"] == mk:
+                        k_ = f"{round(f_['x'], 3)},{round(f_['y'], 3)}"
+                        lf[k_] = max(lf.get(k_, 0.0), round(max(w, l_) + 0.10, 2))
         if not grew:
             break
         cols_bad, foots_bad = lateral_bad(data)
@@ -966,6 +1036,7 @@ def design(data, rounds: int = 8) -> dict:
     # loads every member then uses at most max_use of its capacity
     fixed_in = C.repair_inputs(data)                # sizes typed wrong (a few cm, cm for m, blank) first
     data.pop("_lat_as", None)                       # the sway's bars found again on this model
+    data.pop("_lat_foot", None)
     calc0 = data.get("calc")
     data["calc"] = dict(calc0 or {}, _design=True)
     try:
@@ -1016,6 +1087,7 @@ def design(data, rounds: int = 8) -> dict:
         out["lines"] = [w for w in out["lines"] if not w.startswith("แรงลม/แผ่นดินไหวของจังหวัดยังเกิน")]
     out["failing"] = failing(out["res"])
     data.pop("_lat_as", None)
+    data.pop("_lat_foot", None)
     return out
 
 
@@ -1064,9 +1136,13 @@ def _design(data, rounds: int = 8) -> dict:
             break
     # ค2 (owner, 3 Dec): a storey that sways more than the code allows (drift Δ ≤ 0.020 / 0.015 / 0.010 hs,
     # θ ≤ θmax) — the columns made stiffer until it does not, then the frame designed again on them
-    dl = drift_fix(data) + lateral_fix(data)
-    if dl:
-        for line in dl:
+    dl = []
+    for _lat in range(3):                     # the gravity re-run below must not undo the sway's sizes
+        more = drift_fix(data) + lateral_fix(data) + ground_beam_fix(data)
+        if not more:
+            break
+        dl += more
+        for line in more:
             words[line.split(" ", 1)[0]] = line
         for _k in range(3):
             for line in design_footings(data, C.analyse(data)) + design_columns(data, C.analyse(data)):
