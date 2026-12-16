@@ -430,7 +430,15 @@ def budget(data) -> float:
                for f in floors for r in f.get("rooms") or [] if not str(r["name"]).startswith(("ที่จอดรถ", "โรงจอดรถ")))
     car = str((data.get("settings") or {}).get("carport") or "")
     extra = {"1": 3.5 * 6.0, "2": 36.0, "3": 51.0}.get(car, 0.0) * 6000.0
+    from core import wanic_pool as PL                  # พูลวิลล่า: the pool by its water, the deck by its area
+    pq = PL.quantities(data)
+    if pq:
+        extra += pq["area"] * POOL_RATE + pq["deck"] * DECK_RATE
     return area * RATE.get(min(len(floors), 2) or 1, 14000.0) + extra
+
+
+#: บาท per ตร.ม. of water (shell, tiles, filter and equipment) and of deck — a rough market figure
+POOL_RATE, DECK_RATE = 20000.0, 3500.0
 
 
 def rate_of(data) -> float:
@@ -495,9 +503,10 @@ def sheet(code, data, views_, plan, size=(1400, 990)):
     st = G.STYLES.get(s.get("house_style")) or G.STYLES[G.DEFAULT_STYLE]
     car = str(s.get("carport") or "")
     boxes = [("รหัสแบบบ้าน", code.replace("WANICNSURVEY-", "WANICNSURVEY-\n", 1)), ("ขนาด", f"กว้าง {sx['W']:.2f}\nลึก {sx['D']:.2f} ม."),
-             ("ห้อง", (f"{sm['units']} ห้อง · ห้องละ {sx['bed'] // sm['units']} นอน {sx['bath'] // sm['units']} น้ำ"
+             ("คูหา" if sm.get("units") else "ห้อง", (f"{sm['units']} คูหา · คูหาละ {sx['bed'] // sm['units']} นอน {sx['bath'] // sm['units']} น้ำ"
                       if sm.get("units") else f"{sx['bed']} นอน {sx['bath']} น้ำ")
               + (f"\nจอดรถ {car} คัน" if car in ("1", "2", "3") else "")
+              + (f"\nสระว่ายน้ำ {sm['pool']['w']:.1f}×{sm['pool']['d']:.1f} ม." if sm.get("pool") else "")
               + f"\nพื้นที่ {sx['area']:.0f} ตร.ม."),
              ("งบก่อสร้างโดยประมาณ", f"{_money(budget(data))}\n(ราคาจริงดู BOQ)"),
              ("สไตล์ / หลังคา", f"{st['name'].split(' (')[0]}\n{G.ROOFS.get(s.get('roof'), s.get('roof')).split(' (')[0]}")]

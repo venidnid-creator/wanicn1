@@ -54,6 +54,10 @@ def lot_of(data, setback=None) -> tuple:
     if L is not None:
         bx = (min(bx[0], L["x0"] - CP.OVER), min(bx[1], L["y0"] - CP.OVER),
               max(bx[2], L["x0"] + L["W"] + CP.OVER), max(bx[3], L["y0"] + L["D"] + CP.OVER))
+    from core import wanic_pool as PL                    # and the pool with its deck (พูลวิลล่า, owner 16 Dec)
+    dk = PL.lawn_hole(data)
+    if dk:
+        bx = (min(bx[0], dk[0]), min(bx[1], dk[1]), max(bx[2], dk[2]), max(bx[3], dk[3]))
     sb = settings(data)["setback"] if setback is None else float(setback)
     return (bx[0] - sb, bx[1] - sb - 2.0, bx[2] + sb, bx[3] + sb), bx
 

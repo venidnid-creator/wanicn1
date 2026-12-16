@@ -1143,8 +1143,8 @@ class HousePicker(QDialog):
     def __init__(self, parent, style, roof, current=None):
         super().__init__(parent)
         from core import wanic_house_catalog as HC
-        self.setWindowTitle("เลือกแบบบ้าน — 8 ทรงหลังคา × (ชั้นเดียว 100 + 2 ชั้น 100) หลัง · ห้องแถว 2 / 3 / 4 ห้อง "
-                            "อย่างละ 100 แบบ")
+        self.setWindowTitle("เลือกแบบบ้าน — 8 ทรงหลังคา × (ชั้นเดียว 100 + 2 ชั้น 100) หลัง · บ้านแถว 2 / 3 / 4 คูหา "
+                            "อย่างละ 100 แบบ · พูลวิลล่า 2–6 ห้องนอน อย่างละ 100 หลัง")
         self.code, self.style0, self.roof0 = current, style, roof
         self.page = 0
         self.buttons = {}
@@ -1155,6 +1155,8 @@ class HousePicker(QDialog):
             self.fam.addItem(f"ทรง{tn}", k_)
         for k_, (tn, _u) in HC.ROW_FAMILIES.items():
             self.fam.addItem(f"{tn} (หลายทรงหลังคา)", k_)
+        for k_, (tn, _u) in HC.POOL_FAMILIES.items():
+            self.fam.addItem(f"{tn} มีสระว่ายน้ำ (หลายทรงหลังคา)", k_)
         self.fam.addItem("แบบเริ่มต้น H1–H4", "")
         self.storeys = QComboBox()
         for t_, v_ in (("ชั้นเดียว", 1), ("2 ชั้น", 2), ("ทั้ง 1 และ 2 ชั้น", 0)):
@@ -1165,7 +1167,7 @@ class HousePicker(QDialog):
         self.storeys.setCurrentIndex(max(0, self.storeys.findData(e0["storeys"] if e0 else 1)))
         self.prev_b, self.next_b = QPushButton("◀ ก่อนหน้า"), QPushButton("ถัดไป ▶")
         self.page_l = QLabel()
-        top.addWidget(QLabel("ทรงหลังคา / ห้องแถว"))
+        top.addWidget(QLabel("ทรงหลังคา / บ้านแถว / พูลวิลล่า"))
         top.addWidget(self.fam)
         top.addWidget(QLabel("จำนวนชั้น"))
         top.addWidget(self.storeys)
@@ -5497,13 +5499,16 @@ class BuildingPanel(QWidget):
         smp = QWidget()
         sml = QHBoxLayout(smp)
         sml.setContentsMargins(0, 0, 0, 0)
-        # ประเภท (owner 16 Dec «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง หลังคาหลายๆ ทรง อย่าง 100 แบบ»)
+        # ประเภท (owner 16 Dec «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง …», «เปลี่ยนเป็นบ้านแถว และเพิ่มเติมบ้าน พูลวิลล่า»)
         from core import wanic_house_catalog as HC_
         self.hg_kind = QComboBox()
         self.hg_kind.addItem("บ้านเดี่ยว", "house")
         for k_, (tn_, _u) in HC_.ROW_FAMILIES.items():
             self.hg_kind.addItem(tn_, k_)
-        self.hg_kind.setToolTip("บ้านเดี่ยว 1,600 หลัง หรือห้องแถว 2 / 3 / 4 ห้อง อย่างละ 100 แบบ (หลายทรงหลังคา) "
+        for k_, (tn_, _u) in HC_.POOL_FAMILIES.items():
+            self.hg_kind.addItem(tn_, k_)
+        self.hg_kind.setToolTip("บ้านเดี่ยว 1,600 หลัง บ้านแถว 2 / 3 / 4 คูหา อย่างละ 100 แบบ หรือพูลวิลล่า 2–6 ห้องนอน "
+                                "อย่างละ 100 หลัง มีสระว่ายน้ำพร้อมอุปกรณ์ (หลายทรงหลังคา) "
                                 "— ทุกแบบไม่เกิน 2 ชั้น ช่วงคานไม่ถึง 5 ม. ไม่เป็นงานวิศวกรรมควบคุม")
         self.hg_floors = QComboBox()
         for t_, v_ in (("ทุกแบบ", 0), ("ชั้นเดียว", 1), ("2 ชั้น", 2)):
@@ -6226,7 +6231,7 @@ class BuildingPanel(QWidget):
         cb.blockSignals(False)
 
     def _house_kind_changed(self):
-        """บ้านเดี่ยว / ห้องแถว: the list of that kind; a row brings its own roof and style."""
+        """บ้านเดี่ยว / บ้านแถว / พูลวิลล่า: the list of that kind; a row or a villa brings its own roof and style."""
         self._fill_house_samples()
         self._house_sample_changed(roof_too=True)
 

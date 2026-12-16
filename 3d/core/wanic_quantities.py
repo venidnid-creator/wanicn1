@@ -1403,6 +1403,43 @@ def compute(data, gate: bool = False) -> dict:
                      basis=f"ยาวรวม {m_:.2f} ม. × {S.REBAR_KG_M[size]} กก./ม.", ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
         bill.add(g, f"{tag}: {CP.MESH_TEXT} พื้น", cq["mesh"], "ตร.ม.", waste=5.0, mat_key=CP.MESH_TEXT,
                  only="mat", basis="พื้นที่พื้นทั้งแผ่น", note="ค่าแรงรวมในงานเทคอนกรีตพื้น")
+    # สระว่ายน้ำของพูลวิลล่า (owner, 16 Dec «มีสระว่ายน้ำ มีอุปกรณ์ในสระว่ายน้ำ»): the lines the 3-D draws (wanic_pool)
+    from core import wanic_pool as PL
+    pq = PL.quantities(data)
+    if pq:
+        g = "external"
+        tag = f"{PL.TAG} {pq['W']:.2f}×{pq['D']:.2f} ม. ลึก {pq['depth']:.2f} ม."
+        bill.add(g, f"{tag}: งานขุดดินสระและบ่อเครื่องกรอง", pq["dig"], "ลบ.ม.", lab_code="1.3.1c",
+                 basis="ผิวนอกสระ + 0.50 ม. รอบ × ลึกถึงใต้คอนกรีตหยาบ", ref="ว480 1.1")
+        bill.add(g, f"{tag}: ทรายรองพื้น หนา 0.05 ม.", pq["sand"], "ลบ.ม.", waste=25.0, mat_key="ทรายหยาบ",
+                 basis="ใต้พื้นสระทั้งแผ่น")
+        concrete(g, f"{tag}: คอนกรีตหยาบรองพื้น หนา 0.05 ม.", pq["lean"], "ใต้พื้นสระ เลยขอบ 0.10 ม.")
+        concrete(g, f"{tag}: พื้นสระ คสล. หนา 0.20 ม.", pq["conc_slab"], f"{pq['W'] + 0.4:.2f} × {pq['D'] + 0.4:.2f} × 0.20 ม.")
+        concrete(g, f"{tag}: ผนังสระ คสล. หนา 0.20 ม.", pq["conc_wall"], "ความยาวรอบ × สูงถึงขอบสระ")
+        concrete(g, f"{tag}: ขั้นบันไดลงสระ", pq["conc_steps"], "3 ขั้น กว้าง 1.20 ม.")
+        concrete(g, f"{tag}: บ่อเครื่องกรอง คสล.", pq["conc_pit"], f"ภายใน {PL.PIT[0]:.2f}×{PL.PIT[1]:.2f}×{PL.PIT[2]:.2f} ม.")
+        formwork(g, f"{tag}: ผนังสระและบ่อเครื่องกรอง", pq["form"], "ผิวผนังทั้งสองด้าน")
+        w_ = float(S.REBAR_WASTE["DB12"])
+        bill.add(g, f"{tag}: เหล็กเสริม DB12 @ 0.20 ม. 2 ชั้น พื้นและผนัง", pq["db12_m"] * S.REBAR_KG_M["DB12"], "กก.",
+                 waste=w_, mat_key="DB12", lab=labour.get(S.rebar_labour_key("DB12"), 0.0) / 1000.0,
+                 lab_code=S.rebar_labour_key("DB12"),
+                 basis=f"ยาวรวม {pq['db12_m']:.2f} ม. (รวมระยะทาบ 10%) × {S.REBAR_KG_M['DB12']} กก./ม.",
+                 ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
+        bill.add(g, f"{tag}: {PL.WATERPROOF_TEXT}", pq["waterproof"], "ตร.ม.", waste=5.0, mat_key=PL.WATERPROOF_TEXT,
+                 basis="ผิวภายในสระ พื้น + ผนัง")
+        bill.add(g, f"{tag}: {PL.MOSAIC_TEXT}", pq["mosaic"], "ตร.ม.", waste=8.0, mat_key=PL.MOSAIC_TEXT,
+                 basis="ผิวภายในสระ + ขั้นบันได")
+        bill.add(g, f"{tag}: {PL.COPING_TEXT}", pq["coping"], "ม.", waste=5.0, mat_key=PL.COPING_TEXT,
+                 basis="ความยาวรอบขอบสระ")
+        concrete(g, f"{tag}: พื้นลานสระ คสล. หนา 0.10 ม.", pq["deck_conc"], "พื้นที่ลานสระ × 0.10 ม.")
+        bill.add(g, f"{tag}: {PL.DECK_WPC}", pq["deck"], "ตร.ม.", waste=8.0, mat_key=PL.DECK_WPC,
+                 basis="พื้นที่ลานสระ หักขอบสระ")
+        bill.add(g, f"{tag}: ท่อ PVC ชั้น 13.5 Ø 2\" ระบบกรองพร้อมข้อต่อ", pq["pipe"], "ม.", waste=10.0,
+                 mat_key="ท่อ PVC ชั้น 13.5 Ø 2\"", basis="สกิมเมอร์/หัวดูด → บ่อเครื่อง → หัวจ่าย")
+        for desc, key in PL.EQUIP:
+            n_ = pq["equip"].get(key, 0)
+            bill.add(g, f"{tag}: {desc}", n_, "ชุด", mat_key=desc, only="mat",
+                     basis="ตามที่วางในแบบ 3 มิติ", note="ราคาต่อชุด รวมติดตั้ง")
     # ทางลาดรถขึ้น (owner, 9 Dec «ให้มีสโลบ ทางรถขึ้นไปจอดด้วย»): the wedges the 3-D draws (wanic_carport.ramps)
     for r_ in CP.ramps(data):
         own = CP.layout(data) is not None and r_["rise"] == CP.SLAB_T and r_["side"] == "front" \

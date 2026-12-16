@@ -121,7 +121,7 @@ from core import wanic_house_catalog as HC  # noqa: E402
 
 def test_the_catalogue_has_100_houses_of_each_roof_family_and_storeys():
     c = HC.catalog()
-    assert len(c) == 8 * 2 * 100 + 3 * 100                 # + the rows of 2 / 3 / 4 units (owner 16 Dec)
+    assert len(c) == 8 * 2 * 100 + 3 * 100 + 5 * 100       # + the rows of 2 / 3 / 4 units + the pool villas (16 Dec)
     for fam in HC.FAMILIES:
         for n in (1, 2):
             got = HC.codes(fam, n)
@@ -313,7 +313,7 @@ def test_a_house_designed_for_the_province_passes_its_wind_and_earthquake(prov):
 
 
 # ---------------------------------------------------------------------------
-# ห้องแถว 2 / 3 / 4 ห้อง (owner 16 Dec «หลังคาหลายๆ ทรง อย่าง 100 แบบ»)
+# บ้านแถว 2 / 3 / 4 คูหา (owner 16 Dec «หลังคาหลายๆ ทรง อย่าง 100 แบบ», «เปลี่ยนเป็นบ้านแถว»)
 # ---------------------------------------------------------------------------
 
 def test_rows_of_2_3_4_units_100_each_under_many_roofs():
@@ -413,3 +413,74 @@ def test_room_law_names_a_small_bedroom_and_the_precheck_warns():
     assert not it.ok and "ไม่ถึงเกณฑ์" in it.note and rep.law
     assert not any("ขนาดห้อง" in m for m in rep.missing)          # a warning: the calculation is not blocked
     assert G.room_law_lines(G.house_data("H2"))[-1] == "ทุกห้องผ่านขนาดขั้นต่ำตามกฎหมาย"
+
+
+# ---------------------------------------------------------------------------
+# พูลวิลล่า 2–6 ห้องนอน (owner 16 Dec «… ไม่เกิน 2 ชั้น มาอย่างละ 100 หลัง หลังคา หลายๆ ทรง มีสระว่ายน้ำ
+# มีอุปกรณ์ในสระว่ายน้ำ»)
+# ---------------------------------------------------------------------------
+
+def test_pool_villas_of_2_to_6_bedrooms_100_each_under_many_roofs():
+    c = HC.catalog()
+    for fam, (_t, beds) in HC.POOL_FAMILIES.items():
+        got = HC.codes(fam)
+        assert len(got) == 100 and all(c[k]["pool"] and HC.is_pool(k) and not HC.is_row(k) for k in got)
+        assert all(G.summary_of(c[k])["bed"] == beds and c[k]["storeys"] in (1, 2) for k in got)
+        assert len({c[k]["roof"] for k in got}) >= 10
+        assert len({(str(c[k]["floors"]), c[k]["roof"], c[k]["style"]) for k in got}) == 100
+        assert {c[k]["storeys"] for k in got} == {1, 2}
+        assert all(HC.kind_of(k) == fam for k in got)
+
+
+@pytest.mark.parametrize("code", ["WANICNSURVEY-POOL2-1-001", "WANICNSURVEY-POOL4-2-001",
+                                  "WANICNSURVEY-POOL6-2-010"])
+def test_a_pool_villa_has_its_pool_with_equipment_in_the_model_and_the_boq(code):
+    from core import wanic_building as B
+    from core import wanic_pool as PL
+    from core import wanic_quantities as Q
+    d = G.house_data(code)
+    assert G.check(d) == [] and G.room_law(d) == []
+    L = PL.layout(d)
+    hy1 = max(r["y"] + r["d"] for r in d["floors"][0]["rooms"])
+    assert L["y0"] >= hy1 + PL.GAP - 1e-6 and L["volume"] < PL.VOL_MAX
+    assert all(ok for _w, ok, _t in PL.checks(d))
+    # the sliding door of the dining room onto the deck
+    assert any(o["style"] == "D10" and abs(o["y"] - hy1) < 1e-6 for o in d["floors"][0]["openings"])
+    gs, count = B.build(d)
+    kinds = {(g.ext or {}).get(B.EXT_KEY, {}).get("kind") for g in gs}
+    assert {"pool", "pool_equip"} <= kinds and count["pool"] >= 8
+    names = " ".join(g.name for g in gs)
+    for part in ("น้ำในสระ", "อุปกรณ์ในสระ", "ระบบกรองและท่อสระ", "ลานสระไม้เทียม"):
+        assert part in names
+    lines = [ln["desc"] for ln in Q.compute(d)["lines"]]
+    for desc, _k in PL.EQUIP:
+        assert any(desc in x for x in lines), desc
+    assert any("กระเบื้องโมเสค" in x for x in lines) and any("ผนังสระ คสล." in x for x in lines)
+
+
+def test_a_pool_villa_designs_to_pass_and_is_not_controlled_work():
+    from core import wanic_calc_plans as CP
+    d, rep = G.designed_house("WANICNSURVEY-POOL5-2-003")
+    assert not rep["failing"], [(m.name, m.ratio) for m in rep["failing"]]
+    assert not CP.control_work(d, rep["res"])["controlled"]
+
+
+def test_the_stairs_are_checked_by_the_law_too():
+    d = G.house_data("WANICNSURVEY-POOL3-2-001")
+    assert G.room_law(d) == []
+    d["floors"][0]["stairs"][0]["w"] = 0.70
+    assert any("ข้อ 23" in p for p in G.room_law(d))
+
+
+def test_the_panel_lists_the_pool_villas_by_kind(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    panel = BuildingPanel(_App(Scene()))
+    panel.hg_kind.setCurrentIndex(panel.hg_kind.findData("pool4"))
+    codes = [panel.hg_sample.itemData(i) for i in range(panel.hg_sample.count())]
+    assert len(codes) == 100 and all(HC.is_pool(c) for c in codes)
+    assert panel.hg_kind.findText("บ้านแถว 2 คูหา") >= 0

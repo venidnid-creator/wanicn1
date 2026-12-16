@@ -1663,6 +1663,9 @@ def grass_member(data, E, s):
     cpl = CP.layout(data)
     if cpl is not None:
         holes.append((cpl["x0"], cpl["y0"], cpl["x0"] + cpl["W"], cpl["y0"] + cpl["D"]))
+    from core import wanic_pool as PL                   # no grass under the pool and its deck (พูลวิลล่า)
+    if PL.lawn_hole(data):
+        holes.append(PL.lawn_hole(data))
     lot = None
     try:
         lot = SI.lot_of(data)

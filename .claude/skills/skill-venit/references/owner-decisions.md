@@ -154,3 +154,5 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 16 Dec: «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง หลังคาหลายๆ ทรง อย่าง 100 แบบ» — 100 per number of units; «เพิ่มข้อความ ค่าก่อสร้าง ตารางเมตรละ....บาท» on the sheet (R.RATE 14,000 / 14,500).
 - 16 Dec: «ตรวจดูว่า แต่ละห้องที่สร้างขึ้นมา มีความกว้าง หรือ มีพื้นที่ ไม่น้อยกว่า พรบ.ควบคุมอาคาร และกฎกระทรวง… ห้องนอนต้องไม่น้อยกว่า 8 ตารางเมตร» — every generated room meets กฎกระทรวง 55/39 minimums; a user-drawn plan gets a warning (not a block).
 - 16 Dec: «เพิ่มเติมกฎกระทรวงที่เหลือ… เกี่ยวกับระยะร่น แนวอาคาร» with กฎกระทรวง 55 (consolidated to 68), 68, 71 — use that text as the authority for setbacks, open space, room sizes and wastewater.
+- 16 Dec: «เปลี่ยนเป็นบ้านแถว และเพิ่มเติมบ้าน พูลวิลล่า 2–6 ห้องนอน ไม่เกิน 2 ชั้น มาอย่างละ 100 หลัง หลังคาหลายๆ ทรง มีสระว่ายน้ำ มีอุปกรณ์ในสระว่ายน้ำ» — rows are บ้านแถว (คูหา); pool villas ≤ 2 storeys, pool + equipment in the model and BOQ.
+- 16 Dec: «ทุกห้องที่สร้างออกมาให้เป็นไปตาม พรบ.ควบคุมอาคาร และ กฎกระทรวง ที่บังคับใช้» — every generated plan must pass G.room_law (rooms, corridor, storey height, stairs ข้อ 23, rows) before it enters the catalogue.

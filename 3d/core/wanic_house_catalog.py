@@ -1,4 +1,5 @@
-"""แค็ตตาล็อกแบบบ้าน 1,600 หลัง + ห้องแถว 300 แบบ (2 / 3 / 4 ห้อง อย่างละ 100, owner 16 Dec) (owner, 15 Dec «สร้างตัวอย่างมา ทุกทรงอย่างละ 100 หลัง ทั้งทรง ปั้นหยา มินิมอล จั่ว
+"""แค็ตตาล็อกแบบบ้าน 1,600 หลัง + บ้านแถว 300 แบบ (2 / 3 / 4 คูหา อย่างละ 100, owner 16 Dec) + พูลวิลล่า 500 หลัง
+(2–6 ห้องนอน อย่างละ 100, owner 16 Dec) (owner, 15 Dec «สร้างตัวอย่างมา ทุกทรงอย่างละ 100 หลัง ทั้งทรง ปั้นหยา มินิมอล จั่ว
 นอดิก เพิงหมาแหงน มะลิลา ทรงไทย จั่วซ้อน … ทั้ง 1 ชั้นและ 2 ชั้น … และไม่เข้าข่ายวิศวกรรมควบคุม»).
 
 Eight roof families × (100 one-storey + 100 two-storey houses). Every plan is made by rule, the same for every
@@ -241,17 +242,18 @@ def _two_storey_plans():
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
-# ห้องแถว 2 / 3 / 4 ห้อง (owner 16 Dec «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง หลังคาหลายๆ ทรง อย่าง 100 แบบ»)
+# บ้านแถว 2 / 3 / 4 คูหา (owner 16 Dec «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง หลังคาหลายๆ ทรง อย่าง 100 แบบ»,
+# then «เปลี่ยนเป็นบ้านแถว»: a row of homes with front and back yards, กฎกระทรวงฉบับที่ 55 ข้อ 1, 3, 36)
 # ---------------------------------------------------------------------------
 
 #: row family → (Thai name, units)
-ROW_FAMILIES = {"row2": ("ห้องแถว 2 ห้อง", 2), "row3": ("ห้องแถว 3 ห้อง", 3), "row4": ("ห้องแถว 4 ห้อง", 4)}
+ROW_FAMILIES = {"row2": ("บ้านแถว 2 คูหา", 2), "row3": ("บ้านแถว 3 คูหา", 3), "row4": ("บ้านแถว 4 คูหา", 4)}
 #: the roofs a row takes in turn — every roof of the program
 ROW_ROOFS = ("hip", "gable", "mini1", "shed", "manila", "double", "nordic", "mini2", "thai", "mini3", "mini4")
 ROW_STYLES = ("modern", "muji", "tropical", "classic", "general", "colonial", "cottage", "mint", "mediterranean",
               "nordic")
 ROW_PER = {1: 60, 2: 40}                         # 100 rows of each number of units
-ROW_UNIT_MAX = 8.5                               # a unit at most 8.50 m wide (the frontage of a ห้องแถว)
+ROW_UNIT_MAX = 8.5                               # a unit at most 8.50 m wide (the frontage of a บ้านแถว)
 
 
 def _row(floors, units):
@@ -306,9 +308,213 @@ def _row_entries(fam, tname, units, plans):
                      style=ROW_STYLES[(k * 7 + units) % len(ROW_STYLES)],
                      roof=ROW_ROOFS[(k + units) % len(ROW_ROOFS)], family=fam, storeys=n, carport="")
             sm = G.summary_of(e)
-            e["name"] = (f"{tname} {'ชั้นเดียว' if n == 1 else '2 ชั้น'} · ห้องละ {sm['bed'] // units} นอน "
+            e["name"] = (f"{tname} {'ชั้นเดียว' if n == 1 else '2 ชั้น'} · คูหาละ {sm['bed'] // units} นอน "
                          f"{sm['bath'] // units} น้ำ · {sm['W']:.2f} × {sm['D']:.2f} ม. · {sm['area']:.0f} ตร.ม.")
             out[code] = e
+    return out
+
+
+# ---------------------------------------------------------------------------
+# พูลวิลล่า 2 / 3 / 4 / 5 / 6 ห้องนอน (owner 16 Dec «เพิ่มเติมบ้าน พูลวิลล่า 2 ห้องนอน … 6 ห้องนอน ไม่เกิน 2 ชั้น
+# มาอย่างละ 100 หลัง หลังคา หลายๆ ทรง มีสระว่ายน้ำ มีอุปกรณ์ในสระว่ายน้ำ»)
+# ---------------------------------------------------------------------------
+
+#: pool villa family → (Thai name, bedrooms)
+POOL_FAMILIES = {f"pool{n}": (f"พูลวิลล่า {n} ห้องนอน", n) for n in (2, 3, 4, 5, 6)}
+#: one-storey / two-storey villas of each family (a big villa mostly upstairs)
+POOL_PER = {2: {1: 70, 2: 30}, 3: {1: 70, 2: 30}, 4: {1: 50, 2: 50}, 5: {1: 30, 2: 70}, 6: {1: 30, 2: 70}}
+POOL_ROOFS = ("mini1", "hip", "gable", "mini2", "shed", "nordic", "manila", "mini3", "double", "thai", "mini4")
+POOL_STYLES = ("modern", "tropical", "muji", "mediterranean", "colonial", "woodshed", "mint", "nordic", "classic",
+               "cottage", "nordic_dark")
+#: the room widths (base, most) along the bar of the villa
+_VW = {LIVING: (4.0, 4.75), DINING: (3.5, 4.75), KITCHEN: (3.0, 4.0), MASTER: (4.0, 4.75), BED: (3.0, 4.75),
+       BATH: (2.0, 3.0), STAIR: (2.0, 2.0), STORE: (1.5, 3.0), STUDY: (3.0, 4.5)}
+
+
+def _villa_rows(beds, storeys, lw, bw, v=0):
+    """The rooms of every row of every floor, by name and width: [[front, back] per floor]."""
+    W = dict((k, v[0]) for k, v in _VW.items())
+    W[LIVING], W[BED] = lw, bw
+    commons = 1 if beds <= 3 else 2
+
+    def add_beds(front, back, n):
+        for _k in range(n):
+            (front if sum(w for _n, w in front) <= sum(w for _n, w in back) else back).append([BED, W[BED]])
+    if storeys == 1:
+        front = [[LIVING, W[LIVING]], [MASTER, W[MASTER]], [BATH, W[BATH]]]
+        back = [[DINING, W[DINING]], [KITCHEN, W[KITCHEN]]] + [[BATH, W[BATH]] for _k in range(commons)]
+        if v:                                          # the master's bathroom first, the kitchen first
+            front[1], front[2] = front[2], front[1]
+            back[0], back[1] = back[1], back[0]
+        add_beds(front, back, beds - 1)
+        return [[front, back]]
+    down = 0 if beds <= 3 else 1 if beds <= 5 else 2
+    gf = [[LIVING, W[LIVING]]]
+    gb = [[DINING, W[DINING]], [KITCHEN, W[KITCHEN]], [BATH, W[BATH]]]
+    add_beds(gf, gb, down)
+    gb.append([STAIR, W[STAIR]])
+    if v:
+        gb[0], gb[1] = gb[1], gb[0]
+    uf = [[MASTER, W[MASTER]], [BATH, W[BATH]]] if not v else [[BED, W[BED]], [BATH, W[BATH]], [MASTER, W[MASTER]]]
+    ub = [[BATH, W[BATH]]]
+    add_beds(uf, ub, beds - 1 - down - (1 if v else 0))
+    if commons > 1:
+        ub.append([BATH, W[BATH]])
+    ub.append([STAIR, W[STAIR]])
+    return [[gf, gb], [uf, ub]]
+
+
+def _fill_row(row, L, k_room):
+    """Widen the rooms of a row (not the stair) to the length L, a study or a store first when the row is
+    far short; False when it cannot be done."""
+    short = _r(L - sum(w for _n, w in row))
+    fillers = (STUDY, STORE) if k_room == 0 else (STORE, STUDY)
+    for f in fillers:
+        lo, hi = _VW[f]
+        room = sum(_VW[n][1] - w for n, w in row)
+        if short > room + 1e-6 and short >= lo - 1e-6:
+            at = len(row) - 1 if row[-1][0] == STAIR else len(row)
+            row.insert(at, [f, lo])
+            short = _r(short - lo)
+    while short > 1e-6:
+        grew = False
+        for it in sorted(row, key=lambda it: it[1] - _VW[it[0]][0]):
+            if short <= 1e-6:
+                break
+            if it[1] + 0.25 <= _VW[it[0]][1] + 1e-6:
+                step = min(0.25, short)
+                it[1] = _r(it[1] + step)
+                short = _r(short - step)
+                grew = True
+        if not grew:
+            return False
+    return True
+
+
+def _snap(cuts, ref, row):
+    """Move the walls of a row onto the walls ``ref`` of another row within 0.75 m (one column line), the
+    rooms either side still inside their sizes."""
+    xs = [0.0] + list(itertools.accumulate(w for _n, w in row))
+    for i in range(1, len(xs) - 1):
+        near = [c for c in ref if abs(c - xs[i]) <= 0.75 + 1e-9]
+        if not near:
+            continue
+        c = min(near, key=lambda v: abs(v - xs[i]))
+        a, b = _r(c - xs[i - 1]), _r(xs[i + 1] - c)
+        (na, _wa), (nb, _wb) = row[i - 1], row[i]
+        if na == STAIR or nb == STAIR:
+            continue
+        if _VW[na][0] - 1e-6 <= a <= _VW[na][1] + 1e-6 and _VW[nb][0] - 1e-6 <= b <= _VW[nb][1] + 1e-6:
+            xs[i] = c
+            row[i - 1][1], row[i][1] = a, b
+    return xs
+
+
+def _villa(beds, storeys, lw, bw, F, K, v=0):
+    """(floors, prefer, pool) of a pool villa: the long bar of the owner's pictures — the porch in front of
+    the living room, the rooms of the front row, a 1.20 m hall the whole length, the rooms of the back row
+    (dining room, kitchen, bathrooms, the stair at the end) opening onto the pool deck behind; or None."""
+    rows = [[[list(it) for it in r] for r in fl] for fl in _villa_rows(beds, storeys, lw, bw, v)]
+    L = _r(max(sum(w for _n, w in r) for fl in rows for r in fl))
+    for k, fl in enumerate(rows):
+        for r in fl:
+            if not _fill_row(r, L, k):
+                return None
+    # one column line: the back row's walls on the front row's, the upper floor's on the ground floor's
+    ref_f = _snap(None, [], rows[0][0])
+    _snap(None, ref_f, rows[0][1])
+    for fl in rows[1:]:
+        for j in (0, 1):
+            ref = [0.0] + list(itertools.accumulate(w for _n, w in rows[0][j]))
+            _snap(None, ref, fl[j])
+    h = 1.2
+    y_f, y_h, y_b = 1.5, _r(1.5 + F), _r(1.5 + F + h)
+    floors, prefer = [], {}
+    for k, (front, back) in enumerate(rows):
+        g = []
+        x = 0.0
+        for n, w in front:
+            g.append((n, _r(x), y_f, _r(w), F))
+            if n == BATH:
+                prefer[(k, len(g) - 1)] = MASTER       # the bathroom beside the master bedroom is its own
+            x += w
+        lw_ = front[0][1]
+        g.insert(0, (PORCH, 0.0, 0.0, _r(lw_), 1.5))
+        prefer = {(kk, i + 1 if kk == k else i): v for (kk, i), v in prefer.items()}
+        g.append((HALL, 0.0, y_h, L, h))
+        x = 0.0
+        for n, w in back:
+            g.append((n, _r(x), y_b, _r(w), K))
+            x += w
+        floors.append(g)
+    if any(max(w, d) > MAX_SIDE + 1e-6 for fl in floors for n, _x, _y, w, d in fl if n != HALL):
+        return None
+    if any(sum(1 for r in fl if r[0] == STAIR) != (1 if storeys == 2 else 0) for fl in floors):
+        return None
+    if storeys == 2:
+        st = [[r for r in fl if r[0] == STAIR][0] for fl in floors]
+        if abs(st[0][1] - st[1][1]) > 1e-6:
+            return None
+    return floors, prefer
+
+
+#: the pools a villa takes in turn: (length, width, depth) m — the owner's picture 5.80 × 4.00, kept well
+#: under 100 ลบ.ม. (กฎกระทรวงฉบับที่ 55 ข้อ 51: no ระยะร่น for the pool itself)
+POOL_SIZES = ((5.0, 2.5, 1.20), (6.0, 3.0, 1.35), (7.0, 3.0, 1.40), (8.0, 3.5, 1.40), (9.0, 4.0, 1.50),
+              (10.0, 4.0, 1.50), (12.0, 4.0, 1.50))
+
+
+def _pool_entries(plans):
+    from core import wanic_house_gallery as G
+    out = {}
+    for fam, (tname, beds) in POOL_FAMILIES.items():
+        for n in (1, 2):
+            ok = plans[(beds, n)]
+            rng = random.Random(f"wanic-{fam}-{n}")
+            order = list(range(len(ok)))
+            rng.shuffle(order)
+            for k in range(POOL_PER[beds][n]):
+                floors, prefer = ok[order[k % len(order)]]
+                if k >= len(ok):
+                    floors = _mirror(floors)
+                W = max(x + w for _n, x, _y, w, _d in floors[0])
+                sizes = [p for p in POOL_SIZES if p[0] <= W - 1.0 + 1e-6 and p[1] <= 1.0 + beds]
+                pl, pw, pd = sizes[(k + beds) % len(sizes)] if sizes else POOL_SIZES[0]
+                code = f"WANICNSURVEY-{fam.upper()}-{n}-{k + 1:03d}"
+                e = dict(floors=floors, prefer=prefer, style=POOL_STYLES[(k * 5 + beds) % len(POOL_STYLES)],
+                         roof=POOL_ROOFS[(k * 3 + beds + n) % len(POOL_ROOFS)], family=fam, storeys=n,
+                         carport="2" if k % 4 == 1 else "1" if k % 4 == 3 else "",
+                         pool={"w": pl, "d": pw, "depth": pd})
+                sm = G.summary_of(e)
+                e["name"] = (f"{tname} {'ชั้นเดียว' if n == 1 else '2 ชั้น'} {sm['bath']} ห้องน้ำ · สระ {pl:.1f} × {pw:.1f} ม."
+                             + (f" จอดรถ {e['carport']} คัน" if e["carport"] else "")
+                             + f" · {sm['W']:.2f} × {sm['D']:.2f} ม. · {sm['area']:.0f} ตร.ม.")
+                out[code] = e
+    return out
+
+
+def _villa_plans():
+    """{(beds, storeys): [(floors, prefer)]} every villa plan that meets the room law."""
+    from core import wanic_house_gallery as G
+    out = {}
+    for beds in (2, 3, 4, 5, 6):
+        for n in (1, 2):
+            got, seen = [], set()
+            for lw, bw, F, K, w_ in itertools.product((4.0, 4.5), (3.0, 3.5, 4.0), (3.5, 4.0, 4.5), (3.0, 3.5, 4.0),
+                                                      (0, 1)):
+                v = _villa(beds, n, lw, bw, F, K, w_)
+                if not v:
+                    continue
+                key = repr(v[0])
+                if key in seen:
+                    continue
+                e = dict(floors=v[0], prefer=v[1], style="modern", roof="hip", family="pool", storeys=n,
+                         carport="", name="")
+                if G.room_law(G.house_data(e)):
+                    continue
+                seen.add(key)
+                got.append(v)
+            out[(beds, n)] = got
     return out
 
 
@@ -353,6 +559,7 @@ def catalog() -> dict:
                 _CACHE[code] = e
     for fam, (tname, units) in ROW_FAMILIES.items():
         _CACHE.update(_row_entries(fam, tname, units, plans))
+    _CACHE.update(_pool_entries(_villa_plans()))
     return _CACHE
 
 
@@ -365,10 +572,15 @@ def is_row(code) -> bool:
     return bool((catalog().get(code or "") or {}).get("units"))
 
 
+def is_pool(code) -> bool:
+    return bool((catalog().get(code or "") or {}).get("pool"))
+
+
 def kind_of(code) -> str:
-    """"house" or the row family ("row2" …) of a catalogue code (the panel's «ประเภท»)."""
+    """"house", the row family ("row2" …) or the pool villa family ("pool2" …) of a catalogue code (the
+    panel's «ประเภท»)."""
     e = catalog().get(code or "") or {}
-    return e["family"] if e.get("units") else "house"
+    return e["family"] if e.get("units") or e.get("pool") else "house"
 
 
 def family_of(code=None, roof=None) -> str:

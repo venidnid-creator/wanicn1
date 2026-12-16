@@ -196,7 +196,7 @@ def _door(ax, ln, lo, hi, code, fallback="D1"):
     return None
 
 
-def openings(rooms, st, floor=0, prefer=None, top=False) -> list:
+def openings(rooms, st, floor=0, prefer=None, top=False, pool=False) -> list:
     """Doors and windows of one floor: a door into every room from its hub (``prefer`` names the room a
     bathroom / store opens from), the front door from the porch (or the living room's front wall), a back
     door from the kitchen, a door from every bedroom onto an upper balcony, windows on the outside walls."""
@@ -268,6 +268,13 @@ def openings(rooms, st, floor=0, prefer=None, top=False) -> list:
                 if back:
                     add(_door(*back[0][:4], st["back"], "D6"))
                 break
+        if pool:                                   # พูลวิลล่า: the sliding door of the dining room onto the pool deck
+            for r in sorted(rooms, key=lambda r: r["name"] != "ห้องรับประทานอาหาร"):
+                if r["name"] in ("ห้องรับประทานอาหาร", LIVING):
+                    back = [e for e in _free(r, rooms) if e[4] == "back"]
+                    if back:
+                        add(_door(*max(back, key=lambda e: e[3] - e[2])[:4], "D10", st["back"]))
+                        break
     else:
         for p in porch:
             for o in rooms:
@@ -405,7 +412,7 @@ def _vent_fix(rooms, out, st, banned=()):
 
 
 def _row_openings(rooms, unit_of, st, floor, prefer, top) -> list:
-    """The doors and windows of a ห้องแถว floor: each unit on its own (its front door, its back door, a door
+    """The doors and windows of a บ้านแถว floor: each unit on its own (its front door, its back door, a door
     into every room), then nothing on a party wall — no window or door between two units."""
     units = sorted(set(unit_of))
     groups = {u: [r for r, uu in zip(rooms, unit_of) if uu == u] for u in units}
@@ -462,6 +469,8 @@ def style_settings(style, roof) -> dict:
 
 def sample_of(code) -> dict:
     """The sample plan of ``code``: H1–H4 or a house of the catalogue (wanic_house_catalog, WANICNSURVEY-HIP-1-001 …)."""
+    if isinstance(code, dict):                       # an entry itself (the catalogue checks its plans)
+        return code
     if code in SAMPLES:
         return SAMPLES[code]
     from core import wanic_house_catalog as HC
@@ -489,6 +498,8 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
     d["settings"].pop("house_set", None)
     if sm.get("carport"):                            # the catalogue's car port, 1.50 m off the house's side
         d["settings"].update(carport=str(sm["carport"]), carport_side="right", carport_gap=1.5)
+    if sm.get("pool"):                               # พูลวิลล่า: the pool behind the house (wanic_pool)
+        d["settings"]["pool"] = dict(sm["pool"])
     floors = []
     unit_of = sm.get("unit_of")
     for k, plan in enumerate(sm["floors"][:2]):
@@ -499,7 +510,7 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         if unit_of:
             ops = _row_openings(f["rooms"], unit_of[k], st, k, sm.get("prefer"), top_)
         else:
-            ops = openings(f["rooms"], st, k, sm.get("prefer"), top=top_)
+            ops = openings(f["rooms"], st, k, sm.get("prefer"), top=top_, pool=bool(sm.get("pool")) and k == 0)
         f["openings"] = [dict(o, id=f"o{i + 1}") for i, o in enumerate(ops)]
         floors.append(f)
     d["floors"] = floors
@@ -512,7 +523,7 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         stairs = [s_ for s_ in (_stair(g, sm) for g in groups) if s_]
         if stairs:
             SA.apply(d, stairs[0])
-            for j, s_ in enumerate(stairs[1:], 2):          # a ห้องแถว: one stair in every unit
+            for j, s_ in enumerate(stairs[1:], 2):          # a บ้านแถว: one stair in every unit
                 for k, f in enumerate(d["floors"][:-1]):
                     f["stairs"].append(dict(s_, id=f"{SA.AUTO_ID}{k + 1}u{j}"))
     d["title"] = f"{sample} · {sm['name']} · {st['name']}"
@@ -569,10 +580,15 @@ def plan_image(sample, style=DEFAULT_STYLE, size=(320, 280), floor=0, carport=No
     y0 = min(r["y"] for r in rooms)
     x1 = max(r["x"] + r["w"] for r in rooms)
     y1 = max(r["y"] + r["d"] for r in rooms)
+    from core import wanic_pool as PL                    # พูลวิลล่า: the pool and its deck behind the house
+    pool = PL.layout(d)
     W, H = size
     margin = 2.5                                         # the yard round the house (m)
-    sc = min((W - 8) / (x1 - x0 + 2 * margin), (H - 8) / (y1 - y0 + 2 * margin + 1.5))
-    ox = (W - (x1 - x0) * sc) / 2 - x0 * sc
+    xa, xb, yb = x0, x1, y1
+    if pool:
+        xa, xb, yb = min(x0, pool["deck"][0]), max(x1, pool["deck"][2]), max(y1, pool["deck"][3])
+    sc = min((W - 8) / (xb - xa + 2 * margin), (H - 8) / (yb - y0 + 2 * margin + 1.5))
+    ox = (W - (xb - xa) * sc) / 2 - xa * sc
     oy = 4 + (margin + 1.5) * sc - y0 * sc               # extra room in front for the walk
 
     def P(x, y):                                         # plan y 0 = the front, drawn at the bottom
@@ -598,9 +614,34 @@ def plan_image(sample, style=DEFAULT_STYLE, size=(320, 280), floor=0, carport=No
         p.drawRect(R(px - 0.6, y0 - margin - 1.5, px + 0.6, y0))
     # trees
     p.setBrush(_qc((0.30, 0.52, 0.28)))
-    for tx, ty in ((x0 - 1.8, y0 - 1.6), (x1 + 1.8, y0 - 1.6), (x1 + 1.8, y1 + 1.6), (x0 - 1.8, y1 + 1.6)):
+    for tx, ty in ((xa - 1.8, y0 - 1.6), (xb + 1.8, y0 - 1.6), (xb + 1.8, yb + 1.6), (xa - 1.8, yb + 1.6)):
         c = P(tx, ty)
         p.drawEllipse(c, 0.8 * sc, 0.8 * sc)
+    if pool:                                             # the deck, the coping, the water, the steps
+        dx0, dy0, dx1, dy1 = pool["deck"]
+        p.setBrush(_qc((0.66, 0.50, 0.36)))
+        p.drawRect(R(dx0, dy0, dx1, dy1))
+        px0, py0, pw_, pd_ = pool["x0"], pool["y0"], pool["W"], pool["D"]
+        p.setBrush(_qc((0.90, 0.87, 0.80)))
+        p.drawRect(R(px0 - 0.3, py0 - 0.3, px0 + pw_ + 0.3, py0 + pd_ + 0.3))
+        p.setBrush(_qc((0.30, 0.68, 0.88)))
+        p.drawRect(R(px0, py0, px0 + pw_, py0 + pd_))
+        p.setPen(QPen(_qc((0.85, 0.95, 1.0)), 1))
+        for i in range(1, 4):
+            xx = px0 + i * 0.30
+            p.drawLine(P(xx, py0 + pd_ / 2 - 0.6), P(xx, py0 + pd_ / 2 + 0.6))
+        p.setPen(Qt.NoPen)
+        ex, ey = pool["pit"]
+        p.setBrush(_qc((0.45, 0.46, 0.47)))
+        p.drawRect(R(ex, ey, ex + PL.PIT[0], ey + PL.PIT[1]))
+        f_p = QFont()
+        f_p.setPixelSize(max(7, min(14, int(sc * 0.32))))
+        f_p.setBold(True)
+        p.setFont(f_p)
+        p.setPen(_qc((1.0, 1.0, 1.0)))
+        p.drawText(R(px0, py0, px0 + pw_, py0 + pd_), Qt.AlignCenter,
+                   f"สระว่ายน้ำ {pw_:.1f}×{pd_:.1f} ม.\nลึก {pool['depth']:.2f} ม.")
+        p.setPen(Qt.NoPen)
     # the flower bed along the front (the ground floor)
     from core import wanic_house_furnish as FU
     if floor == 0:
@@ -998,7 +1039,8 @@ _LIVED = ("ห้องนอน", LIVING, "ห้องรับประทา
 def room_law(data) -> list:
     """ขนาดห้องตามกฎหมายควบคุมอาคาร (owner 16 Dec «ตรวจดูว่า แต่ละห้อง… ไม่น้อยกว่า พรบ.ควบคุมอาคาร และ
     กฎกระทรวง… กำหนด»): the problems of a house (empty = every room complies), by กฎกระทรวงฉบับที่ 55
-    (พ.ศ. 2543) แก้ไขถึงฉบับที่ 68 — ข้อ 20 ห้องนอน, ข้อ 21 ทางเดิน, ข้อ 22 ระยะดิ่ง, ข้อ 3/4 บ้านแถว — and the
+    (พ.ศ. 2543) แก้ไขถึงฉบับที่ 68 — ข้อ 20 ห้องนอน, ข้อ 21 ทางเดิน, ข้อ 22 ระยะดิ่ง, ข้อ 23 บันได, ข้อ 3/4 บ้านแถว
+    (owner 16 Dec «ทุกห้องที่สร้างออกมาให้เป็นไปตาม พรบ.ควบคุมอาคาร และ กฎกระทรวง ที่บังคับใช้») — and the
     design minimums of the bathroom and the openings (see :data:`wanic_house_catalog.ROOM_LAW`)."""
     from core import wanic_house_catalog as HC
     law = HC.ROOM_LAW
@@ -1030,6 +1072,27 @@ def room_law(data) -> list:
                 if vent < law["vent"] * a - 1e-6:
                     probs.append(f"{at} ช่องเปิดสู่ภายนอก {vent:.2f} ตร.ม. น้อยกว่า 10 % ของพื้นที่ห้อง "
                                  f"(เกณฑ์การระบายอากาศ)")
+    # ข้อ 23 บันได: กว้าง ≥ 0.80 ม., ลูกตั้ง ≤ 0.20 ม., ลูกนอน ≥ 0.22 ม., ชานพักทุกช่วงสูงไม่เกิน 3.00 ม.
+    from core import wanic_building as B
+    from core import wanic_stair_auto as SA
+    sset = B.settings_of(data)
+    for k, f in enumerate(floors[:-1]):
+        for st_ in f.get("stairs") or []:
+            try:
+                lay = B.stair_layout(st_, sset)
+            except Exception:                            # noqa: BLE001 -- a stair the layout cannot read
+                continue
+            R_, g_, w_ = float(lay["R"]), float(lay["g"]), float(st_.get("w") or 1.0)
+            fl_ = [int(x["n"]) for x in lay["flights"]]
+            at = f"ชั้น {k + 1}: บันได"
+            if w_ < SA.LAW["width"] - 1e-6:
+                probs.append(f"{at} กว้าง {w_:.2f} ม. น้อยกว่า 0.80 ม. (กฎกระทรวงฉบับที่ 55 ข้อ 23)")
+            if R_ > SA.LAW["riser"] + 1e-6:
+                probs.append(f"{at} ลูกตั้ง {R_ * 100:.1f} ซม. เกิน 20 ซม. (กฎกระทรวงฉบับที่ 55 ข้อ 23)")
+            if g_ < SA.LAW["going"] - 1e-6:
+                probs.append(f"{at} ลูกนอน {g_ * 100:.1f} ซม. น้อยกว่า 22 ซม. (กฎกระทรวงฉบับที่ 55 ข้อ 23)")
+            if any(n_ * R_ > SA.LAW["flight_rise"] + 1e-6 for n_ in fl_):
+                probs.append(f"{at} ช่วงบันไดสูงเกิน 3.00 ม. โดยไม่มีชานพัก (กฎกระทรวงฉบับที่ 55 ข้อ 23)")
     units = data.get("units") or (data.get("settings") or {}).get("row_units")
     if units and floors:
         g = floors[0].get("rooms") or [{"x": 0, "y": 0, "w": 0, "d": 0}]
@@ -1056,7 +1119,7 @@ def room_law_lines(data) -> list:
     probs = room_law(data)
     head = ("ตรวจขนาดห้องตามกฎกระทรวงฉบับที่ 55 (พ.ศ. 2543) แก้ไขถึงฉบับที่ 68 (พ.ศ. 2563) ออกตาม พ.ร.บ.ควบคุมอาคาร "
             "พ.ศ. 2522: ข้อ 20 ห้องนอน ≥ 8 ตร.ม. ด้านแคบ ≥ 2.50 ม. · ข้อ 21 ทางเดิน ≥ 1.00 ม. · ข้อ 22 ระยะดิ่ง ≥ 2.60 ม. · "
-            "ข้อ 3, 4 บ้านแถว · เกณฑ์ออกแบบ: ห้องน้ำ ≥ 1.50 ตร.ม. กว้าง ≥ 0.90 ม., ช่องเปิด ≥ 10 % ของพื้นที่ห้อง")
+            "ข้อ 23 บันได กว้าง ≥ 0.80 ม. ลูกตั้ง ≤ 0.20 ม. ลูกนอน ≥ 0.22 ม. · ข้อ 3, 4 บ้านแถว · เกณฑ์ออกแบบ: ห้องน้ำ ≥ 1.50 ตร.ม. กว้าง ≥ 0.90 ม., ช่องเปิด ≥ 10 % ของพื้นที่ห้อง")
     return [head] + (probs or ["ทุกห้องผ่านขนาดขั้นต่ำตามกฎหมาย"])
 
 
