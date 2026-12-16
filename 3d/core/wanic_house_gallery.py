@@ -514,7 +514,7 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         d["settings"]["pool"] = dict(sm["pool"])
     floors = []
     unit_of = sm.get("unit_of")
-    for k, plan in enumerate(sm["floors"][:2]):
+    for k, plan in enumerate(sm["floors"]):          # a DPT ตึกแถว has 3–4 storeys (16 Dec)
         f = B.new_floor()
         f["rooms"] = [{"id": f"r{i + 1}", "name": n, "x": float(x), "y": float(y), "w": float(w), "d": float(dd)}
                       for i, (n, x, y, w, dd) in enumerate(plan)]
@@ -1004,8 +1004,8 @@ def check(data) -> list:
     a front door, windows, a stair for 2 floors — the test and the panel's report use it."""
     probs = []
     floors = data.get("floors") or []
-    if not floors or len(floors) > 2:
-        probs.append("จำนวนชั้นต้อง 1–2 ชั้น")
+    if not floors or len(floors) > 4:                  # ตึกแถวของกรมโยธาฯ สูงถึง 4 ชั้น (16 Dec)
+        probs.append("จำนวนชั้นต้อง 1–4 ชั้น")
     names = [r["name"] for f in floors for r in f.get("rooms") or []]
     if not any(n.startswith("ห้องนอน") for n in names):
         probs.append("ไม่มีห้องนอน")
@@ -1025,8 +1025,9 @@ def check(data) -> list:
                 probs.append(f"ชั้น {k + 1}: {r['name']} ไม่มีประตู")
         if not any(o["type"] == "window" for o in ops):
             probs.append(f"ชั้น {k + 1}: ไม่มีหน้าต่าง")
-    if len(floors) == 2 and not (floors[0].get("stairs")):
-        probs.append("บ้าน 2 ชั้นไม่มีบันได")
+    for k, f in enumerate(floors[:-1]):                # every storey below the top needs its stair
+        if not f.get("stairs"):
+            probs.append(f"ชั้น {k + 1} ไม่มีบันไดขึ้นชั้น {k + 2}" if len(floors) > 2 else "บ้าน 2 ชั้นไม่มีบันได")
     return probs + room_law(data)
 
 
