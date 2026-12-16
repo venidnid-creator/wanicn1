@@ -1036,6 +1036,11 @@ def pile_cap_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b
             "bar": bar, "d": d, "r": r, "bond": bd, "extra": extra, "r_t": r_t, "Pp": Pp, "pile_punch": pp_}
 
 
+# ACI 318-19 13.3.1.2 (วสท. ฐานราก): the depth of a footing on soil above its bottom bars at least 150 mm
+# (16 Dec: the owner's Japanese house drew CF2 0.04 m thick)
+D_MIN_SOIL = 0.15
+
+
 def combined_struct(f, spec, E, lib, loads, b_, fc) -> dict:
     """ฐานรากร่วมสองเสาบนดิน (10 Dec review: the model checked only the soil of CF1): the footing as a
     beam along the two columns — M+ (bottom, the cantilevers) and M− (top, between the columns) against
@@ -1071,14 +1076,17 @@ def combined_struct(f, spec, E, lib, loads, b_, fc) -> dict:
     # resultant sits between the columns (the design adds top bars the same way, from 50 kg·m)
     neg = ck["Mneg"] > max(50.0, 0.05 * ck["Mpos"])
     r_t = (need(ck["Mneg"]) / As_t if As_t else 9.9) if neg else 0.0
-    extra = [f"ฐานรากร่วม: M+ {ck['Mpos']:,.0f} กก.-ม. (เหล็กล่าง ต้องการ {need(ck['Mpos']):.2f} มี {As_b:.2f} ซม.²)"
+    extra = [f"ความลึกเหนือเหล็กล่าง d = {d:.1f} ซม. {'≥' if d >= D_MIN_SOIL * 100 - 1e-6 else '<'} "
+             f"{D_MIN_SOIL * 100:.0f} ซม. (ACI 318 ข้อ 13.3.1.2)",
+             f"ฐานรากร่วม: M+ {ck['Mpos']:,.0f} กก.-ม. (เหล็กล่าง ต้องการ {need(ck['Mpos']):.2f} มี {As_b:.2f} ซม.²)"
              + (f" · M− {ck['Mneg']:,.0f} กก.-ม. ระหว่างเสา (เหล็กบน {spec.get('top') or 'ไม่มี'}: ต้องการ "
                 f"{need(ck['Mneg']):.2f} มี {As_t:.2f} ซม.²)" if neg else " · ไม่มีโมเมนต์ลบระหว่างเสา")]
     nbar = int(round(As_b / bar.area)) if bar else 0
     return {"Mu": max(ck["Mpos"], ck["Mneg"]), "As": need(max(ck["Mpos"], ck["Mneg"])), "need": nbar,
             "nbar": nbar, "V1": ck["V1"], "Vc1": ck["Vc1"], "V2": ck["V2"], "Vc2": ck["Vc2"], "bar": bar,
             "d": d / 100, "r": max(ck["V1"] / ck["Vc1"] if ck["Vc1"] else 9.9,
-                                   ck["V2"] / ck["Vc2"] if ck["Vc2"] else 9.9, r_b, r_t),
+                                   ck["V2"] / ck["Vc2"] if ck["Vc2"] else 9.9, r_b, r_t,
+                                   D_MIN_SOIL * 100 / d if d > 0 else 9.9),
             "bond": {"r": 0.0}, "extra": extra, "r_t": r_t}
 
 
@@ -1147,7 +1155,7 @@ def footing_struct(spec: dict, Pu: float, c: float, b_: dict, fc: float, pile_b:
         nbar_y = R.mesh_count(max(w, l), bar.s)
         r_y = need_y / nbar_y if nbar_y else 9.9
     r = max(V1 / Vc1 if Vc1 else 9.9, V2 / Vc2 if Vc2 else (0.0 if V2 <= 0 else 9.9),
-            need / nbar if nbar else 9.9, bd["r"], r_y)
+            need / nbar if nbar else 9.9, bd["r"], r_y, D_MIN_SOIL / d)
     return {"Mu": Mu, "As": As, "need": need, "nbar": nbar, "V1": V1, "Vc1": Vc1, "V2": V2, "Vc2": Vc2,
             "bar": bar, "d": d, "r": r, "bond": bd}
 

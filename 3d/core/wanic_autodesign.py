@@ -387,7 +387,7 @@ def _combine(data, need, sizes, marks, loads, D_, b_, base, counts) -> list:
                       b_["concrete"], float(b_.get("fc", 240) or 240), float(b_.get("fy_db", 4000) or 4000),
                       sq[a], sq[b2], max([t_ for k_, (_s, t_) in need.items()
                                             if (round(k_[0], 3), round(k_[1], 3)) in (a, b2)] + [0.30]),
-                      b_max=b_max)
+                      b_max=b_max, depth=float(base.get("depth") or 1.5))
         key = (r["w"], r["l"], r["t"], r["bars"], r["bars_y"], r["top"]) if r["along_x"] else \
             (r["l"], r["w"], r["t"], r["bars_y"], r["bars"], r["top"])
         mark = kinds.setdefault(key, f"CF{len(kinds) + 1}")
@@ -829,6 +829,40 @@ def roof_economy(data, res) -> list:
     return out
 
 
+def design_carport_footing(data, res) -> str:
+    """The car port's footing grown in 5 cm steps (side to 2.00 m, then the depth to 1.50 m and the
+    thickness to 0.40 m) until the soil pressure and the uplift both pass; "" when they already do."""
+    from core import wanic_carport as CP
+    bad = [m for m in failing(res) if m.group == "carport" and m.name.startswith("ฐานรากโรงจอดรถ")]
+    if not bad:
+        return ""
+    b_ = res["basis"]
+    old = CP.foot(data)
+    a, t, d = old
+    s = data.setdefault("settings", {})
+
+    def worst():
+        return max((m.ratio for m in CP.checks(data, b_) if m.name.startswith("ฐานรากโรงจอดรถ")), default=0.0)
+    for _ in range(80):
+        s["carport_foot"] = [round(a, 2), round(t, 2), round(d, 2)]
+        if worst() <= 0.98:
+            break
+        lift = any(m.name.endswith("แรงยกจากลม") and m.ratio > 0.98 for m in CP.checks(data, b_))
+        if lift and d < CP.FOOT_MAX[2] - 1e-9:
+            d = round(d + 0.05, 2)                    # deeper: more soil holds it down
+        elif a < CP.FOOT_MAX[0] - 1e-9:
+            a = round(a + 0.05, 2)
+        elif t < CP.FOOT_MAX[1] - 1e-9:
+            t = round(t + 0.05, 2)
+        else:
+            break
+    if (a, t, d) == tuple(old):
+        s.pop("carport_foot", None)
+        return ""
+    return (f"ฐานรากโรงจอดรถ: {old[0]:.2f}×{old[0]:.2f}×{old[1]:.2f} ลึก {old[2]:.2f} → "
+            f"{a:.2f}×{a:.2f}×{t:.2f} ม. ลึก {d:.2f} ม. (แรงดันดินและแรงยกจากลมผ่าน)")
+
+
 def design(data, rounds: int = 8) -> dict:
     """Change ``data`` until every member passes. Returns {"lines": what
     changed (last word per mark), "failing": what still fails, "rounds"}."""
@@ -872,6 +906,12 @@ def design(data, rounds: int = 8) -> dict:
         for line in lines:
             mk = line.split(" ", 1)[0]
             out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
+        out["res"] = C.analyse(data)
+    # ฐานรากโรงจอดรถ (owner, 16 Dec «แก้ไขให้ผ่าน … ออโต้»): wider for the soil, deeper and wider for
+    # the wind's lift, until both pass
+    line = design_carport_footing(data, out["res"])
+    if line:
+        out["lines"] = [w for w in out["lines"] if not w.startswith("ฐานรากโรงจอดรถ")] + [line]
         out["res"] = C.analyse(data)
     if any(m.name.startswith(UPPER) for m in failing(out["res"])):
         _clear_upper(data)

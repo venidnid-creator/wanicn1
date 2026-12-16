@@ -836,7 +836,7 @@ def section_roof_labels(sh, E, L, P, segs, frame, x_right, simple=False):
         (ua, za), (ub, zb) = max(segs, key=lambda sg: max(sg[0][0], sg[1][0]))
         if za < zb:
             (ua, za), (ub, zb) = (ub, zb), (ua, za)
-        items.append(((ua + (ub - ua) * 0.35, za + (zb - za) * 0.35 + 0.08), f"หลังคา{tile[:30]}"))
+        items.append(((ua + (ub - ua) * 0.35, za + (zb - za) * 0.35 + 0.08), D.roof_label(tile, 30)))
         items.append(((ua + (ub - ua) * 0.45, za + (zb - za) * 0.45 - 0.45), "โครงหลังคา ดูแบบวิศวกรรมโครงสร้าง"))
     elif any(abs(a[1] - b[1]) > 0.2 for a, b in segs):                 # a slope is cut
         # the owner (30 Nov, a lean-to): every leader on its material — the slope right of the
@@ -857,7 +857,7 @@ def section_roof_labels(sh, E, L, P, segs, frame, x_right, simple=False):
             items.append((on(0.0, 0.10), "ครอบปิดขอบหลังคา (ปีกนก)"))
         if not shed:
             items.append((on(0.0, -0.12), f"อกไก่ {s.get('ridge', '')}"))
-        items.append((on(0.30, 0.10), f"หลังคา{tile[:30]}"))
+        items.append((on(0.30, 0.10), D.roof_label(tile, 30)))
         items.append((on(0.48, -0.02), f"แป {s.get('purlin', '')}"))
         raf = [ln for ln in frame.get("rafter", []) if min(ln[0][0], ln[1][0]) >= apex[0] - 0.05]
         if raf:
@@ -878,7 +878,7 @@ def section_roof_labels(sh, E, L, P, segs, frame, x_right, simple=False):
         (ua, za), (ub, zb) = max(segs, key=lambda sg: abs(sg[1][0] - sg[0][0]))
         if s.get("roof") != "shed":                                # a lean-to has no ridge cap
             items.append(((ua + (ub - ua) * 0.75, za + 0.18), "ครอบสันหลังคา"))
-        items.append(((ua + (ub - ua) * 0.55, za - 0.6), f"หลังคา{tile[:30]}"))
+        items.append(((ua + (ub - ua) * 0.55, za - 0.6), D.roof_label(tile, 30)))
     pts = [(P(*q), t) for q, t in items]
     # as the standard sections (owner, 27 Nov: «ปรับปรุงเส้นชี้ให้ดูสวยงาม … ตามตัวอย่าง»): the labels in
     # rows ABOVE the roof, each next to its own member — the rightmost point on the lowest row, so
@@ -1668,7 +1668,7 @@ def bath_section(sh, E, k, rm, side, ox, oy, sc, num, ref_sheet, names):
     x0, y0, x1, y1 = inner
     H = E["H"]
     t = float(E["settings"].get("wall_t") or 0.1)
-    zc = B.ceiling_z(E, k) - k * H
+    zc = D.ceiling_under(E, k) - k * H            # the board's underside
     bh = float((E["lib"].get("B1") or {}).get("h", 0.4) or 0.4)
     fin = CAT.finish_of(rm)
     th = min(float(fin.get("tile_h") or 2.0), zc)

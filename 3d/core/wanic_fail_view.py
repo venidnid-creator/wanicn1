@@ -25,6 +25,7 @@ from core import wanic_calc as C
 AUTO_KEY = "wanic/fail_dialog_auto"
 KIND_TH = {"footing": "ฐานราก", "stump": "ตอม่อ", "column": "เสา", "beam": "คาน", "slab": "พื้น"}
 STAIRS = "__stairs__"
+CARPORT = "ฐานรากโรงจอดรถ"
 
 
 def auto_enabled() -> bool:
@@ -71,6 +72,12 @@ def proposals(data) -> tuple:
     rows = []
     for line in lines:
         mark = line.split(" ", 1)[0]
+        if line.startswith(CARPORT):                  # the car port's footing (settings, not a mark)
+            m = next((m_ for m_ in failing(res) if m_.name.startswith(CARPORT)), None)
+            rows.append({"key": CARPORT, "kind": "โรงจอดรถ", "change": line.split(": ", 1)[-1],
+                         "why": m.plain_text() if m else "", "ratio": m.ratio if m else 1.0,
+                         "failing": m is not None})
+            continue
         if mark in after:
             m = worst.get(mark)
             rows.append({"key": mark, "kind": KIND_TH.get(after[mark].get("kind"), after[mark].get("kind", "")),
@@ -122,7 +129,12 @@ def apply_chosen(data, trial, keys) -> int:
             if mk not in lib and any(sp.get("kind") == kinds[r] for r in roles):
                 lib[mk] = copy.deepcopy(sp)
     for k in keys:
-        if k == STAIRS:
+        if k == CARPORT:
+            fc = (trial.get("settings") or {}).get("carport_foot")
+            if fc:
+                data.setdefault("settings", {})["carport_foot"] = list(fc)
+                n += 1
+        elif k == STAIRS:
             for f, tf in zip(data.get("floors") or [], trial.get("floors") or []):
                 if "stairs" in tf:
                     f["stairs"] = copy.deepcopy(tf["stairs"])

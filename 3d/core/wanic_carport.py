@@ -43,7 +43,19 @@ CLEAR_H = 2.50               # under the beams at the low (back) end
 COL = (0.10, 0.0032)         # box 100×100×3.2
 BEAM = (0.15, 0.05, 0.0032)  # box 150×50×3.2
 PURLIN_H, PURLIN_KG, PURLIN_SP = 0.075, 3.25, 0.80
-FOOT = (0.80, 0.20, 0.80)    # side, thickness, depth to its underside
+FOOT = (0.80, 0.20, 0.80)    # side, thickness, depth to its underside (the least; «แก้ไขให้ผ่าน» grows it)
+FOOT_MAX = (2.00, 0.40, 1.50)
+
+
+def foot(data) -> tuple:
+    """(side, thickness, depth) of the car port's footings: settings['carport_foot'] when the auto
+    design (or the user) set it (owner, 16 Dec «แก้ไขให้ผ่าน … ออโต้»), else FOOT."""
+    v = ((data or {}).get("settings") or {}).get("carport_foot")
+    try:
+        a, t, d = (float(x) for x in v)
+        return (max(a, 0.5), max(t, 0.15), max(d, t + 0.3))
+    except (TypeError, ValueError):
+        return FOOT
 FASCIA_H = 0.30
 SLAT = (0.10, 0.03, 0.02)    # height, gap, thickness
 
@@ -156,6 +168,7 @@ def profile(L) -> list:
 
 def quantities(data) -> dict | None:
     L = layout(data)
+    F_ = foot(data)
     if L is None:
         return None
     W, D, xs, ys = L["W"], L["D"], L["xs"], L["ys"]
@@ -172,10 +185,10 @@ def quantities(data) -> dict | None:
     fascia = 2 * (W + 2 * OVER) + 2 * (D + 2 * OVER) / cosp
     slat_h = 2.40 - 0.30
     return {"cars": L["cars"], "W": W, "D": D, "cols": n_col,
-            "dig": n_col * (FOOT[0] + 0.2) ** 2 * FOOT[2],
-            "conc_foot": n_col * FOOT[0] ** 2 * FOOT[1],
-            "conc_ped": n_col * 0.25 ** 2 * (FOOT[2] - FOOT[1] + SLAB_T),
-            "form": n_col * (4 * FOOT[0] * FOOT[1] + 4 * 0.25 * (FOOT[2] - FOOT[1])),
+            "dig": n_col * (F_[0] + 0.2) ** 2 * F_[2],
+            "conc_foot": n_col * F_[0] ** 2 * F_[1],
+            "conc_ped": n_col * 0.25 ** 2 * (F_[2] - F_[1] + SLAB_T),
+            "form": n_col * (4 * F_[0] * F_[1] + 4 * 0.25 * (F_[2] - F_[1])),
             "slab": W * D * SLAB_T, "slab_area": W * D, "sand": W * D * 0.05,
             "steel_kg": kg * 1.05, "sheet": sheet, "fascia": fascia,
             "gutter": (W + 2 * OVER) * (2 if gable else 1),
@@ -196,22 +209,23 @@ def bar_pieces(data) -> list:
     them): a DB12 @ 0.15 mat each way bent up at both ends, 4-DB12 in the pedestal with a foot on the mat
     and the anchor bolts' plate on top, RB6 ties @ 0.15."""
     L = layout(data)
+    F_ = foot(data)
     if L is None:
         return []
     from core import wanic_rc as R
     n_col = len(L["xs"]) * len(L["ys"])
     cv, cv_p = 0.075, 0.04
     mesh, main, tie = R.parse_bar(FOOT_BARS), R.parse_bar(PED_BARS), R.parse_bar(PED_TIES)
-    up = FOOT[1] - 2 * cv + 0.10
-    n_mesh = int((FOOT[0] - 2 * cv) / mesh.s + 1e-9) + 1
-    h_ped = FOOT[2] - FOOT[1] + SLAB_T
+    up = F_[1] - 2 * cv + 0.10
+    n_mesh = int((F_[0] - 2 * cv) / mesh.s + 1e-9) + 1
+    h_ped = F_[2] - F_[1] + SLAB_T
     leg = 0.20
     n_tie = int(h_ped / tie.s) + 1
     return [
         {"label": "ตะแกรงฐานราก แนว X", "bar": mesh, "shape": "งอขึ้น 2 ปลาย",
-         "length": FOOT[0] - 2 * cv + 2 * up, "count": n_mesh * n_col},
+         "length": F_[0] - 2 * cv + 2 * up, "count": n_mesh * n_col},
         {"label": "ตะแกรงฐานราก แนว Y", "bar": mesh, "shape": "งอขึ้น 2 ปลาย",
-         "length": FOOT[0] - 2 * cv + 2 * up, "count": n_mesh * n_col},
+         "length": F_[0] - 2 * cv + 2 * up, "count": n_mesh * n_col},
         {"label": "เหล็กยืนตอม่อ", "bar": main, "shape": f"งอฉาก {leg:.2f} ม. ที่ฐาน",
          "length": h_ped - cv - cv_p + leg, "count": main.n * n_col},
         {"label": "ปลอกตอม่อ", "bar": tie, "shape": "ปลอกปิด ขอ 135°",
@@ -310,6 +324,7 @@ def members(data) -> list:
     building's (``B.build`` lifts them with the rest)."""
     from core import wanic_building as B
     L = layout(data)
+    F_ = foot(data)
     if L is None:
         return []
     gz = -B.floor_lift(B.settings_of(data))
@@ -337,9 +352,9 @@ def members(data) -> list:
     for x in xs:
         for y in ys:
             dx, dy = x - x0, y - y0
-            fb.box(dx - FOOT[0] / 2, dx + FOOT[0] / 2, dy - FOOT[0] / 2, dy + FOOT[0] / 2,
-                   -FOOT[2], -FOOT[2] + FOOT[1], conc)
-            fb.box(dx - 0.125, dx + 0.125, dy - 0.125, dy + 0.125, -FOOT[2] + FOOT[1], 0.0, conc)
+            fb.box(dx - F_[0] / 2, dx + F_[0] / 2, dy - F_[0] / 2, dy + F_[0] / 2,
+                   -F_[2], -F_[2] + F_[1], conc)
+            fb.box(dx - 0.125, dx + 0.125, dy - 0.125, dy + 0.125, -F_[2] + F_[1], 0.0, conc)
     fb.box(0.0, W, 0.0, D, 0.0, SLAB_T, floor)
     for c in range(L["cars"]):
         cx = W / L["cars"] * (c + 0.5)
@@ -441,6 +456,7 @@ def checks(data, b_) -> list:
     lift — as ``wanic_calc.Member`` of the group «carport» (service loads, ASD: Fb = 0.6 Fy, deflection
     L/«defl», AISC column formula, the soil's allowable pressure)."""
     L = layout(data)
+    F_ = foot(data)
     if L is None:
         return []
     from core import wanic_calc as C
@@ -509,12 +525,12 @@ def checks(data, b_) -> list:
                   ratio, f"fa = {fa:,.1f} · fb = {fb:,.1f} กก./ตร.ซม. · โคนเสายึดแผ่นเหล็ก + พุก 4 ตัว",
                   qty=P, qty_unit="กก. ต่อเสา"))
     # footings: the soil under the column load, and the wind's lift on the open roof (Cp 1.0)
-    af = FOOT[0] ** 2
-    wf = (FOOT[0] ** 2 * FOOT[1] + 0.25 ** 2 * (FOOT[2] - FOOT[1])) * 2400.0
-    ws = (af - 0.25 ** 2) * (FOOT[2] - FOOT[1]) * SOIL_W
+    af = F_[0] ** 2
+    wf = (F_[0] ** 2 * F_[1] + 0.25 ** 2 * (F_[2] - F_[1])) * 2400.0
+    ws = (af - 0.25 ** 2) * (F_[2] - F_[1]) * SOIL_W
     qa = float(b_["soil"]) * 1000.0
     p_soil = (P + h * sc["kg_m"] + wf + ws) / af
-    out.append(Mb("carport", f"ฐานรากโรงจอดรถ {FOOT[0]:.2f}×{FOOT[0]:.2f}×{FOOT[1]:.2f} ม. ลึก {FOOT[2]:.2f} ม.",
+    out.append(Mb("carport", f"ฐานรากโรงจอดรถ {F_[0]:.2f}×{F_[0]:.2f}×{F_[1]:.2f} ม. ลึก {F_[2]:.2f} ม.",
                   f"แรงดันดิน {p_soil / 1000:,.2f} ตัน/ตร.ม.", f"ดินรับได้ {qa / 1000:,.2f} ตัน/ตร.ม.",
                   p_soil / qa if qa else 9.9, "น้ำหนักเสา + ฐาน + ดินถม",
                   qty=P / 1000.0, qty_unit="ตัน ต่อเสา"))

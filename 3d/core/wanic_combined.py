@@ -112,7 +112,7 @@ def check(s, xr, L, B_, t, Pu1, Pu2, c1, c2, fc=240.0) -> dict:
 
 
 def design(p1, p2, Pu1, Pu2, D_, c1, c2, qa_t, conc=2400.0, fc=240.0, fy=4000.0,
-           s1=(1.0, 1.0), s2=(1.0, 1.0), t0=0.30, b_max=None) -> dict:
+           s1=(1.0, 1.0), s2=(1.0, 1.0), t0=0.30, b_max=None, depth=None) -> dict:
     """The combined footing of columns at ``p1``, ``p2`` (m) with factored
     loads Pu1, Pu2 (kg; service = Pu / D_), column sides c1, c2 (m), single
     footings s1, s2 (w, l): {"w", "l", "t", "cx", "cy", "bars", "bars_tr",
@@ -125,26 +125,39 @@ def design(p1, p2, Pu1, Pu2, D_, c1, c2, qa_t, conc=2400.0, fc=240.0, fy=4000.0,
     xr = P2 * s / P                                     # the resultant, from column 1
     e1 = max((s1[0] if along_x else s1[1]) / 2, c1 / 2 + 0.15)
     e2 = max((s2[0] if along_x else s2[1]) / 2, c2 / 2 + 0.15)
-    L = _up(2 * max(xr + e1, s - xr + e2))
+    L0 = L = _up(2 * max(xr + e1, s - xr + e2))
     t = max(t0, 0.30)
     B_ = max(c1, c2) + 0.30
-    for _ in range(8):
-        B_ = max(_up((P + B_ * L * t * conc) / (qa_t * 1000.0 * L)), max(c1, c2) + 0.30)
-    # the footing next door across the line leaves only ``b_max`` (10 Dec: two combined footings 2.00 m apart
-    # overlapped): narrower, and longer along the columns for the same bearing
-    if b_max and B_ > b_max + 1e-9:
-        B_ = max(math.floor(b_max / STEP + 1e-9) * STEP, max(c1, c2) + 0.30)
-        for _ in range(8):
-            L = max(L, _up((P + B_ * L * t * conc) / (qa_t * 1000.0 * B_)))
+
+    def gross(B_, L, t):
+        """The service load on the soil: the columns, the footing and the soil back-filled over it
+        (owner, 15 Dec: the allowable bearing is gross — as wanic_calc.analyse checks it; 16 Dec the
+        owner's CF2–CF5 failed at 115–120 % because the size left the back-fill out)."""
+        return P + B_ * L * t * conc + _soil(B_, L, t, c1, c2, depth)
+
     ok = False
-    for _ in range(40):
-        ck = check(s, xr, L, B_, t, Pu1, Pu2, c1, c2, fc)
-        if ck["V1"] <= ck["Vc1"] and ck["V2"] <= ck["Vc2"]:
-            ok = True
+    for _round in range(6):                            # size for bearing, thicken for shear, size again
+        L = max(L0, L) if b_max else L0
+        for _ in range(12):
+            B_ = max(_up(gross(B_, L, t) / (qa_t * 1000.0 * L)), max(c1, c2) + 0.30)
+        # the footing next door across the line leaves only ``b_max`` (10 Dec: two combined footings 2.00 m
+        # apart overlapped): narrower, and longer along the columns for the same bearing
+        if b_max and B_ > b_max + 1e-9:
+            B_ = max(math.floor(b_max / STEP + 1e-9) * STEP, max(c1, c2) + 0.30)
+            for _ in range(12):
+                L = max(L, _up(gross(B_, L, t) / (qa_t * 1000.0 * B_)))
+        t_was = t
+        ok = False
+        for _ in range(40):
+            ck = check(s, xr, L, B_, t, Pu1, Pu2, c1, c2, fc)
+            if ck["V1"] <= ck["Vc1"] and ck["V2"] <= ck["Vc2"]:
+                ok = True
+                break
+            if t >= 1.50:
+                break
+            t = round(t + 0.05, 2)
+        if t == t_was and gross(B_, L, t) / (B_ * L) <= qa_t * 1000.0 + 1e-6:
             break
-        if t >= 1.50:
-            break
-        t = round(t + 0.05, 2)
     d = (t - COVER) * 100
     start = xr - L / 2
     up = [(L * (k + 0.5) / 80, (Pu1 + Pu2) / 80) for k in range(80)]
@@ -154,7 +167,7 @@ def design(p1, p2, Pu1, Pu2, D_, c1, c2, qa_t, conc=2400.0, fc=240.0, fy=4000.0,
     m_tr = max(Pi / B_ * ((B_ - c) / 2) ** 2 / 2 for Pi, c in ((Pu1, c1), (Pu2, c2)))
     bars_tr, _ = _bars(m_tr, max(c1, c2) + d / 100, t, d, fy)
     top = _bars(m_neg, B_, t, d, fy)[0] if m_neg > max(50.0, 0.05 * m_pos) else ""
-    q = (P + B_ * L * t * conc) / (B_ * L) / 1000.0
+    q = gross(B_, L, t) / (B_ * L) / 1000.0
     cx, cy = p1[0] + ux * xr, p1[1] + uy * xr
     notes = [f"แรงลัพธ์ห่างเสาแรก {xr:.2f} ม. · ยาว {L:.2f} กว้าง {B_:.2f} หนา {t:.2f} ม. · "
              f"q = {q:.2f} ตัน/ตร.ม. · M+ {m_pos:,.0f} M- {abs(m_neg):,.0f} กก.-ม."]

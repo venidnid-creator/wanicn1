@@ -137,6 +137,31 @@ class View:
 _SCALE_FIX = None
 
 
+
+def roof_label(tile: str, n: int = 38) -> str:
+    """«หลังคา<วัสดุ>» without «หลังคาหลังคา…» when the material's own name starts with หลังคา (16 Dec)."""
+    t = str(tile or "")
+    return t[:n + 6] if t.startswith("หลังคา") else f"หลังคา{t[:n]}"
+
+
+def _top_label(E) -> str:
+    """The top level of the roof: «ระดับหลังอกไก่» where there is a ridge, «ระดับหลังคาสูงสุด» on a lean-to
+    or a flat roof (owner's บ้านญี่ปุ่น 16 Dec: a เพิงหมาแหงน has no อกไก่)."""
+    r = str((E.get("settings") or {}).get("roof") or "")
+    return "ระดับหลังคาสูงสุด" if r in ("shed", "flat", "slab", "lean") else "ระดับหลังอกไก่"
+
+
+def ceiling_under(E, k) -> float:
+    """The clear height's top over floor ``k`` (absolute): the ceiling board's underside. Under a lean-to the
+    board lies on the roof beams (B.ceiling_z = H + 9 mm, its top), so the room is H clear, not «3009» /
+    «+3.01» (owner's บ้านญี่ปุ่น 16 Dec); elsewhere the board hangs at the beams' underside, the nominal."""
+    from core import wanic_building as B
+    z = B.ceiling_z(E, k)
+    if k == E["n"] - 1 and E["settings"].get("roof") == "shed":
+        z -= 0.009
+    return z
+
+
 def fit_scale(extent_m, box_mm, choices=SCALES) -> int:
     """The largest standard scale whose drawing of ``extent_m`` (w, h in
     metres) fits ``box_mm`` (1:100 first while ``_SCALE_FIX`` is set)."""
@@ -1567,11 +1592,11 @@ def a_carport(sh, E):
     k2 = 1000.0 / 25
     gx, gy = x0 + 40, y0 + 52
     sh.line((gx - 30, gy), (gx + 30, gy), "cut", 0.5)
-    f_ = CP.FOOT
+    f_ = CP.foot(E["_data"])
     sh.rect(gx - f_[0] / 2 * k2, gy - f_[2] * k2, gx + f_[0] / 2 * k2, gy - (f_[2] - f_[1]) * k2, "cut", 0.35)
     sh.rect(gx - 0.125 * k2, gy - (f_[2] - f_[1]) * k2, gx + 0.125 * k2, gy + CP.SLAB_T * k2, "cut", 0.35)
     sh.rect(gx - 0.05 * k2, gy + CP.SLAB_T * k2, gx + 0.05 * k2, gy + (CP.SLAB_T + 0.6) * k2, "wall", 0.35)
-    lab((gx, gy - (f_[2] - 0.08) * k2), (gx + 22, gy - 0.5 * k2), "ฐานราก 0.80×0.80×0.20 ม. DB12@0.15 สองทาง")
+    lab((gx, gy - (f_[2] - 0.08) * k2), (gx + 22, gy - 0.5 * k2), f"ฐานราก {f_[0]:.2f}×{f_[0]:.2f}×{f_[1]:.2f} ม. DB12@0.15 สองทาง")
     lab((gx, gy - 0.3 * k2), (gx + 22, gy - 0.15 * k2), "ตอม่อ 0.25×0.25 ม. 4-DB12 ปลอก RB6@0.15")
     lab((gx, gy + (CP.SLAB_T + 0.02) * k2), (gx + 22, gy + 0.25 * k2), "เพลทฐานเสา 200×200×9 มม. + J-bolt 4-Ø12")
     caption(sh, (gx + 30, gy - f_[2] * k2 - 6), "รูปตัดฐานรากเสา", "1:25")
@@ -2203,14 +2228,14 @@ def elevation(sh, E, L, side, box):
             marks.append((f * H, f"ระดับพื้นชั้น {f + 1}"))
     marks.append((n * H, "ระดับหลังคานหลังคา"))
     if L and L.get("skin"):
-        marks.append((max(p[2] for poly in L["skin"] for p in poly), "ระดับหลังอกไก่"))
+        marks.append((max(p[2] for poly in L["skin"] for p in poly), _top_label(E)))
     face_u = [u for f in range(n) for w in _ext_walls(E, f, side) for u in (u_of(*w["p0"]), u_of(*w["p1"]))]
     STD.level_ruler(sh, P, min(face_u) if face_u else umin + 0.5, ox - lm + 16, marks)
     _elev_mini4(sh, E, L, side, u_of, P)
     # notes
     if L and L.get("skin"):
         tile = CAT.roof_tile(E["settings"])[1]["name"]
-        STD.roof_notes(sh, P, L, u_of, f"หลังคา{tile[:38]}", float(E["settings"].get("pitch") or 0),
+        STD.roof_notes(sh, P, L, u_of, roof_label(tile, 38), float(E["settings"].get("pitch") or 0),
                        [u for f in range(n) for w in _ext_walls(E, f, side)
                         for u in (u_of(*w["p0"]), u_of(*w["p1"]))], n * H)
     # the wall note outside the building, its leader to the wall face
@@ -2841,11 +2866,12 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
             rect(ua, zc - 0.009, ub, zc, "cut", 0.25)
             # the clear height, floor to ceiling (as the standard)
             ud = ub - 0.35
-            za_, zb_ = P(ud, z), P(ud, zc)
+            zu_ = ceiling_under(E, kf)                      # the board's underside (16 Dec: 3009 → 3000)
+            za_, zb_ = P(ud, z), P(ud, zu_)
             sh.line(za_, zb_, "dim", 0.13)
             for q in (za_, zb_):
                 sh.line((q[0] - 0.7, q[1] - 0.7), (q[0] + 0.7, q[1] + 0.7), "dim", 0.25)
-            sh.text((za_[0] - 0.8, (za_[1] + zb_[1]) / 2), mm(zc - z), 1.9, "center", "dim", angle=90)
+            sh.text((za_[0] - 0.8, (za_[1] + zb_[1]) / 2), mm(zu_ - z), 1.9, "center", "dim", angle=90)
         from core import wanic_std_sheets as STD
         sl_ = next((x for x in E["slabs"] if x["room"] is rm), sl)
         # the tag clear of the doors and windows on the far wall
@@ -2936,7 +2962,7 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
         marks.append((f * H, f"ระดับพื้นชั้น {f + 1}"))
     marks.append((n * H, "ระดับหลังคานหลังคา"))
     if L:
-        marks.append((ridge, "ระดับหลังอกไก่"))
+        marks.append((ridge, _top_label(E)))
     STD.level_ruler(sh, P, grid_u[0], ox - lab_mm + 16, marks)
     xr = P(umax - 0.3, 0)[0]
     if L:
@@ -3012,7 +3038,7 @@ def roof_leaders(sh, E, L, P, U, C, axis, at, lx):
     tile = CAT.roof_tile(s)[1]["name"]
     st = lambda k_, d_="": str(s.get(k_) or d_)        # noqa: E731
     items = [(P(hi[0], hi[1] + 0.16), "ครอบสันหลังคา"),
-             (on(0.35, 0.10), f"หลังคา{tile[:26]}"),
+             (on(0.35, 0.10), roof_label(tile, 26)),
              (on(0.50, 0.04), f"แปเหล็ก {st('purlin')}"),
              (on(0.65, -0.05), f"จันทันเหล็ก {st('rafter')}"),
              (P(hi[0], hi[1] - 0.10), f"อกไก่เหล็ก {st('ridge')}")]
@@ -5205,7 +5231,7 @@ def bath_elevation(sh, E, k, rm, side, ox, oy, sc=50):
     kk = 1000.0 / sc
     x0, y0, x1, y1 = B.room_inner(E, rm, k)
     H = E["H"]
-    zc = B.ceiling_z(E, k) - k * H                   # ceiling over the floor
+    zc = ceiling_under(E, k) - k * H                 # the ceiling board's underside over the floor
     fin = CAT.finish_of(rm)
     th = min(float(fin.get("tile_h") or 2.0), zc)
     # the wall's ends seen from inside, left → right, and its line in plan
@@ -5328,7 +5354,7 @@ def a_bath_elevations(sh, E, rooms):
     for k, rm in rooms:
         sc = 50
         kk = 1000.0 / sc
-        zc = B.ceiling_z(E, k) - k * E["H"]
+        zc = ceiling_under(E, k) - k * E["H"]
         widths = []
         ix0, iy0, ix1, iy1 = B.room_inner(E, rm, k)
         for side in range(4):
