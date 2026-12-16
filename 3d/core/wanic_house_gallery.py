@@ -127,8 +127,10 @@ DEFAULT_SAMPLE = "H1"
 
 #: rooms that get no door of their own on the way in (the porch is outside, the stair is open to the hall)
 _NO_DOOR = (PORCH, STAIR)
+#: open spaces of the DPT designs (wanic_public_plans): under the house, the car park — no walls, no door
+OPEN_SPACES = ("ลานอเนกประสงค์", "ใต้ถุน", "ที่จอดรถ", "ลานซักล้าง", "ชาน")
 #: rooms a door into another room is taken from, best first
-_HUBS = (HALL, LIVING, "ห้องรับประทานอาหาร", "ห้องครัว")
+_HUBS = (HALL, LIVING, "ห้องรับประทานอาหาร", "ห้องครัว", "ลานอเนกประสงค์", "ใต้ถุน", "ชาน")
 
 
 def _wet(name) -> bool:
@@ -212,7 +214,7 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False) -> list:
     # 1. into every room
     for i, r in enumerate(rooms):
         n = r["name"]
-        if n in _NO_DOOR or n == HALL:
+        if n in _NO_DOOR or n == HALL or n in OPEN_SPACES:
             continue
         want = prefer.get((floor, i), prefer.get(i))
         cands = []
@@ -220,6 +222,7 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False) -> list:
             cands += [o for o in rooms if o is not r and o["name"] == want]
         if n == LIVING:
             cands += [o for o in rooms if o["name"] == HALL]
+            cands += [o for o in rooms if o["name"] in OPEN_SPACES]   # a DPT house: the living room off its ชาน
         else:
             for h in _HUBS:
                 cands += [o for o in rooms if o is not r and o["name"] == h and o not in cands]
@@ -1010,7 +1013,7 @@ def check(data) -> list:
         rooms = f.get("rooms") or []
         ops = f.get("openings") or []
         for r in rooms:
-            if r["name"] in (PORCH, STAIR, HALL):
+            if r["name"] in (PORCH, STAIR, HALL) + OPEN_SPACES:
                 continue
             on = [o for o in ops if o["type"] == "door" and any(
                 e[0] == "y" and abs(o["y"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["x"] <= e[3] + 1e-6 or

@@ -348,7 +348,8 @@ WET_WORDS = ("ห้องน้ำ", "ห้องส้วม", "ส้วม"
 
 #: ทางเดินโล่ง (the owner: no wall across an open way) — spaces open to the
 #: outside on their own edges, and spaces that flow into each other inside
-OPEN_OUT_WORDS = ("ระเบียง", "ที่จอดรถ", "โรงรถ", "ชานบ้าน", "หน้าบ้าน", "ทางเดินภายนอก", "ลานซักล้าง", "ซักล้าง")
+OPEN_OUT_WORDS = ("ระเบียง", "ที่จอดรถ", "โรงรถ", "ชานบ้าน", "หน้าบ้าน", "ทางเดินภายนอก", "ลานซักล้าง", "ซักล้าง",
+                  "ลานอเนกประสงค์", "ใต้ถุน")              # the open ground floor of the DPT designs (16 Dec)
 OPEN_IN_WORDS = ("ทางเดิน", "โถง", "บันได", "ชานพัก")
 FLOW_WORDS = ("นั่งเล่น", "รับแขก", "รับประทานอาหาร", "ทานข้าว")
 
