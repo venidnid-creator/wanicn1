@@ -1007,9 +1007,11 @@ def check(data) -> list:
     if not floors or len(floors) > 4:                  # ตึกแถวของกรมโยธาฯ สูงถึง 4 ชั้น (16 Dec)
         probs.append("จำนวนชั้นต้อง 1–4 ชั้น")
     names = [r["name"] for f in floors for r in f.get("rooms") or []]
-    if not any(n.startswith("ห้องนอน") for n in names):
+    # อาคารสาธารณะ/ศาสนสถานของกรมโยธาฯ (โบสถ์ ศาลา มัสยิด …, 16 Dec): no bedroom or bathroom asked of it
+    public = (data.get("settings") or {}).get("building_kind") == "public"
+    if not public and not any(n.startswith("ห้องนอน") for n in names):
         probs.append("ไม่มีห้องนอน")
-    if not any(_wet(n) for n in names):
+    if not public and not any(_wet(n) for n in names):
         probs.append("ไม่มีห้องน้ำ")
     for k, f in enumerate(floors):
         rooms = f.get("rooms") or []

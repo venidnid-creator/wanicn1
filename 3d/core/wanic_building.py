@@ -359,6 +359,12 @@ def _named(room, words) -> bool:
     return any(w in name for w in words)
 
 
+def _open_out(room) -> bool:
+    """An open space of its own: the words above, or a DPT design's «ชาน» (its terrace, 16 Dec: it had walls
+    all round)."""
+    return _named(room, OPEN_OUT_WORDS) or str((room or {}).get("name") or "").strip() == "ชาน"
+
+
 def open_edge(rooms_on, sides) -> bool:
     """Whether the edge between ``rooms_on`` gets no wall: the outside edge of
     a porch / carport / outdoor walkway, or the edge between a corridor or
@@ -366,10 +372,12 @@ def open_edge(rooms_on, sides) -> bool:
     room) — a bedroom, bathroom or store next to a corridor keeps its wall
     (with its door)."""
     if sides <= 1:
-        return bool(rooms_on) and _named(rooms_on[0], OPEN_OUT_WORDS)
+        return bool(rooms_on) and _open_out(rooms_on[0])
     if len(rooms_on) < 2:
         return False
     a, b = rooms_on[0], rooms_on[1]
+    if _open_out(a) and _open_out(b):
+        return True                                   # two open spaces side by side (ชาน ชาน, ใต้ถุน ใต้ถุน …)
     # a corridor / hall on one side (a living room next to a porch keeps its wall)
     flow = OPEN_IN_WORDS + OPEN_OUT_WORDS + FLOW_WORDS
     return (_named(a, OPEN_IN_WORDS) or _named(b, OPEN_IN_WORDS)) and _named(a, flow) and _named(b, flow)
