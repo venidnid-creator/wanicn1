@@ -1161,3 +1161,65 @@ def designed_house(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None, provin
         out = {"lines": [], "failing": [], "error": str(e)}
     return d, {"lines": list(out.get("lines") or []), "failing": list(out.get("failing") or []),
                "error": out.get("error"), "res": out.get("res")}
+
+
+# ---------------------------------------------------------------------------
+# the model in the look of its picture (owner, 16 Dec «ภาพที่ออกมา ผมต้องการให้เหมือนกับรูปภาพต้นฉบับ ตอนเลือก
+# … ทั้งประตู หน้าต่าง และส่วนอื่น ๆ … ให้สวย ๆ เหมือนเรนเดอร์»)
+# ---------------------------------------------------------------------------
+
+#: the parts painted the wall colour of the style (the render's own list, wanic_house_render._kind_color)
+WALL_KINDS = ("wall", "column", "band", "infill", "plinth", "facade", "porch_wall", "parapet")
+#: the trims: fascia, barge and soffit boards, gutters and downpipes
+TRIM_KINDS = ("fascia", "barge", "soffit", "gable_board", "eave_gutter", "downspout", "canopy")
+#: the glass of the render, a little see-through in the model
+GLASS = (0.32, 0.42, 0.50)
+GLASS_OPACITY = 0.55
+
+
+def paint_model(groups, s) -> int:
+    """Paint the built model of a sample house (``s["house_style"]``) in the colours its picture shows — the
+    walls and the outside plaster the style's wall colour, the door and window frames its frame colour, the
+    glass the picture's glass, the fascia, soffits, gutters its trim; the roof keeps the chosen tile colour.
+    Returns the faces painted (0: not a sample house)."""
+    style = (s or {}).get("house_style")
+    if style not in STYLES:
+        return 0
+    from core import wanic_catalog as CAT
+    from core import wanic_house_render as R
+    pal = R._palette(s, style)
+    alu = tuple(CAT.COLORS["alu"])
+    n = 0
+
+    def same(c, ref):
+        return c is not None and len(c) >= 3 and all(abs(float(a) - float(b)) < 0.006 for a, b in zip(c, ref))
+
+    def walk(g, kind=None, mark=""):
+        nonlocal n
+        e = (g.ext or {}).get(B.EXT_KEY) if isinstance(getattr(g, "ext", None), dict) else None
+        k = (e or {}).get("kind") or kind
+        mk = str((e or {}).get("mark") or mark)
+        if g.mesh is not None and k:
+            for f in g.mesh.faces:
+                a = f.attrs if f.attrs is not None else {}
+                col, glass = a.get("color"), a.get("opacity") is not None
+                new = None
+                if k in WALL_KINDS or (k == "plaster" and "ภายนอก" in mk):
+                    new = pal["wall"]
+                elif k in TRIM_KINDS:
+                    new = pal["trim"]
+                elif k in ("window", "door") and glass:
+                    new = GLASS
+                    a["opacity"] = GLASS_OPACITY
+                elif k == "window" or (k == "door" and same(col, alu)):
+                    new = pal["frame"]
+                if new is not None:
+                    a["color"] = tuple(new)
+                    f.attrs = a
+                    n += 1
+        for ch in getattr(g, "children", None) or []:
+            walk(ch, k, mk)
+
+    for g in groups:
+        walk(g)
+    return n

@@ -1532,7 +1532,8 @@ def install_members(data, E, rooms):
     g = grass_member(data, E, s)
     if g is not None:
         out.append((g, "grass"))
-    sx, sy = X0 + 1.0, Y0 - 4.0
+    # beside the house, not in front of its door (owner's sample house, 16 Dec: the board hid the porch)
+    sx, sy = X0 - 3.5, Y0 - 6.0
     g = _box(B, "ป้ายประชาสัมพันธ์โครงการ 1.20×2.40 ม.", "sign",
              [(sx - 0.05, sy - 0.05, gl, sx + 0.05, sy + 0.05, gl + 2.80, "post"),
               (sx + 2.35, sy - 0.05, gl, sx + 2.45, sy + 0.05, gl + 2.80, "post"),

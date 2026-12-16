@@ -93,7 +93,7 @@ def _faces(groups, s, style):
                 col = (fm or {}).get("color") if isinstance(fm, dict) else None
                 if k in ROOF_SKIN:                       # the tile colour of the style, not the sarking's
                     col = pal["tile"] if k != "cap" else tuple(ch * 0.85 for ch in pal["tile"])
-                if col is None and k in ("pool", "pool_equip"):    # the pool's own colours (water, tiles, deck)
+                if col is None and k in ("pool", "pool_equip", "carport"):   # their own colours, as the model
                     col = (f.attrs or {}).get("color")
                 col = col or own or _kind_color(k, pal, area)
                 out.append((pts, holes, tuple(col), n))
@@ -394,7 +394,7 @@ def cache_dir() -> str:
 
 
 def cache_key(code, data, size) -> str:
-    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 2},
+    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 3},
                      sort_keys=True, ensure_ascii=False, default=str)
     return f"{code}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:12]}.png"
 

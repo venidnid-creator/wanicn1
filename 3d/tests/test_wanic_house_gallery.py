@@ -484,3 +484,33 @@ def test_the_panel_lists_the_pool_villas_by_kind(monkeypatch):
     codes = [panel.hg_sample.itemData(i) for i in range(panel.hg_sample.count())]
     assert len(codes) == 100 and all(HC.is_pool(c) for c in codes)
     assert panel.hg_kind.findText("บ้านแถว 2 คูหา") >= 0
+
+
+def test_model_in_the_colours_of_its_picture():
+    """Owner, 16 Dec «ภาพที่ออกมา ผมต้องการให้เหมือนกับรูปภาพต้นฉบับ ตอนเลือก … ทั้งประตู หน้าต่าง»: the built
+    model of a sample house wears the colours of its render — white walls and black frames for โคโลเนียล."""
+    from core import wanic_house_render as R
+    d = G.house_data("WANICNSURVEY-HIP-1-020")
+    s = B.settings_of(d)
+    groups, _n = B.build(d, ("structure",))
+    pal = R._palette(s, s["house_style"])
+    seen = {}
+
+    def walk(g, k=None):
+        e = (g.ext or {}).get(B.EXT_KEY) if isinstance(getattr(g, "ext", None), dict) else None
+        k = (e or {}).get("kind") or k
+        if g.mesh is not None and k in ("wall", "window"):
+            for f in g.mesh.faces:
+                a = f.attrs or {}
+                seen.setdefault(k, set()).add((tuple(round(c, 3) for c in a.get("color") or ()),
+                                               a.get("opacity") is not None))
+        for ch in g.children or []:
+            walk(ch, k)
+    for g in groups:
+        walk(g)
+    assert seen["wall"] == {(tuple(round(c, 3) for c in pal["wall"]), False)}
+    frames = {c for c, glass in seen["window"] if not glass}
+    assert frames == {tuple(round(c, 3) for c in pal["frame"])}
+    assert {c for c, glass in seen["window"] if glass} == {G.GLASS}
+    plain = B.default_data()                            # a house the user draws keeps its own colours
+    assert G.paint_model(B.build(plain, ("structure",))[0], B.settings_of(plain)) == 0

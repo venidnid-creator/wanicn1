@@ -7713,6 +7713,8 @@ def build(data, parts=("structure", "roof")):
         g, c = roof_members(data)
         groups += g
         count.update(c)
+    from core import wanic_house_gallery as HG          # a sample house in the colours of its picture (16 Dec)
+    HG.paint_model(groups, settings_of(data))
     try:
         from core import wanic_partprice
         wanic_partprice.annotate(groups, data)
