@@ -209,3 +209,39 @@ def test_pm_curve_runs_to_pure_tension():
     cur = C.pm_curve(spec, b_)
     assert cur[-1][0] == 0.0 and cur[-1][1] == pytest.approx(-0.90 * 4 * 1.131 * 4000, rel=0.01)
     assert C.pm_ratio(cur, 0.0, -0.5 * 0.90 * 4 * 1.131 * 4000) == pytest.approx(0.5, rel=0.02)
+
+
+def test_lap_is_the_longer_of_myp_and_aci_class_b():
+    """Owner 15 Dec «ทำ»: laps never shorter than ACI 318 class B (1.3 ℓd, ℓd = fy/(2.1√fc′) db to DB20)."""
+    db12 = R.Bar("DB", 12, 0, 0.0, "DB12")
+    ld_d = 4000 / (6.706 * 240 ** 0.5)                 # ℓd/db at fc′ 240, SD40 ≈ 38.5
+    assert R.lap_length(db12) == pytest.approx(math.ceil(1.3 * ld_d) * 0.012)
+    assert R.lap_length(db12) > 36 * 0.012              # longer than มยผ. 36d
+    assert R.lap_length(R.Bar("RB", 9, 0, 0.0, "RB9")) == pytest.approx(0.468)   # round bars 52d unchanged
+    assert str(R.db_lap_d(20)) in R.lap_text() and "ACI 318" in R.lap_text()
+
+
+def test_footing_pressure_counts_the_backfill():
+    """Owner 15 Dec «ทำ»: q = (P + footing + soil over it at 1.8 t/m³) / A — the allowable taken as gross."""
+    from core import wanic_building as B
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 1)
+    res = C.analyse(d)
+    m = next(m for m in res["members"] if m.picture and "soil" in m.picture)
+    pic = m.picture
+    assert pic["soil"] > 0 and "ดินถมบนฐาน" in m.note
+    assert pic["q"] == pytest.approx(pic["P"] / (pic["w"] * pic["l"]) / 1000)
+
+
+def test_autodesign_sizes_the_columns_for_the_provinces_earthquake():
+    """Owner 16 Dec: a frame that fails under the province's earthquake is made larger until it passes —
+    the upper-storey section never undoes it."""
+    from core import wanic_autodesign as AU
+    from core import wanic_building as B
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0, 4.0], [4.0, 4.0], 3)
+    d["province"] = "เชียงราย"
+    d["lateral"] = {"site": "E", "Ss": 1.5, "S1": 0.6}
+    out = AU.design(d)
+    assert AU.lateral_bad(d) == ([], [])
+    assert any("แผ่นดินไหวของจังหวัด" in w for w in out["lines"])

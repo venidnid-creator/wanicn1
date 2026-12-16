@@ -5487,6 +5487,32 @@ class BuildingPanel(QWidget):
         hgf.addRow("1. ทรงหลังคา", self.hg_roof)
         hgf.addRow("2. สไตล์", self.hg_style)
         hgf.addRow("3. แบบบ้าน", smp)
+        # 4. จังหวัดที่สร้าง (owner 16 Dec «ให้นำรายการคำนวณโครงสร้างของแต่ละจังหวัดเข้ามาใช้ เพื่อความปลอดภัยของ
+        # ผู้อยู่อาศัย»): the province's wind zone (มยผ. 1311-50) and seismic area (กฎกระทรวง 2564) go into the
+        # design of the house, and its material prices into the BOQ
+        from core import wanic_province as PV_
+        pvw = QWidget()
+        pvv = QVBoxLayout(pvw)
+        pvv.setContentsMargins(0, 0, 0, 0)
+        self.hg_prov = QComboBox()
+        self.hg_prov.addItem("— เลือกจังหวัดที่สร้าง —", "")
+        for region_, names_ in PV_.REGIONS.items():
+            self.hg_prov.insertSeparator(self.hg_prov.count())
+            for name_ in names_:
+                self.hg_prov.addItem(name_, name_)
+                self.hg_prov.setItemData(self.hg_prov.count() - 1, region_, Qt.ToolTipRole)
+        self.hg_prov.setCurrentIndex(max(self.hg_prov.findData(self.data().get("province") or ""), 0))
+        self.hg_prov.setToolTip("แรงลมตามเขตลมของจังหวัด (มยผ. 1311-50) และแผ่นดินไหวตามบริเวณของจังหวัด "
+                                "(กฎกระทรวง 2564 · ประกาศ มท. 2567) ใช้ออกแบบเสา คาน ฐานราก "
+                                "· ราคาวัสดุใช้ของพาณิชย์จังหวัด")
+        self.hg_prov_info = QLabel()
+        self.hg_prov_info.setWordWrap(True)
+        self.hg_prov_info.setStyleSheet("color:#1F5E3A;")
+        pvv.addWidget(self.hg_prov)
+        pvv.addWidget(self.hg_prov_info)
+        hgf.addRow("4. จังหวัดที่สร้าง", pvw)
+        self.hg_prov.currentIndexChanged.connect(lambda _i: self._house_province_changed())
+        self._house_province_changed()
         # ปรับเพิ่มให้พอใจ (owner, 15 Dec «ให้ผู้ใช้เลือกให้พอใจ»): the car port and the plan left for right
         opt = QWidget()
         opl = QHBoxLayout(opt)
@@ -5500,7 +5526,7 @@ class BuildingPanel(QWidget):
         opl.addWidget(self.hg_mirror)
         opl.addStretch(1)
         hgf.addRow("ปรับเพิ่ม", opt)
-        # 4. ผังบริเวณคู่กับภาพ 3 มิติ — ดูได้ทั้ง 4 ด้าน (owner, 15 Dec «เพิ่มรูปภาพให้เห็นทั้ง 4 ด้านด้วย»)
+        # 5. ผังบริเวณคู่กับภาพ 3 มิติ — ดูได้ทั้ง 4 ด้าน (owner, 15 Dec «เพิ่มรูปภาพให้เห็นทั้ง 4 ด้านด้วย»)
         pv = QWidget()
         pvl = QHBoxLayout(pv)
         pvl.setContentsMargins(0, 0, 0, 0)
@@ -5512,7 +5538,7 @@ class BuildingPanel(QWidget):
         self.hg_preview.setToolTip("ภาพ 3 มิติของบ้านที่จะสร้าง — กดปุ่มด้านล่างเพื่อดูแต่ละด้าน")
         pvl.addWidget(self.hg_plan)
         pvl.addWidget(self.hg_preview, 1)
-        hgf.addRow("4. ผังบริเวณ / ภาพ", pv)
+        hgf.addRow("5. ผังบริเวณ / ภาพ", pv)
         sides = QWidget()
         sdl = QHBoxLayout(sides)
         sdl.setContentsMargins(0, 0, 0, 0)
@@ -6107,6 +6133,36 @@ class BuildingPanel(QWidget):
         return (self.hg_sample.currentData() or HG.DEFAULT_SAMPLE, self.hg_style.currentData() or HG.DEFAULT_STYLE,
                 self.hg_roof.currentData())
 
+    def _house_province_changed(self):
+        """The line under «4. จังหวัดที่สร้าง»: what the province brings to the structure."""
+        from core import wanic_house_gallery as HG
+        cb = getattr(self, "hg_prov", None)
+        if cb is None:
+            return
+        self.hg_prov_info.setText(HG.province_design_text(cb.currentData() or ""))
+
+    def _set_province(self, d, prov):
+        """``d`` moved to ``prov``: the old province's prices kept in its book, the new one's loaded (the BOQ
+        dialog fetches what is missing); the old site's own lateral values (district Ss/S1, wind group)
+        dropped so the new province's apply."""
+        from core import wanic_province as P
+        old = d.get("province") or ""
+        if not prov or prov == old:
+            return
+        if old and any(float(v or 0) for v in (d.get("prices") or {}).values()):
+            P.save_book(old, d.get("prices") or {}, d.get("price_month", ""),
+                        src=d.get("price_src"), item=d.get("price_item"))
+        d["province"] = prov
+        d.pop("lateral", None)
+        book = P.load_book(prov)
+        if book:
+            d["prices"] = dict(book["prices"])
+            d["price_src"] = dict(book.get("src") or {})
+            d["price_item"] = dict(book.get("item") or {})
+            d["price_month"] = book.get("month") or P.last_month()
+        else:
+            d["prices"], d["price_src"], d["price_item"] = {}, {}, {}
+
     def _house_extra(self) -> dict:
         """The user's own choices on top of the sample (car port, mirrored plan)."""
         car = getattr(self, "hg_car", None)
@@ -6291,9 +6347,16 @@ class BuildingPanel(QWidget):
         c0, s0, r0 = self._house_choice()
         code, style, roof = code or c0, style or s0, roof or r0
         d = self.data()
+        cbp = getattr(self, "hg_prov", None)
+        prov = (cbp.currentData() if cbp is not None else "") or d.get("province") or ""
+        if not prov and not os.environ.get("WANIC_OFFLINE"):
+            QMessageBox.information(self, TITLE, "เลือก «4. จังหวัดที่สร้าง» ก่อน — แรงลมและแผ่นดินไหวของจังหวัด"
+                                                 "ใช้ออกแบบโครงสร้างให้ปลอดภัย")
+            return None
         if any(f.get("rooms") for f in d.get("floors") or []) and not os.environ.get("WANIC_OFFLINE"):
             if QMessageBox.question(self, TITLE, f"สร้างบ้านแบบ {code} แทนผังเดิม?") != QMessageBox.Yes:
                 return None
+        self._set_province(d, prov)
         new = HG.house_data(code, style, roof, **self._house_extra())
         for k_ in ("floors", "settings", "title"):
             d[k_] = new[k_]
@@ -6315,7 +6378,8 @@ class BuildingPanel(QWidget):
         self._write(self.data())
         sm = HG.sample_of(code)
         self.status.setText(f"สร้างบ้าน {code} · {sm['name']} · {HG.STYLES[style]['name']} · "
-                            f"{HG.ROOFS.get(roof, roof)} — ห้อง ประตู หน้าต่าง เฟอร์นิเจอร์ {n_fx} ชิ้น ครบแล้ว")
+                            f"{HG.ROOFS.get(roof, roof)} — ห้อง ประตู หน้าต่าง เฟอร์นิเจอร์ {n_fx} ชิ้น ครบแล้ว"
+                            + (f" · จังหวัด{prov}" if prov else ""))
         if build:
             self.build(("structure", "roof"))
         return self.data()

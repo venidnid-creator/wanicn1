@@ -3367,6 +3367,12 @@ def _analyse(data) -> dict:
         P = Pu / D_                       # back to service: ÷ 1.4 (all dead) — never under the real D + L
         w_, l_, t_ = (float(spec.get(k, 0)) for k in ("w", "l", "t"))
         P += w_ * l_ * t_ * conc
+        # the soil back-filled over the footing (1.8 t/m³), on the soil or the piles as well (owner, 15 Dec
+        # «ทำ»: the allowable bearing taken as gross — the safe side; was net, footing weight only)
+        st0_ = next((s_["mark"] for s_ in E["stumps"] if (round(s_["x"], 3), round(s_["y"], 3)) == k_), None)
+        cb0_ = float(lib.get(st0_, {}).get("b", 0.2)) if st0_ else float((lib.get("PC1") or {}).get("b", 0.2))
+        soil_ = max(w_ * l_ - cb0_ * cb0_ * len(on), 0.0) * max(float(spec.get("depth", 1.5) or 1.5) - t_, 0.0) * 1800.0
+        P += soil_
         piles = int(spec.get("piles") or 0)
         fs_ = None
         if not f.get("nodes"):                       # the slab of the footing (ฐานรากร่วม: wanic_combined)
@@ -3404,16 +3410,17 @@ def _analyse(data) -> dict:
                               f"ต้องใช้เข็มอย่างน้อย {max(1, math.ceil(P / (pc * 1000))) if pc else '-'} ต้น" + t28,
                               qty=P / 1000.0, qty_unit="ตัน ต่อฐาน 1 ฐาน"))
             out[-1].picture = {"kind": "pile", "P": P, "n": piles, "pc": pc * 1000, "w": w_, "l": l_, "t": t_,
-                               "self": w_ * l_ * t_ * conc, "mark": f["mark"]}
+                               "self": w_ * l_ * t_ * conc + soil_, "soil": soil_, "mark": f["mark"]}
         else:
             q = max(P, 0.0) / (w_ * l_) / 1000 if w_ * l_ else 99.0
             need_ = math.sqrt(max(P, 0.0) / 1000 / b_['soil']) if b_['soil'] else 0.0
             out.append(Member("footing", f"{f['mark']} ที่ ({f['x']:.2f}, {f['y']:.2f}) · ฐานแผ่ {w_:.2f}×{l_:.2f} ม.",
                               f"q = {q:,.2f} ตัน/ตร.ม.", f"ดินรับได้ {b_['soil']:g} ตัน/ตร.ม.", q / b_["soil"],
-                              f"ต้องใช้ฐานอย่างน้อย {need_:.2f} × {need_:.2f} ม.",
+                              f"ต้องใช้ฐานอย่างน้อย {need_:.2f} × {need_:.2f} ม. · q รวมน้ำหนักฐาน "
+                              f"{w_ * l_ * t_ * conc / 1000:,.2f} + ดินถมบนฐาน {soil_ / 1000:,.2f} ตัน",
                               qty=P / 1000.0, qty_unit="ตัน ต่อฐาน 1 ฐาน"))
             out[-1].picture = {"kind": "footing", "P": P, "w": w_, "l": l_, "t": t_, "q": q, "qa": b_["soil"],
-                               "self": w_ * l_ * t_ * conc, "mark": f["mark"],
+                               "self": w_ * l_ * t_ * conc + soil_, "soil": soil_, "mark": f["mark"],
                                "col": float((lib.get("PC1") or {}).get("b", 0.2)),
                                "x": f["x"], "y": f["y"], "spec": dict(spec), "Pu": Pu,
                                "combined": bool(f.get("nodes"))}
@@ -3463,7 +3470,9 @@ def _analyse(data) -> dict:
     for k_, Pu in free_cols:
         if k_ in grid_feet:
             continue
-        P = Pu / D_ + float(fspec.get("w", 1)) * float(fspec.get("l", 1)) * float(fspec.get("t", 0.3)) * conc
+        fw_, fl_, ft_ = (float(fspec.get(k, d)) for k, d in (("w", 1), ("l", 1), ("t", 0.3)))
+        P = Pu / D_ + fw_ * fl_ * ft_ * conc \
+            + max(fw_ * fl_ - 0.04, 0.0) * max(float(fspec.get("depth", 1.5) or 1.5) - ft_, 0.0) * 1800.0  # back-fill
         piles = int(fspec.get("piles") or 0)
         if piles:
             from core import wanic_pile as PL

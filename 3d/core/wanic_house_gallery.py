@@ -851,11 +851,34 @@ def copy_of(data) -> dict:
     return copy.deepcopy(data)
 
 
-def designed_house(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None) -> tuple:
+def province_design_text(province: str) -> str:
+    """What the province brings to the structure of the house (owner 16 Dec «เลือกจังหวัดที่สร้าง … นำรายการ
+    คำนวณโครงสร้างของแต่ละจังหวัดเข้ามาใช้»): its wind zone and its seismic area."""
+    from core import wanic_lateral as LT
+    if not province:
+        return "ยังไม่ได้เลือกจังหวัด — เลือกก่อนสร้าง เพื่อออกแบบรับแรงลมและแผ่นดินไหวของจังหวัดนั้น"
+    wz = LT.wind_zone_of(province)
+    v50, tf = LT.WIND_ZONES[wz]
+    wind = f"ลม: กลุ่ม {wz} V50 {v50:g} ม./วินาที" + (f" × TF {tf:g} (พายุไต้ฝุ่น)" if tf > 1 else "") + \
+        " (มยผ. 1311-50)"
+    area = LT.seismic_area(province)
+    if area:
+        a_ = LT.AREA_DEFAULTS[area]
+        eq = (f"แผ่นดินไหว: บริเวณ {area} (กฎกระทรวง 2564) Ss {a_['Ss']:g}g S1 {a_['S1']:g}g ดินประเภท "
+              f"{a_['site']} — ตรวจเสา ฐานราก และการเคลื่อนตัวระหว่างชั้น")
+    else:
+        eq = "แผ่นดินไหว: ไม่อยู่ในบริเวณตามกฎกระทรวง 2564"
+    return (f"{wind} · {eq} · ออกแบบเสา คาน ฐานรากให้ผ่านตามค่านี้ · ราคาวัสดุพาณิชย์จังหวัด{province}")
+
+
+def designed_house(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None, province=None) -> tuple:
     """(data, report) — the house of ``house_data`` with every member sized to pass (wanic_autodesign), as
-    «สร้างบ้านทันที» puts it on the plan; ``report`` has "failing" (what still fails) and "lines"."""
+    «สร้างบ้านทันที» puts it on the plan; ``report`` has "failing" (what still fails) and "lines". With
+    ``province`` the house is designed for that province's wind and earthquake (owner 16 Dec)."""
     from core import wanic_autodesign as AU
     d = house_data(sample, style, roof)
+    if province:
+        d["province"] = province
     try:
         out = AU.design(d)
     except Exception as e:                               # the plan still goes in; the calc tab tells why

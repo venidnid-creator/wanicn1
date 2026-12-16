@@ -86,11 +86,13 @@ def footing_rows(res_all, data, critical=False) -> list:
         depth = float(sp.get("depth") or 1.5)
         self_w = w * l * t * b_["concrete"]
         A = w * l
-        # q = (P + the footing) / A ≤ qa — the backfill replaces the soil dug out (net), the same
-        # formula as the calculation (wanic_calc.analyse) so the model and the book never differ
-        q = (P + self_w) / A if A else 0.0                        # kg/m², service
         st = lib.get(stumps.get(k), {}) if stumps.get(k) else {}
         c = float(st.get("b", 0.2))
+        # q = (P + the footing + the backfill over it, 1.8 t/m³) / A ≤ qa (gross, owner 15 Dec «ทำ») — the
+        # same formula as the calculation (wanic_calc.analyse) so the model and the book never differ
+        n_st = len(f.get("nodes") or [k])
+        self_w += max(A - c * c * n_st, 0.0) * max(depth - t, 0.0) * 1800.0
+        q = (P + self_w) / A if A else 0.0                        # kg/m², service
         from core import wanic_pile as PL
         pb_ = PL.spec_geometry(sp, data, b_)["pile_b"] if int(sp.get("piles") or 0) else None
         fs_ = C.footing_struct(sp, Pu, c, b_, fc, pb_)
@@ -215,6 +217,8 @@ def footing_afes(r: dict, sp: dict, data, b_: dict) -> dict:
     fs_ = C.footing_struct(sp, Pu, c, b_, fc, pb if n else None)
     bar, d = fs_["bar"], fs_["d"]
     Wf = w * l * t * b_["concrete"]
+    # the backfill over the footing (1.8 t/m³, owner 15 Dec «ทำ»): counted in ΣFz, as wanic_calc.analyse does
+    Wf += max(w * l - c * c * len(r.get("nodes") or [0]), 0.0) * max(float(r.get("depth") or 1.5) - t, 0.0) * 1800.0
     out = {"Pu": Pu, "P": r["P"], "Wf": Wf, "d": d, "bar": bar, "n": n, "pb": pb, "fs": fs_, "dirs": []}
     if n:
         pts = B.pile_points({**sp, "w": w, "l": l, "piles": n}, 0.0, 0.0)
@@ -300,7 +304,7 @@ def footing_afes_pages(bk, res_all, data):
         bk.text(x, yy + 3, 190, 7, "2. น้ำหนักและชุดน้ำหนัก (LOAD COMBINATION)", 6.2, BLUE, bold=True)
         yy = bk.table(x, yy + 11, [22, 96, 70], [
             ("Comb.", "ชุดน้ำหนัก", "ΣFz (กก.)"),
-            ("101", "1.0DL + 1.0LL (ตรวจเสถียรภาพ) + น้ำหนักฐาน", f"{A['P'] + A['Wf']:,.0f}"),
+            ("101", "1.0DL + 1.0LL (ตรวจเสถียรภาพ) + น้ำหนักฐาน + ดินถม", f"{A['P'] + A['Wf']:,.0f}"),
             ("201", ("1.4DL + 1.7LL (ออกแบบเหล็กเสริม) กฎกระทรวง 2566 ข้อ 7" if sdm else
                      "1.0DL + 1.0LL (WSD)"), f"{A['Pu']:,.0f}")], 6.6, left=True)
         bk.text(x, yy + 3, 190, 7, "3. ตรวจเสถียรภาพ (CHECK OF STABILITY)", 6.2, BLUE, bold=True)
@@ -313,7 +317,7 @@ def footing_afes_pages(bk, res_all, data):
                 (str(A["n"]), f"{st['sx2']:.3f}", f"{st['sy2']:.3f}", f"{st['Rmax']:,.0f}", f"{st['Rmin']:,.0f}",
                  f"{st['Ra']:,.0f}", res(st["ok"]))], 6.6)
         else:
-            bk.text(x, yy + 10, 190, 6, "q = (P + Wฐาน)/A ≤ qa (น้ำหนักใช้งาน · ดินถมแทนดินที่ขุดออก)", 4.8)
+            bk.text(x, yy + 10, 190, 6, "q = (P + Wฐาน + Wดินถม 1.8 ตัน/ลบ.ม.)/A ≤ qa (น้ำหนักใช้งาน · qa แบบรวม)", 4.8)
             yy = bk.table(x, yy + 17, [40, 40, 40, 40, 28], [
                 ("ΣFz กก.", "A ม.²", "q กก./ม.²", "qa กก./ม.²", "ผล"),
                 (f"{A['P'] + A['Wf']:,.0f}", f"{r['w'] * r['l']:.2f}", f"{st['q']:,.0f}", f"{st['qa']:,.0f}",

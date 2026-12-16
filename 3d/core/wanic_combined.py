@@ -171,8 +171,15 @@ def design(p1, p2, Pu1, Pu2, D_, c1, c2, qa_t, conc=2400.0, fc=240.0, fy=4000.0,
 
 # ---- ฐานรากร่วมบนเสาเข็ม (ค3, owner 3 Dec) -------------------------------------------------------------
 
+def _soil(B_, L, t, c1, c2, depth) -> float:
+    """The backfill over the cap, kg (owner 15 Dec «ทำ»: 1.8 t/m³ from the cap's top to the ground)."""
+    if depth is None:
+        return 0.0
+    return max(B_ * L - c1 * c1 - c2 * c2, 0.0) * max(float(depth) - t, 0.0) * 1800.0
+
+
 def design_piles(p1, p2, Pu1, Pu2, D_, c1, c2, pile_b, qa_pile, conc=2400.0, fc=240.0, fy=4000.0,
-                 e1=None, e2=None) -> dict:
+                 e1=None, e2=None, depth=None) -> dict:
     """One pile cap for two columns whose own caps would overlap: the piles the two loads and the cap
     need (``qa_pile`` kg each), laid in one or two rows along the line of the columns, centred on the
     resultant, spacing ≥ 3b (≥ 0.60 m), the pile centres ≥ b/2 + 0.15 m in from the edge; the cap
@@ -195,7 +202,8 @@ def design_piles(p1, p2, Pu1, Pu2, D_, c1, c2, pile_b, qa_pile, conc=2400.0, fc=
         L = _up(max((per - 1) * sp + 2 * e, 2 * max(xr + e1, s_col - xr + e2)))
         B_ = _up(max((rows - 1) * sp + 2 * e, max(c1, c2) + 0.30))
         t = 0.50 if n <= 4 else 0.60 if n <= 6 else 0.75
-        need = math.ceil((P + B_ * L * t * conc) / qa_pile - 1e-9) if qa_pile > 0 else 99
+        need = math.ceil((P + B_ * L * t * conc + _soil(B_, L, t, c1, c2, depth)) / qa_pile - 1e-9) \
+            if qa_pile > 0 else 99
         if need <= n:
             break
         n = need
@@ -228,7 +236,7 @@ def design_piles(p1, p2, Pu1, Pu2, D_, c1, c2, pile_b, qa_pile, conc=2400.0, fc=
     top = _bars(m_neg, B_, t, d, fy)[0] if m_neg > max(50.0, 0.05 * m_pos) else ""
     cx, cy = p1[0] + ux * xr, p1[1] + uy * xr
     w, l_ = (L, B_) if along_x else (B_, L)
-    per_pile = (P + B_ * L * t * conc) / n
+    per_pile = (P + B_ * L * t * conc + _soil(B_, L, t, c1, c2, depth)) / n
     notes = [f"ฐานรากร่วมบนเสาเข็ม {n} ต้น ({rows} แถว ระยะ {gap:.2f} ม.) · แรงต่อต้น {per_pile / 1000:,.2f} ตัน "
              f"≤ {qa_pile / 1000:,.2f} ตัน · ฐาน {w:.2f}×{l_:.2f} หนา {t:.2f} ม."]
     if not ok:

@@ -213,3 +213,5 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 - 15 Dec (later): codes WANICNSURVEY-…; plans with grid bubbles and mm chains, room sizes in mm; render height chain (levels in mm); furnished plans of every floor (core/wanic_house_furnish.py) shown together via plans_image in picker, panel and sheet.
 - 15 Dec (late): all 1,600 sample houses validated (pass, none controlled, longest beam 4.5 m); C 200×75×20×3.2 / C 200×75×25×4.5 / C 250×75×25×4.5 added (STEEL_TABLE + lip-channel presets) — the 3-storey shed-roof test house now passes fully.
 - 15 Dec (late): owner chose BOQ concrete cube 280 (= fc′ 240 design); sheet note «ราคาค่าก่อสร้างขึ้นอยู่กับราคาวัสดุและค่าแรงแต่ละจังหวัด».
+- 15 Dec (late): «ทำ» — footing q gross with backfill 1.8 t/m³; laps = max(มยผ. 1103-52, ACI 318 class B) SD40 51d/62d.
+- 16 Dec: house panel row «4. จังหวัดที่สร้าง» (province wind group + seismic area into the design, prices of the province); AU.lateral_fix grows columns/footings until wanic_lateral checks pass; upper columns keep the lateral checks; backfill in pile counts (single and combined caps), calc cards and advice; pile BOQ line priceable.

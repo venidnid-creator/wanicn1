@@ -688,7 +688,7 @@ class RCPanel(QWidget):
         self._flag_rows(fails)
         self.table.setProperty("marks", [])
         self.note.setText(f"เหล็กเสริมทั้งหลัง {T['kg']:,.1f} กก. (เผื่อเศษ {int(R.WASTE * 100)}%) · "
-                          f"ทาบเหล็ก {R.LAP_D.get(R.DB_GRADE, 36)}d (DB) / {R.LAP_D['RB']}d (RB) ไม่น้อยกว่า 30 ซม. · "
+                          f"ทาบเหล็ก {R.db_lap_label()} (DB) / {R.LAP_D['RB']}d (RB) ไม่น้อยกว่า 30 ซม. · "
                           + (f"⚠ เบอร์ที่ยังไม่ผ่านการตรวจ: {', '.join(bad)}" if bad else "✓ ทุกเบอร์ผ่านการตรวจ"))
 
     def _calc_step(self):

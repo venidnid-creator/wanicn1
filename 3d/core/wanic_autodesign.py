@@ -57,13 +57,16 @@ def _groups(values: list, limit: int = MAX_GROUPS) -> list:
 
 # -- footings ----------------------------------------------------------------------------------
 
-def footing_side(P_service: float, qa_t: float, depth: float, conc: float = 2400.0) -> tuple:
+def footing_side(P_service: float, qa_t: float, depth: float, conc: float = 2400.0, t_min: float = 0.0,
+                 col_b: float = 0.2) -> tuple:
     """(side, thickness) of a square footing that carries ``P_service`` kg on
-    ``qa_t`` t/m² with its own weight and the soil on it (1.8 t/m³)."""
+    ``qa_t`` t/m² with its own weight and the soil on it (1.8 t/m³, the ``col_b`` stump taken out), never
+    thinner than ``t_min`` (the thickness the fix keeps)."""
     side = MIN_SIDE
     for _ in range(60):
-        t = max(0.30, math.ceil(max(0.25, side / 5) * 20) / 20)
-        q = (P_service + side * side * t * conc) / (side * side)       # as wanic_calc.analyse (net)
+        t = max(0.30, float(t_min or 0.0), math.ceil(max(0.25, side / 5) * 20) / 20)
+        soil = max(side * side - col_b * col_b, 0.0) * max(depth - t, 0.0) * 1800.0   # as wanic_calc.analyse
+        q = (P_service + side * side * t * conc + soil) / (side * side)
         if q <= qa_t * 1000.0 + 1e-6:
             return round(side, 2), t
         side = round(side + SIDE_STEP, 2)
@@ -85,6 +88,8 @@ def design_pile_footings(data, res) -> list:
     base = dict(lib.get("F1") or {})
     types = PL.types_of(data, b_)
     conc = b_["concrete"]
+    dep0 = float(base.get("depth") or 1.5)
+    cb0 = float((lib.get("PC1") or {}).get("b", 0.2))
     need = {}
     for f in E["footings"]:
         k = (round(f["x"], 3), round(f["y"], 3))
@@ -95,7 +100,9 @@ def design_pile_footings(data, res) -> list:
             n = 1
             for _ in range(12):
                 sz = B.pile_cap_size(n, cap["b"])
-                total = P + sz["w"] * sz["l"] * sz["t"] * conc
+                # the backfill over the cap too (owner 15 Dec «ทำ»: the calc counts it, so does the design)
+                total = (P + sz["w"] * sz["l"] * sz["t"] * conc
+                         + max(sz["w"] * sz["l"] - cb0 * cb0, 0.0) * max(dep0 - sz["t"], 0.0) * 1800.0)
                 n2 = max(1, math.ceil(total / qa - 1e-9)) if qa > 0 else 99
                 if n2 <= n and n >= 2 and qa > 0:
                     # กฎกระทรวงฐานราก 2566 ข้อ 28: one pile 75 mm off — the most loaded pile ≤ 1.10 × its
@@ -172,7 +179,8 @@ def _combine_piles(data, need, loads, D_, b_, types) -> list:
                                stumps.get(b2, 0.2), float(cap["b"]), cap["Qa"] * 1000.0, b_["concrete"],
                                float(b_.get("fc", 240) or 240), float(b_.get("fy_db", 4000) or 4000),
                                sq[a][0 if abs(a[1] - b2[1]) < 1e-6 else 1] / 2,
-                               sq[b2][0 if abs(a[1] - b2[1]) < 1e-6 else 1] / 2)
+                               sq[b2][0 if abs(a[1] - b2[1]) < 1e-6 else 1] / 2,
+                               depth=float((lib.get("F1") or {}).get("depth") or 1.5))
         # alike caps share a mark, as the spread combined footings do (pile_xy is about the cap's centre)
         key = (pt, res_["w"], res_["l"], res_["t"], res_["bars"], res_["bars_y"], res_["top"],
                tuple(tuple(round(v, 3) for v in p_) for p_ in res_["pile_xy"]))
@@ -551,6 +559,7 @@ def upper_columns(data, target: float = 0.98) -> list:
         return []
     base = dict(lib[col0[0]["mark"]])
     drift0 = bool(drift_bad(data))
+    lat0 = bool(lateral_bad(data)[0])
     bars4 = [t for t in BARS if t[0] % 4 == 0]                 # square columns: bars alike on every face
     pts = sorted({(round(c["x"], 3), round(c["y"], 3)) for c in E["columns"] if int(c.get("floor", 0)) >= 1})
     upper_floors = range(1, n)
@@ -600,7 +609,8 @@ def upper_columns(data, target: float = 0.98) -> list:
         data["library"][mk] = pick
         res = C.analyse(data)
         if any(not m.ok for m in res["members"] if m.group == "column" and m.name.startswith(mk + " ")) or \
-                (drift_bad(data) and not drift0):          # the storey drift passes with it too
+                (drift_bad(data) and not drift0) or \
+                (not lat0 and lateral_bad(data)[0]):         # the drift and the province's wind/earthquake too
             _clear_upper(data)
             continue
         return [f"{mk} (ขั้น 6 เสาชั้นบน): ชั้น {'2' if n == 2 else f'2–{n}'} หน้าตัด {b * 100:.0f}×{b * 100:.0f} ซม. เหล็กยืน {pick['main']} "
@@ -666,6 +676,72 @@ def drift_fix(data, step: float = 0.05, top: float = 0.60, beam_top: float = 0.8
             lines.append(f"{mk} ขยายหน้าตัด {b0 * 100:g}×{h0 * 100:g} → {b1 * 100:g}×{h1 * 100:g} ซม. "
                          + ("ให้การเคลื่อนตัวระหว่างชั้น (drift) ผ่าน" if not bad else
                             "แล้ว drift ยังเกินเกณฑ์ — ต้องเพิ่มผนังรับแรงเฉือน/โครงค้ำยัน หรือเพิ่มแนวเสา"))
+    return lines
+
+
+def lateral_bad(data) -> tuple:
+    """(columns, footings) whose wind / earthquake check fails (wanic_lateral, the province's own wind zone
+    and seismic area) — ([], []) when the lateral check does not run."""
+    try:
+        from core import wanic_lateral as L
+        if not L.wanted(data):
+            return [], []
+        lat = L.analyse(data)
+    except Exception:                                    # noqa: BLE001 - no lateral check: nothing to fix
+        return [], []
+    return ([c for c in lat.get("checks") or [] if c.get("ratio", 0.0) > 1.0],
+            [f for f in lat.get("footings") or [] if f.get("ratio", 0.0) > 1.0])
+
+
+def lateral_fix(data, step: float = 0.05, top: float = 0.60, foot_top: float = 4.0) -> list:
+    """Owner 16 Dec «นำรายการคำนวณโครงสร้างของแต่ละจังหวัดมาใช้ … เพื่อความปลอดภัย»: the columns (and the
+    stumps) made 5 cm larger while a column fails under the province's wind or earthquake (P-M with the
+    sway moment), the spread footings 10 cm wider while one fails (soil both edges, sliding, overturning);
+    the Thai lines of what changed."""
+    from core import wanic_building as B
+    cols_bad, foots_bad = lateral_bad(data)
+    if not cols_bad and not foots_bad:
+        return []
+    lib = B.library_of(data)
+    cols = [mk for mk, sp in lib.items() if sp.get("kind") in ("column", "stump")]
+    start = {mk: (float(sp.get("b", 0) or 0), float(sp.get("h", sp.get("l", 0)) or 0), float(sp.get("w", 0) or 0),
+                  float(sp.get("l", 0) or 0)) for mk, sp in lib.items()}
+    for _i in range(15):
+        own = data.setdefault("library", {})
+        now = B.library_of(data)
+        grew = False
+        if cols_bad:
+            for mk in cols:
+                b, h = float(now[mk]["b"]), float(now[mk]["h"])
+                if max(b, h) + step <= top + 1e-9:
+                    own.setdefault(mk, {}).update(b=round(b + step, 3), h=round(h + step, 3))
+                    grew = True
+        for mk in {f["mark"] for f in foots_bad}:
+            sp = now.get(mk) or {}
+            if sp.get("kind") != "footing" or int(sp.get("piles") or 0):
+                continue
+            w, l_ = float(sp.get("w", 1.0)), float(sp.get("l", 1.0))
+            if max(w, l_) + 0.10 <= foot_top + 1e-9:
+                own.setdefault(mk, {}).update(w=round(w + 0.10, 2), l=round(l_ + 0.10, 2))
+                grew = True
+        if not grew:
+            break
+        cols_bad, foots_bad = lateral_bad(data)
+        if not cols_bad and not foots_bad:
+            break
+    after = B.library_of(data)
+    lines = []
+    for mk, (b0, h0, w0, l0) in start.items():
+        sp = after.get(mk) or {}
+        if sp.get("kind") in ("column", "stump") and (float(sp["b"]), float(sp["h"])) != (b0, h0):
+            lines.append(f"{mk} ขยายหน้าตัด {b0 * 100:g}×{h0 * 100:g} → {float(sp['b']) * 100:g}×"
+                         f"{float(sp['h']) * 100:g} ซม. ให้รับแรงลม/แผ่นดินไหวของจังหวัดที่ก่อสร้างได้")
+        elif sp.get("kind") == "footing" and (float(sp.get("w", 0)), float(sp.get("l", 0))) != (w0, l0):
+            lines.append(f"{mk} ขยายฐาน {w0:.2f}×{l0:.2f} → {float(sp['w']):.2f}×{float(sp['l']):.2f} ม. "
+                         "ให้รับแรงลม/แผ่นดินไหวของจังหวัดที่ก่อสร้างได้ (แรงดันดิน การเลื่อน การพลิกคว่ำ)")
+    if cols_bad or foots_bad:
+        lines.append("แรงลม/แผ่นดินไหวของจังหวัดยังเกินกำลังหลังขยายเต็มที่ — ต้องเพิ่มแนวเสา ผนังรับแรงเฉือน "
+                     "หรือโครงค้ำยัน (วิศวกรออกแบบเอง)")
     return lines
 
 
@@ -801,6 +877,8 @@ def design(data, rounds: int = 8) -> dict:
         _clear_upper(data)
         out["lines"] = [w for w in out["lines"] if not w.startswith(UPPER)]
         out["res"] = C.analyse(data)
+    if not lateral_bad(data)[0] and not lateral_bad(data)[1]:
+        out["lines"] = [w for w in out["lines"] if not w.startswith("แรงลม/แผ่นดินไหวของจังหวัดยังเกิน")]
     out["failing"] = failing(out["res"])
     return out
 
@@ -850,7 +928,7 @@ def _design(data, rounds: int = 8) -> dict:
             break
     # ค2 (owner, 3 Dec): a storey that sways more than the code allows (drift Δ ≤ 0.020 / 0.015 / 0.010 hs,
     # θ ≤ θmax) — the columns made stiffer until it does not, then the frame designed again on them
-    dl = drift_fix(data)
+    dl = drift_fix(data) + lateral_fix(data)
     if dl:
         for line in dl:
             words[line.split(" ", 1)[0]] = line

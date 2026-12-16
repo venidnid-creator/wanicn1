@@ -693,7 +693,8 @@ def mark_fixes(res_all, data) -> list:
             ch["piles"] = max(r["piles"], math.ceil(load / (r.get("pcap", b_["pile_cap"]) * 1000)))
         elif r["q"] > r["soil"] and not r.get("nodes"):       # a CF is sized by wanic_combined
             from core import wanic_autodesign as AU
-            side, t_ = AU.footing_side(r["P"], b_["soil"], float(r.get("depth") or 1.5), b_["concrete"])
+            side, t_ = AU.footing_side(r["P"], b_["soil"], float(r.get("depth") or 1.5), b_["concrete"],
+                                       col_b=float(r.get("c") or 0.2))
             ch["w"] = ch["l"] = side
         _footing_slab(r, ch)
         if ch:
@@ -876,7 +877,21 @@ def _footing_slab(r, ch: dict) -> None:
         if t != r["t"]:
             ch["t"] = max(t, ch.get("t", 0))
     bar, need = r.get("bar"), r.get("need", 0)
-    if bar and bar.s and 0 < need < 999 and r.get("nbar", 0) < need and not ch.get("w"):
+    if bar and bar.s and ch.get("w") and r.get("w"):
+        # a larger footing: its mesh for the new size — at least 0.0018·b·t, and the old need scaled up by
+        # the width (16 Dec: a 5.40 m footing kept DB16@0.10 = 53 bars, 54 needed)
+        side, t = float(ch["w"]), float(ch.get("t", r["t"]))
+        as_ = max(0.0018 * side * 100 * t * 100, float(r.get("As") or 0.0) * side / float(r["w"]))
+        width = side - 2 * R.COVER["footing"]
+        for d_ in sorted({bar.d, 16, 20, 25}):
+            if d_ < bar.d:
+                continue
+            n_ = math.ceil(as_ / (math.pi * (d_ / 10) ** 2 / 4))
+            s_ = math.floor(width / max(n_ - 1, 1) * 40) / 40
+            if s_ >= 0.10:
+                ch["bars"] = f"{bar.kind}{d_}@{min(s_, 0.30):.3f}".rstrip("0")
+                break
+    elif bar and bar.s and 0 < need < 999 and r.get("nbar", 0) < need and not ch.get("w"):
         width = min(r["w"], r["l"]) - 2 * R.COVER["footing"]
         s_ = math.floor(width / max(need - 1, 1) * 40) / 40
         if s_ >= 0.10:
@@ -894,7 +909,8 @@ def _footing_change(r, b_) -> dict:
             ch["piles"] = n
     elif r["q"] > r["soil"] and not r.get("nodes"):  # a CF: wanic_combined · its own weight and the soil on it counted (wanic_autodesign)
         from core import wanic_autodesign as AU
-        side, t_ = AU.footing_side(r["P"], b_["soil"], float(r.get("depth") or 1.5), b_["concrete"])
+        side, t_ = AU.footing_side(r["P"], b_["soil"], float(r.get("depth") or 1.5), b_["concrete"],
+                                   t_min=float(r["t"] or 0.0), col_b=float(r.get("c") or 0.2))
         ch["w"] = ch["l"] = side
         ch["t"] = max(r["t"], t_)
     _footing_slab(r, ch)

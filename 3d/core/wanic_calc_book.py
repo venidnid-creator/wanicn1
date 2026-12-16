@@ -389,8 +389,8 @@ def standards_page(bk: Book, data=None):
     if data is not None:                                 # the values of THIS job, not the program's defaults
         from core import wanic_calc as C
         b_ = C.basis(data)
-        rows = [(r[0], r[1], f"แรงดันดิน q = (P + น้ำหนักฐาน) / A ≤ qa = {b_['soil']:g} ตัน/ตร.ม. (ค่าสุทธิ: ดินถม"
-                 " กลับแทนดินที่ขุดออก — ต้องยืนยันด้วยผลเจาะสำรวจดิน) · เฉือนทางเดียว/ทะลุ φ 0.85 · "
+        rows = [(r[0], r[1], f"แรงดันดิน q = (P + น้ำหนักฐาน + ดินถมบนฐาน 1.8 ตัน/ลบ.ม.) / A ≤ qa = {b_['soil']:g} ตัน/ตร.ม. "
+                 "(qa แบบรวม — ต้องยืนยันด้วยผลเจาะสำรวจดิน) · เฉือนทางเดียว/ทะลุ φ 0.85 · "
                  "ฐานแต่ละจุดออกแบบตามแรงของตัวเอง") if r[0] == "5 ฐานราก" else r for r in rows]
     y = 32.0
     flags = int(Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap)
@@ -860,7 +860,7 @@ def detail_page(bk: Book, kind: str, data, res_all):
                 lab = f"{bar.kind}{bar.d}@{_sp(bar.s)}" if bar and bar.s else "-"
                 bk.text(x + 4, y + 11 + hh, L_, 6, f"หนา {t * 100:.0f} ซม. · ล่าง {lab} สองทาง · บน {lab} ยาว L/4", 4.8)
         bk.text(12, 262, 380, 6, f"ระยะหุ้ม: {R.cover_text()} · "
-                 f"ต่อทาบเหล็ก ≥ {R.LAP_D.get(R.DB_GRADE, 36)}d (DB) / {R.LAP_D['RB']}d (RB)", 5.0)
+                 f"ต่อทาบเหล็ก ≥ {R.db_lap_label()} (DB) / {R.LAP_D['RB']}d (RB)", 5.0)
 
 
 def _span_rows(res, i, b_, fc):

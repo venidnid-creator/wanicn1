@@ -280,3 +280,33 @@ def test_sheet_says_the_price_depends_on_the_province():
     from core import wanic_house_render as R
     import inspect
     assert "แต่ละจังหวัด" in R.PRICE_NOTE and "PRICE_NOTE" in inspect.getsource(R.sheet)
+
+
+def test_province_is_row_4_and_goes_into_the_design(monkeypatch):
+    """Owner 16 Dec «เลือกจังหวัดที่สร้าง ในช่องที่ 4 ใต้ 3 และให้นำรายการคำนวณโครงสร้างของแต่ละจังหวัดเข้ามาใช้»."""
+    from PySide6.QtWidgets import QApplication, QFormLayout, QLabel
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    panel = BuildingPanel(_App(Scene()))
+    form = panel.hg_prov.parentWidget().parentWidget().layout()
+    assert isinstance(form, QFormLayout)
+    rows = [form.itemAt(r, QFormLayout.LabelRole).widget().text() for r in range(form.rowCount())
+            if form.itemAt(r, QFormLayout.LabelRole) and isinstance(form.itemAt(r, QFormLayout.LabelRole).widget(), QLabel)]
+    assert rows.index("4. จังหวัดที่สร้าง") == rows.index("3. แบบบ้าน") + 1
+    panel.hg_prov.setCurrentIndex(panel.hg_prov.findData("เชียงราย"))
+    assert "บริเวณ 3" in panel.hg_prov_info.text() and "มยผ. 1311-50" in panel.hg_prov_info.text()
+    monkeypatch.setattr(panel, "build", lambda parts, incremental=False: None)
+    d = panel.build_sample_house()
+    assert d["province"] == "เชียงราย" and "lateral" not in d
+
+
+@pytest.mark.parametrize("prov", ["เชียงราย", "ภูเก็ต"])
+def test_a_house_designed_for_the_province_passes_its_wind_and_earthquake(prov):
+    from core import wanic_autodesign as AU
+    from core import wanic_lateral as L
+    d, rep = G.designed_house("WANICNSURVEY-HIP-2-001", province=prov)
+    assert not rep["failing"] and L.wanted(d)
+    assert AU.lateral_bad(d) == ([], [])

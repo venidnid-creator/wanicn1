@@ -237,16 +237,46 @@ LAP_D = {"RB": 52, "SD30": 30, "SD40": 36, "SD50": 45}
 DB_GRADE = "SD40"                       # the deformed bars of the job (fy 4,000 — วสท. / มอก. 24)
 
 
-def lap_length(bar: Bar, grade: str = None) -> float:
-    """Tension lap (ม.): RB 52 d (the owner's notes, 2 × SD30), SD30 30 d, SD40 36 d, SD50 45 d (มยผ. 1103-52), ≥ 0.30 m."""
-    k = LAP_D["RB"] if bar.kind != "DB" else LAP_D.get(grade or DB_GRADE, 36)
+#: the concrete the laps are worked for (fc′, กก./ตร.ซม. — the design default; wanic_calc sets it per job)
+LAP_FC = 240.0
+FY_GRADE = {"SD30": 3000.0, "SD40": 4000.0, "SD50": 5000.0}
+
+
+def aci_lap_d(d_mm: float, grade: str = None, fc: float = None) -> int:
+    """ACI 318-19 25.5.2 class B tension lap = 1.3 ℓd, ℓd by 25.4.2.3 (ψt ψe ψs λ = 1, clear cover and spacing
+    ≥ db): ℓd/db = fy/(2.1√fc′) MPa for bars to No. 19 (DB20), fy/(1.7√fc′) above — in กก./ตร.ซม. fy/(6.71√fc′)
+    and fy/(5.43√fc′). Rounded up to a whole d."""
+    fy = FY_GRADE.get(grade or DB_GRADE, 4000.0)
+    fc = float(fc or LAP_FC)
+    k = 6.706 if d_mm <= 20 else 5.428
+    return math.ceil(1.3 * fy / (k * math.sqrt(fc)))
+
+
+def lap_length(bar: Bar, grade: str = None, fc: float = None) -> float:
+    """Tension lap (ม.): the longer of มยผ. 1103-52 (SD30 30 d, SD40 36 d, SD50 45 d) and ACI 318 class B
+    (``aci_lap_d`` — owner, 15 Dec «ทำ»: never shorter than ACI); round bars 52 d (the owner's notes,
+    2 × SD30); ≥ 0.30 m."""
+    if bar.kind != "DB":
+        return max(LAP_D["RB"] * bar.d / 1000.0, 0.30)
+    k = max(LAP_D.get(grade or DB_GRADE, 36), aci_lap_d(bar.d, grade, fc))
     return max(k * bar.d / 1000.0, 0.30)
 
 
+def db_lap_d(d_mm: float = 20) -> int:
+    """The lap of a deformed bar of ``d_mm`` in diameters, as ``lap_length`` takes it."""
+    return max(LAP_D.get(DB_GRADE, 36), aci_lap_d(d_mm))
+
+
+def db_lap_label() -> str:
+    """«51d (≤DB20) / 62d (≥DB25)» — for notes that give one figure for every deformed bar."""
+    return f"{db_lap_d(20)}d (≤DB20) / {db_lap_d(25)}d (≥DB25)"
+
+
 def lap_short() -> str:
-    """The lap rule in one line for tables and details: «SD40 36d · RB 52d (งอขอ) ≥ 0.30 ม.» (10 Dec review: the
-    sheets said RB 40d while the cutting list cut 52d — every text now reads LAP_D)."""
-    return (f"{DB_GRADE} {LAP_D.get(DB_GRADE, 36)}d · RB {LAP_D['RB']}d (งอขอ) ≥ 0.30 ม.")
+    """The lap rule in one line for tables and details: «SD40 50d (≤DB20) · 62d (≥DB25) · RB 52d (งอขอ) ≥ 0.30 ม.»
+    — the numbers ``lap_length`` uses (one source)."""
+    a, b = (max(LAP_D.get(DB_GRADE, 36), aci_lap_d(dd)) for dd in (20, 25))
+    return f"{DB_GRADE} {a}d (≤DB20) · {b}d (≥DB25) · RB {LAP_D['RB']}d (งอขอ) ≥ 0.30 ม."
 
 
 def cover_text() -> str:
@@ -259,9 +289,10 @@ def cover_text() -> str:
 
 def lap_text() -> str:
     """The lap rule as the notes print it — the same numbers ``lap_length`` uses (one source)."""
-    k = LAP_D.get(DB_GRADE, 36)
-    return (f"เหล็กข้ออ้อย {DB_GRADE} ไม่น้อยกว่า {k} เท่า เหล็กกลมไม่น้อยกว่า {LAP_D['RB']} เท่า "
-            "ของเส้นผ่านศูนย์กลาง และไม่น้อยกว่า 30 ซม. (มยผ. 1103-52 · เหล็กกลม 2 เท่าของ SD30)")
+    a, b = (max(LAP_D.get(DB_GRADE, 36), aci_lap_d(dd)) for dd in (20, 25))
+    return (f"เหล็กข้ออ้อย {DB_GRADE} ไม่น้อยกว่า {a} เท่า (DB20 ลงมา) และ {b} เท่า (DB25 ขึ้นไป) เหล็กกลมไม่น้อยกว่า "
+            f"{LAP_D['RB']} เท่าของเส้นผ่านศูนย์กลาง และไม่น้อยกว่า 30 ซม. (ค่ามากกว่าของ มยผ. 1103-52 {LAP_D.get(DB_GRADE, 36)} เท่า "
+            f"กับ ACI 318 ทาบแบบ B = 1.3 ℓd ที่ fc′ {LAP_FC:g} · เหล็กกลม 2 เท่าของ SD30)")
 
 
 def hook_90(bar: Bar) -> float:

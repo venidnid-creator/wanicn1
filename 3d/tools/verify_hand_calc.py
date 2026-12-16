@@ -170,9 +170,10 @@ add(gs, "กำลังรับแรงอัดล้วน φPn,max", "0.80
 ft = member(lambda m: m.group == "footing" and "(4.90, 4.90)" in m.name)
 fmk = next(f["mark"] for f in B.elements(d)["footings"] if abs(f["x"] - 4.9) < 1e-6 and abs(f["y"] - 4.9) < 1e-6)
 fw, ft_ = float(lib[fmk]["w"]), float(lib[fmk]["t"])
-P = Pst / D + fw * fw * ft_ * gc
+dep_ = float(lib[fmk].get("depth", 1.5) or 1.5)
+P = Pst / D + fw * fw * ft_ * gc + max(fw * fw - sb * sb, 0.0) * max(dep_ - ft_, 0.0) * 1800.0
 gf = f"ฐานราก {fmk} ที่ (4.90, 4.90) {fw:.2f}×{fw:.2f}×{ft_:.2f} ม."
-add(gf, "แรงดันดิน q (น้ำหนักใช้งาน)", "P = Pu/1.4 + น้ำหนักฐาน · q = P/A", P / fw ** 2 / 1000, num(ft.demand, r"q = ([\d.]+)"),
+add(gf, "แรงดันดิน q (น้ำหนักใช้งาน)", "P = Pu/1.4 + น้ำหนักฐาน + ดินถมบนฐาน 1.8 ตัน/ลบ.ม. · q = P/A", P / fw ** 2 / 1000, num(ft.demand, r"q = ([\d.]+)"),
     "ตัน/ตร.ม.", 0.005)
 row = next(r for r in CC.footing_rows(res, d) if abs(r["x"] - 4.9) < 1e-6 and abs(r["y"] - 4.9) < 1e-6)
 dd_f = (ft_ - 0.075 - RC.parse_bar(lib[fmk]["bars"]).d / 1000)

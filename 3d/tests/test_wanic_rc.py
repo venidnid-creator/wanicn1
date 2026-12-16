@@ -22,9 +22,9 @@ def test_bars_read_as_the_drawings_write_them():
     assert R.parse_bar("SD40 16") is None or R.parse_bar("SD16").kind == "DB"
     assert R.parse_bar("hello") is None
     assert R.parse_bar("DB12").kg_m == pytest.approx(0.888, abs=0.001)
-    assert R.lap_length(R.parse_bar("DB12")) == pytest.approx(0.432)       # มยผ. 1103-52: SD40 36 d
+    assert R.lap_length(R.parse_bar("DB12")) == pytest.approx(0.612)       # max(มยผ. 36 d, ACI class B 51 d)
     assert R.lap_length(R.parse_bar("RB6")) == pytest.approx(0.312)         # 52 d (≥ 0.30 m)
-    assert R.lap_length(R.parse_bar("DB6")) == pytest.approx(0.30)          # never under 0.30 m
+    assert R.lap_length(R.parse_bar("DB6")) == pytest.approx(0.306)         # ACI 51 d (≥ 0.30 m)
     assert R.lap_length(R.parse_bar("RB9")) == pytest.approx(0.468)        # owner's S-01: round bars 2 × SD30 26 d = 52 d
 
 

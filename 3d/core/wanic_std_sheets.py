@@ -3460,7 +3460,7 @@ def ground_slab(sh, E, mark, x, ytop, k=50.0):
 def column_joint(sh, E, x, ytop, kind, k=50.0):
     """รอยต่อเสา: ``kind`` "top" — the column ends at the roof beam, its bars
     bent 90° into the beam (0.30); "lap" — the column passes a floor beam,
-    the bars lapped 36d (มยผ. 1103-52) above the floor."""
+    the bars lapped R.db_lap_d (the longer of มยผ. 1103-52 and ACI 318 class B) above the floor."""
     lib = E["lib"]
     col = next((lib[c["mark"]] for c in E["columns"] if c["mark"] in lib), {"b": 0.2, "h": 0.2})
     cm = next((c["mark"] for c in E["columns"]), "C1")
@@ -3497,8 +3497,8 @@ def column_joint(sh, E, x, ytop, kind, k=50.0):
         _title(sh, P(b / 2 + 0.3, 0)[0], P(0, -bh - 0.9)[1] - 15, f"รอยต่อเสา {cm} กับคาน {bmark}",
                note=f"หมายเหตุ เสา {cm} ขึ้นจากฐานราก ถึงคานหลังคา {bmark} · เหล็กยืนงอฉากเข้าคาน ยาว 0.30 ม.")
     else:
-        kd = R.LAP_D["RB"] if str(cname).startswith("RB") else R.LAP_D.get(R.DB_GRADE, 36)
-        lap = max(0.30, kd * d / 1000)                  # = R.lap_length (มยผ. 1103-52)
+        kd = R.LAP_D["RB"] if str(cname).startswith("RB") else R.db_lap_d(d)
+        lap = max(0.30, kd * d / 1000)                  # = R.lap_length
         sh.line(P(0, -bh - 0.7), P(0, lap + 0.4), "cut", 0.5)
         sh.line(P(b, -bh - 0.7), P(b, -bh), "cut", 0.5)
         sh.line(P(b, -bh), P(b + 0.8, -bh), "cut", 0.5)
