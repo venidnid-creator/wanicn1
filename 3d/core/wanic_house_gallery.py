@@ -347,6 +347,10 @@ def _vent_fix(rooms, out, st, banned=()):
         if not (r.get("name") or "").startswith(_LIVED):
             continue
         need = law * float(r["w"]) * float(r["d"])
+        if B.split_room(r.get("name")):                # a large room in grid pieces: this piece makes up what
+            parts = [q for q in rooms if q.get("name") == r.get("name")]   # the others lack (16 Dec)
+            need = law * sum(float(q["w"]) * float(q["d"]) for q in parts) - sum(
+                _vent(q, rooms, out) for q in parts if q is not r)
         if _vent(r, rooms, out) >= need - 1e-6:
             continue
         free = [e for e in _free(r, rooms) if not (e[0] == "x" and any(abs(e[1] - b) < 1e-6 for b in banned))]
@@ -1024,6 +1028,13 @@ def check(data) -> list:
                 e[0] == "y" and abs(o["y"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["x"] <= e[3] + 1e-6 or
                 e[0] == "x" and abs(o["x"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["y"] <= e[3] + 1e-6
                 for e in _edges(r))]
+            if not on and B.split_room(r["name"]) and any(
+                    o is not r and o["name"] == r["name"] and shared(r, o) for o in rooms) and any(
+                    o["type"] == "door" and o.get("x") is not None and any(
+                        abs(o["y"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["x"] <= e[3] + 1e-6 if e[0] == "y" else
+                        abs(o["x"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["y"] <= e[3] + 1e-6
+                        for p in rooms if p["name"] == r["name"] for e in _edges(p)) for o in ops):
+                continue                                   # a grid piece of a large room: its door is on a piece
             if not on:
                 probs.append(f"ชั้น {k + 1}: {r['name']} ไม่มีประตู")
         if not any(o["type"] == "window" for o in ops):
@@ -1083,13 +1094,23 @@ def room_law(data) -> list:
                                  f"{law['bath_side']:.2f} ม. (เกณฑ์ออกแบบห้องน้ำรวมส้วม)")
             elif n == HALL and side < law["hall"] - 1e-6:
                 probs.append(f"{at} ทางเดินกว้างน้อยกว่า {law['hall']:.2f} ม. (กฎกระทรวงฉบับที่ 55 ข้อ 21)")
-            if n.startswith(_LIVED):
+            if n.startswith(_LIVED) and B.split_room(n):
+                parts = [q for q in rooms if q.get("name") == n]
+                if r is not parts[0]:
+                    continue                               # a large room in grid pieces: counted once, as a whole
+                a = sum(float(q["w"]) * float(q["d"]) for q in parts)
+                vent = sum(_vent(q, rooms, ops) for q in parts)
+                if len(parts) > 1:
+                    at = f"ชั้น {k + 1}: {n} ({len(parts)} ช่วงเสา {a:.2f} ตร.ม.)"
+                if vent < law["vent"] * a - 1e-6:
+                    probs.append(f"{at} ช่องเปิดสู่ภายนอก {vent:.2f} ตร.ม. น้อยกว่า 10 % ของพื้นที่ห้อง "
+                                 f"(เกณฑ์การระบายอากาศ)")
+            elif n.startswith(_LIVED):
                 vent = _vent(r, rooms, ops)
                 if vent < law["vent"] * a - 1e-6:
                     probs.append(f"{at} ช่องเปิดสู่ภายนอก {vent:.2f} ตร.ม. น้อยกว่า 10 % ของพื้นที่ห้อง "
                                  f"(เกณฑ์การระบายอากาศ)")
     # ข้อ 23 บันได: กว้าง ≥ 0.80 ม., ลูกตั้ง ≤ 0.20 ม., ลูกนอน ≥ 0.22 ม., ชานพักทุกช่วงสูงไม่เกิน 3.00 ม.
-    from core import wanic_building as B
     from core import wanic_stair_auto as SA
     sset = B.settings_of(data)
     for k, f in enumerate(floors[:-1]):

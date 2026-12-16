@@ -92,6 +92,9 @@ def _bars_for(As, bar, kind="DB", b=None):
     """(n, dia) — the same size first, as many as fit in one row of the
     beam (else up to 6), then larger sizes."""
     sizes = DB_SIZES if kind == "DB" else RB_SIZES
+    if not math.isfinite(As):                  # the section cannot take the moment at all: the largest bars,
+        d = sizes[-1]                          # the caller then deepens the beam (16 Dec, a 22 m archive room)
+        return (fit_in_row(b, d) if b else 6), d
     start = bar.d if bar else 12
     for d in [s for s in sizes if s >= start]:
         a1 = math.pi * (d / 10) ** 2 / 4

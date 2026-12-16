@@ -352,6 +352,13 @@ OPEN_OUT_WORDS = ("ระเบียง", "ที่จอดรถ", "โร�
                   "ลานอเนกประสงค์", "ใต้ถุน")              # the open ground floor of the DPT designs (16 Dec)
 OPEN_IN_WORDS = ("ทางเดิน", "โถง", "บันได", "ชานพัก")
 FLOW_WORDS = ("นั่งเล่น", "รับแขก", "รับประทานอาหาร", "ทานข้าว")
+#: a large room of a public building read in grid pieces of one name (the columns on its grid, 16 Dec: the
+#: 22 × 11 m ห้องเก็บสารบบ of a land office) — no wall between two pieces of the same name
+SPLIT_WORDS = ("สารบบ", "เอนกประสงค์", "ห้องประชุม", "ห้องทำงาน", "สำนักงาน", "ห้องเก็บระวาง", "ห้องสมุด")
+
+
+def split_room(name) -> bool:
+    return any(w in str(name or "") for w in SPLIT_WORDS)
 
 
 def _named(room, words) -> bool:
@@ -378,6 +385,8 @@ def open_edge(rooms_on, sides) -> bool:
     a, b = rooms_on[0], rooms_on[1]
     if _open_out(a) and _open_out(b):
         return True                                   # two open spaces side by side (ชาน ชาน, ใต้ถุน ใต้ถุน …)
+    if a.get("name") == b.get("name") and split_room(a.get("name")):
+        return True                                   # two grid pieces of one large room
     # a corridor / hall on one side (a living room next to a porch keeps its wall)
     flow = OPEN_IN_WORDS + OPEN_OUT_WORDS + FLOW_WORDS
     return (_named(a, OPEN_IN_WORDS) or _named(b, OPEN_IN_WORDS)) and _named(a, flow) and _named(b, flow)
