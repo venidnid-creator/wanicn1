@@ -33,8 +33,9 @@ def test_a_read_in_dpt_plan_builds_a_lawful_house_that_passes():
             assert d["settings"]["floor_lift"] == L["lift"]   # ใต้ถุน as the design
         # พื้นที่ใช้สอยของกรมฯ counts the terraces, the stair and the planters under the roof
         area = sum(r["w"] * r["d"] for f in d["floors"] for r in f["rooms"])
-        if e.get("area"):
-            assert abs(area - e["area"]) / e["area"] < 0.25, (code, area, e["area"])
+        ref = L.get("area", e.get("area"))     # a layout gives its own when the listing's figure is not the sheet's
+        if ref:
+            assert abs(area - ref) / ref < 0.25, (code, area, ref)
         assert len(G.check(d)) == L.get("check", L.get("law", 0)), (code, G.check(d))
         # the agency's design as published: a room short of กฎกระทรวง 55 is kept, counted and told
         assert len(G.room_law(d)) == L.get("law", 0), (code, G.room_law(d))
