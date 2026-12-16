@@ -1431,6 +1431,8 @@ def compute(data, gate: bool = False) -> dict:
                  basis="ผิวภายในสระ + ขั้นบันได")
         bill.add(g, f"{tag}: {PL.COPING_TEXT}", pq["coping"], "ม.", waste=5.0, mat_key=PL.COPING_TEXT,
                  basis="ความยาวรอบขอบสระ")
+        bill.add(g, f"{tag}: ดินถมบดอัดใต้ลานสระ", pq["deck_fill"], "ลบ.ม.", waste=20.0, mat_key="ดินถม",
+                 basis="พื้นที่ลานสระ × ความสูงจากดินเดิมถึงใต้พื้นลาน (ลานต่ำกว่าพื้นบ้าน 0.15 ม.)")
         concrete(g, f"{tag}: พื้นลานสระ คสล. หนา 0.10 ม.", pq["deck_conc"], "พื้นที่ลานสระ × 0.10 ม.")
         bill.add(g, f"{tag}: {PL.DECK_WPC}", pq["deck"], "ตร.ม.", waste=8.0, mat_key=PL.DECK_WPC,
                  basis="พื้นที่ลานสระ หักขอบสระ")

@@ -93,6 +93,8 @@ def _faces(groups, s, style):
                 col = (fm or {}).get("color") if isinstance(fm, dict) else None
                 if k in ROOF_SKIN:                       # the tile colour of the style, not the sarking's
                     col = pal["tile"] if k != "cap" else tuple(ch * 0.85 for ch in pal["tile"])
+                if col is None and k in ("pool", "pool_equip"):    # the pool's own colours (water, tiles, deck)
+                    col = (f.attrs or {}).get("color")
                 col = col or own or _kind_color(k, pal, area)
                 out.append((pts, holes, tuple(col), n))
         for ch in getattr(g, "children", None) or []:

@@ -467,8 +467,8 @@ def _villa(beds, storeys, lw, bw, F, K, v=0, rot=0):
 
 #: the pools a villa takes in turn: (length, width, depth) m — the owner's picture 5.80 × 4.00, kept well
 #: under 100 ลบ.ม. (กฎกระทรวงฉบับที่ 55 ข้อ 51: no ระยะร่น for the pool itself)
-POOL_SIZES = ((5.0, 2.5, 1.20), (6.0, 3.0, 1.35), (7.0, 3.0, 1.40), (8.0, 3.5, 1.40), (9.0, 4.0, 1.50),
-              (10.0, 4.0, 1.50), (12.0, 4.0, 1.50))
+POOL_SIZES = ((5.0, 2.5, 1.20), (6.0, 3.0, 1.35), (7.0, 3.0, 1.40), (8.0, 3.5, 1.40), (10.0, 4.0, 1.50),
+              (12.0, 4.0, 1.50))
 
 
 def _pool_entries(plans):
@@ -485,8 +485,11 @@ def _pool_entries(plans):
                 if k >= len(ok):
                     floors = _mirror(floors)
                 W = max(x + w for _n, x, _y, w, _d in floors[0])
-                sizes = [p for p in POOL_SIZES if p[0] <= W - 1.0 + 1e-6 and p[1] <= 1.0 + beds]
-                pl, pw, pd = sizes[(k + beds) % len(sizes)] if sizes else POOL_SIZES[0]
+                # the pool grows with the house: 2 bedrooms 5–6 m … 6 bedrooms 10–12 m, as long as the house allows
+                want = POOL_SIZES[beds - 2:beds]
+                sizes = [p for p in want if p[0] <= W - 1.0 + 1e-6] or \
+                    [p for p in POOL_SIZES if p[0] <= W - 1.0 + 1e-6][-1:] or POOL_SIZES[:1]
+                pl, pw, pd = sizes[k % len(sizes)]
                 code = f"WANICNSURVEY-{fam.upper()}-{n}-{k + 1:03d}"
                 e = dict(floors=floors, prefer=prefer, style=POOL_STYLES[(k * 5 + beds) % len(POOL_STYLES)],
                          roof=POOL_ROOFS[(k * 3 + beds + n) % len(POOL_ROOFS)], family=fam, storeys=n,

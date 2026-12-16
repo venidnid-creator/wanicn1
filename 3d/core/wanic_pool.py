@@ -27,7 +27,8 @@ WALL_T = 0.20
 FLOOR_T = 0.20
 LEAN_T = 0.05
 COPING = 0.30
-TOP = 0.15                   # the coping above the ground
+TOP = 0.15                   # the coping above the ground, at the least
+DECK_STEP = 0.15             # the deck this much under the house's floor
 FREEBOARD = 0.15             # the water below the coping
 STEP = (0.30, 0.25)          # tread, rise of the entry steps
 PIT = (1.50, 1.20, 1.00)     # the equipment pit, inside: length, width, depth
@@ -92,8 +93,10 @@ def layout(data) -> dict | None:
     left = (x0 + W / 2) < mid                       # the pit on the open side
     pit_x = (x0 + W + COPING + 0.60) if left else (x0 - COPING - 0.60 - PIT[0])
     deck = (min(hx0, x0 - COPING - DECK), hy1, max(hx1, x0 + W + COPING + DECK), y0 + D + COPING + DECK)
-    z_top = TOP
-    z_water = TOP - FREEBOARD
+    # the deck and the coping a step under the house's floor (the sliding door steps out onto it)
+    from core import wanic_building as B
+    z_top = max(TOP, B.floor_lift(B.settings_of(data)) - DECK_STEP)
+    z_water = z_top - FREEBOARD
     z_bot = z_water - depth
     inlets = max(2, int(math.ceil(2 * (W + D) / 3.0)))
     return {"x0": x0, "y0": y0, "W": W, "D": D, "depth": depth, "z_top": z_top, "z_water": z_water,
@@ -109,7 +112,7 @@ def quantities(data) -> dict | None:
     W, D = L["W"], L["D"]
     h_in = L["z_top"] - L["z_bot"]                  # inside, coping to floor
     Wo, Do = W + 2 * WALL_T, D + 2 * WALL_T
-    dig_d = h_in - TOP + FLOOR_T + LEAN_T + 0.05
+    dig_d = h_in - L["z_top"] + FLOOR_T + LEAN_T + 0.05
     dx0, dy0, dx1, dy1 = L["deck"]
     deck = (dx1 - dx0) * (dy1 - dy0) - (W + 2 * COPING) * (D + 2 * COPING)
     walls = 2 * (W + D + 2 * WALL_T) * WALL_T * (h_in + FLOOR_T)
@@ -130,6 +133,7 @@ def quantities(data) -> dict | None:
             "conc_pit": pit_conc, "form": 2 * perim * (h_in + FLOOR_T) + 2 * (PIT[0] + PIT[1]) * 2 * PIT[2],
             "db12_m": (bars_floor + bars_wall) * lap, "waterproof": inner, "mosaic": inner + n_steps * 1.2 *
             sum(STEP), "coping": 2 * (W + D + 2 * COPING), "deck": deck, "deck_conc": deck * 0.10,
+            "deck_fill": deck * max(L["z_top"] - 0.13, 0.0),
             "pipe": 2 * (W + D) + 2 * abs(L["pit"][0] - L["x0"]) + 6.0,
             "equip": {"skimmer": L["skimmers"], "inlet": L["inlets"], "drain": 1, "light": L["lights"],
                       "ladder": 1, "filter": 1, "pump": 1, "control": 1, "shower": 1, "lounger": 2,
