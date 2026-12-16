@@ -199,7 +199,7 @@ def _door(ax, ln, lo, hi, code, fallback="D1"):
     return None
 
 
-def openings(rooms, st, floor=0, prefer=None, top=False, pool=False) -> list:
+def openings(rooms, st, floor=0, prefer=None, top=False, pool=False, public=False) -> list:
     """Doors and windows of one floor: a door into every room from its hub (``prefer`` names the room a
     bathroom / store opens from), the front door from the porch (or the living room's front wall), a back
     door from the kitchen, a door from every bedroom onto an upper balcony, windows on the outside walls."""
@@ -291,8 +291,8 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False) -> list:
     feature_done = False
     for r in rooms:
         n = r["name"]
-        if n in (PORCH, STAIR, HALL) and not (n == HALL and floor > 0):
-            continue
+        if n in (PORCH, STAIR, HALL) and not (n == HALL and (floor > 0 or public)):
+            continue                                   # a temple/sala hall (public, 16 Dec) has its windows
         for ax, ln, lo, hi, side in _free(r, rooms):
             L = hi - lo
             if L < 0.9:
@@ -522,7 +522,8 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         if unit_of:
             ops = _row_openings(f["rooms"], unit_of[k], st, k, sm.get("prefer"), top_)
         else:
-            ops = openings(f["rooms"], st, k, sm.get("prefer"), top=top_, pool=bool(sm.get("pool")) and k == 0)
+            ops = openings(f["rooms"], st, k, sm.get("prefer"), top=top_, pool=bool(sm.get("pool")) and k == 0,
+                           public=(sm.get("settings") or {}).get("building_kind") == "public")
         f["openings"] = [dict(o, id=f"o{i + 1}") for i, o in enumerate(ops)]
         floors.append(f)
     d["floors"] = floors
