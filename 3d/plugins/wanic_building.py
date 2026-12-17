@@ -6258,7 +6258,8 @@ class BuildingPanel(QWidget):
         lines = PP.source_lines(code)
         if e.get("detail"):
             lines.insert(1, e["detail"])
-        link = f'<a href="{e["url"]}">เปิดแบบต้นฉบับ (แบบแปลน รายการ ประมาณราคา)</a>'
+        link = (f'<a href="{e["url"]}">เปิดแบบต้นฉบับ (แบบแปลน รายการ ประมาณราคา)</a>' if e.get("url")
+                else "แบบต้นฉบับ: ชุดแบบที่ได้รับมา (ไม่มีลิงก์เผยแพร่)")
         if not PP.has_layout(code):
             lines.append("ผังห้องของแบบนี้ยังไม่ได้ถอดเข้าโปรแกรม (แบบต้นฉบับเป็นภาพสแกน) — ยังสร้างโมเดลไม่ได้")
         self.hg_pub_info.setText("<br>".join(lines[:1] + lines[2:]) + "<br>" + link)

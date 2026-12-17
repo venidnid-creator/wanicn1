@@ -76,3 +76,28 @@ def test_the_panel_has_rows_1_1_and_1_2_and_builds_the_chosen_design(monkeypatch
     cb.setCurrentIndex(cb.findData("DPT-442"))
     panel.hg_sample.setCurrentIndex(1)
     assert cb.currentIndex() == 0 and panel._house_choice()[0] == panel.hg_sample.currentData()
+
+
+def test_the_owners_apartment_set_a01_is_a_public_building_with_a_door_into_every_unit():
+    """17 Dec «เพิ่มชุดนี้เข้าไปในอาคารสาธารณะ»: set A01 (3 floors × 6 units) sits in 1.2, without names or link;
+    every unit has its entry door off the corridor and its bedroom's sliding door onto the back balcony from
+    the ground floor up; the loads are those of a dormitory (อาคารชุด/หอพัก)."""
+    from core import wanic_house_gallery as HG
+    e = PP.entry("GOV-RES-3")
+    assert e and e["group"] in PP.GOV_GROUPS and e["url"] == "" and PP.has_layout("GOV-RES-3")
+    assert PP.use_of("GOV-RES-3") == "condo"
+    assert any("ไม่มีลิงก์เผยแพร่" in t for t in PP.source_lines("GOV-RES-3"))
+    d = HG.house_data("GOV-RES-3")
+    assert len(d["floors"]) == 3 and d["calc"]["use"] == "condo"
+    area = sum(r["w"] * r["d"] for f in d["floors"] for r in f["rooms"])
+    assert abs(area - 27.5 * 9.3 * 3) < 0.5
+    for f in d["floors"]:
+        doors = [o for o in f["openings"] if o.get("type") == "door"]
+        beds = [r for r in f["rooms"] if r["name"] == "ห้องนอน"]
+        assert len(beds) == 6
+        for b in beds:                                  # into the unit's lobby + onto its balcony
+            assert any(HG._on_edge(o, b) and abs(o["y"] - (b["y"] + b["d"])) < 1e-6 for o in doors)
+        lobbies = [r for r in f["rooms"] if r["name"] == HG.HALL and r["w"] < 2]
+        assert len(lobbies) == 6 and all(any(HG._on_edge(o, h) and abs(o["y"] - h["y"]) < 1e-6 for o in doors)
+                                         for h in lobbies)
+    assert HG.check(d) == [] and HG.room_law(d) == []

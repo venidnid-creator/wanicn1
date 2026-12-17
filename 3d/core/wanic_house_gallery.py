@@ -281,13 +281,27 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False, public=Fals
                     if back:
                         add(_door(*max(back, key=lambda e: e[3] - e[2])[:4], "D10", st["back"]))
                         break
+        if public:
+            # an apartment block (17 Dec, set A01): every unit off its corridor piece — the entry door into
+            # its lobby, the sliding door of its bedroom onto its own back balcony, from the ground floor up
+            for p in porch:
+                if any(o.get("type") == "door" and _on_edge(o, p) for o in out):
+                    continue
+                for o in sorted(rooms, key=lambda o: o["name"] != HALL):
+                    if o["name"].startswith("ห้องนอน") or o["name"] == HALL:
+                        s = shared(p, o)
+                        if s and s[3] - s[2] >= 1.0 - 1e-6:
+                            add(_door(*s, st["inner"] if o["name"] == HALL else
+                                      ("D10" if _width(st["front"]) > 1.0 else st["front"])))
+                            break
     else:
         for p in porch:
             for o in rooms:
                 if o["name"].startswith("ห้องนอน") or o["name"] == HALL:
                     s = shared(p, o)
-                    if s and s[3] - s[2] >= 1.5:
-                        add(_door(*s, "D10" if _width(st["front"]) > 1.0 else st["front"]))
+                    if s and s[3] - s[2] >= (1.0 - 1e-6 if public and o["name"] == HALL else 1.5):
+                        add(_door(*s, st["inner"] if public and o["name"] == HALL else
+                                  ("D10" if _width(st["front"]) > 1.0 else st["front"])))
                         break
     # 3. windows on the outside walls
     feature_done = False
