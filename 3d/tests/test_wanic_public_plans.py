@@ -65,8 +65,12 @@ def test_the_panel_has_rows_1_1_and_1_2_and_builds_the_chosen_design(monkeypatch
     d = panel.build_sample_house()
     assert d["title"].startswith("DPT-442") and d["settings"]["floor_lift"] == 1.5
     # a design not read in yet: its picture and link, no model from a guess
-    todo = next(c for c in codes if not PP.has_layout(c))
-    cb.setCurrentIndex(cb.findData(todo))
+    # (every DPT design is read in since 17 Dec; a government one without a room plan stands for it)
+    assert all(PP.has_layout(c) for c in codes)
+    gcb = panel.hg_pub["gov"]
+    gov = [gcb.itemData(i) for i in range(gcb.count()) if gcb.itemData(i)]
+    todo = next(c for c in gov if not PP.has_layout(c))
+    gcb.setCurrentIndex(gcb.findData(todo))
     assert panel._house_choice()[0] != todo and "ยังไม่ได้ถอด" in panel.hg_pub_info.text()
     # back to «3. แบบบ้าน»: 1.1 steps aside
     cb.setCurrentIndex(cb.findData("DPT-442"))
