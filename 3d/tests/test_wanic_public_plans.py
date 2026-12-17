@@ -166,3 +166,28 @@ def test_columns_stand_on_the_drawings_grid_and_the_off_grid_beams_rest_on_the_m
     assert abs(a - b) / a < 0.05                    # the same building weight (column self-weight apart)
     res = C.analyse(d)
     assert any("คานซอย" in t for r in res["beam_runs"] for _ab, sp in r["segs"] for t, _v in getattr(sp, "src", []))
+
+
+def test_a_grid_line_across_rooms_gets_its_beam_and_the_roof_slab_loads_the_roof_beams():
+    """17 Dec «ทำครับ»: A01's grid line C (y = 5.60) runs across the bedrooms with no wall — it has its beam at
+    every level (not over the stair opening), the bedroom slabs either side bear on it; the RC roof slab's
+    weight reaches the roof beams and the columns (it was designed but carried by no beam)."""
+    import copy
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    d = G.house_data("GOV-RES-3")
+    E = B.elements(d)
+    gb = [e for e in E["beams"] if e.get("grid_beam")]
+    assert {e["level"] for e in gb} == set(range(E["n"] + 1)) and all(abs(e["p0"][1] - 5.6) < 1e-9 for e in gb)
+    assert len(gb) == 6 * (E["n"] + 1) and not any(e["roof"] for e in gb if e["level"] < E["n"])
+    res = C.analyse(d)
+    b2 = next(m for m in res["members"] if m.name.startswith("B1 ชั้น 2 · แนวนอน y = 5.60"))
+    assert "6 ช่วง" in b2.name
+    r2 = next(r for r in res["beam_runs"] if r["name"] == b2.name)
+    assert any("ห้องนอน" in t for _ab, sp in r2["segs"] for t, _v in sp.src)
+    flat = copy.deepcopy(d)
+    flat["settings"]["roof_slab"] = False
+    with_slab = sum(P for _k, P in res["columns"])
+    without = sum(P for _k, P in C.analyse(flat)["columns"])
+    deck = 27.5 * 9.3
+    assert with_slab - without > deck * (0.12 * 2400 + 200) * 1.2     # slab + ดาดฟ้า 200 kg/m², factored

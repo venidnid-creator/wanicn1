@@ -904,6 +904,10 @@ def elements(data) -> dict:
         return (rooms_of[lvl] if lvl < n else []) + (rooms_of[lvl - 1] if lvl > 0 else [])
     extra = {lvl: grid_nodes(lvl_rooms(lvl), grid) for lvl in range(n + 1)}
     level_segs = {lvl: segments(lvl_rooms(lvl), extra[lvl]) for lvl in range(n + 1)}
+    grid_beams = {lvl: grid_beam_segments(rooms_of[min(lvl, n - 1)], grid, level_segs[lvl])
+                  for lvl in range(n + 1)}
+    for lvl in range(n + 1):
+        level_segs[lvl] = level_segs[lvl] + grid_beams[lvl]
     free_nodes, carry = grid_columns(level_segs, grid)
     E["carry"] = carry                                # a node with no column: the beam line that carries it
 
@@ -959,11 +963,14 @@ def elements(data) -> dict:
             # a span no room of this level stands on tops a lower part (a separate
             # one-storey building beside a taller one): a roof beam
             mid = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
-            roof = lvl == n or (lvl > 0 and not any(_on_edge(r, *mid) for r in rooms_of[lvl]))
+            roof = lvl == n or (lvl > 0 and not any(_on_edge(r, *mid) for r in rooms_of[lvl])
+                                and (p0, p1) not in grid_beams[lvl])
             mark = beam_mark(data, lib, lvl, n, p0, p1, roof)
             E["beams"].append({"mark": mark, "level": lvl, "p0": p0,
                                "p1": p1, "z": lvl * H, "ground": lvl == 0,
                                "roof": roof})
+            if (p0, p1) in grid_beams[lvl]:
+                E["beams"][-1]["grid_beam"] = True        # on a grid line, across a room (no wall on it)
             beam_at[(lvl, p0, p1)] = mark
     for cb in cantilevers(data):
         lvl = min(max(int(cb.get("level", 1)), 0), n)
@@ -1360,6 +1367,37 @@ def grid_nodes(rooms, grid) -> list:
                 on_v = (abs(x - x0) < 1e-6 or abs(x - x1) < 1e-6) and y0 - 1e-6 <= y <= y1 + 1e-6
                 if (on_h or on_v) and (x, y) not in have:
                     out.add((x, y))
+    return sorted(out)
+
+
+def grid_beam_segments(rooms, grid, segs) -> list:
+    """The beams along the column grid where no wall is (a grid line across a room — the engineer's set has a
+    beam on every grid line): pieces between the grid's crossings, over each room the line cuts through
+    (not over a stair opening), the ones a room edge already gives left out."""
+    if not grid:
+        return []
+    gx, gy = grid
+    have = {tuple(sorted(sg)) for sg in segs}
+    out = []
+    for ax, lines, cross in (("x", gy, gx), ("y", gx, gy)):
+        for g in lines:
+            spans = []
+            for rm in rooms:
+                if "บันได" in str(rm.get("name") or ""):
+                    continue
+                x0, y0 = float(rm["x"]), float(rm["y"])
+                x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
+                a, b, lo, hi = (y0, y1, x0, x1) if ax == "x" else (x0, x1, y0, y1)
+                if a + 0.05 < g < b - 0.05:
+                    spans.append((_r(lo), _r(hi)))
+            for lo, hi in spans:
+                cuts = sorted({lo, hi} | {v for v in cross if lo + 1e-6 < v < hi - 1e-6})
+                for u, v in zip(cuts, cuts[1:]):
+                    p0, p1 = ((u, g), (v, g)) if ax == "x" else ((g, u), (g, v))
+                    key = tuple(sorted((p0, p1)))
+                    if key not in have:
+                        have.add(key)
+                        out.append(key)
     return sorted(out)
 
 

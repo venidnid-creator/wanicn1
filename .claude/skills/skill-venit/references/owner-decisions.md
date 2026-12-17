@@ -177,3 +177,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 17 Dec «เพิ่มชุดนี้เข้าไปในอาคารสาธารณะ» (set A01, a private 3-storey apartment block): a set the owner sends goes into 1.2 as its own group, without the names of the project owner, architect or engineers and without a link; built from its plans like the agency designs.
 - 17 Dec «เริ่มต่อตามคำแนะนำครับ» (after the pending list): build the RC flat roof first, then columns on the drawing's grid lines. A roof slab is designed as ดาดฟ้า 200 kg/m²; a member size the drawing does not give (A01's roof posts) is the program's, checked and said so in the note.
 - 17 Dec «เริ่มต่อครับ»: columns on the drawing's grid lines go in after the RC roof — the engineer's set governs where columns stand; a beam off the grid is a secondary beam on the main beam.
+- 17 Dec «ทำครับ»: every grid line of the engineer's set has its beam, also where it crosses a room with no wall (not over a stair opening).

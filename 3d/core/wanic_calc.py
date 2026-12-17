@@ -2972,6 +2972,9 @@ def _analyse(data) -> dict:
     if carry:
         runs = _order_carried(runs, carry, col_nodes)
     rooms_by_level = {i: (f.get("rooms") or []) for i, f in enumerate(floors)}
+    deck_ = [sl_["room"] for sl_ in E["slabs"] if sl_.get("roof_slab")]
+    if deck_:                                        # พื้นหลังคา ค.ส.ล. on the roof beams (level n)
+        rooms_by_level[n] = deck_
     # a free beam across a room splits its slab (9 Dec review: the room's whole slab still went to the
     # main beams round it as well as half of it to the free beam — counted twice): the main beams
     # take the panel beside them only
@@ -3008,6 +3011,27 @@ def _analyse(data) -> dict:
             rooms_by_level[lv_] = new_
     except Exception:                                # noqa: BLE001 - the main frame still calculates
         pass
+    # a beam on a grid line across a room (settings.column_grid): the same — the panel each side of it
+    for gb_ in (e_ for e_ in E["beams"] if e_.get("grid_beam")):
+        lv_ = int(gb_["level"])
+        (fx0, fy0), (fx1, fy1) = gb_["p0"], gb_["p1"]
+        hz = abs(fy1 - fy0) <= 1e-6
+        lo_f, hi_f = (sorted((fx0, fx1)) if hz else sorted((fy0, fy1)))
+        cf = fy0 if hz else fx0
+        new_ = []
+        for rm in rooms_by_level.get(lv_, []):
+            rx0, ry0, rx1, ry1 = rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]
+            inside = (ry0 + 0.05 < cf < ry1 - 0.05 and lo_f <= rx0 + 0.05 and hi_f >= rx1 - 0.05) if hz else \
+                (rx0 + 0.05 < cf < rx1 - 0.05 and lo_f <= ry0 + 0.05 and hi_f >= ry1 - 0.05)
+            if not inside:
+                new_.append(rm)
+                continue
+            par = rm.get("_parent", rm)
+            if hz:
+                new_ += [dict(rm, d=cf - ry0, _parent=par), dict(rm, y=cf, d=ry1 - cf, _parent=par)]
+            else:
+                new_ += [dict(rm, w=cf - rx0, _parent=par), dict(rm, x=cf, w=rx1 - cf, _parent=par)]
+        rooms_by_level[lv_] = new_
     walls = E["walls"]
     beams_out = {}
     beam_runs = []
@@ -3106,7 +3130,7 @@ def _analyse(data) -> dict:
             src = [(f"น้ำหนักคาน {mark} {bw * 100:.0f}×{h * 100:.0f} ซม.", bw * h * conc)]
             # slabs either side (the floor this beam carries: the floor above its level)
             fl = level
-            for rm in rooms_by_level.get(fl, []) if not e.get("roof") else []:
+            for rm in rooms_by_level.get(fl, []) if (not e.get("roof") or fl == n) else []:
                 rx0, ry0, rx1, ry1 = rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]
                 on = (axis == "x" and abs(ry0 - c) < 1e-6 or abs(ry1 - c) < 1e-6) if axis == "x" else \
                     (abs(rx0 - c) < 1e-6 or abs(rx1 - c) < 1e-6)
