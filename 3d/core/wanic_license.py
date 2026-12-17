@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 นายเวนิช ธัมมะวงษ์ (วิศวกรสำรวจ) — WANICNSURVEY
 """อายุการใช้งาน WANICNSURVEY — one year of use from the first start, as
-ReadWanicn2027; after that the programs ask for a renewal code from the
+ReadWanicn2027, but never past 31 Dec 2569 before the first renewal (owner, 17 Dec); after that the programs ask for a renewal code from the
 developer, which opens another year.
 
 The year is kept in the settings folder, a backup copy in the local
@@ -57,6 +57,10 @@ CONTACT_PHONE = "093-5838348"
 CONTACT_LINE = "https://line.me/ti/p/E-p-C9tCEx"
 REG_KEY = r"Software\WANICNSURVEY"
 FIRST_RELEASE = dt.date(2026, 10, 28)  # no WANICNSURVEY existed before this day
+#: Owner, 17 Dec «เวอร์ชั่นที่แล้ว กับ เวอร์ชั่นนี้เป็นต้นไป … อายุ แค่ สิ้นปี 2569 จากนั้น ให้ล๊อคทั้งหมด และผู้ใช้จะ
+#: ใช้ต่อ ให้ขอรหัสมาที่ผม»: an installation that has not been renewed ends on 31 Dec 2569 (2026) at the
+#: latest, whatever day it started; the developer's password for renewal 1 then opens a year as before.
+FIRST_YEAR_END = dt.date(2026, 12, 31)
 
 try:                                   # written by the build (in a package: cad/core, 3d/core)
     from ._wanic_license_key import KEY as _KEY  # type: ignore
@@ -387,7 +391,10 @@ class License:
 
     @property
     def until(self) -> dt.date:
-        return dt.date.fromisoformat(self.data["until"])
+        u = dt.date.fromisoformat(self.data["until"])
+        if self.renewals == 0:                   # not renewed: no later than the end of 2569
+            u = min(u, FIRST_YEAR_END)
+        return u
 
     @property
     def start(self):
