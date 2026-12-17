@@ -972,9 +972,15 @@ def use_of(code) -> str:
     return next((u for keys, u in USE_BY_TITLE if any(k in t for k in keys)), "")
 
 
+#: no wheelchair ramp (owner 17 Dec «เว้นฌาปนสถาน หอระฆัง»): the crematoria and the bell towers
+NO_RAMP = ("DPT-390", "DPT-391", "DPT-394", "DPT-395")
+
+
 def sample(code) -> dict:
     """The layout as a wanic_house_gallery sample (house_data builds it like any catalogue house)."""
     e, L = entry(code), LAYOUTS[code]
+    if code in NO_RAMP:
+        L = dict(L, settings=dict(L.get("settings") or {}, ramp=False))
     return dict(name=e["title"], use=use_of(code), floors=L["floors"], prefer=L.get("prefer"), style=L.get("style", "general"),
                 roof=L.get("roof", "gable"), carport="", lift=L.get("lift"), settings=L.get("settings"), source=e,
                 sheet=L.get("sheet"), unit_of=L.get("unit_of"), units=L.get("units"),

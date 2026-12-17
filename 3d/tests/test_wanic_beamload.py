@@ -200,3 +200,16 @@ def test_the_autodesign_gives_the_canopy_beam_closed_stirrups_for_its_torsion():
     out = AD.design(h)
     assert not out["failing"]
     assert any("แรงบิด" in ln for ln in out["lines"])
+
+
+def test_the_crematoria_and_the_bell_towers_take_no_ramp():
+    """17 Dec «เว้นฌาปนสถาน หอระฆัง»: no wheelchair ramp, no ramp line in the advice, nothing in the BOQ for them —
+    the other public buildings keep theirs."""
+    from core import wanic_public_plans as PP
+    from core import wanic_quantities as Q
+    for code in PP.NO_RAMP:
+        d = G.house_data(code)
+        assert AC.plan(d) is None and not AC.checks(d, C.basis(d))
+        assert not [x for x in G.access_lines(d) if x.startswith("ทางลาด")]
+        assert not [ln for ln in Q.compute(d)["lines"] if "ทางลาด" in ln["desc"]]
+    assert AC.plan(G.house_data("DPT-384"))

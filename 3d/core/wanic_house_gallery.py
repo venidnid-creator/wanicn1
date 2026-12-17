@@ -1193,7 +1193,7 @@ def access_lines(data) -> list:
     src = "(กฎกระทรวงสิ่งอำนวยความสะดวกฯ พ.ศ. 2548 · แบบอารยสถาปัตย์ กรมโยธาธิการและผังเมือง)"
     out = []
     lift = float((data.get("settings") or {}).get("floor_lift") or 0.0)
-    if lift > A["step"] + 1e-9:
+    if lift > A["step"] + 1e-9 and (data.get("settings") or {}).get("ramp", True) is not False:
         L = lift * A["ramp"]
         from core import wanic_access as AC
         p_ = AC.plan(data)

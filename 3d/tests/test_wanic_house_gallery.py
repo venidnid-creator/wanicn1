@@ -636,10 +636,15 @@ def test_a_ramp_never_breaks_into_stubs_on_a_short_front():
     run out from the door's landing instead; on every public design each run of a turning ramp is ≥ 2 m
     (the last one may be shorter) and the runs add up to rise × 12."""
     from core import wanic_access as AC, wanic_house_gallery as HG
-    p = AC.plan(HG.house_data("DPT-390"))
+
+    def with_ramp(code):
+        d = HG.house_data(code)
+        d["settings"]["ramp"] = True          # the crematoria take none (owner 17 Dec): their short front still tried
+        return d
+    p = AC.plan(with_ramp("DPT-390"))
     assert len(p["runs"]) == 1 and p["runs"][0].get("out") and not p["turns"]
     for code in ("DPT-390", "DPT-383", "DPT-380", "GOV-RES-3", "DPT-391", "DPT-458"):
-        p = AC.plan(HG.house_data(code))
+        p = AC.plan(with_ramp(code))
         lens = [AC._run_len(r) for r in p["runs"]]
         assert abs(sum(lens) - p["rise"] * AC.SLOPE) < 0.05
         assert all(L >= AC.MIN_RUN - 1e-6 for L in lens[:-1]) and len(p["turns"]) == len(lens) - 1

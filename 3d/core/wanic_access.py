@@ -41,7 +41,9 @@ SOURCE = "แบบบ้านอารยสถาปัตย์ 1 กรม�
 
 
 def _public(data) -> bool:
-    return ((data or {}).get("settings") or {}).get("building_kind") == "public"
+    """A public building that takes the ramp — not one set ``ramp: False`` (owner 17 Dec «เว้นฌาปนสถาน หอระฆัง»)."""
+    s = (data or {}).get("settings") or {}
+    return s.get("building_kind") == "public" and s.get("ramp", True) is not False
 
 
 def _front(data):
