@@ -1665,10 +1665,24 @@ def compute(data, gate: bool = False) -> dict:
             "zero": zero, "missing": sum(1 for ln in bill.lines if ln.get("missing"))}
 
 
+#: ชื่อยี่ห้อในชื่อสินค้าของบัญชีราคา (owner 16 Dec «ลบชื่อยี่ห้อ» · «ไม่ต้องโฆษณาปูน»): «ตรา…» and the brand
+#: words the lists carry — the price is still matched on the full title, only the note leaves them out
+BRAND_WORDS = ("ซีแพคโมเนีย", "ซีแพค", "CPAC", "SCG", "เอสซีจี")
+
+
+def strip_brand(text: str) -> str:
+    import re
+    t = re.sub(r"(^|\s)ตรา\s*\S+", " ", str(text or ""))       # «ตราช้าง» — not «อัตรา»
+    for w in BRAND_WORDS:
+        t = re.sub(r"\s*" + re.escape(w), "", t, flags=re.I)
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
 def market_note(province: str, src, price: float, where: str = "",
                 item: str = "") -> str:
     """The หมายเหตุ of a line's material price: the commerce office's item
-    it came from, or that the province does not announce one."""
+    it came from (without its brand), or that the province does not announce one."""
+    item = strip_brand(item)
     if src == "พาณิชย์" and price:
         return f"ราคาพาณิชย์จ.{province}: {item}" if item else ""
     if src == "ข้างเคียง" and price:

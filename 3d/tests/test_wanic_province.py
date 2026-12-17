@@ -353,7 +353,7 @@ def test_unit_factors():
 def test_the_bill_note_names_the_commerce_item():
     from core import wanic_quantities as Q
     assert Q.market_note("ภูเก็ต", "พาณิชย์", 3020, "", "คอนกรีต … ตราซีแพค") == \
-        "ราคาพาณิชย์จ.ภูเก็ต: คอนกรีต … ตราซีแพค"
+        "ราคาพาณิชย์จ.ภูเก็ต: คอนกรีต …"
 
 
 def _api(prices_by_code, calls=None, fail_path=None):
