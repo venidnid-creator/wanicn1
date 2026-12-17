@@ -68,6 +68,8 @@ Reference files (read the one you need):
   owner creates the Release on GitHub (tag v2026.12.09.3, target 7e195d2); the tag run then builds and attaches.
 - Test installer **2026.12.15.1** built (run 49469291317, artifact 16847682811, 410 MB) — the owner is trying it;
   publish only on «อนุมัติเผยแพร่ 2026.12.15.1».
+- Licence (17 Dec): unrenewed = 1 month from the first start (`TRIAL_MONTHS`), then lock; password n=1 opens a year.
+- Paint schemes `core/wanic_paint.py` (model = picture via `HR.face_color`); roof-space walls only at real steps (`_level_edge_along`).
 - Test installer **2026.12.17.1** built 17 Dec (run 50020058875, commit 36fcd42, artifact 17101694599, 413 MB):
   cantilever slab, door canopy, ramp, torsion, NO_RAMP, book-fit fix. Not published — only on «อนุมัติเผยแพร่ 2026.12.17.1».
 - **Standards conformance (15 Dec)**: `3d/tests/test_wanic_standards.py` pins every clause value — กฎกระทรวง 2566
