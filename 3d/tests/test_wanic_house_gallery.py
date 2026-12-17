@@ -648,3 +648,49 @@ def test_a_ramp_never_breaks_into_stubs_on_a_short_front():
         lens = [AC._run_len(r) for r in p["runs"]]
         assert abs(sum(lens) - p["rise"] * AC.SLOPE) < 0.05
         assert all(L >= AC.MIN_RUN - 1e-6 for L in lens[:-1]) and len(p["turns"]) == len(lens) - 1
+
+
+def test_every_house_is_painted_like_its_picture_and_billed_by_colour():
+    """Owner, 17 Dec «ทาสีให้เหมือนกับรูปต้นฉบับ … เพื่อความเป็นมืออาชีพ» · «ให้สีเข้ากับทรงบ้าน หวาน ๆ บ้าง
+    แข็ง ๆ บ้าง» · «และคิดค่า Boq ด้วย ทุกหลัง»: every sample house has a paint scheme that suits its style;
+    every face of the model the picture shows has the picture's colour; the BOQ names the colours."""
+    from core import wanic_building as B
+    from core import wanic_house_catalog as HC
+    from core import wanic_house_render as R
+    from core import wanic_paint as PA
+    from core import wanic_quantities as Q
+    codes = HC.codes()
+    keys = [G.house_data(c)["settings"]["paint"] for c in codes[::60]]
+    assert set(keys) & set(PA.SWEET) and set(keys) & set(PA.STRONG)        # sweet ones and strong ones
+    for c in codes[::60]:
+        d = G.house_data(c)
+        st = d["settings"]["house_style"]
+        k = d["settings"]["paint"]
+        assert k in (PA.SWEET if st in PA.SWEET_STYLES else PA.STRONG if st in PA.STRONG_STYLES else PA.SCHEMES)
+    d = G.house_data("H3")
+    s = B.settings_of(d)
+    sc = PA.scheme(s)
+    pal = R._palette(s, s["house_style"])
+    groups, _n = B.build(d)
+    seen = set()
+
+    def walk(g, kind=None):
+        e = (g.ext or {}).get(B.EXT_KEY) if isinstance(getattr(g, "ext", None), dict) else None
+        k_ = (e or {}).get("kind") or kind
+        own = (g.material or {}).get("color") if isinstance(getattr(g, "material", None), dict) else None
+        if g.mesh is not None and k_ in R.WALL_KINDS + R.ACCENT_KINDS + R.TRIM_KINDS + R.ROOF_SKIN:
+            for f in g.mesh.faces:
+                want = R.face_color(k_, f, own, pal, G._face_area(f))
+                got = (f.attrs or {}).get("color")
+                assert got is not None and all(abs(a - b) < 1e-6 for a, b in zip(got[:3], want[:3])), (k_, got, want)
+                seen.add(k_)
+        for ch in g.children or []:
+            walk(ch, k_)
+
+    for g in groups:
+        walk(g)
+    assert {"wall", "plinth", "fascia"} <= seen
+    lines = [ln["desc"] for ln in Q.compute(d)["lines"] if "ทาสีน้ำอะครีลิค" in ln["desc"]]
+    assert any(f"ภายนอก สี{sc['wall_name']}" in t for t in lines)
+    assert any(f"แถบสีฐานผนัง สี{sc['accent_name']}" in t for t in lines)
+    assert any(f"ภายใน สี{sc['inside_name']}" in t for t in lines)

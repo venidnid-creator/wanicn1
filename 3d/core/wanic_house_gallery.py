@@ -531,6 +531,10 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         d["settings"]["floor_lift"] = float(sm["lift"])
     if sm.get("settings"):                           # … and its storey height
         d["settings"].update(sm["settings"])
+    from core import wanic_paint as PA               # สีทาบ้าน that suits the style (owner, 17 Dec)
+    pub = (sm.get("settings") or {}).get("building_kind") == "public" or bool(sm.get("use"))
+    ident = sample if isinstance(sample, str) else ((sm.get("source") or {}).get("code") or sm.get("name"))
+    d["settings"].setdefault("paint", PA.scheme_for(style, ident, public=pub))
     if sm.get("use"):                                # แบบสาธารณะ: ประเภทการใช้อาคาร (กฎกระทรวง 2566 ข้อ 11)
         d["calc"] = {**(d.get("calc") or {}), "use": str(sm["use"])}
     if sm.get("pool"):                               # พูลวิลล่า: the pool behind the house (wanic_pool)
@@ -909,7 +913,10 @@ def view_image(sample, style=DEFAULT_STYLE, roof=None, size=(320, 280), carport=
     p.fillRect(0, 0, W, H, sky)
     p.fillRect(QRectF(0, gy, W, H - gy), _qc((0.52, 0.72, 0.40)))
     # walls, floor by floor (the upper floor's own width)
-    wall, trim, tile = _qc(st["wall"]), _qc(st["trim"]), _qc(CAT.TILE_COLORS.get(st["tile"]) or (0.5, 0.5, 0.5))
+    from core import wanic_paint as PA
+    paint_ = PA.scheme(d.get("settings"))
+    wall, trim, tile = (_qc(paint_["wall"] if paint_ else st["wall"]), _qc(st["trim"]),
+                        _qc(CAT.TILE_COLORS.get(st["tile"]) or (0.5, 0.5, 0.5)))
     edge = QPen(_qc((0.30, 0.30, 0.30)), 1.2)
     top_x0, top_x1 = x0, x1
     for k, fl in enumerate(d["floors"]):
@@ -1282,19 +1289,26 @@ def designed_house(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None, provin
 # … ทั้งประตู หน้าต่าง และส่วนอื่น ๆ … ให้สวย ๆ เหมือนเรนเดอร์»)
 # ---------------------------------------------------------------------------
 
-#: the parts painted the wall colour of the style (the render's own list, wanic_house_render._kind_color)
-WALL_KINDS = ("wall", "column", "band", "infill", "plinth", "facade", "porch_wall", "parapet")
-#: the trims: fascia, barge and soffit boards, gutters and downpipes
-TRIM_KINDS = ("fascia", "barge", "soffit", "gable_board", "eave_gutter", "downspout", "canopy")
 #: the glass of the render, a little see-through in the model
 GLASS = (0.32, 0.42, 0.50)
 GLASS_OPACITY = 0.55
 
 
+def _face_area(f) -> float:
+    import numpy as np
+    p = np.array([(v.x(), v.y(), v.z()) for v in f.vertices], float)
+    if len(p) < 3:
+        return 0.0
+    q = p[1:] - p[0]
+    return 0.5 * float(np.linalg.norm(np.cross(q, np.roll(q, -1, 0)).sum(0)))
+
+
 def paint_model(groups, s) -> int:
-    """Paint the built model of a sample house (``s["house_style"]``) in the colours its picture shows — the
-    walls and the outside plaster the style's wall colour, the door and window frames its frame colour, the
-    glass the picture's glass, the fascia, soffits, gutters its trim; the roof keeps the chosen tile colour.
+    """Paint the built model of a sample house (``s["house_style"]``) in the colours of its picture (owner,
+    17 Dec «ทาสีให้เหมือนกับรูปต้นฉบับ»): every face the picture shows takes the colour the picture gives it
+    (wanic_house_render.face_color — the walls and their foot band in the house's paint scheme, the boards,
+    the doors, the steps, the rails, the roof tiles); the glass stays glass, the window frames the style's;
+    the beams and the outside plaster, hidden behind the walls in the picture, take the wall colour.
     Returns the faces painted (0: not a sample house)."""
     style = (s or {}).get("house_style")
     if style not in STYLES:
@@ -1313,22 +1327,25 @@ def paint_model(groups, s) -> int:
         e = (g.ext or {}).get(B.EXT_KEY) if isinstance(getattr(g, "ext", None), dict) else None
         k = (e or {}).get("kind") or kind
         mk = str((e or {}).get("mark") or mark)
+        own = (g.material or {}).get("color") if isinstance(getattr(g, "material", None), dict) else None
         if g.mesh is not None and k:
             for f in g.mesh.faces:
                 a = f.attrs if f.attrs is not None else {}
                 col, glass = a.get("color"), a.get("opacity") is not None
                 new = None
-                if k in WALL_KINDS or (k == "plaster" and "ภายนอก" in mk):
-                    new = pal["wall"]
-                elif k in TRIM_KINDS:
-                    new = pal["trim"]
-                elif k in ("window", "door") and glass:
+                if k in ("window", "door") and glass:
                     new = GLASS
                     a["opacity"] = GLASS_OPACITY
                 elif k == "window" or (k == "door" and same(col, alu)):
                     new = pal["frame"]
+                elif k == "beam" or (k == "plaster" and "ภายนอก" in mk):
+                    new = pal["wall"]
+                elif k == "stair_rail":
+                    new = pal["dark"]
+                elif k in R.KNOWN:
+                    new = R.face_color(k, f, own, pal, _face_area(f))
                 if new is not None:
-                    a["color"] = tuple(new)
+                    a["color"] = tuple(new[:3])
                     f.attrs = a
                     n += 1
         for ch in getattr(g, "children", None) or []:

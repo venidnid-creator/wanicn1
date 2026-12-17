@@ -38,13 +38,34 @@ def _palette(s, style):
     tile = CAT.TILE_COLORS.get(s.get("tile_color") or st["tile"]) or (0.45, 0.45, 0.47)
     wall = st["wall"]
     trim = st.get("fascia", (0.96, 0.96, 0.95))
-    return {"wall": wall, "tile": tile, "trim": trim, "frame": st["trim"], "glass": (0.32, 0.42, 0.50),
-            "wood": (0.72, 0.50, 0.30), "deck": (0.70, 0.50, 0.32), "concrete": (0.80, 0.79, 0.76),
-            "dark": (0.22, 0.22, 0.24)}
+    pal = {"wall": wall, "tile": tile, "trim": trim, "frame": st["trim"], "glass": (0.32, 0.42, 0.50),
+           "wood": (0.72, 0.50, 0.30), "deck": (0.70, 0.50, 0.32), "concrete": (0.80, 0.79, 0.76),
+           "dark": (0.22, 0.22, 0.24), "accent": wall, "scheme": None}
+    from core import wanic_paint as PA                 # สีทาบ้าน (owner, 17 Dec «หวาน ๆ บ้าง แข็ง ๆ บ้าง»)
+    sc = PA.scheme(s)
+    if sc:
+        pal.update(wall=sc["wall"], accent=sc["accent"], trim=sc["trim"], scheme=sc["key"])
+    front = CAT.OPENING_TYPES.get(st["front"]) or {}
+    pal["door"] = pal["glass"] if (front.get("glass") or 0) > 0.5 else pal["wood"]
+    return pal
+
+
+#: the outside walls and what is painted with them; the band along their foot takes the accent
+WALL_KINDS = ("wall", "column", "band", "infill", "facade", "porch_wall")
+ACCENT_KINDS = ("plinth", "parapet")
+#: the boards and gutters, painted the scheme's trim colour
+TRIM_KINDS = ("fascia", "barge", "soffit", "gable_board", "eave_gutter", "downspout", "canopy")
+#: the kinds the picture gives a colour of its own (any other kind keeps the model's colour)
+KNOWN = WALL_KINDS + ACCENT_KINDS + ("skin", "tiles", "cap", "canopy_skin", "carport_skin", "porch_roof", "fascia",
+                                     "barge", "soffit", "gable_board", "eave_gutter", "downspout", "canopy",
+                                     "window", "door", "porch_step", "porch", "step", "deck", "porch_rail", "rail",
+                                     "walkway")
 
 
 def _kind_color(kind, pal, area):
-    if kind in ("wall", "column", "band", "infill", "plinth", "facade", "porch_wall", "parapet"):
+    if kind in ACCENT_KINDS:
+        return pal.get("accent", pal["wall"])
+    if kind in WALL_KINDS:
         return pal["wall"]
     if kind in ("skin", "tiles", "cap", "canopy_skin", "carport_skin", "porch_roof"):
         return pal["tile"]
@@ -75,9 +96,6 @@ def _faces(groups, s, style, inside=False):
     from core import wanic_catalog as CAT
     from core import wanic_house_gallery as G
     pal = _palette(s, style)
-    st = G.STYLES.get(style) or G.STYLES[G.DEFAULT_STYLE]
-    front = CAT.OPENING_TYPES.get(st["front"]) or {}
-    pal["door"] = pal["glass"] if (front.get("glass") or 0) > 0.5 else pal["wood"]
     out = []
 
     def walk(g, kind=None):
@@ -95,15 +113,7 @@ def _faces(groups, s, style, inside=False):
                 holes = [np.array([(v.x(), v.y(), v.z()) for v in h], float) for h in f.holes]
                 n = _normal(pts)
                 area = 0.5 * np.linalg.norm(np.cross(pts[1:] - pts[0], np.roll(pts[1:] - pts[0], -1, 0)).sum(0))
-                fm = (f.attrs or {}).get("material")
-                col = (fm or {}).get("color") if isinstance(fm, dict) else None
-                if k in ROOF_SKIN:                       # the tile colour of the style, not the sarking's
-                    col = pal["tile"] if k != "cap" else tuple(ch * 0.85 for ch in pal["tile"])
-                if col is None and k in ("pool", "pool_equip", "carport"):   # their own colours, as the model
-                    col = (f.attrs or {}).get("color")
-                if col is None and inside and k in INSIDE:          # the fittings in their own colours
-                    col = (f.attrs or {}).get("color")
-                col = col or own or _kind_color(k, pal, area)
+                col = face_color(k, f, own, pal, area, inside)
                 out.append((pts, holes, tuple(col), n))
         for ch in getattr(g, "children", None) or []:
             if g.mesh is None or not getattr(g, "xform", None):
@@ -112,6 +122,22 @@ def _faces(groups, s, style, inside=False):
     for g in groups:
         walk(g)
     return out
+
+
+def face_color(k, f, own, pal, area, inside=False):
+    """The colour the picture gives a face of kind ``k`` (``own``: its group's own material colour) — the
+    model is painted with the same (wanic_house_gallery.paint_model)."""
+    fm = (f.attrs or {}).get("material")
+    col = (fm or {}).get("color") if isinstance(fm, dict) else None
+    if pal.get("scheme") and (k in WALL_KINDS or k in ACCENT_KINDS or k in TRIM_KINDS):
+        return _kind_color(k, pal, area)                # a paint scheme: the walls and boards in its colours
+    if k in ROOF_SKIN:                       # the tile colour of the style, not the sarking's
+        return pal["tile"] if k != "cap" else tuple(ch * 0.85 for ch in pal["tile"])
+    if col is None and k in ("pool", "pool_equip", "carport"):   # their own colours, as the model
+        col = (f.attrs or {}).get("color")
+    if col is None and inside and k in INSIDE:          # the fittings in their own colours
+        col = (f.attrs or {}).get("color")
+    return col or own or _kind_color(k, pal, area)
 
 
 def _normal(p):
@@ -395,7 +421,7 @@ def furnished(data):
     return d
 
 
-CUT_V = 1                                           # the cut-away cache: raise when the cuts change
+CUT_V = 2                                           # the cut-away cache: raise when the cuts change
 CUT_TITLES = ("รูปตัด ก-ก (ผ่านห้องน้ำ)", "รูปตัด ข-ข")
 
 
@@ -591,7 +617,7 @@ def cache_dir() -> str:
 
 
 def cache_key(code, data, size) -> str:
-    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 4},
+    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 5},
                      sort_keys=True, ensure_ascii=False, default=str)
     return f"{code}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:12]}.png"
 

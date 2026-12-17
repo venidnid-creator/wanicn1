@@ -3163,11 +3163,11 @@ def _walls(E, add):
         def skin(a, b, z, height):
             """Plaster on both faces of a stretch of wall (masonry and the
             concrete bands alike)."""
-            if not s.get("plaster_3d", True) or b - a <= 0.02 or height <= 0.02:
+            if b - a <= 0.02 or height <= 0.02:
                 return
             area = (b - a) * height
             for lname, d, pt in layers:
-                if pt <= 1e-4:
+                if pt <= 1e-4 or not s.get("plaster_3d", True):   # the foot band below is drawn all the same
                     continue
                 gp = _member("structure", "plaster", lname, "rect",
                             dict(b=_mm(pt), h=_mm(height)),
@@ -3187,16 +3187,23 @@ def _walls(E, add):
                 add(gp, "plaster")
                 if s.get("minimal") and ext and gp is not None and "ภายนอก" in lname:
                     gp.material = {"color": MINI_WHITE, "mat": "สีทาภายนอก ขาว"}
+                from core import wanic_paint as PA
+                if PA.scheme(s) and ext and gp is not None and "ภายนอก" in lname:
+                    sc_ = PA.scheme(s)
+                    gp.material = {"color": sc_["wall"], "mat": f"สีทาภายนอก {sc_['wall_name']}"}
             # มินิมอล: a grey band along the foot of the outside walls (the references' plinth)
-            if s.get("minimal") and ext and wl["floor"] == 0 and z < MINI_PLINTH:
+            from core import wanic_paint as PA        # … and every house with a paint scheme (17 Dec)
+            sc_ = PA.scheme(s)
+            if (s.get("minimal") or sc_) and ext and wl["floor"] == 0 and z < MINI_PLINTH:
                 d0 = sgn * (t / 2 + sp["po"])
                 bx = _Boxes(c0, (ux, uy), 0.0)
+                pc_, pn_ = (sc_["accent"], sc_["accent_name"]) if sc_ else (MINI_GREY, "เทาเข้ม")
                 bx.box(a, b, min(d0, d0 + sgn * 0.004), max(d0, d0 + sgn * 0.004), z,
-                       min(z + height, MINI_PLINTH), {"color": MINI_GREY, "mat": "สีทาภายนอก เทาเข้ม"})
+                       min(z + height, MINI_PLINTH), {"color": pc_, "mat": f"สีทาภายนอก {pn_}"})
                 g_ = bx.group(f"แถบสีฐานผนัง · {floor_} · {where}", "structure", "plinth", "แถบสีฐาน", "IfcCovering")
                 if g_ is not None:
                     _tag(g_, "structure", "plinth", "แถบสีฐาน",
-                         [("ชนิด", "แถบสีทาฐานผนังภายนอก สีเทาเข้ม (มินิมอล)"),
+                         [("ชนิด", f"แถบสีทาฐานผนังภายนอก สี{pn_}" + ("" if sc_ else " (มินิมอล)")),
                           ("สูง", f"{MINI_PLINTH:.2f} ม. จากพื้นชั้น 1"),
                           ("รายการ BOQ", "รวมในงานทาสีภายนอก")])
                     add(g_, "plinth")

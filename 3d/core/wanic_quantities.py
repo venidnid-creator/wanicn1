@@ -981,16 +981,39 @@ def compute(data, gate: bool = False) -> dict:
         struct_int = aq["col_int"] + aq["beam_int"] + aq["reveal"]
         struct_ext = aq["col_ext"] + aq["beam_ext"]
         if o["paint"]:
-            bill.add(g, "ทาสีน้ำอะครีลิค ภายใน (รองพื้น 1 + จริง 2 เที่ยว)",
+            # สีทาบ้าน (owner, 17 Dec «ทาสี … และคิดค่า Boq ด้วย ทุกหลัง»): each line names its colour, and the
+            # band along the foot of the outside walls is its own line in its own colour
+            from core import wanic_paint as PA
+            sc = PA.scheme(s)
+            plinth_a = 0.0
+            if sc or s.get("minimal"):
+                for wl in E["walls"]:
+                    if wl["exterior"] and wl["floor"] == 0:
+                        doors = sum(B.opening_size(op, s)[0] for op in wl["openings"]
+                                    if op.get("type", "door") != "window")
+                        plinth_a += max(0.0, wl["L"] - col_b - doors) * B.MINI_PLINTH
+            plinth_a = min(plinth_a, ext_face)
+            inn = f" สี{sc['inside_name']}" if sc else ""
+            wall_n = f" สี{sc['wall_name']}" if sc else (" สีขาว" if s.get("minimal") else "")
+            acc_n = sc["accent_name"] if sc else "เทาเข้ม"
+            from_ = f" · โทนสี «{sc['name']}» ({sc['mood']}) ตามภาพบ้าน" if sc else ""
+            bill.add(g, f"ทาสีน้ำอะครีลิค ภายใน{inn} (รองพื้น 1 + จริง 2 เที่ยว)",
                      int_face - tile_a + struct_int, "ตร.ม.",
                      mat_key="สีน้ำอะครีลิค ภายใน (ต่อ ตร.ม.)",
-                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน + ฉาบโครงสร้างภายใน",
+                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน + ฉาบโครงสร้างภายใน" + from_,
                      ref="สูตรวัสดุ 10.2 · ว480 2.8.1")
-            bill.add(g, "ทาสีน้ำอะครีลิค ภายนอก (รองพื้น 1 + จริง 2 เที่ยว)",
-                     ext_face + struct_ext, "ตร.ม.",
+            bill.add(g, f"ทาสีน้ำอะครีลิค ภายนอก{wall_n} (รองพื้น 1 + จริง 2 เที่ยว)",
+                     ext_face + struct_ext - plinth_a, "ตร.ม.",
                      mat_key="สีน้ำอะครีลิค ภายนอก (ต่อ ตร.ม.)",
-                     lab_code="2.8.1b", basis="เท่าพื้นที่ฉาบภายนอก + ฉาบโครงสร้างภายนอก",
+                     lab_code="2.8.1b", basis="เท่าพื้นที่ฉาบภายนอก + ฉาบโครงสร้างภายนอก"
+                     + (" − แถบสีฐานผนัง" if plinth_a else "") + from_,
                      ref="สูตรวัสดุ 10.1 · ว480 2.8.1")
+            if plinth_a > 0:
+                bill.add(g, f"ทาสีน้ำอะครีลิค ภายนอก แถบสีฐานผนัง สี{acc_n} สูง {B.MINI_PLINTH:.2f} ม. "
+                            "(รองพื้น 1 + จริง 2 เที่ยว)", plinth_a, "ตร.ม.",
+                         mat_key="สีน้ำอะครีลิค ภายนอก (ต่อ ตร.ม.)", lab_code="2.8.1b",
+                         basis=f"(ยาวผนังภายนอกชั้นล่าง − กว้างเสา − กว้างประตู) × {B.MINI_PLINTH:.2f} ม." + from_,
+                         ref="สูตรวัสดุ 10.1 · ว480 2.8.1")
 
     # --- 8. Doors and windows: frame, leaves, hardware, glass ------------
     g = "opening"
