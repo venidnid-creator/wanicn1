@@ -705,3 +705,13 @@ def test_no_brick_wall_in_the_roof_space_along_a_ridge():
     assert not [i for i in B.gable_infill(d) if not i["wall"].get("exterior")]
     _g, count = B.roof_members(d)
     assert not count.get("infill") and not count.get("band")
+
+
+def test_no_brick_wall_where_a_wing_ridge_runs_into_the_main_roof():
+    """The same check (owner, 17 Dec): a wing's ridge running into the main roof's slope (a T) is one roof
+    surface — no inside wall is closed up to it. A real step between two roofs still is (a manila porch)."""
+    from core import wanic_building as B
+    d = G.house_data("WANICNSURVEY-THAI-1-057")
+    assert not [i for i in B.gable_infill(d) if i.get("wall") and not i["wall"].get("exterior")]
+    d = G.house_data("WANICNSURVEY-MANILA-1-013")
+    assert [i for i in B.gable_infill(d) if i.get("wall") and not i["wall"].get("exterior")]

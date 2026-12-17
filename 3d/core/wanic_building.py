@@ -6757,6 +6757,32 @@ def gable_studs(data, lines=None) -> list:
     return out
 
 
+def _level_edge_along(skins, p0, p1, near=0.35, overlap=0.30) -> bool:
+    """A level edge of a roof facet runs along the wall p0–p1 (within ``near`` of its line, over at least
+    ``overlap`` of its length)."""
+    L = math.dist(p0, p1)
+    if L < 1e-9:
+        return False
+    ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
+    for poly in skins:
+        n = len(poly)
+        for i in range(n):
+            a, b = poly[i], poly[(i + 1) % n]
+            if abs(a[2] - b[2]) > 0.02:
+                continue
+            ex, ey = b[0] - a[0], b[1] - a[1]
+            el = math.hypot(ex, ey)
+            if el < overlap or abs(ex * uy - ey * ux) > 0.02 * el:
+                continue                              # not parallel to the wall
+            if abs((a[0] - p0[0]) * uy - (a[1] - p0[1]) * ux) > near:
+                continue                              # too far from the wall's line
+            ta = (a[0] - p0[0]) * ux + (a[1] - p0[1]) * uy
+            tb = (b[0] - p0[0]) * ux + (b[1] - p0[1]) * uy
+            if min(max(ta, tb), L) - max(min(ta, tb), 0.0) >= min(overlap, L * 0.5):
+                return True
+    return False
+
+
 def gable_infill(data, lines=None) -> list:
     """The brick walls between the top ring beam and the roof where the
     roof rises over an outside wall — a gable end (หน้าจั่ว), the high
@@ -6828,6 +6854,11 @@ def gable_infill(data, lines=None) -> list:
             # wall and its posts stood in the roof space along the ridge of a hip roof)
             zc = skin_z(mx, my, lines["skin"])
             if zc is not None and min(za, zb) > zc - 0.10:
+                continue
+            # … and a step has a level roof edge along the wall (the low roof's high side or the high roof's
+            # eave): where one wing's ridge runs into the other's slope (a T) the roof is one surface, the roof
+            # space one space, and no wall goes up there
+            if not _level_edge_along(lines["skin"], p0, p1):
                 continue
         off = wall_offset(E, wl)
         ox, oy = wl.get("out") or (0.0, 0.0)
