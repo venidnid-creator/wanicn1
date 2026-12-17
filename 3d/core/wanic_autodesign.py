@@ -807,6 +807,56 @@ def ground_beam_fix(data, step: float = 0.05, top: float = 0.80) -> list:
     return lines
 
 
+#: closed stirrups for a beam's torsion (พื้นยื่นที่ไม่มีพื้นด้านในถ่วง), lightest first at each spacing
+TOR_STIRRUPS = ("RB6", "RB9", "DB10", "DB12")
+TOR_SPACING = (0.20, 0.15, 0.125, 0.10, 0.075)
+
+
+def torsion_fix(data, step: float = 0.05, top: float = 0.80) -> list:
+    """17 Dec: the beam a cantilever slab hangs from with no slab behind it, its torsion over what its stirrups
+    take (wanic_calc.beam_torsion): the lightest closed stirrup that holds At/s + Av/2s per leg, 5 cm deeper when
+    the section itself is too small (or no stirrup is enough); the Thai lines of what changed."""
+    from core import wanic_building as B
+    lib0 = copy.deepcopy(B.library_of(data))
+    left = []
+    for _i in range(12):
+        bad = [m for m in failing(C.analyse(data)) if getattr(m, "tor", None)]
+        if not bad:
+            left = []
+            break
+        left = bad
+        own = data.setdefault("library", {})
+        now = B.library_of(data)
+        grew = False
+        for m in bad:
+            mk, need, sect = m.tor["mark"], m.tor["need"], m.tor["section"]
+            sp = now.get(mk) or {}
+            pick = None
+            if sect <= 1.0:
+                opts = [(R.parse_bar(f"{d}@{s_:.3f}"), f"{d}@{s_:g}") for s_ in TOR_SPACING for d in TOR_STIRRUPS]
+                opts = [(b_.area / b_.s, lab) for b_, lab in opts if b_ and b_.s]
+                ok = sorted((a_, lab) for a_, lab in opts if a_ / 100 >= need - 1e-9)
+                pick = ok[0][1] if ok else None
+            if pick and pick != sp.get("stir"):
+                own.setdefault(mk, {}).update(stir=pick)
+                grew = True
+            elif float(sp.get("h", 0.4)) + step <= top + 1e-9:
+                own.setdefault(mk, {}).update(h=round(float(sp.get("h", 0.4)) + step, 3))
+                grew = True
+        if not grew:
+            break
+    after = B.library_of(data)
+    lines = []
+    for mk, sp in after.items():
+        s0 = lib0.get(mk) or {}
+        if sp.get("kind") == "beam" and any(sp.get(k) != s0.get(k) for k in ("stir", "h")):
+            lines.append(f"{mk} (รับแรงบิดจากพื้นยื่น ACI 318-99 ข้อ 11.6): {float(sp['b']) * 100:g}×"
+                         f"{float(sp['h']) * 100:g} ซม. ปลอกปิด {sp.get('stir')}")
+    if left:
+        lines.append("คานรับพื้นยื่นยังรับแรงบิดไม่ได้หลังเพิ่มปลอก/ความลึกเต็มที่ — วิศวกรออกแบบเอง")
+    return lines
+
+
 def _bar_options(b: float, role: str) -> list:
     """[(As cm², n, d)] of a square column ``b`` m: 1 % ≤ ρ ≤ 4 % and the clear gap, lightest first."""
     out = []
@@ -1131,6 +1181,8 @@ def _design(data, rounds: int = 8) -> dict:
         from core import wanic_free as FR
         for line in FR.free_fixes(data, C.analyse(data)["basis"]):
             words[line.split(":", 1)[0]] = line
+        for line in torsion_fix(data):                      # พื้นยื่น: the holding beam's torsion (17 Dec)
+            words[line.split(" ", 1)[0] + " แรงบิด"] = line
         res = C.analyse(data)
         if not failing(res):
             break

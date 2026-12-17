@@ -24,6 +24,11 @@ CURB_W, CURB_H = 0.15, 0.10  # ยกขอบ
 GAP = 0.10                   # ชิดผนัง
 BAND = GAP + CURB_W + CLEAR + CURB_W        # 1.30 ม.
 SLAB_T = 0.10
+#: the bars of the ramp's slab on the fill (owner 17 Dec «ทุกชิ้นส่วน จะต้องมี แรงกระทำ แรงรับ»): one mesh both ways,
+#: As = 0.636/0.20 = 3.18 ≥ 0.0025bt = 2.50 cm²/m (พื้นวางบนดิน, the course's Lesson 10 — the same rule as the
+#: building's ground slabs, wanic_calc._ground_slab)
+BARS, BAR_SP = "RB9", 0.20
+FILL_KG_M3 = 1800.0          # the compacted fill under it: the calc's back-fill weight (wanic_calc footings)
 RAILS = ((0.90, 0.038), (0.75, 0.038), (0.60, 0.025), (0.45, 0.025), (0.25, 0.025))   # (สูง, ø) ม.
 POST_D, POST_EQ = 0.038, 0.90
 RAIL_OVER = 0.30
@@ -126,7 +131,7 @@ def quantities(data) -> dict:
     """{"conc" ม.³ (slab + curbs + landings), "fill" ม.³ (sand under the slab), "rail" ม. (every rail of both
     sides), "posts" ต้น, "area" ตร.ม. (the floor)} — the same pieces the 3-D draws."""
     p = plan(data)
-    out = {"conc": 0.0, "fill": 0.0, "rail": 0.0, "posts": 0, "area": 0.0}
+    out = {"conc": 0.0, "fill": 0.0, "rail": 0.0, "posts": 0, "area": 0.0, "bar_m": 0.0}
     if not p:
         return out
     lx0, lx1, ly0, ly1 = p["landing"]
@@ -144,8 +149,55 @@ def quantities(data) -> dict:
         slope_L = math.hypot(Ls, r["z_hi"] - r["z_lo"])
         out["rail"] += 2 * len(RAILS) * slope_L + 2 * 2 * RAIL_OVER     # both sides · the two grab rails run on
         out["posts"] += 2 * (math.ceil(Ls / POST_EQ) + 1)
+    out["bar_m"] = out["area"] * 2 / BAR_SP          # both ways, a bar every BAR_SP
     for k, v in out.items():
         out[k] = round(v, 3) if isinstance(v, float) else v
+    return out
+
+
+def checks(data, b_) -> list:
+    """The ramp's members against their strength (owner 17 Dec «ทุกชิ้นส่วน จะต้องมี แรงกระทำ แรงรับ การถ่ายโหลด»):
+    its slab on the fill as a ground slab (≥ 10 cm, the bars ≥ 0.0025bt spaced ≤ 3t, fc′ ≥ 150 — Lesson 10), the live
+    load of a walkway by the building's use (ทางเดิน, กฎกระทรวง 2566 ข้อ 11), and the pressure on the soil under the
+    highest part (the top landing) shown beside the site's value — a warning over it, as the building's ground slabs
+    (17 Dec: DPT-390's 2.40 m of fill gives 5.06 against the default 5.00). The load goes straight down to the
+    ground: none of it reaches the building's beams."""
+    p = plan(data)
+    if not p:
+        return []
+    from core import wanic_calc as C
+    from core import wanic_rc as R
+    conc, fc = float(b_["concrete"]), float(b_["fc"])
+    ll, why = C.room_live(b_, {"name": "ทางเดิน"})
+    llt = C.ll_text(b_, ll, why)
+    bar = R.parse_bar(f"{BARS}@{BAR_SP:.2f}")
+    As = bar.area / bar.s
+    As_min = 0.0025 * 100 * SLAB_T * 100
+    s_max = 3 * SLAB_T
+    r = max(0.10 / SLAB_T, As_min / As, bar.s / s_max, 150.0 / fc if fc else 9.9)
+    L = p["length"]
+    # the soil under the top landing (the most fill): shown, as the building's own ground slabs on their fill — they
+    # are not checked against the soil either (the soil value is the footings' at their depth); over it: a warning
+    h_fill = max(p["rise"] - SLAB_T, 0.0)
+    q_d = SLAB_T * conc + h_fill * FILL_KG_M3
+    q = (q_d + ll) / 1000.0                                     # t/m²
+    qa = float(b_["soil"])
+    soil = (f"แรงกดดินใต้ชานพักบน (ถมสูง {h_fill:.2f} ม.) q = {q:,.2f} ตัน/ตร.ม. เทียบค่าดิน {qa:,.2f}"
+            + (" — เกินค่าดิน: ตรวจดินเดิมใต้ถม/ความแน่นของดินถมจริง หรือทำทางลาด ค.ส.ล. บนคานและเสา" if q > qa else ""))
+    out = []
+    m = C.Member("slab", f"ทางลาดผู้ใช้รถเข็น พื้น ค.ส.ล. วางบนดินถม ลาด 1:{SLOPE:g} ยาว {L:.2f} ม.",
+                 f"หนา {SLAB_T * 100:.0f} ซม. · As {As:.2f} ซม.²/ม. ({BARS}@{BAR_SP:.2f} สองทาง)",
+                 f"≥ 10 ซม. · As,min 0.0025bt = {As_min:.2f} · ระยะ ≤ 3t = {s_max * 100:.0f} ซม. · fc′ ≥ 150", r,
+                 "พื้นวางบนทรายถมบดอัดแน่น (Lesson 10 มยผ. 1103-64) — น้ำหนักลงดินโดยตรง ไม่ถ่ายเข้าคานอาคาร · "
+                 f"{soil} · ยกขอบ {CURB_W:.2f} × {CURB_H:.2f} ม. สองข้าง",
+                 qty=SLAB_T * 100, qty_unit="ซม. (หนา)")
+    m.strength = r
+    m.soil = (q, qa)
+    m.dl = (f"{SLAB_T * conc:,.0f} กก./ตร.ม. (พื้น ค.ส.ล. {SLAB_T:.2f} × {conc:,.0f}) + ยกขอบ "
+            f"{CURB_W * CURB_H * conc:,.0f} กก./ม. ข้างละ · ทรายถมใต้ชานพักบน {h_fill:.2f} × {FILL_KG_M3:,.0f} กก./ลบ.ม. "
+            "— ลงดินโดยตรง")
+    m.ll = f"ทางเดิน {llt}" if not why else llt
+    out.append(m)
     return out
 
 

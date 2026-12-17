@@ -2472,6 +2472,235 @@ def _ground_slab(out, sl, spc, rm, t, bar, fc):
     out[-1].notes = notes
 
 
+def cant_slab_check(out, sl, spc, rm, b_, E, level_rooms) -> tuple:
+    """พื้นยื่น ค.ส.ล. / กันสาด ค.ส.ล. (owner 17 Dec «ทุกชิ้นส่วน จะต้องมี แรงกระทำ แรงรับ การถ่ายโหลด»): a strip
+    1 m wide fixed at the beam — Mu = wu L²/2 on the top bars, Vu = wu L, the least thickness L/10 (ACI 9.5(a)),
+    the beam it hangs from (none on its line: NG), and the moment at its root: taken on by the slab on the far
+    side of the beam, else the beam's torsion against the threshold φ·0.265√fc′·Acp²/pcp (ACI 318-99 11.6.1 —
+    over it the beam needs torsion bars, not designed here). Returns (wu, dead, ll) kg/m² for the beam."""
+    fc, conc = b_["fc"], b_["concrete"]
+    D_, L_ = factors(b_)
+    t = float(spc.get("t", 0.10))
+    Lc = float(rm["cant_L"])
+    ax, c, (s0, s1) = rm["hold"]
+    span = s1 - s0
+    name = str(rm.get("name") or "")
+    if "กันสาด" in name:
+        ll, ll_why = LL_CANOPY, f"กันสาดคอนกรีต {LL_CANOPY:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11)"
+    else:
+        ll, ll_why = room_live(b_, rm)
+    dead = t * conc + b_["finish"]
+    wu = D_ * dead + L_ * ll
+    Mu = wu * Lc * Lc / 2.0
+    Vu = wu * Lc
+    bar = R.parse_bar(spc.get("bars"))
+    d = t - R.slab_cover(spc, rm) - (bar.d / 2000.0 if bar else 0.005)
+    if bar and bar.s and d > 0:
+        As = bar.area / bar.s
+        if b_["method"] == "SDM":
+            aa = As * fy_of(bar, b_) / (0.85 * fc * 100)
+            cap = phi(b_, "flex") * As * fy_of(bar, b_) * (d * 100 - aa / 2) / 100
+        else:
+            cap = wsd_moment(As, 0.0, fs_of(bar, b_), 100.0, d * 100, 0.0, fc, b_.get("qc", True)) / 100
+    else:
+        As, cap = 0.0, 0.0
+    Vc = (phi(b_, "shear") * 0.53 if b_["method"] == "SDM" else 0.29) * math.sqrt(fc) * 100 * max(d, 0) * 100
+    tmin = slab_tmin(Lc, span, True, 0, fy_of(bar, b_) if bar else b_["fy_rb"], cant=True)
+    lvl = sl.get("floor", 0)
+    # the beam it hangs from: on its line, along the whole of it
+    held = 0.0
+    beam = None
+    for e in E["beams"]:
+        if e["level"] != lvl:
+            continue
+        (x0, y0), (x1, y1) = e["p0"], e["p1"]
+        if ax == "x" and abs(y0 - c) < 1e-3 and abs(y1 - c) < 1e-3:
+            a_, b2_ = sorted((x0, x1))
+        elif ax == "y" and abs(x0 - c) < 1e-3 and abs(x1 - c) < 1e-3:
+            a_, b2_ = sorted((y0, y1))
+        else:
+            continue
+        ov = min(b2_, s1) - max(a_, s0)
+        if ov > 0:
+            held += ov
+            beam = beam or e
+    r_hold = 0.0 if held >= span - 0.02 else 9.9
+    notes = []
+    if r_hold > 1:
+        notes.append(f"ไม่มีคานรับตลอดแนว (มีคาน {held:.2f} จาก {span:.2f} ม.) — ต้องวางบนคาน")
+    # the moment at the root: a slab on the far side of the beam takes it on (the top bars run into it)
+    dx, dy = B.CANT_DIRS[rm["cant_slab"]]
+    inner = False
+    for r_ in level_rooms.get(lvl, []):
+        if r_ is rm or r_.get("cant_slab"):
+            continue
+        rx0, ry0, rx1, ry1 = r_["x"], r_["y"], r_["x"] + r_["w"], r_["y"] + r_["d"]
+        if ax == "x":
+            edge = ry1 if dy > 0 else ry0
+            if abs(edge - c) < 1e-3 and min(rx1, s1) - max(rx0, s0) >= span - 0.02:
+                inner = True
+        else:
+            edge = rx1 if dx > 0 else rx0
+            if abs(edge - c) < 1e-3 and min(ry1, s1) - max(ry0, s0) >= span - 0.02:
+                inner = True
+    r_tor = 0.0                                  # the torsion itself is the beam's (beam_torsion)
+    fy_ = fy_of(bar, b_) if bar else b_["fy_rb"]
+    ld = (max(0.06 * bar.area * fy_ / math.sqrt(fc), 0.0057 * bar.d / 10 * fy_, 30.0) / 100) if bar else 0.30
+    if inner:
+        notes.append(f"โมเมนต์ที่โคนถ่ายเข้าพื้นช่วงในที่ต่อเนื่องข้ามคาน — เหล็กบน {spc.get('bars', '')} "
+                     f"ยื่นเข้าพื้นด้านใน ≥ ld = {ld:.2f} ม. (ACI 318-63)")
+    elif beam is not None:
+        bs = E["lib"].get(beam["mark"], {})
+        bw, h = float(bs.get("b", 0.2)) * 100, float(bs.get("h", 0.4)) * 100           # cm
+        Tu = (1.4 * dead + 1.7 * ll) * Lc * Lc / 2.0 * span / 2.0                      # kg·m at each support
+        Tth = phi(b_, "shear") * 0.265 * math.sqrt(fc) * (bw * h) ** 2 / (2 * (bw + h)) / 100   # kg·m
+        over = Tu > Tth
+        if over:                                 # the beam's torsion bars: checked with the beam (analyse)
+            rm["_tor"] = {"Tu": Tu, "Tth": Tth, "level": lvl, "axis": ax, "line": c, "span": (s0, s1),
+                          "mark": beam["mark"], "slab": sl["mark"]}
+        notes.append(f"ไม่มีพื้นด้านในถ่วง — คาน {beam['mark']} รับแรงบิด Tu = {Tu:,.0f} กก.-ม. ที่ปลาย "
+                     f"(1.4D + 1.7L) เทียบเกณฑ์ไม่ต้องคิดแรงบิด φ·0.265√fc′·Acp²/pcp = {Tth:,.0f} กก.-ม. "
+                     "(ACI 318-99 ข้อ 11.6.1)" + (" — เกินเกณฑ์: ตรวจเหล็กปลอกรับแรงบิดในรายการคาน" if over else "")
+                     + f" · เหล็กบนงอฝังในคาน ≥ ld = {ld:.2f} ม.")
+    r_m = Mu / cap if cap else 9.9
+    r_v = Vu / Vc if Vc > 0 else 9.9
+    r_t = tmin / t if t else 9.9
+    r = max(r_m, r_v, r_t, r_hold, r_tor)
+    out.append(Member("slab", f"{sl['mark']} {name} ยื่น {Lc:.2f} ม. ยาว {span:.2f} ม.",
+                      f"Mu = wuL²/2 = {Mu:,.1f} กก.-ม./ม. · Vu = {Vu:,.0f} กก./ม.",
+                      f"φMn = {cap:,.1f} กก.-ม./ม. (เหล็กบน {spc.get('bars', '')}) · Vc = {Vc:,.0f}", r,
+                      f"พื้นยื่นยึดแน่นที่คาน ปลายอิสระ 3 ด้าน · wu = {wu:,.0f} กก./ตร.ม. · หนา {t * 100:.0f} ซม. ≥ L/10 = "
+                      f"{tmin * 100:.1f} ซม. (ACI 9.5(a))" + (" — บางกว่า" if r_t > 1 else "")
+                      + "".join(f" · {x}" for x in notes),
+                      qty=wu, qty_unit="กก./ตร.ม. (คน/ของวางเพิ่ม)", qty_factor=L_))
+    out[-1].strength = max(r_m, r_v, r_tor)
+    out[-1].notes = notes
+    out[-1].dl = (f"{dead:,.0f} กก./ตร.ม. (พื้น ค.ส.ล. {t:.2f} × {conc:,.0f} = {t * conc:,.0f} + ผิว/ฝ้า "
+                  f"{b_['finish']:g}) — ถ่ายลงคาน {beam['mark'] if beam else '?'} {dead * Lc:,.0f} กก./ม.")
+    out[-1].ll = (ll_why or ll_text(b_, ll, "")) + f" — ถ่ายลงคาน {ll * Lc:,.0f} กก./ม."
+    return wu, dead, ll
+
+
+def beam_torsion(out, tor, spec, res, b_) -> None:
+    """The beam a cantilever slab hangs from with no slab behind it (:func:`cant_slab_check`): its torsion by
+    ACI 318-99 11.6 (space truss θ = 45°) — the section limit √((Vu/bwd)² + (Tu·ph/1.7Aoh²)²) ≤ φ(Vc/bwd +
+    2.12√fc′) (ksc), the closed stirrups At/s = Tu/(2φAo·fyv) per leg on top of the shear's share Av/2s, and
+    the longitudinal bars Al = At/s·ph·fyv/fyl spread round the section, over the flexural bars."""
+    fc = b_["fc"]
+    st = R.parse_bar(spec.get("stir"))
+    bw, h = float(spec.get("b", 0.2)) * 100, float(spec.get("h", 0.4)) * 100
+    d = R.beam_depth(spec) * 100
+    cov = R.cover_of(spec, "beam") * 100
+    ds = (st.d if st else 6) / 10.0
+    x1, y1 = bw - 2 * cov - ds, h - 2 * cov - ds
+    Aoh, ph = max(x1 * y1, 1e-6), 2 * (x1 + y1)
+    Ao = 0.85 * Aoh
+    ph_ = phi(b_, "shear")
+    Tu = tor["Tu"] * 100                                       # kg·cm
+    fyv = fy_of(st, b_) if st else b_["fy_rb"]
+    fyl = float(b_.get("fy_db") or 4000.0)
+    At_s = Tu / (2 * ph_ * Ao * fyv)                           # cm²/cm, one leg
+    sdm = b_["method"] == "SDM"
+    Vu = res.Vmax * (1.0 if sdm else 1.7)                      # WSD: the service shear × 1.7 (the safe side)
+    Vc = 0.53 * math.sqrt(fc) * bw * d
+    Vs = max(Vu / ph_ - Vc, 0.0)
+    Av_2s = Vs / (fyv * d) / 2.0                               # cm²/cm, one leg
+    prov = (st.area / (st.s * 100)) if st and st.s else 0.0
+    lhs = math.hypot(Vu / (bw * d), Tu * ph / (1.7 * Aoh * Aoh))
+    rhs = ph_ * (Vc / (bw * d) + 2.12 * math.sqrt(fc))
+    Al = At_s * ph * fyv / fyl
+    r_st = (At_s + Av_2s) / prov if prov else 9.9
+    r = max(r_st, lhs / rhs if rhs else 9.9)
+    need_s = (st.area / (At_s + Av_2s) / 100) if st and At_s + Av_2s > 0 else 0.0
+    m = Member("beam", f"{tor['mark']} รับแรงบิดจากพื้นยื่น {tor['slab']} (แนว {tor['axis']} = {tor['line']:.2f} ม.)",
+               f"Tu = {tor['Tu']:,.0f} กก.-ม. · Vu = {Vu:,.0f} กก. · ต้องการ At/s + Av/2s = {(At_s + Av_2s) * 100:.3f} "
+               "ซม.²/ม. ต่อขา",
+               f"ปลอกปิด {spec.get('stir', '')} = {prov * 100:.3f} ซม.²/ม. ต่อขา · หน้าตัด {lhs:,.1f} ≤ {rhs:,.1f} กก./ซม.²",
+               r, f"ACI 318-99 ข้อ 11.6 (θ = 45°, Ao = 0.85Aoh = {Ao:,.0f} ซม.², ph = {ph:.0f} ซม.) · ปลอกต้องปิดรอบ "
+                  "งอขอ 135° · เหล็กยืนรับแรงบิดเพิ่ม Al = At/s·ph·fyv/fyl = "
+                  f"{Al:.2f} ซม.² กระจายรอบหน้าตัด (เพิ่มจากเหล็กรับโมเมนต์)"
+               + (f" · ปลอกต้องถี่ขึ้นเป็น @{need_s * 100:.0f} ซม." if r_st > 1 and need_s else ""))
+    m.strength = r
+    m.tor = {"mark": tor["mark"], "need": At_s + Av_2s, "section": lhs / rhs if rhs else 9.9}   # for the autodesign
+    m.dl = f"บิดจากพื้นยื่น {tor['slab']} (DL)"
+    m.ll = f"บิดจากพื้นยื่น {tor['slab']} (LL ข้อ 11)"
+    out.append(m)
+
+
+def canopy_checks(E, b_) -> tuple:
+    """กันสาดเหล็กหน้าประตู (owner 17 Dec «ทุกชิ้นส่วน จะต้องมี แรงกระทำ แรงรับ การถ่ายโหลด»), service loads, ASD as the
+    roof steel: the sheet (6 กก./ตร.ม., metal sheet in the loads table) on a front tube and the wall, the front tube
+    a span between the two arms with its overhangs, each arm a cantilever from the wall carrying half the front tube
+    at its tip — Fb = 0.6Fy, the deflection L/«defl»; the wind's lift (b_ wind) less the dead load reverses them; what
+    the arms hand the wall (M, V: the anchors' demand, chosen from the anchor maker's table) and the whole load down the
+    wall to the ground beam: point loads at the arms. Returns (members, [(axis, line, along, Pd, Pl, text)])."""
+    spots = B.canopy_spots(E)
+    if not spots:
+        return [], []
+    fy, Es = float(b_["fy_steel"]), float(b_["e_steel"])
+    lim_d = float(b_["defl"])
+    sec = section(B.CANOPY_TUBE)
+    arm = section(B.CANOPY_ARM)
+    Fa = 0.6 * fy * 1e4 * arm["S"]
+    EIa = Es * 1e4 * arm["I"]
+    cosp = math.cos(math.radians(B.CANOPY_PITCH))
+    DL, LL, WIND = 6.0, float(b_["ll_roof"]), float(b_["wind"])
+    Fb = 0.6 * fy * 1e4 * sec["S"]                               # kg·m
+    EI = Es * 1e4 * sec["I"]                                     # kg·m²
+    mem, loads = [], []
+    sp = max(spots, key=lambda q: q["W"])                         # every canopy the same frame: the widest checked
+    W, D = sp["W"], sp["D"]
+    Ls = D / cosp                                                # the arm, along its slope
+    gap = W - 2 * 0.10                                           # the arms 0.10 in from each end
+    over = 0.10
+    # the front tube: half the sheet's span (D/2) on it, its own weight
+    wf_d = DL * D / 2 + sec["kg_m"]
+    wf_l = LL * D / 2
+    wf = wf_d + wf_l
+    Mf = max(wf * gap ** 2 / 8 - wf * over ** 2 / 2, wf * over ** 2 / 2)
+    df = 5 * wf * gap ** 4 / (384 * EI) if EI else 9.9
+    rf = max(Mf / Fb if Fb else 9.9, df / (gap / lim_d))
+    llt = f"หลังคา {LL:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11) · ลม {WIND:g} กก./ตร.ม."
+    m = Member("roof", f"กันสาดหน้าประตู · ท่อหน้า {B.CANOPY_TUBE} ช่วง {gap:.2f} ม.",
+               f"M = {Mf:,.1f} กก.-ม. · แอ่น {df * 1000:.1f} มม.",
+               f"Ma = 0.6Fy·S = {Fb:,.1f} กก.-ม. · ยอมให้ {gap / lim_d * 1000:.1f} มม. (L/{lim_d:g})", rf,
+               f"รับแผ่นมุงครึ่งระยะยื่น {D / 2:.2f} ม. · กว้าง {W:.2f} ม. · {len(spots)} ชุด",
+               qty=wf, qty_unit="กก./ม.")
+    m.strength = Mf / Fb if Fb else 9.9
+    m.dl = f"{wf_d:,.1f} กก./ม. (เมทัลชีท {DL:g} กก./ตร.ม. × {D / 2:.2f} ม. + ท่อเอง {sec['kg_m']:.2f})"
+    m.ll = f"{wf_l:,.1f} กก./ม. · " + llt
+    mem.append(m)
+    # each arm: the front tube's reaction at its tip, its own weight
+    Pd = wf_d * W / 2
+    Pl = wf_l * W / 2
+    Ma = (Pd + Pl) * Ls + arm["kg_m"] * Ls ** 2 / 2
+    Va = Pd + Pl + arm["kg_m"] * Ls
+    da = (Pd + Pl) * Ls ** 3 / (3 * EIa) + arm["kg_m"] * Ls ** 4 / (8 * EIa) if EIa else 9.9
+    # the wind's lift on the half canopy each arm takes, less its dead load (no live load with the wind)
+    # (half the sheet's lift reaches the front tube, so the arm's tip; the other half the wall directly)
+    lift = WIND * W / 2 * D / 2 - Pd
+    Mup = max(lift * Ls - arm["kg_m"] * Ls ** 2 / 2, 0.0)
+    ra = max(max(Ma, Mup) / Fa if Fa else 9.9, da / (Ls / lim_d))
+    m = Member("roof", f"กันสาดหน้าประตู · แขนยื่น {B.CANOPY_ARM} ยื่น {Ls:.2f} ม. (2 แขน/ชุด)",
+               f"M = {Ma:,.1f} กก.-ม. · แอ่นปลาย {da * 1000:.1f} มม." + (f" · ลมยก M = {Mup:,.1f}" if Mup else ""),
+               f"Ma = 0.6Fy·S = {Fa:,.1f} กก.-ม. · ยอมให้ {Ls / lim_d * 1000:.1f} มม. (L/{lim_d:g})", ra,
+               f"ที่ยึดผนัง M {Ma:,.1f} กก.-ม. V {Va:,.1f} กก. · พุกเข้า ค.ส.ล. ตามตารางผู้ผลิต",
+               qty=Pd + Pl, qty_unit="กก. ที่ปลายแขน")
+    m.strength = max(Ma, Mup) / Fa if Fa else 9.9
+    m.dl = f"P {Pd:,.1f} กก. ที่ปลาย (ท่อหน้า + เมทัลชีท) + แขนเอง {sec['kg_m']:.2f} กก./ม."
+    m.ll = f"P {Pl:,.1f} กก. ที่ปลาย · " + llt
+    mem.append(m)
+    # down the wall to the ground beam: the whole canopy, at the two arms
+    for q in spots:
+        Wq, Dq = q["W"], q["D"]
+        pd_ = (DL * Wq * Dq + sec["kg_m"] * (Wq - 0.10) + arm["kg_m"] * 2 * Dq / cosp) / 2
+        pl_ = LL * Wq * Dq / 2
+        for side in (-1, 1):
+            loads.append((q["axis"], q["line"], q["at"] + side * (Wq / 2 - 0.10), pd_, pl_,
+                          f"กันสาดหน้าประตู แขนยึดผนังเหนือประตู → ผนัง → คานคอดิน"))
+    return mem, loads
+
+
 def precast_choice(spc: dict, span: float, need: float) -> dict:
     """พื้นสำเร็จรูป: the plank for ``span`` carrying ``need`` (kg/m² laid on top). ``pc_type`` "auto" picks
     the lightest plank + wire set from the maker's table (:mod:`wanic_precast_catalog`), a catalogue
@@ -2837,6 +3066,8 @@ def _analyse(data) -> dict:
             m_.ll = f"หลังคา {b_['ll_roof']:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11) · ลม {b_['wind']:g} กก./ตร.ม."
     from core import wanic_carport as CP                       # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec)
     out.extend(CP.checks(data, b_))
+    from core import wanic_access as AC                        # ทางลาดผู้ใช้รถเข็น (owner 17 Dec)
+    out.extend(AC.checks(data, b_))
     floors = E["floors"]
     n = E["n"]
     # -- slabs: the วสท. coefficient method (ACI 318-63 Method 2) by how many
@@ -2870,6 +3101,8 @@ def _analyse(data) -> dict:
             continue
         mx_, my_ = (x0_ + x1_) / 2, (y0_ + y1_) / 2
         for rm_ in level_rooms.get(f_, []):
+            if rm_.get("cant_slab"):
+                continue
             if rm_["x"] - 1e-6 <= mx_ <= rm_["x"] + rm_["w"] + 1e-6 and \
                     rm_["y"] - 1e-6 <= my_ <= rm_["y"] + rm_["d"] + 1e-6:
                 add_ = b_["wall_kg_m2"] * float(s["floor_h"]) * free_len / max(rm_["w"] * rm_["d"], 1e-6)
@@ -2887,6 +3120,9 @@ def _analyse(data) -> dict:
         if a_rm > 0 and B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
                                     voids.get(sl.get("floor", 0)) or []) >= 0.9 * a_rm:
             slab_q[id(rm)] = (0.0, 0.0, 0.0)                  # nothing on the beams round it but the stair
+            continue
+        if sl.get("cant_slab"):                         # พื้นยื่น ค.ส.ล. (owner 17 Dec)
+            slab_q[id(rm)] = cant_slab_check(out, sl, spc, rm, b_, E, level_rooms)
             continue
         ll_rm, ll_why = room_live(b_, rm)
         if B.is_precast(spc):
@@ -3021,6 +3257,10 @@ def _analyse(data) -> dict:
     col_nodes = {(round(c_["x"], 3), round(c_["y"], 3)) for c_ in E["columns"]} | \
         {(round(st_["x"], 3), round(st_["y"], 3)) for st_ in E["stumps"]}
     carried_at: dict = {}                            # (level, axis, c) → [(along, Pd, Pl, from)]
+    can_m, can_loads = canopy_checks(E, b_)          # กันสาดเหล็กหน้าประตู (owner 17 Dec)
+    out.extend(can_m)
+    for ax_, ln_, at_, pd_, pl_, txt_ in can_loads:
+        carried_at.setdefault((0, ax_, round(ln_, 3)), []).append((at_, pd_, pl_, txt_))
     if carry:
         runs = _order_carried(runs, carry, col_nodes)
     # ระเบียงยื่น (owner 17 Dec «ทุกชิ้นส่วน จะต้องมี แรงกระทำ แรงรับ การถ่ายโหลด»): the points of a hanging room
@@ -3174,6 +3414,10 @@ def _analyse(data) -> dict:
     col_live: dict = {}                              # the factored live part, per column and level
     col_src: dict = {}                               # (column, level) → [what each beam hands it] (the book)
     slab_mark_of = {id(sl_["room"]): sl_["mark"] for sl_ in E["slabs"]}
+    cant_by_level: dict = {}
+    for sl_ in E["slabs"]:
+        if sl_.get("cant_slab"):
+            cant_by_level.setdefault(sl_["floor"], []).append(sl_["room"])
     for key, segs in runs:
         level, mark, axis, c = key
         segs.sort(key=lambda e: min(e["p0"][0], e["p1"][0]) if axis == "x" else min(e["p0"][1], e["p1"][1]))
@@ -3267,6 +3511,19 @@ def _analyse(data) -> dict:
                 dv += q * (coef_v - coef)
                 dv_d += qd * (coef_v - coef)
                 dv_l += ql * (coef_v - coef)
+            # พื้นยื่น ค.ส.ล. on this beam: its whole load, w·L per metre over the stretch it hangs along
+            for rm in cant_by_level.get(level, []):
+                ax_, c_, (s0_, s1_) = rm["hold"]
+                if ax_ != axis or abs(c_ - c) > 1e-3:
+                    continue
+                lo_c, hi_c = _along(e, axis)
+                pa, pb = max(s0_, lo_c), min(s1_, hi_c)
+                if pb - pa > 1e-3:
+                    q, qd, ql = slab_q.get(id(rm), (0.0, 0.0, 0.0))
+                    Lc_ = float(rm["cant_L"])
+                    slab_U.append((pa - lo_c, pb - lo_c, q * Lc_, qd * Lc_, ql * Lc_))
+                    src.append((f"พื้นยื่น {slab_mark_of.get(id(rm), '')} {rm.get('name', '')} ยื่น {Lc_:.2f} ม. "
+                                f"(ช่วง {pb - pa:.2f} ม.)", (qd + ql) * Lc_ * (pb - pa) / max(L, 1e-6)))
             # the wall standing on it — any wall on the beam's line over the beam (9 Dec review: only a
             # wall drawn with the beam's own two ends counted, a wall over two spans was lost)
             lo_e, hi_e = _along(e, axis)
@@ -3373,7 +3630,7 @@ def _analyse(data) -> dict:
             spans.append(sp_)
         if not spans:
             continue
-        if carry or hang:
+        if carry or hang or carried_at:
             for v_, pd_, pl_, from_ in carried_at.get((level, axis, round(c, 3)), []):
                 for e_, sp_ in zip(segs, spans):
                     lo3, hi3 = _along(e_, axis)
@@ -3382,7 +3639,7 @@ def _analyse(data) -> dict:
                         sp_.P.append((a3, D_ * pd_ + L_ * pl_))
                         sp_.Pd.append((a3, pd_))
                         sp_.Pl.append((a3, pl_))
-                        sp_.src.append((f"{from_} (แรง {pd_ + pl_:,.0f} กก.)" if from_.startswith("ที่ปลายคานยื่น")
+                        sp_.src.append((f"{from_} (แรง {pd_ + pl_:,.0f} กก.)" if from_.startswith(("ที่ปลายคานยื่น", "กันสาด"))
                                         else f"คานซอย {from_} วางบนคาน (แรงปฏิกิริยา {pd_ + pl_:,.0f} กก.)",
                                         (pd_ + pl_) / max(sp_.L, 1e-6)))
                         break
@@ -4062,6 +4319,16 @@ def _analyse(data) -> dict:
                 m.diagram.reserve = m.reserve_text()
             except (AttributeError, TypeError):
                 pass
+    # the beams that hold a cantilever slab with no slab behind it: their torsion (owner 17 Dec)
+    for sl_ in E["slabs"]:
+        tor = sl_["room"].get("_tor") if sl_.get("cant_slab") else None
+        if not tor:
+            continue
+        run_ = next((r_ for r_ in beam_runs if r_["level"] == tor["level"] and r_["axis"] == tor["axis"]
+                     and abs(r_["line"] - tor["line"]) < 1e-3 and r_["mark"] == tor["mark"]
+                     and any(lo_ < tor["span"][1] and hi_ > tor["span"][0] for (lo_, hi_), _sp in r_["segs"])), None)
+        if run_ is not None and run_["name"] in beams_out:
+            beam_torsion(out, tor, lib.get(tor["mark"], {}), beams_out[run_["name"]], b_)
     return {"members": out, "basis": b_, "col_frame": col_frame, "beams": beams_out, "beam_runs": beam_runs, "columns": cols_out, "cards": cards,
             "wall_on_slab": wall_slab_key, "col_src": col_src,
             "stairs": stairs,

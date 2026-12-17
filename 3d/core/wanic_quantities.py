@@ -689,6 +689,10 @@ def compute(data, gate: bool = False) -> dict:
             rm = e["room"]
             bw = float(lib[ROLE_beam(e["floor"], n)]["b"])
             area = max(float(rm["w"]) - bw, 0) * max(float(rm["d"]) - bw, 0)
+            if e.get("cant_slab"):                    # พื้นยื่น: from the beam's face out, its full length
+                dx_ = B.CANT_DIRS[rm["cant_slab"]][0]
+                area = (max(float(rm["w"]) - bw / 2, 0) * float(rm["d"]) if dx_ else
+                        float(rm["w"]) * max(float(rm["d"]) - bw / 2, 0))
             area = max(area - B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
                                           holes.get(e["floor"]) or []), 0.0)
             t = float(sl["t"])
@@ -1502,6 +1506,12 @@ def compute(data, gate: bool = False) -> dict:
                  mat_key="ทรายถม", basis="ความสูงเฉลี่ยใต้พื้น × พื้นที่", ref="ว480 งานดิน")
         bill.add("external", "ทางลาดผู้ใช้รถเข็น: ผิวพื้นขัดหยาบกันลื่น", aq["area"], "ตร.ม.",
                  mat_key="กระเบื้องปูพื้นภายนอก (กันลื่น)", basis="พื้นทางลาด + ชานพัก", note="ราคาต่อ ตร.ม.")
+        w_ = float(S.REBAR_WASTE[AC.BARS])
+        bill.add("external", f"ทางลาดผู้ใช้รถเข็น: เหล็กเสริม {AC.BARS}@{AC.BAR_SP:.2f} ม. สองทาง",
+                 aq["bar_m"] * S.REBAR_KG_M[AC.BARS], "กก.", waste=w_, mat_key=AC.BARS,
+                 lab=labour.get(S.rebar_labour_key(AC.BARS), 0.0) / 1000.0, lab_code=S.rebar_labour_key(AC.BARS),
+                 basis=f"พื้นที่ {aq['area']:.2f} ตร.ม. × 2 ทาง ÷ {AC.BAR_SP:.2f} = {aq['bar_m']:.2f} ม. × "
+                       f"{S.REBAR_KG_M[AC.BARS]} กก./ม.", ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
         bill.add("external", f"ทางลาดผู้ใช้รถเข็น: {AC.RAIL_TEXT}", aq["rail"], "ม.", waste=5.0,
                  mat_key="ราวจับ", basis=f"ราวทุกเส้น 2 ข้าง ตามความยาวลาด + ราวจับยื่นปลาย {AC.RAIL_OVER:.2f} ม.",
                  note="ราคาต่อเมตร รวมขาตั้ง " + str(aq["posts"]) + " ต้น")

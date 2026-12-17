@@ -487,6 +487,9 @@ DEFAULT_LIB = {
     # พื้นหลังคา ค.ส.ล. (17 Dec, DPT-383 / set A01): the slab on the top ring beams — sun and rain on its
     # face (cover of an outside face, มยผ. 1101-64 ตาราง 13), ดาดฟ้า 200 kg/m² (กฎกระทรวง 2566 ข้อ 11 (7))
     "SR1": {"kind": "slab", "t": 0.12, "bars": "RB9@0.15", "ground": 0, "exterior": 1, "roof_slab": 1},
+    # พื้นยื่น ค.ส.ล. / กันสาด ค.ส.ล. (owner 17 Dec «ทำสามชิ้นนี้ต่อ»): a slab fixed along one beam, free on its
+    # other three edges — the bars at its top (เหล็กบน), an outside face (มยผ. 1101-64 ตาราง 13)
+    "SC1": {"kind": "slab", "t": 0.10, "bars": "RB9@0.15", "ground": 0, "exterior": 1, "cant_slab": 1},
     # พื้นสำเร็จรูป (owner, 1 Dec): planks on the beams, a 5 cm topping with a wire mesh 4/6 mm
     # @0.15/0.20 on mortar spacers, «เหล็กหนวดกุ้ง» DB12 @0.20 m along the beams, 1.50 m long
     "PS1": {"kind": "slab", "t": 0.10, "precast": 1, "topping": 0.05, "bars": "RB6@0.20", "ground": 0,
@@ -831,6 +834,41 @@ CANT_DIRS = {"+x": (1, 0), "-x": (-1, 0), "+y": (0, 1), "-y": (0, -1)}
 CANT_DIR_TH = {"+x": "ขวา (+x)", "-x": "ซ้าย (−x)", "+y": "บน (+y)", "-y": "ล่าง (−y)"}
 
 
+def cant_slabs(data) -> list:
+    """พื้นยื่น ค.ส.ล. / กันสาด ค.ส.ล.: [{"level" (the beam level it hangs from), "x", "y" (its start on the beam's
+    line), "w" (along the beam, toward +x or +y), "dir" (out from the beam: "+x" "-x" "+y" "-y"), "L" (out, m),
+    "name" (optional, «กันสาด ค.ส.ล.»), "mark" (optional)}]."""
+    out = []
+    for c in (data or {}).get("cant_slabs") or []:
+        if not isinstance(c, dict) or "x" not in c or "y" not in c:
+            continue
+        try:
+            if float(c.get("L") or 0) <= 0 or float(c.get("w") or 0) <= 0 or c.get("dir") not in CANT_DIRS:
+                continue
+        except (TypeError, ValueError):
+            continue
+        out.append(c)
+    return out
+
+
+def cant_slab_room(c) -> dict:
+    """The rectangle of a cantilever slab (:func:`cant_slabs`) as a room: x, y, w, d, its name, ``cant_slab`` the
+    direction out from the beam, ``hold`` the line of the beam ("x"/"y", the coordinate) and its span along it."""
+    x, y, w, L = float(c["x"]), float(c["y"]), float(c["w"]), float(c["L"])
+    dx, dy = CANT_DIRS[c["dir"]]
+    if dx:
+        rr = {"x": x if dx > 0 else x - L, "y": y, "w": L, "d": w}
+        hold = ("y", x, (y, y + w))
+    else:
+        rr = {"x": x, "y": y if dy > 0 else y - L, "w": w, "d": L}
+        hold = ("x", y, (x, x + w))
+    rr.update(name=str(c.get("name") or CANT_SLAB_NAME), cant_slab=c["dir"], hold=hold, cant_L=L)
+    return rr
+
+
+CANT_SLAB_NAME = "กันสาด ค.ส.ล."
+
+
 def cantilevers(data) -> list:
     """คานยื่น: [{"level", "x", "y" (the column it sticks out of), "dir",
     "L" (m), "mark" (optional)}]."""
@@ -1092,6 +1130,14 @@ def elements(data) -> dict:
             rr.update(name=ROOF_SLAB_NAME, under=str(rm.get("name", "")))
             E["slabs"].append({"mark": "SR1" if "SR1" in lib else ROLE_DEFAULT["S2"], "room": rr,
                                "floor": n, "z": n * H, "drop": 0.0, "parking": False, "roof_slab": True})
+    # พื้นยื่น ค.ส.ล. (owner 17 Dec): on the beams of its level, in the slab list so the 3-D, the BOQ, the
+    # drawings and the calc read the same piece
+    for c in cant_slabs(data):
+        lvl = min(max(int(c.get("level", 1)), 1), n)
+        mk = c.get("mark") if lib.get(c.get("mark"), {}).get("kind") == "slab" else ("SC1" if "SC1" in lib else
+                                                                                       ROLE_DEFAULT["S2"])
+        E["slabs"].append({"mark": mk, "room": cant_slab_room(c), "floor": lvl, "z": lvl * H, "drop": 0.0,
+                           "parking": False, "cant_slab": True})
     if parks:
         others = [r_ for r_ in rooms_of[0] if not any(r_ is q_ for q_ in parks)]
         for e in E["beams"]:
@@ -1996,6 +2042,11 @@ SPLIT_SETS = (2, 4)
 CANOPY_DEPTH, CANOPY_OVER, CANOPY_PITCH = 1.20, 0.40, 8.0
 SIDING_TEXT = "ไม้ฝาสำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) ตีซ้อนเกล็ด กรุผนังใต้หลังคา พร้อมโครงคร่าว"
 CANOPY_TEXT = "กันสาดหน้าประตู โครงเหล็กกล่อง มุงเหล็กรีดลอน (Metal Sheet) 0.35 มม. พร้อมเชิงชาย"
+#: the canopy frame (owner 17 Dec «ทำสามชิ้นนี้ต่อ»): two arms out from the wall and a front tube between them, the
+#: 50 × 50 mm box the model draws — checked in :func:`wanic_calc.canopy_checks`
+CANOPY_TUBE = "□ 50×50×2.3"
+#: the arms: 50 × 50 bent 8.7 mm at the tip of 1.21 m against L/180 = 6.7 (17 Dec) — the next box of the table
+CANOPY_ARM, CANOPY_ARM_D = "□ 75×75×3.2", 0.075
 MINI_PITCH, MINI_FASCIA, MINI_STEP_MAX = 5.0, 0.40, 1.00
 #: the minimal houses' colours (MB Design House references): white walls on a dark grey plinth, oak boards
 MINI_WHITE, MINI_GREY, MINI_OAK, MINI_PLINTH = (0.96, 0.96, 0.95), (0.42, 0.42, 0.43), (0.79, 0.58, 0.37), 0.45
@@ -2183,6 +2234,12 @@ def structure_members(data) -> tuple[list, dict]:
         d = max(float(rm["d"]) - inset, 0.05)
         cx = float(rm["x"]) + float(rm["w"]) / 2
         cy = float(rm["y"]) + float(rm["d"]) / 2
+        if e.get("cant_slab"):                          # พื้นยื่น: from the beam's face out to its free edge, full width
+            dx_, dy_ = CANT_DIRS[rm["cant_slab"]]
+            w, d = (max(float(rm["w"]) - inset / 2, 0.05), float(rm["d"])) if dx_ else \
+                (float(rm["w"]), max(float(rm["d"]) - inset / 2, 0.05))
+            cx += dx_ * inset / 4
+            cy += dy_ * inset / 4
         top = e["z"] - float(e.get("drop") or 0.0)
         rname = rm.get("name") or "ห้อง"
         info = [("ชนิด", "พื้น ค.ส.ล."), ("เบอร์", e["mark"]),
@@ -2346,7 +2403,7 @@ def ceiling_z(E, k) -> float:
 def room_slabs(E) -> list:
     """The slabs that are rooms' floors — every slab but the RC roof slab (พื้นหลังคา ค.ส.ล.), which is
     structure only: no tiles, ceiling, skirting, lamps or room tag of its own."""
-    return [e for e in E["slabs"] if not e.get("roof_slab")]
+    return [e for e in E["slabs"] if not e.get("roof_slab") and not e.get("cant_slab")]
 
 
 def room_inner(E, rm, k):
@@ -2387,7 +2444,7 @@ def ceiling_members(E, data=None):
         except Exception:                               # noqa: BLE001 -- flat as before
             lines = None
     for e in E["slabs"]:
-        if e.get("roof_slab"):                          # the top floor's ceiling hangs from its own slab entry
+        if e.get("roof_slab") or e.get("cant_slab"):    # the top floor's ceiling hangs from its own slab entry
             continue
         rm, k = e["room"], e["floor"]
         ct = ceiling_on(E, rm, k)
@@ -3340,6 +3397,33 @@ def canopy_doors(E) -> set:
     return {min(cands)[-1]} if cands else set()
 
 
+def canopy_spots(E) -> list:
+    """The door canopies (:func:`canopy_doors`) as the calc reads them: [{"axis", "line" (the wall's beam line at
+    the ground), "at" (the door's centre along it), "W", "D", "door" (its width), "where" (x, y)}]."""
+    s = E["settings"]
+    if not s.get("canopy"):
+        return []
+    ids = canopy_doors(E)
+    out = []
+    for wl in E["walls"]:
+        if wl["floor"] != 0 or not wl.get("exterior"):
+            continue
+        p0, p1 = wl["p0"], wl["p1"]
+        horiz = abs(p1[1] - p0[1]) < 1e-6
+        L = math.dist(p0, p1)
+        if L < 1e-6:
+            continue
+        for sd, op in _openings_on(p0, p1, wl["openings"]):
+            if id(op) not in ids:
+                continue
+            ow, _oh, _sill = opening_size(op, s)
+            x = p0[0] + (p1[0] - p0[0]) * sd / L
+            y = p0[1] + (p1[1] - p0[1]) * sd / L
+            out.append({"axis": "x" if horiz else "y", "line": p0[1] if horiz else p0[0], "at": x if horiz else y,
+                        "W": ow + 2 * CANOPY_OVER, "D": CANOPY_DEPTH, "door": ow, "where": (x, y)})
+    return out
+
+
 def canopy_member(foot, out, along, width, top):
     """กันสาดหน้าประตู (มินิมอล ชุดที่ 4): a metal-sheet lean-to ``CANOPY_DEPTH`` out from the wall face over a
     door, ``CANOPY_OVER`` wider each side, its high edge 0.30 m over the door head, a fascia board on its
@@ -3357,9 +3441,14 @@ def canopy_member(foot, out, along, width, top):
     bx.prism([(0.0, z_hi), (D, z_lo), (D, z_lo + 0.03), (0.0, z_hi + 0.03)], -W / 2, W / 2, sheet)
     bx.prism([(D - 0.025, z_lo - 0.15), (D, z_lo - 0.15), (D, z_lo + 0.05), (D - 0.025, z_lo + 0.05)],
              -W / 2, W / 2, board)
+    ad = CANOPY_ARM_D
     for d_ in (-W / 2 + 0.10, W / 2 - 0.10):
-        bx.prism([(0.0, z_hi - 0.05), (D - 0.03, z_lo - 0.05), (D - 0.03, z_lo), (0.0, z_hi)],
-                 d_ - 0.025, d_ + 0.025, steel)
+        bx.prism([(0.0, z_hi - ad), (D - 0.03, z_lo - ad), (D - 0.03, z_lo), (0.0, z_hi)],
+                 d_ - ad / 2, d_ + ad / 2, steel)
+    # the front tube between the arms' tips (โครงเหล็กกล่อง: the sheet's front edge rests on it)
+    zf = z_hi - (D - 0.08) * tan
+    bx.prism([(D - 0.08, zf - 0.05), (D - 0.03, zf - 0.05 - 0.05 * tan), (D - 0.03, zf - 0.05 * tan), (D - 0.08, zf)],
+             -W / 2 + 0.05, W / 2 - 0.05, steel)
     area = W * D / math.cos(math.radians(CANOPY_PITCH))
     g = bx.group(f"กันสาดหน้าประตู · {W:.2f} × {D:.2f} ม.", "structure", "canopy", "กันสาด", "IfcRoof")
     if g is not None:
