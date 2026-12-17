@@ -270,12 +270,18 @@ class VertexBackend(Backend):
         groups: list[tuple[list, list]] = []   # (exterior, holes)
         group_of: dict[int, int] = {}          # ring index -> group index
         for i, ring in enumerate(rings):
-            px, py = ring[0].x, ring[0].y
+            bi = boxes[i]
+            # A container holds the WHOLE ring, not just its first point: a Thai vowel or tone mark that
+            # overlaps the letter beside it (ซิงก์, ธัมมะวงษ์) is no hole of that letter — taken for one, the
+            # earcut bridged it to a far glyph and drew long white slivers over the text (owner, 17 Dec
+            # «อย่าให้ทับตัวอักษร»). Its box inside the container's box, and a few of its points inside.
+            step = max(1, len(ring) // 6)
+            probe = ring[::step]
             containers = [
                 j for j in range(i)
-                if boxes[j][0] <= px <= boxes[j][2]
-                and boxes[j][1] <= py <= boxes[j][3]
-                and _point_in_ring(ring[0], rings[j])]
+                if boxes[j][0] <= bi[0] and bi[2] <= boxes[j][2]
+                and boxes[j][1] <= bi[1] and bi[3] <= boxes[j][3]
+                and all(_point_in_ring(q, rings[j]) for q in probe)]
             if len(containers) % 2 == 0:
                 group_of[i] = len(groups)
                 groups.append((ring, []))
@@ -285,8 +291,12 @@ class VertexBackend(Backend):
                 owner = containers[-1]
                 while owner not in group_of and containers:
                     containers.pop()
-                    owner = containers[-1] if containers else 0
-                groups[group_of.get(owner, 0)][1].append(ring)
+                    owner = containers[-1] if containers else None
+                if owner is None or owner not in group_of:
+                    group_of[i] = len(groups)            # no exterior holds it: a shape of its own
+                    groups.append((ring, []))
+                else:
+                    groups[group_of[owner]][1].append(ring)
         if self._kind == "T":
             # Legibility metric for the viewport's tiny-text culling: one
             # entry per exterior (a glyph), like the old per-path entry.

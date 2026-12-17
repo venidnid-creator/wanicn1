@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 นายเวนิช ธัมมะวงษ์ (วิศวกรสำรวจ) — WANICNSURVEY
 """อายุการใช้งาน WANICNSURVEY — one year of use from the first start, as
-ReadWanicn2027, but never past 31 Dec 2569 before the first renewal (owner, 17 Dec); after that the programs ask for a renewal code from the
+ReadWanicn2027, but only one month before the first renewal (owner, 17 Dec); after that the programs ask for a renewal code from the
 developer, which opens another year.
 
 The year is kept in the settings folder, a backup copy in the local
@@ -57,10 +57,18 @@ CONTACT_PHONE = "093-5838348"
 CONTACT_LINE = "https://line.me/ti/p/E-p-C9tCEx"
 REG_KEY = r"Software\WANICNSURVEY"
 FIRST_RELEASE = dt.date(2026, 10, 28)  # no WANICNSURVEY existed before this day
-#: Owner, 17 Dec «เวอร์ชั่นที่แล้ว กับ เวอร์ชั่นนี้เป็นต้นไป … อายุ แค่ สิ้นปี 2569 จากนั้น ให้ล๊อคทั้งหมด และผู้ใช้จะ
-#: ใช้ต่อ ให้ขอรหัสมาที่ผม»: an installation that has not been renewed ends on 31 Dec 2569 (2026) at the
-#: latest, whatever day it started; the developer's password for renewal 1 then opens a year as before.
-FIRST_YEAR_END = dt.date(2026, 12, 31)
+#: Owner, 17 Dec «แก้ไข ให้ใช้ 1 เดือนนับจากวันที่ลงโปรแกรม ครับ» (from the new installer on): an installation
+#: that has not been renewed runs one calendar month from its first start (a reinstall or an update does not
+#: start a new month — the start is kept as before); the developer's password for renewal 1 opens a year.
+TRIAL_MONTHS = 1
+
+
+def add_months(d: dt.date, n: int) -> dt.date:
+    """The same day ``n`` months on (the month's last day when it is shorter)."""
+    import calendar
+    y, m = divmod(d.month - 1 + n, 12)
+    y, m = d.year + y, m + 1
+    return dt.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 try:                                   # written by the build (in a package: cad/core, 3d/core)
     from ._wanic_license_key import KEY as _KEY  # type: ignore
@@ -358,7 +366,13 @@ class License:
     def request_n(self) -> int:
         """The renewal number the user asks the developer's password for: the next one in the last 30 days
         (or after the end), this year's one before that (to sign in)."""
-        return self.renewals + (1 if self.days_left <= WARN_DAYS else 0)
+        return self.renewals + (1 if self.renewable else 0)
+
+    @property
+    def renewable(self) -> bool:
+        """The next renewal number opens a year now: the last 30 days (or after the end), or any day of the
+        first month (owner, 17 Dec: the user asks the developer for the password during that month)."""
+        return self.days_left <= WARN_DAYS or (self.renewals == 0 and TRIAL_MONTHS < 12)
 
     def sign_in(self, email: str, pw: str, remember: bool = True) -> str:
         """Sign ``email`` in on this computer with the developer's password: ``"renewed"`` (another year),
@@ -367,7 +381,7 @@ class License:
             return "email"
         e = email_of(email)
         n = self.renewals
-        if self.days_left <= WARN_DAYS and password_ok(self.machine, e, n + 1, pw):
+        if self.renewable and password_ok(self.machine, e, n + 1, pw):
             start = max(self.today, self.until)
             self.data.update(n=n + 1, until=(start + dt.timedelta(days=PERIOD_DAYS)).isoformat())
             result = "renewed"
@@ -392,8 +406,8 @@ class License:
     @property
     def until(self) -> dt.date:
         u = dt.date.fromisoformat(self.data["until"])
-        if self.renewals == 0:                   # not renewed: no later than the end of 2569
-            u = min(u, FIRST_YEAR_END)
+        if self.renewals == 0 and self.start is not None:     # not renewed: one month from the first start
+            u = min(u, add_months(self.start, TRIAL_MONTHS))
         return u
 
     @property
@@ -419,7 +433,7 @@ class License:
         """Another year (from today, or from the old end when it is still ahead) when ``code`` is the
         password the developer gave ``user`` for this computer's number and the next renewal — or, with no
         user, the older renewal code of this installation."""
-        if self.days_left > WARN_DAYS:
+        if not self.renewable:
             return False                     # once a year (owner, 3 Dec «ใช้ได้ปีละ 1 ครั้ง … ให้ขอใหม่ทุกปี»)
         n = int(self.data["n"]) + 1
         if _user(user):

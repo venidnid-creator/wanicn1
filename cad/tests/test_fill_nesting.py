@@ -113,3 +113,37 @@ def test_a_hole_stays_empty_end_to_end(qapp) -> None:
 
     assert covers(2.0, 2.0), "the shape itself is not filled"
     assert not covers(10.0, 10.0), "the hole was filled solid"
+
+
+def test_a_mark_overlapping_its_letter_is_a_shape_not_a_hole() -> None:
+    """Owner, 17 Dec «ช่วยแก้ไข ใน 2D ด้วยครับ อย่าให้ทับตัวอักษร»: a Thai vowel or tone mark that overlaps
+    the letter beside it (ซิงก์, ธัมมะวงษ์ in Tahoma) starts inside that letter but sticks out of it. Taken
+    for a hole of the letter, the earcut cut it away and bridged it to far glyphs — long white slivers over
+    the text. A hole must lie wholly inside its container; anything else is a shape of its own."""
+    from ezdxf.addons.drawing.backend import BkPath2d
+    from ezdxf.addons.drawing.properties import BackendProperties
+
+    from render.backend import VertexBackend
+
+    def ring(pts):
+        return BkPath2d.from_vertices([Vec2(*p) for p in pts], close=True)
+
+    def sq(x, y, s):
+        return [(x, y), (x + s, y), (x + s, y + s), (x, y + s)]
+
+    glyph_o, counter_o = ring(sq(0, 0, 3)), ring(sq(1, 1, 1))           # a far "Ø" with its counter
+    letter, counter = ring(sq(20, 0, 2)), ring(sq(20.5, 0.5, 1))         # the letter and its counter
+    mark = ring([(21.8, 1.8), (23, 1.8), (23, 2.6), (21.8, 2.6)])          # starts in the letter, sticks out
+    b = VertexBackend(0.01)
+    b._kind, b._handle, b._group = "T", "1", 0
+    b.draw_filled_paths([glyph_o, counter_o, letter, counter, mark], BackendProperties())
+    tris = []
+    for bucket in b.buckets.values():
+        tris += bucket.triangles
+    import numpy as np
+    t = np.array(tris).reshape(-1, 3, 2)
+    u, v = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+    area = 0.5 * np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]).sum()
+    assert abs(area - (8.0 + 3.0 + 1.2 * 0.8)) < 1e-6                    # every glyph and the whole mark
+    longest = np.max(np.linalg.norm(t - np.roll(t, 1, 1), axis=2))
+    assert longest <= 3.0 + 1e-6                                          # no bridge between glyphs

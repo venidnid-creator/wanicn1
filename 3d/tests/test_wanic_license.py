@@ -16,7 +16,7 @@ def test_the_three_copies_are_the_same():
 
 
 def test_one_year_from_the_first_start(tmp_path, monkeypatch):
-    monkeypatch.setattr(L, "FIRST_YEAR_END", dt.date(2099, 12, 31))   # the year count itself
+    monkeypatch.setattr(L, "TRIAL_MONTHS", 1200)   # the year count itself
     start = dt.date(2026, 11, 19)
     lic = L.License(tmp_path / "a.json", today=start)
     assert not lic.expired and lic.days_left == 365
@@ -28,7 +28,7 @@ def test_one_year_from_the_first_start(tmp_path, monkeypatch):
 
 def test_a_reinstall_goes_on_counting(tmp_path, monkeypatch):
     """The settings file lost (reinstall / clean-up): the backup keeps the first year."""
-    monkeypatch.setattr(L, "FIRST_YEAR_END", dt.date(2099, 12, 31))   # the year count itself
+    monkeypatch.setattr(L, "TRIAL_MONTHS", 1200)   # the year count itself
     start = dt.date(2026, 1, 1)
     main, bak = tmp_path / "s" / "license.json", tmp_path / "b" / "license-backup.json"
     lic = L.License(main, today=start, backups=[bak], registry=False)
@@ -68,7 +68,7 @@ def test_an_older_installation_counts_from_its_first_day(tmp_path):
 
 
 def test_a_fresh_year_made_by_the_update_is_moved_back(tmp_path, monkeypatch):
-    monkeypatch.setattr(L, "FIRST_YEAR_END", dt.date(2099, 12, 31))   # the year count itself
+    monkeypatch.setattr(L, "TRIAL_MONTHS", 1200)   # the year count itself
     first = dt.date(2026, 11, 2)
     monkeypatch.setattr(L, "_born", lambda f: first)
     path = tmp_path / "a.json"
@@ -139,9 +139,10 @@ def test_a_password_once_a_year_and_a_new_one_every_year(tmp_path):
     assert lic.renew(L.password_for(m, u, 2), u) and lic.renewals == 2 and not lic.expired
 
 
-def test_email_machine_and_password_on_one_computer_only(tmp_path):
+def test_email_machine_and_password_on_one_computer_only(tmp_path, monkeypatch):
     """Owner, 8 Dec «ผู้ใช้แจ้ง e-mail มา และรหัสเครื่อง · พาสเวอร์ผมจะกำหนดให้เอง · ทั้ง 3 จุดต้องใช้ในเครื่องเดียว
     เท่านั้น · โชว์ว่าใครเป็นผู้ใช้ มีช่องผู้ใช้กับพาสเวอร์ และจำด้วย»."""
+    monkeypatch.setattr(L, "TRIAL_MONTHS", 1200)   # the yearly passwords themselves
     start = dt.date(2026, 1, 1)
     f = tmp_path / "a.json"
     lic = L.License(f, today=start + dt.timedelta(days=100))
@@ -192,20 +193,19 @@ def test_the_developers_tool_with_his_own_password():
     assert L.password_ok("WN-1A2B-3C4D", "a@b.co", 1, out)
 
 
-def test_no_installation_runs_past_2569_unrenewed(tmp_path):
-    """Owner, 17 Dec «เวอร์ชั่นที่แล้ว กับ เวอร์ชั่นนี้เป็นต้นไป … อายุ แค่ สิ้นปี 2569 จากนั้น ให้ล๊อคทั้งหมด และผู้ใช้
-    จะใช้ต่อ ให้ขอรหัสมาที่ผม»: whatever day it started, an unrenewed installation stops after 31 Dec 2569;
-    the developer's password for renewal 1 opens a year from then."""
+def test_one_month_from_the_first_start_then_the_developers_password(tmp_path):
+    """Owner, 17 Dec «แก้ไข ให้ใช้ 1 เดือนนับจากวันที่ลงโปรแกรม ครับ»: an unrenewed installation runs one
+    month from its first start, then stops; a reinstall does not start a new month; the developer's password
+    for renewal 1 opens a year."""
     path = tmp_path / "a.json"
-    lic = L.License(path, today=dt.date(2026, 12, 17))
-    assert lic.until == dt.date(2026, 12, 31) and not lic.expired and lic.days_left == 14
-    assert lic.request_n == 1                                     # in the last 30 days: ask for renewal 1
-    stopped = L.License(path, today=dt.date(2027, 1, 1))
-    assert stopped.expired
+    lic = L.License(path, today=dt.date(2026, 12, 18))
+    assert lic.until == dt.date(2027, 1, 18) and not lic.expired and lic.days_left == 31
+    assert lic.request_n == 1                                     # the user may ask for the password now
+    assert not L.License(path, today=dt.date(2027, 1, 18)).expired
+    stopped = L.License(path, today=dt.date(2027, 1, 19))
+    assert stopped.expired and stopped.start == dt.date(2026, 12, 18)   # the same record: no new month
     m, u = stopped.machine, "ผู้ใช้ ทดสอบ"
     assert not stopped.renew("0000-0000-0000", u) and stopped.expired
     assert stopped.renew(L.password_for(m, u, 1), u) and not stopped.expired
-    assert stopped.until == dt.date(2028, 1, 1)                   # a year from the day it was renewed
-    early = L.License(tmp_path / "b.json", today=dt.date(2026, 12, 20))
-    assert early.renew(L.password_for(early.machine, u, 1), u)
-    assert early.until == dt.date(2027, 12, 31)                   # renewed early: a year from the end of 2569
+    assert stopped.until == dt.date(2028, 1, 19)                  # a year from the day it was renewed
+    assert L.add_months(dt.date(2027, 1, 31), 1) == dt.date(2027, 2, 28)
