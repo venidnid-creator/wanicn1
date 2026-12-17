@@ -612,3 +612,19 @@ def test_public_access_lines():
     assert not any("ห้องน้ำสำหรับผู้พิการ" in t for t in lines)       # its door is 0.90, the room 2.00 m wide
     assert any("ไม่มีห้องน้ำสำหรับผู้พิการ" in t for t in G.access_lines(G.house_data("DPT-458")))
     assert G.access_lines(G.house_data("DPT-426")) == []               # a house: not a public building
+
+
+def test_public_ramp_model_and_boq():
+    """ทางลาดผู้ใช้รถเข็นของอาคารสาธารณะ (แบบอารยสถาปัตย์ กรมโยธาฯ แผ่น 12): ลาด 1:12 ถึงพื้นอาคาร กว้าง 1.30 ม.
+    รวมยกขอบ ในโมเดล 3 มิติ และ BOQ เท่ากัน · บ้านไม่มี"""
+    from core import wanic_house_gallery as G, wanic_access as AC, wanic_quantities as Q
+    d = G.house_data("DPT-458")
+    p = AC.plan(d)
+    assert abs(p["length"] - p["rise"] * 12) < 1e-6
+    assert abs(sum(abs(r["x_hi"] - r["x_lo"]) for r in p["runs"]) - p["length"]) < 1e-6
+    for r in p["runs"]:                                  # every run at 1:12
+        assert abs(abs(r["x_hi"] - r["x_lo"]) - (r["z_hi"] - r["z_lo"]) * 12) < 1e-6
+    assert [g.name for g in AC.members(d)][0].startswith("ทางลาดผู้ใช้รถเข็น")
+    lines = [l for l in Q.compute(d)["lines"] if "ทางลาดผู้ใช้รถเข็น" in l["desc"]]
+    assert lines and any(l["unit"] == "ม." for l in lines)
+    assert AC.plan(G.house_data("DPT-426")) is None

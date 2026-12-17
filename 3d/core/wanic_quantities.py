@@ -1489,6 +1489,18 @@ def compute(data, gate: bool = False) -> dict:
         tag_ = f"โรงจอดรถ {CP.layout(data)['cars']} คัน: " if own else ""
         concrete("external", f"{tag_}{CP.RAMP_TEXT}", r_["edge"] * r_["len"] * r_["rise"] / 2,
                  f"{r_['edge']:.2f} × {r_['len']:.2f} × {r_['rise']:.2f} ม. ÷ 2 (ลาด 1 : {CP.RAMP_RUN:g})")
+    # ทางลาดผู้ใช้รถเข็นของอาคารสาธารณะ (owner 17 Dec, แบบอารยสถาปัตย์ของกรมโยธาฯ): the pieces the 3-D draws
+    from core import wanic_access as AC
+    aq = AC.quantities(data)
+    if aq["area"]:
+        concrete("external", AC.TEXT, aq["conc"], "พื้นหนา 0.10 ม. × กว้าง 1.20 ม. ตามความยาวลาด + ยกขอบ 2 ข้าง + ชานพัก")
+        bill.add("external", "ทรายถมใต้ทางลาดและชานพัก บดอัดแน่น", aq["fill"], "ลบ.ม.", waste=20.0,
+                 mat_key="ทรายถม", basis="ความสูงเฉลี่ยใต้พื้น × พื้นที่", ref="ว480 งานดิน")
+        bill.add("external", "ทางลาดผู้ใช้รถเข็น: ผิวพื้นขัดหยาบกันลื่น", aq["area"], "ตร.ม.",
+                 mat_key="กระเบื้องปูพื้นภายนอก (กันลื่น)", basis="พื้นทางลาด + ชานพัก", note="ราคาต่อ ตร.ม.")
+        bill.add("external", f"ทางลาดผู้ใช้รถเข็น: {AC.RAIL_TEXT}", aq["rail"], "ม.", waste=5.0,
+                 mat_key="ราวจับ", basis=f"ราวทุกเส้น 2 ข้าง ตามความยาวลาด + ราวจับยื่นปลาย {AC.RAIL_OVER:.2f} ม.",
+                 note="ราคาต่อเมตร รวมขาตั้ง " + str(aq["posts"]) + " ต้น")
     # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov) — the studs the 3-D and the calculation use
     studs = B.gable_studs(data)
     if studs:

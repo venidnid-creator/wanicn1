@@ -1180,7 +1180,12 @@ def access_lines(data) -> list:
     lift = float((data.get("settings") or {}).get("floor_lift") or 0.0)
     if lift > A["step"] + 1e-9:
         L = lift * A["ramp"]
-        out.append(f"ทางลาดผู้ใช้รถเข็นขึ้นพื้นอาคาร +{lift:.2f} ม.: ความชัน 1:{A['ramp']:g} ยาวอย่างน้อย {L:.2f} ม. "
+        from core import wanic_access as AC
+        p_ = AC.plan(data)
+        made = (f" — สร้างในโมเดลแล้วหน้าอาคาร {len(p_['runs'])} ช่วงลาด" +
+                (f" {len(p_['turns'])} ชานพักกลับตัว" if p_["turns"] else "") +
+                " กว้างสุทธิ 0.90 ม. ยกขอบ 2 ข้าง ราวสเตนเลส (คิดใน BOQ)") if p_ else ""
+        out.append(f"ทางลาดผู้ใช้รถเข็นขึ้นพื้นอาคาร +{lift:.2f} ม.: ความชัน 1:{A['ramp']:g} ยาวอย่างน้อย {L:.2f} ม.{made} "
                    f"ราวจับสองข้างสูง {A['rail_h']:.2f} ม. ø {A['rail_d'][0] * 100:g}–{A['rail_d'][1] * 100:g} ซม. "
                    f"ห่างผนัง ≥ {A['rail_gap'] * 100:g} ซม. {src}")
     floors = data.get("floors") or []

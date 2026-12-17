@@ -7728,6 +7728,11 @@ def build(data, parts=("structure", "roof")):
         groups += cg
         if cg:
             count["carport"] = len(cg)
+        from core import wanic_access as AC                # ทางลาดผู้ใช้รถเข็นของอาคารสาธารณะ (owner, 17 Dec)
+        ag = AC.members(data)
+        groups += ag
+        if ag:
+            count["access"] = len(ag)
         from core import wanic_pool as PL                  # สระว่ายน้ำของพูลวิลล่า (owner, 16 Dec)
         pl_ = PL.members(data)
         groups += pl_
