@@ -83,6 +83,7 @@ DEFAULT_STYLE = "modern"
 
 #: the roofs on the panel (the same keys as the building's roof combo)
 ROOFS = {k: v for k, v in B.ROOF_TYPES.items() if k != "none"}
+ROOFS[B.FLAT_ROOF] = B.FLAT_ROOF_NAME
 
 # ---------------------------------------------------------------------------
 # sample plans (front = y 0, x to the right): rooms per floor (name, x, y, w, d)

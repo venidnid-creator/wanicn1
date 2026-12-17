@@ -1249,6 +1249,9 @@ DEFAULT_FINISH = ("9.30", "", 0.0, True)
 SCREED = {"dry": "9.1", "wet": "9.2"}
 WATERPROOF_TEXT = "กันซึมพื้นห้องน้ำ ซีเมนต์กันซึมชนิดยืดหยุ่น 2 ชั้น (พื้น + ผนังสูง 0.30 ม.)"
 WATERPROOF_UP = 0.30
+#: พื้นหลังคา ค.ส.ล. (ดาดฟ้า): the same flexible cement, over the whole slab (the roof-slab note of the
+#: standard set: «หลังคาดาดฟ้า คสล. ทำระบบกันซึม ลาดเอียง 1:100 สู่ท่อระบายน้ำ»)
+ROOF_WATERPROOF_TEXT = "กันซึมพื้นหลังคา ค.ส.ล. (ดาดฟ้า) ซีเมนต์กันซึมชนิดยืดหยุ่น 2 ชั้น"
 #: tile colours the user picks (ห้องละสี, owner 16 Dec «ให้ผู้ใช้เลือกสีได้»): name → rgb of the 3-D
 FLOOR_COLORS = {
     "ขาว": (0.95, 0.95, 0.93), "ขาวมุก": (0.93, 0.92, 0.88), "ครีม": (0.92, 0.87, 0.76),

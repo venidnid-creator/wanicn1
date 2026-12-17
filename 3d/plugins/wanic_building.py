@@ -5803,7 +5803,7 @@ class BuildingPanel(QWidget):
         rf = QGroupBox("หลังคา")
         rff = QFormLayout(rf)
         self.roof = QComboBox()
-        for k, v in list(B.ROOF_TYPES.items()) + [("none", "ไม่สร้างหลังคา")]:
+        for k, v in list(B.ROOF_TYPES.items()) + [(B.FLAT_ROOF, B.FLAT_ROOF_NAME), ("none", "ไม่สร้างหลังคา")]:
             self.roof.addItem(v, k)
         self.roof.currentIndexChanged.connect(lambda _i: self._nordic_defaults())
         self.roof.currentIndexChanged.connect(lambda _i: self._save_settings())

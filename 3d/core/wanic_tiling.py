@@ -120,7 +120,7 @@ def members(E) -> list:
         return []
     out = []
     H = E["H"]
-    for e in E["slabs"]:
+    for e in B.room_slabs(E):
         rm, k = e["room"], e["floor"]
         fin = CAT.finish_of(rm, None, s)
         x0, y0, x1, y1 = B.room_inner(E, rm, k)
@@ -206,7 +206,7 @@ def quantities(E, default_floor=None, holes=None) -> dict:
     s = E["settings"]
     wt = float(s["wall_t"])
     floor, screed, wp = {}, {}, 0.0
-    for e in E["slabs"]:
+    for e in B.room_slabs(E):
         rm = e["room"]
         fin = CAT.finish_of(rm, default_floor, s)
         a = max(float(rm["w"]) - wt, 0) * max(float(rm["d"]) - wt, 0)

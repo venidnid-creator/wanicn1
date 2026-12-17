@@ -101,3 +101,39 @@ def test_the_owners_apartment_set_a01_is_a_public_building_with_a_door_into_ever
         assert len(lobbies) == 6 and all(any(HG._on_edge(o, h) and abs(o["y"] - h["y"]) < 1e-6 for o in doors)
                                          for h in lobbies)
     assert HG.check(d) == [] and HG.room_law(d) == []
+
+
+def test_an_rc_roof_slab_is_structure_with_the_roof_deck_load_and_its_waterproofing():
+    """17 Dec «เริ่มต่อตามคำแนะนำ» — หลังคาพื้น ค.ส.ล.: the large mosque (DPT-383, +10.00) has the RC slab as its
+    roof, set A01 (GOV-RES-3, +13.30) its steel roof on 0.80 m posts over the slab (A-14). The roof slab is
+    designed for ดาดฟ้า 200 kg/m² (กฎกระทรวง 2566 ข้อ 11), carries no tiles / ceiling / lamps of a room, is
+    waterproofed in the BOQ and shown on the roof beam plan."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_quantities as Q
+    from core import wanic_catalog as CAT
+    d = G.house_data("GOV-RES-3")
+    E = B.elements(d)
+    deck = [e for e in E["slabs"] if e.get("roof_slab")]
+    top = E["floors"][E["n"] - 1]["rooms"]
+    assert len(deck) == len(top) and all(e["floor"] == E["n"] and abs(e["z"] - E["n"] * E["H"]) < 1e-9 for e in deck)
+    assert all(e["room"] is not r for e in deck for r in top)          # own panels: slab loads keyed by id(room)
+    assert not any(e.get("roof_slab") for e in B.room_slabs(E))
+    assert C.room_live({"use": "condo", "ll_floor": 200.0}, deck[0]["room"])[0] == C.LL_ROOF_DECK == 200.0
+    assert C.room_live({"use": "assembly", "ll_floor": 400.0}, deck[0]["room"])[0] == 200.0
+    L = B.roof_lines(d)
+    assert abs(L["z0"] - (E["n"] * E["H"] + 0.80)) < 1e-6
+    assert len(L["deck_post"]) == len(B.nodes(top)) and all(abs(b[2] - a[2] - 0.80) < 1e-9 for a, b in L["deck_post"])
+    assert B.gable_infill(d, L) == []                                   # open under the roof over the slab
+    res = C.analyse(d)
+    sl = [m for m in res["members"] if B.ROOF_SLAB_NAME in m.name]
+    assert len(sl) == len(deck)
+    assert any(m.name.startswith("เสาตอม่อหลังคา") and m.ok for m in res["members"])
+    lines = Q.compute(d)["lines"]
+    wp = [ln for ln in lines if ln["desc"] == CAT.ROOF_WATERPROOF_TEXT]
+    assert wp and abs(wp[0]["qty"] - round(sum(e["room"]["w"] * e["room"]["d"] for e in deck) * 1.05, 2)) < 0.05
+    m = G.house_data("DPT-383")
+    s = B.settings_of(m)
+    assert s["roof"] == B.FLAT_ROOF and s["roof_slab"] and B.roof_lines(m) is None
+    Em = B.elements(m)
+    assert sum(1 for e in Em["slabs"] if e.get("roof_slab")) == len(Em["floors"][-1]["rooms"])

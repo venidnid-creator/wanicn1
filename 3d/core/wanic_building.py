@@ -484,6 +484,9 @@ DEFAULT_LIB = {
             "bot": "2-DB12", "stir": "RB6@0.15"},
     "S1": {"kind": "slab", "t": 0.10, "bars": "RB9@0.20", "ground": 1},
     "S2": {"kind": "slab", "t": 0.10, "bars": "RB9@0.20", "ground": 0},
+    # พื้นหลังคา ค.ส.ล. (17 Dec, DPT-383 / set A01): the slab on the top ring beams — sun and rain on its
+    # face (cover of an outside face, มยผ. 1101-64 ตาราง 13), ดาดฟ้า 200 kg/m² (กฎกระทรวง 2566 ข้อ 11 (7))
+    "SR1": {"kind": "slab", "t": 0.12, "bars": "RB9@0.15", "ground": 0, "exterior": 1, "roof_slab": 1},
     # พื้นสำเร็จรูป (owner, 1 Dec): planks on the beams, a 5 cm topping with a wire mesh 4/6 mm
     # @0.15/0.20 on mortar spacers, «เหล็กหนวดกุ้ง» DB12 @0.20 m along the beams, 1.50 m long
     "PS1": {"kind": "slab", "t": 0.10, "precast": 1, "topping": 0.05, "bars": "RB6@0.20", "ground": 0,
@@ -492,6 +495,8 @@ DEFAULT_LIB = {
 }
 #: ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
 SLAB_SYSTEMS = {"cast": "พื้นหล่อในที่", "precast": "พื้นสำเร็จรูป (ห้องน้ำ/ห้องอาบน้ำหล่อในที่เสมอ)"}
+#: the name the roof slab's panels carry (wanic_calc reads it for the ดาดฟ้า live load)
+ROOF_SLAB_NAME = "พื้นหลังคา ค.ส.ล. (ดาดฟ้า)"
 #: Default mark per role (F, PC, C at a column point; beams per level).
 ROLE_DEFAULT = {"F": "F1", "PC": "PC1", "C": "C1", "GB": "GB1", "B": "B1",
                 "RB": "RB1", "S1": "S1", "S2": "S2"}
@@ -556,6 +561,8 @@ def settings_of(data) -> dict:
         if s["minimal"] == 4:
             s.setdefault("siding", True)
             s.setdefault("canopy", True)
+    if s.get("roof") == FLAT_ROOF:
+        s["roof_slab"] = True                         # หลังคาพื้น ค.ส.ล.: the roof slab is the roof (no frame)
     if s.get("roof") == "shed":
         # เพิงหมาแหงน (owner, 2 Dec «ความลาดเอียงไม่เกิน 10 องศา ล็อคได้เลย»): never steeper than 10°
         s["pitch"] = min(float(s.get("pitch") or 0.0), SHED_MAX_PITCH) or SHED_MAX_PITCH
@@ -979,6 +986,14 @@ def elements(data) -> dict:
                                "floor": k, "z": k * H,
                                "drop": park_drop if park else drop if is_wet(rm) else 0.0,
                                "parking": park})
+    if s.get("roof_slab") and n:
+        # พื้นหลังคา ค.ส.ล.: one panel over every room of the top storey, on the roof beams (level n); a copy
+        # of the room so the calc, the BOQ and the drawings keep it apart from the room's own floor
+        for rm in rooms_of[n - 1]:
+            rr = {k_: v_ for k_, v_ in rm.items() if k_ in ("x", "y", "w", "d")}
+            rr.update(name=ROOF_SLAB_NAME, under=str(rm.get("name", "")))
+            E["slabs"].append({"mark": "SR1" if "SR1" in lib else ROLE_DEFAULT["S2"], "room": rr,
+                               "floor": n, "z": n * H, "drop": 0.0, "parking": False, "roof_slab": True})
     if parks:
         others = [r_ for r_ in rooms_of[0] if not any(r_ is q_ for q_ in parks)]
         for e in E["beams"]:
@@ -1693,6 +1708,10 @@ def _floor_name(k) -> str:
 
 
 #: the roof forms (แบบหลังคา) most built in Thailand
+#: หลังคาพื้น ค.ส.ล. (ดาดฟ้า): no frame at all — the RC roof slab over the top floor is the roof (kept out of
+#: ROOF_TYPES, which are the steel/timber frames)
+FLAT_ROOF = "flat"
+FLAT_ROOF_NAME = "หลังคาพื้น ค.ส.ล. (ดาดฟ้า ไม่มีโครงหลังคา)"
 ROOF_TYPES = {"hip": "ปั้นหยา", "gable": "จั่ว",
               "manila": "มะนิลา (ปั้นหยาผสมจั่ว)", "shed": "เพิงหมาแหงน (ลาดเดียว)",
               "thai": "ทรงไทย (จั่วชัน + ปีกนก)", "double": "จั่วซ้อน (จั่วหน้าลดระดับ)",
@@ -2055,16 +2074,22 @@ def ceiling_z(E, k) -> float:
     top of the roof beams instead (the room is taller; the space above is
     closed by the brick infill and the soffit along the rafters)."""
     lib, H, n = E["lib"], E["H"], E["n"]
-    if k == n - 1 and E["settings"].get("roof") == "shed":
+    if k == n - 1 and E["settings"].get("roof") == "shed" and not E["settings"].get("roof_slab"):
         return (k + 1) * H + 0.009
     key = "RB1" if k == n - 1 else "B1"
     return (k + 1) * H - float(lib[key]["h"])
 
 
+def room_slabs(E) -> list:
+    """The slabs that are rooms' floors — every slab but the RC roof slab (พื้นหลังคา ค.ส.ล.), which is
+    structure only: no tiles, ceiling, skirting, lamps or room tag of its own."""
+    return [e for e in E["slabs"] if not e.get("roof_slab")]
+
+
 def room_inner(E, rm, k):
     """The room's clear rectangle between the plastered wall faces."""
     s, lib = E["settings"], E["lib"]
-    rooms = E["floors"][k]["rooms"]
+    rooms = E["floors"][min(k, len(E["floors"]) - 1)]["rooms"]     # a roof slab lies over the top floor
     x0, y0 = float(rm["x"]), float(rm["y"])
     x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
     half = float(lib["C1"]["b"]) / 2
@@ -2093,12 +2118,14 @@ def ceiling_members(E, data=None):
     G = Grid(E)
     out = []
     lines = None
-    if data is not None and s.get("roof") == "shed":
+    if data is not None and s.get("roof") == "shed" and not s.get("roof_slab"):
         try:
             lines = roof_lines(data)
         except Exception:                               # noqa: BLE001 -- flat as before
             lines = None
     for e in E["slabs"]:
+        if e.get("roof_slab"):                          # the top floor's ceiling hangs from its own slab entry
+            continue
         rm, k = e["room"], e["floor"]
         ct = ceiling_on(E, rm, k)
         if ct == "none":
@@ -2237,7 +2264,7 @@ def trim_members(E):
     s, H = E["settings"], E["H"]
     out = []
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)
-    for e in E["slabs"]:
+    for e in room_slabs(E):
         rm, k = e["room"], e["floor"]
         x0, y0, x1, y1 = room_inner(E, rm, k)
         rname = rm.get("name") or "ห้อง"
@@ -4767,6 +4794,8 @@ def roof_lines(data):
 def _roof_lines_of(data, s, top, nfl):
     """The frame over ``top`` (rooms) standing ``nfl`` storeys up."""
     z0 = nfl * float(s["floor_h"])
+    z_deck, rise_ = z0, roof_raise(s)
+    z0 += rise_                                       # a steel roof on short posts over the RC roof slab
     if s.get("roof_mode") == "bbox":
         fp = footprint(top)
         rects = [fp]
@@ -5028,7 +5057,22 @@ def _roof_lines_of(data, s, top, nfl):
                     seg[i_] = tuple(near)
         out["valley"] = sum(math.dist(a, b) for a, b in out["valleys"]) or \
             RC.valley_length(kept, roofs)
+    if rise_ > 0:
+        # เสาตอม่อหลังคา: a post at every column of the top floor, from the roof slab up to the frame
+        out["deck_post"] = [[(x, y, z_deck), (x, y, z_deck + rise_)] for x, y in cols]
+        out["post"] = list(out["post"]) + [list(p_) for p_ in out["deck_post"]]
     return out
+
+
+def roof_raise(s) -> float:
+    """How far the roof frame stands over the top of the RC roof slab (พื้นหลังคา ค.ส.ล.) on its
+    posts — 0 without a roof slab."""
+    if not s.get("roof_slab"):
+        return 0.0
+    try:
+        return max(float(s.get("roof_raise") or 0.0), 0.0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _crossing(a, b, c, d):
@@ -6362,8 +6406,8 @@ def gable_infill(data, lines=None) -> list:
         return []
     E = elements(data)
     s = E["settings"]
-    if not s.get("walls", True) or not E["n"]:
-        return []
+    if not s.get("walls", True) or not E["n"] or roof_raise(s) > 0:
+        return []                                     # over a roof slab the space under the roof is open
     k = E["n"] - 1
     z0 = E["n"] * E["H"]
     cosp = math.cos(math.radians(float(s["pitch"]))) or 1.0

@@ -872,7 +872,7 @@ def compute(data, gate: bool = False) -> dict:
             int_face += a if wl.get("exterior") else 2 * a
             ext_face += a if wl.get("exterior") else 0.0
         # Wall tiles inside rooms that have them (bathroom, kitchen …).
-        for e in E["slabs"]:
+        for e in B.room_slabs(E):
             rm = e["room"]
             fin = CAT.finish_of(rm)
             if not fin["wall_tile"] or fin["tile_h"] <= 0:
@@ -1060,7 +1060,7 @@ def compute(data, gate: bool = False) -> dict:
     if o["finishes"]:
         wt = float(s["wall_t"])
         ceiling = 0.0
-        for e in E["slabs"]:
+        for e in B.room_slabs(E):
             rm = e["room"]
             if not CAT.finish_of(rm, o["floor_recipe"])["ceiling"]:
                 continue
@@ -1091,12 +1091,16 @@ def compute(data, gate: bool = False) -> dict:
         if tq["waterproof"]:
             bill.add(g, CAT.WATERPROOF_TEXT, tq["waterproof"], "ตร.ม.", waste=5.0, mat_key=CAT.WATERPROOF_TEXT,
                      basis="พื้นห้องน้ำ + ผนังรอบห้องสูง 0.30 ม. ก่อนเทปูนทรายปรับระดับ")
+        deck = sum(float(e["room"]["w"]) * float(e["room"]["d"]) for e in E["slabs"] if e.get("roof_slab"))
+        if deck > 0:
+            bill.add(g, CAT.ROOF_WATERPROOF_TEXT, deck, "ตร.ม.", waste=5.0, mat_key=CAT.ROOF_WATERPROOF_TEXT,
+                     basis="พื้นที่พื้นหลังคา ค.ส.ล. ทั้งแผ่น ลาดเอียง 1:100 สู่ท่อระบายน้ำ")
         # interior ceilings by type (dry rooms / wet rooms), with the
         # frame, wall angle and hangers (ครบชุด) in the material price
         ceil: dict = {}
         cper: dict = {}
         soffit_a = 0.0
-        for e in E["slabs"]:
+        for e in B.room_slabs(E):
             rm, k = e["room"], e["floor"]
             ct = B.ceiling_on(E, rm, k)
             if ct == "none" or not CAT.finish_of(rm, o["floor_recipe"])["ceiling"]:
@@ -1130,7 +1134,7 @@ def compute(data, gate: bool = False) -> dict:
         # skirting / cornice (ปุ่มบัวผนัง)
         # บัวเชิงผนัง by type (each room its own — dragged onto it — or the house's)
         sk_len: dict = {}
-        for e in E["slabs"]:
+        for e in B.room_slabs(E):
             sk = B.room_skirting(s, e["room"])
             if sk and B._has_trim(E, e["room"], "skirting", e["floor"]):
                 sk_len[sk] = sk_len.get(sk, 0.0) + B.trim_length(E, e["room"], e["floor"])
@@ -1143,7 +1147,7 @@ def compute(data, gate: bool = False) -> dict:
         if s.get("cornice"):
             name, lab, _h, _t = B.CORNICE
             L = 0.0
-            for e in E["slabs"]:
+            for e in B.room_slabs(E):
                 if B._has_trim(E, e["room"], "cornice", e["floor"]):
                     x0, y0, x1, y1 = B.room_inner(E, e["room"], e["floor"])
                     L += 2 * ((x1 - x0) + (y1 - y0))

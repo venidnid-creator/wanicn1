@@ -43,7 +43,7 @@ def coffers(E) -> list:
     if not enabled(s) or not s.get("coffer", True):
         return []
     out = []
-    for e in E["slabs"]:
+    for e in B.room_slabs(E):
         rm, k = e["room"], e["floor"]
         if B.ceiling_on(E, rm, k) == "none" or B.is_wet(rm):
             continue

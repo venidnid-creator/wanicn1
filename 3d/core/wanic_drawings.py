@@ -157,7 +157,7 @@ def ceiling_under(E, k) -> float:
     «+3.01» (owner's บ้านญี่ปุ่น 16 Dec); elsewhere the board hangs at the beams' underside, the nominal."""
     from core import wanic_building as B
     z = B.ceiling_z(E, k)
-    if k == E["n"] - 1 and E["settings"].get("roof") == "shed":
+    if k == E["n"] - 1 and E["settings"].get("roof") == "shed" and not E["settings"].get("roof_slab"):
         z -= 0.009
     return z
 
@@ -627,7 +627,7 @@ def finish_codes(E):
     """Floor finishes as พ1, พ2 … with their description."""
     from core import wanic_recipes2569 as RC
     codes: dict = {}
-    for sl in E["slabs"]:
+    for sl in B.room_slabs(E):
         f = CAT.finish_of(sl["room"])
         c = f["floor"]
         if c and c not in codes:
@@ -1197,7 +1197,7 @@ def room_schedule(sh, E, x, y, y_min):
     sh.text((x, y), "ตารางวัสดุผิวห้อง (พ = พื้น · ผ = ผนัง · ฝ = ฝ้าเพดาน — รายละเอียดดูรายการวัสดุ)", 2.6,
             "left", "text", True)
     rows = []
-    for sl in E["slabs"]:
+    for sl in B.room_slabs(E):
         rm = sl["room"]
         pc, wc, cc = room_codes(E, rm, fcodes).split()
         lv = f"±{sl['z']:.2f}" if sl["z"] == 0 else f"+{sl['z']:.2f}"
@@ -2842,7 +2842,7 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
         rect(*r_, fill=0.70)
     # rooms crossed: name, the doors / windows on the far wall, the ceiling
     _out_tags = {}                                   # floor → tags already put outside on a leader
-    for sl in E["slabs"]:
+    for sl in B.room_slabs(E):
         rm, kf = sl["room"], sl["floor"]
         lo, hi = (rm["x"], rm["x"] + rm["w"]) if axis == "x" else (rm["y"], rm["y"] + rm["d"])
         if not (lo < at < hi):
@@ -3600,7 +3600,8 @@ def s_beams(sh, E, lvl):
         sh.line(v(x0, y1), v(x1, y0), "struct", 0.15)
         c = v((x0 + x1) / 2, (y0 + y1) / 2)
         sh.text((c[0], c[1] + 1.2), word, 2.4, "center", "struct")
-    if lvl < E["n"]:
+    deck = lvl == E["n"] and any(s_.get("roof_slab") for s_ in E["slabs"])
+    if lvl < E["n"] or deck:                                    # (the RC roof slab: its panels as a floor's)
         for sl in (s for s in E["slabs"] if s["floor"] == lvl):
             rm = sl["room"]
             a = v(rm["x"], rm["y"])
@@ -3630,7 +3631,8 @@ def s_beams(sh, E, lvl):
             crossed(rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"], "โล่ง")
     x0_, y0_, x1_, y1_ = drawing_area()
     name = "แปลนคานคอดิน และพื้นชั้น 1" if lvl == 0 else \
-        "แปลนคานหลังคา" if lvl == E["n"] else f"แปลนคาน และพื้นชั้น {lvl + 1}"
+        ("แปลนคานหลังคา และพื้นหลังคา ค.ส.ล." if deck else "แปลนคานหลังคา") if lvl == E["n"] else \
+        f"แปลนคาน และพื้นชั้น {lvl + 1}"
     from core import wanic_std_sheets as STD
     STD.caption_marks(sh, ((x0_ + x1_) / 2 - 50, y0_ + 14), name, f"1:{sc}", None, None, 100.0)
     sh.text(((x0_ + x1_) / 2 - 50, y0_ + 3.5), f"ระดับหลังคานทั่วไป {z0:+.2f} ม. (เว้นแต่ระบุ)", 2.4, "left")
@@ -4198,7 +4200,7 @@ def build_set(data, info=None,
     info.setdefault("fence", FE.fence_of(data))
     L = B.roof_lines(data)
     info.setdefault("roof_rects", (L or {}).get("rects") or [])
-    area = sum(sl["room"]["w"] * sl["room"]["d"] for sl in E["slabs"])
+    area = sum(sl["room"]["w"] * sl["room"]["d"] for sl in B.room_slabs(E))
     info.setdefault("summary", [
         f"จำนวน {E['n']} ชั้น ความสูงชั้น {E['H']:.2f} ม.",
         f"พื้นที่ใช้สอยรวมประมาณ {area:,.2f} ตร.ม.",

@@ -86,7 +86,7 @@ def plan(data, E=None) -> list:
     E = E or B.elements(data)
     s = E["settings"]
     out = []
-    for e in E["slabs"]:
+    for e in B.room_slabs(E):
         rm, k = e["room"], e["floor"]
         kind = room_kind(rm)
         w, d = float(rm["w"]), float(rm["d"])

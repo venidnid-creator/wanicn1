@@ -192,6 +192,8 @@ def room_live(b_, rm) -> tuple:
     base = float((b_ or {}).get("ll_floor", 200.0) or 200.0)
     name = str((rm or {}).get("name", "") or "").lower()
     use = str((b_ or {}).get("use") or "house")
+    if (rm or {}).get("name") == B.ROOF_SLAB_NAME:          # ข้อ 11 (7): ดาดฟ้า 200, whatever the rooms under it
+        return LL_ROOF_DECK, f"ดาดฟ้า {LL_ROOF_DECK:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11)"
     for keys, by_use, dflt in ROOM_LIVE:
         if any(k.lower() in name for k in keys):
             ll = by_use.get(use, dflt)
@@ -214,6 +216,7 @@ def reduces_live(b_) -> bool:
 
 #: also กฎกระทรวง 2566 ข้อ 11: หลังคา 50 · กันสาดคอนกรีต 100 · ดาดฟ้า 200 kg/m²
 LL_CANOPY = 100.0
+LL_ROOF_DECK = 200.0
 
 #: ตัวคูณลดกำลัง φ — กฎกระทรวง 2566 ข้อ 8: (with the construction standard and
 #: the material quality control named, without)
@@ -1878,6 +1881,7 @@ LOAD_PATH = [
     ("ตะเฆ่ราง", "จันทันพับสองลาด", "อกไก่ / อเส"),
     ("อกไก่", "จันทันทั้งสองลาด", "ดั้ง"),
     ("ดั้ง", "อกไก่", "ขื่อ / คานรับดั้ง (ลาดเดียว: ผนังสูง)"),
+    ("เสาตอม่อหลังคา", "โครงหลังคาเหล็ก (อเส จันทัน)", "พื้นหลังคา ค.ส.ล. / หัวเสา"),
     ("ตุ๊กตา", "จันทัน", "ขื่อ / คานภายใน"),
     ("ค้ำยัน", "จันทัน", "ขื่อ ที่โคนดั้ง"),
     ("คานรับดั้ง", "ดั้ง", "ขื่อ"),
@@ -2004,6 +2008,52 @@ def _wall_plate(s, b_, out, rooms, chain, cosp, shed):
     out[-1].strength = r_m
 
 
+def _deck_posts(b_, out, s, rooms, q_plan, ov):
+    """เสาตอม่อหลังคา: the steel roof over an RC roof slab stands on a short post at every column — the
+    worst post carries the roof over a quarter of each room at its corner (the overhang added at the
+    outside), checked as a pin-ended column (AISC ASD, KL/r ≤ 200)."""
+    h = B.roof_raise(s)
+    if h <= 0 or not rooms:
+        return
+    lab = s.get("deck_post") or s.get("post") or "C 100×50×20×2.3"
+    sec = section(lab)
+    x0 = min(r["x"] for r in rooms)
+    x1 = max(r["x"] + r["w"] for r in rooms)
+    y0 = min(r["y"] for r in rooms)
+    y1 = max(r["y"] + r["d"] for r in rooms)
+    worst, at = 0.0, None
+    for x, y in B.nodes(rooms):
+        a = 0.0
+        for r in rooms:
+            if abs(r["x"] - x) < 1e-6 or abs(r["x"] + r["w"] - x) < 1e-6:
+                if abs(r["y"] - y) < 1e-6 or abs(r["y"] + r["d"] - y) < 1e-6:
+                    wx = r["w"] / 2 + (ov if abs(x - x0) < 1e-6 or abs(x - x1) < 1e-6 else 0.0)
+                    wy = r["d"] / 2 + (ov if abs(y - y0) < 1e-6 or abs(y - y1) < 1e-6 else 0.0)
+                    a += wx * wy
+        if a > worst:
+            worst, at = a, (x, y)
+    if at is None:
+        return
+    E = b_["e_steel"]
+    P = q_plan * worst + sec["kg_m"] * h
+    r_min = math.sqrt(sec.get("Iy", sec["I"]) / sec["A"]) * 100 if sec["A"] else 1.0
+    KLr = h * 100 / max(r_min, 1e-3)
+    if sec["timber"]:
+        Fa = b_["fb_timber"] * 0.6
+    else:
+        a_ = aisc_b4(sec.get("label", ""), b_["fy_steel"], E)
+        Fa = _aisc_fa(KLr, b_["fy_steel"], E) * (a_["Q"] if a_ else 1.0)
+    cap = Fa * sec["A"] * 1e4
+    r = P / cap if cap else 9.9
+    if KLr > 200:
+        r = max(r, KLr / 200)
+    out.append(Member("roof", f"เสาตอม่อหลังคา {lab}",
+                      f"P = q {q_plan:,.0f} กก./ตร.ม. × พื้นที่รับ {worst:.2f} ตร.ม. + น้ำหนักตัวเอง = {P:,.0f} กก. · "
+                      f"สูง {h:.2f} ม. เหนือพื้นหลังคา ค.ส.ล. (เสาที่ ({at[0]:.2f}, {at[1]:.2f}))",
+                      f"Pa = Fa·A = {cap:,.0f} กก. · KL/r = {KLr:.0f} (≤ 200)", r,
+                      "Fa ตาม AISC ASD · ปลายหมุนทั้งสองด้าน (K = 1)", qty=P, qty_unit="กก."))
+
+
 def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, truss, nd, area_only=False):
     """QuickDesign's roof list, the rest of it: the roof's sloping area, the hip rafters (ตะเฆ่สัน) of a
     hipped roof, the valley rafters (ตะเฆ่ราง) where two roofs meet in an L, and the king posts (ดั้ง)
@@ -2015,6 +2065,7 @@ def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, tru
     y0 = min(r["y"] for r in rooms)
     y1 = max(r["y"] + r["d"] for r in rooms)
     ov = float(s.get("overhang", 0.6) or 0.0)
+    _deck_posts(b_, out, s, rooms, q_plan, ov)
     plan = sum(float(r["w"]) * float(r["d"]) for r in rooms)
     box = (x1 - x0) * (y1 - y0)
     # the outline's perimeter (a rectangle or an L) × the eaves + the corners
