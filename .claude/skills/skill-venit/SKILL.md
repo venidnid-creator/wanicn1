@@ -92,6 +92,7 @@ Reference files (read the one you need):
    with `-n 2` — not a hand-picked subset. Add every new test file to that list.
 2. Long text in book tables or sheet tables must fit with the **Windows** font (wider than the container's):
    `Book.table` wraps a cell at « · » (`_split2`); sheet tables: one item per row.
+   `Book.fit` re-measures at the drawn size (17 Dec: proportional shrinking overflowed on Windows).
 3. Dispatch `release=false` with the version `YYYY.MM.DD.N`; wait for the run with a background until-loop.
 
 ### Publishing a version (only on «อนุมัติเผยแพร่ …»)

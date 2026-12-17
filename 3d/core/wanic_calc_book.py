@@ -161,8 +161,8 @@ class Book:
         from PySide6.QtGui import QFontMetricsF
         if " · " not in t:
             return None
-        need = QFontMetricsF(_font(px * self.mm)).horizontalAdvance(t)
-        if need <= w * self.mm / least:
+        # measured at the smallest size one line may take (whole, hinted pixels — not in proportion)
+        if QFontMetricsF(_font(px * least * self.mm)).horizontalAdvance(t) <= w * self.mm * 0.95:
             return None
         parts = t.split(" · ")
         best = min(range(1, len(parts)), key=lambda i: abs(len(" · ".join(parts[:i])) - len(t) / 2))
@@ -192,7 +192,16 @@ class Book:
         from PySide6.QtGui import QFontMetricsF
         need = QFontMetricsF(_font(px * self.mm)).horizontalAdvance(t)
         room = w * self.mm
-        return px if need <= room or need <= 0 else max(px * least, px * room / need * 0.98)
+        if need <= room or need <= 0:
+            return px
+        out = max(px * least, px * room / need * 0.98)
+        # the font is set in whole pixels and hinted (wider than in proportion at small sizes on Windows, 17 Dec
+        # run 50008747989): measured again at the size it is drawn, smaller until it fits
+        for _k in range(12):
+            if out <= px * least or QFontMetricsF(_font(out * self.mm)).horizontalAdvance(t) <= room * 0.95:
+                break
+            out = max(px * least, out * 0.94)
+        return out
 
     def plain(self, x, y, w, lines, ok=True, px=5.3) -> float:
         """«อธิบายง่าย»: a tinted box with the load that acts and the load
@@ -1350,7 +1359,7 @@ def list_page(bk: Book, title: str, tag: str, members):
                      else (f"ใช้กำลังไป {m.ratio * 100:,.0f} % · ไม่ผ่าน", RED)))
     y = 34
     for chunk in range(0, len(rows), 30):
-        y = bk.table(10, y, [70, 62, 52, 80, 66, 16, 38], rows[chunk:chunk + 30], 7.0, left=True)
+        y = bk.table(10, y, [84, 56, 48, 76, 64, 16, 40], rows[chunk:chunk + 30], 7.0, left=True)
         if chunk + 30 < len(rows):
             bk.page(title, tag)
             y = 34
