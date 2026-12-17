@@ -694,3 +694,14 @@ def test_every_house_is_painted_like_its_picture_and_billed_by_colour():
     assert any(f"ภายนอก สี{sc['wall_name']}" in t for t in lines)
     assert any(f"แถบสีฐานผนัง สี{sc['accent_name']}" in t for t in lines)
     assert any(f"ภายใน สี{sc['inside_name']}" in t for t in lines)
+
+
+def test_no_brick_wall_in_the_roof_space_along_a_ridge():
+    """Owner, 17 Dec «ยังมีวัสดุ ที่เกินมา ช่วยแก้ไขด้วยครับ ทุกหลัง»: an inside wall 0.11 m off the ridge of a
+    hip roof was taken for a step between two roofs and closed up to the rafters (brick and steel posts in the
+    roof space). Only a real step closes an inside wall."""
+    from core import wanic_building as B
+    d = G.house_data("WANICNSURVEY-POOL3-1-011")
+    assert not [i for i in B.gable_infill(d) if not i["wall"].get("exterior")]
+    _g, count = B.roof_members(d)
+    assert not count.get("infill") and not count.get("band")

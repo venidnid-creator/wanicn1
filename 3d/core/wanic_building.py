@@ -6823,6 +6823,12 @@ def gable_infill(data, lines=None) -> list:
             za, zb = 2 * zs[1] - zs[0], 2 * zs[2] - zs[3]
             if abs(za - zb) < 0.15:
                 continue
+            # … and a step has one side well below the roof right over the wall: a wall just off a ridge
+            # (the far points on the other slope) is no step (owner, 17 Dec «ยังมีวัสดุ ที่เกินมา» — a brick
+            # wall and its posts stood in the roof space along the ridge of a hip roof)
+            zc = skin_z(mx, my, lines["skin"])
+            if zc is not None and min(za, zb) > zc - 0.10:
+                continue
         off = wall_offset(E, wl)
         ox, oy = wl.get("out") or (0.0, 0.0)
         c0 = (p0[0] + ox * off, p0[1] + oy * off)
