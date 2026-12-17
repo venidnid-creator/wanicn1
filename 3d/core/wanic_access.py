@@ -88,7 +88,8 @@ def plan(data) -> dict | None:
     up = -1 if right >= left else +1                # rising toward the landing: −x when it lies to the right
     avail = max(right, left)
     runs, turns = [], []
-    if avail < MIN_RUN:                             # a short front: one straight run out from the landing
+    if avail < MIN_RUN or (L > avail and avail - BAND < MIN_RUN):
+        # a short front (or one with no room for a run and its turning landing): one straight run out
         runs.append({"x_lo": lx0, "x_hi": lx1, "y0": -BAND - L, "y1": -BAND, "z_lo": 0.0, "z_hi": rise,
                      "up": 0, "out": True})
         return {"rise": rise, "length": L, "landing": (lx0, lx1, -BAND, 0.0), "runs": runs, "turns": turns}

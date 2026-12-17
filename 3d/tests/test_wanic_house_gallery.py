@@ -628,3 +628,18 @@ def test_public_ramp_model_and_boq():
     lines = [l for l in Q.compute(d)["lines"] if "ทางลาดผู้ใช้รถเข็น" in l["desc"]]
     assert lines and any(l["unit"] == "ม." for l in lines)
     assert AC.plan(G.house_data("DPT-426")) is None
+
+
+def test_a_ramp_never_breaks_into_stubs_on_a_short_front():
+    """Review 17 Dec: a front long enough for one run but not for a run and its turning landing (the
+    crematorium DPT-390, front 6 m, rise 2.50 m) gave 42 stubs of 0.7 m and 41 landings — it is one straight
+    run out from the door's landing instead; on every public design each run of a turning ramp is ≥ 2 m
+    (the last one may be shorter) and the runs add up to rise × 12."""
+    from core import wanic_access as AC, wanic_house_gallery as HG
+    p = AC.plan(HG.house_data("DPT-390"))
+    assert len(p["runs"]) == 1 and p["runs"][0].get("out") and not p["turns"]
+    for code in ("DPT-390", "DPT-383", "DPT-380", "GOV-RES-3", "DPT-391", "DPT-458"):
+        p = AC.plan(HG.house_data(code))
+        lens = [AC._run_len(r) for r in p["runs"]]
+        assert abs(sum(lens) - p["rise"] * AC.SLOPE) < 0.05
+        assert all(L >= AC.MIN_RUN - 1e-6 for L in lens[:-1]) and len(p["turns"]) == len(lens) - 1
