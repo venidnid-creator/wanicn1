@@ -65,6 +65,28 @@ def beam_lines(E) -> list:
                 out.append({"level": lvl, "dir": d, "at": at, "spans": run, "z": run[0][3]})
                 run = [s]
         out.append({"level": lvl, "dir": d, "at": at, "spans": run, "z": run[0][3]})
+    # columns on the drawing's grid (settings.column_grid): one span across a joint with no column that this
+    # line carries (as the calc book's continuous beam); each support says what holds it — a column, or the
+    # beam this one rests on (คานซอย)
+    carry = {(int(lv), round(p[0], 3), round(p[1], 3)): (ax, round(c, 3))
+             for (lv, p), (ax, c) in (E.get("carry") or {}).items()}
+    cols = {(round(c["x"], 3), round(c["y"], 3)) for c in E["columns"]} | \
+        {(round(c["x"], 3), round(c["y"], 3)) for c in E.get("stumps") or []}
+    for ln in out:
+        def pt(v, ln=ln):
+            return (round(v, 3), round(ln["at"], 3)) if ln["dir"] == "x" else (round(ln["at"], 3), round(v, 3))
+        if carry:
+            merged = [ln["spans"][0]]
+            for sp in ln["spans"][1:]:
+                a0, b0, m0, z0 = merged[-1]
+                p = pt(b0)
+                if sp[2] == m0 and p not in cols and carry.get((int(ln["level"]),) + p) == (ln["dir"], round(ln["at"], 3)):
+                    merged[-1] = (a0, sp[1], m0, z0)
+                else:
+                    merged.append(sp)
+            ln["spans"] = merged
+        pts = [ln["spans"][0][0]] + [s_[1] for s_ in ln["spans"]]
+        ln["supports"] = ["col" if (not carry or pt(v) in cols) else "beam" for v in pts]
     return out
 
 
@@ -133,6 +155,11 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
             sh.circle((px, ytopbeam + 15.5), 2.6, "grid", 0.25)
             sh.text((px, ytopbeam + 14.6), names[i], 2.2, "center", "grid")
         cb = 0.2 * k
+        if (ln.get("supports") or ["col"] * len(pts))[i] == "beam":
+            # on the beam that carries it (คานซอย): that beam's section, dashed, no column under it
+            sh.rect(px - cb / 2, yb - 0.5, px + cb / 2, ytopbeam, "struct", 0.25, True)
+            sh.text((px, yb - 9.0), "วางบนคาน", 1.5, "center", "struct")
+            continue
         sh.rect(px - cb / 2, yb - 5, px + cb / 2, yb, "struct", 0.3)
         sh.rect(px - cb / 2, ytopbeam, px + cb / 2, ytopbeam + 4, "struct", 0.3, True)
     for (a, b_, m, _z) in spans:

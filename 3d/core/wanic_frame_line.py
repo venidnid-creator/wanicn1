@@ -84,6 +84,8 @@ def model(data, res=None) -> list:
     nlev = max(int(c["floor"]) for c in cols) + 1
     winds = _winds(data)
     base_cols = [c for c in cols if int(c["floor"]) == 0]
+    carry = {(int(lv), round(p[0], 3), round(p[1], 3)): (ax_, round(c_, 3))
+             for (lv, p), (ax_, c_) in (E_.get("carry") or {}).items()}
     out = []
     for d_, ax in (("X", 0), ("Y", 1)):
         lines = sorted({round((c["x"], c["y"])[1 - ax], 3) for c in cols})
@@ -174,6 +176,19 @@ def model(data, res=None) -> list:
                                 m.setdefault("extra", []).append((at - xa, R[0], R[1]))
                                 break
             fixed = {i for (p_, lev), i in idx.items() if lev == 0}
+            # columns on the drawing's grid (settings.column_grid): a joint of this line with no column under
+            # it, where the line rests on a beam across it (คานซอยวางบนคาน), is held up by that beam — a roller
+            # (vertical only); a joint the line itself carries runs on as one beam
+            colpos = {(round((c["x"], c["y"])[ax], 3), int(c["floor"]) + 1) for c in on} | \
+                {(round((c["x"], c["y"])[ax], 3), int(c["floor"])) for c in on}
+            rollers = set()
+            for (p_, lev), i in idx.items():
+                if lev == 0 or (p_, lev) in colpos:
+                    continue
+                pt = (p_, ln) if ax == 0 else (ln, p_)
+                car = carry.get((lev, round(pt[0], 3), round(pt[1], 3)))
+                if car and car != (axis, round(ln, 3)):
+                    rollers.add(i)
             share = sum(1 for c in on if int(c["floor"]) == 0) / n_tot
             # the floor spreads the level's wind over the column heads of the line (a rigid diaphragm)
             heads = {}
@@ -187,7 +202,7 @@ def model(data, res=None) -> list:
                     for k_ in ks:
                         wind[k_] = wind.get(k_, 0.0) + F[lev - 1] * share / len(ks)
             loads = {k_: v for k_, v in loads.items() if k_ not in fixed}
-            out.append({"dir": d_, "line": ln, "nodes": nodes, "members": mem, "fixed": fixed,
+            out.append({"dir": d_, "line": ln, "nodes": nodes, "members": mem, "fixed": fixed, "rollers": rollers,
                         "wind": wind, "joint_loads": loads, "share": share,
                         "name": f"แนว{'แกน X' if d_ == 'X' else 'แกน Y'} {'y' if d_ == 'X' else 'x'} = {ln:.2f} ม."})
     return out
@@ -239,7 +254,8 @@ def solve(fr: dict, dl: float, ll: float, wl: float) -> dict:
         Fv[3 * node_ + 1] -= dl * d + ll * l_
     for node_, H_ in fr["wind"].items():
         Fv[3 * node_] += wl * H_
-    free = [d for d in range(3 * n) if d // 3 not in fr["fixed"]]
+    rol = fr.get("rollers") or set()
+    free = [d for d in range(3 * n) if d // 3 not in fr["fixed"] and not (d % 3 == 1 and d // 3 in rol)]
     U = np.zeros(3 * n)
     U[free] = np.linalg.solve(K[np.ix_(free, free)], Fv[free])
     out = []

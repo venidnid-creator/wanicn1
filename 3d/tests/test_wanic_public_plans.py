@@ -191,3 +191,41 @@ def test_a_grid_line_across_rooms_gets_its_beam_and_the_roof_slab_loads_the_roof
     without = sum(P for _k, P in C.analyse(flat)["columns"])
     deck = 27.5 * 9.3
     assert with_slab - without > deck * (0.12 * 2400 + 200) * 1.2     # slab + ดาดฟ้า 200 kg/m², factored
+
+
+def test_the_beam_details_and_the_grid_frames_follow_the_grid_columns_and_the_secondary_beams():
+    """17 Dec «ทำต่อ»: with the columns on the drawing's grid the beam detail sheets show a support stub only
+    where a column stands; a secondary beam's end that rests on a beam is drawn «วางบนคาน», and a line runs on
+    as one span through a joint it carries (as the calc book); the grid-line frames hold such a joint on a
+    roller (the carrying beam), not on a column."""
+    from core import wanic_building as B
+    from core import wanic_struct_sheets as S
+    from core import wanic_frame_line as F
+    from core import wanic_drawings as D
+    d = G.house_data("GOV-RES-3")
+    E = B.elements(d)
+    cols = {(round(c["x"], 3), round(c["y"], 3)) for c in E["columns"]}
+    lines = S.beam_lines(E)
+    beam_ends = col_ends = 0
+    for ln in lines:
+        pts = [ln["spans"][0][0]] + [s[1] for s in ln["spans"]]
+        assert len(ln["supports"]) == len(pts)
+        for v, kind in zip(pts, ln["supports"]):
+            p = (round(v, 3), round(ln["at"], 3)) if ln["dir"] == "x" else (round(ln["at"], 3), round(v, 3))
+            assert (kind == "col") == (p in cols or p in {(round(c["x"], 3), round(c["y"], 3)) for c in E["stumps"]})
+            beam_ends += kind == "beam"
+            col_ends += kind == "col"
+    assert beam_ends > 0 and col_ends > 0
+    sh = D.Sheet("S-1", "รายละเอียดคาน", "1:30", "S")
+    for chunk in S.beam_sheets(E):
+        S.s_beam_details(sh, E, chunk)
+    assert any("วางบนคาน" in str(it) for it in sh.items)
+    # a frame line whose beam rests mid-way on a cross beam gets a roller there
+    fr = {"nodes": [(0.0, 0.0), (0.0, 3.0), (4.0, 3.0), (8.0, 3.0), (8.0, 0.0)],
+          "members": [], "fixed": {0, 4}, "rollers": set(), "wind": {}, "joint_loads": {2: [1000.0, 0.0]}}
+    for i, j, kind in ((0, 1, "column"), (1, 2, "beam"), (2, 3, "beam"), (4, 3, "column")):
+        fr["members"].append({"i": i, "j": j, "kind": kind, "E": 2.3e9, "A": 0.06, "I": 4.5e-4, "spans": []})
+    free_ = F.solve(fr, 1.0, 0.0, 0.0)["disp"][2][1]
+    fr["rollers"] = {2}
+    held = F.solve(fr, 1.0, 0.0, 0.0)["disp"][2][1]
+    assert free_ < -1e-5 and abs(held) < 1e-12
