@@ -2022,7 +2022,18 @@ def _deck_posts(b_, out, s, rooms, q_plan, ov):
     y0 = min(r["y"] for r in rooms)
     y1 = max(r["y"] + r["d"] for r in rooms)
     worst, at = 0.0, None
-    for x, y in B.nodes(rooms):
+    g_ = B.grid_of(s)
+    if g_:
+        # on the column grid: each post takes half the bay either side (the overhang at the outside)
+        gx = [v for v in g_[0] if x0 - 1e-6 <= v <= x1 + 1e-6]
+        gy = [v for v in g_[1] if y0 - 1e-6 <= v <= y1 + 1e-6]
+        for i, x in enumerate(gx):
+            wx = ((x - gx[i - 1]) / 2 if i else ov) + ((gx[i + 1] - x) / 2 if i + 1 < len(gx) else ov)
+            for j, y in enumerate(gy):
+                wy = ((y - gy[j - 1]) / 2 if j else ov) + ((gy[j + 1] - y) / 2 if j + 1 < len(gy) else ov)
+                if wx * wy > worst:
+                    worst, at = wx * wy, (x, y)
+    for x, y in ([] if g_ else B.nodes(rooms)):
         a = 0.0
         for r in rooms:
             if abs(r["x"] - x) < 1e-6 or abs(r["x"] + r["w"] - x) < 1e-6:
@@ -2642,6 +2653,135 @@ def analyse(data) -> dict:
     return res
 
 
+def _run_points(segs, axis, c):
+    """The run's support points (every span end) as rounded (x, y)."""
+    out = []
+    for e in segs:
+        for p in (e["p0"], e["p1"]):
+            k_ = (round(p[0], 3), round(p[1], 3))
+            if k_ not in out:
+                out.append(k_)
+    return out
+
+
+def _order_carried(runs, carry, col_nodes):
+    """The beam runs with every secondary beam before the beam line that carries it (a loop: as they were)."""
+    def info(item):
+        key, segs = item
+        level, _mark, axis, c = key
+        lo = min(min(e["p0"][0 if axis == "x" else 1], e["p1"][0 if axis == "x" else 1]) for e in segs)
+        hi = max(max(e["p0"][0 if axis == "x" else 1], e["p1"][0 if axis == "x" else 1]) for e in segs)
+        return level, axis, round(c, 3), lo, hi
+    infos = [info(it) for it in runs]
+    deps = []
+    for i, (key, segs) in enumerate(runs):
+        level, axis, c, _lo, _hi = infos[i]
+        need = set()
+        for p in _run_points(segs, axis, c):
+            car = carry.get((level, p)) if p not in col_nodes else None
+            if car is None or car == (axis, c):
+                continue
+            v = p[0] if car[0] == "x" else p[1]
+            for j, (lv2, ax2, c2, lo2, hi2) in enumerate(infos):
+                if j != i and lv2 == level and (ax2, c2) == car and lo2 - 1e-6 <= v <= hi2 + 1e-6:
+                    need.add(j)
+        deps.append(need)
+    # a run is solved once every run resting on it is (its reactions are its point loads)
+    resting = [set() for _ in runs]
+    for i, need in enumerate(deps):
+        for j in need:
+            resting[j].add(i)
+    done, order = set(), []
+    while len(order) < len(runs):
+        ready = [i for i in range(len(runs)) if i not in done and resting[i] <= done]
+        if not ready:
+            order += [i for i in range(len(runs)) if i not in done]
+            break
+        for i in ready:
+            done.add(i)
+            order.append(i)
+    return [runs[i] for i in order]
+
+
+def _merge_free_joints(segs, spans, axis, c, level, carry, col_nodes):
+    """One span across every joint of the run with no column under it that this line carries (a column taken
+    off the grid): the loads of the pieces kept where they were."""
+    if len(spans) < 2:
+        return segs, spans
+    groups, cur = [], [0]
+    for j in range(len(spans) - 1):
+        e = segs[j]
+        v = max(e["p0"][0 if axis == "x" else 1], e["p1"][0 if axis == "x" else 1])
+        p = ((round(v, 3), round(c, 3)) if axis == "x" else (round(c, 3), round(v, 3)))
+        joint_free = p not in col_nodes and carry.get((level, p)) == (axis, round(c, 3)) \
+            and not spans[j].cant and not spans[j + 1].cant
+        if joint_free:
+            cur.append(j + 1)
+        else:
+            groups.append(cur)
+            cur = [j + 1]
+    groups.append(cur)
+    if all(len(g) == 1 for g in groups):
+        return segs, spans
+    new_segs, new_spans = [], []
+    for g in groups:
+        if len(g) == 1:
+            new_segs.append(segs[g[0]])
+            new_spans.append(spans[g[0]])
+            continue
+        parts = [spans[i] for i in g]
+        Ltot = sum(sp.L for sp in parts)
+        same = all(abs(sp.w - parts[0].w) < 1e-6 and abs(sp.wd - parts[0].wd) < 1e-6
+                   and abs(sp.wl - parts[0].wl) < 1e-6 for sp in parts)
+        same_v = all(abs(getattr(sp, "dv", 0.0) - getattr(parts[0], "dv", 0.0)) < 1e-6 and
+                     abs(getattr(sp, "dv_d", 0.0) - getattr(parts[0], "dv_d", 0.0)) < 1e-6 for sp in parts)
+        m = Span(Ltot, parts[0].w if same else 0.0, wd=parts[0].wd if same else 0.0,
+                 wl=parts[0].wl if same else 0.0)
+        m.dv = getattr(parts[0], "dv", 0.0) if same_v else 0.0
+        m.dv_d = getattr(parts[0], "dv_d", 0.0) if same_v else 0.0
+        m.dv_l = getattr(parts[0], "dv_l", 0.0) if same_v else 0.0
+        m.dvU, m.dvU_d, m.dvU_l = [], [], []
+        src: dict = {}
+        o = 0.0
+        for sp in parts:
+            if not same:
+                if sp.w:
+                    m.U.append((o, o + sp.L, sp.w))
+                if sp.wd:
+                    m.Ud.append((o, o + sp.L, sp.wd))
+                if sp.wl:
+                    m.Ul.append((o, o + sp.L, sp.wl))
+            if not same_v:
+                if getattr(sp, "dv", 0.0):
+                    m.dvU.append((o, o + sp.L, sp.dv))
+                if getattr(sp, "dv_d", 0.0):
+                    m.dvU_d.append((o, o + sp.L, sp.dv_d))
+                if getattr(sp, "dv_l", 0.0):
+                    m.dvU_l.append((o, o + sp.L, sp.dv_l))
+            for lst_new, lst in ((m.P, sp.P), (m.Pd, sp.Pd), (m.Pl, sp.Pl)):
+                lst_new += [(o + a, P) for a, P in lst]
+            for lst_new, lst in ((m.U, sp.U), (m.Ud, sp.Ud), (m.Ul, sp.Ul)):
+                lst_new += [(o + a, o + b, w) for a, b, w in lst]
+            for lst_new, lst in ((m.dvU, getattr(sp, "dvU", [])), (m.dvU_d, getattr(sp, "dvU_d", [])),
+                                 (m.dvU_l, getattr(sp, "dvU_l", []))):
+                lst_new += [(o + a, o + b, w) for a, b, w in lst]
+            for t, v in getattr(sp, "src", []):
+                src[t] = src.get(t, 0.0) + v * sp.L / Ltot
+            o += sp.L
+        m.src = list(src.items())
+        first, last = segs[g[0]], segs[g[-1]]
+        i_ = 0 if axis == "x" else 1
+        lo = min(first["p0"][i_], first["p1"][i_])
+        hi = max(last["p0"][i_], last["p1"][i_])
+        e = dict(first)
+        e["p0"] = (lo, c) if axis == "x" else (c, lo)
+        e["p1"] = (hi, c) if axis == "x" else (c, hi)
+        e["merged"] = len(g)
+        new_segs.append(e)
+        new_spans.append(m)
+    return new_segs, new_spans
+
+
 def _analyse(data) -> dict:
     b_ = basis(data)
     E = B.elements(data)
@@ -2822,6 +2962,15 @@ def _analyse(data) -> dict:
             cur.append(e)
         runs.append((key, cur))
     split = {k for k, _s in runs if sum(1 for k2, _ in runs if k2 == k) > 1}
+    # columns on the drawing's grid only (settings.column_grid): a beam ending on — or crossing — a beam line with no
+    # column there rests on that line (a secondary beam): it is solved first and its reaction is a point load
+    # on the beam that carries it; the carrying line runs on, continuous, past the node
+    carry = E.get("carry") or {}
+    col_nodes = {(round(c_["x"], 3), round(c_["y"], 3)) for c_ in E["columns"]} | \
+        {(round(st_["x"], 3), round(st_["y"], 3)) for st_ in E["stumps"]}
+    carried_at: dict = {}                            # (level, axis, c) → [(along, Pd, Pl, from)]
+    if carry:
+        runs = _order_carried(runs, carry, col_nodes)
     rooms_by_level = {i: (f.get("rooms") or []) for i, f in enumerate(floors)}
     # a free beam across a room splits its slab (9 Dec review: the room's whole slab still went to the
     # main beams round it as well as half of it to the free beam — counted twice): the main beams
@@ -3118,6 +3267,19 @@ def _analyse(data) -> dict:
             spans.append(sp_)
         if not spans:
             continue
+        if carry:
+            for v_, pd_, pl_, from_ in carried_at.get((level, axis, round(c, 3)), []):
+                for e_, sp_ in zip(segs, spans):
+                    lo3, hi3 = _along(e_, axis)
+                    if lo3 - 1e-6 <= v_ <= hi3 + 1e-6:
+                        a3 = min(max(v_ - lo3, 0.0), sp_.L)
+                        sp_.P.append((a3, D_ * pd_ + L_ * pl_))
+                        sp_.Pd.append((a3, pd_))
+                        sp_.Pl.append((a3, pl_))
+                        sp_.src.append((f"คานซอย {from_} วางบนคาน (แรงปฏิกิริยา {pd_ + pl_:,.0f} กก.)",
+                                        (pd_ + pl_) / max(sp_.L, 1e-6)))
+                        break
+            segs, spans = _merge_free_joints(segs, spans, axis, c, level, carry, col_nodes)
         # a cantilever only at the ends of a run
         for j, sp_ in enumerate(spans):
             if sp_.cant == "L" and j != 0 or sp_.cant == "R" and j != len(spans) - 1:
@@ -3236,9 +3398,10 @@ def _analyse(data) -> dict:
                 ends.append(hi_)
         pts = [((v, c) if axis == "x" else (c, v)) for v in ends]
         # the reactions from the shear-equivalent slab load (what the slabs really weigh)
-        spans_v = [Span(sp.L, sp.w + getattr(sp, "dv", 0.0), list(sp.P), list(sp.U), sp.cant,
-                        sp.wd + getattr(sp, "dv_d", 0.0), sp.wl + getattr(sp, "dv_l", 0.0),
-                        list(sp.Pd), list(sp.Pl), list(sp.Ud), list(sp.Ul)) for sp in spans]
+        spans_v = [Span(sp.L, sp.w + getattr(sp, "dv", 0.0), list(sp.P), list(sp.U) + list(getattr(sp, "dvU", [])),
+                        sp.cant, sp.wd + getattr(sp, "dv_d", 0.0), sp.wl + getattr(sp, "dv_l", 0.0),
+                        list(sp.Pd), list(sp.Pl), list(sp.Ud) + list(getattr(sp, "dvU_d", [])),
+                        list(sp.Ul) + list(getattr(sp, "dvU_l", []))) for sp in spans]
         res_v = solve_beam(spans_v)
         res.reactions_v = list(res_v.reactions)
         ll_reac = (load_cases(spans_v, D_, L_) or {}).get("LL")
@@ -3247,6 +3410,13 @@ def _analyse(data) -> dict:
         dl_reac = list(dl_reac.reactions) if dl_reac is not None else None
         for j_, (p, Rv, RL) in enumerate(zip(pts, res_v.reactions, ll_reac + [0.0] * len(res_v.reactions))):
             k_ = (round(p[0], 3), round(p[1], 3))
+            car_ = carry.get((level, k_)) if k_ not in col_nodes else None
+            if car_ is not None and car_ != (axis, round(c, 3)):
+                pd_ = dl_reac[j_] if dl_reac is not None and j_ < len(dl_reac) else max(Rv - L_ * RL, 0.0) / D_
+                carried_at.setdefault((level,) + car_, []).append(
+                    (k_[0] if car_[0] == "x" else k_[1], pd_, RL, f"{mark} แนว{'นอน' if axis == 'x' else 'ตั้ง'} "
+                     f"{'y' if axis == 'x' else 'x'} = {c:.2f}"))
+                continue
             col_load[k_] = col_load.get(k_, 0.0) + Rv
             col_lv[(k_, level)] = col_lv.get((k_, level), 0.0) + Rv
             col_live[(k_, level)] = col_live.get((k_, level), 0.0) + L_ * RL
@@ -3356,6 +3526,9 @@ def _analyse(data) -> dict:
                 continue
             corners = [(round(room_["x"] + dx, 3), round(room_["y"] + dy, 3))
                        for dx in (0.0, room_["w"]) for dy in (0.0, room_["d"])]
+            if carry:                                 # a corner off the column grid: its share to the nearest column
+                corners = [k_ if k_ in col_nodes else min(col_nodes, key=lambda q_, k_=k_: math.dist(q_, k_))
+                           for k_ in corners]
             for k_ in corners:
                 col_load[k_] = col_load.get(k_, 0.0) + net / 4
                 col_lv[(k_, up)] = col_lv.get((k_, up), 0.0) + net / 4

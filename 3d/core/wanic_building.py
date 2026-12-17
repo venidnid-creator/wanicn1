@@ -898,9 +898,20 @@ def elements(data) -> dict:
     if not floors:
         return E
     rooms_of = [f["rooms"] for f in floors]
+    grid = grid_of(s)
+
+    def lvl_rooms(lvl):
+        return (rooms_of[lvl] if lvl < n else []) + (rooms_of[lvl - 1] if lvl > 0 else [])
+    extra = {lvl: grid_nodes(lvl_rooms(lvl), grid) for lvl in range(n + 1)}
+    level_segs = {lvl: segments(lvl_rooms(lvl), extra[lvl]) for lvl in range(n + 1)}
+    free_nodes, carry = grid_columns(level_segs, grid)
+    E["carry"] = carry                                # a node with no column: the beam line that carries it
+
+    def fnodes(rooms):
+        return [p for p in set(nodes(rooms)) | set(grid_nodes(rooms, grid)) if p not in free_nodes]
     ground = set()
     for rooms in rooms_of:
-        ground |= set(nodes(rooms))
+        ground |= set(fnodes(rooms))
     gl = -floor_lift(s)
     E["GL"] = gl
     for (x, y) in sorted(ground):
@@ -932,7 +943,7 @@ def elements(data) -> dict:
     for k in range(n):
         pts = set()
         for j in range(k, n):
-            pts |= set(nodes(rooms_of[j]))
+            pts |= set(fnodes(rooms_of[j]))
         for (x, y) in sorted(pts):
             E["columns"].append({"mark": node_mark(data, lib, x, y, "C", k),
                                  "x": x, "y": y, "z0": k * H,
@@ -944,7 +955,7 @@ def elements(data) -> dict:
             rooms += rooms_of[lvl]
         if lvl > 0:
             rooms += rooms_of[lvl - 1]
-        for p0, p1 in segments(rooms):
+        for p0, p1 in level_segs[lvl]:
             # a span no room of this level stands on tops a lower part (a separate
             # one-storey building beside a taller one): a roof beam
             mid = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
@@ -1313,6 +1324,140 @@ def segments(rooms, extra_nodes=()) -> list[tuple[tuple, tuple]]:
                 if p0 != p1:
                     out.add(tuple(sorted((p0, p1))))
     return sorted(out)
+
+
+def grid_of(s):
+    """The drawing's column grid (``settings.column_grid`` = {"x": [...], "y": [...]}, metres) or None — with a
+    grid the columns stand on its intersections only (the engineer's set), not at every room corner."""
+    g = (s or {}).get("column_grid") or {}
+    if not isinstance(g, dict):
+        return None
+    try:
+        gx = sorted({_r(v) for v in g.get("x") or []})
+        gy = sorted({_r(v) for v in g.get("y") or []})
+    except (TypeError, ValueError):
+        return None
+    return (gx, gy) if gx and gy else None
+
+
+def _near(v, lines, tol=1e-3) -> bool:
+    return any(abs(v - g) < tol for g in lines)
+
+
+def grid_nodes(rooms, grid) -> list:
+    """The grid's intersections that lie on a room edge but are no room corner (a column in a wall)."""
+    if not grid:
+        return []
+    gx, gy = grid
+    have = set(nodes(rooms))
+    out = set()
+    for rm in rooms:
+        x0, y0 = _r(rm["x"]), _r(rm["y"])
+        x1, y1 = _r(float(rm["x"]) + float(rm["w"])), _r(float(rm["y"]) + float(rm["d"]))
+        for x in gx:
+            for y in gy:
+                on_h = (abs(y - y0) < 1e-6 or abs(y - y1) < 1e-6) and x0 - 1e-6 <= x <= x1 + 1e-6
+                on_v = (abs(x - x0) < 1e-6 or abs(x - x1) < 1e-6) and y0 - 1e-6 <= y <= y1 + 1e-6
+                if (on_h or on_v) and (x, y) not in have:
+                    out.add((x, y))
+    return sorted(out)
+
+
+def _lines_through(segs) -> dict:
+    """{node: {(axis, c): (lo, hi)}} — the beam lines that run straight on through a node (a span each side),
+    with the stretch of the line they belong to."""
+    by_line: dict = {}
+    for p0, p1 in segs:
+        horiz = abs(p0[1] - p1[1]) < 1e-6
+        key = ("x", p0[1]) if horiz else ("y", p0[0])
+        i = 0 if horiz else 1
+        by_line.setdefault(key, []).append((min(p0[i], p1[i]), max(p0[i], p1[i])))
+    out: dict = {}
+    for (ax, c), spans in by_line.items():
+        spans.sort()
+        stretches, cur = [], [spans[0]]
+        for a, b in spans[1:]:
+            if a > cur[-1][1] + 1e-6:
+                stretches.append(cur)
+                cur = []
+            cur.append((a, b))
+        stretches.append(cur)
+        for st in stretches:
+            lo, hi = st[0][0], max(b for _a, b in st)
+            for a, _b in st[1:]:                       # every inner joint of the stretch
+                p = (a, c) if ax == "x" else (c, a)
+                out.setdefault(p, {})[(ax, c)] = (lo, hi)
+    return out
+
+
+def grid_columns(level_segs, grid) -> tuple:
+    """(the nodes that keep no column, {(level, node): (axis, c) of the beam line that carries it}) — a node off
+    the grid has no column when at every level a beam line runs on through it; that line carries the beams
+    that end or cross there (the one on a grid line first, else the longest); a node that would close a loop
+    of beams resting on each other keeps its column."""
+    if not grid:
+        return set(), {}
+    gx, gy = grid
+    pts = {p for segs in level_segs.values() for a, b in segs for p in (a, b)}
+    off = {p for p in pts if not (_near(p[0], gx) and _near(p[1], gy))}
+    through = {lv: _lines_through(segs) for lv, segs in level_segs.items()}
+    free = set()
+    for p in off:
+        ok = True
+        for lv, segs in level_segs.items():
+            if any(p in (a, b) for a, b in segs) and p not in through[lv]:
+                ok = False
+                break
+        if ok:
+            free.add(p)
+    while True:
+        carry = {}
+        for lv, segs in level_segs.items():
+            for p in free:
+                lines = through[lv].get(p)
+                if not lines:
+                    continue
+                def rank(item):
+                    (ax, c), (lo, hi) = item
+                    on = _near(c, gy) if ax == "x" else _near(c, gx)
+                    return (1 if on else 0, hi - lo)
+                carry[(lv, p)] = max(lines.items(), key=rank)[0]
+        # a loop of lines resting on each other: give one of its nodes its column back
+        bad = None
+        for lv, segs in level_segs.items():
+            dep: dict = {}
+            for (lv_, p), car in carry.items():
+                if lv_ != lv:
+                    continue
+                for a, b in segs:
+                    if p in (a, b):
+                        horiz = abs(a[1] - b[1]) < 1e-6
+                        ln = ("x", a[1]) if horiz else ("y", a[0])
+                        if ln != car:
+                            dep.setdefault(ln, set()).add((car, p))
+            state: dict = {}
+
+            def visit(ln):
+                state[ln] = 1
+                for car, p in dep.get(ln, ()):
+                    if state.get(car) == 1:
+                        return p
+                    if not state.get(car):
+                        q = visit(car)
+                        if q is not None:
+                            return q
+                state[ln] = 2
+                return None
+            for ln in list(dep):
+                if not state.get(ln):
+                    bad = visit(ln)
+                    if bad is not None:
+                        break
+            if bad is not None:
+                break
+        if bad is None:
+            return free, carry
+        free.discard(bad)
 
 
 def outline_segments(rooms) -> list:
@@ -5059,7 +5204,10 @@ def _roof_lines_of(data, s, top, nfl):
             RC.valley_length(kept, roofs)
     if rise_ > 0:
         # เสาตอม่อหลังคา: a post at every column of the top floor, from the roof slab up to the frame
-        out["deck_post"] = [[(x, y, z_deck), (x, y, z_deck + rise_)] for x, y in cols]
+        g_ = grid_of(s)
+        at_ = sorted({(x, y) for x, y in cols if not g_ or (_near(x, g_[0]) and _near(y, g_[1]))}
+                     | set(grid_nodes(top, g_))) or cols
+        out["deck_post"] = [[(x, y, z_deck), (x, y, z_deck + rise_)] for x, y in at_]
         out["post"] = list(out["post"]) + [list(p_) for p_ in out["deck_post"]]
     return out
 

@@ -123,7 +123,7 @@ def test_an_rc_roof_slab_is_structure_with_the_roof_deck_load_and_its_waterproof
     assert C.room_live({"use": "assembly", "ll_floor": 400.0}, deck[0]["room"])[0] == 200.0
     L = B.roof_lines(d)
     assert abs(L["z0"] - (E["n"] * E["H"] + 0.80)) < 1e-6
-    assert len(L["deck_post"]) == len(B.nodes(top)) and all(abs(b[2] - a[2] - 0.80) < 1e-9 for a, b in L["deck_post"])
+    assert len(L["deck_post"]) == 8 * 4 and all(abs(b[2] - a[2] - 0.80) < 1e-9 for a, b in L["deck_post"])
     assert B.gable_infill(d, L) == []                                   # open under the roof over the slab
     res = C.analyse(d)
     sl = [m for m in res["members"] if B.ROOF_SLAB_NAME in m.name]
@@ -137,3 +137,32 @@ def test_an_rc_roof_slab_is_structure_with_the_roof_deck_load_and_its_waterproof
     assert s["roof"] == B.FLAT_ROOF and s["roof_slab"] and B.roof_lines(m) is None
     Em = B.elements(m)
     assert sum(1 for e in Em["slabs"] if e.get("roof_slab")) == len(Em["floors"][-1]["rooms"])
+
+
+def test_columns_stand_on_the_drawings_grid_and_the_off_grid_beams_rest_on_the_main_beams():
+    """17 Dec «เริ่มต่อ» (columns on the grid lines): set A01 has 32 columns (grid 1–8 × A–D), not one at every
+    room corner; a beam off the grid (the bath / bedroom walls) rests on the grid beam that crosses it — its
+    reaction is a point load there, the grid beam runs on, continuous, and the load that reaches the columns
+    is the same as with a column at every corner. Without a grid nothing changes."""
+    import copy
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    d = G.house_data("GOV-RES-3")
+    g = B.grid_of(B.settings_of(d))
+    assert g == ([0.0, 4.0, 8.0, 12.0, 16.0, 20.0, 24.0, 27.5], [0.0, 1.9, 5.6, 9.3])
+    E = B.elements(d)
+    for k in range(E["n"]):
+        cols = {(c["x"], c["y"]) for c in E["columns"] if c["floor"] == k}
+        assert cols == {(x, y) for x in g[0] for y in g[1]}
+    assert len(E["footings"]) == 32 and E["carry"]
+    assert all(car in (("x", 1.9), ("x", 3.45), ("x", 7.8), ("x", 0.0), ("x", 9.3)) or car[0] == "y"
+               for car in E["carry"].values())
+    corner = copy.deepcopy(d)
+    corner["settings"].pop("column_grid")
+    Ec = B.elements(corner)
+    assert not Ec.get("carry") and len(Ec["footings"]) == 52
+    tot = lambda dd: sum(P for _k, P in C.analyse(dd)["columns"])          # noqa: E731
+    a, b = tot(corner), tot(d)
+    assert abs(a - b) / a < 0.05                    # the same building weight (column self-weight apart)
+    res = C.analyse(d)
+    assert any("คานซอย" in t for r in res["beam_runs"] for _ab, sp in r["segs"] for t, _v in getattr(sp, "src", []))
