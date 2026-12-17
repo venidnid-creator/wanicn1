@@ -73,3 +73,57 @@ def test_dialog_rows_round_trip():
     assert V.row_to_load(["2", "x", "0", "1", "1", "จุด", "0", "คงที่", ""]) is None
     lines = V.beam_lines(_house())
     assert any(t.startswith("คานชั้น 2") for t, *_r in lines)
+
+
+def _balcony_house():
+    import copy
+    from core import wanic_house_gallery as G
+    d = G.house_data("H1")
+    f2 = copy.deepcopy(d["floors"][0])
+    f2["rooms"] = [dict(r) for r in d["floors"][0]["rooms"] if r["name"] != "ระเบียง"]
+    f2["rooms"].append({"name": "ระเบียง", "x": 5.2, "y": -1.5, "w": 3.8, "d": 1.5})
+    for k in ("openings", "stairs", "fixtures", "elec", "runs"):
+        f2[k] = []
+    d["floors"].append(f2)
+    return d
+
+
+def test_a_balcony_past_the_floor_below_hangs_on_cantilever_beams_and_its_load_reaches_the_columns():
+    """17 Dec «ทุกชิ้นส่วน จะต้องมี แรงกระทำ แรงรับ การถ่ายโหลด»: an upper balcony sticking out 1.50 m past the
+    ground floor has no column or footing under its outer corners — the beams from the building's columns cantilever
+    out to them, the edge beam and the posts above rest on the tips, and every kilogram still reaches the ground."""
+    import copy
+    from core import wanic_autodesign as AD
+    d = _balcony_house()
+    E = B.elements(d)
+    out_ = [(5.2, -1.5), (9.0, -1.5)]
+    assert set(E["hang"]) == set(out_)
+    assert not [f for f in E["footings"] if (f["x"], f["y"]) in out_]
+    assert {c["floor"] for c in E["columns"] if (c["x"], c["y"]) in out_} == {1}      # the posts above, on the tips
+    cb = [e for e in E["beams"] if e.get("cant")]
+    assert sorted(e["p1"] for e in cb) == out_ and all(e["level"] == 1 for e in cb)
+    res = C.analyse(d)
+    runs = [m for m in res["members"] if "คานยื่น" in m.name]
+    assert len(runs) == 2
+    tip = [t for r in res["beam_runs"] if "คานยื่น" in r["name"] for _ab, sp in r["segs"] for t, _v in sp.src
+           if t.startswith("ที่ปลายคานยื่น")]
+    assert len(tip) == 2
+    posts = copy.deepcopy(d)
+    posts["settings"]["cant_balcony"] = False                  # the same balcony on posts down to footings
+    with_posts = sum(P for _k, P in C.analyse(posts)["columns"])
+    hanging = sum(P for _k, P in res["columns"])
+    assert abs(with_posts - hanging) / with_posts < 0.01       # the same weight, less two posts of their own
+    assert not AD.design(d)["failing"]
+
+
+def test_every_member_states_its_dead_and_live_load_by_the_law():
+    """17 Dec «Dl. และ ll … ตามมาตรฐาน และ กฎหมาย กฎกระทรวง»: every member of the calc carries its unfactored DL and
+    LL with where it comes from — the live loads by กฎกระทรวง 2566 ข้อ 11 — and the book prints them."""
+    d = _balcony_house()
+    res = C.analyse(d)
+    assert res["members"] and all(m.dl and m.ll for m in res["members"])
+    slab = next(m for m in res["members"] if m.group == "slab" and "ระเบียง" in m.name)
+    assert "ข้อ 11" in slab.ll and "2,400" in slab.dl
+    col = next(m for m in res["members"] if m.group == "column" and "ตอม่อ" not in m.name)
+    assert "ตัน" in col.dl and "ข้อ 11" in col.ll
+    assert all("DL" in c and "LL" in c for c in res["cards"])

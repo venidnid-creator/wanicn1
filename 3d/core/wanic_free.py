@@ -417,12 +417,17 @@ def check_added(data, b_) -> list:
         sec = C.section(r.get("purlin") or "C 100×50×20×2.3")
         sp = float(r.get("sp") or 1.0)
         L = geo["span"] if geo["span"] < 4.0 else geo["span"] / math.ceil(geo["span"] / 4.0)   # rafter / beam every ≤ 4 m
-        w = (5.0 + 30.0) * sp + sec["kg_m"]                       # sheet + roof live load (มยผ.) kg/m
+        # sheet + roof live load: หลังคา 50 กก./ตร.ม. กฎกระทรวง 2566 ข้อ 11 (owner 17 Dec «ตามมาตรฐาน และ กฎหมาย
+        # กฎกระทรวง» — was 30)
+        w = (5.0 + float(b_.get("ll_roof", 50.0) or 50.0)) * sp + sec["kg_m"]
         M = w * L * L / 8.0
         Ma = 0.6 * b_["fy_steel"] * 1e4 * sec["S"]
         out.append(C.Member("roof", f"แปหลังคาเพิ่มเติม {r.get('purlin') or 'C 100×50×20×2.3'} @{sp:.2f} ม. ({ADDED})",
                             f"M = {M:,.1f} กก.-ม. (ช่วง {L:.2f} ม.)", f"Ma = 0.6Fy·S = {Ma:,.1f} กก.-ม.",
                             M / Ma if Ma else 9.9, f"น้ำหนัก {w:,.1f} กก./ม."))
+        out[-1].dl = f"{5.0 * sp + sec['kg_m']:,.1f} กก./ม. (แผ่นมุง 5 กก./ตร.ม. × {sp:.2f} ม. + แปเอง)"
+        out[-1].ll = (f"{float(b_.get('ll_roof', 50.0) or 50.0) * sp:,.1f} กก./ม. (หลังคา "
+                      f"{float(b_.get('ll_roof', 50.0) or 50.0):g} กก./ตร.ม. กฎกระทรวง 2566 ข้อ 11)")
     for ft in f["footings"]:
         w, l_ = float(ft.get("w") or 1.0), float(ft.get("l") or ft.get("w") or 1.0)
         x, y = float(ft["x"]), float(ft["y"])
@@ -436,6 +441,9 @@ def check_added(data, b_) -> list:
         out.append(C.Member("footing", f"ฐานรากเพิ่มเติม ที่ ({x:.2f}, {y:.2f}) {w:.2f}×{l_:.2f} ม. ({ADDED})",
                             f"q = {q:.2f} ตัน/ตร.ม. (น้ำหนักที่ลง {P / 1000:.2f} ตัน)", f"qa = {qa:g} ตัน/ตร.ม.",
                             q / qa if qa else 9.9, "กรอกน้ำหนักที่ลงฐานได้ในชิ้นส่วน (load กก.)"))
+        out[-1].dl = (f"{(P + w * l_ * float(ft.get('t') or 0.3) * 2400.0) / 1000:,.2f} ตัน (น้ำหนักที่กรอก/จากเสา + ฐาน "
+                      "ค.ส.ล. 2,400 กก./ลบ.ม.)")
+        out[-1].ll = "รวมอยู่ในน้ำหนักที่กรอก (load กก.) — ใส่ตามกฎกระทรวง 2566 ข้อ 11"
     return out
 
 
@@ -503,7 +511,8 @@ def slab_on_free(data, b_, b) -> dict:
             # พื้นทางเดียว (S/L < 0.5): half the short span onto the long beam, wS/2 (as wanic_calc)
             coef += (S_ / 2.0 if m_ < 0.5 else S_ / 6.0 * (3 - m_ * m_)) if along_long else S_ / 3.0
             panels.append((round(run if horiz else dd, 3), round(dd if horiz else run, 3)))
-        return {"wu": (D_ * dead + L_ * b_["ll_floor"]) * coef, "wd": dead * coef, "wl": b_["ll_floor"] * coef,
+        ll_rm = C.room_live(b_, rm)[0]                       # กฎกระทรวง 2566 ข้อ 11 by the room's use
+        return {"wu": (D_ * dead + L_ * ll_rm) * coef, "wd": dead * coef, "wl": ll_rm * coef,
                 "coef": coef, "room": rm, "mark": sl["mark"], "panels": panels, "t": t, "dead": dead,
                 "floor": lvl}
     return {}
@@ -530,7 +539,8 @@ def split_panel_checks(data, b_, out) -> None:
             if a <= 0.05:
                 continue
             disc = max(0, min(disc0, 3))                     # the free beam's edge is continuous
-            wu = D_ * sl["dead"] + L_ * b_["ll_floor"]
+            ll_rm, ll_why = C.room_live(b_, sl["room"])          # กฎกระทรวง 2566 ข้อ 11 by the room's use
+            wu = D_ * sl["dead"] + L_ * ll_rm
             m_ = a / b2
             if m_ < 0.5:
                 Mu, kind = wu * a * a / (10.0 if disc <= 2 else 8.0), "พื้นทางเดียว"
@@ -555,8 +565,10 @@ def split_panel_checks(data, b_, out) -> None:
                                 f"wu = {wu:,.0f} กก./ตร.ม. · หนาขั้นต่ำ {tmin * 100:.1f} ซม. · "
                                 "แผ่นพื้นวางบนคานอิสระ — ขอบด้านคานอิสระต่อเนื่อง",
                                 qty=wu, qty_unit="กก./ตร.ม. (คน/ของวางเพิ่ม)", qty_factor=L_))
+            out[-1].dl = f"{sl['dead']:,.0f} กก./ตร.ม. (พื้น ค.ส.ล. {t:.2f} × 2,400 + ผิวพื้น/ฝ้า)"
+            out[-1].ll = C.ll_text(b_, ll_rm, ll_why)
             out[-1].strength = Mu / cap if cap else 9.9
-            out[-1].picture = {"kind": "slab", "a": a, "b": b2, "t": t, "qd": sl["dead"], "ql": b_["ll_floor"],
+            out[-1].picture = {"kind": "slab", "a": a, "b": b2, "t": t, "qd": sl["dead"], "ql": ll_rm,
                                "qu": wu, "fd": D_, "fl": L_, "Mu": Mu, "cap": cap, "one_way": m_ < 0.5,
                                "disc": disc, "mark": sl["mark"]}
 
@@ -576,6 +588,8 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
     f = free_of(data)
     cols = column_points(data)
     free_load: dict = {}
+    free_dl: dict = {}                                       # the same, unfactored dead / live (DL, LL)
+    free_ll: dict = {}
     for i, b in enumerate(f["beams"]):
         mark = b.get("mark") or "B1"
         spec = spec_of(b, lib, "B1")
@@ -595,12 +609,16 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
                                 f"φMn บน {cap['top']:,.0f} · φVn {cap['V']:,.0f} · ลึก ≥ L/8 = {hmin * 100:.0f} ซม.",
                                 r, f"w = {w:,.0f} กก./ม. · เหล็กบนยึดเข้าคานที่ยื่นออก ≥ ระยะฝัง Ld",
                                 None, qty=w / ((D_ + L_) / 2.0), qty_unit="กก. ต่อเมตรของคาน"))
+            out[-1].dl = (f"{w / D_:,.0f} กก./ม. (คาน {bw * 100:.0f}×{bh * 100:.0f} ซม. × {conc:,.0f} + น้ำหนักที่กรอก "
+                          f"{float(b.get('w') or 0.0):,.0f}) · รวม {w / D_ * L / 1000:,.2f} ตัน")
+            out[-1].ll = "ไม่มีพื้นบนคานยื่นนี้ — ถ้ามีคน/ของ ใส่น้ำหนักเพิ่ม (กฎกระทรวง 2566 ข้อ 11)"
             if reacts is not None:
                 p0 = pts[0]
                 reacts.append(((p0[0], p0[1], p0[2]), Vu))
             continue
         sup = supports_of(b, cols)
         spans = []
+        sdl, sll = [], []                                    # per span, unfactored kg/m
         slab_ = slab_on_free(data, b_, b)                   # the slab either side of it
         for a, c in zip(sup, sup[1:]):
             seg = pts[a:c + 1]
@@ -611,6 +629,9 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
                 if all(any(math.hypot(p[0] - q[0], p[1] - q[1]) < TOL for q in seg) for p in wl["pts"][:2]):
                     hh = float(wl.get("h") or 0.0) or float(s["floor_h"]) - bh
                     w += D_ * b_["wall_kg_m2"] * hh
+            wl_ = float(slab_.get("wl") or 0.0)
+            sll.append(wl_)
+            sdl.append(max(w - L_ * wl_, 0.0) / D_)
             spans.append(C.Span(Lh, w))
         res = C.solve_beam(spans)
         cap = C.beam_capacity(spec, b_, b_["fc"])
@@ -635,6 +656,12 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
                             f"{res.caps['lab_M']} ล่าง {cap['bot']:,.0f} · บน {cap['top']:,.0f} · {res.caps['lab_V']} {cap['V']:,.0f}",
                             r, note, res, qty=max(sp.w for sp in spans) / ((D_ + L_) / 2.0),
                             qty_unit="กก. ต่อเมตรของคาน"))
+        out[-1].dl = (f"สูงสุด {max(sdl):,.0f} กก./ม. (คาน {bw * 100:.0f}×{bh * 100:.0f} ซม. × {conc:,.0f} + พื้น + ผนัง "
+                      f"+ ที่กรอก) · รวม {sum(d_ * sp.L for d_, sp in zip(sdl, spans)) / 1000:,.2f} ตัน")
+        out[-1].ll = (f"สูงสุด {max(sll):,.0f} กก./ม. (จากพื้น กฎกระทรวง 2566 ข้อ 11) · รวม "
+                      f"{sum(l_ * sp.L for l_, sp in zip(sll, spans)) / 1000:,.2f} ตัน")
+        fac_ = sum(sp.w * sp.L for sp in spans)
+        sh_d = sum(D_ * d_ * sp.L for d_, sp in zip(sdl, spans)) / fac_ if fac_ else 1.0
         for idx, R_ in zip(sup, res.reactions):
             p = pts[idx]
             k_ = next(((x, y) for x, y in cols if math.hypot(p[0] - x, p[1] - y) <= TOL), None)
@@ -643,6 +670,8 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
                     reacts.append(((p[0], p[1], p[2]), R_))
                 continue
             free_load[k_] = free_load.get(k_, 0.0) + R_
+            free_dl[k_] = free_dl.get(k_, 0.0) + R_ * sh_d / D_
+            free_ll[k_] = free_ll.get(k_, 0.0) + (R_ * (1 - sh_d) / L_ if L_ else 0.0)
             col_load[k_] = col_load.get(k_, 0.0) + R_
             col_lv[(k_, 1)] = col_lv.get((k_, 1), 0.0) + R_
     loads = []
@@ -665,6 +694,9 @@ def analyse_free(data, b_, out, col_load, col_lv, reacts=None) -> list:
                             f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
                             "รับแรงจากคานอิสระ — ฐานรากใต้เสาใช้เบอร์ F1 (ตรวจในตารางฐานราก)", dia,
                             qty=Pu / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อเสา 1 ต้น"))
+        own_c = float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * Hc
+        out[-1].dl = f"{(free_dl.get(k_, 0.0) + own_c) / 1000:,.2f} ตัน (จากคานอิสระ + เสาเอง)"
+        out[-1].ll = f"{free_ll.get(k_, 0.0) / 1000:,.2f} ตัน (จากพื้น กฎกระทรวง 2566 ข้อ 11)"
         loads.append((k_, Pu))
     return loads
 

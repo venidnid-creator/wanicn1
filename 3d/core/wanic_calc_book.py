@@ -1223,7 +1223,8 @@ def beam_pages(bk: Book, res_all, b_, fc, n_floors: int = 0, levels=None):
         lines, ok_all = beam_plain(res)
         bk.text(272, 133, 124, 6, "อธิบายง่าย: แรงที่กระทำ เทียบกับ แรงที่รับได้", 5.6, bold=True)
         # the plain box ends above the signature (16 Dec: a long one ran into it, its last line cut)
-        bk.plain(272, 140, 124, lines + [m.plain_text()], ok_all and m.ok, 4.9)
+        dl_ll = ([f"DL {m.dl}", f"LL {m.ll}"] if getattr(m, "dl", "") else [])
+        bk.plain(272, 140, 124, dl_ll + lines + [m.plain_text()], ok_all and m.ok, 4.9)
         if len(res.spans) > 2:
             # under the grid line name, clear of the tables, the box and the signature
             bk.text(40, 54, 78, 6, f"(แสดง 2 ช่วงแรกจาก {len(res.spans)} ช่วง —", 4.8, RED)
@@ -1269,10 +1270,14 @@ def column_pages(bk: Book, res_all, b_, fc, floors=None):
             fl = "ตอม่อ" if c["floor"] < 0 else f"ชั้น {c['floor'] + 1}"
             bk.text(x, yy + 2 + 9 * 7.0, 82, 6, f"{fl}      Grid ({c['x']:.2f}, {c['y']:.2f})", 5.2)
             f_ = (sum(C.factors(b_)) / 2.0) or 1.0            # back to the load in use (no safety factor)
-            bk.plain(x, yy + 9 + 9 * 7.0, 82, [f"ลงเสา ≈ {c['P'] / f_ / 1000:,.1f} ตัน · M {c.get('M', 0.0) / f_:,.0f} กก.-ม.",
+            # DL / LL unfactored (owner 17 Dec), in the first line — the card has room for three
+            first = (f"DL {c['DL'] / 1000:,.2f} + LL {c['LL'] / 1000:,.2f} ตัน · M {c.get('M', 0.0) / f_:,.0f}"
+                     if "DL" in c else
+                     f"ลงเสา ≈ {c['P'] / f_ / 1000:,.1f} ตัน · M {c.get('M', 0.0) / f_:,.0f} กก.-ม.")
+            bk.plain(x, yy + 9 + 9 * 7.0, 82, [first,
                                               f"รับแรงอัดล้วนได้ ≈ {cap / f_ / 1000:,.1f} ตัน",
                                               f"P + M + เสายาว ใช้ {r_c * 100:,.0f}% → "
-                                              + ("ผ่าน" if ok else "ไม่ผ่าน")], ok, 5.0)
+                                              + ("ผ่าน" if ok else "ไม่ผ่าน")], ok, 4.4)
 
 
 def fire_page(bk, data):
@@ -1323,16 +1328,29 @@ def seismic_detail_page(bk, data):
         bk.text(12, y + 4 + k_ * 6.5, 380, 6, ln, 5.2)
 
 
+def _short(t: str) -> str:
+    """A DL / LL text for a table cell: the figures without the working in brackets, the clause kept
+    («ข้อ 11»); the member's page and the calc keep the whole text."""
+    import re
+    if not t:
+        return "-"
+    law = re.findall(r"ข้อ \d+", t)
+    out = re.sub(r"\s*\([^()]*\)", "", t).strip()
+    return out + (f" (ข้อ {', '.join(dict.fromkeys(x[4:] for x in law))})" if law and "ข้อ" not in out else "")
+
+
 def list_page(bk: Book, title: str, tag: str, members):
     bk.page(title, tag)
-    rows = [("ชิ้นส่วน", "แรงที่กระทำ", "แรงที่รับได้", "อัตราส่วน", "อธิบายง่าย")]
+    # DL / LL (owner 17 Dec «Dl. และ ll … ตามมาตรฐาน และ กฎหมาย กฎกระทรวง»): every member's unfactored loads
+    rows = [("ชิ้นส่วน", "DL น้ำหนักคงที่", "LL น้ำหนักจร", "แรงที่กระทำ", "แรงที่รับได้", "อัตราส่วน", "อธิบายง่าย")]
     for m in members:
-        rows.append((m.name, m.demand, m.capacity, f"{m.ratio:.2f}",
+        rows.append((m.name, _short(getattr(m, "dl", "")), _short(getattr(m, "ll", "")), m.demand, m.capacity,
+                     f"{m.ratio:.2f}",
                      (f"ใช้กำลังไป {m.ratio * 100:,.0f} % · ผ่าน", GREEN) if m.ok
                      else (f"ใช้กำลังไป {m.ratio * 100:,.0f} % · ไม่ผ่าน", RED)))
     y = 34
     for chunk in range(0, len(rows), 30):
-        y = bk.table(10, y, [88, 118, 100, 20, 58], rows[chunk:chunk + 30], 7.0, left=True)
+        y = bk.table(10, y, [70, 62, 52, 80, 66, 16, 38], rows[chunk:chunk + 30], 7.0, left=True)
         if chunk + 30 < len(rows):
             bk.page(title, tag)
             y = 34

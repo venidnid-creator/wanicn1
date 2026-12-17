@@ -39,7 +39,9 @@ def test_missing_parts_are_named_and_made_and_cantilevers_counted():
     rep = PC.check(d, built=False)
     assert not rep.ok
     assert {"หลังคา", "บันได", "โมเดล 3 มิติ"} <= set(rep.missing)
-    assert rep.cant_beams == 1 and rep.cant_slabs == 1
+    # the balcony hangs past floor 1 (17 Dec «ทุกชิ้นส่วน … การถ่ายโหลด»): its two side beams cantilever out,
+    # the hand-drawn one on (0, 0) being one of them (not a second beam on top of it)
+    assert rep.cant_beams == 2 and rep.cant_slabs == 1
     done = PC.fill(d, rep)
     assert any("บันได" in t for t in done) and any("หลังคา" in t for t in done)
     assert PC.check(d).ok

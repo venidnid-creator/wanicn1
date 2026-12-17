@@ -882,6 +882,67 @@ def foot_nodes(E) -> list:
     return out
 
 
+#: ระเบียงยื่น (owner, 17 Dec «ทุกชิ้นส่วน จะต้องมี แรงกระทำ แรงรับ การถ่ายโหลด»): a room of an upper floor that
+#: sticks out past the floor under it, by no more than ``cant_max`` (m), stands on cantilever beams from the
+#: building's columns — no column under its outer corners; the rooms by name that do so unless a room says
+#: ``"cant": False`` (any room can ask with ``"cant": True``)
+CANT_WORDS = ("ระเบียง", "ชาน", "กันสาด")
+CANT_MAX = 2.0
+
+
+def _inside_rect(r, px, py, tol=1e-6) -> bool:
+    return r["x"] - tol <= px <= r["x"] + r["w"] + tol and r["y"] - tol <= py <= r["y"] + r["d"] + tol
+
+
+def cant_rooms(rooms_of, s) -> list:
+    """[(floor k, room, side)] — the rooms of floor k ≥ 1 that hang out from the floor under them: none of
+    their area over a room of floor k − 1, one side along it all its length (``side`` "x0" / "x1" / "y0" /
+    "y1" the room side that holds), the depth out ≤ cant_max."""
+    if not s.get("cant_balcony", True):
+        return []
+    lim = float(s.get("cant_max") or CANT_MAX)
+    out = []
+    for k in range(1, len(rooms_of)):
+        below = rooms_of[k - 1]
+        for r in rooms_of[k]:
+            want = r.get("cant")
+            if want is False or (want is None and not str(r.get("name", "")).startswith(CANT_WORDS)):
+                continue
+            x0, y0, x1, y1 = r["x"], r["y"], r["x"] + r["w"], r["y"] + r["d"]
+            if any(min(x1, b["x"] + b["w"]) - max(x0, b["x"]) > 1e-3 and min(y1, b["y"] + b["d"]) - max(y0, b["y"]) > 1e-3
+                   for b in below):
+                continue
+            sides = []
+            for side, pts, depth in (("x0", [(x0 - 0.05, y0 + (y1 - y0) * t) for t in (0.02, 0.25, 0.5, 0.75, 0.98)], r["w"]),
+                                     ("x1", [(x1 + 0.05, y0 + (y1 - y0) * t) for t in (0.02, 0.25, 0.5, 0.75, 0.98)], r["w"]),
+                                     ("y0", [(x0 + (x1 - x0) * t, y0 - 0.05) for t in (0.02, 0.25, 0.5, 0.75, 0.98)], r["d"]),
+                                     ("y1", [(x0 + (x1 - x0) * t, y1 + 0.05) for t in (0.02, 0.25, 0.5, 0.75, 0.98)], r["d"])):
+                if all(any(_inside_rect(b, *p_) for b in below) for p_ in pts):
+                    sides.append((side, depth))
+            if len(sides) == 1 and sides[0][1] <= lim + 1e-6:
+                out.append((k, r, sides[0][0]))
+    return out
+
+
+def hang_nodes(rooms_of, s, level_segs) -> dict:
+    """{node: floor k} — the points of the cantilever rooms (:func:`cant_rooms`) with nothing under them: not on
+    or in a room of floor k − 1 or lower, and every room of floor k at the point a cantilever room."""
+    cr = cant_rooms(rooms_of, s)
+    if not cr:
+        return {}
+    ids = {id(r) for _k, r, _sd in cr}
+    out = {}
+    for k, r, _side in cr:
+        pts = set(nodes([r])) | {p for a, b in level_segs.get(k, []) for p in (a, b) if _on_edge(r, *p)}
+        for p in pts:
+            if any(_inside_rect(b, *p) for j in range(k) for b in rooms_of[j]):
+                continue
+            if any(id(o) not in ids and _inside_rect(o, *p) for o in rooms_of[k]):
+                continue
+            out[p] = min(out.get(p, k), k)
+    return out
+
+
 def elements(data) -> dict:
     """Every structural and architectural element of the plan, with its
     mark and position — the one inventory both the 3D build and the
@@ -913,9 +974,13 @@ def elements(data) -> dict:
 
     def fnodes(rooms):
         return [p for p in set(nodes(rooms)) | set(grid_nodes(rooms, grid)) if p not in free_nodes]
+    # ระเบียงยื่น: the points of a hanging room stand on the tips of cantilever beams, not on columns from below
+    hang = hang_nodes(rooms_of, s, level_segs)
+    E["hang"] = hang                                  # {node: the level of the cantilever beams under it}
     ground = set()
     for rooms in rooms_of:
         ground |= set(fnodes(rooms))
+    ground -= set(hang)
     gl = -floor_lift(s)
     E["GL"] = gl
     for (x, y) in sorted(ground):
@@ -948,6 +1013,7 @@ def elements(data) -> dict:
         pts = set()
         for j in range(k, n):
             pts |= set(fnodes(rooms_of[j]))
+        pts = {p for p in pts if hang.get(p, 0) <= k}
         for (x, y) in sorted(pts):
             E["columns"].append({"mark": node_mark(data, lib, x, y, "C", k),
                                  "x": x, "y": y, "z0": k * H,
@@ -966,9 +1032,15 @@ def elements(data) -> dict:
             roof = lvl == n or (lvl > 0 and not any(_on_edge(r, *mid) for r in rooms_of[lvl])
                                 and (p0, p1) not in grid_beams[lvl])
             mark = beam_mark(data, lib, lvl, n, p0, p1, roof)
+            cant_ = (hang.get(p0) == lvl) != (hang.get(p1) == lvl) and hang.get(p0, lvl) >= lvl and \
+                hang.get(p1, lvl) >= lvl
+            if cant_ and hang.get(p0) == lvl:
+                p0, p1 = p1, p0                           # the free end last (the calc reads p1 as the tip)
             E["beams"].append({"mark": mark, "level": lvl, "p0": p0,
                                "p1": p1, "z": lvl * H, "ground": lvl == 0,
                                "roof": roof})
+            if cant_:
+                E["beams"][-1]["cant"] = True             # คานยื่น of a hanging room (ระเบียงยื่น)
             if (p0, p1) in grid_beams[lvl]:
                 E["beams"][-1]["grid_beam"] = True        # on a grid line, across a room (no wall on it)
             beam_at[(lvl, p0, p1)] = mark
@@ -986,6 +1058,14 @@ def elements(data) -> dict:
             mark = next((m for (lv, a, b), m in beam_at.items() if lv == lvl and p0 in (a, b)
                          and (abs(a[1] - b[1]) < 1e-9) == horiz), None) or ROLE_DEFAULT[
                 "GB" if lvl == 0 else "RB" if lvl == n else "B"]
+        # the same span already a beam (a room's edge — a hanging balcony's cantilever): that beam is the
+        # cantilever, free at this end — not a second beam on top of it
+        same = next((e for e in E["beams"] if e["level"] == lvl and {tuple(e["p0"]), tuple(e["p1"])} == {p0, p1}), None)
+        if same is not None:
+            same.update(p0=p0, p1=p1, cant=True)
+            if cb.get("mark") in lib and lib[cb["mark"]].get("kind") == "beam":
+                same["mark"] = cb["mark"]
+            continue
         E["beams"].append({"mark": mark, "level": lvl, "p0": p0, "p1": p1, "z": lvl * H,
                            "ground": lvl == 0, "roof": lvl == n, "cant": True})
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)

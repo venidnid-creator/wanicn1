@@ -470,7 +470,9 @@ def checks(data, b_) -> list:
     bay = max(b - a for a, b in zip(xs, xs[1:]))
     lim_d = float(b_["defl"])
 
-    def flexural(name, span, w, sec, what, trib, unit, cant=0.0):
+    LLT = f"หลังคา {b_['ll_roof']:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11) · ลม {wind:g} กก./ตร.ม."
+
+    def flexural(name, span, w, sec, what, trib, unit, cant=0.0, dl="", ll=""):
         """A simple span (with an overhang of ``cant`` past each support) under ``w`` kg/m."""
         M = max(w * span ** 2 / 8 - w * cant ** 2 / 2, w * cant ** 2 / 2)
         cap = 0.6 * fy * 1e4 * sec["S"]
@@ -484,13 +486,16 @@ def checks(data, b_) -> list:
                max(r_m, defl / lim if lim else 0.0), f"{what} · น้ำหนัก {w:,.1f} กก./ม. (ASD)", res,
                qty=w / trib if trib else 0.0, qty_unit=unit)
         m.strength = r_m
+        m.dl, m.ll = dl, ll
         out.append(m)
         return M
     # purlins: across the rows of columns, every PURLIN_SP
     sp = C.section(PURLIN_LBL)
     wp = q * PURLIN_SP + sp["kg_m"]
     flexural(f"แปโรงจอดรถ {PURLIN_LBL} @ {PURLIN_SP:.2f} ม.", bay, wp, sp,
-             f"หลังคา {ROOF_DL:g} + จร {b_['ll_roof']:g} กก./ตร.ม.", PURLIN_SP, "กก./ตร.ม. ของหลังคา")
+             f"หลังคา {ROOF_DL:g} + จร {b_['ll_roof']:g} กก./ตร.ม.", PURLIN_SP, "กก./ตร.ม. ของหลังคา",
+             dl=f"{ROOF_DL * PURLIN_SP + sp['kg_m']:,.1f} กก./ม. (มุง {ROOF_DL:g} กก./ตร.ม. × {PURLIN_SP:.2f} ม. + แปเอง)",
+             ll=f"{b_['ll_roof'] * cosp * PURLIN_SP:,.1f} กก./ม. · " + LLT)
     # beams: along the depth, carrying a bay of roof, overhanging past the columns at both ends
     sb = C.section(L["beam_lbl"])
     span_b = (ys[1] - ys[0]) / cosp
@@ -503,7 +508,9 @@ def checks(data, b_) -> list:
     row = "แถวกลาง" if len(xs) > 2 and tribs.index(trib) not in (0, len(xs) - 1) else "แถวริม"
     wb = q * trib + sp["kg_m"] * trib / PURLIN_SP + sb["kg_m"]
     flexural(f"คานโรงจอดรถ {L['beam_lbl']} ({row})", span_b, wb, sb,
-             f"รับหลังคากว้าง {trib:.2f} ม. ยื่นเลยเสา {cant:.2f} ม.", trib, "กก./ตร.ม. ของหลังคา", cant)
+             f"รับหลังคากว้าง {trib:.2f} ม. ยื่นเลยเสา {cant:.2f} ม.", trib, "กก./ตร.ม. ของหลังคา", cant,
+             dl=f"{wb - b_['ll_roof'] * cosp * trib:,.1f} กก./ม. (มุง {ROOF_DL:g} กก./ตร.ม. × {trib:.2f} ม. + แป + คานเอง)",
+             ll=f"{b_['ll_roof'] * cosp * trib:,.1f} กก./ม. · " + LLT)
     bay_w = trib
     # columns: the beam's reaction, and the wind on the back screen and the fascia as a sway moment
     sc = C.section(COL_LBL)
@@ -524,6 +531,9 @@ def checks(data, b_) -> list:
                   f"Fa = {Fa:,.0f} · Fb = {Fb:,.0f} กก./ตร.ซม. — D + 0.75L + 0.75W: fa/Fa + 0.75·fb/Fb ≤ 1.0",
                   ratio, f"fa = {fa:,.1f} · fb = {fb:,.1f} กก./ตร.ซม. · โคนเสายึดแผ่นเหล็ก + พุก 4 ตัว",
                   qty=P, qty_unit="กก. ต่อเสา"))
+    P_l = b_["ll_roof"] * cosp * trib * (span_b + 2 * cant) / 2
+    out[-1].dl = f"{P - P_l:,.0f} กก. (หลังคา โครง คาน ที่ถ่ายลงเสา)"
+    out[-1].ll = f"{P_l:,.0f} กก. · " + LLT
     # footings: the soil under the column load, and the wind's lift on the open roof (Cp 1.0)
     af = F_[0] ** 2
     wf = (F_[0] ** 2 * F_[1] + 0.25 ** 2 * (F_[2] - F_[1])) * 2400.0
@@ -534,6 +544,8 @@ def checks(data, b_) -> list:
                   f"แรงดันดิน {p_soil / 1000:,.2f} ตัน/ตร.ม.", f"ดินรับได้ {qa / 1000:,.2f} ตัน/ตร.ม.",
                   p_soil / qa if qa else 9.9, "น้ำหนักเสา + ฐาน + ดินถม",
                   qty=P / 1000.0, qty_unit="ตัน ต่อเสา"))
+    out[-1].dl = (f"{(P - P_l + h * sc['kg_m'] + wf + ws) / 1000:,.2f} ตัน (จากเสา + เสาเอง + ฐาน ค.ส.ล. 2,400 + ดินถม)")
+    out[-1].ll = f"{P_l / 1000:,.2f} ตัน · " + LLT
     # 0.6D + W (กฎกระทรวง 2566 ข้อ 6): the wind's lift against 0.6 of everything that holds it down
     area_c = bay_w * (span_b + 2 * cant) / 2
     up = 1.0 * wind * area_c                                             # kg, per column
@@ -544,4 +556,6 @@ def checks(data, b_) -> list:
                   f"0.6 × น้ำหนักต้าน {resist:,.0f} = {0.6 * resist:,.0f} กก. (ฐาน ดินถม โครง หลังคา)",
                   up / (0.6 * resist) if resist else 9.9,
                   f"0.6D + W: ลม {wind:g} กก./ตร.ม. × Cp 1.0 (หลังคาเปิดโล่ง)"))
+    out[-1].dl = f"ต้านแรงยก {resist:,.0f} กก. (ฐาน ดินถม โครง หลังคา) × 0.6"
+    out[-1].ll = f"ไม่นับ (กรณีวิกฤต) · ลม {wind:g} กก./ตร.ม. × Cp 1.0"
     return out
