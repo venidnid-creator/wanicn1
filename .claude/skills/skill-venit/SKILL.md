@@ -68,6 +68,8 @@ Reference files (read the one you need):
   owner creates the Release on GitHub (tag v2026.12.09.3, target 7e195d2); the tag run then builds and attaches.
 - Test installer **2026.12.15.1** built (run 49469291317, artifact 16847682811, 410 MB) — the owner is trying it;
   publish only on «อนุมัติเผยแพร่ 2026.12.15.1».
+- Test installer **2026.12.17.1** built 17 Dec (run 50020058875, commit 36fcd42, artifact 17101694599, 413 MB):
+  cantilever slab, door canopy, ramp, torsion, NO_RAMP, book-fit fix. Not published — only on «อนุมัติเผยแพร่ 2026.12.17.1».
 - **Standards conformance (15 Dec)**: `3d/tests/test_wanic_standards.py` pins every clause value — กฎกระทรวง 2566
   ข้อ 6/7/8/11/13/14/16, ประกาศ มท. 2567 WSD, ACI/วสท. limits, มยผ. 1101-64 ตาราง 13 covers, มยผ. 1311-50 wind,
   มยผ. 1301/1302-61 seismic. A change that breaks one of these breaks conformance — fix the code, not the test.
