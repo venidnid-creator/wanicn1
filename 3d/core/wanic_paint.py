@@ -40,7 +40,15 @@ SCHEMES = {
            ((0.94, 0.89, 0.79), "ครีม"), ((0.98, 0.96, 0.93), "ขาวนวล")),
     "K6": ("เทาเข้ม-ขาว", "เข้ม", ((0.38, 0.39, 0.41), "เทาเข้ม"), ((0.95, 0.95, 0.94), "ขาว"),
            ((0.95, 0.95, 0.94), "ขาว"), ((0.98, 0.98, 0.97), "ขาว")),
+    # มินิมอลขาว-ไม้ (owner, 17 Dec «สีให้โดดเด่น»): bright white walls, the boards and soffits wood-look in the
+    # kit's wood, so the wood stands out against the white as the pictures
+    "W1": ("ขาว-ไม้สัก", "โดดเด่น", ((0.98, 0.98, 0.97), "ขาวสว่าง"), ((0.30, 0.31, 0.33), "เทาถ่าน"),
+           ((0.74, 0.42, 0.18), "ลายไม้สัก"), ((0.98, 0.98, 0.97), "ขาว")),
+    "W2": ("ขาว-ไม้โอ๊ค", "โดดเด่น", ((0.98, 0.98, 0.97), "ขาวสว่าง"), ((0.30, 0.31, 0.33), "เทาถ่าน"),
+           ((0.82, 0.56, 0.30), "ลายไม้โอ๊ค"), ((0.98, 0.98, 0.97), "ขาว")),
 }
+#: the scheme of each facade kit of wanic_minimal (the wood of the walls and the boards one tone)
+KIT_SCHEME = {"WS": "W1", "WO": "W2"}
 SWEET = tuple(k for k, v in SCHEMES.items() if v[1] == "หวาน")
 STRONG = tuple(k for k, v in SCHEMES.items() if v[1] == "เข้ม")
 #: the styles that take soft colours, and those that take strong ones (the rest take either)
@@ -54,6 +62,9 @@ PLINTH_H = 0.45
 
 def scheme_for(style, code, public=False) -> str:
     """The scheme of a house of ``style`` with the code (or name) ``code``."""
+    if style == "whitewood" and not public:
+        pool = ("W1", "W2")
+        return pool[zlib.crc32(str(code).encode("utf-8")) % len(pool)]
     pool = PUBLIC if public else SWEET if style in SWEET_STYLES else STRONG if style in STRONG_STYLES \
         else SWEET + STRONG
     return pool[zlib.crc32(str(code).encode("utf-8")) % len(pool)]

@@ -982,11 +982,8 @@ class StartWindow(QWidget):
         contact.setFont(thai_script_font(17))
         row.addWidget(contact, 1)
         col.addLayout(row)
-        free = QLabel(t["free"])
-        free.setAlignment(Qt.AlignCenter)
-        free.setWordWrap(True)
-        free.setStyleSheet("font-size: 15px; font-weight: 700; color: #E2702A;")
-        col.addWidget(free)
+        # «โปรแกรมใช้ได้ฟรี ไม่มีค่าลิขสิทธิ์» left out from this version on (owner 20 Dec: the program locks a
+        # month after it is installed — the developer gives the password)
         info = QLabel(
             f"<div style='font-size:13px; line-height:140%'>{t['support']}<br><b>{t['bank']}</b><br>"
             f"{t['acc_name']}<br>{t['acc_no']} <b style='font-size:16px'>{ACCOUNT_NO}</b><br>"

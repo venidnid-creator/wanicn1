@@ -76,7 +76,7 @@ class RCPanel(QWidget):
         self.table.currentCellChanged.connect(lambda *_: self._show_checks())
         self.table.cellDoubleClicked.connect(lambda *_: self.fix_member() if self.step == "calc" else None)
         col.addWidget(self.table, 2)
-        # ดินรับน้ำหนักปลอดภัย: the user enters the site's value (default 5 t/m²)
+        # ดินรับน้ำหนักปลอดภัย: the user enters the site value (default 10 t/m², owner 20 Dec)
         from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout as _HB
         srow = _HB()
         self.soil_lbl = QLabel("ดินรับน้ำหนักปลอดภัย (ตัน/ตร.ม.)")
@@ -87,7 +87,7 @@ class RCPanel(QWidget):
         self.soil_spin.setDecimals(1)
         self.soil_spin.setSingleStep(0.5)
         self.soil_spin.setSuffix(" ตัน/ตร.ม.")
-        self.soil_spin.setToolTip("ค่าจากผลเจาะสำรวจดิน/ทดสอบหน้างาน — ค่าเริ่มต้น 5 ตัน/ตร.ม. "
+        self.soil_spin.setToolTip("ค่าจากผลเจาะสำรวจดิน/ทดสอบหน้างาน — ค่าเริ่มต้น 10 ตัน/ตร.ม. "
                                   "ฐานรากทุกฐานออกแบบตามค่านี้")
         self.soil_spin.editingFinished.connect(self._soil_changed)
         srow.addWidget(self.soil_spin)
@@ -369,7 +369,7 @@ class RCPanel(QWidget):
 
     def _verdict(self, ratio):
         if ratio is None:
-            return "— ยังไม่ได้ใช้"
+            return "— ไม่มีวัสดุรายการนี้ในโมเดล"      # owner 20 Dec (อกไก่ / ตะเฆ่สัน not in the model)
         lim = self._lim()
         tail = f" (เกณฑ์ ≤ {lim * 100:.0f} %)" if lim < 1.0 else ""
         return (f"✓ ผ่าน · ใช้ไป {ratio * 100:,.0f} %" if ratio <= lim + 1e-9
@@ -1477,7 +1477,8 @@ class RCPanel(QWidget):
         if not self._all_pass():
             return
         from core.wanic_calc_book import make_book
-        path, _ = QFileDialog.getSaveFileName(self, "รูปเล่มรายการคำนวณ", "รายการคำนวณโครงสร้าง (A4).pdf",
+        path, _ = QFileDialog.getSaveFileName(self, "รูปเล่มรายการคำนวณ",
+                                              f"{B.file_stem(self.data())} รายการคำนวณโครงสร้าง (A4).pdf",
                                               "PDF (*.pdf)")
         if not path:
             return

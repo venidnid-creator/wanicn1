@@ -3364,7 +3364,7 @@ def soil_of(E) -> float:
     drawings says the same value (9 Dec: it said 10 while the calculation used the 5 entered)."""
     from core import wanic_calc as C
     try:
-        return float(C.basis(E.get("_data") or {}).get("soil") or 5.0)
+        return float(C.basis(E.get("_data") or {}).get("soil") or 10.0)
     except Exception:                                            # noqa: BLE001
         return 5.0
 

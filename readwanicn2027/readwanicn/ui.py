@@ -428,10 +428,7 @@ def support_panel() -> QFrame:
         photo.setFixedSize(pm.size())
     col.addWidget(photo, 0, Qt.AlignHCenter)
     col.addWidget(contact_row())
-    free = QLabel("โปรแกรมใช้ได้ฟรี ไม่มีค่าลิขสิทธิ์")
-    free.setAlignment(Qt.AlignCenter)
-    free.setStyleSheet(f"font-size:14px; font-weight:700; color:{ORANGE};")
-    col.addWidget(free)
+    # «โปรแกรมใช้ได้ฟรี ไม่มีค่าลิขสิทธิ์» left out from the new version on (owner 20 Dec)
     info = QLabel(f"<div style='color:{NAVY}; font-size:12px'>สนใจสนับสนุนผู้พัฒนา สามารถทำได้ที่<br>"
                   f"<b>{BANK}</b><br>ชื่อบัญชี <b>{ACCOUNT_NAME}</b><br>"
                   f"เลขที่บัญชี <b style='font-size:15px'>{ACCOUNT_NO}</b><br>บัญชีออมทรัพย์</div>")

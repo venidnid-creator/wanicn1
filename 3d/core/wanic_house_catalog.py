@@ -542,6 +542,45 @@ def _villa_plans():
     return out
 
 
+# ---------------------------------------------------------------------------
+# มินิมอลขาว-ไม้ 1 / 2 / 3 / 4 / 5 ห้องนอน (owner 17 Dec, the pictures of the white house with wood-look walls:
+# «เพิ่มมินิมอลเข้าไปอีก อย่างละ 50 หลัง 1 -5 ห้องนอน» · «สีให้โดดเด่น ด้วยครับ เวลาสร้างในโมเดล»)
+# ---------------------------------------------------------------------------
+
+#: family → (Thai name, bedrooms)
+WOOD_FAMILIES = {f"wood{n}": (f"มินิมอลขาว-ไม้ {n} ห้องนอน", n) for n in (1, 2, 3, 4, 5)}
+WOOD_PER = 50
+#: the roofs of the pictures (a gable of charcoal tiles, a lower gable in front) in turn
+WOOD_ROOFS = ("gable", "double", "gable", "manila")
+
+
+def _wood_entries(plans, villas):
+    from core import wanic_minimal as MN
+    from core import wanic_house_gallery as G
+    out = {}
+    for fam, (tname, beds) in WOOD_FAMILIES.items():
+        ok = [p for p in plans[1] if G.summary_of(dict(floors=p[0], prefer=p[1]))["bed"] == beds]
+        if beds >= 5 or len(ok) < 10:
+            ok += [p for p in villas.get((beds, 1), [])]
+        rng = random.Random(f"wanic-{fam}-1")
+        order = list(range(len(ok)))
+        rng.shuffle(order)
+        for k in range(WOOD_PER):
+            floors, prefer = ok[order[k % len(order)]]
+            if k >= len(ok):
+                floors = _mirror(floors)
+            code = f"WANICNSURVEY-{fam.upper()}-1-{k + 1:03d}"
+            car = "2" if k % 7 == 3 else "1" if k % 3 == 1 else ""
+            e = dict(floors=floors, prefer=prefer, style="whitewood", roof=WOOD_ROOFS[k % len(WOOD_ROOFS)],
+                     family=fam, storeys=1, carport=car, facade=MN.FACADE_KITS[k % len(MN.FACADE_KITS)])
+            sm = G.summary_of(e)
+            e["name"] = (f"{tname} ชั้นเดียว {sm['bath']} ห้องน้ำ · ไม้{MN.KITS[e['facade']]['wood'][0]}"
+                         + (f" จอดรถ {car} คัน" if car else "")
+                         + f" · {sm['W']:.2f} × {sm['D']:.2f} ม. · {sm['area']:.0f} ตร.ม.")
+            out[code] = e
+    return out
+
+
 _CACHE = {}
 
 
@@ -583,7 +622,9 @@ def catalog() -> dict:
                 _CACHE[code] = e
     for fam, (tname, units) in ROW_FAMILIES.items():
         _CACHE.update(_row_entries(fam, tname, units, plans))
-    _CACHE.update(_pool_entries(_villa_plans()))
+    villas = _villa_plans()
+    _CACHE.update(_pool_entries(villas))
+    _CACHE.update(_wood_entries(plans, villas))
     return _CACHE
 
 
@@ -596,6 +637,10 @@ def is_row(code) -> bool:
     return bool((catalog().get(code or "") or {}).get("units"))
 
 
+def is_wood(code) -> bool:
+    return bool((catalog().get(code or "") or {}).get("facade"))
+
+
 def is_pool(code) -> bool:
     return bool((catalog().get(code or "") or {}).get("pool"))
 
@@ -604,7 +649,7 @@ def kind_of(code) -> str:
     """"house", the row family ("row2" …) or the pool villa family ("pool2" …) of a catalogue code (the
     panel's «ประเภท»)."""
     e = catalog().get(code or "") or {}
-    return e["family"] if e.get("units") or e.get("pool") else "house"
+    return e["family"] if e.get("units") or e.get("pool") or e.get("facade") else "house"
 
 
 def family_of(code=None, roof=None) -> str:

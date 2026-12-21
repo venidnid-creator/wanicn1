@@ -124,6 +124,7 @@ def test_auto_foundation_by_the_soil_and_two_spare_footing_bars():
     rooms = [dict(name="ห้องนอน", x=0, y=0, w=4.8, d=4.8), dict(name="ห้องน้ำ", x=4.8, y=0, w=2.4, d=2.4),
              dict(name="ห้องอาบน้ำ", x=4.8, y=2.4, w=2.4, d=2.4), dict(name="ห้องนอน", x=0, y=4.8, w=7.2, d=4.8)]
     d["floors"] = [dict(_c.deepcopy(d["floors"][0]), rooms=_c.deepcopy(rooms)) for _ in range(2)]
+    d["calc"] = {"soil": 5.0}                                    # a soft site (the default is 10 since 20 Dec)
     out = AU.design(d)
     assert not out["failing"]
     assert B.foundation_mode(d) == "pile"                       # the 2.4 m bays crowd the footings

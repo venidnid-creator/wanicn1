@@ -75,15 +75,29 @@ KITS = {
                 frame=("ขาว", (0.96, 0.96, 0.95)), wood=("โอ๊ค", (0.79, 0.58, 0.37)), band=("ไม้โอ๊ค", (0.79, 0.58, 0.37)),
                 slats="full", fins=0, vent=False, roof="gable", ring=("ขาว", (0.96, 0.96, 0.95)),
                 breeze="front", skirt=True),
+    # มินิมอลขาว-ไม้ (owner, 17 Dec, the pictures of the white house with wood-look walls «สีให้โดดเด่น»): bright
+    # white walls and frame, a wood-look wall behind the round window in its white ring, breeze-block piers at
+    # the porch's front corners, charcoal tiles; the wood in a vivid teak or a warm oak
+    "WS": dict(name="มินิมอลขาว-ไม้สัก หน้าต่างกลมขอบขาว เสาบล็อกช่องลม", feature="W43", tile="เทาดำ",
+               frame=("ขาว", (0.98, 0.98, 0.97)), wood=("สัก", (0.74, 0.42, 0.18)), band=("ไม้สัก", (0.74, 0.42, 0.18)),
+               slats="full", fins=0, vent=False, ring=("ขาว", (0.98, 0.98, 0.97)), breeze="front"),
+    "WO": dict(name="มินิมอลขาว-ไม้โอ๊ค หน้าต่างกลมขอบขาว เสาบล็อกช่องลม", feature="W43", tile="เทาดำ",
+               frame=("ขาว", (0.98, 0.98, 0.97)), wood=("โอ๊ค", (0.82, 0.56, 0.30)), band=("ไม้โอ๊ค", (0.82, 0.56, 0.30)),
+               slats="full", fins=0, vent=False, ring=("ขาว", (0.98, 0.98, 0.97)), breeze="front"),
 }
 DEFAULT_KIT = KITS["D24"]
+#: the kits a catalogue house wears without being a locked set (settings["facade_kit"])
+FACADE_KITS = ("WS", "WO")
 
 
 def kit_of(data_or_settings) -> dict:
     """The look of the house's set (the D24 look for a minimal house that is not one of the sets)."""
     s = data_or_settings or {}
     s = s.get("settings", s) if "floors" in s or "settings" in s else s
-    return KITS.get(str((s or {}).get("house_set") or ""), DEFAULT_KIT)
+    s = s or {}
+    if str(s.get("house_set") or "") in KITS:
+        return KITS[str(s["house_set"])]
+    return KITS.get(str(s.get("facade_kit") or ""), DEFAULT_KIT)
 
 
 def locked(settings) -> dict:
@@ -112,7 +126,7 @@ def own_canopy(s) -> bool:
     """The porch (and car port) under the set's own canopy, the house roof stopping at it: มินิมอล ชุดที่ 4
     and a locked gable set (J11, its tile skirt over the porch)."""
     s = s or {}
-    if int(s.get("minimal") or 0) == 4:
+    if int(s.get("minimal") or 0) == 4 or str(s.get("facade_kit") or "") in FACADE_KITS:
         return True
     return KITS.get(str(s.get("house_set") or ""), {}).get("roof") == "gable" and s.get("set_lock") is not False
 

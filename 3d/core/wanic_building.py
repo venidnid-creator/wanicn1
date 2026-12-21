@@ -535,6 +535,18 @@ def stacked(data):
     return out, max(skipped, 0)
 
 
+def file_stem(data, project: str = "") -> str:
+    """ชื่อไฟล์เริ่มต้น = ชื่ออาคาร (owner 20 Dec, not «บ้านพักอาศัย_แบบ2D»): the name of the house picked from
+    the catalogue (its title «code · name · style»), else the project of the title block, else «อาคาร»."""
+    import re as _re
+    t = str((data or {}).get("title") or "")
+    parts = [p_.strip() for p_ in t.split("·")]
+    name = parts[1] if len(parts) >= 2 and parts[1] else (parts[0] if parts and parts[0] else "")
+    name = name or str(project or "").strip() or "อาคาร"
+    name = _re.sub(r'[\\/:*?"<>|]+', " ", name)
+    return _re.sub(r"\s+", " ", name).strip()[:120] or "อาคาร"
+
+
 def settings_of(data) -> dict:
     s = dict(DEFAULT_SETTINGS)
     s.update((data or {}).get("settings") or {})

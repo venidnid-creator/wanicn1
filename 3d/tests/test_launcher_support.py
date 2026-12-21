@@ -24,7 +24,8 @@ def test_start_screen_support_panel(monkeypatch):
         sys.path.pop(0)
     win = L.StartWindow()
     texts = " ".join(w.text() for w in win.findChildren(QLabel))
-    for want in ("โปรแกรมใช้ได้ฟรี ไม่มีค่าลิขสิทธิ์", "สนับสนุนผู้พัฒนา", "กรุงศรี",
+    assert "โปรแกรมใช้ได้ฟรี" not in texts          # left out from the new version on (owner 20 Dec)
+    for want in ("สนับสนุนผู้พัฒนา", "กรุงศรี",
                  "โลตัส ถลาง ภูเก็ต", "นายเวนิช ธัมมะวงษ์", "666-1-32472-1",
                  "บัญชีออมทรัพย์"):
         assert want in texts, want

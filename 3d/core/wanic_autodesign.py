@@ -495,8 +495,10 @@ def design_columns(data, res, target: float = 0.98) -> list:
             x, y = (round(float(v), 3) for v in xy.split(","))
         except (IndexError, ValueError):
             continue
-        if " ชั้น " in m.name:                             # an upper storey's own section (upper_columns)
+        if " ชั้น " in m.name and m.name.startswith(UPPER):   # an upper storey's own section (upper_columns)
             continue
+        # an upper storey that shares the ground floor's section (its own moment governs, 20 Dec): the
+        # one section of that point is chosen to pass it too
         role = "PC" if "ตอม่อ" in m.name else "C"
         by_point.setdefault((x, y, role), []).append(m)
     if not by_point:

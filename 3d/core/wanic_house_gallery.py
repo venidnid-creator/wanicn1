@@ -78,6 +78,12 @@ STYLES = {
     "nordic_dark": dict(name="นอร์ดิกลอฟท์ (ผนังเทาเข้ม ไม้ กรอบดำ)", front="D108", inner="D101", bath="D3",
                         back="D6", big="W27", win="W22", small="W31", feature="W22", tile="เทาดำ", roof="nordic",
                         pitch=45.0, overhang=0.3, canopy=False, wall=(0.36, 0.36, 0.38), trim=(0.62, 0.42, 0.24)),
+    # มินิมอลขาว-ไม้ (owner, 17 Dec, the pictures): white walls, wood-look walls, the doors and windows in
+    # wood-tone frames with glazing bars, the round window, charcoal tiles on a gable
+    "whitewood": dict(name="มินิมอลขาว-ไม้ (ผนังขาว ผนังไม้ หน้าต่างกลม กรอบสีไม้ กระเบื้องเทาดำ)", front="D10",
+                      inner="D1", bath="D3", back="D6", big="W35", win="W40", small="W31", feature="W43",
+                      tile="เทาดำ", roof="gable", pitch=30.0, overhang=0.6, canopy=True, wall=(0.98, 0.98, 0.97),
+                      trim=(0.70, 0.38, 0.16), fascia=(0.74, 0.42, 0.18)),
 }
 DEFAULT_STYLE = "modern"
 
@@ -534,6 +540,9 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
     from core import wanic_paint as PA               # สีทาบ้าน that suits the style (owner, 17 Dec)
     pub = (sm.get("settings") or {}).get("building_kind") == "public" or bool(sm.get("use"))
     ident = sample if isinstance(sample, str) else ((sm.get("source") or {}).get("code") or sm.get("name"))
+    if sm.get("facade"):                             # มินิมอลขาว-ไม้: the kit of the facade and its colours
+        d["settings"].update(facade_kit=sm["facade"], mini_facade=True, canopy=True)
+        d["settings"]["paint"] = PA.KIT_SCHEME.get(sm["facade"], "W1")
     d["settings"].setdefault("paint", PA.scheme_for(style, ident, public=pub))
     if sm.get("use"):                                # แบบสาธารณะ: ประเภทการใช้อาคาร (กฎกระทรวง 2566 ข้อ 11)
         d["calc"] = {**(d.get("calc") or {}), "use": str(sm["use"])}
@@ -566,8 +575,52 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
             for j, s_ in enumerate(stairs[1:], 2):          # a บ้านแถว: one stair in every unit
                 for k, f in enumerate(d["floors"][:-1]):
                     f["stairs"].append(dict(s_, id=f"{SA.AUTO_ID}{k + 1}u{j}"))
+    if sm.get("facade"):
+        _feature_in_frame(d)
     d["title"] = f"{sample} · {sm['name']} · {st['name']}"
     return d
+
+
+def _feature_in_frame(d):
+    """มินิมอลขาว-ไม้: the frame on the front always holds the round window of its kit (as the pictures) — a
+    plan whose front rooms are no bedroom gets it in the front window of the frame room."""
+    from core import wanic_minimal as MN
+    kit = MN.kit_of(d)
+    rm = MN.front_room(d)
+    if rm is None:
+        return
+    ops = d["floors"][0]["openings"]
+    y0 = float(rm["y"])
+
+    def wins(r):
+        xa, xb = float(r["x"]), float(r["x"]) + float(r["w"])
+        return [o for o in ops if o.get("type") == "window" and abs(float(o.get("y", -9)) - y0) < 0.05
+                and xa < float(o.get("x", -9)) < xb]
+    front = [r for r in d["floors"][0]["rooms"] if abs(float(r["y"]) - y0) < 1e-6]
+    if any(o.get("style") == kit["feature"] for r in front for o in wins(r)):
+        return
+    # the frame room first, then a front bedroom, then any dry front room (the frame follows the window)
+    order = [rm] + sorted((r for r in front if r is not rm and not _wet(r["name"])),
+                          key=lambda r: (not r["name"].startswith("ห้องนอน"), float(r["x"])))
+    fw = _width(kit["feature"])
+    for r in order:
+        here = wins(r)
+        if not here:
+            continue
+        w0 = _width(here[0]["style"])
+        xa, xb = float(r["x"]), float(r["x"]) + float(r["w"])
+        if w0 + fw + 3 * 0.40 <= xb - xa + 1e-6:
+            # the round window beside the room's own (its light and air kept, กฎกระทรวง ฉบับที่ 55 ข้อ 32)
+            gap = (xb - xa - w0 - fw) / 3.0
+            here[0]["x"] = round(xa + gap + w0 / 2.0, 3)
+            ops.append({"type": "window", "x": round(xa + 2 * gap + w0 + fw / 2.0, 3), "y": round(y0, 3),
+                        "style": kit["feature"]})
+            return
+        keep = here[0]["style"]
+        here[0]["style"] = kit["feature"]
+        if not check(d):
+            return
+        here[0]["style"] = keep
 
 
 def summary(sample) -> dict:

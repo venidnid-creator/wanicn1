@@ -28,6 +28,7 @@ licensed civil engineer (วิศวกรโยธา) before it is built.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -56,7 +57,7 @@ DEFAULTS = {
     "terrain": "urban",
     "finish": 100.0,                 # floor finish + ceiling, kg/m² — tile + mortar 100 (the loads table; 10 Dec review: 50 was low)
     "wall_kg_m2": 180.0,             # half-brick wall plastered both sides
-    "soil": 5.0,                     # allowable soil pressure, t/m² (the owner: default 5, the user enters the site value)
+    "soil": 10.0,                    # allowable soil pressure, t/m² (owner 20 Dec: default 10, the user enters the site value)
     "pile_cap": 8.0,                 # safe load per pile, t
     "defl": 180.0,                   # roof member deflection limit L/… (the least; the course's per member below)
     #: per member (course, Lessons 4–5): แป L/240 · จันทัน (and the hips / valleys) L/360 · อกไก่ L/240
@@ -3948,27 +3949,44 @@ def _analyse(data) -> dict:
         spec = lib.get(c_["mark"], {})
         cut = ll_cut(k_)
         Pu = col_load.get(k_, 0.0) - cut + D_ * own_above(k_, 0)
+        # the column itself carries the levels above it only (the ground beams go down the stump) — with the
+        # same moment a smaller P can govern on the P-M diagram (owner 20 Dec «C1 … ใช้ 103 %» in the load
+        # trace): both are checked, the worse is the verdict
+        P_col = sum(v for (kk, lv), v in col_lv.items() if kk == k_ and lv >= 1) - ll_cut(k_, 1) + \
+            D_ * own_above(k_, 0)
         cap = column_capacity(spec, b_, fc)
         hh = max(float(spec.get("b", 0.2)), float(spec.get("h", 0.2)))
-        Mu = max(Pu * (0.015 + 0.03 * hh), colM(k_, 0)[0])      # e_min = 15 mm + 0.03 h
-        # slender column: the clear height between the ground beam and the beam above
+        # slender column: the clear height between the ground beam and the beam above (its real height)
         bh_ = float(lib.get("B1", {}).get("h", 0.4))
-        Lu = max(float(s["floor_h"]) - bh_, 0.5)
-        slender, delta = column_magnifier(spec, b_, Pu, Lu)
-        Mu *= delta
+        H_c = abs(float(c_.get("z1", 0.0)) - float(c_.get("z0", 0.0))) or float(s["floor_h"])
+        Lu = max(H_c - bh_, 0.5)
+        best = None
+        for P_ in ((Pu, P_col) if 0.0 < P_col < Pu - 1.0 else (Pu,)):
+            Mu_ = max(P_ * (0.015 + 0.03 * hh), colM(k_, 0)[0])      # e_min = 15 mm + 0.03 h
+            slender_, delta_ = column_magnifier(spec, b_, P_, Lu)
+            Mu_ *= delta_
+            if b_["method"] == "SDM":
+                curve = pm_curve(spec, b_)
+                r_ = max(pm_ratio(curve, Mu_, P_), _biax(spec, P_, colM(k_, 0)[1], delta_))
+                got = (r_, P_, Mu_, slender_, delta_, curve, None)
+            else:
+                wc_ = wsd_column_check(spec, b_, fc, P_, colM(k_, 0)[0], Lu, colM(k_, 0)[1], colM(k_, 0)[2])
+                got = (wc_["r"], P_, Mu_, slender_, delta_, None, wc_)
+            if best is None or got[0] > best[0] + 1e-9:
+                best = got
+        r, P_gov, Mu, slender, delta, curve, wc_ = best
         if b_["method"] == "SDM":
-            curve = pm_curve(spec, b_)
-            r = max(pm_ratio(curve, Mu, Pu), _biax(spec, Pu, colM(k_, 0)[1], delta))
-            dia = PMResult(curve, Mu, Pu)
+            dia = PMResult(curve, Mu, P_gov)
             dia.M0, dia.Lu = Mu / delta if delta < 9.9 else Mu / 9.9, Lu   # for the advice: δ again per size
             dia.Mxy = colM(k_, 0)[1]                                      # the two-axis check per size too
             capt = f"φPn {cap / 1000:,.2f} ตัน (แรงอัดล้วน) · ตรวจด้วยแผนภาพ P-M"
         else:
-            wc_ = wsd_column_check(spec, b_, fc, Pu, colM(k_, 0)[0], Lu, colM(k_, 0)[1], colM(k_, 0)[2])
             r, dia = wc_["r"], None
             capt = f"P ยอมให้ {cap / 1000:,.2f} ตัน · R {wc_['R']:.2f} · P+M"
         out.append(Member("column", f"{c_['mark']} ที่ ({c_['x']:.2f}, {c_['y']:.2f})",
-                          f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
+                          f"Pu = {P_gov / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม."
+                          + (" (กรณีน้ำหนักเฉพาะชั้นที่อยู่เหนือขึ้นไป — โมเมนต์คุม)" if P_gov < Pu - 1.0 else ""),
+                          capt, r,
                           "Mu = ค่ามากกว่าของ Pu·emin และโมเมนต์จากคาน (ค่ามากกว่าของ wL²/16 แบ่งเสาบน-ล่าง และการกระจายโมเมนต์คาน-เสาตามความแข็งเสา)"
                           + (f" · เสาชะลูด kLu/r = {slender:.0f} > 22 → ขยายโมเมนต์ δ = {delta:.2f} "
                              "(โครงไม่เซ k = 1.0 — ถ้าโครงเซได้ ให้วิศวกรตรวจเพิ่ม)" if delta > 1.0
@@ -3977,7 +3995,7 @@ def _analyse(data) -> dict:
                           + (f" · ลดน้ำหนักจร {cut:,.0f} กก. (กฎกระทรวง 2566 ข้อ 13)" if cut > 0.5 else ""), dia,
                           qty=Pu / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อเสา 1 ต้น"))
         if b_["method"] != "SDM":       # the WSD demand kept for the auto-design (a size tried again)
-            out[-1].wsd = {"P": Pu, "M": colM(k_, 0)[0], "Lu": Lu, "Mxy": colM(k_, 0)[1], "dbl": colM(k_, 0)[2]}
+            out[-1].wsd = {"P": P_gov, "M": colM(k_, 0)[0], "Lu": Lu, "Mxy": colM(k_, 0)[1], "dbl": colM(k_, 0)[2]}
             out[-1].note = wc_["text"] + " · " + out[-1].note      # the working in full, the table cell short
         out[-1].dl, out[-1].ll = svc_text([k_], -1)     # as Pu: every level's beams at the point
         cols_out.append((k_, Pu))
@@ -3993,16 +4011,25 @@ def _analyse(data) -> dict:
         k_ = (round(c_["x"], 3), round(c_["y"], 3))
         ground = below.get((k_[0], k_[1], 0))
         spec = lib.get(c_["mark"], {})
-        if ground is not None and lib.get(ground["mark"], {}) == spec:
-            continue
+        same_ = ground is not None and lib.get(ground["mark"], {}) == spec
         cut = ll_cut(k_, f + 1)
         Pu = sum(v for (kk, lv), v in col_lv.items() if kk == k_ and lv >= f + 1) - cut + D_ * own_above(k_, f)
         hh = max(float(spec.get("b", 0.2)), float(spec.get("h", 0.2)))
         Mu = max(Pu * (0.015 + 0.03 * hh), colM(k_, f)[0])
-        Lu = max(float(s["floor_h"]) - float(lib.get("B1", {}).get("h", 0.4)), 0.5)
+        H_c = abs(float(c_.get("z1", 0.0)) - float(c_.get("z0", 0.0))) or float(s["floor_h"])
+        Lu = max(H_c - float(lib.get("B1", {}).get("h", 0.4)), 0.5)     # its real height (20 Dec)
         slender, delta = column_magnifier(spec, b_, Pu, Lu)
         Mu *= delta
         cap = column_capacity(spec, b_, fc)
+        if same_:
+            # the same section as the ground floor's: covered by that one unless its own moment governs
+            if b_["method"] == "SDM":
+                r_same = max(pm_ratio(pm_curve(spec, b_), Mu, Pu), _biax(spec, Pu, colM(k_, f)[1], delta))
+            else:
+                r_same = wsd_column_check(spec, b_, fc, Pu, colM(k_, f)[0], Lu, colM(k_, f)[1],
+                                          colM(k_, f)[2])["r"]
+            if r_same <= use_limit(b_) + 1e-9:
+                continue
         if b_["method"] == "SDM":
             curve = pm_curve(spec, b_)
             r, dia = max(pm_ratio(curve, Mu, Pu), _biax(spec, Pu, colM(k_, f)[1], delta)), PMResult(curve, Mu, Pu)
@@ -4238,6 +4265,33 @@ def _analyse(data) -> dict:
             dl_c += float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * abs(float(c_["z1"]) - float(c_["z0"]))
         cards.append({"mark": c_["mark"], "x": c_["x"], "y": c_["y"], "floor": f, "P": P, "spec": spec,
                       "H": H_, "M": M_, "Lu": Lu_, "r": r_, "check": txt_, "DL": dl_c, "LL": ll_c})
+    # one verdict for a column (owner 20 Dec «เสาชั้น 1 C1 … ใช้ 103 %» red in the load trace while the
+    # members passed): the card checks the column at its real height — the worse of the two is the verdict,
+    # so the calc table, the «แก้ให้ผ่าน» and the printing gate all see what the load trace shows
+    col_m = {}
+    for m_ in out:
+        if m_.group != "column":
+            continue
+        g_ = re.search(r"ที่ \((-?[\d.]+), (-?[\d.]+)\)", m_.name)
+        if not g_ or "ทนไฟ" in m_.name:
+            continue
+        fl_ = -1 if "ตอม่อ" in m_.name else (int(re.search(r"ชั้น (\d+)", m_.name).group(1)) - 1
+                                              if re.search(r"ชั้น (\d+)", m_.name) else 0)
+        col_m[(round(float(g_.group(1)), 2), round(float(g_.group(2)), 2), fl_)] = m_
+    for cd_ in cards:
+        key_ = (round(cd_["x"], 2), round(cd_["y"], 2), int(cd_["floor"]))
+        m_ = col_m.get(key_)
+        if m_ is not None:
+            if cd_["r"] > m_.ratio + 1e-9:
+                m_.ratio = cd_["r"]
+                m_.note = (f"ตรวจที่ความสูงจริง {cd_['H']:.2f} ม. (Lu {cd_['Lu']:.2f} ม.): {cd_['check']} · "
+                           + m_.note)
+        elif cd_["r"] > 1.0 + 1e-9 and cd_["floor"] >= 0:
+            out.append(Member("column", f"{cd_['mark']} ชั้น {cd_['floor'] + 1} ที่ ({cd_['x']:.2f}, {cd_['y']:.2f})",
+                              f"Pu = {cd_['P'] / 1000:,.2f} ตัน · M = {cd_['M']:,.0f} กก.-ม.",
+                              f"ความสูงจริง {cd_['H']:.2f} ม.", cd_["r"],
+                              f"{cd_['check']} · เสาชั้นนี้รับน้ำหนักจากชั้นที่อยู่เหนือขึ้นไป",
+                              qty=cd_["P"] / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อเสา 1 ต้น"))
     stairs = stairs_pre
     for dz in stairs:
         for m_ in dz["members"]:

@@ -122,7 +122,7 @@ from core import wanic_house_catalog as HC  # noqa: E402
 
 def test_the_catalogue_has_100_houses_of_each_roof_family_and_storeys():
     c = HC.catalog()
-    assert len(c) == 8 * 2 * 100 + 3 * 100 + 5 * 100       # + the rows of 2 / 3 / 4 units + the pool villas (16 Dec)
+    assert len(c) == 8 * 2 * 100 + 3 * 100 + 5 * 100 + 5 * 50       # + the rows of 2 / 3 / 4 units + the pool villas (16 Dec)
     for fam in HC.FAMILIES:
         for n in (1, 2):
             got = HC.codes(fam, n)
@@ -715,3 +715,31 @@ def test_no_brick_wall_where_a_wing_ridge_runs_into_the_main_roof():
     assert not [i for i in B.gable_infill(d) if i.get("wall") and not i["wall"].get("exterior")]
     d = G.house_data("WANICNSURVEY-MANILA-1-013")
     assert [i for i in B.gable_infill(d) if i.get("wall") and not i["wall"].get("exterior")]
+
+
+def test_white_wood_minimal_houses_of_1_to_5_bedrooms_50_each():
+    """Owner 20 Dec «เพิ่มมินิมอลเข้าไปอีก อย่างละ 50 หลัง 1 -5 ห้องนอน» · «สีให้โดดเด่น»."""
+    c = HC.catalog()
+    for fam, (_t, beds) in HC.WOOD_FAMILIES.items():
+        got = HC.codes(fam)
+        assert len(got) == HC.WOOD_PER == 50
+        assert all(HC.is_wood(k) and HC.kind_of(k) == fam and c[k]["storeys"] == 1 for k in got)
+        assert all(G.summary_of(c[k])["bed"] == beds for k in got)
+        assert {c[k]["facade"] for k in got} == {"WS", "WO"}
+
+
+@pytest.mark.parametrize("code", ["WANICNSURVEY-WOOD1-1-001", "WANICNSURVEY-WOOD3-1-002",
+                                  "WANICNSURVEY-WOOD5-1-003"])
+def test_a_white_wood_house_builds_its_facade_in_vivid_colours_and_bills_it(code):
+    from core import wanic_building as B
+    from core import wanic_quantities as Q
+    d = G.house_data(code)
+    s = d["settings"]
+    assert G.check(d) == [] and G.room_law(d) == []
+    assert s["facade_kit"] in ("WS", "WO") and s["paint"] in ("W1", "W2")
+    gs, _ = B.build(d)
+    kinds = {(g.ext or {}).get(B.EXT_KEY, {}).get("kind") for g in gs}
+    assert {"facade", "canopy"} <= kinds
+    lines = " ".join(ln["desc"] for ln in Q.compute(d)["lines"])
+    for part in ("ระแนงไม้สำเร็จรูปลายไม้", "ขอบหน้าต่างกลม", "เสาบล็อกช่องลม", "หลังคาระเบียง"):
+        assert part in lines, part

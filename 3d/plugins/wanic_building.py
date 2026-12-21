@@ -1157,6 +1157,8 @@ class HousePicker(QDialog):
             self.fam.addItem(f"{tn} (หลายทรงหลังคา)", k_)
         for k_, (tn, _u) in HC.POOL_FAMILIES.items():
             self.fam.addItem(f"{tn} มีสระว่ายน้ำ (หลายทรงหลังคา)", k_)
+        for k_, (tn, _u) in HC.WOOD_FAMILIES.items():
+            self.fam.addItem(f"{tn} (ขาว-ไม้ สีโดดเด่น)", k_)
         self.fam.addItem("แบบเริ่มต้น H1–H4", "")
         self.storeys = QComboBox()
         for t_, v_ in (("ชั้นเดียว", 1), ("2 ชั้น", 2), ("ทั้ง 1 และ 2 ชั้น", 0)):
@@ -2493,13 +2495,19 @@ class BoqDialog(QDialog):
                 + (" …" if len(miss) > 8 else ""))
 
     def _ready_to_export(self) -> bool:
-        """ห้ามส่งออกจนราคาครบ: told why, taken to the first orange row."""
+        """ราคายังไม่ครบ (owner 20 Dec «ปลดล็อคการส่งออก ปร.1-4 … ให้ทำเครื่องหมายรายการที่ยังไม่มีราคา»): told
+        why, then the choice — export now with every unpriced line marked «ยังไม่มีราคา» in its remark (and
+        the ปร.4 of the items to price), or go to the first orange row."""
         self.recompute()
         why = self.missing_text()
         if not why:
             return True
-        QMessageBox.warning(self, TITLE, why + "\n\nกรอกราคาวัสดุ/ค่าแรงในแถวสีส้มให้ครบ (ดับเบิลคลิกแถว → "
-                            "กรอกราคา → «💾 บันทึกราคาและคำนวณใหม่») แล้วจึงส่งออก ปร.1–ปร.4 / ปริมาณงาน")
+        ans = QMessageBox.warning(
+            self, TITLE, why + "\n\n«Yes» = ส่งออกต่อเลย — รายการที่ยังไม่มีราคามีหมายเหตุ «ยังไม่มีราคา» ในช่องหมายเหตุ "
+            "ของ ปร.4 (ราคาเป็น 0 จนกว่าจะกรอก)\n«No» = กรอกราคาในแถวสีส้มก่อน (ดับเบิลคลิกแถว → กรอกราคา → "
+            "«💾 บันทึกราคาและคำนวณใหม่»)", QMessageBox.Yes | QMessageBox.No)
+        if ans == QMessageBox.Yes:
+            return True
         for i in range(self.tree.topLevelItemCount()):
             top = self.tree.topLevelItem(i)
             for j in range(top.childCount()):
@@ -2908,7 +2916,8 @@ class BoqDialog(QDialog):
         if not self._ready_to_export():
             return
         path, _f = QFileDialog.getSaveFileName(
-            self, "บันทึก Excel", "BOQ_ปร.xlsx", "Excel (*.xlsx)")
+            self, "บันทึก Excel", f"{B.file_stem(self.panel.data() if hasattr(self, 'panel') else {})} BOQ ปร.xlsx",
+            "Excel (*.xlsx)")
         if not path:
             return
         td = self.panel.takeoff_data()
@@ -5084,9 +5093,9 @@ class DrawingDialog(QDialog):
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง")
             return []
         sheets = [s_ for _sfx, sh_k in sets for s_ in sh_k]
-        name = (info.get("project") or "แบบก่อสร้าง").replace(" ", "_")
+        name = B.file_stem(whole, info.get("project") or "แบบก่อสร้าง")
         path, _f = QFileDialog.getSaveFileName(
-            self, "บันทึกแบบก่อสร้าง", f"{name}_แบบ2D.pdf",
+            self, "บันทึกแบบก่อสร้าง", f"{name}.pdf",
             "PDF (*.pdf);;DXF (*.dxf)")
         if not path:
             return []
@@ -5532,8 +5541,10 @@ class BuildingPanel(QWidget):
             self.hg_kind.addItem(tn_, k_)
         for k_, (tn_, _u) in HC_.POOL_FAMILIES.items():
             self.hg_kind.addItem(tn_, k_)
+        for k_, (tn_, _u) in HC_.WOOD_FAMILIES.items():
+            self.hg_kind.addItem(tn_, k_)
         self.hg_kind.setToolTip("บ้านเดี่ยว 1,600 หลัง บ้านแถว 2 / 3 / 4 คูหา อย่างละ 100 แบบ หรือพูลวิลล่า 2–6 ห้องนอน "
-                                "อย่างละ 100 หลัง มีสระว่ายน้ำพร้อมอุปกรณ์ (หลายทรงหลังคา) "
+                                "อย่างละ 100 หลัง มีสระว่ายน้ำพร้อมอุปกรณ์ (หลายทรงหลังคา) มินิมอลขาว-ไม้ 1–5 ห้องนอน อย่างละ 50 หลัง "
                                 "— ทุกแบบไม่เกิน 2 ชั้น ช่วงคานไม่ถึง 5 ม. ไม่เป็นงานวิศวกรรมควบคุม")
         self.hg_floors = QComboBox()
         for t_, v_ in (("ทุกแบบ", 0), ("ชั้นเดียว", 1), ("2 ชั้น", 2)):

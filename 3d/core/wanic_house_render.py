@@ -51,12 +51,14 @@ def _palette(s, style):
 
 
 #: the outside walls and what is painted with them; the band along their foot takes the accent
-WALL_KINDS = ("wall", "column", "band", "infill", "facade", "porch_wall")
+WALL_KINDS = ("wall", "column", "band", "infill", "porch_wall")
 ACCENT_KINDS = ("plinth", "parapet")
 #: the boards and gutters, painted the scheme's trim colour
 TRIM_KINDS = ("fascia", "barge", "soffit", "gable_board", "eave_gutter", "downspout", "canopy")
+#: the schemes whose gable is painted with the walls (the pictures of the white house with wood-look walls)
+WHITE_GABLE = ("W1", "W2")
 #: the kinds the picture gives a colour of its own (any other kind keeps the model's colour)
-KNOWN = WALL_KINDS + ACCENT_KINDS + ("skin", "tiles", "cap", "canopy_skin", "carport_skin", "porch_roof", "fascia",
+KNOWN = WALL_KINDS + ACCENT_KINDS + ("facade", "skin", "tiles", "cap", "canopy_skin", "carport_skin", "porch_roof", "fascia",
                                      "barge", "soffit", "gable_board", "eave_gutter", "downspout", "canopy",
                                      "window", "door", "porch_step", "porch", "step", "deck", "porch_rail", "rail",
                                      "walkway")
@@ -129,11 +131,13 @@ def face_color(k, f, own, pal, area, inside=False):
     model is painted with the same (wanic_house_gallery.paint_model)."""
     fm = (f.attrs or {}).get("material")
     col = (fm or {}).get("color") if isinstance(fm, dict) else None
+    if k in ("gable_board", "canopy") and pal.get("scheme") in WHITE_GABLE:
+        return pal["wall"]                              # มินิมอลขาว-ไม้: the gable and the porch's canopy white, the boards in wood
     if pal.get("scheme") and (k in WALL_KINDS or k in ACCENT_KINDS or k in TRIM_KINDS):
         return _kind_color(k, pal, area)                # a paint scheme: the walls and boards in its colours
     if k in ROOF_SKIN:                       # the tile colour of the style, not the sarking's
         return pal["tile"] if k != "cap" else tuple(ch * 0.85 for ch in pal["tile"])
-    if col is None and k in ("pool", "pool_equip", "carport"):   # their own colours, as the model
+    if col is None and k in ("pool", "pool_equip", "carport", "facade"):   # their own colours, as the model
         col = (f.attrs or {}).get("color")
     if col is None and inside and k in INSIDE:          # the fittings in their own colours
         col = (f.attrs or {}).get("color")

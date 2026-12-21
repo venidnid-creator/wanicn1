@@ -1840,6 +1840,8 @@ def to_rates(result) -> list[dict]:
                 note = f"เผื่อ {ln['waste']:g}% · " + note
             if ln["note"]:
                 note += " · " + ln["note"]
+            if ln.get("missing") and "ยังไม่มีราคา" not in note:
+                note = "⚠ ยังไม่มีราคา · " + note           # exported before priced (owner 20 Dec): marked
             cat = ln.get("cat")
             section = ("equip" if cat == 16 else "supply" if cat == 18 else
                        "durable" if cat == 19 else "work")

@@ -670,12 +670,14 @@ def test_a_spread_footing_too_big_for_the_bay_is_told_to_go_on_piles():
     from core import wanic_advice as AD
     from core import wanic_autodesign as AU
     d = _house([6.0, 6.0], [5.0, 5.0], 3)
+    d["calc"] = {**(d.get("calc") or {}), "soil": 5.0}      # the default is 10 since 20 Dec: this site is soft
     out = AU.design(d)
     bad = [m for m in out["res"]["members"] if m.group == "footing" and not m.ok]
     assert bad
     tips = [t for _n, ts in AD.advise(out["res"], d) for t in ts if "ฐานราก" in t]
     assert tips and all("เสาเข็ม" in t and "ขยายฐานเป็น 4." not in t for t in tips)
     d2 = _house([6.0, 6.0], [5.0, 5.0], 3, foundation="auto")
+    d2["calc"] = {**(d2.get("calc") or {}), "soil": 5.0}
     assert not AU.design(d2)["failing"]
 
 
