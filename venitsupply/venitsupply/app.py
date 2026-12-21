@@ -207,7 +207,44 @@ class HomePage(QWidget):
             cp.setText(T("คัดลอกแล้ว"))
         cp.clicked.connect(copy)
         v.addWidget(cp)
+        # อายุการใช้งาน (เหมือน WANICNSURVEY): ครบ 1 ปี ขอรหัสผ่านจากผู้พัฒนา
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setStyleSheet("color:#DCD6C8")
+        v.addWidget(line)
+        self.lic_label = QLabel()
+        self.lic_label.setAlignment(Qt.AlignCenter)
+        self.lic_label.setWordWrap(True)
+        self.lic_label.setTextFormat(Qt.RichText)
+        self.lic_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        v.addWidget(self.lic_label)
+        lb = QPushButton(T("ลงทะเบียนผู้ใช้ / ต่ออายุ…"))
+        lb.clicked.connect(self.renew)
+        v.addWidget(lb)
+        self._show_license()
         return f
+
+    def _license(self):
+        from . import license as L
+        return L, L.License()
+
+    def _show_license(self):
+        try:
+            L, lic = self._license()
+        except Exception:  # noqa: BLE001 — never stop the home page for this
+            self.lic_label.setText("")
+            return
+        text, color = L.badge_text(lic)
+        self.lic_label.setText(
+            f"<span style='font-size:{pt(12)}pt'><b style='color:{color}'>{text.replace('🔑 ', '')}</b><br>"
+            f"{L.user_text(lic)}<br>{T('หมายเลขเครื่อง')} <b style='color:#1D4ED8'>{lic.machine}</b></span>")
+        self.lic_label.setToolTip(T("ใช้ได้ฟรีครั้งละ 1 ปี — ครบปีแจ้งอีเมลและหมายเลขเครื่องแก่ผู้พัฒนา เพื่อขอรหัสผ่าน "
+                                    f"(ครั้งที่ต่ออายุ {lic.request_n})"))
+
+    def renew(self):
+        L, lic = self._license()
+        L._dialog(lic, self, warning=not lic.expired).exec()
+        self._show_license()
 
     def refresh(self):
         s = self.win.store.summary()
@@ -257,7 +294,7 @@ class HomePage(QWidget):
 
 
 class AssetPage(QWidget):
-    HEAD = ["เลขรหัสครุภัณฑ์", "รายการ ", "ประเภท", "หน่วยงาน", "วันที่ได้มา", "ราคาต่อหน่วย (บาท)",
+    HEAD = ["ลำดับ", "เลขรหัสครุภัณฑ์", "รายการ ", "ประเภท", "หน่วยงาน", "วันที่ได้มา", "ราคาต่อหน่วย (บาท)",
             "อายุ (ปี)", "หมดอายุ", "อายุการใช้งาน", "สถานะ", "ข้อเสนอ (ระเบียบฯ ข้อ 213–215)"]
 
     def __init__(self, win):
@@ -290,10 +327,10 @@ class AssetPage(QWidget):
         self.alert = QLabel()
         self.alert.setTextFormat(Qt.RichText)
         lay.addWidget(self.alert)
-        self.t = table(self.HEAD, stretch=10)
+        self.t = table(self.HEAD, stretch=11)
         hh = self.t.horizontalHeader()
         from PySide6.QtWidgets import QHeaderView as _HV
-        for c, wpx in ((1, 300), (2, 190), (3, 150)):
+        for c, wpx in ((0, 60), (2, 300), (3, 190), (4, 150)):
             hh.setSectionResizeMode(c, _HV.Interactive)
             hh.resizeSection(c, px(wpx))
         self.t.doubleClicked.connect(self.edit)
@@ -342,14 +379,15 @@ class AssetPage(QWidget):
             rows = [dict(asset=a, **s.asset_life(a), suggestion="จำหน่ายแล้ว")
                     for a in s.assets(self.search.text().strip(), "จำหน่ายแล้ว")]
         self.t.setUpdatesEnabled(False)
-        fill(self.t, [[r["asset"]["number"], r["asset"]["name"], r["asset"]["category"], r["asset"]["department"],
+        fill(self.t, [[n, r["asset"]["number"], r["asset"]["name"], r["asset"]["category"], r["asset"]["department"],
                        TD.thai(r["asset"]["acquire_date"]) or T("ไม่ทราบวันที่"), float(r["asset"]["price"] or 0),
                        f"{r['life']:g}" if r["life"] else "", TD.thai(r["end"]), T(r["state"]),
-                       T(r["asset"]["status"]), r["suggestion"]] for r in rows],
+                       T(r["asset"]["status"]), r["suggestion"]] for n, r in enumerate(rows, 1)],
              ids=[r["asset"]["id"] for r in rows])
         for i, r in enumerate(rows):
+            self.t.item(i, 0).setTextAlignment(Qt.AlignCenter)
             if r["color"]:
-                for c in (7, 8):
+                for c in (8, 9):
                     self.t.item(i, c).setBackground(QColor(r["color"]))
         self.t.setUpdatesEnabled(True)
         al = s.life_alerts()
@@ -367,6 +405,8 @@ class AssetPage(QWidget):
             return
         try:
             st = self.win.store.import_inspection_xlsx(path)
+            self.win.store.attach_file("ครุภัณฑ์", path, title="บัญชีผลการตรวจสอบพัสดุประจำปี (ไฟล์ที่นำเข้า)",
+                                       note=f"นำเข้า {st['total']:,} รายการ")
         except Exception as exc:  # noqa: BLE001
             return error(self, exc)
         sheets = "\n".join(f"  • {k}: {v:,}" for k, v in st["sheets"].items())
@@ -817,7 +857,7 @@ class SettingsPage(QWidget):
             self.e[k] = QLineEdit()
             f.addRow(T(label), self.e[k])
         left.addWidget(g)
-        g = QGroupBox(T("ผู้ลงนาม"))
+        g = QGroupBox(T("ผู้ลงนาม — ค่าเริ่มต้นของหน่วยงาน และแยกตามกอง"))
         f = QFormLayout(g)
         for k, label in self.SIGN:
             self.e[k] = QLineEdit()
@@ -826,6 +866,12 @@ class SettingsPage(QWidget):
             r.addWidget(self.e[k], 3)
             r.addWidget(self.e[k + "_pos"], 2)
             f.addRow(T(label), r)
+        self.signers = table(["กอง/สำนัก", "เจ้าหน้าที่พัสดุ", "หัวหน้าเจ้าหน้าที่", "หัวหน้าหน่วยงานของรัฐ"], stretch=0)
+        self.signers.setMinimumHeight(px(150))
+        self.signers.doubleClicked.connect(self.edit_signers)
+        f.addRow(self.signers)
+        row, _ = buttons(("ผู้ลงนามของกอง…", self.edit_signers, True), ("เอกสารแนบทั้งหมด…", self.documents))
+        f.addRow(row)
         left.addWidget(g)
         g = QGroupBox(T("การคิดค่าเสื่อมและเลขรหัส"))
         f = QFormLayout(g)
@@ -880,6 +926,14 @@ class SettingsPage(QWidget):
         for k, e in self.e.items():
             e.setText(st.get(k, ""))
         s = self.win.store
+        sig = s.division_signers()
+        divs = s.divisions()
+
+        def cell(did, role):
+            n, p = sig.get(did, {}).get(role, ("", ""))
+            return " · ".join(x for x in (n, p) if x) or T("(ค่าเริ่มต้น)")
+        fill(self.signers, [[d["name"]] + [cell(d["id"], r) for r, _ in self.SIGN] for d in divs],
+             ids=[d["id"] for d in divs])
         rows = s.categories("asset")
         counts = {r["category_id"]: r["n"] for r in s.q("SELECT category_id, COUNT(*) AS n FROM assets "
                                                         "WHERE status<>'จำหน่ายแล้ว' GROUP BY category_id")}
@@ -903,6 +957,16 @@ class SettingsPage(QWidget):
         self.notice.setText((f"<b>{T('เกณฑ์ที่ใช้')}:</b> {n['title']} {T('ลงวันที่')} {TD.thai(n['notice_date'], False)}"
                              f" · {T('แนบไว้')} {len(s.notices())} {T('ฉบับ')} ({T('ฉบับล่าสุดเป็นเกณฑ์')})") if n else
                             T("ยังไม่ได้แนบประกาศกำหนดอายุการใช้งาน — กด «แนบประกาศ…»"))
+
+    def edit_signers(self, *_):
+        from .pages_docs import SignersDialog
+        if SignersDialog(self, self.win.store, selected_id(self.signers)).exec():
+            self.refresh()
+
+    def documents(self):
+        from .pages_docs import AttachmentsDialog
+        AttachmentsDialog(self, self.win.store).exec()
+        self.refresh()
 
     def _cat_click(self, r, c):
         if c == 1:
@@ -938,9 +1002,11 @@ class SettingsPage(QWidget):
         if not rows:
             return QMessageBox.information(self, PRODUCT_TH, T("ยังไม่ได้แนบประกาศ"))
         n = rows[0]
-        import tempfile
-        out = Path(tempfile.gettempdir()) / (n["filename"] or f"notice_{n['id']}.pdf")
-        out.write_bytes(s.notice_data(n["id"]))
+        out = s.attachment_file("n", n["id"])          # ไฟล์ในโฟลเดอร์เอกสารแนบ (เก็บไว้อ้างอิงทุกฉบับ)
+        if out is None:
+            import tempfile
+            out = Path(tempfile.gettempdir()) / (n["filename"] or f"notice_{n['id']}.pdf")
+            out.write_bytes(s.notice_data(n["id"]))
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
 
     def apply_notice(self):
@@ -1228,6 +1294,9 @@ def selftest(out_dir) -> int:
     R.to_docx(HR.manpower_report(s), out / "manpower.docx")
     importlib.import_module("openpyxl")                  # นำเข้าบัญชีผลการตรวจสอบพัสดุ (Excel)
     assert s.ensure_lifecycle() is not None and s.current_notice() is not None, "useful-life notice not bundled"
+    from . import license as L                           # อายุการใช้งาน 1 ปี / รหัสผ่านต่ออายุ
+    lic = L.License(path=out / "license.json", backups=[], registry=False, traces=[])
+    assert lic.days_left >= 364 and L.password_ok(lic.machine, "a@b.co", 1, L.password_for(lic.machine, "a@b.co", 1))
     (out / "selftest-ok.txt").write_text(f"{PRODUCT_EN} {__version__} OK", encoding="utf-8")
     return 0
 
@@ -1244,6 +1313,13 @@ def main(argv=None):
     app.setStyleSheet(make_style())
     i18n.set_lang(QSettings("Venit", "VenitSupply").value("lang", "th"))
     path = next((a for a in argv[1:] if a.endswith(".vsdb")), None)
+    if not os.environ.get("VENIT_NO_LICENSE"):
+        from . import license as L
+        try:
+            if not L.require(None):                    # ครบ 1 ปีแล้วไม่ได้ใส่รหัสผ่าน: ปิดโปรแกรม
+                return 0
+        except Exception:  # noqa: BLE001 — a broken record must not stop the program
+            pass
     w = MainWindow(path)
     app._main = w
     g = app.primaryScreen().availableGeometry() if app.primaryScreen() else None

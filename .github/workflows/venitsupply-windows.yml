@@ -73,6 +73,19 @@ jobs:
           else V="$(python -c "import venitsupply; print(venitsupply.__version__)")"; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
+      - name: Licence key (one year of use, renewal passwords — same secret as WANICNSURVEY)
+        shell: bash
+        env:
+          LICENSE_KEY: ${{ secrets.READWANICN_LICENSE_KEY }}
+        run: |
+          if [ -n "$LICENSE_KEY" ]; then
+            python -c "import os, pathlib; pathlib.Path('venitsupply/_venit_license_key.py').write_text('KEY = %r\n' % os.environ['LICENSE_KEY'], encoding='utf-8')"
+            echo "Licence key: set from READWANICN_LICENSE_KEY"
+          else
+            printf 'KEY = "venitsupply-development-key"\n' > venitsupply/_venit_license_key.py
+            echo "::warning::READWANICN_LICENSE_KEY is not set: this build renews with the public development key"
+          fi
+
       - name: PyInstaller bundle
         run: pyinstaller --noconfirm --distpath dist --workpath build packaging/venitsupply.spec
 

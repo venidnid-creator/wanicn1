@@ -6,3 +6,4 @@ __pycache__/
 cad/vendor/libredwg/win64/
 venitsupply/dist/
 venitsupply/build/
+venitsupply/venitsupply/_venit_license_key.py

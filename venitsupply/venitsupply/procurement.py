@@ -101,7 +101,60 @@ class ProcurementMixin:
                           ("committee_members", "TEXT DEFAULT ''"), ("division_id", "INTEGER")):
             if col not in cols:
                 self.con.execute(f"ALTER TABLE procurements ADD COLUMN {col} {decl}")
+        self.con.execute("""CREATE TABLE IF NOT EXISTS division_signers(
+  division_id INTEGER NOT NULL, role TEXT NOT NULL, name TEXT DEFAULT '', position TEXT DEFAULT '',
+  PRIMARY KEY(division_id, role))""")
         self.con.commit()
+
+    def repair_procurements(self) -> int:
+        """ซ่อมข้อมูลเก่า: วันที่ที่บันทึกก่อนแก้ช่องวันที่ พ.ศ. (ค่าว่างของ Qt = 14 ก.ย. 1752 → แสดง 2295)
+        ให้เป็นค่าว่าง และเติมกองจากรายการงบประมาณที่ใช้."""
+        n = 0
+        for col in ("date_request", "date_approve", "order_date", "due_date", "inspect_date", "rent_from", "rent_to"):
+            n += self.con.execute(f"UPDATE procurements SET {col}=NULL WHERE {col} IS NOT NULL AND {col}<>'' "
+                                  f"AND {col} < '1900'").rowcount
+        bcols = [r[1] for r in self.con.execute("PRAGMA table_info(budget_items)")]
+        if "division_id" in bcols:
+            n += self.con.execute(
+                "UPDATE procurements SET division_id=(SELECT b.division_id FROM budget_items b "
+                "WHERE b.id=procurements.budget_item_id) WHERE division_id IS NULL AND budget_item_id IS NOT NULL "
+                "AND (SELECT b.division_id FROM budget_items b WHERE b.id=procurements.budget_item_id) IS NOT NULL"
+            ).rowcount
+        self.con.commit()
+        return n
+
+    # ----------------------------------------------------------- ผู้ลงนามแยกตามกอง
+    SIGN_ROLES = (("officer", "เจ้าหน้าที่พัสดุ"), ("head_officer", "หัวหน้าเจ้าหน้าที่"),
+                  ("head", "หัวหน้าหน่วยงานของรัฐ"))
+
+    def division_signers(self) -> dict:
+        """{division_id: {role: (name, position)}} — กองที่ตั้งผู้ลงนามไว้."""
+        out = {}
+        for r in self.q("SELECT * FROM division_signers"):
+            out.setdefault(r["division_id"], {})[r["role"]] = (r["name"] or "", r["position"] or "")
+        return out
+
+    def set_division_signers(self, did, values: dict):
+        """values = {role: (name, position)}; ทุกช่องว่าง = ลบ (ใช้ค่าของหน่วยงาน)."""
+        self.con.execute("DELETE FROM division_signers WHERE division_id=?", (did,))
+        for role, (name, pos) in values.items():
+            if (name or "").strip() or (pos or "").strip():
+                self.con.execute("INSERT INTO division_signers(division_id, role, name, position) VALUES(?,?,?,?)",
+                                 (did, role, (name or "").strip(), (pos or "").strip()))
+        self.con.commit()
+
+    def signer(self, role, division_id=None):
+        """(ชื่อ, ตำแหน่ง) ของผู้ลงนาม: ของกอง (หรือกองแม่) ก่อน แล้วจึงใช้ค่าของหน่วยงานใน «ตั้งค่า»."""
+        did = division_id
+        seen = set()
+        while did and did not in seen:
+            seen.add(did)
+            r = self.one("SELECT name, position FROM division_signers WHERE division_id=? AND role=?", (did, role))
+            if r is not None and (r["name"] or r["position"]):
+                return r["name"] or self.setting(role) or "", r["position"] or self.setting(role + "_pos") or ""
+            d = self.one("SELECT parent_id FROM divisions WHERE id=?", (did,)) if hasattr(self, "division") else None
+            did = d["parent_id"] if d is not None else None
+        return self.setting(role) or "", self.setting(role + "_pos") or ""
 
     # ----------------------------------------------------------- staff (รายชื่อเจ้าหน้าที่ในกอง)
     def staff(self, division_id=None, include_sub=True):

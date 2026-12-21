@@ -247,8 +247,11 @@ class LifecycleMixin:
     def attach_notice(self, title, notice_date, path_or_bytes, filename="", note="") -> int:
         data = path_or_bytes if isinstance(path_or_bytes, (bytes, bytearray)) else Path(path_or_bytes).read_bytes()
         filename = filename or (Path(path_or_bytes).name if not isinstance(path_or_bytes, (bytes, bytearray)) else "")
-        return self.run("INSERT INTO life_notices(title,notice_date,filename,data,note,added) VALUES(?,?,?,?,?,?)",
-                        (title, notice_date, filename, data, note, str(TD.today())))
+        nid = self.run("INSERT INTO life_notices(title,notice_date,filename,data,note,added) VALUES(?,?,?,?,?,?)",
+                       (title, notice_date, filename, data, note, str(TD.today())))
+        if hasattr(self, "_write_copy"):                    # เก็บเป็นไฟล์ในโฟลเดอร์เอกสารแนบด้วย
+            self._write_copy("ประกาศอายุการใช้งาน", nid, filename, data)
+        return nid
 
     def notices(self):
         return self.q("SELECT id,title,notice_date,filename,note,added,length(data) AS size FROM life_notices "
@@ -409,7 +412,14 @@ class LifecycleMixin:
         import openpyxl
         wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
         cats = {c["code"]: c["id"] for c in self.categories("asset")}
-        stats = dict(added=0, updated=0, skipped=0, components=0, sheets={}, unclassified=0)
+        stats = dict(added=0, updated=0, skipped=0, components=0, sheets={}, unclassified=0, fixed=0)
+        # รุ่นก่อน 2026.12.21.1 นำส่วนประกอบ (แถว «1. …» ไม่มีเลขรหัส ราคา 0) เข้าเป็นครุภัณฑ์ — ลบออกก่อนนำเข้าใหม่
+        bad = [r["id"] for r in self.con.execute(
+            "SELECT id, name FROM assets WHERE number IS NULL AND COALESCE(price,0)=0 AND method=?",
+            ("นำเข้าจากบัญชีตรวจสอบพัสดุ",)) if re.match(r"^\s*(\d+[.)]|[-•])", r["name"] or "")]
+        for i in bad:
+            self.con.execute("DELETE FROM assets WHERE id=?", (i,))
+        stats["fixed"] = len(bad)
         staged = []
         for ws in wb.worksheets:
             status = next((st for key, st in STATUS_BY_SHEET if key in ws.title), None)
@@ -432,21 +442,26 @@ class LifecycleMixin:
                 vals = [c for c in cells if c not in (None, "")]
                 if not vals:
                     continue
-                first = cells[0]
-                is_seq = isinstance(first, (int, float)) or (isinstance(first, str) and first.strip().isdigit())
-                if not is_seq:
-                    if len(vals) == 1 and isinstance(vals[0], str):
-                        txt = vals[0].strip()
-                        if txt.startswith(DIVISION_WORDS):
-                            dept = txt
-                        elif staged and staged[-1]["sheet"] == ws.title:   # ส่วนประกอบของรายการก่อนหน้า
-                            staged[-1]["components"].append(txt.lstrip("-• ").strip())
-                            stats["components"] += 1
-                    continue
-
                 def get(k):
                     i = cols.get(k)
                     return cells[i] if i is not None and i < len(cells) else None
+                first = cells[0]
+                is_seq = isinstance(first, (int, float)) or (isinstance(first, str) and first.strip().isdigit())
+                raw_num = get("number")
+                has_num = raw_num not in (None, "") and bool(re.search(r"\d", str(raw_num).translate(TH_DIGITS)))
+                raw_name = get("name")
+                comp_like = (isinstance(raw_name, str) and re.match(r"^\s*(\d+[.)]|[-•])", raw_name)
+                             and get("price") in (None, "", 0))
+                if not has_num and (not is_seq or comp_like):
+                    # ไม่มีเลขรหัส: ชื่อกอง = หัวกลุ่ม, อื่น ๆ = ส่วนประกอบของรายการก่อนหน้า
+                    texts = [c.strip() for c in cells if isinstance(c, str) and c.strip()]
+                    if len(texts) == 1 and len(vals) <= 2 and texts[0].startswith(DIVISION_WORDS):
+                        dept = texts[0]
+                    elif texts and staged and staged[-1]["sheet"] == ws.title:
+                        txt = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else texts[0]
+                        staged[-1]["components"].append(txt.lstrip("-• ").strip())
+                        stats["components"] += 1
+                    continue
                 name = get("name")
                 if not isinstance(name, str) or not name.strip():
                     name = next((c for c in cells[2:9] if isinstance(c, str) and len(c.strip()) > 2), "")
@@ -509,8 +524,11 @@ class LifecycleMixin:
                 seen.add(num)
             ex = self.one("SELECT id FROM assets WHERE number=?", (num,)) if num else None
             if ex:
-                self.con.execute("UPDATE assets SET status=?, department_id=COALESCE(?, department_id), "
-                                 "inspect_note=? WHERE id=?", (r["status"], did, insp, ex["id"]))
+                self.con.execute(
+                    "UPDATE assets SET status=?, department_id=COALESCE(?, department_id), inspect_note=?, "
+                    "acquire_date=COALESCE(acquire_date, ?), price=CASE WHEN COALESCE(price,0)=0 THEN ? ELSE price END, "
+                    "note=CASE WHEN COALESCE(note,'')='' THEN ? ELSE note END WHERE id=?",
+                    (r["status"], did, insp, str(r["date"]) if r["date"] else None, r["price"], note, ex["id"]))
                 stats["updated"] += 1
                 continue
             self.con.execute(

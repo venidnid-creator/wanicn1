@@ -176,6 +176,7 @@ class OrdinanceDialog(QDialog):
 
     def read(self, path, agency=None, source=None):
         self.file.setText(Path(path).name)
+        self._path = path
         self.bar.setVisible(True)
         self.bar.setValue(0)
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -329,6 +330,10 @@ class OrdinanceDialog(QDialog):
             stated = self.meta.get("total_stated")
             if stated:
                 s.save_ordinance(fy, total=stated)
+            src = getattr(self, "_path", None)
+            if src and Path(src).exists() and not str(src).startswith(str(DATA)):   # เก็บไฟล์ไว้อ้างอิง
+                s.attach_file("ข้อบัญญัติงบประมาณ", src, title=self.title.text().strip() or f"ข้อบัญญัติปี {fy}",
+                              ref_id=fy, note=f"ไฟล์ที่นำเข้าเป็นงบประมาณปี {fy}")
         except Exception as exc:  # noqa: BLE001
             return error(self, exc)
         QMessageBox.information(self, PRODUCT_TH, f"บันทึกข้อบัญญัติปี {got['fy']} แล้ว {got['budget']:,} รายการ")

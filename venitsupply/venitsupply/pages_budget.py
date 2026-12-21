@@ -577,6 +577,8 @@ class ProcDialog(QDialog):
         self.locked = bool(pid) and p.get("status") not in ("ขออนุมัติ", "อนุมัติแล้ว")
         self.setWindowTitle(f"{T('จัดซื้อจัดจ้าง')} — {p.get('number') or T('รายการใหม่')}")
         fit_to_screen(self, 1500, 860)
+        # ตัวอักษรหน้าต่างนี้เล็กกว่าทั้งโปรแกรมเล็กน้อย (เจ้าของแจ้งว่าใหญ่เกินไป)
+        self.setStyleSheet(f"* {{ font-size: {pt(13)}pt; }} QSpinBox, QDoubleSpinBox {{ font-size: {pt(13.5)}pt; }}")
         body = QWidget()
         outer = QHBoxLayout(body)
         root = QVBoxLayout(self)
@@ -600,10 +602,9 @@ class ProcDialog(QDialog):
         r1.addWidget(self.number)
         f.addRow(T("ประเภทการจัดหา"), r1)
         self.title = QLineEdit(p.get("title") or "")
-        f.addRow(T("รายการ/โครงการ"), self.title)
         self.reason = QPlainTextEdit(p.get("reason") or "")
-        self.reason.setFixedHeight(px(56))
-        f.addRow(T("เหตุผลและความจำเป็น"), self.reason)
+        self.reason.setFixedHeight(px(96))
+        self._auto_title = self._auto_reason = None     # ข้อความที่โปรแกรมเติมให้ (แก้เองแล้วไม่เขียนทับ)
         self.div = QComboBox()
         self.div.addItem(T("— ทุกกอง —"), None)
         for d in s.divisions():
@@ -645,7 +646,13 @@ class ProcDialog(QDialog):
         br = QHBoxLayout()
         br.addWidget(self.bitem, 1)
         br.addWidget(self.fy_label)
-        f.addRow(T("งบประมาณจากข้อบัญญัติ"), br)
+        f.addRow(T("1. งบประมาณจากข้อบัญญัติ"), br)
+        f.addRow(T("รายการ/โครงการ"), self.title)
+        f.addRow(T("2. เหตุผลและความจำเป็น"), self.reason)
+        src = QLabel(T("ที่มา: ชื่อรายการและเหตุผลเติมจากรายการและคำชี้แจงในข้อบัญญัติเมื่อเลือกงบประมาณ — แก้ไขได้"))
+        src.setObjectName("hint")
+        src.setWordWrap(True)
+        f.addRow("", src)
         self.lines = LineTable(s, self.update_box)
         left.addWidget(QLabel(f"<b>{T('รายละเอียดพัสดุ')}</b>"))
         left.addWidget(self.lines, 1)
@@ -774,6 +781,11 @@ class ProcDialog(QDialog):
         for sig in (self.amount.valueChanged, self.bitem.currentIndexChanged, self.auto.toggled,
                     self.kind.currentIndexChanged):
             sig.connect(self.update_box)
+        self.bitem.currentIndexChanged.connect(self._item_picked)
+        self.median.valueChanged.connect(lambda *_: setattr(self, "_median_touched", True))
+        if not pid:
+            self._item_picked()
+            self._default_people()
         if self.locked:
             for wdg in (self.kind, self.bitem, self.lines, self.amount, self.median, self.method, self.auto, self.div,
                         self.inst):
@@ -814,12 +826,48 @@ class ProcDialog(QDialog):
         if hasattr(self, "box"):
             self.update_box()
 
+    def _default_people(self):
+        """ที่มาของผู้ขอและผู้จัดทำ: ชื่อกอง และเจ้าหน้าที่พัสดุของกอง (ตั้งค่า › ผู้ลงนามของกอง)."""
+        did = self.div.currentData()
+        if did and not self.requester.text().strip():
+            self.requester.setText(self.div.currentText())
+        if not self.preparer.currentText().strip():
+            name, pos = self.store.signer("officer", did)
+            if name:
+                self.preparer.setEditText(f"{name} — {pos}" if pos else name)
+
+    def _item_picked(self, *_):
+        """เลือกรายการงบประมาณ → เติมชื่อรายการและเหตุผลจากข้อบัญญัติ (ช่องที่ผู้ใช้พิมพ์เองไม่เขียนทับ)."""
+        if self.locked or not self.bitem.currentData():
+            return
+        it = self.store.budget_item(self.bitem.currentData())
+        if it is None:
+            return
+        if not self.div.currentData() and "division_id" in it.keys() and it["division_id"]:
+            top = self.store.top_division(it["division_id"])     # กองมาจากรายการงบประมาณ
+            if top is not None and self.div.findData(top["id"]) >= 0:
+                self.div.setCurrentIndex(self.div.findData(top["id"]))
+        title = it["name"].strip()
+        det = (it["detail"] or "").strip()
+        reason = (f"เพื่อจ่ายเป็น{title} ตามข้อบัญญัติงบประมาณรายจ่ายประจำปีงบประมาณ พ.ศ. {it['fy']} "
+                  + " ".join(x if x.startswith(pre) else pre + x for pre, x in
+                             (("แผนงาน", it["plan"] or ""), ("งาน", it["task"] or "")) if x))
+        if det:
+            reason += "\nคำชี้แจง: " + det
+        cur_t, cur_r = self.title.text().strip(), self.reason.toPlainText().strip()
+        if not cur_t or cur_t == self._auto_title:
+            self.title.setText(title)
+            self._auto_title = title
+        if not cur_r or cur_r == self._auto_reason:
+            self.reason.setPlainText(reason)
+            self._auto_reason = reason
+
     # ---- กอง / ผู้จัดทำ / ผู้ตรวจรับ
     def _div_changed(self, *_):
         self._fill_items(self.bitem.currentData(), keep_name=True)
         self._fill_staff(self.preparer.currentText())
-        if not self.requester.text().strip() and self.div.currentData():
-            self.requester.setText(self.div.currentText())
+        if not self.pid:
+            self._default_people()
 
     def _staff_rows(self, all_divisions=False):
         did = None if all_divisions else self.div.currentData()
@@ -971,6 +1019,10 @@ class ProcDialog(QDialog):
             self.method.blockSignals(True)
             self.method.setCurrentText(sug)
             self.method.blockSignals(False)
+        if not self.pid and not getattr(self, "_median_touched", False):
+            self.median.blockSignals(True)
+            self.median.setValue(self.amount.value())       # ราคากลาง: เริ่มจากวงเงิน แก้ได้
+            self.median.blockSignals(False)
         after = self.box.show_for(self.store, self.bitem.currentData(), self.amount.value(), self.pid)
         cb = self.store.category_balance(self.bitem.currentData()) if self.bitem.currentData() else {}
         if cb:
@@ -1075,7 +1127,8 @@ class ProcPage(QWidget):
         row, btns = _buttons(("แก้ไข", self.edit), ("ลบ", self.delete), (None, None),
                              ("อนุมัติ", self.approve), ("ออกใบสั่ง/ทำสัญญา", self.order),
                              ("ตรวจรับ", self.inspect), ("เบิกจ่ายเงิน", self.pay), ("ยกเลิก", self.cancel),
-                             ("พิมพ์เอกสาร", self.print_menu))
+                             ("พิมพ์เอกสาร", self.print_menu), ("รายงาน สขร.1 รายเดือน", self.skr1),
+                             ("เอกสารแนบ…", self.docs))
         row.insertWidget(0, new)
         lay.addLayout(row)
 
@@ -1234,6 +1287,37 @@ class ProcPage(QWidget):
         dlg = FormDialog(self, T("ยกเลิก"), [("reason", "เหตุผล", "text")])
         if dlg.exec():
             self._do(self.win.store.cancel, pid, dlg.values()["reason"])
+
+    def skr1(self):
+        """แบบ สขร. 1 รายเดือน — เลือกเดือน และกอง (หรือรวมทุกกอง)."""
+        s = self.win.store
+        fy = self.fy.value()
+        months = []                                   # ต.ค. ปีก่อน … ก.ย. ปีงบประมาณ
+        for i in range(12):
+            mo = (9 + i) % 12 + 1
+            yr = fy - 1 if mo >= 10 else fy
+            months.append((f"{yr}-{mo}", f"{TD.MONTHS[mo - 1]} {yr}"))
+        t = TD.today()
+        cur = f"{t.year + 543}-{t.month}"
+        divs = [(None, "รวมทุกกอง")] + [(d["id"], d["name"]) for d in s.divisions()]
+        dlg = FormDialog(self, T("รายงาน สขร. 1 — สรุปผลการดำเนินการจัดซื้อจัดจ้างในรอบเดือน"),
+                         [("month", "เดือน", "combo", months), ("div", "กอง/สำนัก", "combo", divs)],
+                         dict(month=cur if any(k == cur for k, _ in months) else months[0][0],
+                              div=self.div.currentData()))
+        if dlg.exec():
+            v = dlg.values()
+            yr, mo = (int(x) for x in v["month"].split("-"))
+            did = v["div"]
+            self.win.preview(R.skr1_report(s, yr, mo, did))
+
+    def docs(self):
+        from .pages_docs import AttachmentsDialog
+        pid = self.pid()
+        label = ""
+        if pid:
+            p = self.win.store.procurement(pid)
+            label = f"{p['number']} {p['title']}"
+        AttachmentsDialog(self, self.win.store, "จัดซื้อจัดจ้าง" if pid else None, pid, label).exec()
 
     def print_menu(self):
         pid = self.pid()

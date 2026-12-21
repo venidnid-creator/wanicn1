@@ -40,6 +40,7 @@ class Report:
         self.totals: list | None = None
         self.before = ""
         self.signers = ["officer", "head_officer", "head"]
+        self.division_id = None          # ผู้ลงนามของกองนี้ (ตั้งค่า › ผู้ลงนามแยกกอง)
 
     # rows used for the spreadsheet export
     def table(self) -> list[list]:
@@ -107,7 +108,9 @@ class Report:
             if isinstance(k, tuple):
                 role, name, pos = (list(k) + ["", "", ""])[:3]
             else:
-                role, name, pos = "", st.get(k), st.get(k + "_pos", "")
+                role = ""
+                name, pos = (self.s.signer(k, self.division_id) if hasattr(self.s, "signer")
+                             else (st.get(k), st.get(k + "_pos", "")))
             name = name or "...................................................."
             cells.append("<td align=center width='33%'><br><br>ลงชื่อ ......................................"
                          f"{_e(role)}<br>( {_e(name)} )<br>{_e(pos)}</td>")
@@ -349,10 +352,20 @@ def _lines_table(r, store, pid):
     return tot
 
 
+def _proc_div(store, p):
+    """กองของการจัดหา (หรือของรายการงบประมาณที่ใช้)."""
+    did = p["division_id"] if "division_id" in p.keys() else None
+    if not did and p["budget_item_id"]:
+        b = store.budget_item(p["budget_item_id"])
+        did = b["division_id"] if b is not None and "division_id" in b.keys() else None
+    return did
+
+
 def proc_request(store, pid) -> Report:
     """รายงานขอซื้อ/ขอจ้าง/ขอเช่า/ขอแลกเปลี่ยน (ระเบียบฯ ข้อ 22)."""
     p = store.procurement(pid)
     r = Report(store, f"รายงานขอ{p['kind']}", f"เลขที่ {p['number']}  วันที่ {TD.thai(p['date_request'])}")
+    r.division_id = _proc_div(store, p)
     tot = _lines_table(r, store, pid)
     amount = p["amount"] or tot
     info = [("1. เหตุผลและความจำเป็น", p["reason"] or "-"),
@@ -372,7 +385,7 @@ def proc_request(store, pid) -> Report:
         a = store.asset(p["exchange_asset_id"])
         info.append(("พัสดุที่นำไปแลกเปลี่ยน", f"{a['number']} {a['name']} (ราคาทุน {money(a['price'])} บาท)"))
     cells = "".join(f"<tr><td width='38%' valign=top><b>{_e(k)}</b></td><td>{_e(v)}</td></tr>" for k, v in info)
-    r.before = (f"<p>เรียน {_e(store.setting('head_pos') or 'หัวหน้าหน่วยงานของรัฐ')}</p>"
+    r.before = (f"<p>เรียน {_e(store.signer('head', r.division_id)[1] or 'หัวหน้าหน่วยงานของรัฐ')}</p>"
                 f"<p>ด้วย {_e(p['requester'] or 'เจ้าหน้าที่')} มีความประสงค์จะ{_e(p['kind'])} "
                 f"{_e(p['title'])} เจ้าหน้าที่ได้ตรวจสอบแล้ว จึงขอรายงานตามระเบียบกระทรวงการคลังว่าด้วย"
                 "การจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560 ข้อ 22 ดังนี้</p>"
@@ -390,6 +403,7 @@ def purchase_order(store, pid) -> Report:
     if p["contract_type"] == "สัญญา":
         title = f"สัญญา{p['kind']} (สรุปสาระสำคัญ)"
     r = Report(store, title, f"เลขที่ {p['order_no'] or p['number']}  วันที่ {TD.thai(p['order_date'])}")
+    r.division_id = _proc_div(store, p)
     tot = _lines_table(r, store, pid)
     amount = p["contract_amount"] or tot
     vat = round(amount * 7 / 107, 2) if p["vendor_vat"] else 0.0
@@ -403,6 +417,7 @@ def purchase_order(store, pid) -> Report:
 def inspection_doc(store, pid) -> Report:
     p = store.procurement(pid)
     r = Report(store, "ใบตรวจรับพัสดุ", f"ตามใบสั่ง/สัญญา เลขที่ {p['order_no'] or p['number']}")
+    r.division_id = _proc_div(store, p)
     _lines_table(r, store, pid)
     late = ""
     if p["fine"]:
@@ -557,4 +572,111 @@ def lifecycle_report(store, fy=None, department_id=None, state=None, status=None
                + " · ข้อเสนอเป็นเครื่องมือช่วยพิจารณาตามระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหาร"
                "พัสดุภาครัฐ พ.ศ. 2560 ข้อ 213–215 — คณะกรรมการตรวจสอบพัสดุและผู้มีอำนาจเป็นผู้พิจารณา</p>")
     r.signers = [("ประธานกรรมการตรวจสอบพัสดุ", "", ""), ("กรรมการ", "", ""), ("กรรมการ", "", "")]
+    return r
+
+
+# ======================================================= สขร.1 (สรุปผลการดำเนินการจัดซื้อจัดจ้างรายเดือน)
+SKR_HEAD = ["ลำดับที่", "งานที่จัดซื้อหรือจัดจ้าง", "วงเงินที่จะซื้อหรือจ้าง (บาท)", "ราคากลาง (บาท)",
+            "วิธีซื้อหรือจ้าง", "รายชื่อผู้เสนอราคาและราคาที่เสนอ", "ผู้ได้รับการคัดเลือกและราคาที่ตกลงซื้อหรือจ้าง",
+            "เหตุผลที่คัดเลือกโดยสังเขป", "เลขที่และวันที่ของสัญญาหรือข้อตกลงในการซื้อหรือจ้าง"]
+
+
+def _skr_reason(method):
+    if "คัดเลือก" in (method or "") or "ประกวดราคา" in (method or "") or "e-bidding" in (method or ""):
+        return "ผู้เสนอราคาที่มีคุณสมบัติครบถ้วน เสนอราคาต่ำสุด/ได้คะแนนรวมสูงสุด และไม่เกินวงเงินงบประมาณ"
+    return "ผู้เสนอราคามีคุณสมบัติครบถ้วนตามเงื่อนไข และเสนอราคาไม่เกินวงเงินงบประมาณ"
+
+
+def skr1_rows(store, year_be: int, month: int, division_id=None) -> list[dict]:
+    """การจัดซื้อจัดจ้างที่ออกใบสั่ง/ทำสัญญา (ก่อหนี้ผูกพัน) ในเดือนนั้น — รวมสัญญาจ้างเหมาบริการบุคคล."""
+    ym = f"{year_be - 543:04d}-{month:02d}"
+    out = []
+    for p in store.procurements():
+        d = p["order_date"] or ""
+        if not d.startswith(ym) or p["status"] == "ยกเลิก":
+            continue
+        did = p["div_id"]
+        out.append(dict(title=f"{p['kind']}{p['title']}" if not p["title"].startswith(p["kind"]) else p["title"],
+                        amount=float(p["amount"] or 0), median=float(p["median_price"] or p["amount"] or 0),
+                        method=p["method"] or "", vendor=p["vendor"] or "",
+                        price=float(p["contract_amount"] or p["amount"] or 0),
+                        doc=f"{p['contract_type'] or 'ใบสั่ง'} เลขที่ {p['order_no'] or p['number']} "
+                            f"ลงวันที่ {TD.thai(p['order_date'], False)}", div=did, date=d))
+    hc = store.q("SELECT c.*, j.title AS job FROM hire_contracts c LEFT JOIN hire_jobs j ON j.id=c.job_id "
+                 "WHERE c.proc_id IS NULL")
+    for c in hc:
+        d = c["sign_date"] or ""
+        if not d.startswith(ym) or c["status"] == "ยกเลิก":
+            continue
+        s_, e_ = TD.parse(c["start"]), TD.parse(c["end"])
+        months = max(1, (e_.year - s_.year) * 12 + e_.month - s_.month + 1) if s_ and e_ else 1
+        total = round(float(c["monthly"] or 0) * months, 2)
+        out.append(dict(title=f"จ้างเหมาบริการ{c['job'] or ''}", amount=total, median=total,
+                        method="วิธีเฉพาะเจาะจง", vendor=c["person"], price=total,
+                        doc=f"สัญญาจ้าง เลขที่ {c['contract_no'] or '-'} ลงวันที่ {TD.thai(d, False)}",
+                        div=c["division_id"], date=d))
+    tops = {}
+
+    def top(did):
+        if did not in tops:
+            t = store.top_division(did) if did else None
+            tops[did] = (t["id"], t["name"]) if t else (None, "ไม่ระบุกอง")
+        return tops[did]
+    for r in out:
+        r["div_id"], r["div_name"] = top(r["div"])
+    if division_id:
+        out = [r for r in out if r["div_id"] == division_id]
+    seq = {d["id"]: i for i, d in enumerate(store.divisions())} if hasattr(store, "divisions") else {}
+    out.sort(key=lambda r: (seq.get(r["div_id"], 999), r["date"]))
+    return out
+
+
+def skr1_report(store, year_be: int, month: int, division_id=None) -> Report:
+    rows = skr1_rows(store, year_be, month, division_id)
+    mname = f"{TD.MONTHS[month - 1]} {year_be}"
+    unit = ""
+    if division_id:
+        d = store.division(division_id)
+        unit = d["name"] if d else ""
+    r = Report(store, "สรุปผลการดำเนินการจัดซื้อจัดจ้างในรอบเดือน " + mname,
+               (unit + " · " if unit else "รวมทุกกอง · ") + "แบบ สขร. 1", landscape=True)
+    org = _e(store.setting("org_name") or "")
+    r.head_html = (f"<p align=right style='font-size:12pt'>แบบ สขร. 1</p>"
+                   f"<p align=center style='font-size:16pt'><b>สรุปผลการดำเนินการจัดซื้อจัดจ้างในรอบเดือน {mname}</b><br>"
+                   f"{org}{(' — ' + _e(unit)) if unit else ' (รวมทุกกอง)'}<br>"
+                   f"<span style='font-size:12pt'>วันที่ {TD.thai(TD.today(), False)}</span></p>")
+    r.header = SKR_HEAD
+    r.align = ["center", "left", "right", "right", "center", "left", "left", "left", "left"]
+    cur, n, tot = object(), 0, 0.0
+    sub = {}
+    for x in rows:
+        if not division_id and x["div_id"] != cur:
+            cur = x["div_id"]
+            r.rows.append(["", x["div_name"], "", "", "", "", "", "", ""])
+        n += 1
+        tot += x["price"]
+        sub[x["div_name"]] = sub.get(x["div_name"], 0.0) + x["price"]
+        offer = f"{x['vendor']}\nราคาที่เสนอ {money(x['price'])} บาท" if x["vendor"] else "-"
+        win = f"{x['vendor']}\nราคาที่ตกลง {money(x['price'])} บาท" if x["vendor"] else "-"
+        r.rows.append([n, x["title"], x["amount"], x["median"], (x["method"] or "").replace("วิธี", "") or "-",
+                       offer, win, _skr_reason(x["method"]), x["doc"]])
+    if not rows:
+        r.rows.append(["", "ไม่มีการจัดซื้อจัดจ้างในเดือนนี้", "", "", "", "", "", "", ""])
+    r.totals = ["", f"รวม {n} รายการ", sum(x["amount"] for x in rows), "", "", "", money(tot) + " บาท", "", ""]
+    if not division_id and len(sub) > 1:
+        r.after = ("<p><b>สรุปแยกกอง</b><br>" + "<br>".join(f"{_e(k)}: {money(v)} บาท" for k, v in sub.items())
+                   + "</p>")
+    r.after = (getattr(r, "after", "") or "") + (
+        "<p style='font-size:11pt'>หมายเหตุ: ตามหนังสือกรมบัญชีกลาง ด่วนที่สุด ที่ กค 0433.4/ว 568 ลงวันที่ 30 พฤศจิกายน 2563 "
+        "หน่วยงานของรัฐนำประกาศข้อมูลสาระสำคัญในสัญญาจากระบบ e-GP มาจัดไว้ในศูนย์ข้อมูลข่าวสารแทนแบบ สขร. 1 ได้ "
+        "— รายชื่อผู้เสนอราคาอื่นให้ตรวจเพิ่มจากระบบ e-GP</p>")
+    r.signers = [("ผู้รายงาน", *store.signer("officer", division_id)),
+                 ("", *store.signer("head_officer", division_id))]
+    r.division_id = division_id
+    r.sheets = [("สขร1 " + TD.MONTHS_SHORT[month - 1].replace(".", ""), [
+        ["แบบ สขร. 1"], [f"สรุปผลการดำเนินการจัดซื้อจัดจ้างในรอบเดือน {mname}"],
+        [(store.setting("org_name") or "") + (f" — {unit}" if unit else " (รวมทุกกอง)")], SKR_HEAD]
+        + [[c if not isinstance(c, str) else c.replace("\n", " ") for c in row] for row in r.rows] + [r.totals])]
+    r.sheet_header_rows = 4
+    r.sheet_widths = [7, 40, 16, 16, 14, 30, 30, 34, 34]
     return r
