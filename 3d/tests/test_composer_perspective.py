@@ -48,7 +48,7 @@ def _composer():
     host.viewport.scene.mesh.add_face(
         [V(0, 0, 0), V(6, 0, 0), V(6, 0, 3), V(0, 0, 3)])
     # the GL render the raster path asks for, GL-free
-    host.viewport.render_image = lambda w, h, overlays=True: None
+    host.viewport.render_image = lambda w, h, overlays=True, sharp_shadows=False: None
     composer = ComposerWindow(host)
     return composer, host
 
@@ -175,7 +175,7 @@ def test_a_perspective_frame_prints_no_scale():
 def test_a_parallel_frame_keeps_saying_its_scale():
     frame = MarcoVista(view_key="std:iso", scale_n=125.0)
     assert frame_title_text(frame).endswith("1:125")
-    assert view_title_texts(frame)["scale"] == "ESC. 1:125"
+    assert view_title_texts(frame)["scale"] == "SCALE 1:125"
     assert frame.scale_label() == "ESC. 1:125"
 
 

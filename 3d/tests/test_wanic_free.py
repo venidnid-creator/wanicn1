@@ -115,3 +115,112 @@ def test_lines_drawn_on_the_model_keep_their_place():
     if getattr(g, "xform", None) is not None:
         zs = [g.xform.map(v.position).z() for v in g.mesh.vertices]
     assert abs(max(zs) - (4.0 + lift)) < 0.05                      # its top back where it was drawn
+
+
+def test_free_beam_on_a_main_beam_loads_it():
+    """The owner: a free beam resting on a main beam (not on a column)
+    hands its reaction to that main beam as a point load — every free
+    beam's weight reaches the main frame and its check."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 4.0], 2)
+    H = float(B.settings_of(d)["floor_h"])
+
+    def main_beam(res):
+        return next(m for m in res["members"] if m.group == "beam" and m.diagram is not None
+                    and getattr(m.diagram, "level", None) == 1 and getattr(m.diagram, "axis", "") == "x"
+                    and abs(getattr(m.diagram, "line", -1) - 0.0) < 1e-6)
+    before = main_beam(C.analyse(d))
+    # a free beam from the middle of beam y = 0 to the middle of beam y = 4 (x = 2, between columns)
+    d["free"] = {"beams": [{"pts": [[2.0, 0.0, H], [2.0, 4.0, H]], "mark": "B1", "curved": False, "w": 500.0}],
+                 "columns": [], "walls": []}
+    res = C.analyse(d)
+    after = main_beam(res)
+    assert any(abs(a - 2.0) < 1e-6 for sp in after.diagram.spans for a, _P in sp.P)
+    assert after.diagram.Mmax > before.diagram.Mmax                 # the main beam carries it
+    assert any("อิสระ" in m.name for m in res["members"])           # and the free beam is checked
+
+
+def test_a_cantilever_has_the_bars_of_a_normal_beam():
+    import pytest
+    """Owner, 1 Dec: «คานยื่นอิสระ ให้มีเหล็กเสริม … ถอด BOQ ได้เหมือนคานปกติ» — the same pieces in the 3-D,
+    the take-off and the cutting list; the top bars anchored back into the beam it springs from."""
+    from core import wanic_building as B
+    from core import wanic_cutting as CT
+    from core import wanic_free as FR
+    from core import wanic_rc as R
+    from core import wanic_rebar3d as RB
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(name="ห้องนอน", x=0, y=0, w=4, d=4)]
+    base = R.takeoff(B.elements(d))["kg"]
+    d["free"] = {"beams": [{"pts": [[4, 2, 3.0], [5.5, 2, 3.0]], "mark": "B1", "cant": True, "added": True}]}
+    E = B.elements(d)
+    pcs = FR.beam_bar_pieces(d)
+    top = next(p for p in pcs if "บน" in p["label"])
+    assert top["length"] == pytest.approx(R.lap_length(top["bar"]) + 1.5 - R.COVER["beam"] - 0.006
+                                          + R.beam_end_leg(top["bar"], 0.4), abs=0.02)
+    kg = sum(p["bar"].kg_m * p["length"] * p["count"] for p in pcs) * (1 + R.WASTE)
+    assert R.takeoff(E)["kg"] - base == pytest.approx(kg, rel=0.01)
+    rows = [r for r in CT.items(E) if "คานยื่น" in r.mark]
+    assert {r.bar for r in rows} >= {"เหล็กล่าง", "เหล็กปลอก"} and sum(r.count for r in rows) == sum(p["count"] for p in pcs)
+    assert any(p["rings"] for p in pcs) and all(len(p["paths"]) == p["count"] for p in pcs if p["paths"])
+
+
+def test_free_beam_carries_the_slab_and_splits_the_panel():
+    """Owner, 2 Dec: «คานอิสระทุกตัว พื้นทุกตัว … ติดกับอาคารเดิม ให้นำไปคำนวณโครงสร้างด้วย» — a free beam
+    across a room takes the slab either side, hands it to the main beams, and the two half panels are
+    checked as slabs of their own."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_free as FR
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 4.0], 2)
+    H = float(B.settings_of(d)["floor_h"])
+    d["free"] = {"beams": [{"pts": [[2.0, 0.0, H], [2.0, 4.0, H]], "mark": "B1", "curved": False, "w": 0.0}]}
+    b_ = C.basis_of(d) if hasattr(C, "basis_of") else None
+    res = C.analyse(d)
+    fb = next(m for m in res["members"] if m.group == "beam" and "อิสระ" in m.name)
+    assert "รวมน้ำหนักพื้น" in fb.note
+    halves = [m for m in res["members"] if m.group == "slab" and "แบ่งด้วยคานอิสระ" in m.name]
+    assert len(halves) == 2 and all("2.00×4.00" in m.name for m in halves)
+    _ = b_, FR
+
+
+def test_a_failing_free_beam_is_sized_on_its_own():
+    """Owner, 2 Dec: «คานอิสระ … เมื่อนำไปคำนวณโครงสร้างแล้ว ให้รับน้ำหนักได้ด้วย» — the auto design gives the
+    free beam its own section and bars until it passes; the main beams' mark is not touched by it."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_free as FR
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 4.0], 2)
+    H = float(B.settings_of(d)["floor_h"])
+    d["free"] = {"beams": [{"pts": [[8.0, 2.0, H], [10.0, 2.0, H]], "mark": "B1", "cant": True, "w": 1500.0}]}
+    res = C.analyse(d)
+    before = max(m.ratio for m in res["members"] if "อิสระ" in m.name)
+    lib0 = dict(B.library_of(d)["B1"])
+    lines = FR.free_fixes(d, res["basis"])
+    after = max(m.ratio for m in C.analyse(d)["members"] if "อิสระ" in m.name)
+    assert before > 1.0 >= after and lines and "ผ่าน" in lines[0]
+    assert d["free"]["beams"][0].get("top") and B.library_of(d)["B1"] == lib0
+
+
+def test_inventory_counts_items_free_beams_and_beams_on_free_beams():
+    """owner, 4 Dec: «คำนวณโครงสร้างใหม่ทุกรายการ» first says how many items, free beams, beams on free beams."""
+    from core import wanic_building as B_
+    from core import wanic_free as F_
+    from core import wanic_rc as R_
+    d = B_.default_data()
+    R_.apply_grid(d, [4.0, 4.0], [4.0], 1)
+    d["free"] = {"beams": [{"pts": [[0.0, 0.0, 3.0], [0.0, 4.0, 3.0]], "mark": "B1"},
+                           {"pts": [[2.0, 9.0, 3.0], [2.0, 6.0, 3.0]], "mark": "B1"},
+                           {"pts": [[0.0, 6.0, 3.0], [4.0, 6.0, 3.0]], "mark": "B1"}]}
+    inv = F_.inventory(d)
+    assert inv["free"] == 3 and inv["on_free"] == 1
+    assert dict(inv["rows"])["เสา"] == 6 and inv["total"] >= 3 + 6
+    txt = F_.inventory_text(inv)
+    assert "คานอิสระ 3 รายการ" in txt and "วางบนคานอิสระ 1 รายการ" in txt

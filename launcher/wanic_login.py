@@ -29,6 +29,8 @@ _ROUNDS = 120_000
 #: PBKDF2-SHA256 of "user\npassword" (the user lower-cased, trimmed)
 _ACCOUNTS = ("becd479cc22608d1e032260b0556e15c546d6206448100d3374f1f3d7e9bf51d",)
 ENV = "WANIC_SESSION"
+#: the sign-in is off in every release (owner, 1 Dec 2026); True brings the gate back
+REQUIRED = False
 _ORG, _APP = "WANICNSURVEY", "Login"
 
 
@@ -98,6 +100,9 @@ def require(parent=None) -> bool:
     True when the program may go on (the session is then handed to the
     programs this one starts)."""
     use_arabic_digits()
+    if not REQUIRED:                     # owner, 1 Dec: «ยกเลิก u กับ p ทุกรุ่น» — open to everyone
+        os.environ[ENV] = session_token()
+        return True
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return True
     if signed_in():

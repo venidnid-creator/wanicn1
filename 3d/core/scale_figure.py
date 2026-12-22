@@ -31,13 +31,13 @@ KEY_IMAGE = "new_document/scale_figure_image"    # CUSTOM: the stored copy
 KEY_HEIGHT = "new_document/scale_figure_height"  # CUSTOM: metres
 KEY_NAME = "new_document/scale_figure_name"      # CUSTOM: the group's name
 
-DEFAULT_PICK = "ingeniero"
+DEFAULT_PICK = "wanic_rtk"      # the owner in his own clothes with an RTK rover (2 Dec «เอาเสื้อผ้าชุดเดิม เพิ่มอุปกรณ์ RTK»)
 CUSTOM = "custom"
 #: The mark in ``Group.ext`` (the slot extensions use, saved in the .igz).
 MARK = "scale_figure"
 #: The pictures of the figures the app placed before the mark existed:
 #: Sumari until 26-09, then the Engineer.
-LEGACY_IMAGES = ("sumari.png", "ingeniero.png", "wanic.png")
+LEGACY_IMAGES = ("sumari.png", "ingeniero.png", "wanic.png", "wanic_thai.png", "wanic_rtk.png")
 
 MIN_HEIGHT, MAX_HEIGHT = 0.30, 3.00
 
@@ -99,15 +99,16 @@ def _height(value, default: float) -> float:
     return min(max(h, MIN_HEIGHT), MAX_HEIGHT)
 
 
-def chosen(settings=None) -> Figure | None:
+def chosen(settings=None, force: bool = False) -> Figure | None:
     """The figure for the next new document, or ``None`` for an empty
     sheet. A choice that no longer resolves (a deleted picture, a person
     gone from people.json) falls back to the Engineer rather than to
-    nothing: the user asked for a figure."""
+    nothing: the user asked for a figure. ``force``: the figure picked in
+    Preferences even with the switch off (a template that wants one)."""
     from PySide6.QtCore import QSettings
     from core.i18n import tr
     st = settings if settings is not None else QSettings()
-    if str(st.value(KEY_ON, "1")) == "0":
+    if not force and str(st.value(KEY_ON, "1")) == "0":
         return None
     pick = str(st.value(KEY_PICK, DEFAULT_PICK) or DEFAULT_PICK)
     if pick == CUSTOM:

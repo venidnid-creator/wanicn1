@@ -60,7 +60,9 @@ def test_proj_and_ingecad_agree_on_utm():
 def test_the_british_national_grid_round_trips_and_shifts_the_datum():
     east, north = datum.latlon_to_drawing(BNG, *NORFOLK)
     lat, lon = datum.drawing_to_latlon(BNG, east, north)
-    assert (lat, lon) == pytest.approx(NORFOLK, abs=1e-8)       # ~1 mm
+    # ~1 mm with the OSTN15 grid; PROJ without its network grids (pyproj wheels) falls back to the
+    # 7-parameter transform, whose round trip closes to ~2 mm
+    assert (lat, lon) == pytest.approx(NORFOLK, abs=2e-8)
     # the datum shift is really applied: the same lat/lon read as if it
     # were OSGB36 lands ~130 m away, which is what skipping it would do
     from pyproj import Transformer

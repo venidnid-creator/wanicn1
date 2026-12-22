@@ -27,7 +27,8 @@ elif not isinstance(_inst, QApplication):
 
 from core.composition import (Cajetin, Composicion, CotaItem,   # noqa: E402
                               FormaItem, MarcoVista)
-from views.composer import ComposerCanvasView, ComposerWindow, _SheetItem   # noqa: E402
+from views.composer import (ComposerCanvasView, ComposerWindow,   # noqa: E402
+                            CotaCanvasItem, _SheetItem)
 
 
 class _StubComposer:
@@ -538,14 +539,14 @@ class TestShapesAndCajetin:
         c = Cajetin(**{"x_mm": 1.0, "y_mm": 2.0, "w_mm": 180.0,
                        "h_mm": 33.0, "proyecto": "Plaza", "autor": "Marco",
                        "fecha": "", "escala": "1:100", "lamina": "L-01"})
-        assert ["PROYECTO", "Plaza"] in c.campos
-        assert ["ESCALA", "1:100"] in c.campos
+        assert ["PROJECT", "Plaza"] in c.campos
+        assert ["SCALE", "1:100"] in c.campos
         assert len(c.campos) == 5
 
     def test_cajetin_set_field_and_new_rows(self):
         c = Cajetin()
         c.set_field("LÁMINA", "L-07")
-        assert ["LÁMINA", "L-07"] in c.campos
+        assert ["SHEET", "L-07"] in c.campos
         c.set_field("DISTRITO", "Yanque")          # a NEW custom row
         assert c.campos[-1] == ["DISTRITO", "Yanque"]
         from dataclasses import asdict
@@ -854,6 +855,109 @@ class TestGroundLine:
                        for y in range(0, 56) for x in range(0, 240))
 
 
+class TestLineEndpointEditing:
+    """Line, arrow, ground line, and phase-1 dimension preview as a line
+    segment, and line/ground-line grips edit endpoints without forcing a box."""
+
+    @staticmethod
+    def _drag_grip(item, press_local, move_local, mods=Qt.NoModifier):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QGraphicsSceneMouseEvent
+
+        def ev(kind, local):
+            e = QGraphicsSceneMouseEvent(kind)
+            e.setPos(local)
+            e.setButton(Qt.LeftButton)
+            e.setModifiers(mods)
+            e.setButtonDownScreenPos(Qt.LeftButton, QPoint(0, 0))
+            e.setScreenPos(
+                QPoint(0, 0)
+                if kind == QEvent.GraphicsSceneMousePress
+                else QPoint(50, 0)
+            )
+            return e
+
+        item.mousePressEvent(ev(QEvent.GraphicsSceneMousePress, press_local))
+        assert item._resizing
+        item.mouseMoveEvent(ev(QEvent.GraphicsSceneMouseMove, move_local))
+        item.mouseReleaseEvent(ev(QEvent.GraphicsSceneMouseRelease, move_local))
+
+    @pytest.mark.parametrize("mode", ["linea", "flecha", "terreno", "cota"])
+    def test_placement_previews_a_line_segment_not_a_box(self, mode):
+        from PySide6.QtWidgets import QGraphicsLineItem
+        view, _comp = _view(mode)
+        _click(view, 40, 50)
+        _mouse(view, QEvent.MouseMove, 140, 50)
+        assert isinstance(view._preview, QGraphicsLineItem)
+        line = view._preview.line()
+        assert (line.x1(), line.y1()) == pytest.approx(_scene_xy(view, 40, 50))
+        assert (line.x2(), line.y2()) == pytest.approx(_scene_xy(view, 140, 50))
+
+    def test_horizontal_ground_line_stays_horizontal_when_stretched_by_grip(self):
+        from PySide6.QtWidgets import QWidget
+        host = QWidget()
+        host.viewport = _FakeViewport()
+        composer = ComposerWindow(host)
+        composer.tool_mode = "terreno"
+        composer.place_tool(30.0, 100.0, 90.0, 100.0)
+        f = composer.comp.shapes[0]
+        composer._rebuild_canvas()
+        item = next(
+            i for i in composer.canvas.items() if getattr(i, "model", None) is f
+        )
+        # Stretch right grip with slight vertical drift (< 2 mm): stays 0 deg
+        self._drag_grip(item, QPointF(60.0, 0.0), QPointF(100.0, 1.0))
+        assert (f.x_mm, f.y_mm, f.w_mm, f.h_mm) == pytest.approx(
+            (30.0, 100.0, 100.0, 0.0)
+        )
+        # Stretch left grip with Shift while cursor moves vertically: stays flat
+        self._drag_grip(
+            item, QPointF(0.0, 0.0), QPointF(-10.0, 25.0), mods=Qt.ShiftModifier
+        )
+        assert (f.x_mm, f.y_mm, f.w_mm, f.h_mm) == pytest.approx(
+            (20.0, 100.0, 110.0, 0.0)
+        )
+        # Undo restores previous geometry cleanly
+        assert composer.history.undo()
+        assert (f.x_mm, f.y_mm, f.w_mm, f.h_mm) == pytest.approx(
+            (30.0, 100.0, 100.0, 0.0)
+        )
+        self._host = host
+
+    def test_vertical_line_stays_vertical_and_crossing_updates_invert(self):
+        from PySide6.QtWidgets import QWidget
+        host = QWidget()
+        host.viewport = _FakeViewport()
+        composer = ComposerWindow(host)
+        f = FormaItem(kind="linea", x_mm=50.0, y_mm=20.0, w_mm=0.0, h_mm=40.0)
+        composer.comp.shapes.append(f)
+        composer._rebuild_canvas()
+        item = next(
+            i for i in composer.canvas.items() if getattr(i, "model", None) is f
+        )
+        self._drag_grip(item, QPointF(0.0, 40.0), QPointF(0.8, 70.0))
+        assert (f.x_mm, f.y_mm, f.w_mm, f.h_mm) == pytest.approx(
+            (50.0, 20.0, 0.0, 70.0)
+        )
+        # Drag bottom grip diagonally up-left past the start point: flips invert
+        self._drag_grip(item, QPointF(0.0, 70.0), QPointF(20.0, -10.0))
+        assert (f.x_mm, f.y_mm, f.w_mm, f.h_mm) == pytest.approx(
+            (50.0, 10.0, 20.0, 10.0)
+        )
+        assert f.invert is True
+        assert composer.history.undo()
+        assert f.invert is False
+        self._host = host
+
+    def test_near_axis_placement_snaps_horizontal_without_shift(self):
+        view, comp = _view("terreno")
+        _click(view, 40, 100)
+        _mouse(view, QEvent.MouseMove, 140, 101)
+        _mouse(view, QEvent.MouseButtonPress, 140, 101)
+        _x0, y0, _x1, y1, _sep = comp.placed[0]
+        assert y1 == pytest.approx(y0)
+
+
 class TestShiftOrtho:
     """Shift restricts a measurement orthogonally (Marco, 2026-09-08:
     «cuando acote para sacar una distancia me gustaría que apretando Shift
@@ -973,14 +1077,13 @@ class TestShiftOrtho:
         view, comp = _view("linea")
         _click(view, 50, 50)
         _mouse(view, QEvent.MouseMove, 150, 62)
-        free = view._preview.rect()
-        assert free.height() > 5
+        assert abs(view._preview.line().dy()) > 5
         view.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Shift,
                                      Qt.ShiftModifier))
-        assert view._preview.rect().height() < 1e-6          # locked flat
+        assert abs(view._preview.line().dy()) < 1e-6         # locked flat
         view.keyReleaseEvent(QKeyEvent(QEvent.KeyRelease, Qt.Key_Shift,
                                        Qt.NoModifier))
-        assert view._preview.rect().height() > 5             # free again
+        assert abs(view._preview.line().dy()) > 5            # free again
 
 
 class TestStickyTools:
@@ -1208,3 +1311,71 @@ class TestLostMouseRelease:
                buttons=Qt.MiddleButton)
         _mouse(view, QEvent.MouseMove, 380, 360, buttons=Qt.NoButton)
         assert view.viewport().cursor().shape() == Qt.OpenHandCursor
+
+
+class TestReanchorByDraggingBack1053:
+    """A measured point dragged off the model lets the cota go (blue
+    handles); dragged back ONTO a point of the same view it anchors again
+    (#1053, @cescmari: «para volver a anclarla hay que colocarla de nuevo
+    sobre el punto» did not work — the drag did not even snap)."""
+
+    def _setup(self):
+        composer, frame = TestAnchoredEndToEnd._composer(self)
+        composer.tool_mode = "cota"
+        _pts, wpts = composer.frame_snap_points(frame)
+        pts, _w = composer.frame_snap_points(frame)
+        page = {tuple(round(c, 6) for c in w): (float(p[0]), float(p[1]))
+                for p, w in zip(pts, wpts)}
+        a, b = page[(0.0, 0.0, 0.0)], page[(6.0, 0.0, 0.0)]
+        composer.place_tool(a[0], a[1], b[0], b[1], sep_mm=6.0,
+                            anchors=(frame, (0.0, 0.0, 0.0),
+                                     (6.0, 0.0, 0.0)))
+        composer.tool_mode = "select"
+        composer._rebuild_canvas()
+        ct = composer.comp.cotas[0]
+        item = next(it for it in composer.canvas.items()
+                    if isinstance(it, CotaCanvasItem) and it.model is ct)
+        return composer, frame, ct, item, a, b
+
+    @staticmethod
+    def _drag_end(item, to_page):
+        from PySide6.QtWidgets import QGraphicsSceneMouseEvent
+        m = item.model
+
+        def ev(kind, local):
+            e = QGraphicsSceneMouseEvent(kind)
+            e.setPos(local)
+            e.setButton(Qt.LeftButton)
+            # a real drag travels on screen past the drag distance
+            e.setButtonDownScreenPos(Qt.LeftButton, QPoint(0, 0))
+            e.setScreenPos(QPoint(0, 0) if kind == QEvent.GraphicsSceneMousePress
+                           else QPoint(100, 0))
+            return e
+        start = QPointF(m.dx_mm, m.dy_mm)            # on the end's handle
+        item.mousePressEvent(ev(QEvent.GraphicsSceneMousePress, start))
+        assert item._resizing
+        local = QPointF(to_page[0] - m.x_mm, to_page[1] - m.y_mm)
+        item.mouseMoveEvent(ev(QEvent.GraphicsSceneMouseMove, local))
+        item.mouseReleaseEvent(ev(QEvent.GraphicsSceneMouseRelease, local))
+
+    def test_dragged_off_it_lets_go_and_back_on_it_anchors_again(self):
+        composer, frame, ct, item, a, b = self._setup()
+        assert ct.anchored
+        self._drag_end(item, (b[0] + 15.0, b[1] + 9.0))     # off the model
+        assert not ct.anchored
+        # Back next to its vertex (within the ~7 px snap): it lands ON it
+        # and holds the model again.
+        self._drag_end(item, (b[0] + 0.3, b[1] - 0.2))
+        assert ct.anchored and ct.anchor_uid == frame.uid
+        assert (ct.x_mm + ct.dx_mm, ct.y_mm + ct.dy_mm) == pytest.approx(b)
+        assert ct.a_world == pytest.approx([0.0, 0.0, 0.0])
+        assert ct.b_world == pytest.approx([6.0, 0.0, 0.0])
+        # …and it follows the wall again, the way #854 made it.
+        TestAnchoredEndToEnd._stretch(self, composer, 6.0, 8.0)
+        assert ct.label() == "8.00 m"
+
+    def test_a_drag_onto_nothing_stays_free(self):
+        composer, frame, ct, item, a, b = self._setup()
+        self._drag_end(item, (b[0] + 15.0, b[1] + 9.0))
+        self._drag_end(item, (b[0] + 25.0, b[1] + 19.0))
+        assert not ct.anchored

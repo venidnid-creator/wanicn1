@@ -26,3 +26,13 @@ def test_the_account_and_the_session(monkeypatch):
     assert not L.signed_in()
     monkeypatch.setenv("PYTEST_CURRENT_TEST", "x")
     assert L.require()
+
+
+def test_no_sign_in_in_any_release(monkeypatch):
+    """Owner, 1 Dec 2026: «ยกเลิก u กับ p ทุกรุ่น» — every program opens without an account."""
+    import importlib
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    L = importlib.import_module("core.wanic_login")
+    assert L.REQUIRED is False
+    monkeypatch.setattr(L, "signed_in", lambda: False)
+    assert L.require() is True

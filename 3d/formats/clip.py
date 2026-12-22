@@ -50,6 +50,13 @@ def encode(clip: dict) -> bytes:
         if attrs:
             face.attrs = dict(attrs)
     scene.groups.extend(clip.get("groups", ()))
+    # Paint travels inside the embedded .igz, so a textured edge carries
+    # its image too, without changing the legacy clipboard edge tuples.
+    edge_materials = clip.get("edge_materials", ())
+    for index, (a, b, _soft, _curve) in enumerate(clip.get("edges", ())):
+        if index < len(edge_materials) and edge_materials[index]:
+            import copy
+            scene.mesh.add_edge(a, b).material = copy.deepcopy(edge_materials[index])
     head = {
         "format": _FORMAT,
         "ref": _xyz(clip["ref"]),
@@ -101,8 +108,15 @@ def decode(data: bytes) -> dict | None:
         if getattr(g, "xform", None) is None:
             g.xform = QMatrix4x4()
             g.component = False       # a group still (issue #90)
-    return {"faces": faces, "edges": edges, "groups": list(scene.groups),
-            "ref": QVector3D(*head["ref"])}
+    out = {"faces": faces, "edges": edges, "groups": list(scene.groups),
+           "ref": QVector3D(*head["ref"])}
+    from core.mesh import edge_material_key
+    materials = {edge_material_key(edge.a, edge.b): edge.material
+                 for edge in scene.mesh.edges if edge.material}
+    if materials:
+        out["edge_materials"] = [materials.get(edge_material_key(a, b))
+                                 for a, b, _soft, _curve in edges]
+    return out
 
 
 class ClipMime(QMimeData):
@@ -177,6 +191,29 @@ def foreign() -> dict | None:
     if md is None or isinstance(md, ClipMime) or not md.hasFormat(MIME):
         return None
     return decode(md.data(MIME).data())
+
+
+def own(current: dict | None, adopted_from=None) -> dict | None:
+    """The copy made in ANOTHER project of this window (projects in tabs,
+    #1066), as a clipboard of the project pasting it — or ``None`` when
+    the system clipboard holds ``current`` itself, the copy
+    ``adopted_from`` was made from, or no copy of this window.
+
+    The copy crosses through the same encoding as between windows, so
+    its materials, textures and component definitions become the pasting
+    project's own instead of objects shared with the other document."""
+    from PySide6.QtWidgets import QApplication
+    if QApplication.instance() is None:
+        return None
+    md = QApplication.clipboard().mimeData()
+    if not isinstance(md, ClipMime):
+        return None
+    if md.clip is current or md.clip is adopted_from or md.clip is None:
+        return None
+    data = md.retrieveData(MIME, None)
+    if data is None or not len(data):
+        return None
+    return decode(bytes(data.data()))
 
 
 def available() -> bool:

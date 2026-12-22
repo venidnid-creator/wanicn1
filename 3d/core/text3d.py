@@ -18,8 +18,9 @@ Text…» reopens the dialog and :func:`rebuild_text_group` lays the letters
 out again in place (double-click keeps its usual meaning: it enters).
 
 The text STANDS UP by default: width along +X, height along +Z (base at
-z=0), thickness along +Y — so placing it with the component-placement tool
-plants the sign on the ground plane.
+z=0), thickness along -Y — the BACK face sits at y=0 (the local origin, the
+insertion point), so gluing the back to a face keeps the sign flush even
+after the thickness is re-edited.
 """
 from __future__ import annotations
 
@@ -145,12 +146,17 @@ def _group_rings(rings):
 def _solid_from_rings(rings, scale: float, y_min: float,
                       thickness: float) -> Mesh:
     """The extruded solid of ``rings`` (font units) at ``scale`` metres per
-    unit, its lowest point at ``y_min`` sitting on z=0."""
+    unit, its lowest point at ``y_min`` sitting on z=0 and its BACK face at
+    y=0 (the thickness grows toward -Y)."""
     mesh = Mesh()
 
     def V(x, y, side_y: float) -> QVector3D:
         # Font plane (x, up) → world: X = x, Z = up, Y = extrusion depth.
-        return QVector3D(x * scale, side_y, (y - y_min) * scale)
+        # The depth runs toward -Y so the BACK face lands on y=0: that is the
+        # local origin / insertion point, the one coordinate the re-edit keeps
+        # put, so a sign glued by its back stays flush when its thickness
+        # changes (only the front moves out).
+        return QVector3D(x * scale, side_y - thickness, (y - y_min) * scale)
 
     for outer, holes in _group_rings(rings):
         # Windings are set ANALYTICALLY — no orient_outward pass. Its parity
@@ -273,31 +279,111 @@ def _letter_groups(params: dict, xform=None) -> list:
     return kids
 
 
+def _unpainted_record() -> str:
+    """One face's paint as the fingerprint records it: always the
+    UNPAINTED record. Paint no longer counts as editing a letter by hand
+    (#731) — it is carried over when the letters are laid out again — but
+    the record stays in the digest so the fingerprints stored by earlier
+    versions (computed on freshly generated, unpainted letters) still
+    match."""
+    import json
+    return json.dumps({"color": None, "mat": None, "texture": False,
+                       "back": False}, sort_keys=True)
+
+
 def letters_fingerprint(children) -> str:
     """What the letters ARE, as a short digest: names in order, the vertex
-    cloud of each (local coordinates, 0.1 mm), face and edge counts, and
-    the paint on each face. Stored in ``text3d["hash"]`` at generation so
-    a text can tell later whether its letters were touched by hand —
-    pushed, painted, erased. Local coordinates and rounding make it blind
+    cloud of each (local coordinates, 0.1 mm), face and edge counts.
+    Stored in ``text3d["hash"]`` at generation so a text can tell later
+    whether its letters were reshaped by hand — pushed, erased. PAINT is
+    left out: a painted text stays text, and re-editing it keeps the paint
+    (:func:`carry_paint`). Local coordinates and rounding make it blind
     to the pose and to float noise from a save or an edit session, and
     storing it (instead of regenerating and comparing) makes it blind to
     the font rendering differently on another machine."""
     import hashlib
     import json
+    unpainted = _unpainted_record()
     parts: list = []
     for k in children:
         m = k.mesh
         cloud = sorted((round(v.position.x(), 4), round(v.position.y(), 4),
                         round(v.position.z(), 4)) for v in m.vertices)
-        paint = sorted(json.dumps({
-            "color": [round(float(c), 3) for c in f.attrs["color"]]
-            if f.attrs.get("color") is not None else None,
-            "mat": f.attrs.get("mat"),
-            "texture": f.attrs.get("texture") is not None,
-            "back": f.attrs.get("back") is not None,
-        }, sort_keys=True) for f in m.faces)
+        paint = [unpainted] * len(m.faces)
         parts.append([k.name, len(m.faces), len(m.edges), cloud, paint])
     return hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:16]
+
+
+# ---- Paint across a re-edit ---------------------------------------------------
+
+def _face_kind(face) -> str:
+    """Which part of a letter ``face`` is, in the text's frame: the
+    ``front`` (facing -Y, toward the reader), the ``back`` (+Y) or a
+    ``side`` wall."""
+    ny = face.normal().y()
+    if ny < -0.5:
+        return "front"
+    if ny > 0.5:
+        return "back"
+    return "side"
+
+
+def _face_paint(face) -> dict:
+    """The paint ``face`` carries (front keys plus its own back side), as
+    a fresh dict to lay on another face. A texture drops its ``uvw``: those
+    coordinates fit the old face's vertices, not the new one's, so the
+    image projects afresh."""
+    import copy
+    from core.mesh import PAINT_KEYS
+    attrs = face.attrs or {}
+    paint = {k: copy.deepcopy(attrs[k]) for k in PAINT_KEYS + ("back",)
+             if attrs.get(k) is not None}
+    for side in (paint, paint.get("back")):
+        if isinstance(side, dict) and isinstance(side.get("texture"), dict):
+            side["texture"].pop("uvw", None)
+    return paint
+
+
+def _letter_paint(letter) -> dict:
+    """``{kind: paint}`` for one letter: per part (front, back, sides) the
+    paint most of its faces carry, by face count — unpainted faces count
+    too, so a letter with one painted wall keeps its sides unpainted."""
+    import json
+    tally: dict = {}
+    for f in letter.mesh.faces:
+        paint = _face_paint(f)
+        key = json.dumps(paint, sort_keys=True, default=str)
+        votes = tally.setdefault(_face_kind(f), {})
+        n, _p = votes.get(key, (0, paint))
+        votes[key] = (n + 1, paint)
+    return {kind: max(votes.values(), key=lambda np: np[0])[1]
+            for kind, votes in tally.items()}
+
+
+def carry_paint(old_letters, new_letters) -> None:
+    """Lay the paint of the letters a re-edit replaces onto the new ones,
+    in place (#731: painting a text must not stop it being text). Letter by
+    letter in reading order — the n-th new letter takes the n-th old one's
+    paint, part by part (front, back, sides) — and letters added past the
+    end take the last old letter's, so «Hola» → «Hola mundo» paints the new
+    word like the end of the old one. A letter's own material
+    (``Group.material``) carries over the same way."""
+    import copy
+    old = [k for k in (old_letters or ()) if getattr(k, "mesh", None)]
+    if not old:
+        return
+    sources = [_letter_paint(k) for k in old]
+    for i, new in enumerate(new_letters):
+        j = min(i, len(old) - 1)
+        for f in new.mesh.faces:
+            p = sources[j].get(_face_kind(f))
+            if p:
+                if f.attrs is None:
+                    f.attrs = {}
+                f.attrs.update(copy.deepcopy(p))
+        mat = getattr(old[j], "material", None)
+        if mat is not None:
+            new.material = copy.deepcopy(mat)
 
 
 def text_state(params: dict, children) -> dict:
@@ -311,10 +397,11 @@ def text_state(params: dict, children) -> dict:
 def text_is_pristine(group) -> bool:
     """True while the letters are exactly what the dialog generated — so
     re-editing the text can regenerate them without destroying anything.
-    A letter pushed, painted, erased or moved on its own makes the text
-    plain geometry from then on (Marco, 2026-09-18: «cuando edite una
-    letra, esa opción de editar texto deje de hacerlo»). A record without
-    a fingerprint (older documents) is trusted."""
+    A letter pushed, erased or moved on its own makes the text plain
+    geometry from then on (Marco, 2026-09-18: «cuando edite una letra, esa
+    opción de editar texto deje de hacerlo»). PAINT does not: it survives
+    the regeneration (#731). A record without a fingerprint (older
+    documents) is trusted."""
     state = getattr(group, "text3d", None) or {}
     kids = getattr(group, "children", None) or []
     if not state.get("hash"):
@@ -358,8 +445,32 @@ def text_frame(group):
     return QMatrix4x4()
 
 
+def _legacy_back(group) -> float:
+    """Where the BACK face of letters laid out the older way sits, in the
+    text's frame: those grew their thickness toward +Y from the front at
+    y=0, so the back is at y=+thickness. 0.0 for letters laid out the
+    current way (back at y=0, thickness toward -Y)."""
+    ys = [v.position.y() for k in (getattr(group, "children", None) or ())
+          for v in k.mesh.vertices]
+    if ys and min(ys) > -1e-9 and max(ys) > 1e-9:
+        return max(ys)
+    return 0.0
+
+
 def rebuild_text_group(group, params: dict) -> list:
     """The letters for ``params`` laid out where ``group``'s current letters
     are — the new ``children`` list, NOT yet assigned (the command that
-    swaps them keeps the old list for undo)."""
-    return _letter_groups(params, xform=text_frame(group))
+    swaps them keeps the old list for undo).
+
+    A text from an older document keeps its back face where it was: the
+    frame shifts by the old thickness, so re-editing it does not make the
+    sign jump off (or into) the face it hangs on.
+
+    The new letters keep the old ones' paint (:func:`carry_paint`)."""
+    frame = text_frame(group)
+    back = _legacy_back(group)
+    if back:
+        frame.translate(0.0, back, 0.0)
+    kids = _letter_groups(params, xform=frame)
+    carry_paint(getattr(group, "children", None), kids)
+    return kids

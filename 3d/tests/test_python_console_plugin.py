@@ -92,6 +92,25 @@ def test_inspection_leaves_no_undo_entry(console, win):
     assert history.redo()                           # redo still available
 
 
+def test_deleting_a_group_is_one_undo_step(console, win):
+    """A run that only removed a group looked unchanged (nothing added, the
+    loose mesh untouched), so it left no undo step and the group was gone
+    for good."""
+    from core.group import Group
+    from core.mesh import Mesh
+    scene = win.viewport.scene
+    history = win.viewport.history
+    scene.groups.append(Group(Mesh(), name="doomed"))
+    depth = len(history.undo_stack)
+
+    console._run_code("groups.remove(groups[-1])", "<test>")
+
+    assert all(g.name != "doomed" for g in scene.groups)
+    assert len(history.undo_stack) == depth + 1
+    assert history.undo()
+    assert scene.groups[-1].name == "doomed"
+
+
 def test_failing_script_rolls_back_whole(console, win):
     """PR #3 regression: an exception mid-script left the geometry created
     before the raise. One command = all-or-nothing."""
@@ -174,3 +193,67 @@ def test_showcase_script_produces_real_bim(console, win):
     assert win.viewport.history.undo()              # one Ctrl+Z, all gone
     assert bim.collect_objects(scene) == []
     assert not any(g.name.startswith("Columna") for g in scene.groups)
+
+
+REFUSED = ("from core.history import CommandRejected\n"
+           "raise CommandRejected('layer cannot be deleted')")
+
+
+def test_refused_command_is_reported_as_rolled_back(console, win):
+    """A CommandRejected raised by the code is rolled back by History without
+    last_error; the console must still say so."""
+    history = win.viewport.history
+    depth0 = len(history.undo_stack)
+
+    console._run_code(ADD_FACE + "\n" + REFUSED, "<test>")
+
+    assert len(history.undo_stack) == depth0
+    assert "rolled back" in console._output.toPlainText()
+
+
+def test_run_transactional_returns_a_refusal_as_error(win):
+    from core import ai
+    history = win.viewport.history
+    depth0 = len(history.undo_stack)
+
+    r = ai.run_transactional(win.viewport, ADD_FACE + "\n" + REFUSED,
+                             {"__name__": "__ai__"})
+
+    assert r["error"] == "layer cannot be deleted"
+    assert r["changed"] is False
+    assert len(history.undo_stack) == depth0
+
+
+NESTED_REFUSAL = (
+    ADD_FACE + "\n"
+    "import sys\n"
+    "print('a warning', file=sys.stderr)\n"
+    "from core.history import Command, CommandRejected\n"
+    "class Refuse(Command):\n"
+    "    def do(self, scene):\n"
+    "        raise CommandRejected('inner refusal')\n"
+    "    def undo(self, scene):\n"
+    "        pass\n"
+    "viewport.history.execute(Refuse())")
+
+
+def test_nested_refusal_in_successful_code_is_not_a_rollback(console, win):
+    history = win.viewport.history
+    depth0 = len(history.undo_stack)
+
+    console._run_code(NESTED_REFUSAL, "<test>")
+
+    assert len(history.undo_stack) == depth0 + 1
+    assert "rolled back" not in console._output.toPlainText()
+
+
+def test_run_transactional_nested_refusal_still_commits(win):
+    from core import ai
+    history = win.viewport.history
+    depth0 = len(history.undo_stack)
+
+    r = ai.run_transactional(win.viewport, NESTED_REFUSAL,
+                             {"__name__": "__ai__"})
+
+    assert r["error"] is None and r["changed"] is True
+    assert len(history.undo_stack) == depth0 + 1

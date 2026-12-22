@@ -9,14 +9,15 @@ import copy
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QPushButton, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 from core import wanic_building as B
 from core import wanic_calc as C
 from core import wanic_stair as ST
 
-HEADS = ["ชั้น", "ตำแหน่ง (ม.)", "แบบบันได", "เลี้ยว", "กว้าง (ม.)", "หนาท้องบันได (ม.)", "เหล็กหลัก", "เหล็กกันร้าว"]
+HEADS = ["ชั้น", "ตำแหน่ง (ม.)", "แบบบันได", "เลี้ยว", "กว้าง (ม.)", "หนาท้องบันได (ม.)", "เหล็กหลัก", "เหล็กกันร้าว", "วัสดุ",
+         "ลูกนอนไม้ หนา×กว้าง (ม.)", "แม่บันไดไม้ กว้าง×ลึก (ม.)"]
 TURN_TH = {"left": "ซ้าย", "right": "ขวา"}
 
 
@@ -85,7 +86,7 @@ class StairDialog(QDialog):
                       "สูงช่วงละ ≤ 3.00 ม. · ท้องบันไดออกแบบเป็นพื้นทางเดียวพาดตามแนวบันได (ชานพักพาดไปกับช่วงบันได "
                       "มีคานรับชานพัก) · น้ำหนักจรบันได 300 กก./ตร.ม.")
         info.setWordWrap(True)
-        info.setStyleSheet("background:#EEF6FF;padding:8px;border-radius:6px")
+        info.setStyleSheet("background:#EEF6FF;color:#1F2937;padding:8px;border-radius:6px")
         lay.addWidget(info)
         self.table = QTableWidget(0, len(HEADS))
         self.table.setHorizontalHeaderLabels(HEADS)
@@ -97,7 +98,7 @@ class StairDialog(QDialog):
         storeys = len(B.stacked(self.data)[0])
         for k, f in enumerate(self.data.get("floors") or []):
             for stp in f.get("stairs") or []:
-                if not B.stair_used(stp, s, storeys):
+                if not B.stair_used(stp, s, storeys, k):
                     continue
                 r = self.table.rowCount()
                 self.table.insertRow(r)
@@ -120,6 +121,14 @@ class StairDialog(QDialog):
                 self._item(r, 5, f"{float(stp.get('t') or s['stair_t']):g}")
                 self._item(r, 6, stp.get("bars") or p["stair_bars"])
                 self._item(r, 7, stp.get("temp") or p["stair_temp"])
+                mb = QComboBox()                          # QuickDesign (9 Dec): คสล. หรือ ไม้
+                for key, th in ST.MATERIALS.items():
+                    mb.addItem(th, key)
+                mb.setCurrentIndex(1 if ST.is_timber(stp) else 0)
+                mb.currentIndexChanged.connect(self.update_view)
+                self.table.setCellWidget(r, 8, mb)
+                self._item(r, 9, stp.get("tread") or ST.TIMBER_DEFAULTS["tread"])
+                self._item(r, 10, stp.get("stringer") or ST.TIMBER_DEFAULTS["stringer"])
         self.table.itemChanged.connect(self.update_view)
         self.table.currentCellChanged.connect(lambda *_: self.update_view())
         lay.addWidget(self.table, 1)
@@ -137,6 +146,27 @@ class StairDialog(QDialog):
         self.beam.editingFinished.connect(self.update_view)
         form.addRow("น้ำหนักจรบันได (กก./ตร.ม.)", self.ll)
         form.addRow("คานรับชานพัก BS1 (กว้างxลึก เหล็กล่าง/บน ปลอก)", self.beam)
+        # the defaults of a stair placed on the plan (were in «ออกแบบอาคาร»)
+        self.defaults = {}
+        drow = QHBoxLayout()
+        for key, label, lo, hi, step in (("stair_w", "กว้าง", 0.0, 5.0, 0.05),
+                                         ("riser_max", "ลูกตั้งไม่เกิน", 0.10, 0.25, 0.01),
+                                         ("going", "ลูกนอน", 0.20, 0.40, 0.01),
+                                         ("stair_t", "ท้องบันไดหนา", 0.08, 0.40, 0.01)):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setSingleStep(step)
+            sp.setDecimals(2)
+            sp.setSuffix(" ม.")
+            sp.setValue(float(s.get(key, B.DEFAULT_SETTINGS.get(key, lo)) or 0))
+            if key == "stair_w":
+                sp.setSpecialValueText("อัตโนมัติ")
+                sp.setToolTip("0 = อัตโนมัติ (1 ชั้น = ไม่มีบันได · 2 ชั้นขึ้นไป = 1.00 ม.)")
+            self.defaults[key] = sp
+            drow.addWidget(QLabel(label))
+            drow.addWidget(sp)
+        drow.addStretch(1)
+        form.addRow("ค่าเริ่มต้นของบันไดที่วางใหม่", drow)
         lay.addLayout(form)
         b = QHBoxLayout()
         self.fix_btn = QPushButton("ปรับให้ผ่าน (บันไดที่เลือก)")
@@ -180,6 +210,12 @@ class StairDialog(QDialog):
             out["bars"] = txt(6)
         if txt(7):
             out["temp"] = txt(7)
+        mb = self.table.cellWidget(r, 8)
+        out["material"] = mb.currentData() if mb else "rc"
+        if txt(9):
+            out["tread"] = txt(9)
+        if txt(10):
+            out["stringer"] = txt(10)
         return out
 
     def settings(self) -> dict:
@@ -190,6 +226,8 @@ class StairDialog(QDialog):
             pass
         if self.beam.text().strip():
             s["stair_beam"] = self.beam.text().strip()
+        for key, sp in getattr(self, "defaults", {}).items():
+            s[key] = round(sp.value(), 3)
         return s
 
     def update_view(self, *_a):
@@ -217,7 +255,9 @@ class StairDialog(QDialog):
                         f"<span style='color:#475569'>{m.note}</span>"
                         + (f" · <span style='color:{col}'>{m.reserve_text()}</span>" if m.qty else "") + "<br>")
         if not all(m.ok for m in dz["members"]):
-            tips = ST.suggest(st, s, self.b_)[2]
+            tips = [t for m in dz["members"] if not m.ok and "ไม้" in m.name
+                    for t in ST.advice_for(m, {"basis": self.b_, "stairs": [dz]}, self.data)] \
+                if dz.get("timber") else ST.suggest(st, s, self.b_)[2]
             html.append("<br><b style='color:#B45309'>คำแนะนำ:</b><br>" + "<br>".join(f"→ {t}" for t in tips))
         self.report.setHtml("".join(html))
 
@@ -226,6 +266,9 @@ class StairDialog(QDialog):
         if not (0 <= r < len(self.rows)):
             return
         st = dict(self.rows[r], **self._row_values(r))
+        if ST.is_timber(st):                          # timber sizes are the user's; the advice says what to try
+            self.update_view()
+            return
         s = B.settings_of(dict(self.data, settings=self.settings()))
         ch, beam, _tips = ST.suggest(st, s, self.b_)
         self.table.blockSignals(True)
@@ -250,7 +293,7 @@ class StairDialog(QDialog):
                     stp.update(vals[stp["id"]])
         s = dict(data.get("settings") or {})
         new = self.settings()
-        for k in ("stair_ll", "stair_beam"):
+        for k in ("stair_ll", "stair_beam", "stair_w", "riser_max", "going", "stair_t"):
             if k in new:
                 s[k] = new[k]
         data["settings"] = s

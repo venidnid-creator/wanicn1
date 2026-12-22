@@ -51,8 +51,11 @@ class Roof:
         return min(a * x + b * y + c for a, b, c in self.planes)
 
 
-def hidden(pt, i, roofs, tol=TOL) -> bool:
-    """Whether a point of roof ``i`` lies under another roof's surface."""
+def hidden(pt, i, roofs, tol=TOL, edge=False) -> bool:
+    """Whether a point of roof ``i`` lies under another roof's surface. ``edge``: the point is on an
+    eave or verge — one lying out in the face of another roof in the same plane is no edge of the
+    whole roof (owner, 9 Dec «หลังคาซ้อนกัน»: the house's back eave and fascia ran on across the car
+    port's sheets of มินิมอล ชุดที่ 3), whichever of the two came first."""
     x, y, z = pt
     for j, r in enumerate(roofs):
         if j == i:
@@ -63,6 +66,8 @@ def hidden(pt, i, roofs, tol=TOL) -> bool:
         # Where two roofs share a plane the earlier one keeps it.
         if h > z + tol or (j < i and abs(h - z) <= tol):
             return True
+        if edge and abs(h - z) <= tol and r.inside(x, y, strict=True):
+            return True
     return False
 
 
@@ -70,22 +75,23 @@ def _lerp(a, b, t):
     return tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
 
 
-def clip_segment(a, b, i, roofs, step=0.05, min_len=0.03):
-    """The visible parts of the straight member a→b of roof ``i``."""
+def clip_segment(a, b, i, roofs, step=0.05, min_len=0.03, edge=False):
+    """The visible parts of the straight member a→b of roof ``i`` (``edge``: see ``hidden``)."""
+    on_edge = edge                  # the bisecting helper below is also called ``edge``
     L = math.dist(a, b)
     if L < 1e-9:
         return []
     n = max(2, int(math.ceil(L / step)))
     ts = [k / n for k in range(n + 1)]
-    vis = [not hidden(_lerp(a, b, t), i, roofs) for t in ts]
+    vis = [not hidden(_lerp(a, b, t), i, roofs, edge=on_edge) for t in ts]
     if all(vis):
         return [[a, b]]
 
     def edge(t0, t1):           # vis(t0) != vis(t1): bisect the change
-        v0 = not hidden(_lerp(a, b, t0), i, roofs)
+        v0 = not hidden(_lerp(a, b, t0), i, roofs, edge=on_edge)
         for _ in range(30):
             tm = (t0 + t1) / 2
-            if (not hidden(_lerp(a, b, tm), i, roofs)) == v0:
+            if (not hidden(_lerp(a, b, tm), i, roofs, edge=on_edge)) == v0:
                 t0 = tm
             else:
                 t1 = tm
@@ -232,12 +238,16 @@ def valley_length(pieces_by_roof, roofs, eps=0.01) -> float:
 # Roof accessories (special cap pieces) from the trimmed lines
 # ---------------------------------------------------------------------------
 
-def junction(r, h, b):
+def junction(r, h, b, f=0):
     """The special cap where ``r`` ridge ends, ``h`` hip tops and ``b``
     verge tops meet: four lines (a pyramid apex, or two ridges and two
     hips) take a four-way piece, three a three-way piece (a hip roof's
     ridge end, or a T where a wing's ridge meets a hip), a gable top the
-    gable-end piece, two ridges in line the two-way piece."""
+    gable-end piece, two ridges in line the two-way piece. The foot of a
+    มะนิลา's small gable (``f`` verge feet on a hip top) takes no piece: the
+    verge cap and the hip cap are cut to meet there (a mitre)."""
+    if f >= 1 and h >= 1 and not r:
+        return None
     if b >= 1 and r >= 1:
         return "gable_end"
     n = r + h
@@ -269,7 +279,7 @@ def accessories(lines, tol=0.05) -> dict:
         pts.append((*hi, "h"))
     for a, b in lines.get("barge", []):
         lo, hi = (a, b) if a[2] <= b[2] else (b, a)
-        pts.append((*hi, "b"))
+        pts += [(*hi, "b"), (*lo, "f")]
     clusters = []
     for x, y, z, k in pts:
         for c in clusters:
@@ -281,7 +291,7 @@ def accessories(lines, tol=0.05) -> dict:
     out = {k: 0 for k in ("four_way", "three_way", "gable_end", "two_way",
                           "hip_end", "verge_end")}
     for c in clusters:
-        kind = junction(c.get("r", 0), c.get("h", 0), c.get("b", 0))
+        kind = junction(c.get("r", 0), c.get("h", 0), c.get("b", 0), c.get("f", 0))
         if kind:
             out[kind] += 1
     eave_z = None

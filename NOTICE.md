@@ -20,12 +20,14 @@ Copyright © 2569 (2026) **นายเวนิช ธัมมะวงษ์*
 - การแก้ไขซอร์สต้นฉบับ (ชื่อ ไอคอน เมนู 2D ⇄ 3D และอื่น ๆ) — ทำเมื่อเดือนตุลาคม 2569
 
 ## ส่วนที่มาจากซอฟต์แวร์เสรีต้นฉบับ (คงลิขสิทธิ์เดิมไว้ตามเงื่อนไข GPL)
-- `cad/` — **IngeCAD** 0.6.7
+- `cad/` — **IngeCAD** 0.8.0 (ตรวจแล้ว 10 ธ.ค. 2569: เป็นรุ่นล่าสุดของต้นฉบับ)
   Copyright © 2026 Marco Sumari Tellez และผู้ร่วมพัฒนา IngeCAD
   https://github.com/ingelibre/ingecad
-- `3d/` — **IngeTrazo** 0.5.8
+- `3d/` — **IngeTrazo** 0.6.5.1 (ปรับตามต้นฉบับล่าสุด 10 ธ.ค. 2569)
   Copyright © 2026 Marco Sumari Tellez และผู้ร่วมพัฒนา IngeTrazo
   https://github.com/ingelibre/ingetrazo
+- ตัวอ่านตัวอักษรจากภาพที่ติดมากับ WANICNSURVEY 3D: **RapidOCR** (Apache-2.0) และ **Tesseract OCR** พร้อมแบบจำลองภาษาไทย
+  (Apache-2.0, https://github.com/tesseract-ocr/tesseract) — ใช้ตามสัญญาอนุญาตเดิม
 
 รายชื่อผู้ร่วมพัฒนาเดิมอยู่ในไฟล์ `cad/AUTHORS` และ `3d/AUTHORS`
 

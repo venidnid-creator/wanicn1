@@ -19,6 +19,7 @@ bundled software rasterizer (``opengl32sw.dll``, shipped by the PySide6
 wheel) when the driver can't give a 3.3 core context — both paths satisfy
 the viewport's requirements, no forcing needed.
 """
+import os
 import site
 import sys
 from pathlib import Path
@@ -29,13 +30,20 @@ ROOT = Path(SPECPATH).resolve()
 datas = [
     ('resources/shaders/*.vert',   'resources/shaders'),
     ('resources/shaders/*.frag',   'resources/shaders'),
+    # edges.geom: missing from 0.6.3, the view went blank with line types (#1541).
+    ('resources/shaders/*.geom',   'resources/shaders'),
     # Render with Blender (#181): the script Blender runs on the job.
     ('resources/blender/*.py',     'resources/blender'),
+    # The cloth «Material for the render» previews a material on.
+    ('resources/preview/*.npz',    'resources/preview'),
     ('resources/icons/*.png',      'resources/icons'),
     ('resources/icons/*.ico',      'resources/icons'),
     ('resources/icons/mimetypes/*.ico', 'resources/icons/mimetypes'),
     ('resources/mime/*.xml',       'resources/mime'),
     ('resources/colors/*.json',    'resources/colors'),
+    ('resources/bim/*.json',       'resources/bim'),
+    # 1.1 แบบกรมโยธาธิการและผังเมือง: the designs' pictures (wanic_public_plans)
+    ('resources/publicplans/*.jpg', 'resources/publicplans'),
     ('resources/textures/*.png',   'resources/textures'),
     ('resources/textures/library.json', 'resources/textures'),
     # Factory window layout (Marco's toolbar arrangement, harvested
@@ -66,6 +74,14 @@ datas = [
     # the console build below makes it a program of its own on Windows.
     ('scripts/ingetrazo_mcp.py',   'scripts'),
 ]
+
+# Bundled extension PACKAGES (plugins/<name>/__init__.py — Render Studio):
+# the whole folder, as the loader reads it by path at run time. Their
+# Blender scripts, translations and pictures are data files too; the glob
+# above only takes the loose plugins/*.py.
+for _pkg in sorted((ROOT / 'plugins').iterdir()):
+    if (_pkg / '__init__.py').is_file():
+        datas.append((f'plugins/{_pkg.name}', f'plugins/{_pkg.name}'))
 
 # Optional trees (present today, tolerated if pruned later).
 for opt_src, opt_dst in [
@@ -124,6 +140,9 @@ hiddenimports = [
     'PySide6.QtOpenGL',
     'PySide6.QtOpenGLWidgets',
     'PySide6.QtNetwork',        # tile/DEM fetch (georef)
+    # Export ▸ Scenes as Video (.mkv): Qt Multimedia writes the file with
+    # its own ffmpeg plugin; imported inside functions (views/video_export).
+    'PySide6.QtMultimedia',
     # Lazily imported project modules (inside functions) — listed for safety.
     'core.text3d',
     'core.textlabel',
@@ -137,6 +156,10 @@ hiddenimports += collect_submodules('ezdxf')
 # manifold3d (Solid Tools) is imported inside core.solids' functions — one
 # self-contained native extension module (libstdc++/libm/libc only).
 hiddenimports += ['manifold3d', 'core.solids', 'tools.solid_tools']
+# truststore (#783): Python's HTTPS on Windows verifies through the system
+# verifier; imported inside core.tls.https_context, and without it the
+# extension manager silently falls back to Python's own store.
+hiddenimports += ['truststore']
 # Copy/Paste between windows (#76): imported lazily by the viewport and
 # the main window.
 hiddenimports += ['formats.clip']
@@ -147,6 +170,8 @@ import importlib.util as _ilu
 hiddenimports += ['core._native']
 if _ilu.find_spec('ingetrazo_core') is not None:
     hiddenimports += ['ingetrazo_core']
+if sys.platform == 'darwin':
+    hiddenimports += ['hid', 'views.ndof_hid', 'views.ndof_macos']
 hiddenimports += [
     # The bundled plugins import these at RUN time, so static analysis never
     # sees them and they were left out: the AI assistant died on load with
@@ -215,9 +240,38 @@ def _app_imports(paths):
 
 
 hiddenimports += _app_imports(
-    [*Path('plugins').glob('*.py'),
+    [*Path('plugins').rglob('*.py'),
      *Path('examples/extensions').rglob('*.py'),
      Path('scripts/ingetrazo_mcp.py')])
+
+
+# ...and the standard library modules a bundled extension package imports
+# that IngeTrazo itself may not: the frozen build only carries what the
+# app's own imports reach, and a package read by path is invisible to that.
+def _stdlib_imports(paths):
+    import ast
+    found = set()
+    stdlib = getattr(sys, 'stdlib_module_names', frozenset())
+    for path in paths:
+        try:
+            tree = ast.parse(Path(path).read_text(encoding='utf-8'))
+        except (OSError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names = [node.module]
+            else:
+                continue
+            found.update(n for n in names if n.split('.')[0] in stdlib)
+    return sorted(found)
+
+
+hiddenimports += _stdlib_imports(
+    [p for p in Path('plugins').rglob('*.py')
+     # Blender's own scripts (bpy…) run inside Blender, not in IngeTrazo.
+     if 'blender' not in p.parent.parts])
 # The rest of openskp (export/*, _face_groups, instanced_scene, codegen…)
 # plus its PACKAGE DATA: create.py loads ``_scaffold/blank_v17.skp`` via
 # importlib.resources and PyInstaller never bundles non-Python files on its
@@ -228,8 +282,9 @@ hiddenimports += _app_imports(
 from PyInstaller.utils.hooks import collect_data_files
 hiddenimports += collect_submodules('openskp')
 # ...except _scaffold/blank_v17.skp, the blank document openskp's writer
-# builds its files on top of. IngeTrazo does not distribute it and has no
-# .skp export; main.py --check fails a frozen bundle that still carries it.
+# built its files on top of before 1.8. IngeTrazo never distributes it;
+# 1.8 builds the document in code and ships no template, so the filter is
+# only a guard. main.py --check fails a frozen bundle that carries it.
 datas += [(src, dst) for src, dst in collect_data_files('openskp')
           if '_scaffold' not in src.replace('\\', '/')]
 # openskp 1.3.0 triangulates with mapbox_earcut instead of Shapely, so the
@@ -263,6 +318,39 @@ for _sp in site.getsitepackages() + [site.getusersitepackages()]:
         _earcut_libs += [(str(f), '.') for f in _sib.iterdir() if f.is_file()]
         break
 print('spec: mapbox_earcut native files: %d' % len(_earcut_libs))
+
+# อ่านตัวอักษรที่เขียนเป็นเส้น (OCR, owner 3 Dec «อ่านตั้งแต่เสาเข็มถึงหลังคา»): RapidOCR's models
+# (.onnx) and config.yaml are data files PyInstaller never picks up on its own; the engine is optional
+# (core.wanic_ocr.available) so a build without it still runs, only without reading drawings as pictures.
+try:
+    import rapidocr_onnxruntime  # noqa: F401
+    hiddenimports += collect_submodules('rapidocr_onnxruntime') + ['onnxruntime', 'cv2', 'pyclipper',
+                                                                  'shapely', 'yaml']
+    datas += collect_data_files('rapidocr_onnxruntime')
+    print('spec: rapidocr bundled')
+except Exception as _e:  # noqa: BLE001
+    print('spec: rapidocr not installed — no OCR in this build: %s' % _e)
+
+# ข2 (owner 3 Dec «อ่านภาษาไทย»): Tesseract with its Thai model (vendor/tesseract, made by the CI) as
+# <app>/_internal/tesseract — core.wanic_ocr.thai_lines; without it the room names stay as read.
+try:
+    import pytesseract  # noqa: F401
+    hiddenimports += ['pytesseract']
+    if os.path.isdir(os.path.join('vendor', 'tesseract')):
+        datas += [(os.path.join('vendor', 'tesseract'), 'tesseract')]
+        print('spec: tesseract bundled')
+except Exception as _e:  # noqa: BLE001
+    print('spec: pytesseract not installed — no Thai OCR in this build: %s' % _e)
+
+# Cocoa wrappers borrow interfaces owned by Qt's accessibility caches.
+# Ship the validated native ownership fix as a binary so PyInstaller
+# processes and signs the library with the rest of the macOS bundle.
+if sys.platform == 'darwin':
+    _cocoa_fix = ROOT / 'build' / 'macos' / 'libingetrazo_cocoa_accessibility.dylib'
+    if not _cocoa_fix.is_file():
+        raise SystemExit('Build the Cocoa accessibility fix first: '
+                         'python -m core.macos_accessibility')
+    _earcut_libs.append((str(_cocoa_fix), 'resources/native'))
 
 excludes = [
     'tkinter',
@@ -455,6 +543,7 @@ if sys.platform == 'darwin':
                 {
                     'CFBundleTypeName': 'IngeTrazo document',
                     'CFBundleTypeExtensions': ['igz'],
+                    'LSItemContentTypes': ['com.ingetrazo.igz'],
                     'CFBundleTypeRole': 'Editor',
                     'LSHandlerRank': 'Owner',
                 },
@@ -463,6 +552,21 @@ if sys.platform == 'darwin':
                     'CFBundleTypeExtensions': ['skp'],
                     'CFBundleTypeRole': 'Editor',
                     'LSHandlerRank': 'Alternate',
+                },
+            ],
+            # .igz as a type of its own. Without it macOS gave the extension
+            # a dynamic type (dyn.*), which the thumbnail extension
+            # (packaging/macos/thumbnail, QLSupportedContentTypes) cannot
+            # name: Finder showed only the icon, never the picture the
+            # document carries (#1380).
+            'UTExportedTypeDeclarations': [
+                {
+                    'UTTypeIdentifier': 'com.ingetrazo.igz',
+                    'UTTypeDescription': 'IngeTrazo document',
+                    'UTTypeConformsTo': ['public.data', 'public.content'],
+                    'UTTypeTagSpecification': {
+                        'public.filename-extension': ['igz'],
+                    },
                 },
             ],
         },

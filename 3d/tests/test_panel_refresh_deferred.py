@@ -41,6 +41,11 @@ def _count_calls(monkeypatch, obj, name):
 
 def test_a_hidden_components_list_waits_until_it_is_shown(win, monkeypatch):
     panel = win.tray.components
+    # The refresh the opening asked for (300 ms) is not the edits': after a
+    # slow test before this one it was due by the time the panel showed.
+    pending = getattr(panel, "_in_model_timer", None)
+    if pending is not None:
+        pending.stop()
     panel.hide()
     calls = _count_calls(monkeypatch, panel, "refresh_in_model")
     for _ in range(3):
@@ -52,11 +57,36 @@ def test_a_hidden_components_list_waits_until_it_is_shown(win, monkeypatch):
     assert len(calls) == 1                       # caught up on showing
 
 
+def test_hidden_material_swatches_wait_until_shown(win, monkeypatch):
+    """Its tab not shown, the Materials panel scanned every face paint
+    after each edit anyway (~0.15 s on the plant of #158)."""
+    panel = win.tray.materials
+    # The refresh the opening asked for (300 ms) is not the edits': on a
+    # fast machine it was still pending when the test looked.
+    pending = getattr(win.tray, "_mat_refresh_timer", None)
+    if pending is not None:
+        pending.stop()
+    panel.hide()
+    calls = _count_calls(monkeypatch, panel, "refresh_in_model")
+    for _ in range(3):
+        win.viewport.scene.version += 1          # three edits, tab hidden
+        win.tray.on_scene_changed()
+    timer = getattr(win.tray, "_mat_refresh_timer", None)
+    assert calls == [] and (timer is None or not timer.isActive())
+    panel.show()
+    _app.processEvents()
+    assert len(calls) == 1                       # caught up on showing
+
+
 def test_a_burst_of_edits_refreshes_the_visible_panels_once(win, monkeypatch):
     panel = win.tray.components
     outliner = win.project_browser.outliner
-    if not (panel.isVisible() and outliner.isVisible()):
-        pytest.skip("the factory layout hides one of the panels here")
+    if not (panel.isVisible() and outliner.isVisible()) \
+            or panel.visibleRegion().isEmpty() \
+            or outliner.visibleRegion().isEmpty():
+        # Hidden by the factory layout, or off a test screen narrower than
+        # the window (offscreen: 800 px), where the panels wait to be seen.
+        pytest.skip("one of the panels is not on screen here")
     comp_calls = _count_calls(monkeypatch, panel, "refresh_in_model")
     tree_calls = _count_calls(monkeypatch, outliner, "refresh")
     for _ in range(5):
@@ -83,6 +113,8 @@ def test_a_selection_leaves_the_in_model_lists_as_they_are(win, monkeypatch):
     vp.scene.groups.append(g)
     vp.scene.version += 1
     panel = win.tray.components
+    if not panel.isVisible() or panel.visibleRegion().isEmpty():
+        pytest.skip("the components panel is not on screen here")
     panel.refresh_in_model()
     win.tray.materials.refresh_in_model()
     _app.processEvents()

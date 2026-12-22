@@ -629,7 +629,8 @@ def _section(title: str) -> QLabel:
 
 def _nav_button(arrow, tip: str) -> QToolButton:
     btn = QToolButton()
-    btn.setArrowType(arrow)
+    from views.rtl import set_arrow
+    set_arrow(btn, arrow)
     btn.setToolTip(tip)
     btn.setAutoRaise(True)
     btn.setFixedSize(30, 28)
@@ -661,9 +662,16 @@ class SolidInspectorPanel(QWidget):
     #: Below this width the list shows only Object and Status.
     WIDE = 560
 
+    @property
+    def _viewport(self):
+        """The viewport of the project in front (projects in tabs, #1066):
+        the one handed in at setup may be a tab in the back, or closed."""
+        return self._live_viewport()
+
     def __init__(self, viewport, parent=None) -> None:
         super().__init__(parent)
-        self._viewport = viewport
+        from views.documents import live_viewport
+        self._live_viewport = live_viewport(viewport)
         self._rows: list = []          # payload per table row
         #: The problem on screen: {"name", "index", "count", "item",
         #: "mesh", "matrix"} — or None.
@@ -691,7 +699,23 @@ class SolidInspectorPanel(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802 — Qt override
         # The tab brought forward: the model may have changed meanwhile.
         super().showEvent(event)
-        self.refresh()
+        # Only when it did: folding the sidebar away and back (or leaving
+        # clean screen) re-inspected every object of a large model, ~4 s.
+        if self._inspected_key() != getattr(self, "_last_key", None):
+            self.refresh()
+
+    def _inspected_key(self):
+        """What the last inspection read: the model's geometry version (a
+        camera move or a section plane does not count), the open context,
+        and the loose mesh's size (a script or extension may edit it
+        without bumping the version)."""
+        scene = self._viewport.scene
+        mesh = scene.mesh
+        version = getattr(scene, "geometry_version",
+                          getattr(scene, "version", None))
+        return (id(scene), version, id(scene.edit_group), id(mesh),
+                len(mesh.faces), len(mesh.edges),
+                len(getattr(scene, "groups", ()) or ()))
 
     def hideEvent(self, event) -> None:  # noqa: N802 — Qt override
         # Another tab in front: the colours of a panel nobody sees would
@@ -903,8 +927,18 @@ class SolidInspectorPanel(QWidget):
             row["report"] = inspect_mesh(row["mesh"])
             self._rows.append(row)
 
+        self._last_key = self._inspected_key()
         table = self._table
         self._filling = True
+        # A column sized to its contents re-measures every row on each
+        # setItem: thousands of rows took ~30 s. Fixed while filling, then
+        # one measuring pass at the end.
+        header = table.horizontalHeader()
+        fitted = [c for c in range(table.columnCount())
+                  if header.sectionResizeMode(c) == QHeaderView.ResizeToContents]
+        for c in fitted:
+            header.setSectionResizeMode(c, QHeaderView.Interactive)
+        table.setUpdatesEnabled(False)
         table.setRowCount(len(self._rows))
         ok, bad = _OK, _BAD
         solids = problems = 0
@@ -930,6 +964,9 @@ class SolidInspectorPanel(QWidget):
             vol = (fmt_volume(rep['volume'])
                    if rep["volume"] is not None else "—")
             table.setItem(i, 4, QTableWidgetItem(vol))
+        for c in fitted:
+            header.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        table.setUpdatesEnabled(True)
         names = [r["name"] for r in self._rows]
         if current_name in names:
             table.setCurrentCell(names.index(current_name), 0)
@@ -1298,6 +1335,58 @@ class SolidInspectorTool(Tool):
         pass
 
 
+def _document_key(window, panel):
+    """Which document the inspector looks at: the project in front and
+    the file it holds (a file opened into the blank project keeps its
+    scene)."""
+    return (id(panel._viewport.scene),
+            str(getattr(window, "_current_path", None) or ""))
+
+
+def _in_front(panel) -> bool:
+    """The inspector's tab is the one on screen. A tab behind another in
+    the side tray still counts as visible to Qt (the tray's tabs are
+    stacked, the front one raised), so ``isVisible`` alone said yes with
+    Properties in front — and every file opened was inspected whole."""
+    return panel.isVisible() and not panel.visibleRegion().isEmpty()
+
+
+def _follow_document(window, panel) -> None:
+    """A document opened, or another project's tab brought to the front,
+    is inspected at once when the tab is in front (Windows round 0.6.5: it
+    said «0 solids» until Refresh); behind another tab, when it comes to
+    the front (:func:`_tab_to_front`). An edit is not: a large model took
+    seconds each time; showing the tab again or Refresh catch those."""
+    key = _document_key(window, panel)
+    if key == getattr(panel, "_document", None):
+        return
+    panel._document = key
+    if _in_front(panel):
+        panel.refresh()
+
+
+def _tab_to_front(panel, visible: bool) -> None:
+    """The inspector's tab chosen in the side tray: what it shows is
+    brought up to date when the model it read is not the one there now
+    (another document, or edits since) — the check ``showEvent`` makes,
+    which a tab coming to the front does not trigger. A moment later, and
+    only if it is still in front: closing the tab beside it (Render) puts
+    it in front for an instant, and the user is on his way to another."""
+    if not visible:
+        return
+    from PySide6.QtCore import QTimer
+
+    def still_there():
+        if _in_front(panel) and panel._inspected_key() != getattr(
+                panel, "_last_key", None):
+            panel.refresh()
+    QTimer.singleShot(_SETTLE_MS, panel, still_there)
+
+
+#: How long the inspector's tab must stay in front before it inspects.
+_SETTLE_MS = 250
+
+
 def _join_tray(window, dock) -> bool:
     """Tab ``dock`` with the side tray when it stands alone on the tray's
     side. Returns whether it did.
@@ -1325,8 +1414,12 @@ def setup(app) -> None:
     brings the tab forward."""
     from PySide6.QtCore import QTimer
     panel = SolidInspectorPanel(app.viewport)
-    dock = app.add_panel(tr("Solid Inspector"), panel)
+    dock = app.add_panel(tr("Solid Inspector"), panel,
+                         icon="panel_solid_inspector")
     app.window._solid_inspector = panel
     app.window._solid_inspector_dock = dock
+    panel._document = _document_key(app.window, panel)
+    app.on_document_changed(lambda: _follow_document(app.window, panel))
+    dock.visibilityChanged.connect(lambda on: _tab_to_front(panel, on))
     # Once the window has restored the saved layout (after every setup).
     QTimer.singleShot(0, lambda: _join_tray(app.window, dock))

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import itertools
+import uuid
 
 from core.mesh import Mesh
 
@@ -23,8 +24,18 @@ _counter = itertools.count(1)
 def new_uid() -> str:
     """A fresh group identity: random, so two documents merged (a ``.igz``
     imported as a component) never collide."""
-    import uuid
     return uuid.uuid4().hex[:16]
+
+
+def _highest_group_number(names) -> int:
+    """The largest N among the automatic "Group N" entries in ``names``."""
+    import re
+    top = 0
+    for n in names:
+        m = re.match(r"^Group (\d+)$", n or "")
+        if m:
+            top = max(top, int(m.group(1)))
+    return top
 
 
 def reserve_group_names(names) -> None:
@@ -32,21 +43,45 @@ def reserve_group_names(names) -> None:
     document that comes back with its names must not hand a new group a
     name it already uses."""
     global _counter
-    import re
-    top = 0
-    for n in names:
-        m = re.match(r"^Group (\d+)$", n or "")
-        if m:
-            top = max(top, int(m.group(1)))
+    top = _highest_group_number(names)
     nxt = next(_counter)
     _counter = itertools.count(max(nxt, top + 1))
+
+
+import contextlib
+
+
+@contextlib.contextmanager
+def document_name_scope(names):
+    """Number auto-named groups from a document's own ``names`` while it
+    loads, not from the session's counter.
+
+    A file can carry groups with no name (everything saved before names
+    were written, some imports). Numbering those from the session counter
+    made the names a document saves back depend on whatever was opened
+    earlier in the session (issue #943). Inside the scope the counter
+    continues the document's own highest "Group N", in document order;
+    on exit the session counter moves past everything the document used,
+    so a group created by hand afterwards never reuses one of its
+    numbers either."""
+    global _counter
+    saved = _counter
+    local = itertools.count(_highest_group_number(names) + 1)
+    _counter = local
+    try:
+        yield
+    finally:
+        first_unused = next(local)
+        session_next = next(saved)
+        _counter = itertools.count(max(first_unused, session_next))
 
 
 class Group:
     __slots__ = ("mesh", "name", "layer", "ifc", "billboard", "xform",
                  "children", "owner", "context", "text3d", "hidden", "uid",
                  "material", "axes", "component", "exploded",
-                 "explode_offset", "ext", "locked")
+                 "explode_offset", "ext", "locked", "images", "source",
+                 "definition", "array")
 
     def __init__(self, mesh: Mesh | None = None, name: str | None = None) -> None:
         self.mesh = mesh if mesh is not None else Mesh()
@@ -62,6 +97,10 @@ class Group:
         # generated from — text, font, height… — so it can be re-edited and
         # laid out again in place. ``None`` on every other group.
         self.text3d = None
+        # Live array (core/array.py): how this container's copies were
+        # laid out — count, step, repeat or divide — so they can be laid
+        # out again. ``None`` on every other group.
+        self.array = None
         # Extensions' own parameters for this container, by extension key
         # ({"windowizer": {...}}): kept with copies and saved in the .igz,
         # and apart from ``ifc``, which the BIM panel replaces when it
@@ -79,6 +118,24 @@ class Group:
         # Structure plugin of #87 kept it outside the document: «the
         # padlock function is not saved in the .igz file»).
         self.locked = False
+        #: The external file this component was loaded from — its whole
+        #: path, from Insert (a document), My Library or the kept
+        #: components of another document (Reload reads it again, see
+        #: core/insert.py); its file name alone from the component library
+        #: and in documents written before — or ``None`` for one
+        #: modelled here. A Tape Measure resize of the whole model leaves
+        #: such a component at its real size and only moves it
+        #: (core/resize.py): a chair placed in a plan stays a chair when
+        #: the plan is rescaled.
+        self.source = None
+        #: The DEFINITION's name — what every copy of a component shares
+        #: («Puerta»), apart from ``name``, this copy's own («Puerta
+        #: izquierda»), as a cut list labels each piece (issue #199). Each
+        #: placement carries it and the copies keep it equal (see
+        #: ``core.history.RenameDefinitionCommand``). ``None`` = the copy's
+        #: own name is the definition's too, as in documents written
+        #: before it existed. Read it through :func:`definition_name`.
+        self.definition = None
         # Stable identity that survives save/load — what a scene names when
         # it remembers which objects it hides. Fresh per object; a copy gets
         # its own (see ``copy_group``).
@@ -142,6 +199,12 @@ class Group:
         #: :meth:`is_component` (issue #90, @fafecm: «the parent group
         #: always becomes a component»).
         self.component = True
+        # Imported photos remain ImagePlane entities when wrapped in a group
+        # or component.  They are deliberately not converted to textured
+        # faces: display styles may suppress face textures, while a photo is
+        # visible in every style (including Wireframe), as images in a model should.
+        # Coordinates are local to ``xform`` exactly like this group's mesh.
+        self.images: list = []
 
     def is_component(self) -> bool:
         """A component instance, as the user knows it — not merely a group
@@ -176,11 +239,17 @@ class Group:
         child geometry a second time."""
         if self.xform is None and not self.children:
             return
+        images = []
+        for group, matrix in iter_placements(self):
+            for image in getattr(group, "images", None) or ():
+                images.append(image.transformed(matrix)
+                              if matrix is not None else image.copy())
         frame = group_frame(self)
         self.mesh = world_mesh(self)
         self.xform = None
         self.axes = frame                   # baked, but it still faces its way
         self.children = []
+        self.images = images
 
     def make_unique(self) -> None:
         """Make Unique: this instance stops sharing with its siblings.
@@ -198,13 +267,22 @@ class Group:
         from PySide6.QtGui import QMatrix4x4
         if self.is_component():
             self.mesh = transformed_mesh(self.mesh, QMatrix4x4())
+            self.images = [image.copy() for image in self.images]
             self.children = [_independent_copy(c)
                              for c in (self.children or ())]
+            return
+        if self.images and not self.children:
+            # A copied photo group stops sharing its definition, but keeps
+            # the placement matrix: all transform commands can continue to
+            # move the non-topological image in O(1).
+            self.mesh = transformed_mesh(self.mesh, QMatrix4x4())
+            self.images = [image.copy() for image in self.images]
             return
         if not self.children:
             self.materialize()
             return
         self.mesh = transformed_mesh(self.mesh, QMatrix4x4())
+        self.images = [image.copy() for image in self.images]
         self.children = [_independent_copy(c) for c in self.children]
         # Nothing shared any more: what is left is a group of groups.
         self.component = False
@@ -304,48 +382,76 @@ def _implicit_uvw(face, tex, minv):
     pts = [minv.map(p) for p in face.vertices]
     if len(pts) < 3:
         return None
-    normal = QVector3D()
-    for i in range(1, len(pts) - 1):
-        normal = QVector3D.crossProduct(pts[i] - pts[0], pts[i + 1] - pts[0])
-        if normal.length() > 1e-12:
-            break
-    if normal.length() <= 1e-12:
+    # Newell's normal, as ``Face.normal`` — the one the renderer projects
+    # with. The first corner's cross product picked another plane on a
+    # sliver or a slightly warped face (a tree's bark strip), and the image
+    # jumped to that projection as the face moved (#1034).
+    nx = ny = nz = 0.0
+    for i, a in enumerate(pts):
+        b = pts[(i + 1) % len(pts)]
+        nx += (a.y() - b.y()) * (a.z() + b.z())
+        ny += (a.z() - b.z()) * (a.x() + b.x())
+        nz += (a.x() - b.x()) * (a.y() + b.y())
+    normal = QVector3D(nx, ny, nz)
+    length = normal.length()
+    if length < 1e-9:
         return None
-    gu, cu, gv, cv = face_uv_axes(tex, normal.normalized())
+    gu, cu, gv, cv = face_uv_axes(tex, normal / length)
     return [gu.x(), gu.y(), gu.z(), float(cu),
             gv.x(), gv.y(), gv.z(), float(cv)]
 
 
-def _remap_uvws(mesh, m) -> None:
+def _remap_uvws(mesh, m, faces=None) -> None:
     """Rewrite each face's world→UV affine map (``uvw``) so that evaluating
     it at the TRANSFORMED positions reproduces the prototype's UVs:
     g' = L⁻ᵀ·g, c' = c − g'·t. A face still on the implicit planar
     projection gets that projection materialised first (at its
     pre-transform pose), so it turns WITH the geometry instead of being
-    re-projected onto the turned face."""
+    re-projected onto the turned face. ``faces`` limits it to those faces
+    of the mesh (loose geometry, where only part of the mesh moved)."""
     minv, ok = m.inverted()
     if not ok:
         return
-    tx, ty, tz = m(0, 3), m(1, 3), m(2, 3)
-    for f in mesh.faces:
+    # The two matrices read once for the whole mesh, not twice per face:
+    # each ``np_affine`` builds numpy arrays, and the 480 textured faces of
+    # an undo on Marco's plaza spent ~14 ms there alone (20-11).
+    affine = None
+    for f in (mesh.faces if faces is None else faces):
         t = f.attrs.get("texture") if f.attrs else None
         uvw = t.get("uvw") if t else None
         if not uvw or len(uvw) != 8:
             uvw = _implicit_uvw(f, t, minv) if t else None
             if uvw is None:
                 continue
-        new = list(uvw)
-        for base in (0, 4):
-            gx, gy, gz, c = uvw[base:base + 4]
-            gpx = minv(0, 0) * gx + minv(1, 0) * gy + minv(2, 0) * gz
-            gpy = minv(0, 1) * gx + minv(1, 1) * gy + minv(2, 1) * gz
-            gpz = minv(0, 2) * gx + minv(1, 2) * gy + minv(2, 2) * gz
-            new[base:base + 4] = [gpx, gpy, gpz,
-                                  c - (gpx * tx + gpy * ty + gpz * tz)]
-        f.attrs["texture"] = {**t, "uvw": new}
+        if affine is None:
+            affine = (np_affine(minv)[0], np_affine(m)[1])
+        f.attrs["texture"] = {**t, "uvw": _remapped_uvw(uvw, m, minv,
+                                                         affine)}
 
 
-def world_mesh(group) -> Mesh:
+def _remapped_uvw(uvw, m, minv, affine=None) -> list:
+    """The 8-number ``uvw`` map re-fitted for geometry mapped through ``m``
+    (``minv`` its inverse): g' = L⁻ᵀ·g, c' = c − g'·t for the U and the V
+    rows. The matrices are read through ``data()`` (:func:`np_affine`),
+    never as ``m(row, col)``: that call is gone from some PySide6 builds
+    (Qt 6.10 raises "object is not callable", #1405). ``affine`` is
+    ``(linear part of minv, translation of m)`` when the caller already
+    read them for a whole mesh."""
+    if affine is None:
+        affine = (np_affine(minv)[0], np_affine(m)[1])
+    lin, (tx, ty, tz) = affine
+    new = list(uvw)
+    for base in (0, 4):
+        gx, gy, gz, c = uvw[base:base + 4]
+        gpx = float(lin[0, 0] * gx + lin[1, 0] * gy + lin[2, 0] * gz)
+        gpy = float(lin[0, 1] * gx + lin[1, 1] * gy + lin[2, 1] * gz)
+        gpz = float(lin[0, 2] * gx + lin[1, 2] * gy + lin[2, 2] * gz)
+        new[base:base + 4] = [gpx, gpy, gpz,
+                              float(c - (gpx * tx + gpy * ty + gpz * tz))]
+    return new
+
+
+def world_mesh(group, placements=None) -> Mesh:
     """A world-space mesh for a group: the mesh itself for classic groups,
     a transformed DEEP copy (positions + texture UV maps) for component
     instances — the shared prototype is never touched. (``capture_state``
@@ -356,15 +462,19 @@ def world_mesh(group) -> Mesh:
     A group's nested placements (``children``) are folded in, each through
     its own transform composed with this one — the group's full geometry,
     which is what every consumer that used to read ``group.mesh`` directly
-    needs once a component keeps its internal sharing."""
+    needs once a component keeps its internal sharing.
+
+    ``placements`` (``(group, world_matrix)`` pairs, as
+    :func:`iter_placements` yields them) folds in only those: what
+    :func:`visible_placements` returns, for a consumer that draws."""
     m = getattr(group, "xform", None)
     kids = getattr(group, "children", None)
     if not kids:
         return group.mesh if m is None else transformed_mesh(group.mesh, m)
-    return _merged_placements(group)
+    return _merged_placements(group, placements)
 
 
-def _merged_placements(group) -> Mesh:
+def _merged_placements(group, placements=None) -> Mesh:
     """Every placement of ``group`` welded into ONE mesh, in a single
     vectorized pass.
 
@@ -383,24 +493,28 @@ def _merged_placements(group) -> Mesh:
     ring_sizes: list = []
     ring_counts: list = []
     attrs_list: list = []
-    for g, m in iter_placements(group):
+    for g, m in (iter_placements(group) if placements is None
+                 else placements):
         src = g.mesh
+        mirror = _is_mirror(m)
         epts: list = []
         fpts: list = []
         for e in src.edges:
             epts.append((e.a.x(), e.a.y(), e.a.z()))
             epts.append((e.b.x(), e.b.y(), e.b.z()))
-            edge_flags.append((e.soft, e.curve, None))
+            edge_flags.append((e.soft, e.curve, e.layer, e.hidden,
+                               copy.deepcopy(e.material) if e.material else None))
         for f in src.faces:
             holes = f.holes or []
             if len(holes) > 1:
                 holes = _maximal_holes([list(h) for h in holes])
             ring_counts.append(1 + len(holes))
             ring_sizes.append(len(f.vertices))
-            fpts.extend((v.x(), v.y(), v.z()) for v in f.vertices)
+            fpts.extend((v.x(), v.y(), v.z())
+                        for v in _ring(f.vertices, mirror))
             for h in holes:
                 ring_sizes.append(len(h))
-                fpts.extend((v.x(), v.y(), v.z()) for v in h)
+                fpts.extend((v.x(), v.y(), v.z()) for v in _ring(h, mirror))
             # The texture's world->UV map travels with the placement, so a
             # nested leaf keeps its wood grain instead of inheriting the
             # parent's frame.
@@ -461,6 +575,74 @@ def iter_placements(group, base=None):
         yield from iter_placements(child, m)
 
 
+def iter_painted_placements(group, base=None, paint=None):
+    """:func:`iter_placements` with the paint each placement's default faces
+    show: ``(group, world_matrix, paint)``. A placement with no paint of its
+    own wears the nearest painted container above it, at any depth — the
+    .skp rule the import already follows (#1101: a plain piece two levels
+    down showed the top-level object's paint, or none). ``paint`` is what
+    ``group`` itself sits in."""
+    m = getattr(group, "xform", None)
+    if base is not None:
+        m = base if m is None else base * m
+    paint = getattr(group, "material", None) or paint
+    yield group, m, paint
+    for child in getattr(group, "children", None) or ():
+        yield from iter_painted_placements(child, m, paint)
+
+
+def visible_placements(scene, group, with_layer=False):
+    """:func:`iter_placements` without the nested placements the viewport
+    does not draw, for a top-level ``group`` the caller already found
+    visible.
+
+    The same rule as ``Viewport._expand_placements``: Hide on a group takes
+    its whole subtree along; a nested group with no tag of its own takes the
+    nearest one above it; and a hidden or locked tag above puts every
+    instance below it on that tag, whatever its children are tagged. A
+    hidden group two levels down drew in a sheet while the viewport left it
+    out, because :func:`world_mesh` folds in every child.
+
+    ``with_layer`` also yields the layer each placement is drawn with —
+    its own, else the nearest one above it — as a third item, so a caller
+    that tags geometry per placement (a section cut's fill, a sheet's ink)
+    need not walk the tree again."""
+    from core.layers import DEFAULT_LAYER, layer_of
+
+    def shown(layer):
+        ly = scene.layer(layer) if layer else None
+        return ly is None or ly.visible
+
+    def blocking(layer):
+        ly = scene.layer(layer) if layer else None
+        return ly is not None and (not ly.visible or ly.locked)
+
+    def wrap(placed, m, layer):
+        return (placed, m, layer or DEFAULT_LAYER) if with_layer \
+            else (placed, m)
+
+    def walk(node, world, hidden, forced, inherited):
+        for child in node.children:
+            m = (child.xform if world is None
+                 else (world * child.xform if child.xform is not None
+                       else world))
+            layer = forced or child.layer or inherited or node.layer
+            off = hidden or bool(child.hidden)
+            if not off and shown(layer):
+                yield wrap(child, m, layer)
+            if child.children:
+                kid_forced = forced
+                if kid_forced is None and blocking(layer):
+                    kid_forced = layer
+                yield from walk(child, m, off, kid_forced, layer)
+
+    m = getattr(group, "xform", None)
+    yield wrap(group, m, layer_of(group))
+    if getattr(group, "children", None):
+        forced = group.layer if blocking(group.layer) else None
+        yield from walk(group, m, bool(group.hidden), forced, None)
+
+
 def _copy_mesh(mesh) -> Mesh:
     from PySide6.QtGui import QMatrix4x4
     return transformed_mesh(mesh, QMatrix4x4())
@@ -477,7 +659,13 @@ def _append_mesh(dst, src) -> None:
         nf.interior = f.interior
     for e in src.edges:
         if not e.faces:
-            dst.add_edge(e.a, e.b)
+            ne = dst.add_edge(e.a, e.b)
+            ne.soft = e.soft
+            ne.curve = e.curve
+            ne.polygon = e.polygon
+            ne.layer = e.layer
+            ne.hidden = e.hidden
+            ne.material = copy.deepcopy(e.material) if e.material else None
 
 
 def np_affine(m):
@@ -491,9 +679,24 @@ def np_affine(m):
     return rot, np.array([d[12], d[13], d[14]], dtype=np.float64)
 
 
+def _is_mirror(m) -> bool:
+    """Whether the matrix reflects: it turns every ring it maps inside out."""
+    return m is not None and m.determinant() < 0.0
+
+
+def _ring(points, mirror: bool):
+    """A face's ring in the order that keeps its front the front once mapped
+    through a matrix (see :func:`_is_mirror`)."""
+    return points[::-1] if mirror else points
+
+
 def transformed_mesh(src: Mesh, m) -> Mesh:
     """A DEEP copy of ``src`` with every position mapped through ``m``,
     carrying face attrs, soft/curve flags and re-fitted texture UV maps.
+
+    A mirror keeps each face's front the front, as a mirrored placement draws
+    it (``Viewport._instance_chunk``): opening one for editing showed every
+    face the other way round.
 
     Big meshes go through one vectorized ``bulk_weld`` pass (same recipe as
     the ``.igz`` loader): the per-entity ``add_face``/``add_edge`` walk froze
@@ -505,6 +708,7 @@ def transformed_mesh(src: Mesh, m) -> Mesh:
     import numpy as np
     from core.topology import _maximal_holes
     new = Mesh()
+    mirror = _is_mirror(m)
     flat: list = []
     for e in src.edges:
         flat.append((e.a.x(), e.a.y(), e.a.z()))
@@ -519,10 +723,10 @@ def transformed_mesh(src: Mesh, m) -> Mesh:
             holes = _maximal_holes([list(h) for h in holes])
         ring_counts.append(1 + len(holes))
         ring_sizes.append(len(f.vertices))
-        flat.extend((v.x(), v.y(), v.z()) for v in f.vertices)
+        flat.extend((v.x(), v.y(), v.z()) for v in _ring(f.vertices, mirror))
         for h in holes:
             ring_sizes.append(len(h))
-            flat.extend((v.x(), v.y(), v.z()) for v in h)
+            flat.extend((v.x(), v.y(), v.z()) for v in _ring(h, mirror))
         attrs_list.append(dict(f.attrs) if f.attrs else None)
     if not flat:
         return new
@@ -531,7 +735,8 @@ def transformed_mesh(src: Mesh, m) -> Mesh:
     vobjs, inverse = new.bulk_weld(pts)
     emap = None
     if src.edges:
-        flags = [(e.soft, e.curve, None) for e in src.edges]
+        flags = [(e.soft, e.curve, e.layer, e.hidden,
+                  copy.deepcopy(e.material) if e.material else None) for e in src.edges]
         emap = new.add_edges_welded(
             vobjs, inverse[0:n_edge_pts:2], inverse[1:n_edge_pts:2], flags)
     if ring_counts:
@@ -546,14 +751,16 @@ def _transformed_mesh_walk(src: Mesh, m) -> Mesh:
     """Sequential per-entity copy — exact semantics for small meshes."""
     from PySide6.QtGui import QVector3D
     new = Mesh()
+    mirror = _is_mirror(m)
 
     def W(p) -> QVector3D:
         return m.map(p)
 
     for f in src.faces:
         try:
-            nf = new.add_face([W(v) for v in f.vertices],
-                              [[W(v) for v in h] for h in f.holes] or None)
+            nf = new.add_face([W(v) for v in _ring(f.vertices, mirror)],
+                              [[W(v) for v in _ring(h, mirror)]
+                               for h in f.holes] or None)
         except Exception:  # noqa: BLE001 — degenerate under the transform
             continue
         if f.attrs:
@@ -568,7 +775,12 @@ def _transformed_mesh_walk(src: Mesh, m) -> Mesh:
             except Exception:  # noqa: BLE001
                 continue
         ne.soft = e.soft
+        ne.hidden = e.hidden
         ne.curve = e.curve
+        ne.polygon = e.polygon
+        ne.layer = e.layer
+        if e.material:
+            ne.material = copy.deepcopy(e.material)
     new.resplit_curves()
     _remap_uvws(new, m)
     return new
@@ -587,16 +799,7 @@ def transformed_attrs(attrs, m) -> dict:
     minv, ok = m.inverted()
     if not ok:
         return out
-    tx, ty, tz = m(0, 3), m(1, 3), m(2, 3)
-    new = list(uvw)
-    for base in (0, 4):
-        gx, gy, gz, c = uvw[base:base + 4]
-        gpx = minv(0, 0) * gx + minv(1, 0) * gy + minv(2, 0) * gz
-        gpy = minv(0, 1) * gx + minv(1, 1) * gy + minv(2, 1) * gz
-        gpz = minv(0, 2) * gx + minv(1, 2) * gy + minv(2, 2) * gz
-        new[base:base + 4] = [gpx, gpy, gpz,
-                              c - (gpx * tx + gpy * ty + gpz * tz)]
-    out["texture"] = {**t, "uvw": new}
+    out["texture"] = {**t, "uvw": _remapped_uvw(uvw, m, minv)}
     return out
 
 
@@ -656,20 +859,34 @@ def copy_group(group, delta=None, _in_definition=False):
         if getattr(group, "axes", None) is not None:
             g.axes = t * group.axes
     g.layer = group.layer
-    g.ifc = dict(group.ifc) if group.ifc else None
+    ifc = group.ifc
+    if ifc and not isinstance(ifc, dict):     # a script's bare class (#1527)
+        from formats.igz import _ifc_json
+        ifc = _ifc_json(ifc, group.name)
+    g.ifc = dict(ifc) if ifc else None
     g.billboard = group.billboard
     g.text3d = dict(group.text3d) if group.text3d else None
     g.ext = copy.deepcopy(group.ext) if getattr(group, "ext", None) else None
     g.hidden = group.hidden
     g.locked = getattr(group, "locked", False)
+    g.source = getattr(group, "source", None)
+    g.definition = getattr(group, "definition", None)
     g.material = dict(group.material) if getattr(group, "material", None) else None
     g.component = getattr(group, "component", True)
     g.exploded = dict(group.exploded) if group.exploded else None
     g.explode_offset = group.explode_offset
+    # A component definition may share its photos; a copied ordinary group
+    # gets independent entities, just as it gets an independent mesh.
+    images = getattr(group, "images", None) or ()
+    g.images = (list(images) if share else [im.copy() for im in images])
     # Nested placements ride along untranslated: ``delta`` already moved the
     # parent, and a child's transform is relative to it.
     g.children = [copy_group(c, _in_definition=share)
                   for c in (group.children or ())]
+    if getattr(group, "array", None):
+        # A copied live array names its own children, not the original's.
+        from core.array import remap_uids
+        g.array = remap_uids(group.array, group.children, g.children)
     return g
 
 
@@ -682,7 +899,10 @@ def _independent_copy(group):
     if group.xform is not None:
         g.mesh = transformed_mesh(group.mesh, QMatrix4x4())
     g.uid = group.uid
+    g.images = [im.copy() for im in (getattr(group, "images", None) or ())]
     g.children = [_independent_copy(c) for c in (group.children or ())]
+    if getattr(group, "array", None):
+        g.array = copy.deepcopy(group.array)    # same uids, same names
     return g
 
 
@@ -805,6 +1025,49 @@ def frame_from_points(positions) -> tuple:
             QVector3D(0.0, 0.0, 1.0))
 
 
+def _local_points(mesh):
+    """The vertex positions of ``mesh`` as an ``(N, 3)`` float64 array, or
+    None when it has none. A mesh still deferred (a lazy mesh of a big
+    document) is NOT built for it: its points are the welded positions the
+    build would make, in the same order. A box drawn over the 590 groups of
+    a 5-million-face model built every one of them, past 12 GB."""
+    import numpy as np
+    from core import lazy_mesh
+    from core.mesh import DeferredMesh
+    if type(mesh) is DeferredMesh:
+        d = mesh.__dict__
+        hit = d.get("_deferred_plan")
+        if hit is not None:
+            pos = hit.pos
+        else:
+            s = d["_deferred_source"]
+            pos = lazy_mesh.weld(np.asarray(s["pos"], dtype=np.float64),
+                                 s.get("sequential", False))[0]
+        return np.array(pos, dtype=np.float64) if len(pos) else None
+    verts = mesh.vertices
+    if not verts:
+        return None
+    # Kept on the mesh while it stands — its mutation serial, its counts
+    # and a few sampled vertices, as Scene.bounds trusts them: Zoom
+    # Selection on a 43 000-face truck read its 55 000 vertices one by one
+    # on every call (~150 ms, 28-11).
+    sig = (getattr(mesh, "_mut_serial", None), len(verts),
+           len(mesh.edges), len(mesh.faces))
+    memo = getattr(mesh, "_points_memo", None)
+    if memo is not None and sig[0] is not None and memo[0] == sig:
+        from core.scene import _samples_agree
+        if _samples_agree(verts, memo[1]):
+            return memo[1]
+    arr = np.array([[v.position.x(), v.position.y(), v.position.z()]
+                    for v in verts], dtype=np.float64)
+    arr.flags.writeable = False             # shared: nobody edits it in place
+    try:
+        mesh._points_memo = (sig, arr)
+    except AttributeError:
+        pass
+    return arr
+
+
 def placement_points(group, cache=None):
     """Every vertex position of ``group`` and its nested placements, in WORLD
     space, as an ``(N, 3)`` float64 array. ``cache`` (``{id(mesh): array}``)
@@ -823,21 +1086,34 @@ def placement_points(group, cache=None):
     if cache is None:
         cache = {}
     for g, m in iter_placements(group):
-        verts = g.mesh.vertices
-        if not verts:
-            continue
         arr = cache.get(id(g.mesh))
         if arr is None:
-            arr = cache[id(g.mesh)] = np.array(
-                [[v.position.x(), v.position.y(), v.position.z()]
-                 for v in verts], dtype=np.float64)
-        if m is not None:
-            d = m.data()                      # column-major
-            rot = np.array([[d[0], d[4], d[8]],
-                            [d[1], d[5], d[9]],
-                            [d[2], d[6], d[10]]])
-            arr = arr @ rot.T + np.array([d[12], d[13], d[14]])
-        out.append(arr)
+            arr = _local_points(g.mesh)
+            if arr is not None:
+                cache[id(g.mesh)] = arr
+        if arr is not None:
+            if m is not None:
+                d = m.data()                      # column-major
+                rot = np.array([[d[0], d[4], d[8]],
+                                [d[1], d[5], d[9]],
+                                [d[2], d[6], d[10]]])
+                arr = arr @ rot.T + np.array([d[12], d[13], d[14]])
+            out.append(arr)
+        # A photo-only container has no topology vertices, but its four
+        # corners still define the selection box and Zoom Selection bounds.
+        images = getattr(g, "images", None) or ()
+        if images:
+            ip = np.array(
+                [[p.x(), p.y(), p.z()]
+                 for image in images for p in image.corners()],
+                dtype=np.float64)
+            if m is not None:
+                d = m.data()
+                rot = np.array([[d[0], d[4], d[8]],
+                                [d[1], d[5], d[9]],
+                                [d[2], d[6], d[10]]])
+                ip = ip @ rot.T + np.array([d[12], d[13], d[14]])
+            out.append(ip)
     return np.concatenate(out) if out else np.empty((0, 3))
 
 
@@ -895,3 +1171,33 @@ def effective_material(group):
     if owner is not None and owner is not group:
         return getattr(owner, "material", None) or None
     return None
+
+
+def definition_name(group) -> str:
+    """The name of ``group``'s definition — what the copies of a component
+    share (issue #199) — falling back to the copy's own name when none was
+    ever given apart."""
+    return getattr(group, "definition", None) or group.name or ""
+
+
+def has_own_name(group) -> bool:
+    """Whether this copy was named on its own («Puerta izquierda»), not
+    merely wearing its definition's name («Puerta»)."""
+    d = getattr(group, "definition", None)
+    return bool(d) and bool(group.name) and group.name != d
+
+
+def edit_label(group) -> str:
+    """The (untranslated) right-click entry that opens ``group`` for
+    editing: a component says so, a classic group keeps its name (#1412)."""
+    return "Edit Component" if group.is_component() else "Edit Group"
+
+
+def explode_label(groups) -> str:
+    """The (untranslated) right-click entry that explodes ``groups``:
+    "Explode Component" only when every one of them is a component —
+    with a classic group among them it stays "Explode Group" (#1412)."""
+    groups = list(groups)
+    if groups and all(g.is_component() for g in groups):
+        return "Explode Component"
+    return "Explode Group"

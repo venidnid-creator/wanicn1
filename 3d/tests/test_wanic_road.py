@@ -202,17 +202,37 @@ def test_every_button_of_the_road_panel(tmp_path, monkeypatch):
     assert panel.results.curves.rowCount() == len(an.hcurves)
     assert panel.results.pavement.rowCount() == len(an.settings.pavement_layers())
     panel.pavement.setCurrentIndex(panel.pavement.findData("drr-rc"))
+    # จ: the layers wait for the design; no «6. สรุปการออกแบบ» → no model
+    assert panel.layer_rows() == [] and "ยังไม่ได้ออกแบบ" in panel.structure.text()
+    groups = len(scene.groups)
+    from PySide6.QtWidgets import QMessageBox as _MB
+    warned = []
+    monkeypatch.setattr(_MB, "warning", staticmethod(lambda *a, **k: warned.append(a[2])))
+    panel.build_model()
+    assert len(scene.groups) == groups and "สรุปการออกแบบ" in warned[-1]
+    from plugins.wanic_road import PavementDesignDialog as _PD
+    dlg = _PD(panel)
+    assert dlg.method() == "rn29" and not dlg.tabs.isTabVisible(0)          # คสล.: Road Note 29 only (owner, 2 Dec)
+    for k, v in (("adt", 300), ("width", 6.0), ("heavy_pct", 5), ("cbr", 4)):
+        dlg.f[("rn", k)].setValue(v)
+    assert "6. สรุปการออกแบบ" in dlg.view.toPlainText()
+    dlg.apply_layers()
     assert panel.layer_rows()[0][0].startswith("ผิวทางคอนกรีต")
     assert panel.layer_rows()[1][0] == "ชั้นทรายรองพื้น"
-    # the thickness is typed in its own box; a layer goes in under the selected one
-    panel.layers.cellWidget(1, 1).setValue(0.07)
-    panel.layers.setCurrentCell(2, 0)
-    panel.add_layer()
-    assert len(panel.layer_rows()) == 5 and panel.layer_rows()[3][0] == "ชั้นทรายรองพื้น"
-    assert "หนา 0.670 ม." in panel.structure.text()
-    groups = len(scene.groups)
+    assert panel.layers.item(2, 2).text().startswith("Subbase")          # the English name beside
+    assert not panel.layers.cellWidget(0, 1).isEnabled()                 # the design's, not typed here
     panel.build_model()
     assert len(scene.groups) == groups + 2
+    # ชุดที่ 2 (owner, 7 Dec): the finished road — the layers of the design, the lines, the signs, start and end
+    fr = panel.build_finished()
+    fin = [g for g in scene.groups if (g.ext or {}).get("wanic_road", {}).get("finished")]
+    names = " ".join(g.name for g in fin)
+    assert "ชั้นทรายรองพื้น" in names and "เส้นขอบทาง" in names and "ป้าย" in names and "จุดสิ้นสุด" in names
+    panel.build_finished()                                             # again: replaced, not doubled
+    assert len([g for g in scene.groups if (g.ext or {}).get("wanic_road", {}).get("finished")]) == len(fin)
+    assert any(q[0] == "งานเครื่องหมายจราจร" for q in fr.quantities())
+    assert "รายงานถนนที่สร้างเสร็จ" in panel.export_finished_report()
+    assert "ถนนที่สร้างเสร็จ 3 มิติ" in panel.kml_text() and "จุดเริ่มต้น" in panel.kml_text()
     from PySide6.QtWidgets import QDialog
 
     from plugins.wanic_road import PavementDesignDialog, RoadSheetsDialog
@@ -220,11 +240,13 @@ def test_every_button_of_the_road_panel(tmp_path, monkeypatch):
     monkeypatch.setattr(PavementDesignDialog, "exec", lambda self: QDialog.Accepted)
     done = _click_all(panel, skip=("ใช้เส้นที่เลือก",))
     assert any("วิเคราะห์" in t for t in done)
-    pdf = [p for p in saved if p.endswith(".pdf")]
-    assert pdf and open(pdf[-1], "rb").read(5) == b"%PDF-"          # the A3 sheet set
-    assert os.path.exists(pdf[-1][:-4] + "_แผ่นแบบ.dxf")
+    pdf = [p for p in saved if p.endswith(".pdf") and os.path.exists(p[:-4] + "_แผ่นแบบ.dxf")]
+    assert pdf and open(pdf[-1], "rb").read(5) == b"%PDF-"          # the A3 sheet set (+ its DXF)
     assert any(p.endswith(".dxf") and os.path.exists(p) for p in saved)
     assert any(p.endswith(".csv") and os.path.exists(p) for p in saved)
+    # ค5: the embankment's slope checked from the road's own highest fill, crest and fill slope
+    assert panel.slope_design and panel.slope_design["fs"]["bishop"] > 0
+    assert panel.slope_design["n"] == pytest.approx(panel.settings().fill_hv)
     _click_all(panel.results)
     assert not wanic_ui.LAST_ERROR
     assert any(p.endswith(".kml") and os.path.exists(p) for p in saved)
@@ -245,8 +267,9 @@ def test_every_button_of_the_road_panel(tmp_path, monkeypatch):
     # the document keeps the job: a fresh panel reads it back
     again = RoadPanel(app)
     again.load()
-    assert again.pavement.currentData() == "drr-rc" and len(again.layer_rows()) == 5
-    assert again.layer_rows()[1][:2] == ("ชั้นทรายรองพื้น", pytest.approx(0.07))
+    assert again.pavement.currentData() == "drr-rc" and again.layer_rows() == panel.layer_rows()
+    assert again.pave_summary and again.pave_summary["kind"] == "concrete"
+    assert again.slope_design == panel.slope_design
     assert len(again.shots) == len(panel.shots) and [c for p in again.pvis() for c in p] == pytest.approx(
         [c for p in panel.pvis() for c in p])
 
@@ -268,20 +291,26 @@ def test_pavement_design_dialog_fills_the_layers_and_prints(tmp_path, monkeypatc
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
     app = _App(Scene(), "wanic_road")
     panel = RoadPanel(app)
+    panel.pavement.setCurrentIndex(panel.pavement.findData("drr-ac"))
     dlg = PavementDesignDialog(panel)
+    assert dlg.method() == "ai" and not dlg.tabs.isTabVisible(1)          # ลาดยาง: AI 1970 only
     # AI 1970: the manual's example traffic, the automatic layers
     for k, v in (("idt", 11014), ("heavy_pct", 13.94), ("lanes", 4), ("gross_t", 25.5),
                  ("growth_pct", 6.5), ("years", 15), ("cbr", 5)):
         dlg.f[("ai", k)].setValue(v)
     assert "Design Traffic Number" in dlg.view.toPlainText() or "DTN" in dlg.view.toPlainText()
+    assert "AASHTO 1993" in dlg.view.toPlainText()                       # ค5: the check beside it
     dlg.apply_layers()
     assert panel.pavement.currentData() == "drr-ac"
     assert panel.layer_rows()[0][0] == "ผิวทางแอสฟัลต์คอนกรีต (AC)"
     assert panel.layer_rows()[0][1] == pytest.approx(0.10)
     dlg.save_pdf()
     assert open(saved[-1], "rb").read(5) == b"%PDF-"
+    assert panel.pave_summary["method"] == "ai" and panel.pave_summary["layers"][0][1] == pytest.approx(0.10)
     # Road Note 29: a village road, the DRR standard sheet
-    dlg.tabs.setCurrentIndex(1)
+    panel.pavement.setCurrentIndex(panel.pavement.findData("drr-rc"))
+    assert panel.pave_summary is None and panel.layer_rows() == []        # another type: designed again
+    dlg = PavementDesignDialog(panel)
     for k, v in (("adt", 300), ("width", 5.0), ("heavy_pct", 5), ("cbr", 4)):
         dlg.f[("rn", k)].setValue(v)
     dlg.apply_layers()
@@ -526,3 +555,98 @@ def test_the_site_map_in_the_exported_pdf(tmp_path, monkeypatch):
     assert "สระบุรี" in " ".join(loc.texts()) and "Google Earth Pro" in " ".join(loc.texts())
     assert out and open(out[0], "rb").read(5) == b"%PDF-"
     assert os.path.getsize(out[0]) > 20000                                 # the picture is in it
+
+
+def test_pavement_design_steps_traffic_by_class_and_design_cbr():
+    """จ ข้อ 32 (คู่มือ THAI-PAVE กรมทางหลวง): ADT and %HV from the counts by class, the design CBR
+    from the tests at a percentile — the manual's own examples."""
+    from core import wanic_pavement as V
+    adt, hv = V.adt_from_classes(dict(car=1816, van=200, lb=138, mb=500, hb=58, lt=1690, mt=376, ht=141,
+                                      ft=457, st=89))
+    assert adt == 5465 and hv == pytest.approx(29.66, abs=0.01)
+    assert V.design_cbr([8, 6, 5, 4, 3, 7, 9, 10, 4, 5], 90) == pytest.approx(4.0)
+    assert V.design_cbr([5], 80) == 5 and V.design_cbr([], 90) == 0
+
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from plugins.wanic_road import PavementDesignDialog, RoadPanel
+    from tests.test_wanic_buttons import _App
+    panel = RoadPanel(_App(Scene(), "wanic_road"))
+    panel.pavement.setCurrentIndex(panel.pavement.findData("drr-ac"))
+    dlg = PavementDesignDialog(panel)
+    box, spins = dlg._ai_classes
+    box.setChecked(True)
+    for k, n in (("car", 14567), ("van", 1100), ("hb", 2345), ("lt", 5432), ("mt", 3900), ("ht", 2678)):
+        spins[k].setValue(n)
+    assert dlg.f[("ai", "idt")].value() == 30022 and not dlg.f[("ai", "idt")].isEnabled()
+    assert dlg.f[("ai", "heavy_pct")].value() == pytest.approx(29.72, abs=0.01)
+    t, pc = dlg._ai_cbr
+    from PySide6.QtWidgets import QTableWidgetItem
+    for r, x in enumerate((8, 6, 5, 4, 3, 7, 9, 10, 4, 5)):
+        t.setItem(r, 0, QTableWidgetItem(str(x)))
+    pc.setCurrentIndex(pc.findData(90.0))
+    from PySide6.QtWidgets import QPushButton
+    next(b for b in t.parent().findChildren(QPushButton) if "CBR" in b.text()).click()
+    assert dlg.f[("ai", "cbr")].value() == pytest.approx(4.0)
+    dlg.info["designer"].setText("ผู้ออกแบบทดสอบ")
+    assert "ผู้ออกแบบทดสอบ" in dlg.view.toPlainText()
+    assert panel.pave_design["ai"]["classes"]["car"] == 14567 and panel.pave_design["ai"]["cbr_pct"] == 90.0
+
+
+def _y_survey() -> str:
+    """A main road north 300 m and a branch leaving it at N 150 east-north-east (CL pins), the ground around."""
+    E0, N0 = 700000.0, 1400000.0
+    rows, num = [], 1
+    cl = [(E0, N0 + 20.0 * k) for k in range(16)] + [(E0 + 13.0 + 18.0 * k, N0 + 150.0 + 6.0 * k) for k in range(9)]
+    for x, y in cl:
+        rows.append(f"P{num},{x:.3f},{y:.3f},{100.0 + 0.01 * (y - N0):.3f},CL")
+        num += 1
+    for gx in range(-40, 200, 10):
+        for gy in range(-20, 320, 10):
+            rows.append(f"G{num},{E0 + gx:.3f},{N0 + gy:.3f},{99.6 + 0.01 * gy + 0.004 * gx:.3f},N")
+            num += 1
+    return "\n".join(rows)
+
+
+def test_one_start_two_ends_in_the_panel_and_the_finished_road(tmp_path, monkeypatch):
+    """Owner, 7 Dec: 1 start, 2 ends along the CL pins — the main line and a branch, each a finished road."""
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+    from core.scene import Scene
+    from plugins.wanic_road import PavementDesignDialog, RoadPanel
+    from tests.test_wanic_buttons import _App
+
+    QApplication.instance() or QApplication([])
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    pts = tmp_path / "y.csv"
+    pts.write_text(_y_survey(), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(pts), "")))
+    msgs = []
+    for name in ("information", "warning"):
+        monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: msgs.append(a[2])))
+    scene = Scene()
+    app = _App(scene, "wanic_road")
+    panel = RoadPanel(app)
+    panel.import_points()
+    assert len(panel.branches) == 1 and "สายแยก 1" in panel.info.text()
+    assert any("จุดสิ้นสุด 2 จุด" in m and "เพิ่มหมุด J1" in m for m in msgs)
+    panel.save()
+    data = app.document_data(None) if callable(getattr(app, "document_data", None)) else None
+    if data:
+        assert len(data["branches"]) == 1
+    assert panel.analyse() is not None
+    panel.pavement.setCurrentIndex(panel.pavement.findData("drr-rc"))
+    dlg = PavementDesignDialog(panel)
+    for k, v in (("adt", 300), ("width", 6.0), ("heavy_pct", 5), ("cbr", 4)):
+        dlg.f[("rn", k)].setValue(v)
+    dlg.apply_layers()
+    assert panel.analyse() is not None                      # the pavement changed: analysed again
+    roads = panel.finished_roads()
+    assert len(roads) == 2 and roads[1].title == "สายแยก 1"
+    assert roads[1].s0 == pytest.approx(panel.analysis.settings.finished_width / 2.0, abs=0.01)
+    panel.build_finished()
+    names = [g.name for g in scene.groups if (g.ext or {}).get("wanic_road", {}).get("finished")]
+    assert any(n.startswith("สายแยก 1 · ชั้นทาง:") for n in names)
+    assert any("แยกจากสายหลัก" in n for n in names)
+    assert "สายแยก 1" in panel.kml_text() and "สายแยก 1" in panel.export_finished_report()

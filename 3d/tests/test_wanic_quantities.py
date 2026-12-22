@@ -84,13 +84,13 @@ def test_one_room_house_quantities():
     assert close(fill["net"], 7.8 - 4 * 0.3 - 4 * 0.2 * 0.2 * 1.2)
     sand = _by(r, "ทรายรองก้นหลุม")[0]
     assert sand["waste"] == 25 and sand["qty"] == S.q2(4 * 0.05 * 1.25)
-    footing = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 240 กก./ตร.ซม. — ฐานราก")[0]
+    footing = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์) — ฐานราก")[0]
     assert close(footing["net"], 4 * 0.3) and footing["lab"] == 421
     # Beams between column faces: 4 spans × (3 − 0.2) at each level.
-    gb = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 240 กก./ตร.ซม. — คานคอดิน")[0]
+    gb = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์) — คานคอดิน")[0]
     assert close(gb["net"], 4 * 2.8 * 0.2 * 0.4)
     # Slab between beams.
-    s1 = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 240 กก./ตร.ซม. — พื้นวางบนดิน")[0]
+    s1 = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์) — พื้นวางบนดิน")[0]
     assert close(s1["net"], 2.8 * 2.8 * 0.10)
     # Walls: (c-c − column) × (floor to floor − roof beam), no openings.
     wall = _by(r, "ผนังภายนอก — ผนังก่ออิฐมอญ")[0]
@@ -109,10 +109,10 @@ def test_one_room_house_quantities():
     # Roof steel in 6 m pieces, hip waste 5 %.
     steel = _by(r, "โครงหลังคาเหล็ก")
     assert steel and all("ท่อน" in ln["basis"] for ln in steel)
-    roofing = _by(r, "กระเบื้องคอนกรีต ซีแพคโมเนีย")[0]
+    roofing = _by(r, "กระเบื้องคอนกรีต (ลอนสเปน)")[0]
     assert roofing["waste"] == 5 and roofing["unit"] == "แผ่น"
     area = _by(r, "ค่าแรงมุงกระเบื้องคอนกรีต")[0]
-    assert close(roofing["net"], area["net"] * 10.0)       # CPAC: 10 แผ่น/ตร.ม.
+    assert close(roofing["net"], area["net"] * 10.0)       # 10 แผ่น/ตร.ม. (คู่มือผู้ผลิต)
     assert area["lab"] == 76
     caps = _by(r, "ครอบตะเข้สัน —")[0]
     assert caps["waste"] == 3 and caps["unit"] == "แผ่น"
@@ -158,7 +158,7 @@ def test_member_library_and_marks():
     assert marks == ["F1", "F1", "F1", "F2"]
     assert B.marks_of(B.library_of(d), "footing") == ["F1", "F2"]
     r = Q.compute(d)
-    footing = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 240 กก./ตร.ซม. — ฐานราก")[0]
+    footing = _by(r, "คอนกรีตโครงสร้าง ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์) — ฐานราก")[0]
     assert close(footing["net"], 3 * 0.3 + 1.5 * 1.5 * 0.4)
     piles = _by(r, "เสาเข็ม")[0]
     assert piles["qty"] == 4 and piles["unit"] == "ต้น"
@@ -225,7 +225,11 @@ def test_fascia_doors_windows_sanitary_and_bathroom_tiles():
     base = _by(r, "ฉาบปูนทรายรองพื้น")[0]
     assert close(base["net"], tile["net"])
     # Floors by room type: 8"x8" in the bathroom.
-    assert _by(r, "พื้นปูกระเบื้องดินเผาเคลือบเซรามิค (สีธรรมดา) ขนาด 8")
+    # ห้องน้ำ: ceramic 12" dry process in เทาอ่อน on a 4 cm screed, with waterproofing (owner, 16 Dec)
+    fl = [ln for ln in r["lines"] if ln["desc"].startswith("พื้นปูกระเบื้องดินเผาเคลือบเซรามิค (สีธรรมดา) ขนาด 12")]
+    assert fl and fl[0]["desc"].endswith("สีเทาอ่อน")
+    assert [ln for ln in r["lines"] if "(หนา 4 ซม.)" in ln["desc"] and ln["desc"].startswith("ปูนทรายรองพื้น")]
+    assert _by(r, CAT.WATERPROOF_TEXT)
     # เชิงชาย around the hip roof's eaves (with the 0.6 m overhang).
     fascia = _by(r, "เชิงชาย")[0]
     assert close(fascia["net"], 2 * (6 + 1.2) + 2 * (3 + 1.2))
@@ -312,3 +316,179 @@ def test_monier_accessories_and_valley_in_boq():
     assert close(ridge["net"], _by(r, "ค่าแรงครอบสัน")[0]["net"] * 3.3)
     sq = _one_room()                                 # 3×3 hip: a pyramid
     assert _by(Q.compute(sq), "ครอบโค้งสี่ทาง")[0]["qty"] == 1
+
+
+def test_prices_are_zero_until_the_province_and_missing_lines_are_named():
+    """BOQ: every price 0 until the province is chosen; then each line that
+    has a material or a labour rate without a price says so (orange)."""
+    from core import wanic_quantities as Q
+    from core import wanic_rc as R
+    d = {"floors": [{"rooms": []}], "settings": {}}
+    R.apply_grid(d, [4, 4], [4], 1, [])
+    d["prices"] = {"DB12": 24.0}
+    gated = Q.priced(d)
+    assert gated["zero"] and gated["totals"]["total"] == 0
+    assert all(ln["mat"] == 0 and ln["lab"] == 0 for ln in gated["lines"])
+    assert Q.compute(d)["totals"]["total"] > 0                  # the plain bill is unchanged
+    d["province"] = "ขอนแก่น"
+    res = Q.priced(d)
+    assert not res["zero"] and res["totals"]["total"] > 0
+    miss = Q.missing_lines(res)
+    assert miss and res["missing"] == len(miss)
+    assert all(set(ln["missing"]) <= {"ค่าวัสดุ", "ค่าแรง"} for ln in miss)
+    db12 = [ln for ln in res["lines"] if ln["mat_key"] == "DB12"]
+    assert db12 and not db12[0]["missing"]                      # priced: not orange
+
+
+def test_ceiling_only_on_the_top_floor():
+    """ค3: ฝ้าเพดานเฉพาะชั้นบนสุด — the floors below show the slab soffit
+    (plastered and painted in the BOQ); bathrooms below keep a ceiling."""
+    from core import wanic_building as B
+    from core import wanic_quantities as Q
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0], 2)
+    d["floors"][0]["rooms"][0]["name"] = "ห้องน้ำ"
+    E = B.elements(d)
+    top = E["n"] - 1
+    for e in E["slabs"]:
+        on = B.ceiling_on(E, e["room"], e["floor"]) != "none"
+        assert on == (e["floor"] == top or B.is_wet(e["room"])), (e["floor"], e["room"].get("name"))
+    names = [ln["desc"] for ln in Q.compute(d)["lines"]]
+    assert any("ท้องพื้น" in n and "ฉาบ" in n for n in names)
+
+
+def test_each_room_its_own_skirting():
+    """ค7: บัวเชิงผนังหลายแบบ — a type dragged onto a room is that room's (the
+    3D trim and the BOQ by type); «none» takes it off; the others keep the
+    house's when it is on."""
+    from core import wanic_building as B
+    from core import wanic_quantities as Q
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0, 4.0], [4.0], 1)
+    rooms = d["floors"][0]["rooms"]
+    rooms[0]["skirting"] = "granite"
+    rooms[1]["skirting"] = "none"
+    s = B.settings_of(d)
+    assert B.room_skirting(s, rooms[0]) == "granite" and B.room_skirting(s, rooms[1]) is None
+    descs = [ln["desc"] for ln in Q.compute(d)["lines"]]
+    assert any("หินแกรนิต" in t for t in descs)
+    d["settings"]["skirting"] = True
+    d["settings"]["skirting_type"] = "pvc"
+    descs = [ln["desc"] for ln in Q.compute(d)["lines"]]
+    assert any("หินแกรนิต" in t for t in descs) and any("พี วี ซี" in t for t in descs)
+
+
+def test_bedroom_set_is_furniture_not_billed():
+    """ค10: ห้องนอนชุดมาตรฐาน — bed, bedside tables, wardrobe, TV … in the
+    model and the plan, never in the construction BOQ."""
+    from core import wanic_building as B
+    from core import wanic_catalog as CAT
+    from core import wanic_quantities as Q
+    items = CAT.bedroom_layout(4.0, 4.5)
+    codes = [c for c, *_r in items]
+    assert "BED" in codes and codes.count("NS") == 2 and "WR" in codes and "TV" in codes
+    assert all(c in CAT.FURNITURE for c in codes)
+    assert CAT.bedroom_layout(3.0, 3.0)[0][0] == "BED1" or CAT.bedroom_layout(3.0, 3.0)[0][0] == "BED"
+    d = B.default_data()
+    d["floors"] = [{"rooms": [dict(id="r1", name="ห้องนอน", x=0, y=0, w=4, d=4.5)], "openings": [], "stairs": [],
+                    "fixtures": [{"id": f"x{i}", "type": c, "x": x, "y": y, "dir": dr}
+                                 for i, (c, x, y, dr) in enumerate(items, 1)]}]
+    lines = Q.compute(d)["lines"]
+    # owner 27 Nov: never in the construction work (หมวด 1–15) — billed only as ครุภัณฑ์ (หมวด 16)
+    work = " ".join(ln["desc"] for ln in lines if ln.get("cat") != 16)
+    assert "เตียง" not in work and "ตู้เสื้อผ้า" not in work
+    assert all(ln.get("cat") == 16 for ln in lines if ln.get("furniture"))
+    gs, count = B.build(d, ("structure",))
+    assert count.get("furniture", 0) == len(items) or sum(
+        1 for g in gs if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == "furniture") == len(items)
+
+
+def test_every_line_needs_both_prices_unless_one_sided():
+    """ง1: ทุกรายการต้องมีทั้งราคาวัสดุและค่าแรง — a line with no labour code
+    is «ยังไม่มีราคา ค่าแรง» until priced; labour-only / material-only lines
+    by nature say so in their note."""
+    from core import wanic_quantities as Q
+    assert Q.one_sided("ค่าแรงมุงกระเบื้อง", "ตร.ม.", "") == "lab"
+    assert Q.one_sided("งานขุดดินฐานราก", "ลบ.ม.", "") == "lab"
+    assert Q.one_sided("ไม้ค้ำยัน — คาน", "ต้น", "") == "mat"
+    assert Q.one_sided("งานถมดินคืน (ใช้ดินที่ขุด)", "ลบ.ม.", "") == "none"
+    assert Q.one_sided("ท่อลงน้ำ PVC", "ม.", "") is None
+    b = Q._Bill(prices={"ท่อ": 100.0}, labour={}, zero=False)
+    ln = b.add("roof", "ท่อลงน้ำ PVC", 3.0, "ม.", mat_key="ท่อ")
+    assert ln["missing"] == ["ค่าแรง"]                       # no labour code: still needs a labour price
+    ln = b.add("roof", "ค่าแรงมุงกระเบื้อง", 3.0, "ตร.ม.", lab=50.0)
+    assert ln["missing"] == [] and ln["note"] == "ค่าแรงอย่างเดียว"
+
+
+def test_the_price_search_status_counts_materials_and_lines():
+    """owner 27 Nov: after the province's and the neighbours' prices are in, how many are left —
+    as kinds of material and as BOQ lines (not the same numbers)."""
+    from core import wanic_building as B
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(name="a", x=0, y=0, w=4, d=4)]
+    d["province"] = "ขอนแก่น"
+    r0 = Q.priced(d)
+    need = list(r0["need"])
+    d["prices"] = {need[0]: 100.0, need[1]: 200.0, need[2]: 50.0}
+    d["price_src"] = {need[0]: "พาณิชย์", need[1]: "ข้างเคียง", need[2]: "ข้างเคียง"}
+    d["price_item"] = {need[1]: "จ.มหาสารคาม: x", need[2]: "จ.กาฬสินธุ์: y"}
+    r = Q.priced(d)
+    st = Q.price_status(d, r)
+    assert st["need"] == len(need) and st["priced"] >= 3
+    assert st["neighbours"] == {"มหาสารคาม": 1, "กาฬสินธุ์": 1}
+    assert st["by"]["พาณิชย์จังหวัดข้างเคียง"] == 2
+    assert len(st["missing"]) == st["need"] - st["priced"]
+    assert st["missing_lines"] == len(Q.missing_lines(r))
+    text = Q.csv_text(r, st)
+    assert text.splitlines()[0].startswith("สถานะการหาราคาวัสดุ")
+    assert "จังหวัดมหาสารคาม" in text and "บรรทัด BOQ ที่ยังไม่มีราคา" in text and "สถานะราคา" in text
+
+
+def test_furniture_is_billed_as_bought_equipment_with_vat_not_factor_f():
+    """owner 27 Nov: furniture in the BOQ — no Factor F, VAT 7 %, labour at most 30 % of the
+    material bought, editable."""
+    from core import wanic_building as B
+    from core import wanic_categories as CG
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(name="ห้องนอน", x=0, y=0, w=4, d=4)]
+    d["floors"][0]["fixtures"] = [{"id": "a", "type": "BED", "x": 2, "y": 3, "dir": 0},
+                                  {"id": "b", "type": "NS", "x": 0.9, "y": 3.7, "dir": 0},
+                                  {"id": "c", "type": "NS", "x": 3.1, "y": 3.7, "dir": 0}]
+    d["province"] = "ขอนแก่น"
+    name = "เตียงนอน 5 ฟุต พร้อมหัวเตียง"
+    d["prices"] = {Q.FURN_KEY + name: 10000.0}
+    r = Q.priced(d)
+    bed = next(ln for ln in r["lines"] if ln["desc"] == "ครุภัณฑ์: " + name)
+    assert bed["cat"] == 16 and 16 in CG.NO_F and 16 in CG.ADD_VAT
+    assert bed["mat"] == 10000.0 and bed["lab"] == 3000.0                 # 30 % by default
+    ns = next(ln for ln in r["lines"] if ln.get("furniture") == "NS")
+    assert ns["qty"] == 2 and ns["missing"]                                 # orange until priced
+    d["boq_options"] = {"furn_lab_pct": 50}                                 # never over 30 %
+    assert next(ln for ln in Q.priced(d)["lines"] if ln.get("furniture") == "BED")["lab"] == 3000.0
+    d["boq_options"] = {"furn_lab_pct": 10}
+    assert next(ln for ln in Q.priced(d)["lines"] if ln.get("furniture") == "BED")["lab"] == 1000.0
+    t = r["totals"]
+    assert t["equip"] >= bed["total"] and abs(t["equip_vat"] - round(t["equip"] * 0.07, 2)) < 0.02
+
+
+def test_por4_of_the_lines_still_without_a_price():
+    """owner 30 Nov: «ปุ่มพิมพ์ เฉพาะรายการที่ไม่พบราคาวัสดุ ให้ออกมาในรูป ปร.4»."""
+    from core import wanic_drawings as D
+    d = B.default_data()
+    d["floors"][0]["rooms"] = [dict(id="r1", name="ห้องนอน", x=0, y=0, w=4, d=4)]
+    d["province"] = "ภูเก็ต"
+    pages = D.build_missing_prices(d, {"project": "ทดสอบ"})
+    assert pages
+    t = " ".join(" ".join(p.texts()) for p in pages)
+    assert "แบบ ปร.4" in t and "ยังไม่มี" in t and "วัสดุที่ยังไม่มีราคา" in t and "ค่างานต้นทุน × Factor F" not in t
+
+
+def test_boq_concrete_is_cube_280_as_the_design():
+    """Owner 15 Dec «ใช้คอนกรีตลูกบาศก์ 280»: the calc designs at fc′ 240 (cylinder) = cube 280, so the BOQ
+    prices cube 280 ready-mixed, or ค.4 (240 cylinder / 280 cube) when mixed on site."""
+    from core import wanic_quantities as Q, wanic_recipes2569 as RC, wanic_std2569 as S
+    assert "280" in Q.CONCRETE and "ลูกบาศก์" in Q.CONCRETE
+    assert Q.CONCRETE in dict(S.PRICE_KEYS)
+    assert "280 กก./ตร.ซม. รูปลูกบาศก์" in RC.find("2.3")["name"]

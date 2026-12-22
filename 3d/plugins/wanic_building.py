@@ -20,13 +20,14 @@ import json
 import os
 
 import math
+import re
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from core import wanic_building as B
@@ -35,6 +36,9 @@ from core import wanic_downloads as WD
 from core.wanic_sign import label_html
 
 TITLE = "ออกแบบอาคาร"
+#: a BOQ line or a price with no price yet — to be filled in before the export
+ORANGE_BG = QColor("#FDBA74")
+ORANGE_INK = QColor("#431407")
 NAVY = QColor("#0F2A44")
 ROOM = QColor(64, 170, 110, 70)
 ROOM_EDGE = QColor(30, 120, 70)
@@ -63,6 +67,56 @@ def axis_name(i: int) -> str:
     return out
 
 
+
+#: the owner (30 Nov): «ห้องเหมือนกัน สีเหมือนกัน ห้องไม่เหมือนกัน สีต่างกัน» — soft tints, one per
+#: room type; a name we do not know gets its own tint from the name (always the same one)
+ROOM_TINTS = {
+    "ห้องนอน": "#BFDDBF", "ห้องนอนใหญ่": "#A9D4A9", "ห้องน้ำ": "#BFDDEE", "ห้องส้วม": "#BFDDEE",
+    "ห้องอาบน้ำ": "#A8D0EA", "ห้องครัว": "#F4D9A8", "ห้องนั่งเล่น": "#F3E3B5", "ห้องรับแขก": "#F3E3B5",
+    "ห้องทานอาหาร": "#F2CFAE", "ห้องทำงาน": "#D9CCEB", "ห้องประชุม": "#D2C3EA", "ห้องเก็บของ": "#DCD6CC",
+    "ทางเดิน": "#E8E3D6", "บันได": "#E3DACB", "ห้องหน้าบ้าน": "#F6D2C2", "ระเบียง": "#F6D2C2",
+    "ห้องซักล้าง": "#C9E4E1", "ห้องสันทนาการ": "#F1C9D6", "ห้องต้อนรับ": "#F0D6B8", "โรงจอดรถ": "#D6D6D6",
+}
+
+
+def room_fill(name):
+    """The plan's tint of a room by its type (alpha 120 so the grid shows through)."""
+    from PySide6.QtGui import QColor
+    nm = (name or "").strip()
+    key = next((k for k in sorted(ROOM_TINTS, key=len, reverse=True) if nm.startswith(k)), None)
+    if key:
+        c = QColor(ROOM_TINTS[key])
+    else:
+        h = sum(ord(ch) * (i + 7) for i, ch in enumerate(nm)) % 360
+        c = QColor.fromHsl(h, 120, 205)
+    c.setAlpha(150)
+    return c
+
+class _SkirtChip(QLabel):
+    """A skirting type to drag onto a room of the plan."""
+
+    def __init__(self, key, text):
+        super().__init__(text)
+        self.key = key
+        c = B.SKIRTING_COLORS.get(key, (1.0, 1.0, 1.0))
+        col = QColor.fromRgbF(*c)
+        fg = "#111827" if col.lightness() > 120 else "#FFFFFF"
+        self.setStyleSheet(f"background:{col.name()};color:{fg};border:1px solid #9CA3AF;"
+                           "border-radius:5px;padding:3px 7px;")
+        self.setToolTip("ลากไปวางบนห้องในผัง (ห้องที่เลือกไว้หลายห้อง: วางบนห้องใดห้องหนึ่ง)")
+        self.setCursor(Qt.OpenHandCursor)
+
+    def mousePressEvent(self, ev):               # noqa: N802 - Qt override
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QDrag
+        drag = QDrag(self)
+        md = QMimeData()
+        md.setData(PlanCanvas.SKIRT_MIME, self.key.encode())
+        drag.setMimeData(md)
+        drag.setPixmap(self.grab())
+        drag.exec(Qt.CopyAction)
+
+
 class PlanCanvas(QWidget):
     """The plan of one floor, in metres (x right, y up)."""
 
@@ -80,8 +134,52 @@ class PlanCanvas(QWidget):
         self._band = None                       # rubber band (start, now)
         self._pan = None
         self._hover = None
+        self.setAcceptDrops(True)                # บัวเชิงผนัง dragged onto a room
 
     # ---- coordinates ------------------------------------------------------
+    def _paint_symbol(self, p, op, seg, rooms, st, w, color):
+        """สัญลักษณ์ประตู-หน้าต่าง: the leaf and its arc on the side it opens
+        to, sliding arrows, awning V, louvres (core.wanic_opening_sym)."""
+        from core import wanic_opening_sym as OS
+        try:
+            sym = OS.symbol(op, seg[0], seg[1], rooms, float(st["wall_t"]), w)
+        except Exception:                             # noqa: BLE001 - a symbol never breaks the plan
+            return
+        p.save()
+        pen = QPen(color, 1.4)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        for a, b in sym["lines"]:
+            p.drawLine(self.to_screen(*a), self.to_screen(*b))
+        pen.setStyle(Qt.DashLine)
+        p.setPen(pen)
+        for a, b in sym["dashed"]:
+            p.drawLine(self.to_screen(*a), self.to_screen(*b))
+        thin = QPen(color, 1.0, Qt.DashLine)
+        p.setPen(thin)
+        for (cx, cy), r, a0, a1 in sym["arcs"]:
+            n = max(8, int((a1 - a0) / 6))
+            pts = [self.to_screen(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
+                                  cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+            p.drawPolyline(QPolygonF(pts))
+        p.setPen(QPen(color, 1.4))
+        for a, b in sym["arrows"]:
+            ta, tb = self.to_screen(*a), self.to_screen(*b)
+            p.drawLine(ta, tb)
+            d = tb - ta
+            L = math.hypot(d.x(), d.y()) or 1.0
+            ux, uy = d.x() / L, d.y() / L
+            for s_ in (1, -1):
+                p.drawLine(tb, tb - QPointF(ux * 7 - s_ * uy * 4, uy * 7 + s_ * ux * 4))
+        if sym["label"] and self.scale >= 28:
+            pos, text = sym["label"]
+            q = self.to_screen(*pos)
+            f = p.font()
+            f.setPointSizeF(max(7.0, f.pointSizeF() * 0.85))
+            p.setFont(f)
+            p.drawText(QRectF(q.x() - 40, q.y() - 8, 80, 16), Qt.AlignCenter, text)
+        p.restore()
+
     def to_screen(self, x, y) -> QPointF:
         return QPointF(self.origin.x() + x * self.scale,
                        self.origin.y() - y * self.scale)
@@ -92,6 +190,33 @@ class PlanCanvas(QWidget):
 
     def rooms(self):
         return self.panel.rooms()
+
+    SKIRT_MIME = "application/x-wanic-skirting"
+
+    def dragEnterEvent(self, ev):                # noqa: N802 - Qt override
+        if ev.mimeData().hasFormat(self.SKIRT_MIME):
+            ev.acceptProposedAction()
+
+    def dragMoveEvent(self, ev):                 # noqa: N802 - Qt override
+        if ev.mimeData().hasFormat(self.SKIRT_MIME):
+            x, y = self.to_world(ev.position())
+            rm = self.room_at(x, y)
+            self._hover = rm["id"] if rm else None
+            self.update()
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev):                     # noqa: N802 - Qt override
+        if not ev.mimeData().hasFormat(self.SKIRT_MIME):
+            return
+        key = bytes(ev.mimeData().data(self.SKIRT_MIME)).decode()
+        x, y = self.to_world(ev.position())
+        rm = self.room_at(x, y)
+        if rm is None:
+            self.panel.status.setText("วางบัวบนห้องในผัง — ปล่อยเมาส์ในห้องที่ต้องการ")
+            return
+        ids = self.selected_rooms() if self.is_selected(rm["id"]) else {rm["id"]}
+        self.panel.set_room_skirting(ids or {rm["id"]}, key)
+        ev.acceptProposedAction()
 
     def room_at(self, x, y):
         for rm in reversed(self.rooms()):
@@ -179,19 +304,25 @@ class PlanCanvas(QWidget):
             r = rect_of(rm)
             sel = self.is_selected(rm["id"])
             p.setPen(QPen(SEL if sel else ROOM_EDGE, 2.5 if sel else 1.5))
-            p.setBrush(QColor(232, 119, 46, 40) if sel else ROOM)
+            p.setBrush(QColor(232, 119, 46, 40) if sel else room_fill(rm.get("name")))
             p.drawRect(r)
+            sk = B.room_skirting(B.settings_of(self.panel.data()), rm)
+            if sk:                                   # บัว: a coloured line inside the walls
+                c_ = B.SKIRTING_COLORS.get(sk, (0.8, 0.8, 0.8))
+                p.setPen(QPen(QColor.fromRgbF(*c_).darker(130), 3))
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(r.adjusted(4, 4, -4, -4))
             p.setPen(NAVY)
-            mark = B.slab_mark(lib, rm, self.panel.floor,
-                               B.floor_lift(B.settings_of(self.panel.data())) >= 0.30)
+            st_ = B.settings_of(self.panel.data())
+            mark = B.slab_mark(lib, rm, self.panel.floor, B.floor_lift(st_) >= 0.30, st_.get("slab_system", "cast"))
             p.drawText(r, Qt.AlignCenter,
                        f"{rm.get('name', '')}\n{rm['w']:g} × {rm['d']:g} ม."
                        f"\n{mark}")
         # Stairs: the flight's outline, its treads and the way up.
         storeys = len(B.stacked(self.panel.data())[0])
         for stp in self.panel.items("stairs"):
-            sel = stp["id"] == self.selected
-            if not B.stair_used(stp, st, storeys):
+            sel = self.is_selected(stp["id"])
+            if not B.stair_used(stp, st, storeys, self.panel.floor):
                 continue            # one storey: no flight is built, none drawn
             pl = B.stair_plan(stp, st)
             p.setPen(QPen(SEL if sel else NAVY, 2 if sel else 1.2))
@@ -216,13 +347,14 @@ class PlanCanvas(QWidget):
             ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
             a = self.to_screen(op["x"] - ux * w / 2, op["y"] - uy * w / 2)
             b = self.to_screen(op["x"] + ux * w / 2, op["y"] + uy * w / 2)
-            sel = op["id"] == self.selected
+            sel = self.is_selected(op["id"])
             color = QColor("#3BA3D8") if op.get("type") == "window" \
                 else QColor("#E8772E")
             p.setPen(QPen(SEL if sel else color,
                           max(5.0, st["wall_t"] * self.scale * 1.6),
                           Qt.SolidLine, Qt.FlatCap))
             p.drawLine(a, b)
+            self._paint_symbol(p, op, hit[2], rooms, st, w, SEL if sel else color.darker(130))
             if self.scale >= 20:
                 code, _spec = CAT.opening_type(op)
                 p.setPen(QColor("#5A3A00") if op.get("type") != "window"
@@ -235,7 +367,7 @@ class PlanCanvas(QWidget):
             q = self.to_screen(fx["x"], fx["y"])
             r = QRectF(q.x() - w * self.scale / 2, q.y() - d * self.scale / 2,
                        max(w * self.scale, 4), max(d * self.scale, 4))
-            sel = fx["id"] == self.selected
+            sel = self.is_selected(fx["id"])
             p.setPen(QPen(SEL if sel else QColor("#2F6C8F"), 1.4))
             p.setBrush(QColor(255, 255, 255, 230))
             if fx.get("type", "").startswith(("WC", "LV", "BT", "SK")):
@@ -247,12 +379,13 @@ class PlanCanvas(QWidget):
         # Columns where the build will put them, sized by their mark.
         p.setPen(Qt.NoPen)
         for x, y in B.nodes(rooms):
-            cm = lib[B.node_mark(data, lib, x, y, "C")]
+            cm = lib[B.node_mark(data, lib, x, y, "C", self.panel.floor)]
             cw = max(4.0, float(cm["b"]) * self.scale)
             ch = max(4.0, float(cm["h"]) * self.scale)
             q = self.to_screen(x, y)
             p.setBrush(SEL if self.selected == B.node_key(x, y) else NAVY)
             p.drawRect(QRectF(q.x() - cw / 2, q.y() - ch / 2, cw, ch))
+        self._paint_extras(p)
         if self._band is not None:
             a, b = self._band
             p.setPen(QPen(QColor("#3B6FB6"), 1, Qt.DashLine))
@@ -265,6 +398,50 @@ class PlanCanvas(QWidget):
                        f"X {self._hover[0]:.2f} · Y {self._hover[1]:.2f} ม. · "
                        f"ชั้น {self.panel.floor + 1}{extra}")
         p.end()
+
+    def _paint_extras(self, p):
+        """The axis being dragged (เลื่อนแนวคาน), the free beams of this floor
+        and the one being drawn."""
+        if self._drag is not None and self._drag[0] == "axis":
+            _k, which, old, new = self._drag
+            p.setPen(QPen(QColor("#DC2626"), 2, Qt.DashLine))
+            if which == "x":
+                sx = self.to_screen(new, 0).x()
+                p.drawLine(QPointF(sx, 0), QPointF(sx, self.height()))
+            else:
+                sy = self.to_screen(0, new).y()
+                p.drawLine(QPointF(0, sy), QPointF(self.width(), sy))
+            p.setPen(QColor("#DC2626"))
+            p.drawText(QPointF(8, self.height() - 8), f"เลื่อนแนว {old:.2f} → {new:.2f} ม. (ปล่อยเมาส์)")
+        d = self.panel.data()
+        s_ = B.settings_of(d)
+        H = float(s_["floor_h"])
+        # คานอิสระ / คานยื่นของชั้นนี้ (owner, 2 Dec «ให้มีเส้นคานอิสระแสดงอยู่ ผู้ใช้จะได้ทราบว่าได้สร้างคานแล้ว»)
+        lbf = QFont(self.font())
+        lbf.setPointSizeF(max(7.0, lbf.pointSizeF() - 1))
+        for bm in self.panel.floor_free_beams():
+            pts = bm.get("drawn") or bm.get("pts") or []          # line meets line in the plan (owner, 2 Dec)
+            cant = bool(bm.get("cant"))
+            col = QColor("#7C3AED") if cant else QColor("#2563EB")
+            pen = QPen(col, 5)
+            pen.setCapStyle(Qt.FlatCap)
+            p.setPen(pen)
+            for a, b in zip(pts, pts[1:]):
+                p.drawLine(self.to_screen(a[0], a[1]), self.to_screen(b[0], b[1]))
+            L_ = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+            st0 = self.to_screen(pts[0][0], pts[0][1])
+            vert = abs(pts[-1][0] - pts[0][0]) < abs(pts[-1][1] - pts[0][1])
+            p.setFont(lbf)
+            p.setPen(col)
+            p.drawText(QPointF(st0.x() + (8 if vert else 2), st0.y() + (14 if not vert else -4)),
+                       f"{'คานยื่น' if cant else 'คานอิสระ'} {bm.get('mark') or 'B1'} {L_:.2f} ม.")
+        st_ = getattr(self, "_fb_start", None)
+        if st_ is not None:
+            p.setPen(QPen(QColor("#2563EB"), 2, Qt.DashLine))
+            q = self.to_screen(*st_)
+            p.drawEllipse(q, 4, 4)
+            if self._hover and isinstance(self._hover, tuple):
+                p.drawLine(q, self.to_screen(*self._hover))
 
     def _paint_axes(self, p, rooms):
         """Grid lines 1, 2, 3 … / A, B, C … through the column lines, with
@@ -321,6 +498,45 @@ class PlanCanvas(QWidget):
         node = self.panel.node_at(x, y)
         tool = self.panel.tool()
         ctrl = bool(ev.modifiers() & Qt.ControlModifier)
+        if ev.button() == Qt.RightButton:
+            fb = self.panel.free_beam_at(x, y, 6.0 / max(self.scale, 1e-6))
+            if fb is not None:                       # owner, 2 Dec: «คานให้สามารถคลิกขวาลบได้ เหมือนประตู»
+                m = QMenu(self)
+                m.addAction("ลบคานนี้ (Delete)", lambda i=fb: (self.panel.delete_free_beam(i), self.update()))
+                m.addAction("แก้เบอร์ / น้ำหนักเพิ่ม… (ชิ้นส่วนเขียนอิสระ)", self.panel.open_free_view)
+                m.exec(ev.globalPosition().toPoint())
+                return
+        if ev.button() == Qt.RightButton and item is None and node is None and rm is None:
+            self._empty_menu((x, y), ev.globalPosition().toPoint())
+            return
+        if ev.button() == Qt.LeftButton:
+            ax_ = self._axis_hit(ev.position())
+            if ax_ is not None:                      # เลื่อนแนวคาน: drag the grid bubble
+                self._drag = ("axis", ax_[0], ax_[1], ax_[1])
+                self.setCursor(Qt.SizeHorCursor if ax_[0] == "x" else Qt.SizeVerCursor)
+                return
+        if ev.button() == Qt.LeftButton and tool == "freebeam":
+            # เส้นคานอิสระ (owner, 1 Dec): snapped (grid ½, nodes, room edges), straight along x or y
+            g_ = float(B.settings_of(self.panel.data())["grid"]) or 0.5
+            q = (round(x / (g_ / 4)) * (g_ / 4), round(y / (g_ / 4)) * (g_ / 4))
+            if node is not None:
+                q = (float(node[0]), float(node[1]))
+            else:
+                q = self.panel.snap_to_room_edges(q, tol=g_ / 4)
+            st0 = getattr(self, "_fb_start", None)
+            if st0 is None:
+                self._fb_start = q
+                self.panel.status.setText("เส้นคานอิสระ: คลิกจุดปลาย — ในห้อง: วางริมถึงริมห้อง · ออกนอกห้อง: "
+                                          "คานยื่น (ระบุความยาวและคานที่ยื่นออกไป) · Esc ยกเลิก")
+            else:
+                if abs(q[0] - st0[0]) >= abs(q[1] - st0[1]):
+                    q = (q[0], st0[1])
+                else:
+                    q = (st0[0], q[1])
+                self.panel.place_free_beam(st0, q)
+                self._fb_start = None
+            self.update()
+            return
         if ev.button() == Qt.RightButton:
             if item is not None:
                 self.selected = item["id"]
@@ -399,6 +615,10 @@ class PlanCanvas(QWidget):
             self.origin = org + (ev.position() - start)
         elif self._band is not None:
             self._band = (self._band[0], ev.position())
+        elif self._drag is not None and self._drag[0] == "axis":
+            g_ = float(B.settings_of(self.panel.data())["grid"]) or 0.5
+            v_ = x if self._drag[1] == "x" else y
+            self._drag = (self._drag[0], self._drag[1], self._drag[2], round(v_ / (g_ / 2)) * (g_ / 2))
         elif self._drag is not None and self._drag[0] == "stair":
             _k, sid, dx, dy = self._drag
             g = float(B.settings_of(self.panel.data())["grid"]) or 0.5
@@ -441,7 +661,23 @@ class PlanCanvas(QWidget):
             self.multi = {rm["id"] for rm in self.rooms()
                           if rm["x"] < hi_x and rm["x"] + rm["w"] > lo_x
                           and rm["y"] < hi_y and rm["y"] + rm["d"] > lo_y}
-            self.selected = next(iter(self.multi), None)
+            # and every door, window, fixture, furniture and stair whose centre is in the box
+            for kind in ("openings", "fixtures", "stairs"):
+                for it in self.panel.items(kind):
+                    if lo_x <= float(it["x"]) <= hi_x and lo_y <= float(it["y"]) <= hi_y:
+                        self.multi.add(it["id"])
+            self.selected = next((i for i in self.multi if str(i).startswith("r")), next(iter(self.multi), None))
+            n_r = sum(1 for i in self.multi if str(i).startswith("r"))
+            if self.multi:
+                self.panel.status.setText(f"เลือก {n_r} ห้อง + {len(self.multi) - n_r} ชิ้น — กด Delete เพื่อลบ")
+            self.update()
+            return
+        if self._drag is not None and self._drag[0] == "axis":
+            _k, which, old, new = self._drag
+            self._drag = None
+            self.unsetCursor()
+            if abs(new - old) > 1e-6:
+                self.panel.move_axis(which, old, new)
             self.update()
             return
         if self._drag is not None and self._drag[0] == "stair":
@@ -482,7 +718,7 @@ class PlanCanvas(QWidget):
         self.update()
 
     def selected_rooms(self) -> set:
-        ids = set(self.multi)
+        ids = {i for i in self.multi if str(i).startswith("r")}
         if self.selected and self.selected.startswith("r"):
             ids.add(self.selected)
         return ids
@@ -504,12 +740,15 @@ class PlanCanvas(QWidget):
         elif ctrl and key == Qt.Key_A:
             self.multi = {rm["id"] for rm in self.rooms()}
         elif key == Qt.Key_Escape:
+            self._fb_start = None
             self.selected, self.multi = None, set()
             self.panel.set_tool("select")
         elif key in (Qt.Key_Delete, Qt.Key_Backspace) and (sel or self.multi):
             rooms = self.selected_rooms()
-            if rooms:
-                self.panel.delete_rooms(rooms)
+            items = {i for i in self.multi | ({sel} if sel else set())
+                     if i and not str(i).startswith(("r", "N:"))}
+            if rooms or len(items) > 1:
+                self.panel.delete_rooms(rooms, items)
             elif sel and not sel.startswith("N:"):
                 self.panel.delete_item(sel)
             self.selected, self.multi = None, set()
@@ -523,6 +762,35 @@ class PlanCanvas(QWidget):
             return
         self.update()
 
+    def _axis_hit(self, pos):
+        """("x" | "y", value) of the grid bubble under ``pos`` (เลื่อนแนวคาน)."""
+        pts = B.nodes(self.rooms())
+        if not pts:
+            return None
+        top, left = 18.0, 24.0
+        for x in sorted({q[0] for q in pts}):
+            if math.hypot(pos.x() - self.to_screen(x, 0).x(), pos.y() - top) <= 10:
+                return ("x", x)
+        for y in sorted({q[1] for q in pts}):
+            if math.hypot(pos.x() - left, pos.y() - self.to_screen(0, y).y()) <= 10:
+                return ("y", y)
+        return None
+
+    def _empty_menu(self, at_world, at):
+        m = QMenu(self)
+        n = len(getattr(self.panel, "_clip", None) or [])
+        a1 = m.addAction(f"วาง {n} ห้องที่ตำแหน่งนี้ (Ctrl+V)", lambda: self._paste(at_world))
+        a2 = m.addAction(f"วาง {n} ห้องที่ตำแหน่งเดิม (เช่น คัดลอกไปอีกชั้น)", lambda: self._paste("same"))
+        for a in (a1, a2):
+            a.setEnabled(n > 0)
+        m.exec(at)
+
+    def _paste(self, where):
+        got = self.panel.paste_rooms(where)
+        if got:
+            self.multi, self.selected = set(got), got[0]
+        self.update()
+
     def _menu(self, rm, at):
         m = QMenu(self)
         ids = self.selected_rooms() or {rm["id"]}
@@ -532,6 +800,9 @@ class PlanCanvas(QWidget):
         m.addAction("ทำสำเนา", lambda: self.panel.duplicate_room(rm["id"]))
         m.addAction(f"คัดลอก {len(ids)} ห้อง (Ctrl+C)",
                     lambda: self.panel.copy_rooms(ids))
+        n_ = len(getattr(self.panel, "_clip", None) or [])
+        if n_:
+            m.addAction(f"วาง {n_} ห้องที่ตำแหน่งเดิม (Ctrl+V)", lambda: self._paste("same"))
         m.addSeparator()
         m.addAction(f"ลบ {len(ids)} ห้อง (Delete)",
                     lambda: self.panel.delete_rooms(ids))
@@ -617,18 +888,85 @@ def opening_icon(spec, size=96):
         return QRectF(ox + x0 * bw, oy + (1 - y1) * bh, (x1 - x0) * bw, (y1 - y0) * bh)
     alu = spec.get("frame") == "alu"
     frame = QColor("#9AA4AE") if alu else QColor("#7A4E2D")
+    if spec.get("colour") in CAT.COLORS:
+        frame = QColor.fromRgbF(*CAT.COLORS[spec["colour"]])
+        if spec["colour"] == "white":
+            frame = QColor("#D9DCDF")          # a white frame on a white icon
+    leaf_c = QColor("#C08A5A")
+    if spec.get("leaf") == "prefab":
+        leaf_c = QColor("#ECEAE4")
+    if spec.get("colour") in CAT.COLORS:
+        leaf_c = QColor.fromRgbF(*CAT.COLORS[spec["colour"]])
+        if spec["colour"] == "white":
+            leaf_c = QColor("#F1F1EE")
+        elif spec["colour"] in ("wood", "teak"):
+            leaf_c = leaf_c.lighter(120)
     for x0, y0, x1, y1, what in CAT.opening_sketch(spec):
         r = R(x0, y0, x1, y1)
+        if what in ("arch", "round"):
+            from PySide6.QtGui import QPainterPath
+            path = QPainterPath()
+            if what == "round":
+                path.addEllipse(r)
+            else:
+                rad = r.width() / 2
+                path.moveTo(r.left(), r.bottom())
+                path.lineTo(r.left(), r.top() + rad)
+                path.arcTo(QRectF(r.left(), r.top(), r.width(), 2 * rad), 180, -180)
+                path.lineTo(r.right(), r.bottom())
+                path.closeSubpath()
+            p.fillPath(path, frame)
+            inner = r.adjusted(5, 5, -5, -5)
+            ip = QPainterPath()
+            if what == "round":
+                ip.addEllipse(inner)
+            else:
+                rad = inner.width() / 2
+                ip.moveTo(inner.left(), inner.bottom())
+                ip.lineTo(inner.left(), inner.top() + rad)
+                ip.arcTo(QRectF(inner.left(), inner.top(), inner.width(), 2 * rad), 180, -180)
+                ip.lineTo(inner.right(), inner.bottom())
+                ip.closeSubpath()
+            p.fillPath(ip, QColor("#BFE3F2"))
+            p.setPen(QPen(frame, 2))
+            c = inner.center()
+            p.drawLine(QPointF(c.x(), inner.top()), QPointF(c.x(), inner.bottom()))
+            if what == "round":
+                p.drawLine(QPointF(inner.left(), c.y()), QPointF(inner.right(), c.y()))
+            else:
+                yy = inner.top() + inner.width() / 2
+                p.drawLine(QPointF(inner.left(), yy), QPointF(inner.right(), yy))
+            continue
+        if what == "bar":
+            p.fillRect(r, QColor("#8E969E") if spec.get("colour") == "white" else frame)
+            continue
         if what == "frame":
             p.fillRect(r, frame)
+        elif what == "glass" and float(spec.get("glass") or 0) < 0.5:
+            # a solid leaf with a glass strip (the minimal / service doors): the leaf, the strip up its middle
+            p.fillRect(r, leaf_c)
+            gs = r.adjusted(r.width() * 0.38, r.height() * 0.12, -r.width() * 0.38, -r.height() * 0.12)
+            p.fillRect(gs, QColor("#E4EEF2") if spec.get("frost") else QColor("#BFE3F2"))
+            p.setPen(QPen(QColor("#5B3A1E"), 1))
+            p.drawRect(r)
         elif what in ("glass", "fixed"):
-            p.fillRect(r, QColor("#BFE3F2") if what == "glass" else QColor("#D8EEF6"))
+            p.fillRect(r, (QColor("#E4EEF2") if spec.get("frost") else QColor("#BFE3F2")) if what == "glass"
+                       else QColor("#D8EEF6"))
             p.setPen(QPen(QColor("#5B6B78"), 1))
             p.drawRect(r)
         elif what == "leaf":
-            p.fillRect(r, QColor("#C08A5A"))
+            p.fillRect(r, leaf_c)
             p.setPen(QPen(QColor("#5B3A1E"), 1))
             p.drawRect(r)
+            if spec.get("panels"):
+                # raised panels (ลูกฟัก): two columns of three
+                pen_ = QPen(leaf_c.darker(150), 1)
+                p.setPen(pen_)
+                cw_, chh = r.width() * 0.34, r.height() * 0.27
+                for ci in (0, 1):
+                    for ri in range(3):
+                        p.drawRect(QRectF(r.left() + r.width() * (0.11 + 0.44 * ci), r.top() + r.height() *
+                                          (0.05 + 0.32 * ri), cw_, chh))
         elif what == "arrow":
             p.setPen(QPen(QColor("#1F4E79"), 1.6))
             cy = r.center().y()
@@ -651,38 +989,298 @@ class OpeningPicker(QDialog):
 
     def __init__(self, parent, kind, current=None):
         super().__init__(parent)
-        from PySide6.QtCore import QSize
-        from PySide6.QtWidgets import QScrollArea, QToolButton
+        from PySide6.QtWidgets import QScrollArea
         self.setWindowTitle({"window": "เลือกแบบหน้าต่าง", "door": "เลือกแบบประตู"}
                             .get(kind, "เลือกแบบประตู-หน้าต่าง"))
-        self.resize(760, 560)
         self.code = current
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("<b>คลิกเลือกแบบ</b> — ขนาดมาตรฐานตามแคตตาล็อก "
                              "(แก้ขนาดได้ภายหลัง) · ลูกศร = บานเลื่อน · เส้นประ = "
                              "บานเปิด (ด้านบานพับ)"))
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        inner = QWidget()
-        g = QGridLayout(inner)
         types = CAT.types_of(kind) if kind else \
             CAT.types_of("door") + CAT.types_of("window")
-        for i, (code, spec) in enumerate(types):
-            b = QToolButton()
-            b.setIcon(opening_icon(spec, 110))
-            b.setIconSize(QSize(110, 110))
-            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            b.setText(f"{code} {spec['name']}\n{spec['w']:.2f}×{spec['h']:.2f} ม.")
-            b.setMinimumSize(170, 170)
-            b.setCheckable(True)
-            b.setChecked(code == current)
-            b.clicked.connect(lambda _=False, c=code: self._pick(c))
-            g.addWidget(b, i // 4, i % 4)
-        area.setWidget(inner)
-        lay.addWidget(area, 1)
+        # grouped as the catalogue chart: the standard sets first, then each family (มินิมอล นอร์ดิก สเปน …);
+        # about two hundred of each (owner, 10 Dec) — a style box shows one family at a time
+        self._groups: dict = {}
+        for code, spec in types:
+            self._groups.setdefault(spec.get("family") or "มาตรฐาน", []).append((code, spec))
+        top = QHBoxLayout()
+        top.addWidget(QLabel("ทรง/สไตล์"))
+        self.fam = QComboBox()
+        self.fam.addItem(f"ทั้งหมด ({len(types)} แบบ)", "")
+        for fam, items in self._groups.items():
+            self.fam.addItem(f"{fam} ({len(items)} แบบ)", fam)
+        cur_fam = (CAT.OPENING_TYPES.get(current or "", {}) or {}).get("family") or "มาตรฐาน"
+        self.fam.setCurrentIndex(max(0, self.fam.findData(cur_fam)))
+        top.addWidget(self.fam, 1)
+        lay.addLayout(top)
+        self.area = QScrollArea()
+        self.area.setWidgetResizable(True)
+        lay.addWidget(self.area, 1)
+        self._current = current
+        self.fam.currentIndexChanged.connect(lambda _i: self._fill())
+        self._fill()
         bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+        scr = self.screen().availableGeometry() if self.screen() else None
+        self.resize(780, min(600, int(scr.height() * 0.85)) if scr is not None else 560)
+
+    def _fill(self):
+        inner = QWidget()
+        g = QGridLayout(inner)
+        want = self.fam.currentData()
+        row = 0
+        for fam, items in self._groups.items():
+            if want and fam != want:
+                continue
+            hd = QLabel(f"<b>{fam}</b> · {len(items)} แบบ")
+            g.addWidget(hd, row, 0, 1, 4)
+            row += 1
+            for i, (code, spec) in enumerate(items):
+                b = self._button(code, spec, self._current)
+                g.addWidget(b, row + i // 4, i % 4)
+            row += (len(items) + 3) // 4
+        self.area.setWidget(inner)
+
+    def _button(self, code, spec, current):
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QToolButton
+        b = QToolButton()
+        b.setIcon(opening_icon(spec, 110))
+        b.setIconSize(QSize(110, 110))
+        b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        # the family is the heading above; the button shows the set's own name
+        name = spec["name"].split(": ", 1)[-1] if spec.get("family") else spec["name"]
+        b.setText(f"{code} {name}\n{spec['w']:.2f}×{spec['h']:.2f} ม.")
+        b.setToolTip(f"{code} {spec['name']}")
+        b.setMinimumSize(170, 170)
+        b.setCheckable(True)
+        b.setChecked(code == current)
+        b.clicked.connect(lambda _=False, c=code: self._pick(c))
+        return b
+
+    def _pick(self, code):
+        self.code = code
+        self.accept()
+
+
+class _RenderJobs:
+    """The 3-D pictures of the sample houses, made one after another off the screen's thread (a house takes a
+    few seconds): ``ask(key, fn)`` runs ``fn`` and ``done`` gives (key, result) back on the screen's thread.
+    WANIC_RENDER_SYNC makes them at once (the tests)."""
+    _one = None
+
+    @classmethod
+    def get(cls):
+        if cls._one is None:
+            cls._one = cls()
+        return cls._one
+
+    def __init__(self):
+        from PySide6.QtCore import QObject, Signal
+
+        class _Sig(QObject):
+            done = Signal(str, object)
+        self.sig = _Sig()
+        self.done = self.sig.done
+        self.jobs = []
+        self.thread = None
+
+    def ask(self, key, fn, first=False):
+        if os.environ.get("WANIC_RENDER_SYNC"):
+            try:
+                res = fn()
+            except Exception:                            # noqa: BLE001 - no picture, the card keeps its sketch
+                res = None
+            self.done.emit(key, res)
+            return
+        self.jobs = [j for j in self.jobs if j[0] != key]
+        if first:
+            self.jobs.insert(0, (key, fn))
+        else:
+            self.jobs.append((key, fn))
+        if self.thread is None or not self.thread.is_alive():
+            import threading
+            self.thread = threading.Thread(target=self._run, daemon=True)
+            self.thread.start()
+
+    def drop(self, prefix):
+        self.jobs = [j for j in self.jobs if not j[0].startswith(prefix)]
+
+    def _run(self):
+        while self.jobs:
+            key, fn = self.jobs.pop(0)
+            try:
+                res = fn()
+            except Exception:                            # noqa: BLE001
+                res = None
+            self.done.emit(key, res)
+
+
+def _house_card(plan, shot, h=270):
+    """The furnished plans (every floor) and the 3-D picture of a house side by side on one card, both
+    ``h`` pixels high."""
+    from PySide6.QtCore import QPointF
+    wp = max(1, round(plan.width() * h / max(1, plan.height())))
+    ws = max(1, round(shot.width() * h / max(1, shot.height())))
+    img = QImage(wp + 3 + ws, h, QImage.Format_ARGB32)
+    img.fill(0xFFFFFFFF)
+    p = QPainter(img)
+    p.drawImage(QPointF(0, 0), plan.scaled(wp, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+    p.drawImage(QPointF(wp + 3, 0), shot.scaled(ws, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+    p.end()
+    return img
+
+
+class HousePicker(QDialog):
+    """แบบบ้าน 1,600 หลัง (owner, 15 Dec «ทุกทรงอย่างละ 100 หลัง ทั้ง 1 ชั้นและ 2 ชั้น … รูปภาพที่ให้ผู้ใช้เลือกให้เป็นรูป
+    ลักษณะนี้ จะได้ดึงดูดผู้ใช้»): the roof family and the storeys filter the catalogue, 12 houses a page, each
+    card the site plan beside the 3-D picture of the house (rendered in the background, kept on disk)."""
+    PAGE = 12
+
+    def __init__(self, parent, style, roof, current=None):
+        super().__init__(parent)
+        from core import wanic_house_catalog as HC
+        self.setWindowTitle("เลือกแบบบ้าน — 8 ทรงหลังคา × (ชั้นเดียว 100 + 2 ชั้น 100) หลัง · บ้านแถว 2 / 3 / 4 คูหา "
+                            "อย่างละ 100 แบบ · พูลวิลล่า 2–6 ห้องนอน อย่างละ 100 หลัง")
+        self.code, self.style0, self.roof0 = current, style, roof
+        self.page = 0
+        self.buttons = {}
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.fam = QComboBox()
+        for k_, (tn, _r, _s) in HC.FAMILIES.items():
+            self.fam.addItem(f"ทรง{tn}", k_)
+        for k_, (tn, _u) in HC.ROW_FAMILIES.items():
+            self.fam.addItem(f"{tn} (หลายทรงหลังคา)", k_)
+        for k_, (tn, _u) in HC.POOL_FAMILIES.items():
+            self.fam.addItem(f"{tn} มีสระว่ายน้ำ (หลายทรงหลังคา)", k_)
+        for k_, (tn, _u) in HC.WOOD_FAMILIES.items():
+            self.fam.addItem(f"{tn} (ขาว-ไม้ สีโดดเด่น)", k_)
+        self.fam.addItem("แบบเริ่มต้น H1–H4", "")
+        self.storeys = QComboBox()
+        for t_, v_ in (("ชั้นเดียว", 1), ("2 ชั้น", 2), ("ทั้ง 1 และ 2 ชั้น", 0)):
+            self.storeys.addItem(t_, v_)
+        fam0 = HC.family_of(current, roof)
+        self.fam.setCurrentIndex(max(0, self.fam.findData(fam0)))
+        e0 = HC.catalog().get(current or "")
+        self.storeys.setCurrentIndex(max(0, self.storeys.findData(e0["storeys"] if e0 else 1)))
+        self.prev_b, self.next_b = QPushButton("◀ ก่อนหน้า"), QPushButton("ถัดไป ▶")
+        self.page_l = QLabel()
+        top.addWidget(QLabel("ทรงหลังคา / บ้านแถว / พูลวิลล่า"))
+        top.addWidget(self.fam)
+        top.addWidget(QLabel("จำนวนชั้น"))
+        top.addWidget(self.storeys)
+        top.addStretch(1)
+        top.addWidget(self.prev_b)
+        top.addWidget(self.page_l)
+        top.addWidget(self.next_b)
+        lay.addLayout(top)
+        lay.addWidget(QLabel("คลิกเลือกแบบบ้าน — ซ้าย: ผังบริเวณ (ด้านหน้าอยู่ล่าง) · ขวา: ภาพ 3 มิติของบ้าน (กำลังเรนเดอร์ "
+                             "จะแสดงภาพร่างไว้ก่อน) · ทุกหลังไม่เกิน 2 ชั้น ช่วงคานไม่ถึง 5 ม. ไม่เป็นงานวิศวกรรมควบคุม"))
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        self.inner = QWidget()
+        self.grid = QGridLayout(self.inner)
+        area.setWidget(self.inner)
+        lay.addWidget(area, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self.jobs = _RenderJobs.get()
+        self.jobs.done.connect(self._rendered)
+        self.fam.currentIndexChanged.connect(lambda _i: self._filter())
+        self.storeys.currentIndexChanged.connect(lambda _i: self._filter())
+        self.prev_b.clicked.connect(lambda _=False: self._go(-1))
+        self.next_b.clicked.connect(lambda _=False: self._go(1))
+        scr = self.screen().availableGeometry() if self.screen() else None
+        self.resize(min(1500, int(scr.width() * 0.92)) if scr is not None else 1400,
+                    min(860, int(scr.height() * 0.88)) if scr is not None else 800)
+        self.cols = max(1, min(3, (self.width() - 40) // 590))
+        codes = self.codes()
+        if current in codes:
+            self.page = codes.index(current) // self.PAGE
+        self._show()
+
+    def codes(self):
+        from core import wanic_house_catalog as HC
+        from core import wanic_house_gallery as G
+        fam, n = self.fam.currentData(), self.storeys.currentData() or None
+        if not fam:
+            return [c for c in G.SAMPLES if n is None or len(G.SAMPLES[c]["floors"]) == n]
+        return HC.codes(fam, n)
+
+    def _filter(self):
+        self.page = 0
+        self._show()
+
+    def _go(self, step):
+        n = max(1, -(-len(self.codes()) // self.PAGE))
+        self.page = (self.page + step) % n
+        self._show()
+
+    def _show(self):
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QIcon, QPixmap
+        from PySide6.QtWidgets import QToolButton
+        from core import wanic_house_gallery as G
+        from core import wanic_house_render as R
+        self.jobs.drop("pick|")
+        while self.grid.count():
+            w_ = self.grid.takeAt(0).widget()
+            if w_ is not None:
+                w_.deleteLater()
+        self.buttons = {}
+        codes = self.codes()
+        pages = max(1, -(-len(codes) // self.PAGE))
+        self.page_l.setText(f"หน้า {self.page + 1}/{pages} · {len(codes)} แบบ")
+        page = codes[self.page * self.PAGE:(self.page + 1) * self.PAGE]
+        two = any(len(G.house_data(c)["floors"]) > 1 for c in page)
+        self.cols = max(1, min(3, (self.width() - 40) // (830 if two else 590)))
+        for i, code in enumerate(page):
+            sm = G.sample_of(code)
+            style = self.style0 if code in G.SAMPLES else sm["style"]
+            roof = self.roof0 if code in G.SAMPLES else sm["roof"]
+            plan = G.plans_image(code, style, (240 * len(G.house_data(code)["floors"]), 280))
+            sketch = G.view_image(code, style, roof, (300, 240))
+            b = QToolButton()
+            card = _house_card(plan, sketch)
+            b.setIcon(QIcon(QPixmap.fromImage(card)))
+            b.setIconSize(card.size())
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            # the design's name first (owner 20 Dec), its code short under it
+            b.setText(f"{sm['name']}\n{G.STYLES[style]['name']} · {G.ROOFS.get(roof, roof)} · "
+                      f"แบบ {code.replace('WANICNSURVEY-', '')}")
+            b.setToolTip(f"{code} · {sm['name']}")
+            b.setCheckable(True)
+            b.setChecked(code == self.code)
+            b.clicked.connect(lambda _=False, c=code: self._pick(c))
+            self.grid.addWidget(b, i // self.cols, i % self.cols)
+            self.buttons[code] = (b, plan)
+            d = G.house_data(code, style, roof)
+            self.jobs.ask(f"pick|{code}", lambda c=code, d_=d: R.cached(c, d_, (300, 240)))
+
+    def _rendered(self, key, img):
+        from PySide6.QtGui import QIcon, QPixmap
+        if not key.startswith("pick|") or img is None:
+            return
+        got = self.buttons.get(key[5:])
+        if got:
+            try:
+                got[0].setIcon(QIcon(QPixmap.fromImage(_house_card(got[1], img))))
+            except RuntimeError:                         # the card went with its page
+                pass
+
+    def done(self, r):
+        try:
+            self.jobs.drop("pick|")
+            self.jobs.done.disconnect(self._rendered)
+        except (RuntimeError, TypeError):
+            pass
+        super().done(r)
 
     def _pick(self, code):
         self.code = code
@@ -740,11 +1338,33 @@ class RoomDialog(QDialog):
         self.tile_h = _spin(0.0, 4.0, fin["tile_h"], 0.1)
         self.ceiling = QCheckBox("มีฝ้าเพดาน")
         self.ceiling.setChecked(fin["ceiling"])
+        # สีกระเบื้อง ปูนทรายปรับระดับ กันซึม (owner, 16 Dec «ให้ผู้ใช้เลือกสีได้»)
+        self.floor_color = QComboBox()
+        self.wall_color = QComboBox()
+        for cb, key in ((self.floor_color, "floor_color"), (self.wall_color, "wall_color")):
+            cb.addItem("ตามประเภทห้อง", None)
+            for nm in CAT.FLOOR_COLORS:
+                cb.addItem(nm, nm)
+            cb.setCurrentIndex(max(cb.findData(own.get(key)), 0) if key in own else 0)
+        self.screed = QComboBox()
+        self.screed.addItem("ตามประเภทห้อง", None)
+        self.screed.addItem("9.1 ปูนทรายรองพื้น หนา 3 ซม.", "9.1")
+        self.screed.addItem("9.2 ปูนทรายรองพื้น หนา 4 ซม. (ห้องเปียก)", "9.2")
+        self.screed.addItem("ไม่มี", "")
+        self.screed.setCurrentIndex(max(self.screed.findData(own.get("screed")), 0)
+                                    if "screed" in own else 0)
+        self.waterproof = QCheckBox("ทากันซึมพื้น + ผนังสูง 0.30 ม.")
+        self.waterproof.setChecked(bool(fin["waterproof"]))
         f.addRow("พื้นผิว", self.floor_fin)
+        f.addRow("สีกระเบื้องพื้น", self.floor_color)
+        f.addRow("ปูนทรายปรับระดับ", self.screed)
+        f.addRow(self.waterproof)
         f.addRow("ผนังบุกระเบื้อง", self.tile)
+        f.addRow("สีกระเบื้องผนัง", self.wall_color)
         f.addRow("บุสูง", self.tile_h)
         f.addRow(self.ceiling)
-        hint = QLabel(f"ตอนนี้: พื้น {fin['floor']} · กระเบื้องผนัง "
+        hint = QLabel(f"ตอนนี้: พื้น {fin['floor']} สี{fin['floor_color']} · ปูนทราย "
+                      f"{fin['screed'] or '-'} · กระเบื้องผนัง "
                       f"{fin['wall_tile'] or '-'} สูง {fin['tile_h']:g} ม. · "
                       f"ฝ้า {'มี' if fin['ceiling'] else 'ไม่มี'}")
         hint.setStyleSheet("color: palette(mid);")
@@ -942,6 +1562,20 @@ class BoqDialog(QDialog):
             "ค่าวัสดุ/หน่วย", "ค่าวัสดุ", "ค่าแรง/หน่วย", "ค่าแรง", "รวม (บาท)",
             "ที่มา / หมายเหตุ"]
 
+    def _filter_missing(self):
+        """«แสดงเฉพาะรายการที่ยังไม่มีราคา»: priced lines (and groups left
+        empty) hidden; off — everything shows."""
+        on = getattr(self, "only_missing", None) is not None and self.only_missing.isChecked()
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            left = 0
+            for j in range(top.childCount()):
+                ch = top.child(j)
+                missing = ch.background(1).color() == ORANGE_BG
+                ch.setHidden(on and not missing)
+                left += 0 if ch.isHidden() else 1
+            top.setHidden(on and left == 0)
+
     def private_est(self):
         """ประมาณราคางานเอกชน: the same quantities in eight categories,
         the contractor's waste, overhead and profit, VAT."""
@@ -959,8 +1593,24 @@ class BoqDialog(QDialog):
         self.setWindowTitle("BOQ ตามหลักเกณฑ์กรมบัญชีกลาง พ.ศ. 2569 — WANIC ออกแบบอาคาร")
         self.resize(1180, 760)
         from core import wanic_quantities as Q
-        self.result = Q.compute(panel.data())
+        self.bldg = -1                                   # -1 = every building together
+        self.result = Q.priced(panel.boq_data())
         lay = QVBoxLayout(self)
+        # อาคารแยก (owner, 27 Nov · 8 Dec «แยก BOQ ออกแต่ละอาคาร»): a BOQ of its own for every building and the
+        # car port; Excel/CSV save one file per building beside the combined one
+        self.parts_labels = [lab for lab, _d in Q.boq_parts(panel.data())]
+        n_b = len(self.parts_labels)
+        if n_b > 1:
+            row_b = QHBoxLayout()
+            row_b.addWidget(QLabel(f"<b>โครงการนี้มี {n_b} อาคาร ({' · '.join(self.parts_labels)})</b> — BOQ ของ:"))
+            self.bldg_box = QComboBox()
+            self.bldg_box.addItem("ทุกอาคารรวมกัน", -1)
+            for k, lab in enumerate(self.parts_labels):
+                self.bldg_box.addItem(lab, k)
+            self.bldg_box.currentIndexChanged.connect(lambda _i: self._pick_building())
+            row_b.addWidget(self.bldg_box)
+            row_b.addStretch(1)
+            lay.addLayout(row_b)
         # a newer labour list / Factor F table / rules from กรมบัญชีกลาง:
         # said here, at the top of the BOQ (checked in the background)
         self.std_note = QLabel()
@@ -983,7 +1633,8 @@ class BoqDialog(QDialog):
                 ("📊 บันทึก Excel (ปร.1–ปร.4 + BOQ)", "#0F2A44",
                  self.save_xlsx),
                 ("📄 บันทึก CSV", "#3B6FB6", self.save_csv),
-                ("💼 ประมาณราคาเอกชน 8 หมวด", "#7C3AED", self.private_est)):
+                ("💼 ประมาณราคาเอกชน 8 หมวด", "#7C3AED", self.private_est),
+                ("📅 แผนงานก่อสร้าง (CPM)", "#B45309", self.schedule)):
             b = QPushButton(text)
             b.setStyleSheet(f"QPushButton{{background:{color};color:white;"
                             "font-weight:bold;padding:6px;border-radius:6px}}")
@@ -997,6 +1648,16 @@ class BoqDialog(QDialog):
         sig = QLabel(label_html("WANIC ออกแบบอาคาร · BOQ ตามหลักเกณฑ์ 2569"))
         lay.addWidget(sig)
         self.recompute()
+
+    def schedule(self):
+        """แผนงานก่อสร้าง CPM · S-Curve · งวดงาน (ข12) from this BOQ; the values kept with the job."""
+        from core.wanic_schedule_view import ScheduleDialog
+        d = self.panel.data()
+        dlg = ScheduleDialog(self, self.result, d)
+        dlg.exec()
+        d = self.panel.data()
+        d["schedule"] = dlg.values()
+        self.panel._write(d)
 
     def _check_standards(self):
         import threading
@@ -1070,19 +1731,135 @@ class BoqDialog(QDialog):
                 ("🔄 ดึงราคาจากกระทรวงพาณิชย์ (ออนไลน์)",
                  "ดึงราคาวัสดุก่อสร้างเฉลี่ยรายจังหวัดเดือนล่าสุด จาก MOC Open Data "
                  "(dataapi.moc.go.th) — ต้องต่ออินเทอร์เน็ต", self.fetch_prices),
-                ("📥 นำเข้าราคาพาณิชย์จังหวัด (Excel/CSV)…",
-                 "ไฟล์ตารางราคาวัสดุก่อสร้างของสำนักงานพาณิชย์จังหวัด (.xlsx/.csv) — "
+                ("📥 นำเข้าราคาพาณิชย์จังหวัด (Excel/CSV/PDF/Word)…",
+                 "ไฟล์ตารางราคาวัสดุก่อสร้างของสำนักงานพาณิชย์จังหวัด (.xlsx / .csv / .pdf / .docx) — "
                  "จับคู่ชื่อวัสดุกับรายการในใบ BOQ ให้อัตโนมัติ", self.import_prices),
                 ("📋 วางตารางราคาที่คัดลอกจากเว็บ",
                  "คัดลอกตารางราคาจากหน้าเว็บกระทรวงพาณิชย์ (Ctrl+C) แล้วกดปุ่มนี้",
                  self.paste_prices),
                 ("🌐 เปิดเว็บราคาจังหวัด (สนค.)", P.PRICE_SITE,
-                 self.open_price_site))):
+                 self.open_price_site),
+                ("🗺 เติมราคาจังหวัดข้างเคียง เฉพาะที่ขาด",
+                 "รายการที่พาณิชย์จังหวัดไม่มีราคา ใช้ราคาที่จังหวัดที่มีพรมแดนติดกันประกาศ — "
+                 "เติมเฉพาะช่องที่ว่าง พร้อมหมายเหตุบอกจังหวัด", self.fill_neighbours),
+                ("🏛 เติมราคาส่วนกลาง (กรุงเทพฯ) เฉพาะที่ขาด",
+                 "รายการที่พาณิชย์จังหวัดไม่มีราคา ใช้ราคาวัสดุก่อสร้างส่วนกลาง (กรุงเทพมหานคร) — "
+                 "ที่ยังไม่มีอีกให้สืบราคาท้องถิ่นแล้วกรอกเอง", self.fill_central))):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: _safe(self, f))
-            g.addWidget(b, 1, [0, 2, 4, 6][col], 1, 2 if col < 3 else 1)
+            g.addWidget(b, 1 + col // 4, [0, 2, 4, 6][col % 4], 1, 2 if col % 4 < 3 else 1)
+        # ง3/ง6: บัญชี สพฐ. — the second source, for a สพฐ. job ONLY
+        self.obec_btn = QPushButton("🏫 ใช้ราคาวัสดุและบัญชีค่าแรง สพฐ.เท่านั้น")
+        self.obec_btn.setCheckable(True)
+        self.obec_btn.setChecked(bool(d.get("obec")))
+        self.obec_btn.setToolTip(
+            "เฉพาะงานของ สพฐ. เท่านั้น ห้ามใช้กับหน่วยงานอื่น — ค่าแรงใช้บัญชี ว480 "
+            "กรมบัญชีกลางก่อน ราคาวัสดุใช้พาณิชย์จังหวัดก่อน ที่ไม่มีจึงเติมจากบัญชี สพฐ.")
+        self.obec_btn.setStyleSheet("QPushButton:checked{background:#1D4ED8;color:white;"
+                                    "font-weight:bold}")
+        self.obec_btn.clicked.connect(lambda on: _safe(self, self.obec_toggle, on))
+        attach = QPushButton("📎 แนบบัญชี สพฐ. (PDF/CSV)…")
+        attach.setToolTip("แนบหนังสือบัญชีราคาค่าวัสดุและค่าแรงงาน สพฐ. — โปรแกรมจำไว้"
+                          "จนกว่าจะแนบฉบับใหม่หรือลบ")
+        attach.clicked.connect(lambda _=False: _safe(self, self.obec_attach))
+        drop = QPushButton("🗑 ลบบัญชี สพฐ.")
+        drop.clicked.connect(lambda _=False: _safe(self, self.obec_delete))
+        self.obec_label = QLabel()
+        self.obec_label.setWordWrap(True)
+        g.addWidget(self.obec_btn, 3, 0, 1, 2)
+        g.addWidget(attach, 3, 2, 1, 2)
+        g.addWidget(drop, 3, 4)
+        g.addWidget(self.obec_label, 3, 5, 1, 2)
+        self._obec_text()
         lay.addWidget(box)
+
+    # ---- บัญชี สพฐ. (ง3/ง6) ------------------------------------------------
+    def _obec_text(self):
+        from core import wanic_obec as O
+        st = O.load_store()
+        on = bool(self.panel.data().get("obec"))
+        if not st:
+            t = "<span style='color:#6B7280'>ยังไม่ได้แนบบัญชี สพฐ.</span>"
+        else:
+            t = (f"บัญชีที่แนบ: <b>{st['name']}</b> ({len(st['items'])} รายการ)")
+        if on:
+            t += "<br><span style='color:#1D4ED8'><b>งานนี้เป็นงานของ สพฐ.</b></span>"
+        self.obec_label.setText(t)
+        self.obec_btn.setChecked(on)
+
+    def obec_toggle(self, on):
+        from PySide6.QtWidgets import QMessageBox
+        from core import wanic_obec as O
+        d = self.panel.data()
+        if on:
+            if not O.load_store():
+                self.obec_attach()
+                if not O.load_store():
+                    self.obec_btn.setChecked(False)
+                    return
+            ok = QMessageBox.question(
+                self, O.NAME,
+                "บัญชีราคาค่าวัสดุและค่าแรงงาน สพฐ. ใช้ได้เฉพาะงานของ สำนักงานคณะกรรมการ"
+                "การศึกษาขั้นพื้นฐาน (สพฐ.) เท่านั้น ห้ามใช้กับหน่วยงานอื่นเด็ดขาด\n\n"
+                "งานนี้เป็นงานของ สพฐ. ใช่หรือไม่?\n\n"
+                "(ค่าแรงใช้บัญชี ว480 กรมบัญชีกลางก่อน ราคาวัสดุใช้พาณิชย์จังหวัดก่อน "
+                "เฉพาะรายการที่ไม่มีจึงเติมจากบัญชี สพฐ. พร้อมหมายเหตุ)")
+            if ok != QMessageBox.Yes:
+                self.obec_btn.setChecked(False)
+                return
+            d["obec"] = True
+            self.panel._write(d)
+            self.recompute()
+            msg = "งานของ สพฐ.: เติมราคาจากบัญชี สพฐ. เฉพาะรายการที่ไม่มีราคาแล้ว"
+        else:
+            n = O.strip(d)
+            d["obec"] = False
+            self.panel._write(d)
+            self.recompute()
+            msg = f"ไม่ใช่งานของ สพฐ.: เอาราคาจากบัญชี สพฐ. ออก {n} รายการ"
+        self._fill_prices()
+        self._obec_text()
+        self.panel.status.setText(msg)
+
+    def obec_attach(self):
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        from core import wanic_obec as O
+        path, _f = QFileDialog.getOpenFileName(
+            self, "แนบ" + O.NAME, "", "บัญชีราคา (*.pdf *.csv *.txt)")
+        if not path:
+            return
+        items = O.read_file(path)
+        if not items:
+            QMessageBox.warning(self, O.NAME, "ไม่พบรายการ (รหัส รายการ หน่วย ค่าวัสดุ "
+                                "ค่าแรง) ในไฟล์นี้")
+            return
+        O.save_store(items, os.path.basename(path))
+        d = self.panel.data()
+        if d.get("obec"):
+            O.strip(d)                              # the new book replaces the old
+            self.panel._write(d)
+            self.recompute()
+            self._fill_prices()
+        self._obec_text()
+        self.panel.status.setText(f"แนบบัญชี สพฐ. แล้ว {len(items)} รายการ — "
+                                  "โปรแกรมจำไว้จนกว่าจะแนบใหม่หรือลบ")
+
+    def obec_delete(self):
+        from PySide6.QtWidgets import QMessageBox
+        from core import wanic_obec as O
+        if not O.load_store():
+            return
+        if QMessageBox.question(self, O.NAME, "ลบบัญชี สพฐ. ที่แนบไว้?") != QMessageBox.Yes:
+            return
+        O.clear_store()
+        d = self.panel.data()
+        O.strip(d)
+        d["obec"] = False
+        self.panel._write(d)
+        self.recompute()
+        self._fill_prices()
+        self._obec_text()
 
     def _need_keys(self):
         from core import wanic_std2569 as S
@@ -1097,8 +1874,10 @@ class BoqDialog(QDialog):
         need = list((self.result or {}).get("need") or {})
         n, missing = P.coverage(Q.prices_of(d), need)
         if not prov:
-            text = ("<span style='color:#B26A00'>ยังไม่ได้เลือกจังหวัด — "
-                    "ราคาวัสดุต้องเป็นของจังหวัดที่ก่อสร้าง</span>")
+            text = ("<span style='color:#C2410C'><b>ยังไม่ได้เลือกจังหวัด — ราคาทุกรายการเป็น 0</b> "
+                    "(ราคากลางต้องเป็นของจังหวัดที่ก่อสร้าง) · เลือกจังหวัดก่อน</span>")
+            self.cover.setText(text)
+            return
         else:
             col = "#2E7D4F" if not missing else "#B26A00"
             text = (f"<span style='color:{col}'><b>มีราคา {n}/{len(need)} "
@@ -1107,6 +1886,18 @@ class BoqDialog(QDialog):
                 text += (" — ขาด: " + ", ".join(missing[:4]) +
                          (f" และอีก {len(missing) - 4}" if len(missing) > 4
                           else ""))
+        st = Q.price_status(d, self.result)
+        if st["by"]:
+            text += ("<br><span style='font-size:11px'>ที่มา: " +
+                     " · ".join(f"{th} {n}" for th, n in sorted(st["by"].items(), key=lambda t: -t[1])) +
+                     ((" (จังหวัด" + ", ".join(f"{nb} {n}" for nb, n in st["neighbours"].items()) + ")")
+                      if st["neighbours"] else "") + " ชนิด</span>")
+        left = len(Q.missing_lines(self.result))
+        text += (f"<br><span style='background:#FDBA74;color:#7C2D12'>&nbsp;<b>ยังไม่มีราคา {left} รายการ "
+                 "(แถวสีส้ม)</b> — พาณิชย์จังหวัดไม่มี → กด «🗺 เติมราคาจังหวัดข้างเคียง» แล้ว «🏛 ส่วนกลาง» "
+                 "ที่ยังขาดให้สืบราคาท้องถิ่นกรอกเอง "
+                 "(ดับเบิลคลิกแถวสีส้ม) · ส่งออก ปร.1–ปร.4 ได้เมื่อครบ&nbsp;</span>" if left else
+                 "<br><span style='color:#2E7D4F'><b>✓ ราคาครบทุกรายการ — ส่งออก ปร.1–ปร.4 ได้</b></span>")
         self.cover.setText(text)
 
     def choose_province(self):
@@ -1142,6 +1933,8 @@ class BoqDialog(QDialog):
         # No prices yet, or older than last month: fetch them now.
         if prov and (not book or book.get("month") != P.last_month()):
             self.fetch_prices(auto=True)
+        if prov:
+            self.fill_central(auto=True)
 
     def fetch_prices(self, auto=False):
         """Latest average prices of the province from MOC Open Data."""
@@ -1350,6 +2143,12 @@ class BoqDialog(QDialog):
         widths = [52, 330, 90, 56, 90, 56, 90, 100, 90, 100, 110, 420]
         for i, px in enumerate(widths):
             self.tree.setColumnWidth(i, px)
+        self.tree.itemDoubleClicked.connect(lambda it, _c: _safe(self, lambda: self.goto_price(it)))
+        # ตัวตรวจราคา: the lines already priced hidden — only what is left to price
+        from PySide6.QtWidgets import QCheckBox as _QCB
+        self.only_missing = _QCB("แสดงเฉพาะรายการที่ยังไม่มีราคา (ซ่อนรายการที่มีราคาแล้ว)")
+        self.only_missing.toggled.connect(lambda _on: self._filter_missing())
+        v.addWidget(self.only_missing)
         v.addWidget(self.tree, 1)
         self.total = QLabel()
         self.total.setWordWrap(True)
@@ -1387,6 +2186,7 @@ class BoqDialog(QDialog):
                          ("ล้างราคาวัสดุ", self.clear_prices),
                          ("ค่าแรงตาม ว480", self.reset_labour),
                          ("ส่งออกราคา CSV…", self.export_prices),
+                         ("🖨 พิมพ์ ปร.4 เฉพาะที่ยังไม่มีราคา…", self.print_missing),
                          ("💾 บันทึกราคาและคำนวณใหม่", self.save_prices)):
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, f=fn: _safe(self, f))
@@ -1454,7 +2254,7 @@ class BoqDialog(QDialog):
         self._units = {k: need.get(k) or S.price_unit(k) for k in keys}
         self._shown = {}
         self.prices.setRowCount(len(keys))
-        warn = QColor(255, 179, 0, 60)
+        warn = ORANGE_BG
         for r, k in enumerate(keys):
             v = float(prices.get(k) or 0)
             self._shown[k] = v
@@ -1462,8 +2262,15 @@ class BoqDialog(QDialog):
                 f"ไม่พบราคาที่จ.{prov}ประกาศ" if prov else "— ไม่มีราคา")
             if where == "พาณิชย์":
                 where = f"พาณิชย์จ.{prov}" if prov else "ไฟล์พาณิชย์"
+            elif where == "ส่วนกลาง":
+                where = "ราคาส่วนกลาง (กรุงเทพฯ)"
+            elif where == "ข้างเคียง":
+                nb_ = str((d.get("price_item") or {}).get(k, "")).split(":")[0]
+                where = f"{nb_} (ข้างเคียง)" if nb_ else "จังหวัดข้างเคียง"
             elif where == "กรอกเอง":
                 where = "ท้องตลาด"
+            elif where == "สพฐ.":
+                where = "บัญชี สพฐ. (งานของ สพฐ.)"
             a, b, c = QTI(k), QTI(self._units.get(k, "")), QTI(where)
             for it in (a, b, c):
                 it.setFlags(it.flags() & ~Qt.ItemIsEditable)
@@ -1477,17 +2284,36 @@ class BoqDialog(QDialog):
             if v <= 0 and k in need:
                 for col in range(5):
                     self.prices.item(r, col).setBackground(warn)
+                    self.prices.item(r, col).setForeground(ORANGE_INK)
         labour = Q.labour_of(d)
         codes = list(S.LABOUR)
+        # the lines with no ว480 code: their own labour rows (typed in here)
+        own = {}
+        for ln in (getattr(self, "result", None) or {}).get("lines") or []:
+            k_ = ln.get("lab_code") or ""
+            if k_.startswith(Q.OWN_LAB) and k_ not in own:
+                own[k_] = ln.get("unit", "")
+                labour.setdefault(k_, 0.0)
+        codes += list(own)
         self.labour.setRowCount(len(codes))
         for r, c in enumerate(codes):
-            desc, unit, _rate, cond = S.LABOUR[c]
+            if c in own:
+                desc, unit, cond = c[len(Q.OWN_LAB):], own[c], "ไม่มีในบัญชี ว480 — กรอกค่าแรงเอง"
+                obec_it = (d.get("labour_src") or {}).get(c) if d.get("obec") else ""
+                if obec_it and labour.get(c):
+                    cond = f"ไม่มีในบัญชี ว480 — ใช้ค่าแรง สพฐ. {obec_it}"
+            else:
+                desc, unit, _rate, cond = S.LABOUR[c]
             cells = [c, f"{desc} ({cond})", unit]
             for col, text in enumerate(cells):
                 it = QTI(text)
                 it.setFlags(it.flags() & ~Qt.ItemIsEditable)
                 self.labour.setItem(r, col, it)
             self.labour.setItem(r, 3, QTI(f"{labour[c]:g}"))
+            if not float(labour[c] or 0):
+                for col in range(4):
+                    self.labour.item(r, col).setBackground(ORANGE_BG)
+                    self.labour.item(r, col).setForeground(ORANGE_INK)
 
     def _option_tab(self):
         from core import wanic_quantities as Q
@@ -1522,6 +2348,14 @@ class BoqDialog(QDialog):
             sp = _spin(0.0, 0.5, float(o[key]), 0.01)
             self.sand[key] = sp
             f.addRow(th, sp)
+        # เฟอร์นิเจอร์ → หมวด 16 ครุภัณฑ์ (owner, 27 Nov): no Factor F, VAT 7 %, labour ≤ 30 %
+        self.furn = QCheckBox("คิดเฟอร์นิเจอร์ในโมเดลเป็นครุภัณฑ์ (หมวด 16 — ไม่คูณ Factor F · บวกภาษี 7 %)")
+        self.furn.setChecked(bool(o.get("furniture", True)))
+        f.addRow(self.furn)
+        self.furn_pct = _spin(0.0, 30.0, float(o.get("furn_lab_pct", 30.0)), 1.0)
+        self.furn_pct.setSuffix(" %")
+        self.furn_pct.setToolTip("ค่าแรงติดตั้ง/ขนส่งเฟอร์นิเจอร์ คิดเป็นร้อยละของค่าวัสดุที่ซื้อ — ไม่เกิน 30 %")
+        f.addRow("ค่าแรงเฟอร์นิเจอร์ (% ของค่าวัสดุ ไม่เกิน 30)", self.furn_pct)
         b = QPushButton("💾 บันทึกตัวเลือกและคำนวณใหม่")
         b.clicked.connect(lambda _=False: _safe(self, self.save_options))
         f.addRow(b)
@@ -1632,6 +2466,164 @@ class BoqDialog(QDialog):
         self.cats.blockSignals(False)
         self._filter_cat()
 
+    def goto_price(self, it):
+        """An orange row of the bill: to its price (material) or its rate
+        (labour) in «ฐานข้อมูลราคา», ready to be typed in."""
+        key = it.data(1, Qt.UserRole) if it is not None else None
+        if not key:
+            return
+        what = it.data(2, Qt.UserRole) or "mat"
+        self.tabs.setCurrentIndex(1)
+        table = self.labour if what == "lab" else self.prices
+        for r in range(table.rowCount()):
+            cell = table.item(r, 0)
+            if cell is not None and cell.text() == key:
+                col = 3 if what == "lab" else 2
+                table.setCurrentCell(r, col)
+                table.scrollToItem(table.item(r, col))
+                table.editItem(table.item(r, col))
+                return
+
+    def missing_text(self) -> str:
+        """What still blocks the export, in words ('' when nothing does)."""
+        from core import wanic_quantities as Q
+        d = self.panel.data()
+        if not d.get("province"):
+            return "ยังไม่ได้เลือกจังหวัดที่ก่อสร้าง — ราคาทุกรายการยังเป็น 0"
+        miss = Q.missing_lines(self.result)
+        if not miss:
+            return ""
+        names = ", ".join(ln["desc"][:40] for ln in miss[:8])
+        return (f"ยังไม่มีราคา {len(miss)} รายการ (แถวสีส้ม) เช่น {names}"
+                + (" …" if len(miss) > 8 else ""))
+
+    def _ready_to_export(self) -> bool:
+        """ราคายังไม่ครบ (owner 20 Dec «ปลดล็อคการส่งออก ปร.1-4 … ให้ทำเครื่องหมายรายการที่ยังไม่มีราคา»): told
+        why, then the choice — export now with every unpriced line marked «ยังไม่มีราคา» in its remark (and
+        the ปร.4 of the items to price), or go to the first orange row."""
+        self.recompute()
+        why = self.missing_text()
+        if not why:
+            return True
+        ans = QMessageBox.warning(
+            self, TITLE, why + "\n\n«Yes» = ส่งออกต่อเลย — รายการที่ยังไม่มีราคามีหมายเหตุ «ยังไม่มีราคา» ในช่องหมายเหตุ "
+            "ของ ปร.4 (ราคาเป็น 0 จนกว่าจะกรอก)\n«No» = กรอกราคาในแถวสีส้มก่อน (ดับเบิลคลิกแถว → กรอกราคา → "
+            "«💾 บันทึกราคาและคำนวณใหม่»)", QMessageBox.Yes | QMessageBox.No)
+        if ans == QMessageBox.Yes:
+            return True
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            for j in range(top.childCount()):
+                ch = top.child(j)
+                if ch.data(1, Qt.UserRole):
+                    self.tabs.setCurrentIndex(0)
+                    self.tree.setCurrentItem(ch)
+                    self.tree.scrollToItem(ch)
+                    return False
+        return False
+
+    def fill_neighbours(self, auto=False):
+        """ง4: the materials the province's commerce office has no price of, from the
+        provinces bordering it — only the empty items, each with its province in the note
+        (the neighbour's saved book, or fetched online when there is none)."""
+        from core import wanic_province as P
+        d = self.panel.data()
+        prov = d.get("province") or ""
+        if not prov:
+            if not auto:
+                QMessageBox.information(self, TITLE, "เลือกจังหวัดที่ก่อสร้างก่อน")
+            return 0
+        from core import wanic_std2569 as S
+        keys = self._need_keys()
+        need = dict((self.result or {}).get("need") or {})
+        prices = dict(d.get("prices") or {})
+        src = dict(d.get("price_src") or {})
+        item = dict(d.get("price_item") or {})
+        n, used = 0, []
+        for nb in P.neighbours(prov):
+            if all(float(prices.get(k) or 0) for k in keys):
+                break
+            book = P.load_book(nb)
+            if book is None and not auto and not os.environ.get("WANIC_OFFLINE"):
+                try:
+                    items, month, _u = self._fetch_in_background(nb)
+                    got = P.match(items, keys, {k: need.get(k) or S.price_unit(k) for k in keys})
+                    book = {"prices": {k: v for k, (v, _nm) in got.items()}, "month": month,
+                            "item": {k: nm for k, (_v, nm) in got.items()}}
+                    P.save_book(nb, book["prices"], month, item=book["item"])
+                except P.FetchError:
+                    book = None
+            if not book:
+                continue
+            took = 0
+            for k, v in (book.get("prices") or {}).items():
+                if float(v or 0) > 0 and not float(prices.get(k) or 0):
+                    prices[k] = float(v)
+                    src[k] = "ข้างเคียง"
+                    nm = (book.get("item") or {}).get(k, "")
+                    item[k] = f"จ.{nb}" + (f": {nm}" if nm else "")
+                    took += 1
+            if took:
+                used.append(f"{nb} {took}")
+                n += took
+        if n:
+            d["prices"], d["price_src"], d["price_item"] = prices, src, item
+            self.panel._write(d)
+            self.recompute()
+            self._fill_prices()
+        if not auto:
+            self.panel.status.setText(
+                (f"เติมราคาจังหวัดข้างเคียง {n} รายการ ({', '.join(used)}) — เฉพาะช่องที่ว่าง หมายเหตุบอกจังหวัด"
+                 if n else "จังหวัดข้างเคียงไม่มีราคาของรายการที่ขาด (หรือยังไม่มีสมุดราคาในเครื่อง)"))
+        return n
+
+    def fill_central(self, auto=False):
+        """ราคาส่วนกลาง (กรุงเทพมหานคร) for the materials the province's
+        commerce office has no price of — as the central price list stands in
+        when a province does not publish one; what is still missing stays
+        orange for a local survey."""
+        from core import wanic_province as P
+        d = self.panel.data()
+        if not d.get("province"):
+            if not auto:
+                QMessageBox.information(self, TITLE, "เลือกจังหวัดที่ก่อสร้างก่อน")
+            return 0
+        central = "กรุงเทพมหานคร"
+        book = P.load_book(central)
+        if book is None and not auto:
+            try:
+                items, month, _u = self._fetch_in_background(central)
+            except P.FetchError as e:
+                QMessageBox.warning(self, TITLE, f"ดึงราคาส่วนกลางไม่ได้: {e}")
+                return 0
+            from core import wanic_std2569 as S
+            keys = self._need_keys()
+            need = dict((self.result or {}).get("need") or {})
+            got = P.match(items, keys, {k: need.get(k) or S.price_unit(k) for k in keys})
+            book = {"prices": {k: v for k, (v, _n) in got.items()}, "month": month}
+            P.save_book(central, book["prices"], month)
+        if not book:
+            return 0
+        prices = dict(d.get("prices") or {})
+        src = dict(d.get("price_src") or {})
+        n = 0
+        for k, v in (book.get("prices") or {}).items():
+            if float(v or 0) > 0 and not float(prices.get(k) or 0):
+                prices[k] = float(v)
+                src[k] = "ส่วนกลาง"
+                n += 1
+        if n:
+            d["prices"], d["price_src"] = prices, src
+            self.panel._write(d)
+            self.recompute()
+            self._fill_prices()
+        msg = (f"เติมราคาส่วนกลาง (กรุงเทพมหานคร) {n} รายการที่จังหวัดไม่มี — "
+               + (self.missing_text() or "ราคาครบทุกรายการแล้ว"))
+        self.panel.status.setText(msg)
+        if not auto:
+            QMessageBox.information(self, TITLE, msg)
+        return n
+
     def _filter_cat(self):
         it = self.cats.currentItem()
         want = it.data(Qt.UserRole) if it is not None else None
@@ -1639,10 +2631,37 @@ class BoqDialog(QDialog):
             top = self.tree.topLevelItem(i)
             top.setHidden(bool(want) and top.text(1) != want)
 
+    def _scoped(self, d):
+        """The job, or one building of it (``self.bldg``)."""
+        if getattr(self, "bldg", -1) < 0:
+            return d
+        from core import wanic_quantities as Q
+        parts = Q.boq_parts(d)
+        return parts[self.bldg][1] if self.bldg < len(parts) else d
+
+    def _pick_building(self):
+        self.bldg = int(self.bldg_box.currentData())
+        self.recompute()
+        if self.bldg >= 0:
+            self.result.setdefault("notes", []).insert(
+                0, f"BOQ ของ{self.parts_labels[self.bldg]} เท่านั้น (BOQ แยกรายอาคาร) — งานส่วนกลางของโครงการ "
+                   "(ครุภัณฑ์ที่กรอกเพิ่ม วัตถุคัดลอก) อยู่กับอาคารแรก")
+
     def recompute(self):
         from PySide6.QtWidgets import QTreeWidgetItem
+        from core import wanic_obec as O
         from core import wanic_quantities as Q
-        self.result = Q.compute(self.panel.data())
+        self.panel.sync_copies()
+        d = self.panel.data()
+        self.result = Q.priced(self.panel.boq_data(self._scoped(d)))
+        if d.get("obec") and d.get("province"):
+            st = O.load_store()
+            got = O.fill(d, self.result, st.get("items") or [])
+            if got["mat"] or got["lab"]:            # only the empty items
+                self.panel._write(d)
+                self.result = Q.priced(self.panel.boq_data(self._scoped(d)))
+                if hasattr(self, "labour"):
+                    self._fill_prices()
         self.tree.clear()
         bold = QFont(self.font())
         bold.setBold(True)
@@ -1675,12 +2694,17 @@ class BoqDialog(QDialog):
                     it.setData(0, Qt.UserRole, ln["extra_id"])
                 if ln["note"]:
                     it.setForeground(1, QColor("#B26A00"))
-                if ln["mat_key"] and not ln["mat"]:
-                    it.setForeground(6, QColor("#B26A00"))
-                    it.setToolTip(6, f"ยังไม่มีราคา «{ln['mat_key']}» "
-                                     "ของจังหวัดที่เลือก")
+                if ln.get("missing"):                       # ยังไม่มีราคา: orange, to be filled in
+                    for c in range(len(self.COLS)):
+                        it.setBackground(c, ORANGE_BG)
+                        it.setForeground(c, ORANGE_INK)
+                    lack = " และ ".join(ln["missing"])
+                    it.setToolTip(1, f"ยังไม่มี{lack} — ดับเบิลคลิกเพื่อกรอกราคา\n{tip}")
+                    it.setData(1, Qt.UserRole, ln.get("mat_key") or ln.get("lab_code") or "")
+                    it.setData(2, Qt.UserRole, "lab" if ln["missing"] == ["ค่าแรง"] else "mat")
                 top.addChild(it)
             top.setExpanded(True)
+        self._filter_missing()
         t = self.result["totals"]
         notes = " · ".join(self.result["notes"])
         if hasattr(self, "cover"):
@@ -1716,7 +2740,8 @@ class BoqDialog(QDialog):
                 v = float(self.labour.item(r, 3).text().replace(",", ""))
             except (ValueError, AttributeError):
                 continue
-            if abs(v - float(S.LABOUR[c][2])) > 1e-9:
+            base = float(S.LABOUR[c][2]) if c in S.LABOUR else 0.0
+            if abs(v - base) > 1e-9:
                 labour[c] = v
         d = self.panel.data()
         src = dict(d.get("price_src") or {})
@@ -1729,6 +2754,13 @@ class BoqDialog(QDialog):
             it = self.prices.item(r, 4)
             if it is not None and it.text().strip():
                 notes[self.prices.item(r, 0).text()] = it.text().strip()
+        # a สพฐ. labour typed over is the user's own now
+        lsrc = dict(d.get("labour_src") or {})
+        for c in list(lsrc):
+            if abs(float(labour.get(c, 0) or 0) -
+                   float((d.get("labour") or {}).get(c, 0) or 0)) > 1e-9:
+                lsrc.pop(c)
+        d["labour_src"] = lsrc
         d["prices"], d["labour"], d["price_src"] = prices, labour, src
         d["price_note"] = notes
         d["price_month"] = self.month.text().strip()
@@ -1743,8 +2775,16 @@ class BoqDialog(QDialog):
     def sample_prices(self):
         d = self.panel.data()
         keys = set(self._S.SAMPLE_PRICES) | set(self.result.get("need") or {})
-        d["prices"] = {k: self._S.sample_price(k) for k in keys}
-        d["price_src"] = {k: "ตัวอย่าง" for k in keys}
+        # only where there is no price yet: the province's, the central and the
+        # typed prices stay (a sample never replaces a real price)
+        prices = dict(d.get("prices") or {})
+        src = dict(d.get("price_src") or {})
+        for k in keys:
+            v = self._S.sample_price(k)
+            if v > 0 and not float(prices.get(k) or 0):
+                prices[k] = v
+                src[k] = "ตัวอย่าง"
+        d["prices"], d["price_src"] = prices, src
         self.panel._write(d)
         self.recompute()
         self._fill_prices()
@@ -1792,7 +2832,7 @@ class BoqDialog(QDialog):
         path, _f = QFileDialog.getOpenFileName(
             self, "นำเข้าราคาวัสดุ สำนักงานพาณิชย์จังหวัด (ไฟล์ที่ดาวน์โหลดจากเว็บ)",
             start if os.path.isdir(start) else "",
-            "ตารางราคา (*.xlsx *.csv *.txt);;ทุกไฟล์ (*)")
+            "ตารางราคา (*.xlsx *.csv *.txt *.pdf *.docx);;ทุกไฟล์ (*)")
         if not path:
             return 0
         try:
@@ -1804,6 +2844,26 @@ class BoqDialog(QDialog):
             self.month.setText(month)
         return self._apply_items(items, os.path.basename(path) +
                                  (f" (ราคาเดือน {month})" if month else ""))
+
+    def print_missing(self):
+        """แบบ ปร.4 เฉพาะรายการที่ยังไม่มีราคาวัสดุ (owner, 30 Nov) → PDF, for the price survey."""
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+        from core import wanic_drawings as D
+        d = self.panel.data()
+        info = dict(d.get("drawing_info") or {})
+        st = d.get("settings") or {}
+        info.setdefault("preparer", st.get("preparer") or "นายเวนิช ธัมมะวงษ์")
+        info.setdefault("preparer_role", st.get("preparer_role") or "วิศวกรสำรวจ")
+        pages = D.build_missing_prices(d, info)
+        if not pages:
+            QMessageBox.information(self, TITLE, "ทุกรายการมีราคาวัสดุแล้ว — ไม่มีรายการที่ต้องสืบราคา")
+            return
+        path, _f = QFileDialog.getSaveFileName(self, "พิมพ์ ปร.4 รายการที่ยังไม่มีราคา",
+                                               "ปร.4 รายการที่ยังไม่มีราคาวัสดุ.pdf", "PDF (*.pdf)")
+        if not path:
+            return
+        render_pdf(pages, path)
+        QMessageBox.information(self, TITLE, f"บันทึกแล้ว {len(pages)} แผ่น:\n{path}")
 
     def export_prices(self):
         import csv
@@ -1826,6 +2886,8 @@ class BoqDialog(QDialog):
         o = {k: c.isChecked() for k, c in self.opt.items()}
         o.update({k: c.currentData() for k, c in self.recipe.items()})
         o.update({k: sp.value() for k, sp in self.sand.items()})
+        o["furniture"] = self.furn.isChecked()
+        o["furn_lab_pct"] = min(self.furn_pct.value(), 30.0)
         self._write("boq_options", o)
         self.recompute()
 
@@ -1833,7 +2895,8 @@ class BoqDialog(QDialog):
     def send(self):
         from core import wanic_province as P
         from core import wanic_quantities as Q
-        self.recompute()
+        if not self._ready_to_export():
+            return
         n = self.panel.send_standard_boq(self.result)
         d = self.panel.data()
         need = list(self.result.get("need") or {})
@@ -1853,8 +2916,11 @@ class BoqDialog(QDialog):
         from PySide6.QtWidgets import QFileDialog
         from core import wanic_quantities as Q
         from core import wanic_takeoff as T
+        if not self._ready_to_export():
+            return
         path, _f = QFileDialog.getSaveFileName(
-            self, "บันทึก Excel", "BOQ_ปร.xlsx", "Excel (*.xlsx)")
+            self, "บันทึก Excel", f"{B.file_stem(self.panel.data() if hasattr(self, 'panel') else {})} BOQ ปร.xlsx",
+            "Excel (*.xlsx)")
         if not path:
             return
         td = self.panel.takeoff_data()
@@ -1869,17 +2935,90 @@ class BoqDialog(QDialog):
         res = T.compute([], td)
         with open(path, "wb") as fh:
             fh.write(T.boq_xlsx_bytes(res, T.settings_of(td)))
-        self.panel.status.setText(f"บันทึก {path} แล้ว")
+        done = [path] + self._save_each(path, "xlsx")
+        self.panel.status.setText(f"บันทึก {path} แล้ว" + (f" + แยกรายอาคาร {len(done) - 1} ไฟล์" if len(done) > 1 else ""))
+        self._calc_note()
+
+    def _each_results(self):
+        """[(label, priced result)] of every building on its own — when the BOQ shows them all together and
+        the job has more than one building (the car port counts as one)."""
+        from core import wanic_quantities as Q
+        if getattr(self, "bldg", -1) >= 0 or len(getattr(self, "parts_labels", ())) < 2:
+            return []
+        out = []
+        for lab, sd in Q.boq_parts(self.panel.data()):
+            out.append((lab, Q.priced(self.panel.boq_data(sd))))
+        return out
+
+    def _save_each(self, path, ext):
+        """BOQ แยกรายอาคาร: beside the combined file, one file a building («…_อาคาร 1.xlsx», «…_โรงจอดรถ.xlsx»)."""
+        import os
+        from core import wanic_quantities as Q
+        from core import wanic_takeoff as T
+        out = []
+        base = path[: -len(ext) - 1] if path.lower().endswith("." + ext) else path
+        each = self._each_results()
+        if each:                                     # ใบสรุปรวม: every building's totals and their sum
+            rows = Q.parts_summary(each)
+            title = str((self.panel.data().get("settings") or {}).get("project") or "")
+            p_ = f"{base}_สรุปรายอาคาร.{ext}"
+            try:
+                if ext == "xlsx":
+                    with open(p_, "wb") as fh:
+                        fh.write(T.parts_summary_xlsx_bytes(rows, title))
+                else:
+                    with open(p_, "w", encoding="utf-8-sig", newline="") as fh:
+                        fh.write(Q.parts_summary_csv(rows, title))
+                out.append(p_)
+            except OSError:
+                pass
+        for lab, res_ in each:
+            p_ = f"{base}_{lab.replace(' ', '')}.{ext}"
+            try:
+                if ext == "xlsx":
+                    td = self.panel.takeoff_data()
+                    td["rates"] = Q.to_rates(res_)
+                    st = td.setdefault("settings", {})
+                    st["project"] = f"{st.get('project') or 'โครงการ'} — {lab}"
+                    with open(p_, "wb") as fh:
+                        fh.write(T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td)))
+                else:
+                    with open(p_, "w", encoding="utf-8-sig", newline="") as fh:
+                        fh.write(Q.csv_text(res_, Q.price_status(self.panel.data(), res_)))
+            except OSError:
+                continue
+            if os.path.exists(p_):
+                out.append(p_)
+        return out
+
+    def _calc_note(self):
+        """The owner: a changed model is calculated again, every item, with its BOQ."""
+        note = self.panel.calc_note() if hasattr(self.panel, "calc_note") else ""
+        if note:
+            QMessageBox.information(self, TITLE, "บันทึก BOQ แล้ว" + note)
 
     def save_csv(self):
+        """บันทึก CSV — always (also before every price is in): on top, how the price search
+        stands — priced in the province, from which neighbouring provinces, central, typed in,
+        and how many materials and BOQ lines are still without a price (owner, 27 Nov)."""
         from PySide6.QtWidgets import QFileDialog
         from core import wanic_quantities as Q
+        self.recompute()
+        st = Q.price_status(self.panel.data(), self.result)
         path, _f = QFileDialog.getSaveFileName(self, "บันทึก CSV", "BOQ.csv",
                                                "CSV (*.csv)")
         if not path:
             return
         with open(path, "w", encoding="utf-8-sig", newline="") as fh:
-            fh.write(Q.csv_text(self.result))
+            fh.write(Q.csv_text(self.result, st))
+        self._save_each(path, "csv")
+        left = len(st["missing"])
+        self.panel.status.setText(
+            f"บันทึก CSV แล้ว — มีราคา {st['priced']}/{st['need']} ชนิด"
+            + (f" · จังหวัดข้างเคียง {sum(st['neighbours'].values())} ชนิด" if st["neighbours"] else "")
+            + (f" · ยังขาด {left} ชนิด ({st['missing_lines']} บรรทัด BOQ)" if left or st["missing_lines"]
+               else " · ราคาครบทุกรายการ"))
+        self._calc_note()
 
 
 def render_pdf(sheets, path: str, paper: str = "A3") -> int:
@@ -1912,6 +3051,13 @@ def render_pdf(sheets, path: str, paper: str = "A3") -> int:
         if key not in fonts:
             f = QFont("Tahoma")
             f.setStyleHint(QFont.SansSerif)
+            # ฉ2: no contextual glyph swaps (+ - = beside digits): a PDF whose every glyph
+            # is a character — read back into CAD (PDFIMPORT) or searched as text
+            for tag in ("calt", "case", "liga", "locl"):     # locl: 0-9 never become ๐-๙
+                try:
+                    f.setFeature(QFont.Tag(tag), 0)
+                except Exception:                         # noqa: BLE001 — an older Qt
+                    pass
             f.setPixelSize(max(1, int(round(h * k * 1.3))))
             f.setBold(bool(bold))
             fonts[key] = f
@@ -1935,6 +3081,9 @@ def a4_factor() -> float:
     return 297.0 / 420.0
 
 
+CUT_SIZE = (900, 600)                               # the cut-away pictures of the sample-house panel
+
+
 def paint_sheet(painter, sh, P, k, font):
     """Paint a sheet's items: ``P(x, y)`` paper mm → device point, ``k``
     device units per mm, ``font(h, bold)`` a QFont for a text height."""
@@ -1948,7 +3097,7 @@ def paint_sheet(painter, sh, P, k, font):
                 painter.drawImage(QRectF(P(x0, y1), P(x1, y0)), img)
     for it in sh.items:
         kind = it[0]
-        if kind == "fill":
+        if kind == "fill" and it[2] != "mask":
             g = int(255 * it[3])
             rgb = it[4] if len(it) > 4 else (g, g, g)
             painter.setPen(Qt.NoPen)
@@ -1958,6 +3107,12 @@ def paint_sheet(painter, sh, P, k, font):
     for it in sh.items:
         kind = it[0]
         colors = getattr(sh, "colors", None) or {}
+        if kind == "fill" and it[2] == "mask":         # a white patch over what is drawn before it
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(QColor(255, 255, 255)))
+            painter.drawPolygon(QPolygonF([P(*p) for p in it[1]]))
+            painter.setBrush(Qt.NoBrush)
+            continue
         if kind in ("line", "poly"):
             dash = it[4] if kind == "line" else it[5]
             pen = QPen(QColor(*colors.get(it[2], (0, 0, 0))),
@@ -2002,6 +3157,1709 @@ def paint_sheet(painter, sh, P, k, font):
             painter.restore()
 
 
+class SiteLotDialog(QDialog):
+    """ที่ดินตามโฉนด (owner, 1–2 Dec, the site-plan workflow of his video): the lot by its peg coordinates, by its
+    sides (length + bearing), or by the deed's area (ไร่-งาน-ตร.ว.) and a shape — «ปรับให้ได้เนื้อที่ตามโฉนด»
+    fits it to the deed; the deed number and a photo / scan of the deed (shown on the site plan); the road edge;
+    the building set back from the road and the left side. A preview draws the lot and the building."""
+
+    MODES = (("pegs", "พิกัดหมุดหลักเขต (E N)"), ("sides", "ความยาวด้าน + ภาคทิศ (จากโฉนด/รังวัด)"),
+             ("area", "เนื้อที่ตามโฉนด ไร่-งาน-ตร.ว. + รูปร่าง"),
+             ("trace", "คลิกตามแปลงบนภาพโฉนด (ภาพด้านขวา)"))
+
+    def __init__(self, panel, lot, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QPlainTextEdit, QStackedWidget
+        from core import wanic_site as SI
+        self.panel = panel
+        self.setWindowTitle("ที่ดินตามโฉนด — ผังบริเวณ")
+        self.setMinimumWidth(820)
+        lot = dict(lot or {})
+        root = QHBoxLayout(self)
+        left = QVBoxLayout()
+        root.addLayout(left, 3)
+        # ค้นจาก LandsMaps (owner, 2 Dec): จังหวัด อำเภอ เลขที่ดิน from the deed → the parcel's ไร่-งาน-ตร.ว.
+        from core import wanic_province as PV
+        from PySide6.QtWidgets import QGroupBox
+        lm = QGroupBox("1) ค้นแปลงที่ดินจาก LandsMaps (กรมที่ดิน)")
+        fl = QFormLayout(lm)
+        self.province = QComboBox()
+        self.province.setEditable(True)
+        self.province.addItems(PV.PROVINCES)
+        self.province.setCurrentText(str(lot.get("province") or ""))
+        self.amphoe = QLineEdit(str(lot.get("amphoe") or ""))
+        self.amphoe.setPlaceholderText("อำเภอตามโฉนด เช่น ตะกั่วทุ่ง")
+        self.deed_no = QLineEdit(str(lot.get("deed_no") or ""))
+        self.deed_no.setPlaceholderText("เลขที่โฉนด (มุมขวาบนของโฉนด)")
+        row = QHBoxLayout()
+        row.addWidget(QLabel("จังหวัด")); row.addWidget(self.province, 1)
+        row.addWidget(QLabel("อำเภอ")); row.addWidget(self.amphoe, 1)
+        fl.addRow(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("โฉนดเลขที่")); row.addWidget(self.deed_no, 1)
+        go = QPushButton("🌐 เปิด LandsMaps")
+        go.setToolTip("เปิดเว็บ landsmaps.dol.go.th และคัดลอก «จังหวัด อำเภอ เลขที่» ไว้ให้วางในช่องค้นหา")
+        go.clicked.connect(self._open_landsmaps)
+        row.addWidget(go)
+        fl.addRow(row)
+        self.lm_text = QPlainTextEdit()
+        self.lm_text.setPlaceholderText("ค้นแปลงในเว็บแล้ว คลุมข้อความในกล่อง «ข้อมูลแปลงที่ดิน» ทั้งหมด → คัดลอก → วางที่นี่\n"
+                                        "โปรแกรมอ่าน เนื้อที่ ไร่-งาน-ตร.ว. ตำบล อำเภอ จังหวัด ระวาง และพิกัดแปลงให้เอง")
+        self.lm_text.setFixedHeight(70)
+        self.lm_text.setPlainText(str(lot.get("lm_text") or ""))
+        fl.addRow(self.lm_text)
+        self.lm_msg = QLabel("")
+        self.lm_msg.setWordWrap(True)
+        fl.addRow(self.lm_msg)
+        left.addWidget(lm)
+        self._lm = dict(lot.get("landsmaps") or {})
+        f = QFormLayout()
+        left.addLayout(f)
+        self.mode = QComboBox()
+        for k_, th in self.MODES:
+            self.mode.addItem(th, k_)
+        self.mode.setCurrentIndex(max(self.mode.findData(lot.get("mode") or "pegs"), 0))
+        f.addRow("กำหนดที่ดินจาก", self.mode)
+        self.stack = QStackedWidget()
+        # 1 pegs
+        self.pegs = QPlainTextEdit()
+        self.pegs.setPlaceholderText("บรรทัดละหมุด: ชื่อ E N  เช่น\nส.1 700120.000 1520040.000")
+        self.pegs.setPlainText(lot.get("pegs_text") or "\n".join(
+            f"{n} {p[0]:.3f} {p[1]:.3f}" for n, p in zip(lot.get("names") or [], lot.get("pts") or [])
+        ) if (lot.get("mode") or "pegs") == "pegs" else (lot.get("pegs_text") or ""))
+        self.stack.addWidget(self.pegs)
+        # 2 sides
+        self.sides = QPlainTextEdit()
+        self.sides.setPlaceholderText("บรรทัดละด้าน (เริ่มจากหมุดที่ 1 วนรอบ): ยาว ภาคทิศ  เช่น\n"
+                                      "20.00 90°00'00\"\n30.00 0°00'00\"\n20.00 270\n30.00 180")
+        self.sides.setPlainText(lot.get("sides_text") or "")
+        self.stack.addWidget(self.sides)
+        # 3 area
+        w3 = QWidget()
+        f3 = QFormLayout(w3)
+        self.rai = QSpinBox(); self.rai.setRange(0, 9999)
+        self.ngan = QSpinBox(); self.ngan.setRange(0, 3)
+        self.wa = _spin(0, 99.9, 50.0, 1.0, 1, " ตร.ว.")
+        a_ = lot.get("rnw") or [0, 0, 50.0]
+        self.rai.setValue(int(a_[0])); self.ngan.setValue(int(a_[1])); self.wa.setValue(float(a_[2]))
+        row = QHBoxLayout()
+        for w_, t_ in ((self.rai, "ไร่"), (self.ngan, "งาน"), (self.wa, "")):
+            row.addWidget(w_)
+            if t_:
+                row.addWidget(QLabel(t_))
+        f3.addRow("เนื้อที่ตามโฉนด", row)
+        self.shape = QComboBox()
+        for k_, th in SI.SHAPES.items():
+            self.shape.addItem(th, k_)
+        self.shape.setCurrentIndex(max(self.shape.findData(lot.get("shape") or "rect"), 0))
+        f3.addRow("รูปร่างที่ดิน", self.shape)
+        self.frontw = _spin(0.0, 500.0, float(lot.get("front_w") or 0.0), 0.5)
+        self.frontw.setSpecialValueText("อัตโนมัติ (ลึก 1.5 เท่า)")
+        f3.addRow("หน้ากว้างติดถนน", self.frontw)
+        self.stack.addWidget(w3)
+        # 4 trace on the deed's photo (owner, 2 Dec «ทำทั้ง 2 อย่างเลย»)
+        w4 = QWidget()
+        f4 = QFormLayout(w4)
+        hint = QLabel("เลือกภาพโฉนดด้านล่าง แล้วคลิกมุมแปลงบนภาพด้านขวาตามลำดับหมุด 1 → 2 → 3 … "
+                      "(คลิกขวา = ลบจุดล่าสุด) · ระบุความยาวด้านหมุด 1-2 ตามโฉนดเพื่อกำหนดมาตราส่วน "
+                      "หรือติ๊ก «ปรับให้ได้เนื้อที่ตามโฉนด»")
+        hint.setWordWrap(True)
+        f4.addRow(hint)
+        self.side12 = _spin(0.0, 2000.0, float(lot.get("side12") or 0.0), 0.5, 2)
+        self.side12.setSpecialValueText("ไม่ระบุ (ใช้เนื้อที่ตามโฉนด)")
+        f4.addRow("ความยาวด้าน หมุด 1-2", self.side12)
+        self.north = _spin(-360.0, 360.0, float(lot.get("north_img") or 0.0), 1.0, 1, " °")
+        f4.addRow("ทิศเหนือในภาพ (ตามเข็มจากด้านบนภาพ)", self.north)
+        clr_ = QPushButton("ล้างจุดที่คลิก")
+        clr_.clicked.connect(lambda: (self.trace_px.clear(), self._update()))
+        f4.addRow(clr_)
+        self.trace_px = [tuple(q) for q in lot.get("trace_px") or []]
+        self.stack.addWidget(w4)
+        left.addWidget(self.stack)
+        self.fit = QCheckBox("ปรับให้ได้เนื้อที่ตามโฉนด (ขยาย/ย่อแปลงให้เนื้อที่เท่าโฉนด)")
+        self.fit.setChecked(bool(lot.get("fit")))
+        left.addWidget(self.fit)
+        f2 = QFormLayout()
+        left.addLayout(f2)
+        row = QHBoxLayout()
+        self.img = QLineEdit(str(lot.get("deed_img") or ""))
+        self.img.setPlaceholderText("ภาพถ่าย/สแกนโฉนด (แสดงประกอบในผังบริเวณ)")
+        b_ = QPushButton("เลือกภาพโฉนด…")
+        b_.clicked.connect(self._pick_img)
+        row.addWidget(self.img, 1)
+        row.addWidget(b_)
+        f2.addRow("ภาพโฉนด", row)
+        self.road_edge = QSpinBox(); self.road_edge.setRange(1, 99)
+        self.road_edge.setValue(int(lot.get("road_edge") or 0) + 1)
+        self.road_w = _spin(2.0, 60.0, float(lot.get("road_w") or 6.0), 0.5)
+        self.road_name = QLineEdit(str(lot.get("road_name") or "ถนนสาธารณะ"))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ด้านที่"))
+        row.addWidget(self.road_edge)
+        row.addWidget(QLabel("กว้าง"))
+        row.addWidget(self.road_w)
+        row.addWidget(self.road_name, 1)
+        f2.addRow("ถนนติดที่ดิน", row)
+        # ข้อ 42 กฎกระทรวงฉบับที่ 55: a public water beside the lot (0 = none)
+        self.water_edge = QSpinBox(); self.water_edge.setRange(0, 99)
+        we = lot.get("water_edge")
+        self.water_edge.setValue(0 if we in (None, "", -1) else int(we) + 1)
+        self.water_edge.setSpecialValueText("ไม่มี")
+        self.water_w = _spin(0.0, 500.0, float(lot.get("water_w") or 0.0), 0.5)
+        self.water_large = QCheckBox("บึง ทะเลสาบ ทะเล")
+        self.water_large.setChecked(bool(lot.get("water_large")))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ด้านที่"))
+        row.addWidget(self.water_edge)
+        row.addWidget(QLabel("กว้าง"))
+        row.addWidget(self.water_w)
+        row.addWidget(self.water_large, 1)
+        f2.addRow("แหล่งน้ำสาธารณะ", row)
+        self.front = _spin(0.0, 200.0, float(lot.get("set_front") or 3.0), 0.5)
+        self.lside = _spin(0.0, 500.0, float(lot.get("set_left") or 2.0), 0.5)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("จากแนวถนน"))
+        row.addWidget(self.front)
+        row.addWidget(QLabel("จากหมุดต้นด้านถนน"))
+        row.addWidget(self.lside)
+        law = QPushButton("⚖️ ตามกฎหมาย")
+        law.setToolTip("ตั้งระยะร่นขั้นต่ำตามกฎกระทรวงฉบับที่ 55 ข้อ 41 (ถนนสาธารณะ) และข้อ 50 "
+                       "(ผนังมีช่องเปิด 2 ม. / 3 ม.) แล้ววางอาคารตามนั้น")
+        law.clicked.connect(self._legal_setbacks)
+        row.addWidget(law)
+        f2.addRow("วางอาคาร ระยะร่น", row)
+        self.msg = QLabel("")
+        self.msg.setWordWrap(True)
+        left.addWidget(self.msg)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        clr = bb.addButton("ไม่ใช้ที่ดินตามโฉนด", QDialogButtonBox.ResetRole)
+        clr.clicked.connect(self._clear)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        left.addWidget(bb)
+        self.preview = _LotPreview(self)
+        root.addWidget(self.preview, 2)
+        self._cleared = False
+        for w_ in (self.pegs, self.sides):
+            w_.textChanged.connect(self._update)
+        self.lm_text.textChanged.connect(self._read_landsmaps)
+        self.img.textChanged.connect(lambda _t: self._update())
+        for w_ in (self.rai, self.ngan, self.wa, self.frontw, self.road_edge, self.road_w, self.front, self.lside,
+                   self.side12, self.north):
+            w_.valueChanged.connect(self._update)
+        self.shape.currentIndexChanged.connect(self._update)
+        self.fit.toggled.connect(self._update)
+        self.mode.currentIndexChanged.connect(lambda i: (self.stack.setCurrentIndex(i), self._update()))
+        self.stack.setCurrentIndex(self.mode.currentIndex())
+        self._update()
+
+    def _open_landsmaps(self):
+        """LandsMaps opens in the browser; what to type in its search bar is on the clipboard."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices, QGuiApplication
+        from core import wanic_site as SI
+        q = SI.landsmaps_query(self.province.currentText(), self.amphoe.text(), self.deed_no.text())
+        if q:
+            QGuiApplication.clipboard().setText(q)
+        QDesktopServices.openUrl(QUrl(SI.LANDSMAPS_URL))
+        self.lm_msg.setText(("คัดลอก «" + q + "» ไว้แล้ว — " if q else "") +
+                            "ในเว็บ: เลือกจังหวัด อำเภอ กรอกเลขที่ กด «ค้นหา» แล้วคัดลอกกล่องข้อมูลแปลงมาวางด้านบน")
+
+    def _read_landsmaps(self):
+        """The parcel box pasted: the deed's area into ไร่-งาน-ตร.ว., the place names, and the lot fitted to it."""
+        from core import wanic_site as SI
+        info = SI.parse_landsmaps(self.lm_text.toPlainText())
+        self._lm = info
+        if not info:
+            self.lm_msg.setText("")
+            return
+        if info.get("province") and not self.province.currentText().strip():
+            self.province.setCurrentText(info["province"])
+        if info.get("amphoe") and not self.amphoe.text().strip():
+            self.amphoe.setText(info["amphoe"])
+        if info.get("rnw"):
+            r_, g_, w_ = info["rnw"]
+            for w__, v in ((self.rai, int(r_)), (self.ngan, int(g_)), (self.wa, float(w_))):
+                w__.blockSignals(True)
+                w__.setValue(v)
+                w__.blockSignals(False)
+            if self.mode.currentData() != "area":
+                self.fit.setChecked(True)               # the drawn shape takes the deed's area
+        bits = []
+        if info.get("rnw"):
+            bits.append("เนื้อที่ {} ไร่ {} งาน {:g} ตร.ว. ({:,.2f} ตร.ม.)".format(*info["rnw"], info["area"]))
+        for k_, th in (("tambon", "ต."), ("amphoe", "อ."), ("province", "จ."), ("rawang", "ระวาง")):
+            if info.get(k_):
+                bits.append(f"{th} {info[k_]}")
+        if info.get("latlon"):
+            bits.append("พิกัด {:.6f}, {:.6f}".format(*info["latlon"]))
+        self.lm_msg.setText("อ่านได้: " + " · ".join(bits) + " — รูปร่างแปลงใช้จากภาพโฉนด/หมุด/ด้าน ปรับให้ได้เนื้อที่นี้")
+        self._update()
+
+    def _legal_setbacks(self):
+        from core import wanic_site as SI
+        d = self.panel.data()
+        E = None
+        try:
+            E = B.elements(d)
+        except Exception:                                  # noqa: BLE001 - a plan still being drawn
+            pass
+        tall = bool(E) and E["n"] * E["H"] > 9.0
+        row_ = bool((d.get("settings") or {}).get("row_units"))
+        big = bool(E) and SI.is_big(E["n"], E["n"] * E["H"], row_)
+        we = self.water_edge.value()
+        law = SI.legal_setbacks(self.road_w.value(), tall, big=big, row=row_,
+                                water_w=self.water_w.value() if we else None,
+                                water_large=bool(we) and self.water_large.isChecked())
+        pts, _n = self._pts()
+        where = ""
+        if len(pts) >= 3:
+            # the nearest place to the road where every side keeps its distance (a narrow lot: further in)
+            r = SI.legal_place(pts, (self.road_edge.value() - 1) % len(pts), self._bbox(), law["front"], law["side"])
+            if r:
+                self.front.setValue(r["front"])
+                self.lside.setValue(max(r["left"], 0.0))
+                where = (f" → วางอาคารห่างแนวถนน {r['front']:.2f} ม. ด้านข้างเหลือน้อยสุด {r['side']:.2f} ม. ผ่าน"
+                         if r["ok"] else
+                         f" → ที่ดินแคบเกินกว่าจะเว้นด้านข้าง {law['side']:.2f} ม. ได้ทุกด้าน — วางที่ด้านข้างเหลือ"
+                         f"มากสุด {r['side']:.2f} ม. (ด้านที่น้อยกว่าต้องเป็นผนังทึบ ≥ 0.50 ม. หรือลดหน้ากว้างอาคาร)")
+        else:
+            self.front.setValue(law["front"])
+            self.lside.setValue(max(self.lside.value(), law["side"]))
+        self.lm_msg.setText("ระยะร่นตามกฎหมาย: " + " · ".join(law["notes"]) + where)
+
+    def _pick_img(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _f = QFileDialog.getOpenFileName(self, "เลือกภาพโฉนด", "", "ภาพ (*.png *.jpg *.jpeg *.bmp)")
+        if path:
+            self.img.setText(path)
+
+    def _clear(self):
+        self._cleared = True
+        self.accept()
+
+    def _pts(self):
+        from core import wanic_site as SI
+        m = self.mode.currentData()
+        names = None
+        if m == "pegs":
+            pg = SI.parse_pegs(self.pegs.toPlainText())
+            pts, names = [(p[1], p[2]) for p in pg], [p[0] for p in pg]
+        elif m == "sides":
+            sd = SI.parse_sides(self.sides.toPlainText())
+            pts = SI.lot_from_sides(sd)
+            self._mis = SI.misclosure(sd) if len(sd) >= 3 else 0.0
+        elif m == "trace":
+            pts = SI.from_image(self.trace_px, self.side12.value(), self.north.value()) \
+                if len(self.trace_px) >= 3 else []
+            if pts and self.side12.value() <= 0:                  # no side given: the deed's area sets the scale
+                pts = SI.fit_area(pts, SI.area_of_rnw(self.rai.value(), self.ngan.value(), self.wa.value()))
+        else:
+            A = SI.area_of_rnw(self.rai.value(), self.ngan.value(), self.wa.value())
+            pts = SI.lot_from_area(A, self.shape.currentData(), self.frontw.value())
+        if len(pts) >= 3 and self.fit.isChecked() and m != "area":
+            pts = SI.fit_area(pts, SI.area_of_rnw(self.rai.value(), self.ngan.value(), self.wa.value()))
+        return pts, names or [f"หมุด {i + 1}" for i in range(len(pts))]
+
+    def _bbox(self):
+        d = self.panel.data()
+        rooms = [r for f_ in d.get("floors") or [] for r in (f_.get("rooms") or [])][:999]
+        if not rooms:
+            return (0.0, 0.0, 8.0, 8.0)
+        return (min(float(r["x"]) for r in rooms), min(float(r["y"]) for r in rooms),
+                max(float(r["x"]) + float(r["w"]) for r in rooms), max(float(r["y"]) + float(r["d"]) for r in rooms))
+
+    def result_lot(self):
+        from core import wanic_site as SI
+        if self._cleared:
+            return None
+        pts, names = self._pts()
+        if len(pts) < 3:
+            return None
+        re_ = (self.road_edge.value() - 1) % len(pts)
+        org, rot = SI.place(pts, re_, self._bbox(), self.front.value(), self.lside.value())
+        return {"mode": self.mode.currentData(), "pts": [[p[0], p[1]] for p in pts], "names": names,
+                "pegs_text": self.pegs.toPlainText(), "sides_text": self.sides.toPlainText(),
+                "rnw": [self.rai.value(), self.ngan.value(), self.wa.value()], "shape": self.shape.currentData(),
+                "front_w": self.frontw.value(), "fit": self.fit.isChecked(),
+                "deed_no": self.deed_no.text().strip(), "deed_img": self.img.text().strip(),
+                "origin": [org[0], org[1]], "rot": rot, "road_edge": re_, "road_w": self.road_w.value(),
+                "road_name": self.road_name.text().strip() or "ถนนสาธารณะ",
+                "water_edge": (self.water_edge.value() - 1) % len(pts) if self.water_edge.value() else None,
+                "water_w": self.water_w.value(), "water_large": self.water_large.isChecked(),
+                "set_front": self.front.value(), "set_left": self.lside.value(),
+                "trace_px": [list(q) for q in self.trace_px], "side12": self.side12.value(),
+                "north_img": self.north.value(), "province": self.province.currentText().strip(),
+                "amphoe": self.amphoe.text().strip(), "lm_text": self.lm_text.toPlainText(),
+                "landsmaps": {k_: (list(v) if isinstance(v, tuple) else v) for k_, v in (self._lm or {}).items()}}
+
+    def nudge(self, de, dn):
+        """The building dragged in the preview by (de, dn) metres: the setbacks follow."""
+        from core import wanic_site as SI
+        pts, _n = self._pts()
+        if len(pts) < 3:
+            return
+        _a, u, inw = SI.road_frame(pts, (self.road_edge.value() - 1) % len(pts))
+        self.lside.setValue(max(self.lside.value() + de * u[0] + dn * u[1], 0.0))
+        self.front.setValue(max(self.front.value() + de * inw[0] + dn * inw[1], 0.0))
+
+    def add_trace(self, x, y, remove=False):
+        if remove:
+            if self.trace_px:
+                self.trace_px.pop()
+        else:
+            self.trace_px.append((x, y))
+        self._update()
+
+    def _update(self):
+        from core import wanic_site as SI
+        self._mis = 0.0
+        pts, _n = self._pts()
+        if len(pts) < 3:
+            self.msg.setText("ยังไม่ครบ 3 หมุด/ด้าน" + (f" — คลิกแล้ว {len(self.trace_px)} จุด"
+                                                          if self.mode.currentData() == "trace" else ""))
+            self.preview.set(None, None)
+            return
+        A = abs(SI.area(pts))
+        r_, g_, w_ = SI.rai_ngan_wa(A)
+        deed = SI.area_of_rnw(self.rai.value(), self.ngan.value(), self.wa.value())
+        t = f"เนื้อที่ {r_} ไร่ {g_} งาน {w_:.1f} ตร.ว. ({A:,.2f} ตร.ม.)"
+        if self.mode.currentData() != "area" and deed > 0:
+            t += f" · ต่างจากโฉนด {A - deed:+,.2f} ตร.ม."
+        if self._mis:
+            t += f" · ระยะปิดวงรอบคลาด {self._mis:.3f} ม. (กระจายตามความยาวด้านแล้ว)"
+        self.msg.setText(t)
+        lot = self.result_lot()
+        self.preview.set(lot, self._bbox())
+
+
+class PdfPlanDialog(QDialog):
+    """นำเข้าแบบแปลน PDF (owner, 3 Dec): each page with what was read from it drawn over its picture, which page is
+    which floor, and — where a page could not be read by itself (lettering drawn as outlines, a scanned sheet) —
+    tracing over it: the scale from one known dimension, the rooms dragged corner to corner (snapping to the
+    drawing's own lines), the doors and windows clicked on the rooms' edges, a reference point shared by the
+    floors. Every room and opening can be removed with a right click and traced again."""
+
+    TOOLS = (("room", "▭ ห้อง (ลากมุมถึงมุม)"), ("door", "🚪 ประตู"), ("window", "🪟 หน้าต่าง"),
+             ("scale", "📏 ตั้งมาตราส่วน (คลิก 2 จุด)"), ("ref", "⊕ จุดกริด 1-A (จุดอ้างอิงชั้น)"),
+             ("elec", "💡 ไฟฟ้า (คลิกตามสัญลักษณ์ในแบบ)"), ("fixture", "🚽 สุขภัณฑ์ / เฟอร์นิเจอร์"),
+             ("stair", "🪜 บันได (ลากจากขั้นแรกไปทางขึ้น)"),
+             ("run", "〰 แนวท่อ/สาย (คลิกทีละจุด คลิกขวาจบเส้น)"))
+    ELEC = (("light", "ดวงโคม"), ("switch", "สวิตช์"), ("outlet", "เต้ารับ (ปลั๊ก)"), ("ac", "เครื่องปรับอากาศ"),
+            ("panel", "ตู้คอนซูมเมอร์"))
+    #: a mark on the picture for each kind
+    MARK = {"light": "◎", "switch": "S", "outlet": "⊖", "ac": "AC", "panel": "▣"}
+
+    def __init__(self, panel, path, pages, parent=None):
+        super().__init__(parent or panel)
+        from PySide6.QtWidgets import QButtonGroup, QRadioButton
+        from core import wanic_pdfplan as PP
+        self.setWindowTitle("นำเข้าแบบแปลน PDF — แยกชั้น · ลากผังบนแบบ")
+        self.resize(1320, 820)
+        self.path, self.pages = path, pages
+        self._PP = PP
+        root = QHBoxLayout(self)
+        left = QVBoxLayout()
+        root.addLayout(left, 2)
+        PP.auto_pick(pages)                                   # the sheets that make the most of the model
+        sheets = self._sheet_tab(pages)
+        f = QFormLayout()
+        self.floor_cb = QComboBox()
+        self.floor_cb.addItem("ไม่ใช้", None)
+        for k in range(60):                                   # as many storeys as the drawing has
+            self.floor_cb.addItem(f"ชั้น {k + 1}", k)
+        self.floor_cb.currentIndexChanged.connect(self._set_floor)
+        f.addRow("หน้านี้เป็น", self.floor_cb)
+        self.scale_lbl = QLabel("")
+        f.addRow("มาตราส่วน", self.scale_lbl)
+        tb = QGroupBox("เครื่องมือลากผัง")
+        tl = QVBoxLayout(tb)
+        tl.addLayout(f)
+        self.tool_group = QButtonGroup(self)
+        for i, (key, text) in enumerate(self.TOOLS):
+            rb = QRadioButton(text)
+            rb.setProperty("tool", key)
+            self.tool_group.addButton(rb, i)
+            tl.addWidget(rb)
+            if key == "room":
+                rb.setChecked(True)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ชื่อห้อง"))
+        self.room_name = QComboBox()
+        self.room_name.setEditable(True)
+        self.room_name.addItems(list(B.ROOM_NAMES) if hasattr(B, "ROOM_NAMES") else
+                                ["ห้องนั่งเล่น", "ห้องนอน", "ห้องน้ำ", "ห้องครัว", "ห้องรับประทานอาหาร", "ห้องเก็บของ",
+                                 "ระเบียง", "ที่จอดรถ", "บันได", "ห้องอเนกประสงค์"])
+        row.addWidget(self.room_name, 1)
+        tl.addLayout(row)
+        # กริดตามแบบ: the dimension chain of the drawing typed in, from grid 1 / A (the point ⊕ clicked)
+        self.grid_x = QLineEdit()
+        self.grid_x.setPlaceholderText("ระยะกริดแนวนอน 1→2→3 เช่น 3.50 3.00")
+        self.grid_y = QLineEdit()
+        self.grid_y.setPlaceholderText("ระยะกริดแนวตั้ง A→B→C เช่น 1.50 4.00 2.20 3.00")
+        for w_ in (self.grid_x, self.grid_y):
+            w_.textChanged.connect(lambda _t: self.view.update())
+            tl.addWidget(w_)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ไฟฟ้า"))
+        self.elec_kind = QComboBox()
+        for k_, th in self.ELEC:
+            self.elec_kind.addItem(th, k_)
+        row.addWidget(self.elec_kind, 1)
+        tl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("สุขภัณฑ์/เฟอร์นิเจอร์"))
+        self.fx_kind = QComboBox()
+        for k_, v in CAT.SANITARY.items():
+            self.fx_kind.addItem(f"{k_} {v[0][:34]}", k_)
+        for k_, v in CAT.DECOR.items():
+            self.fx_kind.addItem(f"{k_} {v[0][:34]}", k_)
+        row.addWidget(self.fx_kind, 1)
+        tl.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("แนวท่อ/สาย"))
+        from core import wanic_runs as RN
+        self.run_kind = QComboBox()
+        for k_, v in RN.RUN_TYPES.items():
+            self.run_kind.addItem(v[0], k_)
+        row.addWidget(self.run_kind, 1)
+        tl.addLayout(row)
+        self.auto_like = QCheckBox("🔎 วางที่สัญลักษณ์แบบเดียวกันทุกหน้าที่เป็นชั้นให้อัตโนมัติ")
+        self.auto_like.setChecked(True)
+        self.auto_like.setToolTip("วาง 1 จุดบนสัญลักษณ์ในแบบ (ดวงโคม ปลั๊ก สุขภัณฑ์ …) แล้วโปรแกรมหาสัญลักษณ์ที่เหมือนกัน "
+                                  "ทุกตำแหน่ง ทุกมุมหมุน ในหน้าที่เลือกเป็นชั้น แล้ววางให้ — คลิกขวาลบตัวที่ไม่ต้องการ")
+        tl.addWidget(self.auto_like)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("กว้างประตู/หน้าต่าง"))
+        self.open_w = _spin(0.4, 4.0, 0.9, 0.05, 2)
+        row.addWidget(self.open_w)
+        tl.addLayout(row)
+        hint = QLabel("ล้อเมาส์ = ซูม · ปุ่มกลาง/Shift+ลาก = เลื่อน · คลิกขวา = ลบห้อง/ช่องเปิดที่ชี้ · "
+                      "จุดที่ลากดูดเข้าเส้นของแบบเอง")
+        hint.setWordWrap(True)
+        tl.addWidget(hint)
+        from PySide6.QtWidgets import QTabWidget
+        tabs = QTabWidget()
+        tabs.addTab(sheets, "📑 เลือกแผ่น")
+        tabs.addTab(tb, "✏ ลากผังบนแบบ")
+        tabs.addTab(self._spec_form(panel), "หลังคา → เสาเข็ม")
+        self.tabs = tabs
+        left.addWidget(tabs, 1)
+        self.info = QLabel("")
+        self.info.setWordWrap(True)
+        left.addWidget(self.info)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("สร้างโมเดล 3 มิติ")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        left.addWidget(bb)
+        self.view = _PdfTraceView(self)
+        root.addWidget(self.view, 4)
+        self.listw.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._show(r))
+        first = next((i for i, p in enumerate(pages) if p.floor is not None), 0)
+        self.listw.setCurrentRow(first)
+        self._sheet_summary()
+
+    def _sheet_tab(self, pages):
+        """📑 เลือกแผ่น (owner, 3 Dec «ในการเลือกแผ่นเพื่อขึ้นโมเดล จะต้องเลือกแผ่นได้ จึงจะขึ้นโมเดลได้มากที่สุด»):
+        every sheet a row — its picture, ☑ use it, its number and kind, the floor it is, what was found on it —
+        chosen for the most of the model at the start, changed one by one or many at once."""
+        from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QWidget
+        PP = self._PP
+
+        class _Sheets(QTableWidget):
+            def setCurrentRow(self, r):            # noqa: N802 - the list's spelling, kept for callers
+                self.setCurrentCell(r, 2)
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(4, 4, 4, 4)
+        tip = QLabel("ติ๊ก ☑ แผ่นที่จะใช้ขึ้นโมเดล แล้วเลือกชั้น — แปลนพื้นเป็นผังของชั้น แบบไฟฟ้า (EE) / "
+                     "สุขาภิบาล (SN) ของชั้นเดียวกันเพิ่มดวงโคม ปลั๊ก สุขภัณฑ์ แนวท่อ · คลิกแถวเพื่อดูแผ่นด้านขวา")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        row = QHBoxLayout()
+        for text, fn, tip_ in (("✨ เลือกอัตโนมัติ", self._auto_sheets, "แปลนพื้นทุกชั้น + แบบไฟฟ้า/สุขาภิบาลของชั้นนั้น"),
+                               ("☑ ทุกแผ่นที่มีผัง", self._all_plans, "ทุกแผ่นที่อ่านพบห้อง"),
+                               ("☐ ล้าง", self._no_sheets, "ไม่ใช้ทุกแผ่น")):
+            b = QPushButton(text)
+            b.setToolTip(tip_)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("แผ่นที่เลือก (Ctrl/Shift+คลิก) เป็น"))
+        self.bulk_floor = QComboBox()
+        self.bulk_floor.addItem("ไม่ใช้", None)
+        for k in range(60):
+            self.bulk_floor.addItem(f"ชั้น {k + 1}", k)
+        self.bulk_floor.setCurrentIndex(1)
+        row.addWidget(self.bulk_floor)
+        b = QPushButton("ตั้ง")
+        b.clicked.connect(self._set_selected)
+        row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        t = _Sheets(len(pages), 5)
+        t.setHorizontalHeaderLabels(["ใช้", "แผ่น", "ชื่อแผ่น · ชนิด", "ชั้น", "พบในแผ่น"])
+        t.verticalHeader().hide()
+        t.setSelectionBehavior(QAbstractItemView.SelectRows)
+        t.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.setWordWrap(True)
+        hh = t.horizontalHeader()
+        for c, mode in enumerate((QHeaderView.ResizeToContents, QHeaderView.ResizeToContents, QHeaderView.Stretch,
+                                  QHeaderView.ResizeToContents, QHeaderView.Stretch)):
+            hh.setSectionResizeMode(c, mode)
+        t.verticalHeader().setDefaultSectionSize(64)
+        self.listw = t
+        self._thumbs = self._thumbnails(pages)
+        for r, p in enumerate(pages):
+            self._fill_sheet(r, p)
+        t.itemChanged.connect(self._sheet_checked)
+        lay.addWidget(t, 1)
+        self.sheet_info = QLabel("")
+        self.sheet_info.setWordWrap(True)
+        self.sheet_info.setStyleSheet("color:#2E7D4F;")
+        lay.addWidget(self.sheet_info)
+        return w
+
+    def _thumbnails(self, pages):
+        """A small picture of every sheet (the pages of a big set told apart at a glance)."""
+        from PySide6.QtGui import QImage, QPixmap
+        out = {}
+        try:
+            import pymupdf
+            with pymupdf.open(self.path) as doc:
+                for p in pages:
+                    pg = doc[p.index]
+                    z = 110.0 / max(pg.rect.width, pg.rect.height, 1.0)
+                    pix = pg.get_pixmap(matrix=pymupdf.Matrix(z, z), alpha=False)
+                    img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+                    out[p.index] = QPixmap.fromImage(img)
+        except Exception:                                    # noqa: BLE001 - pictures are a help, not a need
+            pass
+        return out
+
+    def _fill_sheet(self, r, p):
+        from PySide6.QtWidgets import QTableWidgetItem
+        PP = self._PP
+        t = self.listw
+        t.blockSignals(True)
+        use = QTableWidgetItem()
+        use.setFlags(use.flags() | Qt.ItemIsUserCheckable)
+        use.setCheckState(Qt.Checked if p.floor is not None else Qt.Unchecked)
+        t.setItem(r, 0, use)
+        pic = QTableWidgetItem(f"หน้า {p.index + 1}")
+        if p.index in self._thumbs:
+            pic.setData(Qt.DecorationRole, self._thumbs[p.index])
+        t.setItem(r, 1, pic)
+        kind = getattr(p, "kind", None) or PP.sheet_kind(p)
+        code = PP.sheet_code(p)
+        name = " · ".join(x for x in (code, (p.title or "")[:40], PP.SHEET_KINDS.get(kind, "")) if x)
+        t.setItem(r, 2, QTableWidgetItem(name))
+        cb = QComboBox()
+        cb.addItem("—", None)
+        for k in range(60):
+            cb.addItem(f"ชั้น {k + 1}", k)
+        cb.setCurrentIndex(max(cb.findData(p.floor), 0))
+        cb.currentIndexChanged.connect(lambda _i, row=r, c=cb: self._row_floor(row, c.currentData()))
+        t.setCellWidget(r, 3, cb)
+        doors = sum(1 for o in p.openings if o["type"] == "door")
+        found = [f"ห้อง {len(p.rooms)}" if p.rooms else "", f"ประตู {doors}" if doors else "",
+                 f"หน้าต่าง {len(p.openings) - doors}" if len(p.openings) > doors else "",
+                 f"ไฟฟ้า {len(p.elec)}" if p.elec else "", f"สุขภัณฑ์ {len(p.fixtures)}" if p.fixtures else "",
+                 f"บันได {len(p.stairs)}" if p.stairs else "", f"แนวท่อ {len(p.runs)}" if p.runs else "",
+                 "ภาพสแกน — ลากผังเอง" if p.raster else ""]
+        t.setItem(r, 4, QTableWidgetItem(" · ".join(x for x in found if x) or "—"))
+        t.blockSignals(False)
+
+    def _row_floor(self, r, floor):
+        if not 0 <= r < len(self.pages):
+            return
+        self.pages[r].floor = floor
+        self._fill_sheet(r, self.pages[r])
+        if r == self.listw.currentRow():
+            self._show(r)
+        self._sheet_summary()
+
+    def _sheet_checked(self, item):
+        if item.column() != 0:
+            return
+        r = item.row()
+        p = self.pages[r]
+        if item.checkState() == Qt.Checked and p.floor is None:
+            f = self._PP._floor_of(p.title or "")
+            used = {q.floor for q in self.pages if q.floor is not None and q.rooms}
+            if f is None:
+                f = 0
+                while p.rooms and f in used:
+                    f += 1
+            self._row_floor(r, f)
+        elif item.checkState() != Qt.Checked and p.floor is not None:
+            self._row_floor(r, None)
+
+    def _set_selected(self):
+        rows = sorted({i.row() for i in self.listw.selectedIndexes()})
+        for r in rows:
+            self._row_floor(r, self.bulk_floor.currentData())
+
+    def _auto_sheets(self):
+        self._PP.auto_pick(self.pages)
+        self._refill_sheets()
+
+    def _all_plans(self):
+        for p in self.pages:
+            if p.rooms and p.floor is None:
+                p.floor = self._PP._floor_of(p.title or "") or 0
+        self._refill_sheets()
+
+    def _no_sheets(self):
+        for p in self.pages:
+            p.floor = None
+        self._refill_sheets()
+
+    def _refill_sheets(self):
+        for r, p in enumerate(self.pages):
+            self._fill_sheet(r, p)
+        self._show(self.listw.currentRow())
+        self._sheet_summary()
+
+    def _sheet_summary(self):
+        """What the model is built of: each floor's sheets — and a floor with no plan said."""
+        by: dict = {}
+        for p in self.pages:
+            if p.floor is not None:
+                by.setdefault(p.floor, []).append(p)
+        if not by:
+            self.sheet_info.setText("ยังไม่ได้เลือกแผ่น — กด «✨ เลือกอัตโนมัติ» หรือติ๊ก ☑ แผ่นแปลนพื้น")
+            return
+        parts, gaps = [], []
+        for f in range(max(by) + 1):
+            ps = by.get(f, [])
+            if not ps:
+                gaps.append(f"ชั้น {f + 1}")
+                continue
+            plan = any(p.rooms for p in ps)
+            parts.append(f"ชั้น {f + 1}: " + ", ".join(f"หน้า {p.index + 1}" for p in ps)
+                         + ("" if plan else " (ยังไม่มีห้อง — ลากผังเอง)"))
+        txt = f"จะขึ้นโมเดล {len(by)} ชั้น จาก {sum(len(v) for v in by.values())} แผ่น — " + " · ".join(parts)
+        if gaps:
+            txt += f" · ยังไม่มีแผ่น: {', '.join(gaps)} (โปรแกรมจะใช้ผังชั้นล่างให้)"
+        self.sheet_info.setText(txt)
+
+    def _spec_form(self, panel):
+        """หลังคา → เสาเข็ม: what the plans do not show, typed from the drawing's sections and schedules — filled
+        with what the building has now, the roof's shape guessed from the roof plan."""
+        PP = self._PP
+        d = panel.data()
+        s_ = B.settings_of(d)
+        lib = B.library_of(d)
+        w = QWidget()
+        f = QFormLayout(w)
+        self.spec = {}
+        self.spec_extra = {}
+        self.spec_found = None              # None: not read yet (read on OK, ข3)
+        # อ่านค่าจากแบบ (owner, 3 Dec «อ่านตั้งแต่เสาเข็มถึงหลังคา»): the sheets' own values put in the fields
+        rd = QPushButton("🔎 อ่านค่าจากแบบ — เสาเข็ม ฐานราก ตอม่อ เสา คาน พื้น ระดับชั้น หลังคา")
+        rd.setStyleSheet("QPushButton{background:#0F766E;color:white;font-weight:bold;padding:6px;border-radius:5px}")
+        rd.setToolTip("อ่านหมายเลขแผ่น มาตราส่วน และค่าโครงสร้างจากแผ่น S / รูปด้าน / รูปตัด / รายการประกอบแบบ — "
+                      "แบบที่ตัวอักษรเป็นเส้นอ่านจากภาพ (OCR) ใช้เวลาประมาณ 1–3 นาที")
+        rd.clicked.connect(lambda _=False: self.read_spec())
+        f.addRow(rd)
+        self.spec_lbl = QLabel("กดปุ่มด้านบนให้โปรแกรมอ่านค่าจากแบบ หรือกรอกเองตามรูปตัดและตารางโครงสร้าง")
+        self.spec_lbl.setWordWrap(True)
+        self.spec_lbl.setStyleSheet("background:#ECFDF5;color:#065F46;border-radius:5px;padding:5px;")
+        f.addRow(self.spec_lbl)
+        roof = QComboBox()
+        for k_, th in B.ROOF_TYPES.items():
+            roof.addItem(th, k_)
+        guess = PP.roof_guess(self.path, self.pages)
+        self.roof_found = guess is not None
+        roof.setCurrentIndex(max(roof.findData(guess or B.stored_settings(d).get("roof")), 0))
+        self.spec["roof"] = roof
+        f.addRow(PP.SPEC_FIELDS["roof"] + (" (จากแปลนหลังคา)" if guess else ""), roof)
+        tile = QComboBox()
+        for k_, t_ in CAT.ROOF_TILES.items():
+            tile.addItem(t_["name"], k_)
+        tile.setCurrentIndex(max(tile.findData(s_.get("tile")), 0))
+        self.spec["tile"] = tile
+        f.addRow(PP.SPEC_FIELDS["tile"], tile)
+        for k_, lo, hi, st in (("pitch", 5, 60, 1), ("overhang", 0, 3, 0.05), ("floor_h", 2.4, 6, 0.05),
+                               ("floor_lift", 0, 2, 0.05), ("slab_t", 0.08, 0.3, 0.01), ("col", 0.15, 0.6, 0.05),
+                               ("stump", 0.15, 0.6, 0.05), ("footing_depth", 0.8, 4, 0.1)):
+            sp = _spin(lo, hi, float(s_.get(k_, 0) or 0), st, 2, "")
+            self.spec[k_] = sp
+            f.addRow(PP.SPEC_FIELDS[k_], sp)
+        for k_, mark in (("b", "B1"), ("gb", "GB1"), ("rb", "RB1")):
+            e = QLineEdit(f"{float(lib[mark]['b']) * 100:g}×{float(lib[mark]['h']) * 100:g}")
+            e.setPlaceholderText("ซม. เช่น 20×40")
+            self.spec[k_] = e
+            f.addRow(PP.SPEC_FIELDS[k_], e)
+        F1 = lib["F1"]
+        e = QLineEdit(f"{float(F1['w']) * 100:g}×{float(F1.get('l', F1['w'])) * 100:g}×{float(F1['t']) * 100:g}")
+        e.setPlaceholderText("ซม. เช่น 120×120×35")
+        self.spec["footing"] = e
+        f.addRow(PP.SPEC_FIELDS["footing"], e)
+        fd = QComboBox()
+        for k_, th in (("auto", "ให้โปรแกรมเลือกตามดิน"), ("spread", "ฐานแผ่"), ("pile", "ฐานรากบนเสาเข็ม")):
+            fd.addItem(th, k_)
+        fd.setCurrentIndex(max(fd.findData(str(d.get("foundation") or "auto")), 0))
+        self.spec["foundation"] = fd
+        f.addRow(PP.SPEC_FIELDS["foundation"], fd)
+        for k_, lo, hi, st, v in (("piles", 1, 9, 1, int(F1.get("piles") or 2)),
+                                  ("pile_b", 0.12, 0.6, 0.01, float(F1.get("pile_b") or 0.18)),
+                                  ("pile_len", 2, 30, 0.5, float(F1.get("pile_len") or 6.0))):
+            sp = QSpinBox() if k_ == "piles" else _spin(lo, hi, v, st, 2, "")
+            if k_ == "piles":
+                sp.setRange(lo, hi)
+                sp.setValue(v)
+            self.spec[k_] = sp
+            f.addRow(PP.SPEC_FIELDS[k_], sp)
+        note = QLabel("กรอกตามรูปตัดและตารางโครงสร้างในแบบ (หน่วย ม. / ซม.) — ใช้กับทุกชั้นที่นำเข้า "
+                      "แล้วโปรแกรมคำนวณตรวจสอบและแก้ให้ผ่านได้ตามปกติ")
+        note.setWordWrap(True)
+        f.addRow(note)
+        from PySide6.QtWidgets import QScrollArea as _SA
+        sa = _SA()
+        sa.setWidget(w)
+        sa.setWidgetResizable(True)
+        return sa
+
+    #: the fields the reader fills: key → the found value's key
+    _READ_KEYS = ("pitch", "floor_h", "floor_lift", "slab_t", "col", "b", "gb", "rb", "footing", "foundation",
+                  "pile_b", "pile_len")
+
+    def read_spec(self, ocr=None) -> dict:
+        """อ่านค่าจากแบบ: :mod:`core.wanic_spec_read` over the sheets (OCR where the letters are lines),
+        the fields set from what it found, the label saying each value's page."""
+        from core import wanic_spec_read as SR
+        from core import wanic_ocr as O
+        from PySide6.QtWidgets import QApplication, QProgressDialog
+        box = None
+        if not os.environ.get("WANIC_OFFLINE"):
+            box = QProgressDialog("กำลังอ่านค่าจากแบบ…", "หยุด", 0, 100, self)
+            box.setWindowTitle(TITLE)
+            box.setMinimumDuration(0)
+            box.setValue(0)
+
+        def prog(i, n, what):
+            if box is None:
+                return True
+            box.setLabelText(what)
+            box.setValue(int(100 * i / max(1, n)))
+            QApplication.processEvents()
+            return not box.wasCanceled()
+        before = [p.scale for p in self.pages]
+        try:
+            found = SR.read(self.path, self.pages, prog, ocr)
+        except Exception as e:                           # noqa: BLE001 - said, never a crash
+            found = {}
+            self.spec_lbl.setText(f"อ่านค่าจากแบบไม่ได้: {e}")
+        finally:
+            if box is not None:
+                box.close()
+        self.spec_found = found
+        # ข6: a plan read at 1:100 whose title block (OCR) gives another scale — read again at that scale
+        redone = []
+        for i_, (p_, old_) in enumerate(zip(list(self.pages), before)):
+            if (abs(p_.scale - old_) > 1e-6 and not getattr(p_, "calibrated", False)
+                    and p_.floor is not None):           # only the floor plans (not the 1:20 details)
+                new_ = p_.scale
+                p_.scale = old_
+                self.pages[i_] = self._PP.reread(self.path, p_, new_)
+                redone.append(f"หน้า {p_.index + 1} 1:{old_:g} → 1:{new_:g}")
+        if redone:
+            try:
+                self._show(self.listw.currentRow())
+            except Exception:                            # noqa: BLE001 - the view follows on the next pick
+                pass
+        cur = self.spec_values()
+        new = SR.to_spec(found, cur)
+        for k_ in self._READ_KEYS:
+            w_ = self.spec.get(k_)
+            if w_ is None or k_ not in new or new[k_] == cur.get(k_):
+                continue
+            if isinstance(w_, QComboBox):
+                w_.setCurrentIndex(max(w_.findData(new[k_]), 0))
+            elif isinstance(w_, QLineEdit):
+                w_.setText(str(new[k_]))
+            else:
+                w_.setValue(float(new[k_]))
+            w_.setStyleSheet("background:#D1FAE5; color:#064E3B; font-weight:bold;")
+        for k_ in ("fc", "fy"):
+            if k_ in found:
+                self.spec_extra[k_] = found[k_]["value"]
+        # ข4: each footing size at its column of the footing plan
+        at_txt = ""
+        if found.get("footing_at"):
+            try:
+                rel = self._PP.footing_labels(self.path, found["footing_at"]["page"] - 1,
+                                              found["footing_at"]["value"])
+            except Exception:                            # noqa: BLE001 - one size for all, as before
+                rel = []
+            if rel:
+                self.spec_extra["footing_at"] = rel
+                if found.get("footing_t_by"):
+                    self.spec_extra["footing_t_by"] = [(a, b, t) for (a, b), t in found["footing_t_by"]["value"].items()]
+                at_txt = (f"• ฐานรากรายตำแหน่ง: {len(rel)} ต้น "
+                          f"{len({(w, l) for _x, _y, w, l in rel})} ขนาด (หน้า {found['footing_at']['page']})")
+        names = {"pile_b": "เสาเข็มขนาด", "pile_len": "เสาเข็มยาว", "footing_wl": "ฐานราก", "col": "เสา",
+                 "gb": "คานคอดิน", "b": "คาน", "footing_t": "ฐานรากหนา", "footing_t_by": "ความหนาฐานรากแต่ละขนาด", "rb": "คานหลังคา", "slab_t": "พื้นหนา", "floor_lift": "พื้นชั้น 1",
+                 "floor_h": "ความสูงชั้น", "pitch": "ความชันหลังคา", "fc": "คอนกรีต fc′ (กก./ตร.ซม.)",
+                 "fy": "เหล็ก fy (กก./ตร.ซม.)", "sections": "หน้าตัดคาน", "levels": "ระดับในรูปด้าน/รูปตัด"}
+        lines = []
+        for k_, nm in names.items():
+            if k_ in found:
+                v = found[k_]
+                pg = f" (หน้า {v['page']})" if v.get("page", 0) > 0 else ""
+                val = v["value"]
+                if k_ in ("footing_wl", "footing_t_by") or k_ in ("sections", "levels"):
+                    val = v["text"]
+                lines.append(f"• {nm}: {val}{pg}")
+        if at_txt:
+            lines.append(at_txt)
+        coded = sum(1 for p in self.pages if getattr(p, "code", ""))
+        miss = [nm for k_, nm in (("pile_b", "เสาเข็ม"), ("footing_wl", "ฐานราก"), ("col", "เสา"),
+                                  ("b", "คาน"), ("floor_h", "ความสูงชั้น")) if k_ not in found]
+        head = (f"อ่านจากแบบได้ {len(lines)} รายการ · หมายเลขแผ่น {coded} แผ่น"
+                + ("" if O.available() else " · (เครื่องนี้ไม่มีตัวอ่าน OCR — อ่านได้เฉพาะแบบที่มีตัวอักษร)"))
+        if redone:
+            head += "\nอ่านแปลนใหม่ตามมาตราส่วนในหัวกระดาษ: " + ", ".join(redone)
+        self.spec_lbl.setText(head + "\n" + "\n".join(lines)
+                              + ("\nยังไม่พบในแบบ: " + ", ".join(miss) + " — ใช้ค่าในช่อง (ตรวจ/แก้ได้)" if miss else "")
+                              + "\nช่องสีเขียว = ค่าที่อ่านจากแบบ ตรวจก่อนกด OK")
+        if hasattr(self, "_refill_sheets"):
+            try:
+                self._refill_sheets()
+            except Exception:                            # noqa: BLE001 - the list follows on the next change
+                pass
+        return found
+
+    def spec_values(self) -> dict:
+        out = dict(getattr(self, "spec_extra", {}) or {})
+        for k_, w in self.spec.items():
+            if isinstance(w, QComboBox):
+                out[k_] = w.currentData()
+            elif isinstance(w, QLineEdit):
+                out[k_] = w.text()
+            else:
+                out[k_] = w.value()
+        return out
+
+    # ---- state -------------------------------------------------------------------------------
+    def tool(self) -> str:
+        b = self.tool_group.checkedButton()
+        return b.property("tool") if b is not None else "room"
+
+    def page(self):
+        i = self.listw.currentRow()
+        return self.pages[i] if 0 <= i < len(self.pages) else None
+
+    def assign(self) -> dict:
+        return {p.index: p.floor for p in self.pages
+                if p.rooms or p.elec or p.fixtures or p.stairs or p.runs}
+
+    def accept(self):
+        if not any(p.rooms and p.floor is not None for p in self.pages):
+            QMessageBox.information(self, TITLE, "ยังไม่มีแผ่นแปลนพื้นที่เลือกเป็นชั้น — ติ๊ก ☑ แผ่นในแท็บ «📑 เลือกแผ่น» (หรือกด «✨ เลือกอัตโนมัติ») หรือลากห้องบนแบบก่อน")
+            return
+        # ข3 (owner 3 Dec): the values read from the drawing without a press — once, before the build
+        if getattr(self, "spec_found", None) is None and self.auto_read_spec():
+            try:
+                self.read_spec()
+            except Exception:                            # noqa: BLE001 - the fields as they are
+                pass
+            # ข2: the rooms still called «ห้อง» named from the Thai written in them (lettering as lines)
+            from core import wanic_ocr as O
+            if O.thai_available():
+                for p_ in self.pages:
+                    if p_.floor is not None and p_.rooms and not getattr(p_, "has_text", False):
+                        try:
+                            self._PP.name_rooms_thai(self.path, p_)
+                        except Exception:                # noqa: BLE001 - the names as they are
+                            pass
+        super().accept()
+
+    def auto_read_spec(self) -> bool:
+        """Read on OK when the user did not press «อ่านค่าจากแบบ»: always in the app; in a test only with
+        WANIC_SPEC_AUTO (the OCR takes a minute on a full set)."""
+        if os.environ.get("WANIC_OFFLINE"):
+            return bool(os.environ.get("WANIC_SPEC_AUTO"))
+        return True
+
+    def _set_floor(self, _i):
+        p = self.page()
+        if p is not None:
+            p.floor = self.floor_cb.currentData()
+            self._refresh_line()
+
+    def _refresh_line(self):
+        p = self.page()
+        if p is None:
+            return
+        i = self.listw.currentRow()
+        if 0 <= i < len(self.pages):
+            self._fill_sheet(i, p)
+            self._sheet_summary()
+        self.scale_lbl.setText(f"1:{p.scale:,.1f}" + ("" if getattr(p, "calibrated", False) or p.rooms else
+                                                      " (ยังไม่ได้ตั้ง — ใช้ «ตั้งมาตราส่วน»)"))
+        notes = [n for n in p.notes if not (p.rooms and n.startswith("ไม่พบห้อง"))]
+        self.info.setText("\n".join(notes[-2:]))
+        self.view.update()
+
+    def _show(self, i):
+        p = self.page()
+        if p is None:
+            return
+        self.floor_cb.blockSignals(True)
+        self.floor_cb.setCurrentIndex(max(self.floor_cb.findData(p.floor), 0))
+        self.floor_cb.blockSignals(False)
+        self.view.load(self.path, p)
+        self._refresh_line()
+
+    # ---- edits from the view (shown-page points) -----------------------------------------------------
+    def k(self, p) -> float:
+        return self._PP.PT_M * p.scale
+
+    def to_m(self, p, x, y):
+        return x * self.k(p), (self.view.H - y) * self.k(p)
+
+    def add_room(self, a, b):
+        p = self.page()
+        (x0, y0), (x1, y1) = self.to_m(p, *a), self.to_m(p, *b)
+        x0, x1 = sorted((x0, x1))
+        y0, y1 = sorted((y0, y1))
+        if x1 - x0 < 0.5 or y1 - y0 < 0.5:
+            return
+        name = self.room_name.currentText().strip() or "ห้อง"
+        if not getattr(p, "is_auto", False):
+            # traced by hand: the edges on 5 cm from the first room's corner (drawings are dimensioned so),
+            # and onto an edge of a room already traced when within 12 cm — rooms meet line on line
+            o = (p.rooms[0]["x"], p.rooms[0]["y"]) if p.rooms else (x0, y0)
+            ex = sorted({v for r in p.rooms for v in (r["x"], r["x"] + r["w"])})
+            ey = sorted({v for r in p.rooms for v in (r["y"], r["y"] + r["d"])})
+
+            gxs, gys = self.grid_lines()
+            ex = sorted(set(ex) | set(gxs))
+            ey = sorted(set(ey) | set(gys))
+
+            def fix(v, org, edges):
+                near = min(edges, key=lambda e: abs(e - v), default=None)
+                if near is not None and abs(near - v) <= 0.12:
+                    return near
+                return org + round((v - org) / 0.05) * 0.05
+            x0, x1 = fix(x0, o[0], ex), fix(x1, o[0], ex)
+            y0, y1 = fix(y0, o[1], ey), fix(y1, o[1], ey)
+        p.rooms.append({"name": name, "x": round(x0, 3), "y": round(y0, 3),
+                        "w": round(x1 - x0, 3), "d": round(y1 - y0, 3)})
+        if p.floor is None:
+            used = {q.floor for q in self.pages if q is not p and q.rooms}
+            p.floor = next(k for k in range(20) if k not in used)
+            self._show(self.listw.currentRow())
+        self._refresh_line()
+
+    def add_opening(self, pt, kind):
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        best = None
+        for r in p.rooms:                                   # the nearest room edge
+            x0, y0, x1, y1 = r["x"], r["y"], r["x"] + r["w"], r["y"] + r["d"]
+            for ex, ey, d_ in ((min(max(x, x0), x1), y0, abs(y - y0)), (min(max(x, x0), x1), y1, abs(y - y1)),
+                               (x0, min(max(y, y0), y1), abs(x - x0)), (x1, min(max(y, y0), y1), abs(x - x1))):
+                if best is None or d_ < best[2]:
+                    best = (ex, ey, d_)
+        if best is None or best[2] > 0.6:
+            self.info.setText("คลิกให้ใกล้ขอบห้อง (ลากห้องก่อน)")
+            return
+        w = self.open_w.value() if kind == "door" or self.open_w.value() != 0.9 else 1.2
+        style = ("D1" if w >= 0.85 else "D2" if w >= 0.75 else "D3") if kind == "door" else "W1"
+        p.openings.append({"type": kind, "style": style, "x": round(best[0], 3), "y": round(best[1], 3),
+                           "w": round(w, 2), "h": 2.0 if kind == "door" else 1.1})
+        self._refresh_line()
+
+    def run_point(self, pt):
+        """One more point of the run being traced (a new run on the first)."""
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        cur = getattr(self, "_run", None)
+        if cur is None or cur.get("page") is not p:
+            cur = {"page": p, "type": self.run_kind.currentData(), "pts": []}
+            self._run = cur
+        if cur["pts"]:                                   # square to the last point, as pipes are laid
+            lx, ly = cur["pts"][-1]
+            if abs(x - lx) < abs(y - ly) * 0.27:
+                x = lx
+            elif abs(y - ly) < abs(x - lx) * 0.27:
+                y = ly
+        cur["pts"].append([round(x, 3), round(y, 3)])
+        self.view.update()
+
+    def run_end(self):
+        """The run being traced finished (right click): kept when it has two points or more."""
+        cur = getattr(self, "_run", None)
+        self._run = None
+        if cur and len(cur["pts"]) >= 2:
+            cur["page"].runs.append({"type": cur["type"], "pts": cur["pts"]})
+            self._refresh_line()
+            return True
+        return False
+
+    def add_stair(self, a, b, kind=None):
+        """A stair dragged over its symbol from the first step towards the way up: its middle, the way up,
+        its width (the drag's short side); a long narrow one straight, a squat one two flights (U)."""
+        p = self.page()
+        (x0, y0), (x1, y1) = self.to_m(p, *a), self.to_m(p, *b)
+        dx_, dy_ = x1 - x0, y1 - y0
+        L, W_ = max(abs(dx_), abs(dy_)), min(abs(dx_), abs(dy_))
+        if L < 1.0 or W_ < 0.6:
+            self.info.setText("ลากบันไดให้คลุมทั้งชุด (ยาว ≥ 1.0 ม. กว้าง ≥ 0.6 ม.)")
+            return
+        up = (0 if dx_ > 0 else 2) if abs(dx_) >= abs(dy_) else (1 if dy_ > 0 else 3)
+        typ = kind or ("straight" if L >= 2.2 * W_ else "U")
+        w = W_ if typ == "straight" else W_ / 2
+        p.stairs.append({"x": round((x0 + x1) / 2, 3), "y": round((y0 + y1) / 2, 3), "dir": up,
+                         "w": round(min(max(w, 0.8), 2.0), 2), "type": typ})
+        self._refresh_line()
+
+    def add_elec(self, pt, kind=None, like=None):
+        p = self.page()
+        kind = kind or self.elec_kind.currentData()
+        x, y = self.to_m(p, *pt)
+        self._put(p, "elec", kind, x, y)
+        if self.auto_like.isChecked() if like is None else like:
+            self._find_like(p, pt, "elec", kind, 0.25)
+        self._refresh_line()
+
+    def add_fixture(self, pt, code=None, like=None):
+        """A fitting / piece of furniture at the symbol's middle; it stands against the room's nearest wall
+        (along it), as the model places them."""
+        p = self.page()
+        code = code or self.fx_kind.currentData()
+        x, y = self.to_m(p, *pt)
+        self._put(p, "fixture", code, x, y)
+        if self.auto_like.isChecked() if like is None else like:
+            spec = CAT.SANITARY.get(code) or CAT.DECOR.get(code)
+            size = max(float(spec[3]), float(spec[4])) if spec and code in CAT.SANITARY else \
+                max(float(spec[1]), float(spec[2])) if spec else 0.6
+            self._find_like(p, pt, "fixture", code, min(max(0.55 * size, 0.25), 1.3))
+        self._refresh_line()
+
+    def _put(self, p, what, kind, x, y) -> bool:
+        """One item on page ``p`` (building metres) unless the same kind is already there."""
+        lst = p.elec if what == "elec" else p.fixtures
+        if any(it["type"] == kind and math.hypot(it["x"] - x, it["y"] - y) < 0.25 for it in lst):
+            return False
+        if what == "elec":
+            lst.append({"type": kind, "x": round(x, 3), "y": round(y, 3)})
+            return True
+        r = next((r for r in p.rooms if r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["d"]), None)
+        dir_ = 0
+        if r is not None:
+            dy_ = min(y - r["y"], r["y"] + r["d"] - y)
+            dx_ = min(x - r["x"], r["x"] + r["w"] - x)
+            dir_ = 0 if dy_ <= dx_ else 1                    # its long side along the nearer wall
+        lst.append({"type": kind, "x": round(x, 3), "y": round(y, 3), "dir": dir_})
+        return True
+
+    def _segs(self, p):
+        """The page's line pieces, read once (item 2: «อ่านสัญลักษณ์อัตโนมัติ»)."""
+        from core import wanic_pdfsym as SY
+        cache = self.__dict__.setdefault("_sym_cache", {})
+        if p.index not in cache:
+            cache[p.index] = SY.Index(SY.page_segments(self.path, p.index))
+        return cache[p.index]
+
+    def _find_like(self, p, pt, what, kind, radius_m):
+        """The symbol under the point as a template; the same symbol everywhere on this page and on every page
+        chosen as a floor — each copy gets the same item."""
+        from core import wanic_pdfsym as SY
+        k0 = self.k(p)
+        tpl = SY.template(self._segs(p), pt[0], pt[1], radius_m / k0)
+        if len(tpl) < 3:
+            self.info.setText("ไม่พบเส้นของสัญลักษณ์ตรงจุดที่วาง — วางเฉพาะจุดนี้")
+            return 0
+        n = 0
+        pages = [q for q in self.pages if q is p or (q.floor is not None and not q.raster)]
+        import pymupdf
+        with pymupdf.open(self.path) as doc:
+            heights = {q.index: doc[q.index].rect.height for q in pages}
+        for q in pages:
+            Hq = heights[q.index]
+            for (x, y, _th) in SY.find_like(self._segs(q), tpl, 0.85):
+                kq = self.k(q)
+                n += self._put(q, what, kind, x * kq, (Hq - y) * kq)
+        self.info.setText(f"🔎 พบสัญลักษณ์เดียวกันอีก {n} ตำแหน่ง ใน {len(pages)} หน้า — วางให้แล้ว (คลิกขวาลบที่ไม่ใช่)")
+        return n
+
+    def remove_at(self, pt):
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        for rn in list(p.runs):                             # a run under the pointer
+            for (ax, ay), (bx, by) in zip(rn["pts"], rn["pts"][1:]):
+                L2 = (bx - ax) ** 2 + (by - ay) ** 2 or 1e-9
+                t = max(0.0, min(1.0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L2))
+                if math.hypot(x - ax - (bx - ax) * t, y - ay - (by - ay) * t) <= 0.15:
+                    p.runs.remove(rn)
+                    self._refresh_line()
+                    return
+        for lst in (p.elec, p.fixtures, p.stairs):        # the small things first
+            for it in list(lst):
+                if math.hypot(it["x"] - x, it["y"] - y) <= (0.6 if lst is p.stairs else 0.3):
+                    lst.remove(it)
+                    self._refresh_line()
+                    return
+        for o in list(p.openings):
+            if math.hypot(o["x"] - x, o["y"] - y) <= max(o["w"] / 2, 0.3):
+                p.openings.remove(o)
+                self._refresh_line()
+                return
+        for r in reversed(list(p.rooms)):
+            if r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["d"]:
+                p.rooms.remove(r)
+                self._refresh_line()
+                return
+
+    def edit_at(self, pt, values=None):
+        """Double click on a room: its name and its exact size typed from the drawing's dimensions (the left
+        and bottom edges stay)."""
+        p = self.page()
+        x, y = self.to_m(p, *pt)
+        r = next((r for r in reversed(p.rooms) if r["x"] <= x <= r["x"] + r["w"] and r["y"] <= y <= r["y"] + r["d"]),
+                 None)
+        if r is None:
+            return
+        if values is None:
+            dlg = QDialog(self)
+            dlg.setWindowTitle("แก้ไขห้อง")
+            fl = QFormLayout(dlg)
+            nm = QLineEdit(r["name"])
+            ww = _spin(0.5, 50.0, r["w"], 0.05, 2)
+            dd = _spin(0.5, 50.0, r["d"], 0.05, 2)
+            fl.addRow("ชื่อห้อง", nm)
+            fl.addRow("กว้าง (ตามแบบ)", ww)
+            fl.addRow("ลึก (ตามแบบ)", dd)
+            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            fl.addRow(bb)
+            if dlg.exec() != QDialog.Accepted:
+                return
+            values = (nm.text().strip() or r["name"], ww.value(), dd.value())
+        r["name"], r["w"], r["d"] = values[0], round(float(values[1]), 3), round(float(values[2]), 3)
+        self._refresh_line()
+
+    def grid_lines(self):
+        """(xs, ys) of the typed grid in building metres from the page's ⊕ point, or ([], [])."""
+        p = self.page()
+        ref = getattr(p, "ref", None)
+        if not ref:
+            return [], []
+
+        def run(text, start):
+            out = [start]
+            for t in re.split(r"[\s,;]+", text.strip()):
+                try:
+                    v = float(t)
+                except ValueError:
+                    continue
+                if v > 0:
+                    out.append(out[-1] + v)
+            return out if len(out) > 1 else []
+        return run(self.grid_x.text(), ref[0]), run(self.grid_y.text(), ref[1])
+
+    def set_ref(self, pt):
+        p = self.page()
+        p.ref = self.to_m(p, *pt)
+        self._refresh_line()
+
+    def calibrate(self, a, b, metres=None):
+        """Two points of a known dimension → the page's scale; what was traced keeps its place on the paper."""
+        p = self.page()
+        d_pt = math.dist(a, b)
+        if d_pt < 3:
+            return
+        if metres is None:
+            from PySide6.QtWidgets import QInputDialog
+            metres, ok = QInputDialog.getDouble(self, "ตั้งมาตราส่วน", "ระยะจริงระหว่าง 2 จุด (ม.) เช่น กริด 1–3:",
+                                                3.0, 0.1, 500.0, 2)
+            if not ok:
+                return
+        new = metres / (d_pt * self._PP.PT_M)
+        f = new / p.scale
+        for r in p.rooms:
+            for k_ in ("x", "y", "w", "d"):
+                r[k_] = round(r[k_] * f, 3)
+        for o in p.openings:
+            for k_ in ("x", "y"):
+                o[k_] = round(o[k_] * f, 3)
+            o["w"] = round(o["w"] * f, 2) if o.get("auto") else o["w"]
+        for it in p.elec + p.fixtures + p.stairs:
+            it["x"], it["y"] = round(it["x"] * f, 3), round(it["y"] * f, 3)
+        for rn in p.runs:
+            rn["pts"] = [[round(x_ * f, 3), round(y_ * f, 3)] for x_, y_ in rn["pts"]]
+        if getattr(p, "ref", None):
+            p.ref = (p.ref[0] * f, p.ref[1] * f)
+        p.scale = new
+        p.calibrated = True
+        # the same scale for the other pages not set by hand (one set, one scale)
+        for q in self.pages:
+            if q is not p and not getattr(q, "calibrated", False) and not q.rooms:
+                q.scale = new
+        p.notes.append(f"มาตราส่วนจากระยะ {metres:g} ม. = 1:{new:,.1f}")
+        self._refresh_line()
+
+
+class _PdfTraceView(QWidget):
+    """The page's picture, what was read / traced over it, and the mouse for the dialog's tools."""
+
+    def __init__(self, dlg):
+        super().__init__(dlg)
+        self.dlg = dlg
+        self.img = None
+        self.H = 1.0
+        self.dpi = 100
+        self.zoom = 1.0
+        self.off = QPointF(0, 0)
+        self.snap_x, self.snap_y = [], []
+        self._drag = None
+        self._pan = None
+        self._clicks = []
+        self.setMouseTracking(True)
+        self.setMinimumSize(600, 500)
+        self._hover = None
+
+    def load(self, path, page):
+        """The page rendered upright, and the drawing's own axis lines for snapping (shown-page points)."""
+        from PySide6.QtGui import QImage
+        self.page = page
+        try:
+            import pymupdf
+            with pymupdf.open(path) as doc:
+                pg = doc[page.index]
+                self.H = pg.rect.height
+                self.dpi = 110 if pg.rect.width < 1800 else 70
+                pix = pg.get_pixmap(dpi=self.dpi)
+                self.img = QImage(pix.samples, pix.width, pix.height, pix.stride,
+                                  QImage.Format_RGB888 if pix.n == 3 else QImage.Format_RGBA8888).copy()
+                M = pg.rotation_matrix
+                xs, ys = set(), set()
+                for d in pg.get_drawings():
+                    for it in d.get("items") or []:
+                        if it[0] != "l":
+                            continue
+                        a, b = it[1] * M, it[2] * M
+                        if abs(a.x - b.x) < 0.05 and abs(a.y - b.y) > 4:
+                            xs.add(round(a.x, 1))
+                        elif abs(a.y - b.y) < 0.05 and abs(a.x - b.x) > 4:
+                            ys.add(round(a.y, 1))
+                self.snap_x, self.snap_y = sorted(xs), sorted(ys)
+                # first choice: the walls' centre lines (the middle of each double line) — a room dragged
+                # onto them sits on the grid exactly as drawn
+                km = self.dlg.k(page)
+                self.wall_x = sorted({round(w.c / km, 1) for w in page.walls if w.axis == "y"})
+                self.wall_y = sorted({round(self.H - w.c / km, 1) for w in page.walls if w.axis == "x"})
+        except Exception:                                  # noqa: BLE001 - shown blank
+            self.img = None
+        self.fit()
+
+    def fit(self):
+        if self.img is None:
+            return
+        s = self.img.width() / (self.H * 0 + self.img.width()) if self.img.width() else 1.0
+        _ = s
+        self.zoom = min(self.width() / max(self.img.width(), 1), self.height() / max(self.img.height(), 1))
+        self.off = QPointF(0, 0)
+        self.update()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.zoom <= 0:
+            self.fit()
+
+    # page points ↔ widget pixels
+    def _ppx(self) -> float:
+        return self.dpi / 72.0 * self.zoom
+
+    def to_w(self, x, y) -> QPointF:
+        k = self._ppx()
+        return QPointF(x * k + self.off.x(), y * k + self.off.y())
+
+    def to_pt(self, pos):
+        k = self._ppx()
+        return ((pos.x() - self.off.x()) / k, (pos.y() - self.off.y()) / k)
+
+    def snapped(self, pos):
+        x, y = self.to_pt(pos)
+        tol = 7.0 / self._ppx()
+
+        def near(v, arr):
+            if not arr:
+                return v
+            import bisect
+            i = bisect.bisect_left(arr, v)
+            best = min((arr[j] for j in (i - 1, i) if 0 <= j < len(arr)), key=lambda q: abs(q - v))
+            return best if abs(best - v) <= tol else v
+        gx_m, gy_m = self.dlg.grid_lines()
+        if gx_m or gy_m:                                    # the typed grid first: exact as dimensioned
+            km = self.dlg.k(self.page)
+            gx = sorted(v / km for v in gx_m)
+            gy = sorted(self.H - v / km for v in gy_m)
+            tol2 = 0.35 / km
+            sx = min(gx, key=lambda q: abs(q - x), default=None)
+            sy = min(gy, key=lambda q: abs(q - y), default=None)
+            if sx is not None and abs(sx - x) <= tol2:
+                x_ = sx
+            else:
+                x_ = None
+            if sy is not None and abs(sy - y) <= tol2:
+                y_ = sy
+            else:
+                y_ = None
+            if x_ is not None or y_ is not None:
+                return (x_ if x_ is not None else near(x, self.snap_x)), (y_ if y_ is not None else near(y, self.snap_y))
+        wx = near(x, getattr(self, "wall_x", []))
+        wy = near(y, getattr(self, "wall_y", []))
+        return (wx if wx != x else near(x, self.snap_x)), (wy if wy != y else near(y, self.snap_y))
+
+    # ---- painting ------------------------------------------------------------------------------
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QColor, QFont, QPainter, QPen
+        qp = QPainter(self)
+        qp.fillRect(self.rect(), QColor(70, 70, 74))
+        if self.img is None:
+            qp.end()
+            return
+        k = self._ppx()
+        qp.save()
+        qp.translate(self.off)
+        qp.scale(self.zoom, self.zoom)
+        qp.drawImage(0, 0, self.img)
+        qp.restore()
+        p = self.page
+        km = self.dlg.k(p)
+
+        def W(xm, ym):                                      # building metres → widget
+            return self.to_w(xm / km, self.H - ym / km)
+        qp.setRenderHint(QPainter.Antialiasing)
+        qp.setFont(QFont("Tahoma", 9, QFont.Bold))
+        for r in p.rooms:
+            a, b = W(r["x"], r["y"] + r["d"]), W(r["x"] + r["w"], r["y"])
+            rr = QRectF(a, b).normalized()
+            qp.fillRect(rr, QColor(255, 80, 80, 45))
+            qp.setPen(QPen(QColor(220, 40, 40), 2))
+            qp.drawRect(rr)
+            qp.drawText(rr.adjusted(4, 2, 0, 0), Qt.AlignLeft | Qt.AlignTop,
+                        f"{r['name']}\n{r['w']:.2f}×{r['d']:.2f}")
+        for o in p.openings:
+            c = W(o["x"], o["y"])
+            qp.setPen(QPen(QColor(30, 110, 230) if o["type"] == "door" else QColor(20, 150, 70), 4))
+            qp.drawEllipse(c, 6, 6)
+        gx_m, gy_m = self.dlg.grid_lines()
+        if gx_m or gy_m:
+            qp.setPen(QPen(QColor(0, 150, 220), 1, Qt.DashDotLine))
+            for i, v in enumerate(gx_m):
+                a, b_ = W(v, min(gy_m or [0]) - 1.5), W(v, max(gy_m or [0]) + 1.5)
+                qp.drawLine(a, b_)
+                qp.drawText(a + QPointF(-4, 14), str(i + 1))
+            for j, v in enumerate(gy_m):
+                a, b_ = W(min(gx_m or [0]) - 1.5, v), W(max(gx_m or [0]) + 1.5, v)
+                qp.drawLine(a, b_)
+                qp.drawText(a + QPointF(-14, 4), chr(ord("A") + j))
+        qp.setFont(QFont("Tahoma", 8, QFont.Bold))
+        for el in p.elec:
+            c = W(el["x"], el["y"])
+            qp.setPen(QPen(QColor(230, 150, 0), 2))
+            qp.setBrush(QColor(255, 230, 120, 200))
+            qp.drawEllipse(c, 7, 7)
+            qp.setBrush(Qt.NoBrush)
+            qp.setPen(QPen(QColor(80, 40, 0), 1))
+            qp.drawText(QRectF(c.x() - 9, c.y() - 7, 18, 14), Qt.AlignCenter, self.dlg.MARK.get(el["type"], "?"))
+        from core import wanic_runs as RN
+        runs = list(p.runs) + ([getattr(self.dlg, "_run")] if getattr(self.dlg, "_run", None) and
+                               self.dlg._run.get("page") is p else [])
+        for rn in runs:
+            col = RN.RUN_TYPES[rn["type"]][2]
+            qp.setPen(QPen(QColor(int(col[0] * 255), int(col[1] * 255), int(col[2] * 255)), 3))
+            pts_ = [W(x_, y_) for x_, y_ in rn["pts"]]
+            for a_, b_ in zip(pts_, pts_[1:]):
+                qp.drawLine(a_, b_)
+            if pts_:
+                qp.drawText(pts_[0] + QPointF(4, -4), RN.LABEL[rn["type"]])
+        for st in p.stairs:
+            c = W(st["x"], st["y"])
+            qp.setPen(QPen(QColor(120, 60, 200), 2))
+            qp.drawText(QRectF(c.x() - 30, c.y() - 9, 60, 18), Qt.AlignCenter,
+                        f"🪜 {'→↑←↓'[st['dir']]} {st['w']:.2f}")
+        for fx in p.fixtures:
+            c = W(fx["x"], fx["y"])
+            qp.setPen(QPen(QColor(0, 140, 160), 2))
+            qp.setBrush(QColor(160, 230, 240, 190))
+            qp.drawRect(QRectF(c.x() - 9, c.y() - 7, 18, 14))
+            qp.setBrush(Qt.NoBrush)
+            qp.setPen(QPen(QColor(0, 60, 70), 1))
+            qp.drawText(QRectF(c.x() - 14, c.y() - 7, 28, 14), Qt.AlignCenter, str(fx["type"])[:3])
+        if getattr(p, "ref", None):
+            c = W(*p.ref)
+            qp.setPen(QPen(QColor(200, 0, 200), 2))
+            qp.drawLine(c + QPointF(-10, 0), c + QPointF(10, 0))
+            qp.drawLine(c + QPointF(0, -10), c + QPointF(0, 10))
+            qp.drawEllipse(c, 6, 6)
+        if self._drag is not None and self._hover is not None:
+            a = self.to_w(*self._drag)
+            b = self.to_w(*self._hover)
+            qp.setPen(QPen(QColor(255, 140, 0), 2, Qt.DashLine))
+            if self.dlg.tool() == "scale":
+                qp.drawLine(a, b)
+            else:
+                qp.drawRect(QRectF(a, b).normalized())
+        if self._hover is not None:
+            h = self.to_w(*self._hover)
+            qp.setPen(QPen(QColor(255, 140, 0), 1))
+            qp.drawLine(h + QPointF(-8, 0), h + QPointF(8, 0))
+            qp.drawLine(h + QPointF(0, -8), h + QPointF(0, 8))
+        _ = k
+        qp.end()
+
+    # ---- mouse -------------------------------------------------------------------------------
+    def wheelEvent(self, e):
+        f = 1.2 if e.angleDelta().y() > 0 else 1 / 1.2
+        pos = e.position()
+        before = self.to_pt(pos)
+        self.zoom *= f
+        k = self._ppx()
+        self.off = QPointF(pos.x() - before[0] * k, pos.y() - before[1] * k)
+        self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and e.modifiers() & Qt.ShiftModifier):
+            self._pan = (e.position(), QPointF(self.off))
+            return
+        if e.button() == Qt.RightButton:
+            if self.dlg.tool() == "run" and getattr(self.dlg, "_run", None):
+                self.dlg.run_end()                         # right click ends the run being traced
+            else:
+                self.dlg.remove_at(self.to_pt(e.position()))
+            self.update()
+            return
+        if e.button() != Qt.LeftButton:
+            return
+        pt = self.snapped(e.position())
+        t = self.dlg.tool()
+        if t in ("door", "window"):
+            self.dlg.add_opening(pt, t)
+        elif t == "elec":
+            self.dlg.add_elec(self.to_pt(e.position()))        # where the symbol is, not snapped to lines
+        elif t == "fixture":
+            self.dlg.add_fixture(self.to_pt(e.position()))
+        elif t == "run":
+            self.dlg.run_point(pt)
+        elif t == "ref":
+            self.dlg.set_ref(pt)
+        else:
+            self._drag = pt
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        if self._pan is not None:
+            p0, o0 = self._pan
+            self.off = o0 + (e.position() - p0)
+            self.update()
+            return
+        self._hover = self.snapped(e.position())
+        self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._drag = None
+            self.dlg.edit_at(self.to_pt(e.position()))
+
+    def mouseReleaseEvent(self, e):
+        if self._pan is not None:
+            self._pan = None
+            return
+        if self._drag is None or e.button() != Qt.LeftButton:
+            return
+        b = self.snapped(e.position())
+        a, self._drag = self._drag, None
+        if self.dlg.tool() == "scale":
+            self.dlg.calibrate(a, b)
+        elif self.dlg.tool() == "stair":
+            self.dlg.add_stair(a, b)
+        else:
+            self.dlg.add_room(a, b)
+        self.update()
+
+
+class _LotPreview(QWidget):
+    """The lot, its road edge and the building as placed, to scale — drag the building to move it (the setbacks
+    follow); in the «คลิกตามแปลงบนภาพโฉนด» mode the deed's photo, clicked peg by peg."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(340, 380)
+        self.dlg = parent
+        self.lot, self.bbox = None, None
+        self._map = None                      # (e0, n0, k) of the plan view
+        self._img = None
+        self._img_path = ""
+        self._drag = None
+
+    def set(self, lot, bbox):
+        self.lot, self.bbox = lot, bbox
+        self.update()
+
+    def _tracing(self):
+        return self.dlg is not None and self.dlg.mode.currentData() == "trace"
+
+    def _image(self):
+        path = self.dlg.img.text().strip() if self.dlg is not None else ""
+        if path != self._img_path:
+            self._img_path = path
+            self._img = QImage(path) if path else None
+            if self._img is not None and self._img.isNull():
+                self._img = None
+        return self._img
+
+    def _img_rect(self, im):
+        k = min((self.width() - 10) / im.width(), (self.height() - 30) / im.height())
+        return 5.0, 25.0, k
+
+    def mousePressEvent(self, ev):
+        pos = ev.position()
+        if self._tracing():
+            im = self._image()
+            if im is None:
+                return
+            ox, oy, k = self._img_rect(im)
+            x, y = (pos.x() - ox) / k, (pos.y() - oy) / k
+            if 0 <= x <= im.width() and 0 <= y <= im.height():
+                self.dlg.add_trace(x, y, ev.button() == Qt.RightButton)
+            return
+        if ev.button() == Qt.LeftButton and self._map is not None:
+            self._drag = pos
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, ev):
+        if self._drag is None or self._map is None:
+            return
+        pos = ev.position()
+        k = self._map[2]
+        de, dn = (pos.x() - self._drag.x()) / k, -(pos.y() - self._drag.y()) / k
+        if abs(de) + abs(dn) >= 0.05:
+            self._drag = pos
+            self.dlg.nudge(round(de / 0.05) * 0.05, round(dn / 0.05) * 0.05)
+
+    def mouseReleaseEvent(self, _ev):
+        self._drag = None
+        self.unsetCursor()
+
+    def paintEvent(self, _ev):
+        from PySide6.QtGui import QPainter, QPolygonF
+        from core import wanic_site as SI
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#FBFAF6"))
+        if self._tracing():
+            im = self._image()
+            if im is None:
+                p.drawText(self.rect(), Qt.AlignCenter, "เลือกภาพโฉนดก่อน (ปุ่ม «เลือกภาพโฉนด…»)")
+                return
+            ox, oy, k = self._img_rect(im)
+            p.drawImage(QRectF(ox, oy, im.width() * k, im.height() * k), im)
+            pts = [QPointF(ox + x * k, oy + y * k) for x, y in self.dlg.trace_px]
+            p.setPen(QPen(QColor("#DC2626"), 2))
+            if len(pts) >= 2:
+                p.drawPolyline(QPolygonF(pts + ([pts[0]] if len(pts) >= 3 else [])))
+            for i, q in enumerate(pts):
+                p.setBrush(QColor("#DC2626"))
+                p.drawEllipse(q, 4, 4)
+                p.drawText(q + QPointF(6, -6), str(i + 1))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QColor("#111827"))
+            p.drawText(QPointF(8, 16), f"คลิกมุมแปลงตามลำดับหมุด · คลิกขวาลบจุดล่าสุด ({len(pts)} จุด)")
+            return
+        if not self.lot:
+            self._map = None
+            p.drawText(self.rect(), Qt.AlignCenter, "ตัวอย่างผังบริเวณ")
+            return
+        s = {"origin": tuple(self.lot["origin"]), "rot": self.lot["rot"]}
+        lot = [tuple(q) for q in self.lot["pts"]]
+        x0, y0, x1, y1 = self.bbox
+        bld = [SI.to_survey(s, q) for q in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        allp = lot + bld
+        e0, e1 = min(q[0] for q in allp), max(q[0] for q in allp)
+        n0, n1 = min(q[1] for q in allp), max(q[1] for q in allp)
+        k = min((self.width() - 40) / max(e1 - e0, 1e-6), (self.height() - 50) / max(n1 - n0, 1e-6))
+        self._map = (e0, n0, k)
+
+        def V(q):
+            return QPointF(20 + (q[0] - e0) * k, self.height() - 20 - (q[1] - n0) * k)
+        p.setPen(QPen(QColor("#15803D"), 2))
+        p.drawPolygon(QPolygonF([V(q) for q in lot]))
+        re_ = self.lot["road_edge"]
+        p.setPen(QPen(QColor("#DC2626"), 4))
+        p.drawLine(V(lot[re_]), V(lot[(re_ + 1) % len(lot)]))
+        p.setPen(QPen(QColor("#1E3A8A"), 1.5))
+        p.setBrush(QColor(30, 58, 138, 60))
+        p.drawPolygon(QPolygonF([V(q) for q in bld]))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QColor("#111827"))
+        names = self.lot.get("names") or []
+        for i, q in enumerate(lot):
+            v_ = V(q)
+            t_ = names[i] if i < len(names) else str(i + 1)
+            dx_ = -p.fontMetrics().horizontalAdvance(t_) - 4 if v_.x() > self.width() * 0.6 else 4
+            p.drawText(v_ + QPointF(dx_, -4 if v_.y() > 40 else 14), t_)
+        p.drawText(QPointF(8, 16), "เส้นแดง = ด้านติดถนน · ลากอาคาร (สีน้ำเงิน) เพื่อเลื่อน")
+        p.drawText(QPointF(8, 32), f"ร่นจากถนน {self.lot.get('set_front', 0):.2f} ม. · "
+                                   f"จากหมุดต้น {self.lot.get('set_left', 0):.2f} ม.")
+
+
+class SignersDialog(QDialog):
+    """หัวกระดาษ: each architect/engineer's name and licence number (เลขทะเบียน), who drew the set,
+    the owner's and the office's address, and the revision — what the title block prints."""
+
+    KEYS = ("signers", "licences", "drawn_by", "owner_addr", "office_addr", "revision", "rev_note")
+
+    def __init__(self, cur, parent=None):
+        super().__init__(parent)
+        from core import wanic_drawings as D
+        self.setWindowTitle("หัวกระดาษแบบ — ผู้ลงนามและเลขทะเบียน")
+        cur = dict(cur or {})
+        f = QFormLayout(self)
+        self.rows = {}
+        for l1, l2, who in D.SIGN_ROLES:
+            key = l1 + l2
+            n = QLineEdit(str((cur.get("signers") or {}).get(key, "")))
+            n.setPlaceholderText(f"ชื่อ{who}")
+            lic = QLineEdit(str((cur.get("licences") or {}).get(key, "")))
+            lic.setPlaceholderText("เลขทะเบียน เช่น ภ-สถ. 12345 / สย. 12345")
+            row = QHBoxLayout()
+            row.addWidget(n, 3)
+            row.addWidget(lic, 2)
+            f.addRow(f"{l1}{l2}", row)
+            self.rows[key] = (n, lic)
+        self.edits = {}
+        for key, th, default in (("drawn_by", "ผู้เขียนแบบ", D.NAME),
+                                 ("owner_addr", "ที่อยู่เจ้าของอาคาร", ""),
+                                 ("office_addr", "ที่อยู่ / โทร. สำนักงาน", ""),
+                                 ("revision", "แก้ไขครั้งที่", ""),
+                                 ("rev_note", "รายการแก้ไข", "")):
+            e = QLineEdit(str(cur.get(key) or default))
+            self.edits[key] = e
+            f.addRow(th, e)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def result(self) -> dict:
+        out = {"signers": {k: n.text().strip() for k, (n, _l) in self.rows.items() if n.text().strip()},
+               "licences": {k: l_.text().strip() for k, (_n, l_) in self.rows.items() if l_.text().strip()}}
+        out.update({k: e.text().strip() for k, e in self.edits.items()})
+        return {k: v for k, v in out.items() if v not in ("", {})}
+
+
 class DrawingDialog(QDialog):
     """Project data for the title block, the sheet families, PDF / DXF."""
 
@@ -2022,7 +4880,7 @@ class DrawingDialog(QDialog):
         self.fields = {}
         for key, th, default in (
                 ("project", "ชื่อโครงการ", tk.get("project") or "บ้านพักอาศัย"),
-                ("owner", "เจ้าของ / หน่วยงาน", tk.get("owner") or ""),
+                ("owner", "เจ้าของอาคาร / หน่วยงาน", tk.get("owner") or ""),
                 ("location", "สถานที่ก่อสร้าง", tk.get("location") or (
                     "จังหวัด" + panel.data().get("province")
                     if panel.data().get("province") else "")),
@@ -2031,8 +4889,20 @@ class DrawingDialog(QDialog):
             e = QLineEdit(str(info.get(key) or default))
             self.fields[key] = e
             f.addRow(th, e)
+        # หัวกระดาษ (owner 15 Dec «Title block คุณออกแบบมาได้เลย»): signers + licence numbers, drawn by,
+        # addresses, revision — in a window of their own so this one stays short
+        self._sign = {k: info.get(k) for k in SignersDialog.KEYS if info.get(k) not in (None, "", {})}
+        self.sign_btn = QPushButton("✎ ผู้ลงนาม · เลขทะเบียน · ผู้เขียนแบบ · ที่อยู่ · แก้ไขครั้งที่…")
+        self.sign_btn.clicked.connect(self._edit_sign)
+        f.addRow("หัวกระดาษ (Title block)", self.sign_btn)
         self.setback = _spin(0.5, 20.0, float(info.get("setback") or 3.0), 0.5)
         f.addRow("ระยะร่นรอบอาคาร (ผังบริเวณ)", self.setback)
+        # ที่ดินตามโฉนด (owner, 1–2 Dec «ผังบริเวณ»): its own window — pegs, sides, or the deed's area
+        self._site = dict(info.get("site_lot") or {}) or None
+        self.site_btn = QPushButton()
+        self.site_btn.clicked.connect(self._edit_site)
+        self._site_label()
+        f.addRow("ที่ดินตามโฉนด (ผังบริเวณ)", self.site_btn)
         self.checks = {}
         for g, th in self.GROUPS:
             c = QCheckBox(th)
@@ -2046,9 +4916,21 @@ class DrawingDialog(QDialog):
         self.axo = QCheckBox("รูปตัดทัศนียภาพ 3 มิติ (ตัดอาคารเห็นโครงสร้างภายใน · ใช้เวลาเพิ่มเล็กน้อย)")
         self.axo.setChecked(True)
         f.addRow(self.axo)
+        self.simple_sec = QCheckBox("รูปตัดสถาปัตย์แบบเรียบง่าย (หลังคาไม่แสดงโครง · «โครงหลังคา ดูแบบวิศวกรรมโครงสร้าง»)")
+        self.simple_sec.setChecked(True)
+        f.addRow(self.simple_sec)
         self.pic3d = QCheckBox("ภาพทัศนียภาพ 3 มิติประกอบแผ่นอื่น ๆ (วางมุมที่ว่างของแผ่น)")
         self.pic3d.setChecked(self.with_3d)
         f.addRow(self.pic3d)
+        # อาคารแยก (owner, 27 Nov): «ชุดแบบแปลน PDF/DXF แยกตามอาคาร»
+        self.n_bldg = len(B.buildings(panel.data()))
+        if self.n_bldg > 1:
+            self.bldg_box = QComboBox()
+            self.bldg_box.addItem(f"แยกชุดละอาคาร — ทุกอาคาร ({self.n_bldg} ชุด)", "each")
+            self.bldg_box.addItem("รวมทุกอาคารเป็นชุดเดียว", "all")
+            for k in range(self.n_bldg):
+                self.bldg_box.addItem(f"อาคาร {k + 1} เท่านั้น", k)
+            f.addRow(f"แปลนมีอาคารแยก {self.n_bldg} อาคาร", self.bldg_box)
         self.pdf = QCheckBox("PDF (พิมพ์ A3)")
         self.pdf.setChecked(True)
         self.dxf = QCheckBox("DXF (เปิดใน WANICNSURVEY CAD / AutoCAD — ทุกแผ่นเรียงกัน)")
@@ -2117,12 +4999,38 @@ class DrawingDialog(QDialog):
         img.save(buf, "PNG")
         return bytes(ba)
 
+    def _site_label(self):
+        from core import wanic_site as SI
+        st = self._site or {}
+        if st.get("pts") and len(st["pts"]) >= 3:
+            r_, g_, w_ = SI.rai_ngan_wa(abs(SI.area([tuple(q) for q in st["pts"]])))
+            txt = f"✎ {len(st['pts'])} หมุด · {r_}-{g_}-{w_:.1f} ไร่-งาน-ตร.ว." + \
+                (f" · โฉนด {st['deed_no']}" if st.get("deed_no") else "")
+        else:
+            txt = "✎ กำหนดที่ดิน… (ยังไม่กำหนด = แปลงสมมติรอบอาคาร)"
+        self.site_btn.setText(txt)
+
+    def _edit_site(self):
+        dlg = SiteLotDialog(self.panel, self._site or {}, self)
+        if dlg.exec() == QDialog.Accepted:
+            self._site = dlg.result_lot()
+            self._site_label()
+
+    def _edit_sign(self):
+        dlg = SignersDialog(self._sign, self)
+        if dlg.exec() == QDialog.Accepted:
+            self._sign = dlg.result()
+
     def info(self) -> dict:
         i = {k: e.text().strip() for k, e in self.fields.items()}
+        i.update(self._sign or {})
         i["setback"] = self.setback.value()
+        i["takeoff_pages"] = bool(getattr(self.panel, "_takeoff_pages", False))
+        i["site_lot"] = self._site or None
         i["groups"] = [g for g, c in self.checks.items() if c.isChecked()]
         i["boq_prices"] = self.prices.isChecked()
         i["axo_sections"] = self.axo.isChecked() if hasattr(self, "axo") else True
+        i["simple_sections"] = self.simple_sec.isChecked() if hasattr(self, "simple_sec") else True
         st = self.panel.takeoff_data().get("settings") or {}
         i["preparer"] = st.get("preparer") or "นายเวนิช ธัมมะวงษ์"
         i["preparer_role"] = st.get("preparer_role") or "วิศวกรสำรวจ"
@@ -2151,13 +5059,46 @@ class DrawingDialog(QDialog):
             small = self._model_picture(1200, 672)
             if small:
                 info["plan_picture"] = small
-        sheets = D.build_set(self.panel.data(), info, info["groups"])
-        if not sheets:
+        # which jobs: the whole plan, or every building / one building alone
+        how = self.bldg_box.currentData() if getattr(self, "n_bldg", 1) > 1 else "all"
+        whole = self.panel.data()
+        if how == "all":
+            jobs = [("", None)]
+        elif how == "each":
+            jobs = [(f"_อาคาร{k + 1}", k) for k in range(self.n_bldg)]
+        else:
+            jobs = [(f"_อาคาร{int(how) + 1}", int(how))]
+        if "BOQ" in info["groups"]:                    # ห้ามส่งออก ปร. จนราคาครบ
+            from core import wanic_quantities as Q
+            pd_ = self.panel.data()
+            res_ = Q.priced(pd_)
+            left = len(Q.missing_lines(res_))
+            if not pd_.get("province") or left:
+                info["groups"] = tuple(g for g in info["groups"] if g != "BOQ")
+                QMessageBox.information(
+                    self, TITLE, ("ยังไม่ได้เลือกจังหวัดที่ก่อสร้าง" if not pd_.get("province")
+                                  else f"ยังไม่มีราคา {left} รายการ") +
+                    " — แบบชุดนี้จะไม่รวมแผ่น BOQ (ปร.) จนกว่าราคาจะครบ: เปิด «📊 BOQ ตามหลักเกณฑ์ 2569…» "
+                    "เลือกจังหวัดและกรอกราคาในแถวสีส้มให้ครบก่อน")
+        # the owner (25 พ.ย. 69): a changed model is calculated again, every item, before its drawings
+        note = self.panel.calc_note() if hasattr(self.panel, "calc_note") else ""
+        whole = self.panel.data()
+        sets = []
+        for suffix, k in jobs:
+            dk = whole if k is None else B.building_data(whole, k)
+            info_k = dict(info)
+            if k is not None:
+                info_k["project"] = f"{info.get('project') or ''} — อาคาร {k + 1}".strip(" —")
+            sh_k = D.build_set(dk, info_k, info["groups"])
+            if sh_k:
+                sets.append((suffix, sh_k))
+        if not sets:
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง")
             return []
-        name = (info.get("project") or "แบบก่อสร้าง").replace(" ", "_")
+        sheets = [s_ for _sfx, sh_k in sets for s_ in sh_k]
+        name = B.file_stem(whole, info.get("project") or "แบบก่อสร้าง")
         path, _f = QFileDialog.getSaveFileName(
-            self, "บันทึกแบบก่อสร้าง", f"{name}_แบบ2D.pdf",
+            self, "บันทึกแบบก่อสร้าง", f"{name}.pdf",
             "PDF (*.pdf);;DXF (*.dxf)")
         if not path:
             return []
@@ -2165,13 +5106,14 @@ class DrawingDialog(QDialog):
         if self.with_3d:
             stem += "_3D"
         self.saved = []
-        if self.pdf.isChecked():
-            render_pdf(sheets, stem + ".pdf")
-            self.saved.append(stem + ".pdf")
-        if self.dxf.isChecked():
-            with open(stem + ".dxf", "wb") as fh:
-                fh.write(D.dxf_bytes(sheets))
-            self.saved.append(stem + ".dxf")
+        for suffix, sh_k in sets:
+            if self.pdf.isChecked():
+                render_pdf(sh_k, stem + suffix + ".pdf")
+                self.saved.append(stem + suffix + ".pdf")
+            if self.dxf.isChecked():
+                with open(stem + suffix + ".dxf", "wb") as fh:
+                    fh.write(D.dxf_bytes(sh_k))
+                self.saved.append(stem + suffix + ".dxf")
         groups = ", ".join(
             f"{'ปร.1' if g == 'BOQ' else g} "
             f"{sum(1 for s in sheets if s.group == g)} แผ่น"
@@ -2179,7 +5121,7 @@ class DrawingDialog(QDialog):
         self.panel.status.setText(f"ส่งออกแบบ {len(sheets)} แผ่น ({groups})")
         QMessageBox.information(
             self, TITLE, f"ส่งออกแบบก่อสร้าง {len(sheets)} แผ่น ({groups})\n" +
-            "\n".join(self.saved))
+            "\n".join(self.saved) + note)
         return self.saved
 
 
@@ -2217,7 +5159,9 @@ class BuildingPanel(QWidget):
                 ("＋ ชั้นใหม่", "เพิ่มชั้นใหม่ด้านบน (ว่าง)", self.add_floor),
                 ("⧉ คัดลอกชั้นนี้ขึ้นไป", "สร้างชั้นใหม่ด้านบนที่มีห้องเหมือนชั้นนี้",
                  self.copy_floor),
-                ("✕ ลบชั้น", "ลบชั้นที่เลือก", self.delete_floor)):
+                ("✕ ลบชั้น", "ลบชั้นที่เลือก", self.delete_floor),
+                ("🪜 บันไดอัตโนมัติ…", "เลือกตำแหน่งบันได (กลาง/ซ้าย/ขวา × หน้า/หลัง) — โปรแกรมออกแบบจำนวนขั้น "
+                 "ลูกตั้ง ลูกนอน ชานพัก ตามกฎกระทรวง 55 แล้ววางทุกชั้น", self.auto_stairs)):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: _safe(self, f))
@@ -2255,9 +5199,25 @@ class BuildingPanel(QWidget):
                       "ดับเบิลคลิก = แก้ขนาด · R = หมุน · Delete = ลบ · "
                       "ดับเบิลคลิกขวา/Esc = ยกเลิกคำสั่ง · ล้อเมาส์ = ซูม · "
                       "ปุ่มกลาง = เลื่อน")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: palette(mid);")
-        lay.addWidget(hint)
+        # the keys and mouse, on request: the panel stays short (no scrolling)
+        help_btn = QPushButton("❓ วิธีใช้ผัง (เมาส์ · คีย์ลัด)")
+        help_btn.setToolTip(hint.text().replace(" · ", "\n"))
+        help_btn.clicked.connect(lambda _=False, t=hint.text(): QMessageBox.information(
+            self, TITLE, "• " + t.replace(" · ", "\n• ")))
+        hint.deleteLater()
+        rp.addWidget(help_btn, 3, 0, 1, 4)
+        # พาเลตห้อง: one click picks the type and its size, the next click on the plan places it, furnished
+        pal = QGridLayout()
+        pal.setSpacing(3)
+        for i, (nm, icon, sz) in enumerate(B.ROOM_PALETTE):
+            b = QPushButton(f"{icon} {nm}")
+            b.setToolTip(f"เลือก «{nm}» {sz[0]:g}×{sz[1]:g} ม. แล้วคลิกบนผังเพื่อวาง — พร้อมเครื่องเรือน/สุขภัณฑ์")
+            b.clicked.connect(lambda _=False, n_=nm, z_=sz: _safe(self, lambda: self.pick_room_type(n_, z_)))
+            pal.addWidget(b, i // 3, i % 3)
+        rp.addLayout(pal, 4, 0, 1, 4)
+        self.auto_furnish = QCheckBox("วางเครื่องเรือน/สุขภัณฑ์ในห้องที่วางอัตโนมัติ")
+        self.auto_furnish.setChecked(True)
+        rp.addWidget(self.auto_furnish, 5, 0, 1, 4)
 
         tl = QHBoxLayout()
         tl.addWidget(QLabel("เครื่องมือ"))
@@ -2268,7 +5228,8 @@ class BuildingPanel(QWidget):
                      ("door", "🚪 ประตู (คลิกที่แนวผนัง)"),
                      ("window", "🪟 หน้าต่าง (คลิกที่แนวผนัง)"),
                      ("stair", "🪜 บันได (คลิกวาง · ลากย้าย · R หมุน)"),
-                     ("fixture", "🚽 สุขภัณฑ์ (คลิกวาง · ลากย้าย · R หมุน)")):
+                     ("fixture", "🚽 สุขภัณฑ์ (คลิกวาง · ลากย้าย · R หมุน)"),
+                     ("freebeam", "➖ เส้นคานอิสระ (คานซอย ริมถึงริม · คานยื่น ระบุความยาว)")):
             self.tool_box.addItem(v, k)
         tl.addWidget(self.tool_box, 1)
         lay.addLayout(tl)
@@ -2300,8 +5261,9 @@ class BuildingPanel(QWidget):
         self.op_swing = QComboBox()
         self.op_swing.addItem("เปิดเข้าใน", "in")
         self.op_swing.addItem("เปิดออกนอก", "out")
-        self.op_swing.setToolTip("ทิศทางการเปิดบานประตู (ผนังภายนอก: เข้าใน = เข้าอาคาร · "
-                                 "ผนังภายใน: เข้าใน = เข้าห้องที่คลิก)")
+        self.op_swing.setToolTip("ทิศทางการเปิดบานประตู/หน้าต่าง (ผนังภายนอก: เข้าใน = เข้าอาคาร · "
+                                 "ผนังภายใน: เข้าใน = เข้าห้องที่คลิก) — ในผังเส้นโค้งอยู่ฝั่งที่บานเปิดไป "
+                                 "และมีคำว่า «เปิดเข้า/เปิดออก» · หน้าต่างบานเปิดปกติเปิดออกนอก")
         self.op_hinge = QComboBox()
         self.op_hinge.addItem("บานพับซ้าย", "left")
         self.op_hinge.addItem("บานพับขวา", "right")
@@ -2330,7 +5292,7 @@ class BuildingPanel(QWidget):
         for code, spec in CAT.DECOR.items():
             self.fx_type.addItem(f"{code} — {spec[0]}", code)
         fg.addWidget(self.fx_type, 1)
-        bset = QPushButton("🛁 ชุดห้องน้ำ/ครัวมาตรฐาน")
+        bset = QPushButton("🛁 ชุดห้องน้ำ/ห้องนอน/ครัวมาตรฐาน")
         bset.setToolTip("วางสุขภัณฑ์ชุดมาตรฐานในห้องน้ำ (และซิงค์ในห้องครัว) ทุกห้องของชั้นนี้"
                         "ที่ยังไม่มี — ห้องที่เลือกอยู่จะถูกใส่ก่อน")
         bset.clicked.connect(lambda _=False: _safe(self, self.fill_standard_sets))
@@ -2342,6 +5304,11 @@ class BuildingPanel(QWidget):
                        "ต้นไม้ประดับ — แทนที่ของเดิมในห้องน้ำ")
         bre.clicked.connect(lambda _=False: _safe(self, lambda: self.fill_standard_sets(True)))
         fg.addWidget(bre)
+        bpic = QPushButton("🖼 ภาพ 3 มิติห้องน้ำ/ห้องนอน…")
+        bpic.setToolTip("ภาพมุมสูงแบบตัดหลังคาและฝ้าออก ของทุกห้องน้ำ ห้องนอน ห้องครัวในชั้นนี้ — "
+                        "เห็นตำแหน่งสุขภัณฑ์ เฟอร์นิเจอร์ และเครื่องใช้ไฟฟ้า (บันทึกเป็นภาพได้)")
+        bpic.clicked.connect(lambda _=False: _safe(self, self.room_pictures))
+        fg.addWidget(bpic)
         lay.addWidget(self.fx_row)
         self.tool_box.currentIndexChanged.connect(lambda _i: self._tool_changed())
         self.canvas = PlanCanvas(self)
@@ -2357,72 +5324,87 @@ class BuildingPanel(QWidget):
         self.foot_chk.setChecked(True)
         self.foot_chk.toggled.connect(lambda _v: self.canvas.update())
         cb.addWidget(self.foot_chk)
+        # เส้นคานอิสระ (owner, 1 Dec — the space beside «แสดงฐานราก»): sub-beams edge to edge in a
+        # room, cantilevers out of it — snapped, no footing, calculated and billed
+        fb_btn = QPushButton("➖ เส้นคานอิสระ")
+        fb_btn.setToolTip("คลิกจุดเริ่ม-จุดปลาย: ในห้อง = คานซอยริมถึงริม · ออกนอกห้อง = คานยื่น (ระบุความยาว "
+                          "และคานที่ยื่นออกไป) · สแนปเส้นห้อง/กริด ไม่มีฐานราก · คำนวณโครงสร้างและ BOQ")
+        fb_btn.clicked.connect(lambda _=False: self.set_tool("freebeam"))
+        cb.addWidget(fb_btn)
         cb.addStretch(1)
         lay.addLayout(cb)
 
-        # Build buttons.
+        # Build buttons — one per job; the less used ones on its ▾ menu.
         bb = QGridLayout()
 
-        def btn(text, tip, fn, r, c, color):
+        def btn(text, tip, fn, r, c, color, menu=None, span=1):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.setStyleSheet(f"QPushButton{{background:{color};color:white;"
                             "font-weight:bold;padding:6px;border-radius:6px}}")
-            b.clicked.connect(lambda _=False: _safe(self, fn))
-            bb.addWidget(b, r, c)
-        btn("🏗 สร้าง/อัปเดตโครงสร้าง", "ฐานราก ตอม่อ เสา คาน พื้น ผนัง ทุกชั้น",
-            lambda: self.build(("structure",)), 0, 0, "#2E7D4F")
-        btn("🏠 สร้าง/อัปเดตหลังคา", "โครงหลังคาเหล็กและแผ่นหลังคา",
-            lambda: self.build(("roof",)), 0, 1, "#C46420")
-        btn("🙈 ซ่อนวัตถุที่เลือก",
-            "เลือกวัตถุในโมเดลก่อน แล้วกดปุ่มนี้ — วัตถุที่เลือกจะหายไป "
-            "(ไม่ได้ลบ กด «แสดงวัตถุที่ซ่อนกลับคืน» เพื่อให้กลับมาที่เดิม)",
-            self.hide_selected, 1, 0, "#1F7A8C")
-        btn("👁 แสดงวัตถุที่ซ่อนกลับคืน",
-            "ทุกวัตถุที่ซ่อนไว้กลับมาที่เดิม (รวมชิ้นที่ซ้อนอยู่ในกลุ่ม) "
-            "เปิดทุกเลเยอร์ และออกจากมุมมองเฉพาะโครงสร้าง",
-            self.show_everything, 1, 1, "#2E6E7E")
-        # Model opacity 0–100 % (ความโปร่งใส): see the frame through walls
-        # and roof without hiding anything
-        ob = QWidget()
-        ol = QHBoxLayout(ob)
-        ol.setContentsMargins(4, 0, 4, 0)
-        ol.addWidget(QLabel("🪟 กระจก/โปร่งใส"))
-        self.opacity_slider = QSlider(Qt.Horizontal)
-        self.opacity_slider.setRange(0, 100)
-        self.opacity_slider.setSingleStep(5)
-        self.opacity_slider.setPageStep(10)
-        self.opacity_slider.setValue(0)
-        self.opacity_slider.setToolTip(
-            "เลื่อนความโปร่งใสของวัตถุในโมเดล 0–100 % ผิวเป็นสีกระจกใส (0 = ทึบปกติ, 100 = กระจกใสที่สุด) "
-            "— ไม่ได้แก้ไขวัตถุ แค่การแสดงผล")
-        self.opacity_label = QLabel("0 %")
-        self.opacity_label.setMinimumWidth(42)
-        self.opacity_slider.valueChanged.connect(
-            lambda v: _safe(self, lambda: self.set_transparency(v)))
-        ol.addWidget(self.opacity_slider, 1)
-        ol.addWidget(self.opacity_label)
-        bb.addWidget(ob, 2, 0, 1, 2)
-        btn("✅ สร้างทั้งหมด", "โครงสร้าง + หลังคา",
-            lambda: self.build(("structure", "roof")), 3, 0, "#0F2A44")
+            if menu:
+                m = QMenu(b)
+                for label, f in menu:
+                    m.addAction(label, lambda f=f: _safe(self, f))
+                b.setMenu(m)                          # a click opens the menu
+            else:
+                b.clicked.connect(lambda _=False: _safe(self, fn))
+            bb.addWidget(b, r, c, 1, span)
+            return b
+        self.build_btn = btn("✅ สร้าง/อัปเดตโมเดล", "ฐานราก ตอม่อ เสา คาน พื้น ผนัง ทุกชั้น + หลังคา "
+                             "— เฉพาะโครงสร้าง / เฉพาะหลังคา: คลิกขวาที่ปุ่มนี้",
+                             lambda: self.build(("structure", "roof")), 0, 0, "#2E7D4F")
+        self.build_btn.setContextMenuPolicy(Qt.CustomContextMenu)
+
+        def _build_menu(at):
+            m = QMenu(self.build_btn)
+            m.addAction("🏗 เฉพาะโครงสร้าง", lambda: _safe(self, lambda: self.build(("structure",))))
+            m.addAction("🏠 เฉพาะหลังคา", lambda: _safe(self, lambda: self.build(("roof",))))
+            m.exec(self.build_btn.mapToGlobal(at))
+        self.build_btn.customContextMenuRequested.connect(_build_menu)
+        # owner, 2 Dec: «สร้าง/อัปเดตโมเดล … ให้สร้างเฉพาะโมเดลที่สร้างขึ้นมาใหม่ เพื่อให้การรันเร็วขึ้น»
+        self.update_btn = btn("⚡ อัปเดตเฉพาะส่วนที่เปลี่ยน",
+                              "หลังจากสร้างโมเดลแล้ว: คงชิ้นที่ไม่เปลี่ยนไว้ในโมเดล ลบเฉพาะชิ้นที่เปลี่ยน/หายไป "
+                              "และสร้างเฉพาะชิ้นใหม่ — เร็วกว่าสร้างใหม่ทั้งหลัง",
+                              lambda: self.build(("structure", "roof"), incremental=True), 1, 0, "#3E8E5F")
+        btn("▦ สร้างผังจากกริด…", "กำหนดระยะแกน 1-2-3 / A-B-C และจำนวนชั้น — ห้องทุกช่อง เสาทุกจุดตัด "
+            "คานตามแนวกริด (เหมือนปุ่ม «โหมดกริด» ในแท็บ คสล.)", self.open_grid, 0, 1, "#2E6E7E")
+        # นำเข้าแบบแปลน PDF (owner, 3 Dec «เมื่อนำเข้าแล้วให้สร้างเป็นโมเดล 3D … แยกเป็นชั้น ๆ»)
+        btn("📄 นำเข้าแบบแปลน PDF / DXF / DWG…", "อ่านแบบแปลนพื้นจากไฟล์ PDF หรือไฟล์ CAD (DXF / DWG — แยกแปลนแต่ละชุดใน "
+            "Model space ให้เอง มาตราส่วนตามหน่วยของไฟล์) เป็นห้อง ประตู หน้าต่าง "
+            "แยกชั้นตามชื่อแปลน «ชั้น 1, ชั้น 2 …» แล้วสร้างโมเดล 3 มิติ — คำนวณโครงสร้าง BOQ แบบก่อสร้างต่อได้ทุกอย่าง",
+            self.open_pdf_plan, 1, 1, "#4A5A8A")
         btn("📊 BOQ ตามหลักเกณฑ์ 2569…",
             "ถอดปริมาณตามหลักเกณฑ์กรมบัญชีกลาง (เผื่อตามมาตรฐาน ค่าแรง ว480) "
-            "แล้วส่งเข้า ปร.1–ปร.4", self.open_boq, 3, 1, "#7B3FA0")
-        btn("📐 ส่งออกแบบ 2D (A · S · SN · EE · M)…",
-            "แบบก่อสร้างครบชุดจากโมเดล: แปลน รูปด้าน รูปตัด ตาราง โครงสร้าง "
-            "สุขาภิบาล ไฟฟ้า เครื่องกล — กระดาษ A3 พร้อมตารางชื่อแบบ (PDF / DXF)",
-            self.open_drawings, 4, 0, "#8A5A00")
-        btn("✂ รูปตัดอาคาร (แนว X / แนว Y)…",
-            "รูปตัดอาคารชั้นละ 1 ชุด (2 รูป แนว X และแนว Y — รูปแรกตัดผ่านห้องน้ำ) "
-            "แสดงฐานราก คาน พื้น ผนังตัด ฝ้า โครงหลังคา ระดับ และเส้นบอกระยะ — PDF / DXF",
-            self.export_sections, 5, 0, "#5B6B78")
-        btn("🖼 ส่งออก PDF แบบ 2D + ภาพ 3D…",
-            "แบบก่อสร้างชุดเดียวกับ «ส่งออกแบบ 2D» เป็น PDF: แปลน รูปด้าน รูปตัด "
-            "แต่ละแผ่นมีแบบ 2 มิติทางซ้าย และภาพ 3 มิติ (ตัดที่ระดับ/ตัดตามแนว) "
-            "พร้อมเส้นระยะทางขวา", self.open_drawings_3d, 5, 1, "#2E7D5B")
-        btn("💰 รายการราคาผูกชิ้นส่วนโมเดล",
-            "เพิ่มรายการราคา (ราคาเริ่ม 0) ผูกตามชื่อชิ้นส่วน ในแท็บ ถอดปริมาณ "
-            "(วัดจากโมเดล 3D)", self.send_rates, 4, 1, "#3B6FB6")
+            "แล้วส่งเข้า ปร.1–ปร.4 · ประมาณราคาเอกชน 8 หมวด อยู่ในหน้าต่างนี้", None, 2, 0, "#7B3FA0",
+            menu=(("📊 BOQ ตามหลักเกณฑ์ 2569 (ปร.1–ปร.4 · ราคาเอกชน 8 หมวด)…", self.open_boq),
+                  ("🔌 งานระบบรายห้อง (ไฟฟ้า แอร์ น้ำอุ่น ขนาดสาย)…", self.open_mep),
+                  ("💰 ผูกรายการราคากับชิ้นส่วนโมเดล (แท็บ ถอดปริมาณ)", self.send_rates)))
+        btn("📐 ส่งออกแบบ…",
+            "แบบก่อสร้างจากโมเดล กระดาษ A3 พร้อมตารางชื่อแบบ (PDF / DXF)", None, 2, 1, "#8A5A00",
+            menu=(("📐 แบบก่อสร้างครบชุด 2D (A · S · SN · EE · M)…", self.open_drawings),
+                  ("🧾 แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ…", self.open_drawings_takeoff),
+                  ("✂ รูปตัดอาคาร (แนว X / แนว Y)…", self.export_sections),
+                  ("🧮 ส่งออกโครงอาคารเป็น STAAD.Pro (.std)…", self.export_staad),
+                  ("🖼 PDF แบบ 2D + ภาพ 3D…", self.open_drawings_3d)))
+        # แสดงอาคาร 4D (owner, 3 Dec «เพิ่มอีก 1 ปุ่ม … แสดงอาคารที่สร้างให้โมเดลในรูป 4D สวยๆ อลังการ»)
+        b4 = btn("🎬 แสดงอาคาร 4D (แผนงาน)",
+                 "เล่นการก่อสร้างอาคารที่สร้างไว้ทีละขั้นตามแผนงาน CPM จาก BOQ: เข็ม ฐานราก ตอม่อ คานคอดิน "
+                 "เสา คาน พื้น ทีละชั้น → โครงหลังคา มุงหลังคา → ก่อผนัง ฉาบ → งานระบบ ประตูหน้าต่าง ฝ้า ทาสี "
+                 "งานภายนอก — แสดงวันที่ งานที่ทำ ความก้าวหน้า มูลค่างานสะสม กล้องหมุนรอบอาคาร",
+                 self.show_4d, 3, 0, "#C2410C")
+        b4.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #B91C1C,"
+                         "stop:0.5 #EA580C,stop:1 #D97706);color:white;font-weight:bold;font-size:13px;"
+                         "padding:8px;border-radius:7px}QPushButton:hover{background:#F97316}")
+        # ลำดับขั้นตอนการก่อสร้าง (owner, 3 Dec «การสร้าง ให้สร้างจากเสาเข็มถึงหลังคา»)
+        bs = btn("🏗 ก่อสร้างทีละขั้น (เสาเข็ม → หลังคา)",
+                 "สร้างโมเดลขึ้นทีละขั้นตามลำดับการก่อสร้าง จากล่างขึ้นบน ทีละชั้น: ปักผัง → เสาเข็ม → ฐานราก "
+                 "→ ตอม่อ → คานคอดิน → พื้นชั้นล่าง → เสา คาน พื้น ชั้น 1, 2, … → คานรับหลังคา → โครงหลังคา "
+                 "→ มุงหลังคา → ก่อผนัง ฉาบ ทีละชั้น → งานระบบ ประตูหน้าต่าง ฝ้า พื้น ทาสี งานภายนอก",
+                 self.show_sequence, 3, 1, "#0F766E")
+        bs.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #115E59,"
+                         "stop:0.5 #0D9488,stop:1 #0891B2);color:white;font-weight:bold;font-size:13px;"
+                         "padding:8px;border-radius:7px}QPushButton:hover{background:#14B8A6}")
         lay.addLayout(bb)
         # The structure on its own, coloured by kind (as engineers check a
         # frame), and the standard looks at it: 3D, plan, four elevations.
@@ -2437,7 +5419,24 @@ class BuildingPanel(QWidget):
             "— กดอีกครั้งเพื่อกลับเป็นปกติ")
         self.frame_btn.toggled.connect(
             lambda on: _safe(self, lambda: self.frame_view(on)))
-        vl.addWidget(self.frame_btn, 0, 0, 1, 4)
+        vl.addWidget(self.frame_btn, 0, 0, 1, 2)
+        # แสดงเหล็กเสริม (owner, 27 Nov): the concrete see-through, the bars of the marks inside
+        self.rebar_btn = QPushButton("🔩 แสดงเหล็กเสริม")
+        self.rebar_btn.setCheckable(True)
+        self.rebar_btn.setToolTip(
+            "คอนกรีตโปร่งแสง เห็นเหล็กเสริมด้านใน — เสา ตอม่อ (เหล็กยืน + เหล็กปลอก) · คาน (เหล็กบน-ล่าง + ปลอก "
+            "ช่วง 2h ถี่) · ฐานราก (ตะแกรง 2 ทาง) · พื้น — ตามเบอร์ในรายการคำนวณ · กดอีกครั้งเพื่อซ่อน")
+        self.rebar_btn.toggled.connect(
+            lambda on: _safe(self, lambda: self.rebar_view(on)))
+        vl.addWidget(self.rebar_btn, 0, 2, 1, 2)
+        # แสดงไม้แบบ (owner, 3 Dec «ผมต้องการเลเยอร์มีไม้แบบแสดงด้วย»): the forms on the layer «ไม้แบบ»
+        self.form_btn = QPushButton("🪵 แสดงไม้แบบ")
+        self.form_btn.setCheckable(True)
+        self.form_btn.setToolTip(
+            "ไม้แบบหล่อคอนกรีตรอบฐานราก ตอม่อ เสา คาน และท้องพื้น — ไม้อัดดำ 20 มม. ไม้คร่าว 1½\"×3\" @0.50 ม. "
+            "ไม้ค้ำยัน 1.5 ต้น/ม. ท้องคาน · 1.5 ต้น/ตร.ม. ท้องพื้น · พื้นที่ตรงกับ BOQ (หลักเกณฑ์ราคากลาง 2569 ข้อ 3.1)")
+        self.form_btn.toggled.connect(lambda on: _safe(self, lambda: self.formwork_view(on)))
+        vl.addWidget(self.form_btn, 3, 0, 1, 4)
         for i, (key, text) in enumerate((("iso", "3D"), ("top", "2D (บน)"),
                                          ("front", "รูปด้านหน้า"),
                                          ("back", "รูปด้านหลัง"),
@@ -2447,13 +5446,256 @@ class BuildingPanel(QWidget):
             b.setToolTip("มุมมองมาตรฐาน — รูปด้านเป็นภาพขนาน (ไม่มีทัศนมิติ)")
             b.clicked.connect(lambda _=False, k=key: _safe(self, lambda: self.look(k)))
             vl.addWidget(b, 1 + i // 3, i % 3)
+        # see through the walls and roof (0–100 %), and everything back —
+        # hiding one object is Edit ▸ Hide of the program itself
+        ol = QHBoxLayout()
+        ol.setContentsMargins(0, 0, 0, 0)
+        # โปร่งใส (owner, 8 Dec «แก้ไขความโปร่งใส ให้เป็นแบบใส่เครื่องหมายถูก»): a tick box — ticked, the whole
+        # model clear like the concrete of «แสดงเหล็กเสริม» (the bars inside seen), the slider fine-tunes it
+        self.opacity_chk = QCheckBox("🪟 โปร่งใส")
+        self.opacity_chk.setToolTip("ติ๊กเพื่อให้ทั้งโมเดลโปร่งใส เห็นเหล็กเสริมและชิ้นส่วนด้านใน "
+                                    "(เหมือนคอนกรีตในโหมดแสดงเหล็กเสริม) · ติ๊กออกเพื่อกลับเป็นทึบ · "
+                                    "เลื่อนแถบเพื่อปรับความใส")
+        self.opacity_chk.toggled.connect(lambda on: _safe(self, lambda: self.transparent(on)))
+        ol.addWidget(self.opacity_chk)
+        self.opacity_slider = QSlider(Qt.Horizontal)
+        self.opacity_slider.setRange(0, 100)
+        self.opacity_slider.setSingleStep(5)
+        self.opacity_slider.setPageStep(10)
+        self.opacity_slider.setValue(0)
+        self.opacity_slider.setToolTip(
+            "เลื่อนความโปร่งใสของวัตถุในโมเดล 0–100 % ผิวเป็นสีกระจกใส (0 = ทึบปกติ, 100 = กระจกใสที่สุด) "
+            "— ไม่ได้แก้ไขวัตถุ แค่การแสดงผล")
+        self.opacity_label = QLabel("0 %")
+        self.opacity_label.setMinimumWidth(42)
+        self.opacity_slider.valueChanged.connect(
+            lambda v: _safe(self, lambda: self.set_transparency(v)))
+        ol.addWidget(self.opacity_slider, 1)
+        ol.addWidget(self.opacity_label)
+        show_all = QPushButton("👁 แสดงทั้งหมด")
+        show_all.setToolTip("ทุกวัตถุที่ซ่อนไว้กลับมาที่เดิม (รวมชิ้นที่ซ้อนอยู่ในกลุ่ม) เปิดทุกเลเยอร์ "
+                            "ความโปร่งใสกลับเป็น 0 และออกจากมุมมองเฉพาะโครงสร้าง · "
+                            "ซ่อนวัตถุที่เลือก: เมนู Edit ▸ Hide")
+        show_all.clicked.connect(lambda _=False: _safe(self, self.show_everything))
+        ol.addWidget(show_all)
+        vl.addLayout(ol, 4, 0, 1, 4)
+        toggles = QPushButton("☑ เปิด-ปิดโครงสร้างทีละรายการ…")
+        toggles.setToolTip("รายการทุกชนิดในโมเดลแยกตามชั้น (เสาเข็ม ฐานราก ตอม่อ คานคอดิน เสาชั้น 1 … ผนัง "
+                           "อะเส จันทัน อกไก่ แป วัสดุมุง …) ติ๊กเพื่อแสดง/ซ่อน — ตรวจทีละรายการได้ง่าย")
+        toggles.clicked.connect(lambda _=False: _safe(self, self.open_toggles))
+        vl.addWidget(toggles, 5, 0, 1, 4)
         lay.addWidget(vb)
         rm = QPushButton("ลบสิ่งที่สร้างโดย ออกแบบอาคาร")
         rm.clicked.connect(lambda _=False: _safe(self, self.remove_built))
         lay.addWidget(rm)
+        # สร้างเพิ่มเติม (owner, 30 Nov): what the generator did not make, added by hand — in the
+        # calculation, the BOQ (marked «สร้างเพิ่มเติม») and the model
+        addrow = QWidget()
+        ah = QHBoxLayout(addrow)
+        ah.setContentsMargins(0, 0, 0, 0)
+        ah.addWidget(QLabel("สร้างเพิ่มเติม:"))
+        for text, kind in (("➕ ผนัง", "wall"), ("➕ คาน", "beam"), ("➕ เสา", "column"),
+                           ("➕ หลังคา", "roof"), ("➕ ฐานราก", "footing")):
+            b_ = QPushButton(text)
+            b_.setToolTip("เพิ่มชิ้นส่วนนอกเหนือจากที่โปรแกรมสร้าง — นำไปคำนวณโครงสร้าง คิดค่าวัสดุและค่าแรง "
+                          "และหมายเหตุ «สร้างเพิ่มเติม» ใน BOQ")
+            b_.clicked.connect(lambda _=False, k=kind: _safe(self, lambda: self.add_extra(k)))
+            ah.addWidget(b_)
+        lay.addWidget(addrow)
         self.status = QLabel()
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
+        # the owner (25 พ.ย. 69): a changed model is calculated again, every item
+        self.stale_row = QWidget()
+        sr = QHBoxLayout(self.stale_row)
+        sr.setContentsMargins(0, 0, 0, 0)
+        self.stale_lbl = QLabel()
+        self.stale_lbl.setWordWrap(True)
+        self.stale_lbl.setStyleSheet("background:#FEF3C7; color:#92400E; border-radius:6px; padding:6px;")
+        sr.addWidget(self.stale_lbl, 1)
+        b = QPushButton("🔄 คำนวณโครงสร้างใหม่ทุกรายการ")
+        b.setToolTip("ตรวจก่อนว่ามีโมเดลจริงและครบตามหลักวิศวกรรมอาคาร (ฐานราก/เสาเข็ม ตอม่อ คานคอดิน เสา คาน "
+                     "ทุกชั้น คานรับหลังคา พื้น บันได หลังคา) นับคานยื่น พื้นยื่น — ขาดอะไรโปรแกรมเติมให้ "
+                     "แล้วคำนวณทุกรายการ")
+        b.clicked.connect(lambda _=False: _safe(self, self.recalc_structure))
+        sr.addWidget(b)
+        self.stale_row.setVisible(False)
+        lay.addWidget(self.stale_row)
+
+        # สร้างบ้านจากแบบตัวอย่าง (owner, 15 Dec «1.เลือกทรงหลังคา 2.เลือกสไตล์ 3.ตัวอย่างบ้านที่จะสร้าง … กดให้
+        # สร้างขึ้นทันที») — at most 2 storeys, every room with its doors and windows, furnished and designed
+        from core import wanic_house_gallery as HG
+        hg = QGroupBox("🏡 สร้างบ้านจากแบบตัวอย่าง (ไม่เกิน 2 ชั้น)")
+        hgf = QFormLayout(hg)
+        self.hg_roof = QComboBox()
+        for k_, v_ in HG.ROOFS.items():
+            self.hg_roof.addItem(v_, k_)
+        self.hg_style = QComboBox()
+        for k_, v_ in HG.STYLES.items():
+            self.hg_style.addItem(v_["name"], k_)
+        smp = QWidget()
+        sml = QHBoxLayout(smp)
+        sml.setContentsMargins(0, 0, 0, 0)
+        # ประเภท (owner 16 Dec «เพิ่มห้องแถว 2 ห้อง 3 ห้อง 4 ห้อง …», «เปลี่ยนเป็นบ้านแถว และเพิ่มเติมบ้าน พูลวิลล่า»)
+        from core import wanic_house_catalog as HC_
+        self.hg_kind = QComboBox()
+        self.hg_kind.addItem("บ้านเดี่ยว", "house")
+        for k_, (tn_, _u) in HC_.ROW_FAMILIES.items():
+            self.hg_kind.addItem(tn_, k_)
+        for k_, (tn_, _u) in HC_.POOL_FAMILIES.items():
+            self.hg_kind.addItem(tn_, k_)
+        for k_, (tn_, _u) in HC_.WOOD_FAMILIES.items():
+            self.hg_kind.addItem(tn_, k_)
+        self.hg_kind.setToolTip("บ้านเดี่ยว 1,600 หลัง บ้านแถว 2 / 3 / 4 คูหา อย่างละ 100 แบบ หรือพูลวิลล่า 2–6 ห้องนอน "
+                                "อย่างละ 100 หลัง มีสระว่ายน้ำพร้อมอุปกรณ์ (หลายทรงหลังคา) มินิมอลขาว-ไม้ 1–5 ห้องนอน อย่างละ 50 หลัง "
+                                "— ทุกแบบไม่เกิน 2 ชั้น ช่วงคานไม่ถึง 5 ม. ไม่เป็นงานวิศวกรรมควบคุม")
+        self.hg_floors = QComboBox()
+        for t_, v_ in (("ทุกแบบ", 0), ("ชั้นเดียว", 1), ("2 ชั้น", 2)):
+            self.hg_floors.addItem(t_, v_)
+        self.hg_sample = QComboBox()
+        self._fill_house_samples()
+        pick_ = QPushButton("🖼 เลือกจากรูป…")
+        pick_.setToolTip("ดูแบบบ้าน 1,600 หลัง (8 ทรงหลังคา × ชั้นเดียว 100 + 2 ชั้น 100) เป็นรูป: ผังบริเวณคู่กับ"
+                         "ภาพ 3 มิติ แล้วคลิกเลือก")
+        pick_.clicked.connect(lambda _=False: _safe(self, self.pick_house))
+        sml.addWidget(self.hg_kind)
+        sml.addWidget(self.hg_floors)
+        sml.addWidget(self.hg_sample, 1)
+        sml.addWidget(pick_)
+        hgf.addRow("1. ทรงหลังคา", self.hg_roof)
+        # 1.1 แบบกรมโยธาธิการและผังเมือง · 1.2 อาคารราชการ (owner 16 Dec «ให้มีเฉพาะแบบอาคาร ของกรมโยธาธิการและ
+        # ผังเมืองที่แจกให้กับประชาชน ทุกแบบเข้ามาอยู่ในนี้», «เพิ่ม 1.2 อาคารราชการ …») — wanic_public_plans
+        from core import wanic_public_plans as PP_
+        self._pub_code = None
+        self.hg_pub = {}
+        for key_, groups_, first_ in (("dpt", PP_.DPT_GROUPS, "— เลือกแบบของกรมโยธาธิการและผังเมือง (103 แบบ) —"),
+                                      ("gov", PP_.GOV_GROUPS, "— เลือกอาคารราชการ —")):
+            cbx = QComboBox()
+            cbx.addItem(first_, "")
+            for g_ in groups_:
+                es_ = PP_.entries(g_)
+                if not es_:
+                    continue
+                cbx.insertSeparator(cbx.count())
+                cbx.addItem(f"【{PP_.GROUPS[g_]}】", "")
+                cbx.setItemData(cbx.count() - 1, 0, Qt.UserRole - 1)      # a heading, not a choice
+                for e_ in es_:
+                    cbx.addItem("   " + PP_.label(e_), e_["code"])
+            cbx.setMaxVisibleItems(24)
+            cbx.currentIndexChanged.connect(lambda _i, k=key_: self._house_public_changed(k))
+            self.hg_pub[key_] = cbx
+        self.hg_pub_info = QLabel()
+        self.hg_pub_info.setWordWrap(True)
+        self.hg_pub_info.setOpenExternalLinks(True)
+        self.hg_pub_info.setStyleSheet("color:#1F4E79;")
+        self.hg_pub_info.setVisible(False)
+        hgf.addRow("1.1 แบบกรมโยธาฯ", self.hg_pub["dpt"])
+        hgf.addRow("1.2 อาคารราชการ", self.hg_pub["gov"])
+        hgf.addRow("", self.hg_pub_info)
+        hgf.addRow("2. สไตล์", self.hg_style)
+        hgf.addRow("3. แบบบ้าน", smp)
+        # 4. จังหวัดที่สร้าง (owner 16 Dec «ให้นำรายการคำนวณโครงสร้างของแต่ละจังหวัดเข้ามาใช้ เพื่อความปลอดภัยของ
+        # ผู้อยู่อาศัย»): the province's wind zone (มยผ. 1311-50) and seismic area (กฎกระทรวง 2564) go into the
+        # design of the house, and its material prices into the BOQ
+        from core import wanic_province as PV_
+        pvw = QWidget()
+        pvv = QVBoxLayout(pvw)
+        pvv.setContentsMargins(0, 0, 0, 0)
+        self.hg_prov = QComboBox()
+        self.hg_prov.addItem("— เลือกจังหวัดที่สร้าง —", "")
+        for region_, names_ in PV_.REGIONS.items():
+            self.hg_prov.insertSeparator(self.hg_prov.count())
+            for name_ in names_:
+                self.hg_prov.addItem(name_, name_)
+                self.hg_prov.setItemData(self.hg_prov.count() - 1, region_, Qt.ToolTipRole)
+        self.hg_prov.setCurrentIndex(max(self.hg_prov.findData(self.data().get("province") or ""), 0))
+        self.hg_prov.setToolTip("แรงลมตามเขตลมของจังหวัด (มยผ. 1311-50) และแผ่นดินไหวตามบริเวณของจังหวัด "
+                                "(กฎกระทรวง 2564 · ประกาศ มท. 2567) ใช้ออกแบบเสา คาน ฐานราก "
+                                "· ราคาวัสดุใช้ของพาณิชย์จังหวัด")
+        self.hg_prov_info = QLabel()
+        self.hg_prov_info.setWordWrap(True)
+        self.hg_prov_info.setStyleSheet("color:#1F5E3A;")
+        pvv.addWidget(self.hg_prov)
+        pvv.addWidget(self.hg_prov_info)
+        hgf.addRow("4. จังหวัดที่สร้าง", pvw)
+        self.hg_prov.currentIndexChanged.connect(lambda _i: self._house_province_changed())
+        self._house_province_changed()
+        # ปรับเพิ่มให้พอใจ (owner, 15 Dec «ให้ผู้ใช้เลือกให้พอใจ»): the car port and the plan left for right
+        opt = QWidget()
+        opl = QHBoxLayout(opt)
+        opl.setContentsMargins(0, 0, 0, 0)
+        self.hg_car = QComboBox()
+        for t_, v_ in (("โรงจอดรถตามแบบ", None), ("ไม่มีโรงจอดรถ", ""), ("โรงจอดรถ 1 คัน", "1"),
+                       ("โรงจอดรถ 2 คัน", "2")):
+            self.hg_car.addItem(t_, v_)
+        self.hg_mirror = QCheckBox("กลับผังซ้าย–ขวา")
+        opl.addWidget(self.hg_car)
+        opl.addWidget(self.hg_mirror)
+        opl.addStretch(1)
+        hgf.addRow("ปรับเพิ่ม", opt)
+        # 5. ผังบริเวณคู่กับภาพ 3 มิติ — ดูได้ทั้ง 4 ด้าน (owner, 15 Dec «เพิ่มรูปภาพให้เห็นทั้ง 4 ด้านด้วย»)
+        pv = QWidget()
+        pvl = QHBoxLayout(pv)
+        pvl.setContentsMargins(0, 0, 0, 0)
+        self.hg_plan = QLabel()
+        self.hg_plan.setToolTip("ผังบริเวณ (ด้านหน้าอยู่ล่าง)")
+        self.hg_preview = QLabel()
+        self.hg_preview.setAlignment(Qt.AlignCenter)
+        self.hg_preview.setMinimumSize(380, 250)
+        self.hg_preview.setToolTip("ภาพ 3 มิติของบ้านที่จะสร้าง — กดปุ่มด้านล่างเพื่อดูแต่ละด้าน")
+        pvl.addWidget(self.hg_plan)
+        pvl.addWidget(self.hg_preview, 1)
+        hgf.addRow("5. ผังบริเวณ / ภาพ", pv)
+        sides = QWidget()
+        sdl = QHBoxLayout(sides)
+        sdl.setContentsMargins(0, 0, 0, 0)
+        from core import wanic_house_render as HR
+        self.hg_side_b = []
+        self._hg_side, self._hg_views, self._hg_key = 0, None, None
+        for k_, (nm_, _az) in enumerate(HR.SIDES):
+            b_ = QPushButton(nm_)
+            b_.setCheckable(True)
+            b_.setChecked(k_ == 0)
+            b_.clicked.connect(lambda _=False, k=k_: self._house_side(k))
+            sdl.addWidget(b_)
+            self.hg_side_b.append(b_)
+        self.hg_cut_bs = []                          # the cut-away pictures, ก-ก through a bathroom and ข-ข
+        for k_, (nm_, tip_) in enumerate((("✂ รูปตัด ก-ก", "ภาพ 3 มิติ ตัดผ่านห้องน้ำ เห็นห้องภายใน สุขภัณฑ์ เฟอร์นิเจอร์"),
+                                          ("✂ รูปตัด ข-ข", "ภาพ 3 มิติ ตัดอีกแนวตั้งฉากกัน ผ่านห้องนอน/ห้องใหญ่"))):
+            cb_ = QPushButton(nm_)
+            cb_.setCheckable(True)
+            cb_.setEnabled(False)
+            cb_.setToolTip(tip_ + " — กดที่ภาพเพื่อดูขยายทั้ง 2 รูป")
+            cb_.clicked.connect(lambda _=False, k=k_: _safe(self, lambda: self._house_sections(k)))
+            sdl.addWidget(cb_)
+            self.hg_cut_bs.append(cb_)
+        self.hg_cut_b = self.hg_cut_bs[0]
+        self._hg_cut, self._hg_cut_k = None, None
+        sheet_b = QPushButton("📄 แผ่นแบบ 4 ด้าน + ผัง + งบประมาณ…")
+        sheet_b.setToolTip("ภาพ 4 ด้าน ผังห้อง ขนาด ห้องนอน/ห้องน้ำ พื้นที่ และงบก่อสร้างโดยประมาณ ในแผ่นเดียว "
+                           "(บันทึกเป็นรูปได้)")
+        sheet_b.clicked.connect(lambda _=False: _safe(self, self.house_sheet))
+        sdl.addWidget(sheet_b)
+        self.hg_side_b_sheet = sheet_b
+        hgf.addRow("", sides)
+        self._hg_pending = None
+        self.hg_preview.installEventFilter(self)
+        _RenderJobs.get().done.connect(self._house_rendered)
+        go_h = QPushButton("🏗 สร้างบ้านทันที")
+        go_h.setStyleSheet("background:#2E7D4F; color:white; font-weight:bold; padding:6px;")
+        go_h.setToolTip("วางห้อง ประตู หน้าต่าง ห้องนอน ห้องน้ำ ทางเดิน บันได (บ้าน 2 ชั้น) เฟอร์นิเจอร์และสุขภัณฑ์ "
+                        "ตามแบบที่เลือก ออกแบบโครงสร้างให้ผ่าน แล้วสร้างโมเดล 3 มิติทันที — แทนผังเดิม")
+        go_h.clicked.connect(lambda _=False: _safe(self, self.build_sample_house))
+        hgf.addRow(go_h)
+        self.hg_style.currentIndexChanged.connect(lambda _i: self._house_style_changed())
+        self.hg_roof.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
+        self.hg_floors.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
+        self.hg_kind.currentIndexChanged.connect(lambda _i: self._house_kind_changed())
+        self.hg_sample.currentIndexChanged.connect(lambda _i: self._house_sample_picked())
+        self.hg_car.currentIndexChanged.connect(lambda _i: self._house_preview())
+        self.hg_mirror.toggled.connect(lambda _on: self._house_preview())
+        self._house_style_changed()
+        lay.addWidget(hg)
 
         # Settings.
         self.fields = {}
@@ -2504,10 +5746,15 @@ class BuildingPanel(QWidget):
         pl = [(v, f"{v * 100:g} ซม.") for v in B.PLASTER_T]
         combo("ext_plaster_t", "ฉาบปูนผนังภายนอก หนา", pl)
         combo("plaster_t", "ฉาบปูนผนังภายใน หนา", pl)
+        from core import wanic_arris as AR
+        combo("edge_bead", "จับเซี้ยม มุมเสา-ขอบช่องเปิด", [(k, v[0]) for k, v in AR.METHODS.items()])
+        combo("edge_mortar", "ปูนจับเซี้ยม", list(AR.MORTARS.items()))
         check("wall_flush", "ผนังภายนอกชิดผิวนอกเสา (ผนังภายในอยู่กึ่งกลางเสา)",
               "ตามแบบมาตรฐาน มยผ./วสท.: ผิวนอกผนังก่อเสมอผิวนอกเสาและคาน "
               "เพื่อให้ฉาบปูนต่อเนื่องไม่มีบ่า")
         check("plaster_3d", "สร้างผิวฉาบปูนเป็นชิ้นแยก (เลเยอร์ฉาบภายใน/ภายนอก)")
+        check("grid_3d", "แสดงเส้นกริดบนพื้นดิน (1, 2, 3 … ซ้ายไปขวา · A, B, C … หน้าไปหลัง พร้อมระยะ)",
+              "เส้นกริดเดียวกับแบบแปลน นับจากมุมหน้าซ้ายของอาคาร ช่วยให้อ่านตำแหน่งเสา/คานในโมเดลได้ง่าย")
         combo("layer_mode", "เลเยอร์อัตโนมัติ",
               [("name", "ตามชื่อชิ้นส่วน (เช่น เสา C1 20×20 ซม. · ชั้น 1 · D-3)"),
                ("type", "ตามชนิดและขนาด (เช่น เสา C1 20×20 ซม.)"),
@@ -2542,6 +5789,13 @@ class BuildingPanel(QWidget):
         sf.addRow("บัวผนัง", trim)
         combo("skirting_type", "ชนิดบัวเชิงผนัง",
               [(k, v[0]) for k, v in B.SKIRTING_TYPES.items()])
+        # บัวหลายแบบ: drag a chip onto a room in the plan (each room its own)
+        from views.tray import FlowLayout
+        chips = QWidget()
+        cl = FlowLayout(chips, spacing=3)
+        for key_, spec_ in list(B.SKIRTING_TYPES.items()) + [("none", ("ไม่มีบัว",))]:
+            cl.addWidget(_SkirtChip(key_, spec_[0].replace("บัวเชิงผนัง", "").split(" สูง")[0].strip() or spec_[0]))
+        sf.addRow("ลากไปวางในห้อง", chips)
         check("mep", "งานระบบตามห้อง: ไฟฟ้า ปรับอากาศ สุขาภิบาล ภายนอก (หมวด 1, 11–15)",
               "แอร์ในห้องนอน/ห้องนั่งเล่น (800/900 BTU ต่อ ตร.ม.) ติดใต้ฝ้า 15 ซม. · "
               "ดวงโคม 1 ชุด/9 ตร.ม. · เต้ารับ สวิตช์ ตู้ไฟ หลักดิน (วสท.) · ท่อประปา "
@@ -2558,21 +5812,14 @@ class BuildingPanel(QWidget):
         self.library = LibraryBox(self)
         lay.addWidget(self.library)
 
-        ow = QGroupBox("บันได (ค่าเริ่มต้น)")
-        sf = QFormLayout(ow)
-        num("stair_w", "บันได กว้าง", 0.0, 5.0)
-        # 0 = auto: no stairs on one storey, 1.00 m from two storeys up
-        self.fields["stair_w"].setSpecialValueText("อัตโนมัติ (1 ชั้น = 0 · 2 ชั้นขึ้นไป = 1.00 ม.)")
-        num("riser_max", "ลูกตั้งสูงไม่เกิน", 0.10, 0.25, 0.01)
-        num("going", "ลูกนอน", 0.20, 0.40, 0.01)
-        num("stair_t", "ท้องบันไดหนา", 0.08, 0.40, 0.01)
-        lay.addWidget(ow)
+        # the stairs' defaults (width, riser, going, waist) are set in «บันได คสล.…» (แท็บ คสล.)
 
         rf = QGroupBox("หลังคา")
         rff = QFormLayout(rf)
         self.roof = QComboBox()
-        for k, v in list(B.ROOF_TYPES.items()) + [("none", "ไม่สร้างหลังคา")]:
+        for k, v in list(B.ROOF_TYPES.items()) + [(B.FLAT_ROOF, B.FLAT_ROOF_NAME), ("none", "ไม่สร้างหลังคา")]:
             self.roof.addItem(v, k)
+        self.roof.currentIndexChanged.connect(lambda _i: self._nordic_defaults())
         self.roof.currentIndexChanged.connect(lambda _i: self._save_settings())
         rff.addRow("แบบหลังคา", self.roof)
         fm = QWidget()
@@ -2590,6 +5837,42 @@ class BuildingPanel(QWidget):
         self.roof_mode.currentIndexChanged.connect(
             lambda _i: self._save_settings())
         rff.addRow("รูปหลังคา", self.roof_mode)
+        # ชุดบ้านมินิมอลสำเร็จรูป (owner, 8 Dec «มินิมอลต้องเป็นแบบนี้ จัดชุดมาได้เลย» · MB D23 D24 D28 D35)
+        from core import wanic_minimal as MN
+        hs = QWidget()
+        hsl = QHBoxLayout(hs)
+        hsl.setContentsMargins(0, 0, 0, 0)
+        self.house_set = QComboBox()
+        for code_, (title_, _r, _o) in MN.SETS.items():
+            self.house_set.addItem(title_, code_)
+        go_ = QPushButton("🏠 วางชุดนี้")
+        go_.setToolTip("วางผังห้อง ประตู หน้าต่าง หลังคามินิมอลชุดที่ 4 ซุ้มกรอบหน้า ระแนงไม้ ครีบ ช่องลม "
+                       "และหลังคาระเบียง ตามแบบอ้างอิง — แทนผังชั้น 1 เดิม แก้ไขต่อได้ทุกส่วน")
+        go_.clicked.connect(lambda _=False: _safe(self, lambda: self.load_house_set(self.house_set.currentData())))
+        hsl.addWidget(self.house_set, 1)
+        hsl.addWidget(go_)
+        rff.addRow("ชุดบ้านมินิมอล", hs)
+        # ล็อครูปแบบชุด (owner, 8 Dec «ล็อครูปแบบไว้เลยว่าชุดอะไร»): the set's roof, colours and facade stay
+        self.set_lock = QCheckBox("🔒 ล็อครูปแบบชุด")
+        self.set_lock.setToolTip("ล็อกหลังคา สี ซุ้มกรอบ ระแนง ครีบ ช่องลม และหลังคาระเบียงตามชุดที่วาง "
+                                 "— เปลี่ยนรูปหลังคาหรือสีได้เมื่อเอาเครื่องหมายออก")
+        self.set_lock.toggled.connect(lambda on: _safe(self, lambda: self._lock_set(on)))
+        self.set_name = QLabel("")
+        self.set_name.setWordWrap(True)
+        lk_ = QWidget()
+        lkl = QHBoxLayout(lk_)
+        lkl.setContentsMargins(0, 0, 0, 0)
+        lkl.addWidget(self.set_lock)
+        lkl.addWidget(self.set_name, 1)
+        rff.addRow("", lk_)
+        # เพิงหมาแหงน: which side the rain runs off (owner, 27 Nov)
+        self.shed_drain = QComboBox()
+        for k_, th_ in B.SHED_DRAIN.items():
+            self.shed_drain.addItem(f"น้ำฝนไหลออก{th_}", k_)
+        self.shed_drain.setToolTip("หลังคาเพิงหมาแหงน (ลาดเดียว): ชายคาต่ำอยู่ด้านที่เลือก ทุกส่วนของหลังคาเป็นระนาบเดียว "
+                                   "น้ำไม่ไหลลงหลังคาส่วนอื่น")
+        self.shed_drain.currentIndexChanged.connect(lambda _i: self._save_settings())
+        rff.addRow("ทิศน้ำฝน (ลาดเดียว)", self.shed_drain)
         sf_backup = sf
         sf = rff
         num("pitch", "ความชัน", 5.0, 60.0, 1.0, 1, "°")
@@ -2600,12 +5883,70 @@ class BuildingPanel(QWidget):
         num("purlin_sp", "ระยะแป ตามแนวลาด (ไม่เกิน)", 0.2, 2.0, 0.01)
         self.fields["purlin_sp"].setToolTip("ระยะสูงสุดตามระยะซ้อนทับของกระเบื้อง (ซีแพคโมเนีย "
                                             "0.32 ม.) — แบ่งเท่ากันจากแปตัวล่างถึงแปตัวบนชิดสัน")
+        num("solar_kg", "แผงโซลาร์เซลล์บนหลังคา", 0.0, 60.0, 1.0, 0, " กก./ตร.ม.")
+        self.fields["solar_kg"].setToolTip("น้ำหนักแผงโซลาร์ + รางยึด (ทั่วไป 12–20 กก./ตร.ม.) — รวมเป็น "
+                                           "น้ำหนักบรรทุกคงที่ของแป จันทัน อเส ไปจนถึงฐานราก; 0 = ไม่มีแผง")
         pf = QComboBox()
         pf.addItem("หันปากแปขึ้นทางอกไก่ (มาตรฐาน)", "ridge")
         pf.addItem("หันปากแปลงทางชายคา", "eave")
         pf.currentIndexChanged.connect(lambda _i: self._save_settings())
         self.combos["purlin_face"] = pf
         rff.addRow("การวางแป", pf)
+        # รั้วและประตูรั้วรอบที่ดิน (owner, 27 Nov)
+        from core import wanic_fence as FE_
+        fen = QComboBox()
+        for k_, th_ in FE_.KINDS.items():
+            fen.addItem(th_, k_)
+        fen.setToolTip("รั้วตามแนวเขตที่ดินของผังบริเวณ (ระยะร่นรอบอาคาร) — เสา คสล. ทุก 3 ม. คานคอดินรั้ว "
+                       "ประตูรั้วบานเลื่อนกลางด้านหน้า · คิดใน BOQ หมวดงานภายนอก และมีแผ่นแบบขยายรั้ว")
+        fen.currentIndexChanged.connect(lambda _i: self._save_settings())
+        self.combos["fence"] = fen
+        rff.addRow("รั้วรอบที่ดิน", fen)
+        # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec): every roof type — asked on the first build
+        from core import wanic_carport as CP_
+        cpt = QComboBox()
+        for k_, th_ in CP_.KINDS.items():
+            cpt.addItem(th_, k_)
+        cpt.setToolTip("โรงจอดรถโมเดิร์นตั้งแยกข้างบ้าน (ด้านขวา ห่างชายคาบ้าน 1.00 ม.) — เสา-คานเหล็กกล่องสีเข้ม "
+                       "หลังคาเมทัลชีทบุฉนวน ลาด 5° เชิงชายเรียบสีขาว ระแนงไม้เทียมด้านหลัง พื้น คสล. กันล้อ "
+                       "· คิดใน BOQ หมวดงานภายนอก")
+        cpt.currentIndexChanged.connect(lambda _i: self._save_settings())
+        self.combos["carport"] = cpt
+        rff.addRow("โรงจอดรถ", cpt)
+        cps = QComboBox()
+        for k_, th_ in CP_.SIDES.items():
+            cps.addItem(th_, k_)
+        cps.currentIndexChanged.connect(lambda _i: self._save_settings())
+        self.combos["carport_side"] = cps
+        rff.addRow("ตำแหน่งโรงจอดรถ", cps)
+        # ระยะห่างบ้าน–โรงจอดรถ (owner, 8 Dec «ระยะห่างประมาณ 4-5 เมตร»)
+        cpg = _spin(CP_.GAP_RANGE[0], CP_.GAP_RANGE[1], CP_.GAP, 0.25, 2, " ม.")
+        cpg.setToolTip("ระยะจากผนังบ้านถึงขอบพื้นโรงจอดรถ (ค่าเริ่มต้น 4.50 ม.) — ไม่น้อยกว่าพ้นชายคาบ้าน")
+        cpg.editingFinished.connect(self._save_settings)
+        self.fields["carport_gap"] = cpg
+        rff.addRow("ระยะห่างโรงจอดรถจากบ้าน", cpg)
+        # ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
+        sls = QComboBox()
+        for k_, th_ in B.SLAB_SYSTEMS.items():
+            sls.addItem(th_, k_)
+        sls.setToolTip("พื้นสำเร็จรูป: แผ่นวางบนคาน + คอนกรีตทับหน้า (topping) 5 ซม. ตะแกรง RB6@0.20 บนลูกปูนหนุน "
+                       "เหล็กหนวดกุ้ง DB12@0.20 ยาว 1.50 ม. เสียบในคาน · ห้องน้ำ/ห้องอาบน้ำหล่อในที่เสมอ · "
+                       "ผนังชั้นนั้นหักความสูงตามความหนาพื้น (BOQ) · กำหนดรายห้องได้ด้วย")
+        sls.currentIndexChanged.connect(lambda _i: self._save_settings())
+        self.combos["slab_system"] = sls
+        rff.addRow("ระบบพื้น", sls)
+        # เหล็กคอม้า (owner's list): the standard's cranked slab bars, or separate top bars
+        bnt = QComboBox()
+        bnt.addItem("เหล็กบนแยก Ln/3 (ต่อเนื่อง) · Ln/4 (ริมนอก)", "0")
+        bnt.addItem("เหล็กคอม้า: เหล็กล่างสลับเส้นงอขึ้นที่ Ln/5", "1")
+        bnt.setToolTip("คอม้า: เหล็กล่างทุกเส้นเว้นเส้น งอขึ้น 45° ที่ Ln/5 จากหน้าคาน แล้ววิ่งเป็นเหล็กบนเหนือคาน "
+                       "(ต่อเนื่องเข้าพื้นข้างเคียง Ln/3 · ริมนอกงอลงในคาน) — เหล็กบนแยกเหลือครึ่งเดียว · "
+                       "3 มิติ BOQ รายการตัดเหล็ก และแบบขยายพื้น ใช้รูปเดียวกัน")
+        bnt.currentIndexChanged.connect(lambda _i: self._save_settings())
+        self.combos["slab_bentup"] = bnt
+        rff.addRow("การเสริมเหล็กพื้น", bnt)
+        num("fence_h", "ความสูงรั้ว", 1.0, 3.0, 0.1)
+        num("gate_w", "ประตูรั้วกว้าง", 2.0, 8.0, 0.1)
         sf = sf_backup
         labels = [lab for lab, _f, _p in B.steel_presets()]
         self.steel = {}
@@ -2708,8 +6049,626 @@ class BuildingPanel(QWidget):
         d.setdefault("floors", [B.new_floor()])
         if not d["floors"]:
             d["floors"] = [B.new_floor()]
-        d["settings"] = B.settings_of(d)
+        d["settings"] = B.stored_settings(d)
         return d
+
+    def _selection_box(self):
+        """(lo, hi) in the building's own coordinates (ground floor ±0.00) of what is selected in
+        the 3-D model — groups, faces or edges — or None."""
+        sc = getattr(self.app, "scene", None)
+        sel = list(getattr(sc, "selection", None) or [])
+        if not sel:
+            return None
+        from core.outliner import world_bounds
+        los, his = [], []
+        for ent in sel:
+            # the formwork and the bars are views, not parts to build from
+            if ((getattr(ent, "ext", None) or {}).get(B.EXT_KEY) or {}).get("part") in ("formwork", "rebar"):
+                continue
+            bb = None
+            if hasattr(ent, "mesh") and hasattr(ent, "name"):
+                try:
+                    bb = world_bounds(sc.groups, ent)
+                except Exception:                    # noqa: BLE001 - a loose entity
+                    bb = None
+            if bb is None:
+                vs = []
+                for attr in ("vertices", "verts"):
+                    vs += list(getattr(ent, attr, None) or [])
+                for attr in ("v0", "v1"):
+                    if getattr(ent, attr, None) is not None:
+                        vs.append(getattr(ent, attr))
+                ps = [getattr(v, "position", v) for v in vs]
+                ps = [p for p in ps if hasattr(p, "x")]
+                if ps:
+                    bb = ((min(p.x() for p in ps), min(p.y() for p in ps), min(p.z() for p in ps)),
+                          (max(p.x() for p in ps), max(p.y() for p in ps), max(p.z() for p in ps)))
+            if bb:
+                los.append(bb[0])
+                his.append(bb[1])
+        if not los:
+            return None
+        lift = B.floor_lift(B.settings_of(self.data()))
+        lo = (min(p[0] for p in los), min(p[1] for p in los), min(p[2] for p in los) - lift)
+        hi = (max(p[0] for p in his), max(p[1] for p in his), max(p[2] for p in his) - lift)
+        return lo, hi
+
+    def extra_from_box(self, kind, lo, hi) -> dict:
+        """The added piece read off a box drawn in the 3-D model (owner, 1 Dec: «อิงจากการสร้างใน
+        โมเดล เช่น ผนังคอนกรีต กว้าง .10 ยาว 2.5 สูง 3»): its size and place exactly as modelled."""
+        dx, dy, dz = hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]
+        cx, cy = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+        along_x = dx >= dy
+        if kind == "wall":
+            t = min(dx, dy)
+            pts = [[lo[0], cy], [hi[0], cy]] if along_x else [[cx, lo[1]], [cx, hi[1]]]
+            return {"pts": pts, "z": lo[2], "h": dz, "t": round(t, 3), "added": True, "from_model": True}
+        if kind == "beam":
+            pts = [[lo[0], cy, hi[2]], [hi[0], cy, hi[2]]] if along_x else [[cx, lo[1], hi[2]], [cx, hi[1], hi[2]]]
+            return {"pts": pts, "mark": "B1", "b": round(min(dx, dy), 3), "h": round(dz, 3), "added": True,
+                    "from_model": True}
+        if kind == "column":
+            return {"x": cx, "y": cy, "z0": lo[2], "z1": hi[2], "mark": "C1", "b": round(dx, 3), "h": round(dy, 3),
+                    "added": True, "from_model": True}
+        if kind == "footing":
+            return {"x": cx, "y": cy, "w": round(dx, 3), "l": round(dy, 3), "t": round(dz, 3),
+                    "depth": round(max(-lo[2] - B.floor_lift(B.settings_of(self.data())), dz), 3),
+                    "bars": "DB12@0.15", "added": True, "from_model": True}
+        slope = 100.0 * dz / max(dx if along_x else dy, 0.1)
+        return {"x0": lo[0], "y0": lo[1], "x1": hi[0], "y1": hi[1], "z": lo[2], "fall": "x-" if along_x else "y-",
+                "slope": round(max(slope, 3.0), 1), "sp": 1.0, "added": True, "from_model": True}
+
+    def add_extra(self, kind):
+        """One added piece into ``data["free"]``: read off what is selected in the 3-D model when
+        something is (its size and place as drawn), else a dialog (the floor, the points, the size)."""
+        import os
+        box = self._selection_box()
+        if box is not None:
+            el = self.extra_from_box(kind, *box)
+            key = {"wall": "walls", "beam": "beams", "column": "columns", "roof": "roofs", "footing": "footings"}[kind]
+            d = self.data()
+            fr = dict(d.get("free") or {})
+            fr[key] = list(fr.get(key) or []) + [el]
+            d["free"] = fr
+            self._write(d)
+            lo, hi = box
+            self.status.setText(f"สร้างเพิ่มเติมจากชิ้นที่เลือกในโมเดล: {kind} ขนาด {hi[0] - lo[0]:.2f}×{hi[1] - lo[1]:.2f}×"
+                                f"{hi[2] - lo[2]:.2f} ม. — กด «สร้าง/อัปเดตโมเดล» แล้วคำนวณใหม่ทุกรายการ")
+            return el
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QComboBox
+        d = self.data()
+        st = B.settings_of(d)
+        H = float(st["floor_h"])
+        dlg = QDialog(self)
+        dlg.setWindowTitle({"wall": "เพิ่มผนัง", "beam": "เพิ่มคาน", "column": "เพิ่มเสา", "roof": "เพิ่มหลังคา",
+                            "footing": "เพิ่มฐานราก"}[kind] + " (สร้างเพิ่มเติม)")
+        f = QFormLayout(dlg)
+
+        def spin(v, lo=-200.0, hi=200.0, step=0.05):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(step)
+            sp.setValue(v)
+            sp.setSuffix(" ม.")
+            return sp
+        fl = QComboBox()
+        for k in range(len(d.get("floors") or [])):
+            fl.addItem(f"ชั้น {k + 1}", k)
+        fl.setCurrentIndex(min(self.floor, fl.count() - 1))
+        f.addRow("ชั้น", fl)
+        w = {}
+        if kind in ("wall", "beam", "roof"):
+            for key, lab, v in (("x0", "X เริ่ม", 0.0), ("y0", "Y เริ่ม", 0.0), ("x1", "X สิ้นสุด", 3.0), ("y1", "Y สิ้นสุด", 0.0 if kind != "roof" else 3.0)):
+                w[key] = spin(v)
+                f.addRow(lab, w[key])
+        else:
+            w["x"], w["y"] = spin(0.0), spin(0.0)
+            f.addRow("X", w["x"])
+            f.addRow("Y", w["y"])
+        if kind == "wall":
+            w["h"], w["t"] = spin(H - 0.4, 0.3, 10), spin(0.10, 0.05, 0.4, 0.01)
+            f.addRow("สูง", w["h"])
+            f.addRow("หนา", w["t"])
+        elif kind == "beam":
+            w["z"] = spin(H, -3, 60)
+            f.addRow("ระดับหลังคาน (จากพื้นชั้นที่เลือก)", w["z"])
+        elif kind == "column":
+            w["h"] = spin(H, 0.3, 20)
+            f.addRow("สูง", w["h"])
+        elif kind == "roof":
+            w["z"] = spin(H - 0.4, -3, 60)
+            f.addRow("ระดับขอบล่าง (จากพื้นชั้นที่เลือก)", w["z"])
+            fall = QComboBox()
+            for k_, t_ in (("y-", "ลาดลงด้าน Y น้อย"), ("y+", "ลาดลงด้าน Y มาก"), ("x-", "ลาดลงด้าน X น้อย"), ("x+", "ลาดลงด้าน X มาก")):
+                fall.addItem(t_, k_)
+            f.addRow("ทิศลาด", fall)
+            w["slope"] = QDoubleSpinBox()
+            w["slope"].setRange(3, 60)
+            w["slope"].setValue(10)
+            w["slope"].setSuffix(" %")
+            f.addRow("ความลาด", w["slope"])
+        elif kind == "footing":
+            w["w"], w["l"], w["t"], w["depth"] = spin(1.0, 0.4, 6), spin(1.0, 0.4, 6), spin(0.30, 0.15, 1.5, 0.05), spin(1.5, 0.3, 5)
+            for key, lab in (("w", "กว้าง"), ("l", "ยาว"), ("t", "หนา"), ("depth", "ลึกจากดิน")):
+                f.addRow(lab, w[key])
+            w["load"] = QDoubleSpinBox()
+            w["load"].setRange(0, 200000)
+            w["load"].setValue(3000)
+            w["load"].setSuffix(" กก.")
+            f.addRow("น้ำหนักที่ลงฐาน", w["load"])
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        f.addRow(bb)
+        if os.environ.get("WANIC_OFFLINE") or dlg.exec() != QDialog.Accepted:
+            return None
+        k = fl.currentData()
+        z0 = k * H
+        v = {key: sp.value() for key, sp in w.items()}
+        fr = dict(d.get("free") or {})
+        if kind == "wall":
+            el = {"pts": [[v["x0"], v["y0"]], [v["x1"], v["y1"]]], "z": z0, "h": v["h"], "t": v["t"], "added": True}
+            key = "walls"
+        elif kind == "beam":
+            el = {"pts": [[v["x0"], v["y0"], z0 + v["z"]], [v["x1"], v["y1"], z0 + v["z"]]], "mark": "B1", "added": True}
+            key = "beams"
+        elif kind == "column":
+            el = {"x": v["x"], "y": v["y"], "z0": z0, "z1": z0 + v["h"], "mark": "C1", "added": True}
+            key = "columns"
+        elif kind == "roof":
+            el = {"x0": v["x0"], "y0": v["y0"], "x1": v["x1"], "y1": v["y1"], "z": z0 + v["z"],
+                  "fall": fall.currentData(), "slope": v["slope"], "sp": 1.0, "added": True}
+            key = "roofs"
+        else:
+            el = {"x": v["x"], "y": v["y"], "w": v["w"], "l": v["l"], "t": v["t"], "depth": v["depth"],
+                  "load": v["load"], "bars": "DB12@0.15", "added": True}
+            key = "footings"
+        fr[key] = list(fr.get(key) or []) + [el]
+        d["free"] = fr
+        self._write(d)
+        self.status.setText(f"สร้างเพิ่มเติมแล้ว: {dlg.windowTitle()} — กด «สร้าง/อัปเดตโมเดล» แล้วคำนวณใหม่ทุกรายการ")
+        return el
+
+    def load_house_set(self, code):
+        """Put one of the ready-made minimal houses (wanic_minimal.SETS) on the plan: its rooms, doors and
+        windows replace the ground floor; the roof becomes มินิมอล ชุดที่ 4 with the facade kit."""
+        from core import wanic_minimal as MN
+        if code not in MN.SETS:
+            return None
+        d = self.data()
+        if any(f.get("rooms") for f in d.get("floors") or []) and not os.environ.get("WANIC_OFFLINE"):
+            if QMessageBox.question(self, TITLE, f"วางชุด {code} แทนผังเดิม?") != QMessageBox.Yes:
+                return None
+        new = MN.set_data(code)
+        d["floors"] = new["floors"]
+        d["settings"] = dict(d.get("settings") or {})
+        d["settings"].update(MN.set_settings(code))
+        d["settings"].pop("minimal", None)
+        self.floor = 0
+        self._write(d)
+        self.status.setText(f"วางชุดบ้าน {MN.SETS[code][0]} แล้ว — กด «สร้าง/อัปเดตโมเดล»")
+        return d
+
+    # ---- แบบบ้านตัวอย่าง (owner, 15 Dec) -------------------------------------------------------------
+    def _house_public_changed(self, key):
+        """1.1 / 1.2 chosen: that design is the house to build (step 2 on as for any sample); the other list and
+        the sample list's choice step aside. A design whose plan is not read in yet shows its picture and link."""
+        from PySide6.QtGui import QPixmap
+        from core import wanic_public_plans as PP
+        cb = self.hg_pub[key]
+        code = cb.currentData() or ""
+        other = self.hg_pub["gov" if key == "dpt" else "dpt"]
+        if code:
+            other.blockSignals(True)
+            other.setCurrentIndex(0)
+            other.blockSignals(False)
+        self._pub_code = code if code and PP.has_layout(code) else None
+        e = PP.entry(code) if code else None
+        if not e:
+            self.hg_pub_info.setVisible(False)
+            self._house_preview()
+            return
+        lines = PP.source_lines(code)
+        if e.get("detail"):
+            lines.insert(1, e["detail"])
+        link = (f'<a href="{e["url"]}">เปิดแบบต้นฉบับ (แบบแปลน รายการ ประมาณราคา)</a>' if e.get("url")
+                else "แบบต้นฉบับ: ชุดแบบที่ได้รับมา (ไม่มีลิงก์เผยแพร่)")
+        if not PP.has_layout(code):
+            lines.append("ผังห้องของแบบนี้ยังไม่ได้ถอดเข้าโปรแกรม (แบบต้นฉบับเป็นภาพสแกน) — ยังสร้างโมเดลไม่ได้")
+        self.hg_pub_info.setText("<br>".join(lines[:1] + lines[2:]) + "<br>" + link)
+        self.hg_pub_info.setVisible(True)
+        if self._pub_code:
+            L = PP.LAYOUTS[code]
+            for cbx, v in ((self.hg_style, L.get("style")), (self.hg_roof, L.get("roof"))):
+                i = cbx.findData(v)
+                if v and i >= 0:
+                    cbx.blockSignals(True)
+                    cbx.setCurrentIndex(i)
+                    cbx.blockSignals(False)
+            self._house_preview()
+        else:
+            pm = QPixmap(PP.thumb_path(code))
+            if not pm.isNull():
+                self.hg_preview.setPixmap(pm.scaled(self.hg_preview.size(), Qt.KeepAspectRatio,
+                                                    Qt.SmoothTransformation))
+            self.hg_plan.clear()
+
+    def _house_choice(self):
+        from core import wanic_house_gallery as HG
+        if getattr(self, "_pub_code", None):         # 1.1 / 1.2: a design of the DPT or an agency
+            return self._pub_code, self.hg_style.currentData() or HG.DEFAULT_STYLE, self.hg_roof.currentData()
+        return (self.hg_sample.currentData() or HG.DEFAULT_SAMPLE, self.hg_style.currentData() or HG.DEFAULT_STYLE,
+                self.hg_roof.currentData())
+
+    def _house_province_changed(self):
+        """The line under «4. จังหวัดที่สร้าง»: what the province brings to the structure."""
+        from core import wanic_house_gallery as HG
+        cb = getattr(self, "hg_prov", None)
+        if cb is None:
+            return
+        self.hg_prov_info.setText(HG.province_design_text(cb.currentData() or ""))
+
+    def _set_province(self, d, prov):
+        """``d`` moved to ``prov``: the old province's prices kept in its book, the new one's loaded (the BOQ
+        dialog fetches what is missing); the old site's own lateral values (district Ss/S1, wind group)
+        dropped so the new province's apply."""
+        from core import wanic_province as P
+        old = d.get("province") or ""
+        if not prov or prov == old:
+            return
+        if old and any(float(v or 0) for v in (d.get("prices") or {}).values()):
+            P.save_book(old, d.get("prices") or {}, d.get("price_month", ""),
+                        src=d.get("price_src"), item=d.get("price_item"))
+        d["province"] = prov
+        d.pop("lateral", None)
+        book = P.load_book(prov)
+        if book:
+            d["prices"] = dict(book["prices"])
+            d["price_src"] = dict(book.get("src") or {})
+            d["price_item"] = dict(book.get("item") or {})
+            d["price_month"] = book.get("month") or P.last_month()
+        else:
+            d["prices"], d["price_src"], d["price_item"] = {}, {}, {}
+
+    def _house_extra(self) -> dict:
+        """The user's own choices on top of the sample (car port, mirrored plan)."""
+        car = getattr(self, "hg_car", None)
+        mir = getattr(self, "hg_mirror", None)
+        return {"carport": car.currentData() if car is not None else None,
+                "mirror": bool(mir.isChecked()) if mir is not None else False}
+
+    def _fill_house_samples(self, keep=None):
+        """H1–H4 and the catalogue houses of the roof family chosen (and the storeys)."""
+        from core import wanic_house_catalog as HC
+        from core import wanic_house_gallery as HG
+        cb = self.hg_sample
+        n = self.hg_floors.currentData() if hasattr(self, "hg_floors") else 0
+        kind = self.hg_kind.currentData() if hasattr(self, "hg_kind") else "house"
+        fam = HC.family_of(None, self.hg_roof.currentData()) if kind == "house" else kind
+        keep = keep or cb.currentData()
+        cb.blockSignals(True)
+        cb.clear()
+        for k_, v_ in (HG.SAMPLES.items() if kind == "house" else ()):
+            if not n or len(v_["floors"]) == n:
+                cb.addItem(f"{k_} · {v_['name']}", k_)
+        for c_ in HC.codes(fam, n or None):
+            cb.addItem(f"{c_} · {HC.catalog()[c_]['name']}", c_)
+        i = cb.findData(keep)
+        cb.setCurrentIndex(i if i >= 0 else 0)
+        cb.blockSignals(False)
+
+    def _house_kind_changed(self):
+        """บ้านเดี่ยว / บ้านแถว / พูลวิลล่า: the list of that kind; a row or a villa brings its own roof and style."""
+        self._fill_house_samples()
+        self._house_sample_changed(roof_too=True)
+
+    def _house_roof_changed(self):
+        self._fill_house_samples()
+        self._house_sample_changed(roof_too=False)
+
+    def _house_sample_picked(self):
+        """A house of «3. แบบบ้าน» picked: 1.1 / 1.2 step aside."""
+        self._pub_code = None
+        for c in getattr(self, "hg_pub", {}).values():
+            c.blockSignals(True)
+            c.setCurrentIndex(0)
+            c.blockSignals(False)
+        if hasattr(self, "hg_pub_info"):
+            self.hg_pub_info.setVisible(False)
+        self._house_sample_changed()
+
+    def _house_sample_changed(self, roof_too=True):
+        """A catalogue house brings its own style (and roof of its family)."""
+        from core import wanic_house_catalog as HC
+        e = HC.catalog().get(self.hg_sample.currentData() or "")
+        if e:
+            for cb, v in ((self.hg_style, e["style"]),) + (((self.hg_roof, e["roof"]),) if roof_too else ()):
+                i = cb.findData(v)
+                if i >= 0 and cb.currentIndex() != i:
+                    cb.blockSignals(True)
+                    cb.setCurrentIndex(i)
+                    cb.blockSignals(False)
+        self._house_preview()
+
+    def _house_style_changed(self):
+        """A style brings its usual roof to the H1–H4 samples (the user can still choose another)."""
+        from core import wanic_house_gallery as HG
+        st = HG.STYLES.get(self.hg_style.currentData()) or HG.STYLES[HG.DEFAULT_STYLE]
+        if (self.hg_sample.currentData() or HG.DEFAULT_SAMPLE) in HG.SAMPLES:
+            i = self.hg_roof.findData(st["roof"])
+            if i >= 0:
+                self.hg_roof.blockSignals(True)
+                self.hg_roof.setCurrentIndex(i)
+                self.hg_roof.blockSignals(False)
+                self._fill_house_samples()
+        self._house_preview()
+
+    def _house_preview(self):
+        """The site plan now, the four 3-D sides when rendered (in the background, kept on disk)."""
+        from PySide6.QtGui import QPixmap
+        from core import wanic_house_gallery as HG
+        from core import wanic_house_render as HR
+        lbl = getattr(self, "hg_preview", None)
+        if lbl is None:
+            return
+        try:
+            code, style, roof = self._house_choice()
+            ex = self._house_extra()
+            nf = len(HG.house_data(code, style, **ex)["floors"])
+            self.hg_plan.setPixmap(QPixmap.fromImage(HG.plans_image(code, style, (210 * nf, 250), **ex)))
+            lbl.setPixmap(QPixmap.fromImage(HG.view_image(code, style, roof, (380, 250), **ex)))
+            self._hg_views = None
+            self._hg_key = self._house_key()
+            self._hg_cut, self._hg_cut_k = None, None
+            for b_ in getattr(self, "hg_cut_bs", []):
+                b_.setChecked(False)
+            for b_ in self.hg_side_b + getattr(self, "hg_cut_bs", []):
+                b_.setEnabled(False)
+            d = HG.house_data(code, style, roof, **ex)
+            _RenderJobs.get().drop("panel|")
+            job = (self._hg_key, lambda c=code, d_=d: HR.cached(c, d_, (380, 250), sides=True))
+            cut = (self._hg_key + "|cut", lambda c=code, d_=d: HR.cached_sections(c, d_, CUT_SIZE))
+            if lbl.isVisible() or os.environ.get("WANIC_RENDER_SYNC"):
+                self._hg_pending = None
+                _RenderJobs.get().ask(*job, first=True)
+                _RenderJobs.get().ask(*cut)
+            else:                                    # rendered when the picture is first shown
+                self._hg_pending = (job, cut)
+        except Exception as e:                       # noqa: BLE001 - a picture never stops the panel
+            lbl.setText(f"(แสดงรูปไม่ได้: {e})")
+
+    def eventFilter(self, obj, ev):
+        from PySide6.QtCore import QEvent
+        if obj is getattr(self, "hg_preview", None) and ev.type() == QEvent.MouseButtonPress and \
+                getattr(self, "_hg_cut_k", None) is not None and getattr(self, "_hg_cut", None):
+            _safe(self, self._house_sections_big)
+            return True
+        if obj is getattr(self, "hg_preview", None) and ev.type() == QEvent.Show and \
+                getattr(self, "_hg_pending", None):
+            (job, cut), self._hg_pending = self._hg_pending, None
+            _RenderJobs.get().ask(*job, first=True)
+            _RenderJobs.get().ask(*cut)
+        return super().eventFilter(obj, ev)
+
+    def _house_key(self):
+        code, style, roof = self._house_choice()
+        ex = self._house_extra()
+        return f"panel|{code}|{style}|{roof}|{ex['carport']}|{int(ex['mirror'])}"
+
+    def _house_rendered(self, key, res):
+        if not res or not str(key).startswith(str(getattr(self, "_hg_key", None))):
+            return
+        try:
+            if key == self._hg_key + "|cut":                 # the cut-away pictures are ready
+                self._hg_cut = res
+                for b_ in getattr(self, "hg_cut_bs", []):
+                    b_.setEnabled(True)
+                return
+            if key != self._hg_key:
+                return
+            self._hg_views = res
+            for b_ in self.hg_side_b:
+                b_.setEnabled(True)
+            if getattr(self, "_hg_cut_k", None) is None:     # a cut-away stays up while shown
+                self._house_side(self._hg_side)
+        except RuntimeError:                         # the panel is gone
+            pass
+
+    def _house_side(self, k):
+        """Show side ``k`` (หน้า ขวา หลัง ซ้าย) of the house."""
+        from PySide6.QtGui import QPixmap
+        self._hg_side = k
+        self._hg_cut_k = None
+        for i, b_ in enumerate(self.hg_side_b):
+            b_.setChecked(i == k)
+        for b_ in getattr(self, "hg_cut_bs", []):
+            b_.setChecked(False)
+        if self._hg_views:
+            self.hg_preview.setPixmap(QPixmap.fromImage(self._hg_views[k][1]))
+
+    def _house_sections(self, k=0):
+        """«✂ รูปตัด ก-ก / ข-ข»: the house chosen cut open in 3-D — ก-ก through a bathroom, ข-ข the other
+        way (owner, 16 Dec «เพิ่มปุ่มรูปตัดอาคารให้ตัดผ่านห้องน้ำ … อย่างน้อยให้เห็น 2 รูป» · «ผมหมายถึงการสร้าง
+        รูปตัดให้สวยๆ แบบนี้ครับ ไม่ใช่รูปตัดใน pdf»), rendered in the background with the four sides."""
+        from PySide6.QtGui import QPixmap
+        if not self._hg_cut:
+            from core import wanic_house_gallery as HG
+            from core import wanic_house_render as HR
+            code, style, roof = self._house_choice()
+            self._hg_cut = HR.cached_sections(code, HG.house_data(code, style, roof, **self._house_extra()),
+                                              CUT_SIZE)
+        if not self._hg_cut or k >= len(self._hg_cut):
+            self.hg_preview.setText("(ยังไม่มีรูปตัดของแบบนี้)")
+            return None
+        self._hg_cut_k = k
+        for b_ in self.hg_side_b:
+            b_.setChecked(False)
+        for i, b_ in enumerate(self.hg_cut_bs):
+            b_.setEnabled(True)
+            b_.setChecked(i == k)
+        img = self._hg_cut[k][1]
+        sz = self.hg_preview.size()
+        self.hg_preview.setPixmap(QPixmap.fromImage(img).scaled(max(sz.width(), 380), max(sz.height(), 250),
+                                                                 Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        return img
+
+    def _house_sections_big(self):
+        """Both cut-away pictures of the panel at a readable size, side by side."""
+        from PySide6.QtGui import QPixmap
+        dlg = QDialog(self)
+        dlg.setWindowTitle(" · ".join(t for t, _i in self._hg_cut))
+        lay_ = QVBoxLayout(dlg)
+        row = QHBoxLayout()
+        for _t, img in self._hg_cut:
+            lb = QLabel()
+            lb.setPixmap(QPixmap.fromImage(img.scaledToWidth(720, Qt.SmoothTransformation)))
+            row.addWidget(lb)
+        lay_.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.button(QDialogButtonBox.Close).setText("ปิด")
+        bb.rejected.connect(dlg.reject)
+        lay_.addWidget(bb)
+        if not os.environ.get("WANIC_OFFLINE"):
+            dlg.exec()
+        return dlg
+
+    def house_sheet(self, show=True):
+        """The sheet of the house chosen (4 sides, the plan, the boxes) — shown with «บันทึกรูป…»."""
+        from PySide6.QtGui import QPixmap
+        from core import wanic_house_gallery as HG
+        from core import wanic_house_render as HR
+        code, style, roof = self._house_choice()
+        ex = self._house_extra()
+        d = HG.house_data(code, style, roof, **ex)
+        # its own sharp pictures (owner, 16 Dec «รูปภาพหลายภาพยังมั่ว ๆ ให้ภาพชัด ๆ»): the panel's small ones blown
+        # up were blurred — the sides rendered for the sheet (kept on disk) and the plan at twice the size
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            views_ = HR.cached(code, d, HR.SHEET_VIEW, sides=True)
+            nf = len(d["floors"])
+            img = HR.sheet(code, d, views_, HG.plans_image(code, style, (840, 1480 if nf > 1 else 1040), **ex))
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        if not show:
+            return img
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"แผ่นแบบ {code}")
+        lay_ = QVBoxLayout(dlg)
+        lb = QLabel()
+        lb.setPixmap(QPixmap.fromImage(img.scaledToWidth(1300, Qt.SmoothTransformation)))
+        lay_.addWidget(lb)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Close)
+        bb.button(QDialogButtonBox.Save).setText("บันทึกรูป…")
+        bb.button(QDialogButtonBox.Close).setText("ปิด")
+
+        def save():
+            from PySide6.QtWidgets import QFileDialog
+            fn, _f = QFileDialog.getSaveFileName(dlg, "บันทึกแผ่นแบบ", f"{code}.png", "PNG (*.png)")
+            if fn:
+                img.save(fn)
+        bb.accepted.connect(save)
+        bb.rejected.connect(dlg.reject)
+        lay_.addWidget(bb)
+        dlg.exec()
+        return img
+
+    def pick_house(self):
+        code, style, roof = self._house_choice()
+        dlg = HousePicker(self, style, roof, code)
+        if dlg.exec() and dlg.code:
+            self.choose_house(dlg.code)
+
+    def choose_house(self, code):
+        """Put ``code`` on the panel: its roof (family), its storeys, its style."""
+        from core import wanic_house_catalog as HC
+        e = HC.catalog().get(code)
+        if e:
+            for cb, v in ((self.hg_roof, e["roof"]), (self.hg_style, e["style"]), (self.hg_kind, HC.kind_of(code))):
+                i = cb.findData(v)
+                if i >= 0:
+                    cb.blockSignals(True)
+                    cb.setCurrentIndex(i)
+                    cb.blockSignals(False)
+            j = self.hg_floors.findData(0)
+            self.hg_floors.blockSignals(True)
+            self.hg_floors.setCurrentIndex(j)
+            self.hg_floors.blockSignals(False)
+        self._fill_house_samples(keep=code)
+        self._house_preview()
+
+    def build_sample_house(self, code=None, style=None, roof=None, build=True):
+        """«สร้างบ้านทันที»: the sample in the style under the roof replaces the plan — rooms, doors,
+        windows, the stair of a 2-storey house — every room furnished (bathrooms, kitchen, bedrooms …),
+        then the structure is designed to pass and the 3-D model built."""
+        from core import wanic_house_gallery as HG
+        c0, s0, r0 = self._house_choice()
+        code, style, roof = code or c0, style or s0, roof or r0
+        d = self.data()
+        cbp = getattr(self, "hg_prov", None)
+        prov = (cbp.currentData() if cbp is not None else "") or d.get("province") or ""
+        if not prov and not os.environ.get("WANIC_OFFLINE"):
+            QMessageBox.information(self, TITLE, "เลือก «4. จังหวัดที่สร้าง» ก่อน — แรงลมและแผ่นดินไหวของจังหวัด"
+                                                 "ใช้ออกแบบโครงสร้างให้ปลอดภัย")
+            return None
+        if any(f.get("rooms") for f in d.get("floors") or []) and not os.environ.get("WANIC_OFFLINE"):
+            if QMessageBox.question(self, TITLE, f"สร้างบ้านแบบ {code} แทนผังเดิม?") != QMessageBox.Yes:
+                return None
+        self._set_province(d, prov)
+        new = HG.house_data(code, style, roof, **self._house_extra())
+        for k_ in ("floors", "settings", "title"):
+            d[k_] = new[k_]
+        # what belonged to the old plan's geometry goes; prices, province and the title block stay
+        for k_ in ("library", "auto_designed", "combined_footings", "calc_stamp", "calc_at", "free",
+                   "extra_items", "copies", "gable"):
+            d.pop(k_, None)                          # the new house is designed afresh on «สร้าง»
+        self.floor = 0
+        self._write(d)
+        n_fx = 0
+        for k_ in range(len(d["floors"])):           # sanitary ware, kitchen, beds … room by room
+            self.floor = k_
+            try:
+                self.fill_standard_sets()
+            except Exception:                        # noqa: BLE001 - an empty room never stops the house
+                pass
+            n_fx += len((self.data()["floors"][k_]).get("fixtures") or [])
+        self.floor = 0
+        self._write(self.data())
+        sm = HG.sample_of(code)
+        self.status.setText(f"สร้างบ้าน {code} · {sm['name']} · {HG.STYLES[style]['name']} · "
+                            f"{HG.ROOFS.get(roof, roof)} — ห้อง ประตู หน้าต่าง เฟอร์นิเจอร์ {n_fx} ชิ้น ครบแล้ว"
+                            + (f" · จังหวัด{prov}" if prov else ""))
+        if build:
+            self.build(("structure", "roof"))
+        return self.data()
+
+    def _lock_set(self, on):
+        """Lock / free the look of the ready-made set on the plan."""
+        d = self.data()
+        st = d.setdefault("settings", {})
+        if not st.get("house_set") or bool(st.get("set_lock", True)) == bool(on):
+            return
+        st["set_lock"] = bool(on)
+        self._write(d)
+
+    def _show_set(self, st):
+        """The set's name and its lock on the panel."""
+        from core import wanic_minimal as MN
+        lk, nm = getattr(self, "set_lock", None), getattr(self, "set_name", None)
+        if lk is None or nm is None:
+            return
+        code = str((st or {}).get("house_set") or "")
+        on = code in MN.SETS
+        lk.blockSignals(True)
+        lk.setEnabled(on)
+        lk.setChecked(on and st.get("set_lock") is not False)
+        lk.blockSignals(False)
+        if on:
+            nm.setText(f"ชุด {code} — {MN.KITS[code]['name']}"
+                       + ("" if st.get("set_lock") is not False else " (ปลดล็อกแล้ว)"))
+        else:
+            nm.setText("ยังไม่ได้วางชุด")
 
     def _write(self, d):
         self._loading = True
@@ -2736,7 +6695,9 @@ class BuildingPanel(QWidget):
     def set_rooms(self, rooms):
         self._preview = None
         d = self.data()
-        d["floors"][self.floor]["rooms"] = rooms
+        f = d["floors"][self.floor]
+        B.drop_left_behind(f, rooms)
+        f["rooms"] = rooms
         self._write(d)
 
     def _next_id(self, d):
@@ -2787,7 +6748,31 @@ class BuildingPanel(QWidget):
         rm = B.snap_room(rm, rooms, d["settings"]["grid"])
         rooms.append(rm)
         self._write(d)
+        # the room's own set with it (owner, 7 Dec «ให้มีอุปกรณ์ในห้องที่คลิกวาง»)
+        if getattr(self, "auto_furnish", None) is None or self.auto_furnish.isChecked():
+            try:
+                self.fill_standard_sets(only=rm["id"])
+            except Exception:                            # noqa: BLE001 - the room stands without its set
+                pass
         return rm["id"]
+
+    def pick_room_type(self, name, size=None):
+        """The palette (owner, 7 Dec «จากเดิมที่พิมพ์ใส่ เป็นให้มีเมนูให้เลือก และกดคลิกวางได้»): the type and its
+        usual size set, the tool on «วางห้อง» — the next click on the plan places it, furnished."""
+        self.room_name.setCurrentText(name)
+        if size:
+            i = self.size_box.findData(tuple(size))
+            if i >= 0:
+                self.size_box.setCurrentIndex(i)
+            else:
+                self.size_box.setCurrentIndex(self.size_box.count() - 1)
+            self.room_w.setValue(size[0])
+            self.room_d.setValue(size[1])
+        i = self.tool_box.findData("room")
+        if i >= 0:
+            self.tool_box.setCurrentIndex(i)
+        self.status.setText(f"คลิกบนผังเพื่อวาง «{name}» {self.room_w.value():g}×{self.room_d.value():g} ม. "
+                            "พร้อมเครื่องเรือน/สุขภัณฑ์ของห้อง (ลากย้าย · R หมุน · ดับเบิลคลิกแก้ขนาด)")
 
     def _edit(self, rid, fn):
         d = self.data()
@@ -2822,11 +6807,21 @@ class BuildingPanel(QWidget):
                 fin["tile_h"] = dlg.tile_h.value()
             if dlg.ceiling.isChecked() != base["ceiling"]:
                 fin["ceiling"] = dlg.ceiling.isChecked()
+            for key, cb in (("floor_color", dlg.floor_color), ("wall_color", dlg.wall_color),
+                            ("screed", dlg.screed)):
+                if cb.currentData() is not None:
+                    fin[key] = cb.currentData()
+            if dlg.waterproof.isChecked() != bool(base["waterproof"]):
+                fin["waterproof"] = dlg.waterproof.isChecked()
             if fin:
                 rm["finish"] = fin
             else:
                 rm.pop("finish", None)
         self._edit(rid, fn)
+        # ชุดห้องน้ำอัตโนมัติ: a room just named ห้องน้ำ / ห้องครัว gets its standard set
+        rm_ = next((r for r in self.rooms() if r["id"] == rid), None)
+        if rm_ is not None and str(rm_.get("name") or "").startswith(("ห้องน้ำ", "ห้องครัว")):
+            self.fill_standard_sets()
 
     def rotate_room(self, rid):
         def fn(rooms, i, rm):
@@ -2849,13 +6844,28 @@ class BuildingPanel(QWidget):
             del rooms[i]
         self._edit(rid, fn)
 
-    def delete_rooms(self, ids):
-        ids = set(ids)
-        if not ids:
+    def delete_rooms(self, ids, items=()):
+        """The rooms ``ids`` and the items ``items`` (openings, fixtures, stairs) in one step; the
+        fixtures and furniture that stood inside a deleted room go with it, and so do openings
+        left on no room's edge (owner, 30 Nov: «ลากคลุมและลบได้» — no orphans left behind)."""
+        ids, items = set(ids), set(items)
+        if not ids and not items:
             return
         d = self.data()
         f = d["floors"][self.floor]
+        gone = [r for r in f["rooms"] if r["id"] in ids]
         f["rooms"] = [r for r in f["rooms"] if r["id"] not in ids]
+
+        def inside(r, x, y):
+            return r["x"] - 1e-6 <= x <= r["x"] + r["w"] + 1e-6 and r["y"] - 1e-6 <= y <= r["y"] + r["d"] + 1e-6
+
+        def orphan(x, y):
+            return any(inside(r, x, y) for r in gone) and not any(inside(r, x, y) for r in f["rooms"])
+        f["fixtures"] = [fx for fx in f.get("fixtures") or []
+                         if fx["id"] not in items and not orphan(float(fx["x"]), float(fx["y"]))]
+        f["openings"] = [op for op in f.get("openings") or []
+                         if op["id"] not in items and not orphan(float(op["x"]), float(op["y"]))]
+        f["stairs"] = [st for st in f.get("stairs") or [] if st["id"] not in items]
         self._write(d)
 
     def copy_rooms(self, ids):
@@ -2872,7 +6882,9 @@ class BuildingPanel(QWidget):
             return []
         d = self.data()
         fp = B.footprint(rooms)
-        if at is not None:
+        if at == "same":                              # the same place (another floor)
+            dx, dy = 0.0, 0.0
+        elif at is not None:
             dx, dy = at[0] - fp[0], at[1] - fp[1]
         else:
             dx, dy = fp[2] - fp[0], 0.0
@@ -2888,6 +6900,252 @@ class BuildingPanel(QWidget):
             out.append(nid)
         self._write(d)
         return out
+
+    def move_axis(self, which, old, new):
+        """เลื่อนแนวคาน: the grid line at ``old`` (x or y) goes to ``new`` on
+        every floor — the room edges on it, the doors and windows on it, so
+        the beams and columns on that line move with it."""
+        d = self.data()
+        k = "x" if which == "x" else "y"
+        size = "w" if which == "x" else "d"
+        bad = []
+        for f in d["floors"]:
+            for rm in f.get("rooms") or []:
+                a, b = float(rm[k]), float(rm[k]) + float(rm[size])
+                if abs(a - old) < 1e-6 and b - new < 0.5:
+                    bad.append(rm.get("name") or rm["id"])
+                if abs(b - old) < 1e-6 and new - a < 0.5:
+                    bad.append(rm.get("name") or rm["id"])
+        if bad:
+            self.status.setText(f"เลื่อนแนวไม่ได้ — ห้องจะแคบกว่า 0.50 ม.: {', '.join(bad[:4])}")
+            return False
+        for f in d["floors"]:
+            for rm in f.get("rooms") or []:
+                a, b = float(rm[k]), float(rm[k]) + float(rm[size])
+                if abs(a - old) < 1e-6:
+                    rm[k] = B._r(new)
+                    rm[size] = B._r(b - new)
+                elif abs(b - old) < 1e-6:
+                    rm[size] = B._r(new - a)
+            for op in f.get("openings") or []:
+                if abs(float(op.get(k, 1e9)) - old) < 1e-6:
+                    op[k] = B._r(new)
+        self._write(d)
+        self.status.setText(f"เลื่อนแนว{'ตั้ง' if which == 'x' else 'นอน'} {old:.2f} → {new:.2f} ม. ทุกชั้น "
+                            "(ห้อง ผนัง ประตู-หน้าต่าง เสา และคานในแนวนี้ตามไปด้วย) — Ctrl+Z ย้อนได้")
+        return True
+
+    def snap_to_room_edges(self, q, tol=0.125):
+        """``q`` pulled onto the nearest room edge line (x or y) within ``tol``."""
+        x, y = q
+        bx, by = None, None
+        for rm in self.rooms():
+            for ex in (float(rm["x"]), float(rm["x"]) + float(rm["w"])):
+                if abs(ex - x) <= tol and (bx is None or abs(ex - x) < abs(bx - x)):
+                    bx = ex
+            for ey in (float(rm["y"]), float(rm["y"]) + float(rm["d"])):
+                if abs(ey - y) <= tol and (by is None or abs(ey - y) < abs(by - y)):
+                    by = ey
+        return (bx if bx is not None else x, by if by is not None else y)
+
+    def place_free_beam(self, a, b, length=None, level=None):
+        """เส้นคานอิสระ (owner, 1 Dec): inside a room the beam runs from edge to edge of the room
+        (คานซอย) at this floor's slab; out of the room it is a cantilever (คานยื่น) from the room's
+        edge — its length and the beam level it springs from (คานคอดิน, คานชั้น 2 … คานหลังคา) asked
+        (``length``/``level`` given: no questions). No footing; in the calculation and the BOQ."""
+        import os
+        if math.dist(a, b) < 0.05:
+            return False
+        rooms = self.rooms()
+        horiz = abs(b[0] - a[0]) >= abs(b[1] - a[1])
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+
+        def inside(p, rm, m=1e-6):
+            return float(rm["x"]) - m <= p[0] <= float(rm["x"]) + float(rm["w"]) + m and \
+                float(rm["y"]) - m <= p[1] <= float(rm["y"]) + float(rm["d"]) + m
+        home = next((rm for rm in rooms if inside(a, rm, 0.01) and inside(b, rm, 0.01)), None) or \
+            next((rm for rm in rooms if inside(mid, rm, 0.01)), None)
+        d = self.data()
+        s = B.settings_of(d)
+        H = float(s["floor_h"])
+        n = len(d.get("floors") or [])
+        # owner, 2 Dec: «ลากเส้นแล้ว ให้มีความยาวเท่ากับคานปกติ … ลากอยู่ที่จุดไหนให้สร้าง ณ จุดนั้น» — a
+        # line whose middle is in a room is a beam of that bay: from grid line to grid line (the column
+        # lines either side of the middle, within the room), on the line where it was drawn; an end
+        # drawn a little past the room's edge does not make it a cantilever
+        if home is not None and inside(mid, home, 0.01):
+            # supports (owner, 2 Dec «ต้องไม่ล้ำคอนกรีต … เส้นชนเส้น»): the room's edges, and every beam across
+            # the drawn line inside the room — a concrete beam of this level, or a free beam drawn before
+            H_ = float(B.settings_of(d)["floor_h"])
+            cross = []                                    # (position along the line, half width)
+            try:
+                E_ = B.elements(d)
+                lib_ = E_["lib"]
+                for e in E_["beams"]:
+                    if e["level"] != self.floor:
+                        continue
+                    (ax, ay), (bx, by) = e["p0"], e["p1"]
+                    hw = float(lib_.get(e["mark"], {}).get("b", 0.2)) / 2
+                    if horiz and abs(ax - bx) < 1e-6 and min(ay, by) - 1e-6 <= mid[1] <= max(ay, by) + 1e-6:
+                        cross.append((ax, hw))
+                    if not horiz and abs(ay - by) < 1e-6 and min(ax, bx) - 1e-6 <= mid[0] <= max(ax, bx) + 1e-6:
+                        cross.append((ay, hw))
+            except Exception:                         # noqa: BLE001 - a plan still being drawn
+                pass
+            for fb in self.floor_free_beams():
+                if fb.get("cant") or len(fb.get("pts") or []) < 2:
+                    continue
+                (ax, ay), (bx, by) = fb["pts"][0][:2], fb["pts"][-1][:2]
+                # its own width (the auto design may have widened it), not the mark's
+                try:
+                    from core import wanic_free as FR_
+                    hw = float(FR_.spec_of(fb, B.library_of(d), "B1").get("b", 0.2)) / 2
+                except Exception:                          # noqa: BLE001
+                    hw = self._beam_half(self.floor)
+                if horiz and abs(ax - bx) < 1e-6 and min(ay, by) - 1e-6 <= mid[1] <= max(ay, by) + 1e-6:
+                    cross.append((ax, hw))
+                if not horiz and abs(ay - by) < 1e-6 and min(ax, bx) - 1e-6 <= mid[0] <= max(ax, bx) + 1e-6:
+                    cross.append((ay, hw))
+            if horiz:
+                lo_, hi_, c_ = float(home["x"]), float(home["x"]) + float(home["w"]), mid[0]
+            else:
+                lo_, hi_, c_ = float(home["y"]), float(home["y"]) + float(home["d"]), mid[1]
+            hb0 = self._beam_half(self.floor)
+            # the room's edges are beams too: their own half width where a beam runs on that line (an edge
+            # beam of another mark — คานคอดิน, คานหลังคา — is not B1's width)
+            edge_hw = {round(v, 4): w for v, w in cross}
+            sup = [(lo_, edge_hw.get(round(lo_, 4), hb0)), (hi_, edge_hw.get(round(hi_, 4), hb0))] + \
+                [(v, w) for v, w in cross if lo_ + 1e-6 < v < hi_ - 1e-6]
+            left_ = max((q for q in sup if q[0] <= c_ + 1e-6), key=lambda q: q[0])
+            right_ = min((q for q in sup if q[0] > left_[0] + 0.3), key=lambda q: q[0], default=(hi_, hb0))
+            g0, g1 = left_[0], right_[0]
+            if horiz:
+                a2, b2 = (g0, mid[1]), (g1, mid[1])
+            else:
+                a2, b2 = (mid[0], g0), (mid[0], g1)
+            drawn = [[a2[0], a2[1]], [b2[0], b2[1]]]      # the plan draws centre line to centre line
+            if horiz:
+                a2, b2 = (g0 + left_[1], mid[1]), (g1 - right_[1], mid[1])
+            else:
+                a2, b2 = (mid[0], g0 + left_[1]), (mid[0], g1 - right_[1])
+            return self.add_free_beam(a2, b2, z=self.floor * H, drawn=drawn)
+        # a cantilever: from the edge of the room it leaves, outward
+        root_room = next((rm for rm in rooms if inside(a, rm, 0.01)), None)
+        if root_room is None:
+            self.status.setText("คานยื่นต้องเริ่มจากในห้องหรือขอบห้อง — คลิกจุดเริ่มที่ขอบห้อง")
+            return False
+        sgn = 1.0 if (b[0] - a[0] if horiz else b[1] - a[1]) > 0 else -1.0
+        if horiz:
+            ex = float(root_room["x"]) + (float(root_room["w"]) if sgn > 0 else 0.0)
+            root = (ex, a[1])
+            drawn = abs(b[0] - ex)
+        else:
+            ey = float(root_room["y"]) + (float(root_room["d"]) if sgn > 0 else 0.0)
+            root = (a[0], ey)
+            drawn = abs(b[1] - ey)
+        levels = ["คานคอดิน (±0.00)"] + [f"คานชั้น {k + 1} (+{k * H:.2f})" for k in range(1, n)] + \
+            [f"คานหลังคา (+{n * H:.2f})"]
+        if length is None or level is None:
+            if os.environ.get("WANIC_OFFLINE"):
+                length, level = (length or max(drawn, 1.0)), (level if level is not None else self.floor)
+            else:
+                from PySide6.QtWidgets import QInputDialog
+                lv, ok = QInputDialog.getItem(self, "คานยื่น", "ยื่นจากคาน:", levels, min(self.floor, len(levels) - 1),
+                                              False)
+                if not ok:
+                    return False
+                level = levels.index(lv)
+                length, ok = QInputDialog.getDouble(self, "คานยื่น", "ความยาวคานยื่น (ม.):", round(max(drawn, 0.5), 2),
+                                                    0.3, 6.0, 2)
+                if not ok:
+                    return False
+        hb = self._beam_half(level)                          # out from the beam's outer face
+        line0 = root
+        root = (root[0] + sgn * hb, root[1]) if horiz else (root[0], root[1] + sgn * hb)
+        tip = (root[0] + sgn * length, root[1]) if horiz else (root[0], root[1] + sgn * length)
+        return self.add_free_beam(root, tip, z=int(level) * H, cant=True, drawn=[list(line0), list(tip)],
+                                  name=levels[int(level)].split(" (")[0])
+
+    def floor_free_beams(self) -> list:
+        """The free beams drawn on this floor: at its own level (คานซอย, คานยื่น) or the old
+        convention (the slab above)."""
+        d = self.data()
+        H = float(B.settings_of(d)["floor_h"])
+        out = []
+        for bm in ((d.get("free") or {}).get("beams") or []):
+            pts = bm.get("pts") or []
+            if len(pts) >= 2 and (abs(float(pts[0][2]) - self.floor * H) < 0.3
+                                  or abs(float(pts[0][2]) - (self.floor + 1) * H) < 0.3
+                                  and not bm.get("cant")):
+                out.append(bm)
+        return out
+
+    def free_beam_at(self, x, y, tol=0.15):
+        """The index (in data["free"]["beams"]) of this floor's free beam under (x, y), else None."""
+        d = self.data()
+        allb = (d.get("free") or {}).get("beams") or []
+        mine = self.floor_free_beams()
+        best, bi = tol, None
+        for i, bm in enumerate(allb):
+            if not any(bm == m for m in mine):
+                continue
+            pts = bm["pts"]
+            for a, b in zip(pts, pts[1:]):
+                vx, vy = b[0] - a[0], b[1] - a[1]
+                L2 = vx * vx + vy * vy or 1e-12
+                t = max(0.0, min(1.0, ((x - a[0]) * vx + (y - a[1]) * vy) / L2))
+                dd = math.hypot(x - (a[0] + vx * t), y - (a[1] + vy * t))
+                if dd <= best:
+                    best, bi = dd, i
+        return bi
+
+    def delete_free_beam(self, i) -> bool:
+        d = self.data()
+        free = dict(d.get("free") or {})
+        beams = list(free.get("beams") or [])
+        if i is None or not 0 <= i < len(beams):
+            return False
+        gone = beams.pop(i)
+        free["beams"] = beams
+        d["free"] = free
+        self._write(d)
+        self.status.setText(f"ลบ{'คานยื่น' if gone.get('cant') else 'คานอิสระ'} {gone.get('mark') or 'B1'} แล้ว — "
+                            "กด «สร้าง/อัปเดตโมเดล»")
+        return True
+
+    def open_free_view(self):
+        self.status.setText("แก้เบอร์/น้ำหนักคานอิสระ: แผง «ออกแบบโครงสร้าง คสล.» ▸ ขั้น 9 ▸ «ชิ้นส่วนเขียนอิสระ…»")
+
+    def _beam_half(self, level) -> float:
+        """Half the width of the beams at a level (คานคอดิน GB1 at ±0.00, else B1): a free beam stops at
+        their faces (owner, 2 Dec «คานที่สร้าง ต้องไม่ล้ำคานอื่น»)."""
+        lib = B.library_of(self.data())
+        spec = lib.get("GB1" if int(level) == 0 else "B1") or lib.get("B1") or {}
+        return float(spec.get("b", 0.2)) / 2
+
+    def add_free_beam(self, a, b, z=None, cant=False, name=None, drawn=None):
+        """คานอิสระ on this floor: from ``a`` to ``b`` (plan, m) at the top of
+        the floor (under the slab above), mark B1 — in the model, the plans,
+        the BOQ and the calculation (data["free"])."""
+        if math.dist(a, b) < 0.3:
+            self.status.setText("คานสั้นเกินไป (น้อยกว่า 0.30 ม.)")
+            return False
+        d = self.data()
+        s = B.settings_of(d)
+        H = float(s["floor_h"])
+        if z is None:
+            z = self.floor * H                       # the slab this floor stands on (คานซอย)
+        free = dict(d.get("free") or {})
+        beams = list(free.get("beams") or [])
+        beams.append({"pts": [[a[0], a[1], z], [b[0], b[1], z]], "mark": "B1", "curved": False, "w": 0.0,
+                      "cant": bool(cant), "from": name or "", "added": True,
+                      **({"drawn": drawn} if drawn else {})})
+        free["beams"] = beams
+        d["free"] = free
+        self._write(d)
+        self.status.setText(f"เพิ่ม{'คานยื่น' if cant else 'คานซอย'} B1 ยาว {math.dist(a, b):.2f} ม. ระดับ {z:+.2f} "
+                            "— กด «สร้าง/อัปเดตโมเดล» · แก้เบอร์/น้ำหนักได้ที่ «ชิ้นส่วนเขียนอิสระ…»")
+        return True
 
     def clear_floor(self):
         d = self.data()
@@ -2926,7 +7184,7 @@ class BuildingPanel(QWidget):
                 return fx
         storeys = len(B.stacked(self.data())[0])
         for stp in self.items("stairs"):
-            if not B.stair_used(stp, s, storeys):
+            if not B.stair_used(stp, s, storeys, self.floor):
                 continue
             xs = [q[0] for q in B.stair_rect(stp, s)]
             ys = [q[1] for q in B.stair_rect(stp, s)]
@@ -2971,8 +7229,8 @@ class BuildingPanel(QWidget):
               "y": hit[1], "w": w, "h": h}
         if kind == "window":
             op["sill"] = sill
-        elif hasattr(self, "op_swing"):
-            op["swing"] = self.op_swing.currentData()      # in / out
+        if hasattr(self, "op_swing"):
+            op["swing"] = self.op_swing.currentData()      # in / out (a window: out by default)
             op["hinge"] = self.op_hinge.currentData()      # left / right
         clash = B.opening_overlaps(op, f.get("openings"), f.get("rooms"), s)
         if clash:
@@ -2985,6 +7243,7 @@ class BuildingPanel(QWidget):
                 f["openings"] = [o for o in f.get("openings") or [] if o.get("id") not in ids]
         f.setdefault("openings", []).append(op)
         self._write(d)
+        self.refit_rooms_at(op["x"], op["y"])
         if clash and ans == "keep":
             self.status.setText("⚠ วางซ้อนกับ " + ", ".join(
                 B.opening_name(o, s) for o in clash) + " — คลิกขวาที่ชิ้นที่ไม่ใช้เพื่อลบออก")
@@ -3053,6 +7312,20 @@ class BuildingPanel(QWidget):
             self.op_style.blockSignals(False)
             self._style_changed()
             self.op_sill.setEnabled(t == "window")
+            # a window opens outward, a door inward — as most are built
+            self.op_swing.setCurrentIndex(self.op_swing.findData("out" if t == "window" else "in"))
+
+    def set_room_skirting(self, ids, key):
+        """บัวเชิงผนังของห้อง (dragged onto the plan): ``key`` a type, or «none»."""
+        d = self.data()
+        n = 0
+        for rm in d["floors"][self.floor]["rooms"]:
+            if rm["id"] in ids:
+                rm["skirting"] = key
+                n += 1
+        self._write(d)
+        name = "ไม่มีบัว" if key == "none" else B.SKIRTING_TYPES[key][0]
+        self.status.setText(f"{name} → {n} ห้อง — กด «สร้าง/อัปเดตโมเดล» เพื่อแสดงใน 3D (คิดใน BOQ แยกตามชนิด)")
 
     def _toggle_trim(self, key, on):
         if self._loading:
@@ -3120,19 +7393,38 @@ class BuildingPanel(QWidget):
         self._write(d)
         return fid
 
-    def fill_standard_sets(self, relayout=False):
+    def fill_standard_sets(self, relayout=False, only=None, refit=False):
         """Lay out every bathroom on this floor by its size (shower or
         freestanding bath, WC, one or two basins, mirror, rail, drain …) and
         put a sink into every kitchen — rooms that have no fittings yet, or
-        every bathroom again when ``relayout``."""
+        every bathroom again when ``relayout``. ``refit``: the room ``only`` laid out again (a door or
+        window was put in, a stair placed) — its set kept clear of them; a stair room, or a room
+        that takes no fixtures (owner, 8 Dec), is emptied."""
         d = self.data()
         f = d["floors"][self.floor]
         fx = f.setdefault("fixtures", [])
         added = 0
+        removed = 0
         for rm in f.get("rooms") or []:
+            if only is not None and rm.get("id") != only:
+                continue
             name = rm.get("name") or ""
+            rx0, ry0 = float(rm["x"]), float(rm["y"])
+            rx1, ry1 = rx0 + float(rm["w"]), ry0 + float(rm["d"])
+            stair_in = any(rx0 - 1e-6 <= float(st_.get("x", 1e9)) <= rx1 + 1e-6
+                           and ry0 - 1e-6 <= float(st_.get("y", 1e9)) <= ry1 + 1e-6
+                           for st_ in f.get("stairs") or [])
+            if stair_in or not CAT.holds_fixtures(name):
+                # the stair alone in its room · a hall, corridor, balcony … left empty
+                keep = [it for it in fx if not (rx0 + 1e-6 < float(it["x"]) < rx1 - 1e-6
+                                                and ry0 + 1e-6 < float(it["y"]) < ry1 - 1e-6)]
+                removed += len(fx) - len(keep)
+                fx[:] = keep
+                continue
             bath = name.startswith("ห้องน้ำ")
-            kit = True if bath else CAT.KITCHEN_SET if name.startswith("ห้องครัว") else None
+            bed = name.startswith(CAT.FURNISHED)       # bedrooms, offices, meeting, recreation, reception …
+            kit = True if (bath or bed) else [("WM", 0.20, 0.85)] \
+                if name.startswith(("ห้องซักล้าง", "ซักล้าง", "ลานซักล้าง")) else None
             if not kit:
                 continue
             x0, y0 = float(rm["x"]), float(rm["y"])
@@ -3141,11 +7433,31 @@ class BuildingPanel(QWidget):
             def inside(it):
                 return x0 <= it["x"] <= x0 + w and y0 <= it["y"] <= y0 + dd
             if any(inside(it) for it in fx):
-                if not (relayout and bath):
+                if not ((relayout and bath) or refit):
                     continue
                 fx[:] = [it for it in fx if not inside(it)]
-            if bath:
-                for code, px, py, dir_ in CAT.bathroom_layout(w, dd):
+            if bed:                                   # its own set, clear of its doors and windows
+                st_ = B.settings_of(d)
+                ops = []
+                for op in f.get("openings") or []:
+                    ox, oy = float(op["x"]) - x0, float(op["y"]) - y0
+                    if -0.06 <= ox <= w + 0.06 and -0.06 <= oy <= dd + 0.06 and \
+                            (abs(ox) < 0.06 or abs(ox - w) < 0.06 or abs(oy) < 0.06 or abs(oy - dd) < 0.06):
+                        ops.append((op.get("type", "door"), ox, oy, B.opening_size(op, st_)[0]))
+                for code, px, py, dir_ in CAT.furnish(name, w, dd, ops):
+                    fx.append({"id": self._item_id(d, "x"), "type": code,
+                               "x": B._r(x0 + px), "y": B._r(y0 + py), "dir": dir_})
+                    added += 1
+                continue
+            if bath:                                  # turned clear of its doors
+                st_ = B.settings_of(d)
+                ops = []
+                for op in f.get("openings") or []:
+                    ox, oy = float(op["x"]) - x0, float(op["y"]) - y0
+                    if -0.06 <= ox <= w + 0.06 and -0.06 <= oy <= dd + 0.06 and \
+                            (abs(ox) < 0.06 or abs(ox - w) < 0.06 or abs(oy) < 0.06 or abs(oy - dd) < 0.06):
+                        ops.append((op.get("type", "door"), ox, oy, B.opening_size(op, st_)[0]))
+                for code, px, py, dir_ in CAT.bathroom_layout(w, dd, ops=ops):
                     fx.append({"id": self._item_id(d, "x"), "type": code,
                                "x": B._r(x0 + px), "y": B._r(y0 + py), "dir": dir_})
                     added += 1
@@ -3155,11 +7467,94 @@ class BuildingPanel(QWidget):
                            "x": B._r(x0 + w * fu), "y": B._r(y0 + dd * fv),
                            "dir": 0})
                 added += 1
-        if added:
+        if added or removed:
             self._write(d)
-        self.status.setText(f"วางสุขภัณฑ์ชุดมาตรฐาน {added} ชิ้น" if added else
-                            "ไม่มีห้องน้ำ/ห้องครัวที่ยังว่าง (ตั้งชื่อห้องว่า «ห้องน้ำ» หรือ «ห้องครัว»)")
+        if refit:
+            return added
+        self.status.setText(f"วางสุขภัณฑ์และเฟอร์นิเจอร์ชุดมาตรฐาน {added} ชิ้น (ตามประเภทห้อง หลบประตู-หน้าต่าง)"
+                            if added else
+                            "ไม่มีห้องที่ยังว่าง (ตั้งชื่อห้อง เช่น «ห้องน้ำ» «ห้องนอน» «ห้องทำงาน» «ห้องประชุม» "
+                            "«ห้องสันทนาการ» «ห้องต้อนรับ» «ห้องครัว»)")
         return added
+
+    def refit_rooms_at(self, x, y, tol=0.06):
+        """The rooms at/around (x, y) laid out again (owner, 8 Dec): their sets clear of a door or window
+        just put in, a room a stair was put into emptied but for the stair."""
+        if getattr(self, "auto_furnish", None) is not None and not self.auto_furnish.isChecked():
+            return
+        for rm in list(self.rooms()):
+            x0, y0 = float(rm["x"]), float(rm["y"])
+            if x0 - tol <= x <= x0 + float(rm["w"]) + tol and y0 - tol <= y <= y0 + float(rm["d"]) + tol:
+                try:
+                    self.fill_standard_sets(only=rm["id"], refit=True)
+                except Exception:                            # noqa: BLE001 - the room keeps its set
+                    pass
+
+    def room_pictures(self, save_dir=None):
+        """ภาพ 3 มิติการจัดวาง: every bathroom / bedroom / kitchen of this
+        floor seen from above at an angle, the roof, the ceilings, the lights
+        and the floors above taken away — the fittings, the furniture and the
+        appliances in place. Shown in a window (and saved to ``save_dir``)."""
+        from PySide6.QtGui import QVector3D
+        from core.history import HideCommand
+        d = self.data()
+        rooms = [rm for rm in d["floors"][self.floor].get("rooms") or []
+                 if str(rm.get("name") or "").startswith(("ห้องน้ำ", "ห้องนอน", "ห้องครัว"))]
+        if not rooms:
+            self.status.setText("ชั้นนี้ไม่มีห้องน้ำ/ห้องนอน/ห้องครัว (ตั้งชื่อห้องก่อน)")
+            return []
+        if not B.generated(self.app.scene):
+            self.build(("structure", "roof"))
+        E = B.elements(d)
+        H, lift = E["H"], B.floor_lift(E["settings"])
+        groups = B.generated(self.app.scene)
+        zcut = (self.floor + 1) * H + lift - 0.30
+        hide = []
+        for g in groups:
+            wb = (g.ext or {}).get(B.EXT_KEY) or {}
+            try:
+                zmin = min(v.position.z() for v in g.mesh.vertices)
+            except ValueError:
+                continue
+            if wb.get("part") == "roof" or wb.get("kind") in ("ceiling", "ceiling_frame", "light") or zmin > zcut:
+                if not getattr(g, "hidden", False):
+                    hide.append(g)
+        vp = self.app.viewport
+        if hide:
+            vp.history.execute(HideCommand(hide, True))
+        cam = vp.camera
+        saved = (cam.eye(), cam.eye() + cam.forward())
+        shots = []
+        try:
+            for rm in rooms:
+                cx, cy = rm["x"] + rm["w"] / 2, rm["y"] + rm["d"] / 2
+                z0 = self.floor * H + lift
+                span = max(rm["w"], rm["d"], 2.8)            # a small bathroom: from higher up
+                eye = QVector3D(cx - span * 0.35, cy - span * 0.70, z0 + span * 1.45 + 1.0)
+                cam.place(eye, QVector3D(cx, cy, z0 + 0.5))
+                vp.repaint()
+                img = vp.grab()
+                shots.append((rm.get("name") or "ห้อง", img))
+                if save_dir:
+                    img.save(f"{save_dir}/{len(shots):02d}_{rm.get('name') or 'room'}.png")
+        finally:
+            cam.place(*saved)
+            if hide:
+                vp.history.execute(HideCommand(hide, False))
+            vp.update()
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"ภาพ 3 มิติการจัดวาง — ชั้น {self.floor + 1}")
+        grid = QGridLayout(dlg)
+        for i, (name, img) in enumerate(shots):
+            lab = QLabel()
+            lab.setPixmap(img.scaledToWidth(420, Qt.SmoothTransformation))
+            cap = QLabel(f"<b>{name}</b>")
+            grid.addWidget(cap, (i // 2) * 2, i % 2)
+            grid.addWidget(lab, (i // 2) * 2 + 1, i % 2)
+        dlg.show()
+        self._pictures = dlg
+        self.status.setText(f"ภาพ 3 มิติ {len(shots)} ห้อง (ชั้น {self.floor + 1})")
+        return shots
 
     def place_stair(self, x, y):
         d = self.data()
@@ -3170,6 +7565,7 @@ class BuildingPanel(QWidget):
             {"id": sid, "x": round(x / (g / 2)) * (g / 2),
              "y": round(y / (g / 2)) * (g / 2), "dir": 1})
         self._write(d)
+        self.refit_rooms_at(f["stairs"][-1]["x"], f["stairs"][-1]["y"], tol=0.0)
         n, L, _H = B.stair_geometry({}, d["settings"])
         if len(B.stacked(d)[0]) < 2 and not B.settings_of(d).get("stair_w"):
             self.status.setText("อาคาร 1 ชั้น: ค่าเริ่มต้นความกว้างบันได = 0 จึงไม่สร้างบันไดนี้ "
@@ -3194,6 +7590,8 @@ class BuildingPanel(QWidget):
             if st["id"] == sid:
                 st["x"], st["y"] = x, y
         self._write(d)
+        if str(sid).startswith("s"):
+            self.refit_rooms_at(x, y, tol=0.0)
 
     def _with_item(self, iid, fn):
         d = self.data()
@@ -3277,6 +7675,24 @@ class BuildingPanel(QWidget):
         self.status.setText(f"บันทึกเบอร์ {mark} แล้ว — กด «สร้าง/อัปเดต» เพื่อปรับโมเดล")
 
     # ---- 2D drawing set -----------------------------------------------------------
+    def export_staad(self):
+        """ส่งออก STAAD.Pro (owner 10 Dec «DEFINE_LOAD»): the RC frame, DL/LL from the calculation, wind and
+        seismic per level, the กฎกระทรวง 2566 combinations 101–125 / 201–222 (:mod:`wanic_staad`)."""
+        from PySide6.QtWidgets import QFileDialog
+        from core import wanic_staad as ST
+        d = self.data()
+        if not any(f.get("rooms") for f in d["floors"]):
+            QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — วางห้องก่อน")
+            return ""
+        path, _f = QFileDialog.getSaveFileName(self, "บันทึกไฟล์ STAAD.Pro", "โครงอาคาร.std", "STAAD.Pro (*.std)")
+        if not path:
+            return ""
+        ST.write(d, path, str((d.get("drawing_info") or {}).get("project") or "WANIC BUILDING")[:60])
+        m = ST.model(d)
+        self.status.setText(f"ส่งออก STAAD.Pro: {len(m['joints'])} จุดต่อ · {len(m['members'])} ชิ้นส่วน · "
+                            f"ชุดน้ำหนัก 101–125 (หน่วยแรงที่ยอมให้) / 201–222 (กำลัง) — {path}")
+        return path
+
     def export_sections(self):
         """The building sections alone (รูปตัดอาคาร), floor by floor."""
         import os
@@ -3315,11 +7731,63 @@ class BuildingPanel(QWidget):
         dlg = DrawingDialog(self, with_3d=with_3d)
         dlg.exec()
 
+    def open_drawings_takeoff(self):
+        """แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ (owner, 2 Dec): the set, every plan followed by what the program
+        took off for it — the marks, their quantities, the BOQ lines and what still has no price."""
+        self._takeoff_pages = True
+        try:
+            self.open_drawings()
+        finally:
+            self._takeoff_pages = False
+
     def open_drawings_3d(self):
         """The same set as a PDF, a 3D picture of the building on each sheet."""
         self.open_drawings(with_3d=True)
 
     # ---- standard BOQ -------------------------------------------------------------
+    def open_mep(self):
+        """งานระบบรายห้อง: lights, sockets, AC, water heater and wire sizes,
+        room by room — kept on the rooms, into the model, sheets and BOQ."""
+        from core.wanic_mep_view import MepRoomsDialog
+        d = self.data()
+        if not any(f.get("rooms") for f in d["floors"]):
+            QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง")
+            return
+        dlg = MepRoomsDialog(self, d)
+        if dlg.exec() != MepRoomsDialog.Accepted:
+            return
+        n = dlg.apply(d)
+        self._write(d)
+        self.status.setText(f"บันทึกงานระบบรายห้องแล้ว ({n} ห้องที่กำหนดเอง) — กด «✅ สร้าง/อัปเดตโมเดล» "
+                            "เพื่อดูในโมเดล · แบบไฟฟ้า/ปรับอากาศ และ BOQ ใช้ค่าใหม่แล้ว")
+
+    def open_grid(self):
+        """โหมดกริด of the RC panel, from here: a new user starts on one panel."""
+        rc = getattr(self.app.window, "_wanic_rc", None)
+        if rc is None:
+            QMessageBox.information(self, TITLE, "ไม่พบแผง «ออกแบบโครงสร้าง คสล.»")
+            return
+        rc.edit_grid()
+
+    def view_layers(self):
+        """The layers present in the built model and shown (core.wanic_building.VIEW_KINDS keys) — None when
+        nothing is built (the BOQ is then the whole plan)."""
+        gs = B.generated(self.app.scene, ("structure", "roof"))
+        if not gs:
+            return None
+        E = B.elements(self.data())
+        lift = B.floor_lift(E["settings"])
+        return sorted({B.view_key(g, E["H"], lift)[0] for g in gs if not getattr(g, "hidden", False)})
+
+    def boq_data(self, d=None):
+        """BOQ ตามโมเดล (owner, 4 Dec): the plan with the layers shown in the model, for the bill and ปร.1–ปร.4."""
+        import copy as _copy
+        d = _copy.deepcopy(self.data() if d is None else d)
+        v = self.view_layers()
+        if v is not None:
+            d["_view"] = v
+        return d
+
     def open_boq(self):
         d = self.data()
         if not any(f.get("rooms") for f in d["floors"]):
@@ -3340,7 +7808,7 @@ class BuildingPanel(QWidget):
         earlier send made (ids ``std…``)."""
         from core import wanic_quantities as Q
         from core.history import SetPluginDataCommand
-        result = result or Q.compute(self.data())
+        result = result or Q.priced(self.boq_data())
         tk = self.takeoff_data()
         tk["rates"] = [r for r in tk.get("rates", [])
                        if not str(r.get("id", "")).startswith("std")]
@@ -3368,17 +7836,106 @@ class BuildingPanel(QWidget):
         self.floor = len(d["floors"]) - 1
         self._write(d)
 
-    def copy_floor(self):
+    def auto_stairs(self, auto: bool = False):
+        """บันไดอัตโนมัติ: where the stair goes, the program designs it and
+        puts it on every floor (``auto``: offered by the program — only when
+        the building has two storeys and no stair yet)."""
+        from core import wanic_stair_auto as SA
+        from core.wanic_stair_auto_view import StairAutoDialog
         d = self.data()
+        if auto and not SA.needs_stairs(d):
+            return
+        if not any(f.get("rooms") for f in d["floors"]):
+            if not auto:
+                QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — วางห้องชั้นล่างก่อน")
+            return
+        if len(d["floors"]) < 2:
+            if not auto:
+                QMessageBox.information(self, TITLE, "อาคารชั้นเดียวไม่ต้องมีบันได — เพิ่มชั้นก่อน (＋ ชั้นใหม่ / ⧉ คัดลอกชั้น)")
+            return
+        dlg = StairAutoDialog(self, d)
+
+        def done(code):
+            if code != StairAutoDialog.Accepted:
+                return
+            d2 = self.data()
+            if dlg.fire.isChecked():
+                n = SA.apply_fire(d2, dlg.stair)
+            elif dlg.only_floor:                      # «สร้างเฉพาะชั้นนี้»
+                n = SA.apply_one(d2, dlg.stair, dlg.floor)
+            else:
+                n = SA.apply(d2, dlg.stair)
+            self._write(d2)
+            if SA.needs_fire_stair(d2):
+                QTimer.singleShot(0, self, lambda: QMessageBox.information(
+                    self, TITLE, "อาคาร 4 ชั้นขึ้นไป ต้องมีบันไดหนีไฟอีกอย่างน้อย 1 แห่ง (กฎกระทรวง 55 ข้อ 27) — "
+                    "กด «🪜 บันไดอัตโนมัติ…» อีกครั้ง ติ๊ก «บันไดหนีไฟ» แล้วเลือกตำแหน่งอีกด้านของอาคาร"))
+            span = f"ชั้น {dlg.floor + 1}→{dlg.floor + 2}" if dlg.only_floor else f"ชั้น 1→{n + 1}"
+            self.status.setText(f"สร้างบันไดอัตโนมัติ {n} ชุด ({span}) ที่ {SA.PLACES[dlg.where()]} — "
+                                + " · ".join(dlg.rep["lines"][:2]))
+        dlg.finished.connect(done)
+        dlg.open()                                   # never blocks
+        self._stair_dialog = dlg
+
+    def copy_floor(self, ask: bool = True, openings=None, baths=None):
+        """⧉ คัดลอกชั้นนี้ขึ้นไป: a new floor above with the same rooms — it
+        asks whether the doors and windows and the bathroom fittings go up
+        too (``ask`` False: ``openings`` / ``baths`` say)."""
+        d = self.data()
+        src = d["floors"][self.floor]
+        n_op = len(src.get("openings") or [])
+        n_fx = len(src.get("fixtures") or [])
+        if ask and (n_op or n_fx):
+            from PySide6.QtWidgets import QCheckBox
+            dlg = QDialog(self)
+            dlg.setWindowTitle("คัดลอกชั้นนี้ขึ้นไป")
+            lay = QVBoxLayout(dlg)
+            lay.addWidget(QLabel(f"สร้างชั้น {self.floor + 2} ที่มีห้องเหมือนชั้น {self.floor + 1} "
+                                 f"({len(src.get('rooms') or [])} ห้อง) — คัดลอกอะไรไปด้วย?"))
+            c_op = QCheckBox(f"ประตู-หน้าต่าง ({n_op} ชุด)")
+            c_op.setChecked(True)
+            c_fx = QCheckBox(f"สุขภัณฑ์ห้องน้ำ / ห้องครัว ({n_fx} ชิ้น)")
+            c_fx.setChecked(True)
+            c_op.setEnabled(n_op > 0)
+            c_fx.setEnabled(n_fx > 0)
+            lay.addWidget(c_op)
+            lay.addWidget(c_fx)
+            note = QLabel("ห้องน้ำที่ไม่ได้คัดลอกสุขภัณฑ์ จะได้ชุดมาตรฐานตามขนาดห้องอัตโนมัติ · "
+                          "บันไดไม่คัดลอก (ถามตำแหน่งบันไดต่อ)")
+            note.setWordWrap(True)
+            note.setStyleSheet("color:#6B7280")
+            lay.addWidget(note)
+            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            bb.button(QDialogButtonBox.Ok).setText("สร้างชั้น")
+            bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            lay.addWidget(bb)
+            if dlg.exec() != QDialog.Accepted:
+                return False
+            openings, baths = c_op.isChecked(), c_fx.isChecked()
+        openings = bool(n_op) if openings is None else bool(openings)
+        baths = bool(n_fx) if baths is None else bool(baths)
         nid = int(self._next_id(d)[1:])
         new = []
-        for rm in copy.deepcopy(d["floors"][self.floor]["rooms"]):
+        for rm in copy.deepcopy(src["rooms"]):
             new.append(dict(rm, id=f"r{nid}"))
             nid += 1
-        d["floors"].insert(self.floor + 1, {"rooms": new, "openings": [],
-                                            "stairs": []})
+        floor = {"rooms": new, "openings": [], "stairs": []}
+        d["floors"].insert(self.floor + 1, floor)
+        if openings:
+            for op in copy.deepcopy(src.get("openings") or []):
+                floor["openings"].append(dict(op, id=self._item_id(d, "o")))
+        if baths:
+            floor["fixtures"] = []
+            for fx in copy.deepcopy(src.get("fixtures") or []):
+                floor["fixtures"].append(dict(fx, id=self._item_id(d, "x")))
         self.floor += 1
         self._write(d)
+        if not baths:                                # ชุดห้องน้ำอัตโนมัติ
+            self.fill_standard_sets()
+        QTimer.singleShot(0, self, lambda: _safe(self, lambda: self.auto_stairs(auto=True)))
+        return True
 
     def delete_floor(self):
         d = self.data()
@@ -3425,16 +7982,27 @@ class BuildingPanel(QWidget):
         s["tiles_3d"] = self.tiles_3d.isChecked()
         s["roof"] = self.roof.currentData()
         s["roof_mode"] = self.roof_mode.currentData()
+        s["shed_drain"] = self.shed_drain.currentData()
         for k, c in self.steel.items():
             s[k] = c.currentText()
         for k, c in self.combos.items():
+            if k == "carport" and c.currentData() == "none" and "carport" not in s:
+                continue                                    # not answered yet: asked on the first build
             if c.currentData() is not None:
                 s[k] = c.currentData()
         for k, c in self.checks.items():
             s[k] = c.isChecked()
         s["wall_t"] = round(B.wall_spec(s, True)["T"], 4)
+        from core import wanic_minimal as MN_
+        lk_ = MN_.locked(s)                           # a locked ready-made set keeps its look
+        if any(s.get(k_) != v_ for k_, v_ in lk_.items()):
+            s.update(lk_)
+            self.status.setText(f"ชุด {s.get('house_set')} ล็อครูปแบบอยู่ — เอาเครื่องหมาย «🔒 ล็อครูปแบบชุด» "
+                                "ออกก่อนจึงเปลี่ยนหลังคา/สีได้")
         if s != self.data()["settings"]:
             self._write(d)
+        elif lk_:
+            self.refresh()
 
     def refresh(self):
         d = self.data()
@@ -3447,6 +8015,7 @@ class BuildingPanel(QWidget):
                 self.floor_box.addItem(f"ชั้น {i + 1}  ({n} ห้อง)")
             self.floor_box.setCurrentIndex(self.floor)
             s = d["settings"]
+            self._show_set(s)
             for k, sp in self.fields.items():
                 sp.setValue(float(s[k]))
             self.walls.setChecked(bool(s["walls"]))
@@ -3475,16 +8044,133 @@ class BuildingPanel(QWidget):
             self.tile_color.setCurrentIndex(max(self.tile_color.findData(
                 s.get("tile_color", "ตามวัสดุ")), 0))
             self.tiles_3d.setChecked(bool(s.get("tiles_3d", True)))
+            self._loading_roof = True                      # a stored file: keep its own eave and tiles
             self.roof.setCurrentIndex(max(self.roof.findData(s["roof"]), 0))
+            self._loading_roof = False
             self.roof_mode.setCurrentIndex(
                 max(self.roof_mode.findData(s.get("roof_mode", "plan")), 0))
+            self.shed_drain.setCurrentIndex(max(self.shed_drain.findData(s.get("shed_drain", "back")), 0))
+            self.shed_drain.setEnabled(s.get("roof") == "shed" or s.get("roof") in B.MINIMAL)
             for k, c in self.steel.items():
                 i = c.findText(s[k])
                 c.setCurrentIndex(max(i, 0))
             self.library.refresh()
         finally:
             self._loading = False
+        self._show_stale(d)
         self.canvas.update()
+
+    def _show_stale(self, d=None):
+        d = d if d is not None else self.data()
+        has = any(f.get("rooms") for f in d.get("floors") or [])
+        stale = has and not B.calc_current(d)
+        if stale:
+            self.stale_lbl.setText(
+                "⚠ โมเดลเปลี่ยนหลังคำนวณโครงสร้างครั้งล่าสุด — ต้องคำนวณใหม่ทุกรายการ ให้รายการคำนวณ "
+                "แบบ PDF/DXF และ BOQ ตรงกัน" + (f" (คำนวณล่าสุด {d['calc_at']})" if d.get("calc_at") else ""))
+        self.stale_row.setVisible(stale)
+        return stale
+
+    def precheck_structure(self):
+        """ตรวจก่อนคำนวณ (owner, 3 Dec): the model built? complete by the rules of building engineering
+        (footings/piles, stumps, ground beams, columns and beams of every floor, roof beams, slabs, stair,
+        roof)? how many cantilever beams and slabs? What is missing is made, the model rebuilt.
+        Returns (report, the Thai text heading the result)."""
+        from core import wanic_precheck as PC
+        d = self.data()
+        built = bool(B.generated(self.app.scene, ("structure",)))
+        rep = PC.check(d, built)
+        if not any(it.count for it in rep.items[:1]):
+            return rep, ("✘ ยังไม่มีโมเดล — ยังไม่มีผังห้อง วาดห้องในแผงนี้ หรือ «นำเข้าแบบแปลน PDF / DXF / DWG» "
+                         "แล้วกด «สร้าง/อัปเดตโมเดล» ก่อนคำนวณโครงสร้าง")
+        head = (f"ตรวจโมเดลก่อนคำนวณ ({rep.floors} ชั้น) · คานยื่น {rep.cant_beams} ชุด · พื้นยื่น {rep.cant_slabs} ชุด\n"
+                + rep.text())
+        if rep.ok:
+            return rep, "✅ ข้อมูลครบ พร้อมคำนวณโครงสร้าง\n" + head
+        done = PC.fill(d, rep)
+        self._write(d)
+        try:
+            self.build(("structure", "roof"))
+        except Exception:                                # noqa: BLE001 - the model follows on the next build
+            pass
+        after = PC.check(self.data(), bool(B.generated(self.app.scene, ("structure",))))
+        msg = ("⚠ ข้อมูลยังไม่ครบ — ขาด: " + ", ".join(rep.missing) + "\n" + head
+               + ("\n\nโปรแกรมเติมให้แล้ว:\n" + "\n".join(f"• {t}" for t in done) if done else ""))
+        msg += ("\n\n✅ เติมครบแล้ว พร้อมคำนวณโครงสร้าง" if after.ok else
+                "\n\n✘ ยังขาด: " + ", ".join(after.missing) + " — แก้ในแผงนี้ แล้วกดคำนวณอีกครั้ง")
+        return after, msg
+
+    def recalc_structure(self):
+        """Every item of the structure again; stamped when all pass — after the model is checked
+        complete (and completed) by :meth:`precheck_structure`."""
+        rep, pre = self.precheck_structure()
+        if not any(it.count for it in rep.items[:1]):
+            QMessageBox.warning(self, TITLE, pre)
+            return None
+        if rep.missing:
+            QMessageBox.warning(self, TITLE, pre)
+            return None
+        # the owner (4 Dec): first say what the model holds to calculate — items, free beams, beams on free beams
+        from core import wanic_free as FR
+        inv_txt = FR.inventory_text(FR.inventory(self.data()))
+        self.last_inventory = inv_txt
+        if self.isVisible() and not os.environ.get("WANIC_OFFLINE"):
+            ans = QMessageBox.question(self, TITLE, inv_txt + "\n\nคำนวณทุกรายการตอนนี้หรือไม่?",
+                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if ans != QMessageBox.Yes:
+                return None
+        pre += "\n\n" + inv_txt + "\n\n"
+        d = self.data()
+        bad, _res = B.recalc_all(d)
+        fixed = []
+        if bad:
+            # the owner (30 Nov): «กรณีคำนวณไม่ผ่าน ผมต้องการให้คุณแก้ปัญหาให้ผ่าน» — the standard's
+            # fixes at once (more bars, bigger sections, the fire cover, piles where the footings
+            # crowd), the model rebuilt, every item calculated again
+            from core import wanic_autodesign as AU
+            try:
+                out = AU.design(d)
+                fixed = list(out.get("lines") or [])
+                self._write(d)
+                try:
+                    self.build(("structure", "roof"))
+                except Exception:                    # noqa: BLE001 - the model follows on the next build
+                    pass
+                d = self.data()
+                bad, _res = B.recalc_all(d)
+            except Exception as e:                   # noqa: BLE001 - shown, never a crash
+                fixed = [f"แก้อัตโนมัติไม่ได้: {e}"]
+        if bad:
+            names = "\n".join(f"• {m.name} (ใช้กำลัง {m.ratio * 100:.0f} %)" for m in bad[:12])
+            more = f"\n… และอีก {len(bad) - 12} รายการ" if len(bad) > 12 else ""
+            did = ("\n\nปรับให้แล้ว:\n" + "\n".join(f"• {t}" for t in fixed[:10])) if fixed else ""
+            QMessageBox.warning(self, TITLE, pre + f"คำนวณใหม่และแก้อัตโนมัติแล้ว — ยังไม่ผ่าน {len(bad)} รายการ\n\n{names}{more}"
+                                f"{did}\n\nดูทางเลือกเพิ่มในแผง «คำนวณโครงสร้าง» (ปุ่ม «แก้ให้ผ่าน»)")
+            return bad
+        self._write(d)
+        if fixed:
+            QMessageBox.information(self, TITLE, pre + "คำนวณใหม่ทุกรายการ — ที่ไม่ผ่านแก้ให้ผ่านตามมาตรฐาน วสท. แล้ว:\n\n"
+                                    + "\n".join(f"• {t}" for t in fixed[:14])
+                                    + ("\n…" if len(fixed) > 14 else "") + "\n\nย้อนกลับได้ด้วยปุ่ม «ย้อน»")
+            return []
+        QMessageBox.information(self, TITLE, pre + "คำนวณโครงสร้างใหม่ทุกรายการแล้ว — ผ่านทุกรายการ "
+                                "แบบและ BOQ ที่ส่งออกต่อจากนี้ตรงกับรายการคำนวณ")
+        return []
+
+    def calc_note(self) -> str:
+        """Before an export: every item calculated again for the model as it is;
+        the text to add to the export's message ('' when all pass)."""
+        d = self.data()
+        if not any(f.get("rooms") for f in d.get("floors") or []) or B.calc_current(d):
+            return ""
+        bad, _res = B.recalc_all(d)
+        if not bad:
+            self._write(d)
+            return ""
+        self._show_stale(d)
+        return (f"\n\n⚠ คำนวณโครงสร้างใหม่ทุกรายการแล้ว ยังไม่ผ่าน {len(bad)} รายการ "
+                f"(เช่น {', '.join(m.name for m in bad[:3])}) — แบบนี้ยังใช้ยื่นไม่ได้ "
+                "แก้ในแผง «คำนวณโครงสร้าง» ก่อน")
 
     def _frame_preset(self, preset):
         """โครงเหล็ก / โครงไม้: every roof member's section at once."""
@@ -3505,7 +8191,76 @@ class BuildingPanel(QWidget):
             QTimer.singleShot(0, self.refresh)
 
     # ---- building -------------------------------------------------------------------
-    def build(self, parts):
+    @staticmethod
+    def _fingerprint(g) -> tuple:
+        """What a built piece is: its name, kind, colour and every vertex (mm) — the same piece built again
+        has the same fingerprint, a changed one does not."""
+        import hashlib
+        h = hashlib.blake2b(digest_size=16)
+        h.update(str(getattr(g, "name", "")).encode())
+        h.update(str(((g.ext or {}).get(B.EXT_KEY) or {}).get("kind", "")).encode())
+        h.update(str((getattr(g, "material", None) or {}).get("color", "")).encode())
+        mesh = getattr(g, "mesh", None)
+        if mesh is not None:
+            for v in getattr(mesh, "vertices", []) or []:
+                p_ = v.position
+                h.update(f"{round(p_.x() * 1000)},{round(p_.y() * 1000)},{round(p_.z() * 1000)};".encode())
+        for ch in getattr(g, "children", []) or []:
+            h.update(BuildingPanel._fingerprint(ch)[0].encode())
+        return (h.hexdigest(),)
+
+    def _nordic_defaults(self) -> None:
+        """ทรงนอร์ดิก picked: a metal-sheet skin (the usual Nordic roof) and the gable ends boarded — the
+        steep pitch and short eaves are kept by the settings themselves."""
+        if self.roof.currentData() != "nordic" or not hasattr(self, "tile") or getattr(self, "_loading_roof", False):
+            return
+        i = self.tile.findData("R7")
+        if i >= 0:
+            self.tile.setCurrentIndex(i)
+        ov = (getattr(self, "fields", {}) or {}).get("overhang")
+        if ov is not None:                              # a short eave to start with — free to change after
+            ov.setValue(B.NORDIC_OVERHANG)
+
+    def _ask_carport(self, d) -> bool:
+        """โรงจอดรถ (owner, 8 Dec «ถามผู้ใช้ว่าต้องการโรงจอดรถหรือไม่ แยกออกจากตัวอาคาร»): asked once, on the
+        first build of a house that has not answered yet; True when the answer was saved."""
+        st = d.get("settings") or {}
+        if "carport" in st or not self.isVisible():
+            return False
+        import os
+        from PySide6.QtWidgets import QApplication
+        if os.environ.get("PYTEST_CURRENT_TEST") or QApplication.platformName() in ("offscreen", "minimal"):
+            return False                     # nobody to answer (tests, a headless run): no car port, as before
+        box = QMessageBox(self)
+        box.setWindowTitle(TITLE)
+        box.setIcon(QMessageBox.Question)
+        box.setText("ต้องการโรงจอดรถหรือไม่?\n\nโรงจอดรถตั้งแยกจากตัวอาคาร (ด้านขวาของบ้าน) "
+                    "โครงเหล็กกล่อง หลังคาเมทัลชีท ระแนงไม้เทียม พื้น คสล. — คิดใน BOQ ด้วย\n"
+                    "(เปลี่ยนภายหลังได้ที่ «โรงจอดรถ» ในกลุ่มหลังคา)")
+        b1 = box.addButton("1 คัน", QMessageBox.AcceptRole)
+        b2 = box.addButton("2 คัน", QMessageBox.AcceptRole)
+        b3 = box.addButton("3 คัน", QMessageBox.AcceptRole)
+        no = box.addButton("ไม่ต้องการ", QMessageBox.RejectRole)
+        box.setDefaultButton(no)
+        picked = {"ans": "none"}                # the owner, 8 Dec «เลือกที่จอดรถ 1 คัน ไม่แสดงผล»: the answer
+        by_text = {"1 คัน": "1", "2 คัน": "2", "3 คัน": "3", "ไม่ต้องการ": "none"}
+        for b_, v_ in ((b1, "1"), (b2, "2"), (b3, "3"), (no, "none")):   # is kept from the click itself,
+            b_.clicked.connect(lambda _=False, v=v_: picked.__setitem__("ans", v))  # not looked up after
+        # the owner, 15 Dec: «ไม่ต้องการ» (RejectRole) — Qt deletes the buttons once the box closes, so nothing
+        # is read from them after exec() (that raised «Internal C++ object … already deleted»)
+        box.buttonClicked.connect(lambda b: picked.__setitem__("ans", by_text.get(b.text(), picked["ans"])))
+        box.exec()
+        ans = picked["ans"]
+        d.setdefault("settings", {})["carport"] = ans
+        self._write(d)
+        cb = getattr(self, "combos", {}).get("carport")
+        if cb is not None:
+            cb.blockSignals(True)
+            cb.setCurrentIndex(max(0, cb.findData(ans)))
+            cb.blockSignals(False)
+        return True
+
+    def build(self, parts, incremental=False):
         from core.history import (CompoundCommand, DeleteGroupCommand,
                                   InsertGroupCommand)
         d = self.data()
@@ -3513,13 +8268,50 @@ class BuildingPanel(QWidget):
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — คลิกบนผังเพื่อ"
                                     "วางห้องก่อน")
             return
+        if "structure" in parts and self._ask_carport(d):
+            d = self.data()
+        designed = []
+        if "structure" in parts and B.needs_first_design(d):
+            # owner, 9 Dec (ข้อ 1): the structure is built the first time already designed to pass — the
+            # starting sizes are only a seed; the user's own sizes (a library) are never changed here
+            from core import wanic_autodesign as AU
+            import copy as _copy
+            d2 = _copy.deepcopy(d)
+            try:
+                designed = AU.design(d2)["lines"]
+            except Exception:                        # noqa: BLE001 - the plain sizes then, never a crash
+                designed = []
+            d2["auto_designed"] = True
+            self._write(d2)
+            d = self.data()
         groups, count = B.build(d, parts)
-        old = B.generated(self.app.scene, parts)
+        old = B.generated(self.app.scene, parts, copies=False)   # the user's copies stay
+        old += B.generated(self.app.scene, ("rebar",))             # the bars of the old sizes go
+        if getattr(self, "rebar_btn", None) is not None and self.rebar_btn.isChecked():
+            self.rebar_btn.blockSignals(True)
+            self.rebar_btn.setChecked(False)
+            self.rebar_btn.blockSignals(False)
         if not groups and not old:
             self.status.setText("ไม่มีอะไรให้สร้าง")
             return
         mode = B.settings_of(d).get("layer_mode", "name")
         by_layer = B.assign_layers(groups, mode)
+        kept = 0
+        if incremental and old:
+            # keep what is built already and has not changed; take out the changed and the gone, add the new
+            have: dict = {}
+            for g in old:
+                have.setdefault(self._fingerprint(g), []).append(g)
+            fresh = []
+            for g in groups:
+                lst = have.get(self._fingerprint(g))
+                if lst:
+                    lst.pop()
+                    kept += 1
+                else:
+                    fresh.append(g)
+            old = [g for lst in have.values() for g in lst]
+            groups = fresh
         stale = {g.layer for g in old if getattr(g, "layer", None)}
         cmds = [DeleteGroupCommand(g) for g in old]
         cmds += [InsertGroupCommand(g) for g in groups]
@@ -3533,7 +8325,12 @@ class BuildingPanel(QWidget):
         vp.update()
         stack, skipped = B.stacked(d)
         msg = (f"สร้างเสร็จ {len(stack)} ชั้น — {B.summary(count)}"
-               + (f" (แทนของเดิม {len(old)} ชิ้น)" if old else ""))
+               + (f" (แทนของเดิม {len(old)} ชิ้น)" if old and not incremental else ""))
+        if incremental:
+            msg = (f"อัปเดตเฉพาะส่วนที่เปลี่ยน: คงไว้ {kept} ชิ้น · สร้างใหม่ {len(groups)} ชิ้น · "
+                   f"ลบออก {len(old)} ชิ้น")
+        if designed:
+            msg += (f"\nออกแบบให้ผ่านอัตโนมัติครั้งแรก ({len(designed)} รายการ) — ดูผลที่ «ออกแบบโครงสร้าง คสล.» ขั้น 9")
         if skipped:
             msg += (f"\nหมายเหตุ: ข้ามชั้นที่ยังไม่มีห้อง {skipped} ชั้น — ชั้นที่มีห้อง"
                     "เรียงต่อกันจากพื้นดินขึ้นไป")
@@ -3595,13 +8392,168 @@ class BuildingPanel(QWidget):
         self.status.setText(f"วัตถุที่ซ่อนกลับมาที่เดิมแล้ว {len(hidden)} ชิ้น · "
                             f"เปิดเลเยอร์ {layers_on} ชั้น")
 
+    def sync_copies(self) -> int:
+        """The copies in the model → ``data["copies"]`` (the BOQ bills them); written
+        only when they changed. Returns how many there are."""
+        from core import wanic_copies as CP
+        try:
+            recs = CP.records(self.app.scene)
+        except Exception:                             # noqa: BLE001 - no scene (tests)
+            return 0
+        d = self.data()
+        if (d.get("copies") or []) != recs:
+            d["copies"] = recs
+            self._write(d)
+        return len(recs)
+
+    def open_toggles(self) -> None:
+        """เปิด-ปิดโครงสร้าง: a switch for every kind of member (floor by floor) — every material of the model on
+        its own layer, the formwork and the bars too (owner, 4 Dec), and two ticks: hide all / show all."""
+        from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout as _H, QListWidget, QListWidgetItem,
+                                       QVBoxLayout as _V)
+        from core.history import HideCommand
+        groups = B.generated(self.app.scene, B.VIEW_PARTS)
+        if not groups:
+            self.status.setText("ยังไม่มีชิ้นส่วนที่สร้างไว้ — กด «สร้าง/อัปเดตโมเดล» ก่อน")
+            return
+        d = self.data()
+        E = B.elements(d)
+
+        def cats_now():
+            return B.view_categories(B.generated(self.app.scene, B.VIEW_PARTS), E["H"],
+                                     B.floor_lift(E["settings"]), E["n"])
+        cats = cats_now()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("เปิด-ปิดโครงสร้าง")
+        lay = _V(dlg)
+        head = QLabel("ติ๊กเพื่อแสดง เอาติ๊กออกเพื่อซ่อน — ไม่ได้ลบ แค่การแสดงผล (เลิกทำได้) · "
+                      "ไม้แบบ / เหล็กเสริม: ติ๊กเพื่อสร้างและแสดงบนเลเยอร์ของตัวเอง")
+        head.setWordWrap(True)
+        lay.addWidget(head)
+        ticks = _H()
+        hide_all = QCheckBox("ซ่อนทั้งหมด")
+        show_all = QCheckBox("แสดงทั้งหมด")
+        ticks.addWidget(hide_all)
+        ticks.addWidget(show_all)
+        ticks.addStretch(1)
+        lay.addLayout(ticks)
+        lst = QListWidget()
+        have = {key[0] for key, _l, _g in cats}
+        rows = list(cats)
+        for part, label in (("formwork", "ไม้แบบ"), ("rebar", "เหล็กเสริม")):
+            if part not in have:                         # not built yet: a switch that builds it
+                rows.append(((part, None), f"{label} (ยังไม่สร้าง — ติ๊กเพื่อสร้าง)", []))
+        for key, label, gs in rows:
+            it = QListWidgetItem(f"{label}  ({len(gs)} ชิ้น)" if gs else label)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            shown = any(not getattr(g, "hidden", False) for g in gs)
+            it.setCheckState(Qt.Checked if shown else Qt.Unchecked)
+            it.setData(Qt.UserRole, key)
+            lst.addItem(it)
+        lay.addWidget(lst, 1)
+        by = {key: gs for key, _l, gs in cats}
+        busy = {"on": False}
+
+        def apply(item):
+            if busy["on"]:
+                return
+            key = item.data(Qt.UserRole)
+            hide = item.checkState() != Qt.Checked
+            # fresh: copies made while the window is open are switched with their kind
+            by.update({k: gs for k, _l, gs in cats_now()})
+            gs = by.get(key) or []
+            if not gs and not hide and key[0] in ("formwork", "rebar"):
+                (self.formwork_view if key[0] == "formwork" else self.rebar_view)(True)
+                by.update({k: gs for k, _l, gs in cats_now()})
+                gs = by.get(key) or []
+                busy["on"] = True
+                item.setText(f"{'ไม้แบบ' if key[0] == 'formwork' else 'เหล็กเสริม'}  ({len(gs)} ชิ้น)")
+                busy["on"] = False
+                self.app.viewport.update()
+                return
+            self.app.viewport.history.execute(HideCommand(gs, hide))
+            self.app.viewport.update()
+        lst.itemChanged.connect(apply)
+
+        def set_all(on):
+            busy["on"] = True
+            try:
+                for i in range(lst.count()):
+                    it = lst.item(i)
+                    if on and not by.get(it.data(Qt.UserRole)):
+                        continue                         # «แสดงทั้งหมด» shows what is built, builds nothing
+                    it.setCheckState(Qt.Checked if on else Qt.Unchecked)
+                hide_all.setChecked(not on)
+                show_all.setChecked(on)
+            finally:
+                busy["on"] = False
+            self.app.viewport.history.execute(HideCommand(B.generated(self.app.scene, B.VIEW_PARTS), not on))
+            self.app.viewport.update()
+        hide_all.clicked.connect(lambda c: set_all(False) if c else None)
+        show_all.clicked.connect(lambda c: set_all(True) if c else None)
+        row = _H()
+        b3 = QPushButton("ปิด")
+        b3.clicked.connect(dlg.accept)
+        row.addStretch(1)
+        row.addWidget(b3)
+        lay.addLayout(row)
+        dlg.resize(440, 660)
+        dlg.show()
+        self._toggle_dialog = dlg
+        self._toggle_list = lst
+        self._toggle_all = (hide_all, show_all)
+
+    #: the «โปร่งใส» tick's level: as clear as the concrete of the rebar view (RB.CONCRETE_OPACITY 0.22)
+    CLEAR_PCT = 78
+
+    def transparent(self, on: bool) -> None:
+        """The «🪟 โปร่งใส» tick box: the model clear (CLEAR_PCT, the rebar view's concrete) or solid again."""
+        sl = getattr(self, "opacity_slider", None)
+        if sl is None:
+            self.set_transparency(self.CLEAR_PCT if on else 0)
+            return
+        if on and sl.value() == 0:
+            sl.setValue(self.CLEAR_PCT)
+        elif not on and sl.value() != 0:
+            sl.setValue(0)
+
     def set_transparency(self, pct: int) -> None:
         """The model's faces see-through by ``pct`` % (0 = solid)."""
         pct = max(0, min(100, int(pct)))
+        chk = getattr(self, "opacity_chk", None)
+        if chk is not None and chk.isChecked() != (pct > 0):
+            chk.blockSignals(True)
+            chk.setChecked(pct > 0)
+            chk.blockSignals(False)
         self.app.viewport.model_opacity = 1.0 - pct / 100.0
         if getattr(self, "opacity_label", None) is not None:
             self.opacity_label.setText(f"{pct} %")
         self.app.viewport.update()
+
+    def show_sequence(self) -> None:
+        """ก่อสร้างทีละขั้น: the built model put up in the strict build order, piles → roof, floor by floor."""
+        self.show_4d("sequence")
+
+    def show_4d(self, mode: str = "plan") -> None:
+        """แสดงอาคาร 4D: the built model put up day by day on the project's CPM plan, played over the 3D
+        view (core.wanic_4d_view); everything is put back as it was when it closes. ``mode="sequence"``:
+        one build step after the other from the piles to the roof (core.wanic_4d.SEQUENCE)."""
+        from core.wanic_4d_view import open_player
+        if not B.generated(self.app.scene):
+            self.status.setText("ยังไม่มีอาคารที่สร้างไว้ — กด «✅ สร้าง/อัปเดตโมเดล» ก่อน แล้วจึงแสดง 4D")
+            return
+        from PySide6.QtWidgets import QWidget
+        vp = self.app.viewport
+        if not isinstance(vp, QWidget) or getattr(vp, "camera", None) is None:
+            self.status.setText("แสดง 4D ได้ในหน้าต่างโมเดล 3 มิติเท่านั้น")
+            return
+        pl = open_player(vp, self.data(), mode)
+        if mode == "sequence":
+            self.status.setText(f"🏗 ก่อสร้างทีละขั้น {len(pl.tl.steps)} ขั้น จากเสาเข็มถึงหลังคา · "
+                                f"{len(pl.tl.pieces)} ชิ้นส่วน — ▶ เล่น / ⏸ หยุด / ลากแถบเวลา · ✕ ปิด")
+            return
+        self.status.setText(f"🎬 4D: {pl.tl.days:.0f} วันทำงาน · {len(pl.tl.pieces)} ชิ้นส่วน "
+                            "— ▶ เล่น / ⏸ หยุด / ลากแถบเวลา · ✕ ปิดแล้วกลับเป็นปกติ")
 
     def frame_view(self, on: bool) -> None:
         """Show the concrete frame alone, coloured by kind — or the whole
@@ -3641,6 +8593,147 @@ class BuildingPanel(QWidget):
         self.app.viewport.history.execute(CompoundCommand(cmds))
         self.app.viewport.update()
         self.status.setText(msg)
+
+    def rebar_view(self, on: bool) -> int:
+        """The bars inside the concrete (on) — or the concrete solid again and the bars gone.
+        Undoable; returns how many bar groups show."""
+        from core import wanic_rebar3d as RB
+        from core.history import (CompoundCommand, DeleteGroupCommand, InsertGroupCommand,
+                                  SetGroupMaterialCommand)
+        scene = self.app.scene
+        groups = B.generated(scene)
+        cmds = [DeleteGroupCommand(g) for g in B.generated(scene, (RB.PART,))]
+        conc = [g for g in groups if ((g.ext or {}).get(B.EXT_KEY) or {}).get("part") == "structure"
+                and ((g.ext or {}).get(B.EXT_KEY) or {}).get("kind") in RB.CONCRETE_KINDS]
+        n = 0
+        if on:
+            if not conc:
+                self.status.setText("ยังไม่มีโครงสร้างที่สร้างไว้ — กด «สร้าง/อัปเดตโมเดล» ก่อน")
+                return 0
+            bars = RB.rebar_groups(self.data())
+            for g in conc:
+                ext = dict(g.ext)
+                ext.setdefault("wanic_rebar_view", {"material": getattr(g, "material", None)})
+                g.ext = ext
+                mat = dict(getattr(g, "material", None) or {"color": (0.75, 0.75, 0.72)})
+                mat["opacity"] = RB.CONCRETE_OPACITY
+                cmds.append(SetGroupMaterialCommand(g, mat))
+            cmds += [InsertGroupCommand(g) for g in bars]
+            n = len(bars)
+            msg = (f"แสดงเหล็กเสริม {n} กลุ่ม — คอนกรีตโปร่งแสง · แดง เหล็กยืน/เหล็กบน-ล่าง · "
+                   "ส้ม เหล็กปลอก · น้ำตาล ตะแกรงฐานราก/พื้น (ตามเบอร์ในรายการคำนวณ)")
+        else:
+            for g in conc:
+                old = (g.ext or {}).get("wanic_rebar_view")
+                if old is not None:
+                    cmds.append(SetGroupMaterialCommand(g, old.get("material")))
+                    ext = dict(g.ext)
+                    ext.pop("wanic_rebar_view", None)
+                    g.ext = ext
+            msg = "ซ่อนเหล็กเสริมแล้ว — คอนกรีตทึบตามเดิม"
+        if cmds:
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+        self.app.viewport.update()
+        self.status.setText(msg)
+        return n
+
+    def open_pdf_plan(self, path=None):
+        """แปลน PDF → the floors, rooms, doors and windows of this building, then the model built."""
+        from PySide6.QtWidgets import QFileDialog
+        from core import wanic_pdfplan as PP
+        if path is None:
+            path, _f = QFileDialog.getOpenFileName(self, "นำเข้าแบบแปลน PDF / DXF / DWG", "",
+                                                   "แบบแปลน (*.pdf *.dxf *.dwg);;PDF (*.pdf);;DXF / DWG (*.dxf *.dwg)")
+            if not path:
+                return None
+        src = path
+        try:
+            if str(path).lower().endswith((".dxf", ".dwg")):
+                from core import wanic_cadplan as CP     # CAD: each drawing a page at its exact scale
+                path, pages = CP.read(path)
+            else:
+                pages = PP.read(path)
+        except Exception as e:                           # noqa: BLE001 - shown, never a crash
+            QMessageBox.warning(self, TITLE, f"อ่านไฟล์ {os.path.basename(str(src))} ไม่ได้: {e}")
+            return None
+        dlg = PdfPlanDialog(self, path, pages)
+        if not os.environ.get("WANIC_OFFLINE") and dlg.exec() != QDialog.Accepted:
+            return None
+        try:
+            d = PP.to_building(dlg.pages, self.data(), dlg.assign())
+            PP.apply_spec(d, dlg.spec_values())
+        except ValueError as e:
+            QMessageBox.warning(self, TITLE, str(e))
+            return None
+        # แบบต้นฉบับไม่สมบูรณ์ (owner, 3 Dec): the program makes what is missing, and says what
+        from core import wanic_import_fill as IF
+        kind = os.path.splitext(str(src))[1].lstrip(".").upper() or "PDF"
+        added = IF.complete(d, dlg.pages, getattr(dlg, "roof_found", None), kind)
+        # ขนาดที่แบบไม่ได้เขียนเป็นตัวเลข (owner, 3 Dec): estimated close, said, sized for good by the calculation
+        try:
+            from core import wanic_estimate as ES
+            sf_ = getattr(dlg, "spec_found", None) or {}
+            found_ = set(sf_) | set(getattr(dlg, "spec_extra", None) or {})
+            found_ |= {str(r[0]) for r in ((sf_.get("sections") or {}).get("value") or [])}
+            for ln in ES.estimate_missing(d, found_):
+                added.append({"kind": "estimate", "floor": None, "what": ln.split(" (")[0], "detail": ln,
+                              "style": None})
+            d.setdefault("drawing_info", {})["import_added"] = added
+        except Exception:                                # noqa: BLE001 - the import stands without the estimate
+            pass
+        self.import_added = added
+        self._write(d)
+        self.floor = 0
+        try:
+            self.build(("structure", "roof"))
+        except Exception:                                # noqa: BLE001 - the model follows on the next build
+            pass
+        # สร้าง 3D จากเสาเข็มถึงหลังคา (owner, 3 Dec): the model just made goes up step by step, floor by floor
+        if not os.environ.get("WANIC_OFFLINE"):
+            try:
+                self.show_4d("sequence")
+            except Exception:                            # noqa: BLE001 - the model is there either way
+                pass
+        if added:
+            msg = IF.report(added, kind)
+            if not os.environ.get("WANIC_OFFLINE"):
+                box = QMessageBox(QMessageBox.Information, TITLE, msg.split("\n")[0], QMessageBox.Ok, self)
+                box.setInformativeText("\n".join(msg.split("\n")[1:]))
+                box.exec()
+        n = sum(len(f["rooms"]) for f in d["floors"])
+        n_fix = sum(1 for a in added if a["kind"] == "fix")
+        head = " · ".join(x for x in ((f"สร้างเพิ่ม {len(added) - n_fix} รายการ" if len(added) > n_fix else ""),
+                                       (f"แก้ไขให้แล้ว {n_fix} รายการ" if n_fix else "")) if x)
+        self.status.setText((f"ไฟล์ไม่สมบูรณ์ — {head} (ดูหมายเหตุ BOQ) · " if added else "") +
+                            f"นำเข้าแบบแปลน {kind}: {len(d['floors'])} ชั้น · {n} ห้อง — สร้างโมเดลแล้ว "
+                            "คำนวณโครงสร้าง / BOQ / ส่งออกแบบ ได้ทันที (ความสูงชั้นและวัสดุตั้งได้ในแผงนี้)")
+        return d
+
+    def formwork_view(self, on: bool) -> int:
+        """The formwork (on) on its own layer «ไม้แบบ» — or gone. Undoable; returns how many groups show."""
+        from core import wanic_formwork3d as F
+        from core.history import CompoundCommand, DeleteGroupCommand, InsertGroupCommand
+        scene = self.app.scene
+        cmds = [DeleteGroupCommand(g) for g in B.generated(scene, (F.PART,))]
+        n = 0
+        if on:
+            gs = F.groups(self.data())
+            if not gs:
+                self.status.setText("ยังไม่มีโครงสร้าง — กด «สร้าง/อัปเดตโมเดล» ก่อน")
+                return 0
+            cmds += [InsertGroupCommand(g) for g in gs]
+            cmds.append(_LayersCommand(["ไม้แบบ"], set()))
+            q = F.quantities(self.data())
+            n = len(gs)
+            msg = (f"ไม้แบบ {q['area']:,.2f} ตร.ม. · " + " · ".join(f"{nm} {v:,.2f} {u}" for nm, v, u in q["materials"])
+                   + f" · ไม้ค้ำยัน {q['props']:,.0f} ต้น (หลักเกณฑ์ราคากลาง 2569 ข้อ 3.1)")
+        else:
+            msg = "ซ่อนไม้แบบแล้ว"
+        if cmds:
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+        self.app.viewport.update()
+        self.status.setText(msg)
+        return n
 
     def look(self, key: str) -> None:
         """A standard view of the model; elevations and the plan in
@@ -3723,7 +8816,8 @@ def _join_tray(window, dock) -> None:
 
 def setup(app) -> None:
     panel = BuildingPanel(app)
-    dock = app.add_panel(TITLE, panel)
+    from core import wanic_tabs
+    dock = app.add_panel(TITLE, panel, icon=wanic_tabs.icon_key(TITLE))
     app.window._wanic_building = panel
     app.on_document_changed(panel.schedule)
 

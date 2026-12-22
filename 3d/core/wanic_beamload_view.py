@@ -22,9 +22,13 @@ PRESETS = [
     ("เครื่องปรับอากาศ ตัวนอก (คอยล์ร้อน)", "จุด", 60.0, "D"),
     ("ราวกันตก/กระถางต้นไม้ ระเบียง", "แผ่", 100.0, "L"),
     ("ชั้นวางของหนัก / ตู้หนังสือ", "แผ่", 300.0, "L"),
+    ("ปั๊มน้ำ / มอเตอร์ (ใส่น้ำหนักจริงของเครื่อง)", "จุด", 80.0, "D", "motor"),
+    ("เครื่องกำเนิดไฟฟ้า (ใส่น้ำหนักจริงของเครื่อง)", "จุด", 500.0, "D", "recip"),
+    ("ลิฟต์บ้าน ที่คานรับเครื่อง (ใส่ค่าจากผู้ผลิต)", "จุด", 1500.0, "D", "lift"),
 ]
 LOAD_HEADS = ["ชั้นคาน (1=คอดิน)", "แนว (x/y)", "แนวเส้นที่ (ม.)", "เริ่ม (ม.)", "ถึง (ม.)", "ชนิด (จุด/แผ่)",
-              "ขนาด (กก. หรือ กก./ม.)", "น้ำหนัก (คงที่/จร)", "หมายเหตุ"]
+              "ขนาด (กก. หรือ กก./ม.)", "น้ำหนัก (คงที่/จร)", "หมายเหตุ",
+              "แรงกระแทก (ข้อ 16)"]
 CANT_HEADS = ["ชั้นคาน (1=คอดิน)", "เสาที่ x (ม.)", "เสาที่ y (ม.)", "ทิศที่ยื่น", "ยาว (ม.)", "เบอร์คาน (ว่าง=ตามคานข้างเคียง)"]
 
 
@@ -61,7 +65,7 @@ def load_to_row(q) -> list:
     return [str(int(q.get("level", 1)) + 1), q.get("axis", "x"), f"{float(q.get('line', 0)):g}",
             f"{float(q.get('a', 0)):g}", f"{float(q.get('b', q.get('a', 0))):g}", "จุด" if point else "แผ่",
             f"{float(q.get('P' if point else 'w', 0)):g}", "จร" if q.get("type") == "L" else "คงที่",
-            q.get("note", "")]
+            q.get("note", ""), B.IMPACT.get(str(q.get("impact") or ""), B.IMPACT[""])[1]]
 
 
 def row_to_load(cells) -> dict | None:
@@ -73,6 +77,10 @@ def row_to_load(cells) -> dict | None:
         return None
     q = {"level": max(lvl, 0), "axis": axis, "line": _f(cells[2]), "type": "L" if "จร" in cells[7] else "D",
          "note": cells[8].strip()}
+    imp = cells[9].strip() if len(cells) > 9 else ""
+    key = next((k for k, (_r, th) in B.IMPACT.items() if k and (imp == th or imp == k or (imp and th.startswith(imp)))), "")
+    if key:
+        q["impact"] = key
     if "จุด" in cells[5]:
         q.update(a=a, b=a, P=size)
     else:
@@ -157,9 +165,11 @@ class BeamLoadDialog(_TableDialog):
         info = QLabel("ใส่น้ำหนักที่ไม่มีในผัง เช่น ถังน้ำ ผนังที่ก่อบนคาน แอร์ ระเบียง — "
                       "<b>น้ำหนักจุด</b> = ของวางจุดเดียว (กก.) ใส่ «เริ่ม» = ตำแหน่ง · "
                       "<b>น้ำหนักแผ่</b> = ของยาวตามคาน (กก./ม.) จาก «เริ่ม» ถึง «ถึง» · "
-                      "ตำแหน่งวัดตามแกนเดียวกับผัง (ม.) · โปรแกรมคูณตัวคูณน้ำหนักให้เอง (คงที่ 1.4 / จร 1.7)")
+                      "ตำแหน่งวัดตามแกนเดียวกับผัง (ม.) · โปรแกรมคูณตัวคูณน้ำหนักให้เอง (คงที่ 1.4 / จร 1.7) · "
+                      "<b>แรงกระแทก</b> (กฎกระทรวง 2566 ข้อ 16): ลิฟต์ +100% · มอเตอร์/เครื่องจักรเบา +20% · "
+                      "เครื่องจักรลูกสูบ/เครื่องกำเนิดไฟฟ้า +50% · พื้นหรือระเบียงแขวน +33% — พิมพ์คำแรก เช่น «ลิฟต์» ได้")
         info.setWordWrap(True)
-        info.setStyleSheet("background:#EEF6FF;padding:8px;border-radius:6px")
+        info.setStyleSheet("background:#EEF6FF;color:#1F2937;padding:8px;border-radius:6px")
         lay.addWidget(info)
         pick = QHBoxLayout()
         pick.addWidget(QLabel("คาน:"))
@@ -186,14 +196,16 @@ class BeamLoadDialog(_TableDialog):
             return
         _t, lvl, axis, c, lo, hi = self.lines_data[self.lines.currentIndex()]
         k = self.preset.currentIndex()
+        imp = ""
         if k > 0:
-            name, kind, size, typ = PRESETS[k - 1]
+            name, kind, size, typ, *rest = PRESETS[k - 1]
+            imp = rest[0] if rest else ""
         else:
             name, kind, size, typ = "", "แผ่", 500.0, "D"
         mid = (lo + hi) / 2
         a, b = (mid, mid) if kind == "จุด" else (lo, hi)
         self.add_row([str(lvl + 1), axis, f"{c:g}", f"{a:g}", f"{b:g}", kind, f"{size:g}",
-                      "จร" if typ == "L" else "คงที่", name.split(" (")[0]])
+                      "จร" if typ == "L" else "คงที่", name.split(" (")[0], B.IMPACT[imp][1]])
 
     def loads(self) -> list:
         return [q for q in (row_to_load(c) for c in self.cells()) if q]
@@ -212,7 +224,7 @@ class CantileverDialog(_TableDialog):
                       "โมเดล 3D แบบ และ BOQ เพิ่มคานให้อัตโนมัติ · น้ำหนักบนคานยื่น (พื้นระเบียง ราว) "
                       "ใส่เพิ่มที่ «น้ำหนักเพิ่มบนคาน…» · คานยื่นควรลึกอย่างน้อย L/8 (ACI)")
         info.setWordWrap(True)
-        info.setStyleSheet("background:#EEF6FF;padding:8px;border-radius:6px")
+        info.setStyleSheet("background:#EEF6FF;color:#1F2937;padding:8px;border-radius:6px")
         lay.addWidget(info)
         pick = QHBoxLayout()
         pick.addWidget(QLabel("เสา:"))

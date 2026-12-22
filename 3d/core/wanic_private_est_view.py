@@ -25,6 +25,7 @@ class PrivateEstDialog(QDialog):
         self.data = data
         st = P.settings(data)
         self.prices = dict(st["prices"] or {})
+        self.extras = {k: dict(v) for k, v in (st.get("extras") or {}).items()}
         lay = QHBoxLayout(self)
         form = QFormLayout()
         self.over = QDoubleSpinBox()
@@ -95,6 +96,24 @@ class PrivateEstDialog(QDialog):
         self.t_bill.itemChanged.connect(self._edited)
         self.tabs.addTab(self.t_sum, "สรุป 8 หมวด")
         self.tabs.addTab(self.t_bill, "รายการ")
+        # รายการนอกโมเดล: preliminaries, site works, air-conditioning — quantity and prices typed in
+        self.t_extra = QTableWidget(len(P.EXTRA_ITEMS), 6)
+        self.t_extra.setHorizontalHeaderLabels(["หมวด", "รายการ", "หน่วย", "ปริมาณ", "ค่าวัสดุ/หน่วย", "ค่าแรง/หน่วย"])
+        self.t_extra.verticalHeader().hide()
+        self.t_extra.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        for r, (cat, desc, unit) in enumerate(P.EXTRA_ITEMS):
+            ex = self.extras.get(desc) or {}
+            for c, v in enumerate((P.CAT_TH[cat], desc, unit, f"{float(ex.get('qty') or 0):g}",
+                                   f"{float(ex.get('mat') or 0):,.2f}", f"{float(ex.get('lab') or 0):,.2f}")):
+                it = QTableWidgetItem(v)
+                if c >= 3:
+                    it.setBackground(EDIT)
+                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                else:
+                    it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+                self.t_extra.setItem(r, c, it)
+        self.t_extra.itemChanged.connect(self._extra_edited)
+        self.tabs.addTab(self.t_extra, "รายการนอกโมเดล (เตรียมการ/ภายนอก/ปรับอากาศ)")
         lay.addWidget(self.tabs, 1)
         self.res = None
         self._loading = False
@@ -103,7 +122,20 @@ class PrivateEstDialog(QDialog):
     def params(self) -> dict:
         return {"overhead": self.over.value(), "vat": self.vat.isChecked(),
                 "waste": {k: w.value() for k, w in self.waste.items()}, "prices": self.prices,
-                "steel_price": self.sp_mat.value(), "steel_lab": self.sp_lab.value()}
+                "steel_price": self.sp_mat.value(), "steel_lab": self.sp_lab.value(), "extras": self.extras}
+
+    def _extra_edited(self, item):
+        if self._loading or item.column() < 3:
+            return
+        desc = self.t_extra.item(item.row(), 1).text()
+        try:
+            v = float(item.text().replace(",", "") or 0)
+        except ValueError:
+            return
+        ex = dict(self.extras.get(desc) or {})
+        ex[("qty", "mat", "lab")[item.column() - 3]] = v
+        self.extras[desc] = ex
+        self.recalc()
 
     def _edited(self, item):
         if self._loading or item.column() not in (6, 8):

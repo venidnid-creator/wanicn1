@@ -42,9 +42,15 @@ def test_footing_rows_check_soil_and_shear():
     r = max(rows, key=lambda r: r["P"])
     assert r["q"] > r["P"] / (r["w"] * r["l"])       # includes the footing and the soil on it
     assert r["Vc2"] > 0 and r["nbar"] >= 2
-    d["library"] = {"F1": {"w": 2.4, "l": 2.4, "t": 0.40}}
+    d["library"] = {"F1": {"w": 2.8, "l": 2.8, "t": 0.45}}      # LL 200 (กฎกระทรวง 2566): a bigger footing
+    d["calc"] = {"soil": 10.0}                       # a site of 10 t/m² (the default is 5)
+    big = max(CC.footing_rows(C.analyse(d), d), key=lambda r: r["P"])
+    # the owner: the calc book reports the bars the drawing shows (DB12@0.15 → 18), not more —
+    # fewer than needed is a fail with its own advice
+    assert big["nbar"] == R.mesh_count(2.8, 0.15) and big["need"] > big["nbar"] and not big["ok"]
+    d["library"]["F1"]["bars"] = "DB12@0.125"
     rows2 = CC.footing_rows(C.analyse(d), d)
-    assert max(rows2, key=lambda r: r["P"])["ok"]    # a big enough footing passes
+    assert max(rows2, key=lambda r: r["P"])["ok"]    # a big enough footing with its bars passes
 
 
 def test_critical_book_is_shorter(tmp_path):
@@ -102,6 +108,13 @@ def test_every_failing_row_has_advice_and_a_fix_that_passes_its_mark():
     fix = AD.member_fix(res2, d, ft)
     apply(d, fix, fix["changes"])
     res3 = C.analyse(d)
+    # the bigger footings may now overlap: that row's fix makes them one combined footing (ข12)
+    for m in [m for m in res3["members"] if m.group == "footing" and not m.ok][:1]:
+        assert m.name.startswith("ฐานรากซ้อนกัน")
+        fix = AD.member_fix(res3, d, m)
+        assert fix["target"] == "combine"
+        apply(d, fix, fix["changes"])
+        res3 = C.analyse(d)
     assert all(m.ok for m in res3["members"] if m.group == "footing")
 
 
@@ -124,7 +137,7 @@ def test_every_change_is_symmetric_and_balanced():
             assert sp["b"] == sp["h"] and R.parse_bar(sp["main"]).n % 4 == 0, mark
         if sp.get("kind") == "beam":
             assert R.parse_bar(sp["top"]).d == R.parse_bar(sp["bot"]).d, mark
-        if sp.get("kind") == "footing":
+        if sp.get("kind") == "footing" and int(sp.get("piles") or 0) not in (2, 3) and not sp.get("combined"):   # 2-/3-pile caps and CF are oblong
             assert sp["w"] == sp["l"], mark
     res = C.analyse(d)
     assert all(m.ok for m in res["members"])
@@ -139,3 +152,34 @@ def test_single_member_fix_meets_the_detailing_minimums():
     fix = AD.member_fix(res, d, col)
     apply(d, fix, {**B.library_of(d)["C1"], **fix["changes"]})
     assert R.check("C1", B.library_of(d)["C1"]).ok
+
+
+def test_every_slab_of_every_floor_in_the_book_named_by_its_room():
+    """owner 30 Nov: a one-storey house with five slabs showed one card — every slab, every floor,
+    «พื้นห้องนอน», «พื้นห้องน้ำ» …, the critical book too."""
+    d = _d()
+    res = C.analyse(d)
+
+    class _Bk:
+        mm = 1.0
+
+        def __init__(self):
+            self.labels = []
+            self.p = type("P", (), {"setPen": lambda *a: None, "drawRect": lambda *a: None})()
+
+        def page(self, *a):
+            pass
+
+        def text(self, x, y, w, h, t, *a, **k):
+            self.labels.append(t)
+
+        def table(self, *a, **k):
+            pass
+
+        def plain(self, *a, **k):
+            pass
+    bk = _Bk()
+    CC.slab_pages(bk, res, d, critical=True)
+    named = [t for t in bk.labels if t.startswith("(S") and " · พื้น" in t]
+    assert len(named) == len(CC.slab_rows(res, d)) > len(CC.slab_rows(res, d, critical=True))
+    assert any("ชั้น 2" in t for t in named)

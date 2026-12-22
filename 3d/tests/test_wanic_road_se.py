@@ -80,9 +80,12 @@ def test_earthworks_summary_and_excel():
 def test_model_coordinates_and_the_satellite_fit():
     from core import wanic_sitemap as M
     an, shots = _road()
-    marks = R.model_marks(an, shots)
+    marks = R.model_marks(an, shots, full=True)
     assert any(t.startswith("BM-1  N 936,278.960  E 446,597.779") for _p, t in marks)
     assert any(t.startswith("PC-1") for _p, t in marks) and any(t.startswith("STA 0+100.000") for _p, t in marks)
+    # the model's own labels: short, like a map (owner, 1 Dec: «เอาเส้น N E ออก ดูแล้วตาลาย»)
+    short = [t for _p, t in R.model_marks(an, shots)]
+    assert "0+100" in short and not any(" N " in t for t in short)
     x0, y0, x1, y1 = R.map_window(an)
     assert 50.0 <= R.map_margin(an) <= 100.0
     ox, oy, _ = an.origin
@@ -112,3 +115,186 @@ def test_points_order_in_southern_thailand():
     c = R.parse_points("1,936000,446000,10,CL\n")[0]
     assert (a.e, a.n) == (b.e, b.n) == (c.e, c.n) == (446000.0, 936000.0)
     assert R.header_order(["Point", "Northing", "Easting", "Elev", "Code"]) == "PNEZD"
+
+
+def test_a_surveyed_curve_is_drawn_as_its_true_arc_with_its_speed():
+    """จ34: shots every 15 m on a 90° curve of R 50 — the axis becomes the
+    arc (every point on the circle, 1 m apart), PC/PT on the new axis, and
+    the entry speed V = √(127 R (e + f))."""
+    import math
+    from core.road import alignment as A
+    pts = [(-100.0, 0.0), (-50.0, 0.0), (0.0, 0.0)]
+    for k in range(1, 6):
+        a = -math.pi / 2 + math.pi / 2 * k / 6
+        pts.append((50 * math.cos(a), 50 + 50 * math.sin(a)))
+    pts += [(50.0, 50.0), (50.0, 100.0), (50.0, 150.0)]
+    axis, curves = R.smooth_axis(pts, A.horizontal_curves(pts))
+    c = curves[0]
+    assert abs(c.radius - 50) < 1e-6 and abs(c.s_pc - 100) < 1e-6
+    assert abs((c.s_pt - c.s_pc) - c.length) < 0.01           # PC→PT is the arc
+    on = [p for p in axis if p[0] > 1e-6 and p[1] < 50 - 1e-6]
+    assert len(on) > 70 and max(abs(math.hypot(x, y - 50) - 50) for x, y in on) < 1e-6
+    assert R.entry_speed(100, 6) == 50 and R.entry_speed(500, 6) == 100
+    assert R.entry_speed(0, 6) == 0 and R.entry_speed(5000, 8) == 120
+
+
+def _noisy_road(noise, seed=3):
+    """A straight 150 m, a 70° left curve of R 80, a straight 160 m; the
+    CL shots every 20 m off the line by up to ``noise`` m, side shots
+    every 10 m to ±20 m."""
+    import math
+    import random
+    from core.road import alignment as A
+    rnd, d = random.Random(seed), math.radians(70)
+    true = [(745900.0, 1454500.0), (746050.0, 1454500.0)]
+    for k in range(1, 41):
+        a = -math.pi / 2 + d * k / 40
+        true.append((746050 + 80 * math.cos(a), 1454580 + 80 * math.sin(a)))
+    true.append((true[-1][0] + 160 * math.cos(d), true[-1][1] + 160 * math.sin(d)))
+    rows, num = [], 1
+    for st in A.stations(true, 10.0):
+        for o in range(-20, 21, 2):
+            if o:
+                x, y = st.offset_point(o)
+                rows.append(f"{num},{x:.3f},{y:.3f},{95 + st.s / 100 + 0.03 * o:.3f},N")
+                num += 1
+    for k, st in enumerate(A.stations(true, 20.0)):
+        if abs(st.s / 20 - round(st.s / 20)) < 1e-6:
+            x, y = st.offset_point(rnd.uniform(-noise, noise))
+            rows.append(f"C{k:03d},{x:.3f},{y:.3f},{95 + st.s / 100:.3f},CL")
+    return true, R.parse_points("\n".join(rows))
+
+
+def test_centre_fit_puts_the_cl_shots_on_the_line_to_be_built():
+    """จ35 «ปรับค่ากึ่งกลาง»: tangents + the circle found from shots off
+    by 0.3 m, every CL shot moved onto it (N E, and Z by the ground's
+    slope), nearer the true line than before; the other shots untouched."""
+    import math
+    from core.road import alignment as A
+
+    def off(line, e, n):
+        st = A.point_at(line, A.station_of(line, (e, n)))
+        return math.hypot(st.x - e, st.y - n)
+    true, shots = _noisy_road(0.0)
+    fit = R.fit_centreline(shots)
+    assert [s.radius for s in fit.stakes if s.kind == "PI"] == [80.0] and fit.worst < 0.02
+    true, shots = _noisy_road(0.3)
+    fit = R.fit_centreline(shots)
+    assert [round(abs(s.radius - 80) / 3) for s in fit.stakes if s.kind == "PI"] == [0]
+    new = R.apply_fit(shots, fit)
+    cl = [k for k, s in enumerate(shots) if s.code == "CL"]
+    assert len(fit.moves) == len(cl) and [m[5] for m in fit.moves] == sorted(m[5] for m in fit.moves)
+    before = sum(off(true, shots[k].e, shots[k].n) for k in cl) / len(cl)
+    after = sum(off(true, new[k].e, new[k].n) for k in cl) / len(cl)
+    assert after < before * 0.7
+    assert all(off(fit.axis, new[k].e, new[k].n) < 0.01 for k in cl)
+    assert all(abs(new[k].z - shots[k].z) < 0.05 for k in cl)
+    assert all(new[k] is shots[k] for k in range(len(shots)) if k not in cl)
+    # one shot coded CL by mistake, 3 m off: flagged, and the line not steered by it
+    shots.append(R.Shot("X1", 746060.0, 1454503.5, 95.6, "CL"))
+    fit = R.fit_centreline(shots)
+    assert [round(abs(s.radius - 80) / 3) for s in fit.stakes if s.kind == "PI"] == [0]
+    assert max(fit.moves, key=lambda m: m[4])[1] == "X1"
+
+
+def test_the_centre_fit_button_and_undo(qtbot=None):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ["WANIC_OFFLINE"] = "1"
+    from PySide6.QtWidgets import QApplication
+    _app = QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from plugins.wanic_road import RoadPanel
+    from tests.test_wanic_buttons import _App
+    _true, shots = _noisy_road(0.3)
+    panel = RoadPanel(_App(Scene(), "wanic_road"))
+    panel.shots = shots
+    panel.axis = R.centerline_from_codes(shots)
+    fit = panel.centre_fit(ask=False)
+    assert fit and panel.undo_fit.isVisibleTo(panel)
+    assert panel.shots != shots and panel.axis == fit.axis and panel.pi_curves == fit.curves
+    an = panel.analyse()
+    assert [round(c.radius) for c in an.hcurves] == [round(fit.curves[0].radius)]
+    panel.centre_undo()
+    assert panel.shots == shots and not panel.undo_fit.isVisibleTo(panel) and not panel.pis
+
+
+def test_the_curve_tables_in_plain_words():
+    """The owner: the G sheet tells anyone what each curve is."""
+    from core import wanic_road_sheets as RS
+    _true, shots = _noisy_road(0.0)
+    fit = R.fit_centreline(shots)
+    shots = R.apply_fit(shots, fit)
+    tin = R.build_tin(shots)
+    an = R.analyse(shots, fit.axis, R.auto_pvis(tin, fit.axis), R.Settings(), tin, fit.curves)
+    words = RS.plain_words(an)
+    assert any("เลี้ยวซ้าย 70 องศา" in w and "รัศมี 80 ม." in w and "กม./ชม." in w for w in words)
+    g = [s for s in RS.build_road_set(an, {}, shots) if s.code == "G-02"][0]
+    t = " ".join(g.texts())
+    assert "อธิบายตารางให้เข้าใจง่าย" in t and "ความหมายของหัวตาราง" in t
+
+
+def test_every_sheet_explains_its_terms():
+    """The owner (25 พ.ย. 69): a box «คำอธิบายศัพท์» with the terms on each
+    sheet, where nothing is drawn; a full sheet points to the glossary
+    sheet, which lists every term of the set; all of it fits a Thai DXF."""
+    from core import wanic_drawings as D
+    from core import wanic_glossary as GL
+    from core import wanic_road_sheets as RS
+    _true, shots = _noisy_road(0.0)
+    fit = R.fit_centreline(shots)
+    shots = R.apply_fit(shots, fit)
+    tin = R.build_tin(shots)
+    an = R.analyse(shots, fit.axis, R.auto_pvis(tin, fit.axis), R.Settings(), tin, fit.curves)
+    S = RS.build_road_set(an, {}, shots)
+    g = [s for s in S if s.title == "คำอธิบายศัพท์ทั้งชุดแบบ"][0]
+    assert g.code == "G-03" and any("พบในแผ่น" in t for t in g.texts())
+    boxed = [s for s in S if getattr(s, "glossary", None)]
+    assert len(boxed) >= len(S) // 2
+    for s in S:
+        if s is g or "ความหมายของหัวตาราง" in s.texts():
+            continue
+        t = " ".join(s.texts())
+        assert "คำอธิบายศัพท์" in t, s.code
+    # the box sits on nothing: no text of the sheet inside it but its own
+    s = boxed[0]
+    for s in boxed:
+        box = s.glossary_box
+        start = next(k for k, it in enumerate(s.items)
+                     if it[0] == "text" and it[2].startswith(GL.TITLE))
+        for it in s.items[:start - 1]:                   # everything drawn before the box
+            if it[0] == "text":
+                x0, y0, x1, y1 = GL._text_box(it)
+                assert x1 < box[0] or x0 > box[2] or y1 < box[1] or y0 > box[3], (s.code, it[2])
+    for s in S:
+        for t in s.texts():
+            D.dxf_text(t).encode("cp874")
+
+
+def test_no_text_over_another_on_any_road_sheet():
+    """จ39 (the owner): every sheet, PDF and DXF alike (one list of items):
+    no text lies on another; station labels read the right way up."""
+    from core import wanic_glossary as GL
+    from core import wanic_road_sheets as RS
+    _true, shots = _noisy_road(0.0)
+    fit = R.fit_centreline(shots)
+    shots = R.apply_fit(shots, fit)
+    tin = R.build_tin(shots)
+    st = R.Settings()
+    st.speed = 60
+    an = R.analyse(shots, fit.axis, R.auto_pvis(tin, fit.axis), st, tin, fit.curves)
+
+    def core_(b, k=0.15):
+        x0, y0, x1, y1 = b
+        dx, dy = (x1 - x0) * k / 2, (y1 - y0) * k / 2
+        return (x0 + dx, y0 + dy, x1 - dx, y1 - dy)
+    for s in RS.build_road_set(an, {"project": "x"}, shots):
+        ts = [it for it in s.items if it[0] == "text"]
+        bx = [core_(GL._text_box(it)) for it in ts]
+        for i in range(len(ts)):
+            for j in range(i + 1, len(ts)):
+                a, b = bx[i], bx[j]
+                assert not (a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]), \
+                    (s.code, ts[i][2], ts[j][2])
+            ang = ts[i][7] if len(ts[i]) > 7 else 0.0
+            assert -90 < ang <= 90, (s.code, ts[i][2], ang)

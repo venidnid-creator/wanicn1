@@ -44,17 +44,21 @@ def test_the_whole_set_numbered_like_the_standard_drawings():
     S = D.build_set(house(), INFO)
     codes = [s.code for s in S]
     assert codes[:2] == ["ปก", "สารบัญ"]                 # cover and contents first
-    assert codes[2:6] == ["A-01", "A-02", "A-03", "A-04"]
+    assert codes[2:7] == ["A-01", "A-02", "A-03", "A-04", "A-05"]
+    titles = [s.title for s in S]
+    assert titles[2:5] == ["สารบัญแบบ รายการวัสดุ", "รายการประกอบแบบ", "ผังบริเวณ"]   # as the standard sets
     for g in ("A-", "S-", "SN-", "EE-", "M-"):
         assert any(c.startswith(g) for c in codes), g
     dw = [s for s in S if s.group not in ("BOQ", "G")]
     assert [s.number for s in dw] == list(range(1, len(dw) + 1))
     titles = [s.title for s in S]
     for t in ("ผังบริเวณ", "แปลนพื้นชั้น 1", "แปลนพื้นชั้น 2", "แปลนหลังคา",
-              "รูปตัด ก-ก รูปตัด ข-ข", "แปลนฐานราก", "แปลนโครงหลังคา",
+              "รูปตัด ก-ก", "รูปตัด ข-ข", "แปลนฐานราก", "แปลนโครงหลังคา",
               "ตารางฐานราก เสา คาน พื้น", "แปลนระบบสุขาภิบาลชั้น 1",
-              "แปลนระบบไฟฟ้าชั้น 2", "แบบขยายห้องน้ำ"):
+              "แปลนไฟฟ้าแสงสว่าง ชั้น 2", "แปลนเต้ารับไฟฟ้า ชั้น 2"):
         assert t in titles, t
+    assert any(t.startswith("แบบขยายห้องน้ำ WC.1") for t in titles)       # the standard's WC.n
+    assert any(t.startswith("รูปตัดห้องน้ำ WC.1") for t in titles)
     # Elevations: all four faces.
     joined = " ".join(titles)
     for t in ("รูปด้านหน้า", "รูปด้านหลัง", "รูปด้านซ้าย", "รูปด้านขวา"):
@@ -73,6 +77,7 @@ def test_every_sheet_has_the_title_block_and_signature():
             f"/ {len(drawings)}" in t
         assert "บ้านพักอาศัย 2 ชั้น" in t and "WN-001" in t
         assert "(นายเวนิช ธัมมะวงษ์)" in t and "วิศวกรสำรวจ" in t
+        assert "เจ้าของอาคาร" in t and "(นายทดสอบ)" in t     # owner, 8 Dec: its own box
         for role in ("สถาปัตยกรรม", "โครงสร้าง", "สุขาภิบาล", "ไฟฟ้า",
                      "เครื่องกล"):
             assert role in t
@@ -96,16 +101,17 @@ def _in_bounds(s):
 
 def test_floor_plan_content():
     S = {s.code: s for s in D.build_set(house(), INFO)}
-    p1 = S["A-03"]
+    p1 = next(s for s in S.values() if s.title == "แปลนพื้นชั้น 1")
     t = p1.texts()
     for name in ("ห้องนั่งเล่น", "ห้องครัว", "ห้องน้ำ", "ห้องนอน"):
         assert name in t
     assert "ป1" in t and "น1" in t                 # door / window codes
-    assert "5.00" in t and "3.50" in t             # grid dimensions
+    assert "5000" in t and "3500" in t             # grid dimensions (mm, owner 10 Dec)
     assert {"1", "2", "3", "A", "B"} <= set(t)     # grid bubbles
     assert p1.count("arc") >= 2                    # door swings
     assert p1.scale == "1:100"
-    assert any(re.fullmatch(r"พ\d.*±0\.00", x) for x in t)
+    assert "±0.00" in t                              # room tag: □ floor · level · ○ ceiling
+    assert "ST.1" in t and "ดูแบบขยาย" in t          # the stair detail tag, as the standard plans
 
 
 def test_schedules_and_systems():
@@ -115,15 +121,17 @@ def test_schedules_and_systems():
     assert "ป1" in t and "น1" in t and "จำนวน" in t and "พ1" in t
     st = next(s for s in S.values() if s.title.startswith("ตารางฐานราก"))
     t = st.texts()
-    assert "F1" in t and "GB1" in t and "C1" in t and "S1" in t
+    assert "GB1" in t and "C1" in t                           # the column schedule and the beam sections
     ee = next(s for s in S.values() if s.code == "EE-01")
     t = " ".join(ee.texts())
-    assert "ตารางโหลด" in t and "เมนเบรกเกอร์" in t
+    assert "สัญลักษณ์งานระบบไฟฟ้า" in t and "รายละเอียดข้อกำหนด" in t
+    t = " ".join(next(s for s in S.values() if s.code == "EE-02").texts())
+    assert "kWh METER" in t and "RCBO" in t and "IEC 01" in t
     sn = next(s for s in S.values() if s.title == "แปลนระบบสุขาภิบาลชั้น 1")
     t = " ".join(sn.texts())
-    assert "บ่อบำบัด" in t and "S Ø4\"" in t and "W Ø2\"" in t
+    assert "ถังบำบัด" in t and "Ø4\"S" in t and "Ø2\"W" in t
     m = next(s for s in S.values() if s.group == "M")
-    assert "FCU" in " ".join(m.texts())
+    assert "WALL TYPE" in " ".join(m.texts())             # the standard's M: wall-type units
 
 
 def test_only_the_chosen_families():
@@ -187,3 +195,55 @@ def test_the_book_ends_with_por4():
     S2 = D.build_set(d, dict(INFO, boq_prices=False), ("BOQ",))
     assert S2 and all(s.group == "BOQ" for s in S2)
     assert f"{total:,.2f}" not in " ".join(S2[0].texts())
+
+
+def test_simple_sections_leave_the_frame_to_the_structural_set():
+    """family10 pp. 18–19: the architects' sections name only the roof and refer the frame to the S set."""
+    d = house()
+    d["settings"]["roof"] = "gable"
+    for simple, want, gone in ((True, "โครงหลังคา ดูแบบวิศวกรรมโครงสร้าง", "แป "),
+                               (False, "แป ", "โครงหลังคา ดูแบบวิศวกรรมโครงสร้าง")):
+        S = D.build_set(d, dict(INFO, simple_sections=simple), ("A",))
+        t = " ".join(" ".join(s.texts()) for s in S if s.title.startswith("รูปตัด ก-ก"))
+        assert want in t and gone not in t, simple
+
+
+def test_riser_and_load_schedule_match_the_panel():
+    """family10 p. 65: the riser and the load schedule, the same circuits as the panel sheet."""
+    from core import wanic_std_ee as EES
+    S = D.build_set(house(), INFO, ("EE",))
+    sh = next(s for s in S if s.title == "ไดอะแกรมไฟฟ้าแนวดิ่งและตารางโหลด")
+    t = " ".join(sh.texts())
+    E = D.elements(house()) if hasattr(D, "elements") else B.elements(house())
+    P = EES.circuits(E)
+    assert f"{P['va']:,}" in t and P["main"] in t
+    assert len(EES.floor_loads(E)) == E["n"]
+    assert sum(f["lights"] for f in EES.floor_loads(E)) == sum(int(c["load"].split()[0]) for c in P["circuits"]
+                                                               if c["kind"] == "light")
+
+
+def test_takeoff_pages_from_the_roof_to_the_piles():
+    """Owner, 2 Dec: «แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ … ครบ ตั้งแต่หลังคา ถึงเสาเข็ม» — behind every plan a page of
+    what was taken off, then a page showing where each piece is."""
+    import copy
+    from core import wanic_building as B
+    from core import wanic_drawings as D
+    d = B.default_data()
+    rooms = [dict(id="r1", name="บันได", x=0, y=0, w=4, d=5), dict(id="r2", name="ห้องนอน", x=4, y=0, w=5, d=5)]
+    d["floors"] = [dict(copy.deepcopy(d["floors"][0]), rooms=copy.deepcopy(rooms)) for _ in range(2)]
+    d["floors"][0]["stairs"] = [{"id": "s1", "x": 1.6, "y": 2.4, "type": "U"}]
+    sheets = D.build_set(d, {"project": "t", "takeoff_pages": True}, ("A", "S"))
+    titles = [s.title for s in sheets]
+    for plan in ("แปลนพื้นชั้น 1", "แปลนหลังคา", "แปลนฐานราก", "แปลนคานคอดิน พื้นชั้น 1", "แปลนคานหลังคา",
+                 "แปลนโครงหลังคา"):
+        i = titles.index(plan)
+        assert titles[i + 1] == f"รายการวัสดุที่ถอดได้ — {plan}" and titles[i + 2] == f"ตำแหน่งในอาคาร — {plan}"
+        if plan != "แปลนหลังคา":                       # a picture of every item (owner, 2 Dec)
+            assert titles[i + 3].startswith(f"รูปประกอบรายการ — {plan}")
+    t = " ".join(sheets[titles.index("รายการวัสดุที่ถอดได้ — แปลนฐานราก")].texts())
+    assert "C1 ชั้น 1" in t and "F1" in t and "PC1" in t
+    t = " ".join(sheets[titles.index("รายการวัสดุที่ถอดได้ — แปลนพื้นชั้น 1")].texts())
+    assert "ST.1" in t
+    t = " ".join(sheets[titles.index("รายการวัสดุที่ถอดได้ — แปลนโครงหลังคา")].texts())
+    assert "จันทัน" in t and "แป" in t
+    assert not any(s.title.startswith("รายการวัสดุ") for s in D.build_set(d, {"project": "t"}, ("A",)))

@@ -38,7 +38,7 @@ class FixDialog(QDialog):
         tips = QLabel("<b>คำแนะนำ — เพิ่มอะไร จุดไหน:</b><br>" + "<br>".join(f"→ {t}" for t in fix["advice"])
                       if fix["advice"] else "<b>คำแนะนำ:</b> ปรับค่าด้านล่างแล้วคำนวณใหม่")
         tips.setWordWrap(True)
-        tips.setStyleSheet("background:#FFF7D6;padding:8px;border-radius:6px")
+        tips.setStyleSheet("background:#FFF7D6;color:#1F2937;padding:8px;border-radius:6px")
         lay.addWidget(tips)
         form = QFormLayout()
         self.edits = {}
@@ -87,7 +87,7 @@ class FixDialog(QDialog):
                     ed.setPalette(pal)
                 self.edits["stair_beam"] = ed
                 form.addRow(f"คานรับชานพัก BS1 (ก×ล เหล็กล่าง/บน ปลอก)  (เดิม {fix.get('beam_now')})", ed)
-        elif fix["target"] == "none":
+        elif fix["target"] in ("none", "combine"):
             pass
         else:
             s = B.settings_of(data)
@@ -152,6 +152,10 @@ def apply(data: dict, fix: dict, values: dict) -> dict:
             s = dict(data.get("settings") or {})
             s["stair_beam"] = values["stair_beam"]
             data["settings"] = s
+    elif fix["target"] == "combine":                  # ฐานรากร่วม (ข12)
+        from core import wanic_autodesign as AU
+        from core import wanic_calc as C
+        AU.design_footings(data, C.analyse(data))
     elif fix["target"] == "none":
         pass
     else:

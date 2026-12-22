@@ -163,13 +163,27 @@ def _stair(p):
     """A straight concrete flight seen from the side: ``n`` risers over a
     run ``L`` and a rise ``H``, with a waist ``t`` under the steps."""
     L, H, n, t = p["L"], p["H"], max(int(round(p["n"])), 2), p["t"]
+    # ``d``: the flight starts on a landing — its soffit runs on down to the
+    # landing's soffit (``d`` below the foot), the concrete full under the
+    # first steps; ``tl``: it ends at a landing of that thickness — the soffit
+    # turns level into the landing's soffit (no notch at either joint)
+    d, tl = float(p.get("d", 0.0) or 0.0), float(p.get("tl", 0.0) or 0.0)
     r, g = H / n, L / n
     pts = [(0.0, 0.0)]
     for i in range(n):
         pts += [(i * g, (i + 1) * r), ((i + 1) * g, (i + 1) * r)]
     m = H / L
     tv = t * math.sqrt(1 + m * m)
-    pts += [(L, H - tv), (tv / m, 0.0)]
+    if tl > tv:
+        # the owner (1 Dec, «ก»): the soffit runs straight up into the landing's bottom edge — no
+        # level piece under the landing; the waist as thick (plumb) as the landing all along
+        tv = tl
+    pts += [(L, H - tv)]
+    if d > 0:
+        xb = max((tv - d) / m, 0.0)
+        pts += [(xb, -d), (0.0, -d)]
+    else:
+        pts += [(tv / m, 0.0)]
     # Drop repeated points (the first riser starts at x = 0).
     out = []
     for q in pts:
@@ -242,6 +256,9 @@ _fam("lc", "เหล็กตัวซีลิป (Lip channel)", "เหล�
          ("C 125×50×20×3.2", dict(H=125, B=50, C=20, t=3.2)),
          ("C 150×50×20×2.3", dict(H=150, B=50, C=20, t=2.3)),
          ("C 150×65×20×3.2", dict(H=150, B=65, C=20, t=3.2)),
+         ("C 200×75×20×3.2", dict(H=200, B=75, C=20, t=3.2)),
+         ("C 200×75×25×4.5", dict(H=200, B=75, C=25, t=4.5)),
+         ("C 250×75×25×4.5", dict(H=250, B=75, C=25, t=4.5)),
      ])
 _fam("l", "เหล็กฉาก (Angle)", "เหล็กรูปพรรณ",
      [("A", "ขา A"), ("B", "ขา B"), ("t", "ความหนา t")], _angle, "IfcMember",
@@ -260,6 +277,8 @@ _fam("box", "เหล็กกล่อง (Tube)", "เหล็กรูป�
          ("□ 50×50×2.3", dict(H=50, B=50, t=2.3)),
          ("□ 75×75×3.2", dict(H=75, B=75, t=3.2)),
          ("□ 100×100×3.2", dict(H=100, B=100, t=3.2)),
+         ("□ 125×125×3.2", dict(H=125, B=125, t=3.2)),     # a tall king post of a wide public roof (16 Dec)
+         ("□ 150×150×4.5", dict(H=150, B=150, t=4.5)),
          ("▭ 50×25×1.6", dict(H=50, B=25, t=1.6)),
          ("▭ 100×50×2.3", dict(H=100, B=50, t=2.3)),
          ("▭ 150×50×3.2", dict(H=150, B=50, t=3.2)),
@@ -424,11 +443,19 @@ def validate(family: str, params: dict):
     return None
 
 
+#: optional parameters (mm) beside a family's listed ones — the stair's
+#: landing joints: ``d`` the drop at a foot on a landing, ``tl`` a landing at the top
+OPTIONAL = {"stair": ("d", "tl")}
+
+
 def profile_outline(family: str, params: dict):
     """``(outer, holes)`` in metres, outer CCW and holes CW, (u, v)."""
     fam = FAMILIES[family]
     p = {k: float(params[k]) / (1.0 if k in UNITLESS else 1000.0)
          for k, _ in fam["params"]}
+    for k in OPTIONAL.get(family, ()):              # optional lengths (mm) a family may read
+        if k in params:
+            p[k] = float(params[k]) / 1000.0
     outer, holes = fam["fn"](p)
     return _ccw(list(outer)), [_cw(list(h)) for h in holes]
 

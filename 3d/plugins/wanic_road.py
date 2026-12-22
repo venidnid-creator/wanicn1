@@ -204,8 +204,9 @@ class ProfileView(QWidget):
             p.drawLine(QPointF(a.x(), yb), QPointF(b.x(), yb))
             p.drawLine(QPointF(a.x(), yb - 4), QPointF(a.x(), yb + 4))
             p.drawLine(QPointF(b.x(), yb - 4), QPointF(b.x(), yb + 4))
-            p.drawText(QRectF(a.x(), yb + 2, max(b.x() - a.x(), 160), 14), Qt.AlignLeft,
-                       f" PI-{c.number}  R = {c.radius:.3f}  Δ = {A.format_dms(c.delta)} {c.side}")
+            p.drawText(QRectF(a.x(), yb + 2, max(b.x() - a.x(), 300), 14), Qt.AlignLeft,
+                       f" PI-{c.number}  R = {c.radius:.3f}  Δ = {A.format_dms(c.delta)} {c.side}"
+                       f"  V = {an.curve_speed(c):.0f} กม./ชม.")
         p.setPen(CYAN)
         font.setPointSizeF(9.5)
         p.setFont(font)
@@ -345,6 +346,173 @@ class SectionsView(QWidget):
                        f"NGL  =  {sec.z_ground:.3f}")
 
 
+class LandCheckDialog(QDialog):
+    """จ36 «ตรวจสอบพื้นที่ก่อสร้าง»: the summary in plain words, the table,
+    the footprint's width, and the report (PDF with the picture, CSV)."""
+
+    def __init__(self, panel, an, parcels, source):
+        super().__init__(panel)
+        from core import wanic_landcheck as LC
+        self.panel, self.an, self.parcels, self.source, self.LC = panel, an, parcels, source, LC
+        self.setWindowTitle("ตรวจสอบพื้นที่ก่อสร้าง — แปลงที่ดินที่แนวถนนผ่าน")
+        self.resize(1000, 640)
+        lay = QVBoxLayout(self)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("พื้นที่ก่อสร้าง:"))
+        self.mode = QComboBox()
+        self.mode.addItem("ตีนลาดถึงตีนลาด (ตามรูปตัดออกแบบ)", 0.0)
+        for w in (12.0, 16.0, 20.0, 30.0, 40.0):
+            self.mode.addItem(f"เขตทางกว้าง {w:g} ม.", w)
+        self.mode.currentIndexChanged.connect(lambda _i: self.run())
+        row.addWidget(self.mode)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        lay.addWidget(self.summary)
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["ที่", "เลขที่ดิน", "พื้นที่แปลง (ตร.ม.)", "เข้าไป (ตร.ม.)",
+                                              "ไร่-งาน-ตร.ว.", "% ของแปลง", "ช่วง กม."])
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        lay.addWidget(self.table, 1)
+        note = QLabel(f"<span style='color:#888'>ข้อมูลแปลงจากไฟล์ {source} · ใช้วางแผนเบื้องต้น ไม่ใช่การรังวัด"
+                      f"ของกรมที่ดิน</span><br><b>{LC.PERMISSION}</b>")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        b = QPushButton("📄 ออกรายงาน PDF (พร้อมภาพ)")
+        b.clicked.connect(lambda: _safe(self, self.export_pdf))
+        row.addWidget(b)
+        b = QPushButton("💾 ตาราง CSV")
+        b.clicked.connect(lambda: _safe(self, self.export_csv))
+        row.addWidget(b)
+        b = QPushButton("ปิด")
+        b.clicked.connect(self.accept)
+        row.addWidget(b)
+        lay.addLayout(row)
+        self.run()
+
+    def run(self):
+        LC = self.LC
+        w = float(self.mode.currentData() or 0.0)
+        self.chk = c = LC.check(self.an, self.parcels, w or None)
+        self.summary.setText(
+            f"<b>อ่านง่าย:</b> แนวถนนยาว {self.an.length:,.2f} ม. ผ่านที่ดิน <b>{len(c.taken)} แปลง</b> "
+            f"(ทราบเลขที่ดิน {len(c.known)} แปลง · <span style='color:#d97706'>ไม่ทราบเลขที่ดิน "
+            f"{len(c.unknown)} แปลง</span>) · เข้าไปในที่ดินรวม <b>{c.total:,.1f} ตร.ม. "
+            f"= {LC.rai_ngan_wa(c.total)} ไร่-งาน-ตร.ว.</b><br>พื้นที่ก่อสร้างทั้งหมด {c.footprint:,.1f} ตร.ม. "
+            f"({c.width_note}) · ส่วนที่ไม่อยู่ในแปลงใดของไฟล์ {c.outside:,.1f} ตร.ม. "
+            f"· อ่านแปลงจากไฟล์ {len(self.parcels)} แปลง")
+        from core.road import alignment as A
+        right = Qt.AlignRight | Qt.AlignVCenter
+        self.table.setRowCount(len(c.taken))
+        for r, t in enumerate(c.taken):
+            vals = [str(r + 1), t.parcel.number or "ไม่ทราบ", f"{t.parcel.area:,.1f}", f"{t.area:,.1f}",
+                    LC.rai_ngan_wa(t.area), f"{100 * t.share:.1f}",
+                    f"{A.format_station(t.s0, 0)} – {A.format_station(t.s1, 0)}"]
+            for k, v in enumerate(vals):
+                it = QTableWidgetItem(v)
+                if k in (2, 3, 5):
+                    it.setTextAlignment(right)
+                if not t.parcel.number:
+                    it.setBackground(QColor("#fde7c8"))
+                    it.setForeground(QColor("#111"))
+                self.table.setItem(r, k, it)
+        self.table.resizeColumnsToContents()
+
+    def sheet(self):
+        from core import wanic_drawings as D
+        zone, datum = self.panel._zone_datum()
+        info = {"project": "ตรวจสอบพื้นที่ก่อสร้าง", "source": self.source, "zone": zone, "datum": datum,
+                "location": getattr(self.panel, "_place", "") or ""}
+        from core import wanic_glossary as GL
+        from core import wanic_road_sheets as RS
+        sh = self.LC.report_sheet(self.an, self.chk, info)
+        GL.add_box(sh, GL.terms_in(sh.texts()), D.drawing_area())
+        sh.number = 1
+        D.frame(sh, info, 1, RS.ROLES)
+        sh.colors = dict(RS.COLORS, **RS.SAT_COLORS)
+        return sh
+
+    def export_pdf(self, path=None):
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "บันทึกรายงาน", "ตรวจสอบพื้นที่ก่อสร้าง.pdf",
+                                                  "PDF (*.pdf)")
+            if not path:
+                return None
+        from plugins.wanic_building import render_pdf
+        render_pdf([self.sheet()], path, "A3")
+        return path
+
+    def export_csv(self, path=None):
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "บันทึกตาราง", "แปลงที่ดินที่แนวถนนผ่าน.csv",
+                                                  "CSV (*.csv)")
+            if not path:
+                return None
+        self.LC.write_csv(self.chk, path)
+        return path
+
+
+class CentreFitDialog(QDialog):
+    """จ35: what «ปรับค่ากึ่งกลาง» will do, in words anyone can follow,
+    and every CL shot before and after — nothing changes until «ใช้»."""
+
+    def __init__(self, panel, fit):
+        super().__init__(panel)
+        self.fit = fit
+        self.setWindowTitle("ปรับค่ากึ่งกลาง — จุด CL ไปอยู่บนแนวถนนที่จะก่อสร้าง")
+        self.resize(980, 640)
+        lay = QVBoxLayout(self)
+        curves = [s for s in fit.stakes if s.kind == "PI"]
+        far = [m for m in fit.moves if m[4] > 0.5]
+        what = [f"<b>ทำอะไร:</b> จุดกึ่งกลางถนน (CL) ที่สำรวจมามักคลาดไปซ้ายหรือขวาเล็กน้อย "
+                "เพราะความคลาดเคลื่อนของกล้องและการตั้งเป้า ถนนจริงก่อสร้างเป็น<b>ทางตรง</b>ต่อกับ"
+                "<b>โค้งวงกลม</b> โปรแกรมจึงหาแนวนั้นจากจุดทั้งหมด แล้วย้ายทุกจุด CL ไปยังจุดที่ใกล้ที่สุดบนแนว",
+                f"<b>แนวที่ได้:</b> ทางตรง {len(curves) + 1} ช่วง โค้ง {len(curves)} โค้ง"
+                + (" (" + ", ".join(f"โค้งที่ {k + 1} รัศมี {s.radius:,.0f} ม." if s.radius else
+                                    f"มุมหักที่ {k + 1}" for k, s in enumerate(curves)) + ")" if curves else ""),
+                f"<b>ระยะที่ขยับ:</b> {len(fit.moves)} จุด เฉลี่ย {fit.rms:.3f} ม. มากที่สุด {fit.worst:.3f} ม. "
+                "· ค่า N E ย้ายไปบนแนว ค่า Z ปรับตามความลาดของดินระหว่างตำแหน่งเดิมกับตำแหน่งใหม่",
+                "<b>หลังกดใช้:</b> แนวศูนย์กลาง รูปตัด และปริมาณดินคิดจากค่าใหม่ "
+                "กด «↩ คืนค่า CL เดิม» ในแผงเพื่อย้อนกลับได้"]
+        if far:
+            what.append(f"<span style='color:#d97706'>⚠ มี {len(far)} จุดที่ขยับเกิน 0.50 ม. (แถวสีส้ม) "
+                        "ตรวจว่าเป็นจุด CL จริงหรือถนนเดิมไม่ตรงแนว ก่อนกดใช้</span>")
+        what += [f"<span style='color:#d97706'>⚠ {n}</span>" for n in fit.notes]
+        info = QLabel("<br>".join(what))
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        t = QTableWidget(len(fit.moves), 9)
+        t.setHorizontalHeaderLabels(["จุด", "กม.", "E เดิม", "N เดิม", "Z เดิม", "E ใหม่", "N ใหม่",
+                                     "Z ใหม่", "ขยับ (ม.)"])
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        right = Qt.AlignRight | Qt.AlignVCenter
+        for r, (_i, name, old, new, d, st) in enumerate(fit.moves):
+            vals = [name, A.format_station(st, 2)] + [f"{v:,.3f}" for v in old + new] + [f"{d:.3f}"]
+            for k, v in enumerate(vals):
+                it = QTableWidgetItem(v)
+                if k:
+                    it.setTextAlignment(right)
+                if d > 0.5:
+                    it.setBackground(QColor("#fde7c8"))
+                    it.setForeground(QColor("#111"))
+                t.setItem(r, k, it)
+        t.resizeColumnsToContents()
+        lay.addWidget(t, 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        ok = QPushButton("✅ ใช้ค่าที่ปรับ")
+        ok.clicked.connect(self.accept)
+        no = QPushButton("ยกเลิก")
+        no.clicked.connect(self.reject)
+        row.addWidget(ok)
+        row.addWidget(no)
+        lay.addLayout(row)
+        self.table = t
+
+
 class ResultsDialog(QDialog):
     """The analysis in three tabs and its exports."""
 
@@ -381,13 +549,22 @@ class ResultsDialog(QDialog):
         self.earth_sum.setStyleSheet("QLabel{background:#0F2A44;color:white;border-radius:6px;padding:6px 10px;}")
         ev.addWidget(self.earth_sum)
         self.tabs.addTab(earth, "ปริมาณดิน")
-        self.curves = QTableWidget(0, 14)
+        self.curves = QTableWidget(0, 15)
         self.curves.setHorizontalHeaderLabels(
             ["PI", "สถานี PI", "E (PI)", "N (PI)", "Δ", "ทิศ", "R (ม.)", "T (ม.)", "L (ม.)",
-             "E ระยะภายนอก (ม.)", "M ระยะกลางโค้ง (ม.)", "LC คอร์ด (ม.)", "สถานี PC", "สถานี PT"])
+             "E ระยะภายนอก (ม.)", "M ระยะกลางโค้ง (ม.)", "LC คอร์ด (ม.)", "สถานี PC", "สถานี PT",
+             "ความเร็วเข้าโค้ง (กม./ชม.)"])
         self.curves.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.curves.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.tabs.addTab(self.curves, "โค้งราบ (PI PC PT)")
+        cw = QWidget()
+        cl_ = QVBoxLayout(cw)
+        cl_.setContentsMargins(0, 0, 0, 0)
+        # the owner: the table in words anyone can follow, above the numbers
+        self.curves_plain = QLabel()
+        self.curves_plain.setWordWrap(True)
+        cl_.addWidget(self.curves_plain)
+        cl_.addWidget(self.curves, 1)
+        self.tabs.addTab(cw, "โค้งราบ (PI PC PT)")
         self.pavement = QTableWidget(0, 5)
         self.pavement.setHorizontalHeaderLabels(
             ["ชั้นทาง", "หนา (ม.)", "กว้าง (ม.)", "ปริมาตร (ม³)", "พื้นที่ (ม²)"])
@@ -439,6 +616,14 @@ class ResultsDialog(QDialog):
                 if c:
                     it.setTextAlignment(right)
                 self.table.setItem(r, c, it)
+        from core import wanic_road_sheets as RS
+        words = [w for w in RS.plain_words(an) if "โค้งราบ" in w or "มุมหัก" in w]
+        self.curves_plain.setText(
+            "<b>อ่านง่าย:</b><br>" + "<br>".join(words[:8]) +
+            ("<br>…" if len(words) > 8 else "") +
+            "<br><span style='color:#888'>PC = จุดเริ่มโค้ง · PT = จุดสิ้นสุดโค้ง · R = รัศมี "
+            "(ยิ่งมากโค้งยิ่งกว้าง) · Δ = มุมที่ถนนเลี้ยว · ความเร็วเข้าโค้ง = ความเร็วสูงสุดที่ปลอดภัย</span>"
+            if words else "ไม่มีโค้งราบ — ถนนเป็นทางตรงตลอดสาย")
         self.curves.setRowCount(len(an.hcurves))
         fs = A.format_station
         for r, c in enumerate(an.hcurves):
@@ -446,9 +631,10 @@ class ResultsDialog(QDialog):
                     A.format_dms(c.delta), c.side]
             if c.radius > 0:
                 vals += [f"{c.radius:.3f}", f"{c.tangent:.3f}", f"{c.length:.3f}", f"{c.external:.3f}",
-                         f"{c.middle_ordinate:.3f}", f"{c.chord:.3f}", fs(c.s_pc, 3), fs(c.s_pt, 3)]
+                         f"{c.middle_ordinate:.3f}", f"{c.chord:.3f}", fs(c.s_pc, 3), fs(c.s_pt, 3),
+                         f"{an.curve_speed(c):.0f}"]
             else:
-                vals += ["จุดหักมุม", "", "", "", "", "", "", ""]
+                vals += ["จุดหักมุม", "", "", "", "", "", "", "", ""]
             for k, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if k > 1:
@@ -511,6 +697,16 @@ class RoadPanel(QWidget):
         b = QPushButton("แนวทางจากจุด CL")
         b.clicked.connect(lambda: _safe(self, self.axis_from_codes))
         row.addWidget(b)
+        b = QPushButton("🎯 ปรับค่ากึ่งกลาง")
+        b.setToolTip("จุด CL ที่สำรวจมามักคลาดไปซ้ายขวาเล็กน้อย — โปรแกรมหาแนวถนนที่จะก่อสร้าง "
+                     "(ทางตรง + โค้งวงกลม) แล้วขยับทุกจุด CL ไปอยู่บนแนวนั้น ค่า N E Z ขยับตาม "
+                     "ดูรายการก่อนกดใช้ และคืนค่าเดิมได้")
+        b.clicked.connect(lambda: _safe(self, self.centre_fit))
+        row.addWidget(b)
+        self.undo_fit = QPushButton("↩ คืนค่า CL เดิม")
+        self.undo_fit.setVisible(False)
+        self.undo_fit.clicked.connect(lambda: _safe(self, self.centre_undo))
+        row.addWidget(self.undo_fit)
         b = QPushButton("📍 แนวทางจากหมุด PI")
         b.setToolTip("ออกแบบแนวทางผ่านหมุด PI/POT ที่วางในสนาม: แนวตรงระหว่างหมุด และโค้งวงกลม"
                      "ที่ทุก PI — รัศมีจากรหัส PIR=…, PIE=… (ระยะ E) หรือ PIT=… ในสนาม "
@@ -566,29 +762,27 @@ class RoadPanel(QWidget):
             self.pavement.addItem(title, key)
         self.pavement.currentIndexChanged.connect(lambda _i: _safe(self, self._pavement_changed))
         v.addWidget(self.pavement)
-        self.layers = QTableWidget(0, 2)
-        self.layers.setHorizontalHeaderLabels(["ชั้นทาง (บนลงล่าง) — เลือกหรือพิมพ์ชื่อ", "หนา (ม.)"])
+        self.layers = QTableWidget(0, 3)
+        self.layers.setHorizontalHeaderLabels(["ชั้นทาง (บนลงล่าง) — ตามผลการออกแบบ", "หนา (ม.)", "Layer"])
         self.layers.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.layers.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.layers.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.layers.setMinimumHeight(170)
         v.addWidget(self.layers)
         self.structure = QLabel()
         v.addWidget(self.structure)
-        row = QHBoxLayout()
-        for text, fn in (("➕ เพิ่มชั้น", self.add_layer), ("➖ ลบชั้น", self.remove_layer),
-                         ("▲", lambda: self.move_layer(-1)), ("▼", lambda: self.move_layer(1))):
-            b = QPushButton(text)
-            b.clicked.connect(lambda _=False, fn=fn: _safe(self, fn))
-            row.addWidget(b)
-        v.addLayout(row)
-        calc = QPushButton("🧮 ออกแบบความหนาโครงสร้างทาง (AI 1970 / Road Note 29)…")
+        calc = QPushButton("🧮 ออกแบบความหนาโครงสร้างทาง (ลาดยาง: AI 1970 · คสล.: Road Note 29)…")
         calc.setToolTip("คำนวณ DTN / ESA ความหนาแต่ละชั้น ตรวจสอบทุกชั้น เทียบแบบมาตรฐาน ทช. "
                         "ใส่ผลลงตารางชั้นทาง และบันทึกรายการคำนวณเป็น PDF")
         calc.clicked.connect(lambda _=False: _safe(self, self.open_pavement_design))
         v.addWidget(calc)
-        note = QLabel("<span style='color:#6b7280;font-size:11px'>ความหนาเป็นค่าเริ่มต้นตามแบบทั่วไปของ "
-                      "ทช./ทล. — ตรวจกับแบบมาตรฐานที่เลือกตามปริมาณจราจรและ CBR ของโครงการ "
-                      "แล้วแก้ในตารางได้ · ดินตัด-ถมคิดถึงใต้ชั้นทาง</span>")
+        slope = QPushButton("⛰ ตรวจเสถียรภาพลาดคันทาง (Bishop · Ordinary · Janbu)…")
+        slope.setToolTip("หาแนวเลื่อนวงกลมวิกฤตของลาดคันทาง ค่าความปลอดภัย FS ทั้ง 3 วิธี "
+                         "แนะนำความลาดที่ผ่าน และบันทึกรายการคำนวณเป็น PDF")
+        slope.clicked.connect(lambda _=False: _safe(self, self.open_slope_check))
+        v.addWidget(slope)
+        note = QLabel("<span style='color:#6b7280;font-size:11px'>ตารางชั้นทางแสดงผลการออกแบบ (ข้อ 6 สรุปการออกแบบ) "
+                      "ซึ่งใช้สร้างโมเดลและคิดปริมาณงาน — แก้ความหนาที่หน้าต่างออกแบบ · ดินตัด-ถมคิดถึงใต้ชั้นทาง</span>")
         note.setWordWrap(True)
         v.addWidget(note)
         lay.addWidget(box)
@@ -649,6 +843,20 @@ class RoadPanel(QWidget):
         b.clicked.connect(lambda: _safe(self, self.build_model))
         row.addWidget(b)
         lay.addLayout(row)
+        # ชุดที่ 2 (owner, 7 Dec): the finished road — every layer, the lines, the signs, the guard rail
+        row = QHBoxLayout()
+        b = QPushButton("🛣 ถนนที่สร้างเสร็จ 3 มิติ (ชุดที่ 2)")
+        b.setStyleSheet("QPushButton{background:#1F6F43;color:white;font-weight:bold;padding:6px;border-radius:6px}")
+        b.setToolTip("ชั้นทางครบทุกชั้นตามผลการออกแบบ · เส้นจราจร (ทถ-3-110) · ป้ายเตือนโค้ง ป้ายโครงการ หลัก กม. "
+                     "หลักนำทาง · ราวกันอันตรายที่โค้งรัศมีแคบและคันทางสูง ≥ 3.00 ม. · จุดเริ่มต้น-สิ้นสุด พร้อมระยะทาง")
+        b.clicked.connect(lambda: _safe(self, self.build_finished))
+        row.addWidget(b)
+        b = QPushButton("📄 รายงาน + ปริมาณงาน (ชุดที่ 2)")
+        b.setToolTip("รายงานถนนที่สร้างเสร็จ แยกจากรายงานออกแบบ: ชั้นทาง ปริมาณงานตามหลักเกณฑ์กรมบัญชีกลาง "
+                     "ตำแหน่งป้าย ราวกันอันตราย เส้นจราจร")
+        b.clicked.connect(lambda: _safe(self, self.export_finished_report))
+        row.addWidget(b)
+        lay.addLayout(row)
         row = QHBoxLayout()
         b = QPushButton("💾 DXF")
         b.clicked.connect(lambda: _safe(self, self.export_dxf))
@@ -667,6 +875,12 @@ class RoadPanel(QWidget):
                      "พร้อมแถบระดับ), ST (รูปตัดขวางทุกสถานี พร้อมพื้นที่/ปริมาตร), VT (ตารางปริมาณดิน)")
         b.clicked.connect(lambda: _safe(self, self.export_sheets))
         lay.addWidget(b)
+        b = QPushButton("🗺 ตรวจสอบพื้นที่ก่อสร้าง (แปลงที่ดิน)…")
+        b.setToolTip("แนวถนนผ่านที่ดินกี่แปลง แปลงไหนทราบ/ไม่ทราบเลขที่ดิน เข้าไปในที่ดินกี่ไร่-งาน-ตร.ว. "
+                     "และรายงาน PDF พร้อมภาพ — จากไฟล์แปลงที่ดิน KML/KMZ (LandsMaps, Google Earth), "
+                     "GeoJSON, DXF หรือ CSV")
+        b.clicked.connect(lambda: _safe(self, self.land_check))
+        lay.addWidget(b)
         try:
             from core.wanic_sign import label_html
             sign = QLabel(label_html("ออกแบบถนน"))
@@ -682,12 +896,18 @@ class RoadPanel(QWidget):
         s = R.Settings(**{k: float(w.value()) for k, w in self.spins.items()})
         s.method = self.method.currentData()
         s.pavement = self.pavement.currentData()
-        s.layers = self.layer_rows()
+        s.layers = self.layer_rows() or None             # not designed yet: the preset (earthworks only)
         return s
 
     # ---- pavement layers -----------------------------------------------------------------
     def open_pavement_design(self):
         PavementDesignDialog(self).exec()
+        self.save()
+
+    def open_slope_check(self):
+        dlg = SlopeDialog(self)                          # computed on opening (the result kept on the panel)
+        if not os.environ.get("WANIC_OFFLINE"):
+            dlg.exec()
         self.save()
 
     def layer_rows(self) -> list:
@@ -726,6 +946,12 @@ class RoadPanel(QWidget):
         spin.valueChanged.connect(lambda _v: self._layers_edited())
         self.layers.setCellWidget(r, 0, combo)
         self.layers.setCellWidget(r, 1, spin)
+        en = QTableWidgetItem(V.en_name(name))
+        en.setFlags(en.flags() & ~Qt.ItemIsEditable)
+        self.layers.setItem(r, 2, en)
+        # จ: the layers are the design's — changed in «🧮 ออกแบบความหนา…», not typed here
+        combo.setEnabled(False)
+        spin.setEnabled(False)
         self.layers.setRowHeight(r, 28)
 
     def _layers_edited(self):
@@ -735,12 +961,26 @@ class RoadPanel(QWidget):
     def _show_structure(self):
         rows = self.layer_rows() if hasattr(self, "structure") else []
         if hasattr(self, "structure"):
-            self.structure.setText(f"รวม {len(rows)} ชั้น หนา {sum(t for _n, t, _c in rows):.3f} ม.")
+            if not rows:
+                self.structure.setText("<span style='color:#B45309'><b>ยังไม่ได้ออกแบบชั้นทาง</b> — กด «🧮 ออกแบบ"
+                                       "ความหนาโครงสร้างทาง» แล้ว «✅ ใช้ผลการออกแบบ» ตารางจะแสดงชั้นทางตามที่ออกแบบ "
+                                       "(ยังสร้างโมเดลไม่ได้จนกว่าจะมีข้อ 6 สรุปการออกแบบ)</span>")
+            else:
+                sm = getattr(self, "pave_summary", None) or {}
+                how = {"ai": "AI 1970", "rn29": "Road Note 29", "std": "แบบมาตรฐาน ทช."}.get(sm.get("method"), "")
+                self.structure.setText(f"รวม {len(rows)} ชั้น หนา {sum(t for _n, t, _c in rows):.3f} ม."
+                                       + (f" · ตามผลการออกแบบ {how}" if how else ""))
 
     def _pavement_changed(self):
+        """จ: the layers wait for the design — another road type drops the summary of the old one."""
         key = self.pavement.currentData()
-        if key != "custom":
-            self.set_layers(R.pavement_layers(key))
+        sm = getattr(self, "pave_summary", None)
+        if sm and (sm.get("kind") != R.pavement_kind(key) or sm.get("pavement") != key):
+            self.pave_summary = None
+        if getattr(self, "pave_summary", None):
+            self.set_layers(self.pave_summary["layers"])
+        else:
+            self.set_layers([])
         self.analysis = None
 
     def _selected_layer(self) -> int:
@@ -808,8 +1048,14 @@ class RoadPanel(QWidget):
                 "pavement": self.pavement.currentData(),
                 "grid": self.grid.currentIndex(), "place": self._place,
                 "layers": [[n, t] for n, t, _c in self.layer_rows()]}
+        if getattr(self, "branches", None):
+            data["branches"] = [[list(p) for p in b] for b in self.branches]
         if getattr(self, "pave_design", None):
             data["pave_design"] = self.pave_design
+        if getattr(self, "slope_design", None):
+            data["slope_design"] = self.slope_design
+        if getattr(self, "pave_summary", None):
+            data["pave_summary"] = self.pave_summary
         self._last = json.loads(json.dumps(data))
         setter = getattr(self.app, "set_document_data", None)
         if callable(setter):
@@ -827,6 +1073,7 @@ class RoadPanel(QWidget):
         self.shots = [R.Shot(str(n), float(e), float(no), float(z), str(c))
                       for n, e, no, z, c in data.get("shots", [])]
         self.axis = [tuple(p) for p in data.get("axis", [])]
+        self.branches = [[tuple(p) for p in b] for b in data.get("branches", [])]
         self.pis, self.pi_curves = [], []
         if data.get("pis"):
             al = R.alignment_from_pis(R.stakes_of(data["pis"]))
@@ -844,9 +1091,10 @@ class RoadPanel(QWidget):
             self.pavement.blockSignals(True)
             self.pavement.setCurrentIndex(i)
             self.pavement.blockSignals(False)
-        if "layers" in data:
-            self.set_layers(data["layers"])
         self.pave_design = data.get("pave_design")
+        self.slope_design = data.get("slope_design")
+        self.pave_summary = data.get("pave_summary")
+        self.set_layers(self.pave_summary["layers"] if self.pave_summary else [])
         self.grid.blockSignals(True)
         self.grid.setCurrentIndex(int(data.get("grid", 0)))
         self.grid.blockSignals(False)
@@ -862,6 +1110,10 @@ class RoadPanel(QWidget):
             text += f" · แนวทางยาว {A.polyline_length(self.axis):,.3f} ม."
             if self.pis:
                 text += f" (ออกแบบผ่านหมุด PI {sum(1 for s in self.pis if s.kind == 'PI')} หมุด)"
+            brs = getattr(self, "branches", None) or []
+            if brs:
+                text += (f" · สายแยก {len(brs)} สาย (จุดสิ้นสุด {len(brs) + 1} จุด) ยาวรวม "
+                         f"{sum(A.polyline_length(b) for b in brs):,.3f} ม.")
         self.info.setText(text + (f"<br>{extra}" if extra else ""))
         if hasattr(self, "place"):
             self._show_place()
@@ -893,7 +1145,7 @@ class RoadPanel(QWidget):
             QMessageBox.warning(self, TITLE, str(e))
             return
         self.analysis = None
-        self.axis = R.centerline_from_codes(self.shots, self._codes())
+        net = self._network()
         self.pis, self.pi_curves = [], []
         pi_notes = []
         if len(R.pi_stakes(self.shots)) >= 3:
@@ -916,8 +1168,67 @@ class RoadPanel(QWidget):
                          "ใช้ได้ตามปกติ แต่ควรตั้งเลขจุดใหม่เพื่ออ้างอิงได้ถูกจุด")
         if self.pis:
             notes.append(self._pi_summary(pi_notes))
+        if net.branches:
+            notes.append(self._network_summary(net))
         if notes:
             QMessageBox.information(self, TITLE, "\n\n".join(notes))
+
+    def _network(self):
+        """The axis from the CL pins as a road with one start and its ends (R.road_network): the main line
+        is ``self.axis``, every other end a branch from its junction on it (owner, 7 Dec: «1 จุดเริ่มต้น
+        สิ้นสุด 2 จุด ไล่ไปตามเส้นทางเดิม»)."""
+        net = R.road_network(self.shots, self._codes())
+        self.axis = net.main
+        self.branches = net.branches
+        self.network = net
+        return net
+
+    def _network_summary(self, net) -> str:
+        lines = [f"แนวทางมีจุดเริ่มต้น 1 จุด และจุดสิ้นสุด {len(net.ends)} จุด (ไล่ตามหมุด CL เดิม):",
+                 f"  • สายหลัก: ยาว {A.polyline_length(net.main):,.3f} ม."]
+        for k, (b, (_q, js)) in enumerate(zip(net.branches, net.junctions), 1):
+            lines.append(f"  • สายแยก {k}: แยกที่ {A.format_station(js, 3)} ของสายหลัก · ยาว "
+                         f"{A.polyline_length(b):,.3f} ม.")
+        for name, (e, n), _src in net.added:
+            lines.append(f"  • เพิ่มหมุด {name}: E {e:,.3f} N {n:,.3f} — อยู่บนแนวระหว่างหมุดเดิม 2 หมุด "
+                         "ตั้งฉากกับสายแยก")
+        return "\n".join(lines)
+
+    def branch_analyses(self) -> list:
+        """[(analysis, title, junction station)] of every branch, with the main design: the grade starts
+        at the main line's design level at the junction, then follows the ground (R.auto_pvis)."""
+        main = getattr(self, "analysis", None)
+        brs = getattr(self, "branches", None) or []
+        if main is None or not brs:
+            return []
+        from core import wanic_road_finished as RFN
+        secs = RFN._Sections(main)
+        tin = main.tin
+        out = []
+        for k, b in enumerate(brs, 1):
+            if len(b) < 2:
+                continue
+            q = b[0]
+            js, best = 0.0, None
+            acc = 0.0
+            for a, c in zip(main.axis, main.axis[1:]):
+                dx, dy = c[0] - a[0], c[1] - a[1]
+                L2 = dx * dx + dy * dy or 1e-12
+                t = max(0.0, min(1.0, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / L2))
+                d = math.dist(q, (a[0] + t * dx, a[1] + t * dy))
+                if best is None or d < best:
+                    best, js = d, acc + t * math.sqrt(L2)
+                acc += math.sqrt(L2)
+            pv = R.auto_pvis(tin, b)
+            got = secs.at(js)
+            if pv and got is not None:
+                pv[0] = (0.0, round(float(got[3]), 3), 0.0)
+            try:
+                an = R.analyse(self.shots, b, pv, self.settings(), tin=tin)
+            except ValueError:
+                continue
+            out.append((an, f"สายแยก {k}", js))
+        return out
 
     def _design_through_pis(self, stakes=None) -> list:
         """Set the axis from the PI stakes (from the shots unless given);
@@ -947,12 +1258,47 @@ class RoadPanel(QWidget):
         self._report()
         QMessageBox.information(self, TITLE, self._pi_summary(notes))
 
+    def centre_fit(self, ask=True):
+        """จ35 «ปรับค่ากึ่งกลาง»: the CL shots onto the line to be built."""
+        if len(R.centerline_from_codes(self.shots, self._codes())) < 3:
+            QMessageBox.information(self, TITLE, "ต้องมีจุดรหัส CL อย่างน้อย 3 จุด")
+            return None
+        fit = R.fit_centreline(self.shots, self._codes())
+        dlg = CentreFitDialog(self, fit)
+        # offline (tests, screenshots): no modal wait — applied as if «ใช้»
+        if ask and not os.environ.get("WANIC_OFFLINE") and dlg.exec() != QDialog.Accepted:
+            return None
+        self._before_fit = list(self.shots)
+        self.shots = R.apply_fit(self.shots, fit)
+        # the fitted line itself: its PIs and radii, as a line through PI stakes
+        self.axis, self.pis, self.pi_curves = fit.axis, fit.stakes, fit.curves
+        self.analysis = None
+        self.undo_fit.setVisible(True)
+        self.save()
+        self._report()
+        self._flash(f"ปรับจุด CL {len(fit.moves)} จุดให้อยู่บนแนวก่อสร้างแล้ว "
+                    f"(ขยับเฉลี่ย {fit.rms:.3f} ม. มากสุด {fit.worst:.3f} ม.)")
+        return fit
+
+    def centre_undo(self):
+        if not getattr(self, "_before_fit", None):
+            return
+        self.shots, self._before_fit = self._before_fit, None
+        self._network()
+        self.pis, self.pi_curves = [], []
+        self.analysis = None
+        self.undo_fit.setVisible(False)
+        self.save()
+        self._report()
+        self._flash("คืนค่าจุด CL ตามที่สำรวจแล้ว")
+
     def axis_from_codes(self):
-        axis = R.centerline_from_codes(self.shots, self._codes())
-        if len(axis) < 2:
+        net = R.road_network(self.shots, self._codes())
+        if len(net.main) < 2:
             QMessageBox.information(self, TITLE, "ไม่พบจุดที่มีรหัสศูนย์กลางทางอย่างน้อย 2 จุด")
             return
-        self.axis = axis
+        self._network()
+        self.analysis = None
         self.pis, self.pi_curves = [], []
         self.save()
         self._report()
@@ -1071,8 +1417,115 @@ class RoadPanel(QWidget):
 
     def kml_text(self) -> str:
         zone, datum = self._zone_datum()
-        return R.kml_document(self.axis, self.settings(), zone, datum, self.analysis, self.shots,
-                              self._place)
+        doc = R.kml_document(self.axis, self.settings(), zone, datum, self.analysis, self.shots, self._place)
+        for fr in self.finished_roads():                 # owner, 7 Dec: the 3D road, its start, ends and length
+            try:
+                doc = doc.replace("</Document></kml>", fr.kml_folder(zone, datum) + "</Document></kml>")
+            except Exception:                            # noqa: BLE001 - the design's KML stands alone
+                pass
+        return doc
+
+    def finished_roads(self) -> list:
+        """The main line's finished road and each branch's (from its junction, past the main line's edge)."""
+        fr = self.finished_road()
+        if fr is None:
+            return []
+        from core import wanic_road_finished as RFN
+        out = [fr]
+        half = self.analysis.settings.finished_width / 2.0
+        for an, title, js in self.branch_analyses():
+            out.append(RFN.FinishedRoad(an, title=title, trim0=half,
+                                        start_text=f"{title} แยกจากสายหลัก {A.format_station(js, 3)}"))
+        return out
+
+    def finished_road(self):
+        """The finished road (core.wanic_road_finished) of the analysed design — None before «6. สรุปการออกแบบ»."""
+        from core import wanic_road_finished as RFN
+        sm = getattr(self, "pave_summary", None)
+        an = getattr(self, "analysis", None)
+        if an is None or not sm or sm.get("kind") != R.pavement_kind(self.pavement.currentData()):
+            return None
+        return RFN.FinishedRoad(an)
+
+    def build_finished(self):
+        """ชุดที่ 2 (owner, 7 Dec «เพิ่มอีก 1 ชุดเป็นแนวถนนที่สร้างเสร็จแล้ว มีชั้นทางครบทุกชั้นตามที่ออกแบบ มีป้าย
+        มีเส้นจราจร»): the finished road as its own groups, one per layer / kind, beside the design model."""
+        sm = getattr(self, "pave_summary", None)
+        if not sm or sm.get("kind") != R.pavement_kind(self.pavement.currentData()):
+            QMessageBox.warning(self, TITLE, "ยังไม่มี «6. สรุปการออกแบบ» ของโครงสร้างชั้นทาง — กด «🧮 ออกแบบความหนา"
+                                "โครงสร้างทาง» แล้ว «✅ ใช้ผลการออกแบบ» ก่อน ชั้นทางของถนนที่สร้างเสร็จใช้ผลนั้น")
+            return None
+        an = self._ensure()
+        if an is None:
+            return None
+        import numpy as np
+
+        from core import wanic_road_finished as RFN
+        from core.group import Group
+        from core.history import (AddTextLabelCommand, CompoundCommand, DeleteGroupCommand,
+                                  InsertGroupCommand)
+        from core.mesh import Mesh
+        from core.textlabel import TextLabel
+        from PySide6.QtGui import QVector3D as _V
+        roads = self.finished_roads() or [RFN.FinishedRoad(an)]
+        fr = roads[0]
+        cmds = [DeleteGroupCommand(g) for g in list(self.app.scene.groups)
+                if ((getattr(g, "ext", None) or {}).get(KEY) or {}).get("finished")]
+        parts = [(r.title, p) for r in roads for p in r.parts]
+        for title, (layer, name, tris, colour) in parts:
+            if not name.startswith(layer):
+                name = f"{layer}: {name}"
+            if title and title not in name:
+                name = f"{title} · {name}"
+            mesh = Mesh()
+            pos = np.asarray([c for t in tris for c in t], dtype=np.float64)
+            n = len(tris)
+            mesh.add_faces_bulk(pos, np.full(n, 3, dtype=np.int64), np.ones(n, dtype=np.int64), None)
+            g = Group(mesh, name=name)
+            g.material = {"color": colour}
+            g.ext = {KEY: {"origin": list(an.origin), "finished": True, "layer": layer, "line": title or "สายหลัก"}}
+            cmds.append(InsertGroupCommand(g))
+        for (x, y, z), text in [lb for r in roads for lb in r.labels]:
+            cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 1.5), text)))
+        self.app.viewport.history.execute(CompoundCommand(cmds))
+        nfy = getattr(self.app.viewport, "notify_scene_changed", None)
+        if callable(nfy):
+            nfy()
+        self.app.viewport.update()
+        self.finished = fr
+        self.finished_all = roads
+        rl = sum(b - a for r in roads for a, b, _s, _w in r.rails)
+        more = (f" · สายแยก {len(roads) - 1} สาย ยาวรวม {sum(r.s1 - r.s0 for r in roads[1:]):,.2f} ม."
+                if len(roads) > 1 else "")
+        self._flash(f"ถนนที่สร้างเสร็จ: {len(an.settings.pavement_layers())} ชั้นทาง · "
+                    f"ป้าย {sum(len(r.signs) for r in roads)} ชุด · หลักนำทาง {sum(len(r.guides) for r in roads)} ต้น · "
+                    f"ราวกันอันตราย {rl:,.1f} ม. · ระยะทาง {fr.s1 - fr.s0:,.2f} ม.{more}")
+        return fr
+
+    def export_finished_report(self):
+        """รายงานชุดที่ 2: the finished road's report and take-off (HTML, opens in the browser / Word)."""
+        fr = self.finished_road()
+        if fr is None:
+            QMessageBox.warning(self, TITLE, "ยังไม่มีผลวิเคราะห์ หรือยังไม่มี «6. สรุปการออกแบบ» — "
+                                "กด «🔍 วิเคราะห์» และออกแบบความหนาโครงสร้างทางก่อน")
+            return None
+        html = fr.report_html(self._place or "")
+        for br in self.finished_roads()[1:]:                # each branch: its own chapter, the same report
+            body = br.report_html(self._place or "")
+            body = body[body.index("<body>") + 6:body.rindex("</body>")]
+            html = html.replace("</body></html>", "<hr style='page-break-before:always'>" + body + "</body></html>")
+        if os.environ.get("WANIC_OFFLINE"):
+            return html
+        path, _ = QFileDialog.getSaveFileName(self, "บันทึกรายงานถนนที่สร้างเสร็จ", "รายงานถนนที่สร้างเสร็จ.html",
+                                              "HTML (*.html)")
+        if not path:
+            return None
+        Path(path).write_text(html, encoding="utf-8")
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        self._flash(f"บันทึก {path} แล้ว")
+        return path
 
     def open_google_earth(self):
         if self._centre() is None:
@@ -1127,6 +1580,13 @@ class RoadPanel(QWidget):
         return self.analysis or self.analyse()
 
     def build_model(self):
+        # the owner: no «6. สรุปการออกแบบ», no model — concrete or asphalt
+        sm = getattr(self, "pave_summary", None)
+        if not sm or sm.get("kind") != R.pavement_kind(self.pavement.currentData()):
+            QMessageBox.warning(self, TITLE, "ยังไม่มี «6. สรุปการออกแบบ» ของโครงสร้างชั้นทาง — สร้างโมเดลไม่ได้\n\n"
+                                "กด «🧮 ออกแบบความหนาโครงสร้างทาง» ออกแบบให้ผ่าน แล้วกด «✅ ใช้ผลการออกแบบ» "
+                                "โมเดลและปริมาณงานจะใช้ชั้นทางตามผลการออกแบบนั้น")
+            return
         an = self._ensure()
         if an is None:
             return
@@ -1180,7 +1640,7 @@ class RoadPanel(QWidget):
         from PySide6.QtGui import QVector3D as _V
         marks = R.model_marks(an, self.shots)
         for (x, y, z), text in marks:
-            cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 4.0), text)))
+            cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 1.5), text)))   # a short tick, no long leader
         self.app.viewport.history.execute(CompoundCommand(cmds))
         n = getattr(self.app.viewport, "notify_scene_changed", None)
         if callable(n):
@@ -1189,7 +1649,7 @@ class RoadPanel(QWidget):
         self.save()
         self._flash(f"สร้างโมเดลแล้ว: พื้นผิว {len(an.tin.triangles):,} สามเหลี่ยม"
                     + (f" · ถนน {len(road):,} สามเหลี่ยม" if road else "")
-                    + f" · พิกัด N E Z {len(marks)} จุด"
+                    + f" · ป้ายสถานี {len(marks)} จุด (พิกัด N E Z อยู่ในตารางของแบบ)"
                     + (f" · ภาพดาวเทียมรอบโครงการข้างละ {R.map_margin(an):.0f} ม." if sat else
                        " · ไม่มีภาพดาวเทียม (ออฟไลน์)")
                     + f" · จุดอ้างอิง E {an.origin[0]:,.0f} N {an.origin[1]:,.0f}")
@@ -1260,8 +1720,6 @@ class RoadPanel(QWidget):
         if dlg.exec() != QDialog.Accepted:
             return []
         info = dlg.info()
-        if info.get("drain", {}).get("u_both"):             # both sides, the whole road
-            info["drain"]["u_length"] = 2.0 * an.designed_length
         zone, datum = self._zone_datum()
         info.update(zone=zone, datum=datum, pave=getattr(self, "pave_design", None),
                     crs=f"UTM {datum} โซน {zone}N · ระดับ MSL",
@@ -1293,6 +1751,29 @@ class RoadPanel(QWidget):
         QMessageBox.information(self, TITLE, f"ส่งออกแบบงานทาง {len(sheets)} แผ่น ({groups})\n"
                                 + "\n".join(saved) + (f"\n\n{site_note}" if site_note else ""))
         return saved
+
+    def land_check(self, path=None):
+        """จ36: the parcels the road takes, from a parcel file."""
+        an = self._ensure()
+        if an is None:
+            return None
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "เลือกไฟล์แปลงที่ดิน", "",
+                "แปลงที่ดิน (*.kml *.kmz *.geojson *.json *.dxf *.csv *.txt)")
+            if not path:
+                return None
+        from core import wanic_landcheck as LC
+        zone, datum = self._zone_datum()
+        parcels = LC.read_file(path, zone, datum)
+        if not parcels:
+            QMessageBox.information(self, TITLE, "ไม่พบรูปแปลงที่ดิน (รูปปิด) ในไฟล์นี้")
+            return None
+        dlg = LandCheckDialog(self, an, parcels, Path(path).name)
+        self.land_dialog = dlg
+        if not os.environ.get("WANIC_OFFLINE"):
+            dlg.exec()
+        return dlg
 
     def _site_map(self, an, info):
         """The location sheet's pictures: satellite tiles (downloaded in the
@@ -1411,6 +1892,7 @@ class PavementDesignDialog(QDialog):
         self.setWindowTitle("ออกแบบความหนาโครงสร้างชั้นทาง — AI 1970 / Road Note 29")
         self.resize(1180, 760)
         saved = dict(getattr(panel, "pave_design", None) or {})
+        self.kind = R.pavement_kind(panel.pavement.currentData()) if hasattr(panel, "pavement") else "asphalt"
         lay = QHBoxLayout(self)
         left = QVBoxLayout()
         self.tabs = QTabWidget()
@@ -1421,7 +1903,7 @@ class PavementDesignDialog(QDialog):
         self.view = QTextBrowser()
         right.addWidget(self.view, 1)
         row = QHBoxLayout()
-        for text, fn in (("✅ ใส่ลงตารางชั้นทาง", self.apply_layers),
+        for text, fn in (("✅ ใช้ผลการออกแบบ (ข้อ 6)", self.apply_layers),
                          ("📐 ใช้ตามแบบมาตรฐาน ทช.", self.apply_standard),
                          ("🖨 บันทึกรายการคำนวณ PDF", self.save_pdf),
                          ("ปิด", self.accept)):
@@ -1431,15 +1913,28 @@ class PavementDesignDialog(QDialog):
         right.addLayout(row)
         lay.addLayout(right, 1)
         self.f = {}
+        self.saved = saved
+        # 1. ข้อมูลโครงการ (จ ข้อ 32: the steps of a design, as กรมทางหลวง's THAI-PAVE lays them out)
+        info = dict(saved.get("info") or {})
+        gb = QGroupBox("1. ข้อมูลโครงการ")
+        gf = QFormLayout(gb)
         self.project = QLineEdit(saved.get("project", ""))
         self.project.setPlaceholderText("ชื่อโครงการ / สายทาง")
-        left.insertWidget(0, self.project)
         self.project.textChanged.connect(lambda _t: self.refresh())
+        gf.addRow("โครงการ / สายทาง", self.project)
+        self.info = {}
+        for key, th in (("designer", "ผู้ออกแบบ"), ("route", "หมายเลขทาง / ตอนควบคุม"),
+                        ("km", "กม. เริ่มต้น – สิ้นสุด")):
+            ed = QLineEdit(str(info.get(key, "")))
+            ed.textChanged.connect(lambda _t: self.refresh())
+            self.info[key] = ed
+            gf.addRow(th, ed)
+        left.insertWidget(0, gb)
 
-        # --- AI 1970 ---
-        w = QWidget()
-        form = QFormLayout(w)
+        # --- AI 1970: 2 จราจร · 3 ดินคันทาง · 4 วัสดุชั้นทาง ---
         ai = saved.get("ai", {})
+        steps = QTabWidget()
+        w, form = self._page(steps, "2. ข้อมูลจราจร")
         for key, label, lo, hi, dec, suf, dflt in (
                 ("idt", "IDT ปริมาณจราจรปีแรก (2 ทิศทาง)", 1, 500000, 0, " คัน/วัน", 1000),
                 ("heavy_pct", "ร้อยละรถบรรทุกหนัก 6 ล้อขึ้นไป (A)", 0.1, 100, 2, " %", 10),
@@ -1447,36 +1942,55 @@ class PavementDesignDialog(QDialog):
                 ("gross_t", "น้ำหนักเฉลี่ยรถบรรทุกหนัก", 1, 60, 1, " ตัน", 21),
                 ("growth_pct", "อัตราเพิ่มปริมาณจราจร (r)", 0, 20, 2, " %", 5),
                 ("years", "อายุการออกแบบ (n)", 1, 40, 0, " ปี", 15),
-                ("cbr", "CBR ดินคันทาง (เปอร์เซ็นไทล์ 80)", 0.5, 100, 1, " %", 5)):
+                ("lane_pct", "ร้อยละรถบรรทุกใน Design Lane (B) — 0 = ตามตารางที่ 2", 0, 100, 1, " %", 0),
+                ("build_years", "ระยะเวลาก่อสร้าง (Construction Time)", 0, 10, 0, " ปี", 0)):
             form.addRow(label, self._spin(("ai", key), lo, hi, dec, suf, ai.get(key, dflt)))
+        self._classes(form, "ai", "idt", ai)
+        w, form = self._page(steps, "3. ดินคันทาง")
+        form.addRow("CBR ดินคันทาง (ค่าออกแบบ)", self._spin(("ai", "cbr"), 0.5, 100, 1, " %", ai.get("cbr", 5)))
+        self._cbr_tests(form, "ai", ai)
+        w, form = self._page(steps, "4. วัสดุชั้นทาง")
         self.ai_table = QComboBox()
         self.ai_table.addItem("ออกแบบชั้นทางอัตโนมัติ (ผิว AC + หินคลุก + รองพื้นทาง + คัดเลือก)", "auto")
         self.ai_table.addItem("ตรวจสอบชั้นทางตามตารางในแผง (ข้อ 3)", "table")
-        self.ai_table.setCurrentIndex(1 if ai.get("source") == "table" else 0)
+        self.ai_table.addItem("ผู้ออกแบบกรอกความหนาเอง (4 ชั้น ด้านล่าง)", "user")
+        self.ai_table.setCurrentIndex(max(self.ai_table.findData(ai.get("source") or "auto"), 0))
         self.ai_table.currentIndexChanged.connect(lambda _i: self.refresh())
         form.addRow("ชั้นทาง", self.ai_table)
+        # owner, 1 Dec: «สรุปค่าออกแบบ ผมต้องการให้ผู้ใช้กรอกเอง ที่เหลือรวม ออโต้» — the Design Thickness
+        # of each layer typed; Sr, the equivalent AC, the TA checks and the totals follow by themselves
+        for key, th, dv in (("t_ac", "ผิวทาง AC (Sr 1.0)", 8.0), ("t_base", "ชั้นพื้นทางหินคลุก CBR ≥ 80 % (Sr 2.0)", 20.0),
+                            ("t_sub", "ชั้นรองพื้นทางวัสดุมวลรวม CBR ≥ 25 % (Sr 2.7)", 15.0),
+                            ("t_sel", "ชั้นวัสดุคัดเลือก ดินถมคันทาง CBR ≥ 10 % (Sr 3.0)", 20.0)):
+            form.addRow(th, self._spin(("ai", key), 0, 100, 1, " ซม.", ai.get(key, dv)))
         note = QLabel("<span style='color:#6b7280;font-size:11px'>คู่มือกรมทางหลวง: AI ฉบับที่ 8 (1970) · "
                       "Substitution Ratio AC 1.0 · หินคลุก 2.0 · มวลรวม 2.7 · คัดเลือก ก 3.0 · ข 3.5</span>")
         note.setWordWrap(True)
         form.addRow(note)
-        self.tabs.addTab(w, "ถนนลาดยาง (AI 1970)")
+        self.tabs.addTab(steps, "ถนนลาดยาง (AI 1970)")
 
-        # --- Road Note 29 ---
-        w = QWidget()
-        form = QFormLayout(w)
+        # --- Road Note 29: 2 จราจร · 3 ดินคันทาง · 4 แผ่นคอนกรีต / วัสดุ ---
         rn = saved.get("rn", {})
         width = self.panel.spins["width"].value() if hasattr(self.panel, "spins") else 6.0
+        steps = QTabWidget()
+        w, form = self._page(steps, "2. ข้อมูลจราจร")
         for key, label, lo, hi, dec, suf, dflt in (
                 ("adt", "ปริมาณการจราจร ADT", 1, 500000, 0, " คัน/วัน", 500),
                 ("lanes", "จำนวนช่องจราจร", 1, 12, 0, " ช่อง", 2),
-                ("width", "ความกว้างผิวจราจร", 2, 60, 2, " ม.", width or 6.0),
                 ("heavy_pct", "ร้อยละรถบรรทุกหนักทั้งหมด", 0.1, 100, 2, " %", 10),
                 ("lt_pct", "ร้อยละรถบรรทุก 6 ล้อ (ของรถหนัก)", 0, 100, 1, " %", 70),
                 ("ht_pct", "ร้อยละรถบรรทุก 10 ล้อ (ของรถหนัก)", 0, 100, 1, " %", 30),
                 ("loaded_pct", "สัดส่วนรถบรรทุกที่บรรทุกของ (: รถเปล่า)", 0, 100, 0, " %", 100),
                 ("growth_pct", "Growth Rate (r)", 0, 20, 2, " %", 4),
-                ("years", "อายุการออกแบบ (n)", 1, 50, 0, " ปี", 20),
-                ("cbr", "Design CBR Subgrade", 0.5, 100, 1, " %", 4),
+                ("years", "อายุการออกแบบ (n)", 1, 50, 0, " ปี", 20)):
+            form.addRow(label, self._spin(("rn", key), lo, hi, dec, suf, rn.get(key, dflt)))
+        self._classes(form, "rn", "adt", rn)
+        w, form = self._page(steps, "3. ดินคันทาง")
+        form.addRow("Design CBR Subgrade", self._spin(("rn", "cbr"), 0.5, 100, 1, " %", rn.get("cbr", 4)))
+        self._cbr_tests(form, "rn", rn)
+        w, form = self._page(steps, "4. แผ่นคอนกรีต / วัสดุ")
+        for key, label, lo, hi, dec, suf, dflt in (
+                ("width", "ความกว้างผิวจราจร", 2, 60, 2, " ม.", width or 6.0),
                 ("slab_length", "ระยะรอยต่อตามขวาง (ยาวแผ่น)", 3, 30, 2, " ม.", 10),
                 ("lane_width", "ความกว้างแผ่น (ช่องจราจร)", 2, 6, 2, " ม.", 3.0),
                 ("chart_mm", "ความหนาที่อ่านจากกราฟเอง (0 = โปรแกรมอ่านให้)", 0, 400, 1, " มม.", 0),
@@ -1507,10 +2021,105 @@ class PavementDesignDialog(QDialog):
         self.rn_ct.setCurrentIndex(0 if rn.get("construction_traffic", True) else 1)
         self.rn_ct.currentIndexChanged.connect(lambda _i: self.refresh())
         form.addRow("ระหว่างก่อสร้าง", self.rn_ct)
-        self.tabs.addTab(w, "ถนน คสล. (Road Note 29)")
-        self.tabs.setCurrentIndex(1 if saved.get("method") == "rn29" else 0)
+        self.tabs.addTab(steps, "ถนน คสล. (Road Note 29)")
+        steps_note = QLabel("<span style='color:#6b7280;font-size:11px'>ขั้นตอน 1 ข้อมูลโครงการ → 2 จราจร → "
+                            "3 ดินคันทาง → 4 วัสดุ → 5 ผลการออกแบบ (ขวา) → 6 สรุปการออกแบบ → "
+                            "«✅ ใช้ผลการออกแบบ»</span>")
+        steps_note.setWordWrap(True)
+        left.addWidget(steps_note)
+        # จ ข้อ 30: ถนนลาดยาง → AI 1970 only, ถนน คสล. → Road Note 29 only (the road type of the panel)
+        # (owner, 27 Nov: «เอาวิธีเดิมกลับมา» — every method can be chosen again; the road type only
+        # picks the tab that opens first)
+        # (owner, 2 Dec «ถนน คสล. ใช้วิธี Road Note 29 เท่านั้น»): one method per road type — the other tab hidden
+        idx = 1 if self.kind == "concrete" else 0
+        self.tabs.setCurrentIndex(idx)
+        self.tabs.setTabVisible(1 - idx, False)
+        which = QLabel(f"<b>{'ถนน คสล.' if self.kind == 'concrete' else 'ถนนลาดยาง'}</b> — ออกแบบด้วยวิธี "
+                       f"{'Road Note 29 เท่านั้น' if self.kind == 'concrete' else 'AI 1970 เท่านั้น'}"
+                       "<br><span style='color:#6b7280;font-size:11px'>เปลี่ยนชนิดถนนที่แผงออกแบบถนน ข้อ 3</span>")
+        left.insertWidget(1, which)
         self.tabs.currentChanged.connect(lambda _i: self.refresh())
         self.refresh()
+
+    @staticmethod
+    def _page(steps, title):
+        w = QWidget()
+        form = QFormLayout(w)
+        steps.addTab(w, title)
+        return w, form
+
+    def _classes(self, form, tab, adt_key, saved):
+        """ปริมาณรถแยกประเภท → ADT and % heavy (or both typed in directly)."""
+        from PySide6.QtWidgets import QCheckBox, QGridLayout
+        box = QGroupBox("ปริมาณรถเฉลี่ยต่อวันแยกประเภท (คัน/วัน)")
+        box.setCheckable(True)
+        cls = dict(saved.get("classes") or {})
+        box.setChecked(bool(cls))
+        g = QGridLayout(box)
+        spins = {}
+        for i, (k, th, heavy) in enumerate(V.VEHICLES):
+            sp = QDoubleSpinBox()
+            sp.setRange(0, 500000)
+            sp.setDecimals(0)
+            sp.setValue(float(cls.get(k, 0)))
+            g.addWidget(QLabel(th + (" *" if heavy else "")), i // 2, (i % 2) * 2)
+            g.addWidget(sp, i // 2, (i % 2) * 2 + 1)
+            spins[k] = sp
+        g.addWidget(QLabel("<span style='color:#6b7280;font-size:11px'>* รถหนัก (คิด %HV)</span>"), 5, 0, 1, 4)
+
+        def push(*_a):
+            on = box.isChecked()
+            for key in (adt_key, "heavy_pct"):
+                self.f[(tab, key)].setEnabled(not on)
+            if on:
+                adt, hv = V.adt_from_classes({k: sp.value() for k, sp in spins.items()})
+                if adt > 0:
+                    self.f[(tab, adt_key)].setValue(adt)
+                    self.f[(tab, "heavy_pct")].setValue(max(hv, 0.1))
+            self.refresh()
+        for sp in spins.values():
+            sp.valueChanged.connect(push)
+        box.toggled.connect(push)
+        setattr(self, f"_{tab}_classes", (box, spins))
+        form.addRow(box)
+        push()
+
+    def _cbr_tests(self, form, tab, saved):
+        """CBR ของดินคันทางจากการทดสอบหลายจุด → the design CBR at the chosen percentile."""
+        box = QGroupBox("ผลทดสอบ CBR ดินคันทาง (ค่าละ 1 จุด) → CBR ออกแบบ")
+        v = QVBoxLayout(box)
+        t = QTableWidget(12, 1)
+        t.setHorizontalHeaderLabels(["CBR (%)"])
+        t.horizontalHeader().setStretchLastSection(True)
+        for r, x in enumerate((saved.get("cbr_tests") or [])[:12]):
+            t.setItem(r, 0, QTableWidgetItem(f"{float(x):g}"))
+        t.setMinimumHeight(170)
+        v.addWidget(t)
+        row = QHBoxLayout()
+        pc = QComboBox()
+        for x in (80, 85, 90, 95):
+            pc.addItem(f"เปอร์เซ็นไทล์ {x}", float(x))
+        pc.setCurrentIndex(max(0, pc.findData(float(saved.get("cbr_pct", 90)))))
+        btn = QPushButton("คำนวณ CBR ออกแบบ")
+        row.addWidget(pc)
+        row.addWidget(btn)
+        v.addLayout(row)
+
+        def go():
+            vals = []
+            for r in range(t.rowCount()):
+                it = t.item(r, 0)
+                try:
+                    vals.append(float(it.text())) if it and it.text().strip() else None
+                except ValueError:
+                    pass
+            c = V.design_cbr(vals, pc.currentData())
+            if c > 0:
+                self.f[(tab, "cbr")].setValue(round(c, 1))
+            self.refresh()
+        btn.clicked.connect(lambda _=False: _safe(self, go))
+        setattr(self, f"_{tab}_cbr", (t, pc))
+        form.addRow(box)
 
     def _spin(self, key, lo, hi, dec, suf, value):
         s = QDoubleSpinBox()
@@ -1530,10 +2139,17 @@ class PavementDesignDialog(QDialog):
         layers = None
         if self.ai_table.currentData() == "table":
             layers = [[n, t * 100.0] for n, t, _c in self.panel.layer_rows() if t > 0]
+        elif self.ai_table.currentData() == "user":
+            layers = [[n, self._v("ai", k)] for k, n in V.AI_USER_LAYERS if self._v("ai", k) > 0]
+        box, spins = getattr(self, "_ai_classes", (None, {}))
+        classes = {k: sp.value() for k, sp in spins.items()} if box is not None and box.isChecked() else None
         return V.AIInput(idt=self._v("ai", "idt"), heavy_pct=self._v("ai", "heavy_pct"),
                          lanes=int(self._v("ai", "lanes")), gross_t=self._v("ai", "gross_t"),
                          growth_pct=self._v("ai", "growth_pct"), years=self._v("ai", "years"),
-                         cbr=self._v("ai", "cbr"), layers=layers)
+                         cbr=self._v("ai", "cbr"), layers=layers,
+                         lane_pct=(self._v("ai", "lane_pct") or None) if ("ai", "lane_pct") in self.f else None,
+                         build_years=self._v("ai", "build_years") if ("ai", "build_years") in self.f else 0.0,
+                         classes=classes)
 
     def rn_input(self) -> V.RNInput:
         lt, ht = self._v("rn", "lt_pct"), self._v("rn", "ht_pct")
@@ -1553,7 +2169,8 @@ class PavementDesignDialog(QDialog):
                          subbase_kind=str(self.rn_sub.currentData()))
 
     def method(self) -> str:
-        return "rn29" if self.tabs.currentIndex() == 1 else "ai"
+        return "rn29" if getattr(self, "kind", "") == "concrete" or (
+            not hasattr(self, "kind") and self.tabs.currentIndex() == 1) else "ai"
 
     def result(self):
         if self.method() == "ai":
@@ -1564,13 +2181,46 @@ class PavementDesignDialog(QDialog):
         res = self.result()
         proj = self.project.text().strip()
         road = self.road_data()
-        return V.ai_report(res, proj, road=road) if self.method() == "ai" else \
-            V.rn29_report(res, proj, images=True, road=road)
+        six = self.six_html(self.summary(res))
+        main = V.ai_report(res, proj, road=road, six=six) if self.method() == "ai" else \
+            V.rn29_report(res, proj, images=True, road=road, six=six)
+        # ค5 (owner 3 Dec «ไม่ยกเลิกงาน 5 งานถนน»): the same job by AASHTO 1993, side by side (a check)
+        try:
+            from core import wanic_aashto as AA
+            main += ("<br><h2 style='page-break-before:always'>ภาคผนวก: ตรวจเทียบ AASHTO 1993</h2>"
+                     + AA.check_of(res, self.method(), proj))
+        except Exception:                                # noqa: BLE001 - the main sheet stands alone
+            pass
+        return main
+
+    def _key(self) -> str:
+        """The panel's road type when it is of this kind, else the DRR one."""
+        key = self.panel.pavement.currentData() if hasattr(self.panel, "pavement") else ""
+        if key and key != "custom" and R.pavement_kind(key) == self.kind:
+            return key
+        return "drr-rc" if self.kind == "concrete" else "drr-ac"
+
+    def summary(self, res=None) -> dict:
+        res = res if res is not None else self.result()
+        return V.summary(res, self.method(), self.kind, self._key())
+
+    def six_html(self, sm) -> str:
+        p = self.panel
+        try:
+            width, shoulder = float(p.spins["width"].value()), float(p.spins["shoulder"].value())
+        except (AttributeError, KeyError):
+            width, shoulder = 6.0, 0.0
+        an = getattr(p, "analysis", None)
+        return V.summary_html(sm, width, shoulder, float(an.designed_length) if an is not None else 0.0)
 
     def road_data(self) -> list:
         """The road's own data for the calculation sheet (and its PDF)."""
         p = self.panel
         out = []
+        for key, th in (("designer", "ผู้ออกแบบ"), ("route", "หมายเลขทาง / ตอนควบคุม"), ("km", "กม.")):
+            ed = getattr(self, "info", {}).get(key)
+            if ed is not None and ed.text().strip():
+                out.append((th, ed.text().strip()))
         try:
             sp = {k: float(w.value()) for k, w in p.spins.items()}
             an = getattr(p, "analysis", None)
@@ -1614,6 +2264,18 @@ class PavementDesignDialog(QDialog):
                 "ai": {k: float(w.value()) for (t, k), w in self.f.items() if t == "ai"},
                 "rn": {k: float(w.value()) for (t, k), w in self.f.items() if t == "rn"}}
         data["ai"]["source"] = self.ai_table.currentData()
+        data["info"] = {k: ed.text() for k, ed in getattr(self, "info", {}).items()}
+        for tab in ("ai", "rn"):
+            cl = getattr(self, f"_{tab}_classes", None)
+            if cl and cl[0].isChecked():
+                data[tab]["classes"] = {k: sp.value() for k, sp in cl[1].items()}
+            cb = getattr(self, f"_{tab}_cbr", None)
+            if cb:
+                t, pc = cb
+                data[tab]["cbr_tests"] = [float(t.item(r, 0).text()) for r in range(t.rowCount())
+                                          if t.item(r, 0) and t.item(r, 0).text().strip()
+                                          .replace(".", "", 1).isdigit()]
+                data[tab]["cbr_pct"] = pc.currentData()
         data["rn"].update({"subbase_kind": str(self.rn_sub.currentData()),
                            "fs": float(self.rn_steel.currentData()),
                            "reinforced": bool(self.rn_kind.currentData()),
@@ -1634,12 +2296,19 @@ class PavementDesignDialog(QDialog):
         p._flash(note)
 
     def apply_layers(self):
+        """ข้อ 6 สรุปการออกแบบ → the panel: its layers become the table, the model's and the quantities'."""
         res = self.result()
+        if not res.ok:
+            QMessageBox.warning(self, "ออกแบบโครงสร้างชั้นทาง", "ผลการออกแบบยังไม่ผ่าน — แก้ข้อมูลให้ผ่านก่อน "
+                                "จึงจะใช้สร้างโมเดลได้")
+            return
+        sm = self.summary(res)
+        self.panel.pave_summary = sm
         if self.method() == "ai":
-            self._put("drr-ac", V.ai_layers(res), f"ใส่ชั้นทางตาม AI 1970 (DTN {res.dtn:,.0f}) แล้ว")
+            self._put(sm["pavement"], sm["layers"], f"ใช้ผลการออกแบบ AI 1970 (DTN {res.dtn:,.0f}) — สร้างโมเดลได้")
         else:
-            self._put("drr-rc", V.rn29_layers(res),
-                      f"ใส่ชั้นทาง คสล. หนา {res.slab_cm:g} ซม. ตาม Road Note 29 แล้ว")
+            self._put(sm["pavement"], sm["layers"],
+                      f"ใช้ผลการออกแบบ คสล. หนา {res.slab_cm:g} ซม. ตาม Road Note 29 — สร้างโมเดลได้")
 
     def apply_standard(self):
         if self.method() == "ai":
@@ -1648,13 +2317,15 @@ class PavementDesignDialog(QDialog):
             key = "drr-ac"
         else:
             i = self.rn_input()
-            std = V.drr_rc_standard(i.adt, i.cbr, 1) or V.drr_rc_standard(i.adt, i.cbr, 2)
+            std = V.drr_rc_standard(i.adt, i.cbr, 2 if getattr(i, "subbase_kind", "") == "crushed" else 1)
             key = "drr-rc"
         if not std:
             QMessageBox.information(self, "แบบมาตรฐาน ทช.",
                                     "ปริมาณจราจรเกินช่วงของตารางแบบมาตรฐาน ทช. — ใช้ผลการคำนวณแทน")
             return
-        self._put(key, std["layers"], f"ใส่ชั้นทางตามแบบมาตรฐาน ทช. {std['sheet']} แล้ว")
+        key = self._key()
+        self.panel.pave_summary = V.summary(std["layers"], "std", self.kind, key, std["sheet"])
+        self._put(key, std["layers"], f"ใช้ชั้นทางตามแบบมาตรฐาน ทช. {std['sheet']} — สร้างโมเดลได้")
 
     def save_pdf(self):
         name = "รายการคำนวณโครงสร้างทาง_" + ("AI1970" if self.method() == "ai" else "RoadNote29")
@@ -1710,6 +2381,218 @@ def rn29_pictures(res, px_per_mm: float = 6.0) -> dict:
     return out
 
 
+class SlopeView(QWidget):
+    """The embankment section, the soil layers, the water table and the critical circles."""
+    COLORS = {"bishop": "#dc2626", "ordinary": "#2563eb", "janbu": "#16a34a"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.res = None
+        self.setMinimumSize(460, 260)
+
+    def show_result(self, res):
+        self.res = res
+        self.update()
+
+    def paintEvent(self, ev):
+        from core import wanic_slope as S
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.fillRect(self.rect(), QColor("#ffffff"))
+        if self.res is None:
+            p.end()
+            return
+        i = self.res.inp
+        pts = S.section_points(i)
+        xmax = pts[-1][0]
+        circles = [c for c in self.res.crit.values() if c]
+        ytop = max([i.H] + [c.yc for c in circles]) + 0.5
+        xmin = min([-0.5] + [c.xc - 0.5 for c in circles])
+        ybot = -i.D - 0.5
+        W, H = self.width() - 20, self.height() - 20
+        k = min(W / (xmax - xmin), H / (ytop - ybot))
+
+        def xy(x, y):
+            return QPointF(10 + (x - xmin) * k, 10 + (ytop - y) * k)
+        fill = QPainterPath(xy(0, 0))
+        for x, y in pts[:3]:
+            fill.lineTo(xy(x, y))
+        fill.closeSubpath()
+        p.fillPath(fill, QColor("#fde68a"))
+        p.fillRect(QRectF(xy(min(0, xmin), 0), xy(xmax, -i.D)), QColor("#d6b98c"))
+        p.setPen(QPen(QColor("#6b4f2a"), 2))
+        p.drawLine(xy(min(0, xmin), -i.D), xy(xmax, -i.D))
+        p.setPen(QPen(QColor("#111827"), 2))
+        for a, b in zip(pts, pts[1:]):
+            p.drawLine(xy(*a), xy(*b))
+        if i.zw is not None:
+            p.setPen(QPen(QColor("#0284c7"), 1.5, Qt.DashLine))
+            p.drawLine(xy(min(0, xmin), -i.zw), xy(xmax, -i.zw))
+        for m, c in self.res.crit.items():
+            if not c:
+                continue
+            col = QColor(self.COLORS.get(m, "#000"))
+            p.setPen(QPen(col, 2))
+            arc = S.arc_points(c)
+            for a, b in zip(arc, arc[1:]):
+                p.drawLine(xy(*a), xy(*b))
+            p.setPen(QPen(col, 1, Qt.DotLine))
+            p.drawLine(xy(c.xc, c.yc), xy(*arc[len(arc) // 2]))
+            p.drawEllipse(xy(c.xc, c.yc), 3, 3)
+        p.setPen(QColor("#111827"))
+        y = 16
+        for m, t in S.METHODS:
+            c = self.res.crit.get(m)
+            if c:
+                p.setPen(QColor(self.COLORS[m]))
+                p.drawText(self.width() - 230, y, f"{t}  FS = {c.fs[m]:.3f}")
+                y += 16
+        p.end()
+
+
+class SlopeDialog(QDialog):
+    """ค5 (owner 3 Dec «THAI-SLOPE»): ตรวจเสถียรภาพลาดคันทาง — the section from the road (the highest
+    fill, the crest, the fill slope), the soils, the three methods, the picture, the sheet to PDF."""
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        from core import wanic_slope as S
+        self.panel = panel
+        self.res = None
+        self.setWindowTitle("ตรวจเสถียรภาพลาดคันทาง (Slope Stability)")
+        self.resize(1180, 720)
+        saved = dict(getattr(panel, "slope_design", None) or {})
+        st = panel.settings()
+        h_fill = 0.0
+        an = getattr(panel, "analysis", None)
+        for sec in (getattr(an, "sections", None) or []):
+            if sec.z_design is not None and sec.z_ground is not None:
+                h_fill = max(h_fill, sec.z_design - sec.z_ground)
+        d = S.SlopeInput()
+        lay = QHBoxLayout(self)
+        left = QVBoxLayout()
+        lay.addLayout(left, 0)
+        self.f = {}
+
+        def spin(form, key, label, lo, hi, val, dec=2, suf=""):
+            s = QDoubleSpinBox()
+            s.setRange(lo, hi)
+            s.setDecimals(dec)
+            s.setValue(float(saved.get(key) if saved.get(key) is not None else val))
+            if suf:
+                s.setSuffix(suf)
+            form.addRow(label, s)
+            self.f[key] = s
+            return s
+        gb = QGroupBox("1. รูปตัดคันทาง")
+        g = QFormLayout(gb)
+        spin(g, "H", "ความสูงคันทาง H", 0.1, 30, round(h_fill, 2) if h_fill > 0.1 else d.H, 2, " ม.")
+        spin(g, "b", "ครึ่งความกว้างหลังคันทาง b", 0.5, 30, st.finished_width / 2, 2, " ม.")
+        spin(g, "n", "ลาดด้านข้าง 1 :", 0.5, 10, st.fill_hv, 2)
+        spin(g, "D", "ความหนาดินฐานราก D", 0.0, 30, d.D, 2, " ม.")
+        spin(g, "q", "น้ำหนักจราจร q", 0.0, 50, d.q, 1, " kPa")
+        self.wet = QComboBox()
+        self.wet.addItem("ไม่มีน้ำใต้ดิน", False)
+        self.wet.addItem("มีน้ำใต้ดิน", True)
+        self.wet.setCurrentIndex(1 if saved.get("zw") is not None else 0)
+        g.addRow("น้ำใต้ดิน", self.wet)
+        spin(g, "zw", "ความลึกน้ำใต้ดิน", 0.0, 30, saved.get("zw") or 1.0, 2, " ม.")
+        left.addWidget(gb)
+        for key, soil in (("fill", d.fill), ("found", d.found)):
+            sv = dict(saved.get(key) or {})
+            gb = QGroupBox(f"2. {soil.name}")
+            g = QFormLayout(gb)
+            spin(g, key + ".gamma", "γ หน่วยน้ำหนัก", 10, 25, sv.get("gamma", soil.gamma), 1, " kN/ลบ.ม.")
+            spin(g, key + ".c", "c แรงยึดเกาะ", 0, 300, sv.get("c", soil.c), 1, " kPa")
+            spin(g, key + ".phi", "φ มุมเสียดทาน", 0, 45, sv.get("phi", soil.phi), 1, "°")
+            left.addWidget(gb)
+        gb = QGroupBox("3. เกณฑ์")
+        g = QFormLayout(gb)
+        self.case = QComboBox()
+        for k, t, v in S.CASES:
+            self.case.addItem(f"{t}  FS ≥ {v:.1f}", k)
+        self.case.setCurrentIndex(max(0, self.case.findData(saved.get("case", "long"))))
+        g.addRow("กรณี", self.case)
+        left.addWidget(gb)
+        row = QHBoxLayout()
+        b = QPushButton("🔍 คำนวณ")
+        b.clicked.connect(lambda _=False: _safe(self, self.run))
+        row.addWidget(b)
+        self.apply_btn = QPushButton("ใช้ลาดที่แนะนำ")
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.clicked.connect(lambda _=False: _safe(self, self.apply_slope))
+        row.addWidget(self.apply_btn)
+        b = QPushButton("📄 PDF")
+        b.clicked.connect(lambda _=False: _safe(self, self.save_pdf))
+        row.addWidget(b)
+        left.addLayout(row)
+        left.addStretch(1)
+        right = QVBoxLayout()
+        lay.addLayout(right, 1)
+        self.view = SlopeView()
+        right.addWidget(self.view, 1)
+        from PySide6.QtWidgets import QTextBrowser
+        self.sheet = QTextBrowser()
+        right.addWidget(self.sheet, 1)
+        self.suggest = None
+        self.run()
+
+    def inputs(self):
+        from core import wanic_slope as S
+        v = {k: float(w.value()) for k, w in self.f.items()}
+        return S.SlopeInput(H=v["H"], b=v["b"], n=v["n"], D=v["D"], q=v["q"],
+                            zw=v["zw"] if self.wet.currentData() else None,
+                            fill=S.Soil("ดินถมคันทาง", v["fill.gamma"], v["fill.c"], v["fill.phi"]),
+                            found=S.Soil("ดินฐานราก", v["found.gamma"], v["found.c"], v["found.phi"]),
+                            case=self.case.currentData())
+
+    def run(self):
+        from core import wanic_slope as S
+        i = self.inputs()
+        self.res = S.analyse(i)
+        self.suggest = None if self.res.ok() else S.suggest_n(i)
+        self.apply_btn.setEnabled(bool(self.suggest))
+        self.apply_btn.setText(f"ใช้ลาด 1:{self.suggest:g}" if self.suggest else "ใช้ลาดที่แนะนำ")
+        self.view.show_result(self.res)
+        self.sheet.setHtml(S.report(self.res, self._project()))
+        self.panel.slope_design = {
+            "H": i.H, "b": i.b, "n": i.n, "D": i.D, "q": i.q, "zw": i.zw, "case": i.case,
+            "fill": {"gamma": i.fill.gamma, "c": i.fill.c, "phi": i.fill.phi},
+            "found": {"gamma": i.found.gamma, "c": i.found.c, "phi": i.found.phi},
+            "fs": {m: round(c.fs[m], 3) for m, c in self.res.crit.items() if c}}
+
+    def _project(self) -> str:
+        return str(((getattr(self.panel, "pave_design", None) or {}).get("info") or {}).get("project", ""))
+
+    def apply_slope(self):
+        if not self.suggest:
+            return
+        self.f["n"].setValue(self.suggest)
+        if "fill_hv" in self.panel.spins:
+            self.panel.spins["fill_hv"].setValue(self.suggest)
+        self.run()
+
+    def save_pdf(self, path=None):
+        from core import wanic_slope as S
+        if self.res is None:
+            self.run()
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "บันทึกรายการคำนวณ", "รายการคำนวณเสถียรภาพคันทาง.pdf",
+                                                  "PDF (*.pdf)")
+        if not path:
+            return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QTextDocument
+        img = self.view.grab().toImage()
+        doc = QTextDocument()
+        doc.addResource(QTextDocument.ImageResource, QUrl("slope"), img)
+        html = S.report(self.res, self._project())
+        i = html.index("<h3>4.")
+        doc.setHtml(html[:i] + "<p><img src='slope' width='620'></p>" + html[i:])
+        save_html_pdf(doc, path)
+        self.panel._flash(f"บันทึก {path} แล้ว")
+
+
 def save_html_pdf(doc, path: str):
     """A calculation sheet (HTML text or a QTextDocument) to an A4 PDF."""
     from PySide6.QtCore import QMarginsF
@@ -1732,7 +2615,6 @@ class RoadSheetsDialog(QDialog):
               ("VT", "VT — ตารางปริมาณดินขุด-ถมทุกสถานี"),
               ("SD", "SD — แบบมาตรฐานโครงสร้างทาง: รูปตัดชั้นทาง เหล็กเสริม/รอยต่อ รายการประกอบแบบ "
                      "รูปตัดดินตัด-ดินถม บัญชีปริมาณงาน"),
-              ("DR", "DR — งานระบายน้ำ (ทถ-5): ท่อลอด คสล. ตำแหน่ง/ขนาด/ความยาว กำแพงปากท่อ รางระบายน้ำ"),
               ("TS", "TS — ป้ายและเครื่องหมายจราจร (ทถ-3): แผนผังป้าย หลัก กม. หลักนำโค้ง GUARD RAIL เส้นจราจร"),
               ("QS", "QS — สรุปปริมาณงานทั้งหมดของโครงการ (แผ่นสุดท้าย)")]
 
@@ -1763,19 +2645,6 @@ class RoadSheetsDialog(QDialog):
             c.setChecked(True)
             self.checks[g] = c
             f.addRow(c)
-        self.pipe = QComboBox()
-        for d in (0.40, 0.60, 0.80, 1.00, 1.20, 1.50):
-            self.pipe.addItem(f"ท่อลอด คสล. Ø {d:.2f} ม.", d)
-        self.pipe.setCurrentIndex(1)
-        self.pipe.setToolTip("DR: ขนาดท่อลอดที่จุดต่ำของพื้นดินตามแนวทาง (Ø 0.60 ม. ขนาดเล็กสุดที่ทำความสะอาดได้)")
-        self.udrain = QComboBox()
-        self.udrain.addItem("ไม่มีรางระบายน้ำ คสล.", "")
-        for t in ("ก-30", "ข-30", "ค-30", "ง-30", "ก-50", "ข-50", "ค-50", "ง-50"):
-            self.udrain.addItem(f"รางระบายน้ำ คสล. ย่านชุมชน แบบ {t} (ทถ-5-301) สองข้างทาง", t)
-        row0 = QHBoxLayout()
-        row0.addWidget(self.pipe)
-        row0.addWidget(self.udrain, 1)
-        f.addRow("งานระบายน้ำ (DR)", row0)
         self.speed = QComboBox()
         for v in (40, 50, 60, 70, 80, 90):
             self.speed.addItem(f"ความเร็วออกแบบ {v} กม./ชม.", v)
@@ -1841,8 +2710,6 @@ class RoadSheetsDialog(QDialog):
         i["groups"] = [g for g, c in self.checks.items() if c.isChecked()]
         i["pdf"] = self.pdf.isChecked()
         i["paper"] = self.paper.currentData() or "A3"
-        ut = self.udrain.currentData() or ""
-        i["drain"] = {"pipe_d": self.pipe.currentData(), "u_type": ut or None, "u_both": bool(ut)}
         i["signs"] = {"speed": self.speed.currentData(), "urban": self.urban.isChecked()}
         i["dxf"] = self.dxf.isChecked()
         return i
@@ -1884,7 +2751,9 @@ def setup(app) -> None:
     scroll = QScrollArea()
     scroll.setWidget(panel)
     scroll.setWidgetResizable(True)
-    dock = app.add_panel(TITLE, scroll)
+    from core import wanic_tabs
+    # opened from the start screen's «ออกแบบถนน» card, or Window ▸ Panels
+    dock = app.add_panel(TITLE, scroll, icon=wanic_tabs.icon_key(TITLE), start_hidden=True)
     app.window._wanic_road = panel
     app.on_document_changed(lambda: QTimer.singleShot(0, lambda: _safe(panel, panel.load)))
 

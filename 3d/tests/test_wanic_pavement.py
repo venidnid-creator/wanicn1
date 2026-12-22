@@ -118,3 +118,16 @@ def test_rn29_the_workshop_example_from_the_video():
     assert "ชั้นทรายรองพื้น" not in names and names[-1] == "ชั้นรองพื้นทางหินคลุก"
     assert "ชั้นทรายรองพื้น" in [n for n, _t in V.rn29_layers(r)]
     assert "rn29chart" in V.rn29_report(r, images=True) and "rn29chart" not in V.rn29_report(r)
+
+
+def test_ai_layers_typed_by_the_designer_as_the_owners_excel():
+    """Owner, 1 Dec: the Design Thickness typed (AC 8, หินคลุก 20, มวลรวม 15, คัดเลือก 20) — the
+    equivalent AC and the TA checks follow, as his Excel."""
+    from core import wanic_pavement as PV
+    inp = PV.AIInput(idt=11014, heavy_pct=12.29, lanes=4, lane_pct=45, gross_t=25.5, growth_pct=6.5, years=15,
+                     cbr=5, build_years=3, classes={"hb": 261, "mt": 473, "ht": 620},
+                     layers=[[n, t] for (_k, n), t in zip(PV.AI_USER_LAYERS, (8, 20, 15, 20))])
+    r = PV.design_ai(inp)
+    assert [round(x[4], 2) for x in r.layers] == [8.0, 10.0, 5.56, 6.67]
+    assert [round(c[3], 2) for c in r.checks] == [18.0, 23.56, 30.22] and all(c[4] for c in r.checks)
+    assert [round(c[2], 2) for c in r.checks] == [15.46, 22.3, 29.42]

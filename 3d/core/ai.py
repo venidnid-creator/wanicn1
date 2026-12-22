@@ -11,7 +11,8 @@ Two halves:
   AI Bridge (MCP) and the in-app Asistente IA.
 - A provider layer mirroring IngePresupuestos' ``ai_specs``: ONE API key,
   provider auto-detected by its prefix (gsk_ → Groq, sk-ant- → Anthropic,
-  AIza → Gemini, sk-or- → OpenRouter, sk- → OpenAI) plus local Ollama.
+  AIza → Gemini, sk-or- → OpenRouter, oc_sk_ → OpenCode Go, sk- → OpenAI)
+  plus local Ollama.
   Anthropic speaks its native Messages API; everyone else goes through
   their OpenAI-compatible endpoint — two wire formats cover them all,
   images (viewport screenshots) included, stdlib urllib only.
@@ -21,6 +22,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import sys
 import re
 import traceback
@@ -44,6 +46,7 @@ def build_scope(viewport, scope: dict | None = None) -> dict:
     from PySide6.QtGui import QVector3D
     from core import bim
     from core.group import Group
+    from core.layers import Layer
     from core.mesh import Edge, Face, Mesh, Vertex
     scope = scope if scope is not None else {"__name__": "__ai__"}
     scope.update(
@@ -51,9 +54,31 @@ def build_scope(viewport, scope: dict | None = None) -> dict:
         mesh=viewport.scene.mesh, selection=viewport.scene.selection,
         groups=viewport.scene.groups, layers=viewport.scene.layers, bim=bim,
         QVector3D=QVector3D, Mesh=Mesh, Group=Group, Vertex=Vertex,
-        Edge=Edge, Face=Face)
+        Edge=Edge, Face=Face, Layer=Layer)
     scope.update(_recipe_helpers(viewport.scene))
     return scope
+
+
+def _check_scene_lists(scene) -> None:
+    """Refuse a recipe that left something foreign in the scene's lists.
+    Asked for «dos láminas», a model wrote ``layers.append('Lámina 1')``:
+    the step went through and every paint, hover and the Layers panel
+    raised «'str' object has no attribute 'name'» until the user undid it.
+    Raising here rolls the step back whole and
+    tells the model what each list takes."""
+    from core.composition import Composicion
+    from core.group import Group
+    from core.layers import Layer
+    for attr, cls, hint in (
+            ("layers", Layer, "Layer('nombre') (una CAPA/etiqueta)"),
+            ("groups", Group, "Group(mesh, name=...)"),
+            ("compositions", Composicion,
+             "sheet('nombre') (una LÁMINA del compositor)")):
+        for item in getattr(scene, attr, None) or ():
+            if not isinstance(item, cls):
+                raise TypeError(
+                    f"scene.{attr} solo admite {cls.__name__}: se añadió "
+                    f"{type(item).__name__} {item!r:.40}. Usa {hint}.")
 
 
 def _recipe_helpers(scene) -> dict:
@@ -352,8 +377,20 @@ def _recipe_helpers(scene) -> dict:
         out.append(_finish(roof_mesh, roof_color, f"{name} · Techo"))
         return out
 
+    def sheet(name=None, paper="A3", landscape=True):
+        """A new sheet of the composer (a page for printing, NOT a layer)
+        with one view frame filling it; the composer and the sheet tabs
+        pick it up on their own."""
+        from core.composition import Composicion
+        comps = scene.compositions
+        c = Composicion(name=name or f"Lámina {len(comps) + 1}",
+                        paper=paper, landscape=landscape)
+        c.frames.append(c.default_frame())
+        comps.append(c)
+        return c
+
     return {"box": box, "revolve": revolve, "extrude": extrude,
-            "prism": prism, "wall": wall, "house": house}
+            "prism": prism, "wall": wall, "house": house, "sheet": sheet}
 
 
 def _tidy_groups(scene) -> None:
@@ -387,10 +424,17 @@ def run_transactional(viewport, code: str, scope: dict) -> dict:
     build_scope(viewport, scope)
     history = viewport.history
     out_buf, err_buf = io.StringIO(), io.StringIO()
+    scene = viewport.scene
+    version_before = scene.version
+    #: Version bumps the agent's own code made (an API call that reports a
+    #: change bumps it): those keep the document dirty even when the
+    #: snapshot finds nothing different.
+    code_bumps = [0]
 
     def mutate(_scene) -> None:
         old_out, old_err = sys.stdout, sys.stderr
         sys.stdout, sys.stderr = out_buf, err_buf
+        v_in = _scene.version
         try:
             try:
                 compiled = compile(code, "<ai>", "eval")
@@ -404,27 +448,41 @@ def run_transactional(viewport, code: str, scope: dict) -> dict:
                     scope["_"] = result
                     print(repr(result))
             _tidy_groups(_scene)
+            _check_scene_lists(_scene)
         except Exception:
             traceback.print_exc(file=err_buf)
             raise
         finally:
             sys.stdout, sys.stderr = old_out, old_err
+            code_bumps[0] = _scene.version - v_in
 
     cmd = SnapshotImport(mutate)
     saved_redo = list(history.redo_stack)
     history.execute(cmd)
-    error = history.last_error
+    # A refused command is rolled back but reported as last_rejected, not
+    # last_error. Only count it when cmd itself missed the undo stack: code
+    # may run a refused command of its own and still succeed.
+    committed = bool(history.undo_stack) and history.undo_stack[-1] is cmd
+    error = history.last_error or (
+        None if committed else history.last_rejected)
     changed = True
     if error is None:
-        unchanged = (cmd.before == cmd.after
-                     and not cmd.added_groups and not cmd.added_layers
-                     and not cmd.added_views and not cmd.added_dims
-                     and not cmd.added_texts and not cmd.added_sheets)
+        unchanged = not cmd.changed
         if (unchanged and history.undo_stack
                 and history.undo_stack[-1] is cmd):
             history.undo_stack.pop()
             history.redo_stack[:] = saved_redo
             changed = False
+            # The command's own machinery bumped ``version`` (the snapshot
+            # command does on every run): nothing changed, so those bumps are
+            # view-only and ``content_version`` — what «unsaved changes»
+            # compares — stays put. Left as content, «x = 1» answered
+            # «changed: False» and still marked the document modified, and
+            # the agent's shutdown was then refused (0.6.3 modelling test,
+            # 20-11). ``version`` still moves on, so every cache refreshes.
+            machinery = scene.version - version_before - code_bumps[0]
+            if machinery > 0:
+                scene.view_version += machinery
     else:
         changed = False
     viewport.notify_scene_changed()
@@ -435,7 +493,7 @@ def run_transactional(viewport, code: str, scope: dict) -> dict:
 # ---- Provider layer (mirrors IngePresupuestos ai_specs) ---------------------
 
 PROVIDERS = ("groq", "anthropic", "openai", "gemini", "openrouter",
-             "deepseek", "ollama")
+             "deepseek", "opencode", "ollama")
 
 #: OpenAI-compatible chat endpoints; Anthropic goes through its native API.
 _OPENAI_BASES = {
@@ -444,6 +502,10 @@ _OPENAI_BASES = {
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
     "openrouter": "https://openrouter.ai/api/v1",
     "deepseek": "https://api.deepseek.com/v1",
+    # OpenCode GO — the flat-rate subscription catalog — is NOT Zen
+    # (pay-per-use): same host, different path. Go also asks each client
+    # for a stable session id (see _session_id) and a real User-Agent.
+    "opencode": "https://opencode.ai/zen/go/v1",
 }
 
 #: Providers ROTATE their catalogs: Groq retired llama-3.3-70b-versatile
@@ -456,6 +518,10 @@ DEFAULT_MODELS = {
     "gemini": "gemini-2.5-flash",
     "openrouter": "anthropic/claude-sonnet-5",
     "deepseek": "deepseek-chat",
+    # Go mixes wire formats per model: GPT ids only answer on
+    # /v1/responses, Claude ids on /messages (wire_style routes them,
+    # PR #516) — Kimi speaks plain chat/completions, the tested default.
+    "opencode": "kimi-k2.6",
     # A code model: llama3.2 (3B) wrote wall() for a cube and broke on
     # plain Python in Rafael's review 6 (#461).
     "ollama": "qwen2.5-coder:7b",
@@ -481,8 +547,20 @@ VISION = {"anthropic", "openai", "gemini", "openrouter"}
 #: Model-name tags that mark a vision-capable model on providers whose
 #: DEFAULT model is text-only: Groq serves Llama 4 Scout/Maverick
 #: (multimodal) on its free tier, Ollama runs llava/qwen-vl locally.
+#: The Go-catalog tags (kimi-k3, glm-5.3-flash, step-5, minimax-m3,
+#: mimo-v2, longcat-2.0, omen, hy3/hy4) were probed live against
+#: /zen/go/v1 on 2026-10-20 — e.g. glm-5.3 does NOT take images but
+#: glm-5.3-flash does, so the tags stay that specific on purpose.
 _VISION_TAGS = ("llama-4", "scout", "maverick", "llava", "vision",
-                "-vl", "vl-", "gemma3", "gemma-3", "pixtral")
+                "-vl", "vl-", "gemma3", "gemma-3", "pixtral",
+                "glm-5.3-flash", "kimi-k3", "step-5", "minimax-m3",
+                "mimo-v2", "longcat-2.0", "omen", "hy3", "hy4")
+
+
+#: OpenCode Go multiplexes several vendors; these model families are the
+#: multimodal ones (PR #516; matched by prefix on the model id, ONLY for
+#: that provider, so a "qwen"/"gpt" elsewhere is unaffected).
+_GO_VISION = ("claude", "gpt", "grok", "gemini", "qwen")
 
 
 def supports_vision(provider: str, model: str) -> bool:
@@ -490,6 +568,8 @@ def supports_vision(provider: str, model: str) -> bool:
     if provider in VISION:
         return True
     m = (model or "").lower()
+    if provider == "opencode" and m.startswith(_GO_VISION):
+        return True
     return any(t in m for t in _VISION_TAGS)
 
 
@@ -534,6 +614,8 @@ def detect_provider(api_key: str) -> str:
         return "gemini"
     if api_key.startswith("sk-or-"):
         return "openrouter"
+    if api_key.startswith("oc_sk_"):
+        return "opencode"
     if api_key.startswith("sk-"):
         return "openai"
     return "anthropic"
@@ -553,21 +635,77 @@ def _message_image(m: dict) -> tuple[str | None, str]:
     return shot, mime
 
 
+#: OpenCode Go requires a stable session id in ``x-opencode-session`` on
+#: EVERY request (missing → HTTP 400 MissingSessionID); it routes and
+#: caches prompts by it. One id per app run is stable enough — callers
+#: with a real conversation can pass their own ``session_id``.
+_SESSION_ID: str | None = None
+
+
+def _session_id() -> str:
+    global _SESSION_ID
+    if _SESSION_ID is None:
+        import uuid
+        _SESSION_ID = uuid.uuid4().hex
+    return _SESSION_ID
+
+
+#: What an empty turn is sent as to Anthropic, which refuses empty text.
+EMPTY_TURN = "(respuesta vacía)"
+
+
+#: OpenCode Go serves each model family on its own wire format (PR #516,
+#: opencode.ai/docs/go): the OpenAI chat default covers DeepSeek, GLM,
+#: Kimi, MiMo, Hy, Space Bunny, LongCat and Step; Claude, Qwen and MiniMax
+#: speak the Anthropic Messages API, and Grok, GPT and Muse Spark the
+#: OpenAI Responses API. Before, only the chat ones answered on Go.
+_GO_ANTHROPIC = ("claude", "minimax", "qwen")
+_GO_RESPONSES = ("grok", "gpt", "muse-spark")
+
+
+def wire_style(provider: str, model: str) -> str:
+    """Which request/response shape a (provider, model) pair speaks:
+    ``"anthropic"``, ``"responses"`` or ``"openai"`` (chat/completions)."""
+    if provider == "anthropic":
+        return "anthropic"
+    if provider == "opencode":
+        m = (model or "").lower()
+        if m.startswith(_GO_ANTHROPIC):
+            return "anthropic"
+        if m.startswith(_GO_RESPONSES):
+            return "responses"
+    return "openai"
+
+
 def build_request(provider: str, model: str, api_key: str,
                   system: str, messages: list,
                   ollama_url: str = "http://localhost:11434",
-                  max_tokens: int = 4096):
+                  max_tokens: int = 4096,
+                  session_id: str | None = None):
     """(url, headers, payload-bytes) for one chat turn.
 
     ``messages``: [{"role": "user"/"assistant", "text": str,
     "image_png_b64" / "image_b64"+"image_mime": optional}] — images ride
     only on user turns.
     """
-    if provider == "anthropic":
+    style = wire_style(provider, model)
+    if style == "anthropic":
         content_msgs = []
         for m in messages:
-            blocks = [{"type": "text", "text": m["text"]}]
+            # Anthropic rejects an empty text block with HTTP 400 («text
+            # content blocks must be non-empty», #1266). A reply that came
+            # back empty — or was all <thinking>, which strip_thoughts
+            # drops — sits in the convo and broke EVERY later turn. An
+            # image needs no text beside it; a bare empty turn keeps a
+            # stand-in so the roles still alternate.
+            text = m.get("text") or ""
             img, mime = _message_image(m)
+            if text.strip():
+                blocks = [{"type": "text", "text": text}]
+            elif img:
+                blocks = []
+            else:
+                blocks = [{"type": "text", "text": EMPTY_TURN}]
             if img:
                 blocks.insert(0, {
                     "type": "image",
@@ -576,11 +714,44 @@ def build_request(provider: str, model: str, api_key: str,
             content_msgs.append({"role": m["role"], "content": blocks})
         payload = {"model": model, "max_tokens": max_tokens,
                    "system": system, "messages": content_msgs}
+        if provider == "opencode":
+            # Go's Anthropic-format endpoint reads the key as x-api-key;
+            # Bearer is kept too so either reading is satisfied.
+            return (_OPENAI_BASES["opencode"] + "/messages",
+                    {"Content-Type": "application/json",
+                     "User-Agent": USER_AGENT,
+                     "x-api-key": api_key,
+                     "Authorization": f"Bearer {api_key}",
+                     "anthropic-version": "2023-06-01",
+                     "x-opencode-session": session_id or _session_id()},
+                    json.dumps(payload).encode())
         return ("https://api.anthropic.com/v1/messages",
                 {"Content-Type": "application/json",
                  "User-Agent": USER_AGENT,
                  "x-api-key": api_key,
                  "anthropic-version": "2023-06-01"},
+                json.dumps(payload).encode())
+
+    if style == "responses":
+        input_items = []
+        for m in messages:
+            content: list = []
+            img, mime = _message_image(m)
+            if img:
+                content.append({"type": "input_image",
+                                "image_url": f"data:{mime};base64," + img})
+            content.append({
+                "type": "output_text" if m["role"] == "assistant"
+                else "input_text",
+                "text": m["text"]})
+            input_items.append({"role": m["role"], "content": content})
+        payload = {"model": model, "instructions": system,
+                   "input": input_items, "max_output_tokens": max_tokens}
+        return (_OPENAI_BASES["opencode"] + "/responses",
+                {"Content-Type": "application/json",
+                 "User-Agent": USER_AGENT,
+                 "Authorization": f"Bearer {api_key}",
+                 "x-opencode-session": session_id or _session_id()},
                 json.dumps(payload).encode())
 
     base = (_local_base(ollama_url) if provider == "ollama"
@@ -600,6 +771,8 @@ def build_request(provider: str, model: str, api_key: str,
                "User-Agent": USER_AGENT}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    if provider == "opencode":
+        headers["x-opencode-session"] = session_id or _session_id()
     # OpenAI's own API deprecated max_tokens and its newer models reject
     # it with HTTP 400 («Use 'max_completion_tokens' instead», #517); the
     # new name works for every OpenAI model. The other OpenAI-compatible
@@ -612,10 +785,31 @@ def build_request(provider: str, model: str, api_key: str,
             json.dumps(payload).encode())
 
 
-def parse_reply(provider: str, raw: bytes) -> str:
+def _parse_responses(data: dict) -> str:
+    """Text out of an OpenAI Responses payload (``output[].content[]``)."""
+    parts = []
+    for item in data.get("output", []) or []:
+        if item.get("type") != "message":
+            continue
+        for c in item.get("content", []) or []:
+            if c.get("type") in ("output_text", "text"):
+                parts.append(c.get("text", ""))
+    if not parts and isinstance(data.get("output_text"), str):
+        parts.append(data["output_text"])
+    if not parts and "error" in data:
+        raise ValueError(str(data)[:400])
+    return "".join(parts)
+
+
+def parse_reply(provider: str, raw: bytes, style: str | None = None) -> str:
+    """The reply text; ``style`` is :func:`wire_style` (from the provider
+    alone when not given, as before)."""
     data = json.loads(raw)
-    if provider == "anthropic":
+    style = style or ("anthropic" if provider == "anthropic" else "openai")
+    if style == "anthropic":
         return "".join(b.get("text", "") for b in data.get("content", []))
+    if style == "responses":
+        return _parse_responses(data)
     choices = data.get("choices") or []
     if not choices:
         raise ValueError(str(data)[:400])
@@ -675,14 +869,17 @@ def _urlopen(url: str, headers: dict, payload: bytes | None = None,
 def chat(provider: str, model: str, api_key: str, system: str,
          messages: list, ollama_url: str = "http://localhost:11434",
          timeout: float = 180.0, max_tokens: int = 4096,
-         retries: int = 4, on_retry=None) -> str:
+         retries: int = 4, on_retry=None,
+         session_id: str | None = None) -> str:
     """One blocking chat turn. Raises with a readable message on failure —
     callers run this in a worker thread, never on the UI thread. A busy
     provider is retried ``retries`` times (see :func:`_urlopen`)."""
     url, headers, payload = build_request(
-        provider, model, api_key, system, messages, ollama_url, max_tokens)
-    return parse_reply(provider, _urlopen(url, headers, payload, timeout,
-                                          retries=retries, on_retry=on_retry))
+        provider, model, api_key, system, messages, ollama_url, max_tokens,
+        session_id)
+    raw = _urlopen(url, headers, payload, timeout,
+                   retries=retries, on_retry=on_retry)
+    return parse_reply(provider, raw, style=wire_style(provider, model))
 
 
 #: Substrings of model ids that are not chat models (speech, safety,
@@ -714,6 +911,8 @@ def list_models(provider: str, api_key: str,
         headers = {"User-Agent": USER_AGENT}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
+        if provider == "opencode":
+            headers["x-opencode-session"] = _session_id()
     data = json.loads(_urlopen(url, headers, timeout=timeout))
     ids = [str(m.get("id", "")) for m in data.get("data", [])]
     # Gemini's OpenAI-compat endpoint prefixes ids with "models/"; chat
@@ -737,9 +936,38 @@ PROVIDER_INFO = {
                "https://aistudio.google.com/app/apikey"),
     "openrouter": ("OpenRouter", "https://openrouter.ai/keys"),
     "deepseek": ("DeepSeek", "https://platform.deepseek.com/api_keys"),
+    "opencode": ("OpenCode Go", "https://opencode.ai/console"),
     "ollama": ("Local / OpenAI-compatible (Ollama, LM Studio…)",
                "https://ollama.com/download"),
 }
+
+
+#: The environment variables each hosted provider's own tools read, first
+#: one wins (#998): a user who keeps ``ANTHROPIC_API_KEY`` in the
+#: environment should not have to paste it again. Google's SDKs accept
+#: both ``GEMINI_API_KEY`` and ``GOOGLE_API_KEY``.
+ENV_KEYS = {
+    "groq": ("GROQ_API_KEY",),
+    "anthropic": ("ANTHROPIC_API_KEY",),
+    "openai": ("OPENAI_API_KEY",),
+    "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    "openrouter": ("OPENROUTER_API_KEY",),
+    "deepseek": ("DEEPSEEK_API_KEY",),
+    # The variable OpenCode's own client reads for its hosted models.
+    "opencode": ("OPENCODE_API_KEY",),
+}
+
+
+def env_key(provider: str, environ=None) -> tuple[str, str] | None:
+    """``(variable, key)`` for the first of ``provider``'s variables set
+    to something other than blanks, or None. Read only, never saved: the
+    environment stays the user's place for it."""
+    env = os.environ if environ is None else environ
+    for var in ENV_KEYS.get(provider, ()):
+        value = (env.get(var) or "").strip()
+        if value:
+            return var, value
+    return None
 
 
 def _local_base(url: str) -> str:

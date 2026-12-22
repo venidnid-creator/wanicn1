@@ -14,7 +14,7 @@ of thumb from the standards, for หมวด 1, 11–15 of the BOQ and the 3D:
   สุขภัณฑ์, ท่อน้ำทิ้ง 2" ท่อโสโครก 4", ท่ออากาศ, ฟลอร์เดรนทุกห้องน้ำ,
   มาตรวัดน้ำ, ถังบำบัดน้ำเสียสำเร็จรูปตามจำนวนผู้อยู่อาศัย (ห้องนอนละ 2 คน),
   บ่อดักไขมันห้องครัว
-* ภายนอก: ท่อระบายน้ำรอบอาคารพร้อมบ่อพักทุก 6 ม. ทางเท้า ค.ส.ล. รอบอาคาร
+* ภายนอก: ท่อระบายน้ำรอบอาคารพร้อมบ่อพักที่มุมและทุก ~10 ม. ทางเท้า ค.ส.ล. รอบอาคาร
 * เตรียมพื้นที่ / อื่นๆ: ปรับพื้นที่ วางผังอาคาร ป้ายโครงการ ทำความสะอาด
 
 Prices are the province's (the BOQ price list) — names here are the keys
@@ -47,6 +47,10 @@ WORDS = (("wet", ("ห้องน้ำ", "ส้วม", "สุขา", "อ�
          ("pass", ("ทางเดิน", "ระเบียง", "ชาน", "บันได", "ที่จอดรถ")))
 
 
+#: the most between two manholes on the drain round the building (owner 20 Dec «บ่อพักประมาณ 10 ม. ต่อบ่อ»)
+PIT_SP = 10.0
+
+
 def room_kind(room) -> str:
     name = str((room or {}).get("name") or "").lower()
     for kind, words in WORDS:
@@ -63,13 +67,30 @@ def ac_size(area: float, kind: str) -> int:
     return AC_SIZES[-1]
 
 
+#: wire sizes (ตร.มม.) offered for a dedicated circuit, and the breaker each needs
+WIRES = {2.5: "1P 16 A", 4: "1P 20 A", 6: "1P 32 A", 10: "1P 40 A"}
+HEATER_W = 4500                       # a water heater, watts
+
+
+def ac_wire(btu: int) -> float:
+    """A split AC's own circuit (วสท. 2001): THW 4 ตร.มม. on 20 A up to
+    24,000 BTU, THW 6 on 32 A above."""
+    return 4 if btu <= 24000 else 6
+
+
+def heater_wire(watts: float) -> float:
+    """A water heater's circuit: up to 6,000 W → THW 6 on 32 A, above THW 10
+    on 40 A."""
+    return 6 if watts <= 6000 else 10
+
+
 def plan(data, E=None) -> list:
     """One dict per room: what services it gets and where the AC goes."""
     from core import wanic_building as B
     E = E or B.elements(data)
     s = E["settings"]
     out = []
-    for e in E["slabs"]:
+    for e in B.room_slabs(E):
         rm, k = e["room"], e["floor"]
         kind = room_kind(rm)
         w, d = float(rm["w"]), float(rm["d"])
@@ -88,8 +109,67 @@ def plan(data, E=None) -> list:
         if ac and s.get("mep", True):
             rec["ac"] = ac_size(area, kind)
             rec["ac_wall"] = _ac_wall(E, rm, k)
+        rec["auto"] = {k_: rec[k_] for k_ in ("lights", "outlets", "switches", "tv", "fan", "ac", "heater")}
+        # the room's own choices (งานระบบรายห้อง) over the automatic ones
+        own = rm.get("mep") or {}
+        for k_ in ("lights", "outlets", "switches", "tv", "fan", "ac"):
+            if own.get(k_) is not None:
+                rec[k_] = max(int(own[k_]), 0)
+        if own.get("heater") is not None:
+            rec["heater"] = bool(own["heater"])
+        if rec["ac"] and rec["ac_wall"] is None and s.get("mep", True):
+            rec["ac_wall"] = _ac_wall(E, rm, k)
+        rec["heater_w"] = float(own.get("heater_w") or HEATER_W)
+        rec["ac_wire"] = float(own.get("ac_wire") or ac_wire(rec["ac"])) if rec["ac"] else 0.0
+        rec["heater_wire"] = float(own.get("heater_wire") or heater_wire(rec["heater_w"])) if rec["heater"] else 0.0
+        rec["own"] = {k_: v for k_, v in own.items() if v is not None}
+        # the points placed on the drawing (data floors[k]["elec"]) are the room's, as many as placed
+        placed = placed_in(E, rm, k)
+        if placed:
+            rec["placed"] = placed
+            for kind_, key_ in (("light", "lights"), ("switch", "switches"), ("outlet", "outlets")):
+                n_ = sum(1 for el in placed if el["type"] == kind_)
+                if n_:                                   # a kind placed: as placed; a kind not: automatic
+                    rec[key_] = n_
+            acs = [el for el in placed if el["type"] == "ac"]
+            if acs:
+                rec["ac"] = rec["ac"] or ac_size(area, kind if ROOM_KINDS[kind][4] else "bed")
+                rec["ac_wall"] = _ac_wall_near(E, rm, k, acs[0]) or rec["ac_wall"] or _ac_wall(E, rm, k)
+                rec["ac_wire"] = float(own.get("ac_wire") or ac_wire(rec["ac"]))
         out.append(rec)
     return out
+
+
+#: what can be placed: label, the BOQ's word
+ELEC_TYPES = {"light": "ดวงโคม", "switch": "สวิตช์", "outlet": "เต้ารับ", "ac": "เครื่องปรับอากาศ",
+              "panel": "ตู้คอนซูมเมอร์"}
+
+
+def placed_in(E, rm, k) -> list:
+    """The electrical points placed on floor ``k`` inside the room (its grid rectangle, 5 cm round)."""
+    x0, y0 = float(rm["x"]) - 0.05, float(rm["y"]) - 0.05
+    x1, y1 = x0 + float(rm["w"]) + 0.10, y0 + float(rm["d"]) + 0.10
+    return [e["el"] for e in E.get("elec") or [] if e["floor"] == k and
+            x0 <= float(e["el"]["x"]) <= x1 and y0 <= float(e["el"]["y"]) <= y1]
+
+
+def _ac_wall_near(E, rm, k, el):
+    """The room's wall nearest the AC point placed (an exterior one first)."""
+    from core import wanic_building as B
+    best = None
+    for wl in E["walls"]:
+        if wl["floor"] != k:
+            continue
+        mx, my = (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2
+        if not B._on_edge(rm, mx, my):
+            continue
+        (ax, ay), (bx, by) = wl["p0"], wl["p1"]
+        L = math.hypot(bx - ax, by - ay) or 1.0
+        t = max(0.0, min(1.0, ((el["x"] - ax) * (bx - ax) + (el["y"] - ay) * (by - ay)) / (L * L)))
+        d_ = math.hypot(el["x"] - ax - (bx - ax) * t, el["y"] - ay - (by - ay) * t) - (0.3 if wl.get("exterior") else 0)
+        if best is None or d_ < best[0]:
+            best = (d_, wl)
+    return best[1] if best else None
 
 
 def _ac_wall(E, rm, k):
@@ -109,6 +189,104 @@ def _ac_wall(E, rm, k):
     return best[1] if best else None
 
 
+def ac_along(E, wl, unit=0.84) -> float:
+    """Where the indoor unit hangs on wall ``wl``: its distance from p0 — the middle of the longest
+    stretch clear of every door and window (their width + 15 cm each side) and of the columns at
+    the ends, the plans, the EE sheet and the 3-D one point (owner, 30 Nov: «ไม่ให้วางในทางประตู
+    หรือหน้าต่าง»)."""
+    from core import wanic_building as B
+    p0, p1, L = wl["p0"], wl["p1"], float(wl["L"])
+    half = float(E["lib"]["C1"]["b"]) / 2 + unit / 2 + 0.05
+    s_ = E.get("settings") or {}
+    blocked = []
+    for sd, op in B._openings_on(p0, p1, wl["openings"]):
+        w = B.opening_size(op, s_)[0] if hasattr(B, "opening_size") else float(op.get("w") or 0.9)
+        blocked.append((sd - w / 2 - 0.15 - unit / 2, sd + w / 2 + 0.15 + unit / 2))
+    free, a = [], half
+    for b0, b1 in sorted(blocked):
+        if b0 > a:
+            free.append((a, min(b0, L - half)))
+        a = max(a, b1)
+    if a < L - half:
+        free.append((a, L - half))
+    free = [(x, y) for x, y in free if y >= x]
+    if not free:
+        return L / 2
+    x, y = max(free, key=lambda ab: ab[1] - ab[0])
+    return (x + y) / 2
+
+
+def ac_point(E, wl, unit=0.84) -> tuple:
+    """``ac_along`` as a plan point on the wall's grid line."""
+    p0, p1, L = wl["p0"], wl["p1"], float(wl["L"]) or 1.0
+    t = ac_along(E, wl, unit)
+    return (p0[0] + (p1[0] - p0[0]) * t / L, p0[1] + (p1[1] - p0[1]) * t / L)
+
+
+def _out_of_holes(px, py, holes, box, m=0.35) -> tuple:
+    """The nearest point of the room's ceiling (``box``) at least ``m`` clear of every stair opening."""
+    x0, y0, x1, y1 = box
+    best = None
+    for hx0, hy0, hx1, hy1 in holes:
+        for qx, qy in ((hx0 - m, py), (hx1 + m, py), (px, hy0 - m), (px, hy1 + m)):
+            qx = min(max(qx, x0 + 0.15), x1 - 0.15)
+            qy = min(max(qy, y0 + 0.15), y1 - 0.15)
+            if any(a - m + 1e-6 < qx < c + m - 1e-6 and b - m + 1e-6 < qy < d - 1e-6 + m for a, b, c, d in holes):
+                continue
+            dd = (qx - px) ** 2 + (qy - py) ** 2
+            if best is None or dd < best[0]:
+                best = (dd, qx, qy)
+    return (best[1], best[2]) if best else (px, py)
+
+
+def lamp_points(E, rec) -> list:
+    """Where a room's ceiling lamps hang: a grid over the room, never in the stair opening above."""
+    from core import wanic_building as B
+    rm, k = rec["room"], rec["floor"]
+    x0, y0, x1, y1 = B.room_inner(E, rm, k)
+    holes = B.holes_by_floor(E).get(k + 1, [])
+
+    def in_hole(px, py, m=0.30):
+        return any(hx0 - m <= px <= hx1 + m and hy0 - m <= py <= hy1 + m for hx0, hy0, hx1, hy1 in holes)
+    if any(el["type"] == "light" for el in rec.get("placed") or []):
+        # placed on the drawing: where they were placed, inside the room's clear ceiling — and a lamp the
+        # drawing puts over the stair opening (no ceiling there) moved to the ceiling beside it
+        out = []
+        for el in rec["placed"]:
+            if el["type"] != "light":
+                continue
+            px = min(max(float(el["x"]), x0 + 0.15), x1 - 0.15)
+            py = min(max(float(el["y"]), y0 + 0.15), y1 - 0.15)
+            if in_hole(px, py):
+                px, py = _out_of_holes(px, py, holes, (x0, y0, x1, y1))
+            out.append((px, py))
+        return out
+    n = rec["lights"]
+    cols = max(1, int(round(math.sqrt(n * (x1 - x0) / max(y1 - y0, 0.1)))))
+    rows = max(1, int(math.ceil(n / cols)))
+    pts = []
+    placed = 0
+    for j in range(rows):
+        for i in range(cols):
+            if placed >= n:
+                break
+            cx = x0 + (x1 - x0) * (i + 0.5) / cols
+            cy = y0 + (y1 - y0) * (j + 0.5) / rows
+            if in_hole(cx, cy):
+                cands = [(x0 + (x1 - x0) * a, y0 + (y1 - y0) * b)
+                         for a in (0.5, 0.2, 0.8) for b in (0.5, 0.2, 0.8)]
+                free = [q for q in cands if not in_hole(*q)]
+                if not free:
+                    placed += 1
+                    continue
+                cx, cy = max(free, key=lambda q: min(
+                    (max(abs(q[0] - (h[0] + h[2]) / 2) - (h[2] - h[0]) / 2,
+                         abs(q[1] - (h[1] + h[3]) / 2) - (h[3] - h[1]) / 2) for h in holes)))
+            pts.append((cx, cy))
+            placed += 1
+    return pts
+
+
 def members(data, E=None):
     """3D: the AC sets (indoor unit on the wall under the ceiling, outdoor
     unit on its pad outside) and the ceiling lights."""
@@ -123,33 +301,24 @@ def members(data, E=None):
     for rec in plan(data, E):
         rm, k = rec["room"], rec["floor"]
         rname = rm.get("name") or "ห้อง"
-        zc = B.ceiling_z(E, k) - 0.009
+        zc = B.soffit_z(E, rm, k) - 0.009                # the board, or the slab where there is none
         x0, y0, x1, y1 = B.room_inner(E, rm, k)
         # lights: a grid of downlights / panels on the ceiling
         n = rec["lights"]
-        cols = max(1, int(round(math.sqrt(n * (x1 - x0) / max(y1 - y0, 0.1)))))
-        rows = max(1, int(math.ceil(n / cols)))
         bx = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
         lamp = {"color": (1.0, 0.97, 0.80)}
         glow = {"color": (1.0, 0.93, 0.62)}
         ring = {"color": (0.93, 0.93, 0.92)}
         big = rec["kind"] in ("bed", "living", "other") and (x1 - x0) * (y1 - y0) >= 9.0
-        placed = 0
-        for j in range(rows):
-            for i in range(cols):
-                if placed >= n:
-                    break
-                cx = x0 + (x1 - x0) * (i + 0.5) / cols
-                cy = y0 + (y1 - y0) * (j + 0.5) / rows
-                if big:
-                    # a round surface lamp: white rim, a glowing diffuser
-                    bx.frustum(cx, cy, 0.22, 0.22, 0.22, 0.22, zc - 0.05, zc, ring)
-                    bx.frustum(cx, cy, 0.19, 0.19, 0.21, 0.21, zc - 0.075, zc - 0.05, glow)
-                else:
-                    # a downlight: a trim ring and its lit disc
-                    bx.frustum(cx, cy, 0.09, 0.09, 0.09, 0.09, zc - 0.006, zc, ring)
-                    bx.frustum(cx, cy, 0.07, 0.07, 0.07, 0.07, zc - 0.008, zc - 0.006, glow)
-                placed += 1
+        for cx, cy in lamp_points(E, rec):
+            if big:
+                # a round surface lamp: white rim, a glowing diffuser
+                bx.frustum(cx, cy, 0.22, 0.22, 0.22, 0.22, zc - 0.05, zc, ring)
+                bx.frustum(cx, cy, 0.19, 0.19, 0.21, 0.21, zc - 0.075, zc - 0.05, glow)
+            else:
+                # a downlight: a trim ring and its lit disc
+                bx.frustum(cx, cy, 0.09, 0.09, 0.09, 0.09, zc - 0.006, zc, ring)
+                bx.frustum(cx, cy, 0.07, 0.07, 0.07, 0.07, zc - 0.008, zc - 0.006, glow)
         _ = lamp
         g = bx.group(f"ดวงโคม LED {n} ชุด · {rname} · ชั้น {k + 1}", "structure",
                      "light", "ดวงโคม", "IfcLightFixture")
@@ -171,13 +340,7 @@ def members(data, E=None):
         sp = B.wall_spec(s, True)
         off = B.wall_offset(E, wl)
         inner = off - sp["t"] / 2 - sp["pi"]
-        mid = L / 2
-        # keep clear of openings on that wall
-        ops = sorted(sd for sd, _op in B._openings_on(p0, p1, wl["openings"]))
-        if ops:
-            gaps = [half] + ops + [L - half]
-            seg = max(zip(gaps, gaps[1:]), key=lambda ab: ab[1] - ab[0])
-            mid = (seg[0] + seg[1]) / 2
+        mid = ac_along(E, wl)                            # clear of the doors and windows on that wall
         u = (ux, uy)
         # wall-local: d measured towards the room = −out
         sgn = 1.0 if (-uy * -ox + ux * -oy) > 0 else -1.0
@@ -198,10 +361,8 @@ def members(data, E=None):
                 ["ติดตั้ง", f"ใต้ฝ้า 15 ซม. สูงจากพื้น {top - 0.29 - k * E['H']:.2f} ม."],
                 ["รายการ BOQ", "หมวด 13 งานปรับอากาศ · ว480 5.1 5.4 5.5 5.6"]]
             out.append((g, "ac"))
-        # Outdoor unit (คอยล์ร้อน) 30 cm off the outside face. Ground floor:
-        # on a galvanised steel stand (ขาตั้ง) with rubber feet on the
-        # walkway, 0.15 m up so water and dirt pass under it. Upper floors:
-        # on a pair of wall brackets (ขาแขวน) bolted to the wall. The pipes
+        # Outdoor unit (คอยล์ร้อน) 30 cm off the outside face, on every floor on a
+        # pair of wall brackets (ขาแขวน) bolted to the wall, 0.30 m over the floor. The pipes
         # run from the indoor unit through the wall and down in a cover duct
         # (รางครอบท่อ); the indoor unit hangs on its mounting plate.
         outer = off + sp["t"] / 2 + sp["po"]
@@ -210,17 +371,8 @@ def members(data, E=None):
         bo = B._Boxes(p0, u, 0.0)
         steel = {"color": (0.45, 0.47, 0.50)}
         rubber = {"color": (0.15, 0.15, 0.15)}
-        if k == 0:
-            zf = float(E.get("GL", 0.0)) - 0.05           # walkway top
-            zu = zf + 0.17
-            for sx in (mid - 0.36, mid + 0.36):          # legs, rails, feet
-                for dd in (dn + 0.03, df - 0.03):
-                    c0_, c1_ = sorted((-sgn * (dd - 0.02), -sgn * (dd + 0.02)))
-                    bo.box(sx - 0.02, sx + 0.02, c0_, c1_, zf, zf + 0.012, rubber)
-                    bo.box(sx - 0.02, sx + 0.02, c0_, c1_, zf + 0.012, zu, steel)
-                bo.box(sx - 0.02, sx + 0.02, b0, b1, zu - 0.04, zu, steel)
-            stand = "ขาตั้งเหล็กชุบสังกะสีสูง 0.15 ม. พร้อมยางรองกันสั่น วางบนทางเท้า"
-        else:
+        # every floor on wall brackets (owner 20 Dec «แอร์ ตัวนอก ติดตั้งบนขาแขวนผนัง ไม่วางบนพื้น»)
+        if True:
             zu = k * E["H"] + 0.30
             for sx in (mid - 0.32, mid + 0.32):
                 c0_, c1_ = sorted((-sgn * outer, -sgn * (df + 0.05)))
@@ -265,6 +417,18 @@ def members(data, E=None):
     if g is not None:
         out.append((g, "light_out"))
     out += install_members(data, E, plan(data, E))
+    from core import wanic_runs as RN                    # แนวท่อ/สายตามแบบ (item 3): a kind traced replaces its own
+    done = RN.traced(data)
+    if done & {"supply"}:
+        out = [(g, k) for g, k in out if k != "pipe_supply"]
+    if done & {"drain", "soil"}:
+        out = [(g, k) for g, k in out if not (k == "pipe_drain" and
+                                              (("น้ำทิ้ง" in g.name and "drain" in done) or
+                                               ("โสโครก" in g.name and "soil" in done)))]
+    from core import wanic_wiring as WR                  # สายไฟร้อยท่อเดินลอย (ไม่สกัดผนัง)
+    if "conduit" not in done:
+        out += WR.members(data, E)
+    out += RN.members(data, E)
     return out
 
 
@@ -387,7 +551,7 @@ def _run(a, b, z0, z1, r, c):
 
 
 SOIL_TYPES = ("WC1", "WC2", "UR")
-GREY_TYPES = ("LV", "LV2", "SH", "BT", "BT2", "FD", "SK1", "SK2")
+GREY_TYPES = ("LV", "LV2", "SH", "RSH", "BT", "BT2", "FD", "SK1", "SK2")
 SLOPE = 0.01                          # 1:100
 
 
@@ -406,7 +570,7 @@ def _sloped(points, z0, slope=SLOPE):
 
 
 #: fittings that take cold water
-SUPPLY_TYPES = ("WC1", "WC2", "UR", "LV", "LV2", "SH", "BT", "BT2", "SP", "SK1", "SK2")
+SUPPLY_TYPES = ("WC1", "WC2", "UR", "LV", "LV2", "SH", "RSH", "BT", "BT2", "SP", "SK1", "SK2")
 
 
 def supply_routes(risers, box, half_c, d_off, z_sup, gl):
@@ -678,6 +842,55 @@ TANK_RING = 1.60                       # tank centre beyond the drain ring
 MH_OFF = TANK_R + 0.55                 # MH-01 centre, tank side of the ring
 
 
+#: a septic tank / grease trap at least this far from the pool (owner, 16 Dec «ให้ห่างจากสระไม่น้อยกว่า 3 เมตร
+#: … ทุกอาคารที่มีสระ»: the tank had landed inside the pool)
+POOL_CLEAR = 3.0
+
+
+def pool_keepout(data):
+    """(x0, y0, x1, y1) of the pool's shell with its coping and the equipment pit — None without a pool."""
+    try:
+        from core import wanic_pool as PO
+        lay = PO.layout(data)
+    except Exception:                                # noqa: BLE001
+        return None
+    if not lay:
+        return None
+    c = PO.COPING
+    x0, y0 = lay["x0"] - c, lay["y0"] - c
+    x1, y1 = lay["x0"] + lay["W"] + c, lay["y0"] + lay["D"] + c
+    px, py = lay["pit"]
+    x0, x1 = min(x0, px), max(x1, px + PO.PIT[0])
+    y0, y1 = min(y0, py), max(y1, py + PO.PIT[1])
+    return (x0, y0, x1, y1)
+
+
+def clear_of_pool(pt, r, keep) -> bool:
+    """A round thing of radius ``r`` at ``pt`` lies ≥ POOL_CLEAR from the pool's edge."""
+    if keep is None:
+        return True
+    x0, y0, x1, y1 = keep
+    dx = max(x0 - pt[0], 0.0, pt[0] - x1)
+    dy = max(y0 - pt[1], 0.0, pt[1] - y1)
+    return math.hypot(dx, dy) - r >= POOL_CLEAR - 1e-6
+
+
+def tank_spot(sp, box, far, keep, r=TANK_R):
+    """The tank beyond the drain ring, nearest the bathroom's soil point ``sp`` — on the side of the house
+    closest to it, slid along that side (or another side) until it is POOL_CLEAR from the pool."""
+    sx, sy = sp
+    X0, Y0, X1, Y1 = box
+    cands = []
+    for k in range(0, 41):
+        for sg in ((1,) if k == 0 else (1, -1)):
+            o = sg * 0.5 * k
+            ys_, xs_ = min(max(sy + o, Y0), Y1), min(max(sx + o, X0), X1)
+            cands += [(abs(sx - X0) + abs(o), (X0 - far, ys_)), (abs(X1 - sx) + abs(o), (X1 + far, ys_)),
+                      (abs(sy - Y0) + abs(o), (xs_, Y0 - far)), (abs(Y1 - sy) + abs(o), (xs_, Y1 + far))]
+    ok = [c for c in cands if clear_of_pool(c[1], r, keep)]
+    return min(ok or cands, key=lambda c: c[0])[1]
+
+
 def tank_axes(tank, box):
     """(toward the building, along the building) unit vectors at the tank."""
     tx, ty = tank
@@ -731,7 +944,7 @@ def ring_holes(E, s):
     holes = []
     for a, b in ring or ():
         L = math.dist(a, b)
-        n = max(1, math.ceil(L / 6.0 - 1e-9))
+        n = max(1, math.ceil(L / PIT_SP - 1e-9))     # บ่อพักทุก ~10 ม. (owner 20 Dec) + every corner
         for k in range(n + 1):
             p = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
             if not any(math.dist(p, q) < 1e-6 for q in holes):
@@ -975,6 +1188,161 @@ def _pipes_group(B, legs, D, color, name, kind, info, fittings=False, sockets_at
     return g
 
 
+#: a surface-mounted device box (บ็อกลอย) stands this far off the wall face — wiring in surface
+#: conduit (owner, 2 Dec: «เดินร้อยท่อ … ไม่เจาะผนัง»), nothing is cut into the wall
+DEVICE_DEPTH = 0.040
+
+
+def room_devices(E, rec) -> list:
+    """A room's switches (beside each door, latch side, 15 cm off the frame) and outlets (spread over
+    the walls, clear of the openings): [{"kind", "p" (x, y on the wall face), "n" (into the room),
+    "z" (the box's middle), "box" (x0, y0, z0, x1, y1, z1, colour)}]."""
+    from core import wanic_building as B
+    H = E["H"]
+    drop = max(float(E["settings"].get("wet_drop") or 0.0), 0.0)
+    rm, k = rec["room"], rec["floor"]
+    x0, y0, x1, y1 = B.room_inner(E, rm, k)
+    z = k * H - (drop if rec["kind"] == "wet" else 0.0)
+    t = DEVICE_DEPTH
+    out = []
+
+    doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
+             and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
+    ops_here = [op for op in E["openings"] if op["floor"] == k and
+                B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
+    for op in doors[:max(rec["switches"], 1)]:
+        ox, oy = float(op["op"]["x"]), float(op["op"]["y"])
+        w = op["w"]
+        if abs(oy - float(rm["y"])) < 0.07 or abs(oy - float(rm["y"]) - float(rm["d"])) < 0.07:
+            sx = min(max(ox + w / 2 + 0.15, x0 + 0.1), x1 - 0.1)
+            sy = y0 if abs(oy - float(rm["y"])) < 0.07 else y1
+            ny = 1 if sy == y0 else -1
+            out.append({"kind": "switch", "p": (sx, sy), "n": (0, ny), "z": z + H_SWITCH,
+                        "box": (sx - 0.035, sy, z + H_SWITCH - 0.06, sx + 0.035,
+                                sy + ny * t, z + H_SWITCH + 0.06, "device")})
+        else:
+            sy = min(max(oy + w / 2 + 0.15, y0 + 0.1), y1 - 0.1)
+            sx = x0 if abs(ox - float(rm["x"])) < 0.07 else x1
+            nx = 1 if sx == x0 else -1
+            out.append({"kind": "switch", "p": (sx, sy), "n": (nx, 0), "z": z + H_SWITCH,
+                        "box": (sx, sy - 0.035, z + H_SWITCH - 0.06, sx + nx * t,
+                                sy + 0.035, z + H_SWITCH + 0.06, "device")})
+    hz = H_OUTLET_WET if rec["kind"] in ("wet", "kitchen") else H_OUTLET
+    cand = []
+    for (sx, sy), (ux, uy), L, (nx, ny) in _edges(x0, y0, x1, y1):
+        for f in (0.25, 0.75, 0.5):
+            px, py = sx + ux * L * f, sy + uy * L * f
+            if any(math.hypot(px - float(op["op"]["x"]), py - float(op["op"]["y"]))
+                   < op["w"] / 2 + 0.25 for op in ops_here):
+                continue
+            cand.append((px, py, nx, ny))
+    for px, py, nx, ny in cand[:rec["outlets"]]:
+        out.append({"kind": "outlet", "p": (px, py), "n": (nx, ny), "z": z + hz,
+                    "box": (px - 0.06 * abs(ny), py - 0.06 * abs(nx), z + hz - 0.04,
+                            px + 0.06 * abs(ny) + nx * t, py + 0.06 * abs(nx) + ny * t,
+                            z + hz + 0.04, "device")})
+    pl = [el for el in rec.get("placed") or [] if el["type"] in ("switch", "outlet")]
+    if pl:
+        # placed on the drawing: each on the room's wall face nearest the point — a kind placed replaces
+        # the automatic ones of that kind
+        kinds = {el["type"] for el in pl}
+        out = [dv for dv in out if dv["kind"] not in kinds]
+        hz_ = H_OUTLET_WET if rec["kind"] in ("wet", "kitchen") else H_OUTLET
+        for el in pl:
+            px, py = float(el["x"]), float(el["y"])
+            dists = ((abs(py - y0), "y0"), (abs(py - y1), "y1"), (abs(px - x0), "x0"), (abs(px - x1), "x1"))
+            side = min(dists)[1]
+            if side in ("y0", "y1"):
+                sy = y0 if side == "y0" else y1
+                ny = 1 if side == "y0" else -1
+                px = min(max(px, x0 + 0.08), x1 - 0.08)
+                p, n = (px, sy), (0, ny)
+            else:
+                sx = x0 if side == "x0" else x1
+                nx = 1 if side == "x0" else -1
+                py = min(max(py, y0 + 0.08), y1 - 0.08)
+                p, n = (sx, py), (nx, 0)
+            zc = z + (H_SWITCH if el["type"] == "switch" else hz_)
+            hh, hw = (0.06, 0.035) if el["type"] == "switch" else (0.04, 0.06)
+            box = (p[0] - hw * abs(n[1]), p[1] - hw * abs(n[0]), zc - hh,
+                   p[0] + hw * abs(n[1]) + n[0] * t, p[1] + hw * abs(n[0]) + n[1] * t, zc + hh, "device")
+            out.append({"kind": el["type"], "p": p, "n": n, "z": zc, "box": box})
+    # ไม่มีผนัง (a porch, an open side — owner, 2 Dec «สายไฟจะไม่วางแบบนี้ จะวางยึดติดกับผนัง หรือเสาคอนกรีต»):
+    # a device on a side with no wall goes on the face of the column at the nearer end of that side
+    half = float(E["lib"]["C1"]["b"]) / 2
+    for dv in out:
+        px, py = dv["p"]
+        if has_wall(E, k, px, py):
+            continue
+        rx0, ry0 = float(rm["x"]), float(rm["y"])
+        rx1, ry1 = rx0 + float(rm["w"]), ry0 + float(rm["d"])
+        nx, ny = dv["n"]
+        if abs(ny) > 0.5:                                  # a side along x: the column at x0 or x1
+            cxn = rx0 if abs(px - rx0) <= abs(px - rx1) else rx1
+            sgn = 1.0 if cxn == rx0 else -1.0
+            px, py = cxn + sgn * half, ry0 if abs(py - y0) < abs(py - y1) else ry1
+            py += ny * min(half, 0.08)
+            nx_, ny_ = sgn, 0.0
+        else:
+            cyn = ry0 if abs(py - ry0) <= abs(py - ry1) else ry1
+            sgn = 1.0 if cyn == ry0 else -1.0
+            px, py = rx0 if abs(px - x0) < abs(px - x1) else rx1, cyn + sgn * half
+            px += nx * min(half, 0.08)
+            nx_, ny_ = 0.0, sgn
+        zc_ = dv["z"]
+        hh = 0.06 if dv["kind"] == "switch" else 0.04
+        dv.update(p=(px, py), n=(nx_, ny_), on_column=True,
+                  box=(px - 0.06 * abs(ny_), py - 0.06 * abs(nx_), zc_ - hh,
+                       px + 0.06 * abs(ny_) + nx_ * t, py + 0.06 * abs(nx_) + ny_ * t, zc_ + hh, "device"))
+    return out
+
+
+def has_wall(E, k, x, y, tol=0.12) -> bool:
+    """Whether a wall stands on floor ``k`` under the point (x, y) of a room's side (its grid line)."""
+    for wl in E["walls"]:
+        if wl["floor"] != k:
+            continue
+        (ax, ay), (bx, by) = wl["p0"], wl["p1"]
+        L = math.hypot(bx - ax, by - ay)
+        if L < 1e-9:
+            continue
+        t_ = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / (L * L)
+        if -0.02 <= t_ <= 1.02:
+            qx, qy = ax + (bx - ax) * t_, ay + (by - ay) * t_
+            if math.hypot(x - qx, y - qy) <= tol + float(E["lib"]["C1"]["b"]) / 2:
+                return True
+    return False
+
+
+def panel_spot(E, rooms) -> dict:
+    """Where the consumer unit hangs: on the front wall (the room's low-y face) of the first living /
+    bed room with a door, 45 cm aside of that door, its bottom 1.50 m up: {"rec", "x", "y", "z"}."""
+    from core import wanic_building as B
+    for rec in rooms:                                  # one placed on the drawing first
+        for el in rec.get("placed") or []:
+            if el["type"] == "panel":
+                x0, y0, x1, y1 = B.room_inner(E, rec["room"], rec["floor"])
+                px = min(max(float(el["x"]), x0 + 0.25), x1 - 0.25)
+                return {"rec": rec, "x": px, "y": y0, "z": rec["floor"] * E["H"] + H_PANEL}
+    for rec in rooms:
+        rm, k = rec["room"], rec["floor"]
+        if rec["kind"] not in ("living", "bed", "other", "pass"):
+            continue
+        doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
+                 and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
+        if not doors:
+            continue
+        x0, y0, x1, _y1 = B.room_inner(E, rm, k)
+        op = doors[0]
+        px = min(max(float(op["op"]["x"]) - op["w"] / 2 - 0.45, x0 + 0.25), x1 - 0.25)
+        return {"rec": rec, "x": px, "y": y0, "z": k * E["H"] + H_PANEL}
+    for rec in rooms:                                  # no door drawn yet: the first room's front wall
+        if rec["kind"] != "wet":
+            x0, y0, x1, _y1 = B.room_inner(E, rec["room"], rec["floor"])
+            return {"rec": rec, "x": x0 + 0.45, "y": y0, "z": rec["floor"] * E["H"] + H_PANEL}
+    return {}
+
+
 def install_members(data, E, rooms):
     """Switches, outlets, the consumer unit, water heaters, exhaust fans,
     supply and drain pipes, floor drains, the septic tank and grease trap,
@@ -997,41 +1365,10 @@ def install_members(data, E, rooms):
         x0, y0, x1, y1 = B.room_inner(E, rm, k)
         z = k * H - (drop if rec["kind"] == "wet" else 0.0)
         rname = rm.get("name") or "ห้อง"
-        devs = []
-        # switches beside the doors, on the latch side, 15 cm off the frame
         doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
                  and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
-        ops_here = [op for op in E["openings"] if op["floor"] == k and
-                    B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
-        for op in doors[:max(rec["switches"], 1)]:
-            ox, oy = float(op["op"]["x"]), float(op["op"]["y"])
-            w = op["w"]
-            if abs(oy - float(rm["y"])) < 0.07 or abs(oy - float(rm["y"]) - float(rm["d"])) < 0.07:
-                sx = min(max(ox + w / 2 + 0.15, x0 + 0.1), x1 - 0.1)
-                sy = y0 if abs(oy - float(rm["y"])) < 0.07 else y1
-                ny = 1 if sy == y0 else -1
-                devs.append((sx - 0.035, sy, z + H_SWITCH - 0.06, sx + 0.035,
-                             sy + ny * 0.012, z + H_SWITCH + 0.06, "device"))
-            else:
-                sy = min(max(oy + w / 2 + 0.15, y0 + 0.1), y1 - 0.1)
-                sx = x0 if abs(ox - float(rm["x"])) < 0.07 else x1
-                nx = 1 if sx == x0 else -1
-                devs.append((sx, sy - 0.035, z + H_SWITCH - 0.06, sx + nx * 0.012,
-                             sy + 0.035, z + H_SWITCH + 0.06, "device"))
-        # outlets spread over the walls, clear of the openings
         hz = H_OUTLET_WET if rec["kind"] in ("wet", "kitchen") else H_OUTLET
-        cand = []
-        for (sx, sy), (ux, uy), L, (nx, ny) in _edges(x0, y0, x1, y1):
-            for f in (0.25, 0.75, 0.5):
-                px, py = sx + ux * L * f, sy + uy * L * f
-                if any(math.hypot(px - float(op["op"]["x"]), py - float(op["op"]["y"]))
-                       < op["w"] / 2 + 0.25 for op in ops_here):
-                    continue
-                cand.append((px, py, nx, ny))
-        for px, py, nx, ny in cand[:rec["outlets"]]:
-            devs.append((px - 0.06 * abs(ny), py - 0.06 * abs(nx), z + hz - 0.04,
-                         px + 0.06 * abs(ny) + nx * 0.012, py + 0.06 * abs(nx) + ny * 0.012,
-                         z + hz + 0.04, "device"))
+        devs = [d_["box"] for d_ in room_devices(E, rec)]
         g = _box(B, f"สวิตช์ {rec['switches']} · เต้ารับ {rec['outlets']} ชุด · {rname}",
                  "outlet", devs, [("สวิตช์", f"{rec['switches']} ชุด สูง {H_SWITCH:.2f} ม."),
                                   ("เต้ารับคู่มีกราวด์", f"{rec['outlets']} ชุด สูง {hz:.2f} ม."),
@@ -1040,9 +1377,9 @@ def install_members(data, E, rooms):
         if g is not None:
             out.append((g, "outlet"))
         # the consumer unit by the first door of the first living/bed room
-        if not panel_done and doors and rec["kind"] in ("living", "bed", "other", "pass"):
-            op = doors[0]
-            px = min(max(float(op["op"]["x"]) - op["w"] / 2 - 0.45, x0 + 0.25), x1 - 0.25)
+        spot = panel_spot(E, rooms)
+        if not panel_done and spot and spot["rec"] is rec:
+            px = spot["x"]
             g = _box(B, "ตู้ควบคุมไฟฟ้า (Consumer Unit)", "panel",
                      [(px - 0.20, y0, z + H_PANEL, px + 0.20, y0 + 0.11, z + H_PANEL + 0.40, "panel")],
                      [("ชนิด", "ตู้คอนซูมเมอร์ยูนิต พร้อมเมนเบรกเกอร์และกันดูด"),
@@ -1064,7 +1401,7 @@ def install_members(data, E, rooms):
         if rec["kind"] in ("wet", "kitchen"):
             boxes = []
             cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-            zc = B.ceiling_z(E, k) - 0.009
+            zc = B.soffit_z(E, rm, k) - 0.009
             boxes.append((cx - 0.13, cy - 0.13, zc - 0.03, cx + 0.13, cy + 0.13, zc, "device"))
             if rec["kind"] == "wet":
                 boxes.append((x1 - 0.30, y1 - 0.10, z + H_HEATER, x1 - 0.05, y1,
@@ -1170,9 +1507,7 @@ def install_members(data, E, rooms):
     if soil_points:
         sx, sy = soil_points[0]
         far = half_c + d_off + TANK_RING
-        dists = [(sx - X0, (X0 - far, sy)), (X1 - sx, (X1 + far, sy)),
-                 (sy - Y0, (sx, Y0 - far)), (Y1 - sy, (sx, Y1 + far))]
-        tank = min(dists)[1]
+        tank = tank_spot((sx, sy), (X0, Y0, X1, Y1), far, pool_keepout(data))
         from core import wanic_sanitary as SAN
         st_ = SAN.design(data)["septic"]
         for g, kind in septic_members(B, tank, (X0, Y0, X1, Y1), half_c, d_off, gl,
@@ -1225,6 +1560,9 @@ def install_members(data, E, rooms):
         cx = float(rm["x"]) + float(rm["w"]) / 2
         far = half_c + d_off + 0.70
         gy = Y1 + far if float(rm["y"]) + float(rm["d"]) >= Y1 - 1e-6 else Y0 - far
+        keep_ = pool_keepout(data)
+        if not clear_of_pool((cx, gy), 0.36, keep_):  # never by the pool (16 Dec): the nearest clear spot
+            cx, gy = tank_spot((cx, float(rm["y"]) + float(rm["d"]) / 2), (X0, Y0, X1, Y1), far, keep_, 0.36)
         g = _box(B, "บ่อดักไขมันสำเร็จรูป", "grease",
                  [(cx - 0.25, gy - 0.25, gl - 0.60, cx + 0.25, gy + 0.25, gl + 0.05, "tank")],
                  [("ชนิด", "บ่อดักไขมันสำเร็จรูป"), ("รายการ BOQ", "หมวด 11")], "IfcInterceptor")
@@ -1234,7 +1572,11 @@ def install_members(data, E, rooms):
     # outline (L, T, U …), from the outer face of the columns
     for g, kind in outside_members(E, s):
         out.append((g, kind))
-    sx, sy = X0 + 1.0, Y0 - 4.0
+    g = grass_member(data, E, s)
+    if g is not None:
+        out.append((g, "grass"))
+    # beside the house, not in front of its door (owner's sample house, 16 Dec: the board hid the porch)
+    sx, sy = X0 - 3.5, Y0 - 6.0
     g = _box(B, "ป้ายประชาสัมพันธ์โครงการ 1.20×2.40 ม.", "sign",
              [(sx - 0.05, sy - 0.05, gl, sx + 0.05, sy + 0.05, gl + 2.80, "post"),
               (sx + 2.35, sy - 0.05, gl, sx + 2.45, sy + 0.05, gl + 2.80, "post"),
@@ -1340,6 +1682,92 @@ def _close_notches(rects, gap=3.0):
     return rects + fill
 
 
+GRASS = (0.36, 0.62, 0.26)
+GRASS_MARGIN = 6.0                                 # m round the building when there is no lot
+
+
+def grass_member(data, E, s):
+    """ดินเดิมปลูกหญ้า (owner, 2 Dec «สร้างเลเยอร์ดินขึ้นมา ปลูกหญ้าสีเขียว ผู้ใช้จะได้รู้ว่าระดับดินเดิมอยู่จุดไหน»):
+    a green lawn at the original ground level (GL) over the whole lot from the deed — or 6 m round the
+    building without one — less the building and its walkway; its own layer «ดินเดิม (หญ้า)»."""
+    from core import wanic_building as B
+    from core import wanic_site as SI
+    from PySide6.QtGui import QVector3D
+    from core.group import Group
+    from core.mesh import Mesh
+    if not E["floors"] or not E["floors"][0]["rooms"]:
+        return None
+    lib = E["lib"]
+    half = float(lib["C1"]["b"]) / 2
+    w = max(float(s.get("walk_w", 1.0) or 0.0), 0.0)
+    rooms = E["floors"][0]["rooms"]
+    holes = [(float(r["x"]) - half - w, float(r["y"]) - half - w,
+              float(r["x"]) + float(r["w"]) + half + w, float(r["y"]) + float(r["d"]) + half + w) for r in rooms]
+    from core import wanic_carport as CP                # the lawn round the car port too, not under its floor
+    cpl = CP.layout(data)
+    if cpl is not None:
+        holes.append((cpl["x0"], cpl["y0"], cpl["x0"] + cpl["W"], cpl["y0"] + cpl["D"]))
+    from core import wanic_pool as PL                   # no grass under the pool and its deck (พูลวิลล่า)
+    if PL.lawn_hole(data):
+        holes.append(PL.lawn_hole(data))
+    lot = None
+    try:
+        lot = SI.lot_of(data)
+    except Exception:                                  # noqa: BLE001 - no lot: the margin round the building
+        lot = None
+    if lot and len(lot) >= 3:
+        poly = [(float(p[0]), float(p[1])) for p in lot]
+    else:
+        X0 = min(h[0] for h in holes) - GRASS_MARGIN
+        Y0 = min(h[1] for h in holes) - GRASS_MARGIN
+        X1 = max(h[2] for h in holes) + GRASS_MARGIN
+        Y1 = max(h[3] for h in holes) + GRASS_MARGIN
+        poly = [(X0, Y0), (X1, Y0), (X1, Y1), (X0, Y1)]
+    xs_p = [p[0] for p in poly]
+    ys_p = [p[1] for p in poly]
+    # cells on the holes' edges and a 2 m grid, each clipped to the lot (convex pieces), the holes left out
+    xs = sorted({min(xs_p), max(xs_p)} | {v for h in holes for v in (h[0], h[2])} |
+                {min(xs_p) + 2.0 * k for k in range(int((max(xs_p) - min(xs_p)) / 2.0) + 1)})
+    ys = sorted({min(ys_p), max(ys_p)} | {v for h in holes for v in (h[1], h[3])} |
+                {min(ys_p) + 2.0 * k for k in range(int((max(ys_p) - min(ys_p)) / 2.0) + 1)})
+    area2 = sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1]
+                for i in range(len(poly)))
+    ccw = poly if area2 > 0 else poly[::-1]
+    pieces = B._convex_pieces(ccw)
+    z = float(E.get("GL", 0.0)) - 0.055                # just under the walkway's top: the original ground
+    mesh = Mesh()
+    area = 0.0
+    for xa, xb in zip(xs, xs[1:]):
+        for ya, yb in zip(ys, ys[1:]):
+            cx_, cy_ = (xa + xb) / 2, (ya + yb) / 2
+            if any(h[0] - 1e-6 <= cx_ <= h[2] + 1e-6 and h[1] - 1e-6 <= cy_ <= h[3] + 1e-6 for h in holes):
+                continue
+            for pc in pieces:
+                cell = B._clip2([(xa, ya), (xb, ya), (xb, yb), (xa, yb)], pc)
+                if len(cell) < 3:
+                    continue
+                f = mesh.add_face([QVector3D(x_, y_, z) for x_, y_ in cell])
+                if f is not None:
+                    f.attrs.update({"color": GRASS})
+                area += abs(sum(cell[i][0] * cell[(i + 1) % len(cell)][1] - cell[(i + 1) % len(cell)][0] *
+                                cell[i][1] for i in range(len(cell)))) / 2
+    if not mesh.faces:
+        return None
+    for e in getattr(mesh, "edges", []) or []:
+        try:
+            e.soft = True                              # a lawn, not a grid of lines
+        except AttributeError:
+            pass
+    g = Group(mesh, name=f"ดินเดิม (หญ้า) ระดับ GL · {area:,.1f} ตร.ม.")
+    g.material = {"color": GRASS}
+    g.ifc = {"class": "IfcGeographicElement", "name": "ดินเดิม (หญ้า)"}
+    g = B._tag(g, "structure", "grass", "ดินเดิม (หญ้า)",
+               [("ชนิด", "ระดับดินเดิม (GL) ปลูกหญ้า"), ("ระดับ", f"{float(E.get('GL', 0.0)):+.2f} ม."),
+                ("พื้นที่", f"{area:,.2f} ตร.ม."),
+                ("หมายเหตุ", "ซ่อน/แสดงได้ที่เลเยอร์ «ดินเดิม (หญ้า)» — ฐานราก ตอม่อ ท่อ อยู่ใต้ระดับนี้")])
+    return g
+
+
 def outside_members(E, s):
     """The walkway (ทางเท้า ค.ส.ล.) round the building, ``walk_w`` wide from
     the outer face of the columns, and the drain ring (ท่อระบายน้ำ ค.ส.ล.
@@ -1420,6 +1848,40 @@ def outside_members(E, s):
               ("รายการ BOQ", "หมวด 14 งานภายนอก")], "IfcDistributionChamberElement")
     if g is not None:
         out.append((g, "manhole"))
+    of = outfall(E, s)
+    if of:
+        for p_, q_, nm in ((of["start"], of["mh"], "จากบ่อพักรอบอาคารถึงบ่อพักสุดท้าย"),
+                           (of["mh"], of["end"], "จากบ่อพักสุดท้ายลงท่อระบายน้ำสาธารณะ")):
+            L_ = math.dist(p_, q_)
+            ux, uy = (q_[0] - p_[0]) / L_, (q_[1] - p_[1]) / L_
+            e_ = mh / 2 + 0.10
+            path = [(p_[0] + ux * e_, p_[1] + uy * e_, zc - 0.05),
+                    (q_[0] - (ux * e_ if q_ is of["mh"] else 0.0), q_[1] - (uy * e_ if q_ is of["mh"] else 0.0), zc - 0.12)]
+            g = P.build_member({"family": "pipe", "params": {"D": 300.0, "t": 40.0}, "path": path, "anchor": "c",
+                                "ifc": "IfcPipeSegment",
+                                "name": f"ท่อระบายน้ำ ค.ส.ล. Ø 0.30 ม. {nm} · ยาว {math.dist(path[0], path[1]):.2f} ม."})
+            if isinstance(g, str) or g is None:
+                continue
+            g.material = {"color": COL["concrete"]}
+            B._tag(g, "structure", "drain_pipe", "ท่อระบายน้ำออกนอกที่ดิน",
+                   [("ชนิด", "ท่อระบายน้ำ ค.ส.ล. Ø 0.30 ม. ลาด 1:200"), ("แนว", nm),
+                    ("รายการ BOQ", "หมวด 14 งานภายนอก")])
+            out.append((g, "drain_pipe"))
+        hx, hy = of["mh"]
+        t = 0.10
+        z0, z1 = gl - 1.15, gl - 0.05
+        boxes = [(hx - mh / 2 - t, hy - mh / 2 - t, z0, hx + mh / 2 + t, hy - mh / 2, z1, "concrete"),
+                 (hx - mh / 2 - t, hy + mh / 2, z0, hx + mh / 2 + t, hy + mh / 2 + t, z1, "concrete"),
+                 (hx - mh / 2 - t, hy - mh / 2, z0, hx - mh / 2, hy + mh / 2, z1, "concrete"),
+                 (hx + mh / 2, hy - mh / 2, z0, hx + mh / 2 + t, hy + mh / 2, z1, "concrete"),
+                 (hx - mh / 2, hy - mh / 2, z0, hx + mh / 2, hy + mh / 2, z0 + 0.10, "concrete"),
+                 (hx - mh / 2, hy - mh / 2, z1 - 0.04, hx + mh / 2, hy + mh / 2, z1, "drain")]
+        g = _box(B, "บ่อพักสุดท้าย ค.ส.ล. 0.60×0.60 ม. ก่อนลงท่อสาธารณะ", "manhole", boxes,
+                 [("ชนิด", "บ่อพัก ค.ส.ล. ภายใน 0.60×0.60 ม. ฝาตะแกรงเหล็ก — เก็บตัวอย่าง/ดักตะกอนก่อนระบายออก"),
+                  ("ตำแหน่ง", "ในเขตที่ดิน ห่างแนวเขต 0.80 ม. ด้านถนน"), ("รายการ BOQ", "หมวด 14 งานภายนอก")],
+                 "IfcDistributionChamberElement")
+        if g is not None:
+            out.append((g, "manhole"))
     return out
 
 
@@ -1440,6 +1902,52 @@ def ring_length(E, s) -> tuple:
         for k in range(n + 1):
             holes.add((round(a[0] + (b[0] - a[0]) * k / n, 4), round(a[1] + (b[1] - a[1]) * k / n, 4)))
     return sum(math.dist(a, b) for a, b in ring), len(holes)
+
+
+def outfall(E, s) -> dict | None:
+    """ท่อระบายน้ำออกนอกอาคาร (owner's list item 28): from the drain ring's manhole nearest the road,
+    a Ø 0.30 m pipe to the last manhole (บ่อพักสุดท้าย) 0.80 m inside the lot line, then on through
+    the lot line into the public drain — no water leaves the lot without a last manhole to sample and
+    clean (กฎกระทรวงฯ การระบายน้ำทิ้ง). {"start", "mh", "end", "len_in" (ring → last manhole),
+    "len_out" (last manhole → public drain)} in the building's frame; the lot is the deed's when given
+    (its road edge), else the drawn lot's front."""
+    from core import wanic_fence as FE
+    from core import wanic_site as SI
+    data = E.get("_data")
+    lib = E["lib"]
+    half = float(lib["C1"]["b"]) / 2
+    rooms = E["floors"][0]["rooms"]
+    if not rooms:
+        return None
+    face = [(float(r["x"]) - half, float(r["y"]) - half, float(r["x"]) + float(r["w"]) + half,
+             float(r["y"]) + float(r["d"]) + half) for r in rooms]
+    d = max(float(s.get("drain_off", 1.5) or 0.0), 0.4)
+    ring = _outline(_close_notches([(a - d, b - d, c + d, e_ + d) for a, b, c, e_ in face]))
+    if not ring:
+        return None
+    holes = []
+    for a, b in ring:
+        L = math.dist(a, b)
+        n = max(1, math.ceil(L / 6.0 - 1e-9))
+        holes += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1)]
+    lot = SI.lot_of(data) if data is not None else None
+    if lot:
+        e = next(e for e in SI.checks(data, E)["edges"] if e["road"])
+        ra, rb, out_n = e["a"], e["b"], e["out"]
+    else:
+        (x0, y0, x1, y1), _bx = FE.lot_of(data) if data is not None else ((0, -5, 10, 10), None)
+        ra, rb, out_n = (x0, y0), (x1, y0), (0.0, -1.0)
+
+    def foot(p):
+        return SI._seg_dist(p, ra, rb)
+    start = min(holes, key=lambda p: foot(p)[0])
+    dist, f = foot(start)
+    if dist < 1.2:
+        return None
+    mh = (f[0] - out_n[0] * 0.80, f[1] - out_n[1] * 0.80)
+    end = (f[0] + out_n[0] * 0.50, f[1] + out_n[1] * 0.50)      # into the public drain
+    return {"start": start, "mh": mh, "end": end, "lot_pt": f,
+            "len_in": max(math.dist(start, mh) - 0.80, 0.0), "len_out": max(math.dist(mh, end) - 0.40, 0.0)}
 
 
 def walk_area(E, s) -> float:
@@ -1493,12 +2001,18 @@ def bill(data, E, add, labour) -> None:
     wets = [r for r in rooms if r["kind"] == "wet"]
     kitchens = [r for r in rooms if r["kind"] == "kitchen"]
     points = n_fx + len(kitchens) + 2                    # + ก๊อกสนาม 2 จุด
+    from core import wanic_runs as RN
+    run_len = RN.lengths(data)
     if points:
         supply = points * 3.0 + perim / 2 + 10.0
+        sup_basis = f"{points} จุด × 3 ม. + ท่อเมนรอบอาคาร {perim / 2:.1f} ม. + จากมาตรวัด 10 ม."
+        if "supply" in run_len:                         # traced on the SN sheets: measured
+            supply = run_len["supply"] * 1.05 + points * RN.RUN_TYPES["supply"][3]
+            sup_basis = (f"วัดแนวท่อตามแบบ {run_len['supply']:.2f} ม. × 1.05 + ท่อขึ้นจุดใช้น้ำ {points} × "
+                         f"{RN.RUN_TYPES['supply'][3]:g} ม.")
         add(g, "ท่อประปา PVC ชั้น 13.5 ขนาด Ø ½\" พร้อมข้อต่อ", supply, "ม.",
             mat_key="ท่อ PVC ประปา ½\" ชั้น 13.5 (รวมข้อต่อ)", lab=lab("3.8", "1/2"),
-            basis=f"{points} จุด × 3 ม. + ท่อเมนรอบอาคาร {perim / 2:.1f} ม. + จากมาตรวัด 10 ม.",
-            ref=f"มยผ. 1201 · {W480} 3.8")
+            basis=sup_basis, ref=f"มยผ. 1201 · {W480} 3.8")
         add(g, "ประตูน้ำ/สต๊อปวาล์ว Ø ½\"", points, "ชุด", mat_key="สต๊อปวาล์ว ½\"",
             lab=lab("3.11", "STOP VALVE"), basis="1 ชุดต่อจุดใช้น้ำ", ref=f"{W480} 3.11")
         add(g, "ก๊อกสนาม Ø ½\"", 2, "ชุด", mat_key="ก๊อกสนาม ½\"",
@@ -1506,17 +2020,26 @@ def bill(data, E, add, labour) -> None:
         add(g, "มาตรวัดน้ำ Ø ½\" พร้อมประตูน้ำ", 1, "ชุด", mat_key="มาตรวัดน้ำ ½\"",
             lab=lab("3.12", "Dia 1/2"), basis="1 ชุดต่ออาคาร", ref=f"{W480} 3.12")
     drains = n_fx - wcs + len(kitchens)
-    if drains > 0:
-        add(g, "ท่อน้ำทิ้ง PVC ชั้น 8.5 ขนาด Ø 2\" พร้อมข้อต่อ", drains * 3.0 + 6.0, "ม.",
+    def measured(kind, n_pts, auto_q, auto_basis):
+        if kind not in run_len:
+            return auto_q, auto_basis
+        drop = RN.RUN_TYPES[kind][3]
+        return (run_len[kind] * 1.05 + n_pts * drop,
+                f"วัดแนวท่อตามแบบ {run_len[kind]:.2f} ม. × 1.05" + (f" + ท่อลงจุด {n_pts} × {drop:g} ม." if drop else ""))
+    if drains > 0 or "drain" in run_len:
+        q_, b_ = measured("drain", drains, drains * 3.0 + 6.0, f"{drains} จุด × 3 ม. + 6 ม. ถึงบ่อพัก")
+        add(g, "ท่อน้ำทิ้ง PVC ชั้น 8.5 ขนาด Ø 2\" พร้อมข้อต่อ", q_, "ม.",
             mat_key="ท่อ PVC 2\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 2\""),
-            basis=f"{drains} จุด × 3 ม. + 6 ม. ถึงบ่อพัก", ref=f"{W480} 3.7")
-    if wcs:
-        add(g, "ท่อโสโครก PVC ชั้น 8.5 ขนาด Ø 4\" พร้อมข้อต่อ", wcs * 3.0 + 4.0, "ม.",
+            basis=b_, ref=f"{W480} 3.7")
+    if wcs or "soil" in run_len:
+        q_, b_ = measured("soil", wcs, wcs * 3.0 + 4.0, f"{wcs} โถ × 3 ม. + 4 ม. ถึงถังบำบัด")
+        add(g, "ท่อโสโครก PVC ชั้น 8.5 ขนาด Ø 4\" พร้อมข้อต่อ", q_, "ม.",
             mat_key="ท่อ PVC 4\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 4\""),
-            basis=f"{wcs} โถ × 3 ม. + 4 ม. ถึงถังบำบัด", ref=f"{W480} 3.7")
-        add(g, "ท่ออากาศ PVC Ø 1½\"", wcs * 4.0, "ม.",
+            basis=b_, ref=f"{W480} 3.7")
+        q_, b_ = measured("vent", 0, wcs * 4.0, f"{wcs} โถ × 4 ม.")
+        add(g, "ท่ออากาศ PVC Ø 1½\"", q_, "ม.",
             mat_key="ท่อ PVC 1½\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 1 1/2"),
-            basis=f"{wcs} โถ × 4 ม.", ref=f"มยผ. 1201 · {W480} 3.7")
+            basis=b_, ref=f"มยผ. 1201 · {W480} 3.7")
     if wets:
         add(g, "ตะแกรงกันกลิ่น ฟลอร์เดรน (FD) Ø 2\"", len(wets), "ชุด",
             mat_key="ฟลอร์เดรนกันกลิ่น 2\"", lab=lab("3.13", "Dia 2\""),
@@ -1574,23 +2097,73 @@ def bill(data, E, add, labour) -> None:
     c_light = max(1, math.ceil(lights / 10))
     c_out = max(1, math.ceil(outlets / 8))
     circuits = c_light + c_out + len(acs) + heaters
-    wire = lights * 6.0 + switches * 3.0
-    add(g, "สาย VAF 2×1.5 ตร.มม. (วงจรแสงสว่าง)", wire, "ม.",
-        mat_key="สาย VAF 2×1.5 ตร.มม.", lab=lab("4.22", "1.5 sq"),
-        basis=f"{lights} ดวง × 6 ม. + {switches} สวิตช์ × 3 ม.", ref=f"{W480} 4.22")
-    wire2 = outlets * 6.0 + tvs * 8.0
-    add(g, "สาย VAF-G 2×2.5 ตร.มม. (วงจรเต้ารับ)", wire2, "ม.",
-        mat_key="สาย VAF-G 2×2.5 ตร.มม.", lab=lab("4.24"),
-        basis=f"{outlets} เต้ารับ × 6 ม.", ref=f"{W480} 4.24")
+    # สายไฟและท่อ วัดจากแนวท่อเดินลอยในโมเดล 3 มิติ (core/wanic_wiring) — L N G ทุกวงจร
+    from core import wanic_wiring as WR
+    lay = WR.layout(data, E)
+    slack = 0.5                                       # ม. ต่อปลายสายที่จุดต่อ
+    wire = 3 * (lay["light_m"] + slack * (lights + switches))
+    add(g, "สาย IEC 01 (THW) 1.5 ตร.มม. (วงจรแสงสว่าง L N G)", wire, "ม.",
+        mat_key="สาย THW 1.5 ตร.มม.", lab=lab("4.22", "1.5 sq"),
+        basis=f"ท่อวงจรแสงสว่างในโมเดล {lay['light_m']:.1f} ม. × 3 เส้น + เผื่อต่อสาย {slack} ม./จุด",
+        ref=f"วสท. 2001 · {W480} 4.22")
+    wire2 = 3 * (lay["power_m"] + slack * outlets) + tvs * 8.0
+    add(g, "สาย IEC 01 (THW) 2.5 ตร.มม. (วงจรเต้ารับ L N G)", wire2, "ม.",
+        mat_key="สาย THW 2.5 ตร.มม.", lab=lab("4.24"),
+        basis=f"ท่อวงจรเต้ารับในโมเดล {lay['power_m']:.1f} ม. × 3 เส้น + เผื่อต่อสาย {slack} ม./จุด",
+        ref=f"วสท. 2001 · {W480} 4.24")
     dedicated = (len(acs) + heaters) * 15.0
-    if dedicated:
-        add(g, "สาย THW 4 ตร.มม. + สายดิน (วงจรแอร์/เครื่องทำน้ำอุ่น)", dedicated * 3,
-            "ม.", mat_key="สาย THW 4 ตร.มม.", lab=lab("4.22", "4 sq"),
-            basis=f"{len(acs) + heaters} วงจร × 15 ม. × 3 เส้น (L N G)",
+    by_size: dict = {}                                # วงจรเฉพาะ: each AC / heater on its own wire size
+    for r in rooms:
+        for size, what in ((r.get("ac_wire") if r["ac"] else 0, "แอร์"),
+                           (r.get("heater_wire") if r["heater"] else 0, "น้ำอุ่น")):
+            if size:
+                n_, names = by_size.get(size, (0, []))
+                by_size[size] = (n_ + 1, names + [f"{what} {r['room'].get('name') or ''}".strip()])
+    for size, (cnt, names) in sorted(by_size.items()):
+        sz = f"{size:g}"
+        add(g, f"สาย THW {sz} ตร.มม. + สายดิน (วงจรเฉพาะ แอร์/เครื่องทำน้ำอุ่น)", cnt * 15.0 * 3,
+            "ม.", mat_key=f"สาย THW {sz} ตร.มม.", lab=lab("4.22", f"{sz} sq"),
+            basis=f"{cnt} วงจร × 15 ม. × 3 เส้น (L N G): " + ", ".join(names[:6]),
             ref=f"วสท. 2001 วงจรเฉพาะ · {W480} 4.22")
-    add(g, "ท่อร้อยสายไฟ PVC สีเหลือง Ø 20 มม.", wire + wire2 + dedicated, "ม.",
-        mat_key="ท่อ PVC ร้อยสายไฟ 20 มม. (สีเหลือง)", lab=lab("4.44", "20 mm"),
-        basis="เท่าความยาวสายทุกวงจร", ref=f"{W480} 4.44")
+    from core import wanic_runs as RN
+    rl = RN.lengths(data)
+    if "conduit" in rl:                                  # traced on the EE sheets: measured, a drop to each point
+        n_dev = lights + switches + outlets
+        add(g, WR.CONDUIT, rl["conduit"] * 1.05 + n_dev * RN.RUN_TYPES["conduit"][3] + dedicated, "ม.",
+            mat_key="ท่อ EMT 1/2 นิ้ว", lab=lab("4.44", "20 mm"),
+            basis=f"วัดแนวท่อตามแบบไฟฟ้า {rl['conduit']:.2f} ม. × 1.05 + ท่อลงจุด {n_dev} × "
+                  f"{RN.RUN_TYPES['conduit'][3]:g} ม. + วงจรเฉพาะ {dedicated:.0f} ม.", ref=f"วสท. 2001 · {W480} 4.44")
+    else:
+        add(g, WR.CONDUIT, lay["length"] * 1.05 + dedicated, "ม.",
+            mat_key="ท่อ EMT 1/2 นิ้ว", lab=lab("4.44", "20 mm"),
+            basis=f"วัดแนวท่อในโมเดล {lay['length']:.1f} ม. × 1.05 (ต่อท่อ/ตัดเศษ) + วงจรเฉพาะ {dedicated:.0f} ม. "
+                  "— เดินลอยบนผิวผนัง/ฝ้า ไม่สกัดผนัง", ref=f"วสท. 2001 · {W480} 4.44")
+    add(g, "กิ๊บจับท่อ EMT ½\" (Saddle) พร้อมพุกและสกรู", lay["clips"], "ตัว",
+        mat_key="กิ๊บจับท่อ EMT 1/2 นิ้ว", basis="ทุก 1.00 ม. และสองข้างของทุกจุดเลี้ยว",
+        ref="วสท. 2001 การยึดท่อ", note=unlisted)
+    add(g, "กล่องพักสาย 4\"×4\" (Junction Box) เดินลอย", len(lay["jboxes"]), "ใบ",
+        mat_key="กล่องพักสาย 4x4 นิ้ว", basis="1 ใบ ต่อจุดแยกลงสวิตช์/เต้ารับ และจุดแยกไปดวงโคม บนท่อรอบห้อง",
+        ref="วสท. 2001", note=unlisted)
+    if lay.get("lampboxes"):                         # จุดต่อดวงโคม (owner 10 Dec «งานระบบไฟฟ้า และจุดต่อ»)
+        add(g, "กล่องแปดเหลี่ยม 4\" (Octagon Box) ติดฝ้า สำหรับจุดต่อดวงโคม", len(lay["lampboxes"]), "ใบ",
+            mat_key="กล่องแปดเหลี่ยม 4 นิ้ว", basis="1 ใบ ต่อดวงโคมทุกดวง (จุดต่อสายเข้าดวงโคม)",
+            ref="วสท. 2001", note=unlisted)
+    if lay.get("flex_m"):
+        add(g, "ท่ออ่อนร้อยสายไฟ (Flexible Conduit) ½\" พร้อมข้อต่อ", lay["flex_m"] * 1.10, "ม.",
+            mat_key="ท่ออ่อนเหล็ก 1/2 นิ้ว", basis=f"จากกล่องแปดเหลี่ยมถึงดวงโคม {len(lay['flex'])} จุด × "
+                                                 f"{lay['flex_m'] / max(len(lay['flex']), 1):.2f} ม. × 1.10",
+            ref="วสท. 2001", note=unlisted)
+    if lay.get("wireway_m"):
+        add(g, "รางเดินสาย (Wireway) 50×100 มม. พร้อมฝาปิด", lay["wireway_m"], "ม.",
+            mat_key="รางเดินสาย 50x100 มม.", basis="เหนือตู้คอนซูมเมอร์ถึงฝ้า (สายวงจรย่อยทุกวงจร)",
+            ref="วสท. 2001", note=unlisted)
+    n_ends = 2 * len(lay["jboxes"]) + len(lay.get("lampboxes") or []) + switches + outlets
+    add(g, "คอนเนคเตอร์ท่อ EMT ½\" (Connector) เข้ากล่อง", n_ends, "ตัว",
+        mat_key="คอนเนคเตอร์ EMT 1/2 นิ้ว", basis="ทุกปลายท่อที่เข้ากล่องพักสาย/กล่องแปดเหลี่ยม/บ็อกลอย",
+        ref="วสท. 2001", note=unlisted)
+    add(g, "บ็อกลอย 2\"×4\" สำหรับสวิตช์/เต้ารับติดลอย", switches + outlets, "ใบ",
+        mat_key="บ็อกลอย 2x4 นิ้ว", basis="สวิตช์ + เต้ารับทุกจุด (ติดลอย ไม่ฝังผนัง)",
+        ref="วสท. 2001", note=unlisted)
     add(g, f"ตู้ควบคุมไฟฟ้า (Consumer Unit) {circuits + 2} ช่อง พร้อมเมนเบรกเกอร์ "
            "และกันดูด (RCBO)", 1, "ชุด", mat_key="ตู้คอนซูมเมอร์ยูนิต (พร้อมเมน+RCBO)",
         lab=lab("4.57"), basis=f"วงจรแสงสว่าง {c_light} เต้ารับ {c_out} แอร์ {len(acs)} "
@@ -1623,7 +2196,7 @@ def bill(data, E, add, labour) -> None:
         add(g, "ท่อน้ำทิ้งแอร์ PVC Ø 3/4\"", n * 4.0, "ม.",
             mat_key="ท่อ PVC 3/4\" ชั้น 8.5", lab=lab("5.5", "3/4"),
             basis=f"{n} ชุด × 4 ม.", ref=f"{W480} 5.5")
-        add(g, "แท่นวางคอยล์ร้อน ค.ส.ล./ขาแขวน", n, "ชุด",
+        add(g, "ขาแขวนคอยล์ร้อน เหล็กฉากชุบสังกะสี ยึดผนังด้วยพุกเหล็ก", n, "ชุด",
             mat_key="แท่นคอยล์ร้อน (พร้อมติดตั้ง)", basis="1 ชุดต่อเครื่อง",
             ref="งานปรับอากาศ", note=unlisted)
     if fans:
@@ -1642,11 +2215,21 @@ def bill(data, E, add, labour) -> None:
     add(g, "บ่อพัก ค.ส.ล. ขนาด 0.60×0.60 ม. พร้อมฝาตะแกรง", pits, "บ่อ",
         mat_key="บ่อพัก คสล. 0.60×0.60 ม. (พร้อมฝา)", basis="ทุกมุม และทุกระยะไม่เกิน 6 ม.",
         ref="งานระบายน้ำภายนอก", note=unlisted)
+    of = outfall(E, s)
+    if of:
+        add(g, "ท่อระบายน้ำ ค.ส.ล. Ø 0.30 ม. ออกนอกที่ดิน (บ่อพักรอบอาคาร → บ่อพักสุดท้าย → ท่อสาธารณะ)",
+            of["len_in"] + of["len_out"], "ม.", mat_key="ท่อ คสล. Ø 0.30 ม. (มอก.)",
+            basis=f"{of['len_in']:.2f} + {of['len_out']:.2f} ม. ลาด 1:200", ref="งานระบายน้ำภายนอก", note=unlisted)
+        add(g, "บ่อพักสุดท้าย ค.ส.ล. 0.60×0.60 ม. ก่อนลงท่อสาธารณะ", 1, "บ่อ",
+            mat_key="บ่อพัก คสล. 0.60×0.60 ม. (พร้อมฝา)", basis="ในเขตที่ดิน ห่างแนวเขต 0.80 ม.",
+            ref="งานระบายน้ำภายนอก", note=unlisted)
+        add(g, "เจาะ/เชื่อมต่อท่อระบายน้ำสาธารณะ (ขออนุญาตท้องถิ่น)", 1, "จุด",
+            mat_key="ค่าเชื่อมต่อท่อสาธารณะ", basis="1 จุด", ref="งานระบายน้ำภายนอก", note=unlisted)
     walk_w = max(float(s.get("walk_w", 1.0) or 0.0), 0.0)
     if walk_w > 0.05:
         wa = walk_area(E, s)
         add(g, f"ทางเท้ารอบอาคาร ค.ส.ล. กว้าง {walk_w:.2f} ม. หนา 0.10 ม.", wa * 0.10, "ลบ.ม.",
-            mat_key="คอนกรีตผสมเสร็จ 240 กก./ตร.ซม. (ลูกบาศก์)",
+            mat_key="คอนกรีตผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์)",
             lab=lab("1.7", "", "ทางเท้า"), basis=f"พื้นที่ {wa:.2f} ตร.ม. × 0.10 ม.",
             ref=f"{W480} 1.7 (ทางเท้า ทางระบายน้ำ)")
         add(g, "ทรายรองใต้ทางเท้า หนา 0.05 ม. (บดอัดด้วยแรงคน)", wa * 0.05, "ลบ.ม.",

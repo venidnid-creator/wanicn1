@@ -57,12 +57,19 @@ GROUPS = [
 ]
 GROUP_TH = dict(GROUPS)
 
-CONCRETE = "คอนกรีตผสมเสร็จ 240 กก./ตร.ซม. (ลูกบาศก์)"
+#: the structural concrete the BOQ prices: cube 280 = cylinder fc′ 240, the strength the calc designs with
+#: (owner, 15 Dec «ใช้คอนกรีตลูกบาศก์ 280»)
+CONCRETE = "คอนกรีตผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์)"
 
 DEFAULT_OPTIONS = {"finishes": True, "paint": True, "roofing": "tile",
                    "ready_mix": True, "wall_recipe": "6.1",
                    "plaster_recipe": "7.2", "floor_recipe": "9.30",
-                   "slab_sand": 0.05, "gb_sand": 0.05, "boq_by": "cat15"}
+                   "slab_sand": 0.05, "gb_sand": 0.05, "boq_by": "cat15",
+                   # เฟอร์นิเจอร์ (owner, 27 Nov): billed as ครุภัณฑ์ (หมวด 16 — no Factor F, + VAT 7 %),
+                   # labour (fitting, delivery) a share of the material bought, at most 30 %
+                   "furniture": True, "furn_lab_pct": 30.0}
+FURN_LAB_MAX = 30.0
+FURN_KEY = "ครุภัณฑ์: "                 # the price key of a furniture piece: «ครุภัณฑ์: <name>»
 
 
 def options_of(data) -> dict:
@@ -101,16 +108,31 @@ def sane_price(key: str, value: float) -> float:
 
 def prices_of(data) -> dict:
     p = S.empty_prices()
+    obec = bool((data or {}).get("obec"))
+    src = (data or {}).get("price_src") or {}
+    p.update({k: float(v) for k, v in S.MARKET_REF.items()})   # what the commerce lists do not price (owner, 8 Dec)
     p.update({k: sane_price(k, v) for k, v in ((data or {}).get("prices") or {})
-              .items() if _isnum(v)})
+              .items() if _isnum(v)
+              # a สพฐ. price counts only in a สพฐ. job (ง6)
+              and (obec or src.get(k) != "สพฐ.")})
     return p
 
 
 def labour_of(data) -> dict:
     """ว480 rates, with the user's overrides (code → baht)."""
-    out = {k: float(v[2]) for k, v in S.LABOUR.items()}
+    out = {}
+    try:                                  # every ว480 row by its code (the first row of the code) …
+        from core import wanic_w480 as W
+        for r in W.ROWS:
+            if r[0] not in out and _isnum(r[4]):
+                out[r[0]] = float(r[4])
+    except Exception:                     # noqa: BLE001 — the table below still prices
+        pass
+    out.update({k: float(v[2]) for k, v in S.LABOUR.items()})   # … the house's own picks over it
+    obec = bool((data or {}).get("obec"))
+    lsrc = (data or {}).get("labour_src") or {}
     for k, v in ((data or {}).get("labour") or {}).items():
-        if _isnum(v):
+        if _isnum(v) and (obec or k not in lsrc):
             out[S.ALIASES.get(k, k)] = float(v)
     return out
 
@@ -125,30 +147,69 @@ def _isnum(v) -> bool:
 # ---------------------------------------------------------------------------
 
 class _Bill:
-    def __init__(self, prices, labour):
+    def __init__(self, prices, labour, zero=False):
         self.lines = []
         self.prices = prices
         self.labour = labour
+        self.zero = zero                              # no province yet: every price 0
 
-    def add(self, group, desc, net, unit, *, waste=0.0, mat=0.0,
-            mat_key="", lab_code="", lab=None, basis="", ref="", note=""):
+    def add(self, group, desc, net, unit, *, waste=0.0, mat=None,
+            mat_key="", lab_code="", lab=None, basis="", ref="", note="", only=None):
         if net is None or net <= 1e-9:
-            return None
+            return None                               # only what the model has (qty > 0)
         qty = S.q2(net * (1 + waste / 100.0))
+        # ทุกรายการต้องมีทั้งราคาวัสดุและค่าแรง (the owner): a line needs both,
+        # except the ones that are one side by nature — a labour item (ค่าแรง…,
+        # ขุดดิน, ทำความสะอาด), or a material whose labour is in another line
+        # (the roof sheets and their caps, props, tie wire); a missing one is
+        # «ยังไม่มีราคา» (orange) until it is priced
+        side = only or one_sided(desc, unit, ref)
+        need_mat = side not in ("lab", "none")
+        need_lab = side not in ("mat", "none")
+        mat = 0.0 if mat is None else mat
         if mat_key and not mat:
             mat = float(self.prices.get(mat_key) or 0.0)
+        if not lab_code and lab is None and need_lab:
+            # a line with no ว480 code still has its labour price: typed in the
+            # «ค่าแรง» table under «ค่าแรง: <the line>» (the owner — both prices)
+            lab_code = OWN_LAB + (mat_key or desc)
         if lab is None:
             lab = float(self.labour.get(lab_code, 0.0)) if lab_code else 0.0
+        if self.zero:
+            mat = lab = 0.0
+        missing = ([] if not need_mat or float(mat) > 0 else ["ค่าวัสดุ"]) + \
+            ([] if not need_lab or float(lab) > 0 else ["ค่าแรง"])
+        if side in ("lab", "mat") and not note:
+            note = "ค่าแรงอย่างเดียว" if side == "lab" else "ค่าวัสดุอย่างเดียว (ค่าแรงรวมในรายการที่เกี่ยวข้อง)"
         ln = {"group": group, "desc": desc, "net": net, "waste": waste,
               "qty": qty, "unit": unit, "mat": round(float(mat), 2),
               "lab": round(float(lab), 2), "mat_key": mat_key,
               "lab_code": lab_code, "basis": basis, "ref": ref,
-              "note": note}
+              "note": note, "missing": missing}
         ln["mat_total"] = round(qty * ln["mat"], 2)
         ln["lab_total"] = round(qty * ln["lab"], 2)
         ln["total"] = round(ln["mat_total"] + ln["lab_total"], 2)
         self.lines.append(ln)
         return ln
+
+
+OWN_LAB = "ค่าแรง: "                  # the key of a labour price with no ว480 code
+LAB_ONLY = ("ค่าแรง", "งานขุดดิน", "งานถมดิน", "ทำความสะอาด", "ตัดกระเบื้อง", "ถางป่า", "วางผังอาคาร")
+MAT_ONLY = ("ไม้ค้ำยัน", "ลวดผูกเหล็ก")
+
+
+def one_sided(desc, unit, ref) -> str | None:
+    """«lab» / «mat» for a line that is one side by nature, else None (both)."""
+    d = str(desc or "")
+    if "ใช้ดินที่ขุด" in d:
+        return "none"                                 # the dug soil back: no material, labour in the dig
+    if d.startswith(LAB_ONLY):
+        return "lab"
+    if d.startswith(MAT_ONLY) or "ค่าแรงรวม" in str(ref or "") or "ค่าแรงอยู่" in str(ref or ""):
+        return "mat"
+    if unit == "แผ่น" and ("กระเบื้อง" in d or d.startswith("ครอบ")):
+        return "mat"                                  # sheets / caps: labour in «ค่าแรงมุง…»
+    return None
 
 
 #: Recipe item names that mean a price-list key under another name.
@@ -204,13 +265,118 @@ def _perimeter(fam, params) -> float:
 
 # ---------------------------------------------------------------------------
 
-def compute(data) -> dict:
-    """``{"lines", "groups", "totals", "rebar", "notes"}`` for the plan."""
+def priced(data) -> dict:
+    """The bill as the user sees and sends it: every price 0 until the
+    province is chosen (ราคากลางต้องเป็นของจังหวัดที่ก่อสร้าง); each line says
+    what it still lacks (``missing``), the totals how many lack a price."""
+    return compute(data, gate=True)
+
+
+def missing_lines(result) -> list:
+    """The lines with no price yet, the BOQ shows them orange."""
+    return [ln for ln in (result or {}).get("lines") or [] if ln.get("missing")]
+
+
+#: a bill line's layer(s) (core.wanic_building.VIEW_KINDS) by its words: (words, kinds) — the first that matches
+_LINE_KINDS = [
+    (("โรงจอดรถ",), ("carport",)),                       # the car port's own lines (wanic_carport)
+    (("ลวดผูกเหล็ก", "เหล็กเสริม DB", "เหล็กเสริม RB"), None),          # already the shown members' bars
+    (("หน้าบ้าน",), ("porch_step", "porch_rail")),
+    (("เสาเข็ม",), ("pile", "footing")),
+    (("— ฐานราก", "ฐานราก", "ก้นหลุม", "ถมดินคืน"), ("footing",)),
+    (("เสาตอม่อ",), ("stump",)),
+    (("คานคอดิน",), ("ground_beam",)),
+    (("— คานชั้นบน", "— คานหลังคา", "คานอิสระ"), ("beam",)),
+    (("— เสา", "เสา (เขียนอิสระ)"), ("column",)),
+    (("ท้องพื้น",), ("slab",)),
+    (("— พื้น", "พื้นวางบนดิน", "พื้นชั้นบน", "พื้นสำเร็จรูป"), ("slab",)),
+    (("ผิวบันได",), ("stair_finish",)),
+    (("ฝ้าหลุม",), ("coffer",)),
+    (("ไฟ LED เส้น",), ("led_cove",)),
+    (("ราวบันได",), ("stair_rail", "stair")),
+    (("บันได",), ("stair", "stair_beam", "stair_post")),
+    (("ฝ้าชายคา",), ("soffit", "soffit_frame")),
+    (("ฝ้า",), ("ceiling", "ceiling_frame")),
+    (("โครงหลังคา", "ทาสีกันสนิมโครงหลังคา", "ประกับ"), ("rafter", "purlin", "ridge", "hip", "valley",
+                                                          "wallplate", "tiebeam", "fishplate", "postcap")),
+    (("เพลทหัวดั้ง",), ("postcap", "post")),
+    (("เพลทหัวเสา", "J-bolt"), ("headplate",)),
+    (("เสาเอ็นผนังหน้าจั่ว",), ("gable", "gable_board", "infill")),
+    (("ครอบ",), ("cap",)),
+    (("มุง", "กระเบื้องคอนกรีต", "เมทัลชีท", "หลังคาเพิ่มเติม"), ("tiles", "skin", "sheet")),
+    (("รางน้ำ",), ("eave_gutter", "gutter")),
+    (("ท่อลงน้ำ",), ("downspout",)),
+    (("เชิงชาย", "ปิดนก", "ปั้นลม"), ("fascia",)),
+    (("ผนัง",), ("wall",)),
+    (("ฉาบปูน", "ทาสี"), ("plaster",)),
+    (("กระเบื้อง", "ปูพื้น"), ("slab", "plaster")),
+    (("ประตู", "หน้าต่าง", "ช่องแสง"), ("opening",)),
+    (("ดวงโคม", "หลอด"), ("light",)),
+    (("โคมไฟติดผนังภายนอก",), ("light_out",)),
+    (("สวิตช์", "เต้ารับ"), ("outlet",)),
+    (("สาย IEC", "ท่อร้อยสาย", "กิ๊บจับท่อ", "กล่องพักสาย", "บ็อกลอย", "กล่องแปดเหลี่ยม", "ท่ออ่อนร้อยสาย",
+      "รางเดินสาย", "คอนเนคเตอร์ท่อ"), ("conduit", "outlet", "light")),
+    (("ตู้ควบคุม", "เบรกเกอร์"), ("panel",)),
+    (("หลักดิน",), ("ground_rod",)),
+    (("มาตรวัดน้ำ",), ("meter", "pipe_supply")),
+    (("ก๊อกสนาม",), ("tap",)),
+    (("ท่อประปา", "ประตูน้ำ"), ("pipe_supply", "fixture")),
+    (("ท่อระบายน้ำ", "เจาะ/เชื่อมต่อท่อ"), ("drain_pipe",)),
+    (("บ่อพัก",), ("manhole",)),
+    (("ถังบำบัด",), ("septic",)),
+    (("ทางเท้า",), ("walkway",)),
+    (("ปรับอากาศ", "คอยล์"), ("ac",)),
+    (("รั้ว",), ("fence", "gate")),
+]
+
+#: the concrete members (a formwork material line stays while one of them shows)
+_CONCRETE = ("footing", "stump", "column", "ground_beam", "beam", "slab", "stair", "stair_beam")
+
+
+def line_shown(ln, view) -> bool:
+    """BOQ ตามโมเดล (owner, 4 Dec «แสดงเฉพาะปริมาณงานที่มีในโมเดลเท่านั้น … ที่ซ่อนแล้วไม่ให้แสดง»): is the line's
+    member in the model and shown? General lines (site preparation, cleaning …) always stay."""
+    if ln.get("cat") in (1, 15):
+        return True
+    if ln.get("furniture"):
+        return "furniture" in view or "fixture" in view
+    d = str(ln.get("desc") or "")
+    if d.startswith("วัสดุไม้แบบ") or d.startswith("ไม้แบบ") and "—" not in d:
+        return any(k in view for k in _CONCRETE)
+    if ln.get("cat") == 11 and not any(w in d for w in ("ท่อประปา", "ประตูน้ำ", "มาตรวัดน้ำ", "ก๊อกสนาม")):
+        return "fixture" in view
+    for words, kinds in _LINE_KINDS:
+        if any(w in d for w in words):
+            return True if kinds is None else any(k in view for k in kinds)
+    return True
+
+
+class _RoofPart:
+    """A bill whose lines carry the roof's name (หลังคาสูง / หลังคาต่ำ) — the price stays the material's."""
+
+    def __init__(self, bill, label):
+        self.bill, self.label = bill, label
+
+    def add(self, group, desc, *a, **k):
+        if not self.label:
+            return self.bill.add(group, desc, *a, **k)
+        if not k.get("mat_key") and k.get("mat") is None and not k.get("lab_code"):
+            k["mat_key"] = desc
+        return self.bill.add(group, f"{desc} · {self.label}", *a, **k)
+
+
+def compute(data, gate: bool = False) -> dict:
+    """``{"lines", "groups", "totals", "rebar", "notes"}`` for the plan.
+    ``gate``: no province chosen → no material price and no labour rate."""
     E = B.elements(data)
     s, lib, H, n = E["settings"], E["lib"], E["H"], E["n"]
     o = options_of(data)
     prices, labour = prices_of(data), labour_of(data)
-    bill = _Bill(prices, labour)
+    zero = gate and not str((data or {}).get("province") or "")
+    if zero:
+        prices = S.empty_prices()
+        labour = {k: 0.0 for k in labour}
+    bill = _Bill(prices, labour, zero)
     need: dict[str, str] = {}
 
     def rprice(code, prices_):
@@ -222,9 +388,20 @@ def compute(data) -> dict:
     notes = []
     rebar: dict[str, float] = {}
 
+    # BOQ ตามโมเดล (owner, 4 Dec): with ``data["_view"]`` (the layers present and shown) only those members'
+    # bars count — each bar is booked to the member being billed (``cur``)
+    view = (data or {}).get("_view")
+    view = None if view is None else set(view)
+    cur = {"k": None}
+    rebar_by: dict = {}
+
     def bars(size_len):
         for size, length in size_len:
+            if view is not None and cur["k"] is not None and cur["k"] not in view:
+                continue
             rebar[size] = rebar.get(size, 0.0) + length
+            rebar_by.setdefault(cur["k"], {})
+            rebar_by[cur["k"]][size] = rebar_by[cur["k"]].get(size, 0.0) + length
 
     if not n:
         return {"lines": [], "groups": [], "totals": _totals([]),
@@ -240,9 +417,9 @@ def compute(data) -> dict:
     conc_lab = ("1.7b" if multi else "1.7a") if o["ready_mix"] else \
         ("1.6.2b" if multi else "1.6.2a")
     conc_mat = prices.get(CONCRETE, 0.0) if o["ready_mix"] else \
-        rprice("2.2", prices)[0]
-    conc_desc = "คอนกรีตโครงสร้าง " + ("ผสมเสร็จ 240 กก./ตร.ซม." if
-                                       o["ready_mix"] else "ค.3 (ผสมเอง)")
+        rprice("2.3", prices)[0]
+    conc_desc = "คอนกรีตโครงสร้าง " + ("ผสมเสร็จ 280 กก./ตร.ซม. (ลูกบาศก์)" if
+                                       o["ready_mix"] else "ค.4 (ผสมเอง)")
     form_total = [0.0]
 
     def concrete(group, what, vol, basis):
@@ -264,6 +441,7 @@ def compute(data) -> dict:
                  note="ค่าแรงรวมในงานไม้แบบ")
 
     # --- 1. Earthwork and footings ----------------------------------------
+    cur["k"] = "footing"
     g = "earth"
     by_mark: dict[str, int] = {}
     for e in E["footings"]:
@@ -292,7 +470,8 @@ def compute(data) -> dict:
         sp = S.parse_bar(f.get("bars", ""))
         if sp and sp[2]:
             _n, size, spc = sp
-            nx, ny = S.bar_count(l, spc), S.bar_count(w, spc)
+            from core import wanic_rc as RC_                # the calc book's and the drawings' count
+            nx, ny = RC_.mesh_count(l, spc), RC_.mesh_count(w, spc)
             bars([(size, (nx * w + ny * l) * cnt)])
         if int(f.get("piles") or 0) > 0:
             pile_n[mark] = pile_n.get(mark, 0) + int(f["piles"]) * cnt
@@ -316,8 +495,9 @@ def compute(data) -> dict:
     for mark, cnt in pile_n.items():
         f = lib[mark]
         nm = f.get("pile_name") or f"เสาเข็ม {float(f['pile_b']):g}×{float(f['pile_b']):g}"
+        # its own price key (16 Dec): the pile of that size and length is priced once in the price table
         bill.add(g, f"{nm} ยาว {float(f['pile_len']):g} ม. ({mark}{' · ' + f['pile'] if f.get('pile') else ''})",
-                 cnt, "ต้น",
+                 cnt, "ต้น", mat_key=f"{nm} ยาว {float(f['pile_len']):g} ม.",
                  basis=f"{f['piles']} ต้น/ฐาน", ref="หลักเกณฑ์ 4.1 ข้อ 1",
                  note="ค่าแรงตอกเข็มตาม ว480 1.1–1.2 (ขึ้นกับจำนวน/พื้นที่)")
     bill.add(g, "ทรายรองก้นหลุม (บดอัดด้วยแรงคน)", sand, "ลบ.ม.",
@@ -336,8 +516,12 @@ def compute(data) -> dict:
     # --- 2. Stumps and columns --------------------------------------------
     g = "column"
     gb_h = float(lib["GB1"]["h"])
+    from core import wanic_rc as RC_
+    from core import wanic_seismic_detail as SD_
+    seis_ = SD_.applies(data)                       # the column ties closer at the ends (seismic manual)
     for kind, rows, label in (("stump", E["stumps"], "เสาตอม่อ"),
                               ("column", E["columns"], "เสา")):
+        cur["k"] = kind
         vol = area = 0.0
         basis = {}
         for e in rows:
@@ -364,7 +548,8 @@ def compute(data) -> dict:
                 bars([(sp[1], sp[0] * height)])
             tp = S.parse_bar(c.get("tie", ""))
             if tp and tp[2]:
-                bars([(tp[1], S.bar_count(height, tp[2]) * 2 * (b + h))])
+                nt_ = RC_.column_tie_count(height, tp[2], True) if seis_ else S.bar_count(height, tp[2])
+                bars([(tp[1], nt_ * 2 * (b + h))])
         txt = "; ".join(f"{m}: {lib[m]['b']:g}×{lib[m]['h']:g}×{hh:g} × {k}"
                         for (m, hh), k in basis.items())
         concrete(g, label, vol, txt)
@@ -374,6 +559,7 @@ def compute(data) -> dict:
     g = "beam"
     for which, title in (("ground", "คานคอดิน"), ("mid", "คานชั้นบน"),
                          ("roof", "คานหลังคา")):
+        cur["k"] = "ground_beam" if which == "ground" else "beam"
         vol = area = soffit = sand_gb = 0.0
         basis = {}
         for e in E["beams"]:
@@ -402,7 +588,8 @@ def compute(data) -> dict:
                 bars([(sp[1], sp[0] * L)])
             tp = S.parse_bar(bm.get("stir", ""))
             if tp and tp[2]:
-                bars([(tp[1], S.bar_count(clear, tp[2]) * 2 * (b + h))])
+                from core import wanic_rc as RC_            # the calc book's count: closer over 2h at the ends
+                bars([(tp[1], RC_.stirrup_count(clear, bm) * 2 * (b + h))])
         if not vol:
             continue
         txt = "; ".join(f"{m}: {lib[m]['b']:g}×{lib[m]['h']:g}× ยาวสุทธิ "
@@ -423,41 +610,92 @@ def compute(data) -> dict:
     # --- 3b. เขียนแบบอิสระ: free beams and columns ----------------------
     from core import wanic_free as FR
     fr = FR.free_of(data)
-    for key, g_, title in (("beams", "beam", "คาน (เขียนอิสระ: เอียง/โค้ง)"), ("columns", "column", "เสา (เขียนอิสระ)")):
+    for key, g_, title in (("beams", "beam", "คานอิสระ / คานยื่น (เขียนอิสระ)"), ("columns", "column", "เสา (เขียนอิสระ)")):
+        cur["k"] = "beam" if key == "beams" else "column"
         vol = area = 0.0
         txt = []
         for el in fr[key]:
-            spec = lib.get(el.get("mark"), lib["B1" if key == "beams" else "C1"])
+            spec = FR.spec_of(el, lib, "B1" if key == "beams" else "C1")
             b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
             L = FR.length3(el["pts"]) if key == "beams" else float(el["z1"]) - float(el["z0"])
             vol += b * h * L
             area += (b + 2 * h if key == "beams" else 2 * (b + h)) * L
             txt.append(f"{el.get('mark')} {b:g}×{h:g}×{L:.2f}")
-            main = [spec.get("top", ""), spec.get("bot", "")] if key == "beams" else [spec.get("main", "")]
+            if key == "beams":
+                continue                               # the bars: FR.beam_bar_pieces below (= 3-D, cutting)
+            main = [spec.get("main", "")]
             for t_ in main:
                 sp = S.parse_bar(t_ or "")
                 if sp and sp[0]:
                     bars([(sp[1], sp[0] * L)])
-            tp = S.parse_bar(spec.get("stir" if key == "beams" else "tie", "") or "")
+            tp = S.parse_bar(spec.get("tie", "") or "")
             if tp and tp[2]:
                 bars([(tp[1], S.bar_count(L, tp[2]) * 2 * (b + h))])
+        if key == "beams":
+            bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"])
+                  for pc in FR.beam_bar_pieces(data)])
         if vol:
-            concrete(g_, title, vol, "; ".join(txt) + " (ยาวตามแนวจริง)")
-            formwork(g_, title, area, "ท้อง + ข้าง 2 ด้าน" if key == "beams" else "รอบเสา")
+            concrete(g_, title, vol, "; ".join(txt) + " (ยาวตามแนวจริง) · สร้างเพิ่มเติม")
+            formwork(g_, title, area, ("ท้อง + ข้าง 2 ด้าน" if key == "beams" else "รอบเสา") + " · สร้างเพิ่มเติม")
+    # สร้างเพิ่มเติม (owner, 30 Nov): the roofs and footings added by hand — marked so in the bill
+    aq = FR.added_quantities(data)
+    cur["k"] = "footing"
+    if aq["footings"]:
+        bill.add("earth", "งานขุดดินฐานรากเพิ่มเติม", aq["ft_dig"], "ลบ.ม.", lab_code="1.3.1c",
+                 basis=f"{aq['footings']} ฐาน (เผื่อข้างละ 0.15 ม.)", ref="ว480 1.1", note="สร้างเพิ่มเติม")
+        concrete("earth", "ฐานรากเพิ่มเติม", aq["ft_conc"], f"{aq['footings']} ฐาน · สร้างเพิ่มเติม")
+        formwork("earth", "ฐานรากเพิ่มเติม", aq["ft_form"], "ข้างฐาน · สร้างเพิ่มเติม")
+        bars(aq["ft_bars"])
+    if aq["roofs"]:
+        bill.add("roof", f"หลังคาเพิ่มเติม {FR.ROOF_SHEET} พร้อมอุปกรณ์ยึด", aq["roof_area"], "ตร.ม.",
+                 mat_key="หลังคาเมทัลชีท 0.35 มม.", basis="พื้นที่ตามความลาด", note="สร้างเพิ่มเติม")
+        bill.add("roof", "แปหลังคาเพิ่มเติม เหล็กรูปพรรณ ทาสีกันสนิม", round(aq["purlin_kg"] * 1.05, 2), "กก.",
+                 mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                 basis=f"แปยาวรวม {aq['purlin_m']:.2f} ม. (เผื่อ 5%)", ref="ว480 1.11.1", note="สร้างเพิ่มเติม")
 
     # --- 4. Slabs --------------------------------------------------------
+    cur["k"] = "slab"
     g = "slab"
+    holes = B.holes_by_floor(E)                       # ช่องบันได: not cast, not tiled, no ceiling
     for ground, title in ((True, "พื้นวางบนดิน"), (False, "พื้นชั้นบน")):
         vol = soffit = sand_s = 0.0
         basis = {}
+        planks: dict = {}                             # พื้นสำเร็จรูป: mark → area
+        dowels: dict = {}                             # mark → number of dowels
         for e in E["slabs"]:
             sl = lib[e["mark"]]
             on_ground = bool(int(sl.get("ground") or 0)) and e["floor"] == 0
             if on_ground != ground:
                 continue
+            if not ground and B.is_precast(sl):
+                rm = e["room"]
+                bw = float(lib[ROLE_beam(e["floor"], n)]["b"])
+                area = max(float(rm["w"]) - bw, 0) * max(float(rm["d"]) - bw, 0)
+                area = max(area - B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
+                                              holes.get(e["floor"]) or []), 0.0)
+                planks[e["mark"]] = planks.get(e["mark"], 0.0) + area
+                vol += area * float(sl.get("topping") or 0.05)      # the cast-in-place topping only
+                basis[e["mark"]] = basis.get(e["mark"], 0.0) + area
+                sp = S.parse_bar(sl.get("bars", ""))
+                if sp and sp[2]:
+                    w_, d_ = float(rm["w"]), float(rm["d"])
+                    bars([(sp[1], S.bar_count(d_, sp[2]) * w_ + S.bar_count(w_, sp[2]) * d_)])
+                dw = S.parse_bar(sl.get("dowel", "") or "")
+                if dw and dw[2]:                       # เหล็กหนวดกุ้ง: round the planks into the beams
+                    w_, d_ = float(rm["w"]), float(rm["d"])
+                    cnt = 2 * (S.bar_count(w_, dw[2]) + S.bar_count(d_, dw[2]))
+                    bars([(dw[1], cnt * float(sl.get("dowel_L") or 1.50))])
+                    dowels[e["mark"]] = dowels.get(e["mark"], 0) + cnt
+                continue
             rm = e["room"]
             bw = float(lib[ROLE_beam(e["floor"], n)]["b"])
             area = max(float(rm["w"]) - bw, 0) * max(float(rm["d"]) - bw, 0)
+            if e.get("cant_slab"):                    # พื้นยื่น: from the beam's face out, its full length
+                dx_ = B.CANT_DIRS[rm["cant_slab"]][0]
+                area = (max(float(rm["w"]) - bw / 2, 0) * float(rm["d"]) if dx_ else
+                        float(rm["w"]) * max(float(rm["d"]) - bw / 2, 0))
+            area = max(area - B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
+                                          holes.get(e["floor"]) or []), 0.0)
             t = float(sl["t"])
             vol += area * t
             basis[e["mark"]] = basis.get(e["mark"], 0.0) + area
@@ -472,8 +710,24 @@ def compute(data) -> dict:
                        S.bar_count(w_, sp[2]) * d_)])
         if not vol:
             continue
+        for m_, a_ in planks.items():
+            nm = f"แผ่นพื้นคอนกรีตสำเร็จรูป ({m_}) วางบนคาน"
+            bill.add(g, nm, a_, "ตร.ม.", mat_key=f"แผ่นพื้นสำเร็จรูป {m_} (ราคาผู้ผลิต รวมขนส่ง)",
+                     basis="พื้นที่สุทธิระหว่างคาน (หักช่องเปิด)",
+                     ref="ราคาผู้ผลิต · ค่าแรงวางแผ่นตามท้องตลาด")
+            # the topping's wire mesh sits on mortar spacers (ลูกปูนหนุน) ~4 a square metre; the dowels
+            bill.add(g, f"ลูกปูนหนุนเหล็กตะแกรง topping ({m_})", round(a_ * 4), "ลูก",
+                     mat_key="ลูกปูนหนุนเหล็ก", basis=f"พื้นที่ {a_:.2f} ตร.ม. × 4 ลูก/ตร.ม.",
+                     note="ตะแกรง " + str(lib[m_].get("bars", "RB6@0.20")) + " ใน topping หนา "
+                          f"{float(lib[m_].get('topping') or 0.05) * 100:.0f} ซม.")
+            if dowels.get(m_):
+                bill.add(g, f"เหล็กหนวดกุ้ง {lib[m_].get('dowel')} ยาว {float(lib[m_].get('dowel_L') or 1.5):.2f} ม. "
+                            f"({m_}) — เสียบในคานและทาบบน topping", dowels[m_], "เส้น",
+                         basis="รวมในน้ำหนักเหล็กเสริม (หมวดเหล็กเสริม)", note="นับจำนวนเพื่อตรวจสอบ ไม่คิดราคาซ้ำ")
         txt = "; ".join(f"{m}: พื้นที่สุทธิ {a:.2f} ตร.ม. × หนา "
-                        f"{lib[m]['t']:g}" for m, a in basis.items())
+                        f"{(float(lib[m].get('topping') or 0.05) if B.is_precast(lib[m]) else float(lib[m]['t'])):g}"
+                        + (" (topping บนพื้นสำเร็จรูป)" if B.is_precast(lib[m]) else "")
+                        for m, a in basis.items())
         if sand_s:
             bill.add(g, "ทรายรองพื้น (บดอัดด้วยแรงคน)", sand_s, "ลบ.ม.",
                      waste=S.BEDDING_WASTE["ทราย"], mat_key="ทรายหยาบ",
@@ -486,33 +740,57 @@ def compute(data) -> dict:
                   f"ท้องพื้น {soffit:.2f} ตร.ม. × 1.5")
 
     # --- 5. Stairs -------------------------------------------------------
+    cur["k"] = "stair"
     g = "stair"
     vol = area = 0.0
     for e in E["stairs"]:
         lay = B.stair_layout(e["st"], s)
         w = lay["w"]
         ts = float(s["stair_t"])
-        for f in lay["flights"]:
+        for fi, f in enumerate(lay["flights"]):
             nr, L, Hs = f["n"], f["L"], f["n"] * lay["R"]
-            sec = P.section_area("stair", dict(L=L * 1000, H=Hs * 1000, n=nr, t=ts * 1000))
+            tl_ = B.landing_t(lay, ts)
+            fill = dict(d=tl_ * 1000 if f["z0"] > 1e-6 else 0.0,           # as the 3D model: full at the
+                        tl=0.0 if fi == len(lay["flights"]) - 1 else tl_ * 1000)  # landing joints
+            sec = P.section_area("stair", dict(L=L * 1000, H=Hs * 1000, n=nr, t=ts * 1000, **fill))
             vol += sec * w
             slope = math.hypot(L, Hs)
             area += slope * w + 2 * sec + nr * (Hs / nr) * w
-            bars([("DB12", S.bar_count(w, 0.15) * slope),
-                  ("RB9", S.bar_count(slope, 0.20) * w)])
         for ld in lay["landings"]:
             xs = [q[0] for q in ld["pts"]]
             ys = [q[1] for q in ld["pts"]]
             a_ = (max(xs) - min(xs)) * (max(ys) - min(ys))
-            vol += a_ * ts
+            vol += a_ * B.landing_t(lay, ts)
             area += a_ + 2 * (max(xs) - min(xs) + max(ys) - min(ys)) * ts
-            bars([("DB12", S.bar_count(max(ys) - min(ys), 0.15) * (max(xs) - min(xs))),
-                  ("RB9", S.bar_count(max(xs) - min(xs), 0.20) * (max(ys) - min(ys)))])
+        z_ = e["floor"] * E["H"]
+        for sb in B.stair_beams(e["st"], s, z_, B.stair_cols(E, e["floor"])):       # คานรับบันได SB1 / SB2
+            Lb = math.dist(sb["p0"][:2], sb["p1"][:2])
+            vol += sb["b"] * sb["h"] * Lb
+            area += (sb["b"] + 2 * sb["h"]) * Lb
+            bars([("DB12", 4 * Lb), ("RB6", S.bar_count(Lb, 0.15) * 2 * (sb["b"] + sb["h"]))])
+        for sp_ in B.stair_posts(e["st"], s, z_, B.stair_cols(E, e["floor"])):      # เสารับคานชานพัก
+            Hp = sp_["p1"][2] - sp_["p0"][2]
+            vol += sp_["b"] ** 2 * Hp
+            area += 4 * sp_["b"] * Hp
+            bars([("DB12", 4 * Hp), ("RB6", S.bar_count(Hp, 0.15) * 4 * sp_["b"])])
+    from core import wanic_stair as ST_
+    bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"]) for pc in ST_.bar_pieces(data)])
     if vol:
-        concrete(g, "บันได", vol, "พื้นที่หน้าตัดขั้นบันได × กว้าง")
+        concrete(g, "บันได", vol, "พื้นที่หน้าตัดขั้นบันได × กว้าง + ชานพัก + คาน/เสารับบันได")
         formwork(g, "บันได", area, "ท้องบันได + ข้าง 2 ด้าน + ลูกตั้ง")
+    outline = B.building_outline(E)
+    rail = sum(B.stair_railing(e["st"], s, B.floor_bounds(E, e["floor"]))["length"] for e in E["stairs"]) + sum(
+        math.dist(a, b) for e in E["stairs"] if e["floor"] + 1 < E["n"]
+        for a, b in B.well_railing(e["st"], s, outline, B.next_stairs_of(E, e["floor"] + 1)))
+    if rail:                                          # ราวบันได as the standard plans
+        posts = sum(len(B.stair_railing(e["st"], s, B.floor_bounds(E, e["floor"]))["posts"]) for e in E["stairs"])
+        bill.add(g, B.RAIL_TEXT, rail, "ม.", waste=5.0, mat_key="ราวบันไดไม้เนื้อแข็ง 2\"x4\"",
+                 basis=f"ราวบันไดตามแนวลาด + ราวกันตกรอบช่องบันไดชั้นบน รวม {rail:.2f} ม. · "
+                       f"ลูกกรงบันได {posts} ต้น (ทุกขั้น) สูง {B.RAIL_H:.2f} ม.",
+                 ref="แบบมาตรฐานกรมโยธาธิการและผังเมือง (แบบขยายบันได)")
 
     # --- 6. Reinforcing bars by size --------------------------------------
+    cur["k"] = None
     g = "rebar"
     total_kg = 0.0
     for size in sorted(rebar, key=lambda k: (k[:2], int(k[2:]))):
@@ -547,7 +825,10 @@ def compute(data) -> dict:
             ops = sum(op_w * op_h for op_w, op_h, _sl in
                       (B.opening_size(op, s) for op in wl["openings"]))
             bh = float(lib[wl["beam"]]["h"])
-            a = S.wall_area(wl["L"], col_b, H, bh, ops)
+            # a floor of precast planks sits on the beams: the wall stands that much shorter (owner, 1 Dec)
+            pc_t = max((float(lib[e_["mark"]].get("t", 0.10)) for e_ in E["slabs"]
+                        if e_["floor"] == wl["floor"] and B.is_precast(lib[e_["mark"]])), default=0.0)
+            a = S.wall_area(wl["L"], col_b, H - pc_t, bh, ops)
             net = a
             if band_w > 0:
                 for op in wl["openings"]:
@@ -567,7 +848,16 @@ def compute(data) -> dict:
                 int_face += 2 * a
         # Brick infill from the top ring beam up to the roof on gable ends
         # and the sides of a shed roof (outside plaster on one face).
-        if s.get("roof") in B.ROOF_TYPES:
+        clad = B.cladding_quantities(data) if s.get("roof") in B.ROOF_TYPES else {"area": 0.0}
+        if clad["area"]:
+            # ปิดหน้าจั่วด้วยแผ่น (owner, 2 Dec): the boards and their frame — no brick infill then
+            bill.add("roof", f"ปิดหน้าจั่ว {B.CLAD_BOARD}", round(clad["area"] * 1.05, 2), "ตร.ม.",
+                     mat_key="แผ่นไฟเบอร์ซีเมนต์ 10 มม.", basis=f"พื้นที่หน้าจั่ว {clad['area']:.2f} ตร.ม. (เผื่อ 5%)",
+                     ref="งานหลังคา")
+            bill.add("roof", 'โครงเหล็กกล่อง 1"×2" × 1.2 มม. ปิดหน้าจั่ว ทาสีกันสนิม',
+                     round(clad["frame_kg"] * 1.05, 2), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                     basis=f"ยาว {clad['frame_m']:.2f} ม. @0.60 ม. (เผื่อ 5%)", ref="ว480 1.11.1")
+        if s.get("roof") in B.ROOF_TYPES and not clad["area"]:
             for inf in B.gable_infill(data):
                 a = float(inf["area"])
                 wall_a += a
@@ -587,7 +877,7 @@ def compute(data) -> dict:
             int_face += a if wl.get("exterior") else 2 * a
             ext_face += a if wl.get("exterior") else 0.0
         # Wall tiles inside rooms that have them (bathroom, kitchen …).
-        for e in E["slabs"]:
+        for e in B.room_slabs(E):
             rm = e["room"]
             fin = CAT.finish_of(rm)
             if not fin["wall_tile"] or fin["tile_h"] <= 0:
@@ -663,17 +953,68 @@ def compute(data) -> dict:
                          basis="(เส้นรอบห้อง − กว้างเสา) × ความสูงบุ − ช่องเปิด",
                          ref=f"หลักเกณฑ์ 4.2 ข้อ 3.3 · สูตรวัสดุ {code} · "
                              "ว480 2.3.1.3", note=tnote)
+        # ฉาบปูนโครงสร้าง เสา คาน ขอบช่องเปิด + จับเซี้ยม 3 ซม. (owner, 16 Dec)
+        from core import wanic_arris as AR
+        aq = AR.quantities(E, s, B)
+        pi_ = B.wall_spec(s, False)["pi"] or 0.015
+        for key, what, code in (("col_int", "เสา ค.ส.ล. ภายใน", "2.3.1.2c"),
+                                ("col_ext", "เสา ค.ส.ล. ภายนอก", "2.3.1.2e"),
+                                ("beam_int", "คาน ค.ส.ล. ภายใน", "2.3.1.2c"),
+                                ("beam_ext", "คาน ค.ส.ล. ภายนอก", "2.3.1.2e")):
+            ext_ = key.endswith("ext")
+            bill.add(g, f"ฉาบปูนโครงสร้าง {what} (รวมงานขับเซี้ยม)", aq[key], "ตร.ม.",
+                     mat=pp * ((po if ext_ else pi_) / 0.015), lab_code=code,
+                     basis=("(4 × กว้างเสา − ส่วนที่ผนังชน) × (สูงเสา − ลึกคาน)" if key.startswith("col")
+                            else "(ยาวผนัง − กว้างเสา) × ลึกคาน ทั้งสองด้านของผนัง"),
+                     ref=f"ว480 2.3.1.2 ฉาบปูนโครงสร้าง (รวมงานขับเซี้ยม) · สูตรวัสดุ {o['plaster_recipe']}",
+                     note=pnote)
+        bill.add(g, "ฉาบปูนขอบช่องเปิด ประตู-หน้าต่าง (ข้างช่อง-หลังวงกบ รวมงานขับเซี้ยม)", aq["reveal"],
+                 "ตร.ม.", mat=pp, lab_code="2.3.1.2c",
+                 basis="เส้นรอบช่องเปิด (ประตูไม่มีด้านพื้น) × ความหนาผนังรวมปูนฉาบ",
+                 ref=f"ว480 2.3.1.2 (รวมงานขับเซี้ยม) · สูตรวัสดุ {o['plaster_recipe']}", note=pnote)
+        edge_mat, edge_txt, edge_basis = AR.edge_rate(s, prices, pp, pi_)
+        for key, what in (("col_edge", "มุมเสา (จับเหลี่ยมเสา)"),
+                          ("open_edge", "ขอบช่องเปิด ประตู-หน้าต่าง ทั้งสองด้านผนัง")):
+            bill.add(g, f"จับเซี้ยม {what}: {edge_txt} กว้างด้านละ {AR.EDGE_W * 100:.0f} ซม.",
+                     aq[key], "ม.", mat=edge_mat, only="mat", basis=edge_basis,
+                     ref="ว480 2.3.1.2 — ค่าแรงรวมในฉาบปูนโครงสร้าง (รวมงานขับเซี้ยม)",
+                     note="ค่าวัสดุอย่างเดียว (ค่าแรงรวมในฉาบปูนโครงสร้าง/ขอบช่องเปิด)")
+        struct_int = aq["col_int"] + aq["beam_int"] + aq["reveal"]
+        struct_ext = aq["col_ext"] + aq["beam_ext"]
         if o["paint"]:
-            bill.add(g, "ทาสีน้ำอะครีลิค ภายใน (รองพื้น 1 + จริง 2 เที่ยว)",
-                     int_face - tile_a, "ตร.ม.",
+            # สีทาบ้าน (owner, 17 Dec «ทาสี … และคิดค่า Boq ด้วย ทุกหลัง»): each line names its colour, and the
+            # band along the foot of the outside walls is its own line in its own colour
+            from core import wanic_paint as PA
+            sc = PA.scheme(s)
+            plinth_a = 0.0
+            if sc or s.get("minimal"):
+                for wl in E["walls"]:
+                    if wl["exterior"] and wl["floor"] == 0:
+                        doors = sum(B.opening_size(op, s)[0] for op in wl["openings"]
+                                    if op.get("type", "door") != "window")
+                        plinth_a += max(0.0, wl["L"] - col_b - doors) * B.MINI_PLINTH
+            plinth_a = min(plinth_a, ext_face)
+            inn = f" สี{sc['inside_name']}" if sc else ""
+            wall_n = f" สี{sc['wall_name']}" if sc else (" สีขาว" if s.get("minimal") else "")
+            acc_n = sc["accent_name"] if sc else "เทาเข้ม"
+            from_ = f" · โทนสี «{sc['name']}» ({sc['mood']}) ตามภาพบ้าน" if sc else ""
+            bill.add(g, f"ทาสีน้ำอะครีลิค ภายใน{inn} (รองพื้น 1 + จริง 2 เที่ยว)",
+                     int_face - tile_a + struct_int, "ตร.ม.",
                      mat_key="สีน้ำอะครีลิค ภายใน (ต่อ ตร.ม.)",
-                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน",
+                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน + ฉาบโครงสร้างภายใน" + from_,
                      ref="สูตรวัสดุ 10.2 · ว480 2.8.1")
-            bill.add(g, "ทาสีน้ำอะครีลิค ภายนอก (รองพื้น 1 + จริง 2 เที่ยว)",
-                     ext_face, "ตร.ม.",
+            bill.add(g, f"ทาสีน้ำอะครีลิค ภายนอก{wall_n} (รองพื้น 1 + จริง 2 เที่ยว)",
+                     ext_face + struct_ext - plinth_a, "ตร.ม.",
                      mat_key="สีน้ำอะครีลิค ภายนอก (ต่อ ตร.ม.)",
-                     lab_code="2.8.1b", basis="เท่าพื้นที่ฉาบภายนอก",
+                     lab_code="2.8.1b", basis="เท่าพื้นที่ฉาบภายนอก + ฉาบโครงสร้างภายนอก"
+                     + (" − แถบสีฐานผนัง" if plinth_a else "") + from_,
                      ref="สูตรวัสดุ 10.1 · ว480 2.8.1")
+            if plinth_a > 0:
+                bill.add(g, f"ทาสีน้ำอะครีลิค ภายนอก แถบสีฐานผนัง สี{acc_n} สูง {B.MINI_PLINTH:.2f} ม. "
+                            "(รองพื้น 1 + จริง 2 เที่ยว)", plinth_a, "ตร.ม.",
+                         mat_key="สีน้ำอะครีลิค ภายนอก (ต่อ ตร.ม.)", lab_code="2.8.1b",
+                         basis=f"(ยาวผนังภายนอกชั้นล่าง − กว้างเสา − กว้างประตู) × {B.MINI_PLINTH:.2f} ม." + from_,
+                         ref="สูตรวัสดุ 10.1 · ว480 2.8.1")
 
     # --- 8. Doors and windows: frame, leaves, hardware, glass ------------
     g = "opening"
@@ -688,9 +1029,11 @@ def compute(data) -> dict:
         area = w * h
         tag = f"{code} {spec['name']} {w:.2f}×{h:.2f} ม."
         ref = "หลักเกณฑ์ 4.2 ข้อ 5.1–5.2"
+        extra = CAT.opening_extras(spec, w, h)
         if spec["frame"] == "alu":
             bill.add(g, f"{tag} — ชุดอลูมิเนียมพร้อมกระจกและอุปกรณ์", cnt, "ชุด",
-                     mat_key=f"{tag} (ชุดอลูมิเนียม)", basis="นับตามแบบ",
+                     mat_key=f"{tag} (ชุดอลูมิเนียม)",
+                     basis="นับตามแบบ" + (f" · {extra}" if extra else ""),
                      ref=ref, note="ราคาวัสดุพร้อมติดตั้งจากการสืบราคา")
             continue
         fl = "2.5.2a" if door else "2.5.2b"
@@ -715,10 +1058,16 @@ def compute(data) -> dict:
             bill.add(g, f"{tag} — อุปกรณ์ (ลูกบิด กุญแจ บานพับ กันชน)", cnt,
                      "ชุด", mat_key=f"{tag} — อุปกรณ์", lab_code="2.5.4",
                      basis="นับตามแบบ", ref=f"{ref} · ว480 2.5.4")
+        grid_m = CAT.grid_length(spec, w, h)        # not «bars»: that is the rebar tally of this function
+        if grid_m > 0:
+            bill.add(g, f"{tag} — ลูกฟักกระจก (ซี่ตกแต่ง)", grid_m * cnt, "ม.",
+                     mat_key=f"{tag} — ลูกฟักกระจก", basis=f"{grid_m:.2f} ม./ชุด × {cnt}",
+                     ref=f"{ref} · ราคาตลาด")
         if spec["glass"] > 0:
             sqft = area * spec["glass"] * CAT.SQFT_PER_M2
-            bill.add(g, f"{tag} — กระจกใส 5 มม.", sqft * cnt, "ตร.ฟ.",
-                     mat_key="กระจกใส 5 มม.", lab_code="2.5.7",
+            gl = "กระจกฝ้า/ลอนลูกฟูก 5 มม." if spec.get("frost") else "กระจกใส 5 มม."
+            bill.add(g, f"{tag} — {gl}", sqft * cnt, "ตร.ฟ.",
+                     mat_key=gl, lab_code="2.5.7",
                      basis=f"{area * spec['glass']:.2f} ตร.ม. × 10.764 × {cnt}",
                      ref=f"{ref} (กระจกคิดเป็น ตร.ฟ.) · ว480 2.5.7")
 
@@ -738,35 +1087,59 @@ def compute(data) -> dict:
     g = "finish"
     if o["finishes"]:
         wt = float(s["wall_t"])
-        floors: dict[str, float] = {}
         ceiling = 0.0
-        for e in E["slabs"]:
+        for e in B.room_slabs(E):
             rm = e["room"]
-            fin = CAT.finish_of(rm, o["floor_recipe"])
+            if not CAT.finish_of(rm, o["floor_recipe"])["ceiling"]:
+                continue
             a = max(float(rm["w"]) - wt, 0) * max(float(rm["d"]) - wt, 0)
-            floors[fin["floor"]] = floors.get(fin["floor"], 0.0) + a
-            if fin["ceiling"]:
-                ceiling += a
-        for code, a in floors.items():
+            ceiling += max(a - B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
+                                           holes.get(e["floor"]) or []), 0.0)
+        # ปูนทรายปรับระดับ + กระเบื้องพื้น ห้องละสี + กันซึม (owner, 16 Dec «เพิ่มวัสดุ ปูน + ปูกระเบื้อง และวัสดุที่
+        # เกี่ยวข้องกับการปูกระเบื้อง ในห้องแต่ละห้อง ตามการใช้งาน โดยให้ผู้ใช้เลือกสีได้ และให้มี Boq ด้วย»)
+        from core import wanic_tiling as TL
+        tq = TL.quantities(E, o["floor_recipe"], holes)
+        for code, a in sorted(tq["screed"].items()):
+            rc = RC.find(code)
+            name = rc["name"] if rc else f"ปูนทรายรองพื้น (สูตร {code})"
+            fp, fnote = rprice(code, prices)
+            bill.add(g, name, a, "ตร.ม.", mat=fp, lab_code="2.4.1",
+                     basis="พื้นที่ริมผนังถึงริมผนัง ใต้กระเบื้องปูแห้ง · " + TL.materials_text(code, a),
+                     ref=f"หลักเกณฑ์ 4.2 ข้อ 4.2 · สูตรวัสดุ {code} · ว480 2.4.1", note=fnote)
+        for (code, col), a in sorted(tq["floor"].items()):
             rc = RC.find(code)
             name = rc["name"] if rc else f"พื้น (สูตร {code})"
             fp, fnote = rprice(code, prices)
             lc = CAT.floor_labour_code(code, name)
-            bill.add(g, name, a, "ตร.ม.", mat=fp, lab_code=lc,
-                     basis="พื้นที่ริมผนังถึงริมผนัง",
+            colour = f" สี{col}" if code not in ("9.3", "9.4", "9.5", "9.6") else ""
+            bill.add(g, name + colour, a, "ตร.ม.", mat=fp, lab_code=lc,
+                     basis="พื้นที่ริมผนังถึงริมผนัง · " + TL.materials_text(code, a),
                      ref=f"หลักเกณฑ์ 4.2 ข้อ 4.2 · สูตรวัสดุ {code} · "
                          f"ว480 {lc[:5]}", note=fnote)
+        if tq["waterproof"]:
+            bill.add(g, CAT.WATERPROOF_TEXT, tq["waterproof"], "ตร.ม.", waste=5.0, mat_key=CAT.WATERPROOF_TEXT,
+                     basis="พื้นห้องน้ำ + ผนังรอบห้องสูง 0.30 ม. ก่อนเทปูนทรายปรับระดับ")
+        deck = sum(float(e["room"]["w"]) * float(e["room"]["d"]) for e in E["slabs"] if e.get("roof_slab"))
+        if deck > 0:
+            bill.add(g, CAT.ROOF_WATERPROOF_TEXT, deck, "ตร.ม.", waste=5.0, mat_key=CAT.ROOF_WATERPROOF_TEXT,
+                     basis="พื้นที่พื้นหลังคา ค.ส.ล. ทั้งแผ่น ลาดเอียง 1:100 สู่ท่อระบายน้ำ")
         # interior ceilings by type (dry rooms / wet rooms), with the
         # frame, wall angle and hangers (ครบชุด) in the material price
         ceil: dict = {}
         cper: dict = {}
-        for e in E["slabs"]:
+        soffit_a = 0.0
+        for e in B.room_slabs(E):
             rm, k = e["room"], e["floor"]
-            ct = B.ceiling_type(s, rm)
+            ct = B.ceiling_on(E, rm, k)
             if ct == "none" or not CAT.finish_of(rm, o["floor_recipe"])["ceiling"]:
+                if k < E["n"] - 1 and B.ceiling_type(s, rm) != "none":   # no board: the slab soffit is finished
+                    x0, y0, x1, y1 = B.room_inner(E, rm, k)
+                    soffit_a = soffit_a + (x1 - x0) * (y1 - y0) - B.hole_area((x0, y0, x1, y1),
+                                                                              holes.get(k + 1) or [])
                 continue
             x0, y0, x1, y1 = B.room_inner(E, rm, k)
-            ceil[ct] = ceil.get(ct, 0.0) + (x1 - x0) * (y1 - y0)
+            ceil[ct] = ceil.get(ct, 0.0) + (x1 - x0) * (y1 - y0) - B.hole_area((x0, y0, x1, y1),
+                                                                                holes.get(k + 1) or [])
             cper[ct] = cper.get(ct, 0.0) + 2 * ((x1 - x0) + (y1 - y0))
         for ct, area in ceil.items():
             name, lab, frame, sub, main = B.CEILING_TYPES[ct]
@@ -777,12 +1150,24 @@ def compute(data) -> dict:
                      basis=f"พื้นที่ห้องระหว่างผิวผนัง · โครงซอย @{sub:.2f} ม. "
                            f"โครงหลัก/ลวดแขวน @{main:.2f} ม. ฉากริมผนัง {cper[ct]:.1f} ม.",
                      ref=f"หลักเกณฑ์ 4.2 ข้อ 2.1 · สูตรวัสดุ 5.42 · ว480 {lab}")
+        if soffit_a > 0:                              # ฝ้าเฉพาะชั้นบนสุด: below, the slab's soffit
+            pp_, pn_ = rprice(o["plaster_recipe"], prices)
+            bill.add(g, "ฉาบปูนเรียบท้องพื้น ค.ส.ล. (ชั้นที่ไม่มีฝ้า)", soffit_a, "ตร.ม.", mat=pp_,
+                     lab_code="2.3.1.2a", basis="พื้นที่ห้องชั้นล่างที่ไม่มีฝ้า (ฝ้าเฉพาะชั้นบนสุด)",
+                     ref=f"หลักเกณฑ์ 4.2 ข้อ 3.2 · สูตรวัสดุ {o['plaster_recipe']} · ว480 2.3.1.2", note=pn_)
+            if o["paint"]:
+                bill.add(g, "ทาสีน้ำอะครีลิค ท้องพื้น (รองพื้น 1 + จริง 2 เที่ยว)", soffit_a, "ตร.ม.",
+                         mat_key="สีน้ำอะครีลิค ภายใน (ต่อ ตร.ม.)", lab_code="2.8.1a",
+                         basis="เท่าพื้นที่ฉาบท้องพื้น", ref="สูตรวัสดุ 10.2 · ว480 2.8.1")
         # skirting / cornice (ปุ่มบัวผนัง)
-        if s.get("skirting"):
-            name, lab, _h, _t, rate = B.SKIRTING_TYPES.get(
-                s.get("skirting_type", "ceramic"), B.SKIRTING_TYPES["ceramic"])
-            L = sum(B.trim_length(E, e["room"], e["floor"]) for e in E["slabs"]
-                    if B._has_trim(E, e["room"], "skirting"))
+        # บัวเชิงผนัง by type (each room its own — dragged onto it — or the house's)
+        sk_len: dict = {}
+        for e in B.room_slabs(E):
+            sk = B.room_skirting(s, e["room"])
+            if sk and B._has_trim(E, e["room"], "skirting", e["floor"]):
+                sk_len[sk] = sk_len.get(sk, 0.0) + B.trim_length(E, e["room"], e["floor"])
+        for sk, L in sk_len.items():
+            name, lab, _h, _t, rate = B.SKIRTING_TYPES[sk]
             bill.add(g, name, L, "ม.", mat_key=f"{name} (วัสดุ)", lab=float(rate),
                      lab_code=lab, basis="รอบห้องตามผิวผนัง หักช่องประตู "
                                          "(ห้องที่บุกระเบื้องผนังสูง ≥ 1.20 ม. ไม่มีบัว)",
@@ -790,178 +1175,406 @@ def compute(data) -> dict:
         if s.get("cornice"):
             name, lab, _h, _t = B.CORNICE
             L = 0.0
-            for e in E["slabs"]:
-                if B._has_trim(E, e["room"], "cornice"):
+            for e in B.room_slabs(E):
+                if B._has_trim(E, e["room"], "cornice", e["floor"]):
                     x0, y0, x1, y1 = B.room_inner(E, e["room"], e["floor"])
                     L += 2 * ((x1 - x0) + (y1 - y0))
             bill.add(g, name, L, "ม.", mat_key=f"{name} (วัสดุ)", lab_code=lab,
                      basis="รอบห้องที่มีฝ้า", ref="ว480 2.2.5")
 
+    # งานตกแต่งภายใน (core.wanic_interior): ฝ้าหลุม + LED, ผิวบันได — the model's own geometry
+    if s.get("interior", True):
+        from core import wanic_interior as INT
+        INT.bill(E, bill)
+
+    # มินิมอล ชุดที่ 4 (owner, 8 Dec): the wall under the roof clad in wood-look boards; a canopy over each
+    # outside door of the ground floor — the same pieces the model shows
+    if s.get("siding"):
+        from core import wanic_w480 as W4
+        a_sid = sum(float(inf.get("area") or 0.0) for inf in B.gable_infill(data))
+        if a_sid > 0:
+            bill.add("roof", B.SIDING_TEXT, a_sid, "ตร.ม.", waste=10.0, mat_key=f"{B.SIDING_TEXT} (วัสดุ)",
+                     lab_code="2.2.1", lab=W4.rate("2.2.1", "ซ้อนเกล็ด") or None,
+                     basis="ผนังใต้หลังคาด้านนอก (จากคานบนถึงใต้จันทัน)", ref="ว480 2.2.1 (ตีซ้อนเกล็ด)")
+    # มินิมอล ชุดที่ 4 ชุดสมบูรณ์ (owner, 8 Dec · MB D23/D24/D28/D35): the entry frame, the slats, the fins, the
+    # vent and the porch canopy roof — the same pieces the model shows (wanic_minimal)
+    from core import wanic_minimal as MN
+    for desc_, q_, unit_, lab_, basis_, mk_ in MN.quantities(data):
+        bill.add("roof" if "หลังคา" in desc_.split(" ")[0] else "wall", desc_, q_, unit_,
+                 waste=5.0 if unit_ not in ("ชุด", "กก.") else 0.0, mat_key=mk_ or f"{desc_} (วัสดุ)",
+                 lab_code=lab_, basis=basis_, ref=("ว480 " + lab_) if lab_ else "")
+    if s.get("canopy"):
+        import math as _m
+        a_can, n_can = 0.0, 0
+        canopies = B.canopy_doors(E)
+        for wl in E["walls"]:
+            if wl["floor"] != 0 or not wl.get("exterior"):
+                continue
+            for op in wl["openings"]:
+                if op.get("type", "door") == "window" or id(op) not in canopies:
+                    continue
+                w_, _h, _s = B.opening_size(op, s)
+                a_can += (w_ + 2 * B.CANOPY_OVER) * B.CANOPY_DEPTH / _m.cos(_m.radians(B.CANOPY_PITCH))
+                n_can += 1
+        if a_can > 0:
+            bill.add("roof", B.CANOPY_TEXT, a_can, "ตร.ม.", waste=5.0, mat_key=f"{B.CANOPY_TEXT} (วัสดุ)",
+                     lab_code="2.1.8", basis=f"{n_can} ชุด ยื่น {B.CANOPY_DEPTH:.2f} ม. กว้างประตู + "
+                                              f"{B.CANOPY_OVER:.2f} ม. ข้างละ", ref="ว480 2.1.8")
+
     # --- 11. Roof --------------------------------------------------------
     g = "roof"
     lines = B.roof_lines(data)
     if lines:
-        # a มะนิลา is hipped (its waste and tiling are the hip's)
-        roof = "hip" if s["roof"] == "manila" else s["roof"]
-        tcode, tile = CAT.roof_tile(s)
-        per: dict[str, float] = {}
-        for kind in ("ridge", "hip", "rafter", "post"):
-            n2 = 2 if s.get(f"dbl_{kind}") else 1          # วางคู่: 2 ตัว
-            for path in lines[kind]:
-                per[s[kind]] = per.get(s[kind], 0.0) + n2 * P.path_length(path)
-        for path in lines.get("valleys") or []:          # ตะเฆ่ราง
-            n2 = 2 if s.get("dbl_valley") else 1
-            per[s["hip"]] = per.get(s["hip"], 0.0) + n2 * P.path_length(path)
-        for pl in lines["purlin"]:
-            per[s["purlin"]] = per.get(s["purlin"], 0.0) + \
-                P.path_length(pl["path"], pl["closed"])
-        for key, kind in (("wallplate", "plate"), ("tiebeam", "tie"),
-                          ("tiebeam", "rbeam"), ("strut", "strut"),
-                          ("strut", "brace")):    # อะเส ขื่อ คานรับดั้ง ตุ๊กตา ค้ำยัน
-            n2 = 2 if kind == "plate" and s.get("dbl_wallplate") else 1
-            for path in lines.get(kind) or []:
-                per[s[key]] = per.get(s[key], 0.0) + n2 * P.path_length(path)
-        paint_a = 0.0
-        for label, length in per.items():
-            fam, params = B.steel_lookup(label)
-            kgm = P.weight_per_m(fam, params)
-            with_w, pieces = S.steel_pieces(length, roof)
-            kg = pieces * S.STEEL_BAR_LENGTH * kgm
-            bill.add(g, f"โครงหลังคาเหล็ก {label}", kg, "กก.",
-                     mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
-                     basis=f"ยาว {length:.2f} ม. + {S.STEEL_ROOF_WASTE.get(roof, 3.0):g}%"
-                           f" = {with_w:.2f} ม. → {pieces} ท่อน × 6 ม. × "
-                           f"{kgm:.2f} กก./ม.",
-                     ref="หลักเกณฑ์ 4.1 ข้อ 6.3 · ว480 1.11.1")
-            paint_a += pieces * S.STEEL_BAR_LENGTH * _perimeter(fam, params)
-        heads = len(lines.get("heads") or []) if s.get("head_plate", True) and \
-            (lines.get("plate") or lines.get("tie")) else 0
-        if heads:
-            pk, bk = B.head_plate_kg()
-            hp = B.HEAD_PLATE
-            bill.add(g, f"เพลทหัวเสา PL {hp['b'] * 1000:.0f}×{hp['b'] * 1000:.0f}×"
-                        f"{hp['t'] * 1000:.0f} มม.", heads * pk, "กก.",
-                     mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
-                     basis=f"{heads} หัวเสา × {pk:.2f} กก.",
-                     ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
-            bill.add(g, f"J-bolt {hp['n']}-{hp['bolt']} ฝังหัวเสา {hp['embed']:.2f} ม.",
-                     heads * bk, "กก.", mat_key=hp["bolt"],
-                     lab=labour.get("1.10.2", 0.0) / 1000.0, lab_code="1.10.2",
-                     basis=f"{heads} หัวเสา × {hp['n']} เส้น × "
-                           f"{hp['embed'] + hp['hook'] + hp['stick']:.2f} ม. × 0.888 กก./ม.",
-                     ref="ว480 1.10.2 (บาท/ตัน ÷ 1,000)")
-            paint_a += heads * 2 * hp["b"] * hp["b"]
-        bill.add(g, "ทาสีกันสนิมโครงหลังคาเหล็ก", paint_a, "ตร.ม.",
-                 mat_key="สีกันสนิม", lab_code="2.8.3",
-                 basis="เส้นรอบรูปหน้าตัด × ความยาวทุกท่อน",
-                 ref="หลักเกณฑ์ 4.1 ข้อ 6.4 · ว480 2.8.3")
-        eave = sum(P.path_length(p) for p in lines["eave"])
-        barge = sum(P.path_length(p) for p in lines["barge"])
-        if s.get("fascia", True):
-            fk = "เชิงชายไม้สำเร็จรูป 1\"×8\" + ทับเชิงชาย 1\"×6\""
-            bill.add(g, "เชิงชาย + ทับเชิงชาย ไม้สำเร็จรูป (ไม้เทียม)", eave,
-                     "ม.", mat_key=fk, lab_code="2.1.10a",
-                     basis="ความยาวตามแนวชายคาทุกด้าน",
-                     ref="ว480 2.1.10 (เชิงชาย + ทับเชิงชาย)")
-            bill.add(g, "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป (ไม้เทียม)", barge,
-                     "ม.", mat_key=fk, lab_code="2.1.10a",
-                     basis="ความยาวตามแนวลาดหน้าจั่ว",
-                     ref="ว480 2.1.10")
-            if tcode != "R7":
-                bill.add(g, "ปิดนก (P.V.C) สำเร็จรูป", eave, "ม.",
-                         mat_key="ปิดนก P.V.C สำเร็จรูป", lab_code="2.1.10b",
-                         basis="ความยาวตามแนวชายคา", ref="ว480 2.1.10")
-        slope = sum(_area3(p) for p in lines["skin"])
-        waste = S.ROOFING_WASTE.get(roof, 3.0)
-        la, lr, lv = tile["lab"]
-        if la == "2.1.1" and roof == "hip":
-            la = "2.1.1h"
-        if tile["unit"] == "ตร.ม.":
-            bill.add(g, tile["name"], slope, "ตร.ม.", waste=waste,
-                     mat_key=tile["name"], lab_code=la,
-                     basis="พื้นที่ตามแนวลาดเอียง",
-                     ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
-        else:
-            per = CAT.tiles_per_m2(tile, s)
-            ew, el = tile["eff"]
-            bill.add(g, tile["name"], slope * per, "แผ่น", waste=waste,
-                     mat_key=tile["name"],
-                     basis=f"พื้นที่ลาดเอียง {slope:.2f} ตร.ม. × {per:.2f} แผ่น/"
-                           f"ตร.ม. ตามคู่มือผู้ผลิต (ระยะใช้งาน {ew:.2f}×{el:.2f} ม./แผ่น)",
-                     ref=f"หลักเกณฑ์ 4.2 ข้อ 1.1 (เผื่อ {waste:g}%)")
-            bill.add(g, f"ค่าแรงมุง{tile['name']}", slope, "ตร.ม.",
-                     lab_code=la, basis="พื้นที่ตามแนวลาดเอียง",
-                     ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
-        # Special cap pieces where ridges, hips and verges meet (SCG/CPAC).
-        if s.get("caps", True) and tile["unit"] != "ตร.ม.":
-            from core import wanic_roofclip as RCL
-            acc = RCL.accessories(lines)
-            for key in ("gable_end", "verge_end", "hip_end", "two_way",
-                        "three_way", "four_way"):
-                if acc.get(key):
-                    nm = f"{CAT.ACCESSORIES[key]} ({tile['name'].split(' ')[0]})"
-                    bill.add(g, nm, acc[key], "แผ่น", mat_key=nm,
-                             basis="นับจากจุดต่อของสัน ตะเข้ และปั้นลม",
-                             ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (ค่าแรงรวมในงานครอบ)")
-        if s.get("gutters", True):
-            runs = B.gutter_runs(lines, s)
-            glen = sum(math.hypot(b_[0] - a_[0], b_[1] - a_[1]) for a_, b_, _n in runs)
-            if glen > 0.05:
-                bill.add(g, "รางน้ำชายคาไวนิล/สังกะสี 6\" พร้อมตะขอแขวนและข้อต่อ", glen, "ม.",
-                         mat_key="รางน้ำชายคา 6\" (รวมตะขอ/ข้อต่อ)", lab_code="2.1.10c",
-                         basis="ความยาวแนวชายคาที่น้ำไหลลง", ref="ว480 2.1.10")
-                spouts = sum(max(2, 1 + int(math.ceil(math.hypot(b_[0] - a_[0], b_[1] - a_[1])
-                                                     / 10.0))) for a_, b_, _n in runs)
-                spouts = max(len(runs), spouts - len(runs))       # corners are shared
-                h_sp = E["n"] * E["H"] + B.floor_lift(s)
-                bill.add(g, "ท่อลงน้ำ (งวงช้าง) PVC Ø 3\" พร้อมแคลมป์และข้องอ", spouts * h_sp, "ม.",
-                         mat_key="ท่อลงน้ำ PVC 3\" (รวมแคลมป์/ข้องอ)",
-                         basis=f"{spouts} จุด × สูง {h_sp:.2f} ม.", ref="มยผ. 1201")
-        valley = float(lines.get("valley") or 0.0)
-        if valley > 0.05:
-            bill.add(g, "รางน้ำตะเข้สำเร็จรูป (สแตนเลส)", valley, "ม.",
-                     mat_key="รางน้ำตะเข้สำเร็จรูป (สแตนเลส)",
-                     lab_code="2.1.10c", basis="ความยาวแนวตะเข้ราง (หลังคาตัว L/T)",
-                     ref="ว480 2.1.10")
-            cut = {"2.1.3": "2.1.3c", "2.1.7": "2.1.7r"}.get(tile["lab"][0])
-            if cut:
-                bill.add(g, "ตัดกระเบื้องตะเข้ราง", valley, "ม.", lab_code=cut,
-                         basis="ความยาวแนวตะเข้ราง", ref=f"ว480 {cut[:5]}")
-        if s.get("soffit", True):
-            soffit = B.soffit_area(data)
-            if soffit > 0.01:
-                sp_, snote = rprice("5.41", prices)
-                bill.add(g, "ฝ้าชายคาระแนงไม้เทียม โครงคร่าวเหล็กชุบสังกะสี "
-                            "พร้อมมุ้งกันแมลง", soffit, "ตร.ม.", mat=sp_,
-                         lab_code="2.2.1c",
-                         basis="พื้นที่ใต้ชายคา จากหน้าคานถึงเชิงชาย",
-                         ref="หลักเกณฑ์ 4.2 ข้อ 2.1 · สูตรวัสดุ 5.41 · "
-                             "ว480 2.2.1 (ฝ้าตีเว้นร่อง ไม้เทียม)", note=snote)
-        if s.get("caps", True):
-            ridge = sum(P.path_length(p) for p in lines["ridge"])
-            hips = sum(P.path_length(p) for p in lines["hip"])
-            cap_unit = "ม." if tile["unit"] == "ตร.ม." else "แผ่น"
-            for label, length, lc in (("ครอบสัน", ridge, lr),
-                                      ("ครอบตะเข้สัน", hips, lr),
-                                      ("ครอบข้าง/ครอบปั้นลม", barge, lv)):
-                if length <= 0:
-                    continue
-                if cap_unit == "แผ่น":
-                    each = tile["verge"] if lc == lv else tile["cap"]
-                    pieces = length / each
-                    bill.add(g, f"{label} — {tile['cap_name']}", pieces,
-                             "แผ่น", waste=3.0, mat_key=tile["cap_name"],
-                             basis=f"ยาว {length:.2f} ม. × {1 / each:.1f} แผ่น/ม.",
-                             ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (เผื่อ 3%)")
-                else:
-                    bill.add(g, f"{label} — {tile['cap_name']}", length, "ม.",
-                             waste=3.0, mat_key=tile["cap_name"],
-                             basis=f"ยาว {length:.2f} ม.",
-                             ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (เผื่อ 3%)")
-                bill.add(g, f"ค่าแรง{label}", length, "ม.", lab_code=lc,
-                         basis="ความยาวตามแนวสัน/ตะเข้/ปั้นลม",
-                         ref=f"ว480 {lc[:5]}")
+        # มินิมอล ชุด 2 (owner, 8 Dec «หลังคาแยกกัน … ทุกอย่างต้องแยกกันเป็นอิสระ»): each level's frame,
+        # covering, fascia and caps billed on their own lines; the gutters and soffits once
+        full = lines
+        parts = B.split_roof_lines(full, s) if full.get("split") else [("", full)]
+        for i_part, (r_label, lines) in enumerate(parts):
+            bl = _RoofPart(bill, r_label)
+            # a มะนิลา is hipped (its waste and tiling are the hip's)
+            roof = "hip" if s["roof"] == "manila" else "gable" if s["roof"] == "nordic" else s["roof"]
+            tcode, tile = CAT.roof_tile(s)
+            per: dict[str, float] = {}
+            for kind in ("ridge", "hip", "rafter", "post"):
+                n2 = 2 if s.get(f"dbl_{kind}") else 1          # วางคู่: 2 ตัว
+                for path in lines[kind]:
+                    per[s[kind]] = per.get(s[kind], 0.0) + n2 * P.path_length(path)
+            for path in lines.get("valleys") or []:          # ตะเฆ่ราง
+                n2 = 2 if s.get("dbl_valley") else 1
+                per[s["hip"]] = per.get(s["hip"], 0.0) + n2 * P.path_length(path)
+            for pl in lines["purlin"]:
+                per[s["purlin"]] = per.get(s["purlin"], 0.0) + \
+                    P.path_length(pl["path"], pl["closed"])
+            for key, kind in (("wallplate", "plate"), ("tiebeam", "tie"),
+                              ("tiebeam", "rbeam"), ("strut", "strut"),
+                              ("strut", "brace")):    # อะเส ขื่อ คานรับดั้ง ตุ๊กตา ค้ำยัน
+                n2 = 2 if kind == "plate" and s.get("dbl_wallplate") else 1
+                for path in lines.get(kind) or []:
+                    per[s[key]] = per.get(s[key], 0.0) + n2 * P.path_length(path)
+            paint_a = 0.0
+            for label, length in per.items():
+                fam, params = B.steel_lookup(label)
+                kgm = P.weight_per_m(fam, params)
+                with_w, pieces = S.steel_pieces(length, roof)
+                kg = pieces * S.STEEL_BAR_LENGTH * kgm
+                bl.add(g, f"โครงหลังคาเหล็ก {label}", kg, "กก.",
+                         mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                         basis=f"ยาว {length:.2f} ม. + {S.STEEL_ROOF_WASTE.get(roof, 3.0):g}%"
+                               f" = {with_w:.2f} ม. → {pieces} ท่อน × 6 ม. × "
+                               f"{kgm:.2f} กก./ม.",
+                         ref="หลักเกณฑ์ 4.1 ข้อ 6.3 · ว480 1.11.1")
+                paint_a += pieces * S.STEEL_BAR_LENGTH * _perimeter(fam, params)
+            heads = len(lines.get("heads") or []) if s.get("head_plate", True) and \
+                (lines.get("plate") or lines.get("tie")) else 0
+            if heads:
+                pk, bk = B.head_plate_kg()
+                hp = B.HEAD_PLATE
+                bl.add(g, f"เพลทหัวเสา PL {hp['b'] * 1000:.0f}×{hp['b'] * 1000:.0f}×"
+                            f"{hp['t'] * 1000:.0f} มม.", heads * pk, "กก.",
+                         mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
+                         basis=f"{heads} หัวเสา × {pk:.2f} กก.",
+                         ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
+                bl.add(g, f"J-bolt {hp['n']}-{hp['bolt']} ฝังหัวเสา {hp['embed']:.2f} ม.",
+                         heads * bk, "กก.", mat_key=hp["bolt"],
+                         lab=labour.get("1.10.2", 0.0) / 1000.0, lab_code="1.10.2",
+                         basis=f"{heads} หัวเสา × {hp['n']} เส้น × "
+                               f"{hp['embed'] + hp['hook'] + hp['stick']:.2f} ม. × 0.888 กก./ม.",
+                         ref="ว480 1.10.2 (บาท/ตัน ÷ 1,000)")
+                paint_a += heads * 2 * hp["b"] * hp["b"]
+            if s.get("fish_plate", True):
+                nf = sum(2 if len(j) > 5 and j[5] == "apex" else 1 for j in B.fish_joints(lines, s))   # a ridge plate = 2
+                if nf:
+                    lp_, hp_, tp_ = B.FISH_PLATE
+                    bl.add(g, f"เหล็กประกับหางปลา PL {lp_ * 1000:.0f}×{hp_ * 1000:.0f}×{tp_ * 1000:.0f} มม. "
+                                "(ยึดจันทันกับอะเส ตะเฆ่ อกไก่)", nf * B.fish_plate_kg(), "กก.",
+                             mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
+                             basis=f"{nf} จุด × 2 แผ่น × {B.fish_plate_kg() / 2:.2f} กก.",
+                             ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
+                    paint_a += nf * 2 * 2 * lp_ * hp_
+                nc = len(B.post_heads(lines))
+                if nc:
+                    cb, ct = B.POST_CAP
+                    bl.add(g, f"เพลทหัวดั้ง PL {cb * 1000:.0f}×{cb * 1000:.0f}×{ct * 1000:.0f} มม. + เหล็กหางปลา 2 แผ่น",
+                             nc * B.post_cap_kg(), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
+                             basis=f"{nc} หัวดั้ง × {B.post_cap_kg():.2f} กก.",
+                             ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
+                    paint_a += nc * 2 * (cb * cb + 2 * B.FISH_PLATE[0] * B.FISH_PLATE[1])
+            bl.add(g, "ทาสีกันสนิมโครงหลังคาเหล็ก", paint_a, "ตร.ม.",
+                     mat_key="สีกันสนิม", lab_code="2.8.3",
+                     basis="เส้นรอบรูปหน้าตัด × ความยาวทุกท่อน",
+                     ref="หลักเกณฑ์ 4.1 ข้อ 6.4 · ว480 2.8.3")
+            eave = sum(P.path_length(p) for p in lines["eave"])
+            if s.get("roof") == "manila":                  # เชิงชายตีนจั่วมะนิลา (the 3-D boards)
+                eave += sum(math.dist(t[0], t[1]) for t in lines.get("gable") or [] if len(t) >= 3)
+            barge = sum(P.path_length(p) for p in lines["barge"])
+            if s.get("fascia", True):
+                fk = "เชิงชายไม้สำเร็จรูป 1\"×8\" + ทับเชิงชาย 1\"×6\""
+                bl.add(g, "เชิงชาย + ทับเชิงชาย ไม้สำเร็จรูป (ไม้เทียม)", eave,
+                         "ม.", mat_key=fk, lab_code="2.1.10a",
+                         basis="ความยาวตามแนวชายคาทุกด้าน" + (" + ตีนจั่วมะนิลา" if s.get("roof") == "manila" else ""),
+                         ref="ว480 2.1.10 (เชิงชาย + ทับเชิงชาย)")
+                bl.add(g, "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป (ไม้เทียม)", barge,
+                         "ม.", mat_key=fk, lab_code="2.1.10a",
+                         basis="ความยาวตามแนวลาดหน้าจั่ว",
+                         ref="ว480 2.1.10")
+                if tcode != "R7":
+                    bl.add(g, "ปิดนก (P.V.C) สำเร็จรูป", eave, "ม.",
+                             mat_key="ปิดนก P.V.C สำเร็จรูป", lab_code="2.1.10b",
+                             basis="ความยาวตามแนวชายคา", ref="ว480 2.1.10")
+            slope = sum(_area3(p) for p in lines["skin"])
+            waste = S.ROOFING_WASTE.get(roof, 3.0)
+            la, lr, lv = tile["lab"]
+            if la == "2.1.1" and roof == "hip":
+                la = "2.1.1h"
+            if tile["unit"] == "ตร.ม.":
+                bl.add(g, tile["name"], slope, "ตร.ม.", waste=waste,
+                         mat_key=tile["name"], lab_code=la,
+                         basis="พื้นที่ตามแนวลาดเอียง",
+                         ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
+            else:
+                per = CAT.tiles_per_m2(tile, s)
+                ew, el = tile["eff"]
+                bl.add(g, tile["name"], slope * per, "แผ่น", waste=waste,
+                         mat_key=tile["name"],
+                         basis=f"พื้นที่ลาดเอียง {slope:.2f} ตร.ม. × {per:.2f} แผ่น/"
+                               f"ตร.ม. ตามคู่มือผู้ผลิต (ระยะใช้งาน {ew:.2f}×{el:.2f} ม./แผ่น)",
+                         ref=f"หลักเกณฑ์ 4.2 ข้อ 1.1 (เผื่อ {waste:g}%)")
+                bl.add(g, f"ค่าแรงมุง{tile['name']}", slope, "ตร.ม.",
+                         lab_code=la, basis="พื้นที่ตามแนวลาดเอียง",
+                         ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
+            # Special cap pieces where ridges, hips and verges meet (SCG/CPAC).
+            if s.get("caps", True) and tile["unit"] != "ตร.ม.":
+                from core import wanic_roofclip as RCL
+                acc = RCL.accessories(lines)
+                for key in ("gable_end", "verge_end", "hip_end", "two_way",
+                            "three_way", "four_way"):
+                    if acc.get(key):
+                        nm = f"{CAT.ACCESSORIES[key]} ({tile['name'].split(' ')[0]})"
+                        bl.add(g, nm, acc[key], "แผ่น", mat_key=nm,
+                                 basis="นับจากจุดต่อของสัน ตะเข้ และปั้นลม",
+                                 ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (ค่าแรงรวมในงานครอบ)")
+            if i_part == 0 and s.get("gutters", True):
+                runs = B.gutter_runs(full, s)
+                glen = sum(math.hypot(b_[0] - a_[0], b_[1] - a_[1]) for a_, b_, _n in runs)
+                if glen > 0.05:
+                    bill.add(g, "รางน้ำชายคาไวนิล/สังกะสี 6\" พร้อมตะขอแขวนและข้อต่อ", glen, "ม.",
+                             mat_key="รางน้ำชายคา 6\" (รวมตะขอ/ข้อต่อ)", lab_code="2.1.10c",
+                             basis="ความยาวแนวชายคาที่น้ำไหลลง", ref="ว480 2.1.10")
+                    spouts = B.downspout_count(runs)                  # the 3-D's own (joined gutters)
+                    h_sp = E["n"] * E["H"] + B.floor_lift(s)
+                    bill.add(g, "ท่อลงน้ำ (งวงช้าง) PVC Ø 3\" พร้อมแคลมป์และข้องอ", spouts * h_sp, "ม.",
+                             mat_key="ท่อลงน้ำ PVC 3\" (รวมแคลมป์/ข้องอ)",
+                             basis=f"{spouts} จุด × สูง {h_sp:.2f} ม.", ref="มยผ. 1201")
+            valley = float(full.get("valley") or 0.0)
+            if i_part == 0 and valley > 0.05:
+                bill.add(g, "รางน้ำตะเข้สำเร็จรูป (สแตนเลส)", valley, "ม.",
+                         mat_key="รางน้ำตะเข้สำเร็จรูป (สแตนเลส)",
+                         lab_code="2.1.10c", basis="ความยาวแนวตะเข้ราง (หลังคาตัว L/T)",
+                         ref="ว480 2.1.10")
+                cut = {"2.1.3": "2.1.3c", "2.1.7": "2.1.7r"}.get(tile["lab"][0])
+                if cut:
+                    bill.add(g, "ตัดกระเบื้องตะเข้ราง", valley, "ม.", lab_code=cut,
+                             basis="ความยาวแนวตะเข้ราง", ref=f"ว480 {cut[:5]}")
+            if i_part == 0 and full.get("split") and s.get("fascia", True):
+                # มินิมอล ชุด 2: the boards closing the slot between the two roofs (the 3-D's own)
+                closing = sum(float(((g_.ext or {}).get(B.EXT_KEY) or {}).get("len") or 0.0)
+                              for g_ in B.step_closures(full, s))
+                if closing > 0.05:
+                    bill.add(g, "เชิงชาย/ปั้นลม ปิดช่องระหว่างหลังคาสูงกับหลังคาต่ำ ไม้สำเร็จรูป (ไม้เทียม)",
+                             closing, "ม.", mat_key="เชิงชายไม้สำเร็จรูป 1\"×8\" + ทับเชิงชาย 1\"×6\"",
+                             lab_code="2.1.10a", basis="ความยาวแผ่นปิดหน้า ข้าง และหัวหลังคาต่ำ ตามโมเดล",
+                             ref="ว480 2.1.10")
+            if i_part == 0 and s.get("soffit", True):
+                soffit = B.soffit_area(data)
+                if soffit > 0.01:
+                    sp_, snote = rprice("5.41", prices)
+                    bill.add(g, "ฝ้าชายคาระแนงไม้เทียม โครงคร่าวเหล็กชุบสังกะสี "
+                                "พร้อมมุ้งกันแมลง", soffit, "ตร.ม.", mat=sp_,
+                             lab_code="2.2.1c",
+                             basis="พื้นที่ใต้ชายคา จากหน้าคานถึงเชิงชาย",
+                             ref="หลักเกณฑ์ 4.2 ข้อ 2.1 · สูตรวัสดุ 5.41 · "
+                                 "ว480 2.2.1 (ฝ้าตีเว้นร่อง ไม้เทียม)", note=snote)
+            if s.get("caps", True):
+                ridge = sum(P.path_length(p) for p in lines["ridge"])
+                hips = sum(P.path_length(p) for p in lines["hip"])
+                cap_unit = "ม." if tile["unit"] == "ตร.ม." else "แผ่น"
+                for label, length, lc in (("ครอบสัน", ridge, lr),
+                                          ("ครอบตะเข้สัน", hips, lr),
+                                          ("ครอบข้าง/ครอบปั้นลม", barge, lv)):
+                    if length <= 0:
+                        continue
+                    if cap_unit == "แผ่น":
+                        each = tile["verge"] if lc == lv else tile["cap"]
+                        pieces = length / each
+                        bl.add(g, f"{label} — {tile['cap_name']}", pieces,
+                                 "แผ่น", waste=3.0, mat_key=tile["cap_name"],
+                                 basis=f"ยาว {length:.2f} ม. × {1 / each:.1f} แผ่น/ม.",
+                                 ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (เผื่อ 3%)")
+                    else:
+                        bl.add(g, f"{label} — {tile['cap_name']}", length, "ม.",
+                                 waste=3.0, mat_key=tile["cap_name"],
+                                 basis=f"ยาว {length:.2f} ม.",
+                                 ref="หลักเกณฑ์ 4.2 ข้อ 1.2 (เผื่อ 3%)")
+                    bl.add(g, f"ค่าแรง{label}", length, "ม.", lab_code=lc,
+                             basis="ความยาวตามแนวสัน/ตะเข้/ปั้นลม",
+                             ref=f"ว480 {lc[:5]}")
 
+    # รั้วและประตูรั้ว (owner, 27 Nov — studied from the DPT house set): the same lines the 3-D
+    # and the fence sheet use (wanic_fence)
+    from core import wanic_fence as FE
+    fc = FE.fence_of(data)
+    if fc:
+        g = "external"
+        fq = FE.quantities(fc)
+        bill.add(g, "งานขุดดินฐานรากเสารั้ว และคานคอดินรั้ว", fq["dig"], "ลบ.ม.", lab_code="1.3.1c",
+                 basis=f"ฐาน {fq['posts']} ต้น + คานยาว {fq['length']:.2f} ม.", ref="ว480 1.1")
+        concrete(g, "ฐานรากเสารั้ว", fq["conc_foot"], f"{fq['posts']} ฐาน × 0.60×0.60×0.20 ม.")
+        concrete(g, "เสารั้ว", fq["conc_post"], f"{fq['posts']} ต้น × 0.20×0.20 ม.")
+        concrete(g, "คานคอดินรั้ว", fq["conc_beam"], f"ยาวสุทธิ × 0.15×0.30 ม.")
+        formwork(g, "เสา ฐาน คานรั้ว", fq["form"], "ผิวข้างเสา ฐาน และคานรั้ว")
+        side = "ผนังเตี้ยรั้ว (ก่ออิฐครึ่งแผ่น ฉาบ 2 ด้าน)" if fc["kind"] == "steel" else \
+            "ผนังรั้วคอนกรีตบล็อก ฉาบเรียบ 2 ด้าน"
+        bill.add(g, f"รั้ว: {side}", fq["wall"], "ตร.ม.", mat_key=f"รั้ว: {side}",
+                 basis=f"ยาวสุทธิ × สูง {FE.LOW_WALL if fc['kind'] == 'steel' else fc['h']:.2f} ม.",
+                 ref="ว480 งานก่อ-ฉาบ", note="กรอกราคาต่อ ตร.ม. ในฐานข้อมูลราคา")
+        if fc["kind"] == "steel":
+            bill.add(g, "รั้ว: เหล็กกล่อง 1\"×1\" @0.15 ปลายตัด 45° + ราว 2\"×2\" 3.2 มม.", fq["steel_kg"], "กก.",
+                     mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                     basis="ซี่เหล็กตลอดแนวรั้ว + ราวบน-ล่าง", ref="ว480 1.11.1")
+            bill.add(g, "รั้ว: ทาสีกันสนิม + สีน้ำมันเหล็กรั้ว", fq["paint"], "ตร.ม.",
+                     mat_key="รั้ว: ทาสีเหล็ก", basis="ผิวเหล็กโดยประมาณ")
+        bill.add(g, f"ประตูรั้วบานเลื่อน กว้าง {fq['gate_w']:.2f} ม. (เหล็กกล่อง + แผ่นเหล็ก 4 มม. + ล้อ Ø3\" + "
+                    "ราง + กลอน)", 1, "ชุด", mat_key="ประตูรั้วบานเลื่อน",
+                 basis=f"น้ำหนักเหล็กโดยประมาณ {fq['gate_kg']:.0f} กก.", note="กรอกราคาชุดในฐานข้อมูลราคา")
+    # โรงจอดรถแยกจากตัวอาคาร (owner, 8 Dec): the lines the 3-D draws (wanic_carport)
+    from core import wanic_carport as CP
+    cq = CP.quantities(data)
+    if cq:
+        g = "external"
+        tag = f"โรงจอดรถ {cq['cars']} คัน"
+        bill.add(g, f"{tag}: งานขุดดินฐานรากเสา", cq["dig"], "ลบ.ม.", lab_code="1.3.1c",
+                 basis=f"{cq['cols']} ฐาน × 1.00×1.00×0.80 ม.", ref="ว480 1.1")
+        concrete(g, f"{tag}: ฐานรากเสา", cq["conc_foot"], f"{cq['cols']} ฐาน × 0.80×0.80×0.20 ม.")
+        concrete(g, f"{tag}: ตอม่อรับเสาเหล็ก", cq["conc_ped"], f"{cq['cols']} ต้น × 0.25×0.25 ม.")
+        concrete(g, f"{tag}: พื้นวางบนดิน หนา 0.10 ม.", cq["slab"],
+                 f"{cq['W']:.2f} × {cq['D']:.2f} × 0.10 ม.")
+        formwork(g, f"{tag}: ฐานรากและตอม่อ", cq["form"], "ผิวข้างฐานรากและตอม่อ")
+        bill.add(g, f"{tag}: ทรายรองพื้น หนา 0.05 ม.", cq["sand"], "ลบ.ม.", waste=25.0, mat_key="ทรายหยาบ",
+                 basis="ใต้พื้นทั้งแผ่น")
+        bill.add(g, f"{tag}: {CP.layout(data)['frame_text']}", cq["steel_kg"], "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)",
+                 lab_code="1.11.1", basis="เสา + คาน + แป × น้ำหนักต่อเมตร (เผื่อ 5%)", ref="ว480 1.11.1")
+        bill.add(g, f"{tag}: {CP.SHEET_TEXT}", cq["sheet"], "ตร.ม.", waste=5.0,
+                 mat_key=f"{CP.SHEET_TEXT} (วัสดุ)", lab_code="2.1.8", basis="พื้นที่ตามลาด รวมชายคา 0.30 ม.",
+                 ref="ว480 2.1.8")
+        bill.add(g, f"{tag}: {CP.FASCIA_TEXT}", cq["fascia"], "ม.", waste=5.0, mat_key=f"{CP.FASCIA_TEXT} (วัสดุ)",
+                 lab_code="2.1.10a", basis="ความยาวรอบหลังคา", ref="ว480 2.1.10")
+        bill.add(g, f"{tag}: รางน้ำ + ท่อลงน้ำ PVC Ø 3\"", cq["gutter"] + cq["downpipe"], "ม.",
+                 mat_key="รางน้ำชายคา 6\" (รวมตะขอ/ข้อต่อ)", lab_code="2.1.10c",
+                 basis="รางน้ำด้านหลัง + ท่อลง 1 จุด", ref="ว480 2.1.10")
+        bill.add(g, f"{tag}: {CP.SLAT_TEXT}", cq["slats"], "ตร.ม.", waste=10.0, mat_key=f"{CP.SLAT_TEXT} (วัสดุ)",
+                 lab_code="2.2.1", basis="กว้างโรงจอดรถ × สูง 2.10 ม.", ref="ว480 2.2.1")
+        bill.add(g, f"{tag}: {CP.STOP_TEXT}", cq["stops"], "ชิ้น", mat_key=CP.STOP_TEXT,
+                 only="mat", basis="2 ชิ้นต่อคัน", note="ราคาต่อชิ้น รวมติดตั้ง")
+        for size, m_ in (("DB12", cq["db12_m"]), ("RB6", cq["rb6_m"])):
+            w_ = float(S.REBAR_WASTE[size])
+            bill.add(g, f"{tag}: เหล็กเสริม {size} ฐานรากและตอม่อ", m_ * S.REBAR_KG_M[size], "กก.", waste=w_,
+                     mat_key=size, lab=labour.get(S.rebar_labour_key(size), 0.0) / 1000.0,
+                     lab_code=S.rebar_labour_key(size),
+                     basis=f"ยาวรวม {m_:.2f} ม. × {S.REBAR_KG_M[size]} กก./ม.", ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
+        bill.add(g, f"{tag}: {CP.MESH_TEXT} พื้น", cq["mesh"], "ตร.ม.", waste=5.0, mat_key=CP.MESH_TEXT,
+                 only="mat", basis="พื้นที่พื้นทั้งแผ่น", note="ค่าแรงรวมในงานเทคอนกรีตพื้น")
+    # สระว่ายน้ำของพูลวิลล่า (owner, 16 Dec «มีสระว่ายน้ำ มีอุปกรณ์ในสระว่ายน้ำ»): the lines the 3-D draws (wanic_pool)
+    from core import wanic_pool as PL
+    pq = PL.quantities(data)
+    if pq:
+        g = "external"
+        tag = f"{PL.TAG} {pq['W']:.2f}×{pq['D']:.2f} ม. ลึก {pq['depth']:.2f} ม."
+        bill.add(g, f"{tag}: งานขุดดินสระและบ่อเครื่องกรอง", pq["dig"], "ลบ.ม.", lab_code="1.3.1c",
+                 basis="ผิวนอกสระ + 0.50 ม. รอบ × ลึกถึงใต้คอนกรีตหยาบ", ref="ว480 1.1")
+        bill.add(g, f"{tag}: ทรายรองพื้น หนา 0.05 ม.", pq["sand"], "ลบ.ม.", waste=25.0, mat_key="ทรายหยาบ",
+                 basis="ใต้พื้นสระทั้งแผ่น")
+        concrete(g, f"{tag}: คอนกรีตหยาบรองพื้น หนา 0.05 ม.", pq["lean"], "ใต้พื้นสระ เลยขอบ 0.10 ม.")
+        concrete(g, f"{tag}: พื้นสระ คสล. หนา 0.20 ม.", pq["conc_slab"], f"{pq['W'] + 0.4:.2f} × {pq['D'] + 0.4:.2f} × 0.20 ม.")
+        concrete(g, f"{tag}: ผนังสระ คสล. หนา 0.20 ม.", pq["conc_wall"], "ความยาวรอบ × สูงถึงขอบสระ")
+        concrete(g, f"{tag}: ขั้นบันไดลงสระ", pq["conc_steps"], "3 ขั้น กว้าง 1.20 ม.")
+        concrete(g, f"{tag}: บ่อเครื่องกรอง คสล.", pq["conc_pit"], f"ภายใน {PL.PIT[0]:.2f}×{PL.PIT[1]:.2f}×{PL.PIT[2]:.2f} ม.")
+        formwork(g, f"{tag}: ผนังสระและบ่อเครื่องกรอง", pq["form"], "ผิวผนังทั้งสองด้าน")
+        w_ = float(S.REBAR_WASTE["DB12"])
+        bill.add(g, f"{tag}: เหล็กเสริม DB12 @ 0.20 ม. 2 ชั้น พื้นและผนัง", pq["db12_m"] * S.REBAR_KG_M["DB12"], "กก.",
+                 waste=w_, mat_key="DB12", lab=labour.get(S.rebar_labour_key("DB12"), 0.0) / 1000.0,
+                 lab_code=S.rebar_labour_key("DB12"),
+                 basis=f"ยาวรวม {pq['db12_m']:.2f} ม. (รวมระยะทาบ 10%) × {S.REBAR_KG_M['DB12']} กก./ม.",
+                 ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
+        bill.add(g, f"{tag}: {PL.WATERPROOF_TEXT}", pq["waterproof"], "ตร.ม.", waste=5.0, mat_key=PL.WATERPROOF_TEXT,
+                 basis="ผิวภายในสระ พื้น + ผนัง")
+        bill.add(g, f"{tag}: {PL.MOSAIC_TEXT}", pq["mosaic"], "ตร.ม.", waste=8.0, mat_key=PL.MOSAIC_TEXT,
+                 basis="ผิวภายในสระ + ขั้นบันได")
+        bill.add(g, f"{tag}: {PL.COPING_TEXT}", pq["coping"], "ม.", waste=5.0, mat_key=PL.COPING_TEXT,
+                 basis="ความยาวรอบขอบสระ")
+        bill.add(g, f"{tag}: ดินถมบดอัดใต้ลานสระ", pq["deck_fill"], "ลบ.ม.", waste=20.0, mat_key="ดินถม",
+                 basis="พื้นที่ลานสระ × ความสูงจากดินเดิมถึงใต้พื้นลาน (ลานต่ำกว่าพื้นบ้าน 0.15 ม.)")
+        concrete(g, f"{tag}: พื้นลานสระ คสล. หนา 0.10 ม.", pq["deck_conc"], "พื้นที่ลานสระ × 0.10 ม.")
+        bill.add(g, f"{tag}: {PL.DECK_WPC}", pq["deck"], "ตร.ม.", waste=8.0, mat_key=PL.DECK_WPC,
+                 basis="พื้นที่ลานสระ หักขอบสระ")
+        bill.add(g, f"{tag}: ท่อ PVC ชั้น 13.5 Ø 2\" ระบบกรองพร้อมข้อต่อ", pq["pipe"], "ม.", waste=10.0,
+                 mat_key="ท่อ PVC ชั้น 13.5 Ø 2\"", basis="สกิมเมอร์/หัวดูด → บ่อเครื่อง → หัวจ่าย")
+        for desc, key in PL.EQUIP:
+            n_ = pq["equip"].get(key, 0)
+            bill.add(g, f"{tag}: {desc}", n_, "ชุด", mat_key=desc, only="mat",
+                     basis="ตามที่วางในแบบ 3 มิติ", note="ราคาต่อชุด รวมติดตั้ง")
+    # ทางลาดรถขึ้น (owner, 9 Dec «ให้มีสโลบ ทางรถขึ้นไปจอดด้วย»): the wedges the 3-D draws (wanic_carport.ramps)
+    for r_ in CP.ramps(data):
+        own = CP.layout(data) is not None and r_["rise"] == CP.SLAB_T and r_["side"] == "front" \
+            and abs(r_["x0"] - CP.layout(data)["x0"]) < 1e-6
+        tag_ = f"โรงจอดรถ {CP.layout(data)['cars']} คัน: " if own else ""
+        concrete("external", f"{tag_}{CP.RAMP_TEXT}", r_["edge"] * r_["len"] * r_["rise"] / 2,
+                 f"{r_['edge']:.2f} × {r_['len']:.2f} × {r_['rise']:.2f} ม. ÷ 2 (ลาด 1 : {CP.RAMP_RUN:g})")
+    # ทางลาดผู้ใช้รถเข็นของอาคารสาธารณะ (owner 17 Dec, แบบอารยสถาปัตย์ของกรมโยธาฯ): the pieces the 3-D draws
+    from core import wanic_access as AC
+    aq = AC.quantities(data)
+    if aq["area"]:
+        concrete("external", AC.TEXT, aq["conc"], "พื้นหนา 0.10 ม. × กว้าง 1.20 ม. ตามความยาวลาด + ยกขอบ 2 ข้าง + ชานพัก")
+        bill.add("external", "ทรายถมใต้ทางลาดและชานพัก บดอัดแน่น", aq["fill"], "ลบ.ม.", waste=20.0,
+                 mat_key="ทรายถม", basis="ความสูงเฉลี่ยใต้พื้น × พื้นที่", ref="ว480 งานดิน")
+        bill.add("external", "ทางลาดผู้ใช้รถเข็น: ผิวพื้นขัดหยาบกันลื่น", aq["area"], "ตร.ม.",
+                 mat_key="กระเบื้องปูพื้นภายนอก (กันลื่น)", basis="พื้นทางลาด + ชานพัก", note="ราคาต่อ ตร.ม.")
+        w_ = float(S.REBAR_WASTE[AC.BARS])
+        bill.add("external", f"ทางลาดผู้ใช้รถเข็น: เหล็กเสริม {AC.BARS}@{AC.BAR_SP:.2f} ม. สองทาง",
+                 aq["bar_m"] * S.REBAR_KG_M[AC.BARS], "กก.", waste=w_, mat_key=AC.BARS,
+                 lab=labour.get(S.rebar_labour_key(AC.BARS), 0.0) / 1000.0, lab_code=S.rebar_labour_key(AC.BARS),
+                 basis=f"พื้นที่ {aq['area']:.2f} ตร.ม. × 2 ทาง ÷ {AC.BAR_SP:.2f} = {aq['bar_m']:.2f} ม. × "
+                       f"{S.REBAR_KG_M[AC.BARS]} กก./ม.", ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
+        bill.add("external", f"ทางลาดผู้ใช้รถเข็น: {AC.RAIL_TEXT}", aq["rail"], "ม.", waste=5.0,
+                 mat_key="ราวจับ", basis=f"ราวทุกเส้น 2 ข้าง ตามความยาวลาด + ราวจับยื่นปลาย {AC.RAIL_OVER:.2f} ม.",
+                 note="ราคาต่อเมตร รวมขาตั้ง " + str(aq["posts"]) + " ต้น")
+    # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov) — the studs the 3-D and the calculation use
+    studs = B.gable_studs(data)
+    if studs:
+        kg = sum((st_["zt"] - st_["z0"]) * st_["kg_m"] for st_ in studs)
+        bill.add("roof", "เสาเอ็นผนังหน้าจั่ว เหล็กกล่อง " + " / ".join(sorted({st_["name"] for st_ in studs})) +
+                 " เชื่อมเพลทหัวเสา ทาสีกันสนิม",
+                 round(kg * 1.05, 2), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                 basis=f"{len(studs)} ต้น ยาวรวม {sum(st_['zt'] - st_['z0'] for st_ in studs):.2f} ม. "
+                       "× น้ำหนักต่อเมตร (เผื่อ 5%)", ref="ว480 1.11.1")
+    # ห้องหน้าบ้าน (owner, 30 Nov): the entry steps and the railings, the lines the 3-D draws
+    from core import wanic_porch as PO
+    pq = PO.quantities(data)
+    if pq["rooms"]:
+        g = "external"
+        if pq["steps"]:
+            concrete(g, f"บันไดขึ้นหน้าบ้าน ({pq['risers']} ลูกตั้ง)", pq["conc"],
+                     f"ขั้นบันไดตัน กว้าง × ลูกนอน {PO.GOING:.2f} ม. × สูงถึงดิน")
+            formwork(g, "บันไดขึ้นหน้าบ้าน", pq["form"], "ข้างขั้นบันได 2 ด้าน + ลูกตั้ง")
+            bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"]) for pc in PO.bar_pieces(data)])
+            if not pq.get("wood_steps"):                 # a ready-made set: wood-look boards (wanic_minimal)
+              bill.add(g, "บันไดขึ้นหน้าบ้าน: ปูกระเบื้องลูกนอน-ลูกตั้ง", pq["tread_area"], "ตร.ม.",
+                       mat_key="กระเบื้องปูพื้นภายนอก (กันลื่น)", basis="ลูกนอน + ลูกตั้ง ทุกขั้น",
+                       ref="ว480 งานปูกระเบื้อง", note="ราคาต่อ ตร.ม.")
+        if pq["rail"]:
+            bill.add(g, "ราวกันตก/ราวจับหน้าบ้าน เหล็กกล่องดำ สูง 0.90 ม. (ราว 2\"x2\" ซี่ 1\"x1\" @0.12 ม.) "
+                        "พร้อมทาสี", pq["rail"], "ม.", mat_key="ราวกันตกเหล็กกล่อง (ม.)",
+                     basis="ยาวตามขอบที่เปิดโล่ง + ราวจับบันได 2 ข้าง", ref="ว480 1.11.1",
+                     note="ราคาต่อเมตร รวมติดตั้ง")
     # Formwork labour tier by the project's total formwork area.
     tier = "1.8.1a" if form_total[0] >= 5000 else "1.8.1b"
     for ln in bill.lines:
@@ -987,6 +1600,16 @@ def compute(data) -> dict:
                 ln["note"] = (ln["note"] + " · " if ln["note"] else "") + note
                 if not prices.get(k):
                     unpriced.add(k)
+        lsrc = (data or {}).get("labour_src") or {}
+        if (data or {}).get("obec"):
+            for ln in bill.lines:
+                it = lsrc.get(ln["lab_code"])
+                if it and ln["lab"]:
+                    ln["note"] = (ln["note"] + " · " if ln["note"] else "") + \
+                        f"ไม่มีในบัญชี ว480 — ใช้ค่าแรง สพฐ. ({it})"
+            notes.append("งานของ สพฐ.: ค่าแรงใช้บัญชี ว480 กรมบัญชีกลางก่อน ราคาวัสดุใช้"
+                         f"พาณิชย์จังหวัด{province}ก่อน — ที่ไม่มีจึงใช้บัญชี สพฐ. "
+                         "(หมายเหตุบอกรหัสในบัญชี แก้ไขได้)")
         if unpriced:
             notes.append(f"ไม่พบราคาที่จังหวัด{province}ประกาศ {len(unpriced)} "
                          "รายการ — ให้สืบราคาตามท้องตลาด ณ จังหวัดนี้ แล้วกรอกใน"
@@ -1004,6 +1627,19 @@ def compute(data) -> dict:
     def _mep_add(group, desc, qty, unit, **kw):
         return bill.add(group, desc, qty, unit, **kw)
     MEP.bill(data, E, _mep_add, labour)
+    # วัตถุที่คัดลอกในโมเดล (owner, 27 Nov): more material and price, as built anew
+    from core import wanic_copies as CP
+    CP.copy_lines((data or {}).get("copies") or [], list(bill.lines), bill.add)
+    if form_total[0]:
+        # วัสดุในไม้แบบ (owner, 3 Dec «คิดไม้คร่าว ตะปู ฯลฯ ตามหลักเกณฑ์ราคากลาง»): what the m² of formwork above
+        # holds by ข้อ 3.1.1 — shown for checking, priced in those lines already (not counted twice)
+        A_ = form_total[0]
+        for k, q_, u in S.FORMWORK_RECIPE:
+            bill.add("slab" if any(ln["group"] == "slab" for ln in bill.lines) else "beam",
+                     f"วัสดุไม้แบบ (ปริมาณในไม้แบบรวม {A_:,.2f} ตร.ม.) — {k}", A_ * q_, u,
+                     basis=f"{A_:,.2f} ตร.ม. × {q_:g} {u}/ตร.ม.", only="none",
+                     ref="หลักเกณฑ์ราคากลาง 2569 เล่ม 2 ข้อ 3.1.1 A(0.133)+B(0.774)+C(0.25)",
+                     note="รวมอยู่ในราคาไม้แบบต่อ ตร.ม. แล้ว — แสดงปริมาณเพื่อตรวจสอบ ไม่คิดราคาซ้ำ")
     from core import wanic_categories as CG
     for ln in bill.lines:
         ln["cat"] = CG.line_category(ln["group"], ln["desc"])
@@ -1023,6 +1659,36 @@ def compute(data) -> dict:
         if ln is not None:
             ln["cat"] = cat
             ln["extra_id"] = it.get("id", "")
+    # เฟอร์นิเจอร์และเครื่องใช้ในโมเดล → หมวด 16 ครุภัณฑ์: no Factor F, VAT 7 %, labour ≤ 30 % of
+    # the material (the owner — editable in the options)
+    if o.get("furniture", True):
+        from core import wanic_catalog as CATF
+        pct = min(max(float(o.get("furn_lab_pct", FURN_LAB_MAX) or 0.0), 0.0), FURN_LAB_MAX)
+        counts: dict = {}
+        for e in E["fixtures"]:
+            t = (e.get("fx") or {}).get("type")
+            if t in CATF.FURNITURE and t not in ("WZ",):
+                counts[t] = counts.get(t, 0) + 1
+        for t, n_ in sorted(counts.items(), key=lambda kv: CATF.DECOR[kv[0]][0]):
+            name = CATF.DECOR[t][0]
+            key = FURN_KEY + name
+            need.setdefault(key, "ชุด")                   # listed in the price table to be typed in
+            mp = 0.0 if zero else float(prices.get(key) or 0.0)
+            ln = bill.add("extra", f"ครุภัณฑ์: {name}", n_, "ชุด", mat=mp, mat_key=key,
+                          lab=round(mp * pct / 100.0, 2),
+                          basis=f"เฟอร์นิเจอร์ในโมเดล {n_} ชุด · ค่าแรงติดตั้ง/ขนส่ง {pct:g} % ของค่าวัสดุ",
+                          ref="หมวด 16 ครุภัณฑ์ — ไม่คูณ Factor F · บวกภาษีมูลค่าเพิ่ม 7 %",
+                          note="กรอกราคาในแท็บฐานข้อมูลราคา (ชื่อ «" + key + "»)")
+            if ln is not None:
+                ln["cat"] = 16
+                ln["furniture"] = t
+    if view is not None:                                  # BOQ ตามโมเดล: only what is in it and shown
+        bill.lines[:] = [ln for ln in bill.lines if line_shown(ln, view)]
+    # BOQ แยกรายอาคาร (owner, 8 Dec «แยก BOQ ออกแต่ละอาคาร»): the car port on its own, the buildings without it
+    scope = (data or {}).get("_scope")
+    if scope in ("carport", "main"):
+        from core import wanic_carport as CP_
+        bill.lines[:] = [ln for ln in bill.lines if (CP_.TAG in ln["desc"]) == (scope == "carport")]
     groups = []
     if o.get("boq_by", "cat15") == "cat15":
         # the 15 หมวดงาน (งานเตรียมพื้นที่ … งานอื่นๆ)
@@ -1046,19 +1712,43 @@ def compute(data) -> dict:
     if form_total[0]:
         for k, _q, u in S.FORMWORK_RECIPE:
             need.setdefault(k, u)
+    # แบบนำเข้าไม่สมบูรณ์ (owner, 3 Dec): what the program added says so on its lines and in the notes
+    from core import wanic_import_fill as IF
+    IF.boq_notes(data, bill.lines, notes)
     return {"lines": bill.lines, "groups": groups, "need": need,
             "totals": _totals(bill.lines), "rebar": rebar, "notes": notes,
             "province": province, "price_month": month,
             "price_ref": price_ref(province, month),
-            "footer": footer("WANIC ออกแบบอาคาร")}
+            "footer": footer("WANIC ออกแบบอาคาร"),
+            "zero": zero, "missing": sum(1 for ln in bill.lines if ln.get("missing"))}
+
+
+#: ชื่อยี่ห้อในชื่อสินค้าของบัญชีราคา (owner 16 Dec «ลบชื่อยี่ห้อ» · «ไม่ต้องโฆษณาปูน»): «ตรา…» and the brand
+#: words the lists carry — the price is still matched on the full title, only the note leaves them out
+BRAND_WORDS = ("ซีแพคโมเนีย", "ซีแพค", "CPAC", "SCG", "เอสซีจี")
+
+
+def strip_brand(text: str) -> str:
+    import re
+    t = re.sub(r"(^|\s)ตรา\s*\S+", " ", str(text or ""))       # «ตราช้าง» — not «อัตรา»
+    for w in BRAND_WORDS:
+        t = re.sub(r"\s*" + re.escape(w), "", t, flags=re.I)
+    return re.sub(r"\s{2,}", " ", t).strip()
 
 
 def market_note(province: str, src, price: float, where: str = "",
                 item: str = "") -> str:
     """The หมายเหตุ of a line's material price: the commerce office's item
-    it came from, or that the province does not announce one."""
+    it came from (without its brand), or that the province does not announce one."""
+    item = strip_brand(item)
     if src == "พาณิชย์" and price:
         return f"ราคาพาณิชย์จ.{province}: {item}" if item else ""
+    if src == "ข้างเคียง" and price:
+        return (f"ไม่พบราคาที่จังหวัด{province}ประกาศ — ใช้ราคาพาณิชย์จังหวัดข้างเคียง"
+                + (f" ({item})" if item else ""))
+    if src == "สพฐ." and price:
+        return (f"ไม่พบราคาที่จังหวัด{province}ประกาศ — ใช้ราคาวัสดุ สพฐ."
+                + (f" ({item})" if item else ""))
     if src == "ตัวอย่าง" and price:
         return "ราคาตัวอย่าง — ไม่ใช่ราคาที่จังหวัดประกาศ"
     if not price:
@@ -1159,6 +1849,8 @@ def to_rates(result) -> list[dict]:
                 note = f"เผื่อ {ln['waste']:g}% · " + note
             if ln["note"]:
                 note += " · " + ln["note"]
+            if ln.get("missing") and "ยังไม่มีราคา" not in note:
+                note = "⚠ ยังไม่มีราคา · " + note           # exported before priced (owner 20 Dec): marked
             cat = ln.get("cat")
             section = ("equip" if cat == 16 else "supply" if cat == 18 else
                        "durable" if cat == 19 else "work")
@@ -1170,24 +1862,135 @@ def to_rates(result) -> list[dict]:
     return out
 
 
-def csv_text(result) -> str:
+#: where a material price came from (``data["price_src"]``), in the words of the status
+SOURCE_TH = {"พาณิชย์": "พาณิชย์จังหวัดที่ก่อสร้าง", "ข้างเคียง": "พาณิชย์จังหวัดข้างเคียง",
+             "ส่วนกลาง": "ราคาส่วนกลาง (กรุงเทพมหานคร)", "สพฐ.": "บัญชีราคา สพฐ.",
+             "ท้องตลาด": "สืบราคาท้องตลาด/กรอกเอง", "กรอกเอง": "สืบราคาท้องตลาด/กรอกเอง",
+             "ตัวอย่าง": "ราคาตัวอย่าง (ไม่ใช่ราคาจริง)",
+             "อ้างอิง": "ราคาอ้างอิงท้องตลาด (พาณิชย์ไม่มีรายการนี้ — แก้เป็นราคาสืบจริงได้)"}
+
+
+def price_status(data, result) -> dict:
+    """การหาราคาวัสดุตอนนี้ (owner, 27 Nov — «หลังจากนำข้อมูลเข้ามาทั้ง 2 กรณีแล้ว ยังมีอีกกี่รายการ
+    ที่ยังไม่ได้บันทึก»): of the materials the bill needs, how many are priced and from where
+    (the province, which neighbouring provinces, central, typed in) and how many are still
+    missing — as kinds of material and as BOQ lines (one line may need several materials,
+    one material may be in several lines)."""
+    data = data or {}
+    prices = prices_of(data)
+    src = data.get("price_src") or {}
+    item = data.get("price_item") or {}
+    need = list((result or {}).get("need") or {})
+    by: dict = {}
+    neighbours: dict = {}
+    missing = []
+    for k in need:
+        if not float(prices.get(k) or 0) > 0:
+            missing.append(k)
+            continue
+        th = SOURCE_TH.get(src.get(k) or ("อ้างอิง" if k in S.MARKET_REF and k not in (data.get("prices") or {})
+                                         else None), "สืบราคาท้องตลาด/กรอกเอง")
+        by[th] = by.get(th, 0) + 1
+        if src.get(k) == "ข้างเคียง":
+            nb = str(item.get(k, "")).split(":", 1)[0].replace("จ.", "").strip() or "ไม่ระบุ"
+            neighbours[nb] = neighbours.get(nb, 0) + 1
+    lines = missing_lines(result)
+    return {"province": str(data.get("province") or ""), "need": len(need), "priced": len(need) - len(missing),
+            "by": by, "neighbours": neighbours, "missing": missing, "lines": len((result or {}).get("lines") or []),
+            "missing_lines": len(lines), "missing_line_names": [ln["desc"] for ln in lines]}
+
+
+def status_rows(st: dict) -> list:
+    """The status as rows (for the CSV and the window)."""
+    rows = [["สถานะการหาราคาวัสดุ (ณ วันที่บันทึก)"],
+            ["จังหวัดที่ก่อสร้าง", st["province"] or "ยังไม่ได้เลือก"],
+            ["วัสดุที่ต้องมีราคา (ชนิด)", st["need"]],
+            ["มีราคาแล้ว (ชนิด)", st["priced"]]]
+    for th, n in sorted(st["by"].items(), key=lambda t: -t[1]):
+        rows.append(["  — " + th, n])
+    for nb, n in sorted(st["neighbours"].items(), key=lambda t: -t[1]):
+        rows.append(["      จังหวัด" + nb, n])
+    rows += [["ยังไม่มีราคา (ชนิด)", len(st["missing"])],
+             ["บรรทัด BOQ ทั้งหมด", st["lines"]],
+             ["บรรทัด BOQ ที่ยังไม่มีราคา (แถวสีส้ม)", st["missing_lines"]],
+             ["หมายเหตุ", "วัสดุ 1 ชนิดอาจอยู่หลายบรรทัด และ 1 บรรทัดอาจใช้วัสดุหลายชนิด — "
+                          "ตัวเลขชนิดกับบรรทัดจึงไม่เท่ากัน · บรรทัดจะหายจากสีส้มเมื่อวัสดุทุกชนิดของบรรทัดนั้นมีราคา"]]
+    if st["missing"]:
+        rows.append(["วัสดุที่ยังไม่มีราคา", " · ".join(st["missing"])])
+    return rows
+
+
+def csv_text(result, status: dict | None = None) -> str:
     import csv
     import io
     buf = io.StringIO()
     w = csv.writer(buf)
+    if status is not None:
+        for r in status_rows(status):
+            w.writerow(r)
+        w.writerow([])
     w.writerow(["หมวด", "ลำดับ", "รายการ", "ปริมาณสุทธิ", "เผื่อ %",
                 "ปริมาณ", "หน่วย", "ค่าวัสดุ/หน่วย", "ค่าวัสดุ",
-                "ค่าแรง/หน่วย", "ค่าแรง", "รวม", "ที่มา", "การคำนวณ"])
+                "ค่าแรง/หน่วย", "ค่าแรง", "รวม", "ที่มา", "การคำนวณ", "หมายเหตุ", "สถานะราคา"])
     for gi, (_k, th, rows) in enumerate(result["groups"], 1):
         for li, ln in enumerate(rows, 1):
             w.writerow([th, f"{gi}.{li}", ln["desc"], f"{ln['net']:.4f}",
                         f"{ln['waste']:g}", f"{ln['qty']:.2f}", ln["unit"],
                         f"{ln['mat']:.2f}", f"{ln['mat_total']:.2f}",
                         f"{ln['lab']:.2f}", f"{ln['lab_total']:.2f}",
-                        f"{ln['total']:.2f}", ln["ref"], ln["basis"]])
+                        f"{ln['total']:.2f}", ln["ref"], ln["basis"], ln.get("note", ""),
+                        ("ยังไม่มี" + "และ".join(ln["missing"])) if ln.get("missing") else "มีราคาแล้ว"])
     t = result["totals"]
     w.writerow(["", "", "รวมค่างานต้นทุน", "", "", "", "", "",
                 f"{t['mat']:.2f}", "", f"{t['lab']:.2f}", f"{t['total']:.2f}",
                 "", ""])
     w.writerow([result.get("footer", footer())])
     return buf.getvalue()
+
+
+def parts_summary(results) -> list:
+    """ใบสรุปรายอาคาร: [(label, material, labour, cost, Factor F, with F)] of every building, then the sum
+    (owner, 8 Dec «แยก BOQ ออกแต่ละอาคาร»: one page that adds them up)."""
+    rows = []
+    for lab, res_ in results:
+        t = (res_ or {}).get("totals") or _totals([])
+        rows.append((lab, t["mat"], t["lab"], t["total"], t["F"], t["with_f"]))
+    if rows:
+        rows.append(("รวมทุกอาคาร", *(round(sum(r[i] for r in rows), 2) for i in (1, 2, 3)), None,
+                     round(sum(r[5] for r in rows), 2)))
+    return rows
+
+
+SUMMARY_HEAD = ("อาคาร", "ค่าวัสดุ (บาท)", "ค่าแรง (บาท)", "ค่างานต้นทุน (บาท)", "Factor F", "ราคารวม Factor F (บาท)")
+
+
+def parts_summary_csv(rows, title: str = "") -> str:
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([f"สรุปราคาค่าก่อสร้างแยกรายอาคาร {title}".strip()])
+    w.writerow(SUMMARY_HEAD)
+    for r in rows:
+        w.writerow([r[0]] + [("" if v is None else f"{v:.4f}" if i == 3 else f"{v:.2f}")
+                             for i, v in enumerate(r[1:], 0)])
+    return buf.getvalue()
+
+
+def boq_parts(data) -> list:
+    """BOQ แยกรายอาคาร (owner, 8 Dec): ``[(label, data)]`` — every separate building of the plan (without the
+    car port), then the car port when there is one; one entry = the job is one building."""
+    import copy as _copy
+    from core import wanic_carport as CP
+    n = len(B.buildings(data))
+    out = []
+    for k in range(max(n, 1)):
+        d = B.building_data(data, k) if n > 1 else _copy.deepcopy(data)
+        d["_scope"] = "main"
+        out.append((f"อาคาร {k + 1}" if n > 1 else "อาคารหลัก", d))
+    if CP.layout(data) is not None:
+        d = _copy.deepcopy(data)
+        d["_scope"] = "carport"
+        d["extra_items"], d["copies"] = [], []
+        out.append(("โรงจอดรถ", d))
+    return out

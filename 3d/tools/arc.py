@@ -82,6 +82,29 @@ def _circumcenter2(a, b, c):
     return (ux, uy)
 
 
+def _lines_meet(a0, a1, b0, b1, tol: float = 1e-6):
+    """Where the line through ``a0``–``a1`` meets the one through
+    ``b0``–``b1``, or ``None`` when they are parallel or don't meet (skew,
+    farther apart than ``tol`` relative to their size)."""
+    u = a1 - a0
+    w = b1 - b0
+    r = a0 - b0
+    uu = QVector3D.dotProduct(u, u)
+    ww = QVector3D.dotProduct(w, w)
+    uw = QVector3D.dotProduct(u, w)
+    den = uu * ww - uw * uw
+    if uu < 1e-18 or ww < 1e-18 or abs(den) <= 1e-12 * uu * ww:
+        return None
+    s = (uw * QVector3D.dotProduct(w, r) - ww * QVector3D.dotProduct(u, r)) / den
+    t = (uu * QVector3D.dotProduct(w, r) - uw * QVector3D.dotProduct(u, r)) / den
+    p = a0 + u * s
+    q = b0 + w * t
+    size = max(math.sqrt(uu), math.sqrt(ww), 1.0)
+    if (p - q).length() > tol * size:
+        return None
+    return (p + q) * 0.5
+
+
 def _wrap(a: float) -> float:
     while a <= -math.pi:
         a += 2.0 * math.pi
@@ -134,12 +157,9 @@ def commit_arc(viewport, pts: list[QVector3D], close_to=None, trim=None):
         after.append(DeleteEdgesCommand([_Seg(QVector3D(a), QVector3D(b))
                                          for a, b in trim]))
     from tools.circle import busy_plane, flat_drawing
-    if flat_drawing(viewport.scene, pts):
-        cmd = build_add_edges(
-            viewport.scene, segments, detect_faces=False,
-            extra=[TagCurveCommand(list(pts), closed=False),
-                   RebuildPlanarFacesCommand()] + after)
-    elif (plane := busy_plane(viewport.scene, pts)) is not None:
+    # A flat drawing takes the scoped path too: the full rebuild it used to
+    # take refilled every hole on the plane (#1702).
+    if (plane := busy_plane(viewport.scene, pts)) is not None:
         from core.history import RebuildPlaneFacesCommand
         cmd = build_add_edges(
             viewport.scene, segments, detect_faces=True,
@@ -404,9 +424,62 @@ class ArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
                     continue
                 if best is None or dist < best[0]:
                     best = (dist, V.position, P2, B)
+        # A corner an arc has already rounded (#1354): measured from where
+        # its two edges' lines meet, the corner as it was drawn.
+        for X, B, near_end, far_end in self._rounded_corners(viewport, edge):
+            d = (P1 - X).length()
+            span = (far_end - X).length()
+            if span < 1e-9 or d < (near_end - X).length() - 1e-6 or d > span + 1e-6:
+                continue
+            P2 = X + (far_end - X) * (d / span)
+            dist = self._pixel_distance(viewport, screen, cursor, P2)
+            if dist is None or dist > self.FILLET_PX:
+                continue
+            if best is None or dist < best[0]:
+                best = (dist, X, P2, B)
         if best is None:
             return None
         return QVector3D(best[1]), QVector3D(best[2]), best[3]
+
+    @staticmethod
+    def _rounded_corners(viewport, edge):
+        """``(X, B, near, far)`` for each corner of ``edge`` that an arc
+        already rounds: a curve leaves an end of ``edge`` and meets a
+        straight edge ``B`` at its other end. ``X`` is where the lines of
+        ``edge`` and ``B`` meet, the corner before it was rounded, and
+        ``near``/``far`` are ``B``'s ends closest to and farthest from it."""
+        mesh = getattr(getattr(viewport, "scene", None), "mesh", None)
+        if mesh is None:
+            return
+        for V in (edge.v0, edge.v1):
+            for C in V.edges:
+                if C is edge or getattr(C, "curve", None) is None:
+                    continue
+                chain = mesh.curve_edges(C)
+                seen: dict = {}
+                for c in chain:
+                    for vv in (c.v0, c.v1):
+                        seen[id(vv)] = (vv, seen.get(id(vv), (vv, 0))[1] + 1)
+                for V2, count in seen.values():
+                    if count != 1 or V2 is V:
+                        continue                   # not the curve's other end
+                    for B in V2.edges:
+                        if (B in chain or getattr(B, "curve", None) is not None
+                                or getattr(B, "soft", False)):
+                            continue
+                        far = B.other(V2).position
+                        X = _lines_meet(V.position, edge.other(V).position,
+                                        V2.position, far)
+                        if X is None:
+                            continue
+                        # The corner lies past the curve's ends, on the
+                        # lines' continuations away from the edges.
+                        out_a = V.position - edge.other(V).position
+                        out_b = V2.position - far
+                        if (QVector3D.dotProduct(X - V.position, out_a) < -1e-9
+                                or QVector3D.dotProduct(X - V2.position, out_b) < -1e-9):
+                            continue
+                        yield X, B, QVector3D(V2.position), QVector3D(far)
 
     def _pixel_distance(self, viewport, screen, cursor, P):
         """Cursor→``P`` distance in screen pixels (a world fallback, scaled
@@ -518,8 +591,9 @@ class ArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
         if callable(placements):
             for g in placements():
                 gm = getattr(g, "mesh", None)
-                if gm is not None and gm.edges and not getattr(g, "billboard", False):
+                if gm is not None and not getattr(g, "billboard", False):
                     spaces.append((gm, getattr(g, "xform", None)))
+        from core.dimension import _may_hold
         for gm, xf in spaces:
             inv = None
             if xf is not None:
@@ -527,6 +601,11 @@ class ArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
                 if not ok:
                     continue
             P = inv.map(self.start_point) if inv is not None else self.start_point
+            # A group's mesh not built yet (a model just opened) is asked
+            # from its stored points first: touching its edges built every
+            # mesh of the model at the first arc (1.7 s on the plaza).
+            if not _may_hold(gm, P, 1e-6) or not gm.edges:
+                continue
             t = self._tangent_in_mesh(gm, P)
             if t is None:
                 continue
@@ -642,11 +721,17 @@ class ArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
         d = radius / math.tan(theta / 2.0)
         edge_a = self._start_edge[0] if self._start_edge else None
         edge_b = self._fillet_edge_b
-        reach = []
+        # How far from the corner each edge reaches, and where it starts: at
+        # the corner itself, or past the arc of a corner already rounded.
+        reach, start = [], []
         for e in (edge_a, edge_b):
             if e is None:
                 continue
-            reach.append((e.v0.position - e.v1.position).length())
+            ends = sorted(((e.v0.position - V).length(), (e.v1.position - V).length()))
+            start.append(ends[0])
+            reach.append(ends[1])
+        if start and d < max(start) - 1e-6:
+            return False                       # inside the arc already there
         if reach and d > min(reach) + 1e-6:
             viewport.flash_status(tr(
                 "Radius {r} needs {d} of edge on each side of the "
@@ -1034,7 +1119,7 @@ class CenterArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
         if self.start_point is None:
             return self._set_segments(viewport, value)
         if self.arm_point is None:
-            return False
+            return self._set_radius(viewport, float(value))
         sign = -1.0
         if self.hover_point is not None:
             sweep = self._sweep_to(self.hover_point)
@@ -1042,6 +1127,29 @@ class CenterArcTool(SegmentCount, AxisMagnet, PlaneLock, Tool):
         pts = self._points(sign * abs(value))
         if len(pts) >= 2:
             self._commit(viewport, pts)
+        return True
+
+    def _set_radius(self, viewport, radius: float) -> bool:
+        """A length typed once the centre is down is the RADIUS (the VCB
+        reads «Radius»): the arm goes that far along the cursor's direction
+        on the drawing plane — the first axis of the plane when the cursor
+        sits on the centre or is not over the view — and the tool asks for
+        the angle next, as after the arm's click (#1857)."""
+        if radius <= 0.0:
+            return False
+        if self.hover_point is not None:
+            self.adopt_snapped_plane()   # as the arm's click does
+        u, v = self._axes()
+        x = y = 0.0
+        if self.hover_point is not None:
+            d = self.hover_point - self.start_point
+            x, y = QVector3D.dotProduct(d, u), QVector3D.dotProduct(d, v)
+        if math.hypot(x, y) < 1e-9:
+            x, y = 1.0, 0.0
+        ang = math.atan2(y, x)
+        self.arm_point = (self.start_point
+                          + (u * math.cos(ang) + v * math.sin(ang)) * radius)
+        viewport.update()
         return True
 
     def on_cancel(self, viewport) -> None:

@@ -50,27 +50,31 @@ DEFAULT_SETTINGS = {
     "footing_w": 1.0, "footing_t": 0.3, "footing_depth": 1.5,
     # ระดับพื้นชั้น 1 สูงจากดินเดิม (ม.): ใต้คานคอดินเหลือช่องเดินท่อประปา
     # และท่อน้ำทิ้ง (ใต้ถุน) — ท่อไม่ฝังในคาน
-    "floor_lift": 0.60,
+    "floor_lift": 0.60, "grid_3d": True,
     "stump": 0.2, "col": 0.2,
     "gb_b": 0.2, "gb_h": 0.4, "b_b": 0.2, "b_h": 0.4,
     "rb_b": 0.2, "rb_h": 0.4, "slab_t": 0.10,
     "walls": True, "wall_t": 0.10,
     # ผนังภายใน: False = only the outer walls (an open hall / warehouse)
     "inner_walls": True,
-    "roof": "hip", "pitch": 30.0, "overhang": 0.6,
+    "roof": "hip", "pitch": 30.0, "overhang": 0.6, "carport_gap": 4.5,
     "rafter_sp": 1.0, "purlin_sp": 0.32,
+    # แผงโซลาร์เซลล์บนหลังคา (คู่มือ 21 ขั้น ขั้นที่ 5: รวมเป็น Dead Load ของแป) กก./ตร.ม. ของหลังคา
+    "solar_kg": 0.0,
     "ridge": "C 150×65×20×3.2", "hip": "C 150×65×20×3.2",
     "rafter": "C 150×65×20×3.2", "purlin": "C 75×45×15×2.3",
     "post": "C 100×50×20×2.3", "skin": True, "roof_mode": "plan",
     "door_w": 0.9, "door_h": 2.0, "win_w": 1.2, "win_h": 1.1,
     "users": 0,
     "win_sill": 0.9, "stair_w": 0.0, "riser_max": 0.18, "going": 0.25,
-    "stair_t": 0.15, "fascia": True, "fascia_h": 0.20, "fascia_t": 0.025,
+    "stair_t": 0.12, "fascia": True, "fascia_h": 0.20, "fascia_t": 0.025,
     "gutters": True,
     "band": 0.10, "tile": "R1", "tiles_m2": 0.0, "caps": True,
     "tile_color": "ตามวัสดุ", "tiles_3d": True,
     # wet rooms sit lower than the floor they open onto (water stays in)
     "wet_drop": 0.05,
+    "slab_system": "cast",            # ระบบพื้น: cast in place / precast planks (owner, 1 Dec)
+    "slab_bentup": "0",               # เหล็กคอม้า: "1" cranked bottom bars over the beams (owner's list)
     # eave soffit (ฝ้าชายคา): planks on a galvanised steel frame
     "soffit": True, "soffit_sp": 0.60,
     # walls (มยผ. 1301/1302, วสท.): masonry by สูตรวัสดุ หมวด 6, plaster
@@ -78,6 +82,7 @@ DEFAULT_SETTINGS = {
     # of the columns, interior walls on the grid line
     "ext_wall": "6.1", "int_wall": "6.1", "plaster_t": 0.015,
     "ext_plaster_t": 0.015, "plaster_3d": True, "wall_flush": True,
+    "edge_bead": "steel", "edge_mortar": "site",          # จับเซี้ยม (owner, 16 Dec)
     # layers: every generated part on a layer of its own name ("name"),
     # one per type and size ("type"), per type and floor ("floor") or per
     # work category ("category"); "" leaves them on the default layer
@@ -99,7 +104,9 @@ DEFAULT_SETTINGS = {
     # under every king post (ดั้ง)
     # the spacings set on the panel are the most allowed: a span that does
     # not divide is shared out evenly a little closer (1.00 → 0.98 …)
-    "purlin_auto": False, "rafter_auto": False, "purlin_face": "ridge",
+    "purlin_auto": False, "rafter_auto": False, "purlin_face": "ridge", "shed_drain": "back",
+    # รั้วและประตูรั้วรอบที่ดิน (owner, 27 Nov — DPT house set A-24…A-26): none / steel / block
+    "fence": "none", "fence_h": 2.0, "gate_w": 4.0, "fence_sp": 3.0,
     "wall_plate": True, "wallplate": "C 150×65×20×3.2",
     "tie_beams": True, "tiebeam": "C 150×65×20×3.2",
     # column-head plate (เพลทหัวเสา) for the wall plate / tie beams:
@@ -111,6 +118,9 @@ DEFAULT_SETTINGS = {
     # วางเดี่ยว / วางคู่ (two C back to back) for อกไก่ ตะเฆ่สัน ตะเฆ่ราง ดั้ง อะเส
     "dbl_ridge": False, "dbl_hip": False, "dbl_valley": False, "dbl_post": False,
     "dbl_wallplate": False,
+    # ปิดหน้าจั่วด้วยแผ่น (owner, 2 Dec): a waterproof board on a steel frame closes each gable at the barge
+    # line, front and back — then no brick infill up to the rafters
+    "gable_clad": True,
     # outside: the walkway (ทางเท้า) from the outer face, the drain ring
     # (ท่อระบายน้ำ) this far out from the building
     "walk_w": 1.0, "drain_off": 1.5,
@@ -127,6 +137,163 @@ def head_plate_kg() -> tuple:
     plate = hp["b"] * hp["b"] * hp["t"] * 7850.0
     bolt = hp["n"] * (hp["embed"] + hp["hook"] + hp["stick"]) * 0.888
     return plate, bolt
+
+
+#: เหล็กประกับหางปลา (the owner): flat steel plates welded both sides of a
+#: rafter where it meets the wall plate, the hip or the ridge — it touches,
+#: the plates hold it. Length along the rafter, height, thickness (m).
+FISH_PLATE = (0.15, 0.12, 0.006)
+
+
+def fish_joints(lines, s) -> list:
+    """Where the fish plates go: [(x, y, z_mid, (ux, uy), side_half)] —
+    every rafter over the wall plate, and every rafter end on a hip or the
+    ridge (the plates just short of the hip / ridge face)."""
+    out = []
+    bw = _profile_width(s["rafter"])
+    depth = lift_of(s)
+    creases = [(a, b) for a, b in lines.get("hip") or []] + [(a, b) for a, b in lines.get("ridge") or []]
+    for path in lines.get("rafter") or []:
+        a, b = path[0], path[-1]
+        L = math.dist(a[:2], b[:2])
+        if L < 0.2:
+            continue
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        # over the wall plate
+        for c, d in lines.get("plate") or []:
+            t = _crossing(a, b, c, d)
+            if t is None:
+                continue
+            x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+            out.append((x, y, c[2] + 0.02, (ux, uy), bw / 2))
+        # the end on a hip or the ridge
+        ridges = [(c, d) for c, d in lines.get("ridge") or []]
+        for end, sg in ((a, 1.0), (b, -1.0)):
+            if any(_point_seg(end[:2], c[:2], d[:2]) < 0.03 for c, d in ridges):
+                # the two rafters meet on the ridge's centre line (owner, 2 Dec «จันทันยังไม่ชนกัน จัดรูปให้
+                # เข้ารูป»): one pair of plates across the joint, centred on it, on the webs
+                key_ = (round(end[0], 3), round(end[1], 3))
+                if not any((round(j[0], 3), round(j[1], 3)) == key_ and j[5] == "apex" for j in out if len(j) > 5):
+                    out.append((end[0], end[1], end[2] - depth / 2, (ux, uy), bw / 2, "apex",
+                                _verge_inside(path, end, lines)))
+                continue
+            on = any(_point_seg(end[:2], c[:2], d[:2]) < 0.03 for c, d in creases)
+            if on:
+                back = 0.06 + FISH_PLATE[0] / 2
+                x, y = end[0] + ux * sg * back, end[1] + uy * sg * back
+                z = end[2] + (b[2] - a[2]) / L * sg * back - depth / 2       # down the slope, mid-depth
+                out.append((x, y, z, (ux, uy), bw / 2))
+    return out
+
+
+def _verge_inside(path, end, lines):
+    """For the last rafter of a gable (it lies on a verge): the side (+1 / -1 of its left normal) the roof
+    is on, so its ridge plates go on the inner web only and never show on the gable face (owner, 3 Dec
+    «ให้วัสดุถูกที่สวยงาม»); None for any other rafter (plates both sides)."""
+    a, b = path[0], path[-1]
+    if not any(_point_seg(a[:2], c[:2], d[:2]) < 0.03 and _point_seg(b[:2], c[:2], d[:2]) < 0.03
+               for c, d in lines.get("barge") or []):
+        return None
+    L = math.dist(a[:2], b[:2]) or 1.0
+    nx, ny = -(b[1] - a[1]) / L, (b[0] - a[0]) / L
+    for c, d in lines.get("ridge") or []:
+        for p, q in ((c, d), (d, c)):
+            if math.dist(p[:2], end[:2]) < 0.05:
+                dot = nx * (q[0] - p[0]) + ny * (q[1] - p[1])
+                if abs(dot) > 1e-6:
+                    return 1.0 if dot > 0 else -1.0
+    return None
+
+
+def _point_seg(p, a, b) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L2 = dx * dx + dy * dy
+    if L2 < 1e-12:
+        return math.dist(p, a)
+    t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+    return math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t)
+
+
+def fish_plates(lines, s):
+    """The fish plates as one group (two plates a joint) and the joint count."""
+    joints = fish_joints(lines, s)
+    if not joints:
+        return None, 0
+    lp, hp, tp = FISH_PLATE
+    steel = _paint("metal")
+    bx = _Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
+    for j in joints:
+        x, y, z, (ux, uy), half = j[:5]
+        apex = len(j) > 5 and j[5] == "apex"
+        bx.p0, bx.u, bx.n = (x, y), (ux, uy), (-uy, ux)          # this joint's frame
+        L_, H_ = (2 * lp, hp + 0.04) if apex else (lp, hp)        # the ridge plate spans both rafters
+        inside = j[6] if len(j) > 6 else None
+        for side in ((1.0, -1.0) if inside is None else (inside,)):
+            d0, d1 = sorted((side * half, side * (half + tp)))
+            bx.box(-L_ / 2, L_ / 2, d0, d1, z - H_ / 2, z + H_ / 2, steel)
+    g = bx.group(f"เหล็กประกับหางปลา PL {lp * 1000:.0f}×{hp * 1000:.0f}×{tp * 1000:.0f} มม. · {len(joints)} จุด",
+                 "roof", "fishplate", "เหล็กประกับหางปลา", "IfcPlate")
+    if g is not None:
+        g.ext[EXT_KEY]["info"] = [["ชนิด", "เหล็กแผ่นประกับ 2 ข้าง เชื่อมยึดจันทันกับอะเส / ตะเฆ่ / อกไก่"],
+                                  ["จำนวน", f"{len(joints)} จุด × 2 แผ่น"]]
+    return g, len(joints)
+
+
+#: เพลทหัวดั้ง (owner 20 Dec «ให้มีแผ่นเพลทหัวเสาด้านบน เพื่อรองรับการเชื่อมจันทัน และให้มีเหล็กหางปลายึด»):
+#: a plate on each steel post's head for the ridge and the rafters to be welded on, and a fish plate
+#: either side of the head over the joint — width, thickness of the cap; the fish plates as FISH_PLATE
+POST_CAP = (0.15, 0.006)
+
+
+def post_cap_kg() -> float:
+    """One post head: the cap plate and its two fish plates (kg)."""
+    b, t = POST_CAP
+    return b * b * t * 7850.0 + fish_plate_kg()
+
+
+def post_heads(lines) -> list:
+    """(x, y, z_top, width of the post across) of every roof post (ดั้ง) at least 0.10 m tall."""
+    out = []
+    for path in lines.get("post") or []:
+        if not path or len(path) < 2:
+            continue
+        a, b = path[0], path[-1]
+        top = a if a[2] > b[2] else b
+        if abs(a[2] - b[2]) >= 0.10:
+            out.append((top[0], top[1], top[2]))
+    return out
+
+
+def post_caps(lines, s):
+    """The cap plates and fish plates on the posts' heads as one group, and how many heads."""
+    heads = post_heads(lines)
+    if not heads:
+        return None, 0
+    b, t = POST_CAP
+    lp, hp, tp = FISH_PLATE
+    half = _dim(s.get("post", s.get("ridge", "C 100×50×20×2.3")), "B") / 2 + 0.002
+    steel = _paint("metal")
+    bx = _Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
+    for x, y, z in heads:
+        bx.p0 = (x, y)
+        bx.box(-b / 2, b / 2, -b / 2, b / 2, z - t, z, steel)                   # the cap under the ridge
+        for side in (-1.0, 1.0):                                                 # เหล็กหางปลา both sides
+            d0, d1 = sorted((side * half, side * (half + tp)))
+            bx.box(-lp / 2, lp / 2, d0, d1, z - hp * 0.6, z + hp * 0.4, steel)
+    g = bx.group(f"เพลทหัวดั้ง PL {b * 1000:.0f}×{b * 1000:.0f}×{t * 1000:.0f} มม. + เหล็กหางปลา · {len(heads)} จุด",
+                 "roof", "postcap", "เพลทหัวดั้ง", "IfcPlate")
+    if g is not None:
+        g.ext[EXT_KEY]["info"] = [["ชนิด", "เพลทหัวดั้ง รองรับการเชื่อมอกไก่และจันทัน + เหล็กประกับหางปลา 2 ข้าง"],
+                                  ["แผ่นเหล็ก", f"{b * 1000:.0f}×{b * 1000:.0f}×{t * 1000:.0f} มม."],
+                                  ["เหล็กหางปลา", f"PL {lp * 1000:.0f}×{hp * 1000:.0f}×{tp * 1000:.0f} มม. × 2 แผ่น"],
+                                  ["จำนวน", f"{len(heads)} จุด ({post_cap_kg():.2f} กก./จุด)"],
+                                  ["รายการ BOQ", "หมวด 5 งานโครงสร้างเหล็ก"]]
+    return g, len(heads)
+
+
+def fish_plate_kg() -> float:
+    lp, hp, tp = FISH_PLATE
+    return 2 * lp * hp * tp * 7850.0
 
 
 def head_plate(x, y, z):
@@ -231,6 +398,60 @@ WET_WORDS = ("ห้องน้ำ", "ห้องส้วม", "ส้วม"
              "wc", "toilet", "bath")
 
 
+#: ทางเดินโล่ง (the owner: no wall across an open way) — spaces open to the
+#: outside on their own edges, and spaces that flow into each other inside
+OPEN_OUT_WORDS = ("ระเบียง", "ที่จอดรถ", "โรงรถ", "ชานบ้าน", "หน้าบ้าน", "ทางเดินภายนอก", "ลานซักล้าง", "ซักล้าง",
+                  "ลานอเนกประสงค์", "ใต้ถุน")              # the open ground floor of the DPT designs (16 Dec)
+OPEN_IN_WORDS = ("ทางเดิน", "โถง", "บันได", "ชานพัก")
+FLOW_WORDS = ("นั่งเล่น", "รับแขก", "รับประทานอาหาร", "ทานข้าว")
+#: a large room of a public building read in grid pieces of one name (the columns on its grid, 16 Dec: the
+#: 22 × 11 m ห้องเก็บสารบบ of a land office) — no wall between two pieces of the same name
+SPLIT_WORDS = ("สารบบ", "เอนกประสงค์", "ห้องประชุม", "ห้องทำงาน", "สำนักงาน", "ห้องเก็บระวาง", "ห้องสมุด", "กลุ่มงาน",
+               "ฝ่าย", "ห้องคอมพิวเตอร์", "เจ้าพนักงานที่ดิน", "ห้องเก็บหลักฐาน", "ห้องเก็บเอกสาร", "อเนกประสงค์", "นมัสการ", "ละหมาด")
+
+
+def split_room(name) -> bool:
+    return any(w in str(name or "") for w in SPLIT_WORDS)
+
+
+def _named(room, words) -> bool:
+    name = str((room or {}).get("name") or "")
+    return any(w in name for w in words)
+
+
+def _open_out(room) -> bool:
+    """An open space of its own: the words above, or a DPT design's «ชาน» (its terrace, 16 Dec: it had walls
+    all round)."""
+    return _named(room, OPEN_OUT_WORDS) or str((room or {}).get("name") or "").strip() == "ชาน"
+
+
+def open_edge(rooms_on, sides) -> bool:
+    """Whether the edge between ``rooms_on`` gets no wall: the outside edge of
+    a porch / carport / outdoor walkway, or the edge between a corridor or
+    hall and another open space (another corridor, the living / dining
+    room) — a bedroom, bathroom or store next to a corridor keeps its wall
+    (with its door)."""
+    if sides <= 1:
+        return bool(rooms_on) and _open_out(rooms_on[0])
+    if len(rooms_on) < 2:
+        return False
+    a, b = rooms_on[0], rooms_on[1]
+    if _open_out(a) and _open_out(b):
+        return True                                   # two open spaces side by side (ชาน ชาน, ใต้ถุน ใต้ถุน …)
+    if a.get("name") == b.get("name") and split_room(a.get("name")):
+        return True                                   # two grid pieces of one large room
+    # a corridor / hall on one side (a living room next to a porch keeps its wall)
+    flow = OPEN_IN_WORDS + OPEN_OUT_WORDS + FLOW_WORDS
+    return (_named(a, OPEN_IN_WORDS) or _named(b, OPEN_IN_WORDS)) and _named(a, flow) and _named(b, flow)
+
+
+CARPORT_ABOVE = 0.10          # a car port floor: this much over the ground
+
+
+def is_parking(room) -> bool:
+    return str((room or {}).get("name") or "").startswith(("ที่จอดรถ", "โรงจอดรถ"))
+
+
 def is_wet(room) -> bool:
     name = str((room or {}).get("name") or "").lower()
     return any(w in name for w in WET_WORDS)
@@ -252,8 +473,16 @@ def room_at(rooms, x, y):
 #: designers know): a type names the room, a size sets w × d.
 ROOM_TYPES = ["ห้องนอน", "ห้องนอนใหญ่", "ห้องนั่งเล่น", "ห้องรับแขก",
               "ห้องครัว", "ห้องรับประทานอาหาร", "ห้องน้ำ", "ห้องทำงาน",
+              "ห้องอาบน้ำ", "ห้องประชุม", "ห้องสันทนาการ", "ห้องต้อนรับ",
               "ห้องเก็บของ", "ห้องซักล้าง", "ห้องพระ", "โถงทางเดิน",
-              "บันได", "ระเบียง", "ชานพัก", "ที่จอดรถ"]
+              "บันได", "ระเบียง", "ชานพัก", "ที่จอดรถ", "ห้องอาหาร", "โรงจอดรถ"]
+#: the room palette (owner, 7 Dec): a type, its icon and its usual size (from plans like A-101S)
+ROOM_PALETTE = [("ห้องนอน", "🛏", (3.5, 3.5)), ("ห้องนอนใหญ่", "🛏", (4.0, 4.0)), ("ห้องน้ำ", "🚿", (1.5, 2.0)),
+                ("ห้องนั่งเล่น", "🛋", (4.0, 4.0)), ("ห้องรับประทานอาหาร", "🍽", (3.5, 3.5)),
+                ("ห้องครัว", "🍳", (3.5, 3.0)), ("ห้องทำงาน", "💻", (3.0, 3.0)), ("ห้องพระ", "🪷", (2.0, 2.0)),
+                ("ห้องเก็บของ", "📦", (1.5, 2.0)), ("ห้องซักล้าง", "🧺", (2.0, 1.5)), ("โถงทางเดิน", "🚶", (1.5, 3.0)),
+                ("บันได", "🪜", (2.5, 4.0)), ("ระเบียง", "🌿", (3.0, 1.5)), ("ที่จอดรถ", "🚗", (3.0, 6.0)),
+                ("ห้องอาบน้ำ", "🛁", (2.0, 3.0))]
 ROOM_SIZES = [(3.0, 3.0), (3.0, 2.0), (2.0, 3.0), (4.0, 4.0), (4.0, 3.0),
               (3.0, 4.0), (4.0, 2.0), (3.5, 3.5), (3.5, 3.0), (3.5, 2.0),
               (4.5, 4.0), (5.0, 4.0), (1.5, 2.0), (1.5, 1.5), (1.5, 3.0),
@@ -276,11 +505,18 @@ LIB_FIELDS = {
     "stump": [("b", "กว้าง (ม.)"), ("h", "ลึก (ม.)"), ("main", "เหล็กยืน"),
               ("tie", "เหล็กปลอก")],
     "column": [("b", "กว้าง (ม.)"), ("h", "ลึก (ม.)"), ("main", "เหล็กยืน"),
-               ("tie", "เหล็กปลอก")],
+               ("tie", "เหล็กปลอก"), ("cover", "ระยะหุ้มเหล็ก (ม.) — ทนไฟ 1 ชม. 0.04 · 2–3 ชม. 0.05")],
     "beam": [("b", "กว้าง (ม.)"), ("h", "ลึก (ม.)"), ("top", "เหล็กบน"),
              ("bot", "เหล็กล่าง"), ("stir", "เหล็กปลอก")],
     "slab": [("t", "หนา (ม.)"), ("bars", "เหล็กเสริม 2 ทาง"),
-             ("ground", "พื้นวางบนดิน (1/0)")],
+             ("ground", "พื้นวางบนดิน (1/0) — ระยะหุ้ม 3 ซม."),
+             ("exterior", "พื้นภายนอก ระเบียง/ดาดฟ้า/ที่จอดรถ (1/0) — ระยะหุ้ม 4 ซม. (ภายใน 2 ซม.)"),
+             ("precast", "พื้นสำเร็จรูป (1/0)"), ("pc_weight", "น้ำหนักแผ่น + topping (กก./ตร.ม.)"),
+             ("pc_allow", "รับน้ำหนักเพิ่มได้ตามตารางผู้ผลิต (กก./ตร.ม.)"),
+             ("pc_span", "ช่วงพาดสูงสุดของแผ่นตามตารางผู้ผลิต (ม.)"),
+             ("pc_dir", "ทิศวางแผ่น auto / x / y"),
+             ("pc_type", "รุ่นแผ่น auto (เลือกจากตารางผู้ผลิต) / manual / HC60x600/204 / PB-SP50x350/240 …"),
+             ("pc_maker", "ผู้ผลิตแผ่น (auto เลือกในตารางนี้) CPAC / Piboon"), ("topping", "คอนกรีตทับหน้า topping (ม.)")],
 }
 DEFAULT_LIB = {
     "F1": {"kind": "footing", "w": 1.0, "l": 1.0, "t": 0.3, "depth": 1.5,
@@ -290,15 +526,32 @@ DEFAULT_LIB = {
             "tie": "RB6@0.15"},
     "C1": {"kind": "column", "b": 0.2, "h": 0.2, "main": "4-DB12",
            "tie": "RB6@0.15"},
+    # the ground beam's bottom 3-DB12 by default (owner's roadmap «ค่าเริ่มต้น GB1 3-DB12»): it carries the
+    # walls on the soil-free span, the top 2-DB12 as before
     "GB1": {"kind": "beam", "b": 0.2, "h": 0.4, "top": "2-DB12",
-            "bot": "2-DB12", "stir": "RB6@0.15"},
+            "bot": "3-DB12", "stir": "RB6@0.15"},
     "B1": {"kind": "beam", "b": 0.2, "h": 0.4, "top": "2-DB12",
            "bot": "2-DB12", "stir": "RB6@0.15"},
     "RB1": {"kind": "beam", "b": 0.2, "h": 0.4, "top": "2-DB12",
             "bot": "2-DB12", "stir": "RB6@0.15"},
     "S1": {"kind": "slab", "t": 0.10, "bars": "RB9@0.20", "ground": 1},
     "S2": {"kind": "slab", "t": 0.10, "bars": "RB9@0.20", "ground": 0},
+    # พื้นหลังคา ค.ส.ล. (17 Dec, DPT-383 / set A01): the slab on the top ring beams — sun and rain on its
+    # face (cover of an outside face, มยผ. 1101-64 ตาราง 13), ดาดฟ้า 200 kg/m² (กฎกระทรวง 2566 ข้อ 11 (7))
+    "SR1": {"kind": "slab", "t": 0.12, "bars": "RB9@0.15", "ground": 0, "exterior": 1, "roof_slab": 1},
+    # พื้นยื่น ค.ส.ล. / กันสาด ค.ส.ล. (owner 17 Dec «ทำสามชิ้นนี้ต่อ»): a slab fixed along one beam, free on its
+    # other three edges — the bars at its top (เหล็กบน), an outside face (มยผ. 1101-64 ตาราง 13)
+    "SC1": {"kind": "slab", "t": 0.10, "bars": "RB9@0.15", "ground": 0, "exterior": 1, "cant_slab": 1},
+    # พื้นสำเร็จรูป (owner, 1 Dec): planks on the beams, a 5 cm topping with a wire mesh 4/6 mm
+    # @0.15/0.20 on mortar spacers, «เหล็กหนวดกุ้ง» DB12 @0.20 m along the beams, 1.50 m long
+    "PS1": {"kind": "slab", "t": 0.10, "precast": 1, "topping": 0.05, "bars": "RB6@0.20", "ground": 0,
+            "pc_weight": 240.0, "pc_allow": 300.0, "pc_span": 4.0, "pc_dir": "auto", "pc_type": "auto",
+            "dowel": "DB12@0.20", "dowel_L": 1.50},
 }
+#: ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
+SLAB_SYSTEMS = {"cast": "พื้นหล่อในที่", "precast": "พื้นสำเร็จรูป (ห้องน้ำ/ห้องอาบน้ำหล่อในที่เสมอ)"}
+#: the name the roof slab's panels carry (wanic_calc reads it for the ดาดฟ้า live load)
+ROOF_SLAB_NAME = "พื้นหลังคา ค.ส.ล. (ดาดฟ้า)"
 #: Default mark per role (F, PC, C at a column point; beams per level).
 ROLE_DEFAULT = {"F": "F1", "PC": "PC1", "C": "C1", "GB": "GB1", "B": "B1",
                 "RB": "RB1", "S1": "S1", "S2": "S2"}
@@ -306,7 +559,7 @@ ROLE_KIND = {"F": "footing", "PC": "stump", "C": "column"}
 
 
 def new_floor() -> dict:
-    return {"rooms": [], "openings": [], "stairs": [], "fixtures": []}
+    return {"rooms": [], "openings": [], "stairs": [], "fixtures": [], "elec": [], "runs": []}
 
 
 def default_data() -> dict:
@@ -323,7 +576,8 @@ def stacked(data):
             out.append({"rooms": f.get("rooms") or [],
                         "openings": f.get("openings") or [],
                         "stairs": f.get("stairs") or [],
-                        "fixtures": f.get("fixtures") or [], "src": i})
+                        "fixtures": f.get("fixtures") or [], "elec": f.get("elec") or [],
+                        "runs": f.get("runs") or [], "src": i})
         else:
             skipped += 1
     # Empty floors above the last used one are not "skipped" — just unused.
@@ -333,10 +587,181 @@ def stacked(data):
     return out, max(skipped, 0)
 
 
+def file_stem(data, project: str = "") -> str:
+    """ชื่อไฟล์เริ่มต้น = ชื่ออาคาร (owner 20 Dec, not «บ้านพักอาศัย_แบบ2D»): the name of the house picked from
+    the catalogue (its title «code · name · style»), else the project of the title block, else «อาคาร»."""
+    import re as _re
+    t = str((data or {}).get("title") or "")
+    parts = [p_.strip() for p_ in t.split("·")]
+    name = parts[1] if len(parts) >= 2 and parts[1] else (parts[0] if parts and parts[0] else "")
+    name = name or str(project or "").strip() or "อาคาร"
+    name = _re.sub(r'[\\/:*?"<>|]+', " ", name)
+    return _re.sub(r"\s+", " ", name).strip()[:120] or "อาคาร"
+
+
 def settings_of(data) -> dict:
     s = dict(DEFAULT_SETTINGS)
     s.update((data or {}).get("settings") or {})
+    if s.get("house_set"):                    # a ready-made minimal set keeps its look (owner, 8 Dec «ล็อครูปแบบ»)
+        from core import wanic_minimal as MN
+        s.update(MN.locked(s))
+    # a file saved while the minimal choice was written back as its shed frame (owner, 8 Dec «เปลี่ยนไป
+    # หลังคาทรงมินิมอล แต่โปรแกรมกลับมาทรงหมาแหงน»): the stored set number tells which minimal house it was
+    if s.get("roof") == "shed" and s.get("minimal") in MINIMAL.values():
+        s["roof"] = next(k for k, v in MINIMAL.items() if v == s["minimal"])
+    if s.get("roof") not in MINIMAL:
+        s.pop("minimal", None)
+    if s.get("roof") in MINIMAL:
+        s["minimal"] = MINIMAL[s["roof"]]
+        s["roof"] = "shed"
+        s["pitch"] = min(float(s.get("pitch") or 0.0), MINI_PITCH) or MINI_PITCH
+        s["tile"] = "R7"
+        s["fascia"] = True
+        s["fascia_h"] = max(float(s.get("fascia_h") or 0.0), MINI_FASCIA)
+        s["shed_step"] = min(max(float(s.get("shed_step") or 0.80), 0.30), MINI_STEP_MAX)
+        # จันทันถี่ขึ้น (owner 10 Dec «เพิ่มจันทัน»): a low-pitched minimal roof spans far — rafters ≤ 0.80 m apart
+        s["rafter_sp"] = min(float(s.get("rafter_sp") or 1.0), MINI_RAFTER_SP)
+        s.setdefault("coffer", True)
+        # the look of the references (owner, 8 Dec «จัดมาให้สวย ๆ ตามภาพ»): a light grey sheet roof
+        if (s.get("tile_color") or "ตามวัสดุ") == "ตามวัสดุ":
+            s["tile_color"] = "เทาอ่อน"
+        if s["minimal"] == 4:
+            s.setdefault("siding", True)
+            s.setdefault("canopy", True)
+    if s.get("roof") == FLAT_ROOF:
+        s["roof_slab"] = True                         # หลังคาพื้น ค.ส.ล.: the roof slab is the roof (no frame)
+    if s.get("roof") == "shed":
+        # เพิงหมาแหงน (owner, 2 Dec «ความลาดเอียงไม่เกิน 10 องศา ล็อคได้เลย»): never steeper than 10°
+        s["pitch"] = min(float(s.get("pitch") or 0.0), SHED_MAX_PITCH) or SHED_MAX_PITCH
+    if s.get("roof") == "thai":
+        # ทรงไทย: the main gable at least THAI_PITCH everywhere (frame, tiles, boards), the skirts their own
+        s["pitch"] = max(float(s.get("pitch") or 0.0), THAI_PITCH)
+    if s.get("roof") == "nordic":
+        # a gable in every way, only steeper with short eaves (the frame, skin and quantities follow)
+        s["pitch"] = max(float(s.get("pitch") or 0.0), NORDIC_PITCH)
+        # the short eave is only where it starts (owner, 2 Dec «ชายคา … ช่วยแก้ไขให้ไม่ล็อค»): any overhang
     return s
+
+
+def drop_left_behind(floor: dict, rooms: list) -> int:
+    """A room moved or resized to ``rooms``: the fixtures, furniture, lights and openings that stood in its old
+    place and now stand in no room are removed (owner, 8 Dec «เมื่อย้ายห้องให้ลบออกได้เลยครับ» — no bed
+    or WC left on the old spot, in the plan or in the 3-D model). Returns how many were removed."""
+    new = {r.get("id"): r for r in rooms}
+
+    def box(r):
+        return (float(r["x"]), float(r["y"]), float(r["x"]) + float(r["w"]), float(r["y"]) + float(r["d"]))
+
+    old = [box(r) for r in floor.get("rooms") or []
+           if r.get("id") in new and box(r) != box(new[r["id"]])]
+    old += [box(r) for r in floor.get("rooms") or [] if r.get("id") not in new]
+    if not old:
+        return 0
+    now = [box(r) for r in rooms]
+
+    def inside(b, x, y):
+        return b[0] - 1e-6 <= x <= b[2] + 1e-6 and b[1] - 1e-6 <= y <= b[3] + 1e-6
+
+    def left(it):
+        x, y = float(it.get("x", 0.0)), float(it.get("y", 0.0))
+        return any(inside(b, x, y) for b in old) and not any(inside(b, x, y) for b in now)
+    n = 0
+    for key in ("fixtures", "openings", "elec"):
+        keep = [it for it in floor.get(key) or [] if not left(it)]
+        n += len(floor.get(key) or []) - len(keep)
+        if key in floor:
+            floor[key] = keep
+    return n
+
+
+def _fixture_box(fx):
+    """(x0, y0, x1, y1, tall) of a fixture/furniture piece in plan, from the catalogue's size."""
+    from core import wanic_catalog as CAT
+    code = fx.get("type")
+    if code in CAT.DECOR:
+        _n, pw, pd, z0, ph = CAT.DECOR[code]
+    elif code in CAT.SANITARY:
+        _n, _i, _r, pw, pd, z0, ph = CAT.SANITARY[code]
+    else:
+        return None
+    if int(fx.get("dir", 0) or 0) % 2:
+        pw, pd = pd, pw
+    x, y = float(fx.get("x", 0.0)), float(fx.get("y", 0.0))
+    return (x - pw / 2, y - pd / 2, x + pw / 2, y + pd / 2, z0 + ph > 1.0 and z0 < 1.0)
+
+
+def fixtures_in_use(floor: dict, stairs: list, s: dict) -> list:
+    """The fixtures and furniture of a floor that the model shows (owner, 8 Dec «อุปกรณ์เกินมาเยอะ»):
+    · only in the room types of ``CAT.FIXTURE_ROOMS`` — the rest are left empty;
+    · none in a stair room — the room a stair stands in (or named «บันได…») holds the stair alone;
+    · no furniture over a door's way in (its width + 0.30 m, 1.00 m each side of the wall) nor a tall
+      piece in front of a window (0.60 m) — the sanitary ware keeps its own bathroom layout."""
+    from core import wanic_catalog as CAT
+    rooms = floor.get("rooms") or []
+    open_rooms = [(float(r["x"]), float(r["y"]), float(r["x"]) + float(r["w"]), float(r["y"]) + float(r["d"]))
+                  for r in rooms if CAT.holds_fixtures(r.get("name"))]
+    stair_rooms = []
+    for rm in rooms:
+        x0, y0 = float(rm["x"]), float(rm["y"])
+        x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
+        held = str(rm.get("name") or "").startswith(("บันได", "โถงบันได", "ห้องบันได", "ช่องบันได"))
+        for st in stairs or []:
+            if x0 - 1e-6 <= float(st.get("x", 1e9)) <= x1 + 1e-6 and y0 - 1e-6 <= float(st.get("y", 1e9)) <= y1 + 1e-6:
+                held = True
+        if held:
+            stair_rooms.append((x0, y0, x1, y1))
+    ways = []
+    for op in floor.get("openings") or []:
+        try:
+            w, _h, _sill = opening_size(op, s)
+        except Exception:                                   # noqa: BLE001 - an odd opening: no way kept
+            continue
+        ox, oy = float(op.get("x", 0.0)), float(op.get("y", 0.0))
+        door = op.get("type", "door") == "door"
+        half, deep = w / 2 + (0.15 if door else 0.05), (1.00 if door else 0.60)
+        # along which wall: the room edge it stands on
+        horiz = any(abs(oy - float(r["y"])) < 0.06 or abs(oy - float(r["y"]) - float(r["d"])) < 0.06
+                    for r in rooms if float(r["x"]) - 0.06 <= ox <= float(r["x"]) + float(r["w"]) + 0.06)
+        box = (ox - half, oy - deep, ox + half, oy + deep) if horiz else (ox - deep, oy - half, ox + deep, oy + half)
+        ways.append((box, door))
+    out = []
+    for fx in floor.get("fixtures") or []:
+        x, y = float(fx.get("x", 0.0)), float(fx.get("y", 0.0))
+        if any(a - 1e-6 <= x <= c + 1e-6 and b - 1e-6 <= y <= d_ + 1e-6 for a, b, c, d_ in stair_rooms):
+            continue
+        # only in the rooms that take fixtures — a piece in a hall, a corridor, on a balcony or in no
+        # room at all is not shown (on a shared wall line it belongs to the room that takes it)
+        if rooms and not any(a - 1e-6 <= x <= c + 1e-6 and b - 1e-6 <= y <= d_ + 1e-6 for a, b, c, d_ in open_rooms):
+            continue
+        if fx.get("type") in CAT.FURNITURE:
+            fb = _fixture_box(fx)
+            if fb is not None and any(
+                    (door or fb[4]) and fb[0] < bx[2] - 0.02 and bx[0] < fb[2] - 0.02
+                    and fb[1] < bx[3] - 0.02 and bx[1] < fb[3] - 0.02 for bx, door in ways):
+                continue
+        out.append(fx)
+    return out
+
+
+def stored_settings(data) -> dict:
+    """The settings to keep in the document: every default filled in and the rules of the roof applied,
+    but the user's own roof choice kept as chosen — a minimal house stays «มินิมอล ชุดที่ n» in the file and
+    in the roof list (its shed frame and forced pitch, sheet and colour are worked out on every read)."""
+    s = settings_of(data)
+    if s.get("minimal"):
+        raw = dict(DEFAULT_SETTINGS)
+        raw.update((data or {}).get("settings") or {})
+        raw["roof"] = next(k for k, v in MINIMAL.items() if v == s["minimal"])
+        raw.pop("minimal", None)
+        return raw
+    return s
+
+
+def needs_first_design(data) -> bool:
+    """The structure is about to be built for the first time on the program's starting sizes (no library
+    of the user's own, not designed before): «สร้างโครงสร้าง» designs it to pass first (owner, 9 Dec)."""
+    d = data or {}
+    return not d.get("auto_designed") and not d.get("library") and any(f.get("rooms") for f in d.get("floors") or [])
 
 
 def library_of(data) -> dict:
@@ -359,6 +784,15 @@ def library_of(data) -> dict:
         base.update(spec)
         if base.get("kind") in LIB_KINDS:
             lib[str(mark)] = base
+    for mark, spec in lib.items():
+        # a คานคอดิน touches the soil — its cover by มยผ. 1101-64 ตาราง 13 (2) (wanic_rc.cover_of)
+        if spec.get("kind") == "beam" and str(mark).upper().startswith("GB"):
+            spec.setdefault("ground", 1)
+    for mark in outer_beam_marks(data, lib):
+        # a beam on the building's outer edge has a face in the sun and rain — ตาราง 13 (2) 40 mm; the
+        # mark is one design, so every beam of that mark takes it (the safe side, owner 15 Dec)
+        if lib[mark].get("kind") == "beam" and not lib[mark].get("ground"):
+            lib[mark].setdefault("exterior", 1)
     if (data or {}).get("piles"):
         # เสาเข็ม 2 ขนาด: a footing on piles takes its pile's size and length from its type
         from core import wanic_pile as PL
@@ -389,29 +823,65 @@ def span_key(level, p0, p1) -> str:
     return f"S:{int(level)}:{a[0]:.3f},{a[1]:.3f},{b[0]:.3f},{b[1]:.3f}"
 
 
-def node_mark(data, lib, x, y, role) -> str:
-    """The F / PC / C mark at a column point."""
+def node_mark(data, lib, x, y, role, floor=None) -> str:
+    """The F / PC / C mark at a column point; a column of ``floor`` takes its own storey's mark
+    («C:k», the upper storeys' smaller section — owner 14 Dec, as the engineer's set A01) when set."""
     rec = ((data or {}).get("assign") or {}).get(node_key(x, y)) or {}
+    if role == "C" and floor is not None:
+        m_ = rec.get(f"C:{int(floor)}")
+        if m_ in lib and lib[m_].get("kind") == "column":
+            return m_
     mark = rec.get(role)
     if mark in lib and lib[mark].get("kind") == ROLE_KIND[role]:
         return mark
     return ROLE_DEFAULT[role]
 
 
-def beam_mark(data, lib, level, n, p0, p1) -> str:
+def outer_beam_marks(data, lib) -> set:
+    """The marks of the beams on the outer edge of a storey (a span on the edge of one room only) above
+    the ground — their outer face is in the weather (มยผ. 1101-64 ตาราง 13 (2))."""
+    try:
+        floors, _sk = stacked(data)
+    except Exception:
+        return set()
+    n = len(floors)
+    rooms_of = [f["rooms"] for f in floors]
+    out = set()
+    for lvl in range(1, n + 1):
+        below = rooms_of[lvl - 1]
+        here = rooms_of[lvl] if lvl < n else []
+        for p0, p1 in segments(below + here):
+            mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
+            n_below = sum(1 for r in below if _on_edge(r, mx, my))
+            n_here = sum(1 for r in here if _on_edge(r, mx, my))
+            if (n_below <= 1 and n_here <= 1) and (n_below or n_here):
+                roof = lvl == n or not n_here
+                out.add(beam_mark(data, lib, lvl, n, p0, p1, roof))
+    return {m for m in out if m in lib}
+
+
+def beam_mark(data, lib, level, n, p0, p1, roof=None) -> str:
+    """``roof``: the span carries a roof, not a floor (the top of a lower,
+    separate part); by default only the top level does."""
     rec = ((data or {}).get("assign") or {}).get(span_key(level, p0, p1))
     if rec in lib and lib[rec].get("kind") == "beam":
         return rec
-    return ROLE_DEFAULT["GB" if level == 0 else "RB" if level == n else "B"]
+    roof = (level == n) if roof is None else roof
+    return ROLE_DEFAULT["GB" if level == 0 else "RB" if roof else "B"]
 
 
-def slab_mark(lib, room, floor, raised=False) -> str:
+def slab_mark(lib, room, floor, raised=False, system="cast") -> str:
     """The room's slab; by default the ground floor lies on the ground
-    (S1) unless the building is raised off it (then on the beams, S2)."""
+    (S1) unless the building is raised off it (then on the beams, S2) — precast planks (PS1) where
+    the room or the building chooses them, never in a wet room (owner, 1 Dec)."""
     m = room.get("slab")
     if m in lib and lib[m].get("kind") == "slab":
         return m
-    return ROLE_DEFAULT["S1" if floor == 0 and not raised else "S2"]
+    on_ground = floor == 0 and not raised
+    sysm = str(room.get("slab_system") or system or "cast")
+    if not on_ground and sysm == "precast" and not is_wet(room) and "PS1" in lib:
+        return "PS1"
+    return ROLE_DEFAULT["S1" if on_ground else "S2"]
 
 
 def _on_edge(room, px, py, tol=1e-6) -> bool:
@@ -428,10 +898,58 @@ CANT_DIRS = {"+x": (1, 0), "-x": (-1, 0), "+y": (0, 1), "-y": (0, -1)}
 CANT_DIR_TH = {"+x": "ขวา (+x)", "-x": "ซ้าย (−x)", "+y": "บน (+y)", "-y": "ล่าง (−y)"}
 
 
+def cant_slabs(data) -> list:
+    """พื้นยื่น ค.ส.ล. / กันสาด ค.ส.ล.: [{"level" (the beam level it hangs from), "x", "y" (its start on the beam's
+    line), "w" (along the beam, toward +x or +y), "dir" (out from the beam: "+x" "-x" "+y" "-y"), "L" (out, m),
+    "name" (optional, «กันสาด ค.ส.ล.»), "mark" (optional)}]."""
+    out = []
+    for c in (data or {}).get("cant_slabs") or []:
+        if not isinstance(c, dict) or "x" not in c or "y" not in c:
+            continue
+        try:
+            if float(c.get("L") or 0) <= 0 or float(c.get("w") or 0) <= 0 or c.get("dir") not in CANT_DIRS:
+                continue
+        except (TypeError, ValueError):
+            continue
+        out.append(c)
+    return out
+
+
+def cant_slab_room(c) -> dict:
+    """The rectangle of a cantilever slab (:func:`cant_slabs`) as a room: x, y, w, d, its name, ``cant_slab`` the
+    direction out from the beam, ``hold`` the line of the beam ("x"/"y", the coordinate) and its span along it."""
+    x, y, w, L = float(c["x"]), float(c["y"]), float(c["w"]), float(c["L"])
+    dx, dy = CANT_DIRS[c["dir"]]
+    if dx:
+        rr = {"x": x if dx > 0 else x - L, "y": y, "w": L, "d": w}
+        hold = ("y", x, (y, y + w))
+    else:
+        rr = {"x": x, "y": y if dy > 0 else y - L, "w": w, "d": L}
+        hold = ("x", y, (x, x + w))
+    rr.update(name=str(c.get("name") or CANT_SLAB_NAME), cant_slab=c["dir"], hold=hold, cant_L=L)
+    return rr
+
+
+CANT_SLAB_NAME = "กันสาด ค.ส.ล."
+
+
 def cantilevers(data) -> list:
     """คานยื่น: [{"level", "x", "y" (the column it sticks out of), "dir",
     "L" (m), "mark" (optional)}]."""
     return [c for c in ((data or {}).get("cantilevers") or []) if isinstance(c, dict) and "x" in c and "y" in c]
+
+
+#: แรงกระแทก — กฎกระทรวง 2566 ข้อ 16: the load is raised by (key → (rate, Thai name))
+IMPACT = {"": (0.0, "ไม่มี"),
+          "lift": (1.00, "ลิฟต์ ระบบลิฟต์ กว้าน +100%"),
+          "motor": (0.20, "เครื่องจักรเบา เพลา/มอเตอร์ +20%"),
+          "recip": (0.50, "เครื่องจักรลูกสูบ เครื่องกำเนิดกำลัง +50%"),
+          "hung": (0.33, "พื้น/ระเบียงแขวน +33%")}
+
+
+def impact_factor(q) -> float:
+    """1 + the impact rate of a beam load (ข้อ 16), 1 when none."""
+    return 1.0 + IMPACT.get(str((q or {}).get("impact") or ""), (0.0, ""))[0]
 
 
 def beam_loads(data) -> list:
@@ -439,6 +957,92 @@ def beam_loads(data) -> list:
     beam line's y or x), "a", "b" (along the axis, m — a = b is a point
     load), "P" (kg) or "w" (kg/m), "type" ("D" คงที่ / "L" จร), "note"}]."""
     return [q for q in ((data or {}).get("beam_loads") or []) if isinstance(q, dict) and "axis" in q]
+
+
+def is_precast(spec) -> bool:
+    """A slab mark of precast planks (พื้นสำเร็จรูป) — never one on the ground."""
+    try:
+        return bool(int(float((spec or {}).get("precast") or 0))) and not int(float((spec or {}).get("ground") or 0))
+    except (TypeError, ValueError):
+        return False
+
+
+def precast_dir(spec, rm) -> str:
+    """The way the planks span in the room: "x" (resting on the beams along y) or "y";
+    "auto" = the short side."""
+    d = str((spec or {}).get("pc_dir") or "auto").lower()
+    if d in ("x", "y"):
+        return d
+    return "x" if float(rm["w"]) <= float(rm["d"]) else "y"
+
+
+def foot_nodes(E) -> list:
+    """The column points the footings stand under (a combined footing: both)."""
+    out = []
+    for f in E["footings"]:
+        out += f.get("nodes") or [(round(f["x"], 3), round(f["y"], 3))]
+    return out
+
+
+#: ระเบียงยื่น (owner, 17 Dec «ทุกชิ้นส่วน จะต้องมี แรงกระทำ แรงรับ การถ่ายโหลด»): a room of an upper floor that
+#: sticks out past the floor under it, by no more than ``cant_max`` (m), stands on cantilever beams from the
+#: building's columns — no column under its outer corners; the rooms by name that do so unless a room says
+#: ``"cant": False`` (any room can ask with ``"cant": True``)
+CANT_WORDS = ("ระเบียง", "ชาน", "กันสาด")
+CANT_MAX = 2.0
+
+
+def _inside_rect(r, px, py, tol=1e-6) -> bool:
+    return r["x"] - tol <= px <= r["x"] + r["w"] + tol and r["y"] - tol <= py <= r["y"] + r["d"] + tol
+
+
+def cant_rooms(rooms_of, s) -> list:
+    """[(floor k, room, side)] — the rooms of floor k ≥ 1 that hang out from the floor under them: none of
+    their area over a room of floor k − 1, one side along it all its length (``side`` "x0" / "x1" / "y0" /
+    "y1" the room side that holds), the depth out ≤ cant_max."""
+    if not s.get("cant_balcony", True):
+        return []
+    lim = float(s.get("cant_max") or CANT_MAX)
+    out = []
+    for k in range(1, len(rooms_of)):
+        below = rooms_of[k - 1]
+        for r in rooms_of[k]:
+            want = r.get("cant")
+            if want is False or (want is None and not str(r.get("name", "")).startswith(CANT_WORDS)):
+                continue
+            x0, y0, x1, y1 = r["x"], r["y"], r["x"] + r["w"], r["y"] + r["d"]
+            if any(min(x1, b["x"] + b["w"]) - max(x0, b["x"]) > 1e-3 and min(y1, b["y"] + b["d"]) - max(y0, b["y"]) > 1e-3
+                   for b in below):
+                continue
+            sides = []
+            for side, pts, depth in (("x0", [(x0 - 0.05, y0 + (y1 - y0) * t) for t in (0.02, 0.25, 0.5, 0.75, 0.98)], r["w"]),
+                                     ("x1", [(x1 + 0.05, y0 + (y1 - y0) * t) for t in (0.02, 0.25, 0.5, 0.75, 0.98)], r["w"]),
+                                     ("y0", [(x0 + (x1 - x0) * t, y0 - 0.05) for t in (0.02, 0.25, 0.5, 0.75, 0.98)], r["d"]),
+                                     ("y1", [(x0 + (x1 - x0) * t, y1 + 0.05) for t in (0.02, 0.25, 0.5, 0.75, 0.98)], r["d"])):
+                if all(any(_inside_rect(b, *p_) for b in below) for p_ in pts):
+                    sides.append((side, depth))
+            if len(sides) == 1 and sides[0][1] <= lim + 1e-6:
+                out.append((k, r, sides[0][0]))
+    return out
+
+
+def hang_nodes(rooms_of, s, level_segs) -> dict:
+    """{node: floor k} — the points of the cantilever rooms (:func:`cant_rooms`) with nothing under them: not on
+    or in a room of floor k − 1 or lower, and every room of floor k at the point a cantilever room."""
+    cr = cant_rooms(rooms_of, s)
+    if not cr:
+        return {}
+    ids = {id(r) for _k, r, _sd in cr}
+    out = {}
+    for k, r, _side in cr:
+        pts = set(nodes([r])) | {p for a, b in level_segs.get(k, []) for p in (a, b) if _on_edge(r, *p)}
+        for p in pts:
+            if any(_inside_rect(b, *p) for j in range(k) for b in rooms_of[j]):
+                continue
+            if any(id(o) not in ids and _inside_rect(o, *p) for o in rooms_of[k]):
+                continue
+            out[p] = min(out.get(p, k), k)
+    return out
 
 
 def elements(data) -> dict:
@@ -450,16 +1054,35 @@ def elements(data) -> dict:
     floors, _skipped = stacked(data)
     n = len(floors)
     H = float(s["floor_h"])
-    E = {"footings": [], "stumps": [], "columns": [], "beams": [],
+    E = {"_data": data, "footings": [], "stumps": [], "columns": [], "beams": [],
          "slabs": [], "walls": [], "openings": [], "stairs": [],
          "fixtures": [], "n": n,
          "H": H, "lib": lib, "settings": s, "floors": floors, "free": {"beams": [], "columns": [], "walls": []}}
     if not floors:
         return E
     rooms_of = [f["rooms"] for f in floors]
+    grid = grid_of(s)
+
+    def lvl_rooms(lvl):
+        return (rooms_of[lvl] if lvl < n else []) + (rooms_of[lvl - 1] if lvl > 0 else [])
+    extra = {lvl: grid_nodes(lvl_rooms(lvl), grid) for lvl in range(n + 1)}
+    level_segs = {lvl: segments(lvl_rooms(lvl), extra[lvl]) for lvl in range(n + 1)}
+    grid_beams = {lvl: grid_beam_segments(rooms_of[min(lvl, n - 1)], grid, level_segs[lvl])
+                  for lvl in range(n + 1)}
+    for lvl in range(n + 1):
+        level_segs[lvl] = level_segs[lvl] + grid_beams[lvl]
+    free_nodes, carry = grid_columns(level_segs, grid)
+    E["carry"] = carry                                # a node with no column: the beam line that carries it
+
+    def fnodes(rooms):
+        return [p for p in set(nodes(rooms)) | set(grid_nodes(rooms, grid)) if p not in free_nodes]
+    # ระเบียงยื่น: the points of a hanging room stand on the tips of cantilever beams, not on columns from below
+    hang = hang_nodes(rooms_of, s, level_segs)
+    E["hang"] = hang                                  # {node: the level of the cantilever beams under it}
     ground = set()
     for rooms in rooms_of:
-        ground |= set(nodes(rooms))
+        ground |= set(fnodes(rooms))
+    ground -= set(hang)
     gl = -floor_lift(s)
     E["GL"] = gl
     for (x, y) in sorted(ground):
@@ -471,12 +1094,30 @@ def elements(data) -> dict:
                               "z1": top})
         E["stumps"].append({"mark": node_mark(data, lib, x, y, "PC"),
                             "x": x, "y": y, "z0": top, "z1": 0.0})
+    # ฐานรากร่วม (ข12): two columns on one footing, centred on their resultant
+    for cf in (data or {}).get("combined_footings") or []:
+        spec = lib.get(cf.get("mark", ""))
+        pts = [tuple(round(float(v), 3) for v in p_) for p_ in cf.get("nodes") or []]
+        if not spec or len(pts) != 2:
+            continue
+        here = [f for f in E["footings"] if (round(f["x"], 3), round(f["y"], 3)) in pts]
+        if len(here) != 2:
+            continue
+        for f in here:
+            E["footings"].remove(f)
+        base = gl - float(spec["depth"])
+        E["footings"].append({"mark": cf["mark"], "x": float(cf["cx"]), "y": float(cf["cy"]),
+                              "z0": base, "z1": base + float(spec["t"]), "nodes": pts})
+        for st in E["stumps"]:
+            if (round(st["x"], 3), round(st["y"], 3)) in pts:
+                st["z0"] = base + float(spec["t"])
     for k in range(n):
         pts = set()
         for j in range(k, n):
-            pts |= set(nodes(rooms_of[j]))
+            pts |= set(fnodes(rooms_of[j]))
+        pts = {p for p in pts if hang.get(p, 0) <= k}
         for (x, y) in sorted(pts):
-            E["columns"].append({"mark": node_mark(data, lib, x, y, "C"),
+            E["columns"].append({"mark": node_mark(data, lib, x, y, "C", k),
                                  "x": x, "y": y, "z0": k * H,
                                  "z1": (k + 1) * H, "floor": k})
     beam_at = {}
@@ -486,11 +1127,24 @@ def elements(data) -> dict:
             rooms += rooms_of[lvl]
         if lvl > 0:
             rooms += rooms_of[lvl - 1]
-        for p0, p1 in segments(rooms):
-            mark = beam_mark(data, lib, lvl, n, p0, p1)
+        for p0, p1 in level_segs[lvl]:
+            # a span no room of this level stands on tops a lower part (a separate
+            # one-storey building beside a taller one): a roof beam
+            mid = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
+            roof = lvl == n or (lvl > 0 and not any(_on_edge(r, *mid) for r in rooms_of[lvl])
+                                and (p0, p1) not in grid_beams[lvl])
+            mark = beam_mark(data, lib, lvl, n, p0, p1, roof)
+            cant_ = (hang.get(p0) == lvl) != (hang.get(p1) == lvl) and hang.get(p0, lvl) >= lvl and \
+                hang.get(p1, lvl) >= lvl
+            if cant_ and hang.get(p0) == lvl:
+                p0, p1 = p1, p0                           # the free end last (the calc reads p1 as the tip)
             E["beams"].append({"mark": mark, "level": lvl, "p0": p0,
                                "p1": p1, "z": lvl * H, "ground": lvl == 0,
-                               "roof": lvl == n})
+                               "roof": roof})
+            if cant_:
+                E["beams"][-1]["cant"] = True             # คานยื่น of a hanging room (ระเบียงยื่น)
+            if (p0, p1) in grid_beams[lvl]:
+                E["beams"][-1]["grid_beam"] = True        # on a grid line, across a room (no wall on it)
             beam_at[(lvl, p0, p1)] = mark
     for cb in cantilevers(data):
         lvl = min(max(int(cb.get("level", 1)), 0), n)
@@ -506,21 +1160,64 @@ def elements(data) -> dict:
             mark = next((m for (lv, a, b), m in beam_at.items() if lv == lvl and p0 in (a, b)
                          and (abs(a[1] - b[1]) < 1e-9) == horiz), None) or ROLE_DEFAULT[
                 "GB" if lvl == 0 else "RB" if lvl == n else "B"]
+        # the same span already a beam (a room's edge — a hanging balcony's cantilever): that beam is the
+        # cantilever, free at this end — not a second beam on top of it
+        same = next((e for e in E["beams"] if e["level"] == lvl and {tuple(e["p0"]), tuple(e["p1"])} == {p0, p1}), None)
+        if same is not None:
+            same.update(p0=p0, p1=p1, cant=True)
+            if cb.get("mark") in lib and lib[cb["mark"]].get("kind") == "beam":
+                same["mark"] = cb["mark"]
+            continue
         E["beams"].append({"mark": mark, "level": lvl, "p0": p0, "p1": p1, "z": lvl * H,
                            "ground": lvl == 0, "roof": lvl == n, "cant": True})
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)
+    # ที่จอดรถบนดิน (owner, 8 Dec — D28 as its reference): a car port room of the ground floor is a slab on
+    # the ground, CARPORT_ABOVE over it, and the ground beam along its open edges goes down with it, so a
+    # car drives in
+    lift_ = floor_lift(s)
+    park_drop = max(lift_ - CARPORT_ABOVE, 0.0)
+    parks = [rm for rm in (rooms_of[0] if rooms_of else []) if is_parking(rm)] if park_drop > 0.05 else []
     for k, rooms in enumerate(rooms_of):
         for rm in rooms:
-            E["slabs"].append({"mark": slab_mark(lib, rm, k, floor_lift(s) >= 0.30),
+            park = k == 0 and any(rm is r_ for r_ in parks)
+            E["slabs"].append({"mark": slab_mark(lib, rm, k, lift_ >= 0.30 and not park,
+                                                 s.get("slab_system", "cast")),
                                "room": rm,
                                "floor": k, "z": k * H,
-                               "drop": drop if is_wet(rm) else 0.0})
+                               "drop": park_drop if park else drop if is_wet(rm) else 0.0,
+                               "parking": park})
+    if s.get("roof_slab") and n:
+        # พื้นหลังคา ค.ส.ล.: one panel over every room of the top storey, on the roof beams (level n); a copy
+        # of the room so the calc, the BOQ and the drawings keep it apart from the room's own floor
+        for rm in rooms_of[n - 1]:
+            rr = {k_: v_ for k_, v_ in rm.items() if k_ in ("x", "y", "w", "d")}
+            rr.update(name=ROOF_SLAB_NAME, under=str(rm.get("name", "")))
+            E["slabs"].append({"mark": "SR1" if "SR1" in lib else ROLE_DEFAULT["S2"], "room": rr,
+                               "floor": n, "z": n * H, "drop": 0.0, "parking": False, "roof_slab": True})
+    # พื้นยื่น ค.ส.ล. (owner 17 Dec): on the beams of its level, in the slab list so the 3-D, the BOQ, the
+    # drawings and the calc read the same piece
+    for c in cant_slabs(data):
+        lvl = min(max(int(c.get("level", 1)), 1), n)
+        mk = c.get("mark") if lib.get(c.get("mark"), {}).get("kind") == "slab" else ("SC1" if "SC1" in lib else
+                                                                                       ROLE_DEFAULT["S2"])
+        E["slabs"].append({"mark": mk, "room": cant_slab_room(c), "floor": lvl, "z": lvl * H, "drop": 0.0,
+                           "parking": False, "cant_slab": True})
+    if parks:
+        others = [r_ for r_ in rooms_of[0] if not any(r_ is q_ for q_ in parks)]
+        for e in E["beams"]:
+            if e["level"] != 0:
+                continue
+            mid = ((e["p0"][0] + e["p1"][0]) / 2, (e["p0"][1] + e["p1"][1]) / 2)
+            if any(_on_edge(r_, *mid) for r_ in parks) and not any(_on_edge(r_, *mid) for r_ in others):
+                e["z"] = -park_drop
     for k, f in enumerate(floors):
         for p0, p1 in segments(f["rooms"]):
             mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
             sides = sum(1 for rm in f["rooms"] if _on_edge(rm, mx, my))
             if sides > 1 and not s.get("inner_walls", True):
                 continue
+            if open_edge([rm for rm in f["rooms"] if _on_edge(rm, mx, my)], sides):
+                continue                              # ทางเดินโล่ง: no wall across the way
             above = beam_at.get((k + 1, p0, p1)) or ROLE_DEFAULT[
                 "RB" if k == n - 1 else "B"]
             L = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
@@ -540,28 +1237,193 @@ def elements(data) -> dict:
             E["openings"].append({"floor": k, "op": op, "w": w, "h": h,
                                   "sill": sill, "type": op.get("type", "door"),
                                   "name": opening_name(op, s)})
-        for stp in f["stairs"]:
-            if stair_used(stp, s, n):
-                E["stairs"].append({"floor": k, "st": stp})
-        for fx in f.get("fixtures") or []:
+        mine = [stp for stp in f["stairs"] if stair_used(stp, s, n, k)]
+        if not mine and k < n - 1 and E["stairs"]:
+            # every storey reaches the next (owner, 30 Nov: «4 ชั้น … บันไดต้องมีทุกชั้น»): a storey
+            # with no stair of its own takes the one below it, in the same place
+            below = [e["st"] for e in E["stairs"] if e["floor"] == max(e_["floor"] for e_ in E["stairs"])]
+            mine = [dict(st_, id=f"{st_.get('id', 's')}~{k}", inherited=True) for st_ in below]
+        for stp in mine:
+            E["stairs"].append({"floor": k, "st": stp})
+        for fx in fixtures_in_use(f, [stp for stp in mine], s):
             E["fixtures"].append({"floor": k, "fx": fx})
+        # จุดไฟฟ้าที่วางเอง (owner, 3 Dec — from the PDF's plans): lights, switches, sockets, ACs, the consumer unit
+        for el in f.get("elec") or []:
+            E.setdefault("elec", []).append({"floor": k, "el": el})
+    E["fixtures"] = fit_fixtures_in_rooms(E)
     from core import wanic_free as FR
     E["free"] = FR.free_of(data)
     return E
 
 
+def fit_fixtures_in_rooms(E) -> list:
+    """Every piece of furniture inside its room's plastered wall faces (owner, 15 Dec: «ตอนขึ้นโมเดล
+    ยังมีส่วนที่ล้ำออกมาอยู่ ช่วยปรับให้อยู่ในห้องไม่ล้ำผนัง»): a piece whose footprint crosses a wall —
+    left there when the room was moved or made smaller — is slid back in; one that no longer fits the
+    room is not shown. Sanitary ware keeps its own bathroom layout. The document is not changed."""
+    from core import wanic_catalog as CAT
+    out = []
+    for e in E.get("fixtures") or []:
+        fx = e["fx"]
+        if fx.get("type") not in CAT.FURNITURE:
+            out.append(e)
+            continue
+        k = e["floor"]
+        rooms = E["floors"][k]["rooms"] if k < len(E["floors"]) else []
+        x, y = float(fx.get("x", 0.0)), float(fx.get("y", 0.0))
+        rm = next((r for r in rooms if CAT.holds_fixtures(r.get("name")) and
+                   float(r["x"]) - 1e-6 <= x <= float(r["x"]) + float(r["w"]) + 1e-6 and
+                   float(r["y"]) - 1e-6 <= y <= float(r["y"]) + float(r["d"]) + 1e-6), None)
+        fb = _fixture_box(fx)
+        if rm is None or fb is None:
+            out.append(e)
+            continue
+        ix0, iy0, ix1, iy1 = room_inner(E, rm, k)
+        bw, bd = fb[2] - fb[0], fb[3] - fb[1]
+        if bw > ix1 - ix0 + 1e-6 or bd > iy1 - iy0 + 1e-6:
+            continue                                  # too big for the room: not shown
+        nx = min(max(x, ix0 + bw / 2), ix1 - bw / 2)
+        ny = min(max(y, iy0 + bd / 2), iy1 - bd / 2)
+        if abs(nx - x) > 1e-6 or abs(ny - y) > 1e-6:
+            e = dict(e, fx=dict(fx, x=round(nx, 4), y=round(ny, 4)))
+        out.append(e)
+    return out
+
+
+#: ฐานราก (owner, 27 Nov): «ให้ผู้ใช้เลือก ใช้ฐานรากที่ขยายโตขึ้น หรือใช้เสาเข็ม» — auto (owner, 30 Nov):
+#: «ไม่ต้องคำนึงว่าอาคารจะมีกี่ชั้น ให้คำนึงถึงแรงต้านของดิน» — spread footings while the soil carries
+#: them apart from each other; where the spread footings would crowd (clear gap < ``CROWD_GAP``) the
+#: design goes on I piles (``data["foundation_auto"]``, set by the auto-design)
+CROWD_GAP = 0.30
+FOUNDATION_MODES = {"auto": "อัตโนมัติ (ตามกำลังดิน · ฐานแผ่ชิดกันจึงใช้เสาเข็มตัวไอ)",
+                    "spread": "ฐานแผ่ — ขยายฐานให้ดินรับได้", "pile": "ฐานรากบนเสาเข็ม — เพิ่มจำนวนเข็มให้รับได้"}
+
+
+def foundation_mode(data) -> str:
+    """'spread' or 'pile' as the job is set (``data["foundation"]``)."""
+    m = str((data or {}).get("foundation") or "auto")
+    if m in ("spread", "pile"):
+        return m
+    return "pile" if (data or {}).get("foundation_auto") == "pile" else "spread"
+
+
+def crowd_pairs(sides: dict, gap: float = None) -> list:
+    """The pairs of square footings closer than ``gap`` clear (``sides`` {(x, y): side m})."""
+    gap = CROWD_GAP if gap is None else gap
+    pts = list(sides.items())
+    out = []
+    for i, ((xa, ya), sa) in enumerate(pts):
+        for (xb, yb), sb in pts[i + 1:]:
+            dx, dy = abs(xa - xb), abs(ya - yb)
+            half = (sa + sb) / 2
+            if dx < half + gap and dy < half + gap:
+                out.append(((xa, ya), (xb, yb)))
+    return out
+
+
+def crowd_needs_piles(sides: dict, gap: float = None) -> bool:
+    """Spread footings that crowd go on piles only when a pair cannot make one combined footing: a
+    footing crowding two others (a row of them) — a lone close pair is combined (10 Dec review: two
+    columns 1.00 m apart sent the whole house onto piles)."""
+    seen = {}
+    for a, b in crowd_pairs(sides, gap):
+        for k in (a, b):
+            seen[k] = seen.get(k, 0) + 1
+    return any(n > 1 for n in seen.values())
+
+
+def footings_crowd(sides: dict, gap: float = None) -> bool:
+    """``sides`` {(x, y): side m}: two square footings closer than ``gap`` (clear, m) on a grid
+    line — the spread footings «ติดกัน» the owner sends to piles."""
+    gap = CROWD_GAP if gap is None else gap
+    pts = list(sides.items())
+    for i, ((xa, ya), sa) in enumerate(pts):
+        for (xb, yb), sb in pts[i + 1:]:
+            dx, dy = abs(xa - xb), abs(ya - yb)
+            if dx > 8 or dy > 8:
+                continue
+            half = (sa + sb) / 2
+            if dx < half + gap and dy < half + gap:          # the squares (plus the gap) overlap
+                return True
+    return False
+
+
+def pile_edge(b: float) -> float:
+    """The pile centre from the cap edge (m): b/2 + 0.15 (the course), the concrete beside the pile
+    at least half the pile (กฎกระทรวงฐานราก 2566 ข้อ 22 (2)) and never under 0.25."""
+    return max(b / 2 + 0.15, b, 0.25)
+
+
+#: ACI 318 13.4.2.1: a pile cap at least 30 cm deep over its bottom bars
+PILE_CAP_D_MIN = 0.30
+
+
+def pile_cap_size(n: int, b: float) -> dict:
+    """Pile cap for ``n`` piles of width ``b``: spacing ≥ 3b (≥ 0.60 m, กฎกระทรวงฐานราก 2566 ข้อ 21), the
+    pile centre ≥ b/2 + 0.15 m from the cap edge and the concrete beside the pile ≥ b/2 (ข้อ 22 (2));
+    {"w", "l", "t", "s", "e"} (m)."""
+    s = max(3.0 * b, 0.60)
+    e = pile_edge(b)
+    if n <= 1:
+        w = l_ = max(2 * e, 2 * b)                     # F1: at least twice the pile (course, Lesson 16)
+    elif n == 2:
+        w, l_ = s + 2 * e, 2 * e
+    elif n == 3:                                       # the triangle's centroid on the column (course F3):
+        w, l_ = s + 2 * e, s * 0.866 / 0.75 + 2 * e      # the pair H/3 below it, the apex 2H/3 above
+    elif n == 4:
+        w = l_ = s + 2 * e
+    elif n == 5:
+        w = l_ = s * 1.415 + 2 * e
+    elif n == 6:
+        w, l_ = 2 * s + 2 * e, s + 2 * e
+    else:
+        w = l_ = 2 * s + 2 * e
+    t = 0.40 if n <= 1 else 0.50 if n <= 4 else 0.60 if n <= 6 else 0.75
+    if n <= 1:                                         # F1 on one pile: as thick as twice the pile (course, Lesson 16)
+        t = max(t, math.ceil(2 * b * 20 - 1e-9) / 20)
+    # the depth over the bottom bars ≥ 30 cm on piles (ACI 318 13.4.2.1 · วสท. ฐานราก; 16 Dec review of the
+    # owner's 2-storey pool villa: F1 0.40 m thick had d = 23.4 cm): over the pile heads and a DB16 mesh
+    t = max(t, math.ceil((PILE_CAP_D_MIN + (0.15 if n <= 1 else 0.075) + 0.016) * 20 - 1e-9) / 20)
+
+    def up(v):
+        return math.ceil(v * 20 - 1e-9) / 20
+    return {"w": up(w), "l": up(l_), "t": t, "s": s, "e": e}
+
+
 def pile_points(f, x, y):
-    """Pile centres under a footing (1–4 piles, else none)."""
+    """Pile centres under a footing (1–9 piles, else none)."""
     n = int(f.get("piles") or 0)
     if n <= 0:
         return []
+    if f.get("pile_xy"):                           # ฐานรากร่วมบนเสาเข็ม: laid out by its own design
+        return [(x + float(dx), y + float(dy)) for dx, dy in f["pile_xy"]][:n]
+    e = f.get("pile_e")
+    if not e and n >= 2:                           # the cap's own layout: the pile centre b/2 + 0.15 from the edge
+        e = pile_edge(float(f.get("pile_b") or 0.18))                # (course F2–F5: 1.50 cap, D30 → 0.90 apart)
+        e = min(e, (float(f["w"]) if n == 2 else min(float(f["w"]), float(f["l"]))) / 4)   # never closer than w/2
+    if e:                                          # laid out by pile_cap_size
+        e = float(e)
+        hx, hy = float(f["w"]) / 2 - e, float(f["l"]) / 2 - e
+        if n == 1:
+            return [(x, y)]
+        if n == 2:
+            return [(x - hx, y), (x + hx, y)]
+        if n == 3:                                 # the group's centroid on the column: H = 1.5·hy
+            return [(x - hx, y - hy / 2), (x + hx, y - hy / 2), (x, y + hy)]
+        if n == 4:
+            return [(x - hx, y - hy), (x + hx, y - hy), (x + hx, y + hy), (x - hx, y + hy)]
+        if n == 5:
+            return [(x - hx, y - hy), (x + hx, y - hy), (x + hx, y + hy), (x - hx, y + hy), (x, y)]
+        if n == 6:
+            return [(x + i * hx, y + j * hy) for j in (-1, 1) for i in (-1, 0, 1)]
+        return [(x + i * hx, y + j * hy) for j in (-1, 0, 1) for i in (-1, 0, 1)][:max(n, 7)]
     dx, dy = float(f["w"]) / 4, float(f["l"]) / 4
     if n == 1:
         return [(x, y)]
     if n == 2:
         return [(x - dx, y), (x + dx, y)]
     if n == 3:
-        return [(x - dx, y - dy), (x + dx, y - dy), (x, y + dy)]
+        return [(x - dx, y - dy / 2), (x + dx, y - dy / 2), (x, y + dy)]
     return [(x - dx, y - dy), (x + dx, y - dy), (x + dx, y + dy),
             (x - dx, y + dy)][:4]
 
@@ -659,6 +1521,193 @@ def segments(rooms, extra_nodes=()) -> list[tuple[tuple, tuple]]:
                 if p0 != p1:
                     out.add(tuple(sorted((p0, p1))))
     return sorted(out)
+
+
+def grid_of(s):
+    """The drawing's column grid (``settings.column_grid`` = {"x": [...], "y": [...]}, metres) or None — with a
+    grid the columns stand on its intersections only (the engineer's set), not at every room corner."""
+    g = (s or {}).get("column_grid") or {}
+    if not isinstance(g, dict):
+        return None
+    try:
+        gx = sorted({_r(v) for v in g.get("x") or []})
+        gy = sorted({_r(v) for v in g.get("y") or []})
+    except (TypeError, ValueError):
+        return None
+    return (gx, gy) if gx and gy else None
+
+
+def _near(v, lines, tol=1e-3) -> bool:
+    return any(abs(v - g) < tol for g in lines)
+
+
+def grid_nodes(rooms, grid) -> list:
+    """The grid's intersections that lie on a room edge but are no room corner (a column in a wall)."""
+    if not grid:
+        return []
+    gx, gy = grid
+    have = set(nodes(rooms))
+    out = set()
+    for rm in rooms:
+        x0, y0 = _r(rm["x"]), _r(rm["y"])
+        x1, y1 = _r(float(rm["x"]) + float(rm["w"])), _r(float(rm["y"]) + float(rm["d"]))
+        for x in gx:
+            for y in gy:
+                on_h = (abs(y - y0) < 1e-6 or abs(y - y1) < 1e-6) and x0 - 1e-6 <= x <= x1 + 1e-6
+                on_v = (abs(x - x0) < 1e-6 or abs(x - x1) < 1e-6) and y0 - 1e-6 <= y <= y1 + 1e-6
+                if (on_h or on_v) and (x, y) not in have:
+                    out.add((x, y))
+    return sorted(out)
+
+
+def grid_beam_segments(rooms, grid, segs) -> list:
+    """The beams along the column grid where no wall is (a grid line across a room — the engineer's set has a
+    beam on every grid line): pieces between the grid's crossings, over each room the line cuts through
+    (not over a stair opening), the ones a room edge already gives left out."""
+    if not grid:
+        return []
+    gx, gy = grid
+    have = {tuple(sorted(sg)) for sg in segs}
+    out = []
+    for ax, lines, cross in (("x", gy, gx), ("y", gx, gy)):
+        for g in lines:
+            spans = []
+            for rm in rooms:
+                if "บันได" in str(rm.get("name") or ""):
+                    continue
+                x0, y0 = float(rm["x"]), float(rm["y"])
+                x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
+                a, b, lo, hi = (y0, y1, x0, x1) if ax == "x" else (x0, x1, y0, y1)
+                if a + 0.05 < g < b - 0.05:
+                    spans.append((_r(lo), _r(hi)))
+            for lo, hi in spans:
+                cuts = sorted({lo, hi} | {v for v in cross if lo + 1e-6 < v < hi - 1e-6})
+                for u, v in zip(cuts, cuts[1:]):
+                    p0, p1 = ((u, g), (v, g)) if ax == "x" else ((g, u), (g, v))
+                    key = tuple(sorted((p0, p1)))
+                    if key not in have:
+                        have.add(key)
+                        out.append(key)
+    return sorted(out)
+
+
+def _lines_through(segs) -> dict:
+    """{node: {(axis, c): (lo, hi)}} — the beam lines that run straight on through a node (a span each side),
+    with the stretch of the line they belong to."""
+    by_line: dict = {}
+    for p0, p1 in segs:
+        horiz = abs(p0[1] - p1[1]) < 1e-6
+        key = ("x", p0[1]) if horiz else ("y", p0[0])
+        i = 0 if horiz else 1
+        by_line.setdefault(key, []).append((min(p0[i], p1[i]), max(p0[i], p1[i])))
+    out: dict = {}
+    for (ax, c), spans in by_line.items():
+        spans.sort()
+        stretches, cur = [], [spans[0]]
+        for a, b in spans[1:]:
+            if a > cur[-1][1] + 1e-6:
+                stretches.append(cur)
+                cur = []
+            cur.append((a, b))
+        stretches.append(cur)
+        for st in stretches:
+            lo, hi = st[0][0], max(b for _a, b in st)
+            for a, _b in st[1:]:                       # every inner joint of the stretch
+                p = (a, c) if ax == "x" else (c, a)
+                out.setdefault(p, {})[(ax, c)] = (lo, hi)
+    return out
+
+
+#: two column points nearer than this on one line keep one column (owner 20 Dec)
+CLOSE_COLS = 0.60
+
+
+def grid_columns(level_segs, grid) -> tuple:
+    """(the nodes that keep no column, {(level, node): (axis, c) of the beam line that carries it}) — a node off
+    the grid has no column when at every level a beam line runs on through it; that line carries the beams
+    that end or cross there (the one on a grid line first, else the longest); a node that would close a loop
+    of beams resting on each other keeps its column."""
+    gx, gy = grid if grid else ((), ())
+    pts = {p for segs in level_segs.values() for a, b in segs for p in (a, b)}
+    off = {p for p in pts if not (_near(p[0], gx) and _near(p[1], gy))} if grid else set()
+    through = {lv: _lines_through(segs) for lv, segs in level_segs.items()}
+
+    def runs_on(p):
+        return all(p in through[lv] for lv, segs in level_segs.items() if any(p in (a, b) for a, b in segs))
+    # ต่อม่อ 2 ต้นชิดกัน (owner 20 Dec «ให้มีต่อม่อต้นเดียว»): of two column points closer than CLOSE_COLS on one
+    # line, the one a beam line runs on through keeps no column (the off-grid one first) — one column, one stump
+    close = set()
+    for p in sorted(pts):
+        for q in sorted(pts):
+            if q <= p or p in close or q in close:
+                continue
+            same_x, same_y = abs(p[0] - q[0]) < 1e-6, abs(p[1] - q[1]) < 1e-6
+            if not ((same_x and 1e-6 < abs(p[1] - q[1]) < CLOSE_COLS) or
+                    (same_y and 1e-6 < abs(p[0] - q[0]) < CLOSE_COLS)):
+                continue
+            for r in sorted((p, q), key=lambda r: (r not in off, r)):
+                if runs_on(r):
+                    close.add(r)
+                    break
+    if not off and not close:
+        return set(), {}
+    free = set()
+    for p in off | close:
+        ok = True
+        for lv, segs in level_segs.items():
+            if any(p in (a, b) for a, b in segs) and p not in through[lv]:
+                ok = False
+                break
+        if ok:
+            free.add(p)
+    while True:
+        carry = {}
+        for lv, segs in level_segs.items():
+            for p in free:
+                lines = through[lv].get(p)
+                if not lines:
+                    continue
+                def rank(item):
+                    (ax, c), (lo, hi) = item
+                    on = _near(c, gy) if ax == "x" else _near(c, gx)
+                    return (1 if on else 0, hi - lo)
+                carry[(lv, p)] = max(lines.items(), key=rank)[0]
+        # a loop of lines resting on each other: give one of its nodes its column back
+        bad = None
+        for lv, segs in level_segs.items():
+            dep: dict = {}
+            for (lv_, p), car in carry.items():
+                if lv_ != lv:
+                    continue
+                for a, b in segs:
+                    if p in (a, b):
+                        horiz = abs(a[1] - b[1]) < 1e-6
+                        ln = ("x", a[1]) if horiz else ("y", a[0])
+                        if ln != car:
+                            dep.setdefault(ln, set()).add((car, p))
+            state: dict = {}
+
+            def visit(ln):
+                state[ln] = 1
+                for car, p in dep.get(ln, ()):
+                    if state.get(car) == 1:
+                        return p
+                    if not state.get(car):
+                        q = visit(car)
+                        if q is not None:
+                            return q
+                state[ln] = 2
+                return None
+            for ln in list(dep):
+                if not state.get(ln):
+                    bad = visit(ln)
+                    if bad is not None:
+                        break
+            if bad is not None:
+                break
+        if bad is None:
+            return free, carry
+        free.discard(bad)
 
 
 def outline_segments(rooms) -> list:
@@ -763,12 +1812,14 @@ def opening_slots(p0, p1, w, col_b, gap=SLOT_GAP) -> list:
     has the middle only."""
     L = math.dist(p0, p1)
     mid = L / 2
-    left = col_b / 2 + gap + w / 2
-    right = L - col_b / 2 - gap - w / 2
-    out = [mid]
-    if right - left > w + 0.10 and left < mid - 0.05:
-        out = [left, mid, right]
-    return out
+    # a short span (a 1.50 ม. bathroom wall): the frame tight to the column, 5 ซม. off its face — every door
+    # can stand at the left edge, the right edge or the middle (owner, 7 Dec «ให้สามารถวางติดริมได้»)
+    for g in (gap, 0.05):
+        left = col_b / 2 + g + w / 2
+        right = L - col_b / 2 - g - w / 2
+        if left < mid - 0.05:
+            return [left, mid, right]
+    return [mid]
 
 
 def snap_opening(x, y, w, segs, col_b, gap=SLOT_GAP, reach=0.4):
@@ -853,21 +1904,28 @@ def stair_width(st, s) -> float:
     return float(st.get("w") or s.get("stair_w") or STAIR_W_AUTO)
 
 
-def stair_used(st, s, storeys) -> bool:
+def stair_used(st, s, storeys, floor=None) -> bool:
     """Whether a flight is built: always with two storeys or more; on one
-    storey only when a width is set (the default 0 means none)."""
+    storey only when a width is set (the default 0 means none). Never from
+    the top storey of a building of two storeys or more — there is no floor
+    above it (owner, 27 Nov: «บันไดจะไม่สร้างชั้นบนสุด»)."""
+    if floor is not None and storeys >= 2 and floor >= storeys - 1:
+        return False
     return storeys >= 2 or bool(st.get("w") or s.get("stair_w"))
 
 
 #: stair forms: ช่วงตรง · ตัว L (เลี้ยว 90° ที่ชานพัก) · สองช่วง (กลับทาง 180°)
 STAIR_TYPES = {"straight": "บันไดช่วงตรง", "L": "บันไดตัว L (ชานพักเลี้ยว 90°)",
                "U": "บันไดสองช่วง (ชานพักกลับทาง)"}
-STAIR_GAP = 0.10                       # the well between the two flights of a U stair
+STAIR_GAP = 0.0                        # the two flights of a U stair joined, one concrete mass (owner, 1 Dec «ต้องเชื่อมต่อแบบนี้»)
 
 
 def stair_type(st) -> str:
     t = (st or {}).get("type", "straight")
     return t if t in STAIR_TYPES else "straight"
+
+
+LANDING_D = 1.00                        # the landing's depth along the way up (owner, 1 Dec)
 
 
 def stair_layout(st, s) -> dict:
@@ -890,12 +1948,16 @@ def stair_layout(st, s) -> dict:
         n2 = n - n1
         L1 = n1 * g
         fl.append(((0.0, 0.0), (1.0, 0.0), n1, 0.0))
+        # ชานพัก ≈ 1.00 m deep (owner, 1 Dec), never less than the stair's width (กฎกระทรวง)
+        ldp = max(float(s.get("landing_d") or LANDING_D), w)
         if typ == "L":
-            ld.append(((L1, -w / 2), (L1 + w, w / 2)))
-            fl.append(((L1 + w / 2, sv * w / 2), (0.0, sv), n2, n1 * R_))
+            ld.append(((L1, -w / 2), (L1 + ldp, w / 2)))
+            fl.append(((L1 + ldp / 2, sv * w / 2), (0.0, sv), n2, n1 * R_))
         else:
+            # both flights' soffits meet the landing's soffit on one line at its inner edge (owner, 8 Dec,
+            # picture 2 — the upper flight starts right at the landing's edge)
             far = sv * (w + STAIR_GAP + w / 2)
-            ld.append(((L1, min(-sv * w / 2, far)), (L1 + w, max(-sv * w / 2, far))))
+            ld.append(((L1, min(-sv * w / 2, far)), (L1 + ldp, max(-sv * w / 2, far))))
             fl.append(((L1, sv * (w + STAIR_GAP)), (-1.0, 0.0), n2, n1 * R_))
     # the footprint in local coordinates
     rs, ts = [], []
@@ -978,8 +2040,9 @@ def _tag(g, part, kind, mark, info=None, key=None):
     C 150×65×20×3.2» — the name members used to carry), and the
     ``info`` rows the Properties panel shows."""
     ext = dict(g.ext or {})
+    from core.wanic_copies import new_uid
     ext[EXT_KEY] = {"part": part, "kind": kind, "mark": mark,
-                    "key": key or mark}
+                    "key": key or mark, "uid": new_uid()}   # a copy shares it (wanic_copies)
     if info:
         ext[EXT_KEY]["info"] = [[str(k), str(v)] for k, v in info]
     g.ext = ext
@@ -996,8 +2059,9 @@ class Grid:
     the plan and the drawings, to say where a member is."""
 
     def __init__(self, E):
-        self.xs = sorted({round(c["x"], 3) for c in E["footings"]})
-        self.ys = sorted({round(c["y"], 3) for c in E["footings"]})
+        pts = foot_nodes(E)
+        self.xs = sorted({p[0] for p in pts})
+        self.ys = sorted({p[1] for p in pts})
 
     def _near(self, vals, v, name):
         for i, g in enumerate(vals):
@@ -1039,11 +2103,50 @@ def _floor_name(k) -> str:
 
 
 #: the roof forms (แบบหลังคา) most built in Thailand
+#: หลังคาพื้น ค.ส.ล. (ดาดฟ้า): no frame at all — the RC roof slab over the top floor is the roof (kept out of
+#: ROOF_TYPES, which are the steel/timber frames)
+FLAT_ROOF = "flat"
+FLAT_ROOF_NAME = "หลังคาพื้น ค.ส.ล. (ดาดฟ้า ไม่มีโครงหลังคา)"
 ROOF_TYPES = {"hip": "ปั้นหยา", "gable": "จั่ว",
               "manila": "มะนิลา (ปั้นหยาผสมจั่ว)", "shed": "เพิงหมาแหงน (ลาดเดียว)",
-              "thai": "ทรงไทย (จั่วชัน + ปีกนก)", "double": "จั่วซ้อน (จั่วหน้าลดระดับ)"}
+              "thai": "ทรงไทย (จั่วชัน + ปีกนก)", "double": "จั่วซ้อน (จั่วหน้าลดระดับ)",
+              "nordic": "นอร์ดิก (จั่วชัน ชายสั้น)",
+              "mini1": "มินิมอล ชุดที่ 1 — หลังคาเรียบ (เพิงลาดต่ำ เชิงชายสูง)",
+              "mini2": "มินิมอล ชุดที่ 2 — เพิงต่างระดับ (ห่างกันไม่เกิน 1.00 ม.)",
+              "mini3": "มินิมอล ชุดที่ 3 — หลังคาเรียบ + โรงจอดรถ",
+              "mini4": "มินิมอล ชุดที่ 4 — โมเดิร์นต่างระดับ ผนังใต้หลังคากรุไม้ฝาลายไม้ + กันสาดหน้าประตู"}
+#: ทรงมินิมอล 3 ชุด (owner, 6 Dec «ชุดที่ 1 เป็นหลังคาเรียบ คล้ายทรงหมาแหงน ชุดที่ 2 คล้ายทรงหมาแหงนแต่มีหลังคา
+#: ต่างระดับ ห่างกันไม่เกิน 1 เมตร ชุดที่ 3 เพิ่มโรงจอดรถ» · แบบอ้างอิง MD014 MJ301 MD027 MD013): a lean-to
+#: in every way (frame, soffit, infill, BOQ), only nearly flat behind a tall plain fascia, a metal-sheet skin
+#: (a concrete tile needs ≥ 17°); set 2 split along a room wall, the far half up by ``shed_step``
+MINI_RAFTER_SP = 0.80
+MINIMAL = {"mini1": 1, "mini2": 2, "mini3": 3, "mini4": 4}
+#: ชุดที่ 4 (owner, 8 Dec «เพิ่มทรงมินิมอล ปรับให้เลือกได้ในโปรแกรม» · แบบอ้างอิง D23 D24 D28 D35): the split
+#: lean-to of set 2, the wall between the ring beam and the roof clad in wood-look boards (ไม้ฝาสำเร็จรูป
+#: ลายไม้), and a small metal-sheet canopy (กันสาด) over every outside door of the ground floor
+SPLIT_SETS = (2, 4)
+CANOPY_DEPTH, CANOPY_OVER, CANOPY_PITCH = 1.20, 0.40, 8.0
+SIDING_TEXT = "ไม้ฝาสำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) ตีซ้อนเกล็ด กรุผนังใต้หลังคา พร้อมโครงคร่าว"
+CANOPY_TEXT = "กันสาดหน้าประตู โครงเหล็กกล่อง มุงเหล็กรีดลอน (Metal Sheet) 0.35 มม. พร้อมเชิงชาย"
+#: the canopy frame (owner 17 Dec «ทำสามชิ้นนี้ต่อ»): two arms out from the wall and a front tube between them, the
+#: 50 × 50 mm box the model draws — checked in :func:`wanic_calc.canopy_checks`
+CANOPY_TUBE = "□ 50×50×2.3"
+#: the arms: 50 × 50 bent 8.7 mm at the tip of 1.21 m against L/180 = 6.7 (17 Dec) — the next box of the table
+CANOPY_ARM, CANOPY_ARM_D = "□ 75×75×3.2", 0.075
+MINI_PITCH, MINI_FASCIA, MINI_STEP_MAX = 5.0, 0.40, 1.00
+#: the minimal houses' colours (MB Design House references): white walls on a dark grey plinth, oak boards
+MINI_WHITE, MINI_GREY, MINI_OAK, MINI_PLINTH = (0.96, 0.96, 0.95), (0.42, 0.42, 0.43), (0.79, 0.58, 0.37), 0.45
+#: ชุดที่ 3: the car port beside the house (one car, the standard 3.00 × 6.00 m … with room to open the doors)
+CARPORT = ("ที่จอดรถ", 3.50, 6.00)
+#: ทรงนอร์ดิก (owner, 2 Dec: «หลังคาอาคาร ให้เพิ่มทรงนอร์ดิกมาด้วย»): a gable at least this steep, its
+#: eaves and barges cut nearly flush with the walls, a metal-sheet skin, the gable ends boarded
+NORDIC_PITCH, NORDIC_OVERHANG = 45.0, 0.15
+#: เพิงหมาแหงน: the pitch locked at no more than this
+SHED_MAX_PITCH = 10.0
 #: ทรงไทย: the main gable at least this steep, the skirts (ปีกนก) this gentle
 THAI_PITCH, SKIRT_PITCH = 45.0, 20.0
+#: ปีกนก: out from the wall no more than this (owner, 2 Dec)
+SKIRT_MAX = 1.0
 
 #: the truss forms (แบบโครงถัก) the roof frame can be made as
 TRUSS_TYPES = {"kingpost": "ดั้งกลาง + ตุ๊กตา + ค้ำยัน (King Post)",
@@ -1074,6 +2177,7 @@ def _mm(v):
 def structure_members(data) -> tuple[list, dict]:
     """The concrete frame, piles, walls, doors, windows and stairs as
     groups, and a count per kind — sized from the member library."""
+    from core import wanic_rc as R                   # the pile head into the cap (wanic_rc imports this lazily)
     E = elements(data)
     s, lib = E["settings"], E["lib"]
     out, count = [], {}
@@ -1109,7 +2213,8 @@ def structure_members(data) -> tuple[list, dict]:
             rnd = f.get("pile_shape") == "round"
             add(_member("structure", "pile", "เสาเข็ม", "pile" if rnd else "rect",
                         dict(D=pb) if rnd else dict(b=pb, h=pb),
-                        [(px, py, e["z0"] - pl), (px, py, e["z0"])],
+                        # the head into the cap (กฎกระทรวงฐานราก 2566 ข้อ 22), the length kept
+                        [(px, py, e["z0"] + R.pile_embed(f) - pl), (px, py, e["z0"] + R.pile_embed(f))],
                         ifc="IfcPile",
                         name=f"{f.get('pile_name') or f'เสาเข็ม {pb / 10:g}×{pb / 10:g} ซม.'} ยาว {pl:g} ม. · "
                              f"ฐาน {e['mark']} {G.point(e['x'], e['y'])}",
@@ -1207,6 +2312,7 @@ def structure_members(data) -> tuple[list, dict]:
     for e in E["beams"]:
         bw_at[e["level"]] = max(bw_at.get(e["level"], 0.0),
                                 float(lib[e["mark"]]["b"]))
+    holes = holes_by_floor(E)
     for e in E["slabs"]:
         rm, t = e["room"], float(lib[e["mark"]]["t"])
         inset = bw_at.get(e["floor"], 0.0)
@@ -1214,6 +2320,12 @@ def structure_members(data) -> tuple[list, dict]:
         d = max(float(rm["d"]) - inset, 0.05)
         cx = float(rm["x"]) + float(rm["w"]) / 2
         cy = float(rm["y"]) + float(rm["d"]) / 2
+        if e.get("cant_slab"):                          # พื้นยื่น: from the beam's face out to its free edge, full width
+            dx_, dy_ = CANT_DIRS[rm["cant_slab"]]
+            w, d = (max(float(rm["w"]) - inset / 2, 0.05), float(rm["d"])) if dx_ else \
+                (float(rm["w"]), max(float(rm["d"]) - inset / 2, 0.05))
+            cx += dx_ * inset / 4
+            cy += dy_ * inset / 4
         top = e["z"] - float(e.get("drop") or 0.0)
         rname = rm.get("name") or "ห้อง"
         info = [("ชนิด", "พื้น ค.ส.ล."), ("เบอร์", e["mark"]),
@@ -1226,17 +2338,30 @@ def structure_members(data) -> tuple[list, dict]:
                 ("รายการ BOQ", "งานคอนกรีตโครงสร้าง (พื้น)")]
         if e.get("drop"):
             info.insert(7, ("พื้นห้องเปียก", f"ต่ำกว่าพื้นข้างเคียง {e['drop'] * 100:g} ซม."))
-        add(_member("structure", "slab", e["mark"], "rect",
-                    dict(b=_mm(w), h=_mm(d)),
-                    [(cx, cy, top - t), (cx, cy, top)], ifc="IfcSlab",
-                    name=f"พื้น {e['mark']} หนา {_cm(t)} ซม. · {rname} · "
-                         f"{_floor_name(e['floor'])} · {G.area(rm)}",
-                    info=info), "slab")
+        rect = (cx - w / 2, cy - d / 2, cx + w / 2, cy + d / 2)
+        cut = holes.get(e["floor"]) or []
+        pieces = rect_minus(rect, cut) if cut else [rect]
+        if pieces != [rect]:                          # ช่องบันได: the slab around the opening
+            info.insert(7, ("ช่องบันได", f"เจาะช่อง {hole_area(rect, cut):.2f} ตร.ม."))
+        for px0, py0, px1, py1 in pieces:
+            add(_member("structure", "slab", e["mark"], "rect",
+                        dict(b=_mm(px1 - px0), h=_mm(py1 - py0)),
+                        [((px0 + px1) / 2, (py0 + py1) / 2, top - t), ((px0 + px1) / 2, (py0 + py1) / 2, top)],
+                        ifc="IfcSlab",
+                        name=f"พื้น {e['mark']} หนา {_cm(t)} ซม. · {rname} · "
+                             f"{_floor_name(e['floor'])} · {G.area(rm)}",
+                        info=info), "slab")
     if s.get("walls"):
         _walls(E, add)
     for e in E["stairs"]:
-        for g_ in stair_members(e["st"], s, e["floor"] * E["H"]):
+        for g_ in stair_members(e["st"], s, e["floor"] * E["H"], stair_cols(E, e["floor"])):
             add(g_, "stair")
+        for g_ in railing_members(e["st"], s, e["floor"] * E["H"], floor_bounds(E, e["floor"])):
+            add(g_, "stair_rail")
+        if e["floor"] + 1 < E["n"]:                   # the guard rail round the opening upstairs
+            for g_ in well_railing_members(e["st"], s, (e["floor"] + 1) * E["H"], building_outline(E),
+                                           next_stairs_of(E, e["floor"] + 1)):
+                add(g_, "stair_rail")
     rooms_of = [f["rooms"] for f in E["floors"]]
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)
     for e in E["fixtures"]:
@@ -1250,6 +2375,15 @@ def structure_members(data) -> tuple[list, dict]:
     if s.get("skirting") or s.get("cornice"):
         for g, kind in trim_members(E):
             add(g, kind)
+    # ปูนทรายปรับระดับ + กระเบื้องพื้น + กระเบื้องผนัง ห้องละชุดตามการใช้งาน (owner, 16 Dec)
+    from core import wanic_tiling
+    for g, kind in wanic_tiling.members(E):
+        add(g, kind)
+    if data is not None and s.get("interior", True):
+        # งานตกแต่งภายใน (owner, 7 Dec): the tray ceilings with their LED cove, the stair finishes
+        from core import wanic_interior
+        for g in wanic_interior.members(data):
+            add(g, ((g.ext or {}).get(EXT_KEY) or {}).get("kind", "coffer"))
     try:
         from core import wanic_mep
         for g, kind in wanic_mep.members(data, E):
@@ -1283,6 +2417,23 @@ SKIRTING_TYPES = {
     "cement": ("บัวเชิงผนังผิวซีเมนต์ขัดมันเรียบ สูง 4\"", "2.4.17", 0.10, 0.010, 41),
 }
 CORNICE = ("บัวฝ้า/ไม้มอบฝ้า สำเร็จรูป (ไม้เทียม) 2\"", "2.2.5b", 0.05, 0.02)
+#: บัวแต่ละแบบ: the colour in the plan and the 3D model
+SKIRTING_COLORS = {"ceramic": (0.82, 0.80, 0.76), "pvc": (0.95, 0.95, 0.93), "wood": (0.62, 0.45, 0.30),
+                   "granite": (0.35, 0.35, 0.38), "cement": (0.70, 0.70, 0.68)}
+
+
+def room_skirting(s, rm):
+    """บัวเชิงผนังของห้อง: the type dragged onto the room, else the house's
+    (when it is turned on); None = none. «none» on a room = none there."""
+    own = (rm or {}).get("skirting")
+    if own == "none":
+        return None
+    if own in SKIRTING_TYPES:
+        return own
+    if s.get("skirting"):
+        t = s.get("skirting_type", "ceramic")
+        return t if t in SKIRTING_TYPES else "ceramic"
+    return None
 
 
 def ceiling_type(s, room) -> str:
@@ -1292,22 +2443,59 @@ def ceiling_type(s, room) -> str:
     return "fc" if is_wet(room) else t
 
 
+def ceiling_on(E, rm, k) -> str:
+    """ฝ้าเพดานเฉพาะชั้นบนสุด (the owner): the ceiling board of room ``rm`` on
+    floor ``k`` — only the top floor has one (under the roof); a floor with
+    another floor above shows the slab's soffit, plastered and painted.
+    Bathrooms below keep theirs (it hides the drain pipes of the floor
+    above). "none" where there is none."""
+    t = ceiling_type(E["settings"], rm)
+    if t == "none" or not (rm.get("finish") or {}).get("ceiling", True):
+        return "none"
+    if k < E["n"] - 1 and not is_wet(rm):
+        return "none"
+    if k == 0 and int(E["settings"].get("minimal") or 0) == 4:
+        from core import wanic_minimal as MN           # the porch / car port: the canopy's own white soffit
+        if MN.is_canopied(rm):
+            return "none"
+    return t
+
+
+def soffit_z(E, rm, k) -> float:
+    """What a lamp is fixed to: the ceiling board, or (no ceiling) the slab's
+    soffit above the room."""
+    if ceiling_on(E, rm, k) != "none":
+        return ceiling_z(E, k)
+    t = 0.10
+    for e in E.get("slabs") or []:
+        if e.get("floor") == k + 1:
+            t = float((E["lib"].get(e.get("mark"), {}) or {}).get("t", t))
+            break
+    return (k + 1) * E["H"] - t
+
+
 def ceiling_z(E, k) -> float:
     """Top of a floor's ceiling board: the underside of the beams above —
     under a lean-to (เพิงหมาแหงน) the top floor's board lies flat on the
     top of the roof beams instead (the room is taller; the space above is
     closed by the brick infill and the soffit along the rafters)."""
     lib, H, n = E["lib"], E["H"], E["n"]
-    if k == n - 1 and E["settings"].get("roof") == "shed":
+    if k == n - 1 and E["settings"].get("roof") == "shed" and not E["settings"].get("roof_slab"):
         return (k + 1) * H + 0.009
     key = "RB1" if k == n - 1 else "B1"
     return (k + 1) * H - float(lib[key]["h"])
 
 
+def room_slabs(E) -> list:
+    """The slabs that are rooms' floors — every slab but the RC roof slab (พื้นหลังคา ค.ส.ล.), which is
+    structure only: no tiles, ceiling, skirting, lamps or room tag of its own."""
+    return [e for e in E["slabs"] if not e.get("roof_slab") and not e.get("cant_slab")]
+
+
 def room_inner(E, rm, k):
     """The room's clear rectangle between the plastered wall faces."""
     s, lib = E["settings"], E["lib"]
-    rooms = E["floors"][k]["rooms"]
+    rooms = E["floors"][min(k, len(E["floors"]) - 1)]["rooms"]     # a roof slab lies over the top floor
     x0, y0 = float(rm["x"]), float(rm["y"])
     x1, y1 = x0 + float(rm["w"]), y0 + float(rm["d"])
     half = float(lib["C1"]["b"]) / 2
@@ -1336,15 +2524,17 @@ def ceiling_members(E, data=None):
     G = Grid(E)
     out = []
     lines = None
-    if data is not None and s.get("roof") == "shed":
+    if data is not None and s.get("roof") == "shed" and not s.get("roof_slab"):
         try:
             lines = roof_lines(data)
         except Exception:                               # noqa: BLE001 -- flat as before
             lines = None
     for e in E["slabs"]:
+        if e.get("roof_slab") or e.get("cant_slab"):    # the top floor's ceiling hangs from its own slab entry
+            continue
         rm, k = e["room"], e["floor"]
-        ct = ceiling_type(s, rm)
-        if ct == "none" or not (rm.get("finish") or {}).get("ceiling", True):
+        ct = ceiling_on(E, rm, k)
+        if ct == "none":
             continue
         name, lab, frame, sub, main = CEILING_TYPES[ct]
         x0, y0, x1, y1 = room_inner(E, rm, k)
@@ -1356,7 +2546,10 @@ def ceiling_members(E, data=None):
         where = f"{rname} · {_floor_name(k)} · {G.area(rm)}"
         bx = _Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
         board = {"color": (0.96, 0.96, 0.94)} if ct != "fc" else {"color": (0.88, 0.88, 0.86)}
-        bx.box(x0, x1, y0, y1, zc - 0.009, zc, board)
+        cut = holes_by_floor(E).get(k + 1) or []          # no ceiling over the stair well
+        for px0, py0, px1, py1 in (rect_minus((x0, y0, x1, y1), cut) if cut else [(x0, y0, x1, y1)]):
+            bx.box(px0, px1, py0, py1, zc - 0.009, zc, board)
+        area -= hole_area((x0, y0, x1, y1), cut)
         g = bx.group(f"ฝ้าเพดาน · {where}", "structure", "ceiling", "ฝ้าเพดาน",
                      "IfcCovering")
         if g is not None:
@@ -1385,19 +2578,38 @@ def ceiling_members(E, data=None):
                 if zr is not None:
                     return zr - rdepth
             return top
+        def spans(a, b, at, along_y):
+            """[a, b] less the stair openings crossing the line at ``at``."""
+            out_, lo = [], a
+            for hx0, hy0, hx1, hy1 in sorted(cut, key=lambda h: h[1] if along_y else h[0]):
+                c0, c1, o0, o1 = (hy0, hy1, hx0, hx1) if along_y else (hx0, hx1, hy0, hy1)
+                if o0 - 1e-9 <= at <= o1 + 1e-9 and c1 > lo and c0 < b:
+                    if c0 - lo > 0.05:
+                        out_.append((lo, c0))
+                    lo = max(lo, c1)
+            if b - lo > 0.05:
+                out_.append((lo, b))
+            return out_
+
+        def in_hole(x, y):
+            return any(hx0 <= x <= hx1 and hy0 <= y <= hy1 for hx0, hy0, hx1, hy1 in cut)
         xs_n = max(int(math.ceil((x1 - x0) / sub - 1e-9)), 1)
         for i in range(xs_n + 1):                    # furring channels along y
             x = min(x0 + i * sub, x1 - 0.019)
             x = max(x, x0 + 0.019)
-            fb.box(x - 0.019, x + 0.019, y0 + 0.02, y1 - 0.02, z1, z1 + 0.012, steel)
+            for ya, yb in spans(y0 + 0.02, y1 - 0.02, x, True):
+                fb.box(x - 0.019, x + 0.019, ya, yb, z1, z1 + 0.012, steel)
         ys_n = max(int(math.ceil((y1 - y0) / main - 1e-9)), 1)
         mains = [y0 + (y1 - y0) * (j + 0.5) / ys_n for j in range(ys_n)]
         for y in mains:                              # main runners along x
-            fb.box(x0 + 0.02, x1 - 0.02, y - 0.019, y + 0.019, z1 + 0.012,
-                   z1 + 0.012 + 0.025, steel)
+            for xa, xb in spans(x0 + 0.02, x1 - 0.02, y, False):
+                fb.box(xa, xb, y - 0.019, y + 0.019, z1 + 0.012,
+                       z1 + 0.012 + 0.025, steel)
             nh = max(int(math.ceil((x1 - x0) / main - 1e-9)), 1)
             for i in range(nh):                      # hangers
                 x = x0 + (x1 - x0) * (i + 0.5) / nh
+                if in_hole(x, y):
+                    continue
                 top_h = top_at(x, y)
                 if top_h - (z1 + 0.037) > 0.02:
                     fb.box(x - 0.003, x + 0.003, y - 0.003, y + 0.003,
@@ -1441,11 +2653,13 @@ def trim_length(E, rm, k) -> float:
     return max(per, 0.0)
 
 
-def _has_trim(E, rm, what):
+def _has_trim(E, rm, what, k=None):
     from core.wanic_catalog import finish_of
     if what == "skirting":
         fin = finish_of(rm)
         return not (fin["wall_tile"] and fin["tile_h"] >= 1.2)
+    if k is not None:
+        return ceiling_on(E, rm, k) != "none"
     return (rm.get("finish") or {}).get("ceiling", True) and \
         ceiling_type(E["settings"], rm) != "none"
 
@@ -1456,18 +2670,19 @@ def trim_members(E):
     s, H = E["settings"], E["H"]
     out = []
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)
-    for e in E["slabs"]:
+    for e in room_slabs(E):
         rm, k = e["room"], e["floor"]
         x0, y0, x1, y1 = room_inner(E, rm, k)
         rname = rm.get("name") or "ห้อง"
         for what in ("skirting", "cornice"):
-            if not s.get(what) or not _has_trim(E, rm, what):
+            sk = room_skirting(s, rm) if what == "skirting" else None
+            on = sk is not None if what == "skirting" else s.get(what)
+            if not on or not _has_trim(E, rm, what, k):
                 continue
             if what == "skirting":
-                name, _lab, h, t, _r = SKIRTING_TYPES.get(s.get("skirting_type", "ceramic"),
-                                                          SKIRTING_TYPES["ceramic"])
+                name, _lab, h, t, _r = SKIRTING_TYPES[sk]
                 z0 = k * H - (drop if is_wet(rm) else 0.0)
-                color = {"color": (0.82, 0.80, 0.76)}
+                color = {"color": SKIRTING_COLORS.get(sk, (0.82, 0.80, 0.76))}
             else:
                 name, _lab, h, t = CORNICE
                 z0 = ceiling_z(E, k) - 0.009 - h
@@ -1641,14 +2856,317 @@ def fixture_member(fx, z, room=None):
             bx.box(-w / 2 + 0.08, w / 2 - 0.08, b + 0.045, b + 0.058, z0 - 0.45, z0 + 0.03, towel)
             bx.box(-w / 2 + 0.08, w / 2 - 0.08, b + 0.087, b + 0.100, z0 - 0.38, z0 + 0.03, towel)
             bx.box(-w / 2 + 0.08, w / 2 - 0.08, b + 0.045, b + 0.100, z0 + 0.025, z0 + 0.04, towel)
+    elif t in ("BED", "BED1"):
+        fab = {"color": (0.93, 0.92, 0.88)}
+        cover = {"color": (0.55, 0.62, 0.72)}
+        bx.box(-w / 2, w / 2, b + 0.06, -b, 0.10, 0.30, wood)                 # the base
+        bx.box(-w / 2 + 0.02, w / 2 - 0.02, b + 0.08, -b - 0.02, 0.30, 0.52, fab)   # mattress
+        bx.box(-w / 2 + 0.02, w / 2 - 0.02, b + 0.75, -b - 0.02, 0.52, 0.56, cover)  # the cover
+        bx.box(-w / 2 - 0.03, w / 2 + 0.03, b, b + 0.06, 0.0, height, wood)  # headboard
+        n_ = 2 if t == "BED" else 1
+        for k_ in range(n_):
+            px = -w / 2 + w * (k_ + 0.5) / n_
+            bx.box(px - 0.30, px + 0.30, b + 0.12, b + 0.45, 0.52, 0.64, {"color": (0.98, 0.98, 0.97)})
+    elif t == "NS":
+        bx.box(-w / 2, w / 2, b, -b, 0.0, 0.50, wood)
+        bx.box(-w / 2 + 0.02, w / 2 - 0.02, -b, -b + 0.01, 0.30, 0.46, {"color": COLORS["teak_dark"]})
+        bx.frustum(0.0, 0.0, 0.07, 0.07, 0.07, 0.07, 0.50, 0.53, chrome)     # the lamp
+        bx.frustum(0.0, 0.0, 0.012, 0.012, 0.012, 0.012, 0.53, 0.75, chrome)
+        bx.frustum(0.0, 0.0, 0.14, 0.14, 0.09, 0.09, 0.72, 0.92, {"color": (1.0, 0.95, 0.80)})
+    elif t == "WR":
+        bx.box(-w / 2, w / 2, b, -b, 0.0, height, wood)
+        for k_ in range(3):                                                    # three doors
+            x0_ = -w / 2 + w * k_ / 3 + 0.01
+            bx.box(x0_, x0_ + w / 3 - 0.02, -b, -b + 0.012, 0.08, height - 0.04,
+                   {"color": COLORS["teak_dark"]})
+            bx.box(x0_ + w / 3 - 0.07, x0_ + w / 3 - 0.05, -b + 0.012, -b + 0.04, 0.9, 1.2, chrome)
+    elif t == "ARM":
+        fab = {"color": (0.45, 0.50, 0.58)}
+        bx.box(-w / 2, w / 2, b, -b, 0.10, 0.42, fab)                        # seat
+        bx.box(-w / 2, w / 2, b, b + 0.15, 0.42, height, fab)                # back
+        for sx in (-1, 1):
+            bx.box(sx * w / 2 - (0.12 if sx > 0 else 0), sx * w / 2 + (0.0 if sx > 0 else 0.12),
+                   b, -b, 0.42, 0.62, fab)                                   # arms
+        bx.box(-w / 2 + 0.04, w / 2 - 0.04, b + 0.04, -b - 0.04, 0.0, 0.10, dark)
+    elif t == "TB":
+        bx.frustum(0.0, 0.0, w / 2, d / 2, w / 2, d / 2, height - 0.03, height, wood)
+        bx.frustum(0.0, 0.0, 0.03, 0.03, 0.03, 0.03, 0.0, height - 0.03, dark)
+    elif t == "TV":
+        bx.box(-w / 2, w / 2, b, b + 0.40, 0.0, 0.45, wood)                  # the cabinet
+        bx.box(-0.48, 0.48, b + 0.01, b + 0.05, 0.85, 1.42, dark)            # the screen
+        bx.box(-0.46, 0.46, b + 0.05, b + 0.052, 0.87, 1.40, {"color": (0.12, 0.16, 0.22)})
+    elif t == "DK":
+        bx.box(-w / 2, w / 2, b, -b, 0.72, 0.75, wood)
+        for sx in (-1, 1):
+            bx.box(sx * (w / 2 - 0.03) - 0.02, sx * (w / 2 - 0.03) + 0.02, b, -b, 0.0, 0.72, wood)
+        bx.box(-0.22, 0.22, -b + 0.10, -b + 0.50, 0.42, 0.47, dark)          # the chair
+        bx.box(-0.22, 0.22, -b + 0.46, -b + 0.50, 0.47, 0.90, dark)
+    elif t == "FR":
+        bx.box(-w / 2, w / 2, b, -b, 0.0, height, {"color": (0.88, 0.89, 0.90)})
+        bx.box(-w / 2 + 0.01, w / 2 - 0.01, -b, -b + 0.01, 1.10, height - 0.02, {"color": (0.82, 0.83, 0.85)})
+        bx.box(w / 2 - 0.08, w / 2 - 0.06, -b + 0.01, -b + 0.04, 0.80, 1.40, chrome)
+    elif t == "WM":
+        bx.box(-w / 2, w / 2, b, -b, 0.0, height, {"color": (0.95, 0.95, 0.96)})
+        bx.frustum(0.0, -b + 0.005, 0.18, 0.005, 0.18, 0.005, 0.25, 0.27, dark)  # the door (approx.)
+        bx.box(-0.18, 0.18, -b, -b + 0.01, 0.20, 0.56, {"color": (0.55, 0.65, 0.75)})
+    elif t == "PC":
+        # an office desk: top, two side panels, a modesty panel with the cable tray (รางเดินสายไฟ)
+        # under it, a monitor on a stand, keyboard, the PC tower, a mesh office chair
+        bx.box(-w / 2, w / 2, b, -b, 0.72, 0.75, wood)
+        for sx in (-1, 1):
+            bx.box(sx * w / 2 - (0.03 if sx > 0 else 0), sx * w / 2 + (0.0 if sx > 0 else 0.03), b, -b,
+                   0.0, 0.72, wood)
+        bx.box(-w / 2 + 0.03, w / 2 - 0.03, b + 0.02, b + 0.04, 0.30, 0.72, wood)
+        bx.box(-w / 2 + 0.05, w / 2 - 0.05, b + 0.05, b + 0.15, 0.62, 0.68, {"color": (0.55, 0.57, 0.60)})
+        bx.box(-0.04, 0.04, b + 0.12, b + 0.18, 0.75, 0.90, dark)                     # stand
+        bx.box(-0.30, 0.30, b + 0.10, b + 0.13, 0.88, 1.24, dark)                     # 27" screen
+        bx.box(-0.29, 0.29, b + 0.13, b + 0.132, 0.89, 1.23, {"color": (0.20, 0.35, 0.55)})
+        bx.box(-0.22, 0.22, b + 0.30, b + 0.45, 0.75, 0.77, dark)                     # keyboard
+        bx.box(w / 2 - 0.30, w / 2 - 0.10, b + 0.05, b + 0.50, 0.0, 0.45, dark)       # PC tower
+        chair = {"color": (0.18, 0.19, 0.22)}
+        bx.frustum(0.0, -b + 0.25, 0.28, 0.28, 0.28, 0.28, 0.0, 0.04, chair)          # star base
+        bx.frustum(0.0, -b + 0.25, 0.03, 0.03, 0.03, 0.03, 0.04, 0.44, chrome)
+        bx.box(-0.25, 0.25, -b + 0.02, -b + 0.48, 0.44, 0.52, chair)
+        bx.box(-0.24, 0.24, -b + 0.44, -b + 0.50, 0.52, 1.10, chair)
+    elif t == "COF":
+        bx.box(-w / 2, w / 2, b, -b, 0.0, 0.86, wood)                                 # cabinet
+        bx.box(-w / 2 - 0.01, w / 2 + 0.01, b, -b + 0.02, 0.86, 0.90, stone)          # top
+        bx.box(-w / 2 + 0.05, -w / 2 + 0.55, b + 0.01, -b - 0.01, 0.05, 0.80, {"color": (0.88, 0.89, 0.90)})
+        bx.box(0.05, 0.37, b + 0.05, b + 0.40, 0.90, 1.28, dark)                      # espresso machine
+        bx.box(0.08, 0.34, b + 0.40, b + 0.42, 1.10, 1.24, chrome)
+        for k_ in range(4):                                                           # cups
+            bx.frustum(0.45 + k_ * 0.06, b + 0.25, 0.025, 0.025, 0.03, 0.03, 0.90, 0.98, white)
+        bx.box(-w / 2, w / 2, b, b + 0.30, 1.50, 1.52, wood)                          # a shelf above
+    elif t in ("SOF", "WCH"):
+        fab = {"color": (0.36, 0.43, 0.52)} if t == "SOF" else {"color": (0.22, 0.24, 0.28)}
+        seats = 3
+        if t == "SOF":
+            bx.box(-w / 2, w / 2, b, -b, 0.08, 0.42, fab)                             # base
+            bx.box(-w / 2, w / 2, b, b + 0.20, 0.42, height, fab)                     # back
+            for sx in (-1, 1):
+                bx.box(sx * w / 2 - (0.16 if sx > 0 else 0), sx * w / 2 + (0.0 if sx > 0 else 0.16), b, -b,
+                       0.42, 0.65, fab)                                               # arms
+            for k_ in range(seats):                                                   # cushions
+                x0_ = -w / 2 + 0.17 + (w - 0.34) * k_ / seats
+                bx.box(x0_ + 0.01, x0_ + (w - 0.34) / seats - 0.01, b + 0.20, -b - 0.02, 0.42, 0.52,
+                       {"color": (0.42, 0.50, 0.60)})
+            bx.box(-w / 2 + 0.03, w / 2 - 0.03, b + 0.03, -b - 0.03, 0.0, 0.08, dark)
+        else:
+            bx.box(-w / 2, w / 2, b + 0.05, -b - 0.05, 0.40, 0.43, chrome)            # the beam
+            for sx in (-1, 1):
+                bx.box(sx * (w / 2 - 0.05) - 0.03, sx * (w / 2 - 0.05) + 0.03, b + 0.05, -b - 0.05, 0.0, 0.40, chrome)
+            for k_ in range(seats):
+                x0_ = -w / 2 + 0.05 + (w - 0.10) * k_ / seats
+                x1_ = x0_ + (w - 0.10) / seats - 0.04
+                bx.box(x0_, x1_, b + 0.10, -b - 0.02, 0.43, 0.48, fab)
+                bx.box(x0_, x1_, b + 0.06, b + 0.12, 0.48, height, fab)
+    elif t == "CT":
+        glass = {"color": (0.75, 0.85, 0.88)}
+        bx.box(-w / 2, w / 2, b, -b, 0.36, 0.40, glass)
+        bx.box(-w / 2 + 0.05, w / 2 - 0.05, b + 0.05, -b - 0.05, 0.10, 0.12, wood)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                bx.box(sx * (w / 2 - 0.05) - 0.02, sx * (w / 2 - 0.05) + 0.02,
+                       sy * (d / 2 - 0.05) - 0.02, sy * (d / 2 - 0.05) + 0.02, 0.0, 0.36, dark)
+    elif t == "BS":
+        bx.box(-w / 2, w / 2, b, -b, 0.0, 0.02, wood)
+        bx.box(-w / 2, -w / 2 + 0.02, b, -b, 0.0, height, wood)
+        bx.box(w / 2 - 0.02, w / 2, b, -b, 0.0, height, wood)
+        bx.box(-w / 2, w / 2, b, b + 0.01, 0.0, height, wood)
+        cols_ = [(0.60, 0.20, 0.18), (0.20, 0.35, 0.55), (0.80, 0.70, 0.30), (0.25, 0.50, 0.35)]
+        for k_ in range(5):
+            z_ = 0.02 + k_ * (height - 0.02) / 5
+            bx.box(-w / 2, w / 2, b, -b, z_, z_ + 0.02, wood)
+            if k_ < 4:
+                x_ = -w / 2 + 0.04
+                i_ = 0
+                while x_ < w / 2 - 0.10:
+                    bw_ = 0.035 + 0.01 * ((i_ * 7) % 3)
+                    bx.box(x_, x_ + bw_, b + 0.03, -b - 0.03, z_ + 0.02, z_ + 0.24 + 0.03 * (i_ % 3),
+                           {"color": cols_[(i_ + k_) % 4]})
+                    x_ += bw_ + 0.005
+                    i_ += 1
+    elif t in ("MT8", "MT12"):
+        # the table (an oval-ended top), a power/HDMI box in the middle, the chairs round it
+        nside = 4 if t == "MT8" else 6
+        tw, td = w - 0.80, d - 1.10
+        bx.frustum(0.0, 0.0, tw / 2, td / 2, tw / 2, td / 2, 0.72, 0.75, wood, n=32)
+        bx.box(-tw / 2 + 0.3, tw / 2 - 0.3, -0.10, 0.10, 0.0, 0.72, dark)              # pedestal
+        bx.box(-0.15, 0.15, -0.06, 0.06, 0.75, 0.77, {"color": (0.45, 0.47, 0.50)})   # the box
+        chair = {"color": (0.20, 0.22, 0.26)}
+        for sy in (-1, 1):
+            for k_ in range(nside):
+                cx_ = -tw / 2 + 0.35 + (tw - 0.70) * (k_ / (nside - 1) if nside > 1 else 0.5)
+                cy_ = sy * (td / 2 + 0.30)
+                bx.box(cx_ - 0.24, cx_ + 0.24, cy_ - 0.24, cy_ + 0.24, 0.44, 0.50, chair)
+                by0 = cy_ + sy * 0.20
+                bx.box(cx_ - 0.23, cx_ + 0.23, min(by0, by0 + sy * 0.06), max(by0, by0 + sy * 0.06), 0.50, 1.00, chair)
+                bx.frustum(cx_, cy_, 0.03, 0.03, 0.03, 0.03, 0.0, 0.44, chrome)
+        for sx in (-1, 1):                                                            # the two ends
+            cx_ = sx * (tw / 2 + 0.30)
+            bx.box(cx_ - 0.24, cx_ + 0.24, -0.24, 0.24, 0.44, 0.50, chair)
+            bx.frustum(cx_, 0.0, 0.03, 0.03, 0.03, 0.03, 0.0, 0.44, chrome)
+    elif t == "SCR":
+        bx.box(-1.00, 1.00, b, b + 0.06, 0.95, 2.10, dark)                            # 86" display
+        bx.box(-0.98, 0.98, b + 0.06, b + 0.062, 0.97, 2.08, {"color": (0.10, 0.22, 0.40)})
+        bx.box(-0.55, 0.55, b + 0.02, b + 0.10, 0.82, 0.90, dark)                     # soundbar
+        bx.box(-0.08, 0.08, b + 0.02, b + 0.08, 2.12, 2.18, dark)                     # camera
+        bx.box(-1.20, 1.20, b, b + 0.45, 0.0, 0.60, wood)                             # AV cabinet
+    elif t == "PJ":
+        bx.box(-w / 2, w / 2, b, -b, z0, z0 + 0.12, {"color": (0.92, 0.92, 0.93)})
+        bx.frustum(0.0, -b + 0.005, 0.05, 0.005, 0.05, 0.005, z0 + 0.03, z0 + 0.09, dark)
+        bx.box(-0.03, 0.03, -0.03, 0.03, z0 + 0.12, z0 + height + 0.30, chrome)       # ceiling mount
+    elif t == "GT":
+        felt = {"color": (0.10, 0.45, 0.25)}
+        bx.box(-w / 2, w / 2, b, -b, 0.70, 0.80, wood)
+        bx.box(-w / 2 + 0.10, w / 2 - 0.10, b + 0.10, -b - 0.10, 0.80, 0.81, felt)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                bx.box(sx * (w / 2 - 0.20) - 0.06, sx * (w / 2 - 0.20) + 0.06,
+                       sy * (d / 2 - 0.20) - 0.06, sy * (d / 2 - 0.20) + 0.06, 0.0, 0.70, wood)
+    elif t in ("KB", "HOB", "MW"):
+        # a kitchen module: plinth, base cabinet with doors and handles, a stone top, the wall
+        # cabinets 0.60 m over the top (a hood instead over the hob), a tall unit for the oven
+        cab = {"color": (0.93, 0.92, 0.89)}
+        door = {"color": (0.38, 0.30, 0.24)}
+        bx.box(-w / 2, w / 2, b + 0.05, -b - 0.05, 0.0, 0.10, dark)                    # plinth
+        top = 0.86 if t != "MW" else 2.10
+        bx.box(-w / 2, w / 2, b, -b - 0.03, 0.10, top - (0.04 if t != "MW" else 0.0), cab)
+        bx.box(-w / 2 + 0.01, w / 2 - 0.01, -b - 0.03, -b - 0.01, 0.13, top - 0.06, door)
+        bx.box(-0.15, 0.15, -b - 0.01, -b + 0.01, top - 0.16, top - 0.14, chrome)      # handle
+        if t == "MW":
+            bx.box(-w / 2 + 0.05, w / 2 - 0.05, -b - 0.035, -b - 0.01, 0.95, 1.40, dark)  # the oven
+            bx.box(-w / 2 + 0.05, w / 2 - 0.05, -b - 0.035, -b - 0.01, 1.50, 1.80, dark)  # microwave
+        else:
+            bx.box(-w / 2, w / 2, b, -b, 0.82, 0.86, stone)                            # stone top
+            bx.box(-w / 2, w / 2, b, b + 0.02, 0.86, 1.45, {"color": (0.95, 0.95, 0.93)})  # backsplash
+            if t == "HOB":
+                for sx in (-0.18, 0.18):
+                    bx.frustum(sx, 0.0, 0.11, 0.11, 0.11, 0.11, 0.86, 0.875, dark)
+                    bx.frustum(sx, 0.0, 0.05, 0.05, 0.05, 0.05, 0.875, 0.89, {"color": (0.55, 0.20, 0.10)})
+                bx.box(-w / 2 + 0.05, w / 2 - 0.05, b, b + 0.45, 1.55, 1.68, chrome)     # the hood
+                bx.box(-0.15, 0.15, b, b + 0.25, 1.68, 2.20, chrome)                     # its chimney
+            else:
+                bx.box(-w / 2, w / 2, b, b + 0.35, 1.45, 2.15, cab)                      # wall cabinet
+                bx.box(-w / 2 + 0.01, w / 2 - 0.01, b + 0.35, b + 0.37, 1.48, 2.12, door)
+                bx.box(-0.12, 0.12, b + 0.37, b + 0.39, 1.50, 1.52, chrome)
+    elif t == "WZ":
+        # the wet zone: a dark anti-slip tile floor 5 cm down, a stone curb on its open sides,
+        # a linear drain along the back
+        tile = {"color": (0.36, 0.38, 0.40)}
+        bx.box(-w / 2, w / 2, b, -b, -0.05, -0.04, tile)
+        bx.box(-w / 2, w / 2, -b - 0.06, -b, -0.05, 0.03, stone)                      # front curb
+        bx.box(w / 2 - 0.06, w / 2, b, -b, -0.05, 0.03, stone)                        # side curb
+        bx.box(-w / 2 + 0.05, w / 2 - 0.10, b + 0.05, b + 0.12, -0.045, -0.04, chrome)  # linear drain
+    elif t == "BN":
+        teak = {"color": (0.62, 0.42, 0.25)}
+        for k_ in range(5):
+            y_ = b + 0.02 + k_ * (d - 0.04) / 5
+            bx.box(-w / 2, w / 2, y_, y_ + (d - 0.04) / 5 - 0.01, 0.42, 0.45, teak)
+        for sx in (-1, 1):
+            bx.box(sx * (w / 2 - 0.06) - 0.03, sx * (w / 2 - 0.06) + 0.03, b, -b, 0.0, 0.42, teak)
+        bx.box(-w / 2 + 0.08, w / 2 - 0.08, b + 0.04, -b - 0.04, 0.12, 0.14, teak)       # lower shelf
+        towel = {"color": (0.95, 0.94, 0.90)}
+        for k_ in range(3):
+            bx.box(-0.40 + k_ * 0.28, -0.18 + k_ * 0.28, b + 0.08, -b - 0.08, 0.14, 0.22, towel)
+    elif t == "RSH":
+        black = {"color": (0.10, 0.10, 0.11)}
+        bx.box(-0.012, 0.012, b + 0.02, b + 0.36, 2.22, 2.245, black)                    # the arm from the wall
+        bx.frustum(0.0, b + 0.36, 0.13, 0.13, 0.13, 0.13, 2.18, 2.20, black)            # the 10" rain head
+        bx.box(-0.08, 0.08, b, b + 0.03, 1.05, 1.20, black)                              # the mixer
+        bx.frustum(0.0, b + 0.04, 0.012, 0.012, 0.012, 0.012, 1.20, 1.85, black)        # the riser rail
+        bx.box(-0.025, 0.025, b + 0.03, b + 0.07, 1.55, 1.75, black)                     # the hand shower
+    elif t == "LMR":
+        glass = {"color": (0.80, 0.88, 0.94)}
+        glow = {"color": (1.0, 0.95, 0.78)}
+        bx.box(-w / 2 - 0.012, w / 2 + 0.012, b, b + 0.006, z0 - 0.012, z0 + height + 0.012, glow)   # back light
+        bx.box(-w / 2, w / 2, b + 0.006, b + 0.03, z0, z0 + height, glass)
+        for sx in (-1, 1):                                                               # the sconces
+            bx.frustum(sx * (w / 2 + 0.14), b + 0.07, 0.045, 0.045, 0.035, 0.035, z0 + height * 0.55,
+                       z0 + height * 0.55 + 0.22, glow)
+    elif t == "TWR":
+        for sx in (-1, 1):
+            bx.box(sx * (w / 2) - 0.012, sx * (w / 2) + 0.012, b, b + 0.05, z0, z0 + height, chrome)
+        k_ = 7
+        for i_ in range(k_):
+            zz = z0 + 0.06 + i_ * (height - 0.12) / (k_ - 1)
+            bx.box(-w / 2, w / 2, b + 0.02, b + 0.04, zz, zz + 0.02, chrome)
+        bx.box(-w / 2 + 0.05, w / 2 - 0.05, b + 0.045, b + 0.075, z0 + height * 0.45, z0 + height * 0.95,
+               {"color": (0.93, 0.92, 0.88)})                                            # a towel on it
+    elif t == "NCH":
+        bx.box(-w / 2, w / 2, b, b + 0.08, z0, z0 + 0.012, stone)
+        bx.box(-w / 2, w / 2, b, b + 0.08, z0 + height - 0.012, z0 + height, stone)
+        bx.box(-w / 2 + 0.02, w / 2 - 0.02, b + 0.07, b + 0.08, z0 + height - 0.03, z0 + height - 0.015,
+               {"color": (1.0, 0.95, 0.78)})                                             # the LED strip
+        for i_, c_ in enumerate(((0.95, 0.95, 0.95), (0.55, 0.42, 0.30), (0.30, 0.45, 0.40))):
+            xx = -w / 2 + 0.10 + i_ * 0.16
+            bx.box(xx, xx + 0.06, b + 0.01, b + 0.07, z0 + 0.012, z0 + 0.20, {"color": c_})   # bottles
+    elif t == "RUG":
+        bx.box(-w / 2, w / 2, -d / 2, d / 2, 0.0, 0.012, {"color": (0.78, 0.72, 0.62)})
+    elif t == "STL":
+        teak = {"color": (0.62, 0.42, 0.25)}
+        bx.box(-w / 2, w / 2, -d / 2, d / 2, 0.40, 0.45, teak)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                bx.box(sx * (w / 2 - 0.04) - 0.02, sx * (w / 2 - 0.04) + 0.02,
+                       sy * (d / 2 - 0.04) - 0.02, sy * (d / 2 - 0.04) + 0.02, 0.0, 0.40, teak)
+        bx.frustum(-0.08, 0.0, 0.035, 0.035, 0.035, 0.035, 0.45, 0.55, {"color": (0.97, 0.95, 0.88)})
+        bx.frustum(0.08, 0.05, 0.03, 0.03, 0.03, 0.03, 0.45, 0.52, {"color": (0.97, 0.95, 0.88)})
+    elif t == "DT":
+        bx.box(-0.60, 0.60, -0.40, 0.40, 0.72, 0.75, wood)                             # the top
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                bx.box(sx * 0.53 - 0.03, sx * 0.53 + 0.03, sy * 0.33 - 0.03, sy * 0.33 + 0.03, 0.0, 0.72, wood)
+        seat = {"color": (0.55, 0.42, 0.30)}
+        for sx in (-0.30, 0.30):
+            for sy in (-1, 1):
+                cy_ = sy * 0.62
+                bx.box(sx - 0.21, sx + 0.21, cy_ - 0.20, cy_ + 0.20, 0.43, 0.47, seat)
+                by0 = cy_ + sy * 0.17
+                bx.box(sx - 0.20, sx + 0.20, min(by0, by0 + sy * 0.04), max(by0, by0 + sy * 0.04), 0.47, 0.92, seat)
+                for lx in (-0.17, 0.17):
+                    for ly in (-0.16, 0.16):
+                        bx.box(sx + lx - 0.015, sx + lx + 0.015, cy_ + ly - 0.015, cy_ + ly + 0.015, 0.0, 0.43, seat)
+    elif t == "RCP":
+        # a hotel front desk: a curved-front counter with a stone top and a lower writing shelf,
+        # a lit logo wall behind, two computers, a bell
+        lam = {"color": (0.30, 0.22, 0.16)}
+        gold = {"color": (0.80, 0.66, 0.35)}
+        bx.box(-w / 2, w / 2, b, b + 0.08, 0.0, height, {"color": (0.42, 0.33, 0.26)})  # logo wall
+        bx.box(-0.60, 0.60, b + 0.08, b + 0.09, 1.50, 1.90, gold)                       # the logo
+        cy_ = b + 0.80
+        bx.box(-w / 2 + 0.20, w / 2 - 0.20, cy_, cy_ + 0.45, 0.0, 1.05, lam)          # front
+        bx.box(-w / 2 + 0.15, w / 2 - 0.15, cy_ - 0.05, cy_ + 0.55, 1.05, 1.10, stone)  # top
+        bx.box(-w / 2 + 0.20, w / 2 - 0.20, cy_ + 0.45, cy_ + 0.47, 0.30, 0.95, gold)   # trim
+        bx.box(-w / 2 + 0.25, w / 2 - 0.25, cy_ - 0.35, cy_, 0.72, 0.75, stone)        # work top
+        for sx in (-0.6, 0.6):
+            bx.box(sx - 0.22, sx + 0.22, cy_ - 0.30, cy_ - 0.27, 0.80, 1.10, dark)
+        bx.frustum(0.9, cy_ + 0.25, 0.05, 0.05, 0.02, 0.02, 1.10, 1.16, gold)
     elif t in ("TP", "SD"):
         bx.box(-w / 2, w / 2, b, b + d, z0, z0 + height, chrome)
     elif t == "FD":
         bx.box(-w / 2, w / 2, b, -b, -0.004, 0.002, chrome)
+    elif t.startswith("SK"):
+        # the sink in its own base cabinet under a stone top (one run with the kitchen modules)
+        cab = {"color": (0.93, 0.92, 0.89)}
+        door = {"color": (0.38, 0.30, 0.24)}
+        b6 = -0.30
+        bx.box(-w / 2, w / 2, b6 + 0.05, -b6 - 0.05, 0.0, 0.10, dark)
+        bx.box(-w / 2, w / 2, b6, -b6 - 0.03, 0.10, 0.82, cab)
+        bx.box(-w / 2 + 0.01, w / 2 - 0.01, -b6 - 0.03, -b6 - 0.01, 0.13, 0.80, door)
+        bx.box(-w / 2, w / 2, b6, -b6, 0.82, 0.86, stone)
+        bx.box(-w / 2, w / 2, b6, b6 + 0.02, 0.86, 1.45, {"color": (0.95, 0.95, 0.93)})
+        nb = 2 if t == "SK2" else 1
+        for k_ in range(nb):
+            cx_ = -w / 2 + w * (k_ + 0.5) / nb
+            bx.box(cx_ - 0.20, cx_ + 0.20, -0.20, 0.18, 0.70, 0.865, chrome)          # the bowl
+        bx.frustum(0.0, b6 + 0.08, 0.02, 0.02, 0.02, 0.02, 0.86, 1.15, chrome)        # the tap
+        bx.box(-0.015, 0.015, b6 + 0.08, b6 + 0.28, 1.12, 1.15, chrome)
     else:
-        bx.box(-w / 2, w / 2, b, -b, z0, z0 + max(height, 0.01),
-               chrome if t.startswith("SK") else white)
-    g = bx.group(name, "structure", "fixture", t, "IfcSanitaryTerminal")
+        bx.box(-w / 2, w / 2, b, -b, z0, z0 + max(height, 0.01), white)
+    from core.wanic_catalog import FURNITURE
+    g = bx.group(name, "structure", "furniture" if t in FURNITURE else "fixture", t,
+                 "IfcFurnishingElement" if t in FURNITURE else "IfcSanitaryTerminal")
     if g is not None:
         g.ext[EXT_KEY]["info"] = [["ชนิด", name], ["รหัส", t],
                                   ["ระดับติดตั้ง", f"{z0:.2f} ม. จากพื้น" if z0 else "วางบนพื้น"]]
@@ -1671,6 +3189,7 @@ def wall_offset(E, wl) -> float:
 
 def _walls(E, add):
     s, lib, H = E["settings"], E["lib"], E["H"]
+    canopies = canopy_doors(E) if s.get("canopy") else set()
     G = Grid(E)
     half = float(lib["C1"]["b"]) / 2
     for wl in E["walls"]:
@@ -1730,13 +3249,13 @@ def _walls(E, add):
         def skin(a, b, z, height):
             """Plaster on both faces of a stretch of wall (masonry and the
             concrete bands alike)."""
-            if not s.get("plaster_3d", True) or b - a <= 0.02 or height <= 0.02:
+            if b - a <= 0.02 or height <= 0.02:
                 return
             area = (b - a) * height
             for lname, d, pt in layers:
-                if pt <= 1e-4:
+                if pt <= 1e-4 or not s.get("plaster_3d", True):   # the foot band below is drawn all the same
                     continue
-                add(_member("structure", "plaster", lname, "rect",
+                gp = _member("structure", "plaster", lname, "rect",
                             dict(b=_mm(pt), h=_mm(height)),
                             [at(a, z, d), at(b, z, d)], anchor="bc",
                             ifc="IfcCovering",
@@ -1750,8 +3269,30 @@ def _walls(E, add):
                                   ("ชั้น", floor_), ("ตำแหน่ง", where),
                                   ("พื้นที่", f"{area:.2f} ตร.ม."),
                                   ("ค่าแรง", "ว480 2.3.1.2 "
-                                   + ("ภายนอก" if "ภายนอก" in lname else "ภายใน"))]),
-                    "plaster")
+                                   + ("ภายนอก" if "ภายนอก" in lname else "ภายใน"))])
+                add(gp, "plaster")
+                if s.get("minimal") and ext and gp is not None and "ภายนอก" in lname:
+                    gp.material = {"color": MINI_WHITE, "mat": "สีทาภายนอก ขาว"}
+                from core import wanic_paint as PA
+                if PA.scheme(s) and ext and gp is not None and "ภายนอก" in lname:
+                    sc_ = PA.scheme(s)
+                    gp.material = {"color": sc_["wall"], "mat": f"สีทาภายนอก {sc_['wall_name']}"}
+            # มินิมอล: a grey band along the foot of the outside walls (the references' plinth)
+            from core import wanic_paint as PA        # … and every house with a paint scheme (17 Dec)
+            sc_ = PA.scheme(s)
+            if (s.get("minimal") or sc_) and ext and wl["floor"] == 0 and z < MINI_PLINTH:
+                d0 = sgn * (t / 2 + sp["po"])
+                bx = _Boxes(c0, (ux, uy), 0.0)
+                pc_, pn_ = (sc_["accent"], sc_["accent_name"]) if sc_ else (MINI_GREY, "เทาเข้ม")
+                bx.box(a, b, min(d0, d0 + sgn * 0.004), max(d0, d0 + sgn * 0.004), z,
+                       min(z + height, MINI_PLINTH), {"color": pc_, "mat": f"สีทาภายนอก {pn_}"})
+                g_ = bx.group(f"แถบสีฐานผนัง · {floor_} · {where}", "structure", "plinth", "แถบสีฐาน", "IfcCovering")
+                if g_ is not None:
+                    _tag(g_, "structure", "plinth", "แถบสีฐาน",
+                         [("ชนิด", f"แถบสีทาฐานผนังภายนอก สี{pn_}" + ("" if sc_ else " (มินิมอล)")),
+                          ("สูง", f"{MINI_PLINTH:.2f} ม. จากพื้นชั้น 1"),
+                          ("รายการ BOQ", "รวมในงานทาสีภายนอก")])
+                    add(g_, "plinth")
         band = float(s.get("band", 0.10))
         cur = half
         scur = half
@@ -1780,6 +3321,10 @@ def _walls(E, add):
             kind = "door" if door else "window"
             add(opening_set(op, s, c0, (ux, uy), z0, a, b, sill, top, T),
                 kind)
+            if door and ext and wl["floor"] == 0 and s.get("canopy") and id(op) in canopies:
+                face = t / 2 + sp["po"]
+                add(canopy_member(at((a + b) / 2, z0, sgn * face), (-uy * sgn, ux * sgn), (ux, uy),
+                                  b - a, top), "canopy")
             cur = max(cur, b + band)
         piece(cur, L - half, z0, wh)
         skin(scur, L - half, z0, wh)
@@ -1874,6 +3419,48 @@ class _Boxes:
             if a and f is not None:
                 f.attrs.update(a)
 
+    def prism(self, pts, d0, d1, attrs=None):
+        """A flat piece of any outline ``pts`` [(s, z)] in the wall plane,
+        from ``d0`` to ``d1`` across it — the curved frames and the
+        masonry round them, one clean face each side (no slices)."""
+        clean = []
+        for q in pts:
+            if not clean or abs(q[0] - clean[-1][0]) + abs(q[1] - clean[-1][1]) > 1e-6:
+                clean.append(q)
+        if len(clean) > 1 and abs(clean[0][0] - clean[-1][0]) + abs(clean[0][1] - clean[-1][1]) <= 1e-6:
+            clean.pop()
+        pts = clean
+        if len(pts) < 3 or d1 - d0 < 1e-4:
+            return
+        cs = sum(q[0] for q in pts) / len(pts)
+        cz = sum(q[1] for q in pts) / len(pts)
+        cd = (d0 + d1) / 2
+
+        def put(loop_sdz, out):
+            q = [self.P(*v) for v in loop_sdz]
+            nx = ny = nz = 0.0
+            for i in range(len(q)):
+                a_, b_ = q[i], q[(i + 1) % len(q)]
+                nx += (a_.y() - b_.y()) * (a_.z() + b_.z())
+                ny += (a_.z() - b_.z()) * (a_.x() + b_.x())
+                nz += (a_.x() - b_.x()) * (a_.y() + b_.y())
+            o = self.P(*out)
+            c = self.P(cs, cd, cz)
+            if nx * (o.x() - c.x()) + ny * (o.y() - c.y()) + nz * (o.z() - c.z()) < 0:
+                q = q[::-1]
+            f = self.mesh.add_face(q)
+            if attrs and f is not None:
+                f.attrs.update(attrs)
+        put([(s_, d1, z_) for s_, z_ in pts], (cs, d1 + 1.0, cz))
+        put([(s_, d0, z_) for s_, z_ in pts], (cs, d0 - 1.0, cz))
+        for i in range(len(pts)):
+            (sa, za), (sb, zb) = pts[i], pts[(i + 1) % len(pts)]
+            if abs(sa - sb) + abs(za - zb) < 1e-6:
+                continue
+            ms, mz = (sa + sb) / 2, (za + zb) / 2
+            put([(sa, d0, za), (sb, d0, zb), (sb, d1, zb), (sa, d1, za)],
+                (ms + (ms - cs), cd, mz + (mz - cz)))
+
     def group(self, name, part, kind, mark, ifc):
         from core.group import Group
         if not self.mesh.faces:
@@ -1881,6 +3468,88 @@ class _Boxes:
         g = Group(self.mesh, name=name)
         g.ifc = {"class": ifc, "name": name}
         return _tag(g, part, kind, mark)
+
+
+def canopy_doors(E) -> set:
+    """``id()`` of the doors that take a canopy (มินิมอล ชุดที่ 4): the main entrance only — the ground-floor
+    outside door on the front face (the widest, then the leftmost); none on the sides and back — as in the owner's
+    MB references D23/D24/D28/D35, where the side and back doors have none (owner, 8 Dec «วัสดุที่เกินมา»)."""
+    cands = []
+    for wl in E["walls"]:
+        if wl["floor"] != 0 or not wl.get("exterior"):
+            continue
+        ox, oy = wl.get("out") or (0.0, 0.0)
+        for op in wl["openings"]:
+            if op.get("type", "door") == "window":
+                continue
+            if oy > -0.5:
+                continue                                 # side and back doors: none
+            front = 0
+            cands.append((front, -float(op.get("w") or 0.0), float(op.get("x") or 0.0),
+                          float(op.get("y") or 0.0), id(op)))
+    return {min(cands)[-1]} if cands else set()
+
+
+def canopy_spots(E) -> list:
+    """The door canopies (:func:`canopy_doors`) as the calc reads them: [{"axis", "line" (the wall's beam line at
+    the ground), "at" (the door's centre along it), "W", "D", "door" (its width), "where" (x, y)}]."""
+    s = E["settings"]
+    if not s.get("canopy"):
+        return []
+    ids = canopy_doors(E)
+    out = []
+    for wl in E["walls"]:
+        if wl["floor"] != 0 or not wl.get("exterior"):
+            continue
+        p0, p1 = wl["p0"], wl["p1"]
+        horiz = abs(p1[1] - p0[1]) < 1e-6
+        L = math.dist(p0, p1)
+        if L < 1e-6:
+            continue
+        for sd, op in _openings_on(p0, p1, wl["openings"]):
+            if id(op) not in ids:
+                continue
+            ow, _oh, _sill = opening_size(op, s)
+            x = p0[0] + (p1[0] - p0[0]) * sd / L
+            y = p0[1] + (p1[1] - p0[1]) * sd / L
+            out.append({"axis": "x" if horiz else "y", "line": p0[1] if horiz else p0[0], "at": x if horiz else y,
+                        "W": ow + 2 * CANOPY_OVER, "D": CANOPY_DEPTH, "door": ow, "where": (x, y)})
+    return out
+
+
+def canopy_member(foot, out, along, width, top):
+    """กันสาดหน้าประตู (มินิมอล ชุดที่ 4): a metal-sheet lean-to ``CANOPY_DEPTH`` out from the wall face over a
+    door, ``CANOPY_OVER`` wider each side, its high edge 0.30 m over the door head, a fascia board on its
+    front and two steel-tube arms under it."""
+    W = width + 2 * CANOPY_OVER
+    D = CANOPY_DEPTH
+    tan = math.tan(math.radians(CANOPY_PITCH))
+    z_hi = top + 0.30
+    z_lo = z_hi - D * tan
+    bx = _Boxes((foot[0], foot[1]), out, foot[2])
+    # across the canopy (along the wall): d; out from the wall: s
+    sheet = {"color": (0.50, 0.52, 0.55)}
+    steel = {"color": (0.18, 0.18, 0.20)}
+    board = _paint("fascia")
+    bx.prism([(0.0, z_hi), (D, z_lo), (D, z_lo + 0.03), (0.0, z_hi + 0.03)], -W / 2, W / 2, sheet)
+    bx.prism([(D - 0.025, z_lo - 0.15), (D, z_lo - 0.15), (D, z_lo + 0.05), (D - 0.025, z_lo + 0.05)],
+             -W / 2, W / 2, board)
+    ad = CANOPY_ARM_D
+    for d_ in (-W / 2 + 0.10, W / 2 - 0.10):
+        bx.prism([(0.0, z_hi - ad), (D - 0.03, z_lo - ad), (D - 0.03, z_lo), (0.0, z_hi)],
+                 d_ - ad / 2, d_ + ad / 2, steel)
+    # the front tube between the arms' tips (โครงเหล็กกล่อง: the sheet's front edge rests on it)
+    zf = z_hi - (D - 0.08) * tan
+    bx.prism([(D - 0.08, zf - 0.05), (D - 0.03, zf - 0.05 - 0.05 * tan), (D - 0.03, zf - 0.05 * tan), (D - 0.08, zf)],
+             -W / 2 + 0.05, W / 2 - 0.05, steel)
+    area = W * D / math.cos(math.radians(CANOPY_PITCH))
+    g = bx.group(f"กันสาดหน้าประตู · {W:.2f} × {D:.2f} ม.", "structure", "canopy", "กันสาด", "IfcRoof")
+    if g is not None:
+        _tag(g, "structure", "canopy", "กันสาด",
+             [("ชนิด", CANOPY_TEXT), ("ขนาด", f"{W:.2f} × {D:.2f} ม. ลาด {CANOPY_PITCH:g}°"),
+              ("พื้นที่", f"{area:.2f} ตร.ม."), ("รายการ BOQ", "หมวด 7 งานหลังคา · ว480 2.1.8")])
+        g.ext[EXT_KEY]["area"] = round(area, 3)
+    return g
 
 
 def _paint(key, opacity=None):
@@ -1901,9 +3570,15 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
     fw = 0.04 if alu else 0.05                  # frame face
     fd = min(0.10, wt) / 2                      # frame depth (half)
     gap = 0.002
-    frame = _paint("alu" if alu else "wood_dark")
+    frame = _paint(spec.get("colour") or ("alu" if alu else "wood_dark"))
+    if alu and s.get("minimal") and not spec.get("colour"):
+        frame = _paint("black")                 # มินิมอล: black frames, as the references
     door = spec["kind"] == "door"
     bottom = 0.0 if door else sill
+    if spec.get("shape") in ("arch", "round") and not door:
+        _curved_window(bx, spec, a, b, sill, top, fw, fd, frame)
+        name = opening_name(op, s)
+        return bx.group(name, "structure", "window", name, "IfcWindow")
     # Frame: two jambs and a head; a sill on a window.
     bx.box(a, a + fw, -fd, fd, bottom, top, frame)
     bx.box(b - fw, b, -fd, fd, bottom, top, frame)
@@ -1913,7 +3588,21 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
     i0, i1 = a + fw + gap, b - fw - gap
     j0, j1 = (bottom + 0.01 if door else sill + fw + gap), top - fw - gap
     n = max(int(spec["leaves"]), 0)
-    glass = _paint("glass", 0.24)
+    glass = _paint("glass", 0.62 if spec.get("frost") else 0.24)
+    grid = spec.get("grid")
+    bar = 0.022                                  # a muntin's face
+
+    def muntins(x0, x1, z0, z1, d=0.0):
+        """The grid bars (ลูกฟักกระจก) over one pane, both faces."""
+        if not grid:
+            return
+        nc, nr = int(grid[0]), int(grid[1])
+        for i in range(1, nc):
+            x = x0 + (x1 - x0) * i / nc
+            bx.box(x - bar / 2, x + bar / 2, d - 0.012, d + 0.012, z0, z1, frame)
+        for j in range(1, nr):
+            zz = z0 + (z1 - z0) * j / nr
+            bx.box(x0, x1, d - 0.012, d + 0.012, zz - bar / 2, zz + bar / 2, frame)
     # A fixed glass transom over the leaves and / or a side light, behind
     # a mullion of the frame section.
     tr = float(spec.get("transom") or 0.0)
@@ -1930,11 +3619,13 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
         i1 = mx - gap
     if n == 0:                                   # fixed glass
         bx.box(i0, i1, -0.003, 0.003, j0, j1, glass)
+        muntins(i0, i1, j0, j1)
     else:
         lw = (i1 - i0) / n
-        leaf_col = _paint("pvc" if spec["leaf"] == "prefab" else
-                          "alu" if spec["leaf"] == "alu" else
-                          "teak" if spec["leaf"] == "teak" else "wood")
+        leaf_col = _paint(spec.get("colour") or
+                          ("pvc" if spec["leaf"] == "prefab" else
+                           "alu" if spec["leaf"] == "alu" else
+                           "teak" if spec["leaf"] == "teak" else "wood"))
         for k in range(n):
             s0 = i0 + k * lw + gap
             s1 = i0 + (k + 1) * lw - gap
@@ -1964,6 +3655,7 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
                     g0 = j0 + st + 0.001
                 bx.box(s0 + st, s1 - st, -0.003 + d_off, 0.003 + d_off,
                        g0, j1 - st, glass)
+                muntins(s0 + st, s1 - st, g0, j1 - st, d_off)
             else:
                 bx.box(s0, s1, -0.0175 + d_off, 0.0175 + d_off, j0, j1,
                        leaf_col)
@@ -2006,6 +3698,66 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
                     "IfcDoor" if door else "IfcWindow")
 
 
+def _curved_window(bx, spec, a, b, sill, top, fw, fd, frame, n=28):
+    """An arched (a semicircular head over two casements) or a round window
+    (an oculus), its curved frame and glass as true curved pieces
+    (:meth:`_Boxes.prism`), the corners between the curve and the square opening filled with
+    rendered masonry (ปูนปั้นรอบวงกบ) so the wall reads closed."""
+    import math as _m
+    glass = _paint("glass", 0.24)
+    infill = _paint("fascia")
+    cx, r = (a + b) / 2, (b - a) / 2
+    if spec.get("shape") == "round":
+        r = min(r, (top - sill) / 2)
+        cz, z_lo, z_hi = (sill + top) / 2, (sill + top) / 2 - r, (sill + top) / 2 + r
+    else:
+        r = min(r, (top - sill) * 0.45)
+        cz, z_lo, z_hi = top - r, top - r, top
+        # the square part: a sill, two jambs, a springing bar, two casements
+        bx.box(a, a + fw, -fd, fd, sill, cz, frame)
+        bx.box(b - fw, b, -fd, fd, sill, cz, frame)
+        bx.box(a + fw, b - fw, -fd, fd, sill, sill + fw, frame)
+        bx.box(a + fw, b - fw, -fd, fd, cz - fw, cz, frame)
+        mid = (a + b) / 2
+        for s0, s1 in ((a + fw + 0.002, mid - 0.002), (mid + 0.002, b - fw - 0.002)):
+            st = 0.04
+            j0, j1 = sill + fw + 0.002, cz - fw - 0.002
+            bx.box(s0, s0 + st, -0.0175, 0.0175, j0, j1, frame)
+            bx.box(s1 - st, s1, -0.0175, 0.0175, j0, j1, frame)
+            bx.box(s0 + st, s1 - st, -0.0175, 0.0175, j0, j0 + st, frame)
+            bx.box(s0 + st, s1 - st, -0.0175, 0.0175, j1 - st, j1, frame)
+            bx.box(s0 + st, s1 - st, -0.003, 0.003, j0 + st, j1 - st, glass)
+        # a radial bar up the middle of the fanlight
+        bx.box(mid - 0.011, mid + 0.011, -0.012, 0.012, cz, cz + r - fw, frame)
+    ri = max(r - fw, 0.01)
+    rnd = spec.get("shape") == "round"
+
+    def arc(rad, t0, t1, k=n):
+        return [(cx + rad * _m.cos(_m.radians(t0 + (t1 - t0) * i / k)),
+                 cz + rad * _m.sin(_m.radians(t0 + (t1 - t0) * i / k))) for i in range(k + 1)]
+    if rnd:
+        # two halves of the ring, the glass disc, the masonry round it
+        for t0, t1 in ((90, 270), (270, 450)):
+            bx.prism(arc(r, t0, t1) + arc(ri, t1, t0), -fd, fd, frame)
+        bx.prism(arc(ri, 0, 360, 2 * n)[:-1], -0.003, 0.003, glass)
+        bx.prism([(cx, sill), (cx, cz - r)] + arc(r, 270, 90)[1:-1] +
+                 [(cx, cz + r), (cx, top), (a, top), (a, sill)], -fd, fd, infill)
+        bx.prism([(cx, sill), (b, sill), (b, top), (cx, top), (cx, cz + r)] +
+                 arc(r, 90, -90)[1:-1] + [(cx, cz - r)], -fd, fd, infill)
+        # a cross of glazing bars, as the reference oculus
+        bx.box(cx - 0.011, cx + 0.011, -0.012, 0.012, cz - ri, cz + ri, frame)
+        bx.box(cx - ri, cx + ri, -0.012, 0.012, cz - 0.011, cz + 0.011, frame)
+        return
+    # the arched head: the curved frame, the fanlight, the spandrels
+    bx.prism(arc(r, 0, 180) + arc(ri, 180, 0), -fd, fd, frame)
+    bx.prism(arc(ri, 0, 180), -0.003, 0.003, glass)
+    bx.prism([(a, cz), (cx - r, cz)] + arc(r, 180, 90)[1:] + [(a, top)], -fd, fd, infill)
+    bx.prism([(cx + r, cz), (b, cz), (b, top)] + arc(r, 90, 0)[:-1], -fd, fd, infill)
+    if cx - r > a + 1e-4:                        # a narrower arch: jambs up to the springing
+        bx.box(a, cx - r, -fd, fd, sill, cz, infill)
+        bx.box(cx + r, b, -fd, fd, sill, cz, infill)
+
+
 def opening_band(p0, u, z, a, b, sill, top, wt, band, wh, door):
     """The reinforced-concrete band (เสาเอ็น–ทับหลัง) round an opening:
     two posts and a lintel, and a sill beam under a window."""
@@ -2036,20 +3788,35 @@ def band_length(w, h, sill, door, band, wh) -> float:
     return L
 
 
-def stair_members(stp, s, z) -> list:
+def landing_t(lay, t) -> float:
+    """ความหนาชานพัก: as thick as the flights' waist measured upright
+    (t·√(1 + (R/g)²)) — both flights' soffits meet the landing's soffit at
+    its inner edge, one line of concrete (the standard section)."""
+    m = lay["R"] / lay["g"] if lay.get("g") else 0.0
+    return round(t * math.sqrt(1 + m * m), 3)
+
+
+def stair_members(stp, s, z, cols=None) -> list:
     """The flights (side profile extruded across the width) and the
     landing slabs of a stair, from :func:`stair_layout`."""
     lay = stair_layout(stp, s)
     t = float(s["stair_t"])
+    tl = landing_t(lay, t)
     out = []
     name = STAIR_TYPES[lay["type"]]
     for i, f in enumerate(lay["flights"]):
         (x, y), (dx, dy) = f["p0"], f["d"]
         nx, ny = dy, -dx
-        w, zz = f["w"], z + f["z0"]
+        last = i == len(lay["flights"]) - 1
+        fill = dict(d=_mm(tl) if f["z0"] > 1e-6 else 0.0,     # on a landing: full down to its soffit
+                    tl=0.0 if last else _mm(tl))               # into a landing: level with its soffit
+        # the profile is anchored at its bottom-left: a flight that runs on down to the landing's soffit
+        # starts that much lower (owner, 8 Dec — the upper flight sat 1 landing thickness too high, its
+        # concrete over the wood treads and its soffit short of the landing's)
+        w, zz = f["w"], z + f["z0"] - fill["d"] / 1000.0
         path = [(x - nx * w / 2, y - ny * w / 2, zz), (x + nx * w / 2, y + ny * w / 2, zz)]
         out.append(_member("structure", "stair", "บันได คสล.", "stair",
-                           dict(L=_mm(f["L"]), H=_mm(f["n"] * lay["R"]), n=f["n"], t=_mm(t)), path,
+                           dict(L=_mm(f["L"]), H=_mm(f["n"] * lay["R"]), n=f["n"], t=_mm(t), **fill), path,
                            anchor="bl", ifc="IfcStair",
                            name=f"{name} · ช่วงที่ {i + 1} ({f['n']} ลูกตั้ง)" if len(lay["flights"]) > 1
                            else "บันได คสล."))
@@ -2060,8 +3827,512 @@ def stair_members(stp, s, z) -> list:
         top = z + ld["z"]
         out.append(_member("structure", "stair", "ชานพัก", "rect",
                            dict(b=_mm(max(xs) - min(xs)), h=_mm(max(ys) - min(ys))),
-                           [(cx, cy, top - t), (cx, cy, top)], ifc="IfcSlab",
-                           name=f"ชานพักบันได หนา {_cm(t)} ซม. · ระดับ {top:+.2f}"))
+                           [(cx, cy, top - tl), (cx, cy, top)], ifc="IfcSlab",
+                           name=f"ชานพักบันได หนา {_cm(tl)} ซม. · ระดับ {top:+.2f}"))
+    for b in stair_beams(stp, s, z, cols):             # คานรับบันได: under the first step, under the landing
+        out.append(_member("structure", "stair_beam", b["mark"], "rect", dict(b=_mm(b["b"]), h=_mm(b["h"])),
+                           [b["p0"], b["p1"]], anchor="tc", ifc="IfcBeam", name=b["name"]))
+    for c in stair_posts(stp, s, z, cols):             # เสารับคานชานพัก (only where no column line carries it)
+        out.append(_member("structure", "stair_post", "SC", "rect", dict(b=_mm(c["b"]), h=_mm(c["b"])),
+                           [c["p0"], c["p1"]], ifc="IfcColumn", name=c["name"]))
+    return [g for g in out if g is not None]
+
+
+#: คานรับบันได / ชานพัก and its posts (the stair sheets' standard: 0.15 × 0.30 m
+#: beams, 0.15 × 0.15 m posts from the floor)
+STAIR_BEAM = (0.15, 0.30)
+STAIR_POST = 0.15
+
+
+def floor_bounds(E, floor):
+    """(x0, y0, x1, y1) of a floor's rooms (its outside walls), None without rooms."""
+    fl = (E.get("floors") or [])
+    rooms = (fl[floor].get("rooms") if floor < len(fl) and isinstance(fl[floor], dict) else None) or []
+    if not rooms:
+        return None
+    return (min(r["x"] for r in rooms), min(r["y"] for r in rooms),
+            max(r["x"] + r["w"] for r in rooms), max(r["y"] + r["d"] for r in rooms))
+
+
+class _Cols(list):
+    """The columns of a floor, carrying that floor's beams (``.beams``: [((x, y), (x, y), b)])."""
+    beams: list = []
+
+
+def stair_cols(E, floor) -> list:
+    """The (x, y) of the columns that stand on ``floor`` (what a landing beam can rest on); the
+    floor's own beams ride along as ``.beams`` (where SB1 would double a beam, it goes)."""
+    out = _Cols((c["x"], c["y"]) for c in E.get("columns") or [] if c.get("floor", 0) == floor)
+    lib = E.get("lib") or {}
+    out.beams = [(tuple(bm["p0"][:2]), tuple(bm["p1"][:2]), float((lib.get(bm["mark"]) or {}).get("b", 0.2)))
+                 for bm in E.get("beams") or [] if int(bm.get("level", -1)) == int(floor)]
+    return out
+
+
+def _on_beam(p0, p1, bw, beams) -> bool:
+    """Segment p0→p1 (width ``bw``) lies within a floor beam's width along most of its length —
+    the floor beam already carries what it would (owner, 30 Nov: «ไม่ให้คานล้ำกัน»)."""
+    L = math.dist(p0, p1)
+    if L < 1e-9:
+        return False
+    for a, b, w in beams:
+        Lb = math.dist(a, b)
+        if Lb < 1e-9:
+            continue
+        ux, uy = (b[0] - a[0]) / Lb, (b[1] - a[1]) / Lb
+        if abs(((p1[0] - p0[0]) * uy - (p1[1] - p0[1]) * ux) / L) > 0.1:
+            continue                                               # not parallel
+        off = abs((p0[0] - a[0]) * uy - (p0[1] - a[1]) * ux)
+        if off > (w + bw) / 2 - 1e-6:
+            continue                                               # beside it, clear
+        t0 = (p0[0] - a[0]) * ux + (p0[1] - a[1]) * uy
+        t1 = (p1[0] - a[0]) * ux + (p1[1] - a[1]) * uy
+        lo, hi = sorted((t0, t1))
+        if min(hi, Lb) - max(lo, 0.0) >= 0.5 * L:
+            return True
+    return False
+
+
+def stair_beams(stp, s, z, cols=None) -> list:
+    """คานรับบันได: one under the first step of the stair (the foot never
+    hangs in the air) and one along the outer edge of every landing —
+    [{"p0", "p1" (x, y, z of the top), "b", "h", "mark", "name"}]."""
+    lay = stair_layout(stp, s)
+    bw, bh = STAIR_BEAM
+    out = []
+    f0 = lay["flights"][0]
+    (x, y), (dx, dy), w = f0["p0"], f0["d"], f0["w"]
+    nx, ny = dy, -dx
+    cx, cy = x + dx * bw / 2, y + dy * bw / 2               # under the first tread, its face at the foot
+    p0_, p1_ = (cx - nx * w / 2, cy - ny * w / 2), (cx + nx * w / 2, cy + ny * w / 2)
+    if not _on_beam(p0_, p1_, bw, getattr(cols, "beams", []) or []):
+        out.append({"p0": (*p0_, z), "p1": (*p1_, z),
+                    "b": bw, "h": bh, "mark": "SB1", "name": f"คานรับบันไดขั้นแรก SB1 {_cm(bw)}×{_cm(bh)} ซม."})
+    for ld in lay["landings"]:
+        pts = ld["pts"]
+        # the landing's edge farthest from the first flight's foot: the outer edge
+        edges = [(pts[i], pts[(i + 1) % 4]) for i in range(4)]
+        a, b = max(edges, key=lambda e: ((e[0][0] + e[1][0]) / 2 - x) * dx + ((e[0][1] + e[1][1]) / 2 - y) * dy)
+        L_ = math.dist(a, b)
+        ux, uy = (b[0] - a[0]) / L_, (b[1] - a[1]) / L_
+        ix, iy = -uy, ux                                   # inward: toward the foot
+        if (x - a[0]) * ix + (y - a[1]) * iy < 0:
+            ix, iy = -ix, -iy
+        top = z + ld["z"]
+        sb = {"p0": (a[0] + ix * bw / 2, a[1] + iy * bw / 2, top),
+              "p1": (b[0] + ix * bw / 2, b[1] + iy * bw / 2, top), "b": bw, "h": bh, "mark": "SB2",
+              "name": f"คานรับชานพัก SB2 {_cm(bw)}×{_cm(bh)} ซม. · ระดับ {top:+.2f}", "on_cols": False}
+        # an end at a column rests on it (no post there); SB2 never runs past
+        # the landing — a beam at +1.50 along the wall would cross the way
+        # people walk (the owner)
+        ends = []
+        for (px, py) in (sb["p0"][:2], sb["p1"][:2]):
+            ends.append(any(math.hypot(cx - px, cy - py) <= 0.35 for cx, cy in cols or []))
+        if ends[0] != ends[1] and cols:
+            # one end on a column: the beam runs on along the wall to the
+            # next column on the other side and rests there (the owner) —
+            # one bay, never past it, no post
+            free = sb["p1"] if ends[0] else sb["p0"]
+            fixed = sb["p0"] if ends[0] else sb["p1"]
+            dx_, dy_ = free[0] - fixed[0], free[1] - fixed[1]
+            Lf = math.hypot(dx_, dy_) or 1.0
+            ux_, uy_ = dx_ / Lf, dy_ / Lf
+            ahead = []
+            for cx, cy in cols:
+                u = (cx - fixed[0]) * ux_ + (cy - fixed[1]) * uy_
+                off = abs((cx - fixed[0]) * uy_ - (cy - fixed[1]) * ux_)
+                if u > Lf - 0.05 and off <= 0.35 and u <= 6.0:
+                    ahead.append((u, cx, cy))
+            if ahead:
+                u, cx, cy = min(ahead)
+                end = (fixed[0] + ux_ * u, fixed[1] + uy_ * u, free[2])
+                if ends[0]:
+                    sb["p1"] = end
+                else:
+                    sb["p0"] = end
+                ends = [True, True]
+                sb["name"] = sb["name"] + " (ฝากเสาสองด้าน)"
+        sb["end_cols"] = tuple(ends)
+        sb["on_cols"] = all(ends)
+        if sb["on_cols"]:
+            # on the frame's axis (through the columns' centres): its faces in
+            # line with the frame, nothing sticking out (the owner)
+            def snap(pt):
+                c_ = min(cols, key=lambda c: math.hypot(c[0] - pt[0], c[1] - pt[1]))
+                return c_
+            c0_, c1_ = snap(sb["p0"]), snap(sb["p1"])
+            if abs(c0_[0] - c1_[0]) < 1e-6 or abs(c0_[1] - c1_[1]) < 1e-6:
+                vert_ = abs(c0_[0] - c1_[0]) < 1e-6
+                if vert_:
+                    sb["p0"] = (c0_[0], sb["p0"][1], top)
+                    sb["p1"] = (c0_[0], sb["p1"][1], top)
+                else:
+                    sb["p0"] = (sb["p0"][0], c0_[1], top)
+                    sb["p1"] = (sb["p1"][0], c0_[1], top)
+        out.append(sb)
+    return out
+
+
+def stair_posts(stp, s, z, cols=None) -> list:
+    """เสารับคานชานพัก: at both ends of every landing beam that no column line
+    carries, from the floor up to the beam's soffit."""
+    out = []
+    for b in [b_ for b_ in stair_beams(stp, s, z, cols) if b_["mark"] != "SB1"]:
+        if b.get("on_cols"):
+            continue
+        for k_end, (px, py, top) in enumerate((b["p0"], b["p1"])):
+            if (b.get("end_cols") or (False, False))[k_end]:
+                continue                               # this end rests on a column
+            ux, uy = b["p1"][0] - b["p0"][0], b["p1"][1] - b["p0"][1]
+            L_ = math.hypot(ux, uy) or 1.0
+            ux, uy = ux / L_, uy / L_
+            k = 1.0 if (px, py) == b["p0"][:2] else -1.0
+            qx, qy = px + k * ux * STAIR_POST / 2, py + k * uy * STAIR_POST / 2     # inside the beam's ends
+            out.append({"p0": (qx, qy, z), "p1": (qx, qy, top - b["h"]), "b": STAIR_POST,
+                        "name": f"เสารับคานชานพัก {_cm(STAIR_POST)}×{_cm(STAIR_POST)} ซม."})
+    return out
+
+
+#: ราวบันได as the standard house plans (กรมโยธาธิการฯ, บ้านครอบครัวไทยเป็นสุข):
+#: a hardwood rail 2"×4" painted on black-steel balusters Ø 1" painted —
+#: the rail 0.90 m above the nosings (the plans show 0.80; 0.90 as the
+#: guard rails of กฎกระทรวง ฉบับที่ 55), one baluster on every tread.
+RAIL_H = 0.90
+RAIL_INSET = 0.10                     # the balusters 10 cm in from the concrete edge (owner, 30 Nov)
+NEWEL = 0.08                          # เสาหัวราว 8 × 8 cm at the rail's ends and bends
+NEWEL_CAP = 0.06                      # its top above the rail
+RAIL_TEXT = 'ราวบันไดไม้เนื้อแข็ง 2"x4" ทาสี ลูกกรงเหล็กแป๊บดำ ขนาด 1" ทาสี'
+
+
+def stair_railing(stp, s, bounds=None) -> dict:
+    """The railing on the open side of a stair (the well of a U or L stair,
+    else the right of the way up): {"rails": [((x, y, z), (x, y, z))] the top
+    rail's straight pieces, "posts": [((x, y, z0), (x, y, z1))], "plan":
+    [((x, y), (x, y))], "length" (m)}; z from the floor the stair starts on."""
+    lay = stair_layout(stp, s)
+    fl, R_, g = lay["flights"], lay["R"], lay["g"]
+    out = {"rails": [], "posts": [], "plan": [], "length": 0.0}
+
+    def seg(a, b, post_a=None, post_b=None):
+        out["rails"].append((a, b))
+        out["plan"].append(((a[0], a[1]), (b[0], b[1])))
+    prev_end = None
+    last = len(fl) - 1
+    for i, f in enumerate(fl):
+        (x, y), (dx, dy) = f["p0"], f["d"]
+        nx, ny = dy, -dx
+        if len(fl) > 1:                               # the edge on the well, toward the other flight
+            other = fl[1] if i == 0 else fl[i - 1]
+            ox, oy = other["p0"][0] - x, other["p0"][1] - y
+            sgn = 1.0 if ox * nx + oy * ny >= 0 else -1.0
+        else:
+            sgn = 1.0
+        off = (f["w"] / 2 - RAIL_INSET) * sgn         # 5 cm in from the flight's edge
+        edge = f["w"] / 2 * sgn                       # the edge itself (where the opening's rail starts)
+
+        def at(u, z, x=x, y=y, dx=dx, dy=dy, nx=nx, ny=ny, off=off):
+            return (x + dx * u + nx * off, y + dy * u + ny * off, z)
+        z0, n, L = f["z0"], f["n"], f["L"]
+        a = at(0.0, z0 + R_ + RAIL_H)                 # above the first nosing
+        if prev_end is not None:                      # round the well at the landing, level
+            seg(prev_end, a)
+            out["posts"].append(((a[0], a[1], z0), a))
+        else:
+            out["posts"].append(((a[0], a[1], z0 + R_), a))   # the newel at the foot
+        if i < last:
+            # on the nosing line up to the landing's edge: there both flights'
+            # rails stand one riser above the landing — they meet level
+            e = at(L, z0 + (n + 1) * R_ + RAIL_H)
+            seg(a, e)
+            out["posts"].append(((e[0], e[1], z0 + n * R_), e))
+        else:
+            # the last flight: down to the floor's 0.90 m over the last tread,
+            # level to the opening's corner, where the guard rail goes on
+            b = at((n - 1) * g, z0 + n * R_ + RAIL_H)
+            e = at(L, z0 + n * R_ + RAIL_H)
+            seg(a, b)
+            seg(b, e)
+            out["posts"].append(((e[0], e[1], z0 + n * R_), e))
+            # the joint: across the 5 cm to the opening's corner, where the
+            # guard rail round the opening upstairs goes on
+            c = (x + dx * L + nx * edge, y + dy * L + ny * edge, e[2])
+            seg(e, c)
+        for k in range(n):                            # a baluster on every tread
+            u = (k + 0.5) * g
+            top = z0 + (k + 1.5) * R_ + RAIL_H
+            if i == last:
+                top = min(top, z0 + n * R_ + RAIL_H)  # under the level piece at the top
+            out["posts"].append((at(u, z0 + (k + 1) * R_), at(u, top)))
+        prev_end = e
+    out["well"] = len(out["rails"])                   # the pieces of the continuous well rail
+    _outer_railing(lay, out, bounds)
+    out["length"] = sum(math.dist(a, b) for a, b in out["rails"])
+    # เสาหัวราว: a newel at every end and every bend of the rail — the rail
+    # pieces end into it, the joint is clean (the owner: «เข้ารูปแบบมืออาชีพ»)
+    ends = []
+    for a, b in out["rails"]:
+        for q in (a, b):
+            if not any(math.dist(q, e_) < 0.02 for e_ in ends):
+                ends.append(q)
+    out["newels"] = [((q[0], q[1], q[2] - RAIL_H), (q[0], q[1], q[2] + NEWEL_CAP)) for q in ends]
+    return out
+
+
+def _outer_railing(lay, out, bounds):
+    """ราวด้านนอก (the owner, as the standard section): the open side of every
+    flight and the open edges of the landing get a rail too — one chain from
+    the foot of the first flight round the landing to the top of the last —
+    except where the side runs along the outside wall (``bounds`` x0, y0,
+    x1, y1 of the floor)."""
+    fl, R_, g = lay["flights"], lay["R"], lay["g"]
+    inset = RAIL_INSET
+
+    def on_wall(p, q):
+        if not bounds:
+            return False
+        x0, y0, x1, y1 = bounds
+        near = lambda v, a: abs(v - a) <= 0.30          # noqa: E731
+        return ((near(p[0], x0) and near(q[0], x0)) or (near(p[0], x1) and near(q[0], x1))
+                or (near(p[1], y0) and near(q[1], y0)) or (near(p[1], y1) and near(q[1], y1)))
+
+    def piece(a, b):
+        out["rails"].append((a, b))
+        out["plan"].append(((a[0], a[1]), (b[0], b[1])))
+    for i, f in enumerate(fl):
+        (x, y), (dx, dy) = f["p0"], f["d"]
+        nx, ny = dy, -dx
+        if len(fl) > 1:
+            other = fl[1] if i == 0 else fl[i - 1]
+            sgn = 1.0 if (other["p0"][0] - x) * nx + (other["p0"][1] - y) * ny >= 0 else -1.0
+        else:
+            sgn = 1.0
+        so = -sgn                                     # the side away from the well
+        e0 = (x + nx * f["w"] / 2 * so, y + ny * f["w"] / 2 * so)
+        e1 = (e0[0] + dx * f["L"], e0[1] + dy * f["L"])
+        # both sides of every flight (owner, 30 Nov: «ราวบันไดให้มีทั้งด้านซ้ายและด้านขวา») — along a
+        # wall too, the balusters 10 cm in from the concrete edge
+        off = (f["w"] / 2 - inset) * so
+
+        def at(u, z, x=x, y=y, dx=dx, dy=dy, nx=nx, ny=ny, off=off):
+            return (x + dx * u + nx * off, y + dy * u + ny * off, z)
+        z0, n, L = f["z0"], f["n"], f["L"]
+        # balanced heights (the owner): where a flight meets a landing its
+        # rail is at the landing rail's height, so the two meet square at the
+        # corner; at the floor it starts over the first nosing
+        a = at(0.0, z0 + (RAIL_H if z0 > 1e-6 else R_ + RAIL_H))
+        e = at(L, z0 + n * R_ + RAIL_H)
+        piece(a, e)
+        out["posts"].append(((a[0], a[1], z0 + R_), a))
+        out["posts"].append(((e[0], e[1], z0 + n * R_), e))
+        for k in range(n):
+            u = (k + 0.5) * g
+            top = a[2] + (e[2] - a[2]) * u / L               # up to the rail's line
+            out["posts"].append((at(u, z0 + (k + 1) * R_), at(u, top)))
+    # the landing's open edges (not the side the flights come onto, not on a wall)
+    if fl:
+        f0 = fl[0]
+        top0 = (f0["p0"][0] + f0["d"][0] * f0["L"], f0["p0"][1] + f0["d"][1] * f0["L"])
+    for ld in lay["landings"]:
+        pts = ld["pts"]
+        cx = sum(p[0] for p in pts) / 4
+        cy = sum(p[1] for p in pts) / 4
+        edges = [(pts[i], pts[(i + 1) % 4]) for i in range(4)]
+        inner = min(edges, key=lambda e_: math.dist(((e_[0][0] + e_[1][0]) / 2, (e_[0][1] + e_[1][1]) / 2), top0))
+        zt = ld["z"] + RAIL_H
+        for p_, q_ in edges:
+            if (p_, q_) == inner or on_wall(p_, q_):
+                continue
+            # 5 cm in from the edge, toward the landing's middle
+            mx_, my_ = (p_[0] + q_[0]) / 2, (p_[1] + q_[1]) / 2
+            Le = math.dist(p_, q_) or 1.0
+            ux, uy = (q_[0] - p_[0]) / Le, (q_[1] - p_[1]) / Le
+            ix, iy = -uy, ux
+            if (cx - mx_) * ix + (cy - my_) * iy < 0:
+                ix, iy = -ix, -iy
+            a = (p_[0] + ix * inset, p_[1] + iy * inset, zt)          # on the flights' rail lines:
+            b = (q_[0] + ix * inset, q_[1] + iy * inset, zt)          # the corners meet
+            piece(a, b)
+            m = max(1, int(math.dist(a, b) / g))
+            for k in range(m + 1):
+                t = k / m
+                px, py = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+                out["posts"].append(((px, py, ld["z"]), (px, py, zt)))
+
+
+def stair_hole(stp, s) -> tuple:
+    """ช่องบันได: the opening the stair needs in the floor above it —
+    its footprint (x0, y0, x1, y1)."""
+    r = stair_rect(stp, s)
+    xs, ys = [p[0] for p in r], [p[1] for p in r]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def holes_by_floor(E) -> dict:
+    """{floor: [(x0, y0, x1, y1)]} — the stair openings in each floor's slab
+    (a stair on floor k opens the slab of floor k + 1)."""
+    s = E["settings"]
+    out: dict = {}
+    for e in E["stairs"]:
+        k = e["floor"] + 1
+        if k < E["n"]:
+            out.setdefault(k, []).append(stair_hole(e["st"], s))
+    return out
+
+
+def rect_minus(rect, holes) -> list:
+    """A rectangle less the rectangles cut out of it, as rectangles (strips
+    across the holes) — the pieces of a slab around its stair opening."""
+    pieces = [rect]
+    for hx0, hy0, hx1, hy1 in holes:
+        nxt = []
+        for x0, y0, x1, y1 in pieces:
+            if hx1 <= x0 + 1e-9 or hx0 >= x1 - 1e-9 or hy1 <= y0 + 1e-9 or hy0 >= y1 - 1e-9:
+                nxt.append((x0, y0, x1, y1))
+                continue
+            cx0, cy0, cx1, cy1 = max(x0, hx0), max(y0, hy0), min(x1, hx1), min(y1, hy1)
+            for p in ((x0, y0, x1, cy0), (x0, cy1, x1, y1), (x0, cy0, cx0, cy1), (cx1, cy0, x1, cy1)):
+                if p[2] - p[0] > 1e-6 and p[3] - p[1] > 1e-6:
+                    nxt.append(p)
+        pieces = nxt
+    return pieces
+
+
+def hole_area(rect, holes) -> float:
+    """The area of ``holes`` inside ``rect`` (m²)."""
+    x0, y0, x1, y1 = rect
+    a = 0.0
+    for hx0, hy0, hx1, hy1 in holes:
+        a += max(min(x1, hx1) - max(x0, hx0), 0.0) * max(min(y1, hy1) - max(y0, hy0), 0.0)
+    return a
+
+
+def well_railing(stp, s, outline, next_stairs=()) -> list:
+    """ราวกันตกรอบช่องบันได on the floor above: the opening's edges, less
+    the piece where the stair arrives, the way onto the stair that goes on up
+    from that floor (``next_stairs`` — owner, 30 Nov: «ทางขึ้น … คนขึ้นไม่ได้ ติดเหล็ก
+    เอาเหล็กกั้นออก») and the edges along the outside walls
+    (``outline`` = the building's x0, y0, x1, y1) — [((x, y), (x, y))]."""
+    out = _well_railing(stp, s, outline)
+    if not next_stairs:
+        return out
+    boxes = []
+    for st2 in next_stairs:
+        for f in stair_layout(st2, s)["flights"][:1]:
+            (x, y), (dx, dy), w = f["p0"], f["d"], f["w"]
+            nx, ny = dy, -dx
+            pts = [(x + nx * w / 2 * sg - dx * 0.9, y + ny * w / 2 * sg - dy * 0.9) for sg in (-1, 1)] + \
+                  [(x + nx * w / 2 * sg + dx * f["L"], y + ny * w / 2 * sg + dy * f["L"]) for sg in (-1, 1)]
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            boxes.append((min(xs) - 0.06, min(ys) - 0.06, max(xs) + 0.06, max(ys) + 0.06))
+    for bx0, by0, bx1, by1 in boxes:                 # the first flight and 0.90 m in front of its foot
+        kept = []
+        for a, b in out:
+            horiz = abs(a[1] - b[1]) < 1e-9
+            if horiz:
+                lo, hi = sorted((a[0], b[0]))
+                c, clo, chi = a[1], bx0, bx1
+                inside = by0 <= c <= by1
+            else:
+                lo, hi = sorted((a[1], b[1]))
+                c, clo, chi = a[0], by0, by1
+                inside = bx0 <= c <= bx1
+            if not inside or chi <= lo or clo >= hi:
+                kept.append((a, b))
+                continue
+            for u0, u1 in ((lo, max(lo, clo)), (min(hi, chi), hi)):
+                if u1 - u0 > 0.05:
+                    kept.append(((u0, c), (u1, c)) if horiz else ((c, u0), (c, u1)))
+        out = kept
+    return out
+
+
+def next_stairs_of(E, floor) -> list:
+    """The stairs that start on ``floor`` (what the opening's guard rail leaves open)."""
+    return [e["st"] for e in E.get("stairs") or [] if e["floor"] == floor]
+
+
+def _well_railing(stp, s, outline) -> list:
+    hx0, hy0, hx1, hy1 = stair_hole(stp, s)
+    lay = stair_layout(stp, s)
+    last = lay["flights"][-1]
+    top = (last["p0"][0] + last["d"][0] * last["L"], last["p0"][1] + last["d"][1] * last["L"])
+    w = last["w"]
+    edges = [((hx0, hy0), (hx1, hy0)), ((hx1, hy0), (hx1, hy1)), ((hx1, hy1), (hx0, hy1)),
+             ((hx0, hy1), (hx0, hy0))]
+    ox0, oy0, ox1, oy1 = outline
+    out = []
+
+    def _gap(e_):
+        a_, b_ = e_
+        if abs(a_[1] - b_[1]) < 1e-9:
+            return abs(top[1] - a_[1]) if min(a_[0], b_[0]) - 0.05 <= top[0] <= max(a_[0], b_[0]) + 0.05 else 9e9
+        return abs(top[0] - a_[0]) if min(a_[1], b_[1]) - 0.05 <= top[1] <= max(a_[1], b_[1]) + 0.05 else 9e9
+    # the edge the last flight arrives at: the nearest one to its top (the top can stand a tread or
+    # a landing in from the opening's edge — the owner, 1 Dec: «ยังปิดทางขึ้นอีกด้าน»)
+    arrive = min(edges, key=_gap)
+    for a, b in edges:
+        horiz = abs(a[1] - b[1]) < 1e-9
+        if horiz and (abs(a[1] - oy0) < 0.2 or abs(a[1] - oy1) < 0.2):
+            continue                                  # along an outside wall
+        if not horiz and (abs(a[0] - ox0) < 0.2 or abs(a[0] - ox1) < 0.2):
+            continue
+        # the arrival: the stretch of this edge in front of the last flight's top
+        on = (a, b) == arrive and _gap((a, b)) < 0.60
+        if on:
+            c = top[0] if horiz else top[1]
+            lo, hi = sorted((a[0], b[0]) if horiz else (a[1], b[1]))
+            cuts = [(lo, max(lo, c - w / 2)), (min(hi, c + w / 2), hi)]
+            for u0, u1 in cuts:
+                if u1 - u0 > 0.05:
+                    out.append(((u0, a[1]), (u1, a[1])) if horiz else ((a[0], u0), (a[0], u1)))
+            continue
+        out.append((a, b))
+    return out
+
+
+def well_railing_members(stp, s, z, outline, next_stairs=()) -> list:
+    """The guard rail around the stair opening in 3D: the 2"x4" rail at
+    0.90 m and a 1" baluster every 0.20 m."""
+    out = []
+    for a, b in well_railing(stp, s, outline, next_stairs):
+        out.append(_member("structure", "stair_rail", "ราวกันตกช่องบันได", "rect", dict(b=50.0, h=100.0),
+                           [(a[0], a[1], z + RAIL_H), (b[0], b[1], z + RAIL_H)], ifc="IfcRailing",
+                           name='ราวกันตกช่องบันได ไม้เนื้อแข็ง 2"x4"'))
+        L = math.dist(a, b)
+        n = max(1, int(L / 0.20))
+        for i in range(n + 1):
+            t = i / n
+            p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+            out.append(_member("structure", "stair_rail", "ลูกกรง", "pipe", dict(D=33.4, t=2.3),
+                               [(p[0], p[1], z), (p[0], p[1], z + RAIL_H)], ifc="IfcRailing",
+                               name='ลูกกรงแป๊บดำ Ø 1"'))
+    return [g for g in out if g is not None]
+
+
+def building_outline(E) -> tuple:
+    rooms = [rm for f in E["floors"] for rm in f["rooms"]]
+    if not rooms:
+        return (0.0, 0.0, 0.0, 0.0)
+    return (min(r["x"] for r in rooms), min(r["y"] for r in rooms),
+            max(r["x"] + r["w"] for r in rooms), max(r["y"] + r["d"] for r in rooms))
+
+
+def railing_members(stp, s, z, bounds=None) -> list:
+    """The railing in 3D: the hardwood rail 50×100 mm and the Ø 1" balusters."""
+    r = stair_railing(stp, s, bounds)
+    out = []
+    for a, b in r["rails"]:
+        out.append(_member("structure", "stair_rail", "ราวบันได", "rect", dict(b=50.0, h=100.0),
+                           [(a[0], a[1], a[2] + z), (b[0], b[1], b[2] + z)], ifc="IfcRailing",
+                           name='ราวบันไดไม้เนื้อแข็ง 2"x4"'))
+    for a, b in r.get("newels") or []:
+        out.append(_member("structure", "stair_rail", "เสาหัวราว", "rect", dict(b=_mm(NEWEL), h=_mm(NEWEL)),
+                           [(a[0], a[1], a[2] + z), (b[0], b[1], b[2] + z)], ifc="IfcRailing",
+                           name="เสาหัวราวไม้เนื้อแข็ง 3\"x3\""))
+    for a, b in r["posts"]:
+        out.append(_member("structure", "stair_rail", "ลูกกรง", "pipe", dict(D=33.4, t=2.3),
+                           [(a[0], a[1], a[2] + z), (b[0], b[1], b[2] + z)], ifc="IfcRailing",
+                           name='ลูกกรงแป๊บดำ Ø 1"'))
     return [g for g in out if g is not None]
 
 
@@ -2174,7 +4445,7 @@ def _rafter_stations(rect, s, cols):
 
 
 def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
-               grid=None):
+               grid=None, around=None):
     """The frame lines of one rectangular roof (see :func:`roof_lines`).
 
     A gable end that runs into another roof (``others``: their eave boxes)
@@ -2197,10 +4468,15 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
     def P3(x, y, z):
         return (y, x, z) if swap else (x, y, z)
 
-    def covered(xx):
+    def covered(xx, boxes_=None):
         px, py, _z = P3(xx, y0 + half, 0.0)
         return any(o[0] - 1e-6 <= px <= o[2] + 1e-6 and
-                   o[1] - 1e-6 <= py <= o[3] + 1e-6 for o in others)
+                   o[1] - 1e-6 <= py <= o[3] + 1e-6 for o in (others if boxes_ is None else boxes_))
+
+    # มะนิลา on an L / T (owner, 3 Dec «ตัดส่วนที่เกินออก»): an end that lies inside ANY other wing's roof —
+    # earlier or later — gets no small gable (it would stand up through that wing's slope); it is hipped
+    # right up to the ridge like the rest of the corner
+    around_ = list(others) + list(around or ())
 
     out = {"ridge": [], "hip": [], "rafter": [], "purlin": [], "post": [],
            "skin": [], "eave": [], "barge": [], "tie": [], "rbeam": [],
@@ -2215,8 +4491,8 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
     # how far each hipped end climbs: the whole half width on a hip; on a
     # มะนิลา (hip-and-gable) only part of it, a small gable above
     fm = min(max(float(s.get("manila_f", 0.5)), 0.2), 0.9)
-    dd0 = (half * fm if manila and not covered(x0) else half) if h0 else 0.0
-    dd1 = (half * fm if manila and not covered(x1) else half) if h1 else 0.0
+    dd0 = (half * fm if manila and not covered(x0, around_) else half) if h0 else 0.0
+    dd1 = (half * fm if manila and not covered(x1, around_) else half) if h1 else 0.0
     rx0 = x0 + dd0
     rx1 = x1 - dd1
     if rx1 < rx0:
@@ -2244,7 +4520,12 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
     # at the hip apexes, and between them at no more than the set spacing
     # (จันทันพราง).
     _axis, xs, stations = _rafter_stations(rect, s, cols)
+    foot_x = [x0 + dd0] if (h0 and dd0 < half - 1e-9) else []
+    foot_x += [x1 - dd1] if (h1 and dd1 < half - 1e-9) else []
+    bw_r = _profile_width(s["rafter"])
     for x in xs:
+        if any(abs(x - fx) < bw_r for fx in foot_x):
+            continue                       # the small gable's foot beam is on this line
         reach = min(half, (x - x0) if h0 and x - x0 < dd0 - 1e-6 else big,
                     (x1 - x) if h1 and x1 - x < dd1 - 1e-6 else big)
         if reach <= 0.05:
@@ -2268,8 +4549,9 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
     for hipped, ex, sgn, dd in ((h0, x0, 1, dd0), (h1, x1, -1, dd1)):
         if not hipped:                       # jack rafters on a hipped end
             continue
+        stop = _profile_width(s["rafter"]) / 2 if dd < half - 1e-9 else 0.0   # on the foot beam's face
         for y in jacks:
-            reach = min(dd, y - y0, y1 - y)
+            reach = min(dd - stop, y - y0, y1 - y)
             if reach <= 0.05:
                 continue
             out["rafter"].append([P3(ex, y, h(0)),
@@ -2288,7 +4570,8 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
     # the set spacing is the most allowed, a span that does not divide is
     # shared out a little closer (0.32 → 0.31 …). ``step`` comes from the
     # widest roof part so the purlins of slopes that are one plane line up.
-    top = half - 0.04
+    # 4 cm under the ridge, never into the ridge member (its half width + the purlin's)
+    top = half - max(0.04, (_profile_width(s["ridge"]) + _profile_width(s["purlin"])) / 2 + 0.005)
     step = purlin_step if purlin_step else psp
     if not purlin_step:
         n_ = max(int(math.ceil((top - d) / psp - 1e-9)), 1)
@@ -2325,6 +4608,13 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
         # its post at the hip apex.
         e0 = rx0 if h0 else x0 + ov
         e1 = rx1 if h1 else x1 - ov
+        # มะนิลา: the small gable's foot beam lies on the apex line — the
+        # truss there stands just inside it, clear of it (under the ridge still)
+        sh_ = _profile_width(s["rafter"]) / 2 + _dim(s.get("post", s["ridge"]), "B") / 2 + 0.005
+        if h0 and dd0 < half - 1e-9:
+            e0 += sh_
+        if h1 and dd1 < half - 1e-9:
+            e1 -= sh_
         if e1 < e0:
             e0 = e1 = (rx0 + rx1) / 2
         px = {round(e0, 4), round(e1, 4)}
@@ -2339,7 +4629,9 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
         on_beam = beam and sum(1 for c in cols
                                if abs((c[0] if swap else c[1]) - yc) < 1e-4 and
                                x0 + ov - 1e-4 <= (c[1] if swap else c[0]) <= x1 - ov + 1e-4) >= 2
-        zb = z0 if on_beam else z0 + (db if beam else 0.0)
+        # ดั้งยืนบนขื่อ (owner, 27 Nov — the standard gable truss: the post stands in the middle of the
+        # tie, the tie spans wall plate to wall plate): no flat beam between the tie and the post
+        zb = z0
         wb = _dim(s.get("tiebeam", s["ridge"]), "B") / 2
         # struts (ตุ๊กตา) from the tie up to the rafters half way to the ridge
         # and braces (ค้ำยัน) from the foot of the post to each strut — the
@@ -2358,11 +4650,19 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
         inner = half - ov                       # wall line to the ridge line
         for xx in sorted(px):
             out["post"].append([P3(xx, yc, zb), P3(xx, yc, max(zr - dr, zb + 0.1))])
-            if on_beam:
-                out["tie"].append([[P3(xx, y0 + ov + pw, z0), P3(xx, yc - wb, z0)],
-                                   [P3(xx, yc + wb, z0), P3(xx, y1 - ov - pw, z0)]])
+            gable_end = s.get("wall_plate") and ((not h0 and abs(xx - e0) < 1e-4) or
+                                                 (not h1 and abs(xx - e1) < 1e-4))
+            if gable_end:
+                # on the gable wall the wall plate is the tie: the post and
+                # struts stand on it (a second tie would lie in the plate)
+                out["tie"].append([])
+            # ขื่อเต็มช่วง (owner, 2 Dec «ขื่อยังมีช่องว่าง ยืดเหล็กให้เต็ม»): the tie runs over the wall plates to
+            # their outer faces — seated across them, welded, the heel closed under the rafters
+            elif on_beam:
+                out["tie"].append([[P3(xx, y0 + ov - pw, z0), P3(xx, yc - wb, z0)],
+                                   [P3(xx, yc + wb, z0), P3(xx, y1 - ov + pw, z0)]])
             else:
-                out["tie"].append([[P3(xx, y0 + ov + pw, z0), P3(xx, y1 - ov - pw, z0)]])
+                out["tie"].append([[P3(xx, y0 + ov - pw, z0), P3(xx, y1 - ov + pw, z0)]])
             st, br = [], []
             ttype = s.get("truss", "kingpost")
             if s.get("struts", True) and inner > 1.2 and ttype == "kingpost":
@@ -2446,8 +4746,6 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
         if on_beam:
             out["rbeam"].append([P3(x0 + ov + pw, yc, zb), P3(x1 - ov - pw, yc, zb)])
             out["rbeam_on_beam"] = True
-        elif beam:
-            out["rbeam"].append([P3(e0, yc, zb), P3(e1, yc, zb)])
     e = [P3(x0, y0, h(0)), P3(x1, y0, h(0)), P3(x1, y1, h(0)),
          P3(x0, y1, h(0))]
     # Eave lines (เชิงชาย) and, on a gable end, the rakes (ปั้นลม).
@@ -2481,66 +4779,221 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
     return out
 
 
-def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0):
-    """A เพิงหมาแหงน (shed / lean-to): one slope across the short side,
-    low eave on one side, high on the other; rafters wall to wall, purlins
-    across the slope, a tie and a post on the high wall at every column
-    line, a strut half way."""
+#: เพิงหมาแหงน: where the rain runs off (owner, 27 Nov: «น้ำฝนจะต้องไหลออกไปด้านหลังอาคาร
+#: ด้านข้างซ้าย ด้านข้างขวา») — the side of the low eave; front = the plan's −y side
+SHED_DRAIN = {"back": "ด้านหลังอาคาร", "left": "ด้านข้างซ้าย", "right": "ด้านข้างขวา",
+              "front": "ด้านหน้าอาคาร"}
+
+
+def _shed_frame(drain):
+    """(swap, flip) that bring a plan point into the shed's own frame: x along the eave, y up
+    the slope from the low eave."""
+    drain = drain if drain in SHED_DRAIN else "back"
+    swap = drain in ("left", "right")              # the slope runs along x
+    flip = drain in ("back", "right")              # the low eave on the max side
+    return swap, flip
+
+
+def _split_level(rects, s, rooms) -> tuple:
+    """มินิมอล ชุดที่ 2: the plan cut along the room wall nearest its middle, square to the slope, the
+    half away from the low eave raised ``shed_step`` (≤ 1.00 m): ``(rects, dz per rect, (axis, cut))``. The same
+    plane, two levels: the step between them is closed by the wall (gable_infill — an inside wall where
+    two roofs meet at a step). No wall far enough from both ends (1.50 m): one level."""
+    swap, flip = _shed_frame(s.get("shed_drain", "back"))
+    ax = 0 if swap else 1
+    lo = min(r[ax] for r in rects)
+    hi = max(r[ax + 2] for r in rects)
+    key, size = ("x", "w") if ax == 0 else ("y", "d")
+    edges = sorted({round(float(rm[key]), 4) for rm in rooms} |
+                   {round(float(rm[key]) + float(rm[size]), 4) for rm in rooms})
+    cands = [e for e in edges if lo + 1.5 <= e <= hi - 1.5]
+    if not cands:
+        return list(rects), [0.0] * len(rects), None
+    mid = (lo + hi) / 2
+    cut = min(cands, key=lambda e: abs(e - mid))
+    dz = min(float(s.get("shed_step") or 0.80), MINI_STEP_MAX)
+    out, dzs = [], []
+    for r in rects:
+        pieces = [tuple(r)]
+        if r[ax] < cut - 1e-6 < r[ax + 2]:
+            a = list(r)
+            b = list(r)
+            a[ax + 2] = cut
+            b[ax] = cut
+            pieces = [tuple(a), tuple(b)]
+        for p_ in pieces:
+            far = p_[ax] >= cut - 1e-6                  # beyond the cut, in world terms
+            high = far != flip                          # the low eave is at the small side unless flipped
+            out.append(p_)
+            dzs.append(dz if high else 0.0)
+    return out, dzs, (ax, cut)
+
+
+def _split_plates(plates, cut):
+    """มินิมอล ชุด 2 (owner, 8 Dec «หลังคาแยกกัน … ทุกอย่างต้องแยกกันเป็นอิสระ»): each level its own อะเส —
+    the plates on the wall tops cut at the step, a piece under each roof (the posts carry each roof's
+    rafters up from its own plates)."""
+    ax, c = cut
+    out = []
+    for path in plates:
+        a, b = path[0], path[-1]
+        if (a[ax] - c) * (b[ax] - c) < -1e-9:
+            m = tuple(c if k == ax else a[k] + (b[k] - a[k]) * (c - a[ax]) / (b[ax] - a[ax]) for k in range(3))
+            out += [[a, m], [m, b]]
+        else:
+            out.append([a, b])
+    return out
+
+
+def band_paint(s) -> dict:
+    """The wood-look band under the minimal roof: oak, or the colour of the ready-made set (D23 ฟ้า)."""
+    from core import wanic_minimal as MN
+    if (s or {}).get("house_set") in MN.KITS:
+        nm, col = MN.kit_of(s)["band"]
+        return {"color": col, "mat": f"ไม้ฝาสำเร็จรูป{nm}"}
+    return {"color": MINI_OAK, "mat": "ไม้ฝาสำเร็จรูปลายไม้"}
+
+
+def ensure_carport(data) -> bool:
+    """มินิมอล ชุดที่ 3: a car port beside the ground floor (on its right, flush with its front) when the
+    plan has none; True when one was added. Under the same lean-to as the house, open on three sides."""
+    s = settings_of(data)
+    if int(s.get("minimal") or 0) != 3:
+        return False
+    floors = data.get("floors") or []
+    if not floors:
+        return False
+    rooms = floors[0].setdefault("rooms", [])
+    if any(str(r.get("name", "")).startswith(("ที่จอดรถ", "โรงจอดรถ")) for r in rooms) or not rooms:
+        return False
+    name, w, d = CARPORT
+    x1 = max(float(r["x"]) + float(r["w"]) for r in rooms)
+    y0 = min(float(r["y"]) for r in rooms)
+    rooms.append({"name": name, "x": x1, "y": y0, "w": w, "d": d})
+    return True
+
+
+def _shed_low(rects, s) -> float:
+    """The low eave line of the whole roof in the shed's frame (one plane for every part)."""
+    swap, flip = _shed_frame(s.get("shed_drain", "back"))
+    ov = float(s["overhang"])
+    vals = []
+    for r in rects:
+        lo, hi = (r[0], r[2]) if swap else (r[1], r[3])
+        vals.append(-hi if flip else lo)
+    return min(vals) - ov
+
+
+def shed_inner_lines(r, cols, swap, flip) -> list:
+    """The inner beam lines of a lean-to part in its own frame (``r`` already swapped / flipped): the local y
+    of every row of two or more columns across the slope strictly inside the walls."""
+    rows = {}
+    for c in cols:
+        x_ = c[1] if swap else c[0]
+        y_ = c[0] if swap else c[1]
+        y_ = -y_ if flip else y_
+        if r[0] - 1e-4 <= x_ <= r[2] + 1e-4 and r[1] + 0.3 < y_ < r[3] - 0.3:
+            rows.setdefault(round(y_, 3), set()).add(round(x_, 3))
+    return sorted(y for y, xs_ in rows.items() if len(xs_) >= 2)
+
+
+def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None):
+    """A เพิงหมาแหงน (shed / lean-to): one slope, the low eave on the side the rain is to run off
+    (``s["shed_drain"]``: back · left · right · front), high on the opposite wall; every part of
+    an L / T plan in ONE plane from the roof's one low eave line (``low``), so no water runs
+    onto another part. Rafters eave to eave, purlins across the slope, a tie and a post on the
+    high wall at every column line, a strut half way."""
     ov = float(s["overhang"])
     tan = math.tan(math.radians(float(s["pitch"])))
-    x0, y0, x1, y1 = rect[0] - ov, rect[1] - ov, rect[2] + ov, rect[3] + ov
-    swap = (y1 - y0) > (x1 - x0)
-    if swap:
-        x0, y0, x1, y1 = y0, x0, y1, x1
-    W = y1 - y0
+    swap, flip = _shed_frame(s.get("shed_drain", "back"))
+    r = (rect[1], rect[0], rect[3], rect[2]) if swap else tuple(rect)
+    if flip:
+        r = (r[0], -r[3], r[2], -r[1])
+    x0, y0, x1, y1 = r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov
+    YL = y0 if low is None else low
 
-    def h(dist):
-        return z0 + lift + (dist - ov) * tan
+    def hy(y):                                      # height of the plane at local y
+        return z0 + lift + (y - YL - ov) * tan
 
     def P3(x, y, z):
+        y = -y if flip else y
         return (y, x, z) if swap else (x, y, z)
     out = {"ridge": [], "hip": [], "rafter": [], "purlin": [], "post": [],
            "skin": [], "eave": [], "barge": [], "tie": [], "rbeam": [],
            "strut": [], "brace": []}
-    _axis, xs, stations = _rafter_stations(rect, dict(s, roof="gable"), cols)
-    for x in xs:
-        out["rafter"].append([P3(x, y0, h(0)), P3(x, y1, h(W))])
+    # rafters along the slope: at the column lines and between them at no more than the spacing
     sp, psp_slope = roof_spacing(s)
+    lines_ = sorted({round((c[1] if swap else c[0]), 4) for c in cols
+                     if (r[0] - 1e-4 <= (c[1] if swap else c[0]) <= r[2] + 1e-4)})
+    stations = [v for v in lines_]
+    marks = sorted({x0 + 0.05, x1 - 0.05} | set(lines_))
+    xs = []
+    for a, b in zip(marks, marks[1:]):
+        k = max(int(math.ceil((b - a) / sp - 1e-9)), 1)
+        xs += [a + (b - a) * t / k for t in range(k)]
+    xs.append(marks[-1])
+    for x in xs:
+        out["rafter"].append([P3(x, y0, hy(y0)), P3(x, y1, hy(y1))])
     psp = psp_slope * math.cos(math.radians(float(s["pitch"])))
     step = purlin_step or psp
+    W = y1 - y0
     n_ = max(int(math.ceil((W - 0.10) / step - 1e-9)), 1)
     for i in range(n_ + 1):
-        d = 0.05 + (W - 0.10) * i / n_
-        out["purlin"].append({"closed": False, "path": [P3(x0, y0 + d, h(d)),
-                                                         P3(x1, y0 + d, h(d))]})
-    e = [P3(x0, y0, h(0)), P3(x1, y0, h(0)), P3(x1, y1, h(W)), P3(x0, y1, h(W))]
+        y = y0 + 0.05 + (W - 0.10) * i / n_
+        out["purlin"].append({"closed": False, "path": [P3(x0, y, hy(y)), P3(x1, y, hy(y))]})
+    e = [P3(x0, y0, hy(y0)), P3(x1, y0, hy(y0)), P3(x1, y1, hy(y1)), P3(x0, y1, hy(y1))]
     out["eave"] = [[e[0], e[1]], [e[3], e[2]]]
     out["barge"] = [[e[0], e[3]], [e[1], e[2]]]
-    out["skin"] = [[e[0], e[1], e[2], e[3]]]
+    out["skin"] = [[e[0], e[1], e[2], e[3]] if not (swap ^ flip) else [e[0], e[3], e[2], e[1]]]
     dra = _dim(s["rafter"])
     cosp = math.cos(math.radians(float(s["pitch"])))
     pw = _dim(s["wallplate"], "B") / 2 if s.get("wall_plate") else 0.0
     hs = _dim(s.get("strut", s["post"]))
+    z_w = z0 + lift                                  # the wall top (tie level) — every part alike
+    # ตุ๊กตาบนคานภายใน (owner 10 Dec «เพิ่มจันทัน ตุ๊กตาและขื่อชุดมินิมอลให้ผ่าน»): a lean-to's rafters run far;
+    # every inner beam line across the slope (a row of columns) holds each rafter on a strut standing on
+    # the ring beam — the rafter spans beam line to beam line (wanic_calc.shed_info designs it so)
+    inner = shed_inner_lines(r, cols, swap, flip)
+    rx_in = [v for v in xs if r[0] - 1e-6 <= v <= r[2] + 1e-6]
+    for yl in inner:
+        segs = []
+        for x in rx_in:
+            zt_ = hy(yl - hs / 2) - dra / cosp
+            if zt_ - z0 > 0.05:
+                segs.append([P3(x, yl, z0), P3(x, yl, zt_)])
+        out["strut"].append(segs)
     for st in stations:
-        if not (x0 + ov - 1e-6 <= st <= x1 - ov + 1e-6):
-            continue
         yh = y1 - ov                                   # the high wall
-        zt = h(W - ov - _dim(s["post"]) / 2) - dra / cosp
+        zt = hy(yh - _dim(s["post"]) / 2) - dra / cosp
         if zt - z0 < 0.2:
             continue
         out["tie"].append([[P3(st, y0 + ov + pw, z0), P3(st, yh - pw, z0)]])
         out["post"].append([P3(st, yh - pw - _dim(s["post"]) / 2, z0),
                             P3(st, yh - pw - _dim(s["post"]) / 2, zt)])
         q = y0 + ov + (W - 2 * ov) / 2
-        zq = h(q - y0 - hs / 2) - dra / cosp
-        out["strut"].append([[P3(st, q, z0), P3(st, q, zq)]] if zq - z0 > 0.3 else [])
+        zq = hy(q - hs / 2) - dra / cosp
+        # the half-way strut on the tie only where no inner beam line holds the rafters already
+        out["strut"].append([[P3(st, q, z0), P3(st, q, zq)]] if (zq - z0 > 0.3 and not inner) else [])
         out["brace"].append([])
+    del z_w
     return out
 
 
-def _front_gable_rect(rect, s):
-    """จั่วซ้อน: the front gable's plan — over the middle 60 % of the
-    first gable end, reaching out past the main roof's overhang."""
+def _front_gable_rect(rect, s, others=()):
+    """จั่วซ้อน: the front gable's plan — over the middle 60 % of a gable end that no other wing covers
+    (an L / T: never at an end lying in another wing's roof, owner 3 Dec), reaching FRONT_OUT past the wall,
+    and on inside far enough to tuck under the main roof (and to keep its ridge running the main ridge's
+    way). ``None`` when there is no free end."""
+    info = _front_gable(rect, s, others)
+    return info["rect"] if info else None
+
+
+FRONT_OUT = 0.60                   # จั่วหน้า: its wall line this far out past the building's gable wall
+
+
+def _front_gable(rect, s, others=()):
+    """The front gable's plan and where it stands: {"rect", "wall" (the gable wall line), "out" (its own
+    front line), "y0", "y1" (its two sides), "swap", "sg" (outward, ±1)} — or None."""
     ov = float(s["overhang"])
     x0, y0, x1, y1 = rect
     swap = (y1 - y0) > (x1 - x0)
@@ -2551,18 +5004,51 @@ def _front_gable_rect(rect, s):
         return None
     w = W * 0.6
     yc = (y0 + y1) / 2
-    # long the same way as the main ridge, so its own ridge runs that way too
-    r = (x0 - ov - 0.45, yc - w / 2, max(x0 + 0.8, x0 - ov - 0.45 + w + 0.3), yc + w / 2)
-    return (r[1], r[0], r[3], r[2]) if swap else r
+
+    def world(x, y):
+        return (y, x) if swap else (x, y)
+    for end, sg in ((x0, -1.0), (x1, 1.0)):
+        # this end runs into another wing, or is that wing's wall (an L's corner): no front gable there
+        if any(o[0] - 1e-6 <= px <= o[2] + 1e-6 and o[1] - 1e-6 <= py <= o[3] + 1e-6
+               for px, py in (world(end + sg * (ov + 0.30), yc), world(end - sg * 0.30, yc)) for o in others):
+            continue
+        out_ = end + sg * FRONT_OUT
+        in_ = end - sg * max(1.0, w + 0.3 - FRONT_OUT)
+        r = (min(out_, in_), yc - w / 2, max(out_, in_), yc + w / 2)
+        return {"rect": (r[1], r[0], r[3], r[2]) if swap else r, "wall": end, "out": out_,
+                "y0": yc - w / 2, "y1": yc + w / 2, "swap": swap, "sg": sg}
+    return None
 
 
-def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
-    """ทรงไทย: a ปีกนก (skirt) along one long side, from just under the
-    main roof's eave at the wall out to its own eave, at SKIRT_PITCH."""
+def front_gable_supports(info, z0, s) -> dict:
+    """จั่วหน้า carried (owner, 3 Dec «มีเหล็กอะเส หรือขื่อรองรับ … มีเหล็กยึดครบชุด»): an อะเส under each of
+    its two eaves from the front line back over the building's ring beam (end plates into the beam), and a
+    ขื่อ across the front from one to the other, its king post standing on it — at the rafters' seat."""
+    sw = info["swap"]
+
+    def P(x, y):
+        return (y, x, z0) if sw else (x, y, z0)
+    back = info["wall"] - info["sg"] * 0.10            # over the ring beam's middle
+    plates = [[P(info["out"], yy), P(back, yy)] for yy in (info["y0"], info["y1"])]
+    ties = [[P(info["out"], info["y0"]), P(info["out"], info["y1"])]]
+    return {"plate": plates, "tie": ties}
+
+
+def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0, others=()):
+    """ทรงไทย: a ปีกนก (skirt) along one side, from just under the main roof's eave at the wall out to its
+    own eave, at SKIRT_PITCH, reaching no more than SKIRT_MAX (owner, 2 Dec «ปีกนกไม่เกิน 1 เมตร»).
+    Sides 0 / 1 are the long sides, 2 / 3 the gable ends (owner: «ให้มีหลังคายื่นออกมารับ ด้านหลังด้วย
+    เพื่อไม่ให้ฝ้าเสียหาย») — an end skirt runs wall to wall, the side skirts lap past it."""
     ov = float(s["overhang"])
     tan = math.tan(math.radians(SKIRT_PITCH))
     x0, y0, x1, y1 = rect
     swap = (y1 - y0) > (x1 - x0)
+    if side in (2, 3):                              # an end: the skirt's wall is the short side
+        swap = not swap
+        side -= 2
+        ov_end = 0.0
+    else:
+        ov_end = None
     if swap:
         x0, y0, x1, y1 = y0, x0, y1, x1
 
@@ -2570,32 +5056,67 @@ def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
         return (y, x, z) if swap else (x, y, z)
     wall = y0 if side == 0 else y1
     sg = -1 if side == 0 else 1                    # outward
-    reach = ov + 0.35                              # past the main eave
-    ztop = z0 + lift - 0.08                        # tucked under it
-    xa, xb = x0 - ov, x1 + ov
+    reach = min(ov + 0.35, SKIRT_MAX)              # past the main eave, never more than 1 m
+    # tucked under the main eave: the skirt's plane passes 8 cm under the main roof's eave edge, so the
+    # main gable is never cut by it (its foot stayed short of the eave on one side, owner 2 Dec)
+    mo = min(ov, 0.40)
+    tan_m = math.tan(math.radians(max(float(s["pitch"]), SKIRT_PITCH)))
+    # under the main eave's fascia and barge boards too (they hang 20 cm), so no board pokes through it
+    gap = (float(s.get("fascia_h", 0.20)) + 0.05) if s.get("fascia", True) else 0.08
+    ztop = z0 + lift - gap - mo * max(tan_m - tan, 0.0)
+    lap = reach if ov_end is None else ov_end      # the long sides run on over the end skirts
+    xa, xb = x0 - lap, x1 + lap
 
     def at(d):                                     # d out from the wall
         return wall + sg * d, ztop - d * tan
     out = {"ridge": [], "hip": [], "rafter": [], "purlin": [], "post": [],
            "skin": [], "eave": [], "barge": [], "tie": [], "rbeam": [],
            "strut": [], "brace": []}
-    _axis, xs, _st = _rafter_stations((x0, y0, x1, y1) if not swap else (y0, x0, y1, x1),
-                                      dict(s, roof="gable"), cols)
+    if ov_end is None and (y1 - y0) > 0.5:
+        _axis, xs, _st = _rafter_stations((x0, y0, x1, y1) if not swap else (y0, x0, y1, x1),
+                                          dict(s, roof="gable"), cols)
+    else:                                          # along the wall, evenly
+        sp_, _p = roof_spacing(s)
+        n_r = max(int(math.ceil((x1 - x0 - 0.10) / sp_ - 1e-9)), 1)
+        xs = [x0 + 0.05 + (x1 - x0 - 0.10) * i / n_r for i in range(n_r + 1)]
     yi, zi = at(-0.05)
     yo, zo = at(reach)
+    # มุมปีกนก (owner, 2 Dec «ปิดมุมด้วยวัสดุกันน้ำให้เรียบร้อย»): the skirts of two walls meet at the
+    # corner on a 45° hip — each one a trapezoid, wall-long at the wall, reach longer each end at the eave
+    _ = (xa, xb, lap)
+    hx0, hx1 = x0 - 0.05, x1 + 0.05
+
+    def exterior(xe):
+        """Whether the wall is outside at this end (a corner of the outline), not running on into
+        another part — only an outside corner gets the hip and the corner triangle."""
+        qx, qy = P3(xe, wall + sg * 0.2, 0.0)[:2]
+        return not any(r[0] + 1e-6 < qx < r[2] - 1e-6 and r[1] + 1e-6 < qy < r[3] - 1e-6 for r in others)
+    e0 = exterior(x0 - 0.2)                        # just past each end, outside the wall
+    e1 = exterior(x1 + 0.2)
+    d0 = (lambda d: d) if e0 else (lambda d: 0.0)
+    d1 = (lambda d: d) if e1 else (lambda d: 0.0)
+    # the corner triangles past the walls are the hips' (a gable's barge rafters out at the overhang
+    # would stand in the air over the next skirt)
+    xs = [x for x in xs if x0 - 1e-6 <= x <= x1 + 1e-6]
     for x in xs:
         out["rafter"].append([P3(x, yi, zi), P3(x, yo, zo)])
     _sp, psp = roof_spacing(s)
     n_ = max(int(math.ceil(reach / max(psp, 0.2) - 1e-9)), 1)
     for i in range(n_ + 1):
-        yy, zz = at(0.05 + (reach - 0.10) * i / n_)
-        out["purlin"].append({"closed": False, "path": [P3(xa, yy, zz), P3(xb, yy, zz)]})
-    e = [P3(xa, yi, zi), P3(xb, yi, zi), P3(xb, yo, zo), P3(xa, yo, zo)]
+        d_ = 0.05 + (reach - 0.10) * i / n_
+        yy, zz = at(d_)
+        out["purlin"].append({"closed": False, "path": [P3(x0 - d0(d_), yy, zz), P3(x1 + d1(d_), yy, zz)],
+                              "pitch": SKIRT_PITCH})
+    e = [P3(x0 + 0.05, yi, zi), P3(x1 - 0.05, yi, zi), P3(x1 + d1(reach), yo, zo), P3(x0 - d0(reach), yo, zo)]
     out["eave"] = [[e[3], e[2]]]
-    out["barge"] = [[e[0], e[3]], [e[1], e[2]]]
+    hz0, hz1 = P3(x0, wall, ztop), P3(x1, wall, ztop)
+    _ = (hx0, hx1)
+    # the corner hips carry their caps (owner, 2 Dec «ให้มีครอบด้วย เพื่อความสวยงาม») — kept apart so the
+    # trim of the L / T parts does not take them for creases of the main roofs
+    out["skirt_hip"] = ([[hz0, e[3]]] if e0 else []) + ([[hz1, e[2]]] if e1 else [])
     out["skin"] = [e if side == 1 else [e[1], e[0], e[3], e[2]]]
     lo, hi_ = sorted((yi, yo))
-    box = (xa, lo, xb, hi_)
+    box = (x0, lo, x1, hi_)                         # the corners are no one's to clip
     out["box"] = (box[1], box[0], box[3], box[2]) if swap else box
     out["tie"] = [[] for _ in xs]
     out["strut"] = [[] for _ in xs]
@@ -2603,17 +5124,123 @@ def _roof_skirt(rect, z0, s, side, cols=(), lift=0.0):
     return out
 
 
+def _outline_skirts(rects) -> list:
+    """The outside walls of a plan made of rectangles, merged where they run on: [(thin rect, side)] in
+    the form :func:`_roof_skirt` takes (a 0.1 m strip whose long side is the wall, side 0 / 1 the
+    outward one)."""
+    def inside(x, y):
+        return any(r[0] + 1e-6 < x < r[2] - 1e-6 and r[1] + 1e-6 < y < r[3] - 1e-6 for r in rects)
+    xs = sorted({v for r in rects for v in (r[0], r[2])})
+    ys = sorted({v for r in rects for v in (r[1], r[3])})
+    segs = []                                       # (axis, line, a, b, outward sign)
+    for y in ys:
+        for a, b in zip(xs, xs[1:]):
+            m = (a + b) / 2
+            lo, hi = inside(m, y - 0.05), inside(m, y + 0.05)
+            if lo != hi:
+                segs.append(("x", y, a, b, 1 if lo else -1))
+    for x in xs:
+        for a, b in zip(ys, ys[1:]):
+            m = (a + b) / 2
+            lo, hi = inside(x - 0.05, m), inside(x + 0.05, m)
+            if lo != hi:
+                segs.append(("y", x, a, b, 1 if lo else -1))
+    merged = []
+    for sg_ in sorted(segs, key=lambda t: (t[0], t[1], t[4], t[2])):
+        if merged and merged[-1][0] == sg_[0] and abs(merged[-1][1] - sg_[1]) < 1e-6 and \
+                merged[-1][4] == sg_[4] and abs(merged[-1][3] - sg_[2]) < 1e-6:
+            merged[-1] = (sg_[0], sg_[1], merged[-1][2], sg_[3], sg_[4])
+        else:
+            merged.append(sg_)
+    out = []
+    for ax, c, a, b, sgn in merged:
+        if b - a < 0.3:
+            continue
+        if ax == "x":
+            out.append(((a, c, b, c + 0.1), 0) if sgn < 0 else ((a, c - 0.1, b, c), 1))
+        else:
+            out.append(((c, a, c + 0.1, b), 0) if sgn < 0 else ((c - 0.1, a, c, b), 1))
+    return out
+
+
+def _skirt_probe(rect, side):
+    """Plan points just outside the wall of a skirt side (as :func:`_roof_skirt` numbers them)."""
+    x0, y0, x1, y1 = rect
+    long_x = (x1 - x0) >= (y1 - y0)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    if (side in (0, 1)) == long_x:                  # walls along x
+        yy = y0 - 0.2 if side % 2 == 0 else y1 + 0.2
+        return [(x0 + (x1 - x0) * f, yy) for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
+    xx = x0 - 0.2 if side % 2 == 0 else x1 + 0.2
+    return [(xx, y0 + (y1 - y0) * f) for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
+
+
+def _overlap(a, b) -> float:
+    w = min(a["x"] + a["w"], b["x"] + b["w"]) - max(a["x"], b["x"])
+    d = min(a["y"] + a["d"], b["y"] + b["d"]) - max(a["y"], b["y"])
+    return w * d if w > 0 and d > 0 else 0.0
+
+
+def roof_zones(data) -> list:
+    """[(rooms, storeys below the roof)] — the top floor, and every lower part
+    with no floor over it (a separate one-storey building beside a taller one:
+    owner, 27 Nov «สร้างอาคารแยกแล้วโครงหลังคาไม่สร้างตาม»). Rooms are roofed
+    at the floor they stand on when no room of the floor above covers them."""
+    floors, _skipped = stacked(data)
+    if not floors:
+        return []
+    from core import wanic_minimal as MN_
+    if MN_.own_canopy(settings_of(data)):
+        # มินิมอล ชุดที่ 4 (owner, 8 Dec · MB D23/D24/D28/D35): the porch has its own flat canopy roof
+        # (wanic_minimal.porch_roofs), the house roof stops at the porch
+        from core import wanic_minimal as MN
+        kept = MN.roofed_rooms(floors[0]["rooms"])
+        if kept:
+            floors = [dict(floors[0], rooms=kept)] + floors[1:]
+    zones = [(floors[-1]["rooms"], len(floors))]
+    for k in range(len(floors) - 1):
+        above = floors[k + 1]["rooms"]
+        bare = [r for r in floors[k]["rooms"]
+                if sum(_overlap(r, a) for a in above) < 0.05 * r["w"] * r["d"]]
+        if bare:
+            zones.append((bare, k + 1))
+    return zones
+
+
+_LIST_KEYS = ("ridge", "hip", "rafter", "purlin", "post", "skin", "eave", "barge", "rects", "gable", "front_rects",
+              "valleys", "tie", "plate", "rbeam", "strut", "brace")
+
+
 def roof_lines(data):
     """The roof frame as lines: {"ridge": [...], "hip": [...], "rafter":
     [...], "purlin": [{"path", "closed"}…], "post": [...], "skin":
     [polygons…], "rects": [...], "z0"} — 3D points in metres. ``None``
-    when there is no roof to make."""
+    when there is no roof to make. Every roof zone (``roof_zones``) adds its
+    frame; ``heads`` carry their own height (x, y, z)."""
     s = settings_of(data)
-    floors, _skipped = stacked(data)
-    if not floors or s.get("roof") not in ROOF_TYPES:
+    zones = roof_zones(data)
+    if not zones or s.get("roof") not in ROOF_TYPES:
         return None
-    top = floors[-1]["rooms"]
-    z0 = len(floors) * float(s["floor_h"])
+    out = None
+    for rooms, nfl in zones:
+        part = _roof_lines_of(data, s, rooms, nfl)
+        if part is None:
+            continue
+        if out is None:
+            out = part
+            continue
+        for k in _LIST_KEYS:
+            out[k] = list(out.get(k) or []) + list(part.get(k) or [])
+        out["heads"] = list(out.get("heads") or []) + list(part.get("heads") or [])
+        out["valley"] = float(out.get("valley") or 0.0) + float(part.get("valley") or 0.0)
+    return out
+
+
+def _roof_lines_of(data, s, top, nfl):
+    """The frame over ``top`` (rooms) standing ``nfl`` storeys up."""
+    z0 = nfl * float(s["floor_h"])
+    z_deck, rise_ = z0, roof_raise(s)
+    z0 += rise_                                       # a steel roof on short posts over the RC roof slab
     if s.get("roof_mode") == "bbox":
         fp = footprint(top)
         rects = [fp]
@@ -2632,7 +5259,7 @@ def roof_lines(data):
             _f, prm_ = steel_lookup(s[key])
             ph = max(ph, float(prm_.get("H", prm_.get("D", prm_.get("A", 0.0)))) / 1000.0)
     out["plate_h"] = ph
-    out["heads"] = nodes(top)
+    out["heads"] = [(x, y, z0) for x, y in nodes(top)]
     if s.get("wall_plate"):
         segs = [[(a[0], a[1], z0 + ph), (b[0], b[1], z0 + ph)]
                 for a, b in outline_segments(top)]
@@ -2644,6 +5271,16 @@ def roof_lines(data):
     # A wing's gable end that runs into an earlier (larger) roof is hipped.
     fam, prm = steel_lookup(s["rafter"])
     lift = float(prm.get("H", prm.get("D", prm.get("A", 0.0)))) / 1000.0
+    # จันทันแค่แตะอะเส (the owner): a sloping rafter on the plate bears on its
+    # outer (lower) edge — the frame goes up by half the plate's width ×
+    # the slope, so the rafter touches the plate and never cuts into it
+    # (the rafter's section is square to its slope: its depth measured
+    # plumb is H / cos(pitch))
+    pr_ = math.radians(float(s["pitch"]))
+    lift = lift / math.cos(pr_)
+    if s.get("wall_plate"):
+        lift += _profile_width(s["wallplate"]) / 2 * math.tan(pr_)
+    out["seat"] = lift
     cols = nodes(top)
     # one purlin step for the whole roof, from its widest part
     _rsp, psp_ = roof_spacing(s)
@@ -2657,17 +5294,31 @@ def roof_lines(data):
         ax_, xs_, _st = _rafter_stations(rect, s, cols)
         grid[ax_] += xs_
     if s.get("roof") == "shed":
-        parts = [_roof_shed(rect, z0, s, cols, lift, pstep) for rect in rects]
+        dzs = [0.0] * len(rects)
+        if int(s.get("minimal") or 0) in SPLIT_SETS:
+            rects, dzs, cut_ = _split_level(rects, s, top)
+            out["rects"] = rects
+            if cut_ is not None:
+                out["split"] = cut_
+                out["plate"] = _split_plates(out["plate"], cut_)
+        low_ = _shed_low(rects, s)
+        parts = [_roof_shed(rect, z0 + dz, s, cols, lift, pstep, low_) for rect, dz in zip(rects, dzs)]
     elif s.get("roof") == "thai":
         # ทรงไทย: a steep gable over the walls (a short overhang) and a
         # gentler ปีกนก on both long sides, tucked under its eave
         sm = dict(s, roof="gable", pitch=max(float(s["pitch"]), THAI_PITCH),
                   overhang=min(ov, 0.40))
         parts = [_roof_rect(rect, z0, sm, (), cols, lift, 0.0, grid) for rect in rects]
-        for rect in rects:
-            for side in (0, 1):
-                parts.append(_roof_skirt(rect, z0, s, side, cols, lift))
-        rects = rects + [r for r in rects for _side in (0, 1)]
+        mo = float(sm["overhang"])
+        for rect, part in zip(rects, parts):          # the main gable reaches its own short eave only
+            part.setdefault("box", (rect[0] - mo, rect[1] - mo, rect[2] + mo, rect[3] + mo))
+        # ปีกนก along the building's outline, one per straight outside wall (an L / T included): the walls
+        # of the union of the parts, each with its own skirt, a hip at every outside corner
+        skirt_rects = []
+        for wall_rect, side in _outline_skirts(rects):
+            parts.append(_roof_skirt(wall_rect, z0, s, side, cols, lift, rects))
+            skirt_rects.append(wall_rect)
+        rects = rects + skirt_rects
     elif s.get("roof") == "double":
         # จั่วซ้อน: the main gable, and in front of its first gable end a
         # second, narrower and lower gable whose ridge runs the same way
@@ -2675,17 +5326,43 @@ def roof_lines(data):
         for i, rect in enumerate(rects):
             parts.append(_roof_rect(rect, z0, dict(s, roof="gable"), boxes[:i], cols, lift,
                                     pstep, grid))
-            fr = _front_gable_rect(rect, s)
-            if fr is not None:
-                drop = 0.35 * math.tan(math.radians(float(s["pitch"]))) + 0.30
-                parts.append(_roof_rect(fr, z0 - drop, dict(s, roof="gable"), [], (), lift, 0.0))
-                extra.append(fr)
+        for i, rect in enumerate(rects):
+            if extra:
+                break                               # one front gable on the building
+            info = _front_gable(rect, s, boxes[:i] + boxes[i + 1:])
+            if info is None:
+                continue
+            fr = info["rect"]
+            # its eaves at the main eaves' level (owner, 3 Dec «หลังคาลงให้เต็ม»): narrower, so lower by itself
+            part = _roof_rect(fr, z0, dict(s, roof="gable"), [], (), lift, 0.0)
+            sup = front_gable_supports(info, z0, s)
+            part["post"] = [pp for pp in part["post"]
+                            if abs((pp[0][1] if info["swap"] else pp[0][0]) - info["out"]) < 0.05]
+            part["tie"] = [[] for _ in part["post"]]
+            part["strut"] = [[] for _ in part["post"]]
+            part["brace"] = [[] for _ in part["post"]]
+            part["front"] = sup
+            parts.append(part)
+            extra.append(fr)
         rects = rects + extra
+        out["front_rects"] = list(extra)
     else:
-        parts = [_roof_rect(rect, z0, s, boxes[:i], cols, lift, pstep, grid)
+        parts = [_roof_rect(rect, z0, s, boxes[:i], cols, lift, pstep, grid, boxes[i + 1:])
                  for i, rect in enumerate(rects)]
     roofs = [RC.Roof(part.get("box") or (r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov),
                      part["skin"]) for r, part in zip(rects, parts)]
+    if out.get("split"):
+        # มินิมอล ชุด 2 (owner, 8 Dec «หลังแยกฝ้าภายนอกตั้งแยกกัน»): the low roof runs on under the high
+        # roof's overhang right up to the step wall (one roof each side, a flashing at the wall) — the
+        # high roof hides the low one only over its own rooms, not over its overhang past the cut
+        ax_c, cut_c = out["split"]
+        for r_, rf in zip(rects, roofs):
+            b_ = list(rf.box)
+            if r_[ax_c] >= cut_c - 1e-6:
+                b_[ax_c] = max(b_[ax_c], cut_c)
+            elif r_[ax_c + 2] <= cut_c + 1e-6:
+                b_[ax_c + 2] = min(b_[ax_c + 2], cut_c)
+            rf.box = tuple(b_)
     many = len(rects) > 1
     kept = {}
     for part in parts:
@@ -2744,8 +5421,17 @@ def roof_lines(data):
             out["skin"] += kept[i]
         for k in ("eave", "barge"):
             for a, b in part[k]:
-                out[k] += RC.clip_segment(a, b, i, roofs) if many \
+                out[k] += RC.clip_segment(a, b, i, roofs, edge=True) if many \
                     else [[a, b]]
+        for a, b in part.get("skirt_hip") or []:     # two skirts meet on one hip: one member, one cap
+            key_ = tuple(round(v, 3) for v in a + b)
+            if all(tuple(round(v, 3) for v in h0 + h1) != key_ for h0, h1 in out["hip"]):
+                out["hip"].append([a, b])
+    for part in parts:                                 # จั่วหน้า: its อะเส and ขื่อ
+        sup = part.get("front")
+        if sup:
+            out["plate"] = list(out.get("plate") or []) + sup["plate"]
+            out["tie"] = list(out.get("tie") or []) + sup["tie"]
     out["eave"] = _merge_collinear(out["eave"])
     # one member from end to end: pieces of one line (a hip end and the
     # wing whose slope it shares, or bits a clip left) become one
@@ -2754,6 +5440,28 @@ def roof_lines(data):
                      merge_segments([pl["path"] for pl in out["purlin"]], gap=0.03)]
     out["rafter"] = merge_segments(out["rafter"], gap=0.03)
     out["ridge"] = merge_segments(out["ridge"])
+    # a ridge runs right to its small gable's apex (มะนิลา, owner 3 Dec «เติมส่วนนี้ให้เต็มชุด»): the crease
+    # test stops short of the gable plane, which left the last stretch of ridge with no ridge cap
+    for tri in out.get("gable") or []:
+        if len(tri) < 3:
+            continue
+        ap = tri[2]
+        for seg in out["ridge"]:
+            a, b = seg[0], seg[-1]
+            if abs(a[2] - ap[2]) > 0.02 or abs(b[2] - ap[2]) > 0.02:
+                continue
+            L = math.dist(a[:2], b[:2])
+            if L < 1e-6 or min(math.dist(a, ap), math.dist(b, ap)) < 1e-3:
+                continue
+            ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            t = (ap[0] - a[0]) * ux + (ap[1] - a[1]) * uy
+            off = abs(-(ap[0] - a[0]) * uy + (ap[1] - a[1]) * ux)
+            if off > 0.02:
+                continue
+            if L < t <= L + 3.0:
+                seg[-1] = tuple(ap)
+            elif -3.0 <= t < 0:
+                seg[0] = tuple(ap)
     # one คานรับดั้ง crossing another (an L / T plan): the later one butts
     # on the earlier one's sides instead of running through it
     if many and len(out["rbeam"]) > 1:
@@ -2794,7 +5502,25 @@ def roof_lines(data):
                     seg[i_] = tuple(near)
         out["valley"] = sum(math.dist(a, b) for a, b in out["valleys"]) or \
             RC.valley_length(kept, roofs)
+    if rise_ > 0:
+        # เสาตอม่อหลังคา: a post at every column of the top floor, from the roof slab up to the frame
+        g_ = grid_of(s)
+        at_ = sorted({(x, y) for x, y in cols if not g_ or (_near(x, g_[0]) and _near(y, g_[1]))}
+                     | set(grid_nodes(top, g_))) or cols
+        out["deck_post"] = [[(x, y, z_deck), (x, y, z_deck + rise_)] for x, y in at_]
+        out["post"] = list(out["post"]) + [list(p_) for p_ in out["deck_post"]]
     return out
+
+
+def roof_raise(s) -> float:
+    """How far the roof frame stands over the top of the RC roof slab (พื้นหลังคา ค.ส.ล.) on its
+    posts — 0 without a roof slab."""
+    if not s.get("roof_slab"):
+        return 0.0
+    try:
+        return max(float(s.get("roof_raise") or 0.0), 0.0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _crossing(a, b, c, d):
@@ -2922,7 +5648,7 @@ def _profile_width(label) -> float:
     return 0.05
 
 
-def _end_planes(path, creases, offsets=None):
+def _end_planes(path, creases, offsets=None, own=0.0):
     """For each end of the straight member ``path``, the vertical plane it
     is cut by: along the crease line (hip, valley, ridge) it stops on —
     pushed back half that member's width (``offsets``) — or a plumb cut
@@ -2954,6 +5680,14 @@ def _end_planes(path, creases, offsets=None):
                 if abs(nx * dx + ny * dy) / dl < 0.05 or \
                         abs(nx * dy - ny * dx) / dl < 0.05:
                     back = max(back, (offsets[k] if offsets else 0.0) / 2.0)
+                elif offsets:
+                    # a hip meeting it at an angle there (the apex of a hip
+                    # roof): stop where its own edge meets the hip's face —
+                    # it touches, it does not run into it (the owner)
+                    sin_ = abs(nx * dy - ny * dx) / dl
+                    cos_ = abs(nx * dx + ny * dy) / dl
+                    if sin_ > 0.1:
+                        back = max(back, offsets[k] / 2.0 / sin_ + own / 2.0 * cos_ / sin_)
             planes.append(((end[0] - sgn * nx * back, end[1] - sgn * ny * back),
                            (nx, ny)))
             continue
@@ -2987,6 +5721,42 @@ def _end_planes(path, creases, offsets=None):
         back = (offsets[k] if offsets else 0.0) / 2.0
         planes.append(((end[0] - nx * back, end[1] - ny * back), (nx, ny)))
     return planes
+
+
+def _ridge_short(path, hips, hw, rw):
+    """The ridge with each end that hips meet pulled back to where the hips'
+    faces are (they meet the ridge at 45° in plan)."""
+    a, b = path[0], path[-1]
+    L = math.dist(a[:2], b[:2])
+    if L < 1e-6:
+        return path
+    ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+    e = (hw / 2 + rw / 2) * math.sqrt(2)
+    out = [a, b]
+    for i, (end, sg) in enumerate(((a, 1.0), (b, -1.0))):
+        if any(min(math.dist(end[:2], h[0][:2]), math.dist(end[:2], h[-1][:2])) < 0.05 for h in hips):
+            if L - 2 * e > 0.05:
+                out[i] = (end[0] + ux * e * sg, end[1] + uy * e * sg, end[2])
+    return out
+
+
+def _apex_planes(path, lines, planes):
+    """A hip's top end at the apex: cut on the ridge's axis (the two hips of
+    one end meet there face to face), not into the ridge or each other."""
+    out = list(planes)
+    for i, end in enumerate((path[0], path[-1])):
+        for r in lines.get("ridge") or []:
+            for re_ in (r[0], r[-1]):
+                if math.dist(end[:2], re_[:2]) < 0.05:
+                    other = r[-1] if re_ is r[0] else r[0]
+                    dx, dy = other[0] - re_[0], other[1] - re_[1]
+                    dl = math.hypot(dx, dy) or 1.0
+                    nx, ny = -dy / dl, dx / dl            # across the ridge
+                    far = path[-1] if i == 0 else path[0]
+                    if (far[0] - end[0]) * nx + (far[1] - end[1]) * ny > 0:
+                        nx, ny = -nx, -ny                 # pointing away from the hip
+                    out[i] = ((end[0], end[1]), (nx, ny))
+    return out
 
 
 def head_to_rafter(g, path, skins, depth, cap=None):
@@ -3044,6 +5814,50 @@ def cut_member(g, path, planes):
     for v, q in moves:
         mesh.place_vertex(v, q)
     return g
+
+
+def _barge_end_planes(path, planes, lines, half_t):
+    """ปั้นลมชนเชิงชายเรียบ (owner, 8 Dec «เอาจุดนี้ออก มันโผล่ออกมา ปิดช่องนี้ให้เรียบร้อย»): a barge board
+    that comes down onto an eave is cut plumb (not square to its slope, which left the fascia's end
+    standing out below it) at the fascia's outer face, so it covers the fascia's end grain flush; on a
+    split-level roof a low roof's barge stops plumb at the step line instead of running into the slot."""
+    a, b = path[0], path[-1]
+    out = list(planes)
+    step = lines.get("step_cut")
+    for i, (end, far) in enumerate(((a, b), (b, a))):
+        if out[i] is not None:
+            continue
+        t = (end[0] - far[0], end[1] - far[1])
+        tl = math.hypot(*t)
+        if tl < 1e-9:
+            continue
+        t = (t[0] / tl, t[1] / tl)
+        best = None
+        for e in lines.get("eave") or []:
+            p0, p1 = e[0], e[-1]
+            ux, uy = p1[0] - p0[0], p1[1] - p0[1]
+            ul = math.hypot(ux, uy)
+            if ul < 1e-9:
+                continue
+            ux, uy = ux / ul, uy / ul
+            if abs(ux * t[0] + uy * t[1]) > 0.2:          # only an eave across the barge's end
+                continue
+            k = (end[0] - p0[0]) * ux + (end[1] - p0[1]) * uy
+            if k < -0.1 or k > ul + 0.1:
+                continue
+            qx, qy = p0[0] + ux * k, p0[1] + uy * k
+            dist = (qx - end[0]) * t[0] + (qy - end[1]) * t[1]   # how far on the eave line lies
+            if abs(dist) < 0.06 and (best is None or abs(dist) < abs(best[0])):
+                best = (dist, qx, qy)
+        if best is not None:
+            _d, qx, qy = best
+            out[i] = ((qx + t[0] * half_t, qy + t[1] * half_t), t)
+        elif step is not None:
+            ax, cut = step
+            if abs(end[ax] - cut) < 0.06:
+                pt_ = (cut, end[1]) if ax == 0 else (end[0], cut)
+                out[i] = (pt_, t)
+    return out
 
 
 def mitre_planes(path, others):
@@ -3132,12 +5946,249 @@ def purlin_facing(path, skins, face="ridge"):
     return path
 
 
-def roof_members(data) -> tuple[list, dict]:
+def split_roof_lines(lines, s) -> list:
+    """มินิมอล ชุด 2 (owner, 8 Dec «หลังคาแยกกันวัสดุมุง ทุกอย่าง ก็ต้องแยกกันเป็นอิสระ»): the roof lines
+    of each level on its own — ``[(label, lines)]``, the high roof first — so each gets its own covering,
+    caps, purlins, rafters, posts and plates. Every piece goes to the level whose eave box holds it (the
+    low one's stops at the step wall); under the high overhang, to the roof whose plane is nearer."""
+    ax, cut = lines["split"]
+    ov = float(s["overhang"])
+    rects = [tuple(r) for r in lines["rects"]]
+
+    def centre(pts):
+        return tuple(sum(p_[k] for p_ in pts) / len(pts) for k in range(3))
+
+    def pts_of(el):
+        if isinstance(el, dict):
+            return el.get("path") or []
+        if el and isinstance(el[0], (int, float)):
+            return [el]
+        return list(el)
+    skins = [[], []]
+    near = []
+    for poly in lines["skin"]:
+        c = centre(poly)
+        if abs(c[ax] - cut) <= ov + 1e-6:              # by the step: placed by its plane below
+            near.append(poly)
+            continue
+        skins[0 if c[ax] < cut else 1].append(poly)
+
+    def plane(polys):
+        if not polys:
+            return None
+        a3 = polys[0]
+        (x1, y1, z1), (x2, y2, z2), (x3, y3, z3) = a3[0], a3[1], a3[2]
+        ux, uy, uz = x2 - x1, y2 - y1, z2 - z1
+        vx, vy, vz = x3 - x1, y3 - y1, z3 - z1
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        if abs(nz) < 1e-12:
+            return None
+        return lambda x, y: z1 - (nx * (x - x1) + ny * (y - y1)) / nz
+    planes = [plane(sk) for sk in skins]
+    for poly in near:
+        c = centre(poly)
+        d_ = [abs(planes[k](c[0], c[1]) - c[2]) if planes[k] else 1e9 for k in (0, 1)]
+        skins[0 if d_[0] <= d_[1] else 1].append(poly)
+    # the high roof is the one on top at the step (a lean-to's raised half can still be the lower one)
+    om_ = (min(r[1 - ax] for r in rects) + max(r[3 - ax] for r in rects)) / 2
+    at = (cut, om_) if ax == 0 else (om_, cut)
+    hz = [pl(*at) if pl else 0.0 for pl in planes]
+    high = 0 if hz[0] >= hz[1] else 1
+    boxes = []
+    for k in (0, 1):
+        mine = [r for r in rects if ((r[ax + 2] <= cut + 1e-6) if k == 0 else (r[ax] >= cut - 1e-6))]
+        lo_ = min((r[ax] for r in mine), default=cut) - ov
+        hi_ = max((r[ax + 2] for r in mine), default=cut) + ov
+        if k != high:                                   # the low roof stops at the step wall
+            lo_, hi_ = (lo_, cut) if k == 0 else (cut, hi_)
+        boxes.append((lo_, hi_, mine))
+
+    def part_of(el):
+        pts = pts_of(el)
+        if not pts:
+            return high
+        c = centre(pts)
+        inb = [k for k in (0, 1) if boxes[k][0] - 1e-6 <= c[ax] <= boxes[k][1] + 1e-6]
+        if len(inb) == 1:
+            return inb[0]
+        if len(pts[0]) < 3:
+            return high
+        d_ = [abs(planes[k](c[0], c[1]) - c[2]) if planes[k] else 1e9 for k in (0, 1)]
+        return 0 if d_[0] <= d_[1] else 1
+    subs = [dict(lines), dict(lines)]
+    for sub in subs:
+        sub.pop("split", None)
+    for key in _LIST_KEYS + ("heads",):
+        if key in ("rects", "front_rects"):
+            continue
+        vals = lines.get(key) or []
+        parts = [[], []]
+        for el in vals:
+            parts[0 if key == "skin" and el in skins[0] else
+                  1 if key == "skin" else part_of(el)].append(el)
+        subs[0][key], subs[1][key] = parts
+    for k in (0, 1):
+        subs[k]["rects"] = boxes[k][2]
+        if k != high:
+            subs[k]["step_cut"] = (ax, cut)            # its barges stop plumb at the step line
+    order = [high, 1 - high]
+    return [(("หลังคาสูง" if k == high else "หลังคาต่ำ"), subs[k]) for k in order]
+
+
+def step_closures(lines, s) -> list:
+    """มินิมอล ชุด 2 (owner, 8 Dec «เก็บคานให้เข้าไป ไม่ให้โผล่ออกมา และปิดช่องหน้าหลังคาด้วยเชิงชายให้สวยงาม»):
+    the slot between the high roof's overhang and the low roof closed with fascia boards — a board under
+    the high roof's fascia down onto the low roof's sheets, one at each side (in the verge's plane) and
+    one along the step wall's line that hides the low roof's upper end (rafters, purlins) where it runs out
+    past the walls — one box, the frame tucked in."""
+    if not lines.get("split") or not s.get("fascia", True):
+        return []
+    ax, cut = lines["split"]
+    o = 1 - ax
+    parts = split_roof_lines(lines, s)
+    (_lh, hi), (_ll, lo) = parts
+
+    def plane(sub):
+        a3 = sub["skin"][0]
+        (x1, y1, z1), (x2, y2, z2), (x3, y3, z3) = a3[0], a3[1], a3[2]
+        ux, uy, uz = x2 - x1, y2 - y1, z2 - z1
+        vx, vy, vz = x3 - x1, y3 - y1, z3 - z1
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        return lambda q_ax, q_o: z1 - (nx * ((q_ax if ax == 0 else q_o) - x1) +
+                                        ny * ((q_ax if ax == 1 else q_o) - y1)) / nz
+    if not hi.get("skin") or not lo.get("skin"):
+        return []
+    zh, zl = plane(hi), plane(lo)
+    ov = float(s["overhang"])
+    # only as long as the low roof runs (owner, 8 Dec «มีวัสดุที่เกินมา»): past its verge (the inner corner of
+    # an L) the high roof's own eave and soffit go on, with nothing hanging under them
+    rects = lo.get("rects") or lines["rects"]
+    o0 = min(r[o] for r in rects) - ov
+    o1 = max(r[o + 2] for r in rects) + ov
+    # the high roof's overhang runs past the cut to its fascia line
+    hi_rects = hi["rects"]
+    # …and only as wide as the high roof too: where the low roof runs on wider (D28) nothing hangs over
+    # the slot there, so no board stands loose on the low roof's sheets (owner, 8 Dec «เส้นที่เกินมา»)
+    o0 = max(o0, min(r[o] for r in hi_rects) - ov)
+    o1 = min(o1, max(r[o + 2] for r in hi_rects) + ov)
+    beyond = (max(r[ax + 2] for r in hi_rects) + ov) if hi_rects[0][ax] < cut else \
+        (min(r[ax] for r in hi_rects) - ov)
+    om = (o0 + o1) / 2
+    ft = float(s.get("fascia_t", 0.025))
+    fh = float(s.get("fascia_h", 0.20))
+    cos_ = math.cos(math.radians(float(s["pitch"]))) or 1.0
+    rise = _dim(s["purlin"]) / cos_
+    cover = _dim(s["purlin"]) + 0.012                      # the sheets ride on the purlins
+    seat = float(lines.get("seat") or 0.15)
+    paint = {"color": COLORS_FASCIA()}
+    if s.get("siding"):                                     # มินิมอล ชุดที่ 4: the band under the high roof in wood
+        paint = band_paint(s)
+    out = []
+
+    def board(p0, u, pts, name, what):
+        bx = _Boxes(p0, u, 0.0)
+        bx.prism(pts, -ft / 2, ft / 2, paint)
+        L = max(q[0] for q in pts) - min(q[0] for q in pts)
+        g = bx.group(f"{name} · ยาว {L:.2f} ม.", "roof", "fascia", name, "IfcCovering")
+        if g is not None:
+            _tag(g, "roof", "fascia", name, [("ชนิด", what), ("ความยาว", f"{L:.2f} ม."),
+                                             ("ตำแหน่ง", "ช่องระหว่างหลังคาสูงกับหลังคาต่ำ"),
+                                             ("รายการ BOQ", "หมวด 7 งานหลังคา · ว480 2.1.10")])
+            g.ext[EXT_KEY]["len"] = round(L, 3)
+            out.append(g)
+        return L
+
+    def pt(a_v, o_v):
+        return (a_v, o_v) if ax == 0 else (o_v, a_v)
+    u_o = (0.0, 1.0) if ax == 0 else (1.0, 0.0)            # along the boards across the slope
+    u_a = (1.0, 0.0) if ax == 0 else (0.0, 1.0)
+    # (1) under the high fascia, down onto the low roof's sheets
+    z_e = zh(beyond, om)                                   # the eave line's height there
+    z_b = z_e - fh + 0.02                                  # just inside the fascia's foot
+    z_low = zl(beyond, om) + cover
+    if z_b > z_low + 0.02:
+        board(pt(beyond, o0), u_o, [(0.0, z_low), (o1 - o0, z_low), (o1 - o0, z_b), (0.0, z_b)],
+              "เชิงชายปิดช่องหลังคา", "เชิงชายไม้สำเร็จรูป ปิดช่องระหว่างชายคาหลังสูงกับหลังคาต่ำ")
+    # (2) both sides, in the verges' plane: from the low roof's sheets up to the high roof's verge board
+    a0, a1 = sorted((cut, beyond))
+    if beyond > cut:                                       # flush with the fascias' outer face
+        a1 += ft / 2
+    else:
+        a0 -= ft / 2
+    for ov_ in (o0, o1):
+        oo = ov_ + (ft / 2 if ov_ > om else -ft / 2)
+        n = 6
+        lo_pts = [(a0 + (a1 - a0) * k / n, zl(a0 + (a1 - a0) * k / n, oo) + cover) for k in range(n + 1)]
+        hi_pts = [(a0 + (a1 - a0) * k / n, zh(a0 + (a1 - a0) * k / n, oo) + rise - fh + 0.02)
+                  for k in range(n, -1, -1)]
+        pts = [(a_ - a0, z_) for a_, z_ in lo_pts + hi_pts]
+        board(pt(a0, oo), u_a, pts, "ปั้นลมปิดข้างช่องหลังคา",
+              "ปั้นลมไม้สำเร็จรูป ปิดข้างช่องระหว่างหลังคาสูงกับหลังคาต่ำ")
+    # (3) along the step wall's line: the low roof's upper end (its rafters and purlins) out of sight,
+    # from under the low soffit up to the high roof's frame
+    zb3 = zl(cut, om) - seat - 0.10
+    zt3 = zh(cut, om) - 0.01
+    p0_, p1_ = o0, o1
+    if s.get("siding"):              # the wood band closes the step over the walls: no fin out under the
+        p0_, p1_ = o0 + ov, o1 - ov  # high roof's overhang (owner, 8 Dec «เส้นที่เกินมา»)
+    board(pt(cut, p0_), u_o, [(0.0, zb3), (p1_ - p0_, zb3), (p1_ - p0_, zt3), (0.0, zt3)],
+          "แผ่นปิดหัวหลังคาต่ำ", "เชิงชายไม้สำเร็จรูป ปิดหัวจันทัน-แปหลังคาต่ำ ตามแนวผนังต่างระดับ")
+    if s.get("siding"):              # past the walls: a low fascia capping the low roof's upper end only
+        paint = {"color": COLORS_FASCIA()}
+        zc3 = zl(cut, om) + cover + 0.03
+        for q0, q1 in ((o0, p0_), (p1_, o1)):
+            if q1 - q0 > 0.05:
+                board(pt(cut, q0), u_o, [(0.0, zb3), (q1 - q0, zb3), (q1 - q0, zc3), (0.0, zc3)],
+                      "เชิงชายปิดหัวหลังคาต่ำ", "เชิงชายไม้สำเร็จรูป ปิดหัวหลังคาต่ำ ช่วงชายคาด้านข้าง")
+    return out
+
+
+def COLORS_FASCIA():
+    from core.wanic_catalog import COLORS
+    return COLORS["fascia"]
+
+
+def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
+    """Every roof member as a painted group. A split-level roof (มินิมอล ชุด 2) is built as two roofs, each
+    with its own frame and covering (``split_roof_lines``); its gutters, soffits and the step wall once."""
     s = settings_of(data)
-    lines = roof_lines(data)
+    lines = _lines if _lines is not None else roof_lines(data)
     out, count = [], {}
     if lines is None:
         return out, count
+    if _part is None and lines.get("split"):
+        for label, sub in split_roof_lines(lines, s):
+            gs, cs = roof_members(data, sub, "frame")
+            for g in gs:
+                g.name = f"{g.name} · {label}"
+                tag = (g.ext or {}).get(EXT_KEY)
+                if isinstance(tag, dict):
+                    tag["info"] = list(tag.get("info") or []) + [["หลังคา", label]]
+            out += gs
+            for k_, v_ in cs.items():
+                count[k_] = count.get(k_, 0) + v_
+        for g in step_closures(lines, s):
+            out.append(g)
+            count["fascia"] = count.get("fascia", 0) + 1
+        gs, cs = roof_members(data, lines, "rest")
+        # the soffits are each level's own too: name them by the roof they hang under
+        sof = [g for g in gs if (((g.ext or {}).get(EXT_KEY) or {}).get("kind") or "").startswith("soffit")]
+        if sof:
+            def zmid(g):
+                vs = [v.position.z() for v in g.mesh.vertices] if getattr(g, "mesh", None) else []
+                return sum(vs) / len(vs) if vs else 0.0
+            zs = sorted(zmid(g) for g in sof)
+            split_z = (zs[0] + zs[-1]) / 2
+            for g in sof:
+                g.name = f"{g.name} · {'หลังคาสูง' if zmid(g) > split_z else 'หลังคาต่ำ'}"
+        out += gs
+        for k_, v_ in cs.items():
+            count[k_] = count.get(k_, 0) + v_
+        return out, count
+    full = lines
+    if _part == "rest":
+        lines = {k_: ([] if isinstance(v_, list) else v_) for k_, v_ in lines.items()}
+        lines.pop("split", None)
 
     def add(g, kind):
         if g is not None:
@@ -3156,6 +6207,8 @@ def roof_members(data) -> tuple[list, dict]:
                                             len(lines["valleys"])) +
               [_profile_width(s["ridge"])] * len(lines["ridge"]))
     no_width = [0.0] * len(widths)
+    # a rafter runs to the ridge's centre line and meets its partner there in a plumb mitre
+    rafter_widths = widths[:len(widths) - len(lines["ridge"])] + [0.0] * len(lines["ridge"])
     ties = lines.get("tie") or []
 
     def truss_turn(path):
@@ -3195,6 +6248,11 @@ def roof_members(data) -> tuple[list, dict]:
         paths = lines["valleys"] if kind == "valley" else lines[kind]
         if kind == "hip":
             paths = [hip_in(p_) for p_ in paths]
+        elif kind == "ridge":
+            # the ridge stops short of the hips that meet at its ends: they
+            # touch its end, nothing runs through (the owner)
+            paths = [_ridge_short(p_, lines["hip"], _profile_width(s["hip"]),
+                                  _profile_width(s["ridge"])) for p_ in paths]
         dbl = bool(s.get(f"dbl_{kind}"))
         bw = _profile_width(sizes[kind])
         for path in paths:
@@ -3217,9 +6275,12 @@ def roof_members(data) -> tuple[list, dict]:
                                   ("ความยาว", f"{L:.2f} ม."),
                                   ("น้ำหนัก", f"{L * kgm:.2f} กก. ({kgm:.2f} กก./ม.)"),
                                   ("รายการ BOQ", frame_boq(sizes[kind]))])
-                if kind in ("rafter", "hip", "valley", "ridge"):
+                if kind == "hip":
+                    g = cut_member(g, path, _apex_planes(path, lines, _end_planes(path, creases, no_width)))
+                elif kind in ("rafter", "valley", "ridge"):
                     g = cut_member(g, path, _end_planes(
-                        path, creases, widths if kind == "rafter" else no_width))
+                        path, creases, rafter_widths if kind == "rafter" else no_width,
+                        own=bw if kind == "rafter" else 0.0))
                 elif kind == "post" and g is not None:
                     # under the ridge, and under the rafters that meet it there
                     head_to_rafter(g, path, lines["skin"], lift_of(s) / math.cos(
@@ -3229,7 +6290,7 @@ def roof_members(data) -> tuple[list, dict]:
             ("wallplate", "wallplate", "อะเส",
              "อะเสเหล็กบนคานรัดรอบ รับจันทัน (ยึดเพลทฝังในคาน ค.ส.ล.)"),
             ("tiebeam", "tiebeam", "ขื่อ",
-             "ขื่อเหล็กพาดจากอะเสถึงอะเส ตามแนวเสา รับคานรับดั้ง"),
+             "ขื่อเหล็กพาดจากอะเสถึงอะเส ดั้งตั้งกลางขื่อ (โครงถักมาตรฐาน)"),
             ("rbeam", "tiebeam", "คานรับดั้ง",
              "คานรับดั้งวางบนขื่อตามแนวอกไก่ ดั้งทุกตัวตั้งบนคานนี้"),
             ("strut", "strut", "ตุ๊กตา",
@@ -3279,17 +6340,28 @@ def roof_members(data) -> tuple[list, dict]:
                 g = cut_member(g, path, [((a_[0], a_[1]), n_), ((b_[0], b_[1]), n_)])
             add(g, kind)
     if s.get("head_plate", True) and (lines.get("plate") or lines.get("tie")):
-        for (x, y) in lines.get("heads") or []:
-            add(head_plate(x, y, lines["z0"]), "headplate")
+        for h in lines.get("heads") or []:
+            add(head_plate(h[0], h[1], h[2] if len(h) > 2 else lines["z0"]), "headplate")
+    if s.get("fish_plate", True):
+        gf, _nf = fish_plates(lines, s)
+        add(gf, "fishplate")
+    if s.get("fish_plate", True):
+        gc, _nc = post_caps(lines, s)
+        add(gc, "postcap")
     fam, params = steel_lookup(s["purlin"])
     kgm = P.weight_per_m(fam, params)
     for pl in lines["purlin"]:
         L = P.path_length(pl["path"], pl["closed"])
+        if not pl["closed"] and L < 0.15:
+            continue                                  # a stub at a hip apex: nothing to carry
         if not pl["closed"] and len(pl["path"]) == 2:
             pl = dict(pl, path=purlin_facing(pl["path"], lines["skin"],
                                              s.get("purlin_face", "ridge")))
+        # แปวางแนบเต็มหน้าจันทัน (owner, 2 Dec «วางแนบเต็มหน้าเหล็ก ตามหลักวิศวกรรม»): on a slope the purlin
+        # is turned by the pitch — its flange lies flat on the rafter's top, the web square to the roof
+        rot_ = float(pl.get("pitch") or s["pitch"]) if (not pl["closed"] and len(pl["path"]) == 2) else 0.0
         g = _member("roof", "purlin", "แป", fam, params, pl["path"],
-                    anchor="bc", ifc="IfcMember", closed=pl["closed"],
+                    anchor="bc", ifc="IfcMember", closed=pl["closed"], rotation=rot_,
                     key=f"แป {s['purlin']}",
                     name=f"แป {s['purlin']} · ยาว {L:.2f} ม.",
                     info=[("ชนิด", f"แป ({frame_word(s['purlin'])})"),
@@ -3297,24 +6369,54 @@ def roof_members(data) -> tuple[list, dict]:
                           ("น้ำหนัก", f"{L * kgm:.2f} กก."),
                           ("รายการ BOQ", frame_boq(s["purlin"]))])
         if not pl["closed"] and len(pl["path"]) == 2:
-            g = cut_member(g, pl["path"], _end_planes(pl["path"], creases))
+            # แปชนกันเข้ามุม 45° (owner, 27 Nov): a purlin lies ON the hip, so it runs to the hip's
+            # centre line and is cut along it — the purlins of the two slopes meet in a mitre over
+            # the hip and together cover its whole top (both flanges)
+            g = cut_member(g, pl["path"], _end_planes(pl["path"], creases, no_width))
         add(g, "purlin")
     if s.get("fascia", True):
         fp = dict(b=_mm(s.get("fascia_t", 0.025)), h=_mm(s.get("fascia_h", 0.20)))
+        # ปั้นลมปิดหัวแป (owner, 2 Dec «สร้างเชิงชายมาปิดที่แป»): on a gable the board stands in front of the
+        # purlins' ends — up by the purlin's depth over the rafters and out by half its own thickness
+        cos_ = math.cos(math.radians(float(s["pitch"]))) or 1.0
+        rise = _dim(s["purlin"]) / cos_
+        rects_ = lines.get("rects") or []
+        cx_ = (min(r[0] for r in rects_) + max(r[2] for r in rects_)) / 2 if rects_ else 0.0
+        cy_ = (min(r[1] for r in rects_) + max(r[3] for r in rects_)) / 2 if rects_ else 0.0
+        half_t = float(s.get("fascia_t", 0.025)) / 2
+
+        def barge_path(p_):
+            a_, b_ = p_[0], p_[-1]
+            if abs(a_[0] - b_[0]) < 1e-6:
+                dx_, dy_ = (half_t if a_[0] > cx_ else -half_t), 0.0
+            elif abs(a_[1] - b_[1]) < 1e-6:
+                dx_, dy_ = 0.0, (half_t if a_[1] > cy_ else -half_t)
+            else:
+                dx_ = dy_ = 0.0
+            return [(q[0] + dx_, q[1] + dy_, q[2] + rise) for q in p_]
         boards = [("fascia", "เชิงชาย", "เชิงชาย + ทับเชิงชาย ไม้สำเร็จรูป", p_)
                   for p_ in lines["eave"]] + \
-                 [("barge", "ปั้นลม", "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป", p_)
+                 [("barge", "ปั้นลม", "ปั้นลม + ทับปั้นลม ไม้สำเร็จรูป (ปิดหัวแป)", barge_path(p_))
                   for p_ in lines["barge"]]
+        # มะนิลา (owner, 2 Dec «หลังคาทรงนี้วัสดุไม่ครบ … เชิงชายด้วย»): the small gable's foot, where its
+        # triangle stands on the hipped end, closed by a board in front of the gable like its rakes
+        foot_fp = dict(b=fp["b"], h=_mm(0.10))
+        for tri in (lines.get("gable") or []) if s.get("roof") == "manila" else []:
+            if len(tri) >= 3:
+                boards.append(("fascia", "เชิงชายตีนจั่ว", "เชิงชายตีนจั่ว ไม้สำเร็จรูป (ปิดตีนจั่วมะนิลา)",
+                               barge_path([tri[0], tri[1]])))
         for kind, label, what, path in boards:
             L = math.dist(path[0], path[-1])
-            g = _member("roof", kind, label, "rect", fp, path,
+            g = _member("roof", kind, label, "rect", foot_fp if label == "เชิงชายตีนจั่ว" else fp, path,
                         anchor="tc", ifc="IfcMember", key=label,
                         name=f"{label} · ยาว {L:.2f} ม.",
                         info=[("ชนิด", what), ("ความยาว", f"{L:.2f} ม."),
                               ("มุม", "ตัดเฉียงชนมุม (บากมุม 45°)"),
                               ("รายการ BOQ", "หมวด 7 งานหลังคา · ว480 2.1.10")])
-            add(cut_member(g, path, mitre_planes(path, [b[3] for b in boards])),
-                kind)
+            planes_ = mitre_planes(path, [b[3] for b in boards])
+            if kind == "barge":
+                planes_ = _barge_end_planes(path, planes_, lines, half_t)
+            add(cut_member(g, path, planes_), kind)
     from core.wanic_catalog import COLORS, roof_tile, tile_color
     _tc, tile = roof_tile(s)
     tcolor = tile_color(s)
@@ -3367,36 +6469,50 @@ def roof_members(data) -> tuple[list, dict]:
                 add(cap_edge(path, lines["skin"], tcolor, up,
                              float(tile.get("verge") or each)), "cap")
         else:
+            mitres = cap_mitres(cap_lines)
             for kind, paths, name, piece in (
                     ("ridge", lines["ridge"], "ครอบสัน", each),
                     ("hip", cap_lines["hip"], "ครอบตะเข้สัน", each),
                     ("barge", lines["barge"], "ครอบข้าง",
                      float(tile.get("verge") or each))):
                 for path in paths:
-                    add(cap_pieces(path, 0.13, tcolor, name, up, piece), "cap")
+                    mm = mitres + (verge_mitres(cap_lines) if kind == "barge" else [])
+                    add(cap_pieces(path, 0.13, tcolor, name, up, piece,
+                                   [m for m in mm if any(math.dist(m[0], q) < 0.05 for q in (path[0], path[-1]))]),
+                        "cap")
             for kind, pt, name in cap_specials(cap_lines):
-                add(cap_dome(pt, 0.15 if kind != "hip_end" else 0.13, tcolor,
-                             name, up, kind), "cap")
+                # an end piece (ปิดชาย / หางมน / ปิดจั่ว) closes its own cap along that cap's line, the size
+                # of its last piece (owner, 3 Dec «ให้วัสดุถูกที่สวยงาม ปลายๆ ทุกอัน»); only a meeting of
+                # several caps (สองทาง สามทาง สี่ทาง) takes the round dome over the joint
+                line = _end_line(cap_lines, kind, pt)
+                g_ = (cap_end(pt, line, 0.13 * 1.07, tcolor, name, up) if line is not None
+                      else cap_dome(pt, 0.15, tcolor, name, up, kind))
+                add(g_, "cap")
+    if _part == "frame":
+        return out, count
+    lines = full
     if s.get("gutters", True) and lines["eave"]:
         for g, kind in gutter_members(data, lines, s):
             add(g, kind)
     if s.get("soffit", True):
         for g in soffit_members(data, lines, s):
             add(g, ((g.ext or {}).get(EXT_KEY) or {}).get("kind", "soffit"))
-    seen_cols = []
-    for inf in gable_infill(data, lines):
-        add(infill_member(inf), "infill")
-        # tie columns (เสาเอ็น) at the ends of each panel, up to the rafters
-        t = wall_spec(s, True)["t"]
-        for (a, zt), (px, py) in ((inf["prof"][0], inf["p0"]), (inf["prof"][-1], inf["p1"])):
-            if zt - inf["z0"] < 0.3 or any(math.hypot(px - q[0], py - q[1]) < 0.05
-                                           for q in seen_cols):
-                continue
-            seen_cols.append((px, py))
-            add(_member("roof", "band", "เสาเอ็นผนังหน้าจั่ว", "rect",
-                        dict(b=_mm(t), h=_mm(t)),
-                        [(px, py, inf["z0"]), (px, py, zt - 0.02)], ifc="IfcColumn",
-                        info=[("ชนิด", "เสาเอ็น ค.ส.ล. ผนังหน้าจั่ว/ใต้หลังคา")]), "band")
+    clads = gable_cladding(lines, s) if s.get("gable_clad", True) else []
+    for cl in clads:
+        for g_ in cladding_members(cl):
+            add(g_, ((g_.ext or {}).get(EXT_KEY) or {}).get("kind", "gable_board"))
+    for inf in ([] if clads else gable_infill(data, lines)):
+        add(infill_member(inf, siding=bool(s.get("siding")), s=s), "infill")
+    for st_ in ([] if clads else gable_studs(data, lines)):
+        # เสาเอ็นเหล็กกล่อง (owner, 30 Nov): a square steel tube welded on the column-head plate,
+        # up to the rafters — its size checked in the calculation (wind on the gable wall)
+        a_ = st_["a"]
+        add(_member("roof", "band", "เสาเอ็นเหล็กกล่อง", "box",
+                    dict(H=a_ * 1000, B=a_ * 1000, t=st_["t"] * 1000),
+                    [(st_["x"], st_["y"], st_["z0"]), (st_["x"], st_["y"], st_["zt"])], ifc="IfcColumn",
+                    name=f"เสาเอ็นผนังหน้าจั่ว {st_['name']} สูง {st_['zt'] - st_['z0']:.2f} ม.",
+                    info=[("ชนิด", f"เสาเอ็นเหล็กกล่อง {st_['name']} เชื่อมติดเพลทหัวเสา ทาสีกันสนิม"),
+                          ("น้ำหนัก", f"{st_['kg_m']:.2f} กก./ม.")]), "band")
     return out, count
 
 
@@ -3523,6 +6639,67 @@ def high_eaves(lines):
     return out
 
 
+GUTTER_SPAN = 12.0                     # one downspout drains up to ~12 m of gutter
+
+
+def _downspout_picks(runs, ends, joined) -> dict:
+    """{run index: [t along the run]} — the downspouts of every chain of joined gutters: one per
+    ``GUTTER_SPAN`` m of the chain, at its free ends first, then at its corners spread evenly
+    (on a column, out of the way), never two at one corner."""
+    n_ = len(runs)
+    Ls = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b, _n in runs]
+    seen, chains = set(), []
+    for i0 in range(n_):
+        if i0 in seen:
+            continue
+        stack, comp = [i0], []
+        while stack:
+            i = stack.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            comp.append(i)
+            a, b, _n = runs[i]
+            for p_ in (a, b):
+                for j, _e in ends.get((round(p_[0], 2), round(p_[1], 2)), []):
+                    if j not in seen:
+                        stack.append(j)
+        chains.append(comp)
+    out: dict = {}
+    for comp in chains:
+        total = sum(Ls[i] for i in comp)
+        k = max(1, int(math.ceil(total / GUTTER_SPAN - 1e-9)))
+        free = [(i, e) for i in comp for e in (0, 1) if (i, e) not in joined]
+        corners = [(i, 0) for i in comp if (i, 0) in joined]          # each corner once (a run's start)
+        cand = free + corners
+        chosen = []
+        if free:
+            chosen += free[:min(k, len(free))]
+        rest = k - len(chosen)
+        if rest > 0 and corners:
+            step = max(len(corners) // rest, 1)
+            for c in corners[::step]:
+                if len(chosen) >= k:
+                    break
+                if c not in chosen:
+                    chosen.append(c)
+        if not chosen and cand:
+            chosen = cand[:1]
+        for i, e in chosen:
+            out.setdefault(i, []).append(0.15 if e == 0 else Ls[i] - 0.15)
+    return out
+
+
+def downspout_count(runs) -> int:
+    """How many downspouts the gutters drain through (the same picks the 3-D places)."""
+    ends = {}
+    for i_, (a, b, _n) in enumerate(runs):
+        ends.setdefault((round(a[0], 2), round(a[1], 2)), []).append((i_, 0))
+        ends.setdefault((round(b[0], 2), round(b[1], 2)), []).append((i_, 1))
+    joined = {(i_, e_) for lst in ends.values() if len(lst) >= 2 for i_, e_ in lst}
+    return sum(len(v) for v in _downspout_picks(runs, ends, joined).values())
+
+
 def gutter_members(data, lines, s):
     """รางน้ำชายคา and ท่อลงน้ำ (งวงช้าง): a gutter hung on the fascia
     along every eave, and a downspout from each end of a run (and every
@@ -3541,21 +6718,35 @@ def gutter_members(data, lines, s):
     gutters = []
     total = 0.0
     spouts = []
-    for a, b, n in runs:
+    # the owner (30 Nov): «รางรับน้ำฝนให้เชื่อมติดต่อกัน เพื่อลดตัวระบายน้ำ» — runs meeting at a
+    # corner are one gutter (they overlap round the corner, no end caps there) and a whole chain
+    # drains through one downspout per GUTTER_SPAN m, at its corners / ends
+    def _key(p_):
+        return (round(p_[0], 2), round(p_[1], 2))
+    ends = {}
+    for i_, (a, b, _n) in enumerate(runs):
+        ends.setdefault(_key(a), []).append((i_, 0))
+        ends.setdefault(_key(b), []).append((i_, 1))
+    joined = {(i_, e_) for lst in ends.values() if len(lst) >= 2 for i_, e_ in lst}
+    picks = _downspout_picks(runs, ends, joined)
+    for ri, (a, b, n) in enumerate(runs):
         L = math.hypot(b[0] - a[0], b[1] - a[1])
         total += L
         u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L)
         g = _Boxes((a[0], a[1]), u, 0.0)
         sg = 1.0 if (-u[1] * n[0] + u[0] * n[1]) > 0 else -1.0     # n on the left?
         ze = a[2] - 0.02
+        j0, j1 = (ri, 0) in joined, (ri, 1) in joined
+        s0, s1 = (-0.17 if j0 else 0.0), (L + 0.17 if j1 else L)     # round the corner, overlapping
         d0, d1 = sorted((sg * 0.02, sg * 0.17))
-        g.box(0.0, L, d0, d1, ze - 0.15, ze - 0.14, white)              # bottom
+        g.box(s0, s1, d0, d1, ze - 0.15, ze - 0.14, white)              # bottom
         e0, e1 = sorted((sg * 0.02, sg * 0.028))
-        g.box(0.0, L, e0, e1, ze - 0.15, ze - 0.02, white)              # back
+        g.box(0.0, L, e0, e1, ze - 0.15, ze - 0.02, white)              # back (on the fascia)
         f0, f1 = sorted((sg * 0.162, sg * 0.17))
-        g.box(0.0, L, f0, f1, ze - 0.15, ze - 0.04, white)              # lip
-        for s_ in (0.0, L - 0.006):
-            g.box(s_, s_ + 0.006, d0, d1, ze - 0.15, ze - 0.04, white)  # ends
+        g.box(s0, s1, f0, f1, ze - 0.15, ze - 0.04, white)              # lip
+        for s_, jn in ((s0, j0), (s1 - 0.006, j1)):
+            if not jn:
+                g.box(s_, s_ + 0.006, d0, d1, ze - 0.15, ze - 0.04, white)  # an end cap: only a free end
         gg = g.group(f"รางน้ำชายคา · ยาว {L:.2f} ม.", "roof", "eave_gutter", "รางน้ำชายคา",
                      "IfcPipeSegment")
         if gg is not None:
@@ -3564,9 +6755,7 @@ def gutter_members(data, lines, s):
                 ["ความยาว", f"{L:.2f} ม."], ["ลาด", "ลาดลงท่อลงน้ำ 1:200"],
                 ["รายการ BOQ", "หมวด 7 งานหลังคา"]]
             gutters.append(gg)
-        k = max(1, int(math.ceil(L / 10.0)))
-        cand = [0.15] + [L * i / k for i in range(1, k)] + [L - 0.15]
-        for t_ in cand:
+        for t_ in picks.get(ri, []):
             px, py = a[0] + u[0] * t_ + n[0] * 0.095, a[1] + u[1] * t_ + n[1] * 0.095
             inward = [(-n[0], -n[1])]
             if t_ < 0.2:
@@ -3614,6 +6803,75 @@ def sys_modules_B():
     return _sys.modules[__name__]
 
 
+#: เสาเอ็นเหล็กกล่อง (owner, 30 Nov): 8" where the column is at least 20 cm wide, else 6" — never
+#: wider than the column's concrete section
+STUD_SPACING = 2.50                     # the most between two studs along a gable panel
+STUD_TUBES = ((0.20, 0.0045, '□ 200×200×4.5 มม. (8")'), (0.15, 0.0032, '□ 150×150×3.2 มม. (6")'),
+              (0.10, 0.0032, '□ 100×100×3.2 มม. (4")'))
+
+
+def gable_studs(data, lines=None) -> list:
+    """The tie columns of the gable / under-roof walls: [{"x", "y", "z0", "zt", "a", "t", "name",
+    "kg_m", "trib" (m of wall each carries)}] — at the ends of every infill panel, on the column."""
+    s = settings_of(data)
+    E = elements(data)
+    cb = float(E["lib"].get("C1", {}).get("b", 0.20))
+    fits = [x for x in STUD_TUBES if x[0] <= cb + 1e-9] or [STUD_TUBES[-1]]
+    out, seen = [], []
+    def z_at(prof, u):
+        for (u0, z0_), (u1, z1_) in zip(prof, prof[1:]):
+            if u0 - 1e-9 <= u <= u1 + 1e-9:
+                return z0_ + (z1_ - z0_) * ((u - u0) / (u1 - u0) if u1 - u0 > 1e-9 else 0.0)
+        return prof[-1][1]
+    for inf in gable_infill(data, lines):
+        Lp = math.dist(inf["p0"], inf["p1"])
+        ux, uy = ((inf["p1"][0] - inf["p0"][0]) / Lp, (inf["p1"][1] - inf["p0"][1]) / Lp) if Lp > 1e-9 else (1, 0)
+        k_ = max(int(math.ceil(Lp / STUD_SPACING - 1e-9)), 1)
+        pts = [((inf["prof"][0][1]), inf["p0"]), (inf["prof"][-1][1], inf["p1"])]
+        for i_ in range(1, k_):                       # a panel wider than 2.50 m: studs between, too
+            u_ = Lp * i_ / k_
+            pts.append((z_at(inf["prof"], u_), (inf["p0"][0] + ux * u_, inf["p0"][1] + uy * u_)))
+        for zt, (px, py) in pts:
+            if zt - inf["z0"] < 0.3:
+                continue
+            hit = next((q for q in out if math.hypot(px - q["x"], py - q["y"]) < 0.05), None)
+            if hit is not None:
+                hit["trib"] += Lp / 2
+                continue
+            # 6" as a rule; 8" for a stud over 3 m where the column is wide enough
+            a_, t_, nm = fits[0] if (zt - inf["z0"] > 3.0 and len(fits) > 1) else (fits[1] if len(fits) > 1 else fits[0])
+            kg_m = (4 * a_ * t_ - 4 * t_ * t_) * 7850.0
+            out.append({"x": px, "y": py, "z0": inf["z0"] + HEAD_PLATE["t"], "zt": zt - 0.02, "a": a_, "t": t_,
+                        "name": nm, "kg_m": kg_m, "trib": Lp / k_})
+    return out
+
+
+def _level_edge_along(skins, p0, p1, near=0.35, overlap=0.30) -> bool:
+    """A level edge of a roof facet runs along the wall p0–p1 (within ``near`` of its line, over at least
+    ``overlap`` of its length)."""
+    L = math.dist(p0, p1)
+    if L < 1e-9:
+        return False
+    ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
+    for poly in skins:
+        n = len(poly)
+        for i in range(n):
+            a, b = poly[i], poly[(i + 1) % n]
+            if abs(a[2] - b[2]) > 0.02:
+                continue
+            ex, ey = b[0] - a[0], b[1] - a[1]
+            el = math.hypot(ex, ey)
+            if el < overlap or abs(ex * uy - ey * ux) > 0.02 * el:
+                continue                              # not parallel to the wall
+            if abs((a[0] - p0[0]) * uy - (a[1] - p0[1]) * ux) > near:
+                continue                              # too far from the wall's line
+            ta = (a[0] - p0[0]) * ux + (a[1] - p0[1]) * uy
+            tb = (b[0] - p0[0]) * ux + (b[1] - p0[1]) * uy
+            if min(max(ta, tb), L) - max(min(ta, tb), 0.0) >= min(overlap, L * 0.5):
+                return True
+    return False
+
+
 def gable_infill(data, lines=None) -> list:
     """The brick walls between the top ring beam and the roof where the
     roof rises over an outside wall — a gable end (หน้าจั่ว), the high
@@ -3625,20 +6883,51 @@ def gable_infill(data, lines=None) -> list:
         return []
     E = elements(data)
     s = E["settings"]
-    if not s.get("walls", True) or not E["n"]:
-        return []
+    if not s.get("walls", True) or not E["n"] or roof_raise(s) > 0:
+        return []                                     # over a roof slab the space under the roof is open
     k = E["n"] - 1
     z0 = E["n"] * E["H"]
     cosp = math.cos(math.radians(float(s["pitch"]))) or 1.0
     under = _dim(s["rafter"]) / cosp + 0.01
     sp = wall_spec(s, True)
     out = []
+    z_top = z0
+
+    def upper_over(f, mx, my):
+        """A room of the floor above stands over this point (its wall goes on up: no roof here)."""
+        if f + 1 >= E["n"]:
+            return False
+        return any(float(r["x"]) - 1e-6 <= mx <= float(r["x"]) + float(r["w"]) + 1e-6 and
+                   float(r["y"]) - 1e-6 <= my <= float(r["y"]) + float(r["d"]) + 1e-6
+                   for r in E["floors"][f + 1]["rooms"])
+    canopied = []
+    if int(s.get("minimal") or 0) == 4 and E["floors"]:
+        from core import wanic_minimal as MN
+        canopied = [r for r in E["floors"][0]["rooms"] if MN.is_canopied(r)] if k == 0 else []
     for wl in E["walls"]:
-        if wl["floor"] != k or wl["L"] < 0.3:
+        if wl["L"] < 0.3:
             continue
+        f_ = wl["floor"]
+        if f_ != k:
+            # a lower part with its own roof (two buildings joined, owner 5 Dec): its outside walls are
+            # closed up to that roof's rafters the same, where no floor stands over them
+            mx_, my_ = (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2
+            if not wl.get("exterior") or upper_over(f_, mx_, my_):
+                continue
+        z0 = (f_ + 1) * E["H"]
         p0, p1, L = wl["p0"], wl["p1"], wl["L"]
         ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
-        if not wl.get("exterior"):
+        sp_ = lines.get("split")
+        on_cut = bool(sp_) and abs(p0[sp_[0]] - sp_[1]) < 1e-4 and abs(p1[sp_[0]] - sp_[1]) < 1e-4
+        if not wl.get("exterior") and not on_cut and canopied:
+            # มินิมอล ชุดที่ 4: the porch / car port under its own canopy — the house wall behind it is an
+            # outside wall up to the roof (owner, 8 Dec: no looking into the roof space over the porch)
+            mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
+            if any(float(r["x"]) - 1e-6 <= mx + sg * uy * 0.1 <= float(r["x"]) + float(r["w"]) + 1e-6 and
+                   float(r["y"]) - 1e-6 <= my - sg * ux * 0.1 <= float(r["y"]) + float(r["d"]) + 1e-6
+                   for r in canopied for sg in (1.0, -1.0)):
+                on_cut = True
+        if not wl.get("exterior") and not on_cut:
             # an inside wall only where two roofs meet at a step (the
             # high side of one shed over the other): close the step
             mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
@@ -3649,6 +6938,17 @@ def gable_infill(data, lines=None) -> list:
             za, zb = 2 * zs[1] - zs[0], 2 * zs[2] - zs[3]
             if abs(za - zb) < 0.15:
                 continue
+            # … and a step has one side well below the roof right over the wall: a wall just off a ridge
+            # (the far points on the other slope) is no step (owner, 17 Dec «ยังมีวัสดุ ที่เกินมา» — a brick
+            # wall and its posts stood in the roof space along the ridge of a hip roof)
+            zc = skin_z(mx, my, lines["skin"])
+            if zc is not None and min(za, zb) > zc - 0.10:
+                continue
+            # … and a step has a level roof edge along the wall (the low roof's high side or the high roof's
+            # eave): where one wing's ridge runs into the other's slope (a T) the roof is one surface, the roof
+            # space one space, and no wall goes up there
+            if not _level_edge_along(lines["skin"], p0, p1):
+                continue
         off = wall_offset(E, wl)
         ox, oy = wl.get("out") or (0.0, 0.0)
         c0 = (p0[0] + ox * off, p0[1] + oy * off)
@@ -3656,7 +6956,10 @@ def gable_infill(data, lines=None) -> list:
         prof = []
         for i in range(n_ + 1):
             a = L * i / n_
-            zz = skin_z(c0[0] + ux * a, c0[1] + uy * a, lines["skin"])
+            # an outside wall under a split roof: the roof right over it (the low one where the high one only
+            # overhangs it — owner, 8 Dec «เส้นที่เกินมา»), never up past the low roof to the high one
+            low_ = f_ != k or (bool(sp_) and not on_cut and bool(wl.get("exterior")))
+            zz = skin_z(c0[0] + ux * a, c0[1] + uy * a, lines["skin"], z0 if low_ else None)
             prof.append((a, (zz - under) if zz is not None else z0))
         if max(zt - z0 for _a, zt in prof) < 0.25:
             continue
@@ -3672,11 +6975,180 @@ def gable_infill(data, lines=None) -> list:
                    for (a, za), (b, zb) in zip(keep, keep[1:]))
         out.append({"p0": c0, "p1": (c0[0] + ux * L, c0[1] + uy * L), "z0": z0,
                     "prof": keep, "t": sp["T"], "area": area, "wall": wl})
+    z0 = z_top
+    if s.get("roof") == "shed":
+        # ผนังให้เต็ม (owner, 2 Dec «เพิ่มเติมผนังให้เต็ม ด้านบน ด้านหน้า ด้านข้าง»): where the outline has no
+        # wall below (a porch, a veranda) the lean-to's high side and sloping sides are closed all the
+        # same, on the ring beam, up to the rafters
+        rooms_k = E["floors"][k]["rooms"]
+        if canopied:
+            rooms_k = [r for r in rooms_k if r not in canopied] or rooms_k
+        walled = [(w_["p0"], w_["p1"]) for w_ in E["walls"] if w_["floor"] == k and w_.get("exterior")]
+
+        def covered(mx, my):
+            for a_, b_ in walled:
+                if abs((b_[0] - a_[0]) * (my - a_[1]) - (b_[1] - a_[1]) * (mx - a_[0])) < 1e-6 and \
+                        min(a_[0], b_[0]) - 1e-6 <= mx <= max(a_[0], b_[0]) + 1e-6 and \
+                        min(a_[1], b_[1]) - 1e-6 <= my <= max(a_[1], b_[1]) + 1e-6:
+                    return True
+            return False
+        for p0, p1 in outline_segments(rooms_k):
+            L = math.dist(p0, p1)
+            if L < 0.3 or covered((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2):
+                continue
+            ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
+            n_ = max(int(L / 0.05), 2)
+            prof = []
+            for i in range(n_ + 1):
+                a = L * i / n_
+                zz = skin_z(p0[0] + ux * a, p0[1] + uy * a, lines["skin"])
+                prof.append((a, (zz - under) if zz is not None else z0))
+            if max(zt - z0 for _a, zt in prof) < 0.25:
+                continue
+            keep = [prof[0]]
+            for i in range(1, len(prof) - 1):
+                (a0, z_0), (a1, z_1), (a2, z_2) = keep[-1], prof[i], prof[i + 1]
+                if abs((z_1 - z_0) * (a2 - a0) - (z_2 - z_0) * (a1 - a0)) > 1e-4:
+                    keep.append(prof[i])
+            keep.append(prof[-1])
+            keep = [(a, max(zt, z0)) for a, zt in keep]
+            area = sum((b - a) * ((za - z0) + (zb - z0)) / 2 for (a, za), (b, zb) in zip(keep, keep[1:]))
+            out.append({"p0": p0, "p1": p1, "z0": z0, "prof": keep, "t": sp["T"], "area": area,
+                        "wall": None, "open_side": True})
+    # the same wall found twice (behind a porch and on a step): once only — no doubled faces
+    seen, uniq = set(), []
+    for inf in out:
+        key = (tuple(sorted((tuple(round(v, 4) for v in inf["p0"]), tuple(round(v, 4) for v in inf["p1"])))),
+               round(inf["z0"], 4))
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(inf)
+    return uniq
+
+
+#: the gable board and its frame (owner, 2 Dec «แผ่นวัสดุกันน้ำมาปิดพร้อมโครง»)
+CLAD_BOARD = "แผ่นไฟเบอร์ซีเมนต์ (สมาร์ทบอร์ด) หนา 10 มม. ทาสีกันน้ำ"
+CLAD_T = 0.010
+CLAD_FRAME = (0.025, 0.050, 0.0012)          # เหล็กกล่อง 1"×2" × 1.2 มม.
+CLAD_SP = 0.60
+
+
+def gable_cladding(lines, s) -> list:
+    """Each gable end of the roof closed with a board just inside its barge boards: [{"p0", "p1" (the base,
+    the foot of each rake), "zb", "apex" (along, z), "in" (unit, into the building), "area", "studs":
+    [((x, y, z0), (x, y, z1))], "runner": ((x, y, z), (x, y, z))}] — the board's top under the rafters."""
+    if not lines or not lines.get("barge"):
+        return []
+    cos_ = math.cos(math.radians(float(s["pitch"]))) or 1.0
+    under = _dim(s["rafter"]) / cos_ + 0.01
+    rects_ = lines.get("rects") or []
+    cx_ = (min(r[0] for r in rects_) + max(r[2] for r in rects_)) / 2 if rects_ else 0.0
+    cy_ = (min(r[1] for r in rects_) + max(r[3] for r in rects_)) / 2 if rects_ else 0.0
+    bars = [p_ for p_ in lines["barge"] if len(p_) >= 2]
+    used, out = set(), []
+    for i, a_ in enumerate(bars):
+        if i in used:
+            continue
+        top_a = max(a_, key=lambda q: q[2])
+        for j in range(i + 1, len(bars)):
+            if j in used:
+                continue
+            b_ = bars[j]
+            top_b = max(b_, key=lambda q: q[2])
+            if math.dist(top_a, top_b) > 0.02:
+                continue
+            fa, fb = min(a_, key=lambda q: q[2]), min(b_, key=lambda q: q[2])
+            # a rake cut short where it runs into another roof (an L / T, จั่วซ้อน) still closes its gable
+            # (owner, 2 Dec «ให้มีแผ่นกันน้ำปิดด้วยพร้อมโครงยึด ทั้งด้านหน้าและหลัง»): carried on down its
+            # own line to the lower foot's height, the board fills the whole triangle
+            if abs(fa[2] - fb[2]) > 0.05:
+                lo_, hi_ = (fa, fb) if fa[2] < fb[2] else (fb, fa)
+                top_ = top_a
+                dz = top_[2] - hi_[2]
+                if dz < 0.05:
+                    continue
+                t_ = (top_[2] - lo_[2]) / dz
+                ext = (top_[0] + (hi_[0] - top_[0]) * t_, top_[1] + (hi_[1] - top_[1]) * t_, lo_[2])
+                if hi_ is fa:
+                    fa = ext
+                else:
+                    fb = ext
+            used |= {i, j}
+            L = math.dist(fa[:2], fb[:2])
+            if L < 0.5:
+                break
+            ux, uy = (fb[0] - fa[0]) / L, (fb[1] - fa[1]) / L
+            nx, ny = -uy, ux
+            if (cx_ - fa[0]) * nx + (cy_ - fa[1]) * ny < 0:
+                nx, ny = -nx, -ny
+            inset = 0.03                                      # behind the barge board
+            p0 = (fa[0] + nx * inset, fa[1] + ny * inset)
+            p1 = (fb[0] + nx * inset, fb[1] + ny * inset)
+            zb = fa[2] - under
+            a_ap = ((top_a[0] - fa[0]) * ux + (top_a[1] - fa[1]) * uy)
+            zt = top_a[2] - under
+            if zt - zb < 0.3:
+                break
+            studs = []
+            n_ = max(int(L / CLAD_SP), 1)
+            fw = CLAD_FRAME[1] + 0.004                  # the tube's depth lies across the board: wholly behind it
+            for k in range(1, n_):
+                t = L * k / n_
+                ztop = zb + (zt - zb) * (t / a_ap if t <= a_ap else (L - t) / (L - a_ap))
+                if ztop - zb > 0.15:
+                    x_, y_ = p0[0] + ux * t + nx * (CLAD_T / 2 + fw / 2), p0[1] + uy * t + ny * (CLAD_T / 2 + fw / 2)
+                    studs.append(((x_, y_, zb + 0.05), (x_, y_, ztop - 0.02)))
+            rx0 = (p0[0] + nx * (CLAD_T / 2 + fw / 2), p0[1] + ny * (CLAD_T / 2 + fw / 2))
+            runner = ((rx0[0], rx0[1], zb), (rx0[0] + ux * L, rx0[1] + uy * L, zb))
+            out.append({"p0": p0, "p1": p1, "zb": zb, "apex": (a_ap, zt), "in": (nx, ny), "L": L,
+                        "area": L * (zt - zb) / 2, "studs": studs, "runner": runner})
+            break
     return out
 
 
-def infill_member(inf):
-    """One gable/shed infill wall as a closed prism, tagged a wall."""
+def cladding_members(cl) -> list:
+    """The board (a thin prism of the triangle) and its frame of 1"×2" steel tubes."""
+    p0, p1, apex = cl["p0"], cl["p1"], cl["apex"]
+    ux, uy = (p1[0] - p0[0]) / cl["L"], (p1[1] - p0[1]) / cl["L"]
+    if -uy * cl["in"][0] + ux * cl["in"][1] > 0:            # the board's front face looks out (as a wall's)
+        p0, p1, apex = p1, p0, (cl["L"] - apex[0], apex[1])
+    inf = {"p0": p0, "p1": p1, "z0": cl["zb"],
+           "prof": [(0.0, cl["zb"]), apex, (cl["L"], cl["zb"])], "t": CLAD_T, "area": cl["area"]}
+    g = infill_member(inf)
+    g.name = "แผ่นปิดหน้าจั่ว"
+    g.ifc = {"class": "IfcPlate", "name": "แผ่นปิดหน้าจั่ว"}
+    g.material = {"color": (0.90, 0.88, 0.82), "mat": "แผ่นไฟเบอร์ซีเมนต์"}
+    g = _tag(g, "roof", "gable_board", "แผ่นปิดหน้าจั่ว",
+             [("ชนิด", CLAD_BOARD), ("พื้นที่", f"{cl['area']:.2f} ตร.ม."),
+              ("โครง", 'เหล็กกล่อง 1"×2" × 1.2 มม. @0.60 ม. ทาสีกันสนิม'),
+              ("รายการ BOQ", "หมวด 7 งานหลังคา")])
+    out = [g]
+    fw, fh, ft = CLAD_FRAME
+    for a_, b_ in cl["studs"] + [cl["runner"]]:
+        m = _member("roof", "gable_frame", "โครงปิดหน้าจั่ว", "box", dict(H=fh * 1000, B=fw * 1000, t=ft * 1000),
+                    [a_, b_], ifc="IfcMember", name="โครงเหล็กกล่องปิดหน้าจั่ว 1\"×2\"",
+                    info=[("ชนิด", 'เหล็กกล่อง 1"×2" × 1.2 มม. ทาสีกันสนิม')])
+        if m is not None:
+            out.append(m)
+    return out
+
+
+def cladding_quantities(data) -> dict:
+    """{"area" board m², "frame_m", "frame_kg"} — what the 3-D builds, for the BOQ."""
+    s = settings_of(data)
+    if not s.get("gable_clad", True):
+        return {"area": 0.0, "frame_m": 0.0, "frame_kg": 0.0}
+    cl = gable_cladding(roof_lines(data), s)
+    fw, fh, ft = CLAD_FRAME
+    m = sum(math.dist(a_, b_) for c in cl for a_, b_ in c["studs"] + [c["runner"]])
+    kg_m = (2 * (fw + fh) * ft - 4 * ft * ft) * 7850
+    return {"area": sum(c["area"] for c in cl), "frame_m": m, "frame_kg": m * kg_m}
+
+
+def infill_member(inf, siding=False, s=None):
+    """One gable/shed infill wall as a closed prism, tagged a wall (``siding``: clad in wood-look boards,
+    มินิมอล ชุดที่ 4)."""
     from PySide6.QtGui import QVector3D
 
     from core.group import Group
@@ -3686,6 +7158,8 @@ def infill_member(inf):
     ux, uy = (x1 - x0) / L, (y1 - y0) / L
     nx, ny = -uy, ux
     t = inf["t"] / 2
+    if siding:                       # the boards on their battens cover the steel tie columns (owner, 8 Dec)
+        t = max(t, 0.085)
     z0 = inf["z0"]
     prof = [(a, z0) for a in (inf["prof"][-1][0], inf["prof"][0][0])]
     outline = [(a, z) for a, z in inf["prof"] if True]
@@ -3705,9 +7179,10 @@ def infill_member(inf):
     for i in range(m):
         j = (i + 1) % m
         mesh.add_face([front[i], front[j], back[j], back[i]])
-    g = Group(mesh, name="ผนังก่ออิฐปิดหน้าจั่ว/ใต้หลังคา")
+    g = Group(mesh, name="ผนังก่ออิฐปิดหน้าจั่ว/ใต้หลังคา" + (" กรุไม้ฝาลายไม้" if siding else ""))
     g.ifc = {"class": "IfcWall", "name": "ผนังก่ออิฐปิดหน้าจั่ว"}
-    g.material = {"color": (0.93, 0.91, 0.86), "mat": "ผนังฉาบปูนทาสี"}
+    g.material = (band_paint(s or {}) if siding else
+                  {"color": (0.93, 0.91, 0.86), "mat": "ผนังฉาบปูนทาสี"})
     return _tag(g, "roof", "infill", "ผนังปิดหน้าจั่ว",
                 [("ชนิด", "ผนังก่ออิฐฉาบปูนปิดหน้าจั่ว / ใต้หลังคา (ก่อจากคานบนถึงใต้จันทัน)"),
                  ("พื้นที่", f"{inf['area']:.2f} ตร.ม."),
@@ -3735,6 +7210,66 @@ def _wave(kind, period, amp, u):
     if kind == "s":                                 # Spanish S: pan + roll
         f += 0.18 * math.sin(4 * math.pi * t)
     return amp * f
+
+
+def _convex_pieces(poly) -> list:
+    """A CCW 2-D polygon as convex pieces: itself when convex, else its ear-clipped triangles merged
+    back while they stay convex (an L / T roof's plane has a reflex corner at the valley — clipping the
+    tiles by it as if it were convex lost whole triangles of tiles, owner 2 Dec)."""
+    def cross(o, a_, b_):
+        return (a_[0] - o[0]) * (b_[1] - o[1]) - (a_[1] - o[1]) * (b_[0] - o[0])
+
+    def convex(pl):
+        n_ = len(pl)
+        return all(cross(pl[i], pl[(i + 1) % n_], pl[(i + 2) % n_]) >= -1e-9 for i in range(n_))
+    pts = [p for i, p in enumerate(poly) if math.dist(p, poly[i - 1]) > 1e-9]
+    if len(pts) < 3 or convex(pts):
+        return [pts]
+    idx = list(range(len(pts)))
+    tris = []
+    guard = 0
+    while len(idx) > 3 and guard < 10 * len(pts):
+        guard += 1
+        m = len(idx)
+        for j in range(m):
+            i0, i1, i2 = idx[j - 1], idx[j], idx[(j + 1) % m]
+            a_, b_, c_ = pts[i0], pts[i1], pts[i2]
+            if cross(a_, b_, c_) <= 1e-12:
+                continue
+            if any(cross(a_, b_, pts[q]) >= -1e-12 and cross(b_, c_, pts[q]) >= -1e-12
+                   and cross(c_, a_, pts[q]) >= -1e-12 for q in idx if q not in (i0, i1, i2)):
+                continue
+            tris.append([i0, i1, i2])
+            idx.pop(j)
+            break
+        else:
+            break
+    if len(idx) == 3:
+        tris.append(list(idx))
+    # merge neighbours sharing an edge while the union stays convex (fewer seams in the tiles)
+    pieces = [list(t) for t in tris]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(pieces)):
+            for j in range(i + 1, len(pieces)):
+                A, Bq = pieces[i], pieces[j]
+                for k in range(len(A)):
+                    u_, v_ = A[k], A[(k + 1) % len(A)]
+                    if any(Bq[t] == v_ and Bq[(t + 1) % len(Bq)] == u_ for t in range(len(Bq))):
+                        t = next(t for t in range(len(Bq)) if Bq[t] == v_)
+                        rest = [Bq[(t + 2 + r) % len(Bq)] for r in range(len(Bq) - 2)]
+                        U = A[:k + 1] + rest + A[k + 1:]
+                        if convex([pts[q] for q in U]):
+                            pieces[i] = U
+                            pieces.pop(j)
+                            merged = True
+                        break
+                if merged:
+                    break
+            if merged:
+                break
+    return [[pts[q] for q in pc] for pc in pieces]
 
 
 def _clip2(cell, poly):
@@ -3810,6 +7345,8 @@ def roof_tiles(lines, s, lift):
             u, v = -u, -v
         ref = a3[0]
         uu0 = QVector3D.dotProduct(ref, u)
+        # this plane's own slope (a ปีกนก is gentler than the main roof): its rise ÷ its length
+        sin_p = math.sqrt(max(1.0 - nrm.z() ** 2, 0.0)) or 1.0
         vr0 = (ref.z() - eave_z) / sin_p
 
         def to2(p):
@@ -3845,12 +7382,17 @@ def roof_tiles(lines, s, lift):
             return o
         c0 = int(math.floor(umin / cw))
         c1 = int(math.ceil(umax / cw))
+        pieces = _convex_pieces(p2)
+        cells = []
         for va, vb, k in rows:
             for c in range(c0, c1):
                 ua, ub = c * cw, (c + 1) * cw
-                cell = _clip2([(ua, va), (ub, va), (ub, vb), (ua, vb)], p2)
-                if len(cell) < 3:
-                    continue
+                for pc in pieces:
+                    cell = _clip2([(ua, va), (ub, va), (ub, vb), (ua, vb)], pc)
+                    if len(cell) >= 3:
+                        cells.append((va, vb, k, cell))
+        for va, vb, k, cell in cells:
+            if True:
                 f = mesh.add_face([to3(x, y, off(x, y, k)) for x, y in cell])
                 if f is not None:
                     f.attrs.update(attrs)
@@ -3918,12 +7460,24 @@ def cap_barrel(path, radius, color, name, lift):
     return _tag(g, "roof", "cap", name)
 
 
-def _barrel(mesh, a, b, side, up, r0, r1, attrs, n=8, close=(True, True)):
-    """A half-round from ``a`` (radius r0) to ``b`` (r1) into ``mesh``."""
-    def ring(c, r):
-        return [c + side * (r * math.cos(math.pi * k / n)) +
-                up * (r * 0.75 * math.sin(math.pi * k / n)) for k in range(n + 1)]
-    ra, rb = ring(a, r0), ring(b, r1)
+def _barrel(mesh, a, b, side, up, r0, r1, attrs, n=8, close=(True, True), cut=(None, None)):
+    """A half-round from ``a`` (radius r0) to ``b`` (r1) into ``mesh``; ``cut`` (point, normal) planes
+    the ring at ``a`` / ``b`` is slid onto along the barrel's axis (a mitre)."""
+    from PySide6.QtGui import QVector3D
+    ax_ = b - a
+    ax_ = ax_.normalized() if ax_.length() > 1e-9 else ax_
+
+    def ring(c, r, pl):
+        pts = [c + side * (r * math.cos(math.pi * k / n)) +
+               up * (r * 0.75 * math.sin(math.pi * k / n)) for k in range(n + 1)]
+        if pl is None:
+            return pts
+        p0, nn = pl
+        den = QVector3D.dotProduct(ax_, nn)
+        if abs(den) < 1e-6:
+            return pts
+        return [v + ax_ * (QVector3D.dotProduct(p0 - v, nn) / den) for v in pts]
+    ra, rb = ring(a, r0, cut[0]), ring(b, r1, cut[1])
     for k in range(n):
         f = mesh.add_face([ra[k], rb[k], rb[k + 1], ra[k + 1]])
         if f is not None:
@@ -3953,10 +7507,12 @@ def _frame_of(path):
     return a, b, t, side, up
 
 
-def cap_pieces(path, radius, color, name, lift, piece=0.33):
+def cap_pieces(path, radius, color, name, lift, piece=0.33, mitres=()):
     """Ridge / hip / verge caps laid piece by piece: each piece
     ``piece`` m long (the maker's effective length), its lower end a
-    little wider where it laps over the piece below."""
+    little wider where it laps over the piece below. ``mitres``: (point,
+    normal) planes — the end of the cap at that point is cut on the plane,
+    so two caps meeting there close on one clean joint."""
     from core.group import Group
     from core.mesh import Mesh
     fr = _frame_of(path)
@@ -3966,16 +7522,27 @@ def cap_pieces(path, radius, color, name, lift, piece=0.33):
     if b.z() > a.z() + 1e-6:                     # lay from the low end up
         a, b, t, side = b, a, -t, -side
         up = up if up.z() >= 0 else -up
+    a0_, b0_ = a, b
     a, b = a + up * lift, b + up * lift
     L = (b - a).length()
     n = max(1, int(math.ceil(L / max(piece, 0.05) - 1e-9)))
     mesh = Mesh()
     attrs = {"color": tuple(color)}
+    from PySide6.QtGui import QVector3D
+    cut_a = cut_b = None
+    for pt, nrm in mitres or ():
+        P = QVector3D(*pt)
+        N = QVector3D(*nrm)
+        if (P - a0_).length() < 0.05:
+            cut_a = (P + up * lift, N)
+        elif (P - b0_).length() < 0.05:
+            cut_b = (P + up * lift, N)
     for k in range(n):
         p0 = a + (b - a) * (k / n)
         p1 = a + (b - a) * ((k + 1) / n)
         # the lap: the low (downhill) end of a piece is the wider one
-        _barrel(mesh, p1, p0, side, up, radius, radius * 1.07, attrs)
+        _barrel(mesh, p1, p0, side, up, radius, radius * 1.07, attrs,
+                cut=(cut_b if k == n - 1 else None, cut_a if k == 0 else None))
     if not mesh.faces:
         return None
     g = Group(mesh, name=f"{name} · {n} แผ่น ยาว {L:.2f} ม.")
@@ -3987,6 +7554,52 @@ def cap_pieces(path, radius, color, name, lift, piece=0.33):
 
 
 cap_barrel = cap_pieces            # the older name, used by older callers
+
+
+def cap_mitres(lines, tol=0.05) -> list:
+    """(point, normal) of the mitre where a มะนิลา verge's foot lands on its hip's top (owner, 3 Dec
+    «จัดรูปให้เข้าเหลี่ยมสวยงามทุกจุด»): the plane halving the angle between the two caps, each cut on it."""
+    out = []
+    for a, b in lines.get("barge", []):
+        lo, hi = (a, b) if a[2] <= b[2] else (b, a)
+        for c, d in lines.get("hip", []):
+            hlo, hhi = (c, d) if c[2] <= d[2] else (d, c)
+            if math.dist(lo, hhi) > tol:
+                continue
+            u1 = [hlo[k] - hhi[k] for k in range(3)]        # along the hip, away from the joint
+            u2 = [hi[k] - lo[k] for k in range(3)]          # along the verge, away from the joint
+            n1, n2 = math.sqrt(sum(v * v for v in u1)), math.sqrt(sum(v * v for v in u2))
+            if n1 < 1e-9 or n2 < 1e-9:
+                continue
+            nn = [u1[k] / n1 - u2[k] / n2 for k in range(3)]
+            m = math.sqrt(sum(v * v for v in nn))
+            if m < 1e-9:
+                continue
+            out.append((tuple(lo), tuple(v / m for v in nn)))
+    return out
+
+
+def verge_mitres(lines, tol=0.05) -> list:
+    """(point, normal) where two verge caps meet at a gable's apex: each cut on the plumb plane between
+    them, so they close on one joint under the ridge's end piece and no barrel end sticks out past it."""
+    out, tops = [], []
+    for a, b in lines.get("barge", []):
+        lo, hi = (a, b) if a[2] <= b[2] else (b, a)
+        tops.append((hi, lo))
+    for i, (h1, l1) in enumerate(tops):
+        for h2, l2 in tops[i + 1:]:
+            if math.dist(h1, h2) > tol:
+                continue
+            u1 = [l1[k] - h1[k] for k in range(3)]
+            u2 = [l2[k] - h2[k] for k in range(3)]
+            n1, n2 = math.sqrt(sum(v * v for v in u1)), math.sqrt(sum(v * v for v in u2))
+            if n1 < 1e-9 or n2 < 1e-9:
+                continue
+            nn = [u1[k] / n1 - u2[k] / n2 for k in range(3)]
+            m = math.sqrt(sum(v * v for v in nn))
+            if m > 1e-9:
+                out.append((tuple(h1), tuple(v / m for v in nn)))
+    return out
 
 
 def cap_specials(lines, tol=0.05):
@@ -4003,10 +7616,14 @@ def cap_specials(lines, tol=0.05):
         lo, hi = (a, b) if a[2] <= b[2] else (b, a)
         pts.append((hi, "h"))
         out.append(("hip_end", lo, ACCESSORIES["hip_end"]))
+    hip_tops = [max((a, b), key=lambda q: q[2]) for a, b in lines.get("hip", [])]
     for a, b in lines.get("barge", []):
         lo, hi = (a, b) if a[2] <= b[2] else (b, a)
-        pts.append((hi, "b"))
-        out.append(("verge_end", lo, ACCESSORIES["verge_end"]))
+        pts += [(hi, "b"), (lo, "f")]
+        if not any(math.dist(lo, q) <= tol for q in hip_tops):
+            # a verge foot at the eave is closed (ครอบข้างปิดชาย); on a มะนิลา the verge foot turns onto the
+            # hip — one bend piece there, no end piece lying on the hip (owner, 3 Dec «จัดรูปให้เข้าเหลี่ยม»)
+            out.append(("verge_end", lo, ACCESSORIES["verge_end"]))
     clusters = []
     for p, k in pts:
         for c in clusters:
@@ -4017,10 +7634,61 @@ def cap_specials(lines, tol=0.05):
             clusters.append({"p": p, k: 1})
     from core.wanic_roofclip import junction
     for c in clusters:
-        kind = junction(c.get("r", 0), c.get("h", 0), c.get("b", 0))
+        kind = junction(c.get("r", 0), c.get("h", 0), c.get("b", 0), c.get("f", 0))
         if kind:
             out.append((kind, c["p"], ACCESSORIES[kind]))
     return out
+
+
+_END_SRC = {"verge_end": "barge", "hip_end": "hip", "gable_end": "ridge"}
+
+
+def _end_line(lines, kind, pt, tol=0.05):
+    """The far end of the cap line an end piece of ``kind`` closes at ``pt`` (None for a junction)."""
+    for a, b in lines.get(_END_SRC.get(kind, ""), []):
+        if math.dist(a, pt) <= tol:
+            return b
+        if math.dist(b, pt) <= tol:
+            return a
+    return None
+
+
+def cap_end(pt, far, radius, color, name, lift, n=8, m=4):
+    """The end piece that closes a half-round cap at ``pt`` (the cap runs from ``pt`` to ``far``): the
+    cap's own half-round section swung round to a rounded nose pointing out along the cap — a verge's
+    foot (ครอบข้างปิดชาย), a hip's tail (ครอบโค้งหางมน), a ridge's gable end (ครอบโค้งปิดจั่ว) — sitting
+    on the roof exactly where the cap ends, never across it."""
+    from PySide6.QtGui import QVector3D
+
+    from core.group import Group
+    from core.mesh import Mesh
+    fr = _frame_of([far, pt])                    # t points out, past the end
+    if fr is None:
+        return cap_dome(pt, radius, color, name, lift)
+    _a, _b, t, side, up = fr
+    c = QVector3D(*pt) + up * lift
+    mesh = Mesh()
+    attrs = {"color": tuple(color)}
+    rings = []
+    for i in range(m + 1):
+        ph = (math.pi / 2) * i / m
+        rings.append([c + side * (radius * math.cos(math.pi * k / n))
+                      + up * (radius * 0.75 * math.sin(math.pi * k / n) * math.cos(ph))
+                      + t * (radius * 0.75 * math.sin(math.pi * k / n) * math.sin(ph))
+                      for k in range(n + 1)])
+    for i in range(m):
+        for k in range(n):
+            f = mesh.add_face([rings[i][k], rings[i][k + 1], rings[i + 1][k + 1], rings[i + 1][k]])
+            if f is not None:
+                f.attrs.update(attrs)
+    f = mesh.add_face(list(rings[m]))           # the underside, on the roof
+    if f is not None:
+        f.attrs.update(attrs)
+    g = Group(mesh, name=name)
+    g.ifc = {"class": "IfcCovering", "name": name}
+    return _tag(g, "roof", "cap", name,
+                [("ชนิด", name), ("จำนวน", "1 แผ่น"),
+                 ("รายการ BOQ", "อุปกรณ์ครอบพิเศษ (นับตามจุดต่อ)")])
 
 
 def cap_dome(pt, radius, color, name, lift, kind=""):
@@ -4129,56 +7797,168 @@ def valley_gutter(path, skin, lift, width=0.20):
 # Eave soffit (ฝ้าชายคา) with its frame
 # ---------------------------------------------------------------------------
 
-def soffit_cells(data, lines=None, s=None):
-    """The eave soffit as plan rectangles between the outer face of the
-    roof beams and the fascia, and its level: ``(cells, z)`` with cells
-    ``[(x0, y0, x1, y1)]`` (each long side along the eave), or ``([],
-    None)``. Pure: the BOQ bills the same area the 3D shows."""
+def soffit_parts(data, lines=None, s=None) -> list:
+    """The eave soffit of every roof part (the top floor's roof, and the roof of each lower
+    part with no floor over it — a separate lower building): ``[(cells, z)]``, each its plan
+    rectangles between the outer face of the roof beams of the rooms standing at that height
+    and the fascia, at that part's own eave level (owner, 27 Nov: «ปรับฝ้าภายนอกใหม่»)."""
     s = s or settings_of(data)
     lines = lines if lines is not None else roof_lines(data)
     if not lines or not lines.get("eave"):
-        return [], None
+        return []
     floors, _sk = stacked(data)
-    top = floors[-1]["rooms"]
     lib = library_of(data)
     rb = float(lib.get("RB1", {}).get("b", 0.2)) / 2.0
     ov = float(s["overhang"])
     if ov <= rb + 0.02:
-        return [], None
-    eaves = [(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in lines["rects"]]
-    walls = [(float(rm["x"]) - rb, float(rm["y"]) - rb,
-              float(rm["x"]) + float(rm["w"]) + rb,
-              float(rm["y"]) + float(rm["d"]) + rb) for rm in top]
-    xs = sorted({round(v, 6) for b in eaves + walls for v in (b[0], b[2])})
-    ys = sorted({round(v, 6) for b in eaves + walls for v in (b[1], b[3])})
+        return []
+    out = []
+    split = lines.get("split")
+    parts = []
+    for rooms, nfl in roof_zones(data):
+        rects = [r for r in lines["rects"]
+                 if any(r[0] - 1e-6 <= float(rm["x"]) + float(rm["w"]) / 2 <= r[2] + 1e-6 and
+                        r[1] - 1e-6 <= float(rm["y"]) + float(rm["d"]) / 2 <= r[3] + 1e-6 for rm in rooms)]
+        if split and nfl == max(n_ for _r, n_ in roof_zones(data)):
+            # มินิมอล ชุด 2 (owner, 8 Dec «หลังแยกฝ้าภายนอกตั้งแยกกัน»): each level its own soffit at its own
+            # eave, the two meeting at the cut — no strip sloping from the high eave down to the low one
+            ax, cut = split
+            for side in (0, 1):
+                mine = [r for r in rects if ((r[ax] >= cut - 1e-6) if side else (r[ax + 2] <= cut + 1e-6))]
+                if mine:
+                    parts.append((rooms, nfl, mine, (ax, cut, side)))
+            continue
+        parts.append((rooms, nfl, rects, None))
+    for rooms, nfl, rects, clip in parts:
+        if rects and nfl == max(n_ for _r, n_ in roof_zones(data)) and not clip:
+            rects += [tuple(r) for r in lines.get("front_rects") or []]   # under the จั่วหน้า too
+        if not rects:
+            continue
+        eaves = [(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rects]
+        standing = [rm for f in floors[max(nfl - 1, 0):] for rm in f["rooms"]]
+        from core import wanic_minimal as MN
+        if MN.own_canopy(s):                           # the porch under its own canopy: soffit over its edge too
+            standing = MN.roofed_rooms(standing) or standing
+        if clip:
+            # each level its own rooms; the low level's soffit stops at the step wall, the high
+            # level's runs on under its overhang past the step (over the low roof)
+            ax, cut, side = clip
+            standing = [rm for rm in standing
+                        if any(r[0] - 1e-6 <= float(rm["x"]) + float(rm["w"]) / 2 <= r[2] + 1e-6 and
+                               r[1] - 1e-6 <= float(rm["y"]) + float(rm["d"]) / 2 <= r[3] + 1e-6
+                               for r in rects)]
+            def top_z(rs):
+                return max((skin_z((r_[0] + r_[2]) / 2, (r_[1] + r_[3]) / 2, lines["skin"]) or 0.0
+                            for r_ in rs), default=0.0)
+            others = [r_ for r_ in lines["rects"] if r_ not in rects]
+            # both levels stop at the step (owner, 8 Dec: the slot under the high overhang is closed by
+            # fascia boards — ``step_closures`` — so no soffit hides inside it)
+            if others:
+                full = list(eaves)
+                eaves = [tuple(cut if (k == ax + (0 if side else 2)) else v for k, v in enumerate(e))
+                         for e in eaves]
+                # …but only where the other level is: past its end (the inner corner of an L) this
+                # level's eave runs on out to its fascia (owner, 8 Dec «ฝ้าภายนอกไม่ครบ»)
+                o_ev = [(r_[0] - ov, r_[1] - ov, r_[2] + ov, r_[3] + ov) for r_ in others]
+                for e in full:
+                    lo_, hi_ = (e[ax], cut) if side else (cut, e[ax + 2])
+                    if hi_ - lo_ < 1e-6:
+                        continue
+                    ext_ = list(e)
+                    ext_[ax], ext_[ax + 2] = lo_, hi_
+                    ext_ = tuple(ext_)
+                    # the stretch of this band clear of every other-level eave box
+                    a_ = 1 - ax
+                    cuts_ = sorted({ext_[a_], ext_[a_ + 2]} |
+                                   {v for b_ in o_ev for v in (b_[a_], b_[a_ + 2])
+                                    if ext_[a_] < v < ext_[a_ + 2]})
+                    for u0, u1 in zip(cuts_, cuts_[1:]):
+                        um = (u0 + u1) / 2
+                        if any(b_[a_] - 1e-9 <= um <= b_[a_ + 2] + 1e-9 and
+                               b_[ax] < hi_ - 1e-6 and b_[ax + 2] > lo_ + 1e-6 for b_ in o_ev):
+                            continue
+                        piece = list(ext_)
+                        piece[a_], piece[a_ + 2] = u0, u1
+                        eaves.append(tuple(piece))
+                # the high level's soffit on out over the low roof at the two sides, past the walls, so its
+                # frame is out of sight there (owner, 8 Dec «เส้นที่เกินมา»: no fin board at the step)
+                if s.get("siding") and top_z(rects) > top_z(others) + 0.05:
+                    a_ = 1 - ax
+                    w0 = min(r_[a_] for r_ in others)
+                    w1 = max(r_[a_ + 2] for r_ in others)
+                    for e in full:
+                        lo_, hi_ = (cut, e[ax + 2]) if not side else (e[ax], cut)
+                        if hi_ - lo_ < 1e-6:
+                            continue
+                        for u0, u1 in ((e[a_], min(w0, e[a_ + 2])), (max(w1, e[a_]), e[a_ + 2])):
+                            if u1 - u0 > 0.05:
+                                piece = list(e)
+                                piece[ax], piece[ax + 2] = lo_, hi_
+                                piece[a_], piece[a_ + 2] = u0, u1
+                                eaves.append(tuple(piece))
+        walls = [(float(rm["x"]) - rb, float(rm["y"]) - rb,
+                  float(rm["x"]) + float(rm["w"]) + rb,
+                  float(rm["y"]) + float(rm["d"]) + rb) for rm in standing]
+        xs = sorted({round(v, 6) for b in eaves + walls for v in (b[0], b[2])})
+        ys = sorted({round(v, 6) for b in eaves + walls for v in (b[1], b[3])})
 
-    def inside(boxes, x, y):
-        return any(b[0] - 1e-9 <= x <= b[2] + 1e-9 and b[1] - 1e-9 <= y <= b[3] + 1e-9
-                   for b in boxes)
-    cells = []
-    for i in range(len(xs) - 1):
-        for j in range(len(ys) - 1):
-            cx, cy = (xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2
-            if inside(eaves, cx, cy) and not inside(walls, cx, cy):
-                cells.append([xs[i], ys[j], xs[i + 1], ys[j + 1]])
-    # merge runs along x, then along y, into long strips
-    def merge(cs, axis):
-        cs = sorted(cs, key=lambda c: (c[1 - axis], c[3 - axis], c[axis]))
-        out = []
-        for c in cs:
-            if out:
-                p = out[-1]
-                same = abs(p[1 - axis] - c[1 - axis]) < 1e-9 and \
-                    abs(p[3 - axis] - c[3 - axis]) < 1e-9
-                if same and abs(p[2 + axis] - c[axis]) < 1e-9:
-                    p[2 + axis] = c[2 + axis]
-                    continue
-            out.append(list(c))
-        return out
-    cells = merge(merge(cells, 0), 1)
-    z_e = min(a[2] for a, _b in lines["eave"])
-    z = z_e - float(s.get("fascia_h", 0.20) if s.get("fascia", True) else 0.0)
-    return [tuple(c) for c in cells], z
+        def inside(boxes, x, y):
+            return any(b[0] - 1e-9 <= x <= b[2] + 1e-9 and b[1] - 1e-9 <= y <= b[3] + 1e-9
+                       for b in boxes)
+        cells = []
+        for i_ in range(len(xs) - 1):
+            for j_ in range(len(ys) - 1):
+                cx, cy = (xs[i_] + xs[i_ + 1]) / 2, (ys[j_] + ys[j_ + 1]) / 2
+                if inside(eaves, cx, cy) and not inside(walls, cx, cy):
+                    cells.append([xs[i_], ys[j_], xs[i_ + 1], ys[j_ + 1]])
+
+        def merge(cs, axis):
+            cs = sorted(cs, key=lambda c: (c[1 - axis], c[3 - axis], c[axis]))
+            res = []
+            for c in cs:
+                if res:
+                    p_ = res[-1]
+                    same = abs(p_[1 - axis] - c[1 - axis]) < 1e-9 and abs(p_[3 - axis] - c[3 - axis]) < 1e-9
+                    if same and abs(p_[2 + axis] - c[axis]) < 1e-9:
+                        p_[2 + axis] = c[2 + axis]
+                        continue
+                res.append(list(c))
+            return res
+        # this part's eaves: the eave lines lying on its own eave boxes
+        own = [min(a[2], b[2]) for a, b in lines["eave"]
+               if any(inside([(e[0] - 0.02, e[1] - 0.02, e[2] + 0.02, e[3] + 0.02) for e in eaves],
+                             a[0] + (b[0] - a[0]) * f_, a[1] + (b[1] - a[1]) * f_)
+                      for f_ in ((0.5,) if not clip else (0.1, 0.3, 0.5, 0.7, 0.9)))]
+        z_e = min(own) if own else min(a[2] for a, _b in lines["eave"])
+        z = z_e - float(s.get("fascia_h", 0.20) if s.get("fascia", True) else 0.0)
+        # only where this part's own roof is over it (owner, 3 Dec «อาคาร 2 ชั้นลักษณะนี้ไม่ต้องมีฝ้าภายนอกในชั้น 1»):
+        # along a face where the upper floor's wall goes on up there is no lower roof — and no soffit
+        reach = ov * math.tan(math.radians(max(float(s["pitch"]), 5.0))) + lift_of(s) + 0.6
+
+        # a lean-to rises from its low eave to its high eave: under it, the soffit runs all round — the
+        # high side and both verges too (owner, 5 Dec «อาคารติดกัน 2 หลัง ฝ้าภายนอกไม่เต็ม»)
+        z_top = (max(own) if own else z_e) if s.get("roof") == "shed" else z_e
+
+        def covered(c):
+            pts = [((c[0] + c[2]) / 2, (c[1] + c[3]) / 2)]
+            zs = [skin_z(x_, y_, lines["skin"], z_e - 0.5) for x_, y_ in pts]
+            return all(v is not None and v <= z_top + reach for v in zs)
+        cells = [c for c in cells if covered(c)]
+        cells = merge(merge(cells, 0), 1)
+        if not cells:
+            continue
+        out.append(([tuple(c) for c in cells], z))
+    return out
+
+
+def soffit_cells(data, lines=None, s=None):
+    """Every soffit cell of the roof and the lowest soffit level: ``(cells, z)`` (``([], None)``
+    when there is none). Pure: the BOQ bills the same area the 3D shows."""
+    parts = soffit_parts(data, lines, s)
+    cells = [c for cs, _z in parts for c in cs]
+    if not cells:
+        return [], None
+    return cells, min(z for _cs, z in parts)
 
 
 def soffit_area(data) -> float:
@@ -4219,8 +7999,15 @@ class _UnderRafters(_Boxes):
 def soffit_members(data, lines, s):
     """The soffit boards (ระแนงไม้เทียม 0.15 ม. เว้นร่อง) and the galvanised
     steel frame above them (โครงคร่าวเหล็กชุบสังกะสี: runners across the
-    eave every ``soffit_sp`` m and along both edges) — สูตรวัสดุ 5.41."""
-    cells, z = soffit_cells(data, lines, s)
+    eave every ``soffit_sp`` m and along both edges) — สูตรวัสดุ 5.41 — for every roof part
+    at its own eave level."""
+    out = []
+    for cells, z in soffit_parts(data, lines, s):
+        out += _soffit_part(data, lines, s, cells, z)
+    return out
+
+
+def _soffit_part(data, lines, s, cells, z):
     if not cells:
         return []
     from core.wanic_catalog import COLORS  # noqa: F401  (palette parity)
@@ -4231,7 +8018,7 @@ def soffit_members(data, lines, s):
     if sloped:
         # a lean-to: the soffit goes up against the rafters, along the slope
         def zr(x, y):
-            v = skin_z(x, y, lines["skin"])
+            v = skin_z(x, y, lines["skin"], z)
             return (v if v is not None else z + bt + 2 * fh + rdepth) - rdepth
         boards = _UnderRafters(zr, bt + 2 * fh)
         frame = _UnderRafters(zr, bt + 2 * fh)
@@ -4276,7 +8063,7 @@ def soffit_members(data, lines, s):
     fix = _Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
     zinc = {"color": (0.55, 0.57, 0.60)}
     nh = 0
-    for x0, y0, x1, y1 in ([] if sloped else cells):
+    for x0, y0, x1, y1 in cells:
         along_x = (x1 - x0) >= (y1 - y0)
         runners = []
         if along_x:
@@ -4291,7 +8078,17 @@ def soffit_members(data, lines, s):
                 y += 2 * sp if sp < 0.6 else sp
         for pts in runners:
             for (hx, hy) in pts:
-                zr = skin_z(hx, hy, lines.get("skin") or [])
+                zr = skin_z(hx, hy, lines.get("skin") or [], z)
+                if sloped:
+                    # screwed straight up into the rafter: a clip (ตัวยึด) on the runner and a plate
+                    # (เพลทยึด) on the rafter's underside, self-drilling screws (owner, 5 Dec «อุปกรณ์ยึดครบชุด»)
+                    if zr is None:
+                        continue
+                    top = zr - rdepth
+                    fix.box(hx - 0.02, hx + 0.02, hy - 0.012, hy + 0.012, top - 0.020, top - 0.005, zinc)
+                    fix.box(hx - 0.03, hx + 0.03, hy - 0.03, hy + 0.03, top - 0.005, top, zinc)
+                    nh += 1
+                    continue
                 zb = z + bt + 2 * fh
                 if zr is None or zr - rdepth - zb < 0.03:
                     continue
@@ -4300,13 +8097,28 @@ def soffit_members(data, lines, s):
                 fix.box(hx - 0.02, hx + 0.02, hy - 0.012, hy + 0.012, zb, zb + 0.015, zinc)
                 fix.box(hx - 0.03, hx + 0.03, hy - 0.03, hy + 0.03, top - 0.006, top, zinc)
                 nh += 1
-    g = fix.group(f"อุปกรณ์ยึดฝ้าชายคา (สตัดแขวน {nh} จุด)", "roof", "soffit_fix",
+    # the edge angles (ฉากขอบ 25×25 มม.) the boards end on: along the wall and behind the fascia
+    angle = 0.0
+    for x0, y0, x1, y1 in cells:
+        along_x = (x1 - x0) >= (y1 - y0)
+        for e in ((y0, y0 + 0.025) if along_x else (x0, x0 + 0.025), (y1 - 0.025, y1) if along_x else (x1 - 0.025, x1)):
+            if sloped:
+                continue                                 # a lean-to's boards end on the frame's own edge runner
+            if along_x:
+                fix.box(x0, x1, e[0], e[1], z - 0.002, z + 0.025, zinc)
+                angle += x1 - x0
+            else:
+                fix.box(e[0], e[1], y0, y1, z - 0.002, z + 0.025, zinc)
+                angle += y1 - y0
+    g = fix.group(f"อุปกรณ์ยึดฝ้าชายคา ({'ตัวยึดใต้จันทัน' if sloped else 'สตัดแขวน'} {nh} จุด)", "roof", "soffit_fix",
                   "อุปกรณ์ยึดฝ้าชายคา", "IfcFastener")
     out = []
     if g is not None:
         out.append(_tag(g, "roof", "soffit_fix", "อุปกรณ์ยึดฝ้าชายคา",
-                        [("ชนิด", "สตัดเกลียว Ø 6 มม. + ตัวยึดโครงซีลาย + เพลทยึดใต้จันทัน"),
-                         ("จำนวน", f"{nh} จุด"), ("ระยะ", "ไม่เกิน 1.20 ม.")]))
+                        [("ชนิด", "ตัวยึดโครงซีลาย + เพลทยึดใต้จันทัน + สกรูปลายสว่าน (ยึดตรงใต้จันทัน ลาดตามหลังคา)"
+                          if sloped else "สตัดเกลียว Ø 6 มม. + ตัวยึดโครงซีลาย + เพลทยึดใต้จันทัน"),
+                         ("จำนวน", f"{nh} จุด"), ("ระยะ", "ไม่เกิน 1.20 ม."),
+                         ("ฉากขอบ", f"เหล็กฉากชุบสังกะสี 25×25 มม. ยาว {angle:.2f} ม." if angle else "—")]))
     info = [("ชนิด", "ฝ้าชายคาระแนงไม้เทียม เว้นร่อง 5 มม. + มุ้งกันแมลง"),
             ("พื้นที่", f"{area:.2f} ตร.ม."),
             ("ระดับ", "ลาดตามแนวจันทัน ยึดโครงคร่าวใต้จันทันโดยตรง" if sloped else f"{z:+.2f} ม."),
@@ -4333,9 +8145,18 @@ def lift_of(s) -> float:
     return float(prm.get("H", prm.get("D", prm.get("A", 150)))) / 1000.0
 
 
-def skin_z(x, y, skins):
+def skin_z(x, y, skins, above=None):
     """Height of the rafter-top surface at plan point (x, y) (the highest
-    facet over it), or None."""
+    facet over it), or None. With ``above``: the lowest facet at or above
+    that level instead -- a lower roof's own skin where a higher roof's
+    overhang runs over it too (its soffit hangs under its own rafters)."""
+    if above is not None:
+        zs = []
+        for poly in skins:
+            v = skin_z(x, y, [poly])
+            if v is not None and v >= above - 1e-6:
+                zs.append(v)
+        return min(zs) if zs else None
     best = None
     for poly in skins:
         if len(poly) < 3:
@@ -4414,14 +8235,49 @@ def build(data, parts=("structure", "roof")):
     building is generated with its ground floor at z = 0 and the ground at
     −floor_lift, then raised so the ground sits at z = 0 in the model."""
     groups, count = [], {}
+    ensure_carport(data)                                    # มินิมอล ชุดที่ 3: the car port, once
     if "structure" in parts:
         g, c = structure_members(data)
         groups += g
         count.update(c)
+        from core import wanic_fence as FE                 # รั้วและประตูรั้ว (when chosen)
+        fg = FE.members(data)
+        groups += fg
+        if fg:
+            count["fence"] = len(fg)
+        from core import wanic_porch as PO                 # ห้องหน้าบ้าน: entry steps + railings
+        pg = PO.members(data)
+        groups += pg
+        if pg:
+            count["porch"] = len(pg)
+        from core import wanic_minimal as MN               # มินิมอล ชุดที่ 4: ซุ้มหน้า ระแนง ครีบ ช่องลม หลังคาระเบียง
+        mg = MN.members(data)
+        groups += mg
+        if mg:
+            count["facade"] = len(mg)
+        from core import wanic_carport as CP               # โรงจอดรถแยกจากตัวอาคาร (when chosen)
+        cg = CP.members(data) + CP.ramp_members(data)    # + ทางลาดรถขึ้น (owner, 9 Dec)
+        groups += cg
+        if cg:
+            count["carport"] = len(cg)
+        from core import wanic_access as AC                # ทางลาดผู้ใช้รถเข็นของอาคารสาธารณะ (owner, 17 Dec)
+        ag = AC.members(data)
+        groups += ag
+        if ag:
+            count["access"] = len(ag)
+        from core import wanic_pool as PL                  # สระว่ายน้ำของพูลวิลล่า (owner, 16 Dec)
+        pl_ = PL.members(data)
+        groups += pl_
+        if pl_:
+            count["pool"] = len(pl_)
+        from core import wanic_gridlines as GL             # เส้นกริดบนพื้นดิน (owner, 9 Dec)
+        groups += GL.members(data)
     if "roof" in parts:
         g, c = roof_members(data)
         groups += g
         count.update(c)
+    from core import wanic_house_gallery as HG          # a sample house in the colours of its picture (16 Dec)
+    HG.paint_model(groups, settings_of(data))
     try:
         from core import wanic_partprice
         wanic_partprice.annotate(groups, data)
@@ -4434,15 +8290,17 @@ def build(data, parts=("structure", "roof")):
 
 KIND_TH = [("footing", "ฐานราก"), ("pile", "เสาเข็ม"), ("stump", "ตอม่อ"), ("column", "เสา"),
            ("beam", "คาน"), ("slab", "พื้น"), ("wall", "ผนัง"),
-           ("door", "ประตู"), ("window", "หน้าต่าง"), ("stair", "บันได"),
+           ("door", "ประตู"), ("window", "หน้าต่าง"), ("stair", "บันได"), ("stair_rail", "ชิ้นราวบันได"),
            ("ridge", "อกไก่"), ("hip", "ตะเฆ่สัน"), ("rafter", "จันทัน"),
            ("purlin", "แป"), ("post", "ดั้ง"), ("wallplate", "อะเส"),
            ("tiebeam", "ขื่อ"), ("rbeam", "คานรับดั้ง"), ("strut", "ตุ๊กตา"),
-           ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"),
+           ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"), ("postcap", "เพลทหัวดั้ง"),
            ("fascia", "เชิงชาย"),
-           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"),
+           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"),
+           ("pool", "สระว่ายน้ำ"), ("pool_equip", "อุปกรณ์สระว่ายน้ำ"),
+           ("screed", "ปูนทรายปรับระดับ"), ("floor_tile", "กระเบื้องพื้น"), ("wall_tile", "กระเบื้องผนัง"), ("plinth", "แถบสีฐานผนัง"),
            ("band", "เสาเอ็น-ทับหลัง"), ("plaster", "ผิวฉาบปูน"),
-           ("fixture", "สุขภัณฑ์"), ("ceiling", "ฝ้าเพดาน"),
+           ("fixture", "สุขภัณฑ์"), ("furniture", "เฟอร์นิเจอร์/เครื่องใช้ไฟฟ้า"), ("ceiling", "ฝ้าเพดาน"),
            ("ceiling_frame", "โครงคร่าวฝ้า"), ("skirting", "บัวเชิงผนัง"),
            ("cornice", "บัวฝ้า"), ("ac", "เครื่องปรับอากาศ"), ("light", "ดวงโคม"),
            ("outlet", "สวิตช์/เต้ารับ"), ("panel", "ตู้ไฟ"), ("pipe_supply", "ท่อประปา"),
@@ -4461,6 +8319,8 @@ def layer_name(g, mode: str = "name") -> str:
     name = (getattr(g, "name", "") or rec.get("key") or rec.get("mark") or "").strip()
     if not mode or not name:
         return ""
+    if rec.get("kind") == "grass":                    # always its own layer, to hide or show the ground
+        return "ดินเดิม (หญ้า)"
     parts = [p_.strip() for p_ in name.split(" · ")]
     if mode == "category":
         return CG.layer_title(CG.kind_category(rec.get("kind", "")))
@@ -4491,12 +8351,16 @@ def summary(count) -> str:
     return " · ".join(parts) if parts else "ไม่มีชิ้นส่วน"
 
 
-def generated(scene, parts=("structure", "roof")):
-    """Top-level groups an earlier build made for ``parts``."""
+def generated(scene, parts=("structure", "roof"), copies=True):
+    """Top-level groups an earlier build made for ``parts`` — with the user's
+    copies of them unless ``copies`` is False (a rebuild keeps the copies)."""
+    if not copies:
+        from core.wanic_copies import mark_copies
+        mark_copies(scene)
     out = []
     for g in scene.groups:
         rec = ((getattr(g, "ext", None) or {}).get(EXT_KEY)) or {}
-        if rec.get("part") in parts:
+        if rec.get("part") in parts and (copies or not rec.get("copy")):
             out.append(g)
     return out
 
@@ -4544,7 +8408,7 @@ def takeoff_rates(data) -> list[dict]:
                   for f in floors for op in f["openings"]})
     for i, (kind, label) in enumerate(ops):
         add("งานประตู-หน้าต่าง", f"3.{i + 3}", label, label, "count", "ชุด")
-    if any(stair_used(stp, s, len(floors)) for f in floors for stp in f["stairs"]):
+    if any(stair_used(stp, s, len(floors), k) for k, f in enumerate(floors) for stp in f["stairs"]):
         add("งานโครงสร้าง", "2.7", "คอนกรีตบันได", "บันได คสล.", "volume",
             "ลบ.ม.")
     names = {"ridge": "อกไก่", "hip": "ตะเฆ่สัน", "rafter": "จันทัน",
@@ -4572,3 +8436,211 @@ def takeoff_rates(data) -> list[dict]:
         add("งานหลังคา", "4.9", "มุงหลังคา (พื้นที่ตามแนวลาด)", "หลังคา",
             "top_area", "ตร.ม.")
     return R
+
+# ---------------------------------------------------------------------------
+# เปิด-ปิดโครงสร้าง (the owner): every kind of generated member, floor by
+# floor, as a list of switches — to check one thing at a time (and which
+# materials have a price and which have not)
+# ---------------------------------------------------------------------------
+
+#: the kinds in build order (roof → last), Thai names; a floor is added where it matters
+VIEW_KINDS = [
+    ("pile", "เสาเข็ม", False), ("footing", "ฐานราก", False), ("stump", "ตอม่อ", False),
+    ("ground_beam", "คานคอดิน", False), ("column", "เสา", True), ("beam", "คาน", True),
+    ("slab", "พื้น", True), ("stair", "บันได", True), ("stair_beam", "คานรับบันได", True),
+    ("stair_rail", "ราวบันได", True), ("wall", "ผนัง", True), ("plaster", "ฉาบปูน/ผิวผนัง", True),
+    ("opening", "ประตู-หน้าต่าง", True), ("ceiling", "ฝ้าเพดาน", True), ("ceiling_frame", "โครงฝ้า", True),
+    ("trim", "บัวพื้น/บัวฝ้า", True), ("fixture", "สุขภัณฑ์/ของตกแต่ง", True),
+    ("furniture", "เฟอร์นิเจอร์/เครื่องใช้ไฟฟ้า", True),
+    ("light", "ดวงโคม", True), ("outlet", "เต้ารับ/สวิตช์", True), ("ac", "เครื่องปรับอากาศ", True),
+    ("wallplate", "อะเส", False), ("tiebeam", "ขื่อ", False), ("rbeam", "คานรับดั้ง", False),
+    ("post", "ดั้ง", False), ("strut", "ตุ๊กตา", False), ("brace", "ค้ำยัน", False),
+    ("rafter", "จันทัน", False), ("hip", "ตะเฆ่สัน", False), ("valley", "ตะเฆ่ราง", False),
+    ("ridge", "อกไก่", False), ("purlin", "แป", False), ("fishplate", "เหล็กประกับหางปลา", False), ("postcap", "เพลทหัวดั้ง", False),
+    ("headplate", "เพลทหัวเสา", False), ("tiles", "วัสดุมุงหลังคา", False), ("cap", "ครอบสัน/ครอบตะเข้", False),
+    ("skin", "แผ่นหลังคา (ผิว)", False), ("fascia", "เชิงชาย/ปั้นลม", False),
+    ("soffit", "ฝ้าชายคา", False), ("soffit_frame", "โครงฝ้าชายคา", False),
+    ("eave_gutter", "รางน้ำ", False), ("downspout", "ท่อลงน้ำ", False),
+    # every other thing a build makes has its own named layer (owner, 4 Dec «ทุกวัสดุที่มีในโมเดลจะต้องมีเลเยอร์»)
+    ("soffit_fix", "อุปกรณ์ยึดฝ้าชายคา", False), ("coffer", "ฝ้าหลุม", False), ("led_cove", "ไฟ LED หลืบฝ้า", False),
+    ("stair_finish", "ผิวบันได", False), ("gable", "ปิดหน้าจั่ว", False),
+    ("gable_board", "แผ่นปิดหน้าจั่ว", False), ("infill", "ผนังปิดหน้าจั่ว", False), ("gutter", "รางน้ำตะเข้", False),
+    ("sheet", "หลังคาเพิ่มเติม", False), ("canopy", "กันสาดหน้าประตู", False), ("plinth", "แถบสีฐานผนัง", True), ("band", "คานทับหลัง/เอ็นรัด", True), ("stair_post", "เสาบันได", True),
+    ("porch_step", "บันไดขึ้นหน้าบ้าน", False), ("porch_rail", "ราวบันไดหน้าบ้าน", False),
+    ("ac_bracket", "ขาแขวนคอยล์ร้อน", False), ("conduit", "ท่อร้อยสายไฟ", False),
+    ("panel", "ตู้ไฟ/ตู้ควบคุม", False), ("meter", "มาตรไฟ/มาตรน้ำ", False), ("ground_rod", "หลักดิน", False),
+    ("light_out", "โคมไฟภายนอก", False), ("pipe_supply", "ท่อประปา", False), ("tap", "ก๊อกน้ำภายนอก", False),
+    ("drain_pipe", "ท่อระบายน้ำ", False), ("manhole", "บ่อพัก", False), ("septic", "ถังบำบัด", False),
+    ("walkway", "ทางเดินภายนอก", False), ("fence", "รั้ว", False), ("gate", "ประตูรั้ว", False), ("carport", "โรงจอดรถ", False),
+    ("pool", "สระว่ายน้ำ", False), ("pool_equip", "อุปกรณ์สระว่ายน้ำ", False),
+    ("screed", "ปูนทรายปรับระดับ", True), ("floor_tile", "กระเบื้องพื้น", True), ("wall_tile", "กระเบื้องผนัง", True), ("grid", "เส้นกริด", False),
+    ("sign", "ป้าย", False), ("grass", "ดินเดิม (หญ้า)", False),
+    ("formwork", "ไม้แบบ", False), ("rebar", "เหล็กเสริม", False),
+]
+
+#: the parts the switches list: the building, its roof, and the formwork and the bars shown on their own layers
+VIEW_PARTS = ("structure", "roof", "formwork", "rebar")
+
+
+HANGING = ("light", "ceiling", "ceiling_frame", "ac")
+
+
+def view_key(g, H, lift=0.0) -> tuple:
+    """(kind key, floor or None) of a generated group, for the switches."""
+    wb = (g.ext or {}).get(EXT_KEY) or {}
+    kind = str(wb.get("kind") or "")
+    if wb.get("part") in ("formwork", "rebar"):        # their own layers, never the member they wrap
+        return str(wb["part"]), None
+    if kind == "beam" and str(wb.get("mark", "")).startswith("GB"):
+        kind = "ground_beam"
+    if kind in ("door", "window", "opening", "frame", "glass", "leaf"):
+        kind = "opening"
+    if kind in ("skirting", "cornice"):
+        kind = "trim"
+    if kind in ("ac_in", "ac_out", "ac_pipe"):
+        kind = "ac"
+    per = {k: f for k, _t, f in VIEW_KINDS}
+    if not per.get(kind, False):
+        return kind, None
+    try:
+        zs = [v.position.z() for v in g.mesh.vertices]
+    except Exception:                                   # noqa: BLE001 - no mesh: no floor
+        return kind, None
+    if not zs or H <= 0:
+        return kind, None
+    z = (min(zs) if kind != "beam" else max(zs)) - lift
+    if kind == "beam":
+        fl = max(int(round(z / H)) - 1, 0)
+    elif kind == "slab":                               # by its top: the floor it is
+        fl = int(round((max(zs) - lift) / H))
+    elif kind in HANGING:                              # under the ceiling / slab of its own storey
+        fl = int(math.floor((max(zs) - lift - 0.15) / H))
+    else:
+        fl = int(math.floor((z + 0.05) / H))
+    return kind, max(fl, 0)
+
+
+def view_categories(groups, H, lift=0.0, n=0) -> list:
+    """[(key, label, [groups])] — every kind (and floor) present, in the
+    order of VIEW_KINDS; kinds it does not know go last by their mark."""
+    names = {k: t for k, t, _f in VIEW_KINDS}
+    order = {k: i for i, (k, _t, _f) in enumerate(VIEW_KINDS)}
+    by = {}
+    for g in groups:
+        kind, fl = view_key(g, H, lift)
+        by.setdefault((kind, fl), []).append(g)
+    out = []
+    for (kind, fl), gs in by.items():
+        th = names.get(kind) or str(((gs[0].ext or {}).get(EXT_KEY) or {}).get("mark") or kind)
+        if kind == "beam" and fl is not None:
+            label = "คานหลังคา" if n and fl + 1 >= n else f"คานชั้น {fl + 2}"
+        else:
+            label = th + (f" ชั้น {fl + 1}" if fl is not None else "")
+        out.append(((kind, fl), label, gs))
+    out.sort(key=lambda t: (order.get(t[0][0], 999), t[0][1] if t[0][1] is not None else -1, t[1]))
+    return out
+
+
+
+# -- the owner (25 พ.ย. 69): a changed model is calculated again, every item --------------
+
+#: what does not move the structure: prices, the schedule, the stamp itself
+NOT_STRUCTURAL = {"prices", "price_src", "price_item", "labour", "labour_src", "obec", "schedule",
+                  "province", "calc_stamp", "calc_at", "boq", "boq_info", "copies"}
+
+
+def struct_stamp(data) -> str:
+    """A fingerprint of everything the calculation reads: any change of the
+    model (rooms, members, settings, loads …) changes it."""
+    import hashlib
+    import json
+    keep = {k: v for k, v in (data or {}).items() if k not in NOT_STRUCTURAL}
+    blob = json.dumps(keep, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def calc_current(data) -> bool:
+    """The structure was calculated (every item passed) for the model as it is now."""
+    return bool(data) and data.get("calc_stamp") == struct_stamp(data)
+
+
+def recalc_all(data) -> tuple:
+    """Calculate every item of the structure again: ([failing members], result).
+    When all pass, the model is stamped as calculated."""
+    from core import wanic_calc as C
+    from core import wanic_fail_view as FV
+    res = C.analyse(data)
+    bad = FV.failing(res)
+    if not bad:
+        import datetime
+        data["calc_stamp"] = struct_stamp(data)
+        data["calc_at"] = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+    return bad, res
+
+
+# -- อาคารแยก (owner, 27 พ.ย. 69): «กรณีแยกอาคาร ให้แยกรายการคำนวณ … ทั้ง BOQ ทุกอย่าง» --------
+
+def buildings(data) -> list:
+    """The separate buildings of the plan: [[(x0, y0, x1, y1), …], …] — rooms of any floor
+    that touch or overlap (within 1 cm) are one building. Ordered as the rooms first appear
+    on the lowest floor."""
+    rects = []
+    for f in (data or {}).get("floors") or []:
+        for rm in f.get("rooms") or []:
+            x0, y0 = float(rm["x"]), float(rm["y"])
+            rects.append((x0, y0, x0 + float(rm["w"]), y0 + float(rm["d"])))
+    parent = list(range(len(rects)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    tol = 0.01
+    for i, a in enumerate(rects):
+        for j in range(i + 1, len(rects)):
+            b = rects[j]
+            if a[0] <= b[2] + tol and b[0] <= a[2] + tol and a[1] <= b[3] + tol and b[1] <= a[3] + tol:
+                parent[find(i)] = find(j)
+    groups: dict = {}
+    for i, r in enumerate(rects):
+        groups.setdefault(find(i), []).append(r)
+    return list(groups.values())
+
+
+def building_at(clusters, x, y, tol=0.10) -> int:
+    """Which building a point stands in (index), -1 when none."""
+    for k, rs in enumerate(clusters):
+        if any(r[0] - tol <= x <= r[2] + tol and r[1] - tol <= y <= r[3] + tol for r in rs):
+            return k
+    return -1
+
+
+def building_data(data, k: int) -> dict:
+    """The job with building ``k`` alone — its rooms, openings, stairs, fixtures, its own
+    added loads — calculated and billed as a job of its own (every other setting, the
+    library, the prices are the same)."""
+    import copy as _copy
+    cl = buildings(data)
+    d = _copy.deepcopy(data)
+    if not (0 <= k < len(cl)):
+        return d
+
+    def here(x, y):
+        return building_at(cl, float(x), float(y)) == k
+    for f in d.get("floors") or []:
+        f["rooms"] = [rm for rm in f.get("rooms") or []
+                      if here(float(rm["x"]) + float(rm["w"]) / 2, float(rm["y"]) + float(rm["d"]) / 2)]
+        for key in ("openings", "stairs", "fixtures"):
+            f[key] = [it for it in f.get(key) or [] if "x" not in it or here(it["x"], it.get("y", 0.0))]
+    for key in ("cantilevers", "beam_loads"):
+        if isinstance(d.get(key), list):
+            d[key] = [it for it in d[key] if not isinstance(it, dict) or "x" not in it
+                      or here(it["x"], it.get("y", 0.0))]
+    if isinstance(d.get("combined_footings"), list):
+        d["combined_footings"] = [cf for cf in d["combined_footings"] if here(cf.get("cx", 0), cf.get("cy", 0))]
+    if k > 0:                                   # project-wide items once, with the first building
+        d["extra_items"] = []
+        d["copies"] = []
+    d["building_no"] = k + 1
+    return d

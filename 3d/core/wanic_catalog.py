@@ -129,6 +129,354 @@ OPENING_TYPES = {
 }
 DEFAULT_STYLE = {"door": "D1", "window": "W1"}
 
+# -- หน้าต่างสำเร็จรูป 30 แบบ (owner, 6 Dec: the chart «หน้าต่างสำเร็จรูป 30 แบบ» — Minimal 5, Classic 5,
+# Loft 5, Café 3, Everyday 5, Japanese 4, Tropical 3) and the arched and round windows. Extra keys:
+# ``family`` (the chart's group), ``colour`` (the frame's paint: black / white / grey / alu /
+# wood / wood_dark), ``grid`` (muntins: columns × rows of panes in every glass leaf), ``frost``
+# (fluted / frosted glass), ``shape`` ("arch": a semicircular head, "round": an oculus).
+FAMILIES = ("มินิมอล", "คลาสสิก", "ลอฟต์", "คาเฟ่", "บ้านทั่วไป", "ญี่ปุ่น", "ทรอปิคอล", "โค้ง-กลม")
+
+
+def _w(family, name, w, h, sill, leaves, colour, frame="alu", slide=False, grid=None, **kw):
+    return dict(kind="window", name=f"{family}: {name}", w=w, h=h, sill=sill, frame=frame,
+                leaf=("none" if leaves == 0 else "wood" if frame == "wood" else "alu"), leaves=leaves,
+                glass=kw.pop("glass", 0.85), slide=slide, family=family, colour=colour, grid=grid, **kw)
+
+
+_SERIES = [
+    # มินิมอล: slim black aluminium, big clear panes
+    _w("มินิมอล", "บานติดตายสูง กรอบดำ", 0.80, 1.60, 0.50, 0, "black", glass=0.92),
+    _w("มินิมอล", "บานเปิดคู่ กรอบดำ", 1.20, 1.10, 0.90, 2, "black"),
+    _w("มินิมอล", "บานเลื่อน 2 บานกว้าง กรอบดำ", 1.80, 1.10, 0.90, 2, "black", slide=True),
+    _w("มินิมอล", "บานกระทุ้งแถบยาว 3 ช่อง กรอบดำ", 1.80, 0.50, 1.60, 3, "black"),
+    _w("มินิมอล", "บานติดตายสี่เหลี่ยม กรอบดำ", 1.00, 1.20, 0.80, 0, "black", glass=0.92),
+    # คลาสสิก: white frames, a muntin grid
+    _w("คลาสสิก", "บานเปิดคู่ลูกฟักกระจก 2x3 กรอบขาว", 1.20, 1.10, 0.90, 2, "white", grid=(2, 3)),
+    _w("คลาสสิก", "บานเปิดเดี่ยวทรงสูง ลูกฟัก 2x4", 0.60, 1.40, 0.70, 1, "white", grid=(2, 4)),
+    _w("คลาสสิก", "บานเปิดเดี่ยว ลูกฟัก 1x3", 0.60, 1.20, 0.80, 1, "white", grid=(1, 3)),
+    _w("คลาสสิก", "บานเปิด 4 บาน ลูกฟัก 2x3 กรอบขาว", 2.40, 1.20, 0.80, 4, "white", grid=(2, 3)),
+    _w("คลาสสิก", "บานฝรั่งเศสคู่ทรงสูง ลูกฟัก 2x4", 1.20, 1.80, 0.30, 2, "white", grid=(2, 4)),
+    # ลอฟต์: black steel-look frames, a heavy grid, fluted glass
+    _w("ลอฟต์", "บานติดตายตาราง 3x3 กรอบดำ", 1.20, 1.50, 0.60, 0, "black", grid=(3, 3), glass=0.90),
+    _w("ลอฟต์", "บานกระทุ้งคู่แถบเตี้ย กรอบดำ", 1.00, 0.50, 1.60, 2, "black"),
+    _w("ลอฟต์", "บานเปิดคู่ ลูกฟัก 1x2 + ช่องแสงบน", 1.20, 1.60, 0.50, 2, "black", grid=(1, 2), transom=0.40),
+    _w("ลอฟต์", "บานเปิด 3 บาน ลูกฟัก 1x3", 1.50, 1.50, 0.60, 3, "black", grid=(1, 3)),
+    _w("ลอฟต์", "บานเลื่อนกระจกลอนลูกฟูก กรอบดำ", 1.80, 1.00, 1.00, 2, "black", slide=True, frost=True),
+    # คาเฟ่: wide shopfront glass
+    _w("คาเฟ่", "บานใหญ่ 3 ช่อง (เลื่อน+ติดตาย) สูงจรดพื้น", 3.00, 2.10, 0.10, 3, "black", slide=True,
+       fixed=1, glass=0.92),
+    _w("คาเฟ่", "บานกระทุ้งคู่แนวยาว กรอบดำ", 1.80, 0.60, 1.10, 2, "black"),
+    _w("คาเฟ่", "บานติดตายตาราง 4x2 กรอบดำ", 1.80, 1.20, 0.80, 0, "black", grid=(4, 2), glass=0.90),
+    # บ้านทั่วไป: the everyday aluminium sets
+    _w("บ้านทั่วไป", "บานเลื่อน 2 บาน อลูมิเนียมสีธรรมชาติ", 1.20, 1.10, 0.90, 2, "alu", slide=True),
+    _w("บ้านทั่วไป", "บานเลื่อนแถบสูง (ห้องน้ำ/ครัว)", 1.20, 0.50, 1.60, 2, "alu", slide=True),
+    _w("บ้านทั่วไป", "ช่องระบายอากาศเล็ก 40x40", 0.40, 0.40, 1.80, 1, "alu"),
+    _w("บ้านทั่วไป", "บานเลื่อน 3 ช่อง อลูมิเนียมสีเทา", 1.80, 1.20, 0.80, 3, "grey", slide=True, fixed=1),
+    _w("บ้านทั่วไป", "บานกระทุ้งแถบยาว 3 ช่อง", 2.40, 0.50, 1.60, 3, "alu"),
+    # ญี่ปุ่น: dark wood, a fine grid (shoji)
+    _w("ญี่ปุ่น", "บานเลื่อนไม้ ตาราง 3x3 (โชจิ)", 1.50, 1.00, 0.90, 2, "wood_dark", frame="wood",
+       slide=True, grid=(3, 3), frost=True),
+    _w("ญี่ปุ่น", "บานติดตายไม้สี่เหลี่ยม ตาราง 3x3", 0.90, 0.90, 1.00, 0, "wood_dark", frame="wood",
+       grid=(3, 3), frost=True),
+    _w("ญี่ปุ่น", "บานเปิดไม้ 3 บาน ซี่ตั้ง", 1.20, 1.20, 0.80, 3, "wood_dark", frame="wood", grid=(2, 1)),
+    _w("ญี่ปุ่น", "บานเลื่อนไม้แถบเตี้ย ตาราง 3x2", 1.80, 0.60, 1.10, 2, "wood_dark", frame="wood",
+       slide=True, grid=(3, 2), frost=True),
+    # ทรอปิคอล: warm wood, tall leaves for the breeze
+    _w("ทรอปิคอล", "บานเปิดไม้ 3 บานทรงสูง", 1.50, 1.80, 0.40, 3, "wood", frame="wood", glass=0.7),
+    _w("ทรอปิคอล", "บานเปิดไม้ 3 บาน", 1.50, 1.00, 0.90, 3, "wood", frame="wood", glass=0.7),
+    _w("ทรอปิคอล", "บานเปิดคู่ไม้ ลูกฟัก 2x4 ทรงสูง", 1.20, 1.80, 0.40, 2, "wood", frame="wood",
+       grid=(2, 4), glass=0.7),
+    # โค้ง-กลม: the arched and the round window (owner: «เพิ่มหน้าต่างโค้ง หน้าต่างกลม»)
+    _w("โค้ง-กลม", "หน้าต่างโค้งบน (Arch) บานเปิดคู่ + ช่องแสงครึ่งวงกลม", 1.20, 1.80, 0.60, 2, "white",
+       shape="arch", glass=0.80),
+    _w("โค้ง-กลม", "หน้าต่างกลม (Oculus) ติดตาย", 0.80, 0.80, 1.40, 0, "white", shape="round",
+       glass=0.80 * 3.14159 / 4),
+]
+for _i, _sp in enumerate(_SERIES, start=12):
+    OPENING_TYPES[f"W{_i}"] = _sp
+
+
+# -- ประตู 200 แบบ และหน้าต่าง 200 แบบ ตามทรงที่นิยมในปัจจุบัน (owner, 10 Dec «เพิ่มเติมประตู ทรงมินิมอล ทรงนอดิก
+# ทรงสแปน ทรงสวยๆ ยอดนิยมในปัจจุบันมา สัก 200 ตัวอย่างให้เลือก หน้าต่างด้วย»). Each family: its colours and
+# materials, the layouts its houses use, two or three common sizes — every set built from the same keys the
+# 3D, the plan symbols, the door-window schedule and the BOQ already read (frame / leaf / leaves / glass /
+# slide / fixed / transom / side / grid / frost / panels / colour). Codes D101… and W101…
+STYLE_FAMILIES = ("มินิมอล", "นอร์ดิก", "สเปน", "โมเดิร์น", "ลอฟต์", "คลาสสิก", "ญี่ปุ่น-มูจิ", "ทรอปิคอล-บาหลี",
+                  "ไทยประยุกต์", "ห้องน้ำ-บริการ")
+_COL_TH = {"black": "กรอบดำ", "white": "สีขาว", "grey": "สีเทา", "alu": "อลูมิเนียม", "wood": "ไม้สีธรรมชาติ",
+           "wood_dark": "ไม้สีเข้ม", "teak": "ไม้สัก"}
+
+
+def _mat(colour):
+    """frame / leaf material of a colour: the wood tones are timber sets, the paints aluminium (a black or
+    white aluminium frame is how the minimal and the Nordic houses are built)."""
+    if colour in ("wood", "wood_dark"):
+        return "wood", "wood"
+    if colour == "teak":
+        return "teak", "teak"
+    return "alu", "alu"
+
+
+def _d(family, name, w, h, leaves, colour, glass=0.0, **kw):
+    fr, lf = _mat(colour)
+    lf = kw.pop("leaf", lf)
+    fr = kw.pop("frame", fr)
+    return dict(kind="door", name=f"{family}: {name} ({_COL_TH.get(colour, colour)})", w=w, h=h, frame=fr,
+                leaf=lf, leaves=leaves, glass=glass, slide=kw.pop("slide", False), family=family,
+                colour=colour, grid=kw.pop("grid", None), **kw)
+
+
+def _wn(family, name, w, h, sill, leaves, colour, glass=0.85, **kw):
+    fr, lf = _mat(colour)
+    return dict(kind="window", name=f"{family}: {name} ({_COL_TH.get(colour, colour)})", w=w, h=h, sill=sill,
+                frame=fr, leaf="none" if leaves == 0 else lf, leaves=leaves, glass=glass,
+                slide=kw.pop("slide", False), family=family, colour=colour, grid=kw.pop("grid", None), **kw)
+
+
+def _door_styles() -> list:
+    out = []
+    A = out.append
+    # มินิมอล: flush leaves, black frames, full-height glass, hidden-frame sliders
+    for c in ("black", "white", "wood"):
+        A(_d("มินิมอล", "บานเปิดเรียบ ไร้ลวดลาย", 0.90, 2.10, 1, c))
+        A(_d("มินิมอล", "บานเปิดเรียบสูงจรดฝ้า", 0.90, 2.40, 1, c))
+    for c in ("black", "grey"):
+        A(_d("มินิมอล", "บานเปิดกระจกเต็มบาน", 0.90, 2.10, 1, c, glass=0.92))
+        A(_d("มินิมอล", "บานเลื่อนกระจก 2 บาน กรอบบาง", 1.80, 2.10, 2, c, glass=0.92, slide=True))
+        A(_d("มินิมอล", "บานเลื่อนกระจก 4 บาน กรอบบาง", 3.00, 2.40, 4, c, glass=0.92, slide=True))
+        A(_d("มินิมอล", "บานเลื่อน + ติดตาย สูงจรดฝ้า", 2.40, 2.40, 2, c, glass=0.92, slide=True, fixed=1))
+        A(_d("มินิมอล", "บานเปิด + ติดตายข้าง", 1.30, 2.10, 1, c, glass=0.92, side=0.40))
+    A(_d("มินิมอล", "บานเปิดคู่เรียบ", 1.60, 2.10, 2, "white"))
+    A(_d("มินิมอล", "บานแกนหมุน (Pivot) ไม้กว้าง", 1.20, 2.40, 1, "wood"))
+    A(_d("มินิมอล", "บานแกนหมุน (Pivot) ดำ", 1.20, 2.40, 1, "black"))
+    A(_d("มินิมอล", "บานเลื่อนแขวน (Barn) ไม้", 1.00, 2.20, 1, "wood", slide=True))
+    A(_d("มินิมอล", "บานเปิดช่องกระจกแนวตั้ง", 0.90, 2.10, 1, "wood", glass=0.25))
+    A(_d("มินิมอล", "บานเปิดคู่กระจกเต็มบาน", 1.60, 2.10, 2, "black", glass=0.92))
+    # นอร์ดิก: white and pale wood, a light glass strip, a little muntin grid, a transom
+    for c in ("white", "wood"):
+        A(_d("นอร์ดิก", "บานเปิดไม้เรียบ", 0.90, 2.00, 1, c))
+        A(_d("นอร์ดิก", "บานเปิดกระจกลูกฟัก 1x3", 0.90, 2.00, 1, c, glass=0.6, grid=(1, 3)))
+        A(_d("นอร์ดิก", "บานเปิดกระจกลูกฟัก 2x4", 0.90, 2.10, 1, c, glass=0.7, grid=(2, 4)))
+        A(_d("นอร์ดิก", "บานเปิดคู่ลูกฟัก 2x4", 1.60, 2.10, 2, c, glass=0.7, grid=(2, 4)))
+        A(_d("นอร์ดิก", "บานเปิด + ช่องแสงบน", 0.90, 2.40, 1, c, glass=0.6, transom=0.35))
+        A(_d("นอร์ดิก", "บานเลื่อนลูกฟัก 1x3", 1.80, 2.10, 2, c, glass=0.7, slide=True, grid=(1, 3)))
+        A(_d("นอร์ดิก", "บานเปิดคู่ + ช่องแสงบน ลูกฟัก", 1.60, 2.45, 2, c, glass=0.7, grid=(1, 3), transom=0.40))
+        A(_d("นอร์ดิก", "บานกระจกฝ้าแถบเดียว", 0.90, 2.00, 1, c, glass=0.25, frost=True))
+    A(_d("นอร์ดิก", "บานเปิดสีเทาอ่อนลูกฟัก 1x2", 0.90, 2.00, 1, "grey", glass=0.6, grid=(1, 2)))
+    A(_d("นอร์ดิก", "บานฝรั่งเศสคู่ไม้ขาว ลูกฟัก 3x5", 1.60, 2.20, 2, "white", glass=0.8, grid=(3, 5)))
+    A(_d("นอร์ดิก", "บานเลื่อนแขวน (Barn) ขาว", 1.00, 2.20, 1, "white", slide=True))
+    A(_d("นอร์ดิก", "บานเปิด + ติดตายข้าง ลูกฟัก", 1.30, 2.10, 1, "white", glass=0.7, grid=(1, 3), side=0.40))
+    # สเปน: dark carved wood, double doors with a fanlight, wrought-iron-like black grids
+    for c in ("wood_dark", "teak"):
+        A(_d("สเปน", "บานเปิดคู่ไม้ลูกฟัก", 1.60, 2.20, 2, c, panels=True))
+        A(_d("สเปน", "บานเปิดคู่ไม้ลูกฟัก + ช่องแสงบน", 1.60, 2.60, 2, c, panels=True, transom=0.40))
+        A(_d("สเปน", "บานเปิดเดี่ยวไม้ลูกฟัก", 0.90, 2.20, 1, c, panels=True))
+        A(_d("สเปน", "บานเปิดเดี่ยว + ช่องแสงบน", 1.00, 2.60, 1, c, panels=True, transom=0.40))
+        A(_d("สเปน", "บานเปิดคู่กระจกลูกฟัก 2x5", 1.60, 2.40, 2, c, glass=0.7, grid=(2, 5)))
+        A(_d("สเปน", "บานเปิดคู่ทางเข้าใหญ่", 1.80, 2.60, 2, c, panels=True))
+        A(_d("สเปน", "บานเปิดคู่ + ติดตายข้าง", 2.10, 2.40, 2, c, panels=True, side=0.40))
+    for c in ("black", "white"):
+        A(_d("สเปน", "บานฝรั่งเศสคู่ลูกฟัก 2x5 สู่ระเบียง", 1.60, 2.40, 2, c, glass=0.85, grid=(2, 5)))
+        A(_d("สเปน", "บานฝรั่งเศสคู่ + ช่องแสงบน", 1.60, 2.70, 2, c, glass=0.85, grid=(2, 4), transom=0.45))
+        A(_d("สเปน", "บานเปิดเดี่ยวกระจกลูกฟัก 1x5", 0.90, 2.30, 1, c, glass=0.8, grid=(1, 5)))
+    # โมเดิร์น: wide glass, grey aluminium, big pivots, full-height sliders
+    for c in ("grey", "black", "alu"):
+        A(_d("โมเดิร์น", "บานเลื่อนกระจก 2 บาน", 2.00, 2.20, 2, c, glass=0.9, slide=True))
+        A(_d("โมเดิร์น", "บานเลื่อนกระจก 4 บาน", 3.20, 2.40, 4, c, glass=0.9, slide=True))
+        A(_d("โมเดิร์น", "บานเลื่อน 3 ช่อง (2 เลื่อน + ติดตาย)", 2.70, 2.40, 3, c, glass=0.9, slide=True, fixed=1))
+        A(_d("โมเดิร์น", "บานเปิดคู่กระจก + ช่องแสงบน", 1.60, 2.60, 2, c, glass=0.9, transom=0.40))
+        A(_d("โมเดิร์น", "บานเปิดกระจก + ติดตายข้าง", 1.40, 2.20, 1, c, glass=0.9, side=0.50))
+    A(_d("โมเดิร์น", "บานแกนหมุนไม้ระแนง", 1.20, 2.60, 1, "wood_dark"))
+    A(_d("โมเดิร์น", "บานเปิดไม้เรียบสีเข้ม", 1.00, 2.20, 1, "wood_dark"))
+    A(_d("โมเดิร์น", "บานเปิดไม้ช่องกระจกแนวตั้ง", 1.00, 2.20, 1, "wood_dark", glass=0.25))
+    A(_d("โมเดิร์น", "บานเปิดคู่ไม้ช่องกระจก", 1.80, 2.40, 2, "wood_dark", glass=0.3))
+    A(_d("โมเดิร์น", "บานเลื่อนกระจกเทมเปอร์เปลือย", 1.80, 2.20, 2, "alu", glass=0.95, slide=True))
+    # ลอฟต์: black steel-look grids, fluted glass, barn doors
+    for g_ in ((2, 4), (3, 5), (1, 4)):
+        A(_d("ลอฟต์", f"บานเปิดเหล็กดำตาราง {g_[0]}x{g_[1]}", 0.90, 2.10, 1, "black", glass=0.9, grid=g_))
+        A(_d("ลอฟต์", f"บานเปิดคู่เหล็กดำตาราง {g_[0]}x{g_[1]}", 1.60, 2.10, 2, "black", glass=0.9, grid=g_))
+        A(_d("ลอฟต์", f"บานเลื่อนเหล็กดำตาราง {g_[0]}x{g_[1]}", 1.80, 2.20, 2, "black", glass=0.9, slide=True,
+             grid=g_))
+    A(_d("ลอฟต์", "บานเปิด + ช่องแสงบน ตาราง 2x4", 0.90, 2.50, 1, "black", glass=0.9, grid=(2, 4), transom=0.40))
+    A(_d("ลอฟต์", "บานเปิดกระจกลอนลูกฟูก", 0.90, 2.10, 1, "black", glass=0.9, frost=True))
+    A(_d("ลอฟต์", "บานเลื่อนแขวน (Barn) ไม้เก่า", 1.00, 2.20, 1, "wood_dark", slide=True))
+    A(_d("ลอฟต์", "บานเลื่อนแขวน (Barn) คู่", 1.80, 2.20, 2, "wood_dark", slide=True))
+    A(_d("ลอฟต์", "บานเปิด + ติดตายข้าง ตาราง", 1.40, 2.20, 1, "black", glass=0.9, grid=(2, 4), side=0.50))
+    A(_d("ลอฟต์", "บานพับเฟี้ยม 4 บาน ตาราง", 2.80, 2.20, 4, "black", glass=0.9, grid=(1, 3)))
+    A(_d("ลอฟต์", "บานเปิดเทาเข้มกระจกฝ้า", 0.90, 2.10, 1, "grey", glass=0.8, frost=True))
+    A(_d("ลอฟต์", "บานเลื่อน 4 บาน ตาราง 2x3", 3.00, 2.40, 4, "black", glass=0.9, slide=True, grid=(2, 3)))
+    A(_d("ลอฟต์", "บานเปิดเทาเข้มตาราง 2x4", 0.90, 2.10, 1, "grey", glass=0.9, grid=(2, 4)))
+    A(_d("ลอฟต์", "บานเปิดคู่ไม้เก่ากรุกระจกตาราง", 1.60, 2.20, 2, "wood_dark", glass=0.7, grid=(2, 4)))
+    # คลาสสิก: white raised panels, French doors with grids, fanlights
+    for c in ("white", "teak"):
+        A(_d("คลาสสิก", "บานเปิดลูกฟัก 6 ช่อง", 0.90, 2.10, 1, c, panels=True))
+        A(_d("คลาสสิก", "บานเปิดคู่ลูกฟัก", 1.60, 2.10, 2, c, panels=True))
+        A(_d("คลาสสิก", "บานเปิดคู่ลูกฟัก + ช่องแสงบน", 1.60, 2.50, 2, c, panels=True, transom=0.40))
+        A(_d("คลาสสิก", "บานฝรั่งเศสคู่ ลูกฟัก 3x5", 1.60, 2.20, 2, c, glass=0.8, grid=(3, 5)))
+        A(_d("คลาสสิก", "บานเปิดกระจกลูกฟัก 3x5", 0.90, 2.10, 1, c, glass=0.7, grid=(3, 5)))
+        A(_d("คลาสสิก", "บานเปิด + ติดตายข้าง ลูกฟัก", 1.30, 2.10, 1, c, panels=True, side=0.40))
+        A(_d("คลาสสิก", "บานฝรั่งเศส + ช่องแสงบน", 1.60, 2.60, 2, c, glass=0.8, grid=(2, 4), transom=0.45))
+    A(_d("คลาสสิก", "บานเปิดคู่ทางเข้าหลัก", 1.80, 2.40, 2, "white", panels=True))
+    A(_d("คลาสสิก", "บานเปิดลูกฟักสีเทาเขียว", 0.90, 2.10, 1, "grey", panels=True))
+    A(_d("คลาสสิก", "บานเลื่อนลูกฟัก 3x5", 1.80, 2.20, 2, "white", glass=0.8, slide=True, grid=(3, 5)))
+    A(_d("คลาสสิก", "บานเปิดคู่ลูกฟักสีเทาเขียว", 1.60, 2.10, 2, "grey", panels=True))
+    A(_d("คลาสสิก", "บานฝรั่งเศสคู่ไม้สักเข้ม ลูกฟัก 2x5", 1.60, 2.30, 2, "wood_dark", glass=0.8, grid=(2, 5)))
+    # ญี่ปุ่น-มูจิ: pale wood, shoji grids, sliding everything
+    for c in ("wood", "wood_dark"):
+        A(_d("ญี่ปุ่น-มูจิ", "บานเลื่อนโชจิ ตาราง 3x6", 1.80, 2.00, 2, c, glass=0.85, slide=True, grid=(3, 6),
+             frost=True))
+        A(_d("ญี่ปุ่น-มูจิ", "บานเลื่อนโชจิ 4 บาน", 3.00, 2.00, 4, c, glass=0.85, slide=True, grid=(2, 5),
+             frost=True))
+        A(_d("ญี่ปุ่น-มูจิ", "บานเลื่อนไม้เรียบ", 1.80, 2.00, 2, c, slide=True))
+        A(_d("ญี่ปุ่น-มูจิ", "บานเปิดไม้ซี่ระแนงตั้ง", 0.90, 2.00, 1, c, glass=0.6, grid=(4, 1), frost=True))
+        A(_d("ญี่ปุ่น-มูจิ", "บานเลื่อนเดี่ยวช่องกระจก", 0.90, 2.00, 1, c, glass=0.4, slide=True, frost=True))
+        A(_d("ญี่ปุ่น-มูจิ", "บานเปิดไม้เรียบ", 0.80, 2.00, 1, c))
+        A(_d("ญี่ปุ่น-มูจิ", "บานเลื่อน + ช่องแสงบนโชจิ", 1.80, 2.40, 2, c, glass=0.85, slide=True, grid=(2, 4),
+             frost=True, transom=0.40))
+        A(_d("ญี่ปุ่น-มูจิ", "บานเปิดกระจกลูกฟัก 1x4", 0.80, 2.00, 1, c, glass=0.8, grid=(1, 4)))
+    A(_d("ญี่ปุ่น-มูจิ", "บานเลื่อนกระจกขาวมูจิ", 1.80, 2.10, 2, "white", glass=0.9, slide=True))
+    A(_d("ญี่ปุ่น-มูจิ", "บานเลื่อนเทาอ่อน 2 บาน", 1.80, 2.10, 2, "grey", glass=0.85, slide=True, grid=(1, 3)))
+    A(_d("ญี่ปุ่น-มูจิ", "บานเลื่อนโชจิ 3 ช่อง", 2.70, 2.00, 3, "wood", glass=0.85, slide=True, grid=(3, 6),
+         frost=True, fixed=1))
+    A(_d("ญี่ปุ่น-มูจิ", "บานเปิดคู่ไม้เรียบ", 1.50, 2.00, 2, "wood"))
+    # ทรอปิคอล-บาหลี: carved teak, folding wood, louvre-look grids
+    for c in ("teak", "wood_dark", "wood"):
+        A(_d("ทรอปิคอล-บาหลี", "บานเปิดคู่ไม้แกะลาย", 1.60, 2.20, 2, c, panels=True))
+        A(_d("ทรอปิคอล-บาหลี", "บานเฟี้ยมไม้ 4 บาน", 2.80, 2.20, 4, c))
+        A(_d("ทรอปิคอล-บาหลี", "บานเปิดคู่ไม้กรุกระจก", 1.60, 2.20, 2, c, glass=0.6, grid=(1, 3)))
+        A(_d("ทรอปิคอล-บาหลี", "บานเฟี้ยมกระจก 6 บาน", 3.60, 2.40, 6, c, glass=0.7, grid=(1, 3)))
+        A(_d("ทรอปิคอล-บาหลี", "บานเปิดเดี่ยวไม้ระแนงเกล็ด", 0.90, 2.20, 1, c, glass=0.5, grid=(1, 8)))
+        A(_d("ทรอปิคอล-บาหลี", "บานเปิดคู่ + ช่องแสงบน ไม้", 1.60, 2.60, 2, c, panels=True, transom=0.40))
+    A(_d("ทรอปิคอล-บาหลี", "บานเลื่อนไม้ระแนง 2 บาน", 1.80, 2.20, 2, "teak", glass=0.5, slide=True, grid=(1, 8)))
+    A(_d("ทรอปิคอล-บาหลี", "บานเลื่อนกระจกกรอบไม้ 4 บาน", 3.20, 2.40, 4, "wood", glass=0.85, slide=True))
+    # ไทยประยุกต์: teak panels, tall double leaves, fanlights
+    for c in ("teak", "wood_dark"):
+        A(_d("ไทยประยุกต์", "บานเปิดคู่ไม้สักลูกฟัก", 1.60, 2.20, 2, c, panels=True))
+        A(_d("ไทยประยุกต์", "บานเปิดคู่สูง + ช่องแสงบนลายไทย", 1.60, 2.70, 2, c, panels=True, transom=0.45))
+        A(_d("ไทยประยุกต์", "บานเปิดเดี่ยวไม้สักลูกฟัก", 0.90, 2.20, 1, c, panels=True))
+        A(_d("ไทยประยุกต์", "บานเฟี้ยมไม้ 4 บาน", 2.80, 2.40, 4, c, panels=True))
+        A(_d("ไทยประยุกต์", "บานเปิดคู่กรุกระจกลูกฟัก 2x4", 1.60, 2.40, 2, c, glass=0.6, grid=(2, 4)))
+        A(_d("ไทยประยุกต์", "บานเปิดคู่ + ติดตายข้าง", 2.10, 2.40, 2, c, panels=True, side=0.40))
+        A(_d("ไทยประยุกต์", "บานเปิดคู่ห้องพระ", 1.20, 2.20, 2, c, panels=True))
+        A(_d("ไทยประยุกต์", "บานเลื่อนไม้ลูกฟัก", 1.80, 2.20, 2, c, panels=True, slide=True))
+    A(_d("ไทยประยุกต์", "บานเปิดคู่ขาวช่องแสงบน", 1.60, 2.60, 2, "white", panels=True, transom=0.40))
+    A(_d("ไทยประยุกต์", "บานเปิดเดี่ยวไม้ + ช่องแสงบน", 0.90, 2.60, 1, "teak", panels=True, transom=0.40))
+    A(_d("ไทยประยุกต์", "บานฝรั่งเศสคู่ไม้สัก ลูกฟัก 2x5", 1.60, 2.40, 2, "teak", glass=0.8, grid=(2, 5)))
+    A(_d("ไทยประยุกต์", "บานเปิดคู่ทางเข้าใหญ่ไม้สัก", 2.00, 2.70, 2, "teak", panels=True))
+    # ห้องน้ำ-บริการ: PVC / UPVC, louvred, frosted, small sizes
+    for c in ("white", "grey", "wood"):
+        A(_d("ห้องน้ำ-บริการ", "บาน PVC เรียบ", 0.70, 2.00, 1, c, leaf="prefab"))
+        A(_d("ห้องน้ำ-บริการ", "บาน UPVC กระจกฝ้า", 0.70, 2.00, 1, c, glass=0.4, frost=True))
+        A(_d("ห้องน้ำ-บริการ", "บานเปิดเกล็ดระบายอากาศ", 0.70, 2.00, 1, c, glass=0.3, grid=(1, 6), frost=True))
+        A(_d("ห้องน้ำ-บริการ", "บานเลื่อนกระจกฝ้า", 0.80, 2.00, 1, c, glass=0.85, slide=True, frost=True))
+        A(_d("ห้องน้ำ-บริการ", "บานพับห้องเก็บของ", 0.80, 2.00, 1, c, leaf="prefab"))
+    A(_d("ห้องน้ำ-บริการ", "บานเปิดคู่ครัวไทยกระจกฝ้า", 1.40, 2.00, 2, "alu", glass=0.8, frost=True))
+    A(_d("ห้องน้ำ-บริการ", "บานเลื่อนซักล้างอลูมิเนียม", 1.60, 2.00, 2, "alu", glass=0.85, slide=True))
+    A(_d("ห้องน้ำ-บริการ", "บานเปิดเหล็กดำห้องเครื่อง", 0.90, 2.00, 1, "black", leaf="alu"))
+    A(_d("ห้องน้ำ-บริการ", "บานเปิดบานเกล็ดอลูมิเนียม", 0.80, 2.00, 1, "alu", glass=0.6, grid=(1, 8)))
+    A(_d("ห้องน้ำ-บริการ", "บาน PVC ช่องกระจกฝ้า", 0.70, 2.00, 1, "white", leaf="prefab", glass=0.0))
+    return out
+
+
+def _window_styles() -> list:
+    out = []
+    A = out.append
+    fams = {
+        "มินิมอล": ("black", "grey", "white"),
+        "นอร์ดิก": ("white", "wood", "grey"),
+        "สเปน": ("black", "white", "wood_dark"),
+        "โมเดิร์น": ("grey", "black", "alu"),
+        "ลอฟต์": ("black", "grey"),
+        "คลาสสิก": ("white", "teak"),
+        "ญี่ปุ่น-มูจิ": ("wood", "wood_dark", "white"),
+        "ทรอปิคอล-บาหลี": ("teak", "wood", "wood_dark"),
+        "ไทยประยุกต์": ("teak", "wood_dark", "white"),
+        "ห้องน้ำ-บริการ": ("alu", "white", "grey"),
+    }
+    # each family's own layouts: (name, w, h, sill, leaves, extras)
+    lay = {
+        "มินิมอล": [("บานติดตายสูงจรดฝ้า", 0.80, 2.00, 0.20, 0, dict(glass=0.92)),
+                    ("บานเปิดคู่กรอบบาง", 1.20, 1.20, 0.90, 2, {}),
+                    ("บานเลื่อน 2 บานกว้าง", 1.80, 1.20, 0.90, 2, dict(slide=True)),
+                    ("บานกระทุ้งแถบยาว", 1.80, 0.50, 1.60, 3, {}),
+                    ("บานติดตาย + กระทุ้งล่าง", 1.20, 1.50, 0.60, 1, dict(transom=0.90)),
+                    ("บานติดตายมุมกว้าง", 1.80, 1.80, 0.40, 0, dict(glass=0.92))],
+        "นอร์ดิก": [("บานเปิดคู่ลูกฟัก 1x3", 1.20, 1.20, 0.90, 2, dict(grid=(1, 3))),
+                   ("บานเปิดเดี่ยวทรงสูง", 0.60, 1.50, 0.60, 1, {}),
+                   ("บานกระทุ้ง + ช่องแสงบน", 1.20, 1.50, 0.60, 2, dict(transom=0.40)),
+                   ("บานติดตายลูกฟัก 2x2", 0.90, 0.90, 1.00, 0, dict(grid=(2, 2), glass=0.9)),
+                   ("บานเปิด 3 บานลูกฟัก", 1.80, 1.20, 0.90, 3, dict(grid=(1, 2))),
+                   ("บานเปิดจั่วห้องใต้หลังคา", 0.90, 0.90, 1.20, 1, {})],
+        "สเปน": [("บานเปิดคู่ลูกฟัก 2x4", 1.20, 1.50, 0.70, 2, dict(grid=(2, 4))),
+                ("บานเปิดคู่ทรงสูง ลูกฟัก 2x5", 1.00, 1.80, 0.40, 2, dict(grid=(2, 5))),
+                ("บานเปิด + ช่องแสงบน", 1.20, 1.80, 0.60, 2, dict(grid=(2, 3), transom=0.45)),
+                ("บานเปิดเดี่ยวช่องแคบ", 0.50, 1.20, 0.90, 1, dict(grid=(1, 3))),
+                ("บานติดตายสี่เหลี่ยมลูกฟัก", 0.80, 0.80, 1.20, 0, dict(grid=(3, 3), glass=0.9)),
+                ("บานเปิด 4 บาน ลูกฟัก", 2.00, 1.50, 0.70, 4, dict(grid=(1, 4)))],
+        "โมเดิร์น": [("บานเลื่อน 4 บาน", 2.40, 1.20, 0.90, 4, dict(slide=True)),
+                    ("บานติดตายแนวนอนยาว", 2.40, 0.60, 1.50, 0, dict(glass=0.92)),
+                    ("บานเลื่อน + ติดตาย", 1.80, 1.50, 0.60, 2, dict(slide=True, fixed=1)),
+                    ("บานกระทุ้งคู่ + ติดตายบน", 1.20, 1.60, 0.50, 2, dict(transom=0.80)),
+                    ("บานติดตายแนวตั้งแคบ", 0.40, 1.80, 0.40, 0, dict(glass=0.92)),
+                    ("บานเปิดเดี่ยว + ติดตายข้าง", 1.20, 1.20, 0.90, 1, dict(side=0.60))],
+        "ลอฟต์": [("บานติดตายตาราง 4x3", 1.60, 1.50, 0.60, 0, dict(grid=(4, 3), glass=0.9)),
+                 ("บานกระทุ้งตาราง 3x2", 1.20, 1.00, 1.00, 2, dict(grid=(3, 2))),
+                 ("บานเปิดคู่ตาราง 2x4", 1.20, 1.60, 0.50, 2, dict(grid=(2, 4))),
+                 ("บานกระทุ้งแถบสูงตาราง", 1.80, 0.60, 1.60, 3, dict(grid=(2, 1))),
+                 ("บานติดตายลอนลูกฟูก", 0.90, 1.20, 0.80, 0, dict(frost=True, glass=0.9)),
+                 ("บานเลื่อนตาราง 3x3", 1.80, 1.20, 0.90, 2, dict(slide=True, grid=(3, 3)))],
+        "คลาสสิก": [("บานเปิดคู่ลูกฟัก 3x3", 1.20, 1.30, 0.80, 2, dict(grid=(3, 3))),
+                   ("บานเปิดคู่ทรงสูง + ช่องแสงบน", 1.20, 2.00, 0.40, 2, dict(grid=(2, 4), transom=0.45)),
+                   ("บานเปิด 3 บาน (Bay)", 1.80, 1.40, 0.70, 3, dict(grid=(2, 3))),
+                   ("บานกระทุ้งลูกฟัก 2x2", 0.80, 0.80, 1.20, 1, dict(grid=(2, 2))),
+                   ("บานติดตายลูกฟัก 4x4", 1.20, 1.20, 0.90, 0, dict(grid=(4, 4), glass=0.9)),
+                   ("บานเปิด 4 บาน ลูกฟัก", 2.40, 1.40, 0.70, 4, dict(grid=(2, 4)))],
+        "ญี่ปุ่น-มูจิ": [("บานเลื่อนโชจิ 3x3", 1.50, 1.00, 0.90, 2, dict(slide=True, grid=(3, 3), frost=True)),
+                       ("บานติดตายแถบต่ำ (มองสวน)", 1.80, 0.50, 0.30, 0, dict(glass=0.92)),
+                       ("บานเลื่อนกระจกใส", 1.80, 1.20, 0.90, 2, dict(slide=True)),
+                       ("บานกระทุ้งไม้แถบสูง", 1.20, 0.50, 1.60, 2, {}),
+                       ("บานเปิดไม้ซี่ตั้ง", 0.90, 1.20, 0.80, 2, dict(grid=(3, 1))),
+                       ("บานติดตายสี่เหลี่ยมโชจิ", 0.90, 0.90, 1.10, 0, dict(grid=(3, 3), frost=True, glass=0.9))],
+        "ทรอปิคอล-บาหลี": [("บานเปิดไม้ 3 บานทรงสูง", 1.50, 1.80, 0.40, 3, dict(glass=0.7)),
+                          ("บานเกล็ดไม้ระบายลม", 0.90, 1.20, 0.80, 2, dict(grid=(1, 8), glass=0.5)),
+                          ("บานเปิดคู่ไม้กรุกระจก", 1.20, 1.20, 0.90, 2, dict(glass=0.7)),
+                          ("บานเฟี้ยมไม้ 4 บาน", 2.40, 1.50, 0.60, 4, dict(glass=0.7)),
+                          ("บานเปิดคู่ + ช่องลมบน", 1.20, 1.80, 0.50, 2, dict(glass=0.7, transom=0.40)),
+                          ("บานกระทุ้งไม้กว้าง", 1.50, 0.80, 1.20, 2, dict(glass=0.7))],
+        "ไทยประยุกต์": [("บานเปิดคู่ไม้สักลูกฟักครึ่งล่าง", 1.20, 1.40, 0.70, 2, dict(glass=0.5)),
+                       ("บานเปิดคู่ทรงสูง + ช่องแสงบน", 1.20, 2.00, 0.40, 2, dict(glass=0.6, transom=0.45)),
+                       ("บานเปิดคู่ลูกฟัก 2x3", 1.20, 1.20, 0.90, 2, dict(grid=(2, 3), glass=0.7)),
+                       ("บานเฟี้ยม 4 บาน", 2.40, 1.40, 0.70, 4, dict(glass=0.6)),
+                       ("ช่องลมลายไทยติดตาย", 1.20, 0.40, 2.00, 0, dict(grid=(6, 1), glass=0.6)),
+                       ("บานเปิดคู่ห้องพระ", 1.00, 1.20, 0.90, 2, dict(glass=0.6))],
+        "ห้องน้ำ-บริการ": [("บานเกล็ดกระจกฝ้า", 0.60, 0.60, 1.60, 1, dict(grid=(1, 6), frost=True)),
+                          ("บานกระทุ้งกระจกฝ้า", 0.60, 0.60, 1.60, 1, dict(frost=True)),
+                          ("บานเลื่อนครัว 2 บาน", 1.20, 0.80, 1.20, 2, dict(slide=True)),
+                          ("ช่องระบายอากาศพัดลม", 0.40, 0.40, 2.00, 0, dict(glass=0.9)),
+                          ("บานกระทุ้งแถบสูงห้องน้ำ", 0.90, 0.50, 1.70, 1, dict(frost=True)),
+                          ("บานเลื่อนซักล้าง", 1.50, 1.00, 1.00, 2, dict(slide=True))],
+    }
+    for fam, cols in fams.items():
+        for c in cols:
+            for name, w, h, sill, n, ex in lay[fam]:
+                ex = dict(ex)
+                A(_wn(fam, name, w, h, sill, n, c, glass=ex.pop("glass", 0.85), **ex))
+    # a wider size of the most used sets of each family, the bedroom size (1.50) — to two hundred
+    for fam, cols in fams.items():
+        for name, w, h, sill, n, ex in lay[fam][:4]:
+            if len(out) >= 200:
+                break
+            ex = dict(ex)
+            A(_wn(fam, name + " ขนาดใหญ่", round(w * 1.25, 2), h, sill, n, cols[0], glass=ex.pop("glass", 0.85),
+                  **ex))
+    return out[:200]
+
+
+for _i, _sp in enumerate(_door_styles(), start=101):
+    OPENING_TYPES[f"D{_i}"] = _sp
+for _i, _sp in enumerate(_window_styles(), start=101):
+    OPENING_TYPES[f"W{_i}"] = _sp
+
 
 def opening_sketch(spec) -> list:
     """The elevation of a type as boxes in 0..1 (x across, y up) for the
@@ -143,9 +491,24 @@ def opening_sketch(spec) -> list:
         out.append((0.04, top + 0.02, 0.96, 0.96, "fixed"))
     if spec.get("side"):
         out.append((right + 0.02, 0.04, 0.96, top - 0.02, "fixed"))
+    if spec.get("shape") in ("arch", "round"):
+        # the curved windows: the painter draws the shape itself
+        return [(0.0, 0.0, 1.0, 1.0, spec["shape"])]
     n = int(spec.get("leaves", 0))
+    grid = spec.get("grid")
+
+    def bars(x0, y0, x1, y1):
+        if not grid:
+            return
+        for i in range(1, int(grid[0])):
+            x = x0 + (x1 - x0) * i / grid[0]
+            out.append((x - 0.006, y0, x + 0.006, y1, "bar"))
+        for j in range(1, int(grid[1])):
+            y = y0 + (y1 - y0) * j / grid[1]
+            out.append((x0, y - 0.006, x1, y + 0.006, "bar"))
     if n == 0:
         out.append((0.04, 0.04, 0.96, top - 0.02, "fixed"))
+        bars(0.04, 0.04, 0.96, top - 0.02)
         return out
     lw = (right - 0.04 - 0.04) / n
     fixed = int(spec.get("fixed", 0))
@@ -154,6 +517,7 @@ def opening_sketch(spec) -> list:
         x1 = x0 + lw - 0.01
         what = "fixed" if k >= n - fixed else ("glass" if spec.get("glass") else "leaf")
         out.append((x0, 0.04, x1, top - 0.02, what))
+        bars(x0, 0.04, x1, top - 0.02)
         if what != "fixed":
             out.append((x0, 0.04, x1, top - 0.02,
                         "arrow" if spec.get("slide") else
@@ -171,6 +535,36 @@ def opening_type(op) -> tuple[str, dict]:
         code = DEFAULT_STYLE[kind]
         spec = OPENING_TYPES[code]
     return code, spec
+
+
+def grid_length(spec, w, h) -> float:
+    """Metres of muntin bars (ลูกฟักกระจก) in one set — every glass pane's
+    grid (the 3D's bars, both faces counted once)."""
+    grid = spec.get("grid")
+    if not grid:
+        return 0.0
+    n = max(int(spec.get("leaves", 0)), 1)
+    hh = h - float(spec.get("transom") or 0.0)
+    pw = w / n
+    return n * ((int(grid[0]) - 1) * hh + (int(grid[1]) - 1) * pw)
+
+
+def opening_extras(spec, w, h) -> str:
+    """What a catalogue set carries beyond a plain one, for the BOQ basis."""
+    out = []
+    if spec.get("family"):
+        out.append(f"ชุด{spec['family']}")
+    if spec.get("colour") in ("black", "white", "grey"):
+        out.append({"black": "สีดำ", "white": "สีขาว", "grey": "สีเทา"}[spec["colour"]])
+    if spec.get("grid"):
+        out.append(f"ลูกฟัก {spec['grid'][0]}x{spec['grid'][1]} ยาว {grid_length(spec, w, h):.2f} ม.")
+    if spec.get("frost"):
+        out.append("กระจกฝ้า/ลอนลูกฟูก")
+    if spec.get("shape") == "arch":
+        out.append("วงกบโค้งครึ่งวงกลม + ปูนปั้นรอบโค้ง")
+    elif spec.get("shape") == "round":
+        out.append("วงกบกลม + ปูนปั้นรอบวง")
+    return " · ".join(out)
 
 
 def types_of(kind) -> list[tuple[str, dict]]:
@@ -220,7 +614,395 @@ SANITARY = {
 DECOR = {
     "GP": ("ฉากกั้นอาบน้ำกระจกนิรภัยใส 10 มม.", 0.90, 0.03, 0.0, 2.00),
     "PL": ("กระถางต้นไม้ประดับ", 0.40, 0.40, 0.0, 0.90),
+    # furniture and appliances (the owner: «ห้องนอน รวมไปถึงเครื่องใช้ไฟฟ้า») —
+    # shown in the plan and the 3D, never billed in the construction BOQ
+    "BED": ("เตียงนอน 5 ฟุต พร้อมหัวเตียง", 1.60, 2.10, 0.0, 1.00),
+    "BED1": ("เตียงเดี่ยว 3.5 ฟุต พร้อมหัวเตียง", 1.10, 2.05, 0.0, 0.95),
+    "NS": ("โต๊ะข้างเตียง + โคมไฟ", 0.45, 0.40, 0.0, 0.55),
+    "WR": ("ตู้เสื้อผ้า บานเปิด", 1.20, 0.60, 0.0, 2.00),
+    "ARM": ("เก้าอี้นวม", 0.75, 0.75, 0.0, 0.80),
+    "TB": ("โต๊ะข้าง", 0.50, 0.50, 0.0, 0.45),
+    "TV": ("ทีวีติดผนัง 43\" + ตู้วางทีวี", 1.20, 0.40, 0.0, 1.30),
+    "DK": ("โต๊ะทำงาน + เก้าอี้", 1.00, 0.55, 0.0, 0.75),
+    "FR": ("ตู้เย็น 2 ประตู", 0.65, 0.65, 0.0, 1.70),
+    "WM": ("เครื่องซักผ้าฝาหน้า", 0.60, 0.60, 0.0, 0.85),
 }
+# the owner (27 Nov): every room type its full set — the office, the meeting room, the
+# recreation room and the hotel-style reception (shown, never billed in the construction BOQ)
+DECOR.update({
+    "PC": ("โต๊ะทำงานคอมพิวเตอร์ + จอ + เก้าอี้สำนักงาน + รางเดินสายไฟ", 1.40, 0.70, 0.0, 0.75),
+    "COF": ("มุมกาแฟ: เคาน์เตอร์ + เครื่องชงกาแฟ + ตู้เย็นเล็ก", 1.20, 0.55, 0.0, 0.90),
+    "SOF": ("โซฟา 3 ที่นั่ง", 2.00, 0.85, 0.0, 0.85),
+    "CT": ("โต๊ะกลางรับแขก", 1.00, 0.55, 0.0, 0.40),
+    "WCH": ("เก้าอี้นั่งรอ 3 ที่นั่ง", 1.70, 0.60, 0.0, 0.85),
+    "BS": ("ชั้นหนังสือ / ตู้เอกสาร", 1.00, 0.35, 0.0, 1.90),
+    "MT8": ("โต๊ะประชุม 8 ที่นั่ง พร้อมเก้าอี้ และช่องปลั๊ก/HDMI กลางโต๊ะ", 3.20, 2.10, 0.0, 0.75),
+    "MT12": ("โต๊ะประชุม 12 ที่นั่ง พร้อมเก้าอี้ และช่องปลั๊ก/HDMI กลางโต๊ะ", 4.40, 2.30, 0.0, 0.75),
+    "SCR": ("จอแสดงผล 86\" + ลำโพงซาวด์บาร์ + กล้องประชุมทางไกล", 2.40, 0.12, 0.0, 2.10),
+    "PJ": ("โปรเจกเตอร์ติดเพดาน", 0.40, 0.35, 2.45, 0.20),
+    "GT": ("โต๊ะพูล/โต๊ะเกม", 2.30, 1.30, 0.0, 0.80),
+    "RCP": ("เคาน์เตอร์ต้อนรับ (แบบโรงแรม) + ผนังโลโก้ด้านหลัง", 3.00, 1.40, 0.0, 2.40),
+    # the kitchen (owner, 27 Nov: «ห้องครัวด้วย สวยๆ»): a run of base cabinets under a stone top
+    # with wall cabinets over it, the hob with its hood, the dining table
+    "KB": ("ตู้ครัวล่าง + ท็อปหิน + ตู้แขวนด้านบน (ช่วง 0.60 ม.)", 0.60, 0.60, 0.0, 2.20),
+    "HOB": ("เตาแก๊ส 2 หัวฝังท็อป + เครื่องดูดควัน + ตู้ล่าง", 0.80, 0.60, 0.0, 2.20),
+    "MW": ("ตู้วางไมโครเวฟ/เตาอบ (สูง)", 0.60, 0.60, 0.0, 2.20),
+    "DT": ("โต๊ะรับประทานอาหาร 4 ที่นั่ง พร้อมเก้าอี้", 1.30, 1.50, 0.0, 0.75),
+    # ห้องอาบน้ำ (owner, 27 Nov): the shower's wet zone a step down behind a stone curb
+    "WZ": ("โซนเปียกฝักบัว พื้นลดระดับ 5 ซม. ขอบหินกันน้ำ + รางระบายน้ำ", 1.20, 1.20, 0.0, 0.05),
+    "BN": ("ม้านั่งไม้ในห้องอาบน้ำ + ชั้นวางผ้าเช็ดตัว", 1.00, 0.40, 0.0, 0.45),
+    # ห้องน้ำแบบหรู (owner, 1 Dec «ห้องน้ำไม่หรู สร้างมาได้เลย แบบสวย»)
+    "RSH": ("ชุดฝักบัวเรนชาวเวอร์ 10 นิ้ว ก้านติดเพดาน + ฝักบัวสายอ่อน + วาล์วผสมน้ำ (สีดำด้าน)", 0.30, 0.30, 0.0, 2.25),
+    "LMR": ("กระจกเงาไฟ LED ขอบโค้ง พร้อมไฟผนังคู่", 1.20, 0.05, 1.00, 0.90),
+    "TWR": ("ราวแขวนผ้าไฟฟ้า (อุ่นผ้า) แบบบันได", 0.55, 0.10, 0.45, 0.85),
+    "NCH": ("ช่องวางของในผนังฝักบัว พร้อมไฟ LED", 0.60, 0.10, 1.10, 0.30),
+    "RUG": ("พรมเช็ดเท้าหน้าอ่าง", 0.90, 0.55, 0.0, 0.01),
+    "STL": ("เก้าอี้ไม้สักข้างอ่างอาบน้ำ + ถาดเทียน", 0.40, 0.40, 0.0, 0.45),
+    # the palette's other rooms (owner, 7 Dec)
+    "SB": ("ตู้ข้าง/ตู้โชว์ห้องอาหาร", 1.20, 0.45, 0.0, 0.85),
+    "ALT": ("โต๊ะหมู่บูชา หมู่ 9 + ตั่งรอง", 1.20, 0.50, 0.0, 1.40),
+    "SHF": ("ชั้นวางของเหล็ก 4 ชั้น", 1.20, 0.45, 0.0, 1.80),
+    "CAR": ("รถยนต์นั่ง (ตำแหน่งจอด)", 1.80, 4.60, 0.0, 1.45),
+    "OCH": ("ชุดโต๊ะเก้าอี้ระเบียง 2 ที่นั่ง", 1.20, 0.80, 0.0, 0.75),
+})
+#: the furniture / appliance codes (DECOR, not billed)
+FURNITURE = ("BED", "BED1", "NS", "WR", "ARM", "TB", "TV", "DK", "FR", "WM",
+             "PC", "COF", "SOF", "CT", "WCH", "BS", "MT8", "MT12", "SCR", "PJ", "GT", "RCP",
+             "KB", "HOB", "MW", "DT", "WZ", "BN", "RSH", "LMR", "TWR", "NCH", "RUG", "STL",
+             "SB", "ALT", "SHF", "CAR", "OCH")
+
+
+class _Placer:
+    """Lays furniture in a room ``w`` × ``d`` (local plan, corner at 0, 0): every piece back to a
+    wall (or free in the middle), never over a door's way in (its width + 0.30 m, 1.0 m into the
+    room) nor a tall piece in front of a window — the owner: «ไม่ให้ตรงกับประตูทางเข้าและหน้าต่าง»."""
+
+    def __init__(self, w, d, openings, wall=0.08):
+        self.w, self.d, self.wall = w, d, wall
+        self.busy = []                               # (x0, y0, x1, y1, tall_only)
+        self.walls_open = {"S": [], "N": [], "W": [], "E": []}
+        for kind, ox, oy, ow in openings or []:
+            side = min((("S", abs(oy)), ("N", abs(oy - d)), ("W", abs(ox)), ("E", abs(ox - w))),
+                       key=lambda t: t[1])[0]
+            c = ox if side in ("S", "N") else oy
+            self.walls_open[side].append((kind, c, ow))
+            half = ow / 2 + (0.15 if kind == "door" else 0.05)
+            deep = 1.00 if kind == "door" else 0.60
+            if side == "S":
+                r = (c - half, 0.0, c + half, deep)
+            elif side == "N":
+                r = (c - half, d - deep, c + half, d)
+            elif side == "W":
+                r = (0.0, c - half, deep, c + half)
+            else:
+                r = (w - deep, c - half, w, c + half)
+            self.busy.append(r + (kind != "door",))
+        self.out = []
+
+    def has_door(self, side):
+        return any(k == "door" for k, _c, _w in self.walls_open[side])
+
+    def free(self, r, tall):
+        x0, y0, x1, y1 = r
+        if x0 < self.wall - 1e-6 or y0 < self.wall - 1e-6 or x1 > self.w - self.wall + 1e-6 or \
+                y1 > self.d - self.wall + 1e-6:
+            return False
+        for b in self.busy:
+            if b[4] and not tall:
+                continue                             # under a window sill: low pieces may stand
+            if x0 < b[2] - 1e-6 and b[0] < x1 - 1e-6 and y0 < b[3] - 1e-6 and b[1] < y1 - 1e-6:
+                return False
+        return True
+
+    def place(self, code, sides=("N", "E", "W", "S"), at=0.5, gap=0.0, clear=0.0, tall=None):
+        """Back to the first wall of ``sides`` with room, as near ``at`` (fraction along it) as
+        it goes; ``clear``: the free space kept in front of it. Returns (x, y) or None."""
+        if code in DECOR:
+            _n, pw, pd, z0, ph = DECOR[code]
+        elif code in SANITARY:
+            _n, _i, _r, pw, pd, z0, ph = SANITARY[code]
+            pd = max(pd, 0.60) if code.startswith("SK") else pd     # a sink stands in a 0.60 counter
+            if code == "BT2":                                        # the freestanding bath as modelled,
+                pw, pd = 1.85, 1.05                                  # with its floor mixer
+        else:
+            return None
+        tall = (z0 + ph > 1.0 and z0 < 1.0) if tall is None else tall
+        for side in sides:
+            along = side in ("S", "N")
+            L = self.w if along else self.d
+            cands = []
+            k = 0.0
+            while k <= L:
+                cands.append(k)
+                k += 0.05
+            cands.sort(key=lambda v: abs(v - at * L))
+            for c in cands:
+                if along:
+                    x0, x1 = c - pw / 2, c + pw / 2
+                    y0, y1 = (self.wall + gap, self.wall + gap + pd) if side == "S" else \
+                        (self.d - self.wall - gap - pd, self.d - self.wall - gap)
+                    keep = (x0, y1, x1, y1 + clear) if side == "S" else (x0, y0 - clear, x1, y0)
+                    cx, cy, dir_ = c, (y0 + y1) / 2, 0
+                else:
+                    y0, y1 = c - pw / 2, c + pw / 2
+                    x0, x1 = (self.wall + gap, self.wall + gap + pd) if side == "W" else \
+                        (self.w - self.wall - gap - pd, self.w - self.wall - gap)
+                    keep = (x1, y0, x1 + clear, y1) if side == "W" else (x0 - clear, y0, x0, y1)
+                    cx, cy, dir_ = (x0 + x1) / 2, c, 1
+                if self.free((x0, y0, x1, y1), tall):
+                    self.busy.append((x0, y0, x1, y1, False))
+                    if clear > 0:
+                        self.busy.append(keep + (False,))
+                    self.out.append((code, round(cx, 3), round(cy, 3), dir_))
+                    return cx, cy
+        return None
+
+    def centre(self, code, dir_=0, at=(0.5, 0.5)):
+        """Free-standing (a meeting table, a game table) round ``at`` (fractions)."""
+        if code not in DECOR:
+            return None
+        _n, pw, pd, _z, _h = DECOR[code]
+        sx, sy = (pw, pd) if dir_ == 0 else (pd, pw)
+        best = None
+        for i in range(-12, 13):
+            for j in range(-12, 13):
+                cx, cy = self.w * at[0] + i * 0.05, self.d * at[1] + j * 0.05
+                r = (cx - sx / 2, cy - sy / 2, cx + sx / 2, cy + sy / 2)
+                if self.free(r, False):
+                    dist = abs(i) + abs(j)
+                    if best is None or dist < best[0]:
+                        best = (dist, cx, cy, r)
+        if best is None:
+            return None
+        self.busy.append(best[3] + (False,))
+        self.out.append((code, round(best[1], 3), round(best[2], 3), dir_))
+        return best[1], best[2]
+
+    def ceiling(self, code, x, y, dir_=0):
+        self.out.append((code, round(x, 3), round(y, 3), dir_))
+
+
+def _quiet_sides(pl, order=("N", "E", "W", "S")):
+    """The walls with no door first (the bed's head, the screen, the counter go there)."""
+    return tuple(sorted(order, key=lambda sd: (pl.has_door(sd), order.index(sd))))
+
+
+def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> list:
+    """The furniture of a room by its type (its name), clear of its doors and windows:
+    [(code, x, y, dir)] from the room's corner. Each set only in its own room type —
+    beds only in a bedroom, the office set only in an office … (owner, 27 Nov)."""
+    n = str(name or "")
+    if not holds_fixtures(n):                        # a hall, corridor, balcony, store …: left empty
+        return []
+    pl = _Placer(w, d, openings, wall)
+    quiet = _quiet_sides(pl)
+    if n.startswith("ห้องนอน"):
+        big = w >= 3.0 and d >= 3.0
+        bed = "BED" if big else "BED1"
+        head = quiet[0]
+        p = pl.place(bed, (head,) + tuple(sd for sd in quiet if sd != head), clear=0.6, tall=True)
+        if not p:
+            # every wall has a door or a window: the bed's head under a window (low, its sill above),
+            # still clear of every door's way in
+            p = pl.place(bed, quiet, clear=0.6, tall=False)
+        if not p and big:
+            bed = "BED1"
+            p = pl.place(bed, quiet, clear=0.6, tall=False)
+        if p:
+            _n, bw, _bd, _z, _h = DECOR[bed]
+            for sgn in (-1, 1):                      # the bedside tables each side of the head
+                side = pl.out[-1 if sgn < 0 else -1]
+                (_c, bx, by, bdir) = [o for o in pl.out if o[0] == bed][0]
+                if bdir == 0:
+                    at = (bx + sgn * (bw / 2 + 0.25)) / w
+                    pl.place("NS", (head,), at=at)
+                else:
+                    at = (by + sgn * (bw / 2 + 0.25)) / d
+                    pl.place("NS", (head,), at=at)
+                del side
+        pl.place("WR", quiet[1:] + quiet[:1], at=0.15, clear=0.6)
+        opp = {"N": "S", "S": "N", "E": "W", "W": "E"}[head]
+        pl.place("TV", (opp,) + quiet, at=0.5)
+        if big:
+            pl.place("DK", quiet[1:] + quiet[:1], at=0.85, clear=0.5)
+            pl.place("ARM", tuple(reversed(quiet)), at=0.1)
+        return pl.out
+    if n.startswith("ห้องทำงาน"):
+        for at in (0.25, 0.75, 0.25, 0.75):
+            if not pl.place("PC", quiet, at=at, clear=0.7):
+                break
+        pl.place("COF", tuple(reversed(quiet)), at=0.85)
+        pl.place("BS", quiet, at=0.05)
+        if pl.place("SOF", tuple(reversed(quiet)), at=0.4, clear=0.4):
+            pl.centre("CT", at=(0.5, 0.5))
+        pl.place("WCH", ("S", "W", "E", "N"), at=0.6)
+        pl.place("PL", ("E", "W", "N", "S"), at=0.02)
+        return pl.out
+    if n.startswith("ห้องประชุม"):
+        big = w * d >= 30.0 and max(w, d) >= 6.0
+        tb = "MT12" if big else "MT8"
+        long_x = w >= d
+        if not pl.centre(tb, 0 if long_x else 1):
+            pl.centre("MT8", 0 if long_x else 1)
+        short = ("E", "W") if long_x else ("N", "S")
+        side = next((sd for sd in short if not pl.has_door(sd)), short[0])
+        pl.place("SCR", (side,), at=0.5, tall=False)
+        pl.ceiling("PJ", w / 2 if long_x else w / 2, d / 2, 0 if long_x else 1)
+        pl.place("COF", tuple(sd for sd in ("N", "S", "E", "W") if sd not in short), at=0.9)
+        pl.place("PL", ("N", "S", "E", "W"), at=0.02)
+        return pl.out
+    if n.startswith("ห้องสันทนาการ"):
+        pl.place("TV", quiet, at=0.5)
+        if pl.place("SOF", tuple(reversed(quiet)), at=0.5, clear=0.45):
+            pl.centre("CT", at=(0.5, 0.45))
+        if w * d >= 18.0:
+            pl.centre("GT", 0 if w >= d else 1, at=(0.5, 0.75))
+        pl.place("BS", quiet[1:] + quiet[:1], at=0.1)
+        pl.place("ARM", quiet[1:] + quiet[:1], at=0.8)
+        pl.place("ARM", tuple(reversed(quiet)), at=0.15)
+        pl.place("PL", ("E", "W", "N", "S"), at=0.02)
+        return pl.out
+    if n.startswith(("ห้องต้อนรับ", "ล็อบบี้", "โถงต้อนรับ")):
+        pl.place("RCP", quiet, at=0.5, clear=0.9)
+        if pl.place("SOF", tuple(reversed(quiet)), at=0.5, clear=0.45):
+            pl.centre("CT", at=(0.5, 0.4))
+        pl.place("WCH", tuple(reversed(quiet)), at=0.2)
+        for _k in range(2):
+            pl.place("PL", ("E", "W", "N", "S"), at=0.02)
+        return pl.out
+    if n.startswith(("ห้องอาบน้ำ", "อาบน้ำ")) and min(w, d) >= 1.6:
+        return bathing_room_layout(w, d, wall, [(t_, x_, y_, w_) for t_, x_, y_, w_ in (openings or ())])
+    if n.startswith(("ห้องอาบน้ำ", "อาบน้ำ")):
+        # a bathing room without a WC: the shower in a stepped-down wet zone behind a glass
+        # screen in one corner, the bath (freestanding when there is room) on the quiet wall,
+        # the vanity with its mirror, a towel rail, a bench, a plant
+        side = quiet[0]
+        corner = 0.0 if side in ("N", "S") else 0.0
+        if pl.place("WZ", (side,), at=0.02, tall=False):
+            wz = pl.out[-1]
+            # the shower set on the wall behind the wet zone, the drain in it
+            sx_, sy_ = wz[1], wz[2]
+            if side == "N":
+                sy_ = d - wall - 0.10
+            elif side == "S":
+                sy_ = wall + 0.10
+            elif side == "E":
+                sx_ = w - wall - 0.10
+            else:
+                sx_ = wall + 0.10
+            pl.out.append(("RSH", round(sx_, 3), round(sy_, 3), wz[3]))          # rain shower (luxury)
+            nx_, ny_ = sx_, sy_
+            if side in ("N", "S"):
+                nx_ = sx_ + 0.40
+            else:
+                ny_ = sy_ + 0.40
+            pl.out.append(("NCH", round(nx_, 3), round(ny_, 3), wz[3]))
+            pl.out.append(("FD", wz[1], wz[2], wz[3]))
+            # the glass screen along the wet zone's open side
+            _c, wx, wy, wd = wz
+            if wd == 0:
+                pl.out.append(("GP", round(wx + 0.62, 3), wy, 1))
+            else:
+                pl.out.append(("GP", wx, round(wy + 0.62, 3), 0))
+        bath = "BT2" if (w * d >= 5.0 and max(w, d) >= 2.3) else "BT"
+        if pl.place(bath, (side,) + quiet[1:], at=0.6, clear=0.5, tall=False) and bath == "BT2":
+            _c, bx_, by_, bd_ = pl.out[-1]
+            pl.out.append(("RUG", round(bx_ + (0.0 if bd_ == 0 else (0.75 if bx_ < w / 2 else -0.75)), 3),
+                           round(by_ + ((0.65 if by_ < d / 2 else -0.65) if bd_ == 0 else 0.0), 3), bd_))
+            pl.place("STL", (side,) + quiet[1:], at=0.95, tall=False)
+        lv = "LV2" if max(w, d) >= 3.0 else "LV"
+        if pl.place(lv, quiet[1:] + quiet[:1], at=0.5, clear=0.6, tall=False):
+            _c, lx, ly, ld = pl.out[-1]
+            # the mirror on the wall over the basin
+            if ld == 0:
+                ly = wall + 0.02 if ly < d / 2 else d - wall - 0.02
+            else:
+                lx = wall + 0.02 if lx < w / 2 else w - wall - 0.02
+            pl.out.append(("LMR", round(lx, 3), round(ly, 3), ld))               # LED mirror + sconces
+        if not pl.place("TWR", quiet[1:] + quiet[:1], at=0.1, tall=False):
+            pl.place("TR", quiet[1:] + quiet[:1], at=0.1, tall=False)
+        pl.place("BN", tuple(reversed(quiet)), at=0.5)
+        pl.place("PL", ("E", "W", "N", "S"), at=0.98)
+        del corner
+        return pl.out
+    if n.startswith("ห้องครัว"):
+        # one straight run on the quietest wall, as a kitchen designer lays it: the fridge at the
+        # end, a cabinet, the sink (under the window is fine: low), cabinets, the hob, a tall unit
+        side = quiet[0]
+        along = side in ("S", "N")
+        L = (w if along else d) - 2 * wall
+        run = [("FR", 0.65), ("KB", 0.60), ("SK1", 0.80), ("KB", 0.60), ("HOB", 0.80), ("KB", 0.60),
+               ("MW", 0.60)]
+        while sum(r[1] for r in run) > L - 0.05 and len(run) > 3:
+            run.pop(1 if run[1][0] == "KB" else -1)
+        pos = wall + 0.02
+        start = (L - sum(r[1] for r in run)) / 2 + wall
+        pos = start
+        for code, ln in run:
+            at = (pos + ln / 2) / (w if along else d)
+            # the wall cabinets / hood are tall: they keep off a window; the sink may stand under it
+            pl.place(code, (side,), at=at, tall=False if code == "SK1" else None)
+            pos += ln
+        # a floor drain (ตะแกรงกรองผง + ที่ดักกลิ่น) in front of the sink — the grey water of the
+        # sink and the floor run out through the drain system (wanic_mep: outside the building)
+        for c_, sx_, sy_, sd_ in list(pl.out):
+            if c_ == "SK1":
+                fx_ = sx_ if side in ("N", "S") else (sx_ + (0.75 if side == "W" else -0.75))
+                fy_ = sy_ if side in ("E", "W") else (sy_ + (0.75 if side == "S" else -0.75))
+                pl.out.append(("FD", round(fx_, 3), round(fy_, 3), sd_))
+        if w >= 2.8 and d >= 2.8:
+            pl.centre("DT", 0 if w >= d else 1, at=(0.5, 0.45))
+        pl.place("PL", ("E", "W", "N", "S"), at=0.02)
+        return pl.out
+    if n.startswith(("ห้องนั่งเล่น", "ห้องรับแขก")):
+        pl.place("TV", quiet, at=0.5)
+        if pl.place("SOF", tuple(reversed(quiet)), at=0.5, clear=0.45):
+            pl.centre("CT", at=(0.5, 0.5))
+        pl.place("ARM", quiet[1:] + quiet[:1], at=0.2)
+        pl.place("PL", ("E", "W", "N", "S"), at=0.02)
+        return pl.out
+    # the rooms of the palette that had no set (owner, 7 Dec «ให้มีอุปกรณ์ในห้องที่คลิกวาง»)
+    if n.startswith(("ห้องรับประทานอาหาร", "ห้องอาหาร")):
+        pl.centre("DT", 0 if w >= d else 1)
+        pl.place("SB", quiet, at=0.5)
+        pl.place("PL", ("E", "W", "N", "S"), at=0.02)
+        return pl.out
+    if n.startswith("ห้องพระ"):
+        pl.place("ALT", quiet, at=0.5, clear=0.9)
+        pl.place("RUG", tuple(reversed(quiet)), at=0.5)
+        return pl.out
+    if n.startswith("ห้องเก็บของ"):
+        for at in (0.2, 0.8, 0.2, 0.8):
+            pl.place("SHF", quiet + tuple(reversed(quiet)), at=at, clear=0.7)
+        return pl.out
+    if n.startswith(("ที่จอดรถ", "โรงจอดรถ")):
+        pl.centre("CAR", 0 if d >= w else 1)
+        return pl.out
+    if n.startswith("ระเบียง"):
+        pl.place("OCH", quiet, at=0.5)
+        pl.place("PL", ("E", "W", "N", "S"), at=0.02)
+        return pl.out
+    if n.startswith(("ห้องซักล้าง", "ซักล้าง", "ลานซักล้าง")):
+        pl.place("WM", quiet, at=0.2)
+        pl.place("SHF", quiet, at=0.8, clear=0.6)
+        return pl.out
+    return []
+
+
+#: the room types that hold fixtures and furniture at all (owner, 8 Dec «ห้องที่มีอุปกรณ์ได้ มี ห้องนอน
+#: ห้องน้ำ ห้องอาบน้ำ ห้องครัว ห้องประชุม ห้องรับประทานอาหาร ห้องนั่งเล่น ห้องนอนใหญ่ ห้องทำงาน ห้องซักล้าง
+#: ห้องพระ ที่เหลือต้องเป็นห้องโล่ง ๆ ไม่มีอะไรวาง») — every other room (stair, hall, corridor, balcony,
+#: store, car park …) is left empty
+FIXTURE_ROOMS = ("ห้องนอน", "ห้องน้ำ", "ห้องอาบน้ำ", "ห้องครัว", "ห้องประชุม", "ห้องรับประทานอาหาร",
+                 "ห้องอาหาร", "ห้องนั่งเล่น", "ห้องทำงาน", "ห้องซักล้าง", "ซักล้าง", "ห้องพระ")
+#: the room types that get a furniture set by ``furnish`` (the bathrooms have their own layout)
+FURNISHED = ("ห้องนอน", "ห้องครัว", "ห้องอาบน้ำ", "ห้องทำงาน", "ห้องประชุม", "ห้องนั่งเล่น",
+             "ห้องรับประทานอาหาร", "ห้องอาหาร", "ห้องพระ")
+
+
+def holds_fixtures(name) -> bool:
+    """A room of this name may hold fixtures/furniture (``FIXTURE_ROOMS``); the rest stay empty."""
+    return str(name or "").strip().startswith(FIXTURE_ROOMS)
 
 #: The fittings «ชุดห้องน้ำมาตรฐาน» puts into a bathroom, with where along
 #: the room (fractions of w, d) each goes.
@@ -230,7 +1012,156 @@ BATHROOM_SET = [("WC1", 0.25, 0.80), ("SP", 0.08, 0.80), ("TP", 0.45, 0.92),
 KITCHEN_SET = [("SK1", 0.50, 0.88), ("FD", 0.50, 0.50)]
 
 
-def bathroom_layout(w: float, d: float, wall: float = 0.08) -> list:
+def bedroom_layout(w: float, d: float, wall: float = 0.08) -> list:
+    """ห้องนอน as the owner's plan draws it: the bed's head on the far wall
+    (a 5-ft bed, a 3.5-ft one in a small room) with a bedside table and
+    lamp each side, the wardrobe against a side wall, the TV on the wall
+    facing the bed, an armchair and side table by the window corner (when
+    there is room). [(code, x, y, dir)] from the room's corner."""
+    out = []
+    big = w >= 3.0 and d >= 3.0
+    bed, bw, bd = ("BED", 1.60, 2.10) if big else ("BED1", 1.10, 2.05)
+    if w < bw + 0.6 or d < bd + 0.6:
+        return out
+    bx = w / 2 if w < 3.6 else w / 2 + 0.30                    # a little off the wardrobe
+    out.append((bed, bx, d - wall - bd / 2, 0))
+    for side in (-1, 1):
+        nx = bx + side * (bw / 2 + 0.25)
+        if wall + 0.22 < nx < w - wall - 0.22:
+            out.append(("NS", nx, d - wall - 0.20, 0))
+    if w >= 3.0 and bx - bw / 2 - 0.30 > 0.65:                 # wardrobe on the left wall
+        out.append(("WR", wall + 0.30, d - wall - 0.70, 1))
+    elif d >= bd + 1.4:                                         # or beside the door wall
+        out.append(("WR", w - wall - 0.70, wall + 0.30, 0))
+    if d >= bd + 1.2:
+        out.append(("TV", bx, wall + 0.20, 0))
+    if big and d >= bd + 1.6 and w >= 3.4:
+        out.append(("ARM", wall + 0.50, wall + 0.55, 0))
+        out.append(("TB", wall + 1.10, wall + 0.40, 0))
+    return [(c, round(x, 3), round(y, 3), dr) for c, x, y, dr in out]
+
+
+def bathroom_layout(w: float, d: float, wall: float = 0.08, ops=()) -> list:
+    """``_bathroom_layout`` turned so no fitting stands in a door's way (owner, 30 Nov: «แก้ไข
+    สุขภัณฑ์ให้ไม่ขวางประตู»): of the set as drawn, mirrored across the room, along it, or
+    both — and, in a square room, the same along the other wall — the first that keeps every
+    fitting out of each door's swing (its width + 10 cm, 0.85 m into the room). ``ops`` as
+    ``furnish``: [(type, x, y, width)] on the room's edges, from its corner."""
+    return _turned(lambda w_, d_, wl_: _luxury(_bathroom_layout(w_, d_, wl_)), w, d, wall, ops)
+
+
+def _turned(layout, w, d, wall, ops):
+    """``layout(w, d, wall)`` mirrored / turned so no item stands in a door's swing."""
+    doors = [(ox, oy, max(float(ow), 0.6)) for t, ox, oy, ow in ops or () if str(t) == "door"]
+    # หน้าต่าง (owner, 2 Dec «สุขภัณฑ์หรือเฟอร์นิเจอร์ยังวางขวางประตูหรือหน้าต่าง»): nothing stands against a window
+    wins = [(ox, oy, max(float(ow), 0.4)) for t, ox, oy, ow in ops or () if str(t) == "window"]
+    cands = [layout(w, d, wall)]
+    if abs(w - d) < 0.05:
+        cands.append([(c, y, x, 1 - dr) for c, x, y, dr in layout(d, w, wall)])
+    if not doors and not wins:
+        return cands[0]
+    low = {"FD", "RUG", "WZ"}                                  # flat on the floor: never in the way
+
+    def zone_hits(items):
+        n = 0
+        for c, x, y, _dr in items:
+            for ox, oy, ow in doors:
+                if abs(oy) < 0.07 or abs(oy - d) < 0.07:          # a door on a wall along x
+                    if abs(x - ox) < ow / 2 + 0.10 + 0.25 and abs(y - oy) < 0.85 + 0.20:
+                        n += 10
+                elif abs(x - ox) < 0.85 + 0.20 and abs(y - oy) < ow / 2 + 0.10 + 0.25:
+                    n += 10
+            if c in low:
+                continue
+            for ox, oy, ow in wins:                           # against the window's wall, within its width
+                if abs(oy) < 0.07 or abs(oy - d) < 0.07:
+                    if abs(x - ox) < ow / 2 + 0.15 and abs(y - oy) < 0.45:
+                        n += 1
+                elif abs(x - ox) < 0.45 and abs(y - oy) < ow / 2 + 0.15:
+                    n += 1
+        return n
+    best = None
+    for items in cands:
+        for mx in (False, True):
+            for my in (False, True):
+                t = [(c, round(w - x, 3) if mx else x, round(d - y, 3) if my else y, dr) for c, x, y, dr in items]
+                h = zone_hits(t)
+                if best is None or h < best[0]:
+                    best = (h, t)
+                if h == 0:
+                    return t
+    return best[1]
+
+
+def luxury_bath_layout(w: float, d: float, wall: float = 0.08) -> list:
+    """ห้องอาบน้ำแบบหรู (owner, 1 Dec «ห้องน้ำไม่หรู สร้างมาได้เลย แบบสวย»), along the long wall:
+    a walk-in shower at one end (stepped-down wet zone, rain shower, lit niche, drain, a glass
+    screen), the freestanding bath on the back wall next to it with a teak stool and a mat, the
+    vanity (two basins when long enough) with an LED mirror on the front wall, a heated towel
+    ladder at the far end, a plant in the corner. [(code, x, y, dir)] from the room's corner."""
+    long_x = w >= d
+    L, S = (w, d) if long_x else (d, w)
+    items = []
+
+    def put(code, a, b, dr=0):
+        items.append((code, a, b, dr))
+    wet = 1.10 if S >= 1.8 else 0.95
+    # the walk-in shower: across the end, its glass screen standing out into the room
+    put("WZ", wet / 2 + wall / 2, S / 2, 1)
+    put("RSH", wall + 0.10, S / 2, 1)
+    put("NCH", wall + 0.05, min(S / 2 + 0.45, S - wall - 0.35), 1)
+    put("FD", wet / 2, S / 2, 0)
+    put("GP", wet + 0.02, S - wall - 0.45, 1)
+    rest = L - wet - 0.10
+    bath = rest >= 1.75 and S >= 1.9
+    if bath:
+        bx = wet + 0.10 + 0.82                                     # the bath on the back wall
+        put("BT2", bx, S - wall - 0.45, 0)
+        put("RUG", bx, S - wall - 0.45 - 0.75, 0)
+        if L - (bx + 0.82) > 0.45:
+            put("STL", bx + 0.82 + 0.25, S - wall - 0.30, 0)
+    vanity = "LV2" if rest >= 1.60 else "LV"
+    vw = 1.40 if vanity == "LV2" else 0.60
+    vx = L - wall - 0.15 - vw / 2 if bath else wet + 0.10 + rest / 2
+    if not bath:                                                   # the vanity on the back wall
+        put(vanity, vx, S - wall - 0.25, 0)
+        put("LMR", vx, S - wall - 0.02, 0)
+        put("BN", vx, wall + 0.25, 0)
+    else:                                                          # the vanity on the front wall
+        put(vanity, vx, wall + 0.25, 0)
+        put("LMR", vx, wall + 0.02, 0)
+    put("TWR", L - wall - 0.05, S / 2 if bath else S - wall - 0.45, 1)
+    put("PL", L - wall - 0.25, S - wall - 0.25 if not bath else wall + 0.25 + (0.6 if vx + vw / 2 > L - 0.6 else 0), 0)
+    out = []
+    for code, a, b_, dr in items:
+        x, y = (a, b_) if long_x else (b_, a)
+        out.append((code, round(x, 3), round(y, 3), dr if long_x else 1 - dr))
+    return out
+
+
+#: the bathroom set made luxurious (owner, 1 Dec): rain shower, heated towel ladder, LED mirror
+#: over a double vanity, a lit niche by the shower and a plant
+LUX_SWAP = {"SH": "RSH", "TR": "TWR"}
+
+
+def _luxury(items) -> list:
+    out = []
+    lv2 = any(c == "LV2" for c, *_r in items)
+    for c, x, y, dr in items:
+        c2 = LUX_SWAP.get(c, c)
+        if c == "MR" and lv2:
+            c2 = "LMR"
+        out.append((c2, x, y, dr))
+        if c == "SH":                                             # a lit niche beside the shower
+            out.append(("NCH", round(x + (0.40 if dr == 0 else 0.0), 3), round(y + (0.0 if dr == 0 else 0.40), 3), dr))
+    return out
+
+
+def bathing_room_layout(w: float, d: float, wall: float = 0.08, ops=()) -> list:
+    return _turned(luxury_bath_layout, w, d, wall, ops)
+
+
+def _bathroom_layout(w: float, d: float, wall: float = 0.08) -> list:
     """Fittings for a bathroom ``w`` × ``d`` (grid size, m), laid out along
     its long wall the way a designer would — the wet zone (shower behind a
     glass screen, or a freestanding bath when there is room) at one end,
@@ -289,35 +1220,103 @@ def bathroom_layout(w: float, d: float, wall: float = 0.08) -> list:
 # Room finishes
 # ---------------------------------------------------------------------------
 
-#: room type → (floor recipe, wall tile recipe or "", tile height m,
-#: ceiling: True/False)
+#: room type → (floor recipe, wall tile recipe or "", tile height m, ceiling: True/False) — by the room's use
+#: (owner, 16 Dec «เพิ่มวัสดุ ปูน + ปูกระเบื้อง และวัสดุที่เกี่ยวข้องกับการปูกระเบื้อง ในห้องแต่ละห้อง ตามการใช้งาน»):
+#: the DRY PROCESS recipes of กรมบัญชีกลาง (กระเบื้อง + ปูนกาวซีเมนต์ + ยาแนว, ไม่รวมปูนทรายปรับระดับ) on their own
+#: screed (:data:`SCREED`), anti-slip ceramic in the wet rooms, granite tiles in the living rooms, unglazed
+#: clay tiles outside; the ห้องน้ำ tiled to 2.00 ม., the kitchen's counter wall to 0.60 ม.
 ROOM_FINISH = {
-    "ห้องน้ำ": ("9.26", "7.16", 2.00, True),
-    "ห้องครัว": ("9.30", "7.16", 0.60, True),
-    "ห้องซักล้าง": ("9.26", "7.16", 1.20, True),
-    "ระเบียง": ("9.26", "", 0.0, False),
-    "ชานพัก": ("9.26", "", 0.0, False),
+    "ห้องน้ำ": ("9.61", "7.16", 2.00, True),
+    "ห้องอาบน้ำ": ("9.61", "7.16", 2.00, True),
+    "ห้องส้วม": ("9.61", "7.16", 2.00, True),
+    "ห้องครัว": ("9.70", "7.16", 0.60, True),
+    "ห้องซักล้าง": ("9.61", "7.16", 1.20, True),
+    "ลานซักล้าง": ("9.61", "", 0.0, False),
+    "ระเบียง": ("9.48", "", 0.0, False),
+    "ชานพัก": ("9.48", "", 0.0, False),
     "ที่จอดรถ": ("9.3", "", 0.0, False),
+    "ห้องนอน": ("9.72", "", 0.0, True),
+    "ห้องนั่งเล่น": ("9.72", "", 0.0, True),
+    "ห้องรับแขก": ("9.72", "", 0.0, True),
+    "ห้องรับประทานอาหาร": ("9.72", "", 0.0, True),
+    "ห้องทำงาน": ("9.71", "", 0.0, True),
+    "โถง": ("9.72", "", 0.0, True),
+    "ห้องเก็บของ": ("9.69", "", 0.0, True),
 }
 DEFAULT_FINISH = ("9.30", "", 0.0, True)
+#: ปูนทรายปรับระดับ under a tile laid by the dry process (recipes 9.1 / 9.2): 4 cm in the wet rooms (the fall
+#: to the floor drain), 3 cm elsewhere
+SCREED = {"dry": "9.1", "wet": "9.2"}
+WATERPROOF_TEXT = "กันซึมพื้นห้องน้ำ ซีเมนต์กันซึมชนิดยืดหยุ่น 2 ชั้น (พื้น + ผนังสูง 0.30 ม.)"
+WATERPROOF_UP = 0.30
+#: พื้นหลังคา ค.ส.ล. (ดาดฟ้า): the same flexible cement, over the whole slab (the roof-slab note of the
+#: standard set: «หลังคาดาดฟ้า คสล. ทำระบบกันซึม ลาดเอียง 1:100 สู่ท่อระบายน้ำ»)
+ROOF_WATERPROOF_TEXT = "กันซึมพื้นหลังคา ค.ส.ล. (ดาดฟ้า) ซีเมนต์กันซึมชนิดยืดหยุ่น 2 ชั้น"
+#: tile colours the user picks (ห้องละสี, owner 16 Dec «ให้ผู้ใช้เลือกสีได้»): name → rgb of the 3-D
+FLOOR_COLORS = {
+    "ขาว": (0.95, 0.95, 0.93), "ขาวมุก": (0.93, 0.92, 0.88), "ครีม": (0.92, 0.87, 0.76),
+    "เบจ": (0.84, 0.77, 0.65), "เทาอ่อน": (0.80, 0.80, 0.78), "เทา": (0.62, 0.62, 0.61),
+    "เทาเข้ม": (0.38, 0.38, 0.38), "ดำ": (0.16, 0.16, 0.17), "ลายไม้โอ๊ค": (0.74, 0.58, 0.40),
+    "ลายไม้วอลนัท": (0.47, 0.33, 0.22), "ลายหินอ่อนขาว": (0.91, 0.90, 0.88), "ลายหินทราย": (0.80, 0.72, 0.58),
+    "ดินเผา": (0.72, 0.42, 0.28), "ฟ้า": (0.62, 0.78, 0.88), "เขียวเซจ": (0.66, 0.73, 0.62),
+}
+#: room type → (floor colour, wall tile colour) when the room has none of its own
+ROOM_COLORS = {"ห้องน้ำ": ("เทาอ่อน", "ขาว"), "ห้องอาบน้ำ": ("เทาอ่อน", "ขาว"), "ห้องส้วม": ("เทาอ่อน", "ขาว"),
+               "ห้องครัว": ("ครีม", "ขาว"), "ห้องซักล้าง": ("เทา", "ขาว"), "ลานซักล้าง": ("เทา", ""),
+               "ระเบียง": ("ดินเผา", ""), "ชานพัก": ("ดินเผา", ""), "ที่จอดรถ": ("เทา", ""),
+               "ห้องนอน": ("ลายไม้โอ๊ค", ""), "ห้องทำงาน": ("ลายไม้โอ๊ค", ""), "ห้องเก็บของ": ("เทา", "")}
+DEFAULT_COLORS = ("ครีม", "ขาว")
 
 
-def finish_of(room, default_floor=None) -> dict:
+def _use_of(table, name, default):
+    for key, val in table.items():
+        if name.startswith(key):
+            return val
+    return default
+
+
+def is_dry_process(code) -> bool:
+    """A floor recipe laid on its own screed (DRY PROCESS … ไม่รวมค่าปูนทรายปรับระดับ)."""
+    from core import wanic_recipes2569 as RC
+    rc = RC.find(code or "") or {}
+    return "ไม่รวมค่าปูนทราย" in rc.get("name", "") or "DRY PROCESS" in rc.get("name", "")
+
+
+def finish_of(room, default_floor=None, settings=None) -> dict:
     """The room's finishes: its own choices over its type's defaults
-    (``default_floor`` replaces the floor of rooms with no type default)."""
+    (``default_floor`` replaces the floor of rooms with no type default):
+    floor recipe, screed recipe ("" when the floor recipe carries its own levelling), waterproofing, wall
+    tile recipe and height, ceiling, the floor and wall tile colours (``settings["floor_color"]`` the
+    building's colour of the dry rooms)."""
     name = (room.get("name") or "").strip()
     base = DEFAULT_FINISH
     if default_floor:
         base = (default_floor,) + DEFAULT_FINISH[1:]
-    for key, val in ROOM_FINISH.items():
-        if name.startswith(key):
-            base = val
-            break
+    base = _use_of(ROOM_FINISH, name, base)
     fl, wt, th, ce = base
     f = room.get("finish") or {}
-    return {"floor": f.get("floor", fl), "wall_tile": f.get("wall_tile", wt),
+    floor = f.get("floor", fl)
+    wet = any(w in name for w in ("ห้องน้ำ", "ห้องอาบน้ำ", "ส้วม", "ซักล้าง"))
+    screed = f.get("screed", (SCREED["wet"] if wet else SCREED["dry"]) if is_dry_process(floor) else "")
+    fc, wc = _use_of(ROOM_COLORS, name, DEFAULT_COLORS)
+    own_fc = (settings or {}).get("floor_color") if not wet else None
+    return {"floor": floor, "wall_tile": f.get("wall_tile", wt),
             "tile_h": float(f.get("tile_h", th)),
-            "ceiling": bool(f.get("ceiling", ce))}
+            "ceiling": bool(f.get("ceiling", ce)),
+            "screed": screed, "waterproof": bool(f.get("waterproof", wet and name.startswith(("ห้องน้ำ", "ห้องอาบน้ำ", "ห้องส้วม")))),
+            "floor_color": f.get("floor_color") or own_fc or fc,
+            "wall_color": f.get("wall_color") or wc or "ขาว"}
+
+
+def tile_size(code) -> float:
+    """The side (m) of a recipe's tile, from its name (12"x12" → 0.30 m; 30 x 60 ซม. → 0.30), 0 when none."""
+    from core import wanic_recipes2569 as RC
+    name = (RC.find(code or "") or {}).get("name", "")
+    s = _inches(name)
+    if s:
+        return round(s * 0.0254, 3)
+    m = re.search(r"(\d+)\s*x\s*(\d+)\s*ซม", name)
+    return float(m.group(1)) / 100 if m else 0.0
 
 
 def _inches(name) -> float:
@@ -361,13 +1360,13 @@ def wall_tile_labour_code(name) -> str:
 #: effective length of one ridge/hip cap; ``lab`` the ว480 rows (area,
 #: ridge/hip caps, verge caps) and ``color`` the 3D colour.
 ROOF_TILES = {
-    "R1": dict(name="กระเบื้องคอนกรีต ซีแพคโมเนีย (ลอนสเปน) 33×42 ซม.",
+    "R1": dict(name="กระเบื้องคอนกรีต (ลอนสเปน) 33×42 ซม.",
                size=(0.33, 0.42), eff=(0.30, 0.32), cap=1 / 3.3,
                cap_name="ครอบสันโค้ง/ครอบตะเข้สัน กระเบื้องคอนกรีต",
                lab=("2.1.3", "2.1.3r", "2.1.3v"), color=(0.62, 0.30, 0.22),
                wave=("s", 0.30, 0.045, 0.32, 0.02), verge=0.333,
                unit="แผ่น"),
-    "R2": dict(name="กระเบื้องคอนกรีต ซีแพคโมเนีย (ลอนเรียบ/ผิวเรียบ) 33×42 ซม.",
+    "R2": dict(name="กระเบื้องคอนกรีต (ลอนเรียบ/ผิวเรียบ) 33×42 ซม.",
                size=(0.33, 0.42), eff=(0.30, 0.32), cap=1 / 3.3,
                cap_name="ครอบสันโค้ง/ครอบตะเข้สัน กระเบื้องคอนกรีต",
                lab=("2.1.3", "2.1.3r", "2.1.3v"), color=(0.35, 0.36, 0.40),
@@ -463,6 +1462,7 @@ COLORS = {
     "glass": (0.80, 0.90, 0.92), "concrete": (0.80, 0.80, 0.78),   # glass: soft pale aqua
     "metal": (0.30, 0.30, 0.32), "fascia": (0.95, 0.95, 0.93),
     "sanitary": (0.97, 0.97, 0.97),
+    "black": (0.13, 0.13, 0.14), "white": (0.95, 0.95, 0.94), "grey": (0.45, 0.47, 0.49),
 }
 
 
@@ -472,7 +1472,8 @@ TILE_COLORS = {
     "ส้มอำพัน": (0.80, 0.45, 0.20), "น้ำตาลไม้": (0.45, 0.27, 0.13),
     "แดงเลือดหมู": (0.48, 0.13, 0.10), "ครีมทราย": (0.86, 0.75, 0.56),
     "ขาวประกาย": (0.86, 0.83, 0.77), "เขียวหยก": (0.56, 0.68, 0.50),
-    "เขียวมรกต": (0.33, 0.55, 0.35), "เทาดำ": (0.30, 0.31, 0.34),
+    "เขียวมรกต": (0.33, 0.55, 0.35), "เทาดำ": (0.30, 0.31, 0.34), "เทาอ่อน": (0.80, 0.81, 0.82),
+    "เขียวเซจ": (0.72, 0.86, 0.82),
     "ตามวัสดุ": None,
 }
 

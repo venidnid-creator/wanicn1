@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QHeaderView, QLabel, QListWidget,
-                               QListWidgetItem, QMessageBox, QPushButton, QTableWidget,
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QListWidget,
+                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 from core import wanic_building as B
@@ -31,6 +31,13 @@ STEP_KINDS = {"footing": ("footing", "pile", "cap", "lean", "sand"), "stump": ("
               "ground": ("beam",), "slab": ("slab",), "upper": ("column", "beam"),
               "roof": ("ridge", "hip", "rafter", "purlin", "post", "wallplate", "tiebeam", "strut",
                        "brace", "rbeam", "valley")}
+
+
+def _QL_note(text):
+    from PySide6.QtWidgets import QLabel
+    lb = QLabel(text)
+    lb.setStyleSheet("color:#8FB8DE")
+    return lb
 
 
 class RCPanel(QWidget):
@@ -69,11 +76,51 @@ class RCPanel(QWidget):
         self.table.currentCellChanged.connect(lambda *_: self._show_checks())
         self.table.cellDoubleClicked.connect(lambda *_: self.fix_member() if self.step == "calc" else None)
         col.addWidget(self.table, 2)
+        # ดินรับน้ำหนักปลอดภัย: the user enters the site value (default 10 t/m², owner 20 Dec)
+        from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout as _HB
+        srow = _HB()
+        self.soil_lbl = QLabel("ดินรับน้ำหนักปลอดภัย (ตัน/ตร.ม.)")
+        self.soil_lbl.setStyleSheet("font-weight: 700;")
+        srow.addWidget(self.soil_lbl)
+        self.soil_spin = QDoubleSpinBox()
+        self.soil_spin.setRange(1.0, 100.0)
+        self.soil_spin.setDecimals(1)
+        self.soil_spin.setSingleStep(0.5)
+        self.soil_spin.setSuffix(" ตัน/ตร.ม.")
+        self.soil_spin.setToolTip("ค่าจากผลเจาะสำรวจดิน/ทดสอบหน้างาน — ค่าเริ่มต้น 10 ตัน/ตร.ม. "
+                                  "ฐานรากทุกฐานออกแบบตามค่านี้")
+        self.soil_spin.editingFinished.connect(self._soil_changed)
+        srow.addWidget(self.soil_spin)
+        # ฐานแผ่ หรือ เสาเข็ม (owner, 27 Nov): the user chooses; both are designed to pass
+        self.found_lbl = QLabel("ชนิดฐานราก")
+        self.found_lbl.setStyleSheet("font-weight: 700;")
+        srow.addWidget(self.found_lbl)
+        self.found_box = QComboBox()
+        for k_, th_ in B.FOUNDATION_MODES.items():
+            self.found_box.addItem(th_, k_)
+        self.found_box.setToolTip("เลือกแล้วโปรแกรมออกแบบฐานรากทุกฐานให้ผ่าน แล้วปรับโมเดลตามที่เลือก — "
+                                  "ฐานแผ่: ขยายขนาดฐานให้ดินรับได้ · เสาเข็ม: จำนวนเข็มและขนาดฐานตามน้ำหนัก")
+        self.found_box.activated.connect(lambda _i: self.set_foundation(self.found_box.currentData()))
+        srow.addWidget(self.found_box)
+        # QuickDesign (9 Dec) «ใช้ฐานราก F2B เท่านั้น»: one footing size for the whole building
+        from PySide6.QtWidgets import QCheckBox as _QCB1
+        self.one_size = _QCB1("ฐานรากขนาดเดียวทั้งหลัง")
+        self.one_size.setToolTip("ใช้ขนาดฐานราก (หรือจำนวนเข็ม) ของฐานที่รับน้ำหนักมากที่สุดกับทุกฐาน — "
+                                 "ตอกเข็ม/ผูกเหล็ก/ตั้งแบบง่าย หน้างานไม่สับสน แลกกับคอนกรีตเพิ่มขึ้น")
+        self.one_size.toggled.connect(self._one_size_toggled)
+        srow.addWidget(self.one_size)
+        srow.addStretch(1)
+        col.addLayout(srow)
         self.checks = QTextEdit()
         self.checks.setReadOnly(True)
         self.checks.setMinimumHeight(120)
         col.addWidget(self.checks, 1)
         from core.wanic_calc_view import DiagramWidget
+        # อธิบายง่าย: the selected member's load against what it can take, in one sentence
+        self.plain = QLabel()
+        self.plain.setWordWrap(True)
+        self.plain.setVisible(False)
+        col.addWidget(self.plain)
         self.diagram = DiagramWidget()
         self.diagram.setMinimumHeight(300)
         col.addWidget(self.diagram, 2)
@@ -82,16 +129,18 @@ class RCPanel(QWidget):
         from views.tray import FlowLayout
         self.btn_box = QWidget()
         row = FlowLayout(self.btn_box, spacing=4)
-        self.fix = QPushButton("ปรับเหล็กให้ผ่านขั้นต่ำ")
-        self.fix.setToolTip("เพิ่มจำนวนเหล็ก / ลดระยะเรียง / เพิ่มขนาดเหล็ก ให้เบอร์ที่เลือกผ่านการตรวจ "
-                            "(ไม่เปลี่ยนขนาดหน้าตัด)")
-        self.fix.clicked.connect(self.fix_selected)
-        row.addWidget(self.fix)
-        self.advice_btn = QPushButton("แก้ตามคำแนะนำ (ทุกเบอร์)")
+        # «ปรับเหล็กให้ผ่านขั้นต่ำ» is part of «แก้ตามคำแนะนำ» (fix_selected stays for the code)
+        self.advice_btn = QPushButton("🔧 แก้ไขให้ผ่าน…")
+        self.advice_btn.setStyleSheet("font-weight: 700; color: #B91C1C;")
         self.advice_btn.setToolTip("ปรับขนาด/เหล็กของทุกเบอร์ที่ไม่ผ่าน ตามคำแนะนำ แล้วคำนวณซ้ำจนผ่าน "
                                    "(รวมข้อกำหนดเหล็กขั้นต่ำ) — ถามยืนยันก่อน")
-        self.advice_btn.clicked.connect(self.apply_advice)
+        self.advice_btn.clicked.connect(lambda _=False: self.apply_advice())
         row.addWidget(self.advice_btn)
+        self.only_bad = QPushButton("แสดงเฉพาะชิ้นที่ไม่ผ่าน")
+        self.only_bad.setCheckable(True)
+        self.only_bad.setToolTip("ซ่อนแถวที่ผ่านแล้ว — เหลือเฉพาะชิ้นที่ต้องแก้ (กดอีกครั้งเพื่อแสดงทั้งหมด)")
+        self.only_bad.toggled.connect(lambda _=False: self._apply_filter())
+        row.addWidget(self.only_bad)
         self.fix_one_btn = QPushButton("แก้ชิ้นที่เลือกให้ผ่าน…")
         self.fix_one_btn.setStyleSheet("font-weight: 700; color: #B91C1C;")
         self.fix_one_btn.setToolTip("เลือกแถวที่ไม่ผ่าน (หรือดับเบิลคลิกแถว) — กรอก/แก้ค่าที่แนะนำ "
@@ -101,32 +150,32 @@ class RCPanel(QWidget):
         self.select_btn = QPushButton("เลือกชิ้นส่วนในโมเดล")
         self.select_btn.clicked.connect(self.select_in_model)
         row.addWidget(self.select_btn)
-        self.build_btn = QPushButton("สร้าง/อัปเดตโครงสร้างในโมเดล")
+        self.build_btn = QPushButton("✅ สร้าง/อัปเดตโมเดล")
         self.build_btn.setStyleSheet("font-weight: 700;")
         self.build_btn.clicked.connect(self.build_model)
         row.addWidget(self.build_btn)
-        self.export_btn = QPushButton("รายงานโครงสร้าง (.xlsx)")
-        self.export_btn.clicked.connect(self.export)
-        row.addWidget(self.export_btn)
         self.basis_btn = QPushButton("ค่าที่ใช้ออกแบบ…")
         self.basis_btn.setToolTip("วิธีออกแบบ SDM/WSD · fc′ · fy · น้ำหนักบรรทุกจร · ดิน · เสาเข็ม")
         self.basis_btn.clicked.connect(self.edit_basis)
         row.addWidget(self.basis_btn)
-        self.pdf_btn = QPushButton("รายการคำนวณ (.pdf)")
-        self.pdf_btn.clicked.connect(self.export_pdf)
-        row.addWidget(self.pdf_btn)
-        self.book_btn = QPushButton("รูปเล่มรายการคำนวณ A4 (.pdf)")
-        self.book_btn.setToolTip("ปก · ข้อกำหนด · คานทุกแนวพร้อม Load/Shear/Moment Diagram และตาราง · "
-                                 "การ์ดเสาทุกชั้น · ฐานราก · หลังคา · สรุป — พร้อมช่องลงนามผู้คำนวณ")
-        self.book_btn.clicked.connect(self.export_book)
+        # one button for every print-out: the A4 book first (recommended)
+        self.book_btn = QPushButton("🖨 พิมพ์รายการคำนวณ…")
+        self.book_btn.setStyleSheet("font-weight: 700;")
+        self.book_btn.setToolTip("รูปเล่ม A4: ปก · ข้อกำหนด · คานทุกแนวพร้อม Load/Shear/Moment Diagram และตาราง · "
+                                 "การ์ดเสาทุกชั้น · ฐานราก · หลังคา · สรุป — พร้อมช่องลงนามผู้คำนวณ "
+                                 "· หรือแบบย่อ (.pdf) / รายงาน Excel")
+        pm = QMenu(self.book_btn)
+        pm.addAction("📘 รูปเล่มรายการคำนวณ A4 (.pdf) — แนะนำ", self.export_book)
+        pm.addAction("📄 รายการคำนวณแบบย่อ (.pdf)", self.export_pdf)
+        pm.addAction("📊 รายงานโครงสร้าง (.xlsx)", self.export)
+        pm.addAction("✂ ตารางตัดเหล็ก + แผนตัดเหล็กเส้น 10 ม. (.xlsx)", self.export_cutting)
+        self.book_btn.setMenu(pm)
         self.lat_btn = QPushButton("แรงด้านข้าง (แผ่นดินไหว/ลม)…")
         self.lat_btn.setToolTip("มยผ. 1301/1302-61 · มยผ. 1311-50 หรือสูตรเดิม · แรงแต่ละชั้น · ตรวจเสา P-M")
         self.lat_btn.clicked.connect(self.edit_lateral)
         row.addWidget(self.book_btn)
         row.addWidget(self.lat_btn)
-        self.est_btn = QPushButton("ประมาณราคาเอกชน 8 หมวด…")
-        self.est_btn.clicked.connect(self.edit_estimate)
-        row.addWidget(self.est_btn)
+        # ประมาณราคาเอกชน 8 หมวด: in «ออกแบบอาคาร» ▸ BOQ (edit_estimate stays for the code)
         self.loads_btn = QPushButton("น้ำหนักเพิ่มบนคาน…")
         self.loads_btn.setToolTip("น้ำหนักจุด (ถังน้ำ แอร์) / น้ำหนักแผ่ (ผนังบนคาน ระเบียง) ที่ไม่มีในผัง")
         self.loads_btn.clicked.connect(self.edit_beam_loads)
@@ -196,6 +245,47 @@ class RCPanel(QWidget):
         lay.addLayout(col, 1)
         self.steps.setCurrentRow(1)
 
+    def _one_size_toggled(self, on: bool):
+        bp = self.building()
+        if bp is None or bool(bp.data().get("footing_one_size")) == bool(on):
+            return
+        self.set_foundation(str(bp.data().get("foundation") or "auto"), one_size=bool(on))
+
+    def set_foundation(self, mode: str, one_size=None) -> str:
+        """Use spread footings or footings on piles: every footing designed again to pass
+        (and the columns/beams the new loads need), the model rebuilt. Returns the words."""
+        from core import wanic_autodesign as AU
+        bp = self.building()
+        if bp is None:
+            return ""
+        d = bp.data()
+        d["foundation"] = mode
+        if one_size is not None:
+            d["footing_one_size"] = bool(one_size)
+        out = AU.design(d)
+        bp._write(d)
+        self._calc = None
+        f_lines = [ln for ln in out["lines"] if ln.startswith("F")]
+        what = (f"ฐานราก: {B.FOUNDATION_MODES.get(mode, mode)} — " +
+                (" · ".join(f_lines) if f_lines else "ออกแบบใหม่แล้ว") +
+                (f" · ยังไม่ผ่าน {len(out['failing'])} รายการ" if out["failing"] else ""))
+        self._rebuild_after_fix(what)
+        return what
+
+    def _soil_changed(self):
+        bp = self.building()
+        if bp is None:
+            return
+        d = bp.data()
+        calc = dict(d.get("calc") or {})
+        if abs(float(calc.get("soil", 0) or 0) - self.soil_spin.value()) < 1e-9:
+            return
+        calc["soil"] = self.soil_spin.value()
+        d["calc"] = calc
+        bp._write(d)
+        self._calc = None
+        self.refresh()
+
     # -- the building designer's data
     def building(self):
         return getattr(self.app.window, "_wanic_building", None)
@@ -213,16 +303,27 @@ class RCPanel(QWidget):
             self._timer.start()
 
     def _refresh_if_shown(self):
-        if not self.isVisible():
+        if not (self.isVisible() and not self.visibleRegion().isEmpty()):
+            # a tab behind another tab still says «visible» to Qt
             self._stale = True
             return
+        self._stale = False
         self.refresh()
 
-    def showEvent(self, e):
-        super().showEvent(e)
+    def catch_up(self):
+        """Brought to the front: show what changed while it was hidden."""
         if self._stale:
             self._stale = False
             self.refresh()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.catch_up()
+
+    def paintEvent(self, e):                          # noqa: N802 - Qt override
+        super().paintEvent(e)
+        if self._stale:
+            QTimer.singleShot(0, self, self.catch_up)
 
     def _pick(self, row):
         if row < 0:
@@ -247,6 +348,118 @@ class RCPanel(QWidget):
                     out.append(m)
         return out
 
+    # -- ผ่าน / ไม่ผ่าน on every step ---------------------------------------------------------
+    def _analysis(self):
+        """The calculation of the building as it is now (a fraction of a second);
+        None when it cannot be made (no building yet)."""
+        from core import wanic_calc as C
+        try:
+            self._calc = C.analyse(self.data())
+        except Exception:                            # noqa: BLE001 - the tables show without it
+            self._calc = None
+        return self._calc
+
+    def _lim(self) -> float:
+        """The share of the capacity a member may use (basis «max_use», owner 27 Nov)."""
+        from core import wanic_calc as C
+        try:
+            return C.use_limit(C.basis(self.data()))
+        except Exception:                            # noqa: BLE001
+            return 1.0
+
+    def _verdict(self, ratio):
+        if ratio is None:
+            return "— ไม่มีวัสดุรายการนี้ในโมเดล"      # owner 20 Dec (อกไก่ / ตะเฆ่สัน not in the model)
+        lim = self._lim()
+        tail = f" (เกณฑ์ ≤ {lim * 100:.0f} %)" if lim < 1.0 else ""
+        return (f"✓ ผ่าน · ใช้ไป {ratio * 100:,.0f} %" if ratio <= lim + 1e-9
+                else f"✗ ไม่ผ่าน · ใช้ไป {ratio * 100:,.0f} %{tail}")
+
+    @staticmethod
+    def _step_members(step, ms):
+        """The calculated members that belong to a step of the list."""
+        out = []
+        for m in ms:
+            own = getattr(m, "step", None)            # an item that names its own step (a size typed wrong)
+            if own:
+                if step in ("calc", own):
+                    out.append(m)
+                continue
+            stump = "ตอม่อ" in m.name
+            ground = "ชั้น ดิน" in m.name
+            if step == "calc" or (
+                    (step == "footing" and m.group == "footing")
+                    or (step == "stump" and m.group == "column" and stump)
+                    or (step == "ground" and m.group == "beam" and ground)
+                    or (step == "slab" and m.group in ("slab", "stair"))
+                    or (step == "upper" and ((m.group == "column" and not stump)
+                                             or (m.group == "beam" and not ground)))
+                    or (step == "roof" and m.group == "roof")):
+                out.append(m)
+        return out
+
+    def _flag_rows(self, fails):
+        """Failing rows in red (every cell), remembered for «แสดงเฉพาะชิ้นที่ไม่ผ่าน»."""
+        self._row_fail = list(fails)
+        red = QColor("#B91C1C")
+        for r, bad in enumerate(fails):
+            if not bad:
+                continue
+            for c in range(self.table.columnCount()):
+                it = self.table.item(r, c)
+                if it is not None and not it.text().startswith("✓"):     # what passes stays green
+                    it.setForeground(red)
+
+    def _apply_filter(self):
+        fails = getattr(self, "_row_fail", None) or []
+        only = self.only_bad.isChecked()
+        for r in range(self.table.rowCount()):
+            self.table.setRowHidden(r, only and r < len(fails) and not fails[r])
+        cur = self.table.currentRow()
+        if only and self.table.rowCount() and (cur < 0 or self.table.isRowHidden(cur)):
+            first = next((r for r in range(self.table.rowCount()) if not self.table.isRowHidden(r)), -1)
+            if first >= 0:
+                self.table.setCurrentCell(first, 1 if self.table.columnCount() > 1 else 0)
+        n = sum(1 for f in fails if f)
+        self.only_bad.setText(f"แสดงเฉพาะชิ้นที่ไม่ผ่าน ({n})" if n else "แสดงเฉพาะชิ้นที่ไม่ผ่าน")
+        self.only_bad.setVisible(self.step != "grid")
+
+    def _mark_steps(self):
+        """✓ / ✗ beside every step of the list (red when something in it fails)."""
+        ms = (self._calc or {}).get("members") or []
+        lib_bad = []
+        E_ok = None
+        try:
+            E_ = E_ok = self.elements()
+            used = self._used_marks(E_)
+            lib_bad = [m for m, r in R.check_library(E_["lib"]).items() if not r.ok and m in used]
+        except Exception:                            # noqa: BLE001 - the marks only
+            pass
+        for i, (key, label) in enumerate(STEPS):
+            it = self.steps.item(i)
+            if it is None:
+                continue
+            if key == "grid":                        # the grid: ✓ once the plan has its lines (owner, 9 Dec)
+                ok_ = bool(E_ok and (E_ok.get("columns") or E_ok.get("walls")))
+                it.setText(label + ("   ✓" if ok_ else ""))
+                it.setForeground(QColor("#15803D") if ok_ else QColor("#111827"))
+                continue
+            if not ms:
+                if self._calc is None and E_ok and (E_ok.get("columns") or E_ok.get("walls")):
+                    it.setText(label + "   ✗")              # the calc could not be made: nothing is known to pass
+                    it.setForeground(QColor("#B91C1C"))
+                    it.setToolTip("คำนวณไม่ได้ — ดูข้อผิดพลาดที่ขั้น 9")
+                else:
+                    it.setText(label)
+                    it.setForeground(QColor("#111827"))
+                continue
+            bad = [m for m in self._step_members(key, ms) if not m.ok]
+            if key == "rebar":
+                bad = lib_bad
+            it.setText(label + ("   ✗" if bad else "   ✓"))
+            it.setForeground(QColor("#B91C1C") if bad else QColor("#15803D"))
+            it.setToolTip(f"ไม่ผ่าน {len(bad)} รายการ" if bad else "ผ่านทุกรายการ")
+
     def refresh(self):
         E = self.elements()
         label = dict(STEPS)[self.step]
@@ -254,15 +467,27 @@ class RCPanel(QWidget):
         self.roof_row.setVisible(self.step == "roof")
         self.grid_btn.setVisible(self.step == "grid")
         self.flat_btn.setVisible(self.step == "slab")
-        self.fix.setVisible(self.step in STEP_MARKS)
-        self.advice_btn.setVisible(self.step == "calc")
+        self.advice_btn.setVisible(self.step != "grid")
         self.fix_one_btn.setVisible(self.step == "calc")
         calc = self.step == "calc"
         self.diagram.setVisible(calc)
         self.checks.setVisible(not calc)
         self.basis_btn.setVisible(calc)
-        self.pdf_btn.setVisible(calc)
-        self.book_btn.setVisible(calc)
+        from core import wanic_calc as _C
+        self.soil_spin.blockSignals(True)
+        self.soil_spin.setValue(float(_C.basis(self.data())["soil"]))
+        self.soil_spin.blockSignals(False)
+        self.soil_spin.setVisible(self.step in ("footing", "calc"))
+        self.soil_lbl.setVisible(self.step in ("footing", "calc"))
+        self.found_box.setVisible(self.step in ("footing", "calc"))
+        self.found_lbl.setVisible(self.step in ("footing", "calc"))
+        self.one_size.setVisible(self.step in ("footing", "calc"))
+        self.one_size.blockSignals(True)
+        self.one_size.setChecked(bool(self.data().get("footing_one_size")))
+        self.one_size.blockSignals(False)
+        i_ = self.found_box.findData(str(self.data().get("foundation") or "auto"))
+        if i_ >= 0:
+            self.found_box.setCurrentIndex(i_)
         self.loads_btn.setVisible(calc or self.step in ("upper", "ground"))
         self.cant_btn.setVisible(calc or self.step in ("upper", "ground"))
         self.check_btn.setVisible(calc)
@@ -270,6 +495,9 @@ class RCPanel(QWidget):
         self.pile_btn.setVisible(calc or self.step == "footing")
         self.free_btn.setVisible(calc or self.step == "upper")
         self.select_btn.setVisible(not calc and self.step != "rebar")
+        self._row_fail = []
+        if self.step != "calc":
+            self._analysis()
         self._loading = True
         try:
             if self.step == "grid":
@@ -284,6 +512,11 @@ class RCPanel(QWidget):
                 self._members(E)
         finally:
             self._loading = False
+        self._apply_filter()
+        if self.step != "grid" and self.table.rowCount() == 0:     # nothing built: nothing to fix
+            self.advice_btn.setVisible(False)
+            self.only_bad.setVisible(False)
+        self._mark_steps()
         self._show_checks()
 
     def _fill(self, heads, rows, editable=()):
@@ -308,8 +541,9 @@ class RCPanel(QWidget):
                 enumerate(zip(nx, xs))]
         rows += [(f"แกน {n}", f"{y:.2f}", f"{y - ys[i - 1]:.2f}" if i else "—") for i, (n, y) in
                  enumerate(zip(ny, ys))]
-        self._fill(["เส้นแกน", "ตำแหน่ง (ม.)", "ระยะช่วง (ม.)"], rows)
         long_ = [r for r in rows if r[2] != "—" and float(r[2]) > 4.0 + 1e-6]
+        rows = [r + (("⚠ ช่วงยาวเกิน 4 ม. — ตรวจคาน" if r in long_ else "✓"),) for r in rows]
+        self._fill(["เส้นแกน", "ตำแหน่ง (ม.)", "ระยะช่วง (ม.)", "หมายเหตุ"], rows)
         src = "โหมดกริด" if (self.data() or {}).get("grid") else "ผังห้องในแผง «ออกแบบอาคาร»"
         self.note.setText(f"กริดมาจาก{src} — แกนตัวเลข {len(xs)} เส้น × "
                           f"แกนตัวอักษร {len(ys)} เส้น · เสา {len(E['columns'])} ต้น · "
@@ -317,30 +551,61 @@ class RCPanel(QWidget):
                           + (f"\n⚠ ช่วงเสาเกิน 4.00 ม. {len(long_)} ช่วง — ตรวจขนาดคานให้รับได้" if long_ else ""))
         self.table.setProperty("marks", [])
 
+    @staticmethod
+    def _used_marks(E) -> set:
+        return {e["mark"] for g in ("footings", "stumps", "columns", "beams", "slabs") for e in E.get(g) or []}
+
+    def _has_model(self, E) -> bool:
+        """Any structural member built in the model (the menus show only what is there)."""
+        return any(E.get(g) for g in ("footings", "stumps", "columns", "beams", "slabs"))
+
+    def _empty(self, what: str):
+        """ค่าเริ่มต้นไม่มีรายการวัสดุ: nothing is listed or calculated until the model has it."""
+        self._fill(["รายการ"], [])
+        self.table.setProperty("marks", [])
+        self.note.setText(f"ยังไม่มี{what}ในโมเดล — รายการและการคำนวณมาจากโมเดลที่สร้างเท่านั้น "
+                          "(ขั้น 1: สร้างกริด/ผังห้อง แล้วกด «✅ สร้าง/อัปเดตโมเดล»)")
+
     def _members(self, E):
         lib = E["lib"]
-        marks = self._marks(E)
+        count = {}
+        for group in ("footings", "stumps", "columns", "beams", "slabs"):
+            for e in E[group]:
+                count[e["mark"]] = count.get(e["mark"], 0) + 1
+        # only the marks the model uses — a default library entry (count 0) is not a material
+        marks = [m for m in self._marks(E) if count.get(m, 0) > 0]
+        if not marks:
+            self._empty({"footing": "ฐานราก", "stump": "ตอม่อ", "ground": "คานคอดิน", "slab": "พื้น",
+                         "upper": "เสา/คาน"}.get(self.step, "ชิ้นส่วน"))
+            return
         kinds = sorted({lib[m]["kind"] for m in marks}) or ["footing"]
         fields = []
         for k in kinds:
             for key, th in B.LIB_FIELDS[k]:
                 if key not in [f[0] for f in fields]:
                     fields.append((key, th))
-        count = {}
-        for group in ("footings", "stumps", "columns", "beams", "slabs"):
-            for e in E[group]:
-                count[e["mark"]] = count.get(e["mark"], 0) + 1
-        rows = []
+        worst = {}                                   # the worst ratio of every mark in this step
+        for mem in self._step_members(self.step, (self._calc or {}).get("members") or []):
+            mk = mem.name.split(" ", 1)[0]
+            worst[mk] = max(worst.get(mk, 0.0), mem.ratio)
+        rows, fails = [], []
         for m in marks:
             sp = lib[m]
             res = R.check(m, sp)
+            ratio = worst.get(m)
+            fails.append((ratio is not None and ratio > self._lim() + 1e-9) or not res.ok)
             rows.append([m, B.LIB_KINDS[sp["kind"]], count.get(m, 0)] +
-                        [sp.get(k, "") for k, _t in fields] + ["✓ ผ่าน" if res.ok else "⚠ ตรวจสอบ"])
-        self._fill(["เบอร์", "ชนิด", "จำนวน"] + [th for _k, th in fields] + ["ผลตรวจ"], rows,
+                        [sp.get(k, "") for k, _t in fields] +
+                        [self._verdict(ratio), "✓ ผ่าน" if res.ok else "✗ ไม่ผ่าน"])
+        self._fill(["เบอร์", "ชนิด", "จำนวน"] + [th for _k, th in fields] + ["ผลคำนวณ (ผ่าน/ไม่ผ่าน)",
+                                                                             "ตรวจเหล็กขั้นต่ำ"], rows,
                    editable=range(3, 3 + len(fields)))
         for r, m in enumerate(marks):
-            it = self.table.item(r, self.table.columnCount() - 1)
-            it.setForeground(QColor("#15803D") if R.check(m, lib[m]).ok else QColor("#B45309"))
+            for c in (self.table.columnCount() - 2, self.table.columnCount() - 1):
+                it = self.table.item(r, c)
+                it.setForeground(QColor("#B91C1C") if it.text().startswith("✗") else
+                                 QColor("#6B7280") if it.text().startswith("—") else QColor("#15803D"))
+        self._flag_rows(fails)
         self.table.setProperty("marks", marks)
         self.table.setProperty("fields", [k for k, _t in fields])
         notes = {"footing": "ฐานแผ่ / ฐานบนเสาเข็ม — ขนาด เหล็กตะแกรง ความลึก ทรายรอง คอนกรีตหยาบ และเสาเข็ม",
@@ -353,6 +618,9 @@ class RCPanel(QWidget):
 
     def _roof(self, E):
         s = E["settings"]
+        if s.get("roof") not in B.ROOF_TYPES or not (E.get("columns") or E.get("walls")):
+            self._empty("หลังคา")
+            return
         for k, b in self.roof_btns.items():
             b.setChecked(s.get("roof") == k)
         keys = [("ridge", "อกไก่"), ("hip", "ตะเฆ่สัน"), ("rafter", "จันทัน"), ("purlin", "แป"),
@@ -362,12 +630,42 @@ class RCPanel(QWidget):
         rows += [("ความชัน", f"{float(s['pitch']):g}°", ""), ("ชายคายื่น", f"{float(s['overhang']):.2f} ม.", ""),
                  ("ระยะจันทัน (ไม่เกิน)", f"{float(s['rafter_sp']):.2f} ม.", ""),
                  ("ระยะแป (ไม่เกิน)", f"{float(s['purlin_sp']):.2f} ม.", "")]
-        self._fill(["ชิ้นส่วน", "ขนาด", "วัสดุ"], rows)
+        rm = self._step_members("roof", (self._calc or {}).get("members") or [])
+        fails = []
+        out = []
+        for i, row in enumerate(rows):
+            ratio = None
+            if i < len(keys):
+                # the names the calculation gives each row (อะเส is written อเส there; a tie and the beam on the
+                # ties share a row, so do the struts and braces)
+                pref = {"อะเส": ("อะเส", "อเส"), "ขื่อ / คานรับดั้ง": ("ขื่อ", "คานรับดั้ง"),
+                        "ตุ๊กตา / ค้ำยัน": ("ตุ๊กตา", "ค้ำยัน")}.get(row[0], (row[0],))
+                ws = [m.ratio for m in rm if any(m.name.startswith(p_ + " ") for p_ in pref)]
+                ratio = max(ws) if ws else None
+            else:
+                pref = ("",)
+            fails.append(ratio is not None and ratio > self._lim() + 1e-9)
+            path = ""
+            if i < len(keys):
+                from core import wanic_calc as C_
+                fr, to = C_.load_path(pref[0], "roof")
+                path = f"{fr} → {to}" if fr else ""
+            out.append(tuple(row) + ((self._verdict(ratio), path) if i < len(keys) else ("", "")))
+        self._fill(["ชิ้นส่วน", "ขนาด", "วัสดุ", "ผลคำนวณ (ผ่าน/ไม่ผ่าน)", "รับน้ำหนักจาก → ถ่ายลง"], out)
+        for r, bad in enumerate(fails):
+            it = self.table.item(r, 3)
+            if it is not None and it.text():
+                it.setForeground(QColor("#B91C1C") if bad else QColor("#6B7280") if it.text().startswith("—")
+                                 else QColor("#15803D"))
+        self._flag_rows(fails)
         self.table.setProperty("marks", [])
         self.note.setText(f"ทรง {B.ROOF_TYPES.get(s.get('roof'), 'ไม่สร้างหลังคา')} · โครงถักวางบนผนัง/แนวเสา "
                           "สมมาตรรอบอกไก่ · ขนาดรายชิ้นแก้ได้ที่แผง «ออกแบบอาคาร» ▸ หลังคา")
 
     def _rebar(self, E):
+        if not self._has_model(E):
+            self._empty("โครงสร้าง คสล.")
+            return
         T = R.takeoff(E)
         rows = [(k, v["grade"], f"{v['m']:,.1f}", f"{v['kg']:,.2f}") for k, v in T["bars"].items()]
         rows.append(("รวมเหล็กเสริม", "", "", f"{T['kg']:,.2f}"))
@@ -376,12 +674,21 @@ class RCPanel(QWidget):
         for k, v in T["concrete"].items():
             rows.append((f"คอนกรีต{names.get(k, k)}", "", "", f"{v:,.3f} ลบ.ม."))
         rows.append(("คอนกรีตรวม", "", "", f"{sum(T['concrete'].values()):,.3f} ลบ.ม."))
-        self._fill(["รายการ", "ชั้นคุณภาพ", "ความยาว (ม.)", "น้ำหนัก (กก.) / ปริมาตร"], rows)
-        self.table.setProperty("marks", [])
-        res = R.check_library(E["lib"])
+        used = self._used_marks(E)
+        res = {m: r for m, r in R.check_library(E["lib"]).items() if m in used}
         bad = [m for m, r in res.items() if not r.ok]
+        fails = [False] * len(rows)
+        for m, r_ in res.items():                   # every mark: the minimum-steel check, pass or not
+            rows.append((f"ตรวจเหล็กเบอร์ {m}", "", "", "✓ ผ่าน" if r_.ok else "✗ ไม่ผ่าน"))
+            fails.append(not r_.ok)
+        self._fill(["รายการ", "ชั้นคุณภาพ", "ความยาว (ม.)", "น้ำหนัก (กก.) / ปริมาตร · ผล"], rows)
+        for r, (bad_, row) in enumerate(zip(fails, rows)):
+            if row[0].startswith("ตรวจเหล็กเบอร์") and not bad_:
+                self.table.item(r, 3).setForeground(QColor("#15803D"))
+        self._flag_rows(fails)
+        self.table.setProperty("marks", [])
         self.note.setText(f"เหล็กเสริมทั้งหลัง {T['kg']:,.1f} กก. (เผื่อเศษ {int(R.WASTE * 100)}%) · "
-                          f"ทาบเหล็ก 40d (DB) / 48d (RB) · "
+                          f"ทาบเหล็ก {R.db_lap_label()} (DB) / {R.LAP_D['RB']}d (RB) ไม่น้อยกว่า 30 ซม. · "
                           + (f"⚠ เบอร์ที่ยังไม่ผ่านการตรวจ: {', '.join(bad)}" if bad else "✓ ทุกเบอร์ผ่านการตรวจ"))
 
     def _calc_step(self):
@@ -391,20 +698,32 @@ class RCPanel(QWidget):
             self._calc = C.analyse(self.data())
         except Exception as e:                       # noqa: BLE001 - shown, never a crash
             self._calc = None
-            self._fill(["ข้อผิดพลาด"], [(f"คำนวณไม่ได้: {e}",)])
+            import traceback
+            where = traceback.extract_tb(e.__traceback__)[-1]
+            self._fill(["ข้อผิดพลาด"], [(f"คำนวณไม่ได้: {e}",),
+                                        (f"ตำแหน่ง: {where.name} บรรทัด {where.lineno} — ส่งภาพนี้ให้ผู้พัฒนา",),
+                                        ("ตรวจค่าในขั้น 2–6 ว่าใส่เป็นเมตรและไม่เว้นว่าง แล้วกดคำนวณใหม่",)])
             return
         names = {"roof": "หลังคา", "slab": "พื้น", "beam": "คาน", "column": "เสา", "footing": "ฐานราก/เข็ม",
                  "stair": "บันได"}
-        ms = self._calc["members"]
+        # the load path, roof (1) → piles (owner 20 Dec): the table and its pictures in that order
+        self._calc["members"] = ms = C.path_order(self._calc["members"])
+        if not ms:
+            self._empty("ชิ้นส่วนโครงสร้าง")
+            return
         from core import wanic_advice as AD
         try:
             tips = AD.advice_by_member(self._calc, self.data())
         except Exception:                            # noqa: BLE001 - advice never breaks the table
             tips = {}
-        rows = [(names[m.group], m.name, m.demand, m.capacity, f"{m.ratio:.2f}",
-                 "✓ ผ่าน" if m.ok else "✗ ไม่ผ่าน", m.reserve_text(), tips.get(m.name, "")) for m in ms]
-        self._fill(["กลุ่ม", "ชิ้นส่วน", "แรงที่เกิด", "กำลังที่รับได้", "อัตราส่วน", "ผล",
-                    "รับเพิ่มได้อีก (ภาษาง่าย)", "คำแนะนำ (เพิ่มอะไร จุดไหน)"], rows)
+        step_no = {}
+        for m in ms:
+            step_no.setdefault(names.get(m.group, m.group), len(step_no) + 1)
+        rows = [(f"{step_no[names.get(m.group, m.group)]}. {names.get(m.group, m.group)}", m.name, m.demand, m.capacity, f"{m.ratio:.2f}",
+                 (f"✓ ผ่าน · ใช้ไป {m.ratio * 100:,.0f} %" if m.ok else f"✗ ไม่ผ่าน · ใช้ไป {m.ratio * 100:,.0f} %"),
+                 m.plain_text(), tips.get(m.name, "")) for m in ms]
+        self._fill(["กลุ่ม", "ชิ้นส่วน", "แรงที่กระทำ", "แรงที่รับได้", "อัตราส่วน", "ผล",
+                    "อธิบายง่าย: น้ำหนักที่กระทำ · รับได้ · รับเพิ่มได้อีก", "คำแนะนำ (เพิ่มอะไร จุดไหน)"], rows)
         for r_, m in enumerate(ms):
             it = self.table.item(r_, 6)
             if it is not None:
@@ -412,6 +731,7 @@ class RCPanel(QWidget):
         for r, m in enumerate(ms):
             for c in (4, 5):
                 self.table.item(r, c).setForeground(QColor("#15803D") if m.ok else QColor("#B91C1C"))
+        self._flag_rows([not m.ok for m in ms])
         self.table.setProperty("marks", [])
         b_ = self._calc["basis"]
         bad = sum(1 for m in ms if not m.ok)
@@ -424,16 +744,30 @@ class RCPanel(QWidget):
         first = next((i for i, m in enumerate(ms) if m.diagram is not None), -1)
         if first >= 0:
             self.table.setCurrentCell(first, 1)
+        if bad and self.isVisible():
+            QTimer.singleShot(400, self, self._offer_fixes)
 
     def _show_checks(self):
         if self.step == "calc":
             r = self.table.currentRow()
             ms = (self._calc or {}).get("members") or []
-            if 0 <= r < len(ms) and ms[r].diagram is not None:
-                self.diagram.show_result(ms[r].diagram, ms[r].name)
+            pic = (ms[r].diagram if ms[r].diagram is not None else getattr(ms[r], "picture", None)) \
+                if 0 <= r < len(ms) else None
+            if pic is not None:
+                self.diagram.show_result(pic, ms[r].name)
+            elif 0 <= r < len(ms):
+                self.diagram.show_member(ms[r])
             else:
                 self.diagram.show_result(None)
+            if 0 <= r < len(ms):
+                m = ms[r]
+                ok = m.ok
+                self.plain.setText(f"<b>อธิบายง่าย — {m.name}:</b> {m.plain_text()}")
+                self.plain.setStyleSheet("padding:6px;border-radius:6px;" + (
+                    "background:#ECFDF5;color:#065F46;" if ok else "background:#FEF2F2;color:#991B1B;"))
+            self.plain.setVisible(0 <= r < len(ms))
             return
+        self.plain.setVisible(False)
         marks = self.table.property("marks") or []
         r = self.table.currentRow()
         if not marks:
@@ -555,25 +889,60 @@ class RCPanel(QWidget):
         if bp is None:
             return
         d = bp.data()
+        last = C.remembered() if not d.get("calc") else {}
+        if last:                                          # (ข) a new project starts from the last values
+            d = {**d, "calc": last}
         b_ = C.basis(d)
         dlg = QDialog(self)
         dlg.setWindowTitle("ค่าที่ใช้ออกแบบ")
-        form = QFormLayout(dlg)
+        # the fields scroll inside a window that fits the screen, the OK/Cancel buttons always in view
+        # (owner, 10 Dec «ui ในการกรอก ทำให้เล็กลงอีกนิดมองไม่เห็นด้านล่าง»)
+        from PySide6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
+        outer = QVBoxLayout(dlg)
+        outer.setContentsMargins(6, 6, 6, 6)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        from PySide6.QtCore import Qt as _Qt
+        scroll.setHorizontalScrollBarPolicy(_Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        form = QFormLayout(inner)
+        form.setVerticalSpacing(3)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
+        from PySide6.QtWidgets import QCheckBox as _QCB
+        auto = _QCB("ค่าออกแบบอัตโนมัติ (วสท. 011008 · กฎกระทรวง 2566)")
+        auto.setToolTip("ติ๊ก: fc′ 240 · SD40 4,000 · SR24 2,400 · น้ำหนักจรตามประเภทอาคาร · หลังคา 50 · "
+                        "ปูพื้น+ฝ้า 100 · ผนัง 180 · SS400 2,450 ตั้งให้เอง (ดินและเสาเข็มกรอกตามผลเจาะสำรวจดิน)\n"
+                        "ไม่ติ๊ก: กรอกเองทุกช่อง")
+        auto.setChecked(bool(C.is_auto(d.get("calc"))))
+        form.addRow(auto)
         preset = QComboBox()
         preset.addItem("— เลือกชุดค่ามาตรฐาน —", "")
         for k, (th, _v) in C.PRESETS.items():
             preset.addItem(th, k)
         form.addRow("ชุดค่ามาตรฐาน", preset)
         use = QComboBox()
-        use.addItem("— เลือกประเภทการใช้อาคาร (กฎกระทรวง ฉบับที่ 6) —", 0.0)
-        for th, ll in C.LIVE_LOADS:
-            use.addItem(f"{th} — {ll:g} กก./ตร.ม.", ll)
-        form.addRow("ประเภทการใช้อาคาร", use)
+        use.addItem("— เลือกประเภทการใช้อาคาร (กฎกระทรวง 2566 ข้อ 11) —", "")
+        for k_, th, ll, no_ in C.OCCUPANCY:
+            use.addItem(f"{th} — {ll:g} กก./ตร.ม." + (" · ห้ามลดน้ำหนักจร (ข้อ 14)" if no_ else ""), k_)
+        use.setCurrentIndex(max(0, use.findData(str(b_.get("use") or ""))))
+        if b_.get("use_guessed"):
+            use.setToolTip("เลือกให้อัตโนมัติจากชื่อห้องในแปลน — เปลี่ยนเองได้")
+        form.addRow("ประเภทการใช้อาคาร" + (" (อัตโนมัติจากชื่อห้อง)" if b_.get("use_guessed") else ""), use)
+        if last:
+            form.addRow(_QL_note("เริ่มจากค่าที่ใช้ครั้งล่าสุด (จำไว้ให้อัตโนมัติ)"))
         meth = QComboBox()
         meth.addItem("กำลัง (SDM) วสท. 011008", "SDM")
         meth.addItem("หน่วยแรงใช้งาน (WSD)", "WSD")
         meth.setCurrentIndex(0 if b_["method"] == "SDM" else 1)
         form.addRow("วิธีออกแบบคอนกรีต", meth)
+        from PySide6.QtWidgets import QCheckBox
+        qc = QCheckBox("ควบคุมคุณภาพวัสดุเป็นอย่างดี (φ 0.90/0.85/0.70 · WSD 0.45fc′)")
+        qc.setToolTip("กฎกระทรวง 2566 ข้อ 8 / ประกาศ มท. 2567 — ติ๊ก: แบบโครงสร้างพิมพ์หมายเหตุข้อ 10 "
+                      "(ควบคุมคุณภาพ + เอกสารส่วนผสมคอนกรีตรับรองโดยวิศวกร) · ไม่ติ๊ก: φ ชุดต่ำ 0.75/0.70/0.60 "
+                      "และ WSD fc ไม่เกิน 65 กก./ตร.ซม. (ปลอดภัยกว่า)")
+        qc.setChecked(bool(b_.get("qc", True)))
+        form.addRow("ตัวคูณลดกำลัง", qc)
         spins = {}
         for key, th, lo, hi in (("fc", "fc′ คอนกรีต (กก./ตร.ซม.)", 150, 500),
                                 ("ll_floor", "น้ำหนักบรรทุกจรพื้น (กก./ตร.ม.)", 0, 1000),
@@ -589,12 +958,113 @@ class RCPanel(QWidget):
             sp_.setValue(float(b_[key]))
             spins[key] = sp_
             form.addRow(th, sp_)
+        # แรงลมตามกฎกระทรวง 2566 by the terrain and the height (course review 9 Dec); «กำหนดค่าเอง» the spin
+        terr = QComboBox()
+        for k_, th_ in C.TERRAINS:
+            terr.addItem(th_, k_)
+        terr.setCurrentIndex(max(0, terr.findData(b_.get("terrain", "urban"))))
+        if "terrain" not in (d.get("calc") or {}) and b_.get("terrain") == "open":
+            # the coastal typhoon provinces (10 Dec): shown as the calculation uses it, and why
+            terr.setToolTip("ตั้งเป็นที่โล่ง/ชายทะเลอัตโนมัติ: จังหวัดของงานอยู่ในกลุ่มลม 4A (ชายฝั่งภาคใต้) "
+                            "— เลือกเองได้")
+        wsp = QDoubleSpinBox()
+        wsp.setRange(0, 400)
+        wsp.setDecimals(1)
+        wsp.setValue(float(b_.get("wind", 60.0)))
+        wsp.setToolTip("กฎกระทรวง 2566: เขตเมือง สูง ≤ 10 ม. 60 · 10–20 ม. 80 · 20–40 ม. 120 กก./ตร.ม.\n"
+                       "ที่โล่ง/ชายทะเล 100 · 120 · 160 กก./ตร.ม.")
+
+        def _terr():
+            man = terr.currentData() == "manual"
+            wsp.setEnabled(man)
+            if not man:
+                wsp.setValue(C.wind_by_law(terr.currentData(), float(b_.get("height", 4.5))))
+        terr.currentIndexChanged.connect(lambda _i: _terr())
+        _terr()
+        form.addRow("สภาพภูมิประเทศ (แรงลม)", terr)
+        form.addRow("แรงลม (กก./ตร.ม.)", wsp)
+        llr = QCheckBox("ลดน้ำหนักจรที่ลงเสา/ฐานรากตามชั้น (กฎกระทรวง 2566 ข้อ 13)")
+        llr.setToolTip("หลังคาและสองชั้นถัดลงมา 0 % · ชั้นที่ 3 ลด 10 % · 4 → 20 % · 5 → 30 % · 6 → 40 % · "
+                       "7 ลงไป 50 %\nห้ามใช้ (ข้อ 14): " + C.LL_NO_REDUCTION +
+                       " และพื้นที่น้ำหนักจรเกิน 500 กก./ตร.ม. (โปรแกรมไม่ลดให้เอง)\nไม่ติ๊ก: คิดน้ำหนักจรเต็ม (ปลอดภัยกว่า)")
+        llr.setChecked(bool(b_.get("ll_reduce", False)))
+        form.addRow("การลดน้ำหนักจร", llr)
         fy = QDoubleSpinBox()
         fy.setRange(2400, 5000)
         fy.setDecimals(0)
         fy.setValue(float(b_["fy_db"]))
-        form.addRow("fy เหล็กข้ออ้อย (กก./ตร.ซม.)", fy)
+        form.addRow("fy เหล็กข้ออ้อย DB (กก./ตร.ซม.)", fy)
         spins["fy_db"] = fy
+        fyr = QDoubleSpinBox()
+        fyr.setRange(2000, 4000)
+        fyr.setDecimals(0)
+        fyr.setValue(float(b_.get("fy_rb", 2400.0)))
+        fyr.setToolTip("เหล็กเส้นกลม SR24 ตาม วสท. / มอก. 20: fy = 2,400 กก./ตร.ซม. (ปลอก เหล็กพื้น RB)")
+        form.addRow("fy เหล็กกลม RB (กก./ตร.ซม.)", fyr)
+        spins["fy_rb"] = fyr
+        # what the design really uses (owner, 1 Dec: «ใช้ในการออกแบบจริงเท่าไร เพื่อป้องกันไม่ให้ผู้ใช้สับสน»)
+        from PySide6.QtWidgets import QLabel as _QL
+        used = _QL()
+        used.setWordWrap(True)
+        used.setStyleSheet("color:#8FB8DE")
+        used.setMinimumHeight(40)
+
+        def show_used(_=None):
+            # owner, 10 Dec «เหล็ก RB DB … ค่าที่ใช้จะอยู่ 50 เปอร์เซ็นต์ ตรวจคอนกรีต และเหล็กรูปพรรณ»: the box holds
+            # the yield strength fy (มอก. 20 / 24); what each method really allows is written out here
+            r_, d_ = fyr.value(), fy.value()
+            fc_ = spins["fc"].value()
+            fys = spins["fy_steel"].value()
+            fs_r, fs_d = C.wsd_fs(r_, "RB"), C.wsd_fs(d_, "DB")
+            steel = (f"เหล็กรูปพรรณ (ASD มยผ. 1251 / วสท.): ดัด Fb 0.60Fy = {0.6 * fys:,.0f} · "
+                     f"เฉือน Fv 0.40Fy = {0.4 * fys:,.0f} · ดึง Ft 0.60Fy = {0.6 * fys:,.0f}")
+            if meth.currentData() == "SDM":
+                used.setText(
+                    f"เหล็กเสริม: ช่อง fy คือกำลังที่จุดคราก (มอก.) — วิธีกำลัง (วสท. 011008) ใช้ fy เต็ม × φ "
+                    f"และคูณน้ำหนักด้วย 1.4D + 1.7L\nดัด φ0.90: DB {0.9 * d_:,.0f} · RB {0.9 * r_:,.0f} · "
+                    f"เฉือน φ0.85: RB {0.85 * r_:,.0f} · DB {0.85 * d_:,.0f} — เทียบที่น้ำหนักใช้งานจริง "
+                    f"≈ {0.9 / 1.55 * 100:.0f} % ของ fy (ใกล้ 50 % แบบหน่วยแรงใช้งาน)\n"
+                    f"คอนกรีต: 0.85fc′ = {0.85 * fc_:,.0f} (บล็อกหน่วยแรง) · fc′ {fc_:,.0f}\n" + steel)
+            else:
+                fcw = C.wsd_fc(fc_, qc.isChecked())
+                used.setText(
+                    f"เหล็กเสริม (วิธีหน่วยแรงใช้งาน ประกาศ มท. 2567): fs = 50 % fy — RB {fs_r:,.0f} (≤ 1,200) · "
+                    f"DB {fs_d:,.0f} ({'≤ 1,500' if d_ < 4000 else 'fy ≥ 4,000 ใช้ 2,000'}) · "
+                    f"เสารับแรงอัด 0.40fy ≤ 2,100\n"
+                    f"คอนกรีต: fc = 0.45fc′{'' if qc.isChecked() else ' ไม่เกิน 65 (ไม่ได้ระบุการควบคุมคุณภาพ)'}"
+                    f" = {fcw:,.0f} กก./ตร.ซม.\n" + steel)
+            used.setMinimumHeight(used.sizeHint().height())
+        form.addRow("ค่าที่ใช้ออกแบบจริง", used)
+        fy.valueChanged.connect(show_used)
+        fyr.valueChanged.connect(show_used)
+        meth.currentIndexChanged.connect(show_used)
+        spins["fc"].valueChanged.connect(show_used)
+        spins["fy_steel"].valueChanged.connect(show_used)
+        qc.toggled.connect(show_used)
+        show_used()
+
+        def follow_auto(_=None):
+            on = auto.isChecked()
+            for k_, w_ in spins.items():
+                if k_ in C.AUTO_KEYS:
+                    w_.setEnabled(not on)
+            meth.setEnabled(not on)
+            preset.setEnabled(not on)
+            if on:
+                v_ = C.auto_values({"use": use.currentData() or "house"})
+                for k_, w_ in spins.items():
+                    if k_ in v_:
+                        w_.setValue(float(v_[k_]))
+                meth.setCurrentIndex(0)
+        # กำลังสำรอง (owner, 27 Nov): a member passes when it uses at most this much of its strength
+        mu = QDoubleSpinBox()
+        mu.setRange(20, 100)
+        mu.setDecimals(0)
+        mu.setSuffix(" %")
+        mu.setValue(float(b_.get("max_use", 1.0)) * 100)
+        mu.setToolTip("100 % = ตามมาตรฐาน วสท. (ค่าเริ่มต้น) · 50 % = เหลือกำลังไม่น้อยกว่า 1 เท่าของที่ใช้ไป "
+                      "(เหล็กเพิ่มราว 80–90 %) · ใช้กับกำลังของคอนกรีต เหล็ก ไม้ — ดินและเสาเข็มใช้ค่าปลอดภัยของตัวเอง")
+        form.addRow("ใช้กำลังได้ไม่เกิน (กำลังสำรอง)", mu)
 
         def apply_preset(_i=0):
             k = preset.currentData()
@@ -605,17 +1075,32 @@ class RCPanel(QWidget):
             spins["fc"].setValue(v["fc"])
             fy.setValue(v["fy_db"])
 
-        def apply_use(_i=0):
-            ll = use.currentData()
-            if ll:
-                spins["ll_floor"].setValue(ll)
+        def apply_use(_i=0, opening=False):
+            k_ = use.currentData()
+            row = next((r for r in C.OCCUPANCY if r[0] == k_), None)
+            if row and not opening:                       # opening: keep the live load typed in
+                spins["ll_floor"].setValue(row[2])
+            no_ = C.no_reduction_use({"use": k_})
+            llr.setEnabled(not no_)                       # ข้อ 14: the program never reduces these
+            if no_:
+                llr.setChecked(False)
+                llr.setText(f"ไม่ลดน้ำหนักจร — {no_} ห้ามลดตามกฎกระทรวง 2566 ข้อ 14")
+            else:
+                llr.setText("ลดน้ำหนักบรรทุกจรที่ลงเสา ตอม่อ ฐานราก ตามชั้น (กฎกระทรวง 2566 ข้อ 13)")
 
         preset.currentIndexChanged.connect(apply_preset)
         use.currentIndexChanged.connect(apply_use)
+        use.currentIndexChanged.connect(follow_auto)
+        auto.toggled.connect(follow_auto)
+        follow_auto()
+        if C.no_reduction_use(b_):
+            apply_use(opening=True)
         from PySide6.QtWidgets import QLineEdit
         texts = {}
         for key, th in (("project", "โครงการ"), ("owner", "เจ้าของ"), ("place", "สถานที่"),
-                        ("engineer", "ผู้คำนวณ (ลงนาม)"), ("qualification", "คุณวุฒิ / เลขทะเบียน")):
+                        ("engineer", "ผู้คำนวณ (ลงนาม)"), ("qualification", "คุณวุฒิ / ตำแหน่ง"),
+                        ("license", "ระดับใบอนุญาต (ภาคี/สามัญ/วุฒิ)"), ("license_no", "เลขทะเบียน กว."),
+                        ("education", "การศึกษา"), ("phone", "โทรศัพท์"), ("contact", "ติดต่อ (Line/อีเมล)")):
             ed = QLineEdit(str(b_.get(key, "") or ""))
             texts[key] = ed
             form.addRow(th, ed)
@@ -624,16 +1109,34 @@ class RCPanel(QWidget):
         box.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
         box.accepted.connect(dlg.accept)
         box.rejected.connect(dlg.reject)
-        form.addRow(box)
+        outer.addWidget(box)
+        for cb_ in inner.findChildren(QComboBox):        # long choices do not widen the window
+            cb_.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cb_.setMinimumContentsLength(24)
+        scr = dlg.screen().availableGeometry() if dlg.screen() else None
+        if scr is not None:
+            dlg.resize(min(max(inner.sizeHint().width() + 40, 680), int(scr.width() * 0.9)),
+                       min(inner.sizeHint().height() + 70, int(scr.height() * 0.82)))
         if dlg.exec() != QDialog.Accepted:
             return
         calc = dict(d.get("calc") or {})
         calc["method"] = meth.currentData()
+        calc["qc"] = qc.isChecked()
+        calc["ll_reduce"] = llr.isChecked() and llr.isEnabled()
+        calc["terrain"] = terr.currentData()
+        if terr.currentData() == "manual":
+            calc["wind"] = wsp.value()
+        calc["use"] = use.currentData() or calc.get("use", "")
         for k, sp_ in spins.items():
             calc[k] = sp_.value()
         for k, ed in texts.items():
             calc[k] = ed.text().strip()
+        calc["max_use"] = round(mu.value() / 100.0, 3)
+        calc["auto"] = auto.isChecked()
+        if calc["auto"] and b_.get("use_guessed") and calc.get("use") == b_.get("use"):
+            calc["use"] = ""                              # still read from the rooms as the plan changes
         d["calc"] = calc
+        C.remember(calc)                                  # (ข) the next new project starts from these
         bp._write(d)
         self.refresh()
 
@@ -669,36 +1172,65 @@ class RCPanel(QWidget):
         bp._write(d)
         self.status.setText(f"สร้างผังจากกริดแล้ว: {len(sx) + 1} × {len(sy) + 1} แกน · {n} ชั้น")
         self.refresh()
+        if n >= 2 and hasattr(bp, "auto_stairs"):       # two storeys: where does the stair go?
+            QTimer.singleShot(0, self, lambda: bp.auto_stairs(auto=True))
 
-    def apply_advice(self):
-        """Apply the advice to every failing mark, after a confirmation that
-        lists the changes; the RC designer's undo brings it back."""
-        import copy
-        from core import wanic_advice as AD
+    def apply_advice(self, auto: bool = False):
+        """ไม่ผ่าน — เลือกวิธีแก้: the failing marks, why, and the change for
+        each; the ticked ones are applied, the model rebuilt and the
+        calculation run again (Undo brings it back). ``auto``: opened by the
+        program after a calculation, without a message when nothing fails."""
+        from core import wanic_calc as C
+        from core import wanic_fail_view as FV
         bp = self.building()
         if bp is None:
             return
         d = bp.data()
-        trial = copy.deepcopy(d)
-        done = AD.apply_fixes(trial)
-        if not done:
-            QMessageBox.information(self, TITLE, "ทุกชิ้นส่วนผ่านแล้ว — ไม่มีอะไรต้องแก้")
-            return
-        if QMessageBox.question(self, TITLE, "จะปรับเบอร์ต่อไปนี้ให้ผ่าน:\n\n" + "\n".join(f"• {t}" for t in done)
-                                + "\n\nตกลงหรือไม่? (แก้คืนได้ด้วย Undo)") != QMessageBox.Yes:
-            return
-        d["library"] = trial.get("library") or {}
-        bp._write(d)
-        self._rebuild_after_fix(f"ปรับตามคำแนะนำแล้ว {len(done)} เบอร์")
-
-    def _rebuild_after_fix(self, what: str):
-        """The model follows the new sizes; then the calculation again."""
-        bp = self.building()
         try:
-            bp.build(("structure", "roof"))
-            built = " · อัปเดตโมเดลแล้ว"
+            trial, rows = FV.proposals(d)
         except Exception as e:                       # noqa: BLE001 - shown, never a crash
-            built = f" · อัปเดตโมเดลไม่ได้: {e}"
+            if not auto:
+                QMessageBox.warning(self, TITLE, f"หาวิธีแก้ไม่ได้: {e}")
+            return
+        if not rows:
+            if not auto:
+                QMessageBox.information(self, TITLE, "ทุกชิ้นส่วนผ่านแล้ว — ไม่มีอะไรต้องแก้")
+            return
+        res = self._calc or C.analyse(d)
+        dlg = FV.FailDialog(self, res, rows)
+
+        def done(code):
+            if code != FV.FailDialog.Accepted:
+                return
+            keys = dlg.chosen()
+            if not keys:
+                return
+            d2 = bp.data()
+            n = FV.apply_chosen(d2, trial, keys)
+            bp._write(d2)
+            self._rebuild_after_fix(f"ปรับตามคำแนะนำแล้ว {n} เบอร์")
+        dlg.finished.connect(done)
+        dlg.open()                                   # never blocks: the panel keeps painting
+        self._fail_dialog = dlg
+
+    def _offer_fixes(self):
+        """After a calculation with failures — once for each set of failures —
+        the program opens «ไม่ผ่าน — เลือกวิธีแก้» by itself."""
+        from core import wanic_fail_view as FV
+        if not self._calc or not FV.auto_enabled():
+            return
+        sig = FV.signature(self._calc)
+        if not sig or sig == getattr(self, "_offered", None):
+            return
+        self._offered = sig
+        if getattr(self, "_fail_dialog", None) is not None and self._fail_dialog.isVisible():
+            return
+        self.apply_advice(auto=True)
+
+    def _rebuild_after_fix(self, what: str, defer: bool = True):
+        """The calculation again at once (a fraction of a second) — the
+        table and the verdict show — then the 3D model follows the new
+        sizes (seconds on a big house) once that is on screen."""
         self.refresh()
         if self.step != "calc":                      # the table shows another step: a fresh calculation
             from core import wanic_calc as C
@@ -707,7 +1239,21 @@ class RCPanel(QWidget):
             except Exception:                        # noqa: BLE001 - the status only
                 self._calc = None
         bad = sum(1 for m in (self._calc or {}).get("members") or [] if not m.ok)
-        self.status.setText(what + built + (" · ✓ ผ่านทุกรายการ" if not bad else f" · ยังไม่ผ่าน {bad} รายการ"))
+        verdict = " · ✓ ผ่านทุกรายการ" if not bad else f" · ยังไม่ผ่าน {bad} รายการ"
+        bp = self.building()
+
+        def rebuild():
+            try:
+                bp.build(("structure", "roof"))
+                built = " · อัปเดตโมเดลแล้ว"
+            except Exception as e:                   # noqa: BLE001 - shown, never a crash
+                built = f" · อัปเดตโมเดลไม่ได้: {e}"
+            self.status.setText(what + verdict + built)
+        if not defer:
+            rebuild()
+            return
+        self.status.setText(what + verdict + " · กำลังอัปเดตโมเดล 3 มิติ…")
+        QTimer.singleShot(60, self, rebuild)          # after the panel has painted the result
 
     def fix_member(self):
         """แก้ชิ้นที่เลือก: the advice and the passing values of the selected
@@ -920,6 +1466,8 @@ class RCPanel(QWidget):
 
     def export_pdf(self):
         from core import wanic_calc as C
+        if not self._all_pass():
+            return
         from core.wanic_calc_view import report_pdf
         path, _ = QFileDialog.getSaveFileName(self, "รายการคำนวณโครงสร้าง", "รายการคำนวณโครงสร้าง.pdf",
                                               "PDF (*.pdf)")
@@ -930,20 +1478,68 @@ class RCPanel(QWidget):
 
     def export_book(self):
         from core import wanic_calc as C
+        if not self._all_pass():
+            return
         from core.wanic_calc_book import make_book
-        path, _ = QFileDialog.getSaveFileName(self, "รูปเล่มรายการคำนวณ", "รายการคำนวณโครงสร้าง (A4).pdf",
+        path, _ = QFileDialog.getSaveFileName(self, "รูปเล่มรายการคำนวณ",
+                                              f"{B.file_stem(self.data())} รายการคำนวณโครงสร้าง (A4).pdf",
                                               "PDF (*.pdf)")
         if not path:
             return
         d = self.data()
-        b_ = C.basis(d)
-        info = {k: b_.get(k, "") for k in ("project", "owner", "place", "engineer", "qualification")}
+        info = C.book_info(d)
         crit = QMessageBox.question(
             self, "รูปเล่มรายการคำนวณ",
             "พิมพ์เฉพาะชิ้นส่วนที่รับน้ำหนักมากที่สุดของแต่ละเบอร์ (คาน เสา พื้น ฐานราก)?\n"
             "«Yes» = เล่มสั้นสำหรับขออนุญาต · «No» = พิมพ์ทุกชิ้นส่วน") == QMessageBox.Yes
-        n = make_book(C.analyse(d), d, path, info, critical=crit)
+        n_b = len(B.buildings(d))
+        if n_b > 1:
+            # อาคารแยก (owner, 27 Nov): one book per building, each a job of its own
+            import os
+            base, ext = os.path.splitext(path)
+            done = []
+            for k in range(n_b):
+                dk = B.building_data(d, k)
+                info_k = dict(info, project=f"{info.get('project', '')} — อาคาร {k + 1}".strip(" —"))
+                p_k = f"{base}_อาคาร{k + 1}{ext or '.pdf'}"
+                done.append((p_k, make_book(C.analyse(dk), dk, p_k, info_k, critical=crit)))
+            self.status.setText("แปลนมีอาคารแยก — บันทึกรายการคำนวณแยกอาคาร: " +
+                                " · ".join(f"อาคาร {i + 1} {n} หน้า" for i, (_p, n) in enumerate(done)) +
+                                f" ({os.path.dirname(path)})")
+            return
+        from core.wanic_calc_book import has_carport
+        res = C.analyse(d)
+        if has_carport(res):
+            # โรงจอดรถแยกเป็นเล่มที่ 2 (owner 20 Dec)
+            import os
+            base, ext = os.path.splitext(path)
+            n = make_book(res, d, path, info, critical=crit, part="building")
+            p2 = f"{base} — โรงจอดรถ (เล่มที่ 2){ext or '.pdf'}"
+            n2 = make_book(res, d, p2, info, critical=crit, part="carport")
+            self.status.setText(f"บันทึกรูปเล่มรายการคำนวณ เล่มที่ 1 อาคาร {n} หน้า: {path} · "
+                                f"เล่มที่ 2 โรงจอดรถ {n2} หน้า: {p2}")
+            return
+        n = make_book(res, d, path, info, critical=crit)
         self.status.setText(f"บันทึกรูปเล่มรายการคำนวณ {n} หน้าแล้ว: {path}")
+
+    def _all_pass(self) -> bool:
+        """รายการคำนวณพิมพ์ได้เมื่อผ่านทุกรายการเท่านั้น: otherwise say what fails and offer the fix."""
+        from core import wanic_calc as C
+        from core import wanic_fail_view as FV
+        d = self.data()
+        bad, res = B.recalc_all(d)                # every item, again (the owner, 25 พ.ย. 69)
+        if not bad:
+            bp = self.building()
+            if bp is not None and d.get("calc_stamp") != bp.data().get("calc_stamp"):
+                bp._write(d)                       # the model is stamped «calculated as it is»
+            return True
+        names = "\n".join(f"• {m.name} (ใช้กำลัง {m.ratio * 100:.0f} %)" for m in bad[:12])
+        more = f"\n… และอีก {len(bad) - 12} รายการ" if len(bad) > 12 else ""
+        if QMessageBox.warning(self, TITLE, f"ยังไม่ผ่าน {len(bad)} รายการ — พิมพ์รายการคำนวณได้เมื่อผ่านทุกรายการ\n\n"
+                               f"{names}{more}\n\nแก้ให้ผ่านตามมาตรฐานตอนนี้เลยไหม?",
+                               QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
+            self.apply_advice()
+        return False
 
     def export(self):
         path, _ = QFileDialog.getSaveFileName(self, "รายงานโครงสร้าง คสล.", "โครงสร้าง คสล.xlsx",
@@ -952,6 +1548,16 @@ class RCPanel(QWidget):
             return
         R.report_xlsx(self.elements(), path)
         self.status.setText(f"บันทึกรายงานแล้ว: {path}")
+
+    def export_cutting(self):
+        """ตารางตัดเหล็ก (ข12): every bar's shape, length and number, cut from 10 m stock."""
+        from core import wanic_cutting as CT
+        path, _ = QFileDialog.getSaveFileName(self, "ตารางตัดเหล็ก", "ตารางตัดเหล็ก.xlsx", "ตารางคำนวณ (*.xlsx)")
+        if not path:
+            return
+        r = CT.write_xlsx(self.elements(), path)
+        self.status.setText(f"บันทึกตารางตัดเหล็กแล้ว: {r['items']} รายการ · ซื้อเหล็กเส้น 10 ม. {r['bars']} เส้น "
+                            f"({r['kg']:,.0f} กก.) — {path}")
 
 
 def setup(app) -> None:
@@ -962,8 +1568,10 @@ def setup(app) -> None:
     ui_fit.install(QApplication.instance())
     _QT.singleShot(800, lambda: ui_fit.widen_docks(app.window))
     panel = RCPanel(app)
-    dock = app.add_panel(TITLE, panel)
+    from core import wanic_tabs
+    dock = app.add_panel(TITLE, panel, icon=wanic_tabs.icon_key(TITLE))
     app.window._wanic_rc = panel
+    dock.visibilityChanged.connect(lambda shown: shown and _QT.singleShot(0, panel, panel.catch_up))
     app.on_document_changed(panel.schedule)
 
     def show():

@@ -2,7 +2,9 @@
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
 """Tape Measure tool (T): measure distances and place construction guides.
 
-The classic behaviour, two modes decided by what the first click lands on:
+A line under the pointer is acquired when the tool is picked up. Moving
+pulls its guide; a click or typed distance places it. Elsewhere, the first
+click chooses the source. The result depends on what the source is:
 
 - **From an edge's body** → dragging pulls out an infinite **guide line**
   parallel to that edge, at the dragged (or VCB-typed) offset. This is the
@@ -24,11 +26,17 @@ The classic behaviour, two modes decided by what the first click lands on:
 
 Guides are scaffolding (``Scene.guides``): dashed overlay lines the snap engine
 locks onto, erasable with the Eraser or Edit ▸ Delete Guides. Esc cancels.
+
+- **After a measurement, a typed length resizes** (the classic rescale):
+  the distance just measured becomes that length, the whole open context
+  scaling with it — the group or component being edited, or the whole
+  model at the top level — once a dialog has confirmed it. See
+  :mod:`core.resize`.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QVector3D
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPen, QVector3D
 
 from core.guide import Guide
 from core.history import AddGuideCommand
@@ -66,6 +74,10 @@ class TapeMeasureTool(Tool):
         self._edge = None            # source edge → guide-line mode
         self._from_point = False     # started on a named point → guide point
         self._measured: float | None = None
+        #: The two ends of the last measurement, kept after the second
+        #: click: typing a length then resizes so that they end up that
+        #: far apart. Cleared by the next first click, Esc or a tool change.
+        self._measure_ends: tuple | None = None
         #: Ctrl on the Tape cycles THREE ways, as the usual status
         #: bar spells out: «Ctrl = Líneas guía del ciclo / Puntos guía /
         #: Medida» (Marco's screenshot, 2026-09-17).
@@ -81,6 +93,7 @@ class TapeMeasureTool(Tool):
     #: from — a guide segment needs a real point; a midpoint or a
     #: spot on an edge is not one (Rafael: «el punto medio es ficticio»).
     _POINT_KINDS = frozenset(("endpoint", "origin", "intersection",
+                              "intersection_edge", "intersection_face",
                               "component_origin", "center"))
 
     #: The order Ctrl walks, and the label each one flashes.
@@ -118,10 +131,44 @@ class TapeMeasureTool(Tool):
         # 2026-09-17: «solo funciona con ctrl»).
         self._mode = "line"
         self._reset()
+        self._measure_ends = None
 
     def on_deactivate(self, viewport) -> None:
         self._reset()
         self.hover_point = None
+        self._measure_ends = None
+
+    def start_from_hover(self, viewport) -> bool:
+        """Picking T over a line starts its guide without a first click."""
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QCursor
+        from views.viewport import _HoverEvent
+        if self.start_point is not None or self._mode != "line":
+            return False
+        pixel = viewport.mapFromGlobal(QCursor.pos())
+        if not viewport.rect().contains(pixel):
+            return False                 # toolbar/menu pickup outside the canvas
+        ev = _HoverEvent(QPointF(pixel), Qt.NoModifier)
+        ctx = viewport._build_ctx(ev)
+        if ctx is None or (ctx.snap is not None and
+                ctx.snap.kind in self._POINT_KINDS | {"close"}):
+            return False                 # named points keep their point workflow
+        edge = viewport.pick_edge_any(pixel.x(), pixel.y())
+        guide = viewport.pick_guide(pixel.x(), pixel.y()) if edge is None else None
+        axis = (viewport.pick_axis(pixel.x(), pixel.y())
+                if edge is None and not getattr(guide, "is_line", False) else None)
+        if edge is None and not getattr(guide, "is_line", False) and axis is None:
+            return False
+        # Use the normal click dispatch to retain face-plane capture,
+        # snapping, value-buffer clearing and the operation's lock lifecycle.
+        viewport._dispatch_tool_click(ev)
+        if self._edge is None:
+            self._reset()
+            return False
+        self.hover_point = QVector3D(self.start_point)
+        viewport.measurementChanged.emit(viewport._measurement_text())
+        viewport.update()
+        return True
 
     # ---- Keyboard -----------------------------------------------------------
     def on_key(self, viewport, key: int, modifiers) -> bool:
@@ -160,6 +207,7 @@ class TapeMeasureTool(Tool):
         viewport = ctx.viewport
         if self.start_point is None:
             self.start_point = ctx.world
+            self._measure_ends = None        # a new measurement begins
             # Clicking an edge's BODY starts guide mode; an endpoint measures.
             kind = ctx.snap.kind if ctx.snap is not None else "none"
             # pick_edge_ANY, not pick_edge: the plain one only ever sees
@@ -201,19 +249,32 @@ class TapeMeasureTool(Tool):
                     self.start_point = axis * QVector3D.dotProduct(
                         ctx.world, axis)
             self._edge = edge if (self._mode == "line" and edge is not None
-                                  and kind not in ("endpoint", "midpoint",
+                                  and kind not in ("endpoint",
                                                    "close", "origin",
-                                                   "intersection")) else None
+                                                   "intersection",
+                                                   "intersection_edge",
+                                                   "intersection_face")) else None
+            if self._edge is not None:
+                direction = self._edge.b - self._edge.a
+                if direction.lengthSquared() < 1e-12:
+                    self._edge = None
+                else:
+                    direction.normalize()
+                    self.start_point = self._edge.a + direction * QVector3D.dotProduct(
+                        self.start_point - self._edge.a, direction)
             return
         kind = ctx.snap.kind if ctx.snap is not None else "none"
         if self._mode == "point":
             # A guide POINT at the measured spot — no source edge needed,
             # which is the whole use: marking a place on a face. It keeps
-            # its dashed segment back to the first click, as SketchUp's
-            # does: from the red axis to a circle's centre (issue #693).
+            # its dashed segment back to the first click, as users
+            # expect: from the red axis to a circle's centre (issue #693).
             self._place_guide_point(viewport, ctx.world,
                                     self._segment_origin(ctx.world))
-        elif self._edge is not None:
+        elif self._edge is not None and self._mode == "line":
+            # The edge only pulls a guide line while the mode is still
+            # "line": Ctrl-toggling to "measure" after the first click
+            # must measure only, not leave a guide behind (#1682).
             offset = self._guide_offset(ctx.world)
             if offset is not None:
                 self._place_guide(viewport, offset)
@@ -227,6 +288,9 @@ class TapeMeasureTool(Tool):
         else:
             dist = (ctx.world - self.start_point).length()
             self._measured = dist
+            if dist > 1e-9:
+                self._measure_ends = (QVector3D(self.start_point),
+                                      QVector3D(ctx.world))
             viewport.flash_status(
                 tr("Distance: {d}").format(d=fmt_len_fine(dist)), 4000)
         self._reset()
@@ -238,7 +302,12 @@ class TapeMeasureTool(Tool):
 
     def on_value(self, viewport, value) -> bool:
         """Typing a distance places the guide — line or point — exactly
-        there, instead of wherever the second click landed."""
+        there, instead of wherever the second click landed. Typed after a
+        measurement, it is the length that measurement should have: a
+        resize."""
+        if (self.start_point is None and self._measure_ends is not None
+                and not isinstance(value, tuple)):
+            return self._resize_to(viewport, value)
         if (self.start_point is None or isinstance(value, tuple)
                 or self.hover_point is None):
             return False
@@ -249,6 +318,25 @@ class TapeMeasureTool(Tool):
             where = self.start_point + d.normalized() * float(value)
             self._place_guide_point(viewport, where,
                                     self._segment_origin(where))
+            self._reset()
+            viewport.update()
+            return True
+        if self._mode == "measure":
+            # A typed distance in measure-only mode just measures it:
+            # Ctrl-toggling after the first click must not leave a guide
+            # behind (#1682). Recorded like a second click, so it can
+            # still be typed over to resize afterwards.
+            d = self.hover_point - self.start_point
+            if d.length() < 1e-9:
+                return False
+            where = self.start_point + d.normalized() * float(value)
+            dist = (where - self.start_point).length()
+            self._measured = dist
+            if dist > 1e-9:
+                self._measure_ends = (QVector3D(self.start_point),
+                                      QVector3D(where))
+            viewport.flash_status(
+                tr("Distance: {d}").format(d=fmt_len_fine(dist)), 4000)
             self._reset()
             viewport.update()
             return True
@@ -274,6 +362,7 @@ class TapeMeasureTool(Tool):
 
     def on_cancel(self, viewport) -> None:
         self._reset()
+        self._measure_ends = None
         viewport.update()
 
     # ---- Preview ------------------------------------------------------------
@@ -287,9 +376,13 @@ class TapeMeasureTool(Tool):
         return [(self.start_point, self.hover_point)]
 
     def guide_preview_lines(self):
-        """The guide line the next click leaves, parallel to its source."""
-        if (self._edge is None or self.start_point is None
-                or self.hover_point is None):
+        """The guide line the next click leaves, parallel to its source.
+
+        Only while the mode is "line": in "point" or "measure" mode no
+        guide line is left behind, so none is previewed either (#1682).
+        """
+        if (self._mode != "line" or self._edge is None
+                or self.start_point is None or self.hover_point is None):
             return []
         offset = self._guide_offset(self.hover_point)
         if offset is None:
@@ -297,15 +390,93 @@ class TapeMeasureTool(Tool):
         return [Guide(self.start_point + offset, self._edge_dir()).segment()]
 
     def value_label(self):
+        if self.start_point is None and self._measure_ends is not None:
+            # The measurement stays in the Measurements box (not in the
+            # view), ready to be typed over to resize.
+            a, b = self._measure_ends
+            return (fmt_len((b - a).length()), None)
         if self.start_point is None or self.hover_point is None:
             return None
         if self._edge is not None:
             offset = self._guide_offset(self.hover_point)
             d = offset.length() if offset is not None else 0.0
+            mid = self.start_point + offset * .5 if offset is not None else self.start_point
         else:
             d = (self.hover_point - self.start_point).length()
-        mid = (self.start_point + self.hover_point) * 0.5
+            mid = (self.start_point + self.hover_point) * 0.5
         return (fmt_len(d), mid)
+
+    # ---- Resize ---------------------------------------------------------------
+    def _resize_to(self, viewport, wanted) -> bool:
+        """Scale the open context so the last measurement becomes
+        ``wanted`` long, once the user has confirmed it."""
+        from core.resize import ResizeCommand, resize_factor
+        a, b = self._measure_ends
+        factor = resize_factor((b - a).length(), wanted)
+        if factor is None:
+            viewport.flash_status(
+                tr("Type a length greater than zero to resize"), 3000)
+            return True
+        if abs(factor - 1.0) < 1e-9:
+            return True                      # already that long
+        scene = viewport.scene
+        if not self._confirm_resize(viewport, self._resize_question(scene)):
+            return True
+        cmd = ResizeCommand(scene, factor)
+        viewport.history.execute(cmd)
+        stack = viewport.history.undo_stack
+        if not stack or stack[-1] is not cmd:
+            return True                      # rolled back: nothing changed
+        m = cmd.matrix
+        self._measure_ends = (m.map(a), m.map(b))
+        self._measured = float(wanted)
+        viewport.flash_status(
+            tr("Resized: the distance is now {d}").format(
+                d=fmt_len_fine(float(wanted))), 4000)
+        viewport.update()
+        return True
+
+    @staticmethod
+    def _resize_question(scene) -> str:
+        """What the confirmation asks, for the context being resized."""
+        if scene.edit_group is None:
+            return (tr("Do you want to resize the model?") + "\n\n"
+                    + tr("Note that components loaded from external files "
+                         "will not be resized."))
+        # Inside a component instance the open group is a world copy
+        # with no matrix; the definition it came from says what it is.
+        if scene.edit_definition() is not None:
+            return tr("Do you want to resize the active component?")
+        return tr("Do you want to resize the active group?")
+
+    @staticmethod
+    def _confirm_resize(viewport, question: str) -> bool:
+        from PySide6.QtWidgets import QMessageBox
+        window = getattr(viewport, "window", None)
+        parent = window() if callable(window) else None
+        yes = QMessageBox.StandardButton.Yes
+        answer = QMessageBox.question(
+            parent, tr("Resize"), question,
+            yes | QMessageBox.StandardButton.No, yes)
+        return answer == yes
+
+    def draw_overlay(self, viewport, painter):
+        """Keep the first measurement point visible while pulling a guide."""
+        if self.start_point is None:
+            return
+        pixel = viewport._world_to_pixel(self.start_point)
+        if pixel is None:
+            return
+        hidden = getattr(viewport, "_occluded_on_screen", lambda _p: False)
+        if hidden(self.start_point):
+            return
+        painter.save()
+        try:
+            painter.setPen(QPen(QColor(255, 255, 255), 1.5))
+            painter.setBrush(QColor(195, 28, 44))
+            painter.drawRect(QRectF(pixel[0] - 3.5, pixel[1] - 3.5, 7, 7))
+        finally:
+            painter.restore()
 
     # ---- Internals ----------------------------------------------------------
     def _edge_dir(self) -> QVector3D:

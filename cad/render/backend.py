@@ -62,9 +62,11 @@ HATCHING_TIMEOUT = 5.0
 # (a cadastre: 43 M of 49 M vertices) and the viewport hides them when they
 # would be smaller than a few pixels.
 _TEXT_TYPES = frozenset(("TEXT", "MTEXT", "ATTRIB", "ATTDEF"))
-#: Infinite by definition: drawn far past the drawing (frontend_config) and
-#: left out of its extents (bucket kind "X", batches._world_extents)
-_CONSTRUCTION_TYPES = frozenset(("XLINE", "RAY"))
+#: Infinite by definition: drawn far past the drawing (frontend_config),
+#: left out of its extents (batches._world_extents) and carried on to the
+#: edge of the screen at any zoom (batches.construction_lines). The bucket
+#: kind tells the two apart: an XLINE goes both ways, a RAY one.
+_CONSTRUCTION_TYPES = {"XLINE": "X", "RAY": "R"}
 #: How far a construction line reaches, in drawing diagonals (both halves of
 #: an XLINE together; a RAY all of it)
 CONSTRUCTION_SPAN = 10.0
@@ -128,7 +130,7 @@ class VertexBackend(Backend):
         super().enter_entity(entity, properties)
         dxftype = entity.dxftype()
         kind = ("T" if dxftype in _TEXT_TYPES
-                else "X" if dxftype in _CONSTRUCTION_TYPES else "")
+                else _CONSTRUCTION_TYPES.get(dxftype, ""))
         handle = getattr(entity.dxf, "handle", None)
         # Attribute the primitives to the OUTERMOST entity that has a handle.
         # Block content is drawn from virtual copies whose handle is None, and
@@ -268,12 +270,18 @@ class VertexBackend(Backend):
         groups: list[tuple[list, list]] = []   # (exterior, holes)
         group_of: dict[int, int] = {}          # ring index -> group index
         for i, ring in enumerate(rings):
-            px, py = ring[0].x, ring[0].y
+            bi = boxes[i]
+            # A container holds the WHOLE ring, not just its first point: a Thai vowel or tone mark that
+            # overlaps the letter beside it (ซิงก์, ธัมมะวงษ์) is no hole of that letter — taken for one, the
+            # earcut bridged it to a far glyph and drew long white slivers over the text (owner, 17 Dec
+            # «อย่าให้ทับตัวอักษร»). Its box inside the container's box, and a few of its points inside.
+            step = max(1, len(ring) // 6)
+            probe = ring[::step]
             containers = [
                 j for j in range(i)
-                if boxes[j][0] <= px <= boxes[j][2]
-                and boxes[j][1] <= py <= boxes[j][3]
-                and _point_in_ring(ring[0], rings[j])]
+                if boxes[j][0] <= bi[0] and bi[2] <= boxes[j][2]
+                and boxes[j][1] <= bi[1] and bi[3] <= boxes[j][3]
+                and all(_point_in_ring(q, rings[j]) for q in probe)]
             if len(containers) % 2 == 0:
                 group_of[i] = len(groups)
                 groups.append((ring, []))
@@ -283,8 +291,12 @@ class VertexBackend(Backend):
                 owner = containers[-1]
                 while owner not in group_of and containers:
                     containers.pop()
-                    owner = containers[-1] if containers else 0
-                groups[group_of.get(owner, 0)][1].append(ring)
+                    owner = containers[-1] if containers else None
+                if owner is None or owner not in group_of:
+                    group_of[i] = len(groups)            # no exterior holds it: a shape of its own
+                    groups.append((ring, []))
+                else:
+                    groups[group_of[owner]][1].append(ring)
         if self._kind == "T":
             # Legibility metric for the viewport's tiny-text culling: one
             # entry per exterior (a glyph), like the old per-path entry.
@@ -332,9 +344,9 @@ class VertexBackend(Backend):
         """Capture the pixels and the world-space quad; GL textures them.
 
         The transform maps pixel coordinates (top-left origin, y down) to
-        WCS. Non-rectangular clip boundaries still show the full quad — the
-        clip FRAME is drawn by the frontend either way; pixel-exact clipping
-        can come later without touching the format.
+        WCS. A clip boundary arrives already applied: ezdxf's pipeline
+        turns the pixels it removes transparent (``_mask_image``), and the
+        blend hides them over a whole quad.
         """
         corners = _image_quad_corners(image_data)
         if corners is None:
@@ -820,6 +832,9 @@ class TolerantFrontend(Frontend):
     _anno_scale = _UNSET
     #: ANNOALLVISIBLE of that space
     _anno_show_all: bool = True
+    #: (scale, show all) to draw MODEL space at instead of its own: the
+    #: model as a viewport with another annotation scale shows it
+    anno_override = None
     #: ANNOALLVISIBLE of the sheet whose viewports are being drawn
     _anno_sheet_show_all: bool = True
 
@@ -832,7 +847,10 @@ class TolerantFrontend(Frontend):
         from core.attributes import attmode
 
         self._attmode = attmode(layout.doc)
-        if layout.is_modelspace:
+        if layout.is_modelspace and self.anno_override is not None:
+            # the model as ONE viewport shows it (live navigation)
+            self._anno_scale, self._anno_show_all = self.anno_override
+        elif layout.is_modelspace:
             self._anno_scale = annotative.current_scale(layout.doc)
             self._anno_show_all = annotative.all_visible(layout)
         else:
@@ -1425,7 +1443,7 @@ def _draw_viewport_borders(layout, context, backend) -> None:
 
 
 def build_scene(document: Document, layout_name: str | None = None, *,
-                canvas=None) -> Scene:
+                canvas=None, anno=None) -> Scene:
     """Run the ezdxf frontend over the drawing and pack the result ("regen").
 
     ``layout_name`` selects a tab explicitly: "Model" renders modelspace with
@@ -1440,6 +1458,10 @@ def build_scene(document: Document, layout_name: str | None = None, *,
     entity comes out white -- invisible on the white sheet, which on a
     plan drawn all in "color 7" is the whole drawing vanishing the moment
     a pan starts inside a viewport.
+
+    ``anno`` is ``(scale, show all)`` when that model is the one a viewport
+    with its own annotation scale shows: annotative objects then take the
+    representation of THAT scale, as in the sheet's bake.
     """
     if getattr(document, "edit_block", None) and layout_name in (None, "Model"):
         return _build_block_scene(document)
@@ -1475,6 +1497,7 @@ def build_scene(document: Document, layout_name: str | None = None, *,
         frontend = TolerantFrontend(context, backend, frontend_config(flatten, document))
         frontend._host_document = document   # xref paths resolve from here
         frontend.hidden_handles = hidden
+        frontend.anno_override = anno
         if instancing:
             frontend._block_cache = {}
         return frontend, backend

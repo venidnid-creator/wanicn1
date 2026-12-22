@@ -146,7 +146,8 @@ class SteelDialog(QDialog):
             return
         from core.wanic_calc_book import Book
         b_ = self.res["basis"]
-        bk = Book(path, {k: b_.get(k, "") for k in ("project", "owner", "place", "engineer", "qualification")})
+        from core.wanic_calc import INFO_KEYS
+        bk = Book(path, {k: b_.get(k, "") for k in INFO_KEYS})
         steel_pages(bk, self.res)
         bk.close()
         self.info.setText(self.info.text() + f"\nบันทึกแล้ว: {path}")

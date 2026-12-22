@@ -143,13 +143,14 @@ def test_purlins_at_the_tile_gauge_in_one_piece():
     m = B.merge_segments([[(0, 0, 0), (1, 0, 0)], [(1, 0, 0), (2.5, 0, 0)],
                           [(3, 1, 0), (4, 1, 0)]])
     assert sorted(round(math.dist(a, b), 3) for a, b in m) == [1.0, 2.5]
-    # the top course sits close under the ridge
+    # the top course sits close under the ridge (since ค5 it stops at the
+    # ridge member's side face, so up to ~one member width away)
     ov = B.settings_of(d)["overhang"]
     half = (6 + 2 * ov) / 2
     tan = math.tan(math.radians(B.settings_of(d)["pitch"]))
     ridge_z = lines["ridge"][0][0][2]
     top = max(p[2] for s_ in segs for p in s_)
-    assert ridge_z - top < 0.04 * tan + 1e-6 and half > 0
+    assert 0 < ridge_z - top < 0.08 * tan + 1e-6 and half > 0
 
 
 def test_tie_beam_under_every_king_post_and_wall_plates():
@@ -163,18 +164,11 @@ def test_tie_beam_under_every_king_post_and_wall_plates():
             return False
         lo, hi = sorted((t0[axis], t1[axis]))
         return abs(t0[1 - axis] - a[1 - axis]) < 1e-6 and lo - 1e-6 <= a[axis] <= hi + 1e-6
-    assert lines["rbeam"]
-    db = 0.15
+    # the owner (27 Nov, «เป็นรูปขื่อรับ สร้างรูปขื่อ»): every king post stands on a tie (ขื่อ) running
+    # across under it — the tie is what carries it (no separate flat ridge beam unless on a beam)
     for a, _b in lines["post"]:
-        # every post stands on the ridge beam (คานรับดั้ง), which sits on a
-        # tie (ขื่อ) running across under the post: held both ways, and the
-        # tie and the beam never cut through each other
-        beam = [t for t in lines["rbeam"] if on(a, t, 0) or on(a, t, 1)]
-        tie = [t for t in lines["tie"] if on(a, t, 0, db) or on(a, t, 1, db)]
-        assert beam and tie, a
-        bdir = 0 if abs(beam[0][0][1] - beam[0][1][1]) < 1e-9 else 1
-        tdir = 0 if abs(tie[0][0][1] - tie[0][1][1]) < 1e-9 else 1
-        assert bdir != tdir
+        tie = [t for t in lines["tie"] if any(on(a, t, ax, dz) for ax in (0, 1) for dz in (0.0, 0.15))]
+        assert tie, a
     z0 = lines["z0"]
     assert all(abs(p[2] - (z0 + 0.15)) < 1e-9 for seg in lines["plate"] for p in seg)
     groups, count = B.roof_members(d)
@@ -346,7 +340,12 @@ def test_openings_snap_to_three_places_and_heads_line_up():
     assert B.snap_opening(0.3, 0.05, 1.2, segs, 0.2)[:2] == (0.95, 0.0)
     assert B.snap_opening(2.0, 0.05, 1.2, segs, 0.2)[:2] == (2.4, 0.0)
     assert B.snap_opening(4.7, -0.1, 1.2, segs, 0.2)[:2] == (3.85, 0.0)
-    assert B.opening_slots((0, 0), (1.6, 0), 0.9, 0.2) == [0.8]  # short span: middle
+    # a short span (owner, 7 Dec): the door tight to the column at either edge, or the middle
+    assert [round(v, 3) for v in B.opening_slots((0, 0), (1.6, 0), 0.9, 0.2)] == [0.6, 0.8, 1.0]
+    assert B.snap_opening(1.5, 0.05, 0.7, [((0, 0), (1.5, 0))], 0.2)[:2] == (1.0, 0.0)    # 1.50 − 0.10 − 0.05 − 0.35
+    assert B.snap_opening(0.1, 0.05, 0.7, [((0, 0), (1.5, 0))], 0.2)[:2] == (0.5, 0.0)
+    assert B.snap_opening(0.8, 0.05, 0.7, [((0, 0), (1.5, 0))], 0.2)[:2] == (0.75, 0.0)
+    assert B.opening_slots((0, 0), (1.2, 0), 0.9, 0.2) == [0.6]  # no room beside: the middle
     s = B.settings_of(_data())
     assert B.window_sill(s, 1.10) == 0.9 and B.window_sill(s, 1.50) == 0.5
     op = {"type": "window", "style": "W9"}
@@ -453,8 +452,11 @@ def test_building_sections_and_the_front_matter():
     assert len(S) == E["n"] and S[0].title == "รูปตัด ก-ก รูปตัด ข-ข"
     t = " ".join(S[0].texts())
     for want in ("รูปตัด ก-ก (ตัดผ่านห้องน้ำ)", "รูปตัด ข-ข", "ระดับพื้นชั้น 1",
-                 "ระดับฝ้าชั้น 1", "ระดับสันหลังคา", "ห้องน้ำ", "ฝ้า +2.60", "ระดับดินเดิม"):
+                 "ระดับหลังคานหลังคา", "ระดับหลังอกไก่", "ห้องน้ำ", "2600", "ระดับดินเดิม"):
         assert want in t, want
+    one = [s for s in D.build_set(d, {"project": "บ้านทดสอบ"}, ("A",)) if s.title.startswith("รูปตัด") and "ห้องน้ำ" not in s.title]
+    assert [s.title for s in one][:2] == ["รูปตัด ก-ก", "รูปตัด ข-ข"]      # one to a sheet, 1:100
+    assert all(s.scale == "1:100" for s in one)
     full = D.build_set(d, {"project": "บ้านทดสอบ"})
     assert [s.code for s in full[:2]] == ["ปก", "สารบัญ"]
     toc = " ".join(full[1].texts())
@@ -573,10 +575,11 @@ def test_truss_members_butt_and_the_hip_stays_in_the_fascia_corner():
     s = B.settings_of(d)
     L = B.roof_lines(d)
     pw = B._dim(s["wallplate"], "B") / 2
-    # a tie stops on the wall plate's face, not inside it
+    # a tie runs the full width over the wall plates (owner, 2 Dec «ขื่อ ยังมีช่องว่าง ยืดเหล็กให้เต็ม»):
+    # out to the plate's outer face, no gap
     for a, b in L["tie"]:
-        assert math.isclose(min(a[0], b[0]), 0.0 + pw, abs_tol=1e-6) or \
-            math.isclose(min(a[1], b[1]), 0.0 + pw, abs_tol=1e-6)
+        assert math.isclose(min(a[0], b[0]), 0.0 - pw, abs_tol=1e-6) or \
+            math.isclose(min(a[1], b[1]), 0.0 - pw, abs_tol=1e-6)
     hp = B._dim(s["post"])
     hs = B._dim(s["strut"])
     posts = [(p[0][0], p[0][1]) for p in L["post"]]
@@ -606,11 +609,13 @@ def test_bath_elevations_and_rebar_details_in_the_set():
     el = titles["รูปด้านภายในห้องน้ำ"]
     txt = " ".join(el.texts())
     assert "รูปด้านภายใน A" in txt and "รูปด้านภายใน D" in txt
-    assert "WC1 โถส้วม" in txt and "กระจกเงา" in txt
+    assert "WC.1" in txt and "กระจกเงา" in txt                     # the standard marks
     rb = titles["แบบขยายเหล็กเสริมฐานรากและคาน"]
     txt = " ".join(rb.texts())
     assert "รูปตัดฐานราก F1" in txt and "รูปตัด A-A (ที่หัวเสา)" in txt
-    assert "L/4 @0.075" in txt and rb.count("circle", "rebar") > 8
+    from core import wanic_rc as R                                     # the calc book's end zone (2h)
+    _zone, e = R.end_stirrups({"h": 0.4, "stir": "RB6@0.15"})
+    assert f"2h @{R.spacing(e)}" in txt and rb.count("circle", "rebar") > 8
     assert D._bars("2-DB12")[:3] == (2, "DB12", 12)
     assert D._bars("DB12@0.15")[3] == 0.15
 
@@ -694,6 +699,19 @@ def test_model_opacity_slider_and_show_everything():
     assert not g.hidden
     assert all(ly.visible for ly in scene.layers)
     assert panel.opacity_slider.value() == 0 and model_opacity(app.viewport) is None
+    assert not panel.opacity_chk.isChecked()
+    # owner 8 Dec «ความโปร่งใส ให้เป็นแบบใส่เครื่องหมายถูก»: a tick box, as clear as the rebar view's concrete
+    panel.opacity_chk.setChecked(True)
+    assert panel.opacity_slider.value() == panel.CLEAR_PCT
+    assert math.isclose(model_opacity(app.viewport), 1 - panel.CLEAR_PCT / 100)
+    panel.opacity_slider.setValue(40)
+    assert panel.opacity_chk.isChecked() and panel.opacity_label.text() == "40 %"
+    panel.opacity_chk.setChecked(False)
+    assert panel.opacity_slider.value() == 0 and model_opacity(app.viewport) is None
+    panel.opacity_slider.setValue(30)
+    assert panel.opacity_chk.isChecked()
+    panel.show_everything()
+    assert not panel.opacity_chk.isChecked()
 
 
 def test_per_tonne_prices_and_plaster_cement_are_read_right():
@@ -848,7 +866,7 @@ def test_wall_tags_legend_and_elevation_heights():
     types = {D.wall_type(E, w) for w in E["walls"]}
     assert types == {1, 2, 3}                          # outside, inside, bathroom
     sheets = {s.code: s for s in D.build_set(d, {"project": "ทดสอบ"}, ("A",))}
-    plan = sheets["A-03"]
+    plan = next(s for s in sheets.values() if s.title == "แปลนพื้นชั้น 1")
     assert "สัญลักษณ์ผนัง" in plan.texts() and D.WALL_TYPES[3] in plan.texts()
     elev = next(s for s in sheets.values() if s.title.startswith("รูปด้านหน้า"))
     note = [it for it in elev.items if it[0] == "text" and it[2].startswith("ผนังก่ออิฐฉาบ")]
@@ -860,7 +878,7 @@ def test_wall_tags_legend_and_elevation_heights():
             xs, ys = [p[0] for p in poly], [p[1] for p in poly]
             assert not (min(xs) <= x <= max(xs) and min(ys) <= y <= max(ys))
     assert elev.count(layer="dim") > 10                # sill and head heights
-    assert "สัญลักษณ์แบบ" in sheets["A-01"].texts()
+    assert "รายการสัญลักษณ์ประกอบแบบ" in sheets["A-01"].texts()
     assert any(s.title.startswith("ข้อกำหนดความปลอดภัย") for s in sheets.values())
 
 
@@ -900,12 +918,17 @@ def test_bath_section_safety_septic_and_3d_picture():
     pic = b"\x89PNG\r\n\x1a\n" + b"0" * 64
     sheets = D.build_set(d, {"project": "ทดสอบ", "plan_picture": pic}, ("A", "SN"))
     with_pic = [s for s in sheets if any(it[0] == "image" for it in s.items)]
-    assert len(with_pic) >= len(sheets) - 2
+    bare = [s.title for s in sheets if s not in with_pic]     # only the full index / specification sheets
+    assert all("สารบัญ" in t or "รายการประกอบแบบ" in t or t.startswith(("รูปด้านภายใน", "แปลนระบบสุขาภิบาล"))
+               for t in bare), bare                           # the sanitary plans: their notes take the space
+    assert len(with_pic) >= len(sheets) - 6
     sn = next(s for s in sheets if s.title.startswith("แบบขยายถังบำบัด"))
     assert any("ท่อระบายอากาศ" in t for t in sn.texts())
     assert any("ตารางเลือกขนาดถังบำบัด" in t for t in sn.texts())
     sec = [s for s in sheets if s.title.startswith("รูปตัด ")]
-    assert any(any(t.startswith("จันทันเหล็ก") for t in s.texts()) for s in sec)
+    # the roof named: its members, or — the simple architects' section (default since 27 Nov) —
+    # «โครงหลังคา ดูแบบวิศวกรรมโครงสร้าง»
+    assert any(any(t.startswith("จันทัน ") or t.startswith("โครงหลังคา ดูแบบ") for t in s.texts()) for s in sec)
 
 
 def test_two_openings_at_one_place_still_draw():

@@ -51,6 +51,118 @@ REGIONS = {
 PROVINCES = [p for ps in REGIONS.values() for p in ps]
 assert len(PROVINCES) == len(set(PROVINCES)) == 77
 
+#: จังหวัดที่มีพรมแดนติดกัน (ง4) — for the materials the province's office has no price of,
+#: a neighbour's announced price fills the empty items only (with a note); symmetric
+_BORDERS = {
+    "กรุงเทพมหานคร": "นนทบุรี ปทุมธานี สมุทรปราการ สมุทรสาคร นครปฐม ฉะเชิงเทรา",
+    "นนทบุรี": "ปทุมธานี นครปฐม พระนครศรีอยุธยา",
+    "ปทุมธานี": "พระนครศรีอยุธยา สระบุรี นครนายก ฉะเชิงเทรา",
+    "สมุทรปราการ": "ฉะเชิงเทรา",
+    "สมุทรสาคร": "นครปฐม ราชบุรี สมุทรสงคราม",
+    "นครปฐม": "พระนครศรีอยุธยา สุพรรณบุรี กาญจนบุรี ราชบุรี",
+    "พระนครศรีอยุธยา": "สระบุรี ลพบุรี อ่างทอง สุพรรณบุรี",
+    "อ่างทอง": "ลพบุรี สิงห์บุรี สุพรรณบุรี",
+    "ลพบุรี": "สิงห์บุรี นครสวรรค์ เพชรบูรณ์ ชัยภูมิ นครราชสีมา สระบุรี",
+    "สิงห์บุรี": "นครสวรรค์ ชัยนาท สุพรรณบุรี",
+    "ชัยนาท": "นครสวรรค์ อุทัยธานี สุพรรณบุรี",
+    "สระบุรี": "นครราชสีมา นครนายก",
+    "นครนายก": "นครราชสีมา ปราจีนบุรี ฉะเชิงเทรา",
+    "สุพรรณบุรี": "กาญจนบุรี อุทัยธานี",
+    "กาญจนบุรี": "ตาก อุทัยธานี ราชบุรี",
+    "ราชบุรี": "สมุทรสงคราม เพชรบุรี",
+    "เพชรบุรี": "สมุทรสงคราม ประจวบคีรีขันธ์",
+    "ประจวบคีรีขันธ์": "ชุมพร",
+    "ชลบุรี": "ฉะเชิงเทรา ระยอง จันทบุรี",
+    "ระยอง": "จันทบุรี",
+    "จันทบุรี": "ฉะเชิงเทรา สระแก้ว ตราด",
+    "ฉะเชิงเทรา": "ปราจีนบุรี สระแก้ว",
+    "ปราจีนบุรี": "นครราชสีมา สระแก้ว",
+    "สระแก้ว": "นครราชสีมา บุรีรัมย์",
+    "เชียงใหม่": "แม่ฮ่องสอน เชียงราย ลำปาง ลำพูน ตาก",
+    "เชียงราย": "พะเยา ลำปาง",
+    "ลำปาง": "พะเยา แพร่ สุโขทัย ตาก ลำพูน",
+    "ลำพูน": "ตาก",
+    "แม่ฮ่องสอน": "ตาก",
+    "น่าน": "พะเยา แพร่ อุตรดิตถ์",
+    "พะเยา": "แพร่",
+    "แพร่": "อุตรดิตถ์ สุโขทัย",
+    "อุตรดิตถ์": "สุโขทัย พิษณุโลก เลย",
+    "ตาก": "สุโขทัย กำแพงเพชร นครสวรรค์ อุทัยธานี",
+    "สุโขทัย": "พิษณุโลก กำแพงเพชร",
+    "พิษณุโลก": "เลย เพชรบูรณ์ พิจิตร กำแพงเพชร",
+    "พิจิตร": "เพชรบูรณ์ นครสวรรค์ กำแพงเพชร",
+    "เพชรบูรณ์": "เลย ขอนแก่น ชัยภูมิ นครสวรรค์",
+    "กำแพงเพชร": "นครสวรรค์",
+    "นครสวรรค์": "อุทัยธานี",
+    "นครราชสีมา": "ชัยภูมิ ขอนแก่น บุรีรัมย์",
+    "บุรีรัมย์": "ขอนแก่น มหาสารคาม สุรินทร์",
+    "สุรินทร์": "มหาสารคาม ร้อยเอ็ด ศรีสะเกษ",
+    "ศรีสะเกษ": "ร้อยเอ็ด ยโสธร อุบลราชธานี",
+    "อุบลราชธานี": "ยโสธร อำนาจเจริญ",
+    "ยโสธร": "ร้อยเอ็ด มุกดาหาร อำนาจเจริญ",
+    "อำนาจเจริญ": "มุกดาหาร",
+    "ชัยภูมิ": "ขอนแก่น",
+    "ขอนแก่น": "อุดรธานี หนองบัวลำภู เลย มหาสารคาม กาฬสินธุ์",
+    "อุดรธานี": "หนองคาย สกลนคร กาฬสินธุ์ หนองบัวลำภู เลย",
+    "เลย": "หนองคาย หนองบัวลำภู",
+    "หนองคาย": "บึงกาฬ",
+    "บึงกาฬ": "นครพนม สกลนคร",
+    "มหาสารคาม": "กาฬสินธุ์ ร้อยเอ็ด",
+    "ร้อยเอ็ด": "กาฬสินธุ์ มุกดาหาร",
+    "กาฬสินธุ์": "สกลนคร มุกดาหาร",
+    "สกลนคร": "นครพนม มุกดาหาร",
+    "นครพนม": "มุกดาหาร",
+    "ชุมพร": "ระนอง สุราษฎร์ธานี",
+    "ระนอง": "สุราษฎร์ธานี พังงา",
+    "สุราษฎร์ธานี": "พังงา กระบี่ นครศรีธรรมราช",
+    "พังงา": "กระบี่ ภูเก็ต",
+    "กระบี่": "นครศรีธรรมราช ตรัง",
+    "นครศรีธรรมราช": "ตรัง พัทลุง สงขลา",
+    "ตรัง": "พัทลุง สตูล",
+    "พัทลุง": "สตูล สงขลา",
+    "สตูล": "สงขลา",
+    "สงขลา": "ยะลา ปัตตานี",
+    "ปัตตานี": "ยะลา นราธิวาส",
+    "ยะลา": "นราธิวาส",
+}
+NEIGHBOURS: dict = {p: [] for p in PROVINCES}
+for _a, _bs in _BORDERS.items():
+    for _b in _bs.split():
+        NEIGHBOURS[_a].append(_b)
+        NEIGHBOURS[_b].append(_a)
+NEIGHBOURS = {k: sorted(set(v), key=PROVINCES.index) for k, v in NEIGHBOURS.items()}
+
+
+def find_in(text: str) -> str:
+    """The province named in a free text («ต.โคกกลอย อ.ตะกั่วทุ่ง จ.พังงา», «กทม.») — '' when none."""
+    t = str(text or "")
+    if any(k in t for k in ("กรุงเทพ", "กทม")):
+        return "กรุงเทพมหานคร"
+    hits = [p for p in PROVINCES if p in t]
+    # the longest name wins («นครปฐม» is not «นคร…» of another); the last written wins a tie (… จ.พังงา)
+    return max(hits, key=lambda p: (len(p), t.rfind(p)), default="")
+
+
+def site_of(data) -> str:
+    """The province of the job for the loads (แผ่นดินไหว ลม): the one chosen for the prices, else the one
+    written as the place of the drawings or of the calc book (owner, 10 Dec review: the drawings said
+    «พังงา» but the calculation had no province, so the earthquake was never checked)."""
+    d = data or {}
+    p = find_in(d.get("province") or "")
+    if p:
+        return p
+    for txt in ((d.get("drawing_info") or {}).get("location"), (d.get("calc") or {}).get("place"),
+                ((d.get("takeoff") or {}).get("settings") or {}).get("location")):
+        p = find_in(txt or "")
+        if p:
+            return p
+    return ""
+
+
+def neighbours(province: str) -> list:
+    """The provinces bordering ``province`` (in the regions' order)."""
+    return list(NEIGHBOURS.get(province, []))
+
 #: Where the user reads the official prices (opened in the browser).
 PRICE_SITE = ("https://index.tpso.go.th/construction-material-prices/"
               "prices-building-materials")
@@ -155,7 +267,10 @@ def save_book(province: str, prices: dict, month: str = "",
             "source": source or f"สำนักงานพาณิชย์จังหวัด{province}",
             "updated": datetime.date.today().isoformat(),
             "prices": {k: float(v) for k, v in prices.items()
-                       if _num(v) is not None and float(v) > 0}}
+                       if _num(v) is not None and float(v) > 0
+                       # สพฐ. prices belong to the สพฐ. job only, never to the
+                       # province's book every other job reads (ง6)
+                       and (src or {}).get(k) not in ("สพฐ.", "ข้างเคียง")}}
     book["src"] = {k: (src or {}).get(k, "พาณิชย์") for k in book["prices"]}
     book["item"] = {k: v for k, v in (item or {}).items() if k in book["prices"]}
     with open(_path(province), "w", encoding="utf-8") as fh:
@@ -331,17 +446,99 @@ def read_table(path: str) -> tuple[list, str]:
     return parse_rows(rows), detect_month(rows)
 
 
+#: Thai marks above / below the line (a PDF's text may put them a letter late)
+_MARKS = re.compile("[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]")
+
+
+def _strip(s: str) -> str:
+    return _MARKS.sub("", str(s or "")).replace("ำ", "า")
+
+
+#: a unit read with its marks out of place → the unit (only where that is not ambiguous:
+#: ตัน and ต้น read alike, so neither is guessed)
+def _mark_key(s: str) -> tuple:
+    """(the letters, the marks) — the same for a word whose marks sit a letter late."""
+    s = str(s or "").replace("ำ", "\u0e4dา")
+    return _MARKS.sub("", s).rstrip("."), "".join(sorted(_MARKS.findall(s)))
+
+
+_UNIT_FIX = {}
+for _u0 in _UNITS + ("ตารางเมตร", "ลูกบาศก์เมตร", "กิโลกรัม", "ขวด", "กระป๋อง", "ลัง", "ขด"):
+    _UNIT_FIX.setdefault(_mark_key(_u0), []).append(_u0)
+_UNIT_FIX = {k: v[0] for k, v in _UNIT_FIX.items() if len(v) == 1}
+
+
+def _unit_token(tok: str):
+    """The unit a token is (its marks put back in place), or None."""
+    if _is_unit(tok):
+        return tok
+    return _UNIT_FIX.get(_mark_key(tok))
+
+
+def rows_from_lines(lines) -> list:
+    """Rows of a list read line by line (a PDF): «name … unit price [price]» → [name, unit, prices…]."""
+    rows = []
+    for ln in lines:
+        t = str(ln).split()
+        for i in range(1, len(t) - 1):
+            u = _unit_token(t[i])
+            if u and _num(t[i + 1]) is not None:
+                name = t[:i]
+                if len(name) > 1 and re.fullmatch(r"[A-Z]{0,2}\d[\d.\-]*", name[0]):
+                    name = name[1:]                 # the list's own item code
+                rows.append([" ".join(name), u] + t[i + 1:])
+                break
+        else:
+            if t:
+                rows.append([" ".join(t)])
+    return rows
+
+
+def rows_from_pdf(path: str) -> list:
+    """The PDF's lines as rows (QtPdf — nothing to install)."""
+    from core import wanic_obec as O
+    return rows_from_lines(O.read_pdf(path).splitlines())
+
+
+def rows_from_docx(data: bytes) -> list:
+    """The rows of every table of a Word file (.docx), and its other
+    paragraphs line by line."""
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    root = ET.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml"))
+
+    def text(el):
+        return "".join(t.text or "" for t in el.iter(w + "t")).strip()
+    rows, in_table = [], set()
+    for tbl in root.iter(w + "tbl"):
+        for tr in tbl.iter(w + "tr"):
+            cells = [text(tc) for tc in tr.findall(w + "tc")]
+            if any(cells):
+                rows.append(cells)
+        for p_ in tbl.iter(w + "p"):
+            in_table.add(id(p_))
+    lines = [text(p_) for p_ in root.iter(w + "p") if id(p_) not in in_table]
+    return rows + rows_from_lines([x for x in lines if x])
+
+
 def _file_rows(path: str) -> list:
     with open(path, "rb") as fh:
         data = fh.read()
     if data[:2] == b"PK":
+        names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+        if "word/document.xml" in names:
+            return rows_from_docx(data)
         return rows_from_xlsx(data)
     if data[:5] == b"%PDF-":
-        raise ValueError("ไฟล์ PDF อ่านเป็นตารางไม่ได้ — เลือกดาวน์โหลดเป็น Excel "
-                         "หรือคัดลอกตารางจากหน้าเว็บมาวาง")
+        try:
+            rows = rows_from_pdf(path)
+        except ValueError:
+            raise ValueError("เปิดไฟล์ PDF ไม่ได้ — ใช้ไฟล์ Excel หรือคัดลอกตารางจากหน้าเว็บมาวาง") from None
+        if not any(len(r) > 1 for r in rows):
+            raise ValueError("ไม่พบตารางราคาในไฟล์ PDF นี้ (อาจเป็นภาพสแกน) — ใช้ไฟล์ Excel หรือคัดลอกตารางมาวาง")
+        return rows
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
-        raise ValueError("ไฟล์ .xls รุ่นเก่า — เปิดใน Excel แล้วบันทึกเป็น .xlsx "
-                         "หรือ CSV ก่อน หรือคัดลอกตารางมาวาง")
+        raise ValueError("ไฟล์ .xls / .doc รุ่นเก่า — เปิดแล้วบันทึกเป็น .xlsx / .docx หรือ CSV ก่อน "
+                         "หรือคัดลอกตารางมาวาง")
     for enc in ("utf-8-sig", "cp874", "tis-620"):
         try:
             text = data.decode(enc)
@@ -409,7 +606,8 @@ def unit_factor(name: str, unit: str, target: str):
         if u == "ตัน":
             return 0.001
         m = (re.search(r"บรรจุ\s*([\d.]+)\s*กก", name) or
-             re.search(r"(?:นน\.?|น้ำหนัก)\s*(?:สุทธิ)?\s*([\d.]+)\s*กก", name))
+             re.search(r"(?:นน\.?|น้ำหนัก)\s*(?:สุทธิ)?\s*([\d.]+)\s*กก", name) or
+             re.search(r"([\d.]+)\s*ก\.?\s*ก\.?\s*/\s*(?:ถุง|ถงุ|ลัง|กระสอบ)", name))
         if m and u in ("ถุง", "ลัง", "กระสอบ", "ท่อน", "ม้วน", "ถัง", "เส้น"):
             return 1.0 / float(m.group(1))
         m = re.search(r"น้ำหนักต่อขด\s*([\d.]+)\s*-\s*([\d.]+)\s*กก", name)
@@ -512,22 +710,39 @@ def match(items, keys, units=None, cutoff: float = 0.8) -> dict:
         found = candidates(key, rows, cutoff)
         if found:
             take(key, *found)
+    # a PDF's text may hold the Thai marks a letter late: what is still missing is looked
+    # for again with the marks left out of both sides (the units stay as they are)
+    loose = [(n, u, p, re.sub(r"(?<=[\u0e00-\u0e7f])\s+(?=[\u0e00-\u0e7f])", "", _strip(nn)))
+             for n, u, p, nn in rows]
+    for key in dict.fromkeys(keys):
+        if key not in out:
+            found = candidates(key, loose, cutoff, loose=True)
+            if found:
+                take(key, *found)
     return out
 
 
-def candidates(key: str, rows, cutoff: float = 0.8):
+def candidates(key: str, rows, cutoff: float = 0.8, loose: bool = False):
     """``(rows, preferred-pattern)`` that may price ``key``; ``rows`` are
-    ``(name, unit, price, normalised name)``.  None when no rule applies."""
-    nk = _norm(key)
+    ``(name, unit, price, normalised name)``.  None when no rule applies.
+    ``loose``: the names without their Thai marks (and the rules too)."""
+    if loose:
+        S_ = _strip
+        rules = [(S_(a), S_(b) if b else b, S_(c) if c else c) for a, b, c in _RULES]
+    else:
+        def S_(x):
+            return x
+        rules = _RULES
+    nk = S_(_norm(key))
     bar = _bar(key)
     if bar:
         return [r for r in rows if _bar(r[0]) == bar], r"sd\.?\s*40|sr\.?\s*24"
-    rule = next((r for r in _RULES if re.search(r[0], nk)), None)
+    rule = next((r for r in rules if re.search(r[0], nk)), None)
     if rule:
         if rule[1] is None:                        # ready-mixed by strength
             st = _strength(nk)
-            return [r for r in rows if r[3].startswith("คอนกรีต")
-                    and "ผสมเสร็จ" in r[3] and _strength(r[3]) == st], \
+            return [r for r in rows if r[3].startswith(S_("คอนกรีต"))
+                    and S_("ผสมเสร็จ") in r[3] and _strength(r[3]) == st], \
                 r"ซีแพค|cpac"
         return [r for r in rows if re.search(rule[1], r[3])], rule[2]
     same = [r for r in rows if r[3] == nk]

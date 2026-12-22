@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   converters:
@@ -38,14 +39,31 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 make curl
       - name: Cross-build the patched converters
+        id: xbuild
+        continue-on-error: true
         working-directory: cad
         run: tools/libredwg-patches/build-vendor-windows.sh
+      # LibreDWG took the 0.14.8597 release down (404, 1 Dec 2026): when the source is gone, the converters
+      # this workflow built earlier (same patch, same version) are taken from that run instead
+      # the newest copy that has not expired (every run uploads it again, kept 90 days)
+      - name: The earlier build of the converters (fallback)
+        if: steps.xbuild.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=libredwg-win64&per_page=50" \
+               --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].id')
+          test -n "$id" && test "$id" != "null"
+          gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "$RUNNER_TEMP/ldwg.zip"
+          mkdir -p cad/vendor/libredwg/win64
+          unzip -o "$RUNNER_TEMP/ldwg.zip" -d cad/vendor/libredwg/win64
+          ls -la cad/vendor/libredwg/win64
       - uses: actions/upload-artifact@v4
         with:
           name: libredwg-win64
           path: cad/vendor/libredwg/win64/*.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
   windows:
     name: Windows installer
@@ -64,8 +82,8 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install PySide6==6.11.2 numpy "ezdxf>=1.4.4" "manifold3d>=3.5.3" Pillow pyproj
-          pip install "openskp @ git+https://github.com/iamahsanmehmood/openskp@291700bc213655a00461838de71e5f206311e619#subdirectory=packages/python"
+          pip install PySide6==6.11.2 numpy "ezdxf>=1.4.4" "manifold3d>=3.5.3,<4" Pillow pyproj pymupdf rapidocr_onnxruntime==1.2.3 pytesseract==0.3.13 "truststore>=0.10.5"
+          pip install "openskp @ git+https://github.com/iamahsanmehmood/openskp@fe47a09662e7847621a5752e514fe03f1b692d8a#subdirectory=packages/python"
           # PyInstaller with a bootloader compiled here (fewer antivirus
           # false alarms), exactly as upstream does it.
           pip download --no-binary pyinstaller --no-deps pyinstaller -d "$RUNNER_TEMP/pyi"
@@ -92,11 +110,19 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          pip install pytest
+          pip install "pytest<9.2"
           set +e
-          python -m pytest -q -rfE --tb=line -p no:cacheprovider tests/test_wanic_takeoff.py tests/test_wanic_profiles.py tests/test_wanic_building.py tests/test_wanic_quantities.py tests/test_wanic_buttons.py tests/test_wanic_province.py tests/test_wanic_drawings.py tests/test_wanic_road.py tests/test_wanic_pavement.py tests/test_wanic_login.py tests/test_wanic_road_sheets.py tests/test_wanic_road_furniture.py tests/test_wanic_road_se.py tests/test_wanic_sitemap.py tests/test_wanic_factor_f.py tests/test_wanic_building_detail.py tests/test_wanic_w480_detail.py tests/test_launcher_support.py tests/test_launcher_stats.py tests/test_launcher_hub.py tests/test_wanic_part_live.py tests/test_wanic_roof_styles.py tests/test_wanic_rc.py tests/test_wanic_calc.py tests/test_wanic_truss.py tests/test_wanic_steel.py tests/test_wanic_grid.py tests/test_wanic_purlin.py tests/test_wanic_flatslab.py tests/test_wanic_lateral.py tests/test_wanic_private_est.py tests/test_wanic_struct_sheets.py tests/test_wanic_steel_sheets.py tests/test_wanic_calc_cards.py tests/test_wanic_beamload.py tests/test_wanic_stair.py tests/test_wanic_sanitary.py tests/test_wanic_pile.py tests/test_wanic_free.py tests/test_ui_fit.py tests/test_wanic_checks.py tests/test_wanic_hand_verify.py tests/test_bim.py > "$RUNNER_TEMP/pt.txt" 2>&1
+          python -m pytest -q -rfE --tb=line -p no:cacheprovider tests/test_wanic_takeoff.py tests/test_wanic_review_10dec.py tests/test_wanic_calc_fbd.py tests/test_wanic_footing_pm.py tests/test_wanic_staad.py tests/test_wanic_aisc360.py tests/test_wanic_profiles.py tests/test_wanic_building.py tests/test_wanic_house_gallery.py tests/test_wanic_public_plans.py tests/test_wanic_carport_ramp.py tests/test_wanic_gridlines.py tests/test_wanic_quantities.py tests/test_wanic_tiling.py tests/test_wanic_cf_autofix.py tests/test_wanic_buttons.py tests/test_wanic_province.py tests/test_wanic_drawings.py tests/test_wanic_road.py tests/test_wanic_pavement.py tests/test_wanic_login.py tests/test_wanic_road_sheets.py tests/test_wanic_road_furniture.py tests/test_wanic_road_se.py tests/test_wanic_sitemap.py tests/test_wanic_factor_f.py tests/test_wanic_building_detail.py tests/test_wanic_w480_detail.py tests/test_launcher_support.py tests/test_launcher_stats.py tests/test_launcher_hub.py tests/test_wanic_part_live.py tests/test_wanic_roof_styles.py tests/test_wanic_rc.py tests/test_wanic_calc.py tests/test_wanic_calc_review.py tests/test_wanic_truss.py tests/test_wanic_steel.py tests/test_wanic_grid.py tests/test_wanic_purlin.py tests/test_wanic_flatslab.py tests/test_wanic_lateral.py tests/test_wanic_private_est.py tests/test_wanic_struct_sheets.py tests/test_wanic_steel_sheets.py tests/test_wanic_calc_cards.py tests/test_wanic_beamload.py tests/test_wanic_stair.py tests/test_wanic_sanitary.py tests/test_wanic_pile.py tests/test_wanic_free.py tests/test_ui_fit.py tests/test_wanic_checks.py tests/test_wanic_hand_verify.py tests/test_wanic_hidden_panels.py tests/test_wanic_tabs.py tests/test_wanic_fail.py tests/test_wanic_opening_sym.py tests/test_wanic_stair_auto.py tests/test_wanic_mep_rooms.py tests/test_wanic_std_sheets.py tests/test_wanic_license.py tests/test_wanic_copies.py tests/test_wanic_fence.py tests/test_wanic_mep.py tests/test_wanic_porch.py tests/test_wanic_cutting.py tests/test_wanic_site.py tests/test_wanic_wiring.py tests/test_wanic_formwork3d.py tests/test_wanic_pdfplan.py tests/test_wanic_cadplan.py tests/test_wanic_import_fill.py tests/test_wanic_4d.py tests/test_wanic_precheck.py tests/test_wanic_spec_read.py tests/test_wanic_slope.py tests/test_wanic_aashto.py tests/test_bim.py tests/test_wanic_standards.py tests/test_wanic_frame_line.py > "$RUNNER_TEMP/pt.txt" 2>&1
           code=$?
           cat "$RUNNER_TEMP/pt.txt"
+          # a crash while Qt tears down after every test passed (exit 139, 1 Dec run 46617812610):
+          # the summary line says all passed, nothing failed — the tests are green
+          # (exit 127 the same way, 9 Dec run 48226891357: 580 passed, then 127 — owner approved)
+          if { [ $code -eq 139 ] || [ $code -eq 127 ]; } && grep -Eq "^[0-9]+ passed" "$RUNNER_TEMP/pt.txt" \
+             && ! grep -Eq "[0-9]+ (failed|error)" "$RUNNER_TEMP/pt.txt"; then
+            echo "::warning::pytest passed every test, then crashed on exit ($code) — treated as passed"
+            code=0
+          fi
           if [ $code -ne 0 ]; then
             grep -E "Error|error|assert|FAILED|ERROR|\.py:[0-9]+" "$RUNNER_TEMP/pt.txt" | grep -v "^ *$" | tail -9 | sed 's/^/::error::/'
             exit $code
@@ -115,11 +141,42 @@ jobs:
           set -e
           V=0.14.8597
           SHA=7fee5c67c4f451f0542c0d6a3b12e91e99b15faf363fbf8b98ad84bac17ddfa2
-          curl -fsSL -o "$RUNNER_TEMP/ldwg.zip" \
-            "https://github.com/LibreDWG/libredwg/releases/download/$V/libredwg-$V-win64.zip"
-          echo "$SHA  $RUNNER_TEMP/ldwg.zip" | sha256sum -c -
           mkdir -p 3d/vendor/libredwg/bin
-          unzip -j -o "$RUNNER_TEMP/ldwg.zip" dwg2dxf.exe libredwg-0.dll libiconv-2.dll -d 3d/vendor/libredwg/bin
+          if curl -fsSL -o "$RUNNER_TEMP/ldwg.zip" \
+              "https://github.com/LibreDWG/libredwg/releases/download/$V/libredwg-$V-win64.zip"; then
+            echo "$SHA  $RUNNER_TEMP/ldwg.zip" | sha256sum -c -
+            unzip -j -o "$RUNNER_TEMP/ldwg.zip" dwg2dxf.exe libredwg-0.dll libiconv-2.dll -d 3d/vendor/libredwg/bin
+          else
+            # the release is gone: the patched, self-contained dwg2dxf.exe of the converters job (no DLLs needed)
+            cp cad/vendor/libredwg/bin/dwg2dxf.exe 3d/vendor/libredwg/bin/
+          fi
+          ls -la 3d/vendor/libredwg/bin
+
+      - name: Thai OCR for 3D (Tesseract + Thai model)
+        shell: bash
+        run: |
+          set -e
+          choco install tesseract -y --no-progress
+          T="/c/Program Files/Tesseract-OCR"
+          mkdir -p 3d/vendor/tesseract
+          cp -r "$T"/* 3d/vendor/tesseract/
+          curl -fsSL -o 3d/vendor/tesseract/tessdata/tha.traineddata \
+            https://github.com/tesseract-ocr/tessdata_fast/raw/main/tha.traineddata
+          3d/vendor/tesseract/tesseract.exe --list-langs
+
+      - name: Licence key (one year of use, renewal codes)
+        shell: bash
+        env:
+          LICENSE_KEY: ${{ secrets.READWANICN_LICENSE_KEY }}
+        run: |
+          for d in launcher cad/core 3d/core; do
+            if [ -n "$LICENSE_KEY" ]; then
+              python -c "import os, pathlib; pathlib.Path('$d/_wanic_license_key.py').write_text('KEY = %r\n' % os.environ['LICENSE_KEY'], encoding='utf-8')"
+            else
+              printf 'KEY = "wanicnsurvey-development-key"\n' > "$d/_wanic_license_key.py"
+            fi
+          done
+          if [ -n "$LICENSE_KEY" ]; then echo "Licence key: set from READWANICN_LICENSE_KEY"; else echo "::warning::READWANICN_LICENSE_KEY is not set: this build renews with the public development key"; fi
 
       - name: Freeze WANICNSURVEY CAD
         shell: bash

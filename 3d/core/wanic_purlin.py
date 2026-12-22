@@ -136,10 +136,11 @@ def purlin_check(s: LipC, L: float, sp: float, pitch: float, dead: float, live: 
     r = fbx / Fb + fby / Fb
     dl = 5 * (wn / 100) * (L * 100) ** 4 / (384 * E * s.Ix)
     rd = dl / (L * 100 / 180)
-    # the wind suction (Cp 0.7 × the wind pressure) less the dead load
-    up = max(0.7 * wind * sp - (dead * sp + s.kg_m) * math.cos(th), 0.0)
+    # 0.6D + W (กฎกระทรวง 2566 ข้อ 6): the wind suction (Cp 0.7 × the wind pressure) less 0.6 of the dead
+    # load, at the plain allowable stress (review 15 Dec: was the full dead load with ⅓ more)
+    up = max(0.7 * wind * sp - 0.6 * (dead * sp + s.kg_m) * math.cos(th), 0.0)
     Mu = up * L * L / 8
-    ru = Mu * 100 / s.Sx / (Fb * 4 / 3)                             # wind: ⅓ increase
+    ru = Mu * 100 / s.Sx / Fb
     ratio = max(r, rd, ru)
     text = (f"Mx {Mx:,.1f} · My {My:,.1f} กก.-ม. · fbx/Fb + fby/Fb = {r:.2f} · Δ {dl * 10:.1f}/"
             f"{L * 1000 / 180:.1f} มม. · แรงยกลม {up:,.1f} กก./ม.")
@@ -239,7 +240,8 @@ def design(p: dict) -> dict:
             wy = p["sheet_kg"] * p["girt_sp"] + c.kg_m
             L = p["girt_span"]
             Mx, My = wx * L * L / 8, wy * (L / 2) ** 2 / 8
-            rg = (Mx * 100 / c.Sx + My * 100 / c.Sy) / (0.60 * FY * 4 / 3)
+            # 0.6D + W governs a girt (กฎกระทรวง 2566 ข้อ 6), no ⅓ increase
+            rg = max(Mx * 100 / c.Sx + 0.6 * My * 100 / c.Sy, 0.75 * Mx * 100 / c.Sx + My * 100 / c.Sy) / (0.60 * FY)
             dl = 5 * (wx / 100) * (L * 100) ** 4 / (384 * E * c.Ix) / (L * 100 / 180)
             rg = max(rg, dl)
             girt = (c, rg)

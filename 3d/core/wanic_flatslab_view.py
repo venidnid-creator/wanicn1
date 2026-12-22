@@ -26,7 +26,8 @@ def _font(px, bold=False):
     f.setFamilies(["TH Sarabun New", "TH SarabunPSK", "Laksaman", "Tahoma"])
     f.setPixelSize(max(1, int(px)))
     f.setBold(bold)
-    return f
+    from core.wanic_calc_book import latin_digits
+    return latin_digits(f)
 
 
 def draw_plan(p: QPainter, rect: QRectF, prm: dict, res: dict, px: float = 11.0):
@@ -277,7 +278,8 @@ class FlatSlabDialog(QDialog):
         from core import wanic_calc as C
         from core.wanic_calc_book import Book
         b_ = C.basis(self.data)
-        bk = Book(path, {k: b_.get(k, "") for k in ("project", "owner", "place", "engineer", "qualification")})
+        from core.wanic_calc import INFO_KEYS
+        bk = Book(path, {k: b_.get(k, "") for k in INFO_KEYS})
         flatslab_pages(bk, self.params(), self.res)
         bk.close()
         self.info.setText(self.info.text() + f"\nบันทึกแล้ว: {path}")

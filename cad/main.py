@@ -65,6 +65,17 @@ def _configure_surface_format() -> None:
     QSurfaceFormat.setDefaultFormat(fmt)
 
 
+#: the start screen's themes (launcher WANIC_THEME) for the 2D window: (window, base, text, highlight, scheme);
+#: the drawing area stays dark (model space), only the chrome follows
+LAUNCHER_THEMES = {
+    "blueprint": ((14, 34, 56), (11, 31, 51), (230, 238, 247), (245, 180, 0), "dark"),
+    "dark": ((45, 45, 48), (37, 37, 40), (224, 224, 224), (42, 93, 143), "dark"),
+    "light": ((244, 246, 249), (255, 255, 255), (28, 39, 51), (31, 111, 235), "light"),
+    "gold": ((243, 238, 228), (251, 248, 242), (15, 42, 68), (176, 132, 40), "light"),
+    "green": ((238, 245, 239), (255, 255, 255), (20, 83, 45), (21, 128, 61), "light"),
+}
+
+
 def _apply_dark_theme(app: QApplication) -> None:
     """Force dark UI chrome regardless of the desktop theme.
 
@@ -73,14 +84,15 @@ def _apply_dark_theme(app: QApplication) -> None:
     bar, native menus); the Fusion style + palette cover every widget so the
     look does not depend on whatever desktop theme is installed.
     """
-    app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
+    lt = LAUNCHER_THEMES.get(os.environ.get("WANIC_THEME", ""), LAUNCHER_THEMES["dark"])
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark if lt[4] == "dark" else Qt.ColorScheme.Light)
     app.setStyle("Fusion")
 
-    window = QColor(45, 45, 48)
-    base = QColor(37, 37, 40)
-    text = QColor(224, 224, 224)
+    window = QColor(*lt[0])
+    base = QColor(*lt[1])
+    text = QColor(*lt[2])
     disabled = QColor(128, 128, 128)
-    highlight = QColor(42, 93, 143)
+    highlight = QColor(*lt[3])
 
     p = QPalette()
     p.setColor(QPalette.Window, window)
@@ -92,7 +104,7 @@ def _apply_dark_theme(app: QApplication) -> None:
     p.setColor(QPalette.Button, window)
     p.setColor(QPalette.ButtonText, text)
     p.setColor(QPalette.BrightText, QColor(255, 96, 96))
-    p.setColor(QPalette.ToolTipBase, QColor(58, 58, 61))
+    p.setColor(QPalette.ToolTipBase, QColor(58, 58, 61) if lt[4] == "dark" else QColor(255, 255, 225))
     p.setColor(QPalette.ToolTipText, text)
     p.setColor(QPalette.Highlight, highlight)
     p.setColor(QPalette.HighlightedText, QColor(255, 255, 255))
@@ -111,9 +123,11 @@ def _init_language() -> None:
     """
     from core import branding
     import os
-    pick = os.environ.get("WANIC_LANG")            # the start screen's ไทย / EN
-    if pick in ("th", "en"):
-        QSettings().setValue("language", pick)
+    pick = os.environ.get("WANIC_LANG")            # the start screen's language (ฉ1: seven)
+    if pick:
+        from pathlib import Path as _P
+        has = pick in ("th", "en") or (_P(__file__).resolve().parent / "i18n" / pick).exists()
+        QSettings().setValue("language", pick if has else "en")   # no catalog yet: English
     i18n.set_language(str(QSettings().value("language", branding.DEFAULT_LANGUAGE)))
     from views import qt_translations
 
@@ -229,6 +243,22 @@ def _self_check() -> int:
         print(f"  {'PROJ':<14}: MISSING  {exc}")
         problems.append("PROJ")
 
+    # The AI assistant and `--mcp` (0.6.9): the frozen build must carry
+    # core.ai -- an MCP client that starts `ingecad --mcp` and gets an
+    # import error sees only a dead server.
+    try:
+        from core.ai.mcp_server import Server, BridgeClient
+
+        listed = Server(BridgeClient("", "")).handle(
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        count = len(listed["result"]["tools"])
+        if not count:
+            raise ValueError("no tools")
+        print(f"  {'AI / MCP':<14}: ok  ({count} tools)")
+    except Exception as exc:  # noqa: BLE001 - report whatever it is
+        print(f"  {'AI / MCP':<14}: MISSING  {exc}")
+        problems.append("AI / MCP")
+
     for label, finder in (("dwg2dxf", find_dwg2dxf), ("dxf2dwg", find_dxf2dwg)):
         tool = finder()
         where = "bundled" if tool and str(tool).startswith(str(root)) else "system PATH"
@@ -250,6 +280,11 @@ def main() -> int:
     # for a barely measurable regen slowdown.
     if "--check" in sys.argv[1:]:
         return _self_check()
+    if "--mcp" in sys.argv[1:]:
+        # an MCP client started us: stdio is the protocol, no window
+        from core.ai.mcp_server import main as mcp_main
+
+        return mcp_main()
     sys.setswitchinterval(0.001)
     # Name the application BEFORE anything reads QSettings. The surface
     # format has to be fixed before QApplication exists, and it reads the
@@ -295,6 +330,10 @@ def main() -> int:
     # เข้าสู่ระบบ (WANICNSURVEY): the program opens only for a signed-in account
     from core import wanic_login
     if not wanic_login.require():
+        return 0
+    # อายุการใช้งาน 1 ปี นับจากวันที่เริ่มใช้ (ติดตั้งทับไม่นับใหม่)
+    from core import wanic_license
+    if not wanic_license.require(warn=False):
         return 0
 
     # A drawing double-clicked while IngeCAD runs opens as a tab of the

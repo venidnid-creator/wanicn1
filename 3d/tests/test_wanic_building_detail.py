@@ -135,7 +135,16 @@ def test_purlins_are_mitred_on_the_hips_and_rafters_stop_at_the_hip():
                     near = [v.position for v in g.mesh.vertices
                             if math.dist((v.position.x(), v.position.y(),
                                           v.position.z()), end) < reach]
-                    assert max(off_line((p.x(), p.y()), a, b) for p in near) < 1e-4
+                    # owner 27 Nov: the purlins lie on the hip and meet in a 45° mitre over its
+                    # centre line (together over its whole top) — they reach the line, never past it
+                    assert min(off_line((p.x(), p.y()), a, b) for p in near) < 1e-3
+                    side = [((p.x() - a[0]) * (b[1] - a[1]) - (p.y() - a[1]) * (b[0] - a[0])) for p in near]
+                    assert min(side) > -1e-4 or max(side) < 1e-4            # all on its own side
+                    # and above the hip, not into it: the hip's top there is under the purlin
+                    t = ((end[0] - a[0]) * (b[0] - a[0]) + (end[1] - a[1]) * (b[1] - a[1])) / \
+                        ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)
+                    z_hip = a[2] + t * (b[2] - a[2])
+                    assert min(p.z() for p in near) >= z_hip - 0.02
                     checked += 1
     assert checked > 20
 
@@ -196,3 +205,24 @@ def test_the_frame_view_and_the_standard_looks():
     assert gb.material != {"color": panel.FRAME_COLORS["ground_beam"]}
     for key in ("iso", "top", "front", "back", "left", "right"):
         panel.look(key)                     # the test viewport has no camera
+
+
+def test_rafters_just_touch_and_are_held_by_fish_plates():
+    """The owner: a rafter touches the wall plate (bears on its outer edge,
+    nothing cut into it) and fish plates hold it there and at the hip /
+    ridge; the purlins sit on the rafters' top."""
+    import math as m
+    from core import wanic_rc as R
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 3.0], 1)
+    d["settings"]["roof"] = "hip"
+    s = B.settings_of(d)
+    lines = B.roof_lines(d)
+    p_ = m.radians(float(s["pitch"]))
+    want = B.lift_of(s) / m.cos(p_) + B._profile_width(s["wallplate"]) / 2 * m.tan(p_)
+    assert abs(lines["seat"] - want) < 1e-9
+    joints = B.fish_joints(lines, s)
+    over_plate = [j for j in joints if any(abs(j[2] - (pl[0][2] + 0.02)) < 1e-6 for pl in lines["plate"])]
+    assert over_plate and len(joints) > len(over_plate)        # at the plate and at the hips / ridge
+    groups, count = B.roof_members(d)
+    assert count.get("fishplate") == 1

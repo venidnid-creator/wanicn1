@@ -215,6 +215,10 @@ class TakeoffPanel(QWidget):
                                  "(เขียว มีราคา · แดง ยังไม่มีราคา · ส้ม วัดไม่ได้)")
         self.checker.toggled.connect(self._toggle_paint)
         lay.addWidget(self.checker)
+        # ตัวตรวจราคาซ่อนรายการที่มีราคาแล้ว (the owner): only what still needs a price shows
+        self.hide_priced = QCheckBox("ซ่อนชิ้นที่มีราคาแล้ว — เหลือเฉพาะชิ้นที่ยังไม่มีราคา (ในโมเดลและตาราง)")
+        self.hide_priced.toggled.connect(lambda on: _safe(self, lambda: self._toggle_hide_priced(on)))
+        lay.addWidget(self.hide_priced)
 
         self.table = QTableWidget(0, len(COLS))
         self.table.setHorizontalHeaderLabels(COLS)
@@ -424,7 +428,7 @@ class TakeoffPanel(QWidget):
                 self, TITLE, "ยังไม่มีผังห้องในแท็บ «ออกแบบอาคาร» — วางห้องและกด "
                 "«สร้างทั้งหมด» ก่อน หรือเพิ่มรายการราคาเองที่นี่")
             return 0
-        rates = Q.to_rates(Q.compute(bd))
+        rates = Q.to_rates(Q.priced(bd))
         d = self.data()
         d["rates"] = [r for r in self._rates_from_table()
                       if not str(r.get("id", "")).startswith("std")] + rates
@@ -516,20 +520,35 @@ class TakeoffPanel(QWidget):
         if not self._loading:
             self._timer.start()
 
+    def on_screen(self) -> bool:
+        """The panel is really in view: a tab behind another tab of the side
+        tray still says «visible» to Qt, but has nothing on screen."""
+        return self.isVisible() and not self.visibleRegion().isEmpty()
+
     def _refresh_if_shown(self) -> None:
         """Measuring the model takes seconds on a large house: only while
         the panel is on screen; a hidden one catches up when it is shown."""
-        if not self.isVisible():
+        if not self.on_screen():
             self._stale = True
             return
         self._stale = False
         self.refresh()
 
-    def showEvent(self, e) -> None:
-        super().showEvent(e)
+    def catch_up(self) -> None:
+        """Brought to the front (its tab clicked, the window restored): measure
+        what changed while it was hidden."""
         if getattr(self, "_stale", False):
             self._stale = False
             self._timer.start()
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self.catch_up()
+
+    def paintEvent(self, e) -> None:                  # noqa: N802 - Qt override
+        super().paintEvent(e)
+        if getattr(self, "_stale", False):            # first painted since it went stale
+            QTimer.singleShot(0, self, self.catch_up)
 
     def refresh(self) -> None:
         try:
@@ -647,6 +666,8 @@ class TakeoffPanel(QWidget):
                     list(T.SECTIONS.items()), ln.get("section", "work")))
             if 0 <= sel < len(lines):
                 self.table.setCurrentCell(sel, 0)
+            if getattr(self, "hide_priced", None) is not None and self.hide_priced.isChecked():
+                self._filter_priced_rows(True)
             res = self._result
             if self.ff_auto.isChecked() and res["method"] == "gov":
                 self.factor_f.setValue(res["factor_f"])
@@ -681,6 +702,42 @@ class TakeoffPanel(QWidget):
             self.refresh()
         self.app.viewport.update()
 
+    def _toggle_hide_priced(self, on: bool) -> None:
+        """Priced objects hidden (undoable) and their rows out of the table —
+        what is left is what still needs a price; off: all back."""
+        from core.history import HideCommand
+        if self._result is None:
+            self.refresh()
+        status = (self._result or {}).get("status") or {}
+        priced = [it["group"] for it in self._items
+                  if it.get("group") is not None and status.get(it["key"]) == "ok"]
+        if on:
+            self._hidden_priced = [g for g in priced if not getattr(g, "hidden", False)]
+            if self._hidden_priced:
+                self.app.viewport.history.execute(HideCommand(self._hidden_priced, True))
+            if not self.checker.isChecked():
+                self.checker.setChecked(True)        # the rest painted red / orange
+        else:
+            back = getattr(self, "_hidden_priced", None) or []
+            if back:
+                self.app.viewport.history.execute(HideCommand(back, False))
+            self._hidden_priced = []
+        self._filter_priced_rows(on)
+        self.app.viewport.update()
+
+    def _filter_priced_rows(self, on: bool) -> None:
+        """The table: rows already priced hidden while «ซ่อนชิ้นที่มีราคาแล้ว»."""
+        def val(r, c):
+            it = self.table.item(r, c)
+            try:
+                return float((it.text() if it else "0").replace(",", "") or 0)
+            except ValueError:
+                return 0.0
+        for r in range(self.table.rowCount()):
+            # priced: a material or a labour rate entered (and something to count)
+            hide = on and (val(r, C_MAT) > 0 or val(r, C_LAB) > 0)
+            self.table.setRowHidden(r, hide)
+
     def paint(self, vp, painter) -> None:
         if not self._paint_on or self._result is None:
             return
@@ -689,7 +746,10 @@ class TakeoffPanel(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         status = self._result["status"]
         budget = MAX_PAINT_FACES
+        hide_ok = getattr(self, "hide_priced", None) is not None and self.hide_priced.isChecked()
         for it in self._items:
+            if hide_ok and status.get(it["key"]) == "ok":
+                continue                              # priced: not painted (and hidden)
             color = STATUS_COLORS.get(status.get(it["key"], "no_rate"))
             fill = QColor(color)
             fill.setAlpha(90)
@@ -727,8 +787,11 @@ def _join_tray(window, dock) -> None:
 
 def setup(app) -> None:
     panel = TakeoffPanel(app)
-    dock = app.add_panel(TITLE, panel)
+    from core import wanic_tabs
+    # few need it open all the time: Window ▸ Panels (or the start screen) opens it
+    dock = app.add_panel(TITLE, panel, icon=wanic_tabs.icon_key(TITLE), start_hidden=True)
     app.window._wanic_takeoff = panel
+    dock.visibilityChanged.connect(lambda shown: shown and QTimer.singleShot(0, panel, panel.catch_up))
     app.on_document_changed(panel.schedule)
     app.add_overlay(panel.paint)
 
@@ -753,4 +816,4 @@ def setup(app) -> None:
 
     app.add_context_menu(context)
     QTimer.singleShot(0, lambda: _join_tray(app.window, dock))
-    QTimer.singleShot(0, panel.refresh)
+    QTimer.singleShot(0, panel._refresh_if_shown)

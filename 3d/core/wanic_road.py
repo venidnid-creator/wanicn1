@@ -257,6 +257,223 @@ def centerline_from_codes(shots: list[Shot], codes=CL_CODES) -> list[Point]:
     return clean
 
 
+
+# -- 2a'. one start, several ends: the road network along the original pins --------------
+# owner, 7 Dec: «จะต้องเริ่มจากจุดวงกลม มีเริ่มต้น และสิ้นสุด … วงกลมอยู่ 3 จุด หมายถึง มีจุดเริ่มต้น 1 จุด และ
+# สิ้นสุด 2 จุด ไล่ไปตามเส้นทางเดิม โดยยึดค่าพิกัดที่ได้มา … สามารถเพิ่มค่าพิกัดได้ ให้อ้างอิงจากหมุดเดิม»
+
+_START_RE = re.compile(r"(START|BEGIN|BOP|POB|SOP|BOR|เริ่ม)", re.I)
+
+
+@dataclass
+class RoadNetwork:
+    main: list                     # the main axis, start -> the farthest end
+    branches: list                 # [axis] each from its junction pin on the main line to its end
+    start: Optional[Point] = None
+    ends: list = field(default_factory=list)
+    junctions: list = field(default_factory=list)   # (point, station on the main line)
+    added: list = field(default_factory=list)       # (name, point, from_pin) pins added on the line
+
+    @property
+    def axes(self) -> list:
+        return [self.main] + list(self.branches)
+
+
+def _mst(pts: list) -> list:
+    """Prim's minimum spanning tree over the pins: the adjacency lists. The
+    road runs pin to nearest pin, so the tree is the surveyed line."""
+    n = len(pts)
+    adj = [[] for _ in range(n)]
+    best = [math.inf] * n
+    frm = [-1] * n
+    used = [False] * n
+    best[0] = 0.0
+    for _ in range(n):
+        u = min((i for i in range(n) if not used[i]), key=lambda i: best[i])
+        used[u] = True
+        if frm[u] >= 0:
+            adj[u].append(frm[u])
+            adj[frm[u]].append(u)
+        for v in range(n):
+            if not used[v]:
+                d = math.dist(pts[u], pts[v])
+                if d < best[v]:
+                    best[v], frm[v] = d, u
+    return adj
+
+
+def _untangle(adj: list, pts: list) -> list:
+    """No zigzag through a pin beside the line: a pin whose two tree neighbours lie at an acute angle from
+    it and near each other (the first pin of a branch, shot between two pins of the main line) is not
+    on the line -- the neighbours are joined directly and the pin hangs off the nearer one."""
+    for _ in range(len(pts)):
+        changed = False
+        for v in range(len(pts)):
+            nb = adj[v]
+            for i in range(len(nb)):
+                for j in range(i + 1, len(nb)):
+                    a, b = nb[i], nb[j]
+                    va = (pts[a][0] - pts[v][0], pts[a][1] - pts[v][1])
+                    vb = (pts[b][0] - pts[v][0], pts[b][1] - pts[v][1])
+                    da, db = math.hypot(*va), math.hypot(*vb)
+                    if da < 1e-9 or db < 1e-9:
+                        continue
+                    cos = (va[0] * vb[0] + va[1] * vb[1]) / (da * db)
+                    if cos > 0.0 and math.dist(pts[a], pts[b]) <= 1.5 * max(da, db):
+                        far, near = (b, a) if db >= da else (a, b)
+                        adj[v].remove(far)
+                        adj[far].remove(v)
+                        adj[near].append(far)
+                        adj[far].append(near)
+                        changed = True
+                        break
+                if changed:
+                    break
+            if changed:
+                break
+        if not changed:
+            break
+    return adj
+
+
+def _tree_path(adj: list, pts: list, a: int):
+    """Distances along the tree from pin ``a`` and the parent of each pin."""
+    dist = {a: 0.0}
+    par = {a: -1}
+    stack = [a]
+    while stack:
+        u = stack.pop()
+        for v in adj[u]:
+            if v not in dist:
+                dist[v] = dist[u] + math.dist(pts[u], pts[v])
+                par[v] = u
+                stack.append(v)
+    return dist, par
+
+
+def _walk(par: dict, b: int) -> list:
+    out = [b]
+    while par[out[-1]] >= 0:
+        out.append(par[out[-1]])
+    return out[::-1]
+
+
+def road_network(shots: list[Shot], codes=CL_CODES, min_branch: float = 15.0) -> RoadNetwork:
+    """The centreline pins as a road with one start and one or more ends.
+
+    The pins are joined pin to nearest pin (a minimum spanning tree), so the
+    line follows the survey and never jumps across. Its leaves are the ends
+    of the road (the circles on the owner's sketch): the start is the pin
+    coded START/BOP/POB/SOP when there is one, else the lowest-numbered
+    leaf, else the leaf farthest from the centre. The main line runs from
+    the start along the pins, at every fork the way that turns least (the
+    through road), to its end; every other end longer
+    than ``min_branch`` is a branch, starting at the pin where it leaves the
+    main line. Where that pin is not on the main line's own pins (a branch
+    leaving between two main pins), a pin is added on the main line,
+    square to the branch's first pin, and named after the two pins it lies
+    between -- referenced to the original pins, as the owner asked. Shorter
+    spurs (a stray shot beside the road) stay out. With two ends it is the
+    one road of ``centerline_from_codes``."""
+    cl = [s for s in shots if is_cl(s.code, codes)]
+    single = centerline_from_codes(shots, codes)
+    if len(cl) < 4:
+        return RoadNetwork(single, [], single[0] if single else None, single[-1:] if single else [])
+    pts, names, seen = [], [], set()
+    for s in cl:
+        k = (round(s.e, 6), round(s.n, 6))
+        if k not in seen:
+            seen.add(k)
+            pts.append((s.e, s.n))
+            names.append(s)
+    adj = _untangle(_mst(pts), pts)
+    leaves = [i for i in range(len(pts)) if len(adj[i]) == 1]
+    if len(leaves) <= 2:
+        return RoadNetwork(single, [], single[0] if single else None, single[-1:] if single else [])
+    flagged = [i for i in leaves if _START_RE.search(names[i].code or "") or _START_RE.search(names[i].name or "")]
+    keys = {i: _name_key(names[i].name) for i in leaves}
+    if flagged:
+        start = flagged[0]
+    elif all(keys[i] is not None for i in leaves):
+        start = min(leaves, key=lambda i: keys[i])
+    else:
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+        start = max(leaves, key=lambda i: math.dist(pts[i], (cx, cy)))
+    dist, par = _tree_path(adj, pts, start)
+    # the main line: from the start, at every fork the way that turns least (the through road; a branch
+    # leaves it at an angle) -- the one with the farther end when two turn alike within 10°
+    main_idx = [start]
+    while True:
+        u = main_idx[-1]
+        nxt = [v for v in adj[u] if v not in main_idx]
+        if not nxt:
+            break
+        if len(nxt) > 1 and len(main_idx) >= 2:
+            p0 = pts[main_idx[-2]]
+
+            def turn(v):
+                a1 = math.atan2(pts[u][1] - p0[1], pts[u][0] - p0[0])
+                a2 = math.atan2(pts[v][1] - pts[u][1], pts[v][0] - pts[u][0])
+                return abs((a2 - a1 + math.pi) % (2 * math.pi) - math.pi)
+
+            def reach(v):
+                sub, _p = _tree_path([[w for w in adj[i] if w != u] for i in range(len(adj))], pts, v)
+                return max(sub.values())
+            nxt.sort(key=lambda v: (round(math.degrees(turn(v)) / 10.0), -reach(v)))
+        main_idx.append(nxt[0])
+    far = main_idx[-1]
+    on_main = set(main_idx)
+    branches, ends, junctions, added = [], [pts[far]], [], []
+    main = [pts[i] for i in main_idx]
+    for leaf in sorted((i for i in leaves if i not in (start, far)), key=lambda i: -dist[i]):
+        path = _walk(par, leaf)                   # start ... junction ... leaf
+        j = max(k for k, i in enumerate(path) if i in on_main)
+        idx = path[j:]
+        length = sum(math.dist(pts[a], pts[b]) for a, b in zip(idx, idx[1:]))
+        if length < min_branch:
+            continue
+        jpin = pts[idx[0]]
+        branch = [pts[i] for i in idx]
+        # the branch leaves the main line where its first pin squares onto it
+        # (between two main pins) -- a pin added there, unless that is the pin itself
+        p1 = branch[1]
+        mi = main.index(jpin)
+        best = None
+        for a, b in zip(main[max(0, mi - 1):mi + 1], main[max(0, mi - 1) + 1:mi + 2]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            L2 = dx * dx + dy * dy
+            if L2 < 1e-12:
+                continue
+            t = ((p1[0] - a[0]) * dx + (p1[1] - a[1]) * dy) / L2
+            if 0.05 < t < 0.95:
+                q = (a[0] + t * dx, a[1] + t * dy)
+                d = math.dist(q, p1)
+                if best is None or d < best[0]:
+                    best = (d, q, a, b)
+        if best is not None and best[0] < math.dist(jpin, p1) - 0.5:
+            _d, q, a, b = best
+            ins = main.index(b)
+            main.insert(ins, q)
+            na = names[pts.index(a)].name
+            nb = names[pts.index(b)].name
+            added.append((f"J{len(added) + 1} ({na}–{nb})", q, (na, nb)))
+            branch[0] = q
+            jpin = q
+        branches.append(branch)
+        ends.append(branch[-1])
+        junctions.append(jpin)
+    # stations of the junctions on the main line (as it now stands, with added pins)
+    js = []
+    for q in junctions:
+        s = 0.0
+        for a, b in zip(main, main[1:]):
+            if a == q:
+                break
+            s += math.dist(a, b)
+        js.append((q, round(s, 3)))
+    return RoadNetwork(main, branches, pts[start], ends, js, added)
+
 # -- 2b. the axis from the PI stakes ------------------------------------------------------
 
 _PI_RE = re.compile(r"^PI[-_.]?(\d*)(?:[-_.]?([ERT])[=:]?(\d+(?:\.\d+)?))?$")
@@ -388,11 +605,34 @@ def fit_radius(a, b, c, cl: list, t_max: float) -> tuple:
         rms = math.sqrt(sum(_local_offset(q, a, b, c, r) ** 2 for q in near) / len(near))
         if rms < best[0] - 1e-6:
             best = (rms, r)
+
+    def rms_of(r):
+        return math.sqrt(sum(_local_offset(q, a, b, c, r) ** 2 for q in near) / len(near))
+    if best[1] > 0:
+        # จ35: the 4 % steps are coarse on a large radius — refine between
+        # the neighbouring steps, then the designer's round figure nearest
+        lo, hi = best[1] / 1.04, best[1] * 1.04
+        if half > 1e-9:
+            hi = min(hi, t_max / math.tan(half))
+        for _ in range(40):
+            m1, m2 = lo + (hi - lo) * 0.382, lo + (hi - lo) * 0.618
+            if rms_of(m1) <= rms_of(m2):
+                hi = m2
+            else:
+                lo = m1
+        r = (lo + hi) / 2
+        cands = {nice_radius(r)}
+        step = 1.0 if r < 100 else 5.0 if r < 1000 else 10.0
+        cands |= {nice_radius(r) - step, nice_radius(r) + step}
+        if half > 1e-9:
+            cands = {x for x in cands if x > 0 and x * math.tan(half) <= t_max} or {nice_radius(r)}
+        rr = min(cands, key=rms_of)
+        return rr, rms_of(rr)
     return nice_radius(best[1]), best[0]
 
 
 def alignment_from_pis(stakes: list[PiStake], cl: Optional[list] = None,
-                       step: float = 5.0) -> PiAlignment:
+                       step: float = 1.0) -> PiAlignment:
     """The designed axis through the field PI stakes: tangents between
     them and a circular curve at each PI, its radius from the field (R,
     or the external distance E or tangent T staked at the PI), else the
@@ -502,6 +742,170 @@ def alignment_from_pis(stakes: list[PiStake], cl: Optional[list] = None,
 def pi_rows(stakes: list[PiStake]) -> list:
     """The stakes as saved in the job: [name, e, n, kind, radius]."""
     return [[s.name, s.e, s.n, s.kind, s.radius or 0.0, s.source] for s in stakes]
+
+
+# -- 2c. จ35: the surveyed centreline put on the line to be built ------------------------
+
+@dataclass
+class CentreFit:
+    axis: list                      # the fitted axis: tangents and circular curves
+    curves: list                    # A.HorizontalCurve
+    stakes: list                    # PiStake: the computed PIs (with their radii)
+    moves: list                     # (index in shots, name, (e, n, z) before, (e, n, z) after, shift m, station)
+    notes: list = field(default_factory=list)
+
+    @property
+    def rms(self) -> float:
+        return math.sqrt(sum(m[4] ** 2 for m in self.moves) / len(self.moves)) if self.moves else 0.0
+
+    @property
+    def worst(self) -> float:
+        return max((m[4] for m in self.moves), default=0.0)
+
+
+def _simplify(pts: list, tol: float) -> list:
+    """Douglas-Peucker: the indices of the vertices kept."""
+    keep = {0, len(pts) - 1}
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        a, b = stack.pop()
+        if b - a < 2:
+            continue
+        ax, ay = pts[a]
+        dx, dy = pts[b][0] - ax, pts[b][1] - ay
+        L = math.hypot(dx, dy) or 1e-12
+        k, d = max(((i, abs((pts[i][0] - ax) * dy - (pts[i][1] - ay) * dx) / L)
+                    for i in range(a + 1, b)), key=lambda t: t[1])
+        if d > tol:
+            keep.add(k)
+            stack += [(a, k), (k, b)]
+    return sorted(keep)
+
+
+def _fit_line(pts: list):
+    """The least-squares line through ``pts``: (a point, the unit direction)."""
+    n = len(pts)
+    cx = sum(p[0] for p in pts) / n
+    cy = sum(p[1] for p in pts) / n
+    sxx = sum((p[0] - cx) ** 2 for p in pts)
+    syy = sum((p[1] - cy) ** 2 for p in pts)
+    sxy = sum((p[0] - cx) * (p[1] - cy) for p in pts)
+    th = 0.5 * math.atan2(2 * sxy, sxx - syy)
+    u = (math.cos(th), math.sin(th))
+    first, last = pts[0], pts[-1]
+    if (last[0] - first[0]) * u[0] + (last[1] - first[1]) * u[1] < 0:
+        u = (-u[0], -u[1])
+    return (cx, cy), u
+
+
+def _off(axis, p) -> float:
+    st = A.point_at(axis, A.station_of(axis, p))
+    return math.hypot(st.x - p[0], st.y - p[1])
+
+
+def _fit_tangents(cl: list, tol: float):
+    """The stakes (BOP, PIs, EOP) of the straights through ``cl`` and notes."""
+    keep = _simplify(cl, tol)
+    gaps = sorted(math.dist(p, q) for p, q in zip(cl, cl[1:]))
+    spacing = gaps[len(gaps) // 2]
+    runs = [(a, b) for a, b in zip(keep, keep[1:])
+            if math.dist(cl[a], cl[b]) >= 3 * spacing - 1e-6]
+    notes = []
+    if not runs:
+        runs = [(0, len(cl) - 1)]
+        notes.append("ไม่พบช่วงทางตรงที่ยาวพอ — ใช้เส้นตรงเส้นเดียวตลอดสาย")
+
+    def line(a, b):
+        # the shots of the run, not its two ends (they may be on a curve)
+        return _fit_line(cl[a + 1:b] if b - a >= 4 else cl[a:b + 1])
+    lines = [line(a, b) for a, b in runs]
+    k = 0
+    while k < len(lines) - 1:                      # one straight split by the noise
+        u0, u1 = lines[k][1], lines[k + 1][1]
+        if abs(u0[0] * u1[1] - u0[1] * u1[0]) < math.sin(math.radians(1.0)):
+            runs[k:k + 2] = [(runs[k][0], runs[k + 1][1])]
+            lines[k:k + 2] = [line(*runs[k])]
+        else:
+            k += 1
+
+    def foot(p, ln):
+        (cx, cy), u = ln
+        t = (p[0] - cx) * u[0] + (p[1] - cy) * u[1]
+        return (cx + u[0] * t, cy + u[1] * t)
+    stakes = [PiStake("BOP", *foot(cl[0], lines[0]), kind="POT")]
+    for k in range(len(lines) - 1):
+        (p0, u0), (p1, u1) = lines[k], lines[k + 1]
+        den = u0[0] * u1[1] - u0[1] * u1[0]
+        t = ((p1[0] - p0[0]) * u1[1] - (p1[1] - p0[1]) * u1[0]) / den
+        stakes.append(PiStake(f"PI-{len(stakes)}", p0[0] + u0[0] * t, p0[1] + u0[1] * t))
+    stakes.append(PiStake("EOP", *foot(cl[-1], lines[-1]), kind="POT"))
+    if any(math.dist((p.e, p.n), (q.e, q.n)) < 1e-3 for p, q in zip(stakes, stakes[1:])):
+        raise ValueError("PI ซ้อนกัน")
+    return stakes, notes
+
+
+def fit_centreline(shots: list, codes=CL_CODES, tol: float = 0.30,
+                   tin: Optional[T.Tin] = None) -> CentreFit:
+    """จ35 «ปรับค่ากึ่งกลาง»: the centreline shots carry the survey's
+    error; the road is built on straight tangents and circular curves.
+    The straights are found (Douglas-Peucker at ``tol`` m, a run at least
+    three shot spacings long), each fitted by least squares through its
+    shots, the PIs where they meet, and the radius at each PI the one the
+    shots follow best (:func:`alignment_from_pis`). Every CL shot is then
+    moved to the nearest point of that line: E and N onto the line, Z by
+    the ground's slope between the two places (the surface of all the
+    shots), so the level read in the field is kept."""
+    idx = [i for i, s in enumerate(shots) if is_cl(s.code, codes)]
+    cl = centerline_from_codes(shots, codes)
+    if len(cl) < 3:
+        raise ValueError("ต้องมีจุดรหัส CL อย่างน้อย 3 จุด")
+    # the survey's error is not known: of the tolerances tried, the line
+    # with the fewest PIs that fits the shots nearly as well as the best
+    def best_line(pts):
+        tried = []
+        for t in sorted({tol, tol * 1.6, tol * 2.5, tol * 4, tol * 6}):
+            try:
+                stakes, notes = _fit_tangents(pts, t)
+            except ValueError:
+                continue
+            al = alignment_from_pis(stakes, pts)
+            rms = math.sqrt(sum(_off(al.axis, p) ** 2 for p in pts) / len(pts))
+            tried.append((rms, len(stakes), al, notes))
+        if not tried:
+            raise ValueError("หาแนวตรงจากจุด CL ไม่ได้")
+        low = min(t[0] for t in tried)
+        return min((t for t in tried if t[0] <= low * 1.25 + 0.01), key=lambda t: (t[1], t[0]))
+    rms, _n, al, notes = best_line(cl)
+    # a shot far off the line (a wrong code, the old road off the new
+    # line) does not steer the fit: once more without it
+    far = [p for p in cl if _off(al.axis, p) > max(1.0, 3 * rms)]
+    if far and len(cl) - len(far) >= 3:
+        try:
+            rms, _n, al, notes = best_line([p for p in cl if p not in far])
+        except ValueError:
+            pass
+    notes = notes + al.notes
+    tin = tin or build_tin(shots)
+    moves = []
+    for i in idx:
+        s = shots[i]
+        st = A.point_at(al.axis, A.station_of(al.axis, (s.e, s.n)))
+        z = s.z
+        z0, z1 = tin.z_at(s.e, s.n), tin.z_at(st.x, st.y)
+        if z0 is not None and z1 is not None:
+            z = s.z + (z1 - z0)
+        moves.append((i, s.name, (s.e, s.n, s.z), (st.x, st.y, z), math.hypot(st.x - s.e, st.y - s.n), st.s))
+    moves.sort(key=lambda m: m[5])                 # along the road
+    return CentreFit(al.axis, al.curves, al.stakes, moves, notes)
+
+
+def apply_fit(shots: list, fit: CentreFit) -> list:
+    """The shots with the CL shots moved (a new list, the others as they were)."""
+    out = list(shots)
+    for i, _name, _old, (e, n, z), _d, _s in fit.moves:
+        s = shots[i]
+        out[i] = Shot(s.name, e, n, z, s.code, s.swapped)
+    return out
 
 
 def stakes_of(rows: list) -> list[PiStake]:
@@ -717,6 +1121,90 @@ def superelevation_plan(curves, settings: Settings) -> list:
     return out
 
 
+def smooth_axis(points: list, curves: list,
+                step: float = 1.0) -> tuple:
+    """จ34: the axis with every circular curve drawn as its true arc — the
+    shots between PC and PT replaced by points every ``step`` m on the
+    circle tangent to both straights, so the plan, the edges and the
+    sections follow a smooth curve, not the chords of the survey. Returns
+    the new polyline and the curves with their PC / PT stations on it.
+    A curve that runs into the one before, or has no radius, stays as
+    surveyed."""
+    if len(points) < 3 or not curves:
+        return list(points), list(curves)
+    pts = [p for k, p in enumerate(points)
+           if k == 0 or math.hypot(p[0] - points[k - 1][0], p[1] - points[k - 1][1]) > 1e-9]
+    chain = [0.0]
+    for p, q in zip(pts, pts[1:]):
+        chain.append(chain[-1] + math.hypot(q[0] - p[0], q[1] - p[1]))
+    out: list = []
+    done = 0.0                           # chainage of the surveyed axis consumed
+    arcs = []                            # (curve, index of its PC in out, index of PT)
+
+    def upto(s):
+        for k in range(1, len(pts)):
+            if done + 1e-6 < chain[k] < s - 1e-6:
+                out.append(pts[k])
+
+    out.append(pts[0])
+    for c in sorted(curves, key=lambda c: c.s_pc):
+        if c.radius <= 0 or c.s_pc < done + 1e-3 or c.s_pt <= c.s_pc + 1e-3:
+            continue
+        half = math.radians(abs(c.delta)) / 2.0
+        din = (c.pi[0] - c.pc[0], c.pi[1] - c.pc[1])
+        nd = math.hypot(*din)
+        if nd < 1e-9 or half < 1e-9:
+            continue
+        upto(c.s_pc)
+        if math.hypot(out[-1][0] - c.pc[0], out[-1][1] - c.pc[1]) > 1e-6:
+            out.append(c.pc)
+        i0 = len(out) - 1
+        # the centre: R to the inside of the turn (+ delta: to the right)
+        nx, ny = (din[1] / nd, -din[0] / nd) if c.delta > 0 else (-din[1] / nd, din[0] / nd)
+        cen = (c.pc[0] + nx * c.radius, c.pc[1] + ny * c.radius)
+        a0 = math.atan2(c.pc[1] - cen[1], c.pc[0] - cen[0])
+        sweep = -2 * half if c.delta > 0 else 2 * half
+        n = max(2, math.ceil(c.radius * abs(sweep) / step))
+        for j in range(1, n):
+            a = a0 + sweep * j / n
+            out.append((cen[0] + c.radius * math.cos(a), cen[1] + c.radius * math.sin(a)))
+        out.append(c.pt)
+        arcs.append((c, i0, len(out) - 1))
+        done = c.s_pt
+    for k in range(1, len(pts)):
+        if chain[k] > done + 1e-6:
+            out.append(pts[k])
+    run = [0.0]
+    for p, q in zip(out, out[1:]):
+        run.append(run[-1] + math.hypot(q[0] - p[0], q[1] - p[1]))
+    new = []
+    moved = {id(c): (run[i0], run[i1]) for c, i0, i1 in arcs}
+    for c in curves:
+        if id(c) in moved:
+            a, b = moved[id(c)]
+        else:
+            a, b = A.station_of(out, c.pc), A.station_of(out, c.pt)
+        new.append(A.HorizontalCurve(c.number, c.pi, c.delta, c.radius, a, b, c.pc, c.pt))
+    return out, new
+
+
+def entry_speed(radius: float, e_pct: float) -> float:
+    """จ34: the speed a curve of radius R (m) takes with superelevation e
+    (%): V = √(127 R (e + f)), f the side friction of ทถ-2-104 at that
+    speed (solved by iteration), rounded down to 5 km/h, at most 120."""
+    R = float(radius or 0.0)
+    if R <= 0:
+        return 0.0
+    e = max(float(e_pct or 0.0), 0.0) / 100.0
+    v = 60.0
+    for _ in range(40):
+        v2 = math.sqrt(127.0 * R * (e + _interp(SIDE_FRICTION, v)))
+        if abs(v2 - v) < 1e-4:
+            break
+        v = v2
+    return float(min(120, math.floor(v / 5.0 + 1e-9) * 5))
+
+
 def _ramp(s, a, b):
     if b - a <= 1e-9:
         return 1.0 if s >= b else 0.0
@@ -813,12 +1301,25 @@ class Analysis:
             return 0.0
         return max(0.0, min(self.length, self.grade[-1][0]) - max(0.0, self.grade[0][0]))
 
+    def curve_speed(self, c) -> float:
+        """จ34: the entry speed of horizontal curve ``c`` (km/h): with the
+        superelevation the plan gives it, else the road's e max."""
+        se = next((p for p in (self.se_plan or []) if p.number == c.number), None)
+        return entry_speed(c.radius, se.e if se is not None else self.settings.emax)
+
     def layer_quantities(self) -> list:
         """(name, thickness, width, volume m³) of each pavement layer, and
         the top layer's area m² as the fifth item."""
         w = self.settings.finished_width
         L = self.designed_length
-        return [(n, t, w, t * w * L, w * L) for n, t, _c in self.settings.pavement_layers()]
+        hv = float(getattr(self.settings.template(), "fill_hv", 1.5) or 1.5)
+        out, depth = [], 0.0
+        for n, t, _c in self.settings.pavement_layers():
+            # the sloped edge (layer_polygons): the layer's mean width, a concrete slab cast square
+            wm = w if rigid_layer(n) else w + 2.0 * hv * (depth + t / 2.0)
+            out.append((n, t, wm, t * wm * L, w * L))
+            depth += t
+        return out
 
     @property
     def length(self) -> float:
@@ -857,7 +1358,12 @@ def formation(design: list, template: P.Template, total: float) -> list:
     return left + [mid[0]] + inner + [mid[-1]] + right
 
 
-def layer_polygons(design: list, template: P.Template, layers: list) -> list:
+def rigid_layer(name: str) -> bool:
+    """A concrete slab (cast against side forms: its edge is square, not sloped)."""
+    return "คอนกรีตเสริมเหล็ก" in str(name) or "JRCP" in str(name)
+
+
+def layer_polygons(design: list, template: P.Template, layers: list, edge_hv=None) -> list:
     """Each pavement layer across the finished width as a closed outline
     of (offset, z), top layer first, with its colour: ``[(name, pts, colour)]``."""
     top = template.top(0.0)
@@ -866,12 +1372,24 @@ def layer_polygons(design: list, template: P.Template, layers: list) -> list:
     for o, z in design:
         if lo - 1e-9 <= o <= hi + 1e-9 and (not surface or abs(o - surface[-1][0]) > 1e-9):
             surface.append((o, z))
+    # owner, 7 Dec «ไหล่ทางให้มีสโลบ ตามมาตรฐาน»: the layers' outer faces are not vertical -- each layer
+    # widens downwards at the embankment's side slope (ทล./ทช. typical section: ลาดข้างชั้นทาง = ลาดคันทาง,
+    # 1:1.5 H:V unless set), so the shoulder edge runs on into the side slope as one face
+    hv = float(edge_hv if edge_hv is not None else (getattr(template, "fill_hv", 1.5) or 1.5))
     out = []
     depth = 0.0
+
+    def line(d, square):
+        pts = [(o, z - d) for o, z in surface]
+        if len(pts) >= 2 and not square:
+            pts[0] = (pts[0][0] - d * hv, pts[0][1])
+            pts[-1] = (pts[-1][0] + d * hv, pts[-1][1])
+        return pts
     for name, t, colour in layers:
-        upper = [(o, z - depth) for o, z in surface]
+        sq = rigid_layer(name)                   # a concrete slab is cast against forms: square edges
+        upper = line(depth, sq)
         depth += t
-        lower = [(o, z - depth) for o, z in surface]
+        lower = line(depth, sq)
         out.append((name, upper + list(reversed(lower)), colour))
     return out
 
@@ -966,6 +1484,14 @@ def analyse(shots: list[Shot], axis: list, pvis: list, settings: Settings,
     # that close to the axis's ends are its ends, or the end section
     # falls past the grade and loses its design
     length = A.polyline_length(axis)
+    if hcurves is None:
+        # จ34: a surveyed axis — its curves drawn as true arcs, not the
+        # chords between the shots; a PVI at the old end stays at the end
+        axis, hcurves = smooth_axis(axis, A.horizontal_curves(axis))
+        new = A.polyline_length(axis)
+        if pvis and abs(pvis[-1][0] - length) < 0.01:
+            pvis[-1] = (new,) + pvis[-1][1:]
+        length = new
     if pvis and abs(pvis[0][0]) < 0.01:
         pvis[0] = (0.0,) + pvis[0][1:]
     if pvis and abs(pvis[-1][0] - length) < 0.01:
@@ -985,7 +1511,7 @@ def analyse(shots: list[Shot], axis: list, pvis: list, settings: Settings,
     else:
         warnings.append("ยังไม่มีเส้นระดับออกแบบ (ต้องมี PVI อย่างน้อย 2 จุด) "
                         "— แสดงเฉพาะระดับดินเดิม")
-    hcurves = list(hcurves) if hcurves is not None else A.horizontal_curves(axis)
+    hcurves = list(hcurves)
     plan = superelevation_plan(hcurves, settings) if float(getattr(settings, "speed", 0) or 0) > 0 else []
     for c in plan:
         warnings += [f"โค้ง {c.number}: {n}" for n in c.notes]
@@ -1585,15 +2111,17 @@ def reverse_geocode(lat: float, lon: float, timeout: float = 15.0) -> dict:
 
 # -- 6. the 3D model's coordinates and its satellite ground ---------------------------------
 
-def model_marks(an: Analysis, shots=None, every: float = 100.0) -> list:
-    """[((x, y, z) local, text)]: the N E Z of the benchmarks and PI/POT
-    stakes, the curves' PC/PT and the axis every ``every`` metres (on the
-    design level where there is one) — the labels of the 3D model."""
+def model_marks(an: Analysis, shots=None, every: float = 100.0, full: bool = False) -> list:
+    """[((x, y, z) local, text)]: the benchmarks and PI/POT stakes, the curves' PC/PT and the axis
+    every ``every`` metres (on the design level where there is one) — the labels of the 3D model.
+    Short, like a map (owner, 1 Dec: «เอาเส้น N E ออก ดูแล้วตาลาย»): «0+100», «PC-7», «BM-1»;
+    ``full`` adds N E Z (the coordinate tables of the sheets carry them)."""
     ox, oy, oz = an.origin
     out = []
 
     def mark(e, n, z, head):
-        out.append(((e - ox, n - oy, z - oz), f"{head}  N {n:,.3f}  E {e:,.3f}  Z {z:,.3f}"))
+        out.append(((e - ox, n - oy, z - oz),
+                    f"{head}  N {n:,.3f}  E {e:,.3f}  Z {z:,.3f}" if full else head))
     from core import wanic_road_sheets as RS
     seen = set()
     for s in RS.bench_marks(shots) + [s for s in (shots or []) if pi_code(s.code or "")]:
@@ -1612,14 +2140,14 @@ def model_marks(an: Analysis, shots=None, every: float = 100.0) -> list:
     L = an.length
     s = 0.0
     while s <= L + 1e-6:
-        on_axis(s, f"STA {A.format_station(s, 3)}")
+        on_axis(s, A.format_station(s, 0) if not full else f"STA {A.format_station(s, 3)}")
         s += every
     if abs(L - (s - every)) > 1.0:
-        on_axis(L, f"STA {A.format_station(L, 3)} (ปลายทาง)")
+        on_axis(L, f"สิ้นสุด {A.format_station(L, 2)}" if not full else f"STA {A.format_station(L, 3)} (ปลายทาง)")
     for c in an.hcurves:
         if c.radius > 0:
-            on_axis(c.s_pc, f"PC-{c.number} {A.format_station(c.s_pc, 3)}")
-            on_axis(c.s_pt, f"PT-{c.number} {A.format_station(c.s_pt, 3)}")
+            on_axis(c.s_pc, f"PC-{c.number}" if not full else f"PC-{c.number} {A.format_station(c.s_pc, 3)}")
+            on_axis(c.s_pt, f"PT-{c.number}" if not full else f"PT-{c.number} {A.format_station(c.s_pt, 3)}")
     return out
 
 

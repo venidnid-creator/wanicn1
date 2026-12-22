@@ -36,7 +36,7 @@ from core.road import alignment as A
 from core.road import profile as P
 
 ROLES = [("วิศวกร", "สำรวจ", "วิศวกร"), ("วิศวกร", "ออกแบบทาง", "วิศวกร"),
-         ("วิศวกร", "โครงสร้าง/ระบายน้ำ", "วิศวกร"), ("ผู้ตรวจ", "", ""),
+         ("วิศวกร", "โครงสร้างทาง", "วิศวกร"), ("ผู้ตรวจ", "", ""),
          ("ผู้อนุมัติ", "", "")]
 BM_CODES = re.compile(r"^(BM|CP|GPS|GNSS|PK|PRS|หมุด|RTK|PI|POT|PC\b|PT\b)", re.I)
 #: The PDF pens of a road sheet (like a road study's coloured sheets).
@@ -124,7 +124,7 @@ def clip(a, b, box):
     return ((a[0] + t0 * dx, a[1] + t0 * dy), (a[0] + t1 * dx, a[1] + t1 * dy))
 
 
-def edges_of(an, s0, s1, step=2.0):
+def edges_of(an, s0, s1, step=1.0):
     """Offset lines of the stretch: pavement, shoulder and the toe of the
     side slopes (from the sections) — {name: [(x, y)…]} for each side."""
     st = an.settings
@@ -238,6 +238,8 @@ def key_plan(sh, an, box, chunks=None, mark=None, bms=(), labels=True):
 
     def v(x, y):
         return (ox + (x - min(xs)) * k, oy + (y - min(ys)) * k)
+    if not labels:                     # in a plan's corner: over the grid lines under it
+        sh.fill([(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)], "mask")
     sh.rect(bx0, by0, bx1, by1, "text", 0.25)
     if labels:
         span = max((bx1 - bx0) / k, (by1 - by0) / k)
@@ -261,16 +263,41 @@ def key_plan(sh, an, box, chunks=None, mark=None, bms=(), labels=True):
         q = v(b.e, b.n)
         sh.poly([(q[0], q[1] + 1.4), (q[0] - 1.2, q[1] - 0.8),
                  (q[0] + 1.2, q[1] - 0.8)], "grid", 0.25)
-    s = A.point_at(an.axis, 0.0)
-    q = v(s.x, s.y)
-    sh.text((q[0] + 1.5, q[1] - 3), "เริ่มต้น 0+000", 1.8, "left", "text")
-    e = A.point_at(an.axis, an.length)
-    q = v(e.x, e.y)
-    sh.text((q[0] + 1.5, q[1] - 3), f"สิ้นสุด {sta(an.length)}", 1.8, "left")
+    # จ39: the two ends' labels inside the box, clear of the north arrow
+    # จ39: the north arrow in the first corner the road does not pass through
+    aw, ah = (22, 24) if labels else (14, 18)
+    path = [v(*p) for p in an.axis]
+    corners = [(bx1 - aw, by1 - ah, bx1, by1), (bx1 - aw, by0, bx1, by0 + ah),     # the N labels
+               (bx0, by1 - ah, bx0 + aw, by1), (bx0, by0, bx0 + aw, by0 + ah)]     # run up the left
+    arrow = next((c for c in corners if not any(c[0] - 2 <= x <= c[2] + 2 and c[1] - 2 <= y <= c[3] + 2
+                                                for x, y in path)), corners[0])
+    from core import wanic_glossary as GL
+    taken = [arrow] + [GL._text_box(it) for it in sh.items if it[0] == "text"]
+    for s_, txt in ((0.0, "เริ่มต้น 0+000"), (an.length, f"สิ้นสุด {sta(an.length)}")):
+        p = A.point_at(an.axis, s_)
+        q = v(p.x, p.y)
+        w_ = len(txt) * 1.8 * 0.62
+        for dx, dy, al in ((1.5, -3.0, "left"), (-1.5, -3.0, "right"), (1.5, 1.2, "left"),
+                           (-1.5, 1.2, "right")):
+            x0_ = q[0] + dx if al == "left" else q[0] + dx - w_
+            box_ = (x0_, q[1] + dy - 0.5, x0_ + w_, q[1] + dy + 2.0)
+            inside_ = bx0 + 0.5 < box_[0] and box_[2] < bx1 - 0.5 and by0 + 0.5 < box_[1] and box_[3] < by1 - 0.5
+            clear_ = all(box_[2] < t[0] or box_[0] > t[2] or box_[3] < t[1] or box_[1] > t[3] for t in taken)
+            if inside_ and clear_:
+                break
+        else:
+            # the end under the north arrow: the label left of it, with a leader to the point
+            tx_, ty_ = arrow[0] - 1.0, min(q[1] - 3.0, by1 - 4.0)
+            sh.line(q, (tx_ + 0.5, ty_ + 0.6), "text", 0.13)
+            dx, dy, al = tx_ - q[0], ty_ - q[1], "right"
+        sh.text((q[0] + dx, q[1] + dy), txt, 1.8, al, "text")
+        taken.append(GL._text_box(sh.items[-1]))
     if labels:
-        compass(sh, (bx1 - 10, by1 - 11), 4.5, plate=True)
+        compass(sh, (arrow[2] - 10 if arrow[2] == bx1 else arrow[0] + 12,
+                     arrow[3] - 11 if arrow[3] == by1 else arrow[1] + 13), 4.5, plate=True)
     else:
-        D.north(sh, (bx1 - 7, by1 - 9), 4)
+        D.north(sh, (arrow[2] - 7 if arrow[2] == bx1 else arrow[0] + 7,
+                     arrow[3] - 9 if arrow[3] == by1 else arrow[1] + 9), 4)
 
 
 def curve_rows(an):
@@ -279,12 +306,13 @@ def curve_rows(an):
         if c.radius <= 0:
             rows.append((str(c.number), sta(c.s_pi), A.format_dms(c.delta) +
                          (" ขวา" if c.delta > 0 else " ซ้าย"), "มุมหักเห", "", "",
-                         "", "", "", f"{c.pi[0]:,.3f}", f"{c.pi[1]:,.3f}"))
+                         "", "", "", "", f"{c.pi[0]:,.3f}", f"{c.pi[1]:,.3f}"))
             continue
         rows.append((str(c.number), sta(c.s_pi), A.format_dms(c.delta) +
                      (" ขวา" if c.delta > 0 else " ซ้าย"), f"{c.radius:,.2f}",
                      f"{c.tangent:,.2f}", f"{c.length:,.2f}", f"{c.external:,.2f}",
-                     sta(c.s_pc), sta(c.s_pt), f"{c.pi[0]:,.3f}", f"{c.pi[1]:,.3f}"))
+                     sta(c.s_pc), sta(c.s_pt), f"{an.curve_speed(c):.0f}",
+                     f"{c.pi[0]:,.3f}", f"{c.pi[1]:,.3f}"))
     return rows
 
 
@@ -292,6 +320,7 @@ CURVE_COLS = [("โค้ง", 10, "center"), ("PI STA", 22, "center"),
               ("มุมเบี่ยง Δ", 30, "center"), ("R (ม.)", 18, "right"),
               ("T (ม.)", 16, "right"), ("L (ม.)", 16, "right"),
               ("E (ม.)", 14, "right"), ("PC", 22, "center"), ("PT", 22, "center"),
+              ("V (กม./ชม.)", 20, "center"),
               ("PI ตะวันออก (E)", 30, "right"), ("PI เหนือ (N)", 30, "right")]
 
 
@@ -305,6 +334,51 @@ def vcurve_rows(an):
                      "โค้งหงาย (Sag)" if a > 0 else "โค้งคว่ำ (Crest)",
                      sta(c.bvc), sta(c.evc)))
     return rows
+
+
+def plain_words(an) -> list:
+    """จ34 (the owner): the curve tables in words anyone can follow — one
+    sentence per curve."""
+    out = []
+    for c in an.hcurves:
+        way = "เลี้ยวขวา" if c.delta > 0 else "เลี้ยวซ้าย"
+        if c.radius <= 0:
+            out.append(f"• ที่ กม. {sta(c.s_pi)} ถนน{way} {abs(c.delta):.0f} องศา เป็นมุมหัก (ไม่มีโค้ง)")
+            continue
+        out.append(f"• โค้งราบที่ {c.number} ถนน{way} {abs(c.delta):.0f} องศา เริ่มโค้งที่ กม. {sta(c.s_pc)} "
+                   f"สุดโค้งที่ กม. {sta(c.s_pt)} ยาวตามโค้ง {c.length:,.2f} ม. รัศมี {c.radius:,.0f} ม. "
+                   f"(เท่าวงกลมกว้าง {2 * c.radius:,.0f} ม.) ขับเข้าโค้งได้ไม่เกิน {an.curve_speed(c):.0f} กม./ชม.")
+    for c in an.curves:
+        a = c.g2 - c.g1
+
+        def way(g):
+            return "ทางราบ" if abs(g) < 0.005 else (f"ขึ้นเนิน {g:.2f}%" if g > 0 else f"ลงเนิน {abs(g):.2f}%")
+        kind = "โค้งคว่ำ (ยอดเนิน)" if a < 0 else "โค้งหงาย (ท้องแอ่ง)"
+        out.append(f"• ที่ กม. {sta(c.s)} ระดับ {c.z:,.3f} ม. ถนนเปลี่ยนจาก{way(c.g1)} เป็น{way(c.g2)} "
+                   f"ทำเป็น{kind} ยาว {c.length:,.2f} ม. ตั้งแต่ กม. {sta(c.bvc)} ถึง {sta(c.evc)}")
+    return out
+
+
+#: every head of the two tables, in plain Thai
+PLAIN_GLOSSARY = [
+    ("กม. 0+145.00", "ระยะทางจากจุดเริ่มต้นถนน อ่านว่า กิโลเมตรที่ 0 บวก 145.00 เมตร"),
+    ("PI", "จุดที่แนวทางตรงสองเส้นมาตัดกัน (จุดหักของแนว) ถนนจริงไม่ผ่านจุดนี้ แต่โค้งเลี่ยงไป"),
+    ("Δ มุมเบี่ยง", "มุมที่ถนนเลี้ยว ซ้ายหรือขวา (องศา ลิปดา ฟิลิปดา)"),
+    ("R รัศมี", "ความกว้างของโค้ง ยิ่งรัศมีมาก โค้งยิ่งกว้าง ขับได้เร็วและปลอดภัยกว่า"),
+    ("T ระยะสัมผัส", "ระยะจากจุดเริ่มโค้ง (หรือสุดโค้ง) ถึงจุด PI"),
+    ("L ความยาวโค้ง", "ระยะทางที่ขับจริงบนโค้ง จาก PC ถึง PT"),
+    ("E ระยะภายนอก", "ระยะจากจุด PI ถึงกึ่งกลางโค้ง"),
+    ("PC / PT", "จุดเริ่มโค้ง / จุดสิ้นสุดโค้ง (ทางตรงต่อกับโค้งที่จุดนี้)"),
+    ("V ความเร็วเข้าโค้ง", "ความเร็วสูงสุดที่ปลอดภัยเมื่อขับเข้าโค้ง จากรัศมีและการยกโค้ง"),
+    ("E / N", "พิกัดบนแผนที่ (ตะวันออก / เหนือ) ระบบ UTM หน่วยเมตร"),
+    ("PVI", "จุดที่ความลาดของถนนเปลี่ยน (ขึ้นเนินเป็นลงเนิน หรือกลับกัน)"),
+    ("g1 / g2", "ความลาดก่อนและหลังจุด PVI เช่น +0.89% คือสูงขึ้น 0.89 ม. ทุกระยะ 100 ม. (ลบคือลง)"),
+    ("A", "ผลต่างความลาด g2 - g1 ยิ่งมากยิ่งต้องใช้โค้งดิ่งยาว"),
+    ("L (โค้งดิ่ง)", "ความยาวโค้งดิ่งที่ทำให้รถขับผ่านเนินหรือแอ่งได้นุ่มนวลและมองเห็นทางข้างหน้า"),
+    ("K", "ความยาวโค้งต่อความลาด 1% (L / A) ยิ่งมากยิ่งนุ่มนวล"),
+    ("BVC / EVC", "จุดเริ่ม / จุดสิ้นสุดโค้งดิ่ง"),
+    ("โค้งคว่ำ / หงาย", "โค้งบนยอดเนิน (Crest) / โค้งในท้องแอ่ง (Sag)"),
+]
 
 
 VCURVE_COLS = [("PVI STA", 22, "center"), ("ระดับ PVI", 20, "right"),
@@ -322,7 +396,10 @@ def design_data(an, info):
     st = an.settings
     grades = P.grade_slopes([(s, z) for s, z, *_ in an.pvis]) if len(an.pvis) > 1 else []
     rmin = min((c.radius for c in an.hcurves if c.radius > 0), default=0)
-    layers = ", ".join(f"{n} {t * 100:.0f} ซม." for n, t, _c in st.pavement_layers())
+    from core import wanic_pavement as V
+    # one row per layer (a Thai + English name is long: on one line it ran past the cell into the title block)
+    layers = [f"{V.label(n)} {t * 100:.0f} ซม." for n, t, _c in st.pavement_layers()] or ["-"]
+    layer_rows = [("ชั้นโครงสร้างทาง" if i == 0 else "", t) for i, t in enumerate(layers)]
     return [
         ("ความยาวทาง", f"{an.length:,.2f} ม. (0+000 – {sta(an.length)})"),
         ("ความยาวที่ออกแบบระดับ", f"{_val(an.designed_length):,.2f} ม."),
@@ -334,7 +411,7 @@ def design_data(an, info):
         ("ความชันสูงสุด", f"{max((abs(g) for g in grades), default=0):.2f}%"),
         ("รัศมีโค้งราบต่ำสุด", f"{rmin:,.2f} ม." if rmin else "-"),
         ("จำนวนโค้งราบ / โค้งดิ่ง", f"{len(an.hcurves)} / {len(an.curves)}"),
-        ("ชั้นโครงสร้างทาง", layers or "-"),
+    ] + layer_rows + [
         ("ปริมาณดินขุดรวม", f"{an.cut_total:,.2f} ลบ.ม."),
         ("ปริมาณดินถมรวม", f"{an.fill_total:,.2f} ลบ.ม."),
         ("ระบบพิกัด", info.get("crs") or "UTM WGS84 โซน 47N · ระดับ MSL"),
@@ -425,16 +502,45 @@ def g_sheets(an, info, chunks, shots):
         g.text((X0, Y1 - 3), "ตารางองค์ประกอบโค้งราบ (Horizontal curves)", 3.4,
                "left", "text", True)
         yy = D.table(g, X0, Y1 - 6, CURVE_COLS, hrows[i:i + per] or
-                     [("-",) + ("",) * 10], 2.0, 5.2, 6.0)
+                     [("-",) + ("",) * 11], 2.0, 5.2, 6.0)
         if i == 0:
             g.text((X0, yy - 8), "ตารางโค้งดิ่ง (Vertical curves)", 3.4, "left",
                    "text", True)
-            D.table(g, X0, yy - 11, VCURVE_COLS, vrows[:20] or
-                    [("-",) + ("",) * 9], 2.0, 5.2, 6.0)
-            g.text((X0, Y0 + 3), "Δ มุมเบี่ยง · R รัศมี · T ระยะสัมผัส · L ความยาวโค้ง · "
-                   "E ระยะภายนอก · PC จุดเริ่มโค้ง · PT จุดสิ้นโค้ง · PI จุดตัดแนวสัมผัส · "
-                   "A = g2 − g1 · K = L / |A|", 2.0)
+            yy = D.table(g, X0, yy - 11, VCURVE_COLS, vrows[:20] or
+                         [("-",) + ("",) * 9], 2.0, 5.2, 6.0)
+            _plain_block(g, an, yy - 9)
     return out
+
+
+def _plain_block(g, an, y):
+    """«อ่านตารางอย่างไร»: each curve in a sentence on the left, every head
+    of the tables in plain words on the right — as far as the sheet holds."""
+    gap = 4.6
+    xl, xr = X0, X0 + 178
+    g.text((xl, y), "อธิบายตารางให้เข้าใจง่าย (สำหรับผู้อ่านทั่วไป)", 3.2, "left", "text", True)
+    g.text((xr, y), "ความหมายของหัวตาราง", 3.2, "left", "text", True)
+    yl = y - 7
+    for line in plain_words(an):
+        parts = D._wrap(line, 100)
+        if yl - gap * len(parts) < Y0 + 10:
+            g.text((xl, yl), "… (ดูโค้งที่เหลือในตาราง)", 2.1, "left", "dim")
+            break
+        for k, t in enumerate(parts):
+            g.text((xl + (2.5 if k else 0), yl), t, 2.1)
+            yl -= gap
+        yl -= 1.0
+    yr = y - 7
+    for head, text in PLAIN_GLOSSARY:
+        parts = D._wrap(text, 62)
+        if yr - gap * len(parts) < Y0 + 10:
+            break
+        g.text((xr, yr), head, 2.1, "left", "text", True)
+        for t in parts:
+            g.text((xr + 34, yr), t, 2.1)
+            yr -= gap
+        yr -= 0.8
+    g.text((X0, Y0 + 3), "ความเร็วเข้าโค้ง V = √(127 R (e + f)) กม./ชม. "
+           "e = การยกโค้ง f = แรงเสียดทานด้านข้างตาม ทถ-2-104 · K = L / |A|", 2.0)
 
 
 # ---------------------------------------------------------------------------
@@ -465,7 +571,7 @@ def chunks_of(an, hscale):
 def pp_plan(sh, an, s0, s1, shots, chunks, idx):
     bx = PLAN_BOX
     st = an.settings
-    part = [A.point_at(an.axis, s) for s in _range(s0, s1, 5.0)]
+    part = [A.point_at(an.axis, s) for s in _range(s0, s1, 1.0)]
     a, b = part[0], part[-1]
     ang = math.atan2(b.y - a.y, b.x - a.x)
     cen = ((a.x + b.x) / 2, (a.y + b.y) / 2)
@@ -507,7 +613,10 @@ def pp_plan(sh, an, s0, s1, shots, chunks, idx):
     cap_x = bx[0] + 6 + len(cap) * 2.8 * 0.55
 
     def free(p):
-        return not (p[0] < cap_x + 14 and p[1] < bx[1] + 8)
+        # not under the caption, the key plan (upper right) or the north arrow (upper left)
+        return not (p[0] < cap_x + 14 and p[1] < bx[1] + 8) and \
+            not (p[0] > bx[2] - 72 and p[1] > bx[3] - 40) and \
+            not (p[0] < bx[0] + 40 and p[1] > bx[3] - 30)
     gstep = 50.0 if scale <= 1000 else 100.0
     lo = [min(pp[0] for pp in axis_part) - 200, min(pp[1] for pp in axis_part) - 200]
     hi = [max(pp[0] for pp in axis_part) + 200, max(pp[1] for pp in axis_part) + 200]
@@ -518,7 +627,11 @@ def pp_plan(sh, an, s0, s1, shots, chunks, idx):
             sh.line(c[0], c[1], "hidden", 0.1, True)
             end = c[1] if c[1][1] > c[0][1] else c[0]
             if free(end):
-                sh.text((end[0] + 0.8, end[1] - 3), f"E {e:,.0f}", 1.6, "left", "dim")
+                lab = f"E {e:,.0f}"
+                if end[0] + 0.8 + len(lab) * 1.6 * 0.62 > inner[2] - 1:     # จ39: not past the box
+                    sh.text((end[0] - 0.8, end[1] - 3), lab, 1.6, "right", "dim")
+                else:
+                    sh.text((end[0] + 0.8, end[1] - 3), lab, 1.6, "left", "dim")
         e += gstep
     n = math.ceil(lo[1] / gstep) * gstep
     while n <= hi[1]:
@@ -526,8 +639,9 @@ def pp_plan(sh, an, s0, s1, shots, chunks, idx):
         if c:
             sh.line(c[0], c[1], "hidden", 0.1, True)
             end = c[0] if c[0][0] < c[1][0] else c[1]
-            if free(end):
-                sh.text((end[0] + 0.8, end[1] + 0.8), f"N {n:,.0f}", 1.6, "left", "dim")
+            if free(end):                                   # under the end when it is at the top edge
+                sh.text((end[0] + 0.8, end[1] + 0.8 if end[1] + 3 < inner[3] else end[1] - 2.6),
+                        f"N {n:,.0f}", 1.6, "left", "dim")
         n += gstep
     # road
     ed = edges_of(an, s0, s1)
@@ -547,13 +661,14 @@ def pp_plan(sh, an, s0, s1, shots, chunks, idx):
         tl = st.width / 2 + st.shoulder + (2.0 if big else 1.0)
         a_, b_ = v(*p.offset_point(-tl)), v(*p.offset_point(tl))
         sh.line(a_, b_, "dim", 0.35 if big else 0.18)
-        ang_t = math.degrees(math.atan2(b_[1] - a_[1], b_[0] - a_[0]))
-        while ang_t <= -45:                 # read upwards, never flipping
-            ang_t += 180
-        while ang_t > 135:
-            ang_t -= 180
+        # จ39: along the tick, away from the road, and never upside down
+        out = math.degrees(math.atan2(a_[1] - b_[1], a_[0] - b_[0]))
         lab = v(*p.offset_point(-tl - 1.5))
-        sh.text(lab, sta(s, 0), 2.2 if big else 1.8, "left", "dim", big, ang_t)
+        if -90 < out <= 90:
+            sh.text(lab, sta(s, 0), 2.2 if big else 1.8, "left", "dim", big, out)
+        else:
+            sh.text(lab, sta(s, 0), 2.2 if big else 1.8, "right", "dim", big,
+                    out - 180 if out > 0 else out + 180)
         s += 20.0
     # curves
     for c in an.hcurves:
@@ -567,13 +682,28 @@ def pp_plan(sh, an, s0, s1, shots, chunks, idx):
             if c.radius > 0:
                 sh.text((q[0] + 1.5, q[1] - 1.8), f"R={c.radius:,.0f} Δ={A.format_dms(c.delta)}",
                         1.7, "left", "roof")
+                sh.text((q[0] + 1.5, q[1] - 4.3), f"L={c.length:,.2f} V={an.curve_speed(c):.0f} กม./ชม.",
+                        1.7, "left", "roof")
+        if c.radius > 0:
+            # the tangents PC → PI → PT, thin and dashed
+            for e_ in (c.pc, c.pt):
+                cc = clip(v(*e_), q, inner)
+                if cc:
+                    sh.line(cc[0], cc[1], "roof", 0.13, True)
         for s_, t in ((c.s_pc, "PC"), (c.s_pt, "PT")):
             if c.radius > 0 and s0 <= s_ <= s1:
                 p = A.point_at(an.axis, s_)
+                # on the side away from the station labels, along the tick
+                far = st.width / 2 + st.shoulder + 3
                 a_ = v(*p.offset_point(-st.width / 2 - 3))
-                b_ = v(*p.offset_point(st.width / 2 + 3))
+                b_ = v(*p.offset_point(far))
                 sh.line(a_, b_, "roof", 0.25)
-                sh.text((b_[0] + 0.5, b_[1] + 0.5), t, 1.8, "left", "roof")
+                ang_t = math.degrees(math.atan2(b_[1] - a_[1], b_[0] - a_[0]))
+                flip = not (-90 < ang_t <= 90)
+                if flip:
+                    ang_t += 180 if ang_t <= -90 else -180
+                sh.text(v(*p.offset_point(far + 0.8)), f"{t} {sta(s_)}", 1.8,
+                        "right" if flip else "left", "roof", False, ang_t)
     for bm in bench_marks(shots):
         q = v(bm.e, bm.n)
         if inner[0] < q[0] < inner[2] and inner[1] < q[1] < inner[3]:
@@ -685,7 +815,7 @@ def pp_profile(sh, an, s0, s1, hscale, vscale=None):
     sh.text((bx[0], bx[3] + 1.5), f"รูปตัดตามยาว  มาตราส่วน ราบ 1:{hscale}  ดิ่ง 1:{vscale}",
             2.8, "left", "text", True)
     sh.text((right - 1, bx[3] + 1.5), "— ระดับดินเดิม   — ระดับออกแบบ", 2.0, "right")
-    sh.text((bx[0] - 2, bx[3] - 3), "ระดับ (ม.รทก.)", 1.8, "right", "dim")
+    sh.text((bx[0] - 2, bx[3] + 1.5), "ระดับ (ม.รทก.)", 1.8, "right", "dim")    # จ39: above the top level
     return vscale
 
 
@@ -737,8 +867,11 @@ def pp_bands(sh, an, s0, s1, hscale):
                     "left", "roof")
             continue
         sh.poly([(a, yh), (a, yh + up), (b, yh + up), (b, yh)], "roof", 0.35, False)
-        sh.text(((a + b) / 2, yh + up + (0.6 if up > 0 else -2.6)),
-                f"{c.number}: R={c.radius:,.0f}", 1.6, "center", "roof")
+        # inside the bracket, never over the band beside it
+        txt = f"{c.number}: R={c.radius:,.0f} V={an.curve_speed(c):.0f}"
+        if b - a < len(txt) * 1.6 * 0.55:
+            txt = f"{c.number}: R={c.radius:,.0f}"
+        sh.text(((a + b) / 2, yh + (0.5 if up > 0 else -2.3)), txt, 1.6, "center", "roof")
     # vertical alignment diagram
     yv = top - 5 * BAND_H - BAND_H / 2
     sh.line((bx0, yv), (right, yv), "roof", 0.25)
@@ -885,10 +1018,13 @@ def draw_section(sh, sec, row, box, sc, span, an=None):
         info += [("ปริมาตรขุด", f"{row.cut_volume:,.2f}"), ("ปริมาตรถม", f"{row.fill_volume:,.2f}"),
                  ("ขุดสะสม", f"{row.cut_total:,.2f}"), ("ถมสะสม", f"{row.fill_total:,.2f}"),
                  ("สุทธิ", f"{row.mass:,.2f}")]
+    half = (x1 - x0) / 2                              # two columns: never down into the next row
     for i, (a, b) in enumerate(info):
-        y = y0 - 9 - i * 2.6
-        sh.text((x0 + 1, y), a, 1.6)
-        sh.text((x1 - 1, y), b, 1.6, "right")
+        col, rw = (0, i) if i < 4 else (1, i - 4)
+        y = y0 - 9 - rw * 2.4
+        xa = x0 + 1 + col * half
+        sh.text((xa, y), a, 1.5)
+        sh.text((xa + half - 3, y), b, 1.5, "right")
 
 
 def _section_layers(sh, an, sec, P_):
@@ -913,9 +1049,40 @@ def _section_layers(sh, an, sec, P_):
         sh.text((q[0] + 0.5, q[1] + 1.2), f"{z:,.3f}", 1.1, "left", "dim", angle=90)
     se = tpl.se or (tpl.crown, tpl.crown, tpl.shoulder_slope, tpl.shoulder_slope, 0.0, 0.0)
     hl, hr = tpl.width / 2 + se[4], tpl.width / 2 + se[5]
+    # as the DOH / DRR typical sections (ทล-102, ทถ-2-201): C.R. on each lane, the shoulder's
+    # slope, the widths dimensioned over the top, the side slopes 1:n
     for sg, slope, half in ((-1, se[0], hl), (1, se[1], hr)):
         q = P_(sg * half / 2, (sec.z_design or 0.0) - slope / 100.0 * half / 2)
-        sh.text((q[0], q[1] - 2.6), f"{slope:.1f}%", 1.2, "center", "dim")
+        sh.text((q[0], q[1] + 0.9), f"C.R. {slope:.1f}%", 1.2, "center", "dim")
+    if tpl.shoulder > 0:
+        for sg, slope, half in ((-1, se[2], hl), (1, se[3], hr)):
+            o = sg * (half + tpl.shoulder / 2)
+            z = _z_on(top, o)
+            if z is not None:
+                q = P_(o, z)
+                sh.text((q[0], q[1] + 0.9), f"{slope:.1f}%", 1.1, "center", "dim")
+    zt = max(z for _o, z in top)
+    yd = P_(0, zt)[1] + 10.0                          # over the levels written upright at the edges
+    offs = sorted({round(o, 3) for o, _z in top} | {0.0})
+    for a, b in zip(offs, offs[1:]):
+        pa, pb = P_(a, zt), P_(b, zt)
+        sh.line((pa[0], yd), (pb[0], yd), "dim", 0.12)
+        for x in (pa[0], pb[0]):
+            sh.line((x - 0.6, yd - 0.6), (x + 0.6, yd + 0.6), "dim", 0.22)
+            sh.line((x, yd - 1.0), (x, yd + 1.0), "dim", 0.12)
+        mid = (pa[0] + pb[0]) / 2
+        sh.text((mid, yd + 0.6), f"{b - a:.2f}", 1.2, "center", "dim")
+        part = "ไหล่ทาง" if (abs(a) > tpl.width / 2 + 1e-6 or abs(b) > tpl.width / 2 + 1e-6) and \
+            tpl.shoulder > 0 else "ช่องจราจร"
+        sh.text((mid, yd + 2.4), part, 1.1, "center", "dim")
+    d = sec.design or []
+    if len(d) > 3:
+        # จ39: near the toe and on the outer side, clear of the levels written at the shoulder edge
+        for (toe, edge), al, dx in (((d[0], d[1]), "right", -0.8), ((d[-1], d[-2]), "left", 0.8)):
+            (o1, z1), (o2, z2) = toe, edge
+            if abs(z2 - z1) > 0.05 and abs(o2 - o1) > 0.05:
+                q = P_(o1 + (o2 - o1) * 0.3, z1 + (z2 - z1) * 0.3)
+                sh.text((q[0] + dx, q[1] + 0.6), f"1:{abs(o2 - o1) / abs(z2 - z1):.1f}", 1.2, al, "dim")
     if tpl.se is not None and (se[4] or se[5]):
         sh.text(P_(0, (sec.z_design or 0.0) - an.settings.structure - 0.4),
                 f"ขยายผิว {max(se[4], se[5]):.2f} ม.", 1.2, "center", "roof")
@@ -1344,8 +1511,25 @@ def location_sheet(an, info, site) -> "D.Sheet":
     return sh
 
 
+def _glossary(sheets) -> None:
+    """The owner (25 พ.ย. 69): every sheet explains its technical terms in a
+    small box where nothing is drawn, and one G sheet explains them all."""
+    from core import wanic_glossary as GL
+    gs = [s for s in sheets if s.group == "G"]
+    g, _n = GL.glossary_sheet(D, sheets, "G-00")
+    at = sheets.index(gs[-1]) + 1 if gs else 0
+    sheets.insert(at, g)
+    for i, s in enumerate([s for s in sheets if s.group == "G"], 1):
+        s.code = f"G-{i:02d}"
+    area = D.drawing_area()
+    for s in sheets:
+        if s is g or "ความหมายของหัวตาราง" in s.texts():
+            continue                       # the glossary itself, the curve tables' own block
+        GL.add_box(s, GL.terms_in(s.texts()), area, g.code)
+
+
 def build_road_set(an, info=None, shots=None,
-                   groups=("G", "PP", "ST", "VT", "SD", "DR", "TS", "QS"), site=None) -> list:
+                   groups=("G", "PP", "ST", "VT", "SD", "TS", "QS"), site=None) -> list:
     """Every sheet of the road drawing set, numbered, with its title
     column.  ``an`` is :func:`core.wanic_road.analyse`'s result; with
     ``site`` (:func:`location_sheet`) the set opens with the site map."""
@@ -1376,19 +1560,30 @@ def build_road_set(an, info=None, shots=None,
             se.code = f"SD-{len(sd) + 1:02d}"
             sd.append(se)
         sheets += sd
-    if "DR" in groups or "TS" in groups:
-        # งานระบายน้ำ (ทถ-5) and ป้าย/เครื่องหมายจราจร (ทถ-3) from the road itself
+    # จ38 (the owner): the road set has no drainage pipes — the road (คสล. or ลาดยาง) and its
+    # signs only; RF.dr_sheets stays for a drainage job of its own
+    if "TS" in groups:
+        # ป้าย/เครื่องหมายจราจร (ทถ-3) from the road itself
         from core import wanic_road_furniture as RF
-        if "DR" in groups:
-            sheets += RF.dr_sheets(an, info)
-        if "TS" in groups:
-            sheets += RF.ts_sheets(an, info)
+        sheets += RF.ts_sheets(an, info)
     if "QS" in groups:
         sheets.append(qs_sheet(an, info, shots))
+    if info.get("glossary", True) and "G" in groups:
+        _glossary(sheets)
     for i, s in enumerate(sheets, 1):
         s.number = i
     info.setdefault("project", "งานออกแบบถนน")
     for s in sheets:
         D.frame(s, info, len(sheets), ROLES)
         s.colors = dict(COLORS, **SAT_COLORS)
+        # จ37 (the owner): bottom right of every sheet, under the title column; the
+        # footer's «A3 scale» moves left to make room
+        for k, it in enumerate(s.items):
+            if it[0] == "text" and it[2].startswith("A3  ") and abs(it[1][1] - (D.MARGIN - 4.5)) < 0.01:
+                s.items[k] = (it[0], (D.PAPER[0] - D.MARGIN - 72.0, it[1][1])) + it[2:]
+        s.text((D.PAPER[0] - D.MARGIN, D.MARGIN - 4.5), PERMISSION, 1.8, "right", "text", True)
     return sheets
+
+
+#: จ37: on every sheet of the survey/road set
+PERMISSION = "การนำข้อมูลไปใช้จะต้องได้รับอนุญาตจากเจ้าของพื้นที่แล้วเท่านั้น"

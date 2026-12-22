@@ -226,6 +226,221 @@ TEXT = {
         cannot="WANICNSURVEY cannot open this kind of file yet", open_title="Open file"),
 }
 
+#: ฉ1 (the owner): five more languages of the start screen — what a language
+#: leaves out falls back to English (:func:`text_of`).
+TEXT["lo"] = dict(
+    suite="2027 · ຊຸດໂປຣແກຣມສຳຫຼວດ ແຕ້ມແບບ ອອກແບບ", ready="ພ້ອມໃຊ້ງານ · ລຸ້ນ {v}", theme="ທີມ",
+    hero="ຈາກຫຼັກໝາຍສຳຫຼວດ ສູ່ແບບກໍ່ສ້າງ ແລະ ປະລິມານວຽກ",
+    hero_sub="ສຳຫຼວດ ແຕ້ມແບບ 2 ມິຕິ ສ້າງໂມເດລ 3 ມິຕິ ອອກແບບໂຄງສ້າງຄອນກຣີດເສີມເຫຼັກ "
+             "ແລະ ຖອດປະລິມານວຽກ (BOQ) ໃນຊຸດໂປຣແກຣມດຽວ",
+    start="ເລີ່ມວຽກໃໝ່  →", new="ໃໝ່", open="ເປີດໄຟລ໌…", drop="ລາກໄຟລ໌ມາວາງໃສ່ໜ້າຕ່າງນີ້ໄດ້",
+    link_title="ຂໍ້ມູນເຊື່ອມກັນທັງຊຸດ",
+    link_sub="ແບບ 2 ມິຕິ ໂມເດລ 3 ມິຕິ ແລະ ບັນຊີປະລິມານວຽກ ມາຈາກຂໍ້ມູນຊຸດດຽວກັນ",
+    recent="ໄຟລ໌ຫຼ້າສຸດ", no_recent="ຍັງບໍ່ມີໄຟລ໌ — ກົດບັດດ້ານເທິງ ຫຼື «ເປີດໄຟລ໌…»",
+    nav=["ໜ້າຫຼັກ", "ແຕ້ມແບບ 2 ມິຕິ", "ໂມເດລ 3 ມິຕິ", "ອອກແບບໂຄງສ້າງ ຄສລ.", "ອອກແບບຖະໜົນ",
+         "ຖອດປະລິມານ / BOQ", "ເປີດໄຟລ໌", "ສະຖິຕິຜູ້ໃຊ້ໂປຣແກຣມ"],
+    cards=[("ແຕ້ມແບບ 2 ມິຕິ", "ແຜນຜັງ ຮູບດ້ານ ຮູບຕັດ ວຽກສຳຫຼວດ ພູມີປະເທດ ເສັ້ນຊັ້ນຄວາມສູງ ແລະ ດິນຕັດ-ດິນຖົມ"),
+           ("ໂມເດລ 3 ມິຕິ", "ສ້າງຮູບ ດັນ-ດຶງ ອອກແບບອາຄານ ຫຼັງຄາຕາມແບບມາດຕະຖານ ວັດໄລຍະ ແລະ ຮູບທັດສະນີຍະພາບ"),
+           ("ອອກແບບໂຄງສ້າງ ຄສລ.", "ກຣິດ ຖານຮາກ ເສົາເຂັມ ຕໍ່ມໍ່ ເສົາ ຄານ ພື້ນ ຮອດໂຄງຫຼັງຄາ "
+                                   "ພ້ອມເຫຼັກເສີມ ແລະ ບັນຊີປະລິມານວຽກ"),
+           ("ອອກແບບຖະໜົນ", "ແນວທາງ ຮູບຕັດຕາມຍາວ-ຕາມຂວາງ ດິນຕັດ-ດິນຖົມ ຊັ້ນທາງ ແລະ ແບບມາດຕະຖານ")],
+    dev="ຜູ້ພັດທະນາ", dev_role="ວິສະວະກອນສຳຫຼວດ", stats="ສະຖິຕິຜູ້ໃຊ້ໂປຣແກຣມ",
+    contact="ຕິດຕໍ່ຜູ້ພັດທະນາ", line="ສະແກນເພີ່ມໝູ່ LINE", free="ໃຊ້ງານຟຣີ ບໍ່ມີຄ່າລິຂະສິດ",
+    support="ສະໜັບສະໜູນຜູ້ພັດທະນາ:", copy="ກ໊ອບປີ້ເລກບັນຊີ", copied="ກ໊ອບປີ້ແລ້ວ ✓",
+    thanks="ຂອບໃຈທີ່ໃຊ້ງານ ແລະ ສະໜັບສະໜູນ", update="↻ ອັບເດດຕົວເລກ",
+    missing="ບໍ່ພົບໂປຣແກຣມໃນໂຟນເດີຕິດຕັ້ງ — ລອງຕິດຕັ້ງ WANICNSURVEY ໃໝ່",
+    cannot="ໄຟລ໌ປະເພດນີ້ຍັງເປີດດ້ວຍ WANICNSURVEY ບໍ່ໄດ້", open_title="ເປີດໄຟລ໌")
+TEXT["vi"] = dict(
+    suite="2027 · Bộ phần mềm Khảo sát · Vẽ · Thiết kế", ready="Sẵn sàng · phiên bản {v}", theme="Giao diện",
+    hero="Từ mốc khảo sát đến bản vẽ thi công và khối lượng",
+    hero_sub="Khảo sát, vẽ 2D, dựng mô hình 3D, thiết kế kết cấu bê tông cốt thép "
+             "và bóc tách khối lượng (BOQ) trong một bộ phần mềm",
+    start="Dự án mới  →", new="MỚI", open="Mở tệp…", drop="Có thể kéo thả tệp vào cửa sổ này",
+    link_title="Một mô hình, mọi đầu ra",
+    link_sub="Bản vẽ 2D, mô hình 3D và bảng khối lượng đều từ cùng một dữ liệu",
+    recent="Tệp gần đây", no_recent="Chưa có tệp — chọn một thẻ ở trên hoặc «Mở tệp…»",
+    nav=["Trang chủ", "Vẽ 2D", "Mô hình 3D", "Thiết kế kết cấu BTCT", "Thiết kế đường",
+         "Bóc khối lượng / BOQ", "Mở tệp", "Thống kê người dùng"],
+    cards=[("Vẽ 2D", "Mặt bằng, mặt đứng, mặt cắt, khảo sát, địa hình, đường đồng mức, đào và đắp"),
+           ("Mô hình 3D", "Dựng hình kéo-đẩy, thiết kế nhà, mái tiêu chuẩn, đo đạc và phối cảnh"),
+           ("Thiết kế kết cấu BTCT", "Lưới trục, móng, cọc, cổ móng, cột, dầm, sàn đến khung mái, "
+                                     "kèm cốt thép và khối lượng"),
+           ("Thiết kế đường", "Tuyến, trắc dọc, trắc ngang, đào đắp, kết cấu áo đường và bản vẽ tiêu chuẩn")],
+    dev="Nhà phát triển", dev_role="Kỹ sư khảo sát", stats="Thống kê người dùng",
+    contact="Liên hệ nhà phát triển", line="Quét để kết bạn LINE", free="Sử dụng miễn phí, không thu phí bản quyền",
+    support="Ủng hộ nhà phát triển:", copy="Sao chép số tài khoản", copied="Đã sao chép ✓",
+    thanks="Cảm ơn bạn đã sử dụng và ủng hộ", update="↻ Làm mới",
+    missing="Không tìm thấy chương trình trong thư mục cài đặt — hãy cài lại WANICNSURVEY",
+    cannot="WANICNSURVEY chưa mở được loại tệp này", open_title="Mở tệp")
+TEXT["id"] = dict(
+    suite="2027 · Paket Survei · Gambar · Desain", ready="Siap · versi {v}", theme="Tema",
+    hero="Dari patok survei ke gambar konstruksi dan volume pekerjaan",
+    hero_sub="Survei, gambar 2D, pemodelan 3D, desain struktur beton bertulang beserta tulangannya "
+             "dan perhitungan volume (BOQ) dalam satu paket",
+    start="Proyek baru  →", new="BARU", open="Buka berkas…", drop="Berkas dapat diseret ke jendela ini",
+    link_title="Satu model, semua keluaran",
+    link_sub="Gambar 2D, model 3D, dan daftar volume berasal dari data yang sama",
+    recent="Berkas terakhir", no_recent="Belum ada berkas — pilih kartu di atas atau «Buka berkas…»",
+    nav=["Beranda", "Gambar 2D", "Model 3D", "Desain struktur beton", "Desain jalan",
+         "Volume / BOQ", "Buka berkas", "Statistik pengguna"],
+    cards=[("Gambar 2D", "Denah, tampak, potongan, survei, topografi, kontur, galian dan timbunan"),
+           ("Model 3D", "Pemodelan tarik-dorong, desain bangunan, atap standar, pengukuran dan perspektif"),
+           ("Desain struktur beton", "Grid, fondasi, tiang pancang, pedestal, kolom, balok dan pelat sampai "
+                                     "rangka atap, dengan tulangan dan volume"),
+           ("Desain jalan", "Trase, potongan memanjang dan melintang, galian-timbunan, lapis perkerasan, "
+                            "gambar standar")],
+    dev="Pengembang", dev_role="Insinyur survei", stats="Statistik pengguna",
+    contact="Hubungi pengembang", line="Pindai untuk tambah teman LINE", free="Gratis, tanpa biaya lisensi",
+    support="Dukung pengembang:", copy="Salin nomor rekening", copied="Tersalin ✓",
+    thanks="Terima kasih telah menggunakan dan mendukung", update="↻ Perbarui",
+    missing="Program tidak ada di folder instalasi — pasang ulang WANICNSURVEY",
+    cannot="WANICNSURVEY belum dapat membuka berkas jenis ini", open_title="Buka berkas")
+TEXT["zh-CN"] = dict(
+    suite="2027 · 测量 · 绘图 · 设计 软件套件", ready="就绪 · 版本 {v}", theme="主题",
+    hero="从测量桩点到施工图与工程量",
+    hero_sub="测量、二维绘图、三维建模、钢筋混凝土结构设计（含配筋）及工程量计算（BOQ），一套软件全部完成",
+    start="新建项目  →", new="新", open="打开文件…", drop="可将文件拖放到此窗口",
+    link_title="同一模型，全部成果", link_sub="二维图纸、三维模型与工程量清单来自同一份数据",
+    recent="最近文件", no_recent="暂无文件 — 点击上方卡片或「打开文件…」",
+    nav=["主页", "二维绘图", "三维模型", "钢筋混凝土结构设计", "道路设计", "工程量 / BOQ", "打开文件", "用户统计"],
+    cards=[("二维绘图", "平面图、立面图、剖面图、测量、地形、等高线与挖填方"),
+           ("三维模型", "推拉建模、建筑设计、标准屋顶、测距与效果图"),
+           ("钢筋混凝土结构设计", "轴网、基础、桩、短柱、柱、梁、板直至屋架，含配筋与工程量"),
+           ("道路设计", "路线、纵断面与横断面、挖填方、路面结构层与标准图")],
+    dev="开发者", dev_role="测量工程师", stats="用户统计",
+    contact="联系开发者", line="扫码添加 LINE 好友", free="免费使用，无需授权费",
+    support="支持开发者：", copy="复制账号", copied="已复制 ✓", thanks="感谢您的使用与支持", update="↻ 刷新",
+    missing="安装文件夹中找不到程序 — 请重新安装 WANICNSURVEY",
+    cannot="WANICNSURVEY 暂时无法打开此类文件", open_title="打开文件")
+TEXT["zh-TW"] = dict(
+    suite="2027 · 測量 · 繪圖 · 設計 軟體套件", ready="就緒 · 版本 {v}", theme="主題",
+    hero="從測量樁點到施工圖與工程數量",
+    hero_sub="測量、二維繪圖、三維建模、鋼筋混凝土結構設計（含配筋）及數量計算（BOQ），一套軟體全部完成",
+    start="新增專案  →", new="新", open="開啟檔案…", drop="可將檔案拖放到此視窗",
+    link_title="同一模型，所有成果", link_sub="二維圖說、三維模型與數量清單來自同一份資料",
+    recent="最近的檔案", no_recent="尚無檔案 — 點選上方卡片或「開啟檔案…」",
+    nav=["首頁", "二維繪圖", "三維模型", "鋼筋混凝土結構設計", "道路設計", "數量計算 / BOQ", "開啟檔案", "使用者統計"],
+    cards=[("二維繪圖", "平面圖、立面圖、剖面圖、測量、地形、等高線與挖填方"),
+           ("三維模型", "推拉建模、建築設計、標準屋頂、量測與透視圖"),
+           ("鋼筋混凝土結構設計", "軸線、基礎、基樁、短柱、柱、梁、版直至屋架，含配筋與數量"),
+           ("道路設計", "路線、縱斷面與橫斷面、挖填方、路面結構層與標準圖")],
+    dev="開發者", dev_role="測量工程師", stats="使用者統計",
+    contact="聯絡開發者", line="掃描加入 LINE 好友", free="免費使用，無需授權費",
+    support="支持開發者：", copy="複製帳號", copied="已複製 ✓", thanks="感謝您的使用與支持", update="↻ 重新整理",
+    missing="安裝資料夾中找不到程式 — 請重新安裝 WANICNSURVEY",
+    cannot="WANICNSURVEY 目前無法開啟此類檔案", open_title="開啟檔案")
+#: six more (owner's list): Spanish, Russian, American English, Japanese, Singapore, Malaysia
+TEXT["es"] = dict(
+    suite="2027 · Suite de Topografía · Dibujo · Diseño", ready="Listo · versión {v}", theme="Tema",
+    hero="De las estacas topográficas a los planos de obra y las cantidades",
+    hero_sub="Topografía, dibujo 2D, modelado 3D, diseño de estructuras de hormigón armado con su armadura "
+             "y cómputo de cantidades (BOQ) en una sola suite",
+    start="Nuevo proyecto  →", new="NUEVO", open="Abrir archivo…", drop="Puede arrastrar archivos a esta ventana",
+    link_title="Un modelo, todos los resultados",
+    link_sub="Los planos 2D, el modelo 3D y el presupuesto de cantidades salen de los mismos datos",
+    recent="Archivos recientes", no_recent="Aún no hay archivos — elija una tarjeta o «Abrir archivo…»",
+    nav=["Inicio", "Dibujo 2D", "Modelo 3D", "Diseño estructural HA", "Diseño de carreteras",
+         "Cómputos / BOQ", "Abrir archivo", "Estadísticas de usuarios"],
+    cards=[("Dibujo 2D", "Plantas, alzados, cortes, topografía, terreno, curvas de nivel, corte y relleno"),
+           ("Modelo 3D", "Modelado empujar/tirar, diseño de edificios, cubiertas tipo, medición y renders"),
+           ("Diseño estructural HA", "Ejes, zapatas, pilotes, pedestales, columnas, vigas y losas hasta la "
+                                     "cubierta, con armadura y cantidades"),
+           ("Diseño de carreteras", "Trazado, perfiles longitudinales y transversales, corte y relleno, "
+                                    "capas de pavimento, planos tipo")],
+    dev="Desarrollador", dev_role="Ingeniero topógrafo", stats="Estadísticas de usuarios",
+    contact="Contactar al desarrollador", line="Escanee para agregar en LINE", free="Uso gratuito, sin licencia",
+    support="Para apoyar al desarrollador:", copy="Copiar número de cuenta", copied="Copiado ✓",
+    thanks="Gracias por usarlo y apoyarlo", update="↻ Actualizar",
+    missing="El programa no está en la carpeta de instalación — reinstale WANICNSURVEY",
+    cannot="WANICNSURVEY aún no puede abrir este tipo de archivo", open_title="Abrir archivo")
+TEXT["ru"] = dict(
+    suite="2027 · Геодезия · Черчение · Проектирование", ready="Готово · версия {v}", theme="Тема",
+    hero="От геодезических пунктов до рабочих чертежей и объёмов работ",
+    hero_sub="Геодезия, 2D-черчение, 3D-моделирование, расчёт железобетонных конструкций с армированием "
+             "и подсчёт объёмов (BOQ) в одном пакете",
+    start="Новый проект  →", new="НОВОЕ", open="Открыть файл…", drop="Файлы можно перетащить в это окно",
+    link_title="Одна модель — все результаты",
+    link_sub="2D-чертежи, 3D-модель и ведомость объёмов строятся из одних и тех же данных",
+    recent="Последние файлы", no_recent="Файлов пока нет — выберите карточку или «Открыть файл…»",
+    nav=["Главная", "2D-черчение", "3D-модель", "Расчёт ЖБ конструкций", "Проектирование дорог",
+         "Объёмы / BOQ", "Открыть файл", "Статистика пользователей"],
+    cards=[("2D-черчение", "Планы, фасады, разрезы, съёмка, рельеф, горизонтали, выемки и насыпи"),
+           ("3D-модель", "Моделирование вытягиванием, проект здания, типовые кровли, измерения и визуализация"),
+           ("Расчёт ЖБ конструкций", "Оси, фундаменты, сваи, подколонники, колонны, балки и плиты до "
+                                     "стропил, с армированием и объёмами"),
+           ("Проектирование дорог", "Трасса, продольный и поперечные профили, выемки и насыпи, "
+                                    "дорожная одежда, типовые чертежи")],
+    dev="Разработчик", dev_role="Инженер-геодезист", stats="Статистика пользователей",
+    contact="Связаться с разработчиком", line="Сканируйте, чтобы добавить в LINE",
+    free="Бесплатно, без лицензионных платежей", support="Поддержать разработчика:",
+    copy="Скопировать номер счёта", copied="Скопировано ✓", thanks="Спасибо за использование и поддержку",
+    update="↻ Обновить", missing="Программа не найдена в папке установки — переустановите WANICNSURVEY",
+    cannot="WANICNSURVEY пока не открывает файлы этого типа", open_title="Открыть файл")
+TEXT["en-US"] = dict(TEXT["en"], suite="2027 · Survey · Drafting · Design Suite",
+                     free="Free to use, no license fee", update="↻ Refresh numbers",
+                     bank="Krungsri Bank (Bank of Ayudhya), Lotus Thalang branch, Phuket, Thailand")
+TEXT["ja"] = dict(
+    suite="2027 · 測量・作図・設計ソフトウェア", ready="準備完了 · バージョン {v}", theme="テーマ",
+    hero="測量杭から施工図・数量まで",
+    hero_sub="測量、2D作図、3Dモデリング、鉄筋コンクリート構造設計（配筋含む）、数量拾い（BOQ）を一つのソフトで",
+    start="新規プロジェクト  →", new="新規", open="ファイルを開く…", drop="このウィンドウにファイルをドロップできます",
+    link_title="一つのモデルから全ての成果を", link_sub="2D図面・3Dモデル・数量表は同じデータから作られます",
+    recent="最近のファイル", no_recent="ファイルはまだありません — 上のカードか「ファイルを開く…」を選択",
+    nav=["ホーム", "2D作図", "3Dモデル", "RC構造設計", "道路設計", "数量拾い / BOQ", "ファイルを開く", "利用者統計"],
+    cards=[("2D作図", "平面図・立面図・断面図・測量・地形・等高線・切土盛土"),
+           ("3Dモデル", "プッシュ/プル造形、建物設計、標準屋根、計測、パース"),
+           ("RC構造設計", "通り芯・基礎・杭・基礎柱・柱・梁・スラブから小屋組まで、配筋と数量付き"),
+           ("道路設計", "線形、縦断・横断図、切土盛土、舗装構成、標準図")],
+    dev="開発者", dev_role="測量技師", stats="利用者統計",
+    contact="開発者に連絡", line="LINEで友だち追加", free="無料で利用可能、ライセンス料なし",
+    support="開発者を支援：", copy="口座番号をコピー", copied="コピーしました ✓",
+    thanks="ご利用とご支援に感謝します", update="↻ 更新",
+    missing="インストールフォルダにプログラムがありません — WANICNSURVEY を再インストールしてください",
+    cannot="WANICNSURVEY はこの種類のファイルをまだ開けません", open_title="ファイルを開く")
+TEXT["en-SG"] = dict(TEXT["en"], suite="2027 · Survey · Drafting · Design suite (Singapore)",
+                     hero_sub="Survey, 2D drafting, 3D modelling, reinforced-concrete design with rebar and "
+                              "quantity take-off (BQ) in one suite",
+                     nav=["Home", "2D drafting", "3D model", "RC structure design", "Road design",
+                          "Take-off / BQ", "Open file", "User statistics"])
+TEXT["ms"] = dict(
+    suite="2027 · Suite Ukur · Lukisan · Reka Bentuk", ready="Sedia · versi {v}", theme="Tema",
+    hero="Dari tanda ukur ke lukisan pembinaan dan kuantiti kerja",
+    hero_sub="Ukur, lukisan 2D, model 3D, reka bentuk struktur konkrit bertetulang berserta tetulang "
+             "dan pengiraan kuantiti (BQ) dalam satu suite",
+    start="Projek baharu  →", new="BAHARU", open="Buka fail…", drop="Fail boleh diseret ke tetingkap ini",
+    link_title="Satu model, semua hasil",
+    link_sub="Lukisan 2D, model 3D dan senarai kuantiti datang daripada data yang sama",
+    recent="Fail terkini", no_recent="Belum ada fail — pilih kad di atas atau «Buka fail…»",
+    nav=["Utama", "Lukisan 2D", "Model 3D", "Reka bentuk struktur konkrit", "Reka bentuk jalan",
+         "Kuantiti / BQ", "Buka fail", "Statistik pengguna"],
+    cards=[("Lukisan 2D", "Pelan, pandangan, keratan, ukur, topografi, kontur, potong dan tambak"),
+           ("Model 3D", "Pemodelan tolak-tarik, reka bentuk bangunan, bumbung piawai, ukuran dan perspektif"),
+           ("Reka bentuk struktur konkrit", "Grid, asas, cerucuk, tiang pendek, tiang, rasuk dan papak hingga "
+                                            "kekuda bumbung, dengan tetulang dan kuantiti"),
+           ("Reka bentuk jalan", "Jajaran, keratan memanjang dan melintang, potong dan tambak, lapisan "
+                                 "turapan, lukisan piawai")],
+    dev="Pembangun", dev_role="Jurutera ukur", stats="Statistik pengguna",
+    contact="Hubungi pembangun", line="Imbas untuk tambah rakan LINE", free="Percuma, tiada yuran lesen",
+    support="Sokong pembangun:", copy="Salin nombor akaun", copied="Disalin ✓",
+    thanks="Terima kasih kerana menggunakan dan menyokong", update="↻ Muat semula",
+    missing="Program tiada dalam folder pemasangan — pasang semula WANICNSURVEY",
+    cannot="WANICNSURVEY belum boleh membuka jenis fail ini", open_title="Buka fail")
+for _code, _t in TEXT.items():                   # every word: English where a language has none
+    for _k, _v in TEXT["en"].items():
+        _t.setdefault(_k, _v)
+
+THEME_NAMES = {"blueprint": {"lo": "ບລູພຣິ້ນ", "zh-CN": "蓝图", "zh-TW": "藍圖"},
+               "light": {"lo": "ສະຫວ່າງ", "vi": "Sáng", "id": "Terang", "zh-CN": "浅色", "zh-TW": "淺色",
+                         "es": "Claro", "ru": "Светлая", "ja": "ライト", "ms": "Cerah"},
+               "dark": {"lo": "ມືດ", "vi": "Tối", "id": "Gelap", "zh-CN": "深色", "zh-TW": "深色",
+                        "es": "Oscuro", "ru": "Тёмная", "ja": "ダーク", "ms": "Gelap"}}
+
+#: the language menu (ฉ1): code → its own name
+LANGUAGES = [("th", "ไทย"), ("en", "English"), ("lo", "ລາວ"), ("vi", "Tiếng Việt"),
+             ("id", "Bahasa Indonesia"), ("zh-CN", "简体中文"), ("zh-TW", "繁體中文（台灣）"),
+             ("es", "Español"), ("ru", "Русский"), ("en-US", "English (US)"), ("ja", "日本語"),
+             ("en-SG", "English (Singapore)"), ("ms", "Bahasa Melayu")]
+
 #: The cards: (tag, program, 3D panel to open, icon path (24×24 stroke), files)
 CARDS = [("2D", "cad", "", "M3 21V3h18v18H3zM3 9h18M9 21V9", "DWG · DXF"),
          ("3D", "3d", "", "M12 2l9 5v10l-9 5-9-5V7l9-5zM12 12l9-5M12 12v10M12 12L3 7", "IGZ · SKP · OBJ"),
@@ -314,6 +529,11 @@ class StartWindow(QWidget):
             QPushButton#pill:hover {{ border-color: {c['accent']}; }}
             QPushButton#pill[on="true"] {{ background: {c['accent']}; color: {c['accent_ink']};
                 border-color: {c['accent']}; font-weight: 700; }}
+            QComboBox#langBox {{ background: {c['accent']}; color: {c['accent_ink']}; border: 0;
+                border-radius: 18px; padding: 0 14px; min-height: 36px; font-weight: 700; }}
+            QComboBox#langBox::drop-down {{ border: 0; width: 18px; }}
+            QComboBox#langBox QAbstractItemView {{ background: {c['card']}; color: {c['text']};
+                selection-background-color: {c['accent']}; selection-color: {c['accent_ink']}; }}
             QFrame#card {{ background: {c['card']}; border: 1px solid {c['border']}; border-radius: 16px; }}
             QFrame#card[hot="true"] {{ border: 2px solid {c['accent']}; }}
             QPushButton#go {{ background: {c['chip']}; color: {c['text']}; border: 0; border-radius: 10px;
@@ -410,12 +630,28 @@ class StartWindow(QWidget):
         ready = QLabel(t["ready"].format(v=_version()))
         ready.setStyleSheet(f"color: {c['muted']};")
         row.addWidget(ready)
+        try:                                              # อายุการใช้งาน: «ใช้ได้ถึง … · เหลือ … วัน»
+            import wanic_license
+            text, color = wanic_license.badge_text(wanic_license.License())
+            badge = QLabel(text)
+            badge.setObjectName("licenseBadge")
+            badge.setStyleSheet(f"background: {color}; color: white; font-weight: bold;"
+                                " border-radius: 14px; padding: 0 14px;")
+            badge.setFixedHeight(30)
+            row.addSpacing(12)
+            row.addWidget(badge, 0, Qt.AlignVCenter)
+        except Exception:                                 # noqa: BLE001 — never block the start screen
+            pass
         row.addStretch(1)
         lab = QLabel(t["theme"])
         lab.setStyleSheet(f"color: {c['muted']};")
         row.addWidget(lab)
         for key, th in THEMES.items():
-            b = QPushButton(th[self.lang])
+            name = th.get(self.lang) or THEME_NAMES.get(key, {}).get(self.lang) or th["en"]
+            # ฉ1: the chosen theme by name, the others by their colour (the name on hover) —
+            # the bar fits the window in every language
+            b = QPushButton(name if key == self.theme else "")
+            b.setToolTip(name)
             b.setObjectName("pill")
             b.setProperty("on", key == self.theme)
             b.setCursor(Qt.PointingHandCursor)
@@ -423,14 +659,20 @@ class StartWindow(QWidget):
             b.clicked.connect(lambda _=False, k=key: self.set_theme(k))
             row.addWidget(b)
         row.addSpacing(10)
-        for code, label in (("th", "ไทย"), ("en", "EN")):
-            b = QPushButton(label)
-            b.setObjectName("pill")
-            b.setProperty("on", code == self.lang)
-            b.setMinimumWidth(58)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, k=code: self.set_lang(k))
-            row.addWidget(b)
+        # ฉ1: seven languages — a menu, not a row of buttons
+        from PySide6.QtWidgets import QComboBox
+        self.lang_box = QComboBox()
+        self.lang_box.setObjectName("langBox")
+        for code, label in LANGUAGES:
+            self.lang_box.addItem("🌐 " + label, code)
+        self.lang_box.setCurrentIndex(max(self.lang_box.findData(self.lang), 0))
+        self.lang_box.setCursor(Qt.PointingHandCursor)
+        self.lang_box.setFixedWidth(132)                   # the window keeps its width; the list is wider
+        self.lang_box.view().setMinimumWidth(210)
+        self.lang_box.setToolTip("ภาษา · Language · ພາສາ · Ngôn ngữ · Bahasa · 语言 · 語言")
+        self.lang_box.currentIndexChanged.connect(
+            lambda _i: self.set_lang(self.lang_box.currentData()))
+        row.addWidget(self.lang_box)
         return bar
 
     @staticmethod
@@ -621,7 +863,7 @@ class StartWindow(QWidget):
         if self.stats_label is None:
             return
         html = self._stats_html
-        if self.lang == "en":
+        if self.lang != "th":                     # the numbers' words in English for the others
             for th, en in STATS_EN:
                 html = html.replace(th, en)
         try:
@@ -680,6 +922,24 @@ class StartWindow(QWidget):
             self.settings.setValue("usage/cache", json.dumps(self._cached))
         self._stats_html = self._ST.text(info, self._cached, _version())
         self._show_stats_text()
+        self._offer_update(info.get("downloads") or {})
+
+    def _offer_update(self, d: dict) -> None:
+        """มีเวอร์ชันใหม่: the window once per start (like ReadWanicn2027)."""
+        if getattr(self, "_update_shown", False):
+            return
+        import update_dialog as UD
+        if not UD.should_show(d, _version(), self.settings):
+            return
+        self._update_shown = True
+        try:
+            import wanic_license
+            lic = wanic_license.License()
+        except Exception:                        # noqa: BLE001 -- the dialog still tells the rule
+            lic = None
+        self.update_dialog = UD.UpdateDialog(d, _version(), lic, asset("wanicnsurvey-128.png"),
+                                             self.settings, self)
+        self.update_dialog.open()
 
     def _show_stats(self) -> None:
         self._fetch_stats(False)
@@ -722,11 +982,8 @@ class StartWindow(QWidget):
         contact.setFont(thai_script_font(17))
         row.addWidget(contact, 1)
         col.addLayout(row)
-        free = QLabel(t["free"])
-        free.setAlignment(Qt.AlignCenter)
-        free.setWordWrap(True)
-        free.setStyleSheet("font-size: 15px; font-weight: 700; color: #E2702A;")
-        col.addWidget(free)
+        # «โปรแกรมใช้ได้ฟรี ไม่มีค่าลิขสิทธิ์» left out from this version on (owner 20 Dec: the program locks a
+        # month after it is installed — the developer gives the password)
         info = QLabel(
             f"<div style='font-size:13px; line-height:140%'>{t['support']}<br><b>{t['bank']}</b><br>"
             f"{t['acc_name']}<br>{t['acc_no']} <b style='font-size:16px'>{ACCOUNT_NO}</b><br>"
@@ -750,7 +1007,94 @@ class StartWindow(QWidget):
         thanks.setAlignment(Qt.AlignCenter)
         thanks.setStyleSheet(f"font-size: 12px; color: {c['muted']};")
         col.addWidget(thanks)
+        user = self._user_box()
+        if user is not None:
+            col.addSpacing(6)
+            col.addWidget(user)
         col.addStretch(1)
+        return box
+
+    def _user_box(self):
+        """ผู้ใช้งานเครื่องนี้ (owner, 8 Dec «ให้โชว์ … ว่าใครเป็นผู้ใช้ ให้มีช่องผู้ใช้กับพาสเวอร์ และจำด้วย»):
+        who is signed in on this computer, its หมายเลขเครื่อง, the e-mail and password boxes and «จำ»."""
+        try:
+            import wanic_license as WL
+            lic = WL.License()
+        except Exception:                                 # noqa: BLE001 — never block the start screen
+            return None
+        from PySide6.QtWidgets import QCheckBox, QLineEdit
+        c = self.c
+        box = QFrame()
+        box.setObjectName("userBox")
+        box.setStyleSheet("QFrame#userBox { background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; }"
+                          "QFrame#userBox QLabel { background: transparent; color: #0F2A44; }"
+                          "QFrame#userBox QLineEdit { background: white; color: #0F2A44; border: 1px solid #C9CED6;"
+                          " border-radius: 5px; padding: 3px 6px; font-size: 13px; }"
+                          "QFrame#userBox QCheckBox { background: transparent; color: #0F2A44; font-size: 13px; }"
+                          "QFrame#userBox QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #64748B;"
+                          " border-radius: 3px; background: white; }"
+                          "QFrame#userBox QCheckBox::indicator:checked { background: #1D4ED8; border-color: #1D4ED8; }")
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(4)
+        who = QLabel()
+        who.setAlignment(Qt.AlignCenter)
+        who.setWordWrap(True)
+        who.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lay.addWidget(who)
+        email = QLineEdit(lic.user)
+        email.setPlaceholderText("ผู้ใช้ (อีเมล)")
+        lay.addWidget(email)
+        pw = QLineEdit(lic.saved_password)
+        pw.setEchoMode(QLineEdit.Password)
+        pw.setPlaceholderText("รหัสผ่าน (จากผู้พัฒนา)")
+        lay.addWidget(pw)
+        row = QHBoxLayout()
+        keep = QCheckBox("จำ")
+        keep.setChecked(lic.remember or not lic.user)
+        row.addWidget(keep)
+        row.addStretch(1)
+        go = QPushButton("ลงชื่อใช้งาน")
+        go.setCursor(Qt.PointingHandCursor)
+        go.setStyleSheet(f"QPushButton {{ background: {BRASS}; color: white; border: none; border-radius: 6px;"
+                         " padding: 0 10px; min-height: 28px; font-size: 13px; }")
+        row.addWidget(go)
+        lay.addLayout(row)
+        note = QLabel()
+        note.setWordWrap(True)
+        note.setAlignment(Qt.AlignCenter)
+        note.setStyleSheet("font-size: 11px;")
+        lay.addWidget(note)
+
+        def show(msg: str = "", bad: bool = False) -> None:
+            mark = "✓ " if lic.signed_in else ""
+            who.setText(f"<b style='font-size:14px; color:{'#15803D' if lic.signed_in else '#B45309'}'>"
+                        f"{mark}{WL.user_text(lic)}</b><br>"
+                        f"<span style='font-size:12px'>หมายเลขเครื่อง <b>{lic.machine}</b></span>")
+            n = lic.request_n
+            note.setText(msg or "แจ้งอีเมลและหมายเลขเครื่องแก่ผู้พัฒนา เพื่อขอรหัสผ่าน "
+                                + (f"(ต่ออายุครั้งที่ {n})" if n else "(ลงทะเบียน ครั้งที่ 0)")
+                                + " — ใช้ได้กับเครื่องนี้เครื่องเดียว")
+            note.setStyleSheet(f"font-size: 11px; color: {'#DC2626' if bad else c['muted']};")
+
+        def sign() -> None:
+            res = lic.sign_in(email.text(), pw.text(), keep.isChecked())
+            if res == "renewed":
+                show(f"ต่ออายุแล้ว ใช้ได้ถึง {WL.thai_date(lic.until)}")
+                from PySide6.QtCore import QTimer
+                QTimer.singleShot(1500, self.build)       # the badge on the top bar shows the new year
+            elif res == "signed":
+                show(f"ลงทะเบียนผู้ใช้บนเครื่องนี้แล้ว · ใช้ได้ถึง {WL.thai_date(lic.until)}")
+            else:
+                show(WL.SIGN_IN_ERRORS[res], True)
+
+        def keep_changed(on) -> None:
+            if not on and lic.remember:
+                lic.forget()
+        go.clicked.connect(sign)
+        pw.returnPressed.connect(sign)
+        keep.toggled.connect(keep_changed)
+        show()
         return box
 
     # -- settings -----------------------------------------------------------------
@@ -786,6 +1130,7 @@ class StartWindow(QWidget):
 
     def launch(self, which: str, files=(), panel: str = "") -> None:
         os.environ["WANIC_LANG"] = self.lang
+        os.environ["WANIC_THEME"] = self.theme          # the programs open in the start screen's theme
         if panel:
             os.environ["WANIC_START_PANEL"] = panel
         else:
@@ -831,6 +1176,9 @@ def main() -> int:
     app.setFont(font)
     import wanic_login
     if not wanic_login.require():
+        return 0
+    import wanic_license                                  # อายุการใช้งาน 1 ปี (ติดตั้งทับไม่นับใหม่)
+    if not wanic_license.require():
         return 0
     files = [Path(a) for a in sys.argv[1:] if not a.startswith("-")]
     if files:

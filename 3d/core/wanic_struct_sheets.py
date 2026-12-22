@@ -22,6 +22,12 @@ import math
 
 from core import wanic_drawings as D
 
+
+def _sp(s):
+    """A spacing as the calc book writes it (wanic_rc.spacing)."""
+    from core import wanic_rc
+    return wanic_rc.spacing(s)
+
 SECTION_K = 1000.0 / 25          # the sections at 1:25
 
 
@@ -59,6 +65,28 @@ def beam_lines(E) -> list:
                 out.append({"level": lvl, "dir": d, "at": at, "spans": run, "z": run[0][3]})
                 run = [s]
         out.append({"level": lvl, "dir": d, "at": at, "spans": run, "z": run[0][3]})
+    # columns on the drawing's grid (settings.column_grid): one span across a joint with no column that this
+    # line carries (as the calc book's continuous beam); each support says what holds it — a column, or the
+    # beam this one rests on (คานซอย)
+    carry = {(int(lv), round(p[0], 3), round(p[1], 3)): (ax, round(c, 3))
+             for (lv, p), (ax, c) in (E.get("carry") or {}).items()}
+    cols = {(round(c["x"], 3), round(c["y"], 3)) for c in E["columns"]} | \
+        {(round(c["x"], 3), round(c["y"], 3)) for c in E.get("stumps") or []}
+    for ln in out:
+        def pt(v, ln=ln):
+            return (round(v, 3), round(ln["at"], 3)) if ln["dir"] == "x" else (round(ln["at"], 3), round(v, 3))
+        if carry:
+            merged = [ln["spans"][0]]
+            for sp in ln["spans"][1:]:
+                a0, b0, m0, z0 = merged[-1]
+                p = pt(b0)
+                if sp[2] == m0 and p not in cols and carry.get((int(ln["level"]),) + p) == (ln["dir"], round(ln["at"], 3)):
+                    merged[-1] = (a0, sp[1], m0, z0)
+                else:
+                    merged.append(sp)
+            ln["spans"] = merged
+        pts = [ln["spans"][0][0]] + [s_[1] for s_ in ln["spans"]]
+        ln["supports"] = ["col" if (not carry or pt(v) in cols) else "beam" for v in pts]
     return out
 
 
@@ -95,7 +123,8 @@ def section_bars(sh, x, y, b, h, top_n, bot_n, k=SECTION_K, cov=0.035):
     sh.rect(x, y, x + w, y + hh, "struct", 0.35)
     c = cov * k
     sh.rect(x + c * 0.7, y + c * 0.7, x + w - c * 0.7, y + hh - c * 0.7, "rebar", 0.18)
-    for n, yy in ((top_n, y + hh - c), (bot_n, y + c)):
+    D.stirrup_hooks(sh, x + w - c * 0.7, y + hh - c * 0.7, k, "rebar", 0.18)
+    for n, yy in ((max(int(top_n), 2), y + hh - c), (max(int(bot_n), 2), y + c)):
         n = max(int(n), 0)
         for i in range(n):
             bx = x + c + (w - 2 * c) * (i / (n - 1) if n > 1 else 0.5)
@@ -126,14 +155,21 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
             sh.circle((px, ytopbeam + 15.5), 2.6, "grid", 0.25)
             sh.text((px, ytopbeam + 14.6), names[i], 2.2, "center", "grid")
         cb = 0.2 * k
+        if (ln.get("supports") or ["col"] * len(pts))[i] == "beam":
+            # on the beam that carries it (คานซอย): that beam's section, dashed, no column under it
+            sh.rect(px - cb / 2, yb - 0.5, px + cb / 2, ytopbeam, "struct", 0.25, True)
+            sh.text((px, yb - 9.0), "วางบนคาน", 1.5, "center", "struct")
+            continue
         sh.rect(px - cb / 2, yb - 5, px + cb / 2, yb, "struct", 0.3)
         sh.rect(px - cb / 2, ytopbeam, px + cb / 2, ytopbeam + 4, "struct", 0.3, True)
     for (a, b_, m, _z) in spans:
         pa, pb = x + (a - s0) * k, x + (b_ - s0) * k
+        n0 = len(sh.items)
         sh.line((pa, ytopbeam + 9), (pb, ytopbeam + 9), "dim", 0.13)
         for t in (pa, pb):
             sh.line((t - 0.7, ytopbeam + 8.3), (t + 0.7, ytopbeam + 9.7), "dim", 0.25)
-        sh.text(((pa + pb) / 2, ytopbeam + 9.7), f"{b_ - a:.2f}", 2.0, "center", "dim")
+        sh.text(((pa + pb) / 2, ytopbeam + 9.7), D.mm(b_ - a), 2.0, "center", "dim")
+        D.record_dim(sh, n0, (pa, ytopbeam + 9), (pb, ytopbeam + 9), ((pa + pb) / 2, ytopbeam + 9.7), D.mm(b_ - a))
         sh.rect((pa + pb) / 2 - 5, ytopbeam + 3, (pa + pb) / 2 + 5, ytopbeam + 7, "struct", 0.25)
         sh.text(((pa + pb) / 2, ytopbeam + 3.9), m, 2.2, "center", "struct", True)
     # the beam and its bars
@@ -142,68 +178,85 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
     ytb, ybb = ytopbeam - cv, yb + cv
     sh.line((x - 1.5, ytb), (x + total * k + 1.5, ytb), "rebar", 0.45)          # top corner bars, through
     sh.line((x - 1.5, ybb), (x + total * k + 1.5, ybb), "rebar", 0.45)          # bottom corner bars, through
-    for xe in (x - 1.5, x + total * k + 1.5):                                     # end hooks down / up
-        sh.line((xe, ytb), (xe, ytb - min(4.0, hmax * k * 0.5)), "rebar", 0.45)
-        sh.line((xe, ybb), (xe, ybb + min(4.0, hmax * k * 0.5)), "rebar", 0.45)
-    for i, p in enumerate(pts):                                                   # extra top bars at supports
-        left = spans[i - 1] if i > 0 else None
-        right = spans[i] if i < len(spans) else None
-        marks = [s[2] for s in (left, right) if s]
-        nt = max(_count(lib.get(m, {}).get("top"))[0] for m in marks)
-        if nt <= 2:
-            continue
-        la = (left[1] - left[0]) / 4 if left else 0.0
-        lb = (right[1] - right[0]) / 4 if right else 0.0
-        px = x + (p - s0) * k
-        sh.line((px - la * k, ytb - 1.0), (px + lb * k, ytb - 1.0), "rebar", 0.45)
-        sh.text((px + 0.1 * k + 1.5, ytopbeam + 1.2), f"{nt}-{_count(lib[marks[0]].get('top'))[1]}", 1.8, "left", "rebar")
-        if la:
-            sh.text((px - la * k / 2, ytb - 3.6), "L/4", 1.6, "center", "dim")
-        if lb:
-            sh.text((px + lb * k / 2, ytb - 3.6), "L/4", 1.6, "center", "dim")
+    # the outer ends (owner, 1 Dec «เหล็กเสริมในปลายคานต้องลงมาอีก»): the top bars turn down to the
+    # bottom bars, the bottom bars up 12 d — R.beam_end_leg, as the 3-D and the cutting list
+    from core import wanic_rc as R
+    ends_txt = []
+    for xe, (a_, b__, m_, _z_), sg in ((x - 1.5, spans[0], 1), (x + total * k + 1.5, spans[-1], -1)):
+        sp_ = lib.get(m_, {})
+        hh_ = float(sp_.get("h", 0.4))
+        tb_ = R.parse_bar(sp_.get("top") or "2-DB12") or R.parse_bar("2-DB12")
+        bb_ = R.parse_bar(sp_.get("bot") or "2-DB12") or R.parse_bar("2-DB12")
+        lt, lb = R.beam_end_leg(tb_, hh_), R.beam_end_leg(bb_, hh_, top=False)
+        sh.line((xe, ytb), (xe, max(ytb - lt * k, ybb + 0.4)), "rebar", 0.45)
+        sh.line((xe + sg * 0.9, ybb), (xe + sg * 0.9, min(ybb + lb * k, ytb - 0.4)), "rebar", 0.45)
+        ends_txt.append((lt, lb))
+    lt, lb = max(e_[0] for e_ in ends_txt), max(e_[1] for e_ in ends_txt)
+    sh.text((x0 + 75, ytop), f"ปลายคานริม: เหล็กบนงอลง {lt:.2f} ม. · เหล็กล่างงอขึ้น {lb:.2f} ม. (มยผ. 1103-52)",
+            2.0, "left", "rebar")
+    # the owner (25 พ.ย. 69): the drawing follows the calc book — it takes every top and
+    # bottom bar of the beam's settings at L, M and R, so every bar runs the whole span
     for (a, b_, m, _z) in spans:
         spec = lib.get(m, {})
         nb, bname = _count(spec.get("bot"))
         nt, tname = _count(spec.get("top"))
         pa, pb = x + (a - s0) * k, x + (b_ - s0) * k
         L = b_ - a
-        if nb > 2:                                                                # extra bottom bars, L/5 off
-            sh.line((pa + L / 5 * k, ybb + 1.0), (pb - L / 5 * k, ybb + 1.0), "rebar", 0.45)
-        sh.text(((pa + pb) / 2, yb - 3.2), f"{nb}-{bname}", 1.8, "center", "rebar")
-        sh.text(((pa + pb) / 2 + 12, ytopbeam + 1.0), f"{min(nt, 2) if nt else 0}-{tname} ตลอดแนว", 1.6, "left",
-                "rebar")
+        if nb > 2:                                                                # the inner bottom bars, through
+            sh.line((pa + 0.05 * k, ybb + 1.0), (pb - 0.05 * k, ybb + 1.0), "rebar", 0.45)
+        if nt > 2:                                                                # the inner top bars, through
+            sh.line((pa + 0.05 * k, ytb - 1.0), (pb - 0.05 * k, ytb - 1.0), "rebar", 0.45)
+        sh.text(((pa + pb) / 2, yb - 3.2), f"{nb}-{bname} ตลอดแนว", 1.8, "center", "rebar")
+        sh.text(((pa + pb) / 2 + 12, ytopbeam + 1.0), f"{nt}-{tname} ตลอดแนว", 1.6, "left", "rebar")
         _n, sname, _d, ss = D._bars(spec.get("stir"))
         if ss:
-            step = ss * k
-            every = max(1, int(math.ceil(2.6 / step)))
+            from core import wanic_rc as R
+            zone, es = R.end_stirrups(spec)
+            zone = min(zone, L / 3)
             t = pa + 0.05 * k
-            j = 0
+            last = -9.0
             while t < pb - 0.05 * k:
-                if j % every == 0:
+                if t - last >= 1.2:                                               # no closer than 1.2 mm on paper
                     sh.line((t, ybb + 0.3), (t, ytb - 0.3), "rebar", 0.13)
-                t += step
-                j += 1
-            sh.text(((pa + pb) / 2, yb - 6.0), f"ป.{sname}@{ss:.2f}", 1.6, "center", "rebar")
+                    last = t
+                near = (t - pa) < zone * k or (pb - t) < zone * k
+                t += (es if near else ss) * k
+            sh.text(((pa + pb) / 2, yb - 6.0),
+                    f"ป.{sname} ปลายคาน 2h @{R.spacing(es)} · กลางช่วง @{R.spacing(ss)}", 1.6, "center", "rebar")
     # sections at the start, the middle and the end of each span
+    # (owner 14 Dec, the ground-beam sheet circled — as the DPT standard set): each section is cut on the
+    # elevation (a numbered cut mark through the beam) and named under it «ตัด n-n», with its stirrups
     ys = yb - 13
     sec_h = 0
+    no = 0
+    from core import wanic_rc as R
     for (a, b_, m, _z) in spans:
         spec = lib.get(m, {})
         b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.4))
         nt, tname = _count(spec.get("top"))
         nb, bname = _count(spec.get("bot"))
+        _n, sname, _d, ss = D._bars(spec.get("stir"))
+        es = R.end_stirrups(spec)[1] if ss else 0.0
         pa, pb = x + (a - s0) * k, x + (b_ - s0) * k
         sk = min(SECTION_K, (pb - pa) / 3 / max(b + 0.25, 0.3))
-        for frac, tn, bn in ((0.12, nt, min(nb, 2)), (0.5, min(nt, 2), nb), (0.88, nt, min(nb, 2))):
+        for frac, tn, bn in ((0.12, nt, nb), (0.5, nt, nb), (0.88, nt, nb)):       # as the calc book's L, M, R
+            no += 1
             cx = pa + (pb - pa) * frac
+            for y_a, y_b in ((ytopbeam + 0.6, ytopbeam + 2.6), (yb - 0.3, yb - 1.2)):   # the cut mark
+                sh.line((cx, y_a), (cx, y_b), "cut", 0.5)
+            sh.text((cx + 0.7, ytopbeam + 0.9), str(no), 1.6, "left", "cut", True)
             sx = cx - b * sk / 2
             sy = ys - h * sk
             section_bars(sh, sx, sy, b, h, tn, bn, sk)
-            sh.text((cx, ys + 1.2), f"{tn}-{tname}", 1.5, "center", "rebar")
-            sh.text((cx, sy - 2.6), f"{bn}-{bname}", 1.5, "center", "rebar")
+            sh.text((cx, ys + 1.2), f"{max(tn, 2)}-{tname}", 1.6, "center", "rebar")
+            sh.text((cx, sy - 2.6), f"{max(bn, 2)}-{bname}", 1.6, "center", "rebar")
+            if ss:
+                sh.text((cx + b * sk / 2 + 0.8, sy + h * sk / 2 - 0.6),
+                        f"ป.{sname}@{R.spacing(ss if frac == 0.5 else es)}", 1.4, "left", "rebar")
+            sh.text((cx, sy - 5.4), f"ตัด {no}-{no}", 1.7, "center", "text", True)
             sec_h = max(sec_h, h * sk)
-        sh.text(((pa + pb) / 2, ys - sec_h - 6.0), f"{b * 100:.0f}×{h * 100:.0f} ซม.", 1.6, "center", "struct")
-    return ys - sec_h - 12
+        sh.text(((pa + pb) / 2, ys - sec_h - 8.6), f"{b * 100:.0f}×{h * 100:.0f} ซม.", 1.6, "center", "struct")
+    return ys - sec_h - 14
 
 
 def s_beam_details(sh, E, lines):
@@ -265,9 +318,8 @@ def s_footing_details(sh, E):
         sb = float(stump.get("b", 0.2))
         sh.rect(cx - sb * k / 2, top - l * k / 2 - sb * k / 2, cx + sb * k / 2, top - l * k / 2 + sb * k / 2,
                 "struct", 0.3)
-        sh.line((cx - w * k / 2, top + 3), (cx + w * k / 2, top + 3), "dim", 0.13)
-        sh.text((cx, top + 3.8), f"{w:.2f}", 2.0, "center", "dim")
-        sh.text((cx - w * k / 2 - 2, top - l * k / 2), f"{l:.2f}", 2.0, "center", "dim", angle=90)
+        D._dim_h(sh, cx - w * k / 2, cx + w * k / 2, top + 3, D.mm(w))
+        D._dim_v(sh, cx - w * k / 2 - 3, top - l * k, top, D.mm(l))
         piles = int(f.get("piles") or 0)
         if piles:
             pb = float(f.get("pile_b") or 0.18)
@@ -300,8 +352,8 @@ def s_footing_details(sh, E):
         sh.text((cx + w * k / 2 + 1, zb + 1), f"{nbar}-{bname} ทั้งสองทาง", 1.7, "left", "rebar")
         sh.text((cx + w * k / 2 + 1, fb - t * k - (lean + sand) * k - 0.5),
                 f"ทราย {sand:.2f} คอนกรีตหยาบ {lean:.2f}", 1.6)
-        sh.text((cx - w * k / 2 - 3, (gy + fb) / 2), f"{depth:.2f}", 1.8, "center", "dim", angle=90)
-        sh.text((cx - w * k / 2 - 3, fb - t * k / 2), f"{t:.2f}", 1.8, "center", "dim", angle=90)
+        D._dim_v(sh, cx - w * k / 2 - 3, fb, gy, D.mm(depth))
+        D._dim_v(sh, cx - w * k / 2 - 3, fb - t * k, fb, D.mm(t))
         sh.circle((cx, fb - t * k - (lean + sand) * k - 8), 3.0, "struct", 0.25)
         sh.text((cx, fb - t * k - (lean + sand) * k - 8.9), m, 2.2, "center", "struct", True)
         if piles:
@@ -326,13 +378,14 @@ def column_ranges(E) -> list:
     return out
 
 
-def column_section(sh, x, y, spec, mark, k=SECTION_K):
+def column_section(sh, x, y, spec, mark, k=SECTION_K, seismic=False):
     b, h = float(spec.get("b", 0.2)), float(spec.get("h", 0.2))
     n, name = _count(spec.get("main"))
     w, hh = b * k, h * k
     sh.rect(x, y, x + w, y + hh, "struct", 0.4)
     c = 0.035 * k
     sh.rect(x + c * 0.7, y + c * 0.7, x + w - c * 0.7, y + hh - c * 0.7, "rebar", 0.18)
+    D.stirrup_hooks(sh, x + w - c * 0.7, y + hh - c * 0.7, k, "rebar", 0.18)
     n = max(n, 4)
     per = [n // 4 + (1 if i < n % 4 else 0) for i in range(4)]
     pts = []
@@ -344,27 +397,32 @@ def column_section(sh, x, y, spec, mark, k=SECTION_K):
             pts.append((a[0] + (b_[0] - a[0]) * t, a[1] + (b_[1] - a[1]) * t))
     for p in pts:
         sh.circle(p, 0.6, "rebar", 0.35)
-    sh.line((x, y + hh + 2), (x + w, y + hh + 2), "dim", 0.13)
-    sh.text((x + w / 2, y + hh + 2.7), f"{b:.2f}", 1.7, "center", "dim")
-    sh.text((x - 2.4, y + hh / 2), f"{h:.2f}", 1.7, "center", "dim", angle=90)
+    D._dim_h(sh, x, x + w, y + hh + 2, D.mm(b))
+    D._dim_v(sh, x - 2.4, y, y + hh, D.mm(h))
     sh.text((x + w / 2, y - 3), f"{n}-{name}", 1.8, "center", "rebar")
     _n, tname, _d, ts = D._bars(spec.get("tie"))
     sh.circle((x + w / 2, y - 8), 2.6, "struct", 0.25)
     sh.text((x + w / 2, y - 8.8), mark, 2.0, "center", "struct", True)
-    sh.text((x + w / 2, y - 14), f"ป. {tname}@{ts:.2f}" if ts else "", 1.7, "center", "rebar")
+    from core import wanic_rc as R
+    sh.text((x + w / 2, y - 14), f"ป. {tname}@{R.spacing(ts)}" if ts else "", 1.7, "center", "rebar")
+    if seismic and ts:                                # the seismic manual: closer over 50 cm at both ends
+        sh.text((x + w / 2, y - 21), f"ปลาย {R.COL_END_ZONE * 100:.0f} ซม. @{R.spacing(min(ts, R.COL_END_S))}",
+                1.5, "center", "rebar")
     sh.text((x + w / 2, y - 17.5), f"ขนาด {b * 100:.0f}×{h * 100:.0f} ซม.", 1.6, "center")
 
 
 def s_column_details(sh, E):
     x0, y0, x1, y1 = D.drawing_area()
     lib = E["lib"]
+    from core import wanic_seismic_detail as SD
+    seis_ = bool(E.get("_data")) and SD.applies(E["_data"])
     y = y1 - 12
     for title, marks in column_ranges(E):
         sh.rect(x0 + 6, y - 2, x0 + 56, y + 5, "text", 0.3)
         sh.text((x0 + 31, y), title, 2.6, "center", "text", True)
         hmax = max(float(lib.get(m, {}).get("h", 0.2)) for m in marks) * SECTION_K
         for i, m in enumerate(marks):
-            column_section(sh, x0 + 75 + i * 40, y - hmax + 6, lib.get(m, {}), m)
+            column_section(sh, x0 + 75 + i * 40, y - hmax + 6, lib.get(m, {}), m, seismic=seis_)
         y -= hmax + 32
         if y < y0 + 30:
             break
@@ -392,9 +450,9 @@ def s_slab_details(sh, E):
             sh.rect(xa, y - t * k, xa + L * k, y, "struct", 0.4)
             sh.rect(xa, y - t * k - 0.05 * k, xa + L * k, y - t * k, "hatch", 0.13, True)
             sh.line((xa + 1, y - t * k / 2), (xa + L * k - 1, y - t * k / 2), "rebar", 0.4)
-            sh.text((xa + L * k + 3, y - t * k / 2), f"{bname}@{sp:.2f} ทั้งสองทาง (หรือตะแกรงเหล็ก)", 1.8)
+            sh.text((xa + L * k + 3, y - t * k / 2), f"{bname}@{_sp(sp)} ทั้งสองทาง (หรือตะแกรงเหล็ก)", 1.8)
             sh.text((xa + L * k + 3, y - t * k - 2.5), "พื้นวางบนดิน · ทรายอัดแน่นหนา 0.05 ม.", 1.7)
-            sh.text((xa - 2.5, y - t * k / 2), f"{t:.2f}", 1.7, "center", "dim", angle=90)
+            D._dim_v(sh, xa - 2.5, y - t * k, y, D.mm(t))
             y -= t * k + 22
             continue
         L = 2.6                                          # two spans drawn short, labelled L
@@ -414,9 +472,9 @@ def s_slab_details(sh, E):
             if s == 1:
                 sh.text(((a + bx) / 2, y + 1.2), "L/4", 1.6, "center", "dim")
                 sh.text(((b_ + bx) / 2, y + 1.2), "L/4", 1.6, "center", "dim")
-        sh.text((xa + L * kk / 2, y - t * kk - 14), f"เหล็กล่าง {bname}@{sp:.2f}", 1.7, "center", "rebar")
-        sh.text((xa + L * kk, y + 4.0), f"เหล็กบน {bname}@{sp:.2f}", 1.7, "center", "rebar")
-        sh.text((xa + tot * kk + 2.5, y - t * kk / 2), f"{t:.2f}", 1.7, "center", "dim", angle=90)
+        sh.text((xa + L * kk / 2, y - t * kk - 14), f"เหล็กล่าง {bname}@{_sp(sp)}", 1.7, "center", "rebar")
+        sh.text((xa + L * kk, y + 4.0), f"เหล็กบน {bname}@{_sp(sp)}", 1.7, "center", "rebar")
+        D._dim_v(sh, xa + tot * kk + 2.5, y - t * kk, y, D.mm(t))
         sh.text((xa + tot * kk + 6, y - t * kk - 3), "L = ช่วงสั้นของแผ่นพื้น", 1.6, "left")
         y -= t * kk + 26
         if y < y0 + 26:
@@ -427,6 +485,7 @@ def s_slab_details(sh, E):
 def s_typical_beam(sh, E):
     """รายละเอียดการเสริมเหล็กคานทั่วไป: where the bars stop (L/4 top over
     the supports, L/5 bottom), the cantilever, laps; and the structural notes."""
+    from core import wanic_rc as R
     x0, y0, x1, y1 = D.drawing_area()
     k = 1000.0 / 50
     xa, yb = x0 + 20, y1 - 80
@@ -456,9 +515,50 @@ def s_typical_beam(sh, E):
     notes = ["เหล็กบนเสริมพิเศษเหนือหัวเสา ยื่นเข้าช่วงคาน L/4 ทั้งสองข้าง (L = ช่วงคานด้านนั้น)",
              "เหล็กล่างเสริมพิเศษกลางช่วง หยุดห่างหัวเสา L/5 · เหล็กมุมบนและล่างวิ่งตลอดแนว",
              "คานยื่น: เหล็กบนวิ่งตลอดช่วงยื่นและยึดเข้าช่วงใน ไม่น้อยกว่าช่วงยื่น หรือ L1/4",
-             "ระยะต่อทาบเหล็กรับแรงดึงไม่น้อยกว่า 40 เท่า (DB) / 48 เท่า (RB) ของเส้นผ่าศูนย์กลาง "
-             "ไม่ต่อทาบเหล็กบนกลางช่วงและเหล็กล่างที่หัวเสา",
+             "ระยะต่อทาบเหล็กรับแรงดึง: " + R.lap_text() +
+             " · ไม่ต่อทาบเหล็กบนกลางช่วงและเหล็กล่างที่หัวเสา",
              "ปลอกช่วง L/4 จากหัวเสาให้ใช้ระยะตามแบบ ช่วงกลางคานไม่เกิน d/2",
-             "ระยะหุ้มคอนกรีต: คาน เสา 3 ซม. · พื้น 2 ซม. · ฐานราก 7.5 ซม. · ส่วนสัมผัสดิน 5 ซม."]
-    D.notes_block(sh, x0 + 10, yb - 32, "ข้อกำหนดการเสริมเหล็กคานทั่วไป", notes, 2.4, 120)
+             "ระยะหุ้มคอนกรีต: " + R.cover_text()]
+    yn = D.notes_block(sh, x0 + 10, yb - 32, "ข้อกำหนดการเสริมเหล็กคานทั่วไป", notes, 2.4, 120)
+    if yn - (y0 + 16) >= 70:
+        slab_opening_detail(sh, x0 + 30, yn - 10)
     D.caption(sh, ((x0 + x1) / 2, y0 + 6), "รายละเอียดการเสริมเหล็กคานทั่วไป", "1:50")
+
+
+def slab_opening_detail(sh, x, ytop, k=1000.0 / 40):
+    """การเสริมเหล็กรอบช่องเปิดในพื้น (A01 S-03, ACI 318 / วสท.): the bars the opening cuts put back
+    beside it, 2-DB12 trimmers along every side running past the corners by the lap (≥ 0.60 m), 2-DB12
+    diagonals across each corner — plan at 1:40, with the rule. Returns the y below it."""
+    from core import wanic_rc as R
+    lap = max(0.60, R.lap_length(R.parse_bar("DB12")))
+    o = 0.80                                              # a typical opening, m
+    m = lap + 0.25
+    W = o + 2 * m
+    ox, oy = x + m * k, ytop - (m + o) * k                # the opening's lower-left, paper
+    sh.rect(x, ytop - W * k, x + W * k, ytop, "struct", 0.18, True)
+    sh.rect(ox, oy, ox + o * k, oy + o * k, "struct", 0.45)
+    sh.line((ox, oy), (ox + o * k, oy + o * k), "struct", 0.13)
+    sh.line((ox, oy + o * k), (ox + o * k, oy), "struct", 0.13)
+    off = 0.08 * k
+    for d_ in (off, off + 2.0):                           # 2 trimmers each side
+        sh.line((ox - lap * k, oy - d_), (ox + (o + lap) * k, oy - d_), "rebar", 0.45)
+        sh.line((ox - lap * k, oy + o * k + d_), (ox + (o + lap) * k, oy + o * k + d_), "rebar", 0.45)
+        sh.line((ox - d_, oy - lap * k), (ox - d_, oy + (o + lap) * k), "rebar", 0.45)
+        sh.line((ox + o * k + d_, oy - lap * k), (ox + o * k + d_, oy + (o + lap) * k), "rebar", 0.45)
+    h = 0.60 * k / math.sqrt(2)                           # half of a 1.20 m diagonal, each axis
+    for cx_, cy_, sx, sy in ((ox, oy, -1, -1), (ox + o * k, oy, 1, -1), (ox, oy + o * k, -1, 1),
+                             (ox + o * k, oy + o * k, 1, 1)):
+        for e in (0.0, 1.8):                              # across the corner, outside the trimmers
+            mx, my = cx_ + sx * (off + 5 + e), cy_ + sy * (off + 5 + e)
+            sh.line((mx - h * sx, my + h * sy), (mx + h * sx, my - h * sy), "rebar", 0.45)
+    D._dim_h(sh, ox, ox + o * k, ytop + 3, f"{o * 1000:.0f}")
+    D._dim_h(sh, ox + o * k, ox + (o + lap) * k, ytop - W * k - 3, f"≥{lap * 1000:.0f}")
+    tx = x + W * k + 8
+    lines = [f"1. เหล็กเสริมรอบช่องเปิด 2-DB12 ทุกด้าน ยาวเลยมุมช่องเปิดไม่น้อยกว่า {lap:.2f} ม.",
+             "2. เหล็กทแยงมุม 2-DB12 ยาว 1.20 ม. ทุกมุม วางทั้งตะแกรงบนและล่าง",
+             "3. เหล็กพื้นที่ถูกช่องเปิดตัด ให้เสริมคืนรอบช่องเปิดไม่น้อยกว่าจำนวนที่ถูกตัด",
+             "4. ช่องเปิดเกิน 1.00 ม. หรือช่องเปิดที่ตัดคาน ให้วิศวกรออกแบบคานรับขอบช่องเปิด",
+             "5. ท่องานระบบผ่านพื้นให้ฝังปลอกท่อ (SLEEVE) ก่อนเทคอนกรีต ห้ามเจาะภายหลัง"]
+    yy = D.notes_block(sh, tx, ytop - 2, "การเสริมเหล็กรอบช่องเปิดในพื้น", lines, 2.2, 70)
+    D.caption(sh, (x + W * k / 2, ytop - W * k - 12), "แปลนเสริมเหล็กรอบช่องเปิดพื้น", "1:40")
+    return min(ytop - W * k - 16, yy)
