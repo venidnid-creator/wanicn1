@@ -196,6 +196,11 @@ ROWS = (
     ("Close", "ປິດ", "Đóng", "Tutup", "关闭", "關閉"),
 )
 
+from .lang_tools import ROWS as _TOOL_ROWS                    # noqa: E402 -- (ไทย, English, ລາວ, …)
+
 TABLES = {code: {row[0]: row[i + 1] for row in ROWS} for i, code in enumerate(CODES)}
+for _row in _TOOL_ROWS:
+    for _i, _code in enumerate(CODES):
+        TABLES[_code].setdefault(_row[1], _row[_i + 2])
 SCALE_WORD = {"lo": "ມາດຕາສ່ວນທີ່ໃຊ້", "vi": "Tỷ lệ đang dùng", "id": "Skala yang dipakai", "zh": "当前比例",
               "zh_tw": "目前比例"}

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from . import APP_NAME, DEVELOPER, REPO, TAG_PREFIX, VERSION, auth, cadimport, license, measure, pdfedit, pdfops, themes, update, usage
+from . import APP_NAME, DEVELOPER, REPO, TAG_PREFIX, VERSION, cadimport, license, measure, pdfedit, pdfops, themes, update, usage
 from .canvas import TOOLS, PdfCanvas
 from .model3d import ModelView, load_model
 from .dialogs import TextDialog, UsageDialog
@@ -82,7 +82,7 @@ class LoginDialog(QDialog):
     «ลงชื่อใช้งาน»; the year runs from the first start, and when it is up the program asks the
     developer's password (check_license / ExpiredDialog)."""
 
-    def __init__(self, parent=None, users_path=None, settings=None, fetch=True, lic=None):
+    def __init__(self, parent=None, settings=None, fetch=True, lic=None):
         super().__init__(parent)
         self.settings = settings or QSettings("WANICNSURVEY", APP_NAME)
         try:

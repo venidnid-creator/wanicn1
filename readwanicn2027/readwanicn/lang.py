@@ -11,8 +11,8 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import (QAbstractButton, QComboBox, QGroupBox, QLabel, QLineEdit, QTableWidget,
-                               QTabWidget, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QComboBox, QGroupBox, QLabel, QLineEdit, QMenu,
+                               QSpinBox, QTableWidget, QTabWidget, QWidget)
 
 EN = {
     # top bar
@@ -91,6 +91,9 @@ EN = {
     # common buttons
     "ตกลง": "OK", "ยกเลิก": "Cancel", "ปิด": "Close",
 }
+
+from .lang_tools import ROWS as _TOOL_ROWS                    # noqa: E402 -- the toolbars of 2027.4.15–4.16
+EN.update({row[0]: row[1] for row in _TOOL_ROWS})
 
 _lang = None
 
@@ -178,6 +181,15 @@ def apply(root: QWidget) -> None:
         if isinstance(w, QComboBox) and w.count() and w.property("_tr_items") is not False:
             for i in range(w.count()):
                 _swap(w, f"_th_item{i}", lambda i=i: w.itemText(i), lambda t, i=i: w.setItemText(i, t))
+        if isinstance(w, QMenu):                       # the menu bars: titles and entries («text\tshortcut»)
+            if w.title():
+                _swap(w, "_th_menu", w.title, w.setTitle)
+            for i, a in enumerate(w.actions()):
+                if a.text() and not a.isSeparator():
+                    _swap(w, f"_th_act{i}", lambda a=a: a.text().split("\t")[0],
+                          lambda t, a=a: a.setText(t + ("\t" + a.text().split("\t", 1)[1] if "\t" in a.text() else "")))
+        if isinstance(w, QSpinBox) and w.prefix():
+            _swap(w, "_th_prefix", w.prefix, w.setPrefix)
         if isinstance(w, QTableWidget):
             for i in range(w.columnCount()):
                 h = w.horizontalHeaderItem(i)

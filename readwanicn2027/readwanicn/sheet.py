@@ -705,7 +705,7 @@ class SheetEditor(QWidget):
         self.style_box.addItems(list(self.CELL_STYLES))
         self.style_box.setToolTip("รูปแบบช่อง")
         self.style_box.setMinimumWidth(120)
-        self.style_box.activated.connect(lambda i: self.apply_style(self.style_box.itemText(i)))
+        self.style_box.activated.connect(lambda i: self.apply_style(list(self.CELL_STYLES)[i]))
         self.format_box = QComboBox()
         for label, _f in self.FORMATS:
             self.format_box.addItem(label)
@@ -740,6 +740,7 @@ class SheetEditor(QWidget):
         for name in saraban.REGISTERS:
             self.reg.addItem(name)
         self.reg.setToolTip("เริ่มตารางจากแบบทะเบียน/บัญชีตามระเบียบงานสารบรรณ")
+        self.reg.setProperty("_tr_items", False)          # official register names stay in Thai
         self.reg.activated.connect(self._register)
         row.addWidget(self.reg)
         col.addLayout(row)

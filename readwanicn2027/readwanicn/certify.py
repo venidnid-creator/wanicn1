@@ -39,6 +39,9 @@ FROM_WORK_TYPE = {"building": "งานก่อสร้างอาคาร"
                   "road": "งานก่อสร้างทาง", "irrigation": "งานก่อสร้างชลประทาน"}
 NOTE = "เอกสารแนบ ได้แก่ ใบแจ้งปริมาณงานและราคาของการส่งมอบงานทั้งสัญญา"
 DOTS = "................................"
+#: a break opportunity between the words of the fixed wording (Thai has no spaces between words): the
+#: line ends between whole words -- never «ส่ง|มอบ» -- on every computer, with or without a Thai dictionary
+ZWSP = "\u200b"
 INDENT_PX = 94                  # 2.5 cm: the first line of the body, as the regulation sets it
 FILTER = "หนังสือรับรองผลงาน (*.rwcert.json);;ทุกไฟล์ (*)"
 
@@ -71,6 +74,10 @@ class Cert:
     position: str = ""
     note: str = NOTE
     works: list = field(default_factory=list)
+    #: เอกสารแนบ: ใบแจ้งปริมาณงานและราคาของการส่งมอบงานทั้งสัญญา -- rows [ลำดับ, รายการ, จำนวน, หน่วย,
+    #: ราคาต่อหน่วย, จำนวนเงิน, หัวข้อ?] at the contract prices (ราคาที่ปรับลดตาม ว651)
+    attach: list = field(default_factory=list)
+    attach_on: bool = True
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -110,12 +117,35 @@ def from_project(p: "P.Project", base: Cert | None = None) -> Cert:
     end = end_of_contract(p)
     if end:
         c.end_date = end
+    c.attach = bill_rows(p)
     kind = FROM_WORK_TYPE.get(p.work_type, "งานก่อสร้างอาคาร")
     if value:
         c.works = [Work(kind, value)]
     elif not c.works:
         c.works = [Work(kind, 0.0)]
     return c
+
+
+def bill_rows(p: "P.Project") -> list:
+    """The lines of the bill at the contract prices: what the agency attaches to the certificate
+    (owner's sample: «เอกสารแนบ ได้แก่ ใบแจ้งปริมาณงานและราคาของการส่งมอบงานทั้งสัญญา»)."""
+    if not p.items:
+        return []
+    priced = p.offer > 0 and p.mid_price > 0
+    rows = P.compute_651(p).rows if priced else None
+    out = []
+    for i, it in enumerate(p.items if rows is None else [r.item for r in rows]):
+        no = it.code or it.no
+        if it.header:
+            out.append([no, it.label, 0.0, "", 0.0, 0.0, True])
+            continue
+        if rows is not None:
+            amount, unit_price = rows[i].reduced, rows[i].unit_price
+        else:                                  # no prices entered yet: the bill's own cost
+            amount = it.cost
+            unit_price = P.r2(it.cost / it.qty) if it.qty else 0.0
+        out.append([no, it.label, it.qty, it.unit, unit_price, amount, False])
+    return out
 
 
 def end_of_contract(p: "P.Project") -> str:
@@ -135,6 +165,11 @@ def _v(text, thai: bool) -> str:
     if not text:
         return DOTS
     return f"<b>{S._e(S.thai_digits(text) if thai else text)}</b>"
+
+
+def _w(text: str) -> str:
+    """Fixed wording with «|» between its words → a zero-width break opportunity there."""
+    return text.replace("|", ZWSP)
 
 
 def _money(x: float, thai: bool) -> str:
@@ -175,14 +210,16 @@ def render(c: Cert, garuda_uri: str = "garuda", thai: bool = True, family: str =
              S._p("หนังสือรับรองผลงานก่อสร้าง", "center", bold=True, size=pt + 2, top=4)]
     parts.append(_head(v(c.no), v(c.issuer), v(c.address), pt))
     baht = f" ({S._e(P.baht_text(c.value))})" if c.value else " (" + DOTS + ")"
-    body = (f"หนังสือฉบับนี้ให้ไว้เพื่อรับรองว่า {v(c.company)} เลขที่เสียภาษี {v(c.tax_id)} "
-            f"ได้รับจ้างก่อสร้าง {v(c.project)} เลขที่โครงการ {v(c.project_no)} "
-            f"เลขที่คุมสัญญา {v(c.control_no)} ตามสัญญาเลขที่ {v(c.contract_no)} "
-            f"วันที่ {v(c.contract_date)} สิ้นสุดสัญญาวันที่ {v(c.end_date)} "
-            f"มูลค่าตามสัญญา {_money(c.value, thai)} บาท{baht} "
-            f"ส่งมอบงานงวดสุดท้าย เมื่อวันที่ {v(c.delivered)} และมีการตรวจรับงานงวดสุดท้ายแล้ว "
-            f"ซึ่ง {v(c.company)} ได้ทำงานแล้วเสร็จเป็นไปตามแบบรูปรายการงานก่อสร้างและสัญญาจ้างทุกประการ "
-            f"จึงออกหนังสือรับรองให้ไว้เป็นหลักฐาน")
+    w = _w
+    body = (f"{w('หนังสือ|ฉบับ|นี้|ให้|ไว้|เพื่อ|รับรอง|ว่า')} {v(c.company)} {w('เลขที่|เสียภาษี')} {v(c.tax_id)} "
+            f"{w('ได้|รับจ้าง|ก่อสร้าง')} {v(c.project)} {w('เลขที่|โครงการ')} {v(c.project_no)} "
+            f"{w('เลขที่|คุม|สัญญา')} {v(c.control_no)} {w('ตาม|สัญญา|เลขที่')} {v(c.contract_no)} "
+            f"วันที่ {v(c.contract_date)} {w('สิ้นสุด|สัญญา|วันที่')} {v(c.end_date)} "
+            f"{w('มูลค่า|ตาม|สัญญา')} {_money(c.value, thai)} บาท{baht} "
+            f"{w('ส่งมอบ|งาน|งวด|สุดท้าย')} {w('เมื่อ|วันที่')} {v(c.delivered)} "
+            f"{w('และ|มี|การ|ตรวจรับ|งาน|งวด|สุดท้าย|แล้ว')} "
+            f"ซึ่ง {v(c.company)} {w('ได้|ทำงาน|แล้ว|เสร็จ|เป็นไป|ตาม|แบบรูป|รายการ|งาน|ก่อสร้าง|และ|สัญญา|จ้าง|ทุก|ประการ')} "
+            f"{w('จึง|ออก|หนังสือ|รับรอง|ให้|ไว้|เป็น|หลักฐาน')}")
     parts.append(f'<p style="margin:10px 0 0 0; text-align:justify; font-size:{pt}pt;'
                  f' text-indent:{INDENT_PX}px;">{body}</p>')
     parts.extend(_lines(c, thai, pt))
@@ -194,7 +231,43 @@ def render(c: Cert, garuda_uri: str = "garuda", thai: bool = True, family: str =
     if c.note.strip():
         parts.append(S._p(f"<b>หมายเหตุ</b> : {S._e(S.thai_digits(c.note) if thai else c.note)}", "left", top=16,
                           size=pt - 2))
+    if c.attach_on and c.attach:
+        parts.append(attachment(c, thai, pt))
     return f'<html><body style="font-family:\'{family}\'; font-size:{pt}pt">{"".join(parts)}</body></html>'
+
+
+def attachment(c: Cert, thai: bool = True, pt: float = S.SIZE_PT) -> str:
+    """เอกสารแนบ on a page of its own: the bill of quantities and prices of the whole contract."""
+    d = (lambda t: S.thai_digits(t)) if thai else (lambda t: t)                    # noqa: E731
+    small = max(10, pt - 3)
+    head = (f'<p style="margin:0; text-align:center; font-size:{pt}pt; page-break-before:always;">'
+            f'<b>เอกสารแนบหนังสือรับรองผลงานก่อสร้าง</b></p>'
+            + S._p("ใบแจ้งปริมาณงานและราคาของการส่งมอบงานทั้งสัญญา", "center", size=pt)
+            + S._p(f"โครงการ {_v(c.project, thai)} · สัญญาเลขที่ {_v(c.contract_no, thai)}", "center", size=small)
+            + S._p(f"ผู้รับจ้าง {_v(c.company, thai)}", "center", size=small))
+    th = "".join(f'<th width="{w}%" style="border:1px solid #000; padding:2px 4px;">{h}</th>'
+                 for h, w in (("ลำดับ", 7), ("รายการ", 40), ("จำนวน", 9), ("หน่วย", 8),
+                              ("ราคาต่อหน่วย", 17), ("จำนวนเงิน (บาท)", 19)))
+    rows = []
+    total = 0.0
+    for no, name, qty, unit, price, amount, header in c.attach:
+        cell = 'style="border:1px solid #000; padding:1px 4px;"'
+        num = 'style="border:1px solid #000; padding:1px 4px;" align="right"'
+        if header:
+            rows.append(f'<tr><td {cell}>{d(S._e(str(no)))}</td><td {cell} colspan="5"><b>{S._e(name)}</b></td></tr>')
+            continue
+        total += amount
+        q = f"{qty:,.2f}".rstrip("0").rstrip(".") if qty else ""
+        rows.append(f'<tr><td {cell}>{d(S._e(str(no)))}</td><td {cell}>{S._e(name)}</td>'
+                    f'<td {num}>{d(q)}</td><td {cell} align="center">{S._e(unit)}</td>'
+                    f'<td {num}>{d(P.money(price, True))}</td><td {num}>{d(P.money(amount, True))}</td></tr>')
+    total = P.r2(total)
+    rows.append(f'<tr><td style="border:1px solid #000; padding:2px 4px;" colspan="5" align="right">'
+                f'<b>รวมเป็นเงินทั้งสิ้น ({S._e(P.baht_text(total))})</b></td>'
+                f'<td style="border:1px solid #000; padding:2px 4px;" align="right"><b>{d(P.money(total))}</b></td></tr>')
+    table = (f'<table width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;'
+             f' font-size:{small}pt; margin-top:6px;"><thead><tr>{th}</tr></thead>{"".join(rows)}</table>')
+    return head + table
 
 
 def check(c: Cert) -> list:
@@ -210,6 +283,10 @@ def check(c: Cert) -> list:
         out.append(f"เลขที่เสียภาษีควรมี 13 หลัก (กรอกไว้ {len(digits)} หลัก)")
     if c.value and c.certified and c.certified - c.value > 0.005:
         out.append(f"วงเงินที่รับรองผลงานรวม {P.money(c.certified)} บาท เกินมูลค่าตามสัญญา {P.money(c.value)} บาท")
+    if c.attach_on and c.attach and c.value:
+        bill = P.r2(sum(r[5] for r in c.attach if not r[6]))
+        if abs(bill - c.value) > 1.0:
+            out.append(f"เอกสารแนบรวม {P.money(bill)} บาท ไม่เท่ามูลค่าตามสัญญา {P.money(c.value)} บาท")
     if c.joint and any(not w.member.strip() for w in c.works if w.kind.strip()):
         out.append("กิจการร่วมค้า: ระบุ «เป็นผลงานของ» ทุกบรรทัด")
     return out

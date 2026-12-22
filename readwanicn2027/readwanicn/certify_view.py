@@ -50,6 +50,7 @@ class CertDialog(QDialog):
         self.garuda = garuda
         self.path = None
         self.sent = False                             # sent to the document tab
+        self._attach = []
         self.setWindowTitle("ออกหนังสือรับรองผลงานก่อสร้าง")
         self.resize(1280, 860)
         outer = QVBoxLayout(self)
@@ -174,6 +175,11 @@ class CertDialog(QDialog):
         note.setWordWrap(True)
         note.setStyleSheet("font-size:9pt;")
         v.addWidget(note)
+        self.attach = QCheckBox("📎 แนบใบแจ้งปริมาณงานและราคาของการส่งมอบงานทั้งสัญญา (จากงาน ว651) เป็นหน้าแนบ")
+        self.attach.setToolTip("หน้าแนบ «รายละเอียดประเภทผลงานก่อสร้างตามเอกสารแนบ»: ทุกรายการในใบแจ้งปริมาณงาน "
+                               "ราคาตามสัญญา (ราคาที่ปรับลดตาม ว651) รวมเท่ามูลค่าตามสัญญา")
+        self.attach.toggled.connect(self._later)
+        v.addWidget(self.attach)
         col.addWidget(g)
         g = QGroupBox("ผู้ลงนาม (หัวหน้าหน่วยงานของรัฐหรือผู้ได้รับมอบหมาย)")
         f = QFormLayout(g)
@@ -239,6 +245,8 @@ class CertDialog(QDialog):
             amount = self.table.cellWidget(r, 2).value()
             if kind or amount or member:
                 c.works.append(C.Work(kind, amount, member))
+        c.attach = self._attach
+        c.attach_on = self.attach.isChecked()
         return c
 
     def set_cert(self, c: "C.Cert"):
@@ -249,6 +257,12 @@ class CertDialog(QDialog):
         self.issue.set_iso(P.iso_date(c.issue_date) and c.issue_date[:10] or "")
         self.value.set_value(c.value)
         self.joint.setChecked(c.joint)
+        self._attach = list(c.attach or [])
+        lines = sum(1 for r in self._attach if not r[6])
+        self.attach.setEnabled(bool(self._attach))
+        self.attach.setChecked(bool(self._attach) and c.attach_on)
+        self.attach.setText("📎 แนบใบแจ้งปริมาณงานและราคาของการส่งมอบงานทั้งสัญญา"
+                            + (f" ({lines} รายการ) เป็นหน้าแนบ" if self._attach else " — ดึงข้อมูลจากงาน ว651 ก่อน"))
         self.table.setRowCount(0)
         for w in c.works or [C.Work()]:
             self._add_work(w)
@@ -291,8 +305,9 @@ class CertDialog(QDialog):
         self.sum_label.setText(f"รวมวงเงินที่รับรอง {P.money(c.certified)} บาท" if c.certified else "")
         self._show_pages()
         issues = C.check(c)
-        if self.page_count() > 1:
-            issues.append(f"หนังสือยาว {self.page_count()} หน้า — ลองย่อชื่อโครงการหรือรายการผลงาน")
+        letter = getattr(self, "_letter_pages", self.page_count())
+        if letter > 1:
+            issues.append(f"หนังสือยาว {letter} หน้า — ลองย่อชื่อโครงการหรือรายการผลงาน")
         self.warn.setText(("⚠ " + " · ".join(issues)) if issues else "✓ ข้อมูลครบ พร้อมออกหนังสือ")
         self.warn.setStyleSheet("color:#B45309;" if issues else "color:#15803D;")
 
@@ -317,6 +332,11 @@ class CertDialog(QDialog):
                 pm = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom))
                 shots.append(QPixmap.fromImage(QImage.fromData(pm.tobytes("png"))))
             self._pages = len(shots)
+            self._letter_pages = self._pages
+            for i, page in enumerate(pdf):
+                if "เอกสารแนบหนังสือรับรอง" in page.get_text():
+                    self._letter_pages = i
+                    break
             pdf.close()
         gap = 12
         out = QPixmap(width + 2 * gap, sum(p.height() + gap for p in shots) + gap)

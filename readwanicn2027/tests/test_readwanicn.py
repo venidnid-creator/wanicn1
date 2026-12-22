@@ -11,26 +11,13 @@ os.environ.setdefault("READWANICN_OFFLINE", "1")
 import pymupdf
 import pytest
 
-from readwanicn import auth, measure, pdfops, update
+from readwanicn import measure, pdfops, update
 from tests.sample import make, plan_pt
 
 
 @pytest.fixture
 def sample(tmp_path):
     return make(str(tmp_path / "plan.pdf"))
-
-
-def test_the_first_account_signs_in_and_nothing_else_does(tmp_path):
-    users = tmp_path / "users.json"
-    assert auth.check("Wanicn", "Thammawong", users)
-    assert not auth.check("Wanicn", "Thommawogn", users)               # the old password
-    assert not auth.check("wanicn2", "Thammawong", users)
-    token = auth.remember_token("Wanicn", users)
-    assert auth.check_token("Wanicn", token, users) and not auth.check_token("Wanicn", "x", users)
-    auth.set_password("Wanicn", "ใหม่1234", users)
-    assert auth.check("Wanicn", "ใหม่1234", users) and not auth.check("Wanicn", "Thammawong", users)
-    assert not auth.check_token("Wanicn", token, users)                  # a new password forgets
-    assert "ใหม่1234" not in users.read_text()
 
 
 def test_combine_and_compress_at_three_levels(sample, tmp_path):

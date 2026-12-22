@@ -30,7 +30,7 @@ def test_the_project_fills_the_certificate_and_the_agency_lines_are_kept():
 def test_the_letter_follows_the_comptroller_general_form():
     c = C.from_project(_project())
     c.tax_id, c.delivered, c.issue_date, c.signer = "0833560001234", "2027-02-10", "2027-03-01", "นายตัวอย่าง"
-    html = C.render(c, thai=False)
+    html = C.render(c, thai=False).replace(C.ZWSP, "")
     for text in ("หนังสือรับรองผลงานก่อสร้าง", "หนังสือฉบับนี้ให้ไว้เพื่อรับรองว่า", "เลขที่เสียภาษี",
                  "เลขที่คุมสัญญา", "สิ้นสุดสัญญาวันที่", "<b>13 กุมภาพันธ์ 2570</b>", "728,000.00",
                  "เจ็ดแสนสองหมื่นแปดพันบาทถ้วน", "ส่งมอบงานงวดสุดท้าย", "และมีการตรวจรับงานงวดสุดท้ายแล้ว",
@@ -43,7 +43,7 @@ def test_the_letter_follows_the_comptroller_general_form():
     # a joint venture: each line says whose work it is
     c.joint = True
     c.works = [C.Work("งานก่อสร้างทาง", 500000, "บริษัท ดีดี จำกัด"), C.Work("งานก่อสร้างสะพาน ประเภท ๔", 228000, "บริษัท มายน์ จำกัด")]
-    html = C.render(c, thai=False)
+    html = C.render(c, thai=False).replace(C.ZWSP, "")
     assert "- <b>งานก่อสร้างทาง</b> เป็นผลงานของ <b>บริษัท ดีดี จำกัด</b>" in html
     assert "เป็นผลงานของ <b>บริษัท มายน์ จำกัด</b>" in html
 
@@ -92,3 +92,35 @@ def test_the_form_window_prefills_shows_one_page_and_saves(tmp_path):
     assert again.inputs["signer"].text() == "นายตัวอย่าง ใจดี" and again.inputs["address"].text().startswith("ตำบล")
     d.to_editor()
     assert sent and "หนังสือรับรองผลงานก่อสร้าง" in sent[0] and d.sent
+
+
+def test_the_attachment_is_the_bill_at_contract_prices_and_words_break_whole():
+    p = _project()
+    p.factor, p.mid_price, p.offer = 1.2, 120000, 114000
+    p.items = [P.Item(name="งานโครงสร้าง", header=True, code="1"),
+               P.Item(name="คอนกรีต", unit="ลบ.ม.", qty=10, cost=40000, code="1.1"),
+               P.Item(name="เหล็กเสริม", unit="กก.", qty=1000, cost=60000, code="1.2")]
+    c = C.from_project(p)
+    assert [r[1] for r in c.attach] == ["งานโครงสร้าง", "คอนกรีต", "เหล็กเสริม"] and c.attach[0][6]
+    assert round(sum(r[5] for r in c.attach if not r[6]), 2) == 114000          # = มูลค่าตามสัญญา
+    html = C.render(c, thai=False)
+    assert "page-break-before:always" in html and "ใบแจ้งปริมาณงานและราคาของการส่งมอบงานทั้งสัญญา" in html
+    assert "114,000.00" in html and "หนึ่งแสนหนึ่งหมื่นสี่พันบาทถ้วน" in html
+    assert "ส่งมอบ" + C.ZWSP + "งาน" in html and "ส่ง" + C.ZWSP not in html      # breaks between whole words
+    c.attach_on = False
+    assert "page-break-before" not in C.render(c, thai=False)
+    c.attach_on = True
+    c.attach[1][5] += 500
+    assert any("ไม่เท่ามูลค่าตามสัญญา" in x for x in C.check(c))
+    assert C.Cert.from_dict(c.to_dict()).attach == c.attach
+
+
+def test_new_buttons_and_toolbars_speak_every_language():
+    from readwanicn import lang
+    from readwanicn.lang_tools import ROWS
+    for row in ROWS:
+        assert len(row) == 7 and all(row), row[0]
+        assert lang.translate(row[0], "en") == row[1]
+        for code in ("lo", "vi", "id", "zh", "zh_tw"):          # same English, same word (first one kept)
+            assert lang.translate(row[0], code) == next(r for r in ROWS if r[1] == row[1])[2 + ("lo", "vi", "id", "zh", "zh_tw").index(code)]
+    assert lang.translate("📜 หนังสือรับรองผลงาน", "zh_tw") == "📜 工程業績證明"
