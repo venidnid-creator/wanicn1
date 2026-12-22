@@ -128,7 +128,7 @@ def translate(text: str, code: str) -> str:
         return "\n".join(translate(part, code) for part in text.split("\n"))
     en = EN.get(text)
     if en is None:
-        return text
+        return _pattern(text, code)
     if code == "en":
         return en
     from .lang_more import TABLES
@@ -153,6 +153,38 @@ def scale_word() -> str:
         return "Scale in use"
     from .lang_more import SCALE_WORD
     return SCALE_WORD.get(code, "Scale in use")
+
+
+def _thai_to_date(text: str) -> str:
+    """«22 ธ.ค. 70» / «22 ธันวาคม 2570» → «22/12/2027»."""
+    from .license import THAI_MONTHS, THAI_MONTHS_SHORT
+    day, month, year = text.split()
+    names = list(THAI_MONTHS_SHORT) if month in THAI_MONTHS_SHORT else list(THAI_MONTHS)
+    if month not in names:
+        return text
+    y = int(year)
+    y = (y + 2500 if y < 100 else y) - 543
+    return f"{int(day)}/{names.index(month) + 1}/{y}"
+
+
+def _pattern(text: str, code: str) -> str:
+    """Texts put together at run time (a date, a count) by the patterns of `lang_tools.PATTERNS`."""
+    import re
+
+    from .lang_tools import PATTERNS
+    for row in PATTERNS:
+        m = re.fullmatch(row[0], text)
+        if m:
+            out = row[1 + LANG_COLS.index(code)] if code in LANG_COLS else row[1]
+            for i, g in enumerate(m.groups(), 1):
+                out = out.replace("{%d}" % i, g)
+            if "d" in m.groupdict():
+                out = out.replace("{d}", _thai_to_date(m.group("d")))
+            return out
+    return text
+
+
+LANG_COLS = ("en", "lo", "vi", "id", "zh", "zh_tw")
 
 
 def _swap(w, prop, get, put):

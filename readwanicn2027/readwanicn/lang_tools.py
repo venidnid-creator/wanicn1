@@ -406,3 +406,33 @@ MENU_ROWS = (
     ("ขนาด ", "Size ", "ຂະໜາດ ", "Cỡ ", "Ukuran ", "字号 ", "字級 "),
 )
 ROWS = ROWS + MENU_ROWS
+ROWS = ROWS + (
+    ("🔑 ใช้ได้เฉพาะเครื่องที่ลงทะเบียน", "🔑 Only on the registered computer", "🔑 ໃຊ້ໄດ້ສະເພາະເຄື່ອງທີ່ລົງທະບຽນ",
+     "🔑 Chỉ dùng trên máy đã đăng ký", "🔑 Hanya di komputer terdaftar", "🔑 仅限已注册的电脑", "🔑 僅限已註冊的電腦"),
+    ("🔑 หมดอายุการใช้งาน", "🔑 Licence expired", "🔑 ໝົດອາຍຸການໃຊ້ງານ", "🔑 Đã hết hạn sử dụng",
+     "🔑 Masa pakai habis", "🔑 使用期限已到", "🔑 使用期限已到"),
+)
+
+#: texts the program puts together at run time (dates, counts): (pattern, English, ລາວ, Tiếng Việt, Indonesia,
+#: 简体中文, 繁體中文) -- {d} is the date as day/month/year (A.D.), {1}, {2} … the numbers of the pattern
+PATTERNS = (
+    (r"🔑 ใช้ได้ถึง (?P<d>\d+ \S+ \d+) · เหลือ ([\d,]+) วัน",
+     "🔑 Valid until {d} · {2} days left", "🔑 ໃຊ້ໄດ້ຮອດ {d} · ເຫຼືອ {2} ວັນ", "🔑 Hạn đến {d} · còn {2} ngày",
+     "🔑 Berlaku s.d. {d} · sisa {2} hari", "🔑 有效期至 {d} · 剩余 {2} 天", "🔑 有效期至 {d} · 剩餘 {2} 天"),
+    (r"แจ้งอีเมลและหมายเลขเครื่องแก่ผู้พัฒนา เพื่อขอรหัสผ่าน \(ลงทะเบียน ครั้งที่ (\d+)\) — ใช้ได้กับเครื่องนี้เครื่องเดียว",
+     "Send your e-mail and machine number to the developer for a password (registration no. {1}) — it works on "
+     "this computer only",
+     "ແຈ້ງອີເມວ ແລະ ໝາຍເລກເຄື່ອງແກ່ຜູ້ພັດທະນາ ເພື່ອຂໍລະຫັດຜ່ານ (ລົງທະບຽນ ຄັ້ງທີ {1}) — ໃຊ້ໄດ້ກັບເຄື່ອງນີ້ເຄື່ອງດຽວ",
+     "Gửi e-mail và mã máy cho nhà phát triển để nhận mật khẩu (đăng ký lần {1}) — chỉ dùng cho máy này",
+     "Kirim e-mail dan nomor mesin ke pengembang untuk kata sandi (registrasi ke-{1}) — hanya untuk komputer ini",
+     "将电子邮件和机器编号发给开发者以获取密码（注册第 {1} 次）— 仅限本机使用",
+     "將電子郵件和機器編號寄給開發者以取得密碼（註冊第 {1} 次）— 僅限本機使用"),
+    (r"แจ้งอีเมลและหมายเลขเครื่องแก่ผู้พัฒนา เพื่อขอรหัสผ่าน \(ต่ออายุครั้งที่ (\d+)\) — ใช้ได้กับเครื่องนี้เครื่องเดียว",
+     "Send your e-mail and machine number to the developer for a password (renewal no. {1}) — it works on "
+     "this computer only",
+     "ແຈ້ງອີເມວ ແລະ ໝາຍເລກເຄື່ອງແກ່ຜູ້ພັດທະນາ ເພື່ອຂໍລະຫັດຜ່ານ (ຕໍ່ອາຍຸຄັ້ງທີ {1}) — ໃຊ້ໄດ້ກັບເຄື່ອງນີ້ເຄື່ອງດຽວ",
+     "Gửi e-mail và mã máy cho nhà phát triển để nhận mật khẩu (gia hạn lần {1}) — chỉ dùng cho máy này",
+     "Kirim e-mail dan nomor mesin ke pengembang untuk kata sandi (perpanjangan ke-{1}) — hanya untuk komputer ini",
+     "将电子邮件和机器编号发给开发者以获取密码（第 {1} 次续期）— 仅限本机使用",
+     "將電子郵件和機器編號寄給開發者以取得密碼（第 {1} 次續期）— 僅限本機使用"),
+)

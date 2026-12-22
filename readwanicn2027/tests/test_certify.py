@@ -124,3 +124,29 @@ def test_new_buttons_and_toolbars_speak_every_language():
         for code in ("lo", "vi", "id", "zh", "zh_tw"):          # same English, same word (first one kept)
             assert lang.translate(row[0], code) == next(r for r in ROWS if r[1] == row[1])[2 + ("lo", "vi", "id", "zh", "zh_tw").index(code)]
     assert lang.translate("📜 หนังสือรับรองผลงาน", "zh_tw") == "📜 工程業績證明"
+
+
+def test_a_line_never_ends_inside_a_word_of_the_fixed_wording():
+    from PySide6.QtCore import QSizeF
+    from PySide6.QtGui import QTextDocument
+
+    from readwanicn.docedit import ZWSP, keep_words
+    doc = QTextDocument()
+    doc.setPlainText((ZWSP + "ส่งมอบ" + ZWSP + "งาน" + ZWSP + "เสียภาษี" + ZWSP + "ตรวจรับ") * 30)
+    doc.setPageSize(QSizeF(237, 10000))
+    keep_words(doc)
+    doc.documentLayout().documentSize()
+    block, text = doc.begin(), doc.begin().text()
+    lay = block.layout()
+    for i in range(lay.lineCount() - 1):
+        end = lay.lineAt(i).textStart() + lay.lineAt(i).textLength()
+        assert text[end - 1] in (ZWSP, "\u2028") or text[end] in (ZWSP, "\u2028"), text[end - 6:end + 6]
+
+
+def test_run_time_texts_are_translated_too():
+    from readwanicn import lang
+    assert lang.translate("🔑 ใช้ได้ถึง 22 ธ.ค. 70 · เหลือ 365 วัน", "en") == "🔑 Valid until 22/12/2027 · 365 days left"
+    assert lang.translate("🔑 ใช้ได้ถึง 22 ธ.ค. 70 · เหลือ 1,000 วัน", "zh") == "🔑 有效期至 22/12/2027 · 剩余 1,000 天"
+    note = "แจ้งอีเมลและหมายเลขเครื่องแก่ผู้พัฒนา เพื่อขอรหัสผ่าน (ต่ออายุครั้งที่ 2) — ใช้ได้กับเครื่องนี้เครื่องเดียว"
+    assert "renewal no. 2" in lang.translate(note, "en") and "gia hạn lần 2" in lang.translate(note, "vi")
+    assert lang.translate("ข้อความที่ไม่มีในตาราง", "en") == "ข้อความที่ไม่มีในตาราง"

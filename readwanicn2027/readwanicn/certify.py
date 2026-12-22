@@ -169,7 +169,7 @@ def _v(text, thai: bool) -> str:
 
 def _w(text: str) -> str:
     """Fixed wording with «|» between its words → a zero-width break opportunity there."""
-    return text.replace("|", ZWSP)
+    return ZWSP + text.replace("|", ZWSP) + ZWSP
 
 
 def _money(x: float, thai: bool) -> str:

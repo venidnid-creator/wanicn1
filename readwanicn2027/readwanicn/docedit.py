@@ -279,7 +279,45 @@ def to_pdf(qdoc: QTextDocument, path) -> None:
     # lay out at the writer's resolution on the printable area: no added margin, no page numbers
     copy.documentLayout().setPaintDevice(writer)
     copy.setPageSize(QSizeF(writer.pageLayout().paintRectPixels(writer.resolution()).size()))
+    keep_words(copy)
     copy.print_(writer)
+
+
+ZWSP = "\u200b"
+
+
+def keep_words(qdoc: QTextDocument, rounds: int = 200) -> int:
+    """Lines end only between whole words of the fixed wording. Qt's Thai dictionary splits compounds
+    («ส่ง|มอบ», «เสีย|ภาษี») and ignores every no-break mark, so a word written between two U+200B
+    (no space inside) that a line would split starts the next line instead (a line separator before
+    it). Call after the page size is set; returns how many lines were moved."""
+    moved = 0
+    for _ in range(rounds):
+        qdoc.documentLayout().documentSize()                 # lay out
+        hit = None
+        block = qdoc.begin()
+        while block.isValid() and hit is None:
+            text, lay = block.text(), block.layout()
+            if ZWSP in text and lay is not None:
+                cuts = [i for i, ch in enumerate(text) if ch == ZWSP]
+                words = [(a + 1, b) for a, b in zip(cuts, cuts[1:])
+                         if b - a > 2 and not any(ch.isspace() for ch in text[a + 1:b])]
+                for i in range(lay.lineCount() - 1):
+                    end = lay.lineAt(i).textStart() + lay.lineAt(i).textLength()
+                    for a, b in words:
+                        if a < end < b and lay.lineAt(i).textStart() < a:
+                            hit = block.position() + a
+                            break
+                    if hit is not None:
+                        break
+            block = block.next()
+        if hit is None:
+            break
+        cur = QTextCursor(qdoc)
+        cur.setPosition(hit)
+        cur.insertText("\u2028")
+        moved += 1
+    return moved
 
 
 def clone_with_images(qdoc: QTextDocument) -> QTextDocument:

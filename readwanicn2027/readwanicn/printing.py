@@ -91,5 +91,7 @@ def print_text_document(parent, qdoc, title, margins_mm=(30, 25, 20, 20), landsc
         copy.rootFrame().setFrameFormat(fmt)
         copy.documentLayout().setPaintDevice(printer)
         copy.setPageSize(QSizeF(printer.pageLayout().paintRectPixels(printer.resolution()).size()))
+        from .docedit import keep_words
+        keep_words(copy)                                   # whole words at line ends, as in the PDF
         copy.print_(printer)
     return _preview(parent, title, paint)
