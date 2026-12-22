@@ -304,3 +304,16 @@ def test_5d_money_line():
     tl.mode = "cost"
     t = V.cost_text(tl, 5)
     assert "จ่ายแล้ว 50,000 บาท" in t and "คงเหลือ 950,000" in t and "งานฐานราก 50,000" in t
+
+
+def test_pile_caps_get_their_own_mesh():
+    """22 Dec (item 9, footing bars vs the calc): every pile cap took F1's bars of an earlier round (DB16@0.085
+    on a 1.10 × 1.20 m cap of 3 piles); a cap now starts from the standard mesh and gets what its own
+    calculation needs plus the 2 spare bars, still passing."""
+    from core import wanic_autodesign as AU, wanic_calc as C
+    d = G.house_data("DPT-400")
+    AU.design(d)
+    lib = B.library_of(d)
+    caps = {k: v for k, v in lib.items() if v.get("kind") == "footing" and int(v.get("piles") or 0) >= 3}
+    assert caps and all(v["bars"].startswith("DB12@") for v in caps.values())
+    assert not [m for m in C.analyse(d)["members"] if m.group == "footing" and m.ratio > 1.0]

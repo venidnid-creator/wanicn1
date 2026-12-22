@@ -141,7 +141,14 @@ def design_pile_footings(data, res) -> list:
     for i, (n, pt) in enumerate(kinds, 1):
         sz = next(sz for nn, p_, sz in need.values() if (nn, p_) == (n, pt))
         mark = f"F{i}"
-        new_lib[mark] = {**base, **({} if mark == "F1" else (new_lib.get(mark) or {})), "kind": "footing",
+        spec = {**base, **({} if mark == "F1" else (new_lib.get(mark) or {}))}
+        if (spec.get("w"), spec.get("l"), spec.get("piles")) != (sz["w"], sz["l"], n):
+            # a new cap size starts from the standard mesh — bars an earlier round tightened for another
+            # (bigger, spread) footing are not carried over (22 Dec: every cap was DB16@0.085);
+            # footing_bars then gives it what its own calculation needs
+            spec["bars"] = B.DEFAULT_LIB["F1"]["bars"]
+            spec.pop("bars_y", None)
+        new_lib[mark] = {**spec, "kind": "footing",
                          "w": sz["w"], "l": sz["l"], "t": sz["t"], "piles": n, "pile": pt, "pile_e": round(sz["e"], 3)}
         marks[(n, pt)] = mark
     data["library"] = new_lib
