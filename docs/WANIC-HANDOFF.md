@@ -10,7 +10,7 @@
 - ก่อน push: `git fetch origin claude/zen-feynman-ptcfng && git rebase origin/claude/zen-feynman-ptcfng`
 - ห้ามเผยแพร่ GitHub Release เอง ยกเว้นผู้ใช้สั่ง (ReadWanicn: workflow_dispatch `release=true`)
 
-## ReadWanicn2027 — หน้าเข้าใช้งานแบบ WANICNSURVEY · ป๊อปอัป ว651 สีตามธีม · หนังสือรับรองผลงานก่อสร้าง (22 ธ.ค. 2569, รออนุมัติภาพ — ยังไม่สร้างตัวติดตั้ง)
+## ReadWanicn2027 — หน้าเข้าใช้งานแบบ WANICNSURVEY · ป๊อปอัป ว651 สีตามธีม · หนังสือรับรองผลงานก่อสร้าง (22 ธ.ค. 2569, อนุมัติแล้ว → รุ่น 2027.4.15 สร้างตัวติดตั้ง ไม่ release)
 - รวมงาน 2027.4.12–4.14 จาก `claude/youthful-pascal-ctgtr0` (bea504f) เข้าสาขานี้แล้ว (merge a5c6269; ขัดกันใน ui.py/tests/changelog/__init__ — ใช้ของสาขานั้นทั้งหมด เพราะสาขานั้นนำ 4.0–4.11 กลับไปครบแล้ว)
 - LoginDialog: เอาชื่อผู้ใช้/รหัสผ่านเดิม (auth.py) ออก — ใช้กล่องผู้ใช้ `user_box(lic)` แบบ WANICNSURVEY (หมายเลขเครื่อง อีเมล รหัสผ่านจากผู้พัฒนา จำ ลงชื่อใช้งาน) + ป้ายอายุการใช้งาน + ปุ่ม «เข้าใช้งาน»; กรอกอีเมล+รหัสแต่ไม่กดลงชื่อ → ลงชื่อให้ก่อน (ผิด → ไม่เปิด); ปีที่ครบ → check_license/ExpiredDialog ขอรหัสผ่านเหมือนเดิม; `login.user` = อีเมลที่ลงทะเบียน หรือ «ผู้ใช้»
 - PriceDialog (ว651): สีช่องตามธีมโปรแกรม (`PriceDialog.theme_colors()` จาก QSettings theme / WANIC_THEME) แทนฟ้า/เหลือง/เขียว/ชมพู
