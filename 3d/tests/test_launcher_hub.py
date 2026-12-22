@@ -90,7 +90,7 @@ def test_five_more_languages_from_the_menu(monkeypatch, tmp_path):
     keys = set(L.TEXT["th"])
     for c in codes:
         assert set(L.TEXT[c]) >= keys, c
-        assert len(L.TEXT[c]["nav"]) == 8 and len(L.TEXT[c]["cards"]) == 4, c
+        assert len(L.TEXT[c]["nav"]) == 9 and len(L.TEXT[c]["cards"]) == 4, c
     win = L.StartWindow()
     seen = {"lo": "ອອກແບບໂຄງສ້າງ ຄສລ.", "vi": "Thiết kế kết cấu BTCT", "id": "Desain struktur beton",
             "zh-CN": "钢筋混凝土结构设计", "es": "Diseño estructural HA", "ru": "Расчёт ЖБ конструкций",

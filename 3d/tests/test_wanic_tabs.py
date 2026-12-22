@@ -19,7 +19,7 @@ _KEEP: list = []
 def test_every_panel_has_an_icon_and_a_short_name():
     from core import wanic_tabs as W
     from views.icons import tool_icon
-    for title in ("ออกแบบอาคาร", "ออกแบบโครงสร้าง คสล.", "ออกแบบถนน", "ถอดปริมาณ", "โปรไฟล์"):
+    for title in ("ออกแบบอาคาร", "ออกแบบโครงสร้าง คสล.", "ออกแบบถนน", "ถอดปริมาณ", "โปรไฟล์", "งานสำรวจ"):
         key = W.icon_key(title)
         assert key and not tool_icon(key).isNull(), title
         assert W.short_name(title)

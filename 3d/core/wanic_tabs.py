@@ -17,6 +17,7 @@ SHORT = {
     "ออกแบบถนน": "ถนน",
     "ถอดปริมาณ": "ถอดปริมาณ",
     "โปรไฟล์": "โปรไฟล์",
+    "งานสำรวจ": "สำรวจ",
 }
 
 #: panel title → its icon key
@@ -26,6 +27,7 @@ ICON = {
     "ออกแบบถนน": "wanic_road",
     "ถอดปริมาณ": "wanic_takeoff",
     "โปรไฟล์": "wanic_profiles",
+    "งานสำรวจ": "wanic_survey",
 }
 
 
@@ -93,8 +95,22 @@ def _profiles(p, ink):
     p.drawPolygon(i_beam)
 
 
+def _survey(p, ink):
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QPolygonF
+    from views.icons import _accent_fill
+    head = QPolygonF([QPointF(17, 8), QPointF(31, 8), QPointF(31, 17), QPointF(17, 17)])
+    _accent_fill(p, head, 170)
+    p.drawPolygon(head)                               # the theodolite on its tripod
+    p.drawEllipse(QRectF(21, 10, 6, 5))
+    p.drawLine(QPointF(24, 17), QPointF(24, 22))
+    p.drawLine(QPointF(24, 22), QPointF(10, 41))
+    p.drawLine(QPointF(24, 22), QPointF(38, 41))
+    p.drawLine(QPointF(24, 22), QPointF(24, 41))
+
+
 _DRAWINGS = {"wanic_building": _building, "wanic_rc": _rc, "wanic_road": _road,
-             "wanic_takeoff": _takeoff, "wanic_profiles": _profiles}
+             "wanic_takeoff": _takeoff, "wanic_profiles": _profiles, "wanic_survey": _survey}
 
 
 def register() -> None:

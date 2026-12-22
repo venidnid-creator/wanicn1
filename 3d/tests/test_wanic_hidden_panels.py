@@ -43,6 +43,7 @@ def test_a_tab_behind_another_waits_and_catches_up():
     try:
         bp, rc, tk, pf = (win._wanic_building, win._wanic_rc,
                           win._wanic_takeoff, win._wanic_profiles)
+        assert win._wanic_survey.tabs.count() == 7       # ข้อ 55: the survey panel loads with the others
         d = bp.data()
         R.apply_grid(d, [4, 4], [4], 1, [])
         bp._write(d)

@@ -203,5 +203,6 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 18 Dec image 430 «บันไดจะมีความหนาประมาณ 12 เซนติเมตร ให้คำนวณโครงสร้างด้วย»: a stair up to a raised floor is a 12 cm waist slab, open underneath, with its calc; a long flight gets mid-span beams on posts rather than a thicker slab.
 - 18 Dec «ให้มีบันไดทางลงด้านเดียว» / «ถ้าเป็นอาคารลักษณะนี้ให้มีบันไดขึ้นด้วยครับ ทุกหลัง»: one way down (the front); every raised house has a way up (steps, or the public ramp).
 - 22 Dec «ยกเลิกรูปที่ 496 เป็นงานของ VENIT SUPPLY»: item 65 dropped.
+- 19–20 Dec (item 55) «เพิ่มเมนูงานสำรวจ … เมอเกเตอร์ ยีออเดซี ยีออพิสิก … การสำรวจในประเทศไทย มีมาตรฐานอะไรบ้าง ใส่เข้ามาได้เลย» + the DOL law page: a «งานสำรวจ» entry on the start screen's side menu (the empty slot in image 467) and a 3D panel; standards only from sources that can be read, each with its page.
 - 18 Dec image 453 «ใส่ประตูให้ครบด้วยครับ»: a house's porch / ชาน / car park meets its hall or corridor through a wall with a door, never an open edge (public buildings keep open ways).
 - 18 Dec image 461: the user chooses «ใส่ประตู หน้าต่าง อัตโนมัติ» and the program lays doors and windows by the house style.

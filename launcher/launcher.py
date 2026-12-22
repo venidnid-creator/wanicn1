@@ -185,7 +185,7 @@ TEXT = {
         link_sub="แบบ 2 มิติ โมเดล 3 มิติ และบัญชีปริมาณงานมาจากข้อมูลชุดเดียวกัน",
         recent="ไฟล์ล่าสุด", no_recent="ยังไม่มีไฟล์ — กดการ์ดด้านบนหรือ «เปิดไฟล์…»",
         nav=["หน้าหลัก", "เขียนแบบ 2 มิติ", "โมเดล 3 มิติ", "ออกแบบโครงสร้าง คสล.", "ออกแบบถนน",
-             "ถอดปริมาณ / BOQ", "เปิดไฟล์", "สถิติผู้ใช้โปรแกรม"],
+             "ถอดปริมาณ / BOQ", "งานสำรวจ", "เปิดไฟล์", "สถิติผู้ใช้โปรแกรม"],
         cards=[("เขียนแบบ 2 มิติ", "แปลน รูปด้าน รูปตัด งานสำรวจ ภูมิประเทศ เส้นชั้นความสูง และดินตัด-ดินถม"),
                ("โมเดล 3 มิติ", "ขึ้นรูป ดัน-ดึง ออกแบบอาคาร หลังคาตามแบบมาตรฐาน วัดระยะ และภาพทัศนียภาพ"),
                ("ออกแบบโครงสร้าง คสล.", "กริด ฐานราก เสาเข็ม ตอม่อ เสา คาน พื้น ถึงโครงหลังคา "
@@ -207,7 +207,7 @@ TEXT = {
         link_title="One model, every output",
         link_sub="The 2D drawings, the 3D model and the bill of quantities come from the same data",
         recent="Recent files", no_recent="No files yet — pick a card above or «Open file…»",
-        nav=["Home", "2D drafting", "3D model", "RC structure design", "Road design", "Take-off / BOQ",
+        nav=["Home", "2D drafting", "3D model", "RC structure design", "Road design", "Take-off / BOQ", "Surveying",
              "Open file", "User statistics"],
         cards=[("2D drafting", "Plans, elevations, sections, survey, terrain, contours, cut and fill"),
                ("3D model", "Push/pull modelling, building design, standard roofs, measuring and renderings"),
@@ -238,7 +238,7 @@ TEXT["lo"] = dict(
     link_sub="ແບບ 2 ມິຕິ ໂມເດລ 3 ມິຕິ ແລະ ບັນຊີປະລິມານວຽກ ມາຈາກຂໍ້ມູນຊຸດດຽວກັນ",
     recent="ໄຟລ໌ຫຼ້າສຸດ", no_recent="ຍັງບໍ່ມີໄຟລ໌ — ກົດບັດດ້ານເທິງ ຫຼື «ເປີດໄຟລ໌…»",
     nav=["ໜ້າຫຼັກ", "ແຕ້ມແບບ 2 ມິຕິ", "ໂມເດລ 3 ມິຕິ", "ອອກແບບໂຄງສ້າງ ຄສລ.", "ອອກແບບຖະໜົນ",
-         "ຖອດປະລິມານ / BOQ", "ເປີດໄຟລ໌", "ສະຖິຕິຜູ້ໃຊ້ໂປຣແກຣມ"],
+         "ຖອດປະລິມານ / BOQ", "ງານສຳຫຼວດ", "ເປີດໄຟລ໌", "ສະຖິຕິຜູ້ໃຊ້ໂປຣແກຣມ"],
     cards=[("ແຕ້ມແບບ 2 ມິຕິ", "ແຜນຜັງ ຮູບດ້ານ ຮູບຕັດ ວຽກສຳຫຼວດ ພູມີປະເທດ ເສັ້ນຊັ້ນຄວາມສູງ ແລະ ດິນຕັດ-ດິນຖົມ"),
            ("ໂມເດລ 3 ມິຕິ", "ສ້າງຮູບ ດັນ-ດຶງ ອອກແບບອາຄານ ຫຼັງຄາຕາມແບບມາດຕະຖານ ວັດໄລຍະ ແລະ ຮູບທັດສະນີຍະພາບ"),
            ("ອອກແບບໂຄງສ້າງ ຄສລ.", "ກຣິດ ຖານຮາກ ເສົາເຂັມ ຕໍ່ມໍ່ ເສົາ ຄານ ພື້ນ ຮອດໂຄງຫຼັງຄາ "
@@ -260,7 +260,7 @@ TEXT["vi"] = dict(
     link_sub="Bản vẽ 2D, mô hình 3D và bảng khối lượng đều từ cùng một dữ liệu",
     recent="Tệp gần đây", no_recent="Chưa có tệp — chọn một thẻ ở trên hoặc «Mở tệp…»",
     nav=["Trang chủ", "Vẽ 2D", "Mô hình 3D", "Thiết kế kết cấu BTCT", "Thiết kế đường",
-         "Bóc khối lượng / BOQ", "Mở tệp", "Thống kê người dùng"],
+         "Bóc khối lượng / BOQ", "Trắc địa", "Mở tệp", "Thống kê người dùng"],
     cards=[("Vẽ 2D", "Mặt bằng, mặt đứng, mặt cắt, khảo sát, địa hình, đường đồng mức, đào và đắp"),
            ("Mô hình 3D", "Dựng hình kéo-đẩy, thiết kế nhà, mái tiêu chuẩn, đo đạc và phối cảnh"),
            ("Thiết kế kết cấu BTCT", "Lưới trục, móng, cọc, cổ móng, cột, dầm, sàn đến khung mái, "
@@ -282,7 +282,7 @@ TEXT["id"] = dict(
     link_sub="Gambar 2D, model 3D, dan daftar volume berasal dari data yang sama",
     recent="Berkas terakhir", no_recent="Belum ada berkas — pilih kartu di atas atau «Buka berkas…»",
     nav=["Beranda", "Gambar 2D", "Model 3D", "Desain struktur beton", "Desain jalan",
-         "Volume / BOQ", "Buka berkas", "Statistik pengguna"],
+         "Volume / BOQ", "Survei", "Buka berkas", "Statistik pengguna"],
     cards=[("Gambar 2D", "Denah, tampak, potongan, survei, topografi, kontur, galian dan timbunan"),
            ("Model 3D", "Pemodelan tarik-dorong, desain bangunan, atap standar, pengukuran dan perspektif"),
            ("Desain struktur beton", "Grid, fondasi, tiang pancang, pedestal, kolom, balok dan pelat sampai "
@@ -302,7 +302,7 @@ TEXT["zh-CN"] = dict(
     start="新建项目  →", new="新", open="打开文件…", drop="可将文件拖放到此窗口",
     link_title="同一模型，全部成果", link_sub="二维图纸、三维模型与工程量清单来自同一份数据",
     recent="最近文件", no_recent="暂无文件 — 点击上方卡片或「打开文件…」",
-    nav=["主页", "二维绘图", "三维模型", "钢筋混凝土结构设计", "道路设计", "工程量 / BOQ", "打开文件", "用户统计"],
+    nav=["主页", "二维绘图", "三维模型", "钢筋混凝土结构设计", "道路设计", "工程量 / BOQ", "测量", "打开文件", "用户统计"],
     cards=[("二维绘图", "平面图、立面图、剖面图、测量、地形、等高线与挖填方"),
            ("三维模型", "推拉建模、建筑设计、标准屋顶、测距与效果图"),
            ("钢筋混凝土结构设计", "轴网、基础、桩、短柱、柱、梁、板直至屋架，含配筋与工程量"),
@@ -319,7 +319,7 @@ TEXT["zh-TW"] = dict(
     start="新增專案  →", new="新", open="開啟檔案…", drop="可將檔案拖放到此視窗",
     link_title="同一模型，所有成果", link_sub="二維圖說、三維模型與數量清單來自同一份資料",
     recent="最近的檔案", no_recent="尚無檔案 — 點選上方卡片或「開啟檔案…」",
-    nav=["首頁", "二維繪圖", "三維模型", "鋼筋混凝土結構設計", "道路設計", "數量計算 / BOQ", "開啟檔案", "使用者統計"],
+    nav=["首頁", "二維繪圖", "三維模型", "鋼筋混凝土結構設計", "道路設計", "數量計算 / BOQ", "測量", "開啟檔案", "使用者統計"],
     cards=[("二維繪圖", "平面圖、立面圖、剖面圖、測量、地形、等高線與挖填方"),
            ("三維模型", "推拉建模、建築設計、標準屋頂、量測與透視圖"),
            ("鋼筋混凝土結構設計", "軸線、基礎、基樁、短柱、柱、梁、版直至屋架，含配筋與數量"),
@@ -340,7 +340,7 @@ TEXT["es"] = dict(
     link_sub="Los planos 2D, el modelo 3D y el presupuesto de cantidades salen de los mismos datos",
     recent="Archivos recientes", no_recent="Aún no hay archivos — elija una tarjeta o «Abrir archivo…»",
     nav=["Inicio", "Dibujo 2D", "Modelo 3D", "Diseño estructural HA", "Diseño de carreteras",
-         "Cómputos / BOQ", "Abrir archivo", "Estadísticas de usuarios"],
+         "Cómputos / BOQ", "Topografía", "Abrir archivo", "Estadísticas de usuarios"],
     cards=[("Dibujo 2D", "Plantas, alzados, cortes, topografía, terreno, curvas de nivel, corte y relleno"),
            ("Modelo 3D", "Modelado empujar/tirar, diseño de edificios, cubiertas tipo, medición y renders"),
            ("Diseño estructural HA", "Ejes, zapatas, pilotes, pedestales, columnas, vigas y losas hasta la "
@@ -363,7 +363,7 @@ TEXT["ru"] = dict(
     link_sub="2D-чертежи, 3D-модель и ведомость объёмов строятся из одних и тех же данных",
     recent="Последние файлы", no_recent="Файлов пока нет — выберите карточку или «Открыть файл…»",
     nav=["Главная", "2D-черчение", "3D-модель", "Расчёт ЖБ конструкций", "Проектирование дорог",
-         "Объёмы / BOQ", "Открыть файл", "Статистика пользователей"],
+         "Объёмы / BOQ", "Геодезия", "Открыть файл", "Статистика пользователей"],
     cards=[("2D-черчение", "Планы, фасады, разрезы, съёмка, рельеф, горизонтали, выемки и насыпи"),
            ("3D-модель", "Моделирование вытягиванием, проект здания, типовые кровли, измерения и визуализация"),
            ("Расчёт ЖБ конструкций", "Оси, фундаменты, сваи, подколонники, колонны, балки и плиты до "
@@ -386,7 +386,7 @@ TEXT["ja"] = dict(
     start="新規プロジェクト  →", new="新規", open="ファイルを開く…", drop="このウィンドウにファイルをドロップできます",
     link_title="一つのモデルから全ての成果を", link_sub="2D図面・3Dモデル・数量表は同じデータから作られます",
     recent="最近のファイル", no_recent="ファイルはまだありません — 上のカードか「ファイルを開く…」を選択",
-    nav=["ホーム", "2D作図", "3Dモデル", "RC構造設計", "道路設計", "数量拾い / BOQ", "ファイルを開く", "利用者統計"],
+    nav=["ホーム", "2D作図", "3Dモデル", "RC構造設計", "道路設計", "数量拾い / BOQ", "測量", "ファイルを開く", "利用者統計"],
     cards=[("2D作図", "平面図・立面図・断面図・測量・地形・等高線・切土盛土"),
            ("3Dモデル", "プッシュ/プル造形、建物設計、標準屋根、計測、パース"),
            ("RC構造設計", "通り芯・基礎・杭・基礎柱・柱・梁・スラブから小屋組まで、配筋と数量付き"),
@@ -401,7 +401,7 @@ TEXT["en-SG"] = dict(TEXT["en"], suite="2027 · Survey · Drafting · Design sui
                      hero_sub="Survey, 2D drafting, 3D modelling, reinforced-concrete design with rebar and "
                               "quantity take-off (BQ) in one suite",
                      nav=["Home", "2D drafting", "3D model", "RC structure design", "Road design",
-                          "Take-off / BQ", "Open file", "User statistics"])
+                          "Take-off / BQ", "Surveying", "Open file", "User statistics"])
 TEXT["ms"] = dict(
     suite="2027 · Suite Ukur · Lukisan · Reka Bentuk", ready="Sedia · versi {v}", theme="Tema",
     hero="Dari tanda ukur ke lukisan pembinaan dan kuantiti kerja",
@@ -412,7 +412,7 @@ TEXT["ms"] = dict(
     link_sub="Lukisan 2D, model 3D dan senarai kuantiti datang daripada data yang sama",
     recent="Fail terkini", no_recent="Belum ada fail — pilih kad di atas atau «Buka fail…»",
     nav=["Utama", "Lukisan 2D", "Model 3D", "Reka bentuk struktur konkrit", "Reka bentuk jalan",
-         "Kuantiti / BQ", "Buka fail", "Statistik pengguna"],
+         "Kuantiti / BQ", "Ukur", "Buka fail", "Statistik pengguna"],
     cards=[("Lukisan 2D", "Pelan, pandangan, keratan, ukur, topografi, kontur, potong dan tambak"),
            ("Model 3D", "Pemodelan tolak-tarik, reka bentuk bangunan, bumbung piawai, ukuran dan perspektif"),
            ("Reka bentuk struktur konkrit", "Grid, asas, cerucuk, tiang pendek, tiang, rasuk dan papak hingga "
@@ -601,7 +601,8 @@ class StartWindow(QWidget):
         col.addSpacing(14)
         actions = [lambda: None, lambda: self.launch("cad"), lambda: self.launch("3d"),
                    lambda: self.launch("3d", panel="rc"), lambda: self.launch("3d", panel="road"),
-                   lambda: self.launch("3d", panel="takeoff"), self.open_file, self._show_stats]
+                   lambda: self.launch("3d", panel="takeoff"),
+                   lambda: self.launch("3d", panel="survey"), self.open_file, self._show_stats]
         for i, (label, fn) in enumerate(zip(t["nav"], actions)):
             b = QPushButton(f"  {label}")
             b.setObjectName("nav")

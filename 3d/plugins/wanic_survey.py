@@ -1,0 +1,377 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 นายเวนิช ธัมมะวงษ์ (วิศวกรสำรวจ) — WANICNSURVEY
+# WANICNSURVEY 3D — «งานสำรวจ» (owner, 19 Dec: «เพิ่มเมนูงานสำรวจ … เมอเกเตอร์ ยีออเดซี ยีออพิสิก …
+# การสำรวจ ในประเทศไทย มีมาตรฐานอะไรบ้าง ใส่เข้ามาได้เลย»; 20 Dec: the Department of Lands' page on the law
+# of land surveying).
+"""แผงงานสำรวจ: พิกัดและเส้นโครงแผนที่ · ยีออเดซี · วงรอบ · ระดับ · เนื้อที่ · ธรณีฟิสิกส์ · มาตรฐานและกฎหมาย.
+The computations are :mod:`core.wanic_survey`; the standards and the law are :mod:`core.wanic_survey_std`."""
+from __future__ import annotations
+
+from PySide6.QtWidgets import (
+    QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+    QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
+)
+
+from core import wanic_survey as S
+from core import wanic_survey_std as STD
+from core.wanic_ui import safe as _safe
+
+TITLE = "งานสำรวจ"
+
+
+def _num(lo, hi, dec, val, step=1.0, suffix=""):
+    w = QDoubleSpinBox()
+    w.setRange(lo, hi)
+    w.setDecimals(dec)
+    w.setSingleStep(step)
+    w.setValue(val)
+    if suffix:
+        w.setSuffix(suffix)
+    return w
+
+
+def _out():
+    o = QPlainTextEdit()
+    o.setReadOnly(True)
+    o.setMinimumHeight(150)
+    return o
+
+
+def _table(cols, rows):
+    t = QTableWidget(rows, len(cols))
+    t.setHorizontalHeaderLabels(cols)
+    t.horizontalHeader().setStretchLastSection(True)
+    t.setMinimumHeight(170)
+    return t
+
+
+def _cells(t, cols=None):
+    """The rows of a table that have every cell filled, as text."""
+    out = []
+    for r in range(t.rowCount()):
+        vals = [(t.item(r, c).text().strip() if t.item(r, c) else "") for c in range(cols or t.columnCount())]
+        if all(vals):
+            out.append(vals)
+    return out
+
+
+class SurveyPanel(QWidget):
+    def __init__(self, app=None):
+        super().__init__()
+        self.app = app
+        lay = QVBoxLayout(self)
+        head = QLabel("📐 งานสำรวจ — พิกัด เส้นโครงแผนที่ ยีออเดซี วงรอบ ระดับ เนื้อที่ ธรณีฟิสิกส์ "
+                      "มาตรฐานและกฎหมายการรังวัด")
+        head.setWordWrap(True)
+        head.setStyleSheet("font-weight: 600;")
+        lay.addWidget(head)
+        self.tabs = QTabWidget()
+        lay.addWidget(self.tabs)
+        for name, build in (("พิกัด / UTM", self._tab_coords), ("ยีออเดซี", self._tab_geodesy),
+                            ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level),
+                            ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
+                            ("มาตรฐาน / กฎหมาย", self._tab_law)):
+            w = QWidget()
+            build(w)
+            sc = QScrollArea()
+            sc.setWidget(w)
+            sc.setWidgetResizable(True)
+            self.tabs.addTab(sc, name)
+
+    # ---- coordinates -------------------------------------------------------------
+    def _tab_coords(self, w):
+        f = QFormLayout(w)
+        self.c_datum = QComboBox()
+        self.c_datum.addItems(list(S.DATUMS))
+        self.c_to = QComboBox()
+        self.c_to.addItems(list(S.DATUMS))
+        self.c_shift = QComboBox()
+        for code, v in S.INDIAN75_TO_WGS84.items():
+            self.c_shift.addItem(f"EPSG:{code} · ±{v[1]:.0f} ม.", code)
+        self.c_lat = QLineEdit("13 45 22.68")
+        self.c_lon = QLineEdit("100 30 06.48")
+        self.c_h = _num(-500, 9000, 3, 0.0, suffix=" ม.")
+        self.c_E = _num(0, 1e7, 3, 0.0, suffix=" ม.")
+        self.c_N = _num(0, 1e7, 3, 0.0, suffix=" ม.")
+        self.c_zone = QComboBox()
+        for z in S.THAI_ZONES:
+            self.c_zone.addItem(f"โซน {z} (เมริเดียนกลาง {S.central_meridian(z):.0f}° ตะวันออก)", z)
+        f.addRow("พื้นหลักฐาน (datum) ต้นทาง", self.c_datum)
+        f.addRow("ละติจูด (องศา ลิปดา ฟิลิปดา)", self.c_lat)
+        f.addRow("ลองจิจูด", self.c_lon)
+        f.addRow("ความสูงเหนือทรงรี h", self.c_h)
+        f.addRow("แปลงเป็นพื้นหลักฐาน", self.c_to)
+        f.addRow("ค่าแปลงพื้นหลักฐาน", self.c_shift)
+        b = QPushButton("ภูมิศาสตร์ → UTM / Mercator")
+        b.clicked.connect(lambda: _safe(self, self.geo_to_grid))
+        f.addRow(b)
+        f.addRow(QLabel("— หรือจากพิกัดฉาก UTM —"))
+        f.addRow("E (ตะวันออก)", self.c_E)
+        f.addRow("N (เหนือ)", self.c_N)
+        f.addRow("โซน", self.c_zone)
+        b2 = QPushButton("UTM → ภูมิศาสตร์")
+        b2.clicked.connect(lambda: _safe(self, self.grid_to_geo))
+        f.addRow(b2)
+        self.c_out = _out()
+        f.addRow(self.c_out)
+
+    def geo_to_grid(self):
+        lat, lon = S.parse_angle(self.c_lat.text()), S.parse_angle(self.c_lon.text())
+        src, dst = self.c_datum.currentText(), self.c_to.currentText()
+        code = self.c_shift.currentData()
+        la2, lo2, h2 = S.shift(lat, lon, self.c_h.value(), src, dst, code)
+        lines = [f"ต้นทาง {src}: φ {S.dms(lat)}  λ {S.dms(lon)}  h {self.c_h.value():.3f} ม."]
+        if src != dst:
+            nm, acc = S.INDIAN75_TO_WGS84[code][:2]
+            lines.append(f"แปลงเป็น {dst} ({nm}, EPSG:{code}, ความถูกต้อง ±{acc:.0f} ม.):")
+            lines.append(f"   φ {S.dms(la2)}  λ {S.dms(lo2)}  h {h2:.3f} ม.")
+        for dat, la, lo in ((src, lat, lon),) + (((dst, la2, lo2),) if src != dst else ()):
+            u = S.to_utm(la, lo, dat)
+            lines.append(f"UTM {dat} โซน {u['zone']}N" + (f" (EPSG:{u['epsg']})" if u["epsg"] else "")
+                         + f":  E {u['E']:,.3f}  N {u['N']:,.3f}")
+            lines.append(f"   ตัวคูณมาตราส่วน k {u['k']:.8f} · มุมบรรจบกริด γ {S.dms(u['convergence'])}")
+        x, y, k = S.mercator(lat, lon, ell=S.DATUMS[src][0])
+        lines.append(f"Mercator (ทรงรี {S.DATUMS[src][0].name}): x {x:,.3f}  y {y:,.3f}  k {k:.6f}")
+        wx, wy = S.web_mercator(la2 if dst == "WGS84" else lat, lo2 if dst == "WGS84" else lon)
+        lines.append(f"Web Mercator (EPSG:3857, แผนที่เว็บ): x {wx:,.3f}  y {wy:,.3f}")
+        self.c_out.setPlainText("\n".join(lines))
+
+    def grid_to_geo(self):
+        z = self.c_zone.currentData()
+        dat = self.c_datum.currentText()
+        la, lo = S.from_utm(self.c_E.value(), self.c_N.value(), z, dat)
+        u = S.to_utm(la, lo, dat, zone=z)
+        self.c_out.setPlainText(f"{dat} โซน {z}N: E {self.c_E.value():,.3f}  N {self.c_N.value():,.3f}\n"
+                                f"→ φ {S.dms(la)} ({la:.9f}°)  λ {S.dms(lo)} ({lo:.9f}°)\n"
+                                f"ตัวคูณมาตราส่วน k {u['k']:.8f} · มุมบรรจบกริด γ {S.dms(u['convergence'])}")
+
+    # ---- geodesy -------------------------------------------------------------------
+    def _tab_geodesy(self, w):
+        f = QFormLayout(w)
+        self.g_ell = QComboBox()
+        self.g_ell.addItems(list(S.ELLIPSOIDS))
+        self.g_p1 = (QLineEdit("13 45 22.68"), QLineEdit("100 30 06.48"))
+        self.g_p2 = (QLineEdit("18 47 24.00"), QLineEdit("98 58 48.00"))
+        self.g_h = _num(-500, 9000, 3, 10.0, suffix=" ม.")
+        f.addRow("ทรงรี", self.g_ell)
+        f.addRow("จุดที่ 1 ละติจูด", self.g_p1[0])
+        f.addRow("จุดที่ 1 ลองจิจูด", self.g_p1[1])
+        f.addRow("จุดที่ 2 ละติจูด", self.g_p2[0])
+        f.addRow("จุดที่ 2 ลองจิจูด", self.g_p2[1])
+        f.addRow("ความสูงเฉลี่ยของแนว h (ตัวคูณความสูง)", self.g_h)
+        b = QPushButton("คำนวณระยะ อะซิมุท และตัวคูณรวม")
+        b.clicked.connect(lambda: _safe(self, self.geodesy))
+        f.addRow(b)
+        self.g_out = _out()
+        f.addRow(self.g_out)
+
+    def geodesy(self):
+        ell = S.ELLIPSOIDS[self.g_ell.currentText()]
+        la1, lo1 = (S.parse_angle(e.text()) for e in self.g_p1)
+        la2, lo2 = (S.parse_angle(e.text()) for e in self.g_p2)
+        s, a1, a2 = S.inverse(la1, lo1, la2, lo2, ell)
+        dat = "Indian 1975" if ell is S.EVEREST_1830 else "WGS84"
+        cf = S.combined_factor((la1 + la2) / 2, (lo1 + lo2) / 2, self.g_h.value(), dat)
+        self.g_out.setPlainText(
+            f"ระยะบนทรงรี {ell.name} (Vincenty): {s:,.4f} ม.\n"
+            f"อะซิมุทไป {S.dms(a1)} · อะซิมุทกลับ {S.dms(a2)}\n"
+            f"ตัวคูณมาตราส่วน k {cf['k']:.8f} × ตัวคูณความสูง R/(R+h) {cf['ef']:.8f} = ตัวคูณรวม {cf['cf']:.8f}\n"
+            f"ระยะกริดโดยประมาณ = ระยะพื้นดิน × ตัวคูณรวม")
+
+    # ---- traverse ------------------------------------------------------------------
+    def _tab_traverse(self, w):
+        v = QVBoxLayout(w)
+        f = QFormLayout()
+        self.t_E = _num(-1e7, 1e7, 3, 1000.0, suffix=" ม.")
+        self.t_N = _num(-1e7, 1e7, 3, 1000.0, suffix=" ม.")
+        self.t_az = QLineEdit("0 00 00")
+        self.t_cls = QComboBox()
+        for k_, c in STD.TRAVERSE_CLASSES.items():
+            self.t_cls.addItem(c["name"], k_)
+        f.addRow("จุดเริ่ม E", self.t_E)
+        f.addRow("จุดเริ่ม N", self.t_N)
+        f.addRow("อะซิมุทแนวหลัง (กลับทาง)", self.t_az)
+        f.addRow("เกณฑ์ความคลาดเคลื่อน", self.t_cls)
+        v.addLayout(f)
+        v.addWidget(QLabel("มุมราบวัดทางขวา และระยะราบ (วงรอบปิดกลับจุดเริ่ม)"))
+        self.t_tab = _table(["มุม (° ′ ″)", "ระยะ (ม.)"], 8)
+        for r, (a, d) in enumerate((("90 00 00", "100.000"), ("90 00 05", "100.010"), ("89 59 55", "99.990"),
+                                    ("90 00 00", "100.020"))):
+            self.t_tab.setItem(r, 0, QTableWidgetItem(a))
+            self.t_tab.setItem(r, 1, QTableWidgetItem(d))
+        v.addWidget(self.t_tab)
+        b = QPushButton("คำนวณและปรับแก้วงรอบ (Bowditch)")
+        b.clicked.connect(lambda: _safe(self, self.traverse))
+        v.addWidget(b)
+        self.t_out = _out()
+        v.addWidget(self.t_out)
+
+    def traverse(self):
+        rows = _cells(self.t_tab)
+        ang = [S.parse_angle(a) for a, _d in rows]
+        dist = [float(d) for _a, d in rows]
+        r = S.traverse((self.t_E.value(), self.t_N.value()), S.parse_angle(self.t_az.text()), ang, dist)
+        cls = STD.TRAVERSE_CLASSES[self.t_cls.currentData()]
+        ok = STD.check_traverse(r, len(ang), cls)
+        lines = [f"มุมคลาดเคลื่อน {r['angular_misclosure_sec']:+.1f}″ · ระยะคลาดเคลื่อน {r['linear_misclosure']:.4f} ม. "
+                 f"(ΔE {r['fE']:+.4f}, ΔN {r['fN']:+.4f}) · ความยาวรวม {r['length']:,.3f} ม.",
+                 f"อัตราส่วนความถูกต้อง 1 : {r['ratio']:,.0f}"]
+        lines += [f"เกณฑ์ {cls['name']}: " + ("ผ่าน ✓" if ok["passes"] else "ไม่ผ่าน ✗")] + ok["notes"]
+        lines.append(f"ที่มา: {cls['source']}")
+        lines.append("จุดหลังปรับแก้:")
+        for i, (e, n) in enumerate(r["points"]):
+            lines.append(f"  {i:>2}  E {e:,.4f}  N {n:,.4f}")
+        lines.append(f"เนื้อที่ในวงรอบ {S.area(r['points'][:-1]):,.3f} ตร.ม. = {S.rai_text(S.area(r['points'][:-1]))}")
+        self.t_out.setPlainText("\n".join(lines))
+
+    # ---- levelling -----------------------------------------------------------------
+    def _tab_level(self, w):
+        v = QVBoxLayout(w)
+        f = QFormLayout()
+        self.l_rl = _num(-1000, 9000, 4, 10.0, suffix=" ม.")
+        self.l_close = _num(-1000, 9000, 4, 10.0, suffix=" ม.")
+        self.l_km = _num(0.001, 1000, 3, 1.0, suffix=" กม.")
+        self.l_cls = QComboBox()
+        for k_, c in STD.LEVEL_CLASSES.items():
+            self.l_cls.addItem(c["name"], k_)
+        f.addRow("ค่าระดับหมุดเริ่ม", self.l_rl)
+        f.addRow("ค่าระดับหมุดปิด", self.l_close)
+        f.addRow("ระยะทางเดินระดับ K", self.l_km)
+        f.addRow("เกณฑ์", self.l_cls)
+        v.addLayout(f)
+        self.l_tab = _table(["BS (ม.)", "FS (ม.)"], 10)
+        for r, (a, b_) in enumerate((("1.523", "1.211"), ("1.402", "1.706"), ("0.988", "0.995"))):
+            self.l_tab.setItem(r, 0, QTableWidgetItem(a))
+            self.l_tab.setItem(r, 1, QTableWidgetItem(b_))
+        v.addWidget(self.l_tab)
+        b = QPushButton("คำนวณค่าระดับ")
+        b.clicked.connect(lambda: _safe(self, self.level))
+        v.addWidget(b)
+        self.l_out = _out()
+        v.addWidget(self.l_out)
+
+    def level(self):
+        rows = _cells(self.l_tab)
+        cls = STD.LEVEL_CLASSES[self.l_cls.currentData()]
+        r = S.levelling(self.l_rl.value(), [a for a, _ in rows], [b for _, b in rows], self.l_close.value(),
+                        self.l_km.value(), cls["c_mm"])
+        lines = [f"หมุดที่ {i}: {v_:.4f} ม." for i, v_ in enumerate(r["rls"])]
+        lines.append(f"ค่าคลาดเคลื่อนปิด {r['misclosure_mm']:+.1f} มม.")
+        if r["allowance_mm"] is not None:
+            lines.append(f"เกณฑ์ {cls['name']}: ±{cls['c_mm']:g}√K = ±{r['allowance_mm']:.1f} มม. → "
+                         + ("ผ่าน ✓" if r["passes"] else "ไม่ผ่าน ✗"))
+        lines.append(f"ที่มา: {cls['source']}")
+        self.l_out.setPlainText("\n".join(lines))
+
+    # ---- area ----------------------------------------------------------------------
+    def _tab_area(self, w):
+        v = QVBoxLayout(w)
+        v.addWidget(QLabel("พิกัดหมุดเขตตามลำดับรอบแปลง (E, N เมตร)"))
+        self.a_tab = _table(["หมุด", "E", "N"], 12)
+        for r, (n, e, nn) in enumerate((("ก", "0", "0"), ("ข", "40", "0"), ("ค", "40", "40"), ("ง", "0", "40"))):
+            for c, t_ in enumerate((n, e, nn)):
+                self.a_tab.setItem(r, c, QTableWidgetItem(t_))
+        v.addWidget(self.a_tab)
+        b = QPushButton("คำนวณเนื้อที่ (ไร่ – งาน – ตารางวา)")
+        b.clicked.connect(lambda: _safe(self, self.area))
+        v.addWidget(b)
+        self.a_out = _out()
+        v.addWidget(self.a_out)
+
+    def area(self):
+        rows = _cells(self.a_tab)
+        pts = [(float(e), float(n)) for _m, e, n in rows]
+        m2 = S.area(pts)
+        per = sum(((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5
+                  for i in range(len(pts)))
+        self.a_out.setPlainText(f"เนื้อที่ {m2:,.3f} ตร.ม. = {S.rai_text(m2)}\nความยาวรอบแปลง {per:,.3f} ม.\n"
+                                "1 ไร่ = 4 งาน = 400 ตารางวา = 1,600 ตร.ม. · 1 ตารางวา = 4 ตร.ม.")
+
+    # ---- geophysics ----------------------------------------------------------------
+    def _tab_geophys(self, w):
+        f = QFormLayout(w)
+        f.addRow(QLabel("<b>ความโน้มถ่วง (gravity)</b>"))
+        self.p_lat = QLineEdit("13 45 00")
+        self.p_g = _num(9.7e5, 9.9e5, 3, 978300.0, suffix=" mGal")
+        self.p_h = _num(-500, 9000, 3, 10.0, suffix=" ม.")
+        self.p_rho = _num(1000, 4000, 0, 2670, suffix=" kg/m³")
+        f.addRow("ละติจูด", self.p_lat)
+        f.addRow("ค่าความโน้มถ่วงที่วัดได้", self.p_g)
+        f.addRow("ความสูงสถานี", self.p_h)
+        f.addRow("ความหนาแน่นหิน", self.p_rho)
+        b = QPushButton("ค่าผิดปกติอิสระอากาศ / บูแกร์")
+        b.clicked.connect(lambda: _safe(self, self.gravity))
+        f.addRow(b)
+        f.addRow(QLabel("<b>สภาพต้านทานไฟฟ้าปรากฏ (resistivity)</b>"))
+        self.p_arr = QComboBox()
+        for t_, k_ in (("เวนเนอร์ (Wenner)", "wenner"), ("ชลัมเบอร์เจอร์ (Schlumberger)", "schlumberger"),
+                       ("ไดโพล–ไดโพล", "dipole")):
+            self.p_arr.addItem(t_, k_)
+        self.p_R = _num(0, 1e6, 4, 2.5, suffix=" Ω")
+        self.p_a = _num(0.01, 1e4, 3, 10.0, suffix=" ม.")
+        self.p_ab = _num(0.01, 1e4, 3, 50.0, suffix=" ม.")
+        self.p_mn = _num(0.01, 1e4, 3, 2.0, suffix=" ม.")
+        self.p_n = _num(1, 20, 0, 1)
+        f.addRow("รูปแบบขั้วไฟฟ้า", self.p_arr)
+        f.addRow("ค่าความต้านทาน R = ΔV/I", self.p_R)
+        f.addRow("ระยะขั้ว a (เวนเนอร์ / ไดโพล)", self.p_a)
+        f.addRow("AB/2 (ชลัมเบอร์เจอร์)", self.p_ab)
+        f.addRow("MN/2 (ชลัมเบอร์เจอร์)", self.p_mn)
+        f.addRow("n (ไดโพล)", self.p_n)
+        b2 = QPushButton("คำนวณ ρa")
+        b2.clicked.connect(lambda: _safe(self, self.resist))
+        f.addRow(b2)
+        f.addRow(QLabel("<b>คลื่นไหวสะเทือนหักเห 2 ชั้น (seismic refraction)</b>"))
+        self.p_v1 = _num(100, 8000, 0, 500, suffix=" ม./วินาที")
+        self.p_v2 = _num(100, 8000, 0, 2000, suffix=" ม./วินาที")
+        self.p_ti = _num(0, 10, 4, 0.02, suffix=" วินาที")
+        f.addRow("V1", self.p_v1)
+        f.addRow("V2", self.p_v2)
+        f.addRow("เวลาตัดแกน ti", self.p_ti)
+        b3 = QPushButton("ความลึกชั้นที่ 2")
+        b3.clicked.connect(lambda: _safe(self, self.refraction))
+        f.addRow(b3)
+        self.p_out = _out()
+        f.addRow(self.p_out)
+
+    def gravity(self):
+        r = S.gravity_anomaly(self.p_g.value(), S.parse_angle(self.p_lat.text()), self.p_h.value(), self.p_rho.value())
+        self.p_out.setPlainText(
+            f"ความโน้มถ่วงปกติ GRS80 (Somigliana) {r['normal']:,.3f} mGal\n"
+            f"แก้อิสระอากาศ +{S.FREE_AIR_MGAL_PER_M} mGal/ม. × h · ค่าผิดปกติอิสระอากาศ {r['free_air']:+,.3f} mGal\n"
+            f"แก้บูแกร์ 2πGρh = {S.bouguer_slab(self.p_h.value(), self.p_rho.value()):.3f} mGal · "
+            f"ค่าผิดปกติบูแกร์อย่างง่าย {r['bouguer']:+,.3f} mGal")
+
+    def resist(self):
+        k_ = self.p_arr.currentData()
+        rho = S.apparent_resistivity(k_, self.p_R.value(), a=self.p_a.value(), ab2=self.p_ab.value(),
+                                     mn2=self.p_mn.value(), n=int(self.p_n.value()))
+        self.p_out.setPlainText(f"สภาพต้านทานไฟฟ้าปรากฏ ρa = {rho:,.3f} Ω·ม. ({self.p_arr.currentText()})")
+
+    def refraction(self):
+        z = S.refraction_depth(self.p_v1.value(), self.p_v2.value(), ti=self.p_ti.value())
+        self.p_out.setPlainText(f"ความลึกถึงชั้นที่ 2: z = ti·V1·V2 / (2√(V2² − V1²)) = {z:.3f} ม.")
+
+    # ---- standards and law ---------------------------------------------------------
+    def _tab_law(self, w):
+        v = QVBoxLayout(w)
+        t = QTextBrowser()
+        t.setOpenExternalLinks(True)
+        t.setHtml(STD.html())
+        t.setMinimumHeight(420)
+        v.addWidget(t)
+
+
+def setup(app) -> None:
+    panel = SurveyPanel(app)
+    from core import wanic_tabs
+    dock = app.add_panel(TITLE, panel, icon=wanic_tabs.icon_key(TITLE), start_hidden=True)
+    app.window._wanic_survey = panel
+
+    def show():
+        app.show_panel(dock)
+        dock.raise_()
+
+    app.add_menu_action("WANIC งานสำรวจ…", show,
+                        tip="พิกัด UTM / Mercator ยีออเดซี วงรอบ ระดับ เนื้อที่ ธรณีฟิสิกส์ "
+                            "มาตรฐานและกฎหมายการรังวัด")

@@ -1191,7 +1191,7 @@ def main() -> int:
 
 def _open_start_panel(window) -> None:
     """WANICNSURVEY's start screen opens 3D at one of its tools
-    (``WANIC_START_PANEL`` = building / takeoff / road): that tool's
+    (``WANIC_START_PANEL`` = building / takeoff / road / survey): that tool's
     side panel comes up shown, in front."""
     import os
     which = os.environ.pop("WANIC_START_PANEL", "")
