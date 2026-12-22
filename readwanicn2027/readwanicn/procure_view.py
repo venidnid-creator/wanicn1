@@ -144,7 +144,18 @@ class ThaiDateEdit(QWidget):
 class PriceDialog(QDialog):
     """ราคากลาง and ราคาเสนอ are typed; ลดลง, ค่างานลดลง and ค่างานคงเหลือ are worked out (ว651)."""
 
-    COLORS = ("#c6d9f1", "#ffff00", "#00b050", "#ffff00", "#e6b9b8")
+    #: the cells take the program's theme (owner, 22 Dec «เปลี่ยนสีให้กลมกลืนกับสีโปรแกรม»): the two typed
+    #: prices on the input colour, the three worked-out lines on the hover colour, ค่างานคงเหลือ marked
+    #: with the accent -- no more bright blue / yellow / green / pink
+    KINDS = ("input", "input", "result", "result", "total")
+
+    @staticmethod
+    def theme_colors() -> dict:
+        from PySide6.QtCore import QSettings
+
+        from . import themes
+        name = str(QSettings("WANICNSURVEY", "ReadWanicn2027").value("theme", "") or "")
+        return themes.colors(name if name in themes.THEMES else (themes.from_launcher() or themes.DEFAULT))
 
     def __init__(self, project: P.Project, parent=None):
         super().__init__(parent)
@@ -170,11 +181,16 @@ class PriceDialog(QDialog):
         self.pct_left = QLabel()
         rows = (("1. ราคากลาง", self.mid), ("2. ราคาเสนอ", self.offer), ("3. ลดลง", self.down),
                 ("4. ค่างานลดลง (ร้อยละ)", self.pct_down), ("5. ค่างานคงเหลือ (ร้อยละ)", self.pct_left))
-        for r, ((text, w), col) in enumerate(zip(rows, self.COLORS)):
+        c = self.theme_colors()
+        for r, ((text, w), kind) in enumerate(zip(rows, self.KINDS)):
             lab = QLabel(text)
+            back = {"input": c["input"], "result": c["hover"], "total": c["hover"]}[kind]
+            lab.setStyleSheet(f"background:{c['panel']};color:{c['text']};padding:6px;font-size:13pt;"
+                              f"border:1px solid {c['border']};")
+            edge = c["accent"] if kind != "result" else c["border"]
+            w.setStyleSheet(f"background:{back};color:{c['text']};padding:6px;font-size:13pt;"
+                            f"border:1px solid {edge};" + ("font-weight:bold;" if kind == "total" else ""))
             for x in (lab, w):
-                x.setStyleSheet(f"background:{col};color:black;padding:6px;font-size:13pt;"
-                                "border:1px solid #888;")
                 x.setMinimumHeight(36)
             if isinstance(w, QLabel):
                 w.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -383,6 +399,12 @@ class ProcureDialog(QDialog):
             row.addWidget(b, 0, col)
             row.addWidget(c, 1, col)
             self.report_buttons[kind] = (b, c)
+        cert = QPushButton("📜 หนังสือรับรองผลงาน")
+        cert.setMinimumHeight(38)
+        cert.setToolTip("ออกหนังสือรับรองผลงานก่อสร้าง — ใช้ชื่อโครงการ หน่วยงาน ผู้รับจ้าง สัญญา และราคาจากงานนี้ "
+                        "แล้วแก้ไขเพิ่มเติมได้")
+        cert.clicked.connect(self.certify)
+        row.addWidget(cert, 0, 4)
         close = QPushButton("ปิด")
         close.setMinimumHeight(38)
         close.clicked.connect(self.accept)
@@ -795,6 +817,16 @@ class ProcureDialog(QDialog):
         self.fill_78()
 
     # -- saving
+    def certify(self):
+        """หนังสือรับรองผลงานก่อสร้าง from this project (owner, 22 Dec «อ้างอิงแหล่งข้อมูลมาจากที่นี้»)."""
+        win = self.parent()
+        if win is not None and hasattr(win, "open_certify"):
+            if win.open_certify(self.p, self):      # sent to the document tab: show it
+                self.accept()
+            return
+        from .certify_view import CertDialog
+        CertDialog(self.p, record=self.record, parent=self, family=self.family).exec()
+
     def clear_project(self, ask: bool = False) -> bool:
         """A new job: the one on screen is saved (it stays under «เปิดงานที่บันทึกไว้»), then every
         field, price, plan and table is emptied, and the window no longer reopens it."""

@@ -103,11 +103,12 @@ def test_the_window_opens_measures_and_switches_themes(sample, tmp_path):
     from readwanicn import themes
     from readwanicn.ui import LoginDialog, MainWindow
     QApplication.instance() or QApplication([])
-    login = LoginDialog(users_path=tmp_path / "u.json")
-    login.name.setText("Wanicn")
-    login.password.setText("Thammawong")
+    import datetime as dt
+
+    from readwanicn import license
+    login = LoginDialog(lic=license.License(tmp_path / "l.json", dt.date(2027, 1, 1)), fetch=False)
     login.try_login()
-    assert login.user == "Wanicn"
+    assert login.result() == 1 and login.user == "ผู้ใช้"
     w = MainWindow("Wanicn")
     w.open_files([sample])
     assert w.current is not None and w.page_list.count() == 3
@@ -183,31 +184,35 @@ def test_the_expired_dialog_takes_the_code(tmp_path):
     support_panel().grab()
 
 
-def test_remember_password_signs_in_without_typing(tmp_path):
-    from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QApplication
+def test_login_has_no_user_name_and_password_of_its_own(tmp_path):
+    """Owner, 22 Dec «เอาชุด u และ p ออก เพราะมีด้านล่างแล้ว เมื่อครบกำหนด ให้ผู้ใช้ขอรหัสผ่าน เพื่อใช้ต่อ
+    เหมือนกับ Wanicnsurver2d3d»: only the WANICNSURVEY user box -- e-mail + the developer's password."""
+    import datetime as dt
 
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QLineEdit
+
+    from readwanicn import license
     from readwanicn.ui import LoginDialog
     QApplication.instance() or QApplication([])
     settings = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
-    users = tmp_path / "u.json"
-    first = LoginDialog(users_path=users, settings=settings, fetch=False)
-    first.name.setText("Wanicn")
-    first.password.setText("Thammawong")
-    first.remember.setChecked(True)
-    first.try_login()
-    assert first.user == "Wanicn"
-    settings.sync()
-    assert "Thammawong" not in open(tmp_path / "s.ini", encoding="utf-8").read()
-    again = LoginDialog(users_path=users, settings=settings, fetch=False)
-    assert again.name.text() == "Wanicn" and again.remember.isChecked()
-    again.try_login()
-    assert again.user == "Wanicn"
-    # unticked: the next time asks for the password
-    again.remember.setChecked(False)
-    again.try_login()
-    third = LoginDialog(users_path=users, settings=settings, fetch=False)
-    assert third.password.text() == "" and not third.remember.isChecked()
+    lic = license.License(tmp_path / "l.json", dt.date(2027, 1, 1))
+    login = LoginDialog(settings=settings, fetch=False, lic=lic)
+    fields = login.findChildren(QLineEdit)
+    assert sorted(f.objectName() for f in fields) == ["userEmail", "userPassword"]
+    assert not hasattr(login, "name") and not hasattr(login, "password")
+    assert "ใช้ได้ถึง" in login.days.text()
+    email, pw = login.findChild(QLineEdit, "userEmail"), login.findChild(QLineEdit, "userPassword")
+    email.setText("a@b.co")
+    pw.setText("wrong")
+    login.try_login()                       # a wrong password does not open the program
+    assert login.result() == 0 and "ไม่สำเร็จ" in login.error.text()
+    pw.setText(license.password_for(lic.machine, "a@b.co", 0))
+    login.try_login()                       # typed but «ลงชื่อใช้งาน» not pressed: signs in and opens
+    assert login.result() == 1 and login.user == "a@b.co" and lic.signed_in
+    again = LoginDialog(settings=settings, fetch=False, lic=license.License(tmp_path / "l.json", dt.date(2027, 2, 1)))
+    again.try_login()                       # remembered («จำ»): opens without typing
+    assert again.result() == 1 and again.user == "a@b.co"
 
 
 def test_theme_pills_and_language(tmp_path):

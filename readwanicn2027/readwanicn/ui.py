@@ -76,16 +76,23 @@ class WelcomeScreen(QDialog):
 
 
 class LoginDialog(QDialog):
-    PLACEHOLDER = "\u2022" * 10          # the remembered password, never the real one
+    """เข้าใช้งาน -- no user name and password of its own any more (owner, 22 Dec «เอาชุด u และ p ออก
+    เพราะมีด้านล่างแล้ว เมื่อครบกำหนด ให้ผู้ใช้ขอรหัสผ่าน เพื่อใช้ต่อ เหมือนกับ Wanicnsurver2d3d»): the
+    same user box as WANICNSURVEY -- หมายเลขเครื่อง, the e-mail and the developer's password, «จำ» and
+    «ลงชื่อใช้งาน»; the year runs from the first start, and when it is up the program asks the
+    developer's password (check_license / ExpiredDialog)."""
 
-    def __init__(self, parent=None, users_path=None, settings=None, fetch=True):
+    def __init__(self, parent=None, users_path=None, settings=None, fetch=True, lic=None):
         super().__init__(parent)
-        self.users_path = users_path
         self.settings = settings or QSettings("WANICNSURVEY", APP_NAME)
+        try:
+            self.lic = lic or license.License()
+        except Exception:                             # noqa: BLE001 -- never block the start
+            self.lic = None
         self.user = ""
-        self.setWindowTitle(f"{APP_NAME} — เข้าสู่ระบบ")
+        self.setWindowTitle(f"{APP_NAME} — เข้าใช้งาน")
         self.setWindowIcon(QIcon(asset("logo.ico")))
-        self.setFixedWidth(420)
+        self.setFixedWidth(440)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 20, 28, 18)
         logo = QLabel()
@@ -96,76 +103,57 @@ class LoginDialog(QDialog):
         t.setAlignment(Qt.AlignCenter)
         t.setStyleSheet("font-size:17pt;font-weight:bold;")
         lay.addWidget(t)
-        s = QLabel("เข้าสู่ระบบเพื่อใช้งานภายในองค์กร")
+        s = QLabel("ใช้งานได้ 1 ปีนับจากวันที่เริ่มใช้<br>เมื่อครบกำหนด ขอรหัสผ่านจากผู้พัฒนาเพื่อใช้ต่อ")
         s.setAlignment(Qt.AlignCenter)
+        s.setWordWrap(True)
         lay.addWidget(s)
-        lay.addSpacing(6)
-        lay.addWidget(QLabel("ชื่อผู้ใช้"))
-        self.name = QLineEdit()
-        self.name.setPlaceholderText("ชื่อผู้ใช้")
-        lay.addWidget(self.name)
-        lay.addWidget(QLabel("รหัสผ่าน"))
-        self.password = QLineEdit()
-        self.password.setEchoMode(QLineEdit.Password)
-        self.password.setPlaceholderText("รหัสผ่าน")
-        lay.addWidget(self.password)
-        from PySide6.QtWidgets import QCheckBox
-        row = QHBoxLayout()
-        self.remember = QCheckBox("จำรหัสผ่าน")
-        row.addWidget(self.remember)
-        self.show_pw = QCheckBox("แสดงรหัสผ่าน")
-        self.show_pw.toggled.connect(lambda on: self.password.setEchoMode(
-            QLineEdit.Normal if on and self.password.text() != self.PLACEHOLDER else QLineEdit.Password))
-        row.addWidget(self.show_pw)
-        row.addStretch(1)
-        lay.addLayout(row)
+        lay.addSpacing(4)
+        self.box = user_box(self.lic) if self.lic is not None else None
+        if self.box is not None:
+            for name in ("userWho", "userNote"):          # the wrapped lines show whole
+                w_ = self.box.findChild(QLabel, name)
+                w_.setMinimumHeight(w_.heightForWidth(440 - 56 - 20) + 10)
+            lay.addWidget(self.box)
+        self.days = QLabel("")
+        self.days.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.days)
         self.error = QLabel("")
         self.error.setStyleSheet("color:#DC2626;")
+        self.error.setWordWrap(True)
         lay.addWidget(self.error)
-        ok = QPushButton("เข้าสู่ระบบ")
+        ok = QPushButton("เข้าใช้งาน")
         ok.setObjectName("Primary")
         ok.setDefault(True)
         ok.clicked.connect(self.try_login)
         lay.addWidget(ok)
-        self.password.returnPressed.connect(self.try_login)
-        self.password.textEdited.connect(lambda _t: setattr(self, "_token_in_field", False))
-        self.tries = 0
-        self._token_in_field = False
         self.stats = StatsBox(self.settings)
         lay.addSpacing(6)
         lay.addWidget(self.stats)
-        self._restore()
+        self._show_days()
         if fetch:
             QTimer.singleShot(200, self.stats.refresh)
 
-    def _restore(self):
-        user = str(self.settings.value("login/user", "") or "")
-        token = str(self.settings.value("login/token", "") or "")
-        if user:
-            self.name.setText(user)
-        if user and auth.check_token(user, token, self.users_path):
-            self.remember.setChecked(True)
-            self.password.setText(self.PLACEHOLDER)
-            self._token_in_field = True
+    def _show_days(self):
+        lic = self.lic
+        if lic is None:
+            return
+        text, color = license_badge_text(lic)
+        self.days.setText(f"<span style='color:{color}'>{text}</span>")
 
     def try_login(self):
-        name = self.name.text().strip()
-        ok = (self._token_in_field and self.password.text() == self.PLACEHOLDER and
-              auth.check_token(name, str(self.settings.value("login/token", "")), self.users_path))
-        ok = ok or auth.check(name, self.password.text(), self.users_path)
-        if ok:
-            self.user = name
-            self.settings.setValue("login/user", name)
-            self.settings.setValue("login/token", auth.remember_token(name, self.users_path)
-                                   if self.remember.isChecked() else "")
-            self.accept()
-            return
-        self.tries += 1
-        self.password.clear()
-        self._token_in_field = False
-        self.error.setText("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" + (" (ลองครั้งที่ %d/5)" % self.tries))
-        if self.tries >= 5:
-            self.reject()
+        """Opens the program: signs in first when an e-mail and a password were typed but
+        «ลงชื่อใช้งาน» was not pressed; the year being up is asked by check_license next."""
+        lic, box = self.lic, self.box
+        if box is not None and lic is not None:
+            email = box.findChild(QLineEdit, "userEmail").text().strip()
+            pw = box.findChild(QLineEdit, "userPassword").text().strip()
+            if email and pw and (not lic.signed_in or pw != lic.saved_password):
+                if box.sign_in() not in ("renewed", "signed"):
+                    self.error.setText("ลงชื่อใช้งานไม่สำเร็จ — ตรวจสอบอีเมลและรหัสผ่าน หรือเว้นว่างไว้เพื่อใช้งานต่อ")
+                    return
+        self.user = (lic.user if lic is not None and lic.signed_in else "") or "ผู้ใช้"
+        self.settings.setValue("login/user", self.user)
+        self.accept()
 
 
 class StatsBox(QFrame):
@@ -525,7 +513,7 @@ def user_box(lic: "license.License | None" = None) -> QFrame | None:
                             + " — ใช้ได้กับเครื่องนี้เครื่องเดียว")
         note.setStyleSheet(f"font-size: 11px; color: {'#DC2626' if bad else '#55657A'};")
 
-    def sign() -> None:
+    def sign() -> str:
         res = lic.sign_in(email.text(), pw.text(), keep.isChecked())
         if res == "renewed":
             show(f"ต่ออายุแล้ว ใช้ได้ถึง {license.thai_date(lic.until)}")
@@ -533,6 +521,7 @@ def user_box(lic: "license.License | None" = None) -> QFrame | None:
             show(f"ลงทะเบียนผู้ใช้บนเครื่องนี้แล้ว · ใช้ได้ถึง {license.thai_date(lic.until)}")
         else:
             show(license.SIGN_IN_ERRORS[res], True)
+        return res
 
     def keep_changed(on) -> None:
         if not on and lic.remember:
@@ -995,6 +984,11 @@ class MainWindow(QMainWindow):
                       "รายงาน ว651 ปรับลดราคา · ว124 แผนการทำงาน · ว78 แผนการใช้พัสดุในประเทศ")
         pb.clicked.connect(lambda: self._safe(self.open_procure, "ปรับลดราคา ว651/ว124/ว78"))
         lay.addWidget(pb)
+        cb = QPushButton("📜 หนังสือรับรองผลงาน")
+        cb.setToolTip("ออกหนังสือรับรองผลงานก่อสร้าง ตามแบบที่กรมบัญชีกลางกำหนด — กรอกเอง หรือดึงข้อมูลจากงาน ว651 "
+                      "แล้วบันทึก PDF / Word / พิมพ์")
+        cb.clicked.connect(lambda: self._safe(self.open_certify, "หนังสือรับรองผลงานก่อสร้าง"))
+        lay.addWidget(cb)
         bq = QPushButton("📐 ถอดแบบตาม BOQ")
         bq.setToolTip("อ่านแบบ PDF ที่เปิดอยู่ทั้งชุด (สถาปัตย์ โครงสร้าง ไฟฟ้า สุขาภิบาล …) → CSV แบบ ปร.1 "
                       "แยกงานอาคาร งานทาง งานชลประทาน พร้อมรายงานแผ่นที่อ่านไม่ได้/ไม่ชัด")
@@ -1335,6 +1329,23 @@ class MainWindow(QMainWindow):
         from .procure_view import ProcureDialog
         dlg = ProcureDialog(self.doc_editor.family, self.usage.record, self)
         dlg.exec()
+
+    def open_certify(self, project=None, parent=None):
+        from .certify_view import CertDialog
+        dlg = CertDialog(project, self.doc_editor.garuda_path, self.usage.record, parent or self,
+                         open_in_editor=self.cert_to_editor, family=self.doc_editor.family)
+        dlg.exec()
+        return dlg.sent
+
+    def cert_to_editor(self, html: str):
+        """The certificate on the document tab, to change like any letter and print."""
+        ed = self.doc_editor
+        ed.page.reset()
+        ed._load_garuda()
+        ed.page.setHtml(html)
+        ed.page.reset()
+        ed._load_garuda()
+        self.tabs.setCurrentWidget(self.office_tabs[0])
 
     def open_boq(self):
         f = self._need()
