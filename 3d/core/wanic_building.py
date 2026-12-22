@@ -4906,7 +4906,30 @@ def shed_inner_lines(r, cols, swap, flip) -> list:
     return sorted(y for y, xs_ in rows.items() if len(xs_) >= 2)
 
 
-def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None):
+SHED_BUTT = -0.10                  # a lean-to's side against a taller storey: its edge 10 cm short of the wall line
+#                                    (outside the wall's face, under a flashing — never into the wall)
+
+
+def _shed_butts(rect, taller, ov) -> tuple:
+    """The overhang of each side of a lean-to part (world x0, y0, x1, y1): ``ov``, but ``SHED_BUTT`` where the
+    side runs along a taller storey's wall (``taller``: the rooms standing above this roof's level) — owner
+    21 Dec «หลังคาต้องไม่ซ้อนกันกับ ผนัง»: the low roof's eave never goes on into the wall over it."""
+    x0, y0, x1, y1 = rect
+    out = []
+    for k, (px, py) in enumerate(((x0 - 0.3, None), (None, y0 - 0.3), (x1 + 0.3, None), (None, y1 + 0.3))):
+        hit = False
+        for t in (0.25, 0.5, 0.75):
+            qx = px if px is not None else x0 + (x1 - x0) * t
+            qy = py if py is not None else y0 + (y1 - y0) * t
+            if any(float(rm["x"]) - 1e-6 <= qx <= float(rm["x"]) + float(rm["w"]) + 1e-6 and
+                   float(rm["y"]) - 1e-6 <= qy <= float(rm["y"]) + float(rm["d"]) + 1e-6 for rm in taller):
+                hit = True
+                break
+        out.append(SHED_BUTT if hit else ov)
+    return tuple(out)
+
+
+def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None, sides=None):
     """A เพิงหมาแหงน (shed / lean-to): one slope, the low eave on the side the rain is to run off
     (``s["shed_drain"]``: back · left · right · front), high on the opposite wall; every part of
     an L / T plan in ONE plane from the roof's one low eave line (``low``), so no water runs
@@ -4918,8 +4941,13 @@ def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None):
     r = (rect[1], rect[0], rect[3], rect[2]) if swap else tuple(rect)
     if flip:
         r = (r[0], -r[3], r[2], -r[1])
-    x0, y0, x1, y1 = r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov
-    YL = y0 if low is None else low
+    o_ = list(sides) if sides else [ov] * 4                   # world x0, y0, x1, y1 → this frame
+    if swap:
+        o_ = [o_[1], o_[0], o_[3], o_[2]]
+    if flip:
+        o_ = [o_[0], o_[3], o_[2], o_[1]]
+    x0, y0, x1, y1 = r[0] - o_[0], r[1] - o_[1], r[2] + o_[2], r[3] + o_[3]
+    YL = (r[1] - ov) if low is None else low
 
     def hy(y):                                      # height of the plane at local y
         return z0 + lift + (y - YL - ov) * tan
@@ -4972,14 +5000,14 @@ def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None):
                 segs.append([P3(x, yl, z0), P3(x, yl, zt_)])
         out["strut"].append(segs)
     for st in stations:
-        yh = y1 - ov                                   # the high wall
+        yh = r[3]                                      # the high wall
         zt = hy(yh - _dim(s["post"]) / 2) - dra / cosp
         if zt - z0 < 0.2:
             continue
-        out["tie"].append([[P3(st, y0 + ov + pw, z0), P3(st, yh - pw, z0)]])
+        out["tie"].append([[P3(st, r[1] + pw, z0), P3(st, yh - pw, z0)]])
         out["post"].append([P3(st, yh - pw - _dim(s["post"]) / 2, z0),
                             P3(st, yh - pw - _dim(s["post"]) / 2, zt)])
-        q = y0 + ov + (W - 2 * ov) / 2
+        q = (r[1] + r[3]) / 2
         zq = hy(q - hs / 2) - dra / cosp
         # the half-way strut on the tie only where no inner beam line holds the rafters already
         out["strut"].append([[P3(st, q, z0), P3(st, q, zq)]] if (zq - z0 > 0.3 and not inner) else [])
@@ -5311,7 +5339,13 @@ def _roof_lines_of(data, s, top, nfl):
                 out["split"] = cut_
                 out["plate"] = _split_plates(out["plate"], cut_)
         low_ = _shed_low(rects, s)
-        parts = [_roof_shed(rect, z0 + dz, s, cols, lift, pstep, low_) for rect, dz in zip(rects, dzs)]
+        try:
+            fl_, _sk = stacked(data)
+            taller = [rm for f_ in fl_[nfl:] for rm in f_["rooms"]]
+        except Exception:
+            taller = []
+        parts = [_roof_shed(rect, z0 + dz, s, cols, lift, pstep, low_, _shed_butts(rect, taller, ov) if taller else None)
+                 for rect, dz in zip(rects, dzs)]
     elif s.get("roof") == "thai":
         # ทรงไทย: a steep gable over the walls (a short overhang) and a
         # gentler ปีกนก on both long sides, tucked under its eave
@@ -6970,6 +7004,15 @@ def gable_infill(data, lines=None) -> list:
             low_ = f_ != k or (bool(sp_) and not on_cut and bool(wl.get("exterior")))
             zz = skin_z(c0[0] + ux * a, c0[1] + uy * a, lines["skin"], z0 if low_ else None)
             prof.append((a, (zz - under) if zz is not None else z0))
+        if low_ and len(prof) > 2:
+            # a lean-to stops short of the taller storey's wall (SHED_BUTT): at the wall's end there only the
+            # high roof is overhead — the low wall still stops under its own roof, carried on from beside it
+            zs_ = sorted(zt for _a, zt in prof)
+            mid_ = zs_[len(zs_) // 2]
+            ok_ = [i for i, (_a, zt) in enumerate(prof) if zt <= mid_ + 1.5]
+            if ok_:
+                prof = [(a, zt if zt <= mid_ + 1.5 else prof[min(ok_, key=lambda j: abs(j - i))][1])
+                        for i, (a, zt) in enumerate(prof)]
         if max(zt - z0 for _a, zt in prof) < 0.25:
             continue
         # keep the corners of the profile only
@@ -7843,7 +7886,10 @@ def soffit_parts(data, lines=None, s=None) -> list:
             rects += [tuple(r) for r in lines.get("front_rects") or []]   # under the จั่วหน้า too
         if not rects:
             continue
-        eaves = [(r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov) for r in rects]
+        taller = [rm for f in floors[nfl:] for rm in f["rooms"]] if s.get("roof") == "shed" else []
+        sides_ = [(_shed_butts(r, taller, ov) if taller else (ov, ov, ov, ov)) for r in rects]
+        # a lean-to against a taller storey stops short of its wall: the soffit too (as the roof)
+        eaves = [(r[0] - o[0], r[1] - o[1], r[2] + o[2], r[3] + o[3]) for r, o in zip(rects, sides_)]
         standing = [rm for f in floors[max(nfl - 1, 0):] for rm in f["rooms"]]
         from core import wanic_minimal as MN
         if MN.own_canopy(s):                           # the porch under its own canopy: soffit over its edge too
@@ -7938,6 +7984,13 @@ def soffit_parts(data, lines=None, s=None) -> list:
                if any(inside([(e[0] - 0.02, e[1] - 0.02, e[2] + 0.02, e[3] + 0.02) for e in eaves],
                              a[0] + (b[0] - a[0]) * f_, a[1] + (b[1] - a[1]) * f_)
                       for f_ in ((0.5,) if not clip else (0.1, 0.3, 0.5, 0.7, 0.9)))]
+        # …and only an eave of a roof that is the top one there: a lower roof's eave under a higher roof's
+        # overhang (DPT-400, owner 21 Dec «ฝ้าเพดานขาดจากกัน») is the lower part's, or the high soffit
+        # would drop to it and run on a slope from one eave down to the other
+        own_hi = [min(a[2], b[2]) for a, b in lines["eave"]
+                  if min(a[2], b[2]) in own and
+                  (skin_z((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, lines["skin"]) or -1e9) <= max(a[2], b[2]) + 0.30]
+        own = own_hi or own
         z_e = min(own) if own else min(a[2] for a, _b in lines["eave"])
         z = z_e - float(s.get("fascia_h", 0.20) if s.get("fascia", True) else 0.0)
         # only where this part's own roof is over it (owner, 3 Dec «อาคาร 2 ชั้นลักษณะนี้ไม่ต้องมีฝ้าภายนอกในชั้น 1»):
@@ -7968,6 +8021,39 @@ def soffit_cells(data, lines=None, s=None):
     if not cells:
         return [], None
     return cells, min(z for _cs, z in parts)
+
+
+SOFFIT_VENT = (0.60, 0.10, 1.20)    # ช่องระบายอากาศฝ้าชายคา: long × wide (m), one every this far along the eave
+
+
+def soffit_vents(cells) -> list:
+    """The soffit's vent grilles (owner 21 Dec «ฝ้าภายนอกอาคาร ให้ช่องระบายอากาศด้วย»): an aluminium grille
+    with insect mesh, 0.60 × 0.10 m, across the middle of every soffit band at most 1.20 m apart along the
+    eave — the roof space breathes out under the eave: [(x0, y0, x1, y1)]. A band too narrow or short for
+    one has none."""
+    ln, wd, sp = SOFFIT_VENT
+    out = []
+    for x0, y0, x1, y1 in cells:
+        along_x = (x1 - x0) >= (y1 - y0)
+        L, W = ((x1 - x0), (y1 - y0)) if along_x else ((y1 - y0), (x1 - x0))
+        if W < wd + 0.20 or L < ln + 0.30:
+            continue
+        n = max(int(math.floor((L - 0.30) / sp + 1e-9)), 1)
+        step = L / n
+        for i in range(n):
+            c = step * (i + 0.5)
+            if along_x:
+                xc, yc = x0 + c, (y0 + y1) / 2
+                out.append((xc - ln / 2, yc - wd / 2, xc + ln / 2, yc + wd / 2))
+            else:
+                xc, yc = (x0 + x1) / 2, y0 + c
+                out.append((xc - wd / 2, yc - ln / 2, xc + wd / 2, yc + ln / 2))
+    return out
+
+
+def soffit_vent_count(data) -> int:
+    """How many vent grilles the soffit has — the BOQ bills what the 3D shows."""
+    return sum(len(soffit_vents(cs)) for cs, _z in soffit_parts(data))
 
 
 def soffit_area(data) -> float:
@@ -8133,6 +8219,21 @@ def _soffit_part(data, lines, s, cells, z):
             ("ระดับ", "ลาดตามแนวจันทัน ยึดโครงคร่าวใต้จันทันโดยตรง" if sloped else f"{z:+.2f} ม."),
             ("สูตรวัสดุ", "5.41 ฝ้าระแนงไม้เทียม (หลักเกณฑ์ 2569)"),
             ("รายการ BOQ", "ฝ้าชายคา (หลักเกณฑ์ 4.2 ข้อ 2.1)")]
+    vents = soffit_vents(cells)
+    if vents:
+        grille = _UnderRafters(boards.zr, bt + 2 * fh) if sloped else _Boxes((0.0, 0.0), (1.0, 0.0), z)
+        vent_paint = {"color": (0.16, 0.17, 0.18)}
+        for vx0, vy0, vx1, vy1 in vents:
+            grille.box(vx0, vx1, vy0, vy1, -0.004, bt + 0.001, vent_paint)
+        gv = grille.group(f"ช่องระบายอากาศฝ้าชายคา ตะแกรงอลูมิเนียม + มุ้งกันแมลง "
+                          f"{SOFFIT_VENT[0] * 100:.0f}×{SOFFIT_VENT[1] * 100:.0f} ซม. · {len(vents)} ช่อง",
+                          "roof", "soffit_vent", "ช่องระบายอากาศฝ้าชายคา", "IfcAirTerminal")
+        if gv is not None:
+            out.append(_tag(gv, "roof", "soffit_vent", "ช่องระบายอากาศฝ้าชายคา",
+                            [("ชนิด", "ตะแกรงระบายอากาศอลูมิเนียม พร้อมมุ้งกันแมลง"),
+                             ("ขนาด", f"{SOFFIT_VENT[0]:.2f} × {SOFFIT_VENT[1]:.2f} ม."),
+                             ("ระยะ", f"ไม่เกิน {SOFFIT_VENT[2]:.2f} ม. ตามแนวชายคา"),
+                             ("จำนวน", f"{len(vents)} ช่อง")]))
     g = boards.group(f"ฝ้าชายคาระแนงไม้เทียม · {area:.2f} ตร.ม.", "roof", "soffit",
                      "ฝ้าชายคา", "IfcCovering")
     if g is not None:
@@ -8471,7 +8572,7 @@ VIEW_KINDS = [
     ("soffit", "ฝ้าชายคา", False), ("soffit_frame", "โครงฝ้าชายคา", False),
     ("eave_gutter", "รางน้ำ", False), ("downspout", "ท่อลงน้ำ", False),
     # every other thing a build makes has its own named layer (owner, 4 Dec «ทุกวัสดุที่มีในโมเดลจะต้องมีเลเยอร์»)
-    ("soffit_fix", "อุปกรณ์ยึดฝ้าชายคา", False), ("coffer", "ฝ้าหลุม", False), ("led_cove", "ไฟ LED หลืบฝ้า", False),
+    ("soffit_fix", "อุปกรณ์ยึดฝ้าชายคา", False), ("soffit_vent", "ช่องระบายอากาศฝ้าชายคา", True), ("coffer", "ฝ้าหลุม", False), ("led_cove", "ไฟ LED หลืบฝ้า", False),
     ("stair_finish", "ผิวบันได", False), ("gable", "ปิดหน้าจั่ว", False),
     ("gable_board", "แผ่นปิดหน้าจั่ว", False), ("infill", "ผนังปิดหน้าจั่ว", False), ("gutter", "รางน้ำตะเข้", False),
     ("sheet", "หลังคาเพิ่มเติม", False), ("canopy", "กันสาดหน้าประตู", False), ("plinth", "แถบสีฐานผนัง", True), ("band", "คานทับหลัง/เอ็นรัด", True), ("stair_post", "เสาบันได", True),

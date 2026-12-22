@@ -600,10 +600,12 @@ def _clear_upper(data):
 
 
 def upper_columns(data, target: float = 0.98) -> list:
-    """From the second storey up, one smaller column section «CU1» where it passes (the least size no
-    narrower than the beams framing in, ≥ 20 cm, with 1 % ≤ ρ ≤ 4 % and the clear gap), checked by a fresh
-    analysis of every upper storey — the ground floor's section stays below it. A building of one storey,
-    or one whose upper columns cannot be smaller, is left as it is. The Thai line of what changed."""
+    """From the second storey up the column keeps the ground floor's section (owner 21 Dec «ถ้าหน้าตัดเสา
+    มีขนาดไม่เท่ากัน ให้มีขนาดเสาเท่ากัน เพื่อความสวยงาม และรับกำลังได้ดี»): no step in the face, no gap
+    beside the wall — only the vertical bars may be fewer, «CU1», where the lightest set that passes
+    (1 % ≤ ρ ≤ 4 %, the clear gap, the drift and the province's wind/earthquake unchanged) is lighter
+    than the ground floor's. A building of one storey, or one whose ground columns differ, keeps one mark
+    up the whole height. The Thai line of what changed."""
     from core import wanic_building as B
     _clear_upper(data)
     E = B.elements(data)
@@ -614,35 +616,33 @@ def upper_columns(data, target: float = 0.98) -> list:
     col0 = [c for c in E["columns"] if int(c.get("floor", 0)) == 0]
     if not col0:
         return []
-    b0 = max(min(float(lib[c["mark"]].get("b", 0.2)), float(lib[c["mark"]].get("h", 0.2))) for c in col0)
-    bw = max([float(lib.get(bm["mark"], {}).get("b", 0.2)) for bm in E["beams"] if int(bm.get("level", 0)) >= 1]
-             or [MIN_COL])
-    lo = max(MIN_COL, math.ceil(bw / SECTION_STEP - 1e-9) * SECTION_STEP)
-    sizes = [round(lo + i * SECTION_STEP, 2) for i in range(20) if lo + i * SECTION_STEP < b0 - 1e-6]
-    if not sizes:
+    secs = {(round(float(lib[c["mark"]].get("b", 0.2)), 3), round(float(lib[c["mark"]].get("h", 0.2)), 3),
+             lib[c["mark"]].get("main")) for c in col0}
+    if len(secs) != 1:
         return []
+    b, h, main0 = next(iter(secs))
+    bar0 = R.parse_bar(main0)
+    if not bar0 or not bar0.n:
+        return []
+    as0 = bar0.n * bar0.area
     base = dict(lib[col0[0]["mark"]])
     drift0 = bool(drift_bad(data))
     lat0 = bool(lateral_bad(data)[0])
-    bars4 = [t for t in BARS if t[0] % 4 == 0]                 # square columns: bars alike on every face
     pts = sorted({(round(c["x"], 3), round(c["y"], 3)) for c in E["columns"] if int(c.get("floor", 0)) >= 1})
     upper_floors = range(1, n)
-    for b in sizes:
-        # a first try with the most bars that fit, for the demands; then the least bars that pass
-        trial = None
-        for nb, d in sorted(bars4, key=lambda t: -t[0] * t[1] ** 2):
-            As_ = nb * math.pi * (d / 10) ** 2 / 4
-            if As_ > RHO_MAX * b * b * 1e4 or As_ < 0.01 * b * b * 1e4:
-                continue
-            gap, gmin = R.col_clear(b, b, R.parse_bar(f"{nb}-DB{d}"), 6, R.cover_of({"main": f"{nb}-DB{d}"}, "column"))
-            if gap >= gmin - 5e-4:
-                trial = (nb, d)
-                break
-        if trial is None:
+    mk = f"{UPPER}1"
+    cands = []
+    for nb, d in BARS:
+        if nb % 2 or (abs(b - h) < 1e-6 and nb % 4):
             continue
-        mk = f"{UPPER}1"
-        data.setdefault("library", {})[mk] = {**base, "kind": "column", "b": b, "h": b,
-                                              "main": f"{trial[0]}-DB{trial[1]}"}
+        As_ = nb * math.pi * (d / 10) ** 2 / 4
+        if As_ > RHO_MAX * b * h * 1e4 or As_ < 0.01 * b * h * 1e4 or As_ >= as0 - 1e-6:
+            continue
+        gap, gmin = R.col_clear(b, h, R.parse_bar(f"{nb}-DB{d}"), 6, R.cover_of({"main": f"{nb}-DB{d}"}, "column"))
+        if gap >= gmin - 5e-4:
+            cands.append((As_, nb, d))
+    for _As, nb, d in sorted(cands):
+        data.setdefault("library", {})[mk] = {**base, "kind": "column", "b": b, "h": h, "main": f"{nb}-DB{d}"}
         a = data.setdefault("assign", {})
         for x, y in pts:
             rec = dict(a.get(_node(x, y)) or {})
@@ -652,33 +652,12 @@ def upper_columns(data, target: float = 0.98) -> list:
         res = C.analyse(data)
         b_ = res["basis"]
         ms = [m for m in res["members"] if m.group == "column" and m.name.startswith(mk + " ")]
-        if not ms or any(_ratio(m, data["library"][mk], b_) > target for m in ms):
+        if not ms or any(_ratio(m, data["library"][mk], b_) > target for m in ms) or \
+                any(not m.ok for m in ms) or (drift_bad(data) and not drift0) or (not lat0 and lateral_bad(data)[0]):
             _clear_upper(data)
             continue
-        pick = None
-        for nb, d in bars4:
-            As_ = nb * math.pi * (d / 10) ** 2 / 4
-            if As_ > RHO_MAX * b * b * 1e4 or As_ < 0.01 * b * b * 1e4:
-                continue
-            gap, gmin = R.col_clear(b, b, R.parse_bar(f"{nb}-DB{d}"), 6, R.cover_of({"main": f"{nb}-DB{d}"}, "column"))
-            if gap < gmin - 5e-4:
-                continue
-            sp = dict(data["library"][mk], main=f"{nb}-DB{d}")
-            if all(_ratio(m, sp, b_) <= target for m in ms):
-                pick = sp
-                break
-        if pick is None:
-            _clear_upper(data)
-            continue
-        data["library"][mk] = pick
-        res = C.analyse(data)
-        if any(not m.ok for m in res["members"] if m.group == "column" and m.name.startswith(mk + " ")) or \
-                (drift_bad(data) and not drift0) or \
-                (not lat0 and lateral_bad(data)[0]):         # the drift and the province's wind/earthquake too
-            _clear_upper(data)
-            continue
-        return [f"{mk} (ขั้น 6 เสาชั้นบน): ชั้น {'2' if n == 2 else f'2–{n}'} หน้าตัด {b * 100:.0f}×{b * 100:.0f} ซม. เหล็กยืน {pick['main']} "
-                f"(เสาชั้น 1 {b0 * 100:.0f}×{b0 * 100:.0f} ซม.) · {len(pts) * (n - 1)} ต้น"]
+        return [f"{mk} (ขั้น 6 เสาชั้นบน): ชั้น {'2' if n == 2 else f'2–{n}'} หน้าตัด {b * 100:.0f}×{h * 100:.0f} ซม. "
+                f"เท่าเสาชั้น 1 เหล็กยืน {nb}-DB{d} (เสาชั้น 1 {main0}) · {len(pts) * (n - 1)} ต้น"]
     return []
 
 

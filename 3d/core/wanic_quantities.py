@@ -295,6 +295,7 @@ _LINE_KINDS = [
     (("ไฟ LED เส้น",), ("led_cove",)),
     (("ราวบันได",), ("stair_rail", "stair")),
     (("บันได",), ("stair", "stair_beam", "stair_post")),
+    (("ช่องระบายอากาศฝ้าชายคา",), ("soffit_vent",)),
     (("ฝ้าชายคา",), ("soffit", "soffit_frame")),
     (("ฝ้า",), ("ceiling", "ceiling_frame")),
     (("โครงหลังคา", "ทาสีกันสนิมโครงหลังคา", "ประกับ"), ("rafter", "purlin", "ridge", "hip", "valley",
@@ -1394,6 +1395,13 @@ def compute(data, gate: bool = False) -> dict:
                              basis="พื้นที่ใต้ชายคา จากหน้าคานถึงเชิงชาย",
                              ref="หลักเกณฑ์ 4.2 ข้อ 2.1 · สูตรวัสดุ 5.41 · "
                                  "ว480 2.2.1 (ฝ้าตีเว้นร่อง ไม้เทียม)", note=snote)
+                    nv = B.soffit_vent_count(data)
+                    if nv:
+                        bill.add(g, f"ช่องระบายอากาศฝ้าชายคา ตะแกรงอลูมิเนียม + มุ้งกันแมลง "
+                                    f"{B.SOFFIT_VENT[0] * 100:.0f}×{B.SOFFIT_VENT[1] * 100:.0f} ซม.", nv, "ชุด",
+                                 mat_key="ตะแกรงระบายอากาศอลูมิเนียม", only="mat",
+                                 basis=f"ทุก {B.SOFFIT_VENT[2]:.2f} ม. ตามแนวชายคา ตามโมเดล",
+                                 ref="ค่าแรงรวมในงานฝ้าชายคา")
             if s.get("caps", True):
                 ridge = sum(P.path_length(p) for p in lines["ridge"])
                 hips = sum(P.path_length(p) for p in lines["hip"])

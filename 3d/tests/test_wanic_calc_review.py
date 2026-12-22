@@ -883,8 +883,9 @@ def test_ground_beams_hold_the_column_feet_and_footings_stay_dpt_size():
     assert lat["ground_beams"] and all(g["ratio"] <= 1.0 for g in lat["ground_beams"])
     assert all(f["ratio"] <= 1.0 for f in lat["footings"])
     lib = B.library_of(d)
-    sides = [float(sp["w"]) for sp in lib.values() if sp.get("kind") == "footing" and not str(sp.get("mark", "")).startswith("CF")
-             and float(sp.get("w", 0)) == float(sp.get("l", -1))]
+    used = {f_["mark"] for f_ in B.elements(d)["footings"]}       # the footings built (a mark left unused is not)
+    sides = [float(sp["w"]) for mk, sp in lib.items() if sp.get("kind") == "footing" and mk in used
+             and not str(sp.get("mark", mk)).startswith("CF") and float(sp.get("w", 0)) == float(sp.get("l", -1))]
     assert sides and max(sides) <= 2.0 + 1e-9
     f = FR.frames(d, "X", lat["eq"]["X"]["F"], 240.0)
     assert f["pinned"] > 0 and f["base"] and all(v[0] < 1.0 for v in f["base"].values())   # pinned feet: M ≈ 0

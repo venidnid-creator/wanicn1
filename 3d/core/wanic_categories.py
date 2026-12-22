@@ -112,7 +112,7 @@ KIND_CATEGORY = {
     "wall": 6, "plaster": 6, "infill": 6,
     "skin": 7, "tiles": 7, "cap": 7, "fascia": 7, "barge": 7, "gutter": 7, "eave_gutter": 7, "downspout": 7, "gable": 7,
     "door": 8, "window": 8,
-    "soffit": 10, "soffit_frame": 10, "ceiling": 10, "ceiling_frame": 10, "soffit_fix": 10,
+    "soffit": 10, "soffit_frame": 10, "ceiling": 10, "ceiling_frame": 10, "soffit_fix": 10, "soffit_vent": 10,
     "skirting": 10, "cornice": 10, "light": 12, "light_out": 12, "outlet": 12, "ac": 13,
     "ac_out": 13, "panel": 12, "ground_rod": 12, "fan": 13,
     "pipe_supply": 11, "pipe_drain": 11, "septic": 11, "grease": 11, "meter": 11, "tap": 11,

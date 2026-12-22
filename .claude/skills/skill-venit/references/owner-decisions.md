@@ -186,3 +186,7 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 17 Dec «ยังมีวัสดุ ที่เกินมา ช่วยแก้ไขด้วยครับ ทุกหลัง ตรวจสอบใหม่»: no wall or post in the roof space unless it closes a real step between two roofs; check all houses after roof changes.
 - 17 Dec «ช่วยแก้ไข ใน 2D ด้วยครับ อย่าให้ทับตัวอักษร»: no stroke or fill over text in the 2D program.
 - 17 Dec licence: «ให้ใช้ 1 เดือนนับจากวันที่ลงโปรแกรม ครับ» + «แล้วจึงล๊อค» + «ตัวเดิมไม่เป็นไร ตั้งแต่ เวอร์ใหม่ ที่จะ ทำ.exe»: from the next installer, an unrenewed installation runs one month from its first start, then all three programs lock until the developer's password.
+- 20 Dec «ออกแบบโครงสร้างให้ใช้ fs (working-stress) เพื่อความปลอดภัย»: WSD is the default method (fs SD40 = 2,000 ksc per ประกาศ มท. 2567); a saved SDM project stays SDM.
+- 21 Dec «ถ้าหน้าตัดเสา มีขนาดไม่เท่ากัน ให้มีขนาดเสา เท่ากัน … ใส่ไว้ในรายการคำนวณโครงสร้างด้วย»: upper-storey columns keep the ground column's section (b × h); only the standing bars may be lighter, and the calc book says so. This replaces the 14 Dec smaller upper columns.
+- 21 Dec «หลังคาต้องไม่ซ้อนกันกับ ผนัง»: a lean-to roof against a taller storey stops 10 cm short of that wall (`SHED_BUTT`), its soffit too; the low wall closes up under its own roof.
+- 21 Dec «ฝ้าภายนอกอาคาร ให้ช่องระบายอากาศด้วย»: aluminium soffit vent grilles with insect mesh, 60 × 10 cm, at most 1.20 m apart along every eave (`SOFFIT_VENT`), in the 3D and the BOQ (no price until a source price is given).

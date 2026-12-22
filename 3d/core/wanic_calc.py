@@ -4070,7 +4070,7 @@ def _analyse(data) -> dict:
             capt = f"P ยอมให้ {cap / 1000:,.2f} ตัน · R {wc_['R']:.2f} · P+M"
         out.append(Member("column", f"{c_['mark']} ชั้น {f + 1} ที่ ({c_['x']:.2f}, {c_['y']:.2f})",
                           f"Pu = {Pu / 1000:,.2f} ตัน · Mu = {Mu:,.0f} กก.-ม.", capt, r,
-                          "เสาชั้นบนที่หน้าตัด/เหล็กต่างจากเสาชั้นล่าง: รับน้ำหนักจากชั้นที่อยู่เหนือขึ้นไป", dia,
+                          "เสาชั้นบนหน้าตัดเท่าเสาชั้นล่าง (เหล็กยืนอาจน้อยกว่า): รับน้ำหนักจากชั้นที่อยู่เหนือขึ้นไป", dia,
                           qty=Pu / ((D_ + L_) / 2.0) / 1000.0, qty_unit="ตัน ต่อเสา 1 ต้น"))
         if b_["method"] != "SDM":       # the WSD demand kept for the auto-design (a size tried again)
             out[-1].wsd = {"P": Pu, "M": colM(k_, f)[0], "Lu": Lu, "Mxy": colM(k_, f)[1], "dbl": colM(k_, f)[2]}
