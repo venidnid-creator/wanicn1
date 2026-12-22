@@ -70,6 +70,7 @@ def test_walls_and_model():
 
 def test_calculation_takes_the_load_to_the_columns():
     d = _house()
+    d["calc"] = {"method": "SDM"}                     # the factored self weight (1.4) checked below
     d["free"] = {"beams": [{"pts": [[9.8, 0, 3.0], [12.8, 0, 4.0]], "mark": "B1", "w": 500}],
                  "columns": [{"x": 12.8, "y": 0, "z0": 0, "z1": 4.0, "mark": "C1"}], "walls": []}
     res = C.analyse(d)

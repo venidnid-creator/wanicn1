@@ -38,8 +38,8 @@ def coef(m: float, disc: int) -> tuple:
     return rows[-1]
 
 
-def _as_need(M, b_cm, d_cm, bar, b_):
-    """Steel (cm²) for M (kg·m) on a width b (cm)."""
+def _as_need(M, b_cm, d_cm, bar, b_, mc=False):
+    """Steel (cm²) for M (kg·m) on a width b (cm); ``mc``: WSD past Mc = Rbd² needs a thicker section (inf)."""
     if M <= 0:
         return 0.0
     if b_["method"] == "SDM":
@@ -50,6 +50,8 @@ def _as_need(M, b_cm, d_cm, bar, b_):
             return float("inf")
         return 0.85 * fc / fy * (1 - math.sqrt(disc)) * b_cm * d_cm
     fs = C.fs_of(bar, b_)
+    if mc and M * 100 > C.wsd_mc(b_["fc"], fs, b_cm, d_cm, b_.get("qc", True)) + 1e-6:
+        return float("inf")            # past Mc = Rbd² the concrete crushes first: a thicker section, not steel
     return M * 100 / (fs * C.wsd_j(b_["fc"], fs, b_.get("qc", True)) * d_cm)
 
 
@@ -57,6 +59,8 @@ def _spacing(As_per_m, bar, t):
     """The spacing (m) of ``bar`` for As (cm²/m), ≤ 3t and ≤ 0.45, down to 2.5 cm."""
     if not bar or As_per_m <= 0:
         return 0.0
+    if math.isinf(As_per_m):
+        return 0.001                    # no spacing holds it (WSD past Mc): the slab must be thicker
     s = bar.area / As_per_m
     s = min(s, 3 * t, 0.45)
     return math.floor(s * 40) / 40
@@ -416,15 +420,15 @@ def slab_rows(res_all, data, critical=False) -> list:
             kind = "Two-way Slab"
         dcm = d * 100
         dlong = dcm - (bar.d / 10.0 if bar else 1.0)      # the long-span bars lie on the short-span ones
-        need = {k: max(_as_need(v, 100, dcm if k[0] == "s" else dlong, bar, b_), asmin) if v > 0 else asmin
+        need = {k: max(_as_need(v, 100, dcm if k[0] == "s" else dlong, bar, b_, mc=True), asmin) if v > 0 else asmin
                 for k, v in (("s+", Ms_p), ("s-", Ms_n), ("l+", Ml_p), ("l-", Ml_n))}
         sp_ = {k: _spacing(v, bar, t) for k, v in need.items()}
         ok = bar is not None and bar.s and all(bar.s <= s + 1e-6 for s in sp_.values() if s)
         # what the slab can carry: the steel laid against the steel the moments need
         prov = bar.area / bar.s if bar and bar.s else 0.0       # cm² per metre width
-        need_m = max((_as_need(v, 100, dd_, bar, b_) for v, dd_ in ((Ms_p, dcm), (Ms_n, dcm), (Ml_p, dlong),
+        need_m = max((_as_need(v, 100, dd_, bar, b_, mc=True) for v, dd_ in ((Ms_p, dcm), (Ms_n, dcm), (Ml_p, dlong),
                                                                       (Ml_n, dlong)) if v > 0), default=0.0)
-        use = need_m / prov if prov else 9.99
+        use = min(need_m / prov, 9.99) if prov else 9.99
         live_cap = max((wu / use - D_ * dead) / L_, 0.0) if use > 0 else 0.0
         out.append({"mark": sl["mark"], "name": rm.get("name", ""), "floor": int(sl.get("floor", 0)), "S": S, "L": Lg, "m": m, "t": t, "d": d,
                     "bar": bar, "wu": wu, "dead": dead, "ll": ll_rm, "fin": b_["finish"], "kind": kind,

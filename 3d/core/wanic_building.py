@@ -541,7 +541,7 @@ DEFAULT_LIB = {
     "SR1": {"kind": "slab", "t": 0.12, "bars": "RB9@0.15", "ground": 0, "exterior": 1, "roof_slab": 1},
     # พื้นยื่น ค.ส.ล. / กันสาด ค.ส.ล. (owner 17 Dec «ทำสามชิ้นนี้ต่อ»): a slab fixed along one beam, free on its
     # other three edges — the bars at its top (เหล็กบน), an outside face (มยผ. 1101-64 ตาราง 13)
-    "SC1": {"kind": "slab", "t": 0.10, "bars": "RB9@0.15", "ground": 0, "exterior": 1, "cant_slab": 1},
+    "SC1": {"kind": "slab", "t": 0.10, "bars": "RB9@0.10", "ground": 0, "exterior": 1, "cant_slab": 1},
     # พื้นสำเร็จรูป (owner, 1 Dec): planks on the beams, a 5 cm topping with a wire mesh 4/6 mm
     # @0.15/0.20 on mortar spacers, «เหล็กหนวดกุ้ง» DB12 @0.20 m along the beams, 1.50 m long
     "PS1": {"kind": "slab", "t": 0.10, "precast": 1, "topping": 0.05, "bars": "RB6@0.20", "ground": 0,
@@ -1065,7 +1065,10 @@ def elements(data) -> dict:
 
     def lvl_rooms(lvl):
         return (rooms_of[lvl] if lvl < n else []) + (rooms_of[lvl - 1] if lvl > 0 else [])
-    extra = {lvl: grid_nodes(lvl_rooms(lvl), grid) for lvl in range(n + 1)}
+    # a column brought down by a room above (its own footing below) splits the beams of every lower level it
+    # passes (20 Dec, DPT-382: one ground beam spanned 18 m over two columns with footings, as point loads)
+    extra = {lvl: list(grid_nodes(lvl_rooms(lvl), grid))
+             + [p for j in range(lvl + 1, n) for p in nodes(rooms_of[j])] for lvl in range(n + 1)}
     level_segs = {lvl: segments(lvl_rooms(lvl), extra[lvl]) for lvl in range(n + 1)}
     grid_beams = {lvl: grid_beam_segments(rooms_of[min(lvl, n - 1)], grid, level_segs[lvl])
                   for lvl in range(n + 1)}
@@ -1637,6 +1640,11 @@ def grid_columns(level_segs, grid) -> tuple:
     # ต่อม่อ 2 ต้นชิดกัน (owner 20 Dec «ให้มีต่อม่อต้นเดียว»): of two column points closer than CLOSE_COLS on one
     # line, the one a beam line runs on through keeps no column (the off-grid one first) — one column, one stump
     close = set()
+    ends = {}
+    for segs in level_segs.values():
+        for a, b in segs:
+            for e in (a, b):
+                ends[e] = ends.get(e, 0) + 1
     for p in sorted(pts):
         for q in sorted(pts):
             if q <= p or p in close or q in close:
@@ -1645,7 +1653,8 @@ def grid_columns(level_segs, grid) -> tuple:
             if not ((same_x and 1e-6 < abs(p[1] - q[1]) < CLOSE_COLS) or
                     (same_y and 1e-6 < abs(p[0] - q[0]) < CLOSE_COLS)):
                 continue
-            for r in sorted((p, q), key=lambda r: (r not in off, r)):
+            # the off-grid one first, then the one fewer beams frame into (the ground beam's own node stays)
+            for r in sorted((p, q), key=lambda r: (r not in off, ends.get(r, 0), r)):
                 if runs_on(r):
                     close.add(r)
                     break

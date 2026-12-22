@@ -76,7 +76,8 @@ def test_standards_2566_seismic_provinces_and_phi():
     assert C.phi({}, "flex") == 0.90 and C.phi({"qc": False}, "flex") == 0.75
     assert C.phi({"qc": False}, "tied") == 0.60 and C.phi({}, "shear") == 0.85
     spec = {"b": 0.25, "h": 0.25, "main": "6-DB16"}
-    assert C.column_capacity(spec, {**C.DEFAULTS, "qc": False}, 240.0) < C.column_capacity(spec, C.DEFAULTS, 240.0)
+    sdm = {**C.DEFAULTS, "method": "SDM"}                      # φ is the strength method's
+    assert C.column_capacity(spec, {**sdm, "qc": False}, 240.0) < C.column_capacity(spec, sdm, 240.0)
 
 
 def test_fix_to_pass_stiffens_the_frame_until_the_drift_passes():

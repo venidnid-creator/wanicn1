@@ -319,7 +319,7 @@ def is_auto(calc) -> bool:
 
 
 #: the defaults of older versions: a file carrying one of them was not typed by hand
-_OLD_DEFAULTS = {"finish": (50.0,), "method": ("SDM",)}
+_OLD_DEFAULTS = {"finish": (50.0,)}
 
 
 def auto_values(calc) -> dict:
@@ -2593,7 +2593,7 @@ def cant_slab_check(out, sl, spc, rm, b_, E, level_rooms) -> tuple:
     r = max(r_m, r_v, r_t, r_hold, r_tor)
     out.append(Member("slab", f"{sl['mark']} {name} ยื่น {Lc:.2f} ม. ยาว {span:.2f} ม.",
                       f"Mu = wuL²/2 = {Mu:,.1f} กก.-ม./ม. · Vu = {Vu:,.0f} กก./ม.",
-                      f"φMn = {cap:,.1f} กก.-ม./ม. (เหล็กบน {spc.get('bars', '')}) · Vc = {Vc:,.0f}", r,
+                      ("φMn = " if b_["method"] == "SDM" else "M ยอมให้ = ") + f"{cap:,.1f} กก.-ม./ม. (เหล็กบน {spc.get('bars', '')}) · Vc = {Vc:,.0f}", r,
                       f"พื้นยื่นยึดแน่นที่คาน ปลายอิสระ 3 ด้าน · wu = {wu:,.0f} กก./ตร.ม. · หนา {t * 100:.0f} ซม. ≥ L/10 = "
                       f"{tmin * 100:.1f} ซม. (ACI 9.5(a))" + (" — บางกว่า" if r_t > 1 else "")
                       + "".join(f" · {x}" for x in notes),
@@ -3224,7 +3224,11 @@ def _analyse(data) -> dict:
                             ll_rm, wall_on_slab.get(id(rm), 0.0), E, s)
         if not sl.get("ground") and not spc.get("ground"):
             out.append(Member("slab", f"{sl['mark']} {rm.get('name', '')} {a:.2f}×{b2:.2f} ม.",
-                              f"Mu = {Mu:,.1f} กก.-ม./ม. ({kind})", f"φMn = {cap:,.1f} กก.-ม./ม.",
+                              (f"Mu = {Mu:,.1f} กก.-ม./ม. ({kind})" if b_["method"] == "SDM" else
+                               f"M = {Mu:,.1f} กก.-ม./ม. ({kind})"),
+                              (f"φMn = {cap:,.1f} กก.-ม./ม." if b_["method"] == "SDM" else
+                               f"M ยอมให้ = {cap:,.1f} กก.-ม./ม. (fs = {fs_of(bar, b_):,.0f}, ไม่เกิน Mc = Rbd²)"
+                               if bar else f"M ยอมให้ = {cap:,.1f} กก.-ม./ม."),
                               max(Mu / cap if cap else 9.9, r_long, r_t, r_v),
                               f"wu = {wu:,.0f} กก./ตร.ม. · หนาขั้นต่ำ (กันแอ่น) {tmin * 100:.1f} ซม."
                               + (f" — บางกว่า ต้องหนา ≥ {math.ceil(tmin * 100 - 1e-6):.0f} ซม." if r_t > 1 else "")
@@ -3720,7 +3724,7 @@ def _analyse(data) -> dict:
         r_av = cap["Av_min"] / cap["Av"] if cap.get("Av") and res.Vmax > 0.5 * cap["Vc"] else 0.0
         if r_av > 1.0:
             dnote.append(f"ปลอก Av {cap['Av']:.2f} < Av,min 3.5bws/fy = {cap['Av_min']:.2f} ตร.ซม. — ปลอกถี่ขึ้น")
-        r_str = max(r_str, r_av)
+            r_str = max(r_str, r_av)    # a minimum: it fails or holds, never a share of the strength (20 Dec)
         # As,min = 14/fy·bw·d (or 4/3 of the need) and the stirrup spacing ≤ d/2 (d/4 at high shear) —
         # รายการคำนวณจริง (ไม้ขาว p.55) checks both on every beam
         for key_, M_ in (("bot", res.Mmax), ("top", -min(res.Mmin, 0.0))):

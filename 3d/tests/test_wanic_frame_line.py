@@ -25,6 +25,7 @@ def test_every_grid_line_frame_balances_and_agrees_with_the_beam_design():
     pytest.importorskip("numpy")
     from core import wanic_calc as C, wanic_frame_line as FL
     d = _dorm()
+    d["calc"] = dict(d.get("calc") or {}, method="SDM")      # the factored case U4 against the beam design
     res = C.analyse(d)
     frames = FL.analyse(d, res)
     assert {f["frame"]["dir"] for f in frames} == {"X", "Y"}

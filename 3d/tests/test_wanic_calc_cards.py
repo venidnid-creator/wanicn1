@@ -15,6 +15,7 @@ from core import wanic_rc as R
 def _d():
     d = R.apply_grid(B.default_data(), [4.9, 4.9], [4.9, 2.0], 2)
     d["settings"]["roof"] = "hip"
+    d["calc"] = {"method": "SDM"}                   # the strength-method figures these cards were checked by hand in
     return d
 
 
@@ -43,7 +44,7 @@ def test_footing_rows_check_soil_and_shear():
     assert r["q"] > r["P"] / (r["w"] * r["l"])       # includes the footing and the soil on it
     assert r["Vc2"] > 0 and r["nbar"] >= 2
     d["library"] = {"F1": {"w": 2.8, "l": 2.8, "t": 0.45}}      # LL 200 (กฎกระทรวง 2566): a bigger footing
-    d["calc"] = {"soil": 10.0}                       # a site of 10 t/m² (the default is 5)
+    d["calc"] = {"soil": 10.0, "method": "SDM"}      # a site of 10 t/m²
     big = max(CC.footing_rows(C.analyse(d), d), key=lambda r: r["P"])
     # the owner: the calc book reports the bars the drawing shows (DB12@0.15 → 18), not more —
     # fewer than needed is a fail with its own advice

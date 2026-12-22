@@ -11,6 +11,7 @@ from core import wanic_advice as AD, wanic_building as B, wanic_calc as C, wanic
 HERE = os.path.dirname(os.path.abspath(__file__))
 d = B.default_data()
 RC.apply_grid(d, [4.9, 4.9], [4.9, 2.0], 2)
+d["calc"] = {"method": "SDM"}        # the textbook hand calculations compared below are by the strength method
 # the hand formulas are those of a spread footing: chosen so (auto would put these crowded
 # footings on I piles since 30 Nov — the owner's rule by the soil)
 d["foundation"] = "spread"

@@ -354,6 +354,8 @@ def footing_bars(data, res) -> list:
                 if s2 >= 0.075:
                     d_, s_, want = d2, s2, n2
                     break
+            else:                       # none fits that many: the largest bar at the least spacing (20 Dec,
+                d_ = max(d_, 25)        # a 0.65 m wide combined footing stayed on DB12@0.075 short of its steel)
             s_ = max(s_, 0.075)
         sp = dict(new_lib.get(r["mark"]) or lib.get(r["mark"]) or {})
         old = sp.get("bars")

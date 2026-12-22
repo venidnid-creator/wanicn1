@@ -38,6 +38,7 @@ def test_cantilever_by_hand():
 
 def test_cantilever_and_loads_in_the_building():
     d = _house()
+    d["calc"] = {"method": "SDM"}                 # the factored loads (1.7L) this test reads
     d["cantilevers"] = [{"level": 1, "x": 9.8, "y": 0.0, "dir": "+x", "L": 1.5}]
     d["beam_loads"] = [{"level": 1, "axis": "x", "line": 0.0, "a": 10.5, "b": 11.3, "w": 300, "type": "D"},
                        {"level": 1, "axis": "x", "line": 0.0, "a": 2.0, "b": 2.0, "P": 800, "type": "L"}]
