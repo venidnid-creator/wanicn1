@@ -58,7 +58,7 @@ def test_takeoff_by_bar_size_and_concrete():
     T = R.takeoff(E)
     assert set(T["bars"]) == {"DB12", "RB6", "RB9"}
     assert T["kg"] == pytest.approx(sum(v["kg"] for v in T["bars"].values()))
-    assert T["wire"] == pytest.approx(T["kg"] / 1000 * 20)
+    assert T["wire"] == pytest.approx(T["kg"] / 1000 * 30)      # 30 กก./ตัน หลักเกณฑ์กรมบัญชีกลาง หน้า 66
     assert T["concrete"]["column"] == pytest.approx(6 * 0.2 * 0.2 * 3.0)
     assert sum(v["n"] for k, v in T["by_mark"].items() if k == "F1") == 6
     assert R.grid_axes(E) == ([0.0, 4.0, 8.0], [0.0, 4.0])
