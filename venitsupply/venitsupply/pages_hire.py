@@ -18,7 +18,7 @@ from . import thaidate as TD
 from .i18n import T
 from .pages_budget import RED, GREEN, _buttons, _page, fy_spin, m
 from .pages_manpower import AnalysisTab, OrgTab, PickDutiesDialog, StandardsTab
-from .widgets import (MUTED, FormDialog, error, fill, fit_to_screen, need_selection, px, selected_id, table)
+from .widgets import (MUTED, FormDialog, error, fill, fit_columns, fit_to_screen, number_rows, need_selection, px, selected_id, table)
 
 
 def _do(parent, fn, *a, **k):
@@ -171,7 +171,7 @@ class AssignDialog(QDialog):
 
 # ================================================================ jobs
 class JobTab(QWidget):
-    TASK_HEAD = ["ลักษณะงานที่ปฏิบัติ (จากมาตรฐานกำหนดตำแหน่ง)", "นาที/ราย", "ราย/ปี", "นาที/ปี", "คน"]
+    TASK_HEAD = ["ลักษณะงานที่ปฏิบัติ\n(จากมาตรฐานกำหนดตำแหน่ง)", "นาที/ราย", "ราย/ปี", "นาที/ปี", "คน"]
 
     def __init__(self, page: HirePage):
         super().__init__()
@@ -180,6 +180,8 @@ class JobTab(QWidget):
         sp = QSplitter(Qt.Horizontal)
         self.t = table(["กอง", "งานที่จะจ้าง", "สาย", "คุณวุฒิ", "คน", "ค่างาน/เดือน", "สัญญา"], stretch=1)
         self.t.horizontalHeader().setMinimumSectionSize(px(40))
+        fit_columns(self.t, {0: "กองการศึกษาฯ", 3: "ปวส./อนุปริญญา"}, stretch=1)
+        self.t.setWordWrap(True)
         self.t.itemSelectionChanged.connect(self.show_tasks)
         self.t.doubleClicked.connect(lambda *_: self.edit())
         sp.addWidget(self.t)
@@ -191,7 +193,9 @@ class JobTab(QWidget):
         hh = self.tasks.horizontalHeader()
         hh.setSectionResizeMode(hh.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(0, hh.ResizeMode.Stretch)
-        self.tasks.verticalHeader().setVisible(False)
+        hh.setMinimumSectionSize(px(40))
+        self.tasks.setWordWrap(True)
+        number_rows(self.tasks)
         self.tasks.itemChanged.connect(self._recalc)
         gl.addWidget(self.tasks, 1)
         self.result = QLabel()
@@ -202,7 +206,8 @@ class JobTab(QWidget):
                           ("บันทึกปริมาณงาน", self.save_tasks, True))
         gl.addLayout(row)
         sp.addWidget(g)
-        sp.setSizes([px(720), px(520)])
+        sp.setSizes([px(760), px(520)])
+        sp.setChildrenCollapsible(False)
         lay.addWidget(sp, 1)
         row, _ = _buttons(("งานใหม่", self.new, True), ("แก้ไข", self.edit), ("ลบ", self.delete), (None, None),
                           ("อัตราค่างาน…", self.rates), ("พิมพ์เอกสาร", self.print_menu),

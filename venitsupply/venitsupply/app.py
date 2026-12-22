@@ -67,7 +67,8 @@ def page(title, hint=""):
 
 
 def buttons(*specs):
-    row = QHBoxLayout()
+    from .widgets import FlowRow
+    row = FlowRow()                       # ปุ่มยาวเกินจอขึ้นบรรทัดใหม่เอง (เจ้าของ 22 ธ.ค. «จัดหน้าจอให้ดูได้ครบทุกข้อมูล»)
     out = []
     for text, fn, *primary in specs:
         if text is None:
@@ -109,6 +110,7 @@ class HomePage(QWidget):
         outer.addWidget(w)
         self.sub = QLabel()
         self.sub.setObjectName("hint")
+        self.sub.setWordWrap(True)
         lay.addWidget(self.sub)
         body = QHBoxLayout()
         lay.addLayout(body, 1)
@@ -327,12 +329,16 @@ class AssetPage(QWidget):
         self.alert = QLabel()
         self.alert.setTextFormat(Qt.RichText)
         lay.addWidget(self.alert)
-        self.t = table(self.HEAD, stretch=11)
-        hh = self.t.horizontalHeader()
-        from PySide6.QtWidgets import QHeaderView as _HV
-        for c, wpx in ((0, 60), (2, 300), (3, 190), (4, 150)):
-            hh.setSectionResizeMode(c, _HV.Interactive)
-            hh.resizeSection(c, px(wpx))
+        self.t = table([h.replace("ราคาต่อหน่วย (บาท)", "ราคา/หน่วย\n(บาท)").replace(" (ระเบียบฯ ", "\n(")
+                        .replace("อายุการใช้งาน", "อายุการ\nใช้งาน").replace("อายุ (ปี)", "อายุ\n(ปี)")
+                        for h in self.HEAD], stretch=2)
+        # พอดีจอ 1366 (เจ้าของ 22 ธ.ค. «จัดหน้าจอให้ดูได้ครบทุกข้อมูล»): รายการยืด คอลัมน์อื่นกว้างพอดีข้อมูล ตัดบรรทัดได้
+        from .widgets import fit_columns
+        fit_columns(self.t, {0: "ลำดับ", 1: "0701-03-0001/2565", 3: "ครุภัณฑ์สำนัก", 4: "งานธุรการ",
+                             5: "30 ก.ย. 2570", 6: "789,000.00", 7: "อายุ", 8: "30 ก.ย. 2570",
+                             9: "มากกว่า 1", 10: "ใช้งาน", 11: "ใช้งานตามปกติ"}, stretch=2)
+        self.t.horizontalHeader().setMinimumSectionSize(px(40))
+        self.t.setWordWrap(True)
         self.t.doubleClicked.connect(self.edit)
         lay.addWidget(self.t, 1)
         row, _ = buttons(("เพิ่ม", self.add, True), ("แก้ไข", self.edit), ("ลบ", self.delete),

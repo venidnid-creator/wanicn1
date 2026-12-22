@@ -171,22 +171,26 @@ class BudgetPage(QWidget):
             for c, n in ((self.STAGE_COLORS[k], self.STAGE_NAMES[k]) for k in (1, 2, 3))))
         legend.setTextFormat(Qt.RichText)
         lay.addWidget(legend)
-        split = QSplitter(Qt.Horizontal)
+        from PySide6.QtGui import QGuiApplication
+        scr = QGuiApplication.primaryScreen()
+        narrow = scr is not None and scr.availableGeometry().width() < 1700
+        # จอไม่กว้าง: คำชี้แจงอยู่ใต้ตาราง ให้ตารางเห็นครบทุกคอลัมน์ (เจ้าของ 22 ธ.ค. «ดูได้ครบทุกข้อมูล»)
+        split = QSplitter(Qt.Vertical if narrow else Qt.Horizontal)
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels([T(c) for c in self.COLS])
         self.tree.setAlternatingRowColors(True)
         h = self.tree.header()
         h.setSectionResizeMode(QHeaderView.ResizeToContents)
-        h.setSectionResizeMode(0, QHeaderView.Interactive)
+        h.setSectionResizeMode(0, QHeaderView.Stretch)
         h.setStretchLastSection(False)
-        self.tree.setColumnWidth(0, 380)
+        h.setMinimumSectionSize(px(40))
         self.tree.itemDoubleClicked.connect(lambda *_: self.edit())
         self.tree.currentItemChanged.connect(lambda *_: self.show_detail())
         split.addWidget(self.tree)
         self.info = QTextBrowser()
         self.info.setStyleSheet("background:white; border:1px solid #DCD6C8; border-radius:8px;")
         split.addWidget(self.info)
-        split.setSizes([1100, 360])
+        split.setSizes([px(480), px(130)] if narrow else [1100, 360])
         lay.addWidget(split, 1)
         row, _ = _buttons(("เพิ่มรายการ", self.add, True), ("แก้ไข", self.edit), ("ลบ", self.delete),
                           (None, None), ("โอนงบประมาณ", self.transfer), ("เพิ่ม/ลดงบประมาณ", self.change),
@@ -1438,7 +1442,8 @@ class StatsPage(QWidget):
         self.win = win
         w, lay = _page("สถิติ", "สถิติการจัดซื้อจัดจ้างและการเบิกจ่าย รายวัน รายเดือน รายปี เทียบได้หลายปี")
         QVBoxLayout(self).addWidget(w)
-        top = QHBoxLayout()
+        from .widgets import FlowRow
+        top = FlowRow()                         # จอเล็ก: ช่องเลือกขึ้นบรรทัดใหม่ ไม่ดันหน้าต่างให้กว้างเกินจอ
         self.mode = QComboBox()
         for k, label in self.MODES:
             self.mode.addItem(T(label), k)
@@ -1459,8 +1464,9 @@ class StatsPage(QWidget):
         for wdg in (self.lab_month, self.month, self.year, self.lab_fy, self.fy_from, self.lab_to, self.fy):
             top.addWidget(wdg)
         top.addStretch(1)
-        row, _ = _buttons(("พิมพ์ PDF", self.pdf), ("ส่งออกตาราง", self.xlsx))
-        top.addLayout(row)
+        _, bs = _buttons(("พิมพ์ PDF", self.pdf), ("ส่งออกตาราง", self.xlsx))
+        for b in bs:
+            top.addWidget(b)
         lay.addLayout(top)
         for sig in (self.mode.currentIndexChanged, self.month.currentIndexChanged, self.year.valueChanged,
                     self.fy.valueChanged, self.fy_from.valueChanged):

@@ -437,18 +437,81 @@ class FormDialog(QDialog):
         return out
 
 
-def table(headers, stretch=1) -> QTableWidget:
+class _CornerLabel(QWidget):
+    """Paints «ลำดับ» on the table's top-left corner (above the row numbers)."""
+
+    def __init__(self, t):
+        super().__init__(t)
+        self.t = t
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        t.verticalHeader().geometriesChanged.connect(self._place)
+        t.horizontalHeader().geometriesChanged.connect(self._place)
+
+    def _place(self, *_):
+        vh, hh = self.t.verticalHeader(), self.t.horizontalHeader()
+        fw = self.t.frameWidth()
+        self.setGeometry(fw, fw, vh.width(), hh.height())
+        self.raise_()
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QPainter
+        from PySide6.QtWidgets import QStyle, QStyleOptionHeader
+        opt = QStyleOptionHeader()
+        opt.initFrom(self)
+        opt.rect = self.rect()
+        opt.text = T("ลำดับ")
+        opt.textAlignment = Qt.AlignCenter
+        qp = QPainter(self)
+        f = qp.font()
+        f.setBold(True)
+        qp.setFont(f)
+        self.style().drawControl(QStyle.CE_Header, opt, qp, self)
+
+
+def number_rows(t: QTableWidget):
+    """ลำดับที่ 1, 2, 3 … ทางซ้ายของตาราง (เจ้าของ 22 ธ.ค. 2569 «ให้มีลำดับที่» ทุกตาราง) — ไม่เปลี่ยนเลขคอลัมน์."""
+    vh = t.verticalHeader()
+    vh.setVisible(True)
+    vh.setDefaultAlignment(Qt.AlignCenter)
+    vh.setSectionResizeMode(QHeaderView.Fixed)
+    vh.setMinimumWidth(px(52))
+    vh.setSectionsClickable(False)
+    t.setCornerButtonEnabled(False)
+    t._corner = _CornerLabel(t)
+
+
+def table(headers, stretch=1, numbered=None) -> QTableWidget:
     t = QTableWidget(0, len(headers))
     t.setHorizontalHeaderLabels([T(h) for h in headers])
     t.setEditTriggers(QAbstractItemView.NoEditTriggers)
     t.setSelectionBehavior(QAbstractItemView.SelectRows)
     t.setAlternatingRowColors(False)
-    t.verticalHeader().setVisible(False)
+    if numbered is None:                       # ตารางที่มีคอลัมน์ลำดับของตัวเองอยู่แล้วไม่ต้องใส่ซ้ำ
+        numbered = bool(headers) and not str(headers[0]).startswith("ลำดับ") and headers[0] != ""
+    if numbered:
+        number_rows(t)
+    else:
+        t.verticalHeader().setVisible(False)
     h = t.horizontalHeader()
     h.setSectionResizeMode(QHeaderView.ResizeToContents)
     if stretch is not None:
         h.setSectionResizeMode(stretch, QHeaderView.Stretch)
     return t
+
+
+def fit_columns(t: QTableWidget, widths: dict, stretch=None):
+    """คอลัมน์ข้อความยาวกว้างคงที่ (ตัดท้าย แสดงเต็มเมื่อชี้) เพื่อให้ตารางพอดีจอ ไม่ต้องเลื่อนซ้ายขวา."""
+    h = t.horizontalHeader()
+    t.ensurePolished()
+    fm = t.fontMetrics()
+    for c, w in widths.items():
+        h.setSectionResizeMode(c, QHeaderView.Interactive)
+        # ตัวเลข = ขนาด px ; ข้อความ = กว้างพอให้ข้อความตัวอย่างนี้อยู่ในบรรทัดเดียว (ตามฟอนต์ของเครื่อง)
+        h.resizeSection(c, px(w) if isinstance(w, (int, float)) else fm.horizontalAdvance(w) + px(12))
+    t._fit_rows = True
+    t.setWordWrap(True)
+    if stretch is not None:
+        h.setSectionResizeMode(stretch, QHeaderView.Stretch)
 
 
 def fill(t: QTableWidget, rows, ids=None, right=()):
@@ -463,11 +526,15 @@ def fill(t: QTableWidget, rows, ids=None, right=()):
             else:
                 txt = "" if v is None else str(v)
             it = QTableWidgetItem(txt)
+            if len(txt) > 24:
+                it.setToolTip(txt)
             if c in right or isinstance(v, (int, float)):
                 it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             if c == 0 and ids is not None:
                 it.setData(Qt.UserRole, ids[r])
             t.setItem(r, c, it)
+    if getattr(t, "_fit_rows", False) and t.rowCount() <= 1500:
+        t.resizeRowsToContents()           # คอลัมน์กว้างคงที่: ข้อความยาวขึ้นบรรทัดใหม่ให้อ่านครบ
 
 
 def selected_id(t: QTableWidget):
@@ -483,3 +550,108 @@ def need_selection(parent):
 
 def error(parent, exc):
     QMessageBox.warning(parent, T("ข้อผิดพลาด"), str(exc))
+
+
+from PySide6.QtCore import QPoint, QRect, QSize  # noqa: E402
+from PySide6.QtWidgets import QLayout, QSpacerItem, QSizePolicy  # noqa: E402
+
+
+class FlowRow(QLayout):
+    """A row of buttons that wraps onto the next line when the window is narrow (no button off the screen).
+    ``addStretch()`` pushes what follows to the right on its line, like in a QHBoxLayout."""
+
+    def __init__(self, parent=None, spacing=6):
+        super().__init__(parent)
+        self._items = []
+        self.setSpacing(spacing)
+        self.setContentsMargins(0, 0, 0, 0)
+
+    # QHBoxLayout-like API
+    def addStretch(self, _=1):
+        self.addItem(QSpacerItem(0, 0, QSizePolicy.Expanding, QSizePolicy.Minimum))
+
+    def insertWidget(self, index, w, *_):
+        self.addChildWidget(w)
+        from PySide6.QtWidgets import QWidgetItem
+        self._items.insert(index, QWidgetItem(w))
+        self.invalidate()
+
+    def addWidget(self, w, *_):
+        super().addWidget(w)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._do(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._do(rect, False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        size = QSize()
+        for it in self._items:
+            if it.widget() is not None and not it.widget().isHidden():
+                size = size.expandedTo(it.minimumSize())
+        return size + QSize(0, 0)
+
+    def _lines(self, width):
+        sp = self.spacing()
+        lines, cur, x = [], [], 0
+        for it in self._items:
+            w = it.widget()
+            if w is not None and w.isHidden():
+                continue
+            if it.spacerItem() is not None:
+                cur.append((it, 0))
+                continue
+            iw = it.sizeHint().width()
+            if cur and x + iw > width and any(i.widget() is not None for i, _ in cur):
+                lines.append(cur)
+                cur, x = [], 0
+            cur.append((it, iw))
+            x += iw + sp
+        if cur:
+            lines.append(cur)
+        return lines
+
+    def _do(self, rect, test):
+        sp = self.spacing()
+        y = rect.y()
+        for line in self._lines(rect.width()):
+            widgets = [(i, w) for i, w in line if i.spacerItem() is None]
+            if not widgets:
+                continue
+            h = max(i.sizeHint().height() for i, _ in widgets)
+            used = sum(w for _, w in widgets) + sp * (len(widgets) - 1)
+            stretches = sum(1 for i, _ in line if i.spacerItem() is not None)
+            extra = max(0, rect.width() - used)
+            x = rect.x()
+            if not test:
+                for i, w in line:
+                    if i.spacerItem() is not None:
+                        x += extra // stretches if stretches else 0
+                        continue
+                    i.setGeometry(QRect(QPoint(x, y), QSize(w, h)))
+                    x += w + sp
+            y += h + sp
+        return y - rect.y() - sp if y > rect.y() else 0

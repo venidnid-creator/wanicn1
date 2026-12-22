@@ -51,6 +51,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25–26 พ.ย. | «ตัดสายบริหาร/อำนวยการออก», พนักงานจ้าง standards from a Pak Kret notice, 11 blank standards; then the real annual-inspection Excel (3,397 items) + อบต.ไม้ขาว useful-life notice (3 ต.ค. 2565): import by กอง/year, expiry colours (red expired, orange ≤1 yr, green >1 yr), alerts 1 yr/1 month, category comparison (blue/yellow/orange + «แจ้งสถานะ», «(n รายการ)» link), attach-notice button → 2026.11.26.1 (`lifecycle.py`). |
 | 27 พ.ย. | Chrome blocked the installer zip («Dangerous download blocked», unsigned exe); procurement form: «เพิ่มช่องเลือกกอง … แสดงเงินเหลือในหมวด … รายชื่อเจ้าหน้าที่ผู้จัดทำในกอง», «จำนวนงวด», «ผู้ตรวจรับ 1 คน / คณะกรรมการ 3–5 คน» → 2026.11.27.1 (`staff` table, procurement columns preparer/installments/inspect_mode/committee_members). |
 | 21 ธ.ค. | Nine review items: licence «เหมือน Wanicnsurvey2d3d เมื่อครบ 1 ปี ให้ขอรหัสผ่าน», «เพิ่มลำดับที่», 5.1 inspection xlsx not importing, budget before reason + reason from ordinance «ทุกช่องต้องมีที่มา», smaller fonts, signers per กอง, keep every attached document as a file, monthly สขร.1 per กอง and combined (ว 568), 2295 dates → 2026.12.21.1 (`license.py`, `attachments.py`, `pages_docs.py`, `tools/venitsupply_code.py`). |
+| 22 ธ.ค. | «เจ้าหน้าที่พัสดุ ตัดคำว่า พัสดุ ออกทุกรายการ» → «เจ้าหน้าที่» everywhere; «ให้มีลำดับที่ และจัดหน้าจอให้ดูได้ครบทุกข้อมูล» + «ทุกชีส ตรวจสอบด้วย» → row numbers on every `table()`, `fit_columns()` (widths from sample text), `FlowRow` wrapping button rows, every page/tab checked at 1366×768 and 1600×900 with no horizontal scrolling (same version 2026.12.21.1). |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -76,7 +77,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | File | Lines | Purpose | Public names (methods) |
 |---|---:|---|---|
 | `venitsupply/venitsupply/__init__.py` | 8 | พัสดุเวนิช (VENIT SUPPLY) — โปรแกรมบริหารพัสดุภาครัฐ. |  |
-| `venitsupply/venitsupply/app.py` | 1334 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), AssetPage(12), MaterialPage(10), LoanPage(4), InspectPage(4), ReportPage(6), SettingsPage(9) |
+| `venitsupply/venitsupply/app.py` | 1340 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), AssetPage(12), MaterialPage(10), LoanPage(4), InspectPage(4), ReportPage(6), SettingsPage(9) |
 | `venitsupply/venitsupply/attachments.py` | 124 | เอกสารแนบ — เก็บไว้อ้างอิงทุกฉบับ. | AttachmentMixin(7) |
 | `venitsupply/venitsupply/budget.py` | 426 | งบประมาณรายจ่ายตามข้อบัญญัติ (องค์กรปกครองส่วนท้องถิ่น). | BudgetMixin(19), read_table |
 | `venitsupply/venitsupply/db.py` | 478 | ฐานข้อมูลพัสดุ (SQLite ไฟล์เดียว .vsdb). | Store(37) |
@@ -90,15 +91,15 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/lifecycle.py` | 542 | อายุการใช้งานครุภัณฑ์ตามประกาศของหน่วยงาน, การแจ้งเตือนหมดอายุ, นำเข้าผลการตรวจสอบพัสดุประจำปี (Excel) | parse_thai_date, add_years, life_state, LifecycleMixin(18) |
 | `venitsupply/venitsupply/manpower.py` | 736 | อัตรากำลังตามสายการบังคับบัญชา: กอง › ฝ่าย › งาน › ตำแหน่ง (กรอบ / มีคนครอง / ว่าง), | U, parse_standard, propose_subs, base_title, is_executive, need_people, ManpowerMixin(24) |
 | `venitsupply/venitsupply/ordinance_pdf.py` | 477 | อ่านข้อบัญญัติงบประมาณรายจ่าย (PDF จากระบบ e-LAAS) — ใช้ในโปรแกรมและจากบรรทัดคำสั่ง. | fix_thai, words, column, parse, skeleton, parse_details, reflow, attach_details, write_csv, read_ordinance, to_rows |
-| `venitsupply/venitsupply/pages_budget.py` | 1540 | หน้าจองบประมาณ (ข้อบัญญัติ), จัดซื้อจัดจ้าง และสถิติ. | fy_spin, m, MoneyCard(1), BudgetBox(1), BudgetPage(14), LineTable(3), ProcDialog(2), ProcPage(14), BarChart(3), StatsPage(4) |
+| `venitsupply/venitsupply/pages_budget.py` | 1546 | หน้าจองบประมาณ (ข้อบัญญัติ), จัดซื้อจัดจ้าง และสถิติ. | fy_spin, m, MoneyCard(1), BudgetBox(1), BudgetPage(14), LineTable(3), ProcDialog(2), ProcPage(14), BarChart(3), StatsPage(4) |
 | `venitsupply/venitsupply/pages_docs.py` | 195 | หน้าต่าง «ผู้ลงนามแยกกอง» และ «เอกสารแนบ» (เก็บไฟล์ไว้อ้างอิงทุกฉบับ). | SignersDialog(1), AttachmentsDialog(6) |
-| `venitsupply/venitsupply/pages_hire.py` | 823 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(13), DocSettingsDialog(1), SummaryTab(2) |
-| `venitsupply/venitsupply/pages_manpower.py` | 961 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
+| `venitsupply/venitsupply/pages_hire.py` | 828 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(13), DocSettingsDialog(1), SummaryTab(2) |
+| `venitsupply/venitsupply/pages_manpower.py` | 977 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
 | `venitsupply/venitsupply/procurement.py` | 600 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(31) |
 | `venitsupply/venitsupply/reports.py` | 682 | รายงานพัสดุ: HTML (สำหรับพิมพ์/ส่งออก PDF) และแถวตาราง (ส่งออกตารางคำนวณ). | money, qty, Report(2), asset_list, asset_card, depreciation_year, material_balance, stock_card, issue_slip, loans_report, inspection_report, disposal_report |
 | `venitsupply/venitsupply/thaidate.py` | 44 | Thai dates and the government fiscal year (1 ต.ค. – 30 ก.ย.). | parse, fiscal_year, fiscal_range, thai, today |
-| `venitsupply/venitsupply/widgets.py` | 485 | Shared widgets: Buddhist-era date edit, form dialog, tables, style. | thai_digit_font, ui_metrics, make_style, pt, px, scrolled, fit_to_screen, parse_be, fmt_be, ThaiDateEdit(4), FormDialog(3), table |
+| `venitsupply/venitsupply/widgets.py` | 657 | Shared widgets: Buddhist-era date edit, form dialog, tables, style. | thai_digit_font, ui_metrics, make_style, pt, px, scrolled, fit_to_screen, parse_be, fmt_be, ThaiDateEdit(4), FormDialog(3), number_rows |
 | `venitsupply/venitsupply/xlsx.py` | 78 | Minimal .xlsx writer (no outside library): sheets of text/number rows. | write |
 | `venitsupply/main.py` | 8 | พัสดุเวนิช (VENIT SUPPLY) — start the program. |  |
 | `venitsupply/tools/build_skill.py` | 167 | Regenerate the automatic parts of the «venit-supply» skill and package it. | block_version, block_builds, block_modules, block_data, block_tests, block_history, render, package, main |
@@ -279,7 +280,9 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 **แก้ตามที่เจ้าของตรวจ (21 ธ.ค. 2569)**
 - หน้าหลัก: อายุการใช้งานแบบเดียวกับ WANICNSURVEY — ใช้ได้ฟรีครั้งละ 1 ปี เมื่อครบปีแจ้งอีเมลและหมายเลขเครื่อง
   (VS-XXXX-XXXX) แก่ผู้พัฒนาเพื่อขอรหัสผ่าน ต่ออายุได้ปีละครั้ง; แสดงวันหมดอายุ ผู้ใช้ และปุ่ม «ลงทะเบียนผู้ใช้ / ต่ออายุ…»
-- ตารางครุภัณฑ์มีคอลัมน์ «ลำดับ»
+- ทุกตารางมีเลข «ลำดับ» และจัดหน้าจอให้เห็นข้อมูลครบโดยไม่ต้องเลื่อนซ้ายขวา (จอ 1366×768 ขึ้นไป) —
+  ข้อความยาวขึ้นบรรทัดใหม่ ชี้เมาส์ดูข้อความเต็ม ปุ่มที่ล้นจอขึ้นบรรทัดใหม่; หน้าโครงสร้าง·อัตรากำลังเห็นกรอบ/ครอง/ว่าง
+  และทุกคอลัมน์ของตำแหน่ง; หน้างบประมาณบนจอไม่กว้างแสดงคำชี้แจงใต้ตาราง
 - นำเข้าบัญชีผลการตรวจสอบพัสดุ: รายการหลักที่ไม่มีเลขลำดับ (เช่น 108-69-0010/2 … ชุดเครื่องรับสัญญาณ ประกอบด้วย)
   นำเข้าครบแล้ว และแถว «1. … 2. …» ที่ไม่มีเลขรหัสเป็นส่วนประกอบของรายการก่อนหน้า (เดิมถูกนำเข้าเป็นครุภัณฑ์ — ลบให้เมื่อนำเข้าใหม่)
   ไฟล์ 5.1 บัญชี 1–4 ครั้งที่ 3: 3,287 รายการ ยอดตรงกับไฟล์ทุกบัญชี; นำเข้าซ้ำไม่เพิ่มรายการซ้ำ

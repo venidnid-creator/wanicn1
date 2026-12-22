@@ -17,7 +17,7 @@ from . import hire_reports as HR
 from . import manpower as M
 from .i18n import T
 from .pages_budget import GREEN, RED, _buttons
-from .widgets import MUTED, FormDialog, error, fill, fit_to_screen, need_selection, px, selected_id, table
+from .widgets import MUTED, FormDialog, error, fill, fit_columns, fit_to_screen, need_selection, px, selected_id, table
 
 AMBER = "#B45309"
 
@@ -51,7 +51,7 @@ def _short(a) -> str:
 class OrgTab(QWidget):
     """กอง › ฝ่าย › งาน (tree) + ตำแหน่งของหน่วยงานที่เลือก (กรอบ/ครอง/ว่าง/ภาระงาน/ขาด)."""
 
-    POS_HEAD = ["ตำแหน่ง", "ระดับ", "ประเภท", "กรอบ", "มีคนครอง", "ว่าง", "ภาระงาน (คน)", "ต้องการ", "ขาด/เกิน",
+    POS_HEAD = ["ตำแหน่ง", "ระดับ", "ประเภท", "กรอบ", "มีคน\nครอง", "ว่าง", "ภาระงาน\n(คน)", "ต้อง\nการ", "ขาด/\nเกิน",
                 "ข้อเสนอ"]
 
     def __init__(self, page):
@@ -63,12 +63,15 @@ class OrgTab(QWidget):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels([T("ส่วนราชการ (สายการบังคับบัญชา)"), T("กรอบ"), T("ครอง"), T("ว่าง")])
+        self.tree.setHeaderLabels([T("ส่วนราชการ"), T("กรอบ"), T("ครอง"), T("ว่าง")])
+        self.tree.setIndentation(px(14))
         self.tree.itemSelectionChanged.connect(self.show_positions)
         self.tree.itemDoubleClicked.connect(lambda *_: self.edit_div())
         ll.addWidget(self.tree, 1)
         row, _ = _buttons(("เพิ่มกอง", self.add_top, True), ("เพิ่มหน่วยงานย่อย", self.add_sub),
-                          ("แก้ไข", self.edit_div), ("ลบ", self.del_div), ("รายชื่อเจ้าหน้าที่…", self.staff))
+                          ("แก้ไข", self.edit_div), ("ลบ", self.del_div))
+        ll.addLayout(row)
+        row, _ = _buttons(("รายชื่อเจ้าหน้าที่…", self.staff), (None, None))
         ll.addLayout(row)
         sp.addWidget(left)
         right = QWidget()
@@ -76,15 +79,16 @@ class OrgTab(QWidget):
         rl.setContentsMargins(0, 0, 0, 0)
         self.title = QLabel(T("ตำแหน่ง"))
         self.title.setObjectName("section")
+        self.title.setWordWrap(True)
         rl.addWidget(self.title)
         self.route = QLabel()
         self.route.setWordWrap(True)
         self.route.setTextFormat(Qt.RichText)
         rl.addWidget(self.route)
         self.pos = table(self.POS_HEAD, stretch=9)
-        hh = self.pos.horizontalHeader()
-        hh.setSectionResizeMode(0, hh.ResizeMode.Interactive)
-        hh.resizeSection(0, px(250))
+        # พอดีจอ: ตำแหน่ง/ประเภทกว้างคงที่ ตัดบรรทัดได้ ข้อเสนอยืดเต็มที่เหลือ (ชี้เมาส์ดูข้อความเต็ม)
+        fit_columns(self.pos, {0: "ผู้ช่วยนักทรัพยากรบุคคล", 1: "ปก./ชก.", 2: "พนักงานจ้างตาม"}, stretch=9)
+        self.pos.setWordWrap(True)
         self.pos.doubleClicked.connect(lambda *_: self.workload())
         rl.addWidget(self.pos, 1)
         self.sum = QLabel()
@@ -92,11 +96,14 @@ class OrgTab(QWidget):
         self.sum.setTextFormat(Qt.RichText)
         rl.addWidget(self.sum)
         row, _ = _buttons(("เพิ่มตำแหน่ง", self.add_pos), ("แก้ไขตำแหน่ง", self.edit_pos), ("ลบตำแหน่ง", self.del_pos),
-                          (None, None), ("ภาระงาน (ปริมาณงาน)…", self.workload, True),
-                          ("พิมพ์เอกสาร 4/5", self.print_pos), ("สร้างงานจ้างเหมาจากตำแหน่งนี้", self.make_job))
+                          (None, None), ("ภาระงาน (ปริมาณงาน)…", self.workload, True))
+        rl.addLayout(row)
+        row, _ = _buttons((None, None), ("พิมพ์เอกสาร 4/5", self.print_pos),
+                          ("สร้างงานจ้างเหมาจากตำแหน่งนี้", self.make_job))
         rl.addLayout(row)
         sp.addWidget(right)
-        sp.setSizes([px(470), px(820)])
+        sp.setSizes([px(430), px(910)])
+        sp.setChildrenCollapsible(False)
         lay.addWidget(sp, 1)
         row, _ = _buttons((None, None), ("กำหนดกองให้รายการงบประมาณ", self.assign),
                           ("โหลดโครงสร้าง อบต.ไม้ขาว (แผนอัตรากำลัง 2570–2572)", self.seed))
@@ -114,6 +121,7 @@ class OrgTab(QWidget):
             a = s.unit_analysis(d["id"])
             it = QTreeWidgetItem([d["name"], str(a["frame"]), str(a["occupied"]), str(a["vacant"])])
             it.setData(0, Qt.UserRole, d["id"])
+            it.setToolTip(0, d["name"])
             for c in (1, 2, 3):
                 it.setTextAlignment(c, Qt.AlignCenter)
             if a["vacant"]:
@@ -128,9 +136,13 @@ class OrgTab(QWidget):
         for d in s.divisions():
             add(None, d)
         self.tree.expandToDepth(1)
-        self.tree.setColumnWidth(0, px(330))
+        th = self.tree.header()                 # ชื่อหน่วยงานยืด ตัวเลขกรอบ/ครอง/ว่าง เห็นครบเสมอ
+        th.setStretchLastSection(False)
+        th.setSectionResizeMode(0, th.ResizeMode.Stretch)
+        cw = max(self.tree.fontMetrics().horizontalAdvance(T(x)) for x in ("กรอบ", "ครอง", "ว่าง", "888")) + px(12)
         for c in (1, 2, 3):
-            self.tree.setColumnWidth(c, px(52))
+            th.setSectionResizeMode(c, th.ResizeMode.Fixed)
+            self.tree.setColumnWidth(c, cw)
         if self.tree.currentItem() is None and self.tree.topLevelItemCount():
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
         self.show_positions()
@@ -151,6 +163,7 @@ class OrgTab(QWidget):
                          a["frame"], a["occupied"], a["vacant"], f"{a['fte']:.2f}" if a["has_load"] else "",
                          a["need"] if a["need"] is not None else "", _short(a), HR.proposal_text(a)] for a in data],
              ids=[p["id"] for p in rows])
+        self.pos.resizeRowsToContents()
         for r, a in enumerate(data):
             if a["vacant"]:
                 self.pos.item(r, 5).setForeground(QColor(AMBER))
@@ -571,6 +584,8 @@ class StandardsTab(QWidget):
         self.line.currentIndexChanged.connect(self.load_titles)
         ll.addWidget(self.line)
         self.titles = QListWidget()
+        self.titles.setWordWrap(True)            # ชื่อตำแหน่งยาวขึ้นบรรทัดใหม่ ไม่ต้องเลื่อนซ้ายขวา
+        self.titles.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.titles.currentTextChanged.connect(self.show)
         ll.addWidget(self.titles, 1)
         row, _ = _buttons(("ตำแหน่งใหม่…", self.new_title),)
@@ -581,6 +596,7 @@ class StandardsTab(QWidget):
         rl.setContentsMargins(0, 0, 0, 0)
         self.head = QLabel()
         self.head.setObjectName("section")
+        self.head.setWordWrap(True)              # ชื่อตำแหน่งยาวไม่ดันหน้าต่างให้กว้างเกินจอ
         rl.addWidget(self.head)
         self.t = table(["ด้าน", "ข้อ", "ลักษณะงานที่ปฏิบัติ / หัวข้อย่อย"], stretch=2)
         self.t.setWordWrap(True)
