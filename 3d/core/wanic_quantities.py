@@ -780,11 +780,21 @@ def compute(data, gate: bool = False) -> dict:
         concrete(g, "บันได", vol, "พื้นที่หน้าตัดขั้นบันได × กว้าง + ชานพัก + คาน/เสารับบันได")
         formwork(g, "บันได", area, "ท้องบันได + ข้าง 2 ด้าน + ลูกตั้ง")
     outline = B.building_outline(E)
-    rail = sum(B.stair_railing(e["st"], s, B.floor_bounds(E, e["floor"]))["length"] for e in E["stairs"]) + sum(
-        math.dist(a, b) for e in E["stairs"] if e["floor"] + 1 < E["n"]
+    # as the 3D: the rails stop at a column's face, no baluster inside a column (B.railing_members)
+
+    def _cut(e_, a, b, up=0):
+        return sum(math.dist(p[:2], q[:2]) for p, q in B.clear_of_boxes(a, b, B.col_boxes(E, e_["floor"] + up, 0.03)))
+
+    def _slope(a, b):
+        L2 = math.dist(a[:2], b[:2])
+        return math.dist(a, b) / L2 if L2 > 1e-9 else 1.0
+    rail = sum(_cut(e, a, b) * _slope(a, b) for e in E["stairs"]
+               for a, b in B.stair_railing(e["st"], s, B.floor_bounds(E, e["floor"]))["rails"]) + sum(
+        _cut(e, a, b, 1) for e in E["stairs"] if e["floor"] + 1 < E["n"]
         for a, b in B.well_railing(e["st"], s, outline, B.next_stairs_of(E, e["floor"] + 1)))
     if rail:                                          # ราวบันได as the standard plans
-        posts = sum(len(B.stair_railing(e["st"], s, B.floor_bounds(E, e["floor"]))["posts"]) for e in E["stairs"])
+        posts = sum(1 for e in E["stairs"] for pp in B.stair_railing(e["st"], s, B.floor_bounds(E, e["floor"]))["posts"]
+                    if not B._in_boxes(pp[0], B.col_boxes(E, e["floor"], 0.03)))
         bill.add(g, B.RAIL_TEXT, rail, "ม.", waste=5.0, mat_key="ราวบันไดไม้เนื้อแข็ง 2\"x4\"",
                  basis=f"ราวบันไดตามแนวลาด + ราวกันตกรอบช่องบันไดชั้นบน รวม {rail:.2f} ม. · "
                        f"ลูกกรงบันได {posts} ต้น (ทุกขั้น) สูง {B.RAIL_H:.2f} ม.",

@@ -687,3 +687,5 @@ Upper columns equal to the ground section (bars only lighter, calc note); lean-t
 
 ### 22 Dec (3) — fs 2,000 / RB 1,200 confirmed; lower roofs vs taller walls on every roof type
 `fs_line` in calc notes; `LEANTO_RISE`, `_shed_butts` gap measure, phantom wall clipping (`walls_`/`croofs`) in `_roof_lines_of`; `in_leanto` soffit; mep corridor kind.
+
+### 22 Dec (4) — stair railings clear of columns (`col_boxes`, `clear_of_boxes`), BOQ follows.

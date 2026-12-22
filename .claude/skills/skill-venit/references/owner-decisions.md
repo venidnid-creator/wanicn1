@@ -193,3 +193,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 22 Dec «ใช้ fs 2,000 … RB จะใช้ ประมาณ 1200 และ DB ด้วย»: WSD steel stresses fs = 0.5 fy — SD40 2,000 (fy ≥ 4,000), SD30 1,500, RB (SR24) 1,200; column bars in compression 0.40 fy (1,600 for SD40). Every beam, column and footing note in the calc book states them (`fs_line`).
 - 22 Dec (from «หลังคาต้องไม่ซ้อนกันกับ ผนัง», all buildings): a lower roof never goes on into a taller storey's wall — a small part (rise ≤ 1.50 m, `LEANTO_RISE`) is a lean-to off the wall draining away from it; a big one keeps its gable / hip, cut back 10 cm short of the wall (or of a gap) like an L roof.
 - 22 Dec: a corridor (โถงทางเดิน / ทางเดิน) gets no air conditioner (it read as «โถง» = living room).
+- 20 Dec «ราวบันไดชนเสา»: a stair railing or the stair-opening guard rail stops at a column's face; no baluster inside a column (3D and BOQ alike).

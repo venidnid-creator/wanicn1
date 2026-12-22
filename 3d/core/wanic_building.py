@@ -2365,11 +2365,12 @@ def structure_members(data) -> tuple[list, dict]:
     for e in E["stairs"]:
         for g_ in stair_members(e["st"], s, e["floor"] * E["H"], stair_cols(E, e["floor"])):
             add(g_, "stair")
-        for g_ in railing_members(e["st"], s, e["floor"] * E["H"], floor_bounds(E, e["floor"])):
+        for g_ in railing_members(e["st"], s, e["floor"] * E["H"], floor_bounds(E, e["floor"]),
+                                  col_boxes(E, e["floor"], 0.03)):
             add(g_, "stair_rail")
         if e["floor"] + 1 < E["n"]:                   # the guard rail round the opening upstairs
             for g_ in well_railing_members(e["st"], s, (e["floor"] + 1) * E["H"], building_outline(E),
-                                           next_stairs_of(E, e["floor"] + 1)):
+                                           next_stairs_of(E, e["floor"] + 1), col_boxes(E, e["floor"] + 1, 0.03)):
                 add(g_, "stair_rail")
     rooms_of = [f["rooms"] for f in E["floors"]]
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)
@@ -4299,11 +4300,62 @@ def _well_railing(stp, s, outline) -> list:
     return out
 
 
-def well_railing_members(stp, s, z, outline, next_stairs=()) -> list:
-    """The guard rail around the stair opening in 3D: the 2"x4" rail at
-    0.90 m and a 1" baluster every 0.20 m."""
+def col_boxes(E, floor, grow=0.0) -> list:
+    """The plan boxes (x0, y0, x1, y1) of the columns standing on ``floor``, ``grow`` m bigger all round."""
+    lib = E.get("lib") or {}
     out = []
-    for a, b in well_railing(stp, s, outline, next_stairs):
+    for c in E.get("columns") or []:
+        if int(c.get("floor", 0)) != int(floor):
+            continue
+        sp = lib.get(c.get("mark")) or {}
+        b = float(sp.get("b", 0.2) or 0.2)
+        h = float(sp.get("h", b) or b)
+        out.append((c["x"] - b / 2 - grow, c["y"] - h / 2 - grow, c["x"] + b / 2 + grow, c["y"] + h / 2 + grow))
+    return out
+
+
+def clear_of_boxes(a, b, boxes) -> list:
+    """The pieces of segment a → b (2D or 3D points) whose plan lies outside every box (x0, y0, x1, y1): a rail
+    stops at the face of a column it would run into (owner 20 Dec «ราวบันไดชนเสา»)."""
+    ts = [(0.0, 1.0)]
+    for x0, y0, x1, y1 in boxes:
+        lo, hi = 0.0, 1.0
+        for k, (m0, m1) in enumerate(((x0, x1), (y0, y1))):
+            d_ = b[k] - a[k]
+            if abs(d_) < 1e-12:
+                if not (m0 < a[k] < m1):
+                    lo, hi = 1.0, 0.0
+                    break
+                continue
+            t0, t1 = sorted(((m0 - a[k]) / d_, (m1 - a[k]) / d_))
+            lo, hi = max(lo, t0), min(hi, t1)
+        if hi <= lo:
+            continue
+        nxt = []
+        for u0, u1 in ts:
+            for v0, v1 in ((u0, min(u1, lo)), (max(u0, hi), u1)):
+                if v1 - v0 > 1e-9:
+                    nxt.append((v0, v1))
+        ts = nxt
+    L = math.dist(a[:2], b[:2])
+    out = []
+    for u0, u1 in ts:
+        if (u1 - u0) * L > 0.05 or L < 1e-9:
+            out.append((tuple(a[k] + (b[k] - a[k]) * u0 for k in range(len(a))),
+                        tuple(a[k] + (b[k] - a[k]) * u1 for k in range(len(a)))))
+    return out
+
+
+def _in_boxes(p, boxes) -> bool:
+    return any(x0 < p[0] < x1 and y0 < p[1] < y1 for x0, y0, x1, y1 in boxes)
+
+
+def well_railing_members(stp, s, z, outline, next_stairs=(), cols=()) -> list:
+    """The guard rail around the stair opening in 3D: the 2"x4" rail at
+    0.90 m and a 1" baluster every 0.20 m — stopping at the face of a column (``cols``: plan boxes)."""
+    out = []
+    segs = [q for a, b in well_railing(stp, s, outline, next_stairs) for q in clear_of_boxes(a, b, cols)]
+    for a, b in segs:
         out.append(_member("structure", "stair_rail", "ราวกันตกช่องบันได", "rect", dict(b=50.0, h=100.0),
                            [(a[0], a[1], z + RAIL_H), (b[0], b[1], z + RAIL_H)], ifc="IfcRailing",
                            name='ราวกันตกช่องบันได ไม้เนื้อแข็ง 2"x4"'))
@@ -4312,6 +4364,8 @@ def well_railing_members(stp, s, z, outline, next_stairs=()) -> list:
         for i in range(n + 1):
             t = i / n
             p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+            if _in_boxes(p, cols):
+                continue
             out.append(_member("structure", "stair_rail", "ลูกกรง", "pipe", dict(D=33.4, t=2.3),
                                [(p[0], p[1], z), (p[0], p[1], z + RAIL_H)], ifc="IfcRailing",
                                name='ลูกกรงแป๊บดำ Ø 1"'))
@@ -4326,9 +4380,14 @@ def building_outline(E) -> tuple:
             max(r["x"] + r["w"] for r in rooms), max(r["y"] + r["d"] for r in rooms))
 
 
-def railing_members(stp, s, z, bounds=None) -> list:
-    """The railing in 3D: the hardwood rail 50×100 mm and the Ø 1" balusters."""
+def railing_members(stp, s, z, bounds=None, cols=()) -> list:
+    """The railing in 3D: the hardwood rail 50×100 mm and the Ø 1" balusters — none of it inside a column
+    (``cols``: plan boxes; the rail stops at the column's face)."""
     r = stair_railing(stp, s, bounds)
+    if cols:
+        r = dict(r, rails=[q for a, b in r["rails"] for q in clear_of_boxes(a, b, cols)],
+                 posts=[pp for pp in r["posts"] if not _in_boxes(pp[0], cols)],
+                 newels=[pp for pp in (r.get("newels") or []) if not _in_boxes(pp[0], cols)])
     out = []
     for a, b in r["rails"]:
         out.append(_member("structure", "stair_rail", "ราวบันได", "rect", dict(b=50.0, h=100.0),
