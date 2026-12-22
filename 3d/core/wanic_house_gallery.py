@@ -635,6 +635,8 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
                     f["stairs"].append(dict(s_, id=f"{SA.AUTO_ID}{k + 1}u{j}"))
     if sm.get("facade"):
         _feature_in_frame(d)
+    if not sm.get("source"):                         # a ready-made house: the ridge not too high (owner 18 Dec)
+        B.low_roof(d)
     d["title"] = f"{sample} · {sm['name']} · {st['name']}"
     return d
 

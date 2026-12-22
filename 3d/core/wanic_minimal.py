@@ -32,7 +32,11 @@ CANOPY_OVER, CANOPY_PITCH, CANOPY_RISE = 0.60, 3.0, 0.30   # porch roof: out pas
 SHEET_T, SOFFIT_DROP = 0.04, 0.15
 
 ROOF_TEXT = "หลังคาระเบียง/ที่จอดรถ มุงเหล็กรีดลอน (Metal Sheet) 0.35 มม. สีตามชุด"
-ROOF_STEEL_TEXT = "โครงหลังคาระเบียง/ที่จอดรถ เหล็กกล่อง (คานริม 100×50×2.3 · จันทัน 50×50×2.3 @ 0.60 ม.) ทาสีกันสนิม + สีจริง"
+ROOF_STEEL_TEXT = ("โครงหลังคาระเบียง/ที่จอดรถ เหล็กกล่อง (คานริม 100×50×2.3 · จันทัน 50×50×2.3 @ 0.60 ม. · "
+                   "แป 50×50×2.3 @ 0.80 ม.) ทาสีกันสนิม + สีจริง")
+#: แปหลังคาระเบียง (owner 18 Dec «จุดนี้จะต้องมี จันทัน และ แป เก็บรายละเอียดเล็ก ๆ น้อย ๆ ด้วยครับ ทุกหลัง»): the
+#: sheet on purlins across the rafters, no further apart than the low-pitched roofs' rafters (MINI_RAFTER_SP)
+CANOPY_PURLIN_SP = 0.80
 ROOF_SOFFIT_TEXT = "ฝ้าใต้หลังคาระเบียง/ที่จอดรถ ไฟเบอร์ซีเมนต์บอร์ด 6 มม. ทาสีขาว พร้อมโครงคร่าว"
 ROOF_FASCIA_TEXT = "เชิงชายหลังคาระเบียง/ที่จอดรถ ไฟเบอร์ซีเมนต์เรียบ ทาสีตามชุด"
 ROOF_FLASH_TEXT = "แผ่นปิดรอยต่อหลังคาชนผนัง (Flashing) เหล็กพับเคลือบสี"
@@ -363,8 +367,31 @@ def pieces(data) -> list:
                (0.0, zt - SOFFIT_DROP - 0.012)]
         fascia = [(L - 0.025, zo + 0.02), (L, zo + 0.02), (L, zo - SOFFIT_DROP - 0.03),
                   (L - 0.025, zo - SOFFIT_DROP - 0.03)]
+        # the frame the BOQ bills, drawn (owner 18 Dec images 445–447): edge beams round it, rafters down the
+        # slope every RAFTER_SP, purlins across them under the sheet; the sides closed by the fascia board
+        W_ = wid + 0.10
+        d0, d1 = -0.05, W_ - 0.05
+
+        def band(a_, b_, lo, hi):                    # a piece of the slope from s = a_ to b_, lo…hi under the sheet
+            return [(a_, zt - a_ * tan - lo), (b_, zt - b_ * tan - lo), (b_, zt - b_ * tan - hi), (a_, zt - a_ * tan - hi)]
+        top_ = SHEET_T
+        frame = [(band(0.0, 0.05, top_, top_ + 0.10), d0, d1),                       # back edge beam
+                 (band(L - 0.075, L - 0.025, top_, top_ + 0.10), d0, d1),            # front edge beam
+                 (band(0.0, L - 0.025, top_, top_ + 0.10), d0 + 0.025, d0 + 0.075),  # side edge beams
+                 (band(0.0, L - 0.025, top_, top_ + 0.10), d1 - 0.075, d1 - 0.025)]
+        n_r = int(math.ceil((W_ - 0.15) / RAFTER_SP - 1e-9))
+        for i in range(1, n_r):                      # rafters between the side beams
+            dc = d0 + 0.05 + (W_ - 0.10) * i / n_r
+            frame.append((band(0.05, L - 0.075, top_ + 0.05, top_ + 0.10), dc - 0.025, dc + 0.025))
+        n_p = max(int(math.ceil((L - 0.10) / CANOPY_PURLIN_SP - 1e-9)), 1)
+        for i in range(1, n_p):                      # purlins on the rafters, under the sheet
+            sc = 0.05 + (L - 0.125) * i / n_p
+            frame.append((band(sc - 0.025, sc + 0.025, top_, top_ + 0.05), d0 + 0.075, d1 - 0.075))
+        side = [(0.0, zt + 0.02), (L, zo + 0.02), (L, zo - SOFFIT_DROP - 0.03), (0.0, zt - SOFFIT_DROP - 0.03)]
+        sides = [(side, d0 - 0.025, d0), (side, d1, d1 + 0.025)]
         out.append({"kind": "porch_roof", "p0": p0, "u": (nx, ny), "w": wid + 0.10,
                     "prisms": [("sheet", sheet), ("soffit", sof), ("fascia", fascia)],
+                    "frame": frame, "sides": sides, "n_purlin": n_p - 1,
                     "area": L / math.cos(math.radians(CANOPY_PITCH)) * (wid + 0.10), "L": L, "wid": wid + 0.10,
                     "room": str(rm.get("name") or "")})
     # the breeze-block pier (เสาบล็อกช่องลม) at the porch's outer back corner, white, square holes
@@ -453,6 +480,11 @@ def members(data) -> list:
             paint = {"sheet": grey, "soffit": white, "fascia": grey}
             for what, pts in pc["prisms"]:
                 bx.prism(pts, -0.05, pc["w"] - 0.05, paint[what])
+            steel_ = {"color": (0.30, 0.31, 0.33), "mat": "เหล็กกล่อง ทาสีกันสนิม + สีจริง"}
+            for pts, a_, b_ in pc.get("frame") or []:
+                bx.prism(pts, a_, b_, steel_)
+            for pts, a_, b_ in pc.get("sides") or []:
+                bx.prism(pts, a_, b_, grey)
             name, text = "หลังคาระเบียง", ROOF_TEXT
             info = [("ชนิด", text), ("คลุม", pc["room"]), ("พื้นที่", f"{pc['area']:.2f} ตร.ม."),
                     ("รายการ BOQ", "หมวด 7 งานหลังคา · ว480 2.1.8")]
@@ -552,6 +584,7 @@ def quantities(data) -> list:
             continue
         n_r = int(math.ceil(w / RAFTER_SP - 1e-9)) + 1
         kg += (2 * L + 2 * w) * box_kg(0.10, 0.05, 0.0023) + n_r * L * box_kg(0.05, 0.05, 0.0023)
+        kg += int(pc.get("n_purlin") or 0) * w * box_kg(0.05, 0.05, 0.0023)          # แป (owner 18 Dec)
         sheet += pc["area"]
         soffit += L * w
         fascia += w + 2 * L
@@ -560,7 +593,8 @@ def quantities(data) -> list:
     if sheet > 0:
         on = " + ".join(rooms_)
         rows.append((ROOF_STEEL_TEXT, round(kg * 1.05, 2), "กก.", "1.11.1",
-                     f"คานริม 4 ด้าน + จันทันทุก {RAFTER_SP:.2f} ม. × น้ำหนักต่อเมตร (เผื่อ 5%) · {on}",
+                     f"คานริม 4 ด้าน + จันทันทุก {RAFTER_SP:.2f} ม. + แปทุก {CANOPY_PURLIN_SP:.2f} ม. "
+                     f"× น้ำหนักต่อเมตร (เผื่อ 5%) · {on}",
                      "เหล็กรูปพรรณ (ทั่วไป)"))
         rows.append((ROOF_TEXT, round(sheet, 3), "ตร.ม.", "2.1.8",
                      f"พื้นที่ตามลาด ยื่นพ้นเสา {CANOPY_OVER:.2f} ม. ลาด {CANOPY_PITCH:g}° · {on}", ""))

@@ -2230,7 +2230,34 @@ MINI_WHITE, MINI_GREY, MINI_OAK, MINI_PLINTH = (0.96, 0.96, 0.95), (0.42, 0.42, 
 CARPORT = ("ที่จอดรถ", 3.50, 6.00)
 #: ทรงนอร์ดิก (owner, 2 Dec: «หลังคาอาคาร ให้เพิ่มทรงนอร์ดิกมาด้วย»): a gable at least this steep, its
 #: eaves and barges cut nearly flush with the walls, a metal-sheet skin, the gable ends boarded
-NORDIC_PITCH, NORDIC_OVERHANG = 45.0, 0.15
+NORDIC_PITCH, NORDIC_OVERHANG = 35.0, 0.15
+#: หลังคาไม่สูงเกินไป (owner 18 Dec «หลังคาทรงนี้ ผมต้องการให้ปรับไม่สูงมากนัก เพราะโครงสร้างจะไม่แข็งแรง และมีปัญหา
+#: ในเรื่องแรงลม»): a ready-made house's ridge stands no more than this over the wall plate — the pitch is
+#: lowered to it, never below the tile's least (a concrete tile ≥ 17°; the catalogue keeps ≥ 20°)
+ROOF_RISE_MAX = {"gable": 2.40, "hip": 2.40, "manila": 2.40, "double": 2.40, "nordic": 3.20}
+ROOF_PITCH_FLOOR = {"gable": 20.0, "hip": 20.0, "manila": 20.0, "double": 20.0, "nordic": NORDIC_PITCH}
+
+
+def low_roof(data) -> float:
+    """Lower ``data``'s pitch so the ridge rises no more than :data:`ROOF_RISE_MAX` over the walls (half the
+    narrow side of the top storey, plus the eave, at the pitch). Returns the pitch kept."""
+    s = data.setdefault("settings", {})
+    roof = s.get("roof")
+    pitch = float(s.get("pitch") or 30.0)
+    if roof not in ROOF_RISE_MAX or not data.get("floors"):
+        return pitch
+    rooms = [r for r in data["floors"][-1].get("rooms") or []] or data["floors"][0].get("rooms") or []
+    if not rooms:
+        return pitch
+    w = max(float(r["x"]) + float(r["w"]) for r in rooms) - min(float(r["x"]) for r in rooms)
+    dd = max(float(r["y"]) + float(r["d"]) for r in rooms) - min(float(r["y"]) for r in rooms)
+    run = min(w, dd) / 2.0
+    if run <= 0:
+        return pitch
+    if run * math.tan(math.radians(pitch)) > ROOF_RISE_MAX[roof]:
+        pitch = max(math.degrees(math.atan(ROOF_RISE_MAX[roof] / run)), ROOF_PITCH_FLOOR[roof])
+        s["pitch"] = round(min(pitch, float(s.get("pitch") or pitch)), 1)
+    return float(s.get("pitch") or pitch)
 #: เพิงหมาแหงน: the pitch locked at no more than this
 SHED_MAX_PITCH = 10.0
 #: ทรงไทย: the main gable at least this steep, the skirts (ปีกนก) this gentle
@@ -5383,8 +5410,23 @@ def roof_zones(data) -> list:
     zones = [(floors[-1]["rooms"], len(floors))]
     for k in range(len(floors) - 1):
         above = floors[k + 1]["rooms"]
-        bare = [r for r in floors[k]["rooms"]
-                if sum(_overlap(r, a) for a in above) < 0.05 * r["w"] * r["d"]]
+        bare = []
+        for r in floors[k]["rooms"]:
+            cov = sum(_overlap(r, a) for a in above)
+            if cov < 0.05 * r["w"] * r["d"]:
+                bare.append(r)
+            elif cov < 0.95 * r["w"] * r["d"]:
+                # a room the floor above covers only in part: the rest gets its roof too (owner 21 Dec
+                # «วัสดุที่เกินมาให้สร้างให้เสร็จ ใส่หลังคา แป จันทัน» — DPT-400's car port strip stood with
+                # its ring beams and no roof)
+                x0_, y0_ = float(r["x"]), float(r["y"])
+                rect = (x0_, y0_, x0_ + float(r["w"]), y0_ + float(r["d"]))
+                cut_ = [(float(a["x"]), float(a["y"]), float(a["x"]) + float(a["w"]), float(a["y"]) + float(a["d"]))
+                        for a in above if _overlap(r, a) > 1e-6]
+                for px0, py0, px1, py1 in rect_minus(rect, cut_):
+                    if px1 - px0 >= 0.6 and py1 - py0 >= 0.6:
+                        bare.append(dict(r, x=round(px0, 4), y=round(py0, 4), w=round(px1 - px0, 4),
+                                         d=round(py1 - py0, 4), part_of=r.get("id")))
         if bare:
             zones.append((bare, k + 1))
     return zones
@@ -6626,9 +6668,13 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
             if len(tri) >= 3:
                 boards.append(("fascia", "เชิงชายตีนจั่ว", "เชิงชายตีนจั่ว ไม้สำเร็จรูป (ปิดตีนจั่วมะนิลา)",
                                barge_path([tri[0], tri[1]])))
+        # เชิงชายด้านล่างเท่ากัน (owner 18 Dec «ปรับเชิงชายให้ด้านล่างเท่ากัน»): the rake board stands up by the
+        # purlin's depth, so it is that much deeper (square to the slope) — its foot meets the eave fascia's bottom
+        barge_fp = dict(b=fp["b"], h=_mm(_dim(s["purlin"]) + float(s.get("fascia_h", 0.20)) * cos_))
         for kind, label, what, path in boards:
             L = math.dist(path[0], path[-1])
-            g = _member("roof", kind, label, "rect", foot_fp if label == "เชิงชายตีนจั่ว" else fp, path,
+            g = _member("roof", kind, label, "rect",
+                        foot_fp if label == "เชิงชายตีนจั่ว" else (barge_fp if kind == "barge" else fp), path,
                         anchor="tc", ifc="IfcMember", key=label,
                         name=f"{label} · ยาว {L:.2f} ม.",
                         info=[("ชนิด", what), ("ความยาว", f"{L:.2f} ม."),
@@ -6986,6 +7032,16 @@ def gutter_members(data, lines, s):
             spouts.append(((px, py, ze - 0.15), inward))
     legs = []
     seen = []
+    hangers = _Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
+    try:
+        sof = soffit_parts(data, lines, s)
+    except Exception:                                 # noqa: BLE001
+        sof = []
+
+    def soffit_under(x, y):
+        zs = [z for cells, z in sof for c in cells
+              if c[0] - 0.05 <= x <= c[2] + 0.05 and c[1] - 0.05 <= y <= c[3] + 0.05]
+        return min(zs) if zs else None
     for (px, py, pz), inward in spouts:
         if any(math.hypot(px - q[0], py - q[1]) < 0.8 for q in seen):
             continue
@@ -6996,13 +7052,22 @@ def gutter_members(data, lines, s):
             tx, ty = wx + ix * back, wy + iy * back
             if room_at(rooms, tx, ty) is None:
                 wx, wy = tx, ty
-        zn = pz - 0.10
-        zw = zn - max(math.hypot(wx - px, wy - py), 0.05) * 0.8
+        # owner 18 Dec «ปรับปรุงท่อรับน้ำฝนใหม่ ตามแนวเส้นสีแดง โดยมีอุปกรณ์ยึดกับโครงหลังคา»: down from the
+        # outlet to just under the soffit, level back to the wall under it, then down the wall — no diagonal
+        zs_ = soffit_under(px, py)
+        zn = min(pz - 0.10, (zs_ - 0.06) if zs_ is not None else pz - 0.10)
+        zw = zn
         legs += [((px, py, pz), (px, py, zn))]
-        if math.hypot(wx - px, wy - py) > 0.03:
+        run = math.hypot(wx - px, wy - py)
+        if run > 0.03:
             legs += [((px, py, zn), (wx, wy, zw))]
-        else:
-            zw = zn
+            # hangers: a strap up to the roof frame every 0.60 m along the level run (and one at each end)
+            n_h = max(int(run / 0.60), 1)
+            top_ = (zs_ if zs_ is not None else pz) + 0.002
+            for i_h in range(n_h + 1):
+                t_h = min(0.06 + i_h * (run - 0.12) / max(n_h, 1), run - 0.06) if run > 0.12 else run / 2
+                hx, hy = px + (wx - px) * t_h / run, py + (wy - py) * t_h / run
+                hangers.box(hx - 0.012, hx + 0.012, hy - 0.012, hy + 0.012, zn + 0.035, top_, white)
         legs += [((wx, wy, zw), (wx, wy, gl + 0.20))]
         ox, oy = wx - inward[0][0] * 0.15, wy - inward[0][1] * 0.15
         legs += [((wx, wy, gl + 0.20), (ox, oy, gl + 0.08))]
@@ -7016,6 +7081,13 @@ def gutter_members(data, lines, s):
     if g is not None:
         g.ext[EXT_KEY]["part"] = "roof"
         out.append((g, "downspout"))
+    gh = hangers.group(f"เหล็กแขวนท่อลงน้ำ ยึดโครงหลังคา · {len(seen)} จุด", "roof", "downspout_hanger",
+                       "เหล็กแขวนท่อลงน้ำ", "IfcFastener")
+    if gh is not None:
+        gh.ext[EXT_KEY]["info"] = [["ชนิด", "เหล็กรัดท่อชุบสังกะสี ยึดจันทัน/โครงคร่าวฝ้าชายคาด้วยสกรู ทุก 0.60 ม."],
+                                   ["รายการ BOQ", "หมวด 7 งานหลังคา (รวมในค่าติดตั้งท่อลงน้ำ)"]]
+        gh.ext[EXT_KEY]["part"] = "roof"
+        out.append((gh, "downspout_hanger"))
     return out
 
 
@@ -7055,15 +7127,27 @@ def gable_studs(data, lines=None) -> list:
         for zt, (px, py) in pts:
             if zt - inf["z0"] < 0.3:
                 continue
-            hit = next((q for q in out if math.hypot(px - q["x"], py - q["y"]) < 0.05), None)
+            hit = next((q for q in out if math.hypot(px - q["_px"], py - q["_py"]) < 0.05), None)
             if hit is not None:
                 hit["trib"] += Lp / 2
                 continue
+            if any(c_["z1"] > inf["z0"] + 0.3 and math.hypot(c_["x"] - px, c_["y"] - py) < cb / 2 + fits[0][0] / 2 + 0.10
+                   for c_ in E["columns"]):
+                continue                              # a column goes on up beside it: the panel ties to that (owner 20 Dec «เสาเหล็กน่าจะเกินมา»)
             # 6" as a rule; 8" for a stud over 3 m where the column is wide enough
             a_, t_, nm = fits[0] if (zt - inf["z0"] > 3.0 and len(fits) > 1) else (fits[1] if len(fits) > 1 else fits[0])
             kg_m = (4 * a_ * t_ - 4 * t_ * t_) * 7850.0
-            out.append({"x": px, "y": py, "z0": inf["z0"] + HEAD_PLATE["t"], "zt": zt - 0.02, "a": a_, "t": t_,
+            # plumb with the column below (owner 21 Dec «ขยับให้ชิดในแนวดิ่ง ยึดเสาเป็นหลัก»): the stud's outside
+            # face flush with the column's, what it is wider than the wall stays inside the roof space
+            wl_ = inf.get("wall") or {}
+            ox_, oy_ = wl_.get("out") or (0.0, 0.0)
+            sh_ = (cb / 2 - a_ / 2 - wall_offset(E, wl_)) if wl_ else 0.0
+            out.append({"x": px + ox_ * sh_, "y": py + oy_ * sh_, "_px": px, "_py": py,
+                        "z0": inf["z0"] + HEAD_PLATE["t"], "zt": zt - 0.02, "a": a_, "t": t_,
                         "name": nm, "kg_m": kg_m, "trib": Lp / k_})
+    for q in out:
+        q.pop("_px", None)
+        q.pop("_py", None)
     return out
 
 
@@ -8604,7 +8688,7 @@ KIND_TH = [("footing", "ฐานราก"), ("pile", "เสาเข็ม"),
            ("outlet", "สวิตช์/เต้ารับ"), ("panel", "ตู้ไฟ"), ("pipe_supply", "ท่อประปา"),
            ("pipe_drain", "ท่อน้ำทิ้ง"), ("septic", "ถังบำบัด"), ("walkway", "ทางเท้า"),
            ("tiles", "กระเบื้อง"),
-           ("eave_gutter", "รางน้ำชายคา"), ("downspout", "ท่อลงน้ำ"),
+           ("eave_gutter", "รางน้ำชายคา"), ("downspout", "ท่อลงน้ำ"), ("downspout_hanger", "เหล็กแขวนท่อลงน้ำ"),
            ("skin", "แผ่นหลังคา")]
 
 
@@ -8758,7 +8842,7 @@ VIEW_KINDS = [
     ("headplate", "เพลทหัวเสา", False), ("tiles", "วัสดุมุงหลังคา", False), ("cap", "ครอบสัน/ครอบตะเข้", False),
     ("skin", "แผ่นหลังคา (ผิว)", False), ("fascia", "เชิงชาย/ปั้นลม", False),
     ("soffit", "ฝ้าชายคา", False), ("soffit_frame", "โครงฝ้าชายคา", False),
-    ("eave_gutter", "รางน้ำ", False), ("downspout", "ท่อลงน้ำ", False),
+    ("eave_gutter", "รางน้ำ", False), ("downspout", "ท่อลงน้ำ", False), ("downspout_hanger", "เหล็กแขวนท่อลงน้ำ", False),
     # every other thing a build makes has its own named layer (owner, 4 Dec «ทุกวัสดุที่มีในโมเดลจะต้องมีเลเยอร์»)
     ("soffit_fix", "อุปกรณ์ยึดฝ้าชายคา", False), ("soffit_vent", "ช่องระบายอากาศฝ้าชายคา", True), ("coffer", "ฝ้าหลุม", False), ("led_cove", "ไฟ LED หลืบฝ้า", False),
     ("stair_finish", "ผิวบันได", False), ("gable", "ปิดหน้าจั่ว", False),

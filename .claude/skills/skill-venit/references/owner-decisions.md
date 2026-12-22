@@ -200,3 +200,6 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 22 Dec «ทางขึ้นบันไดยังไม่เจาะพื้น»: nothing covers a stair opening — slab, screed, tiles, ceiling all cut round it.
 - 22 Dec «ท่อปะปา และท่อน้ำทิ้งให้วางแนวทางเดินใหม่ … ให้เดินเรียบ ให้สวยงามและไม่ขวางทางเดิน และห้องใช้สอย»: a pipe that stands up through a storey stands against a wall on every storey (never mid-room, in a doorway, in the stair well or on a column); horizontal runs go square in the ceiling void or under the floor.
 - 22 Dec «เมื่อผู้ใช้เลือกทั้งหมด และ กดปุ่มอัฟเดลโมเดล … เสริมเหล็ก RB DB หรือ ขยายหน้าตัดคอนกรีต หรือ เพิ่มความหนา … ถ้าได้ ให้ทำได้เลย»: select-all in the fail dialog must bring every member to pass where a standard size exists (bars, bigger concrete, thicker slab/footing, bigger steel incl. the car-port column); what still fails is listed as «ต้องแก้เอง».
+- 18 Dec image 430 «บันไดจะมีความหนาประมาณ 12 เซนติเมตร ให้คำนวณโครงสร้างด้วย»: a stair up to a raised floor is a 12 cm waist slab, open underneath, with its calc; a long flight gets mid-span beams on posts rather than a thicker slab.
+- 18 Dec «ให้มีบันไดทางลงด้านเดียว» / «ถ้าเป็นอาคารลักษณะนี้ให้มีบันไดขึ้นด้วยครับ ทุกหลัง»: one way down (the front); every raised house has a way up (steps, or the public ramp).
+- 22 Dec «ยกเลิกรูปที่ 496 เป็นงานของ VENIT SUPPLY»: item 65 dropped.

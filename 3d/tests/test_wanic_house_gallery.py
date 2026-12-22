@@ -66,6 +66,7 @@ def test_a_tall_king_post_gets_a_section_that_carries_it():
     from core import wanic_advice as AD
     from core import wanic_calc as C
     d = G.house_data("H2", "nordic", "nordic")
+    d["settings"]["pitch"] = 45.0             # the ready-made house keeps its ridge low (owner 18 Dec); a user's 45°
     res = C.analyse(d)
     post = [m for m in res["members"] if m.name.startswith("ดั้ง")][0]
     assert not post.ok
@@ -743,3 +744,18 @@ def test_a_white_wood_house_builds_its_facade_in_vivid_colours_and_bills_it(code
     lines = " ".join(ln["desc"] for ln in Q.compute(d)["lines"])
     for part in ("ระแนงไม้สำเร็จรูปลายไม้", "ขอบหน้าต่างกลม", "เสาบล็อกช่องลม", "หลังคาระเบียง"):
         assert part in lines, part
+
+
+def test_a_ready_made_roof_is_not_too_tall():
+    """Owner 18 Dec «หลังคาทรงนี้ ผมต้องการให้ปรับไม่สูงมากนัก … แรงลม»: the ridge of a catalogue house stands no
+    more than ROOF_RISE_MAX over its walls, the pitch never under the tile's least."""
+    import math
+    for code in ("WANICNSURVEY-POOL2-1-008", "WANICNSURVEY-POOL2-1-009", "WANICNSURVEY-POOL2-1-010"):
+        d = G.house_data(code)
+        s = B.settings_of(d)
+        rooms = d["floors"][-1]["rooms"]
+        run = min(max(r["x"] + r["w"] for r in rooms) - min(r["x"] for r in rooms),
+                  max(r["y"] + r["d"] for r in rooms) - min(r["y"] for r in rooms)) / 2
+        rise = run * math.tan(math.radians(s["pitch"]))
+        assert s["pitch"] >= B.ROOF_PITCH_FLOOR[s["roof"]] - 1e-6
+        assert rise <= B.ROOF_RISE_MAX[s["roof"]] + 1e-6 or s["pitch"] <= B.ROOF_PITCH_FLOOR[s["roof"]] + 1e-6

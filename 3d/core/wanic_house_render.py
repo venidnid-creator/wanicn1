@@ -54,12 +54,12 @@ def _palette(s, style):
 WALL_KINDS = ("wall", "column", "band", "infill", "porch_wall")
 ACCENT_KINDS = ("plinth", "parapet")
 #: the boards and gutters, painted the scheme's trim colour
-TRIM_KINDS = ("fascia", "barge", "soffit", "gable_board", "eave_gutter", "downspout", "canopy")
+TRIM_KINDS = ("fascia", "barge", "soffit", "gable_board", "eave_gutter", "downspout", "downspout_hanger", "canopy")
 #: the schemes whose gable is painted with the walls (the pictures of the white house with wood-look walls)
 WHITE_GABLE = ("W1", "W2")
 #: the kinds the picture gives a colour of its own (any other kind keeps the model's colour)
 KNOWN = WALL_KINDS + ACCENT_KINDS + ("facade", "skin", "tiles", "cap", "canopy_skin", "carport_skin", "porch_roof", "fascia",
-                                     "barge", "soffit", "gable_board", "eave_gutter", "downspout", "canopy",
+                                     "barge", "soffit", "gable_board", "eave_gutter", "downspout", "downspout_hanger", "canopy",
                                      "window", "door", "porch_step", "porch", "step", "deck", "porch_rail", "rail",
                                      "walkway")
 
@@ -71,7 +71,7 @@ def _kind_color(kind, pal, area):
         return pal["wall"]
     if kind in ("skin", "tiles", "cap", "canopy_skin", "carport_skin", "porch_roof"):
         return pal["tile"]
-    if kind in ("fascia", "barge", "soffit", "gable_board", "eave_gutter", "downspout", "canopy"):
+    if kind in ("fascia", "barge", "soffit", "gable_board", "eave_gutter", "downspout", "downspout_hanger", "canopy"):
         return pal["trim"]
     if kind == "window":
         return pal["glass"] if area > 0.12 else pal["frame"]

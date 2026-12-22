@@ -65,6 +65,7 @@ Reference files (read the one you need):
 - 22 Dec: structures are designed by WSD (fs) by default; upper columns keep the ground section (bars may be lighter);
   fs SD40 1,700 · SD30 1,500 · RB 1,200 (owner 22 Dec) · steel sections from `wanic_steel_tables` (มอก. tables) · portal-frame tables `wanic_portal_tables`; no lower roof (any type) runs into a taller wall; the soffit has vent grilles. Nothing covers a stair opening (tiles too); upper pipes stand against walls (`wall_spot`); fail-dialog select-all applies roof and car-port column fixes. The owner's 20–21 Dec list is in
   `references/history.md` (22 Dec entries); finish it and run the full suite before asking «อนุมัติ» for the .exe.
+  22 Dec (8): waist-slab stairs 12 cm with calc, one way down, low gallery roofs, downpipe hangers, AC outside, real devices, minimal canopy frame, garden tap on the wall.
 - Published: **2026.12.09.2** (latest Release). Owner 15 Dec «เผยแพร่ทุกเวอร์ชั่น ยกเว้นเวอร์ชั่นล่าสุด» → asked, answer:
   publish only **2026.12.09.3** (run 48354645087, commit 7e195d2); the 8 older test builds 12.02.1–12.09.1 stay
   unpublished. Pushing the tag from the session was refused (the git proxy only takes the working branch) — the

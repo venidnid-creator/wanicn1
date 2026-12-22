@@ -156,11 +156,16 @@ def placed_in(E, rm, k) -> list:
 
 
 def _ac_wall_near(E, rm, k, el):
-    """The room's wall nearest the AC point placed (an exterior one first)."""
+    """The room's wall nearest the AC point placed — an exterior one whenever the room has one (owner 18 Dec
+    image 431 «จัดวางห้องน้ำใหม่ครับ ต้องไม่ซ้อนกัน»: a bedroom's unit on the wall it shares with the bathroom
+    put its outdoor unit in the bathroom, over the WC)."""
     from core import wanic_building as B
     best = None
+    ext = any(wl["floor"] == k and wl.get("exterior")
+              and B._on_edge(rm, (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2)
+              for wl in E["walls"])
     for wl in E["walls"]:
-        if wl["floor"] != k:
+        if wl["floor"] != k or (ext and not wl.get("exterior")):
             continue
         mx, my = (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2
         if not B._on_edge(rm, mx, my):
@@ -369,6 +374,12 @@ def members(data, E=None):
         # (รางครอบท่อ); the indoor unit hangs on its mounting plate.
         outer = off + sp["t"] / 2 + sp["po"]
         dn, df = outer + 0.30, outer + 0.30 + 0.30          # unit's near / far face
+        # never inside a room (a wall with no outside face: the unit has no place on it — the pipes go on
+        # in the ceiling to the nearest outside wall, the BOQ still counts the unit)
+        cxu = p0[0] + ux * mid + ox * (outer + 0.45)
+        cyu = p0[1] + uy * mid + oy * (outer + 0.45)
+        if not wl.get("exterior") or B.room_at(E["floors"][k]["rooms"], cxu, cyu) is not None:
+            continue
         b0, b1 = sorted((-sgn * dn, -sgn * df))
         bo = B._Boxes(p0, u, 0.0)
         steel = {"color": (0.45, 0.47, 0.50)}
@@ -508,6 +519,7 @@ def wall_lamps(B, E):
 #: ตู้ไฟ 1.50 (ขอบล่าง), เครื่องทำน้ำอุ่น 1.50
 H_SWITCH, H_OUTLET, H_OUTLET_WET, H_PANEL, H_HEATER = 1.20, 0.30, 1.20, 1.50, 1.50
 COL = {"device": (0.97, 0.97, 0.95), "panel": (0.85, 0.86, 0.88),
+       "plate": (0.99, 0.99, 0.98), "rocker": (0.90, 0.90, 0.89), "socket": (0.30, 0.30, 0.32),
        # PVC as it is sold: blue for water supply (ท่อฟ้า), grey for
        # drainage and soil (ท่อเทา), white for the downspouts
        "supply": (0.16, 0.42, 0.82), "drain": (0.62, 0.63, 0.64),
@@ -1285,6 +1297,36 @@ def _pipes_group(B, legs, D, color, name, kind, info, fittings=False, sockets_at
 DEVICE_DEPTH = 0.040
 
 
+def device_parts(dv) -> list:
+    """อุปกรณ์ไฟฟ้าเสมือนจริง (owner 18 Dec image 450 «อุปกรณ์ไฟฟ้า ให้เสมือนจริง»): a device as it is fitted — the
+    surface box (บ็อกลอย), its cover plate a little larger on its face, and on the plate a switch's rocker or
+    an outlet's two earthed sockets: boxes (x0, y0, z0, x1, y1, z1, colour)."""
+    x0, y0, z0, x1, y1, z1, c = dv["box"]
+    nx, ny = dv["n"]
+    out = [(x0, y0, z0, x1, y1, z1, c)]
+    px, py = dv["p"]
+    zc = (z0 + z1) / 2
+    along_x = abs(ny) > 0.5                          # the plate's width runs along x (a wall along x)
+    half_w = (abs(x1 - x0) if along_x else abs(y1 - y0)) / 2
+    half_h = (z1 - z0) / 2
+    cu = (x0 + x1) / 2 if along_x else (y0 + y1) / 2
+    face = DEVICE_DEPTH
+
+    def slab(u0, u1, za, zb, d0, d1, col):
+        if along_x:
+            return (u0, py + ny * d0, za, u1, py + ny * d1, zb, col)
+        return (px + nx * d0, u0, za, px + nx * d1, u1, zb, col)
+    out.append(slab(cu - half_w - 0.008, cu + half_w + 0.008, zc - half_h - 0.008, zc + half_h + 0.008,
+                    face - 0.002, face + 0.004, "plate"))
+    if dv.get("kind") == "switch":
+        out.append(slab(cu - 0.012, cu + 0.012, zc - 0.022, zc + 0.022, face + 0.004, face + 0.009, "rocker"))
+    else:
+        for du in (-0.028, 0.028):
+            out.append(slab(cu + du - 0.015, cu + du + 0.015, zc - 0.015, zc + 0.015, face + 0.004, face + 0.005,
+                            "socket"))
+    return out
+
+
 def room_devices(E, rec) -> list:
     """A room's switches (beside each door, latch side, 15 cm off the frame) and outlets (spread over
     the walls, clear of the openings): [{"kind", "p" (x, y on the wall face), "n" (into the room),
@@ -1435,6 +1477,60 @@ def panel_spot(E, rooms) -> dict:
     return {}
 
 
+def tap_spot(E, y_line, ny):
+    """Where a garden tap goes on the outer-most outside wall facing ``ny`` (the front −1, the back +1; ``y_line``
+    kept for the caller, the plan's edge on that side): the first stretch of an exterior wall of the ground floor clear of its openings (their width + 0.20 m each side),
+    of the columns, and of the facade's trims; the riser's centre 2.5 cm off the wall's outer face. None: no wall."""
+    from core import wanic_building as B
+    s = E["settings"]
+    sp = B.wall_spec(s, True)
+    half = float(E["lib"]["C1"]["b"]) / 2
+    trims = []
+    data = E.get("_data")
+    if data is not None and s.get("facade_kit"):
+        try:
+            from core import wanic_minimal as MN
+            for pc in MN.pieces(data):
+                if pc["kind"] == "porch_roof":
+                    continue
+                (px, py), (ux, uy) = pc["p0"], pc["u"]
+                if abs(uy) > 0.5 or abs(py - y_line) > 0.6:
+                    continue
+                for b in pc.get("boxes") or []:
+                    trims.append(tuple(sorted((px + ux * b[0], px + ux * b[1]))))
+                if pc.get("ring"):
+                    xs = [px + ux * q[0] for pts in pc["ring"] for q in pts]
+                    trims.append((min(xs), max(xs)))
+        except Exception:                             # noqa: BLE001
+            trims = []
+    best = None
+    for wl in E["walls"]:
+        if wl["floor"] != 0 or not wl.get("exterior"):
+            continue
+        (ax, ay), (bx, by) = wl["p0"], wl["p1"]
+        if abs(ay - by) > 1e-6 or round(float(tuple(wl.get("out") or (0, 0))[1])) != ny:
+            continue
+        x0, x1 = sorted((ax, bx))
+        blocked = [(x0 - 1, x0 + half + 0.20), (x1 - half - 0.20, x1 + 1)] + [(a - 0.15, b + 0.15) for a, b in trims]
+        for sd, op in B._openings_on(wl["p0"], wl["p1"], wl["openings"]):
+            w = B.opening_size(op, s)[0] if hasattr(B, "opening_size") else float(op.get("w") or 0.9)
+            c = x0 + sd if ax <= bx else x1 - sd
+            blocked.append((c - w / 2 - 0.20, c + w / 2 + 0.20))
+        t_ = x0 + half + 0.20
+        for a, b in sorted(blocked):
+            if a > t_ + 0.06:
+                break
+            t_ = max(t_, b)
+        if t_ > x1 - half - 0.20:
+            continue
+        outer = B.wall_offset(E, wl) + sp["t"] / 2 + sp["po"]
+        cand = (t_ + 0.05, ay + ny * (outer + 0.025))
+        key = (-ny * ay, cand[0])                     # the outer-most wall on that side, then its left end
+        if best is None or key < best[0]:
+            best = (key, cand)
+    return None if best is None else best[1]
+
+
 def install_members(data, E, rooms):
     """Switches, outlets, the consumer unit, water heaters, exhaust fans,
     supply and drain pipes, floor drains, the septic tank and grease trap,
@@ -1460,7 +1556,7 @@ def install_members(data, E, rooms):
         doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
                  and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
         hz = H_OUTLET_WET if rec["kind"] in ("wet", "kitchen") else H_OUTLET
-        devs = [d_["box"] for d_ in room_devices(E, rec)]
+        devs = [b_ for d_ in room_devices(E, rec) for b_ in device_parts(d_)]
         g = _box(B, f"สวิตช์ {rec['switches']} · เต้ารับ {rec['outlets']} ชุด · {rname}",
                  "outlet", devs, [("สวิตช์", f"{rec['switches']} ชุด สูง {H_SWITCH:.2f} ม."),
                                   ("เต้ารับคู่มีกราวด์", f"{rec['outlets']} ชุด สูง {hz:.2f} ม."),
@@ -1572,10 +1668,14 @@ def install_members(data, E, rooms):
                 risers.append((px, py, k * H + 0.55, "room"))
     d_off = max(float(s.get("drain_off", 1.5) or 0.0), 0.4)
     half_c = float(E["lib"]["C1"]["b"]) / 2
-    # garden taps on the outside walls, front and back, 0.60 m up
+    # garden taps on the outside walls, front and back, 0.60 m up — tight on the wall's face, clear of the
+    # doors, the windows and the facade's trims (owner 18 Dec image 449 «ทาสี และเก็บวัสดุ ก๊อกน้ำ ท่อ ไม่ให้ยืนออกมา»)
     taps = []
     for yy, ny in ((Y0 - half_c - 0.08, -1), (Y1 + half_c + 0.08, 1)):
         tx = X0 + min(1.0, (X1 - X0) / 3)
+        spot = tap_spot(E, Y0 if ny < 0 else Y1, ny)
+        if spot is not None:
+            tx, yy = spot
         taps.append((tx, yy, ny))
         risers.append((tx, yy, 0.60, "tap"))
     supply = supply_routes(risers, (X0, Y0, X1, Y1), half_c, d_off, z_sup, gl)
@@ -1583,7 +1683,12 @@ def install_members(data, E, rooms):
     meter = supply["meter"]
     tbx = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
     chrome = {"color": (0.80, 0.82, 0.85)}
+    from core import wanic_paint as PA
+    sch = PA.scheme(s) or {}
+    paint_ = {"color": tuple(sch.get("wall") or (0.93, 0.93, 0.91)), "mat": "ท่อทาสีตามผนัง"}
     for tx, ty, ny in taps:
+        # the riser up the wall to the tap, painted as the wall (a sleeve of paint over the blue PVC)
+        tbx.box(tx - 0.017, tx + 0.017, ty - 0.017, ty + 0.017, gl, 0.57, paint_)
         tbx.box(tx - 0.03, tx + 0.03, ty - 0.03, ty + 0.03, 0.57, 0.63, chrome)
         tbx.box(tx - 0.012, tx + 0.012, min(ty, ty + ny * 0.10), max(ty, ty + ny * 0.10),
                 0.58, 0.61, chrome)

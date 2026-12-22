@@ -1580,9 +1580,15 @@ def compute(data, gate: bool = False) -> dict:
     if pq["rooms"]:
         g = "external"
         if pq["steps"]:
-            concrete(g, f"บันไดขึ้นหน้าบ้าน ({pq['risers']} ลูกตั้ง)", pq["conc"],
-                     f"ขั้นบันไดตัน กว้าง × ลูกนอน {PO.GOING:.2f} ม. × สูงถึงดิน")
-            formwork(g, "บันไดขึ้นหน้าบ้าน", pq["form"], "ข้างขั้นบันได 2 ด้าน + ลูกตั้ง")
+            if pq.get("waist"):                      # ท้องบันไดเรียบ บนคานรับเชิงบันได (owner 18 Dec)
+                concrete(g, f"บันไดขึ้นบ้าน ท้องบันไดหนา {pq['waist'] * 100:.0f} ซม. ({pq['risers']} ลูกตั้ง)",
+                         pq["conc"], "รูปตัดขั้น + ท้องบันได × กว้าง + คานรับเชิงบันได "
+                                     f"{PO.TOE[0]:.2f}×{PO.TOE[1]:.2f} ม.")
+                formwork(g, "บันไดขึ้นบ้าน (ท้องบันได)", pq["form"], "ท้องบันได + ข้าง 2 ด้าน + ลูกตั้ง + คานรับเชิง")
+            else:
+                concrete(g, f"บันไดขึ้นหน้าบ้าน ({pq['risers']} ลูกตั้ง)", pq["conc"],
+                         f"ขั้นบันไดตัน กว้าง × ลูกนอน {PO.GOING:.2f} ม. × สูงถึงดิน")
+                formwork(g, "บันไดขึ้นหน้าบ้าน", pq["form"], "ข้างขั้นบันได 2 ด้าน + ลูกตั้ง")
             bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"]) for pc in PO.bar_pieces(data)])
             if not pq.get("wood_steps"):                 # a ready-made set: wood-look boards (wanic_minimal)
               bill.add(g, "บันไดขึ้นหน้าบ้าน: ปูกระเบื้องลูกนอน-ลูกตั้ง", pq["tread_area"], "ตร.ม.",

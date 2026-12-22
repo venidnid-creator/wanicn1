@@ -4366,6 +4366,11 @@ def _analyse(data) -> dict:
             else:
                 m_.dl = m_.ll = "— (ตรวจขนาดตามกฎหมาย ไม่ใช่แรง)"
         out.extend(dz["members"])
+    try:                                              # บันไดขึ้นบ้านท้องเรียบ (owner 18 Dec): the waist slab
+        from core import wanic_porch as PO_
+        out.extend(PO_.calc_members(data, b_))
+    except Exception:                                 # noqa: BLE001 - never stops the rest
+        pass
     # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov): the wind on the gable wall it holds, a simple
     # span from the column head to the rafters; the wall's own weight down its axis (ASD, Fb 0.6Fy)
     try:
