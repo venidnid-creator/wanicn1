@@ -52,6 +52,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 27 พ.ย. | Chrome blocked the installer zip («Dangerous download blocked», unsigned exe); procurement form: «เพิ่มช่องเลือกกอง … แสดงเงินเหลือในหมวด … รายชื่อเจ้าหน้าที่ผู้จัดทำในกอง», «จำนวนงวด», «ผู้ตรวจรับ 1 คน / คณะกรรมการ 3–5 คน» → 2026.11.27.1 (`staff` table, procurement columns preparer/installments/inspect_mode/committee_members). |
 | 21 ธ.ค. | Nine review items: licence «เหมือน Wanicnsurvey2d3d เมื่อครบ 1 ปี ให้ขอรหัสผ่าน», «เพิ่มลำดับที่», 5.1 inspection xlsx not importing, budget before reason + reason from ordinance «ทุกช่องต้องมีที่มา», smaller fonts, signers per กอง, keep every attached document as a file, monthly สขร.1 per กอง and combined (ว 568), 2295 dates → 2026.12.21.1 (`license.py`, `attachments.py`, `pages_docs.py`, `tools/venitsupply_code.py`). |
 | 22 ธ.ค. | «เจ้าหน้าที่พัสดุ ตัดคำว่า พัสดุ ออกทุกรายการ» → «เจ้าหน้าที่» everywhere; «ให้มีลำดับที่ และจัดหน้าจอให้ดูได้ครบทุกข้อมูล» + «ทุกชีส ตรวจสอบด้วย» → row numbers on every `table()`, `fit_columns()` (widths from sample text), `FlowRow` wrapping button rows, every page/tab checked at 1366×768 and 1600×900 with no horizontal scrolling (same version 2026.12.21.1). |
+| 22 ธ.ค. | «บันทึกข้อมูลเพิ่มเติมตามหนังสือสั่งการ … เริ่มจาก 1 ตามขั้นตอน … แก้ไขได้เหมือน word จัดหน้าตามงานสารบัญ» + 6 sample documents and directives ว 322/ว 159/ว 124/ว 78/ว 206 → `casefile.py` + `pages_casefile.py`: case file per procurement/contract (steps 1→9), tabbed info dialog with sources, Word-like editor with saved edits, booklet PDF/Word (cover, TOC with page numbers); JobDialog TOR-10 tab (same version 2026.12.21.1). |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -80,20 +81,22 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/app.py` | 1340 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), AssetPage(12), MaterialPage(10), LoanPage(4), InspectPage(4), ReportPage(6), SettingsPage(9) |
 | `venitsupply/venitsupply/attachments.py` | 124 | เอกสารแนบ — เก็บไว้อ้างอิงทุกฉบับ. | AttachmentMixin(7) |
 | `venitsupply/venitsupply/budget.py` | 426 | งบประมาณรายจ่ายตามข้อบัญญัติ (องค์กรปกครองส่วนท้องถิ่น). | BudgetMixin(19), read_table |
-| `venitsupply/venitsupply/db.py` | 478 | ฐานข้อมูลพัสดุ (SQLite ไฟล์เดียว .vsdb). | Store(37) |
+| `venitsupply/venitsupply/casefile.py` | 625 | แฟ้มเอกสารการจัดหา (ชุดเอกสารเรียงตามขั้นตอน) — ใช้ทั้งจัดซื้อจัดจ้างทั่วไปและจ้างเหมาบริการบุคคลธรรมดา. | min_capital, CaseMixin(6), ProcCase(11), proc_approval_memo, proc_tor_report_memo, tor_sections, proc_tor, proc_price_report_memo, proc_bk06, survey_report, HireCase(2), steps |
+| `venitsupply/venitsupply/db.py` | 480 | ฐานข้อมูลพัสดุ (SQLite ไฟล์เดียว .vsdb). | Store(37) |
 | `venitsupply/venitsupply/demo.py` | 185 | ข้อมูลตัวอย่างสำหรับทดลองใช้ (สมมติทั้งหมด). | fill, budget, hire_demo |
 | `venitsupply/venitsupply/depreciation.py` | 63 | ค่าเสื่อมราคาครุภัณฑ์ — วิธีเส้นตรง ตามหลักเกณฑ์กรมบัญชีกลาง. | schedule, for_year |
-| `venitsupply/venitsupply/docx.py` | 322 | Minimal Word (.docx) writer (no outside library): converts the simple HTML the reports produce | write |
+| `venitsupply/venitsupply/docx.py` | 342 | Minimal Word (.docx) writer (no outside library): converts the simple HTML the reports produce | write |
 | `venitsupply/venitsupply/hire.py` | 556 | จ้างเหมาบริการบุคคลธรรมดา แยกตามกอง (ไม่รวมงานก่อสร้าง). | classify, month_iter, HireMixin(39), month_name |
-| `venitsupply/venitsupply/hire_reports.py` | 769 | เอกสารจ้างเหมาบริการบุคคลธรรมดา: บัญชีคำนวณปริมาณงาน, รายงานขอจ้าง, TOR, ราคากลาง บก.06, | baht_text, workload_sheet, position_workload_sheet, position_history_sheet, proposal_text, manpower_report, legal_refs, budget_text, memo, hire_approval_memo, tor_report_memo, price_report_memo |
+| `venitsupply/venitsupply/hire_reports.py` | 782 | เอกสารจ้างเหมาบริการบุคคลธรรมดา: บัญชีคำนวณปริมาณงาน, รายงานขอจ้าง, TOR, ราคากลาง บก.06, | baht_text, workload_sheet, position_workload_sheet, position_history_sheet, proposal_text, manpower_report, legal_refs, budget_text, memo, hire_approval_memo, tor_report_memo, price_report_memo |
 | `venitsupply/venitsupply/i18n.py` | 99 | ไทย / English for the program's screens (official forms stay in Thai). | T, set_lang |
 | `venitsupply/venitsupply/license.py` | 562 | อายุการใช้งานพัสดุเวนิช — กลไกเดียวกับ WANICNSURVEY (core/wanic_license.py ของผู้พัฒนาคนเดียวกัน). | add_months, thai_date, state_file, backup_files, trace_folders, earliest_trace, renewal_code, machine_number, password_for, email_of, valid_email, custom_password |
 | `venitsupply/venitsupply/lifecycle.py` | 542 | อายุการใช้งานครุภัณฑ์ตามประกาศของหน่วยงาน, การแจ้งเตือนหมดอายุ, นำเข้าผลการตรวจสอบพัสดุประจำปี (Excel) | parse_thai_date, add_years, life_state, LifecycleMixin(18) |
 | `venitsupply/venitsupply/manpower.py` | 736 | อัตรากำลังตามสายการบังคับบัญชา: กอง › ฝ่าย › งาน › ตำแหน่ง (กรอบ / มีคนครอง / ว่าง), | U, parse_standard, propose_subs, base_title, is_executive, need_people, ManpowerMixin(24) |
 | `venitsupply/venitsupply/ordinance_pdf.py` | 477 | อ่านข้อบัญญัติงบประมาณรายจ่าย (PDF จากระบบ e-LAAS) — ใช้ในโปรแกรมและจากบรรทัดคำสั่ง. | fix_thai, words, column, parse, skeleton, parse_details, reflow, attach_details, write_csv, read_ordinance, to_rows |
-| `venitsupply/venitsupply/pages_budget.py` | 1546 | หน้าจองบประมาณ (ข้อบัญญัติ), จัดซื้อจัดจ้าง และสถิติ. | fy_spin, m, MoneyCard(1), BudgetBox(1), BudgetPage(14), LineTable(3), ProcDialog(2), ProcPage(14), BarChart(3), StatsPage(4) |
+| `venitsupply/venitsupply/pages_budget.py` | 1554 | หน้าจองบประมาณ (ข้อบัญญัติ), จัดซื้อจัดจ้าง และสถิติ. | fy_spin, m, MoneyCard(1), BudgetBox(1), BudgetPage(14), LineTable(3), ProcDialog(2), ProcPage(15), BarChart(3), StatsPage(4) |
+| `venitsupply/venitsupply/pages_casefile.py` | 696 | หน้าต่างแฟ้มเอกสารการจัดหา (เจ้าของ 22 ธ.ค. 2569): | HtmlReport(1), OptDate(1), SurveyTable(2), TabbedForm(2), CaseInfoDialog(2), DocEditor(5), booklet_pdf, booklet_docx, CaseFileDialog(7), job_dialog |
 | `venitsupply/venitsupply/pages_docs.py` | 195 | หน้าต่าง «ผู้ลงนามแยกกอง» และ «เอกสารแนบ» (เก็บไฟล์ไว้อ้างอิงทุกฉบับ). | SignersDialog(1), AttachmentsDialog(6) |
-| `venitsupply/venitsupply/pages_hire.py` | 828 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(13), DocSettingsDialog(1), SummaryTab(2) |
+| `venitsupply/venitsupply/pages_hire.py` | 838 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(14), DocSettingsDialog(1), SummaryTab(2) |
 | `venitsupply/venitsupply/pages_manpower.py` | 977 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
 | `venitsupply/venitsupply/procurement.py` | 600 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(31) |
@@ -211,7 +214,7 @@ Bundled ordinance tables (`venitsupply/venitsupply/data/`):
 
 <!-- AUTO:tests -->
 Tests (`venitsupply/tests/`):
-45 tests.
+50 tests.
 
 - `test_budget_proc.py::test_budget_balance_and_transfer`
 - `test_budget_proc.py::test_procurement_flow_controls_money`
@@ -243,6 +246,11 @@ Tests (`venitsupply/tests/`):
 - `test_dec21.py::test_attachments_kept_as_files`
 - `test_dec21.py::test_skr1_monthly`
 - `test_dec21.py::test_license_one_year_then_password`
+- `test_dec22.py::test_case_info_round_trip`
+- `test_dec22.py::test_steps_build_in_order`
+- `test_dec22.py::test_edit_save_and_clear`
+- `test_dec22.py::test_booklet_pdf_and_docx`
+- `test_dec22.py::test_docx_reads_editor_html`
 - `test_hire.py::test_structure_crud`
 - `test_hire.py::test_budget_assigned_to_divisions`
 - `test_hire.py::test_workload_and_job_value`
@@ -278,6 +286,11 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 # พัสดุเวนิช (VENIT SUPPLY) 2026.12.21.1 (ทดสอบ)
 
 **แก้ตามที่เจ้าของตรวจ (21 ธ.ค. 2569)**
+- **แฟ้มเอกสาร (สารบัญ)** ทั้งจัดซื้อจัดจ้างและจ้างเหมาบุคคล: เอกสารเรียงตามขั้นตอน 1 → 9 (ขออนุมัติ · รายงานผล TOR ·
+  TOR 10 หัวข้อ ว 159 · รายงานราคากลาง · แบบ บก.06 ว 206 · บันทึกสืบราคา · รายงานขอซื้อ/ขอจ้าง · ใบสั่ง/สัญญา · ใบตรวจรับ)
+  กรอกข้อมูลเพิ่มเติมตามหนังสือสั่งการ (ว 322 e-GP, ว 124 คุณสมบัติด้านการเงิน, ว 78 SMEs) แยกแท็บตามขั้นตอน;
+  เปิดแก้ไขแต่ละฉบับได้เหมือน Word แล้วบันทึกเก็บไว้กับงาน; รวมเล่ม PDF/Word มีปก สารบัญ เลขหน้า ทุกฉบับขึ้นหน้าใหม่
+- หน้าต่าง «งานที่จะจ้าง» แบ่งเป็นแท็บ «ข้อมูลงาน» และ «TOR 10 หัวข้อ (ว 159)»
 - หน้าหลัก: อายุการใช้งานแบบเดียวกับ WANICNSURVEY — ใช้ได้ฟรีครั้งละ 1 ปี เมื่อครบปีแจ้งอีเมลและหมายเลขเครื่อง
   (VS-XXXX-XXXX) แก่ผู้พัฒนาเพื่อขอรหัสผ่าน ต่ออายุได้ปีละครั้ง; แสดงวันหมดอายุ ผู้ใช้ และปุ่ม «ลงทะเบียนผู้ใช้ / ต่ออายุ…»
 - ทุกตารางมีเลข «ลำดับ» และจัดหน้าจอให้เห็นข้อมูลครบโดยไม่ต้องเลื่อนซ้ายขวา (จอ 1366×768 ขึ้นไป) —

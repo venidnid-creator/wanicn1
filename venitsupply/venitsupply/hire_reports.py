@@ -510,6 +510,13 @@ def tor(store, jid, months=12, contract=None) -> Report:
                             "ลงวันที่ 22 กันยายน 2569) — กรณีส่งงานไม่ครบจ่ายเฉพาะวันที่ส่งมอบงานครบถ้วน"),
         ("10. การกำหนดระยะเวลารับประกันความชำรุดบกพร่อง", "ไม่มี (งานบริการ) และไม่ต้องวางหลักประกันสัญญา"),
     ]
+    # ข้อ 5–10 ที่ผู้ใช้กรอกเองในหน้าต่าง «งานที่จะจ้าง › TOR 10 หัวข้อ» (ว 159) ใช้แทนค่าเริ่มต้น
+    info = store.case_info("job", jid) if hasattr(store, "case_info") else {}
+    keys = {4: "tor_delivery", 5: "tor_criteria", 6: "tor_budget", 7: "tor_payment", 8: "tor_fine", 9: "tor_warranty"}
+    for i, k in keys.items():
+        v = (info.get(k) or "").strip()
+        if v:
+            sections[i] = (sections[i][0], "<br>".join(_e(x) for x in v.splitlines()))
     r = Report(store, "ร่างรายละเอียดขอบเขตของงาน (Terms of Reference : TOR)",
                f"จ้างเหมาบริการบุคคลธรรมดา {j['title']} {top['name'] if top else ''} ด้วยวิธีเฉพาะเจาะจง")
     r.head_html = (f"<p align=center style='font-size:18pt'><b>{_e(r.title)}</b><br>{_e(r.subtitle)}<br>"
@@ -547,6 +554,12 @@ def bk06(store, jid, contract=None, months=12) -> Report:
              " 5.3 ราคาที่เคยจ้างครั้งหลังสุดภายในระยะเวลาสองปีงบประมาณ (ถ้ามี)",
              "6. รายชื่อผู้รับผิดชอบกำหนดราคากลาง",
              f" 6.1 {_e((c['tor_by'] if c else '') or DOTS)} ตำแหน่ง {_e((c['tor_by_pos'] if c else '') or DOTS)}"]
+    src = ((store.case_info("contract", c["id"]).get("price_sources") or "").strip()
+           if c and hasattr(store, "case_info") else "")
+    if src:                                   # แหล่งที่มาที่ผู้ใช้กรอกเอง (หน้าต่าง «ข้อมูลเอกสาร»)
+        at = next(n for n, x in enumerate(lines) if x.startswith("5."))
+        end = next(n for n, x in enumerate(lines) if x.startswith("6."))
+        lines = lines[:at + 1] + [f" {_e(x)}" for x in src.splitlines() if x.strip()] + lines[end:]
     r.before = "".join(f"<p style='margin:0'>{x}</p>" for x in lines)
     r.signers = [("ผู้กำหนดราคากลาง", (c["tor_by"] if c else "") or "", (c["tor_by_pos"] if c else "") or "")]
     return r

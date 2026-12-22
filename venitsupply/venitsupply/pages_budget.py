@@ -1131,8 +1131,8 @@ class ProcPage(QWidget):
         row, btns = _buttons(("แก้ไข", self.edit), ("ลบ", self.delete), (None, None),
                              ("อนุมัติ", self.approve), ("ออกใบสั่ง/ทำสัญญา", self.order),
                              ("ตรวจรับ", self.inspect), ("เบิกจ่ายเงิน", self.pay), ("ยกเลิก", self.cancel),
-                             ("พิมพ์เอกสาร", self.print_menu), ("รายงาน สขร.1 รายเดือน", self.skr1),
-                             ("เอกสารแนบ…", self.docs))
+                             ("แฟ้มเอกสาร 1–9 (สารบัญ)…", self.casefile), ("พิมพ์เอกสาร", self.print_menu),
+                             ("รายงาน สขร.1 รายเดือน", self.skr1), ("เอกสารแนบ…", self.docs))
         row.insertWidget(0, new)
         lay.addLayout(row)
 
@@ -1313,6 +1313,14 @@ class ProcPage(QWidget):
             yr, mo = (int(x) for x in v["month"].split("-"))
             did = v["div"]
             self.win.preview(R.skr1_report(s, yr, mo, did))
+
+    def casefile(self):
+        """แฟ้มเอกสารเรียงตามขั้นตอน (เจ้าของ 22 ธ.ค. 2569): กรอกข้อมูลตามหนังสือสั่งการ แก้ไขแบบ Word รวมเล่มมีสารบัญ."""
+        from .pages_casefile import CaseFileDialog
+        pid = self.pid()
+        if not pid:
+            return need_selection(self)
+        CaseFileDialog(self, self.win.store, "proc", pid).exec()
 
     def docs(self):
         from .pages_docs import AttachmentsDialog

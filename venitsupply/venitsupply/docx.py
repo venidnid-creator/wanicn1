@@ -27,6 +27,7 @@ def _attr(attrs, key, default=""):
 class _Para:
     def __init__(self, align="", indent=0.0, size=None, space_after=0):
         self.align, self.indent, self.size, self.after = align, indent, size, space_after
+        self.brk = False                     # ขึ้นหน้าใหม่ก่อนย่อหน้านี้ (page-break-before)
         self.runs: list[tuple] = []          # (text|None for break, bold, italic, underline, size, color)
 
     def empty(self):
@@ -46,11 +47,15 @@ class _Conv(HTMLParser):
         self.color = [None]
         self.align = [""]
         self.lists: list[list[int]] = []
+        self.span_fx: list[tuple[int, int, int]] = []    # ตัวหนา/เอียง/ขีดเส้นใต้ จาก <span style> (HTML ของตัวแก้ไข)
+        self.next_brk = False
 
     # ---- helpers
     def _open_p(self, align="", indent=0.0, size=None, after=0):
         self._close_p()
         self.p = _Para(align or self.align[-1], indent, size, after)
+        if self.next_brk:
+            self.p.brk, self.next_brk = True, False
 
     def _close_p(self):
         if self.p is not None:
@@ -67,6 +72,9 @@ class _Conv(HTMLParser):
     # ---- parser callbacks
     def handle_starttag(self, tag, attrs):
         style = _attr(attrs, "style")
+        if "page-break-before" in (style or "") and tag in ("p", "div", "table", "h1", "h2", "h3"):
+            self._close_p()
+            self.next_brk = True
         if tag in ("html", "body"):
             self.base = _pt(style, self.base)
         elif tag == "p":
@@ -93,6 +101,13 @@ class _Conv(HTMLParser):
             self.size.append(self._scale(_pt(style, None)) or self.size[-1])
             m = re.search(r"color\s*:\s*#([0-9A-Fa-f]{6})", style or "")
             self.color.append(m.group(1) if m else self.color[-1])
+            st = (style or "").replace(" ", "")
+            fx = (int("font-weight:6" in st or "font-weight:7" in st or "font-weight:8" in st
+                      or "font-weight:bold" in st), int("font-style:italic" in st), int("underline" in st))
+            self.span_fx.append(fx)
+            self.bold += fx[0]
+            self.ital += fx[1]
+            self.und += fx[2]
         elif tag == "table":
             self._close_p()
             t = dict(border=_attr(attrs, "border", "0") not in ("", "0"), rows=[], width=_attr(attrs, "width"))
@@ -151,6 +166,9 @@ class _Conv(HTMLParser):
                 self.size.pop()
             if len(self.color) > 1:
                 self.color.pop()
+            if self.span_fx:
+                b, i, u = self.span_fx.pop()
+                self.bold, self.ital, self.und = self.bold - b, self.ital - i, self.und - u
         elif tag in ("td", "th"):
             if tag == "th":
                 self.bold = max(0, self.bold - 1)
@@ -214,6 +232,8 @@ def _para_xml(p: _Para, cell=False):
         ppr.append(f'<w:jc w:val="{jc}"/>')
     if p.indent:
         ppr.append(f'<w:ind w:firstLine="{int(p.indent * 320)}"/>')
+    if getattr(p, "brk", False):
+        ppr.insert(0, "<w:pageBreakBefore/>")
     runs = list(p.runs)
     while runs and runs[0][0] is not None and not runs[0][0].strip() and len(runs) > 1:
         runs.pop(0)

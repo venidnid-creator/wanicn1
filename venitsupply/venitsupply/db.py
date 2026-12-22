@@ -17,6 +17,7 @@ from .hire import HireMixin
 from .manpower import ManpowerMixin
 from .lifecycle import LifecycleMixin
 from .attachments import AttachmentMixin
+from .casefile import CaseMixin
 from . import thaidate as TD
 
 SCHEMA_VERSION = 2
@@ -102,7 +103,7 @@ CREATE TABLE IF NOT EXISTS inspections(
 """
 
 
-class Store(BudgetMixin, ProcurementMixin, HireMixin, ManpowerMixin, LifecycleMixin, AttachmentMixin):
+class Store(BudgetMixin, ProcurementMixin, HireMixin, ManpowerMixin, LifecycleMixin, AttachmentMixin, CaseMixin):
     """All data of one agency in one file."""
 
     def __init__(self, path: str | Path = ":memory:"):
@@ -117,6 +118,7 @@ class Store(BudgetMixin, ProcurementMixin, HireMixin, ManpowerMixin, LifecycleMi
         self._manpower_init()
         self._lifecycle_init()
         self._attach_init()
+        self._case_init()
         self.repair_procurements()
         if self.setting("schema") is None:
             self._seed()

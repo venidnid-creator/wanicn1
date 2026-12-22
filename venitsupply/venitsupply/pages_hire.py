@@ -349,11 +349,9 @@ class JobTab(QWidget):
              ("difficulty", "ปรับตามความยากของงาน (%)", "num"),
              ("monthly", "ค่าจ้าง/เดือน (0 = ใช้ค่างานที่คำนวณ)", "money"),
              ("work_place", "สถานที่ปฏิบัติงาน", "text"), ("work_hours", "วันเวลาทำงาน", "text"),
-             ("background", "ความเป็นมา (TOR ข้อ 1)", "multi"), ("objective", "วัตถุประสงค์ (TOR ข้อ 2)", "multi"),
-             ("qualifications", "คุณสมบัติผู้ยื่นข้อเสนอ (TOR ข้อ 3)", "multi"),
-             ("scope", "ขอบเขตงาน (TOR ข้อ 4 — ว่าง = ใช้รายการปริมาณงาน)", "multi"), ("note", "หมายเหตุ", "text")]
-        dlg = FormDialog(self, T("งานที่จะจ้าง"), f, values)
-        return dlg.values() if dlg.exec() else None
+             ("note", "หมายเหตุ", "multi")]
+        from .pages_casefile import job_dialog          # TOR 10 หัวข้อ (ว 159) อยู่แท็บที่ 2 — เจ้าของ 22 ธ.ค. 2569
+        return job_dialog(self, s, f, values, values.get("id"))
 
     def new(self):
         did = self.p.did() or (self.p.store.divisions()[0]["id"] if self.p.store.divisions() else None)
@@ -362,8 +360,10 @@ class JobTab(QWidget):
         v = self._dialog(dict(division_id=did, line="ทั่วไป", qualification="ปวส./อนุปริญญา",
                               work_hours="วันจันทร์ถึงวันศุกร์ เวลา 08.30 น. ถึง 16.30 น."))
         if v:
+            v, tor = v
             jid = _do(self, self.p.store.save_job, v)
             if jid:
+                self.p.store.set_case_info("job", jid, tor)
                 self.refresh()
                 for r in range(self.t.rowCount()):
                     if self.t.item(r, 0).data(Qt.UserRole) == jid:
@@ -374,7 +374,8 @@ class JobTab(QWidget):
         if not jid:
             return need_selection(self)
         v = self._dialog(dict(self.p.store.job(jid)))
-        if v and _do(self, self.p.store.save_job, v, jid):
+        if v and _do(self, self.p.store.save_job, v[0], jid):
+            self.p.store.set_case_info("job", jid, v[1])
             self.refresh()
 
     def delete(self):
@@ -591,6 +592,7 @@ class ContractTab(QWidget):
         lay.addWidget(sp, 1)
         row, _ = _buttons(("สัญญาใหม่", self.new, True), ("แก้ไข", self.edit), ("ลงนามสัญญา", self.sign),
                           ("ยกเลิกสัญญา", self.cancel), (None, None), ("ตั้งค่าเอกสาร…", self.doc_settings),
+                          ("แฟ้มเอกสาร (สารบัญ)…", self.casefile, True),
                           ("เอกสารตามขั้นตอน (Word/Excel/PDF)", self.print_menu))
         lay.addLayout(row)
 
@@ -728,6 +730,14 @@ class ContractTab(QWidget):
         fy, did = self.p.fy.value(), self.p.did()
         items.append(("ทะเบียนคุมสัญญาจ้างเหมาบุคคล", lambda: win.preview(HR.hire_register(s, fy, did))))
         _menu_at(self, items)
+
+    def casefile(self):
+        """แฟ้มเอกสารเรียงตามขั้นตอน 1 → 8 แก้ไขแบบ Word รวมเล่มพร้อมปกและสารบัญ (เจ้าของ 22 ธ.ค. 2569)."""
+        from .pages_casefile import CaseFileDialog
+        cid = self.cid()
+        if not cid:
+            return need_selection(self)
+        CaseFileDialog(self, self.p.store, "contract", cid).exec()
 
     def doc_settings(self):
         if DocSettingsDialog(self, self.p.store).exec():
