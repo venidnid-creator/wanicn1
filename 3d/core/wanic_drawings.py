@@ -3451,7 +3451,7 @@ def qc_notes(E) -> list:
         return []
     # plain Thai/ASCII only: the DXF is written in the Thai code page (no φ, no ′)
     why = ("ค่าตัวคูณลดกำลังชุดสูง 0.90/0.85/0.70 (กฎกระทรวง 2566 ข้อ 8)" if b_.get("method") == "SDM" else
-           f"หน่วยแรงอัดคอนกรีต 0.45 fc' = {C.wsd_fc(float(b_['fc'])):,.0f} กก./ตร.ซม."
+           f"หน่วยแรงอัดคอนกรีต {C.WSD_FC_RATIO:g} fc' = {C.wsd_fc(float(b_['fc'])):,.0f} กก./ตร.ซม."
            + (" เกิน 65 กก./ตร.ซม. (ประกาศ มท. 2567)" if C.wsd_fc(float(b_["fc"])) > C.WSD_FC_CAP else
               " (ประกาศ มท. 2567)"))
     return ["10. การก่อสร้างนี้มีมาตรฐานงานก่อสร้างและการควบคุมคุณภาพวัสดุเป็นอย่างดี ผู้ควบคุมงานต้องจัดให้มี"

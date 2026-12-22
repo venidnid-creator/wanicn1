@@ -126,7 +126,7 @@ def building_height(data) -> float:
 PRESETS = {
     "sdm": ("วสท. 011008 วิธีกำลัง (SDM) — fc′ 240 · SD40 · U = 1.4D + 1.7L",
             {"method": "SDM", "fc": 240.0, "fy_db": 4000.0, "fy_rb": 2400.0}),
-    "wsd": ("ประกาศ มท. 2567 หน่วยแรงใช้งาน (WSD) — fc′ 173 · SD30 · fc 0.45fc′ · fs ≤ 1,500",
+    "wsd": ("ประกาศ มท. 2567 หน่วยแรงใช้งาน (WSD) — fc′ 173 · SD30 · fc 0.375fc′ · fs ≤ 1,500",
             {"method": "WSD", "fc": 173.0, "fy_db": 3000.0, "fy_rb": 2400.0}),
 }
 #: กฎกระทรวงกำหนดการออกแบบโครงสร้างอาคาร … พ.ศ. 2566 ข้อ 11 — the minimum live load by use (kg/m²)
@@ -273,7 +273,9 @@ def fy_of(bar, b_) -> float:
 # drawings state a quality-controlled construction with a certified mix design; steel in tension:
 # RB ≤ 1,200 · deformed bars fy < 4,000: 50 % fy ≤ 1,500 · fy ≥ 4,000: ≤ 2,000; column steel in compression:
 # spiral 40 % fy ≤ 2,100, tied 85 % of that ≤ 1,750 ksc.
-WSD_FC_RATIO = 0.45
+#: fc = 0.375fc′ (owner 22 Dec «ใช้ 0.375fc'»): the long-used WSD ratio (ว.ส.ท. / ACI 318-63 ⅜fc′), below the
+#: ประกาศ มท. 2567 upper limit 0.45fc′ — the safer side, as the engineer sets the owner sent (ADT 3 ชั้น 90 ksc)
+WSD_FC_RATIO = 0.375
 WSD_FC_CAP = 65.0
 
 
@@ -770,7 +772,7 @@ def solve_beam(spans: list, fixed_ends=(False, False), n=24, springs=None) -> Be
 beam_depth = R.beam_depth
 
 
-# ---- WSD (หน่วยแรงใช้งาน): k, j, R of the real section — the course method (fc = 0.45 fc′,
+# ---- WSD (หน่วยแรงใช้งาน): k, j, R of the real section — the course method (fc = 0.375 fc′ by the owner,
 # n = Es/Ec, k = 1/(1 + fs/(n·fc)), j = 1 − k/3, R = ½·fc·k·j; Mc = R·b·d²), 9 Dec course review
 
 def wsd_kjr(fc: float, fs: float, qc: bool = True) -> tuple:

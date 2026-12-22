@@ -7,7 +7,7 @@ the critical member of each mark.
 Standards (as the basis page states):
 - concrete: วสท. 011008 / ACI 318 — SDM U = 1.4D + 1.7L, φ 0.90 bending,
   0.85 shear; or WSD (ประกาศ มท. 2567) fs = 0.5 fy ≤ 1,500 · SD40 ≤ 2,000 ksc,
-  fc = 0.45 fc′ (ประกาศ มท. 2567), j = 1 − k/3 of the section;
+  fc = 0.375 fc′ (ไม่เกิน 0.45fc′ ของประกาศ มท. 2567), j = 1 − k/3 of the section;
 - footings: soil pressure on the service load; bending at the column face,
   one-way shear at d from the face (Vc = 0.53 √fc′ b d), punching at d/2
   round the stump (Vc = 1.06 √fc′ b0 d) — φ 0.85 (SDM);

@@ -244,13 +244,13 @@ def test_two_hundred_doors_and_windows_build_and_price():
 
 def test_design_stresses_follow_the_standards():
     """Owner, 10 Dec «เหล็ก RB DB … ค่าที่ใช้จะอยู่ 50 เปอร์เซ็นต์ ตรวจคอนกรีตด้วย และเหล็กรูปพรรณ»: fy is the yield
-    strength (มอก. 20/24); WSD allows half of it (ประกาศ มท. 2567), SDM uses it × φ; concrete 0.45fc′ (≤ 65 without
+    strength (มอก. 20/24); WSD allows half of it (ประกาศ มท. 2567), SDM uses it × φ; concrete 0.375fc′ by the owner 22 Dec (≤ 65 without
     quality control); structural steel ASD 0.60Fy."""
     from core import wanic_calc as C
     assert C.wsd_fs(2400.0, "RB") == 1200.0                     # 50 % of SR24
     assert C.wsd_fs(4000.0, "DB") == 1700.0                     # SD40: 1,700 (owner 22 Dec)
     assert C.wsd_fs(3000.0, "DB") == 1500.0                     # 50 % of SD30
-    assert abs(C.wsd_fc(240.0, True) - 108.0) < 1e-9
+    assert abs(C.wsd_fc(240.0, True) - 90.0) < 1e-9
     assert C.wsd_fc(240.0, False) == 65.0
     b = C.basis({})
     assert (b["fy_db"], b["fy_rb"], b["fc"], b["fy_steel"]) == (4000.0, 2400.0, 240.0, 2450.0)

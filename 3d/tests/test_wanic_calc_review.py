@@ -255,7 +255,7 @@ def test_wind_follows_the_terrain_and_the_height():
 def test_wsd_beam_stops_at_mc_without_compression_steel():
     fc, fs, b, dd, dp = 240.0, 2000.0, 20.0, 35.0, 4.0
     _n, k, j, Rr = C.wsd_kjr(fc, fs)
-    assert abs(k - 1 / (1 + fs / (2.04e6 / (15100 * math.sqrt(fc)) * 0.45 * fc))) < 1e-9
+    assert abs(k - 1 / (1 + fs / (2.04e6 / (15100 * math.sqrt(fc)) * C.WSD_FC_RATIO * fc))) < 1e-9
     assert abs(j - (1 - k / 3)) < 1e-12
     Mc = Rr * b * dd * dd
     small = 1.0
@@ -440,14 +440,16 @@ def test_column_ties_closer_at_the_ends_in_the_seismic_area():
 
 # ---- the course's worked examples by hand (owner, 9 Dec «ตรวจสอบหมดแล้ว เข้าใจถูกแล้วใช่หรือไม่») ----
 
-def test_wsd_allowable_stresses_of_the_2024_notice():
+def test_wsd_allowable_stresses_of_the_2024_notice(monkeypatch):
     # ประกาศ มท. 30 ส.ค. 2567: fc ≤ 0.45 fc′ (≤ 65 ksc without the quality-control note); RB ≤ 1,200;
     # deformed fy < 4,000: 0.5 fy ≤ 1,500; fy ≥ 4,000: ≤ 2,000; column steel 0.40 fy ≤ 2,100 (tied ≤ 1,750)
-    assert C.wsd_fc(240.0) == 108.0 and C.wsd_fc(240.0, qc=False) == 65.0
+    # the program uses 0.375fc′ (owner 22 Dec), under the notice's 0.45fc′ limit
+    assert C.WSD_FC_RATIO == 0.375 and C.wsd_fc(240.0) == 90.0 and C.wsd_fc(240.0, qc=False) == 65.0
     assert C.wsd_fs(2400.0, "RB") == 1200.0 and C.wsd_fs(3000.0) == 1500.0
     assert C.wsd_fs(3900.0) == 1500.0 and C.wsd_fs(4000.0) == 1700.0
     assert C.wsd_fs_col(4000.0) == 1600.0 and C.wsd_fs_col(6000.0) * 0.85 <= 1750.0 + 1e-9
-    # the course sheet (fc′ 210, SD40 fs 1,500): n 9.31 · k 0.370 · j 0.877 · R 15.32 ksc
+    # the course sheet (fc′ 210, SD40 fs 1,500, its fc = 0.45fc′): n 9.31 · k 0.370 · j 0.877 · R 15.32 ksc
+    monkeypatch.setattr(C, "WSD_FC_RATIO", 0.45)
     n, k, j, Rr = C.wsd_kjr(210.0, 1500.0)
     assert abs(n - 9.31) < 0.02 and abs(k - 0.370) < 0.002 and abs(j - 0.877) < 0.002 and abs(Rr - 15.32) < 0.05
     # Lesson 11 stair slab d 8.5 cm, DB12@0.10: Mc = Rbd² 1,106.6 · Ms 1,264.3 kg-m
