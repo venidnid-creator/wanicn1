@@ -511,6 +511,17 @@ def section(label: str) -> dict:
         Is, Ss, Iw, Sw = Iw, Sw, Is, Ss
     timber = B.is_timber(label)
     tab = STEEL_TABLE.get(" ".join(label.replace("x", "×").split()))
+    if not tab and not timber:
+        # มอก. 1227/1228/107 tables (owner 22 Dec «เพิ่มเติมข้อมูลตารางเหล็กครับ»): the rounded corners and
+        # fillets of the real section, both axes from the sheet
+        from core import wanic_steel_tables as ST
+        row = ST.row(label)
+        if row:
+            a_, ix_, iy_, zx_, zy_, kg_ = row[:6]
+            if iy_ > ix_:                         # a section drawn lying down: the deep way is strong
+                ix_, iy_, zx_, zy_ = iy_, ix_, zy_, zx_
+            return {"A": a_ * 1e-4, "I": ix_ * 1e-8, "S": zx_ * 1e-6, "kg_m": kg_, "timber": False,
+                    "label": label, "table": True, "Iy": iy_ * 1e-8, "Sy": zy_ * 1e-6}
     if tab and not timber:                        # the maker's table (round corners) over the outline
         a_, i_, z_, kg_ = tab
         k_ = a_ * 1e-4 / A if A else 1.0          # the weak axis from the outline, scaled to the table's area

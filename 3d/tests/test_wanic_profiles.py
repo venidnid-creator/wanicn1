@@ -33,7 +33,9 @@ def test_h_section_area_and_weight():
     p = dict(H=200, B=200, tw=8, tf=12)
     area = (2 * 200 * 12 + (200 - 24) * 8) / 1e6
     assert close(P.section_area("h", p), area)
-    assert close(P.weight_per_m("h", p), area * 7850)
+    assert P.weight_per_m("h", p) == 49.9          # มอก. 1227 table (fillets in), owner 22 Dec
+    assert close(P.weight_per_m("h", dict(H=210, B=200, tw=8, tf=12)),
+                 (2 * 200 * 12 + (210 - 24) * 8) / 1e6 * 7850)   # a size not in the table: the outline
     assert P.describe("h", p) == "H 200×200×8×12"
     assert P.validate("h", dict(H=100, B=100, tw=6, tf=60))
 

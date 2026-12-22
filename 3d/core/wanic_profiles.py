@@ -293,6 +293,16 @@ _fam("pipe", "ท่อเหล็กกลม (Pipe)", "เหล็กรู�
          ('ø 3" (89.1×2.8)', dict(D=89.1, t=2.8)),
          ('ø 4" (114.3×3.2)', dict(D=114.3, t=3.2)),
      ])
+# every size of the มอก. tables (owner 22 Dec «เพิ่มเติมข้อมูลตารางเหล็กครับ») after the sizes above
+def _table_presets():
+    from core import wanic_steel_tables as ST
+    for key in ("h", "i", "c", "lc", "l", "box", "pipe"):
+        have = {n for n, _ in FAMILIES[key]["presets"]}
+        FAMILIES[key]["presets"] += [(n, p) for n, p in ST.presets(key) if n not in have]
+
+
+_table_presets()
+
 _fam("flat", "เหล็กแบน", "เหล็กรูปพรรณ",
      [("B", "ความกว้าง B"), ("t", "ความหนา t")], _flat, "IfcMember", True, [
          ("แบน 25×3", dict(B=25, t=3)), ("แบน 50×6", dict(B=50, t=6)),
@@ -465,8 +475,20 @@ def section_area(family: str, params: dict) -> float:
     return abs(_area(outer)) - sum(abs(_area(h)) for h in holes)
 
 
+_TABLE_KG = {}
+
+
 def weight_per_m(family: str, params: dict) -> float:
-    return section_area(family, params) * STEEL_DENSITY
+    """kg/m: the มอก. table's mass for a size it lists (owner 22 Dec — the real section with its rounded
+    corners), else the outline × 7,850."""
+    if not _TABLE_KG:
+        from core import wanic_steel_tables as ST
+        for name, p_ in (pp for f in ("h", "i", "c", "lc", "l", "box", "pipe") for pp in ST.presets(f)):
+            _TABLE_KG[(ST.row(name)[8], tuple(sorted((k, round(float(v), 2)) for k, v in p_.items())))] = \
+                ST.row(name)[5]
+    key = (family, tuple(sorted((k, round(float(v), 2)) for k, v in (params or {}).items())))
+    kg = _TABLE_KG.get(key)
+    return float(kg) if kg is not None else section_area(family, params) * STEEL_DENSITY
 
 
 def placed_outline(family, params, anchor="c", rotation=0.0, mirror=False,

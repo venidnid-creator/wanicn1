@@ -691,3 +691,4 @@ Upper columns equal to the ground section (bars only lighter, calc note); lean-t
 ### 22 Dec (4) — stair railings clear of columns (`col_boxes`, `clear_of_boxes`), BOQ follows.
 
 ### 22 Dec (5) — fs SD40 1,700 (owner); stairs clear of walls (`walls_clear_of_stairs`, gallery `fit_stair`).
+### 22 Dec (6) — steel tables `core/wanic_steel_tables.py` (section properties, kg/m) and portal-frame handbook tables `core/wanic_portal_tables.py` (not yet in a menu).
