@@ -88,6 +88,11 @@ KITS = {
     "WO": dict(name="มินิมอลขาว-ไม้โอ๊ค หน้าต่างกลมขอบขาว เสาบล็อกช่องลม", feature="W43", tile="เทาดำ",
                frame=("ขาว", (0.98, 0.98, 0.97)), wood=("โอ๊ค", (0.82, 0.56, 0.30)), band=("ไม้โอ๊ค", (0.82, 0.56, 0.30)),
                slats="full", fins=0, vent=False, ring=("ขาว", (0.98, 0.98, 0.97)), breeze="front"),
+    # บ้านจั่วขาว T16A (owner, 21 Dec, the pictures «เอาบ้านทรงนี้เพิ่ม»): a white gable of taupe tiles, an arched
+    # window in an oak frame, a round window in an oak panel, a white breeze-block pier at the front corner
+    "T16": dict(name="จั่วขาว หน้าต่างโค้งกรอบไม้ หน้าต่างกลมแผงไม้โอ๊ค เสาบล็อกช่องลมขาว", feature="W43", tile="น้ำตาลเทา",
+                frame=("ขาว", (0.98, 0.98, 0.97)), wood=("โอ๊ค", (0.82, 0.56, 0.30)), band=("ไม้โอ๊ค", (0.82, 0.56, 0.30)),
+                slats="full", fins=0, vent=False, ring=("ไม้โอ๊ค", (0.82, 0.56, 0.30)), breeze="front"),
 }
 DEFAULT_KIT = KITS["D24"]
 #: the kits a catalogue house wears without being a locked set (settings["facade_kit"])

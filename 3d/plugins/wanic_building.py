@@ -1159,6 +1159,8 @@ class HousePicker(QDialog):
             self.fam.addItem(f"{tn} มีสระว่ายน้ำ (หลายทรงหลังคา)", k_)
         for k_, (tn, _u) in HC.WOOD_FAMILIES.items():
             self.fam.addItem(f"{tn} (ขาว-ไม้ สีโดดเด่น)", k_)
+        for k_, v_ in HC.SET_FAMILIES.items():
+            self.fam.addItem(f"{v_[0]} ({v_[2]} แบบ)", k_)
         self.fam.addItem("แบบเริ่มต้น H1–H4", "")
         self.storeys = QComboBox()
         for t_, v_ in (("ชั้นเดียว", 1), ("2 ชั้น", 2), ("ทั้ง 1 และ 2 ชั้น", 0)):
@@ -5563,8 +5565,10 @@ class BuildingPanel(QWidget):
             self.hg_kind.addItem(tn_, k_)
         for k_, (tn_, _u) in HC_.WOOD_FAMILIES.items():
             self.hg_kind.addItem(tn_, k_)
+        for k_, v_ in HC_.SET_FAMILIES.items():
+            self.hg_kind.addItem(v_[0], k_)
         self.hg_kind.setToolTip("บ้านเดี่ยว 1,600 หลัง บ้านแถว 2 / 3 / 4 คูหา อย่างละ 100 แบบ หรือพูลวิลล่า 2–6 ห้องนอน "
-                                "อย่างละ 100 หลัง มีสระว่ายน้ำพร้อมอุปกรณ์ (หลายทรงหลังคา) มินิมอลขาว-ไม้ 1–5 ห้องนอน อย่างละ 50 หลัง "
+                                "อย่างละ 100 หลัง มีสระว่ายน้ำพร้อมอุปกรณ์ (หลายทรงหลังคา) มินิมอลขาว-ไม้ 1–5 ห้องนอน อย่างละ 50 หลัง มินิมอลเทา-ขาว 1–3 ห้องนอน อย่างละ 15 หลัง เพิงหมาแหงนเทาเข้ม 1–3 ห้องนอน ตัวแอลและตัวไอ อย่างละ 15 หลัง บ้านจั่วขาวหน้าต่างโค้ง 1–3 ห้องนอน อย่างละ 10 หลัง "
                                 "— ทุกแบบไม่เกิน 2 ชั้น ช่วงคานไม่ถึง 5 ม. ไม่เป็นงานวิศวกรรมควบคุม")
         self.hg_floors = QComboBox()
         for t_, v_ in (("ทุกแบบ", 0), ("ชั้นเดียว", 1), ("2 ชั้น", 2)):

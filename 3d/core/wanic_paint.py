@@ -46,9 +46,21 @@ SCHEMES = {
            ((0.74, 0.42, 0.18), "ลายไม้สัก"), ((0.98, 0.98, 0.97), "ขาว")),
     "W2": ("ขาว-ไม้โอ๊ค", "โดดเด่น", ((0.98, 0.98, 0.97), "ขาวสว่าง"), ((0.30, 0.31, 0.33), "เทาถ่าน"),
            ((0.82, 0.56, 0.30), "ลายไม้โอ๊ค"), ((0.98, 0.98, 0.97), "ขาว")),
+    # the sets of 20–21 Dec (owner's pictures): the grey-white minimal (AP style), the dark lean-to cabin and the
+    # white gable with the arched window (T16A)
+    "G1": ("เทา-ขาว", "โดดเด่น", ((0.60, 0.61, 0.63), "เทาซีเมนต์"), ((0.30, 0.31, 0.33), "เทาถ่าน"),
+           ((0.97, 0.97, 0.96), "ขาว"), ((0.98, 0.98, 0.97), "ขาว")),
+    "G2": ("ขาว-เทาเข้ม", "โดดเด่น", ((0.95, 0.95, 0.94), "ขาว"), ((0.40, 0.41, 0.44), "เทาเข้ม"),
+           ((0.40, 0.41, 0.44), "เทาเข้ม"), ((0.98, 0.98, 0.97), "ขาว")),
+    "C1": ("เทาเข้มลายหิน-ดำ", "เข้ม", ((0.43, 0.44, 0.46), "เทาเข้มลายหิน"), ((0.14, 0.14, 0.15), "ดำด้าน"),
+           ((0.14, 0.14, 0.15), "ดำด้าน"), ((0.97, 0.97, 0.96), "ขาว")),
+    "T1": ("ขาว-ไม้โอ๊ค จั่วขาว", "โดดเด่น", ((0.98, 0.98, 0.97), "ขาวสว่าง"), ((0.82, 0.56, 0.30), "ลายไม้โอ๊ค"),
+           ((0.98, 0.98, 0.97), "ขาวสว่าง"), ((0.98, 0.98, 0.97), "ขาว")),
 }
+#: the schemes a style of the 20–21 Dec sets always wears (its pictures)
+STYLE_POOLS = {"greywhite": ("G1", "G2"), "darkcabin": ("C1",), "t16": ("T1",)}
 #: the scheme of each facade kit of wanic_minimal (the wood of the walls and the boards one tone)
-KIT_SCHEME = {"WS": "W1", "WO": "W2"}
+KIT_SCHEME = {"WS": "W1", "WO": "W2", "T16": "T1"}
 SWEET = tuple(k for k, v in SCHEMES.items() if v[1] == "หวาน")
 STRONG = tuple(k for k, v in SCHEMES.items() if v[1] == "เข้ม")
 #: the styles that take soft colours, and those that take strong ones (the rest take either)
@@ -64,6 +76,9 @@ def scheme_for(style, code, public=False) -> str:
     """The scheme of a house of ``style`` with the code (or name) ``code``."""
     if style == "whitewood" and not public:
         pool = ("W1", "W2")
+        return pool[zlib.crc32(str(code).encode("utf-8")) % len(pool)]
+    if style in STYLE_POOLS and not public:
+        pool = STYLE_POOLS[style]
         return pool[zlib.crc32(str(code).encode("utf-8")) % len(pool)]
     pool = PUBLIC if public else SWEET if style in SWEET_STYLES else STRONG if style in STRONG_STYLES \
         else SWEET + STRONG

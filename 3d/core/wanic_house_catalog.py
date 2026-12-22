@@ -581,6 +581,75 @@ def _wood_entries(plans, villas):
     return out
 
 
+# ---------------------------------------------------------------------------
+# the sets of 20–21 Dec (the owner's pictures):
+#  58 «เพิ่มบ้าน 1 ห้องนอน 2 ห้องนอน 3 ห้องนอน อย่างละ 15 หลัง» — grey-white minimal (AP style)
+#  59 «เพิ่มบ้านทรงนี้เข้าไป 1 ถึง 3 ห้องนอน แบบตัวแอล และตัว i อย่างละ 15 แบบ» — the dark lean-to cabin
+#  60 «เอาบ้านทรางนี้เพิ่ม อย่างละ 10 หลัง 1 ถึง 3 ห้องนอน» — the white gable T16A
+# ---------------------------------------------------------------------------
+
+#: family → (Thai name, bedrooms, houses, style, roofs in turn, facade kit, plan shape "L" / "I" / None)
+SET_FAMILIES = {}
+for _n in (1, 2, 3):
+    SET_FAMILIES[f"grey{_n}"] = (f"มินิมอลเทา-ขาว {_n} ห้องนอน", _n, 15, "greywhite",
+                                 ("mini1", "hip", "mini4", "mini2"), None, None)
+for _n in (1, 2, 3):
+    for _sh, _t in (("L", "ตัวแอล"), ("I", "ตัวไอ")):
+        SET_FAMILIES[f"cabin{_n}{_sh.lower()}"] = (f"เพิงหมาแหงนเทาเข้ม {_n} ห้องนอน {_t}", _n, 15, "darkcabin",
+                                                  ("shed",), None, _sh)
+for _n in (1, 2, 3):
+    SET_FAMILIES[f"arch{_n}"] = (f"บ้านจั่วขาวหน้าต่างโค้ง {_n} ห้องนอน", _n, 10, "t16", ("double", "gable"), "T16", None)
+
+
+def shape_of(floors) -> str:
+    """"I" when the ground floor (car port aside) fills its bounding rectangle, else "L"."""
+    rs = [(x, y, w, d) for n, x, y, w, d in floors[0] if "ที่จอด" not in n]
+    x0, y0 = min(r[0] for r in rs), min(r[1] for r in rs)
+    x1, y1 = max(r[0] + r[2] for r in rs), max(r[1] + r[3] for r in rs)
+    return "I" if sum(r[2] * r[3] for r in rs) > 0.97 * (x1 - x0) * (y1 - y0) else "L"
+
+
+def _as_l(floors):
+    """An I plan made an L: a terrace 1.50 m out in front of its left half (the cabin's front porch)."""
+    fl = floors[0]
+    W = max(x + w for _n, x, _y, w, _d in fl)
+    dy = 1.5
+    moved = [(n, x, _r(y + dy), w, d) for n, x, y, w, d in fl]
+    return [[("ระเบียง", 0.0, 0.0, min(_r(W / 2), MAX_SIDE), dy)] + moved] + [[(n, x, _r(y + dy), w, d) for n, x, y, w, d in f_]
+                                                             for f_ in floors[1:]]
+
+
+def _set_entries(plans, villas):
+    from core import wanic_house_gallery as G
+    pool = plans[1] + [p for (b, n), ps in villas.items() if n == 1 for p in ps]
+    out = {}
+    for fam, (tname, beds, per, style, roofs, kit, shape) in SET_FAMILIES.items():
+        ok = [p for p in pool if G.summary_of(dict(floors=p[0], prefer=p[1]))["bed"] == beds]
+        if shape:
+            got = [p for p in ok if shape_of(p[0]) == shape]
+            if not got and shape == "L":             # no L plan of that many bedrooms: the I plans with a terrace
+                got = [(_as_l(f), pr) for f, pr in ok if shape_of(f) == "I"]
+            ok = got
+        rng = random.Random(f"wanic-{fam}-1")
+        order = list(range(len(ok)))
+        rng.shuffle(order)
+        for k in range(per):
+            floors, prefer = ok[order[k % len(order)]]
+            if k >= len(ok):
+                floors = _mirror(floors)
+            code = f"WANICNSURVEY-{fam.upper()}-1-{k + 1:03d}"
+            car = "1" if k % 3 == 1 else ""
+            e = dict(floors=floors, prefer=prefer, style=style, roof=roofs[k % len(roofs)], family=fam,
+                     storeys=1, carport=car, set=True)
+            if kit:
+                e["facade"] = kit
+            sm = G.summary_of(e)
+            e["name"] = (f"{tname} ชั้นเดียว {sm['bath']} ห้องน้ำ" + (f" จอดรถ {car} คัน" if car else "")
+                         + f" · {sm['W']:.2f} × {sm['D']:.2f} ม. · {sm['area']:.0f} ตร.ม.")
+            out[code] = e
+    return out
+
+
 _CACHE = {}
 
 
@@ -625,6 +694,7 @@ def catalog() -> dict:
     villas = _villa_plans()
     _CACHE.update(_pool_entries(villas))
     _CACHE.update(_wood_entries(plans, villas))
+    _CACHE.update(_set_entries(plans, villas))
     return _CACHE
 
 
@@ -649,7 +719,7 @@ def kind_of(code) -> str:
     """"house", the row family ("row2" …) or the pool villa family ("pool2" …) of a catalogue code (the
     panel's «ประเภท»)."""
     e = catalog().get(code or "") or {}
-    return e["family"] if e.get("units") or e.get("pool") or e.get("facade") else "house"
+    return e["family"] if e.get("units") or e.get("pool") or e.get("facade") or e.get("set") else "house"
 
 
 def family_of(code=None, roof=None) -> str:

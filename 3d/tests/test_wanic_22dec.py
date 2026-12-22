@@ -317,3 +317,29 @@ def test_pile_caps_get_their_own_mesh():
     caps = {k: v for k, v in lib.items() if v.get("kind") == "footing" and int(v.get("piles") or 0) >= 3}
     assert caps and all(v["bars"].startswith("DB12@") for v in caps.values())
     assert not [m for m in C.analyse(d)["members"] if m.group == "footing" and m.ratio > 1.0]
+
+
+def test_the_three_new_sets_of_the_owners_pictures():
+    """20–21 Dec: 58 grey-white minimal 1/2/3 bedrooms × 15, 59 the dark lean-to cabin 1–3 bedrooms L and I × 15,
+    60 the white gable T16A 1–3 bedrooms × 10 — each its own plan, its bedrooms, its shape, its colours."""
+    from core import wanic_house_catalog as HC
+    cat = HC.catalog()
+    want = {**{f"grey{n}": 15 for n in (1, 2, 3)}, **{f"cabin{n}{s}": 15 for n in (1, 2, 3) for s in "li"},
+            **{f"arch{n}": 10 for n in (1, 2, 3)}}
+    for fam, n in want.items():
+        cs = HC.codes(fam)
+        assert len(cs) == n and len({str(cat[c]["floors"]) for c in cs}) == n
+        beds = HC.SET_FAMILIES[fam][1]
+        assert all(G.summary_of(cat[c])["bed"] == beds for c in cs)
+        if fam.startswith("cabin"):
+            assert all(HC.shape_of(cat[c]["floors"]) == fam[-1].upper() for c in cs)
+            assert all(cat[c]["roof"] == "shed" for c in cs)
+        assert HC.kind_of(cs[0]) == fam
+    d = G.house_data("WANICNSURVEY-CABIN2L-1-001")
+    assert d["settings"]["paint"] == "C1" and d["settings"]["roof"] == "shed"
+    d = G.house_data("WANICNSURVEY-ARCH1-1-001")
+    assert d["settings"]["paint"] == "T1" and d["settings"]["facade_kit"] == "T16"
+    assert d["settings"]["tile_color"] == "น้ำตาลเทา"
+    ops = [o.get("style") for f in d["floors"] for o in f["openings"]]
+    assert "W43" in ops                                    # the round window in its panel
+    assert G.house_data("WANICNSURVEY-GREY1-1-001")["settings"]["paint"] in ("G1", "G2")

@@ -123,7 +123,7 @@ from core import wanic_house_catalog as HC  # noqa: E402
 
 def test_the_catalogue_has_100_houses_of_each_roof_family_and_storeys():
     c = HC.catalog()
-    assert len(c) == 8 * 2 * 100 + 3 * 100 + 5 * 100 + 5 * 50       # + the rows of 2 / 3 / 4 units + the pool villas (16 Dec)
+    assert len(c) == 8 * 2 * 100 + 3 * 100 + 5 * 100 + 5 * 50 + sum(v[2] for v in HC.SET_FAMILIES.values())  # + the 20–21 Dec sets; + the rows of 2 / 3 / 4 units + the pool villas (16 Dec)
     for fam in HC.FAMILIES:
         for n in (1, 2):
             got = HC.codes(fam, n)

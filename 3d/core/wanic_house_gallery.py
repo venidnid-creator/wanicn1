@@ -85,6 +85,22 @@ STYLES = {
                       inner="D1", bath="D3", back="D6", big="W35", win="W40", small="W31", feature="W43",
                       tile="เทาดำ", roof="gable", pitch=30.0, overhang=0.6, canopy=True, wall=(0.98, 0.98, 0.97),
                       trim=(0.70, 0.38, 0.16), fascia=(0.74, 0.42, 0.18)),
+    # the sets of 20–21 Dec (the owner's pictures):
+    # มินิมอลเทา-ขาว — grey walls in white bands, dark grey panels, black-framed glass, a low shed or hip roof
+    "greywhite": dict(name="มินิมอลเทา-ขาว (ผนังเทา ขอบขาว กรอบดำ หลังคาเพิง/ปั้นหยา)", front="D108", inner="D101",
+                      bath="D3", back="D6", big="W14", win="W13", small="W31", feature="W12", tile="เทาดำ",
+                      roof="mini1", pitch=15.0, overhang=0.8, canopy=True, wall=(0.60, 0.61, 0.63),
+                      trim=(0.97, 0.97, 0.96)),
+    # เพิงหมาแหงนเทาเข้ม — a dark stone-grey cabin under one slope, black posts with white bands, a wood door
+    "darkcabin": dict(name="เพิงหมาแหงนเทาเข้ม (ผนังเทาเข้มลายหิน เสาดำ ประตูไม้)", front="D1", inner="D101",
+                      bath="D3", back="D6", big="W13", win="W13", small="W31", feature="W13", tile="เทาดำ",
+                      roof="shed", pitch=10.0, overhang=0.8, canopy=True, wall=(0.43, 0.44, 0.46),
+                      trim=(0.14, 0.14, 0.15), fascia=(0.14, 0.14, 0.15)),
+    # บ้านจั่วขาว T16A — white walls, the arched window and the round window in oak, taupe tiles on a gable
+    "t16": dict(name="บ้านจั่วขาว (หน้าต่างโค้ง หน้าต่างกลมแผงไม้ เสาบล็อกช่องลม กระเบื้องน้ำตาลเทา)", front="D10",
+                inner="D1", bath="D3", back="D6", big="W42", win="W40", small="W31", feature="W43",
+                tile="น้ำตาลเทา", roof="double", pitch=40.0, overhang=0.4, canopy=False, wall=(0.98, 0.98, 0.97),
+                trim=(0.98, 0.98, 0.97), fascia=(0.98, 0.98, 0.97)),
 }
 DEFAULT_STYLE = "modern"
 
