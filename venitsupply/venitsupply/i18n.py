@@ -43,7 +43,7 @@ EN = {
     "จำนวนเงินที่ได้ (บาท)": "Proceeds (THB)", "วันที่จำหน่าย": "Disposal date",
     "ดูตัวอย่าง": "Preview", "ข้อมูลหน่วยงาน": "Agency", "ชื่อหน่วยงาน": "Agency name",
     "รหัสหน่วยงาน": "Agency code", "ที่อยู่": "Address", "ผู้ลงนาม": "Signatories",
-    "เจ้าหน้าที่พัสดุ": "Supply officer", "หัวหน้าเจ้าหน้าที่": "Head of supply",
+    "เจ้าหน้าที่": "Supply officer", "หัวหน้าเจ้าหน้าที่": "Head of supply",
     "หัวหน้าหน่วยงานของรัฐ": "Head of agency", "ตำแหน่ง": "Position",
     "การคิดค่าเสื่อมและเลขรหัส": "Depreciation and numbering",
     "เกณฑ์ราคาบันทึกเป็นสินทรัพย์ (บาท)": "Capitalisation threshold (THB)",

@@ -7,7 +7,7 @@ from .db import Store
 
 def fill(s: Store) -> Store:
     st = dict(org_name="สำนักงานทดลองใช้โปรแกรม (ข้อมูลสมมติ)", org_code="0701",
-              officer="นางสาวพัสดุ ตัวอย่าง", head_officer="นายหัวหน้า ทดลอง", head="นายผู้อำนวยการ สมมติ",
+              officer="นางสาวสมใจ ตัวอย่าง", head_officer="นายหัวหน้า ทดลอง", head="นายผู้อำนวยการ สมมติ",
               head_pos="ผู้อำนวยการ")
     for k, v in st.items():
         s.set_setting(k, v)

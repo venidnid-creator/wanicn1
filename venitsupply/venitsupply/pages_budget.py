@@ -827,7 +827,7 @@ class ProcDialog(QDialog):
             self.update_box()
 
     def _default_people(self):
-        """ที่มาของผู้ขอและผู้จัดทำ: ชื่อกอง และเจ้าหน้าที่พัสดุของกอง (ตั้งค่า › ผู้ลงนามของกอง)."""
+        """ที่มาของผู้ขอและผู้จัดทำ: ชื่อกอง และเจ้าหน้าที่ของกอง (ตั้งค่า › ผู้ลงนามของกอง)."""
         did = self.div.currentData()
         if did and not self.requester.text().strip():
             self.requester.setText(self.div.currentText())

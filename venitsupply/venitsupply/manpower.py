@@ -376,7 +376,7 @@ class ManpowerMixin:
             fin = st.get("head_officer_pos") or ""
             if fin in ("", "หัวหน้าเจ้าหน้าที่"):
                 fin = "ผู้อำนวยการกองคลัง"
-            sup = ("ความเห็นเจ้าหน้าที่", st.get("officer") or "", st.get("officer_pos") or "เจ้าหน้าที่พัสดุ")
+            sup = ("ความเห็นเจ้าหน้าที่", st.get("officer") or "", st.get("officer_pos") or "เจ้าหน้าที่")
             i = next((k for k, (_, _, pos) in enumerate(out) if pos and pos == fin), None)
             if i is not None:          # เรื่องของกองคลังเอง: ผอ.กองคลังให้ความเห็นในฐานะหัวหน้าเจ้าหน้าที่ด้วย
                 role, name, pos = out[i]

@@ -50,7 +50,7 @@ INSPECT_RESULTS = ["ใช้งานได้ปกติ", "ชำรุด",
 
 DEFAULT_SETTINGS = {
     "org_name": "", "org_code": "", "org_address": "",
-    "officer": "", "officer_pos": "เจ้าหน้าที่พัสดุ",
+    "officer": "", "officer_pos": "เจ้าหน้าที่",
     "head_officer": "", "head_officer_pos": "หัวหน้าเจ้าหน้าที่",
     "head": "", "head_pos": "หัวหน้าหน่วยงานของรัฐ",
     "number_format": "{org}-{type}-{seq:04d}/{fy}",

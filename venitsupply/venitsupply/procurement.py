@@ -113,6 +113,9 @@ class ProcurementMixin:
         for col in ("date_request", "date_approve", "order_date", "due_date", "inspect_date", "rent_from", "rent_to"):
             n += self.con.execute(f"UPDATE procurements SET {col}=NULL WHERE {col} IS NOT NULL AND {col}<>'' "
                                   f"AND {col} < '1900'").rowcount
+        # เจ้าของ 22 ธ.ค. 2569 «เจ้าหน้าที่พัสดุ ตัดคำว่า พัสดุ ออกทุกรายการ» (ระเบียบฯ ใช้คำว่า «เจ้าหน้าที่»)
+        self.con.execute("UPDATE settings SET value='เจ้าหน้าที่' WHERE key='officer_pos' AND value='เจ้าหน้าที่พัสดุ'")
+        self.con.execute("UPDATE division_signers SET position='เจ้าหน้าที่' WHERE position='เจ้าหน้าที่พัสดุ'")
         bcols = [r[1] for r in self.con.execute("PRAGMA table_info(budget_items)")]
         if "division_id" in bcols:
             n += self.con.execute(
@@ -124,7 +127,7 @@ class ProcurementMixin:
         return n
 
     # ----------------------------------------------------------- ผู้ลงนามแยกตามกอง
-    SIGN_ROLES = (("officer", "เจ้าหน้าที่พัสดุ"), ("head_officer", "หัวหน้าเจ้าหน้าที่"),
+    SIGN_ROLES = (("officer", "เจ้าหน้าที่"), ("head_officer", "หัวหน้าเจ้าหน้าที่"),
                   ("head", "หัวหน้าหน่วยงานของรัฐ"))
 
     def division_signers(self) -> dict:

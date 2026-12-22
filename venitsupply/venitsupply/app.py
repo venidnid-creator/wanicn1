@@ -838,7 +838,7 @@ class ReportPage(QWidget):
 
 class SettingsPage(QWidget):
     KEYS = [("org_name", "ชื่อหน่วยงาน"), ("org_code", "รหัสหน่วยงาน"), ("org_address", "ที่อยู่")]
-    SIGN = [("officer", "เจ้าหน้าที่พัสดุ"), ("head_officer", "หัวหน้าเจ้าหน้าที่"),
+    SIGN = [("officer", "เจ้าหน้าที่"), ("head_officer", "หัวหน้าเจ้าหน้าที่"),
             ("head", "หัวหน้าหน่วยงานของรัฐ")]
 
     def __init__(self, win):
@@ -866,7 +866,7 @@ class SettingsPage(QWidget):
             r.addWidget(self.e[k], 3)
             r.addWidget(self.e[k + "_pos"], 2)
             f.addRow(T(label), r)
-        self.signers = table(["กอง/สำนัก", "เจ้าหน้าที่พัสดุ", "หัวหน้าเจ้าหน้าที่", "หัวหน้าหน่วยงานของรัฐ"], stretch=0)
+        self.signers = table(["กอง/สำนัก", "เจ้าหน้าที่", "หัวหน้าเจ้าหน้าที่", "หัวหน้าหน่วยงานของรัฐ"], stretch=0)
         self.signers.setMinimumHeight(px(150))
         self.signers.doubleClicked.connect(self.edit_signers)
         f.addRow(self.signers)

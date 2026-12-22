@@ -95,7 +95,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/pages_hire.py` | 823 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(13), DocSettingsDialog(1), SummaryTab(2) |
 | `venitsupply/venitsupply/pages_manpower.py` | 961 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
-| `venitsupply/venitsupply/procurement.py` | 597 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(31) |
+| `venitsupply/venitsupply/procurement.py` | 600 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(31) |
 | `venitsupply/venitsupply/reports.py` | 682 | รายงานพัสดุ: HTML (สำหรับพิมพ์/ส่งออก PDF) และแถวตาราง (ส่งออกตารางคำนวณ). | money, qty, Report(2), asset_list, asset_card, depreciation_year, material_balance, stock_card, issue_slip, loans_report, inspection_report, disposal_report |
 | `venitsupply/venitsupply/thaidate.py` | 44 | Thai dates and the government fiscal year (1 ต.ค. – 30 ก.ย.). | parse, fiscal_year, fiscal_range, thai, today |
 | `venitsupply/venitsupply/widgets.py` | 485 | Shared widgets: Buddhist-era date edit, form dialog, tables, style. | thai_digit_font, ui_metrics, make_style, pt, px, scrolled, fit_to_screen, parse_be, fmt_be, ThaiDateEdit(4), FormDialog(3), table |
@@ -155,7 +155,7 @@ officer/head_officer/head. Documents follow แบบสัญญาฉบับ
 
 **อัตรากำลัง** (`manpower.py`) — divisions are กอง › ฝ่าย › งาน › หน่วยงานย่อย; positions carry level, kind (STAFF),
 count = กรอบ, occupied, is_head. Template MAIKHAO_2570 from the scanned plan (no names; frame 211, vacant 34).
-`route(did)` = document path: ผู้เสนอ (unit officer) → each ฝ่าย/กอง head with head_pos → เจ้าหน้าที่พัสดุ →
+`route(did)` = document path: ผู้เสนอ (unit officer) → each ฝ่าย/กอง head with head_pos → เจ้าหน้าที่ →
 ผอ.กองคลัง/หัวหน้าเจ้าหน้าที่ (merged when the unit is in กองคลัง) → ปลัด (settings palad) → คำสั่งนายก.
 Duties (มาตรฐานกำหนดตำแหน่ง) keyed by base title, sides SIDES; tasks must come from them (owner's rule);
 pos_load per position (minutes, volume, y1–y3); need = round-half-up(FTE) (≥1 if any load), short = need − occupied.
@@ -284,13 +284,14 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
   นำเข้าครบแล้ว และแถว «1. … 2. …» ที่ไม่มีเลขรหัสเป็นส่วนประกอบของรายการก่อนหน้า (เดิมถูกนำเข้าเป็นครุภัณฑ์ — ลบให้เมื่อนำเข้าใหม่)
   ไฟล์ 5.1 บัญชี 1–4 ครั้งที่ 3: 3,287 รายการ ยอดตรงกับไฟล์ทุกบัญชี; นำเข้าซ้ำไม่เพิ่มรายการซ้ำ
 - หน้าต่างจัดซื้อจัดจ้าง: «1. งบประมาณจากข้อบัญญัติ» ก่อน «2. เหตุผลและความจำเป็น»; เลือกงบแล้วเติมชื่อรายการ
-  เหตุผล (จากรายการและคำชี้แจงในข้อบัญญัติ) กอง ผู้ขอ ผู้จัดทำ (เจ้าหน้าที่พัสดุของกอง) และราคากลางให้ — แก้ไขได้;
+  เหตุผล (จากรายการและคำชี้แจงในข้อบัญญัติ) กอง ผู้ขอ ผู้จัดทำ (เจ้าหน้าที่ของกอง) และราคากลางให้ — แก้ไขได้;
   ตัวอักษรเล็กลง
 - ตั้งค่า › ผู้ลงนาม: ค่าเริ่มต้นของหน่วยงาน และ «ผู้ลงนามของกอง…» แยกทุกกอง (เพิ่มกองได้) — เอกสารจัดซื้อจัดจ้างใช้ผู้ลงนามของกองนั้น
 - เอกสารแนบเก็บไว้อ้างอิงทุกฉบับ: ในไฟล์ข้อมูล และเป็นไฟล์ในโฟลเดอร์ «<ชื่อไฟล์ข้อมูล>_เอกสารแนบ» แยกตามเรื่อง
   (ประกาศ ข้อบัญญัติที่นำเข้า บัญชีตรวจสอบที่นำเข้า เอกสารจัดซื้อจัดจ้างรายรายการ) — หน้าต่าง «เอกสารแนบ» เพิ่ม เปิด บันทึกสำเนา ลบ
 - รายงาน สขร. 1 สรุปผลการดำเนินการจัดซื้อจัดจ้างรายเดือน แยกกองหรือรวมทุกกอง (PDF Word Excel) อ้างอิงหนังสือ
   กรมบัญชีกลาง ว 568 ลงวันที่ 30 พ.ย. 2563
+- คำว่า «เจ้าหน้าที่พัสดุ» เปลี่ยนเป็น «เจ้าหน้าที่» ทุกรายการ (ตามระเบียบฯ) รวมค่าที่บันทึกไว้ในไฟล์ข้อมูลเดิม
 - รายการจัดซื้อเก่าที่วันที่เพี้ยน (แสดง 2295) ล้างเป็นค่าว่าง และเติมกองจากรายการงบประมาณให้อัตโนมัติ
 
 ## 2026.11.27.1
