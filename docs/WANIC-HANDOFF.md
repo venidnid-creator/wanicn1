@@ -10,7 +10,7 @@
 - ก่อน push: `git fetch origin claude/zen-feynman-ptcfng && git rebase origin/claude/zen-feynman-ptcfng`
 - ห้ามเผยแพร่ GitHub Release เอง ยกเว้นผู้ใช้สั่ง (ReadWanicn: workflow_dispatch `release=true`)
 
-## ReadWanicn2027 — งานค้างที่ทำครบ (22 ธ.ค. 2569, อนุมัติแล้ว → 2027.4.16 สร้างตัวติดตั้ง ยังไม่เผยแพร่)
+## ReadWanicn2027 — งานค้างที่ทำครบ (22 ธ.ค. 2569, อนุมัติแล้ว → 2027.4.16 สร้างตัวติดตั้งแล้ว run 51006762031 artifact 17524314173 — ยังไม่เผยแพร่)
 
 - แปลภาษา: `readwanicn/lang_tools.py` ROWS (ไทย, English, ລາວ, Tiếng Việt, Indonesia, 简体中文, 繁體中文) — แถบเครื่องมือ 2 แถว
   เมนูแฟ้ม/แก้ไข/… ของเอกสารและตารางคำนวณ กล่องผู้ใช้ ปุ่มหนังสือรับรอง ฯลฯ; `lang.apply` แปล QMenu (ชื่อและรายการ คงคีย์ลัด)
