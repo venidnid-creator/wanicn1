@@ -373,13 +373,8 @@ def pieces(data) -> list:
         if kit_.get("breeze") == "front":      # J11: a pier at each front corner of the porch
             rows = int((H - 0.30) // (BREEZE_HOLE * 1.6))
             for xc in (_f(rm, "x") + half, _f(rm, "x") + _f(rm, "w") - half - BREEZE_W):
-                holes = []
-                for j in range(rows):
-                    z0_ = 0.25 + j * BREEZE_HOLE * 1.6
-                    for c in (0.10, 0.22):
-                        holes.append((c, c + BREEZE_HOLE * 0.9, -0.002, 0.03, z0_, z0_ + BREEZE_HOLE))
                 out.append({"kind": "breeze", "p0": (xc, _f(rm, "y") - half), "u": (1.0, 0.0),
-                            "boxes": [(0.0, BREEZE_W, 0.0, BREEZE_D, 0.0, H)], "holes": holes,
+                            "boxes": breeze_boxes(H, rows, 0.0, BREEZE_D), "holes": [],
                             "area": BREEZE_W * H, "room": str(rm.get("name") or "")})
             continue
         hx = [(_f(h, "x"), _f(h, "x") + _f(h, "w")) for h in house]
@@ -389,14 +384,37 @@ def pieces(data) -> list:
         xc = (xr - half - BREEZE_W) if outer_right else (_f(rm, "x") + half)
         p0b = (xc, yb - half)
         rows = int((H - 0.30) // (BREEZE_HOLE * 1.6))
-        holes = []
-        for j in range(rows):
-            z0_ = 0.25 + j * BREEZE_HOLE * 1.6
-            for c in (0.10, 0.22):
-                holes.append((c, c + BREEZE_HOLE * 0.9, -BREEZE_D - 0.002, -BREEZE_D + 0.03, z0_, z0_ + BREEZE_HOLE))
         out.append({"kind": "breeze", "p0": p0b, "u": (1.0, 0.0),
-                    "boxes": [(0.0, BREEZE_W, -BREEZE_D, 0.0, 0.0, H)], "holes": holes,
+                    "boxes": breeze_boxes(H, rows, -BREEZE_D, 0.0), "holes": [],
                     "area": BREEZE_W * H, "room": str(rm.get("name") or "")})
+    return out
+
+
+#: the holes of a breeze-block pier: two square holes a row, BREEZE_HOLE high every 1.6 × BREEZE_HOLE
+BREEZE_COLS = ((0.10, 0.19), (0.22, 0.31))
+
+
+def breeze_boxes(H, rows, y0, y1) -> list:
+    """เสาบล็อกช่องลม with holes right through (owner 20 Dec «ช่องเจาะทะลุแบบนี้ครับ»): the solid bands between
+    the rows of holes and, in each row, the mullions beside the holes — the holes themselves left open, from
+    the front face to the back."""
+    out = []
+    z = 0.0
+    for j in range(rows):
+        za = 0.25 + j * BREEZE_HOLE * 1.6
+        zb = za + BREEZE_HOLE
+        if za > z + 1e-6:
+            out.append((0.0, BREEZE_W, y0, y1, z, za))
+        x = 0.0
+        for c0, c1 in BREEZE_COLS:
+            if c0 > x + 1e-6:
+                out.append((x, c0, y0, y1, za, zb))
+            x = c1
+        if BREEZE_W > x + 1e-6:
+            out.append((x, BREEZE_W, y0, y1, za, zb))
+        z = zb
+    if H > z + 1e-6:
+        out.append((0.0, BREEZE_W, y0, y1, z, H))
     return out
 
 

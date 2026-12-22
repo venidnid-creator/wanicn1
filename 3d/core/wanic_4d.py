@@ -26,7 +26,7 @@ RULES = [
     (("stair_beam", "beam", "lintel_beam"), "frame", 2),
     (("slab", "stair"), "frame", 3),
     (("headplate", "anchor"), "roof", 0),
-    (("fishplate",), "roof", 2),
+    (("fishplate", "postcap"), "roof", 2),
     (("wallplate", "tiebeam", "tie", "plate"), "roof", 1),
     (("post", "strut", "brace", "rafter", "hip", "ridge", "valley", "fishplate", "truss", "king"), "roof", 2),
     (("purlin", "batten", "band"), "roof", 3),

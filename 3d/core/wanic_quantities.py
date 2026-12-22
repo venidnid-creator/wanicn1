@@ -298,7 +298,8 @@ _LINE_KINDS = [
     (("ฝ้าชายคา",), ("soffit", "soffit_frame")),
     (("ฝ้า",), ("ceiling", "ceiling_frame")),
     (("โครงหลังคา", "ทาสีกันสนิมโครงหลังคา", "ประกับ"), ("rafter", "purlin", "ridge", "hip", "valley",
-                                                          "wallplate", "tiebeam", "fishplate")),
+                                                          "wallplate", "tiebeam", "fishplate", "postcap")),
+    (("เพลทหัวดั้ง",), ("postcap", "post")),
     (("เพลทหัวเสา", "J-bolt"), ("headplate",)),
     (("เสาเอ็นผนังหน้าจั่ว",), ("gable", "gable_board", "infill")),
     (("ครอบ",), ("cap",)),
@@ -1290,6 +1291,14 @@ def compute(data, gate: bool = False) -> dict:
                              basis=f"{nf} จุด × 2 แผ่น × {B.fish_plate_kg() / 2:.2f} กก.",
                              ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
                     paint_a += nf * 2 * 2 * lp_ * hp_
+                nc = len(B.post_heads(lines))
+                if nc:
+                    cb, ct = B.POST_CAP
+                    bl.add(g, f"เพลทหัวดั้ง PL {cb * 1000:.0f}×{cb * 1000:.0f}×{ct * 1000:.0f} มม. + เหล็กหางปลา 2 แผ่น",
+                             nc * B.post_cap_kg(), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
+                             basis=f"{nc} หัวดั้ง × {B.post_cap_kg():.2f} กก.",
+                             ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
+                    paint_a += nc * 2 * (cb * cb + 2 * B.FISH_PLATE[0] * B.FISH_PLATE[1])
             bl.add(g, "ทาสีกันสนิมโครงหลังคาเหล็ก", paint_a, "ตร.ม.",
                      mat_key="สีกันสนิม", lab_code="2.8.3",
                      basis="เส้นรอบรูปหน้าตัด × ความยาวทุกท่อน",

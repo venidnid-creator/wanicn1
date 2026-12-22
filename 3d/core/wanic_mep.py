@@ -14,7 +14,7 @@ of thumb from the standards, for หมวด 1, 11–15 of the BOQ and the 3D:
   สุขภัณฑ์, ท่อน้ำทิ้ง 2" ท่อโสโครก 4", ท่ออากาศ, ฟลอร์เดรนทุกห้องน้ำ,
   มาตรวัดน้ำ, ถังบำบัดน้ำเสียสำเร็จรูปตามจำนวนผู้อยู่อาศัย (ห้องนอนละ 2 คน),
   บ่อดักไขมันห้องครัว
-* ภายนอก: ท่อระบายน้ำรอบอาคารพร้อมบ่อพักทุก 6 ม. ทางเท้า ค.ส.ล. รอบอาคาร
+* ภายนอก: ท่อระบายน้ำรอบอาคารพร้อมบ่อพักที่มุมและทุก ~10 ม. ทางเท้า ค.ส.ล. รอบอาคาร
 * เตรียมพื้นที่ / อื่นๆ: ปรับพื้นที่ วางผังอาคาร ป้ายโครงการ ทำความสะอาด
 
 Prices are the province's (the BOQ price list) — names here are the keys
@@ -45,6 +45,10 @@ WORDS = (("wet", ("ห้องน้ำ", "ส้วม", "สุขา", "อ�
          ("kitchen", ("ครัว", "kitchen", "ซักล้าง")),
          ("work", ("ทำงาน", "สำนักงาน", "office", "ประชุม")),
          ("pass", ("ทางเดิน", "ระเบียง", "ชาน", "บันได", "ที่จอดรถ")))
+
+
+#: the most between two manholes on the drain round the building (owner 20 Dec «บ่อพักประมาณ 10 ม. ต่อบ่อ»)
+PIT_SP = 10.0
 
 
 def room_kind(room) -> str:
@@ -357,10 +361,8 @@ def members(data, E=None):
                 ["ติดตั้ง", f"ใต้ฝ้า 15 ซม. สูงจากพื้น {top - 0.29 - k * E['H']:.2f} ม."],
                 ["รายการ BOQ", "หมวด 13 งานปรับอากาศ · ว480 5.1 5.4 5.5 5.6"]]
             out.append((g, "ac"))
-        # Outdoor unit (คอยล์ร้อน) 30 cm off the outside face. Ground floor:
-        # on a galvanised steel stand (ขาตั้ง) with rubber feet on the
-        # walkway, 0.15 m up so water and dirt pass under it. Upper floors:
-        # on a pair of wall brackets (ขาแขวน) bolted to the wall. The pipes
+        # Outdoor unit (คอยล์ร้อน) 30 cm off the outside face, on every floor on a
+        # pair of wall brackets (ขาแขวน) bolted to the wall, 0.30 m over the floor. The pipes
         # run from the indoor unit through the wall and down in a cover duct
         # (รางครอบท่อ); the indoor unit hangs on its mounting plate.
         outer = off + sp["t"] / 2 + sp["po"]
@@ -369,17 +371,8 @@ def members(data, E=None):
         bo = B._Boxes(p0, u, 0.0)
         steel = {"color": (0.45, 0.47, 0.50)}
         rubber = {"color": (0.15, 0.15, 0.15)}
-        if k == 0:
-            zf = float(E.get("GL", 0.0)) - 0.05           # walkway top
-            zu = zf + 0.17
-            for sx in (mid - 0.36, mid + 0.36):          # legs, rails, feet
-                for dd in (dn + 0.03, df - 0.03):
-                    c0_, c1_ = sorted((-sgn * (dd - 0.02), -sgn * (dd + 0.02)))
-                    bo.box(sx - 0.02, sx + 0.02, c0_, c1_, zf, zf + 0.012, rubber)
-                    bo.box(sx - 0.02, sx + 0.02, c0_, c1_, zf + 0.012, zu, steel)
-                bo.box(sx - 0.02, sx + 0.02, b0, b1, zu - 0.04, zu, steel)
-            stand = "ขาตั้งเหล็กชุบสังกะสีสูง 0.15 ม. พร้อมยางรองกันสั่น วางบนทางเท้า"
-        else:
+        # every floor on wall brackets (owner 20 Dec «แอร์ ตัวนอก ติดตั้งบนขาแขวนผนัง ไม่วางบนพื้น»)
+        if True:
             zu = k * E["H"] + 0.30
             for sx in (mid - 0.32, mid + 0.32):
                 c0_, c1_ = sorted((-sgn * outer, -sgn * (df + 0.05)))
@@ -951,7 +944,7 @@ def ring_holes(E, s):
     holes = []
     for a, b in ring or ():
         L = math.dist(a, b)
-        n = max(1, math.ceil(L / 6.0 - 1e-9))
+        n = max(1, math.ceil(L / PIT_SP - 1e-9))     # บ่อพักทุก ~10 ม. (owner 20 Dec) + every corner
         for k in range(n + 1):
             p = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
             if not any(math.dist(p, q) < 1e-6 for q in holes):
@@ -2203,7 +2196,7 @@ def bill(data, E, add, labour) -> None:
         add(g, "ท่อน้ำทิ้งแอร์ PVC Ø 3/4\"", n * 4.0, "ม.",
             mat_key="ท่อ PVC 3/4\" ชั้น 8.5", lab=lab("5.5", "3/4"),
             basis=f"{n} ชุด × 4 ม.", ref=f"{W480} 5.5")
-        add(g, "แท่นวางคอยล์ร้อน ค.ส.ล./ขาแขวน", n, "ชุด",
+        add(g, "ขาแขวนคอยล์ร้อน เหล็กฉากชุบสังกะสี ยึดผนังด้วยพุกเหล็ก", n, "ชุด",
             mat_key="แท่นคอยล์ร้อน (พร้อมติดตั้ง)", basis="1 ชุดต่อเครื่อง",
             ref="งานปรับอากาศ", note=unlisted)
     if fans:

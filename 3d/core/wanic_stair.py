@@ -204,8 +204,9 @@ def design(st, s, b_, title="บันได") -> dict:
         short = As < as_min or as_temp < as_tmin or t < t_min - 1e-9
         flights.append({"i": i + 1, "n": f["n"], "run": run, "span": span, "parts": parts, "res": res,
                         "Mu": Mu, "Vu": Vu, "cap": cap, "vc": vc, "ratio": r, "notes": notes, "t_min": t_min})
-        m = C.Member("stair", name, f"Mu = {Mu:,.0f} กก.-ม./ม. · Vu = {Vu:,.0f} กก./ม. (ช่วง {span:.2f} ม.)",
-                     f"φMn = {cap:,.0f} ({st.get('bars') or p['stair_bars']}) · φVc = {vc:,.0f}",
+        m = C.Member("stair", name, (f"Mu = {Mu:,.0f} กก.-ม./ม. · Vu = {Vu:,.0f} กก./ม." if sdm else f"M = {Mu:,.0f} กก.-ม./ม. · V = {Vu:,.0f} กก./ม.") + f" (ช่วง {span:.2f} ม.)",
+                     (f"φMn = {cap:,.0f} ({st.get('bars') or p['stair_bars']}) · φVc = {vc:,.0f}" if sdm else
+                      f"M ยอมให้ = {cap:,.0f} ({st.get('bars') or p['stair_bars']}, fs) · Vc ยอมให้ = {vc:,.0f}"),
                      max(r, 1.01) if short else r,
                      "; ".join(notes) or f"wu ลาดเอียง {wu_inc:,.0f} · ชานพัก {wu_land:,.0f} กก./ตร.ม.", res,
                      qty=0.0 if short and r <= 1 else wu_inc, qty_unit="กก./ตร.ม. (คนเดินขึ้นลง/ของ)",
@@ -243,7 +244,7 @@ def design(st, s, b_, title="บันได") -> dict:
             f["ratio"], f["notes"], f["t_min"] = 0.0, [], 0.0
         beam = None
     return {"timber": is_timber(st), "title": title, "layout": lay, "t": t, "dead_inc": dead_inc, "dead_land": dead_land, "ll": ll,
-            "wu_inc": wu_inc, "wu_land": wu_land, "bars": st.get("bars") or p["stair_bars"],
+            "wu_inc": wu_inc, "wu_land": wu_land, "sdm": sdm, "bars": st.get("bars") or p["stair_bars"],
             "temp": st.get("temp") or p["stair_temp"], "As": As, "As_min": as_min, "As_temp": as_temp,
             "As_tmin": as_tmin, "d": d, "flights": flights, "beam": beam, "geo": geo, "members": members,
             "cos": cos}

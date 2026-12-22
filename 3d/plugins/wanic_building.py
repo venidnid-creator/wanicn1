@@ -1251,7 +1251,10 @@ class HousePicker(QDialog):
             b.setIcon(QIcon(QPixmap.fromImage(card)))
             b.setIconSize(card.size())
             b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            b.setText(f"{code} · {sm['name']}\n{G.STYLES[style]['name']} · {G.ROOFS.get(roof, roof)}")
+            # the design's name first (owner 20 Dec), its code short under it
+            b.setText(f"{sm['name']}\n{G.STYLES[style]['name']} · {G.ROOFS.get(roof, roof)} · "
+                      f"แบบ {code.replace('WANICNSURVEY-', '')}")
+            b.setToolTip(f"{code} · {sm['name']}")
             b.setCheckable(True)
             b.setChecked(code == self.code)
             b.clicked.connect(lambda _=False, c=code: self._pick(c))

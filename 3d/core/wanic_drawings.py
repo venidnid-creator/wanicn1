@@ -226,8 +226,7 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
         sh.text((cx, y + (9 if len(plines) > 1 else 6.5) - i * 4.5), line, 3.0, "center", "title", True)
     band(9)
     sh.text((x0 + 2, y + 5.5), "สถานที่", 2.0, "left", "title")
-    sh.text((x0 + 14, y + 5.5), (info.get("location") or "")[:30], 2.2,
-            "left", "title")
+    fit(sh, (x0 + 14, y + 5.5), info.get("location") or "", 2.2, 30, "left", "title")
     for l1, l2, who in (roles or SIGN_ROLES):
         # a cell to sign in, the signer's name and «เลขทะเบียน» under the line (A01 set; the permit drawings
         # carry the name and licence number of each architect/engineer)
@@ -241,12 +240,12 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
         sh.text((x1 - 2, y + 4.4), who, 1.8, "right", "title")
         name = (info.get("signers") or {}).get(l1 + l2, "")
         if name:
-            sh.text((x0 + 24, y + 8.0), name[:26], 2.0, "left", "title")
+            fit(sh, (x0 + 24, y + 8.0), name, 2.0, 26, "left", "title")
         lic = (info.get("licences") or {}).get(l1 + l2, "")
         sh.text((x0 + 24, y + 1.3), "เลขทะเบียน " + (lic or "……………………"), 1.6, "left", "title")
     band(7)                                            # เขียนแบบ (A01)
     sh.text((x0 + 2, y + 2.2), "เขียนแบบ", 2.0, "left", "title")
-    sh.text((x0 + 18, y + 2.2), str(info.get("drawn_by") or NAME)[:30], 2.0, "left", "title")
+    fit(sh, (x0 + 18, y + 2.2), str(info.get("drawn_by") or NAME), 2.0, 30, "left", "title")
     # แก้ไขครั้งที่ (A01, and the calc book's revision table): the latest two
     band(15)
     revs = list(info.get("revisions") or [])
@@ -261,7 +260,7 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
         if i < len(revs[-2:]):
             r_ = list(revs[-2:][i]) + ["", "", ""]
             sh.text((x0 + 6, yy), str(r_[0])[:4], 1.8, "center", "title")
-            sh.text((x0 + 17, yy), str(r_[1])[:12], 1.6, "left", "title")
+            fit(sh, (x0 + 17, yy), str(r_[1]), 1.6, 12, "left", "title")
             sh.text((x0 + 31, yy), _wrap(str(r_[2]), 21)[0] if str(r_[2]) else "", 1.6, "left", "title")
         sh.line((x0, yy - 1.4), (x1, yy - 1.4), "title", 0.1, True)
     sh.line((x0 + 15.5, y), (x0 + 15.5, y + 15), "title", 0.13)
@@ -335,6 +334,30 @@ def _cut_at(word: str, i: int) -> int:
                                  or word[i] in "ะา"):
         i -= 1
     return max(i, 1)
+
+
+def clip(text, n: int) -> str:
+    """Text cut to about ``n`` characters at a syllable-safe point with «…» — never through a vowel or tone mark
+    (owner 20 Dec «ตัวอักษรขาด …ทาส»)."""
+    t = str(text or "")
+    if len(t) <= n:
+        return t
+    i = _cut_at(t, max(n - 1, 1))
+    sp = t.rfind(" ", 0, i + 1)
+    if sp >= n * 0.6:
+        i = sp
+    return t[:i].rstrip() + "…"
+
+
+def fit(sh, p, text, h, n: int, align="left", layer="text", bold=False, least=0.6):
+    """sh.text that keeps the whole text in ``n`` characters' room: the letters smaller (to ``least`` of ``h``)
+    before anything is cut, then :func:`clip`."""
+    t = str(text or "")
+    if len(t) > n:
+        k = max(n / len(t), least)
+        h = h * k
+        t = clip(t, int(n / k))
+    sh.text(p, t, h, align, layer, bold)
 
 
 def _wrap(text: str, n: int) -> list[str]:
@@ -472,7 +495,7 @@ def s_cutting(sh, E):
     for p in pl:
         for n, cuts in p.patterns[:6]:
             txt = CT.cuts_text(cuts).replace("×", "x")
-            pat.append((p.size, str(n), txt if len(txt) < 46 else txt[:44] + "…", f"{CT.STOCK - sum(cuts):.2f}"))
+            pat.append((p.size, str(n), clip(txt, 45), f"{CT.STOCK - sum(cuts):.2f}"))
     table(sh, x0 + 10, y - 9, [("ขนาด", 16, "center"), ("จำนวนเส้น", 18, "center"), ("ตัดเป็น (ม.)", 80, "left"),
                                ("เศษ (ม.)", 16, "center")], pat[:28], 2.0, 5.0, 6.0)
     xr = x0 + (x1 - x0) * 0.52
@@ -633,7 +656,7 @@ def finish_codes(E):
         if c and c not in codes:
             rc = RC.find(c)
             codes[c] = (f"พ{len(codes) + 1}",
-                        (rc["name"] if rc else c)[:80])
+                        clip(rc["name"] if rc else c, 80))
     return codes
 
 
@@ -1201,7 +1224,7 @@ def room_schedule(sh, E, x, y, y_min):
         rm = sl["room"]
         pc, wc, cc = room_codes(E, rm, fcodes).split()
         lv = f"±{sl['z']:.2f}" if sl["z"] == 0 else f"+{sl['z']:.2f}"
-        rows.append((f"ชั้น {sl['floor'] + 1}", rm.get("name") or "ห้อง", pc, (names.get(pc) or "")[:44], wc, cc, lv))
+        rows.append((f"ชั้น {sl['floor'] + 1}", rm.get("name") or "ห้อง", pc, clip(names.get(pc) or "", 44), wc, cc, lv))
     fit = max(0, int((y - 2 - 6 - y_min) / 4.6))
     more = len(rows) - fit
     if more > 0:
@@ -1621,7 +1644,7 @@ def location_map(sh, x, ytop, w, h, info, road=""):
     ry = yb + h * 0.30                                   # the main road across the box
     for dy in (0.0, 7.0):
         sh.line((x + 3, ry + dy), (x + w - 3, ry + dy), "grid", 0.35)
-    sh.text((x + w / 2, ry + 2.3), (road or "ถนนสาธารณะ")[:40], 2.0, "center")
+    fit(sh, (x + w / 2, ry + 2.3), road or "ถนนสาธารณะ", 2.0, 40, "center")
     sx = x + w * 0.22                                    # a side road up from it
     for dx in (0.0, 5.0):
         sh.line((sx + dx, ry + 7.0), (sx + dx, ytop - 8), "grid", 0.25)
@@ -1634,7 +1657,7 @@ def location_map(sh, x, ytop, w, h, info, road=""):
     sh.text((bx0 - 14, by1 + 4.6), "สถานที่ก่อสร้าง", 2.2, "left", "text", True)
     north(sh, (x + w - 8, yb + 12), 4.0)
     loc = str(info.get("location") or "").strip()
-    sh.text((x + 2, yb + 3), ("ที่ตั้ง " + loc)[:60] if loc else "ที่ตั้ง (ระบุตำบล อำเภอ จังหวัด)", 2.0)
+    fit(sh, (x + 2, yb + 3), ("ที่ตั้ง " + loc) if loc else "ที่ตั้ง (ระบุตำบล อำเภอ จังหวัด)", 2.0, 60)
     return yb
 
 
@@ -2113,16 +2136,16 @@ def a_roof(sh, E, L):
                     sh.line((q_[0], y_ - 1.2), (q_[0], y_ + 1.2), "dim", 0.13)
                     sh.line((q_[0] - 0.7, y_ - 0.7), (q_[0] + 0.7, y_ + 0.7), "dim", 0.25)
                 sh.text(((pa[0] + pb[0]) / 2, y_ - 3.0), mm(xb - xa), 1.9, "center", "dim")
-        for r in L["rects"]:
-            cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
-            for dx, dy in ((0, -1), (0, 1)):
-                p = v(cx, cy + dy * (r[3] - r[1]) / 4)
-                q = (p[0], p[1] + dy * 8)
-                sh.line(p, q, "dim", 0.25)
-                sh.line(q, (q[0] - 1, q[1] - dy * 2), "dim", 0.25)
-                sh.line(q, (q[0] + 1, q[1] - dy * 2), "dim", 0.25)
-                sh.text((p[0] + 2, p[1] + dy * 4), f"ลาด {s['pitch']:.0f}°",
-                        2.0, "left", "dim")
+        # the fall of every roof plane (owner 20 Dec «หลังคาเพิงแหงน น้ำไหลทางเดียว — ลูกศรชี้ 2 ทาง»): one arrow a
+        # plane, downhill, at its middle — a shed roof one, a gable two, a hip four
+        for dxy, cen, ang in roof_falls(L):
+            p = v(*cen)
+            q = (p[0] + dxy[0] * 8, p[1] + dxy[1] * 8)
+            nx_, ny_ = -dxy[1], dxy[0]
+            sh.line(p, q, "dim", 0.25)
+            for sg in (-1, 1):
+                sh.line(q, (q[0] - dxy[0] * 2 + sg * nx_ * 1, q[1] - dxy[1] * 2 + sg * ny_ * 1), "dim", 0.25)
+            sh.text((p[0] + 2, p[1] + 2), f"ลาด {ang:.0f}°", 2.0, "left", "dim")
     _code, tile = CAT.roof_tile(s)
     x0, y0, x1, y1 = drawing_area()
     sh.text((x0, y0 + 20), f"วัสดุมุง: {tile.get('name', '')}", 2.4)
@@ -2130,6 +2153,40 @@ def a_roof(sh, E, L):
             f"เชิงชาย/ปั้นลม · ครอบสัน ครอบตะเข้", 2.4)
     north(sh, (x1 - 10, y1 - 12))
     caption(sh, ((x0 + x1) / 2, y0 + 6), "แปลนหลังคา", f"1:{sc}")
+
+
+def roof_falls(L, least_area: float = 1.0) -> list:
+    """[((dx, dy) downhill unit in plan, (cx, cy) the plane's middle, pitch °)] — one a sloped roof plane of
+    ``L["skin"]`` (the pieces of one plane put together first)."""
+    planes = {}
+    for poly in L.get("skin") or []:
+        pts = [p_ for p_ in poly if len(p_) >= 3]
+        if len(pts) < 3:
+            continue
+        nx = ny = nz = 0.0
+        for i in range(len(pts)):
+            a, b = pts[i], pts[(i + 1) % len(pts)]
+            nx += (a[1] - b[1]) * (a[2] + b[2])
+            ny += (a[2] - b[2]) * (a[0] + b[0])
+            nz += (a[0] - b[0]) * (a[1] + b[1])
+        if nz < 0:
+            nx, ny, nz = -nx, -ny, -nz
+        area = abs(nz) / 2.0                           # its area in plan
+        n3 = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+        un = (nx / n3, ny / n3, nz / n3)
+        h = math.hypot(un[0], un[1])
+        ang = math.degrees(math.atan2(h, un[2]))
+        if ang < 1.0 or area < 1e-6:
+            continue
+        cen = (sum(p_[0] for p_ in pts) / len(pts), sum(p_[1] for p_ in pts) / len(pts))
+        k_ = (round(un[0], 2), round(un[1], 2), round(un[2], 2),
+              round(sum(un[i] * pts[0][i] for i in range(3)), 1))
+        pl = planes.setdefault(k_, {"area": 0.0, "cx": 0.0, "cy": 0.0, "d": (un[0] / h, un[1] / h), "ang": ang})
+        pl["area"] += area
+        pl["cx"] += cen[0] * area
+        pl["cy"] += cen[1] * area
+    return [(pl["d"], (pl["cx"] / pl["area"], pl["cy"] / pl["area"]), pl["ang"])
+            for pl in planes.values() if pl["area"] >= least_area]
 
 
 def _ext_walls(E, k, n):
@@ -3186,7 +3243,7 @@ def a_schedules(sh, E, codes, fcodes):
             sh.rect(x + 2, base + bh * 0.2, x + bw - 2, base + bh - 2,
                     "window", 0.13)
         sh.text((x + bw / 2, base + bh + 3), code, 3.2, "center", "text", True)
-        sh.text((x, base - 4), spec["name"][:28], 2.0)
+        fit(sh, (x, base - 4), spec["name"], 2.0, 28)
         sh.text((x, base - 7.5), f"ขนาด {w:.2f}×{h:.2f} ม."
                 + (f" ขอบล่าง {sill:.2f}" if sill else ""), 2.0)
         sh.text((x, base - 11), f"จำนวน {count.get(code, 0)} ชุด", 2.0)
@@ -3308,7 +3365,8 @@ def s_notes(E):
              int(sp.get("piles") or 0)]
     lines = [
         "ให้ใช้มาตรฐานกรมโยธาธิการและผังเมือง มยผ. 1101–1106 และมาตรฐาน วสท. "
-        "(วสท. 011008 อาคารคอนกรีตเสริมเหล็กโดยวิธีกำลัง) เป็นรายการประกอบแบบทั่วไป",
+        + ("(วสท. 011008 อาคารคอนกรีตเสริมเหล็กโดยวิธีกำลัง)" if method_of(E) == "SDM" else
+           "(ออกแบบโดยวิธีหน่วยแรงใช้งาน WSD ตามประกาศกระทรวงมหาดไทย พ.ศ. 2567)") + " เป็นรายการประกอบแบบทั่วไป",
         "1. คอนกรีต: หากไม่ระบุเป็นอย่างอื่น ใช้กำลังอัดประลัยทรงกระบอกอายุ 28 วัน "
         f"ไม่น้อยกว่า {fc_of(E):,.0f} กก./ตร.ซม. (ลูกบาศก์ {cube_of(fc_of(E)):,.0f} กก./ตร.ซม.) "
         "ตามค่า fc′ ที่ใช้ในรายการคำนวณ",
@@ -3335,6 +3393,15 @@ def s_notes(E):
     ]
     lines += qc_notes(E)
     return lines
+
+
+def method_of(E) -> str:
+    """"WSD" or "SDM": the method the calculation designed with."""
+    from core import wanic_calc as C
+    try:
+        return str(C.basis(E.get("_data") or {}).get("method") or "WSD")
+    except Exception:                                            # noqa: BLE001
+        return "WSD"
 
 
 def fc_of(E) -> float:
@@ -4541,7 +4608,7 @@ def a_materials(sh, E, fcodes):
     sh.text((x0 + 85, y1 - 6), "รายการวัสดุประกอบแบบ", 4.0, "center", "text", True)
     rows = [("พื้น", "")]
     for code, (tag, name) in fcodes.items():
-        rows.append((tag, name[:70]))
+        rows.append((tag, clip(name, 70)))
     rows.append(("ผนัง", ""))
     for i, ext in enumerate((True, False), 1):
         sp = B.wall_spec(s, ext)
@@ -4780,7 +4847,7 @@ def ee_single_line(sh, E):
         sh.line((cx, bus), (cx, bus - 8), "elec", 0.35)
         sh.rect(cx - 2.5, bus - 14, cx + 2.5, bus - 8, "elec", 0.25)
         sh.line((cx, bus - 14), (cx, bus - 40), "elec", 0.35)
-        sh.text((cx, bus - 46), name[:16], 2.1, "center", "text", True)
+        fit(sh, (cx, bus - 46), name, 2.1, 16, "center", "text", True)
         sh.text((cx, bus - 51), cb, 2.0, "center")
         sh.text((cx, bus - 56), wire, 1.8, "center")
         sh.text((cx, bus - 61), load, 2.0, "center")

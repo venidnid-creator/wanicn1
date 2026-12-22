@@ -37,7 +37,7 @@ from core import wanic_rc as R
 
 #: The design basis (หน่วย: kg, m, ksc = kg/cm²).
 DEFAULTS = {
-    "method": "SDM",                 # or "WSD"
+    "method": "WSD",                 # หน่วยแรงใช้งาน fs (owner 20 Dec «ใช้ fs เพื่อความปลอดภัย»); or "SDM"
     "fc": 240.0,                     # fc' cylinder, ksc
     "fy_db": 4000.0, "fy_rb": 2400.0,
     "fy_steel": 2450.0,              # SS400
@@ -319,12 +319,13 @@ def is_auto(calc) -> bool:
 
 
 #: the defaults of older versions: a file carrying one of them was not typed by hand
-_OLD_DEFAULTS = {"finish": (50.0,)}
+_OLD_DEFAULTS = {"finish": (50.0,), "method": ("SDM",)}
 
 
 def auto_values(calc) -> dict:
     calc = calc or {}
     v = dict(PRESETS["sdm"][1])                       # วสท. 011008, วิธีกำลัง
+    v["method"] = "WSD"           # owner 20 Dec: designed by the allowable stress fs (the safe side), fc′ 240 · SD40
     use = str(calc.get("use") or "house")
     v["ll_floor"] = next((ll for k, _th, ll, _n in OCCUPANCY if k == use), 200.0)
     v.update(ll_roof=50.0, finish=100.0, wall_kg_m2=180.0, fy_steel=2450.0)
@@ -1942,6 +1943,29 @@ GROUP_PATH = {
     "footing": ("ฐานราก", "ตอม่อ (P M H)", "ดิน / เสาเข็ม"),
     "pile": ("เสาเข็ม", "ฐานราก", "ดิน (แรงเสียดทาน + แรงแบกทาน)"),
 }
+
+
+def path_order(members) -> list:
+    """The members in the order the load goes (owner 20 Dec «ขั้นตอนการคำนวณ เริ่มจาก หลังคา (1) … จนถึงเสาเข็ม»):
+    roof → slab → stair → beam (the top storey first) → column (the top storey first) → stump → footing / pile;
+    stable within a group (the analysis's own order)."""
+    rank = {g: i for i, g in enumerate(GROUP_PATH)}
+    rank.setdefault("carport", len(rank))
+
+    def storey(m):
+        g_ = re.search(r"ชั้น (\d+)", m.name)
+        if m.group == "column":
+            if "ตอม่อ" in m.name:
+                return (rank["stump"], 0)
+            return (rank["column"], -(int(g_.group(1)) if g_ else 1))
+        if m.group == "beam":
+            if "ชั้น ดิน" in m.name or "คอดิน" in m.name:
+                return (rank["beam"], 1)
+            return (rank["beam"], -(int(g_.group(1)) if g_ else 99) if g_ else -99)
+        if m.group == "footing" and "เข็ม" in m.name and "ฐาน" not in m.name:
+            return (rank["pile"], 0)
+        return (rank.get(m.group, len(rank)), 0)
+    return [m for _k, _i, m in sorted(((storey(m), i, m) for i, m in enumerate(members)), key=lambda t: (t[0], t[1]))]
 
 
 def load_path(name: str, group: str) -> tuple:

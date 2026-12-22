@@ -706,7 +706,8 @@ class RCPanel(QWidget):
             return
         names = {"roof": "หลังคา", "slab": "พื้น", "beam": "คาน", "column": "เสา", "footing": "ฐานราก/เข็ม",
                  "stair": "บันได"}
-        ms = self._calc["members"]
+        # the load path, roof (1) → piles (owner 20 Dec): the table and its pictures in that order
+        self._calc["members"] = ms = C.path_order(self._calc["members"])
         if not ms:
             self._empty("ชิ้นส่วนโครงสร้าง")
             return
@@ -715,7 +716,10 @@ class RCPanel(QWidget):
             tips = AD.advice_by_member(self._calc, self.data())
         except Exception:                            # noqa: BLE001 - advice never breaks the table
             tips = {}
-        rows = [(names[m.group], m.name, m.demand, m.capacity, f"{m.ratio:.2f}",
+        step_no = {}
+        for m in ms:
+            step_no.setdefault(names.get(m.group, m.group), len(step_no) + 1)
+        rows = [(f"{step_no[names.get(m.group, m.group)]}. {names.get(m.group, m.group)}", m.name, m.demand, m.capacity, f"{m.ratio:.2f}",
                  (f"✓ ผ่าน · ใช้ไป {m.ratio * 100:,.0f} %" if m.ok else f"✗ ไม่ผ่าน · ใช้ไป {m.ratio * 100:,.0f} %"),
                  m.plain_text(), tips.get(m.name, "")) for m in ms]
         self._fill(["กลุ่ม", "ชิ้นส่วน", "แรงที่กระทำ", "แรงที่รับได้", "อัตราส่วน", "ผล",
@@ -1503,7 +1507,19 @@ class RCPanel(QWidget):
                                 " · ".join(f"อาคาร {i + 1} {n} หน้า" for i, (_p, n) in enumerate(done)) +
                                 f" ({os.path.dirname(path)})")
             return
-        n = make_book(C.analyse(d), d, path, info, critical=crit)
+        from core.wanic_calc_book import has_carport
+        res = C.analyse(d)
+        if has_carport(res):
+            # โรงจอดรถแยกเป็นเล่มที่ 2 (owner 20 Dec)
+            import os
+            base, ext = os.path.splitext(path)
+            n = make_book(res, d, path, info, critical=crit, part="building")
+            p2 = f"{base} — โรงจอดรถ (เล่มที่ 2){ext or '.pdf'}"
+            n2 = make_book(res, d, p2, info, critical=crit, part="carport")
+            self.status.setText(f"บันทึกรูปเล่มรายการคำนวณ เล่มที่ 1 อาคาร {n} หน้า: {path} · "
+                                f"เล่มที่ 2 โรงจอดรถ {n2} หน้า: {p2}")
+            return
+        n = make_book(res, d, path, info, critical=crit)
         self.status.setText(f"บันทึกรูปเล่มรายการคำนวณ {n} หน้าแล้ว: {path}")
 
     def _all_pass(self) -> bool:

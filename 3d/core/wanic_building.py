@@ -67,7 +67,7 @@ DEFAULT_SETTINGS = {
     "door_w": 0.9, "door_h": 2.0, "win_w": 1.2, "win_h": 1.1,
     "users": 0,
     "win_sill": 0.9, "stair_w": 0.0, "riser_max": 0.18, "going": 0.25,
-    "stair_t": 0.15, "fascia": True, "fascia_h": 0.20, "fascia_t": 0.025,
+    "stair_t": 0.12, "fascia": True, "fascia_h": 0.20, "fascia_t": 0.025,
     "gutters": True,
     "band": 0.10, "tile": "R1", "tiles_m2": 0.0, "caps": True,
     "tile_color": "ตามวัสดุ", "tiles_3d": True,
@@ -237,6 +237,58 @@ def fish_plates(lines, s):
         g.ext[EXT_KEY]["info"] = [["ชนิด", "เหล็กแผ่นประกับ 2 ข้าง เชื่อมยึดจันทันกับอะเส / ตะเฆ่ / อกไก่"],
                                   ["จำนวน", f"{len(joints)} จุด × 2 แผ่น"]]
     return g, len(joints)
+
+
+#: เพลทหัวดั้ง (owner 20 Dec «ให้มีแผ่นเพลทหัวเสาด้านบน เพื่อรองรับการเชื่อมจันทัน และให้มีเหล็กหางปลายึด»):
+#: a plate on each steel post's head for the ridge and the rafters to be welded on, and a fish plate
+#: either side of the head over the joint — width, thickness of the cap; the fish plates as FISH_PLATE
+POST_CAP = (0.15, 0.006)
+
+
+def post_cap_kg() -> float:
+    """One post head: the cap plate and its two fish plates (kg)."""
+    b, t = POST_CAP
+    return b * b * t * 7850.0 + fish_plate_kg()
+
+
+def post_heads(lines) -> list:
+    """(x, y, z_top, width of the post across) of every roof post (ดั้ง) at least 0.10 m tall."""
+    out = []
+    for path in lines.get("post") or []:
+        if not path or len(path) < 2:
+            continue
+        a, b = path[0], path[-1]
+        top = a if a[2] > b[2] else b
+        if abs(a[2] - b[2]) >= 0.10:
+            out.append((top[0], top[1], top[2]))
+    return out
+
+
+def post_caps(lines, s):
+    """The cap plates and fish plates on the posts' heads as one group, and how many heads."""
+    heads = post_heads(lines)
+    if not heads:
+        return None, 0
+    b, t = POST_CAP
+    lp, hp, tp = FISH_PLATE
+    half = _dim(s.get("post", s.get("ridge", "C 100×50×20×2.3")), "B") / 2 + 0.002
+    steel = _paint("metal")
+    bx = _Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
+    for x, y, z in heads:
+        bx.p0 = (x, y)
+        bx.box(-b / 2, b / 2, -b / 2, b / 2, z - t, z, steel)                   # the cap under the ridge
+        for side in (-1.0, 1.0):                                                 # เหล็กหางปลา both sides
+            d0, d1 = sorted((side * half, side * (half + tp)))
+            bx.box(-lp / 2, lp / 2, d0, d1, z - hp * 0.6, z + hp * 0.4, steel)
+    g = bx.group(f"เพลทหัวดั้ง PL {b * 1000:.0f}×{b * 1000:.0f}×{t * 1000:.0f} มม. + เหล็กหางปลา · {len(heads)} จุด",
+                 "roof", "postcap", "เพลทหัวดั้ง", "IfcPlate")
+    if g is not None:
+        g.ext[EXT_KEY]["info"] = [["ชนิด", "เพลทหัวดั้ง รองรับการเชื่อมอกไก่และจันทัน + เหล็กประกับหางปลา 2 ข้าง"],
+                                  ["แผ่นเหล็ก", f"{b * 1000:.0f}×{b * 1000:.0f}×{t * 1000:.0f} มม."],
+                                  ["เหล็กหางปลา", f"PL {lp * 1000:.0f}×{hp * 1000:.0f}×{tp * 1000:.0f} มม. × 2 แผ่น"],
+                                  ["จำนวน", f"{len(heads)} จุด ({post_cap_kg():.2f} กก./จุด)"],
+                                  ["รายการ BOQ", "หมวด 5 งานโครงสร้างเหล็ก"]]
+    return g, len(heads)
 
 
 def fish_plate_kg() -> float:
@@ -1566,19 +1618,41 @@ def _lines_through(segs) -> dict:
     return out
 
 
+#: two column points nearer than this on one line keep one column (owner 20 Dec)
+CLOSE_COLS = 0.60
+
+
 def grid_columns(level_segs, grid) -> tuple:
     """(the nodes that keep no column, {(level, node): (axis, c) of the beam line that carries it}) — a node off
     the grid has no column when at every level a beam line runs on through it; that line carries the beams
     that end or cross there (the one on a grid line first, else the longest); a node that would close a loop
     of beams resting on each other keeps its column."""
-    if not grid:
-        return set(), {}
-    gx, gy = grid
+    gx, gy = grid if grid else ((), ())
     pts = {p for segs in level_segs.values() for a, b in segs for p in (a, b)}
-    off = {p for p in pts if not (_near(p[0], gx) and _near(p[1], gy))}
+    off = {p for p in pts if not (_near(p[0], gx) and _near(p[1], gy))} if grid else set()
     through = {lv: _lines_through(segs) for lv, segs in level_segs.items()}
+
+    def runs_on(p):
+        return all(p in through[lv] for lv, segs in level_segs.items() if any(p in (a, b) for a, b in segs))
+    # ต่อม่อ 2 ต้นชิดกัน (owner 20 Dec «ให้มีต่อม่อต้นเดียว»): of two column points closer than CLOSE_COLS on one
+    # line, the one a beam line runs on through keeps no column (the off-grid one first) — one column, one stump
+    close = set()
+    for p in sorted(pts):
+        for q in sorted(pts):
+            if q <= p or p in close or q in close:
+                continue
+            same_x, same_y = abs(p[0] - q[0]) < 1e-6, abs(p[1] - q[1]) < 1e-6
+            if not ((same_x and 1e-6 < abs(p[1] - q[1]) < CLOSE_COLS) or
+                    (same_y and 1e-6 < abs(p[0] - q[0]) < CLOSE_COLS)):
+                continue
+            for r in sorted((p, q), key=lambda r: (r not in off, r)):
+                if runs_on(r):
+                    close.add(r)
+                    break
+    if not off and not close:
+        return set(), {}
     free = set()
-    for p in off:
+    for p in off | close:
         ok = True
         for lv, segs in level_segs.items():
             if any(p in (a, b) for a, b in segs) and p not in through[lv]:
@@ -6271,6 +6345,9 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
     if s.get("fish_plate", True):
         gf, _nf = fish_plates(lines, s)
         add(gf, "fishplate")
+    if s.get("fish_plate", True):
+        gc, _nc = post_caps(lines, s)
+        add(gc, "postcap")
     fam, params = steel_lookup(s["purlin"])
     kgm = P.weight_per_m(fam, params)
     for pl in lines["purlin"]:
@@ -8217,7 +8294,7 @@ KIND_TH = [("footing", "ฐานราก"), ("pile", "เสาเข็ม"),
            ("ridge", "อกไก่"), ("hip", "ตะเฆ่สัน"), ("rafter", "จันทัน"),
            ("purlin", "แป"), ("post", "ดั้ง"), ("wallplate", "อะเส"),
            ("tiebeam", "ขื่อ"), ("rbeam", "คานรับดั้ง"), ("strut", "ตุ๊กตา"),
-           ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"),
+           ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"), ("postcap", "เพลทหัวดั้ง"),
            ("fascia", "เชิงชาย"),
            ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"),
            ("pool", "สระว่ายน้ำ"), ("pool_equip", "อุปกรณ์สระว่ายน้ำ"),
@@ -8379,7 +8456,7 @@ VIEW_KINDS = [
     ("wallplate", "อะเส", False), ("tiebeam", "ขื่อ", False), ("rbeam", "คานรับดั้ง", False),
     ("post", "ดั้ง", False), ("strut", "ตุ๊กตา", False), ("brace", "ค้ำยัน", False),
     ("rafter", "จันทัน", False), ("hip", "ตะเฆ่สัน", False), ("valley", "ตะเฆ่ราง", False),
-    ("ridge", "อกไก่", False), ("purlin", "แป", False), ("fishplate", "เหล็กประกับหางปลา", False),
+    ("ridge", "อกไก่", False), ("purlin", "แป", False), ("fishplate", "เหล็กประกับหางปลา", False), ("postcap", "เพลทหัวดั้ง", False),
     ("headplate", "เพลทหัวเสา", False), ("tiles", "วัสดุมุงหลังคา", False), ("cap", "ครอบสัน/ครอบตะเข้", False),
     ("skin", "แผ่นหลังคา (ผิว)", False), ("fascia", "เชิงชาย/ปั้นลม", False),
     ("soffit", "ฝ้าชายคา", False), ("soffit_frame", "โครงฝ้าชายคา", False),

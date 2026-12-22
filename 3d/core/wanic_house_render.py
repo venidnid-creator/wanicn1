@@ -17,7 +17,7 @@ import os
 import numpy as np
 
 #: parts that are not seen from outside (inside the walls, under the roof skin, in the ground)
-HIDDEN = {"footing", "pile", "stump", "ceiling", "ceiling_frame", "coffer", "led_cove", "grid", "fishplate",
+HIDDEN = {"footing", "pile", "stump", "ceiling", "ceiling_frame", "coffer", "led_cove", "grid", "fishplate", "postcap",
           "headplate", "purlin", "rafter", "tiebeam", "post", "strut", "brace", "wallplate", "hip", "ridge",
           "valley", "soffit_fix", "soffit_frame", "gable_frame", "conduit", "light", "light_out", "outlet",
           "panel", "ground_rod", "fan", "tap", "meter", "septic", "manhole", "pipe_drain", "pipe_supply",

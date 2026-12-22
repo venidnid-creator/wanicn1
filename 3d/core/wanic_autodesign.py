@@ -501,6 +501,16 @@ def design_columns(data, res, target: float = 0.98) -> list:
         # one section of that point is chosen to pass it too
         role = "PC" if "ตอม่อ" in m.name else "C"
         by_point.setdefault((x, y, role), []).append(m)
+    # an upper storey's column on the ground point's section is listed only while it does not pass: the
+    # one seen in an earlier round stays in, so the next round does not take the lighter bars back (20 Dec)
+    seen = data.setdefault("_col_seen", {})
+    for key, ms in by_point.items():
+        for m in ms:
+            seen[(key, m.name.split(" ที่ ")[0].split(" ", 1)[-1] if " ชั้น " in m.name else "")] = m
+    for (key, tag), m in seen.items():
+        if tag and key in by_point and not any(" ชั้น " in q.name and q.name.split(" ที่ ")[0].split(" ", 1)[-1] == tag
+                                               for q in by_point[key]):
+            by_point[key].append(m)
     if not by_point:
         return []
     cmark = next((c["mark"] for c in col0.values()), "C1")
@@ -1089,6 +1099,7 @@ def design(data, rounds: int = 8) -> dict:
     fixed_in = C.repair_inputs(data)                # sizes typed wrong (a few cm, cm for m, blank) first
     data.pop("_lat_as", None)                       # the sway's bars found again on this model
     data.pop("_lat_foot", None)
+    data.pop("_col_seen", None)
     calc0 = data.get("calc")
     data["calc"] = dict(calc0 or {}, _design=True)
     try:
@@ -1135,11 +1146,23 @@ def design(data, rounds: int = 8) -> dict:
         _clear_upper(data)
         out["lines"] = [w for w in out["lines"] if not w.startswith(UPPER)]
         out["res"] = C.analyse(data)
+        # the upper storeys now stand on the ground floor's marks: those sized again with the upper
+        # columns' own moments in (20 Dec, WSD: an upper column at 1.63 on the ground point's bars)
+        for _k in range(3):
+            bad = [m for m in failing(out["res"]) if m.group == "column"]
+            if not bad:
+                break
+            lim = min(float(getattr(m, "limit", 1.0) or 1.0) for m in bad)
+            for line in design_columns(data, out["res"], target=0.98 * lim):
+                mk = line.split(" ", 1)[0]
+                out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
+            out["res"] = C.analyse(data)
     if not lateral_bad(data)[0] and not lateral_bad(data)[1]:
         out["lines"] = [w for w in out["lines"] if not w.startswith("แรงลม/แผ่นดินไหวของจังหวัดยังเกิน")]
     out["failing"] = failing(out["res"])
     data.pop("_lat_as", None)
     data.pop("_lat_foot", None)
+    data.pop("_col_seen", None)
     return out
 
 

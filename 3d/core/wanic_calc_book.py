@@ -457,6 +457,24 @@ STANDARDS_MAP = (
 )
 
 
+#: the rows that read otherwise when the job is designed by the working stresses (WSD, ประกาศ มท. 2567)
+WSD_ROWS = {
+    ("ทั้งอาคาร", "กฎกระทรวงกำหนดการออกแบบโครงสร้างอาคาร … พ.ศ. 2566 ข้อ 7"):
+        ("ทั้งอาคาร", "กฎกระทรวง 2566 ข้อ 6 · ประกาศ มท. 2567 (หน่วยแรงใช้งาน WSD)",
+         "ชุดน้ำหนักใช้งาน D + L · ลม D + 0.75L + 0.75W · แรงยก 0.6D + W · "
+         "ใช้กำลังไป % = หน่วยแรงที่เกิด ÷ หน่วยแรงที่ยอมให้ (fs, fc)"),
+    ("ทั้งอาคาร", "กฎกระทรวง 2566 ข้อ 8"):
+        ("ทั้งอาคาร", "ประกาศ มท. 2567", "หน่วยแรงที่ยอมให้: เหล็กเสริม fs = 0.5fy (SR24 ≤ 1,200 · SD30 ≤ 1,500 · "
+         "SD40 2,000 กก./ตร.ซม.) · คอนกรีตรับแรงอัดจากการดัด fc = 0.45fc′ · เฉือน vc = 0.29√fc′"),
+    ("3 คาน", "วสท. 011008 · ประกาศ มท. 2567 ตาราง 1"):
+        ("3 คาน", "ประกาศ มท. 2567 · ตาราง 1", "โมเมนต์ที่ยอมให้ M = As·fs·j·d และ ½fc·k·j·b·d² (ค่าน้อย) · "
+         "เฉือน V ≤ vc·b·d + Av·fs·d/s · แอ่นตัวระยะยาว ≤ L/240 · ปลายติดเสา M− ≥ wL²/16"),
+    ("4 เสา / ตอม่อ", "วสท. 011008 · ACI 318"):
+        ("4 เสา / ตอม่อ", "ประกาศ มท. 2567 · ACI 318-63 (WSD)", "P = 0.85Ag(0.25fc′ + fs·ρg) × R (เสาชะลูด) · "
+         "แรงอัดร่วมโมเมนต์ P/Pa + M/Ma ≤ 1 · สองแกน Mx/Max + My/May ≤ 1 · เหล็กยืน 1–4 %"),
+}
+
+
 def standards_page(bk: Book, data=None):
     bk.page("มาตรฐานที่ใช้ และใช้ตรงไหน (หลังคา → เสาเข็ม)", "Standards")
     mm, p = bk.mm, bk.p
@@ -465,6 +483,8 @@ def standards_page(bk: Book, data=None):
     if data is not None:                                 # the values of THIS job, not the program's defaults
         from core import wanic_calc as C
         b_ = C.basis(data)
+        if b_.get("method") != "SDM":                   # owner 20 Dec: designed by the allowable stresses fs
+            rows = [WSD_ROWS.get((r[0], r[1]), r) for r in rows]
         rows = [(r[0], r[1], f"แรงดันดิน q = (P + น้ำหนักฐาน + ดินถมบนฐาน 1.8 ตัน/ลบ.ม.) / A ≤ qa = {b_['soil']:g} ตัน/ตร.ม. "
                  "(qa แบบรวม — ต้องยืนยันด้วยผลเจาะสำรวจดิน) · เฉือนทางเดียว/ทะลุ φ 0.85 · "
                  "ฐานแต่ละจุดออกแบบตามแรงของตัวเอง") if r[0] == "5 ฐานราก" else r for r in rows]
@@ -491,6 +511,9 @@ def contents_page(bk: Book, starts: dict):
     bk.page("สารบัญ", "Contents")
     rows = [("ลำดับ", "รายการ", "หน้า")]
     for key, num, th, _en in chapters(getattr(bk, "n_floors", 2)):
+        if key == "carport" and getattr(bk, "carport_apart", False) and key not in starts:
+            rows.append((num, th + " — แยกเป็นเล่มที่ 2 (รายการคำนวณโรงจอดรถ)", "เล่ม 2"))
+            continue
         rows.append((num, th, str(starts[key])) if key in starts
                     else ((num, QColor("#9CA3AF")), (th + " — ไม่มีในโครงการนี้", QColor("#9CA3AF")), ""))
     bk.table(60, 40, [24, 220, 30], rows, 10, left=True)
@@ -1502,7 +1525,7 @@ def stair_page(bk: Book, dz: dict, b_: dict):
     loads = [("น้ำหนัก (กก./ตร.ม.)", "ลาดเอียง", "ชานพัก"),
              ("คงที่", f"{dz['dead_inc']:,.0f}", f"{dz['dead_land']:,.0f}"),
              ("จร", f"{dz['ll']:,.0f}", f"{dz['ll']:,.0f}"),
-             ("wu (1.4D + 1.7L)", f"{dz['wu_inc']:,.0f}", f"{dz['wu_land']:,.0f}")]
+             ("wu (1.4D + 1.7L)" if dz.get("sdm", True) else "w (D + L)", f"{dz['wu_inc']:,.0f}", f"{dz['wu_land']:,.0f}")]
     bk.table(248, 34 + 6.4 * len(rows) + 4, [64, 42, 42], loads, 6.4, left=True)
     # every span
     y = 150
@@ -1635,7 +1658,7 @@ def advice_page(bk: Book, res_all, data):
             "ผู้ออกแบบต้องตรวจและยืนยันก่อนใช้", 5.0)
 
 
-def make_book(res_all, data, path, info: dict, critical: bool = False) -> int:
+def make_book(res_all, data, path, info: dict, critical: bool = False, part: str = "all") -> int:
     """Write the booklet; returns the number of pages. ``critical``: only the
     most stressed beam / column / slab / footing of each mark (a shorter book
     for the permit). The pages go from the roof down to the piles, with a
@@ -1650,21 +1673,35 @@ def make_book(res_all, data, path, info: dict, critical: bool = False) -> int:
     fd, tmp = tempfile.mkstemp(suffix=".pdf")
     os.close(fd)
     try:
-        starts = _write(res_all, data, tmp, info, critical, None)
+        starts = _write(res_all, data, tmp, info, critical, None, part)
     finally:
         try:
             os.remove(tmp)
         except OSError:
             pass
     starts = {k: v + 1 for k, v in starts.items() if k != "_n"}     # the contents page comes in front
-    return _write(res_all, data, path, info, critical, starts)["_n"]
+    return _write(res_all, data, path, info, critical, starts, part)["_n"]
 
 
-def _write(res_all, data, path, info, critical, starts) -> dict:
+def has_carport(res_all) -> bool:
+    return any(m.group == "carport" for m in (res_all or {}).get("members") or [])
+
+
+def _write(res_all, data, path, info, critical, starts, part="all") -> dict:
+    """``part``: "all" the whole job · "building" the building without its car port · "carport" the car port's
+    own book (owner 20 Dec «รายการคำนวณโรงจอดรถ แยกเป็นเล่มที่ 2»)."""
+    if part == "carport":
+        return _write_carport(res_all, data, path, info, starts)
+    apart = part == "building" and has_carport(res_all)
+    if part == "building":
+        res_all = dict(res_all, members=[m for m in res_all["members"] if m.group != "carport"])
+        if res_all.get("_all_members"):
+            res_all["_all_members"] = [m for m in res_all["_all_members"] if m.group != "carport"]
     b_ = res_all["basis"]
     fc = b_["fc"]
     from core import wanic_calc_cards as CC
     bk = Book(path, info)
+    bk.carport_apart = apart
     from core import wanic_building as B2
     try:
         bk.n_floors = max(int(B2.elements(data)["n"]), 1)
@@ -1810,6 +1847,35 @@ def _write(res_all, data, path, info, critical, starts) -> dict:
     checkload_page(bk, res_all, data)
     advice_page(bk, res_all, data)
     chapter()
+    at["_n"] = bk.n
+    bk.close()
+    return at
+
+
+def _write_carport(res_all, data, path, info, starts) -> dict:
+    """เล่มที่ 2 — โรงจอดรถแยกจากตัวอาคาร: the same cover, designer, basis and standards as the building's book,
+    then the car port from its purlins down to its footings (the members, the forces, the summary)."""
+    from core import wanic_calc_fbd as FBD
+    b_ = res_all["basis"]
+    cp = [m for m in res_all["members"] if m.group == "carport"]
+    info = dict(info, project=(str(info.get("project") or "") + " — โรงจอดรถ (เล่มที่ 2)").strip(" —"))
+    bk = Book(path, info)
+    bk.n_floors = 1
+    at = {}
+    cover(bk, dict(res_all, members=cp))
+    if starts is not None:
+        contents_page(bk, starts)
+    designer_page(bk, data, b_)
+    basis_page(bk, b_)
+    combos_page(bk)
+    loads_page(bk, b_, data)
+    standards_page(bk, data)
+    at["carport"] = bk.n + 1
+    list_page(bk, "โรงจอดรถ — แป คาน เสา ฐานราก แรงยกจากลม", "CarPort", cp)
+    FBD.pages(bk, cp, {"carport"}, "แรงกระทำ–แรงปฏิกิริยา — โรงจอดรถ", "CarPortFBD", 4)
+    at["summary"] = bk.n + 1
+    list_page(bk, "สรุปผลการตรวจสอบทุกชิ้นส่วน — โรงจอดรถ", "Summary", cp)
+    reserve_page(bk, cp)
     at["_n"] = bk.n
     bk.close()
     return at

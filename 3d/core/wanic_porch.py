@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 
-PORCH_WORDS = ("หน้าบ้าน", "ระเบียง", "ชานบ้าน")
+PORCH_WORDS = ("หน้าบ้าน", "ระเบียง", "ชานบ้าน", "ดาดฟ้า")
 RISER_MAX = 0.175
 GOING = 0.30
 STEP_W = 1.50
@@ -95,8 +95,10 @@ def porch_of(data) -> list:
                 steps = {"n": n, "R": lift / n, "g": GOING, "w": w, "edge": edge, "mid": mid,
                          "run": (n - 1) * GOING}
             rails = []
-            set_ = bool(s.get("house_set") and s.get("set_lock") is not False and lift <= 0.75)
-            for a, b, nrm in ([] if set_ else parts):     # a set as its references: open, no guard rail
+            # a set as its references: its low porch on the ground floor open, no guard rail — never upstairs
+            # (owner 20 Dec «คุณต้องตรวจสอบทุกหลัง เรืองราวกันตก เพื่อความปลอดภัย»)
+            set_ = bool(k == 0 and s.get("house_set") and s.get("set_lock") is not False and lift <= 0.75)
+            for a, b, nrm in ([] if set_ else parts):
                 horiz = abs(a[1] - b[1]) < 1e-9
                 ins = (a[0] - nrm[0] * INSET, a[1] - nrm[1] * INSET), (b[0] - nrm[0] * INSET, b[1] - nrm[1] * INSET)
                 pieces = [ins]
