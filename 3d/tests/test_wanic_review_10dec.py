@@ -248,7 +248,7 @@ def test_design_stresses_follow_the_standards():
     quality control); structural steel ASD 0.60Fy."""
     from core import wanic_calc as C
     assert C.wsd_fs(2400.0, "RB") == 1200.0                     # 50 % of SR24
-    assert C.wsd_fs(4000.0, "DB") == 2000.0                     # 50 % of SD40
+    assert C.wsd_fs(4000.0, "DB") == 1700.0                     # SD40: 1,700 (owner 22 Dec)
     assert C.wsd_fs(3000.0, "DB") == 1500.0                     # 50 % of SD30
     assert abs(C.wsd_fc(240.0, True) - 108.0) < 1e-9
     assert C.wsd_fc(240.0, False) == 65.0

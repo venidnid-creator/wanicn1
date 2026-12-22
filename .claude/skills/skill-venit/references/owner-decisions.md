@@ -194,3 +194,5 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 22 Dec (from «หลังคาต้องไม่ซ้อนกันกับ ผนัง», all buildings): a lower roof never goes on into a taller storey's wall — a small part (rise ≤ 1.50 m, `LEANTO_RISE`) is a lean-to off the wall draining away from it; a big one keeps its gable / hip, cut back 10 cm short of the wall (or of a gap) like an L roof.
 - 22 Dec: a corridor (โถงทางเดิน / ทางเดิน) gets no air conditioner (it read as «โถง» = living room).
 - 20 Dec «ราวบันไดชนเสา»: a stair railing or the stair-opening guard rail stops at a column's face; no baluster inside a column (3D and BOQ alike).
+- 22 Dec (later, replaces the fs 2,000 line above) «แก้ไข ใช้ fs 1700 ตามมาตราฐาน rb1200 db 1500»: SD40 fs = 1,700 (`WSD_FS_SD40`), SD30 1,500, RB 1,200 ksc.
+- 20 Dec «บันไดขึ้นชั้น 2 ไม่ตัดผนัง»: an inside wall over the stair opening (floor above) or across a flight (own floor) is cut back to its edge (`walls_clear_of_stairs`); a sample house's stair is fitted to its stair room (U → narrower U → straight), else slid the least to stay inside the building (`fit_stair`).

@@ -1253,10 +1253,65 @@ def elements(data) -> dict:
         # จุดไฟฟ้าที่วางเอง (owner, 3 Dec — from the PDF's plans): lights, switches, sockets, ACs, the consumer unit
         for el in f.get("elec") or []:
             E.setdefault("elec", []).append({"floor": k, "el": el})
+    E["walls"] = walls_clear_of_stairs(E)
     E["fixtures"] = fit_fixtures_in_rooms(E)
     from core import wanic_free as FR
     E["free"] = FR.free_of(data)
     return E
+
+
+STAIR_WALL_EDGE = 0.06     # a wall this close to the stair's edge stands along it (it is kept)
+
+
+def stair_flight_boxes(stp, s) -> list:
+    """The plan boxes (x0, y0, x1, y1) of a stair's flights."""
+    out = []
+    for f in stair_layout(stp, s)["flights"]:
+        (x, y), (dx, dy), L, w = f["p0"], f["d"], f["L"], f["w"]
+        xe, ye, nx, ny = x + dx * L, y + dy * L, -dy, dx
+        xs = [x + nx * w / 2, x - nx * w / 2, xe + nx * w / 2, xe - nx * w / 2]
+        ys = [y + ny * w / 2, y - ny * w / 2, ye + ny * w / 2, ye - ny * w / 2]
+        out.append((min(xs), min(ys), max(xs), max(ys)))
+    return out
+
+
+def walls_clear_of_stairs(E) -> list:
+    """The walls less what stands in a stair's way (owner 20 Dec «บันไดขึ้นชั้น 2 ไม่ตัดผนัง»): an inside wall of
+    the floor above over the stair opening, and an inside wall of the stair's own floor across a flight, are
+    cut back to the opening's / flight's edge (a wall along the edge stays). Its doors and windows go with the
+    piece they are on."""
+    s = E["settings"]
+    cut = {}
+    for e in E.get("stairs") or []:
+        try:
+            if e["floor"] + 1 < E["n"]:
+                cut.setdefault(e["floor"] + 1, []).append(stair_hole(e["st"], s))
+            cut.setdefault(e["floor"], []).extend(stair_flight_boxes(e["st"], s))
+        except Exception:
+            continue
+    if not cut:
+        return E["walls"]
+    m = STAIR_WALL_EDGE
+    out = []
+    for wl in E["walls"]:
+        boxes = [(b[0] + m, b[1] + m, b[2] - m, b[3] - m) for b in cut.get(wl["floor"], [])
+                 if b[2] - b[0] > 2 * m and b[3] - b[1] > 2 * m]
+        if wl.get("exterior") or not boxes:
+            out.append(wl)
+            continue
+        pieces = clear_of_boxes(wl["p0"], wl["p1"], boxes)
+        if len(pieces) == 1 and math.dist(pieces[0][0], wl["p0"]) < 1e-6 and math.dist(pieces[0][1], wl["p1"]) < 1e-6:
+            out.append(wl)
+            continue
+        for a, b in pieces:
+            L = math.dist(a, b)
+            if L < 0.10:
+                continue
+            ops = [op for op in wl.get("openings") or []
+                   if min(a[0], b[0]) - 1e-6 <= float(op.get("x", 0)) <= max(a[0], b[0]) + 1e-6 and
+                   min(a[1], b[1]) - 1e-6 <= float(op.get("y", 0)) <= max(a[1], b[1]) + 1e-6]
+            out.append(dict(wl, p0=(a[0], a[1]), p1=(b[0], b[1]), L=L, openings=ops, stair_cut=True))
+    return out
 
 
 def fit_fixtures_in_rooms(E) -> list:

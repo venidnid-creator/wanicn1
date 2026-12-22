@@ -487,6 +487,63 @@ def _stair(rooms, sample):
     return None
 
 
+def fit_stair(st, rooms, d):
+    """The stair inside its stair room (owner 20 Dec «บันไดขึ้นชั้น 2 ไม่ตัดผนัง»): a U stair whose two 1.00 m
+    flights are wider than the room (DPT-423/424/425: a 1.30 m room) went out through the outside wall. Tried in
+    turn — the U as drawn, a U with narrower flights (≥ 0.80 m), a straight flight along the room — the first
+    whose footprint lies inside the room's walls is used (none fits: the U as it was)."""
+    from core import wanic_stair_auto as SA
+    r = next((o for o in rooms if o["name"] == STAIR), None)
+    if r is None:
+        return st
+    x0, y0 = float(r["x"]), float(r["y"])
+    x1, y1 = x0 + float(r["w"]), y0 + float(r["d"])
+    narrow = min(x1 - x0, y1 - y0) - 0.10
+    base = dict(d.get("settings") or {})
+    cands = [st]
+    if narrow / 2 >= 0.80:
+        cands.append(dict(st, w=round(min(1.0, narrow / 2), 2)))
+    cands.append(dict(st, type="straight", w=round(max(min(1.0, narrow), 0.80), 2)))
+    for c in cands:
+        s_ = B.settings_of(dict(d, settings=dict(base, **{k: v for k, v in SA.settings_for(
+            dict(d, settings=base), c.get("type", "U")).items() if k in ("riser_max", "going")})))
+        try:
+            pts = B.stair_layout(c, s_)["rect"]
+        except Exception:
+            continue
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        # centre it in the room, then see whether it fits
+        dx, dy = (x0 + x1) / 2 - (min(xs) + max(xs)) / 2, (y0 + y1) / 2 - (min(ys) + max(ys)) / 2
+        c = dict(c, x=round(float(c["x"]) + dx, 3), y=round(float(c["y"]) + dy, 3))
+        if min(xs) + dx >= x0 + 0.05 - 1e-6 and max(xs) + dx <= x1 - 0.05 + 1e-6 and \
+                min(ys) + dy >= y0 + 0.05 - 1e-6 and max(ys) + dy <= y1 - 0.05 + 1e-6:
+            return c
+    # no stair fits the room: the U as drawn, slid as little as it takes to stand inside the building
+    # (never out through an outside wall) — on into the hall beside the room as the plan has it
+    try:
+        pts = B.stair_layout(st, B.settings_of(d))["rect"]
+    except Exception:
+        return st
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    bx0 = min(float(o["x"]) for o in rooms) + 0.05
+    by0 = min(float(o["y"]) for o in rooms) + 0.05
+    bx1 = max(float(o["x"]) + float(o["w"]) for o in rooms) - 0.05
+    by1 = max(float(o["y"]) + float(o["d"]) for o in rooms) - 0.05
+
+    def inside(px, py):
+        return bx0 - 1e-6 <= px <= bx1 + 1e-6 and by0 - 1e-6 <= py <= by1 + 1e-6 and any(
+            float(o["x"]) - 1e-6 <= px <= float(o["x"]) + float(o["w"]) + 1e-6 and
+            float(o["y"]) - 1e-6 <= py <= float(o["y"]) + float(o["d"]) + 1e-6 for o in rooms)
+    if all(inside(p[0], p[1]) for p in pts):
+        return st
+    steps = sorted(((a * 0.05, b * 0.05) for a in range(-30, 31) for b in range(-30, 31)),
+                   key=lambda t: (abs(t[0]) + abs(t[1]), t))
+    for dx, dy in steps:
+        if all(inside(p[0] + dx, p[1] + dy) for p in pts):
+            return dict(st, x=round(float(st["x"]) + dx, 3), y=round(float(st["y"]) + dy, 3))
+    return st
+
+
 def style_settings(style, roof) -> dict:
     st = STYLES.get(style) or STYLES[DEFAULT_STYLE]
     s = {"roof": roof or st["roof"], "tile_color": st["tile"], "pitch": st["pitch"],
@@ -570,6 +627,7 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         groups = [[r for r, u in zip(floors[0]["rooms"], unit_of[0]) if u == u_] for u_ in sorted(set(unit_of[0]))] \
             if unit_of else [floors[0]["rooms"]]
         stairs = [s_ for s_ in (_stair(g, sm) for g in groups) if s_]
+        stairs = [fit_stair(s_, g, d) for s_, g in zip(stairs, groups)]
         if stairs:
             SA.apply(d, stairs[0])
             for j, s_ in enumerate(stairs[1:], 2):          # a บ้านแถว: one stair in every unit

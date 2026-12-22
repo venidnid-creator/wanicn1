@@ -283,11 +283,15 @@ def wsd_fc(fc: float, qc: bool = True) -> float:
     return f if qc else min(f, WSD_FC_CAP)
 
 
+WSD_FS_SD40 = 1700.0          # fs of SD40 (owner 22 Dec, the ADT engineer set's value)
+
+
 def wsd_fs(fy: float, kind: str = "DB") -> float:
     """Allowable steel stress in tension (ksc) for yield ``fy``; ``kind`` "RB" for round bars."""
     if kind == "RB":
         return min(0.5 * fy, 1200.0)
-    return min(0.5 * fy, 1500.0) if fy < 4000.0 else 2000.0
+    # owner 22 Dec «ใช้ fs 1700 ตามมาตรฐาน rb1200 db 1500»: SD40 1,700 · SD30 1,500 · RB 1,200 (0.5 fy, capped)
+    return min(0.5 * fy, 1500.0) if fy < 4000.0 else WSD_FS_SD40
 
 
 def wsd_fs_col(fy: float) -> float:
@@ -297,8 +301,8 @@ def wsd_fs_col(fy: float) -> float:
 
 
 def fs_line(b_) -> str:
-    """The allowable steel stresses a WSD page works with (owner 22 Dec «ใช้ fs 2,000 … RB ประมาณ 1,200 และ DB
-    ด้วย»): main bars DB and the stirrups RB, from the design basis — "" under SDM."""
+    """The allowable steel stresses a WSD page works with (owner 22 Dec «ใช้ fs 1700 ตามมาตรฐาน rb1200 db 1500» — SD40 1,700 · SD30 1,500 · RB 1,200):
+    main bars DB and the stirrups RB, from the design basis — "" under SDM."""
     if b_.get("method") == "SDM":
         return ""
     fd = wsd_fs(float(b_.get("fy_db", 4000.0)), "DB")

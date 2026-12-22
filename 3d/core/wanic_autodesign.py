@@ -1138,6 +1138,21 @@ def design(data, rounds: int = 8) -> dict:
                 mk = line.split(" ", 1)[0]
                 out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
             out["res"] = C.analyse(data)
+    # the mesh last of all: a cap resized above came back on its old bars (22 Dec, fs SD40 1,700: DPT-383 F7
+    # 13 bars where 16 are needed)
+    for _k in range(3):
+        if not any(m.group == "footing" for m in failing(out["res"])):
+            break
+        fb = (design_pile_footings(data, out["res"]) if B.foundation_mode(data) == "pile" else [])
+        if fb:
+            out["res"] = C.analyse(data)
+        fb += footing_bars(data, out["res"])
+        if not fb:
+            break
+        for line in fb:
+            mk = line.split(" ", 1)[0]
+            out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
+        out["res"] = C.analyse(data)
     if not lateral_bad(data)[0] and not lateral_bad(data)[1]:
         out["lines"] = [w for w in out["lines"] if not w.startswith("แรงลม/แผ่นดินไหวของจังหวัดยังเกิน")]
     out["failing"] = failing(out["res"])

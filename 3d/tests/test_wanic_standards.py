@@ -47,7 +47,7 @@ def test_live_load_reduction_clause_13_and_14():
 
 def test_wsd_allowables_interior_ministry_2567():
     assert C.wsd_fc(240) == pytest.approx(108.0) and C.wsd_fc(240, qc=False) == pytest.approx(65.0)
-    assert C.wsd_fs(2400, "RB") == 1200.0 and C.wsd_fs(3000) == 1500.0 and C.wsd_fs(4000) == 2000.0
+    assert C.wsd_fs(2400, "RB") == 1200.0 and C.wsd_fs(3000) == 1500.0 and C.wsd_fs(4000) == 1700.0
     assert C.wsd_fs_col(4000) == pytest.approx(1600.0) and C.wsd_fs_col(6000) * 0.85 <= 1750.0 + 1e-9
 
 

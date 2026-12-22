@@ -689,3 +689,5 @@ Upper columns equal to the ground section (bars only lighter, calc note); lean-t
 `fs_line` in calc notes; `LEANTO_RISE`, `_shed_butts` gap measure, phantom wall clipping (`walls_`/`croofs`) in `_roof_lines_of`; `in_leanto` soffit; mep corridor kind.
 
 ### 22 Dec (4) — stair railings clear of columns (`col_boxes`, `clear_of_boxes`), BOQ follows.
+
+### 22 Dec (5) — fs SD40 1,700 (owner); stairs clear of walls (`walls_clear_of_stairs`, gallery `fit_stair`).

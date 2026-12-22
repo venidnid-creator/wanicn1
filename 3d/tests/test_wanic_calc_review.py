@@ -77,7 +77,8 @@ def _grid(stair=False, free=False):
     R.apply_grid(d, [4.9, 4.9], [4.9, 2.0], 2)
     d["foundation"] = "spread"
     if stair:
-        d["floors"][0]["stairs"] = [{"id": "s1", "x": 5.2, "y": 0.3, "dir": 1}]
+        # clear of the wall at x = 4.9 (a wall down a flight is cut away — owner 20 Dec «บันไดไม่ตัดผนัง»)
+        d["floors"][0]["stairs"] = [{"id": "s1", "x": 5.6, "y": 0.3, "dir": 1}]
     if free:
         d["free"] = {"beams": [{"pts": [[2.45, 0, 3.0], [2.45, 4.9, 3.0]], "mark": "B1"}]}
     return d
@@ -155,8 +156,8 @@ def test_footing_bond_and_anchorage_like_the_reference():
     from core import wanic_rc as R
     b_ = C.basis({"calc": {"method": "WSD", "fc": 173.0, "fy_db": 4000.0}})
     bd = C.bond(R.parse_bar("DB12@0.25"), b_, 173.0, 2815.12, 0.20, 3, 0.40 - 0.075)
-    # the reference F1 used fs 1,700 (ld 14.57); ประกาศ มท. 2567 gives SD40 fs 2,000 → ld = 2000·1.2/(4·35)
-    assert abs(bd["u"] - 35.0) < 1e-9 and abs(bd["ld"] - 2000.0 * 1.2 / (4 * 35.0)) < 0.01
+    # the reference F1 used fs 1,700 (ld 14.57); the owner (22 Dec) uses SD40 fs 1,700 too → ld = 1700·1.2/(4·35)
+    assert abs(bd["u"] - 35.0) < 1e-9 and abs(bd["ld"] - 1700.0 * 1.2 / (4 * 35.0)) < 0.01
     assert bd["r"] < 1.0 and not bd["hook"]
 
 
@@ -444,7 +445,7 @@ def test_wsd_allowable_stresses_of_the_2024_notice():
     # deformed fy < 4,000: 0.5 fy ≤ 1,500; fy ≥ 4,000: ≤ 2,000; column steel 0.40 fy ≤ 2,100 (tied ≤ 1,750)
     assert C.wsd_fc(240.0) == 108.0 and C.wsd_fc(240.0, qc=False) == 65.0
     assert C.wsd_fs(2400.0, "RB") == 1200.0 and C.wsd_fs(3000.0) == 1500.0
-    assert C.wsd_fs(3900.0) == 1500.0 and C.wsd_fs(4000.0) == 2000.0
+    assert C.wsd_fs(3900.0) == 1500.0 and C.wsd_fs(4000.0) == 1700.0
     assert C.wsd_fs_col(4000.0) == 1600.0 and C.wsd_fs_col(6000.0) * 0.85 <= 1750.0 + 1e-9
     # the course sheet (fc′ 210, SD40 fs 1,500): n 9.31 · k 0.370 · j 0.877 · R 15.32 ksc
     n, k, j, Rr = C.wsd_kjr(210.0, 1500.0)

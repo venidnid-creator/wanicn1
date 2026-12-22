@@ -1029,7 +1029,7 @@ class RCPanel(QWidget):
                 fcw = C.wsd_fc(fc_, qc.isChecked())
                 used.setText(
                     f"เหล็กเสริม (วิธีหน่วยแรงใช้งาน ประกาศ มท. 2567): fs = 50 % fy — RB {fs_r:,.0f} (≤ 1,200) · "
-                    f"DB {fs_d:,.0f} ({'≤ 1,500' if d_ < 4000 else 'fy ≥ 4,000 ใช้ 2,000'}) · "
+                    f"DB {fs_d:,.0f} ({'≤ 1,500' if d_ < 4000 else 'SD40 ใช้ 1,700'}) · "
                     f"เสารับแรงอัด 0.40fy ≤ 2,100\n"
                     f"คอนกรีต: fc = 0.45fc′{'' if qc.isChecked() else ' ไม่เกิน 65 (ไม่ได้ระบุการควบคุมคุณภาพ)'}"
                     f" = {fcw:,.0f} กก./ตร.ซม.\n" + steel)

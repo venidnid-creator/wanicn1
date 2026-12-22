@@ -126,20 +126,24 @@ def test_beam_min_steel_and_stirrup_spacing():
     assert abs(C.stir_smax(cap["Vc"], cap, 240, 0.2, b_) - cap["d"] / 2) < 1e-9
 
 
-def test_upper_storeys_get_a_smaller_column_that_passes():
+def test_upper_storeys_keep_the_ground_column_section_and_pass():
+    """Owner 21 Dec «ถ้าหน้าตัดเสา มีขนาดไม่เท่ากัน ให้มีขนาดเสา เท่ากัน» (replaces the 14 Dec smaller upper
+    columns): every upper column has the section of the ground column under it — only its bars may be lighter."""
     from core import wanic_building as B, wanic_rc as R, wanic_advice as A
     d = B.default_data()
     R.apply_grid(d, [5.0, 5.0, 5.0], [4.0, 4.0], 4)
     A.apply_fixes(d)
     E = B.elements(d)
     lib = B.library_of(d)
-    up = {c["mark"] for c in E["columns"] if c["floor"] >= 1}
-    low = {c["mark"] for c in E["columns"] if c["floor"] == 0}
-    assert up == {"CU1"} and "CU1" not in low
-    assert lib["CU1"]["b"] < min(lib[m]["b"] for m in low)
+    ground = {(round(c["x"], 3), round(c["y"], 3)): lib[c["mark"]] for c in E["columns"] if c["floor"] == 0}
+    ups = [c for c in E["columns"] if c["floor"] >= 1]
+    assert ups
+    for c in ups:
+        g = ground[(round(c["x"], 3), round(c["y"], 3))]
+        sp = lib[c["mark"]]
+        assert (sp["b"], sp.get("h", sp["b"])) == (g["b"], g.get("h", g["b"])), c["mark"]
     res = C.analyse(d)
     assert all(m.ok for m in res["members"])
-    assert any(m.name.startswith("CU1 ชั้น 4") for m in res["members"])     # every upper storey checked
     one = B.default_data()
     R.apply_grid(one, [4.0, 4.0], [4.0], 1)
     A.apply_fixes(one)
