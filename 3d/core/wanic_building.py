@@ -425,7 +425,26 @@ def _open_out(room) -> bool:
     return _named(room, OPEN_OUT_WORDS) or str((room or {}).get("name") or "").strip() == "ชาน"
 
 
-def open_edge(rooms_on, sides) -> bool:
+#: the outside spaces of a house that close off the inside with a wall and a door (owner 18 Dec image 453
+#: «ใส่ประตูให้ครบด้วยครับ» — a hall / corridor / stair open to the porch had neither); ใต้ถุน, the wash yard and
+#: an outdoor walkway stay open
+ENTRY_OUT_WORDS = ("ระเบียง", "ชานบ้าน", "หน้าบ้าน", "ที่จอดรถ", "โรงรถ")
+
+
+def _entry_out(room) -> bool:
+    return _named(room, ENTRY_OUT_WORDS) or str((room or {}).get("name") or "").strip() == "ชาน"
+
+
+def entry_edge(a, b) -> bool:
+    """The edge between a house's outside space (``ENTRY_OUT_WORDS``) and its hall or corridor: a wall with a
+    door, not an open way (a stair beside a porch stays open: it is the way up to it)."""
+    for o, i in ((a, b), (b, a)):
+        if _entry_out(o) and not _open_out(i) and _named(i, ("ทางเดิน", "โถง")):
+            return True
+    return False
+
+
+def open_edge(rooms_on, sides, public=True) -> bool:
     """Whether the edge between ``rooms_on`` gets no wall: the outside edge of
     a porch / carport / outdoor walkway, or the edge between a corridor or
     hall and another open space (another corridor, the living / dining
@@ -440,6 +459,8 @@ def open_edge(rooms_on, sides) -> bool:
         return True                                   # two open spaces side by side (ชาน ชาน, ใต้ถุน ใต้ถุน …)
     if a.get("name") == b.get("name") and split_room(a.get("name")):
         return True                                   # two grid pieces of one large room
+    if not public and entry_edge(a, b):
+        return False                                  # a house: wall and door between its porch and its hall
     # a corridor / hall on one side (a living room next to a porch keeps its wall)
     flow = OPEN_IN_WORDS + OPEN_OUT_WORDS + FLOW_WORDS
     return (_named(a, OPEN_IN_WORDS) or _named(b, OPEN_IN_WORDS)) and _named(a, flow) and _named(b, flow)
@@ -1219,7 +1240,8 @@ def elements(data) -> dict:
             sides = sum(1 for rm in f["rooms"] if _on_edge(rm, mx, my))
             if sides > 1 and not s.get("inner_walls", True):
                 continue
-            if open_edge([rm for rm in f["rooms"] if _on_edge(rm, mx, my)], sides):
+            if open_edge([rm for rm in f["rooms"] if _on_edge(rm, mx, my)], sides,
+                         public=s.get("building_kind") == "public"):
                 continue                              # ทางเดินโล่ง: no wall across the way
             above = beam_at.get((k + 1, p0, p1)) or ROLE_DEFAULT[
                 "RB" if k == n - 1 else "B"]
@@ -1576,6 +1598,44 @@ def nodes(rooms) -> list[tuple[float, float]]:
         for p in room_corners(rm):
             seen[(_r(p[0]), _r(p[1]))] = True
     return sorted(seen)
+
+
+def entry_doors(data, style="D1", min_len=1.0) -> int:
+    """A door on every new wall between a house's porch / ชาน / car park and its hall or corridor that
+    has no opening yet (``entry_edge``): in the middle of the longest such stretch per pair of rooms. Returns
+    how many doors were added. Public buildings keep their open ways."""
+    s = settings_of(data)
+    if s.get("building_kind") == "public":
+        return 0
+    added = 0
+    for f in data.get("floors") or []:
+        rooms = f.get("rooms") or []
+        best = {}
+        for p0, p1 in segments(rooms):
+            mx, my = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
+            on = [rm for rm in rooms if _on_edge(rm, mx, my)]
+            if len(on) != 2 or not entry_edge(on[0], on[1]):
+                continue
+            L = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+            key = tuple(sorted((id(on[0]), id(on[1]))))
+            if best.get(key) is None or L > best[key][0]:
+                best[key] = (L, p0, p1, on)
+        ops = f.setdefault("openings", [])
+        for L, p0, p1, on in best.values():
+            if L < min_len:
+                continue
+            # one door is enough between the two rooms, wherever on their shared edges
+            if any(_on_edge(on[0], float(o["x"]), float(o["y"])) and _on_edge(on[1], float(o["x"]), float(o["y"]))
+                   for o in ops):
+                continue
+            w = 0.90 if style not in ("D10",) else 1.60
+            code = style if w + 0.30 <= L else "D1"
+            if 0.90 + 0.30 > L:
+                continue
+            ops.append({"type": "door", "x": round((p0[0] + p1[0]) / 2, 3), "y": round((p0[1] + p1[1]) / 2, 3),
+                        "style": code, "id": f"oe{len(ops) + 1}"})
+            added += 1
+    return added
 
 
 def segments(rooms, extra_nodes=()) -> list[tuple[tuple, tuple]]:
@@ -5458,7 +5518,88 @@ def roof_lines(data):
             out[k] = list(out.get(k) or []) + list(part.get(k) or [])
         out["heads"] = list(out.get("heads") or []) + list(part.get("heads") or [])
         out["valley"] = float(out.get("valley") or 0.0) + float(part.get("valley") or 0.0)
+    if out is not None:
+        out["barge"] = _join_lines([b for b in out.get("barge") or [] if not _barge_inside(b, out.get("skin") or [])])
     return out
+
+
+def _join_lines(lines, tol=0.03) -> list:
+    """Straight pieces end to end on one line (a verge cut where the overhang strip meets the main slope) as
+    one piece: the rake board runs through without a step."""
+    segs = [[tuple(b[0]), tuple(b[-1])] for b in lines]
+    rest = [b for b in lines if len(b) != 2]
+    segs = [sg for sg, b in zip(segs, lines) if len(b) == 2]
+
+    def unit(a, b):
+        d = [b[i] - a[i] for i in range(3)]
+        n = math.sqrt(sum(c * c for c in d)) or 1.0
+        return [c / n for c in d]
+    done = True
+    while done:
+        done = False
+        for i in range(len(segs)):
+            for j in range(len(segs)):
+                if i == j:
+                    continue
+                a, b = segs[i]
+                c, d = segs[j]
+                for p_, q_, r_ in ((b, c, d), (b, d, c)):
+                    if math.dist(p_, q_) < tol:
+                        u, v = unit(a, p_), unit(q_, r_)
+                        if sum(x * y for x, y in zip(u, v)) > 0.9995:
+                            segs[i] = [a, r_]
+                            segs.pop(j)
+                            done = True
+                            break
+                if done:
+                    break
+            if done:
+                break
+    return [list(sg) for sg in segs] + rest
+
+
+def _barge_inside(b, skins, off=0.06) -> bool:
+    """A rake board on an edge with roof on both sides (two pieces of one plane cut there, owner 18 Dec image
+    462 «ปรับจุดนี้ให้ด้วยครับ» — a board stood across the front overhang of a shed roof): not an edge, no board."""
+    (x0, y0, z0), (x1, y1, z1) = b[0], b[-1]
+    L = math.hypot(x1 - x0, y1 - y0)
+    if L < 1e-6:
+        return False
+    nx, ny = -(y1 - y0) / L, (x1 - x0) / L
+    mx, my, mz = (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2
+
+    def covered(px, py):
+        # a piece of roof at the board's own height there (a lower roof under a gable does not count)
+        for poly in skins:
+            pts = [(q[0], q[1]) for q in poly]
+            if _in_poly(px, py, pts):
+                zp = _plane_z(poly, px, py)
+                if zp is not None and abs(zp - mz) <= 0.10:
+                    return True
+        return False
+    return covered(mx + nx * off, my + ny * off) and covered(mx - nx * off, my - ny * off)
+
+
+def _plane_z(poly, x, y):
+    """The height at (x, y) of the plane of the roof piece ``poly`` (3-D points), None for a vertical one."""
+    import numpy as np
+    a = np.array([[q[0], q[1], 1.0] for q in poly])
+    z = np.array([q[2] for q in poly])
+    try:
+        c, *_ = np.linalg.lstsq(a, z, rcond=None)
+    except Exception:                                  # noqa: BLE001
+        return None
+    return float(c[0] * x + c[1] * y + c[2])
+
+
+def _in_poly(x, y, pts) -> bool:
+    inside = False
+    n = len(pts)
+    for i in range(n):
+        (ax, ay), (bx, by) = pts[i], pts[(i + 1) % n]
+        if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / ((by - ay) or 1e-12):
+            inside = not inside
+    return inside
 
 
 def _roof_lines_of(data, s, top, nfl):

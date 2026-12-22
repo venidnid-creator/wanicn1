@@ -14,6 +14,7 @@ side by side on the sample's card.
 from __future__ import annotations
 
 import copy
+import math
 
 from core import wanic_building as B
 
@@ -544,6 +545,48 @@ def fit_stair(st, rooms, d):
     return st
 
 
+def auto_openings(data, floor=0, style=None) -> int:
+    """ใส่ประตู หน้าต่าง อัตโนมัติ (owner 18 Dec image 461 «ให้ผู้ใช้เลือกว่า ใส่ประตู หน้าต่าง ออโต้ แล้วให้โปรแกรม
+    ใส่ประตูหน้าต่าง ได้เลย … ตามทรงบ้านแต่ละชนิด»): the doors and windows of ``floor`` laid by the same rules as
+    the ready-made houses (``openings``: a door into every room from its hub, the front door from the porch, a back
+    door from the kitchen, balcony doors upstairs, windows on the outside walls) in the doors / windows of the
+    house's style (settings house_style, else ``style``, else the default). The user's own openings stay; the ones
+    put in automatically before (``auto``) are laid again; a new one closer than 0.6 m to a kept one on the same
+    wall is left out. Returns how many were put in."""
+    s = B.settings_of(data)
+    floors = data.get("floors") or []
+    if not 0 <= floor < len(floors):
+        return 0
+    f = floors[floor]
+    rooms = [r for r in f.get("rooms") or [] if float(r.get("w") or 0) > 0 and float(r.get("d") or 0) > 0]
+    if not rooms:
+        return 0
+    key = s.get("house_style") or style or DEFAULT_STYLE
+    st = STYLES.get(key) or STYLES[DEFAULT_STYLE]
+    kept = [o for o in f.get("openings") or [] if not o.get("auto")]
+    try:
+        new = openings(rooms, st, floor, None, top=floor == len(floors) - 1 and floor > 0,
+                       public=s.get("building_kind") == "public")
+    except Exception:                                 # noqa: BLE001 - an odd plan: nothing put in
+        new = []
+    out = []
+    for o in new:
+        x, y = float(o["x"]), float(o["y"])
+        if any(math.hypot(x - float(k["x"]), y - float(k["y"])) < 0.6 for k in kept + out):
+            continue
+        o = dict(o, auto=True)
+        out.append(o)
+    ids = {str(o.get("id")) for o in kept}
+    n = 1
+    for o in out:
+        while f"oa{n}" in ids:
+            n += 1
+        o["id"] = f"oa{n}"
+        ids.add(o["id"])
+    f["openings"] = kept + out
+    return len(out)
+
+
 def style_settings(style, roof) -> dict:
     st = STYLES.get(style) or STYLES[DEFAULT_STYLE]
     s = {"roof": roof or st["roof"], "tile_color": st["tile"], "pitch": st["pitch"],
@@ -637,6 +680,7 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         _feature_in_frame(d)
     if not sm.get("source"):                         # a ready-made house: the ridge not too high (owner 18 Dec)
         B.low_roof(d)
+    B.entry_doors(d, st.get("inner") or "D1")       # a door where the porch meets the hall (owner 18 Dec)
     d["title"] = f"{sample} · {sm['name']} · {st['name']}"
     return d
 

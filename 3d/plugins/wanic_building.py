@@ -5217,7 +5217,15 @@ class BuildingPanel(QWidget):
         rp.addLayout(pal, 4, 0, 1, 4)
         self.auto_furnish = QCheckBox("วางเครื่องเรือน/สุขภัณฑ์ในห้องที่วางอัตโนมัติ")
         self.auto_furnish.setChecked(True)
-        rp.addWidget(self.auto_furnish, 5, 0, 1, 4)
+        rp.addWidget(self.auto_furnish, 5, 0, 1, 2)
+        # ใส่ประตู หน้าต่าง อัตโนมัติ (owner 18 Dec image 461): every room placed gets its doors and windows by the
+        # rules of the ready-made houses, in the doors / windows of the house's style
+        self.auto_ops = QCheckBox("ใส่ประตู หน้าต่าง อัตโนมัติ (ตามทรงบ้าน)")
+        self.auto_ops.setToolTip("ทุกครั้งที่วางห้อง โปรแกรมใส่ประตูเข้าห้องจากโถง/ทางเดิน ประตูหน้าบ้านจากระเบียง "
+                                 "ประตูหลังจากครัว และหน้าต่างผนังนอก ตามแบบประตูหน้าต่างของสไตล์บ้านที่เลือก — "
+                                 "ประตูหน้าต่างที่วางเองยังอยู่ครบ")
+        self.auto_ops.setChecked(False)
+        rp.addWidget(self.auto_ops, 5, 2, 1, 2)
 
         tl = QHBoxLayout()
         tl.addWidget(QLabel("เครื่องมือ"))
@@ -5396,6 +5404,15 @@ class BuildingPanel(QWidget):
         b4.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #B91C1C,"
                          "stop:0.5 #EA580C,stop:1 #D97706);color:white;font-weight:bold;font-size:13px;"
                          "padding:8px;border-radius:7px}QPushButton:hover{background:#F97316}")
+        # 5D (owner 20 Dec «เพิ่มปุ่ม 5D»): the model, the plan and the money together
+        b5 = btn("💰 แสดงอาคาร 5D (แผนงาน + ค่าก่อสร้าง)",
+                 "5D = โมเดล 3 มิติ + เวลา (แผนงาน CPM) + ค่าก่อสร้าง (BOQ ที่มีราคา): เล่นการก่อสร้างทีละวัน "
+                 "พร้อมเงินที่จ่ายแล้ว เงินสัปดาห์นี้ เงินคงเหลือ และงานที่กำลังจ่ายเงินพร้อมมูลค่า "
+                 "— ดูกระแสเงินสดและ S-Curve ได้ที่ «แผนงานก่อสร้าง»",
+                 lambda: self.show_4d("cost"), 4, 0, "#047857", span=2)
+        b5.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #065F46,"
+                         "stop:0.5 #059669,stop:1 #10B981);color:white;font-weight:bold;font-size:13px;"
+                         "padding:8px;border-radius:7px}QPushButton:hover{background:#34D399}")
         # ลำดับขั้นตอนการก่อสร้าง (owner, 3 Dec «การสร้าง ให้สร้างจากเสาเข็มถึงหลังคา»)
         bs = btn("🏗 ก่อสร้างทีละขั้น (เสาเข็ม → หลังคา)",
                  "สร้างโมเดลขึ้นทีละขั้นตามลำดับการก่อสร้าง จากล่างขึ้นบน ทีละชั้น: ปักผัง → เสาเข็ม → ฐานราก "
@@ -6747,6 +6764,12 @@ class BuildingPanel(QWidget):
               .strip() or "ห้อง", "x": x - w / 2, "y": y - dd / 2, "w": w, "d": dd}
         rm = B.snap_room(rm, rooms, d["settings"]["grid"])
         rooms.append(rm)
+        if getattr(self, "auto_ops", None) is not None and self.auto_ops.isChecked():
+            from core import wanic_house_gallery as HG
+            try:
+                HG.auto_openings(d, self.floor)
+            except Exception:                            # noqa: BLE001 - the room stands without them
+                pass
         self._write(d)
         # the room's own set with it (owner, 7 Dec «ให้มีอุปกรณ์ในห้องที่คลิกวาง»)
         if getattr(self, "auto_furnish", None) is None or self.auto_furnish.isChecked():
@@ -8548,6 +8571,10 @@ class BuildingPanel(QWidget):
             self.status.setText("แสดง 4D ได้ในหน้าต่างโมเดล 3 มิติเท่านั้น")
             return
         pl = open_player(vp, self.data(), mode)
+        if mode == "cost":
+            self.status.setText(f"💰 5D: {pl.tl.days:.0f} วันทำงาน · งบ {pl.tl.value:,.0f} บาท · "
+                                f"{len(pl.tl.pieces)} ชิ้นส่วน — ▶ เล่น / ⏸ หยุด / ลากแถบเวลา · ✕ ปิด")
+            return
         if mode == "sequence":
             self.status.setText(f"🏗 ก่อสร้างทีละขั้น {len(pl.tl.steps)} ขั้น จากเสาเข็มถึงหลังคา · "
                                 f"{len(pl.tl.pieces)} ชิ้นส่วน — ▶ เล่น / ⏸ หยุด / ลากแถบเวลา · ✕ ปิด")

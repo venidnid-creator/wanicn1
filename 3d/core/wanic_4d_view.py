@@ -145,7 +145,9 @@ class Player4D(QFrame):
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(5)
         top = QHBoxLayout()
-        t = QLabel("🏗 ก่อสร้างทีละขั้น · เสาเข็ม → หลังคา" if getattr(self.tl, "mode", "") == "sequence"
+        md = getattr(self.tl, "mode", "")
+        t = QLabel("🏗 ก่อสร้างทีละขั้น · เสาเข็ม → หลังคา" if md == "sequence"
+                   else "💰 อาคาร 5D · โมเดล + แผนงาน + ค่าก่อสร้าง" if md == "cost"
                    else "🎬 อาคาร 4D · ก่อสร้างตามแผนงาน")
         t.setObjectName("title")
         top.addWidget(t)
@@ -321,7 +323,9 @@ class Player4D(QFrame):
         pc = tl.progress(d)
         self.bar.setValue(int(pc * 10))
         self.bar.setFormat(f"ความก้าวหน้า {pc:.1f} %")
-        if tl.value:
+        if tl.value and getattr(tl, "mode", "") == "cost":
+            self.l_money.setText(cost_text(tl, d))
+        elif tl.value:
             self.l_money.setText(f"💰 มูลค่างานสะสม {tl.value * pc / 100:,.0f} บาท  จาก {tl.value:,.0f} บาท")
         else:
             self.l_money.setText(f"🧱 ชิ้นส่วนที่ก่อสร้างแล้ว {len(tl.shown(d)):,} / {len(tl.pieces):,}")
@@ -421,6 +425,22 @@ def bounds_of(g):
     return (min(xs), min(ys), min(zs), max(xs), max(ys), max(zs))
 
 
+def cost_text(tl, day: float) -> str:
+    """5D (owner 20 Dec «เพิ่มปุ่ม 5D»): the money of the plan on ``day`` — paid to date, this week's, still to
+    pay, and the work whose money is being spent now with its own value (the priced BOQ through the CPM plan)."""
+    pc = tl.progress(day)
+    paid = tl.value * pc / 100.0
+    wk = max(int(getattr(tl, "week", 6) or 6), 1)
+    before = tl.value * tl.progress(max(day - wk, 0.0)) / 100.0
+    lines = [f"💰 จ่ายแล้ว {paid:,.0f} บาท ({pc:.1f} %) · สัปดาห์นี้ {paid - before:,.0f} บาท · "
+             f"คงเหลือ {tl.value - paid:,.0f} บาท จากงบ {tl.value:,.0f} บาท"]
+    plan = getattr(tl, "plan", None)
+    now = [t_ for t_ in (getattr(plan, "tasks", None) or []) if t_.days and t_.es - 1e-9 <= day < t_.ef]
+    if now:
+        lines.append("🧾 กำลังจ่าย: " + " · ".join(f"{t_.name} {t_.value:,.0f} บาท" for t_ in now[:3]))
+    return "\n".join(lines)
+
+
 def timeline_for(scene, data, mode: str = "plan"):
     """The 4D timeline of the building groups in ``scene`` on the plan of ``data``'s priced BOQ —
     or, ``mode="sequence"``, in the strict build order from the piles to the roof, one step at a time."""
@@ -456,14 +476,15 @@ def timeline_for(scene, data, mode: str = "plan"):
 
 def open_player(viewport, data, mode: str = "plan"):
     """Open (or reopen) the 4D panel on ``viewport`` for the building ``data`` (``mode``: "plan" — on
-    the CPM plan; "sequence" — step by step from the piles to the roof)."""
+    the CPM plan; "cost" — the same plan with its money, 5D; "sequence" — step by step from the piles to
+    the roof)."""
     old = getattr(viewport, "_player4d", None)
     if old is not None:
         try:
             old.close_player()
         except RuntimeError:
             pass
-    tl = timeline_for(viewport.scene, data, mode)
+    tl = timeline_for(viewport.scene, data, "plan" if mode == "cost" else mode)
     tl.mode = mode
     start = str(((data or {}).get("schedule") or {}).get("start") or "")
     pl = Player4D(viewport, tl, start)

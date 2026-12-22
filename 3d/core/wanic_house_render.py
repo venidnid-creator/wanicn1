@@ -620,10 +620,40 @@ def cache_dir() -> str:
     return base
 
 
+_STAMP = None
+
+
+def code_stamp() -> str:
+    """What changes with every new program: the model's source files here, the program file itself when
+    installed (a picture rendered by an older program never shows against a newer model — owner 18 Dec image 439
+    «เลือกรูปที่ 1 แต่มารูปที่ 2 ช่วยตรวจสอบให้ตรงปก»)."""
+    global _STAMP
+    if _STAMP is None:
+        import sys
+        h = hashlib.sha1()
+        if getattr(sys, "frozen", False):
+            try:
+                st = os.stat(sys.executable)
+                h.update(f"{st.st_size}:{int(st.st_mtime)}".encode())
+            except OSError:
+                pass
+        here = os.path.dirname(os.path.abspath(__file__))
+        for nm in ("wanic_building.py", "wanic_house_render.py", "wanic_house_gallery.py", "wanic_minimal.py",
+                   "wanic_porch.py", "wanic_mep.py", "wanic_paint.py", "wanic_carport.py"):
+            try:
+                with open(os.path.join(here, nm), "rb") as fh:
+                    h.update(fh.read())
+            except OSError:
+                pass
+        _STAMP = h.hexdigest()[:10]
+    return _STAMP
+
+
 def cache_key(code, data, size) -> str:
-    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 5},
+    raw = json.dumps({"f": data.get("floors"), "s": data.get("settings"), "z": list(size), "v": 6,
+                      "p": code_stamp()},
                      sort_keys=True, ensure_ascii=False, default=str)
-    return f"{code}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:12]}.png"
+    return f"{code}_{code_stamp()}_{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:12]}.png"
 
 
 def cached(code, data, size=(480, 320), sides=False):
@@ -639,6 +669,13 @@ def cached(code, data, size=(480, 320), sides=False):
         got = views(data, size)
     else:
         got = [(SIDES[0][0], render(data, size, azimuth=SIDES[0][1]))]
+    try:                                                 # the pictures an older program made of this house go
+        import glob
+        for old in glob.glob(os.path.join(cache_dir(), f"{code}_*.png")):
+            if not os.path.basename(old).startswith(f"{code}_{code_stamp()}_"):
+                os.remove(old)
+    except Exception:                                    # noqa: BLE001
+        pass
     for pth, (_n, img) in zip(paths, got):
         try:
             img.save(pth)

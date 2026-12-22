@@ -244,3 +244,63 @@ def test_garden_tap_sits_on_the_wall_clear_of_the_facade_trims():
     gs, _n = B.build(d)
     tap = [g for g in gs if g.ext[B.EXT_KEY].get("kind") == "tap"][0]
     assert len(tap.mesh.faces) >= 2 * 4 * 6
+
+
+def test_a_porch_open_to_the_hall_gets_its_wall_and_door():
+    """18 Dec image 453 «ใส่ประตูให้ครบด้วยครับ»: the ชาน of DPT-419 met its corridor with no wall and no door."""
+    d = G.house_data("DPT-419")
+    added = [o for f in d["floors"] for o in f["openings"] if str(o.get("id", "")).startswith("oe")]
+    assert added and all(o["type"] == "door" for o in added)
+    E = B.elements(d)
+    for o in added:
+        assert any(w["floor"] == 0 and B._on_edge({"x": min(w["p0"][0], w["p1"][0]), "y": min(w["p0"][1], w["p1"][1]),
+                                                     "w": abs(w["p1"][0] - w["p0"][0]),
+                                                     "d": abs(w["p1"][1] - w["p0"][1])}, o["x"], o["y"])
+                   for w in E["walls"])
+    # a stair beside a porch stays open (the way up to it); public buildings keep their open ways
+    assert not B.entry_edge({"name": "บันได"}, {"name": "ระเบียง"})
+    assert B.open_edge([{"name": "ระเบียง"}, {"name": "โถงทางเดิน"}], 2, public=True)
+    assert not B.open_edge([{"name": "ระเบียง"}, {"name": "โถงทางเดิน"}], 2, public=False)
+
+
+def test_auto_doors_and_windows_by_the_house_style():
+    """18 Dec image 461 «ให้ผู้ใช้เลือกว่า ใส่ประตู หน้าต่าง ออโต้ … ตามทรงบ้านแต่ละชนิด»."""
+    d = G.house_data("WANICNSURVEY-HIP-1-001")
+    mine = {"type": "window", "x": 0.0, "y": 1.0, "style": "W1", "id": "o99"}
+    d["floors"][0]["openings"] = [mine]
+    n = G.auto_openings(d, 0)
+    ops = d["floors"][0]["openings"]
+    assert n > 5 and mine in ops
+    assert any(o["type"] == "door" for o in ops) and any(o["type"] == "window" and o.get("auto") for o in ops)
+    assert G.auto_openings(d, 0) == n and len(d["floors"][0]["openings"]) == len(ops)   # again: the same
+
+
+def test_house_pictures_follow_the_program():
+    """18 Dec image 439 «เลือกรูปที่ 1 แต่มารูปที่ 2 ช่วยตรวจสอบให้ตรงปก»: a picture an older program rendered is
+    not shown — the cache name carries the program's stamp."""
+    from core import wanic_house_render as HR
+    d = G.house_data("WANICNSURVEY-HIP-1-001")
+    key = HR.cache_key("WANICNSURVEY-HIP-1-001", d, (300, 240))
+    assert key.startswith(f"WANICNSURVEY-HIP-1-001_{HR.code_stamp()}_")
+
+
+def test_no_rake_board_inside_a_roof_and_one_board_per_verge():
+    """18 Dec image 462 «ปรับจุดนี้ให้ด้วยครับ»: the shed roof of a minimal house had a rake board across its front
+    overhang (where two pieces of one plane meet) and a step at the corner."""
+    d = G.house_data("WANICNSURVEY-MINIMAL-1-001")
+    L = B.roof_lines(d)
+    xs = sorted(round(b[0][0], 2) for b in L["barge"])
+    assert xs == [-0.6, 10.3]
+    assert all(abs(b[0][1] - b[-1][1]) > 13 for b in L["barge"])
+
+
+def test_5d_money_line():
+    """20 Dec «เพิ่มปุ่ม 5D»: the player's money on a day — paid, this week, still to pay, the work being paid."""
+    from types import SimpleNamespace as N
+    from core import wanic_4d as F4
+    from core import wanic_4d_view as V
+    plan = N(days=100, tasks=[N(name="งานฐานราก", days=10, es=0, ef=10, value=50000.0)], progress=lambda dd: dd)
+    tl = F4.Timeline(pieces=[], days=100, tasks=[], week=6, value=1_000_000.0, plan=plan)
+    tl.mode = "cost"
+    t = V.cost_text(tl, 5)
+    assert "จ่ายแล้ว 50,000 บาท" in t and "คงเหลือ 950,000" in t and "งานฐานราก 50,000" in t
