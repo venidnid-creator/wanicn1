@@ -94,7 +94,7 @@ def col_clear(b: float, h: float, main, tie_d: float = 6, cover: float = 0.035):
     gap = (side - k * main.d / 1000.0) / (k - 1)
     return gap, max(0.04, 1.5 * main.d / 1000.0)
 WASTE = 0.05                                    # cutting waste on the take-off
-TIE_WIRE_KG_PER_T = 20.0                        # ลวดผูกเหล็ก
+TIE_WIRE_KG_PER_T = 30.0                        # ลวดผูกเหล็ก 30 กก./ตัน — หลักเกณฑ์กรมบัญชีกลาง หน้า 66 (as the BOQ)
 
 _BAR = re.compile(r"^\s*(?:(\d+)\s*[-×x]\s*)?(RB|DB|SR|SD)\s*(\d+)\s*(?:@\s*([\d.]+))?\s*$", re.I)
 

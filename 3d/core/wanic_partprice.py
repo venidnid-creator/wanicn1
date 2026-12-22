@@ -31,6 +31,23 @@ def _det3(m) -> float:
     return a * (f * j - g_ * i) - b * (e * j - g_ * h) + c * (e * i - f * h)
 
 
+def _signed_volume(faces) -> float:
+    """The signed tetrahedron sum of ``faces`` without the watertight test — right for parts made of closed
+    boxes that share corners (stacked steps: every box has its six faces, but the shared corners make
+    edges that border four faces, which :func:`core.bim.face_set_volume` refuses)."""
+    total, ref = 0.0, None
+    for f in faces:
+        for t0, t1, t2 in f.triangulate():
+            a, b, c = (getattr(t, "position", t) for t in (t0, t1, t2))
+            if ref is None:
+                ref = (a.x(), a.y(), a.z())
+            ax, ay, az = a.x() - ref[0], a.y() - ref[1], a.z() - ref[2]
+            bx, by, bz = b.x() - ref[0], b.y() - ref[1], b.z() - ref[2]
+            cx, cy, cz = c.x() - ref[0], c.y() - ref[1], c.z() - ref[2]
+            total += (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6.0
+    return total
+
+
 def _vol(g) -> float:
     """The part's volume AS IT STANDS in the model: a copy that was
     stretched shares its definition's mesh and carries the stretch in its
@@ -41,7 +58,9 @@ def _vol(g) -> float:
         if getattr(g, "children", None):
             from core.group import world_mesh
             return abs(float(bim.face_set_volume(list(world_mesh(g).faces)) or 0.0))
-        v = abs(float(bim.face_set_volume(list(g.mesh.faces)) or 0.0))
+        faces = list(g.mesh.faces)
+        v0 = bim.face_set_volume(faces)
+        v = abs(float(v0 if v0 is not None else _signed_volume(faces)))
         m = getattr(g, "xform", None)
         return v * abs(_det3(m)) if m is not None else v
     except Exception:                                   # noqa: BLE001
@@ -211,6 +230,7 @@ def unit_rates(data) -> dict:
     smat, _n = Q.recipe_price("5.41", prices)
     r["soffit"] = (smat, labour.get("2.2.1c", 0.0), "ตร.ม.", "2.2.1c",
                    "ฝ้าชายคาระแนงไม้เทียม")
+    r["_prices"] = prices                            # the per-item keys (piles) look their price up here
     return r
 
 
@@ -249,6 +269,9 @@ def _qty(g, kind, info) -> tuple:
             return "skirting", float(rows.get("ความยาว", "").split()[0])
         except (ValueError, IndexError):
             return "", 0.0
+    if kind == "pile":                                # priced per pile by its BOQ line (ข้อ 18)
+        k = str(rows.get("รายการราคา", "")).strip()
+        return (f"pile:{k}", 1.0) if k else ("", 0.0)
     if kind in ("fascia", "barge"):
         try:
             return "board", float(rows.get("ความยาว", "").split()[0])
@@ -261,6 +284,11 @@ def price_rows(g, rates) -> list:
     rec = ((g.ext or {}).get(B.EXT_KEY)) or {}
     kind = rec.get("kind", "")
     key, qty = _qty(g, kind, rec.get("info") or [])
+    if key.startswith("pile:") and key not in rates:
+        # a pile size the rates were not made for: its own price line, labour in the driving (ว480 1.1–1.2)
+        name = key[5:]
+        rates = {**rates, key: (float((rates.get("_prices") or {}).get(name, 0.0)), 0.0, "ต้น", "",
+                                f"{name} (ค่าแรงตอกเข็มอยู่ใน BOQ)")}
     if not key or qty <= 0 or key not in rates:
         return []
     mat, lab, unit, code, what = rates[key]
@@ -268,7 +296,8 @@ def price_rows(g, rates) -> list:
             ("ปริมาณ", f"{qty:,.3f} {unit}"),
             ("ราคาวัสดุ/หน่วย", f"{mat:,.2f} บาท/{unit}" if mat else
              "ยังไม่มีราคา (เลือกจังหวัด/ใส่ราคาใน BOQ)"),
-            ("ค่าแรง/หน่วย", f"{lab:,.2f} บาท/{unit} (ว480 {S.w480_code(code)})"),
+            ("ค่าแรง/หน่วย", "คิดใน BOQ (ว480 1.1–1.2 ตอกเข็ม)" if key.startswith("pile:") else
+             f"{lab:,.2f} บาท/{unit} (ว480 {S.w480_code(code)})"),
             ("ค่าวัสดุ", f"{qty * mat:,.2f} บาท"),
             ("ค่าแรง", f"{qty * lab:,.2f} บาท"),
             ("รวม", f"{qty * (mat + lab):,.2f} บาท (ยังไม่คูณ Factor F)")]

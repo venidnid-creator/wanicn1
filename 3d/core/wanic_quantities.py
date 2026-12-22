@@ -1501,12 +1501,18 @@ def compute(data, gate: bool = False) -> dict:
                  lab_code="2.2.1", basis="กว้างโรงจอดรถ × สูง 2.10 ม.", ref="ว480 2.2.1")
         bill.add(g, f"{tag}: {CP.STOP_TEXT}", cq["stops"], "ชิ้น", mat_key=CP.STOP_TEXT,
                  only="mat", basis="2 ชิ้นต่อคัน", note="ราคาต่อชิ้น รวมติดตั้ง")
+        cp_kg = 0.0
         for size, m_ in (("DB12", cq["db12_m"]), ("RB6", cq["rb6_m"])):
             w_ = float(S.REBAR_WASTE[size])
+            cp_kg += S.q2(m_ * S.REBAR_KG_M[size] * (1 + w_ / 100.0))
             bill.add(g, f"{tag}: เหล็กเสริม {size} ฐานรากและตอม่อ", m_ * S.REBAR_KG_M[size], "กก.", waste=w_,
                      mat_key=size, lab=labour.get(S.rebar_labour_key(size), 0.0) / 1000.0,
                      lab_code=S.rebar_labour_key(size),
                      basis=f"ยาวรวม {m_:.2f} ม. × {S.REBAR_KG_M[size]} กก./ม.", ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
+        # ลวดผูกเหล็ก 30 กก./ตัน of every bar [G p.66] — the car port's bars too (ข้อ 19 review)
+        bill.add(g, f"{tag}: ลวดผูกเหล็ก", cp_kg * S.TIE_WIRE_PER_TONNE / 1000.0, "กก.", mat_key="ลวดผูกเหล็ก",
+                 basis=f"เหล็กเสริม {cp_kg:,.2f} กก. × 30/1,000", ref="หลักเกณฑ์ 4.1 ข้อ 4 (30 กก./ตัน)",
+                 note="ค่าแรงรวมในงานผูกเหล็ก")
         bill.add(g, f"{tag}: {CP.MESH_TEXT} พื้น", cq["mesh"], "ตร.ม.", waste=5.0, mat_key=CP.MESH_TEXT,
                  only="mat", basis="พื้นที่พื้นทั้งแผ่น", note="ค่าแรงรวมในงานเทคอนกรีตพื้น")
     # สระว่ายน้ำของพูลวิลล่า (owner, 16 Dec «มีสระว่ายน้ำ มีอุปกรณ์ในสระว่ายน้ำ»): the lines the 3-D draws (wanic_pool)
@@ -1531,6 +1537,10 @@ def compute(data, gate: bool = False) -> dict:
                  lab_code=S.rebar_labour_key("DB12"),
                  basis=f"ยาวรวม {pq['db12_m']:.2f} ม. (รวมระยะทาบ 10%) × {S.REBAR_KG_M['DB12']} กก./ม.",
                  ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
+        pl_kg = S.q2(pq["db12_m"] * S.REBAR_KG_M["DB12"] * (1 + w_ / 100.0))
+        bill.add(g, f"{tag}: ลวดผูกเหล็ก", pl_kg * S.TIE_WIRE_PER_TONNE / 1000.0, "กก.", mat_key="ลวดผูกเหล็ก",
+                 basis=f"เหล็กเสริม {pl_kg:,.2f} กก. × 30/1,000", ref="หลักเกณฑ์ 4.1 ข้อ 4 (30 กก./ตัน)",
+                 note="ค่าแรงรวมในงานผูกเหล็ก")
         bill.add(g, f"{tag}: {PL.WATERPROOF_TEXT}", pq["waterproof"], "ตร.ม.", waste=5.0, mat_key=PL.WATERPROOF_TEXT,
                  basis="ผิวภายในสระ พื้น + ผนัง")
         bill.add(g, f"{tag}: {PL.MOSAIC_TEXT}", pq["mosaic"], "ตร.ม.", waste=8.0, mat_key=PL.MOSAIC_TEXT,

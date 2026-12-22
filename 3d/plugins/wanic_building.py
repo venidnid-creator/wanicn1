@@ -1636,7 +1636,8 @@ class BoqDialog(QDialog):
                  self.save_xlsx),
                 ("📄 บันทึก CSV", "#3B6FB6", self.save_csv),
                 ("💼 ประมาณราคาเอกชน 8 หมวด", "#7C3AED", self.private_est),
-                ("📅 แผนงานก่อสร้าง (CPM)", "#B45309", self.schedule)):
+                ("📅 แผนงานก่อสร้าง (CPM)", "#B45309", self.schedule),
+                ("🔎 ตรวจทาน BOQ", "#0E7490", self.review_boq)):
             b = QPushButton(text)
             b.setStyleSheet(f"QPushButton{{background:{color};color:white;"
                             "font-weight:bold;padding:6px;border-radius:6px}}")
@@ -1650,6 +1651,27 @@ class BoqDialog(QDialog):
         sig = QLabel(label_html("WANIC ออกแบบอาคาร · BOQ ตามหลักเกณฑ์ 2569"))
         lay.addWidget(sig)
         self.recompute()
+
+    def review_boq(self):
+        """ข้อ 19: the bill against กรมบัญชีกลาง's measuring rules and against the model; kept with the job."""
+        from core import wanic_boq_review as RV
+        groups = None
+        try:
+            groups = [g for g in B.generated(self.panel.app.scene) if not g.hidden] or None
+        except Exception:                                       # noqa: BLE001 -- no model yet
+            groups = None
+        rev = RV.review(self.result, groups)
+        if groups is None:
+            rev["rows"].append([True, "โมเดล", "ยังไม่ได้สร้างโมเดล 3 มิติ — ตรวจเฉพาะหลักเกณฑ์ (สร้างโมเดลแล้วตรวจอีกครั้ง"
+                                               "เพื่อเทียบปริมาณคอนกรีตกับโมเดล)"])
+        d = self.panel.data()
+        RV.store(d, rev)
+        self.panel._write(d)
+        box = QMessageBox(self)
+        box.setWindowTitle("ตรวจทาน BOQ — หลักเกณฑ์กรมบัญชีกลาง และโมเดล")
+        box.setTextFormat(Qt.RichText)
+        box.setText(RV.html(rev) + "<br><br><small>บันทึกผลตรวจไว้ในงานนี้แล้ว (บันทึกไปกับไฟล์)</small>")
+        box.exec()
 
     def schedule(self):
         """แผนงานก่อสร้าง CPM · S-Curve · งวดงาน (ข12) from this BOQ; the values kept with the job."""

@@ -2388,6 +2388,8 @@ def structure_members(data) -> tuple[list, dict]:
             pb = _mm(f.get("pile_b") or 0.18)
             pl = float(f.get("pile_len") or 6.0)
             rnd = f.get("pile_shape") == "round"
+            # the BOQ line's price key (core.wanic_quantities): the part's price follows it
+            pkey = f"{f.get('pile_name') or 'เสาเข็ม {0:g}×{0:g}'.format(float(f.get('pile_b') or 0.18))} ยาว {pl:g} ม."
             add(_member("structure", "pile", "เสาเข็ม", "pile" if rnd else "rect",
                         dict(D=pb) if rnd else dict(b=pb, h=pb),
                         # the head into the cap (กฎกระทรวงฐานราก 2566 ข้อ 22), the length kept
@@ -2397,7 +2399,8 @@ def structure_members(data) -> tuple[list, dict]:
                              f"ฐาน {e['mark']} {G.point(e['x'], e['y'])}",
                         info=[("ชนิด", "เสาเข็ม"), ("ขนาด", f"{pb / 10:g}×{pb / 10:g} ซม."),
                               ("ความยาว", f"{pl:g} ม."),
-                              ("ใต้ฐานราก", f"{e['mark']} {G.point(e['x'], e['y'])}")]),
+                              ("ใต้ฐานราก", f"{e['mark']} {G.point(e['x'], e['y'])}"),
+                              ("รายการราคา", pkey)]),
                 "pile")
     for e in E["stumps"]:
         c = lib[e["mark"]]
