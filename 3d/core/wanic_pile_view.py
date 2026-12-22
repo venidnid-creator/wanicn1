@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDoubleSpinBox, QFormLayout, 
 from core import wanic_building as B
 from core import wanic_calc as C
 from core import wanic_pile as PL
+from core import wanic_pile_advice as PA
 
 #: method → [(key, label, lo, hi, step, decimals)]
 FIELDS = {
@@ -35,15 +36,20 @@ def parse_log(text: str) -> list:
         f = part.replace(",", " ").split()
         if len(f) >= 3:
             try:
-                out.append([float(f[0]), f[1].upper(), float(f[2]), float(f[3]) if len(f) > 3 else 0.0])
+                # ลึก ชนิด N [Su] [w% LL% ผ่านตะแกรง 200 %] — the last three from the Summary of Test Results
+                out.append([float(f[0]), f[1].upper(), float(f[2])] + [float(x) for x in (f[3:7] or ["0"])])
             except ValueError:
                 continue
     return out or [list(r) for r in PL.EXAMPLE_LOG]
 
 
 def log_text(log) -> str:
-    return "; ".join(f"{float(a[0]):g} {a[1]} {float(a[2]):g}" + (f" {float(a[3]):g}" if len(a) > 3 and a[3] else "")
-                     for a in log)
+    def tail(a):
+        extra = [float(x) for x in a[3:7]]
+        while extra and not extra[-1]:
+            extra.pop()
+        return "".join(f" {x:g}" for x in extra)
+    return "; ".join(f"{float(a[0]):g} {a[1]} {float(a[2]):g}" + tail(a) for a in log)
 
 
 def parse_layers(text: str, L: float) -> list:
@@ -119,7 +125,8 @@ class PileBox(QGroupBox):
         if m == "spt":
             ed = QLineEdit(log_text(self.t.get("log") or PL.EXAMPLE_LOG))
             ed.setToolTip("Boring log ทีละชั้นจากผิวดิน คั่นด้วย ; — ลึกถึง(ม.) ชนิดดิน(USCS เช่น CL CH SM SP) "
-                          "ค่า N [Su ตัน/ตร.ม. ถ้ามีผลทดสอบ]\nเช่น 1.5 CL 3; 4.5 CL 5; 7.5 SM 12")
+                          "ค่า N [Su ตัน/ตร.ม.] [ความชื้น w% ขีดจำกัดเหลว LL% ผ่านตะแกรงเบอร์ 200 %]\n"
+                          "เช่น 1.5 CL 3; 4.5 CH 2 0 98 57; 7.5 SM 12 0 0 0 15")
             ed.textChanged.connect(self.changed)
             self.edits["log"] = ed
             self.form.addRow("Boring log (ลึก ชนิด N [Su])", ed)
@@ -151,6 +158,7 @@ class PileBox(QGroupBox):
                 Ln = PL.spt_length(v.get("log"), v["section"], need, float(v.get("FS") or 3.0))
                 txt += (f"<br><b>ต้องการ {need:g} ตัน/ต้น → เข็มยาวอย่างน้อย {Ln:g} ม.</b>" if Ln else
                         f"<br><b>ต้องการ {need:g} ตัน/ต้น — ลึกเกินผลเจาะสำรวจ ใช้หน้าตัดใหญ่ขึ้นหรือเจาะลึกขึ้น</b>")
+            txt += PA.html(v.get("log"), v["section"], float(v["len"]), PL.SECTIONS.get(v["section"], PL.SECTIONS["I18"])[2])
         self.res.setText(txt)
         self.on_change()
 

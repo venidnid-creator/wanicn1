@@ -160,7 +160,10 @@ def test_the_panel_works_and_the_launcher_opens_it():
     from core import wanic_tabs
     assert wanic_tabs.icon_key(TITLE) == "wanic_survey" and wanic_tabs.short_name(TITLE) == "สำรวจ"
     p = SurveyPanel()
-    assert p.tabs.count() == 7
+    assert p.tabs.count() == 8
+    p.points()                                   # ข้อ 64: the instrument's Z moved onto รทก. through the BM
+    out = p.p_out.toPlainText()
+    assert "+81.6530" in out and "Z 101.2610" in out and "Z 101.5030" in out
     p.geo_to_grid()
     assert "UTM WGS84 โซน 47N" in p.c_out.toPlainText()
     p.c_E.setValue(662000.0)
@@ -186,3 +189,14 @@ def test_the_panel_works_and_the_launcher_opens_it():
     L = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(L)
     assert L.TEXT["th"]["nav"][6] == "งานสำรวจ"
+
+
+def test_points_onto_the_datum():
+    pts = S.parse_points("PT,N,E,Z\n1\t1000\t2000\t19.608\n12 1010 2005 19.000\n3,1020,2010,20.5")
+    assert [p[0] for p in pts] == ["1", "12", "3"]
+    r = S.link_to_bm(pts, "1", 101.261)
+    assert abs(r["diff"] - 81.653) < 1e-9 and abs(r["points"][2][3] - 102.153) < 1e-9
+    assert S.points_csv(r["points"]).splitlines()[0] == "1,1000.0000,2000.0000,101.2610"
+    import pytest
+    with pytest.raises(ValueError):
+        S.link_to_bm(pts, "BM9", 10.0)

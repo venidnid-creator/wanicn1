@@ -1448,6 +1448,11 @@ def pile_page(bk: Book, data, b_):
                 bk.text(16, y, 380, 6.5, "Qa (ตัน) ตามความยาว: " + " · ".join(
                     f"{L_:g} ม. = {q_:,.1f}" for L_, q_ in cur[i0:i0 + 12]), 5.4)
                 y += 6.8
+            from core import wanic_pile_advice as PA
+            for ok_, ln_ in PA.advise(t.get("log") or PL.EXAMPLE_LOG, t.get("section", "I18"), float(c["len"]),
+                                      PL.SECTIONS.get(t.get("section", "I18"), PL.SECTIONS["I18"])[2]):
+                bk.text(16, y, 380, 6.5, ("✔ " if ok_ else "⚠ ") + ln_, 5.2, INK if ok_ else RED)
+                y += 6.4
         bk.text(16, y, 380, 7, f"ใช้กับฐานราก: {', '.join(used[k])}", 5.8, GREEN, bold=True)
         y += 13
     bk.text(12, 244, 380, 6, "Qa = Qult / FS (สถิต 2.0 · พลวัต 2.5 · สูตรการตอก 3.0 · ข้อมูลดิน 2.5 · SPT 3.0) และไม่เกินกำลังตัวเข็ม "

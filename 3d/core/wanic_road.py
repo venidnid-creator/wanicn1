@@ -1508,6 +1508,11 @@ def analyse(shots: list[Shot], axis: list, pvis: list, settings: Settings,
             if v > 0 and c is not None and c.length < v - 1e-6:
                 warnings.append(f"โค้งดิ่งที่ {A.format_station(s, 3)} ยาวเกินช่วงทาง "
                                 f"ลดเหลือ {c.length:.3f} ม.")
+        if float(getattr(settings, "speed", 0) or 0) > 0:      # ข้อ 64: the least length by the stopping sight distance
+            from core import wanic_road_vc as VC
+            for s_, kind, L_, need, A_ in VC.check(curves, settings.speed):
+                warnings.append(f"โค้งดิ่งที่ {A.format_station(s_, 3)} ({kind} A = {A_:.2f}%) ยาว {L_:.0f} ม. "
+                                f"สั้นกว่าค่าต่ำสุด {need:.0f} ม. ที่ {float(settings.speed):g} กม./ชม. ({VC.SOURCE})")
     else:
         warnings.append("ยังไม่มีเส้นระดับออกแบบ (ต้องมี PVI อย่างน้อย 2 จุด) "
                         "— แสดงเฉพาะระดับดินเดิม")

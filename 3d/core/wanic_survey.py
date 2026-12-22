@@ -495,3 +495,35 @@ def refraction_depth(v1, v2, ti=None, xc=None) -> float:
     if ti is not None:
         return ti * v1 * v2 / (2 * math.sqrt(v2 * v2 - v1 * v1))
     return xc / 2 * math.sqrt((v2 - v1) / (v2 + v1))
+
+
+# ---- total-station points tied to the national datum (ข้อ 64, the owner's «การทำงานสำรวจที่ดินเพื่อวางผัง
+#      โครงการ และการเขียน CONTOUR»: the CSV off the instrument is A name, B N, C E, D Z; Z is moved onto
+#      รทก. by the difference at the benchmark — e.g. 101.261 − 19.608 = 81.653 — added to every point) ----
+def parse_points(text: str) -> list:
+    """[(name, N, E, Z)] of a total-station CSV (name, N, E, Z per line; commas, tabs or spaces)."""
+    out = []
+    for line in (text or "").splitlines():
+        f = [x.strip() for x in line.replace("\t", ",").replace(";", ",").split(",")]
+        if len(f) == 1:
+            f = line.split()
+        if len(f) < 4:
+            continue
+        try:
+            out.append((f[0], float(f[1]), float(f[2]), float(f[3])))
+        except ValueError:
+            continue                                  # a header line
+    return out
+
+
+def link_to_bm(points, bm_name: str, bm_rl: float) -> dict:
+    """Every point's Z moved onto the datum through the benchmark ``bm_name`` of known ``bm_rl`` (m รทก.)."""
+    bm = next((p for p in points if str(p[0]).strip() == str(bm_name).strip()), None)
+    if bm is None:
+        raise ValueError(f"ไม่พบจุด {bm_name} ในรายการจุดสำรวจ")
+    d = float(bm_rl) - float(bm[3])
+    return {"diff": d, "points": [(n, N, E, Z + d) for n, N, E, Z in points]}
+
+
+def points_csv(points) -> str:
+    return "\n".join(f"{n},{N:.4f},{E:.4f},{Z:.4f}" for n, N, E, Z in points) + "\n"

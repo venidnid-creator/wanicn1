@@ -8,7 +8,7 @@ The computations are :mod:`core.wanic_survey`; the standards and the law are :mo
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+    QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
     QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -69,6 +69,7 @@ class SurveyPanel(QWidget):
         lay.addWidget(self.tabs)
         for name, build in (("พิกัด / UTM", self._tab_coords), ("ยีออเดซี", self._tab_geodesy),
                             ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level),
+                            ("จุดสำรวจ → รทก.", self._tab_points),
                             ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
             w = QWidget()
@@ -262,6 +263,58 @@ class SurveyPanel(QWidget):
                          + ("ผ่าน ✓" if r["passes"] else "ไม่ผ่าน ✗"))
         lines.append(f"ที่มา: {cls['source']}")
         self.l_out.setPlainText("\n".join(lines))
+
+    # ---- total-station points onto the datum (ข้อ 64) ---------------------------------
+    def _tab_points(self, w):
+        v = QVBoxLayout(w)
+        note = QLabel("วางข้อมูลจากกล้อง Total Station (CSV: ชื่อจุด, N, E, Z ทีละบรรทัด) แล้วระบุจุดที่เป็นหมุด BM "
+                      "และค่าระดับ รทก. ของหมุด — โปรแกรมบวกผลต่าง (รทก. − Z ที่วัดได้) ให้ทุกจุด ตามขั้นตอนเขียน "
+                      "CONTOUR ที่ส่งมา · ใช้ต่อในงานถนน/ผังบริเวณได้ทันที")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        from PySide6.QtWidgets import QPlainTextEdit, QLineEdit
+        self.p_in = QPlainTextEdit("1,1000.000,2000.000,19.850\n2,1012.500,2003.200,19.420\n"
+                                   "12,1020.000,2010.000,19.608")
+        self.p_in.setMinimumHeight(120)
+        v.addWidget(self.p_in)
+        f = QFormLayout()
+        self.p_bm = QLineEdit("12")
+        self.p_rl = _num(-1000, 9000, 4, 101.261, suffix=" ม. รทก.")
+        f.addRow("ชื่อจุดหมุด BM", self.p_bm)
+        f.addRow("ค่าระดับหมุด BM", self.p_rl)
+        v.addLayout(f)
+        row = QHBoxLayout()
+        b = QPushButton("ถ่ายระดับเข้า รทก.")
+        b.clicked.connect(lambda: _safe(self, self.points))
+        row.addWidget(b)
+        b2 = QPushButton("บันทึก CSV…")
+        b2.clicked.connect(lambda: _safe(self, self.save_points))
+        row.addWidget(b2)
+        v.addLayout(row)
+        self.p_out = _out()
+        v.addWidget(self.p_out)
+        self.p_res = []
+
+    def points(self):
+        pts = S.parse_points(self.p_in.toPlainText())
+        if not pts:
+            raise ValueError("ยังไม่มีจุดสำรวจ (ชื่อจุด, N, E, Z)")
+        r = S.link_to_bm(pts, self.p_bm.text(), self.p_rl.value())
+        self.p_res = r["points"]
+        lines = [f"ผลต่างระดับที่หมุด {self.p_bm.text()}: {self.p_rl.value():.4f} − "
+                 f"{next(p[3] for p in pts if p[0] == self.p_bm.text().strip()):.4f} = {r['diff']:+.4f} ม.",
+                 f"จุดทั้งหมด {len(pts)} จุด"]
+        lines += [f"{n}: N {N:.3f}  E {E:.3f}  Z {Z:.4f} ม. รทก." for n, N, E, Z in self.p_res[:200]]
+        self.p_out.setPlainText("\n".join(lines))
+
+    def save_points(self):
+        if not self.p_res:
+            self.points()
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getSaveFileName(self, "บันทึกจุดสำรวจ (รทก.)", "points_msl.csv", "CSV (*.csv)")
+        if path:
+            with open(path, "w", encoding="utf-8-sig") as fh:
+                fh.write("ชื่อจุด,N,E,Z\n" + S.points_csv(self.p_res))
 
     # ---- area ----------------------------------------------------------------------
     def _tab_area(self, w):

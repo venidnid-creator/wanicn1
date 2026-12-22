@@ -208,5 +208,6 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 20 Dec (item 57) 20 photos of front-door sets → a «ประตูทางเข้าหลัก» family that follows them; sizes are usual sets the user resizes.
 - 20 Dec (item 61) «เอ็กเทนชั่นเสริม … ไอคอน ตั้งแต่ กริด เสาเข็ม ถึง หลังคา ให้ผู้ใช้เลือกสร้างได้ตามความชอบ» «ปรับให้ใช้งานได้ง่ายกว่านี้»: one icon per part with its name under it; a click shows/builds the part, nothing deleted.
 - 20 Dec (item 62) «สร้างเหล็กในเอ็กเทนชั่นแบบนี้» + «รูปแบบฐานราก»: footing types (spread, 1–6 piles, triangle/pentagon/hexagon caps) with every bar, by the program's own rules.
+- 20 Dec (item 64) «ศึกษาและนำมาประยุกต์ใช้ … อย่างเคร่งครัด และมีมาตรฐานอ้างอิงได้»: only what the papers state in readable text or tables goes in, each with its source; engfanatic stays blocked (owner declined the host).
 - 18 Dec image 453 «ใส่ประตูให้ครบด้วยครับ»: a house's porch / ชาน / car park meets its hall or corridor through a wall with a door, never an open edge (public buildings keep open ways).
 - 18 Dec image 461: the user chooses «ใส่ประตู หน้าต่าง อัตโนมัติ» and the program lays doors and windows by the house style.
