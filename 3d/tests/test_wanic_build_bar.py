@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 นายเวนิช ธัมมะวงษ์ (วิศวกรสำรวจ) — WANICNSURVEY
+"""ข้อ 61 (owner, 20 Dec): «WANIC สร้างทีละส่วน» — icons from the grid and the piles to the roof; a click puts
+that part in the model (the building designed and built the first time, the rest kept hidden), a second click
+takes it out; nothing deleted, all undoable."""
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
+
+from core import wanic_building as B
+from core.scene import Scene
+from tests.test_wanic_building import _App
+
+_app = QApplication.instance() or QApplication([])
+
+
+def _setup(monkeypatch):
+    from plugins.wanic_build_bar import BuildBar
+    from plugins.wanic_building import BuildingPanel
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    scene = Scene()
+    app = _App(scene)
+    win = QMainWindow()
+    app.window = win
+    panel = BuildingPanel(app)
+    win._wanic_building = panel
+    for x, y in ((1.5, 1.5), (4.6, 1.4)):
+        panel.place_room(x, y)
+    bb = BuildBar(app)
+    bar = bb.build()
+    return app, panel, bb, bar, win
+
+
+def _shown(bb, kinds):
+    kind = bb._kind_of()
+    return [g for g in bb._groups() if kind(g) in kinds and not g.hidden]
+
+
+def test_the_icons_grid_to_roof(monkeypatch):
+    from plugins import wanic_build_bar as WB
+    app, panel, bb, bar, win = _setup(monkeypatch)
+    keys = [s[0] for s in WB.STEPS if s]
+    assert keys[:3] == ["grid", "pile", "footing"] and "roof" in keys and keys.index("roof_frame") < keys.index("roof")
+    assert len(bar.actions()) == len(keys) + 1                       # and one separator
+    assert all(not bb.actions[k].icon().isNull() for k in keys)
+    assert bar.objectName() == WB.OBJECT_NAME
+
+
+def test_a_click_builds_that_part_only_then_takes_it_out(monkeypatch):
+    app, panel, bb, bar, win = _setup(monkeypatch)
+    assert not bb._groups()
+    bb.actions["column"].setChecked(True)                           # builds the building, shows the columns
+    assert bb._groups()
+    kind = bb._kind_of()
+    shown = [g for g in bb._groups() if not g.hidden]
+    assert shown and all(kind(g) in ("column", "stair_post") for g in shown)
+    bb.actions["footing"].setChecked(True)
+    assert _shown(bb, ("footing",))
+    bb.actions["roof"].setChecked(True)
+    assert _shown(bb, ("tiles", "skin", "fascia"))
+    bb.actions["column"].setChecked(False)
+    assert not _shown(bb, ("column",))
+    app.viewport.history.undo()                                      # undoable
+    assert _shown(bb, ("column",))
+    bb.run("all")
+    assert not [g for g in B.generated(app.scene, B.VIEW_PARTS) if g.hidden]
+    assert all(a.isChecked() for k, a in bb.actions.items() if a.isCheckable())

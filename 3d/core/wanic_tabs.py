@@ -18,6 +18,7 @@ SHORT = {
     "ถอดปริมาณ": "ถอดปริมาณ",
     "โปรไฟล์": "โปรไฟล์",
     "งานสำรวจ": "สำรวจ",
+    "เหล็กเสริมฐานราก": "เหล็กฐาน",
 }
 
 #: panel title → its icon key
@@ -28,6 +29,7 @@ ICON = {
     "ถอดปริมาณ": "wanic_takeoff",
     "โปรไฟล์": "wanic_profiles",
     "งานสำรวจ": "wanic_survey",
+    "เหล็กเสริมฐานราก": "wanic_rebar_tool",
 }
 
 
@@ -109,8 +111,24 @@ def _survey(p, ink):
     p.drawLine(QPointF(24, 22), QPointF(24, 41))
 
 
+def _rebar_tool(p, ink):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QPolygonF
+    from views.icons import _accent_fill
+    cap = QPolygonF([QPointF(24, 22), QPointF(42, 30), QPointF(24, 40), QPointF(6, 30)])
+    _accent_fill(p, cap, 170)
+    p.drawPolygon(cap)                                # a pile cap with its mesh and the column's bars
+    p.drawLine(QPointF(15, 26), QPointF(33, 35))
+    p.drawLine(QPointF(33, 26), QPointF(15, 35))
+    for x in (20, 28):
+        p.drawLine(QPointF(x, 8), QPointF(x, 30))
+    for y in (12, 18, 24):
+        p.drawLine(QPointF(18, y), QPointF(30, y))
+
+
 _DRAWINGS = {"wanic_building": _building, "wanic_rc": _rc, "wanic_road": _road,
-             "wanic_takeoff": _takeoff, "wanic_profiles": _profiles, "wanic_survey": _survey}
+             "wanic_takeoff": _takeoff, "wanic_profiles": _profiles, "wanic_survey": _survey,
+             "wanic_rebar_tool": _rebar_tool}
 
 
 def register() -> None:

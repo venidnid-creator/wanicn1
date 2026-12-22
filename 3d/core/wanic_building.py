@@ -3789,21 +3789,32 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
         bx.box(i0, i1, -fd, fd, mz, mz + fw, frame)
         bx.box(i0, i1, -0.003, 0.003, mz + fw + gap, j1, glass)
         j1 = mz - gap
+    if tr > 0 and spec.get("transom_grid") and j1 < top - fw - gap - 0.05:
+        _grid_bars(bx, spec["transom_grid"], i0, i1, j1 + fw + 2 * gap, top - fw - gap, frame, bar)
+    leaf_col = _paint(spec.get("colour") or
+                      ("pvc" if spec["leaf"] == "prefab" else
+                       "alu" if spec["leaf"] == "alu" else
+                       "teak" if spec["leaf"] == "teak" else "wood"))
     sd = float(spec.get("side") or 0.0)
-    if sd > 0 and i1 - i0 > sd + 0.3:
-        mx = i1 - sd
-        bx.box(mx, mx + fw, -fd, fd, j0, j1, frame)
-        bx.box(mx + fw + gap, i1, -0.003, 0.003, j0, j1, glass)
-        i1 = mx - gap
+    sides = int(spec.get("sides") or 0)
+    if sd > 0 and i1 - i0 > sd * (2 if sides == 2 else 1) + 0.3:
+        # side lights: on the right (the old sets), the left (1) or both sides (2) — ประตูทางเข้าหลัก (ข้อ 57)
+        for left in ((True, False) if sides == 2 else (True,) if sides == 1 else (False,)):
+            if left:
+                mx = i0 + sd
+                bx.box(mx - fw, mx, -fd, fd, j0, j1, frame)
+                _side_light(bx, spec, i0, mx - fw - gap, j0, j1, glass, frame, leaf_col, bar, inner=+1)
+                i0 = mx + gap
+            else:
+                mx = i1 - sd
+                bx.box(mx, mx + fw, -fd, fd, j0, j1, frame)
+                _side_light(bx, spec, mx + fw + gap, i1, j0, j1, glass, frame, leaf_col, bar, inner=-1)
+                i1 = mx - gap
     if n == 0:                                   # fixed glass
         bx.box(i0, i1, -0.003, 0.003, j0, j1, glass)
         muntins(i0, i1, j0, j1)
     else:
         lw = (i1 - i0) / n
-        leaf_col = _paint(spec.get("colour") or
-                          ("pvc" if spec["leaf"] == "prefab" else
-                           "alu" if spec["leaf"] == "alu" else
-                           "teak" if spec["leaf"] == "teak" else "wood"))
         for k in range(n):
             s0 = i0 + k * lw + gap
             s1 = i0 + (k + 1) * lw - gap
@@ -3834,6 +3845,8 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
                 bx.box(s0 + st, s1 - st, -0.003 + d_off, 0.003 + d_off,
                        g0, j1 - st, glass)
                 muntins(s0 + st, s1 - st, g0, j1 - st, d_off)
+            elif spec.get("face") and spec["face"] != "panel" and door and j1 - j0 > 1.2:
+                _leaf_face(bx, spec, k, n, s0, s1, j0, j1, d_off, leaf_col, glass)
             else:
                 bx.box(s0, s1, -0.0175 + d_off, 0.0175 + d_off, j0, j1,
                        leaf_col)
@@ -3862,7 +3875,18 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
                                0.0215 + d_off, z0p, z1p, pc)
                         bx.box(s0 + 0.08, s1 - 0.08, -0.0215 + d_off,
                                -0.0175 + d_off, z0p, z1p, pc)
-            if door and not spec["slide"]:
+            if door and spec.get("handle") == "bar":
+                # a long pull bar (มือจับก้านยาว) on the meeting edge, both faces, on two stand-offs
+                hx = (s0 + 0.08 if k % 2 else s1 - 0.08) if n > 1 else s1 - 0.12
+                metal = _paint("metal")
+                hz0, hz1 = bottom + 0.45, min(bottom + 1.85, j1 - 0.10)
+                for sg in (1, -1):
+                    d_a, d_b = sorted((sg * 0.0175 + d_off, sg * 0.065 + d_off))
+                    bx.box(hx - 0.013, hx + 0.013, d_a, d_b, hz0 + 0.08, hz0 + 0.11, metal)
+                    bx.box(hx - 0.013, hx + 0.013, d_a, d_b, hz1 - 0.11, hz1 - 0.08, metal)
+                    e_a, e_b = sorted((sg * 0.055 + d_off, sg * 0.08 + d_off))
+                    bx.box(hx - 0.0125, hx + 0.0125, e_a, e_b, hz0, hz1, metal)
+            elif door and not spec["slide"]:
                 hx = s1 - 0.07 if k == n - 1 else s0 + 0.07
                 hz = bottom + 1.0
                 metal = _paint("metal")
@@ -3874,6 +3898,133 @@ def opening_set(op, s, p0, u, z, a, b, sill, top, wt):
     name = opening_name(op, s)
     return bx.group(name, "structure", kind, name,
                     "IfcDoor" if door else "IfcWindow")
+
+
+def _shade(attrs, f=0.70):
+    c = attrs["color"]
+    return {"color": tuple(max(0.0, min(1.0, v * f)) for v in c)}
+
+
+def _grid_bars(bx, g, x0, x1, z0, z1, frame, bar=0.022, d=0.0):
+    """Muntins of ``g`` = (columns, rows) over one pane, both faces."""
+    nc, nr = int(g[0]), int(g[1])
+    for i in range(1, nc):
+        x = x0 + (x1 - x0) * i / nc
+        bx.box(x - bar / 2, x + bar / 2, d - 0.012, d + 0.012, z0, z1, frame)
+    for j in range(1, nr):
+        zz = z0 + (z1 - z0) * j / nr
+        bx.box(x0, x1, d - 0.012, d + 0.012, zz - bar / 2, zz + bar / 2, frame)
+
+
+def _side_light(bx, spec, x0, x1, z0, z1, glass, frame, leaf_col, bar, inner=+1):
+    """One side panel of a front-door set (ข้อ 57): clear glass, a glass grid, a solid panel with a narrow
+    glass strip on the side next to the leaves (``slit``), or vertical slats on a dark backing (``slat``)."""
+    kind = spec.get("side_kind", "glass")
+    if x1 - x0 < 0.05:
+        return
+    if kind == "slit":
+        sw = min(0.14, (x1 - x0) * 0.5)
+        g0, g1 = (x1 - sw, x1) if inner > 0 else (x0, x0 + sw)
+        p0, p1 = (x0, g0 - 0.03) if inner > 0 else (g1 + 0.03, x1)
+        bx.box(p0, p1, -0.0175, 0.0175, z0, z1, leaf_col)
+        bx.box(g0 - 0.03 if inner > 0 else g1, g0 if inner > 0 else g1 + 0.03, -0.0175, 0.0175, z0, z1, frame)
+        bx.box(g0, g1, -0.003, 0.003, z0, z1, glass)
+        if spec.get("face") == "hgroove":
+            _grooves(bx, p0, p1, z0, z1, 0.0, leaf_col, across=True)
+    elif kind == "slat":
+        bx.box(x0, x1, -0.010, 0.010, z0, z1, _shade(leaf_col, 0.45))
+        x = x0 + 0.01
+        while x + 0.03 <= x1:
+            bx.box(x, x + 0.03, -0.0225, 0.0225, z0, z1, leaf_col)
+            x += 0.055
+    else:
+        bx.box(x0, x1, -0.003, 0.003, z0, z1, glass)
+        if kind == "grid" and spec.get("side_grid"):
+            _grid_bars(bx, spec["side_grid"], x0, x1, z0, z1, leaf_col, bar)
+
+
+def _grooves(bx, s0, s1, z0, z1, d_off, leaf_col, across=True, step=None):
+    """Grooves on both faces of a solid piece: dark lines across (``across``) or up it."""
+    dark = _shade(leaf_col)
+    if across:
+        step = step or 0.16
+        z = z0 + 0.10
+        while z < z1 - 0.08:
+            for d_a, d_b in ((0.0175, 0.0195), (-0.0195, -0.0175)):
+                bx.box(s0 + 0.03, s1 - 0.03, d_a + d_off, d_b + d_off, z, z + 0.010, dark)
+            z += step
+    else:
+        step = step or 0.07
+        x = s0 + step / 2
+        while x < s1 - step / 3:
+            for d_a, d_b in ((0.0175, 0.0195), (-0.0195, -0.0175)):
+                bx.box(x - 0.004, x + 0.004, d_a + d_off, d_b + d_off, z0 + 0.03, z1 - 0.03, dark)
+            x += step
+
+
+def _leaf_face(bx, spec, k, n, s0, s1, j0, j1, d_off, leaf_col, glass):
+    """A solid front-door leaf with its face (ข้อ 57): horizontal or vertical grooves, a glass slit up the
+    leaf, a herringbone (chevron) of diagonal grooves mirrored on the two leaves, or pinstripes."""
+    face = spec["face"]
+    d0, d1 = -0.0175 + d_off, 0.0175 + d_off
+    if face == "vglass":
+        cx = (s0 + s1) / 2 if n == 1 else ((s0 + s1) / 2 + (0.08 if k % 2 == 0 else -0.08) * (s1 - s0))
+        g0, g1 = cx - 0.05, cx + 0.05
+        z_lo, z_hi = j0 + 0.30, j1 - 0.25
+        bx.box(s0, g0, d0, d1, j0, j1, leaf_col)
+        bx.box(g1, s1, d0, d1, j0, j1, leaf_col)
+        bx.box(g0, g1, d0, d1, j0, z_lo, leaf_col)
+        bx.box(g0, g1, d0, d1, z_hi, j1, leaf_col)
+        bx.box(g0, g1, -0.003 + d_off, 0.003 + d_off, z_lo, z_hi, glass)
+        _grooves(bx, s0, g0, j0, j1, d_off, leaf_col, across=False, step=0.06)
+        _grooves(bx, g1, s1, j0, j1, d_off, leaf_col, across=False, step=0.06)
+        return
+    bx.box(s0, s1, d0, d1, j0, j1, leaf_col)
+    if face == "hgroove":
+        _grooves(bx, s0, s1, j0, j1, d_off, leaf_col, across=True)
+    elif face == "vgroove":
+        _grooves(bx, s0, s1, j0, j1, d_off, leaf_col, across=False)
+    elif face == "pinstripe":
+        dark = _shade(leaf_col)
+        edge = s0 if k % 2 else s1
+        sg = 1 if k % 2 else -1
+        for off in (0.10, 0.15, 0.20):
+            x = edge + sg * off
+            for d_a, d_b in ((0.0175, 0.0195), (-0.0195, -0.0175)):
+                bx.box(x - 0.004, x + 0.004, d_a + d_off, d_b + d_off, j0 + 0.10, j1 - 0.10, dark)
+        for zz in (j0 + 0.95, j0 + 1.00, j0 + 1.05):
+            for d_a, d_b in ((0.0175, 0.0195), (-0.0195, -0.0175)):
+                bx.box(s0 + 0.03, s1 - 0.03, d_a + d_off, d_b + d_off, zz - 0.004, zz + 0.004, dark)
+    elif face == "chevron":
+        dark = _shade(leaf_col)
+        m = 1.0 if k % 2 == 0 else -1.0             # mirrored on the two leaves: a V across the pair
+        x0, x1, z0, z1 = s0 + 0.03, s1 - 0.03, j0 + 0.03, j1 - 0.03
+        w2 = 0.006 * math.sqrt(2.0)
+        c = z0 - (x1 - x0)
+        while c < z1:
+            # the line z = c + m·(x − xa), xa the leaf's outer edge, clipped to the leaf
+            xa = x0 if m > 0 else x1
+            pts = []
+            for x in (x0, x1):
+                pts.append((x, c + m * (x - xa)))
+            (xa_, za), (xb_, zb) = pts
+            # clip to z0..z1
+            def clip(xp, zp, xq, zq):
+                if zp < z0:
+                    t = (z0 - zp) / (zq - zp)
+                    xp, zp = xp + t * (xq - xp), z0
+                if zp > z1:
+                    t = (z1 - zp) / (zq - zp)
+                    xp, zp = xp + t * (xq - xp), z1
+                return xp, zp
+            if max(za, zb) > z0 and min(za, zb) < z1:
+                xa_, za = clip(xa_, za, xb_, zb)
+                xb_, zb = clip(xb_, zb, xa_, za)
+                if abs(xb_ - xa_) > 0.02:
+                    strip = [(xa_, za - w2), (xb_, zb - w2), (xb_, zb + w2), (xa_, za + w2)]
+                    bx.prism(strip, 0.0175 + d_off, 0.0195 + d_off, dark)
+                    bx.prism(strip, -0.0195 + d_off, -0.0175 + d_off, dark)
+            c += 0.10
 
 
 def _curved_window(bx, spec, a, b, sill, top, fw, fd, frame, n=28):

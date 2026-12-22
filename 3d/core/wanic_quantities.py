@@ -1074,6 +1074,14 @@ def compute(data, gate: bool = False) -> dict:
             bill.add(g, f"{tag} — ลูกฟักกระจก (ซี่ตกแต่ง)", grid_m * cnt, "ม.",
                      mat_key=f"{tag} — ลูกฟักกระจก", basis=f"{grid_m:.2f} ม./ชุด × {cnt}",
                      ref=f"{ref} · ราคาตลาด")
+        side_a = CAT.side_glass_area(spec, w, h) if not spec["glass"] else 0.0
+        if side_a > 0:
+            # the side lights and the transom of a set with solid leaves (ประตูทางเข้าหลัก, ข้อ 57)
+            gl = "กระจกฝ้า/ลอนลูกฟูก 5 มม." if spec.get("frost") else "กระจกใส 5 มม."
+            bill.add(g, f"{tag} — {gl} (ช่องแสงข้าง/บน)", side_a * CAT.SQFT_PER_M2 * cnt, "ตร.ฟ.",
+                     mat_key=gl, lab_code="2.5.7",
+                     basis=f"{side_a:.2f} ตร.ม. × 10.764 × {cnt}",
+                     ref=f"{ref} (กระจกคิดเป็น ตร.ฟ.) · ว480 2.5.7")
         if spec["glass"] > 0:
             sqft = area * spec["glass"] * CAT.SQFT_PER_M2
             gl = "กระจกฝ้า/ลอนลูกฟูก 5 มม." if spec.get("frost") else "กระจกใส 5 มม."

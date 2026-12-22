@@ -472,7 +472,91 @@ def _window_styles() -> list:
     return out[:200]
 
 
+#: ประตูทางเข้าหลัก 20 แบบ (owner, 20 Dec, ข้อ 57: 20 photos of front-door sets — pivot leaves, double leaves with
+#: side lights on one or both sides, a transom, glass grids, grooved and slatted faces, long pull bars). Extra
+#: keys read by the 3D, the thumbnails and the BOQ: ``sides`` (2 = a side panel of width ``side`` on each side,
+#: 1 = on the left, none = on the right as the older sets), ``side_kind`` (glass | grid | slit — a solid panel with a narrow glass strip | slat —
+#: vertical slats), ``side_grid`` (columns × rows of a grid side light), ``transom_grid``, ``face`` (the solid
+#: leaf's face: hgroove | vgroove | vglass — a glass slit up the leaf | chevron | pinstripe | panel),
+#: ``handle`` ("bar": a long pull bar), ``pivot`` (a pivot leaf). Sizes are the usual sets; the user resizes.
+ENTRANCE_FAMILY = "ประตูทางเข้าหลัก"
+
+
+def _entrance_styles() -> list:
+    F = ENTRANCE_FAMILY
+    E = lambda name, w, h, leaves, colour, **kw: _d(F, name, w, h, leaves, colour, handle="bar", **kw)  # noqa: E731
+    return [
+        E("บานแกนหมุนไม้เซาะร่องตั้ง + ติดตายข้างกระจกเข้ม", 1.70, 2.60, 1, "teak", pivot=True, face="vgroove",
+          side=0.45, sides=1, side_kind="slit"),
+        E("บานแกนหมุนไม้เซาะร่องตั้ง + กระจกข้าง 2 ข้าง", 2.00, 2.70, 1, "teak", pivot=True, face="vgroove",
+          side=0.35, sides=2, side_kind="glass"),
+        E("บานแกนหมุนกว้างไม้ระแนงตั้ง + กระจกข้าง 2 ข้าง", 2.20, 2.80, 1, "wood", pivot=True, face="vgroove",
+          side=0.40, sides=2, side_kind="glass"),
+        E("บานเปิดคู่เซาะร่องนอน + ข้างและบนลูกฟักตาราง", 2.80, 2.80, 2, "teak", face="hgroove", side=0.50,
+          sides=2, side_kind="grid", side_grid=(2, 6), transom=0.45, transom_grid=(10, 2)),
+        E("บานเปิดคู่เซาะร่องนอน + กระจกข้าง 2 ข้าง", 2.80, 2.40, 2, "teak", face="hgroove", side=0.50, sides=2,
+          side_kind="glass"),
+        E("บานเปิด 4 บานกระจกลูกฟัก 3x4 ลูกฟักล่าง", 3.00, 2.40, 4, "wood", glass=0.75, grid=(3, 4)),
+        E("บานเปิดคู่เซาะร่องนอน ช่องกระจกกลาง + ข้างตาราง", 3.00, 2.60, 2, "wood_dark", face="vglass", side=0.55,
+          sides=2, side_kind="grid", side_grid=(2, 7)),
+        E("บานเลื่อนไม้เซาะร่องตั้ง + ติดตายกระจกตาราง 4x5", 2.60, 2.30, 1, "teak", slide=True, face="vgroove",
+          side=1.30, side_kind="grid", side_grid=(4, 5)),
+        E("บานเปิดคู่เซาะร่องนอน + ช่องแสงบน + ข้างช่องกระจก", 2.80, 2.70, 2, "teak", face="hgroove", side=0.50,
+          sides=2, side_kind="slit", transom=0.35),
+        E("บานเปิดคู่สีดำ ช่องกระจกยาว + ข้างช่องกระจก", 2.80, 2.50, 2, "black", face="vglass", side=0.50, sides=2,
+          side_kind="slit"),
+        E("บานเปิดคู่สีดำเส้นเซาะ + ช่องแสงบน + ข้างช่องกระจก", 2.90, 2.80, 2, "black", face="pinstripe",
+          side=0.55, sides=2, side_kind="slit", transom=0.30, transom_grid=(4, 1)),
+        E("บานเปิดคู่ลายก้างปลา (เชฟรอน) + ข้างระแนง", 2.80, 2.40, 2, "wood_dark", face="chevron", side=0.50,
+          sides=2, side_kind="slat"),
+        E("บานเปิดคู่ระแนงตั้งช่องกระจกกลาง + กระจกข้างเข้ม", 2.80, 2.60, 2, "teak", face="vglass", side=0.45,
+          sides=2, side_kind="glass", frost=True),
+        E("บานเปิดคู่เส้นเซาะตั้ง-นอน + ข้างช่องกระจก", 2.80, 2.50, 2, "teak", face="pinstripe", side=0.55,
+          sides=2, side_kind="slit"),
+        E("บานเปิดคู่เซาะร่องนอน + ข้างไม้ช่องกระจก", 2.90, 2.40, 2, "teak", face="hgroove", side=0.60, sides=2,
+          side_kind="slit"),
+        E("บานเปิดคู่สีดำลายก้างปลา + ข้างกระจกและระแนง", 3.00, 2.40, 2, "black", face="chevron", side=0.60,
+          sides=2, side_kind="slat"),
+        E("บานเปิดเดี่ยวไม้ระแนงตั้ง + ติดตายกระจกเข้ม 3 ช่อง", 2.80, 2.60, 1, "teak", face="vgroove", side=1.80,
+          side_kind="grid", side_grid=(3, 1), frost=True),
+        E("บานเปิดคู่สีเทาลูกฟัก + กระจกข้าง 2 ข้าง", 2.60, 2.40, 2, "grey", face="panel", side=0.45, sides=2,
+          side_kind="glass"),
+        E("บานเปิดคู่ระแนงตั้ง ช่องกระจกกลาง + กระจกข้าง", 3.00, 2.50, 2, "wood", face="vglass", side=0.45,
+          sides=2, side_kind="glass"),
+        E("บานเปิดคู่ไม้สีเข้มระแนงตั้ง + กระจกข้าง 2 ข้าง", 2.80, 2.50, 2, "wood_dark", face="vgroove", side=0.40,
+          sides=2, side_kind="glass"),
+    ]
+
+
+def side_panels(spec, w) -> list:
+    """The side panels of a set as (offset from the left edge, width) in metres — one on the right (the old
+    sets), on the left (``sides`` 1) or on both sides (``sides`` 2)."""
+    sd = float(spec.get("side") or 0.0)
+    if sd <= 0:
+        return []
+    n = int(spec.get("sides") or 0)
+    if n == 2:
+        return [(0.0, sd), (w - sd, sd)]
+    if n == 1:
+        return [(0.0, sd)]
+    return [(w - sd, sd)]
+
+
+def side_glass_area(spec, w, h) -> float:
+    """m² of glass in the side lights and the transom of a set whose leaves are solid (the leaves' own glass is
+    ``glass`` × the set)."""
+    tr = float(spec.get("transom") or 0.0)
+    a = tr * w if tr > 0 else 0.0
+    kind = spec.get("side_kind", "glass")
+    for _x, sw in side_panels(spec, w):
+        hh = h - tr
+        a += (0.14 * hh) if kind == "slit" else (0.0 if kind == "slat" else sw * hh)
+    return a
+
+
 for _i, _sp in enumerate(_door_styles(), start=101):
+    OPENING_TYPES[f"D{_i}"] = _sp
+for _i, _sp in enumerate(_entrance_styles(), start=301):
     OPENING_TYPES[f"D{_i}"] = _sp
 for _i, _sp in enumerate(_window_styles(), start=101):
     OPENING_TYPES[f"W{_i}"] = _sp
@@ -486,11 +570,43 @@ def opening_sketch(spec) -> list:
     h = float(spec.get("h", 2.0))
     w = float(spec.get("w", 1.0))
     top = 1.0 - float(spec.get("transom", 0.0)) / h
-    right = 1.0 - float(spec.get("side", 0.0)) / w
+    left, right = 0.0, 1.0
     if spec.get("transom"):
         out.append((0.04, top + 0.02, 0.96, 0.96, "fixed"))
-    if spec.get("side"):
-        out.append((right + 0.02, 0.04, 0.96, top - 0.02, "fixed"))
+        if spec.get("transom_grid"):
+            g = spec["transom_grid"]
+            for i in range(1, int(g[0])):
+                x = 0.04 + 0.92 * i / g[0]
+                out.append((x - 0.006, top + 0.02, x + 0.006, 0.96, "bar"))
+    for x, sw in side_panels(spec, w):
+        a_, b_ = x / w, (x + sw) / w
+        kind = spec.get("side_kind", "glass")
+        a2, b2 = max(a_ + 0.02, 0.04), min(b_ - 0.02, 0.96)
+        if kind in ("slit", "slat"):
+            out.append((a2, 0.04, b2, top - 0.02, "leaf"))
+            if kind == "slit":
+                sw_ = min(0.14 / w, (b2 - a2) / 2)
+                out.append(((b2 - sw_, 0.04, b2, top - 0.02) if x == 0.0 else (a2, 0.04, a2 + sw_, top - 0.02))
+                           + ("fixed",))
+            else:
+                k_ = a2 + 0.03
+                while k_ < b2 - 0.01:
+                    out.append((k_ - 0.004, 0.04, k_ + 0.004, top - 0.02, "bar"))
+                    k_ += 0.035
+        else:
+            out.append((a2, 0.04, b2, top - 0.02, "fixed"))
+            if kind == "grid" and spec.get("side_grid"):
+                g = spec["side_grid"]
+                for i in range(1, int(g[0])):
+                    xx = a2 + (b2 - a2) * i / g[0]
+                    out.append((xx - 0.005, 0.04, xx + 0.005, top - 0.02, "bar"))
+                for j in range(1, int(g[1])):
+                    yy = 0.04 + (top - 0.06) * j / g[1]
+                    out.append((a2, yy - 0.005, b2, yy + 0.005, "bar"))
+        if x == 0.0:
+            left = b_
+        else:
+            right = a_
     if spec.get("shape") in ("arch", "round"):
         # the curved windows: the painter draws the shape itself
         return [(0.0, 0.0, 1.0, 1.0, spec["shape"])]
@@ -510,18 +626,54 @@ def opening_sketch(spec) -> list:
         out.append((0.04, 0.04, 0.96, top - 0.02, "fixed"))
         bars(0.04, 0.04, 0.96, top - 0.02)
         return out
-    lw = (right - 0.04 - 0.04) / n
+    x_lo = max(left, 0.0) + 0.04 if left > 0 else 0.04
+    lw = (right - x_lo - 0.04) / n
     fixed = int(spec.get("fixed", 0))
+    face = spec.get("face")
     for k in range(n):
-        x0 = 0.04 + k * lw
+        x0 = x_lo + k * lw
         x1 = x0 + lw - 0.01
         what = "fixed" if k >= n - fixed else ("glass" if spec.get("glass") else "leaf")
         out.append((x0, 0.04, x1, top - 0.02, what))
         bars(x0, 0.04, x1, top - 0.02)
+        if what == "leaf" and face in ("hgroove", "vgroove", "vglass", "pinstripe", "chevron"):
+            out.extend(_face_lines(face, k, x0, x1, 0.04, top - 0.02))
         if what != "fixed":
             out.append((x0, 0.04, x1, top - 0.02,
                         "arrow" if spec.get("slide") else
                         ("swing_r" if k % 2 == 0 else "swing_l")))
+    return out
+
+
+def _face_lines(face, k, x0, x1, y0, y1) -> list:
+    """The thumbnail lines of a front-door leaf's face (ข้อ 57)."""
+    out = []
+    if face == "hgroove":
+        y = y0 + 0.06
+        while y < y1 - 0.03:
+            out.append((x0 + 0.01, y - 0.003, x1 - 0.01, y + 0.003, "bar"))
+            y += 0.07
+    elif face in ("vgroove", "vglass"):
+        x = x0 + 0.02
+        while x < x1 - 0.01:
+            out.append((x - 0.003, y0 + 0.01, x + 0.003, y1 - 0.01, "bar"))
+            x += 0.03
+        if face == "vglass":
+            cx = (x0 + x1) / 2
+            out.append((cx - 0.02, y0 + 0.12, cx + 0.02, y1 - 0.10, "fixed"))
+    elif face == "pinstripe":
+        e, sg = (x0, 1) if k % 2 else (x1, -1)
+        for off in (0.04, 0.06, 0.08):
+            x = e + sg * off
+            out.append((x - 0.003, y0 + 0.03, x + 0.003, y1 - 0.03, "bar"))
+        for y in (0.45, 0.48, 0.51):
+            out.append((x0 + 0.01, y - 0.003, x1 - 0.01, y + 0.003, "bar"))
+    elif face == "chevron":
+        # steps of a V (the painter draws boxes): short bars climbing to the meeting edge
+        n = 8
+        for i in range(n):
+            y = y0 + (y1 - y0) * (i + 0.5) / n
+            out.append((x0 + 0.01, y - 0.003, x1 - 0.01, y + 0.003, "bar"))
     return out
 
 
@@ -541,12 +693,22 @@ def grid_length(spec, w, h) -> float:
     """Metres of muntin bars (ลูกฟักกระจก) in one set — every glass pane's
     grid (the 3D's bars, both faces counted once)."""
     grid = spec.get("grid")
-    if not grid:
-        return 0.0
-    n = max(int(spec.get("leaves", 0)), 1)
-    hh = h - float(spec.get("transom") or 0.0)
-    pw = w / n
-    return n * ((int(grid[0]) - 1) * hh + (int(grid[1]) - 1) * pw)
+    tr = float(spec.get("transom") or 0.0)
+    hh = h - tr
+    out = 0.0
+    sides = side_panels(spec, w)
+    if grid:
+        n = max(int(spec.get("leaves", 0)), 1)
+        pw = (w - sum(sw for _x, sw in sides)) / n
+        out += n * ((int(grid[0]) - 1) * hh + (int(grid[1]) - 1) * pw)
+    g = spec.get("side_grid")
+    if g and spec.get("side_kind") == "grid":
+        for _x, sw in sides:
+            out += (int(g[0]) - 1) * hh + (int(g[1]) - 1) * sw
+    g = spec.get("transom_grid")
+    if g and tr > 0:
+        out += (int(g[0]) - 1) * tr + (int(g[1]) - 1) * w
+    return out
 
 
 def opening_extras(spec, w, h) -> str:
@@ -560,6 +722,19 @@ def opening_extras(spec, w, h) -> str:
         out.append(f"ลูกฟัก {spec['grid'][0]}x{spec['grid'][1]} ยาว {grid_length(spec, w, h):.2f} ม.")
     if spec.get("frost"):
         out.append("กระจกฝ้า/ลอนลูกฟูก")
+    if spec.get("pivot"):
+        out.append("บานแกนหมุน (Pivot) พร้อมชุดแกนหมุนพื้น-วงกบ")
+    if spec.get("handle") == "bar":
+        out.append("มือจับก้านยาว (Pull bar) สแตนเลส")
+    faces = {"hgroove": "บานเซาะร่องแนวนอน", "vgroove": "บานเซาะร่อง/ระแนงแนวตั้ง", "vglass": "บานช่องกระจกยาว",
+             "chevron": "บานลายก้างปลา (เชฟรอน)", "pinstripe": "บานเส้นเซาะตกแต่ง", "panel": "บานลูกฟัก"}
+    if spec.get("face") in faces:
+        out.append(faces[spec["face"]])
+    sp = side_panels(spec, w)
+    if sp:
+        kinds = {"glass": "กระจก", "grid": "กระจกลูกฟัก", "slit": "ไม้ช่องกระจกแคบ", "slat": "ระแนงตั้ง"}
+        out.append(f"ติดตายข้าง {len(sp)} ข้าง ({kinds.get(spec.get('side_kind', 'glass'), 'กระจก')}) "
+                   f"กว้างข้างละ {sp[0][1]:.2f} ม.")
     if spec.get("shape") == "arch":
         out.append("วงกบโค้งครึ่งวงกลม + ปูนปั้นรอบโค้ง")
     elif spec.get("shape") == "round":

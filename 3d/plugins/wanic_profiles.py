@@ -244,6 +244,10 @@ class ProfilePanel(QWidget):
         note.setWordWrap(True)
         note.setStyleSheet("color: palette(mid);")
         lay.addWidget(note)
+        # ถนน คสล. / ถนนลาดยาง ตามมาตรฐาน ทช. / ทล. (owner, 19–20 Dec, ข้อ 56 — image 468: «in the Profile panel»)
+        from core.wanic_road_profile_ui import RoadStandardBox
+        self.road = RoadStandardBox(app, lambda: path_from_selection(self.app.scene), self)
+        lay.addWidget(self.road)
         from core.wanic_sign import label_html
         _sig = QLabel(label_html("WANIC โปรไฟล์"))
         _sig.setWordWrap(True)
@@ -495,6 +499,12 @@ class ProfilePanel(QWidget):
 
     def refresh(self):
         self._fill_layers()
+        road = getattr(self, "road", None)
+        if road is not None:
+            try:
+                road.refresh()
+            except Exception:                                  # noqa: BLE001 - the road list is a convenience
+                pass
         try:
             rows = P.schedule(self.app.scene)
         except Exception:
@@ -530,7 +540,13 @@ def setup(app) -> None:
     panel = ProfilePanel(app)
     from core import wanic_tabs
     # few need it open all the time: Window ▸ Panels (or the start screen) opens it
-    dock = app.add_panel(TITLE, panel, icon=wanic_tabs.icon_key(TITLE), start_hidden=True)
+    # the road standards below the profiles make the panel tall: it scrolls in its dock
+    from PySide6.QtWidgets import QFrame, QScrollArea
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.NoFrame)
+    scroll.setWidget(panel)
+    dock = app.add_panel(TITLE, scroll, icon=wanic_tabs.icon_key(TITLE), start_hidden=True)
     app.window._wanic_profiles = panel
     dock.visibilityChanged.connect(lambda shown: shown and QTimer.singleShot(0, panel, panel.catch_up))
     app.on_document_changed(panel.schedule)

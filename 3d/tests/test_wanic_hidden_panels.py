@@ -44,6 +44,9 @@ def test_a_tab_behind_another_waits_and_catches_up():
         bp, rc, tk, pf = (win._wanic_building, win._wanic_rc,
                           win._wanic_takeoff, win._wanic_profiles)
         assert win._wanic_survey.tabs.count() == 7       # ข้อ 55: the survey panel loads with the others
+        assert win._wanic_build_bar.bar.isVisible()      # ข้อ 61: the build-by-part icons, grid → roof
+        assert win._wanic_rebar_tool.buttons             # ข้อ 62: the footing types with their bars
+        assert pf.road.layers.rowCount() >= 3            # ข้อ 56: the road standards in the profile panel
         d = bp.data()
         R.apply_grid(d, [4, 4], [4], 1, [])
         bp._write(d)
