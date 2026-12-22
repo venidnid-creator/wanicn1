@@ -296,6 +296,16 @@ def wsd_fs_col(fy: float) -> float:
     return min(0.40 * fy, 2100.0, 1750.0 / 0.85)
 
 
+def fs_line(b_) -> str:
+    """The allowable steel stresses a WSD page works with (owner 22 Dec «ใช้ fs 2,000 … RB ประมาณ 1,200 และ DB
+    ด้วย»): main bars DB and the stirrups RB, from the design basis — "" under SDM."""
+    if b_.get("method") == "SDM":
+        return ""
+    fd = wsd_fs(float(b_.get("fy_db", 4000.0)), "DB")
+    fr = wsd_fs(float(b_.get("fy_rb", 2400.0)), "RB")
+    return f"fs DB = {fd:,.0f} · fs RB = {fr:,.0f} กก./ตร.ซม."
+
+
 def fs_of(bar, b_) -> float:
     """WSD allowable steel stress of ``bar`` (ประกาศ มท. 2567)."""
     return wsd_fs(fy_of(bar, b_), bar.kind if bar is not None else "DB")
@@ -3766,7 +3776,7 @@ def _analyse(data) -> dict:
                           f"{res.caps['lab_M']} ล่าง {cap['bot']:,.0f} · บน {cap['top']:,.0f} · {res.caps['lab_V']} {cap['V']:,.0f}",
                           r, f"w = {', '.join(f'{sp.w:,.0f}' for sp in spans)} กก./ม."
                           + (f" · ปลายริมติดเสา Mu− ≥ wL²/16 = {max(mext_l, mext_r):,.0f}" if max(mext_l, mext_r) else "")
-                          + ("".join(f" · {t}" for t in dnote)), res,
+                          + ("".join(f" · {t}" for t in dnote)) + (f" · {fs_line(b_)}" if fs_line(b_) else ""), res,
                           qty=max(sp.w for sp in spans) / ((D_ + L_) / 2.0),
                           qty_unit="กก. ต่อเมตรของคาน"))
         out[-1].strength = r_str
@@ -4025,6 +4035,9 @@ def _analyse(data) -> dict:
         if b_["method"] != "SDM":       # the WSD demand kept for the auto-design (a size tried again)
             out[-1].wsd = {"P": P_gov, "M": colM(k_, 0)[0], "Lu": Lu, "Mxy": colM(k_, 0)[1], "dbl": colM(k_, 0)[2]}
             out[-1].note = wc_["text"] + " · " + out[-1].note      # the working in full, the table cell short
+            if fs_line(b_):
+                out[-1].note += (f" · fs เหล็กยืนรับแรงอัด 0.40fy = {wsd_fs_col(float(b_.get('fy_db', 4000.0))):,.0f} · "
+                                 f"{fs_line(b_)}")
         out[-1].dl, out[-1].ll = svc_text([k_], -1)     # as Pu: every level's beams at the point
         cols_out.append((k_, Pu))
     # -- the columns of the upper floors whose section or bars differ from the column under them
@@ -4075,6 +4088,9 @@ def _analyse(data) -> dict:
         if b_["method"] != "SDM":       # the WSD demand kept for the auto-design (a size tried again)
             out[-1].wsd = {"P": Pu, "M": colM(k_, f)[0], "Lu": Lu, "Mxy": colM(k_, f)[1], "dbl": colM(k_, f)[2]}
             out[-1].note = wc_["text"] + " · " + out[-1].note      # the working in full, the table cell short
+            if fs_line(b_):
+                out[-1].note += (f" · fs เหล็กยืนรับแรงอัด 0.40fy = {wsd_fs_col(float(b_.get('fy_db', 4000.0))):,.0f} · "
+                                 f"{fs_line(b_)}")
         out[-1].dl, out[-1].ll = svc_text([k_], f)
     # -- stumps (ตอม่อ): the ground-floor column's load plus its own weight, checked as a short column
     stump_pu = {}
@@ -4204,7 +4220,7 @@ def _analyse(data) -> dict:
                 f"แผ่นฐาน d = {fs_['d'] * 100:.1f} ซม.: เฉือนทางเดียว {fs_['V1']:,.0f}/{fs_['Vc1']:,.0f} · "
                 f"เฉือนทะลุ {fs_['V2']:,.0f}/{fs_['Vc2']:,.0f} กก. · เหล็กตะแกรง {fs_['nbar']} เส้น "
                 f"(ต้องการ {fs_['need'] if fs_['need'] < 999 else '—'})") + "".join(
-                f" · {x}" for x in fs_.get("extra") or [])
+                f" · {x}" for x in fs_.get("extra") or []) + (f" · {fs_line(b_)}" if fs_line(b_) else "")
             if m_.picture is not None:
                 m_.picture["struct"] = fs_
         if Pu < 0:

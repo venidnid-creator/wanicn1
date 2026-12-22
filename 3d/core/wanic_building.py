@@ -4906,26 +4906,32 @@ def shed_inner_lines(r, cols, swap, flip) -> list:
     return sorted(y for y, xs_ in rows.items() if len(xs_) >= 2)
 
 
+LEANTO_RISE = 1.50                 # a lower part built as a lean-to off a taller wall only when it rises no more than this
 SHED_BUTT = -0.10                  # a lean-to's side against a taller storey: its edge 10 cm short of the wall line
 #                                    (outside the wall's face, under a flashing — never into the wall)
 
 
 def _shed_butts(rect, taller, ov) -> tuple:
-    """The overhang of each side of a lean-to part (world x0, y0, x1, y1): ``ov``, but ``SHED_BUTT`` where the
-    side runs along a taller storey's wall (``taller``: the rooms standing above this roof's level) — owner
-    21 Dec «หลังคาต้องไม่ซ้อนกันกับ ผนัง»: the low roof's eave never goes on into the wall over it."""
+    """The overhang of each side of a low roof part (world x0, y0, x1, y1): ``ov``, but where a taller storey's
+    wall stands within the overhang off that side (``taller``: the rooms standing above this roof's level), the
+    eave stops ``SHED_BUTT`` short of that wall — owner 21 Dec «หลังคาต้องไม่ซ้อนกันกับ ผนัง»: the low roof
+    never goes on into the wall over it (against the wall: 10 cm short of its line; a gap of g: g − 10 cm)."""
     x0, y0, x1, y1 = rect
     out = []
-    for k, (px, py) in enumerate(((x0 - 0.3, None), (None, y0 - 0.3), (x1 + 0.3, None), (None, y1 + 0.3))):
-        hit = False
-        for t in (0.25, 0.5, 0.75):
-            qx = px if px is not None else x0 + (x1 - x0) * t
-            qy = py if py is not None else y0 + (y1 - y0) * t
-            if any(float(rm["x"]) - 1e-6 <= qx <= float(rm["x"]) + float(rm["w"]) + 1e-6 and
-                   float(rm["y"]) - 1e-6 <= qy <= float(rm["y"]) + float(rm["d"]) + 1e-6 for rm in taller):
-                hit = True
-                break
-        out.append(SHED_BUTT if hit else ov)
+    for k in range(4):
+        gap = None
+        for rm in taller:
+            rx0, ry0 = float(rm["x"]), float(rm["y"])
+            rx1, ry1 = rx0 + float(rm["w"]), ry0 + float(rm["d"])
+            if k in (0, 2):
+                span = min(y1, ry1) - max(y0, ry0)
+                g = (x0 - rx1) if k == 0 else (rx0 - x1)
+            else:
+                span = min(x1, rx1) - max(x0, rx0)
+                g = (y0 - ry1) if k == 1 else (ry0 - y1)
+            if span > 0.20 and -0.05 <= g < ov - SHED_BUTT:
+                gap = max(g, 0.0) if gap is None else min(gap, max(g, 0.0))
+        out.append(ov if gap is None else min(ov, gap + SHED_BUTT))
     return tuple(out)
 
 
@@ -5245,7 +5251,7 @@ def roof_zones(data) -> list:
 
 
 _LIST_KEYS = ("ridge", "hip", "rafter", "purlin", "post", "skin", "eave", "barge", "rects", "gable", "front_rects",
-              "valleys", "tie", "plate", "rbeam", "strut", "brace")
+              "valleys", "tie", "plate", "rbeam", "strut", "brace", "leanto")
 
 
 def roof_lines(data):
@@ -5330,6 +5336,11 @@ def _roof_lines_of(data, s, top, nfl):
     for rect in rects:
         ax_, xs_, _st = _rafter_stations(rect, s, cols)
         grid[ax_] += xs_
+    try:
+        fl_t, _sk_t = stacked(data)
+        taller = [rm for f_ in fl_t[nfl:] for rm in f_["rooms"]]
+    except Exception:
+        taller = []
     if s.get("roof") == "shed":
         dzs = [0.0] * len(rects)
         if int(s.get("minimal") or 0) in SPLIT_SETS:
@@ -5339,11 +5350,6 @@ def _roof_lines_of(data, s, top, nfl):
                 out["split"] = cut_
                 out["plate"] = _split_plates(out["plate"], cut_)
         low_ = _shed_low(rects, s)
-        try:
-            fl_, _sk = stacked(data)
-            taller = [rm for f_ in fl_[nfl:] for rm in f_["rooms"]]
-        except Exception:
-            taller = []
         parts = [_roof_shed(rect, z0 + dz, s, cols, lift, pstep, low_, _shed_butts(rect, taller, ov) if taller else None)
                  for rect, dz in zip(rects, dzs)]
     elif s.get("roof") == "thai":
@@ -5392,6 +5398,26 @@ def _roof_lines_of(data, s, top, nfl):
     else:
         parts = [_roof_rect(rect, z0, s, boxes[:i], cols, lift, pstep, grid, boxes[i + 1:])
                  for i, rect in enumerate(rects)]
+        # a lower part against a taller storey (owner 21 Dec «หลังคาต้องไม่ซ้อนกันกับ ผนัง»): a gable or hip
+        # there would run its eave into that wall and pour onto it — a small part is a lean-to off the wall
+        # instead (high at the wall, stopping short of it, draining away from it); a big one keeps its own
+        # roof, cut back 10 cm short of the taller wall (``walls_`` below)
+        if taller:
+            tan_ = math.tan(math.radians(float(s["pitch"])))
+            for i, rect in enumerate(rects):
+                sides_ = _shed_butts(rect, taller, ov)
+                abut = [k for k in range(4) if sides_[k] <= SHED_BUTT + 1e-6]
+                if not abut:
+                    continue
+                k = max(abut, key=lambda k_: (rect[3] - rect[1]) if k_ in (0, 2) else (rect[2] - rect[0]))
+                depth = (rect[2] - rect[0]) if k in (0, 2) else (rect[3] - rect[1])
+                if (depth + ov) * tan_ > LEANTO_RISE:
+                    continue
+                drain = ("right", "back", "left", "front")[k]
+                part = _roof_shed(rect, z0, dict(s, shed_drain=drain), cols, lift, pstep, None, sides_)
+                part["box"] = (rect[0] - sides_[0], rect[1] - sides_[1], rect[2] + sides_[2], rect[3] + sides_[3])
+                part["leanto"] = drain
+                parts[i] = part
     roofs = [RC.Roof(part.get("box") or (r[0] - ov, r[1] - ov, r[2] + ov, r[3] + ov),
                      part["skin"]) for r, part in zip(rects, parts)]
     if out.get("split"):
@@ -5406,7 +5432,18 @@ def _roof_lines_of(data, s, top, nfl):
             elif r_[ax_c + 2] <= cut_c + 1e-6:
                 b_[ax_c + 2] = min(b_[ax_c + 2], cut_c)
             rf.box = tuple(b_)
-    many = len(rects) > 1
+    # the taller storey's walls (a lower zone): nothing of this roof goes on into them — every member and
+    # sheet inside their outer line + 10 cm is cut away like a part under a neighbouring roof
+    walls_ = []
+    if taller and s.get("roof") != "shed":
+        e_ = -SHED_BUTT
+        for rm in taller:
+            bx = (float(rm["x"]) - e_, float(rm["y"]) - e_,
+                  float(rm["x"]) + float(rm["w"]) + e_, float(rm["y"]) + float(rm["d"]) + e_)
+            top_ = [(bx[0], bx[1], 1e4), (bx[2], bx[1], 1e4), (bx[2], bx[3], 1e4), (bx[0], bx[3], 1e4)]
+            walls_.append(RC.Roof(bx, [top_]))
+    croofs = roofs + walls_
+    many = len(rects) > 1 or bool(walls_)
     kept = {}
     for part in parts:
         out["gable"] += part.get("gable") or []
@@ -5425,17 +5462,17 @@ def _roof_lines_of(data, s, top, nfl):
             # wing is no hip — capping it put a "valley" on the wrong side).
             for k in ("ridge", "hip"):
                 for a, b in part[k]:
-                    for c, d in RC.clip_segment(a, b, i, roofs):
+                    for c, d in RC.clip_segment(a, b, i, croofs):
                         out[k] += RC.keep_creases(c, d, roofs, "convex")
             for a, b in part["rafter"]:
-                out["rafter"] += RC.clip_segment(a, b, i, roofs)
+                out["rafter"] += RC.clip_segment(a, b, i, croofs)
             for pl in part["purlin"]:
-                for seg in RC.clip_path(pl["path"], i, roofs, pl["closed"]):
+                for seg in RC.clip_path(pl["path"], i, croofs, pl["closed"]):
                     out["purlin"].append({"closed": False, "path": seg})
             kept_posts = []
             for (a, b), tie, st, br in zip(part["post"], part["tie"], part["strut"],
                                            part["brace"]):
-                if not RC.hidden(b, i, roofs):
+                if not RC.hidden(b, i, croofs):
                     out["post"].append([a, b])
                     out["tie"] += tie
                     out["strut"] += st
@@ -5460,11 +5497,11 @@ def _roof_lines_of(data, s, top, nfl):
                                          tuple(a[k] + (b[k] - a[k]) * t1 for k in range(3))])
             kept[i] = []
             for poly in part["skin"]:
-                kept[i] += RC.clip_facet(poly, i, roofs)
+                kept[i] += RC.clip_facet(poly, i, croofs)
             out["skin"] += kept[i]
         for k in ("eave", "barge"):
             for a, b in part[k]:
-                out[k] += RC.clip_segment(a, b, i, roofs, edge=True) if many \
+                out[k] += RC.clip_segment(a, b, i, croofs, edge=True) if many \
                     else [[a, b]]
         for a, b in part.get("skirt_hip") or []:     # two skirts meet on one hip: one member, one cap
             key_ = tuple(round(v, 3) for v in a + b)
@@ -5552,6 +5589,7 @@ def _roof_lines_of(data, s, top, nfl):
                      | set(grid_nodes(top, g_))) or cols
         out["deck_post"] = [[(x, y, z_deck), (x, y, z_deck + rise_)] for x, y in at_]
         out["post"] = list(out["post"]) + [list(p_) for p_ in out["deck_post"]]
+    out["leanto"] = [part["box"] for part in parts if part.get("leanto")]
     return out
 
 
@@ -7886,7 +7924,7 @@ def soffit_parts(data, lines=None, s=None) -> list:
             rects += [tuple(r) for r in lines.get("front_rects") or []]   # under the จั่วหน้า too
         if not rects:
             continue
-        taller = [rm for f in floors[nfl:] for rm in f["rooms"]] if s.get("roof") == "shed" else []
+        taller = [rm for f in floors[nfl:] for rm in f["rooms"]] if s.get("roof") in ("shed", "gable", "hip") else []
         sides_ = [(_shed_butts(r, taller, ov) if taller else (ov, ov, ov, ov)) for r in rects]
         # a lean-to against a taller storey stops short of its wall: the soffit too (as the roof)
         eaves = [(r[0] - o[0], r[1] - o[1], r[2] + o[2], r[3] + o[3]) for r, o in zip(rects, sides_)]
@@ -7999,7 +8037,7 @@ def soffit_parts(data, lines=None, s=None) -> list:
 
         # a lean-to rises from its low eave to its high eave: under it, the soffit runs all round — the
         # high side and both verges too (owner, 5 Dec «อาคารติดกัน 2 หลัง ฝ้าภายนอกไม่เต็ม»)
-        z_top = (max(own) if own else z_e) if s.get("roof") == "shed" else z_e
+        z_top = (max(own) if own else z_e) if (s.get("roof") == "shed" or in_leanto(lines, eaves)) else z_e
 
         def covered(c):
             pts = [((c[0] + c[2]) / 2, (c[1] + c[3]) / 2)]
@@ -8102,6 +8140,16 @@ def soffit_members(data, lines, s):
     return out
 
 
+def in_leanto(lines, boxes) -> bool:
+    """Every box (x0, y0, x1, y1) lies under a lean-to built off a taller storey's wall (``lines["leanto"]``,
+    a gable / hip house's lower part): its soffit follows the slope as a shed's does."""
+    lt = lines.get("leanto") or []
+    if not lt or not boxes:
+        return False
+    return all(any(b[0] - 0.05 <= (c[0] + c[2]) / 2 <= b[2] + 0.05 and b[1] - 0.05 <= (c[1] + c[3]) / 2 <= b[3] + 0.05
+                   for b in lt) for c in boxes)
+
+
 def _soffit_part(data, lines, s, cells, z):
     if not cells:
         return []
@@ -8109,7 +8157,7 @@ def _soffit_part(data, lines, s, cells, z):
     bt, plank, gap = 0.008, 0.15, 0.005
     fw, fh = 0.035, 0.024                     # ซีลาย C-line 35 × 24 มม.
     rdepth = lift_of(s)
-    sloped = s.get("roof") == "shed" and bool(lines.get("skin"))
+    sloped = (s.get("roof") == "shed" or in_leanto(lines, cells)) and bool(lines.get("skin"))
     if sloped:
         # a lean-to: the soffit goes up against the rafters, along the slope
         def zr(x, y):

@@ -684,3 +684,6 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 
 ### 22 Dec (2) — owner 21 Dec images 488–495
 Upper columns equal to the ground section (bars only lighter, calc note); lean-to stops 10 cm short of a taller wall (`SHED_BUTT`, `_shed_butts`), soffit and wall infill follow; soffit keeps the upper roof's own eave; soffit vents (`SOFFIT_VENT`, kind soffit_vent) in 3D and BOQ without a price. Remaining 20–21 Dec list: history.md 22 Dec.
+
+### 22 Dec (3) — fs 2,000 / RB 1,200 confirmed; lower roofs vs taller walls on every roof type
+`fs_line` in calc notes; `LEANTO_RISE`, `_shed_butts` gap measure, phantom wall clipping (`walls_`/`croofs`) in `_roof_lines_of`; `in_leanto` soffit; mep corridor kind.

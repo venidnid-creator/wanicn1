@@ -41,6 +41,8 @@ ROOM_KINDS = {
 }
 WORDS = (("wet", ("ห้องน้ำ", "ส้วม", "สุขา", "อาบน้ำ", "wc", "toilet", "bath")),
          ("bed", ("ห้องนอน", "นอน", "bed")),
+         # «โถงทางเดิน» is a walkway, not a living room: no air conditioner on a corridor (DPT-374 had 12)
+         ("pass", ("ทางเดิน", "โถงบันได")),
          ("living", ("นั่งเล่น", "รับแขก", "โถง", "living", "ห้องรวม", "พักผ่อน")),
          ("kitchen", ("ครัว", "kitchen", "ซักล้าง")),
          ("work", ("ทำงาน", "สำนักงาน", "office", "ประชุม")),
