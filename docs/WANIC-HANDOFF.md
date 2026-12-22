@@ -692,3 +692,5 @@ Upper columns equal to the ground section (bars only lighter, calc note); lean-t
 
 ### 22 Dec (5) — fs SD40 1,700 (owner); stairs clear of walls (`walls_clear_of_stairs`, gallery `fit_stair`).
 ### 22 Dec (6) — steel tables `core/wanic_steel_tables.py` (section properties, kg/m) and portal-frame handbook tables `core/wanic_portal_tables.py` (not yet in a menu).
+### 22 Dec (7) — stair opening finishes, pipes against walls, fail dialog select-all.
+Screed and floor tiles skip `holes_by_floor` (wanic_tiling); `wanic_mep.wall_spot` / `square_path` / `WALL_HUG` put upper risers and drain stacks against a wall of every storey they pass (not at doors, stair, columns) and run in the ceiling void square; the drain stack starts from the highest branch. Car port column: `settings['carport_col']`, `CP.col`, `CP.COL_SIZES`, `AU.design_carport_column`. Fail dialog: rows `CARPORT_COL`, `ROOF+key` (copied from the trial's settings — roof lines used to fall in the stair row and were lost), `NOTE` (not tickable). Tests: tests/test_wanic_22dec.py (in the workflow list with test_wanic_steel_tables.py).

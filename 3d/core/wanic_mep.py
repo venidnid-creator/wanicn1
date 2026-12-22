@@ -575,6 +575,80 @@ def _sloped(points, z0, slope=SLOPE):
 SUPPLY_TYPES = ("WC1", "WC2", "UR", "LV", "LV2", "SH", "RSH", "BT", "BT2", "SP", "SK1", "SK2")
 
 
+def _seg_dist(px, py, a, b) -> float:
+    ax, ay = a[0], a[1]
+    dx, dy = b[0] - ax, b[1] - ay
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 < 1e-12 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+
+#: a pipe standing up through a storey hugs a wall (owner 22 Dec «ท่อปะปา และท่อน้ำทิ้งให้วางแนวทางเดินใหม่ …
+#: ไม่ขวางทางเดิน และห้องใช้สอย»): its centre this far from the wall's centre line, never farther than
+#: WALL_HUG_MAX from a wall on any storey it passes, clear of the doors, the stair and the columns
+WALL_HUG = 0.14
+WALL_HUG_MAX = 0.26
+
+
+def wall_spot(E, x, y, floors, reach=6.0):
+    """(x, y) nearest (x, y) — by the square path a pipe would take — where a vertical pipe through every
+    storey in ``floors`` stands against a wall of each: not in a doorway, a stair opening or flight, nor
+    on a column. None when there is no such spot within ``reach``."""
+    from core import wanic_building as B
+    s = E["settings"]
+    floors = sorted(set(floors))
+    if not floors:
+        return None
+    walls = {k: [w for w in E["walls"] if w["floor"] == k] for k in floors}
+    doors = [(float(o["op"]["x"]), float(o["op"]["y"]), float(o.get("w") or 0.9) / 2 + 0.15)
+             for o in E["openings"] if o["floor"] in floors and o["type"] != "window"]
+    boxes = []
+    for e in E.get("stairs") or []:
+        try:
+            if e["floor"] + 1 in floors or e["floor"] in floors:
+                boxes.append(B.stair_hole(e["st"], s))
+        except Exception:                             # noqa: BLE001
+            pass
+    half_c = float(E["lib"]["C1"]["b"]) / 2 + 0.07
+    cols = [(c["x"], c["y"]) for c in E["columns"] if c.get("floor", 0) in floors]
+    cands = []
+    for w in walls[floors[0]]:
+        (ax, ay), (bx, by) = w["p0"], w["p1"]
+        L = math.hypot(bx - ax, by - ay)
+        if L < 0.3 or _seg_dist(x, y, w["p0"], w["p1"]) > reach:
+            continue
+        ux, uy = (bx - ax) / L, (by - ay) / L
+        n_ = int(L / 0.10)
+        for i in range(1, n_):
+            t = i * 0.10
+            for sd in (1, -1):
+                px, py = ax + ux * t - uy * WALL_HUG * sd, ay + uy * t + ux * WALL_HUG * sd
+                cands.append((abs(px - x) + abs(py - y), px, py))
+    cands.sort()
+    for _d, px, py in cands:
+        if any(math.hypot(px - dx_, py - dy_) < r_ for dx_, dy_, r_ in doors):
+            continue
+        if any(x0 - 0.05 < px < x1 + 0.05 and y0 - 0.05 < py < y1 + 0.05 for x0, y0, x1, y1 in boxes):
+            continue
+        if any(abs(px - cx) < half_c + 0.05 and abs(py - cy) < half_c + 0.05 for cx, cy in cols):
+            continue
+        ok = True
+        for k in floors:
+            ds = [_seg_dist(px, py, w["p0"], w["p1"]) for w in walls[k]]
+            if not ds or min(ds) > WALL_HUG_MAX or min(ds) < WALL_HUG - 0.03:
+                ok = False
+                break
+        if ok:
+            return (px, py)
+    return None
+
+
+def square_path(a, b, z) -> list:
+    """Legs from a to b at height z along x then y — straight runs, no diagonal across a room."""
+    pts = [(a[0], a[1], z), (b[0], a[1], z), (b[0], b[1], z)]
+    return [(p_, q_) for p_, q_ in zip(pts, pts[1:]) if math.dist(p_, q_) > 1e-3]
+
+
 def supply_routes(risers, box, half_c, d_off, z_sup, gl):
     """The cold-water system: the meter at the front corner with a stub
     waiting for the public main, the service pipe 0.30 m under the ground
@@ -1130,17 +1204,33 @@ def drain_routes(E, fx_pts, tank, box, half_c, d_off):
                 r_, _z = _sloped([xy(nrm, a_, c_) for a_, c_ in path], z_top)
                 legs += r_
             if upper:
-                st = xy(nrm, a_m, c_in)
+                foot_ = xy(nrm, a_m, c_in)               # where the stack meets the main under the floor
+                top_k = max(i[0]["floor"] for i in upper)
+                st = wall_spot(E, foot_[0], foot_[1], range(top_k)) or foot_   # against a wall all the way down
                 zc_low = None
                 for e, x, y, _s in upper:
-                    fa, fc = ac(nrm, x, y)
                     zc = e["floor"] * H - 0.30
                     legs.append(((x, y, e["floor"] * H), (x, y, zc)))
-                    r_, zend = _sloped([xy(nrm, a_, c_) for a_, c_ in
-                                        ((fa, fc), (a_m, fc), (a_m, c_in))], zc)
+                    if st is foot_:
+                        fa, fc = ac(nrm, x, y)
+                        pts_ = [xy(nrm, a_, c_) for a_, c_ in ((fa, fc), (a_m, fc), (a_m, c_in))]
+                    else:                              # in the ceiling void, square, to the stack
+                        pts_ = [(x, y), (st[0], y), st]
+                    pts_ = [p_ for i_, p_ in enumerate(pts_) if i_ == 0 or math.dist(p_, pts_[i_ - 1]) > 1e-3]
+                    r_, zend = _sloped(pts_, zc)
                     legs += r_
-                    zc_low = zend if zc_low is None else min(zc_low, zend)
-                legs.append(((st[0], st[1], zc_low), (st[0], st[1], zm(c_in))))
+                    zc_low = zend if zc_low is None else max(zc_low, zend)   # the stack from the highest branch down
+                if st is foot_:
+                    legs.append(((st[0], st[1], zc_low), (st[0], st[1], zm(c_in))))
+                else:                                  # down the wall, then under the floor into the main
+                    run_ = [st, (foot_[0], st[1]), foot_]
+                    run_ = [p_ for i_, p_ in enumerate(run_) if i_ == 0 or math.dist(p_, run_[i_ - 1]) > 1e-3]
+                    ln_ = sum(math.dist(p_, q_) for p_, q_ in zip(run_, run_[1:]))
+                    zb_ = zm(c_in) + ln_ * SLOPE
+                    legs.append(((st[0], st[1], zc_low), (st[0], st[1], zb_)))
+                    if len(run_) > 1:
+                        r_, _z = _sloped(run_, zb_)
+                        legs += r_
                 if system == "soil":
                     drops.append(st)
     return soil, grey
@@ -1444,6 +1534,7 @@ def install_members(data, E, rooms):
                 py = near[0] + math.copysign(beam_clear, ny)
         return px, py
     risers = []                       # (x, y, z top, label)
+    ceil_legs = []                    # an upper fitting's supply: from its wall riser in the ceiling void below
     fx_pts = []                       # (fixture entry, outlet (x, y), back normal)
     for e in E["fixtures"]:
         fx = e["fx"]
@@ -1457,7 +1548,13 @@ def install_members(data, E, rooms):
         back = (x - n[0] * (dep / 2 - 0.04) + u[0] * 0.15, y - n[1] * (dep / 2 - 0.04) + u[1] * 0.15)
         if fx.get("type") in SUPPLY_TYPES:
             bx_, by_ = off_beams(back[0], back[1], n[0], n[1])
-            risers.append((bx_, by_, z + 0.55, fx.get("type")))
+            up_ = wall_spot(E, bx_, by_, range(e["floor"])) if e["floor"] > 0 else None
+            if up_ is not None:                       # up a wall of the storeys below, then in the ceiling void
+                zc_ = e["floor"] * H - 0.25
+                risers.append((up_[0], up_[1], zc_, fx.get("type")))
+                ceil_legs += square_path(up_, (bx_, by_), zc_) + [((bx_, by_, zc_), (bx_, by_, z + 0.55))]
+            else:
+                risers.append((bx_, by_, z + 0.55, fx.get("type")))
         fx_pts.append((e, (x, y), n))
     for (px, py, k) in room_drains:
         fx_pts.append(({"floor": k, "fx": {"type": "FD"}}, (px, py), None))
@@ -1466,7 +1563,13 @@ def install_members(data, E, rooms):
         if not any(math.hypot(x - r[0], y - r[1]) < 0.6 for r in risers):
             ny = 1.0 if (y - Y0) < (Y1 - y) else -1.0
             px, py = off_beams(x, y + ny * 0.05, 0.0, ny)
-            risers.append((px, py, k * H + 0.55, "room"))
+            up_ = wall_spot(E, px, py, range(k)) if k > 0 else None
+            if up_ is not None:
+                zc_ = k * H - 0.25
+                risers.append((up_[0], up_[1], zc_, "room"))
+                ceil_legs += square_path(up_, (px, py), zc_) + [((px, py, zc_), (px, py, k * H + 0.55))]
+            else:
+                risers.append((px, py, k * H + 0.55, "room"))
     d_off = max(float(s.get("drain_off", 1.5) or 0.0), 0.4)
     half_c = float(E["lib"]["C1"]["b"]) / 2
     # garden taps on the outside walls, front and back, 0.60 m up
@@ -1476,6 +1579,7 @@ def install_members(data, E, rooms):
         taps.append((tx, yy, ny))
         risers.append((tx, yy, 0.60, "tap"))
     supply = supply_routes(risers, (X0, Y0, X1, Y1), half_c, d_off, z_sup, gl)
+    supply["legs"] += ceil_legs
     meter = supply["meter"]
     tbx = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
     chrome = {"color": (0.80, 0.82, 0.85)}

@@ -1070,6 +1070,31 @@ def design_carport_footing(data, res) -> str:
             f"{a:.2f}×{a:.2f}×{t:.2f} ม. ลึก {d:.2f} ม. (แรงดันดินและแรงยกจากลมผ่าน)")
 
 
+def design_carport_column(data, res) -> str:
+    """The car port's box column up the มอก. 107 sizes (CP.COL_SIZES) until it passes (owner 22 Dec «เสริมเหล็ก …
+    หรือ ขยายหน้าตัด … ได้หรือไม่ ถ้าได้ ให้ทำได้เลย» — it said «ต้องแก้เอง» at 114 %); "" when it already does."""
+    from core import wanic_carport as CP
+    if not any(m.group == "carport" and m.name.startswith("เสาโรงจอดรถ") for m in failing(res)):
+        return ""
+    b_ = res["basis"]
+    old = CP.col(data)
+    s = data.setdefault("settings", {})
+    lim = 0.98 * float(b_.get("max_use", 1.0) or 1.0)
+
+    def worst():
+        return max((m.ratio for m in CP.checks(data, b_) if m.name.startswith("เสาโรงจอดรถ")), default=0.0)
+    for size in CP.COL_SIZES:
+        if CP.box_kg(size[0], size[0], size[1]) < CP.box_kg(old[0], old[0], old[1]) - 1e-9:
+            continue                                  # never lighter than it is
+        s["carport_col"] = [size[0], size[1]]
+        if worst() <= lim:
+            break
+    if tuple(CP.col(data)) == tuple(old):
+        return ""
+    return (f"เสาโรงจอดรถ: {CP.col_label(old)} → {CP.col_label(CP.col(data))} "
+            f"(รับน้ำหนักและแรงลมผ่าน · ใช้ {worst() * 100:.0f} %)")
+
+
 def design(data, rounds: int = 8) -> dict:
     """Change ``data`` until every member passes. Returns {"lines": what
     changed (last word per mark), "failing": what still fails, "rounds"}."""
@@ -1119,6 +1144,10 @@ def design(data, rounds: int = 8) -> dict:
         out["res"] = C.analyse(data)
     # ฐานรากโรงจอดรถ (owner, 16 Dec «แก้ไขให้ผ่าน … ออโต้»): wider for the soil, deeper and wider for
     # the wind's lift, until both pass
+    line = design_carport_column(data, out["res"])
+    if line:
+        out["lines"] = [w for w in out["lines"] if not w.startswith("เสาโรงจอดรถ")] + [line]
+        out["res"] = C.analyse(data)
     line = design_carport_footing(data, out["res"])
     if line:
         out["lines"] = [w for w in out["lines"] if not w.startswith("ฐานรากโรงจอดรถ")] + [line]

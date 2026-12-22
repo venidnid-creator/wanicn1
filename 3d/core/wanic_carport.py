@@ -47,6 +47,26 @@ FOOT = (0.80, 0.20, 0.80)    # side, thickness, depth to its underside (the leas
 FOOT_MAX = (2.00, 0.40, 1.50)
 
 
+#: the column sizes «แก้ไขให้ผ่าน» steps through (owner 22 Dec «เสริมเหล็ก … หรือ ขยายหน้าตัด … ให้ถูกต้อง»): box side,
+#: wall (m) — มอก. 107 square tubes, lightest first
+COL_SIZES = ((0.10, 0.0032), (0.10, 0.0040), (0.10, 0.0045), (0.125, 0.0032), (0.15, 0.0045), (0.15, 0.0060))
+
+
+def col(data) -> tuple:
+    """(side, wall) of the car port's box columns: settings['carport_col'] when the auto design (or the user)
+    set it, else COL."""
+    v = ((data or {}).get("settings") or {}).get("carport_col")
+    try:
+        a, t = (float(x) for x in v)
+        return (min(max(a, 0.075), 0.30), min(max(t, 0.0023), 0.012))
+    except (TypeError, ValueError):
+        return COL
+
+
+def col_label(c) -> str:
+    return f"□ {c[0] * 1000:g}×{c[0] * 1000:g}×{c[1] * 1000:g}"
+
+
 def foot(data) -> tuple:
     """(side, thickness, depth) of the car port's footings: settings['carport_foot'] when the auto
     design (or the user) set it (owner, 16 Dec «แก้ไขให้ผ่าน … ออโต้»), else FOOT."""
@@ -134,8 +154,9 @@ def layout(data) -> dict | None:
             "wood": (0.80, 0.60, 0.40) if mini else (0.70, 0.48, 0.30)}
     fascia_h = max(FASCIA_H, float(s.get("fascia_h") or 0.0)) if mini else FASCIA_H
     # rows of columns across the width: two for one car, then one more every ≤ 3.00 m (the purlins' span)
-    n_bay = 1 if W <= 4.0 else int(math.ceil((W - COL[0]) / BAY - 1e-9))
-    a, b = x0 + COL[0] / 2, x0 + W - COL[0] / 2
+    c_ = col(data)
+    n_bay = 1 if W <= 4.0 else int(math.ceil((W - c_[0]) / BAY - 1e-9))
+    a, b = x0 + c_[0] / 2, x0 + W - c_[0] / 2
     xs = [a + (b - a) * i / n_bay for i in range(n_bay + 1)]
     ys = [y0 + SET_IN, y0 + D - SET_IN]
     # the top of the beams at the back column row: the clear height under them + the beam
@@ -157,7 +178,9 @@ def layout(data) -> dict | None:
             "beam_lbl": "H 150×75×5×7" if style == "gable" else "▭ 150×50×3.2",
             "beam_b": BEAM_GABLE[1] if style == "gable" else BEAM[1],
             "beam_kg": BEAM_GABLE[2] if style == "gable" else box_kg(BEAM[0], BEAM[1], BEAM[2]),
-            "frame_text": FRAME_TEXT_GABLE if style == "gable" else FRAME_TEXT}
+            "col": c_, "col_lbl": col_label(c_),
+            "frame_text": (FRAME_TEXT_GABLE if style == "gable" else FRAME_TEXT).replace(
+                "100×100×3.2", col_label(c_)[2:])}
 
 
 def profile(L) -> list:
@@ -179,7 +202,7 @@ def quantities(data) -> dict | None:
     beam_len = (D + 2 * OVER - 0.10) / cosp * len(xs)
     n_pur = int(math.ceil((D + 2 * OVER - 0.10) / PURLIN_SP)) + 1
     pur_len = n_pur * (W + 2 * OVER - 0.04)
-    kg = (col_h * box_kg(COL[0], COL[0], COL[1]) + beam_len * L["beam_kg"]
+    kg = (col_h * box_kg(L["col"][0], L["col"][0], L["col"][1]) + beam_len * L["beam_kg"]
           + pur_len * PURLIN_KG)
     sheet = (W + 2 * OVER) * (D + 2 * OVER) / cosp
     fascia = 2 * (W + 2 * OVER) + 2 * (D + 2 * OVER) / cosp
@@ -364,11 +387,12 @@ def members(data) -> list:
     put(fb, "พื้นคอนกรีตและฐานราก", "IfcSlab", "พื้น คสล. หนา 0.10 ม. ฐานรากเสา 0.80×0.80×0.20 ม. กันล้อ")
     # the steel frame: columns, sloped beams, purlins
     sb = B._Boxes((x0, y0), (1.0, 0.0), gz)
-    c2 = COL[0] / 2
+    c2 = L["col"][0] / 2
+    pl = max(0.10, c2 + 0.05)                             # the base plate, 5 cm past the column
     for x in xs:
         for y in ys:
             dx, dy = x - x0, y - y0
-            sb.box(dx - 0.10, dx + 0.10, dy - 0.10, dy + 0.10, SLAB_T, SLAB_T + 0.01, steel)   # base plate
+            sb.box(dx - pl, dx + pl, dy - pl, dy + pl, SLAB_T, SLAB_T + 0.01, steel)   # base plate
             sb.box(dx - c2, dx + c2, dy - c2, dy + c2, SLAB_T, top(y) - BEAM[0], steel)
     bm = B._Boxes((x0, y0), (0.0, 1.0), gz)               # s along the depth, d = −x from x0
     a0, a1 = -OVER + 0.05, D + OVER - 0.05
@@ -385,7 +409,7 @@ def members(data) -> list:
         z = top(y0 + a)
         bm.prism([(a - 0.0225, z), (a + 0.0225, z), (a + 0.0225, z + PURLIN_H), (a - 0.0225, z + PURLIN_H)],
                  -(W + OVER) + 0.02, OVER - 0.02, steel)
-    put(sb, "เสาเหล็กกล่อง", "IfcColumn", "เสาเหล็กกล่อง 100×100×3.2 มม. บนเพลทฐานเสา")
+    put(sb, "เสาเหล็กกล่อง", "IfcColumn", f"เสาเหล็กกล่อง {L['col_lbl'][2:]} มม. บนเพลทฐานเสา")
     put(bm, "คานและแปเหล็ก", "IfcBeam", f"คานเหล็ก {L['beam_lbl']} มม. แป C 75×45×15×2.3 มม.")
     # the roof sheet on the purlins, in the house's roof colour
     rf = B._Boxes((x0, y0), (0.0, 1.0), gz)
@@ -513,7 +537,8 @@ def checks(data, b_) -> list:
              ll=f"{b_['ll_roof'] * cosp * trib:,.1f} กก./ม. · " + LLT)
     bay_w = trib
     # columns: the beam's reaction, and the wind on the back screen and the fascia as a sway moment
-    sc = C.section(COL_LBL)
+    COL_LBL_ = L["col_lbl"]
+    sc = C.section(COL_LBL_)
     P = wb * (span_b + 2 * cant) / 2
     h = L["beam_top"](ys[0]) - BEAM[0] - SLAB_T
     n_col = len(xs) * len(ys)
@@ -526,7 +551,7 @@ def checks(data, b_) -> list:
     fb, Fb = M * 100 / (sc["S"] * 1e6), 0.6 * fy
     # กฎกระทรวง 2566 ข้อ 6: D + 0.75L + 0.75W at the plain allowable (fa counts the roof's L as D: safe)
     ratio = max(fa / Fa, fa / Fa + 0.75 * fb / Fb)
-    out.append(Mb("carport", f"เสาโรงจอดรถ {COL_LBL} สูง {h:.2f} ม.",
+    out.append(Mb("carport", f"เสาโรงจอดรถ {COL_LBL_} สูง {h:.2f} ม.",
                   f"P = {P:,.0f} กก. · M ลม = {M:,.0f} กก.-ม. · KL/r = {klr:.0f} (K = {K_COL:g})",
                   f"Fa = {Fa:,.0f} · Fb = {Fb:,.0f} กก./ตร.ซม. — D + 0.75L + 0.75W: fa/Fa + 0.75·fb/Fb ≤ 1.0",
                   ratio, f"fa = {fa:,.1f} · fb = {fb:,.1f} กก./ตร.ซม. · โคนเสายึดแผ่นเหล็ก + พุก 4 ตัว",

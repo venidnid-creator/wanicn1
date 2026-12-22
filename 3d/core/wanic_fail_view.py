@@ -26,6 +26,9 @@ AUTO_KEY = "wanic/fail_dialog_auto"
 KIND_TH = {"footing": "ฐานราก", "stump": "ตอม่อ", "column": "เสา", "beam": "คาน", "slab": "พื้น"}
 STAIRS = "__stairs__"
 CARPORT = "ฐานรากโรงจอดรถ"
+CARPORT_COL = "เสาโรงจอดรถ"
+NOTE = "__note__"
+ROOF = "หลังคา:"
 
 
 def auto_enabled() -> bool:
@@ -68,15 +71,21 @@ def proposals(data) -> tuple:
         mark = m.name.split()[0]
         if mark not in worst or m.ratio > worst[mark].ratio:
             worst[mark] = m
+    from core import wanic_advice as AD
     before, after = B.library_of(data), B.library_of(trial)
     rows = []
     for line in lines:
         mark = line.split(" ", 1)[0]
-        if line.startswith(CARPORT):                  # the car port's footing (settings, not a mark)
-            m = next((m_ for m_ in failing(res) if m_.name.startswith(CARPORT)), None)
-            rows.append({"key": CARPORT, "kind": "โรงจอดรถ", "change": line.split(": ", 1)[-1],
-                         "why": m.plain_text() if m else "", "ratio": m.ratio if m else 1.0,
-                         "failing": m is not None})
+        for key_ in (CARPORT, CARPORT_COL):             # the car port's footing / column (settings, not a mark)
+            if line.startswith(key_):
+                m = next((m_ for m_ in failing(res) if m_.name.startswith(key_)), None)
+                rows.append({"key": key_, "kind": "โรงจอดรถ", "change": line.split(": ", 1)[-1],
+                             "why": m.plain_text() if m else "", "ratio": m.ratio if m else 1.0,
+                             "failing": m is not None})
+                break
+        else:
+            key_ = None
+        if key_:
             continue
         if mark in after:
             m = worst.get(mark)
@@ -84,6 +93,16 @@ def proposals(data) -> tuple:
                          "change": line.split(": ", 1)[-1],
                          "why": m.plain_text() if m else "ข้อกำหนดเหล็กเสริม/สัดส่วน (ปรับให้ครบตามมาตรฐาน)",
                          "ratio": m.ratio if m else 1.0, "failing": m is not None})
+        elif line.split(":", 1)[0].strip() in AD.ROOF_KEYS:   # a roof member (a setting): its own row, applied
+            word = line.split(":", 1)[0].strip()             # (it fell in the stair row and was lost, 22 Dec)
+            m = next((m_ for m_ in failing(res) if m_.group == "roof" and m_.name.startswith(word)), None)
+            rows.append({"key": ROOF + AD.ROOF_KEYS[word], "kind": "โครงหลังคา", "change": line.split(": ", 1)[-1],
+                         "why": m.plain_text() if m else "ปรับให้ประหยัด (ยังผ่าน)", "ratio": m.ratio if m else 0.5,
+                         "failing": m is not None})
+        elif not line.startswith("บันได"):            # a word for no mark (footings too close, the sway …): told,
+            rows.append({"key": NOTE, "kind": "หมายเหตุ", "change": line,   # not mistaken for the stair (22 Dec)
+                         "why": "ข้อสังเกตจากการออกแบบอัตโนมัติ (ไม่มีชิ้นส่วนให้ปรับ)", "ratio": 0.0,
+                         "failing": False, "note": True})
         else:                                         # a stair line
             if not any(r["key"] == STAIRS for r in rows):
                 rows.append({"key": STAIRS, "kind": "บันได", "change": line, "why": "ขนาดขั้น/ท้องบันได/เหล็ก",
@@ -129,10 +148,21 @@ def apply_chosen(data, trial, keys) -> int:
             if mk not in lib and any(sp.get("kind") == kinds[r] for r in roles):
                 lib[mk] = copy.deepcopy(sp)
     for k in keys:
-        if k == CARPORT:
-            fc = (trial.get("settings") or {}).get("carport_foot")
+        if k == NOTE:
+            continue
+        if str(k).startswith(ROOF):                   # a roof member's section (and single/double) from the trial
+            sk = str(k)[len(ROOF):]
+            ts = trial.get("settings") or {}
+            for kk in (sk, f"dbl_{sk}"):
+                if kk in ts:
+                    data.setdefault("settings", {})[kk] = copy.deepcopy(ts[kk])
+            n += 1
+            continue
+        if k in (CARPORT, CARPORT_COL):
+            sk = "carport_foot" if k == CARPORT else "carport_col"
+            fc = (trial.get("settings") or {}).get(sk)
             if fc:
-                data.setdefault("settings", {})["carport_foot"] = list(fc)
+                data.setdefault("settings", {})[sk] = list(fc)
                 n += 1
         elif k == STAIRS:
             for f, tf in zip(data.get("floors") or [], trial.get("floors") or []):
@@ -156,7 +186,7 @@ class FailDialog(QDialog):
         self.rows = rows
         lay = QVBoxLayout(self)
         bad = failing(res_all)
-        head = QLabel(f"<b>ผลคำนวณ: ไม่ผ่าน {len(bad)} รายการ</b> — โปรแกรมหาวิธีแก้ให้แล้ว {len(rows)} เบอร์ "
+        head = QLabel(f"<b>ผลคำนวณ: ไม่ผ่าน {len(bad)} รายการ</b> — โปรแกรมหาวิธีแก้ให้แล้ว {sum(1 for r_ in rows if not r_.get('note'))} เบอร์ "
                       "(เบอร์เดียวกันใช้ทั้งอาคาร จึงแก้ครั้งเดียวได้ทุกต้น/ทุกตัว) · ติ๊กเลือกที่ต้องการ แล้วกด "
                       "«ปรับที่เลือก» — ขนาดและเหล็กจะถูกแก้ โมเดลสร้างใหม่ และคำนวณซ้ำให้เอง (Undo ได้)")
         head.setWordWrap(True)
@@ -177,7 +207,10 @@ class FailDialog(QDialog):
             it.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
             it.setCheckState(Qt.Checked)
             self.table.setItem(r, 0, it)
-            for c, text in ((1, "บันได" if row["key"] == STAIRS else row["key"]), (2, row["kind"]),
+            if row.get("note"):
+                it.setCheckState(Qt.Unchecked)
+                it.setFlags(Qt.ItemIsEnabled)
+            for c, text in ((1, {STAIRS: "บันได", NOTE: "—"}.get(row["key"], str(row["key"]).replace(ROOF, ""))), (2, row["kind"]),
                             (3, row["why"]), (4, row["change"])):
                 cell = QTableWidgetItem(text)
                 cell.setFlags(Qt.ItemIsEnabled)

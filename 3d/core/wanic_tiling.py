@@ -120,6 +120,7 @@ def members(E) -> list:
         return []
     out = []
     H = E["H"]
+    holes = B.holes_by_floor(E)                    # ช่องบันได: no screed, no tiles over the stair well (owner 22 Dec)
     for e in B.room_slabs(E):
         rm, k = e["room"], e["floor"]
         fin = CAT.finish_of(rm, None, s)
@@ -131,39 +132,53 @@ def members(E) -> list:
         where = f"{rname} · {B._floor_name(k)}"
         sc = fin["screed"]
         t_s = SCREED_T.get(sc, 0.0)
+        cut = [h for h in holes.get(k) or [] if h[0] < x1 and h[2] > x0 and h[1] < y1 and h[3] > y0]
+        pieces = [p_ for p_ in (B.rect_minus((x0, y0, x1, y1), cut) if cut else [(x0, y0, x1, y1)])
+                  if p_[2] - p_[0] > 0.02 and p_[3] - p_[1] > 0.02]
+        if not pieces:
+            continue
         if t_s:
             bx = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
-            bx.box(x0, x1, y0, y1, top - TILE_T - t_s + LIFT, top - TILE_T + LIFT, {"color": (0.70, 0.69, 0.66)})
+            for px0, py0, px1, py1 in pieces:
+                bx.box(px0, px1, py0, py1, top - TILE_T - t_s + LIFT, top - TILE_T + LIFT, {"color": (0.70, 0.69, 0.66)})
             g = bx.group(f"ปูนทรายปรับระดับ {t_s * 100:.0f} ซม. · {where}", "structure", "screed",
                          "ปูนทรายปรับระดับ", "IfcCovering")
             if g is not None:
                 g.ext[B.EXT_KEY]["info"] = [["ชนิด", f"ปูนทรายรองพื้น หนา {t_s * 100:.0f} ซม. (สูตร {sc})"],
-                                            ["ห้อง", rname], ["พื้นที่", f"{(x1 - x0) * (y1 - y0):.2f} ตร.ม."]]
+                                            ["ห้อง", rname], ["พื้นที่", f"{sum((q[2] - q[0]) * (q[3] - q[1]) for q in pieces):.2f} ตร.ม."]]
                 out.append((g, "screed"))
         code = fin["floor"]
         rgb = color_of(fin["floor_color"])
         bx = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
-        bx.box(x0, x1, y0, y1, top - TILE_T + LIFT, top + LIFT, {"color": rgb})
+        for px0, py0, px1, py1 in pieces:
+            bx.box(px0, px1, py0, py1, top - TILE_T + LIFT, top + LIFT, {"color": rgb})
         size = CAT.tile_size(code)
-        if size >= 0.1:                                # the joints, from the room's corner
+        if size >= 0.1:                                # the joints, from the room's corner, on each piece
             gr = {"color": _grout(rgb)}
-            for ax, lo, hi, a, b in (("x", x0, x1, y0, y1), ("y", y0, y1, x0, x1)):
-                n = int((hi - lo) / size)
-                for i in range(1, min(n, MAX_JOINTS) + 1):
-                    v = lo + i * size
-                    if v >= hi - 0.02:
-                        break
-                    if ax == "x":
-                        bx.box(v - GROUT_W / 2, v + GROUT_W / 2, a, b, top + LIFT, top + LIFT + 0.0008, gr)
-                    else:
-                        bx.box(a, b, v - GROUT_W / 2, v + GROUT_W / 2, top + LIFT, top + LIFT + 0.0008, gr)
+            for px0, py0, px1, py1 in pieces:
+                for ax, lo, hi, a, b in (("x", px0, px1, py0, py1), ("y", py0, py1, px0, px1)):
+                    org = x0 if ax == "x" else y0
+                    i = max(int((lo - org) / size), 0)
+                    m_ = 0
+                    while m_ < MAX_JOINTS:
+                        i += 1
+                        v = org + i * size
+                        if v >= hi - 0.02:
+                            break
+                        if v <= lo + 0.02:
+                            continue
+                        m_ += 1
+                        if ax == "x":
+                            bx.box(v - GROUT_W / 2, v + GROUT_W / 2, a, b, top + LIFT, top + LIFT + 0.0008, gr)
+                        else:
+                            bx.box(a, b, v - GROUT_W / 2, v + GROUT_W / 2, top + LIFT, top + LIFT + 0.0008, gr)
         from core import wanic_recipes2569 as RC
         rc = RC.find(code) or {}
         g = bx.group(f"{rc.get('name', code)[:60]} สี{fin['floor_color']} · {where}", "structure", "floor_tile",
                      "กระเบื้องพื้น", "IfcCovering")
         if g is not None:
             g.ext[B.EXT_KEY]["info"] = [["ชนิด", rc.get("name", code)], ["สี", fin["floor_color"]],
-                                        ["ห้อง", rname], ["พื้นที่", f"{(x1 - x0) * (y1 - y0):.2f} ตร.ม."],
+                                        ["ห้อง", rname], ["พื้นที่", f"{sum((q[2] - q[0]) * (q[3] - q[1]) for q in pieces):.2f} ตร.ม."],
                                         ["รายการ BOQ", "หมวด 10 งานพื้น"]]
             out.append((g, "floor_tile"))
         # the wall tiles round the room, to their height, round the doors and under the windows
