@@ -10,6 +10,12 @@
 - ก่อน push: `git fetch origin claude/zen-feynman-ptcfng && git rebase origin/claude/zen-feynman-ptcfng`
 - ห้ามเผยแพร่ GitHub Release เอง ยกเว้นผู้ใช้สั่ง (ReadWanicn: workflow_dispatch `release=true`)
 
+## ReadWanicn2027 — แถบเครื่องมือไอคอน 2 แถว ทั้งเอกสารและตารางคำนวณ (22 ธ.ค. 2569, รออนุมัติภาพ — ยังไม่สร้างตัวติดตั้ง)
+- ใหม่ `icons.py`: ไอคอนวาดด้วย QPainter (`icon(name, color)`, `color_icon(kind, color, text)`, `NAMES`) สีตามตัวอักษรของแถบเครื่องมือ — `set_icon_color()` ของ DocEditor/SheetEditor เรียกจาก `MainWindow.apply_theme`
+- DocEditor._ribbon: แถว 1 ไอคอน (ใหม่ เปิด บันทึก PDF | ตัวอย่าง พิมพ์ | ตัด คัดลอก วาง วางข้อความ | เลิกทำ ทำซ้ำ | ค้นหา แทนที่ | ชิด 4 แบบ | B I U S ยก ห้อย ล้างรูปแบบ | ลำดับ สัญลักษณ์ ลด/เพิ่มเยื้อง อ้างอิง | ตาราง รูป ขึ้นหน้าใหม่ วันที่ สัญลักษณ์ เลขไทย); แถว 2 รูปแบบ (STYLES) · ย่อหน้า/หัวข้อ 1–3 (HEADINGS, headingLevel) · แบบอักษร · ขนาด · สีตัวอักษร ▾ · สีพื้นหลัง ▾ (จานสี 16 สี + สีอื่น) · ระยะบรรทัด · ย่อหน้า 2.5 ซม.; ใหม่ apply_style apply_heading shift_indent quote
+- SheetEditor._ribbon: แถวไอคอนแบบเดียวกัน + จุลภาค ร้อยละ Σ fx แทรกแถว/คอลัมน์ ลบแถว ผสาน พอดีข้อความ เรียง เติมลง ล้าง; แถว 2 รูปแบบช่อง (CELL_STYLES: ปกติ ชื่อเรื่อง หัวตาราง ตัวเลข ผลรวม หมายเหตุ) · รูปแบบตัวเลข · แบบอักษร · ขนาด · สีตัวอักษร/สีพื้น ▾ · ทศนิยม · แบบทะเบียน; style keys ใหม่ `family`, `size` (หน้าจอ = size−2, xlsx = size)
+- tests: 68 ผ่าน (เพิ่ม test_two_row_icon_toolbars_like_the_owner_asked)
+
 ## ReadWanicn2027 — หน้าเข้าใช้งานแบบ WANICNSURVEY · ป๊อปอัป ว651 สีตามธีม · หนังสือรับรองผลงานก่อสร้าง (22 ธ.ค. 2569, เผยแพร่แล้ว run 50967133591 → https://github.com/venidnid-creator/wanicn1/releases/tag/readwanicn-v2027.4.15)
 - รวมงาน 2027.4.12–4.14 จาก `claude/youthful-pascal-ctgtr0` (bea504f) เข้าสาขานี้แล้ว (merge a5c6269; ขัดกันใน ui.py/tests/changelog/__init__ — ใช้ของสาขานั้นทั้งหมด เพราะสาขานั้นนำ 4.0–4.11 กลับไปครบแล้ว)
 - LoginDialog: เอาชื่อผู้ใช้/รหัสผ่านเดิม (auth.py) ออก — ใช้กล่องผู้ใช้ `user_box(lic)` แบบ WANICNSURVEY (หมายเลขเครื่อง อีเมล รหัสผ่านจากผู้พัฒนา จำ ลงชื่อใช้งาน) + ป้ายอายุการใช้งาน + ปุ่ม «เข้าใช้งาน»; กรอกอีเมล+รหัสแต่ไม่กดลงชื่อ → ลงชื่อให้ก่อน (ผิด → ไม่เปิด); ปีที่ครบ → check_license/ExpiredDialog ขอรหัสผ่านเหมือนเดิม; `login.user` = อีเมลที่ลงทะเบียน หรือ «ผู้ใช้»

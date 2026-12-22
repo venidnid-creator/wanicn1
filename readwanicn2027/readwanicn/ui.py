@@ -1378,6 +1378,9 @@ class MainWindow(QMainWindow):
                                       f"color:{c['bar_text']};")
         self.model.set_colors(c["canvas"], "#D8E2EC" if name != "ทองเวนิช" else "#E9DDBF", c["border"])
         _pills(self.theme_pills, name)
+        for ed in (getattr(self, "doc_editor", None), getattr(self, "sheet", None)):   # the toolbar icons in the toolbar's text colour
+            if hasattr(ed, "set_icon_color"):
+                ed.set_icon_color(c["bar_text"])
         self.settings.setValue("theme", name)
 
     def set_lang(self, code: str):

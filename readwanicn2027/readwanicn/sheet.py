@@ -418,7 +418,7 @@ def save_xlsx(book: Book, path, styles=None, family=saraban.FONT, widths=None, s
         else:
             cell.value = text
         st = styles.get((r, c), {})
-        cell.font = Font(name=family, size=st.get("size", 16), bold=st.get("bold", False),
+        cell.font = Font(name=st.get("family") or family, size=st.get("size", 16), bold=st.get("bold", False),
                          italic=st.get("italic", False), underline="single" if st.get("underline") else None,
                          color=st["fg"].lstrip("#").upper() if st.get("fg") else None)
         if st.get("bg"):
@@ -550,39 +550,183 @@ class SheetEditor(QWidget):
         b.clicked.connect(fn)
         return b
 
+    #: รูปแบบช่อง (owner, 22 Dec: the same two-row toolbar as the document editor)
+    CELL_STYLES = {
+        "ปกติ": None,
+        "ชื่อเรื่อง": dict(bold=True, size=20, align="center"),
+        "หัวตาราง": dict(bold=True, align="center", bg="#DDEBF7"),
+        "ตัวเลข": dict(fmt="comma", align="right"),
+        "ผลรวม": dict(bold=True, fmt="comma", align="right", bg="#FFF2CC"),
+        "หมายเหตุ": dict(italic=True, size=14, fg="#595959"),
+    }
+    FORMATS = (("ทั่วไป", None), ("ตัวเลข 1,234.56", "comma"), ("ร้อยละ 12.50%", "percent"))
+    PALETTE = ("#000000", "#404040", "#7F7F7F", "#C00000", "#FF0000", "#FFC000", "#FFFF00", "#92D050",
+               "#00B050", "#00B0F0", "#0070C0", "#002060", "#7030A0", "#FFFFFF", "#FFF2CC", "#DDEBF7")
+
+    def _icon_tool(self, name, tip, fn, checkable=False):
+        from PySide6.QtCore import QSize
+        b = QToolButton()
+        b.setObjectName("IconTool")
+        b.setProperty("icon_name", name)
+        b.setToolTip(tip)
+        b.setCheckable(checkable)
+        b.setAutoRaise(True)
+        b.setIconSize(QSize(20, 20))
+        b.setFixedSize(30, 30)
+        b.clicked.connect(fn)
+        self._icon_buttons.append(b)
+        return b
+
+    @staticmethod
+    def _sep():
+        line = QFrame()
+        line.setFrameShape(QFrame.VLine)
+        line.setFixedSize(9, 26)
+        line.setStyleSheet("color: rgba(128,128,128,0.55);")
+        return line
+
+    def _color_button(self, kind):
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QGridLayout, QWidgetAction
+        b = QToolButton()
+        b.setObjectName("IconTool")
+        b.setPopupMode(QToolButton.MenuButtonPopup)
+        b.setAutoRaise(True)
+        b.setIconSize(QSize(20, 20))
+        b.setMinimumSize(42, 30)
+        b.setToolTip("สีตัวอักษร" if kind == "fg" else "สีพื้นช่อง")
+        b.kind = kind
+        b.color = QColor("#C00000" if kind == "fg" else "#FFF2CC")
+        menu = QMenu(b)
+        grid_w = QWidget()
+        grid = QGridLayout(grid_w)
+        grid.setContentsMargins(6, 6, 6, 6)
+        grid.setSpacing(3)
+        for i, hexc in enumerate(self.PALETTE):
+            sw = QToolButton()
+            sw.setFixedSize(22, 22)
+            sw.setToolTip(hexc)
+            sw.setStyleSheet(f"QToolButton {{ background:{hexc}; border:1px solid #888; border-radius:3px; }}"
+                             "QToolButton:hover { border:2px solid #1F6FEB; }")
+            sw.clicked.connect(lambda _=False, c=hexc: (self._use_color(b, QColor(c)), menu.close()))
+            grid.addWidget(sw, i // 8, i % 8)
+        act = QWidgetAction(menu)
+        act.setDefaultWidget(grid_w)
+        menu.addAction(act)
+        menu.addSeparator()
+        menu.addAction("ไม่มีสี" if kind == "bg" else "สีอัตโนมัติ (ดำ)",
+                       lambda: self._style(**{kind: None}))
+        menu.addAction("สีอื่น ๆ…", lambda: self._more_color(b))
+        b.setMenu(menu)
+        b.clicked.connect(lambda: self._use_color(b, b.color))
+        self._color_buttons.append(b)
+        return b
+
+    def _use_color(self, b, c):
+        b.color = c
+        self._paint_color_button(b)
+        self.pick_color(b.kind, c)
+
+    def _more_color(self, b):
+        c = QColorDialog.getColor(b.color, self, "สีตัวอักษร" if b.kind == "fg" else "สีพื้นช่อง")
+        if c.isValid():
+            self._use_color(b, c)
+
+    def _paint_color_button(self, b):
+        from . import icons
+        b.setIcon(icons.color_icon(b.kind, b.color, self._icon_color))
+
+    def set_icon_color(self, color: str):
+        from . import icons
+        self._icon_color = color
+        for b in self._icon_buttons:
+            b.setIcon(icons.icon(b.property("icon_name"), color))
+        for b in self._color_buttons:
+            self._paint_color_button(b)
+
     def _ribbon(self):
+        from PySide6.QtWidgets import QFontComboBox
+
         from .fit import FlowLayout
+        self._icon_buttons, self._color_buttons = [], []
         bar = QFrame()
         bar.setObjectName("ToolRow")
+        bar.setStyleSheet("#ToolRow QToolButton#IconTool { min-width: 0; padding: 2px; border-radius: 4px; }")
         col = QVBoxLayout(bar)
         col.setContentsMargins(6, 4, 6, 4)
-        row = FlowLayout(None, 0, 2, 2)
-        for text, tip, fn in (("📄 ใหม่", "ตารางเปล่า", self.new),
-                              ("📂 เปิด", "เปิดตารางคำนวณ (.xlsx) หรือตารางข้อมูล (.csv)", self.open),
-                              ("💾 บันทึก", "บันทึกเป็นตารางคำนวณ (.xlsx)", self.save),
-                              ("💾 บันทึกเป็น…", "บันทึกเป็นไฟล์ใหม่ (.xlsx หรือ .csv)", lambda: self.save(True)),
-                              ("🖨 พิมพ์", "พิมพ์ตารางไปที่เครื่องพิมพ์ (Ctrl+P) ดูตัวอย่างก่อนพิมพ์ได้",
-                               self.print_sheet)):
-            row.addWidget(self._tool(text, tip, fn))
-        row.addSpacing(12)
-        self.reg = QComboBox()
-        self.reg.addItem("— แบบทะเบียนงานสารบรรณ —")
-        for name in saraban.REGISTERS:
-            self.reg.addItem(name)
-        self.reg.setToolTip("เริ่มตารางจากแบบทะเบียน/บัญชีตามระเบียบงานสารบรรณ")
-        self.reg.activated.connect(self._register)
-        row.addWidget(self.reg)
-        row.addStretch(1)
+        col.setSpacing(2)
+        row = FlowLayout(None, 0, 1, 2)
+        groups = (
+            (("new", "ตารางใหม่", self.new),
+             ("open", "เปิดตารางคำนวณ (.xlsx) หรือตารางข้อมูล (.csv)", self.open),
+             ("save", "บันทึกเป็นตารางคำนวณ (.xlsx) (Ctrl+S)", self.save)),
+            (("preview", "ดูตัวอย่างก่อนพิมพ์", self.print_sheet),
+             ("print", "พิมพ์ (Ctrl+P)", self.print_sheet)),
+            (("cut", "ตัด (Ctrl+X)", self.cut), ("copy", "คัดลอก (Ctrl+C)", self.copy),
+             ("paste", "วาง (Ctrl+V) — วางจาก Excel ได้ สูตรเลื่อนอ้างอิงตามตำแหน่ง", self.paste),
+             ("paste_text", "วางเฉพาะค่าที่คำนวณแล้ว (Ctrl+Shift+V)", lambda: self.paste(values=True))),
+            (("undo", "เลิกทำ (Ctrl+Z)", self.undo), ("redo", "ทำซ้ำ (Ctrl+Y)", self.redo)),
+            (("find", "ค้นหา (Ctrl+F)", self.find_replace), ("replace", "ค้นหาและแทนที่ (Ctrl+H)", self.find_replace)),
+            (("align_l", "ชิดซ้าย", lambda: self._style(align="left")),
+             ("align_c", "กึ่งกลาง", lambda: self._style(align="center")),
+             ("align_r", "ชิดขวา", lambda: self._style(align="right"))),
+        )
+        for g in groups:
+            for name, tip, fn in g:
+                row.addWidget(self._icon_tool(name, tip, fn))
+            row.addWidget(self._sep())
+        for name, tip, key in (("bold", "ตัวหนา", "bold"), ("italic", "ตัวเอียง", "italic"),
+                               ("underline", "ขีดเส้นใต้", "underline")):
+            row.addWidget(self._icon_tool(name, tip, lambda on, k=key: self._style(**{k: on}), True))
+        row.addWidget(self._icon_tool("clear", "ล้างรูปแบบช่องที่เลือก", self.clear_format))
+        row.addWidget(self._sep())
+        for name, tip, fn in (("comma", "รูปแบบตัวเลขมีจุลภาค 1,234.56", lambda: self._style(fmt="comma")),
+                              ("percent", "รูปแบบร้อยละ", lambda: self._style(fmt="percent")),
+                              ("sum", "ผลรวมอัตโนมัติใต้ช่วงที่เลือก", self.auto_sum),
+                              ("fx", "แทรกฟังก์ชัน", self.insert_func)):
+            row.addWidget(self._icon_tool(name, tip, fn))
+        row.addWidget(self._sep())
+        for name, tip, fn in (("row", "แทรกแถวเหนือแถวที่เลือก", lambda: self.insert(rows=True)),
+                              ("column", "แทรกคอลัมน์ทางซ้าย", lambda: self.insert(rows=False)),
+                              ("del_row", "ลบแถวที่เลือก", lambda: self.remove(rows=True)),
+                              ("merge", "ผสานช่องที่เลือก / ยกเลิกการผสาน", self.merge),
+                              ("autofit", "ปรับความกว้างคอลัมน์ให้พอดีข้อความ", self.autofit)):
+            row.addWidget(self._icon_tool(name, tip, fn))
+        row.addWidget(self._sep())
+        for name, tip, fn in (("sort_az", "เรียงจากน้อยไปมาก ตามคอลัมน์ที่เลือก", lambda: self.sort(True)),
+                              ("sort_za", "เรียงจากมากไปน้อย ตามคอลัมน์ที่เลือก", lambda: self.sort(False)),
+                              ("fill_down", "เติมลง: คัดลอกช่องบนสุดลงทุกช่องที่เลือก (Ctrl+D)",
+                               lambda: self.fill(down=True)),
+                              ("erase", "ล้างข้อมูลในช่องที่เลือก", self.clear_cells)):
+            row.addWidget(self._icon_tool(name, tip, fn))
         col.addLayout(row)
-        row = FlowLayout(None, 0, 2, 2)
-        b = self._tool("ห", "ตัวหนา", lambda on: self._style(bold=on), True)
-        b.setStyleSheet("font-weight:bold;")
-        row.addWidget(b)
-        i = self._tool("อ", "ตัวเอียง", lambda on: self._style(italic=on), True)
-        i.setStyleSheet("font-style:italic;")
-        row.addWidget(i)
-        for text, tip, al in (("⯇", "ชิดซ้าย", "left"), ("☰", "กึ่งกลาง", "center"), ("⯈", "ชิดขวา", "right")):
-            row.addWidget(self._tool(text, tip, lambda _=False, a=al: self._style(align=a)))
+        row = FlowLayout(None, 0, 4, 2)
+        self.style_box = QComboBox()
+        self.style_box.addItems(list(self.CELL_STYLES))
+        self.style_box.setToolTip("รูปแบบช่อง")
+        self.style_box.setMinimumWidth(120)
+        self.style_box.activated.connect(lambda i: self.apply_style(self.style_box.itemText(i)))
+        self.format_box = QComboBox()
+        for label, _f in self.FORMATS:
+            self.format_box.addItem(label)
+        self.format_box.setToolTip("รูปแบบตัวเลข")
+        self.format_box.setMinimumWidth(140)
+        self.format_box.activated.connect(lambda i: self._style(fmt=self.FORMATS[i][1]))
+        self.font_box = QFontComboBox()
+        self.font_box.setCurrentFont(QFont(self.family))
+        self.font_box.setToolTip("แบบอักษร")
+        self.font_box.setMaximumWidth(210)
+        self.font_box.activated.connect(lambda _i: self._style(family=self.font_box.currentFont().family()))
+        self.size_box = QSpinBox()
+        self.size_box.setRange(6, 72)
+        self.size_box.setValue(16)
+        self.size_box.setPrefix("ขนาด ")
+        self.size_box.setToolTip("ขนาดตัวอักษร (พอยต์ ในไฟล์ตารางคำนวณ)")
+        self.size_box.editingFinished.connect(lambda: self._style(size=self.size_box.value()))
+        for w in (self.style_box, self.format_box, self.font_box, self.size_box):
+            row.addWidget(w)
+        row.addWidget(self._color_button("fg"))
+        row.addWidget(self._color_button("bg"))
         row.addWidget(QLabel(" ทศนิยม"))
         self.dec = QSpinBox()
         self.dec.setRange(-1, 6)
@@ -590,40 +734,25 @@ class SheetEditor(QWidget):
         self.dec.setSpecialValueText("อัตโนมัติ")
         self.dec.valueChanged.connect(self._decimals)
         row.addWidget(self.dec)
-        row.addSpacing(12)
-        row.addWidget(self._tool("Σ ผลรวม", "ผลรวมอัตโนมัติใต้ช่วงที่เลือก", self.auto_sum))
-        row.addWidget(self._tool("ƒ ฟังก์ชัน", "แทรกฟังก์ชัน", self.insert_func))
-        row.addWidget(self._tool("＋ แถว", "แทรกแถวเหนือแถวที่เลือก", lambda: self.insert(rows=True)))
-        row.addWidget(self._tool("＋ คอลัมน์", "แทรกคอลัมน์ทางซ้าย", lambda: self.insert(rows=False)))
-        row.addWidget(self._tool("－ แถว", "ลบแถวที่เลือก", lambda: self.remove(rows=True)))
-        row.addWidget(self._tool("－ คอลัมน์", "ลบคอลัมน์ที่เลือก", lambda: self.remove(rows=False)))
-        row.addWidget(self._tool("⌫ ล้าง", "ล้างข้อมูลในช่องที่เลือก", self.clear_cells))
-        row.addStretch(1)
+        row.addSpacing(8)
+        self.reg = QComboBox()
+        self.reg.addItem("— แบบทะเบียนงานสารบรรณ —")
+        for name in saraban.REGISTERS:
+            self.reg.addItem(name)
+        self.reg.setToolTip("เริ่มตารางจากแบบทะเบียน/บัญชีตามระเบียบงานสารบรรณ")
+        self.reg.activated.connect(self._register)
+        row.addWidget(self.reg)
         col.addLayout(row)
-        row = FlowLayout(None, 0, 2, 2)
-        for text, tip, fn in (("↶ เลิกทำ", "เลิกทำ (Ctrl+Z)", self.undo), ("↷ ทำซ้ำ", "ทำซ้ำ (Ctrl+Y)", self.redo),
-                              ("✂ ตัด", "ตัด (Ctrl+X)", self.cut), ("📋 คัดลอก", "คัดลอก (Ctrl+C)", self.copy),
-                              ("📥 วาง", "วาง (Ctrl+V) — วางจาก Excel ได้ สูตรเลื่อนอ้างอิงตามตำแหน่ง", self.paste),
-                              ("📄 วางเฉพาะค่า", "วางเฉพาะค่าที่คำนวณแล้ว (Ctrl+Shift+V)", lambda: self.paste(values=True)),
-                              ("⬇ เติมลง", "คัดลอกช่องบนสุดลงทุกช่องที่เลือก (Ctrl+D)", lambda: self.fill(down=True)),
-                              ("➡ เติมขวา", "คัดลอกช่องซ้ายสุดไปทางขวา (Ctrl+R)", lambda: self.fill(down=False)),
-                              ("A→Z", "เรียงจากน้อยไปมาก ตามคอลัมน์ที่เลือก", lambda: self.sort(True)),
-                              ("Z→A", "เรียงจากมากไปน้อย ตามคอลัมน์ที่เลือก", lambda: self.sort(False)),
-                              ("🔎 ค้นหา/แทนที่", "ค้นหาและแทนที่ (Ctrl+F / Ctrl+H)", self.find_replace)):
-            row.addWidget(self._tool(text, tip, fn))
-        u = self._tool("ข", "ขีดเส้นใต้", lambda on: self._style(underline=on), True)
-        u.setStyleSheet("text-decoration:underline;")
-        row.addWidget(u)
-        for text, tip, fn in (("🎨 สีตัวอักษร", "สีตัวอักษร", lambda: self.pick_color("fg")),
-                              ("🪣 สีพื้น", "สีพื้นช่อง", lambda: self.pick_color("bg")),
-                              (",", "รูปแบบตัวเลขมีจุลภาค 1,234.56", lambda: self._style(fmt="comma")),
-                              ("%", "รูปแบบร้อยละ", lambda: self._style(fmt="percent")),
-                              ("⊞ ผสานเซลล์", "ผสานช่องที่เลือก / ยกเลิกการผสาน", self.merge),
-                              ("↔ พอดีข้อความ", "ปรับความกว้างคอลัมน์ให้พอดีข้อความ", self.autofit)):
-            row.addWidget(self._tool(text, tip, fn))
-        row.addStretch(1)
-        col.addLayout(row)
+        self.set_icon_color(self.palette().color(self.foregroundRole()).name())
         return bar
+
+    def apply_style(self, name: str):
+        """รูปแบบช่อง: ปกติ clears the look of the chosen cells; the others set theirs."""
+        st = self.CELL_STYLES.get(name)
+        if st is None:
+            self.clear_format()
+            return
+        self._style(**st)
 
     # -- display
     def refresh(self):
@@ -669,8 +798,8 @@ class SheetEditor(QWidget):
             self.grid.setItem(r, c, it)
         it.setText(text)
         st = self.styles.get((r, c), {})
-        f = QFont(self.family)
-        f.setPointSize(14)
+        f = QFont(st.get("family") or self.family)
+        f.setPointSize(max(6, int(st.get("size", 16)) - 2))      # 16 pt in the file shows as 14 on the screen
         f.setBold(st.get("bold", False))
         f.setItalic(st.get("italic", False))
         f.setUnderline(st.get("underline", False))

@@ -392,7 +392,13 @@ class DocEditor(QWidget):
         self._menus()
         self._load_garuda()
 
-    # -- ribbon
+    # -- ribbon (owner, 22 Dec «ผมต้องให้ปรับชุดเดิมเป็นแบบนี้»: row 1 small icons, row 2 the boxes
+    #    รูปแบบ · ย่อหน้า · แบบอักษร · ขนาด · สีตัวอักษร · สีพื้นหลัง)
+    STYLES = ("ปกติ", "ชื่อเรื่อง", "หัวข้อ", "ข้อความเน้น", "ข้อความอ้างอิง", "ข้อความเล็ก")
+    HEADINGS = ("ย่อหน้าปกติ", "หัวข้อ 1", "หัวข้อ 2", "หัวข้อ 3")
+    PALETTE = ("#000000", "#404040", "#7F7F7F", "#C00000", "#FF0000", "#FFC000", "#FFFF00", "#92D050",
+               "#00B050", "#00B0F0", "#0070C0", "#002060", "#7030A0", "#FFFFFF", "#FFF2CC", "#DDEBF7")
+
     def _tool(self, text, tip, fn, checkable=False):
         b = QToolButton()
         b.setText(text)
@@ -402,76 +408,238 @@ class DocEditor(QWidget):
         b.clicked.connect(fn)
         return b
 
+    def _icon_tool(self, name, tip, fn, checkable=False):
+        from PySide6.QtCore import QSize
+        b = QToolButton()
+        b.setObjectName("IconTool")
+        b.setProperty("icon_name", name)
+        b.setToolTip(tip)
+        b.setCheckable(checkable)
+        b.setAutoRaise(True)
+        b.setIconSize(QSize(20, 20))
+        b.setFixedSize(30, 30)
+        b.clicked.connect(fn)
+        self._icon_buttons.append(b)
+        return b
+
+    @staticmethod
+    def _sep():
+        line = QFrame()
+        line.setFrameShape(QFrame.VLine)
+        line.setFixedSize(9, 26)
+        line.setStyleSheet("color: rgba(128,128,128,0.55);")
+        return line
+
+    def _color_button(self, kind):
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QGridLayout, QMenu, QWidgetAction
+        b = QToolButton()
+        b.setObjectName("IconTool")
+        b.setPopupMode(QToolButton.MenuButtonPopup)
+        b.setAutoRaise(True)
+        b.setIconSize(QSize(20, 20))
+        b.setMinimumSize(42, 30)
+        b.setToolTip("สีตัวอักษร" if kind == "fg" else "สีพื้นหลัง (เน้นข้อความ)")
+        b.color = QColor("#C00000" if kind == "fg" else "#FFFF00")
+        menu = QMenu(b)
+        grid_w = QWidget()
+        grid = QGridLayout(grid_w)
+        grid.setContentsMargins(6, 6, 6, 6)
+        grid.setSpacing(3)
+        for i, hexc in enumerate(self.PALETTE):
+            sw = QToolButton()
+            sw.setFixedSize(22, 22)
+            sw.setToolTip(hexc)
+            sw.setStyleSheet(f"QToolButton {{ background:{hexc}; border:1px solid #888; border-radius:3px; }}"
+                             "QToolButton:hover { border:2px solid #1F6FEB; }")
+            sw.clicked.connect(lambda _=False, c=hexc: (self._use_color(b, kind, QColor(c)), menu.close()))
+            grid.addWidget(sw, i // 8, i % 8)
+        act = QWidgetAction(menu)
+        act.setDefaultWidget(grid_w)
+        menu.addAction(act)
+        menu.addSeparator()
+        if kind == "bg":
+            menu.addAction("ไม่มีสีพื้นหลัง", lambda: self._use_color(b, kind, QColor(Qt.transparent)))
+        menu.addAction("สีอื่น ๆ…", lambda: self._more_color(b, kind))
+        b.setMenu(menu)
+        b.clicked.connect(lambda: self._use_color(b, kind, b.color))
+        b.kind = kind
+        self._color_buttons.append(b)
+        return b
+
+    def _use_color(self, b, kind, c):
+        if c.alpha() > 0:
+            b.color = c
+            self._paint_color_button(b)
+        if kind == "fg":
+            self._merge(color=c)
+        else:
+            self.highlight(c)
+
+    def _more_color(self, b, kind):
+        c = QColorDialog.getColor(b.color, self, "สีตัวอักษร" if kind == "fg" else "สีพื้นหลัง")
+        if c.isValid():
+            self._use_color(b, kind, c)
+
+    def _paint_color_button(self, b):
+        from . import icons
+        b.setIcon(icons.color_icon(b.kind, b.color, self._icon_color))
+
+    def set_icon_color(self, color: str):
+        """The toolbar icons in the colour of the toolbar's text (called when the theme changes)."""
+        from . import icons
+        self._icon_color = color
+        for b in self._icon_buttons:
+            b.setIcon(icons.icon(b.property("icon_name"), color))
+        for b in self._color_buttons:
+            self._paint_color_button(b)
+
     def _ribbon(self):
         from .fit import FlowLayout
+        self._icon_buttons, self._color_buttons = [], []
         bar = QFrame()
         bar.setObjectName("ToolRow")
+        bar.setStyleSheet("#ToolRow QToolButton#IconTool { min-width: 0; padding: 2px; border-radius: 4px; }")
         col = QVBoxLayout(bar)
         col.setContentsMargins(6, 4, 6, 4)
-        row1 = FlowLayout(None, 0, 2, 2)
-        for text, tip, fn in (("📄 ใหม่", "เอกสารเปล่า", self.new),
-                              ("📂 เปิด", "เปิดไฟล์เอกสาร (.docx) หรือหน้าเว็บ (.html)", self.open),
-                              ("💾 บันทึก", "บันทึกเป็นไฟล์เอกสาร (.docx)", self.save),
-                              ("💾 บันทึกเป็น…", "บันทึกเป็นไฟล์ใหม่", lambda: self.save(as_new=True)),
-                              ("📑 บันทึกเป็น PDF", "บันทึกเป็น PDF ขนาด A4 ตามระยะขอบหนังสือราชการ", self.save_pdf),
-                              ("🖨 พิมพ์", "พิมพ์ไปที่เครื่องพิมพ์ (Ctrl+P) ดูตัวอย่างก่อนพิมพ์ได้", self.print_doc),
-                              ("↶ เลิกทำ", "เลิกทำ (Ctrl+Z)", lambda: self.page.undo()),
-                              ("↷ ทำซ้ำ", "ทำซ้ำ (Ctrl+Y)", lambda: self.page.redo()),
-                              ("✂ ตัด", "ตัด (Ctrl+X)", lambda: self.page.cut()),
-                              ("📋 คัดลอก", "คัดลอก (Ctrl+C)", lambda: self.page.copy()),
-                              ("📥 วาง", "วาง (Ctrl+V) — วางจาก Word ได้ทั้งรูปแบบ ตาราง และรูปภาพ",
-                               lambda: self.page.paste()),
-                              ("📄 วางเฉพาะข้อความ", "วางเฉพาะตัวหนังสือ ใช้แบบอักษรของเอกสาร (Ctrl+Shift+V)",
-                               lambda: self.page.paste_plain()),
-                              ("🔎 ค้นหา/แทนที่", "ค้นหาและแทนที่ข้อความ (Ctrl+F / Ctrl+H)", self.find_replace)):
-            row1.addWidget(self._tool(text, tip, fn))
-        row1.addStretch(1)
+        col.setSpacing(2)
+        row1 = FlowLayout(None, 0, 1, 2)
+        page = lambda: self.page                                                     # noqa: E731
+        groups = (
+            (("new", "เอกสารใหม่ (Ctrl+N)", self.new),
+             ("open", "เปิดไฟล์เอกสาร (.docx) หรือหน้าเว็บ (.html) (Ctrl+O)", self.open),
+             ("save", "บันทึกเป็นไฟล์เอกสาร .docx (Ctrl+S)", self.save),
+             ("pdf", "บันทึกเป็น PDF ขนาด A4 ตามระยะขอบหนังสือราชการ", self.save_pdf)),
+            (("preview", "ดูตัวอย่างก่อนพิมพ์", self.print_doc),
+             ("print", "พิมพ์ (Ctrl+P)", self.print_doc)),
+            (("cut", "ตัด (Ctrl+X)", lambda: page().cut()),
+             ("copy", "คัดลอก (Ctrl+C)", lambda: page().copy()),
+             ("paste", "วาง (Ctrl+V) — วางจาก Word ได้ทั้งรูปแบบ ตาราง และรูปภาพ", lambda: page().paste()),
+             ("paste_text", "วางเฉพาะข้อความ ใช้แบบอักษรของเอกสาร (Ctrl+Shift+V)", lambda: page().paste_plain())),
+            (("undo", "เลิกทำ (Ctrl+Z)", lambda: page().undo()),
+             ("redo", "ทำซ้ำ (Ctrl+Y)", lambda: page().redo())),
+            (("find", "ค้นหา (Ctrl+F)", self.find_replace),
+             ("replace", "ค้นหาและแทนที่ (Ctrl+H)", self.find_replace)),
+            (("align_l", "ชิดซ้าย", lambda: page().setAlignment(Qt.AlignLeft)),
+             ("align_c", "กึ่งกลาง", lambda: page().setAlignment(Qt.AlignHCenter)),
+             ("align_r", "ชิดขวา", lambda: page().setAlignment(Qt.AlignRight)),
+             ("align_j", "เต็มบรรทัด (กระจาย)", lambda: page().setAlignment(Qt.AlignJustify))),
+        )
+        for g in groups:
+            for name, tip, fn in g:
+                row1.addWidget(self._icon_tool(name, tip, fn))
+            row1.addWidget(self._sep())
+        self.bold = self._icon_tool("bold", "ตัวหนา (Ctrl+B)", lambda on: self._merge(bold=on), True)
+        self.italic = self._icon_tool("italic", "ตัวเอียง (Ctrl+I)", lambda on: self._merge(italic=on), True)
+        self.underline = self._icon_tool("underline", "ขีดเส้นใต้ (Ctrl+U)", lambda on: self._merge(underline=on), True)
+        self.strike = self._icon_tool("strike", "ขีดฆ่า", lambda on: self._merge(strike=on), True)
+        for b in (self.bold, self.italic, self.underline, self.strike):
+            row1.addWidget(b)
+        row1.addWidget(self._icon_tool("sup", "ตัวยก", lambda: self._vertical(QTextCharFormat.AlignSuperScript)))
+        row1.addWidget(self._icon_tool("sub", "ตัวห้อย", lambda: self._vertical(QTextCharFormat.AlignSubScript)))
+        row1.addWidget(self._icon_tool("clear", "ล้างรูปแบบ (กลับเป็นตัวอักษรปกติ)", self.clear_format))
+        row1.addWidget(self._sep())
+        for name, tip, fn in (("ol", "รายการแบบตัวเลข", self.numbers), ("ul", "รายการแบบสัญลักษณ์", self.bullets),
+                              ("outdent", "ลดการเยื้อง", lambda: self.shift_indent(-1)),
+                              ("indent", "เพิ่มการเยื้อง", lambda: self.shift_indent(1)),
+                              ("quote", "ข้อความอ้างอิง (ย่อหน้าเยื้องทั้งสองข้าง)", self.quote)):
+            row1.addWidget(self._icon_tool(name, tip, fn))
+        row1.addWidget(self._sep())
+        for name, tip, fn in (("table", "แทรกตาราง", self.insert_table), ("image", "แทรกรูปภาพ", self.insert_image),
+                              ("pagebreak", "ขึ้นหน้าใหม่ (Ctrl+Enter)", self.page_break),
+                              ("date", "แทรกวันที่วันนี้ (ภาษาไทย)", self.insert_date),
+                              ("symbol", "แทรกสัญลักษณ์", self.insert_symbol),
+                              ("thai", "เปลี่ยนตัวเลขในส่วนที่เลือก (หรือทั้งเอกสาร) เป็นเลขไทย", self.to_thai_digits)):
+            row1.addWidget(self._icon_tool(name, tip, fn))
         col.addLayout(row1)
-        row2 = FlowLayout(None, 0, 2, 2)
+        row2 = FlowLayout(None, 0, 4, 2)
+        self.style_box = QComboBox()
+        self.style_box.addItems(self.STYLES)
+        self.style_box.setToolTip("รูปแบบข้อความ")
+        self.style_box.setMinimumWidth(130)
+        self.style_box.activated.connect(lambda i: self.apply_style(self.STYLES[i]))
+        self.format_box = QComboBox()
+        self.format_box.addItems(self.HEADINGS)
+        self.format_box.setToolTip("ย่อหน้า / หัวข้อ")
+        self.format_box.setMinimumWidth(120)
+        self.format_box.activated.connect(lambda i: self.apply_heading(i))
         self.font_box = QFontComboBox()
         self.font_box.setCurrentFont(QFont(self.family))
         self.font_box.currentFontChanged.connect(lambda f: self._merge(family=f.family()))
         self.font_box.setToolTip("แบบอักษร (ค่าเริ่มต้น TH SarabunPSK)")
-        row2.addWidget(self.font_box)
+        self.font_box.setMaximumWidth(210)
         self.size_box = QSpinBox()
         self.size_box.setRange(6, 96)
         self.size_box.setValue(saraban.SIZE_PT)
-        self.size_box.setSuffix(" พอยต์")
+        self.size_box.setPrefix("ขนาด ")
+        self.size_box.setToolTip("ขนาดตัวอักษร (พอยต์)")
         self.size_box.valueChanged.connect(lambda v: self._merge(size=v))
-        row2.addWidget(self.size_box)
-        self.bold = self._tool("ห", "ตัวหนา (Ctrl+B)", lambda on: self._merge(bold=on), True)
-        self.bold.setStyleSheet("font-weight:bold;")
-        self.italic = self._tool("อ", "ตัวเอียง (Ctrl+I)", lambda on: self._merge(italic=on), True)
-        self.italic.setStyleSheet("font-style:italic;")
-        self.underline = self._tool("ข", "ขีดเส้นใต้ (Ctrl+U)", lambda on: self._merge(underline=on), True)
-        self.underline.setStyleSheet("text-decoration:underline;")
-        for b in (self.bold, self.italic, self.underline):
-            row2.addWidget(b)
-        self.strike = self._tool("ข̶", "ขีดฆ่า", lambda on: self._merge(strike=on), True)
-        row2.addWidget(self.strike)
-        row2.addWidget(self._tool("x²", "ตัวยก", lambda: self._vertical(QTextCharFormat.AlignSuperScript)))
-        row2.addWidget(self._tool("x₂", "ตัวห้อย", lambda: self._vertical(QTextCharFormat.AlignSubScript)))
-        row2.addWidget(self._tool("🎨", "สีตัวอักษร", self.color))
-        row2.addWidget(self._tool("🖍", "สีเน้นข้อความ (ไฮไลต์)", self.highlight))
-        for text, tip, al in (("⯇", "ชิดซ้าย", Qt.AlignLeft), ("☰", "กึ่งกลาง", Qt.AlignHCenter),
-                              ("⯈", "ชิดขวา", Qt.AlignRight), ("▤", "เต็มบรรทัด (กระจาย)", Qt.AlignJustify)):
-            row2.addWidget(self._tool(text, tip, lambda _=False, a=al: self.page.setAlignment(a)))
-        row2.addWidget(self._tool("⇥ ย่อหน้า", "เยื้องบรรทัดแรก 2.5 ซม. ตามระเบียบ", self.indent))
-        row2.addWidget(self._tool("• รายการ", "รายการแบบสัญลักษณ์", self.bullets))
-        row2.addWidget(self._tool("1. ลำดับ", "รายการแบบตัวเลข", self.numbers))
+        for w in (self.style_box, self.format_box, self.font_box, self.size_box):
+            row2.addWidget(w)
+        self.fg_button = self._color_button("fg")
+        self.bg_button = self._color_button("bg")
+        row2.addWidget(self.fg_button)
+        row2.addWidget(self.bg_button)
         self.spacing = QComboBox()
         for label, v in (("ระยะบรรทัด 1.0", 100), ("1.15", 115), ("1.5", 150), ("2.0", 200)):
             self.spacing.addItem(label, v)
         self.spacing.setToolTip("ระยะห่างระหว่างบรรทัด")
         self.spacing.activated.connect(lambda i: self.line_spacing(self.spacing.itemData(i)))
         row2.addWidget(self.spacing)
-        row2.addWidget(self._tool("🖼 รูป", "แทรกรูปภาพ", self.insert_image))
-        row2.addWidget(self._tool("▦ ตาราง", "แทรกตาราง", self.insert_table))
-        row2.addWidget(self._tool("๑๒๓ เลขไทย", "เปลี่ยนตัวเลขในส่วนที่เลือก (หรือทั้งเอกสาร) เป็นเลขไทย",
-                                  self.to_thai_digits))
-        row2.addStretch(1)
+        row2.addWidget(self._tool("⇥ ย่อหน้า 2.5 ซม.", "เยื้องบรรทัดแรก 2.5 ซม. ตามระเบียบงานสารบรรณ", self.indent))
         col.addLayout(row2)
+        self.set_icon_color(self.palette().color(self.foregroundRole()).name())
         return bar
+
+    def apply_style(self, name: str):
+        """รูปแบบข้อความ: one click for the looks a letter uses most."""
+        size = {"ชื่อเรื่อง": saraban.SIZE_PT + 4, "หัวข้อ": saraban.SIZE_PT + 2,
+                "ข้อความเล็ก": saraban.SIZE_PT - 2}.get(name, saraban.SIZE_PT)
+        if name == "ปกติ":
+            self.clear_format()
+            return
+        if name == "ข้อความอ้างอิง":
+            self.quote()
+            self._merge(italic=True)
+            return
+        self._merge(size=size, bold=name in ("ชื่อเรื่อง", "หัวข้อ", "ข้อความเน้น"),
+                    color=QColor("#C00000") if name == "ข้อความเน้น" else None)
+        if name == "ชื่อเรื่อง":
+            self.page.setAlignment(Qt.AlignHCenter)
+
+    def apply_heading(self, level: int):
+        """ย่อหน้า / หัวข้อ 1–3: the block's heading level (kept in Word as Heading 1–3)."""
+        cur = self.page.textCursor()
+        bf = cur.blockFormat()
+        bf.setHeadingLevel(level)
+        cur.setBlockFormat(bf)
+        sel = QTextCursor(cur)
+        sel.select(QTextCursor.BlockUnderCursor)
+        fmt = QTextCharFormat()
+        fmt.setFontPointSize({0: saraban.SIZE_PT, 1: saraban.SIZE_PT + 6, 2: saraban.SIZE_PT + 4,
+                              3: saraban.SIZE_PT + 2}[level])
+        fmt.setFontWeight(QFont.Bold if level else QFont.Normal)
+        sel.mergeCharFormat(fmt)
+        self.page.setFocus()
+
+    def shift_indent(self, step: int):
+        """เพิ่ม / ลดการเยื้องทั้งย่อหน้า ครั้งละ 1.25 ซม."""
+        cur = self.page.textCursor()
+        bf = cur.blockFormat()
+        bf.setLeftMargin(max(0.0, bf.leftMargin() + step * 1.25 * PX_PER_CM))
+        cur.setBlockFormat(bf)
+        self.page.setFocus()
+
+    def quote(self):
+        """ข้อความอ้างอิง: the paragraph set in 1.5 cm from both sides (again: back to normal)."""
+        cur = self.page.textCursor()
+        bf = cur.blockFormat()
+        on = bf.leftMargin() > 0 and abs(bf.leftMargin() - bf.rightMargin()) < 1
+        m = 0 if on else 1.5 * PX_PER_CM
+        bf.setLeftMargin(m)
+        bf.setRightMargin(m)
+        cur.setBlockFormat(bf)
+        self.page.setFocus()
 
     # -- forms
     def _forms(self):

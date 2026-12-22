@@ -319,3 +319,70 @@ def test_spreadsheet_works_like_excel(tmp_path):
     ws = load_workbook(out).active
     assert "A1:C1" in [str(m) for m in ws.merged_cells.ranges]
     assert ws["C2"].number_format == "#,##0.00" and ws["C2"].fill.fgColor.rgb.endswith("FFF2CC")
+
+
+def test_two_row_icon_toolbars_like_the_owner_asked(tmp_path):
+    """Owner: «ผมต้องให้ปรับชุดเดิมเป็นแบบนี้ execl ด้วย» — row 1 small icons, row 2 รูปแบบ · ย่อหน้า/ตัวเลข ·
+    แบบอักษร · ขนาด · สีตัวอักษร · สีพื้นหลัง, in the document editor and the spreadsheet alike."""
+    from PySide6.QtGui import QColor, QTextCursor
+    from PySide6.QtWidgets import QApplication
+
+    from readwanicn import icons
+    from readwanicn.docedit import DocEditor
+    from readwanicn.sheet import SheetEditor, save_xlsx
+    from readwanicn.ui import asset
+    QApplication.instance() or QApplication([])
+    for name in icons.NAMES:
+        assert not icons.icon(name, "#123456").isNull()
+    ed = DocEditor(asset)
+    names = {b.property("icon_name") for b in ed._icon_buttons}
+    for need in ("preview", "print", "copy", "paste", "undo", "redo", "find", "replace", "align_j", "bold",
+                 "italic", "underline", "strike", "clear", "ol", "ul", "outdent", "indent", "quote", "table"):
+        assert need in names, need
+    assert ed.style_box.count() == len(DocEditor.STYLES) and ed.format_box.itemText(1) == "หัวข้อ 1"
+    assert ed.size_box.prefix() == "ขนาด " and ed.fg_button.menu() and ed.bg_button.menu()
+    ed.page.setPlainText("หัวข้อทดสอบ\nย่อหน้าที่สอง")
+    cur = ed.page.textCursor()
+    cur.movePosition(QTextCursor.Start)
+    ed.page.setTextCursor(cur)
+    ed.apply_heading(1)
+    assert ed.page.textCursor().blockFormat().headingLevel() == 1
+    ed.shift_indent(1)
+    assert ed.page.textCursor().blockFormat().leftMargin() > 0
+    ed.shift_indent(-1)
+    assert ed.page.textCursor().blockFormat().leftMargin() == 0
+    ed.quote()
+    bf = ed.page.textCursor().blockFormat()
+    assert bf.leftMargin() > 0 and bf.leftMargin() == bf.rightMargin()
+    cur.select(QTextCursor.BlockUnderCursor)
+    ed.page.setTextCursor(cur)
+    ed._use_color(ed.fg_button, "fg", QColor("#0070C0"))
+    assert ed.page.textCursor().charFormat().foreground().color().name() == "#0070c0"
+    ed.set_icon_color("#ffffff")                         # the theme changes: the icons follow
+    sh = SheetEditor(ed.family)
+    snames = {b.property("icon_name") for b in sh._icon_buttons}
+    for need in ("cut", "copy", "paste", "undo", "redo", "find", "bold", "comma", "percent", "sum", "fx",
+                 "row", "column", "merge", "autofit", "sort_az", "sort_za", "fill_down"):
+        assert need in snames, need
+    sh.book.set(0, 0, "รวม")
+    sh.book.set(0, 1, "1234.5")
+    sh.refresh()
+    sh.grid.setCurrentCell(0, 0)
+    sh.grid.selectRow(0)
+    sh.apply_style("ผลรวม")
+    sh.size_box.setValue(18)
+    sh._style(size=18, family=ed.family)
+    st = sh.styles[(0, 1)]
+    assert st["bold"] and st["fmt"] == "comma" and st["bg"] == "#FFF2CC" and st["size"] == 18
+    assert sh.grid.item(0, 1).text() == "1,234.50" and sh.grid.item(0, 1).font().pointSize() == 16
+    sh._use_color(sh._color_buttons[0], QColor("#C00000"))
+    assert sh.styles[(0, 0)]["fg"] == "#c00000"
+    sh.apply_style("ปกติ")
+    assert (0, 0) not in sh.styles
+    path = tmp_path / "t.xlsx"
+    sh.grid.selectRow(0)
+    sh._style(size=18, family="Laksaman")
+    save_xlsx(sh.book, path, sh.styles, ed.family)
+    import openpyxl
+    cell = openpyxl.load_workbook(path).active["B1"]
+    assert cell.font.size == 18 and cell.font.name == "Laksaman"
