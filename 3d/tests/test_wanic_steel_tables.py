@@ -33,3 +33,13 @@ def test_handbook_rounds_up_and_stops_past_its_tables():
         for r in rows:
             assert r[3] in T.TABLE and r[5] in T.TABLE
     assert "เกินตารางคู่มือ" in P.lines(40, 7)[0]
+
+
+def test_thin_table_sizes_are_not_offered_to_the_automatic_design():
+    from core import wanic_building as B, wanic_calc as C
+    offered = {n for n, _f, _p in B.steel_presets()}
+    assert "C 100×50×20×1.6" not in offered and "C 75×45×15×2.3" in offered
+    assert "H 400×200×8×13" in offered or C.aisc_b4("H 400×200×8×13", 2450, 2.04e6)["comp"] == "slender"
+    assert B.steel_lookup("C 100×50×20×1.6") == ("lc", {"H": 100.0, "B": 50.0, "C": 20.0, "t": 1.6})
+    s = C.section("H 400×200×8×13")
+    assert s["table"] and abs(s["S"] - 1190e-6) < 1e-12 and s["kg_m"] == 66.0

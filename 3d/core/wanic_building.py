@@ -1486,12 +1486,34 @@ def pile_points(f, x, y):
             (x - dx, y + dy)][:4]
 
 
+_B4_OK = {}
+
+
+def _b4_ok(label: str, key: str) -> bool:
+    """A size the มอก. tables added (owner 22 Dec) is offered to the automatic design only when no element of it
+    is slender in compression (AISC 360 B4.1, Q = 1) and λ/λr ≤ 0.50: C 100×50×20×1.6 was picked as the lightest purlin and then
+    failed its section check under the design reserve. The sizes offered before the tables stay as they were."""
+    if label in (P.FAMILIES[key].get("base") or ()):
+        return True
+    if label not in _B4_OK:
+        from core import wanic_calc as C
+        try:
+            a = C.aisc_b4(label, 2450.0, 2.04e6)
+        except Exception:                       # noqa: BLE001 - a size the check cannot read is not offered
+            a = {"comp": "slender"}
+        # λ/λr ≤ 0.50 too: the B4.1 check is held to the design reserve like any member (max_use 0.5 → C 75×45×15×2
+        # at 0.53 failed); the sizes offered before the tables are not filtered (as before)
+        _B4_OK[label] = not a or (a.get("comp") != "slender" and float(a.get("lam") or 0.0) <= 0.50)
+    return _B4_OK[label]
+
+
 def steel_presets() -> list[tuple[str, str, dict]]:
-    """Every steel preset as (label, family, params)."""
+    """Every steel preset as (label, family, params) — the sizes whose elements pass AISC 360 B4.1."""
     out = []
     for key in ("lc", "c", "box", "h", "i", "l", "pipe"):
         for label, p in P.FAMILIES[key]["presets"]:
-            out.append((label, key, dict(p)))
+            if _b4_ok(label, key):
+                out.append((label, key, dict(p)))
     # the timber sections (โครงหลังคาไม้)
     for label, p in P.FAMILIES["rect"]["presets"]:
         if label.startswith("ไม้"):
@@ -1524,7 +1546,11 @@ def frame_boq(label: str, steel: str = "โครงหลังคาเหล�
 
 
 def steel_lookup(label: str):
-    for lab, fam, p in steel_presets():
+    for key in ("lc", "c", "box", "h", "i", "l", "pipe"):     # every size, offered to the design or not
+        for lab, p in P.FAMILIES[key]["presets"]:
+            if lab == label:
+                return key, dict(p)
+    for lab, fam, p in steel_presets():                      # the timber sections
         if lab == label:
             return fam, p
     return "lc", dict(P.FAMILIES["lc"]["presets"][0][1])

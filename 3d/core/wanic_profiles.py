@@ -298,6 +298,7 @@ def _table_presets():
     from core import wanic_steel_tables as ST
     for key in ("h", "i", "c", "lc", "l", "box", "pipe"):
         have = {n for n, _ in FAMILIES[key]["presets"]}
+        FAMILIES[key]["base"] = set(have)          # the sizes offered before the tables
         FAMILIES[key]["presets"] += [(n, p) for n, p in ST.presets(key) if n not in have]
 
 
