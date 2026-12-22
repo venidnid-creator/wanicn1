@@ -216,7 +216,7 @@ def test_two_hundred_doors_and_windows_build_and_price():
     its name prints on a sheet (cp874)."""
     from core import wanic_catalog as C, wanic_building as B, wanic_quantities as Q
     for kind, p in (("door", "D"), ("window", "W")):
-        codes = [c for c in C.OPENING_TYPES if c[0] == p and int(c[1:]) >= 101]
+        codes = [c for c in C.OPENING_TYPES if c[0] == p and 101 <= int(c[1:]) <= 300]   # D301– = ประตูทางเข้าหลัก (ข้อ 57)
         assert len(codes) == 200
         fams = {C.OPENING_TYPES[c]["family"] for c in codes}
         assert {"มินิมอล", "นอร์ดิก", "สเปน", "โมเดิร์น", "ลอฟต์", "ญี่ปุ่น-มูจิ"} <= fams
