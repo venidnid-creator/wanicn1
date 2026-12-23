@@ -70,7 +70,7 @@ class SurveyPanel(QWidget):
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs)
         for name, build in (("พิกัด / UTM", self._tab_coords), ("ยีออเดซี", self._tab_geodesy),
-                            ("สมุดสนาม", self._tab_fieldbook), ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level),
+                            ("สมุดสนาม", self._tab_fieldbook), ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level), ("สมุดระดับ", self._tab_level_book),
                             ("สายระดับ ไป–กลับ", self._tab_level_line),
                             ("จุดสำรวจ → รทก.", self._tab_points),
                             ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
@@ -229,11 +229,14 @@ class SurveyPanel(QWidget):
         b2 = QPushButton("ส่งเข้าแท็บวงรอบ")
         b2.clicked.connect(lambda: _safe(self, self.fieldbook_to_traverse))
         row.addWidget(b2)
+        b3 = QPushButton("เริ่มวงรอบใหม่")
+        b3.clicked.connect(lambda: _safe(self, self.fieldbook_restart))
+        row.addWidget(b3)
         v.addLayout(row)
         self.f_out = _out()
         self.f_out.setMinimumHeight(240)
         v.addWidget(self.f_out)
-        self._f_sent = 0
+        self._f_sent, self._f_ahead, self._f_closing = 0, True, 0.0
         self.f_method.currentIndexChanged.connect(self._fieldbook_form)
         self._fieldbook_form()
 
@@ -283,23 +286,41 @@ class SurveyPanel(QWidget):
         self.f_out.setPlainText("\n".join(lines))
         return r["angle"], d["hd"]
 
+    def fieldbook_restart(self):
+        """The next station sent is the first of a new traverse."""
+        self._f_sent = 0
+        self.t_tab.clearContents()
+        self.f_out.setPlainText("ล้างตารางวงรอบแล้ว สถานีถัดไปที่ส่งจะเป็นสถานีแรก")
+
     def fieldbook_to_traverse(self):
-        """The station as the next row of the traverse. Its row holds the leg AHEAD, so a distance measured to
-        the back target is not put there."""
+        """The station as the next row of the traverse, whose rows hold the angle and the leg AHEAD. A distance
+        measured to the back target is the leg of the row before; that of the first station is the leg that closes
+        the loop, so it stays on the last row until the next station moves it down."""
         angle, hd = self.fieldbook()
+        ahead = self.f_to.currentIndex() == 0
+        if self._f_sent and ahead != self._f_ahead:
+            raise ValueError("วงรอบเดียวกันต้องวัดระยะไปทางเดียวกันทุกสถานี (ที่หมายหน้า หรือที่หมายหลัง)")
         if not self._f_sent:
             self.t_tab.clearContents()           # the traverse tab's own example
         r = self._f_sent
         if r >= self.t_tab.rowCount():
             self.t_tab.setRowCount(r + 1)
-        ahead = self.f_to.currentIndex() == 0
         d, rest = divmod(round(angle * 360000.0), 360000)
         mi, cs = divmod(rest, 6000)
         self.t_tab.setItem(r, 0, QTableWidgetItem(f"{d} {mi:02d} {cs / 100:05.2f}"))
-        self.t_tab.setItem(r, 1, QTableWidgetItem(f"{hd:.3f}" if ahead else ""))
+        if ahead:
+            self.t_tab.setItem(r, 1, QTableWidgetItem(f"{hd:.3f}"))
+        else:
+            if r == 0:
+                self._f_closing = hd
+            else:
+                self.t_tab.setItem(r - 1, 1, QTableWidgetItem(f"{hd:.3f}"))
+            self.t_tab.setItem(r, 1, QTableWidgetItem(f"{self._f_closing:.3f}"))
+        self._f_ahead = ahead
         self._f_sent = r + 1
         self.f_out.appendPlainText(f"ส่งเข้าแท็บวงรอบ แถวที่ {r + 1} แล้ว" + (
-            "" if ahead else " (เฉพาะมุม) — ระยะนี้วัดไปที่หมายหลัง ให้กรอกระยะไปที่หมายหน้าในแท็บวงรอบเอง"))
+            "" if ahead else " — ระยะไปที่หมายหลังลงเป็นระยะของแถวก่อนหน้า ส่วนระยะของสถานีแรกเป็นเส้นปิดวงรอบ "
+                             "(แถวสุดท้าย) ต้องส่งครบทุกสถานีตามลำดับก่อนคำนวณ"))
 
     # ---- traverse ------------------------------------------------------------------
     def _tab_traverse(self, w):
@@ -476,6 +497,112 @@ class SurveyPanel(QWidget):
         lines += [f"  {s['name']}: ค่าแก้ {s['corr']:+.4f} → ค่าระดับ {s['rl']:.4f} ม." for s in r["sections"]]
         lines.append(f"ที่มา: {cls['source']}")
         self.v_out.setPlainText("\n".join(lines))
+
+    # ---- three-wire and profile levelling books ------------------------------------------
+    #: the owner's three-wire book (GEODETIC LEVELING, 3 มิ.ย. 65) and ตัวอย่างที่ 3.5 of วิศวกรรมสำรวจ มรภ.อุดรธานี
+    B_WIRES = (("1.134", "1.000", "0.866", "1.314", "1.134", "0.956"), ("1.574", "1.491", "1.406", "1.478", "1.396", "1.314"),
+               ("1.263", "1.156", "1.048", "1.350", "1.234", "1.120"), ("1.853", "1.713", "1.572", "1.932", "1.813", "1.696"),
+               ("1.569", "1.448", "1.329", "1.323", "1.227", "1.131"))
+    B_PROFILE = (("BM6", "2.868", "", ""), ("2+000", "", "2.06", ""), ("2+025", "", "1.63", ""), ("2+050", "", "1.62", ""),
+                 ("2+075", "", "1.41", ""), ("2+100", "", "1.01", ""), ("TP15", "1.977", "", "0.982"),
+                 ("2+125", "", "1.73", ""), ("2+150", "", "1.70", ""), ("2+175", "", "1.67", ""),
+                 ("2+200", "", "1.60", ""), ("2+225", "", "1.31", ""), ("BM7", "", "", "0.540"))
+
+    def _tab_level_book(self, w):
+        v = QVBoxLayout(w)
+        f = QFormLayout()
+        self.b_mode = QComboBox()
+        self.b_mode.addItem("ระดับ 3 สายใย", "wires")
+        self.b_mode.addItem("ระดับตามยาว BS – IFS – FS (ค่าระดับแนวเล็ง HI)", "profile")
+        self.b_start = _num(-1000, 9000, 4, 100.0, suffix=" ม.")
+        self.b_close = _num(-1000, 9000, 4, 100.0, suffix=" ม.")
+        self.b_km = _num(0.001, 1000, 3, 0.225, 0.1, " กม.")
+        self.b_cls = QComboBox()
+        for k_, c in STD.RTSD_LEVEL.items():
+            self.b_cls.addItem(f"{c['name']} · {c['line_mm']:g}√K มม.", k_)
+        self.b_cls.setCurrentIndex(self.b_cls.count() - 1)
+        f.addRow("แบบการจด", self.b_mode)
+        f.addRow("ค่าระดับหมุดเริ่ม", self.b_start)
+        f.addRow("ค่าระดับหมุดปิด (วงรอบ: เท่าหมุดเริ่ม)", self.b_close)
+        f.addRow("ระยะทาง K (3 สายใยคิดให้เอง)", self.b_km)
+        f.addRow("เกณฑ์กรมแผนที่ทหาร", self.b_cls)
+        v.addLayout(f)
+        note = QLabel("ตัวเลขที่แสดงเป็นตัวอย่าง พิมพ์ทับได้")
+        v.addWidget(note)
+        self.b_tab = QTableWidget(0, 0)
+        self.b_tab.setMinimumHeight(330)
+        v.addWidget(self.b_tab)
+        row = QHBoxLayout()
+        for text, fn in (("คำนวณสมุดระดับ", self.level_book), ("เพิ่มแถว", self._level_book_row),
+                         ("ล้างตาราง", self.b_tab.clearContents)):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, fn=fn: _safe(self, fn))
+            row.addWidget(b)
+        v.addLayout(row)
+        self.b_out = _out()
+        self.b_out.setMinimumHeight(260)
+        v.addWidget(self.b_out)
+        self.b_mode.currentIndexChanged.connect(self._level_book_form)
+        self._level_book_form()
+
+    def _level_book_row(self):
+        self.b_tab.setRowCount(self.b_tab.rowCount() + 1)
+
+    def _level_book_form(self, *_):
+        wires = self.b_mode.currentData() == "wires"
+        cols = (["BS บน", "BS กลาง", "BS ล่าง", "FS บน", "FS กลาง", "FS ล่าง"] if wires
+                else ["จุด/สถานี", "BS ไม้หลัง", "IFS", "FS ไม้หน้า"])
+        rows = self.B_WIRES if wires else self.B_PROFILE
+        self.b_tab.clear()
+        self.b_tab.setColumnCount(len(cols))
+        self.b_tab.setRowCount(max(len(rows), 10))
+        self.b_tab.setHorizontalHeaderLabels(cols)
+        self.b_tab.horizontalHeader().setStretchLastSection(True)
+        for r, row in enumerate(rows):
+            for c, t in enumerate(row):
+                self.b_tab.setItem(r, c, QTableWidgetItem(t))
+        self.b_start.setValue(100.0 if wires else 270.273)
+        self.b_close.setValue(100.0 if wires else 273.6)
+        self.b_km.setEnabled(not wires)
+        self.b_out.clear()
+
+    def _level_book_rows(self):
+        """Every row with something in it, blanks kept, so that a half-filled row is refused and not skipped."""
+        t = self.b_tab
+        rows = [[(t.item(r, c).text().strip() if t.item(r, c) else "") for c in range(t.columnCount())]
+                for r in range(t.rowCount())]
+        return [r for r in rows if any(r)]
+
+    def level_book(self):
+        cls = STD.RTSD_LEVEL[self.b_cls.currentData()]
+        rows = self._level_book_rows()
+        if self.b_mode.currentData() == "wires":
+            for i, r in enumerate(rows, 1):
+                if not all(r):
+                    raise ValueError(f"ตั้งกล้องครั้งที่ {i}: กรอกค่าสายใยไม่ครบ 6 ค่า")
+            r = FB.three_wire([[float(t) for t in row] for row in rows], self.b_start.value(), self.b_close.value(),
+                              cls["line_mm"])
+            lines = []
+            for i, s in enumerate(r["setups"], 1):
+                lines.append(f"ตั้งกล้อง {i}: BS {s['bs']:.4f} ({s['bs_dist']:.1f} ม., ต่าง {s['bs_diff_mm']:+.1f} มม.) · "
+                             f"FS {s['fs']:.4f} ({s['fs_dist']:.1f} ม., ต่าง {s['fs_diff_mm']:+.1f} มม.) · "
+                             f"ΔH {s['dh']:+.4f} · ค่าระดับปรับแก้ {s['rl']:.4f} ม.")
+            lines.append(f"ระยะไม้หลัง {r['bs_m']:.1f} ม. · ไม้หน้า {r['fs_m']:.1f} ม. · รวม K = {r['km']:.4f} กม. · "
+                         f"ΣΔH {r['dh']:+.4f} ม.")
+            km, mis, allow, ok = r["km"], r["misclosure_mm"], r["allowance_mm"], r["passes"]
+        else:
+            num = [(r[0], *(float(t) if t else None for t in r[1:])) for r in rows]
+            r = FB.profile(num, self.b_start.value())
+            lines = [f"{s['name']}: ค่าระดับ {s['rl']:.3f} ม." + (f" · HI {s['hi']:.3f}" if s["hi"] is not None else "")
+                     for s in r["rows"]]
+            lines.append(f"ΣBS {r['sum_bs']:.3f} − ΣFS {r['sum_fs']:.3f} = {r['sum_bs'] - r['sum_fs']:+.3f} ม. "
+                         "(ค่าระดับยังไม่ปรับแก้)")
+            km = self.b_km.value()
+            mis, allow = (r["close"] - self.b_close.value()) * 1000.0, cls["line_mm"] * km ** 0.5
+            ok = abs(mis) <= allow + 1e-9
+        lines.append(f"คลาดเคลื่อนบรรจบ {mis:+.1f} มม. · เกณฑ์ {cls['line_mm']:g}√{km:.3f} = ±{allow:.1f} มม. → "
+                     + ("ผ่าน ✓" if ok else "ไม่ผ่าน ✗ ต้องตรวจหรือรังวัดใหม่"))
+        self.b_out.setPlainText("\n".join(lines))
 
     # ---- total-station points onto the datum (ข้อ 64) ---------------------------------
     def _tab_points(self, w):

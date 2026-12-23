@@ -131,3 +131,66 @@ def level_line(start_rl, close_rl, sections, c_section, c_line) -> dict:
     return {"sections": secs, "km": K, "raw_close": raw, "misclosure_mm": mis * 1000.0, "allowance_mm": allow,
             "corr_per_km": -mis / K, "passes": abs(mis) * 1000.0 <= allow + 1e-9,
             "sections_pass": all(s["passes"] for s in secs)}
+
+
+def three_wire(setups, start_rl=0.0, close_rl=None, c_mm=None) -> dict:
+    """A run read on the three wires: each set-up is (BS upper, middle, lower, FS upper, middle, lower) in m.
+    The reading is the mean of the wires and the sight 100 × (upper − lower); the two half intervals of a sight
+    should be equal (``diff`` in mm). The misclosure on ``close_rl`` is shared by the length of the sights."""
+    if not setups:
+        raise ValueError("ต้องมีการตั้งกล้องอย่างน้อย 1 ครั้ง")
+    out = []
+    for i, wires in enumerate(setups, 1):
+        row = {}
+        for key, (u, m, lo) in (("bs", wires[:3]), ("fs", wires[3:])):
+            if not u > m > lo:
+                raise ValueError(f"ตั้งกล้องครั้งที่ {i} {key.upper()}: ต้องเป็น สายใยบน > กลาง > ล่าง — ตรวจค่าอ่าน")
+            row[key] = (u + m + lo) / 3.0
+            row[key + "_dist"] = 100.0 * (u - lo)
+            row[key + "_diff_mm"] = round(((u - m) - (m - lo)) * 1000.0, 6) + 0.0      # no «-0.0»
+        row["dh"] = row["bs"] - row["fs"]
+        out.append(row)
+    db, df = math.fsum(r["bs_dist"] for r in out), math.fsum(r["fs_dist"] for r in out)
+    K = (db + df) / 1000.0
+    dh = math.fsum(r["dh"] for r in out)
+    mis = None if close_rl is None else start_rl + dh - close_rl
+    rl, run_m = start_rl, 0.0
+    for r in out:
+        rl += r["dh"]
+        run_m += r["bs_dist"] + r["fs_dist"]
+        r["rl_raw"] = rl
+        r["rl"] = rl - (mis or 0.0) * run_m / (K * 1000.0)
+    allow = c_mm * math.sqrt(K) if c_mm else None
+    return {"setups": out, "dh": dh, "bs_m": db, "fs_m": df, "km": K, "allowance_mm": allow,
+            "misclosure_mm": None if mis is None else mis * 1000.0,
+            "passes": None if mis is None or allow is None else abs(mis) * 1000.0 <= allow + 1e-9}
+
+
+def profile(rows, start_rl) -> dict:
+    """Profile levelling by the height of instrument: rows of (station, BS, IFS, FS), None where not read.
+    The first row is the bench mark's BS; a turning point has both its FS and the new BS."""
+    if not rows or rows[0][1] is None:
+        raise ValueError("แถวแรกต้องเป็นหมุดเริ่มที่มีค่าไม้หลัง (BS)")
+    out, hi, rl, sb, sf = [], None, float(start_rl), 0.0, 0.0
+    for i, (name, bs, ifs, fs) in enumerate(rows):
+        if ifs is not None and (bs is not None or fs is not None):
+            raise ValueError(f"{name}: จุดที่มี IFS ต้องไม่มี BS หรือ FS ในแถวเดียวกัน")
+        if i:
+            read = ifs if ifs is not None else fs
+            if read is None or hi is None:
+                raise ValueError(f"{name}: ไม่มีค่าไม้หน้า (IFS หรือ FS) หรือยังไม่มีค่าไม้หลังหลังย้ายกล้อง")
+            z = hi - read
+        else:
+            if ifs is not None or fs is not None:
+                raise ValueError("แถวแรกต้องมีเฉพาะค่าไม้หลัง (BS)")
+            z = rl
+        if fs is not None:
+            rl, hi = z, None
+            sf += fs
+        if bs is not None:
+            hi = z + bs
+            sb += bs
+        out.append({"name": name, "rl": z, "hi": hi if bs is not None else None})
+    if rows[-1][3] is None:
+        raise ValueError("แถวสุดท้ายต้องเป็นจุดปิดที่มีค่าไม้หน้า (FS)")
+    return {"rows": out, "sum_bs": sb, "sum_fs": sf, "close": rl}
