@@ -232,8 +232,8 @@ class PriceDialog(QDialog):
         up = self.p.uplift
         red = P.reduction(self.mid.value(), self.offer.value(), sp, up)
         self.down.setText(P.money(red.diff) or "0.00")
-        self.pct_down.setText(f"{red.pct_down:,.2f}")
-        self.pct_left.setText(f"{red.pct_left:,.2f}")
+        self.pct_down.setText(f"{red.pct_shown:,.2f}")
+        self.pct_left.setText(f"{100 - red.pct_shown:,.2f}")
         self.uplift.setText(f"ราคากลางบวกเพิ่มร้อยละ 5 = {self.mid.value() * up:,.2f} บาท (3 จังหวัดชายแดนภาคใต้)"
                             if up > 1 else "")
         notes = []
@@ -634,7 +634,7 @@ class ProcureDialog(QDialog):
         res = P.compute_651(p)
         red = res.red
         s = (f"ราคากลาง <b>{p.mid_price * res.uplift:,.2f}</b> · ราคาเสนอ <b>{p.offer:,.2f}</b> · "
-             f"ลดลง <b>{red.diff:,.2f}</b> · ค่างานลดลง <b>{red.pct_down:,.2f} %</b> · "
+             f"ลดลง <b>{red.diff:,.2f}</b> · ค่างานลดลง <b>{red.pct_shown:,.2f} %</b> · "
              f"ค่างานคงเหลือ <b>{red.pct_left:,.2f} %</b> · Factor F {P.factor_text(p) or f'{res.factor:.4f}'}"
              f" · รวมราคาที่ปรับลด <b>{res.reduced_total:,.2f}</b>")
         if res.warnings:

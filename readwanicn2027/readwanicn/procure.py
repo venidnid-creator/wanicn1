@@ -721,7 +721,9 @@ class Reduction:
     diff: float = 0.0             # (3) = (1) − (2)  «ลดลง»
     pct_down: float = 0.0         # (3) ÷ (1) × 100   «ค่างานลดลง»
     pct_left: float = 100.0       # 100 − ค่างานลดลง   «ค่างานคงเหลือ»
-    ratio: float = 1.0            # (2) ÷ (1)
+    ratio: float = 1.0            # 1 − ร้อยละที่ลด (ปัด 2 ตำแหน่ง) ÷ 100 — ตัวคูณทุกรายการตามตัวอย่าง ว651 (26 ก.ย. 2568)
+    ratio_exact: float = 1.0      # (2) ÷ (1) ไม่ปัด
+    pct_shown: float = 0.0        # «คิดเป็นร้อยละ» ตัดเศษ 2 ตำแหน่ง (ตามตัวอย่าง ว651)
 
 
 def reduction(mid_price: float, offer: float, special: float = 0.0, uplift: float = 1.0) -> Reduction:
@@ -733,9 +735,14 @@ def reduction(mid_price: float, offer: float, special: float = 0.0, uplift: floa
     r.offer_net = r2(offer - special)
     r.diff = r2(r.mid_net - r.offer_net)
     if r.mid_net > 0:
-        r.ratio = r.offer_net / r.mid_net
+        r.ratio_exact = r.offer_net / r.mid_net
         r.pct_down = r.diff * 100.0 / r.mid_net
         r.pct_left = 100.0 - r.pct_down
+        # the examples of ว651 (26 ก.ย. 2568) multiply every line by 1 − «คิดเป็นร้อยละ» as printed, cut to 2 places
+        # (1.5789 → 1.57 → 0.9843 · 9.39 → 0.9061 · 4.20 → 0.958 · 6.46 → 0.9354); the line that takes the rest
+        # makes the sum equal the offer
+        r.pct_shown = round_down(r.pct_down)
+        r.ratio = 1.0 - r.pct_shown / 100.0
     return r
 
 
@@ -782,7 +789,7 @@ def effective_factor(p: Project) -> float:
 def round_down(x: float) -> float:
     """ROUNDDOWN(x, 2) as the spreadsheet does it (by the decimal digits, not the binary float)."""
     from decimal import ROUND_DOWN, Decimal
-    return float(Decimal(repr(x)).quantize(Decimal("0.01"), ROUND_DOWN))
+    return float(Decimal(repr(round(x, 8))).quantize(Decimal("0.01"), ROUND_DOWN))   # 2106401.9999999998 → .00
 
 
 def line_mid(p: "Project", cost: float, f: float) -> float:
@@ -862,7 +869,7 @@ def compute_651(p: Project) -> Result651:
                 if it.mid and not it.equip and abs(r2(row.mid) - it.mid) >= 0.005:
                     off.append((it.no or it.code, r2(row.mid), it.mid))
                 row.mid_up = row.mid * up
-                row.reduced = r2(row.mid_up * red.ratio)
+                row.reduced = round_down(row.mid_up * red.ratio)    # ตัดเศษ 2 ตำแหน่งตามตัวอย่าง ว651
         rows.append(row)
     if p.special and not p.special_items_total:
         it = Item(name="ค่าใช้จ่ายพิเศษตามข้อกำหนด", unit="งาน", qty=1, cost=p.special, special=True,
@@ -883,12 +890,12 @@ def compute_651(p: Project) -> Result651:
             adj = max(cands, key=lambda i: rows[i].reduced)
             rows[adj].adjusted = r2(target - got)
             rows[adj].reduced = r2(rows[adj].reduced + rows[adj].adjusted)
-            if abs(rows[adj].adjusted) > 1.0:
-                warn.append(f"ส่วนต่าง {rows[adj].adjusted:,.2f} บาท มากกว่า 1 บาท — "
+            if abs(rows[adj].adjusted) > max(1.0, 0.0001 * abs(target)):   # ร้อยละ 2 ตำแหน่ง: เศษ ≤ 0.005 % ของวงเงิน
+                warn.append(f"ส่วนต่าง {rows[adj].adjusted:,.2f} บาท มากเกินกว่าเศษของร้อยละ 2 ตำแหน่ง — "
                             "ตรวจราคากลาง/Factor F ให้ตรงกับรายการ")
     for r in rows:
         if not r.item.header and r.item.qty:
-            r.unit_price = r2(r.reduced / r.item.qty)
+            r.unit_price = round_down(r.reduced / r.item.qty)       # ราคาต่อหน่วย ตัดเศษ 2 ตำแหน่ง
     mid_total = sum(r.mid for r in rows)
     groups = []
     build = [r for r in rows if not r.item.header and not r.item.equip and not r.item.special]

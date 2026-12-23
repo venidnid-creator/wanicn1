@@ -133,10 +133,10 @@ def test_651_spreads_the_offer_over_every_line():
     assert res.reduced_total == 24_800_000.0
     assert round(res.red.pct_down, 2) == 1.58
     adj = res.rows[res.adjust_row]
-    assert not adj.item.special and abs(adj.adjusted) < 0.05
+    assert not adj.item.special and abs(adj.adjusted) < 0.0001 * res.reduced_total
     for r in res.rows:
         if not r.item.header and r.item.qty:
-            assert r.unit_price == P.r2(r.reduced / r.item.qty)
+            assert r.unit_price == P.round_down(r.reduced / r.item.qty)     # ว651: ตัดเศษ
     sub = P.subtotals(res.rows, "reduced")
     assert abs(sub[0] + sub[4] + sub[7] - 24_800_000) < 0.005
 
@@ -239,7 +239,7 @@ def test_reports_pdf_and_spreadsheet(app, tmp_path):
         assert doc.page_count >= 1 and "หน้า 1/" in text
         assert len(load_workbook(files[1]).sheetnames) == sheets
         if kind == "651":
-            assert "24,800,000.00" in text and "1.58" in text
+            assert "24,800,000.00" in text and "1.57" in text
         if kind == "124":
             assert "ACC PLAN" in text
         if kind == "78":
@@ -275,7 +275,7 @@ def test_window_fills_and_edits(app, tmp_path, monkeypatch):
     pd = V.PriceDialog(p)
     pd.mid.setText("150,000")
     pd.offer.setText("140,000")
-    assert pd.down.text() == "10,000.00" and pd.pct_down.text() == "6.67" and pd.pct_left.text() == "93.33"
+    assert pd.down.text() == "10,000.00" and pd.pct_down.text() == "6.66" and pd.pct_left.text() == "93.34"
     pd.accept()
     assert p.mid_price == 150_000 and p.offer == 140_000
     for w in (pd, dlg):
@@ -527,7 +527,7 @@ def test_a_road_bill_with_two_factors_and_a_code_column(tmp_path):
     assert P.factor_text(p) == "1.3432 / 1.2520" and p.rounding == "down"   # 93,528 × 1.3432 = 125,626.8096 → .80
     p.offer = 230000
     res = P.compute_651(p)
-    assert res.reduced_total == 230000 and all(abs(r.adjusted) < 0.05 for r in res.rows)
+    assert res.reduced_total == 230000 and all(abs(r.adjusted) < 0.0001 * 230000 for r in res.rows)
     sub = P.subtotals(res.rows, "mid")
     assert [round(sub[i], 2) for i, r in enumerate(res.rows) if r.item.header] == [125626.8, 125626.8, 108709.87]
     names = [g[0] for g in res.groups]
@@ -558,3 +558,28 @@ def test_rebar_by_the_metre_and_a_wrong_unit():
     typo = P.Item(name="- เหล็กกลม RB 9 มม. (SR 24)", unit="ลบ.ม.", qty=4.39)
     assert P.kg_per_unit(typo) is None and P.wrong_steel_unit(typo)
     assert not P.wrong_steel_unit(P.Item(name="เหล็กกลม RB 9 มม.", unit="กก.", qty=1))
+
+
+def test_651_of_26_september_2568_examples():
+    """The building and road examples of ว651 (26 ก.ย. 2568): ร้อยละตัดเศษ 2 ตำแหน่ง, every line × (1 − ร้อยละ/100)
+    cut to satang, the largest line takes the rest, ราคาต่อหน่วยตัดเศษ, ค่าใช้จ่ายพิเศษไม่ปรับลด."""
+    L = [("ถางป่า", "ตร.ม.", 1000, 1970.00, 2428.87, 2.42), ("ทรายรอง", "ลบ.ม.", 150, 53868.00, 66415.48, 442.76),
+         ("ผิวคอนกรีต", "ลบ.ม.", 3014.60, 1089295.56, 1343017.65, 445.50),
+         ("รอยต่อตามยาว", "เมตร", 500, 44580.00, 54964.03, 109.92),
+         ("GUARD RAIL", "เมตร", 48, 62400.00, 76934.84, 1602.80), ("Rumble Strips", "แห่ง", 4, 13524.00, 16674.14, 4168.53)]
+    items = [P.Item(name=n, unit=u, qty=q, cost=c, no=str(i + 1), code=str(i + 1), level=1)
+             for i, (n, u, q, c, _r, _u) in enumerate(L)]
+    items.append(P.Item(name="ค่าธรรมเนียม", unit="แห่ง", qty=1, cost=500000, special=True, no="7", code="7", level=1))
+    p = P.Project(items=items, factor=1.3607, offer=2_200_000 - 2_376_181.32 + 1_772_342.86 + 500_000, work_type="road")
+    p.mid_price = P.bill_mid(p)
+    res = P.compute_651(p)
+    assert res.red.ratio == 1 - res.red.pct_shown / 100 and res.reduced_total == P.r2(p.offer)
+    for (_n, _u, q, _c, want, unit), r in zip(L, res.rows):
+        if r is not res.rows[res.adjust_row]:
+            assert r.reduced == P.round_down(r.mid * res.red.ratio) and r.unit_price == P.round_down(r.reduced / q)
+    assert res.rows[-1].reduced == 500000.0
+    # the building example's numbers exactly
+    r = P.reduction(25_181_816.0, 24_800_000.0, 1_000_000.0)
+    assert r.pct_shown == 1.57 and r.ratio == 0.9843
+    assert P.round_down(1_007_360 * r.ratio) == 991_544.44 and P.round_down(12_394.30 / 80) == 154.92
+    assert P.round_down(2_140_000 * r.ratio) == 2_106_402.00

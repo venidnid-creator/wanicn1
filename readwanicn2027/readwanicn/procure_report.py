@@ -551,6 +551,21 @@ def _group_name(it: P.Item) -> str:
     return name
 
 
+def _total_name(it: P.Item) -> str:
+    """«รวม งานก่อสร้างอาคาร» (level 1) · «รวมค่างานโครงสร้างวิศวกรรม» (level 2), as the ว651 building example."""
+    name = _group_name(it)
+    if it.level == 1:
+        return f"รวม {name}"
+    return "รวมค่า" + name if name.startswith("งาน") else "รวมค่างาน" + name
+
+
+def _group_factor(rows, i: int):
+    """The Factor F of a group's «รวม» line when every line under it has the same one, else None."""
+    code = rows[i].item.code
+    fs = {round(r.factor, 6) for r in rows[i + 1:] if not r.item.header and code and r.item.code.startswith(code + ".")}
+    return fs.pop() if len(fs) == 1 else None
+
+
 def adjust_note(res) -> str:
     """Which line took the satang the even spread left over (แรเงาสีเทาในตาราง)."""
     if res.adjust_row < 0:
@@ -633,7 +648,7 @@ def report_651(p: P.Project) -> list:
          C("", bg=GREY)],
         [C("ผลต่างระหว่างราคากลางกับราคาตามคำเสนอ ฯ หักค่าใช้จ่ายพิเศษตามข้อกำหนด"), N(red.diff, bg=GREY),
          C("(3)", align="center"), C(""), C("คิดเป็นร้อยละ", align="right", bg=GREY),
-         Q(red.pct_down, 2, bold=True, bg=GREY, align="center")]],
+         Q(red.pct_shown, 2, bold=True, bg=GREY, align="center")]],
         [33, 13, 5, 3, 37, 9], 8.5, border=0))
     a.p(" ", size=4)
     # รายการ
@@ -655,8 +670,10 @@ def report_651(p: P.Project) -> list:
             if building:
                 row += [C("")] * (len(mid_cols) + 2)
             else:
+                # งานทาง/ชลประทาน (ตัวอย่าง ว651 26 ก.ย. 2568): หัวข้อแสดงเฉพาะราคากลาง ช่องปริมาณ «-»
+                row[3] = C("-", align="center")
                 row += [C(""), C(""), N(sub["mid"].get(i))] + ([N(sub["mid_up"].get(i))] if south else []) \
-                    + [N(sub["reduced"].get(i)), C("")]
+                    + [C(""), C("")]
         elif kind == "line":
             adj = i == res.adjust_row
             row = [C(it.no or "", align="center", bg=GREY if adj else ""),
@@ -666,10 +683,12 @@ def report_651(p: P.Project) -> list:
                 row.append(N(r.mid_up))
             row += [N(r.reduced, bg=GREY if adj else "", bold=adj), N(r.unit_price, bg=GREY if adj else "")]
         else:
-            name = f"รวม {_group_name(it)}" if it.level == 1 else f"รวม{_group_name(it)}"
+            name = _total_name(it)
+            fx = _group_factor(res.rows, i)
             row = [C(""), C(name, bold=True, align="right" if it.level == 1 else "left",
                             indent=max(0, it.level - 1)), C(""), C(""),
-                   N(sub["cost"].get(i), bold=True), C(""), N(sub["mid"].get(i), bold=True)]
+                   N(sub["cost"].get(i), bold=True), Q(fx, 4, align="center") if fx else C(""),
+                   N(sub["mid"].get(i), bold=True)]
             if south:
                 row.append(N(sub["mid_up"].get(i), bold=True))
             row += [N(sub["reduced"].get(i), bold=True), C("")]
@@ -709,13 +728,12 @@ def report_651(p: P.Project) -> list:
         r = res.rows[i]
         it = r.item
         if kind == "head":
-            body.append([C(it.no or it.code, align="center"), _name_cell(it), C(""), C(""),
-                         C("") if building else N(sub["reduced"].get(i)), C("")])
+            body.append([C(it.no or it.code, align="center"), _name_cell(it), C(""), C(""), C(""), C("")])
         elif kind == "line":
             body.append([C(it.no or "", align="center"), C(it.label, indent=max(0, it.level - 1)),
                          C(it.unit, align="center"), QTY(it.qty), N(r.reduced), N(r.unit_price)])
         else:
-            name = f"รวม {_group_name(it)}" if it.level == 1 else f"รวม{_group_name(it)}"
+            name = _total_name(it)
             body.append([C(""), C(name, bold=True, align="right" if it.level == 1 else "left",
                                   indent=max(0, it.level - 1)), C(""), C(""),
                          N(sub["reduced"].get(i), bold=True), C("")])
