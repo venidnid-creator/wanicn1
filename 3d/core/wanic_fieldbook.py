@@ -91,3 +91,43 @@ def distance(slopes, z, hi=0.0, ht=0.0) -> dict:
     r = math.radians(z)
     return {"sd": sd, "spread_mm": (max(slopes) - min(slopes)) * 1000.0, "hd": sd * math.sin(r),
             "dh": sd * math.cos(r) + hi - ht}
+
+
+# ---------------------------------------------------------------------------
+# levelling, run forward and back (วิชาการระดับ โรงเรียนแผนที่ กรมแผนที่ทหาร, บทที่ 6–7)
+# ---------------------------------------------------------------------------
+
+def run(backsights, foresights) -> float:
+    """The height difference of one run: ΣBS − ΣFS (m)."""
+    if not backsights or len(backsights) != len(foresights):
+        raise ValueError(f"จำนวนไม้หลัง ({len(backsights)}) และไม้หน้า ({len(foresights)}) ต้องเท่ากัน")
+    return math.fsum(backsights) - math.fsum(foresights)
+
+
+def level_section(forward, back, km, c_mm) -> dict:
+    """One section levelled both ways: the discrepancy against C √K and the mean, with the sign of the forward run."""
+    if km <= 0:
+        raise ValueError("ระยะของตอนการระดับต้องมากกว่า 0 กม.")
+    diff, allow = (forward + back) * 1000.0, c_mm * math.sqrt(km)
+    return {"forward": forward, "back": back, "km": km, "diff_mm": diff, "allowance_mm": allow,
+            "passes": abs(diff) <= allow + 1e-9, "mean": (forward - back) / 2.0}
+
+
+def level_line(start_rl, close_rl, sections, c_section, c_line) -> dict:
+    """A line of sections (name of the far mark, km, forward, back) between two known marks, its misclosure
+    shared in proportion to the distance."""
+    if not sections:
+        raise ValueError("ต้องมีตอนการระดับอย่างน้อย 1 ตอน")
+    secs = [dict(level_section(f, b, km, c_section), name=name) for name, km, f, b in sections]
+    K = math.fsum(s["km"] for s in secs)
+    raw = start_rl + math.fsum(s["mean"] for s in secs)
+    mis = raw - close_rl
+    rl = start_rl
+    for s in secs:
+        s["corr"] = -mis * s["km"] / K
+        rl += s["mean"] + s["corr"]
+        s["rl"] = rl
+    allow = c_line * math.sqrt(K)
+    return {"sections": secs, "km": K, "raw_close": raw, "misclosure_mm": mis * 1000.0, "allowance_mm": allow,
+            "corr_per_km": -mis / K, "passes": abs(mis) * 1000.0 <= allow + 1e-9,
+            "sections_pass": all(s["passes"] for s in secs)}

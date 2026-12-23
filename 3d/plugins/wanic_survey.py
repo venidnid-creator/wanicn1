@@ -71,6 +71,7 @@ class SurveyPanel(QWidget):
         lay.addWidget(self.tabs)
         for name, build in (("พิกัด / UTM", self._tab_coords), ("ยีออเดซี", self._tab_geodesy),
                             ("สมุดสนาม", self._tab_fieldbook), ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level),
+                            ("สายระดับ ไป–กลับ", self._tab_level_line),
                             ("จุดสำรวจ → รทก.", self._tab_points),
                             ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
@@ -308,7 +309,7 @@ class SurveyPanel(QWidget):
         self.t_N = _num(-1e7, 1e7, 3, 1000.0, suffix=" ม.")
         self.t_az = QLineEdit("0 00 00")
         self.t_cls = QComboBox()
-        for k_, c in STD.TRAVERSE_CLASSES.items():
+        for k_, c in {**STD.TRAVERSE_CLASSES, **STD.RTSD_TRAVERSE}.items():
             self.t_cls.addItem(c["name"], k_)
         f.addRow("จุดเริ่ม E", self.t_E)
         f.addRow("จุดเริ่ม N", self.t_N)
@@ -333,7 +334,7 @@ class SurveyPanel(QWidget):
         ang = [S.parse_angle(a) for a, _d in rows]
         dist = [float(d) for _a, d in rows]
         r = S.traverse((self.t_E.value(), self.t_N.value()), S.parse_angle(self.t_az.text()), ang, dist)
-        cls = STD.TRAVERSE_CLASSES[self.t_cls.currentData()]
+        cls = {**STD.TRAVERSE_CLASSES, **STD.RTSD_TRAVERSE}[self.t_cls.currentData()]
         ok = STD.check_traverse(r, len(ang), cls)
         lines = [f"มุมคลาดเคลื่อน {r['angular_misclosure_sec']:+.1f}″ · ระยะคลาดเคลื่อน {r['linear_misclosure']:.4f} ม. "
                  f"(ΔE {r['fE']:+.4f}, ΔN {r['fN']:+.4f}) · ความยาวรวม {r['length']:,.3f} ม.",
@@ -384,6 +385,97 @@ class SurveyPanel(QWidget):
                          + ("ผ่าน ✓" if r["passes"] else "ไม่ผ่าน ✗"))
         lines.append(f"ที่มา: {cls['source']}")
         self.l_out.setPlainText("\n".join(lines))
+
+    # ---- a level line, run forward and back ---------------------------------------------
+    #: วิชาการระดับ, the field book of BM.1–BM.2 (that of BM.X–BM.1 is not used: its printed back-sights sum to
+    #: 13.382, not the 13.392 written under them) and หน้า 52–53 (the line BM.X–BM.Y)
+    V_BOOK = (("1.453 1.463 1.473 1.483 1.493 1.404 1.414", "1.424 1.434 1.444 1.454 1.464 1.474 1.450"),
+              ("1.447 1.457 1.467 1.477 1.487 1.497 1.407", "1.448 1.458 1.468 1.478 1.488 1.498 1.437"))
+    V_LINE = (("BM.1", "1.0", "-0.376", "+0.379"), ("BM.2", "0.7", "+0.039", "-0.036"),
+              ("BM.3", "0.7", "-0.137", "+0.135"), ("BM.Y", "0.8", "+0.310", "-0.312"))
+
+    def _tab_level_line(self, w):
+        v = QVBoxLayout(w)
+        note = QLabel("สายระดับที่ทำไปและทำกลับทุกตอน ระหว่างหมุดที่ทราบค่าสองหมุด (วงรอบระดับ: ใส่ค่าหมุดปิดเท่าหมุดเริ่ม) "
+                      "ตัวเลขที่แสดงเป็นตัวอย่าง พิมพ์ทับได้")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        f = QFormLayout()
+        self.v_cls = QComboBox()
+        for k_, c in STD.RTSD_LEVEL.items():
+            self.v_cls.addItem(f"{c['name']} · ไป–กลับ {c['section_mm']:g}√K · บรรจบ {c['line_mm']:g}√K มม.", k_)
+        self.v_cls.setCurrentIndex(self.v_cls.count() - 1)
+        self.v_start = _num(-1000, 9000, 4, 100.0, suffix=" ม.")
+        self.v_close = _num(-1000, 9000, 4, 99.85, suffix=" ม.")
+        f.addRow("เกณฑ์กรมแผนที่ทหาร", self.v_cls)
+        f.addRow("ค่าระดับหมุดเริ่ม", self.v_start)
+        f.addRow("ค่าระดับหมุดปิด", self.v_close)
+        v.addLayout(f)
+        v.addWidget(QLabel("1) สมุดสนามของตอน (ไม้หลัง/ไม้หน้า เว้นวรรคแต่ละค่า)"))
+        f = QFormLayout()
+        self.v_name = QLineEdit("BM.2")
+        self.v_km = _num(0.001, 1000, 3, 0.7, 0.1, " กม.")
+        self.v_read = [QLineEdit(t) for pair in self.V_BOOK for t in pair]
+        f.addRow("ถึงหมุด", self.v_name)
+        f.addRow("ระยะของตอน", self.v_km)
+        for label, e in zip(("ทำไป: ไม้หลัง (+)", "ทำไป: ไม้หน้า (−)", "ทำกลับ: ไม้หลัง (+)", "ทำกลับ: ไม้หน้า (−)"),
+                            self.v_read):
+            f.addRow(label, e)
+        v.addLayout(f)
+        b = QPushButton("คำนวณตอนนี้และเพิ่มลงตาราง")
+        b.clicked.connect(lambda: _safe(self, self.level_section))
+        v.addWidget(b)
+        v.addWidget(QLabel("2) ตารางสายระดับ (กรอกผลต่างระดับเองก็ได้)"))
+        self.v_tab = _table(["ถึงหมุด", "ระยะ (กม.)", "ทำไป (ม.)", "ทำกลับ (ม.)"], 6)
+        self.v_tab.setMinimumHeight(220)
+        for r, row in enumerate(self.V_LINE):
+            for c, t in enumerate(row):
+                self.v_tab.setItem(r, c, QTableWidgetItem(t))
+        v.addWidget(self.v_tab)
+        b = QPushButton("คำนวณและปรับแก้สายระดับ")
+        b.clicked.connect(lambda: _safe(self, self.level_line))
+        v.addWidget(b)
+        self.v_out = _out()
+        self.v_out.setMinimumHeight(260)
+        v.addWidget(self.v_out)
+        self._v_sent = 0
+
+    @staticmethod
+    def _section_text(name, s):
+        return (f"ถึง {name}: ไป {s['forward']:+.4f} · กลับ {s['back']:+.4f} · ต่างกัน {s['diff_mm']:+.1f} มม. "
+                f"(เกณฑ์ ±{s['allowance_mm']:.1f}) " + ("ผ่าน ✓" if s["passes"] else "ไม่ผ่าน ✗ ต้องรังวัดตอนนี้ใหม่")
+                + f" · เฉลี่ย {s['mean']:+.4f} ม.")
+
+    def level_section(self):
+        cls = STD.RTSD_LEVEL[self.v_cls.currentData()]
+        bs, fs, bs2, fs2 = ([float(t) for t in e.text().replace(",", " ").split()] for e in self.v_read)
+        s = FB.level_section(FB.run(bs, fs), FB.run(bs2, fs2), self.v_km.value(), cls["section_mm"])
+        if not self._v_sent:
+            self.v_tab.clearContents()           # the example line
+        r = self._v_sent
+        if r >= self.v_tab.rowCount():
+            self.v_tab.setRowCount(r + 1)
+        name = self.v_name.text().strip() or f"หมุด {r + 1}"
+        for c, t in enumerate((name, f"{s['km']:g}", f"{s['forward']:+.4f}", f"{s['back']:+.4f}")):
+            self.v_tab.setItem(r, c, QTableWidgetItem(t))
+        self._v_sent = r + 1
+        self.v_out.setPlainText(self._section_text(name, s) + f"\nเพิ่มลงตารางแถวที่ {r + 1} แล้ว")
+
+    def level_line(self):
+        cls = STD.RTSD_LEVEL[self.v_cls.currentData()]
+        rows = [(n, float(k_), float(a), float(b)) for n, k_, a, b in _cells(self.v_tab)]
+        r = FB.level_line(self.v_start.value(), self.v_close.value(), rows, cls["section_mm"], cls["line_mm"])
+        lines = [self._section_text(s["name"], s) for s in r["sections"]]
+        lines.append(f"ระยะรวม {r['km']:g} กม. · ค่าระดับหมุดปิดที่วัดได้ {r['raw_close']:.4f} ม. · "
+                     f"คลาดเคลื่อนบรรจบ {r['misclosure_mm']:+.1f} มม.")
+        lines.append(f"เกณฑ์บรรจบ {cls['line_mm']:g}√{r['km']:g} = ±{r['allowance_mm']:.1f} มม. → "
+                     + ("ผ่าน ✓" if r["passes"] else "ไม่ผ่าน ✗"))
+        if not (r["passes"] and r["sections_pass"]):
+            lines.append("⚠ เกินเกณฑ์: ค่าระดับด้านล่างใช้ดูเท่านั้น ต้องตรวจหรือรังวัดใหม่ก่อนนำไปใช้")
+        lines.append(f"ค่าแก้ตามระยะ {r['corr_per_km']:+.5f} ม./กม.")
+        lines += [f"  {s['name']}: ค่าแก้ {s['corr']:+.4f} → ค่าระดับ {s['rl']:.4f} ม." for s in r["sections"]]
+        lines.append(f"ที่มา: {cls['source']}")
+        self.v_out.setPlainText("\n".join(lines))
 
     # ---- total-station points onto the datum (ข้อ 64) ---------------------------------
     def _tab_points(self, w):

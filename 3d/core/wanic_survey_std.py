@@ -39,6 +39,26 @@ LEVEL_CLASSES = {
     "4": {"name": "งานระดับชั้นสี่ 25√K มม.", "c_mm": 25.0, "source": f"{LECTURE} หน้า 85 ข้อ 6"},
 }
 
+# the Royal Thai Survey Department's rule of 2539 as its school teaches it (the owner's course books, 23 Dec)
+RTSD_TRAVERSE_BOOK = "วิชาการวงรอบ โรงเรียนแผนที่ กรมแผนที่ทหาร ภาคผนวก 1 หน้า 31–32"
+RTSD_LEVEL_BOOK = "วิชาการระดับ โรงเรียนแผนที่ กรมแผนที่ทหาร หน้า 11 (ระเบียบว่าด้วยการสำรวจวางหมุดหลักฐานทางดิ่ง พ.ศ. 2539)"
+RTSD_TRAVERSE = {
+    "rtsd31": {"name": "กรมแผนที่ทหาร ชั้น 3 ประเภท 1 · 1:10,000 · มุม 15″√n", "ratio": 10000, "angle_sec": 15.0,
+               "source": RTSD_TRAVERSE_BOOK},
+    # the table prints 1/50,000, finer than its class 1; FGCC, which the book names as its basis, has 1:5,000
+    "rtsd32": {"name": "กรมแผนที่ทหาร ชั้น 3 ประเภท 2 · 1:5,000 · มุม 30″√n", "ratio": 5000, "angle_sec": 30.0,
+               "source": f"{RTSD_TRAVERSE_BOOK} — ในตารางพิมพ์ 1/50,000 ซึ่งละเอียดกว่าประเภท 1 (1/10,000) "
+                         "โปรแกรมถือว่าพิมพ์ผิดและใช้ 1/5,000 ตาม FGCC ที่เอกสารอ้างถึง ควรตรวจกับระเบียบฉบับจริง"},
+}
+#: C of C √K mm for a section run both ways, and for the closure of the line or loop
+RTSD_LEVEL = {
+    "11": {"name": "ชั้นที่ 1 ประเภท 1", "section_mm": 3.0, "line_mm": 4.0, "source": RTSD_LEVEL_BOOK},
+    "12": {"name": "ชั้นที่ 1 ประเภท 2", "section_mm": 4.0, "line_mm": 5.0, "source": RTSD_LEVEL_BOOK},
+    "21": {"name": "ชั้นที่ 2 ประเภท 1", "section_mm": 6.0, "line_mm": 6.0, "source": RTSD_LEVEL_BOOK},
+    "22": {"name": "ชั้นที่ 2 ประเภท 2", "section_mm": 8.0, "line_mm": 8.0, "source": RTSD_LEVEL_BOOK},
+    "3": {"name": "ชั้นที่ 3", "section_mm": 12.0, "line_mm": 12.0, "source": RTSD_LEVEL_BOOK},
+}
+
 # taping practice for a required accuracy (ตารางที่ 4.1)
 TAPING = {
     5000: ("ความยาวแถบวัดไม่เกิน ±0.2 ซม. ปรับแก้", "อุณหภูมิวัดละเอียด ±5 °C ปรับแก้", "ความลาดวัดละเอียด 2 % ปรับแก้",
@@ -138,6 +158,11 @@ def html() -> str:
     out.append("<h4>งานระดับ (K = ระยะทางเป็นกิโลเมตร)</h4><ul>")
     out += [f"<li>{c['name']}</li>" for c in LEVEL_CLASSES.values()]
     out.append(f"</ul><p><i>ที่มา: {LECTURE} หน้า 85</i></p>")
+    out.append("<h4>เกณฑ์กรมแผนที่ทหาร</h4><ul>")
+    out += [f"<li>{c['name']}<br><i>ที่มา: {c['source']}</i></li>" for c in RTSD_TRAVERSE.values()]
+    out += [f"<li>งานระดับ{c['name']}: ไป–กลับ {c['section_mm']:g}√K มม. · บรรจบ {c['line_mm']:g}√K มม.</li>"
+            for c in RTSD_LEVEL.values()]
+    out.append(f"</ul><p><i>ที่มางานระดับ: {RTSD_LEVEL_BOOK}</i></p>")
     out.append("<h4>ข้อปฏิบัติการวัดระยะด้วยแถบวัด</h4>")
     for k, rows in TAPING.items():
         out.append(f"<p><b>1 : {k:,}</b> — " + " · ".join(rows) + "</p>")
