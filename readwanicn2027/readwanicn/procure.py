@@ -499,7 +499,8 @@ def _map_columns(labels) -> dict:
     col["mat_amt"] = first(lambda s: "วัสดุ" in s and ("จำนวนเงิน" in s or "เป็นเงิน" in s) and "แรง" not in s)
     col["lab_unit"] = first(lambda s: "แรง" in s and "ต่อหน่วย" in s and "วัสดุ" not in s)
     col["lab_amt"] = first(lambda s: "แรง" in s and ("จำนวนเงิน" in s or "เป็นเงิน" in s) and "วัสดุ" not in s)
-    col["total"] = first(lambda s: s.startswith("รวม") or "ค่าวัสดุและแรงงาน" in s or "ค่างานต้นทุน" in s)
+    col["total"] = first(lambda s: s.startswith("รวม") or "ค่าวัสดุและแรงงาน" in s or "ค่างานต้นทุน" in s
+                         or (s.startswith(("ราคาทุน", "ค่างานทุน")) and "ต่อหน่วย" not in s))
     col["mid"] = first(lambda s: s.startswith("ราคากลาง") or s.endswith("ราคากลาง"))
     col["amount"] = first(lambda s: s in ("เป็นเงิน", "จำนวนเงิน") or s.startswith("ราคาที่ปรับลด")
                           and "ต่อหน่วย" not in s)
@@ -859,9 +860,12 @@ def subtotals(rows, key) -> dict:
     for i, r in enumerate(rows):
         if not r.item.header:
             continue
-        lvl, s = r.item.level, 0.0
+        lvl, code, s = r.item.level, r.item.code, 0.0
         for r2_ in rows[i + 1:]:
-            if r2_.item.header and r2_.item.level <= lvl:
+            if code and r2_.item.code:                  # 2.3 is not under 2.2: the numbers say where a group ends
+                if not r2_.item.code.startswith(code + "."):
+                    break
+            elif r2_.item.header and r2_.item.level <= lvl:
                 break
             if not r2_.item.header:
                 s += getattr(r2_, key)

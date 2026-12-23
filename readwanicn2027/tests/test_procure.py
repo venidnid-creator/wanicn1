@@ -527,8 +527,23 @@ def test_a_road_bill_with_two_factors_and_a_code_column(tmp_path):
     p.offer = 230000
     res = P.compute_651(p)
     assert res.reduced_total == 230000 and all(abs(r.adjusted) < 0.05 for r in res.rows)
+    sub = P.subtotals(res.rows, "mid")
+    assert [round(sub[i], 2) for i, r in enumerate(res.rows) if r.item.header] == [125626.8, 125626.8, 108709.87]
     names = [g[0] for g in res.groups]
     assert names[:2] == ["งานก่อสร้าง (Factor F 1.3432)", "งานก่อสร้าง (Factor F 1.2520)"]
     old = P.Project(title="/งานก่อสร้าง ประกวดราคาจ้าง X / โครงการ X หน่วยงานเจ้าของโครงการ/งานก่อสร้าง ก / ก")
     again = P.Project.from_dict(old.to_dict())
     assert again.title == "โครงการ X" and again.agency == "ก"
+
+
+def test_a_heading_adds_only_its_own_numbers():
+    """2.2 → 2.2.1 → 2.2.1.1, then 2.3 … are lines of 2, not of 2.2 (level of the code, not the next heading)."""
+    items = [P.Item("งานท่อ", header=True, code="2", level=1),
+             P.Item("งานพื้นทาง", header=True, code="2.2", level=2),
+             P.Item("วัสดุรองพื้น", header=True, code="2.2.1", level=3),
+             P.Item("ทรายหยาบ", unit="ลบ.ม.", qty=1, cost=100, code="2.2.1.1", level=4),
+             P.Item("คอนกรีตหยาบ", unit="ลบ.ม.", qty=1, cost=200, code="2.3", level=2),
+             P.Item("เหล็กเสริม", unit="กก.", qty=1, cost=300, code="2.4", level=2)]
+    p = P.Project(items=items, factor=1.0, mid_price=600, offer=600)
+    res = P.compute_651(p)
+    assert P.subtotals(res.rows, "cost") == {0: 600, 1: 100, 2: 100}
