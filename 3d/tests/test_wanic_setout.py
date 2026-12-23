@@ -180,7 +180,7 @@ def test_the_tabs():
         assert "P.C.2" in [p.k_tab.item(r, 0).text() for r in range(p.k_tab.rowCount())]
     p.vertical()
     p.superelevation()
-    assert p.v_tab.item(4, 5).text() == "99.250" and p.e_tab.item(3, 2).text() == "100.120"
+    assert p.vc_tab.item(4, 5).text() == "99.250" and p.e_tab.item(3, 2).text() == "100.120"
     p.setout()
     p.staff()
     p.grid_volume()

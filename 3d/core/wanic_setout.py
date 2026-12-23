@@ -224,6 +224,25 @@ def staff_reading(bm: float, bs: float, target: float) -> float:
     return fs
 
 
+def reciprocal(a1, b1, a2, b2) -> dict:
+    """ระดับสอบกลับ: the readings on the staffs A and B from the bank of A, then from the bank of B; every list is averaged.
+    The mean of the two apparent differences is free of the line of sight, the curvature and the refraction."""
+    if not all((a1, b1, a2, b2)):
+        raise ValueError("ต้องมีค่าอ่านไม้ A และ B ของการตั้งกล้องทั้งสองครั้ง")
+    m = [sum(v) / len(v) for v in (a1, b1, a2, b2)]
+    d1, d2 = m[0] - m[1], m[2] - m[3]
+    return {"means": m, "d1": d1, "d2": d2, "dh": (d1 + d2) / 2, "error": (d2 - d1) / 2}
+
+
+def end_areas(areas, interval: float) -> float:
+    """The volume between contours from their areas: d/2 (A1 + An + 2ΣA)."""
+    if len(areas) < 2 or interval <= 0:
+        raise ValueError("ต้องมีเนื้อที่อย่างน้อย 2 เส้น และช่วงชั้นความสูงมากกว่า 0")
+    if min(areas) < 0:
+        raise ValueError("เนื้อที่ติดลบไม่ได้")
+    return interval / 2 * (areas[0] + areas[-1] + 2 * sum(areas[1:-1]))
+
+
 def grid_volume(rows, dx: float, dy: float, design: float = 0.0) -> dict:
     """Spot levels on a grid (None where there is none) against a design level: V = A/4 (Σh1 + 2Σh2 + 3Σh3 + 4Σh4) over
     the squares that have all four corners. A square with cut and fill is split by c²/(c+f) and f²/(c+f)."""

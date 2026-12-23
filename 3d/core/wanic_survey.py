@@ -54,7 +54,11 @@ EVEREST_1830 = Ellipsoid("Everest 1830 (1937 Adjustment)", 6377276.345, 300.8017
 ELLIPSOIDS = {"WGS84": WGS84, "GRS80": GRS80, "Indian 1975": EVEREST_1830}
 
 #: the datums of the panel: name → (ellipsoid, the EPSG geographic CRS, the UTM CRS of zones 47 / 48)
-DATUMS = {"WGS84": (WGS84, 4326, (32647, 32648)), "Indian 1975": (EVEREST_1830, 4240, (24047, 24048))}
+DATUMS = {"WGS84": (WGS84, 4326, (32647, 32648)), "Indian 1975": (EVEREST_1830, 4240, (24047, 24048)),
+          "Indian 1954": (EVEREST_1830, 4239, (23947, 23948))}
+
+#: Indian 1954 to WGS84 (EPSG:1154, ±21 m): the datum of the maps before Indian 1975.
+INDIAN54_TO_WGS84 = (217.0, 823.0, 299.0)
 
 #: Indian 1975 to WGS84: code -> (name, accuracy m or None, tx, ty, tz, rx, ry, rz, ds). The Royal Thai Survey
 #: Department's shift is the default, the one the road and land-check programs use too. "RTSD0" is the same
@@ -136,8 +140,24 @@ def shift(lat, lon, h, src, dst, code=DEFAULT_SHIFT):
     if src == dst:
         return lat, lon, h
     if src == "Indian 1975":
-        return indian75_to_wgs84(lat, lon, h, code)
-    return wgs84_to_indian75(lat, lon, h, code)
+        lat, lon, h = indian75_to_wgs84(lat, lon, h, code)
+    elif src == "Indian 1954":
+        lat, lon, h = from_xyz(*helmert(*to_xyz(lat, lon, h, EVEREST_1830), *INDIAN54_TO_WGS84), WGS84)
+    if dst == "Indian 1975":
+        return wgs84_to_indian75(lat, lon, h, code)
+    if dst == "Indian 1954":
+        return from_xyz(*helmert(*to_xyz(lat, lon, h, WGS84), *INDIAN54_TO_WGS84, inverse=True), EVEREST_1830)
+    return lat, lon, h
+
+
+def shift_note(src, dst, code=DEFAULT_SHIFT) -> str:
+    """What a change of datum used, for the result."""
+    t = []
+    if "Indian 1975" in (src, dst):
+        t.append(INDIAN75_TO_WGS84[code][0])
+    if "Indian 1954" in (src, dst):
+        t.append("Indian 1954 (217, 823, 299) ±21 ม.")
+    return " · ".join(t)
 
 
 # ---------------------------------------------------------------------------

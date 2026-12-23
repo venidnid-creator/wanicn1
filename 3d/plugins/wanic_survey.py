@@ -16,7 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from core import wanic_fieldbook as FB
+from core import wanic_adjust as AD
+from core import wanic_mapping as MP
 from core import wanic_setout as SO
+from core import wanic_uav as UA
 from core import wanic_survey as S
 from core import wanic_survey_std as STD
 from core.wanic_ui import safe as _safe
@@ -72,13 +75,14 @@ class SurveyPanel(QWidget):
         lay.addWidget(head)
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs)
-        for name, build in (("พิกัด / UTM", self._tab_coords), ("ยีออเดซี", self._tab_geodesy),
+        for name, build in (("พิกัด / UTM", self._tab_coords), ("แผนที่ / เส้นโครง", self._tab_map), ("ยีออเดซี", self._tab_geodesy),
                             ("สมุดสนาม", self._tab_fieldbook), ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level), ("สมุดระดับ", self._tab_level_book),
                             ("สายระดับ ไป–กลับ", self._tab_level_line),
                             ("ความสูง GNSS → รทก.", self._tab_gnss),
                             ("จุดสำรวจ → รทก.", self._tab_points),
                             ("วางโค้งราบ", self._tab_curve), ("โค้งดิ่ง / ยกโค้ง", self._tab_vertical),
                             ("วางผัง / ปริมาตรดิน", self._tab_setout), ("ข่ายงาน CPM", self._tab_network),
+                            ("ปรับแก้ลีสท์สแควร์", self._tab_adjust), ("โดรน / ภาพถ่าย", self._tab_uav),
                             ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
             w = QWidget()
@@ -140,7 +144,7 @@ class SurveyPanel(QWidget):
         la2, lo2, h2 = S.shift(lat, lon, self.c_h.value(), src, dst, code)
         lines = [f"ต้นทาง {src}: φ {S.dms(lat)}  λ {S.dms(lon)}  h {self.c_h.value():.3f} ม."]
         if src != dst:
-            lines.append(f"แปลงเป็น {dst} — ค่าแปลง {S.INDIAN75_TO_WGS84[code][0]}:")
+            lines.append(f"แปลงเป็น {dst} — ค่าแปลง {S.shift_note(src, dst, code)}:")
             lines.append(f"   φ {S.dms(la2)}  λ {S.dms(lo2)}  h {h2:.3f} ม.")
         for dat, la, lo in ((src, lat, lon),) + (((dst, la2, lo2),) if src != dst else ()):
             u = S.to_utm(la, lo, dat)
@@ -159,16 +163,145 @@ class SurveyPanel(QWidget):
         la, lo = S.from_utm(self.c_E.value(), self.c_N.value(), z, dat)
         u = S.to_utm(la, lo, dat, zone=z)
         dst, code = self.c_to.currentText(), self.c_shift.currentData()
-        more = ""
+        other = S.THAI_ZONES[1 - S.THAI_ZONES.index(z)]
+        o = S.to_utm(la, lo, dat, zone=other)
+        more = f"\nโซนข้างเคียง {other}N:  E {o['E']:,.3f}  N {o['N']:,.3f}"
         if dst != dat:
             la2, lo2, _h = S.shift(la, lo, 0.0, dat, dst, code)
             v = S.to_utm(la2, lo2, dst, zone=z)
-            more = (f"\nแปลงเป็น {dst} — ค่าแปลง {S.INDIAN75_TO_WGS84[code][0]}:\n"
+            more = (f"\nแปลงเป็น {dst} — ค่าแปลง {S.shift_note(dat, dst, code)}:\n"
                     f"→ φ {S.dms(la2)} ({la2:.9f}°)  λ {S.dms(lo2)} ({lo2:.9f}°)\n"
                     f"UTM {dst} โซน {z}N:  E {v['E']:,.3f}  N {v['N']:,.3f}")
         self.c_out.setPlainText(f"{dat} โซน {z}N: E {self.c_E.value():,.3f}  N {self.c_N.value():,.3f}\n"
                                 f"→ φ {S.dms(la)} ({la:.9f}°)  λ {S.dms(lo)} ({lo:.9f}°)\n"
                                 f"ตัวคูณมาตราส่วน k {u['k']:.8f} · มุมบรรจบกริด γ {S.dms(u['convergence'])}" + more)
+
+    # ---- maps, directions, projections --------------------------------------------------
+    def _tab_map(self, w):
+        v = QVBoxLayout(w)
+        v.addWidget(QLabel("<b>พิกัดทหาร (MGRS) และระวางแผนที่ 1:50,000</b> — พื้นหลักฐาน WGS84 (ชุด L7018)"))
+        f = QFormLayout()
+        v.addLayout(f)
+        self.m_ref = QLineEdit("47P PR 62000 21000")
+        self.m_E, self.m_N = _num(0, 1e6, 3, 662000, suffix=" ม."), _num(0, 1e7, 3, 1521000, suffix=" ม.")
+        self.m_zone = QComboBox()
+        for z in S.THAI_ZONES:
+            self.m_zone.addItem(f"โซน {z}", z)
+        for t_, x in (("พิกัด MGRS", self.m_ref), ("หรือ E", self.m_E), ("N", self.m_N), ("โซน", self.m_zone)):
+            f.addRow(t_, x)
+        self._buttons(v, ("MGRS → UTM", self.from_mgrs), ("UTM → MGRS และเลขระวาง", self.to_mgrs))
+        self.m_out = _out()
+        self.m_out.setMinimumHeight(140)
+        v.addWidget(self.m_out)
+        v.addWidget(QLabel("<b>ทิศทาง</b> — อะซิมุท ภาคทิศ (แบริ่ง) และทิศเหนือจริง / กริด / แม่เหล็ก"))
+        f = QFormLayout()
+        v.addLayout(f)
+        self.z_dir = QLineEdit("S 25 30 00 E")
+        self.z_north = QComboBox()
+        for t_, k in (("ทิศเหนือกริด", "grid"), ("ทิศเหนือจริง", "true"), ("ทิศเหนือแม่เหล็ก", "magnetic")):
+            self.z_north.addItem(t_, k)
+        self.z_conv, self.z_decl = QLineEdit("0"), QLineEdit("0")
+        for t_, x in (("อะซิมุท หรือแบริ่ง (เช่น S 25 30 00 E)", self.z_dir), ("วัดจาก", self.z_north),
+                      ("มุมบรรจบกริด γ (ตะวันออก + / ตะวันตก −)", self.z_conv),
+                      ("มุมเยื้องแม่เหล็กจากทิศเหนือจริง (ตะวันออก + / ตะวันตก −)", self.z_decl)):
+            f.addRow(t_, x)
+        self._buttons(v, ("แปลงทิศทาง", self.directions))
+        self.z_out = _out()
+        self.z_out.setMinimumHeight(110)
+        v.addWidget(self.z_out)
+        v.addWidget(QLabel("<b>เส้นโครงแผนที่กำหนดเอง</b>"))
+        f = self.j_form = QFormLayout()
+        v.addLayout(f)
+        self.j_kind = QComboBox()
+        for t_, k in (("Transverse Mercator", "TM"), ("Mercator", "MERC"), ("Lambert conformal conic", "LCC")):
+            self.j_kind.addItem(t_, k)
+        self.j_a, self.j_f = _num(6e6, 7e6, 3, 6378137, suffix=" ม."), _num(100, 1000, 9, 298.257223563)
+        self.j_ell = QComboBox()
+        for n, e in S.ELLIPSOIDS.items():
+            self.j_ell.addItem(n, (e.a, e.inv_f))
+        self.j_ell.addItem("กำหนดเอง", None)
+        self.j_ell.currentIndexChanged.connect(self._map_ell)
+        self.j_lon0, self.j_lat0 = QLineEdit("98"), QLineEdit("15")
+        self.j_lat1, self.j_lat2 = QLineEdit("12"), QLineEdit("14")
+        self.j_k0 = _num(0.5, 2, 10, 1.0)
+        self.j_x0, self.j_y0 = _num(-1e8, 1e8, 3, 0, suffix=" ม."), _num(-1e8, 1e8, 3, 0, suffix=" ม.")
+        self.j_lat, self.j_lon = QLineEdit("14 40 02.56897"), QLineEdit("98 08 20.98563")
+        self.j_x, self.j_y = _num(-1e8, 1e8, 3, 0, suffix=" ม."), _num(-1e8, 1e8, 3, 0, suffix=" ม.")
+        for t_, x in (("เส้นโครง", self.j_kind), ("ทรงรี", self.j_ell), ("a", self.j_a), ("1/f", self.j_f),
+                      ("เมริเดียนกลาง", self.j_lon0), ("ละติจูดจุดกำเนิด (Mercator: ละติจูดที่มาตราส่วนจริง)", self.j_lat0),
+                      ("เส้นขนานมาตรฐาน 1", self.j_lat1), ("เส้นขนานมาตรฐาน 2 (เท่ากับ 1 = เส้นเดียว)", self.j_lat2),
+                      ("ตัวคูณมาตราส่วน k₀", self.j_k0), ("ค่าเท็จ X₀", self.j_x0), ("ค่าเท็จ Y₀", self.j_y0),
+                      ("ละติจูด", self.j_lat), ("ลองจิจูด", self.j_lon), ("x", self.j_x), ("y", self.j_y)):
+            f.addRow(t_, x)
+        self.j_kind.currentIndexChanged.connect(self._map_form)
+        self._map_ell()
+        self._map_form()
+        self._buttons(v, ("ภูมิศาสตร์ → x, y", self.project), ("x, y → ภูมิศาสตร์", self.unproject))
+        self.j_out = _out()
+        self.j_out.setMinimumHeight(100)
+        v.addWidget(self.j_out)
+
+    def _map_form(self, *_):
+        for x in (self.j_lat1, self.j_lat2):
+            self.j_form.setRowVisible(x, self.j_kind.currentData() == "LCC")
+
+    def _map_ell(self, *_):
+        d = self.j_ell.currentData()
+        for x, i in ((self.j_a, 0), (self.j_f, 1)):
+            x.setEnabled(d is None)
+            if d:
+                x.setValue(d[i])
+
+    def from_mgrs(self):
+        r = MP.from_mgrs(self.m_ref.text())
+        la, lo = S.from_utm(r["E"], r["N"], r["zone"])
+        if r["zone"] in S.THAI_ZONES:
+            self.m_zone.setCurrentIndex(S.THAI_ZONES.index(r["zone"]))
+            self.m_E.setValue(r["E"])
+            self.m_N.setValue(r["N"])
+        self.m_out.setPlainText(f"UTM WGS84 โซน {r['zone']}N:  E {r['E']:,.0f}  N {r['N']:,.0f}\n"
+                                f"(มุมล่างซ้ายของจัตุรัสกว้าง {r['size']:,} ม.)\nφ {S.dms(la)}  λ {S.dms(lo)}")
+
+    def to_mgrs(self):
+        E, N, z = self.m_E.value(), self.m_N.value(), self.m_zone.currentData()
+        t = [f"MGRS ละเอียด 1 ม.:  {MP.mgrs(E, N, z)}", f"MGRS ละเอียด 100 ม.:  {MP.mgrs(E, N, z, 3)}"]
+        la, lo = S.from_utm(E, N, z)
+        s = MP.sheet(la, lo)
+        t.append(f"ระวาง 1:50,000 หมายเลข {s['no']}")
+        for n, a, b in s["corners"]:
+            u = S.to_utm(a, b, zone=z)
+            t.append(f"   {n}: φ {S.dms(a)}  λ {S.dms(b)}   E {u['E']:,.3f}  N {u['N']:,.3f}")
+        self.m_out.setPlainText("\n".join(t))
+
+    def directions(self):
+        def signed(e):
+            t = e.text().strip()
+            return S.parse_angle(t) if t else 0.0
+        az = MP.parse_direction(self.z_dir.text())
+        d = MP.directions(az, self.z_north.currentData(), signed(self.z_conv), signed(self.z_decl))
+        t = [f"อะซิมุท {S.dms(az)} = แบริ่ง {MP.bearing(az)} = {az * 6400 / 360:.2f} มิลเลียม = {az / 0.9:.4f} เกรด",
+             f"อะซิมุทกลับ {S.dms((az + 180) % 360)} = แบริ่ง {MP.bearing(az + 180)}"]
+        t += [f"จาก{n}: {S.dms(d[k])}" for n, k in (("ทิศเหนือจริง", "true"), ("ทิศเหนือกริด", "grid"),
+                                                     ("ทิศเหนือแม่เหล็ก", "magnetic"))]
+        self.z_out.setPlainText("\n".join(t))
+
+    def _projection(self):
+        a = S.parse_angle
+        return MP.Projection(self.j_kind.currentData(), S.Ellipsoid("", self.j_a.value(), self.j_f.value()),
+                             a(self.j_lon0.text()), a(self.j_lat0.text()), self.j_k0.value(), self.j_x0.value(),
+                             self.j_y0.value(), a(self.j_lat1.text()), a(self.j_lat2.text()))
+
+    def project(self):
+        x, y, k, g = self._projection().forward(S.parse_angle(self.j_lat.text()), S.parse_angle(self.j_lon.text()))
+        self.j_x.setValue(x)
+        self.j_y.setValue(y)
+        self.j_out.setPlainText(f"x {x:,.3f}  y {y:,.3f} ม.\nตัวคูณมาตราส่วน k {k:.8f} · มุมบรรจบกริด γ {S.dms(g)}")
+
+    def unproject(self):
+        p = self._projection()
+        la, lo = p.inverse(self.j_x.value(), self.j_y.value())
+        k = p.forward(la, lo)[2]
+        self.j_out.setPlainText(f"φ {S.dms(la)} ({la:.9f}°)  λ {S.dms(lo)} ({lo:.9f}°)\nตัวคูณมาตราส่วน k {k:.8f}")
 
     # ---- geodesy -------------------------------------------------------------------
     def _tab_geodesy(self, w):
@@ -938,12 +1071,12 @@ class SurveyPanel(QWidget):
                       ("ลาดออก g₂", self.v_g2), ("ความยาวโค้ง L", self.v_L), ("ทุกระยะ", self.v_step)):
             f.addRow(t_, x)
         self._buttons(v, ("คำนวณโค้งดิ่ง", self.vertical),
-                      ("บันทึก CSV…", lambda: self._save_table(self.v_tab, "vertical_curve.csv")))
-        self.v_out = _out()
-        self.v_out.setMinimumHeight(80)
-        v.addWidget(self.v_out)
-        self.v_tab = self._result_table(["จุด", "STA", "x (ม.)", "ระดับแนวลาด g₁ (ม.)", "y (ม.)", "ระดับบนโค้ง (ม.)"])
-        v.addWidget(self.v_tab)
+                      ("บันทึก CSV…", lambda: self._save_table(self.vc_tab, "vertical_curve.csv")))
+        self.vc_out = _out()
+        self.vc_out.setMinimumHeight(80)
+        v.addWidget(self.vc_out)
+        self.vc_tab = self._result_table(["จุด", "STA", "x (ม.)", "ระดับแนวลาด g₁ (ม.)", "y (ม.)", "ระดับบนโค้ง (ม.)"])
+        v.addWidget(self.vc_tab)
         v.addWidget(QLabel("<b>การยกโค้ง (Superelevation)</b> — ช่วงยกโค้ง 1 : S,  S = 75 + 1.5V  (ตามบทเรียน; "
                            "งานออกแบบถนนใช้แบบ ทถ-2-104)"))
         f = QFormLayout()
@@ -976,8 +1109,8 @@ class SurveyPanel(QWidget):
         t += f"\nP.V.C. {SO.sta_text(r['pvc'])}  P.V.T. {SO.sta_text(r['pvt'])}"
         if r["turn"]:
             t += f"\n{r['turn'][0]} STA {SO.sta_text(r['turn'][1])}  ระดับ {r['turn'][5]:.3f} ม."
-        self.v_out.setPlainText(t)
-        self._fill(self.v_tab, [(n, SO.sta_text(s), f"{x:.3f}", f"{g:.3f}", f"{y + 0.0:.3f}".replace("-0.000", "0.000"),
+        self.vc_out.setPlainText(t)
+        self._fill(self.vc_tab, [(n, SO.sta_text(s), f"{x:.3f}", f"{g:.3f}", f"{y + 0.0:.3f}".replace("-0.000", "0.000"),
                                  f"{z:.3f}") for n, s, x, g, y, z in r["rows"]])
 
     def superelevation(self):
@@ -1001,11 +1134,20 @@ class SurveyPanel(QWidget):
             for c, t_ in enumerate(vals):
                 self.o_tab.setItem(r, c, QTableWidgetItem(t_))
         v.addWidget(self.o_tab)
+        g = QFormLayout()
+        self.o_ground = QComboBox()
+        self.o_ground.addItem("พิกัดสมมติ / พื้นดิน — ไม่ทอนระยะ", None)
+        for z in S.THAI_ZONES:
+            self.o_ground.addItem(f"พิกัด UTM โซน {z} — ทอนเป็นระยะพื้นดิน", z)
+        self.o_h = _num(-500, 9000, 2, 0.0, suffix=" ม.")
+        g.addRow("ชนิดพิกัด", self.o_ground)
+        g.addRow("ความสูงเฉลี่ยของพื้นที่ (ใช้เมื่อเป็น UTM)", self.o_h)
+        v.addLayout(g)
         self._buttons(v, ("คำนวณมุมและระยะวางผัง", self.setout),
                       ("บันทึก CSV…", lambda: self._save_table(self.o_res, "setout.csv")))
         self.o_out = QLabel()
         v.addWidget(self.o_out)
-        self.o_res = self._result_table(["จุด", "มุมขวาจากธงหลัง", "ระยะราบ (ม.)", "อะซิมุท"])
+        self.o_res = self._result_table(["จุด", "มุมขวาจากธงหลัง", "ระยะกริด (ม.)", "ระยะพื้นดินที่ต้องวัด (ม.)", "อะซิมุท"])
         self.o_res.setMinimumHeight(170)
         v.addWidget(self.o_res)
         f = QFormLayout()
@@ -1034,15 +1176,60 @@ class SurveyPanel(QWidget):
         self._buttons(v, ("คำนวณปริมาตรดิน", self.grid_volume))
         self.o_vol = _out()
         v.addWidget(self.o_vol)
+        v.addWidget(QLabel("<b>ปริมาตรจากเนื้อที่ในเส้นชั้นความสูง</b> (อ่างเก็บน้ำ เขื่อน กองดิน) — วิธีพื้นที่ปลาย"))
+        f = QFormLayout()
+        self.o_areas = QLineEdit("4300 6800 9500 10900")
+        self.o_ci = _num(0.01, 1000, 2, 10.0, suffix=" ม.")
+        f.addRow("เนื้อที่แต่ละเส้น เรียงตามระดับ (ตร.ม.)", self.o_areas)
+        f.addRow("ช่วงชั้นความสูง", self.o_ci)
+        v.addLayout(f)
+        self._buttons(v, ("คำนวณปริมาตร", self.contour_volume))
+        self.o_cv = QLabel()
+        v.addWidget(self.o_cv)
+        v.addWidget(QLabel("<b>การทำระดับสอบกลับ</b> (ข้ามหุบเขา แม่น้ำ) — ใส่ค่าอ่านไม้หลายค่าได้ คั่นด้วยช่องว่าง โปรแกรมเฉลี่ยให้"))
+        f = QFormLayout()
+        self.o_rec = [QLineEdit(t_) for t_ in ("1.245", "1.723 1.724 1.723 1.725 1.724",
+                                               "1.248 1.249 1.247 1.247 1.248", "1.726")]
+        for t_, x in zip(("ตั้งกล้องฝั่ง A: ไม้ A", "ตั้งกล้องฝั่ง A: ไม้ B", "ตั้งกล้องฝั่ง B: ไม้ A",
+                          "ตั้งกล้องฝั่ง B: ไม้ B"), self.o_rec):
+            f.addRow(t_, x)
+        v.addLayout(f)
+        self._buttons(v, ("คำนวณระดับสอบกลับ", self.reciprocal))
+        self.o_rc = QLabel()
+        v.addWidget(self.o_rc)
 
     def setout(self):
         pts = [(n, float(a.replace(",", "")), float(b.replace(",", ""))) for n, a, b in _cells(self.o_tab)]
         if len(pts) < 3:
             raise ValueError("ต้องมีจุดตั้งกล้อง ธงหลัง และจุดที่จะวางอย่างน้อย 1 จุด")
         r = SO.polar(pts[0][1:], pts[1][1:], pts[2:])
+        cf, note = 1.0, ""
+        if self.o_ground.currentData():
+            la, lo = S.from_utm(pts[0][2], pts[0][1], self.o_ground.currentData())
+            if not (5 <= la <= 21 and 97 <= lo <= 106):
+                raise ValueError("จุดตั้งกล้องไม่อยู่ในประเทศไทย — ตรวจลำดับ N, E และโซน")
+            k = S.to_utm(la, lo, zone=self.o_ground.currentData())["k"]
+            R = S.mean_radius(la, S.WGS84)
+            cf = k * R / (R + self.o_h.value())
+            note = f"<br>ตัวคูณรวม {cf:.8f} (k {k:.8f} × ความสูง {cf / k:.8f}) · ระยะพื้นดิน = ระยะกริด ÷ ตัวคูณรวม"
         self.o_out.setText(f"ตั้งกล้องที่ {pts[0][0]} ส่อง {pts[1][0]} ตั้ง 0°00′00″ · ระยะตรวจ {r['back_dist']:.3f} ม. · "
-                           f"อะซิมุท {S.dms(r['back_az'])}")
-        self._fill(self.o_res, [(n, S.dms(q), f"{d:.3f}", S.dms(z)) for n, q, d, z in r["points"]])
+                           f"อะซิมุท {S.dms(r['back_az'])}" + note)
+        self._fill(self.o_res, [(n, S.dms(q), f"{d:.3f}", f"{d / cf:.3f}", S.dms(z)) for n, q, d, z in r["points"]])
+
+    @staticmethod
+    def _numbers(e):
+        return [float(t_) for t_ in e.text().split()]
+
+    def contour_volume(self):
+        a = self._numbers(self.o_areas)
+        self.o_cv.setText(f"V = d/2 (A₁ + Aₙ + 2ΣA) = <b>{SO.end_areas(a, self.o_ci.value()):,.2f}</b> ลบ.ม.")
+
+    def reciprocal(self):
+        r = SO.reciprocal(*[self._numbers(e) for e in self.o_rec])
+        w = "สูงกว่า" if r["dh"] > 0 else "ต่ำกว่า"
+        self.o_rc.setText("ค่าเฉลี่ย {:.4f}, {:.4f} · {:.4f}, {:.4f}".format(*r["means"])
+                          + f"<br>ต่างระดับปรากฏ {r['d1']:+.4f} และ {r['d2']:+.4f} → ต่างระดับจริง A→B <b>{r['dh']:+.4f}</b> ม. "
+                          f"(B {w} A {abs(r['dh']):.4f} ม.) · คลาดเคลื่อนของแนวเล็ง {r['error'] * 1000:+.1f} มม.")
 
     def staff(self):
         fs = SO.staff_reading(self.o_bm.value(), self.o_bs.value(), self.o_want.value())
@@ -1061,6 +1248,187 @@ class SurveyPanel(QWidget):
         self.o_vol.setPlainText("\n".join(t))
 
     # ---- the network --------------------------------------------------------------------------------
+    # ---- drone survey -------------------------------------------------------------------
+    @staticmethod
+    def _cells(t):
+        """The rows that have anything in them: (row number, texts)."""
+        for r in range(t.rowCount()):
+            c = [(t.item(r, k).text().strip() if t.item(r, k) else "") for k in range(t.columnCount())]
+            if any(c):
+                yield r + 1, c
+
+    @staticmethod
+    def _put(t, rows):
+        for r, vals in enumerate(rows):
+            for c, x in enumerate(vals):
+                t.setItem(r, c, QTableWidgetItem(str(x)))
+
+    @staticmethod
+    def _floats(r, c):
+        try:
+            v = [float(x.replace(",", "")) for x in c]
+        except ValueError:
+            raise ValueError(f"แถวที่ {r}: ต้องกรอกตัวเลขให้ครบทุกช่อง") from None
+        if not all(map(math.isfinite, v)):
+            raise ValueError(f"แถวที่ {r}: ตัวเลขไม่ถูกต้อง")
+        return v
+
+    def _tab_uav(self, w):
+        v = QVBoxLayout(w)
+        v.addWidget(QLabel("<b>วางแผนบินถ่ายภาพ</b> — ตาม วสท. 012033-19 และมาตรฐานกรมโยธาธิการและผังเมือง"))
+        f = QFormLayout()
+        v.addLayout(f)
+        self.u_grade = QComboBox()
+        for k, g in UA.GRADES.items():
+            self.u_grade.addItem(g[0], k)
+        self.u_grade.setCurrentIndex(1)
+        self.u_f, self.u_sw, self.u_sh = (_num(0.1, 1000, 3, x, suffix=" มม.") for x in (16, 23.6, 15.6))
+        self.u_iw, self.u_ih = (_num(1, 100000, 0, x, suffix=" พิกเซล") for x in (6000, 4000))
+        self.u_ah, self.u_av = (_num(0.1, 10000, 1, x, suffix=" ซม.") for x in (10, 20))
+        self.u_h = _num(1, 10000, 2, 90, suffix=" ม.")
+        self.u_L, self.u_B = (_num(1, 1e6, 1, x, suffix=" ม.") for x in (600, 400))
+        self.u_ov, self.u_sd = (_num(0, 99, 0, x, suffix=" %") for x in (80, 70))
+        self.u_v = _num(0.1, 200, 1, 8, suffix=" ม./วินาที")
+        self.u_bat = _num(1, 600, 0, 20, suffix=" นาที")
+        for t_, x in (("ประเภทกล้อง", self.u_grade), ("ทางยาวโฟกัส f (ค่าจริง)", self.u_f), ("เซนเซอร์ กว้าง", self.u_sw),
+                      ("เซนเซอร์ สูง", self.u_sh), ("ภาพ กว้าง", self.u_iw), ("ภาพ สูง", self.u_ih),
+                      ("ความถูกต้องทางราบที่ต้องการ (95 %)", self.u_ah), ("ความถูกต้องทางดิ่งที่ต้องการ (95 %)", self.u_av)):
+            f.addRow(t_, x)
+        self._buttons(v, ("หาความสูงบินจากความถูกต้องที่ต้องการ", self.uav_gsd))
+        f = QFormLayout()
+        v.addLayout(f)
+        for t_, x in (("ความสูงบินเหนือพื้นดิน H", self.u_h), ("ความยาวพื้นที่ (ตามแนวบิน)", self.u_L),
+                      ("ความกว้างพื้นที่", self.u_B), ("ส่วนซ้อน", self.u_ov), ("ส่วนเกย", self.u_sd),
+                      ("ความเร็วบิน", self.u_v), ("เวลาบินต่อแบตเตอรี่", self.u_bat)):
+            f.addRow(t_, x)
+        self._buttons(v, ("คำนวณแผนการบิน", self.uav_plan))
+        self.u_out = _out()
+        self.u_out.setMinimumHeight(240)
+        v.addWidget(self.u_out)
+        v.addWidget(QLabel("<b>ตรวจความถูกต้องของแผนที่ด้วยจุดตรวจสอบ</b> — จุดที่ไม่ได้ใช้ในการประมวลผล (ควรมีอย่างน้อย 20 จุด)"))
+        self.u_tab = _table(["จุด", "N แผนที่", "E แผนที่", "Z แผนที่", "N สำรวจ", "E สำรวจ", "Z สำรวจ"], 40)
+        self.u_tab.setMinimumHeight(210)
+        self._put(self.u_tab, (("CP1", 1000.021, 2000.018, 50.04, 1000, 2000, 50), ("CP2", 1099.976, 2050.025, 51.17, 1100, 2050, 51.2),
+                               ("CP3", 1200.015, 1999.982, 49.95, 1200, 2000, 49.9)))
+        v.addWidget(self.u_tab)
+        f = QFormLayout()
+        self.u_scale = _num(1, 1e6, 0, 1000)
+        self.u_ci = _num(0.01, 1000, 2, 1.0, suffix=" ม.")
+        f.addRow("มาตราส่วนแผนที่ 1 :", self.u_scale)
+        f.addRow("ช่วงชั้นความสูง", self.u_ci)
+        v.addLayout(f)
+        self._buttons(v, ("คำนวณความถูกต้อง", self.uav_check))
+        self.u_acc = _out()
+        self.u_acc.setMinimumHeight(190)
+        v.addWidget(self.u_acc)
+
+    def uav_gsd(self):
+        g = UA.gsd_for(self.u_ah.value(), self.u_av.value(), self.u_grade.currentData())
+        h = UA.height(g, self.u_f.value(), self.u_sw.value(), self.u_iw.value())
+        self.u_h.setValue(h)
+        self.u_out.setPlainText(f"GSD ไม่เกิน {g:.2f} ซม./พิกเซล → บินสูงไม่เกิน {h:,.1f} ม."
+                                + (f"\nเพดานบินทั่วไป {UA.CEILING:g} ม. — ถ้าไม่ได้ขออนุญาต ให้ใส่ H = {UA.CEILING:g} ม."
+                                   if h > UA.CEILING else ""))
+
+    def uav_plan(self):
+        r = UA.plan(f=self.u_f.value(), sw=self.u_sw.value(), sh=self.u_sh.value(), iw=self.u_iw.value(), ih=self.u_ih.value(),
+                    h=self.u_h.value(), length=self.u_L.value(), width=self.u_B.value(), overlap=self.u_ov.value(),
+                    sidelap=self.u_sd.value(), speed=self.u_v.value(), grade=self.u_grade.currentData(), battery=self.u_bat.value())
+        t = [f"GSD {r['gsd']:.2f} ซม./พิกเซล · ภาพหนึ่งใบคลุม {r['across']:.1f} × {r['along']:.1f} ม.",
+             f"ระยะระหว่างภาพ {r['base']:.1f} ม. (ถ่ายทุก {r['interval']:.1f} วินาที) · ระยะระหว่างแนวบิน {r['spacing']:.1f} ม.",
+             f"แนวบิน {r['strips']} แนว × {r['per_strip']} ภาพ = {r['photos']:,} ภาพ (รวมเผื่อหัวท้ายแนวละ 2 ภาพ)",
+             f"ระยะบิน {r['distance'] / 1000:.2f} กม. ≈ {r['minutes']:.0f} นาที · {r['flights']} เที่ยวบิน (ไม่รวมขึ้น–ลง)",
+             f"ความเร็วชัตเตอร์ให้ภาพเลื่อนไม่เกิน 1 พิกเซล: เร็วกว่า 1/{math.ceil(1 / r['shutter'])} วินาที",
+             f"ความถูกต้องที่คาดได้ (95 %): ทางราบ {r['acc_h']:.1f} ซม. · ทางดิ่ง {r['acc_v']:.1f} ซม.",
+             f"จุดควบคุมภาคพื้นดิน อย่างน้อย {r['gcp']} จุด ห่างกันไม่เกิน {r['gcp_gap']:,} ม. "
+             f"รังวัดให้ถูกต้อง {r['gcp_acc_h']:.1f} ซม. (ราบ) {r['gcp_acc_v']:.1f} ซม. (ดิ่ง)",
+             f"เป้าจุดควบคุม กว้างไม่น้อยกว่า {r['target'][0]:.0f} ซม. (วสท. 15 GSD) หรือ {r['target'][1]:.0f} ซม. (กรมโยธาฯ 25 GSD)"]
+        t += [f"⚠ {x}" for x in r["warn"]]
+        self.u_out.setPlainText("\n".join(t))
+
+    def uav_check(self):
+        rows = [(c[0] or str(r), *self._floats(r, c[1:])) for r, c in self._cells(self.u_tab)]
+        r = UA.accuracy(rows)
+        sc, ci = self.u_scale.value(), self.u_ci.value()
+
+        def cls(x, limit):
+            k = UA.map_class(x, limit)
+            return f"ชั้น {k}" if k else "ไม่ผ่านชั้น 3"
+        t = [f"{n}: ΔN {a:+.3f}  ΔE {b:+.3f}  ΔZ {c:+.3f} ม." for n, a, b, c in r["rows"]]
+        t += [f"ค่าเฉลี่ย ΔN {r['mean'][0]:+.3f}  ΔE {r['mean'][1]:+.3f}  ΔZ {r['mean'][2]:+.3f} ม.",
+              f"RMSE N {r['rmse_n']:.3f} · E {r['rmse_e']:.3f} · ราบรวม {r['rmse_r']:.3f} · ดิ่ง {r['rmse_z']:.3f} ม.",
+              f"ความถูกต้องที่ความเชื่อมั่น 95 %: ทางราบ {r['h95']:.3f} ม. · ทางดิ่ง {r['v95']:.3f} ม.",
+              f"แผนที่ 1:{sc:,.0f} ทางราบ: {cls(max(r['rmse_n'], r['rmse_e']), sc * 0.00025)} (ชั้น 1 ≤ {sc * 0.00025:.3f} ม.)",
+              f"ช่วงชั้นความสูง {ci:g} ม. ทางดิ่ง: {cls(r['rmse_z'], ci / 3)} (ชั้น 1 ≤ {ci / 3:.3f} ม.) · "
+              f"จุดระดับบนแบบจำลอง: {cls(r['rmse_z'], ci / 6)} (ชั้น 1 ≤ {ci / 6:.3f} ม.)"]
+        if r["n"] < 20:
+            t.append(f"⚠ มีจุดตรวจสอบ {r['n']} จุด — มาตรฐานให้ใช้อย่างน้อย 20 จุด")
+        if not r["ratio_ok"]:
+            t.append("⚠ RMSE ของ N และ E ต่างกันมาก ค่าความถูกต้องทางราบ 95 % เป็นค่าประมาณ")
+        self.u_acc.setPlainText("\n".join(t))
+
+    # ---- least squares ------------------------------------------------------------------
+    def _tab_adjust(self, w):
+        v = QVBoxLayout(w)
+        v.addWidget(QLabel("<b>ปรับแก้โครงข่ายระดับ</b> — น้ำหนัก = 1/ระยะ · ใช้ได้หลายวงรอบและหลายหมุดหลักฐานพร้อมกัน"))
+        self.ls_fix = _table(["หมุดที่ทราบค่า", "ระดับ (ม.)"], 6)
+        self._put(self.ls_fix, (("A", 100),))
+        self.ls_fix.setMaximumHeight(170)
+        v.addWidget(self.ls_fix)
+        self.ls_tab = _table(["จากหมุด", "ถึงหมุด", "ต่างระดับ (ม.)", "ระยะ (กม.)"], 100)
+        self.ls_tab.setMinimumHeight(220)
+        self._put(self.ls_tab, (("A", "B", 10.60, 1.0), ("B", "C", 5.42, 0.7), ("C", "D", -8.47, 0.8), ("D", "A", -7.31, 0.5)))
+        v.addWidget(self.ls_tab)
+        self.ls_hts = self._result_table(["หมุด", "ระดับปรับแก้ (ม.)", "σ (มม.)"])
+        self._buttons(v, ("ปรับแก้โครงข่าย", self.adjust),
+                      ("บันทึก CSV…", lambda: self._save_table(self.ls_hts, "ระดับปรับแก้.csv")))
+        self.ls_out = _out()
+        v.addWidget(self.ls_out)
+        self.ls_hts.setMinimumHeight(190)
+        v.addWidget(self.ls_hts)
+        self.ls_res = self._result_table(["สาย", "ต่างระดับ (ม.)", "ค่าแก้ (มม.)", "ปรับแก้แล้ว (ม.)", "ค่าแก้มาตรฐาน"])
+        self.ls_res.setMinimumHeight(190)
+        v.addWidget(self.ls_res)
+        v.addWidget(QLabel("<b>ค่าวัดซ้ำ</b> — คั่นด้วยช่องว่าง"))
+        self.ls_vals = QLineEdit("99.98 99.99 100.00 100.01 100.02")
+        v.addWidget(self.ls_vals)
+        self._buttons(v, ("หาค่าเฉลี่ยและความเชื่อมั่น", self.repeat))
+        self.ls_rep = QLabel()
+        v.addWidget(self.ls_rep)
+
+    def adjust(self):
+        fixed = {}
+        for r, c in self._cells(self.ls_fix):
+            if not c[0]:
+                raise ValueError(f"หมุดที่ทราบค่า แถวที่ {r}: ต้องกรอกชื่อหมุด")
+            if c[0] in fixed:
+                raise ValueError(f"หมุด {c[0]} กรอกค่าระดับซ้ำ")
+            fixed[c[0]] = self._floats(r, c[1:])[0]
+        lines = []
+        for r, c in self._cells(self.ls_tab):
+            if not c[0] or not c[1]:
+                raise ValueError(f"สายระดับแถวที่ {r}: ต้องกรอกชื่อหมุดต้นและปลาย")
+            lines.append((c[0], c[1], *self._floats(r, c[2:])))
+        n = AD.level_network(fixed, lines)
+        t = [f"สายระดับ n = {n['n']} · หมุดที่ต้องหา u = {n['u']} · ค่าที่วัดเกิน r = {n['r']}"]
+        if n["r"]:
+            t.append(f"σ₀ = ±{n['s0'] * 1000:.2f} มม. ต่อ √กม.")
+            big = [f"{x['from']} → {x['to']}" for x in n["lines"] if n["r"] > 1 and x["t"] and x["t"] > 3]
+            if big:
+                t.append("⚠ ค่าแก้มาตรฐานเกิน 3 ควรตรวจหรือวัดใหม่: " + ", ".join(big))
+        else:
+            t.append("⚠ ไม่มีค่าที่วัดเกิน จึงตรวจและปรับแก้ไม่ได้ — ต้องวัดให้เข้าบรรจบ")
+        self.ls_out.setPlainText("\n".join(t))
+        self._fill(self.ls_hts, [(k, f"{h:.4f}", "หมุดหลักฐาน" if k in fixed else
+                                 "-" if n["sd"][k] is None else f"{n['sd'][k] * 1000:.1f}") for k, h in n["levels"].items()])
+        self._fill(self.ls_res, [(f"{x['from']} → {x['to']}", f"{x['dh']:+.4f}", f"{x['v'] * 1000:+.1f}", f"{x['adj']:+.4f}",
+                                 "-" if x["t"] is None else f"{x['t']:.2f}") for x in n["lines"]])
+
+    def repeat(self):
+        r = AD.repeated(self._numbers(self.ls_vals))
+        self.ls_rep.setText(f"n {r['n']} · ค่าเฉลี่ย <b>{r['mean']:.4f}</b> · σ ของการวัดหนึ่งครั้ง ±{r['s']:.4f} · "
+                           f"σ ของค่าเฉลี่ย ±{r['sm']:.4f} · ที่ 95 % ±{r['e95']:.4f}")
+
     def _tab_network(self, w):
         v = QVBoxLayout(w)
         note = QLabel("กรอกกิจกรรม ระยะเวลา และกิจกรรมก่อนหน้า (คั่นด้วย ,) — โปรแกรมหา ES EF LS LF ระยะลอยตัว และสายวิกฤต · "
@@ -1182,12 +1550,12 @@ class SurveyPanel(QWidget):
         b3 = QPushButton("ความลึกชั้นที่ 2")
         b3.clicked.connect(lambda: _safe(self, self.refraction))
         f.addRow(b3)
-        self.p_out = _out()
-        f.addRow(self.p_out)
+        self.g_phys_out = _out()
+        f.addRow(self.g_phys_out)
 
     def gravity(self):
         r = S.gravity_anomaly(self.p_g.value(), S.parse_angle(self.p_lat.text()), self.p_h.value(), self.p_rho.value())
-        self.p_out.setPlainText(
+        self.g_phys_out.setPlainText(
             f"ความโน้มถ่วงปกติ GRS80 (Somigliana) {r['normal']:,.3f} mGal\n"
             f"แก้อิสระอากาศ +{S.FREE_AIR_MGAL_PER_M} mGal/ม. × h · ค่าผิดปกติอิสระอากาศ {r['free_air']:+,.3f} mGal\n"
             f"แก้บูแกร์ 2πGρh = {S.bouguer_slab(self.p_h.value(), self.p_rho.value()):.3f} mGal · "
@@ -1197,11 +1565,11 @@ class SurveyPanel(QWidget):
         k_ = self.p_arr.currentData()
         rho = S.apparent_resistivity(k_, self.p_R.value(), a=self.p_a.value(), ab2=self.p_ab.value(),
                                      mn2=self.p_mn.value(), n=int(self.p_n.value()))
-        self.p_out.setPlainText(f"สภาพต้านทานไฟฟ้าปรากฏ ρa = {rho:,.3f} Ω·ม. ({self.p_arr.currentText()})")
+        self.g_phys_out.setPlainText(f"สภาพต้านทานไฟฟ้าปรากฏ ρa = {rho:,.3f} Ω·ม. ({self.p_arr.currentText()})")
 
     def refraction(self):
         z = S.refraction_depth(self.p_v1.value(), self.p_v2.value(), ti=self.p_ti.value())
-        self.p_out.setPlainText(f"ความลึกถึงชั้นที่ 2: z = ti·V1·V2 / (2√(V2² − V1²)) = {z:.3f} ม.")
+        self.g_phys_out.setPlainText(f"ความลึกถึงชั้นที่ 2: z = ti·V1·V2 / (2√(V2² − V1²)) = {z:.3f} ม.")
 
     # ---- standards and law ---------------------------------------------------------
     def _tab_law(self, w):

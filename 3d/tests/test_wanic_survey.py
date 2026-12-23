@@ -165,7 +165,7 @@ def test_the_panel_works_and_the_launcher_opens_it():
     from core import wanic_tabs
     assert wanic_tabs.icon_key(TITLE) == "wanic_survey" and wanic_tabs.short_name(TITLE) == "สำรวจ"
     p = SurveyPanel()
-    assert p.tabs.count() == 16
+    assert p.tabs.count() == 19
     p.points()                                   # ข้อ 64: the instrument's Z moved onto รทก. through the BM
     out = p.p_out.toPlainText()
     assert "+81.6530" in out and "Z 101.2610" in out and "Z 101.5030" in out
@@ -186,7 +186,7 @@ def test_the_panel_works_and_the_launcher_opens_it():
     p.gravity()
     p.resist()
     p.refraction()
-    assert "ม." in p.p_out.toPlainText()
+    assert "ม." in p.g_phys_out.toPlainText()
     import importlib.util
     import pathlib
     spec = importlib.util.spec_from_file_location(
@@ -255,3 +255,18 @@ def test_tgm2017_files_and_the_tab():
     p.c_N.setValue(1521000)
     p.grid_to_geo()
     assert "UTM WGS84" in p.c_out.toPlainText()
+
+
+def test_no_two_tabs_share_a_widget_name():
+    """A name used by two tabs sends one tab's result to the other (level line / vertical curve, 23 Dec)."""
+    import ast
+    import inspect
+    from plugins.wanic_survey import SurveyPanel
+    owner = {}
+    for name, fn in vars(SurveyPanel).items():
+        if not name.startswith("_tab_"):
+            continue
+        tree = ast.parse("if 1:\n" + inspect.getsource(fn))
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store) and getattr(n.value, "id", "") == "self":
+                assert owner.setdefault(n.attr, name) == name, (n.attr, owner[n.attr], name)
