@@ -510,7 +510,8 @@ class ProcureDialog(QDialog):
         except Exception as e:                        # shown to the user, never swallowed
             QMessageBox.critical(self, self.windowTitle(), f"อ่านไฟล์ไม่สำเร็จ:\n{e}")
             return
-        p.work_type = self.kind.currentData() or "building"
+        if not getattr(p, "work_type_found", False):      # the bill names its kind of work: keep it
+            p.work_type = self.kind.currentData() or "building"
         self.p = p
         self.path = None
         self.record("รับข้อมูลใบแจ้งปริมาณงาน")

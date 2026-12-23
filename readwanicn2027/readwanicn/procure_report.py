@@ -90,6 +90,24 @@ def Q(x, digits=2, **kw) -> Cell:
     return Cell(text=f"{x:,.{digits}f}", value=x, digits=digits, **kw)
 
 
+def QTY(x, **kw) -> Cell:
+    """A quantity: 2 decimals, more when the bill has them (0.001 ลบ.ม. is not «0.00»)."""
+    if x is None or x == "":
+        return Q(x, **kw)
+    digits = 2
+    while digits < 4 and abs(round(x, digits) - x) > 1e-9:
+        digits += 1
+    return Q(x, digits, **kw)
+
+
+def project_name(p) -> str:
+    """«โครงการ …» once, though the bill's own name may start with it."""
+    t = P.arabic(p.title).strip() if p.title else ""
+    if not t:
+        return "โครงการ ..........................................."
+    return t if t.startswith("โครงการ") else f"โครงการ {t}"
+
+
 # -- HTML / PDF -----------------------------------------------------------------------------------
 
 def _cell_html(c: Cell, tag="td", width=None) -> str:
@@ -491,7 +509,7 @@ def _work_name(p: P.Project) -> str:
 
 
 def _project_line(p: P.Project) -> str:
-    s = f"โครงการ {p.title or '...........................'}"
+    s = project_name(p)
     if p.budget:
         s += f"  งบประมาณ {p.budget:,.2f} บาท"
     if p.project_no:
@@ -541,8 +559,9 @@ def adjust_note(res) -> str:
     k = sum(1 for x in res.rows[:res.adjust_row + 1] if not x.item.header)
     no = P.arabic(r.item.no or r.item.code) or str(k)
     way = "เพิ่ม" if r.adjusted > 0 else "ลด"
-    return (f"ส่วนต่างที่เกลี่ยไม่ลงตัว {abs(r.adjusted):,.2f} บาท ปรับ{way}ในลำดับที่ {no} "
-            f"«{P.arabic(r.item.label)}» (แรเงาสีเทา)")
+    name = P.arabic(r.item.label)
+    name = name if len(name) <= 48 else name[:46].rstrip() + "…"
+    return f"ส่วนต่างที่เกลี่ยไม่ลงตัว {abs(r.adjusted):,.2f} บาท ปรับ{way}ในลำดับที่ {no} (แรเงาสีเทา) «{name}»"
 
 
 def report_651(p: P.Project) -> list:
@@ -555,7 +574,7 @@ def report_651(p: P.Project) -> list:
     qty_word = p.work[1]
     building = p.work_type in ("building", "building_south")
     title = P.arabic(p.title) or "..........................."
-    head_line = f"โครงการ{work} {title}"
+    head_line = project_name(p)
     if p.budget:
         head_line += f"  งบประมาณ {p.budget:,.2f} บาท"
     if p.project_no:
@@ -571,8 +590,13 @@ def report_651(p: P.Project) -> list:
     head = [[C("ลำดับที่", align="center"), C("รายการ", align="center"), C("หน่วย", align="center"),
              C("ค่างานต้นทุน", align="center"), C("Factor F / Vat", align="center"), C("ราคากลาง", align="center")]
             + ([C("ราคากลาง\nบวกเพิ่มร้อยละ 5", align="center")] if south else [])]
-    names = [f"{work} (ค่าวัสดุและค่าแรง)" if building else work, "งานครุภัณฑ์จัดซื้อ (ถ้ามี)",
-             "ค่าใช้จ่ายพิเศษตามข้อกำหนด (ถ้ามี)"]
+    names = []
+    for g in res.groups:
+        if g[0].startswith("งานก่อสร้าง"):
+            part = g[0][len("งานก่อสร้าง"):]                     # « (Factor F 1.2520)» when F differs by part
+            names.append((f"{work} (ค่าวัสดุและค่าแรง)" if building else work) + part)
+        else:
+            names.append(g[0] + " (ถ้ามี)")
     body = []
     for i, (g, nm) in enumerate(zip(res.groups, names)):
         _n, cost, fac, mid, mid_up, _red = g
@@ -620,7 +644,7 @@ def report_651(p: P.Project) -> list:
              C("หน่วย", align="center", rowspan=2), C(qty_word, align="center", rowspan=2),
              C("ราคากลางงานก่อสร้าง (บาท)", align="center", colspan=len(mid_cols)),
              C("ราคาที่ปรับลดตามคำเสนอ (บาท)", align="center", colspan=2)],
-            mid_cols + [C("ราคาที่ปรับลด", align="center"), C("ราคาต่อหน่วย", align="center")]]
+            mid_cols + [C("ราคาที่ปรับลด", align="center"), C("ราคา\nต่อหน่วย", align="center")]]
     sub = {k: P.subtotals(res.rows, k) for k in ("cost", "mid", "mid_up", "reduced")}
     body = []
     for kind, i in _bill_events(res.rows, building):
@@ -637,7 +661,7 @@ def report_651(p: P.Project) -> list:
             adj = i == res.adjust_row
             row = [C(it.no or "", align="center", bg=GREY if adj else ""),
                    C(it.label + (" (*)" if adj else ""), indent=max(0, it.level - 1), bg=GREY if adj else ""),
-                   C(it.unit, align="center"), Q(it.qty), N(r.cost), Q(r.factor, 4, align="center"), N(r.mid)]
+                   C(it.unit, align="center"), QTY(it.qty), N(r.cost), Q(r.factor, 4, align="center"), N(r.mid)]
             if south:
                 row.append(N(r.mid_up))
             row += [N(r.reduced, bg=GREY if adj else "", bold=adj), N(r.unit_price, bg=GREY if adj else "")]
@@ -654,7 +678,7 @@ def report_651(p: P.Project) -> list:
     body.append([C("วงเงินรวม", align="right", colspan=ncol - 1)]
                 + [N(res.mid_up_total if south else res.mid_total)]
                 + [N(res.reduced_total, bold=True, bg=GREY), C("(*)", align="left")])
-    a.blocks.append(Table(head, body, [5, 33, 6, 8, 12.5, 7, 12.5] + ([13] if south else []) + [14, 11], 8.5))
+    a.blocks.append(Table(head, body, [7.5, 31, 6, 8, 12.5, 7, 12.5] + ([13] if south else []) + [14, 11], 8.5))
     a.p("หมายเหตุ  (*) ส่วนต่างนี้ให้ปรับเพิ่ม/ลด ในรายการใดรายการหนึ่งได้ตามความเหมาะสม ยกเว้น "
         "รายการค่าใช้จ่ายพิเศษตามข้อกำหนด\n             ทั้งนี้ วงเงินรวมของการปรับลดราคาจะต้องเท่ากับ"
         "ราคาตามคำเสนอของผู้ชนะการจัดซื้อจัดจ้าง", size=9.5)
@@ -679,7 +703,7 @@ def report_651(p: P.Project) -> list:
     head = [[C("ลำดับที่", align="center", rowspan=2), C("รายการ", align="center", rowspan=2),
              C("หน่วย", align="center", rowspan=2), C(qty_word, align="center", rowspan=2),
              C("ราคาที่ปรับลดตามคำเสนอ (บาท)", align="center", colspan=2)],
-            [C("ราคา" if building else "ราคาที่ปรับลด", align="center"), C("ราคาต่อหน่วย", align="center")]]
+            [C("ราคา" if building else "ราคาที่ปรับลด", align="center"), C("ราคา\nต่อหน่วย", align="center")]]
     body = []
     for kind, i in _bill_events(res.rows, building):
         r = res.rows[i]
@@ -689,14 +713,14 @@ def report_651(p: P.Project) -> list:
                          C("") if building else N(sub["reduced"].get(i)), C("")])
         elif kind == "line":
             body.append([C(it.no or "", align="center"), C(it.label, indent=max(0, it.level - 1)),
-                         C(it.unit, align="center"), Q(it.qty), N(r.reduced), N(r.unit_price)])
+                         C(it.unit, align="center"), QTY(it.qty), N(r.reduced), N(r.unit_price)])
         else:
             name = f"รวม {_group_name(it)}" if it.level == 1 else f"รวม{_group_name(it)}"
             body.append([C(""), C(name, bold=True, align="right" if it.level == 1 else "left",
                                   indent=max(0, it.level - 1)), C(""), C(""),
                          N(sub["reduced"].get(i), bold=True), C("")])
     body.append([C("วงเงินตามสัญญา", align="right", colspan=4), N(res.reduced_total, bold=True, bg=GREY), C("")])
-    b.blocks.append(Table(head, body, [7, 55, 8, 10, 12, 10], 9))
+    b.blocks.append(Table(head, body, [8, 52, 8, 10, 12, 10], 9))
     return [a, b]
 
 
@@ -795,8 +819,8 @@ def report_124(p: P.Project) -> list:
           + (f" เริ่ม {P.thai_date(p.start)}" if p.start else ""), align="center", size=11.5)
     fs = 9.0 if n <= 8 else 8.0 if n <= 12 else 6.5
     head = [[C("ที่", align="center", rowspan=2), C("รายการ", align="center", rowspan=2),
-             C("หน่วย", align="center", rowspan=2), C("ปริมาณงาน", align="center", rowspan=2),
-             C("ราคาต่อหน่วย", align="center", rowspan=2), C("เป็นเงิน", align="center", rowspan=2),
+             C("หน่วย", align="center", rowspan=2), C("ปริมาณ\nงาน", align="center", rowspan=2),
+             C("ราคา\nต่อหน่วย", align="center", rowspan=2), C("เป็นเงิน", align="center", rowspan=2),
              C("%", align="center", rowspan=2)] + [C(f"เดือนที่ {m + 1}", align="center") for m in range(n)],
             [C(plan.labels[m] if plan.labels else f"{d} วัน", align="center", bold=True, bg="#fff2cc")
              for m, d in enumerate(plan.days)]]
@@ -812,7 +836,7 @@ def report_124(p: P.Project) -> list:
         k += 1
         a, pc, pl = lines[id(it)]
         cells = [C(k, align="center"), C(it.label, indent=max(0, it.level - 1)), C(it.unit, align="center"),
-                 Q(it.qty), N(r.unit_price), N(a), Q(pc, 2)]
+                 QTY(it.qty), N(r.unit_price), N(a), Q(pc, 2)]
         for v in pl:
             cells.append(Q(v, 0 if abs(v - round(v)) < 1e-6 else 2, align="center",
                            bg=PLAN_SHADE if v > 0 else "") if v > 0 else C(""))
@@ -874,7 +898,7 @@ def report_78(p: P.Project) -> list:
     a = Report("ว78 ภาคผนวก 1")
     a.p("ภาคผนวก 1", align="right", bold=True, size=12)
     a.p("ตารางการจัดทำแผนการใช้พัสดุที่ผลิตภายในประเทศ", align="center", bold=True, size=15)
-    a.p(f"โครงการ {p.title or '..........................................'}", align="center", size=12)
+    a.p(project_name(p), align="center", size=12)
     a.p("รายการพัสดุหรือครุภัณฑ์ที่ใช้ในโครงการ\nแผนการใช้พัสดุที่ผลิตภายในประเทศ", align="center", bold=True,
         size=12)
     if w.exempt:
@@ -885,11 +909,11 @@ def report_78(p: P.Project) -> list:
              C("พัสดุ\nต่างประเทศ", align="center")]]
     body = []
     for k, (it, amt, d) in enumerate(w.materials, 1):
-        body.append([C(k, align="center"), C(it.label), C(it.unit, align="center"), Q(it.qty),
+        body.append([C(k, align="center"), C(it.label), C(it.unit, align="center"), QTY(it.qty),
                      N(price[id(it)].unit_price), N(amt), N(amt * d / 100), N(amt * (100 - d) / 100)])
     body.append([C("รวม", bold=True, align="center"), C(""), C(""), C(""), C(""), N(w.mat_total, bold=True),
                  N(w.mat_domestic, bold=True), N(w.mat_total - w.mat_domestic, bold=True)])
-    body.append([C("อัตรา\n(ร้อยละ)", bold=True, align="center"), C(""), C(""), C(""), C(""),
+    body.append([C("ร้อยละ", bold=True, align="center"), C(""), C(""), C(""), C(""),
                  Q(100.0, 2, bold=True), Q(w.mat_pct, 2, bold=True, bg="#e2efda" if w.mat_ok else "#f8cbad"),
                  Q(100 - w.mat_pct if w.mat_total else 0.0, 2, bold=True)])
     a.blocks.append(Table(head, body, [6, 40, 7, 8, 10, 11, 11, 11], 10))
@@ -901,7 +925,7 @@ def report_78(p: P.Project) -> list:
     b = Report("ว78 ภาคผนวก 2")
     b.p("ภาคผนวก 2", align="right", bold=True, size=12)
     b.p("ตารางการจัดทำแผนการใช้เหล็กที่ผลิตภายในประเทศ", align="center", bold=True, size=15)
-    b.p(f"โครงการ {p.title or '..........................................'}", align="center", size=12)
+    b.p(project_name(p), align="center", size=12)
     b.p("รายการพัสดุหรือครุภัณฑ์ที่ใช้ในโครงการ\nแผนการใช้เหล็กที่ผลิตภายในประเทศ", bold=True, size=12)
     b.p(f"ปริมาณเหล็กทั้งโครงการ {w.steel_t:,.4f} ตัน", bold=True, size=12)
     head = [[C("ลำดับ", align="center"), C("รายการ", align="center"), C("หน่วย", align="center"),
@@ -909,13 +933,13 @@ def report_78(p: P.Project) -> list:
              C("เหล็ก\nในประเทศ (ตัน)", align="center"), C("เหล็ก\nต่างประเทศ (ตัน)", align="center")]]
     body = []
     for k, (it, t, d) in enumerate(w.steel, 1):
-        body.append([C(k, align="center"), C(it.label), C(it.unit, align="center"), Q(it.qty),
+        body.append([C(k, align="center"), C(it.label), C(it.unit, align="center"), QTY(it.qty),
                      Q(t, 4) if t is not None else C("ไม่ทราบน้ำหนัก", align="center", bg="#f8cbad"),
                      Q(t * d / 100, 4) if t is not None else C(""),
                      Q(t * (100 - d) / 100, 4) if t is not None else C("")])
     body.append([C("รวม", bold=True, align="center"), C(""), C(""), C(""), Q(w.steel_t, 4, bold=True),
                  Q(w.steel_dom_t, 4, bold=True), Q(w.steel_t - w.steel_dom_t, 4, bold=True)])
-    body.append([C("อัตรา\n(ร้อยละ)", bold=True, align="center"), C(""), C(""), C(""), Q(100.0, 2, bold=True),
+    body.append([C("ร้อยละ", bold=True, align="center"), C(""), C(""), C(""), Q(100.0, 2, bold=True),
                  Q(w.steel_pct, 2, bold=True, bg="#e2efda" if w.steel_ok else "#f8cbad"),
                  Q(100 - w.steel_pct if w.steel_t else 0.0, 2, bold=True)])
     b.blocks.append(Table(head, body, [6, 46, 7, 9, 10, 11, 11], 10))
@@ -930,12 +954,15 @@ def report_78(p: P.Project) -> list:
     c = Report("ว78 ภาคผนวก 3")
     c.p("ภาคผนวก 3", align="right", bold=True, size=12)
     c.p("ตารางรายงานผลการใช้พัสดุที่ผลิตภายในประเทศ", align="center", bold=True, size=15)
-    c.p(f"โครงการ {p.title or '..........................................'}", align="center", size=12)
+    c.p(project_name(p), align="center", size=12)
     all_value = w.mat_total + w.steel_value
     n_lines = len(w.materials) + len(w.steel)
     c.p("การใช้พัสดุทั้งโครงการ", bold=True, size=12)
-    c.p(f"รายการพัสดุทั้งโครงการ  {n_lines:,} รายการ\nมูลค่าพัสดุทั้งโครงการ  {all_value:,.2f} บาท", size=12)
-    c.p("มูลค่าการใช้พัสดุที่ผลิตภายในประเทศ", bold=True, size=12)
+    c.p(f"รายการพัสดุทั้งโครงการ  {n_lines:,} รายการ\nมูลค่าพัสดุทั้งโครงการ  {all_value:,.2f} บาท"
+        + (f"\n(พัสดุตามภาคผนวก 1 {w.mat_total:,.2f} บาท + เหล็กตามภาคผนวก 2 {w.steel_value:,.2f} บาท)"
+           if w.steel_value else ""), size=12)
+    c.p("มูลค่าการใช้พัสดุที่ผลิตภายในประเทศ" + (" (พัสดุตามภาคผนวก 1 ไม่รวมเหล็ก)" if w.steel_value else ""),
+        bold=True, size=12)
     c.blocks.append(Table([[C("รายการ", align="center"), C("จำนวนเงิน (บาท)", align="center"),
                             C("อัตรา (ร้อยละ)", align="center")]],
                           [[C("มูลค่าพัสดุที่ผลิตภายในประเทศ"), N(w.mat_domestic), Q(w.mat_pct, 2, align="center")],
@@ -1051,7 +1078,7 @@ def report_work(p: P.Project) -> list:
             when = [C(date(d0), align="center"), C(date(d1), align="center"), C(d1 - d0 + 1, align="center")]
         else:
             when = [C(""), C(""), C("")]
-        body.append([C(k, align="center"), C(it.label, indent=max(0, it.level - 1)), Q(it.qty),
+        body.append([C(k, align="center"), C(it.label, indent=max(0, it.level - 1)), QTY(it.qty),
                      C(it.unit, align="center")] + when
                     + [C("", bg=BAR if v else "") for v in halves])
     acc = [C("แผนงานสะสม (%)", align="right", bold=True, colspan=7)] + [

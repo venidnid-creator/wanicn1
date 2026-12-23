@@ -187,6 +187,7 @@ class Item:
     special: bool = False           # ค่าใช้จ่ายพิเศษตามข้อกำหนด: ไม่ปรับลด
     equip: bool = False             # งานครุภัณฑ์จัดซื้อ: Factor = VAT 1.07
     factor: float = 0.0             # Factor F ของรายการตามไฟล์ BOQ (คอลัมน์ F / FN) — ใช้ตามนั้น ไม่เปลี่ยน
+    mid: float = 0.0                # ราคากลางของรายการตามไฟล์ (คอลัมน์ «ราคากลาง») — 0 = คำนวณ ค่างานต้นทุน × F
     # ว78
     domestic: float = 100.0         # ร้อยละพัสดุในประเทศ
     steel: bool | None = None       # None = ให้โปรแกรมตัดสินจากชื่อ
@@ -253,6 +254,7 @@ class Project:
                 d[k] = arabic(d[k])
         p = cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
         p.items = items
+        clean_info(p)
         return p
 
     def save(self, path) -> None:
@@ -507,6 +509,7 @@ def _map_columns(labels) -> dict:
     return col
 
 
+DOTTED_RE = re.compile(r"^\d+(\.\d+)+$")
 TOTAL_RE = re.compile(r"^(รวม|ยอดรวม|รวมเป็นเงิน|รวมทั้งสิ้น|รวมค่า|วงเงิน|รวม\s*งาน)")
 
 
@@ -523,6 +526,12 @@ def parse_rows(rows) -> list:
     col = _map_columns(labels)
     if col["name"] is None:
         return []
+    # «ลำดับที่ตามสัญญา» 1 2 3 … and «ลำดับที่» 1.1.1 … in two columns: the dotted one gives the codes
+    nos = [i for i, lab in enumerate(labels) if lab.startswith("ลำดับ") or lab == "ที่"]
+    dotted = {i: sum(1 for r in rows[h + nhead:] if DOTTED_RE.match(text(_cell(r, i)))) for i in nos}
+    code_col = max(dotted, key=dotted.get) if dotted and max(dotted.values()) else None
+    if code_col is not None and col["no"] == code_col and len(nos) > 1:
+        col["no"] = next(i for i in nos if i != code_col)
     items = []
     for row in rows[h + nhead:]:
         name = text(_cell(row, col["name"]))
@@ -543,10 +552,15 @@ def parse_rows(rows) -> list:
         if not cost and g("mid"):
             cost = g("mid")
         code, level = split_code(name)
+        if not code and code_col is not None:
+            c = text(_cell(row, code_col))
+            if DOTTED_RE.match(c) or re.fullmatch(r"\d+", c):
+                code, level = c, c.count(".") + 1
         it = Item(name=name, unit=text(_cell(row, col["unit"])), qty=qty, mat_unit=mu, mat_amt=ma,
                   lab_unit=lu, lab_amt=la, cost=cost, no=text(_cell(row, col["no"])), code=code, level=level)
         fx = g("factor") if col.get("factor") is not None else 0.0
         it.factor = fx if 1.0 <= fx < 3.0 else 0.0
+        it.mid = g("mid") if col.get("mid") is not None and col["mid"] != col.get("total") else 0.0
         it.header = not qty and not cost
         it.special = "ค่าใช้จ่ายพิเศษ" in name
         it.equip = "ครุภัณฑ์" in name and it.header is False
@@ -570,7 +584,7 @@ def _find_factor(rows) -> float:
     return 0.0
 
 
-INFO_KEYS = (("title", ("ชื่อโครงการ/งานก่อสร้าง", "ชื่อโครงการ", "โครงการ", "กลุ่มงาน/งาน")),
+INFO_KEYS = (("title", ("ชื่อโครงการ/งานก่อสร้าง", "ชื่อโครงการ", "โครงการ/งานก่อสร้าง", "โครงการ", "กลุ่มงาน/งาน")),
              ("agency", ("หน่วยงานเจ้าของโครงการ/งานก่อสร้าง", "หน่วยงานเจ้าของโครงการ", "หน่วงานเจ้าของโครงการ")),
              ("place", ("สถานที่ก่อสร้าง",)))
 
@@ -588,10 +602,59 @@ def _find_info(rows) -> dict:
                         rest = s[len(w):].strip(" :")
                         if not rest and i + 1 < len(cells):
                             rest = cells[i + 1]
-                        if rest and len(rest) > 3:
-                            out[key] = re.sub(r"\s{2,}", " ", rest)
+                        for _k, others in INFO_KEYS:       # «โครงการ … หน่วยงานเจ้าของโครงการ …» in one cell
+                            for o in others:
+                                j = rest.find(o)
+                                if j > 0 and _k != key and _k not in out:
+                                    out[_k] = _one_of(rest[j + len(o):].strip(" :"))
+                                    rest = rest[:j]
+                        if rest and len(rest.strip()) > 3:
+                            out[key] = _one_of(rest)
                         break
     return out
+
+
+def _one_of(s: str) -> str:
+    """«ชื่อในระบบ e-GP / ชื่อโครงการ» or «อบต.ไม้ขาว / อบต.ไม้ขาว»: the one name (the shorter when one
+    holds the other)."""
+    s = re.sub(r"\s{2,}", " ", s).strip(" :")
+    parts = [x.strip() for x in s.split(" / ")]
+    if len(parts) == 2 and parts[0] and parts[1]:
+        a, b = parts
+        if a == b or b in a:
+            return b
+        if a in b:
+            return a
+        if b.startswith("โครงการ") and re.search(r"ประกวดราคา|คัดเลือก|เฉพาะเจาะจง|e-bidding", a):
+            return b                           # «ประกวดราคาจ้าง … (e-bidding) / โครงการ …»: the project's own name
+    return s
+
+
+def clean_info(p: "Project") -> None:
+    """Jobs read by 2027.4.16 and before kept «/งานก่อสร้าง … / … หน่วยงานเจ้าของโครงการ/งานก่อสร้าง …»
+    (the e-GP heading in one cell) as the project name: read the names out of it again."""
+    t = (p.title or "").strip()
+    if t.startswith("/") or "หน่วยงานเจ้าของโครงการ" in t:
+        rest = t.lstrip("/ ")
+        rest = rest[len("งานก่อสร้าง"):] if rest.startswith("งานก่อสร้าง") else rest
+        info = _find_info([["โครงการ/งานก่อสร้าง " + rest.strip()]])
+        p.title = info.get("title", p.title)
+        if info.get("agency") and (not p.agency or " / " in p.agency or p.agency in info["agency"]):
+            p.agency = info["agency"]
+    if p.agency and " / " in p.agency:
+        p.agency = _one_of(p.agency)
+
+
+def guess_work_type(rows) -> str:
+    """ว651 ตัวอย่าง 1–4 from the bill's own title («แบบสรุปราคากลางงานก่อสร้างทาง สะพาน และท่อเหลี่ยม»); "" unknown."""
+    head = _norm(" ".join(text(c) for r in rows[:12] for c in r))
+    if "ทางสะพาน" in head or "ท่อเหลี่ยม" in head or "งานก่อสร้างทาง" in head:
+        return "road"
+    if "ชลประทาน" in head:
+        return "irrigation"
+    if "อาคาร" in head:
+        return "building_south" if any(w in head for w in ("ยะลา", "ปัตตานี", "นราธิวาส")) else "building"
+    return ""
 
 
 def read_bill(path) -> Project:
@@ -618,8 +681,17 @@ def read_bill(path) -> Project:
     for k, v in _find_info(all_rows).items():
         setattr(p, k, v)
     _mark_groups(p.items)
-    if p.factor:
-        p.mid_price = r2(r2(p.cost_total * p.factor) + r2(p.equip_total * VAT_FACTOR) + p.special_items_total)
+    kind = guess_work_type(all_rows)
+    if kind:
+        p.work_type = kind
+    p.work_type_found = bool(kind)
+    leaves = [it for it in p.items if not it.header]
+    if leaves and all(it.mid for it in leaves):
+        p.mid_price = r2(sum(it.mid for it in leaves))          # the bill's own ราคากลาง, line by line
+    elif p.factor:
+        f_lines = sum(it.cost * it.factor for it in leaves if it.factor and not it.equip and not it.special)
+        rest = sum(it.cost for it in leaves if not it.factor and not it.equip and not it.special)
+        p.mid_price = r2(r2(f_lines + rest * p.factor) + r2(p.equip_total * VAT_FACTOR) + p.special_items_total)
     return p
 
 
@@ -727,7 +799,7 @@ def compute_651(p: Project) -> Result651:
                 row.reduced = row.mid_up                    # ค่าใช้จ่ายพิเศษไม่ปรับลด
             else:
                 row.factor = VAT_FACTOR if it.equip else (it.factor or f)
-                row.mid = it.cost * row.factor              # not rounded: the total is ค่างานต้นทุน × F
+                row.mid = it.mid or it.cost * row.factor     # the bill's own line, else ค่างานต้นทุน × F (not rounded)
                 row.mid_up = row.mid * up
                 row.reduced = r2(row.mid_up * red.ratio)
         rows.append(row)
@@ -754,9 +826,17 @@ def compute_651(p: Project) -> Result651:
             r.unit_price = r2(r.reduced / r.item.qty)
     mid_total = sum(r.mid for r in rows)
     groups = []
-    for name, pick, fac in (("งานก่อสร้าง", lambda it: not it.equip and not it.special, f),
-                            ("งานครุภัณฑ์จัดซื้อ", lambda it: it.equip and not it.special, VAT_FACTOR),
-                            ("ค่าใช้จ่ายพิเศษตามข้อกำหนด", lambda it: it.special, 1.0)):
+    build = [r for r in rows if not r.item.header and not r.item.equip and not r.item.special]
+    facs = sorted({round(r.factor, 6) for r in build}, key=lambda x: -sum(r.cost for r in build
+                                                                       if round(r.factor, 6) == x))
+    if len(facs) > 1:          # Factor F by part of the work (ทาง 1.3432 · ท่อเหลี่ยม 1.252): one row each
+        kinds = [(f"งานก่อสร้าง (Factor F {fx:.4f})",
+                  lambda it, fx=fx: not it.equip and not it.special and round(it.factor or f, 6) == fx, fx)
+                 for fx in facs]
+    else:
+        kinds = [("งานก่อสร้าง", lambda it: not it.equip and not it.special, f)]
+    for name, pick, fac in kinds + [("งานครุภัณฑ์จัดซื้อ", lambda it: it.equip and not it.special, VAT_FACTOR),
+                                    ("ค่าใช้จ่ายพิเศษตามข้อกำหนด", lambda it: it.special, 1.0)]:
         sel = [r for r in rows if not r.item.header and pick(r.item)]
         groups.append((name, sum(r.cost for r in sel), fac, r2(sum(r.mid for r in sel)),
                        r2(sum(r.mid_up for r in sel)), r2(sum(r.reduced for r in sel))))

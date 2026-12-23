@@ -498,3 +498,37 @@ def test_w78_steel_only_with_a_weight():
     assert any("ท่อกลม" in n for n in mats) and not any("ท่อกลม" in n for n in steel)
     assert steel == ["เหล็กข้ออ้อย DB 12 มม. (SD40)"] and all(t is not None for _i, t, _d in w.steel)
     assert "ราวเหล็กกันตก" in mats and [i.name for i in w.missing_weight] == ["ราวเหล็กกันตก"]
+
+
+def test_a_road_bill_with_two_factors_and_a_code_column(tmp_path):
+    """แบบสรุปราคากลางงานทาง: ลำดับที่ตามสัญญา + ลำดับที่ 1.1.1 in two columns, FN per part (ทาง 1.3432 ·
+    ท่อเหลี่ยม 1.252), the e-GP heading in one cell — the ราคากลาง is the bill's own."""
+    import csv
+    rows = [["", "", "แบบสรุปราคากลางงานก่อสร้างทาง  สะพาน และท่อเหลี่ยม"],
+            ["", "", "โครงการ/งานก่อสร้าง   ประกวดราคาจ้างก่อสร้างโครงการถนนสาย ก ด้วยวิธี e-bidding / "
+                     "โครงการถนนสาย ก     หน่วยงานเจ้าของโครงการ/งานก่อสร้าง   อบต.ตัวอย่าง / อบต.ตัวอย่าง"],
+            ["ลำดับที่ตามสัญญา", "ลำดับที่", "รายการ", "หน่วย", "จำนวน", "ราคาต่อหน่วย", "ราคาทุน", "FN",
+             "ราคาต่อหน่วย × FN", "ราคากลาง"],
+            ["", "1", "งานถนน", "", "", "", "", "", "", ""],
+            ["", "1.1", "งานดิน", "", "", "", "", "", "", ""],
+            ["1", "1.1.1", "งานตัดดิน", "ลบ.ม.", "1800", "51.96", "93528", "1.3432", "69.79", "125626.80"],
+            ["", "2", "งานท่อลอดเหลี่ยม", "", "", "", "", "", "", ""],
+            ["2", "2.1", "คอนกรีตโครงสร้าง", "ลบ.ม.", "27.32", "3178.22", "86828.97", "1.252", "3979.13",
+             "108709.87"],
+            ["", "", "", "", "", "", "", "", "TOTAL", "234336.67"]]
+    path = tmp_path / "road.csv"
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        csv.writer(f).writerows(rows)
+    p = P.read_bill(path)
+    assert p.title == "โครงการถนนสาย ก" and p.agency == "อบต.ตัวอย่าง" and p.work_type == "road"
+    assert [(i.code, i.level, i.no) for i in p.items] == [("1", 1, ""), ("1.1", 2, ""), ("1.1.1", 3, "1"),
+                                                          ("2", 1, ""), ("2.1", 2, "2")]
+    assert p.mid_price == 234336.67                              # not ค่างานต้นทุนรวม × 1.3432
+    p.offer = 230000
+    res = P.compute_651(p)
+    assert res.reduced_total == 230000 and all(abs(r.adjusted) < 0.05 for r in res.rows)
+    names = [g[0] for g in res.groups]
+    assert names[:2] == ["งานก่อสร้าง (Factor F 1.3432)", "งานก่อสร้าง (Factor F 1.2520)"]
+    old = P.Project(title="/งานก่อสร้าง ประกวดราคาจ้าง X / โครงการ X หน่วยงานเจ้าของโครงการ/งานก่อสร้าง ก / ก")
+    again = P.Project.from_dict(old.to_dict())
+    assert again.title == "โครงการ X" and again.agency == "ก"
