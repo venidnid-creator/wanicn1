@@ -45,10 +45,11 @@ RTSD_LEVEL_BOOK = "วิชาการระดับ โรงเรียน
 RTSD_TRAVERSE = {
     "rtsd31": {"name": "กรมแผนที่ทหาร ชั้น 3 ประเภท 1 · 1:10,000 · มุม 15″√n", "ratio": 10000, "angle_sec": 15.0,
                "source": RTSD_TRAVERSE_BOOK},
-    # the table prints 1/50,000, finer than its class 1; FGCC, which the book names as its basis, has 1:5,000
+    # the table prints 1/50,000, finer than its class 1; FGCC, which the book names as its basis, has 1:5,000 —
+    # the owner (24 Dec «ใช้วงรอบ 1/5,000 ตาม FGCC») confirmed 1:5,000
     "rtsd32": {"name": "กรมแผนที่ทหาร ชั้น 3 ประเภท 2 · 1:5,000 · มุม 30″√n", "ratio": 5000, "angle_sec": 30.0,
                "source": f"{RTSD_TRAVERSE_BOOK} — ในตารางพิมพ์ 1/50,000 ซึ่งละเอียดกว่าประเภท 1 (1/10,000) "
-                         "โปรแกรมถือว่าพิมพ์ผิดและใช้ 1/5,000 ตาม FGCC ที่เอกสารอ้างถึง ควรตรวจกับระเบียบฉบับจริง"},
+                         "ใช้ 1/5,000 ตาม FGCC ที่เอกสารอ้างถึง (เจ้าของโปรแกรมยืนยัน 24 ธ.ค. 2569)"},
 }
 #: C of C √K mm for a section run both ways, and for the closure of the line or loop
 RTSD_LEVEL = {
