@@ -524,7 +524,7 @@ def test_a_road_bill_with_two_factors_and_a_code_column(tmp_path):
     assert [(i.code, i.level, i.no) for i in p.items] == [("1", 1, ""), ("1.1", 2, ""), ("1.1.1", 3, "1"),
                                                           ("2", 1, ""), ("2.1", 2, "2")]
     assert p.mid_price == 234336.67 == P.bill_mid(p)              # not ค่างานต้นทุนรวม × 1.3432
-    assert P.factor_text(p) == "1.3432 / 1.2520"
+    assert P.factor_text(p) == "1.3432 / 1.2520" and p.rounding == "down"   # 93,528 × 1.3432 = 125,626.8096 → .80
     p.offer = 230000
     res = P.compute_651(p)
     assert res.reduced_total == 230000 and all(abs(r.adjusted) < 0.05 for r in res.rows)
@@ -532,6 +532,8 @@ def test_a_road_bill_with_two_factors_and_a_code_column(tmp_path):
     assert [round(sub[i], 2) for i, r in enumerate(res.rows) if r.item.header] == [125626.8, 125626.8, 108709.87]
     names = [g[0] for g in res.groups]
     assert names[:2] == ["งานก่อสร้าง (Factor F 1.3432)", "งานก่อสร้าง (Factor F 1.2520)"]
+    p.items[2].mid = 125626.90                                   # the file's column says otherwise: tell the user
+    assert any("ลำดับ 1 125,626.80 ≠ 125,626.90" in w for w in P.compute_651(p).warnings)
     old = P.Project(title="/งานก่อสร้าง ประกวดราคาจ้าง X / โครงการ X หน่วยงานเจ้าของโครงการ/งานก่อสร้าง ก / ก")
     again = P.Project.from_dict(old.to_dict())
     assert again.title == "โครงการ X" and again.agency == "ก"

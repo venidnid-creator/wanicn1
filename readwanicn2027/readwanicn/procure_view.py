@@ -168,7 +168,11 @@ class PriceDialog(QDialog):
         lay.addWidget(head)
         info = QLabel(f"{P.WORK_TYPE_NAMES.get(project.work_type)}\n"
                       f"ค่างานต้นทุนตามใบแจ้งปริมาณงาน {project.cost_total:,.2f} บาท"
-                      + (f" · Factor F ในไฟล์ {P.factor_text(project)}" if project.factor else ""))
+                      + (f" · Factor F ในไฟล์ {P.factor_text(project)}" if project.factor else "")
+                      + ("\nราคากลางรายรายการ = ค่างานต้นทุน × Factor F ของรายการนั้น"
+                         + {"down": " · ปัดเศษลง 2 ตำแหน่งตามไฟล์", "half": " · ปัดเศษ 2 ตำแหน่งตามไฟล์"}
+                         .get(project.rounding, "") + f" = {P.bill_mid(project):,.2f} บาท"
+                         if project.factor and project.items else ""))
         info.setWordWrap(True)
         lay.addWidget(info)
         grid = QGridLayout()
@@ -236,7 +240,7 @@ class PriceDialog(QDialog):
         if self.offer.value() > self.mid.value() * up > 0:
             notes.append("ราคาเสนอสูงกว่าราคากลาง — ต้องต่อรองราคาตาม ว651 ข้อ 1.2.4")
         if self.p.cost_total and self.mid.value():
-            if len(P.factor_list(self.p)) > 1:          # F by part of the work: compare with the bill's own sum
+            if len(P.factor_list(self.p)) > 1 or self.p.rounding:   # F by line: compare with the bill's own sum
                 bill = P.bill_mid(self.p)
                 if abs(self.mid.value() - bill) > 1.0:
                     notes.append(f"ราคากลางที่กรอกต่างจากใบแจ้งปริมาณงาน ({bill:,.2f} บาท) "

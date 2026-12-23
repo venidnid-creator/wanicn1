@@ -227,6 +227,8 @@ class Project:
     mid_price: float = 0.0          # ราคากลาง (รวมค่าใช้จ่ายพิเศษ)
     offer: float = 0.0              # ราคาตามคำเสนอของผู้ชนะ
     special: float = 0.0            # ค่าใช้จ่ายพิเศษตามข้อกำหนด
+    rounding: str = ""              # ราคากลางรายการ = ค่างานต้นทุน × F ของรายการ: "down" ปัดเศษลง 2 ตำแหน่ง (ROUNDDOWN
+                                    # ตามไฟล์) · "half" ปัดปกติ · "" ไม่ปัดรายรายการ (รวมแล้วปัด)
     months: int = 0                 # ว124
     days: int = 0
     start: str = ""                 # วันเริ่มงาน YYYY-MM-DD (ค.ศ.) ไม่ใส่ก็ได้
@@ -255,6 +257,8 @@ class Project:
         p = cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
         p.items = items
         clean_info(p)
+        if "rounding" not in d:                       # saved before 2027.4.17: round as the bill's column did
+            p.rounding = guess_rounding(items)
         return p
 
     def save(self, path) -> None:
@@ -686,13 +690,10 @@ def read_bill(path) -> Project:
     if kind:
         p.work_type = kind
     p.work_type_found = bool(kind)
-    leaves = [it for it in p.items if not it.header]
-    if leaves and all(it.mid for it in leaves):
-        p.mid_price = r2(sum(it.mid for it in leaves))          # the bill's own ราคากลาง, line by line
-    elif p.factor:
-        f_lines = sum(it.cost * it.factor for it in leaves if it.factor and not it.equip and not it.special)
-        rest = sum(it.cost for it in leaves if not it.factor and not it.equip and not it.special)
-        p.mid_price = r2(r2(f_lines + rest * p.factor) + r2(p.equip_total * VAT_FACTOR) + p.special_items_total)
+    # ราคากลาง: each line's ค่างานต้นทุน × its own Factor F, rounded the way the bill's ราคากลาง column is
+    p.rounding = guess_rounding(p.items)
+    if p.factor:
+        p.mid_price = bill_mid(p)
     return p
 
 
@@ -778,6 +779,34 @@ def effective_factor(p: Project) -> float:
     return target / cost if target > 0 else (p.factor or 1.0)
 
 
+def round_down(x: float) -> float:
+    """ROUNDDOWN(x, 2) as the spreadsheet does it (by the decimal digits, not the binary float)."""
+    from decimal import ROUND_DOWN, Decimal
+    return float(Decimal(repr(x)).quantize(Decimal("0.01"), ROUND_DOWN))
+
+
+def line_mid(p: "Project", cost: float, f: float) -> float:
+    """ราคากลางของรายการ = ค่างานต้นทุน × Factor F ของรายการนั้น, rounded as the bill rounds."""
+    x = cost * f
+    if p.rounding == "down":
+        return round_down(x)
+    if p.rounding == "half":
+        return r2(x)
+    return x
+
+
+def guess_rounding(items) -> str:
+    """How the bill rounds its ราคากลาง column: every line ROUNDDOWN → "down", every line ROUND → "half"."""
+    lines = [it for it in items if not it.header and it.mid and it.factor and not it.equip and not it.special]
+    if not lines:
+        return ""
+    if all(abs(round_down(it.cost * it.factor) - it.mid) < 0.005 for it in lines):
+        return "down"
+    if all(abs(r2(it.cost * it.factor) - it.mid) < 0.005 for it in lines):
+        return "half"
+    return "half"
+
+
 def factor_list(p: "Project") -> list:
     """The Factor F values of the construction lines, the one most of the money uses first."""
     cost = Counter()
@@ -803,7 +832,7 @@ def bill_mid(p: "Project") -> float:
         elif it.equip:
             total += it.cost * VAT_FACTOR
         else:
-            total += it.mid or it.cost * (it.factor or p.factor or 1.0)
+            total += line_mid(p, it.cost, it.factor or p.factor or 1.0)
     return r2(total)
 
 
@@ -817,7 +846,7 @@ def compute_651(p: Project) -> Result651:
     up = p.uplift
     red = reduction(p.mid_price, p.offer, sp, up)
     f = effective_factor(p)
-    rows, warn = [], []
+    rows, warn, off = [], [], []
     for it in p.items:
         row = Row651(item=it)
         if not it.header:
@@ -829,7 +858,9 @@ def compute_651(p: Project) -> Result651:
                 row.reduced = row.mid_up                    # ค่าใช้จ่ายพิเศษไม่ปรับลด
             else:
                 row.factor = VAT_FACTOR if it.equip else (it.factor or f)
-                row.mid = it.mid or it.cost * row.factor     # the bill's own line, else ค่างานต้นทุน × F (not rounded)
+                row.mid = line_mid(p, it.cost, row.factor)   # ค่างานต้นทุน × F ของรายการนั้น (ปัดเศษตามไฟล์)
+                if it.mid and not it.equip and abs(r2(row.mid) - it.mid) >= 0.005:
+                    off.append((it.no or it.code, r2(row.mid), it.mid))
                 row.mid_up = row.mid * up
                 row.reduced = r2(row.mid_up * red.ratio)
         rows.append(row)
@@ -838,6 +869,10 @@ def compute_651(p: Project) -> Result651:
                   code="", level=1)
         rows.append(Row651(item=it, cost=p.special, factor=1.0, mid=r2(p.special),
                            mid_up=r2(p.special * up), reduced=r2(p.special * up)))
+    if off:
+        warn.append(f"ราคากลางที่คำนวณ (ค่างานต้นทุน × F ของรายการ) ไม่ตรงคอลัมน์ราคากลางในไฟล์ {len(off)} รายการ: "
+                    + ", ".join(f"ลำดับ {no} {a:,.2f} ≠ {b:,.2f}" for no, a, b in off[:5])
+                    + (" …" if len(off) > 5 else ""))
     # (*) ส่วนต่างให้ปรับในรายการใดรายการหนึ่ง ยกเว้นค่าใช้จ่ายพิเศษ: the largest line takes the satang
     target = r2(p.offer)
     got = r2(sum(r.reduced for r in rows))
