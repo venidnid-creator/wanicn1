@@ -7,8 +7,12 @@ A skimmer pool behind the house, in front of the dining room's sliding door, on 
 - an RC shell (floor and walls 0.20 m, DB12 @ 0.20 m both faces) on lean concrete 0.05 m and sand, a
   cementitious waterproofing inside, glass mosaic tiles, a stone coping 0.30 m all round;
 - the deck: a concrete slab 0.10 m with wood-look decking, from the house's back wall round the pool;
-- in the pool: entry steps at one end (3 steps 0.30 × 0.25 m), a stainless ladder at the other, 2
-  skimmers, return inlets every ≤ 3 m, a main drain, LED underwater lights on the long wall, a depth mark;
+- in the pool: a stainless ladder at one end (owner 23 Dec: no entry steps standing in the water — the
+  ladder is the way in and out), skimmers, return inlets every ≤ 3 m, a main drain, LED underwater lights on
+  the long wall; the depth written on the coping on both long sides with «NO DIVING» (owner 23 Dec
+  «ให้มีระยะบอกความลึกด้วย»);
+- the rescue gear (owner 23 Dec «มีอุปกรณ์ช่วยเหลือด้วย»): a life ring with its throw line on a post and a
+  rescue hook pole on two posts, on the side deck, clear of the water;
 - the plant: a concrete equipment pit beside the pool with a sand filter, a pump with its strainer, a control
   box with a timer and an RCD, PVC pipes from the skimmers and the drain and back to the inlets;
 - by the pool: an outdoor shower, two sun loungers and an umbrella.
@@ -50,7 +54,10 @@ EQUIP = (("สกิมเมอร์ (Skimmer) ABS พร้อมฝา", "sk
          ("ฝักบัวอาบน้ำภายนอก สแตนเลส", "shower"),
          ("เตียงอาบแดด (Sun Lounger)", "lounger"),
          ("ร่มสนามพร้อมฐาน", "umbrella"),
-         ("ชุดอุปกรณ์ทำความสะอาดสระ (แปรง สวิง หัวดูดตะกอน สายยาง)", "kit"))
+         ("ชุดอุปกรณ์ทำความสะอาดสระ (แปรง สวิง หัวดูดตะกอน สายยาง)", "kit"),
+         ("ห่วงชูชีพ Ø 0.75 ม. พร้อมเชือกโยนยาว 15 ม. และเสาแขวนสแตนเลส", "ring"),
+         ("ไม้ช่วยชีวิตปลายตะขอ อะลูมิเนียม ยาว 3.60 ม. พร้อมเสาแขวน 2 ต้น", "hook"),
+         ("ตัวเลขบอกความลึกสระ (กระเบื้อง/สีบนขอบสระ) และป้ายห้ามกระโดดน้ำ", "sign"))
 
 
 def spec_of(data) -> dict | None:
@@ -118,8 +125,6 @@ def quantities(data) -> dict | None:
     walls = 2 * (W + D + 2 * WALL_T) * WALL_T * (h_in + FLOOR_T)
     slab = Wo * Do * FLOOR_T
     inner = W * D + 2 * (W + D) * h_in
-    n_steps = 3
-    steps = 1.20 * STEP[0] * STEP[1] * (1 + 2 + 3)       # 3 steps, the lowest the longest
     # the bars: DB12 @ 0.20 each way, both faces, of the floor and the walls (+ 40d laps, a 10 % allowance)
     lap = 1.10
     bars_floor = 2 * ((Do / 0.20 + 1) * Wo + (Wo / 0.20 + 1) * Do)
@@ -129,15 +134,14 @@ def quantities(data) -> dict | None:
     return {"W": W, "D": D, "depth": L["depth"], "volume": L["volume"], "area": W * D,
             "dig": (Wo + 1.0) * (Do + 1.0) * dig_d + (PIT[0] + 0.6) * (PIT[1] + 0.6) * (PIT[2] + 0.15),
             "lean": (Wo + 0.2) * (Do + 0.2) * LEAN_T, "sand": (Wo + 0.2) * (Do + 0.2) * 0.05,
-            "conc_slab": slab, "conc_wall": walls, "conc_steps": steps,
+            "conc_slab": slab, "conc_wall": walls,
             "conc_pit": pit_conc, "form": 2 * perim * (h_in + FLOOR_T) + 2 * (PIT[0] + PIT[1]) * 2 * PIT[2],
-            "db12_m": (bars_floor + bars_wall) * lap, "waterproof": inner, "mosaic": inner + n_steps * 1.2 *
-            sum(STEP), "coping": 2 * (W + D + 2 * COPING), "deck": deck, "deck_conc": deck * 0.10,
+            "db12_m": (bars_floor + bars_wall) * lap, "waterproof": inner, "mosaic": inner, "coping": 2 * (W + D + 2 * COPING), "deck": deck, "deck_conc": deck * 0.10,
             "deck_fill": deck * max(L["z_top"] - 0.13, 0.0),
             "pipe": 2 * (W + D) + 2 * abs(L["pit"][0] - L["x0"]) + 6.0,
             "equip": {"skimmer": L["skimmers"], "inlet": L["inlets"], "drain": 1, "light": L["lights"],
                       "ladder": 1, "filter": 1, "pump": 1, "control": 1, "shower": 1, "lounger": 2,
-                      "umbrella": 1, "kit": 1}}
+                      "umbrella": 1, "kit": 1, "ring": 1, "hook": 1, "sign": 1}}
 
 
 def checks(data) -> list:
@@ -207,12 +211,9 @@ def members(data) -> list:
     tl.box(0.0, W, 0.0, D, zb, zb + k, tile)
     for a, b, c, e in ((0.0, W, 0.0, k), (0.0, W, D - k, D), (0.0, k, 0.0, D), (W - k, W, 0.0, D)):
         tl.box(a, b, c, e, zb, zt - 0.04, tile)
-    for i in range(3):                               # the entry steps at the x0 end, 1.20 m wide
-        z_ = zw - (i + 1) * STEP[1]
-        tl.box(0.0, (3 - i) * STEP[0], D / 2 - 0.60, D / 2 + 0.60, zb, z_ + STEP[1], tile)
-    # the dark lane line on the floor and the depth marks on the coping
+    # the dark lane line on the floor (no entry steps: owner 23 Dec «อย่าให้มาอยู่ในสระ» — the ladder)
     tl.box(0.30, W - 0.30, D / 2 - 0.10, D / 2 + 0.10, zb + k, zb + k + 0.003, blue)
-    put(tl, "กระเบื้องโมเสคและขั้นบันไดลงสระ", "pool", "IfcCovering", MOSAIC_TEXT)
+    put(tl, "กระเบื้องโมเสคสระ", "pool", "IfcCovering", MOSAIC_TEXT)
     # the water
     wt = B._Boxes((x0, y0), (1.0, 0.0), gz)
     wt.box(k, W - k, k, D - k, zb + k, zw, water)
@@ -223,6 +224,11 @@ def members(data) -> list:
     for a, b, c, e in ((-c_, W + c_, -c_, 0.0), (-c_, W + c_, D, D + c_), (-c_, 0.0, 0.0, D), (W, W + c_, 0.0, D)):
         cp.box(a, b, c, e, zt - 0.04, zt, stone)
     put(cp, "ขอบสระหินทราย", "pool", "IfcCovering", COPING_TEXT)
+    # the depth on the coping (owner 23 Dec «ให้มีระยะบอกความลึก»): «1.40 M» near both ends and «NO DIVING»
+    # in the middle of each long side, flat on the stone, read from the deck
+    g_ = depth_marks(data, L, gz)
+    if g_ is not None:
+        out.append(g_)
     # the deck round the pool, level with the coping
     dx0, dy0, dx1, dy1 = L["deck"]
     dk = B._Boxes((0.0, 0.0), (1.0, 0.0), gz)
@@ -299,13 +305,64 @@ def members(data) -> list:
         for xx in (lx0 + 0.05, lx0 + 0.60):
             for yy in (ly + 0.05, ly + 1.10):
                 by.box(xx, xx + 0.05, yy, yy + 0.05, zt, zt + 0.25, wood)
-    ux = x0 + W / 2 + 0.90
-    by.frustum(ux, ly + 0.60, 0.25, 0.25, 0.25, 0.25, zt, zt + 0.08, dark, n=14)
-    by.frustum(ux, ly + 0.60, 0.02, 0.02, 0.02, 0.02, zt + 0.08, zt + 2.40, wood, n=8)
-    by.frustum(ux, ly + 0.60, 1.20, 1.20, 0.05, 0.05, zt + 2.10, zt + 2.50, fabric, n=16)
+    # the umbrella's canopy clear of the water (owner 23 Dec: it hung over the pool): Ø 1.90 m, its pole
+    # 0.95 m behind the coping
+    ux, uy, ur = x0 + W / 2 + 0.90, y0 + D + c_ + 0.95, 0.95
+    by.frustum(ux, uy, 0.25, 0.25, 0.25, 0.25, zt, zt + 0.08, dark, n=14)
+    by.frustum(ux, uy, 0.02, 0.02, 0.02, 0.02, zt + 0.08, zt + 2.40, wood, n=8)
+    by.frustum(ux, uy, ur, ur, 0.05, 0.05, zt + 2.10, zt + 2.50, fabric, n=16)
     put(by, "ฝักบัว เตียงอาบแดด ร่ม", "pool_equip", "IfcFurnishingElement",
         "ฝักบัวอาบน้ำภายนอก เตียงอาบแดด 2 ตัว ร่มสนามพร้อมฐาน")
+    # the rescue gear on the side deck by the shower, clear of the water (owner 23 Dec «มีอุปกรณ์ช่วยเหลือ»):
+    # a rescue hook pole on two posts along the pool's end, a life ring hanging on the far post
+    rs = B._Boxes((0.0, 0.0), (1.0, 0.0), gz)
+    red = {"color": (0.86, 0.16, 0.12)}
+    side = -1.0 if L["left"] else 1.0
+    edge = (x0 - c_) if L["left"] else (x0 + W + c_)
+    rx = edge + side * 1.10
+    rx = min(max(rx, dx0 + 0.15), dx1 - 0.15)
+    ya, yb = y0 - 0.15, y0 + D + 0.15
+    for yy in (ya, yb):
+        rs.frustum(rx, yy, 0.03, 0.03, 0.03, 0.03, zt, zt + 1.30, steel, n=10)
+        rs.box(rx - 0.02, rx + 0.02, yy - 0.06, yy + 0.06, zt + 0.95, zt + 0.98, steel)      # the pole's hook
+    rs.box(rx - 0.018, rx + 0.018, ya - 0.25, yb + 0.25, zt + 0.98, zt + 1.02, steel)         # the pole
+    rs.box(rx - 0.018, rx + 0.018, yb + 0.25, yb + 0.28, zt + 0.80, zt + 1.02, steel)         # its hook end
+    ry, rz, rr = yb - 0.45, zt + 1.10, 0.30                                                   # the ring
+    for k_ in range(16):
+        a_ = 2 * math.pi * k_ / 16
+        cy_, cz_ = ry + rr * math.cos(a_), rz + rr * math.sin(a_)
+        rs.box(rx + side * 0.04 - 0.035, rx + side * 0.04 + 0.035, cy_ - 0.065, cy_ + 0.065,
+               cz_ - 0.065, cz_ + 0.065, red if (k_ // 2) % 2 == 0 else white)
+    put(rs, "อุปกรณ์ช่วยชีวิต", "pool_equip", "IfcFurnishingElement",
+        "ห่วงชูชีพพร้อมเชือกโยน 15 ม. · ไม้ช่วยชีวิตปลายตะขอ 3.60 ม. บนเสาแขวน")
     return out
+
+
+def depth_marks(data, L, gz):
+    """The depth written flat on the coping of both long sides: «1.40 M» near each end, «NO DIVING» in
+    the middle — the grid's dot font (no system font), one flat layer on the stone."""
+    from core import wanic_building as B
+    from core import wanic_gridlines as GL
+    from core.group import Group
+    from core.mesh import Mesh
+    x0, y0, W, D = L["x0"], L["y0"], L["W"], L["D"]
+    z = gz + L["z_top"] + 0.002
+    ink = {"color": (0.10, 0.16, 0.30), "mat": "สีบอกความลึก"}
+    m = Mesh()
+    word = f"{L['depth']:.2f} M"
+    h = 0.10
+    for yc in (y0 - COPING / 2, y0 + D + COPING / 2):
+        for xc in (x0 + 0.55, x0 + W - 0.55):
+            GL._text(m, word, xc, yc, z, h, ink)
+        if W >= 3.5:
+            GL._text(m, "NO DIVING", x0 + W / 2, yc, z, h * 0.8, ink)
+    if not m.faces:
+        return None
+    g = Group(m, name=f"ตัวเลขบอกความลึก {word} · {TAG}")
+    g.ifc = {"class": "IfcAnnotation", "name": "ตัวเลขบอกความลึกสระ"}
+    return B._tag(g, "structure", "pool_equip", TAG,
+                  [("ความลึก", f"{L['depth']:.2f} ม."), ("ส่วน", "ตัวเลขบอกความลึกบนขอบสระ และห้ามกระโดดน้ำ")],
+                  key="pool-depth")
 
 
 def lawn_hole(data):

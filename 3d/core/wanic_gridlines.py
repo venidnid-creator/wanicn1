@@ -218,6 +218,15 @@ def members(data) -> list:
     out = []
     a_lo, a_hi = ys[0] - EXT, ys[-1] + EXT          # where the number lines end
     b_lo, b_hi = xs[0] - EXT, xs[-1] + EXT          # where the letter lines end
+    # พูลวิลล่า (owner 23 Dec «ขยับกริดไลน์ออกมาอีก อย่าให้ซ้อนกับสระว่ายน้ำ»): the lines and their bubbles
+    # stop short of the pool's deck and go on past it — the bubbles beyond the deck's far edge
+    from core import wanic_pool as PL
+    deck = PL.lawn_hole(data)
+    if deck:
+        dx0, dy0, dx1, dy1 = deck
+        a_hi = max(a_hi, dy1 + 0.60)
+        if any(dy0 - 0.3 < y_ < dy1 + 0.3 for y_ in ys):
+            b_lo, b_hi = min(b_lo, dx0 - 0.60), max(b_hi, dx1 + 0.60)
 
     def bubble(m, cx, cy, name):
         _bubble(m, cx, cy, gz, name, ink, paper)
@@ -225,7 +234,11 @@ def members(data) -> list:
     for i, x in enumerate(xs):
         m = Mesh()
         name = str(i + 1)
-        _dashed(m, (x, a_lo), (x, a_hi), gz, ink)
+        if deck and deck[0] - 0.05 <= x <= deck[2] + 0.05:
+            _dashed(m, (x, a_lo), (x, deck[1]), gz, ink)         # up to the deck, then past it
+            _dashed(m, (x, deck[3] + 0.05), (x, a_hi), gz, ink)
+        else:
+            _dashed(m, (x, a_lo), (x, a_hi), gz, ink)
         bubble(m, x, a_lo - R, name)
         bubble(m, x, a_hi + R, name)
         g = Group(m, name=f"เส้นกริด {name}")
@@ -235,7 +248,11 @@ def members(data) -> list:
     for j, y in enumerate(ys):
         m = Mesh()
         name = B.axis_name(j)
-        _dashed(m, (b_lo, y), (b_hi, y), gz, ink)
+        if deck and deck[1] + 0.05 < y < deck[3] - 0.05:
+            _dashed(m, (b_lo, y), (deck[0], y), gz, ink)
+            _dashed(m, (deck[2], y), (b_hi, y), gz, ink)
+        else:
+            _dashed(m, (b_lo, y), (b_hi, y), gz, ink)
         bubble(m, b_lo - R, y, name)
         bubble(m, b_hi + R, y, name)
         g = Group(m, name=f"เส้นกริด {name}")

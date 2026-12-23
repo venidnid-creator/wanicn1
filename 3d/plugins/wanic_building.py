@@ -3078,10 +3078,10 @@ class BoqDialog(QDialog):
             try:
                 if ext == "xlsx":
                     with open(p_, "wb") as fh:
-                        fh.write(T.parts_summary_xlsx_bytes(rows, title))
+                        fh.write(T.parts_summary_xlsx_bytes(rows, title, Q.parts_notes(each)))
                 else:
                     with open(p_, "w", encoding="utf-8-sig", newline="") as fh:
-                        fh.write(Q.parts_summary_csv(rows, title))
+                        fh.write(Q.parts_summary_csv(rows, title, Q.parts_notes(each)))
                 out.append(p_)
             except OSError:
                 pass

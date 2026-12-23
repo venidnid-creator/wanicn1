@@ -63,6 +63,93 @@ def _cells(t, cols=None):
     return out
 
 
+class _TraceView(QLabel):
+    """The document's picture; a left click puts the next peg, a right click takes the last one back."""
+
+    def __init__(self, dlg, pix):
+        super().__init__()
+        self.dlg = dlg
+        self.pix = pix
+        self.setPixmap(pix)
+        self.setFixedSize(pix.size())
+
+    def mousePressEvent(self, ev):
+        p = ev.position() if hasattr(ev, "position") else ev.pos()
+        if ev.button() == Qt.RightButton:
+            if self.dlg.points:
+                self.dlg.points.pop()
+        else:
+            k = self.dlg.k
+            self.dlg.points.append((p.x() / k, p.y() / k))
+        self.dlg.redraw()
+
+
+class _TraceDialog:
+    """Click the pegs on the deed's sketch in order round the parcel."""
+
+    def __new__(cls, parent, path):
+        from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+        from core import wanic_landdoc as LD
+
+        class D(QDialog):
+            def __init__(self):
+                super().__init__(parent)
+                self.setWindowTitle("คลิกหมุดบนรูปเอกสารที่ดิน")
+                self.points = []
+                data, _w, _h = LD.image_of(path)
+                src = QPixmap()
+                src.loadFromData(data)
+                self.k = min(1.0, 900.0 / max(src.width(), 1), 700.0 / max(src.height(), 1))
+                self.src = src.scaled(int(src.width() * self.k), int(src.height() * self.k),
+                                      Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                v = QVBoxLayout(self)
+                v.addWidget(QLabel("คลิกซ้ายที่หมุดตามลำดับรอบแปลง (คลิกขวา = ลบหมุดล่าสุด) · ขนาดแปลงจะปรับให้ได้"
+                                   "เนื้อที่ตามที่กรอกไว้ ถ้าไม่กรอกเนื้อที่ ใช้มาตราส่วนรูปและ DPI ด้านล่าง"))
+                self.view = _TraceView(self, self.src)
+                sc = QScrollArea()
+                sc.setWidget(self.view)
+                v.addWidget(sc, 1)
+                f = QFormLayout()
+                self.names = QLineEdit()
+                self.names.setPlaceholderText("เลขหมุดตามลำดับที่คลิก เช่น 7455 5100 5243 … (เว้นว่าง = หมุด 1, 2, …)")
+                f.addRow("เลขหมุด", self.names)
+                self.scale = _num(0, 100000, 0, 0, 500, "")
+                self.scale.setPrefix("1 : ")
+                self.scale.setSpecialValueText("ไม่ใช้ (ใช้เนื้อที่ตามเอกสาร)")
+                self.dpi = _num(0, 2400, 0, 0, 50, " dpi")
+                self.dpi.setSpecialValueText("-")
+                self.north = _num(-360, 360, 1, 0, 1, " °")
+                f.addRow("มาตราส่วนรูปแปลง", self.scale)
+                f.addRow("ความละเอียดภาพสแกน", self.dpi)
+                f.addRow("ลูกศรทิศเหนือ (ตามเข็มจากด้านบนรูป)", self.north)
+                v.addLayout(f)
+                self.msg = QLabel("")
+                v.addWidget(self.msg)
+                bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+                bb.accepted.connect(self.accept)
+                bb.rejected.connect(self.reject)
+                v.addWidget(bb)
+                self.redraw()
+
+            def redraw(self):
+                pm = self.src.copy()
+                qp = QPainter(pm)
+                qp.setPen(QPen(QColor(200, 0, 0), 2))
+                q = [(x * self.k, y * self.k) for x, y in self.points]
+                for i, (x, y) in enumerate(q):
+                    qp.drawEllipse(int(x) - 5, int(y) - 5, 10, 10)
+                    qp.drawText(int(x) + 7, int(y) - 7, str(i + 1))
+                    if i:
+                        qp.drawLine(int(q[i - 1][0]), int(q[i - 1][1]), int(x), int(y))
+                if len(q) >= 3:
+                    qp.drawLine(int(q[-1][0]), int(q[-1][1]), int(q[0][0]), int(q[0][1]))
+                qp.end()
+                self.view.setPixmap(pm)
+                self.msg.setText(f"คลิกแล้ว {len(self.points)} หมุด")
+        return D()
+
+
 class SurveyPanel(QWidget):
     def __init__(self, app=None):
         super().__init__()
@@ -75,7 +162,7 @@ class SurveyPanel(QWidget):
         lay.addWidget(head)
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs)
-        for name, build in (("พิกัด / UTM", self._tab_coords), ("แผนที่ / เส้นโครง", self._tab_map), ("ยีออเดซี", self._tab_geodesy),
+        for name, build in (("พิกัด / UTM", self._tab_coords), ("เอกสารที่ดิน → หมุด", self._tab_landdoc), ("แผนที่ / เส้นโครง", self._tab_map), ("ยีออเดซี", self._tab_geodesy),
                             ("สมุดสนาม", self._tab_fieldbook), ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level), ("สมุดระดับ", self._tab_level_book),
                             ("สายระดับ ไป–กลับ", self._tab_level_line),
                             ("ความสูง GNSS → รทก.", self._tab_gnss),
@@ -1536,6 +1623,187 @@ class SurveyPanel(QWidget):
                   for i in range(len(pts)))
         self.a_out.setPlainText(f"เนื้อที่ {m2:,.3f} ตร.ม. = {S.rai_text(m2)}\nความยาวรอบแปลง {per:,.3f} ม.\n"
                                 "1 ไร่ = 4 งาน = 400 ตารางวา = 1,600 ตร.ม. · 1 ตารางวา = 4 ตร.ม.")
+
+    # ---- land document → pegs (owner, 23 Dec) -----------------------------------------
+    def _tab_landdoc(self, w):
+        """Attach the land document (deed / น.ส.3ก / survey sheet as PDF or photo, or a parcel file), read the
+        pegs and the stated area, correct them in the table, then make the pegs in the model."""
+        v = QVBoxLayout(w)
+        v.addWidget(QLabel("แนบเอกสารที่ดิน (โฉนด น.ส.3ก ใบรังวัด — PDF หรือภาพถ่าย, หรือไฟล์แปลง KML/KMZ/"
+                           "GeoJSON/DXF/CSV) แล้วโปรแกรมอ่านพิกัดหมุดหลักเขตและเนื้อที่ตามเอกสาร — "
+                           "ตรวจ/แก้ตัวเลขในตารางก่อนกด «สร้างหมุด»"))
+        row = QHBoxLayout()
+        self.ld_path = QLineEdit()
+        self.ld_path.setPlaceholderText("ยังไม่ได้แนบเอกสาร")
+        self.ld_path.setReadOnly(True)
+        bp = QPushButton("📎 แนบเอกสารที่ดิน…")
+        bp.clicked.connect(lambda: _safe(self, self.landdoc_pick))
+        row.addWidget(self.ld_path, 1)
+        row.addWidget(bp)
+        v.addLayout(row)
+        row = QHBoxLayout()
+        self.ld_zone = QComboBox()
+        for z in S.THAI_ZONES:
+            self.ld_zone.addItem(f"โซน {z}", z)
+        self.ld_datum = QComboBox()
+        self.ld_datum.addItems(["WGS84", "Indian 1975"])
+        row.addWidget(QLabel("พื้นหลักฐาน"))
+        row.addWidget(self.ld_datum)
+        row.addWidget(QLabel("โซน UTM"))
+        row.addWidget(self.ld_zone)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.ld_tab = _table(["หมุด", "E (ม.)", "N (ม.)"], 12)
+        v.addWidget(self.ld_tab)
+        row = QHBoxLayout()
+        self.ld_rai = _num(0, 100000, 0, 0, suffix=" ไร่")
+        self.ld_ngan = _num(0, 3, 0, 0, suffix=" งาน")
+        self.ld_wa = _num(0, 99.9, 1, 0, 0.1, " ตร.ว.")
+        row.addWidget(QLabel("เนื้อที่ตามเอกสาร"))
+        for w_ in (self.ld_rai, self.ld_ngan, self.ld_wa):
+            row.addWidget(w_)
+        row.addStretch(1)
+        v.addLayout(row)
+        row = QHBoxLayout()
+        b1 = QPushButton("คำนวณเนื้อที่ (ไร่ – งาน – ตารางวา)")
+        b1.clicked.connect(lambda: _safe(self, self.landdoc_area))
+        b3 = QPushButton("✏️ คลิกหมุดบนรูปเอกสาร…")
+        b3.setToolTip("ด้านหลังโฉนดมีรูปแปลงและเลขหมุด แต่ไม่มีพิกัด: คลิกหมุดบนรูปตามลำดับรอบแปลง "
+                      "แล้วโปรแกรมย่อ/ขยายรูปแปลงให้ได้เนื้อที่ตามเอกสาร (หรือตามมาตราส่วนรูป)")
+        b3.clicked.connect(lambda: _safe(self, self.landdoc_trace))
+        row.addWidget(b3)
+        b2 = QPushButton("📍 สร้างหมุดและผิวที่ดินในโมเดล")
+        b2.setToolTip("วางหมุดหลักเขต (สัญลักษณ์วงกลมแบ่ง 4 ส่วน) แนวเขต ความยาวแต่ละด้าน และเนื้อที่ ลงบนพื้นดิน — "
+                      "หมุดแรกอยู่ที่จุด (0, 0) ของโมเดล แกน x ไปทางทิศตะวันออก")
+        b2.clicked.connect(lambda: _safe(self, self.landdoc_make))
+        row.addWidget(b1)
+        row.addWidget(b2)
+        v.addLayout(row)
+        self.ld_out = _out()
+        v.addWidget(self.ld_out)
+        self.ld_doc = {}
+
+    def landdoc_load(self, path: str):
+        from core import wanic_landdoc as LD
+        doc = LD.read(path, int(self.ld_zone.currentData() or 47), self.ld_datum.currentText())
+        self.ld_doc = doc
+        self.ld_path.setText(path)
+        if doc.get("zone") in S.THAI_ZONES:
+            self.ld_zone.setCurrentIndex(self.ld_zone.findData(doc["zone"]))
+        if doc.get("datum"):
+            i = self.ld_datum.findText(doc["datum"])
+            if i >= 0:
+                self.ld_datum.setCurrentIndex(i)
+        pegs = doc.get("pegs") or []
+        self.ld_tab.clearContents()
+        self.ld_tab.setRowCount(max(12, len(pegs) + 2))
+        for r, (n, e, nn) in enumerate(pegs):
+            for c, t_ in enumerate((str(n), f"{e:.3f}", f"{nn:.3f}")):
+                self.ld_tab.setItem(r, c, QTableWidgetItem(t_))
+        r_, g_, w_ = doc.get("rnw") or (0, 0, 0.0)
+        self.ld_rai.setValue(r_)
+        self.ld_ngan.setValue(g_)
+        self.ld_wa.setValue(w_)
+        if not pegs:
+            self.ld_out.setPlainText(f"อ่านจาก: {doc.get('how', '')}\nไม่พบพิกัดหมุดในเอกสาร — "
+                                     "กรอกชื่อหมุดและค่า E, N จากตารางในเอกสารลงในตารางด้านบน")
+            return doc
+        self.landdoc_area()
+        return doc
+
+    def landdoc_pick(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(
+            self, "แนบเอกสารที่ดิน", "",
+            "เอกสารที่ดิน (*.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.kml *.kmz *.geojson *.json *.dxf *.csv *.txt)")
+        if path:
+            self.landdoc_load(path)
+
+    def landdoc_trace(self, px_pts=None, names=None):
+        """Click the pegs on the document's picture (a dialog), then the table gets them in metres, scaled
+        to the area typed (the deed's) — or to the sketch's scale when no area is given."""
+        from core import wanic_landdoc as LD
+        path = self.ld_path.text().strip()
+        if px_pts is None:
+            if not path:
+                raise ValueError("แนบเอกสารที่ดิน (ภาพถ่ายหรือ PDF) ก่อน")
+            dlg = _TraceDialog(self, path)
+            if not dlg.exec():
+                return None
+            px_pts, scale, dpi, north = dlg.points, dlg.scale.value(), dlg.dpi.value(), dlg.north.value()
+            names = [t.strip() for t in dlg.names.text().replace(",", " ").split()]
+        else:
+            scale, dpi, north = 0.0, 0.0, 0.0
+        rnw = self.landdoc_rnw()
+        if len(px_pts) < 3:
+            raise ValueError("คลิกหมุดอย่างน้อย 3 หมุด")
+        if not rnw and not (scale and dpi):
+            raise ValueError("กรอกเนื้อที่ตามเอกสาร (ไร่ งาน ตร.ว.) หรือมาตราส่วนของรูปแปลง เพื่อกำหนดขนาด")
+        pegs = LD.from_trace(px_pts, names, rnw, 0.0, north, scale, dpi)
+        self.ld_tab.clearContents()
+        self.ld_tab.setRowCount(max(12, len(pegs) + 2))
+        for r, (n, e, nn) in enumerate(pegs):
+            for c, t_ in enumerate((str(n), f"{e:.3f}", f"{nn:.3f}")):
+                self.ld_tab.setItem(r, c, QTableWidgetItem(t_))
+        self.ld_doc = dict(self.ld_doc or {}, how="คลิกหมุดบนรูปเอกสาร ขนาดตาม" +
+                           ("เนื้อที่ในเอกสาร" if rnw else f"มาตราส่วน 1:{scale:,.0f}"))
+        self.landdoc_area()
+        return pegs
+
+    def landdoc_pegs(self):
+        out = []
+        for n, e, nn in _cells(self.ld_tab):
+            out.append((n, float(e.replace(",", "")), float(nn.replace(",", ""))))
+        return out
+
+    def landdoc_rnw(self):
+        r = (int(self.ld_rai.value()), int(self.ld_ngan.value()), float(self.ld_wa.value()))
+        return r if any(r) else None
+
+    def landdoc_area(self):
+        from core import wanic_landdoc as LD
+        doc = dict(self.ld_doc or {})
+        doc["rnw"] = self.landdoc_rnw()
+        doc.setdefault("how", "กรอกเอง")
+        doc["datum"] = self.ld_datum.currentText()
+        doc["zone"] = self.ld_zone.currentData()
+        txt = LD.report(doc, self.landdoc_pegs())
+        self.ld_out.setPlainText(txt)
+        return txt
+
+    def landdoc_make(self):
+        """The pegs, the boundary and the labels into the model, one undo; the earlier ones replaced."""
+        from core import wanic_landdoc as LD
+        from core.history import (AddTextLabelCommand, CompoundCommand, DeleteGroupCommand,
+                                  DeleteTextLabelsCommand, InsertGroupCommand)
+        from core.textlabel import TextLabel
+        from PySide6.QtGui import QVector3D as _V
+        pegs = self.landdoc_pegs()
+        if len(pegs) < 3:
+            raise ValueError("ต้องมีหมุดอย่างน้อย 3 หมุด (ชื่อ E N ครบทุกช่อง)")
+        loc = LD.local(pegs)
+        gs = LD.groups(loc)
+        for g in gs:
+            g.ext = {"wanic_landdoc": {"origin": [pegs[0][1], pegs[0][2]], "datum": self.ld_datum.currentText(),
+                                       "zone": self.ld_zone.currentData(), "pegs": [list(p) for p in pegs]}}
+        txt = self.landdoc_area()
+        if self.app is None or getattr(self.app, "viewport", None) is None:
+            return gs
+        sc = self.app.scene
+        cmds = [DeleteGroupCommand(g) for g in list(sc.groups) if "wanic_landdoc" in (getattr(g, "ext", None) or {})]
+        old = [lb for lb in getattr(sc, "text_labels", []) or [] if getattr(lb, "layer", None) == LD.LAYER]
+        if old:
+            cmds.append(DeleteTextLabelsCommand(old))
+        cmds += [InsertGroupCommand(g) for g in gs]
+        for x, y, z, t_ in LD.labels(loc, pegs, self.landdoc_rnw()):
+            cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 0.8), t_, LD.LAYER)))
+        self.app.viewport.history.execute(CompoundCommand(cmds))
+        nfy = getattr(self.app.viewport, "notify_scene_changed", None)
+        if callable(nfy):
+            nfy()
+        self.app.viewport.update()
+        self.ld_out.setPlainText(txt + f"\n\nสร้างหมุด {len(pegs)} หมุดในโมเดลแล้ว (หมุดแรก = จุด 0,0 ของโมเดล)")
+        return gs
 
     # ---- geophysics ----------------------------------------------------------------
     def _tab_geophys(self, w):

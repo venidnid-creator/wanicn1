@@ -1770,6 +1770,20 @@ def a_site(sh, E, info):
         location_map(sh, x1 - 95, yb_ - 6, 90.0, hm, info)
 
 
+def peg_symbol(sh, c, r=1.1, layer="grid"):
+    """หมุดหลักเขต as on the owner's site plans (23 Dec, «ตัวอย่างหมุด ให้เล็กกว่านี้ พอประมาณ»): a ringed
+    circle in four quarters, the upper-right and lower-left filled black, the other two white; ``r`` in
+    sheet mm (1.1 mm: a little smaller than the sample)."""
+    n = 10
+    for q0 in (0.0, 180.0):                                   # the two black quarters
+        pts = [c] + [(c[0] + r * math.cos(math.radians(q0 + 90.0 * k / n)),
+                      c[1] + r * math.sin(math.radians(q0 + 90.0 * k / n))) for k in range(n + 1)]
+        sh.fill(pts, layer, 0.0)
+    sh.circle(c, r, layer, 0.25)
+    sh.line((c[0] - r, c[1]), (c[0] + r, c[1]), layer, 0.18)
+    sh.line((c[0], c[1] - r), (c[0], c[1] + r), layer, 0.18)
+
+
 def a_site_lot(sh, E, info):
     """ผังบริเวณบนแปลงที่ดินจริง (owner, 1 Dec): the deed's pegs and edges (length, bearing), the road
     on its edge, the fence and its gate, the building and its roof, the setback from every lot edge
@@ -1813,7 +1827,7 @@ def a_site_lot(sh, E, info):
     names = S["names"]
     cx_, cy_ = sum(p[0] for p in lot) / n, sum(p[1] for p in lot) / n
     for i, p in enumerate(lot):
-        sh.circle(v(*p), 0.9, "grid", 0.3)
+        peg_symbol(sh, v(*p))
         dx, dy = p[0] - cx_, p[1] - cy_
         dl = math.hypot(dx, dy) or 1.0
         q = v(p[0] + dx / dl * 1.4, p[1] + dy / dl * 1.4)
@@ -3623,6 +3637,7 @@ def s_beams(sh, E, lvl):
     beams = [b for b in E["beams"] if b["level"] == lvl]
     zs = Counter(round(float(b.get("z", 0.0)), 2) for b in beams)
     z0 = zs.most_common(1)[0][0] if zs else lvl * E["H"]
+    labels = []                                                  # the beams' names (sheet boxes)
     for bm in beams:
         b = float(lib.get(bm["mark"], {}).get("b", 0.2))
         (x0, y0), (x1, y1) = bm["p0"], bm["p1"]
@@ -3638,6 +3653,9 @@ def s_beams(sh, E, lvl):
         m = v((x0 + x1) / 2 + nx * off, (y0 + y1) / 2 + ny * off)
         m = (m[0] - 1.0, m[1]) if vert else (m[0], m[1] + 0.8)
         sh.text(m, lab, 2.5, "center", "struct", False, 90 if vert else 0)
+        hw_ = 0.33 * 2.5 * len(lab) + 0.6                       # the name's box, for the slab tags below
+        labels.append((m[0] - 2.9, m[1] - hw_, m[0] + 0.6, m[1] + hw_) if vert else
+                      (m[0] - hw_, m[1] - 0.6, m[0] + hw_, m[1] + 2.9))
     H_ = E["H"]
     # คานรับบันได SB1 (under the first step) / SB2 (the landing's edge, its level
     # written) and the posts under SB2 — the stairs that start on this floor
@@ -3653,11 +3671,36 @@ def s_beams(sh, E, lvl):
             vert = abs(x1 - x0) < 1e-6
             m = v((x0 + x1) / 2 + nx * (sb["b"] / 2 + 0.06), (y0 + y1) / 2 + ny * (sb["b"] / 2 + 0.06))
             m = (m[0] - 1.0, m[1]) if vert else (m[0], m[1] + 0.8)
+            # on a floor beam's line (the landing's beam over GB1): its name on the other side of the line,
+            # never on the beam's (review 23 Dec, S-03 «SB2+1.50» over «GB1»)
+            mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+            for bm in beams:
+                (bx0, by0), (bx1, by1) = bm["p0"], bm["p1"]
+                if vert != (abs(bx1 - bx0) < 1e-6):
+                    continue
+                on = (abs(bx0 - mx) < 0.05 and min(by0, by1) - 0.05 <= my <= max(by0, by1) + 0.05) if vert else \
+                    (abs(by0 - my) < 0.05 and min(bx0, bx1) - 0.05 <= mx <= max(bx0, bx1) + 0.05)
+                if not on:
+                    continue
+                bb = float(lib.get(bm["mark"], {}).get("b", 0.2))
+                Lb = math.hypot(bx1 - bx0, by1 - by0) or 1
+                bnx, bny = -(by1 - by0) / Lb, (bx1 - bx0) / Lb
+                lp = v(mx, my)
+                gm = v(mx + bnx * (bb / 2 + 0.06), my + bny * (bb / 2 + 0.06))
+                if vert:
+                    m = (lp[0] - (gm[0] - 1.0 - lp[0]), m[1])
+                else:
+                    gy = gm[1] + 0.8
+                    m = (m[0], lp[1] - (gy - lp[1]) - 2.2 if gy > lp[1] else lp[1] + (lp[1] - gy) + 0.6)
+                break
             lab = sb["mark"] + (f"{zb - zf:+.2f}" if abs(zb - zf) > 0.005 else "")
             if vert:
                 sh.text(m, lab, 2.2, "center", "struct", False, 90)
             else:
                 masked_text(sh, m, lab, 2.2)
+            hw_ = 0.33 * 2.2 * len(lab) + 0.6
+            labels.append((m[0] - 2.6, m[1] - hw_, m[0] + 0.6, m[1] + hw_) if vert else
+                          (m[0] - hw_, m[1] - 0.6, m[0] + hw_, m[1] + 2.6))
         for c in B.stair_posts(st["st"], E["settings"], zf, B.stair_cols(E, lvl)):
             q0, q1 = v(c["p0"][0] - c["b"] / 2, c["p0"][1] - c["b"] / 2), v(c["p0"][0] + c["b"] / 2, c["p0"][1] + c["b"] / 2)
             sh.rect(*q0, *q1, "column", 0.35)
@@ -3692,12 +3735,33 @@ def s_beams(sh, E, lvl):
                             (hy0 - rm["y"], (cx, (rm["y"] + hy0) / 2)), (rm["y"] + rm["d"] - hy1, (cx, (hy1 + rm["y"] + rm["d"]) / 2))]
                     cx, cy = max(gaps)[1]
             w_, d_ = float(rm["w"]), float(rm["d"])
-            if min(w_, d_) < 2.4 and max(w_, d_) >= 3.0 and not any(
-                    hx0 - 0.5 < cx < hx1 + 0.5 and hy0 - 0.5 < cy < hy1 + 0.5 for hx0, hy0, hx1, hy1 in holes):
-                # a narrow panel: the tag off the middle, clear of the beams' names there (review 23 Dec,
-                # the 1.50 m porch: «S2» sat on «GB1»)
-                sh_ = min(1.3, max(w_, d_) / 2 - 0.7)
-                cx, cy = (cx - sh_, cy) if w_ >= d_ else (cx, cy - sh_)
+
+            def _hits(bx, pad=0.0):
+                return any(bx[0] - pad < q[2] and q[0] < bx[2] + pad and bx[1] - pad < q[3] and q[1] < bx[3] + pad
+                           for q in labels)
+            if not any(hx0 - 0.5 < cx < hx1 + 0.5 and hy0 - 0.5 < cy < hy1 + 0.5 for hx0, hy0, hx1, hy1 in holes):
+                # the tag where its circle is clear of every beam's name — the middle first, then along the
+                # long side (review 23 Dec: «S2» on «GB1» in the 1.50 m porch, and a fixed shift put it on the
+                # end beam's name in a 2 m bathroom)
+                lim = max(max(w_, d_) / 2 - 0.55, 0.0)
+                lim2 = max(min(w_, d_) / 2 - 0.55, 0.0)
+                tries = [(o_, 0.0) for o_ in (0.0, 0.4, -0.4, 0.7, -0.7, 1.0, -1.0, 1.3, -1.3) if abs(o_) <= lim + 1e-9]
+                tries += [(o_, q_) for q_ in (0.45, -0.45, 0.8, -0.8) if abs(q_) <= lim2 + 1e-9
+                          for o_ in (0.0, 0.5, -0.5)]               # then across (a beam through the panel)
+                def _over(bx):
+                    return sum(max(0.0, min(bx[2], q[2]) - max(bx[0], q[0])) *
+                               max(0.0, min(bx[3], q[3]) - max(bx[1], q[1])) for q in labels)
+                best = None
+                for off_, ac_ in tries:
+                    tx_, ty_ = (cx + off_, cy + ac_) if w_ >= d_ else (cx + ac_, cy + off_)
+                    q_ = v(tx_, ty_)
+                    sc_ = _over((q_[0] - 4.4, q_[1] - 4.4, q_[0] + 4.4, q_[1] + 4.4))
+                    if best is None or sc_ < best[0] - 1e-9:
+                        best = (sc_, tx_, ty_)
+                    if sc_ <= 0.0:
+                        break
+                if best is not None:
+                    cx, cy = best[1], best[2]
             c = v(cx, cy)
             sh.circle(c, 4, "struct", 0.25)
             sh.text((c[0], c[1] - 1.1), sl["mark"], 2.6, "center", "struct", True)
@@ -3707,10 +3771,33 @@ def s_beams(sh, E, lvl):
                 zt = float(sl["z"]) - dr
                 # beside the tag, two short lines — under it, it ran over the beam's name in a 2 m room
                 # (review 23 Dec, S-03); on the side the span arrow leaves free
-                left = bool(arrow) and float(rm["w"]) > float(rm["d"])
-                tx, al = (c[0] - 5.0, "right") if left else (c[0] + 5.0, "left")
-                sh.text((tx, c[1] + 0.3), f"ลด {dr * 100:.0f} ซม.", 1.8, al, "struct")
-                sh.text((tx, c[1] - 2.4), f"({'+' if zt >= 0 else '−'}{abs(zt):.2f})", 1.8, al, "struct")
+                # the side with room for it clear of the beams' names (≥ 14 mm), else under the tag (review
+                # 23 Dec, S-04: in a 2.50 m bathroom it ran over «B1» on the next beam)
+                t1, t2 = f"ลด {dr * 100:.0f} ซม.", f"({'+' if zt >= 0 else '−'}{abs(zt):.2f})"
+                xa, xb = min(a[0], b_[0]), max(a[0], b_[0])
+                ya, yb = min(a[1], b_[1]), max(a[1], b_[1])
+                room_r, room_l = xb - c[0] - 5.0, c[0] - xa - 5.0
+                if arrow and float(rm["w"]) > float(rm["d"]):
+                    room_r = -1.0                                   # the span arrow runs to the right
+                tw = 0.62 * 1.8 * len(t1) + 0.5
+                spots = []                                  # (box, draw) — the first clear of the names
+                if room_r >= tw + 1.0:
+                    spots.append(((c[0] + 5.0, c[1] - 3.0, c[0] + 5.0 + tw, c[1] + 2.4), "r"))
+                if room_l >= tw + 1.0:
+                    spots.append(((c[0] - 5.0 - tw, c[1] - 3.0, c[0] - 5.0, c[1] + 2.4), "l"))
+                if c[1] - ya >= 12.5:
+                    spots.append(((c[0] - tw / 2, c[1] - 10.2, c[0] + tw / 2, c[1] - 4.8), "d"))
+                if yb - c[1] >= 12.5:
+                    spots.append(((c[0] - tw / 2, c[1] + 4.8, c[0] + tw / 2, c[1] + 10.4), "u"))
+                pick = next((k_ for bx_, k_ in spots if not _hits(bx_, 0.3)), spots[0][1] if spots else "d")
+                if pick in ("r", "l"):
+                    tx, al = (c[0] + 5.0, "left") if pick == "r" else (c[0] - 5.0, "right")
+                    sh.text((tx, c[1] + 0.3), t1, 1.8, al, "struct")
+                    sh.text((tx, c[1] - 2.4), t2, 1.8, al, "struct")
+                else:
+                    yy = c[1] - 6.9 if pick == "d" else c[1] + 8.1
+                    sh.text((c[0], yy), t1, 1.8, "center", "struct")
+                    sh.text((c[0], yy - 2.6), t2, 1.8, "center", "struct")
         for hx0, hy0, hx1, hy1 in holes:
             sh.rect(*v(hx0, hy0), *v(hx1, hy1), "struct", 0.3)
             crossed(hx0, hy0, hx1, hy1, "ช่องบันได")

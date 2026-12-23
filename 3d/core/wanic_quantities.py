@@ -436,7 +436,7 @@ def compute(data, gate: bool = False) -> dict:
                             " · ว480 1.8.1")
 
     def props(group, what, count, basis):
-        bill.add(group, f"ไม้ค้ำยัน — {what}", count, "ต้น",
+        bill.add(group, f"ไม้ค้ำยัน — {what}", math.ceil(count - 1e-9), "ต้น",     # whole posts (review 23 Dec)
                  mat_key=S.PROP_NAME, basis=basis,
                  ref="หลักเกณฑ์ 4.1 ข้อ 3.1.2–3.1.3 (1.5 ท่อน)",
                  note="ค่าแรงรวมในงานไม้แบบ")
@@ -658,7 +658,11 @@ def compute(data, gate: bool = False) -> dict:
     cur["k"] = "slab"
     g = "slab"
     holes = B.holes_by_floor(E)                       # ช่องบันได: not cast, not tiled, no ceiling
-    for ground, title in ((True, "พื้นวางบนดิน"), (False, "พื้นชั้นบน")):
+    # the ground floor's slab on the ground beams (S2 «วางบนคาน») is cast with the upper ones: said so in the
+    # heading (review 23 Dec: «พื้นชั้นบน» on a bill that held the ground floor's slab too)
+    _g1 = any(e["floor"] == 0 and not (int(lib[e["mark"]].get("ground") or 0)) for e in E["slabs"])
+    for ground, title in ((True, "พื้นวางบนดิน"),
+                          (False, "พื้นวางบนคาน ชั้น 1 และพื้นชั้นบน" if _g1 else "พื้นชั้นบน")):
         vol = soffit = sand_s = 0.0
         basis = {}
         planks: dict = {}                             # พื้นสำเร็จรูป: mark → area
@@ -1528,7 +1532,6 @@ def compute(data, gate: bool = False) -> dict:
         concrete(g, f"{tag}: คอนกรีตหยาบรองพื้น หนา 0.05 ม.", pq["lean"], "ใต้พื้นสระ เลยขอบ 0.10 ม.")
         concrete(g, f"{tag}: พื้นสระ คสล. หนา 0.20 ม.", pq["conc_slab"], f"{pq['W'] + 0.4:.2f} × {pq['D'] + 0.4:.2f} × 0.20 ม.")
         concrete(g, f"{tag}: ผนังสระ คสล. หนา 0.20 ม.", pq["conc_wall"], "ความยาวรอบ × สูงถึงขอบสระ")
-        concrete(g, f"{tag}: ขั้นบันไดลงสระ", pq["conc_steps"], "3 ขั้น กว้าง 1.20 ม.")
         concrete(g, f"{tag}: บ่อเครื่องกรอง คสล.", pq["conc_pit"], f"ภายใน {PL.PIT[0]:.2f}×{PL.PIT[1]:.2f}×{PL.PIT[2]:.2f} ม.")
         formwork(g, f"{tag}: ผนังสระและบ่อเครื่องกรอง", pq["form"], "ผิวผนังทั้งสองด้าน")
         w_ = float(S.REBAR_WASTE["DB12"])
@@ -1544,7 +1547,7 @@ def compute(data, gate: bool = False) -> dict:
         bill.add(g, f"{tag}: {PL.WATERPROOF_TEXT}", pq["waterproof"], "ตร.ม.", waste=5.0, mat_key=PL.WATERPROOF_TEXT,
                  basis="ผิวภายในสระ พื้น + ผนัง")
         bill.add(g, f"{tag}: {PL.MOSAIC_TEXT}", pq["mosaic"], "ตร.ม.", waste=8.0, mat_key=PL.MOSAIC_TEXT,
-                 basis="ผิวภายในสระ + ขั้นบันได")
+                 basis="ผิวภายในสระ พื้น + ผนัง")
         bill.add(g, f"{tag}: {PL.COPING_TEXT}", pq["coping"], "ม.", waste=5.0, mat_key=PL.COPING_TEXT,
                  basis="ความยาวรอบขอบสระ")
         bill.add(g, f"{tag}: ดินถมบดอัดใต้ลานสระ", pq["deck_fill"], "ลบ.ม.", waste=20.0, mat_key="ดินถม",
@@ -2003,10 +2006,20 @@ def parts_summary(results) -> list:
     return rows
 
 
+def parts_notes(results) -> list:
+    """The summary's warnings: every building with lines still unpriced (review 23 Dec)."""
+    out = []
+    for lab, res_ in results:
+        n = int((res_ or {}).get("missing") or 0)
+        if n:
+            out.append(f"⚠ {lab}: ยังไม่มีราคาวัสดุ {n} รายการ — ยอดรวมยังไม่ครบ ยังไม่ใช่ราคากลาง")
+    return out
+
+
 SUMMARY_HEAD = ("อาคาร", "ค่าวัสดุ (บาท)", "ค่าแรง (บาท)", "ค่างานต้นทุน (บาท)", "Factor F", "ราคารวม Factor F (บาท)")
 
 
-def parts_summary_csv(rows, title: str = "") -> str:
+def parts_summary_csv(rows, title: str = "", notes=()) -> str:
     import csv
     import io
     buf = io.StringIO()
@@ -2016,6 +2029,8 @@ def parts_summary_csv(rows, title: str = "") -> str:
     for r in rows:
         w.writerow([r[0]] + [("" if v is None else f"{v:.4f}" if i == 3 else f"{v:.2f}")
                              for i, v in enumerate(r[1:], 0)])
+    for t in notes or ():
+        w.writerow([t])
     return buf.getvalue()
 
 
