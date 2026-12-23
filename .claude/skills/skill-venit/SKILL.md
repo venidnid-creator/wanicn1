@@ -71,6 +71,7 @@ Reference files (read the one you need):
   22 Dec (12): items 56 road standards in the Profile panel (core/wanic_road_profile*.py), 57 front doors D301–D320, 61 build-by-part toolbar (plugins/wanic_build_bar.py), 62 footing rebar tool (core/plugins wanic_rebar_tool.py).
   22 Dec (13): item 64 — pile advice from the boring log, least vertical-curve length, survey points onto รทก.
   22 Dec (14): items 18/19 — BOQ review vs กรมบัญชีกลาง rules and the model (core/wanic_boq_review.py), car-port/pool tie wire, pile price rows.
+  22–23 Dec (16): fc = 0.375fc′ (owner); price search from สนค. (index.tpso.go.th) province → neighbours → region → ส่วนกลาง with sources.
   22 Dec (9): porch↔hall doors, auto doors/windows, picture cache stamp, verge joins, 5D button, upstream IngeTrazo 0.6.6 (next merge base v0.6.6).
 - Published: **2026.12.09.2** (latest Release). Owner 15 Dec «เผยแพร่ทุกเวอร์ชั่น ยกเว้นเวอร์ชั่นล่าสุด» → asked, answer:
   publish only **2026.12.09.3** (run 48354645087, commit 7e195d2); the 8 older test builds 12.02.1–12.09.1 stay

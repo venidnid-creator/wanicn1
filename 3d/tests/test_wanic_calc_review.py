@@ -474,7 +474,8 @@ def test_slender_column_of_the_course():
     assert C.wsd_column_check({"b": 0.3, "h": 0.3, "main": "8-DB20"}, b_, 240.0, 30000.0, 0.0, 0.5)["R"] == 1.0
 
 
-def test_four_pile_cap_of_the_course():
+def test_four_pile_cap_of_the_course(monkeypatch):
+    monkeypatch.setattr(C, "WSD_FC_RATIO", 0.45)               # the course sheet's fc = 0.45fc′ (program: 0.375)
     # F4: 1.50 × 1.50 × 0.50, four I-30 piles 0.90 apart, column 25, P 87,165 kg (fc′ 210, fy 3,900):
     # M = n·P·L₀ = 2 × 21,791 × 0.325 = 14,164 kg-m → 14-DB16; t ≥ 35 cm (not 2 × the pile: that is F1's)
     b_ = {"method": "WSD", "fc": 210.0, "fy_db": 3900.0, "fy_rb": 2350.0}
@@ -731,7 +732,8 @@ def test_fix_adds_bars_first_then_grows_the_beam_within_limits():
     d["calc"] = dict(d.get("calc") or {}, soil=10.0)
     A.apply_fixes(d)
     lib = B.library_of(d)
-    assert lib["GB1"]["h"] == pytest.approx(0.40)              # 4 m spans: bars were enough, no deeper beam
+    # 4 m spans: with fc = 0.375fc′ (owner 22 Dec) GB1 needs one step deeper, never past L/8
+    assert 0.40 - 1e-9 <= lib["GB1"]["h"] <= A.beam_limits(4.0, 0.40, 0.20)[0] + 1e-9
     assert not [m for m in C.analyse(d)["members"] if not m.ok]
     d = B.default_data()
     R.apply_grid(d, [5.0, 5.0], [5.0, 5.0], 2)

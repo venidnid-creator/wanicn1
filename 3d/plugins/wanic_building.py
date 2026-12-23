@@ -1768,7 +1768,11 @@ class BoqDialog(QDialog):
                  "เติมเฉพาะช่องที่ว่าง พร้อมหมายเหตุบอกจังหวัด", self.fill_neighbours),
                 ("🏛 เติมราคาส่วนกลาง (กรุงเทพฯ) เฉพาะที่ขาด",
                  "รายการที่พาณิชย์จังหวัดไม่มีราคา ใช้ราคาวัสดุก่อสร้างส่วนกลาง (กรุงเทพมหานคร) — "
-                 "ที่ยังไม่มีอีกให้สืบราคาท้องถิ่นแล้วกรอกเอง", self.fill_central))):
+                 "ที่ยังไม่มีอีกให้สืบราคาท้องถิ่นแล้วกรอกเอง", self.fill_central),
+                ("🔎 ค้นหาราคาที่ขาดอัตโนมัติ (แจ้งแหล่งที่มา)",
+                 "รายการที่ยังไม่มีราคา ค้นจากราคาวัสดุก่อสร้าง สนค. กระทรวงพาณิชย์: จังหวัดที่ก่อสร้าง → "
+                 "จังหวัดข้างเคียง → จังหวัดในภาคเดียวกัน → ส่วนกลาง — เติมเฉพาะช่องที่ว่าง หมายเหตุบอกจังหวัดและเดือน "
+                 "ไม่เดาราคาเอง", self.search_missing))):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: _safe(self, f))
@@ -2009,10 +2013,14 @@ class BoqDialog(QDialog):
             P.last_month())
 
         def work():
+            say = (lambda t: state.__setitem__("text", t))
             try:
-                state["result"] = P.fetch_online(
-                    prov, keys=keys, units=units, target=target,
-                    progress=lambda t: state.__setitem__("text", t))
+                # สนค. (index.tpso.go.th): the province's whole list in one request; the older
+                # MOC Open Data service when สนค. does not answer
+                try:
+                    state["result"] = P.fetch_tpso(prov, target, progress=say)
+                except P.FetchError:
+                    state["result"] = P.fetch_online(prov, keys=keys, units=units, target=target, progress=say)
             except Exception as e:                      # noqa: BLE001
                 state["error"] = e
             state["done"] = True
@@ -2599,6 +2607,87 @@ class BoqDialog(QDialog):
             self.panel.status.setText(
                 (f"เติมราคาจังหวัดข้างเคียง {n} รายการ ({', '.join(used)}) — เฉพาะช่องที่ว่าง หมายเหตุบอกจังหวัด"
                  if n else "จังหวัดข้างเคียงไม่มีราคาของรายการที่ขาด (หรือยังไม่มีสมุดราคาในเครื่อง)"))
+        return n
+
+    def search_missing(self, auto=False):
+        """เจ้าของ 22 ธ.ค. «หาไม่มีในราคาพาณิชย์จังหวัด ให้โปรแกรมหาราคาวัสดุในจังหวัดมาใส่ได้เลย โดยแจ้ง
+        แหล่งที่มา»: every empty material from สนค.'s lists — the province, its neighbours, its region,
+        ส่วนกลาง — each price with its province and month in the note; nothing is guessed."""
+        import threading
+        import time
+        from PySide6.QtWidgets import QApplication, QProgressDialog
+        from core import wanic_province as P
+        from core import wanic_quantities as Q
+        from core import wanic_std2569 as S
+        d = self.panel.data()
+        prov = d.get("province") or ""
+        if not prov:
+            if not auto:
+                QMessageBox.information(self, TITLE, "เลือกจังหวัดที่ก่อสร้างก่อน")
+            return 0
+        keys = self._need_keys()
+        need = dict((self.result or {}).get("need") or {})
+        units = {k: need.get(k) or S.price_unit(k) for k in keys}
+        have = Q.prices_of(d)
+        target = P.parse_month(self.month.text()) or P.parse_month(P.last_month())
+        state = {"text": "เชื่อมต่อ สนค. กระทรวงพาณิชย์ …", "done": False}
+
+        def work():
+            try:
+                state["result"] = P.search_missing(prov, keys, units, have, target,
+                                                   progress=lambda t: state.__setitem__("text", t))
+            except Exception as e:                      # noqa: BLE001
+                state["error"] = e
+            state["done"] = True
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+        th.join(0.3)
+        if not state["done"]:
+            box = QProgressDialog(state["text"], "ยกเลิก", 0, 0, self)
+            box.setWindowTitle("ค้นหาราคาวัสดุที่ขาด — สนค. กระทรวงพาณิชย์")
+            box.setWindowModality(Qt.WindowModal)
+            box.setMinimumDuration(0)
+            box.show()
+            t0 = time.monotonic()
+            while not state["done"]:
+                if box.wasCanceled():
+                    box.close()
+                    self.panel.status.setText("ยกเลิกการค้นหาราคาแล้ว")
+                    return 0
+                box.setLabelText(f"{state['text']}  ({time.monotonic() - t0:.0f} วินาที)")
+                QApplication.processEvents()
+                th.join(0.1)
+            box.close()
+        if state.get("error") is not None:
+            if not auto:
+                QMessageBox.warning(self, TITLE, f"ค้นหาราคาไม่สำเร็จ — {state['error']}")
+            return 0
+        got = state.get("result") or {}
+        d = self.panel.data()
+        prices = dict(d.get("prices") or {})
+        src = dict(d.get("price_src") or {})
+        item = dict(d.get("price_item") or {})
+        by: dict = {}
+        for k, (price, name, where, how, p_) in got.items():
+            if float(prices.get(k) or 0) > 0:
+                continue
+            prices[k] = price
+            src[k] = how
+            item[k] = (f"จ.{p_}: {name} — {where}" if how == "ข้างเคียง" else f"{name} — {where}")
+            by[where] = by.get(where, 0) + 1
+        if by:
+            d["prices"], d["price_src"], d["price_item"] = prices, src, item
+            self.panel._write(d)
+            self.recompute()
+            self._fill_prices()
+        n = sum(by.values())
+        lines = [f"ค้นพบราคา {n} รายการ จากราคาวัสดุก่อสร้าง สนค. กระทรวงพาณิชย์ (index.tpso.go.th):"]
+        lines += [f"  • {w}: {c} รายการ" for w, c in sorted(by.items(), key=lambda x: -x[1])]
+        lines.append(self.missing_text() or "ราคาครบทุกรายการแล้ว")
+        msg = "\n".join(lines)
+        self.panel.status.setText(lines[0] + " " + " · ".join(x.strip() for x in lines[1:4]))
+        if not auto:
+            QMessageBox.information(self, TITLE, msg)
         return n
 
     def fill_central(self, auto=False):

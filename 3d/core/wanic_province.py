@@ -613,6 +613,11 @@ def unit_factor(name: str, unit: str, target: str):
         m = re.search(r"น้ำหนักต่อขด\s*([\d.]+)\s*-\s*([\d.]+)\s*กก", name)
         if m and u in ("ม้วน", "ขด"):
             return 2.0 / (float(m.group(1)) + float(m.group(2)))
+    if t in ("ม.", "เมตร") and u in ("ท่อน", "ม้วน", "เส้น", "ขด"):
+        # a pipe of 4 m, a 100 m coil of wire (สนค. «ยาว 4 เมตร», «ยาว 100 เมตร») → per metre
+        m = re.search(r"ยาว\s*([\d.]+)\s*(?:เมตร|ม\.)", name)
+        if m and float(m.group(1)) > 0:
+            return 1.0 / float(m.group(1))
     if t == "ก้อน":
         m = re.search(r"(\d+)\s*ก้อน\s*/", unit + " " + name)
         if m:
@@ -675,7 +680,8 @@ _RULES = [
 
 
 def _strength(s: str):
-    m = re.search(r"ผสมเสร็จ\D*?(\d{3})", s)
+    # the cube strength «280 กก./ตร.ซม.» first — «มอก. 213-2560» in สนค.'s names is not a strength
+    m = re.search(r"(\d{3})\s*กก\.?\s*/?\s*ตร\.?\s*ซม", s) or re.search(r"ผสมเสร็จ\D*?(\d{3})", s)
     return m.group(1) if m else None
 
 
@@ -737,6 +743,11 @@ def candidates(key: str, rows, cutoff: float = 0.8, loose: bool = False):
     bar = _bar(key)
     if bar:
         return [r for r in rows if _bar(r[0]) == bar], r"sd\.?\s*40|sr\.?\s*24"
+    sized = _sized(re.sub(r"\s+", " ", str(key).lower()))        # sizes as written: «3/4"» is not «3 4»
+    if sized and not loose:
+        hits = [r for r in rows if re.search(sized[0], re.sub(r"\s+", " ", r[0].lower()))]
+        if hits:
+            return hits, sized[1]
     rule = next((r for r in rules if re.search(r[0], nk)), None)
     if rule:
         if rule[1] is None:                        # ready-mixed by strength
@@ -753,6 +764,29 @@ def candidates(key: str, rows, cutoff: float = 0.8, loose: bool = False):
     scored = [t for t in scored if t[0] >= cutoff]
     if scored:
         return [max(scored, key=lambda t: t[0])[1]], None
+    return None
+
+
+_INCH = {"½": "1/2", "¾": "3/4", "¼": "1/4"}
+
+
+def _sized(nk: str):
+    """(row pattern, preferred) for the materials named by a size the BOQ writes otherwise than สนค.:
+    PVC pipe by class and diameter, THW wire by its cross-section, wall switches and outlets."""
+    m = re.search(r"^ท่อ\s*(?:pvc|พีวีซี)\D*?(\d+\s+\d/\d|\d/\d|[½¾¼]|\d+)\s*(?:\"|นิ้ว)", nk)
+    if m:
+        dia = _INCH.get(m.group(1), m.group(1))
+        dia = re.escape(dia).replace(r"\ ", r"\s*")
+        c = re.search(r"ชั้น\s*([\d.]+)", nk)
+        cls = re.escape(c.group(1)) if c else r"(8\.5|13\.5)"
+        return (rf"^ท่อ\s*(?:pvc|พีวีซี).*ชั้น\s*{cls}\b.*(ศูนย์กลาง|ศก\.?)\s*{dia}\s*(\"|นิ้ว)", None)
+    m = re.search(r"^สาย\s*(?:ไฟฟ้า\s*)?thw\s*([\d.]+)\s*ตร\.?\s*มม", nk)
+    if m:
+        return (rf"thw.*1\s*x\s*{re.escape(m.group(1))}\s*ตร", None)
+    if re.search(r"^สวิตช์ทางเดียว", nk):
+        return (r"^สวิตช์ไฟฟ้าทางเดียว", None)
+    if re.search(r"^เต้ารับคู่.*(กราวด์|3\s*ขา)", nk):
+        return (r"^เต้ารับคู่.*(กราวด์|3\s*ขา|มีกราวด์)", None)
     return None
 
 
@@ -966,3 +1000,139 @@ def fetch_online(province: str, keys=None, units=None, target=None,
             name = f"{name} [ราคา {month_label(*ym)}]"
         items.append((name, unit, price))
     return items, month_label(*newest_ym), state["url"]
+
+
+# ---------------------------------------------------------------------------
+# สนค. (index.tpso.go.th) — the whole province's construction-material price list in one request
+# (owner 22 Dec «หาไม่มีในราคาพาณิชย์จังหวัด ให้โปรแกรมหาราคาวัสดุในจังหวัดมาใส่ได้เลย โดยแจ้งแหล่งที่มา»)
+# ---------------------------------------------------------------------------
+
+#: กองดัชนีเศรษฐกิจการค้า สนค. กระทรวงพาณิชย์ — ราคาวัสดุก่อสร้างรายจังหวัด (the site the price page shows)
+TPSO = "https://index.tpso.go.th"
+TPSO_SOURCE = "ราคาวัสดุก่อสร้าง สำนักงานนโยบายและยุทธศาสตร์การค้า (สนค.) กระทรวงพาณิชย์ index.tpso.go.th"
+
+
+class _TpsoHttp:
+    """GET/POST JSON to the สนค. site with its cookie and CSRF token (as the site's own page does)."""
+
+    def __init__(self, timeout: float = 45.0):
+        import http.cookiejar
+        import urllib.request
+        self.timeout = timeout
+        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.token = None
+        self.cache: dict = {}
+
+    def __call__(self, path: str, body=None):
+        import urllib.request
+        if body is None and path in self.cache:                     # the province list (master) once a search
+            return self.cache[path]
+        if body is not None and self.token is None:
+            self.token = (self("/api/csrf-token") or {}).get("csrfToken") or ""
+        head = {"User-Agent": "WANICNSURVEY", "Accept": "application/json", "Content-Type": "application/json"}
+        if body is not None:
+            head["x-csrf-token"] = self.token
+        req = urllib.request.Request(TPSO + path, headers=head, method="GET" if body is None else "POST",
+                                     data=None if body is None else json.dumps(body).encode("utf-8"))
+        with self.op.open(req, timeout=self.timeout) as r:
+            out = json.loads(r.read().decode("utf-8-sig"))
+        if body is None:
+            self.cache[path] = out
+        return out
+
+
+def tpso_latest(province: str, http=None):
+    """``(year CE, month)`` of the newest list สนค. has for ``province`` (None when it has none)."""
+    code = CODES.get(province)
+    http = http or _TpsoHttp()
+    for t in (http("/api/cmip/master") or {}).get("types") or []:
+        if str(t.get("type")) == code and t.get("latestYear"):
+            y = int(t["latestYear"])
+            return (y - 543 if y > 2400 else y, int(t.get("latestMonth") or 12))
+    return None
+
+
+def tpso_items(province: str, year: int, month: int, http=None, search: str = "") -> list:
+    """The province's list for one month: ``[(name, unit, price, code)]`` (empty when not announced)."""
+    code = CODES.get(province)
+    if not code:
+        raise FetchError(f"ไม่รู้จักรหัสจังหวัด «{province}»")
+    http = http or _TpsoHttp()
+    be = year + 543 if year < 2400 else year
+    body = {"YearBase": 2558, "Categories": [], "Search": search, "Types": [code], "HeadCategories": [],
+            "TimeOption": True, "Period": {"StartYear": be, "StartMonth": month, "EndYear": be, "EndMonth": month}}
+    out = []
+    for rec in http("/api/cmip/filter", body) or []:
+        price = None
+        for y in rec.get("years") or []:
+            for m in y.get("months") or []:
+                if _num(m.get("priceCur")):
+                    price = _num(m.get("priceCur"))
+        if price and price > 0:
+            out.append((re.sub(r"\s+", " ", str(rec.get("commodityNameTH") or "")).strip(),
+                        str(rec.get("unitName") or "").strip(), float(price), str(rec.get("commodityCode") or "")))
+    return out
+
+
+def fetch_tpso(province: str, target=None, http=None, back: int = 12, progress=None):
+    """The province's newest announced list on or before ``target`` ``(year, month)`` from สนค.:
+    ``(items [(name, unit, price)], month label, source text)``."""
+    say = progress or (lambda _t: None)
+    if os.environ.get("WANIC_OFFLINE"):
+        raise FetchError("ปิดการเชื่อมต่อออนไลน์ไว้ (WANIC_OFFLINE)")
+    if province not in CODES:
+        raise FetchError(f"ไม่รู้จักรหัสจังหวัด «{province}»")
+    http = http or _TpsoHttp()
+    try:
+        say(f"ขอรายการราคาจังหวัด{province} จาก สนค. …")
+        latest = tpso_latest(province, http)
+        if latest is None:
+            raise FetchError(f"สนค. ยังไม่มีราคาวัสดุก่อสร้างของจังหวัด{province}")
+        y, m = latest
+        if target and tuple(target) < (y, m):
+            y, m = target
+        for _i in range(max(1, back)):
+            items = tpso_items(province, y, m, http)
+            if items:
+                lab = month_label(y, m)
+                return ([(n, u, p) for n, u, p, _c in items], lab,
+                        f"{TPSO_SOURCE} — จังหวัด{province} เดือน {lab}")
+            y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+    except FetchError:
+        raise
+    except Exception as e:                                          # noqa: BLE001 -- network
+        raise FetchError(f"เชื่อมต่อ สนค. ไม่สำเร็จ — {e}") from e
+    raise FetchError(f"จังหวัด{province}ยังไม่มีราคาประกาศใน {back} เดือนที่ผ่านมา (สนค.)")
+
+
+def search_missing(province: str, keys, units=None, have=None, target=None, http=None, progress=None,
+                   fetch=None) -> dict:
+    """ค้นหาราคาที่ขาด: for every key without a price in ``have``, the price from สนค. — the province
+    first, then its neighbouring provinces, then ส่วนกลาง (กรุงเทพมหานคร) — each with where it came from.
+    Returns ``{key: (price, item name, where, src, province)}`` with src «พาณิชย์» / «ข้างเคียง» / «ส่วนกลาง».
+    No price is made up: a key no list carries stays missing."""
+    have = dict(have or {})
+    http = http or (None if fetch else _TpsoHttp())
+    fetch = fetch or (lambda p: fetch_tpso(p, target, http, progress=progress))
+    want = [k for k in dict.fromkeys(keys or []) if not float(have.get(k) or 0) > 0]
+    out: dict = {}
+    order = [(province, "พาณิชย์")] + [(nb, "ข้างเคียง") for nb in neighbours(province)]
+    near = {p for p, _s in order}
+    # then the rest of its region (as the commerce ministry groups the provinces), still «ข้างเคียง» in the
+    # sense of the price note: the province is named with every price
+    order += [(p, "ข้างเคียง") for p in REGIONS.get(region_of(province), []) if p not in near]
+    if province != "กรุงเทพมหานคร":
+        order.append(("กรุงเทพมหานคร", "ส่วนกลาง"))
+    for prov, src in order:
+        want = [k for k in want if k not in out]
+        if not want:
+            break
+        try:
+            items, lab, _s = fetch(prov)
+        except FetchError:
+            continue
+        for k, (price, name) in match(items, want, units).items():
+            where = (f"สนค. จังหวัด{prov} เดือน {lab}" if src != "ส่วนกลาง"
+                     else f"สนค. ราคาส่วนกลาง (กรุงเทพมหานคร) เดือน {lab}")
+            out[k] = (float(price), name, where, src, prov)
+    return out
