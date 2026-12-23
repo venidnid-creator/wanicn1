@@ -25,6 +25,8 @@ else:
 import wanic_license as L  # noqa: E402
 
 TITLE = "สร้างรหัสผ่าน WANICNSURVEY (สำหรับผู้พัฒนา)"
+#: the page where the key is pasted (GitHub → Settings → Secrets → Actions → READWANICN_LICENSE_KEY)
+SECRET_PAGE = "https://github.com/venidnid-creator/wanicn1/settings/secrets/actions/READWANICN_LICENSE_KEY"
 
 
 def key_file() -> Path:
@@ -97,7 +99,8 @@ def main() -> None:                                       # pragma: no cover - t
 
     def show_key_state():
         keyinfo.config(text=("คีย์: ตั้งไว้แล้ว (เก็บในเครื่องนี้)" if state["key"] else
-                             "คีย์: ยังไม่ได้ตั้ง — กด «ตั้งคีย์»"))
+                             "ครั้งแรก: กด «สร้างคีย์ใหม่» แล้ววางคีย์ในหน้า GitHub ที่เปิดขึ้น"),
+                       fg=("#555" if state["key"] else "#B91C1C"))
 
     def generate():
         try:
@@ -123,7 +126,7 @@ def main() -> None:                                       # pragma: no cover - t
             show_key_state()
 
     def new_key():
-        if not messagebox.askyesno(TITLE, "สร้างคีย์ใหม่?\n\nต้องนำคีย์ใหม่ไปใส่ใน GitHub (Settings → Secrets → "
+        if state["key"] and not messagebox.askyesno(TITLE, "มีคีย์อยู่แล้ว — สร้างคีย์ใหม่แทน?\n\nต้องนำคีย์ใหม่ไปใส่ใน GitHub (Settings → Secrets → "
                                           "READWANICN_LICENSE_KEY) แล้วสร้างตัวติดตั้งใหม่ — "
                                           "ตัวติดตั้งที่สร้างด้วยคีย์เก่า จะใช้รหัสจากคีย์ใหม่ไม่ได้"):
             return
@@ -133,9 +136,13 @@ def main() -> None:                                       # pragma: no cover - t
         show_key_state()
         root.clipboard_clear()
         root.clipboard_append(k)
-        messagebox.showinfo(TITLE, "สร้างคีย์ใหม่แล้ว และคัดลอกไว้ในคลิปบอร์ด\n\n"
-                                   "วางลงใน GitHub → READWANICN_LICENSE_KEY → Update secret\n"
-                                   f"เก็บสำรองไว้ที่: {key_file()}")
+        root.update()                                   # the clipboard keeps the key after the dialog
+        messagebox.showinfo(TITLE, "สร้างคีย์ใหม่แล้ว และคัดลอกไว้แล้ว\n\n"
+                                   "กด OK แล้วโปรแกรมจะเปิดหน้า GitHub ให้:\n"
+                                   "1) คลิกในช่อง Value  2) กด Ctrl+V  3) กดปุ่มสีเขียว Update secret\n\n"
+                                   f"คีย์เก็บไว้ในเครื่องนี้แล้วที่: {key_file()}")
+        import webbrowser
+        webbrowser.open(SECRET_PAGE)
 
     bar = tk.Frame(root)
     bar.grid(row=4, column=0, columnspan=2, pady=6)
