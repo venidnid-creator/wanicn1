@@ -116,6 +116,7 @@ def design_pile_footings(data, res) -> list:
                 n = n2
             if n <= 6 or pt == "P2":
                 break
+        P = P - float((res.get("up_delta") or {}).get(k, 0.0)) / D_      # the continuous beam's real pull
         if P < 0:                       # the column pulls up (15 Dec): cap + soil + piles hold 1.5 × T
             dep_ = float(base.get("depth") or 1.5)
             cb = float((lib.get("PC1") or {}).get("b", 0.2))
@@ -233,10 +234,11 @@ def design_footings(data, res) -> list:
         sp = lib.get(f["mark"], base)
         dep_ = float(sp.get("depth") or base.get("depth") or 1.5)
         side_, t_ = footing_side(P, b_["soil"], dep_, b_["concrete"])
-        if P < 0:                                          # the column pulls up (15 Dec): weight holds 1.5 × T
+        Pp = P - float((res.get("up_delta") or {}).get(k, 0.0)) / D_      # the continuous beam's real pull
+        if Pp < 0:                                         # the column pulls up (15 Dec): weight holds 1.5 × T
             cb = float((lib.get("PC1") or {}).get("b", 0.2))
             while side_ < 6.0 and (side_ * side_ * t_ * b_["concrete"]
-                                   + max(side_ * side_ - cb * cb, 0.0) * max(dep_ - t_, 0.0) * 1800.0) < -1.5 * P:
+                                   + max(side_ * side_ - cb * cb, 0.0) * max(dep_ - t_, 0.0) * 1800.0) < -1.5 * Pp:
                 side_ = round(side_ + 0.10, 2)
         side_ = max(side_, float((data.get("_lat_foot") or {}).get(f"{k[0]},{k[1]}", 0.0)))  # the sway's (lateral_fix)
         need[(f["x"], f["y"])] = (side_, t_)

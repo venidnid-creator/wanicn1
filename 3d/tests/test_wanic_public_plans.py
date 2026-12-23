@@ -161,7 +161,9 @@ def test_columns_stand_on_the_drawings_grid_and_the_off_grid_beams_rest_on_the_m
     corner["settings"].pop("column_grid")
     Ec = B.elements(corner)
     assert not Ec.get("carry") and len(Ec["footings"]) == 52
-    tot = lambda dd: sum(P for _k, P in C.analyse(dd)["columns"])          # noqa: E731
+    def tot(dd):                       # the weight: less the uplift envelope (review 23 Dec, by design more)
+        r_ = C.analyse(dd)
+        return sum(P for _k, P in r_["columns"]) - sum(Rs - Rc for _b, _j, Rc, Rs in r_["uplift_env"])
     a, b = tot(corner), tot(d)
     assert abs(a - b) / a < 0.05                    # the same building weight (column self-weight apart)
     res = C.analyse(d)

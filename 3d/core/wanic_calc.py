@@ -3430,6 +3430,7 @@ def _analyse(data) -> dict:
     beams_out = {}
     beam_runs = []
     uplift_env = []                                             # (beam, support, continuous, simple) kg
+    up_delta: dict = {}                                         # node → simple − continuous where lifted
     user_loads = list(B.beam_loads(data))
     # คานอิสระวางบนคานหลัก (the owner): an end of a free beam that rests on a
     # main beam (not on a column) hands its reaction to that main beam as a
@@ -3865,6 +3866,9 @@ def _analyse(data) -> dict:
             for j_, (Rc_, Rs_) in enumerate(zip(res_v.reactions, simp_)):
                 if Rc_ < 0:
                     uplift_env.append((name, j_, Rc_, max(Rc_, Rs_)))
+                    if j_ < len(pts):                   # the real pull, kept for the footing's uplift check
+                        kq_ = (round(pts[j_][0], 3), round(pts[j_][1], 3))
+                        up_delta[kq_] = up_delta.get(kq_, 0.0) + max(Rc_, Rs_) - Rc_
             res_v.reactions = [max(Rc_, Rs_) if Rc_ < 0 else Rc_ for Rc_, Rs_ in zip(res_v.reactions, simp_)]
         res.reactions_v = list(res_v.reactions)
         ll_reac = (load_cases(spans_v, D_, L_) or {}).get("LL")
@@ -4151,6 +4155,27 @@ def _analyse(data) -> dict:
                 out[-1].note += (f" · fs เหล็กยืนรับแรงอัด 0.40fy = {wsd_fs_col(float(b_.get('fy_db', 4000.0))):,.0f} · "
                                  f"{fs_line(b_)}")
         out[-1].dl, out[-1].ll = svc_text([k_], f)
+    # -- a column where the continuous beam lifts off: designed above on the simple-span reaction, checked here
+    #    for the real pull too — its bars in tension (review 23 Dec, owner 15 Dec «math domain error»)
+    for kq_, dl_ in up_delta.items():
+        Pc_ = dict(cols_out).get(kq_)
+        if Pc_ is None or Pc_ - dl_ >= 0:
+            continue
+        c0_ = next((c for c in E["columns"] if c["floor"] == 0 and (round(c["x"], 3), round(c["y"], 3)) == kq_), None)
+        if c0_ is None:
+            continue
+        sp_c = lib.get(c0_["mark"], {})
+        bar_c = R.parse_bar(sp_c.get("main", ""))
+        As_c = bar_c.n * bar_c.area if bar_c and bar_c.n else 0.0
+        fy_c = float(b_.get("fy_db", 4000.0))
+        Tcap = (0.90 * As_c * fy_c) if b_["method"] == "SDM" else (wsd_fs(fy_c, "DB") * As_c)
+        Pt_ = Pc_ - dl_
+        out.append(Member("column", f"{c0_['mark']} ที่ ({c0_['x']:.2f}, {c0_['y']:.2f}) · แรงดึง (คานต่อเนื่องยกปลาย)",
+                          f"Pu = {Pt_ / 1000:,.2f} ตัน (ดึงขึ้น) จากแรงปฏิกิริยาคานต่อเนื่อง",
+                          f"เหล็กยืน {sp_c.get('main', '-')} รับแรงดึง {Tcap / 1000:,.2f} ตัน",
+                          -Pt_ / Tcap if Tcap else 9.9,
+                          "ออกแบบแรงอัดด้วยแรงปฏิกิริยาคานช่วงเดี่ยว (ค่ามากกว่า) และตรวจแรงดึงด้วยคานต่อเนื่อง",
+                          qty=-Pt_ / D_ / 1000.0, qty_unit="ตัน แรงดึง"))
     # -- stumps (ตอม่อ): the ground-floor column's load plus its own weight, checked as a short column
     stump_pu = {}
     col_at = dict(cols_out)
@@ -4282,6 +4307,9 @@ def _analyse(data) -> dict:
                 f" · {x}" for x in fs_.get("extra") or []) + (f" · {fs_line(b_)}" if fs_line(b_) else "")
             if m_.picture is not None:
                 m_.picture["struct"] = fs_
+        Pu_up = Pu - sum(up_delta.get(kk, 0.0) for kk in on)       # the continuous beam's real pull
+        if Pu >= 0 and Pu_up < 0:
+            Pu = Pu_up                                               # checked against the pull below
         if Pu < 0:
             # 15 Dec (owner's 3-storey row with a 1.5 m balcony bay beside a 6 m bay): the short end span is
             # lifted by the long one — the column pulls UP on its footing (math domain error before). The
@@ -4491,7 +4519,7 @@ def _analyse(data) -> dict:
                      and any(lo_ < tor["span"][1] and hi_ > tor["span"][0] for (lo_, hi_), _sp in r_["segs"])), None)
         if run_ is not None and run_["name"] in beams_out:
             beam_torsion(out, tor, lib.get(tor["mark"], {}), beams_out[run_["name"]], b_)
-    return {"uplift_env": uplift_env, "members": out, "basis": b_, "col_frame": col_frame, "beams": beams_out, "beam_runs": beam_runs, "columns": cols_out, "cards": cards,
+    return {"uplift_env": uplift_env, "up_delta": up_delta, "members": out, "basis": b_, "col_frame": col_frame, "beams": beams_out, "beam_runs": beam_runs, "columns": cols_out, "cards": cards,
             "wall_on_slab": wall_slab_key, "col_src": col_src,
             "stairs": stairs,
             "levels": levels}
