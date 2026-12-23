@@ -377,6 +377,91 @@ def footing_bars(data, res) -> list:
     return out
 
 
+def detail_fix(data) -> list:
+    """The detailing checks of «เหล็กเสริม/BOQ» (:func:`core.wanic_rc.check_library`) passed too, not only the
+    calculation (owner 23 Dec: step 8 said «PC1 ไม่ผ่าน» while «แก้ไขให้ผ่าน» said nothing was left — 12-DB12 in a
+    25×25 stump, 3.7 cm between the bars; a 0.50 m cap under its 0.0018bt mesh). Per failing mark in use:
+    a column/stump the same steel in fewer, larger bars, else a section 5 cm larger; a footing the mesh closer,
+    else the next bar size. Returns what changed."""
+    from core import wanic_building as B
+    E = B.elements(data)
+    used = {e.get("mark") for key in ("footings", "stumps", "columns", "beams", "slabs") for e in E.get(key, [])}
+    lib = E["lib"]
+    new_lib = dict(data.get("library") or {})
+    out = []
+    for mark in sorted(m for m in used if m in lib):
+        sp = dict(new_lib.get(mark) or lib[mark])
+        if R.check(mark, sp).ok:
+            continue
+        kind = sp.get("kind")
+        old = dict(sp)
+        if kind in ("column", "stump"):
+            main = R.parse_bar(sp.get("main"))
+            area = main.n * main.area if main and main.n else 0.0
+            best = None
+            for d_ in (12, 16, 20, 25, 28):
+                for n_ in (4, 6, 8, 10, 12, 16):
+                    a_ = n_ * math.pi * (d_ / 20) ** 2
+                    if a_ + 1e-9 < area:
+                        continue
+                    t_ = dict(sp, main=f"{n_}-DB{d_}")
+                    if R.check(mark, t_).ok and (best is None or a_ < best[0]):
+                        best = (a_, t_)
+            if best is None:
+                t_ = dict(sp)
+                for _k in range(4):
+                    t_["b"] = round(float(t_.get("b", 0.2)) + 0.05, 2)
+                    t_["h"] = round(float(t_.get("h", 0.2)) + 0.05, 2)
+                    if R.check(mark, t_).ok:
+                        best = (0.0, t_)
+                        break
+            if best is None:
+                continue
+            sp = best[1]
+            word = (f"เหล็กยืน {old.get('main')} → {sp.get('main')}" if sp.get("main") != old.get("main") else
+                    f"หน้าตัด {float(old.get('b', 0)):.2f}×{float(old.get('h', 0)):.2f} → "
+                    f"{float(sp['b']):.2f}×{float(sp['h']):.2f} ม.")
+        elif kind == "footing":
+            bar = R.parse_bar(sp.get("bars") or "DB12@0.15")
+            if not bar or not bar.s:
+                continue
+            found = None
+            for d_ in sorted({bar.d, 12, 16, 20, 25}):
+                if d_ < bar.d:
+                    continue
+                s_ = bar.s if d_ > bar.d else bar.s - 0.025
+                while s_ >= 0.075 - 1e-9:
+                    t_ = dict(sp, bars=f"{bar.kind}{d_}@{s_:.3f}".rstrip("0").rstrip("."))
+                    if sp.get("bars_y"):
+                        t_["bars_y"] = t_["bars"]
+                    if R.check(mark, t_).ok:
+                        found = t_
+                        break
+                    s_ = round(s_ - 0.025, 3)
+                if found:
+                    break
+            if not found:
+                continue
+            sp = found
+            word = f"เหล็กตะแกรง {old.get('bars')} → {sp['bars']}"
+        else:
+            continue
+        new_lib[mark] = sp
+        out.append(f"{mark} (รายละเอียดเหล็กเสริม): {word} — " +
+                   "; ".join(c.text for c in R.check(mark, old).checks if not c.ok))
+    if out:
+        data["library"] = new_lib
+    return out
+
+
+def detail_failing(data) -> list:
+    """The marks in use that fail the detailing checks of step 8 (:func:`core.wanic_rc.check_library`)."""
+    from core import wanic_building as B
+    E = B.elements(data)
+    used = {e.get("mark") for key in ("footings", "stumps", "columns", "beams", "slabs") for e in E.get(key, [])}
+    return sorted(m for m, r in R.check_library(E["lib"]).items() if m in used and not r.ok)
+
+
 def fire_sizes(data) -> list:
     """The slabs and columns up to the least size of their fire rating
     (ประกาศ มท. 2567 ตาราง 17) — only when the building needs a rating."""
@@ -1188,6 +1273,12 @@ def design(data, rounds: int = 8) -> dict:
         for line in fb:
             mk = line.split(" ", 1)[0]
             out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
+        out["res"] = C.analyse(data)
+    # the detailing of step 8 last (bar spacing in a section, the least mesh) — then the calculation again,
+    # the changed marks are never weaker (the same steel or more, a larger section)
+    dl_ = detail_fix(data)
+    if dl_:
+        out["lines"] = list(out["lines"]) + dl_
         out["res"] = C.analyse(data)
     if not lateral_bad(data)[0] and not lateral_bad(data)[1]:
         out["lines"] = [w for w in out["lines"] if not w.startswith("แรงลม/แผ่นดินไหวของจังหวัดยังเกิน")]

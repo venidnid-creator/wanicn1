@@ -37,6 +37,34 @@ def wall_sides(p0, p1, rooms):
     return u, n, out, exterior
 
 
+_OUTDOOR = ("ระเบียง", "ชาน", "จอดรถ", "ลาน", "ทางเดิน", "โถง", "เฉลียง", "พักผ่อนภายนอก")
+
+
+def _room_at(rooms, x, y):
+    return next((rm for rm in rooms if rm["x"] - 1e-6 <= x <= rm["x"] + rm["w"] + 1e-6 and
+                 rm["y"] - 1e-6 <= y <= rm["y"] + rm["d"] + 1e-6), None)
+
+
+def into_side(p0, p1, rooms, at=None):
+    """The normal pointing into the room a door serves: inside the building on an outer wall; on an inner
+    wall into the room that is not a porch, hall or walk, else the smaller one — a bathroom's or a bedroom's
+    door opens into it, the door from the porch into the house (review 23 Dec: the schedule said «เปิดเข้า»
+    while the plan drew ป1/ป2 opening onto the porch)."""
+    u, n, out, exterior = wall_sides(p0, p1, rooms)
+    if exterior:
+        return (-out[0], -out[1])
+    x, y = at if at else ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
+    ra = _room_at(rooms, x + n[0] * 0.05, y + n[1] * 0.05)
+    rb = _room_at(rooms, x - n[0] * 0.05, y - n[1] * 0.05)
+
+    def score(rm):
+        if rm is None:
+            return (2, 0.0)
+        name = str(rm.get("name") or "")
+        return (1 if any(k_ in name for k_ in _OUTDOOR) else 0, float(rm["w"]) * float(rm["d"]))
+    return n if score(ra) <= score(rb) else (-n[0], -n[1])
+
+
 def kind_of(spec, code) -> str:
     """swing / slide / awning / louvre / fixed — how the leaves move."""
     name = spec.get("name", "")
@@ -58,7 +86,8 @@ def symbol(op, p0, p1, rooms, t=0.15, w=None) -> dict:
     u, n, out, exterior = wall_sides(p0, p1, rooms)
     # the side the leaves open to: into the building (or the wall's normal side
     # inside it) — or outside / the other side when the opening says «out»
-    side = out if exterior else n
+    into = into_side(p0, p1, rooms, (float(op["x"]), float(op["y"])))
+    side = out if exterior else (-into[0], -into[1])
     window = spec.get("kind") == "window"
     swing = op.get("swing") or ("out" if window else "in")
     inn = side if swing == "out" else (-side[0], -side[1])

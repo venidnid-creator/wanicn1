@@ -1751,7 +1751,7 @@ def _det_rfd(sh, ox, oy):
     sh.poly(body, "pipe", 0.45)
     sh.rect(cx - 8, ys, cx + 8, ys + 1.6, "pipe", 0.5)
     _floor_mark(sh, ox - 2, ys + 0.2, "ระดับผิวพื้นหลังคา")
-    _notes(sh, [((cx + 8, ys + 1), ["ตะแกรงรูระบายน้ำฝนแบบเรียบ (RFD)"]),
+    _notes(sh, [((cx + 8, ys + 1), ["ตะแกรงรูระบายน้ำฝน", "แบบเรียบ (RFD)"]),        # two lines: clear of the notes (review 23 Dec)
                 ((cx + 6.5, ys - 4), ["ฝังในพื้น คสล. ยาแนวกันซึม"]),
                 ((cx + 3, oy + 30), ['ท่อน้ำฝน RL Ø3"']), ((ox + 52, oy + 11), ["ข้องอยาว 90° ลงบ่อพัก"])], ox + 74)
     _box_title(sh, ox + 34, oy - 6, "แบบขยายช่องระบายน้ำฝน ( RFD )")

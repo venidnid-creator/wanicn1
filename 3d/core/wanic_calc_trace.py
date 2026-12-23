@@ -105,7 +105,8 @@ def chains(res_all, data) -> list:
                               Ps, None, None))
             else:
                 steps.append(("column", f"{size}: น้ำหนักสะสมจากด้านบน+คานชั้นนี้ {run:,.0f} + น้ำหนักเสา {own:,.0f} = {Ps:,.0f} กก. (ใช้งาน) · "
-                              f"ออกแบบ Pu {Pu:,.0f} กก. (คูณค่าน้ำหนัก) รับได้ {cap:,.0f} กก. (แรงอัดล้วน) · ใช้ "
+                              + (f"ออกแบบ Pu {Pu:,.0f} กก. (คูณค่าน้ำหนัก) " if b_.get("method") == "SDM" else
+                               f"ออกแบบ P {Pu:,.0f} กก. (WSD น้ำหนักใช้งาน) ") + f"รับได้ {cap:,.0f} กก. (แรงอัดล้วน) · ใช้ "
                               f"{float(c.get('r', 0)) * 100:,.0f} % รวมโมเมนต์/เสายาว → {nxt}",
                               Ps, cap, float(c.get("r", 0.0))))
             run = Ps
@@ -153,7 +154,9 @@ def pages(bk, res_all, data) -> int:
         bk.page("เส้นทางถ่ายน้ำหนักทีละจุด (หลังคา → เสาเข็ม)", "Trace")
         note = ("น้ำหนักใช้งาน (D + L ไม่คูณค่าน้ำหนัก) หน่วย กก. · คานแต่ละตัวรวมน้ำหนักตัวคาน พื้นทางเดียว/สองทางที่พาดบนคาน "
                 "ผนัง และหลังคา (กก./ม.) แล้วส่งแรงปฏิกิริยาลงจุดเสา · เสาบวกน้ำหนักตัวเอง (b × h × H × 2,400) แล้วส่งต่อลง"
-                "ชั้นถัดไปจนถึงฐานรากและเสาเข็ม · การออกแบบหน้าตัดใช้ Pu ที่คูณค่าน้ำหนักแล้ว")
+                "ชั้นถัดไปจนถึงฐานรากและเสาเข็ม · " + ("การออกแบบหน้าตัดใช้ Pu ที่คูณค่าน้ำหนักแล้ว (SDM)"
+                if (res_all.get("basis") or {}).get("method") == "SDM" else
+                "ออกแบบหน้าตัดด้วยหน่วยแรงที่ยอมให้ (WSD) จากน้ำหนักใช้งานนี้โดยตรง"))
         yy = 29.0
         for ln in bk.wrap(note, W, 4.8):
             bk.text(12, yy, W, 6, ln, 4.8, INK)
@@ -164,7 +167,7 @@ def pages(bk, res_all, data) -> int:
         for kind, t, kg, cap, use in c["steps"]:
             px = 5.0 if kind in ("beam", "column", "footing") else 4.6 if kind == "src" else 5.4
             ind = {"level": 0, "beam": 4, "src": 10, "column": 4, "footing": 4}[kind]
-            for j_, ln in enumerate(bk.wrap(t, W - ind - 2, px)):
+            for j_, ln in enumerate(bk.wrap(t, W - ind - 2, px, bold=kind in ("level", "column", "footing"))):
                 lines.append((kind, ln, px, ind + (3 if j_ else 0), use))
         need = 8 + sum(ln[2] * 1.3 for ln in lines)
         # a column starts on a fresh page only when less than a third of it would fit — the rest

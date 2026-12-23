@@ -207,7 +207,15 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
         if nt > 2:                                                                # the inner top bars, through
             sh.line((pa + 0.05 * k, ytb - 1.0), (pb - 0.05 * k, ytb - 1.0), "rebar", 0.45)
         sh.text(((pa + pb) / 2, yb - 3.2), f"{nb}-{bname} ตลอดแนว", 1.8, "center", "rebar")
-        sh.text(((pa + pb) / 2 + 12, ytopbeam + 1.0), f"{nt}-{tname} ตลอดแนว", 1.6, "left", "rebar")
+        # the top bars' note between the middle cut and the end cut — at a fixed 12 mm it ran over the cut's
+        # number in a short span (review 23 Dec, S-13–S-16); shortened, then smaller, to the room there
+        room = 0.38 * (pb - pa) - 4.0
+        tt, th = f"{nt}-{tname} ตลอดแนว", 1.6
+        if 0.74 * th * len(tt) > room:
+            tt = f"{nt}-{tname}"
+        if 0.74 * th * len(tt) > room:
+            th = max(1.0, room / (0.74 * len(tt)))
+        sh.text(((pa + pb) / 2 + 2.6, ytopbeam + 1.0), tt, th, "left", "rebar")
         _n, sname, _d, ss = D._bars(spec.get("stir"))
         if ss:
             from core import wanic_rc as R

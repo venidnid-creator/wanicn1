@@ -278,15 +278,18 @@ def frame(sh: Sheet, info: dict, total: int, roles=None):
         sh.text((cx, y + (6 if len(tlines) > 1 else 4.0) - i * 4), line, 2.8, "center", "title", True)
     band(7)
     sh.text((x0 + 2, y + 2.2), "มาตราส่วน", 2.0, "left", "title")
-    sh.text((x0 + 26, y + 2.2), sh.scale, 2.2, "left", "title")
+    # a sheet of lists has no scale: say so, not «-» (review 23 Dec)
+    sh.text((x0 + 26, y + 2.2), sh.scale if str(sh.scale or "").strip() not in ("", "-") else "ไม่ตามมาตราส่วน",
+            2.2, "left", "title")
     band(7)
     sh.text((x0 + 2, y + 2.2), "วัน/เดือน/ปี", 2.0, "left", "title")
     sh.text((x0 + 26, y + 2.2), info.get("date") or thai_date(), 2.2, "left",
             "title")
     band(7)
     sh.text((x0 + 2, y + 2.2), "เลขที่แบบ", 2.0, "left", "title")
-    sh.text((x0 + 26, y + 2.2), info.get("drawing_no") or "-", 2.2, "left",
-            "title")
+    # the job's number when given, else the sheet's own code (review 23 Dec: «-» on every sheet)
+    dn = str(info.get("drawing_no") or "").strip()
+    fit(sh, (x0 + 26, y + 2.2), dn or sh.code, 2.2, 22, "left", "title")
     # เจ้าของอาคาร (owner, 8 Dec «เพิ่มเจ้าของอาคารด้วย»): the building owner's name and a line to sign on,
     # in the space above the sheet number
     band(20)
@@ -656,7 +659,7 @@ def finish_codes(E):
         if c and c not in codes:
             rc = RC.find(c)
             codes[c] = (f"พ{len(codes) + 1}",
-                        clip(rc["name"] if rc else c, 80))
+                        rc["name"] if rc else c)        # whole: A-01 wraps it (review 23 Dec: cut with «…»)
     return codes
 
 
@@ -932,7 +935,15 @@ def _door(sh, v, p0, u, n, c0, c1, t, el, wall, rooms):
     """Leaf line and 90° swing into the room on the hinge side."""
     spec = CAT.OPENING_TYPES.get(el["op"].get("style") or "D1",
                                  CAT.OPENING_TYPES["D1"])
-    side = outward(wall, rooms) if wall["exterior"] else n
+    if wall["exterior"]:
+        side = outward(wall, rooms)
+    else:                                          # into the room the door serves (as the schedule says)
+        from core import wanic_opening_sym as OS
+        try:
+            into = OS.into_side(wall["p0"], wall["p1"], rooms, (float(el["op"]["x"]), float(el["op"]["y"])))
+            side = (-into[0], -into[1])
+        except (KeyError, TypeError, ValueError):
+            side = n
     inn = (-side[0], -side[1])
     if el["op"].get("swing") == "out":            # เปิดออกนอก
         inn = side
@@ -3680,15 +3691,26 @@ def s_beams(sh, E, lvl):
                     gaps = [(hx0 - rm["x"], ((rm["x"] + hx0) / 2, cy)), (rm["x"] + rm["w"] - hx1, ((hx1 + rm["x"] + rm["w"]) / 2, cy)),
                             (hy0 - rm["y"], (cx, (rm["y"] + hy0) / 2)), (rm["y"] + rm["d"] - hy1, (cx, (hy1 + rm["y"] + rm["d"]) / 2))]
                     cx, cy = max(gaps)[1]
+            w_, d_ = float(rm["w"]), float(rm["d"])
+            if min(w_, d_) < 2.4 and max(w_, d_) >= 3.0 and not any(
+                    hx0 - 0.5 < cx < hx1 + 0.5 and hy0 - 0.5 < cy < hy1 + 0.5 for hx0, hy0, hx1, hy1 in holes):
+                # a narrow panel: the tag off the middle, clear of the beams' names there (review 23 Dec,
+                # the 1.50 m porch: «S2» sat on «GB1»)
+                sh_ = min(1.3, max(w_, d_) / 2 - 0.7)
+                cx, cy = (cx - sh_, cy) if w_ >= d_ else (cx, cy - sh_)
             c = v(cx, cy)
             sh.circle(c, 4, "struct", 0.25)
             sh.text((c[0], c[1] - 1.1), sl["mark"], 2.6, "center", "struct", True)
-            span_arrow(sh, v, rm, c)
+            arrow = span_arrow(sh, v, rm, c)
             dr = float(sl.get("drop") or 0.0)
             if dr > 1e-6:                                         # a wet room set down (10 Dec review: S-03)
                 zt = float(sl["z"]) - dr
-                sh.text((c[0], c[1] - 6.2), f"ลดระดับ {dr * 100:.0f} ซม. ({'+' if zt >= 0 else '−'}{abs(zt):.2f})",
-                        2.0, "center", "struct")
+                # beside the tag, two short lines — under it, it ran over the beam's name in a 2 m room
+                # (review 23 Dec, S-03); on the side the span arrow leaves free
+                left = bool(arrow) and float(rm["w"]) > float(rm["d"])
+                tx, al = (c[0] - 5.0, "right") if left else (c[0] + 5.0, "left")
+                sh.text((tx, c[1] + 0.3), f"ลด {dr * 100:.0f} ซม.", 1.8, al, "struct")
+                sh.text((tx, c[1] - 2.4), f"({'+' if zt >= 0 else '−'}{abs(zt):.2f})", 1.8, al, "struct")
         for hx0, hy0, hx1, hy1 in holes:
             sh.rect(*v(hx0, hy0), *v(hx1, hy1), "struct", 0.3)
             crossed(hx0, hy0, hx1, hy1, "ช่องบันได")
@@ -5150,6 +5172,11 @@ def a_safety(sh, E):
     bays, tiers = 4, 5
     sh.text((ox, y1 - 6), "ตามกฎกระทรวง ฉบับที่ 4 (พ.ศ. 2526) ออกตามความในพระราชบัญญัติ"
                           "ควบคุมอาคาร พ.ศ. 2522", 2.2, "left", "text", True)
+    if int(E.get("n") or 1) < 2:                        # review 23 Dec: a one-storey house needs neither
+        for i_, ln in enumerate(_wrap(f"อาคารนี้สูง {int(E.get('n') or 1)} ชั้น: ไม่เข้าเกณฑ์ต้องทำโครงป้องกันวัสดุ"
+                                      "ตกหล่น (ข้อ 1) และตู้สายฉีดน้ำดับเพลิง — แสดงไว้เป็นแบบมาตรฐานสำหรับอาคาร"
+                                      "ที่กฎหมายกำหนด ใช้เฉพาะเครื่องดับเพลิงแบบมือถือ (ข้อ 7)", 64)):
+            sh.text((ox, y1 - 10.5 - i_ * 3.4), ln, 2.0, "left", "text")
     W, Hh = bays * 2.0 * k, tiers * 2.0 * k
     for i in range(bays + 1):
         x = ox + i * 2.0 * k
@@ -5408,7 +5435,7 @@ def bath_elevation(sh, E, k, rm, side, ox, oy, sc=50):
         from core import wanic_std_sheets as STD
         lab = STD.FIX_LABEL.get(t, t)                 # the standard's mark beside the fitting
         z_lab = 0.45 if t.startswith("WC") else (zb + max(hh, 0.1) + 0.06 if not t.startswith("SH") else 2.05)
-        sh.text(P(hi + 0.03, z_lab), lab, 1.7, "left", "fixture")
+        STD.free_label(sh, P(hi + 0.03, z_lab), lab, 1.7)
     # outline, floor and ceiling
     sh.rect(*P(0, 0), *P(W, zc), "cut", 0.5)
     sh.line(P(-0.15, 0), P(W + 0.15, 0), "cut", 0.7)

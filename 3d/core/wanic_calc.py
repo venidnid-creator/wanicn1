@@ -4321,7 +4321,7 @@ def _analyse(data) -> dict:
         else:
             wc_ = wsd_column_check(spec, b_, fc, P, M_, Lu_, mxy_, dbl_)
             r_, txt_ = wc_["r"], wc_["text"]
-        dl_c, ll_c = svc([k_], max(f, 0))
+        dl_c, ll_c = svc([k_], f)        # a stump: the ground beams too (review 23 Dec: P 11.2 t, «DL 2.44 + LL 0.47»)
         if f < 0:
             dl_c += float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * abs(float(c_["z1"]) - float(c_["z0"]))
         cards.append({"mark": c_["mark"], "x": c_["x"], "y": c_["y"], "floor": f, "P": P, "spec": spec,

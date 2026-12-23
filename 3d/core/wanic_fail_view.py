@@ -57,7 +57,8 @@ def proposals(data) -> tuple:
     the change in words, why it failed in plain words, worst ratio."""
     from core import wanic_autodesign as AU
     trial = copy.deepcopy(data)
-    if not failing(C.analyse(data)):                  # «ผ่านทุกชิ้น» only when a fresh analysis says so
+    lib_bad = AU.detail_failing(data)                 # step 8's detailing checks count too (owner 23 Dec)
+    if not failing(C.analyse(data)) and not lib_bad:   # «ผ่านทุกชิ้น» only when a fresh analysis says so
         return trial, []
     out = AU.design(trial)
     lines = out["lines"]
@@ -92,7 +93,7 @@ def proposals(data) -> tuple:
             rows.append({"key": mark, "kind": KIND_TH.get(after[mark].get("kind"), after[mark].get("kind", "")),
                          "change": line.split(": ", 1)[-1],
                          "why": m.plain_text() if m else "ข้อกำหนดเหล็กเสริม/สัดส่วน (ปรับให้ครบตามมาตรฐาน)",
-                         "ratio": m.ratio if m else 1.0, "failing": m is not None})
+                         "ratio": m.ratio if m else 1.0, "failing": m is not None or mark in lib_bad})
         elif line.split(":", 1)[0].strip() in AD.ROOF_KEYS:   # a roof member (a setting): its own row, applied
             word = line.split(":", 1)[0].strip()             # (it fell in the stair row and was lost, 22 Dec)
             m = next((m_ for m_ in failing(res) if m_.group == "roof" and m_.name.startswith(word)), None)
