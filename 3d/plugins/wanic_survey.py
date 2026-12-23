@@ -7,13 +7,16 @@
 The computations are :mod:`core.wanic_survey`; the standards and the law are :mod:`core.wanic_survey_std`."""
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
-    QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
+    QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
+    QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
 from core import wanic_fieldbook as FB
+from core import wanic_setout as SO
 from core import wanic_survey as S
 from core import wanic_survey_std as STD
 from core.wanic_ui import safe as _safe
@@ -74,6 +77,8 @@ class SurveyPanel(QWidget):
                             ("สายระดับ ไป–กลับ", self._tab_level_line),
                             ("ความสูง GNSS → รทก.", self._tab_gnss),
                             ("จุดสำรวจ → รทก.", self._tab_points),
+                            ("วางโค้งราบ", self._tab_curve), ("โค้งดิ่ง / ยกโค้ง", self._tab_vertical),
+                            ("วางผัง / ปริมาตรดิน", self._tab_setout), ("ข่ายงาน CPM", self._tab_network),
                             ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
             w = QWidget()
@@ -82,6 +87,14 @@ class SurveyPanel(QWidget):
             sc.setWidget(w)
             sc.setWidgetResizable(True)
             self.tabs.addTab(sc, name)
+        pick = QToolButton()                          # the tabs no longer fit in one line: all of them in a menu
+        pick.setText("ทุกหัวข้อ ▾")
+        pick.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(pick)
+        for i in range(self.tabs.count()):
+            menu.addAction(self.tabs.tabText(i), lambda i=i: self.tabs.setCurrentIndex(i))
+        pick.setMenu(menu)
+        self.tabs.setCornerWidget(pick)
 
     # ---- coordinates -------------------------------------------------------------
     def _tab_coords(self, w):
@@ -759,6 +772,347 @@ class SurveyPanel(QWidget):
         lines += ["", "TGM2017 ถูกต้องราว 5–10 ซม. ในที่ราบ และราว 20 ซม. ในภูเขา (เอกสารวิชาการสำรวจจีออเดซึก) — "
                   "งานที่ต้องการละเอียดกว่านี้ให้เดินระดับด้วยกล้อง"]
         self.n_out.setPlainText("\n".join(lines))
+
+    # ---- tables of results ---------------------------------------------------------------
+    def _buttons(self, lay, *pairs):
+        row = QHBoxLayout()
+        for text, fn in pairs:
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, fn=fn: _safe(self, fn))
+            row.addWidget(b)
+        lay.addLayout(row)
+
+    @staticmethod
+    def _result_table(cols):
+        t = _table(cols, 0)
+        t.setEditTriggers(QTableWidget.NoEditTriggers)
+        t.setMinimumHeight(300)
+        return t
+
+    @staticmethod
+    def _fill(t, rows):
+        t.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            for j, v in enumerate(row):
+                it = QTableWidgetItem(str(v))
+                if j:
+                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                t.setItem(i, j, it)
+        t.resizeColumnsToContents()
+
+    def _save_table(self, t, name):
+        if not t.rowCount():
+            raise ValueError("ยังไม่มีผลคำนวณให้บันทึก")
+        import csv
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getSaveFileName(self, "บันทึกตาราง", name, "CSV (*.csv)")
+        if path:
+            with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow([t.horizontalHeaderItem(c).text() for c in range(t.columnCount())])
+                for r in range(t.rowCount()):
+                    w.writerow([t.item(r, c).text() if t.item(r, c) else "" for c in range(t.columnCount())])
+
+    # ---- horizontal curves -----------------------------------------------------------------
+    def _tab_curve(self, w):
+        v = QVBoxLayout(w)
+        f = QFormLayout()
+        v.addLayout(f)
+        self.k_mode = QComboBox()
+        for t_, k in (("โค้งเดี่ยว (Simple curve)", "one"),
+                      ("สองโค้งต่อกัน — กำหนดโค้งที่ 1 โปรแกรมหารัศมีโค้งที่ 2", "fit"),
+                      ("สองโค้งต่อกัน — รัศมีเท่ากัน โปรแกรมหารัศมีให้", "same"),
+                      ("สองโค้ง — กำหนดรัศมีทั้งสอง (มีเส้นตรงคั่นได้)", "both"),
+                      ("โค้งกลับ ระหว่างเส้นสัมผัสขนาน", "parallel")):
+            self.k_mode.addItem(t_, k)
+        self.k_pi = QLineEdit("10+800.50")
+        self.k_d1, self.k_d2 = QLineEdit("69 30 00"), QLineEdit("36 30 00")
+        self.k_s1, self.k_s2 = QComboBox(), QComboBox()
+        for c in (self.k_s1, self.k_s2):
+            c.addItem("เลี้ยวขวา (RT)", 1)
+            c.addItem("เลี้ยวซ้าย (LT)", -1)
+        self.k_given = QComboBox()
+        for t_, k in (("รัศมี R (ม.)", "R"), ("องศาโค้ง D (องศา ต่อส่วนโค้ง 100 ม.)", "D"),
+                      ("ระยะ E จาก P.I. ถึงกลางโค้ง (ม.)", "E"), ("ระยะสัมผัส T (ม.)", "T")):
+            self.k_given.addItem(t_, k)
+        self.k_given.setCurrentIndex(1)
+        self.k_v1 = _num(0, 1e6, 4, 22.0)
+        self.k_r2 = _num(0, 1e6, 3, 200.0, suffix=" ม.")
+        self.k_dist = _num(0, 1e6, 3, 400.0, suffix=" ม.")
+        self.k_p, self.k_len = _num(0, 1e5, 3, 10.0, suffix=" ม."), _num(0, 1e5, 3, 80.0, suffix=" ม.")
+        self.k_step = _num(0.5, 1000, 2, 25.0, suffix=" ม.")
+        self.k_ne = (QLineEdit(), QLineEdit(), QLineEdit())
+        for e, t_ in zip(self.k_ne, ("N ของ P.I.", "E ของ P.I.", "อะซิมุทแนวเข้าโค้ง")):
+            e.setPlaceholderText(t_)
+
+        def pair(a, b):
+            h = QHBoxLayout()
+            h.addWidget(a)
+            h.addWidget(b)
+            q = QWidget()
+            q.setLayout(h)
+            h.setContentsMargins(0, 0, 0, 0)
+            return q
+        self.k_form = f
+        f.addRow("รูปแบบ", self.k_mode)
+        f.addRow("STA ของ P.I. (โค้งที่ 1)", self.k_pi)
+        self.k_rows = {"d1": pair(self.k_d1, self.k_s1), "v1": pair(self.k_given, self.k_v1),
+                       "d2": pair(self.k_d2, self.k_s2), "dist": self.k_dist, "r2": self.k_r2,
+                       "p": self.k_p, "len": self.k_len}
+        for k, t_ in (("d1", "มุมเห Δ (โค้งที่ 1)"), ("v1", "กำหนดโค้งด้วย"), ("d2", "มุมเห Δ โค้งที่ 2"),
+                      ("dist", "ระยะระหว่าง P.I.1 – P.I.2"), ("r2", "รัศมีโค้งที่ 2"),
+                      ("p", "ระยะห่างของเส้นขนาน p"), ("len", "ความยาว P.C.–P.T. ตามแนวขนาน d")):
+            f.addRow(t_, self.k_rows[k])
+        f.addRow("หมุดทุกระยะ", self.k_step)
+        h = QHBoxLayout()
+        for e in self.k_ne:
+            h.addWidget(e)
+        f.addRow("พิกัด (ถ้ามี)", h)
+        self._buttons(v, ("คำนวณตารางวางโค้ง", self.curve),
+                      ("บันทึก CSV…", lambda: self._save_table(self.k_tab, "curve_setout.csv")))
+        self.k_out = _out()
+        self.k_out.setMinimumHeight(170)
+        v.addWidget(self.k_out)
+        self.k_tab = self._result_table(["จุด", "STA", "ส่วนโค้ง a (ม.)", "มุมเห d/2", "มุมเหสะสม Σd/2",
+                                         "คอร์ดจากหมุดก่อน (ม.)", "คอร์ดจาก P.C. (ม.)", "N", "E"])
+        v.addWidget(self.k_tab)
+        self.k_mode.currentIndexChanged.connect(self._curve_form)
+        self._curve_form()
+
+    def _curve_form(self, *_):
+        show = {"one": ("d1", "v1"), "fit": ("d1", "v1", "d2", "dist"), "same": ("d1", "d2", "dist"),
+                "both": ("d1", "v1", "d2", "dist", "r2"), "parallel": ("d1", "p", "len")}[self.k_mode.currentData()]
+        for k, x in self.k_rows.items():
+            self.k_form.setRowVisible(x, k in show)
+        self.k_d1.setEnabled(self.k_mode.currentData() != "parallel")      # only the side is asked there
+
+    def curve(self):
+        mode, pi, step = self.k_mode.currentData(), SO.sta(self.k_pi.text()), self.k_step.value()
+        side, s2 = self.k_s1.currentData(), self.k_s2.currentData()
+        txt = [e.text().strip() for e in self.k_ne]
+        if any(txt) and not all(txt):
+            raise ValueError("พิกัด: กรอก N, E ของ P.I. และอะซิมุทให้ครบทั้งสามช่อง หรือเว้นว่างทั้งหมด")
+        ne = (float(txt[0].replace(",", "")), float(txt[1].replace(",", ""))) if all(txt) else None
+        az = S.parse_angle(txt[2]) if ne else None
+        lines = []
+        if mode == "parallel":
+            p = SO.parallel_reverse(self.k_p.value(), self.k_len.value())
+            r = SO.two_curves(pi, p["delta"], side, p["delta"], -side, p["dist"], step=step, pi_ne=ne, az=az)
+        else:
+            d1 = S.parse_angle(self.k_d1.text())
+            R1 = SO.radius(self.k_v1.value(), self.k_given.currentData(), d1) if mode != "same" else None
+            if mode == "one":
+                r = {"kind": "โค้งเดี่ยว", "gap": 0, "curves": [SO.curve(
+                    pi - R1 * math.tan(math.radians(d1) / 2), d1, R1, step, side, ne, az)]}
+            else:
+                r = SO.two_curves(pi, d1, side, S.parse_angle(self.k_d2.text()), s2, self.k_dist.value(), R1,
+                                  self.k_r2.value() if mode == "both" else None, step, ne, az)
+        lines.append(r["kind"] + (f" · เส้นตรงคั่นระหว่างโค้ง {r['gap']:.3f} ม." if r["gap"] > 5e-4 else ""))
+        rows = []
+        for i, c in enumerate(r["curves"], 1):
+            name = f"โค้งที่ {i}: " if len(r["curves"]) > 1 else ""
+            lines += [f"{name}Δ {S.dms(c['delta'])} {'RT' if c['side'] > 0 else 'LT'}  R {c['R']:.3f}  D {S.dms(c['D'])}",
+                      f"   T {c['T']:.3f}  L {c['L']:.3f}  E {c['E']:.3f}  M {c['M']:.3f}  คอร์ดยาว {c['LC']:.3f} ม.",
+                      f"   P.C. {SO.sta_text(c['pc'])}  P.T. {SO.sta_text(c['pt'])}  "
+                      f"ตรวจ: Σd/2 ที่ P.T. = Δ/2 = {S.dms(c['delta'] / 2)}"]
+            for n, s, a, d, t, ch, lc, N, E in c["rows"]:
+                rows.append((f"{n}{i if n and len(r['curves']) > 1 else ''}", SO.sta_text(s), f"{a:.3f}", S.dms(d), S.dms(t),
+                             f"{ch:.3f}", f"{lc:.3f}", "" if N is None else f"{N:.3f}", "" if E is None else f"{E:.3f}"))
+        lines.append("ตั้งกล้องที่ P.C. ส่องไป P.I. ตั้ง 0° แล้วเปิดมุมเหสะสม วัดคอร์ดจากหมุดก่อน (เทป) หรือจาก P.C. (Total Station)"
+                     + (" · โค้งที่ 2 ตั้งที่ P.C.2 ส่องไป P.I.2" if len(r["curves"]) > 1 else ""))
+        self.k_out.setPlainText("\n".join(lines))
+        self._fill(self.k_tab, rows)
+
+    # ---- vertical curve, superelevation ----------------------------------------------------------
+    def _tab_vertical(self, w):
+        v = QVBoxLayout(w)
+        v.addWidget(QLabel("<b>โค้งดิ่งสมมาตร</b> — y = (x/ℓ)²·e,  e = (g₂ − g₁)L/800"))
+        f = QFormLayout()
+        v.addLayout(f)
+        self.v_pvi = QLineEdit("10+500")
+        self.v_z = _num(-500, 9000, 3, 100.0, suffix=" ม.")
+        self.v_g1, self.v_g2 = _num(-30, 30, 3, 1.0, suffix=" %"), _num(-30, 30, 3, -2.0, suffix=" %")
+        self.v_L = _num(1, 1e5, 3, 200.0, suffix=" ม.")
+        self.v_step = _num(0.5, 1000, 2, 25.0, suffix=" ม.")
+        for t_, x in (("STA ของ P.V.I.", self.v_pvi), ("ระดับ P.V.I.", self.v_z), ("ลาดเข้า g₁", self.v_g1),
+                      ("ลาดออก g₂", self.v_g2), ("ความยาวโค้ง L", self.v_L), ("ทุกระยะ", self.v_step)):
+            f.addRow(t_, x)
+        self._buttons(v, ("คำนวณโค้งดิ่ง", self.vertical),
+                      ("บันทึก CSV…", lambda: self._save_table(self.v_tab, "vertical_curve.csv")))
+        self.v_out = _out()
+        self.v_out.setMinimumHeight(80)
+        v.addWidget(self.v_out)
+        self.v_tab = self._result_table(["จุด", "STA", "x (ม.)", "ระดับแนวลาด g₁ (ม.)", "y (ม.)", "ระดับบนโค้ง (ม.)"])
+        v.addWidget(self.v_tab)
+        v.addWidget(QLabel("<b>การยกโค้ง (Superelevation)</b> — ช่วงยกโค้ง 1 : S,  S = 75 + 1.5V  (ตามบทเรียน; "
+                           "งานออกแบบถนนใช้แบบ ทถ-2-104)"))
+        f = QFormLayout()
+        v.addLayout(f)
+        self.e_pc, self.e_pt = QLineEdit("10+077.498"), QLineEdit("10+358.828")
+        self.e_side = QComboBox()
+        self.e_side.addItem("เลี้ยวขวา (RT)", 1)
+        self.e_side.addItem("เลี้ยวซ้าย (LT)", -1)
+        self.e_V, self.e_R = _num(10, 150, 0, 80, suffix=" กม./ชม."), _num(1, 1e6, 3, 716.197, suffix=" ม.")
+        self.e_w, self.e_c = _num(1, 60, 2, 6.0, suffix=" ม."), _num(0.1, 10, 2, 2.0, suffix=" %")
+        self.e_e = _num(0, 12, 2, 0.0, suffix=" %")
+        self.e_e.setSpecialValueText("คำนวณให้ (0.004V²/R ปัดขึ้น)")
+        self.e_z = _num(-500, 9000, 3, 100.0, suffix=" ม.")
+        for t_, x in (("STA P.C.", self.e_pc), ("STA P.T.", self.e_pt), ("ทิศโค้ง", self.e_side),
+                      ("ความเร็วออกแบบ V", self.e_V), ("รัศมี R", self.e_R), ("ความกว้างผิวจราจร P", self.e_w),
+                      ("ลาดหลังทาง", self.e_c), ("ยกโค้ง e", self.e_e), ("ระดับศูนย์กลางถนน (คงที่)", self.e_z)):
+            f.addRow(t_, x)
+        self._buttons(v, ("คำนวณการยกโค้ง", self.superelevation),
+                      ("บันทึก CSV…", lambda: self._save_table(self.e_tab, "superelevation.csv")))
+        self.e_out = _out()
+        self.e_out.setMinimumHeight(110)
+        v.addWidget(self.e_out)
+        self.e_tab = self._result_table(["จุด", "STA", "ขอบซ้าย (ม.)", "ศูนย์กลาง (ม.)", "ขอบขวา (ม.)"])
+        v.addWidget(self.e_tab)
+
+    def vertical(self):
+        r = SO.vertical(SO.sta(self.v_pvi.text()), self.v_z.value(), self.v_g1.value(), self.v_g2.value(),
+                        self.v_L.value(), self.v_step.value())
+        t = f"{'โค้งคว่ำ (Crest)' if r['crest'] else 'โค้งหงาย (Sag)'} · e {r['e']:+.3f} ม. · K = L/A = {r['K']:.2f}"
+        t += f"\nP.V.C. {SO.sta_text(r['pvc'])}  P.V.T. {SO.sta_text(r['pvt'])}"
+        if r["turn"]:
+            t += f"\n{r['turn'][0]} STA {SO.sta_text(r['turn'][1])}  ระดับ {r['turn'][5]:.3f} ม."
+        self.v_out.setPlainText(t)
+        self._fill(self.v_tab, [(n, SO.sta_text(s), f"{x:.3f}", f"{g:.3f}", f"{y + 0.0:.3f}".replace("-0.000", "0.000"),
+                                 f"{z:.3f}") for n, s, x, g, y, z in r["rows"]])
+
+    def superelevation(self):
+        r = SO.superelevation(SO.sta(self.e_pc.text()), SO.sta(self.e_pt.text()), self.e_side.currentData(),
+                              self.e_V.value(), self.e_R.value(), self.e_w.value(), self.e_c.value() / 100,
+                              self.e_e.value() / 100 or None, self.e_z.value())
+        t = [f"S = {r['S']:.0f} (1 : {r['S']:.0f}, ช่วงลาดปกติ 1 : {2 * r['S']:.0f}) · 0.004V²/R = {r['need']:.4f} → ใช้ e {r['e']:.3f} ม./ม.",
+             f"Tangent runout {r['runout']:.3f} ม. + Runoff {r['runoff']:.3f} ม. = Ls {r['Ls']:.3f} ม. (ครึ่งหนึ่งอยู่ก่อน P.C.)",
+             "NC ลาดปกติ · HC ขอบนอกเสมอศูนย์กลาง · FC เอียงข้างเดียวเท่าลาดปกติ · FS ยกเต็มที่"]
+        if r["e"] < r["need"] - 1e-9:
+            t.append(f"⚠ e ที่กำหนดน้อยกว่า 0.004V²/R = {r['need']:.4f}")
+        self.e_out.setPlainText("\n".join(t))
+        self._fill(self.e_tab, [(n, SO.sta_text(s), f"{a:.3f}", f"{b:.3f}", f"{c:.3f}") for n, s, a, b, c in r["rows"]])
+
+    # ---- setting-out, spot levels ---------------------------------------------------------------------
+    def _tab_setout(self, w):
+        v = QVBoxLayout(w)
+        v.addWidget(QLabel("<b>วางผังจากพิกัด</b> — แถวแรก = จุดตั้งกล้อง แถวที่ 2 = ธงหลัง (ตั้ง 0°) แถวถัดไป = จุดที่จะวาง"))
+        self.o_tab = _table(["จุด", "N", "E"], 14)
+        for r, vals in enumerate((("A", "500", "100"), ("D", "500", "80"), ("6", "504", "96"), ("3", "507", "96"))):
+            for c, t_ in enumerate(vals):
+                self.o_tab.setItem(r, c, QTableWidgetItem(t_))
+        v.addWidget(self.o_tab)
+        self._buttons(v, ("คำนวณมุมและระยะวางผัง", self.setout),
+                      ("บันทึก CSV…", lambda: self._save_table(self.o_res, "setout.csv")))
+        self.o_out = QLabel()
+        v.addWidget(self.o_out)
+        self.o_res = self._result_table(["จุด", "มุมขวาจากธงหลัง", "ระยะราบ (ม.)", "อะซิมุท"])
+        self.o_res.setMinimumHeight(170)
+        v.addWidget(self.o_res)
+        f = QFormLayout()
+        self.o_bm, self.o_bs = _num(-500, 9000, 3, 0.0, suffix=" ม."), _num(0, 10, 3, 1.6, suffix=" ม.")
+        self.o_want = _num(-500, 9000, 3, 0.5, suffix=" ม.")
+        v.addWidget(QLabel("<b>ถ่ายระดับที่ต้องการลงหลัก</b>"))
+        f.addRow("ระดับหมุด BM", self.o_bm)
+        f.addRow("อ่านไม้ที่ BM (B.S.)", self.o_bs)
+        f.addRow("ระดับที่ต้องการ", self.o_want)
+        v.addLayout(f)
+        self._buttons(v, ("หาค่าอ่านไม้ F.S.", self.staff))
+        self.o_fs = QLabel()
+        v.addWidget(self.o_fs)
+        v.addWidget(QLabel("<b>ปริมาตรดินจากตารางจุดระดับ (Spot level)</b> — บรรทัดละแถว คั่นด้วยช่องว่าง ใส่ - ตรงที่ไม่มีจุด"))
+        self.o_grid = QPlainTextEdit("3.16 3.23 3.40 3.35 -\n3.12 3.16 3.19 3.18 3.22\n3.11 3.24 3.17 3.14 3.16\n"
+                                     "3.20 3.10 3.15 3.21 3.12")
+        self.o_grid.setMinimumHeight(110)
+        v.addWidget(self.o_grid)
+        f = QFormLayout()
+        self.o_dx, self.o_dy = _num(0.1, 1000, 3, 5.0, suffix=" ม."), _num(0.1, 1000, 3, 5.0, suffix=" ม.")
+        self.o_z, self.o_price = _num(-500, 9000, 3, 0.0, suffix=" ม."), _num(0, 1e6, 2, 0.0, suffix=" บาท/ลบ.ม.")
+        for t_, x in (("ระยะจุดตามแถว (แนวนอน)", self.o_dx), ("ระยะระหว่างแถว", self.o_dy),
+                      ("ระดับที่ต้องการ", self.o_z), ("ราคาต่อ ลบ.ม. (ถ้ามี)", self.o_price)):
+            f.addRow(t_, x)
+        v.addLayout(f)
+        self._buttons(v, ("คำนวณปริมาตรดิน", self.grid_volume))
+        self.o_vol = _out()
+        v.addWidget(self.o_vol)
+
+    def setout(self):
+        pts = [(n, float(a.replace(",", "")), float(b.replace(",", ""))) for n, a, b in _cells(self.o_tab)]
+        if len(pts) < 3:
+            raise ValueError("ต้องมีจุดตั้งกล้อง ธงหลัง และจุดที่จะวางอย่างน้อย 1 จุด")
+        r = SO.polar(pts[0][1:], pts[1][1:], pts[2:])
+        self.o_out.setText(f"ตั้งกล้องที่ {pts[0][0]} ส่อง {pts[1][0]} ตั้ง 0°00′00″ · ระยะตรวจ {r['back_dist']:.3f} ม. · "
+                           f"อะซิมุท {S.dms(r['back_az'])}")
+        self._fill(self.o_res, [(n, S.dms(q), f"{d:.3f}", S.dms(z)) for n, q, d, z in r["points"]])
+
+    def staff(self):
+        fs = SO.staff_reading(self.o_bm.value(), self.o_bs.value(), self.o_want.value())
+        self.o_fs.setText(f"H.I. = {self.o_bm.value() + self.o_bs.value():.3f} ม. → เลื่อนไม้จนอ่านได้ F.S. = <b>{fs:.3f}</b> ม.")
+
+    def grid_volume(self):
+        r = SO.grid_volume(SO.parse_grid(self.o_grid.toPlainText()), self.o_dx.value(), self.o_dy.value(), self.o_z.value())
+        t = [f"ตารางที่มีครบ 4 มุม {r['cells']} ช่อง · เนื้อที่ {r['area']:,.2f} ตร.ม.",
+             "Σh₁ {:.3f} · Σh₂ {:.3f} · Σh₃ {:.3f} · Σh₄ {:.3f}   (h = ระดับดินเดิม − ระดับที่ต้องการ)".format(*r["sums"]),
+             f"V = A/4 (Σh₁ + 2Σh₂ + 3Σh₃ + 4Σh₄) = {r['net']:+,.3f} ลบ.ม.",
+             f"ดินขุด {r['cut']:,.3f} ลบ.ม. · ดินถม {r['fill']:,.3f} ลบ.ม. (ปริมาตรแน่น ยังไม่เผื่อการยุบตัว)"]
+        if r["unused"]:
+            t.append(f"⚠ มี {r['unused']} จุดไม่ได้ใช้ เพราะไม่อยู่ในช่องที่มีครบ 4 มุม")
+        if self.o_price.value():
+            t.append(f"ค่างาน (ขุด + ถม) = {(r['cut'] + r['fill']) * self.o_price.value():,.2f} บาท")
+        self.o_vol.setPlainText("\n".join(t))
+
+    # ---- the network --------------------------------------------------------------------------------
+    def _tab_network(self, w):
+        v = QVBoxLayout(w)
+        note = QLabel("กรอกกิจกรรม ระยะเวลา และกิจกรรมก่อนหน้า (คั่นด้วย ,) — โปรแกรมหา ES EF LS LF ระยะลอยตัว และสายวิกฤต · "
+                      "แผนงานจากใบ BOQ อยู่ที่ «แผนงานก่อสร้าง (CPM)» ในหน้าประมาณราคา")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        self.w_tab = _table(["กิจกรรม", "รายละเอียด", "เวลา (วัน)", "กิจกรรมก่อนหน้า"], 40)
+        self.w_tab.setMinimumHeight(330)
+        ex = (("A", "ฐานราก", 2, ""), ("B", "ก่ออิฐ", 4, "A"), ("C", "หลังคา", 1, "B"),
+              ("D", "วงกบประตู หน้าต่าง", 1, "B"), ("E", "ท่อน้ำดี น้ำเสีย", 3, "B"), ("F", "ฉาบปูน", 1, "C, D"),
+              ("G", "ติดบานประตู หน้าต่าง", 1, "F"), ("H", "ไฟฟ้า", 1, "F"), ("I", "งานตกแต่ง", 2, "E, G, H"),
+              ("J", "ทำความสะอาด ส่งมอบงาน", 1, "I"))
+        for r, vals in enumerate(ex):
+            for c, t_ in enumerate(vals):
+                self.w_tab.setItem(r, c, QTableWidgetItem(str(t_)))
+        v.addWidget(self.w_tab)
+        self._buttons(v, ("คำนวณข่ายงาน", self.network),
+                      ("บันทึก CSV…", lambda: self._save_table(self.w_res, "cpm.csv")))
+        self.w_out = _out()
+        self.w_out.setMinimumHeight(90)
+        v.addWidget(self.w_out)
+        self.w_res = self._result_table(["กิจกรรม", "เวลา", "ES", "EF", "LS", "LF", "TF", "FF", "วิกฤต"])
+        v.addWidget(self.w_res)
+        from core.wanic_schedule_view import GanttWidget
+        self.w_bar = GanttWidget()
+        v.addWidget(self.w_bar)
+
+    def network(self):
+        rows = []
+        for r in range(self.w_tab.rowCount()):
+            c = [(self.w_tab.item(r, k).text().strip() if self.w_tab.item(r, k) else "") for k in range(4)]
+            if not any(c):
+                continue
+            if not c[0] or not c[2]:
+                raise ValueError(f"แถวที่ {r + 1}: ต้องกรอกชื่อกิจกรรมและเวลา")
+            try:
+                days = int(c[2])
+            except ValueError:
+                raise ValueError(f"แถวที่ {r + 1}: เวลาต้องเป็นจำนวนวันเต็ม") from None
+            rows.append((c[0], c[1], days, [p.strip() for p in c[3].split(",") if p.strip() and p.strip() != "-"]))
+        n = SO.network(rows)
+        t = [f"ระยะเวลาโครงการ {n['days']} วัน"]
+        t += [f"สายวิกฤต: {' → '.join(p)}" for p in n["paths"]]
+        if len(n["paths"]) >= 20:
+            t.append("(แสดง 20 สายแรก)")
+        self.w_out.setPlainText("\n".join(t))
+        self._fill(self.w_res, [(a["name"], a["days"], a["es"], a["ef"], a["ls"], a["lf"], a["tf"], a["ff"],
+                                 "✓" if a["critical"] else "") for a in n["tasks"]])
+        from core import wanic_schedule as SC
+        tasks = [SC.Task(a["name"], f"{a['name']} {a['text']}".strip(), (), days=a["days"], es=a["es"], ef=a["ef"],
+                         ls=a["ls"], lf=a["lf"]) for a in n["tasks"]]
+        self.w_bar.set(SC.Plan(tasks, n["days"], 7, 0.0))
 
     # ---- area ----------------------------------------------------------------------
     def _tab_area(self, w):
