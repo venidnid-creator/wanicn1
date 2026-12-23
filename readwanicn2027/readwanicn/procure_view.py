@@ -168,7 +168,7 @@ class PriceDialog(QDialog):
         lay.addWidget(head)
         info = QLabel(f"{P.WORK_TYPE_NAMES.get(project.work_type)}\n"
                       f"ค่างานต้นทุนตามใบแจ้งปริมาณงาน {project.cost_total:,.2f} บาท"
-                      + (f" · Factor F ในไฟล์ {project.factor:.4f}" if project.factor else ""))
+                      + (f" · Factor F ในไฟล์ {P.factor_text(project)}" if project.factor else ""))
         info.setWordWrap(True)
         lay.addWidget(info)
         grid = QGridLayout()
@@ -236,9 +236,15 @@ class PriceDialog(QDialog):
         if self.offer.value() > self.mid.value() * up > 0:
             notes.append("ราคาเสนอสูงกว่าราคากลาง — ต้องต่อรองราคาตาม ว651 ข้อ 1.2.4")
         if self.p.cost_total and self.mid.value():
-            f = (self.mid.value() - sp - self.p.equip_total * P.VAT_FACTOR) / self.p.cost_total
-            if not self.p.factor or abs(f - self.p.factor) > 0.0005:
-                notes.append(f"Factor F จากราคากลางที่กรอก = {f:.4f}")
+            if len(P.factor_list(self.p)) > 1:          # F by part of the work: compare with the bill's own sum
+                bill = P.bill_mid(self.p)
+                if abs(self.mid.value() - bill) > 1.0:
+                    notes.append(f"ราคากลางที่กรอกต่างจากใบแจ้งปริมาณงาน ({bill:,.2f} บาท) "
+                                 f"{self.mid.value() - bill:+,.2f} บาท")
+            else:
+                f = (self.mid.value() - sp - self.p.equip_total * P.VAT_FACTOR) / self.p.cost_total
+                if not self.p.factor or abs(f - self.p.factor) > 0.0005:
+                    notes.append(f"Factor F จากราคากลางที่กรอก = {f:.4f}")
         self.note.setText("\n".join(notes))
 
     def accept(self):
@@ -519,7 +525,7 @@ class ProcureDialog(QDialog):
         QMessageBox.information(self, self.windowTitle(),
                                 f"รับข้อมูลแล้ว {len(p.leaves):,} รายการ (หัวข้อ {len(p.items) - len(p.leaves):,})\n"
                                 f"ค่างานต้นทุน {p.cost_total:,.2f} บาท"
-                                + (f"\nFactor F {p.factor:.4f} → ราคากลาง {p.mid_price:,.2f} บาท" if p.factor else "")
+                                + (f"\nFactor F {P.factor_text(p)} → ราคากลาง {p.mid_price:,.2f} บาท" if p.factor else "")
                                 + "\n\nต่อไป: กรอกราคากลางและราคาเสนอ")
         self.ask_prices()
         self.save_project(quiet=True)
@@ -604,7 +610,7 @@ class ProcureDialog(QDialog):
             if p.items:
                 src = Path(p.source).name if p.source else "—"
                 self.src.setText(f"ไฟล์: {src} · {len(p.leaves):,} รายการ · ค่างานต้นทุน {p.cost_total:,.2f} บาท"
-                                 + (f" · Factor F {p.factor:.4f}" if p.factor else "")
+                                 + (f" · Factor F {P.factor_text(p)}" if p.factor else "")
                                  + (f"\nบันทึกไว้ที่: {self.path}" if self.path else ""))
         finally:
             self._filling = False
@@ -625,7 +631,7 @@ class ProcureDialog(QDialog):
         red = res.red
         s = (f"ราคากลาง <b>{p.mid_price * res.uplift:,.2f}</b> · ราคาเสนอ <b>{p.offer:,.2f}</b> · "
              f"ลดลง <b>{red.diff:,.2f}</b> · ค่างานลดลง <b>{red.pct_down:,.2f} %</b> · "
-             f"ค่างานคงเหลือ <b>{red.pct_left:,.2f} %</b> · Factor F {res.factor:.4f}"
+             f"ค่างานคงเหลือ <b>{red.pct_left:,.2f} %</b> · Factor F {P.factor_text(p) or f'{res.factor:.4f}'}"
              f" · รวมราคาที่ปรับลด <b>{res.reduced_total:,.2f}</b>")
         if res.warnings:
             s += "<br><span style='color:#c00000'>" + "<br>".join(res.warnings) + "</span>"

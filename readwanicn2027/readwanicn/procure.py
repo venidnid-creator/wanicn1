@@ -778,6 +778,35 @@ def effective_factor(p: Project) -> float:
     return target / cost if target > 0 else (p.factor or 1.0)
 
 
+def factor_list(p: "Project") -> list:
+    """The Factor F values of the construction lines, the one most of the money uses first."""
+    cost = Counter()
+    for it in p.items:
+        if not it.header and not it.equip and not it.special:
+            cost[round(it.factor or p.factor, 6)] += it.cost
+    return [f for f, _c in cost.most_common() if f]
+
+
+def factor_text(p: "Project") -> str:
+    """«1.3432» or «1.3432 / 1.2520» (F by part of the work)."""
+    return " / ".join(f"{f:.4f}" for f in factor_list(p)) or (f"{p.factor:.4f}" if p.factor else "")
+
+
+def bill_mid(p: "Project") -> float:
+    """The ราคากลาง the bill itself gives: its own line values, else ค่างานต้นทุน × F of each line."""
+    total = 0.0
+    for it in p.items:
+        if it.header:
+            continue
+        if it.special:
+            total += it.cost
+        elif it.equip:
+            total += it.cost * VAT_FACTOR
+        else:
+            total += it.mid or it.cost * (it.factor or p.factor or 1.0)
+    return r2(total)
+
+
 def special_total(p: Project) -> float:
     """ค่าใช้จ่ายพิเศษ: the entered amount, or the special lines of the bill."""
     return p.special if p.special else p.special_items_total

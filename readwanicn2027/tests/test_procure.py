@@ -523,7 +523,8 @@ def test_a_road_bill_with_two_factors_and_a_code_column(tmp_path):
     assert p.title == "โครงการถนนสาย ก" and p.agency == "อบต.ตัวอย่าง" and p.work_type == "road"
     assert [(i.code, i.level, i.no) for i in p.items] == [("1", 1, ""), ("1.1", 2, ""), ("1.1.1", 3, "1"),
                                                           ("2", 1, ""), ("2.1", 2, "2")]
-    assert p.mid_price == 234336.67                              # not ค่างานต้นทุนรวม × 1.3432
+    assert p.mid_price == 234336.67 == P.bill_mid(p)              # not ค่างานต้นทุนรวม × 1.3432
+    assert P.factor_text(p) == "1.3432 / 1.2520"
     p.offer = 230000
     res = P.compute_651(p)
     assert res.reduced_total == 230000 and all(abs(r.adjusted) < 0.05 for r in res.rows)
