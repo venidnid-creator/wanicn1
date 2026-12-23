@@ -7,11 +7,13 @@
 The computations are :mod:`core.wanic_survey`; the standards and the law are :mod:`core.wanic_survey_std`."""
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
     QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
+from core import wanic_fieldbook as FB
 from core import wanic_survey as S
 from core import wanic_survey_std as STD
 from core.wanic_ui import safe as _safe
@@ -68,7 +70,7 @@ class SurveyPanel(QWidget):
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs)
         for name, build in (("พิกัด / UTM", self._tab_coords), ("ยีออเดซี", self._tab_geodesy),
-                            ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level),
+                            ("สมุดสนาม", self._tab_fieldbook), ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level),
                             ("จุดสำรวจ → รทก.", self._tab_points),
                             ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
@@ -178,6 +180,125 @@ class SurveyPanel(QWidget):
             f"อะซิมุทไป {S.dms(a1)} · อะซิมุทกลับ {S.dms(a2)}\n"
             f"ตัวคูณมาตราส่วน k {cf['k']:.8f} × ตัวคูณความสูง R/(R+h) {cf['ef']:.8f} = ตัวคูณรวม {cf['cf']:.8f}\n"
             f"ระยะกริดโดยประมาณ = ระยะพื้นดิน × ตัวคูณรวม")
+
+    # ---- the field book of a traverse station ------------------------------------------
+    #: the worked examples of the owner's forms: circle readings, zenith pairs, slope distances, Hi, Ht, target
+    F_EXAMPLES = {
+        "LLRR": (("0 00 10", "65 24 58", "245 25 04", "180 00 02", "90 00 10", "155 24 55", "335 24 52", "270 00 04"),
+                 (("74 30 00", "285 30 02"),), "50.435 50.432", 1.50, 1.25, 1),
+        "DRDR": (("0 00 20.0", "180 00 22.5", "334 28 44.5", "154 28 36.0", "90 00 20.0", "270 00 25.0", "115 32 07.5",
+                  "295 32 07.0"),
+                 (("89 35 33.5", "270 24 28.0"), ("89 35 39.0", "270 24 26.0")), "284.228 284.228 284.228", 0.0, 0.0, 1),
+    }
+
+    def _tab_fieldbook(self, w):
+        v = QVBoxLayout(w)
+        note = QLabel("ลดค่าสมุดสนามทีละสถานี: A = ที่หมายหลัง, B = ที่หมายหน้า มุมที่ได้คือมุมเวียนขวาจาก A ไป B "
+                      "ตัวเลขที่แสดงเป็นตัวอย่าง พิมพ์ทับได้ (องศา ลิปดา ฟิลิปดา เว้นวรรค)")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        f = QFormLayout()
+        self.f_method = QComboBox()
+        self.f_method.addItem("LLRR (ซ้าย ซ้าย ขวา ขวา)", "LLRR")
+        self.f_method.addItem("DRDR (โรงเรียนแผนที่ กรมแผนที่ทหาร)", "DRDR")
+        f.addRow("แบบการจด", self.f_method)
+        v.addLayout(f)
+        self.f_h = _table(["ที่หมาย", "หน้ากล้อง", "ค่าอ่านจานองศาราบ"], 8)
+        self.f_h.setMinimumHeight(280)
+        v.addWidget(self.f_h)
+        self.f_v = _table(["จานองศาดิ่ง หน้าซ้าย", "จานองศาดิ่ง หน้าขวา"], 2)
+        self.f_v.setFixedHeight(100)
+        self.f_v.setColumnWidth(0, 170)
+        v.addWidget(self.f_v)
+        f = QFormLayout()
+        self.f_sd = QLineEdit()
+        self.f_to = QComboBox()
+        self.f_to.addItems(["B (ที่หมายหน้า)", "A (ที่หมายหลัง)"])
+        self.f_hi = _num(0, 10, 3, 0.0, 0.01, " ม.")
+        self.f_ht = _num(0, 10, 3, 0.0, 0.01, " ม.")
+        f.addRow("ระยะลาด SD (ม.) เว้นวรรคแต่ละค่า", self.f_sd)
+        f.addRow("มุมดิ่งและระยะวัดไปที่", self.f_to)
+        f.addRow("ความสูงกล้อง Hi", self.f_hi)
+        f.addRow("ความสูงเป้าเล็ง Ht", self.f_ht)
+        v.addLayout(f)
+        row = QHBoxLayout()
+        b = QPushButton("คำนวณสมุดสนาม")
+        b.clicked.connect(lambda: _safe(self, self.fieldbook))
+        row.addWidget(b)
+        b2 = QPushButton("ส่งเข้าแท็บวงรอบ")
+        b2.clicked.connect(lambda: _safe(self, self.fieldbook_to_traverse))
+        row.addWidget(b2)
+        v.addLayout(row)
+        self.f_out = _out()
+        self.f_out.setMinimumHeight(240)
+        v.addWidget(self.f_out)
+        self._f_sent = 0
+        self.f_method.currentIndexChanged.connect(self._fieldbook_form)
+        self._fieldbook_form()
+
+    def _fieldbook_form(self, *_):
+        """The form of the chosen method, filled with its worked example."""
+        m = self.f_method.currentData()
+        circle, vert, sd, hi, ht, to = self.F_EXAMPLES[m]
+        for r, ((target, face), text) in enumerate(zip(FB.ORDERS[m], circle)):
+            for c, t in enumerate((target, face)):
+                it = QTableWidgetItem(t)
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.f_h.setItem(r, c, it)
+            self.f_h.setItem(r, 2, QTableWidgetItem(text))
+        for r in range(2):
+            for c in range(2):
+                self.f_v.setItem(r, c, QTableWidgetItem(vert[r][c] if r < len(vert) else ""))
+        self.f_sd.setText(sd)
+        self.f_hi.setValue(hi)
+        self.f_ht.setValue(ht)
+        self.f_to.setCurrentIndex(to)
+        self.f_out.clear()
+
+    def fieldbook(self):
+        m = self.f_method.currentData()
+        read = [S.parse_angle(row[2]) for row in _cells(self.f_h)]
+        lines = []
+        if m == "LLRR":
+            r = FB.llrr(read)
+            for i, s in enumerate(r["sets"], 1):
+                lines.append(f"ชุดที่ {i}: หน้าซ้าย {S.dms(s['left'])} · หน้าขวา {S.dms(s['right'])} · "
+                             f"เฉลี่ย {S.dms(s['mean'])}")
+        else:
+            r = FB.drdr(read)
+            lines.append(f"ชุดที่ 1 (A→B) {S.dms(r['raw'][0])} · ชุดที่ 2 (B→A) {S.dms(r['raw'][1])}")
+            lines.append(f"ผลรวมคลาดเคลื่อนจาก 360°: {r['misclosure_sec']:+.2f}″ · ค่าแก้มุมละ "
+                         f"{r['correction_sec']:+.2f}″")
+        lines.append(f"มุมราบเวียนขวา A→B = {S.dms(r['angle'])}")
+        z = FB.zenith([(S.parse_angle(a), S.parse_angle(b)) for a, b in _cells(self.f_v)])
+        for i, p in enumerate(z["pairs"], 1):
+            lines.append(f"มุมดิ่งคู่ที่ {i}: คลาดเคลื่อนจาก 360° {p['misclosure_sec']:+.2f}″ · Z {S.dms(p['z'])}")
+        d = FB.distance([float(t) for t in self.f_sd.text().replace(",", " ").split()], z["z"], self.f_hi.value(),
+                        self.f_ht.value())
+        lines.append(f"มุมเซนิทเฉลี่ย Z = {S.dms(z['z'])} · มุมดิ่ง V = {S.dms(90.0 - z['z'])}")
+        lines.append(f"ระยะลาดเฉลี่ย {d['sd']:.4f} ม. (ต่างกันมากสุด {d['spread_mm']:.1f} มม.)")
+        lines.append(f"ระยะราบ HD = SD · sin Z = {d['hd']:.4f} ม. (ไป {self.f_to.currentText()})")
+        lines.append(f"ผลต่างระดับ = SD · cos Z + Hi − Ht = {d['dh']:+.4f} ม.")
+        self.f_out.setPlainText("\n".join(lines))
+        return r["angle"], d["hd"]
+
+    def fieldbook_to_traverse(self):
+        """The station as the next row of the traverse. Its row holds the leg AHEAD, so a distance measured to
+        the back target is not put there."""
+        angle, hd = self.fieldbook()
+        if not self._f_sent:
+            self.t_tab.clearContents()           # the traverse tab's own example
+        r = self._f_sent
+        if r >= self.t_tab.rowCount():
+            self.t_tab.setRowCount(r + 1)
+        ahead = self.f_to.currentIndex() == 0
+        d, rest = divmod(round(angle * 360000.0), 360000)
+        mi, cs = divmod(rest, 6000)
+        self.t_tab.setItem(r, 0, QTableWidgetItem(f"{d} {mi:02d} {cs / 100:05.2f}"))
+        self.t_tab.setItem(r, 1, QTableWidgetItem(f"{hd:.3f}" if ahead else ""))
+        self._f_sent = r + 1
+        self.f_out.appendPlainText(f"ส่งเข้าแท็บวงรอบ แถวที่ {r + 1} แล้ว" + (
+            "" if ahead else " (เฉพาะมุม) — ระยะนี้วัดไปที่หมายหลัง ให้กรอกระยะไปที่หมายหน้าในแท็บวงรอบเอง"))
 
     # ---- traverse ------------------------------------------------------------------
     def _tab_traverse(self, w):
