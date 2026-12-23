@@ -251,6 +251,21 @@ jobs:
           path: dist/wanicnsurvey-setup-*.exe
           if-no-files-found: error
 
+      # the developer's password program (owner 23 Dec): its own artifact, never in the installer or a Release;
+      # it holds no key (the developer types the key once on his own computer)
+      - name: Developer password program
+        shell: bash
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name wanicnsurvey-passgen
+          --paths launcher --hidden-import wanic_license --exclude-module PySide6 --exclude-module shiboken6
+          --distpath devtool --workpath build/devtool tools/wanicnsurvey_passgen.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wanicnsurvey-passgen-${{ steps.ver.outputs.version }}
+          path: devtool/wanicnsurvey-passgen.exe
+          if-no-files-found: error
+
       - name: Usage files (users ever / openings, counted by GitHub)
         if: startsWith(github.ref, 'refs/tags/v') || inputs.release
         shell: bash

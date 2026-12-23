@@ -210,3 +210,29 @@ def test_one_month_from_the_first_start_then_the_developers_password(tmp_path):
     assert stopped.renew(L.password_for(m, u, 1), u) and not stopped.expired
     assert stopped.until == dt.date(2028, 1, 19)                  # a year from the day it was renewed
     assert L.add_months(dt.date(2027, 1, 31), 1) == dt.date(2027, 2, 28)
+
+
+def test_the_developers_password_program(tmp_path, monkeypatch):
+    """Owner, 23 Dec «ใช้ทาง ก ทำโปรแกรมสร้างรหัสผ่านให้ผม»: machine + e-mail + renewal (+ his own word) with
+    the key kept on his computer → the password the program accepts, for that computer and e-mail only."""
+    import importlib.util
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    spec = importlib.util.spec_from_file_location("wpass", ROOT / "tools" / "wanicnsurvey_passgen.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    key = "k" * 64
+    mod.save_key(key)
+    assert mod.load_key() == key and mod.key_file().parent.parent == tmp_path
+    pw = mod.make(" wn-c5b3-f5f0 ", "User@Example.com", 1, "", mod.load_key())
+    assert L.password_ok("WN-C5B3-F5F0", "user@example.com", 1, pw, key)
+    assert not L.password_ok("WN-C5B3-F5F1", "user@example.com", 1, pw, key)        # another computer
+    assert not L.password_ok("WN-C5B3-F5F0", "other@example.com", 1, pw, key)       # another e-mail
+    assert not L.password_ok("WN-C5B3-F5F0", "user@example.com", 1, pw)             # another key
+    own = mod.make("WN-C5B3-F5F0", "user@example.com", 1, "venit2570", key)
+    assert own.startswith("venit2570-") and L.password_ok("WN-C5B3-F5F0", "user@example.com", 1, own, key)
+    assert "รหัสผ่าน: " + own in mod.message("WN-C5B3-F5F0", "user@example.com", 1, own)
+    import pytest
+    with pytest.raises(ValueError):
+        mod.make("WN-C5B3-F5F0", "not-an-email", 1, "", key)
+    with pytest.raises(ValueError):
+        mod.make("WN-C5B3-F5F0", "user@example.com", 1, "", "")

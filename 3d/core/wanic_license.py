@@ -506,8 +506,10 @@ def _dialog(lic: License, parent=None, warning: bool = False):
             title.ensurePolished()
             title.setMinimumHeight(int(title.heightForWidth(540 - 48) * 1.2) + 8)
             lay.addWidget(title)
-            msg = QLabel("โปรแกรม WANICNSURVEY ใช้งานได้ครั้งละ 1 ปี นับจากวันที่เริ่มใช้งาน "
-                         "(ติดตั้งทับหรือติดตั้งใหม่ ยังนับต่อเนื่อง) "
+            msg = QLabel(("โปรแกรม WANICNSURVEY ทดลองใช้ได้ 1 เดือน นับจากวันที่เริ่มใช้งานครั้งแรก "
+                          if lic.renewals == 0 and TRIAL_MONTHS < 12 else
+                          "โปรแกรม WANICNSURVEY ใช้งานได้ครั้งละ 1 ปี ")
+                         + "(ติดตั้งทับหรือติดตั้งใหม่ ยังนับต่อเนื่อง) "
                          + ("เมื่อครบกำหนด โปรแกรมจะหยุดทำงาน " if warning else "")
                          + "หากต้องการใช้งานต่อ กรุณาแจ้ง<b>อีเมล</b>และ<b>หมายเลขเครื่อง</b>ด้านล่างแก่ผู้พัฒนา "
                          "เพื่อขอ<b>รหัสผ่าน</b> — อีเมล หมายเลขเครื่อง และรหัสผ่าน ใช้ได้กับเครื่องนี้เครื่องเดียว "
