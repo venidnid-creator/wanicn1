@@ -72,6 +72,7 @@ class SurveyPanel(QWidget):
         for name, build in (("พิกัด / UTM", self._tab_coords), ("ยีออเดซี", self._tab_geodesy),
                             ("สมุดสนาม", self._tab_fieldbook), ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level), ("สมุดระดับ", self._tab_level_book),
                             ("สายระดับ ไป–กลับ", self._tab_level_line),
+                            ("ความสูง GNSS → รทก.", self._tab_gnss),
                             ("จุดสำรวจ → รทก.", self._tab_points),
                             ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
@@ -91,7 +92,7 @@ class SurveyPanel(QWidget):
         self.c_to.addItems(list(S.DATUMS))
         self.c_shift = QComboBox()
         for code, v in S.INDIAN75_TO_WGS84.items():
-            self.c_shift.addItem(f"EPSG:{code} · ±{v[1]:.0f} ม.", code)
+            self.c_shift.addItem(v[0], code)
         self.c_lat = QLineEdit("13 45 22.68")
         self.c_lon = QLineEdit("100 30 06.48")
         self.c_h = _num(-500, 9000, 3, 0.0, suffix=" ม.")
@@ -126,8 +127,7 @@ class SurveyPanel(QWidget):
         la2, lo2, h2 = S.shift(lat, lon, self.c_h.value(), src, dst, code)
         lines = [f"ต้นทาง {src}: φ {S.dms(lat)}  λ {S.dms(lon)}  h {self.c_h.value():.3f} ม."]
         if src != dst:
-            nm, acc = S.INDIAN75_TO_WGS84[code][:2]
-            lines.append(f"แปลงเป็น {dst} ({nm}, EPSG:{code}, ความถูกต้อง ±{acc:.0f} ม.):")
+            lines.append(f"แปลงเป็น {dst} — ค่าแปลง {S.INDIAN75_TO_WGS84[code][0]}:")
             lines.append(f"   φ {S.dms(la2)}  λ {S.dms(lo2)}  h {h2:.3f} ม.")
         for dat, la, lo in ((src, lat, lon),) + (((dst, la2, lo2),) if src != dst else ()):
             u = S.to_utm(la, lo, dat)
@@ -145,9 +145,17 @@ class SurveyPanel(QWidget):
         dat = self.c_datum.currentText()
         la, lo = S.from_utm(self.c_E.value(), self.c_N.value(), z, dat)
         u = S.to_utm(la, lo, dat, zone=z)
+        dst, code = self.c_to.currentText(), self.c_shift.currentData()
+        more = ""
+        if dst != dat:
+            la2, lo2, _h = S.shift(la, lo, 0.0, dat, dst, code)
+            v = S.to_utm(la2, lo2, dst, zone=z)
+            more = (f"\nแปลงเป็น {dst} — ค่าแปลง {S.INDIAN75_TO_WGS84[code][0]}:\n"
+                    f"→ φ {S.dms(la2)} ({la2:.9f}°)  λ {S.dms(lo2)} ({lo2:.9f}°)\n"
+                    f"UTM {dst} โซน {z}N:  E {v['E']:,.3f}  N {v['N']:,.3f}")
         self.c_out.setPlainText(f"{dat} โซน {z}N: E {self.c_E.value():,.3f}  N {self.c_N.value():,.3f}\n"
                                 f"→ φ {S.dms(la)} ({la:.9f}°)  λ {S.dms(lo)} ({lo:.9f}°)\n"
-                                f"ตัวคูณมาตราส่วน k {u['k']:.8f} · มุมบรรจบกริด γ {S.dms(u['convergence'])}")
+                                f"ตัวคูณมาตราส่วน k {u['k']:.8f} · มุมบรรจบกริด γ {S.dms(u['convergence'])}" + more)
 
     # ---- geodesy -------------------------------------------------------------------
     def _tab_geodesy(self, w):
@@ -655,6 +663,102 @@ class SurveyPanel(QWidget):
         if path:
             with open(path, "w", encoding="utf-8-sig") as fh:
                 fh.write("ชื่อจุด,N,E,Z\n" + S.points_csv(self.p_res))
+
+    # ---- GNSS heights ----------------------------------------------------------------
+    def _tab_gnss(self, w):
+        v = QVBoxLayout(w)
+        note = QLabel("H (รทก.) = h (ความสูงเหนือทรงรีจาก GNSS) − N (ความสูงจีออยด์) · ค่า N ได้จากโปรแกรม TGM2017 "
+                      "ของกรมแผนที่ทหาร: บันทึก INPUT.DAT → เปิดโปรแกรม TGM2017 → อ่าน OUTPUT.DAT กลับเข้าตาราง\n"
+                      "ใส่ «H ที่ทราบ» ที่หมุดระดับ: หมุดแรกเป็นหมุดอ้างอิงของวิธีสัมพัทธ์ (ห่างไม่เกิน 10 กม.) "
+                      "หมุดถัดไปใช้ตรวจสอบ · ตัวเลขในตารางเป็นตัวอย่าง")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        self.n_tab = _table(["หมุด", "ละติจูด", "ลองจิจูด", "h (ม.)", "N (ม.)", "H ที่ทราบ (ม.)"], 12)
+        self.n_tab.setMinimumHeight(260)
+        for r, vals in enumerate((("BM01", "13 05 47", "101 10 20", "32.115", "-28.500", "60.580"),
+                                  ("GPS1", "13 07 10", "101 11 05", "35.420", "-28.460", ""),
+                                  ("GPS2", "13 12 30", "101 12 00", "38.905", "-28.390", ""))):
+            for c, t_ in enumerate(vals):
+                self.n_tab.setItem(r, c, QTableWidgetItem(t_))
+        v.addWidget(self.n_tab)
+        row = QHBoxLayout()
+        for text, fn in (("บันทึก INPUT.DAT…", self.gnss_save), ("อ่าน OUTPUT.DAT…", self.gnss_load),
+                         ("คำนวณค่าระดับ รทก.", self.gnss)):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, fn=fn: _safe(self, fn))
+            row.addWidget(b)
+        v.addLayout(row)
+        self.n_out = _out()
+        self.n_out.setMinimumHeight(240)
+        v.addWidget(self.n_out)
+
+    def _gnss_rows(self, need):
+        """The rows with a name as text; ``need`` = the columns a row must have filled."""
+        out = []
+        for r in range(self.n_tab.rowCount()):
+            c = [(self.n_tab.item(r, k).text().strip() if self.n_tab.item(r, k) else "") for k in range(6)]
+            if not any(c):
+                continue
+            miss = [self.n_tab.horizontalHeaderItem(k).text() for k in range(need) if not c[k]]
+            if miss:
+                raise ValueError(f"แถวที่ {r + 1} ยังไม่ได้กรอก {', '.join(miss)}")
+            out.append(c)
+        names = [c[0] for c in out]
+        if len(set(names)) != len(names):
+            raise ValueError("มีชื่อหมุดซ้ำกันในตาราง")
+        if not out:
+            raise ValueError("ยังไม่มีหมุดในตาราง")
+        return out
+
+    def gnss_save(self):
+        from PySide6.QtWidgets import QFileDialog
+        text = S.tgm_input([(c[0], S.parse_angle(c[1]), S.parse_angle(c[2])) for c in self._gnss_rows(3)])
+        path, _ = QFileDialog.getSaveFileName(self, "บันทึกไฟล์สำหรับโปรแกรม TGM2017", "INPUT.DAT", "DAT (*.DAT *.dat)")
+        if path:
+            with open(path, "w", encoding="utf-8", newline="\r\n") as fh:
+                fh.write(text)
+
+    def gnss_load(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(self, "อ่านค่า N จากโปรแกรม TGM2017", "OUTPUT.DAT", "DAT (*.DAT *.dat *.txt)")
+        if path:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                self.gnss_fill(S.tgm_output(fh.read()))
+
+    def gnss_fill(self, ns):
+        """The N of each mark into the table, by its name; an N of the example must not stay beside a real one."""
+        hit = 0
+        for r in range(self.n_tab.rowCount()):
+            it = self.n_tab.item(r, 0)
+            if it is None or not it.text().strip():
+                continue
+            n = ns.get(it.text().strip())
+            hit += n is not None
+            self.n_tab.setItem(r, 4, QTableWidgetItem("" if n is None else f"{n:.4f}"))
+        self.n_out.setPlainText(f"อ่านค่า N จากไฟล์ {len(ns)} หมุด · ใส่เข้าตาราง {hit} หมุด (หมุดที่ไม่มีในไฟล์เว้นว่างไว้)")
+
+    def gnss(self):
+        r = S.gnss_levels([(c[0], S.parse_angle(c[1]), S.parse_angle(c[2]), float(c[3]), float(c[4]),
+                            float(c[5]) if c[5] else None) for c in self._gnss_rows(5)])
+        lines = ["วิธีสัมบูรณ์  H = h − N"]
+        lines += [f"   {p['name']}: {p['h']:.3f} − ({p['N']:.3f}) = {p['H_abs']:.3f} ม. รทก." for p in r["points"]]
+        if r["ref"]:
+            lines += ["", f"วิธีสัมพัทธ์ เทียบหมุด {r['ref']}  H₂ = H₁ + (h₂ − h₁) − (N₂ − N₁)",
+                      f"   ค่าที่ทราบ − ค่าสัมบูรณ์ ที่หมุดอ้างอิง = {r['offset']:+.3f} ม."]
+            for p in r["points"]:
+                if p["name"] == r["ref"]:
+                    continue
+                t = f"   {p['name']}: {p['H_rel']:.3f} ม. รทก. · ห่าง {p['dist'] / 1000:.2f} กม."
+                if p["far"]:
+                    t += " · ⚠ เกิน 10 กม. ความถูกต้องลดลง"
+                if p["check"] is not None:
+                    t += f" · ต่างจากค่าที่ทราบ {p['check'] * 1000:+.0f} มม."
+                lines.append(t)
+        else:
+            lines += ["", "ยังไม่มีหมุดที่ทราบค่า H — ใส่อย่างน้อย 1 หมุดเพื่อคำนวณแบบสัมพัทธ์"]
+        lines += ["", "TGM2017 ถูกต้องราว 5–10 ซม. ในที่ราบ และราว 20 ซม. ในภูเขา (เอกสารวิชาการสำรวจจีออเดซึก) — "
+                  "งานที่ต้องการละเอียดกว่านี้ให้เดินระดับด้วยกล้อง"]
+        self.n_out.setPlainText("\n".join(lines))
 
     # ---- area ----------------------------------------------------------------------
     def _tab_area(self, w):

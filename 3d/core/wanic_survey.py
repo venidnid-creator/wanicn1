@@ -8,8 +8,9 @@
 * พิกัดภูมิศาสตร์ ⇄ UTM (Transverse Mercator, k0 0.9996, Krüger series to the 6th order — under a millimetre in a
   zone) with the point scale factor and the grid convergence; Thailand is in zones 47 (99° E) and 48 (105° E).
 * Mercator (normal, on the ellipsoid) and the Web Mercator of the web maps (EPSG:3857, on the sphere of a).
-* Datum Indian 1975 ⇄ WGS84: the transformations of the EPSG dataset for Thailand onshore — EPSG:1812
-  (7 parameters, position vector, ±3 m) and EPSG:1304 (3 parameters, ±5 m).
+* Datum Indian 1975 ⇄ WGS84: the three-parameter shift of the Royal Thai Survey Department (default), and
+  EPSG:1304 for work that was done with the U.S. set.
+* ความสูง GNSS → รทก.: H = h − N, absolute and relative to a bench mark; N from the geoid model TGM2017.
 * ระยะและอะซิมุทบนทรงรี (geodesic inverse / direct, Vincenty 1975).
 * ระยะพื้นดิน ⇄ ระยะกริด: the elevation factor R / (R + h) times the point scale factor (combined factor).
 * วงรอบ (traverse): angular and linear misclosure, the ratio 1 : n, the compass-rule (Bowditch) adjustment.
@@ -55,14 +56,20 @@ ELLIPSOIDS = {"WGS84": WGS84, "GRS80": GRS80, "Indian 1975": EVEREST_1830}
 #: the datums of the panel: name → (ellipsoid, the EPSG geographic CRS, the UTM CRS of zones 47 / 48)
 DATUMS = {"WGS84": (WGS84, 4326, (32647, 32648)), "Indian 1975": (EVEREST_1830, 4240, (24047, 24048))}
 
-#: Indian 1975 → WGS84, Thailand onshore, from the EPSG dataset (v12): code → (name, accuracy m,
-#: tx, ty, tz m, rx, ry, rz arc-seconds, ds ppm), position-vector convention
+#: Indian 1975 to WGS84: code -> (name, accuracy m or None, tx, ty, tz, rx, ry, rz, ds). The Royal Thai Survey
+#: Department's shift is the default, the one the road and land-check programs use too. "RTSD0" is the same
+#: rounded to the metre, as the lecture «RTSD Indian1975» (ผศ.พ.ท.ดร.สรวิศ สุภเวชย์, ม.เกษตรศาสตร์) gives it for the
+#: land maps of state land (+towgs84=204,838,295): 0.5 m away. EPSG:1304 is the U.S. set (TR8350.2), 1-3 m away.
+#: EPSG:1812 (7 parameters) is NOT offered: as the EPSG dataset defines it (position vector) it lands about 180 m
+#: from every one of these in Thailand, whatever its stated ±3 m.
 INDIAN75_TO_WGS84 = {
-    1812: ("Indian 1975 to WGS 84 (4) · Thailand onshore", 3.0, 293.0, 836.0, 318.0, 0.5, 1.6, -2.8, 2.1),
-    1304: ("Indian 1975 to WGS 84 (2) · Thailand onshore and Gulf of Thailand", 5.0, 210.0, 814.0, 289.0,
-           0.0, 0.0, 0.0, 0.0),
+    "RTSD": ("กรมแผนที่ทหาร (204.4798, 837.8940, 294.7765)", None, 204.4798, 837.8940, 294.7765,
+             0.0, 0.0, 0.0, 0.0),
+    "RTSD0": ("กรมแผนที่ทหาร ปัดเต็มเมตร (204, 838, 295) — ระวางแผนที่ที่ดินของรัฐ", None, 204.0, 838.0, 295.0,
+              0.0, 0.0, 0.0, 0.0),
+    1304: ("EPSG:1304 (210, 814, 289) — ชุดของสหรัฐฯ ±5 ม.", 5.0, 210.0, 814.0, 289.0, 0.0, 0.0, 0.0, 0.0),
 }
-DEFAULT_SHIFT = 1812
+DEFAULT_SHIFT = "RTSD"
 
 K0_UTM = 0.9996
 FE_UTM = 500000.0
@@ -523,6 +530,57 @@ def link_to_bm(points, bm_name: str, bm_rl: float) -> dict:
         raise ValueError(f"ไม่พบจุด {bm_name} ในรายการจุดสำรวจ")
     d = float(bm_rl) - float(bm[3])
     return {"diff": d, "points": [(n, N, E, Z + d) for n, N, E, Z in points]}
+
+
+GNSS_BASELINE_MAX = 10000.0                     # m: the relative method, table 03-1 of the lecture
+GEOID_RANGE = (-50.0, 10.0)                     # m: the scale of the TGM2017 map of Thailand, figure 03-7
+
+
+def gnss_levels(rows):
+    """Heights above mean sea level from GNSS (lecture «ความสูงจีออยด์», วิชา 01218411). ``rows`` = [(name, lat, lon,
+    h, N, known H or None)], h above the WGS84 ellipsoid, N the geoid undulation. The absolute height is H = h − N.
+    The first row with a known H is the bench mark of the relative method: H2 = H1 + (h2 − h1) − (N2 − N1), which
+    drops what the receiver and the geoid model have in common; every other known H is a check on it."""
+    if not rows:
+        raise ValueError("ยังไม่มีหมุดที่กรอก h และ N ครบ")
+    for r in rows:
+        if not GEOID_RANGE[0] <= r[4] <= GEOID_RANGE[1]:
+            raise ValueError(f"หมุด {r[0]}: N = {r[4]:.3f} ม. อยู่นอกช่วงของประเทศไทย "
+                             f"({GEOID_RANGE[0]:.0f} ถึง {GEOID_RANGE[1]:+.0f} ม.) — ส่วนใหญ่ N เป็นค่าลบ ตรวจเครื่องหมาย")
+    ref = next((r for r in rows if r[5] is not None), None)
+    out = []
+    for name, lat, lon, h, n, known in rows:
+        d = dict(name=name, lat=lat, lon=lon, h=h, N=n, H_abs=h - n, H_rel=None, dist=None, far=False, check=None)
+        if ref is not None:
+            d["H_rel"] = ref[5] + (h - ref[3]) - (n - ref[4])
+            d["dist"] = inverse(ref[1], ref[2], lat, lon)[0]
+            d["far"] = d["dist"] > GNSS_BASELINE_MAX
+            if known is not None and name != ref[0]:
+                d["check"] = d["H_rel"] - known
+        out.append(d)
+    return {"ref": ref[0] if ref else None, "offset": ref[5] - (ref[3] - ref[4]) if ref else None, "points": out}
+
+
+def tgm_input(points) -> str:
+    """INPUT.DAT of the Survey Department's TGM2017 program: name, latitude, longitude (degrees), tab between."""
+    for p in points:
+        if any(ch.isspace() for ch in p[0]):
+            raise ValueError(f"ชื่อหมุด «{p[0]}» มีช่องว่าง — โปรแกรม TGM2017 แยกคอลัมน์ด้วยช่องว่าง")
+    return "".join(f"{n}\t{lat:.8f}\t{lon:.8f}\n" for n, lat, lon in points)
+
+
+def tgm_output(text) -> dict:
+    """{name: N} of OUTPUT.DAT: name, latitude, longitude, N."""
+    out = {}
+    for line in text.splitlines():
+        c = line.split()
+        try:
+            out[c[0]] = [float(v) for v in c[1:4]][2]
+        except (IndexError, ValueError):
+            continue                            # a heading or an empty line
+    if not out:
+        raise ValueError("อ่านค่า N ไม่ได้ — ต้องเป็นไฟล์ OUTPUT.DAT (ชื่อหมุด ละติจูด ลองจิจูด N)")
+    return out
 
 
 def points_csv(points) -> str:
