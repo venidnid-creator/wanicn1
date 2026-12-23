@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 from core import wanic_survey as S
 
@@ -77,6 +78,40 @@ def sheet(lat: float, lon: float) -> dict:
     w, s = i / 4, j / 4
     return {"no": f"{col:02d}{row:02d} {quarter}",
             "corners": [("ซ้ายล่าง", s, w), ("ขวาล่าง", s, w + .25), ("ซ้ายบน", s + .25, w), ("ขวาบน", s + .25, w + .25)]}
+
+
+def land_sheet(E: float, N: float, zone: int) -> dict:
+    """The Department of Lands' UTM sheet 1:4,000 (2 × 2 km, 2,500 ไร่) of an Indian 1975 point: the number of the L7017
+    sheet its lower left corner lies on, then the last two figures of the corner's km, E and N — «4936II9400» (คู่มือ
+    การใช้งาน GIS สำหรับการบริหารจัดการที่ดิน, กรมที่ดิน พ.ศ. 2564, ข้อ 2.1.2)."""
+    # a point on the edge comes back from a change of datum 1 mm short
+    e, n = int((E + .005) // 2000) * 2000, int((N + .005) // 2000) * 2000
+    no = sheet(*S.from_utm(e, n, zone, "Indian 1975"))["no"].replace(" ", "")
+    return {"no": f"{no}{e // 1000 % 100:02d}{n // 1000 % 100:02d}", "zone": zone, "E": float(e), "N": float(n), "size": 2000}
+
+
+def from_land_sheet(text: str) -> dict:
+    """«4936II9400», «4936 II 9400» → zone and lower left corner on Indian 1975."""
+    m = re.fullmatch(r"(\d\d)(\d\d)(IV|I{1,3}|[1-4])(\d\d)(\d\d)", re.sub(r"[\s\-/]", "", text.upper()))
+    if not m or int(m[4]) % 2 or int(m[5]) % 2:
+        raise ValueError("เลขระวาง 1:4,000 ไม่ถูกต้อง เช่น 4936II9400 (เลขสองชุดท้ายต้องเป็นเลขคู่)")
+    q = {"1": "I", "2": "II", "3": "III", "4": "IV"}.get(m[3], m[3])
+    lon = (int(m[1]) - 51 + 201) / 2 + (.25 if q in ("I", "II") else 0)
+    lat = (int(m[2]) - 38 + 29) / 2 + (.25 if q in ("I", "IV") else 0)
+    want = f"{m[1]}{m[2]}{q}{m[4]}{m[5]}"
+    for zone in S.THAI_ZONES:
+        if not S.central_meridian(zone) - 3.01 <= lon + .125 <= S.central_meridian(zone) + 3.01:
+            continue
+        u = S.to_utm(lat + .125, lon + .125, "Indian 1975", zone)
+        # the only corner with these figures within 50 km of the middle of the 1:50,000 sheet
+        e, n = (round((c / 1000 - int(k)) / 100) * 100 + int(k) for c, k in ((u["E"], m[4]), (u["N"], m[5])))
+        try:
+            r = land_sheet(e * 1000, n * 1000, zone)
+        except ValueError:
+            continue
+        if r["no"] == want:
+            return r
+    raise ValueError(f"ไม่มีระวาง {want}: เลขสี่ตัวท้ายไม่อยู่ในแผ่น {m[1]}{m[2]} {q}")
 
 
 # -- directions --------------------------------------------------------------------------------

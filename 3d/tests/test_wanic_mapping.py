@@ -127,6 +127,42 @@ def test_reciprocal_levelling_and_the_reservoir():
     assert X.end_areas([4300, 6800, 9500, 10900], 10) == 239000
 
 
+def test_the_lands_department_sheet():
+    """4936II9400, the manual's example, and every kind of sheet there and back."""
+    r = M.from_land_sheet("4936 II 9400")
+    assert (r["zone"], r["E"], r["N"]) == (47, 594000, 1500000)
+    assert M.land_sheet(595999.9, 1500000, 47)["no"] == "4936II9400" and M.land_sheet(596000, 1500000, 47)["no"] == "4936II9600"
+    for lat in (6.1, 8.9, 13.51, 13.74, 16.3, 19.9):
+        for lon in (98.6, 99.99, 100.3, 101.9, 102.1, 104.7):
+            z = S.zone_of(lon)
+            u = S.to_utm(lat, lon, "Indian 1975", z)
+            k = M.land_sheet(u["E"], u["N"], z)
+            assert M.from_land_sheet(k["no"]) == k
+            assert 0 <= u["E"] - k["E"] < 2000 and 0 <= u["N"] - k["N"] < 2000
+    for bad in ("4936II9401", "4936II", "4936V9400", "4936II5000"):
+        with pytest.raises(ValueError):
+            M.from_land_sheet(bad)
+
+
+def test_the_land_sheet_in_the_tab():
+    from PySide6.QtWidgets import QApplication
+    _app = QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    p = SurveyPanel()
+    p.from_land()
+    assert p.m_E.value() == 595000 and p.m_dat.currentText() == "Indian 1975"
+    p.to_mgrs()
+    a = p.m_out.toPlainText()
+    e, n = [float(x.replace(",", "")) for x in a.splitlines()[0].split()[4::2]]
+    p.m_dat.setCurrentText("WGS84")
+    p.m_E.setValue(e)
+    p.m_N.setValue(n)
+    p.to_mgrs()
+    assert p.m_land.text() == "4936II9400"
+    assert abs(float(p.m_out.toPlainText().splitlines()[1].split()[5].replace(",", "")) - 595000) < 0.01
+    assert M.land_sheet(593999.999, 1499999.999, 47)["no"] == "4936II9400"
+
+
 def test_the_tab():
     from PySide6.QtWidgets import QApplication, QTableWidgetItem
     _app = QApplication.instance() or QApplication([])

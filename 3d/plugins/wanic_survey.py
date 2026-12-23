@@ -179,7 +179,7 @@ class SurveyPanel(QWidget):
     # ---- maps, directions, projections --------------------------------------------------
     def _tab_map(self, w):
         v = QVBoxLayout(w)
-        v.addWidget(QLabel("<b>พิกัดทหาร (MGRS) และระวางแผนที่ 1:50,000</b> — พื้นหลักฐาน WGS84 (ชุด L7018)"))
+        v.addWidget(QLabel("<b>พิกัดทหาร (MGRS) ระวางแผนที่ 1:50,000 (WGS84 ชุด L7018) และระวางที่ดิน 1:4,000 (Indian 1975)</b>"))
         f = QFormLayout()
         v.addLayout(f)
         self.m_ref = QLineEdit("47P PR 62000 21000")
@@ -187,11 +187,16 @@ class SurveyPanel(QWidget):
         self.m_zone = QComboBox()
         for z in S.THAI_ZONES:
             self.m_zone.addItem(f"โซน {z}", z)
-        for t_, x in (("พิกัด MGRS", self.m_ref), ("หรือ E", self.m_E), ("N", self.m_N), ("โซน", self.m_zone)):
+        self.m_dat = QComboBox()
+        self.m_dat.addItems(["WGS84", "Indian 1975"])
+        self.m_land = QLineEdit("4936II9400")
+        for t_, x in (("พิกัด MGRS", self.m_ref), ("หรือ E", self.m_E), ("N", self.m_N), ("โซน", self.m_zone),
+                      ("พื้นหลักฐานของ E, N", self.m_dat), ("หรือเลขระวางที่ดิน 1:4,000", self.m_land)):
             f.addRow(t_, x)
-        self._buttons(v, ("MGRS → UTM", self.from_mgrs), ("UTM → MGRS และเลขระวาง", self.to_mgrs))
+        self._buttons(v, ("MGRS → UTM", self.from_mgrs), ("UTM → MGRS และเลขระวาง", self.to_mgrs),
+                      ("เลขระวางที่ดิน → พิกัด", self.from_land))
         self.m_out = _out()
-        self.m_out.setMinimumHeight(140)
+        self.m_out.setMinimumHeight(240)
         v.addWidget(self.m_out)
         v.addWidget(QLabel("<b>ทิศทาง</b> — อะซิมุท ภาคทิศ (แบริ่ง) และทิศเหนือจริง / กริด / แม่เหล็ก"))
         f = QFormLayout()
@@ -254,6 +259,7 @@ class SurveyPanel(QWidget):
 
     def from_mgrs(self):
         r = MP.from_mgrs(self.m_ref.text())
+        self.m_dat.setCurrentText("WGS84")
         la, lo = S.from_utm(r["E"], r["N"], r["zone"])
         if r["zone"] in S.THAI_ZONES:
             self.m_zone.setCurrentIndex(S.THAI_ZONES.index(r["zone"]))
@@ -263,15 +269,40 @@ class SurveyPanel(QWidget):
                                 f"(มุมล่างซ้ายของจัตุรัสกว้าง {r['size']:,} ม.)\nφ {S.dms(la)}  λ {S.dms(lo)}")
 
     def to_mgrs(self):
-        E, N, z = self.m_E.value(), self.m_N.value(), self.m_zone.currentData()
-        t = [f"MGRS ละเอียด 1 ม.:  {MP.mgrs(E, N, z)}", f"MGRS ละเอียด 100 ม.:  {MP.mgrs(E, N, z, 3)}"]
+        E, N, z, dat = self.m_E.value(), self.m_N.value(), self.m_zone.currentData(), self.m_dat.currentText()
+        other = "Indian 1975" if dat == "WGS84" else "WGS84"
+        la, lo, _h = S.shift(*S.from_utm(E, N, z, dat), 0, dat, other)
+        o = S.to_utm(la, lo, other, z)
+        ind = (E, N) if dat == "Indian 1975" else (o["E"], o["N"])
+        if dat != "WGS84":
+            E, N = o["E"], o["N"]
+        k = MP.land_sheet(*ind, z)
+        self.m_land.setText(k["no"])
+        t = [f"WGS84 โซน {z}N:  E {E:,.3f}  N {N:,.3f}", f"Indian 1975 โซน {z}N:  E {ind[0]:,.3f}  N {ind[1]:,.3f}",
+             f"ระวางที่ดิน 1:4,000:  {k['no']}  (Indian 1975  E {k['E']:,.0f}–{k['E'] + 2000:,.0f}  "
+             f"N {k['N']:,.0f}–{k['N'] + 2000:,.0f}, 2,500 ไร่)",
+             f"MGRS ละเอียด 1 ม.:  {MP.mgrs(E, N, z)}", f"MGRS ละเอียด 100 ม.:  {MP.mgrs(E, N, z, 3)}"]
         la, lo = S.from_utm(E, N, z)
         s = MP.sheet(la, lo)
-        t.append(f"ระวาง 1:50,000 หมายเลข {s['no']}")
+        t.append(f"ระวาง 1:50,000 ชุด L7018 หมายเลข {s['no']}")
         for n, a, b in s["corners"]:
             u = S.to_utm(a, b, zone=z)
             t.append(f"   {n}: φ {S.dms(a)}  λ {S.dms(b)}   E {u['E']:,.3f}  N {u['N']:,.3f}")
         self.m_out.setPlainText("\n".join(t))
+
+    def from_land(self):
+        r = MP.from_land_sheet(self.m_land.text())
+        self.m_zone.setCurrentIndex(S.THAI_ZONES.index(r["zone"]))
+        self.m_dat.setCurrentText("Indian 1975")
+        self.m_E.setValue(r["E"] + 1000)
+        self.m_N.setValue(r["N"] + 1000)
+        t = [f"ระวางที่ดิน {r['no']} มาตราส่วน 1:4,000 โซน {r['zone']}N — กว้างยาว 2 กม. (2,500 ไร่)"]
+        for n, e, q in (("ซ้ายล่าง", 0, 0), ("ขวาล่าง", 2000, 0), ("ซ้ายบน", 0, 2000), ("ขวาบน", 2000, 2000)):
+            a = S.from_utm(r["E"] + e, r["N"] + q, r["zone"], "Indian 1975")
+            la, lo, _h = S.shift(*a, 0, "Indian 1975", "WGS84")
+            u = S.to_utm(la, lo, zone=r["zone"])
+            t.append(f"   {n}: Indian 1975 E {r['E'] + e:,.0f} N {r['N'] + q:,.0f} · WGS84 E {u['E']:,.3f} N {u['N']:,.3f}")
+        self.m_out.setPlainText("\n".join(t + ["ช่อง E, N ใส่จุดกลางระวางให้แล้ว"]))
 
     def directions(self):
         def signed(e):
