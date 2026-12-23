@@ -666,7 +666,8 @@ def report_651(p: P.Project) -> list:
         r = res.rows[i]
         it = r.item
         if kind == "head":
-            row = [C(it.no or it.code, align="center"), _name_cell(it), C(""), C("")]
+            row = [C(it.no or it.code, align="center"), _name_cell(it), C(""), C("")] if building else \
+                [C(""), C(it.label), C(""), C("")]           # งานทาง/ชลประทาน: หัวข้อไม่มีลำดับ ตัวธรรมดา ชิดซ้าย
             if building:
                 row += [C("")] * (len(mid_cols) + 2)
             else:
@@ -677,7 +678,8 @@ def report_651(p: P.Project) -> list:
         elif kind == "line":
             adj = i == res.adjust_row
             row = [C(it.no or "", align="center", bg=GREY if adj else ""),
-                   C(it.label + (" (*)" if adj else ""), indent=max(0, it.level - 1), bg=GREY if adj else ""),
+                   C(it.label + (" (*)" if adj else ""), indent=max(0, it.level - 1) if building else 0,
+                     bg=GREY if adj else ""),
                    C(it.unit, align="center"), QTY(it.qty), N(r.cost), Q(r.factor, 4, align="center"), N(r.mid)]
             if south:
                 row.append(N(r.mid_up))
@@ -697,7 +699,7 @@ def report_651(p: P.Project) -> list:
     body.append([C("วงเงินรวม", align="right", colspan=ncol - 1)]
                 + [N(res.mid_up_total if south else res.mid_total)]
                 + [N(res.reduced_total, bold=True, bg=GREY), C("(*)", align="left")])
-    a.blocks.append(Table(head, body, [7.5, 31, 6, 8, 12.5, 7, 12.5] + ([13] if south else []) + [14, 11], 8.5))
+    a.blocks.append(Table(head, body, [6, 34.5, 5.5, 8, 12, 6.5, 12.5] + ([13] if south else []) + [13.5, 11], 8.5))
     a.p("หมายเหตุ  (*) ส่วนต่างนี้ให้ปรับเพิ่ม/ลด ในรายการใดรายการหนึ่งได้ตามความเหมาะสม ยกเว้น "
         "รายการค่าใช้จ่ายพิเศษตามข้อกำหนด\n             ทั้งนี้ วงเงินรวมของการปรับลดราคาจะต้องเท่ากับ"
         "ราคาตามคำเสนอของผู้ชนะการจัดซื้อจัดจ้าง", size=9.5)
@@ -728,9 +730,10 @@ def report_651(p: P.Project) -> list:
         r = res.rows[i]
         it = r.item
         if kind == "head":
-            body.append([C(it.no or it.code, align="center"), _name_cell(it), C(""), C(""), C(""), C("")])
+            body.append(([C(it.no or it.code, align="center"), _name_cell(it)] if building else [C(""), C(it.label)])
+                        + [C(""), C(""), C(""), C("")])
         elif kind == "line":
-            body.append([C(it.no or "", align="center"), C(it.label, indent=max(0, it.level - 1)),
+            body.append([C(it.no or "", align="center"), C(it.label, indent=max(0, it.level - 1) if building else 0),
                          C(it.unit, align="center"), QTY(it.qty), N(r.reduced), N(r.unit_price)])
         else:
             name = _total_name(it)
@@ -738,7 +741,7 @@ def report_651(p: P.Project) -> list:
                                   indent=max(0, it.level - 1)), C(""), C(""),
                          N(sub["reduced"].get(i), bold=True), C("")])
     body.append([C("วงเงินตามสัญญา", align="right", colspan=4), N(res.reduced_total, bold=True, bg=GREY), C("")])
-    b.blocks.append(Table(head, body, [8, 52, 8, 10, 12, 10], 9))
+    b.blocks.append(Table(head, body, [6, 56, 7, 9, 12, 10], 8.8))
     return [a, b]
 
 
