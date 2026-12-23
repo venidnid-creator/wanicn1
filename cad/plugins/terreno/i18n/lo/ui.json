@@ -110,5 +110,16 @@
   "Coordinate system code, as EPSG:27700 <{code}>:": "ລະຫັດລະບົບພິກັດ, ເຊັ່ນ EPSG:27700 <{code}>:",
   "Coordinate system code, as EPSG:27700:": "ລະຫັດລະບົບພິກັດ, ເຊັ່ນ EPSG:27700:",
   "Coordinate systems other than UTM need PROJ (pyproj), which this installation lacks.": "ລະບົບພິກັດອື່ນໆນອກຈາກ UTM ແມ່ນຕ້ອງການ PROJ (pyproj), ເຊິ່ງໃນໂປຣແກຣມທີ່ຕິດຕັ້ງນີ້ຍັງບໍ່ມີ.",
-  "{code}, {name}": "{code}, {name}"
+  "{code}, {name}": "{code}, {name}",
+  "Land sheets 1:4,000 (Thailand)...": "ລະວາງທີ່ດິນ 1:4,000 (ໄທ)...",
+  "State land boundary layers (Thailand)...": "ຊັ້ນເສັ້ນເຂດທີ່ດິນຂອງລັດ (ໄທ)...",
+  "Land sheets 1:4,000 need a drawing in UTM zone 47 N or 48 N.": "ລະວາງທີ່ດິນ 1:4,000 ໃຊ້ກັບແບບໃນ UTM ເຂດ 47 N ຫຼື 48 N",
+  "The area spans {n} land sheets, more than {max}: take a smaller one.": "ພື້ນທີ່ກວມ {n} ລະວາງ ເກີນ {max}: ເລືອກພື້ນທີ່ໃຫ້ນ້ອຍລົງ",
+  "The area is outside UTM zones 47 N and 48 N.": "ພື້ນທີ່ຢູ່ນອກ UTM ເຂດ 47 N ແລະ 48 N",
+  "{n} land sheets 1:4,000 on {layer}: {names}": "ລະວາງທີ່ດິນ 1:4,000 ຈຳນວນ {n} ແຜ່ນ ຢູ່ {layer}: {names}",
+  "Select the boundary lines (Enter for the layers only):": "ເລືອກເສັ້ນເຂດ (Enter ເພື່ອສ້າງສະເພາະຊັ້ນ):",
+  "Boundary code, or ALL for every layer <{code}>:": "ລະຫັດເຂດ ຫຼື ALL ສຳລັບທຸກຊັ້ນ <{code}>:",
+  "Unknown boundary code: {text}": "ບໍ່ຮູ້ຈັກລະຫັດເຂດ: {text}",
+  "{n} objects moved to {layer}.": "ຍ້າຍ {n} ວັດຖຸໄປ {layer} ແລ້ວ",
+  "{n} boundary layers ready.": "ຊັ້ນເສັ້ນເຂດພ້ອມໃຊ້ {n} ຊັ້ນ"
 }

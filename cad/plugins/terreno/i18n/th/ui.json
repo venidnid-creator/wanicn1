@@ -110,5 +110,16 @@
   "Coordinate system code, as EPSG:27700 <{code}>:": "รหัสระบบพิกัด เช่น EPSG:32647 <{code}>:",
   "Coordinate system code, as EPSG:27700:": "รหัสระบบพิกัด เช่น EPSG:32647:",
   "Coordinate systems other than UTM need PROJ (pyproj), which this installation lacks.": "ระบบพิกัดอื่นนอกจาก UTM ต้องใช้ PROJ (pyproj) ซึ่งการติดตั้งนี้ไม่มี",
-  "{code}, {name}": "{code}, {name}"
+  "{code}, {name}": "{code}, {name}",
+  "Land sheets 1:4,000 (Thailand)...": "ระวางที่ดิน 1:4,000 (กรมที่ดิน)...",
+  "State land boundary layers (Thailand)...": "ชั้นเส้นแนวเขตที่ดินของรัฐ (One Map)...",
+  "Land sheets 1:4,000 need a drawing in UTM zone 47 N or 48 N.": "ระวางที่ดิน 1:4,000 ใช้กับแบบที่อ้างอิง UTM โซน 47 N หรือ 48 N",
+  "The area spans {n} land sheets, more than {max}: take a smaller one.": "พื้นที่คลุมระวางที่ดิน {n} แผ่น เกิน {max} แผ่น: เลือกพื้นที่ให้เล็กลง",
+  "The area is outside UTM zones 47 N and 48 N.": "พื้นที่อยู่นอก UTM โซน 47 N และ 48 N",
+  "{n} land sheets 1:4,000 on {layer}: {names}": "ระวางที่ดิน 1:4,000 จำนวน {n} แผ่น บนชั้น {layer}: {names}",
+  "Select the boundary lines (Enter for the layers only):": "เลือกเส้นแนวเขต (Enter ถ้าต้องการแค่สร้างชั้นเส้น):",
+  "Boundary code, or ALL for every layer <{code}>:": "รหัสแนวเขต หรือ ALL เพื่อสร้างทุกชั้น <{code}>:",
+  "Unknown boundary code: {text}": "ไม่รู้จักรหัสแนวเขต: {text}",
+  "{n} objects moved to {layer}.": "ย้าย {n} วัตถุไปที่ชั้น {layer} แล้ว",
+  "{n} boundary layers ready.": "ชั้นเส้นแนวเขตพร้อมใช้ {n} ชั้น"
 }

@@ -727,3 +727,6 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 - 23 Dec: datum option «มาตรฐาน กมร. 102-2551 (204.5, 837.9, 294.8) RMS 0.09 ม.» added from the page the owner sent; the default (204.4798, 837.8940, 294.7765) stays, 3 cm away.
 - 23 Dec: from คู่มือ GIS กรมที่ดิน 2564 and the กรมที่ดิน Q&A: `land_sheet` / `from_land_sheet` (UTM land sheet 1:4,000, e.g. 4936II9400, on Indian 1975) in «แผนที่ / เส้นโครง» with a datum choice for E, N; RTK / Static rules and One Map line colours in «มาตรฐาน / กฎหมาย». Awaiting approval.
 - 23 Dec: the owner APPROVED the land-sheet numbers 1:4,000 and the กรมที่ดิน / One Map rules. Still no installer until ordered.
+- 23 Dec: the owner APPROVED the previous round: สมุดสนาม, สมุดระดับ, สายระดับ ไป–กลับ, ความสูง GNSS → รทก. and the Indian 1975 shift. Still no installer. Order: keep using all the lesson material given in this session; its status is in `docs/บทเรียนงานสำรวจ-สถานะ.md`.
+- 23 Dec: 2D `cad/plugins/terreno/landsheet.py`: LANDSHEET (sheets 1:4,000 framed and numbered on the drawing) and STATELAND (13 One Map layers; moves the selected lines). Awaiting approval.
+- 23 Dec: 3D tab «โครงข่ายพิกัดราบ» (`wanic_adjust.nonlinear`, `plane_network`; `tests/test_wanic_plane.py`), the 20th survey tab. Awaiting approval.

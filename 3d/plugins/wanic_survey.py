@@ -82,7 +82,8 @@ class SurveyPanel(QWidget):
                             ("จุดสำรวจ → รทก.", self._tab_points),
                             ("วางโค้งราบ", self._tab_curve), ("โค้งดิ่ง / ยกโค้ง", self._tab_vertical),
                             ("วางผัง / ปริมาตรดิน", self._tab_setout), ("ข่ายงาน CPM", self._tab_network),
-                            ("ปรับแก้ลีสท์สแควร์", self._tab_adjust), ("โดรน / ภาพถ่าย", self._tab_uav),
+                            ("ปรับแก้ลีสท์สแควร์", self._tab_adjust), ("โครงข่ายพิกัดราบ", self._tab_plane),
+                            ("โดรน / ภาพถ่าย", self._tab_uav),
                             ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
             w = QWidget()
@@ -1459,6 +1460,81 @@ class SurveyPanel(QWidget):
         r = AD.repeated(self._numbers(self.ls_vals))
         self.ls_rep.setText(f"n {r['n']} · ค่าเฉลี่ย <b>{r['mean']:.4f}</b> · σ ของการวัดหนึ่งครั้ง ±{r['s']:.4f} · "
                            f"σ ของค่าเฉลี่ย ±{r['sm']:.4f} · ที่ 95 % ±{r['e95']:.4f}")
+
+    def _tab_plane(self, w):
+        v = QVBoxLayout(w)
+        t = QLabel("<b>ปรับแก้โครงข่ายพิกัดราบ</b> — ระยะ มุม และอะซิมุท พร้อมกันด้วยลีสท์สแควร์ · ถ้าใช้พิกัด UTM ให้ทอนระยะ"
+                   "เป็นระยะบนแผนที่ก่อน")
+        t.setWordWrap(True)
+        v.addWidget(t)
+        self.pn_fix = _table(["จุด", "E (ม.)", "N (ม.)", "ทราบค่า / ประมาณ"], 20)
+        self.pn_fix.setMaximumHeight(170)
+        self._put(self.pn_fix, (("A", "1000.000", "1000.000", "ทราบค่า"), ("B", "1400.000", "1000.000", "ทราบค่า")))
+        v.addWidget(self.pn_fix)
+        t = QLabel("ชนิด: ระยะ · มุม · อะซิมุท — มุมวัดตามเข็มนาฬิกาจากจุดหลังไปจุดหน้า เขียนได้ทั้ง 45 30 15 และ 45.5042 · "
+                   "σ ของระยะเป็น มม. ของมุมเป็นวินาที")
+        t.setWordWrap(True)
+        v.addWidget(t)
+        self.pn_obs = _table(["ชนิด", "ตั้งกล้อง", "จุดหลัง (มุม)", "จุดหน้า", "ค่าที่วัด", "σ"], 200)
+        self.pn_obs.setMinimumHeight(260)
+        self._put(self.pn_obs, (("ระยะ", "A", "", "C", "316.232", 3), ("ระยะ", "B", "", "C", "424.261", 3),
+                                ("มุม", "A", "C", "B", "71 33 58", 5), ("มุม", "B", "A", "C", "45 00 04", 5),
+                                ("มุม", "C", "B", "A", "63 26 02", 5)))
+        v.addWidget(self.pn_obs)
+        self.pn_pts = self._result_table(["จุด", "E ปรับแก้ (ม.)", "N ปรับแก้ (ม.)", "σE (มม.)", "σN (มม.)", "วงรี a (มม.)",
+                                          "b (มม.)", "อะซิมุทแกน a"])
+        self._buttons(v, ("ปรับแก้โครงข่ายราบ", self.adjust_plane),
+                      ("บันทึก CSV…", lambda: self._save_table(self.pn_pts, "พิกัดปรับแก้.csv")))
+        self.pn_out = _out()
+        self.pn_out.setMaximumHeight(90)
+        v.addWidget(self.pn_out)
+        self.pn_pts.setMinimumHeight(170)
+        v.addWidget(self.pn_pts)
+        self.pn_res = self._result_table(["ค่าที่วัด", "วัดได้", "ค่าแก้", "ปรับแก้แล้ว", "ค่าแก้มาตรฐาน"])
+        self.pn_res.setMinimumHeight(220)
+        v.addWidget(self.pn_res)
+
+    def adjust_plane(self):
+        fixed, rough = {}, {}
+        for r, c in self._cells(self.pn_fix):
+            if not c[0]:
+                raise ValueError(f"ตารางจุด แถวที่ {r}: ต้องกรอกชื่อจุด")
+            if c[0] in fixed or c[0] in rough:
+                raise ValueError(f"จุด {c[0]} กรอกพิกัดซ้ำ")
+            if c[3] not in ("", "ทราบค่า", "ประมาณ"):
+                raise ValueError(f"ตารางจุด แถวที่ {r}: ช่องสุดท้ายต้องเป็น «ทราบค่า» หรือ «ประมาณ»")
+            (rough if c[3] == "ประมาณ" else fixed)[c[0]] = tuple(self._floats(r, c[1:3]))
+        obs = []
+        for r, c in self._cells(self.pn_obs):
+            try:
+                val = float(c[4].replace(",", "")) if c[0] == AD.DIST else S.parse_angle(c[4])
+            except ValueError:
+                raise ValueError(f"ค่าที่วัดแถวที่ {r}: อ่านค่าที่วัดไม่ได้") from None
+            obs.append((*c[:4], val, self._floats(r, c[5:])[0]))
+        n = AD.plane_network(fixed, obs, rough)
+        t = [f"ค่าที่วัด n = {n['n']} · ตัวไม่ทราบค่า u = {n['u']} · ค่าที่วัดเกิน r = {n['r']} · คำนวณซ้ำ {n['steps']} รอบ"]
+        if n["r"]:
+            t.append(f"σ₀ = {n['s0']:.2f}  (ใกล้ 1 แสดงว่าค่า σ ที่กรอกตรงกับผลการวัดจริง)")
+            big = [self._sight(o) for o in n["obs"] if n["r"] > 1 and o["t"] and o["t"] > 3]
+            if big:
+                t.append("⚠ ค่าแก้มาตรฐานเกิน 3 ควรตรวจหรือวัดใหม่: " + ", ".join(big))
+        else:
+            t.append("⚠ ไม่มีค่าที่วัดเกิน จึงตรวจความผิดพลาดไม่ได้ — σ ของจุดมาจากค่าที่กรอกเท่านั้น")
+        self.pn_out.setPlainText("\n".join(t))
+        self._fill(self.pn_pts, [(k, f"{p['E']:,.4f}", f"{p['N']:,.4f}", *(["หมุดหลักฐาน", "-", "-", "-", "-"] if p["fixed"] else
+                                  [*(f"{p[x] * 1000:.1f}" for x in ("sE", "sN", "a", "b")), f"{p['az']:.0f}°"]))
+                                 for k, p in n["points"].items()])
+        rows = []
+        for o in n["obs"]:
+            d = o["kind"] == AD.DIST
+            show = (lambda x: f"{x:,.4f} ม.") if d else S.dms
+            rows.append((self._sight(o), show(o["value"]), f"{o['v']:+.1f} " + ("มม." if d else "″"), show(o["adj"]),
+                         "-" if o["t"] is None else f"{o['t']:.2f}"))
+        self._fill(self.pn_res, rows)
+
+    @staticmethod
+    def _sight(o):
+        return f"{o['kind']} " + (f"{o['from']}–{o['at']}–{o['to']}" if o["from"] else f"{o['at']} → {o['to']}")
 
     def _tab_network(self, w):
         v = QVBoxLayout(w)

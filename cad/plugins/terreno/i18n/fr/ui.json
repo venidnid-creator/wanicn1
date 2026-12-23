@@ -110,5 +110,16 @@
   "Coordinate system code, as EPSG:27700 <{code}>:": "Code du système de coordonnées, par ex. EPSG:27700 <{code}> :",
   "Coordinate system code, as EPSG:27700:": "Code du système de coordonnées, par ex. EPSG:27700 :",
   "Coordinate systems other than UTM need PROJ (pyproj), which this installation lacks.": "Les systèmes de coordonnées autres que UTM nécessitent PROJ (pyproj), absent de cette installation.",
-  "{code}, {name}": "{code}, {name}"
+  "{code}, {name}": "{code}, {name}",
+  "Land sheets 1:4,000 (Thailand)...": "Feuilles cadastrales 1:4,000 (Thaïlande)...",
+  "State land boundary layers (Thailand)...": "Calques des limites de terres de l'État (Thaïlande)...",
+  "Land sheets 1:4,000 need a drawing in UTM zone 47 N or 48 N.": "Les feuilles cadastrales 1:4,000 demandent un dessin en zone UTM 47 N ou 48 N.",
+  "The area spans {n} land sheets, more than {max}: take a smaller one.": "La zone couvre {n} feuilles cadastrales, plus de {max} : prenez-en une plus petite.",
+  "The area is outside UTM zones 47 N and 48 N.": "La zone est hors des zones UTM 47 N et 48 N.",
+  "{n} land sheets 1:4,000 on {layer}: {names}": "{n} feuilles cadastrales 1:4,000 sur {layer} : {names}",
+  "Select the boundary lines (Enter for the layers only):": "Sélectionnez les lignes de limite (Entrée pour créer seulement les calques) :",
+  "Boundary code, or ALL for every layer <{code}>:": "Code de limite, ou ALL pour tous les calques <{code}> :",
+  "Unknown boundary code: {text}": "Code de limite inconnu : {text}",
+  "{n} objects moved to {layer}.": "{n} objets déplacés vers {layer}.",
+  "{n} boundary layers ready.": "{n} calques de limites prêts."
 }

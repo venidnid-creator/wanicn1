@@ -891,3 +891,101 @@ class KmlOverlayTool(_BoundaryTool):
 TOOL_CLASSES.update({"DEMPOINTS": DemPointsTool, "DEMPROFILE": DemProfileTool,
                      "SATIMAGE": SatImageTool, "KMLIN": KmlInTool, "KMLOUT": KmlOutTool,
                      "KMLOVERLAY": KmlOverlayTool})
+
+
+# ======================================================================
+# The Department of Lands (Thailand): its sheets and the state-land layers
+# ======================================================================
+
+from . import landsheet                            # noqa: E402
+
+
+class LandSheetTool(_BoundaryTool):
+    """LANDSHEET: the Department of Lands' UTM sheets 1:4,000 an area
+    falls on, each framed and numbered (4936II9400)."""
+
+    def start(self) -> None:
+        self.name = "LANDSHEET"
+        self._begin()
+        document = _document(self.ctx)
+        self._georef = actions.georef_of(document)
+        if self._georef is None:
+            problem = tr("The drawing is not georeferenced: run GEOREF first.")
+        elif not _in_model(document):
+            problem = tr("Geographic coordinates are read in model space.")
+        elif landsheet.zone_of(self._georef) is None:
+            problem = tr("Land sheets 1:4,000 need a drawing in UTM zone 47 N or 48 N.")
+        else:
+            return
+        self.ctx.echo(problem)
+        self.ctx.finish()
+
+    def on_enter(self) -> None:
+        self.ctx.finish()
+
+    def _after_boundary(self) -> None:
+        try:
+            count = landsheet.count_box(self._georef, self._polygon)
+            if count > landsheet.MAX_SHEETS:
+                self.ctx.echo(tr("The area spans {n} land sheets, more than {max}: take a smaller one.",
+                                 n=count, max=landsheet.MAX_SHEETS))
+                self.ctx.finish()
+                return
+            found = landsheet.sheets(self._georef, self._polygon)
+        except (ValueError, ArithmeticError):
+            self.ctx.echo(tr("The area is outside UTM zones 47 N and 48 N."))
+            self.ctx.finish()
+            return
+        self.ctx.execute(landsheet.draw(_document(self.ctx), found))
+        names = ", ".join(name for name, _corners in found[:12]) + (" ..." if len(found) > 12 else "")
+        self.ctx.echo(tr("{n} land sheets 1:4,000 on {layer}: {names}",
+                         n=len(found), layer=landsheet.LAYER, names=names))
+        self.ctx.finish()
+
+
+class StateLandTool(Tool):
+    """STATELAND: the layers of state-land boundaries in the colours of
+    the One Map project; selected objects move to the layer named."""
+
+    wants_selection = True
+
+    def start(self) -> None:
+        self.name = "STATELAND"
+        self._entities = []
+
+    def selection_prompt(self) -> str:
+        return tr("Select the boundary lines (Enter for the layers only):")
+
+    def on_selection(self, entities: list) -> None:
+        self._entities = list(entities)
+        self._default = "ONEMAP" if self._entities else "ALL"
+        self.ctx.echo("  ".join(f"{code} = {row[0]}" for code, row in landsheet.STATE_LAND.items()))
+        self._ask()
+
+    def _ask(self) -> None:
+        self.prompt("Boundary code, or ALL for every layer <{code}>:", code=self._default)
+
+    def on_option(self, text: str) -> bool:
+        code = text.strip().upper()
+        if code not in landsheet.STATE_LAND and (code != "ALL" or self._entities):
+            self.ctx.echo(tr("Unknown boundary code: {text}", text=text.strip()))
+            self._ask()
+            return True
+        self._run(code)
+        return True
+
+    def on_enter(self) -> None:
+        self._run(getattr(self, "_default", "ALL"))
+
+    def _run(self, code: str) -> None:
+        codes = list(landsheet.STATE_LAND) if code == "ALL" else [code]
+        self.ctx.execute(landsheet.boundary_layers(_document(self.ctx), codes, self._entities))
+        if self._entities:
+            self.ctx.echo(tr("{n} objects moved to {layer}.", n=len(self._entities),
+                             layer=landsheet.layer_name(code)))
+        else:
+            self.ctx.echo(tr("{n} boundary layers ready.", n=len(codes)))
+        self.ctx.finish()
+
+
+TOOL_CLASSES.update({"LANDSHEET": LandSheetTool, "STATELAND": StateLandTool})
