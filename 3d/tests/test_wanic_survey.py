@@ -46,7 +46,12 @@ def test_scale_factor_and_convergence_match_proj():
 def test_datum_shift_matches_proj_and_comes_back():
     pp = _pyproj()
     for code in S.INDIAN75_TO_WGS84:
-        t = pp.Transformer.from_pipeline(f"urn:ogc:def:coordinateOperation:EPSG::{code}")   # lat, lon order
+        if isinstance(code, int):
+            t = pp.Transformer.from_pipeline(f"urn:ogc:def:coordinateOperation:EPSG::{code}")   # lat, lon order
+        else:
+            x, y, z = S.INDIAN75_TO_WGS84[code][2:5]
+            t = pp.Transformer.from_crs(f"+proj=longlat +a=6377276.345 +rf=300.8017 +towgs84={x},{y},{z}", "EPSG:4326")
+            t = type("T", (), {"transform": staticmethod(lambda la, lo, t=t: t.transform(lo, la))})
         for lat, lon in PTS:
             la2, lo2 = t.transform(lat, lon)
             got = S.indian75_to_wgs84(lat, lon, 0.0, code)
@@ -160,7 +165,7 @@ def test_the_panel_works_and_the_launcher_opens_it():
     from core import wanic_tabs
     assert wanic_tabs.icon_key(TITLE) == "wanic_survey" and wanic_tabs.short_name(TITLE) == "สำรวจ"
     p = SurveyPanel()
-    assert p.tabs.count() == 8
+    assert p.tabs.count() == 19
     p.points()                                   # ข้อ 64: the instrument's Z moved onto รทก. through the BM
     out = p.p_out.toPlainText()
     assert "+81.6530" in out and "Z 101.2610" in out and "Z 101.5030" in out
@@ -181,7 +186,7 @@ def test_the_panel_works_and_the_launcher_opens_it():
     p.gravity()
     p.resist()
     p.refraction()
-    assert "ม." in p.p_out.toPlainText()
+    assert "ม." in p.g_phys_out.toPlainText()
     import importlib.util
     import pathlib
     spec = importlib.util.spec_from_file_location(
@@ -200,3 +205,77 @@ def test_points_onto_the_datum():
     import pytest
     with pytest.raises(ValueError):
         S.link_to_bm(pts, "BM9", 10.0)
+
+
+def test_every_indian_1975_shift_offered_agrees_within_metres():
+    """EPSG:1812 was the default and lands ~180 m from the Survey Department's shift; nothing like it comes back."""
+    from core import wanic_road as R
+    assert S.INDIAN75_TO_WGS84[S.DEFAULT_SHIFT][2:5] == R.INDIAN1975_TO_WGS84
+    for lat, lon in PTS:
+        ref = S.indian75_to_wgs84(lat, lon)
+        for code in S.INDIAN75_TO_WGS84:
+            got = S.indian75_to_wgs84(lat, lon, 0.0, code)
+            assert S.inverse(*ref[:2], *got[:2])[0] < 5.0, code
+    e, n = 662000.0, 1521000.0                                   # and the road program puts a grid point there too
+    la, lo = S.from_utm(e, n, 47, "Indian 1975")
+    assert S.inverse(*S.shift(la, lo, 0.0, "Indian 1975", "WGS84")[:2], *R.utm_to_wgs84(e, n, 47, "Indian1975"))[0] < 0.01
+
+
+def test_gnss_heights_absolute_and_relative():
+    rows = [("BM01", 13.0964, 101.1722, 32.115, -28.5, 60.58), ("G1", 13.12, 101.18, 35.42, -28.46, None),
+            ("G2", 13.2, 101.2, 38.905, -28.39, 67.27)]
+    r = S.gnss_levels(rows)
+    a, b, c = r["points"]
+    assert abs(a["H_abs"] - 60.615) < 1e-9 and abs(a["H_rel"] - 60.58) < 1e-9 and a["check"] is None
+    assert abs(r["offset"] + 0.035) < 1e-9
+    assert abs(b["H_rel"] - (60.58 + 3.305 - 0.04)) < 1e-9 and not b["far"]
+    assert abs(c["H_rel"] - 67.26) < 1e-9 and abs(c["check"] + 0.01) < 1e-9 and c["far"]
+    assert S.gnss_levels(rows[1:2])["ref"] is None
+    with pytest.raises(ValueError):
+        S.gnss_levels([("G1", 13.12, 101.18, 35.42, 28.46, None)])          # the sign of N forgotten
+
+
+def test_tgm2017_files_and_the_tab():
+    from PySide6.QtWidgets import QApplication
+    _app = QApplication.instance() or QApplication([])
+    lat, lon = S.parse_angle("13d5'47\""), S.parse_angle("101d10'20\"")     # the coordinates of the lecture's list
+    assert S.tgm_input([("BM01", lat, lon)]) == "BM01\t13.09638889\t101.17222222\n"
+    assert S.tgm_output("BM01   13.09638889  101.17222222   -28.123\n\n") == {"BM01": -28.123}
+    with pytest.raises(ValueError):
+        S.tgm_output("nothing here")
+    from plugins.wanic_survey import SurveyPanel
+    p = SurveyPanel()
+    p.gnss()
+    assert "60.615" in p.n_out.toPlainText() and "63.845" in p.n_out.toPlainText()
+    p.gnss_fill({"BM01": -28.123})
+    assert p.n_tab.item(0, 4).text() == "-28.1230" and p.n_tab.item(1, 4).text() == ""     # no example N left
+    p.c_datum.setCurrentText("Indian 1975")
+    p.c_to.setCurrentText("WGS84")
+    p.c_E.setValue(662000)
+    p.c_N.setValue(1521000)
+    p.grid_to_geo()
+    assert "UTM WGS84" in p.c_out.toPlainText()
+
+
+def test_no_two_tabs_share_a_widget_name():
+    """A name used by two tabs sends one tab's result to the other (level line / vertical curve, 23 Dec)."""
+    import ast
+    import inspect
+    from plugins.wanic_survey import SurveyPanel
+    owner = {}
+    for name, fn in vars(SurveyPanel).items():
+        if not name.startswith("_tab_"):
+            continue
+        tree = ast.parse("if 1:\n" + inspect.getsource(fn))
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store) and getattr(n.value, "id", "") == "self":
+                assert owner.setdefault(n.attr, name) == name, (n.attr, owner[n.attr], name)
+
+
+def test_the_state_land_standard_kmr_102_2551():
+    """ΔX −204.5, ΔY −837.9, ΔZ −294.8 from WGS84 to Indian 1975: the default to within its rounding."""
+    a = S.to_xyz(13.75, 100.5, 0, S.WGS84)
+    b = S.to_xyz(*S.wgs84_to_indian75(13.75, 100.5, 0, "KMR102"), S.EVEREST_1830)
+    assert all(abs(y - x - d) < 1e-3 for x, y, d in zip(a, b, (-204.5, -837.9, -294.8)))
+    c = S.to_xyz(*S.wgs84_to_indian75(13.75, 100.5, 0), S.EVEREST_1830)
+    assert 0.02 < math.dist(b, c) < 0.04

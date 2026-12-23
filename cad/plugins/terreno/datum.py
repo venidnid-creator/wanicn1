@@ -273,6 +273,23 @@ def crs_name(code: str) -> str:
         return code
 
 
+#: Indian 1975 to WGS84 as the Royal Thai Survey Department gives it (m); the 3D program uses the same.
+INDIAN1975_SHIFT = (204.4798, 837.8940, 294.7765)
+
+
+def _indian75_utm(code: str) -> str | None:
+    """The PROJ definition of a UTM grid on Indian 1975 (EPSG:24047, 24048) with the Thai shift, else None.
+    Left to itself PROJ takes EPSG:1812, "the most accurate" in its catalogue, which puts Thailand about
+    180 m from where the Survey Department's shift -- and every other one PROJ knows -- puts it."""
+    crs = check_crs(code)
+    base = crs.geodetic_crs
+    if base is None or base.to_epsg() != 4240 or not crs.utm_zone:
+        return None
+    x, y, z = INDIAN1975_SHIFT
+    return (f"+proj=utm +zone={int(crs.utm_zone[:-1])} +a=6377276.345 +rf=300.8017 "
+            f"+towgs84={x},{y},{z},0,0,0,0 +units=m +no_defs")
+
+
 @functools.lru_cache(maxsize=16)
 def _candidates(code: str) -> tuple:
     """Every way PROJ knows from ``code`` to WGS84 lon/lat, most accurate
@@ -285,10 +302,13 @@ def _candidates(code: str) -> tuple:
         import warnings
 
         from pyproj.network import set_network_enabled
-        from pyproj.transformer import TransformerGroup
+        from pyproj.transformer import Transformer, TransformerGroup
     except ImportError as exc:                    # pragma: no cover
         raise ProjUnavailable("pyproj is not installed") from exc
     set_network_enabled(True)
+    indian = _indian75_utm(code)
+    if indian:
+        return (Transformer.from_crs(indian, "EPSG:4326", always_xy=True),)
     with warnings.catch_warnings():               # "best not available": handled below
         warnings.simplefilter("ignore")
         group = TransformerGroup(code, "EPSG:4326", always_xy=True)

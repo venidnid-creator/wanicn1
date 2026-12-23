@@ -39,6 +39,26 @@ LEVEL_CLASSES = {
     "4": {"name": "งานระดับชั้นสี่ 25√K มม.", "c_mm": 25.0, "source": f"{LECTURE} หน้า 85 ข้อ 6"},
 }
 
+# the Royal Thai Survey Department's rule of 2539 as its school teaches it (the owner's course books, 23 Dec)
+RTSD_TRAVERSE_BOOK = "วิชาการวงรอบ โรงเรียนแผนที่ กรมแผนที่ทหาร ภาคผนวก 1 หน้า 31–32"
+RTSD_LEVEL_BOOK = "วิชาการระดับ โรงเรียนแผนที่ กรมแผนที่ทหาร หน้า 11 (ระเบียบว่าด้วยการสำรวจวางหมุดหลักฐานทางดิ่ง พ.ศ. 2539)"
+RTSD_TRAVERSE = {
+    "rtsd31": {"name": "กรมแผนที่ทหาร ชั้น 3 ประเภท 1 · 1:10,000 · มุม 15″√n", "ratio": 10000, "angle_sec": 15.0,
+               "source": RTSD_TRAVERSE_BOOK},
+    # the table prints 1/50,000, finer than its class 1; FGCC, which the book names as its basis, has 1:5,000
+    "rtsd32": {"name": "กรมแผนที่ทหาร ชั้น 3 ประเภท 2 · 1:5,000 · มุม 30″√n", "ratio": 5000, "angle_sec": 30.0,
+               "source": f"{RTSD_TRAVERSE_BOOK} — ในตารางพิมพ์ 1/50,000 ซึ่งละเอียดกว่าประเภท 1 (1/10,000) "
+                         "โปรแกรมถือว่าพิมพ์ผิดและใช้ 1/5,000 ตาม FGCC ที่เอกสารอ้างถึง ควรตรวจกับระเบียบฉบับจริง"},
+}
+#: C of C √K mm for a section run both ways, and for the closure of the line or loop
+RTSD_LEVEL = {
+    "11": {"name": "ชั้นที่ 1 ประเภท 1", "section_mm": 3.0, "line_mm": 4.0, "source": RTSD_LEVEL_BOOK},
+    "12": {"name": "ชั้นที่ 1 ประเภท 2", "section_mm": 4.0, "line_mm": 5.0, "source": RTSD_LEVEL_BOOK},
+    "21": {"name": "ชั้นที่ 2 ประเภท 1", "section_mm": 6.0, "line_mm": 6.0, "source": RTSD_LEVEL_BOOK},
+    "22": {"name": "ชั้นที่ 2 ประเภท 2", "section_mm": 8.0, "line_mm": 8.0, "source": RTSD_LEVEL_BOOK},
+    "3": {"name": "ชั้นที่ 3", "section_mm": 12.0, "line_mm": 12.0, "source": RTSD_LEVEL_BOOK},
+}
+
 # taping practice for a required accuracy (ตารางที่ 4.1)
 TAPING = {
     5000: ("ความยาวแถบวัดไม่เกิน ±0.2 ซม. ปรับแก้", "อุณหภูมิวัดละเอียด ±5 °C ปรับแก้", "ความลาดวัดละเอียด 2 % ปรับแก้",
@@ -78,6 +98,24 @@ DOL_RULES = (
       "๕.๐๐๐ เส้นขึ้นไป ไม่เกิน ±๓ มม.",
       "ให้พิจารณาความยืดหดของระวางในช่องพิกัดที่ที่ดินบรรจุอยู่ประกอบด้วย"),
      "หน้า ๑๖๒"),
+)
+
+# satellite surveys, sheets and the One Map lines: other documents than the handbook, so each carries its own source
+DOL_GNSS = (
+    ("การรังวัดด้วยดาวเทียมและระวางแผนที่ของกรมที่ดิน",
+     ("RTK Network: ตรวจเครื่องรับที่หมุดดาวเทียม Static ที่ทราบค่า ต่างกันไม่เกิน ±๔ ซม. และใช้เฉพาะผลสถานะ Fixed",
+      "RTK Network: คู่หมุดห่างกันไม่น้อยกว่า ๑๐๐ ม. เพื่อให้อะซิมุทละเอียดพอ · หมุดลอยห่างจากหมุดหลักฐานได้ไม่เกิน ๒๐๐ ม.",
+      "สถานีฐานเดี่ยว: แบบสถิต (Static) รับสัญญาณตั้งแต่ ๑ ชั่วโมง · แบบสถิตอย่างเร็ว (Rapid Static) ตั้งแต่ ๒๐ นาที",
+      "ระยะบนแผนที่ = ระยะบนพื้นดิน × C × K โดย C = R / (R + H) และ K คือตัวคูณมาตราส่วนที่จุดใด ๆ",
+      "ระวาง ๑ : ๔,๐๐๐ คลุม ๒,๕๐๐ ไร่ · ๑ : ๒,๐๐๐ คลุม ๖๒๕ ไร่ และแบ่งเป็น ๑ : ๕๐๐ ได้ ๑๖ ระวาง",
+      "น.ส. ๓ ก. ที่รังวัดได้เนื้อที่เกินหลักฐานเดิมตั้งแต่ ๑๐ % ให้ปฏิบัติตามหนังสือ ที่ มท ๐๕๑๒.๕/ว ๓๖๗๗๒ ลงวันที่ ๒๘ ธ.ค. ๒๕๕๕"),
+     "เอกสารถาม–ตอบ «๓. การคำนวณแผนที่» หน้า ๒๙–๓๙ ซึ่งอ้างระเบียบกรมที่ดิน พ.ศ. ๒๕๔๗, ๒๕๕๓ และ ๒๕๕๘ — ก่อนใช้งานราชการให้ตรวจกับระเบียบฉบับปัจจุบัน"),
+    ("สีเส้นแนวเขตที่ดินของรัฐ ๑ : ๔,๐๐๐ (One Map)",
+     ("ONE MAP แดง เส้น–จุด หนา ๓ มม. · หน่วยงานอื่นเส้นทึบ หนา ๒ มม.",
+      "กรมป่าไม้ แดง · กรมพัฒนาที่ดิน เขียวเข้ม · ส.ป.ก. ส้ม · กรมอุทยานแห่งชาติฯ น้ำเงิน · กรมส่งเสริมสหกรณ์ ม่วง",
+      "กรมธนารักษ์ ดำ · กรมทรัพยากรทางทะเลและชายฝั่ง ฟ้า · กรมที่ดิน ชมพู · กรมพัฒนาสังคมและสวัสดิการ น้ำตาล",
+      "เขตตำบล อำเภอ จังหวัด: ดำ เส้นประ หนา ๑ มม."),
+     "คู่มือการใช้งาน GIS สำหรับการบริหารจัดการที่ดิน กรมที่ดิน พ.ศ. ๒๕๖๔ ภาคผนวก"),
 )
 
 # the handbook's plotting tolerance, in the units it prints: (upper length in เส้น, ± mm on the sheet)
@@ -138,6 +176,11 @@ def html() -> str:
     out.append("<h4>งานระดับ (K = ระยะทางเป็นกิโลเมตร)</h4><ul>")
     out += [f"<li>{c['name']}</li>" for c in LEVEL_CLASSES.values()]
     out.append(f"</ul><p><i>ที่มา: {LECTURE} หน้า 85</i></p>")
+    out.append("<h4>เกณฑ์กรมแผนที่ทหาร</h4><ul>")
+    out += [f"<li>{c['name']}<br><i>ที่มา: {c['source']}</i></li>" for c in RTSD_TRAVERSE.values()]
+    out += [f"<li>งานระดับ{c['name']}: ไป–กลับ {c['section_mm']:g}√K มม. · บรรจบ {c['line_mm']:g}√K มม.</li>"
+            for c in RTSD_LEVEL.values()]
+    out.append(f"</ul><p><i>ที่มางานระดับ: {RTSD_LEVEL_BOOK}</i></p>")
     out.append("<h4>ข้อปฏิบัติการวัดระยะด้วยแถบวัด</h4>")
     for k, rows in TAPING.items():
         out.append(f"<p><b>1 : {k:,}</b> — " + " · ".join(rows) + "</p>")
@@ -145,9 +188,15 @@ def html() -> str:
     out.append(f"<h4>ระเบียบที่เกี่ยวข้อง</h4><p><i>จาก {DOL_BOOK}</i></p>")
     for title, items, page in DOL_RULES:
         out.append(f"<p><b>{title}</b> ({page})</p><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
+    out.append("<h4>งานดาวเทียม ระวาง และแนวเขตที่ดินของรัฐ</h4>")
+    for title, items, source in DOL_GNSS:
+        out.append(f"<p><b>{title}</b></p><ul>" + "".join(f"<li>{i}</li>" for i in items) + f"</ul><p><i>ที่มา: {source}</i></p>")
     out.append("<h4>หน่วยที่ดิน</h4><p>1 ไร่ = 4 งาน = 400 ตารางวา = 1,600 ตร.ม. · 1 วา = 2 ม. · "
                "1 เส้น = 20 วา = 40 ม.</p>")
     out.append("<h4>พื้นหลักฐานและเส้นโครงแผนที่</h4><p>WGS84 (EPSG:4326) UTM โซน 47N/48N (EPSG:32647/32648) · "
                "Indian 1975 (EPSG:4240) UTM โซน 47N/48N (EPSG:24047/24048) · ค่าแปลงพื้นหลักฐาน "
-               "EPSG:1812 (±3 ม.) และ EPSG:1304 (±5 ม.) จากฐานข้อมูล EPSG</p>")
+               "ของกรมแผนที่ทหาร ΔX 204.4798 ΔY 837.8940 ΔZ 294.7765 ม. (ค่าเริ่มต้น) · EPSG:1304 (±5 ม.) สำหรับงานเดิม"
+               "ที่ทำด้วยชุดของสหรัฐฯ</p><p>ความสูง: H (รทก.) = h (เหนือทรงรี WGS84) − N (ความสูงจีออยด์ TGM2017) · "
+               "TGM2017 ถูกต้องราว 5–10 ซม. ในที่ราบ และราว 20 ซม. ในภูเขา <i>(เอกสารวิชา 01218411 "
+               "การสำรวจจีออเดซึก)</i></p>")
     return "\n".join(out)

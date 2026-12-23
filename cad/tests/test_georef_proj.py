@@ -149,3 +149,17 @@ def test_georef_coordsys_enter_keeps_the_declared_code():
 def test_pyproj_is_a_dependency_of_every_package():
     reqs = (Path(__file__).resolve().parent.parent / "requirements.txt").read_text()
     assert any(line.startswith("pyproj") for line in reqs.splitlines())
+
+
+@pytest.mark.parametrize("code", ("EPSG:24047", "EPSG:24048"))
+def test_indian_1975_uses_the_thai_shift(code):
+    """PROJ's own choice (EPSG:1812) is ~180 m west of the Survey Department's shift and of EPSG:1304."""
+    from pyproj import Geod, Transformer
+    g = Georef(crs=code)
+    la, lo = datum.drawing_to_latlon(g, 662000.0, 1521000.0)
+    zone = int(code[-2:])
+    us = Transformer.from_crs(f"+proj=utm +zone={zone} +a=6377276.345 +rf=300.8017 +towgs84=210,814,289", 4326,
+                              always_xy=True).transform(662000.0, 1521000.0)
+    assert Geod(ellps="WGS84").inv(lo, la, *us)[2] < 5.0
+    e, n = datum.latlon_to_drawing(g, la, lo)
+    assert abs(e - 662000.0) < 0.01 and abs(n - 1521000.0) < 0.01
