@@ -176,6 +176,7 @@ jobs:
               printf 'KEY = "wanicnsurvey-development-key"\n' > "$d/_wanic_license_key.py"
             fi
           done
+          if [ -n "$LICENSE_KEY" ]; then python -c "import hashlib, os; h = hashlib.sha256(os.environ['LICENSE_KEY'].strip().encode()).hexdigest()[:8].upper(); print('Licence key fingerprint (ลายนิ้วมือคีย์):', h[:4] + '-' + h[4:])"; fi
           if [ -n "$LICENSE_KEY" ]; then echo "Licence key: set from READWANICN_LICENSE_KEY"; else echo "::warning::READWANICN_LICENSE_KEY is not set: this build renews with the public development key"; fi
 
       - name: Freeze WANICNSURVEY CAD

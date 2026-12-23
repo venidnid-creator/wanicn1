@@ -47,6 +47,13 @@ def save_key(key: str) -> None:
     p.write_text(key.strip() + "\n", encoding="utf-8")
 
 
+def fingerprint(key: str) -> str:
+    """8 characters to compare the key here with the one GitHub builds with (they cannot give the key back)."""
+    import hashlib
+    h = hashlib.sha256(key.strip().encode()).hexdigest()[:8].upper()
+    return f"{h[:4]}-{h[4:]}"
+
+
 def make(machine: str, email: str, n: int, word: str, key: str) -> str:
     """The password for this computer, e-mail and renewal number (the same as the program checks)."""
     machine = "".join(machine.split()).upper()
@@ -98,7 +105,7 @@ def main() -> None:                                       # pragma: no cover - t
     keyinfo.grid(row=6, column=0, columnspan=2, pady=(0, 4))
 
     def show_key_state():
-        keyinfo.config(text=("คีย์: ตั้งไว้แล้ว (เก็บในเครื่องนี้)" if state["key"] else
+        keyinfo.config(text=(f"คีย์: ตั้งไว้แล้ว · ลายนิ้วมือคีย์ {fingerprint(state['key'])}" if state["key"] else
                              "ครั้งแรก: กด «สร้างคีย์ใหม่» แล้ววางคีย์ในหน้า GitHub ที่เปิดขึ้น"),
                        fg=("#555" if state["key"] else "#B91C1C"))
 

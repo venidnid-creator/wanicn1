@@ -236,3 +236,18 @@ def test_the_developers_password_program(tmp_path, monkeypatch):
         mod.make("WN-C5B3-F5F0", "not-an-email", 1, "", key)
     with pytest.raises(ValueError):
         mod.make("WN-C5B3-F5F0", "user@example.com", 1, "", "")
+
+
+def test_the_key_fingerprint_matches_the_builds():
+    """The password program and the build print the same 8 characters for the same key (owner 23 Dec: a
+    password was refused — the two keys can be compared without showing either)."""
+    import hashlib
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("wpass2", ROOT / "tools" / "wanicnsurvey_passgen.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    k = "ab" * 32
+    h = hashlib.sha256(k.encode()).hexdigest()[:8].upper()
+    assert mod.fingerprint(k) == mod.fingerprint(k + "\n") == h[:4] + "-" + h[4:]
+    wf = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+    assert "hexdigest()[:8].upper()" in wf

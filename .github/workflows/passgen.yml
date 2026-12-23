@@ -28,6 +28,12 @@ jobs:
             --paths launcher --hidden-import wanic_license --exclude-module PySide6 --exclude-module shiboken6 \
             --distpath devtool --workpath build/devtool tools/wanicnsurvey_passgen.py
           python -c "import sys; sys.path.insert(0,'launcher'); sys.path.insert(0,'tools'); import wanicnsurvey_passgen as P; print(P.make('WN-0000-0000','a@b.co',1,'','k'*64))"
+      - name: Fingerprint of the key in GitHub (compare with the password program)
+        shell: bash
+        env:
+          LICENSE_KEY: ${{ secrets.READWANICN_LICENSE_KEY }}
+        run: |
+          python -c "import hashlib, os; k = os.environ.get('LICENSE_KEY', ''); h = hashlib.sha256(k.strip().encode()).hexdigest()[:8].upper(); print('ลายนิ้วมือคีย์ใน GitHub:', (h[:4] + '-' + h[4:]) if k else 'ไม่ได้ตั้งคีย์'); print('ความยาวคีย์:', len(k), 'ตัว (มีช่องว่างหัวท้าย)' if k != k.strip() else 'ตัว')" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: wanicnsurvey-passgen
