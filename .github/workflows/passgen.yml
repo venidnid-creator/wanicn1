@@ -32,6 +32,7 @@ jobs:
         shell: bash
         env:
           LICENSE_KEY: ${{ secrets.READWANICN_LICENSE_KEY }}
+          PYTHONIOENCODING: utf-8
         run: |
           python -c "import hashlib, os; k = os.environ.get('LICENSE_KEY', ''); h = hashlib.sha256(k.strip().encode()).hexdigest()[:8].upper(); print('ลายนิ้วมือคีย์ใน GitHub:', (h[:4] + '-' + h[4:]) if k else 'ไม่ได้ตั้งคีย์'); print('ความยาวคีย์:', len(k), 'ตัว (มีช่องว่างหัวท้าย)' if k != k.strip() else 'ตัว')" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
