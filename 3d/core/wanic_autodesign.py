@@ -924,6 +924,16 @@ def torsion_fix(data, step: float = 0.05, top: float = 0.80) -> list:
                 opts = [(b_.area / b_.s, lab) for b_, lab in opts if b_ and b_.s]
                 ok = sorted((a_, lab) for a_, lab in opts if a_ / 100 >= need - 1e-9)
                 pick = ok[0][1] if ok else None
+            if not m.tor.get("web_ok", True):            # the side bars of the torsion (Al, ACI 11.6.3.7)
+                h_ = float(sp.get("h", 0.4))
+                webs = [f"{n_}-DB{d_}" for d_ in (12, 16, 20) for n_ in (2, 4, 6)
+                        if n_ // 2 >= max(1, math.ceil(h_ / 0.30) - 1)]
+                webs = sorted(webs, key=lambda t: R.parse_bar(t).n * R.parse_bar(t).area)
+                w_ = next((t for t in webs if R.parse_bar(t).n * R.parse_bar(t).area >= m.tor["Al"] - 1e-9), webs[-1])
+                if w_ != sp.get("web"):
+                    own.setdefault(mk, {}).update(web=w_)
+                    grew = True
+                    continue
             if pick and pick != sp.get("stir"):
                 own.setdefault(mk, {}).update(stir=pick)
                 grew = True
@@ -936,9 +946,10 @@ def torsion_fix(data, step: float = 0.05, top: float = 0.80) -> list:
     lines = []
     for mk, sp in after.items():
         s0 = lib0.get(mk) or {}
-        if sp.get("kind") == "beam" and any(sp.get(k) != s0.get(k) for k in ("stir", "h")):
+        if sp.get("kind") == "beam" and any(sp.get(k) != s0.get(k) for k in ("stir", "h", "web")):
             lines.append(f"{mk} (รับแรงบิดจากพื้นยื่น ACI 318-99 ข้อ 11.6): {float(sp['b']) * 100:g}×"
-                         f"{float(sp['h']) * 100:g} ซม. ปลอกปิด {sp.get('stir')}")
+                         f"{float(sp['h']) * 100:g} ซม. ปลอกปิด {sp.get('stir')}"
+                         + (f" · เหล็กข้าง {sp['web']}" if sp.get("web") else ""))
     if left:
         lines.append("คานรับพื้นยื่นยังรับแรงบิดไม่ได้หลังเพิ่มปลอก/ความลึกเต็มที่ — วิศวกรออกแบบเอง")
     return lines

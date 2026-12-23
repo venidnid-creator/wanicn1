@@ -358,6 +358,15 @@ def rebar_groups(data) -> list:
                 path = ([(a_[0], a_[1], z + leg)] if out0 else []) + [a_, b_] + \
                     ([(b_[0], b_[1], z + leg)] if out1 else [])
                 n += _poly(mm, path, bar.d)
+        web = R.parse_bar(sp.get("web"))                  # เหล็กข้างรับแรงบิด: half on each side face, evenly up
+        if web and web.n >= 2:
+            k_ = web.n // 2
+            for j in range(1, k_ + 1):
+                z = zb + (zt - zb) * j / (k_ + 1)
+                for off in (-b / 2 + lat, b / 2 - lat):
+                    a_ = (x0 + nx * off - (ux * ext if out0 else 0), y0 + ny * off - (uy * ext if out0 else 0), z)
+                    b_ = (x1 + nx * off + (ux * ext if out1 else 0), y1 + ny * off + (uy * ext if out1 else 0), z)
+                    n += _poly(mm, [a_, b_], web.d)
         st = R.parse_bar(sp.get("stir"))
         if st:
             zone, s_end = R.end_stirrups(sp)

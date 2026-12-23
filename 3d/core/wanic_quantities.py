@@ -587,6 +587,9 @@ def compute(data, gate: bool = False) -> dict:
             sp = S.parse_bar(bm.get("bot", ""))
             if sp and sp[0]:
                 bars([(sp[1], sp[0] * L)])
+            sp = S.parse_bar(bm.get("web", ""))             # เหล็กข้างรับแรงบิด
+            if sp and sp[0]:
+                bars([(sp[1], sp[0] * L)])
             tp = S.parse_bar(bm.get("stir", ""))
             if tp and tp[2]:
                 from core import wanic_rc as RC_            # the calc book's count: closer over 2h at the ends

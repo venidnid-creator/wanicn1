@@ -3974,15 +3974,18 @@ def s_schedules(sh, E):
     sh.text((x0, y), "ตารางคาน", 3.6, "left", "text", True)
     rows = []
     beams = sorted(k for k in used if lib.get(k, {}).get("kind") == "beam")
+    webs = any(lib[m].get("web") for m in beams)          # เหล็กข้างรับแรงบิด (a beam under a cantilever slab)
     for m in beams:
         sp = lib[m]
         rows.append((m, f"{float(sp['b']):.2f}×{float(sp['h']):.2f}",
-                     sp.get("top", ""), sp.get("bot", ""), sp.get("stir", "")))
+                     sp.get("top", ""), sp.get("bot", ""), sp.get("stir", ""))
+                    + ((sp.get("web") or "-",) if webs else ()))
     y2 = table(sh, x0, y - 3, [("เบอร์", 18, "center"), ("ขนาด (ม.)", 28,
                                                          "center"),
                                ("เหล็กบน", 30, "center"), ("เหล็กล่าง", 30,
                                                            "center"),
-                               ("เหล็กปลอก", 30, "center")], rows)
+                               ("เหล็กปลอก", 30, "center")]
+               + ([("เหล็กข้าง (บิด)", 26, "center")] if webs else []), rows)
     sx = x0 + 145
     for m in beams:
         sp = lib[m]
@@ -5809,13 +5812,13 @@ def s_rebar_details(sh, E):
     seen, kinds = set(), []
     for m in beams:
         sp_ = lib[m]
-        key = (sp_.get("b"), sp_.get("h"), sp_.get("top"), sp_.get("bot"), sp_.get("stir"))
+        key = (sp_.get("b"), sp_.get("h"), sp_.get("top"), sp_.get("bot"), sp_.get("stir"), sp_.get("web"))
         if key in seen:
             continue
         seen.add(key)
         kinds.append((m, sp_, [mm for mm in beams if (lib[mm].get("b"), lib[mm].get("h"),
                                                      lib[mm].get("top"), lib[mm].get("bot"),
-                                                     lib[mm].get("stir")) == key]))
+                                                     lib[mm].get("stir"), lib[mm].get("web")) == key]))
     yb = y0 + 72
     if len(kinds) > 1:
         sh.text((x0 + 2, y0 + 20), "คานเบอร์อื่น: รายละเอียดการเสริมเหล็กเหมือนรูปขยายนี้ "
@@ -5885,6 +5888,13 @@ def s_rebar_details(sh, E):
                 for j in range(nn):
                     bxx = sx + (cv + 0.012 + (b - 2 * cv - 0.024) * j / max(nn - 1, 1)) * ks
                     sh.circle((bxx, yy), 0.9, "rebar", 0.35)
+            wn, _wb, _wd, _ = _bars(b_.get("web"))            # torsion side bars, half each face
+            for j in range(1, wn // 2 + 1):
+                yy = Y + (cv + 0.012 + (h - 2 * cv - 0.024) * j / (wn // 2 + 1)) * ks
+                for bxx in (sx + (cv + 0.012) * ks, sx + (b - cv - 0.012) * ks):
+                    sh.circle((bxx, yy), 0.9, "rebar", 0.35)
+            if wn:
+                sh.text((sx - 1.5, Y + h * ks / 2), b_.get("web", ""), 1.6, "right")
             sh.text((sx + b * ks / 2, Y + h * ks + 2.5), b_.get("top", ""), 1.8, "center")
             sh.text((sx + b * ks / 2, Y - 3.5), b_.get("bot", ""), 1.8, "center")
             sh.text((sx + b * ks + 1.5, Y + h * ks / 2), st_bar, 1.6, "left")

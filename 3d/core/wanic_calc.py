@@ -2693,19 +2693,28 @@ def beam_torsion(out, tor, spec, res, b_) -> None:
     lhs = math.hypot(Vu / (bw * d), Tu * ph / (1.7 * Aoh * Aoh))
     rhs = ph_ * (Vc / (bw * d) + 2.12 * math.sqrt(fc))
     Al = At_s * ph * fyv / fyl
+    Acp = bw * h
+    Al_min = max(1.33 * math.sqrt(fc) * Acp / fyl - max(At_s, 0.88 * bw / fyv) * ph * fyv / fyl, 0.0)  # ACI 11.6.5.3
+    Al_need = max(Al, Al_min) if Tu > 0 else 0.0
+    web = R.parse_bar(spec.get("web"))
+    Al_prov = (web.n * web.area) if web and web.n else 0.0
+    r_al = (Al_need / Al_prov if Al_prov else 9.9) if Al_need > 1e-6 else 0.0
     r_st = (At_s + Av_2s) / prov if prov else 9.9
-    r = max(r_st, lhs / rhs if rhs else 9.9)
+    r = max(r_st, lhs / rhs if rhs else 9.9, r_al)
     need_s = (st.area / (At_s + Av_2s) / 100) if st and At_s + Av_2s > 0 else 0.0
     m = Member("beam", f"{tor['mark']} รับแรงบิดจากพื้นยื่น {tor['slab']} (แนว {tor['axis']} = {tor['line']:.2f} ม.)",
                f"Tu = {tor['Tu']:,.0f} กก.-ม. · Vu = {Vu:,.0f} กก. · ต้องการ At/s + Av/2s = {(At_s + Av_2s) * 100:.3f} "
                "ซม.²/ม. ต่อขา",
                f"ปลอกปิด {spec.get('stir', '')} = {prov * 100:.3f} ซม.²/ม. ต่อขา · หน้าตัด {lhs:,.1f} ≤ {rhs:,.1f} กก./ซม.²",
                r, f"ACI 318-99 ข้อ 11.6 (θ = 45°, Ao = 0.85Aoh = {Ao:,.0f} ซม.², ph = {ph:.0f} ซม.) · ปลอกต้องปิดรอบ "
-                  "งอขอ 135° · เหล็กยืนรับแรงบิดเพิ่ม Al = At/s·ph·fyv/fyl = "
-                  f"{Al:.2f} ซม.² กระจายรอบหน้าตัด (เพิ่มจากเหล็กรับโมเมนต์)"
+                  "งอขอ 135° · เหล็กยืนรับแรงบิด Al = At/s·ph·fyv/fyl = "
+                  f"{Al:.2f} ซม.² (ขั้นต่ำ ข้อ 11.6.5.3 = {Al_min:.2f}) ใช้เหล็กข้าง "
+                  f"{spec.get('web') or '—'} = {Al_prov:.2f} ซม.² (เพิ่มจากเหล็กรับโมเมนต์ · ระยะห่าง ≤ 30 ซม. "
+                  "· ฝังเข้าเสา ld)"
                + (f" · ปลอกต้องถี่ขึ้นเป็น @{need_s * 100:.0f} ซม." if r_st > 1 and need_s else ""))
     m.strength = r
-    m.tor = {"mark": tor["mark"], "need": At_s + Av_2s, "section": lhs / rhs if rhs else 9.9}   # for the autodesign
+    m.tor = {"mark": tor["mark"], "need": At_s + Av_2s, "section": lhs / rhs if rhs else 9.9, "Al": Al_need,
+             "web_ok": r_al <= 1.0}   # for the autodesign
     m.dl = f"บิดจากพื้นยื่น {tor['slab']} (DL)"
     m.ll = f"บิดจากพื้นยื่น {tor['slab']} (LL ข้อ 11)"
     out.append(m)

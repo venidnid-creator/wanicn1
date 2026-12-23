@@ -262,6 +262,82 @@ class CantileverDialog(_TableDialog):
         return [c for c in (row_to_cant(r) for r in self.cells()) if c]
 
 
+#: พื้นยื่น ค.ส.ล. table (B.cant_slabs)
+CSLAB_HEADS = ["ชั้นคาน (1=คอดิน)", "เริ่ม x (ม.)", "เริ่ม y (ม.)", "กว้างตามคาน (ม.)", "ทิศที่ยื่น", "ยื่น L (ม.)",
+               "ชื่อ (ว่าง=กันสาด ค.ส.ล.)", "เบอร์พื้น (ว่าง=SC1)"]
+
+
+def cslab_to_row(c) -> list:
+    return [str(int(c.get("level", 1)) + 1), f"{float(c['x']):g}", f"{float(c['y']):g}", f"{float(c['w']):g}",
+            B.CANT_DIR_TH.get(c.get("dir", "+y"), "บน (+y)"), f"{float(c['L']):g}", c.get("name", "") or "",
+            c.get("mark", "") or ""]
+
+
+def row_to_cslab(cells) -> dict | None:
+    """A table row → one :func:`wanic_building.cant_slabs` entry (None when its width or reach is not > 0)."""
+    L, w = _f(cells[5]), _f(cells[3])
+    if L <= 0 or w <= 0:
+        return None
+    d = next((k for k, v in B.CANT_DIR_TH.items() if v == cells[4] or k == cells[4].strip()), "+y")
+    out = {"level": max(int(_f(cells[0], 2)) - 1, 0), "x": _f(cells[1]), "y": _f(cells[2]), "w": w, "dir": d, "L": L}
+    if cells[6].strip():
+        out["name"] = cells[6].strip()
+    if cells[7].strip():
+        out["mark"] = cells[7].strip()
+    return out
+
+
+def cslab_from_line(lvl, axis, c, lo, hi, side, L=1.0) -> dict:
+    """A cantilever slab along a whole beam line: ``side`` +1 out toward +y / +x of the line, −1 the other way."""
+    if axis == "x":                                     # the beam runs along x at y = c: the slab sticks out in y
+        return {"level": lvl, "x": lo, "y": c, "w": round(hi - lo, 3), "dir": "+y" if side > 0 else "-y", "L": L}
+    return {"level": lvl, "x": c, "y": lo, "w": round(hi - lo, 3), "dir": "+x" if side > 0 else "-x", "L": L}
+
+
+class CantSlabDialog(_TableDialog):
+    """พื้นยื่น ค.ส.ล. / กันสาด ค.ส.ล. (data["cant_slabs"]): pick a beam line, the side and the reach."""
+    heads = CSLAB_HEADS
+
+    def __init__(self, parent, data):
+        super().__init__(parent)
+        self.setWindowTitle("พื้นยื่น ค.ส.ล. / กันสาด ค.ส.ล.")
+        self.setMinimumSize(1000, 460)
+        lay = QVBoxLayout(self)
+        info = QLabel("พื้นยื่นจากคาน ปลายลอย (กันสาด ระเบียงยื่น) — เลือกแนวคาน ด้านที่ยื่น และระยะยื่น · "
+                      "ปรับจุดเริ่มและความกว้างในตารางได้ · คำนวณ Mu = wuL²/2 (เหล็กบน), แรงเฉือน, ความหนา ≥ L/10 "
+                      "(ACI 9.5) · ไม่มีพื้นด้านหลัง → คานรับแรงบิด (ACI 11.6) · นับใน 3D แบบ และ BOQ")
+        info.setWordWrap(True)
+        info.setStyleSheet("background:#EEF6FF;color:#1F2937;padding:8px;border-radius:6px")
+        lay.addWidget(info)
+        pick = QHBoxLayout()
+        pick.addWidget(QLabel("แนวคาน:"))
+        self.lines = QComboBox()
+        self.lines_data = [ln for ln in beam_lines(data) if ln[1] >= 1]     # a ground beam holds no canopy slab
+        for ln in self.lines_data:
+            self.lines.addItem(ln[0])
+        pick.addWidget(self.lines, 1)
+        pick.addWidget(QLabel("ยื่นไปทาง:"))
+        self.side = QComboBox()
+        self.side.addItem("+ (บน / ขวา)", 1)
+        self.side.addItem("− (ล่าง / ซ้าย)", -1)
+        pick.addWidget(self.side)
+        add = QPushButton("เพิ่มพื้นยื่น 1.00 ม.")
+        add.clicked.connect(self.add_from_pick)
+        pick.addWidget(add)
+        lay.addLayout(pick)
+        lay.addWidget(self._table([cslab_to_row(c) for c in B.cant_slabs(data)]))
+        self._buttons(lay)
+
+    def add_from_pick(self):
+        if not self.lines_data:
+            return
+        _lab, lvl, axis, c, lo, hi = self.lines_data[self.lines.currentIndex()]
+        self.add_row(cslab_to_row(cslab_from_line(lvl, axis, c, lo, hi, self.side.currentData())))
+
+    def cant_slabs(self) -> list:
+        return [c for c in (row_to_cslab(r) for r in self.cells()) if c]
+
+
 class CheckloadDialog(QDialog):
     def __init__(self, parent, ck: dict):
         super().__init__(parent)
