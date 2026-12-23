@@ -192,3 +192,19 @@ def test_the_survey_panel_traces_the_sketch():
     assert [p[0] for p in pegs] == ["A", "B", "C", "D"] and abs(pegs[1][1] - 20.0) < 1e-3
     assert "0 ไร่ 1 งาน 0.0 ตารางวา" in sp.ld_out.toPlainText()
     assert len(sp.landdoc_make()) == 3
+
+
+def test_a_lifting_support_takes_the_simple_span_reaction_and_the_ratios_say_what_governs():
+    """Review 23 Dec ข.4: −146 / −934 kg were taken off the corner columns → the simple-span reaction; ข.5: the
+    brace 41 %, the J-bolt 50 % — the percentage now says which check governs; ข.8: the stand-in Ss/S1."""
+    from core import wanic_calc as C
+    sp = [C.Span(4.9, 1000.0), C.Span(2.0, 100.0)]
+    cont = C.solve_beam(sp).reactions
+    simp = C.simple_reactions(sp)
+    assert cont[-1] < 0 < simp[-1] and abs(sum(simp) - (4900 + 200)) < 1e-6
+    m = C.Member("roof", "ค้ำยัน", "แรงอัด C = 185 กก.", "Pa = 5,377 กก.", 0.41, qty=185.0, qty_unit="กก.",
+                 strength=185 / 5377)
+    t = m.plain_text()
+    assert "รับได้ ≈ 5,377 กก." in t and "คุมด้วยเกณฑ์อื่น" in t
+    from core import wanic_lateral as LT
+    assert "ss_assumed" in LT.params_of({})

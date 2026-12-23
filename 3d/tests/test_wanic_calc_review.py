@@ -107,7 +107,11 @@ def test_the_building_weighs_what_reaches_the_footings():
                for c in E["columns"] + E["stumps"])
     hand = slab + beams + walls + roof + cols
     prog = sum(P for _k, P in res["columns"])
-    assert abs(prog - hand) / hand < 0.03, (prog, hand)
+    # review 23 Dec: a support the continuous beam lifts off takes the simple-span reaction (the envelope,
+    # more than the weight by design); without that the sum is the weight
+    env = sum(Rs - Rc for _b, _j, Rc, Rs in res["uplift_env"])
+    assert res["uplift_env"] and env > 0
+    assert abs(prog - env - hand) / hand < 0.03, (prog, env, hand)
     for r in res["beams"].values():                     # each beam: the loads on it = its reactions
         assert abs(sum(C._span_loads(sp)[0] for sp in r.spans) - sum(r.reactions)) < 1.0
 

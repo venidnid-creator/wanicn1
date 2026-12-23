@@ -613,10 +613,10 @@ def basis_page(bk: Book, b_: dict):
     for name, fy in (("SR24 (RB เหล็กกลม)", float(b_.get("fy_rb", 2400.0))), ("SD30 (DB)", 3000.0),
                      ("SD40 (DB)", 4000.0)):
         fs = C.wsd_fs(fy, "RB" if name.startswith("SR24") else "DB")
-        _n, k, j, Rr = C.wsd_kjr(fc, fs, b_.get("qc", True))
+        n_k, k, j, Rr = C.wsd_kjr(fc, fs, b_.get("qc", True))       # n as k, j, R use it (review 23 Dec)
         used = name.startswith("SR24") or abs(fy - float(b_.get("fy_db", 4000.0))) < 1
         rows.append((f"เหล็กเสริม {name}" + (" ✓ ใช้" if used else ""),
-                     f"fy {fy:,.0f} · fs {fs:,.0f} ksc · n {n:.0f} · k {k:.2f} · j {j:.2f} · R {Rr:.2f} ksc"))
+                     f"fy {fy:,.0f} · fs {fs:,.0f} ksc · n {n_k:.2f} · k {k:.2f} · j {j:.2f} · R {Rr:.2f} ksc"))
     rows += [("หน่วยแรงเฉือนคอนกรีต (ไม่มีเหล็กลูกตั้ง)", f"{0.29 * math.sqrt(fc):.2f} ksc"),
              ("หน่วยแรงเฉือนคอนกรีต (มีเหล็กลูกตั้ง)", f"{1.32 * math.sqrt(fc):.2f} ksc"),
              ("แผ่นพื้น ฐานราก (เฉือนทะลุ)", f"{0.53 * math.sqrt(fc):.2f} ksc"),
@@ -720,6 +720,9 @@ def loads_page(bk: Book, b_: dict, data=None):
     used = [("ค่าที่ใช้ในงานนี้ ✓", ""),
             ("คอนกรีตเสริมเหล็ก", (f"{b_['concrete']:,.0f} กก./ลบ.ม.", BLUE)),
             ("วัสดุมุงหลังคา", (f"{tile:g} กก./ตร.ม." if tile else "-", BLUE)),
+            ("น้ำหนักหลังคาที่ใช้ลงคาน (ต่อพื้นที่ผัง)",
+             (f"{b_['roof_q_used']:,.0f} กก./ตร.ม. = (มุง + น้ำหนักจร × cosθ) ÷ cosθ · โครงหลังคาคิดแยกตามชิ้น" if b_.get("roof_q_used")
+              else "-", BLUE)),
             ("แผงโซลาร์เซลล์บนหลังคา", (f"{solar:g} กก./ตร.ม." if solar else "ไม่มี", BLUE)),
             ("วัสดุปูพื้น + ฝ้า", (f"{b_['finish']:g} กก./ตร.ม.", BLUE)),
             ("ผนัง", (f"{b_['wall_kg_m2']:g} กก./ตร.ม. × ความสูงผนัง", BLUE)),
@@ -1034,8 +1037,8 @@ def _span_rows(res, i, b_, fc):
     zl = next((xs[j] - x0 for j in range(1, len(M)) if M[j - 1] < -1.0 <= M[j] + 1.0 and M[j] >= 0), 0.0)
     zr = next((xs[-1] - xs[j] for j in range(len(M) - 1, 0, -1) if M[j] < -1.0 and M[j - 1] >= 0), 0.0)
     RL, RR = V[0], -V[-1]
-    Rd_l = max(RL - sp.w * d, 0.0)
-    Rd_r = max(RR - sp.w * d, 0.0)
+    Rd_l = max(abs(RL) - sp.w * d, 0.0)                  # a lifting end (negative) designs on its size too
+    Rd_r = max(abs(RR) - sp.w * d, 0.0)
     Rd_m = abs(V[len(V) // 2])
     vc = (0.53 * 0.85 if sdm else 0.29) * math.sqrt(fc) * bw * 100 * d * 100
     vs = 0.0
@@ -1064,7 +1067,7 @@ def _span_rows(res, i, b_, fc):
             ("Asb (used)", "cm²", f2(asb_used), f2(asb_used), f2(asb_used)),
             ("ระยะ M0", "m.", f2(zl), "", f2(zr)),
             ("Shear", "", "L", "M", "R"),
-            ("R", "kg", f2(RL), "", f2(RR)),
+            ("R", "kg", (f2(abs(RL)) + (" ยก" if RL < 0 else "")), "", (f2(abs(RR)) + (" ยก" if RR < 0 else ""))),
             ("Rd", "kg", f2(Rd_l), f2(Rd_m), f2(Rd_r)),
             ("Vc", "kg", f2(vc), f2(vc), f2(vc)),
             ("Rd−Vc", "kg", f2(max(Rd_l - vc, 0)), f2(max(Rd_m - vc, 0)), f2(max(Rd_r - vc, 0))),
@@ -1407,6 +1410,9 @@ def list_page(bk: Book, title: str, tag: str, members):
     # DL / LL (owner 17 Dec «Dl. และ ll … ตามมาตรฐาน และ กฎหมาย กฎกระทรวง»): every member's unfactored loads
     rows = [("ชิ้นส่วน", "DL น้ำหนักคงที่", "LL น้ำหนักจร", "แรงที่กระทำ", "แรงที่รับได้", "อัตราส่วน", "อธิบายง่าย")]
     for m in members:
+        if m.name.startswith("พื้นที่หลังคา"):                 # a quantity, not a strength check
+            rows.append((m.name, "", "", m.demand, m.capacity, "-", ("ข้อมูลประกอบ", BLUE)))
+            continue
         rows.append((m.name, _short(getattr(m, "dl", "")), _short(getattr(m, "ll", "")), m.demand, m.capacity,
                      f"{m.ratio:.2f}",
                      (f"ใช้กำลังไป {m.ratio * 100:,.0f} % · ผ่าน", GREEN) if m.ok

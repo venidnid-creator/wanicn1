@@ -3638,6 +3638,7 @@ def s_beams(sh, E, lvl):
     zs = Counter(round(float(b.get("z", 0.0)), 2) for b in beams)
     z0 = zs.most_common(1)[0][0] if zs else lvl * E["H"]
     labels = []                                                  # the beams' names (sheet boxes)
+    inner_ = []                                                  # the beams' strips (sheet boxes)
     for bm in beams:
         b = float(lib.get(bm["mark"], {}).get("b", 0.2))
         (x0, y0), (x1, y1) = bm["p0"], bm["p1"]
@@ -3653,6 +3654,11 @@ def s_beams(sh, E, lvl):
         m = v((x0 + x1) / 2 + nx * off, (y0 + y1) / 2 + ny * off)
         m = (m[0] - 1.0, m[1]) if vert else (m[0], m[1] + 0.8)
         sh.text(m, lab, 2.5, "center", "struct", False, 90 if vert else 0)
+        pa_, pb_ = v(x0, y0), v(x1, y1)                          # the beam itself, when it runs inside a panel
+        hb_ = v.len(b) / 2 if hasattr(v, "len") else 1.0
+        if vert or abs(y1 - y0) < 1e-6:
+            inner_.append((min(pa_[0], pb_[0]) - hb_, min(pa_[1], pb_[1]) - hb_,
+                           max(pa_[0], pb_[0]) + hb_, max(pa_[1], pb_[1]) + hb_))
         hw_ = 0.33 * 2.5 * len(lab) + 0.6                       # the name's box, for the slab tags below
         labels.append((m[0] - 2.9, m[1] - hw_, m[0] + 0.6, m[1] + hw_) if vert else
                       (m[0] - hw_, m[1] - 0.6, m[0] + hw_, m[1] + 2.9))
@@ -3739,7 +3745,9 @@ def s_beams(sh, E, lvl):
             def _hits(bx, pad=0.0):
                 return any(bx[0] - pad < q[2] and q[0] < bx[2] + pad and bx[1] - pad < q[3] and q[1] < bx[3] + pad
                            for q in labels)
-            if not any(hx0 - 0.5 < cx < hx1 + 0.5 and hy0 - 0.5 < cy < hy1 + 0.5 for hx0, hy0, hx1, hy1 in holes):
+            def _in_hole(x_, y_):
+                return any(hx0 - 0.5 < x_ < hx1 + 0.5 and hy0 - 0.5 < y_ < hy1 + 0.5 for hx0, hy0, hx1, hy1 in holes)
+            if True:
                 # the tag where its circle is clear of every beam's name — the middle first, then along the
                 # long side (review 23 Dec: «S2» on «GB1» in the 1.50 m porch, and a fixed shift put it on the
                 # end beam's name in a 2 m bathroom)
@@ -3750,10 +3758,14 @@ def s_beams(sh, E, lvl):
                           for o_ in (0.0, 0.5, -0.5)]               # then across (a beam through the panel)
                 def _over(bx):
                     return sum(max(0.0, min(bx[2], q[2]) - max(bx[0], q[0])) *
-                               max(0.0, min(bx[3], q[3]) - max(bx[1], q[1])) for q in labels)
+                               max(0.0, min(bx[3], q[3]) - max(bx[1], q[1])) for q in labels + inner_)
                 best = None
                 for off_, ac_ in tries:
                     tx_, ty_ = (cx + off_, cy + ac_) if w_ >= d_ else (cx + ac_, cy + off_)
+                    if _in_hole(tx_, ty_) and (off_ or ac_):
+                        continue
+                    if not (rm["x"] + 0.45 < tx_ < rm["x"] + w_ - 0.45 and rm["y"] + 0.45 < ty_ < rm["y"] + d_ - 0.45):
+                        continue
                     q_ = v(tx_, ty_)
                     sc_ = _over((q_[0] - 4.4, q_[1] - 4.4, q_[0] + 4.4, q_[1] + 4.4))
                     if best is None or sc_ < best[0] - 1e-9:

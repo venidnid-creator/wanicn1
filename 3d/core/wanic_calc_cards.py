@@ -445,7 +445,7 @@ def slab_rows(res_all, data, critical=False) -> list:
         use = min(need_m / prov, 9.99) if prov else 9.99
         live_cap = max((wu / use - D_ * dead) / L_, 0.0) if use > 0 else 0.0
         out.append({"mark": sl["mark"], "name": rm.get("name", ""), "floor": int(sl.get("floor", 0)), "S": S, "L": Lg, "m": m, "t": t, "d": d,
-                    "bar": bar, "wu": wu, "dead": dead, "ll": ll_rm, "fin": b_["finish"], "kind": kind,
+                    "bar": bar, "wu": wu, "sdm": b_.get("method") == "SDM", "dead": dead, "ll": ll_rm, "fin": b_["finish"], "kind": kind,
                     "M": {"s+": Ms_p, "s-": Ms_n, "l+": Ml_p, "l-": Ml_n}, "As": need, "s": sp_, "ok": ok,
                     "disc": disc, "use": use, "live_cap": live_cap})
     if critical:
@@ -490,7 +490,8 @@ def slab_pages(bk, res_all, data, critical=False, floors=None):
                     ("Short Span (S)", "m.", f"{r['S']:.2f}"), ("Long Span (L)", "m.", f"{r['L']:.2f}"),
                     ("m = S/L", "", f"{r['m']:.2f}"), ("หนา (t)", "cm.", (f"{r['t'] * 100:.0f}", BLUE)),
                     ("d", "cm.", f"{r['d'] * 100:.1f}"), ("ขนาดเหล็ก", "", (bn, BLUE)),
-                    ("น้ำหนักรวม wu", "kg/m²", f"{r['wu']:,.2f}"),
+                    (("น้ำหนักรวม wu (คูณค่าน้ำหนัก)" if r.get("sdm") else "น้ำหนักรวม w (น้ำหนักใช้งาน WSD)"),
+                     "kg/m²", f"{r['wu']:,.2f}"),
                     ("Ms+", "kg-m", f"{r['M']['s+']:,.2f}"), ("Ms−", "kg-m", f"{r['M']['s-']:,.2f}"),
                     ("Ml+", "kg-m", f"{r['M']['l+']:,.2f}"), ("Ml−", "kg-m", f"{r['M']['l-']:,.2f}"),
                     ("@ เหล็กล่างสั้น", "m.", fmt(r["s"]["s+"])), ("@ เหล็กบนสั้น", "m.", fmt(r["s"]["s-"])),
@@ -512,7 +513,7 @@ def slab_pages(bk, res_all, data, critical=False, floors=None):
 # ---- the roof ------------------------------------------------------------------------
 
 def roof_page(bk, res_all):
-    from core.wanic_calc_book import GREEN, RED
+    from core.wanic_calc_book import BLUE, GREEN, RED
     ms = [m for m in res_all["members"] if m.group == "roof"]
     if not ms:
         return
@@ -527,8 +528,11 @@ def roof_page(bk, res_all):
             bk.page("โครงหลังคา", "Roof-2")
             y = 36
         bk.text(14, y, 250, 7, m.name, 6.4, bold=True)
-        bk.text(330, y, 60, 7, ("OK" if m.ok else "NG") + f"  ({m.ratio:.2f})", 6.4, GREEN if m.ok else RED,
-                bold=True)
+        if m.name.startswith("พื้นที่หลังคา"):                 # a quantity, not a strength check (review 23 Dec)
+            bk.text(330, y, 60, 7, "ข้อมูลประกอบ", 6.4, BLUE, bold=True)
+        else:
+            bk.text(330, y, 60, 7, ("OK" if m.ok else "NG") + f"  ({m.ratio:.2f})", 6.4, GREEN if m.ok else RED,
+                    bold=True)
         yy = y + 7
         for k_, ln in enumerate(body):
             bk.text(24 + (3 if k_ and not ln.startswith(("แรงที่เกิด", "กำลังที่รับได้")) else 0), yy, 368, 6, ln, 5.6)
