@@ -270,3 +270,12 @@ def test_no_two_tabs_share_a_widget_name():
         for n in ast.walk(tree):
             if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store) and getattr(n.value, "id", "") == "self":
                 assert owner.setdefault(n.attr, name) == name, (n.attr, owner[n.attr], name)
+
+
+def test_the_state_land_standard_kmr_102_2551():
+    """ΔX −204.5, ΔY −837.9, ΔZ −294.8 from WGS84 to Indian 1975: the default to within its rounding."""
+    a = S.to_xyz(13.75, 100.5, 0, S.WGS84)
+    b = S.to_xyz(*S.wgs84_to_indian75(13.75, 100.5, 0, "KMR102"), S.EVEREST_1830)
+    assert all(abs(y - x - d) < 1e-3 for x, y, d in zip(a, b, (-204.5, -837.9, -294.8)))
+    c = S.to_xyz(*S.wgs84_to_indian75(13.75, 100.5, 0), S.EVEREST_1830)
+    assert 0.02 < math.dist(b, c) < 0.04

@@ -63,13 +63,17 @@ INDIAN54_TO_WGS84 = (217.0, 823.0, 299.0)
 #: Indian 1975 to WGS84: code -> (name, accuracy m or None, tx, ty, tz, rx, ry, rz, ds). The Royal Thai Survey
 #: Department's shift is the default, the one the road and land-check programs use too. "RTSD0" is the same
 #: rounded to the metre, as the lecture «RTSD Indian1975» (ผศ.พ.ท.ดร.สรวิศ สุภเวชย์, ม.เกษตรศาสตร์) gives it for the
-#: land maps of state land (+towgs84=204,838,295): 0.5 m away. EPSG:1304 is the U.S. set (TR8350.2), 1-3 m away.
+#: land maps of state land (+towgs84=204,838,295): 0.5 m away. "KMR102" is the standard for state-land maps
+#: (กมร. 102-2551, from the Survey Department's announcement of 10 Jan 2551; it prints WGS84 to Indian 1975, so with
+#: minus signs): 0.1 m rounding of the default, 3 cm away. EPSG:1304 is the U.S. set (TR8350.2), 1-3 m away.
 #: EPSG:1812 (7 parameters) is NOT offered: as the EPSG dataset defines it (position vector) it lands about 180 m
 #: from every one of these in Thailand, whatever its stated ±3 m.
 INDIAN75_TO_WGS84 = {
     "RTSD": ("กรมแผนที่ทหาร (204.4798, 837.8940, 294.7765)", None, 204.4798, 837.8940, 294.7765,
              0.0, 0.0, 0.0, 0.0),
-    "RTSD0": ("กรมแผนที่ทหาร ปัดเต็มเมตร (204, 838, 295) — ระวางแผนที่ที่ดินของรัฐ", None, 204.0, 838.0, 295.0,
+    "KMR102": ("มาตรฐาน กมร. 102-2551 (204.5, 837.9, 294.8) RMS 0.09 ม. — ที่ดินของรัฐ", None, 204.5, 837.9, 294.8,
+               0.0, 0.0, 0.0, 0.0),
+    "RTSD0": ("กรมแผนที่ทหาร ปัดเต็มเมตร (204, 838, 295) — ตามเอกสารบรรยาย", None, 204.0, 838.0, 295.0,
               0.0, 0.0, 0.0, 0.0),
     1304: ("EPSG:1304 (210, 814, 289) — ชุดของสหรัฐฯ ±5 ม.", 5.0, 210.0, 814.0, 289.0, 0.0, 0.0, 0.0, 0.0),
 }
