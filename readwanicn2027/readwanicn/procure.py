@@ -979,6 +979,15 @@ HANDOVER = ("handover", "ป้าย ครุภัณฑ์ และส่�
 
 # งานทาง สะพาน ท่อเหลี่ยม และชลประทาน: ลำดับก่อน–หลัง (คำที่เจาะจงกว่าอยู่ก่อน — ตัวแรกที่ตรงชนะ)
 ROAD_PHASES = (
+    # weep holes are cast in the wall they drain: with the wall's concrete, not before it
+    ("r_weep", "รูระบายน้ำในผนัง (พร้อมงานคอนกรีตผนัง)", (0.15, 0.60), ("รูระบายน้ำ", "weephole", "weep")),
+    # prime/tack coat goes on the finished base: «ไพรม์โค้ต (พื้นทางหินคลุก)» is not base course
+    ("r_prime", "งานไพรม์โค้ตและแทคโค้ต", (0.60, 0.85), ("ไพรม์", "แทค", "prime", "tack")),
+    # geotextile lies under the gabions and rock: with the earthwork
+    ("r_geo", "แผ่นใยสังเคราะห์ (รองใต้กล่องลวดตาข่าย/หิน)", (0.05, 0.40),
+     ("ใยสังเคราะห์", "geotextile", "geo-textile")),
+    # kerbs are cast on the base, before the asphalt («คันหิน … สำหรับถนนลาดยาง»)
+    ("r_kerb", "งานคันหิน", (0.45, 0.75), ("คันหิน", "kerb", "curb")),
     ("r_prep", "งานเตรียมการ", (0.0, 0.08),
      ("ถางป่า", "ขุดตอ", "รื้อถอน", "รื้อย้าย", "เตรียมพื้นที่", "วางผัง", "สำรวจ", "clearing", "grubbing")),
     ("r_pile", "งานเสาเข็ม", (0.05, 0.25),
@@ -1010,8 +1019,9 @@ ROAD_TYPES = ("road", "irrigation")
 
 
 def _words(s: str) -> str:
-    # «ก่อสร้าง» is not masonry; «ป้ายโครงการ» is a site sign put up first
-    return _norm(s).replace("ก่อสร้าง", "").replace("ป้ายโครงการ", "เตรียมพื้นที่")
+    # «ก่อสร้าง» is not masonry; «ป้ายโครงการ» / «ป้ายประชาสัมพันธ์โครงการ» is a site sign put up first
+    return (_norm(s).replace("ก่อสร้าง", "").replace("ป้ายประชาสัมพันธ์โครงการ", "เตรียมพื้นที่")
+            .replace("ป้ายโครงการ", "เตรียมพื้นที่"))
 
 
 def _match(s: str, phase) -> bool:

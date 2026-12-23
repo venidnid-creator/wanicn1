@@ -389,7 +389,7 @@ def test_plan_has_work_in_every_month_in_road_order():
     first = {it.code: next(m for m, v in enumerate(it.plan) if v > 0) for it in p.leaves}
     assert first["1.1"] == 0 and first["1.2"] <= first["1.3"] <= first["1.4"] <= first["1.5"] <= first["1.6"]
     assert first["2.1"] <= first["2.2"] <= first["2.3"] <= first["2.4"]
-    assert next(i for i in p.leaves if i.code == "3").plan[-1] == 100.0
+    assert next(i for i in p.leaves if i.code == "3").plan[0] >= 50      # ป้ายประชาสัมพันธ์โครงการ: put up first
     assert all(abs(v - 12.5) < 0.01 for v in next(i for i in p.leaves if i.code == "4").plan)
     k = next(c for w, c, _a, _n in plan.checks if "1 ใน 2" in w)
     assert plan.acc_plan[k] >= 25
