@@ -1256,6 +1256,11 @@ def steel_guess(it: Item) -> bool:
     return any(w in s for w in STEEL_WORDS) or bool(REBAR_RE.search(it.name))
 
 
+def wrong_steel_unit(it: Item) -> bool:
+    """A rebar line (RB/DB) whose unit is a volume or area: the bill's unit is most likely a typo for กก."""
+    return bool(REBAR_RE.search(it.name)) and _norm(it.unit) in ("ลบ.ม.", "ลบ.ม", "ตร.ม.", "ตร.ม", "m3", "m2")
+
+
 def kg_per_unit(it: Item):
     """Kilograms in one unit of the line, or None when the name does not say."""
     if it.kg_per_unit:
@@ -1277,6 +1282,10 @@ def kg_per_unit(it: Item):
         if u in ("ท่อน", "เส้น"):
             lm = LENGTH_RE.search(name)
             return per_m * (float(lm.group(1)) if lm else DEFAULT_BAR_LENGTH)
+    m = REBAR_RE.search(name)
+    if m and u in ("ม.", "ม", "เมตร", "m"):    # เหล็กเส้นคิดเป็นเมตร (เหล็กเดือย/รอยต่อ): π/4·d²·7850 = 0.00617 d² กก./ม.
+        d = float(m.group(1)) / 1000.0
+        return math.pi * d * d / 4.0 * STEEL_DENSITY
     if u in ("ตร.ม.", "ตร.ม", "ตารางเมตร", "m2") and ("mesh" in name.lower() or "mash" in name.lower()
                                                      or "ตะแกรง" in name):
         m = MESH_RE.search(name)

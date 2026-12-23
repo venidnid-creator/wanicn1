@@ -550,3 +550,11 @@ def test_a_heading_adds_only_its_own_numbers():
     p = P.Project(items=items, factor=1.0, mid_price=600, offer=600)
     res = P.compute_651(p)
     assert P.subtotals(res.rows, "cost") == {0: 600, 1: 100, 2: 100}
+
+
+def test_rebar_by_the_metre_and_a_wrong_unit():
+    joint = P.Item(name="รอยต่อเผื่อหด (Contraction Joint - RB 15 มม.)", unit="เมตร", qty=440)
+    assert abs(P.kg_per_unit(joint) - 1.387) < 0.001                     # 0.00617 × 15²
+    typo = P.Item(name="- เหล็กกลม RB 9 มม. (SR 24)", unit="ลบ.ม.", qty=4.39)
+    assert P.kg_per_unit(typo) is None and P.wrong_steel_unit(typo)
+    assert not P.wrong_steel_unit(P.Item(name="เหล็กกลม RB 9 มม.", unit="กก.", qty=1))

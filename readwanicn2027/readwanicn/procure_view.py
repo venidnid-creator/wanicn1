@@ -804,7 +804,13 @@ class ProcureDialog(QDialog):
                  f"ในประเทศ <b>{w.steel_pct:.2f} %</b> (≥ 90) {ok(w.steel_ok)}")
             if w.missing_weight:
                 s += (f" · <b style='color:#c00000'>ชื่อเหล็ก {len(w.missing_weight)} รายการคำนวณน้ำหนักไม่ได้ — จัดเป็นวัสดุ"
-                      " (กรอก กก./หน่วย ถ้าเป็นเหล็ก)</b>")
+                      " (กรอก กก./หน่วย ถ้าเป็นเหล็ก): "
+                      + ", ".join(it.code or it.no for it in w.missing_weight[:8])
+                      + (" …" if len(w.missing_weight) > 8 else "") + "</b>")
+                bad = [it for it in w.missing_weight if P.wrong_steel_unit(it)]
+                if bad:
+                    s += ("<br><b style='color:#c00000'>หน่วยน่าจะผิด (เหล็กเส้นแต่หน่วยเป็นปริมาตร/พื้นที่): "
+                          + ", ".join(f"{it.code or it.no} {it.unit}" for it in bad) + "</b>")
             if w.exempt:
                 s += f"<br>{w.exempt}"
             self.info78.setText(s)
