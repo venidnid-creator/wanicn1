@@ -52,9 +52,10 @@ def test_the_renewal_code(tmp_path):
     assert L._clean(code) != rw                            # not ReadWanicn2027's code
 
 
-def test_an_older_installation_counts_from_its_first_day(tmp_path):
+def test_an_older_installation_counts_from_its_first_day(tmp_path, monkeypatch):
     """An update of an installation older than the licence (no record) counts
     the year from the day its folders were made, not from the update."""
+    monkeypatch.setattr(L, "TRIAL_MONTHS", 1200)   # the year count itself (unrenewed = 1 month since 17 Dec)
     old = tmp_path / "WANICNSURVEY-install"
     old.mkdir()
     made = L._born(old)
