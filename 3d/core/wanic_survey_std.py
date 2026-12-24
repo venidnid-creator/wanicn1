@@ -189,9 +189,10 @@ def html() -> str:
     for title, items, page in DOL_RULES:
         out.append(f"<p><b>{title}</b> ({page})</p><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
     from core.wanic_landsurvey import RULES
-    out.append(f"<h4>ระเบียบกรมที่ดินที่ใช้ในแท็บ «รังวัดที่ดิน»</h4><p><i>อ่านจากเว็บกรมที่ดิน <a href='{DOL_LAW_URL}'>{DOL_LAW_URL}</a> "
+    from core.wanic_satpeg import RULES as PEG_RULES
+    out.append(f"<h4>ระเบียบกรมที่ดินที่ใช้ในแท็บ «รังวัดที่ดิน» และ «หมุดดาวเทียม»</h4><p><i>อ่านจากเว็บกรมที่ดิน <a href='{DOL_LAW_URL}'>{DOL_LAW_URL}</a> "
                "เมื่อ 24 ธ.ค. 2569 — ก่อนใช้งานราชการให้ตรวจว่ามีฉบับแก้ไขใหม่กว่าหรือไม่</i></p>")
-    for title, items, page in RULES:
+    for title, items, page in RULES + PEG_RULES:
         out.append(f"<p><b>{title}</b> ({page})</p><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
     out.append("<h4>งานดาวเทียม ระวาง และแนวเขตที่ดินของรัฐ</h4>")
     for title, items, source in DOL_GNSS:

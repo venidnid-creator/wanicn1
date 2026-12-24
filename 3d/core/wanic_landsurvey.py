@@ -157,6 +157,26 @@ def check_deed(m2: float, deed_m2: float) -> dict:
     return {"diff": m2 - deed_m2, "allow": allow, "passes": abs(m2 - deed_m2) <= allow + 1e-9}
 
 
+def divide(whole_m2: float, parts) -> dict:
+    """2566 ข้อ ๑๓.๓: the parcels of a division, (name, m² as computed), in tenths of a ตารางวา whose sum is the whole's.
+    Where the rounded figures do not add up, a tenth at a time goes to the parcel it moves least; none may leave its
+    computed area by more than the allowance."""
+    if any(a <= 0 for _n, a in parts):
+        raise ValueError("เนื้อที่แปลงแยกต้องมากกว่า 0")
+    calc = [a * 2.5 for _n, a in parts]                                 # tenths of a ตารางวา
+    used, whole = [math.floor(c + .5 + 1e-7) for c in calc], math.floor(whole_m2 * 2.5 + .5 + 1e-7)
+    gap = whole - sum(used)
+    limits = [area_allowance(a) * 2.5 for _n, a in parts]
+    fits = abs(whole - sum(calc)) <= sum(limits)
+    if fits:
+        step = 1 if gap > 0 else -1
+        for _k in range(abs(gap)):
+            i = max(range(len(used)), key=lambda i: (calc[i] - used[i]) * step / limits[i])
+            used[i] += step
+    rows = [(n, a, u * .4, abs(u - c) <= lim + 1e-6) for (n, a), u, c, lim in zip(parts, used, calc, limits)]
+    return {"rows": rows, "whole": whole * .4, "sum": sum(used) * .4, "gap": gap, "passes": fits and all(r[3] for r in rows)}
+
+
 def official_area(m2: float) -> str:
     """ไร่–งาน–ตารางวา to one decimal, five rounded up (2566 ข้อ ๑๓.๑)."""
     w = Decimal(repr(round(m2 / 4, 6))).quantize(Decimal("0.1"), ROUND_HALF_UP)
@@ -205,6 +225,8 @@ RULES = (
      ("เกณฑ์ระยะรอบแปลง e = {๐.๐๐๐๙๕√(D/๔๐) + ๐.๐๐๐๓๕(D/๔๐) + ๐.๐๐๐๕} × ๔๐ ม. (D = ระยะที่วัดได้ เป็นเมตร)",
       "เกณฑ์เนื้อที่ = ๐.๑๐๘๒๕ (D + e)² − A ตารางวา โดย D = ๓.๐๓๙๓๔√A",
       "ข้อ ๑๓ ใช้เนื้อที่ทศนิยม ๑ ตำแหน่งของตารางวา (๕ ปัดขึ้น) · ต่างจากเนื้อที่เดิมไม่เกินเกณฑ์ ให้ถือว่าเนื้อที่เดิมถูกต้อง",
+      "ข้อ ๑๓.๓ ผลรวมเนื้อที่แปลงแยกและแปลงคงเหลือต้องเท่ากับแปลงรวม ปัดทศนิยมได้ตามจำเป็นแต่ต้องไม่เกินเกณฑ์",
+      "ข้อ ๑๕.๖ เขียนระยะเป็นเมตร ทศนิยม ๓ ตำแหน่ง ส่วนระยะรอบแปลงใช้ระยะที่วัดได้โดยตรง ทศนิยม ๒ ตำแหน่ง",
       "ข้อ ๒๕–๒๖ ระยะใหม่ต่างจากระยะเดิมไม่เกินเกณฑ์ ให้ถือระยะเดิม · เกินเกณฑ์ให้รังวัดตรวจสอบใหม่"), "หน้า ๓–๖ และบัญชีท้ายระเบียบ"),
     ("ระเบียบกรมที่ดินว่าด้วยการสร้างและการใช้ระวางแผนที่ พ.ศ. ๒๕๔๗",
      ("๑ : ๔,๐๐๐ แปลงส่วนมาก ๑๖ ไร่ขึ้นไป · ๑ : ๒,๐๐๐ แปลง ๔–๑๖ ไร่ · ๑ : ๑,๐๐๐ แปลง ๑–๔ ไร่ · ๑ : ๕๐๐ แปลง ๑ ไร่ลงมา",

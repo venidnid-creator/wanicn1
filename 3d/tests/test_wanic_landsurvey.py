@@ -92,6 +92,10 @@ def test_the_tab(tmp_path):
     f = tmp_path / "a.pdf"
     p.save_dol(str(f))
     assert f.stat().st_size > 5000
+    p.d_parts.setText("แยก 1 = 200.15; แยก 2 = 150.40; คงเหลือ = 166.78")
+    assert "ผ่านเกณฑ์ทุกข้อ" in p.dol() and "คงเหลือ" in p.dol()
+    p.d_parts.setText("แยก 1 = 200; คงเหลือ = 200")
+    assert "ไม่เท่าแปลงรวม" in p.dol()
     # a peg moved by 9 cm from its old place, a tie longer than its baseline, a side measured wrong
     for c, v in ((5, "1536952.935"), (6, "667263.517"), (7, "150")):
         p.d_ties.item(0, c).setText(v)
@@ -117,3 +121,13 @@ def test_the_larger_scale_sheets():
     for bad in ("4936II9400-17 (1:1000)", "4936II9400-1 (1:4000)"):
         with pytest.raises(ValueError):
             M.from_land_sheet(bad)
+
+
+def test_a_division_adds_up_to_the_whole():
+    r = D.divide(400, [("a", 133.333), ("b", 133.333), ("c", 133.334)])          # 33.3 + 33.3 + 33.3 is a tenth short
+    assert r["gap"] == 1 and r["passes"] and r["sum"] == pytest.approx(400) and sorted(round(x[2], 1) for x in r["rows"]) == [133.2, 133.2, 133.6]
+    r = D.divide(400, [("a", 100.2), ("b", 100.2), ("c", 199.6)])                # 25.1 + 25.1 + 49.9 is a tenth over
+    assert r["gap"] == -1 and r["passes"] and r["sum"] == pytest.approx(400)
+    assert not D.divide(400, [("a", 200), ("b", 190)])["passes"]
+    with pytest.raises(ValueError):
+        D.divide(400, [("a", 0), ("b", 400)])

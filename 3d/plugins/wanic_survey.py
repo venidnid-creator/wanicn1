@@ -19,6 +19,7 @@ from core import wanic_fieldbook as FB
 from core import wanic_adjust as AD
 from core import wanic_landsurvey as LS
 from core import wanic_mapping as MP
+from core import wanic_satpeg as SP
 from core import wanic_setout as SO
 from core import wanic_uav as UA
 from core import wanic_survey as S
@@ -86,7 +87,7 @@ class SurveyPanel(QWidget):
                             ("ปรับแก้ลีสท์สแควร์", self._tab_adjust), ("โครงข่ายพิกัดราบ", self._tab_plane),
                             ("โดรน / ภาพถ่าย", self._tab_uav),
                             ("วัดบนภาพถ่าย", self._tab_photo),
-                            ("เนื้อที่", self._tab_area), ("รังวัดที่ดิน (กรมที่ดิน)", self._tab_dol), ("รายงานแปลงที่ดิน", self._tab_land),
+                            ("เนื้อที่", self._tab_area), ("รังวัดที่ดิน (กรมที่ดิน)", self._tab_dol), ("หมุดดาวเทียม (กรมที่ดิน)", self._tab_peg), ("รายงานแปลงที่ดิน", self._tab_land),
                             ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
             w = QWidget()
@@ -1743,6 +1744,9 @@ class SurveyPanel(QWidget):
         self.d_deed = QLineEdit()
         self.d_deed.setPlaceholderText("ไร่-งาน-ตารางวา เช่น 0-1-29.3")
         g.addRow("เนื้อที่ตามโฉนดเดิม", self.d_deed)
+        self.d_parts = QLineEdit()
+        self.d_parts.setPlaceholderText("ตร.ม. ที่คำนวณได้ เช่น แยก 1 = 200.15; แยก 2 = 150.40; คงเหลือ = 166.78")
+        g.addRow("แบ่งแยก (ข้อ 13.3)", self.d_parts)
         lay[3].addLayout(g)
         self.d_out = QTextBrowser()
         self.d_out.setMinimumHeight(320)
@@ -1755,7 +1759,7 @@ class SurveyPanel(QWidget):
     def dol_clear(self):
         for t_ in (self.d_shots, self.d_pairs, self.d_ties, self.d_ring):
             t_.clearContents()
-        for x in (self.d_chk, self.d_deed, self.d_info):
+        for x in (self.d_chk, self.d_deed, self.d_parts, self.d_info):
             x.clear()
         self.d_out.clear()
 
@@ -1772,15 +1776,7 @@ class SurveyPanel(QWidget):
         H, zone, datum = self.d_H.value(), self.d_zone.currentData(), self.d_datum.currentText()
         html, bad = [], []
 
-        def table(title, heads, rows):
-            html.append(f"<h3>{title}</h3><table border='1' cellpadding='3' cellspacing='0' width='100%'><thead><tr>"
-                        + "".join(f"<th>{h}</th>" for h in heads) + "</tr></thead>"
-                        + "".join("<tr>" + "".join(f"<td align='{'left' if isinstance(c, str) and not c.lstrip('-')[:1].isdigit() else 'right'}'>{c}</td>"
-                                                   for c in row) + "</tr>" for row in rows) + "</table>")
-
-        def verdict(name, why):
-            bad.extend(f"{name}: {x}" for x in why)
-            return "ผ่าน" if not why else "<b><font color='#B42318'>ไม่ผ่าน</font></b> " + " · ".join(why)
+        table, verdict = self._check_writers(html, bad)
         # 1 the satellite pegs
         groups = {}
         for r, c in self._rows(self.d_shots):
@@ -1871,37 +1867,231 @@ class SurveyPanel(QWidget):
                 q = LS.check_deed(a["ground"], deed)
                 html.append(f"<p>เทียบเนื้อที่เดิม {LS.official_area(deed)}: ต่าง {q['diff'] / 4:+,.2f} ตารางวา เกณฑ์ ±{q['allow'] / 4:,.2f} ตารางวา — "
                             + ("ไม่เกินเกณฑ์ ถือว่าเนื้อที่เดิมถูกต้อง" if q["passes"] else verdict("เนื้อที่", ["ต่างจากเดิมเกินเกณฑ์"])) + "</p>")
+            parts = []
+            for t_ in filter(None, (x.strip() for x in self.d_parts.text().split(";"))):
+                n, _eq, m2 = t_.rpartition("=")
+                parts.append((n.strip() or f"แปลงที่ {len(parts) + 1}", self._floats("แบ่งแยก", [m2.strip()])[0]))
+            if parts:
+                q = LS.divide(a["ground"], parts)
+                rows = [[n, f"{m2:,.3f}", LS.official_area(m2), LS.official_area(u), verdict(n, [] if ok else ["ต่างจากที่คำนวณได้เกินเกณฑ์"])]
+                        for n, m2, u, ok in q["rows"]]
+                same = abs(q["sum"] - q["whole"]) < .01
+                rows.append(["รวม", f"{sum(p[1] for p in parts):,.3f}", "", LS.official_area(q["sum"]),
+                             verdict("ผลรวมแปลงแยก", [] if same else [f"ไม่เท่าแปลงรวม {LS.official_area(q['whole'])}"])])
+                table("แบ่งแยก: ผลรวมต้องเท่าแปลงรวม (ข้อ ๑๓.๓)", ("แปลง", "ตร.ม. ที่คำนวณได้", "ปัดเศษ", "เนื้อที่ที่ใช้", "ผล"), rows)
         top = f"<p>C = {F['C']:.6f} · K = {F['K']:.6f} · C × K = {F['CK']:.6f} · โซน {zone} · {datum}</p>"
-        summary = ("<p><b><font color='#1F7A4D'>รายการที่กรอกผ่านเกณฑ์ทุกข้อ</font></b></p>" if not bad else
-                   f"<p><b><font color='#B42318'>ไม่ผ่าน {len(bad)} ข้อ</font></b></p><ul>" + "".join(f"<li>{x}</li>" for x in bad) + "</ul>")
-        out = summary + "".join(f"<p>ยังขาด: {x}</p>" for x in notes) + top + "".join(html)
+        out = self._check_summary(bad) + "".join(f"<p>ยังขาด: {x}</p>" for x in notes) + top + "".join(html)
         self.d_out.setHtml(out)
         return out
 
+    @staticmethod
+    def _check_writers(html, bad):
+        """table(title, heads, rows) adds to ``html``; verdict(name, faults) gives the words of a result, faults kept in ``bad``."""
+        def table(title, heads, rows):
+            html.append(f"<h3>{title}</h3><table border='1' cellpadding='3' cellspacing='0' width='100%'><thead><tr>"
+                        + "".join(f"<th>{h}</th>" for h in heads) + "</tr></thead>"
+                        + "".join("<tr>" + "".join(f"<td align='{'left' if isinstance(c, str) and not c.lstrip('+-')[:1].isdigit() else 'right'}'>{c}</td>"
+                                                   for c in row) + "</tr>" for row in rows) + "</table>")
+
+        def verdict(name, why):
+            bad.extend(f"{name}: {x}" for x in why)
+            return "ผ่าน" if not why else "<b><font color='#B42318'>ไม่ผ่าน</font></b> " + " · ".join(why)
+        return table, verdict
+
+    @staticmethod
+    def _check_summary(bad):
+        return ("<p><b><font color='#1F7A4D'>รายการที่กรอกผ่านเกณฑ์ทุกข้อ</font></b></p>" if not bad else
+                f"<p><b><font color='#B42318'>ไม่ผ่าน {len(bad)} ข้อ</font></b></p><ul>" + "".join(f"<li>{x}</li>" for x in bad) + "</ul>")
+
     def save_dol(self, path=None):
+        self._save_check(self.dol(), "รายการคำนวณและตรวจงานรังวัดที่ดิน", self.d_info.text(), f"{LS.RTK} · {LS.DETAIL} · {LS.DEED}",
+                         ("โยงยึดหลักเขต", "คำนวณเนื้อที่"), "รายการคำนวณรังวัดที่ดิน.pdf", path)
+
+    def _save_check(self, body, title, info, laws, breaks, name, path):
         from html import escape
 
         from PySide6.QtCore import QMarginsF
         from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument
         from PySide6.QtWidgets import QFileDialog
-        body = self.dol()
         if not path:
-            path, _ = QFileDialog.getSaveFileName(self, "บันทึกรายการคำนวณ", "รายการคำนวณรังวัดที่ดิน.pdf", "PDF (*.pdf)")
+            path, _ = QFileDialog.getSaveFileName(self, "บันทึกรายการคำนวณ", name, "PDF (*.pdf)")
         if not path:
             return
-        for t_ in ("<h3>โยงยึดหลักเขต", "<h3>คำนวณเนื้อที่"):           # a new page, so that no table loses its heading
-            body = body.replace(t_, "<h3 style='page-break-before:always'>" + t_[4:])
+        for t_ in breaks:                                               # a new page, so that no table loses its heading
+            body = body.replace("<h3>" + t_, "<h3 style='page-break-before:always'>" + t_)
         who = self.lr_info["engineer"].text().strip(), self.lr_info["qualification"].text().strip()
         wr = QPdfWriter(path)
         wr.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape, QMarginsF(0, 0, 0, 0), QPageLayout.Millimeter))
         wr.setResolution(150)
         doc = QTextDocument()
         doc.setHtml("<style>body{font-family:'TH Sarabun New','TH SarabunPSK','Laksaman','Tahoma','Loma';font-size:11pt}</style>"
-                    f"<h2>รายการคำนวณและตรวจงานรังวัดที่ดิน</h2><p>{escape(self.d_info.text())}</p>{body}"
-                    f"<p>อ้างอิง: {LS.RTK} · {LS.DETAIL} · {LS.DEED}</p>"
+                    f"<h2>{title}</h2><p>{escape(info)}</p>{body}"
+                    f"<p>อ้างอิง: {laws}</p>"
                     "<p>เครื่องมือช่วยคำนวณ — งานราชการต้องใช้โปรแกรมและแบบพิมพ์ที่กรมที่ดินรับรอง</p>"
                     f"<p align='right'>ผู้คำนวณ {escape(who[0])}<br>{escape(who[1])}</p>")
         doc.print_(wr)
+
+    # ---- the Department of Lands' satellite pegs, regulation of 2553 ---------------------
+    def _tab_peg(self, w):
+        v = QVBoxLayout(w)
+        note = QLabel("ตรวจงานหมุดหลักฐานแผนที่โดยระบบดาวเทียม: Static · Rapid Static · RTK · ภาคของทิศ ตามระเบียบกรมที่ดิน พ.ศ. 2553\n"
+                      "กรอกเฉพาะหน้าที่ใช้ ตารางที่ว่างจะข้ามไป · ตัวเลขในตารางเป็นตัวอย่าง")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        self._buttons(v, ("คำนวณและตรวจ", self.peg), ("บันทึกรายการคำนวณ PDF…", self.save_peg), ("ล้างตาราง", self.peg_clear))
+        pages = QTabWidget()
+        v.addWidget(pages, 1)
+        lay = []
+        for t_ in ("1 การรับสัญญาณ", "2 ตรวจสถานีฐาน", "3 หมุด 3 หมุด", "4 ภาคของทิศ", "5 รูปปิดบรรจบ", "6 รหัสหมุด"):
+            q = QWidget()
+            pages.addTab(q, t_)
+            lay.append(QVBoxLayout(q))
+
+        def words(k, t_):
+            x = QLabel(t_)
+            x.setWordWrap(True)
+            lay[k].addWidget(x)
+        f = QFormLayout()
+        lay[0].addLayout(f)
+        self.pg_method = QComboBox()
+        for k, m in SP.METHODS.items():
+            self.pg_method.addItem(m["name"], k)
+        f.addRow("วิธีรับสัญญาณ", self.pg_method)
+        self.pg_km = _num(0.001, 1000, 3, 4.2, suffix=" กม.")
+        f.addRow("ความยาวเส้นฐาน", self.pg_km)
+        self.pg_val = {}
+        for k, x in (("freq", 2), ("sats", 8), ("mask", 15), ("rate", 15), ("minutes", 60), ("gdop", 3.2), ("times", 2), ("gap", 60), ("ctrl_h", 3),
+                     ("ctrl_v", 4), ("lines", 3), ("sd", .012), ("res_h", .035), ("res_v", .06)):
+            label, unit, _w = SP.FIELDS[k]
+            self.pg_val[k] = _num(0, 100000, 3 if unit == "ม." else 1 if k in ("gdop", "minutes", "rate", "mask") else 0, x, suffix=f" {unit}".rstrip())
+            f.addRow(label, self.pg_val[k])
+        self.pg_fixed = QComboBox()
+        self.pg_fixed.addItems(["Fixed", "ไม่ใช่ Fixed"])
+        f.addRow("ผลการคำนวณพิกัด", self.pg_fixed)
+        words(1, "ตรวจค่าพิกัดสถานีฐานกับหมุดอื่นที่ทราบค่า · ชนิดหมุดเว้นว่างได้ถ้ารหัสถูกตามระเบียบ หรือใส่ Static, Rapid Static, RTK, หมุดพยาน")
+        self.pg_base = _table(["หมุดตรวจสอบ", "ชนิด", "N ที่ทราบ", "E ที่ทราบ", "N ที่วัดได้", "E ที่วัดได้"], 8)
+        lay[1].addWidget(self.pg_base)
+        g = QFormLayout()
+        lay[2].addLayout(g)
+        self.pg_use = QComboBox()
+        for k, x in SP.SPACING.items():
+            self.pg_use.addItem(f"{x[0]} (ไม่น้อยกว่า {x[2]:g} ม.)", k)
+        self.pg_use.setCurrentIndex(2)
+        self.pg_zone = QComboBox()
+        for z in S.THAI_ZONES:
+            self.pg_zone.addItem(f"โซน {z}", z)
+        self.pg_datum = QComboBox()
+        self.pg_datum.addItems(list(S.DATUMS))
+        self.pg_H = _num(-100, 3000, 3, 0, suffix=" ม.")
+        for t_, x in (("ใช้งาน", self.pg_use), ("โซน UTM", self.pg_zone), ("พื้นหลักฐาน", self.pg_datum), ("ค่าระดับเฉลี่ย (H)", self.pg_H)):
+            g.addRow(t_, x)
+        words(2, "หมุดเรียงรอบสามเหลี่ยม · มุมภายในและระยะบนพื้นดินที่วัดด้วยกล้อง ใช้ตรวจกับค่าจากพิกัด (ร.ว.75 ก) เว้นว่างได้")
+        self.pg_tri = _table(["หมุด", "N", "E", "มุมที่วัดได้ (° ′ ″)", "ระยะที่วัดไปหมุดถัดไป (ม.)"], 3)
+        lay[2].addWidget(self.pg_tri)
+        words(3, "พิกัดจากการรับสัญญาณ 2 ช่วงเวลา แถวละหนึ่งช่วง เรียงเป็นคู่ (ร.ว.78 ก)")
+        self.pg_az = _table(["จาก → ไป", "N จาก", "E จาก", "N ไป", "E ไป"], 8)
+        lay[3].addWidget(self.pg_az)
+        words(4, "เวกเตอร์เส้นฐานเรียงตามทางเดินรอบรูปปิด (ม.)")
+        self.pg_loop = _table(["เส้นฐาน", "ΔX", "ΔY", "ΔZ"], 12)
+        lay[4].addWidget(self.pg_loop)
+        words(5, "พิมพ์รหัสหมุดเพื่ออ่านชนิดและจังหวัด คั่นด้วยจุลภาค")
+        self.pg_code = QLineEdit("D10053, D11145/1, T5900001, V0800001, E020001")
+        lay[5].addWidget(self.pg_code)
+        lay[5].addStretch(1)
+        self.pg_out = QTextBrowser()
+        self.pg_out.setMinimumHeight(320)
+        v.addWidget(self.pg_out, 2)
+        self.pg_method.currentIndexChanged.connect(self._peg_method)
+        self._peg_method()
+        x = SP.example()
+        self.pg_zone.setCurrentIndex(S.THAI_ZONES.index(x["zone"]))
+        self.pg_datum.setCurrentText(x["datum"])
+        self.pg_H.setValue(x["H"])
+        for t_, rows in ((self.pg_base, x["base"]), (self.pg_tri, x["pegs"]), (self.pg_az, x["azimuth"]), (self.pg_loop, x["loop"])):
+            self._put(t_, rows)
+
+    def _peg_method(self):
+        k = self.pg_method.currentData()
+        on = SP.fields(k)
+        for n, x in self.pg_val.items():
+            x.setEnabled(n in on)
+        self.pg_fixed.setEnabled(bool(SP.METHODS[k].get("fixed")))
+
+    def peg_clear(self):
+        for t_ in (self.pg_base, self.pg_tri, self.pg_az, self.pg_loop):
+            t_.clearContents()
+        self.pg_code.clear()
+        self.pg_out.clear()
+
+    def peg(self) -> str:
+        html, bad = [], []
+        table, verdict = self._check_writers(html, bad)
+        m, km = self.pg_method.currentData(), self.pg_km.value()
+        M = SP.METHODS[m]
+        rows = [[a, b, c, verdict(a, [] if ok else [f"{b} ({c})"])]
+                for a, b, c, ok in SP.check_session(m, km, {k: x.value() for k, x in self.pg_val.items()}, self.pg_fixed.currentIndex() == 0)]
+        table(f"การรับสัญญาณ {M['name']}", ("รายการ", "ค่าที่ใช้", "เกณฑ์", "ผล"), rows)
+        html.append(f"<p>เส้นฐาน {km:g} กม. เครื่องรับต้องคลาดเคลื่อนไม่เกิน ±({M['mm']} มม. + 1 ppm) = ±{SP.receiver_error(m, km) * 1000:.1f} มม. "
+                    f"({M['page']})</p>")
+        rows, kinds = [], {t_: k for k, t_ in SP.KIND_TH.items()}
+        for r, c in self._rows(self.pg_base):
+            if c[1] and c[1] not in kinds:
+                raise ValueError(f"หน้า 2 แถวที่ {r}: ชนิดหมุดใช้ {', '.join(kinds)}")
+            n = self._floats(r, c[2:6])
+            k = SP.check_base(c[0], n[:2], n[2:], kinds.get(c[1], ""))
+            rows.append([c[0], SP.KIND_TH[k["kind"]], f"{n[2] - n[0]:+.3f}", f"{n[3] - n[1]:+.3f}", f"{k['d']:.3f}", f"{k['limit']:.2f}",
+                         verdict(c[0], [] if k["passes"] else [f"ต่างจากค่าที่ทราบ {k['d']:.3f} ม."])])
+        if rows:
+            table("ตรวจสถานีฐาน", ("หมุดตรวจสอบ", "ชนิด", "ΔN", "ΔE", "ต่างทางราบ (ม.)", "เกณฑ์ (ม.)", "ผล"), rows)
+        given = self._rows(self.pg_tri)
+        if given:
+            pegs = [(c[0] or str(r), *self._floats(r, c[1:3]), S.parse_angle(c[3]) if c[3] else None, self._floats(r, c[4:5])[0] if c[4] else None)
+                    for r, c in given]
+            zone, datum = self.pg_zone.currentData(), self.pg_datum.currentText()
+            F = LS.factors([p[1:3] for p in pegs], self.pg_H.value(), zone, datum)
+            least = SP.SPACING[self.pg_use.currentData()][2]
+            rows = []
+            for k, p in zip(SP.triangle(pegs, F["CK"], least), pegs):
+                rows.append([f"{k['name']} → {k['next']}", f"{p[1]:,.3f}", f"{p[2]:,.3f}", S.dms(k["az"]), f"{k['ground']:,.3f}",
+                             f"{k['d_dist']:+.3f}" if "d_dist" in k else "", S.dms(k["angle"]), f"{k['d_sec']:+.1f}″" if "d_sec" in k else "",
+                             verdict(k["name"], k["why"])])
+            table("หมุดดาวเทียม 3 หมุด (ร.ว.75 ก)", ("จาก → ไป", "N", "E", "ภาคของทิศ", "ระยะราบ", "วัดต่าง (ม.)", "มุมที่คำนวณได้", "วัดต่าง", "ผล"), rows)
+            html.append(f"<p>C = {F['C']:.9f} · K เฉลี่ย = {F['K']:.9f} · โซน {zone} · {datum} · เกณฑ์ระยะ 1:5,000 มุม 30″</p>")
+        given = self._rows(self.pg_az)
+        if len(given) % 2:
+            raise ValueError("หน้า 4: ภาคของทิศต้องมี 2 ช่วงเวลาต่อหนึ่งคู่หมุด")
+        rows = []
+        for (r1, a), (r2, b) in zip(given[::2], given[1::2]):
+            if a[0] != b[0]:
+                raise ValueError(f"หน้า 4 แถวที่ {r1} และ {r2}: ต้องเป็นคู่หมุดเดียวกัน")
+            p, q = self._floats(r1, a[1:5]), self._floats(r2, b[1:5])
+            if p[:2] == p[2:] or q[:2] == q[2:]:
+                raise ValueError(f"หน้า 4 แถวที่ {r1}–{r2}: หมุดต้นทางกับปลายทางมีพิกัดเดียวกัน")
+            k = SP.check_azimuth((p[:2], p[2:]), (q[:2], q[2:]))
+            rows.append([a[0], S.dms(k["first"]), S.dms(k["second"]), f"{k['sec']:.1f}″", "20″", S.dms(k["mean"]),
+                         verdict(a[0], [] if k["passes"] else [f"ภาคของทิศต่างกัน {k['sec']:.1f}″"])])
+        if rows:
+            table("ภาคของทิศจากการรับสัญญาณ 2 ช่วงเวลา", ("จาก → ไป", "ช่วงที่ 1", "ช่วงที่ 2", "ต่าง", "เกณฑ์", "เฉลี่ย", "ผล"), rows)
+        given = self._rows(self.pg_loop)
+        if given:
+            k = SP.loop([self._floats(r, c[1:4]) for r, c in given])
+            x, y, z = k["miss"]
+            table("รูปปิดบรรจบ", ("เส้นฐาน", "ความยาวรวม (ม.)", "ผลรวม ΔX", "ΔY", "ΔZ", "ความคลาดเคลื่อน", "เกณฑ์", "ผล"),
+                  [[f"{len(given)} เส้น", f"{k['length']:,.3f}", f"{x:.3f}", f"{y:.3f}", f"{z:.3f}",
+                    f"1:{k['ratio']:,.0f}" if k["e"] else "0", "1:100,000", verdict("รูปปิด", [] if k["passes"] else [f"บรรจบ 1:{k['ratio']:,.0f}"])]])
+        rows = []
+        for c in filter(None, (x.strip() for x in self.pg_code.text().split(","))):
+            k = SP.decode(c)
+            rows.append([c, k["text"], k["province"] or "–", "ถูกต้อง"] if k else [c, "–", "–", verdict(c, ["รหัสไม่ตรงตามระเบียบ"])])
+        if rows:
+            table("รหัสหมุด (ภาคผนวก ข)", ("รหัส", "ชนิด", "จังหวัด", "ผล"), rows)
+        out = self._check_summary(bad) + "".join(html)
+        self.pg_out.setHtml(out)
+        return out
+
+    def save_peg(self, path=None):
+        self._save_check(self.peg(), "รายการตรวจงานหมุดหลักฐานแผนที่โดยระบบดาวเทียม", "", SP.LAW, ("ตรวจสถานีฐาน", "ภาคของทิศจาก"),
+                         "รายการตรวจหมุดดาวเทียม.pdf", path)
 
     # ---- the client's report on a parcel ----------------------------------------------
     LR_INFO = (("project", "ชื่องาน / ชื่อแปลง", ""), ("client", "จัดทำสำหรับ (ลูกค้า)", ""), ("place", "ที่ตั้ง (ตำบล อำเภอ จังหวัด)", ""),
