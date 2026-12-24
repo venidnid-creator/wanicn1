@@ -178,7 +178,16 @@ def test_the_book_has_the_designer_the_loads_the_details(tmp_path):
     txt = subprocess.run(["pdftotext", "-enc", "UTF-8", str(out), "-"], capture_output=True).stdout.decode("utf-8", "replace")
     for tag in ("Info (", "Loads (", "Detail-column-1", "Detail-footing-1", "Detail-slab-1"):
         assert tag in txt
-    assert "Tel. : 0999" in txt and "ภย.1" in txt and "Section A-A" in txt
+    assert "Tel. : 0999" in txt and "ภย.1" in txt and "Section A-A" in txt, _font_report()
+
+
+def _font_report():
+    """What font the book's Thai text got on this machine (the Windows runner once lost Thai in the PDF)."""
+    from PySide6.QtGui import QFontDatabase, QFontInfo
+    from core import wanic_calc_book as CB
+    fi = QFontInfo(CB._font(30))
+    fams = [f for f in QFontDatabase.families() if any(k in f for k in ("Sarabun", "Tahoma", "Leelawadee", "Laksaman"))]
+    return f"book font → {fi.family()} (exact {fi.exactMatch()}); Thai-capable installed: {fams}"
 
 
 # ---- 9 Dec: QuickDesign (DrawExcel / EST) ----
@@ -932,4 +941,4 @@ def test_a_book_with_a_failing_member_is_a_draft_not_for_approval(tmp_path):
     make_book(res, d, out, info)
     txt = subprocess.run(["pdftotext", "-enc", "UTF-8", "-l", "2", str(out), "-"],
                          capture_output=True).stdout.decode("utf-8", "replace")
-    assert "DRAFT" in txt and f" {n} ชิ" in txt and "อนุญาต" in txt and "ISSUED FOR APPROVAL" not in txt
+    assert "DRAFT" in txt and f" {n} ชิ" in txt and "อนุญาต" in txt and "ISSUED FOR APPROVAL" not in txt, _font_report()
