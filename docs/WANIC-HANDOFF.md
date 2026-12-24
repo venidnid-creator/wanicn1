@@ -734,3 +734,4 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 - 24 Dec: the owner APPROVED SETOUT, FLIGHTPLAN and «วัดบนภาพถ่าย». Still no installer.
 - 24 Dec: STANDING RULE from the owner: every correction or change of data goes INTO THE PROGRAM (code, tests, docs, pushed) before any .exe is made, every time. Before a build: tree clean, everything pushed, full CI test list green, changelog lists the changes.
 - 24 Dec: 3D tab «รายงานแปลงที่ดิน» (22nd): `core/wanic_land_report.py` (figures), `core/wanic_land_report_pdf.py` (A4 client report), `tests/test_wanic_land_report.py` in CI. The slope bands 0-2-5-12-20-35 % are the report's own (no readable กรมพัฒนาที่ดิน table found yet); real satellite tiles not seen here (host blocked). Awaiting approval.
+- 24 Dec: the owner APPROVED «รายงานแปลงที่ดิน» (client report). Still no installer until ordered.
