@@ -1356,6 +1356,19 @@ def design(data, rounds: int = 8) -> dict:
     if dl_:
         out["lines"] = list(out["lines"]) + dl_
         out["res"] = C.analyse(data)
+    # the footings' last mesh / detailing change what the stumps carry (24 Dec, item 21: PC2 at 1.018 after
+    # the mesh pass) — a column or stump left failing by them is sized again, then the mesh checked on it
+    for _k in range(3):
+        bad = [m for m in failing(out["res"]) if m.group == "column"]
+        if not bad:
+            break
+        lim = min(float(getattr(m, "limit", 1.0) or 1.0) for m in bad)
+        fb = design_columns(data, out["res"], target=0.98 * lim)
+        fb += footing_bars(data, C.analyse(data))
+        for line in fb:
+            mk = line.split(" ", 1)[0]
+            out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
+        out["res"] = C.analyse(data)
     if not lateral_bad(data)[0] and not lateral_bad(data)[1]:
         out["lines"] = [w for w in out["lines"] if not w.startswith("แรงลม/แผ่นดินไหวของจังหวัดยังเกิน")]
     out["failing"] = failing(out["res"])
@@ -1450,16 +1463,6 @@ def _design(data, rounds: int = 8) -> dict:
         for line in footing_bars(data, C.analyse(data)):
             _footing_word(words, line)
         res = C.analyse(data)
-        # the final caps change the stumps' length and moment: a stump or column left failing by them is
-        # sized again on those caps (24 Dec, item 21: PC2 at 1.018 after the last pile pass)
-        for _k in range(3):
-            if not any(m.group == "column" for m in failing(res)):
-                break
-            for line in design_columns(data, res):
-                words[line.split(" ", 1)[0]] = line
-            for line in footing_bars(data, C.analyse(data)):
-                _footing_word(words, line)
-            res = C.analyse(data)
     bad0 = {m.name.split(" ", 1)[-1] for m in failing(C.analyse(data))}
     for line in upper_columns(data):
         words[line.split(" ", 1)[0]] = line
