@@ -4259,6 +4259,9 @@ def _analyse(data) -> dict:
                 from core import wanic_pile as PL
                 pb_ = PL.spec_geometry(spec, data, b_)["pile_b"]
             fs_ = footing_struct(spec, Pu, c_w, b_, fc, pb_)
+        elif len(on) > 2 or spec.get("group"):        # ฐานรากร่วมหลายเสา (24 Dec): on the soil or the piles
+            from core import wanic_combined as CF
+            fs_ = CF.group_struct(f, spec, E, lib, dict(cols_out), b_, fc)
         elif len(on) == 2 and not int(spec.get("piles") or 0):
             fs_ = combined_struct(f, spec, E, lib, dict(cols_out), b_, fc)
         if piles:
@@ -4350,6 +4353,11 @@ def _analyse(data) -> dict:
         out.append(Member("footing", f"ฐานรากซ้อนกัน ({a[0]:.2f}, {a[1]:.2f}) กับ ({b2[0]:.2f}, {b2[1]:.2f})",
                           f"ฐานเดี่ยวสองฐานซ้อนกัน / ห่างไม่เกิน {CF.GAP * 100:.0f} ซม.", "ต้องเป็นฐานรากร่วม", 1.5,
                           "กด «แก้ไขให้ผ่าน» เพื่อออกแบบฐานรากร่วม (CF)"))
+        out[-1].dl = out[-1].ll = "— (ตรวจระยะฐาน ไม่ใช่แรง — แรงอยู่ที่รายการฐานรากแต่ละฐาน)"
+    for g in CF.multi(single):                         # a cluster of three or more (24 Dec)
+        out.append(Member("footing", "ฐานรากซ้อนกัน " + " ".join(f"({a[0]:.2f}, {a[1]:.2f})" for a in g),
+                          f"ฐานเดี่ยว {len(g)} ฐานซ้อนกัน / ห่างไม่เกิน {CF.GAP * 100:.0f} ซม.",
+                          "ต้องเป็นฐานรากร่วมหลายเสา", 1.5, "กด «แก้ไขให้ผ่าน» เพื่อออกแบบฐานรากร่วมหลายเสา (CF)"))
         out[-1].dl = out[-1].ll = "— (ตรวจระยะฐาน ไม่ใช่แรง — แรงอยู่ที่รายการฐานรากแต่ละฐาน)"
     # footings under the free columns that stand on the ground (mark F1)
     grid_feet = {(round(f["x"], 3), round(f["y"], 3)) for f in E["footings"]}

@@ -104,7 +104,20 @@ def footing_rows(res_all, data, critical=False) -> list:
         Mu, As, need, nbar = fs_["Mu"], fs_["As"], fs_["need"], fs_["nbar"]
         V1, Vc1, V2, Vc2 = fs_["V1"], fs_["Vc1"], fs_["V2"], fs_["Vc2"]
         bd = fs_.get("bond") or {}
-        if f.get("nodes"):                            # ฐานรากร่วม: the beam along the two columns
+        if f.get("nodes") and (len(f["nodes"]) > 2 or sp.get("group")):
+            # ฐานรากร่วมหลายเสา (24 Dec): the slab both ways (wanic_combined.group_struct, as the model)
+            from core import wanic_combined as CF
+            gs_ = CF.group_struct(f, sp, E, lib, loads, b_, fc)
+            c = max(float(lib.get(stumps.get((round(n_[0], 3), round(n_[1], 3))), {}).get("b", 0.2))
+                    for n_ in f["nodes"])
+            Mu, As = gs_["Mu"], gs_["As"]
+            bar = gs_["bar"] or bar
+            nbar = R.mesh_count(l, bar.s) if bar and bar.s else gs_["nbar"]
+            need = math.ceil(As / bar.area) if bar else 0
+            V1, Vc1, V2, Vc2 = gs_["V1"], gs_["Vc1"], gs_["V2"], gs_["Vc2"]
+            k = tuple(f["nodes"][0])
+            bd = {}
+        elif f.get("nodes"):                          # ฐานรากร่วม: the beam along the two columns
             from core import wanic_combined as CF
             (ax_, ay_), (bx_, by_) = f["nodes"]
             along_x = abs(bx_ - ax_) >= abs(by_ - ay_)

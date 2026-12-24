@@ -2675,7 +2675,8 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     sp = lib[mark]
     w, l_, t = float(sp["w"]), float(sp.get("l", sp["w"])), float(sp["t"])
     ft = next(f for f in E["footings"] if f["mark"] == mark)
-    st = next((s for s in E["stumps"] if s["x"] == ft["x"] and s["y"] == ft["y"]), None)
+    n0 = tuple(ft["nodes"][0]) if ft.get("nodes") else (ft["x"], ft["y"])
+    st = next((s for s in E["stumps"] if abs(s["x"] - n0[0]) < 1e-6 and abs(s["y"] - n0[1]) < 1e-6), None)
     stsp = lib.get(st["mark"] if st else "PC1", {})
     b = float(stsp.get("b", 0.2))
     gl = float(E.get("GL", 0.0))
@@ -2686,12 +2687,15 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
 
     def P(u, z):
         return (ox + u * k, oy + z * k)
+    # the stumps in the cut: one in the middle, or every column of a cap under several (24 Dec)
+    sus = sorted({round(float(n_[0]) - ft["x"], 3) for n_ in ft["nodes"]}) if ft.get("nodes") else [0.0]
     # the ground and the soil
-    sh.line(P(-w / 2 - 0.45, 0.0), P(-b / 2, 0.0), "cut", 0.4)
-    sh.line(P(b / 2, 0.0), P(w / 2 + 0.45, 0.0), "cut", 0.4)
+    edges_ = [-w / 2 - 0.45] + [v for u0 in sus for v in (u0 - b / 2, u0 + b / 2)] + [w / 2 + 0.45]
+    for k_ in range(0, len(edges_), 2):
+        sh.line(P(edges_[k_], 0.0), P(edges_[k_ + 1], 0.0), "cut", 0.4)
     u = -w / 2 - 0.45
     while u < w / 2 + 0.4:
-        if not (-b / 2 - 0.05 < u < b / 2):
+        if not any(u0 - b / 2 - 0.05 < u < u0 + b / 2 for u0 in sus):
             sh.line(P(u, 0.0), P(u + 0.06, -0.06), "hatch", 0.1)
         u += 0.08
     q = P(-w / 2 - 0.45, 0.0)
@@ -2699,31 +2703,37 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     sh.text((q[0] + 3.0, q[1] + 0.8), "ระดับดินเดิม ±0.00", 2.0, "left", "dim")
     # the stump (to a break line) and its bars
     top = 0.35
-    sh.line(P(-b / 2, zt + t * 0 + 0.0), P(-b / 2, top), "cut", 0.45)
-    sh.line(P(b / 2, zt), P(b / 2, top), "cut", 0.45)
-    sh.line(P(-b / 2 - 0.05, top), P(b / 2 + 0.05, top + 0.06), "cut", 0.25)
     c = 0.035
     mb = R.parse_bar(stsp.get("main") or "4-DB12") or R.parse_bar("4-DB12")
     leg = R.foot_leg(mb, w / 2 - b / 2 - 0.075)        # = the 3-D, the take-off, the cutting list
     cvb = R.mesh_bottom_cover(sp)                       # the mesh on the pile heads (single pile: 0.15)
-    for uu in (-b / 2 + c, b / 2 - c):
-        sh.line(P(uu, top), P(uu, zt - t + cvb), "rebar", 0.35)
-        sh.line(P(uu, zt - t + cvb), P(uu + (leg if uu > 0 else -leg), zt - t + cvb), "rebar", 0.35)
-    z_ = zt - 0.05
-    while z_ > zt - t + 0.1:
-        sh.line(P(-b / 2 + 0.02, z_), P(b / 2 - 0.02, z_), "rebar", 0.15)
-        z_ -= 0.15
-    z_ = 0.0 - 0.05
-    while z_ > zt:
-        sh.line(P(-b / 2 + 0.02, z_), P(b / 2 - 0.02, z_), "rebar", 0.15)
-        z_ -= 0.15
+    for u0 in sus:
+        sh.line(P(u0 - b / 2, zt), P(u0 - b / 2, top), "cut", 0.45)
+        sh.line(P(u0 + b / 2, zt), P(u0 + b / 2, top), "cut", 0.45)
+        sh.line(P(u0 - b / 2 - 0.05, top), P(u0 + b / 2 + 0.05, top + 0.06), "cut", 0.25)
+        for uu in (-b / 2 + c, b / 2 - c):
+            sh.line(P(u0 + uu, top), P(u0 + uu, zt - t + cvb), "rebar", 0.35)
+            sh.line(P(u0 + uu, zt - t + cvb), P(u0 + uu + (leg if uu > 0 else -leg), zt - t + cvb), "rebar", 0.35)
+        z_ = zt - 0.05
+        while z_ > zt - t + 0.1:
+            sh.line(P(u0 - b / 2 + 0.02, z_), P(u0 + b / 2 - 0.02, z_), "rebar", 0.15)
+            z_ -= 0.15
+        z_ = 0.0 - 0.05
+        while z_ > zt:
+            sh.line(P(u0 - b / 2 + 0.02, z_), P(u0 + b / 2 - 0.02, z_), "rebar", 0.15)
+            z_ -= 0.15
     # the footing, lean concrete, sand
     zb = zt - t
-    sh.poly([P(-w / 2, zb), P(w / 2, zb), P(w / 2, zt), P(b / 2, zt), P(b / 2, zt), P(-b / 2, zt), P(-w / 2, zt)],
-            "cut", 0.5)
-    _stipple(sh, P(-w / 2, zb), P(-b / 2, zt))
-    _stipple(sh, P(b / 2, zb), P(w / 2, zt))
-    _stipple(sh, P(-b / 2, zb + 0.08), P(b / 2, top))
+    sh.poly([P(-w / 2, zb), P(w / 2, zb), P(w / 2, zt), P(-w / 2, zt)], "cut", 0.5)
+    xs_ = [-w / 2] + [v for u0 in sus for v in (u0 - b / 2, u0 + b / 2)] + [w / 2]
+    for k_ in range(0, len(xs_), 2):
+        if xs_[k_ + 1] > xs_[k_] + 1e-6:
+            _stipple(sh, P(xs_[k_], zb), P(xs_[k_ + 1], zt))
+    for u0 in sus:
+        _stipple(sh, P(u0 - b / 2, zb + 0.08), P(u0 + b / 2, top))
+    if sp.get("top") and len(sus) > 1:                   # the top bars of a cap under several columns
+        sh.poly([P(-w / 2 + 0.075, zt - 0.075 - 0.15), P(-w / 2 + 0.075, zt - 0.075), P(w / 2 - 0.075, zt - 0.075),
+                 P(w / 2 - 0.075, zt - 0.075 - 0.15)], "rebar", 0.5, closed=False)
     sh.rect(*P(-w / 2 - 0.05, zb - lean), *P(w / 2 + 0.05, zb), "cut", 0.25)
     _brick_band(sh, P(-w / 2 - 0.05, zb - lean), P(w / 2 + 0.05, zb), 1.0)
     sh.rect(*P(-w / 2 - 0.05, zb - lean - sand), *P(w / 2 + 0.05, zb - lean), "cut", 0.2)
@@ -2767,10 +2777,10 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
                  (mx + 0.8, ybot_), (x_b + 1, ybot_)], "cut", 0.3, closed=False)
     # the labels on the right, level with their points
     tx = P(w / 2 + 0.55, 0)[0]
-    labels = [((b / 2, (top + zt) / 2), "ตอม่อ ดูขยายเสา"),
+    labels = [((sus[-1] + b / 2, (top + zt) / 2), "ตอม่อ ดูขยายเสา"),
               ((w / 2 - cov - 0.02, zr - 0.02), f"เหล็กรัดรอบ {ring} มม."),
               ((w / 2 - cov, zb + cvb + hook * 0.6), "งอขึ้นปลายเหล็กตะแกรง"),
-              ((b / 2 - 0.035 + leg * 0.7, zb + cvb), f"เหล็กยืนตอม่องอฉาก {leg:.2f} ม. "
+              ((sus[-1] + b / 2 - 0.035 + leg * 0.7, zb + cvb), f"เหล็กยืนตอม่องอฉาก {leg:.2f} ม. "
                f"({'12d' if leg > 0.30 + 1e-6 else 'ไม่น้อยกว่า 0.30' if leg >= 0.30 - 1e-6 else '≥ 12d · ฐานแคบ ยาวเต็มฐาน'})"),
               ((w / 2 - cov - 0.05, zb + cvb + 0.02), f"เหล็กตะแกรง {D._bars(sp.get('bars'))[1]} มม.@{R.spacing(D._bars(sp.get('bars'))[3] or 0.15)} 2 ทาง"),
               ((w / 2, zb - lean / 2), f"คอนกรีตหยาบ 1:3:5 หนา {lean:.2f} ม."),
@@ -2818,8 +2828,13 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         py0 = P(0, zt)[1] - l_ * k / 2 + 6
     Q = lambda u_, v_: (pox + u_ * k, py0 + v_ * k)               # noqa: E731
     sh.rect(*Q(-w / 2, -l_ / 2), *Q(w / 2, l_ / 2), "cut", 0.5)
-    sh.rect(*Q(-b / 2, -b / 2), *Q(b / 2, b / 2), "column", 0.35)
-    _brick_band(sh, Q(-b / 2, -b / 2), Q(b / 2, b / 2), 0.8)
+    # a cap under several columns (ฐานรากร่วมบนเสาเข็ม, 24 Dec): every column where it stands
+    for u0, v0 in ([(float(n_[0]) - ft["x"], float(n_[1]) - ft["y"]) for n_ in ft["nodes"]]
+                   if ft.get("nodes") else [(0.0, 0.0)]):
+        sh.rect(*Q(u0 - b / 2, v0 - b / 2), *Q(u0 + b / 2, v0 + b / 2), "column", 0.35)
+        _brick_band(sh, Q(u0 - b / 2, v0 - b / 2), Q(u0 + b / 2, v0 + b / 2), 0.8)
+    if ft.get("nodes"):
+        sh.text((pox, py0 - l_ * k / 2 - 20), f"ฐานรากร่วมบนเสาเข็ม (รับเสา {len(ft['nodes'])} ต้น)", 2.4, "center")
     # the mesh, dashed (under the concrete): as many bars as the calc book, the BOQ and the cutting list
     nx, ny = R.mesh_count(w, s_, cov), R.mesh_count(l_, s_, cov)
     for i in range(nx):
@@ -2869,13 +2884,15 @@ def combined_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     lib = E["lib"]
     sp = lib[mark]
     ft = next(f for f in E["footings"] if f["mark"] == mark and f.get("nodes"))
-    (ax_, ay_), (bx_, by_) = ft["nodes"]
-    along_x = abs(bx_ - ax_) >= abs(by_ - ay_)
+    nodes = [tuple(n_) for n_ in ft["nodes"]]
+    (ax_, ay_), (bx_, by_) = nodes[0], nodes[-1]
+    # two columns: along their line; a group of more (24 Dec): along the footing's long side
+    along_x = abs(bx_ - ax_) >= abs(by_ - ay_) if len(nodes) == 2 else float(sp["w"]) >= float(sp["l"])
     Lg = float(sp["w"] if along_x else sp["l"])
     Bg = float(sp["l"] if along_x else sp["w"])
     t = float(sp["t"])
-    us = sorted(((ax_ if along_x else ay_) - (ft["x"] if along_x else ft["y"]),
-                 (bx_ if along_x else by_) - (ft["x"] if along_x else ft["y"])))
+    uv = [((nx - ft["x"], ny - ft["y"]) if along_x else (ny - ft["y"], nx - ft["x"])) for nx, ny in nodes]
+    us = sorted({round(u_, 3) for u_, _v in uv})
     st = next((s_ for s_ in E["stumps"] if (round(s_["x"], 3), round(s_["y"], 3)) == (ax_, ay_)), None)
     stsp = lib.get(st["mark"] if st else "PC1", {})
     b = float(stsp.get("b", 0.2))
@@ -2917,12 +2934,12 @@ def combined_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     for i in range(m + 1):
         _dot(sh, P(-Lg / 2 + cov + 0.03 + i * (Lg - 2 * cov - 0.06) / max(m, 1), zb + cov + 0.025), 0.5)
     if sp.get("top"):
-        sh.poly([P(us[0], zt - cov - hook), P(us[0], zt - cov), P(us[1], zt - cov), P(us[1], zt - cov - hook)],
+        sh.poly([P(us[0], zt - cov - hook), P(us[0], zt - cov), P(us[-1], zt - cov), P(us[-1], zt - cov - hook)],
                 "rebar", 0.5, closed=False)
     tx = P(Lg / 2 + 0.55, 0)[0]
-    labels = [((us[1] + b / 2, (top + zt) / 2), "ตอม่อ ดูขยายเสา")]
+    labels = [((us[-1] + b / 2, (top + zt) / 2), "ตอม่อ ดูขยายเสา")]
     if sp.get("top"):
-        labels.append(((us[1], zt - cov), f"เหล็กบน {D._bars(sp['top'])[1]} มม.@{R.spacing(D._bars(sp['top'])[3] or 0.2)}"))
+        labels.append(((us[-1], zt - cov), f"เหล็กบน {D._bars(sp['top'])[1]} มม.@{R.spacing(D._bars(sp['top'])[3] or 0.2)}"))
     labels += [((Lg / 2 - cov, zb + cov + hook * 0.6), "งอขึ้นปลายเหล็กตะแกรง"),
                ((Lg / 2 - cov - 0.05, zb + cov + 0.02),
                 f"เหล็กล่างตามยาว {D._bars(long_bars)[1]} มม.@{R.spacing(D._bars(long_bars)[3] or 0.15)}"),
@@ -2945,7 +2962,7 @@ def combined_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
             sh.line((xl - 0.8, yq - 0.8), (xl + 0.8, yq + 0.8), "dim", 0.3)
         sh.text((xl - 1.2, (a + b2) / 2 - 0.9), mm(zb_ - za), 2.3, "right", "dim")
     yb = P(0, zb - lean - sand - 0.15)[1] - 4
-    D.dim_chain(sh, lambda x_, y_: (P(x_, 0)[0], yb), [-Lg / 2, us[0], us[1], Lg / 2], 0.0, "x")
+    D.dim_chain(sh, lambda x_, y_: (P(x_, 0)[0], yb), [-Lg / 2] + us + [Lg / 2], 0.0, "x")
     D.dim_chain(sh, lambda x_, y_: (P(x_, 0)[0], yb - 5), [-Lg / 2, Lg / 2], 0.0, "x")
     for xq in (ox - 4, ox + 4):
         sh.circle((xq, yb - 13), 3.2, "text", 0.25)
@@ -2957,9 +2974,9 @@ def combined_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         py0 = P(0, zt)[1] - Bg * k / 2 + 6
     Q = lambda u_, v_: (pox + u_ * k, py0 + v_ * k)               # noqa: E731
     sh.rect(*Q(-Lg / 2, -Bg / 2), *Q(Lg / 2, Bg / 2), "cut", 0.5)
-    for u0 in us:
-        sh.rect(*Q(u0 - b / 2, -b / 2), *Q(u0 + b / 2, b / 2), "column", 0.35)
-        _brick_band(sh, Q(u0 - b / 2, -b / 2), Q(u0 + b / 2, b / 2), 0.8)
+    for u0, v0 in uv:                                   # every column where it stands on the plan
+        sh.rect(*Q(u0 - b / 2, v0 - b / 2), *Q(u0 + b / 2, v0 + b / 2), "column", 0.35)
+        _brick_band(sh, Q(u0 - b / 2, v0 - b / 2), Q(u0 + b / 2, v0 + b / 2), 0.8)
     sl = D._bars(long_bars)[3] or 0.15
     for i in range(int((Bg - 2 * cov) / sl) + 1):
         v_ = -Bg / 2 + cov + i * sl
@@ -2969,14 +2986,14 @@ def combined_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         sh.line(Q(u_, -Bg / 2 + cov), Q(u_, Bg / 2 - cov), "rebar", 0.1, True)
     sh.text((Q(Lg / 2, 0)[0], Q(0, -Bg / 2)[1] - 5),
             f"ตามยาว {D._bars(long_bars)[1]}@{R.spacing(sl)} · ตามขวาง {D._bars(cross_bars)[1]}@{R.spacing(s_)} ม.", 2.4, "right")
-    D.dim_chain(sh, lambda x_, y_: (Q(x_, 0)[0], Q(0, Bg / 2)[1] + 4), [-Lg / 2, us[0], us[1], Lg / 2], 0.0, "x")
+    D.dim_chain(sh, lambda x_, y_: (Q(x_, 0)[0], Q(0, Bg / 2)[1] + 4), [-Lg / 2] + us + [Lg / 2], 0.0, "x")
     D.dim_chain(sh, lambda x_, y_: (Q(-Lg / 2, 0)[0] - 8, Q(0, y_)[1]), [-Bg / 2, Bg / 2], 0.0, "y")
     by = py0 - Bg * k / 2 - 16
     sh.rect(pox - 22, by, pox + 22, by + 7, "text", 0.35)
     sh.line((pox, by), (pox, by + 7), "text", 0.25)
     sh.text((pox - 11, by + 2.0), mark, 3.4, "center", "text", True)
     sh.text((pox + 11, by + 2.0), f"1:{sc}", 3.2, "center")
-    sh.text((pox, by - 4), "ฐานรากร่วม (รับเสา 2 ต้น)", 2.4, "center")
+    sh.text((pox, by - 4), f"ฐานรากร่วม (รับเสา {len(nodes)} ต้น)", 2.4, "center")
 
 
 def s_footings_std(sh, E, marks):
