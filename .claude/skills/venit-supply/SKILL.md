@@ -31,6 +31,12 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 8. **Privacy**: no credentials, e-mail or private data in code, commits or outside requests.
 9. Sidebar subtitle is «โปรแกรมบริหารพัสดุภาคเวนิช FC» (owner's wording, 13 พ.ย. 2569).
 10. Every report says it is a tool: check against ระเบียบกระทรวงการคลังฯ พ.ศ. 2560 and the agency's ordinance.
+11. **Fold every correction into the program before each exe** (owner, 24 ธ.ค. 2569: «ต่อไปนี้ทุกครั้งที่มีการแก้ไขข้อมูล
+    ให้คุณนำสิ่งที่แก้ไขเข้ามาปรับปรุงในโปรแกรมก่อนทำ exe ทุกครั้ง»). Before any installer push, go through
+    HANDOFF and the conversation for every correction the owner sent (edited documents, corrected wording, data,
+    layout notes). Build each one into the code, defaults or bundled data, then test and screenshot. Only then push
+    without `[skip ci]`. List what went in on the release-notes line of that build, and list anything left out with
+    the reason.
 
 ## 2. History — from the first request to now
 
@@ -53,6 +59,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 21 ธ.ค. | Nine review items: licence «เหมือน Wanicnsurvey2d3d เมื่อครบ 1 ปี ให้ขอรหัสผ่าน», «เพิ่มลำดับที่», 5.1 inspection xlsx not importing, budget before reason + reason from ordinance «ทุกช่องต้องมีที่มา», smaller fonts, signers per กอง, keep every attached document as a file, monthly สขร.1 per กอง and combined (ว 568), 2295 dates → 2026.12.21.1 (`license.py`, `attachments.py`, `pages_docs.py`, `tools/venitsupply_code.py`). |
 | 22 ธ.ค. | «เจ้าหน้าที่พัสดุ ตัดคำว่า พัสดุ ออกทุกรายการ» → «เจ้าหน้าที่» everywhere; «ให้มีลำดับที่ และจัดหน้าจอให้ดูได้ครบทุกข้อมูล» + «ทุกชีส ตรวจสอบด้วย» → row numbers on every `table()`, `fit_columns()` (widths from sample text), `FlowRow` wrapping button rows, every page/tab checked at 1366×768 and 1600×900 with no horizontal scrolling (same version 2026.12.21.1). |
 | 22 ธ.ค. | «บันทึกข้อมูลเพิ่มเติมตามหนังสือสั่งการ … เริ่มจาก 1 ตามขั้นตอน … แก้ไขได้เหมือน word จัดหน้าตามงานสารบัญ» + 6 sample documents and directives ว 322/ว 159/ว 124/ว 78/ว 206 → `casefile.py` + `pages_casefile.py`: case file per procurement/contract (steps 1→9), tabbed info dialog with sources, Word-like editor with saved edits, booklet PDF/Word (cover, TOC with page numbers); JobDialog TOR-10 tab (same version 2026.12.21.1). |
+| 24 ธ.ค. | Installer 2026.12.21.1 built (run 50958486767) after «อนุมัติ สร้างตัวติดตั้ง». New standing rule §1.11: «ทุกครั้งที่มีการแก้ไขข้อมูลให้นำสิ่งที่แก้ไขเข้ามาปรับปรุงในโปรแกรมก่อนทำ exe ทุกครั้ง». |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
