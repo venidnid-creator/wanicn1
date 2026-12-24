@@ -265,5 +265,20 @@
   "Cannot draw the sections: {error}": "วาดรูปตัดขวางไม่ได้: {error}",
   "Cannot compute the earthworks: {error}": "คำนวณงานดินไม่ได้: {error}",
   "Cut {c:.3f} m²": "ดินตัด {c:.3f} ม²",
-  "Fill {f:.3f} m²": "ดินถม {f:.3f} ม²"
+  "Fill {f:.3f} m²": "ดินถม {f:.3f} ม²",
+  "Setting out an axis...": "วางผังแนวศูนย์กลาง (โค้งราบ)...",
+  "Radius to fit at the corners, 0 to leave them <{r:g}>:": "รัศมีโค้งที่จะใส่ทุกมุมหัก, 0 = ใช้เส้นตามเดิม <{r:g}>:",
+  "Station of the start, in metres <{s:g}>:": "สถานีของจุดเริ่ม (เมตร หรือ 1+250) <{s:g}>:",
+  "Instrument point (Enter for coordinates only):": "จุดตั้งกล้อง (Enter ถ้าต้องการแค่พิกัด):",
+  "Back-sight point:": "จุดส่องหลัง:",
+  "The back-sight is on the instrument point.": "จุดส่องหลังอยู่ที่เดียวกับจุดตั้งกล้อง",
+  "The curve does not fit: tangent {t:.2f} m, side {side:.2f} m.": "ใส่โค้งไม่ได้: ระยะสัมผัส {t:.2f} ม. แต่ด้านเหลือ {side:.2f} ม.",
+  "The axis has no length.": "แนวศูนย์กลางไม่มีความยาว",
+  "More than {max} pegs: use a larger step.": "เกิน {max} หมุด: ใช้ช่วงระยะให้มากขึ้น",
+  "SETTING OUT": "ตารางวางผัง",
+  "POINT": "จุด",
+  "TYPE": "ชนิด",
+  "ANGLE RIGHT": "มุมขวา",
+  "Curve {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m": "โค้ง {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} ม.",
+  "{n} pegs, {first} to {last}. PEXPORT writes them for the instrument.": "วางหมุด {n} จุด {first} ถึง {last} · ใช้ PEXPORT ส่งออกไปเข้ากล้อง"
 }

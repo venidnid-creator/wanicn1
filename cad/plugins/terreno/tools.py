@@ -891,3 +891,211 @@ class KmlOverlayTool(_BoundaryTool):
 TOOL_CLASSES.update({"DEMPOINTS": DemPointsTool, "DEMPROFILE": DemProfileTool,
                      "SATIMAGE": SatImageTool, "KMLIN": KmlInTool, "KMLOUT": KmlOutTool,
                      "KMLOVERLAY": KmlOverlayTool})
+
+
+# ======================================================================
+# The Department of Lands (Thailand): its sheets and the state-land layers
+# ======================================================================
+
+from . import landsheet                            # noqa: E402
+
+
+class LandSheetTool(_BoundaryTool):
+    """LANDSHEET: the Department of Lands' UTM sheets an area falls on,
+    each framed and numbered: 1:4,000 (4936II9400) or the parts of one
+    at 1:2,000, 1:1,000 and 1:500 (4936II9400-11 (1:1000))."""
+
+    def start(self) -> None:
+        self.name = "LANDSHEET"
+        self._begin()
+        document = _document(self.ctx)
+        self._georef = actions.georef_of(document)
+        if self._georef is None:
+            problem = tr("The drawing is not georeferenced: run GEOREF first.")
+        elif not _in_model(document):
+            problem = tr("Geographic coordinates are read in model space.")
+        elif landsheet.zone_of(self._georef) is None:
+            problem = tr("Land sheets 1:4,000 need a drawing in UTM zone 47 N or 48 N.")
+        else:
+            return
+        self.ctx.echo(problem)
+        self.ctx.finish()
+
+    def _after_boundary(self) -> None:
+        self._stage = "scale"
+        self.prompt("Sheet scale 1: 4000, 2000, 1000 or 500 <{scale}>:", scale=4000)
+
+    def on_option(self, text: str) -> bool:
+        if self._stage != "scale":
+            return False
+        scale = text.strip().removeprefix("1:").replace(",", "").strip()
+        if scale not in map(str, landsheet.SCALES):
+            self.ctx.echo(tr("Invalid number: {text}", text=text))
+            self._after_boundary()
+            return True
+        self._run(int(scale))
+        return True
+
+    def on_enter(self) -> None:
+        if self._stage == "scale":
+            self._run(4000)
+        else:
+            self.ctx.finish()
+
+    def _run(self, scale: int) -> None:
+        try:
+            count = landsheet.count_box(self._georef, self._polygon, scale)
+            if count > landsheet.MAX_SHEETS:
+                self.ctx.echo(tr("The area spans {n} land sheets, more than {max}: take a smaller one.",
+                                 n=count, max=landsheet.MAX_SHEETS))
+                self.ctx.finish()
+                return
+            found = landsheet.sheets(self._georef, self._polygon, scale)
+        except (ValueError, ArithmeticError):
+            self.ctx.echo(tr("The area is outside UTM zones 47 N and 48 N."))
+            self.ctx.finish()
+            return
+        self.ctx.execute(landsheet.draw(_document(self.ctx), found, scale))
+        names = ", ".join(name for name, _corners in found[:12]) + (" ..." if len(found) > 12 else "")
+        self.ctx.echo(tr("{n} land sheets 1:{scale} on {layer}: {names}",
+                         n=len(found), scale=f"{scale:,}", layer=landsheet.layer_of(scale), names=names))
+        self.ctx.finish()
+
+
+class StateLandTool(Tool):
+    """STATELAND: the layers of state-land boundaries in the colours of
+    the One Map project; selected objects move to the layer named."""
+
+    wants_selection = True
+
+    def start(self) -> None:
+        self.name = "STATELAND"
+        self._entities = []
+
+    def selection_prompt(self) -> str:
+        return tr("Select the boundary lines (Enter for the layers only):")
+
+    def on_selection(self, entities: list) -> None:
+        self._entities = list(entities)
+        self._default = "ONEMAP" if self._entities else "ALL"
+        self.ctx.echo("  ".join(f"{code} = {row[0]}" for code, row in landsheet.STATE_LAND.items()))
+        self._ask()
+
+    def _ask(self) -> None:
+        self.prompt("Boundary code, or ALL for every layer <{code}>:", code=self._default)
+
+    def on_option(self, text: str) -> bool:
+        code = text.strip().upper()
+        if code not in landsheet.STATE_LAND and (code != "ALL" or self._entities):
+            self.ctx.echo(tr("Unknown boundary code: {text}", text=text.strip()))
+            self._ask()
+            return True
+        self._run(code)
+        return True
+
+    def on_enter(self) -> None:
+        self._run(getattr(self, "_default", "ALL"))
+
+    def _run(self, code: str) -> None:
+        codes = list(landsheet.STATE_LAND) if code == "ALL" else [code]
+        self.ctx.execute(landsheet.boundary_layers(_document(self.ctx), codes, self._entities))
+        if self._entities:
+            self.ctx.echo(tr("{n} objects moved to {layer}.", n=len(self._entities),
+                             layer=landsheet.layer_name(code)))
+        else:
+            self.ctx.echo(tr("{n} boundary layers ready.", n=len(codes)))
+        self.ctx.finish()
+
+
+TOOL_CLASSES.update({"LANDSHEET": LandSheetTool, "STATELAND": StateLandTool})
+
+
+# ======================================================================
+# A drone survey on the plan
+# ======================================================================
+
+from . import flightplan                           # noqa: E402
+
+
+class FlightPlanTool(_BoundaryTool):
+    """FLIGHTPLAN: the flight lines, exposures and ground control points
+    of a drone survey over a polygon or a rectangle, in metres."""
+
+    def start(self) -> None:
+        self.name = "FLIGHTPLAN"
+        self._begin()
+        self._camera = (16.0, 23.6, 15.6, 6000.0, 4000.0)
+        self._height, self._laps, self._grade = 90.0, (80.0, 70.0), "PROFESSIONAL"
+
+    def _after_boundary(self) -> None:
+        self._ask("camera")
+
+    def _ask(self, stage: str) -> None:
+        self._stage = stage
+        if stage == "camera":
+            self.prompt("Focal length, sensor width, sensor height (mm), picture width, picture height (pixels) <{c}>:",
+                        c=",".join(f"{v:g}" for v in self._camera))
+        elif stage == "height":
+            self.prompt("Flying height above the ground <{h:g}>:", h=self._height)
+        elif stage == "laps":
+            self.prompt("Forward overlap, side overlap (%) <{a:g},{b:g}>:", a=self._laps[0], b=self._laps[1])
+        else:
+            self.prompt("Camera class [Consumer/Professional/Survey] <Professional>:")
+
+    def on_option(self, text: str) -> bool:
+        if self._stage == "grade":
+            key = {"C": "CONSUMER", "P": "PROFESSIONAL", "S": "SURVEY"}.get(self.option(text))
+            if key is None:
+                return False
+            self._grade = key
+            self._run()
+            return True
+        need = {"camera": 5, "height": 1, "laps": 2}.get(self._stage)
+        if need is None:
+            return False
+        try:
+            values = tuple(float(v) for v in text.replace(",", " ").split())
+            good = len(values) == need and all(0 < v < 1e6 for v in values)
+            if self._stage == "laps":
+                good = len(values) == need and all(0 <= v < 100 for v in values)
+        except ValueError:
+            good = False
+        if not good:
+            self.ctx.echo(tr("Invalid number: {text}", text=text))
+            return True
+        setattr(self, f"_{self._stage}", values[0] if need == 1 else values)
+        self.on_enter()
+        return True
+
+    def on_enter(self) -> None:
+        following = {"camera": "height", "height": "laps", "laps": "grade"}.get(self._stage)
+        if following:
+            self._ask(following)
+        elif self._stage == "grade":
+            self._run()
+        else:
+            self.ctx.finish()
+
+    def _run(self) -> None:
+        try:
+            found = flightplan.plan(self._polygon, self._camera, self._height, *self._laps, self._grade)
+        except OverflowError as exc:
+            self.ctx.echo(tr("The plan needs {n} photographs, more than {max}: fly higher or take a smaller area.",
+                             n=exc.args[0], max=flightplan.MAX_PHOTOS))
+            self.ctx.finish()
+            return
+        except ValueError:
+            self.ctx.echo(tr("The area has no size."))
+            self.ctx.finish()
+            return
+        self.ctx.execute(flightplan.draw(_document(self.ctx), found))
+        self.ctx.echo(tr("GSD {g:.2f} cm. {s} lines {gap:.1f} m apart, a photograph every {base:.1f} m: {n} photographs, "
+                         "{km:.2f} km. {c} ground control points.", g=found["gsd"], s=len(found["lines"]),
+                         gap=found["gap"], base=found["base"], n=found["photos"], km=found["distance"] / 1000,
+                         c=len(found["gcp"])))
+        if self._height > 90:
+            self.ctx.echo(tr("Above 90 m a flight in Thailand needs a permit."))
+        self.ctx.finish()
+
+
+TOOL_CLASSES["FLIGHTPLAN"] = FlightPlanTool

@@ -12,11 +12,13 @@ Sources (the owner's own files):
 from __future__ import annotations
 
 import math
+import re
 
 LECTURE = "เอกสารคำสอนวิชาการสำรวจ 1 ภาควิชาวิศวกรรมโยธา ม.สงขลานครินทร์"
 DOL_BOOK = "คู่มือการปฏิบัติงานเกี่ยวกับการรังวัดเพื่อออกหนังสือสำคัญสำหรับที่หลวง (กองฝึกอบรม กรมที่ดิน)"
 DOL_LAW_URL = "https://www.dol.go.th/map/page-1766047446/"
 
+PEG_WORK = "ระเบียบสำนักเทคโนโลยีทำแผนที่ (กรมที่ดิน) ว่าด้วยการปฏิบัติงานรังวัดหมุดหลักฐานแผนที่ และปริมาณงานขั้นต่ำ พ.ศ. ๒๕๔๗"
 # classes of a closed traverse: linear closure 1 : ratio, angular misclosure c″·√n (None: not given by the source)
 TRAVERSE_CLASSES = {
     "1": {"name": "งานรังวัดชั้นหนึ่ง (ขั้นต่ำ 1:20,000)", "ratio": 20000, "angle_sec": None,
@@ -27,6 +29,12 @@ TRAVERSE_CLASSES = {
           "source": f"{LECTURE} หน้า 72 ข้อ 5.1–5.2"},
     "4": {"name": "งานรังวัดชั้นสี่ 1:2,500 · มุม 1′√n", "ratio": 2500, "angle_sec": 60.0,
           "source": f"{LECTURE} หน้า 72 ข้อ 5.1 และตัวอย่างหน้า 74 (√5 ลิปดา = 134″ เมื่อ n = 5)"},
+    "dol_main": {"name": "กรมที่ดิน เส้นโครงงานหมุดหลักฐานแผนที่หลัก 1:10,000 · มุม 10″√N", "ratio": 10000, "angle_sec": 10.0, "azimuth_pegs": 30,
+                 "source": f"{PEG_WORK} หน้า ๖–๗ ข้อ ๔๖–๔๗"},
+    "dol_minor": {"name": "กรมที่ดิน เส้นโครงงานหมุดหลักฐานแผนที่ย่อย 1:5,000 · มุม 30″√N", "ratio": 5000, "angle_sec": 30.0, "azimuth_pegs": 30,
+                  "source": f"{PEG_WORK} หน้า ๖–๗ ข้อ ๔๖–๔๗"},
+    "dol": {"name": "กรมที่ดิน เส้นโครงงานเก็บรายละเอียด 1:3,000 · มุม 45″√N", "ratio": 3000, "angle_sec": 45.0,
+            "source": "ระเบียบกรมที่ดินว่าด้วยการรังวัดและทำแผนที่เพื่อเก็บรายละเอียดแปลงที่ดิน พ.ศ. ๒๕๔๒ หน้า ๓ ข้อ ๑๐–๑๑"},
     "0": {"name": "งานรังวัดทั่วไป 1:1,000", "ratio": 1000, "angle_sec": None,
           "source": f"{LECTURE} หน้า 72 ข้อ 5.1"},
 }
@@ -81,7 +89,7 @@ DOL_RULES = (
       "ข้อ ๑๔ แผนที่รูปแปลงที่ดินแสดงค่าพิกัดฉากของระวางและพิกัดมุมเขตทุกมุม และจัดทำเป็นข้อมูลดิจิทัลด้วย",
       "ข้อ ๑๖ ส่งสำเนาแผนที่รูปแปลงและข้อมูลดิจิทัลให้กรมที่ดินภายใน ๖๐ วันนับแต่รังวัดเสร็จ"),
      "หน้า ๗๙–๘๒"),
-    ("ระเบียบกรมที่ดินว่าด้วยการรังวัดสอบเขต แบ่งแยก และรวมโฉนดที่ดิน (ฉบับที่ ๒) พ.ศ. ๒๕๓๐",
+    ("ระเบียบกรมที่ดินว่าด้วยการรังวัดสอบเขต แบ่งแยก และรวมโฉนดที่ดิน (ฉบับที่ ๒) พ.ศ. ๒๕๓๐ — ยกเลิกแล้วโดยฉบับ พ.ศ. ๒๕๖๖ (คงไว้อ่านงานเดิม)",
      ("ข้อ ๔ ในระวางระบบพิกัดฉาก ยู ที เอ็ม ใช้ระยะเป็นเมตร ทศนิยม ๓ ตำแหน่ง และค่าพิกัดฉากระบบ ยู ที เอ็ม",
       "ข้อ ๑๐ คำนวณพิกัดฉากของเส้นโครงงานหมุดหลักฐานแผนที่และโยงยึดหลักเขตในระบบ ยู ที เอ็ม โดยปรับแก้"
       "ระยะที่วัดได้จริงบนพื้นดินให้เป็นระยะบนแผนที่ (แบบ ร.ว.๒๕ ง)",
@@ -104,9 +112,7 @@ DOL_RULES = (
 # satellite surveys, sheets and the One Map lines: other documents than the handbook, so each carries its own source
 DOL_GNSS = (
     ("การรังวัดด้วยดาวเทียมและระวางแผนที่ของกรมที่ดิน",
-     ("RTK Network: ตรวจเครื่องรับที่หมุดดาวเทียม Static ที่ทราบค่า ต่างกันไม่เกิน ±๔ ซม. และใช้เฉพาะผลสถานะ Fixed",
-      "RTK Network: คู่หมุดห่างกันไม่น้อยกว่า ๑๐๐ ม. เพื่อให้อะซิมุทละเอียดพอ · หมุดลอยห่างจากหมุดหลักฐานได้ไม่เกิน ๒๐๐ ม.",
-      "สถานีฐานเดี่ยว: แบบสถิต (Static) รับสัญญาณตั้งแต่ ๑ ชั่วโมง · แบบสถิตอย่างเร็ว (Rapid Static) ตั้งแต่ ๒๐ นาที",
+     ("สถานีฐานเดี่ยว: แบบสถิต (Static) รับสัญญาณตั้งแต่ ๑ ชั่วโมง · แบบสถิตอย่างเร็ว (Rapid Static) ตั้งแต่ ๒๐ นาที",
       "ระยะบนแผนที่ = ระยะบนพื้นดิน × C × K โดย C = R / (R + H) และ K คือตัวคูณมาตราส่วนที่จุดใด ๆ",
       "ระวาง ๑ : ๔,๐๐๐ คลุม ๒,๕๐๐ ไร่ · ๑ : ๒,๐๐๐ คลุม ๖๒๕ ไร่ และแบ่งเป็น ๑ : ๕๐๐ ได้ ๑๖ ระวาง",
       "น.ส. ๓ ก. ที่รังวัดได้เนื้อที่เกินหลักฐานเดิมตั้งแต่ ๑๐ % ให้ปฏิบัติตามหนังสือ ที่ มท ๐๕๑๒.๕/ว ๓๖๗๗๒ ลงวันที่ ๒๘ ธ.ค. ๒๕๕๕"),
@@ -161,6 +167,8 @@ def check_traverse(result: dict, n_angles: int, cls: dict) -> dict:
     r = result["ratio"]
     notes.append(f"  ระยะ: 1 : {r:,.0f} เทียบกับ 1 : {cls['ratio']:,} → " + ("ผ่าน" if good else "ไม่ผ่าน")
                  if math.isfinite(r) else f"  ระยะ: ปิดสนิท เทียบกับ 1 : {cls['ratio']:,} → ผ่าน")
+    if n_angles > cls.get("azimuth_pegs", math.inf):
+        notes.append(f"  ⚠ มี {n_angles} หมุด เกิน {cls['azimuth_pegs']}: ต้องรังวัดภาคของทิศทุกประมาณ 20 หมุด ให้แต่ละช่วงไม่เกิน 25 หมุด (ข้อ ๘)")
     return {"passes": bool(ok), "angle_allowance_sec": allow, "notes": notes}
 
 
@@ -172,8 +180,8 @@ def html() -> str:
            "<tr><th>ชั้นงาน</th><th>ระยะ</th><th>มุม</th></tr>"]
     for c in TRAVERSE_CLASSES.values():
         a = "—" if c["angle_sec"] is None else ("1′√n" if c["angle_sec"] == 60 else f"{c['angle_sec']:g}″√n")
-        out.append(f"<tr><td>{c['name'].split(' ')[0]}</td><td>1 : {c['ratio']:,}</td><td>{a}</td></tr>")
-    out.append(f"</table><p><i>ที่มา: {LECTURE} หน้า 72–74</i></p>")
+        out.append(f"<tr><td>{re.split(r" [(]| 1:", c['name'])[0]}</td><td>1 : {c['ratio']:,}</td><td>{a}</td></tr>")
+    out.append(f"</table><p><i>ที่มา: {LECTURE} หน้า 72–74 · ชั้นงานของกรมที่ดิน: {PEG_WORK} และระเบียบเก็บรายละเอียดแปลงที่ดิน พ.ศ. ๒๕๔๒</i></p>")
     out.append("<h4>งานระดับ (K = ระยะทางเป็นกิโลเมตร)</h4><ul>")
     out += [f"<li>{c['name']}</li>" for c in LEVEL_CLASSES.values()]
     out.append(f"</ul><p><i>ที่มา: {LECTURE} หน้า 85</i></p>")
@@ -188,6 +196,12 @@ def html() -> str:
     out.append(f"<p><i>ที่มา: {TAPING_SOURCE}</i></p>")
     out.append(f"<h4>ระเบียบที่เกี่ยวข้อง</h4><p><i>จาก {DOL_BOOK}</i></p>")
     for title, items, page in DOL_RULES:
+        out.append(f"<p><b>{title}</b> ({page})</p><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
+    from core.wanic_landsurvey import RULES
+    from core.wanic_satpeg import RULES as PEG_RULES
+    out.append(f"<h4>ระเบียบกรมที่ดินที่ใช้ในแท็บ «รังวัดที่ดิน» และ «หมุดดาวเทียม»</h4><p><i>อ่านจากเว็บกรมที่ดิน <a href='{DOL_LAW_URL}'>{DOL_LAW_URL}</a> "
+               "เมื่อ 24 ธ.ค. 2569 — ก่อนใช้งานราชการให้ตรวจว่ามีฉบับแก้ไขใหม่กว่าหรือไม่</i></p>")
+    for title, items, page in RULES + PEG_RULES:
         out.append(f"<p><b>{title}</b> ({page})</p><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
     out.append("<h4>งานดาวเทียม ระวาง และแนวเขตที่ดินของรัฐ</h4>")
     for title, items, source in DOL_GNSS:

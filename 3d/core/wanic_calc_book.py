@@ -187,16 +187,18 @@ class Book:
 
     def _split2(self, t: str, w: float, px: float, least: float = 0.6):
         """(first, second) halves at the « · » nearest the middle when ``t`` would need to shrink below
-        ``least`` of ``px`` to fit ``w`` on one line; None when one line is fine or there is no « · »."""
+        ``least`` of ``px`` to fit ``w`` on one line — at a space when there is no « · » (a long formula: the
+        rafter seat's uplift ran over the next cell in Tahoma, 24 Dec); None when one line is fine."""
         from PySide6.QtGui import QFontMetricsF
-        if " · " not in t:
+        sep = " · " if " · " in t else " "
+        if sep not in t.strip():
             return None
         # measured at the smallest size one line may take (whole, hinted pixels — not in proportion)
         if QFontMetricsF(_font(px * least * self.mm)).horizontalAdvance(t) <= w * self.mm * 0.95:
             return None
-        parts = t.split(" · ")
-        best = min(range(1, len(parts)), key=lambda i: abs(len(" · ".join(parts[:i])) - len(t) / 2))
-        return " · ".join(parts[:best]), " · ".join(parts[best:])
+        parts = t.split(sep)
+        best = min(range(1, len(parts)), key=lambda i: abs(len(sep.join(parts[:i])) - len(t) / 2))
+        return sep.join(parts[:best]), sep.join(parts[best:])
 
     def wrap(self, t: str, w: float, px: float, bold: bool = False) -> list:
         """``t`` broken into lines no wider than ``w`` (sheet mm) at « · » or spaces — measured in the

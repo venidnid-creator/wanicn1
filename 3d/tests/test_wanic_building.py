@@ -474,7 +474,7 @@ def test_choosing_a_province_fills_the_bill_at_once(monkeypatch, tmp_path):
                  ("เหล็กเส้นกลม SR24 ขนาด 6 มม.", "กก.", 27.1),
                  ("คอนกรีตผสมเสร็จ 280 ksc. (ลูกบาศก์)", "ลบ.ม.", 2450.0)],
                 "ก.ย. 2569", "https://dataapi.moc.go.th/…")
-    monkeypatch.setattr(P, "fetch_online", fake)
+    monkeypatch.setattr(P, "fetch_tpso", fake)            # สนค. is asked first
     panel = BuildingPanel(_App(Scene()))
     panel.place_room(1.5, 1.5)
     panel.place_room(4.5, 1.5)

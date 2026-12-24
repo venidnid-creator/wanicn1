@@ -265,5 +265,20 @@
   "Cannot draw the sections: {error}": "No se pueden dibujar las secciones: {error}",
   "Cannot compute the earthworks: {error}": "No se puede calcular el movimiento de tierras: {error}",
   "Cut {c:.3f} m²": "Corte {c:.3f} m²",
-  "Fill {f:.3f} m²": "Relleno {f:.3f} m²"
+  "Fill {f:.3f} m²": "Relleno {f:.3f} m²",
+  "Setting out an axis...": "Replanteo de un eje...",
+  "Radius to fit at the corners, 0 to leave them <{r:g}>:": "Radio a ajustar en los vértices, 0 para dejarlos <{r:g}>:",
+  "Station of the start, in metres <{s:g}>:": "Progresiva del inicio, en metros <{s:g}>:",
+  "Instrument point (Enter for coordinates only):": "Punto de estación (Intro para solo coordenadas):",
+  "Back-sight point:": "Punto de vista atrás:",
+  "The back-sight is on the instrument point.": "La vista atrás está sobre el punto de estación.",
+  "The curve does not fit: tangent {t:.2f} m, side {side:.2f} m.": "La curva no cabe: tangente {t:.2f} m, lado {side:.2f} m.",
+  "The axis has no length.": "El eje no tiene longitud.",
+  "More than {max} pegs: use a larger step.": "Más de {max} estacas: use un paso mayor.",
+  "SETTING OUT": "REPLANTEO",
+  "POINT": "PUNTO",
+  "TYPE": "TIPO",
+  "ANGLE RIGHT": "ÁNGULO DERECHO",
+  "Curve {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m": "Curva {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m",
+  "{n} pegs, {first} to {last}. PEXPORT writes them for the instrument.": "{n} estacas, {first} a {last}. PEXPORT las escribe para el instrumento."
 }

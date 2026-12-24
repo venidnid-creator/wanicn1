@@ -80,6 +80,18 @@ def sheet(lat: float, lon: float) -> dict:
             "corners": [("ซ้ายล่าง", s, w), ("ขวาล่าง", s, w + .25), ("ซ้ายบน", s + .25, w), ("ขวาบน", s + .25, w + .25)]}
 
 
+#: sheets of a 1:4,000 sheet along one side, by scale (ระเบียบสร้างระวาง พ.ศ. 2547 ภาคผนวก ข รูปที่ 3)
+LAND_SCALES = {4000: 1, 2000: 2, 1000: 4, 500: 8}
+
+
+def land_part(E: float, N: float, scale: int) -> int:
+    """The number of the larger-scale sheet in its 1:4,000 sheet, from the upper left, along the rows."""
+    n = LAND_SCALES[scale]
+    size = 2000 / n
+    col, row = int(((E + .005) % 2000) // size), int(((N + .005) % 2000) // size)
+    return (n - 1 - row) * n + col + 1
+
+
 def land_sheet(E: float, N: float, zone: int) -> dict:
     """The Department of Lands' UTM sheet 1:4,000 (2 × 2 km, 2,500 ไร่) of an Indian 1975 point: the number of the L7017
     sheet its lower left corner lies on, then the last two figures of the corner's km, E and N — «4936II9400» (คู่มือ
@@ -92,6 +104,15 @@ def land_sheet(E: float, N: float, zone: int) -> dict:
 
 def from_land_sheet(text: str) -> dict:
     """«4936II9400», «4936 II 9400» → zone and lower left corner on Indian 1975."""
+    part = re.fullmatch(r"(.*\d{4})\s*-\s*(\d{1,2})\s*\(\s*1\s*[:/]\s*([\d,]+)\s*\)\s*", text)
+    if part:                                                            # «5136 IV 6636-11 (1:1000)»
+        r, scale, k = from_land_sheet(part[1]), int(part[3].replace(",", "")), int(part[2])
+        n = LAND_SCALES.get(scale, 1)
+        if n == 1 or not 1 <= k <= n * n:
+            raise ValueError("หมายเลขแผ่นไม่ถูกต้อง: 1:2,000 มี 1–4 · 1:1,000 มี 1–16 · 1:500 มี 1–64")
+        row, col = divmod(k - 1, n)
+        size = 2000 // n
+        return {**r, "no": f"{r['no']}-{k} (1:{scale})", "E": r["E"] + col * size, "N": r["N"] + (n - 1 - row) * size, "size": size}
     m = re.fullmatch(r"(\d\d)(\d\d)(IV|I{1,3}|[1-4])(\d\d)(\d\d)", re.sub(r"[\s\-/]", "", text.upper()))
     if not m or int(m[4]) % 2 or int(m[5]) % 2:
         raise ValueError("เลขระวาง 1:4,000 ไม่ถูกต้อง เช่น 4936II9400 (เลขสองชุดท้ายต้องเป็นเลขคู่)")
