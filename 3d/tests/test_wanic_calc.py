@@ -407,3 +407,30 @@ def test_a_one_way_slab_puts_half_its_span_on_each_long_beam():
     assert labels
     q = float(labels[0][0].split("พื้นทางเดียว ")[1].split(" ")[0].replace(",", ""))
     assert any(abs(w - q * 1.0) < 1.0 for _l, w in labels)          # S/2 = 1.0 m on the long beams
+
+
+def test_a_long_formula_without_a_dot_takes_two_lines_in_its_cell(tmp_path, monkeypatch):
+    """The rafter seat's uplift ran over the next cell with the wider Tahoma of Windows (24 Dec)."""
+    from PySide6.QtGui import QFontMetricsF
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_calc_book as CB
+    font = CB._font
+
+    def wide(px, bold=False):
+        f = font(px, bold)
+        f.setStretch(130)
+        return f
+    monkeypatch.setattr(CB, "_font", wide)
+    seen = []
+
+    def tx(self, x, y, w, h, t, px=6.0, *a, **k):
+        seen.append((t, w * self.mm, QFontMetricsF(CB._font(px * self.mm)).horizontalAdvance(t)))
+    bk = CB.Book(str(tmp_path / "t.pdf"), {})
+    monkeypatch.setattr(CB.Book, "text", tx)
+    t = "T = 16.0 × 1.00 × (1.75 + 0.60) / cosθ + 0.8 × 60 × 1.00 × 0.60 = 72 กก./จุด"
+    bk.table(10, 10, [76, 64], [[t, "4,157 กก."]], left=True)
+    halves = [s for s in seen if s[0] != "4,157 กก."]
+    assert len(halves) == 2 and " ".join(s[0] for s in halves) == t
+    assert all(need <= room for _t, room, need in seen)
+    bk.p.end()
