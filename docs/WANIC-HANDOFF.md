@@ -526,7 +526,7 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - core/wanic_pavement.py: AIInput.build_years, AIInput.classes (hb/mt/ht counts); ai_report sections 1–5 laid out like the owner's Excel (ADT by class, lane %, construction years, N, ITN, AF, DTN, TA needed/designed per layer). Checked: N 609.3, ITN 1436.82, AF 1.2091, DTN 1737.27, TA 29.42/22.30/15.46 (needed), 30.22/23.56/18.00 (designed) — same as the owner's sheet.
 - drr_tables_html(adt, cbr): the full ทช. standard AC and DBST tables with the selected row marked, for comparison.
 - plugins/wanic_road.py: lane % and construction-years spins.
-- Still open: Road Note 29 vs EP41 Excel field check.
+- ✓ (24 Dec) Road Note 29 vs EP5.1: ESA 50,515.50 identical; the slab from the chart is read by hand on the sheet (19 cm) — the program reads the curve (12.8 cm) or the typed chart_mm. EP41 = AI 1970 matched 1 Dec.
 
 ## 2026-12-01 (2) — RN29 = EP5.1 Excel, S slab sheet, owner figure, deed site plan
 - RN29 report: every field of the owner's EP5.1 Excel (ADHV with numbers, gross weight column, soil table 3.11, As terms) + plain-Thai notes (`_ex`). Checked vs Excel: ADHV 2/1, cumulative 9,181.86/4,590.93, VEF 3.401/4.780, ESA 50,515.5, As 0.6545 — equal. Excel's «19 ซม. จากกราฟ» is a hand reading; ours reads the curve (128 mm) and the designer types the slab.

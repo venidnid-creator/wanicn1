@@ -131,3 +131,24 @@ def test_ai_layers_typed_by_the_designer_as_the_owners_excel():
     assert [round(x[4], 2) for x in r.layers] == [8.0, 10.0, 5.56, 6.67]
     assert [round(c[3], 2) for c in r.checks] == [18.0, 23.56, 30.22] and all(c[4] for c in r.checks)
     assert [round(c[2], 2) for c in r.checks] == [15.46, 22.3, 29.42]
+
+
+def test_rn29_the_owners_ep51_sheet():
+    """The owner's EP5.1_Program_Road_Note_29_rev.xls (checked 24 Dec): 2 lanes 6 m, ADT 100, heavy 20 %
+    (6-wheel 20 %, 10-wheel 10 %), r 5 %, 10 years, CBR 5, loaded 95 % — every number up to the cumulative
+    standard axles is the sheet's. The sheet reads the slab off the chart by hand («โดยประมาณ» 19 cm, chosen
+    20 cm); the program reads the Fig. 3.16 curve (12.8 cm → 15 cm) unless the designer types chart_mm."""
+    r = V.design_rn29(V.RNInput(adt=100, lanes=2, width=6.0, heavy_pct=20, loaded_pct=95, growth_pct=5,
+                                years=10, cbr=5,
+                                trucks=(V.Truck("LT", 20, (4.0, 11.0)), V.Truck("HT", 10, (5.0, 10.0, 10.0)))))
+    assert [round(n, 6) for _k, n in r.per_day] == [2.0, 1.0]
+    assert close(r.cumulative[0][1], 9181.861550950647, 1e-6) and close(r.cumulative[1][1], 4590.930775475324, 1e-6)
+    assert close(r.vef[0][2], 3.4010622710622704, 1e-9) and close(r.vef[1][2], 4.780322344322343, 1e-9)
+    assert close(r.esa_rows[0][3], 29666.67875410277, 1e-6) and close(r.esa_rows[1][3], 20848.8225188797, 1e-6)
+    assert close(r.esa, 50515.50127298247, 1e-6)
+    hand = V.design_rn29(V.RNInput(adt=100, lanes=2, width=6.0, heavy_pct=20, loaded_pct=95, growth_pct=5,
+                                   years=10, cbr=5, chart_mm=190.0,
+                                   trucks=(V.Truck("LT", 20, (4.0, 11.0)), V.Truck("HT", 10, (5.0, 10.0, 10.0)))))
+    assert hand.slab_chart_mm == 190.0 and hand.slab_cm == 19.0      # the least whole cm over the hand reading
+    chosen = V.design_rn29(V.RNInput(**{**hand.inp.__dict__, "slab_cm": 20.0}))
+    assert chosen.slab_cm == 20.0 and chosen.ok                      # the sheet's own choice, typed in
