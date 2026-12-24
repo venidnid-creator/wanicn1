@@ -338,8 +338,13 @@ class ProcureDialog(QDialog):
         for k, name in P.WORK_TYPE_NAMES.items():
             self.kind.addItem(name, k)
         self.kind.currentIndexChanged.connect(self._kind_changed)
+        self.south = QCheckBox("งานใน 3 จังหวัดชายแดนภาคใต้ (ยะลา ปัตตานี นราธิวาส) — ราคากลางบวกเพิ่มร้อยละ 5")
+        self.south.setToolTip("ใช้ได้ทุกประเภทงาน: ราคากลางทุกรายการ × 1.05 ก่อนปรับลดตาม ว651\n"
+                              "(โปรแกรมเลือกให้เองเมื่อใบแจ้งปริมาณงานระบุจังหวัดหรือมีบรรทัด «บวกเพิ่ม 5% …»)")
+        self.south.toggled.connect(self._south_changed)
         f.addWidget(QLabel("ประเภทงาน:"), 0, 0)
-        f.addWidget(self.kind, 0, 1, 1, 3)
+        f.addWidget(self.kind, 0, 1)
+        f.addWidget(self.south, 0, 2, 1, 2)
         self.fields = {}
         spec = (("title", "ชื่อโครงการ"), ("agency", "หน่วยงานเจ้าของโครงการ"), ("place", "สถานที่ก่อสร้าง"),
                 ("project_no", "เลขที่โครงการ"), ("contractor", "ชื่อผู้รับจ้าง"), ("contract_no", "สัญญาเลขที่"),
@@ -539,6 +544,9 @@ class ProcureDialog(QDialog):
                                 f"รับข้อมูลแล้ว {len(p.leaves):,} รายการ (หัวข้อ {len(p.items) - len(p.leaves):,})\n"
                                 f"ค่างานต้นทุน {p.cost_total:,.2f} บาท"
                                 + (f"\nFactor F {P.factor_text(p)} → ราคากลาง {p.mid_price:,.2f} บาท" if p.factor else "")
+                                + (f"\nงานใน 3 จังหวัดชายแดนภาคใต้ → ราคากลางบวกเพิ่มร้อยละ 5 = "
+                                   f"{P.r2(p.mid_price * p.uplift):,.2f} บาท (ยกเลิกได้ที่ช่อง «งานใน 3 จังหวัด…»)"
+                                   if p.is_south else "")
                                 + "\n\nต่อไป: กรอกราคากลางและราคาเสนอ")
         self.ask_prices()
         self.save_project(quiet=True)
@@ -563,6 +571,16 @@ class ProcureDialog(QDialog):
         if self._filling:
             return
         self.p.work_type = self.kind.currentData()
+        if self.p.work_type == "building_south":         # ตัวอย่างที่ 2 = อาคาร + 3 จังหวัด
+            self.p.south = True
+        self.fill()
+
+    def _south_changed(self, on):
+        if self._filling:
+            return
+        self.p.south = bool(on)
+        if self.p.work_type in ("building", "building_south"):   # keep the two building examples in step
+            self.p.work_type = "building_south" if on else "building"
         self.fill()
 
     def _months_changed(self, m):
@@ -609,6 +627,7 @@ class ProcureDialog(QDialog):
             p = self.p
             i = self.kind.findData(p.work_type)
             self.kind.setCurrentIndex(max(0, i))
+            self.south.setChecked(p.is_south)
             for k, e in self.fields.items():
                 e.setText(P.arabic(getattr(p, k)) or "")
             if p.items and not p.contract_date:          # ลงวันที่: today unless chosen

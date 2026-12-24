@@ -613,3 +613,26 @@ def test_hide_the_contract_day_when_printing():
     assert P.Project.from_dict(p.to_dict()).hide_day is True
     p.contract_date = ""
     assert P.contract_date_text(p) == "................"
+
+
+def test_southern_provinces_for_road_work_too():
+    """A road job in ปัตตานี (owner's bill: ราคากลาง 662,801.92, «บวกเพิ่ม 5% ของราคากลาง (เฉพาะ 3 จังหวัดชายแดนภาคใต้)»
+    = 695,942.02): every kind of work can be in the 3 southern provinces — each line's ราคากลาง × 1.05 before ว651
+    reduces it, and the bill's own 5 % line turns it on."""
+    from readwanicn import procure_report as R
+    items = [P.Item(name="งานดินถมคันทาง", unit="ลบ.ม.", qty=50.4, cost=20760.26, no="1", code="1.2", level=2),
+             P.Item(name="ผิวทางคอนกรีต", unit="ตร.ม.", qty=336, cost=465735.57, no="2", code="1.4", level=2)]
+    p = P.Project(items=items, factor=1.3624, offer=600000, work_type="road")
+    p.mid_price = P.bill_mid(p)
+    assert p.uplift == 1.0
+    p.south = True
+    assert p.is_south and p.uplift == 1.05
+    res = P.compute_651(p)
+    assert res.mid_up_total == P.r2(P.r2(p.mid_price) * 1.05) and res.groups[0][4] == res.mid_up_total
+    assert res.reduced_total == 600000.0
+    assert all(abs(r.mid_up - r.mid * 1.05) < 1e-6 for r in res.rows)
+    texts = [b.text for b in R.report_651(p)[0].blocks if isinstance(b, R.Para)]
+    assert P.SOUTH_NOTE in texts
+    assert P.is_south_bill([["รวมค่าวัสดุและค่าแรงงาน"], ["บวกเพิ่ม 5% ของราคากลาง (เฉพาะ 3 จังหวัดชายแดนภาคใต้)"]])
+    assert not P.is_south_bill([["ถนนลาดยาง จังหวัดภูเก็ต"]])
+    assert P.Project.from_dict(p.to_dict()).is_south

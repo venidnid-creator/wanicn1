@@ -235,6 +235,7 @@ class Project:
     budget: float = 0.0             # วงเงินงบประมาณ
     project_no: str = ""            # เลขที่โครงการ (e-GP)
     work_type: str = "building"     # key of WORK_TYPES (ว651 ตัวอย่าง 4 งาน)
+    south: bool = False             # งานใน 3 จังหวัดชายแดนภาคใต้ — ราคากลางบวกเพิ่มร้อยละ 5 (ทุกประเภทงาน)
     factor: float = 0.0             # Factor F / Vat ในไฟล์ (0 = ไม่ทราบ)
     mid_price: float = 0.0          # ราคากลาง (รวมค่าใช้จ่ายพิเศษ)
     offer: float = 0.0              # ราคาตามคำเสนอของผู้ชนะ
@@ -286,8 +287,13 @@ class Project:
         return WORK_TYPES.get(self.work_type, WORK_TYPES["building"])
 
     @property
+    def is_south(self) -> bool:
+        """3 จังหวัดชายแดนภาคใต้: ตัวอย่างที่ 2 of ว651 (อาคาร) or any kind of work with «south» set."""
+        return bool(self.south) or self.work_type == "building_south"
+
+    @property
     def uplift(self) -> float:
-        return self.work[2]
+        return SOUTH_UPLIFT if self.is_south else 1.0
 
     @property
     def leaves(self) -> list:
@@ -670,8 +676,18 @@ def guess_work_type(rows) -> str:
     if "ชลประทาน" in head:
         return "irrigation"
     if "อาคาร" in head:
-        return "building_south" if any(w in head for w in ("ยะลา", "ปัตตานี", "นราธิวาส")) else "building"
+        return "building_south" if is_south_bill(rows) else "building"
     return ""
+
+
+SOUTH_WORDS = ("ยะลา", "ปัตตานี", "นราธิวาส", "3จังหวัดชายแดนภาคใต้", "สามจังหวัดชายแดนภาคใต้")
+
+
+def is_south_bill(rows) -> bool:
+    """The bill is for the three southern border provinces: it names ยะลา/ปัตตานี/นราธิวาส or carries the line
+    «บวกเพิ่ม 5% ของราคากลาง (เฉพาะ 3 จังหวัดชายแดนภาคใต้)»."""
+    allt = _norm(" ".join(text(c) for r in rows for c in r))
+    return any(w in allt for w in SOUTH_WORDS)
 
 
 def read_bill(path) -> Project:
@@ -702,6 +718,7 @@ def read_bill(path) -> Project:
     if kind:
         p.work_type = kind
     p.work_type_found = bool(kind)
+    p.south = is_south_bill(all_rows)                # ทุกประเภทงาน: ราคากลางบวกเพิ่มร้อยละ 5
     # ราคากลาง: each line's ค่างานต้นทุน × its own Factor F, rounded the way the bill's ราคากลาง column is
     p.rounding = guess_rounding(p.items)
     if p.factor:
@@ -923,7 +940,8 @@ def compute_651(p: Project) -> Result651:
                                     ("ค่าใช้จ่ายพิเศษตามข้อกำหนด", lambda it: it.special, 1.0)]:
         sel = [r for r in rows if not r.item.header and pick(r.item)]
         groups.append((name, sum(r.cost for r in sel), fac, r2(sum(r.mid for r in sel)),
-                       r2(sum(r.mid_up for r in sel)), r2(sum(r.reduced for r in sel))))
+                       r2(r2(sum(r.mid for r in sel)) * up),       # ราคากลางของกลุ่ม × 1.05 (ว651 ตัวอย่างที่ 2)
+                       r2(sum(r.reduced for r in sel))))
     mid_total = sum(r.mid for r in rows)
     mid_total = r2(mid_total)
     if p.mid_price and abs(mid_total - r2(p.mid_price)) > 1.0:

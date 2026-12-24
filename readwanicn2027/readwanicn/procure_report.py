@@ -587,7 +587,7 @@ def report_651(p: P.Project) -> list:
     south = res.uplift > 1.0
     work = _work_name(p)
     qty_word = p.work[1]
-    building = p.work_type in ("building", "building_south")
+    building = p.work_type in ("building", "building_south")     # ไม่ใช่ทาง/ชลประทาน
     title = P.arabic(p.title) or "..........................."
     head_line = project_name(p)
     if p.budget:
@@ -674,7 +674,8 @@ def report_651(p: P.Project) -> list:
             else:
                 # งานทาง/ชลประทาน (ตัวอย่าง ว651 26 ก.ย. 2568): หัวข้อแสดงเฉพาะราคากลาง ช่องปริมาณ «-»
                 row[3] = C("-", align="center")
-                row += [C(""), C(""), N(sub["mid"].get(i))] + ([N(sub["mid_up"].get(i))] if south else []) \
+                nz = lambda v: N(v) if v else C("")      # a heading with nothing under it stays blank
+                row += [C(""), C(""), nz(sub["mid"].get(i))] + ([nz(sub["mid_up"].get(i))] if south else []) \
                     + [C(""), C("")]
         elif kind == "line":
             adj = i == res.adjust_row
