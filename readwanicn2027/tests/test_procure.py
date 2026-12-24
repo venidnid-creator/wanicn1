@@ -596,3 +596,20 @@ def test_651_summary_table_caption_names_the_agency():
     p.agency = ""
     texts = [b.text for b in R.report_651(p)[0].blocks if isinstance(b, R.Para)]
     assert "ตาราง : สรุปราคากลางโครงการงานก่อสร้างทาง สะพาน และท่อเหลี่ยม" in texts
+
+
+def test_hide_the_contract_day_when_printing():
+    """«ปิดวันที่ตอนพิมพ์»: the signing day may move, so ว651 สิ่งที่ส่งมาด้วย 2 prints «ลงวันที่ ........ มกราคม 2570»
+    — month and year kept, the day left to be written; the setting is saved with the project."""
+    from readwanicn import procure_report as R
+    items = [P.Item(name="งานดิน", unit="ลบ.ม.", qty=10, cost=1000, no="1", code="1", level=1)]
+    p = P.Project(items=items, factor=1.3, offer=1200, work_type="road", contract_no="5/2570", contract_date="2027-01-08")
+    p.mid_price = P.bill_mid(p)
+    assert P.contract_date_text(p) == "8 มกราคม 2570"
+    p.hide_day = True
+    assert P.contract_date_text(p) == "........ มกราคม 2570"
+    texts = [b.text for b in R.report_651(p)[1].blocks if isinstance(b, R.Para)]
+    assert any("ลงวันที่ ........ มกราคม 2570" in t for t in texts)
+    assert P.Project.from_dict(p.to_dict()).hide_day is True
+    p.contract_date = ""
+    assert P.contract_date_text(p) == "................"

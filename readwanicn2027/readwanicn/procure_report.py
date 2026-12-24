@@ -713,7 +713,7 @@ def report_651(p: P.Project) -> list:
     if south:
         b.p(P.SOUTH_NOTE, align="center", size=11)
     b.p(f"เลขที่ {P.arabic(p.contract_no) or '................'}  ลงวันที่ "
-        f"{P.thai_date(p.contract_date) or '................'}", align="center", size=12)
+        f"{P.contract_date_text(p)}", align="center", size=12)
     b.p(head_line, align="center", size=11.5)
     info = [("หน่วยงานเจ้าของโครงการ", P.arabic(p.agency)),
             ("วงเงินงบประมาณ", f"{p.budget:,.2f}  บาท" if p.budget else ""),

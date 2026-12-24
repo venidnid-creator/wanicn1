@@ -110,6 +110,17 @@ def thai_date(s) -> str:
     return f"{d.day} {THAI_MONTHS[d.month - 1]} {d.year + 543}"
 
 
+def contract_date_text(p) -> str:
+    """ลงวันที่ of the contract as printed: '8 มกราคม 2570', or with «ปิดวันที่» '........ มกราคม 2570'
+    (the signing day may move — the day is written by hand); '................' when no date."""
+    d = iso_date(p.contract_date)
+    if d is None:
+        return arabic(p.contract_date) or "................"
+    if p.hide_day:
+        return f"........ {THAI_MONTHS[d.month - 1]} {d.year + 543}"
+    return thai_date(p.contract_date)
+
+
 def month_labels(start, n: int) -> list:
     """Calendar month of each plan month from the start date: ['พ.ย. 69', 'ธ.ค. 69', …] or [] without a date."""
     d = iso_date(start)
@@ -220,6 +231,7 @@ class Project:
     contractor: str = ""            # ชื่อผู้รับจ้าง
     contract_no: str = ""
     contract_date: str = ""
+    hide_day: bool = False          # «ปิดวันที่» — print «ลงวันที่ ........ มกราคม 2570» (day left blank to write at signing)
     budget: float = 0.0             # วงเงินงบประมาณ
     project_no: str = ""            # เลขที่โครงการ (e-GP)
     work_type: str = "building"     # key of WORK_TYPES (ว651 ตัวอย่าง 4 งาน)

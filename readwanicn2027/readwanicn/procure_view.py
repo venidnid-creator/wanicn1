@@ -12,7 +12,7 @@ import datetime as dt
 from PySide6.QtCore import QDate, QLocale, QSettings, QStandardPaths, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCalendarWidget, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QAbstractItemView, QCalendarWidget, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
     QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
@@ -346,9 +346,18 @@ class ProcureDialog(QDialog):
                 ("contract_date", "ลงวันที่"), ("signer", "ผู้ลงนามแผน (ผู้รับจ้าง)"))
         for i, (key, label) in enumerate(spec):
             if key == "contract_date":
-                e = ThaiDateEdit()
-                e.changed.connect(lambda iso: self._set_field("contract_date", iso))
-                self.contract_date = e
+                self.contract_date = ThaiDateEdit()
+                self.contract_date.changed.connect(lambda iso: self._set_field("contract_date", iso))
+                self.hide_day = QCheckBox("ปิดวันที่ตอนพิมพ์ (เว้นวันไว้เขียนเอง)")
+                self.hide_day.setToolTip("พิมพ์ «ลงวันที่ ........ มกราคม 2570» เว้นวันที่ไว้เขียนเอง\n"
+                                         "เพราะวันลงนามสัญญาอาจเลื่อนได้ (เดือนและปียังพิมพ์ตามที่เลือก)")
+                self.hide_day.toggled.connect(lambda on: self._set_field("hide_day", bool(on)))
+                e = QWidget()
+                hd = QVBoxLayout(e)                     # the date keeps its full width; the switch below it
+                hd.setContentsMargins(0, 0, 0, 0)
+                hd.setSpacing(2)
+                hd.addWidget(self.contract_date)
+                hd.addWidget(self.hide_day)
             else:
                 e = QLineEdit()
                 e.editingFinished.connect(lambda k=key, w=e: self._set_field(k, w.text()))
@@ -607,6 +616,9 @@ class ProcureDialog(QDialog):
             self.contract_date.set_iso(p.contract_date if P.iso_date(p.contract_date) else "")
             if not P.iso_date(p.contract_date) and p.contract_date:
                 self.contract_date.view.setText(P.arabic(p.contract_date))
+            self.hide_day.blockSignals(True)
+            self.hide_day.setChecked(bool(p.hide_day))
+            self.hide_day.blockSignals(False)
             self.budget.set_value(p.budget)
             self.months.setValue(p.months or 4)
             self.days.setValue(p.days or 30 * (p.months or 4))
