@@ -460,12 +460,17 @@ class SurveyPanel(QWidget):
             for i, s in enumerate(r["sets"], 1):
                 lines.append(f"ชุดที่ {i}: หน้าซ้าย {S.dms(s['left'])} · หน้าขวา {S.dms(s['right'])} · "
                              f"เฉลี่ย {S.dms(s['mean'])}")
+            off = [abs((s["mean"] - r["angle"] + 180) % 360 - 180) * 3600 for s in r["sets"]]
         else:
             r = FB.drdr(read)
+            off = [abs(r["correction_sec"])] * 2
             lines.append(f"ชุดที่ 1 (A→B) {S.dms(r['raw'][0])} · ชุดที่ 2 (B→A) {S.dms(r['raw'][1])}")
             lines.append(f"ผลรวมคลาดเคลื่อนจาก 360°: {r['misclosure_sec']:+.2f}″ · ค่าแก้มุมละ "
                          f"{r['correction_sec']:+.2f}″")
         lines.append(f"มุมราบเวียนขวา A→B = {S.dms(r['angle'])}")
+        if len(off) > 1:
+            lines.append(f"แต่ละชุดต่างจากค่าเฉลี่ยมากสุด {max(off):.1f}″ · เกณฑ์หมุดหลักฐานแผนที่ กรมที่ดิน {SP.SET_SEC:g}″ (พ.ศ. 2547 ข้อ 45): "
+                         + ("ผ่าน" if max(off) <= SP.SET_SEC + 1e-6 else "ไม่ผ่าน"))
         z = FB.zenith([(S.parse_angle(a), S.parse_angle(b)) for a, b in _cells(self.f_v)])
         for i, p in enumerate(z["pairs"], 1):
             lines.append(f"มุมดิ่งคู่ที่ {i}: คลาดเคลื่อนจาก 360° {p['misclosure_sec']:+.2f}″ · Z {S.dms(p['z'])}")
@@ -553,6 +558,8 @@ class SurveyPanel(QWidget):
                  f"(ΔE {r['fE']:+.4f}, ΔN {r['fN']:+.4f}) · ความยาวรวม {r['length']:,.3f} ม.",
                  f"อัตราส่วนความถูกต้อง 1 : {r['ratio']:,.0f}"]
         lines += [f"เกณฑ์ {cls['name']}: " + ("ผ่าน ✓" if ok["passes"] else "ไม่ผ่าน ✗")] + ok["notes"]
+        if self.t_cls.currentData() == "dol":
+            lines += [f"  ⚠ {x} (ข้อ ๔)" for x in LS.check_line(r["length"], len(ang))]
         lines.append(f"ที่มา: {cls['source']}")
         lines.append("จุดหลังปรับแก้:")
         for i, (e, n) in enumerate(r["points"]):
@@ -1934,7 +1941,7 @@ class SurveyPanel(QWidget):
     # ---- the Department of Lands' satellite pegs, regulation of 2553 ---------------------
     def _tab_peg(self, w):
         v = QVBoxLayout(w)
-        note = QLabel("ตรวจงานหมุดหลักฐานแผนที่โดยระบบดาวเทียม: Static · Rapid Static · RTK · ภาคของทิศ ตามระเบียบกรมที่ดิน พ.ศ. 2553\n"
+        note = QLabel("ตรวจงานหมุดหลักฐานแผนที่โดยระบบดาวเทียม: Static · Rapid Static · RTK · ภาคของทิศ ตามระเบียบกรมที่ดิน พ.ศ. 2553 และ พ.ศ. 2547\n"
                       "กรอกเฉพาะหน้าที่ใช้ ตารางที่ว่างจะข้ามไป · ตัวเลขในตารางเป็นตัวอย่าง")
         note.setWordWrap(True)
         v.addWidget(note)
@@ -1942,7 +1949,8 @@ class SurveyPanel(QWidget):
         pages = QTabWidget()
         v.addWidget(pages, 1)
         lay = []
-        for t_ in ("1 การรับสัญญาณ", "2 ตรวจสถานีฐาน", "3 หมุด 3 หมุด", "4 ภาคของทิศ", "5 รูปปิดบรรจบ", "6 รหัสหมุด"):
+        for t_ in ("1 การรับสัญญาณ", "2 ตรวจสถานีฐาน", "3 หมุด 3 หมุด", "4 ภาคของทิศ", "5 รูปปิดบรรจบ", "6 รหัสหมุด",
+                   "7 หมุดเดิม", "8 ดาว / ดวงอาทิตย์", "9 แผนเวลา"):
             q = QWidget()
             pages.addTab(q, t_)
             lay.append(QVBoxLayout(q))
@@ -1998,6 +2006,30 @@ class SurveyPanel(QWidget):
         self.pg_code = QLineEdit("D10053, D11145/1, T5900001, V0800001, E020001")
         lay[5].addWidget(self.pg_code)
         lay[5].addStretch(1)
+        words(6, "ตรวจหมุดหลักฐานแผนที่เดิมก่อนใช้ออกหรือเข้าบรรจบ (ระเบียบ พ.ศ. 2547 ข้อ 48: มุม 30″ ระยะ 1:10,000)")
+        self.pg_old = _table(["หมุด", "มุมเดิม (° ′ ″)", "มุมที่วัดได้", "ระยะเดิม (ม.)", "ระยะที่วัดได้"], 8)
+        lay[6].addWidget(self.pg_old)
+        self.pg_body = QComboBox()
+        for k, x in SP.ASTRO.items():
+            self.pg_body.addItem(f"{x[0]} (ไม่เกิน {x[1]:g}″ ไม่น้อยกว่า {x[2]} {'หน้า' if k == 'star' else 'ชุด'})", k)
+        self.pg_body.setCurrentIndex(1)
+        g = QFormLayout()
+        g.addRow("รังวัดจาก", self.pg_body)
+        lay[7].addLayout(g)
+        words(7, "ภาคของทิศที่คำนวณได้ แถวละหนึ่งหน้า (ดาว) หรือหนึ่งชุด (ดวงอาทิตย์) · งานดาวใช้คอลัมน์แรก (พ.ศ. 2547 ข้อ 43–44)")
+        self.pg_astro = _table(["ดาว หรือภาคเช้า (° ′ ″)", "ภาคบ่าย (° ′ ″)"], 32)
+        self.pg_astro.setColumnWidth(0, 200)
+        lay[7].addWidget(self.pg_astro)
+        words(8, "จำนวนวันทำการอย่างช้าตามปริมาณงานขั้นต่ำของกรมที่ดิน (พ.ศ. 2547 ข้อ 36–42) ใช้ประมาณเวลางาน")
+        g = QFormLayout()
+        lay[8].addLayout(g)
+        self.pg_work = {}
+        for k, x in SP.WORK.items():
+            self.pg_work[k] = _num(0, 100000, 2 if k == "km" else 0, 0, suffix=f" {x[1]}")
+            g.addRow(f"{x[0]} (วันละ {x[2]:g})", self.pg_work[k])
+        self.pg_party = _num(1, 100, 0, 1, suffix=" หน่วย")
+        g.addRow("จำนวนหน่วยสำรวจ", self.pg_party)
+        lay[8].addStretch(1)
         self.pg_out = QTextBrowser()
         self.pg_out.setMinimumHeight(320)
         v.addWidget(self.pg_out, 2)
@@ -2007,7 +2039,8 @@ class SurveyPanel(QWidget):
         self.pg_zone.setCurrentIndex(S.THAI_ZONES.index(x["zone"]))
         self.pg_datum.setCurrentText(x["datum"])
         self.pg_H.setValue(x["H"])
-        for t_, rows in ((self.pg_base, x["base"]), (self.pg_tri, x["pegs"]), (self.pg_az, x["azimuth"]), (self.pg_loop, x["loop"])):
+        for t_, rows in ((self.pg_base, x["base"]), (self.pg_tri, x["pegs"]), (self.pg_az, x["azimuth"]), (self.pg_loop, x["loop"]),
+                         (self.pg_old, x["old"]), (self.pg_astro, x["astro"])):
             self._put(t_, rows)
 
     def _peg_method(self):
@@ -2018,8 +2051,10 @@ class SurveyPanel(QWidget):
         self.pg_fixed.setEnabled(bool(SP.METHODS[k].get("fixed")))
 
     def peg_clear(self):
-        for t_ in (self.pg_base, self.pg_tri, self.pg_az, self.pg_loop):
+        for t_ in (self.pg_base, self.pg_tri, self.pg_az, self.pg_loop, self.pg_old, self.pg_astro):
             t_.clearContents()
+        for x in self.pg_work.values():
+            x.setValue(0)
         self.pg_code.clear()
         self.pg_out.clear()
 
@@ -2085,12 +2120,36 @@ class SurveyPanel(QWidget):
             rows.append([c, k["text"], k["province"] or "–", "ถูกต้อง"] if k else [c, "–", "–", verdict(c, ["รหัสไม่ตรงตามระเบียบ"])])
         if rows:
             table("รหัสหมุด (ภาคผนวก ข)", ("รหัส", "ชนิด", "จังหวัด", "ผล"), rows)
+        rows = []
+        for r, c in self._rows(self.pg_old):
+            d0, d1 = self._floats(r, c[3:5])
+            k = SP.check_old_pegs(S.parse_angle(c[1]), S.parse_angle(c[2]), d0, d1)
+            rows.append([c[0] or str(r), f"{k['sec']:+.1f}″", f"{k['d']:+.3f}", f"1:{k['ratio']:,.0f}" if k["d"] else "ตรงกัน",
+                         verdict(c[0] or str(r), [] if k["passes"] else ["ห้ามใช้เป็นหมุดออกหรือเข้าบรรจบ"])])
+        if rows:
+            table("หมุดหลักฐานแผนที่เดิม (พ.ศ. ๒๕๔๗ ข้อ ๔๘)", ("หมุด", "มุมต่าง (30″)", "ระยะต่าง (ม.)", "ระยะ (1:10,000)", "ผล"), rows)
+        given = self._rows(self.pg_astro)
+        if given:
+            body = self.pg_body.currentData()
+            k = SP.check_astro(body, *[[S.parse_angle(c[i]) for _r, c in given if c[i]] for i in range(1 if body == "star" else 2)])
+            table(f"ภาคของทิศจาก{SP.ASTRO[body][0]} (พ.ศ. ๒๕๔๗ ข้อ ๔๓–๔๔)", ("ช่วง", "จำนวน", "เฉลี่ย", "ความคลาดเคลื่อนคาดคะเน", "เกณฑ์"),
+                  [[x["name"], x["n"], S.dms(x["mean"]), f"{x['pe']:.2f}″", f"{k['limit']:g}″"] for x in k["rows"]])
+            html.append("<p>" + (f"ภาคเช้ากับภาคบ่ายต่างกัน {k['noon']:.1f}″ (เกณฑ์ 60″) — " if k["noon"] is not None else "")
+                        + verdict("ภาคของทิศทางดาราศาสตร์", k["why"]) + "</p>")
+        work = {n: x.value() for n, x in self.pg_work.items()}
+        if any(work.values()):
+            k = SP.working_days(work, int(self.pg_party.value()))
+            table("แผนเวลา (พ.ศ. ๒๕๔๗ ข้อ ๓๖–๔๒)", ("งาน", "ปริมาณ", "ขั้นต่ำต่อวัน", "วันทำการ"),
+                  [[SP.WORK[n][0], f"{x:g} {SP.WORK[n][1]}", f"{SP.WORK[n][2]:g}", f"{k['share'][n]:.2f}"] for n, x in work.items() if x])
+            html.append(f"<p>{self.pg_party.value():.0f} หน่วย ใช้เวลาไม่เกิน <b>{k['days']} วันทำการ</b> "
+                        "(เส้นโครงงานใช้ค่าที่มากกว่าระหว่างจำนวนหมุดกับระยะทาง)</p>")
         out = self._check_summary(bad) + "".join(html)
         self.pg_out.setHtml(out)
         return out
 
     def save_peg(self, path=None):
-        self._save_check(self.peg(), "รายการตรวจงานหมุดหลักฐานแผนที่โดยระบบดาวเทียม", "", SP.LAW, ("ตรวจสถานีฐาน", "ภาคของทิศจาก"),
+        self._save_check(self.peg(), "รายการตรวจงานหมุดหลักฐานแผนที่โดยระบบดาวเทียม", "", f"{SP.LAW} · {SP.PEG_WORK}",
+                         ("ตรวจสถานีฐาน", "ภาคของทิศจากการ", "หมุดหลักฐานแผนที่เดิม"),
                          "รายการตรวจหมุดดาวเทียม.pdf", path)
 
     # ---- the client's report on a parcel ----------------------------------------------

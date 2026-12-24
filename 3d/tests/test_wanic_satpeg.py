@@ -84,6 +84,11 @@ def test_the_tab(tmp_path):
     f = tmp_path / "a.pdf"
     p.save_peg(str(f))
     assert f.stat().st_size > 5000
+    p.pg_work["pegs"].setValue(80)
+    p.pg_work["km"].setValue(17.6)
+    p.pg_old.item(0, 2).setText("182 15 05")
+    html = p.peg()
+    assert "11 วันทำการ" in html and "ห้ามใช้เป็นหมุดออก" in html
     p.pg_method.setCurrentIndex(3)
     assert not p.pg_val["lines"].isEnabled() and p.pg_fixed.isEnabled()
     p.pg_fixed.setCurrentIndex(1)
@@ -94,4 +99,25 @@ def test_the_tab(tmp_path):
     p.peg_clear()
     assert "การรับสัญญาณ" in p.peg()
     from core import wanic_survey_std as STD
+    assert "ปริมาณงานขั้นต่ำ" in STD.html() and "เส้นโครงงานหมุดหลักฐานแผนที่หลัก" in STD.html()
     assert "หมุดหลักฐานแผนที่โดยระบบดาวเทียม" in STD.html()
+
+
+def test_the_rules_of_2547():
+    assert P.check_old_pegs(359.999, .007, 1000, 1000.1)["passes"]                # 28.8″ across north, 1:10,000
+    assert not P.check_old_pegs(10, 10 + 31 / 3600, 1000, 1000)["passes"] and not P.check_old_pegs(10, 10, 1000, 1000.11)["passes"]
+    r = P.probable_error([10, 10 + 6 / 3600, 10 + 3 / 3600])                      # Σv² = 18, n(n−1) = 6
+    assert r["mean"] == pytest.approx(10 + 3 / 3600) and r["pe"] == pytest.approx(.6745 * 3 ** .5, abs=1e-6)
+    star = [100 + (k % 2) * 2 / 3600 for k in range(16)]
+    assert not P.check_astro("star", star)["why"] and len(P.check_astro("star", star[:15])["why"]) == 1
+    sun = [100, 100 + 4 / 3600, 100 + 8 / 3600]
+    assert not P.check_astro("sun", sun, [x + 60 / 3600 for x in sun])["why"]
+    assert len(P.check_astro("sun", sun, [x + 61 / 3600 for x in sun])["why"]) == 1
+    assert P.working_days({"rtk": 6, "static": 3, "pegs": 8, "km": 3.2})["total"] == pytest.approx(5.5)
+    assert P.working_days({"rtk": 6, "static": 3, "pegs": 8, "km": 3.2}, 2)["days"] == 3
+    from core import wanic_survey_std as STD
+    c = STD.TRAVERSE_CLASSES
+    t = {"angular_misclosure_sec": 49.0, "ratio": 10000.0}
+    assert STD.check_traverse(t, 25, c["dol_main"])["passes"] and not STD.check_traverse({**t, "ratio": 9999}, 25, c["dol_main"])["passes"]
+    assert not STD.check_traverse({**t, "angular_misclosure_sec": 51}, 25, c["dol_main"])["passes"]
+    assert "ภาคของทิศ" in STD.check_traverse(t, 31, c["dol_minor"])["notes"][-1]
