@@ -69,7 +69,7 @@ PLUGIN = PluginSpec(
         SEPARATOR,
         MenuItem("Drone flight plan...", "FLIGHTPLAN"),
         SEPARATOR,
-        MenuItem("Land sheets 1:4,000 (Thailand)...", "LANDSHEET"),
+        MenuItem("Land sheets (Thailand)...", "LANDSHEET"),
         MenuItem("State land boundary layers (Thailand)...", "STATELAND"),
     ),
     options_page=_options_page,

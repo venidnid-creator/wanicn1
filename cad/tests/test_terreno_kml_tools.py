@@ -242,7 +242,7 @@ def test_the_window_has_the_google_earth_commands(qapp):
         labels = [a.text() for a in terrain.menu().actions() if a.text()]
         assert labels[-6:] == ["Import KML / KMZ...", "Export to Google Earth (KMZ)...",
                                "Plan overlay for Google Earth...", "Drone flight plan...",
-                               "Land sheets 1:4,000 (Thailand)...",
+                               "Land sheets (Thailand)...",
                                "State land boundary layers (Thailand)..."]
     finally:
         win.close()

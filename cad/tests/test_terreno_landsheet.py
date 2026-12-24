@@ -80,6 +80,8 @@ def test_landsheet_draws_frames_and_numbers_and_undoes():
     tool.on_selection([])
     tool.on_point((MIDDLE[0] - 1500, MIDDLE[1] - 100))
     tool.on_point((MIDDLE[0] + 100, MIDDLE[1] + 100))
+    assert not h.finished and "2000" in h.prompts[-1]
+    tool.on_enter()
     assert h.finished and "4936II9400" in h.echoed[-1] and "4936II9200" in h.echoed[-1]
     assert sorted(t.dxf.text for t in h.msp.query("TEXT")) == ["4936II9200", "4936II9400"]
     assert {e.dxf.layer for e in h.msp} == {L.LAYER} and len(h.msp.query("LWPOLYLINE")) == 2
@@ -97,6 +99,7 @@ def test_landsheet_refuses_what_it_cannot_do():
     tool.on_selection([])
     tool.on_point((500000, 1000000))
     tool.on_point((600000, 1500000))
+    tool.on_enter()
     assert h.finished and not len(h.msp) and "400" in h.echoed[-1]
 
 
@@ -140,8 +143,15 @@ def test_both_run_from_the_window(qapp):
         win.tools.on_text("")
         win.tools.on_text("594600,1501200")
         win.tools.on_text("594700,1501300")
+        win.tools.on_text("")
         msp = win.document.doc.modelspace()
         assert [t.dxf.text for t in msp.query("TEXT")] == ["4936II9400"]
+        win.dispatcher.submit("LANDSHEET")
+        win.tools.on_text("")
+        win.tools.on_text("594600,1501200")
+        win.tools.on_text("594610,1501210")
+        win.tools.on_text("1000")
+        assert [t.dxf.text for t in msp.query("TEXT")][1:] == ["4936II9400-10 (1:1000)"]
         win.dispatcher.submit("STATELAND")
         win.tools.on_text("")
         win.tools.on_text("NP")
@@ -150,3 +160,29 @@ def test_both_run_from_the_window(qapp):
         if win.document is not None:
             win.document.dirty = False
         win.close()
+
+
+def test_the_larger_scales_are_numbered_from_the_upper_left():
+    e, n = 594000, 1500000
+    for scale, first, last, count in ((2000, 1, 4, 4), (1000, 1, 16, 16), (500, 1, 64, 64)):
+        size = 2000 / L.SCALES[scale]
+        assert L.part_number(e, n + 2000 - size, 47, scale) == f"4936II9400-{first} (1:{scale})"
+        assert L.part_number(e + 2000 - size, n, 47, scale) == f"4936II9400-{last} (1:{scale})"
+        found = L.sheets(WGS, box(*MIDDLE, 999), scale)
+        assert [name for name, _c in found] == [f"4936II9400-{k + 1} (1:{scale})" for k in range(count)]
+    # figure 3 of the regulation: the second row of the 1:1,000 sheets starts at 5
+    assert L.part_number(e, n + 1000, 47, 1000) == "4936II9400-5 (1:1000)"
+
+
+def test_landsheet_asks_the_scale():
+    h = _Harness()
+    tool = h.run("LANDSHEET")
+    tool.on_selection([])
+    tool.on_point((MIDDLE[0] - 10, MIDDLE[1] - 10))
+    tool.on_point((MIDDLE[0] + 10, MIDDLE[1] + 10))
+    assert tool.on_option("3000") and not h.finished and not len(h.msp)
+    tool.on_option("1:2,000")
+    assert h.finished and [t.dxf.text[-11:] for t in h.msp.query("TEXT")] == [f"-{k} (1:2000)" for k in (1, 2, 3, 4)]
+    assert {x.dxf.layer for x in h.msp} == {"TERRENO-LANDSHEET-2000"}
+    h.history.undo()
+    assert not len(h.msp)

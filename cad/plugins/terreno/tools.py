@@ -901,8 +901,9 @@ from . import landsheet                            # noqa: E402
 
 
 class LandSheetTool(_BoundaryTool):
-    """LANDSHEET: the Department of Lands' UTM sheets 1:4,000 an area
-    falls on, each framed and numbered (4936II9400)."""
+    """LANDSHEET: the Department of Lands' UTM sheets an area falls on,
+    each framed and numbered: 1:4,000 (4936II9400) or the parts of one
+    at 1:2,000, 1:1,000 and 1:500 (4936II9400-11 (1:1000))."""
 
     def start(self) -> None:
         self.name = "LANDSHEET"
@@ -920,26 +921,44 @@ class LandSheetTool(_BoundaryTool):
         self.ctx.echo(problem)
         self.ctx.finish()
 
-    def on_enter(self) -> None:
-        self.ctx.finish()
-
     def _after_boundary(self) -> None:
+        self._stage = "scale"
+        self.prompt("Sheet scale 1: 4000, 2000, 1000 or 500 <{scale}>:", scale=4000)
+
+    def on_option(self, text: str) -> bool:
+        if self._stage != "scale":
+            return False
+        scale = text.strip().removeprefix("1:").replace(",", "").strip()
+        if scale not in map(str, landsheet.SCALES):
+            self.ctx.echo(tr("Invalid number: {text}", text=text))
+            self._after_boundary()
+            return True
+        self._run(int(scale))
+        return True
+
+    def on_enter(self) -> None:
+        if self._stage == "scale":
+            self._run(4000)
+        else:
+            self.ctx.finish()
+
+    def _run(self, scale: int) -> None:
         try:
-            count = landsheet.count_box(self._georef, self._polygon)
+            count = landsheet.count_box(self._georef, self._polygon, scale)
             if count > landsheet.MAX_SHEETS:
                 self.ctx.echo(tr("The area spans {n} land sheets, more than {max}: take a smaller one.",
                                  n=count, max=landsheet.MAX_SHEETS))
                 self.ctx.finish()
                 return
-            found = landsheet.sheets(self._georef, self._polygon)
+            found = landsheet.sheets(self._georef, self._polygon, scale)
         except (ValueError, ArithmeticError):
             self.ctx.echo(tr("The area is outside UTM zones 47 N and 48 N."))
             self.ctx.finish()
             return
-        self.ctx.execute(landsheet.draw(_document(self.ctx), found))
+        self.ctx.execute(landsheet.draw(_document(self.ctx), found, scale))
         names = ", ".join(name for name, _corners in found[:12]) + (" ..." if len(found) > 12 else "")
-        self.ctx.echo(tr("{n} land sheets 1:4,000 on {layer}: {names}",
-                         n=len(found), layer=landsheet.LAYER, names=names))
+        self.ctx.echo(tr("{n} land sheets 1:{scale} on {layer}: {names}",
+                         n=len(found), scale=f"{scale:,}", layer=landsheet.layer_of(scale), names=names))
         self.ctx.finish()
 
 

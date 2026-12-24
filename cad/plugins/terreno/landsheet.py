@@ -4,7 +4,10 @@ layers of state-land boundaries in the colours of the One Map project.
 
 Both come from คู่มือการใช้งาน GIS สำหรับการบริหารจัดการที่ดิน, กรมที่ดิน, พ.ศ. 2564 (ข้อ 2.1.2 and the annex). A sheet
 is 50 × 50 cm, 2 × 2 km on Indian 1975 UTM; its number is that of the L7017 1:50,000 sheet its lower left corner lies
-on, then the last two figures of the corner's km, E and N: 4936II9400."""
+on, then the last two figures of the corner's km, E and N: 4936II9400.
+
+The larger scales cut that sheet into 4 (1:2,000), 16 (1:1,000) or 64 (1:500), numbered from the upper left along the
+rows: 4936II9400-11 (1:1000) — ระเบียบกรมที่ดินว่าด้วยการสร้างและการใช้ระวางแผนที่ พ.ศ. 2547, ข้อ 20 and รูปที่ 3."""
 from __future__ import annotations
 
 import math
@@ -18,6 +21,8 @@ from core.xdata import APPID, ensure_appid
 from . import datum
 
 SIZE = 2000.0
+#: scale: sheets along one side of a 1:4,000 sheet
+SCALES = {4000: 1, 2000: 2, 1000: 4, 500: 8}
 MAX_SHEETS = 400
 LAYER = "TERRENO-LANDSHEET"
 TAG = "LAND-SHEET"
@@ -76,10 +81,24 @@ def number(e: float, n: float, zone: int) -> str:
     return f"{col - 150}{row + 9}{quarter}{int(e) // 1000 % 100:02d}{int(n) // 1000 % 100:02d}"
 
 
-def _touches(polygon, x0, y0) -> bool:
+def part_number(e: float, n: float, zone: int, scale: int) -> str:
+    """The number of the sheet of ``scale`` whose lower left corner is ``e, n``."""
+    k = SCALES[scale]
+    if k == 1:
+        return number(e, n, zone)
+    size = SIZE / k
+    col, row = int(e % SIZE // size), int(n % SIZE // size)
+    return f"{number(e // SIZE * SIZE, n // SIZE * SIZE, zone)}-{(k - 1 - row) * k + col + 1} (1:{scale})"
+
+
+def layer_of(scale: int) -> str:
+    return LAYER if scale == 4000 else f"{LAYER}-{scale}"
+
+
+def _touches(polygon, x0, y0, size=SIZE) -> bool:
     """Whether the polygon shares ground with the sheet at ``x0, y0`` (clipped side by side, more than 1 m²)."""
     pts = list(polygon)
-    for axis, limit, keep in ((0, x0, 1), (0, x0 + SIZE, -1), (1, y0, 1), (1, y0 + SIZE, -1)):
+    for axis, limit, keep in ((0, x0, 1), (0, x0 + size, -1), (1, y0, 1), (1, y0 + size, -1)):
         out = []
         for a, b in zip(pts, pts[1:] + pts[:1]):
             da, db = (a[axis] - limit) * keep, (b[axis] - limit) * keep
@@ -94,32 +113,36 @@ def _touches(polygon, x0, y0) -> bool:
     return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))) / 2 > 1.0
 
 
-def count_box(georef, polygon) -> int:
+def count_box(georef, polygon, scale=4000) -> int:
     """How many sheets the polygon's box spans: known before any of them is worked out."""
     pts = [to_indian(georef, zone_of(georef), *p[:2]) for p in polygon]
-    spans = [math.floor(max(c) / SIZE) - math.floor(min(c) / SIZE) + 1 for c in zip(*pts)]
+    size = SIZE / SCALES[scale]
+    spans = [math.floor(max(c) / size) - math.floor(min(c) / size) + 1 for c in zip(*pts)]
     return spans[0] * spans[1]
 
 
-def sheets(georef, polygon) -> list[tuple[str, list[tuple[float, float]]]]:
+def sheets(georef, polygon, scale=4000) -> list[tuple[str, list[tuple[float, float]]]]:
     """``(number, corners in the drawing)`` of every sheet the polygon touches, west to east from the north down."""
-    zone = zone_of(georef)
+    zone, size = zone_of(georef), SIZE / SCALES[scale]
     pts = [to_indian(georef, zone, *p[:2]) for p in polygon]
     lo, hi = [min(c) for c in zip(*pts)], [max(c) for c in zip(*pts)]
     out = []
-    for j in range(math.floor(hi[1] / SIZE), math.floor(lo[1] / SIZE) - 1, -1):
-        for i in range(math.floor(lo[0] / SIZE), math.floor(hi[0] / SIZE) + 1):
-            e, n = i * SIZE, j * SIZE
-            if _touches(pts, e, n):
+    for j in range(math.floor(hi[1] / size), math.floor(lo[1] / size) - 1, -1):
+        for i in range(math.floor(lo[0] / size), math.floor(hi[0] / size) + 1):
+            e, n = i * size, j * size
+            if _touches(pts, e, n, size):
                 corners = [from_indian(georef, zone, e + a, n + b)
-                           for a, b in ((0, 0), (SIZE, 0), (SIZE, SIZE), (0, SIZE))]
-                out.append((number(e, n, zone), corners))
+                           for a, b in ((0, 0), (size, 0), (size, size), (0, size))]
+                out.append((part_number(e, n, zone, scale), corners))
     return out
 
 
-def draw(document, found) -> CompositeCommand:
+def draw(document, found, scale=4000) -> CompositeCommand:
     """The frames and their numbers on their own layer, one undo step."""
-    commands = [] if LAYER in document.doc.layers else [NewLayerCommand(LAYER, color=30)]
+    layer = layer_of(scale)
+    colour = {4000: 30, 2000: 3, 1000: 4, 500: 6}[scale]
+    height = SIZE / SCALES[scale] / 20
+    commands = [] if layer in document.doc.layers else [NewLayerCommand(layer, color=colour)]
     for name, corners in found:
         def frame(msp, name=name, corners=corners):
             ensure_appid(msp.doc)
@@ -130,13 +153,13 @@ def draw(document, found) -> CompositeCommand:
         def label(msp, name=name, corners=corners):
             from ezdxf.enums import TextEntityAlignment
 
-            entity = msp.add_text(name, height=SIZE / 20)
+            entity = msp.add_text(name, height=height)
             centre = [sum(c) / 4 for c in zip(*corners)]
             entity.set_placement(centre, align=TextEntityAlignment.MIDDLE_CENTER)
             return entity
 
-        commands += [AddEntityCommand("LAND-SHEET", frame, layer=LAYER),
-                     AddEntityCommand("LAND-SHEET-NO", label, layer=LAYER)]
+        commands += [AddEntityCommand("LAND-SHEET", frame, layer=layer),
+                     AddEntityCommand("LAND-SHEET-NO", label, layer=layer)]
     return CompositeCommand("land sheets", commands)
 
 
