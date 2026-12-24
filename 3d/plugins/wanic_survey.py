@@ -85,7 +85,8 @@ class SurveyPanel(QWidget):
                             ("ปรับแก้ลีสท์สแควร์", self._tab_adjust), ("โครงข่ายพิกัดราบ", self._tab_plane),
                             ("โดรน / ภาพถ่าย", self._tab_uav),
                             ("วัดบนภาพถ่าย", self._tab_photo),
-                            ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
+                            ("เนื้อที่", self._tab_area), ("รายงานแปลงที่ดิน", self._tab_land),
+                            ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
             w = QWidget()
             build(w)
@@ -1679,6 +1680,337 @@ class SurveyPanel(QWidget):
                   for i in range(len(pts)))
         self.a_out.setPlainText(f"เนื้อที่ {m2:,.3f} ตร.ม. = {S.rai_text(m2)}\nความยาวรอบแปลง {per:,.3f} ม.\n"
                                 "1 ไร่ = 4 งาน = 400 ตารางวา = 1,600 ตร.ม. · 1 ตารางวา = 4 ตร.ม.")
+
+    # ---- the client's report on a parcel ----------------------------------------------
+    LR_INFO = (("project", "ชื่องาน / ชื่อแปลง", ""), ("client", "จัดทำสำหรับ (ลูกค้า)", ""), ("place", "ที่ตั้ง (ตำบล อำเภอ จังหวัด)", ""),
+               ("deed_no", "เอกสารสิทธิ / เลขที่ดิน", ""), ("date", "วันที่สำรวจ", ""), ("bench", "ระดับอ้างอิง (หมุด BM)", ""),
+               ("method", "วิธีและเครื่องมือสำรวจ", ""), ("accuracy", "ความถูกต้องที่ตรวจได้", ""), ("note", "หมายเหตุ", ""),
+               ("engineer", "ผู้สำรวจ", "นายเวนิช ธัมมะวงษ์"), ("qualification", "คุณวุฒิ", "วิศวกรสำรวจ"),
+               ("licence", "เลขที่ใบอนุญาต (ถ้ามี)", ""), ("phone", "โทรศัพท์", ""), ("contact", "ช่องทางติดต่ออื่น", ""))
+    LR_KEEP = ("engineer", "qualification", "licence", "phone", "contact", "method")
+
+    def _tab_land(self, w):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QCheckBox
+
+        from core import wanic_land_report_pdf as LP
+        v = QVBoxLayout(w)
+        note = QLabel("รายงาน PDF สำหรับลูกค้า: ที่ตั้ง แนวเขต พิกัด N E Z ความสูง ความลาดเอียง ทิศทางน้ำ รูปตัด งานดิน และงานที่ทำต่อได้ "
+                      "— กรอก 3 หน้าด้านล่างแล้วกด «บันทึกรายงาน PDF…» · ช่องที่เว้นว่างจะไม่พิมพ์ลงรายงาน")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        self._buttons(v, ("คำนวณ", self.land), ("บันทึกรายงาน PDF…", self.save_land))
+        self._buttons(v, ("เปิดงาน…", self.lr_open_job), ("บันทึกงาน…", self.lr_save_job), ("ใส่แปลงตัวอย่าง", self.lr_example))
+        pages = QTabWidget()
+        v.addWidget(pages, 1)
+        a, b, c = QWidget(), QWidget(), QWidget()
+        for t_, q in (("1 หมุดเขต", a), ("2 จุดระดับในแปลง", b), ("3 ข้อมูลในรายงาน", c)):
+            pages.addTab(q, t_)
+        va = QVBoxLayout(a)
+        va.addWidget(QLabel("เรียงหมุดตามลำดับรอบแปลง · «ด้านถัดไปติดกับ» คือด้านจากหมุดนี้ไปหมุดถัดไป · Z เว้นว่างได้ถ้ามีจุดระดับล้อมรอบ"))
+        self.lr_corners = _table(["หมุด", "N", "E", "Z", "ด้านถัดไปติดกับ"], 12)
+        va.addWidget(self.lr_corners)
+        self._buttons(va, ("เปิดแนวเขตจากไฟล์…", self.lr_open_corners), ("ใช้หมุดจากแท็บ «เนื้อที่»", self.lr_from_area),
+                      ("เพิ่มแถว", lambda: self.lr_corners.insertRow(self.lr_corners.rowCount())))
+        vb = QVBoxLayout(b)
+        vb.addWidget(QLabel("ชื่อจุด, N, E, Z ทีละบรรทัด (จุดยิ่งมากและกระจายทั่วแปลง ผิวดินยิ่งใกล้ของจริง)"))
+        self.lr_spots = QPlainTextEdit()
+        vb.addWidget(self.lr_spots)
+        self._buttons(vb, ("เปิดไฟล์จุดสำรวจ…", self.lr_open_spots), ("ใช้จุดจากแท็บ «จุดสำรวจ → รทก.»", self.lr_from_points))
+        f = QFormLayout(c)
+        st = QSettings("WANICNSURVEY", "land_report")
+        self.lr_info = {}
+        for key, label, default in self.LR_INFO:
+            e = QLineEdit(str(st.value(key, default) or "") if key in self.LR_KEEP else default)
+            self.lr_info[key] = e
+            f.addRow(label, e)
+        self.lr_zone = QComboBox()
+        self.lr_zone.addItem("พิกัดสมมติ (ไม่มีแผนที่และละติจูด–ลองจิจูด)", 0)
+        for z in S.THAI_ZONES:
+            self.lr_zone.addItem(f"UTM โซน {z}", z)
+        self.lr_zone.setCurrentIndex(1)
+        self.lr_datum = QComboBox()
+        self.lr_datum.addItems(list(S.DATUMS))
+        f.addRow("ระบบพิกัด", self.lr_zone)
+        f.addRow("พื้นหลักฐาน", self.lr_datum)
+        self.lr_deed = QLineEdit()
+        self.lr_deed.setPlaceholderText("ไร่-งาน-ตารางวา เช่น 5-2-30")
+        f.addRow("เนื้อที่ตามเอกสารสิทธิ", self.lr_deed)
+        self.lr_road = QLineEdit()
+        self.lr_road.setPlaceholderText("ระดับเดียวกับค่า Z เช่น 314.20")
+        f.addRow("ระดับถนนหน้าแปลง (ม.)", self.lr_road)
+        self.lr_map = QCheckBox("ดาวน์โหลดภาพถ่ายดาวเทียม (ส่งตำแหน่งแปลงไปยังผู้ให้บริการแผนที่)")
+        self.lr_map.setChecked(True)
+        f.addRow(self.lr_map)
+        self.lr_photos = QPlainTextEdit()
+        self.lr_photos.setPlaceholderText("ไฟล์ภาพ | คำบรรยาย  ทีละบรรทัด")
+        self.lr_photos.setMaximumHeight(80)
+        f.addRow("ภาพถ่ายสถานที่", self.lr_photos)
+        pick = QPushButton("เลือกภาพถ่าย…")
+        pick.clicked.connect(lambda: _safe(self, self.lr_add_photos))
+        f.addRow(pick)
+        self.lr_services = QPlainTextEdit("\n".join(" | ".join(x) for x in LP.SERVICES))
+        self.lr_services.setMaximumHeight(120)
+        f.addRow("งานที่เสนอทำต่อ\n(หัวข้อ | รายละเอียด)", self.lr_services)
+        self.lr_out = _out()
+        self.lr_out.setMaximumHeight(170)
+        v.addWidget(self.lr_out)
+        self._lr_sample = False
+
+    def _lr_corner_rows(self):
+        out = []
+        for r in range(self.lr_corners.rowCount()):
+            v = [(self.lr_corners.item(r, c).text().strip() if self.lr_corners.item(r, c) else "") for c in range(5)]
+            if any(v):
+                out.append((r + 1, v))
+        return out
+
+    def _lr_set_corners(self, rows):
+        self.lr_corners.clearContents()
+        self.lr_corners.setRowCount(max(12, len(rows) + 2))
+        self._put(self.lr_corners, rows)
+
+    @staticmethod
+    def _lr_deed_m2(t):
+        t = t.strip()
+        if not t:
+            return 0.0
+        try:
+            r, n, q = (float(x.replace(",", "")) for x in t.split("-"))
+        except ValueError:
+            raise ValueError("เนื้อที่ตามเอกสารสิทธิ ให้กรอกแบบ ไร่-งาน-ตารางวา เช่น 5-2-30") from None
+        if min(r, n, q) < 0 or not math.isfinite(r + n + q):
+            raise ValueError("เนื้อที่ตามเอกสารสิทธิไม่ถูกต้อง")
+        return r * 1600 + n * 400 + q * 4
+
+    def _lr_land(self):
+        from core import wanic_land_report as LR
+        corners = []
+        for r, v in self._lr_corner_rows():
+            N, E = self._floats(r, v[1:3])
+            corners.append((v[0] or f"P{len(corners) + 1}", N, E, self._floats(r, v[3:4])[0] if v[3] else None, v[4]))
+        text = self.lr_spots.toPlainText()
+        spots = S.parse_points(text)
+        used = sum(1 for x in text.splitlines() if x.strip())
+        corners, filled = LR.fill_heights(corners, spots)
+        return LR.analyse(corners, spots), filled, used - len(spots)
+
+    def _lr_values(self):
+        road = self.lr_road.text().strip()
+        return (self.lr_zone.currentData() or None, self.lr_datum.currentText(), self._lr_deed_m2(self.lr_deed.text()),
+                self._floats("ระดับถนน", [road])[0] if road else None)
+
+    def land(self):
+        from core import wanic_land_report as LR
+        land, filled, skipped = self._lr_land()
+        zone, datum, deed, road = self._lr_values()
+        pos = LR.position(land, zone, datum)
+        out = [f"เนื้อที่ {land.area:,.3f} ตร.ม. = {S.rai_text(land.area)} · รอบแปลง {land.perimeter:,.3f} ม.",
+               f"ระดับต่ำสุด {land.zmin[0]:.3f} · สูงสุด {land.zmax[0]:.3f} · เฉลี่ย {land.zmean:.3f} ม.",
+               f"ความลาดเฉลี่ย {land.slope_mean:.2f} % · ชันที่สุด {land.slope_max:.2f} %"]
+        if pos:
+            out.append(f"กลางแปลง {pos['mid'][0]:.7f}, {pos['mid'][1]:.7f} (WGS84)")
+        out += [f"{a}: {b}" for a, b in LR.findings(land, deed, road)]
+        if filled:
+            out.append("ระดับหมุดที่ประมาณจากจุดข้างเคียง: " + ", ".join(filled))
+        if land.bare:
+            out.append("ควรเก็บระดับตามแนวเขตเพิ่ม (ด้านที่ไม่มีจุดระดับเป็นช่วงยาว): " + ", ".join(land.bare))
+        if skipped:
+            out.append(f"ข้ามบรรทัดจุดระดับที่อ่านไม่ได้ {skipped} บรรทัด")
+        self.lr_out.setPlainText("\n".join(out))
+        return land
+
+    def save_land(self, path=None):
+        from datetime import date
+        from PySide6.QtCore import QSettings
+        from PySide6.QtGui import QImageReader
+        from PySide6.QtWidgets import QFileDialog
+
+        from core import wanic_land_report_pdf as LP
+        self.land()
+        land, filled, _skipped = self._lr_land()
+        zone, datum, deed, road = self._lr_values()
+        info = {k: e.text().strip() for k, e in self.lr_info.items()}
+        if not info["engineer"]:
+            raise ValueError("กรอกชื่อผู้สำรวจในหน้า «3 ข้อมูลในรายงาน» ก่อน")
+        if filled:
+            info["note"] = " · ".join(t for t in (info["note"], "ระดับของหมุด " + ", ".join(filled) + " ประมาณจากจุดระดับข้างเคียง") if t)
+        info["date"] = info["date"] or f"{date.today().day}/{date.today().month}/{date.today().year + 543} (วันที่จัดทำ)"
+        info["sample"] = self._lr_sample
+        photos = []
+        for line in self.lr_photos.toPlainText().splitlines():
+            if line.strip():
+                name, _bar, cap = line.partition("|")
+                reader = QImageReader(name.strip())
+                reader.setAutoTransform(True)
+                size = reader.size()
+                if size.isValid() and max(size.width(), size.height()) > 1800:
+                    reader.setScaledSize(size.scaled(1800, 1800, Qt.KeepAspectRatio))
+                img = reader.read()
+                if img.isNull():
+                    raise ValueError(f"เปิดภาพไม่ได้: {name.strip()}")
+                photos.append((img, cap.strip()))
+        if not path:
+            name = "".join(ch if ch not in '\\/:*?"<>|' else "-" for ch in info["project"]) or "แปลงที่ดิน"
+            path, _ = QFileDialog.getSaveFileName(self, "บันทึกรายงาน", f"รายงานสำรวจ {name}.pdf", "PDF (*.pdf)")
+        if not path:
+            return None
+        maps, wanted = [], self.lr_map.isChecked() and zone and not self._lr_sample
+        if wanted:
+            maps = self._lr_satellite(land, zone, datum)
+        services = [tuple(x.strip() for x in line.partition("|")[::2]) for line in self.lr_services.toPlainText().splitlines() if line.strip()]
+        n = LP.write(path, land, info, zone=zone, datum=datum, deed=deed, road=road, maps=maps, photos=photos, services=services)
+        st = QSettings("WANICNSURVEY", "land_report")
+        for k in self.LR_KEEP:
+            st.setValue(k, self.lr_info[k].text().strip())
+        self.lr_out.appendPlainText(f"\nบันทึกรายงาน {n} หน้าแล้ว: {path}"
+                                    + ("\nไม่ได้ภาพถ่ายดาวเทียม รายงานจึงไม่มีหน้าที่ตั้งบนแผนที่ — ตรวจอินเทอร์เน็ตแล้วบันทึกใหม่" if wanted and not maps else ""))
+        return n
+
+    def _lr_satellite(self, land, zone, datum):
+        import threading
+
+        from PySide6.QtWidgets import QApplication, QProgressDialog
+
+        from core import wanic_land_report_pdf as LP
+        box = {"maps": []}
+
+        def work():
+            try:
+                box["maps"] = LP.satellite(land, zone, datum)
+            except Exception as e:                          # noqa: BLE001 -- the report is written without the picture
+                print("satellite:", e, flush=True)
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        dlg = QProgressDialog("กำลังดาวน์โหลดภาพถ่ายดาวเทียมของแปลง…", "ข้ามแผนที่", 0, 0, self)
+        dlg.setMinimumDuration(400)
+        while thread.is_alive():
+            QApplication.processEvents()
+            if dlg.wasCanceled():
+                dlg.close()
+                return []
+            thread.join(0.05)
+        dlg.close()
+        return box["maps"]
+
+    def lr_open_corners(self, path=None):
+        from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+        from core import wanic_landcheck as LC
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "เปิดแนวเขต", "", "แนวเขตแปลง (*.kml *.kmz *.geojson *.json *.dxf *.csv)")
+        if not path:
+            return
+        got = LC.read_file(path, self.lr_zone.currentData() or 47, self.lr_datum.currentText())
+        if not got:
+            raise ValueError("ไม่พบแนวเขตแปลงในไฟล์นี้")
+        k = 0
+        if len(got) > 1:
+            names = [f"{i}. {p.number or 'ไม่ทราบเลขที่ดิน'} — {S.rai_text(abs(LC._area(p.ring)))}" for i, p in enumerate(got, 1)]
+            t, ok = QInputDialog.getItem(self, "เลือกแปลง", "ไฟล์นี้มีหลายแปลง", names, 0, False)
+            if not ok:
+                return
+            k = names.index(t)
+        self._lr_set_corners([(f"P{i}", f"{y:.3f}", f"{x:.3f}", "", "") for i, (x, y) in enumerate(got[k].ring, 1)])
+        self._lr_sample = False
+        self.lr_out.setPlainText(f"อ่านแนวเขต {len(got[k].ring)} หมุด — กรอก Z ของหมุด หรือใส่จุดระดับล้อมรอบแปลง")
+
+    def lr_from_area(self):
+        rows = _cells(self.a_tab)
+        self._lr_set_corners([(m, n, e, "", "") for m, e, n in rows])
+        self._lr_sample = False
+
+    def lr_open_spots(self, path=None):
+        from PySide6.QtWidgets import QFileDialog
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "เปิดจุดสำรวจ", "", "จุดสำรวจ (*.csv *.txt)")
+        if not path:
+            return
+        with open(path, "rb") as f:
+            raw = f.read()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp874", "replace")
+        pts = S.parse_points(text)
+        if not pts:
+            raise ValueError("ไม่พบจุดในไฟล์ (ต้องเป็น ชื่อจุด, N, E, Z)")
+        self.lr_spots.setPlainText("\n".join(f"{n},{N:.3f},{E:.3f},{Z:.3f}" for n, N, E, Z in pts))
+        self._lr_sample = False
+
+    def lr_from_points(self):
+        if not self.p_res:
+            self.points()
+        self.lr_spots.setPlainText("\n".join(f"{n},{N:.3f},{E:.3f},{Z:.3f}" for n, N, E, Z in self.p_res))
+        self._lr_sample = False
+
+    def lr_add_photos(self):
+        from PySide6.QtWidgets import QFileDialog
+        names, _ = QFileDialog.getOpenFileNames(self, "เลือกภาพถ่าย", "", "ภาพ (*.jpg *.jpeg *.png *.webp)")
+        for n in names:
+            self.lr_photos.appendPlainText(f"{n} | ")
+
+    def lr_job(self) -> dict:
+        return {"wanic_land_report": 1, "corners": [v for _r, v in self._lr_corner_rows()], "spots": self.lr_spots.toPlainText(),
+                "info": {k: e.text() for k, e in self.lr_info.items()}, "zone": self.lr_zone.currentData(),
+                "datum": self.lr_datum.currentText(), "deed": self.lr_deed.text(), "road": self.lr_road.text(),
+                "map": self.lr_map.isChecked(), "photos": self.lr_photos.toPlainText(), "services": self.lr_services.toPlainText(),
+                "sample": self._lr_sample}
+
+    def lr_set_job(self, d):
+        if not isinstance(d, dict) or not d.get("wanic_land_report"):
+            raise ValueError("ไฟล์นี้ไม่ใช่งานรายงานแปลงที่ดิน")
+        self._lr_set_corners(d.get("corners", []))
+        self.lr_spots.setPlainText(d.get("spots", ""))
+        for k, e in self.lr_info.items():
+            if k in d.get("info", {}):
+                e.setText(str(d["info"][k]))
+        self.lr_zone.setCurrentIndex(max(0, self.lr_zone.findData(d.get("zone", 47))))
+        self.lr_datum.setCurrentIndex(max(0, self.lr_datum.findText(d.get("datum", "WGS84"))))
+        self.lr_deed.setText(d.get("deed", ""))
+        self.lr_road.setText(d.get("road", ""))
+        self.lr_map.setChecked(bool(d.get("map", True)))
+        self.lr_photos.setPlainText(d.get("photos", ""))
+        if "services" in d:
+            self.lr_services.setPlainText(d["services"])
+        self._lr_sample = bool(d.get("sample"))
+        self.lr_out.clear()
+
+    def lr_save_job(self, path=None):
+        import json
+
+        from PySide6.QtWidgets import QFileDialog
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "บันทึกงาน", "งานรายงานแปลงที่ดิน.json", "งานรายงานแปลงที่ดิน (*.json)")
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.lr_job(), f, ensure_ascii=False, indent=1)
+
+    def lr_open_job(self, path=None):
+        import json
+
+        from PySide6.QtWidgets import QFileDialog
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "เปิดงาน", "", "งานรายงานแปลงที่ดิน (*.json)")
+        if path:
+            with open(path, encoding="utf-8") as f:
+                self.lr_set_job(json.load(f))
+
+    def lr_example(self):
+        """An invented parcel: the report it makes is stamped «ตัวอย่าง»."""
+        if self._lr_corner_rows() or self.lr_spots.toPlainText().strip():
+            from PySide6.QtWidgets import QMessageBox
+            if QMessageBox.question(self, TITLE, "แทนที่ข้อมูลที่กรอกไว้ด้วยแปลงตัวอย่างหรือไม่") != QMessageBox.Yes:
+                return
+        from core.wanic_land_report import example
+        corners, spots, info = example()
+        d = self.lr_job()
+        d.update(corners=[[c[0], f"{c[1]:.3f}", f"{c[2]:.3f}", f"{c[3]:.3f}", c[4]] for c in corners], sample=True, zone=47,
+                 datum="WGS84", deed="5-3-60", road="314.20", photos="",
+                 spots="\n".join(f"{n},{N:.3f},{E:.3f},{Z:.3f}" for n, N, E, Z in spots))
+        d["info"].update(info)
+        self.lr_set_job(d)
+        self.land()
 
     # ---- geophysics ----------------------------------------------------------------
     def _tab_geophys(self, w):

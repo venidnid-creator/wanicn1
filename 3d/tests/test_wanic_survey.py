@@ -165,7 +165,7 @@ def test_the_panel_works_and_the_launcher_opens_it():
     from core import wanic_tabs
     assert wanic_tabs.icon_key(TITLE) == "wanic_survey" and wanic_tabs.short_name(TITLE) == "สำรวจ"
     p = SurveyPanel()
-    assert p.tabs.count() == 21
+    assert p.tabs.count() == 22
     p.points()                                   # ข้อ 64: the instrument's Z moved onto รทก. through the BM
     out = p.p_out.toPlainText()
     assert "+81.6530" in out and "Z 101.2610" in out and "Z 101.5030" in out

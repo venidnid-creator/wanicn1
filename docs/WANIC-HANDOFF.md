@@ -731,3 +731,6 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 - 23 Dec: 2D `cad/plugins/terreno/landsheet.py`: LANDSHEET (sheets 1:4,000 framed and numbered on the drawing) and STATELAND (13 One Map layers; moves the selected lines). Awaiting approval.
 - 23 Dec: 3D tab «โครงข่ายพิกัดราบ» (`wanic_adjust.nonlinear`, `plane_network`; `tests/test_wanic_plane.py`), the 20th survey tab. Awaiting approval.
 - 24 Dec: the owner APPROVED LANDSHEET, STATELAND and «โครงข่ายพิกัดราบ». New, awaiting approval: 2D SETOUT (`topografia/setout.py`), 2D FLIGHTPLAN (`terreno/flightplan.py`), 3D tab «วัดบนภาพถ่าย» (21st). Still no installer.
+- 24 Dec: the owner APPROVED SETOUT, FLIGHTPLAN and «วัดบนภาพถ่าย». Still no installer.
+- 24 Dec: STANDING RULE from the owner: every correction or change of data goes INTO THE PROGRAM (code, tests, docs, pushed) before any .exe is made, every time. Before a build: tree clean, everything pushed, full CI test list green, changelog lists the changes.
+- 24 Dec: 3D tab «รายงานแปลงที่ดิน» (22nd): `core/wanic_land_report.py` (figures), `core/wanic_land_report_pdf.py` (A4 client report), `tests/test_wanic_land_report.py` in CI. The slope bands 0-2-5-12-20-35 % are the report's own (no readable กรมพัฒนาที่ดิน table found yet); real satellite tiles not seen here (host blocked). Awaiting approval.
