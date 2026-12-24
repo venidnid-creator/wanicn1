@@ -144,6 +144,7 @@ def test_email_machine_and_password_on_one_computer_only(tmp_path, monkeypatch):
     """Owner, 8 Dec «ผู้ใช้แจ้ง e-mail มา และรหัสเครื่อง · พาสเวอร์ผมจะกำหนดให้เอง · ทั้ง 3 จุดต้องใช้ในเครื่องเดียว
     เท่านั้น · โชว์ว่าใครเป็นผู้ใช้ มีช่องผู้ใช้กับพาสเวอร์ และจำด้วย»."""
     monkeypatch.setattr(L, "TRIAL_MONTHS", 1200)   # the yearly passwords themselves
+    monkeypatch.setattr(L, "PASSWORD", True)       # the passwords as they were before 24 Dec
     start = dt.date(2026, 1, 1)
     f = tmp_path / "a.json"
     lic = L.License(f, today=start + dt.timedelta(days=100))
@@ -194,10 +195,12 @@ def test_the_developers_tool_with_his_own_password():
     assert L.password_ok("WN-1A2B-3C4D", "a@b.co", 1, out)
 
 
-def test_one_month_from_the_first_start_then_the_developers_password(tmp_path):
+def test_one_month_from_the_first_start_then_the_developers_password(tmp_path, monkeypatch):
     """Owner, 17 Dec «แก้ไข ให้ใช้ 1 เดือนนับจากวันที่ลงโปรแกรม ครับ»: an unrenewed installation runs one
     month from its first start, then stops; a reinstall does not start a new month; the developer's password
     for renewal 1 opens a year."""
+    monkeypatch.setattr(L, "TRIAL_MONTHS", 1)      # the 17 Dec rule, kept behind the PASSWORD switch
+    monkeypatch.setattr(L, "PASSWORD", True)
     path = tmp_path / "a.json"
     lic = L.License(path, today=dt.date(2026, 12, 18))
     assert lic.until == dt.date(2027, 1, 18) and not lic.expired and lic.days_left == 31
@@ -271,3 +274,36 @@ def test_the_program_checks_with_the_key_as_the_password_program_keeps_it(monkey
     assert "os.environ['LICENSE_KEY'].strip()" in wf
     src = (ROOT / "launcher" / "wanic_license.py").read_text(encoding="utf-8")
     assert "_KEY = str(_KEY).strip()" in src
+
+
+def test_no_password_one_year_from_the_first_start_then_it_stops(tmp_path, monkeypatch):
+    """Owner, 24 Dec «เอารหัสผ่านที่มีปัญหาออกให้หมด ไม่ต้องมีรหัสผ่านแล้ว ให้เปิดได้ และหยุดที่ 1 ปี ก็เพียงพอแล้ว»:
+    no password and no one-computer binding; the programs open for a year from the first start (a reinstall
+    does not start a new one), then a notice and they close."""
+    assert L.PASSWORD is False and L.TRIAL_MONTHS == 12
+    path = tmp_path / "a.json"
+    lic = L.License(path, today=dt.date(2026, 12, 24))
+    assert lic.until == dt.date(2027, 12, 24) and not lic.expired
+    # a record bound to another computer (signed in there before 24 Dec) is not locked any more
+    lic.data.update(bound="WN-OTHER-0000"); lic._save(lic.data)
+    there = L.License(path, today=dt.date(2027, 6, 1))
+    there._machine = "WN-THIS-1111"
+    assert there.elsewhere and not there.expired
+    assert not L.badge_text(there)[0].startswith("🔑 ใช้ได้เฉพาะ")
+    shown = []
+    from PySide6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a: shown.append(("info", a[2]))))
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a: shown.append(("end", a[2]))))
+    assert L.require(lic=there) and not shown                          # inside the year: opens, nothing asked
+    near = L.License(path, today=dt.date(2027, 12, 1))
+    assert L.require(lic=near) and shown[-1][0] == "info" and "24 ธันวาคม 2570" in shown[-1][1]
+    assert L.require(lic=near, warn=False) and len(shown) == 1        # the CAD / 3D programs: no reminder
+    assert L.License(path, today=dt.date(2027, 12, 24)).expired is False
+    end = L.License(path, today=dt.date(2027, 12, 25))
+    assert end.expired and not L.require(lic=end) and shown[-1][0] == "end"
+    assert "1 ปี" in shown[-1][1] and "ไม่เริ่มนับใหม่" in shown[-1][1]
+    # a computer already renewed with a password keeps its year
+    renewed = tmp_path / "b.json"
+    r = L.License(renewed, today=dt.date(2026, 12, 24))
+    r.data.update(n=1, until="2028-01-10"); r._save(r.data)
+    assert L.License(renewed, today=dt.date(2028, 1, 10)).until == dt.date(2028, 1, 10)

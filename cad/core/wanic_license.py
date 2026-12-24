@@ -37,6 +37,12 @@ A password for this year's number (:attr:`License.request_n` before the last 30 
 one for the next number, in the last 30 days or after the end, opens another year. «จำ» keeps the e-mail
 and the password for the next start.
 
+Owner, 24 Dec «เอารหัสผ่านที่มีปัญหาออกให้หมด ไม่ต้องมีรหัสผ่านแล้ว ให้เปิดได้ และหยุดที่ 1 ปี ก็เพียงพอแล้ว»:
+:data:`PASSWORD` is False — no password, no sign-in box, no one-computer binding; the programs open for
+one year from the first start (still never restarted by a reinstall), a reminder in the last 30 days on the
+start screen, then a notice and they close. A record already renewed keeps its end. The password code above
+stays for :data:`PASSWORD` True and the developer's tools.
+
 This is a reminder to renew, not copy protection.
 """
 from __future__ import annotations
@@ -60,7 +66,11 @@ FIRST_RELEASE = dt.date(2026, 10, 28)  # no WANICNSURVEY existed before this day
 #: Owner, 17 Dec «แก้ไข ให้ใช้ 1 เดือนนับจากวันที่ลงโปรแกรม ครับ» (from the new installer on): an installation
 #: that has not been renewed runs one calendar month from its first start (a reinstall or an update does not
 #: start a new month — the start is kept as before); the developer's password for renewal 1 opens a year.
-TRIAL_MONTHS = 1
+TRIAL_MONTHS = 12
+#: owner, 24 Dec «เอารหัสผ่านที่มีปัญหาออกให้หมด ไม่ต้องมีรหัสผ่านแล้ว ให้เปิดได้ และหยุดที่ 1 ปี»: no password,
+#: no sign-in and no one-computer binding — the programs open for one year from the first start, then stop.
+#: True brings the developer's passwords (and the binding) back.
+PASSWORD = False
 
 
 def add_months(d: dt.date, n: int) -> dt.date:
@@ -438,7 +448,7 @@ class License:
 
     @property
     def expired(self) -> bool:
-        return self.days_left < 0 or self.elsewhere
+        return self.days_left < 0 or (PASSWORD and self.elsewhere)
 
     def renew(self, code: str, user: str = "") -> bool:
         """Another year (from today, or from the old end when it is still ahead) when ``code`` is the
@@ -486,7 +496,7 @@ def user_text(lic: License) -> str:
 
 def badge_text(lic: License) -> tuple:
     """(text, colour) of the badge on the start screen."""
-    if lic.elsewhere:
+    if PASSWORD and lic.elsewhere:
         return "🔑 ใช้ได้เฉพาะเครื่องที่ลงทะเบียน", "#DC2626"
     if lic.expired:
         return "🔑 หมดอายุการใช้งาน", "#DC2626"
@@ -597,10 +607,39 @@ def _dialog(lic: License, parent=None, warning: bool = False):
     return ExpiredDialog()
 
 
+END_TITLE = "ครบกำหนดการใช้งาน 1 ปี"
+
+
+def end_text(lic: License) -> str:
+    return (f"โปรแกรม {PRODUCT} ใช้งานได้ 1 ปี นับจากวันที่เริ่มใช้งานครั้งแรก "
+            f"({thai_date(lic.start) if lic.start else '-'}) และครบกำหนดเมื่อ {thai_date(lic.until)} แล้ว\n"
+            f"ติดตั้งทับหรือติดตั้งใหม่ไม่เริ่มนับใหม่ · ติดต่อผู้พัฒนา โทร {CONTACT_PHONE}")
+
+
+def warn_text(lic: License) -> str:
+    return (f"โปรแกรม {PRODUCT} ใช้งานได้ถึง {thai_date(lic.until)} (เหลือ {max(lic.days_left, 0):,} วัน)\n"
+            f"ครบ 1 ปีแล้วโปรแกรมจะหยุดทำงาน · ติดต่อผู้พัฒนา โทร {CONTACT_PHONE}")
+
+
+def _notice(lic: License, parent=None, warn: bool = True) -> bool:
+    """No password (PASSWORD False): within the year the programs open; the last 30 days a reminder; after the
+    year a notice, and the program closes."""
+    if not lic.expired and not (warn and lic.days_left <= WARN_DAYS):
+        return True
+    from PySide6.QtWidgets import QMessageBox
+    if lic.expired:
+        QMessageBox.critical(parent, f"{PRODUCT} — {END_TITLE}", end_text(lic))
+        return False
+    QMessageBox.information(parent, f"{PRODUCT} — อายุการใช้งาน", warn_text(lic))
+    return True
+
+
 def require(parent=None, lic: License | None = None, warn: bool = True) -> bool:
     """False when the year is up and no renewal code was given (the program
     then closes). ``warn``: show the 30-day reminder (the start screen only)."""
     lic = lic or License()
+    if not PASSWORD:
+        return _notice(lic, parent, warn)
     if lic.expired:
         from PySide6.QtWidgets import QDialog
         return _dialog(lic, parent).exec() == QDialog.Accepted

@@ -1020,6 +1020,8 @@ class StartWindow(QWidget):
         who is signed in on this computer, its หมายเลขเครื่อง, the e-mail and password boxes and «จำ»."""
         try:
             import wanic_license as WL
+            if not WL.PASSWORD:                           # owner, 24 Dec: no password, no sign-in box
+                return None
             lic = WL.License()
         except Exception:                                 # noqa: BLE001 — never block the start screen
             return None

@@ -65,6 +65,10 @@ def test_start_screen_shows_who_uses_this_computer(monkeypatch, tmp_path):
         import launcher as L
     finally:
         sys.path.pop(0)
+    WL = sys.modules["wanic_license"]
+    # owner, 24 Dec: no password — the start screen has no sign-in box
+    assert L.StartWindow().findChild(QFrame, "userBox") is None
+    monkeypatch.setattr(WL, "PASSWORD", True)          # the box as it was, behind the switch
     win = L.StartWindow()
     box = win.findChild(QFrame, "userBox")
     assert box is not None
