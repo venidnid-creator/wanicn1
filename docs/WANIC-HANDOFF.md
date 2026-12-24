@@ -892,3 +892,11 @@ A-02 รายการประกอบแบบ (ข้อความ 1. ว
 - 17 Dec (12) roof-space walls: `gable_infill` closed inside walls next to a ridge or under a T junction (POOL3-1-011: 3.9 m brick + 4 steel posts). A step now needs one side below the roof over the wall (`zc`) and a level roof edge along it (`_level_edge_along`, 0.35 m). Scan of 2,500 houses: 36 fixed, real steps kept (shed 63, manila 28, DPT-450). ROW4-2-001 (manila) lost its two inner walls — a step 0.45 m off the wall line; worth a look.
 - 17 Dec (13) 2D text slivers (cad/render/backend.py `draw_filled_paths`): a ring is a hole only when its box and sampled points lie inside the container; no fallback to the first ring (it bridged to far glyphs). Not reproducible here (no Tahoma); test with shapes in cad/tests/test_fill_nesting.py.
 - 17 Dec (14) licence: owner «ให้ใช้ 1 เดือนนับจากวันที่ลงโปรแกรม … แล้วจึงล็อค» (from the new installer): `TRIAL_MONTHS = 1`, `add_months`, `License.renewable` (any day of the first month). First version that day was a 31 Dec 2569 cap — replaced.
+
+### กติกาใหม่ของเจ้าของ (24 ธ.ค. 2569)
+- «ต่อไปนี้ทุกครั้งที่มีการแก้ไขข้อมูลให้คุณนำสิ่งที่แก้ไขเข้ามาปรับปรุงในโปรแกรมก่อนทำ exe ทุกครั้งครับ»
+  → ทุกการแก้ไข/ยืนยันของเจ้าของ (ตัวเลข กติกาจากหนังสือสั่งการ รูปแบบตามตัวอย่าง การตัดสินใจ) ต้องเข้าโค้ด + เทสต์ + handoff
+  ก่อนสั่งสร้างตัวติดตั้ง และระบุรายการไว้ในบันทึกการเปลี่ยนแปลงกับข้อความแจ้งเจ้าของ (skill-venit ข้อ 2a)
+- ตรวจย้อนรุ่น 2027.4.18: ทุกเรื่องที่เจ้าของแก้/ยืนยันตั้งแต่ 2027.4.17 อยู่ในโปรแกรมแล้ว — F รายบรรทัด, ROUNDDOWN ราคากลาง,
+  ว651 26 ก.ย. 2568 (ร้อยละตัดเศษ, ตัดเศษรายบรรทัด, ราคาต่อหน่วยตัดเศษ), รูปแบบอาคาร/งานทาง, ว78 เหล็กหน่วยเมตร/หน่วยผิด,
+  Guard Rail เป็นพัสดุ (ไม่แก้ = ถูก), ข้อ 41 คงไว้ (ไม่แก้ = ถูก)

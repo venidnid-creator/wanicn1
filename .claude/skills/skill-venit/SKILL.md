@@ -23,6 +23,11 @@ Reference files (read the one you need):
 1. **Reply in Thai.** Programs, sheets, reports are Thai; no brand names (Word/Excel) in the UI.
 2. **Screenshots before any installer**: build → test → screenshot → `SendUserFile` → wait for «อนุมัติ».
    Commit unapproved work with `[skip ci]`.
+2a. **Every correction goes into the program before any .exe** (owner, 24 Dec 2026: «ต่อไปนี้ทุกครั้งที่มีการแก้ไขข้อมูล
+   ให้คุณนำสิ่งที่แก้ไขเข้ามาปรับปรุงในโปรแกรมก่อนทำ exe ทุกครั้ง»). Whatever the owner corrects or confirms — a figure,
+   a rule from a circular, a format from an example, a decision such as «คงเป็นพัสดุ» / «เอาข้อ 41 คงไว้» — becomes code
+   + a test (and the handoff) first. Before dispatching a build: check that every correction since the last build is in
+   the code and tested, list them in the changelog entry and in the message to the owner.
 3. **Never publish a Release** unless the owner says «อนุมัติเผยแพร่». Installers for testing use `release=false`.
 4. **Record everything**: update `docs/WANIC-HANDOFF.md` and this skill; commit and push after each piece.
 5. **Ask when unsure** (`AskUserQuestion`, recommended option first); «ตามที่แนะนำ / อนุมัติ» means proceed.
@@ -59,6 +64,7 @@ Reference files (read the one you need):
    (`references/workflows.md`).
 4. Screenshot, send, ask for «อนุมัติ»; commit `[skip ci]`, push; log in the handoff.
 5. Installer only when ordered or after approval of a batch — `release=false`, check with `send_later`.
+   Before the build: every correction the owner made since the last build is in the program and tested (rule 2a).
 
 ## 5. Current state (15 Dec 2026)
 
