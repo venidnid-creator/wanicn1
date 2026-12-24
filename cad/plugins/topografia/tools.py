@@ -2098,3 +2098,138 @@ TOOL_CLASSES = {
     "SUBDIV": SubdivideTool,
     "UTMGRID": UtmGridTool,
 }
+
+
+# ======================================================================
+# SETOUT: pegs on an axis, with the angles and distances to turn
+# ======================================================================
+
+from . import setout as setout_mod                 # noqa: E402
+
+
+class SetoutTool(Tool):
+    """SETOUT: an axis becomes pegs -- every station, and the PC and PT of
+    each curve -- with the table a crew sets them out from: coordinates
+    and, from an instrument point and a back-sight, angle and distance. A
+    radius fits a simple curve at every corner first."""
+
+    wants_selection = True
+
+    def start(self) -> None:
+        self.name = "SETOUT"
+        self._stage = "axis"
+        self._radius, self._step, self._start, self._height = 0.0, 25.0, 0.0, 1.0
+        self._station = self._back = None
+
+    def selection_prompt(self) -> str:
+        return tr("Select the axis:")
+
+    def on_selection(self, entities: list) -> None:
+        axis = _axis_in(entities)
+        self._drawn = setout_mod.vertices(axis) if axis is not None else []
+        if len(self._drawn) < 2:
+            self.ctx.echo(tr("The selection has no axis polyline."))
+            self.ctx.finish()
+            return
+        self._ask("radius")
+
+    def wants_raw_text(self) -> bool:
+        return self._stage == "start"        # 1+250 is a station, not a sum
+
+    def _ask(self, stage: str) -> None:
+        self._stage = stage
+        if stage == "radius":
+            self.prompt("Radius to fit at the corners, 0 to leave them <{r:g}>:", r=self._radius)
+        elif stage == "step":
+            self.prompt("Station step <{s:g}>:", s=self._step)
+        elif stage == "start":
+            self.prompt("Station of the start, in metres <{s:g}>:", s=self._start)
+        elif stage == "height":
+            self.prompt("Text height <{h:g}>:", h=self._height)
+        elif stage == "station":
+            self.prompt("Instrument point (Enter for coordinates only):")
+        elif stage == "back":
+            self.prompt("Back-sight point:")
+        else:
+            self.prompt("Specify the top-left corner of the table (Enter to skip):")
+
+    def _after(self) -> None:
+        if self._stage == "radius":
+            try:
+                self._verts = (setout_mod.fit(self._drawn, self._radius) if self._radius else self._drawn)
+            except ValueError as exc:
+                self.ctx.echo(str(exc))
+                self._radius = 0.0
+                self._ask("radius")
+                return
+        if self._stage == "start":
+            try:
+                self._pegs = setout_mod.pegs(self._verts, self._step, self._start)
+            except ValueError as exc:
+                self.ctx.echo(str(exc))
+                self._ask("step")
+                return
+        order = ("radius", "step", "start", "height", "station", "back", "table")
+        self._ask(order[order.index(self._stage) + 1])
+
+    def on_option(self, text: str) -> bool:
+        if self._stage not in ("radius", "step", "start", "height"):
+            return False
+        try:
+            value = (_station_value(text) if self._stage == "start" else _number(text))
+            if value < 0 or (value == 0 and self._stage in ("step", "height")) or value == float("inf"):
+                raise ValueError(text)
+        except ValueError:
+            self.ctx.echo(tr("Invalid number: {text}", text=text))
+            return True
+        setattr(self, f"_{self._stage}", value)
+        self._after()
+        return True
+
+    def on_enter(self) -> None:
+        if self._stage in ("radius", "step", "start", "height"):
+            self._after()
+        elif self._stage == "station":
+            self._ask("table")
+        elif self._stage == "back":
+            self._ask("back")
+        elif self._stage == "table":
+            self._run(None)
+        else:
+            self.ctx.finish()
+
+    def on_point(self, point) -> None:
+        if self._stage == "station":
+            self._station = (point[0], point[1])
+            self.last_point = self._station
+            self._ask("back")
+        elif self._stage == "back":
+            if setout_mod.turn_to(self._station, self._station, point)[1] == 0:
+                self.ctx.echo(tr("The back-sight is on the instrument point."))
+                self._ask("back")
+                return
+            self._back = (point[0], point[1])
+            self._ask("table")
+        elif self._stage == "table":
+            self._run((point[0], point[1]))
+
+    def _run(self, insert) -> None:
+        document = _document(self.ctx)
+        names = setout_mod.peg_names(document, len(self._pegs))
+        self.ctx.execute(setout_mod.draw(document, self._pegs, names, insert, self._height,
+                                         self._verts if self._radius else None, self._station, self._back))
+        for i, c in enumerate(setout_mod.curves(self._verts), 1):
+            self.ctx.echo(tr("Curve {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m", n=i,
+                             delta=setout_mod.format_dms(abs(c.delta)), r=c.radius, t=c.tangent, l=c.length))
+        self.ctx.echo(tr("{n} pegs, {first} to {last}. PEXPORT writes them for the instrument.",
+                         n=len(names), first=names[0], last=names[-1]))
+        self.ctx.finish()
+
+
+def _station_value(text: str) -> float:
+    """``1+250`` or ``1250`` in metres."""
+    km, plus, metres = text.strip().partition("+")
+    return _number(km) * 1000 + _number(metres) if plus else _number(km)
+
+
+TOOL_CLASSES["SETOUT"] = SetoutTool

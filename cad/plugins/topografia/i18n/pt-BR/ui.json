@@ -250,5 +250,21 @@
   "LOT": "LOTE",
   "AREA (m²)": "ÁREA (m²)",
   "PERIMETER (m)": "PERÍMETRO (m)",
-  "TECHNICAL DATA (coordinate system {crs})": "DADOS TÉCNICOS (sistema de coordenadas {crs})"
+  "TECHNICAL DATA (coordinate system {crs})": "DADOS TÉCNICOS (sistema de coordenadas {crs})",
+  "Setting out an axis...": "Locação de um eixo...",
+  "Select the axis:": "Selecione o eixo:",
+  "Radius to fit at the corners, 0 to leave them <{r:g}>:": "Raio a ajustar nos vértices, 0 para deixá-los <{r:g}>:",
+  "Station of the start, in metres <{s:g}>:": "Estaca do início, em metros <{s:g}>:",
+  "Instrument point (Enter for coordinates only):": "Ponto do instrumento (Enter para só coordenadas):",
+  "Back-sight point:": "Ponto de ré:",
+  "The back-sight is on the instrument point.": "A ré está sobre o ponto do instrumento.",
+  "The curve does not fit: tangent {t:.2f} m, side {side:.2f} m.": "A curva não cabe: tangente {t:.2f} m, lado {side:.2f} m.",
+  "The axis has no length.": "O eixo não tem comprimento.",
+  "More than {max} pegs: use a larger step.": "Mais de {max} estacas: use um passo maior.",
+  "SETTING OUT": "LOCAÇÃO",
+  "POINT": "PONTO",
+  "TYPE": "TIPO",
+  "ANGLE RIGHT": "ÂNGULO À DIREITA",
+  "Curve {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m": "Curva {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m",
+  "{n} pegs, {first} to {last}. PEXPORT writes them for the instrument.": "{n} estacas, {first} a {last}. PEXPORT as grava para o instrumento."
 }

@@ -730,3 +730,4 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 - 23 Dec: the owner APPROVED the previous round: สมุดสนาม, สมุดระดับ, สายระดับ ไป–กลับ, ความสูง GNSS → รทก. and the Indian 1975 shift. Still no installer. Order: keep using all the lesson material given in this session; its status is in `docs/บทเรียนงานสำรวจ-สถานะ.md`.
 - 23 Dec: 2D `cad/plugins/terreno/landsheet.py`: LANDSHEET (sheets 1:4,000 framed and numbered on the drawing) and STATELAND (13 One Map layers; moves the selected lines). Awaiting approval.
 - 23 Dec: 3D tab «โครงข่ายพิกัดราบ» (`wanic_adjust.nonlinear`, `plane_network`; `tests/test_wanic_plane.py`), the 20th survey tab. Awaiting approval.
+- 24 Dec: the owner APPROVED LANDSHEET, STATELAND and «โครงข่ายพิกัดราบ». New, awaiting approval: 2D SETOUT (`topografia/setout.py`), 2D FLIGHTPLAN (`terreno/flightplan.py`), 3D tab «วัดบนภาพถ่าย» (21st). Still no installer.

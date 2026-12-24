@@ -84,6 +84,7 @@ class SurveyPanel(QWidget):
                             ("วางผัง / ปริมาตรดิน", self._tab_setout), ("ข่ายงาน CPM", self._tab_network),
                             ("ปรับแก้ลีสท์สแควร์", self._tab_adjust), ("โครงข่ายพิกัดราบ", self._tab_plane),
                             ("โดรน / ภาพถ่าย", self._tab_uav),
+                            ("วัดบนภาพถ่าย", self._tab_photo),
                             ("เนื้อที่", self._tab_area), ("ธรณีฟิสิกส์", self._tab_geophys),
                             ("มาตรฐาน / กฎหมาย", self._tab_law)):
             w = QWidget()
@@ -1398,6 +1399,72 @@ class SurveyPanel(QWidget):
         if not r["ratio_ok"]:
             t.append("⚠ RMSE ของ N และ E ต่างกันมาก ค่าความถูกต้องทางราบ 95 % เป็นค่าประมาณ")
         self.u_acc.setPlainText("\n".join(t))
+
+    # ---- measuring on photographs ------------------------------------------------------
+    def _tab_photo(self, w):
+        v = QVBoxLayout(w)
+
+        def part(title, rows, button, run):
+            t = QLabel(title)
+            t.setWordWrap(True)
+            v.addWidget(t)
+            f = QFormLayout()
+            v.addLayout(f)
+            for name, x in rows:
+                f.addRow(name, x)
+            self._buttons(v, (button, run))
+            out = QLabel()
+            out.setWordWrap(True)
+            out.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            v.addWidget(out)
+            return out
+        mm = dict(suffix=" มม.")
+        self.ph_dd, self.ph_r, self.ph_H = _num(0, 1000, 3, 2.5, **mm), _num(0, 1000, 3, 85, **mm), _num(1, 20000, 2, 750, suffix=" ม.")
+        self.ph_lean = part("<b>ความสูงวัตถุจากภาพเดียว</b> — ยอดและฐานต้องเห็นทั้งคู่และอยู่ในแนวดิ่งเดียวกัน เช่น อาคาร เสา ปล่อง",
+                            (("ระยะเยื้องจากฐานถึงยอดบนภาพ d", self.ph_dd), ("ระยะจากจุดกลางภาพถึงยอด r", self.ph_r),
+                             ("ความสูงบินเหนือฐานวัตถุ H", self.ph_H)), "คำนวณความสูงจากภาพเดียว", self.photo_lean)
+        self.ph_pb, self.ph_dp = _num(0, 1000, 3, 92, **mm), _num(-1000, 1000, 3, 1.4, **mm)
+        self.ph_H2 = _num(1, 20000, 2, 2295, suffix=" ม.")
+        self.ph_pair = part("<b>ความสูงวัตถุจากภาพคู่สามมิติ</b> — h = H·dP / (Pb + dP)",
+                            (("พารัลแลกซ์ที่ฐานวัตถุ Pb", self.ph_pb), ("ผลต่างพารัลแลกซ์ ยอด − ฐาน dP", self.ph_dp),
+                             ("ความสูงบินเหนือฐานวัตถุ H", self.ph_H2)), "คำนวณความสูงจากภาพคู่", self.photo_pair)
+        self.ph_x, self.ph_y = _num(-1000, 1000, 3, 45.975, **mm), _num(-1000, 1000, 3, 23.754, **mm)
+        self.ph_f = _num(0.1, 1000, 3, 153.126, **mm)
+        self.ph_E, self.ph_N, self.ph_Z0, self.ph_Z = (_num(-1e7, 1e7, 3, x, suffix=" ม.") for x in (4000, 2100, 2000, 250))
+        self.ph_k = _num(-360, 360, 4, 0, suffix=" °")
+        self.ph_pt = part("<b>พิกัดบนพื้นดินจากภาพถ่ายดิ่ง</b> — ใช้ได้เมื่อกล้องไม่เอียงและทราบระดับของจุด",
+                          (("พิกัดบนภาพ x", self.ph_x), ("พิกัดบนภาพ y", self.ph_y), ("ความยาวโฟกัส f", self.ph_f),
+                           ("จุดเปิดถ่าย E", self.ph_E), ("จุดเปิดถ่าย N", self.ph_N), ("จุดเปิดถ่าย ระดับ", self.ph_Z0),
+                           ("ระดับของจุดบนพื้นดิน", self.ph_Z), ("มุมหมุนภาพ κ (ทวนเข็ม)", self.ph_k)),
+                          "คำนวณพิกัดพื้นดิน", self.photo_point)
+        self.ph_f2, self.ph_H3 = _num(0.1, 1000, 3, 153, **mm), _num(1, 20000, 2, 2295, suffix=" ม.")
+        self.ph_b, self.ph_s = _num(0.1, 20000, 2, 1380, suffix=" ม."), _num(0.01, 1000, 2, 10, suffix=" ไมครอน")
+        self.ph_acc = part("<b>ความถูกต้องที่คาดได้จากภาพคู่</b>",
+                           (("ความยาวโฟกัส f", self.ph_f2), ("ความสูงบิน H", self.ph_H3), ("ระยะระหว่างจุดเปิดถ่าย b", self.ph_b),
+                            ("σ ของการวัดพิกัดบนภาพ", self.ph_s)), "คำนวณความถูกต้อง", self.photo_accuracy)
+        t = QLabel("<i>ที่มา: การรังวัดด้วยภาพดิจิทัล (ผศ. ดร. ไพศาล สันติธรรมนนท์) บทที่ 2 และ 4 · Aerial Photography and Image "
+                   "Interpretation บทที่ 2 และ 6</i>")
+        t.setWordWrap(True)
+        v.addWidget(t)
+        v.addStretch(1)
+
+    def photo_lean(self):
+        self.ph_lean.setText(f"ความสูงวัตถุ h = d·H / r = <b>{UA.lean_height(self.ph_dd.value(), self.ph_r.value(), self.ph_H.value()):,.2f} ม.</b>")
+
+    def photo_pair(self):
+        h = UA.parallax_height(self.ph_dp.value(), self.ph_pb.value(), self.ph_H2.value())
+        self.ph_pair.setText(f"ความสูงวัตถุ h = <b>{h:,.2f} ม.</b>")
+
+    def photo_point(self):
+        E, N = UA.ground_point(self.ph_x.value(), self.ph_y.value(), self.ph_f.value(), self.ph_E.value(), self.ph_N.value(),
+                               self.ph_Z0.value(), self.ph_Z.value(), self.ph_k.value())
+        m = (self.ph_Z0.value() - self.ph_Z.value()) / self.ph_f.value() * 1000
+        self.ph_pt.setText(f"E <b>{E:,.3f}</b> · N <b>{N:,.3f}</b> · มาตราส่วนภาพที่จุดนี้ 1:{m:,.0f}")
+
+    def photo_accuracy(self):
+        r = UA.stereo_accuracy(self.ph_f2.value(), self.ph_H3.value(), self.ph_b.value(), self.ph_s.value())
+        self.ph_acc.setText(f"σ ทางราบ <b>±{r['xy']:.3f} ม.</b> · σ ทางดิ่ง <b>±{r['z']:.3f} ม.</b> · "
+                            f"สูตรประมาณ 0.15 ‰ ของ H สำหรับจุดทั่วไป ±{r['z_rule']:.3f} ม.")
 
     # ---- least squares ------------------------------------------------------------------
     def _tab_adjust(self, w):

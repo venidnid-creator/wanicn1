@@ -104,14 +104,14 @@ jobs:
           maturin build --release -m 3d/rust/ingetrazo_core/Cargo.toml -o "$RUNNER_TEMP/wheels"
           pip install "$RUNNER_TEMP"/wheels/ingetrazo_core-*.whl
 
-      - name: Tests of the land sheets in the 2D program
+      - name: Tests of the WANIC commands in the 2D program
         shell: bash
         working-directory: cad
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           pip install "pytest<9.2"
-          python -m pytest -q --tb=line -p no:cacheprovider tests/test_terreno_landsheet.py tests/test_terreno_datum.py -k "not window"
+          python -m pytest -q --tb=line -p no:cacheprovider tests/test_terreno_landsheet.py tests/test_topografia_setout.py tests/test_terreno_datum.py -k "not window"
 
       - name: Tests of WANIC extensions
         shell: bash

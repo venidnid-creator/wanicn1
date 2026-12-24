@@ -989,3 +989,94 @@ class StateLandTool(Tool):
 
 
 TOOL_CLASSES.update({"LANDSHEET": LandSheetTool, "STATELAND": StateLandTool})
+
+
+# ======================================================================
+# A drone survey on the plan
+# ======================================================================
+
+from . import flightplan                           # noqa: E402
+
+
+class FlightPlanTool(_BoundaryTool):
+    """FLIGHTPLAN: the flight lines, exposures and ground control points
+    of a drone survey over a polygon or a rectangle, in metres."""
+
+    def start(self) -> None:
+        self.name = "FLIGHTPLAN"
+        self._begin()
+        self._camera = (16.0, 23.6, 15.6, 6000.0, 4000.0)
+        self._height, self._laps, self._grade = 90.0, (80.0, 70.0), "PROFESSIONAL"
+
+    def _after_boundary(self) -> None:
+        self._ask("camera")
+
+    def _ask(self, stage: str) -> None:
+        self._stage = stage
+        if stage == "camera":
+            self.prompt("Focal length, sensor width, sensor height (mm), picture width, picture height (pixels) <{c}>:",
+                        c=",".join(f"{v:g}" for v in self._camera))
+        elif stage == "height":
+            self.prompt("Flying height above the ground <{h:g}>:", h=self._height)
+        elif stage == "laps":
+            self.prompt("Forward overlap, side overlap (%) <{a:g},{b:g}>:", a=self._laps[0], b=self._laps[1])
+        else:
+            self.prompt("Camera class [Consumer/Professional/Survey] <Professional>:")
+
+    def on_option(self, text: str) -> bool:
+        if self._stage == "grade":
+            key = {"C": "CONSUMER", "P": "PROFESSIONAL", "S": "SURVEY"}.get(self.option(text))
+            if key is None:
+                return False
+            self._grade = key
+            self._run()
+            return True
+        need = {"camera": 5, "height": 1, "laps": 2}.get(self._stage)
+        if need is None:
+            return False
+        try:
+            values = tuple(float(v) for v in text.replace(",", " ").split())
+            good = len(values) == need and all(0 < v < 1e6 for v in values)
+            if self._stage == "laps":
+                good = len(values) == need and all(0 <= v < 100 for v in values)
+        except ValueError:
+            good = False
+        if not good:
+            self.ctx.echo(tr("Invalid number: {text}", text=text))
+            return True
+        setattr(self, f"_{self._stage}", values[0] if need == 1 else values)
+        self.on_enter()
+        return True
+
+    def on_enter(self) -> None:
+        following = {"camera": "height", "height": "laps", "laps": "grade"}.get(self._stage)
+        if following:
+            self._ask(following)
+        elif self._stage == "grade":
+            self._run()
+        else:
+            self.ctx.finish()
+
+    def _run(self) -> None:
+        try:
+            found = flightplan.plan(self._polygon, self._camera, self._height, *self._laps, self._grade)
+        except OverflowError as exc:
+            self.ctx.echo(tr("The plan needs {n} photographs, more than {max}: fly higher or take a smaller area.",
+                             n=exc.args[0], max=flightplan.MAX_PHOTOS))
+            self.ctx.finish()
+            return
+        except ValueError:
+            self.ctx.echo(tr("The area has no size."))
+            self.ctx.finish()
+            return
+        self.ctx.execute(flightplan.draw(_document(self.ctx), found))
+        self.ctx.echo(tr("GSD {g:.2f} cm. {s} lines {gap:.1f} m apart, a photograph every {base:.1f} m: {n} photographs, "
+                         "{km:.2f} km. {c} ground control points.", g=found["gsd"], s=len(found["lines"]),
+                         gap=found["gap"], base=found["base"], n=found["photos"], km=found["distance"] / 1000,
+                         c=len(found["gcp"])))
+        if self._height > 90:
+            self.ctx.echo(tr("Above 90 m a flight in Thailand needs a permit."))
+        self.ctx.finish()
+
+
+TOOL_CLASSES["FLIGHTPLAN"] = FlightPlanTool

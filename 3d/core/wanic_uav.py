@@ -4,7 +4,8 @@
 
 Sources (the owner's documents): วสท. 012033-19 (H = GSD·f·IW / (100·SW), control points by class of camera, their accuracy
 ¼ of the map's, accuracy of the map 2.4 X and 1.96 X); กรมโยธาธิการและผังเมือง (overlap ≥ 75 %, sidelap ≥ 60 %, table 1-2,
-map classes 1–3); «การสำรวจด้วยภาพถ่ายทางอากาศ» (strips and photographs, worked examples); NSSDA (FGDC-STD-007.3).
+map classes 1–3); «การรังวัดด้วยภาพดิจิทัล» chapters 2 and 4 and Paine & Kiser, Aerial Photography and Image
+Interpretation, chapters 2 and 6 (points and heights on photographs, their accuracy); «การสำรวจด้วยภาพถ่ายทางอากาศ» (strips and photographs, worked examples); NSSDA (FGDC-STD-007.3).
 """
 from __future__ import annotations
 
@@ -106,3 +107,37 @@ def map_class(rmse, limit):
         if rmse <= k * limit + 1e-12:
             return k
     return None
+
+
+# -- measuring on vertical photographs -----------------------------------------------------------------------------
+
+def ground_point(x, y, f, E0, N0, Z0, Z, turn=0.0) -> tuple:
+    """Ground E, N of an image point (mm) of a truly vertical photograph taken from E0, N0, Z0; ``turn`` = κ, degrees
+    from the ground E axis to the photograph's x axis, counter-clockwise. Eq. 2-31, 2-32."""
+    if not f > 0 or not Z0 > Z:
+        raise ValueError("โฟกัสต้องมากกว่า 0 และจุดเปิดถ่ายต้องสูงกว่าพื้นดิน")
+    k, a = (Z0 - Z) / f, math.radians(turn)
+    return E0 + k * (x * math.cos(a) - y * math.sin(a)), N0 + k * (x * math.sin(a) + y * math.cos(a))
+
+
+def lean_height(d, r, H) -> float:
+    """Height of an upright thing from how far its top leans out: h = d·H / r, r from the photograph's centre to the
+    image of the top, H the flying height above its foot."""
+    if not (r > 0 and H > 0 and 0 <= d < r):
+        raise ValueError("ระยะ r และความสูงบินต้องมากกว่า 0 และ d ต้องไม่ติดลบและน้อยกว่า r")
+    return d * H / r
+
+
+def parallax_height(dp, pb, H) -> float:
+    """Height from a stereo pair: h = H·dP / (Pb + dP), Pb the parallax of the foot, H above the foot."""
+    if not (pb > 0 and H > 0 and pb + dp > 0):
+        raise ValueError("พารัลแลกซ์ที่ฐานและความสูงบินต้องมากกว่า 0")
+    return H * dp / (pb + dp)
+
+
+def stereo_accuracy(f, H, base, sx) -> dict:
+    """f mm, H and base m, sx = σ of an image coordinate in µm: σ of position H/f·σx, of height H²/(b·f)·1.4σx (eq.
+    4-33, 4-36) and the book's rule of thumb 0.15 ‰ of H for ordinary points."""
+    _need(a=f, b=H, c=base, d=sx)
+    s = sx * 1e-6
+    return {"xy": H / (f / 1000) * s, "z": H * H / (base * f / 1000) * 1.4 * s, "z_rule": 0.15e-3 * H}

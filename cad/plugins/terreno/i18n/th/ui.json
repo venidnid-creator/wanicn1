@@ -121,5 +121,14 @@
   "Boundary code, or ALL for every layer <{code}>:": "รหัสแนวเขต หรือ ALL เพื่อสร้างทุกชั้น <{code}>:",
   "Unknown boundary code: {text}": "ไม่รู้จักรหัสแนวเขต: {text}",
   "{n} objects moved to {layer}.": "ย้าย {n} วัตถุไปที่ชั้น {layer} แล้ว",
-  "{n} boundary layers ready.": "ชั้นเส้นแนวเขตพร้อมใช้ {n} ชั้น"
+  "{n} boundary layers ready.": "ชั้นเส้นแนวเขตพร้อมใช้ {n} ชั้น",
+  "Drone flight plan...": "วางแนวบินโดรนและจุดควบคุม...",
+  "Focal length, sensor width, sensor height (mm), picture width, picture height (pixels) <{c}>:": "โฟกัส, เซนเซอร์กว้าง, เซนเซอร์สูง (มม.), ภาพกว้าง, ภาพสูง (พิกเซล) <{c}>:",
+  "Flying height above the ground <{h:g}>:": "ความสูงบินเหนือพื้นดิน <{h:g}>:",
+  "Forward overlap, side overlap (%) <{a:g},{b:g}>:": "ส่วนซ้อน, ส่วนเกย (%) <{a:g},{b:g}>:",
+  "Camera class [Consumer/Professional/Survey] <Professional>:": "ประเภทกล้อง [ทั่วไป(C)/มืออาชีพ(P)/งานสำรวจ(S)] <มืออาชีพ>:",
+  "The plan needs {n} photographs, more than {max}: fly higher or take a smaller area.": "แผนนี้ต้องใช้ {n} ภาพ เกิน {max} ภาพ: บินให้สูงขึ้นหรือเลือกพื้นที่ให้เล็กลง",
+  "The area has no size.": "พื้นที่ไม่มีขนาด",
+  "GSD {g:.2f} cm. {s} lines {gap:.1f} m apart, a photograph every {base:.1f} m: {n} photographs, {km:.2f} km. {c} ground control points.": "GSD {g:.2f} ซม. แนวบิน {s} แนว ห่างกัน {gap:.1f} ม. ถ่ายทุก {base:.1f} ม. รวม {n} ภาพ ระยะบิน {km:.2f} กม. จุดควบคุมภาคพื้นดิน {c} จุด",
+  "Above 90 m a flight in Thailand needs a permit.": "บินสูงเกิน 90 ม. ในประเทศไทยต้องได้รับอนุญาตก่อน"
 }

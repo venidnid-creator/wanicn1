@@ -84,3 +84,32 @@ def test_the_tabs():
     assert "110.52" in p.ls_hts.item(1, 1).text()
     p.repeat()
     assert "0.0071" in p.ls_rep.text()
+
+
+def test_measuring_on_photographs():
+    """The digital-photogrammetry book, 2.7.1 and example 4.1; Paine & Kiser p. 40 (inches, feet)."""
+    e, n = U.ground_point(45.975, 23.754, 153.126, 4000, 2100, 2000, 250)
+    assert abs(e - 4525.425) < .002 and abs(n - 2371.473) < .002
+    e, n = U.ground_point(10, 0, 100, 0, 0, 1000, 0, 90)
+    assert abs(e) < 1e-9 and abs(n - 100) < 1e-9
+    assert abs(U.lean_height(.3, 3, 10000) - 1000) < 1e-9
+    r = U.stereo_accuracy(153, 2295, 1380, 10)
+    assert round(r["xy"], 2) == .15 and round(r["z"], 2) == .35
+    assert round(U.stereo_accuracy(154.006, 2258.708 - 206.7, 1, 10)["z_rule"], 2) == .31
+    H, f, b, h = 1000., 150., 400., 30.                       # a pair made up from scratch: P = b f / H
+    foot, top = b * f / H, b * f / (H - h)
+    assert abs(U.parallax_height(top - foot, foot, H) - h) < 1e-9
+    for bad in (lambda: U.lean_height(1, 0, 10), lambda: U.parallax_height(1, 0, 10), lambda: U.ground_point(1, 1, 1, 0, 0, 5, 9)):
+        with pytest.raises(ValueError):
+            bad()
+
+
+def test_the_photograph_tab():
+    from PySide6.QtWidgets import QApplication
+    _app = QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    p = SurveyPanel()
+    for run in (p.photo_lean, p.photo_pair, p.photo_point, p.photo_accuracy):
+        run()
+    assert "4,525.425" in p.ph_pt.text() and "±0.349" in p.ph_acc.text()
+    assert p.ph_lean.text() and p.ph_pair.text()

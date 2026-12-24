@@ -240,8 +240,9 @@ def test_the_window_has_the_google_earth_commands(qapp):
         bar_actions = win._menu_bar.actions()
         terrain = next(a for a in bar_actions if a.text() == "Terrain")
         labels = [a.text() for a in terrain.menu().actions() if a.text()]
-        assert labels[-5:] == ["Import KML / KMZ...", "Export to Google Earth (KMZ)...",
-                               "Plan overlay for Google Earth...", "Land sheets 1:4,000 (Thailand)...",
+        assert labels[-6:] == ["Import KML / KMZ...", "Export to Google Earth (KMZ)...",
+                               "Plan overlay for Google Earth...", "Drone flight plan...",
+                               "Land sheets 1:4,000 (Thailand)...",
                                "State land boundary layers (Thailand)..."]
     finally:
         win.close()

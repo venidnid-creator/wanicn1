@@ -121,5 +121,14 @@
   "Boundary code, or ALL for every layer <{code}>:": "Código de limite, ou ALL para todas as camadas <{code}>:",
   "Unknown boundary code: {text}": "Código de limite desconhecido: {text}",
   "{n} objects moved to {layer}.": "{n} objetos movidos para {layer}.",
-  "{n} boundary layers ready.": "{n} camadas de limites prontas."
+  "{n} boundary layers ready.": "{n} camadas de limites prontas.",
+  "Drone flight plan...": "Plano de voo de drone...",
+  "Focal length, sensor width, sensor height (mm), picture width, picture height (pixels) <{c}>:": "Focal, largura e altura do sensor (mm), largura e altura da imagem (pixels) <{c}>:",
+  "Flying height above the ground <{h:g}>:": "Altura de voo sobre o terreno <{h:g}>:",
+  "Forward overlap, side overlap (%) <{a:g},{b:g}>:": "Sobreposição longitudinal, lateral (%) <{a:g},{b:g}>:",
+  "Camera class [Consumer/Professional/Survey] <Professional>:": "Classe da câmera [Consumo(C)/Profissional(P)/Topografia(S)] <Profissional>:",
+  "The plan needs {n} photographs, more than {max}: fly higher or take a smaller area.": "O plano precisa de {n} fotografias, mais de {max}: voe mais alto ou escolha uma área menor.",
+  "The area has no size.": "A área não tem tamanho.",
+  "GSD {g:.2f} cm. {s} lines {gap:.1f} m apart, a photograph every {base:.1f} m: {n} photographs, {km:.2f} km. {c} ground control points.": "GSD {g:.2f} cm. {s} linhas a cada {gap:.1f} m, uma fotografia a cada {base:.1f} m: {n} fotografias, {km:.2f} km. {c} pontos de controle.",
+  "Above 90 m a flight in Thailand needs a permit.": "Na Tailândia, voar acima de 90 m exige autorização."
 }

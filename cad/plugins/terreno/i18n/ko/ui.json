@@ -121,5 +121,14 @@
   "Boundary code, or ALL for every layer <{code}>:": "경계 코드, 모든 도면층은 ALL <{code}>:",
   "Unknown boundary code: {text}": "알 수 없는 경계 코드: {text}",
   "{n} objects moved to {layer}.": "객체 {n}개를 {layer}(으)로 옮겼습니다.",
-  "{n} boundary layers ready.": "경계 도면층 {n}개 준비됨."
+  "{n} boundary layers ready.": "경계 도면층 {n}개 준비됨.",
+  "Drone flight plan...": "드론 비행 계획...",
+  "Focal length, sensor width, sensor height (mm), picture width, picture height (pixels) <{c}>:": "초점 거리, 센서 폭, 센서 높이(mm), 사진 폭, 사진 높이(픽셀) <{c}>:",
+  "Flying height above the ground <{h:g}>:": "지면 위 비행 고도 <{h:g}>:",
+  "Forward overlap, side overlap (%) <{a:g},{b:g}>:": "종중복도, 횡중복도(%) <{a:g},{b:g}>:",
+  "Camera class [Consumer/Professional/Survey] <Professional>:": "카메라 등급 [일반(C)/전문가(P)/측량(S)] <전문가>:",
+  "The plan needs {n} photographs, more than {max}: fly higher or take a smaller area.": "계획에 사진 {n}장이 필요하여 {max}장을 넘습니다. 더 높이 비행하거나 영역을 줄이십시오.",
+  "The area has no size.": "영역에 크기가 없습니다.",
+  "GSD {g:.2f} cm. {s} lines {gap:.1f} m apart, a photograph every {base:.1f} m: {n} photographs, {km:.2f} km. {c} ground control points.": "GSD {g:.2f} cm. {gap:.1f} m 간격 {s}개 코스, {base:.1f} m마다 촬영: 사진 {n}장, {km:.2f} km. 지상 기준점 {c}개.",
+  "Above 90 m a flight in Thailand needs a permit.": "태국에서 90 m를 넘는 비행은 허가가 필요합니다."
 }

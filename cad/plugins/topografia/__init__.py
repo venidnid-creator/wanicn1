@@ -62,6 +62,7 @@ PLUGIN = PluginSpec(
         )),
         Submenu("Profiles", (
             MenuItem("Stations on the axis...", "STATIONS"),
+            MenuItem("Setting out an axis...", "SETOUT"),
             MenuItem("Longitudinal profile...", "PROFILE"),
             MenuItem("Grade line", "GRADELINE"),
             MenuItem("Cross sections...", "SECTIONS"),

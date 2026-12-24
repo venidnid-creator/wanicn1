@@ -265,5 +265,20 @@
   "Cannot draw the sections: {error}": "Impossible de dessiner les profils en travers : {error}",
   "Cannot compute the earthworks: {error}": "Impossible de calculer les terrassements : {error}",
   "Cut {c:.3f} m²": "Déblai {c:.3f} m²",
-  "Fill {f:.3f} m²": "Remblai {f:.3f} m²"
+  "Fill {f:.3f} m²": "Remblai {f:.3f} m²",
+  "Setting out an axis...": "Implantation d'un axe...",
+  "Radius to fit at the corners, 0 to leave them <{r:g}>:": "Rayon à ajuster aux sommets, 0 pour les laisser <{r:g}> :",
+  "Station of the start, in metres <{s:g}>:": "Abscisse du début, en mètres <{s:g}> :",
+  "Instrument point (Enter for coordinates only):": "Point de station (Entrée pour les coordonnées seules) :",
+  "Back-sight point:": "Point de visée arrière :",
+  "The back-sight is on the instrument point.": "La visée arrière est sur le point de station.",
+  "The curve does not fit: tangent {t:.2f} m, side {side:.2f} m.": "La courbe ne tient pas : tangente {t:.2f} m, côté {side:.2f} m.",
+  "The axis has no length.": "L'axe n'a pas de longueur.",
+  "More than {max} pegs: use a larger step.": "Plus de {max} piquets : prenez un pas plus grand.",
+  "SETTING OUT": "IMPLANTATION",
+  "POINT": "POINT",
+  "TYPE": "TYPE",
+  "ANGLE RIGHT": "ANGLE À DROITE",
+  "Curve {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m": "Courbe {n} : Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m",
+  "{n} pegs, {first} to {last}. PEXPORT writes them for the instrument.": "{n} piquets, {first} à {last}. PEXPORT les écrit pour l'instrument."
 }

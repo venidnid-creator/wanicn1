@@ -250,5 +250,21 @@
   "LOT": "필지",
   "AREA (m²)": "면적 (m²)",
   "PERIMETER (m)": "둘레 (m)",
-  "TECHNICAL DATA (coordinate system {crs})": "기술 자료 (좌표계 {crs})"
+  "TECHNICAL DATA (coordinate system {crs})": "기술 자료 (좌표계 {crs})",
+  "Setting out an axis...": "중심선 측설...",
+  "Select the axis:": "축 선택:",
+  "Radius to fit at the corners, 0 to leave them <{r:g}>:": "꺾인 점에 넣을 반지름, 그대로 두려면 0 <{r:g}>:",
+  "Station of the start, in metres <{s:g}>:": "시작 측점(미터) <{s:g}>:",
+  "Instrument point (Enter for coordinates only):": "기계점 (좌표만 필요하면 Enter):",
+  "Back-sight point:": "후시점:",
+  "The back-sight is on the instrument point.": "후시점이 기계점과 같습니다.",
+  "The curve does not fit: tangent {t:.2f} m, side {side:.2f} m.": "곡선이 들어가지 않습니다: 접선 {t:.2f} m, 변 {side:.2f} m.",
+  "The axis has no length.": "축에 길이가 없습니다.",
+  "More than {max} pegs: use a larger step.": "말뚝이 {max}개를 넘습니다. 간격을 늘리십시오.",
+  "SETTING OUT": "측설표",
+  "POINT": "점",
+  "TYPE": "종류",
+  "ANGLE RIGHT": "우측각",
+  "Curve {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m": "곡선 {n}: Δ {delta}  R {r:.3f}  T {t:.3f}  L {l:.3f} m",
+  "{n} pegs, {first} to {last}. PEXPORT writes them for the instrument.": "말뚝 {n}개, {first}~{last}. PEXPORT로 기계용 파일을 만듭니다."
 }

@@ -67,6 +67,8 @@ PLUGIN = PluginSpec(
         MenuItem("Export to Google Earth (KMZ)...", "KMLOUT"),
         MenuItem("Plan overlay for Google Earth...", "KMLOVERLAY"),
         SEPARATOR,
+        MenuItem("Drone flight plan...", "FLIGHTPLAN"),
+        SEPARATOR,
         MenuItem("Land sheets 1:4,000 (Thailand)...", "LANDSHEET"),
         MenuItem("State land boundary layers (Thailand)...", "STATELAND"),
     ),
