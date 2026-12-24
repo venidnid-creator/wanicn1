@@ -102,6 +102,7 @@ Reference files (read the one you need):
 - Pile caps: `B.PILE_CAP_D_MIN` 0.30 m over the bars (ACI 13.4.2.1); `footing_struct` returns `gov`. House sheet: `HR.sheet(k=2)`, renders at `HR.SHEET_VIEW` — never blow up a small picture.
 
 ### Before an installer build (lesson of 15 Dec)
+- **Owner rule 24 Dec «ทุกครั้งที่มีการแก้ไขข้อมูลให้นำสิ่งที่แก้ไขเข้ามาปรับปรุงในโปรแกรมก่อนทำ exe ทุกครั้ง»:** before every .exe, every change of data the owner made or approved (decisions, values, files, corrections) must already be in the program and committed; list them in the report before dispatching the build.
 
 1. Run **the workflow's own pytest list** (`.github/workflows/build-windows.yml`, the `python -m pytest` line) locally
    with `-n 2` — not a hand-picked subset. Add every new test file to that list.
