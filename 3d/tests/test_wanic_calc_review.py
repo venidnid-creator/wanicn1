@@ -914,3 +914,22 @@ def test_public_building_use_and_room_live():
     data = {"floors": [{"rooms": [{"name": "ห้องพักรับรอง"}, {"name": "ห้องสำนักงาน 1"}]}]}
     assert C.guess_use(data) == "office"
     assert any("ข้อ 11" in t for t in PP.source_lines("DPT-457"))
+
+
+# ---- 24 Dec: the owner's files, items 21/22 ----
+
+def test_a_book_with_a_failing_member_is_a_draft_not_for_approval(tmp_path):
+    """Item 22: the old book of อาคาร 1 showed «ไม่ผ่าน 1 จาก 93» under «ISSUED FOR APPROVAL»."""
+    import subprocess
+    from core.wanic_calc_book import make_book
+    d = B.default_data()
+    R.apply_grid(d, [4.0, 4.0], [4.0, 3.0], 2)
+    info = {k: C.basis(d).get(k, "") for k in C.INFO_KEYS}
+    res = C.analyse(d)
+    res["members"][0].ratio = 1.5                      # one member fails
+    n = sum(1 for m in res["members"] if not m.ok)
+    out = tmp_path / "b.pdf"
+    make_book(res, d, out, info)
+    txt = subprocess.run(["pdftotext", "-enc", "UTF-8", "-l", "2", str(out), "-"],
+                         capture_output=True).stdout.decode("utf-8", "replace")
+    assert "DRAFT" in txt and f" {n} ชิ" in txt and "อนุญาต" in txt and "ISSUED FOR APPROVAL" not in txt

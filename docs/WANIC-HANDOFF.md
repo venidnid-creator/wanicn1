@@ -735,3 +735,7 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 - 24 Dec «ข้าม 2 เรื่องนี้ไปก่อน ใช้วงรอบ 1/5,000 ตาม FGCC»: traverse RTSD class 3 type 2 = 1:5,000 (FGCC), confirmed; handrail load and ramp rest landings skipped for now (no law text).
 - 24 Dec «ต่อไปนี้ทุกครั้งที่มีการแก้ไขข้อมูลให้คุณนำสิ่งที่แก้ไขเข้ามาปรับปรุงในโปรแกรมก่อนทำ exe ทุกครั้ง»: every data change goes into the program (and is committed) before any installer build.
 - 24 Dec CORRECTION: the files of items 21 and 22 ARE in the uploads since 18 Dec (Thai names show as underscores): 21 = 5545ca52-18…2D.pdf (64 p), 6b79a3b4-18…2D.dxf, 4c421dcb-….xlsx (โครงสร้าง_คสล.), a83895c6-18…A4.pdf (118 p calc); 22 = 795007f5-2…A4…1.pdf (94 p), a4967370-2…A4…2.pdf (182 p), ef993f87-2….igz (zip). Not yet reviewed. Inventory 24 Dec: 617 unique uploads, all opened in the sessions; not used on purpose: Windows installers in zips/rars (binaries), Mahidol/Soil_Layer scans without readable tables, Guild outline, engfanatic (blocked).
+
+### 24 ธ.ค. — ตรวจข้อ 21/22
+- ข้อ 22 (DPT-449 แบบที่ 14): ห้องผ่านกฎหมาย · กฎปัจจุบันไม่ผ่าน 58/272 → «แก้ไขให้ผ่าน» เหลือ 0 · ค้าง: เสา 5 ต้นห่างกัน 1 ม. ที่ (14.40–16.50, 6.00–7.00) ต้องใช้ฐานรากร่วมหลายเสา (ยังรองรับแค่ 2 เสา) — รอเจ้าของตัดสิน · รายการคำนวณเดิม 2 เล่ม (18 ธ.ค.) ล้าสมัย ต้องออกใหม่
+- ข้อ 21 (บ้าน 1 ชั้น สุโขทัย = HIP-1-069 หลังคาเพิง 5°): ห้องผ่าน · กฎปัจจุบันไม่ผ่าน 52/151 → แก้แล้ว 0 · ชุดแบบ/xlsx เดิมล้าสมัย ต้องออกใหม่

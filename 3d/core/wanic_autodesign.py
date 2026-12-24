@@ -372,8 +372,10 @@ def footing_bars(data, res) -> list:
         if sp.get("bars_y"):
             sp["bars_y"] = sp["bars"]
         new_lib[r["mark"]] = sp
+        need_now = want - FOOTING_SPARE_BARS              # in the bar it now has (a bigger bar needs fewer)
         out.append(f"{r['mark']} (เหล็กฐานราก): {old} → {sp['bars']} · {R.mesh_count(wide, s_)} เส้น "
-                   f"(ต้องการ {r.get('need', 0)} + สำรอง {FOOTING_SPARE_BARS} เส้น)")
+                   f"(ต้องการ {need_now} + สำรอง {FOOTING_SPARE_BARS} เส้น"
+                   + (f" · เทียบ {bar.kind}{bar.d} {r.get('need', 0)} เส้น" if d_ != bar.d else "") + ")")
     if out:
         data["library"] = new_lib
     return out

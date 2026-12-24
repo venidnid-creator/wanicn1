@@ -409,8 +409,12 @@ def cover(bk: Book, res_all=None):
         bk.text(bx + 2, 208, 62, 7, i.get("engineer", "") if k == 0 else "เลขทะเบียน ...................", 5.0,
                 QColor("#374151"), Qt.AlignCenter)
     # ตารางแก้ไขเอกสาร (REVISION, like the owner's «Calculation_Rev_0» cover): REV · date · reason
+    n_bad = sum(1 for m in (res_all or {}).get("members") or [] if not m.ok) if res_all is not None else 0
+    # review 24 Dec (item 22): a book with a member that fails is a draft, never «for approval»
+    default_note = (f"DRAFT · ไม่ผ่าน {n_bad} ชิ้น · ห้ามยื่นขออนุญาต" if n_bad
+                    else "ISSUED FOR APPROVAL · ออกเพื่อขออนุญาตก่อสร้าง")
     revs = i.get("revisions") or [(str(i.get("revision") or "0"), i.get("date") or _thai_date(_dt.date.today()),
-                                   i.get("rev_note") or "ISSUED FOR APPROVAL · ออกเพื่อขออนุญาตก่อสร้าง")]
+                                   default_note if n_bad else (i.get("rev_note") or default_note))]
     tx, ty, cw = 250, 220, (12, 42, 84)
     p.setPen(QPen(INK, 0.8))
     for r_, row in enumerate([("REV.", "วันที่", "REASON FOR REVISION / รายละเอียด")] + list(revs)[-4:]):

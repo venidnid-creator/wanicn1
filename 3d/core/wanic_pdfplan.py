@@ -167,10 +167,11 @@ def _scale_of(texts, default=100.0) -> float:
 
 def _floor_of(title: str):
     t = title.translate(_TH_DIGITS)
-    m = re.search(r"ชั้น(?:ที่)?\s*(\d+)", t) or re.search(r"(\d+)(?:st|nd|rd|th)?\s*FLOOR", t, re.I)
+    # «ชัน» too: a PDF's text layer often drops the tone mark (review 24 Dec, item 21: «แปลนพืนชัน 1»)
+    m = re.search(r"ช[ั]้?น(?:ที่)?\s*(\d+)", t) or re.search(r"(\d+)(?:st|nd|rd|th)?\s*FLOOR", t, re.I)
     if m:
         return max(int(m.group(1)) - 1, 0)
-    if re.search(r"ชั้นล่าง|GROUND", t, re.I):
+    if re.search(r"ชั้?นล่าง|GROUND", t, re.I):
         return 0
     return None
 
@@ -880,13 +881,20 @@ _CODE = re.compile(r"^\s*(EE|SN|SA|ME|AC|A|S|E|M|P|D)\s*[-.]?\s*(\d{1,3})\s*$", 
 
 def sheet_code(p) -> str:
     """The sheet's number in its title block («A-08», «EE-01», «SN-02», «S-03» …), "" when there is none."""
-    best = ""
-    for t in [p.title] + [t for *_xy, t in (p.texts or [])]:
-        m = _CODE.match(str(t or ""))
-        if m:
-            code = f"{m.group(1).upper()}-{int(m.group(2)):02d}"
-            if not best or len(code) > len(best):
-                best = code
+    m = _CODE.match(str(p.title or ""))
+    if m:
+        return f"{m.group(1).upper()}-{int(m.group(2)):02d}"
+    # review 24 Dec (item 21): a plan carries callouts «A-10» «A-17» of its details — the sheet's own number
+    # is the one in the title block, the right-most (then the lowest) on the sheet
+    best, at = "", None
+    for t in p.texts or []:
+        m = _CODE.match(str(t[-1] or ""))
+        if not m:
+            continue
+        code = f"{m.group(1).upper()}-{int(m.group(2)):02d}"
+        key = (float(t[0]), -float(t[1])) if len(t) >= 3 else (0.0, 0.0)
+        if at is None or key > at:
+            best, at = code, key
     return best
 
 
