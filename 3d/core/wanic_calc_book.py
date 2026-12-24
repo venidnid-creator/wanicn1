@@ -52,9 +52,28 @@ def latin_digits(f):
     return f
 
 
+THAI_FAMILIES = ("TH Sarabun New", "TH SarabunPSK", "Laksaman", "Tahoma", "Leelawadee UI")
+_THAI = []
+
+
+def thai_family():
+    """The first of THAI_FAMILIES this machine has, picked by name. A list given to setFamilies fell through to
+    Cambria on the Windows runner (24 Dec, run 51504873663: Tahoma and Leelawadee UI installed) — Thai then went
+    into the PDF as outlines with no text, wider than measured. None → Qt's own choice."""
+    if not _THAI:
+        from PySide6.QtGui import QFontDatabase
+        have = set(QFontDatabase.families())
+        _THAI.append(next((f for f in THAI_FAMILIES if f in have), None))
+    return _THAI[0]
+
+
 def _font(px, bold=False):
     f = QFont()
-    f.setFamilies(["TH Sarabun New", "TH SarabunPSK", "Laksaman", "Tahoma"])
+    fam = thai_family()
+    if fam:
+        f.setFamily(fam)
+    else:
+        f.setFamilies(list(THAI_FAMILIES))
     f.setPixelSize(int(px))
     f.setBold(bold)
     return latin_digits(f)
