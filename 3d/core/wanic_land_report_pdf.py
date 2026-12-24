@@ -558,7 +558,7 @@ def _summary(r, land, pos, zone, datum, deed, road):
     y = 152
     r.head(15, y, "แปลงนี้บอกอะไรเรา")
     y += 10
-    found = L.findings(land, deed, road)
+    found = L.findings(land, deed, road, pos and pos["ground_area"])
     room = min((281 - y) / len(found), 20)
     for k, (a, b) in enumerate(found, 1):
         r.box(15, y, 180, room - 2, PALE, None, 1.4)

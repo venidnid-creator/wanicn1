@@ -11,6 +11,7 @@ import math
 from dataclasses import dataclass, field
 
 from core.wanic_landcheck import _area, _clip, inside
+from core.wanic_landsurvey import check_deed
 from core.wanic_survey import combined_factor, dms, from_utm, rai_text, shift, to_utm
 
 #: The report's own slope bands: (from %, name, what it means to somebody about to build).
@@ -386,8 +387,8 @@ def position(land: Land, zone, datum="WGS84") -> dict | None:
     return {"mid": mid, "corners": [ll(*p) for p in land.ring], "k": k, "ground_area": land.area / k ** 2}
 
 
-def findings(land: Land, deed_m2: float = 0.0, road: float | None = None) -> list:
-    """What the figures say, in plain Thai: (heading, sentence)."""
+def findings(land: Land, deed_m2: float = 0.0, road: float | None = None, ground: float | None = None) -> list:
+    """What the figures say, in plain Thai: (heading, sentence). ``ground``: the area on the ground, when known."""
     out = []
     rise = land.zmax[0] - land.zmin[0]
     band = slope_band(land.slope_mean)
@@ -401,9 +402,10 @@ def findings(land: Land, deed_m2: float = 0.0, road: float | None = None) -> lis
     else:
         out.append(("ทิศทางน้ำ", "พื้นที่เกือบราบ ไม่มีทิศลาดเด่นชัด ต้องกำหนดความลาดผิวดินและทางระบายน้ำเอง"))
     if deed_m2:
-        d = land.area - deed_m2
-        out.append(("เนื้อที่เทียบเอกสารสิทธิ", f"คำนวณจากพิกัดได้{'มาก' if d >= 0 else 'น้อย'}กว่าเอกสาร {abs(d) / 4:,.1f} ตารางวา "
-                    f"({abs(d) / deed_m2 * 100:.2f} %)" + (" ควรตรวจแนวเขตกับสำนักงานที่ดิน" if abs(d) / deed_m2 > .02 else "")))
+        c = check_deed(ground or land.area, deed_m2)
+        out.append(("เนื้อที่เทียบเอกสารสิทธิ", f"สำรวจได้{'มาก' if c['diff'] >= 0 else 'น้อย'}กว่าเอกสาร {abs(c['diff']) / 4:,.1f} ตารางวา "
+                    + ("ไม่เกิน" if c["passes"] else "เกิน") + f"เกณฑ์เฉลี่ยของกรมที่ดิน ({c['allow'] / 4:,.1f} ตารางวา ระเบียบ พ.ศ. 2566)"
+                    + ("" if c["passes"] else " ควรยื่นรังวัดสอบเขตกับสำนักงานที่ดิน")))
     if road is not None:
         w = earthwork(land, road)
         low = road - land.zmean
