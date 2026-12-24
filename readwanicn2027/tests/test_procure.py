@@ -583,3 +583,16 @@ def test_651_of_26_september_2568_examples():
     assert r.pct_shown == 1.57 and r.ratio == 0.9843
     assert P.round_down(1_007_360 * r.ratio) == 991_544.44 and P.round_down(12_394.30 / 80) == 154.92
     assert P.round_down(2_140_000 * r.ratio) == 2_106_402.00
+
+
+def test_651_summary_table_caption_names_the_agency():
+    """ว651 example: «ตาราง : สรุปราคากลางโครงการงานก่อสร้าง ...ทาง กรมกอไก่...» — the agency follows the kind of work."""
+    from readwanicn import procure_report as R
+    items = [P.Item(name="งานดิน", unit="ลบ.ม.", qty=10, cost=1000, no="1", code="1", level=1)]
+    p = P.Project(items=items, factor=1.3, offer=1200, work_type="road", agency="องค์การบริหารส่วนตำบลไม้ขาว")
+    p.mid_price = P.bill_mid(p)
+    texts = [b.text for b in R.report_651(p)[0].blocks if isinstance(b, R.Para)]
+    assert "ตาราง : สรุปราคากลางโครงการงานก่อสร้างทาง สะพาน และท่อเหลี่ยม องค์การบริหารส่วนตำบลไม้ขาว" in texts
+    p.agency = ""
+    texts = [b.text for b in R.report_651(p)[0].blocks if isinstance(b, R.Para)]
+    assert "ตาราง : สรุปราคากลางโครงการงานก่อสร้างทาง สะพาน และท่อเหลี่ยม" in texts

@@ -601,7 +601,8 @@ def report_651(p: P.Project) -> list:
         a.p(P.SOUTH_NOTE, align="center", size=11)
     a.p(head_line, align="center", size=11)
     # ตาราง : สรุปราคากลางโครงการ
-    a.p(f"ตาราง : สรุปราคากลางโครงการ{work}", size=11)
+    # ว651 ตัวอย่าง «ตาราง : สรุปราคากลางโครงการงานก่อสร้าง ...ทาง กรมกอไก่...» — ต่อด้วยหน่วยงานเจ้าของโครงการ
+    a.p(f"ตาราง : สรุปราคากลางโครงการ{work}" + (f" {p.agency.strip()}" if (p.agency or "").strip() else ""), size=11)
     head = [[C("ลำดับที่", align="center"), C("รายการ", align="center"), C("หน่วย", align="center"),
              C("ค่างานต้นทุน", align="center"), C("Factor F / Vat", align="center"), C("ราคากลาง", align="center")]
             + ([C("ราคากลาง\nบวกเพิ่มร้อยละ 5", align="center")] if south else [])]
