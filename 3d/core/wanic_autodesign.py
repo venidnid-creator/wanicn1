@@ -116,6 +116,7 @@ def design_pile_footings(data, res) -> list:
                 n = n2
             if n <= 6 or pt == "P2":
                 break
+        P = P - float((res.get("up_delta") or {}).get(k, 0.0)) / D_      # the continuous beam's real pull
         if P < 0:                       # the column pulls up (15 Dec): cap + soil + piles hold 1.5 × T
             dep_ = float(base.get("depth") or 1.5)
             cb = float((lib.get("PC1") or {}).get("b", 0.2))
@@ -170,7 +171,8 @@ def _combine_piles(data, need, loads, D_, b_, types) -> list:
     from core import wanic_pile as PL
     sq = {(round(x, 3), round(y, 3)): (float(sz["w"]), float(sz["l"])) for (x, y), (_n, _pt, sz) in need.items()}
     hits, notes = CF.pairs(sq)
-    if not hits:
+    many = CF.multi(sq)
+    if not hits and not many:
         return [f"F (ฐานรากบนเสาเข็ม): {t}" for t in notes]
     lib = B.library_of(data)
     E = B.elements(data)
@@ -200,6 +202,31 @@ def _combine_piles(data, need, loads, D_, b_, types) -> list:
         cfs.append({"mark": mark, "nodes": [list(a), list(b2)], "cx": res_["cx"], "cy": res_["cy"]})
         lines.append(f"{mark} (ฐานรากร่วมบนเสาเข็ม) เสา ({a[0]:.2f}, {a[1]:.2f}) + ({b2[0]:.2f}, {b2[1]:.2f}): "
                      + " · ".join(res_["notes"]))
+    # three columns or more whose caps touch (owner, 24 Dec): one cap on a pile grid under them all
+    runs = []
+    for g0 in many:                                   # a long row: footings of a few columns each
+        parts = CF.split(g0, [stumps.get(k, 0.2) for k in g0])
+        runs += [(g, None if len(parts) == 1 else
+                  (0 if max(p_[0] for p_ in g0) - min(p_[0] for p_ in g0) >= max(p_[1] for p_ in g0) - min(p_[1] for p_ in g0)
+                   else 1)) for g in parts]
+    for g, hold in runs:
+        pt = "P2" if any(by_key[k][1] == "P2" for k in g) else "P1"
+        cap = PL.capacity(types[pt])
+        res_ = CF.design_group(g, [loads.get(k, 0.0) for k in g], D_, [stumps.get(k, 0.2) for k in g],
+                               cap["Qa"] * 1000.0, piles=True, pile_b=float(cap["b"]), conc=b_["concrete"],
+                               fc=float(b_.get("fc", 240) or 240), fy=float(b_.get("fy_db", 4000) or 4000),
+                               depth=float((lib.get("F1") or {}).get("depth") or 1.5), hold=hold)
+        key = (pt, res_["w"], res_["l"], res_["t"], res_["bars"], res_["bars_y"], res_["top"],
+               tuple(tuple(round(v, 3) for v in p_) for p_ in res_["pile_xy"]), len(g))
+        mark = kinds.setdefault(key, f"CF{len(kinds) + 1}")
+        base = dict(lib.get("F1") or {})
+        new_lib[mark] = {**base, "kind": "footing", "w": res_["w"], "l": res_["l"], "t": res_["t"],
+                         "piles": res_["piles"], "pile": pt, "pile_xy": res_["pile_xy"],
+                         "bars": res_["bars"], "bars_y": res_["bars_y"], "top": res_["top"], "group": len(g)}
+        new_lib[mark].pop("pile_e", None)
+        cfs.append({"mark": mark, "nodes": [list(k) for k in g], "cx": res_["cx"], "cy": res_["cy"]})
+        lines.append(f"{mark} (ฐานรากร่วมหลายเสาบนเสาเข็ม) เสา " + " + ".join(f"({k[0]:.2f}, {k[1]:.2f})" for k in g)
+                     + ": " + " · ".join(res_["notes"]))
     data["library"] = new_lib
     data["combined_footings"] = cfs
     return lines + [f"F (ฐานรากบนเสาเข็ม): {t}" for t in notes]
@@ -233,10 +260,11 @@ def design_footings(data, res) -> list:
         sp = lib.get(f["mark"], base)
         dep_ = float(sp.get("depth") or base.get("depth") or 1.5)
         side_, t_ = footing_side(P, b_["soil"], dep_, b_["concrete"])
-        if P < 0:                                          # the column pulls up (15 Dec): weight holds 1.5 × T
+        Pp = P - float((res.get("up_delta") or {}).get(k, 0.0)) / D_      # the continuous beam's real pull
+        if Pp < 0:                                         # the column pulls up (15 Dec): weight holds 1.5 × T
             cb = float((lib.get("PC1") or {}).get("b", 0.2))
             while side_ < 6.0 and (side_ * side_ * t_ * b_["concrete"]
-                                   + max(side_ * side_ - cb * cb, 0.0) * max(dep_ - t_, 0.0) * 1800.0) < -1.5 * P:
+                                   + max(side_ * side_ - cb * cb, 0.0) * max(dep_ - t_, 0.0) * 1800.0) < -1.5 * Pp:
                 side_ = round(side_ + 0.10, 2)
         side_ = max(side_, float((data.get("_lat_foot") or {}).get(f"{k[0]},{k[1]}", 0.0)))  # the sway's (lateral_fix)
         need[(f["x"], f["y"])] = (side_, t_)
@@ -370,11 +398,98 @@ def footing_bars(data, res) -> list:
         if sp.get("bars_y"):
             sp["bars_y"] = sp["bars"]
         new_lib[r["mark"]] = sp
+        need_now = want - FOOTING_SPARE_BARS              # in the bar it now has (a bigger bar needs fewer)
         out.append(f"{r['mark']} (เหล็กฐานราก): {old} → {sp['bars']} · {R.mesh_count(wide, s_)} เส้น "
-                   f"(ต้องการ {r.get('need', 0)} + สำรอง {FOOTING_SPARE_BARS} เส้น)")
+                   f"(ต้องการ {need_now} + สำรอง {FOOTING_SPARE_BARS} เส้น"
+                   + (f" · เทียบ {bar.kind}{bar.d} {r.get('need', 0)} เส้น" if d_ != bar.d else "") + ")")
     if out:
         data["library"] = new_lib
     return out
+
+
+def detail_fix(data) -> list:
+    """The detailing checks of «เหล็กเสริม/BOQ» (:func:`core.wanic_rc.check_library`) passed too, not only the
+    calculation (owner 23 Dec: step 8 said «PC1 ไม่ผ่าน» while «แก้ไขให้ผ่าน» said nothing was left — 12-DB12 in a
+    25×25 stump, 3.7 cm between the bars; a 0.50 m cap under its 0.0018bt mesh). Per failing mark in use:
+    a column/stump the same steel in fewer, larger bars, else a section 5 cm larger; a footing the mesh closer,
+    else the next bar size. Returns what changed."""
+    from core import wanic_building as B
+    E = B.elements(data)
+    used = {e.get("mark") for key in ("footings", "stumps", "columns", "beams", "slabs") for e in E.get(key, [])}
+    lib = E["lib"]
+    new_lib = dict(data.get("library") or {})
+    out = []
+    for mark in sorted(m for m in used if m in lib):
+        sp = dict(new_lib.get(mark) or lib[mark])
+        if R.check(mark, sp).ok:
+            continue
+        kind = sp.get("kind")
+        old = dict(sp)
+        if kind in ("column", "stump"):
+            main = R.parse_bar(sp.get("main"))
+            area = main.n * main.area if main and main.n else 0.0
+            best = None
+            for d_ in (12, 16, 20, 25, 28):
+                for n_ in (4, 6, 8, 10, 12, 16):
+                    a_ = n_ * math.pi * (d_ / 20) ** 2
+                    if a_ + 1e-9 < area:
+                        continue
+                    t_ = dict(sp, main=f"{n_}-DB{d_}")
+                    if R.check(mark, t_).ok and (best is None or a_ < best[0]):
+                        best = (a_, t_)
+            if best is None:
+                t_ = dict(sp)
+                for _k in range(4):
+                    t_["b"] = round(float(t_.get("b", 0.2)) + 0.05, 2)
+                    t_["h"] = round(float(t_.get("h", 0.2)) + 0.05, 2)
+                    if R.check(mark, t_).ok:
+                        best = (0.0, t_)
+                        break
+            if best is None:
+                continue
+            sp = best[1]
+            word = (f"เหล็กยืน {old.get('main')} → {sp.get('main')}" if sp.get("main") != old.get("main") else
+                    f"หน้าตัด {float(old.get('b', 0)):.2f}×{float(old.get('h', 0)):.2f} → "
+                    f"{float(sp['b']):.2f}×{float(sp['h']):.2f} ม.")
+        elif kind == "footing":
+            bar = R.parse_bar(sp.get("bars") or "DB12@0.15")
+            if not bar or not bar.s:
+                continue
+            found = None
+            for d_ in sorted({bar.d, 12, 16, 20, 25}):
+                if d_ < bar.d:
+                    continue
+                s_ = bar.s if d_ > bar.d else bar.s - 0.025
+                while s_ >= 0.075 - 1e-9:
+                    t_ = dict(sp, bars=f"{bar.kind}{d_}@{s_:.3f}".rstrip("0").rstrip("."))
+                    if sp.get("bars_y"):
+                        t_["bars_y"] = t_["bars"]
+                    if R.check(mark, t_).ok:
+                        found = t_
+                        break
+                    s_ = round(s_ - 0.025, 3)
+                if found:
+                    break
+            if not found:
+                continue
+            sp = found
+            word = f"เหล็กตะแกรง {old.get('bars')} → {sp['bars']}"
+        else:
+            continue
+        new_lib[mark] = sp
+        out.append(f"{mark} (รายละเอียดเหล็กเสริม): {word} — " +
+                   "; ".join(c.text for c in R.check(mark, old).checks if not c.ok))
+    if out:
+        data["library"] = new_lib
+    return out
+
+
+def detail_failing(data) -> list:
+    """The marks in use that fail the detailing checks of step 8 (:func:`core.wanic_rc.check_library`)."""
+    from core import wanic_building as B
+    E = B.elements(data)
+    used = {e.get("mark") for key in ("footings", "stumps", "columns", "beams", "slabs") for e in E.get(key, [])}
+    return sorted(m for m, r in R.check_library(E["lib"]).items() if m in used and not r.ok)
 
 
 def fire_sizes(data) -> list:
@@ -457,6 +572,41 @@ def _combine(data, need, sizes, marks, loads, D_, b_, base, counts) -> list:
             counts[m_] = counts.get(m_, 0) - 1
         out.append(f"{mark} (ขั้น 2 ฐานรากร่วม): เสา ({a[0]:.2f}, {a[1]:.2f}) + ({b2[0]:.2f}, {b2[1]:.2f}) · "
                    f"{r['w']:.2f} × {r['l']:.2f} × {r['t']:.2f} ม. · " + " · ".join(r["notes"]))
+    # three columns or more whose footings touch (owner, 24 Dec): one footing on the soil under them all
+    def _cs(g):
+        out_ = []
+        for p_ in g:
+            st = lib.get(B.node_mark(data, lib, p_[0], p_[1], "PC")) or {}
+            out_.append(max(float(st.get("b", 0.2) or 0.2), float(st.get("h", 0.2) or 0.2)))
+        return out_
+    runs = []
+    for g0 in CF.multi(sq):                            # a long row: footings of a few columns each
+        parts = CF.split(g0, _cs(g0))
+        ax0 = 0 if max(p_[0] for p_ in g0) - min(p_[0] for p_ in g0) >= max(p_[1] for p_ in g0) - min(p_[1] for p_ in g0) else 1
+        runs += [(g, None if len(parts) == 1 else ax0) for g in parts]
+    for g, hold in runs:
+        cs = _cs(g)
+        r = CF.design_group(g, [loads.get(k, 0.0) for k in g], D_, cs, b_["soil"], conc=b_["concrete"],
+                            fc=float(b_.get("fc", 240) or 240), fy=float(b_.get("fy_db", 4000) or 4000),
+                            depth=float(base.get("depth") or 1.5),
+                            edges={i: sq[k][0] / 2 for i, k in enumerate(g)},
+                            t0=max([t_ for k_, (_s, t_) in need.items()
+                                    if (round(k_[0], 3), round(k_[1], 3)) in g] + [0.30]), hold=hold)
+        if max(r["w"], r["l"]) > C._SIZE_RANGE["footing"]["l"][1] + 1e-9:
+            notes.append(f"ฐานรากร่วม {len(g)} เสา ต้องยาว {max(r['w'], r['l']):.2f} ม. เกินจริง — "
+                         "ไม่ใช้ฐานรากร่วม ควรใช้ฐานรากบนเสาเข็ม")
+            continue
+        key = (r["w"], r["l"], r["t"], r["bars"], r["bars_y"], r["top"], len(g))
+        mark = kinds.setdefault(key, f"CF{len(kinds) + 1}")
+        new_lib[mark] = dict(base, kind="footing", w=r["w"], l=r["l"], t=r["t"], bars=r["bars"],
+                             bars_y=r["bars_y"], top=r["top"], combined=True, piles=0, group=len(g))
+        data.setdefault("combined_footings", []).append(
+            {"mark": mark, "nodes": [list(k) for k in g], "cx": r["cx"], "cy": r["cy"]})
+        for p_ in g:
+            m_ = marks[side_of[next(k for k in side_of if (round(k[0], 3), round(k[1], 3)) == p_)]]
+            counts[m_] = counts.get(m_, 0) - 1
+        out.append(f"{mark} (ขั้น 2 ฐานรากร่วมหลายเสา): " + " + ".join(f"({k[0]:.2f}, {k[1]:.2f})" for k in g)
+                   + f" · {r['w']:.2f} × {r['l']:.2f} × {r['t']:.2f} ม. · " + " · ".join(r["notes"]))
     data["library"] = new_lib
     return out + notes
 
@@ -837,6 +987,16 @@ def torsion_fix(data, step: float = 0.05, top: float = 0.80) -> list:
                 opts = [(b_.area / b_.s, lab) for b_, lab in opts if b_ and b_.s]
                 ok = sorted((a_, lab) for a_, lab in opts if a_ / 100 >= need - 1e-9)
                 pick = ok[0][1] if ok else None
+            if not m.tor.get("web_ok", True):            # the side bars of the torsion (Al, ACI 11.6.3.7)
+                h_ = float(sp.get("h", 0.4))
+                webs = [f"{n_}-DB{d_}" for d_ in (12, 16, 20) for n_ in (2, 4, 6)
+                        if n_ // 2 >= max(1, math.ceil(h_ / 0.30) - 1)]
+                webs = sorted(webs, key=lambda t: R.parse_bar(t).n * R.parse_bar(t).area)
+                w_ = next((t for t in webs if R.parse_bar(t).n * R.parse_bar(t).area >= m.tor["Al"] - 1e-9), webs[-1])
+                if w_ != sp.get("web"):
+                    own.setdefault(mk, {}).update(web=w_)
+                    grew = True
+                    continue
             if pick and pick != sp.get("stir"):
                 own.setdefault(mk, {}).update(stir=pick)
                 grew = True
@@ -849,9 +1009,10 @@ def torsion_fix(data, step: float = 0.05, top: float = 0.80) -> list:
     lines = []
     for mk, sp in after.items():
         s0 = lib0.get(mk) or {}
-        if sp.get("kind") == "beam" and any(sp.get(k) != s0.get(k) for k in ("stir", "h")):
+        if sp.get("kind") == "beam" and any(sp.get(k) != s0.get(k) for k in ("stir", "h", "web")):
             lines.append(f"{mk} (รับแรงบิดจากพื้นยื่น ACI 318-99 ข้อ 11.6): {float(sp['b']) * 100:g}×"
-                         f"{float(sp['h']) * 100:g} ซม. ปลอกปิด {sp.get('stir')}")
+                         f"{float(sp['h']) * 100:g} ซม. ปลอกปิด {sp.get('stir')}"
+                         + (f" · เหล็กข้าง {sp['web']}" if sp.get("web") else ""))
     if left:
         lines.append("คานรับพื้นยื่นยังรับแรงบิดไม่ได้หลังเพิ่มปลอก/ความลึกเต็มที่ — วิศวกรออกแบบเอง")
     return lines
@@ -1188,6 +1349,12 @@ def design(data, rounds: int = 8) -> dict:
         for line in fb:
             mk = line.split(" ", 1)[0]
             out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
+        out["res"] = C.analyse(data)
+    # the detailing of step 8 last (bar spacing in a section, the least mesh) — then the calculation again,
+    # the changed marks are never weaker (the same steel or more, a larger section)
+    dl_ = detail_fix(data)
+    if dl_:
+        out["lines"] = list(out["lines"]) + dl_
         out["res"] = C.analyse(data)
     if not lateral_bad(data)[0] and not lateral_bad(data)[1]:
         out["lines"] = [w for w in out["lines"] if not w.startswith("แรงลม/แผ่นดินไหวของจังหวัดยังเกิน")]

@@ -10,7 +10,8 @@ mark of the library is held to the manual's detailing:
   through the beam joint, 135° hooks running on 6 d_b (≥ 5 cm), the laps ≥ 50 cm.
 * คาน (span ≤ 5 m) — ≥ 15 cm wide, ≥ 4 bars of ≥ 12 mm, stirrups ≥ 6 mm at ≤ 10 cm over 80 cm from each
   column (≤ 20 cm between), 135° hooks 6 d_b (≥ 5 cm).
-* ฐานรากแผ่ — ≥ 20 cm thick, the bottom ≥ 1.00 m below the ground, dowels Ø12 mm ≥ 45 cm into it.
+* ฐานรากแผ่ — ≥ 20 cm thick, the bottom ≥ 1.00 m below the ground, dowels ≥ 45 cm into it: the stump's own
+  bars, straight to the bottom mesh and the 90° leg on it (:func:`core.wanic_rc.foot_leg`).
 
 The plain spacing in the library (e.g. RB6@0.15) is the middle zone; the end zones are drawn and
 scheduled at :data:`END_S`.
@@ -90,7 +91,23 @@ def checks(data) -> list:
                 bad.append(f"หนา {t * 100:.0f} ซม. < 20 ซม.")
             if not piles and dep < 1.00 - 1e-9:
                 bad.append(f"ลึก {dep:.2f} ม. < 1.00 ม.")
+            # the dowels are the stump's own bars: down to the bottom mesh, then the 90° leg on it — the
+            # length in the footing worked out, not «≥ 45 ซม.» in a 30 cm footing (review 23 Dec)
+            at = {(round(float(f_["x"]), 3), round(float(f_["y"]), 3)) for f_ in E.get("footings", [])
+                  if f_.get("mark") == mark}
+            st_bars = [R.parse_bar(lib.get(s_.get("mark"), {}).get("main")) for s_ in E.get("stumps", [])
+                       if (round(float(s_["x"]), 3), round(float(s_["y"]), 3)) in at]
+            st_bars = [b_ for b_ in st_bars if b_] or [R.parse_bar("4-DB12")]
+            mb = max(st_bars, key=lambda b_: b_.d)
+            mesh = R.parse_bar(sp.get("bars") or "DB12@0.15")
+            straight = max(t - 0.075 - 2 * (mesh.d if mesh else 12) / 1000.0, 0.0)
+            leg = R.foot_leg(mb, max(float(sp.get("w", 1.0) or 1.0) / 2 - 0.15, 0.10))
+            emb = straight + leg
+            if emb < 0.45 - 1e-9:
+                bad.append(f"เหล็กเดือยฝังในฐาน {emb * 100:.0f} ซม. < 45 ซม. (เพิ่มความหนาฐาน)")
+            dw = ", ".join(sorted({f"{b_.kind}{b_.d}" for b_ in st_bars}))
             out.append((mark, kind, not bad, "; ".join(bad) if bad else
-                        f"หนา {t * 100:.0f} ซม. ลึก {dep:.2f} ม. · เหล็กเดือย Ø12 มม. ฝังในฐาน ≥ 45 ซม."
+                        f"หนา {t * 100:.0f} ซม. ลึก {dep:.2f} ม. · เหล็กเดือย = เหล็กยืนตอม่อ {dw} ลงถึงตะแกรงล่าง "
+                        f"ตรง {straight * 100:.0f} + งอฉาก {leg * 100:.0f} = {emb * 100:.0f} ซม. ≥ 45 ซม."
                         + (" · หัวเข็มยึดเข้าฐานรับแรงด้านข้าง" if piles else "")))
     return out

@@ -86,9 +86,12 @@ class Book:
         p.setPen(QPen(INK, 2))
         p.setBrush(Qt.NoBrush)
         p.drawRect(QRectF(0, 0, self.W, self.H))
-        p.setFont(_font(9 * mm))
-        p.drawText(QRectF(14 * mm, 6 * mm, 140 * mm, 12 * mm), Qt.AlignLeft | Qt.AlignVCenter,
-                   f"Project : {self.info.get('project', '')}")
+        if tag == "cover":                           # the cover's banner takes the head (no hidden header under it)
+            self.signed = False
+            return
+        # the project's name stops short of «Owner» (review 23 Dec: a long name ran over it on every page)
+        prj = f"Project : {self.info.get('project', '')}"
+        self.text(14, 6, 133, 12, prj, self.fit(prj, 133, 9.0, 0.55), INK)
         p.drawText(QRectF(8 * mm, 17 * mm, 250 * mm, 12 * mm), Qt.AlignLeft | Qt.AlignVCenter,
                    f"รายการคำนวณ : {title}")
         # the job and the designer on every page, the way a permit book carries them
@@ -126,7 +129,10 @@ class Book:
         sx0, sy0 = self.sign_box()
         if self.signed and y + h > sy0 and x < sx0 and x + w > sx0 and t:
             w = sx0 - 2.0 - x                            # stop short of the signature, smaller if need be
-            px = self.fit(t, w, px)
+            px = self.fit(t, w, px, bold=bold)
+        elif t and "\n" not in t:
+            # one line never runs past its box (review 23 Dec: 35 pages lost the end of a line at the frame)
+            px = self.fit(t, w, px, 0.6, bold=bold)
         self.p.setFont(_font(px * mm, bold))
         self.p.setPen(color)
         self.p.drawText(QRectF(x * mm, y * mm, w * mm, h * mm), int(align), t)
@@ -168,11 +174,12 @@ class Book:
         best = min(range(1, len(parts)), key=lambda i: abs(len(" · ".join(parts[:i])) - len(t) / 2))
         return " · ".join(parts[:best]), " · ".join(parts[best:])
 
-    def wrap(self, t: str, w: float, px: float) -> list:
-        """``t`` broken into lines no wider than ``w`` (sheet mm) at « · » or spaces."""
+    def wrap(self, t: str, w: float, px: float, bold: bool = False) -> list:
+        """``t`` broken into lines no wider than ``w`` (sheet mm) at « · » or spaces — measured in the
+        weight it is drawn in (bold is wider: the trace's column lines ran past the frame, 23 Dec)."""
         from PySide6.QtGui import QFontMetricsF
-        fm = QFontMetricsF(_font(px * self.mm))
-        room = w * self.mm
+        fm = QFontMetricsF(_font(px * self.mm, bold))
+        room = w * self.mm * 0.96
         out, cur = [], ""
         for tok in t.replace(" · ", " ·\x00").split("\x00"):
             for word in tok.split(" "):
@@ -186,11 +193,11 @@ class Book:
             out.append(cur)
         return out
 
-    def fit(self, t: str, w: float, px: float, least: float = 0.45) -> float:
+    def fit(self, t: str, w: float, px: float, least: float = 0.45, bold: bool = False) -> float:
         """The text size that keeps ``t`` inside a cell ``w`` wide — never over the next cell
         (down to ``least`` of ``px``)."""
         from PySide6.QtGui import QFontMetricsF
-        need = QFontMetricsF(_font(px * self.mm)).horizontalAdvance(t)
+        need = QFontMetricsF(_font(px * self.mm, bold)).horizontalAdvance(t)
         room = w * self.mm
         if need <= room or need <= 0:
             return px
@@ -198,7 +205,7 @@ class Book:
         # the font is set in whole pixels and hinted (wider than in proportion at small sizes on Windows, 17 Dec
         # run 50008747989): measured again at the size it is drawn, smaller until it fits
         for _k in range(12):
-            if out <= px * least or QFontMetricsF(_font(out * self.mm)).horizontalAdvance(t) <= room * 0.95:
+            if out <= px * least or QFontMetricsF(_font(out * self.mm, bold)).horizontalAdvance(t) <= room * 0.95:
                 break
             out = max(px * least, out * 0.94)
         return out
@@ -261,7 +268,7 @@ class Book:
 # ---- the pages ---------------------------------------------------------------------------
 
 #: the chapters of the book, roof to piles (the order of the pages)
-def chapters(n: int = 2) -> tuple:
+def chapters(n: int = 2, piles: bool = True, carport: bool = True) -> tuple:
     """The chapters of the book in the order the load goes down (owner, 16 Dec «จัดเรียงหน้ารายงานใหม่ ให้เรียง
     เริ่มต้นตั้งแต่หลังคา ถึงฐานราก … ผู้ใช้ได้ไล่น้ำหนักได้ง่าย»): the roof, the roof beams and the top columns,
     then each floor — its slabs and stairs, its beams, the columns under it — the ground beams and the stumps,
@@ -281,6 +288,8 @@ def chapters(n: int = 2) -> tuple:
                         ("lateral", "แรงด้านข้าง (แผ่นดินไหว / ลม)", "Lateral"),
                         ("carport", "โรงจอดรถ (แยกจากตัวอาคาร)", "Car port"),
                         ("summary", "สรุปผลการตรวจสอบ", "Summary")):
+        if (key == "pile" and not piles) or (key == "carport" and not carport):
+            continue                                  # a chapter the job has not (review 23 Dec)
         out.append((key, str(k), th, en))
         k += 1
     return tuple(out)
@@ -290,9 +299,9 @@ def chapters(n: int = 2) -> tuple:
 CHAPTERS = chapters(2)
 
 
-def _house_sketch(bk: Book, x, y, w, h):
-    """A section through a house, roof to piles, its parts numbered as the
-    chapters of the book."""
+def _house_sketch(bk: Book, x, y, w, h, floors=2, piles=True):
+    """A section through the house, roof to footings (to the piles when it has them), as many storeys as it
+    has, its parts numbered as the chapters of the book."""
     mm, p = bk.mm, bk.p
     X = lambda u: (x + u * w) * mm                           # noqa: E731 - local scale
     Y = lambda v: (y + v * h) * mm                           # noqa: E731
@@ -301,20 +310,32 @@ def _house_sketch(bk: Book, x, y, w, h):
     p.setBrush(Qt.NoBrush)
     p.drawPolyline(QPolygonF([QPointF(X(0.02), Y(0.26)), QPointF(X(0.5), Y(0.02)), QPointF(X(0.98), Y(0.26))]))
     p.setBrush(QColor("#E5E7EB"))
-    for v in (0.28, 0.52):                                   # roof beam / floor slab with beams
+    nf = max(1, min(int(floors or 1), 4))
+    levels = [0.28 + i * (0.48 / nf) for i in range(nf)]    # the roof beam, then each upper floor
+    for v in levels:                                         # roof beam / floor slab with beams
         p.drawRect(QRectF(X(0.10), Y(v), X(0.90) - X(0.10), (0.035 * h) * mm))
     p.drawRect(QRectF(X(0.06), Y(0.76), X(0.94) - X(0.06), (0.03 * h) * mm))      # ground beams
     for u in (0.12, 0.5, 0.86):
         p.drawRect(QRectF(X(u), Y(0.315), (0.02 * w) * mm, Y(0.76) - Y(0.315)))  # columns and stumps
         p.drawRect(QRectF(X(u - 0.05), Y(0.83), (0.12 * w) * mm, (0.05 * h) * mm))  # footings
-        p.setBrush(QColor("#F3F4F6"))
-        p.drawRect(QRectF(X(u + 0.003), Y(0.88), (0.014 * w) * mm, Y(0.99) - Y(0.88)))  # piles
-        p.setBrush(QColor("#E5E7EB"))
+        if piles:
+            p.setBrush(QColor("#F3F4F6"))
+            p.drawRect(QRectF(X(u + 0.003), Y(0.88), (0.014 * w) * mm, Y(0.99) - Y(0.88)))  # piles
+            p.setBrush(QColor("#E5E7EB"))
     p.setBrush(Qt.NoBrush)
     p.setPen(QPen(QColor("#92400E"), 1, Qt.DashLine))
     p.drawLine(QPointF(X(0.0), Y(0.80)), QPointF(X(1.0), Y(0.80)))
-    tags = (("1", 0.5, 0.10), ("2", 0.30, 0.50), ("3", 0.70, 0.27), ("4", 0.535, 0.42), ("5", 0.62, 0.86),
-            ("6", 0.89, 0.95))
+    # the chapter numbers as chapters() gives them: 1 the load trace, 2 the roof, 3 the roof beams → top
+    # columns, a number per upper floor, then the ground floor, the footings and the piles
+    tags = [("2", 0.5, 0.10), ("3", 0.70, 0.27)]
+    k_ = 4
+    for i in range(1, nf):
+        tags.append((str(k_), 0.30, levels[i] - 0.02))
+        k_ += 1
+    tags.append((str(k_), 0.30, 0.74))
+    tags.append((str(k_ + 1), 0.62, 0.86))
+    if piles:
+        tags.append((str(k_ + 2), 0.89, 0.95))
     for t, u, v in tags:
         cx, cy = X(u), Y(v)
         p.setPen(QPen(BLUE, 1.2))
@@ -344,21 +365,29 @@ def cover(bk: Book, res_all=None):
         bk.text(56, 56 + k * 14, 170, 12, f":  {val}", 8.5)
         p.setPen(QPen(QColor("#D1D5DB"), 1))
         p.drawLine(QPointF(56 * mm, (68 + k * 14) * mm), QPointF(226 * mm, (68 + k * 14) * mm))
-    _house_sketch(bk, 250, 54, 140, 120)
-    bk.text(250, 176, 140, 8, "ลำดับรายการคำนวณ: จากหลังคา ลงถึงเสาเข็ม", 5.8, BLUE, Qt.AlignCenter)
+    piles = getattr(bk, "has_piles", True)
+    _house_sketch(bk, 250, 54, 140, 120, getattr(bk, "n_floors", 2), piles)
+    bk.text(250, 176, 140, 8, "ลำดับรายการคำนวณ: จากหลังคา ลงถึง" + ("เสาเข็ม" if piles else "ฐานราก"),
+            5.8, BLUE, Qt.AlignCenter)
     y = 132
     bk.text(16, y, 220, 9, "เนื้อหาในเล่ม", 7.5, BLUE, bold=True)
-    chs = chapters(getattr(bk, "n_floors", 2))
+    chs = chapters(getattr(bk, "n_floors", 2), piles, getattr(bk, "has_carport", True))
     # two columns: one chapter a floor makes the list long (the 16 Dec book: the result box ran into the
     # note at the foot of the cover)
     rows_ = (len(chs) + 1) // 2
     step = min(8.2, 64.0 / max(rows_, 1))
-    for k, (_key, num, th, _en) in enumerate(chs):
+    for k, (key_, num, th, _en) in enumerate(chs):
+        if key_ == "plans":                           # the long first chapter's name, short (review 23 Dec: 5.8 pt)
+            th = "แปลนประกอบรายการคำนวณ · งานวิศวกรรมควบคุม"
         t_ = f"{num}.  {th}"
         bk.text(20 + (k // rows_) * 110, y + 10 + (k % rows_) * step, 106, 8, t_, bk.fit(t_, 106, min(6.0, step * 0.74)))
     y2 = y + 10 + rows_ * step + 4
     bk.text(16, y2, 220, 8, "มาตรฐานที่ใช้", 7.0, BLUE, bold=True)
-    bk.text(20, y2 + 7, 216, 7, "วสท. 011008 (คอนกรีต SDM) · ACI 318 · มยผ. 1301/1302-61 (แผ่นดินไหว)", 5.6)
+    if getattr(bk, "method", "SDM") == "WSD":         # the method the book uses (review 23 Dec: «SDM» for a WSD job)
+        std_ = "ประกาศ มท. 2567 · วสท. 011008 วิธีหน่วยแรงใช้งาน (WSD) · ACI 318-63 · มยผ. 1301/1302-61 (แผ่นดินไหว)"
+    else:
+        std_ = "วสท. 011008 วิธีกำลัง (SDM) · ACI 318 · มยผ. 1301/1302-61 (แผ่นดินไหว)"
+    bk.text(20, y2 + 7, 216, 7, std_, 5.6)
     bk.text(20, y2 + 13, 216, 7, "มยผ. 1311-50 (ลม) · กฎกระทรวงกำหนดการรับน้ำหนัก ความต้านทาน ความคงทนของอาคาร", 5.6)
     if res_all is not None:
         ms = res_all.get("members") or []
@@ -380,8 +409,12 @@ def cover(bk: Book, res_all=None):
         bk.text(bx + 2, 208, 62, 7, i.get("engineer", "") if k == 0 else "เลขทะเบียน ...................", 5.0,
                 QColor("#374151"), Qt.AlignCenter)
     # ตารางแก้ไขเอกสาร (REVISION, like the owner's «Calculation_Rev_0» cover): REV · date · reason
+    n_bad = sum(1 for m in (res_all or {}).get("members") or [] if not m.ok) if res_all is not None else 0
+    # review 24 Dec (item 22): a book with a member that fails is a draft, never «for approval»
+    default_note = (f"DRAFT · ไม่ผ่าน {n_bad} ชิ้น · ห้ามยื่นขออนุญาต" if n_bad
+                    else "ISSUED FOR APPROVAL · ออกเพื่อขออนุญาตก่อสร้าง")
     revs = i.get("revisions") or [(str(i.get("revision") or "0"), i.get("date") or _thai_date(_dt.date.today()),
-                                   i.get("rev_note") or "ISSUED FOR APPROVAL · ออกเพื่อขออนุญาตก่อสร้าง")]
+                                   default_note if n_bad else (i.get("rev_note") or default_note))]
     tx, ty, cw = 250, 220, (12, 42, 84)
     p.setPen(QPen(INK, 0.8))
     for r_, row in enumerate([("REV.", "วันที่", "REASON FOR REVISION / รายละเอียด")] + list(revs)[-4:]):
@@ -510,7 +543,8 @@ def contents_page(bk: Book, starts: dict):
     """สารบัญ: every chapter with the page it starts on (from a first pass)."""
     bk.page("สารบัญ", "Contents")
     rows = [("ลำดับ", "รายการ", "หน้า")]
-    for key, num, th, _en in chapters(getattr(bk, "n_floors", 2)):
+    for key, num, th, _en in chapters(getattr(bk, "n_floors", 2), getattr(bk, "has_piles", True),
+                                      getattr(bk, "has_carport", True)):
         if key == "carport" and getattr(bk, "carport_apart", False) and key not in starts:
             rows.append((num, th + " — แยกเป็นเล่มที่ 2 (รายการคำนวณโรงจอดรถ)", "เล่ม 2"))
             continue
@@ -583,10 +617,10 @@ def basis_page(bk: Book, b_: dict):
     for name, fy in (("SR24 (RB เหล็กกลม)", float(b_.get("fy_rb", 2400.0))), ("SD30 (DB)", 3000.0),
                      ("SD40 (DB)", 4000.0)):
         fs = C.wsd_fs(fy, "RB" if name.startswith("SR24") else "DB")
-        _n, k, j, Rr = C.wsd_kjr(fc, fs, b_.get("qc", True))
+        n_k, k, j, Rr = C.wsd_kjr(fc, fs, b_.get("qc", True))       # n as k, j, R use it (review 23 Dec)
         used = name.startswith("SR24") or abs(fy - float(b_.get("fy_db", 4000.0))) < 1
         rows.append((f"เหล็กเสริม {name}" + (" ✓ ใช้" if used else ""),
-                     f"fy {fy:,.0f} · fs {fs:,.0f} ksc · n {n:.0f} · k {k:.2f} · j {j:.2f} · R {Rr:.2f} ksc"))
+                     f"fy {fy:,.0f} · fs {fs:,.0f} ksc · n {n_k:.2f} · k {k:.2f} · j {j:.2f} · R {Rr:.2f} ksc"))
     rows += [("หน่วยแรงเฉือนคอนกรีต (ไม่มีเหล็กลูกตั้ง)", f"{0.29 * math.sqrt(fc):.2f} ksc"),
              ("หน่วยแรงเฉือนคอนกรีต (มีเหล็กลูกตั้ง)", f"{1.32 * math.sqrt(fc):.2f} ksc"),
              ("แผ่นพื้น ฐานราก (เฉือนทะลุ)", f"{0.53 * math.sqrt(fc):.2f} ksc"),
@@ -690,6 +724,9 @@ def loads_page(bk: Book, b_: dict, data=None):
     used = [("ค่าที่ใช้ในงานนี้ ✓", ""),
             ("คอนกรีตเสริมเหล็ก", (f"{b_['concrete']:,.0f} กก./ลบ.ม.", BLUE)),
             ("วัสดุมุงหลังคา", (f"{tile:g} กก./ตร.ม." if tile else "-", BLUE)),
+            ("น้ำหนักหลังคาที่ใช้ลงคาน (ต่อพื้นที่ผัง)",
+             (f"{b_['roof_q_used']:,.0f} กก./ตร.ม. = (มุง + น้ำหนักจร × cosθ) ÷ cosθ · โครงหลังคาคิดแยกตามชิ้น" if b_.get("roof_q_used")
+              else "-", BLUE)),
             ("แผงโซลาร์เซลล์บนหลังคา", (f"{solar:g} กก./ตร.ม." if solar else "ไม่มี", BLUE)),
             ("วัสดุปูพื้น + ฝ้า", (f"{b_['finish']:g} กก./ตร.ม.", BLUE)),
             ("ผนัง", (f"{b_['wall_kg_m2']:g} กก./ตร.ม. × ความสูงผนัง", BLUE)),
@@ -1004,8 +1041,8 @@ def _span_rows(res, i, b_, fc):
     zl = next((xs[j] - x0 for j in range(1, len(M)) if M[j - 1] < -1.0 <= M[j] + 1.0 and M[j] >= 0), 0.0)
     zr = next((xs[-1] - xs[j] for j in range(len(M) - 1, 0, -1) if M[j] < -1.0 and M[j - 1] >= 0), 0.0)
     RL, RR = V[0], -V[-1]
-    Rd_l = max(RL - sp.w * d, 0.0)
-    Rd_r = max(RR - sp.w * d, 0.0)
+    Rd_l = max(abs(RL) - sp.w * d, 0.0)                  # a lifting end (negative) designs on its size too
+    Rd_r = max(abs(RR) - sp.w * d, 0.0)
     Rd_m = abs(V[len(V) // 2])
     vc = (0.53 * 0.85 if sdm else 0.29) * math.sqrt(fc) * bw * 100 * d * 100
     vs = 0.0
@@ -1034,7 +1071,7 @@ def _span_rows(res, i, b_, fc):
             ("Asb (used)", "cm²", f2(asb_used), f2(asb_used), f2(asb_used)),
             ("ระยะ M0", "m.", f2(zl), "", f2(zr)),
             ("Shear", "", "L", "M", "R"),
-            ("R", "kg", f2(RL), "", f2(RR)),
+            ("R", "kg", (f2(abs(RL)) + (" ยก" if RL < 0 else "")), "", (f2(abs(RR)) + (" ยก" if RR < 0 else ""))),
             ("Rd", "kg", f2(Rd_l), f2(Rd_m), f2(Rd_r)),
             ("Vc", "kg", f2(vc), f2(vc), f2(vc)),
             ("Rd−Vc", "kg", f2(max(Rd_l - vc, 0)), f2(max(Rd_m - vc, 0)), f2(max(Rd_r - vc, 0))),
@@ -1354,7 +1391,8 @@ def seismic_detail_page(bk, data):
             "คาน (ช่วง ≤ 5 ม.): กว้าง ≥ 15 ซม. · เหล็ก ≥ 4 เส้น Ø ≥ 12 มม. · ปลอก @≤ 10 ซม. ช่วง 80 ซม. จาก"
             "หน้าเสาทั้งสองปลาย (กลาง ≤ 20 ซม.)",
             "ขอปลอกงอ 135° ปลายยื่น 6 เท่าของเหล็กปลอก ไม่น้อยกว่า 5 ซม. · ปลอก Ø ≥ 6 มม.",
-            "ฐานรากแผ่หนา ≥ 20 ซม. ก้นฐานลึก ≥ 1.00 ม. · เหล็กเดือย Ø12 มม. ฝังในฐาน ≥ 45 ซม.",
+            "ฐานรากแผ่หนา ≥ 20 ซม. ก้นฐานลึก ≥ 1.00 ม. · เหล็กเดือย (เหล็กยืนตอม่อ) ฝังในฐาน ≥ 45 ซม. "
+            "นับส่วนตรงถึงตะแกรงล่าง + ขางอฉาก",
             "ฐานเข็ม: ยึดหัวเข็มเข้าฐานรับแรงด้านข้าง · ฝังหัวเข็ม ≥ 7.5 ซม. (เข็มกลุ่ม) / 15 ซม. (เข็มเดี่ยว) "
             "— กฎกระทรวงฐานราก 2566 ข้อ 22"]):
         bk.text(12, y + 4 + k_ * 6.5, 380, 6, ln, 5.2)
@@ -1376,6 +1414,9 @@ def list_page(bk: Book, title: str, tag: str, members):
     # DL / LL (owner 17 Dec «Dl. และ ll … ตามมาตรฐาน และ กฎหมาย กฎกระทรวง»): every member's unfactored loads
     rows = [("ชิ้นส่วน", "DL น้ำหนักคงที่", "LL น้ำหนักจร", "แรงที่กระทำ", "แรงที่รับได้", "อัตราส่วน", "อธิบายง่าย")]
     for m in members:
+        if m.name.startswith("พื้นที่หลังคา"):                 # a quantity, not a strength check
+            rows.append((m.name, "", "", m.demand, m.capacity, "-", ("ข้อมูลประกอบ", BLUE)))
+            continue
         rows.append((m.name, _short(getattr(m, "dl", "")), _short(getattr(m, "ll", "")), m.demand, m.capacity,
                      f"{m.ratio:.2f}",
                      (f"ใช้กำลังไป {m.ratio * 100:,.0f} % · ผ่าน", GREEN) if m.ok
@@ -1712,6 +1753,15 @@ def _write(res_all, data, path, info, critical, starts, part="all") -> dict:
         bk.n_floors = max(int(B2.elements(data)["n"]), 1)
     except Exception:                                # noqa: BLE001
         bk.n_floors = 1
+    # what the cover shows: the storeys, piles or none, a car port or none, the design method (review 23 Dec:
+    # a one-storey house on pad footings had a two-storey house on piles on its cover and «SDM» for WSD)
+    try:
+        bk.has_piles = any(sp.get("kind") == "footing" and int(sp.get("piles") or 0) > 0
+                           for sp in B2.library_of(data).values())
+    except Exception:                                # noqa: BLE001
+        bk.has_piles = True
+    bk.has_carport = has_carport(res_all) or apart
+    bk.method = str(b_.get("method") or "SDM")
     at = {}
     last = []
 

@@ -26,9 +26,10 @@ def test_pairs_only_two_on_a_line():
     sq = {(0.0, 0.0): (1.5, 1.5), (1.2, 0.0): (1.5, 1.5), (5.0, 0.0): (1.5, 1.5)}
     found, notes = CF.pairs(sq)
     assert found == [((0.0, 0.0), (1.2, 0.0))] and not notes
-    sq[(2.4, 0.0)] = (1.5, 1.5)                                        # a chain of three: the engineer's
+    sq[(2.4, 0.0)] = (1.5, 1.5)                    # a chain of three: one footing under all (owner, 24 Dec)
     found, notes = CF.pairs(sq)
-    assert ((0.0, 0.0), (1.2, 0.0)) not in found and notes
+    assert ((0.0, 0.0), (1.2, 0.0)) not in found and not notes
+    assert CF.multi(sq) == [[(0.0, 0.0), (1.2, 0.0), (2.4, 0.0)]]
 
 
 def _close_columns():

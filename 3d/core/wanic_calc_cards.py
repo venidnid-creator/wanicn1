@@ -104,7 +104,20 @@ def footing_rows(res_all, data, critical=False) -> list:
         Mu, As, need, nbar = fs_["Mu"], fs_["As"], fs_["need"], fs_["nbar"]
         V1, Vc1, V2, Vc2 = fs_["V1"], fs_["Vc1"], fs_["V2"], fs_["Vc2"]
         bd = fs_.get("bond") or {}
-        if f.get("nodes"):                            # ฐานรากร่วม: the beam along the two columns
+        if f.get("nodes") and (len(f["nodes"]) > 2 or sp.get("group")):
+            # ฐานรากร่วมหลายเสา (24 Dec): the slab both ways (wanic_combined.group_struct, as the model)
+            from core import wanic_combined as CF
+            gs_ = CF.group_struct(f, sp, E, lib, loads, b_, fc)
+            c = max(float(lib.get(stumps.get((round(n_[0], 3), round(n_[1], 3))), {}).get("b", 0.2))
+                    for n_ in f["nodes"])
+            Mu, As = gs_["Mu"], gs_["As"]
+            bar = gs_["bar"] or bar
+            nbar = R.mesh_count(l, bar.s) if bar and bar.s else gs_["nbar"]
+            need = math.ceil(As / bar.area) if bar else 0
+            V1, Vc1, V2, Vc2 = gs_["V1"], gs_["Vc1"], gs_["V2"], gs_["Vc2"]
+            k = tuple(f["nodes"][0])
+            bd = {}
+        elif f.get("nodes"):                          # ฐานรากร่วม: the beam along the two columns
             from core import wanic_combined as CF
             (ax_, ay_), (bx_, by_) = f["nodes"]
             along_x = abs(bx_ - ax_) >= abs(by_ - ay_)
@@ -121,6 +134,17 @@ def footing_rows(res_all, data, critical=False) -> list:
             V1, Vc1, V2, Vc2 = ck["V1"], ck["Vc1"], ck["V2"], ck["Vc2"]
             k = (ax_, ay_)
             bd = {}
+        # the bars the other way: spread over the footing's length (review 23 Dec: CF1 0.80×2.85 showed the
+        # same count both ways) — the slab cantilevering from the column across the short side
+        long_, short_ = max(w, l), min(w, l)
+        nbar_t, need_t = nbar, need
+        if bar and long_ - short_ > 1e-6:
+            qu_ = Pu / A if A else 0.0
+            arm_t = max((short_ - c) / 2, 0.0)
+            Mt = qu_ * long_ * arm_t * arm_t / 2
+            As_t = max(_as_need(Mt, long_ * 100, d * 100, bar, b_), 0.0018 * long_ * 100 * t * 100)
+            need_t = math.ceil(As_t / bar.area) if As_t != float("inf") else 999
+            nbar_t = R.mesh_count(long_, bar.s) if bar.s else need_t
         piles = int(sp.get("piles") or 0)
         from core import wanic_pile as PL
         pcap = PL.cap_of(sp, data, b_)
@@ -128,8 +152,9 @@ def footing_rows(res_all, data, critical=False) -> list:
         out.append({"pcap": pcap, "ptype": PL.type_of_spec(sp), "mark": f["mark"], "x": f["x"], "y": f["y"], "w": w, "l": l, "t": t, "depth": depth,
                     "P": P, "q": q, "soil": b_["soil"] * 1000, "cap": cap, "piles": piles, "stump": stumps.get(k, "-"),
                     "c": c, "Mu": Mu, "As": As, "bar": bar, "nbar": nbar, "need": need, "V1": V1, "Vc1": Vc1,
+                    "nbar_t": nbar_t, "need_t": need_t,
                     "V2": V2, "Vc2": Vc2, "bond": bd, "extra": [] if f.get("nodes") else fs_.get("extra") or [], "pile_e": sp.get("pile_e"), "nodes": f.get("nodes"),
-                    "ok": (P + self_w) <= cap and V1 <= Vc1 and V2 <= Vc2 and nbar >= need
+                    "ok": (P + self_w) <= cap and V1 <= Vc1 and V2 <= Vc2 and nbar >= need and nbar_t >= need_t
                     and bd.get("r", 0.0) <= 1.0 + 1e-9
                     and (f.get("nodes") or fs_.get("r_t", 0.0) <= 1.0 + 1e-9)
                     and (f.get("nodes") or fs_.get("r", 0.0) <= 1.0 + 1e-9)})
@@ -168,7 +193,7 @@ def footing_pages(bk, res_all, data, critical=False):
                     ("As (ต้องการ)", "cm²", "—" if r["As"] == float("inf") else
                      f"{r['As']:.2f} ({r.get('need', 0)} เส้น)"),
                     ("เหล็กตามยาว", (f"{bar.kind}{bar.d}" if bar else "-", BLUE), (str(r["nbar"]), BLUE)),
-                    ("เหล็กตามกว้าง", (f"{bar.kind}{bar.d}" if bar else "-", BLUE), (str(r["nbar"]), BLUE)),
+                    ("เหล็กตามกว้าง", (f"{bar.kind}{bar.d}" if bar else "-", BLUE), (str(r.get("nbar_t", r["nbar"])), BLUE)),
                     ("เฉือนทางเดียว Vu", "kg.", f"{r['V1']:,.0f}"),
                     ("φVc ทางเดียว", "kg.", f"{r['Vc1']:,.0f}"),
                     ("เฉือนทะลุ Vu", "kg.", f"{r['V2']:,.0f}"),
@@ -195,7 +220,9 @@ def footing_pages(bk, res_all, data, critical=False):
                 ("เสาเข็ม" if r["piles"] else "ดินใต้ฐาน") + f"รับได้ ≈ {r['cap'] / 1000:,.1f} ตัน",
                 f"ใช้กำลังไป {r['P'] / r['cap'] * 100 if r['cap'] else 999:,.0f} % · "
                 f"แผ่นฐานรับแรงเฉือนใช้ไป {shear * 100:,.0f} %",
-                f"เหล็กตะแกรงในแบบ {r['nbar']} เส้น ต้องการ {r.get('need', 0)} เส้น",
+                (f"เหล็กตะแกรงในแบบ {r['nbar']} เส้น ต้องการ {r.get('need', 0)} เส้น" if r.get("nbar_t", r["nbar"]) == r["nbar"]
+                 and r.get("need_t", r.get("need", 0)) == r.get("need", 0) else
+                 f"เหล็กตะแกรง ตามยาว {r['nbar']}/{r.get('need', 0)} · ตามกว้าง {r['nbar_t']}/{r['need_t']} เส้น (มี/ต้องการ)"),
                 "→ ผ่าน" if r["ok"] else ("→ ไม่ผ่าน — ลดระยะเรียงเหล็กฐานราก" if r["nbar"] < r.get("need", 0)
                                          and (r["P"] <= r["cap"]) else "→ ไม่ผ่าน — ขยายฐาน/เพิ่มเข็ม")],
                 r["ok"], 5.0)
@@ -431,7 +458,7 @@ def slab_rows(res_all, data, critical=False) -> list:
         use = min(need_m / prov, 9.99) if prov else 9.99
         live_cap = max((wu / use - D_ * dead) / L_, 0.0) if use > 0 else 0.0
         out.append({"mark": sl["mark"], "name": rm.get("name", ""), "floor": int(sl.get("floor", 0)), "S": S, "L": Lg, "m": m, "t": t, "d": d,
-                    "bar": bar, "wu": wu, "dead": dead, "ll": ll_rm, "fin": b_["finish"], "kind": kind,
+                    "bar": bar, "wu": wu, "sdm": b_.get("method") == "SDM", "dead": dead, "ll": ll_rm, "fin": b_["finish"], "kind": kind,
                     "M": {"s+": Ms_p, "s-": Ms_n, "l+": Ml_p, "l-": Ml_n}, "As": need, "s": sp_, "ok": ok,
                     "disc": disc, "use": use, "live_cap": live_cap})
     if critical:
@@ -459,13 +486,15 @@ def slab_pages(bk, res_all, data, critical=False, floors=None):
         bk.page(f"พื้นชั้น {int(rows[start]['floor']) + 1}", f"Slab-{bk.slab_k}")
         for i, r in enumerate(rows[start:start + per]):
             x = 12 + i * 97
-            sc = 60.0 / max(r["L"], 1.0)                       # the panel drawn ≤ 60 mm
+            # the panel drawn ≤ 54 mm and the card 6 mm higher, rows 6.2 mm: the fourth card ends above the
+            # signature (review 23 Dec, Slab-1: the name was written over the last card's lines)
+            sc = 54.0 / max(r["L"], 1.0)
             pw, ph = r["L"] * sc, r["S"] * sc
             bk.p.setPen(QPen(INK, 2))
-            bk.p.drawRect(QRectF((x + 10) * mm, (100 - ph) * mm, pw * mm, ph * mm))
-            bk.text(x + 10, 100 - ph - 8, pw, 6, f"{r['L']:.2f}", 5.5, align=0x84)
-            bk.text(x, 100 - ph, 9, ph, f"{r['S']:.2f}", 5.5, align=0x84)
-            bk.text(x, 101, 90, 6, f"({r['mark']}) ชั้น {r['floor'] + 1} · พื้น{r['name']}", 5.5, BLUE, align=0x84)
+            bk.p.drawRect(QRectF((x + 10) * mm, (94 - ph) * mm, pw * mm, ph * mm))
+            bk.text(x + 10, 94 - ph - 8, pw, 6, f"{r['L']:.2f}", 5.5, align=0x84)
+            bk.text(x, 94 - ph, 9, ph, f"{r['S']:.2f}", 5.5, align=0x84)
+            bk.text(x, 95, 90, 6, f"({r['mark']}) ชั้น {r['floor'] + 1} · พื้น{r['name']}", 5.5, BLUE, align=0x84)
             bar = r["bar"]
             bn = f"{bar.kind}{bar.d}" if bar else "-"
             fmt = lambda s: f"{bn}@{s:.3f}".rstrip("0").rstrip(".") if s else "-"   # noqa: E731
@@ -474,15 +503,16 @@ def slab_pages(bk, res_all, data, critical=False, floors=None):
                     ("Short Span (S)", "m.", f"{r['S']:.2f}"), ("Long Span (L)", "m.", f"{r['L']:.2f}"),
                     ("m = S/L", "", f"{r['m']:.2f}"), ("หนา (t)", "cm.", (f"{r['t'] * 100:.0f}", BLUE)),
                     ("d", "cm.", f"{r['d'] * 100:.1f}"), ("ขนาดเหล็ก", "", (bn, BLUE)),
-                    ("น้ำหนักรวม wu", "kg/m²", f"{r['wu']:,.2f}"),
+                    (("น้ำหนักรวม wu (คูณค่าน้ำหนัก)" if r.get("sdm") else "น้ำหนักรวม w (น้ำหนักใช้งาน WSD)"),
+                     "kg/m²", f"{r['wu']:,.2f}"),
                     ("Ms+", "kg-m", f"{r['M']['s+']:,.2f}"), ("Ms−", "kg-m", f"{r['M']['s-']:,.2f}"),
                     ("Ml+", "kg-m", f"{r['M']['l+']:,.2f}"), ("Ml−", "kg-m", f"{r['M']['l-']:,.2f}"),
                     ("@ เหล็กล่างสั้น", "m.", fmt(r["s"]["s+"])), ("@ เหล็กบนสั้น", "m.", fmt(r["s"]["s-"])),
                     ("@ เหล็กล่างยาว", "m.", fmt(r["s"]["l+"])), ("@ เหล็กบนยาว", "m.", fmt(r["s"]["l-"])),
                     ("ใช้ตามแบบ", "", (fmt(bar.s) if bar and bar.s else "-", BLUE)),
                     (r["kind"], f"ไม่ต่อเนื่อง {r['disc']}", ("OK" if r["ok"] else "NG", GREEN if r["ok"] else RED))]
-            bk.table(x, 110, [44, 20, 26], body, 6.8, left=True)
-            bk.plain(x, 111 + len(body) * 6.8, 90, [
+            bk.table(x, 103, [44, 20, 26], body, 6.2, left=True)
+            bk.plain(x, 104 + len(body) * 6.2, 90, [
                 f"น้ำหนักที่กระทำ {r['dead'] + r['ll']:,.0f} กก./ตร.ม.",
                 f"(ตัวพื้น+ปูพื้น {r['dead']:,.0f} · คน/ของ {r['ll']:,.0f})",
                 f"พื้นรับคน/ของได้ ≈ {min(r['live_cap'], 9999):,.0f} กก./ตร.ม.",
@@ -496,23 +526,31 @@ def slab_pages(bk, res_all, data, critical=False, floors=None):
 # ---- the roof ------------------------------------------------------------------------
 
 def roof_page(bk, res_all):
-    from core.wanic_calc_book import GREEN, RED
+    from core.wanic_calc_book import BLUE, GREEN, RED
     ms = [m for m in res_all["members"] if m.group == "roof"]
     if not ms:
         return
     bk.page("โครงหลังคา", "Roof-1")
     y = 36
     for m in ms:
-        if y + 29 > 236:                                       # the card ends above the references
+        # the demand and the capacity wrap inside the card (review 23 Dec: the end of the line was cut off)
+        body = (bk.wrap(f"แรงที่เกิด: {m.demand}", 368, 5.6)
+                + bk.wrap(f"กำลังที่รับได้: {m.capacity}" + (f"   ·   {m.note}" if m.note else ""), 368, 5.6))
+        tall = 7 + 6 * len(body) + 6.5 + 4
+        if y + tall > 236:                                     # the card ends above the references
             bk.page("โครงหลังคา", "Roof-2")
             y = 36
         bk.text(14, y, 250, 7, m.name, 6.4, bold=True)
-        bk.text(330, y, 60, 7, ("OK" if m.ok else "NG") + f"  ({m.ratio:.2f})", 6.4, GREEN if m.ok else RED,
-                bold=True)
-        bk.text(24, y + 7, 370, 6, f"แรงที่เกิด: {m.demand}", 5.6)
-        bk.text(24, y + 13, 370, 6, f"กำลังที่รับได้: {m.capacity}" + (f"   ·   {m.note}" if m.note else ""), 5.6)
-        bk.plain(24, y + 19.5, 370, m.plain_text(), m.ok, 5.4)
-        y += 30
+        if m.name.startswith("พื้นที่หลังคา"):                 # a quantity, not a strength check (review 23 Dec)
+            bk.text(330, y, 60, 7, "ข้อมูลประกอบ", 6.4, BLUE, bold=True)
+        else:
+            bk.text(330, y, 60, 7, ("OK" if m.ok else "NG") + f"  ({m.ratio:.2f})", 6.4, GREEN if m.ok else RED,
+                    bold=True)
+        yy = y + 7
+        for k_, ln in enumerate(body):
+            bk.text(24 + (3 if k_ and not ln.startswith(("แรงที่เกิด", "กำลังที่รับได้")) else 0), yy, 368, 6, ln, 5.6)
+            yy += 6
+        y = bk.plain(24, yy + 0.5, 370, m.plain_text(), m.ok, 5.4) + 3
     bk.text(12, 238, 290, 6, "อ้างอิง AISC ASD: Fb = 0.60Fy (เหล็กรูปพรรณ) · Z ต้องการ = M / Fb · แอ่นตัว แป/อกไก่/อเส L/240 · จันทัน L/360", 5.0)
     bk.text(12, 244, 290, 6, "แรงลมคิดแรงยก Cp 0.7 · 0.6D + W และ D + 0.75L + 0.75W (กฎกระทรวง 2566 ข้อ 6) · ไม้ตามค่าที่ใช้ออกแบบ", 5.0)
 

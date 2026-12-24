@@ -628,6 +628,8 @@ def boq_csv(result: dict, settings: dict) -> str:
                      ("location", "สถานที่")):
         if settings.get(k):
             w.writerow([f"{label}: {settings[k]}"])
+    if missing_word(result):
+        w.writerow([missing_word(result)])
     w.writerow(BOQ_HEADERS)
     for _kind, cells in boq_rows(result):
         w.writerow(["" if c is None else (f"{c:.2f}" if isinstance(c, float)
@@ -739,6 +741,17 @@ _STYLES = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </styleSheet>"""
 
 
+def missing_word(result) -> str:
+    """The warning for a bill with lines still unpriced (review 23 Dec: a ปร.4 «ราคากลาง 842,611 บาท · ราคาวัสดุ:
+    สำนักงานพาณิชย์จังหวัดเชียงใหม่» while 204 of 230 lines had no material price) — "" when all are priced."""
+    n = int((result or {}).get("missing") or 0)
+    if not n:
+        return ""
+    total = len((result or {}).get("lines") or [])
+    return (f"⚠ ราคายังไม่ครบ: ยังไม่มีราคาวัสดุ {n} รายการ" + (f" จาก {total} รายการ" if total else "") +
+            " — ยอดเงินนี้ยังไม่ใช่ราคากลาง ให้กรอกราคาในแท็บ «ฐานข้อมูลราคา» (หรือโหลดบัญชีราคาพาณิชย์จังหวัด) ก่อนใช้")
+
+
 def _boq_sheet(result, settings) -> _Sheet:
     sh = _Sheet("BOQ")
     sh.widths = [7, 46, 12, 9, 13, 15, 13, 15, 17, 20]
@@ -749,6 +762,10 @@ def _boq_sheet(result, settings) -> _Sheet:
         if settings.get(k):
             r = sh.add([f"{label}: {settings[k]}"] + [""] * 9, style=1)
             sh.merges.append(f"A{r}:J{r}")
+    warn = missing_word(result)
+    if warn:
+        r = sh.add([warn] + [""] * 9, style=1)
+        sh.merges.append(f"A{r}:J{r}")
     r = sh.add(BOQ_HEADERS, style=3)
     for kind, cells in boq_rows(result):
         if kind == "line":
@@ -1066,10 +1083,14 @@ def _pr4(result, st) -> _Sheet:
         sh.add([no, label, val, note], styles=[8, 4, 5, 4])
     sh.add(["", "รวมค่าก่อสร้างทั้งโครงการงานก่อสร้าง", result["grand"], ""],
            styles=[4, 6, 7, 4])
-    sh.add(["", "ราคากลาง", result["grand"], ""], styles=[4, 6, 7, 4])
+    warn = missing_word(result)
+    sh.add(["", "ราคากลาง" + (" (ยังไม่ครบ)" if warn else ""), result["grand"], ""], styles=[4, 6, 7, 4])
     r = sh.add(["", f"ราคากลาง (ตัวอักษร)  ({baht_text(result['grand'])})", "",
                 ""], styles=[4, 6, 4, 4])
     sh.merges.append(f"B{r}:D{r}")
+    if warn:
+        r = sh.add(["", warn, "", ""], styles=[4, 6, 4, 4])
+        sh.merges.append(f"B{r}:D{r}")
     _sign(sh, st, 4)
     return sh
 
@@ -1093,7 +1114,7 @@ def boq_xlsx_bytes(result: dict, settings: dict, items=None) -> bytes:
     return _xlsx(pr_sheets(result, settings, items))
 
 
-def parts_summary_xlsx_bytes(rows, title: str = "") -> bytes:
+def parts_summary_xlsx_bytes(rows, title: str = "", notes=()) -> bytes:
     """ใบสรุปรายอาคาร (wanic_quantities.parts_summary) as a one-sheet workbook."""
     from core.wanic_quantities import SUMMARY_HEAD
     sh = _Sheet("สรุปรายอาคาร")
@@ -1104,6 +1125,9 @@ def parts_summary_xlsx_bytes(rows, title: str = "") -> bytes:
         last = i == len(rows) - 1 and len(rows) > 1
         sh.add([r[0]] + ["" if v is None else v for v in r[1:]],
                styles=[6 if last else 4] + [7 if last else 5] * 5)
+    for t in notes or ():
+        r = sh.add([t, "", "", "", "", ""], 1)
+        sh.merges.append(f"A{r}:F{r}")
     return _xlsx([sh])
 
 

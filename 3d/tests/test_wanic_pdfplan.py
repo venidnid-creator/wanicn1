@@ -419,3 +419,12 @@ def test_rooms_without_a_name_take_the_thai_written_in_them(monkeypatch):
     lines = [at(2.0, 2.0, "ห้องนอน"), at(5.6, 1.0, "ห้องน้า"), at(2.0, 5.5, "ครัว"), at(2.0, 1.0, "ดูแบบขยาย")]
     assert PP.name_rooms_thai(path, p, lines) == 2
     assert [r["name"] for r in p.rooms] == ["ห้องนอน", "ห้องน้ำ", "LIVING"]
+
+
+def test_the_sheet_number_is_the_title_block_one_not_a_detail_callout():
+    """Item 21 (24 Dec): the program's own A-04 plan carries callouts «A-10» «A-17» «A-19» on the left; the
+    sheet's own number sits in the title block at the right — and its title «แปลนพืนชัน 1» lost the tone marks."""
+    p = PP.Page(index=5, title="แปลนพืนชัน 1",
+                texts=[(9.1, 13.0, "A-10"), (25.4, 13.0, "A-17"), (20.4, 13.8, "A-19"), (36.6, 4.2, "A-04")])
+    assert PP.sheet_code(p) == "A-04"
+    assert PP._floor_of("แปลนพืนชัน 1") == 0 and PP._floor_of("แปลนพื้นชั้น 2") == 1

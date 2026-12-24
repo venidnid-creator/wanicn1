@@ -1,0 +1,427 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 นายเวนิช ธัมมะวงษ์ (วิศวกรสำรวจ) — WANICNSURVEY
+"""เอกสารที่ดิน → หมุดหลักเขต (owner, 23 Dec «เพิ่มช่องให้แนบเอกสารที่ดิน และเมื่อนำเข้ามาแล้ว ให้สร้างหมุด
+โดยอ้างอิงจากเอกสาร และแสดง ไร่ - งาน - ตารางวา»; «ตัวอย่างหมุด ให้เล็กกว่านี้ พอประมาณ»).
+
+The document is read for what it says, never guessed:
+
+- a PDF with its text (a deed's survey sheet, a LandsMaps print), a scanned PDF or a photo (JPG/PNG) read by
+  the bundled OCR (:mod:`core.wanic_ocr` — digits always, Thai words when the Thai model is there);
+- a KML/KMZ/GeoJSON/DXF/CSV of the parcel (:mod:`core.wanic_landcheck`).
+
+From its text: the pegs (mark name and E, N — the coordinate numbers have at least five digits before the
+point or a decimal part; the name is what stands before them on the line, a deed's mark number included),
+the area the document states (``x ไร่ y งาน z ตารางวา`` or ``x-y-z``), the deed's numbers (โฉนดเลขที่,
+เลขที่ดิน, หน้าสำรวจ, ระวาง), the datum and the zone when written. Everything is shown in a table the user
+corrects before the pegs are made — OCR misreads digits.
+
+The pegs in the model: the owner's symbol (a ringed circle in four quarters, two opposite ones black) flat
+on the ground, the boundary between them, each side's length, and the area by the shoelace formula in
+ไร่ – งาน – ตารางวา beside the document's own figure; the land itself is a surface through the pegs
+(owner, 23 Dec «หมุด จำนวนเนื้อที่ ให้สร้างเป็นพื้นผิวตามหมุด»). A deed whose back has only the sketch (peg
+numbers, no coordinates): the pegs are clicked on its picture and the shape is scaled to the deed's area
+(:func:`from_trace`).
+"""
+from __future__ import annotations
+
+import math
+import os
+import re
+
+from core import wanic_site as SI
+
+LAYER = "หมุดหลักเขต"
+PEG_R = 0.30                 # the symbol's radius in the model (m) — «เล็กกว่านี้ พอประมาณ»
+PEG_RING = 0.03
+LINE_W = 0.05
+INK = (0.08, 0.08, 0.08)
+PAPER = (0.98, 0.98, 0.96)
+EDGE = (0.70, 0.10, 0.10)
+LAND = (0.62, 0.74, 0.45)          # the land surface: a light grass green
+DOC_EXT = (".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".kml", ".kmz", ".geojson", ".json",
+           ".dxf", ".csv", ".txt")
+_TH_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+_NUM = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?")
+
+
+# ---- reading ------------------------------------------------------------------------------------------
+
+def _pdf_text(path: str) -> str:
+    import pymupdf
+    with pymupdf.open(path) as doc:
+        return "\n".join(pg.get_text() for pg in doc)
+
+
+def _lines_of(tokens) -> list:
+    """OCR tokens (x0, y0, x1, y1, text, conf) into lines, left to right, by their height on the page."""
+    toks = sorted(tokens, key=lambda t: ((t[1] + t[3]) / 2, t[0]))
+    lines, cur, cy = [], [], None
+    for t in toks:
+        y = (t[1] + t[3]) / 2
+        h = max(t[3] - t[1], 1.0)
+        if cy is not None and abs(y - cy) > 0.6 * h:
+            lines.append(cur)
+            cur = []
+        cur.append(t)
+        cy = y if cy is None or not cur[:-1] else (cy + y) / 2
+    if cur:
+        lines.append(cur)
+    return [" ".join(t[4] for t in sorted(ln, key=lambda t: t[0])) for ln in lines]
+
+
+def _ocr_text(path: str) -> tuple:
+    """(text, how) from the picture of every page: Thai and Latin when Tesseract's Thai model is there,
+    else the digits and Latin letters (RapidOCR)."""
+    from core import wanic_ocr as OCR
+    import pymupdf
+    with pymupdf.open(path) as doc:
+        n = len(doc)
+    out = []
+    how = ""
+    for i in range(min(n, 6)):
+        if OCR.thai_available():
+            out += _lines_of(OCR.thai_lines(path, i))
+            how = "OCR ภาษาไทย+ตัวเลข"
+        elif OCR.available():
+            out += _lines_of(OCR.page_tokens(path, i))
+            how = "OCR ตัวเลข (ไม่มีชุดอ่านภาษาไทย)"
+    return "\n".join(out), how
+
+
+def read(path: str, zone: int = 47, datum: str = "WGS84") -> dict:
+    """{"path", "text", "how", "pegs": [(name, E, N)], "rnw": (ไร่, งาน, ตร.ว.) | None, "area_doc": ตร.ม. | None,
+    "fields": {...}, "datum", "zone"} — what the document says (empty lists when nothing is found)."""
+    ext = os.path.splitext(path)[1].lower()
+    text, how = "", ""
+    pegs: list = []
+    if ext in (".kml", ".kmz", ".geojson", ".json", ".dxf") or (ext == ".csv" and _is_parcel_csv(path)):
+        from core import wanic_landcheck as LC
+        parcels = LC.read_file(path, zone, datum)
+        if parcels:
+            p0 = parcels[0]
+            ring = getattr(p0, "ring", None) or (p0.get("ring") if isinstance(p0, dict) else None) or []
+            pegs = [(f"หมุด {i + 1}", float(e), float(n)) for i, (e, n) in enumerate(ring)]
+            how = f"ไฟล์แปลงที่ดิน ({ext[1:].upper()}) · {len(parcels)} แปลง ใช้แปลงแรก"
+            text = str(getattr(p0, "number", "") or "")
+    elif ext in (".csv", ".txt"):
+        with open(path, encoding="utf-8-sig", errors="replace") as fh:
+            text = fh.read()
+        how = "ไฟล์ข้อความ"
+    elif ext == ".pdf":
+        text = _pdf_text(path)
+        how = "ข้อความในไฟล์ PDF"
+        if len(_NUM.findall(text)) < 4:                 # a scan: no text layer
+            text, how = _ocr_text(path)
+    else:                                                # a photo of the deed
+        text, how = _ocr_text(path)
+    out = parse_text(text)
+    if not pegs and not out["pegs"] and ext in (".csv", ".txt"):
+        out["pegs"] = loose_pegs(text)              # a local grid: small numbers, «name, E, N» per line
+    if pegs:
+        out["pegs"] = pegs
+    out.update(path=path, text=text, how=how or "อ่านไม่ได้ (ไม่มีชุด OCR)")
+    out.setdefault("zone", zone)
+    out.setdefault("datum", datum)
+    return out
+
+
+def _is_parcel_csv(path: str) -> bool:
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as fh:
+            head = fh.readline().lower()
+    except OSError:
+        return False
+    return "parcel" in head or "แปลง" in head
+
+
+def _coord(tok: str):
+    """A coordinate number: ≥ 5 digits before the point, or a decimal part (12.345) — else None."""
+    t = tok.replace(",", "")
+    try:
+        v = float(t)
+    except ValueError:
+        return None
+    ip = t.lstrip("+-").split(".")[0]
+    return v if (len(ip) >= 5 or "." in t) else None
+
+
+def parse_pegs(text: str) -> list:
+    """[(name, E, N)] from the lines of a document: two coordinate numbers on a line; the name is what
+    stands before the first (a deed's mark number «7455» or «หมุด ส.ข. 12»). A 7-digit number is the N of
+    Thailand's UTM (≥ 1,000,000); with two smaller ones the order is E, N unless the table's head says N, E."""
+    t = str(text or "").translate(_TH_DIGITS)
+    n_first = bool(re.search(r"\bN\b[^\n]{0,30}\bE\b", t)) and not re.search(r"\bE\b[^\n]{0,30}\bN\b", t)
+    out = []
+    for line in t.splitlines():
+        toks = [m for m in _NUM.finditer(line)]
+        coords = [(m, _coord(m.group())) for m in toks]
+        coords = [(m, v) for m, v in coords if v is not None]
+        if len(coords) < 2:
+            continue
+        (ma, a), (_mb, b) = coords[0], coords[1]
+        if abs(a) >= 1e6 > abs(b):
+            n_, e_ = a, b
+        elif abs(b) >= 1e6 > abs(a):
+            e_, n_ = a, b
+        else:
+            (n_, e_) = (a, b) if n_first else (b, a)
+        name = line[:ma.start()].strip(" :|-\t.")
+        name = re.sub(r"\s+", " ", name)
+        out.append((name or f"หมุด {len(out) + 1}", float(e_), float(n_)))
+    return out
+
+
+def loose_pegs(text: str) -> list:
+    """«name E N» lines of a typed table (any numbers — a local grid): the line ends in two numbers and
+    the name is the rest."""
+    out = []
+    for line in str(text or "").translate(_TH_DIGITS).splitlines():
+        parts = [p for p in re.split(r"[,\t; ]+", line.strip()) if p]
+        if len(parts) >= 2 and all(_isnum(p) for p in parts[-2:]):
+            name = " ".join(parts[:-2]) or f"หมุด {len(out) + 1}"
+            out.append((name, float(parts[-2]), float(parts[-1])))
+    return out
+
+
+def _isnum(s):
+    try:
+        float(s)
+        return True
+    except ValueError:
+        return False
+
+
+def parse_area(text: str):
+    """(ไร่, งาน, ตร.ว.) the document states, or None: «1 ไร่ 2 งาน 35 ตารางวา», «1-2-35 ไร่»,
+    «เนื้อที่ 1-2-35.5»."""
+    t = str(text or "").translate(_TH_DIGITS)
+    m = re.search(r"(\d+)\s*ไร่\s*(\d+)\s*งาน\s*(\d+(?:\.\d+)?)\s*(?:ตาราง\s*วา|ตร\.?\s*ว\.?|วา)", t)
+    if not m:
+        m = re.search(r"(?:เนื้อที่|เนื้อที่ดิน|จำนวนเนื้อที่)?\s*(\d+)\s*-\s*(\d)\s*-\s*(\d{1,2}(?:\.\d+)?)\s*"
+                      r"(?=ไร่|$|\s)", t)
+    if not m:
+        return None
+    r_, g_, w_ = int(m.group(1)), int(m.group(2)), float(m.group(3))
+    if g_ > 3 or w_ >= 100:
+        return None
+    return r_, g_, w_
+
+
+def parse_text(text: str) -> dict:
+    t = str(text or "").translate(_TH_DIGITS)
+    rnw = parse_area(t)
+    fields = {}
+    for key, pat in (("deed", r"(?:โฉนด(?:ที่ดิน)?\s*เลขที่|เลขโฉนด(?:ที่ดิน)?)\s*[:：]?\s*(\d[\d,]*)"),
+                     ("parcel", r"เลขที่ดิน\s*[:：]?\s*(\d+)"), ("survey", r"หน้าสำรวจ\s*[:：]?\s*(\d+)"),
+                     ("rawang", r"ระวาง\s*[:：]?\s*([0-9A-Za-zIV ]{4,20}?)(?=\s{2}|\n|เลข|$)"),
+                     ("tambon", r"ตำบล\s*([^\s\d]+)"), ("amphoe", r"อำเภอ\s*([^\s\d]+)"),
+                     ("province", r"จังหวัด\s*([^\s\d]+)")):
+        m = re.search(pat, t)
+        if m:
+            fields[key] = m.group(1).strip()
+    out = {"pegs": parse_pegs(t), "rnw": rnw, "area_doc": SI.area_of_rnw(*rnw) if rnw else None,
+           "fields": fields}
+    if re.search(r"WGS\s*-?\s*84", t, re.I):
+        out["datum"] = "WGS84"
+    elif re.search(r"Indian\s*1975|อินเดียน\s*(?:2518|1975)|INDIAN", t, re.I):
+        out["datum"] = "Indian 1975"
+    m = re.search(r"(?:โซน|zone)\s*(47|48)", t, re.I) or re.search(r"\b(47|48)\s*[PQN]\b", t)
+    if m:
+        out["zone"] = int(m.group(1))
+    return out
+
+
+# ---- the parcel ---------------------------------------------------------------------------------------
+
+def summary(pegs, rnw=None) -> dict:
+    """The parcel by its pegs: area (ตร.ม., ไร่-งาน-ตร.ว.), the sides [(from, to, length)], the perimeter,
+    and the difference from the document's area (ตร.ว.) when it states one."""
+    pts = [(e, n) for _m, e, n in pegs]
+    if len(pts) < 3:
+        return {"area": 0.0, "rnw": (0, 0, 0.0), "sides": [], "perimeter": 0.0}
+    a = abs(SI.area(pts))
+    sides = [(pegs[i][0], pegs[(i + 1) % len(pegs)][0], math.dist(pts[i], pts[(i + 1) % len(pts)]))
+             for i in range(len(pts))]
+    out = {"area": a, "rnw": SI.rai_ngan_wa(a), "sides": sides, "perimeter": sum(s[2] for s in sides)}
+    if rnw:
+        doc = SI.area_of_rnw(*rnw)
+        out["doc_area"] = doc
+        out["diff_wa"] = (a - doc) / SI.WA
+        out["diff_pct"] = (a - doc) / doc * 100.0 if doc else 0.0
+    return out
+
+
+def rnw_text(rnw) -> str:
+    r, g, w = rnw
+    return f"{r} ไร่ {g} งาน {w:.1f} ตารางวา"
+
+
+def report(doc: dict, pegs) -> str:
+    s = summary(pegs, doc.get("rnw"))
+    f = doc.get("fields") or {}
+    lines = [f"อ่านจาก: {doc.get('how', '')}"]
+    names = {"deed": "โฉนดเลขที่", "parcel": "เลขที่ดิน", "survey": "หน้าสำรวจ", "rawang": "ระวาง",
+             "tambon": "ตำบล", "amphoe": "อำเภอ", "province": "จังหวัด"}
+    if f:
+        lines.append(" · ".join(f"{names[k]} {v}" for k, v in f.items() if k in names))
+    lines.append(f"พื้นหลักฐาน {doc.get('datum', '-')} · โซน {doc.get('zone', '-')}")
+    lines.append(f"หมุดหลักเขต {len(pegs)} หมุด")
+    if s["sides"]:
+        lines.append(f"เนื้อที่จากพิกัดหมุด {s['area']:,.2f} ตร.ม. = {rnw_text(s['rnw'])}")
+        lines.append(f"ความยาวรอบแปลง {s['perimeter']:,.2f} ม.")
+        for a_, b_, L in s["sides"]:
+            lines.append(f"  ด้าน {a_} → {b_}: ยาว {L:,.2f} ม.")
+    if doc.get("rnw"):
+        lines.append(f"เนื้อที่ตามเอกสาร {rnw_text(doc['rnw'])} ({SI.area_of_rnw(*doc['rnw']):,.2f} ตร.ม.)")
+        if "diff_wa" in s:
+            lines.append(f"ต่างจากเอกสาร {s['diff_wa']:+,.1f} ตารางวา ({s['diff_pct']:+.2f} %)")
+    else:
+        lines.append("เอกสารไม่ได้ระบุเนื้อที่ (หรืออ่านไม่ออก) — กรอกเองได้")
+    lines.append("1 ไร่ = 4 งาน = 400 ตารางวา = 1,600 ตร.ม. · ตรวจตัวเลขที่อ่านด้วย OCR กับเอกสารจริงทุกครั้ง")
+    return "\n".join(lines)
+
+
+def from_trace(px_pts, names=None, rnw=None, side12: float = 0.0, north_deg: float = 0.0,
+               scale: float = 0.0, dpi: float = 0.0) -> list:
+    """Pegs clicked on the deed's sketch (the back of a โฉนด has the pegs' numbers and the parcel's shape but no
+    coordinates) → [(name, E, N)] in metres from the first peg. The size, in order of preference: the deed's
+    area ``rnw`` (the shape scaled until its area is the deed's — exact whatever the photo's size), the
+    length of side 1–2 ``side12``, or the sketch's scale (``scale`` = 4000 for 1:4000) with the picture's
+    ``dpi``. ``north_deg``: the deed's north arrow, degrees clockwise from the picture's up."""
+    pts = SI.from_image(list(px_pts), side12, north_deg)
+    if len(pts) >= 3 and rnw and SI.area_of_rnw(*rnw) > 0:
+        pts = SI.fit_area(pts, SI.area_of_rnw(*rnw))
+    elif not side12 and scale > 0 and dpi > 0:
+        k = 0.0254 / dpi * scale                            # metres on the ground per pixel
+        pts = [(e * k, n * k) for e, n in pts]
+    names = list(names or [])
+    return [(names[i] if i < len(names) and names[i] else f"หมุด {i + 1}", round(e, 3), round(n, 3))
+            for i, (e, n) in enumerate(pts)]
+
+
+def image_of(path: str, page: int = 0, zoom: float = 2.0):
+    """(PNG bytes, width, height) of a photo, or of a PDF's page, for clicking the pegs on."""
+    if os.path.splitext(path)[1].lower() == ".pdf":
+        import pymupdf
+        with pymupdf.open(path) as doc:
+            pix = doc[min(page, len(doc) - 1)].get_pixmap(matrix=pymupdf.Matrix(zoom, zoom))
+            return pix.tobytes("png"), pix.width, pix.height
+    with open(path, "rb") as fh:
+        data = fh.read()
+    return data, 0, 0
+
+
+# ---- the pegs in the model ----------------------------------------------------------------------------
+
+def local(pegs, origin=None, rot: float = 0.0) -> list:
+    """The pegs in the model's frame: from ``origin`` (E, N; the first peg when None), the model's x axis
+    ``rot`` degrees counter-clockwise from East (as the site plan's ``to_building``)."""
+    if not pegs:
+        return []
+    o = origin or (pegs[0][1], pegs[0][2])
+    s = {"origin": o, "rot": rot}
+    return [(m, *SI.to_building(s, (e, n))) for m, e, n in pegs]
+
+
+def _sector(cx, cy, r, a0, a1, n=8):
+    return [(cx, cy)] + [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * k / n)),
+                          cy + r * math.sin(math.radians(a0 + (a1 - a0) * k / n))) for k in range(n + 1)]
+
+
+def symbol_faces(cx, cy, r=PEG_R):
+    """The peg symbol as flat faces [(points, black?)]: four quarters (upper-right and lower-left black)
+    and the ink ring — side by side, none on another."""
+    out = [(_sector(cx, cy, r - PEG_RING, 90.0 * q, 90.0 * (q + 1)), q in (0, 2)) for q in range(4)]
+    n = 32
+    ring = [(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+    inner = [(cx + (r - PEG_RING) * math.cos(2 * math.pi * k / n),
+              cy + (r - PEG_RING) * math.sin(2 * math.pi * k / n)) for k in range(n)]
+    out.append(((ring, inner), True))
+    return out
+
+
+def groups(pegs_local, z: float = 0.0):
+    """[Group] — the pegs (one group, layer «หมุดหลักเขต») and the boundary line; ``pegs_local`` from
+    :func:`local`."""
+    from PySide6.QtGui import QVector3D as V
+    from core.group import Group
+    from core.mesh import Mesh
+    ink = {"color": INK, "mat": "หมุดหลักเขต"}
+    paper = {"color": PAPER, "mat": "หมุดหลักเขต"}
+    edge = {"color": EDGE, "mat": "แนวเขตที่ดิน"}
+    zz = z + 0.02
+    m = Mesh()
+    for _n, x, y in pegs_local:
+        for pts, black in symbol_faces(x, y):
+            if isinstance(pts, tuple):
+                outer, inner = pts
+                f = m.add_face([V(a, b, zz) for a, b in outer], [[V(a, b, zz) for a, b in inner][::-1]])
+            else:
+                f = m.add_face([V(a, b, zz) for a, b in pts])
+            if f is not None:
+                f.attrs.update(ink if black else paper)
+    out = []
+    if len(pegs_local) >= 3:                            # the land itself: a surface through the pegs
+        sm = Mesh()
+        ring = [(x, y) for _n, x, y in pegs_local]
+        if SI.area(ring) < 0:
+            ring = ring[::-1]
+        f = sm.add_face([V(x, y, z + 0.01) for x, y in ring])
+        if f is not None:
+            f.attrs.update({"color": LAND, "mat": "ผิวที่ดินตามหมุด"})
+            a_ = abs(SI.area(ring))
+            r_, g_, w_ = SI.rai_ngan_wa(a_)
+            g = Group(sm, name=f"ผิวที่ดินตามหมุด {r_}-{g_}-{w_:.1f} ไร่ ({a_:,.2f} ตร.ม.)")
+            g.ifc = {"class": "IfcSite", "name": "ที่ดินตามเอกสารสิทธิ์"}
+            out.append(g)
+    if m.faces:
+        g = Group(m, name=f"หมุดหลักเขต {len(pegs_local)} หมุด")
+        g.ifc = {"class": "IfcAnnotation", "name": "หมุดหลักเขต"}
+        out.append(g)
+    e = Mesh()
+    n = len(pegs_local)
+    for i in range(n if n >= 3 else n - 1):
+        (_a, x0, y0), (_b, x1, y1) = pegs_local[i], pegs_local[(i + 1) % n]
+        L = math.hypot(x1 - x0, y1 - y0)
+        if L <= 2 * PEG_R:
+            continue
+        ux, uy = (x1 - x0) / L, (y1 - y0) / L
+        ax, ay = x0 + ux * PEG_R, y0 + uy * PEG_R                     # from ring to ring
+        bx, by = x1 - ux * PEG_R, y1 - uy * PEG_R
+        nx, ny = -uy * LINE_W / 2, ux * LINE_W / 2
+        f = e.add_face([V(ax - nx, ay - ny, zz), V(bx - nx, by - ny, zz), V(bx + nx, by + ny, zz),
+                        V(ax + nx, ay + ny, zz)])
+        if f is not None:
+            f.attrs.update(edge)
+    if e.faces:
+        g = Group(e, name="แนวเขตที่ดินตามเอกสาร")
+        g.ifc = {"class": "IfcAnnotation", "name": "แนวเขตที่ดิน"}
+        out.append(g)
+    return out
+
+
+def labels(pegs_local, pegs, rnw_doc=None, z: float = 0.0) -> list:
+    """[(x, y, z, text)] — each peg's name, each side's length («ยาว 38.22 ม.») and, in the middle, the
+    area (ไร่-งาน-ตร.ว.) with the document's own figure."""
+    n = len(pegs_local)
+    if not n:
+        return []
+    cx = sum(p[1] for p in pegs_local) / n
+    cy = sum(p[2] for p in pegs_local) / n
+    out = []
+    for nm, x, y in pegs_local:
+        dx, dy = x - cx, y - cy
+        d = math.hypot(dx, dy) or 1.0
+        out.append((x + dx / d * 0.6, y + dy / d * 0.6, z + 0.3, str(nm)))
+    if n >= 2:
+        for i in range(n if n >= 3 else 1):
+            (_a, x0, y0), (_b, x1, y1) = pegs_local[i], pegs_local[(i + 1) % n]
+            L = math.hypot(x1 - x0, y1 - y0)
+            out.append(((x0 + x1) / 2, (y0 + y1) / 2, z + 0.3, f"ยาว {L:,.2f} ม."))
+    if n >= 3:
+        s = summary(pegs, rnw_doc)
+        t = f"เนื้อที่ {rnw_text(s['rnw'])} ({s['area']:,.2f} ตร.ม.)"
+        if rnw_doc:
+            t += f" · ตามเอกสาร {rnw_text(rnw_doc)}"
+        out.append((cx, cy, z + 0.5, t))
+    return out

@@ -77,6 +77,17 @@ except ImportError:
         from _wanic_license_key import KEY as _KEY  # type: ignore
     except ImportError:                # running from source
         _KEY = "wanicnsurvey-development-key"
+# the key as the developer's password program (tools/wanicnsurvey_passgen.py) and the build's fingerprint use it:
+# without the spaces or the line break a pasted secret can end with (owner, 24 Dec: a password refused)
+_KEY = str(_KEY).strip()
+
+
+def key_fingerprint(key: str | None = None) -> str:
+    """8 characters of the key this program checks passwords with — the same as the password program and the
+    build log show (sha256, never the key itself): when they differ, the password was made with another key."""
+    import hashlib
+    h = hashlib.sha256((key or _KEY).strip().encode()).hexdigest()[:8].upper()
+    return f"{h[:4]}-{h[4:]}"
 
 THAI_MONTHS = ("มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม",
                "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม")
@@ -184,7 +195,7 @@ def _best(records: list):
 
 
 def renewal_code(install_id: str, n: int, key: str | None = None) -> str:
-    digest = hmac.new((key or _KEY).encode(), f"{PRODUCT}:{install_id.upper()}:{n}".encode(),
+    digest = hmac.new((key or _KEY).strip().encode(), f"{PRODUCT}:{install_id.upper()}:{n}".encode(),
                       hashlib.sha256).hexdigest()[:12].upper()
     return "-".join(digest[i:i + 4] for i in range(0, 12, 4))
 
@@ -224,7 +235,7 @@ def _user(name: str) -> str:
 def password_for(machine: str, user: str, n: int, key: str | None = None) -> str:
     """The password of user ``user`` on computer ``machine`` for renewal ``n`` (the developer's tool)."""
     m = _clean(machine)
-    digest = hmac.new((key or _KEY).encode(), f"{PRODUCT}:{m}:{_user(user)}:{n}".encode(),
+    digest = hmac.new((key or _KEY).strip().encode(), f"{PRODUCT}:{m}:{_user(user)}:{n}".encode(),
                       hashlib.sha256).hexdigest()[:12].upper()
     return "-".join(digest[i:i + 4] for i in range(0, 12, 4))
 
@@ -247,7 +258,7 @@ def valid_email(text: str) -> bool:
 
 
 def _check(machine: str, user: str, n: int, word: str, key: str | None = None) -> str:
-    return hmac.new((key or _KEY).encode(), f"{PRODUCT}:{_clean(machine)}:{_user(user)}:{n}:{word}".encode(),
+    return hmac.new((key or _KEY).strip().encode(), f"{PRODUCT}:{_clean(machine)}:{_user(user)}:{n}:{word}".encode(),
                     hashlib.sha256).hexdigest()[:4].upper()
 
 
@@ -453,7 +464,8 @@ class License:
 
 SIGN_IN_ERRORS = {
     "email": "กรุณากรอกอีเมลให้ถูกต้อง เช่น name@example.com",
-    "password": "อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา (รหัสผ่านใช้ได้กับอีเมลนี้ บนเครื่องนี้เท่านั้น)",
+    "password": "อีเมลหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบกับผู้พัฒนา (รหัสผ่านใช้ได้กับอีเมลนี้ บนเครื่องนี้เท่านั้น"
+                f" · ลายนิ้วมือคีย์ของโปรแกรม {key_fingerprint()} ต้องตรงกับในโปรแกรมสร้างรหัสผ่าน)",
 }
 
 

@@ -81,7 +81,8 @@ def test_every_sheet_has_the_title_block_and_signature():
         for role in ("สถาปัตยกรรม", "โครงสร้าง", "สุขาภิบาล", "ไฟฟ้า",
                      "เครื่องกล"):
             assert role in t
-        assert s.scale in t
+        # a sheet with no scale says so in words (review 23 Dec), never a bare «-»
+        assert (s.scale in t) if str(s.scale).strip() not in ("", "-") else ("ไม่ตามมาตราส่วน" in t)
         _in_bounds(s)
 
 

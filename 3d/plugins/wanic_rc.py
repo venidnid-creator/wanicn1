@@ -184,6 +184,10 @@ class RCPanel(QWidget):
         self.cant_btn.setToolTip("คานยื่นออกจากเสา ปลายลอย (ระเบียง กันสาด)")
         self.cant_btn.clicked.connect(self.edit_cantilevers)
         row.addWidget(self.cant_btn)
+        self.cslab_btn = QPushButton("พื้นยื่น ค.ส.ล.…")
+        self.cslab_btn.setToolTip("พื้นยื่นจากคาน ปลายลอย (กันสาด ค.ส.ล. ระเบียงยื่น) — คำนวณ แบบ และ BOQ")
+        self.cslab_btn.clicked.connect(self.edit_cant_slabs)
+        row.addWidget(self.cslab_btn)
         self.stair_btn = QPushButton("บันได คสล.…")
         self.stair_btn.setToolTip("บันไดช่วงตรง / ตัว L / สองช่วง — ขนาดขั้นตามกฎกระทรวง 55 · ท้องบันได · เหล็ก · คานชานพัก")
         self.stair_btn.clicked.connect(self.edit_stairs)
@@ -1311,6 +1315,19 @@ class RCPanel(QWidget):
         d["cantilevers"] = dlg.cantilevers()
         bp._write(d)
         self._rebuild_after_fix(f"บันทึกคานยื่น {len(d['cantilevers'])} ตัว")
+
+    def edit_cant_slabs(self):
+        from core.wanic_beamload_view import CantSlabDialog
+        bp = self.building()
+        if bp is None:
+            return
+        d = bp.data()
+        dlg = CantSlabDialog(self, d)
+        if dlg.exec() != CantSlabDialog.Accepted:
+            return
+        d["cant_slabs"] = dlg.cant_slabs()
+        bp._write(d)
+        self._rebuild_after_fix(f"บันทึกพื้นยื่น {len(d['cant_slabs'])} แผ่น")
 
     def edit_free(self):
         from core.wanic_free_view import FreeListDialog

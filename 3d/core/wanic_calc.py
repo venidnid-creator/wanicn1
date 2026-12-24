@@ -626,6 +626,26 @@ def _fem(sp):
     return fl, fr
 
 
+def simple_reactions(spans) -> list:
+    """The supports' reactions with every inner span simply supported (end moments 0) and each cantilever
+    on its own support — the other half of the envelope a column needs where the continuous beam lifts off
+    a support (review 23 Dec: −146 and −934 kg taken off the corner columns)."""
+    lc = spans[0] if spans and spans[0].cant == "L" else None
+    rc = spans[-1] if len(spans) > (1 if lc else 0) and spans[-1].cant == "R" else None
+    inner = spans[(1 if lc else 0):(len(spans) - (1 if rc else 0))]
+    out = [0.0] * (len(inner) + 1)
+    if lc is not None:
+        out[0] += _span_loads(lc)[0]
+    for i, sp in enumerate(inner):
+        tot, mom_r = _span_loads(sp)
+        Rr = mom_r / sp.L if sp.L else tot / 2
+        out[i] += tot - Rr
+        out[i + 1] += Rr
+    if rc is not None:
+        out[-1] += _span_loads(rc)[0]
+    return out
+
+
 def _shear_moment(sp, x, Rl, ml):
     """V and M at x along a span from its left reaction and end moment."""
     v = Rl - sp.w * x - sum(P for a, P in sp.P if a < x - 1e-9)
@@ -1586,9 +1606,10 @@ class Member:
         at its capacity; negative = how much it is over. Loads scale linearly
         with the member's forces, so the extra is qty·(1/ratio − 1); a factored
         increment is turned back to service by ``qty_factor``."""
-        if not self.qty or self.ratio <= 0:
+        r_ = self.ratio if self.strength is None else self.strength
+        if not self.qty or r_ <= 0:
             return 0.0
-        return self.qty * (1.0 / self.ratio - 1.0) / max(self.qty_factor, 1e-9)
+        return self.qty * (1.0 / r_ - 1.0) / max(self.qty_factor, 1e-9)
 
     def reserve_text(self) -> str:
         """In plain words, for someone who does not build."""
@@ -1597,7 +1618,8 @@ class Member:
         r = self.reserve
         unit = self.qty_unit
         nd = 1 if unit.startswith("ตัน") else 0
-        pct = (1.0 / self.ratio - 1.0) * 100 if self.ratio > 0 else 0.0
+        r_ = self.ratio if self.strength is None else self.strength
+        pct = (1.0 / r_ - 1.0) * 100 if r_ > 0 else 0.0
         if r >= 0:
             if pct > 500:
                 return f"รับเพิ่มได้อีกมาก — มากกว่า 5 เท่าของน้ำหนักที่ลงตอนนี้ ({unit})"
@@ -1610,14 +1632,17 @@ class Member:
         รับได้ ≈ 21.7 ตัน · ใช้กำลังไป 46 % → ผ่าน»."""
         verdict = "ผ่าน" if self.ok else "ไม่ผ่าน — ต้องแก้ก่อนก่อสร้าง"
         pct = self.ratio * 100.0
-        if self.qty and self.qty_unit and abs(self.qty_factor - 1.0) < 1e-9 and self.ratio > 0:
+        r_ = self.ratio if self.strength is None else self.strength
+        if self.qty and self.qty_unit and abs(self.qty_factor - 1.0) < 1e-9 and r_ > 0:
             unit = self.qty_unit
             nd = 1 if unit.startswith("ตัน") else 0
-            cap = self.qty / self.ratio
+            cap = self.qty / r_
             more = (f"รับเพิ่มได้อีก ≈ {cap - self.qty:,.{nd}f}" if self.ok
                     else f"เกินอยู่ ≈ {self.qty - cap:,.{nd}f}")
+            gov = (f" (แรง {r_ * 100:,.0f} % · อัตราส่วน {pct:,.0f} % คุมด้วยเกณฑ์อื่นในช่องกำลัง)"
+                   if r_ < self.ratio - 1e-6 else "")
             return (f"น้ำหนักที่กระทำ ≈ {self.qty:,.{nd}f} {unit} · รับได้ ≈ {cap:,.{nd}f} {unit} "
-                    f"· ใช้กำลังไป {pct:,.0f} % → {verdict} · {more}")
+                    f"· ใช้กำลังไป {pct:,.0f} %{gov} → {verdict} · {more}")
         tail = self.reserve_text()
         return f"ใช้กำลังไป {pct:,.0f} % ของที่รับได้ → {verdict}" + (f" · {tail}" if tail else "")
 
@@ -1841,9 +1866,11 @@ def _roof_anchor(s, b_, out, up, sp_r, run, cosp, rooms):
     r_ = max(T / Ta if Ta else 9.9, ld / hp["embed"] if hp["embed"] else 9.9)
     out.append(Member("roof", "เพลทหัวเสา + J-bolt — แรงยกจากลม",
                       f"T = {lift:,.0f} × {n_seat} จุด (ช่วงเสา {bay:.2f} ม.) = {T:,.0f} กก./หัวเสา",
-                      f"{hp['n']}-{hp['bolt']} × 0.5fy = {Ta:,.0f} กก. · ฝัง {hp['embed']:.2f} ≥ ld {ld:.2f} ม.",
+                      f"{hp['n']}-{hp['bolt']} × 0.5fy = {Ta:,.0f} กก. · ฝัง {hp['embed']:.2f} ≥ ld {ld:.2f} ม. · "
+                      f"ใช้ค่ามากกว่า: T/Ta {T / Ta * 100 if Ta else 0:.0f} % , ld/ฝัง {ld / hp['embed'] * 100 if hp['embed'] else 0:.0f} %",
                       r_, f"เพลท {hp['b'] * 1000:.0f}×{hp['b'] * 1000:.0f}×{hp['t'] * 1000:.0f} มม. "
-                      "ไม่หักน้ำหนักอะเสและเสา (ปลอดภัย)"))
+                      "ไม่หักน้ำหนักอะเสและเสา (ปลอดภัย)", qty=T, qty_unit="กก. แรงยก",
+                      strength=T / Ta if Ta else 9.9))
 
 
 def _aisc_fa(KLr: float, fy: float, E: float) -> float:
@@ -2362,9 +2389,12 @@ def _truss_webs(b_, out, s, half, rise, q_plan, cosp, P_post, truss, struts):
         else:
             what = f"แรงอัด C = {Nc:,.0f} กก." if Nc >= Nt_ else f"แรงดึง T = {Nt_:,.0f} กก."
         out.append(Member("roof", f"{th} {name_s}", f"{what} · ยาว {L_:.2f} ม.",
-                          f"Pa = Fa·A = {cap_c:,.0f} กก. · KL/r = {klr:.0f} (≤ 200)", r_,
+                          f"Pa = Fa·A = {cap_c:,.0f} กก. · KL/r = {klr:.0f} (≤ 200) · ใช้ค่ามากกว่า: "
+                          f"แรง/กำลัง {max(Nc / cap_c if cap_c else 0, Nt_ / cap_t if cap_t else 0) * 100:.0f} % , "
+                          f"KL/r ÷ 200 {klr / 2:.0f} %", r_,
                           f"โครงถักข้อหมุน: แรงอกไก่ {P_post:,.0f} กก. ที่ยอด + จันทันกึ่งกลาง {R_mid:,.0f} กก. ×2",
-                          qty=max(Nc, Nt_), qty_unit="กก."))
+                          qty=max(Nc, Nt_), qty_unit="กก.",
+                          strength=max(Nc / cap_c if cap_c else 9.9, Nt_ / cap_t if cap_t else 0.0)))
 
 
 def shed_info(s, rooms) -> dict:
@@ -2474,9 +2504,11 @@ def _shed_frame(b_, out, s, run, q_plan, pitch, sinfo=None):
                           (f"P = {P_:,.0f} กก. (จันทันช่วงยาวสุด {run_t:.2f} ม. บนคานภายใน) · สูง {L_:.2f} ม."
                            if inner else
                            f"P = {P_:,.0f} กก. (จันทันพาด {run:.2f} ม. ร่วมกับขื่อตามความแข็ง EI) · สูง {L_:.2f} ม."),
-                          f"Pa = Fa·A = {cap:,.0f} กก. · KL/r = {klr:.0f} (≤ 200)", r_,
+                          f"Pa = Fa·A = {cap:,.0f} กก. · KL/r = {klr:.0f} (≤ 200) · ใช้ค่ามากกว่า: "
+                          f"P/Pa {P_ / cap * 100 if cap else 0:.0f} % , KL/r ÷ 200 {klr / 2:.0f} %", r_,
                           ("เสารับจันทันที่ผนังสูง" if th == "ดั้ง" else "รับจันทันกึ่งกลาง ถ่ายลงขื่อ")
-                          + f" · w = {w:,.1f} กก./ม.", qty=P_, qty_unit="กก."))
+                          + f" · w = {w:,.1f} กก./ม.", qty=P_, qty_unit="กก.",
+                          strength=P_ / cap if cap else 9.9))
 
 
 def stacked_floors(data):
@@ -2661,19 +2693,28 @@ def beam_torsion(out, tor, spec, res, b_) -> None:
     lhs = math.hypot(Vu / (bw * d), Tu * ph / (1.7 * Aoh * Aoh))
     rhs = ph_ * (Vc / (bw * d) + 2.12 * math.sqrt(fc))
     Al = At_s * ph * fyv / fyl
+    Acp = bw * h
+    Al_min = max(1.33 * math.sqrt(fc) * Acp / fyl - max(At_s, 0.88 * bw / fyv) * ph * fyv / fyl, 0.0)  # ACI 11.6.5.3
+    Al_need = max(Al, Al_min) if Tu > 0 else 0.0
+    web = R.parse_bar(spec.get("web"))
+    Al_prov = (web.n * web.area) if web and web.n else 0.0
+    r_al = (Al_need / Al_prov if Al_prov else 9.9) if Al_need > 1e-6 else 0.0
     r_st = (At_s + Av_2s) / prov if prov else 9.9
-    r = max(r_st, lhs / rhs if rhs else 9.9)
+    r = max(r_st, lhs / rhs if rhs else 9.9, r_al)
     need_s = (st.area / (At_s + Av_2s) / 100) if st and At_s + Av_2s > 0 else 0.0
     m = Member("beam", f"{tor['mark']} รับแรงบิดจากพื้นยื่น {tor['slab']} (แนว {tor['axis']} = {tor['line']:.2f} ม.)",
                f"Tu = {tor['Tu']:,.0f} กก.-ม. · Vu = {Vu:,.0f} กก. · ต้องการ At/s + Av/2s = {(At_s + Av_2s) * 100:.3f} "
                "ซม.²/ม. ต่อขา",
                f"ปลอกปิด {spec.get('stir', '')} = {prov * 100:.3f} ซม.²/ม. ต่อขา · หน้าตัด {lhs:,.1f} ≤ {rhs:,.1f} กก./ซม.²",
                r, f"ACI 318-99 ข้อ 11.6 (θ = 45°, Ao = 0.85Aoh = {Ao:,.0f} ซม.², ph = {ph:.0f} ซม.) · ปลอกต้องปิดรอบ "
-                  "งอขอ 135° · เหล็กยืนรับแรงบิดเพิ่ม Al = At/s·ph·fyv/fyl = "
-                  f"{Al:.2f} ซม.² กระจายรอบหน้าตัด (เพิ่มจากเหล็กรับโมเมนต์)"
+                  "งอขอ 135° · เหล็กยืนรับแรงบิด Al = At/s·ph·fyv/fyl = "
+                  f"{Al:.2f} ซม.² (ขั้นต่ำ ข้อ 11.6.5.3 = {Al_min:.2f}) ใช้เหล็กข้าง "
+                  f"{spec.get('web') or '—'} = {Al_prov:.2f} ซม.² (เพิ่มจากเหล็กรับโมเมนต์ · ระยะห่าง ≤ 30 ซม. "
+                  "· ฝังเข้าเสา ld)"
                + (f" · ปลอกต้องถี่ขึ้นเป็น @{need_s * 100:.0f} ซม." if r_st > 1 and need_s else ""))
     m.strength = r
-    m.tor = {"mark": tor["mark"], "need": At_s + Av_2s, "section": lhs / rhs if rhs else 9.9}   # for the autodesign
+    m.tor = {"mark": tor["mark"], "need": At_s + Av_2s, "section": lhs / rhs if rhs else 9.9, "Al": Al_need,
+             "web_ok": r_al <= 1.0}   # for the autodesign
     m.dl = f"บิดจากพื้นยื่น {tor['slab']} (DL)"
     m.ll = f"บิดจากพื้นยื่น {tor['slab']} (LL ข้อ 11)"
     out.append(m)
@@ -3112,6 +3153,7 @@ def _analyse(data) -> dict:
     out: list = []
     n_roof0 = len(out)
     roof_q = roof_checks(data, b_, out)                        # kg/m² of plan (service)
+    b_["roof_q_used"] = float(roof_q or 0.0)                    # the book's loads page says what was used
     for m_ in out[n_roof0:]:
         if not m_.dl:
             m_.dl = f"มุงหลังคา {tile_weight(s):g} กก./ตร.ม. (ตามลาด) + น้ำหนักโครงหลังคาเอง"
@@ -3396,6 +3438,8 @@ def _analyse(data) -> dict:
     walls = E["walls"]
     beams_out = {}
     beam_runs = []
+    uplift_env = []                                             # (beam, support, continuous, simple) kg
+    up_delta: dict = {}                                         # node → simple − continuous where lifted
     user_loads = list(B.beam_loads(data))
     # คานอิสระวางบนคานหลัก (the owner): an end of a free beam that rests on a
     # main beam (not on a column) hands its reaction to that main beam as a
@@ -3824,6 +3868,17 @@ def _analyse(data) -> dict:
                         list(sp.Pd), list(sp.Pl), list(sp.Ud) + list(getattr(sp, "dvU_d", [])),
                         list(sp.Ul) + list(getattr(sp, "dvU_l", []))) for sp in spans]
         res_v = solve_beam(spans_v)
+        simp_ = simple_reactions(spans_v)
+        if len(simp_) == len(res_v.reactions):
+            # a support the continuous beam lifts off (a negative reaction): the column and the footing take the
+            # simple-span reaction instead — never a load taken off them (review 23 Dec)
+            for j_, (Rc_, Rs_) in enumerate(zip(res_v.reactions, simp_)):
+                if Rc_ < 0:
+                    uplift_env.append((name, j_, Rc_, max(Rc_, Rs_)))
+                    if j_ < len(pts):                   # the real pull, kept for the footing's uplift check
+                        kq_ = (round(pts[j_][0], 3), round(pts[j_][1], 3))
+                        up_delta[kq_] = up_delta.get(kq_, 0.0) + max(Rc_, Rs_) - Rc_
+            res_v.reactions = [max(Rc_, Rs_) if Rc_ < 0 else Rc_ for Rc_, Rs_ in zip(res_v.reactions, simp_)]
         res.reactions_v = list(res_v.reactions)
         ll_reac = (load_cases(spans_v, D_, L_) or {}).get("LL")
         ll_reac = list(ll_reac.reactions) if ll_reac is not None else [0.0] * len(res_v.reactions)
@@ -4109,6 +4164,27 @@ def _analyse(data) -> dict:
                 out[-1].note += (f" · fs เหล็กยืนรับแรงอัด 0.40fy = {wsd_fs_col(float(b_.get('fy_db', 4000.0))):,.0f} · "
                                  f"{fs_line(b_)}")
         out[-1].dl, out[-1].ll = svc_text([k_], f)
+    # -- a column where the continuous beam lifts off: designed above on the simple-span reaction, checked here
+    #    for the real pull too — its bars in tension (review 23 Dec, owner 15 Dec «math domain error»)
+    for kq_, dl_ in up_delta.items():
+        Pc_ = dict(cols_out).get(kq_)
+        if Pc_ is None or Pc_ - dl_ >= 0:
+            continue
+        c0_ = next((c for c in E["columns"] if c["floor"] == 0 and (round(c["x"], 3), round(c["y"], 3)) == kq_), None)
+        if c0_ is None:
+            continue
+        sp_c = lib.get(c0_["mark"], {})
+        bar_c = R.parse_bar(sp_c.get("main", ""))
+        As_c = bar_c.n * bar_c.area if bar_c and bar_c.n else 0.0
+        fy_c = float(b_.get("fy_db", 4000.0))
+        Tcap = (0.90 * As_c * fy_c) if b_["method"] == "SDM" else (wsd_fs(fy_c, "DB") * As_c)
+        Pt_ = Pc_ - dl_
+        out.append(Member("column", f"{c0_['mark']} ที่ ({c0_['x']:.2f}, {c0_['y']:.2f}) · แรงดึง (คานต่อเนื่องยกปลาย)",
+                          f"Pu = {Pt_ / 1000:,.2f} ตัน (ดึงขึ้น) จากแรงปฏิกิริยาคานต่อเนื่อง",
+                          f"เหล็กยืน {sp_c.get('main', '-')} รับแรงดึง {Tcap / 1000:,.2f} ตัน",
+                          -Pt_ / Tcap if Tcap else 9.9,
+                          "ออกแบบแรงอัดด้วยแรงปฏิกิริยาคานช่วงเดี่ยว (ค่ามากกว่า) และตรวจแรงดึงด้วยคานต่อเนื่อง",
+                          qty=-Pt_ / D_ / 1000.0, qty_unit="ตัน แรงดึง"))
     # -- stumps (ตอม่อ): the ground-floor column's load plus its own weight, checked as a short column
     stump_pu = {}
     col_at = dict(cols_out)
@@ -4183,6 +4259,9 @@ def _analyse(data) -> dict:
                 from core import wanic_pile as PL
                 pb_ = PL.spec_geometry(spec, data, b_)["pile_b"]
             fs_ = footing_struct(spec, Pu, c_w, b_, fc, pb_)
+        elif len(on) > 2 or spec.get("group"):        # ฐานรากร่วมหลายเสา (24 Dec): on the soil or the piles
+            from core import wanic_combined as CF
+            fs_ = CF.group_struct(f, spec, E, lib, dict(cols_out), b_, fc)
         elif len(on) == 2 and not int(spec.get("piles") or 0):
             fs_ = combined_struct(f, spec, E, lib, dict(cols_out), b_, fc)
         if piles:
@@ -4240,6 +4319,9 @@ def _analyse(data) -> dict:
                 f" · {x}" for x in fs_.get("extra") or []) + (f" · {fs_line(b_)}" if fs_line(b_) else "")
             if m_.picture is not None:
                 m_.picture["struct"] = fs_
+        Pu_up = Pu - sum(up_delta.get(kk, 0.0) for kk in on)       # the continuous beam's real pull
+        if Pu >= 0 and Pu_up < 0:
+            Pu = Pu_up                                               # checked against the pull below
         if Pu < 0:
             # 15 Dec (owner's 3-storey row with a 1.5 m balcony bay beside a 6 m bay): the short end span is
             # lifted by the long one — the column pulls UP on its footing (math domain error before). The
@@ -4271,6 +4353,11 @@ def _analyse(data) -> dict:
         out.append(Member("footing", f"ฐานรากซ้อนกัน ({a[0]:.2f}, {a[1]:.2f}) กับ ({b2[0]:.2f}, {b2[1]:.2f})",
                           f"ฐานเดี่ยวสองฐานซ้อนกัน / ห่างไม่เกิน {CF.GAP * 100:.0f} ซม.", "ต้องเป็นฐานรากร่วม", 1.5,
                           "กด «แก้ไขให้ผ่าน» เพื่อออกแบบฐานรากร่วม (CF)"))
+        out[-1].dl = out[-1].ll = "— (ตรวจระยะฐาน ไม่ใช่แรง — แรงอยู่ที่รายการฐานรากแต่ละฐาน)"
+    for g in CF.multi(single):                         # a cluster of three or more (24 Dec)
+        out.append(Member("footing", "ฐานรากซ้อนกัน " + " ".join(f"({a[0]:.2f}, {a[1]:.2f})" for a in g),
+                          f"ฐานเดี่ยว {len(g)} ฐานซ้อนกัน / ห่างไม่เกิน {CF.GAP * 100:.0f} ซม.",
+                          "ต้องเป็นฐานรากร่วมหลายเสา", 1.5, "กด «แก้ไขให้ผ่าน» เพื่อออกแบบฐานรากร่วมหลายเสา (CF)"))
         out[-1].dl = out[-1].ll = "— (ตรวจระยะฐาน ไม่ใช่แรง — แรงอยู่ที่รายการฐานรากแต่ละฐาน)"
     # footings under the free columns that stand on the ground (mark F1)
     grid_feet = {(round(f["x"], 3), round(f["y"], 3)) for f in E["footings"]}
@@ -4321,7 +4408,7 @@ def _analyse(data) -> dict:
         else:
             wc_ = wsd_column_check(spec, b_, fc, P, M_, Lu_, mxy_, dbl_)
             r_, txt_ = wc_["r"], wc_["text"]
-        dl_c, ll_c = svc([k_], max(f, 0))
+        dl_c, ll_c = svc([k_], f)        # a stump: the ground beams too (review 23 Dec: P 11.2 t, «DL 2.44 + LL 0.47»)
         if f < 0:
             dl_c += float(spec.get("b", 0.2)) * float(spec.get("h", 0.2)) * conc * abs(float(c_["z1"]) - float(c_["z0"]))
         cards.append({"mark": c_["mark"], "x": c_["x"], "y": c_["y"], "floor": f, "P": P, "spec": spec,
@@ -4449,7 +4536,7 @@ def _analyse(data) -> dict:
                      and any(lo_ < tor["span"][1] and hi_ > tor["span"][0] for (lo_, hi_), _sp in r_["segs"])), None)
         if run_ is not None and run_["name"] in beams_out:
             beam_torsion(out, tor, lib.get(tor["mark"], {}), beams_out[run_["name"]], b_)
-    return {"members": out, "basis": b_, "col_frame": col_frame, "beams": beams_out, "beam_runs": beam_runs, "columns": cols_out, "cards": cards,
+    return {"uplift_env": uplift_env, "up_delta": up_delta, "members": out, "basis": b_, "col_frame": col_frame, "beams": beams_out, "beam_runs": beam_runs, "columns": cols_out, "cards": cards,
             "wall_on_slab": wall_slab_key, "col_src": col_src,
             "stairs": stairs,
             "levels": levels}

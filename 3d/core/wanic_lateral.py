@@ -122,6 +122,7 @@ def params_of(data) -> dict:
     out = {**base, **own}
     out["area"] = area
     out["wind_assumed"] = "wind_zone" not in own and out["wind_zone"] == "4A"
+    out["ss_assumed"] = bool(area) and not ("Ss" in own and "S1" in own)
     return out
 
 
@@ -190,6 +191,9 @@ def seismic(p: dict, levels: list, D: float) -> dict:
         text = (f"มยผ. 1301/1302-61 · ชั้นดิน {p['site']} · Ss {p['Ss']:g} S1 {p['S1']:g} → Fa {Fa:.2f} Fv {Fv:.2f} · "
                 f"SDS {SDS:.3f} SD1 {SD1:.3f} · T = {T:.3f} วินาที · Sa {Sa:.3f} · R {R:g} · I {p['I']:g} · "
                 f"Cs = {Cs:.4f}")
+        if p.get("ss_assumed"):
+            text += (f" · ⚠ Ss/S1 เป็นค่าแทนของบริเวณ {p.get('area')} (ค่อนข้างปลอดภัย) — ให้กรอกค่าตามอำเภอจาก"
+                     " มยผ. 1301/1302-61 ในหน้า «แรงด้านข้าง» แล้วคำนวณใหม่")
     else:
         T = 0.09 * hn / math.sqrt(max(D, 1.0))
         Cc = min(1 / (15 * math.sqrt(T)), 0.12)

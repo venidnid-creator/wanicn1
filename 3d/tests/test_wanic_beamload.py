@@ -214,3 +214,68 @@ def test_the_crematoria_and_the_bell_towers_take_no_ramp():
         assert not [x for x in G.access_lines(d) if x.startswith("ทางลาด")]
         assert not [ln for ln in Q.compute(d)["lines"] if "ทางลาด" in ln["desc"]]
     assert AC.plan(G.house_data("DPT-384"))
+
+
+def test_the_canopy_beam_gets_torsion_side_bars_in_the_calc_the_cutting_list_and_the_boq():
+    """24 Dec (owner «เริ่มทำข้อจำกัดทั้ง 5 เรื่อง»): Al of the torsion (ACI 318-99 11.6.3.7, the minimum 11.6.5.3) is
+    checked against the beam's side bars «web»; the autodesign picks them; the cutting list and the BOQ count them."""
+    from core import wanic_autodesign as AD
+    from core import wanic_building as B
+    from core import wanic_cutting as CU
+    h = G.house_data("H1")
+    h["cant_slabs"] = [{"level": 1, "x": 0.0, "y": 0.0, "w": 3.0, "dir": "-y", "L": 1.0}]
+    tm = [m for m in C.analyse(h)["members"] if getattr(m, "tor", None)]
+    assert tm and "Al" in tm[0].tor and "เหล็กข้าง" in tm[0].note
+    out = AD.design(h)
+    assert not out["failing"]
+    lib = B.library_of(h)
+    mk = [m for m in C.analyse(h)["members"] if getattr(m, "tor", None)][0].tor["mark"]
+    assert lib[mk].get("web"), lib[mk]
+    assert any("รับแรงบิด" in str(it) for it in CU.items(B.elements(h)))
+    from core import wanic_quantities as Q
+    before = dict(h, library={k: {kk: vv for kk, vv in v.items() if kk != "web"} for k, v in h["library"].items()})
+    kg = lambda d: sum(ln["qty"] for ln in Q.compute(d)["lines"] if "เหล็ก" in ln["desc"] and ln["unit"] == "กก.")  # noqa: E731
+    assert kg(h) > kg(before)
+
+
+def test_the_cantilever_slab_dialog_reads_its_rows_and_adds_one_along_a_beam_line():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_beamload_view as BV
+    h = G.house_data("H1")
+    h["cant_slabs"] = [{"level": 1, "x": 0.0, "y": 0.0, "w": 3.0, "dir": "-y", "L": 1.0}]
+    dlg = BV.CantSlabDialog(None, h)
+    assert dlg.cant_slabs() == [{"level": 1, "x": 0.0, "y": 0.0, "w": 3.0, "dir": "-y", "L": 1.0}]
+    dlg.add_from_pick()
+    got = dlg.cant_slabs()
+    assert len(got) == 2 and got[1]["w"] > 0 and got[1]["dir"] in ("+x", "+y")
+    assert B_cs(h, got)
+
+
+def B_cs(h, got):
+    from core import wanic_building as B
+    h = dict(h, cant_slabs=got)
+    return len(B.cant_slabs(h)) == 2
+
+
+def test_the_grid_line_beams_stiffen_the_lateral_frame_and_reach_the_cutting_list():
+    """24 Dec: the beams on grid lines with no wall (17 Dec (4)) are members of the lateral frame and of the bar
+    runs — GOV-RES-3 drifts more without them."""
+    from core import wanic_building as B
+    from core import wanic_cutting as CU
+    from core import wanic_frame as F
+    d = G.house_data("GOV-RES-3")
+    E = B.elements(d)
+    gb = [e for e in E["beams"] if e.get("grid_beam")]
+    assert gb
+    f = [3000.0] * len(F.frames(d, "X", [1.0] * 3)["delta"])
+    with_ = F.frames(d, "X", f)["delta"][-1]
+    orig = B.grid_beam_segments
+    try:
+        B.grid_beam_segments = lambda *a, **k: []
+        without = F.frames(d, "X", f)["delta"][-1]
+    finally:
+        B.grid_beam_segments = orig
+    assert with_ < 0.9 * without
+    marks = {e["mark"] for e in gb}
+    assert all(any(m in str(it) for it in CU.items(E)) for m in marks)

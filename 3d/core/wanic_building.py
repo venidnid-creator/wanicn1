@@ -1122,10 +1122,10 @@ def elements(data) -> dict:
     for cf in (data or {}).get("combined_footings") or []:
         spec = lib.get(cf.get("mark", ""))
         pts = [tuple(round(float(v), 3) for v in p_) for p_ in cf.get("nodes") or []]
-        if not spec or len(pts) != 2:
+        if not spec or len(pts) < 2:                 # two columns, or a group of more (24 Dec)
             continue
         here = [f for f in E["footings"] if (round(f["x"], 3), round(f["y"], 3)) in pts]
-        if len(here) != 2:
+        if len(here) != len(pts):
             continue
         for f in here:
             E["footings"].remove(f)

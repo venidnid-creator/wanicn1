@@ -168,6 +168,9 @@ def items(E) -> list:
                 lg = R.beam_end_leg(top, h, True)
                 add("คาน", mark, "เหล็กบน (ต่อเนื่อง)", top, f"งอลง 90° {lg:.2f} ม. 2 ปลาย", z - a + 0.2 - 2 * cv + 2 * lg,
                     top.n)
+            web = R.parse_bar(sp.get("web"))
+            if web and web.n:
+                add("คาน", mark, "เหล็กข้างรับแรงบิด (ต่อเนื่อง)", web, "ตรง ฝังเข้าเสา", z - a + 0.2 - 2 * cv, web.n)
             for L in spans:
                 if bot and bot.n:
                     lg = R.beam_end_leg(bot, h, False)
