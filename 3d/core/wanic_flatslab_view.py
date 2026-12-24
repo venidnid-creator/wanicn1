@@ -23,7 +23,8 @@ BAD = QColor("#B91C1C")
 
 def _font(px, bold=False):
     f = QFont()
-    f.setFamilies(["TH Sarabun New", "TH SarabunPSK", "Laksaman", "Tahoma"])
+    from core.wanic_calc_book import set_thai
+    set_thai(f)
     f.setPixelSize(max(1, int(px)))
     f.setBold(bold)
     from core.wanic_calc_book import latin_digits

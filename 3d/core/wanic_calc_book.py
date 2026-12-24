@@ -67,13 +67,18 @@ def thai_family():
     return _THAI[0]
 
 
-def _font(px, bold=False):
-    f = QFont()
+def set_thai(f):
+    """Put the Thai family picked by thai_family() on f (every drawing view uses this, not its own list)."""
     fam = thai_family()
     if fam:
         f.setFamily(fam)
     else:
         f.setFamilies(list(THAI_FAMILIES))
+    return f
+
+
+def _font(px, bold=False):
+    f = set_thai(QFont())
     f.setPixelSize(int(px))
     f.setBold(bold)
     return latin_digits(f)

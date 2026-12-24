@@ -613,7 +613,8 @@ def report_pdf(res, data, path) -> None:
     page = QRectF(0, 0, w.width(), w.height())
     b_ = res["basis"]
     f = QFont("Laksaman")
-    f.setFamilies(["TH Sarabun New", "TH SarabunPSK", "Laksaman", "Tahoma"])
+    from core.wanic_calc_book import set_thai
+    set_thai(f)
     f.setPointSizeF(10)
     from core.wanic_calc_book import latin_digits
     p.setFont(latin_digits(f))
