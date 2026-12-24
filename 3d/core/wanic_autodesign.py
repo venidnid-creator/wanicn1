@@ -1450,6 +1450,16 @@ def _design(data, rounds: int = 8) -> dict:
         for line in footing_bars(data, C.analyse(data)):
             _footing_word(words, line)
         res = C.analyse(data)
+        # the final caps change the stumps' length and moment: a stump or column left failing by them is
+        # sized again on those caps (24 Dec, item 21: PC2 at 1.018 after the last pile pass)
+        for _k in range(3):
+            if not any(m.group == "column" for m in failing(res)):
+                break
+            for line in design_columns(data, res):
+                words[line.split(" ", 1)[0]] = line
+            for line in footing_bars(data, C.analyse(data)):
+                _footing_word(words, line)
+            res = C.analyse(data)
     bad0 = {m.name.split(" ", 1)[-1] for m in failing(C.analyse(data))}
     for line in upper_columns(data):
         words[line.split(" ", 1)[0]] = line
