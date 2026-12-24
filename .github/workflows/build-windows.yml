@@ -171,7 +171,7 @@ jobs:
         run: |
           for d in launcher cad/core 3d/core; do
             if [ -n "$LICENSE_KEY" ]; then
-              python -c "import os, pathlib; pathlib.Path('$d/_wanic_license_key.py').write_text('KEY = %r\n' % os.environ['LICENSE_KEY'], encoding='utf-8')"
+              python -c "import os, pathlib; pathlib.Path('$d/_wanic_license_key.py').write_text('KEY = %r\n' % os.environ['LICENSE_KEY'].strip(), encoding='utf-8')"
             else
               printf 'KEY = "wanicnsurvey-development-key"\n' > "$d/_wanic_license_key.py"
             fi

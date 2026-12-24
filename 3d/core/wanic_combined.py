@@ -302,6 +302,41 @@ def multi(sq: dict) -> list:
     return out
 
 
+#: the longest footing under a group, m: a row longer than this is cut into footings of a few columns each
+#: (DPT-364: 13 columns 1.2–1.5 m apart along one line made a 16.65 m cap — past the 8 m a footing can be)
+GROUP_LONG = 6.0
+
+
+def split(g, cs, limit=GROUP_LONG) -> list:
+    """A cluster cut along its long side into runs of consecutive columns, each run ≤ ``limit`` long with
+    its columns' edges (c/2 + 0.15) and every cut between two columns far enough apart for two footings with
+    GAP clear between them; at least two columns a run. One run when it is short enough already."""
+    xs = [p[0] for p in g]
+    ys = [p[1] for p in g]
+    ax = 0 if max(xs) - min(xs) >= max(ys) - min(ys) else 1
+    order = sorted(range(len(g)), key=lambda i: (g[i][ax], g[i][1 - ax]))
+    e = [cs[i] / 2 + 0.15 for i in range(len(g))]
+    span = g[order[-1]][ax] - g[order[0]][ax] + e[order[0]] + e[order[-1]]
+    if span <= limit + 1e-9:
+        return [list(g)]
+    runs, cur = [], [order[0]]
+    for i in order[1:]:
+        j = cur[-1]
+        start = cur[0]
+        long_ = g[i][ax] - g[start][ax] + e[start] + e[i]
+        can_cut = g[i][ax] - g[j][ax] >= e[i] + e[j] + GAP + 0.10 - 1e-9 and g[i][ax] - g[j][ax] > 1e-6
+        if long_ > limit and can_cut and len(cur) >= 2:
+            runs.append(cur)
+            cur = [i]
+        else:
+            cur.append(i)
+    if len(cur) < 2 and runs:
+        runs[-1] += cur
+    else:
+        runs.append(cur)
+    return [sorted(g[i] for i in r) for r in runs]
+
+
 def _clip(lo, hi, a, b):
     return max(lo, a), min(hi, b)
 
@@ -314,14 +349,24 @@ def group_check(pts, Pus, cs, cx, cy, W, L, t, fc=240.0, pile_xy=None) -> dict:
     rt = math.sqrt(fc)
     d = max(t - COVER, 0.01)
     tot = sum(Pus)
+    # a rigid footing: the reactions (piles) or the pressure (soil) linear about the centre — uniform when the
+    # centre is the resultant, sloped for a run cut from a long row (centred on its columns, not the load)
+    Mx_ = sum(P * (x - cx) for (x, _y), P in zip(pts, Pus))
+    My_ = sum(P * (y - cy) for (_x, y), P in zip(pts, Pus))
     if pile_xy:
-        R_ = tot / len(pile_xy)
-        ups = [(cx + dx, cy + dy, R_) for dx, dy in pile_xy]
+        sxx = sum(dx * dx for dx, _dy in pile_xy)
+        syy = sum(dy * dy for _dx, dy in pile_xy)
+        ups = [(cx + dx, cy + dy, tot / len(pile_xy) + (Mx_ * dx / sxx if sxx > 1e-9 else 0.0)
+                + (My_ * dy / syy if syy > 1e-9 else 0.0)) for dx, dy in pile_xy]
     else:
         n_ = 40
-        a_ = tot / (n_ * n_)
-        ups = [(cx - W / 2 + W * (i + 0.5) / n_, cy - L / 2 + L * (j + 0.5) / n_, a_)
-               for i in range(n_) for j in range(n_)]
+        dA = W * L / (n_ * n_)
+        Ix, Iy = W ** 3 * L / 12, L ** 3 * W / 12
+        ups = []
+        for i in range(n_):
+            for j in range(n_):
+                u_, v_ = -W / 2 + W * (i + 0.5) / n_, -L / 2 + L * (j + 0.5) / n_
+                ups.append((cx + u_, cy + v_, tot / (n_ * n_) + (Mx_ * u_ / Ix + My_ * v_ / Iy) * dA))
     cols = [(x, y, P, c) for (x, y), P, c in zip(pts, Pus, cs)]
     x0, x1, y0, y1 = cx - W / 2, cx + W / 2, cy - L / 2, cy + L / 2
 
@@ -382,11 +427,12 @@ def _pile_grid(nx, ny, W, L, e):
 
 
 def design_group(pts, Pus, D_, cs, qa, *, piles=False, pile_b=0.18, conc=2400.0, fc=240.0, fy=4000.0,
-                 depth=1.5, edges=None, t0=None) -> dict:
+                 depth=1.5, edges=None, t0=None, hold=None) -> dict:
     """One footing under every column of ``pts`` (factored loads ``Pus`` kg, service = Pu / D_, sides ``cs``):
     on the soil (``qa`` t/m², gross: the footing and the back-fill counted) or on piles (``qa`` kg a pile,
     a grid at ≥ 3b / 0.60 m with the centres ≥ b/2 + 0.15 m in from the edge) — centred on the resultant.
-    ``edges`` the half sizes of the single footings (each column keeps its own projection). {"w", "l",
+    ``edges`` the half sizes of the single footings (each column keeps its own projection); ``hold`` 0 / 1:
+    the footing grows across, never along x / y (a run cut from a long row keeps clear of the next). {"w", "l",
     "t", "cx", "cy", "piles", "pile_xy", "bars", "bars_y", "top", "ok", "notes", "along_x", "q"}."""
     Ps = [P / D_ for P in Pus]
     tot = sum(Ps) or 1.0
@@ -394,9 +440,28 @@ def design_group(pts, Pus, D_, cs, qa, *, piles=False, pile_b=0.18, conc=2400.0,
     yr = sum(P * y for P, (_x, y) in zip(Ps, pts)) / tot
     es = [max(float((edges or {}).get(i, 0.0) or 0.0) if not piles else 0.0, c / 2 + 0.15)
           for i, c in enumerate(cs)]
+    if hold is not None:                               # held along an axis: the columns' own extent, centred
+        es = [c / 2 + 0.15 for c in cs]
+    if hold == 0:
+        lo_, hi_ = min(x - e for (x, _y), e in zip(pts, es)), max(x + e for (x, _y), e in zip(pts, es))
+        xr = (lo_ + hi_) / 2
+    if hold == 1:
+        lo_, hi_ = min(y - e for (_x, y), e in zip(pts, es)), max(y + e for (_x, y), e in zip(pts, es))
+        yr = (lo_ + hi_) / 2
     hx = max(abs(x - xr) + e for (x, _y), e in zip(pts, es))
     hy = max(abs(y - yr) + e for (_x, y), e in zip(pts, es))
     W0, L0 = _up(2 * hx), _up(2 * hy)
+    Msx = sum(P * (x - xr) for P, (x, _y) in zip(Ps, pts))       # service moments about the centre
+    Msy = sum(P * (y - yr) for P, (_x, y) in zip(Ps, pts))
+
+    def pile_max(G_, xy):
+        sxx = sum(dx * dx for dx, _dy in xy)
+        syy = sum(dy * dy for _dx, dy in xy)
+        return G_ / len(xy) + (abs(Msx) * max(abs(dx) for dx, _ in xy) / sxx if sxx > 1e-9 else 0.0) \
+            + (abs(Msy) * max(abs(dy) for _, dy in xy) / syy if syy > 1e-9 else 0.0)
+
+    def q_max(G_, W, L):
+        return G_ / (W * L) + 6 * abs(Msx) / (W * W * L) + 6 * abs(Msy) / (W * L * L)
     t = max(t0 or (0.50 if piles else 0.30), 0.50 if piles else 0.30)
 
     def soil_(W, L, t):
@@ -421,6 +486,10 @@ def design_group(pts, Pus, D_, cs, qa, *, piles=False, pile_b=0.18, conc=2400.0,
                             continue
                         Wc = _up(max(W0, (nx - 1) * sp + 2 * e))
                         Lc = _up(max(L0, (ny - 1) * sp + 2 * e))
+                        if (hold == 0 and Wc > W0 + 1e-9) or (hold == 1 and Lc > L0 + 1e-9):
+                            continue
+                        if pile_max(gross(Wc, Lc, t), _pile_grid(nx, ny, Wc, Lc, e)[0]) > qa + 1e-6:
+                            continue
                         key = (nx * ny, Wc * Lc)
                         if best is None or key < best[0]:
                             best = (key, nx, ny, Wc, Lc)
@@ -435,12 +504,18 @@ def design_group(pts, Pus, D_, cs, qa, *, piles=False, pile_b=0.18, conc=2400.0,
             pile_xy, gx, gy = _pile_grid(nx, ny, W, L, e)
             n = len(pile_xy)
         else:
-            for _ in range(20):
+            for _ in range(40):
                 A = gross(W, L, t) / (qa * 1000.0)
-                if W * L >= A - 1e-9:
+                if W * L >= A - 1e-9 and q_max(gross(W, L, t), W, L) <= qa * 1000.0 + 1e-6:
                     break
-                dlt = (-(W + L) + math.sqrt((W + L) ** 2 + 4 * (A - W * L))) / 4
-                W, L = _up(W + 2 * dlt), _up(L + 2 * dlt)
+                A = max(A, W * L * 1.05)
+                if hold == 0:
+                    L = _up(A / W)
+                elif hold == 1:
+                    W = _up(A / L)
+                else:
+                    dlt = (-(W + L) + math.sqrt((W + L) ** 2 + 4 * (A - W * L))) / 4
+                    W, L = _up(W + 2 * dlt), _up(L + 2 * dlt)
         t_was = t
         ok = False
         for _ in range(40):
@@ -465,13 +540,16 @@ def design_group(pts, Pus, D_, cs, qa, *, piles=False, pile_b=0.18, conc=2400.0,
     q = G / (W * L) / 1000.0
     notes = [f"ฐานรากร่วม {len(pts)} เสา · แรงลัพธ์ที่ ({xr:.2f}, {yr:.2f}) · ฐาน {W:.2f}×{L:.2f} หนา {t:.2f} ม."]
     if piles:
-        per = G / max(n, 1)
+        per = pile_max(G, pile_xy) if pile_xy else G
         notes.append(f"เสาเข็ม {n} ต้น ({len(set(p[0] for p in pile_xy))}×{len(set(p[1] for p in pile_xy))} "
-                     f"ระยะ {max(gx, gy):.2f} ม.) · แรงต่อต้น {per / 1000:,.2f} ≤ {qa / 1000:,.2f} ตัน")
+                     f"ระยะ {max(gx, gy):.2f} ม.) · แรงต้นที่มากที่สุด {per / 1000:,.2f} ≤ {qa / 1000:,.2f} ตัน")
         fit = per <= qa + 1e-6
     else:
-        notes.append(f"q = {q:.2f} ≤ {qa:g} ตัน/ตร.ม.")
+        q = q_max(G, W, L) / 1000.0
+        notes.append(f"q สูงสุด = {q:.2f} ≤ {qa:g} ตัน/ตร.ม.")
         fit = q <= qa + 1e-6
+    if hold is not None:
+        notes.append("ตัดจากแนวเสายาว — ฐานอยู่กลางแนวเสาของตัวเอง แรงลัพธ์เยื้อง (คิดแรงเข็ม/แรงดันดินแบบเชิงเส้น)")
     notes.append(f"Mx+ {ck['Mx+']:,.0f} My+ {ck['My+']:,.0f} M− {neg:,.0f} กก.-ม. · เหล็กล่าง {bars} / {bars_y}"
                  + (f" · เหล็กบน {top}" if top else ""))
     if not ok:

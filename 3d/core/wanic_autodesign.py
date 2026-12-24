@@ -203,15 +203,21 @@ def _combine_piles(data, need, loads, D_, b_, types) -> list:
         lines.append(f"{mark} (ฐานรากร่วมบนเสาเข็ม) เสา ({a[0]:.2f}, {a[1]:.2f}) + ({b2[0]:.2f}, {b2[1]:.2f}): "
                      + " · ".join(res_["notes"]))
     # three columns or more whose caps touch (owner, 24 Dec): one cap on a pile grid under them all
-    for g in many:
+    runs = []
+    for g0 in many:                                   # a long row: footings of a few columns each
+        parts = CF.split(g0, [stumps.get(k, 0.2) for k in g0])
+        runs += [(g, None if len(parts) == 1 else
+                  (0 if max(p_[0] for p_ in g0) - min(p_[0] for p_ in g0) >= max(p_[1] for p_ in g0) - min(p_[1] for p_ in g0)
+                   else 1)) for g in parts]
+    for g, hold in runs:
         pt = "P2" if any(by_key[k][1] == "P2" for k in g) else "P1"
         cap = PL.capacity(types[pt])
         res_ = CF.design_group(g, [loads.get(k, 0.0) for k in g], D_, [stumps.get(k, 0.2) for k in g],
                                cap["Qa"] * 1000.0, piles=True, pile_b=float(cap["b"]), conc=b_["concrete"],
                                fc=float(b_.get("fc", 240) or 240), fy=float(b_.get("fy_db", 4000) or 4000),
-                               depth=float((lib.get("F1") or {}).get("depth") or 1.5))
+                               depth=float((lib.get("F1") or {}).get("depth") or 1.5), hold=hold)
         key = (pt, res_["w"], res_["l"], res_["t"], res_["bars"], res_["bars_y"], res_["top"],
-               tuple(tuple(round(v, 3) for v in p_) for p_ in res_["pile_xy"]))
+               tuple(tuple(round(v, 3) for v in p_) for p_ in res_["pile_xy"]), len(g))
         mark = kinds.setdefault(key, f"CF{len(kinds) + 1}")
         base = dict(lib.get("F1") or {})
         new_lib[mark] = {**base, "kind": "footing", "w": res_["w"], "l": res_["l"], "t": res_["t"],
@@ -567,17 +573,25 @@ def _combine(data, need, sizes, marks, loads, D_, b_, base, counts) -> list:
         out.append(f"{mark} (ขั้น 2 ฐานรากร่วม): เสา ({a[0]:.2f}, {a[1]:.2f}) + ({b2[0]:.2f}, {b2[1]:.2f}) · "
                    f"{r['w']:.2f} × {r['l']:.2f} × {r['t']:.2f} ม. · " + " · ".join(r["notes"]))
     # three columns or more whose footings touch (owner, 24 Dec): one footing on the soil under them all
-    for g in CF.multi(sq):
-        cs = []
+    def _cs(g):
+        out_ = []
         for p_ in g:
             st = lib.get(B.node_mark(data, lib, p_[0], p_[1], "PC")) or {}
-            cs.append(max(float(st.get("b", 0.2) or 0.2), float(st.get("h", 0.2) or 0.2)))
+            out_.append(max(float(st.get("b", 0.2) or 0.2), float(st.get("h", 0.2) or 0.2)))
+        return out_
+    runs = []
+    for g0 in CF.multi(sq):                            # a long row: footings of a few columns each
+        parts = CF.split(g0, _cs(g0))
+        ax0 = 0 if max(p_[0] for p_ in g0) - min(p_[0] for p_ in g0) >= max(p_[1] for p_ in g0) - min(p_[1] for p_ in g0) else 1
+        runs += [(g, None if len(parts) == 1 else ax0) for g in parts]
+    for g, hold in runs:
+        cs = _cs(g)
         r = CF.design_group(g, [loads.get(k, 0.0) for k in g], D_, cs, b_["soil"], conc=b_["concrete"],
                             fc=float(b_.get("fc", 240) or 240), fy=float(b_.get("fy_db", 4000) or 4000),
                             depth=float(base.get("depth") or 1.5),
                             edges={i: sq[k][0] / 2 for i, k in enumerate(g)},
                             t0=max([t_ for k_, (_s, t_) in need.items()
-                                    if (round(k_[0], 3), round(k_[1], 3)) in g] + [0.30]))
+                                    if (round(k_[0], 3), round(k_[1], 3)) in g] + [0.30]), hold=hold)
         if max(r["w"], r["l"]) > C._SIZE_RANGE["footing"]["l"][1] + 1e-9:
             notes.append(f"ฐานรากร่วม {len(g)} เสา ต้องยาว {max(r['w'], r['l']):.2f} ม. เกินจริง — "
                          "ไม่ใช้ฐานรากร่วม ควรใช้ฐานรากบนเสาเข็ม")

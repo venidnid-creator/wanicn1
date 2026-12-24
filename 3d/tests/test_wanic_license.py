@@ -251,3 +251,23 @@ def test_the_key_fingerprint_matches_the_builds():
     assert mod.fingerprint(k) == mod.fingerprint(k + "\n") == h[:4] + "-" + h[4:]
     wf = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
     assert "hexdigest()[:8].upper()" in wf
+
+
+def test_the_program_checks_with_the_key_as_the_password_program_keeps_it(monkeypatch):
+    """Owner 24 Dec: a password from the password program was refused. The program says its key's fingerprint
+    on the refusal (to compare with the password program's «ลายนิ้วมือคีย์»), and a key pasted with a line
+    break checks the same as the password program's (which keeps it trimmed) — the build writes it trimmed."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("wpass3", ROOT / "tools" / "wanicnsurvey_passgen.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    k = "cd" * 32
+    monkeypatch.setattr(L, "_KEY", k)
+    assert L.key_fingerprint() == mod.fingerprint(k + "\n")
+    pw = mod.make("WN-C5B3-F5F0", "a@b.co", 1, "", k + "\n")
+    assert L.password_ok("WN-C5B3-F5F0", "a@b.co", 1, pw)
+    assert L.key_fingerprint() in L.SIGN_IN_ERRORS["password"] or "ลายนิ้วมือคีย์ของโปรแกรม" in L.SIGN_IN_ERRORS["password"]
+    wf = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+    assert "os.environ['LICENSE_KEY'].strip()" in wf
+    src = (ROOT / "launcher" / "wanic_license.py").read_text(encoding="utf-8")
+    assert "_KEY = str(_KEY).strip()" in src

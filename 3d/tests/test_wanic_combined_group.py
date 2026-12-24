@@ -72,3 +72,22 @@ def test_the_model_designs_a_multi_column_footing_and_every_output_follows_it(tm
     assert all(rows[cf["mark"]]["nbar"] >= rows[cf["mark"]]["need"] for cf in many)
     marks = {cf["mark"] for cf in many}
     assert marks <= {i.mark for i in CU.items(E)}
+
+
+def test_a_long_row_is_cut_into_footings_of_a_few_columns_that_keep_clear():
+    """DPT-364: 13 columns 1.2–1.5 m apart on one line made a 16.65 m cap (a footing is at most 8 m): runs of
+    ≤ 6 m, each centred on its own columns (the pile loads linear for the off-centre resultant), apart."""
+    xs = [0.0, 1.3, 2.8, 4.0, 5.2, 6.7, 8.0, 9.3, 10.8, 12.0, 13.2, 14.7, 16.0]
+    row = [(x, 10.5) for x in xs]
+    runs = CF.split(row, [0.2] * len(row))
+    assert len(runs) > 1 and sorted(p for r in runs for p in r) == row and all(len(r) >= 2 for r in runs)
+    caps = []
+    for r in runs:
+        Pus = [12000.0 + 3000.0 * i for i in range(len(r))]         # uneven: the resultant off the middle
+        c = CF.design_group(r, Pus, 1.4, [0.2] * len(r), 8000.0, piles=True, hold=0)
+        assert c["ok"], c["notes"]
+        assert c["w"] <= CF.GROUP_LONG + 1e-6
+        assert math.isclose(c["cx"], (r[0][0] + r[-1][0]) / 2, abs_tol=0.03)
+        caps.append((c["cx"] - c["w"] / 2, c["cx"] + c["w"] / 2))
+    for (a0, a1), (b0, b1) in zip(caps, caps[1:]):
+        assert b0 - a1 >= CF.GAP - 1e-6
