@@ -111,7 +111,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           pip install "pytest<9.2"
-          python -m pytest -q --tb=line -p no:cacheprovider tests/test_terreno_landsheet.py tests/test_topografia_setout.py tests/test_terreno_datum.py -k "not window"
+          python -m pytest -q --tb=line -p no:cacheprovider tests/test_terreno_landsheet.py tests/test_topografia_setout.py tests/test_topografia_xsections.py tests/test_topografia_road.py tests/test_terreno_datum.py -k "not window"
 
       - name: Tests of WANIC extensions
         shell: bash
