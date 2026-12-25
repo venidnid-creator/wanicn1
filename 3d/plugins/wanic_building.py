@@ -1557,6 +1557,178 @@ class _LayersCommand(_Command):
         scene.version += 1
 
 
+class ShopPriceDialog(QDialog):
+    """สืบราคาร้านค้า กึ่งอัตโนมัติ: one missing material at a time — open the shop's search page, read the
+    price there, type it here; the price per BOQ unit and its source go into the project."""
+
+    def __init__(self, boq, d, need):
+        from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QListWidget
+        from core import wanic_shopprice as SP
+        super().__init__(boq)
+        self.boq, self.SP, self.need, self.saved = boq, SP, need, 0
+        self.d = d
+        self.setWindowTitle("สืบราคาร้านค้า (กึ่งอัตโนมัติ) — แจ้งแหล่งที่มาทุกรายการ")
+        self.resize(980, 620)
+        lay = QHBoxLayout(self)
+        left = QVBoxLayout()
+        self.head = QLabel()
+        left.addWidget(self.head)
+        self.items = QListWidget()
+        left.addWidget(self.items, 1)
+        lay.addLayout(left, 2)
+        right = QVBoxLayout()
+        steps = QLabel("<b>ขั้นตอน</b> 1) เลือกรายการทางซ้าย 2) กดปุ่มร้าน — เบราว์เซอร์เปิดหน้าค้นหาของร้าน "
+                       "3) เลือกสาขาในจังหวัดบนหน้าเว็บ (ไม่มีสาขาจึงใช้จังหวัดข้างเคียง) 4) กรอกราคาที่เห็นด้านล่าง "
+                       "5) กด «บันทึกราคา» — โปรแกรมไม่เดาราคาเอง")
+        steps.setWordWrap(True)
+        right.addWidget(steps)
+        f = QFormLayout()
+        self.key = QLabel()
+        self.key.setWordWrap(True)
+        f.addRow("รายการใน BOQ", self.key)
+        self.q = QLineEdit()
+        f.addRow("คำค้นหา", self.q)
+        shops = QHBoxLayout()
+        for name, _t in SP.SHOPS + [(SP.LOCAL, "")]:
+            b = QPushButton(name if name != SP.LOCAL else "ร้านในจังหวัด (ค้นเว็บ)")
+            b.clicked.connect(lambda _=False, n=name: _safe(self, self.open_shop, n))
+            shops.addWidget(b)
+        f.addRow("เปิดหน้าร้าน", shops)
+        self.shop = QComboBox()
+        self.shop.setEditable(True)
+        self.shop.addItems([n for n, _t in SP.SHOPS] + ["ร้านวัสดุในพื้นที่ (พิมพ์ชื่อร้าน)"])
+        f.addRow("ร้านที่ได้ราคา", self.shop)
+        self.branch = QLineEdit()
+        self.branch.setPlaceholderText("เช่น ฉะเชิงเทรา / บางปะกง")
+        f.addRow("สาขา", self.branch)
+        self.prov = QComboBox()
+        for p, lab in SP.places(d.get("province") or ""):
+            self.prov.addItem(lab, p)
+        f.addRow("จังหวัดของร้าน", self.prov)
+        self.product = QLineEdit()
+        self.product.setPlaceholderText("ชื่อสินค้าตามหน้าร้าน (คัดลอกมาวางได้)")
+        f.addRow("ชื่อสินค้า", self.product)
+        self.price = QDoubleSpinBox()
+        self.price.setRange(0, 10_000_000)
+        self.price.setDecimals(2)
+        f.addRow("ราคาที่ร้าน (บาท)", self.price)
+        self.unit = QLineEdit()
+        self.unit.setPlaceholderText("หน่วยขาย เช่น ถุง ม้วน ท่อน แกลลอน")
+        f.addRow("ต่อหน่วยขาย", self.unit)
+        self.amount = QDoubleSpinBox()
+        self.amount.setRange(0, 1_000_000)
+        self.amount.setDecimals(4)
+        self.amount_lab = QLabel()
+        f.addRow("1 หน่วยขาย =", self.amount)
+        f.addRow("", self.amount_lab)
+        self.url = QLineEdit()
+        self.url.setPlaceholderText("ลิงก์หน้าสินค้า (คัดลอกจากเบราว์เซอร์)")
+        f.addRow("ลิงก์", self.url)
+        self.result = QLabel()
+        self.result.setWordWrap(True)
+        f.addRow("ราคาต่อหน่วย BOQ", self.result)
+        right.addLayout(f)
+        row = QHBoxLayout()
+        ok = QPushButton("💾 บันทึกราคา แล้วไปรายการถัดไป")
+        ok.clicked.connect(lambda _=False: _safe(self, self.save_one))
+        skip = QPushButton("ข้ามรายการนี้")
+        skip.clicked.connect(lambda _=False: self.items.setCurrentRow(min(self.items.currentRow() + 1,
+                                                                          self.items.count() - 1)))
+        close = QPushButton("ปิด")
+        close.clicked.connect(self.accept)
+        row.addWidget(ok)
+        row.addWidget(skip)
+        row.addWidget(close)
+        right.addLayout(row)
+        lay.addLayout(right, 3)
+        for w in (self.price, self.amount):
+            w.valueChanged.connect(lambda _v: self._show())
+        self.product.textChanged.connect(lambda _t: self._guess_amount())
+        self.unit.textChanged.connect(lambda _t: self._guess_amount())
+        self.items.currentRowChanged.connect(lambda _r: self._pick())
+        self._fill()
+
+    def _boq_unit(self, k):
+        from core import wanic_std2569 as S
+        return self.need.get(k) or S.price_unit(k)
+
+    def _fill(self):
+        left = self.SP.todo(self.d, self.need)
+        self.items.clear()
+        for k in left:
+            self.items.addItem(k)
+        self.head.setText(f"<b>ยังไม่มีราคา {len(left)} รายการ</b> (จังหวัด{self.d.get('province')})")
+        if left:
+            self.items.setCurrentRow(0)
+
+    def current(self):
+        it = self.items.currentItem()
+        return it.text() if it else ""
+
+    def _pick(self):
+        k = self.current()
+        self.key.setText(f"<b>{k}</b> — หน่วย BOQ: {self._boq_unit(k)}" if k else "")
+        self.q.setText(self.SP.query(k) if k else "")
+        for w in (self.product, self.unit, self.url):
+            w.clear()
+        self.price.setValue(0)
+        self.amount.setValue(0)
+        self._show()
+
+    def _guess_amount(self):
+        k = self.current()
+        if not k:
+            return
+        a = self.SP.pack_amount(self.product.text(), self.unit.text(), self._boq_unit(k))
+        if a and self.unit.text().strip():
+            self.amount.setValue(a)
+        self._show()
+
+    def _show(self):
+        k = self.current()
+        bu = self._boq_unit(k) if k else ""
+        self.amount_lab.setText(f"{bu} (ปริมาณในหน่วยของ BOQ ต่อ 1 หน่วยขาย — โปรแกรมเติมให้เมื่อชื่อสินค้าบอกขนาด "
+                                "เช่น 25 กก./ถุง ยาว 4 เมตร; ถ้าไม่บอกให้กรอกเองตามฉลากสินค้า)")
+        try:
+            v = self.SP.per_unit(self.price.value(), self.amount.value())
+            self.result.setText(f"<b>{v:,.2f} บาท/{bu}</b>")
+        except ValueError:
+            self.result.setText("— กรอกราคาและปริมาณต่อหน่วยขาย —")
+
+    def open_shop(self, name):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        url = self.SP.search_url(name, self.q.text().strip(), self.d.get("province") or "")
+        if name != self.SP.LOCAL:
+            self.shop.setCurrentText(name)
+        if not os.environ.get("WANIC_OFFLINE"):
+            QDesktopServices.openUrl(QUrl(url))
+        return url
+
+    def save_one(self):
+        k = self.current()
+        if not k:
+            return 0.0
+        if not self.shop.currentText().strip() or not self.product.text().strip():
+            QMessageBox.information(self, TITLE, "กรอกชื่อร้านและชื่อสินค้า — เพื่อแจ้งแหล่งที่มา")
+            return 0.0
+        try:
+            v = self.SP.record(self.d, k, self.shop.currentText().strip(), self.branch.text().strip(),
+                               self.prov.currentData() or self.d.get("province"), self.product.text().strip(),
+                               self.price.value(), self.unit.text().strip() or self._boq_unit(k),
+                               self.amount.value(), self._boq_unit(k), self.url.text().strip())
+        except ValueError as e:
+            QMessageBox.information(self, TITLE, str(e))
+            return 0.0
+        self.boq.panel._write(self.d)
+        self.saved += 1
+        r = self.items.currentRow()
+        self._fill()
+        if self.items.count():
+            self.items.setCurrentRow(min(r, self.items.count() - 1))
+        return v
+
+
 class BoqDialog(QDialog):
     """BOQ ตามหลักเกณฑ์ 2569: the bill by หมวด, the price list, options."""
 
@@ -1772,7 +1944,11 @@ class BoqDialog(QDialog):
                 ("🔎 ค้นหาราคาที่ขาดอัตโนมัติ (แจ้งแหล่งที่มา)",
                  "รายการที่ยังไม่มีราคา ค้นจากราคาวัสดุก่อสร้าง สนค. กระทรวงพาณิชย์: จังหวัดที่ก่อสร้าง → "
                  "จังหวัดข้างเคียง → จังหวัดในภาคเดียวกัน → ส่วนกลาง — เติมเฉพาะช่องที่ว่าง หมายเหตุบอกจังหวัดและเดือน "
-                 "ไม่เดาราคาเอง", self.search_missing))):
+                 "ไม่เดาราคาเอง", self.search_missing),
+                ("🏪 สืบราคาร้านค้า (กึ่งอัตโนมัติ)…",
+                 "รายการที่ยังไม่มีราคา: โปรแกรมเปิดหน้าค้นหาของร้านวัสดุในเบราว์เซอร์ให้ทีละรายการ — เลือกสาขาในจังหวัด "
+                 "(ไม่มีจึงใช้จังหวัดข้างเคียง) กรอกราคาที่เห็น โปรแกรมแปลงเป็นหน่วยของ BOQ และบันทึกแหล่งที่มา "
+                 "(ร้าน สาขา จังหวัด วันที่ ลิงก์)", self.shop_prices))):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: _safe(self, f))
@@ -2299,6 +2475,8 @@ class BoqDialog(QDialog):
             elif where == "ข้างเคียง":
                 nb_ = str((d.get("price_item") or {}).get(k, "")).split(":")[0]
                 where = f"{nb_} (ข้างเคียง)" if nb_ else "จังหวัดข้างเคียง"
+            elif where == "ร้านค้า":
+                where = "ร้านค้า: " + str((d.get("price_note") or {}).get(k, ""))[:60]
             elif where == "จังหวัดอื่น":
                 nb_ = str((d.get("price_item") or {}).get(k, "")).split(":")[0]
                 where = f"{nb_} (จังหวัดอื่น ใกล้ที่สุดที่มี)" if nb_ else "จังหวัดอื่น"
@@ -2919,6 +3097,22 @@ class BoqDialog(QDialog):
         self._write("labour", {})
         self._fill_prices()
         self.recompute()
+
+    def shop_prices(self):
+        """สืบราคาร้านค้า (owner 25 Dec, «ทำแบบกึ่งอัตโนมัติ»)."""
+        d = self.panel.data()
+        if not d.get("province"):
+            QMessageBox.information(self, TITLE, "เลือกจังหวัดที่ก่อสร้างก่อน")
+            return None
+        need = dict((self.result or {}).get("need") or {})
+        dlg = ShopPriceDialog(self, d, need)
+        dlg.exec()
+        if dlg.saved:
+            self.recompute()
+            self._fill_prices()
+            self.panel.status.setText(f"บันทึกราคาร้านค้า {dlg.saved} รายการ พร้อมแหล่งที่มา — "
+                                      + (self.missing_text() or "ราคาครบทุกรายการแล้ว"))
+        return dlg
 
     def search_market(self):
         """Open a web search for the selected material's shop price in the
@@ -5658,8 +5852,24 @@ class BuildingPanel(QWidget):
         # สร้างบ้านจากแบบตัวอย่าง (owner, 15 Dec «1.เลือกทรงหลังคา 2.เลือกสไตล์ 3.ตัวอย่างบ้านที่จะสร้าง … กดให้
         # สร้างขึ้นทันที») — at most 2 storeys, every room with its doors and windows, furnished and designed
         from core import wanic_house_gallery as HG
-        hg = QGroupBox("🏡 สร้างบ้านจากแบบตัวอย่าง (ไม่เกิน 2 ชั้น)")
+        hg = QGroupBox("🏡 สร้างอาคารจากแบบตัวอย่าง")
         hgf = QFormLayout(hg)
+        # แยกเป็นสัดส่วน (owner 25 Dec «จุดนี้เกิดความสับสนของผู้ใช้ ผมต้องการให้แยกเป็นสัดส่วน ชัดเจน ให้ผู้ใช้เข้าใจได้ง่าย»):
+        # ขั้นที่ 1 เลือกแบบ — ก. บ้านพักอาศัย หรือ ข. แบบสำเร็จรูป (อย่างใดอย่างหนึ่ง) · ขั้นที่ 2 จังหวัดและปรับเพิ่ม (ใช้กับทุกแบบ)
+        # · ขั้นที่ 3 ภาพและปุ่มสร้าง; the box in use is framed
+        step1 = QLabel("<b>ขั้นที่ 1 เลือกแบบ</b> — เลือก <b>ก.</b> หรือ <b>ข.</b> อย่างใดอย่างหนึ่ง "
+                       "(เลือกอีกฝั่ง ฝั่งเดิมจะถูกยกเลิกให้เอง)")
+        step1.setWordWrap(True)
+        self.hg_box_a = QGroupBox("ก. บ้านพักอาศัย (ไม่เกิน 2 ชั้น): บ้านเดี่ยว บ้านแถว พูลวิลล่า มินิมอล")
+        fa = QFormLayout(self.hg_box_a)
+        self.hg_box_b = QGroupBox("ข. แบบสำเร็จรูป: แบบกรมโยธาฯ · อาคารราชการ · อาคารพาณิชย์ โรงงาน")
+        fb = QFormLayout(self.hg_box_b)
+        box_c = QGroupBox("ขั้นที่ 2 ที่ตั้งและปรับเพิ่ม (ใช้กับทุกแบบ)")
+        fc = QFormLayout(box_c)
+        box_d = QGroupBox("ขั้นที่ 3 ดูภาพ แล้วกดสร้าง")
+        fd = QFormLayout(box_d)
+        self.hg_using = QLabel()
+        self.hg_using.setWordWrap(True)
         self.hg_roof = QComboBox()
         for k_, v_ in HG.ROOFS.items():
             self.hg_roof.addItem(v_, k_)
@@ -5697,7 +5907,7 @@ class BuildingPanel(QWidget):
         sml.addWidget(self.hg_floors)
         sml.addWidget(self.hg_sample, 1)
         sml.addWidget(pick_)
-        hgf.addRow("1. ทรงหลังคา", self.hg_roof)
+        fa.addRow("1. ทรงหลังคา", self.hg_roof)
         # 1.1 แบบกรมโยธาธิการและผังเมือง · 1.2 อาคารราชการ (owner 16 Dec «ให้มีเฉพาะแบบอาคาร ของกรมโยธาธิการและ
         # ผังเมืองที่แจกให้กับประชาชน ทุกแบบเข้ามาอยู่ในนี้», «เพิ่ม 1.2 อาคารราชการ …») — wanic_public_plans
         from core import wanic_public_plans as PP_
@@ -5726,14 +5936,14 @@ class BuildingPanel(QWidget):
         self.hg_pub_info.setOpenExternalLinks(True)
         self.hg_pub_info.setStyleSheet("color:#1F4E79;")
         self.hg_pub_info.setVisible(False)
-        hgf.addRow("1.1 แบบกรมโยธาฯ", self.hg_pub["dpt"])
-        hgf.addRow("1.2 อาคารราชการ", self.hg_pub["gov"])
+        fb.addRow("ข.1 แบบกรมโยธาฯ", self.hg_pub["dpt"])
+        fb.addRow("ข.2 อาคารราชการ", self.hg_pub["gov"])
         # 1.3 (owner 25 Dec «เพิ่ม โรงงาน ซ่อม รถ โรงงานรับซื้อของเก่า โกดัง ร้านกาแฟ … ร้านสะดวกซื้อ หลายแบบ»
         # + «เพิ่มเป็นเมนูใหม่ ได้เลย») — wanic_biz_plans
-        hgf.addRow("1.3 อาคารพาณิชย์ โรงงาน", self.hg_pub["biz"])
-        hgf.addRow("", self.hg_pub_info)
-        hgf.addRow("2. สไตล์", self.hg_style)
-        hgf.addRow("3. แบบบ้าน", smp)
+        fb.addRow("ข.3 อาคารพาณิชย์ โรงงาน", self.hg_pub["biz"])
+        fb.addRow("", self.hg_pub_info)
+        fa.addRow("2. สไตล์", self.hg_style)
+        fa.addRow("3. แบบบ้าน", smp)
         # 4. จังหวัดที่สร้าง (owner 16 Dec «ให้นำรายการคำนวณโครงสร้างของแต่ละจังหวัดเข้ามาใช้ เพื่อความปลอดภัยของ
         # ผู้อยู่อาศัย»): the province's wind zone (มยผ. 1311-50) and seismic area (กฎกระทรวง 2564) go into the
         # design of the house, and its material prices into the BOQ
@@ -5757,7 +5967,7 @@ class BuildingPanel(QWidget):
         self.hg_prov_info.setStyleSheet("color:#1F5E3A;")
         pvv.addWidget(self.hg_prov)
         pvv.addWidget(self.hg_prov_info)
-        hgf.addRow("4. จังหวัดที่สร้าง", pvw)
+        fc.addRow("จังหวัดที่สร้าง", pvw)
         self.hg_prov.currentIndexChanged.connect(lambda _i: self._house_province_changed())
         self._house_province_changed()
         # ปรับเพิ่มให้พอใจ (owner, 15 Dec «ให้ผู้ใช้เลือกให้พอใจ»): the car port and the plan left for right
@@ -5772,7 +5982,7 @@ class BuildingPanel(QWidget):
         opl.addWidget(self.hg_car)
         opl.addWidget(self.hg_mirror)
         opl.addStretch(1)
-        hgf.addRow("ปรับเพิ่ม", opt)
+        fc.addRow("ปรับเพิ่ม", opt)
         # 5. ผังบริเวณคู่กับภาพ 3 มิติ — ดูได้ทั้ง 4 ด้าน (owner, 15 Dec «เพิ่มรูปภาพให้เห็นทั้ง 4 ด้านด้วย»)
         pv = QWidget()
         pvl = QHBoxLayout(pv)
@@ -5785,7 +5995,8 @@ class BuildingPanel(QWidget):
         self.hg_preview.setToolTip("ภาพ 3 มิติของบ้านที่จะสร้าง — กดปุ่มด้านล่างเพื่อดูแต่ละด้าน")
         pvl.addWidget(self.hg_plan)
         pvl.addWidget(self.hg_preview, 1)
-        hgf.addRow("5. ผังบริเวณ / ภาพ", pv)
+        fd.addRow(self.hg_using)
+        fd.addRow("ผังบริเวณ / ภาพ", pv)
         sides = QWidget()
         sdl = QHBoxLayout(sides)
         sdl.setContentsMargins(0, 0, 0, 0)
@@ -5817,7 +6028,7 @@ class BuildingPanel(QWidget):
         sheet_b.clicked.connect(lambda _=False: _safe(self, self.house_sheet))
         sdl.addWidget(sheet_b)
         self.hg_side_b_sheet = sheet_b
-        hgf.addRow("", sides)
+        fd.addRow("", sides)
         self._hg_pending = None
         self.hg_preview.installEventFilter(self)
         _RenderJobs.get().done.connect(self._house_rendered)
@@ -5826,7 +6037,9 @@ class BuildingPanel(QWidget):
         go_h.setToolTip("วางห้อง ประตู หน้าต่าง ห้องนอน ห้องน้ำ ทางเดิน บันได (บ้าน 2 ชั้น) เฟอร์นิเจอร์และสุขภัณฑ์ "
                         "ตามแบบที่เลือก ออกแบบโครงสร้างให้ผ่าน แล้วสร้างโมเดล 3 มิติทันที — แทนผังเดิม")
         go_h.clicked.connect(lambda _=False: _safe(self, self.build_sample_house))
-        hgf.addRow(go_h)
+        fd.addRow(go_h)
+        for w_ in (step1, self.hg_box_a, self.hg_box_b, box_c, box_d):
+            hgf.addRow(w_)
         self.hg_style.currentIndexChanged.connect(lambda _i: self._house_style_changed())
         self.hg_roof.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
         self.hg_floors.currentIndexChanged.connect(lambda _i: self._house_roof_changed())
@@ -5835,6 +6048,7 @@ class BuildingPanel(QWidget):
         self.hg_car.currentIndexChanged.connect(lambda _i: self._house_preview())
         self.hg_mirror.toggled.connect(lambda _on: self._house_preview())
         self._house_style_changed()
+        self._house_mark_in_use()
         lay.addWidget(hg)
 
         # Settings.
@@ -6405,6 +6619,7 @@ class BuildingPanel(QWidget):
                     other.setCurrentIndex(0)
                     other.blockSignals(False)
         self._pub_code = code if code and PP.has_layout(code) else None
+        self._house_mark_in_use()
         e = PP.entry(code) if code else None
         if not e:
             self.hg_pub_info.setVisible(False)
@@ -6504,6 +6719,23 @@ class BuildingPanel(QWidget):
         self._fill_house_samples()
         self._house_sample_changed(roof_too=True)
 
+    def _house_mark_in_use(self):
+        """Frame the box of ขั้นที่ 1 that the build will use, and say it in ขั้นที่ 3."""
+        if not hasattr(self, "hg_box_a"):
+            return
+        pub = next((c for c in self.hg_pub.values() if c.currentData()), None)
+        on = "QGroupBox{border:2px solid #2E7D4F; border-radius:4px; margin-top:8px; font-weight:bold;}" \
+             "QGroupBox::title{color:#2E7D4F; subcontrol-origin:margin; left:8px;}"
+        off = "QGroupBox{color:#777;}"
+        self.hg_box_a.setStyleSheet(off if pub else on)
+        self.hg_box_b.setStyleSheet(on if pub else off)
+        if pub:
+            txt = pub.currentText().strip()
+            self.hg_using.setText(f"✔ จะสร้าง: <b>ข. {txt}</b>" + ("" if self._pub_code else
+                                  " — ผังห้องยังไม่ได้ถอดเข้าโปรแกรม จึงสร้างไม่ได้ ให้เลือกแบบอื่น"))
+        else:
+            self.hg_using.setText(f"✔ จะสร้าง: <b>ก. {self.hg_sample.currentText().strip()}</b>")
+
     def _house_roof_changed(self):
         self._fill_house_samples()
         self._house_sample_changed(roof_too=False)
@@ -6531,6 +6763,7 @@ class BuildingPanel(QWidget):
                     cb.setCurrentIndex(i)
                     cb.blockSignals(False)
         self._house_preview()
+        self._house_mark_in_use()
 
     def _house_style_changed(self):
         """A style brings its usual roof to the H1–H4 samples (the user can still choose another)."""
@@ -6750,7 +6983,7 @@ class BuildingPanel(QWidget):
         cbp = getattr(self, "hg_prov", None)
         prov = (cbp.currentData() if cbp is not None else "") or d.get("province") or ""
         if not prov and not os.environ.get("WANIC_OFFLINE"):
-            QMessageBox.information(self, TITLE, "เลือก «4. จังหวัดที่สร้าง» ก่อน — แรงลมและแผ่นดินไหวของจังหวัด"
+            QMessageBox.information(self, TITLE, "เลือก «ขั้นที่ 2 จังหวัดที่สร้าง» ก่อน — แรงลมและแผ่นดินไหวของจังหวัด"
                                                  "ใช้ออกแบบโครงสร้างให้ปลอดภัย")
             return None
         if any(f.get("rooms") for f in d.get("floors") or []) and not os.environ.get("WANIC_OFFLINE"):

@@ -297,7 +297,19 @@ def test_province_is_row_4_and_goes_into_the_design(monkeypatch):
     assert isinstance(form, QFormLayout)
     rows = [form.itemAt(r, QFormLayout.LabelRole).widget().text() for r in range(form.rowCount())
             if form.itemAt(r, QFormLayout.LabelRole) and isinstance(form.itemAt(r, QFormLayout.LabelRole).widget(), QLabel)]
-    assert rows.index("4. จังหวัดที่สร้าง") == rows.index("3. แบบบ้าน") + 1
+    assert rows == ["จังหวัดที่สร้าง", "ปรับเพิ่ม"]              # ขั้นที่ 2, its own box (owner 25 Dec «แยกเป็นสัดส่วน»)
+    assert form.parentWidget().title().startswith("ขั้นที่ 2")
+    outer = form.parentWidget().parentWidget().layout()
+    boxes = [outer.itemAt(r, QFormLayout.SpanningRole).widget() for r in range(outer.rowCount())]
+    assert boxes.index(panel.hg_box_a) < boxes.index(panel.hg_box_b) < boxes.index(form.parentWidget())
+    # the box in use is framed and named in ขั้นที่ 3
+    assert "จะสร้าง: <b>ก." in panel.hg_using.text() and "2E7D4F" in panel.hg_box_a.styleSheet()
+    cb = panel.hg_pub["biz"]
+    cb.setCurrentIndex(next(i for i in range(cb.count()) if cb.itemData(i)))
+    assert "จะสร้าง: <b>ข." in panel.hg_using.text() and "2E7D4F" in panel.hg_box_b.styleSheet()
+    assert "2E7D4F" not in panel.hg_box_a.styleSheet()
+    panel.hg_sample.setCurrentIndex(1)
+    assert "จะสร้าง: <b>ก." in panel.hg_using.text() and not cb.currentData()
     panel.hg_prov.setCurrentIndex(panel.hg_prov.findData("เชียงราย"))
     assert "บริเวณ 3" in panel.hg_prov_info.text() and "มยผ. 1311-50" in panel.hg_prov_info.text()
     monkeypatch.setattr(panel, "build", lambda parts, incremental=False: None)
