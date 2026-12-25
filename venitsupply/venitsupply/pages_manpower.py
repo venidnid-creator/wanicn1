@@ -157,9 +157,18 @@ class OrgTab(QWidget):
     def show_positions(self):
         s = self.p.store
         did = self.cur()
-        rows = s.positions(did) if did else []
+        rows, unit_of = [], {}
+        if did:                     # กอง/ฝ่าย: แสดงตำแหน่งของหน่วยงานย่อยทั้งหมดด้วย (ไม่ให้ตารางว่าง)
+            def walk(u, name):
+                for p in s.positions(u):
+                    rows.append(p)
+                    unit_of[p["id"]] = name
+                for c in s.divisions(u):
+                    walk(c["id"], c["name"])
+            walk(did, "")
         data = [s.position_analysis(p["id"]) for p in rows]
-        fill(self.pos, [[a["position"]["title"], a["position"]["level"] or "", a["position"]["kind"] or "",
+        fill(self.pos, [[a["position"]["title"] + (f"\n({unit_of[a['position']['id']]})"
+                                                   if unit_of.get(a["position"]["id"]) else ""), a["position"]["level"] or "", a["position"]["kind"] or "",
                          a["frame"], a["occupied"], a["vacant"], f"{a['fte']:.2f}" if a["has_load"] else "",
                          a["need"] if a["need"] is not None else "", _short(a), HR.proposal_text(a)] for a in data],
              ids=[p["id"] for p in rows])

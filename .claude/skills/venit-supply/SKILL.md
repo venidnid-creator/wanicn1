@@ -66,6 +66,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25 ธ.ค. | «แต่งตั้งจากคนในหน่วยงานก่อน … บุคคลภายนอก ให้มีเหตุผลความจำเป็น ตามข้อ 26» → `*_src` (ใน/นอก) + `outsider_reason` in case info (required when นอก); memo adds «(บุคคลภายนอก)», 4.3.3 (hire: 4.4) and legal item a26 only when an outsider is chosen. |
 | 25 ธ.ค. | «ตัวตั้งต้นจะอยู่ที่ ปริมาณงาน ตามมาตราฐานกำหนดตำแหน่ง» «ในโครงสร้างงานบุคคล» → hire case file starts with step `s0` = `position_workload_sheet` of the job's position; approval memo facts cite it; `Report.col_pct` column widths. |
 | 25 ธ.ค. | «ปรับให้เล็กลง ทุกหน้า และเหมาะกับการใช้งานแต่ละเครื่อง» → base fonts Sarabun 14 / others 10 pt × screen height 0.85–1.1 × per-machine `ui_zoom` (QSettings); menu «มุมมอง › ขนาดตัวอักษร» 80–125 % rebuilds the window. |
+| 25 ธ.ค. | Manpower screenshot + «ทุกหน้าไหม» → yes, global; selecting a กอง/ฝ่าย lists positions of all sub-units (unit name under the title). |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -111,7 +112,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/pages_casefile.py` | 897 | หน้าต่างแฟ้มเอกสารการจัดหา (เจ้าของ 22 ธ.ค. 2569): | HtmlReport(1), OptDate(1), SurveyTable(2), TabbedForm(2), CaseInfoDialog(2), DocEditor(5), MemoEditDialog(3), booklet_pdf, booklet_docx, CaseFileDialog(8), job_dialog |
 | `venitsupply/venitsupply/pages_docs.py` | 195 | หน้าต่าง «ผู้ลงนามแยกกอง» และ «เอกสารแนบ» (เก็บไฟล์ไว้อ้างอิงทุกฉบับ). | SignersDialog(1), AttachmentsDialog(6) |
 | `venitsupply/venitsupply/pages_hire.py` | 838 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(14), DocSettingsDialog(1), SummaryTab(2) |
-| `venitsupply/venitsupply/pages_manpower.py` | 977 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
+| `venitsupply/venitsupply/pages_manpower.py` | 986 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
 | `venitsupply/venitsupply/procurement.py` | 600 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(31) |
 | `venitsupply/venitsupply/reports.py` | 685 | รายงานพัสดุ: HTML (สำหรับพิมพ์/ส่งออก PDF) และแถวตาราง (ส่งออกตารางคำนวณ). | money, qty, Report(2), asset_list, asset_card, depreciation_year, material_balance, stock_card, issue_slip, loans_report, inspection_report, disposal_report |
@@ -312,6 +313,7 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 - เอกสารขั้นที่ 1–6 ปรับให้ตรงตัวอย่างของ อบต.ไม้ขาว: ข้อระเบียบ/หนังสือสั่งการเลือกตามประเภทงาน (ซ่อม/บำรุงรักษา,
   จ้างเหมาบุคคลธรรมดา ตาม ว 9636 และ ว 877, วงเงินไม่เกิน 50,000 บาท ตาม ว 804/ว 763), ข้อพิจารณาอ้างเลขข้อให้เอง,
   บันทึกรายงานผล TOR/ราคากลาง เสนอผ่าน ผอ.กองคลัง ปลัด นายก, เรื่อง «ขออนุมัติจัดจ้าง…» ไม่ซ้ำคำ
+- โครงสร้าง·อัตรากำลัง: เลือกกองหรือฝ่ายแล้วเห็นตำแหน่งของทุกงานในกองนั้น (ไม่เป็นตารางว่าง)
 - ตัวอักษรทุกหน้าเล็กลงประมาณ 15 % และปรับตามขนาดจอ · เลือกขนาดเองได้ที่เมนู «มุมมอง › ขนาดตัวอักษร»
   (80–125 % ค่าที่เลือกเก็บแยกแต่ละเครื่อง)
 - แฟ้มเอกสารจ้างเหมาบุคคลเริ่มจาก «ตัวตั้งต้น: ปริมาณงานตามมาตรฐานกำหนดตำแหน่ง» จากโครงสร้างงานบุคคล
