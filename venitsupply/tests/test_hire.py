@@ -371,3 +371,19 @@ def test_empty_standards_listed():
         assert t in titles and s.empty_standard(t)
     s.save_duty(dict(title="แม่บ้าน", side="ด้านการปฏิบัติการ", text="ทำความสะอาดสำนักงาน"))
     assert not s.empty_standard("แม่บ้าน")
+
+
+def test_hire_count_is_need_minus_occupied(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: นักทรัพยากรบุคคล ปริมาณงานต้องการ 5 คน มีตำแหน่ง 3 คนครอง 2 → จ้างเหมาเพิ่มได้ 3 คน."""
+    from venitsupply import manpower as M
+    from venitsupply.hire_reports import proposal_text
+    s = Store(str(tmp_path / "h.vsdb"))
+    did = s.save_division(dict(parent_id=None, kind="กอง", name="สำนักปลัด"))
+    pid = s.save_position(dict(division_id=did, title="นักทรัพยากรบุคคล", level="ปก./ชก.", line="วิชาการ",
+                               kind=M.STAFF["ว"], count=3, occupied=2))
+    per = float(s.setting("work_minutes_year") or 82800)
+    s.set_pos_load(pid, [dict(task="งานบุคคล", minutes=60, volume=per * 5 / 60)])
+    a = s.position_analysis(pid)
+    assert (a["need"], a["frame"], a["occupied"], a["hire"]) == (5, 3, 2, 3)
+    assert "จ้างเหมาบุคคลเพิ่มได้ 3 คน" in proposal_text(a)
+    assert s.unit_analysis(did)["hire"] == 3

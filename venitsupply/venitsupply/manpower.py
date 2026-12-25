@@ -692,14 +692,17 @@ class ManpowerMixin:
         occ = int(p["occupied"] if p["occupied"] is not None else frame)
         need = need_people(fte) if rows and fte > 0 else None
         short = (need - occ) if need is not None else None
+        # เจ้าของ 25 ธ.ค. 2569: จ้างเหมาเพิ่มได้ = คนที่ต้องการตามปริมาณงาน − คนครอง (ไม่ขึ้นกับกรอบ)
+        # เช่น ต้องการ 5 คน กรอบ 3 คนครอง 2 → จ้างเหมาบุคคลเพิ่มได้ 3 คน
+        hire = max(0, short) if short is not None and workload_eligible(p) else 0
         return dict(position=p, fte=fte, frame=frame, occupied=occ, vacant=max(0, frame - occ), need=need,
-                    short=short, has_load=bool(rows and fte > 0), excluded=not workload_eligible(p),
+                    short=short, hire=hire, has_load=bool(rows and fte > 0), excluded=not workload_eligible(p),
                     excluded_reason="" if workload_eligible(p) else excluded_reason(p),
                     total=sum((r["minutes"] or 0) * (r["volume"] or 0) for r in rows))
 
     def unit_analysis(self, did) -> dict:
         """รวมทุกตำแหน่งของหน่วยงานและหน่วยงานย่อย."""
-        t = dict(frame=0, occupied=0, vacant=0, fte=0.0, need=0, short=0, analysed=0, positions=0)
+        t = dict(frame=0, occupied=0, vacant=0, fte=0.0, need=0, short=0, hire=0, analysed=0, positions=0)
         for d in self.descendants(did):
             for p in self.positions(d):
                 a = self.position_analysis(p["id"])
@@ -713,6 +716,7 @@ class ManpowerMixin:
                     t["fte"] += a["fte"]
                     t["need"] += a["need"]
                     t["short"] += max(0, a["short"])
+                    t["hire"] += a["hire"]
         t["fte"] = round(t["fte"], 2)
         return t
 
@@ -746,8 +750,9 @@ class ManpowerMixin:
         scale = 1.0
         if a["has_load"] and a["occupied"] and a["fte"] > a["occupied"]:
             scale = (a["fte"] - a["occupied"]) / a["fte"]
-        note = (f"ตำแหน่ง{title} มีภาระงานเทียบได้ {a['fte']:.2f} คน มีผู้ปฏิบัติงาน {a['occupied']} คน "
-                f"ส่วนที่เกิน {max(0.0, a['fte'] - a['occupied']):.2f} คน จ้างเหมาบริการตามปริมาณงานส่วนนี้")
+        note = (f"ตำแหน่ง{title} มีภาระงานเทียบได้ {a['fte']:.2f} คน (ต้องการ {a['need'] or 0} คน) "
+                f"มีกรอบ {a['frame']} อัตรา มีคนครอง {a['occupied']} คน จึงจ้างเหมาบริการบุคคลเพิ่มได้ {a['hire']} คน "
+                f"ตามปริมาณงานส่วนที่เกิน {max(0.0, a['fte'] - a['occupied']):.2f} คน")
         # ชื่องานจ้างเหมาไม่ใช้ชื่อตำแหน่งของพนักงาน (มุ่งผลสำเร็จของงาน ไม่ใช่การจ้างแรงงาน — ว 877, ว 727)
         jid = self.save_job(dict(division_id=division_id or p["division_id"], title=f"ปฏิบัติงานด้าน{unit}",
                                  line=line, qualification=qual, difficulty=0, background=note))

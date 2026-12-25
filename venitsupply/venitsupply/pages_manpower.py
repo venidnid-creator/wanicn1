@@ -199,7 +199,8 @@ class OrgTab(QWidget):
             f"{T('รวมหน่วยงานนี้')} ({d['kind']}): {T('กรอบ')} <b>{a['frame']}</b> · {T('มีคนครอง')} <b>{a['occupied']}</b> · "
             f"{T('ว่าง')} <b style='color:{AMBER}'>{a['vacant']}</b> · {T('วิเคราะห์ภาระงานแล้ว')} {a['analysed']}/"
             f"{a['positions']} {T('ตำแหน่ง')}"
-            + (f" · {T('ภาระงาน')} {a['fte']:.2f} {T('คน')} · <b style='color:{RED}'>{T('ขาด')} {a['short']}</b>"
+            + (f" · {T('ภาระงาน')} {a['fte']:.2f} {T('คน')} · <b style='color:{RED}'>{T('จ้างเหมาเพิ่มได้')} "
+                f"{a['hire']} {T('คน')}</b>"
                if a["analysed"] else "")
             + f"<br>{T('งบจ้างเหมาบุคคลของ')}{top['name']} {T('ปี')} {fy}: {hb['budget']:,.2f} "
             f"({T('คงเหลือ')} {hb['available']:,.2f})")
@@ -923,13 +924,13 @@ class AnalysisTab(QWidget):
         f = sum(x["frame"] for x in tops)
         o = sum(x["occupied"] for x in tops)
         v = sum(x["vacant"] for x in tops)
-        sh = sum(x["short"] for x in tops)
+        sh = sum(x["hire"] for x in tops)
         an = sum(x["analysed"] for x in tops)
         n = sum(x["positions"] for x in tops)
         self.cards.setText(
             f"<span style='font-size:13pt'>{T('กรอบอัตรากำลัง')} <b>{f}</b> · {T('มีคนครอง')} <b>{o}</b> · "
             f"{T('ตำแหน่งว่าง')} <b style='color:{AMBER}'>{v}</b> · {T('วิเคราะห์ภาระงานแล้ว')} <b>{an}/{n}</b> "
-            f"{T('ตำแหน่ง')} · {T('ต้องการคนเพิ่ม')} <b style='color:{RED}'>{sh}</b> {T('คน')}</span>")
+            f"{T('ตำแหน่ง')} · {T('จ้างเหมาบุคคลเพิ่มได้')} <b style='color:{RED}'>{sh}</b> {T('คน')}</span>")
 
     def print_(self):
         self.p.win.preview(HR.manpower_report(self.p.store, self.p.did()))

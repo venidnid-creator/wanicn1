@@ -198,17 +198,11 @@ def proposal_text(a) -> str:
     if a.get("need") is None:
         return "ยังไม่ได้กรอกปริมาณงาน"
     s = a["short"]
-    if s > 0:
-        fill = min(s, a["vacant"])
-        over = s - fill
-        t = [f"ขาด {s} คน"]
-        if fill:
-            t.append(f"สรรหาบรรจุตำแหน่งว่าง {fill}")
-        if over:
-            t.append(f"เกินกรอบ {over} → เสนอปรับกรอบ/จ้างเหมาบริการ")
-        else:
-            t.append("ระหว่างสรรหาใช้จ้างเหมาบริการได้")
-        return " · ".join(t)
+    if s > 0:                    # เจ้าของ 25 ธ.ค. 2569: ต้องการ − คนครอง = จ้างเหมาเพิ่มได้ (ไม่ขึ้นกับกรอบ)
+        t = f"ต้องการ {a['need']} คน มีคนครอง {a['occupied']} คน → จ้างเหมาบุคคลเพิ่มได้ {s} คน"
+        if a["vacant"]:
+            t += f" (ตำแหน่งว่าง {a['vacant']} อัตรา ควรสรรหาบรรจุด้วย)"
+        return t
     if s < 0:
         return f"ภาระงานน้อยกว่าคนที่มี {-s} คน — ทบทวนการมอบหมายงาน"
     return "เหมาะสม"
@@ -412,7 +406,8 @@ def hire_approval_memo(store, cid) -> Report:
         a = store.position_analysis(j["position_id"])
         pos_txt = (f" ตามมาตรฐานกำหนดตำแหน่ง ตำแหน่ง{a['position']['title']} ปริมาณงานตามบัญชีแสดงการคำนวณจำนวน"
                    f"อัตรากำลัง (เอกสารแนบ) มีภาระงานเทียบได้ {a['fte']:.2f} คน มีกรอบอัตรากำลัง {a['frame']} อัตรา "
-                   f"มีคนครอง {a['occupied']} คน ว่าง {a['vacant']} อัตรา")
+                   f"มีคนครอง {a['occupied']} คน ว่าง {a['vacant']} อัตรา ต้องการผู้ปฏิบัติงานตามปริมาณงาน "
+                   f"{a['need'] or 0} คน จึงจ้างเหมาบริการบุคคลธรรมดาเพิ่มได้ {a.get('hire', 0)} คน")
     tor_by = c["tor_by"] or DOTS
     insp = c["inspector"] or DOTS
     ci = store.case_info("contract", cid)              # ข้อ 26: บุคคลภายนอกต้องมีเหตุผลความจำเป็น
