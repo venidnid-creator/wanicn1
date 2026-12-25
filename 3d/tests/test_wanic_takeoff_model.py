@@ -124,3 +124,63 @@ def test_the_review_button_checks_the_model_after_building(monkeypatch):
     assert {"ชื่อวัตถุ", "ปริมาณของวัตถุ", "ผนังก่อ"} <= items
     bad = [r for r in rows if not r[0] and r[1] != "ราคา"]
     assert not bad, bad
+
+
+def test_the_vent_is_drawn_and_billed_from_the_model(relief):
+    """ท่ออากาศ (owner 25 Dec «ทำที่ยังไม่ได้ทำ»): Ø 2" off the soil main, up against the outside wall clear of
+    its windows and doors, out of the wall under the eaves — the BOQ takes the model's length."""
+    d, groups = relief
+    vg = [g for g in RV._leaves(groups) if (g.name or "").startswith("ท่ออากาศ PVC Ø 2\"")]
+    assert len(vg) == 1
+    mm = d["model_measure"]
+    assert mm.get("vent", 0) > 2.0
+    line = _line(Q.priced(d)["lines"], "ท่ออากาศ PVC Ø 2\"")
+    assert line and "ตามท่อในโมเดล" in line[0]["basis"] and abs(line[0]["net"] - mm["vent"] * 1.05) < 0.02
+    assert not _line(Q.priced(d)["lines"], "ท่ออากาศ PVC Ø 1½")
+
+
+def test_the_vent_riser_stands_clear_of_windows_and_doors():
+    from core import wanic_mep as M
+    d = HR.furnished(G.house_data("H3"))
+    E = B.elements(d)
+    s = B.settings_of(d)
+    got = []
+    real = M.drain_routes
+
+    def spy(*a, **k):
+        r = real(*a, **k)
+        got.extend(k.get("vents") or (a[6] if len(a) > 6 else []))
+        return r
+    M.drain_routes = spy
+    try:
+        M.members(d)
+    finally:
+        M.drain_routes = real
+    risers = [(a[0], a[1]) for a, b in got if abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6
+              and abs(a[2] - b[2]) > 0.5]
+    assert len(risers) >= 2
+    for x, y in risers:
+        for wl in E["walls"]:
+            (x0, y0), (x1, y1) = wl["p0"], wl["p1"]
+            ux, uy = (x1 - x0) / wl["L"], (y1 - y0) / wl["L"]
+            t = (x - x0) * ux + (y - y0) * uy
+            if not wl["exterior"] or abs(-(x - x0) * uy + (y - y0) * ux) > 0.5 or not -0.1 <= t <= wl["L"] + 0.1:
+                continue
+            for op in wl["openings"]:
+                ow = B.opening_size(op, s)[0]
+                to = (float(op["x"]) - x0) * ux + (float(op["y"]) - y0) * uy
+                assert abs(t - to) >= ow / 2 + 0.05, (x, y, op)
+
+
+def test_the_screen_pit_is_drawn_and_billed_once(relief):
+    """บ่อพักตะแกรง SP (the SN sheets' screen pit): in the model on the treated-water line, once in the bill; the
+    last manhole before the public drain is its own pit, once each."""
+    d, groups = relief
+    lines = Q.priced(d)["lines"]
+    leaves = list(RV._leaves(groups))
+    assert len(_line(lines, "บ่อพักตะแกรง")) == 1 and _line(lines, "บ่อพักตะแกรง")[0]["net"] == 1
+    assert sum(1 for g in leaves if (g.name or "").startswith("บ่อพักตะแกรง SP")) == 1
+    assert len(_line(lines, "บ่อพักสุดท้าย")) == 1
+    assert sum(1 for g in leaves if (g.name or "").startswith("บ่อพักสุดท้าย")) == 1
+    tank_vent = _line(lines, "ท่ออากาศถังบำบัด")
+    assert tank_vent and tank_vent[0]["unit"] == "ม."

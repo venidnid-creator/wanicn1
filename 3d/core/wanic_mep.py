@@ -1146,10 +1146,62 @@ def septic_members(B, tank, box, half_c, d_off, gl, holes=(), size_txt="Ø 1.10 
                      sockets_at=[legs[0][0]] if legs else ())
     if g is not None:
         out.append((g, "pipe_drain"))
+    # บ่อพักตะแกรง SP (the SN sheets' screen pit, «แบบขยายบ่อดักไขมัน บ่อพักตะแกรง»): on the treated-water line
+    # before it joins the drain ring — the BOQ's SP, now drawn (owner 25 Dec «ทำที่ยังไม่ได้ทำ»)
+    if legs:
+        from core import wanic_sanitary as SAN
+        sp = SAN.SCREEN_PIT
+        flat = [lg for lg in legs if math.hypot(lg[1][0] - lg[0][0], lg[1][1] - lg[0][1]) > 0.05]
+        hw, hl, w_ = sp["w"] / 2, sp["l"] / 2, sp["wall"]
+        outer = hw + w_ + 0.05                      # its outer half and a little room
+        keep = [((h_[0], h_[1]), 0.40 + outer) for h_ in holes or ()]          # the ring's manholes 0.60 + walls
+        keep += [((tx, ty), TANK_R + 0.30 + outer), ((mx, my), c + 0.07 + outer)]   # the tank (neck/vent), MH-01
+        if flat:                                    # where it joins the ring (the Ø 0.30 pipe or a manhole)
+            keep.append(((flat[-1][1][0], flat[-1][1][1]), outer + 0.20))
+
+        def clear(q):
+            return all(max(abs(q[0] - k_[0]), abs(q[1] - k_[1])) >= r_ if r_ < TANK_R + 0.30
+                       else math.dist(q, k_) >= r_ for k_, r_ in keep)
+        spot = None
+        for a_, b_ in reversed(flat):               # nearest the drain first, back toward the tank
+            L_ = math.hypot(b_[0] - a_[0], b_[1] - a_[1])
+            n_ = max(int(L_ / 0.05), 1)
+            for i_ in range(n_ + 1):
+                f_ = 1.0 - i_ / n_
+                q = (a_[0] + (b_[0] - a_[0]) * f_, a_[1] + (b_[1] - a_[1]) * f_)
+                if clear(q):
+                    spot = q
+                    break
+            if spot:
+                break
+        if spot is None and flat:                   # nowhere clear: the middle of the longest run (still drawn = billed)
+            a_, b_ = max(flat, key=lambda lg: math.dist(lg[0][:2], lg[1][:2]))
+            spot = ((a_[0] + b_[0]) / 2, (a_[1] + b_[1]) / 2)
+        if spot:
+            px, py = spot
+            zb = gl - sp["depth"] - 0.10
+            g = _box(B, f"บ่อพักตะแกรง SP ค.ส.ล. ภายใน {sp['w']:.2f}×{sp['l']:.2f} ลึก {sp['depth']:.2f} ม.", "manhole",
+                     [(px - hw - w_, py - hl - w_, zb, px + hw + w_, py - hl, gl + 0.05, "concrete"),
+                      (px - hw - w_, py + hl, zb, px + hw + w_, py + hl + w_, gl + 0.05, "concrete"),
+                      (px - hw - w_, py - hl, zb, px - hw, py + hl, gl + 0.05, "concrete"),
+                      (px + hw, py - hl, zb, px + hw + w_, py + hl, gl + 0.05, "concrete"),
+                      (px - hw, py - hl, zb, px + hw, py + hl, zb + 0.10, "concrete"),
+                      (px - hw, py - hl, gl + 0.01, px + hw, py + hl, gl + 0.05, "drain")],
+                     [("ชนิด", f"บ่อพักตะแกรง ค.ส.ล. ภายใน {sp['w']:.2f}×{sp['l']:.2f} ม. ลึก {sp['depth']:.2f} ม. "
+                               f"{sp['screen']} ฝาปิด"),
+                      ("ตำแหน่ง", "บนท่อน้ำที่ผ่านการบำบัด ก่อนลงท่อระบายน้ำรอบอาคาร"), ("จำนวน", "1 บ่อ"),
+                      ("รายการ BOQ", "หมวด 11")], "IfcDistributionChamberElement")
+            if g is not None:
+                out.append((g, "manhole"))
     return out
 
 
-def drain_routes(E, fx_pts, tank, box, half_c, d_off):
+TANK_VENT_L = 2.15       # the septic tank's 2" vent: off the dome (GL − 0.35) to its rain cap (GL + 1.80)
+VENT_OFF = 0.12          # the vent stands this far along the wall from the soil main (clear of the stack)
+VENT_OUT = 0.15          # its end this far outside the wall's face, turned down under the eaves
+
+
+def drain_routes(E, fx_pts, tank, box, half_c, d_off, vents=None):
     """Soil and grey-water legs [((x, y, z), (x, y, z))…], every run
     falling 1:100.
 
@@ -1160,7 +1212,11 @@ def drain_routes(E, fx_pts, tank, box, half_c, d_off):
     into its main; upstairs the branches run in the ceiling void to a stack
     inside the outside wall that drops into the main. The two depths keep
     the systems apart, and a grey branch steps round any soil drop it
-    would meet — nothing rides over anything else."""
+    would meet — nothing rides over anything else.
+
+    ``vents`` (a list) gets the vent of every bathroom with a WC (owner 25 Dec, the BOQ's vent drawn): a
+    Ø 1½" pipe off the soil main inside the outside wall, up the wall to just under the ring beam, out
+    through the wall and turned down under the eaves (a down-turned elbow with a mesh)."""
     from core import wanic_building as B
     H = E["H"]
     X0, Y0, X1, Y1 = box
@@ -1285,6 +1341,38 @@ def drain_routes(E, fx_pts, tank, box, half_c, d_off):
                         legs += r_
                 if system == "soil":
                     drops.append(st)
+            if system == "soil" and vents is not None:
+                c_v = max(c_in, c0)
+                # along the wall clear of every window and door on it (any storey) and of the columns and
+                # the walls that meet it — the riser stands in the room against the wall (owner 25 Dec)
+                line_c = face_c - half_c
+                blocks = []
+                for wl in E["walls"]:
+                    (pa, pc), (qa, qc) = ac(nrm, *wl["p0"]), ac(nrm, *wl["p1"])
+                    if abs(pc - line_c) < 0.05 and abs(qc - line_c) < 0.05:          # on this side's line
+                        blocks += [(pa, half_c + 0.12), (qa, half_c + 0.12)]
+                        for op in wl["openings"]:
+                            ow = B.opening_size(op, E["settings"])[0]
+                            blocks.append((ac(nrm, float(op["x"]), float(op["y"]))[0], ow / 2 + 0.10))
+                    elif min(pc, qc) - 0.05 <= c_v <= max(pc, qc) + 0.05 and abs(pa - qa) < 0.05:
+                        blocks.append((pa, 0.12))                                    # a wall meeting it
+                away = -1.0 if a_g > a_m else 1.0                                    # away from the grey main
+                a_v = a_m + away * VENT_OFF
+                for k_ in range(1, 41):
+                    cand = [a_m + sg_ * k_ * VENT_OFF for sg_ in (away, -away)]
+                    cand = [c_ for c_ in cand if abs(c_ - a_g) > 0.15]
+                    ok_ = [c_ for c_ in cand if all(abs(c_ - ab) >= r_ for ab, r_ in blocks)]
+                    if ok_:
+                        a_v = ok_[0]
+                        break
+                z_m = zm(c_v)
+                rb = float(((E.get("lib") or {}).get("RB1") or {}).get("h", 0.40) or 0.40)
+                z_out = E["n"] * H - rb - 0.10                                # under the ring beam
+                p0, p1, p2 = xy(nrm, a_m, c_v), xy(nrm, a_v, c_v), xy(nrm, a_v, face_c - half_c + VENT_OUT)
+                vents += [((p0[0], p0[1], z_m), (p1[0], p1[1], z_m)),
+                          ((p1[0], p1[1], z_m), (p1[0], p1[1], z_out)),
+                          ((p1[0], p1[1], z_out), (p2[0], p2[1], z_out)),
+                          ((p2[0], p2[1], z_out), (p2[0], p2[1], z_out - 0.10))]
     return soil, grey
 
 
@@ -1768,9 +1856,10 @@ def install_members(data, E, rooms):
                                       f"{st_['size']} ม. ({st_['litres']:,} ลิตร / {st_['users']} คน)"
                                       + (f" × {st_['count']} ถัง" if st_["count"] > 1 else "")):
             out.append((g, kind))
-    soil, grey = drain_routes(E, fx_pts, tank, (X0, Y0, X1, Y1), half_c, d_off)
+    vents = []
+    soil, grey = drain_routes(E, fx_pts, tank, (X0, Y0, X1, Y1), half_c, d_off, vents)
     # the supply jogs (C) round every drain it would touch; drains keep their fall
-    others = [(soil, 100.0), (grey, 55.0)]
+    others = [(soil, 100.0), (grey, 55.0), (vents, 40.0)]
     if tank is not None:
         others.append((treated_route(tank, (X0, Y0, X1, Y1), gl, ring_holes(E, s)), 100.0))
     sup_legs, jogs = avoid_clashes(supply["legs"], 20.0, others)
@@ -1800,8 +1889,13 @@ def install_members(data, E, rooms):
              "pipe_drain",
              [("ชนิด", "ท่อน้ำทิ้ง PVC ชั้น 8.5 Ø 2\" ลาดเอียง 1:100 ข้อต่อทุกจุดเลี้ยว"),
               ("แนวท่อ", "ใต้คานคอดิน ลงบ่อพัก/ท่อระบายน้ำรอบอาคาร"),
+              ("รายการ BOQ", "หมวด 11")]),
+            (vents, 55.0, "ท่ออากาศ PVC Ø 2\" (ท่อโสโครก → ออกผนังใต้ชายคา)", "pipe_drain",
+             [("ชนิด", "ท่ออากาศ PVC ชั้น 8.5 Ø 2\" (ครึ่งหนึ่งของท่อโสโครก Ø 4\") ต่อจากท่อโสโครกด้วยสามทาง Y"),
+              ("แนวท่อ", "ขึ้นชิดผนังภายนอกด้านใน พ้นหน้าต่าง ประตู และเสา ใต้คานหลังคา ออกผนังด้านข้างอาคาร "
+                         "ปลายงอคว่ำใต้ชายคา ติดหัวกันแมลง (มาตรฐานงานสุขาภิบาล ข้อ 4.2)"),
               ("รายการ BOQ", "หมวด 11")])):
-        g = _pipes_group(B, legs, D, COL["soil" if D > 80 else "drain"], name, kind, info,
+        g = _pipes_group(B, legs, D, COL["soil" if D > 80 or legs is vents else "drain"], name, kind, info,
                          fittings=True, sockets_at=tank_ends if D > 80 else ())
         if g is not None:
             out.append((g, kind))
@@ -2291,7 +2385,7 @@ def bill(data, E, add, labour) -> None:
             lab=lab("3.12", "Dia 1/2"), basis="1 ชุดต่ออาคาร", ref=f"{W480} 3.12")
     drains = sum(1 for t in types if t in GREY_TYPES and t != "FD") + k_open
     def measured(kind, n_pts, auto_q, auto_basis):
-        key = {"drain": "grey", "soil": "soil"}.get(kind)
+        key = {"drain": "grey", "soil": "soil", "vent": "vent"}.get(kind)
         if kind not in run_len and key and mm.get(key):
             return model_q(key)
         if kind not in run_len:
@@ -2315,8 +2409,9 @@ def bill(data, E, add, labour) -> None:
             mat_key="ท่อ PVC 4\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 4\""),
             basis=b_, ref=f"{W480} 3.7")
         q_, b_ = measured("vent", 0, wcs * 4.0, f"{wcs} โถ × 4 ม.")
-        add(g, "ท่ออากาศ PVC Ø 1½\"", q_, "ม.",
-            mat_key="ท่อ PVC 1½\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 1 1/2"),
+        # Ø 2": not smaller than half the soil pipe (มาตรฐานงานสุขาภิบาล ข้อ 4.1, the drawings' note 11)
+        add(g, "ท่ออากาศ PVC Ø 2\" (ท่อโสโครก → ออกผนังใต้ชายคา) พร้อมข้อต่อและหัวกันแมลง", q_, "ม.",
+            mat_key="ท่อ PVC 2\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 2\""),
             basis=b_, ref=f"มยผ. 1201 · {W480} 3.7")
     if wets:
         add(g, "ตะแกรงกันกลิ่น ฟลอร์เดรน (FD) Ø 2\"", len(wets), "ชุด",
@@ -2334,7 +2429,11 @@ def bill(data, E, add, labour) -> None:
             note=unlisted)
         add(g, "บ่อพักตะแกรง ค.ส.ล. ภายใน 0.40×0.40 ลึก 0.60 ม. พร้อมตะแกรงสแตนเลสและฝา (SP)", 1, "บ่อ",
             mat_key="บ่อพักตะแกรง ค.ส.ล. 0.40×0.40 ม. พร้อมตะแกรงและฝา",
-            basis="ก่อนระบายสู่ท่อสาธารณะ 1 บ่อ", ref="มยผ. 1201", note=unlisted)
+            basis="บนท่อน้ำที่ผ่านการบำบัด ก่อนลงท่อระบายน้ำ 1 บ่อ (ตามโมเดล)", ref="มยผ. 1201", note=unlisted)
+        add(g, "ท่ออากาศถังบำบัด PVC Ø 2\" สูงจากดิน 1.80 ม. ปลายสามทางคว่ำ (หมวกกันฝน) บุตะแกรง",
+            st_["count"] * TANK_VENT_L, "ม.", mat_key="ท่อ PVC 2\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 2\""),
+            basis=f"{st_['count']} ถัง × {TANK_VENT_L:.2f} ม. (จากโดมถังถึงหมวกกันฝน ตามโมเดล)",
+            ref=f"{W480} 3.7")
         add(g, "บ่อตรวจท่อโสโครก ค.ส.ล. 0.40×0.40 ม. พร้อมฝาปิด (MH-01)", 1, "บ่อ",
             mat_key="บ่อตรวจ ค.ส.ล. 0.40×0.40 ม. พร้อมฝา", basis="ก่อนเข้าถังบำบัด 1 บ่อ",
             ref="มยผ. 1201", note=unlisted)

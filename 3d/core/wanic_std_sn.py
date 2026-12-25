@@ -1192,7 +1192,7 @@ def _bath_one(sh, E, k, rm, cx, ytop, k_mm, no):
         sh.line(pv0, pv1, "pipe", 0.35, True)
         sh.line(v(float(wc["x"]), float(wc["y"])), pv0, "pipe", 0.35, True)
         notes.append(((pv0[0] + pv1[0]) / 2 + 0.01, ) and (((pv0[0] + pv1[0]) / 2, (pv0[1] + pv1[1]) / 2),
-                                                           ['ท่ออากาศ Ø1 1/2"V']))
+                                                           ['ท่ออากาศ Ø2"V']))
     # the cold water
     a_cw = hi - 0.10 if not ground else lo
     pcw = v(*at(-0.42, a_cw))

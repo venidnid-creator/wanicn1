@@ -232,7 +232,7 @@ def check_model_items(lines, groups) -> list:
     # the pipes the model laid (the bill takes them × 1.05)
     meas = B.model_measure(groups)
     for key, head in (("supply", "ท่อประปา PVC"), ("grey", "ท่อน้ำทิ้ง PVC"), ("soil", "ท่อโสโครก PVC"),
-                      ("treated", "ท่อน้ำที่ผ่านการบำบัด")):
+                      ("treated", "ท่อน้ำที่ผ่านการบำบัด"), ("vent", "ท่ออากาศ PVC")):
         mine = [ln for ln in lines if str(ln.get("desc", "")).startswith(head)]
         b = sum(net(ln) for ln in mine)
         est = any("ตามท่อในโมเดล" not in str(ln.get("basis", "")) for ln in mine) or not mine

@@ -8955,7 +8955,7 @@ def geo_sig(data) -> str:
 
 #: pipe groups of the model → the BOQ's pipe line they measure (by the start of the group's name)
 MEASURE_PIPES = (("ท่อประปา", "supply"), ("ท่อโสโครก", "soil"), ("ท่อน้ำทิ้ง", "grey"),
-                 ("ท่อน้ำที่ผ่านการบำบัด", "treated"))
+                 ("ท่อน้ำที่ผ่านการบำบัด", "treated"), ("ท่ออากาศ", "vent"))
 
 
 def model_measure(groups) -> dict:
