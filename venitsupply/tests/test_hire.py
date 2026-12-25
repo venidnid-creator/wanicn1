@@ -550,3 +550,45 @@ def test_job_tor_pulls_budget_and_extra_sections(tmp_path):
     html = HR.tor(s, j["id"]).before
     assert "11. การลา" in html and html.count("1.1 ข้อบัญญัติ") == 1
     assert M is not None and app is not None
+
+
+def test_tor_qualifications_section_64_and_add_line(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: ข้อ 3 ใช้คุณสมบัติตามมาตรา 64 และเพิ่มบรรทัดได้."""
+    from PySide6.QtWidgets import QApplication, QDialog
+    from venitsupply import demo, hire_reports as HR
+    from venitsupply import pages_casefile as PC
+    app = QApplication.instance() or QApplication([])
+    s = Store(str(tmp_path / "q.vsdb"))
+    demo.fill(s)
+    j = s.jobs()[0]
+    q = HR.tor_texts(s, dict(j), 2570)["qualifications"].splitlines()
+    assert len(q) == len(HR.QUAL_64) and q[0] == "3.1 มีความสามารถตามกฎหมาย" and "ผลประโยชน์ร่วมกัน" in q[6]
+    seen = {}
+
+    def fake_exec(dlg):
+        b = [x for x in dlg.findChildren(PC.QPushButton) if "เพิ่มบรรทัด" in x.text()][0]
+        b.click()
+        w = dlg.w["qualifications"][1]
+        w.insertPlainText("มีสุขภาพแข็งแรง")
+        b.click()
+        seen["t"] = w.toPlainText()
+        return QDialog.Accepted
+    orig = PC.TabbedForm.exec
+    PC.TabbedForm.exec = fake_exec
+    try:
+        PC.job_dialog(None, s, [("title", "งาน", "text")], dict(j), j["id"], fy=2570)
+    finally:
+        PC.TabbedForm.exec = orig
+    lines = seen["t"].splitlines()
+    n = len(HR.QUAL_64)
+    assert lines[n] == f"3.{n + 1} มีสุขภาพแข็งแรง" and lines[n + 1].startswith(f"3.{n + 2}")
+    assert "มาตรา 106" not in HR.tor(s, j["id"]).before and app is not None
+
+
+def test_tor_item10_cites_v727(tmp_path):
+    from venitsupply import demo, hire_reports as HR
+    s = Store(str(tmp_path / "w.vsdb"))
+    demo.fill(s)
+    j = s.jobs()[0]
+    assert "ว 727" in HR.tor_texts(s, dict(j), 2570)["tor_warranty"]
+    assert "0405.2/ว 727 ลงวันที่ 22 กันยายน 2569" in HR.tor(s, j["id"]).before.split("10.")[-1]

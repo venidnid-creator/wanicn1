@@ -978,14 +978,14 @@ HIRE_TOR_KEYS = ("tor_delivery", "tor_criteria", "tor_budget", "tor_payment", "t
 HIRE_TOR_HINTS = {
     "background": "ว่าง = ข้อบัญญัติงบประมาณ + บันทึกขออนุมัติจ้าง (ขั้นที่ 1)",
     "objective": "ว่าง = เพื่อให้งาน… ของกอง สำเร็จลุล่วงตามขอบเขตของงาน โดยมุ่งผลสำเร็จของงานเป็นสำคัญ",
-    "qualifications": "ว่าง = คุณสมบัติ 3.1–3.7 ตามมาตรา 106/109 และคุณวุฒิของงาน",
+    "qualifications": "ว่าง = คุณสมบัติ 3.1–3.9 ตามมาตรา 64 พ.ร.บ.การจัดซื้อจัดจ้างฯ 2560 และคุณวุฒิของงาน",
     "scope": "ว่าง = ลักษณะงานจากบัญชีปริมาณงาน (มาตรฐานกำหนดตำแหน่ง)",
     "tor_delivery": "ว่าง = ระยะเวลาจ้างตามสัญญา ส่งมอบงานเป็นรายเดือน ณ สถานที่ปฏิบัติงาน · วันเวลาทำงาน",
     "tor_criteria": "ว่าง = พิจารณาตัดสินโดยใช้เกณฑ์ราคา",
     "tor_budget": "ว่าง = วงเงินตามสัญญา อัตราเดือนละ … รวมภาษีอากรและค่าใช้จ่ายทั้งปวงแล้ว",
     "tor_payment": "ว่าง = จ่ายรายเดือนเมื่อส่งมอบงานและตรวจรับแล้ว ไม่เต็มเดือนคิดรายวัน (เดือนละ 30 วัน)",
     "tor_fine": "ว่าง = ไม่กำหนดค่าปรับ (ว 727 ลว. 22 ก.ย. 2569) จ่ายเฉพาะวันที่ส่งมอบงานครบถ้วน",
-    "tor_warranty": "ว่าง = ไม่มี (งานบริการ) และไม่ต้องวางหลักประกันสัญญา",
+    "tor_warranty": "ว่าง = ไม่มี และไม่ต้องวางหลักประกันสัญญา ตามหนังสือ กค (กวจ) 0405.2/ว 727 ลว. 22 ก.ย. 2569",
 }
 
 
@@ -1137,6 +1137,27 @@ def job_dialog(parent, store, main_fields, values, jid=None, fy=None):
             w = dlg.w[k][1]
             if over or not w.toPlainText().strip():
                 w.setPlainText(t[k])
+
+    def add_qual_line():
+        """ข้อ 3: เพิ่มบรรทัดคุณสมบัติ 3.N ต่อท้าย (ช่องว่างเติมรายการตามมาตรา 64 ให้ก่อน)."""
+        w = dlg.w["qualifications"][1]
+        txt = w.toPlainText().rstrip()
+        if not txt:
+            txt = HR.tor_texts(store, job_now(), fy, bcombo.currentData())["qualifications"]
+        n = max([int(x) for x in re.findall(r"^3\.(\d+)", txt, re.M)] or [0]) + 1
+        w.setPlainText(f"{txt}\n3.{n} ")
+        w.setFocus()
+        cur = w.textCursor()
+        cur.movePosition(cur.MoveOperation.End)
+        w.setTextCursor(cur)
+
+    qw = dlg.w["qualifications"][1]
+    grid = qw.parentWidget().layout()
+    r_, _, _, _ = grid.getItemPosition(grid.indexOf(qw))
+    qbtn = QPushButton(T("+ เพิ่มบรรทัด (3.x)"))
+    qbtn.clicked.connect(add_qual_line)
+    grid.addWidget(qbtn, r_, 0, Qt.AlignRight | Qt.AlignBottom)
+    qw.setFixedHeight(px(160))
 
     if "division_id" in dlg.w:
         dlg.w["division_id"][1].currentIndexChanged.connect(fill_items)
