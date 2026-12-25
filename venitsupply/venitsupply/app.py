@@ -3,6 +3,8 @@
 """หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY)."""
 from __future__ import annotations
 
+from html import escape
+
 import re
 
 import os
@@ -285,14 +287,83 @@ class HomePage(QWidget):
             it.setForeground(QColor(color if al[key] else MUTED))
             it.setData(Qt.UserRole, key)
             self.life.addItem(it)
+        ga = self.win.store.guarantee_alerts()
+        for key, label, color in (("bond_due", "หลักประกันสัญญาถึงกำหนดคืน (ข้อ 169)", "#C72B1E"),
+                                  ("warranty_soon", "ประกันความชำรุดบกพร่องจะสิ้นสุดภายใน 60 วัน", "#B45309"),
+                                  ("unknown", "ตรวจรับแล้ว ยังไม่ระบุประกัน/หลักประกัน", "#B45309")):
+            it = QListWidgetItem(f"{T(label)}: {len(ga[key]):,} {T('รายการ')}")
+            it.setForeground(QColor(color if ga[key] else MUTED))
+            it.setData(Qt.UserRole, "g:" + key)
+            it.setToolTip("\n".join(g["number"] + " " + T(g["b_text"] if key == "bond_due" else g["w_text"])
+                                     for g in ga[key][:20]))
+            self.life.addItem(it)
         self.life.addItem(T("ดับเบิลคลิกเพื่อดูรายการ"))
 
     def _open_life(self, item):
         key = item.data(Qt.UserRole)
+        if key and str(key).startswith("g:"):
+            s = self.win.store
+            self.win.preview(R.guarantee_register(s, TD.fiscal_year(TD.today())))
+            return
         if key:
             self.win.go(self.win.pages.index(self.win.assets))
             self.win.assets.show_state({"expired": "หมดอายุแล้ว", "month": "เหลือไม่เกิน 1 ปี",
                                         "year": "เหลือไม่เกิน 1 ปี"}[key])
+
+
+class GuaranteeLabel(QLabel):
+    """แถบบอกที่มาจากการจัดซื้อ: วันตรวจรับ · ประกันความชำรุดบกพร่อง · หลักประกันสัญญา (เจ้าของ 25 ธ.ค. 2569).
+
+    คลิกลิงก์ = ไปหน้าจัดซื้อจัดจ้างที่รายการนั้น."""
+
+    COLORS = {"อยู่ในระยะประกัน": "#1E7B3A", "พ้นระยะประกัน": MUTED, "ไม่มี": MUTED, "ยังไม่ระบุ": "#B26A00",
+              "รอตรวจรับ": "#B26A00", "ถือไว้": "#1E5AA8", "ถึงกำหนดคืน": "#C62828", "คืนแล้ว": MUTED}
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.RichText)
+        self.setObjectName("hint")
+        self.linkActivated.connect(self._go)
+        self.show_list([])
+
+    def _go(self, link):
+        try:
+            pid = int(link.split(":")[1])
+        except (IndexError, ValueError):
+            return
+        pp = getattr(self.win, "procs", None)
+        if pp is None:
+            return
+        self.win.go(self.win.pages.index(pp))
+        if hasattr(pp, "select_pid"):
+            pp.select_pid(pid)
+
+    def _one(self, g):
+        c = self.COLORS
+        return (f"<a href='proc:{g['pid']}'>{escape(g['number'])}</a> · "
+                + (f"<b>{T('ตรวจรับ')} {TD.thai(g['inspect_date'])}</b>" if g["inspect_date"] else
+                   f"<b style='color:#B26A00'>{T('ยังไม่ตรวจรับ')}</b>")
+                + (f" · {T('ผู้ขาย')} {escape(g['vendor'])}" if g["vendor"] else "")
+                + f"<br><span style='color:{c[g['w_state']]}'>• {escape(T(g['w_text']))}</span>"
+                + f"<br><span style='color:{c[g['b_state']]}'>• {escape(T(g['b_text']))}</span>")
+
+    def show_asset(self, aid):
+        g = self.win.store.asset_guarantee(aid) if aid is not None else None
+        if aid is None:
+            self.show_list([])
+        elif g is None:
+            self.setText(T("ที่มา: ไม่ได้มาจากการจัดซื้อในโปรแกรม (บันทึกเอง/นำเข้า) — ไม่มีข้อมูลการตรวจรับและหลักประกัน"))
+        else:
+            self.show_list([g])
+
+    def show_list(self, gs):
+        if not gs:
+            self.setText(T("เลือกรายการเพื่อดู: วันตรวจรับ · ประกันความชำรุดบกพร่อง · หลักประกันสัญญา (จากการจัดซื้อ)"))
+            return
+        self.setText("<br>".join(self._one(g) for g in gs[:4]) +
+                     (f"<br>{T('และอีก')} {len(gs) - 4} {T('ครั้ง')}" if len(gs) > 4 else ""))
 
 
 class AssetPage(QWidget):
@@ -341,6 +412,9 @@ class AssetPage(QWidget):
         self.t.setWordWrap(True)
         self.t.doubleClicked.connect(self.edit)
         lay.addWidget(self.t, 1)
+        self.src = GuaranteeLabel(win)
+        self.t.itemSelectionChanged.connect(lambda: self.src.show_asset(selected_id(self.t)))
+        lay.addWidget(self.src)
         row, _ = buttons(("เพิ่ม", self.add, True), ("แก้ไข", self.edit), ("ลบ", self.delete),
                          (None, None), ("นำเข้าผลตรวจสอบ (Excel)", self.import_xlsx),
                          ("พิจารณาซ่อม/จำหน่าย", self.consider), ("ทะเบียนคุม", self.card),
@@ -402,7 +476,8 @@ class AssetPage(QWidget):
             f"{T('แสดง')} <b>{len(rows):,}</b> {T('รายการ')} ({T('มูลค่า')} {val:,.2f} {T('บาท')}) · "
             f"<span style='background:#F8C9C4'>&nbsp;{T('หมดอายุแล้ว')} {al['expired']:,}&nbsp;</span> "
             f"<span style='background:#FDE3C8'>&nbsp;{T('ภายใน 1 เดือน')} {al['month']:,} · "
-            f"{T('ภายใน 1 ปี')} {al['year']:,}&nbsp;</span>")
+            f"{T('ภายใน 1 ปี')} {al['year']:,}&nbsp;</span>"
+            f" · <span style='color:{MUTED}'>{T('เลือกรายการเพื่อดูวันตรวจรับ · ประกันความชำรุดบกพร่อง · หลักประกันสัญญา')}</span>")
 
     def import_xlsx(self):
         path, _ = QFileDialog.getOpenFileName(self, T("นำเข้าบัญชีผลการตรวจสอบพัสดุประจำปี"), "",
@@ -542,6 +617,8 @@ class MaterialPage(QWidget):
         sp.addWidget(self.t)
         sp.addWidget(self.c)
         lay.addWidget(sp, 1)
+        self.gl = GuaranteeLabel(win)
+        lay.addWidget(self.gl)
         row, _ = buttons(("เพิ่มวัสดุ", self.add, True), ("แก้ไข", self.edit), ("ลบ", self.delete),
                          (None, None), ("รับเข้า", self.receive), ("เบิกจ่าย", self.issue),
                          ("ใบเบิก", self.slip), ("บัญชีวัสดุ", self.card))
@@ -572,18 +649,24 @@ class MaterialPage(QWidget):
         d = QDialog(self)
         d.setWindowTitle(T("การซื้อวัสดุจากการจัดซื้อจัดจ้าง"))
         v = QVBoxLayout(d)
-        t = table(["เลขที่", "วันที่ขอ", "รายการ", "ผู้ขาย", "จำนวนเงิน", "สถานะ", "ในบัญชีวัสดุ"], stretch=2)
+        t = table(["เลขที่", "วันที่ขอ", "รายการ", "ผู้ขาย", "จำนวนเงิน", "สถานะ", "วันตรวจรับ",
+                   "ประกันความชำรุดบกพร่อง", "หลักประกันสัญญา", "ในบัญชีวัสดุ"], stretch=2)
+        gs = [s.guarantee(x["p"]["id"]) for x in mp]
         fill(t, [[x["p"]["number"], TD.thai(x["p"]["date_request"]), x["p"]["title"], x["p"]["vendor"] or "",
                   float(x["p"]["contract_amount"] or x["p"]["amount"] or 0), x["p"]["status"],
+                  TD.thai(x["p"]["inspect_date"]) or T("ยังไม่ตรวจรับ"),
+                  {"ยังไม่ระบุ": T("ยังไม่ระบุ")}.get(g["w_state"], g["w_text"].replace("รับประกันความชำรุดบกพร่อง ", "")),
+                  {"ยังไม่ระบุ": T("ยังไม่ระบุ")}.get(g["b_state"], g["b_text"].replace("หลักประกันสัญญา: ", "")),
                   T(f"ลงแล้ว {x['registered']} รายการ") if x["registered"] else
-                  (T("ยังไม่ลง — กดดึงจากการจัดซื้อ") if x["done"] else T("รอตรวจรับ"))] for x in mp], right=(4,))
+                  (T("ยังไม่ลง — กดดึงจากการจัดซื้อ") if x["done"] else T("รอตรวจรับ"))]
+                 for x, g in zip(mp, gs)], right=(4,))
         for r, x in enumerate(mp):
-            t.item(r, 6).setForeground(QColor("#1E7B3A" if x["registered"] else "#B26A00"))
+            t.item(r, 9).setForeground(QColor("#1E7B3A" if x["registered"] else "#B26A00"))
         v.addWidget(t, 1)
         b = QPushButton(T("ปิด"))
         b.clicked.connect(d.accept)
         v.addWidget(b, 0, Qt.AlignRight)
-        fit_to_screen(d, px(1600), px(800))
+        fit_to_screen(d, px(2000), px(1000))
         d.exec()
 
     def refresh(self):
@@ -601,7 +684,9 @@ class MaterialPage(QWidget):
         mid = selected_id(self.t)
         if mid is None:
             self.c.setRowCount(0)
+            self.gl.show_list([])
             return
+        self.gl.show_list(self.win.store.material_guarantees(mid))
         card = self.win.store.card(mid)
         fill(self.c, [[TD.thai(x["date"]), (x["party"] or "") + (f" ({x['department']})" if x["department"] else ""),
                        x["doc_no"], float(round(x["unit_price"], 2)),
@@ -722,7 +807,14 @@ class LoanPage(QWidget):
         hs.addWidget(self.kong)
         self.a = table(["เลขรหัสครุภัณฑ์", "รายการ", "ประเภท", "หน่วยงาน", "สถานะ", "การยืม"], stretch=1)
         self.a.doubleClicked.connect(lambda *_: self.lend(selected_id(self.a)))
-        hs.addWidget(self.a)
+        aw = QWidget()
+        al_ = QVBoxLayout(aw)
+        al_.setContentsMargins(0, 0, 0, 0)
+        al_.addWidget(self.a, 1)
+        self.src = GuaranteeLabel(win)
+        self.a.itemSelectionChanged.connect(lambda: self.src.show_asset(selected_id(self.a)))
+        al_.addWidget(self.src)
+        hs.addWidget(aw)
         hs.setSizes([px(330), px(1000)])
         vs.addWidget(hs)
         box = QWidget()
@@ -897,7 +989,7 @@ class InspectPage(QWidget):
         top.addStretch(1)
         lay.addLayout(top)
         self.t = table(["เลขรหัสครุภัณฑ์", "รายการ ", "สถานที่ตั้ง", "ผู้รับผิดชอบ", "สถานะ", "ผลการตรวจ",
-                        "หมายเหตุ"], stretch=1)
+                        "หมายเหตุ", "ที่มา · ตรวจรับ · ประกัน · หลักประกัน"], stretch=1)
         lay.addWidget(search_box("ค้นหา (เลขรหัส / ชื่อ / สถานที่ / ผู้รับผิดชอบ / ผลการตรวจ)…", [self.t]))
         from PySide6.QtWidgets import QAbstractItemView
         self.t.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -906,10 +998,18 @@ class InspectPage(QWidget):
         lay.addLayout(row)
 
     def refresh(self):
-        rows = self.win.store.inspection(self.fy.value())
+        s = self.win.store
+        rows = s.inspection(self.fy.value())
+        gs = [s.asset_guarantee(x["asset"]["id"]) for x in rows]
         fill(self.t, [[x["asset"]["number"], x["asset"]["name"], x["asset"]["location"], x["asset"]["custodian"],
-                       T(x["asset"]["status"]), T(x["result"]) if x["result"] else T("ยังไม่ได้ตรวจ"), x["note"]]
-                      for x in rows], ids=[x["asset"]["id"] for x in rows])
+                       T(x["asset"]["status"]), T(x["result"]) if x["result"] else T("ยังไม่ได้ตรวจ"), x["note"],
+                       s.guarantee_short(g)]
+                      for x, g in zip(rows, gs)], ids=[x["asset"]["id"] for x in rows])
+        for r, g in enumerate(gs):
+            if g and g["w_state"] == "อยู่ในระยะประกัน":
+                self.t.item(r, 7).setForeground(QColor("#1E7B3A"))
+            elif g and "ยังไม่ระบุ" in (g["w_state"], g["b_state"]):
+                self.t.item(r, 7).setForeground(QColor("#B26A00"))
         for r, x in enumerate(rows):
             if not x["result"]:
                 self.t.item(r, 5).setForeground(Qt.darkYellow)

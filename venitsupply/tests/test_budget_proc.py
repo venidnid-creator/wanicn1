@@ -335,3 +335,39 @@ def test_material_page_pulls_from_procurement():
     s.inspect_proc(pm, "2026-11-20")
     m = [m for m in s.materials() if m["name"] == "หมึกพิมพ์ HP 680"]
     assert m and m[0]["qty"] == 4 and s.material_purchases()[0]["registered"] == 1
+
+
+def test_guarantee_shown_with_received_items():
+    """ตรวจรับแล้ว: ครุภัณฑ์/วัสดุแจ้งวันตรวจรับ ประกันความชำรุดบกพร่อง และหลักประกันสัญญา (เจ้าของ 25 ธ.ค. 2569)."""
+    s = Store()
+    eq = item(s, "จัดซื้อเครื่องพิมพ์", 50000, cat="ค่าครุภัณฑ์", typ="ครุภัณฑ์คอมพิวเตอร์หรืออิเล็กทรอนิกส์",
+              grp="งบลงทุน")
+    pc = s.save_procurement(dict(kind="ซื้อ", title="ซื้อเครื่องพิมพ์", budget_item_id=eq, amount=40000,
+                                 date_request="2026-11-13"))
+    s.approve(pc)
+    s.order(pc, "ร้าน ข", 40000)
+    g = s.guarantee(pc, "2026-11-20")
+    assert g["w_state"] == "ยังไม่ระบุ" and g["b_state"] == "ยังไม่ระบุ"       # ต้องแจ้งให้ชัด
+    s.save_guarantee(pc, dict(warranty_months=12, bond_kind="หนังสือค้ำประกันของธนาคาร", bond_amount=2000,
+                              bond_no="LG-1"))
+    s.inspect_proc(pc, "2026-11-20")
+    aid = [a for a in s.assets() if a["name"] == "เครื่องพิมพ์"][0]["id"]
+    g = s.asset_guarantee(aid, "2027-01-01")
+    assert g["inspect_date"] == "2026-11-20" and g["w_state"] == "อยู่ในระยะประกัน"
+    assert str(g["end"]) == "2027-11-20" and g["b_state"] == "ถือไว้" and str(g["return_from"]) == "2027-11-21"
+    assert s.asset_guarantee(aid, "2027-11-25")["b_state"] == "ถึงกำหนดคืน"
+    assert "ตรวจรับ 20 พ.ย. 2569" in s.guarantee_short(g)
+    s.con.execute("UPDATE assets SET status='ชำรุด' WHERE id=?", (aid,))
+    assert "ระยะประกัน" in s.suggestion(s.asset(aid))
+    mat = item(s, "วัสดุสำนักงาน", 50000)
+    pm = s.save_procurement(dict(kind="ซื้อ", title="ซื้อกระดาษ", budget_item_id=mat, date_request="2026-11-13"),
+                            lines=[dict(name="กระดาษ B5", qty=5, unit="รีม", unit_price=100)])
+    s.approve(pm)
+    s.order(pm, "ร้าน", 500)
+    s.save_guarantee(pm, dict(warranty_months=0, bond_kind="ไม่มีหลักประกัน"))
+    s.inspect_proc(pm, "2026-11-21")
+    mid = [m for m in s.materials() if m["name"] == "กระดาษ B5"][0]["id"]
+    mg = s.material_guarantees(mid)
+    assert mg and mg[0]["w_state"] == "ไม่มี" and mg[0]["b_state"] == "ไม่มี"
+    from venitsupply import reports as R
+    assert "LG-1" in R.guarantee_register(s, 2570).html()

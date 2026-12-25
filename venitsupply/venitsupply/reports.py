@@ -480,6 +480,37 @@ def payment_register(store, fy) -> Report:
     return r
 
 
+def guarantee_register(store, fy) -> Report:
+    """ทะเบียนคุมหลักประกันสัญญา (ข้อ 166–169) และระยะประกันความชำรุดบกพร่อง."""
+    r = Report(store, "ทะเบียนคุมหลักประกันสัญญาและระยะเวลารับประกันความชำรุดบกพร่อง",
+               f"ปีงบประมาณ พ.ศ. {fy} · ณ วันที่ {TD.thai(TD.today())}", landscape=True)
+    r.header = ["เลขที่", "รายการ", "ผู้ขาย/ผู้รับจ้าง", "วันตรวจรับ", "ประกันความชำรุดบกพร่อง",
+                "หลักประกันสัญญา", "จำนวนเงิน", "สถานะหลักประกัน"]
+    r.align = ["left", "left", "left", "center", "left", "left", "right", "left"]
+    r.col_pct = [8, 22, 14, 9, 17, 14, 7, 9]
+    tot = 0.0
+    for p in reversed(store.procurements(fy)):
+        if p["status"] == "ยกเลิก" or not p["order_date"]:
+            continue
+        g = store.guarantee(p["id"])
+        bond = g["bond_kind"] or "ยังไม่ระบุ"
+        if g["bond_kind"] and g["bond_kind"] != "ไม่มีหลักประกัน":
+            bond += (f" {p['bond_no']}" if p["bond_no"] else "") + (f" ({p['bond_issuer']})" if p["bond_issuer"] else "")
+            tot += g["bond_amount"]
+        st = {"ถือไว้": "ถือไว้" + (f" คืนได้ตั้งแต่ {TD.thai(g['return_from'])}" if g["return_from"] else ""),
+              "ถึงกำหนดคืน": f"ถึงกำหนดคืน ภายใน {TD.thai(g['return_by'])}",
+              "คืนแล้ว": f"คืนแล้ว {TD.thai(p['bond_return_date'])}"}.get(g["b_state"], g["b_state"])
+        r.rows.append([p["number"], p["title"], p["vendor"], TD.thai(p["inspect_date"]) or "ยังไม่ตรวจรับ",
+                       g["w_text"].replace("รับประกันความชำรุดบกพร่อง ", ""), bond,
+                       g["bond_amount"] if g["bond_amount"] else "", st])
+    r.totals = ["", "รวมหลักประกันสัญญา", "", "", "", "", tot, ""]
+    r.after = ("<p>หลักประกันสัญญาตามระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ "
+               "พ.ศ. 2560 ข้อ 166–169: อัตราร้อยละห้าของราคาพัสดุ · คืนโดยเร็ว อย่างช้าไม่เกิน 15 วัน "
+               "นับถัดจากวันที่คู่สัญญาพ้นจากข้อผูกพันตามสัญญา (รวมระยะเวลารับประกันความชำรุดบกพร่อง) — "
+               "ตรวจสอบกับระเบียบและสัญญาก่อนใช้งานจริง</p>")
+    return r
+
+
 def budget_status(store, fy, level=None) -> Report:
     """รายงานสถานะงบประมาณรายจ่าย (ตามข้อบัญญัติ / หลังโอน / ผูกพัน / เบิกจ่าย / คงเหลือ)."""
     from .budget import LEVEL_NAMES, LEVELS

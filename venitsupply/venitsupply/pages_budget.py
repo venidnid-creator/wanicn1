@@ -1071,6 +1071,107 @@ class ProcDialog(QDialog):
         self.accept()
 
 
+class OptDate(QWidget):
+    """วันที่ที่เว้นว่างได้ (ติ๊กเพื่อระบุ)."""
+
+    def __init__(self, value=None, label="ระบุ"):
+        super().__init__()
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        self.on = QCheckBox(T(label))
+        self.d = ThaiDateEdit(value)
+        self.on.setChecked(bool(value))
+        self.d.setEnabled(bool(value))
+        self.on.toggled.connect(self.d.setEnabled)
+        h.addWidget(self.on)
+        h.addWidget(self.d, 1)
+
+    def iso(self):
+        return self.d.iso() if self.on.isChecked() else None
+
+
+class GuaranteeFields(QWidget):
+    """ระยะประกันความชำรุดบกพร่อง + หลักประกันสัญญา (ข้อ 166–169) — ต้องเลือกให้ชัดว่ามีหรือไม่."""
+
+    def __init__(self, store, pid, with_return=False):
+        super().__init__()
+        p = store.procurement(pid)
+        f = QFormLayout(self)
+        f.setContentsMargins(0, px(6), 0, 0)
+        cap = QLabel(T("<b>ประกันความชำรุดบกพร่อง · หลักประกันสัญญา</b> (ระบุให้ชัด — แสดงในหน้าครุภัณฑ์ วัสดุ ยืม-คืน "
+                       "และตรวจสอบประจำปี)"))
+        cap.setTextFormat(Qt.RichText)
+        cap.setWordWrap(True)
+        f.addRow(cap)
+        self.has_w = QComboBox()
+        self.has_w.addItems([T("มีการรับประกันความชำรุดบกพร่อง"), T("ไม่มีการรับประกันความชำรุดบกพร่อง")])
+        self.wm = QSpinBox()
+        self.wm.setRange(1, 240)
+        self.wm.setSuffix(T(" เดือน (นับถัดจากวันตรวจรับ)"))
+        m = p["warranty_months"]
+        if m is None:
+            m = store.default_warranty_months(pid)
+            m = 12 if m is None and p["kind"] in ("ซื้อ", "แลกเปลี่ยน") else m
+        self.has_w.setCurrentIndex(0 if m else 1)
+        self.wm.setValue(int(m or 12))
+        self.has_w.currentIndexChanged.connect(lambda i: self.wm.setEnabled(i == 0))
+        self.wm.setEnabled(self.has_w.currentIndex() == 0)
+        f.addRow(T("ประกันความชำรุดบกพร่อง"), self.has_w)
+        f.addRow(T("ระยะเวลารับประกัน"), self.wm)
+        self.kind = QComboBox()
+        for k in P.BOND_KINDS:
+            self.kind.addItem(T(k), k)
+        total = float(p["contract_amount"] or p["amount"] or 0)
+        self.kind.setCurrentIndex(max(0, self.kind.findData(p["bond_kind"] or P.BOND_NONE)))
+        self.amt = QDoubleSpinBox()
+        self.amt.setRange(0, 1e12)
+        self.amt.setGroupSeparatorShown(True)
+        self.amt.setDecimals(2)
+        self.amt.setValue(float(p["bond_amount"] or round(total * 0.05, 2)))
+        self.no, self.issuer, self.note = QLineEdit(p["bond_no"] or ""), QLineEdit(p["bond_issuer"] or ""), \
+            QLineEdit(p["bond_note"] or "")
+        self.note.setPlaceholderText(T("เช่น ไม่เรียกหลักประกัน — ส่งมอบครบภายใน 5 วันทำการ (ข้อ 168)"))
+        self.bdate = ThaiDateEdit(p["bond_date"] or p["order_date"])
+        self.until = OptDate(p["bond_until"])
+        f.addRow(T("หลักประกันสัญญา (ข้อ 166)"), self.kind)
+        f.addRow(T("จำนวนเงิน (ร้อยละ 5 ข้อ 167)"), self.amt)
+        f.addRow(T("เลขที่ / ธนาคารหรือผู้ออก"), self._pair(self.no, self.issuer))
+        f.addRow(T("วันที่รับหลักประกัน"), self.bdate)
+        f.addRow(T("หลักประกันมีผลถึง"), self.until)
+        f.addRow(T("หมายเหตุ"), self.note)
+        self.ret = None
+        if with_return:
+            self.ret = OptDate(p["bond_return_date"], "คืนแล้ว")
+            f.addRow(T("วันที่คืนหลักประกัน (ข้อ 169)"), self.ret)
+        self.kind.currentIndexChanged.connect(self._en)
+        self._en()
+
+    @staticmethod
+    def _pair(a, b):
+        w = QWidget()
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(a, 1)
+        h.addWidget(b, 2)
+        return w
+
+    def _en(self):
+        on = self.kind.currentData() != P.BOND_NONE
+        for w in (self.amt, self.no, self.issuer, self.bdate, self.until) + ((self.ret,) if self.ret else ()):
+            w.setEnabled(on)
+
+    def values(self):
+        on = self.kind.currentData() != P.BOND_NONE
+        d = dict(warranty_months=self.wm.value() if self.has_w.currentIndex() == 0 else 0,
+                 bond_kind=self.kind.currentData(), bond_amount=self.amt.value() if on else 0,
+                 bond_no=self.no.text().strip() if on else "", bond_issuer=self.issuer.text().strip() if on else "",
+                 bond_date=self.bdate.iso() if on else None, bond_until=self.until.iso() if on else None,
+                 bond_note=self.note.text().strip())
+        if self.ret is not None:
+            d["bond_return_date"] = self.ret.iso() if on else None
+        return d
+
+
 class ProcPage(QWidget):
     HEAD = ["เลขที่", "วันที่ขอ", "ประเภท", "รายการ/โครงการ", "วิธี", "วงเงิน", "ผู้ขาย/ผู้รับจ้าง",
             "ตามใบสั่ง/สัญญา", "เบิกจ่ายแล้ว", "กำหนดส่ง", "สถานะ", "กอง"]
@@ -1130,7 +1231,8 @@ class ProcPage(QWidget):
         new.setMenu(nm)
         row, btns = _buttons(("แก้ไข", self.edit), ("ลบ", self.delete), (None, None),
                              ("อนุมัติ", self.approve), ("ออกใบสั่ง/ทำสัญญา", self.order),
-                             ("ตรวจรับ", self.inspect), ("เบิกจ่ายเงิน", self.pay), ("ยกเลิก", self.cancel),
+                             ("ตรวจรับ", self.inspect), ("หลักประกัน · ประกัน…", self.guarantee),
+                             ("เบิกจ่ายเงิน", self.pay), ("ยกเลิก", self.cancel),
                              ("แฟ้มเอกสาร 1–9 (สารบัญ)…", self.casefile), ("พิมพ์เอกสาร", self.print_menu),
                              ("รายงาน สขร.1 รายเดือน", self.skr1), ("เอกสารแนบ…", self.docs))
         row.insertWidget(0, new)
@@ -1173,6 +1275,21 @@ class ProcPage(QWidget):
 
     def pid(self):
         return selected_id(self.t)
+
+    def select_pid(self, pid):
+        """เลือกรายการจัดซื้อ (เมื่อกดลิงก์จากหน้าครุภัณฑ์/วัสดุ/ยืม-คืน)."""
+        p = self.win.store.procurement(pid)
+        if p is None:
+            return
+        fy = TD.fiscal_year(TD.parse(p["date_request"]))
+        if fy and self.fy.value() != fy:
+            self.fy.setValue(fy)
+        for r in range(self.t.rowCount()):
+            it = self.t.item(r, 0)
+            if it is not None and it.data(Qt.UserRole) == pid:
+                self.t.selectRow(r)
+                self.t.scrollToItem(it)
+                return
 
     def detail(self):
         pid = self.pid()
@@ -1254,9 +1371,48 @@ class ProcPage(QWidget):
         reg = QCheckBox(T("ลงทะเบียนครุภัณฑ์/รับวัสดุเข้าคลังตามรายการที่เลือกไว้"))
         reg.setChecked(True)
         dlg.add_row(reg)
+        gw = GuaranteeFields(s, pid)              # ต้องระบุให้ชัด: ประกันความชำรุดบกพร่อง · หลักประกันสัญญา
+        dlg.add_row(gw)
         if dlg.exec():
             v = dlg.values()
+            try:
+                s.save_guarantee(pid, gw.values())
+            except Exception as exc:  # noqa: BLE001
+                return error(self, exc)
             self._do(s.inspect_proc, pid, v["date"], v["note"], v["fine"], reg.isChecked())
+
+    def guarantee(self):
+        pid = self.pid()
+        if not pid:
+            return need_selection(self)
+        s = self.win.store
+        d = QDialog(self)
+        d.setWindowTitle(T("หลักประกันสัญญา · ประกันความชำรุดบกพร่อง"))
+        v = QVBoxLayout(d)
+        info = QLabel()
+        info.setWordWrap(True)
+        v.addWidget(info)
+        gw = GuaranteeFields(s, pid, with_return=True)
+        v.addWidget(gw)
+        def show():
+            g = s.guarantee(pid)
+            info.setText(T(f"{g['insp_text']}\n{g['w_text']}\n{g['b_text']}"))
+        show()
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Save).setText(T("บันทึก"))
+        bb.button(QDialogButtonBox.Cancel).setText(T("ยกเลิก"))
+        bb.rejected.connect(d.reject)
+        def save():
+            try:
+                s.save_guarantee(pid, gw.values())
+            except Exception as exc:  # noqa: BLE001
+                return error(d, exc)
+            d.accept()
+        bb.accepted.connect(save)
+        v.addWidget(bb)
+        fit_to_screen(d, px(1100), px(800))
+        if d.exec():
+            self.win.refresh()
 
     def pay(self):
         pid = self.pid()
@@ -1345,6 +1501,8 @@ class ProcPage(QWidget):
             menu.addSeparator()
         menu.addAction(T("ทะเบียนคุมการจัดซื้อจัดจ้าง"), lambda: self.win.preview(R.proc_register(s, self.fy.value())))
         menu.addAction(T("ทะเบียนคุมการเบิกจ่ายเงิน"), lambda: self.win.preview(R.payment_register(s, self.fy.value())))
+        menu.addAction(T("ทะเบียนคุมหลักประกันสัญญา · ประกันความชำรุดบกพร่อง"),
+                       lambda: self.win.preview(R.guarantee_register(s, self.fy.value())))
         menu.exec(self.cursor().pos())
 
 

@@ -78,6 +78,25 @@ def check_inspectors(mode, members):
         raise ValueError(f"ผู้ตรวจรับพัสดุมีได้ 1 คน (ตอนนี้ {n} คน) — ถ้ามากกว่าให้เลือก «คณะกรรมการตรวจรับพัสดุ»")
 
 
+BOND_NONE = "ไม่มีหลักประกัน"
+BOND_KINDS = (BOND_NONE, "เงินสด", "เช็คหรือดราฟท์ที่ธนาคารเซ็นสั่งจ่าย", "หนังสือค้ำประกันของธนาคาร",
+              "หนังสือค้ำประกันของบรรษัท/บริษัทเงินทุน", "พันธบัตรรัฐบาลไทย")
+
+
+def _add_months(d, n):
+    y, m = divmod(d.month - 1 + int(n), 12)
+    y += d.year
+    m += 1
+    import calendar
+    return _dt.date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def _months_text(n):
+    n = int(n)
+    y, m = divmod(n, 12)
+    return " ".join(x for x in ((f"{y} ปี" if y else ""), (f"{m} เดือน" if m else "")) if x) or "0 เดือน"
+
+
 def suggest_method(amount, limit=SPECIFIC_LIMIT) -> str:
     return METHODS[0] if float(amount or 0) <= limit else METHODS[3]
 
@@ -98,9 +117,17 @@ class ProcurementMixin:
         cols = [r[1] for r in self.con.execute("PRAGMA table_info(procurements)")]
         for col, decl in (("preparer", "TEXT DEFAULT ''"), ("preparer_pos", "TEXT DEFAULT ''"),
                           ("installments", "INTEGER DEFAULT 1"), ("inspect_mode", "TEXT DEFAULT 'ผู้ตรวจรับพัสดุ'"),
-                          ("committee_members", "TEXT DEFAULT ''"), ("division_id", "INTEGER")):
+                          ("committee_members", "TEXT DEFAULT ''"), ("division_id", "INTEGER"),
+                          # หลักประกันสัญญา (ข้อ 166–169) และระยะเวลารับประกันความชำรุดบกพร่อง (เจ้าของ 25 ธ.ค. 2569)
+                          ("warranty_months", "INTEGER"), ("bond_kind", "TEXT DEFAULT ''"),
+                          ("bond_amount", "REAL DEFAULT 0"), ("bond_no", "TEXT DEFAULT ''"),
+                          ("bond_issuer", "TEXT DEFAULT ''"), ("bond_date", "TEXT"), ("bond_until", "TEXT"),
+                          ("bond_return_date", "TEXT"), ("bond_note", "TEXT DEFAULT ''")):
             if col not in cols:
                 self.con.execute(f"ALTER TABLE procurements ADD COLUMN {col} {decl}")
+        for tbl in ("assets", "moves"):             # ที่มาจากการจัดซื้อ — ใช้แสดงวันตรวจรับ/ประกันในเมนูอื่น
+            if "proc_id" not in [r[1] for r in self.con.execute(f"PRAGMA table_info({tbl})")]:
+                self.con.execute(f"ALTER TABLE {tbl} ADD COLUMN proc_id INTEGER")
         self.con.execute("""CREATE TABLE IF NOT EXISTS division_signers(
   division_id INTEGER NOT NULL, role TEXT NOT NULL, name TEXT DEFAULT '', position TEXT DEFAULT '',
   PRIMARY KEY(division_id, role))""")
@@ -447,6 +474,144 @@ class ProcurementMixin:
                                      (kind, ln["category_id"] or cid, ln["id"]))
         self.con.commit()
 
+    # ---- หลักประกันสัญญา · ประกันความชำรุดบกพร่อง (เจ้าของ 25 ธ.ค. 2569)
+    def save_guarantee(self, pid, data: dict):
+        keys = ("warranty_months", "bond_kind", "bond_amount", "bond_no", "bond_issuer", "bond_date",
+                "bond_until", "bond_return_date", "bond_note")
+        d = {k: (data[k] or None) if k in ("bond_date", "bond_until", "bond_return_date") else data[k]
+             for k in keys if k in data}
+        if d.get("bond_kind") and d["bond_kind"] not in BOND_KINDS:
+            raise ValueError("ประเภทหลักประกันไม่ถูกต้อง (ข้อ 166)")
+        if d:
+            self.con.execute(f"UPDATE procurements SET {', '.join(k + '=?' for k in d)} WHERE id=?",
+                             (*d.values(), pid))
+            self.con.commit()
+
+    def default_warranty_months(self, pid):
+        """จากเอกสาร Spec/TOR ในแฟ้ม (ข้อ 10 ระยะเวลารับประกัน) ถ้ามี — «1 ปี» / «6 เดือน»."""
+        try:
+            txt = self.case_info("proc", pid).get("tor_warranty", "")
+        except Exception:  # noqa: BLE001
+            txt = ""
+        import re as _re
+        m = _re.search(r"(\d+)\s*ปี", txt or "")
+        n = _re.search(r"(\d+)\s*เดือน", txt or "")
+        if m or n:
+            return (int(m.group(1)) * 12 if m else 0) + (int(n.group(1)) if n else 0)
+        return None
+
+    def guarantee(self, pid, on=None) -> dict:
+        """สถานะประกันความชำรุดบกพร่องและหลักประกันสัญญาของการจัดซื้อหนึ่งรายการ (ใช้แสดงทุกเมนู)."""
+        p = self.procurement(pid)
+        on = TD.parse(on) or TD.today()
+        g = dict(pid=pid, number=p["number"], vendor=p["vendor"] or "", inspect_date=p["inspect_date"],
+                 months=p["warranty_months"], end=None, left=None)
+        insp = TD.parse(p["inspect_date"])
+        # ระยะประกันความชำรุดบกพร่อง: นับถัดจากวันที่ตรวจรับ
+        if p["warranty_months"] is None:
+            g["w_state"], g["w_text"] = "ยังไม่ระบุ", "ยังไม่ระบุระยะประกันความชำรุดบกพร่อง"
+        elif not p["warranty_months"]:
+            g["w_state"], g["w_text"] = "ไม่มี", "ไม่มีการรับประกันความชำรุดบกพร่อง"
+        elif not insp:
+            g["w_state"] = "รอตรวจรับ"
+            g["w_text"] = f"รับประกันความชำรุดบกพร่อง {_months_text(p['warranty_months'])} นับถัดจากวันตรวจรับ (ยังไม่ตรวจรับ)"
+        else:
+            end = _add_months(insp, p["warranty_months"])
+            g["end"], g["left"] = end, (end - on).days
+            g["w_state"] = "อยู่ในระยะประกัน" if end >= on else "พ้นระยะประกัน"
+            g["w_text"] = (f"รับประกันความชำรุดบกพร่อง {_months_text(p['warranty_months'])} ถึง {TD.thai(end)} "
+                           + (f"(เหลือ {g['left']:,} วัน)" if end >= on else "(พ้นระยะประกันแล้ว)"))
+        # หลักประกันสัญญา
+        kind = p["bond_kind"] or ""
+        g["bond_kind"], g["bond_amount"] = kind, float(p["bond_amount"] or 0)
+        g["return_from"] = g["return_by"] = None
+        if not kind:
+            g["b_state"], g["b_text"] = "ยังไม่ระบุ", "ยังไม่ระบุว่ามีหลักประกันสัญญาหรือไม่"
+        elif kind == BOND_NONE:
+            g["b_state"], g["b_text"] = "ไม่มี", "ไม่มีหลักประกันสัญญา" + (f" ({p['bond_note']})" if p["bond_note"] else "")
+        else:
+            desc = (f"หลักประกันสัญญา: {kind} {g['bond_amount']:,.2f} บาท"
+                    + (f" เลขที่ {p['bond_no']}" if p["bond_no"] else "")
+                    + (f" ({p['bond_issuer']})" if p["bond_issuer"] else ""))
+            if p["bond_return_date"]:
+                g["b_state"] = "คืนแล้ว"
+                g["b_text"] = desc + f" — คืนแล้ว {TD.thai(p['bond_return_date'])}"
+            else:
+                # ข้อ 169: คืนเมื่อคู่สัญญาพ้นข้อผูกพัน (รวมระยะประกันความชำรุดบกพร่อง) ไม่เกิน 15 วัน
+                free = g["end"] if g["end"] else insp
+                if free:
+                    g["return_from"] = free + _dt.timedelta(days=1)
+                    g["return_by"] = free + _dt.timedelta(days=15)
+                if g["return_from"] and on >= g["return_from"]:
+                    g["b_state"] = "ถึงกำหนดคืน"
+                    g["b_text"] = desc + f" — ถึงกำหนดคืน (ภายใน {TD.thai(g['return_by'])} ข้อ 169)"
+                else:
+                    g["b_state"] = "ถือไว้"
+                    g["b_text"] = desc + (f" — ถือไว้ คืนได้ตั้งแต่ {TD.thai(g['return_from'])}"
+                                          if g["return_from"] else " — ถือไว้ (คืนหลังพ้นข้อผูกพันตามสัญญา)")
+        g["insp_text"] = (f"ได้มาจาก {p['number']} · ตรวจรับ {TD.thai(p['inspect_date'])}" if insp
+                          else f"ได้มาจาก {p['number']} · ยังไม่ตรวจรับ")
+        g["text"] = " · ".join((g["insp_text"], g["w_text"], g["b_text"]))
+        return g
+
+    @staticmethod
+    def guarantee_short(g) -> str:
+        """ข้อความสั้นสำหรับตาราง: ตรวจรับ · ประกัน · หลักประกัน."""
+        if not g:
+            return ""
+        a = f"ตรวจรับ {TD.thai(g['inspect_date'])}" if g["inspect_date"] else "ยังไม่ตรวจรับ"
+        w = {"อยู่ในระยะประกัน": f"ประกันถึง {TD.thai(g['end'])}", "พ้นระยะประกัน": f"พ้นประกัน {TD.thai(g['end'])}",
+             "ไม่มี": "ไม่มีประกัน", "ยังไม่ระบุ": "ประกัน: ยังไม่ระบุ",
+             "รอตรวจรับ": "ประกัน " + _months_text(g["months"] or 0)}[g["w_state"]]
+        b = {"ไม่มี": "ไม่มีหลักประกัน", "ยังไม่ระบุ": "หลักประกัน: ยังไม่ระบุ", "คืนแล้ว": "คืนหลักประกันแล้ว",
+             "ถึงกำหนดคืน": f"หลักประกัน {g['bond_amount']:,.0f} ถึงกำหนดคืน",
+             "ถือไว้": f"หลักประกัน {g['bond_amount']:,.0f} ถือไว้"}[g["b_state"]]
+        return f"{g['number']} · {a} · {w} · {b}"
+
+    def source_proc(self, asset_id=None, material_move=None):
+        """การจัดซื้อที่เป็นที่มาของครุภัณฑ์ (proc_id หรือเลขที่เอกสาร) — None ถ้าไม่ได้มาจากการจัดซื้อในโปรแกรม."""
+        if asset_id is not None:
+            a = self.one("SELECT proc_id, document_no FROM assets WHERE id=?", (asset_id,))
+            if a is None:
+                return None
+            if a["proc_id"]:
+                return a["proc_id"]
+            if a["document_no"]:
+                r = self.one("SELECT id FROM procurements WHERE number=? OR (order_no<>'' AND order_no=?)",
+                             (a["document_no"], a["document_no"]))
+                return r["id"] if r else None
+        return None
+
+    def asset_guarantee(self, asset_id, on=None):
+        pid = self.source_proc(asset_id)
+        return self.guarantee(pid, on) if pid else None
+
+    def material_guarantees(self, material_id, on=None) -> list[dict]:
+        out = []
+        for r in self.q("SELECT DISTINCT m.proc_id AS pid, m.note FROM moves m WHERE material_id=? AND kind='in'",
+                        (material_id,)):
+            pid = r["pid"]
+            if not pid and (r["note"] or "").startswith("ตรวจรับ "):
+                x = self.one("SELECT id FROM procurements WHERE number=?", (r["note"][8:].strip(),))
+                pid = x["id"] if x else None
+            if pid and pid not in [g["pid"] for g in out]:
+                out.append(self.guarantee(pid, on))
+        return out
+
+    def guarantee_alerts(self, on=None, days=60) -> dict:
+        """หน้าหลัก: หลักประกันถึงกำหนดคืน · ประกันจะสิ้นสุดภายใน N วัน · ตรวจรับแล้วแต่ยังไม่ระบุหลักประกัน."""
+        on = TD.parse(on) or TD.today()
+        out = dict(bond_due=[], warranty_soon=[], unknown=[])
+        for p in self.q("SELECT id FROM procurements WHERE inspect_date IS NOT NULL AND status<>'ยกเลิก'"):
+            g = self.guarantee(p["id"], on)
+            if g["b_state"] == "ถึงกำหนดคืน":
+                out["bond_due"].append(g)
+            if g["w_state"] == "อยู่ในระยะประกัน" and g["left"] is not None and g["left"] <= days:
+                out["warranty_soon"].append(g)
+            if g["b_state"] == "ยังไม่ระบุ" or g["w_state"] == "ยังไม่ระบุ":
+                out["unknown"].append(g)
+        return out
+
     def material_purchases(self, fy=None) -> list[dict]:
         """การซื้อวัสดุ (ตามงบค่าวัสดุ) พร้อมสถานะ: ลงบัญชีวัสดุแล้ว (ตรวจรับแล้ว) / รอตรวจรับ — แสดงในหน้าวัสดุ."""
         out = []
@@ -498,17 +663,19 @@ class ProcurementMixin:
                 continue
             if ln["target"] == "asset":
                 for _ in range(max(1, int(round(ln["qty"] or 1)))):
-                    self.save_asset(dict(name=ln["name"], category_id=ln["category_id"],
+                    aid = self.save_asset(dict(name=ln["name"], category_id=ln["category_id"],
                                          unit=ln["unit"] or "เครื่อง", price=ln["unit_price"],
                                          acquire_date=date, vendor=p["vendor"],
                                          document_no=p["order_no"] or p["number"],
                                          method=p["method"], budget="เงินงบประมาณ", status="ใช้งาน"))
+                    self.con.execute("UPDATE assets SET proc_id=? WHERE id=?", (pid, aid))
             else:
                 m = self.one("SELECT id FROM materials WHERE name=?", (ln["name"],))
                 mid = m["id"] if m else self.save_material(dict(name=ln["name"], unit=ln["unit"] or "ชิ้น",
                                                                 category_id=ln["category_id"]))
-                self.receive(mid, date, ln["qty"], ln["unit_price"], p["order_no"] or p["number"],
-                             p["vendor"], f"ตรวจรับ {p['number']}")
+                mv = self.receive(mid, date, ln["qty"], ln["unit_price"], p["order_no"] or p["number"],
+                                  p["vendor"], f"ตรวจรับ {p['number']}")
+                self.con.execute("UPDATE moves SET proc_id=? WHERE id=?", (pid, mv))
             self.con.execute("UPDATE procurement_lines SET registered=1 WHERE id=?", (ln["id"],))
         self.con.commit()
 
