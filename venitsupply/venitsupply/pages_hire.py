@@ -97,6 +97,18 @@ class HirePage(QWidget):
         self.div.blockSignals(False)
         self._tab_refresh()
 
+    def show_kong(self, did, refresh=True):
+        """ตั้งช่อง «กอง» ด้านบนเป็นกองที่หน่วยงานนี้สังกัด (งาน/ฝ่าย → กอง)."""
+        top = self.store.top_division(did) if did else None
+        i = self.div.findData(top["id"]) if top else -1
+        if i < 0 or i == self.div.currentIndex():
+            return
+        self.div.blockSignals(True)
+        self.div.setCurrentIndex(i)
+        self.div.blockSignals(False)
+        if refresh:
+            self._tab_refresh()
+
     def _tab_refresh(self, *_):
         self.tabs.currentWidget().refresh()
         self.search.apply()
@@ -226,7 +238,11 @@ class JobTab(QWidget):
         for j in jobs:
             v = s.job_value(j)
             n = s.one("SELECT COUNT(*) AS n FROM hire_contracts WHERE job_id=? AND status!='ยกเลิก'", (j["id"],))["n"]
-            rows.append([(j["division"] or "").replace("กองการศึกษา ศาสนา และวัฒนธรรม", "กองการศึกษาฯ")
+            top = s.top_division(j["division_id"]) if j["division_id"] else None
+            kong = (top["name"] if top else j["division"] or "")
+            if top and j["division"] and j["division"] != kong:
+                kong += "\n" + j["division"]
+            rows.append([kong.replace("กองการศึกษา ศาสนา และวัฒนธรรม", "กองการศึกษาฯ")
                          .replace("กองสาธารณสุขและสิ่งแวดล้อม", "กองสาธารณสุขฯ"), j["title"], j["line"], j["qualification"], f"{v['fte']:.2f}",
                          float(v["monthly"]), n])
         cur = self.jid()
@@ -238,6 +254,13 @@ class JobTab(QWidget):
 
     def jid(self):
         return selected_id(self.t)
+
+    def select(self, jid):
+        self.refresh()
+        for r in range(self.t.rowCount()):
+            if self.t.item(r, 0).data(Qt.UserRole) == jid:
+                self.t.selectRow(r)
+                self.t.scrollToItem(self.t.item(r, 0))
 
     def show_tasks(self):
         self._loading = True
@@ -355,7 +378,7 @@ class JobTab(QWidget):
              ("work_place", "สถานที่ปฏิบัติงาน", "text"), ("work_hours", "วันเวลาทำงาน", "text"),
              ("note", "หมายเหตุ", "multi")]
         from .pages_casefile import job_dialog          # TOR 10 หัวข้อ (ว 159) อยู่แท็บที่ 2 — เจ้าของ 22 ธ.ค. 2569
-        return job_dialog(self, s, f, values, values.get("id"))
+        return job_dialog(self, s, f, values, values.get("id"), fy=self.p.fy.value())
 
     def new(self):
         did = self.p.did() or (self.p.store.divisions()[0]["id"] if self.p.store.divisions() else None)
@@ -505,6 +528,11 @@ class ContractDialog(FormDialog):
         if not items:
             items = [(b["id"], f"{b['task']} · {b['name']}") for b in s.budget_items(fy)
                      if b["category"] == "ค่าใช้สอย" and "จ้างเหมา" in b["name"]]
+        if not values.get("budget_item_id") and values.get("job_id"):     # รายการงบที่เลือกไว้ในแท็บ TOR ของงาน
+            jb = s.case_info("job", values["job_id"]).get("budget_item_id") or ""
+            if str(jb).isdigit() and values.get("division_id") and int(jb) in [
+                    b["id"] for b in s.hire_budget_items(fy, s.top_division(values["division_id"])["id"])]:
+                values["budget_item_id"] = int(jb)
         if not values.get("budget_item_id") and values.get("division_id"):
             own = s.hire_budget_items(fy, s.top_division(values["division_id"])["id"])
             if own:

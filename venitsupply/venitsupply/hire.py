@@ -317,8 +317,9 @@ class HireMixin:
 
     def jobs(self, division_id=None):
         sql = "SELECT j.*, d.name AS division FROM hire_jobs j LEFT JOIN divisions d ON d.id=j.division_id"
-        if division_id:
-            return self.q(sql + " WHERE j.division_id=? ORDER BY j.id", (division_id,))
+        if division_id:                  # กอง = กองนั้นและฝ่าย/งานในกอง (เจ้าของ 25 ธ.ค. 2569)
+            ids = self.descendants(division_id)
+            return self.q(sql + f" WHERE j.division_id IN ({','.join('?' * len(ids))}) ORDER BY j.id", ids)
         return self.q(sql + " ORDER BY d.seq, j.id")
 
     def set_tasks(self, jid, tasks):
@@ -381,8 +382,9 @@ class HireMixin:
             sql += " AND c.start<=? AND c.end>=?"
             args += [str(e), str(s)]
         if division_id:
-            sql += " AND c.division_id=?"
-            args.append(division_id)
+            ids = self.descendants(division_id)
+            sql += f" AND c.division_id IN ({','.join('?' * len(ids))})"
+            args += ids
         return self.q(sql + " ORDER BY c.start DESC, c.id DESC", args)
 
     def contract(self, cid):

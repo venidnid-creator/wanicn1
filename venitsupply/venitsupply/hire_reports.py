@@ -3,6 +3,7 @@
 สัญญาจ้าง (แบบฉบับที่ 3 ราชกิจจานุเบกษา 21 ก.ย. 2569) และใบตรวจรับ/ขอเบิกรายเดือน."""
 from __future__ import annotations
 
+import json
 import re
 from html import escape
 
@@ -493,6 +494,74 @@ def price_report_memo(store, cid) -> Report:
 
 
 # ------------------------------------------------------------------- 2. TOR
+def _plain(html_text: str) -> str:
+    import html as _h
+    return _h.unescape(re.sub(r"<br\s*/?>", "\n", re.sub(r"<(?!br)[^>]+>", "", html_text or ""))).strip()
+
+
+def hire_period(fy, today=None):
+    """ระยะเวลาจ้างภายในปีงบประมาณ: เริ่ม 1 ต.ค. หรือวันที่ 1 ของเดือนถัดไปถ้าปีเริ่มแล้ว — สิ้นสุด 30 ก.ย."""
+    import datetime as _d
+    s, e = TD.fiscal_range(fy)
+    today = today or TD.today()
+    if today >= s:
+        nm = _d.date(today.year + (today.month == 12), today.month % 12 + 1, 1)
+        s = max(s, nm)
+    return s, e
+
+
+def tor_texts(store, job: dict, fy: int, bid=None, today=None) -> dict:
+    """ข้อความ TOR 10 หัวข้อ (ว 159) จากข้อมูลงานที่จะจ้าง + รายการงบประมาณของกองในปีงบประมาณนั้น
+    (หมวดค่าใช้สอย › ค่าจ้างเหมาบริการ) — ใช้แสดง/ดึงมาแก้ในหน้าต่าง «งานที่จะจ้าง» (เจ้าของ 25 ธ.ค. 2569)."""
+    j = dict(job)
+    org = store.setting("org_name") or ""
+    top = store.top_division(j["division_id"]) if j.get("division_id") else None
+    kong = top["name"] if top else org
+    base = store.base_rate(j.get("line") or "", j.get("qualification") or "")
+    diff = float(j.get("difficulty") or 0)
+    monthly = float(j.get("monthly") or 0) or (int(-(-base * (1 + diff / 100) // 100) * 100) if base else 0)
+    s, e = hire_period(fy, today)
+    total = store.contract_total(s, e, monthly) if monthly and s <= e else 0.0
+    title = (j.get("title") or "").strip() or DOTS
+    out = {}
+    out["background"] = "1.1 " + _plain(budget_text(store, bid, kong))
+    out["objective"] = (f"เพื่อให้งาน{title} ของ{kong} สำเร็จลุล่วงตามขอบเขตของงาน โดยมุ่งผลสำเร็จของงานเป็นสำคัญ")
+    out["qualifications"] = "\n".join([
+        "3.1 มีความสามารถตามกฎหมาย", "3.2 ไม่เป็นบุคคลล้มละลาย", "3.3 ไม่อยู่ระหว่างเลิกกิจการ",
+        "3.4 ไม่เป็นบุคคลซึ่งอยู่ระหว่างถูกระงับการยื่นข้อเสนอหรือทำสัญญากับหน่วยงานของรัฐตามมาตรา 106 วรรคสาม",
+        "3.5 ไม่เป็นบุคคลซึ่งถูกแจ้งเวียนชื่อให้เป็นผู้ทิ้งงานของหน่วยงานของรัฐตามมาตรา 109",
+        "3.6 คุณสมบัติหรือไม่มีลักษณะต้องห้ามอื่นตามที่คณะกรรมการนโยบายประกาศกำหนดในราชกิจจานุเบกษา",
+        f"3.7 เป็นบุคคลธรรมดา คุณวุฒิ {j.get('qualification') or DOTS} หรือมีความรู้ความสามารถเหมาะสมกับงานที่จ้าง"])
+    tasks = store.tasks(j["id"]) if j.get("id") else []
+    lines, side = [], None
+    for n, t in enumerate(tasks, 1):
+        if (t["side"] or "") != side:
+            side = t["side"] or ""
+            if side:
+                lines.append(side)
+        lines.append(f"4.{n} {t['task']}")
+    out["scope"] = "\n".join([f"จ้างเหมาบริการบุคคลธรรมดา {title} (ลักษณะงานตามมาตรฐานกำหนดตำแหน่ง) มีรายละเอียดดังนี้"]
+                             + (lines or ["(ลักษณะงานจากบัญชีแสดงการคำนวณปริมาณงานของงานนี้)"]))
+    place = (j.get("work_place") or "").strip() or f"{kong} {org}".strip()
+    out["tor_delivery"] = (f"ระยะเวลาจ้าง {TD.thai(s, False)} ถึง {TD.thai(e, False)} (ปีงบประมาณ พ.ศ. {fy}) "
+                           f"ส่งมอบงานเป็นรายเดือน ณ {place}" + (f" · {j['work_hours']}" if j.get("work_hours") else ""))
+    out["tor_criteria"] = f"{org} จะพิจารณาตัดสินโดยใช้เกณฑ์ราคา"
+    bud = ""
+    if bid:
+        b = store.balance(bid)
+        bud = (f" จากรายการ{store.budget_item(bid)['name']} ปีงบประมาณ พ.ศ. {fy} คงเหลือ {money(b['available'])} บาท"
+               + (" — วงเงินเกินงบประมาณคงเหลือ ต้องโอนงบประมาณเพิ่มก่อน" if total > b["available"] + 0.005 else ""))
+    out["tor_budget"] = (f"{money(total)} บาท ({baht_text(total)}) อัตราเดือนละ {money(monthly)} บาท "
+                         "รวมภาษีอากรและค่าใช้จ่ายทั้งปวงแล้ว อัตราค่าจ้างกำหนดตามหนังสือกระทรวงมหาดไทย "
+                         "ที่ มท 0808.2/ว 9636 ลงวันที่ 10 กันยายน 2567" + bud)
+    out["tor_payment"] = ("แบ่งจ่ายเป็นรายเดือนตามเดือนปฏิทิน เมื่อผู้รับจ้างส่งมอบงานและผู้ตรวจรับพัสดุตรวจรับถูกต้องครบถ้วนแล้ว "
+                          "เดือนที่ทำงานไม่เต็มเดือนคิดเป็นรายวัน โดยถือว่าหนึ่งเดือนมี 30 วัน")
+    out["tor_fine"] = ("ไม่กำหนดค่าปรับ (ยกเว้นตามหนังสือคณะกรรมการวินิจฉัยฯ ที่ กค (กวจ) 0405.2/ว 727 "
+                       "ลงวันที่ 22 กันยายน 2569) — กรณีส่งงานไม่ครบจ่ายเฉพาะวันที่ส่งมอบงานครบถ้วน")
+    out["tor_warranty"] = "ไม่มี (งานบริการ) และไม่ต้องวางหลักประกันสัญญา"
+    return out
+
+
 def tor(store, jid, months=12, contract=None) -> Report:
     j = store.job(jid)
     v = store.job_value(j)
@@ -517,20 +586,24 @@ def tor(store, jid, months=12, contract=None) -> Report:
         scope_html = "".join(parts)
     org = store.setting("org_name") or ""
     top = store.top_division(j["division_id"]) if j["division_id"] else None
-    bud = budget_text(store, c["budget_item_id"], top["name"] if top else "", c["proc_id"]) if c else DOTS
+    info0 = store.case_info("job", jid) if hasattr(store, "case_info") else {}
+    jb = int(info0["budget_item_id"]) if str(info0.get("budget_item_id") or "").isdigit() else None
+    bud = (budget_text(store, c["budget_item_id"], top["name"] if top else "", c["proc_id"]) if c
+           else budget_text(store, jb, top["name"] if top else "") if jb else DOTS)
     pre = store.setting("doc_prefix") or ""
     ref = (f"1.2 บันทึกข้อความที่ {_e(pre)}{'/' if pre else ''}{_e(c['doc1_no'] or DOTS)} เรื่อง ขออนุมัติจ้างเหมาบริการ"
            f"บุคคลธรรมดา {_e(j['title'])} ลงวันที่ {_thai_long(c['doc1_date']) if c['doc1_date'] else DOTS}"
            if c else "")
-    quals = j["qualifications"] or (
+    quals = "<br>".join(_e(x) for x in j["qualifications"].splitlines()) if (j["qualifications"] or "").strip() else (
         "3.1 มีความสามารถตามกฎหมาย<br>3.2 ไม่เป็นบุคคลล้มละลาย<br>3.3 ไม่อยู่ระหว่างเลิกกิจการ<br>"
         "3.4 ไม่เป็นบุคคลซึ่งอยู่ระหว่างถูกระงับการยื่นข้อเสนอหรือทำสัญญากับหน่วยงานของรัฐตามมาตรา 106 วรรคสาม<br>"
         "3.5 ไม่เป็นบุคคลซึ่งถูกแจ้งเวียนชื่อให้เป็นผู้ทิ้งงานของหน่วยงานของรัฐตามมาตรา 109<br>"
         "3.6 คุณสมบัติหรือไม่มีลักษณะต้องห้ามอื่นตามที่คณะกรรมการนโยบายประกาศกำหนดในราชกิจจานุเบกษา<br>"
         f"3.7 เป็นบุคคลธรรมดา คุณวุฒิ {_e(j['qualification'])} หรือมีความรู้ความสามารถเหมาะสมกับงานที่จ้าง")
     sections = [
-        ("1. ความเป็นมา", f"1.1 {bud}" + (f"<br>{ref}" if ref else "")
-         + (f"<br>{_e(j['background'])}" if j["background"] else "")),
+        ("1. ความเป็นมา", ("<br>".join(_e(x) for x in j["background"].splitlines()) + (f"<br>{ref}" if ref else ""))
+         if (j["background"] or "").lstrip().startswith(("1.1 ข้อบัญญัติ", "ข้อบัญญัติ"))   # ดึงมาแก้แล้ว ไม่ซ้ำ
+         else f"1.1 {bud}" + (f"<br>{ref}" if ref else "") + (f"<br>{_e(j['background'])}" if j["background"] else "")),
         ("2. วัตถุประสงค์", _e(j["objective"] or f"เพื่อให้งาน{j['title']} ของ{(top['name'] if top else org)} "
                                                  "สำเร็จลุล่วงตามขอบเขตของงาน โดยมุ่งผลสำเร็จของงานเป็นสำคัญ")),
         ("3. คุณสมบัติผู้ประสงค์จะเสนอราคา", quals),
@@ -555,6 +628,12 @@ def tor(store, jid, months=12, contract=None) -> Report:
         v = (info.get(k) or "").strip()
         if v:
             sections[i] = (sections[i][0], "<br>".join(_e(x) for x in v.splitlines()))
+    try:                                       # หัวข้อเพิ่ม ข้อ 11, 12 … (ปุ่ม «เพิ่มหัวข้อ»)
+        extra = json.loads(info.get("tor_extra") or "[]")
+    except ValueError:
+        extra = []
+    for n, (h, t) in enumerate([x for x in extra if x and (x[0] or x[1])], len(sections) + 1):
+        sections.append((f"{n}. {h}", "<br>".join(_e(x) for x in (t or "").splitlines())))
     r = Report(store, "ร่างรายละเอียดขอบเขตของงาน (Terms of Reference : TOR)",
                f"จ้างเหมาบริการบุคคลธรรมดา {j['title']} {top['name'] if top else ''} ด้วยวิธีเฉพาะเจาะจง")
     r.head_html = (f"<p align=center style='font-size:18pt'><b>{_e(r.title)}</b><br>{_e(r.subtitle)}<br>"

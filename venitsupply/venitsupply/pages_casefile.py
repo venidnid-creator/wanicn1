@@ -326,6 +326,13 @@ class TabbedForm(QDialog):
                 lab.setStyleSheet(f"color:{MUTED}")
                 g.addWidget(lab, 0, 0, 1, 2)
                 row = 1
+            ex_items = []
+            if extra and title_ in extra:
+                ex_items = extra[title_] if isinstance(extra[title_], list) else [extra[title_]]
+            for lab_, wdg_, *pos_ in ex_items:
+                if pos_ and pos_[0] == "top":
+                    g.addWidget(wdg_, row, 0, 1, 2)
+                    row += 1
             for key, label, kind_, *ex in fields:
                 val = values.get(key)
                 if kind_ == "odate":
@@ -345,8 +352,9 @@ class TabbedForm(QDialog):
                 g.addWidget(QLabel(T(label)), row, 0, Qt.AlignRight | Qt.AlignTop)
                 g.addWidget(w, row, 1)
                 row += 1
-            if extra and title_ in extra:
-                lab, wdg = extra[title_]
+            for lab, wdg, *pos_ in ex_items:
+                if pos_ and pos_[0] == "top":
+                    continue
                 if lab:
                     g.addWidget(QLabel(T(lab)), row, 0, Qt.AlignRight | Qt.AlignTop)
                     g.addWidget(wdg, row, 1)
@@ -981,8 +989,73 @@ HIRE_TOR_HINTS = {
 }
 
 
-def job_dialog(parent, store, main_fields, values, jid=None):
-    """หน้าต่าง «งานที่จะจ้าง» 2 แท็บ: ข้อมูลงาน / TOR 10 หัวข้อ (ว 159). คืน (ค่าของงาน, ค่า TOR ข้อ 5–10) หรือ None."""
+class ExtraSections(QWidget):
+    """หัวข้อ TOR เพิ่มเติม ข้อ 11, 12 … (เจ้าของ 25 ธ.ค. 2569: «เพิ่มปุ่มครั้งละ 1 ปุ่ม ตั้งหัวข้อได้ กรณีมีมากกว่า 10 ข้อ»)."""
+
+    def __init__(self, items, first=11):
+        super().__init__()
+        self.first = first
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(0, 0, 0, 0)
+        self.rows = []
+        self.box = QVBoxLayout()
+        self.lay.addLayout(self.box)
+        b = QPushButton(T("+ เพิ่มหัวข้อ (ข้อ 11, 12 …)"))
+        b.clicked.connect(lambda: self.add())
+        bl = QHBoxLayout()
+        bl.addWidget(b)
+        bl.addStretch(1)
+        self.lay.addLayout(bl)
+        for h, t in items or []:
+            self.add(h, t)
+
+    def add(self, head="", text=""):
+        from PySide6.QtWidgets import QLineEdit, QPlainTextEdit
+        w = QWidget()
+        g = QGridLayout(w)
+        g.setContentsMargins(0, 0, 0, 0)
+        no = QLabel()
+        hd = QLineEdit(head)
+        hd.setPlaceholderText(T("ชื่อหัวข้อ เช่น การจ่ายค่าตอบแทนกรณีลา"))
+        tx = QPlainTextEdit(text)
+        tx.setFixedHeight(px(96))
+        tx.setPlaceholderText(T("รายละเอียดของหัวข้อนี้"))
+        rm = QPushButton(T("ลบหัวข้อนี้"))
+        g.addWidget(no, 0, 0, Qt.AlignRight)
+        g.addWidget(hd, 0, 1)
+        g.addWidget(rm, 0, 2)
+        g.addWidget(tx, 1, 1, 1, 2)
+        g.setColumnStretch(1, 1)
+        rec = (w, no, hd, tx)
+        rm.clicked.connect(lambda: self.remove(rec))
+        self.rows.append(rec)
+        self.box.addWidget(w)
+        self._renumber()
+        hd.setFocus()
+        return rec
+
+    def remove(self, rec):
+        self.rows.remove(rec)
+        rec[0].setParent(None)
+        rec[0].deleteLater()
+        self._renumber()
+
+    def _renumber(self):
+        for i, (_, no, _, _) in enumerate(self.rows, self.first):
+            no.setText(f"{i}.")
+
+    def items(self):
+        return [[hd.text().strip(), tx.toPlainText().strip()] for _, _, hd, tx in self.rows
+                if hd.text().strip() or tx.toPlainText().strip()]
+
+
+def job_dialog(parent, store, main_fields, values, jid=None, fy=None):
+    """หน้าต่าง «งานที่จะจ้าง» 2 แท็บ: ข้อมูลงาน / TOR 10 หัวข้อ (ว 159) + หัวข้อเพิ่ม ข้อ 11 ….
+    แท็บ TOR ดึงข้อมูลงานและรายการงบประมาณของกองในปีงบประมาณนั้น (หมวดค่าใช้สอย › ค่าจ้างเหมาบริการ) มาแสดง/ใส่ให้.
+    คืน (ค่าของงาน, ค่า TOR ข้อ 5–10 + budget_item_id + tor_extra) หรือ None."""
+    from . import hire_reports as HR
+    from .reports import money as _m
+    fy = fy or TD.fiscal_year(TD.today())
     tor_fields = [("background", "1. ความเป็นมา", "multi"), ("objective", "2. วัตถุประสงค์", "multi"),
                   ("qualifications", "3. คุณสมบัติผู้ยื่นข้อเสนอ", "multi"),
                   ("scope", "4. ขอบเขตของงาน", "multi"),
@@ -992,15 +1065,89 @@ def job_dialog(parent, store, main_fields, values, jid=None):
                   ("tor_fine", "9. อัตราค่าปรับ", "multi"),
                   ("tor_warranty", "10. ระยะเวลารับประกันความชำรุดบกพร่อง", "multi")]
     vals = dict(values)
-    if jid:
-        vals.update(store.case_info("job", jid))
+    info = store.case_info("job", jid) if jid else {}
+    vals.update(info)
+    try:
+        extra_items = json.loads(info.get("tor_extra") or "[]")
+    except ValueError:
+        extra_items = []
+    tor_tab = f"TOR 10 หัวข้อ (ว 159) · งบประมาณ ปี {fy}"
     tabs = [("ข้อมูลงาน", "", main_fields),
-            ("TOR 10 หัวข้อ (ว 159)", "ที่มา: หนังสือ ว 159 ลว. 20 มี.ค. 2566 (ร่าง TOR อย่างน้อย 10 หัวข้อ) · ว 877 ลว. 8 ธ.ค. 2568 "
-             "(งานจ้างเหมาบริการบุคคลธรรมดา) · ว 727 ลว. 22 ก.ย. 2569 (ยกเว้นค่าปรับ/หลักประกัน) — ช่องที่ว่างไว้ใช้ข้อความ"
-             "มาตรฐานตามที่แสดงจาง ๆ ในช่อง", tor_fields)]
-    dlg = TabbedForm(parent, T("งานที่จะจ้าง"), "", tabs, vals, hints=HIRE_TOR_HINTS)
+            (tor_tab, "ที่มา: หนังสือ ว 159 ลว. 20 มี.ค. 2566 (ร่าง TOR อย่างน้อย 10 หัวข้อ) · ว 877 ลว. 8 ธ.ค. 2568 "
+             "(งานจ้างเหมาบริการบุคคลธรรมดา) · ว 727 ลว. 22 ก.ย. 2569 (ยกเว้นค่าปรับ/หลักประกัน) — ช่องที่ว่างใช้ข้อความ"
+             "ที่แสดงจาง ๆ (ดึงจากข้อมูลงานและงบประมาณจริง) · กด «ดึงข้อมูลมาใส่» เพื่อแก้ไขต่อ", tor_fields)]
+    bar = QWidget()
+    hl = QHBoxLayout(bar)
+    hl.setContentsMargins(0, 0, 0, 0)
+    hl.addWidget(QLabel(T(f"รายการงบประมาณ ปี {fy} ของกอง")))
+    bcombo = QComboBox()
+    bcombo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    bcombo.setMinimumContentsLength(30)
+    hl.addWidget(bcombo, 1)
+    pull = QPushButton(T("ดึงข้อมูลงานและงบประมาณมาใส่"))
+    pull.setObjectName("primary")
+    hl.addWidget(pull)
+    more = ExtraSections(extra_items)
+    dlg = TabbedForm(parent, T("งานที่จะจ้าง"), "", tabs, vals, hints=HIRE_TOR_HINTS,
+                     extra={tor_tab: [("", bar, "top"), ("", more)]})
+    tor_keys = [k for k, *_ in tor_fields]
+    saved_bid = int(info["budget_item_id"]) if str(info.get("budget_item_id") or "").isdigit() else None
+
+    def job_now():
+        j = dict(values)
+        j.update({k: v for k, v in dlg.form_values().items() if k not in tor_keys})
+        if jid:
+            j["id"] = jid
+        return j
+
+    def fill_items(*_):
+        did = dlg.w["division_id"][1].currentData() if "division_id" in dlg.w else values.get("division_id")
+        top = store.top_division(did) if did else None
+        cur = bcombo.currentData() or saved_bid
+        bcombo.blockSignals(True)
+        bcombo.clear()
+        items = store.hire_budget_items(fy, top["id"]) if top else []
+        for b in items:
+            bal = store.balance(b["id"])
+            bcombo.addItem(f"{b['category']} › {b['name']} · {T('คงเหลือ')} {_m(bal['available'])}", b["id"])
+            if bal["available"] <= 0 and b["id"] != cur:
+                bcombo.model().item(bcombo.count() - 1).setEnabled(False)
+        if not items:
+            bcombo.addItem(T(f"— {top['name'] if top else 'กอง'} ยังไม่มีรายการค่าจ้างเหมาบริการ ปี {fy} "
+                             "(กำหนดกองให้รายการงบประมาณก่อน)"), None)
+        i = bcombo.findData(cur)
+        bcombo.setCurrentIndex(i if i >= 0 else 0)
+        bcombo.blockSignals(False)
+        show_hints()
+
+    def show_hints(*_):
+        t = HR.tor_texts(store, job_now(), fy, bcombo.currentData())
+        for k in tor_keys:
+            w = dlg.w[k][1]
+            if hasattr(w, "setPlaceholderText"):
+                w.setPlaceholderText(T("ว่าง = ") + t[k])
+
+    def do_pull():
+        t = HR.tor_texts(store, job_now(), fy, bcombo.currentData())
+        filled = [k for k in tor_keys if dlg.w[k][1].toPlainText().strip()]
+        over = bool(filled) and QMessageBox.question(
+            dlg, T("งานที่จะจ้าง"), T(f"มีข้อความที่แก้ไว้แล้ว {len(filled)} ข้อ — แทนที่ด้วยข้อมูลที่ดึงมาด้วยหรือไม่?\n"
+                                      "(ไม่ = เติมเฉพาะข้อที่ยังว่าง)")) == QMessageBox.Yes
+        for k in tor_keys:
+            w = dlg.w[k][1]
+            if over or not w.toPlainText().strip():
+                w.setPlainText(t[k])
+
+    if "division_id" in dlg.w:
+        dlg.w["division_id"][1].currentIndexChanged.connect(fill_items)
+    bcombo.currentIndexChanged.connect(show_hints)
+    dlg.tabs.currentChanged.connect(show_hints)
+    pull.clicked.connect(do_pull)
+    fill_items()
     if not dlg.exec():
         return None
     v = dlg.form_values()
     tor = {k: v.pop(k) for k in HIRE_TOR_KEYS}
+    tor["budget_item_id"] = bcombo.currentData() or ""
+    tor["tor_extra"] = more.items()
     return v, tor

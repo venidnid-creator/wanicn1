@@ -66,6 +66,8 @@ class OrgTab(QWidget):
         self.tree.setHeaderLabels([T("ส่วนราชการ"), T("กรอบ"), T("ครอง"), T("ว่าง")])
         self.tree.setIndentation(px(14))
         self.tree.itemSelectionChanged.connect(self.show_positions)
+        self.tree.itemClicked.connect(lambda *_: self.cur() and hasattr(self.p, "show_kong")    # ผู้ใช้เลือกงาน/ฝ่าย
+                                      and self.p.show_kong(self.cur(), refresh=False))        # → ช่องกองตาม
         self.tree.itemDoubleClicked.connect(lambda *_: self.edit_div())
         ll.addWidget(self.tree, 1)
         row, _ = _buttons(("เพิ่มกอง", self.add_top, True), ("เพิ่มหน่วยงานย่อย", self.add_sub),
@@ -349,9 +351,14 @@ class OrgTab(QWidget):
             return error(self, ValueError("กรอกภาระงาน (เวลาต่อราย และปริมาณงาน) ของตำแหน่งนี้ก่อน"))
         jid = _do(self, self.p.store.job_from_position, pid)
         if jid:
-            QMessageBox.information(self, PRODUCT_TH, T("สร้างงานจ้างเหมาแล้ว — ไปที่แท็บ «งานที่จะจ้าง · ค่างาน»"))
+            j = self.p.store.job(jid)
+            top = self.p.store.top_division(j["division_id"])
+            QMessageBox.information(self, PRODUCT_TH, T(f"สร้างงานจ้างเหมาแล้ว ในกอง «{top['name']}» — "
+                                                        "ไปที่แท็บ «งานที่จะจ้าง · ค่างาน»"))
+            self.p.show_kong(j["division_id"], refresh=False)    # จ้างงานในกองไหน ไปขึ้นกองนั้น
             self.p.tabs.setCurrentWidget(self.p.jobs)
             self.p.changed()
+            self.p.jobs.select(jid)
 
 
 # ============================================================== workload

@@ -170,7 +170,7 @@ def test_hire_page_builds(tmp_path):
     h.cons.t.selectRow(0)
     assert h.cons.months.rowCount() == 12
     h.tabs.setCurrentWidget(h.jobs)
-    h.jobs.t.selectRow(next(r for r in range(h.jobs.t.rowCount()) if h.jobs.t.item(r, 0).text() == "กองคลัง"))
+    h.jobs.t.selectRow(next(r for r in range(h.jobs.t.rowCount()) if h.jobs.t.item(r, 0).text().split("\n")[0] == "กองคลัง"))
     assert "1.1" in h.jobs.result.text()
     w.go(w.pages.index(w.procs))
     w.procs.fy.setValue(2570)
@@ -451,3 +451,102 @@ def test_workload_dialog_keeps_data_and_clears(tmp_path):
     finally:
         QMessageBox.question = orig
     assert app is not None
+
+
+def test_job_from_position_goes_to_its_kong(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: จ้างงานในกองไหน ให้ไปขึ้นกองนั้น (งานพัฒนารายได้ → กองคลัง)."""
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from venitsupply import demo
+    from venitsupply import manpower as M
+    from venitsupply.db import Store
+    from venitsupply.app import MainWindow
+    app = QApplication.instance() or QApplication([])
+    p = str(tmp_path / "k.vsdb")
+    s = Store(p)
+    demo.fill(s)
+    pos = next(x for x in s.positions() if M.workload_eligible(x) and s.top_division(x["division_id"])["name"] == "กองคลัง"
+               and x["division_id"] != s.top_division(x["division_id"])["id"])
+    rows = [r for r in s.load_rows_from_standard(pos["id"]) if r.get("kind") == "leaf"][:2]
+    s.set_pos_load(pos["id"], [dict(r, minutes=600, volume=100) for r in rows])
+    kong = s.top_division(pos["division_id"])
+    jid = s.job_from_position(pos["id"])
+    assert jid in [j["id"] for j in s.jobs(kong["id"])]                 # กองรวมงาน/ฝ่ายในกอง
+    s.con.close()
+    w = MainWindow(p)
+    h = w.hire
+    h.refresh()
+    first = h.div.findData(next(d["id"] for d in w.store.divisions() if d["id"] != kong["id"]))
+    h.div.setCurrentIndex(first)                                       # เดิมเลือกสำนักปลัดไว้
+    org = h.org
+    h.tabs.setCurrentWidget(org)
+
+    def pick(tree, did):
+        for it in tree.findItems("*", __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.MatchWildcard
+                                 | __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.MatchRecursive):
+            if it.data(0, 256) == did:
+                tree.setCurrentItem(it)
+                tree.itemClicked.emit(it, 0)
+                return
+    pick(org.tree, pos["division_id"])
+    assert h.did() == kong["id"]                                       # เลือกงานในต้นไม้ → ช่องกองตาม
+    h.div.blockSignals(True)
+    h.div.setCurrentIndex(first)                                       # จำลองช่องกองยังเป็นกองอื่น
+    h.div.blockSignals(False)
+    for r in range(org.pos.rowCount()):
+        if org.pos.item(r, 0).data(256) == pos["id"]:
+            org.pos.selectRow(r)
+    orig = QMessageBox.information
+    QMessageBox.information = staticmethod(lambda *a, **k: 0)
+    try:
+        org.make_job()
+    finally:
+        QMessageBox.information = orig
+    assert h.did() == kong["id"] and h.tabs.currentWidget() is h.jobs
+    sel = h.jobs.jid()
+    assert sel and w.store.top_division(w.store.job(sel)["division_id"])["id"] == kong["id"]
+    assert app is not None
+
+
+def test_job_tor_pulls_budget_and_extra_sections(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: แท็บ TOR ดึงข้อมูลการจ้างกับงบประมาณของกองในปีนั้น · เพิ่มหัวข้อทีละข้อ (ข้อ 11 …)."""
+    from PySide6.QtWidgets import QApplication, QDialog
+    from venitsupply import demo, hire_reports as HR
+    from venitsupply import manpower as M
+    from venitsupply import pages_casefile as PC
+    app = QApplication.instance() or QApplication([])
+    s = Store(str(tmp_path / "t.vsdb"))
+    demo.fill(s)
+    fy = 2570
+    j = next(x for x in s.jobs() if x["division_id"]
+             and s.hire_budget_items(fy, s.top_division(x["division_id"])["id"]))
+    bid = s.hire_budget_items(fy, s.top_division(j["division_id"])["id"])[0]["id"]
+    t = HR.tor_texts(s, dict(j), fy, bid, today=__import__("datetime").date(2026, 9, 1))
+    assert "ประจำปีงบประมาณ พ.ศ. 2570" in t["background"] and "คงเหลือ" in t["background"]
+    assert "1 ต.ค. 2569" in t["tor_delivery"] or "ตุลาคม 2569" in t["tor_delivery"]
+    assert "บาท" in t["tor_budget"] and s.budget_item(bid)["name"] in t["tor_budget"]
+    # หน้าต่าง: ดึงข้อมูลมาใส่ + เพิ่มหัวข้อ 11
+    seen = {}
+
+    def fake_exec(dlg):
+        bar = dlg.findChildren(PC.ExtraSections)[0]
+        btn = [b for b in dlg.findChildren(PC.QPushButton) if "ดึงข้อมูล" in b.text()][0]
+        btn.click()
+        seen["bg"] = dlg.w["background"][1].toPlainText()
+        rec = bar.add("การลา", "ลาได้ตามระเบียบ")
+        seen["no"] = rec[1].text()
+        return QDialog.Accepted
+    orig = PC.TabbedForm.exec
+    PC.TabbedForm.exec = fake_exec
+    try:
+        fields = [("division_id", "กอง", "combo", [(d["id"], d["name"]) for d in s.divisions(all_levels=True)]),
+                  ("title", "งาน", "text")]
+        v, tor = PC.job_dialog(None, s, fields, dict(j), j["id"], fy=fy)
+    finally:
+        PC.TabbedForm.exec = orig
+    assert seen["bg"].startswith("1.1 ข้อบัญญัติ") and seen["no"] == "11."
+    assert tor["budget_item_id"] == bid and tor["tor_extra"] == [["การลา", "ลาได้ตามระเบียบ"]]
+    s.save_job(v, j["id"])
+    s.set_case_info("job", j["id"], tor)
+    html = HR.tor(s, j["id"]).before
+    assert "11. การลา" in html and html.count("1.1 ข้อบัญญัติ") == 1
+    assert M is not None and app is not None
