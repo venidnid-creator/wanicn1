@@ -31,13 +31,15 @@ KEY_IMAGE = "new_document/scale_figure_image"    # CUSTOM: the stored copy
 KEY_HEIGHT = "new_document/scale_figure_height"  # CUSTOM: metres
 KEY_NAME = "new_document/scale_figure_name"      # CUSTOM: the group's name
 
-DEFAULT_PICK = "wanic_rtk"      # the owner in his own clothes with an RTK rover (2 Dec «เอาเสื้อผ้าชุดเดิม เพิ่มอุปกรณ์ RTK»)
+DEFAULT_PICK = "wanic_junior"   # เวนิช จูเนียร์ (owner 25 Dec «เพิ่มรูป เวนิช จูเนียร์ เข้าไปโปรแกรม เป็นค่าเริ่มต้น»);
+#                                 before: "wanic_rtk", the owner with an RTK rover (2 Dec), still in the list
 CUSTOM = "custom"
 #: The mark in ``Group.ext`` (the slot extensions use, saved in the .igz).
 MARK = "scale_figure"
 #: The pictures of the figures the app placed before the mark existed:
 #: Sumari until 26-09, then the Engineer.
-LEGACY_IMAGES = ("sumari.png", "ingeniero.png", "wanic.png", "wanic_thai.png", "wanic_rtk.png")
+LEGACY_IMAGES = ("sumari.png", "ingeniero.png", "wanic.png", "wanic_thai.png", "wanic_rtk.png",
+                 "wanic_junior.png")
 
 MIN_HEIGHT, MAX_HEIGHT = 0.30, 3.00
 
