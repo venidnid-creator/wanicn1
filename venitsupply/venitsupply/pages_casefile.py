@@ -257,6 +257,49 @@ class SurveyTable(QWidget):
         return out
 
 
+class ItemSpecTable(QWidget):
+    """คุณลักษณะเฉพาะของแต่ละรายการพัสดุ (เอกสารแนบท้าย / บก.06.1) — รายการ จำนวน หน่วย มาจากหน้าจัดซื้อจัดจ้าง."""
+
+    HEAD = ["รายการ", "จำนวน", "หน่วย", "คุณลักษณะเฉพาะ (หลายข้อคั่นด้วย ;)"]
+
+    def __init__(self, lines, specs):
+        super().__init__()
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        self.t = QTableWidget(0, len(self.HEAD))
+        self.t.setHorizontalHeaderLabels([T(h) for h in self.HEAD])
+        hh = self.t.horizontalHeader()
+        hh.setSectionResizeMode(hh.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(3, hh.ResizeMode.Stretch)
+        number_rows(self.t)
+        self.t.setMinimumHeight(px(380))
+        self.t.setWordWrap(True)
+        for ln in lines:
+            n = self.t.rowCount()
+            self.t.insertRow(n)
+            for c, val in enumerate([ln["name"], f"{float(ln['qty'] or 0):g}", ln["unit"] or "",
+                                     specs.get(ln["name"], "").replace("\n", " ; ")]):
+                it = QTableWidgetItem(str(val))
+                if c < 3:
+                    it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+                self.t.setItem(n, c, it)
+        v.addWidget(self.t)
+        hint = QLabel(T("ใช้ในเอกสารแนบท้าย «รายการพัสดุและคุณลักษณะ» และแบบ บก.06.1 — ราคาต่อหน่วยมาจากร้านที่สืบราคา"
+                        "ได้ต่ำสุด (แท็บ 6) หรือราคาในหน้าจัดซื้อจัดจ้าง"))
+        hint.setObjectName("hint")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+
+    def specs(self) -> dict:
+        out = {}
+        for r in range(self.t.rowCount()):
+            name = self.t.item(r, 0).text()
+            txt = (self.t.item(r, 3).text() if self.t.item(r, 3) else "").strip()
+            if txt:
+                out[name] = "\n".join(x.strip() for x in txt.split(";") if x.strip())
+        return out
+
+
 class TabbedForm(QDialog):
     """ฟอร์มหลายแท็บ: tabs = [(ชื่อแท็บ, คำอธิบาย/ที่มา, [(key, label, kind, extra)])]."""
 
@@ -304,8 +347,11 @@ class TabbedForm(QDialog):
                 row += 1
             if extra and title_ in extra:
                 lab, wdg = extra[title_]
-                g.addWidget(QLabel(T(lab)), row, 0, Qt.AlignRight | Qt.AlignTop)
-                g.addWidget(wdg, row, 1)
+                if lab:
+                    g.addWidget(QLabel(T(lab)), row, 0, Qt.AlignRight | Qt.AlignTop)
+                    g.addWidget(wdg, row, 1)
+                else:                                   # ตารางเต็มความกว้างของแท็บ
+                    g.addWidget(wdg, row, 0, 1, 2)
                 row += 1
             g.setColumnStretch(1, 1)
             g.setRowStretch(row, 1)
@@ -362,13 +408,24 @@ class CaseInfoDialog(TabbedForm):
         keys = [f[0] for _, _, fs in tabs for f in fs]
         _, rows = self.case.survey()
         self.survey = SurveyTable(rows)
+        extra = {"6. สืบราคา": ("รายการที่สืบราคา", self.survey)}
+        self.specs = None
+        if kind == "proc" and len(self.case.lines) >= 2:     # เอกสารแนบท้ายรายการพัสดุ (ชุดตัวอย่าง 32 / 70 รายการ)
+            from . import casefile_extra as CX
+            self.specs = ItemSpecTable(self.case.lines, CX.item_specs(self.case))
+            name = f"รายการแนบท้าย ({len(self.case.lines)} รายการ)"
+            tabs.insert(2, (name, "คุณลักษณะเฉพาะของแต่ละรายการ สำหรับเอกสารแนบท้ายรายการพัสดุ และแบบ บก.06.1 "
+                                  "(ชุดตัวอย่าง 32 / 70 รายการ) · รายการ จำนวน หน่วย มาจากหน้าจัดซื้อจัดจ้าง", []))
+            extra[name] = ("", self.specs)
         super().__init__(parent, T("ข้อมูลเอกสาร") + " — " + sub, sub, tabs,
-                         {k: self.case.value(k) for k in keys},
-                         extra={"6. สืบราคา": ("รายการที่สืบราคา", self.survey)})
+                         {k: self.case.value(k) for k in keys}, extra=extra)
 
     def values(self) -> dict:
         out = self.form_values()
         out["survey_rows"] = json.dumps(self.survey.rows(), ensure_ascii=False)
+        if self.specs is not None:
+            sp = self.specs.specs()
+            out["item_specs"] = json.dumps(sp, ensure_ascii=False) if sp else ""
         return out
 
     def save(self):

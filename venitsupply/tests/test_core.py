@@ -216,3 +216,43 @@ def test_casefile_sample_sets_25dec(tmp_path):
     s.con.commit()
     legal = " ".join(CF.legal_for(s, CF.ProcCase(s, pid))[0])
     assert "ว 347" in legal and "ว 630" in legal and "สำนักงบประมาณ" in legal
+
+
+def test_item_list_attachments_32_items(tmp_path):
+    """ชุดตัวอย่างที่ 3–4 (32 / 70 รายการ): เอกสารแนบท้ายรายการพัสดุ + แบบ บก.06.1 รายรายการ."""
+    import json
+    from venitsupply import casefile as CF, casefile_extra as CX, demo
+    s = Store(str(tmp_path / "i.vsdb"))
+    demo.fill(s)
+    pid = s.q("SELECT id FROM procurements")[0]["id"]
+    s.con.execute("UPDATE procurements SET kind='ซื้อ', title='วัสดุคอมพิวเตอร์', median_price=0 WHERE id=?", (pid,))
+    s.con.execute("DELETE FROM procurement_lines WHERE proc_id=?", (pid,))
+    for i in range(1, 33):
+        s.con.execute("INSERT INTO procurement_lines(proc_id,name,qty,unit,unit_price) VALUES(?,?,?,?,?)",
+                      (pid, f"หมึกพิมพ์รุ่น {i}", 2, "กล่อง", 100.0 + i))
+    s.con.commit()
+    s.set_case_info("proc", pid, {"item_specs": json.dumps({"หมึกพิมพ์รุ่น 1": "สีดำ\nพิมพ์ได้ 1,000 แผ่น"},
+                                                          ensure_ascii=False)})
+    keys = [x["key"] for x in CF.steps(s, "proc", pid)]
+    assert keys.index("a3") == keys.index("s3") + 1 and keys.index("a5") == keys.index("s5") + 1
+    c = CF.ProcCase(s, pid)
+    rows = CX.item_rows(c)
+    assert len(rows) == 32 and rows[0]["spec"].startswith("สีดำ") and rows[31]["price"] == 132.0
+    h = CX.items_attachment(s, pid).html()
+    assert "หมึกพิมพ์รุ่น 32" in h and "- พิมพ์ได้ 1,000 แผ่น" in h and "32 รายการ" in h
+    b = CX.bk06_1(s, pid).html()
+    total = sum(2 * (100.0 + i) for i in range(1, 33))
+    assert "แบบ บก.06.1" in b and f"{total:,.2f}" in b
+    assert "ตามเอกสารแนบท้าย" in c.value("tor_scope")
+    assert "บก.06.1 แนบท้าย" in CF.proc_bk06(s, pid).html()
+
+
+def test_item_spec_table_roundtrip(qapp=None):
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from venitsupply.pages_casefile import ItemSpecTable
+    t = ItemSpecTable([dict(name="ก", qty=2, unit="ชิ้น"), dict(name="ข", qty=1, unit="กล่อง")], {"ก": "หนึ่ง\nสอง"})
+    assert t.t.item(0, 3).text() == "หนึ่ง ; สอง"
+    t.t.item(1, 3).setText("สาม ; สี่")
+    assert t.specs() == {"ก": "หนึ่ง\nสอง", "ข": "สาม\nสี่"}
+    assert app is not None

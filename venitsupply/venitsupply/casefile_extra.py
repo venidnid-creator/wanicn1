@@ -87,7 +87,7 @@ def extra_defaults(c) -> dict:
         "insp_report_no": "", "insp_report_date": p["inspect_date"] or "",
         "insp_result": "ถูกต้องครบถ้วนตามใบสั่ง/สัญญาทุกประการ",
         "nego_date": "", "nego_result": "ยืนราคาเดิม", "nego_price": "",
-        "vendor_addr": "", "vendor_taxid": "", "prev_contract": "",
+        "vendor_addr": "", "vendor_taxid": "", "prev_contract": "", "item_specs": "",
         # งานซ่อม
         "veh_asset": "", "veh_desc": "", "veh_keeper": "", "veh_keeper_pos": "", "veh_years": "", "veh_km": "",
         "veh_issue": "ถึงกำหนดระยะเวลาตรวจเช็คและเปลี่ยนถ่ายน้ำมันเครื่อง ยางรถยนต์ และอะไหล่ที่เสื่อมสภาพตามอายุ"
@@ -564,3 +564,118 @@ RENT_V630 = ("หนังสือคณะกรรมการวินิจ
              "วันเริ่มต้นปีงบประมาณ")
 RENT_RATES = ("หนังสือกองมาตรฐานงบประมาณ 1 สำนักงบประมาณ ธันวาคม 2568 หลักเกณฑ์และอัตราค่าใช้จ่ายประกอบการพิจารณา"
               "งบประมาณรายจ่ายประจำปีที่เบิกจ่ายในลักษณะค่าใช้สอย วัสดุ และค่าสาธารณูปโภค")
+
+
+# ------------------------------------------------------------------ รายการพัสดุแนบท้าย (ชุดที่ 3–4: 32 / 70 รายการ)
+LONG_LIST = 10          # รายการเกินนี้ → TOR/Spec ข้อ 4 และ บก.06 อ้าง «ตามเอกสารแนบท้าย» แทนการพิมพ์ทุกรายการ
+
+
+def item_specs(c) -> dict:
+    """คุณลักษณะเฉพาะของแต่ละรายการ {ชื่อรายการ: ข้อความ} (กรอกในหน้าต่าง «ข้อมูลเอกสาร»)."""
+    import json
+    try:
+        d = json.loads(c.value("item_specs") or "{}")
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
+def item_rows(c) -> list[dict]:
+    """รายการพัสดุสำหรับเอกสารแนบ: ชื่อ จำนวน หน่วย ราคา/หน่วย (ราคาอ้างอิง) คุณลักษณะ.
+    ราคาอ้างอิง = ราคาของร้านที่สืบราคาได้ต่ำสุดรวม (ตรงกับราคากลาง) ถ้ามี ไม่เช่นนั้นราคาในหน้าจัดซื้อจัดจ้าง."""
+    specs = item_specs(c)
+    vendors, rows = c.survey()
+    _, tot = c.survey_totals()
+    pos = [(t, i) for i, t in enumerate(tot) if t > 0]
+    best = min(pos)[1] if pos else None
+    by_name = {}
+    if best is not None:
+        for r in rows:
+            p = float((r[3 + best] if 3 + best < len(r) else 0) or 0)
+            if p > 0:
+                by_name[str(r[0]).strip()] = p
+    out = []
+    for ln in c.lines:
+        name = ln["name"]
+        out.append(dict(name=name, qty=float(ln["qty"] or 0), unit=ln["unit"] or "",
+                        price=by_name.get(name.strip(), float(ln["unit_price"] or 0)),
+                        spec=(specs.get(name) or "").strip()))
+    if not out:
+        out.append(dict(name=c.title, qty=1.0, unit="งาน", price=c.amount, spec=""))
+    return out
+
+
+def _count(c, rows):
+    return "" if "รายการ" in c.title else f" จำนวน {len(rows)} รายการ"
+
+
+def _signers_tor(c, price=False):
+    if tor_committee(c):
+        return _sig_grid(tor_members(c))
+    if price:
+        by, pos = c.value("price_by") or c.value("tor_by"), c.value("price_by_pos") or c.value("tor_by_pos")
+        return _sig("ผู้กำหนดราคากลาง", by, pos)
+    return _sig(f"{c.maker}ฯ", c.value("tor_by"), c.value("tor_by_pos"))
+
+
+def _tbl(head, widths, rows, aligns, foot=None):
+    h = ("<table border=1 cellspacing=0 cellpadding=3 width='100%' style='border-collapse:collapse; font-size:13pt'>"
+         "<tr style='background:#E8EEF5'>" + "".join(f"<th width='{w}%'>{_e(x)}</th>" for x, w in zip(head, widths))
+         + "</tr>")
+    for r in rows:
+        h += "<tr>" + "".join(f"<td align={a} valign=top>{v}</td>" for v, a in zip(r, aligns)) + "</tr>"
+    if foot:
+        h += "<tr style='background:#F4F1E8'>" + foot + "</tr>"
+    return h + "</table>"
+
+
+def items_attachment(store, pid) -> Report:
+    """เอกสารแนบท้ายรายละเอียดคุณลักษณะเฉพาะ / ขอบเขตของงาน — รายการพัสดุทุกรายการพร้อมคุณลักษณะ."""
+    from .casefile import ProcCase
+    c = ProcCase(store, pid)
+    rows = item_rows(c)
+    what = ("รายละเอียดคุณลักษณะเฉพาะของพัสดุที่จะ" + c.verb) if c.spec else f"รายละเอียดของพัสดุที่จะ{c.verb}"
+    r = Report(store, what, "")
+    r.head_html = (f"<p align=right>เอกสารแนบท้าย{_e(c.doc_name.split(' (')[0])}</p>"
+                   f"<p align=center style='font-size:18pt'><b>{_e(what)}</b><br>{_e(c.verb)}{_e(c.title)}"
+                   f"{_count(c, rows)}<br>{_e(c.top_name)} {_e(c.org)}</p>")
+    body = []
+    for i, x in enumerate(rows, 1):
+        txt = f"<b>{_e(x['name'])}</b>" + "".join(f"<br>- {_e(s)}" for s in x["spec"].splitlines() if s.strip())
+        body.append([str(i), txt, f"{x['qty']:,g}", _e(x["unit"])])
+    r.before = (_tbl(["ลำดับ", "รายการและคุณลักษณะเฉพาะ", "จำนวน", "หน่วยนับ"], [8, 70, 11, 11], body,
+                     ["center", "left", "right", "center"])
+                + _p("หมายเหตุ: พัสดุทุกรายการต้องเป็นของใหม่ ไม่เคยใช้งานมาก่อน มีคุณภาพตามมาตรฐาน และส่งมอบตามจำนวน"
+                     "ที่กำหนด") + _signers_tor(c))
+    r.signers = []
+    r.division_id = c.did
+    return r
+
+
+def bk06_1(store, pid) -> Report:
+    """แบบ บก.06.1 — รายละเอียดการคำนวณราคากลาง (ราคาอ้างอิง) รายรายการ แนบท้ายแบบ บก.06 (ว 206)."""
+    from .casefile import ProcCase
+    c = ProcCase(store, pid)
+    rows = item_rows(c)
+    tot = sum(x["qty"] * x["price"] for x in rows)
+    r = Report(store, "รายละเอียดการคำนวณราคากลาง", "")
+    r.head_html = (f"<p align=right><b>แบบ บก.06.1</b> (เอกสารแนบท้ายแบบ บก.06)</p>"
+                   f"<p align=center style='font-size:18pt'><b>รายละเอียดการคำนวณราคากลาง (ราคาอ้างอิง)</b><br>"
+                   f"{_e(c.verb)}{_e(c.title)}{_count(c, rows)}<br>{_e(c.top_name)} {_e(c.org)}</p>")
+    body = [[str(i), _e(x["name"]), f"{x['qty']:,g}", _e(x["unit"]), money(x["price"]), money(x["qty"] * x["price"])]
+            for i, x in enumerate(rows, 1)]
+    foot = (f"<td colspan=5 align=center><b>รวมเป็นเงินทั้งสิ้น ({_e(baht_text(tot))})</b></td>"
+            f"<td align=right><b>{money(tot)}</b></td>")
+    mp = c.median()
+    note = "" if abs(mp - tot) < 0.5 else (
+        _p(f"หมายเหตุ: ราคากลางตามแบบ บก.06 เป็นเงิน {money(mp)} บาท — ตรวจสอบราคาต่อหน่วยให้ตรงกัน"))
+    vendors, _ = c.survey()
+    src = c.value("price_sources") or "\n".join(v for v in vendors if v)
+    r.before = (_tbl(["ลำดับ", "รายการ", "จำนวน", "หน่วยนับ", "ราคา/หน่วย (บาท)", "จำนวนเงิน (บาท)"],
+                     [7, 47, 9, 9, 14, 14], body, ["center", "left", "right", "center", "right", "right"], foot)
+                + note + (_p("แหล่งที่มาของราคา: " + _e(" · ".join(x.strip() for x in src.splitlines() if x.strip())))
+                          if src.strip() else "")
+                + _signers_tor(c, price=True))
+    r.signers = []
+    r.division_id = c.did
+    return r

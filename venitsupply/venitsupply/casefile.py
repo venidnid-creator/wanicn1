@@ -286,6 +286,9 @@ class ProcCase:
                          "ของวงเงินงบประมาณ (ว 124)")
         scope = [f"{self.verb}{self.title} มีรายละเอียดดังนี้"] + [
             f"4.{i} {ln['name']} จำนวน {ln['qty']:g} {ln['unit'] or ''}".rstrip() for i, ln in enumerate(self.lines, 1)]
+        if len(self.lines) > 10:                  # รายการยาว: อ้างเอกสารแนบท้าย (ชุดตัวอย่าง 32 / 70 รายการ)
+            scope = [f"{self.verb}{self.title} จำนวน {len(self.lines)} รายการ รายละเอียดคุณลักษณะเฉพาะของแต่ละรายการ"
+                     "ตามเอกสารแนบท้าย"]
         return {
             "doc1_no": "", "doc1_date": p["date_request"] or "", "doc2_no": "", "doc2_date": "",
             "doc3_no": "", "doc3_date": "",
@@ -644,7 +647,8 @@ def proc_bk06(store, pid) -> Report:
              f"3. วงเงินงบประมาณที่ได้รับจัดสรร {money(bud) if bud else DOTS} บาท" + (f" ({baht_text(bud)})" if bud else ""),
              f"4. วันที่กำหนดราคากลาง (ราคาอ้างอิง) ณ วันที่ {_thai_long(d) if d else DOTS}",
              f"&nbsp;&nbsp;&nbsp;&nbsp;เป็นเงิน {money(mp)} บาท ({baht_text(mp)})",
-             f"&nbsp;&nbsp;&nbsp;&nbsp;ราคา/หน่วย (ถ้ามี) {_e(c.value('price_unit') or '-')} บาท"] + (
+             f"&nbsp;&nbsp;&nbsp;&nbsp;ราคา/หน่วย (ถ้ามี) {_e(c.value('price_unit') or '-')} บาท"
+             + (f" (รายละเอียด {len(c.lines)} รายการ ตามแบบ บก.06.1 แนบท้าย)" if len(c.lines) >= 2 else "")] + (
              [f"&nbsp;&nbsp;&nbsp;&nbsp;({_e(c.value('price_note'))})"] if c.value("price_note") else []) + [
              "5. แหล่งที่มาของราคากลาง (ราคาอ้างอิง)"] + [
              f"&nbsp;&nbsp;&nbsp;&nbsp;{_e(x)}" for x in src.splitlines() if x.strip()] + [
@@ -780,9 +784,16 @@ def steps(store, kind, ref_id) -> list[dict]:
             lambda: proc_tor_report_memo(store, ref_id))
         add("s3", "รายละเอียดคุณลักษณะเฉพาะของพัสดุ (Spec) 10 หัวข้อ" if c.spec
             else "ร่างรายละเอียดขอบเขตของงาน (TOR) 10 หัวข้อ (ว 159)", "", lambda: proc_tor(store, ref_id))
+        many = len(c.lines) >= 2                  # รายการพัสดุหลายรายการ → เอกสารแนบท้าย (ชุดตัวอย่างที่ 3–4)
+        if many:
+            add("a3", f"เอกสารแนบท้าย — รายการพัสดุและคุณลักษณะ ({len(c.lines)} รายการ)", "",
+                lambda: CX.items_attachment(store, ref_id))
         add("s4", "บันทึกรายงานผลการกำหนดราคากลาง", ref_of(*c.doc(3)), lambda: proc_price_report_memo(store, ref_id))
         add("s5", "ตารางแสดงวงเงินงบประมาณ แบบ บก.06 (ว 206)", ref_of("", c.value("price_date") or None),
             lambda: proc_bk06(store, ref_id))
+        if many:
+            add("a5", f"แบบ บก.06.1 รายละเอียดการคำนวณราคากลางรายรายการ ({len(c.lines)} รายการ)",
+                ref_of("", c.value("price_date") or None), lambda: CX.bk06_1(store, ref_id))
         add("s6", "บันทึกสืบราคา (มาตรา 4 (4))", ref_of("", c.value("survey_date") or None),
             lambda: survey_report(store, ProcCase(store, ref_id)))
         add("s7", f"รายงานขอ{c.verb} (ระเบียบฯ ข้อ 22)", ref_of(p["number"], p["date_request"]),
