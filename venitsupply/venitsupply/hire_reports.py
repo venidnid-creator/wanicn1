@@ -317,7 +317,8 @@ def budget_text(store, bid, division_name="", exclude_proc=None) -> str:
 def memo(store, did, no, date, subject, sections, sender, route=None, closing="จึงเรียนมาเพื่อโปรดพิจารณา",
          order_text="เห็นชอบ/อนุมัติ/ลงนามแล้ว") -> Report:
     """บันทึกข้อความ: ส่วนราชการ ที่ วันที่ เรื่อง เรียน + หัวข้อ (เรื่องเดิม ข้อเท็จจริง ข้อระเบียบ ข้อพิจารณา)
-    + ผู้เสนอ + ความเห็นตามสายการบังคับบัญชาจนถึงคำสั่งนายก."""
+    + ผู้เสนอ + ความเห็นตามสายการบังคับบัญชาจนถึงคำสั่งนายก.
+    ส่วนประกอบทั้งหมดเก็บไว้ที่ ``r.memo_parts`` เพื่อให้ผู้ใช้แก้ไข/เพิ่มเติมได้ทีละส่วน (``render_memo``)."""
     st = store.settings()
     units = " ".join(u["name"] for u in store.chain(did)) if did else ""
     org = st.get("org_name") or ""
@@ -327,24 +328,47 @@ def memo(store, did, no, date, subject, sections, sender, route=None, closing="�
     to = "นายก" + org if org else "นายกองค์การบริหารส่วนตำบล"
     if head_pos.startswith("นายก"):
         to = head_pos
-    r = Report(store, "บันทึกข้อความ", subject)
+    parts = dict(dept=f"{units} {org}{phone}".strip(),
+                 no=f"{prefix}{'/' if prefix else ''}{no or '........'}",
+                 date=_thai_long(date), subject=subject, to=to,
+                 sections=[(h, [_plain(x) for x in paras]) for h, paras in sections],
+                 closing=closing, sender=list(sender), route=[list(x) for x in (route or [])], order_text=order_text)
+    return render_memo(store, parts)
+
+
+def _plain(html_text) -> str:
+    """ย่อหน้า HTML → ข้อความธรรมดา (สำหรับช่องแก้ไข)."""
+    import html as _h
+    t = re.sub(r"<br\s*/?>", "\n", str(html_text or ""))
+    return _h.unescape(re.sub(r"<[^>]+>", "", t)).strip()
+
+
+def render_memo(store, parts) -> Report:
+    """สร้างบันทึกข้อความจากส่วนประกอบ (ข้อความธรรมดา — ทุกบรรทัดของแต่ละหัวข้อเป็นหนึ่งย่อหน้า)."""
+    order_text = parts.get("order_text") or "เห็นชอบ/อนุมัติ/ลงนามแล้ว"
+    r = Report(store, "บันทึกข้อความ", parts.get("subject", ""))
+    r.memo_parts = parts
     r.head_html = (
         "<p align=center style='font-size:24pt'><b>บันทึกข้อความ</b></p>"
-        f"<p style='margin:0'><b>ส่วนราชการ</b> {_e(units)} {_e(org)}{_e(phone)}</p>"
-        f"<p style='margin:0'><b>ที่</b> {_e(prefix)}{'/' if prefix else ''}{_e(no or '........')}"
-        f"   <b>วันที่</b> {_thai_long(date)}</p>"
-        f"<p style='margin:0'><b>เรื่อง</b> {_e(subject)}</p><hr>"
-        f"<p><b>เรียน</b> {_e(to)}</p>")
+        f"<p style='margin:0'><b>ส่วนราชการ</b> {_e(parts.get('dept', ''))}</p>"
+        f"<p style='margin:0'><b>ที่</b> {_e(parts.get('no', ''))}"
+        f"   <b>วันที่</b> {_e(parts.get('date', ''))}</p>"
+        f"<p style='margin:0'><b>เรื่อง</b> {_e(parts.get('subject', ''))}</p><hr>"
+        f"<p><b>เรียน</b> {_e(parts.get('to', ''))}</p>")
     body = []
-    for head, paras in sections:
+    for head, paras in parts.get("sections") or []:
         if head:
             body.append(f"<p style='margin:0'><b>{_e(head)}</b></p>")
         for x in paras:
-            body.append(_p(x))
-    body.append(_p(closing))
-    role, name, pos = sender
+            for line in str(x).splitlines():
+                if line.strip():
+                    body.append(_p(_e(line.strip())))
+    if parts.get("closing"):
+        body.append(_p(_e(parts["closing"])))
+    role, name, pos = (list(parts.get("sender") or []) + ["", "", ""])[:3]
     body.append(f"<p align=center><br>(ลงชื่อ)........................................................{_e(role)}"
                 f"<br>( {_e(name) or DOTS} )<br>{_e(pos)}</p>")
+    route = [tuple((list(x) + ["", "", ""])[:3]) for x in parts.get("route") or []]
     for role, name, pos in (route or []):
         if role.startswith("คำสั่ง"):
             body.append(f"<p style='margin:0'><b>คำสั่ง{_e(pos)}</b><br>☐ {_e(order_text)} "

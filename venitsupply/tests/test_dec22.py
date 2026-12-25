@@ -105,3 +105,33 @@ def test_documents_follow_owner_samples(store):
     for x in CF.steps(store, "contract", cid):
         if x["key"] in ("s1", "s1a", "s2", "s3", "s4", "s5"):
             assert "9636" in CF.step_html(store, "contract", cid, x)[0], x["key"]
+
+
+def test_memo_parts_editable(store):
+    """ชื่อ ตำแหน่ง ส่วนหัว เรื่องเดิม ข้อเท็จจริง ข้อกฎหมาย ข้อพิจารณา แก้ไข/เพิ่มเติมได้ (เจ้าของ 25 ธ.ค. 2569)."""
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from venitsupply.pages_casefile import MemoEditDialog
+    pid = store.procurements(2570)[0]["id"]
+    st = CF.steps(store, "proc", pid)[0]
+    rep = st["build"]()
+    d = MemoEditDialog(None, store, "proc", pid, st, rep.memo_parts)
+    d.head["subject"].setText("ขออนุมัติจัดจ้างทดสอบแก้เรื่อง")
+    d.secs[1][2].setPlainText("ข้อเท็จจริงที่ผู้ใช้เขียนเอง\nย่อหน้าที่สองที่เพิ่ม")
+    d.secs[2][2].appendPlainText("3.99 หนังสือสั่งการที่เพิ่มเอง") if hasattr(d.secs[2][2], "appendPlainText") \
+        else d.secs[2][2].setPlainText(d.secs[2][2].toPlainText() + "\n3.99 หนังสือสั่งการที่เพิ่มเอง")
+    d._add_section("5. ข้อเสนอเพิ่มเติม", "")
+    d.secs[-1][2].setPlainText("ข้อความหัวข้อใหม่")
+    d.sig.item(0, 1).setText("นายผู้เสนอ แก้ชื่อ")
+    d.sig.item(0, 2).setText("ตำแหน่งที่แก้")
+    d._add_sig(["ความเห็นรองปลัด", "นายรอง ทดสอบ", "รองปลัด"])
+    d.save()
+    html = CF.step_html(store, "proc", pid, st)[0]
+    for t in ("ขออนุมัติจัดจ้างทดสอบแก้เรื่อง", "ข้อเท็จจริงที่ผู้ใช้เขียนเอง", "ย่อหน้าที่สองที่เพิ่ม", "3.99 หนังสือ",
+              "5. ข้อเสนอเพิ่มเติม", "ข้อความหัวข้อใหม่", "นายผู้เสนอ แก้ชื่อ", "ตำแหน่งที่แก้", "ความเห็นรองปลัด"):
+        assert t in html, t
+    ov = CF.memo_override(store, "proc", pid, "s1")
+    assert "dept" not in ov and "subject" in ov             # เก็บเฉพาะส่วนที่แก้
+    store.set_case_info("proc", pid, {"s1.memo": ""})
+    assert "ทดสอบแก้เรื่อง" not in CF.step_html(store, "proc", pid, st)[0]

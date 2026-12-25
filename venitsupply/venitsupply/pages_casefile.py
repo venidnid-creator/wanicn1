@@ -22,7 +22,7 @@ from . import casefile as CF
 from . import thaidate as TD
 from .i18n import T
 from .reports import Report
-from .widgets import MUTED, FormDialog, ThaiDateEdit, error, fit_to_screen, number_rows, pt, px
+from .widgets import MUTED, FlowRow, FormDialog, ThaiDateEdit, error, fit_to_screen, number_rows, pt, px
 
 PRODUCT_TH = "พัสดุเวนิช"
 
@@ -468,6 +468,159 @@ class DocEditor(QDialog):
         cur.setBlockFormat(bf)
 
 
+# =============================================================== แก้ไขข้อความบันทึก ทีละส่วน
+class MemoEditDialog(QDialog):
+    """แก้ไข/เพิ่มเติมบันทึกข้อความทีละส่วน (เจ้าของ 25 ธ.ค. 2569: «ชื่อ ตำแหน่ง บันทึกข้อความ เรื่องเดิม ข้อเท็จจริง
+    ข้อกฎหมาย ระเบียบ หนังสือสั่งการ ข้อพิจารณา ให้สามารถแก้ไขได้» + «เพิ่มเติมข้อมูลได้»).
+    แต่ละบรรทัดในช่องหัวข้อ = หนึ่งย่อหน้า; เพิ่มหัวข้อและผู้ลงนามได้; เก็บเฉพาะส่วนที่ต่างจากที่โปรแกรมสร้าง."""
+
+    def __init__(self, parent, store, kind, ref_id, step, defaults):
+        super().__init__(parent)
+        self.s, self.kind, self.ref, self.st, self.defaults = store, kind, ref_id, step, defaults
+        cur = dict(defaults)
+        cur.update(CF.memo_override(store, kind, ref_id, step["key"]))
+        self.setWindowTitle(T("แก้ไขข้อความบันทึก") + f" — {step['n']}. {step['label']}")
+        self.setStyleSheet(f"* {{ font-size: {pt(13):.1f}pt; }}")
+        outer = QVBoxLayout(self)
+        hint = QLabel(T("แก้ไขหรือเพิ่มข้อความได้ทุกส่วน — ในแต่ละหัวข้อ หนึ่งบรรทัดคือหนึ่งย่อหน้า (กด Enter เพื่อเพิ่มย่อหน้า "
+                        "เช่น เพิ่มข้อ 3.16 หรือ 4.5) · ส่วนที่ไม่ได้แก้ยังตามข้อมูลล่าสุดของโปรแกรม"))
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color:{MUTED}")
+        outer.addWidget(hint)
+        body = QWidget()
+        self.v = QVBoxLayout(body)
+        g = QGridLayout()
+        self.head = {}
+        for r, (k, lab) in enumerate((("dept", "ส่วนราชการ"), ("no", "ที่"), ("date", "วันที่"), ("subject", "เรื่อง"),
+                                      ("to", "เรียน"))):
+            w = FormDialog._make(self, k, "text", None, cur.get(k, ""), None)
+            self.head[k] = w
+            g.addWidget(QLabel(T(lab)), r, 0, Qt.AlignRight)
+            g.addWidget(w, r, 1)
+        g.setColumnStretch(1, 1)
+        self.v.addLayout(g)
+        self.secs = []
+        self.sec_box = QVBoxLayout()
+        self.v.addLayout(self.sec_box)
+        for head, paras in cur.get("sections") or []:
+            self._add_section(head, "\n".join(str(x) for x in paras))
+        add = QPushButton(T("+ เพิ่มหัวข้อ"))
+        add.clicked.connect(lambda: self._add_section("", ""))
+        hb = QHBoxLayout()
+        hb.addWidget(add)
+        hb.addStretch(1)
+        self.v.addLayout(hb)
+        g2 = QGridLayout()
+        self.closing = FormDialog._make(self, "closing", "text", None, cur.get("closing", ""), None)
+        g2.addWidget(QLabel(T("คำลงท้าย")), 0, 0, Qt.AlignRight)
+        g2.addWidget(self.closing, 0, 1)
+        g2.setColumnStretch(1, 1)
+        self.v.addLayout(g2)
+        cap = QLabel(T("<b>ผู้ลงนาม</b> — แถวแรกคือผู้เสนอ ถัดไปคือความเห็นตามลำดับ แถวที่บทบาทขึ้นต้นด้วย «คำสั่ง» คือผู้สั่งการ"))
+        cap.setWordWrap(True)
+        self.v.addWidget(cap)
+        self.sig = QTableWidget(0, 3)
+        self.sig.setHorizontalHeaderLabels([T("บทบาท / หัวข้อความเห็น"), T("ชื่อ"), T("ตำแหน่ง")])
+        hh = self.sig.horizontalHeader()
+        hh.setSectionResizeMode(hh.ResizeMode.Stretch)
+        number_rows(self.sig)
+        for row in [cur.get("sender") or ["", "", ""]] + list(cur.get("route") or []):
+            self._add_sig(row)
+        self.sig.setMinimumHeight(px(220))
+        self.v.addWidget(self.sig)
+        sb = QHBoxLayout()
+        for txt, fn in (("+ เพิ่มผู้ลงนาม", lambda: self._add_sig(["ความเห็น", "", ""])),
+                        ("ลบผู้ลงนามที่เลือก", self._del_sig)):
+            b = QPushButton(T(txt))
+            b.clicked.connect(fn)
+            sb.addWidget(b)
+        sb.addStretch(1)
+        self.v.addLayout(sb)
+        self.v.addStretch(1)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sc.setWidget(body)
+        outer.addWidget(sc, 1)
+        row = QHBoxLayout()
+        for txt, fn, prim in (("บันทึก", self.save, True), ("คืนค่าจากข้อมูลทั้งหมด", self.reset, False)):
+            b = QPushButton(T(txt))
+            if prim:
+                b.setObjectName("primary")
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        c = QPushButton(T("ยกเลิก"))
+        c.clicked.connect(self.reject)
+        row.addWidget(c)
+        outer.addLayout(row)
+        fit_to_screen(self, px(1100), px(860))
+
+    def _add_section(self, head, text):
+        box = QFrame()
+        box.setFrameShape(QFrame.StyledPanel)
+        g = QGridLayout(box)
+        h = FormDialog._make(self, "h", "text", None, head, None)
+        h.setPlaceholderText(T("หัวข้อ เช่น 5. ข้อเสนอเพิ่มเติม (ว่างได้)"))
+        t = FormDialog._make(self, "t", "multi", None, text, None)
+        n = max(3, min(16, sum(1 + len(x) // 85 for x in text.splitlines()) + 1))   # เห็นข้อความเกือบทั้งหัวข้อ
+        t.setFixedHeight(t.fontMetrics().lineSpacing() * n + px(16))
+        rm = QPushButton(T("ลบหัวข้อ"))
+        g.addWidget(h, 0, 0)
+        g.addWidget(rm, 0, 1)
+        g.addWidget(t, 1, 0, 1, 2)
+        g.setColumnStretch(0, 1)
+        item = (box, h, t)
+        rm.clicked.connect(lambda: self._del_section(item))
+        self.secs.append(item)
+        self.sec_box.addWidget(box)
+
+    def _del_section(self, item):
+        if item in self.secs:
+            self.secs.remove(item)
+            item[0].deleteLater()
+
+    def _add_sig(self, row):
+        row = (list(row) + ["", "", ""])[:3]
+        n = self.sig.rowCount()
+        self.sig.insertRow(n)
+        for c in range(3):
+            self.sig.setItem(n, c, QTableWidgetItem(str(row[c] or "")))
+
+    def _del_sig(self):
+        r = self.sig.currentRow()
+        if r > 0:                                   # แถวผู้เสนอต้องมีเสมอ
+            self.sig.removeRow(r)
+
+    def parts(self) -> dict:
+        p = {k: w.text().strip() for k, w in self.head.items()}
+        p["sections"] = [[h.text().strip(), [x.rstrip() for x in t.toPlainText().splitlines() if x.strip()]]
+                         for _, h, t in self.secs if h.text().strip() or t.toPlainText().strip()]
+        p["closing"] = self.closing.text().strip()
+        rows = [[(self.sig.item(r, c).text().strip() if self.sig.item(r, c) else "") for c in range(3)]
+                for r in range(self.sig.rowCount())]
+        p["sender"] = rows[0] if rows else ["", "", ""]
+        p["route"] = [x for x in rows[1:] if any(x)]
+        return p
+
+    def save(self):
+        if self.s.case_edit(self.kind, self.ref, self.st["key"]) is not None:
+            if QMessageBox.question(self, PRODUCT_TH, T("เอกสารนี้มีฉบับที่แก้ไขแบบ Word ไว้ ซึ่งจะแสดงแทนข้อความนี้ — "
+                                                        "ทิ้งฉบับแก้ไขแบบ Word เพื่อใช้ข้อความที่แก้ในหน้าต่างนี้?")) == QMessageBox.Yes:
+                self.s.clear_case_edit(self.kind, self.ref, self.st["key"])
+        d = {k: (([list(x) for x in v] if k == "route" else [[h, list(ps)] for h, ps in v] if k == "sections"
+                  else list(v) if k == "sender" else v)) for k, v in self.defaults.items()}
+        CF.save_memo_override(self.s, self.kind, self.ref, self.st["key"], self.parts(), d)
+        self.accept()
+
+    def reset(self):
+        if QMessageBox.question(self, PRODUCT_TH, T("คืนค่าบันทึกนี้ตามข้อมูลของโปรแกรมทั้งหมด?")) != QMessageBox.Yes:
+            return
+        self.s.set_case_info(self.kind, self.ref, {f"{self.st['key']}.memo": ""})
+        self.accept()
+
+
 # =============================================================== รวมเล่ม: ปก + สารบัญ + ทุกฉบับ
 def _layout(html, w, h, device=None):
     doc = QTextDocument()
@@ -562,8 +715,9 @@ class CaseFileDialog(QDialog):
         self.t.setEditTriggers(QTableWidget.NoEditTriggers)
         self.t.doubleClicked.connect(lambda *_: self.edit())
         lay.addWidget(self.t, 1)
-        row = QHBoxLayout()
+        row = FlowRow()                       # ปุ่มขึ้นบรรทัดใหม่เมื่อจอแคบ ไม่ล้นจอ
         for txt, fn, prim in (("ข้อมูลเอกสาร (ตามหนังสือสั่งการ)…", self.info, True),
+                              ("แก้ไขข้อความบันทึก…", self.memo, False),
                               ("เปิด / แก้ไขเอกสาร…", self.edit, False),
                               ("ดูก่อนพิมพ์", self.preview, False)):
             b = QPushButton(T(txt))
@@ -601,8 +755,9 @@ class CaseFileDialog(QDialog):
             self.t.setItem(r, 1, QTableWidgetItem(st["label"]))
             self.t.setItem(r, 2, QTableWidgetItem(st["ref"] or "—"))
             ed = edits.get(st["key"])
-            it = QTableWidgetItem(T("แก้ไขแล้ว ") + ed if ed else T("จากข้อมูล"))
-            if ed:
+            mo = bool(CF.memo_override(self.s, self.kind, self.ref, st["key"]))
+            it = QTableWidgetItem(T("แก้ไขแล้ว ") + ed if ed else T("แก้ไขข้อความบันทึกแล้ว") if mo else T("จากข้อมูล"))
+            if ed or mo:
                 it.setForeground(Qt.darkGreen)
             self.t.setItem(r, 3, it)
             self.t.setRowHeight(r, self.t.fontMetrics().height() + px(10))
@@ -613,6 +768,17 @@ class CaseFileDialog(QDialog):
 
     def info(self):
         if CaseInfoDialog(self, self.s, self.kind, self.ref).exec():
+            self.refresh()
+
+    def memo(self):
+        st = self.cur()
+        if not st:
+            return QMessageBox.information(self, PRODUCT_TH, T("เลือกเอกสารก่อน"))
+        rep = st["build"]()
+        if not getattr(rep, "memo_parts", None):
+            return QMessageBox.information(self, PRODUCT_TH, T("เอกสารนี้ไม่ใช่บันทึกข้อความ — ใช้ «เปิด / แก้ไขเอกสาร…» "
+                                                                "หรือ «ข้อมูลเอกสาร» เพื่อแก้ชื่อและตำแหน่ง"))
+        if MemoEditDialog(self, self.s, self.kind, self.ref, st, rep.memo_parts).exec():
             self.refresh()
 
     def edit(self):

@@ -693,17 +693,58 @@ def steps(store, kind, ref_id) -> list[dict]:
     return out
 
 
+MEMO_FIELDS = ("dept", "no", "date", "subject", "to", "sections", "closing", "sender", "route")
+
+
+def memo_override(store, kind, ref_id, key) -> dict:
+    """ส่วนของบันทึกข้อความที่ผู้ใช้แก้ไข/เพิ่มเติมไว้ (เก็บเฉพาะส่วนที่ต่างจากที่โปรแกรมสร้าง)."""
+    raw = store.case_info(kind, ref_id).get(f"{key}.memo") or ""
+    try:
+        d = json.loads(raw) if raw else {}
+    except ValueError:
+        d = {}
+    return {k: v for k, v in d.items() if k in MEMO_FIELDS}
+
+
+def save_memo_override(store, kind, ref_id, key, parts: dict, defaults: dict):
+    diff = {k: parts[k] for k in MEMO_FIELDS if k in parts and _norm(parts[k]) != _norm(defaults.get(k))}
+    store.set_case_info(kind, ref_id, {f"{key}.memo": json.dumps(diff, ensure_ascii=False) if diff else ""})
+
+
+def _norm(v):
+    return json.loads(json.dumps(v, ensure_ascii=False)) if v is not None else None
+
+
+def build_step(store, kind, ref_id, st):
+    """เอกสารของขั้นนี้ พร้อมส่วนที่ผู้ใช้แก้ไขในหน้าต่าง «แก้ไขข้อความบันทึก»."""
+    rep = st["build"]()
+    parts = getattr(rep, "memo_parts", None)
+    ov = memo_override(store, kind, ref_id, st["key"]) if parts else {}
+    if ov:
+        from .hire_reports import render_memo
+        merged = dict(parts)
+        merged.update(ov)
+        new = render_memo(store, merged)
+        new.division_id = getattr(rep, "division_id", None)
+        new.landscape = rep.landscape
+        new.default_parts = parts
+        return new
+    if parts:
+        rep.default_parts = parts
+    return rep
+
+
 def step_html(store, kind, ref_id, st) -> tuple[str, bool, bool]:
     """(html, landscape, edited) — ฉบับที่ผู้ใช้แก้ไขไว้ ถ้ามี."""
     ed = store.case_edit(kind, ref_id, st["key"])
-    rep = st["build"]()
+    rep = build_step(store, kind, ref_id, st)
     return (ed if ed is not None else rep.html()), rep.landscape, ed is not None
 
 
 def case_title(store, kind, ref_id) -> tuple[str, str]:
     if kind == "proc":
         p = store.procurement(ref_id)
-        return f"แฟ้มเอกสารการ{p['kind']}", f"{p['kind']}{p['title']} (เลขที่ {p['number']})"
+        return f"แฟ้มเอกสารการ{p['kind']}", f"{p['kind']}{_strip_verb(p['title'], p['kind'])} (เลขที่ {p['number']})"
     c = HireCase(store, ref_id)
     return "แฟ้มเอกสารการจ้างเหมาบริการบุคคลธรรมดา", c.title[len("เหมาบริการบุคคลธรรมดา "):] + (
         f" ({TD.thai(c.c['start'], False)} ถึง {TD.thai(c.c['end'], False)})")
