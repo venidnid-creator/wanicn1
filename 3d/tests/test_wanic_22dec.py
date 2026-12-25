@@ -312,6 +312,9 @@ def test_pile_caps_get_their_own_mesh():
     calculation needs plus the 2 spare bars, still passing."""
     from core import wanic_autodesign as AU, wanic_calc as C
     d = G.house_data("DPT-400")
+    # on piles as set: «auto» picks them only when the spread footings crowd (16 Dec), and DPT-400's
+    # CF1/F3 gap sits near that 0.30 m line — it moved past it when B1 went 0.25 wide (DB20 cap, 25 Dec)
+    d["foundation"] = "pile"
     AU.design(d)
     lib = B.library_of(d)
     caps = {k: v for k, v in lib.items() if v.get("kind") == "footing" and int(v.get("piles") or 0) >= 3}

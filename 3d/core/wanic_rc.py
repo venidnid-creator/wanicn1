@@ -133,6 +133,10 @@ def spacing(s) -> str:
     return t if len(t.split(".")[1]) >= 2 else f"{float(s):.2f}"
 
 
+#: the largest bar a house beam is given before the beam is made bigger (owner 9 Dec «แก้ไขให้ผ่าน»: one row, ≤ DB20)
+BEAM_BAR_MAX = 20
+
+
 def beam_clear(spec, bar) -> "float | None":
     """The clear gap (m) between the bars of one layer across a beam: (b − 2 cover − 2 stirrups − n d)/(n − 1)."""
     if not bar or not bar.n or bar.n < 2:
@@ -644,12 +648,32 @@ def suggest(spec: dict) -> dict:
             break
         if kind == "beam" and "ช่องว่างระหว่าง" in bad:
             key = "bot" if "ช่องว่างระหว่างเหล็กล่าง" in bad and "แคบกว่า" in bad.split("ช่องว่างระหว่างเหล็กล่าง", 1)[1][:40] else "top"
+            # the same area in fewer, bigger bars that fit one row — ≤ DB20 (owner 9 Dec, the fix-to-pass rule
+            # BEAM_BAR_MAX); none fits → the beam 5 cm wider, the bars kept
             b_ = parse_bar(out.get(key))
-            nxt = next((dd for dd in SIZES["DB"] if dd > b_.d), None) if b_ else None
-            if not nxt:
+            if not b_:
                 break
-            n_ = max(2, math.ceil(b_.n * b_.d ** 2 / nxt ** 2 - 1e-9))
-            out[key] = f"{n_}-DB{nxt}"
+            pick = None
+            for dd in [x for x in SIZES["DB"] if b_.d < x <= BEAM_BAR_MAX]:
+                n_ = max(2, math.ceil(b_.n * b_.d ** 2 / dd ** 2 - 1e-9))
+                cand = parse_bar(f"{n_}-DB{dd}")
+                if beam_clear(out, cand) >= max(0.025, dd / 1000.0) - 5e-4:
+                    pick = f"{n_}-DB{dd}"
+                    break
+            bw_, hh_ = float(out.get("b", 0.2) or 0.2), float(out.get("h", 0.4) or 0.4)
+            # as wide as the fix may make it (wanic_advice.beam_limits: half the depth, 0.20–0.40 m,
+            # never less than the beam already is) — past that, the bigger bars as before (a large building's
+            # 0.75 m ground beam is not made 0.90 m wide for DB20, DPT-383)
+            b_max = min(max(0.20, round(hh_ / 2 / 0.05) * 0.05, bw_), max(0.40, bw_))
+            if pick:
+                out[key] = pick
+            elif bw_ + 0.05 <= b_max + 1e-9:
+                out["b"] = round(bw_ + 0.05, 2)
+            else:
+                nxt = next((dd for dd in SIZES["DB"] if dd > b_.d), None)
+                if not nxt:
+                    break
+                out[key] = f"{max(2, math.ceil(b_.n * b_.d ** 2 / nxt ** 2 - 1e-9))}-DB{nxt}"
         elif kind == "beam" and "เหล็กล่าง" in bad:
             b_ = parse_bar(out.get("bot"))
             if not b_:

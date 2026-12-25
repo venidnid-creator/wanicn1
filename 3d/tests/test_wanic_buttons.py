@@ -135,9 +135,11 @@ def test_every_button_of_the_building_panel_and_boq(ui):
     assert len(done) >= 12, done
     dlg = BoqDialog(panel)
     dlg.province.setCurrentIndex(dlg.province.findData("ขอนแก่น"))
-    # ห้ามส่งออกจนราคาครบ: blocked first …
+    # ส่งออกได้แม้ราคายังไม่ครบ (owner 25 Dec «ในเมนูส่งออก BOQ แม้ว่าจะมีค่าวัสดุค่าแรงไม่ครบ
+    # ให้ส่งออก…ได้เลยเพื่อให้ผู้ใช้ไปตรวจสอบ») — was: blocked until every price was in
+    assert dlg.missing_text()
     dlg.save_xlsx()
-    assert not [p for p in ui["saved"] if p.endswith(".xlsx")]
+    assert [p for p in ui["saved"] if p.endswith(".xlsx")]
     # … every orange line priced (as the user types them in), then every button goes
     from core import wanic_quantities as Q
     d_ = panel.data()

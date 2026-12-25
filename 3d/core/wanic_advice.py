@@ -65,7 +65,7 @@ def fit_in_row(b, dia_mm, stir_mm=6) -> int:
 
 
 #: the beam bars the fix may use before it makes the beam bigger (house work: ≤ DB20, one row)
-BEAM_BAR_MAX = 20
+BEAM_BAR_MAX = R.BEAM_BAR_MAX
 
 
 def beam_limits(L: float, h: float, b: float) -> tuple:
