@@ -647,6 +647,7 @@ class ContractTab(QWidget):
         sp.setSizes([px(330), px(330)])
         lay.addWidget(sp, 1)
         row, _ = _buttons(("สัญญาใหม่", self.new, True), ("แก้ไข", self.edit), ("ลงนามสัญญา", self.sign),
+                          ("สัญญาจ้าง (แบบตามประกาศฯ)", self.print_contract, True),
                           ("ยกเลิกสัญญา", self.cancel), (None, None), ("ตั้งค่าเอกสาร…", self.doc_settings),
                           ("แฟ้มเอกสาร (สารบัญ)…", self.casefile, True),
                           ("เอกสารตามขั้นตอน (Word/Excel/PDF)", self.print_menu))
@@ -754,6 +755,13 @@ class ContractTab(QWidget):
             v = dlg.values()
             if _do(self, self.p.store.pay_month, cid, mth, v["date"], v["voucher"]):
                 self.p.changed()
+
+    def print_contract(self):
+        """แบบสัญญาจ้างงานบริการ (ประเภทจ้างเหมาบริการบุคคลธรรมดา) ตามประกาศ กวจ. (ฉบับที่ 3) ราชกิจจาฯ 21 ก.ย. 2569."""
+        cid = self.cid()
+        if not cid:
+            return need_selection(self)
+        self.p.win.preview(HR.contract_doc(self.p.store, cid))
 
     def print_month(self):
         cid, mth = self.cid(), self.month()

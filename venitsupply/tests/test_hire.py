@@ -142,7 +142,7 @@ def test_hire_documents():
     assert "ว 727" in html[1] and "10. การกำหนดระยะเวลารับประกัน" in html[1]
     assert "แบบ บก.06" in html[2] and "500,000.00" in html[2]
     assert "ข้อ 22" in html[3] and "ผู้อำนวยการกองคลัง" in html[3]
-    assert "ข้อ 8 การบังคับค่าเสียหาย" in html[4] and "วันละ 400.00 บาท" in html[4] and "12 งวด" in html[4] and "11 เดือน 16 วัน" in html[4]
+    assert "ข้อ 8 การบังคับค่าเสียหาย" in html[4] and "วันละ 400.00 บาท" in html[4] and "12 (สิบสอง) งวด" in html[4] and "11 (สิบเอ็ด) เดือน 16 (สิบหก) วัน" in html[4]
     assert "6,400.00" in html[5] and "16" in html[5]
     assert "1/2570" in html[6] and "กองคลัง" in html[7]
 
@@ -658,3 +658,23 @@ def test_memo_word_has_garuda_page_numbers_and_thai_spacing(tmp_path):
     assert 'w:sz w:val="58"' in doc and 'w:sz w:val="40"' in doc       # 29 pt และ 20 pt
     s.set_setting("garuda_png", "none")
     assert "data:image/png" not in HR.hire_approval_memo(s, cid).html()
+
+
+def test_contract_follows_announced_form(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: สัญญาจ้างบุคคลใช้แบบตามประกาศ กวจ. (ฉบับที่ 3) ราชกิจจาฯ 21 ก.ย. 2569."""
+    from venitsupply import demo, hire_reports as HR
+    s = Store(str(tmp_path / "f.vsdb"))
+    demo.fill(s)
+    cid = s.q("SELECT id FROM hire_contracts")[0]["id"]
+    r = HR.contract_doc(s, cid)
+    h = r.html()
+    assert "(ประเภทจ้างเหมาบริการบุคคลธรรมดา)" in h and "พิมพ์เมื่อ" not in h
+    for t in ("ข้อ 1 ข้อตกลงว่าจ้าง", "ข้อ 2 เอกสารอันเป็นส่วนหนึ่งของสัญญา", "ข้อ 3 การจ่ายเงินค่าจ้าง",
+              "ข้อ 4 กำหนดเวลาการทำงานและสิทธิของผู้ว่าจ้างในการบอกเลิกสัญญา", "ข้อ 5 การจ้างช่วง",
+              "ข้อ 6 ความรับผิดชอบของผู้รับจ้าง", "ข้อ 7 การตรวจรับงานจ้างบริการ",
+              "ข้อ 8 การบังคับค่าเสียหาย และค่าใช้จ่าย", "2.1 ผนวก 1 (รายละเอียดของงานที่จ้างบริการ)",
+              "รับผิดชดใช้ค่าสินไหมทดแทน", "ประกอบการขอรับเงินค่าจ้างนั้น", "การใช้สิทธิบอกเลิกสัญญานี้ไม่กระทบ"):
+        assert t in h, t
+    assert "(สิบสอง) งวด" in h or "งวด" in h
+    assert h.count("พยาน") >= 3 and r.margins_mm == (30, 15, 20, 20)
+    assert HR.num_text(12) == "สิบสอง" and HR.num_text(21) == "ยี่สิบเอ็ด"
