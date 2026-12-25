@@ -712,6 +712,10 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         d["settings"]["floor_lift"] = float(sm["lift"])
     if sm.get("settings"):                           # … and its storey height
         d["settings"].update(sm["settings"])
+    if sm.get("boq_options"):                        # บ้านผู้ประสบภัย: the lean spec of its BOQ (no furniture …)
+        d["boq_options"] = dict(d.get("boq_options") or {}, **sm["boq_options"])
+    if sm.get("budget"):                             # … and its budget (materials + labour), checked in the BOQ
+        d["budget"] = int(sm["budget"])
     from core import wanic_paint as PA               # สีทาบ้าน that suits the style (owner, 17 Dec)
     pub = (sm.get("settings") or {}).get("building_kind") == "public" or bool(sm.get("use"))
     ident = sample if isinstance(sample, str) else ((sm.get("source") or {}).get("code") or sm.get("name"))

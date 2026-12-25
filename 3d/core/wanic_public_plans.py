@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from core import wanic_public_plans_data as _D
 from core import wanic_biz_plans as _BZ
+from core import wanic_relief_plans as _RL
 
 HALL, LIVING, PORCH, STAIR = "โถงทางเดิน", "ห้องนั่งเล่น", "ระเบียง", "บันได"
 BED, BATH, KITCHEN, DINING, STORE = "ห้องนอน", "ห้องน้ำ", "ห้องครัว", "ห้องรับประทานอาหาร", "ห้องเก็บของ"
@@ -39,6 +40,8 @@ DPT_GROUPS = ("dpt_house", "dpt_quake", "dpt_row", "dpt_temple")
 GOV_GROUPS = tuple(k for k in GROUPS if k.startswith("gov_"))
 GROUPS.update(_BZ.GROUPS)                            # 1.3 อาคารพาณิชย์ โรงงาน โกดัง (owner 25 Dec)
 BIZ_GROUPS = _BZ.BIZ_GROUPS
+GROUPS.update(_RL.GROUPS)                            # ข.4 บ้านช่วยเหลือผู้ประสบภัย (owner 25 Dec)
+REL_GROUPS = _RL.REL_GROUPS
 
 #: อาคารราชการ (ข้อ 1.2): the standard designs found (16 Dec) — the source each follows, its drawings' link
 GOV = [
@@ -924,11 +927,12 @@ SAME_PLAN = {"DPT-396": "DPT-406", "DPT-397": "DPT-412", "DPT-398": "DPT-413", "
 for _a, _b in SAME_PLAN.items():
     LAYOUTS[_a] = dict(LAYOUTS[_b], note=(LAYOUTS[_b].get("note", "") + f" (แปลนเดียวกับ {_b})").strip())
 LAYOUTS.update(_BZ.LAYOUTS)
+LAYOUTS.update(_RL.LAYOUTS)
 
 
 def entries(group=None) -> list:
     """All designs (1.1 the DPT, 1.2 the government ones), or those of one group."""
-    allx = list(_D.DPT) + GOV + _BZ.ENTRIES
+    allx = list(_D.DPT) + GOV + _BZ.ENTRIES + _RL.ENTRIES
     return [e for e in allx if group is None or e["group"] == group]
 
 
@@ -941,7 +945,7 @@ def has_layout(code) -> bool:
 
 
 def is_public(code) -> bool:
-    return isinstance(code, str) and (code.startswith(("DPT-", "GOV-", "BIZ-")))
+    return isinstance(code, str) and (code.startswith(("DPT-", "GOV-", "BIZ-", "REL-")))
 
 
 def label(e) -> str:
@@ -988,7 +992,7 @@ def sample(code) -> dict:
     return dict(name=e["title"], use=use_of(code), floors=L["floors"], prefer=L.get("prefer"), style=L.get("style", "general"),
                 roof=L.get("roof", "gable"), carport="", lift=L.get("lift"), settings=L.get("settings"), source=e,
                 sheet=L.get("sheet"), unit_of=L.get("unit_of"), units=L.get("units"),
-                note=L.get("note", ""))
+                note=L.get("note", ""), boq_options=L.get("boq_options"), budget=L.get("budget"))
 
 
 def law_lines(code) -> list:
@@ -1011,9 +1015,9 @@ def source_lines(code) -> list:
     L = LAYOUTS.get(code) or {}
     out = [f"แบบต้นฉบับ: {e.get('title', code)} — {e.get('category', '')}".rstrip(" —"),
            f"ดูและดาวน์โหลดแบบ: {e['url']}" if e.get("url") else
-           "แบบของโปรแกรม: ผังห้องออกแบบใหม่ในโปรแกรม" if str(code).startswith("BIZ-") else
+           "แบบของโปรแกรม: ผังห้องออกแบบใหม่ในโปรแกรม" if str(code).startswith(("BIZ-", "REL-")) else
            "แบบต้นฉบับ: ชุดแบบที่ได้รับมา (ไม่มีลิงก์เผยแพร่)"]
-    if str(code).startswith("BIZ-"):
+    if str(code).startswith(("BIZ-", "REL-")):
         out[0] = f"{e.get('title', code)} — {e.get('category', '')}"
         out.append("โครงสร้างออกแบบให้ผ่านโดยโปรแกรม · ผังห้องปรับแก้ได้ในโมเดล")
     elif L.get("sheet"):

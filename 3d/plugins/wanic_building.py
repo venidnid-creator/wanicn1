@@ -2080,6 +2080,9 @@ class BoqDialog(QDialog):
         if not prov:
             text = ("<span style='color:#C2410C'><b>ยังไม่ได้เลือกจังหวัด — ราคาทุกรายการเป็น 0</b> "
                     "(ราคากลางต้องเป็นของจังหวัดที่ก่อสร้าง) · เลือกจังหวัดก่อน</span>")
+            if d.get("budget"):
+                text += (f"<br><span style='color:#B26A00'><b>💰 งบ {int(d['budget']):,} บาท (ค่าวัสดุ + ค่าแรง) — "
+                         "เลือกจังหวัดแล้วโปรแกรมตรวจยอด BOQ กับงบให้</b></span>")
             self.cover.setText(text)
             return
         else:
@@ -2102,6 +2105,11 @@ class BoqDialog(QDialog):
                  "ที่ยังขาดให้สืบราคาท้องถิ่นกรอกเอง "
                  "(ดับเบิลคลิกแถวสีส้ม) · ส่งออก ปร.1–ปร.4 ได้เมื่อครบ&nbsp;</span>" if left else
                  "<br><span style='color:#2E7D4F'><b>✓ ราคาครบทุกรายการ — ส่งออก ปร.1–ปร.4 ได้</b></span>")
+        if d.get("budget"):                          # บ้านผู้ประสบภัย: the BOQ against its budget (owner 25 Dec)
+            from core import wanic_relief_plans as RL
+            tot = float(((self.result or {}).get("totals") or {}).get("total") or 0)
+            ok, btxt = RL.budget_check(int(d["budget"]), tot, left)
+            text += f"<br><span style='color:{'#2E7D4F' if ok else '#B91C1C'}'><b>💰 {btxt}</b></span>"
         self.cover.setText(text)
 
     def choose_province(self):
@@ -5862,7 +5870,7 @@ class BuildingPanel(QWidget):
         step1.setWordWrap(True)
         self.hg_box_a = QGroupBox("ก. บ้านพักอาศัย (ไม่เกิน 2 ชั้น): บ้านเดี่ยว บ้านแถว พูลวิลล่า มินิมอล")
         fa = QFormLayout(self.hg_box_a)
-        self.hg_box_b = QGroupBox("ข. แบบสำเร็จรูป: แบบกรมโยธาฯ · อาคารราชการ · อาคารพาณิชย์ โรงงาน")
+        self.hg_box_b = QGroupBox("ข. แบบสำเร็จรูป: แบบกรมโยธาฯ · อาคารราชการ · อาคารพาณิชย์ โรงงาน · บ้านผู้ประสบภัย")
         fb = QFormLayout(self.hg_box_b)
         box_c = QGroupBox("ขั้นที่ 2 ที่ตั้งและปรับเพิ่ม (ใช้กับทุกแบบ)")
         fc = QFormLayout(box_c)
@@ -5916,7 +5924,8 @@ class BuildingPanel(QWidget):
         for key_, groups_, first_ in (("dpt", PP_.DPT_GROUPS, "— เลือกแบบของกรมโยธาธิการและผังเมือง (103 แบบ) —"),
                                       ("gov", PP_.GOV_GROUPS, "— เลือกอาคารราชการ —"),
                                       ("biz", PP_.BIZ_GROUPS, "— เลือกอู่ซ่อมรถ โรงรับซื้อของเก่า โกดัง ร้านกาแฟ "
-                                                              "ร้านสะดวกซื้อ —")):
+                                                              "ร้านสะดวกซื้อ —"),
+                                      ("rel", PP_.REL_GROUPS, "— เลือกงบ 200,000–400,000 บาท (55 แบบ มีห้องน้ำทุกแบบ) —")):
             cbx = QComboBox()
             cbx.addItem(first_, "")
             for g_ in groups_:
@@ -5941,6 +5950,9 @@ class BuildingPanel(QWidget):
         # 1.3 (owner 25 Dec «เพิ่ม โรงงาน ซ่อม รถ โรงงานรับซื้อของเก่า โกดัง ร้านกาแฟ … ร้านสะดวกซื้อ หลายแบบ»
         # + «เพิ่มเป็นเมนูใหม่ ได้เลย») — wanic_biz_plans
         fb.addRow("ข.3 อาคารพาณิชย์ โรงงาน", self.hg_pub["biz"])
+        # ข.4 (owner 25 Dec «อาคารช่วยเหลือ ผู้ประสบภัย … อย่างละ 5 หลัง สร้างเมนูใหม่ ให้มีห้องน้ำด้วย» + «ปรับเป็น
+        # ราคาที่เป็นไปได้ 2 แสน ถึง 4 แสน») — wanic_relief_plans
+        fb.addRow("ข.4 บ้านช่วยเหลือผู้ประสบภัย", self.hg_pub["rel"])
         fb.addRow("", self.hg_pub_info)
         fa.addRow("2. สไตล์", self.hg_style)
         fa.addRow("3. แบบบ้าน", smp)
@@ -6629,7 +6641,7 @@ class BuildingPanel(QWidget):
         if e.get("detail"):
             lines.insert(1, e["detail"])
         link = (f'<a href="{e["url"]}">เปิดแบบต้นฉบับ (แบบแปลน รายการ ประมาณราคา)</a>' if e.get("url")
-                else "" if code.startswith("BIZ-") else "แบบต้นฉบับ: ชุดแบบที่ได้รับมา (ไม่มีลิงก์เผยแพร่)")
+                else "" if code.startswith(("BIZ-", "REL-")) else "แบบต้นฉบับ: ชุดแบบที่ได้รับมา (ไม่มีลิงก์เผยแพร่)")
         if not PP.has_layout(code):
             lines.append("ผังห้องของแบบนี้ยังไม่ได้ถอดเข้าโปรแกรม (แบบต้นฉบับเป็นภาพสแกน) — ยังสร้างโมเดลไม่ได้")
         self.hg_pub_info.setText("<br>".join(lines[:1] + lines[2:]) + "<br>" + link)
@@ -6993,6 +7005,11 @@ class BuildingPanel(QWidget):
         new = HG.house_data(code, style, roof, **self._house_extra())
         for k_ in ("floors", "settings", "title"):
             d[k_] = new[k_]
+        if new.get("budget"):                        # บ้านผู้ประสบภัย: its budget and lean BOQ (owner 25 Dec)
+            d["budget"] = new["budget"]
+            d["boq_options"] = dict(d.get("boq_options") or {}, **(new.get("boq_options") or {}))
+        else:
+            d.pop("budget", None)
         # what belonged to the old plan's geometry goes; prices, province and the title block stay
         for k_ in ("library", "auto_designed", "combined_footings", "calc_stamp", "calc_at", "free",
                    "extra_items", "copies", "gable"):
