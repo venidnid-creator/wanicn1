@@ -407,7 +407,13 @@ class HireMixin:
         if not str(merged.get("person", "")).strip():
             raise ValueError("กรอกชื่อผู้รับจ้าง")
         if not merged.get("budget_item_id"):
-            raise ValueError("เลือกรายการงบประมาณของกอง")
+            raise ValueError("เลือกรายการงบประมาณหมวดค่าจ้างเหมาบริการของกอง")
+        bi = self.budget_item(merged["budget_item_id"])
+        top = self.top_division(merged["division_id"]) if merged.get("division_id") else None
+        if bi is not None and top is not None and bi["division_id"] and bi["division_id"] != top["id"]:
+            owner = self.division(bi["division_id"])
+            raise ValueError(f"รายการงบ «{bi['name']}» เป็นของ{owner['name'] if owner else 'กองอื่น'} — "
+                             f"จ้างเหมาบริการของ{top['name']} ต้องใช้หมวดค่าจ้างเหมาบริการของ{top['name']}")
         total = self.contract_total(merged["start"], merged["end"], merged["monthly"])
         fy = TD.fiscal_year(merged["start"])
         if TD.fiscal_year(merged["end"]) != fy:

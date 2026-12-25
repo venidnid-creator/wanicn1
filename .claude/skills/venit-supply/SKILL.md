@@ -77,6 +77,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25 ธ.ค. | 6 sets of real case documents «ปรับปรุงกับชุดเดิม หรือ สร้างใหม่» → `casefile_extra.py`: repair pre-steps r1–r4 (check memo, garage letter, estimate, approval-in-principle + service-centre/garage table), committee c1–c3 (order, invitation, minutes) + all-member signatures, negotiation n1, inspection committee i1–i3 (ข้อ 175) + i4 result memo; vehicle/continuing/rent legal refs; new CaseInfo tabs. |
 | 25 ธ.ค. | «การจ้างเหมาบุคคลธรรมดา จะมีปริมาณเฉพาะสายวิชาการ และสายทั่วไป เท่านั้น» → asked; chose ข้าราชการ ว + ท only: `manpower.workload_eligible` (executives, teachers, พนักงานจ้าง keep their frame but get no workload analysis or job). |
 | 25 ธ.ค. | «ปริมาณงานต้องการ 5 คน มีตำแหน่ง 3 คนครอง 2 → จ้างเหมาเพิ่มได้ 3 คน» → `hire = need − occupied` (frame ignored) in position/unit analysis, proposal text, summaries, job note, approval memo. |
+| 25 ธ.ค. | «การจ้างพนักงานจ้างเหมา เลือกหมวด จ้างเหมาบริการ แต่ละกอง» → contract budget combo limited to the selected กอง's จ้างเหมาบริการ items; `save_contract` rejects another กอง's item. |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -112,7 +113,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/demo.py` | 185 | ข้อมูลตัวอย่างสำหรับทดลองใช้ (สมมติทั้งหมด). | fill, budget, hire_demo |
 | `venitsupply/venitsupply/depreciation.py` | 63 | ค่าเสื่อมราคาครุภัณฑ์ — วิธีเส้นตรง ตามหลักเกณฑ์กรมบัญชีกลาง. | schedule, for_year |
 | `venitsupply/venitsupply/docx.py` | 342 | Minimal Word (.docx) writer (no outside library): converts the simple HTML the reports produce | write |
-| `venitsupply/venitsupply/hire.py` | 556 | จ้างเหมาบริการบุคคลธรรมดา แยกตามกอง (ไม่รวมงานก่อสร้าง). | classify, month_iter, HireMixin(39), month_name |
+| `venitsupply/venitsupply/hire.py` | 562 | จ้างเหมาบริการบุคคลธรรมดา แยกตามกอง (ไม่รวมงานก่อสร้าง). | classify, month_iter, HireMixin(39), month_name |
 | `venitsupply/venitsupply/hire_reports.py` | 820 | เอกสารจ้างเหมาบริการบุคคลธรรมดา: บัญชีคำนวณปริมาณงาน, รายงานขอจ้าง, TOR, ราคากลาง บก.06, | baht_text, workload_sheet, position_workload_sheet, position_history_sheet, proposal_text, manpower_report, legal_refs, budget_text, memo, render_memo, hire_approval_memo, tor_report_memo |
 | `venitsupply/venitsupply/i18n.py` | 99 | ไทย / English for the program's screens (official forms stay in Thai). | T, set_lang |
 | `venitsupply/venitsupply/license.py` | 562 | อายุการใช้งานพัสดุเวนิช — กลไกเดียวกับ WANICNSURVEY (core/wanic_license.py ของผู้พัฒนาคนเดียวกัน). | add_months, thai_date, state_file, backup_files, trace_folders, earliest_trace, renewal_code, machine_number, password_for, email_of, valid_email, custom_password |
@@ -122,7 +123,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/pages_budget.py` | 1712 | หน้าจองบประมาณ (ข้อบัญญัติ), จัดซื้อจัดจ้าง และสถิติ. | fy_spin, m, MoneyCard(1), BudgetBox(1), BudgetPage(14), LineTable(3), ProcDialog(2), OptDate(1), GuaranteeFields(1), ProcPage(17), BarChart(3), StatsPage(4) |
 | `venitsupply/venitsupply/pages_casefile.py` | 949 | หน้าต่างแฟ้มเอกสารการจัดหา (เจ้าของ 22 ธ.ค. 2569): | HtmlReport(1), OptDate(1), SurveyTable(2), TabbedForm(2), CaseInfoDialog(2), DocEditor(5), MemoEditDialog(3), booklet_pdf, booklet_docx, CaseFileDialog(8), job_dialog |
 | `venitsupply/venitsupply/pages_docs.py` | 195 | หน้าต่าง «ผู้ลงนามแยกกอง» และ «เอกสารแนบ» (เก็บไฟล์ไว้อ้างอิงทุกฉบับ). | SignersDialog(1), AttachmentsDialog(6) |
-| `venitsupply/venitsupply/pages_hire.py` | 842 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(14), DocSettingsDialog(1), SummaryTab(2) |
+| `venitsupply/venitsupply/pages_hire.py` | 864 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(14), DocSettingsDialog(1), SummaryTab(2) |
 | `venitsupply/venitsupply/pages_manpower.py` | 989 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
 | `venitsupply/venitsupply/pages_notices.py` | 280 | ประกาศกำหนดอายุการใช้งานหลายฉบับ: ฉบับใหม่ยกเลิกฉบับเดิมหรือแก้ไขเพิ่มเติม — ดูและอ้างอิงได้ทั้งเก่าและใหม่. | compare_report, NoticeRatesDialog(2), NoticesDialog(7), attach_new_notice |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
@@ -241,7 +242,7 @@ Bundled ordinance tables (`venitsupply/venitsupply/data/`):
 
 <!-- AUTO:tests -->
 Tests (`venitsupply/tests/`):
-61 tests.
+62 tests.
 
 - `test_budget_proc.py::test_budget_balance_and_transfer`
 - `test_budget_proc.py::test_procurement_flow_controls_money`
@@ -304,6 +305,7 @@ Tests (`venitsupply/tests/`):
 - `test_hire.py::test_propose_subs`
 - `test_hire.py::test_empty_standards_listed` — 11 ตำแหน่งที่ยังไม่มีมาตรฐาน: ใส่ชื่อไว้เป็นค่าว่าง ให้เพิ่มข้อมูลได้.
 - `test_hire.py::test_hire_count_is_need_minus_occupied` — เจ้าของ 25 ธ.ค. 2569: นักทรัพยากรบุคคล ปริมาณงานต้องการ 5 คน มีตำแหน่ง 3 คนครอง 2 → จ้างเหมาเพิ่มได้ 3 คน.
+- `test_hire.py::test_contract_uses_own_kong_hire_item` — เจ้าของ 25 ธ.ค. 2569: จ้างเหมาบุคคล เลือกหมวดจ้างเหมาบริการของแต่ละกอง — ใช้รายการงบของกองอื่นไม่ได้.
 <!-- /AUTO:tests -->
 
 ## 6. Roadmap (confirm with the owner before starting)
@@ -331,6 +333,7 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 - เอกสารขั้นที่ 1–6 ปรับให้ตรงตัวอย่างของ อบต.ไม้ขาว: ข้อระเบียบ/หนังสือสั่งการเลือกตามประเภทงาน (ซ่อม/บำรุงรักษา,
   จ้างเหมาบุคคลธรรมดา ตาม ว 9636 และ ว 877, วงเงินไม่เกิน 50,000 บาท ตาม ว 804/ว 763), ข้อพิจารณาอ้างเลขข้อให้เอง,
   บันทึกรายงานผล TOR/ราคากลาง เสนอผ่าน ผอ.กองคลัง ปลัด นายก, เรื่อง «ขออนุมัติจัดจ้าง…» ไม่ซ้ำคำ
+- สัญญาจ้างเหมาบุคคล: ช่องรายการงบแสดงเฉพาะหมวดค่าจ้างเหมาบริการของกองที่เลือก และใช้งบของกองอื่นไม่ได้
 - สรุปจำนวนจ้างเหมาบุคคลเพิ่มได้ = คนที่ต้องการตามปริมาณงาน − คนครอง (เช่น ต้องการ 5 คนครอง 2 → จ้างเพิ่มได้ 3 คน)
   แสดงในหน้าโครงสร้าง วิเคราะห์อัตรากำลัง งานที่จะจ้าง และบันทึกขออนุมัติจ้าง
 - ปริมาณงานจ้างเหมาบริการบุคคลธรรมดาใช้เฉพาะตำแหน่งสายวิชาการและสายทั่วไป (ไม่รวมสายบริหาร/อำนวยการ ครู

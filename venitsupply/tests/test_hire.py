@@ -387,3 +387,20 @@ def test_hire_count_is_need_minus_occupied(tmp_path):
     assert (a["need"], a["frame"], a["occupied"], a["hire"]) == (5, 3, 2, 3)
     assert "จ้างเหมาบุคคลเพิ่มได้ 3 คน" in proposal_text(a)
     assert s.unit_analysis(did)["hire"] == 3
+
+
+def test_contract_uses_own_kong_hire_item(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: จ้างเหมาบุคคล เลือกหมวดจ้างเหมาบริการของแต่ละกอง — ใช้รายการงบของกองอื่นไม่ได้."""
+    from venitsupply import demo
+    s = Store(str(tmp_path / "c.vsdb"))
+    demo.fill(s)
+    fy = s.q("SELECT MAX(fy) AS y FROM budget_items")[0]["y"]
+    kongs = [d for d in s.divisions() if s.hire_budget_items(fy, d["id"])]
+    assert len(kongs) >= 2
+    a, b = kongs[0], kongs[1]
+    assert all(x["division_id"] == a["id"] for x in s.hire_budget_items(fy, a["id"]))
+    other = s.hire_budget_items(fy, b["id"])[0]
+    start, end = f"{fy - 543 - 1}-10-01", f"{fy - 543}-03-31"
+    with pytest.raises(ValueError, match="ต้องใช้หมวดค่าจ้างเหมาบริการ"):
+        s.save_contract(dict(division_id=a["id"], budget_item_id=other["id"], person="ทดสอบ",
+                             start=start, end=end, monthly=9000))

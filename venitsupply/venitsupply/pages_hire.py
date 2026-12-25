@@ -532,7 +532,29 @@ class ContractDialog(FormDialog):
             self.w[k][1].dateChanged.connect(self._total)
         self.w["monthly"][1].valueChanged.connect(self._total)
         self.w["job_id"][1].currentIndexChanged.connect(self._job)
+        # เจ้าของ 25 ธ.ค. 2569: «เลือกหมวดจ้างเหมาบริการ แต่ละกอง» — รายการงบแสดงเฉพาะของกองที่เลือก
+        self.fy_ = fy
+        self.w["division_id"][1].currentIndexChanged.connect(self._items)
+        self._items()
         self._total()
+
+    def _items(self, *_):
+        did = self.w["division_id"][1].currentData()
+        bc = self.w["budget_item_id"][1]
+        keep = bc.currentData()
+        top = self.s.top_division(did) if did else None
+        own = self.s.hire_budget_items(self.fy_, top["id"]) if top else []
+        bc.blockSignals(True)
+        bc.clear()
+        for b in own:
+            bal = self.s.balance(b["id"])
+            bc.addItem(f"{top['name']} · {b['task']} · {b['name']} ({T('คงเหลือ')} {m(bal['available'])})", b["id"])
+        if not own:
+            bc.addItem(T(f"— {top['name'] if top else 'กอง'} ยังไม่มีรายการค่าจ้างเหมาบริการ ปี {self.fy_} "
+                         "(กำหนดกองของรายการงบในหน้างบประมาณ) —"), None)
+        i = bc.findData(keep)
+        bc.setCurrentIndex(i if i >= 0 else 0)
+        bc.blockSignals(False)
 
     def _job(self):
         jid = self.w["job_id"][1].currentData()
