@@ -1295,6 +1295,8 @@ def _pipes_group(B, legs, D, color, name, kind, info, fittings=False, sockets_at
     from core.group import Group
     from core.mesh import Mesh
     mesh = Mesh()
+    if legs and not any(r and r[0] == "ความยาว" for r in info or []):   # every pipe states its length (BOQ)
+        info = list(info or []) + [("ความยาว", f"{sum(math.dist(a_, b_) for a_, b_ in legs):.2f} ม.")]
     legs = _split_at_joints(legs)
     parts = [(a, b, D) for a, b in legs]
     hubs = []
@@ -2246,17 +2248,34 @@ def bill(data, E, add, labour) -> None:
 
     # --- 11 สุขาภิบาล -------------------------------------------------------
     g = "plumbing"
+    # owner 25 Dec «ถอดแบบถูกต้องทุกชิ้น»: only the fittings that use water are points — the furniture (bed,
+    # wardrobe, desk …), mirrors, holders and grab bars are not (the model's own rule: SUPPLY/SOIL/GREY_TYPES)
     fx = [e for e in E["fixtures"]]
-    wcs = sum(1 for e in fx if str(e["fx"].get("type", "")).startswith("WC"))
-    n_fx = len(fx)
+    types = [str(e["fx"].get("type", "")) for e in fx]
+    wcs = sum(1 for t in types if t in SOIL_TYPES)
     wets = [r for r in rooms if r["kind"] == "wet"]
     kitchens = [r for r in rooms if r["kind"] == "kitchen"]
-    points = n_fx + len(kitchens) + 2                    # + ก๊อกสนาม 2 จุด
+    sinks = sum(1 for t in types if t in ("SK1", "SK2"))
+    n_fx = sum(1 for t in types if t in SUPPLY_TYPES)
+    k_open = max(len(kitchens) - sinks, 0)              # a kitchen with no sink placed: its own point
+    points = n_fx + k_open + 2                           # + ก๊อกสนาม 2 จุด
     from core import wanic_runs as RN
     run_len = RN.lengths(data)
+    # the pipes the model laid (owner 25 Dec): used while the plan is the one the model was built from
+    mm = (data or {}).get("model_measure") or {}
+    if mm.get("sig") != B.geo_sig(data):
+        mm = {}
+    MM = "ตามท่อในโมเดล"
+
+    def model_q(key, n_pts=0):
+        """(metres, basis) of a pipe the model measured — × 1.05 for the joints, as a traced run."""
+        L = float(mm.get(key) or 0.0)
+        return L * 1.05, f"{MM} {L:.2f} ม. × 1.05 (ข้อต่อ เศษตัด)"
     if points:
         supply = points * 3.0 + perim / 2 + 10.0
         sup_basis = f"{points} จุด × 3 ม. + ท่อเมนรอบอาคาร {perim / 2:.1f} ม. + จากมาตรวัด 10 ม."
+        if mm.get("supply") and "supply" not in run_len:
+            supply, sup_basis = model_q("supply")
         if "supply" in run_len:                         # traced on the SN sheets: measured
             supply = run_len["supply"] * 1.05 + points * RN.RUN_TYPES["supply"][3]
             sup_basis = (f"วัดแนวท่อตามแบบ {run_len['supply']:.2f} ม. × 1.05 + ท่อขึ้นจุดใช้น้ำ {points} × "
@@ -2270,8 +2289,11 @@ def bill(data, E, add, labour) -> None:
             lab=lab("3.11", "ก็อกสนาม"), basis="รอบอาคาร 2 จุด", ref=f"{W480} 3.11")
         add(g, "มาตรวัดน้ำ Ø ½\" พร้อมประตูน้ำ", 1, "ชุด", mat_key="มาตรวัดน้ำ ½\"",
             lab=lab("3.12", "Dia 1/2"), basis="1 ชุดต่ออาคาร", ref=f"{W480} 3.12")
-    drains = n_fx - wcs + len(kitchens)
+    drains = sum(1 for t in types if t in GREY_TYPES and t != "FD") + k_open
     def measured(kind, n_pts, auto_q, auto_basis):
+        key = {"drain": "grey", "soil": "soil"}.get(kind)
+        if kind not in run_len and key and mm.get(key):
+            return model_q(key)
         if kind not in run_len:
             return auto_q, auto_basis
         drop = RN.RUN_TYPES[kind][3]
@@ -2281,6 +2303,11 @@ def bill(data, E, add, labour) -> None:
         q_, b_ = measured("drain", drains, drains * 3.0 + 6.0, f"{drains} จุด × 3 ม. + 6 ม. ถึงบ่อพัก")
         add(g, "ท่อน้ำทิ้ง PVC ชั้น 8.5 ขนาด Ø 2\" พร้อมข้อต่อ", q_, "ม.",
             mat_key="ท่อ PVC 2\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 2\""),
+            basis=b_, ref=f"{W480} 3.7")
+    if mm.get("treated"):                               # ถังบำบัด → ท่อระบายน้ำรอบอาคาร: in the model, so in the bill
+        q_, b_ = model_q("treated")
+        add(g, "ท่อน้ำที่ผ่านการบำบัด PVC ชั้น 8.5 ขนาด Ø 4\" (ถังบำบัด → ท่อระบายน้ำ) พร้อมข้อต่อ", q_, "ม.",
+            mat_key="ท่อ PVC 4\" ชั้น 8.5 (รวมข้อต่อ)", lab=lab("3.7", "Dia 4\""),
             basis=b_, ref=f"{W480} 3.7")
     if wcs or "soil" in run_len:
         q_, b_ = measured("soil", wcs, wcs * 3.0 + 4.0, f"{wcs} โถ × 3 ม. + 4 ม. ถึงถังบำบัด")

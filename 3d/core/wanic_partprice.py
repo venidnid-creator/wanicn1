@@ -325,14 +325,21 @@ def annotate(groups, data) -> int:
 
 
 #: what a part is counted in when it has no price row of its own
-COUNT_UNIT = {"door": "บาน", "window": "บาน", "fixture": "ชุด", "light": "ชุด", "light_out": "ชุด",
+COUNT_UNIT = {"door": "บาน", "window": "ชุด", "fixture": "ชุด", "light": "ชุด", "light_out": "ชุด",
               "outlet": "ชุด", "panel": "ชุด", "ac": "ชุด", "ac_out": "ชุด",
               "ac_bracket": "ชุด", "fan": "ชุด", "septic": "ถัง", "grease": "ถัง",
               "meter": "ชุด", "tap": "จุด", "manhole": "บ่อ", "ground_rod": "ต้น",
               "sign": "ป้าย", "headplate": "แผ่น", "pile": "ต้น", "cap": "แผ่น"}
 LENGTH_KINDS = ("pipe_supply", "pipe_drain", "drain_pipe", "gutter", "eave_gutter", "downspout",
-                "fascia", "barge", "skirting", "cornice", "ceiling_frame", "soffit_frame")
-AREA_KINDS = ("skin", "tiles", "gable", "infill", "soffit", "walkway", "ceiling")
+                "fascia", "barge", "skirting", "cornice", "ceiling_frame", "soffit_frame", "conduit")
+AREA_KINDS = ("skin", "tiles", "gable", "infill", "soffit", "walkway", "ceiling",
+              "screed", "floor_tile", "wall_tile", "plinth", "gable_board")
+#: area kinds measured on their plan (the faces up); the rest on one side of the plate
+AREA_UP = ("skin", "tiles", "ceiling", "soffit", "walkway", "screed", "floor_tile")
+#: thin steel measured by weight in the panel (the BOQ has its own line for it)
+THIN_STEEL = ("gable_frame",)
+#: one set each whatever the name says («บานเลื่อน 2 บาน» is one window)
+ONE_EACH = ("door", "window")
 
 
 def _area(g, up_only=False) -> float:
@@ -382,14 +389,15 @@ def annotate_units(groups) -> int:
         q = None
         if kind in CONCRETE_KINDS:
             q = f"{_vol(g):,.3f} ลบ.ม."
-        elif kind in STEEL_KINDS:
+        elif kind in STEEL_KINDS or kind in THIN_STEEL:
             L = _num(rows.get("ความยาว"))
             kg = _vol(g) * STEEL_KG_M3
             q = (f"{L:,.2f} ม. · " if L else "") + f"{kg:,.2f} กก."
         elif kind in LENGTH_KINDS:
             L = _num(rows.get("ความยาวรวม") or rows.get("ความยาว"))
             if L is None:
-                m = re.search(r"ยาว(?:รวม)?\s*([\d,.]+)\s*ม", getattr(g, "name", "") or "")
+                m = re.search(r"ยาว(?:รวม)?\s*([\d,.]+)\s*ม", getattr(g, "name", "") or "") or \
+                    re.search(r"·\s*([\d,.]+)\s*ม\.\s*$", getattr(g, "name", "") or "")
                 L = _num(m.group(1)) if m else None
             if L is not None:
                 q = f"{L:,.2f} ม."
@@ -399,13 +407,13 @@ def annotate_units(groups) -> int:
         elif kind in AREA_KINDS:
             A = _num(rows.get("พื้นที่"))
             if A is None:
-                A = _area(g, up_only=kind in ("skin", "tiles", "ceiling", "soffit", "walkway"))
+                A = _area(g, up_only=kind in AREA_UP)
             q = f"{A:,.2f} ตร.ม."
         elif kind in ("wall", "plaster"):
             q = f"{_area(g):,.2f} ตร.ม."
         else:
             unit = COUNT_UNIT.get(kind)
-            m = re.search(r"([\d,]+)\s*(ชุด|บ่อ|จุด|บาน|แผ่น|ต้น|ตัว)", getattr(g, "name", "") or "")
+            m = None if kind in ONE_EACH else re.search(r"([\d,]+)\s*(ชุด|บ่อ|จุด|บาน|แผ่น|ต้น|ตัว)", getattr(g, "name", "") or "")
             if m:
                 q = f"{m.group(1)} {m.group(2)}"
             elif unit:

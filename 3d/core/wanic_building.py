@@ -214,6 +214,23 @@ def _point_seg(p, a, b) -> float:
     return math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t)
 
 
+def fish_plate_pieces(joints) -> list:
+    """[(length, height)] every plate the model lays (owner 25 Dec: the BOQ weighs these same plates): two a
+    joint, one where only one side is open; a ridge plate spans both rafters (2 × long, 4 cm higher)."""
+    lp, hp, _tp = FISH_PLATE
+    out = []
+    for j in joints:
+        apex = len(j) > 5 and j[5] == "apex"
+        inside = j[6] if len(j) > 6 else None
+        size = (2 * lp, hp + 0.04) if apex else (lp, hp)
+        out += [size] * (1 if inside is not None else 2)
+    return out
+
+
+def fish_plates_kg(joints) -> float:
+    return sum(L_ * H_ * FISH_PLATE[2] * 7850.0 for L_, H_ in fish_plate_pieces(joints))
+
+
 def fish_plates(lines, s):
     """The fish plates as one group (two plates a joint) and the joint count."""
     joints = fish_joints(lines, s)
@@ -235,7 +252,8 @@ def fish_plates(lines, s):
                  "roof", "fishplate", "เหล็กประกับหางปลา", "IfcPlate")
     if g is not None:
         g.ext[EXT_KEY]["info"] = [["ชนิด", "เหล็กแผ่นประกับ 2 ข้าง เชื่อมยึดจันทันกับอะเส / ตะเฆ่ / อกไก่"],
-                                  ["จำนวน", f"{len(joints)} จุด × 2 แผ่น"]]
+                                  ["จำนวน", f"{len(joints)} จุด · {len(fish_plate_pieces(joints))} แผ่น"],
+                                  ["น้ำหนัก", f"{fish_plates_kg(joints):.2f} กก."]]
     return g, len(joints)
 
 
@@ -1260,7 +1278,12 @@ def elements(data) -> dict:
                 "exterior": sides <= 1, "beam": above,
                 "openings": [op for _s, op in
                              _openings_on(p0, p1, f["openings"])]})
+        on_wall = {id(op) for wl in E["walls"] if wl["floor"] == k for op in wl["openings"]}
         for op in f["openings"]:
+            if id(op) not in on_wall:
+                # a door left on an open way (ทางเดินโล่ง, no wall built there): the model has no door, so
+                # neither does the bill (owner 25 Dec «ถอดแบบถูกต้องทุกชิ้น»)
+                continue
             w, h, sill = opening_size(op, s)
             E["openings"].append({"floor": k, "op": op, "w": w, "h": h,
                                   "sill": sill, "type": op.get("type", "door"),
@@ -3637,13 +3660,17 @@ class _Boxes:
                 f.attrs.update(attrs)
         put([(s_, d1, z_) for s_, z_ in pts], (cs, d1 + 1.0, cz))
         put([(s_, d0, z_) for s_, z_ in pts], (cs, d0 - 1.0, cz))
+        # each side faces out by the outline's own turning (a stepped outline has inside corners, where
+        # "away from the centre" points in — owner 25 Dec: the model's own volume = the bill's)
+        turn = sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
+                   for i in range(len(pts)))
+        sg = 1.0 if turn > 0 else -1.0
         for i in range(len(pts)):
             (sa, za), (sb, zb) = pts[i], pts[(i + 1) % len(pts)]
             if abs(sa - sb) + abs(za - zb) < 1e-6:
                 continue
-            ms, mz = (sa + sb) / 2, (za + zb) / 2
             put([(sa, d0, za), (sb, d0, zb), (sb, d1, zb), (sa, d1, za)],
-                (ms + (ms - cs), cd, mz + (mz - cz)))
+                (cs + sg * (zb - za), cd, cz - sg * (sb - sa)))      # put() weighs it from the centre
 
     def group(self, name, part, kind, mark, ifc):
         from core.group import Group
@@ -8917,6 +8944,46 @@ def lift_groups(groups, dz: float):
     return groups
 
 
+def geo_sig(data) -> str:
+    """A short fingerprint of what the model is built from (the floors and the settings): the BOQ uses the
+    lengths the model measured only while the plan is the one they were measured on."""
+    import hashlib
+    import json
+    src = {"floors": (data or {}).get("floors") or [], "settings": (data or {}).get("settings") or {}}
+    return hashlib.sha1(json.dumps(src, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]
+
+
+#: pipe groups of the model → the BOQ's pipe line they measure (by the start of the group's name)
+MEASURE_PIPES = (("ท่อประปา", "supply"), ("ท่อโสโครก", "soil"), ("ท่อน้ำทิ้ง", "grey"),
+                 ("ท่อน้ำที่ผ่านการบำบัด", "treated"))
+
+
+def model_measure(groups) -> dict:
+    """{line: metres} of the pipes as the model lays them (owner 25 Dec «การถอดแบบวัตถุในโมเดล … ปริมาณงาน
+    ที่ถอดแบบถูกต้องทุกชิ้น»): the length each pipe group states, summed by kind."""
+    out: dict = {}
+
+    def walk(g):
+        yield g
+        for k in getattr(g, "children", None) or []:
+            yield from walk(k)
+    for top in groups or []:
+        for g in walk(top):
+            rec = ((getattr(g, "ext", None) or {}).get(EXT_KEY)) or {}
+            if rec.get("kind") not in ("pipe_supply", "pipe_drain"):
+                continue
+            name = (getattr(g, "name", "") or "").strip()
+            key = next((k for head, k in MEASURE_PIPES if name.startswith(head)), None)
+            L = next((r[1] for r in rec.get("info") or [] if r and r[0] == "ความยาว"), None)
+            try:
+                L = float(str(L).split()[0].replace(",", ""))
+            except (TypeError, ValueError, IndexError):
+                continue
+            if key:
+                out[key] = round(out.get(key, 0.0) + L, 3)
+    return out
+
+
 def build(data, parts=("structure", "roof")):
     """All generated groups for ``parts`` and a Thai summary line. The
     building is generated with its ground floor at z = 0 and the ground at
@@ -8972,6 +9039,8 @@ def build(data, parts=("structure", "roof")):
     except Exception:                                   # noqa: BLE001 -- prices are extra
         pass
     lift_groups(groups, floor_lift(settings_of(data)))
+    if "structure" in parts:                                 # what the model lays, for the BOQ (owner 25 Dec)
+        data["model_measure"] = dict(model_measure(groups), sig=geo_sig(data))
     return groups, count
 
 

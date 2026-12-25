@@ -52,8 +52,9 @@ def test_sample_house_bill_agrees_with_rules_and_model(app):
     from core import wanic_house_gallery as HG
     from core import wanic_quantities as Q
     d = HG.house_data(carport=True)
+    groups = B.build(d)[0]                # the model first: the bill takes the pipes it measured (25 Dec)
     res = Q.compute(d)
-    rev = RV.review(res, B.build(d)[0])
+    rev = RV.review(res, groups)
     bad = [r for r in rev["rows"] if not r[0] and r[1] != "ราคา"]
     assert not bad, bad
     names = {r[1] for r in rev["rows"]}

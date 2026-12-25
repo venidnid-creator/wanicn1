@@ -111,6 +111,33 @@ def _wall_joints(wb, axis, face, inward, lo, a, b, z0, z1, top, size, gr):
         z += size
 
 
+def wall_sides(E, rm, k):
+    """[(edge, along-from, along-to, axis, inner face, inward)] the room's four tiled wall planes."""
+    from core import wanic_building as B
+    x0, y0, x1, y1 = B.room_inner(E, rm, k)
+    t = WALL_TILE_T
+    return (("front", x0, x1, "y", y0 + t, +1), ("back", x0, x1, "y", y1 - t, -1),
+            ("left", y0 + t, y1 - t, "x", x0 + t, +1), ("right", y0 + t, y1 - t, "x", x1 - t, -1))
+
+
+def tile_height(E, fin) -> float:
+    """The wall tiles' height in a room (under the ceiling's 0.30 m)."""
+    return min(float(fin["tile_h"] or 0.0), E["H"] - 0.3)
+
+
+def wall_tile_area(E, rm, k, fin=None) -> float:
+    """m² of wall tile the model lays in a room (owner 25 Dec: the BOQ = the model): every wall round the
+    clear room to the tiles' height, round the doors and under the windows."""
+    from core import wanic_catalog as CAT
+    fin = fin or CAT.finish_of(rm, None, E["settings"])
+    th = tile_height(E, fin)
+    if not fin["wall_tile"] or th <= 0:
+        return 0.0
+    cuts = _cuts(E, rm, k)
+    return sum((b - a) * (z1 - z0) for edge, lo, hi, *_r in wall_sides(E, rm, k)
+               for a, b, z0, z1 in _pieces(lo, hi, cuts[edge], th))
+
+
 def members(E) -> list:
     """[(group, kind)] the screed, the floor tiles with their joints and the wall tiles of every room."""
     from core import wanic_building as B
@@ -184,7 +211,7 @@ def members(E) -> list:
         # the wall tiles round the room, to their height, round the doors and under the windows
         th = float(fin["tile_h"] or 0.0)
         if fin["wall_tile"] and th > 0:
-            th = min(th, H - 0.3)
+            th = tile_height(E, fin)
             wc = {"color": color_of(fin["wall_color"])}
             cuts = _cuts(E, rm, k)
             wb = B._Boxes((0.0, 0.0), (1.0, 0.0), 0.0)
@@ -192,11 +219,12 @@ def members(E) -> list:
             wsize = CAT.tile_size(fin["wall_tile"])
             wg = {"color": _grout(wc["color"])}
             # (edge, along-from, along-to, the tile's wall plane: fixed axis, inner face, the face's step inward)
-            sides = (("front", x0, x1, "y", y0 + t, +1), ("back", x0, x1, "y", y1 - t, -1),
-                     ("left", y0 + t, y1 - t, "x", x0 + t, +1), ("right", y0 + t, y1 - t, "x", x1 - t, -1))
+            sides = wall_sides(E, rm, k)
+            tiled = 0.0
             for edge, lo, hi, axis, face, inward in sides:
                 back = face - inward * t
                 for a, b, z0, z1 in _pieces(lo, hi, cuts[edge], th):
+                    tiled += (b - a) * (z1 - z0)
                     f0, f1 = sorted((back, face))
                     if axis == "y":
                         wb.box(a, b, f0, f1, top + z0, top + z1, wc)
@@ -208,7 +236,8 @@ def members(E) -> list:
                          "wall_tile", "กระเบื้องผนัง", "IfcCovering")
             if g is not None:
                 g.ext[B.EXT_KEY]["info"] = [["ชนิด", rw.get("name", fin["wall_tile"])], ["สี", fin["wall_color"]],
-                                            ["ห้อง", rname], ["สูง", f"{th:.2f} ม."]]
+                                            ["ห้อง", rname], ["สูง", f"{th:.2f} ม."],
+                                            ["พื้นที่", f"{tiled:.2f} ตร.ม."], ["รายการ BOQ", "หมวด 9 งานผนัง"]]
                 out.append((g, "wall_tile"))
     return out
 
@@ -219,12 +248,14 @@ def quantities(E, default_floor=None, holes=None) -> dict:
     from core import wanic_building as B
     from core import wanic_catalog as CAT
     s = E["settings"]
-    wt = float(s["wall_t"])
     floor, screed, wp = {}, {}, 0.0
     for e in B.room_slabs(E):
         rm = e["room"]
         fin = CAT.finish_of(rm, default_floor, s)
-        a = max(float(rm["w"]) - wt, 0) * max(float(rm["d"]) - wt, 0)
+        # the clear room between the plastered faces, as the model's tiles (owner 25 Dec): an outside wall
+        # flush with the columns' outer face leaves the room its full width on that side
+        x0, y0, x1, y1 = B.room_inner(E, rm, e["floor"])
+        a = max(x1 - x0, 0.0) * max(y1 - y0, 0.0)
         if holes:
             a = max(a - B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
                                     holes.get(e["floor"]) or []), 0.0)
@@ -233,7 +264,7 @@ def quantities(E, default_floor=None, holes=None) -> dict:
         if fin["screed"]:
             screed[fin["screed"]] = screed.get(fin["screed"], 0.0) + a
         if fin["waterproof"]:
-            per = 2 * (max(float(rm["w"]) - wt, 0) + max(float(rm["d"]) - wt, 0))
+            per = 2 * (max(x1 - x0, 0.0) + max(y1 - y0, 0.0))
             wp += a + per * CAT.WATERPROOF_UP
     return {"floor": floor, "screed": screed, "waterproof": wp}
 

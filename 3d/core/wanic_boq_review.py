@@ -132,11 +132,126 @@ def check_model(lines, groups) -> list:
     return out
 
 
+def _leaves(groups):
+    def walk(g):
+        ch = getattr(g, "children", None) or []
+        if not ch:
+            yield g
+        for k in ch:
+            yield from walk(k)
+    for top in groups or []:
+        yield from walk(top)
+
+
+def _rec(g) -> dict:
+    from core import wanic_building as B
+    return ((getattr(g, "ext", None) or {}).get(B.EXT_KEY)) or {}
+
+
+def _row(rec, key):
+    return next((r[1] for r in rec.get("info") or [] if r and len(r) > 1 and r[0] == key), None)
+
+
+def check_objects(groups) -> list:
+    """owner 25 Dec «การถอดแบบวัตถุในโมเดล มีชื่อทุกวัตถุ มีปริมาณงาน»: every object of the model has a name, a
+    kind and a quantity in its own unit (ลบ.ม. ตร.ม. ม. กก. ชุด …)."""
+    from core import wanic_partprice as PP
+    leaves = list(_leaves(groups))
+    PP.annotate_units(leaves)
+    no_name = [g for g in leaves if not (getattr(g, "name", "") or "").strip()]
+    no_kind = [g for g in leaves if not _rec(g).get("kind")]
+    vague = sorted({_rec(g).get("kind", "") for g in leaves
+                    if str(_row(_rec(g), "ปริมาณ") or "").strip() in ("", "1 ชิ้น") and _rec(g).get("kind")
+                    and _rec(g).get("kind") not in NOT_WORK})
+    return [(not no_name and not no_kind, "ชื่อวัตถุ",
+             f"วัตถุในโมเดล {len(leaves)} ชิ้น · ไม่มีชื่อ {len(no_name)} · ไม่มีชนิดงาน {len(no_kind)}"),
+            (not vague, "ปริมาณของวัตถุ", "ทุกชิ้นมีปริมาณในหน่วยของงาน" if not vague else
+             "ยังนับเป็น «ชิ้น» ไม่มีหน่วยงาน: " + ", ".join(vague))]
+
+
+#: objects that are no work item of the bill (the ground's grass, the grid lines)
+NOT_WORK = ("grass", "grid", "gridline", "label", "dim")
+
+
+def _sum_area(leaves, kinds, by=None):
+    from core import wanic_partprice as PP
+    out: dict = {}
+    for g in leaves:
+        rec = _rec(g)
+        if rec.get("kind") not in kinds:
+            continue
+        a = PP._num(_row(rec, "พื้นที่"))
+        if a is None:
+            a = PP._area(g, up_only=rec.get("kind") in PP.AREA_UP) if rec.get("kind") != "wall" else PP._area(g)
+        key = by(g, rec) if by else ""
+        out[key] = out.get(key, 0.0) + a
+    return out
+
+
+def check_model_items(lines, groups) -> list:
+    """The model's own quantities against the bill, item by item (owner 25 Dec): walls, wall and floor tiles,
+    every door and window by its code, the pipes, the fish plates."""
+    from core import wanic_building as B
+    from core import wanic_partprice as PP
+    leaves = list(_leaves(groups))
+    out = []
+
+    def cmp(item, m, b, unit, tol=MODEL_TOL, why=""):
+        if m <= 0 and b <= 0:
+            return
+        ok = abs(m - b) <= tol * max(m, b) + 0.02
+        out.append((ok, item, f"ในโมเดล {m:,.2f} {unit} · ใน BOQ {b:,.2f} {unit}" +
+                    ("" if ok else f" — ต่างกันเกิน {tol:.0%}" + (f" ({why})" if why else ""))))
+    net = lambda ln: _num(ln.get("net") or ln.get("qty"))
+    # walls (the bill net of the lintel bands: the model's wall pieces stop at them too)
+    m = sum(_sum_area(leaves, ("wall", "infill")).values())       # one face of each wall piece + the gable brick
+    b = sum(net(ln) for ln in lines if str(ln.get("desc", "")).startswith(("ผนังภายนอก — ", "ผนังภายใน — ")))
+    cmp("ผนังก่อ", m, b, "ตร.ม.")
+    m = sum(_sum_area(leaves, ("wall_tile",)).values())
+    b = sum(net(ln) for ln in lines if "บุกระเบื้อง" in str(ln.get("desc", ""))
+            and not str(ln.get("desc", "")).startswith("ฉาบ"))
+    cmp("กระเบื้องผนัง", m, b, "ตร.ม.")
+    fl = _sum_area(leaves, ("floor_tile",),
+                   by=lambda g, rec: (str(_row(rec, "ชนิด") or "").strip(), str(_row(rec, "สี") or "").strip()))
+    for (name, colour), m in sorted(fl.items()):
+        b = sum(net(ln) for ln in lines if name and str(ln.get("desc", "")).strip().startswith(name)
+                and (not colour or str(ln.get("desc", "")).strip().endswith("สี" + colour)))
+        cmp(f"กระเบื้องพื้น {name[:34]}… สี{colour}", m, b, "ตร.ม.")
+    # doors and windows, each code: as many in the bill as in the model
+    import re
+    codes: dict = {}
+    for g in leaves:
+        rec = _rec(g)
+        if rec.get("kind") in ("door", "window"):
+            mm = re.match(r"([DW]\d+[A-Z]?)\s", (getattr(g, "name", "") or ""))
+            if mm:
+                codes[mm.group(1)] = codes.get(mm.group(1), 0) + 1
+    for code, n in sorted(codes.items()):
+        b = max([net(ln) for ln in lines if str(ln.get("desc", "")).startswith(code + " ")] or [0.0])
+        cmp(f"ประตู/หน้าต่าง {code}", float(n), b, "ชุด", tol=0.0)
+    # the pipes the model laid (the bill takes them × 1.05)
+    meas = B.model_measure(groups)
+    for key, head in (("supply", "ท่อประปา PVC"), ("grey", "ท่อน้ำทิ้ง PVC"), ("soil", "ท่อโสโครก PVC"),
+                      ("treated", "ท่อน้ำที่ผ่านการบำบัด")):
+        mine = [ln for ln in lines if str(ln.get("desc", "")).startswith(head)]
+        b = sum(net(ln) for ln in mine)
+        est = any("ตามท่อในโมเดล" not in str(ln.get("basis", "")) for ln in mine) or not mine
+        cmp(head, float(meas.get(key) or 0.0) * 1.05, b, "ม.",
+            why="BOQ ยังคิดจากค่าประมาณ — คำนวณ BOQ ใหม่หลังสร้างโมเดล" if est else "สร้างโมเดลใหม่หลังแก้ผัง")
+    # fish plates (kg)
+    m = sum(PP._vol(g) * PP.STEEL_KG_M3 for g in leaves if _rec(g).get("kind") == "fishplate")
+    b = sum(net(ln) for ln in lines if str(ln.get("desc", "")).startswith("เหล็กประกับหางปลา"))
+    cmp("เหล็กประกับหางปลา", m, b, "กก.")
+    return out
+
+
 def review(result, groups=None) -> dict:
     lines = (result or {}).get("lines") or []
     rows = check_lines(lines)
     if groups is not None:
+        rows += check_objects(groups)
         rows += check_model(lines, groups)
+        rows += check_model_items(lines, groups)
     priced = [ln for ln in lines if _num(ln.get("qty")) > 0]
     miss = [ln for ln in priced if ln.get("missing")]
     if miss:

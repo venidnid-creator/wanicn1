@@ -1832,6 +1832,8 @@ class BoqDialog(QDialog):
             groups = [g for g in B.generated(self.panel.app.scene) if not g.hidden] or None
         except Exception:                                       # noqa: BLE001 -- no model yet
             groups = None
+        if groups is not None:
+            self.recompute()                     # the bill on the model's latest measure (the pipes, 25 Dec)
         rev = RV.review(self.result, groups)
         if groups is None:
             rev["rows"].append([True, "โมเดล", "ยังไม่ได้สร้างโมเดล 3 มิติ — ตรวจเฉพาะหลักเกณฑ์ (สร้างโมเดลแล้วตรวจอีกครั้ง"
@@ -8708,6 +8710,8 @@ class BuildingPanel(QWidget):
         if callable(n):
             n()
         vp.update()
+        if d.get("model_measure") and d.get("model_measure") != self.data().get("model_measure"):
+            self._write(d)                         # the pipes the model laid, for the BOQ (owner 25 Dec)
         stack, skipped = B.stacked(d)
         msg = (f"สร้างเสร็จ {len(stack)} ชั้น — {B.summary(count)}"
                + (f" (แทนของเดิม {len(old)} ชิ้น)" if old and not incremental else ""))

@@ -219,9 +219,13 @@ def test_fascia_doors_windows_sanitary_and_bathroom_tiles():
     # Sanitary ware with ว480 2.6 labour.
     wc = _by(r, "โถส้วมนั่งราบ")[0]
     assert wc["qty"] == 1 and wc["lab"] == 461
-    # Bathroom wall tiles to 2.00 m less the door, on a sand-cement base.
+    # Bathroom wall tiles to 2.00 m less the door, on a sand-cement base — round the clear room as the model
+    # lays them (owner 25 Dec): outside walls flush with the columns, the inside wall t/2 + plaster in, and
+    # the side walls between the front and back tiles
+    from core import wanic_tiling as TL
     tile = _by(r, "ผนังบุกระเบื้อง")[0]
-    assert close(tile["net"], (2 * (2 + 3) - 4 * 0.2) * 2.0 - 0.7 * 2.0)
+    cw, cd = 2.0 - 0.05, 3.0
+    assert close(tile["net"], 2 * cw * 2.0 + 2 * (cd - 2 * TL.WALL_TILE_T) * 2.0 - 0.7 * 2.0)
     base = _by(r, "ฉาบปูนทรายรองพื้น")[0]
     assert close(base["net"], tile["net"])
     # Floors by room type: 8"x8" in the bathroom.

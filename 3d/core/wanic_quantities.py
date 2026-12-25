@@ -895,23 +895,15 @@ def compute(data, gate: bool = False) -> dict:
             int_face += a if wl.get("exterior") else 2 * a
             ext_face += a if wl.get("exterior") else 0.0
         # Wall tiles inside rooms that have them (bathroom, kitchen …).
+        # the same pieces the model lays (owner 25 Dec «ปริมาณงานที่ถอดแบบถูกต้องทุกชิ้น»): the clear room's
+        # walls to the tiles' height, round the doors and under the windows
+        from core import wanic_tiling as TL
         for e in B.room_slabs(E):
             rm = e["room"]
-            fin = CAT.finish_of(rm)
-            if not fin["wall_tile"] or fin["tile_h"] <= 0:
-                continue
-            k = e["floor"]
-            th = min(fin["tile_h"], H - float(lib["B1"]["h"]))
-            per = 2 * (float(rm["w"]) + float(rm["d"])) - 4 * col_b
-            cut = 0.0
-            for op in E["openings"]:
-                if op["floor"] != k or not B._on_edge(
-                        rm, float(op["op"]["x"]), float(op["op"]["y"])):
-                    continue
-                cut += op["w"] * max(0.0, min(op["sill"] + op["h"], th)
-                                     - op["sill"])
-            area = max(per * th - cut, 0.0)
-            tiles[fin["wall_tile"]] = tiles.get(fin["wall_tile"], 0.0) + area
+            fin = CAT.finish_of(rm, None, s)
+            area = TL.wall_tile_area(E, rm, e["floor"], fin)
+            if area > 0:
+                tiles[fin["wall_tile"]] = tiles.get(fin["wall_tile"], 0.0) + area
         tile_a = sum(tiles.values())
         # เสาเอ็น–ทับหลัง ค.ส.ล. round every opening (4 sides; a door has
         # none at the floor), as the 3D band.
@@ -968,7 +960,7 @@ def compute(data, gate: bool = False) -> dict:
                 tp, tnote = rprice(code, prices)
                 bill.add(g, name, area, "ตร.ม.", mat=tp,
                          lab_code=CAT.wall_tile_labour_code(name),
-                         basis="(เส้นรอบห้อง − กว้างเสา) × ความสูงบุ − ช่องเปิด",
+                         basis="ผนังรอบห้อง (ผิวฉาบถึงผิวฉาบ) × ความสูงบุ − ช่องเปิด (ตามชิ้นในโมเดล)",
                          ref=f"หลักเกณฑ์ 4.2 ข้อ 3.3 · สูตรวัสดุ {code} · "
                              "ว480 2.3.1.3", note=tnote)
         # ฉาบปูนโครงสร้าง เสา คาน ขอบช่องเปิด + จับเซี้ยม 3 ซม. (owner, 16 Dec)
@@ -1308,15 +1300,17 @@ def compute(data, gate: bool = False) -> dict:
                          ref="ว480 1.10.2 (บาท/ตัน ÷ 1,000)")
                 paint_a += heads * 2 * hp["b"] * hp["b"]
             if s.get("fish_plate", True):
-                nf = sum(2 if len(j) > 5 and j[5] == "apex" else 1 for j in B.fish_joints(lines, s))   # a ridge plate = 2
-                if nf:
+                fj = B.fish_joints(lines, s)
+                pieces = B.fish_plate_pieces(fj)              # the plates the model lays (owner 25 Dec)
+                if pieces:
                     lp_, hp_, tp_ = B.FISH_PLATE
                     bl.add(g, f"เหล็กประกับหางปลา PL {lp_ * 1000:.0f}×{hp_ * 1000:.0f}×{tp_ * 1000:.0f} มม. "
-                                "(ยึดจันทันกับอะเส ตะเฆ่ อกไก่)", nf * B.fish_plate_kg(), "กก.",
+                                "(ยึดจันทันกับอะเส ตะเฆ่ อกไก่)", B.fish_plates_kg(fj), "กก.",
                              mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
-                             basis=f"{nf} จุด × 2 แผ่น × {B.fish_plate_kg() / 2:.2f} กก.",
+                             basis=f"{len(fj)} จุด · {len(pieces)} แผ่น (แผ่นสันยาว 2 เท่า สูง +4 ซม.) "
+                                   f"× หนา {tp_ * 1000:.0f} มม. × 7,850 กก./ลบ.ม.",
                              ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
-                    paint_a += nf * 2 * 2 * lp_ * hp_
+                    paint_a += sum(2 * L_ * H_ for L_, H_ in pieces)
                 nc = len(B.post_heads(lines))
                 if nc:
                     cb, ct = B.POST_CAP
@@ -1369,7 +1363,7 @@ def compute(data, gate: bool = False) -> dict:
                          lab_code=la, basis="พื้นที่ตามแนวลาดเอียง",
                          ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
             # Special cap pieces where ridges, hips and verges meet (SCG/CPAC).
-            if s.get("caps", True) and tile["unit"] != "ตร.ม.":
+            if s.get("caps", True):                     # every roof, as the model draws them (owner 25 Dec)
                 from core import wanic_roofclip as RCL
                 acc = RCL.accessories(lines)
                 for key in ("gable_end", "verge_end", "hip_end", "two_way",
@@ -1591,6 +1585,13 @@ def compute(data, gate: bool = False) -> dict:
                  note="ราคาต่อเมตร รวมขาตั้ง " + str(aq["posts"]) + " ต้น")
     # เสาเอ็นเหล็กกล่องผนังหน้าจั่ว (owner, 30 Nov) — the studs the 3-D and the calculation use
     studs = B.gable_studs(data)
+    if studs:                                   # a gable clad in board has its own frame, no studs (as the model)
+        try:
+            s_ = B.settings_of(data)
+            if s_.get("gable_clad", True) and B.gable_cladding(B.roof_lines(data), s_):
+                studs = []
+        except Exception:                       # noqa: BLE001 - no roof lines: the studs as they are
+            pass
     if studs:
         kg = sum((st_["zt"] - st_["z0"]) * st_["kg_m"] for st_ in studs)
         bill.add("roof", "เสาเอ็นผนังหน้าจั่ว เหล็กกล่อง " + " / ".join(sorted({st_["name"] for st_ in studs})) +
