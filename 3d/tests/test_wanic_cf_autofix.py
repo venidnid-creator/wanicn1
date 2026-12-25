@@ -57,7 +57,8 @@ def test_car_port_footing_grows_until_it_passes():
     from core import wanic_minimal as MN
     d = MN.set_data("D24")
     d["settings"].update(carport="2", carport_side="right", carport_foot=[0.5, 0.15, 0.45])
-    assert CP.foot(d) == (0.5, 0.15, 0.45)
+    # owner 25 Dec (the permit set): never thinner than 0.25 ม. — ACI 318 ข้อ 13.3.1.2, 15 ซม. over the mesh
+    assert CP.foot(d) == (0.5, CP.FOOT_T_MIN, 0.55)
     res = C.analyse(d)
     assert any(m.group == "carport" and m.name.startswith("ฐานรากโรงจอดรถ") and not m.ok for m in res["members"])
     line = AU.design_carport_footing(d, res)

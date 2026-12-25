@@ -401,13 +401,16 @@ WET_WORDS = ("ห้องน้ำ", "ห้องส้วม", "ส้วม"
 #: ทางเดินโล่ง (the owner: no wall across an open way) — spaces open to the
 #: outside on their own edges, and spaces that flow into each other inside
 OPEN_OUT_WORDS = ("ระเบียง", "ที่จอดรถ", "โรงรถ", "ชานบ้าน", "หน้าบ้าน", "ทางเดินภายนอก", "ลานซักล้าง", "ซักล้าง",
-                  "ลานอเนกประสงค์", "ใต้ถุน")              # the open ground floor of the DPT designs (16 Dec)
+                  "ลานอเนกประสงค์", "ใต้ถุน", "ลานขนถ่ายสินค้า")              # the open ground floor of the DPT designs (16 Dec)
 OPEN_IN_WORDS = ("ทางเดิน", "โถง", "บันได", "ชานพัก")
 FLOW_WORDS = ("นั่งเล่น", "รับแขก", "รับประทานอาหาร", "ทานข้าว")
 #: a large room of a public building read in grid pieces of one name (the columns on its grid, 16 Dec: the
 #: 22 × 11 m ห้องเก็บสารบบ of a land office) — no wall between two pieces of the same name
 SPLIT_WORDS = ("สารบบ", "เอนกประสงค์", "ห้องประชุม", "ห้องทำงาน", "สำนักงาน", "ห้องเก็บระวาง", "ห้องสมุด", "กลุ่มงาน",
-               "ฝ่าย", "ห้องคอมพิวเตอร์", "เจ้าพนักงานที่ดิน", "ห้องเก็บหลักฐาน", "ห้องเก็บเอกสาร", "อเนกประสงค์", "นมัสการ", "ละหมาด")
+               "ฝ่าย", "ห้องคอมพิวเตอร์", "เจ้าพนักงานที่ดิน", "ห้องเก็บหลักฐาน", "ห้องเก็บเอกสาร", "อเนกประสงค์", "นมัสการ", "ละหมาด",
+               # 1.3 อาคารพาณิชย์ โรงงาน โกดัง (owner 25 Dec, wanic_biz_plans): the open bays of a workshop,
+               # a scrap yard, a warehouse, a café and a shop
+               "พื้นที่ซ่อมรถ", "ลานรับซื้อ", "พื้นที่คัดแยก", "คลังสินค้า", "พื้นที่นั่งร้านกาแฟ", "พื้นที่ขายสินค้า")
 
 
 def split_room(name) -> bool:

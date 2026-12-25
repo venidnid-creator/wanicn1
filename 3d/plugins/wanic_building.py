@@ -5701,7 +5701,9 @@ class BuildingPanel(QWidget):
         self._pub_code = None
         self.hg_pub = {}
         for key_, groups_, first_ in (("dpt", PP_.DPT_GROUPS, "— เลือกแบบของกรมโยธาธิการและผังเมือง (103 แบบ) —"),
-                                      ("gov", PP_.GOV_GROUPS, "— เลือกอาคารราชการ —")):
+                                      ("gov", PP_.GOV_GROUPS, "— เลือกอาคารราชการ —"),
+                                      ("biz", PP_.BIZ_GROUPS, "— เลือกอู่ซ่อมรถ โรงรับซื้อของเก่า โกดัง ร้านกาแฟ "
+                                                              "ร้านสะดวกซื้อ —")):
             cbx = QComboBox()
             cbx.addItem(first_, "")
             for g_ in groups_:
@@ -5723,6 +5725,9 @@ class BuildingPanel(QWidget):
         self.hg_pub_info.setVisible(False)
         hgf.addRow("1.1 แบบกรมโยธาฯ", self.hg_pub["dpt"])
         hgf.addRow("1.2 อาคารราชการ", self.hg_pub["gov"])
+        # 1.3 (owner 25 Dec «เพิ่ม โรงงาน ซ่อม รถ โรงงานรับซื้อของเก่า โกดัง ร้านกาแฟ … ร้านสะดวกซื้อ หลายแบบ»
+        # + «เพิ่มเป็นเมนูใหม่ ได้เลย») — wanic_biz_plans
+        hgf.addRow("1.3 อาคารพาณิชย์ โรงงาน", self.hg_pub["biz"])
         hgf.addRow("", self.hg_pub_info)
         hgf.addRow("2. สไตล์", self.hg_style)
         hgf.addRow("3. แบบบ้าน", smp)
@@ -6390,11 +6395,12 @@ class BuildingPanel(QWidget):
         from core import wanic_public_plans as PP
         cb = self.hg_pub[key]
         code = cb.currentData() or ""
-        other = self.hg_pub["gov" if key == "dpt" else "dpt"]
         if code:
-            other.blockSignals(True)
-            other.setCurrentIndex(0)
-            other.blockSignals(False)
+            for k_, other in self.hg_pub.items():       # one list chosen at a time (1.1 / 1.2 / 1.3)
+                if k_ != key:
+                    other.blockSignals(True)
+                    other.setCurrentIndex(0)
+                    other.blockSignals(False)
         self._pub_code = code if code and PP.has_layout(code) else None
         e = PP.entry(code) if code else None
         if not e:
@@ -6405,7 +6411,7 @@ class BuildingPanel(QWidget):
         if e.get("detail"):
             lines.insert(1, e["detail"])
         link = (f'<a href="{e["url"]}">เปิดแบบต้นฉบับ (แบบแปลน รายการ ประมาณราคา)</a>' if e.get("url")
-                else "แบบต้นฉบับ: ชุดแบบที่ได้รับมา (ไม่มีลิงก์เผยแพร่)")
+                else "" if code.startswith("BIZ-") else "แบบต้นฉบับ: ชุดแบบที่ได้รับมา (ไม่มีลิงก์เผยแพร่)")
         if not PP.has_layout(code):
             lines.append("ผังห้องของแบบนี้ยังไม่ได้ถอดเข้าโปรแกรม (แบบต้นฉบับเป็นภาพสแกน) — ยังสร้างโมเดลไม่ได้")
         self.hg_pub_info.setText("<br>".join(lines[:1] + lines[2:]) + "<br>" + link)

@@ -43,7 +43,11 @@ CLEAR_H = 2.50               # under the beams at the low (back) end
 COL = (0.10, 0.0032)         # box 100×100×3.2
 BEAM = (0.15, 0.05, 0.0032)  # box 150×50×3.2
 PURLIN_H, PURLIN_KG, PURLIN_SP = 0.075, 3.25, 0.80
-FOOT = (0.80, 0.20, 0.80)    # side, thickness, depth to its underside (the least; «แก้ไขให้ผ่าน» grows it)
+#: the least footing thickness: ACI 318-19 13.3.1.2 — a footing on soil at least 150 mm of concrete above its
+#: bottom bars: cover 75 + the 2-way mesh DB12 (2 × 12) + 150 = 249 → 0.25 ม. (owner 25 Dec, the permit set:
+#: the car port's 0.20 ม. footing had only 10 ซม. above its mesh)
+FOOT_T_MIN = 0.25
+FOOT = (0.80, FOOT_T_MIN, 0.80)    # side, thickness, depth to its underside (the least; «แก้ไขให้ผ่าน» grows it)
 FOOT_MAX = (2.00, 0.40, 1.50)
 
 
@@ -73,7 +77,8 @@ def foot(data) -> tuple:
     v = ((data or {}).get("settings") or {}).get("carport_foot")
     try:
         a, t, d = (float(x) for x in v)
-        return (max(a, 0.5), max(t, 0.15), max(d, t + 0.3))
+        t = max(t, FOOT_T_MIN)
+        return (max(a, 0.5), t, max(d, t + 0.3))
     except (TypeError, ValueError):
         return FOOT
 FASCIA_H = 0.30
@@ -567,7 +572,8 @@ def checks(data, b_) -> list:
     p_soil = (P + h * sc["kg_m"] + wf + ws) / af
     out.append(Mb("carport", f"ฐานรากโรงจอดรถ {F_[0]:.2f}×{F_[0]:.2f}×{F_[1]:.2f} ม. ลึก {F_[2]:.2f} ม.",
                   f"แรงดันดิน {p_soil / 1000:,.2f} ตัน/ตร.ม.", f"ดินรับได้ {qa / 1000:,.2f} ตัน/ตร.ม.",
-                  p_soil / qa if qa else 9.9, "น้ำหนักเสา + ฐาน + ดินถม",
+                  p_soil / qa if qa else 9.9, f"น้ำหนักเสา + ฐาน + ดินถม · ความลึกเหนือเหล็กล่าง "
+                  f"{(F_[1] - 0.075 - 0.024) * 100:.1f} ≥ 15 ซม. (ACI 318 ข้อ 13.3.1.2)",
                   qty=P / 1000.0, qty_unit="ตัน ต่อเสา"))
     out[-1].dl = (f"{(P - P_l + h * sc['kg_m'] + wf + ws) / 1000:,.2f} ตัน (จากเสา + เสาเอง + ฐาน ค.ส.ล. 2,400 + ดินถม)")
     out[-1].ll = f"{P_l / 1000:,.2f} ตัน · " + LLT

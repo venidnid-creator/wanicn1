@@ -152,7 +152,7 @@ DEFAULT_SAMPLE = "H1"
 #: rooms that get no door of their own on the way in (the porch is outside, the stair is open to the hall)
 _NO_DOOR = (PORCH, STAIR)
 #: open spaces of the DPT designs (wanic_public_plans): under the house, the car park — no walls, no door
-OPEN_SPACES = ("ลานอเนกประสงค์", "ใต้ถุน", "ที่จอดรถ", "ลานซักล้าง", "ชาน")
+OPEN_SPACES = ("ลานอเนกประสงค์", "ใต้ถุน", "ที่จอดรถ", "ลานซักล้าง", "ชาน", "ลานขนถ่ายสินค้า")
 #: rooms a door into another room is taken from, best first
 _HUBS = (HALL, LIVING, "ห้องรับประทานอาหาร", "ห้องครัว", "ลานอเนกประสงค์", "ใต้ถุน", "ชาน")
 
@@ -223,6 +223,34 @@ def _door(ax, ln, lo, hi, code, fallback="D1"):
     return None
 
 
+#: the open bays of 1.3 อาคารพาณิชย์ โรงงาน โกดัง (owner 25 Dec, wanic_biz_plans): each bay is the hub its
+#: office / store / bathroom opens from, and its front door is on the bay's front wall (one per bay name)
+BIZ_BAYS = ("พื้นที่ซ่อมรถ", "ลานรับซื้อ", "พื้นที่คัดแยก", "คลังสินค้า", "พื้นที่นั่งร้านกาแฟ", "พื้นที่ขายสินค้า",
+            "เคาน์เตอร์บาร์กาแฟ", "ห้องพ่นสี")
+
+
+def _bay(name) -> bool:
+    return str(name or "").startswith(BIZ_BAYS)
+
+
+def _door_on(o, r) -> bool:
+    """Door ``o`` on one of room ``r``'s walls."""
+    if not o or o.get("type") != "door":
+        return False
+    return any(e[0] == "y" and abs(o["y"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["x"] <= e[3] + 1e-6 or
+               e[0] == "x" and abs(o["x"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["y"] <= e[3] + 1e-6
+               for e in _edges(r))
+
+
+def _door_out(o, r, rooms) -> bool:
+    """Door ``o`` on an outside stretch of room ``r``'s walls (to the outside or an open space)."""
+    if not o or o.get("type") != "door":
+        return False
+    return any(e[0] == "y" and abs(o["y"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["x"] <= e[3] + 1e-6 or
+               e[0] == "x" and abs(o["x"] - e[1]) < 1e-6 and e[2] - 1e-6 <= o["y"] <= e[3] + 1e-6
+               for e in _free(r, rooms))
+
+
 def openings(rooms, st, floor=0, prefer=None, top=False, pool=False, public=False) -> list:
     """Doors and windows of one floor: a door into every room from its hub (``prefer`` names the room a
     bathroom / store opens from), the front door from the porch (or the living room's front wall), a back
@@ -241,6 +269,16 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False, public=Fals
         n = r["name"]
         if n in _NO_DOOR or n == HALL or n in OPEN_SPACES:
             continue
+        if _bay(n):                                   # a bay: its front door below; upstairs off the stair
+            if floor > 0 and not any(_door_on(o, r) for o in out) and not any(
+                    q is not r and q["name"] == n and any(_door_on(o, q) for o in out) for q in rooms):
+                for o in rooms:
+                    if o["name"] in (STAIR, HALL, PORCH):
+                        s_ = shared(r, o)
+                        if s_ and s_[3] - s_[2] >= 1.0 - 1e-6:
+                            add(_door(*s_, st["inner"]))
+                            break
+            continue
         want = prefer.get((floor, i), prefer.get(i))
         cands = []
         if want:
@@ -251,6 +289,7 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False, public=Fals
         else:
             for h in _HUBS:
                 cands += [o for o in rooms if o is not r and o["name"] == h and o not in cands]
+            cands += [o for o in rooms if o is not r and _bay(o["name"]) and o not in cands]
             if _wet(n) or n == "ห้องเก็บของ":
                 cands += [o for o in rooms if o is not r and o["name"].startswith("ห้องนอน")]
         for o in cands:
@@ -289,6 +328,26 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False, public=Fals
             for r in rooms:
                 if r["name"] in (LIVING, HALL):
                     fr = [e for e in _free(r, rooms) if e[4] == "front"]
+                    if fr:
+                        add(_door(*fr[0][:4], st["front"]))
+                        break
+        for nm in dict.fromkeys(r["name"] for r in rooms if _bay(r["name"])):     # a bay's own front door
+            pieces = [r for r in rooms if r["name"] == nm]
+            if any(_door_out(o, q, rooms) for o in out for q in pieces):
+                continue
+            put = False
+            for p in porch:                           # off the shop's porch / the café's terrace
+                for q in pieces:
+                    s_ = shared(p, q)
+                    if s_ and s_[3] - s_[2] >= 1.2:
+                        add(_door(*s_, st["front"]))
+                        put = True
+                        break
+                if put:
+                    break
+            if not put:
+                for q in sorted(pieces, key=lambda q: (float(q["y"]), float(q["x"]))):
+                    fr = sorted(_free(q, rooms), key=lambda e: (e[4] != "front", -(e[3] - e[2])))
                     if fr:
                         add(_door(*fr[0][:4], st["front"]))
                         break
