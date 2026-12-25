@@ -190,7 +190,7 @@ CREATE TABLE IF NOT EXISTS notice_lives(
 
 # ความสัมพันธ์ของประกาศฉบับใหม่กับฉบับเดิม (เจ้าของ 25 ธ.ค. 2569: «ให้ดูว่าได้ยกเลิกประกาศเดิมหรือไม่ หากไม่ยกเลิก
 # ให้ปรับตามประกาศเดิมและประกาศใหม่ โดยให้มีข้อมูลที่ดูได้ และอ้างอิงได้ ทั้งเก่าและใหม่»)
-MODES = [("replace", "ยกเลิกประกาศเดิม — ใช้ฉบับนี้แทนทั้งหมด"),
+MODES = [("replace", "ยกเลิกประกาศเดิม — ใช้ฉบับนี้แทนทั้งหมด (ฉบับเดิมยังเก็บไว้ตรวจสอบ ไม่ลบ)"),
          ("amend", "ไม่ยกเลิกประกาศเดิม — แก้ไข/เพิ่มเติมเฉพาะบางรายการ (รายการอื่นใช้ฉบับเดิม)")]
 
 
@@ -393,7 +393,22 @@ class LifecycleMixin:
         r = self.one("SELECT data FROM life_notices WHERE id=?", (nid,))
         return bytes(r["data"]) if r and r["data"] else b""
 
+    def notice_deletable(self, nid) -> tuple[bool, str]:
+        """เจ้าของ 25 ธ.ค. 2569: «เมื่อแนบประกาศใหม่ ให้ประกาศเดิมยังอยู่ ไม่ลบ ไว้สำหรับตรวจสอบ» —
+        ลบได้เฉพาะฉบับที่แนบล่าสุด (กรณีแนบผิด); ฉบับเดิมทุกฉบับเก็บไว้ตรวจสอบและอ้างอิง."""
+        last = self.one("SELECT MAX(id) AS m FROM life_notices")
+        if not last or last["m"] != nid:
+            return False, ("ประกาศฉบับเดิมเก็บไว้สำหรับตรวจสอบและอ้างอิง ลบไม่ได้ — ถ้าฉบับใหม่ยกเลิกฉบับนี้ "
+                           "ให้กำหนดในฉบับใหม่ว่า «ยกเลิกประกาศเดิม» (ฉบับนี้จะแสดงว่าถูกยกเลิก)")
+        n = self.one("SELECT note FROM life_notices WHERE id=?", (nid,))
+        if n and "ไฟล์ในชุดโปรแกรม" in (n["note"] or ""):
+            return False, "ประกาศที่มากับโปรแกรมเป็นฉบับอ้างอิง ลบไม่ได้"
+        return True, ""
+
     def delete_notice(self, nid):
+        ok, why = self.notice_deletable(nid)
+        if not ok:
+            raise ValueError(why)
         self.run("DELETE FROM life_notices WHERE id=?", (nid,))
 
     def life_items(self, category_id=None):

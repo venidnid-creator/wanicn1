@@ -166,7 +166,7 @@ class NoticesDialog(QDialog):
         lay.addWidget(self.t, 1)
         row = QHBoxLayout()
         for txt, fn in (("เปิดไฟล์ประกาศ", self.open_file), ("ดู/แก้อัตราในฉบับนี้…", self.rates),
-                        ("เปลี่ยนความสัมพันธ์…", self.edit), ("ลบฉบับนี้", self.delete),
+                        ("เปลี่ยนความสัมพันธ์…", self.edit), ("ลบ (เฉพาะฉบับที่แนบผิดล่าสุด)", self.delete),
                         ("พิมพ์ตารางเทียบทุกฉบับ", self.print_cmp)):
             b = QPushButton(T(txt))
             b.clicked.connect(fn)
@@ -241,7 +241,11 @@ class NoticesDialog(QDialog):
         nid = self._cur()
         if nid is None:
             return
-        if QMessageBox.question(self, PRODUCT_TH, T("ลบประกาศฉบับนี้และอัตราของฉบับนี้?")) == QMessageBox.Yes:
+        ok, why = self.s.notice_deletable(nid)
+        if not ok:
+            return QMessageBox.information(self, PRODUCT_TH, T(why))
+        if QMessageBox.question(self, PRODUCT_TH, T("ลบประกาศที่แนบล่าสุด (แนบผิด) และอัตราของฉบับนี้?\n"
+                                                    "ประกาศฉบับเดิมทั้งหมดยังเก็บไว้ตรวจสอบ")) == QMessageBox.Yes:
             self.s.delete_notice(nid)
             self.s.apply_notices()
             self.refresh()

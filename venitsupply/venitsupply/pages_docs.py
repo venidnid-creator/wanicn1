@@ -188,6 +188,10 @@ class AttachmentsDialog(QDialog):
         r = self._cur()
         if r is None:
             return
+        if r["source"] == "n":                       # ประกาศฉบับเดิมเก็บไว้ตรวจสอบ (เจ้าของ 25 ธ.ค. 2569)
+            ok, why = self.store.notice_deletable(r["id"])
+            if not ok:
+                return QMessageBox.information(self, PRODUCT_TH, T(why))
         if QMessageBox.question(self, PRODUCT_TH, T(f"ลบเอกสาร «{r['title']}» ออกจากโปรแกรมและโฟลเดอร์?")) \
                 != QMessageBox.Yes:
             return

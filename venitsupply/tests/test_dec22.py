@@ -197,8 +197,7 @@ def test_life_notices_cancel_or_amend(store):
     assert LC.detect_mode("ให้ยกเลิกความในข้อ 3 และให้ใช้ความต่อไปนี้แทน")[0] == "amend"
     assert LC.detect_mode("ประกาศ (ฉบับที่ 2) แก้ไขเพิ่มเติม")[0] == "amend"
     assert LC.detect_mode("ไม่มีข้อความ")[0] is None
-    for n in store.notices():
-        store.delete_notice(n["id"])
+    store.run("DELETE FROM life_notices")                 # เริ่มทดสอบจากว่าง (ผู้ใช้ลบฉบับเดิมไม่ได้)
     cats = {c["code"]: c for c in store.categories("asset")}
     a, b = sorted(cats)[:2]
     n1 = store.attach_notice("ประกาศ ก", "2022-10-03", b"%PDF-1", "a.pdf", mode="replace")
@@ -223,3 +222,24 @@ def test_life_notices_cancel_or_amend(store):
     from venitsupply.pages_notices import compare_report
     h = compare_report(store).html()
     assert "ฉบับที่ 3" in h and "ถูกยกเลิกโดย" in h
+
+
+
+def test_old_notices_kept_for_audit(store):
+    """เจ้าของ 25 ธ.ค. 2569: เมื่อแนบประกาศใหม่ ให้ประกาศเดิมยังอยู่ ไม่ลบ ไว้สำหรับตรวจสอบ."""
+    import pytest
+    before = {n["id"] for n in store.notices()}
+    n1 = store.attach_notice("ประกาศ เดิม", "2023-10-01", b"%PDF-old", "old.pdf", mode="replace")
+    n2 = store.attach_notice("ประกาศ ใหม่", "2026-10-01", b"%PDF-new", "new.pdf", mode="replace")
+    ids = {n["id"] for n in store.notices()}
+    assert before | {n1, n2} == ids                       # ฉบับเดิมทุกฉบับยังอยู่
+    assert store.notice_data(n1) == b"%PDF-old"           # เปิดไฟล์ฉบับเดิมได้
+    st = {n["id"]: n for n in store.notices_status()}
+    assert not st[n1]["active"] and "ถูกยกเลิกโดย ประกาศ ใหม่" in st[n1]["status"]
+    with pytest.raises(ValueError, match="ตรวจสอบ"):
+        store.delete_notice(n1)
+    for b in before:
+        assert not store.notice_deletable(b)[0]
+    assert store.notice_deletable(n2)[0]                  # ฉบับที่แนบล่าสุด (แนบผิด) ลบได้
+    store.delete_notice(n2)
+    assert n1 in {n["id"] for n in store.notices()}
