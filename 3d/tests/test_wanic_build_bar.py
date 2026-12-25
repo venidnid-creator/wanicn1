@@ -69,3 +69,29 @@ def test_a_click_builds_that_part_only_then_takes_it_out(monkeypatch):
     bb.run("all")
     assert not [g for g in B.generated(app.scene, B.VIEW_PARTS) if g.hidden]
     assert all(a.isChecked() for k, a in bb.actions.items() if a.isCheckable())
+
+
+def test_ceiling_and_the_trades_have_their_own_buttons(monkeypatch):
+    """Owner, 25 Dec «เพิ่มเติม ให้มีฝ้า และ จุดอื่น ๆ ด้วยครับ จะได้ดูง่ายขึ้น»."""
+    from plugins import wanic_build_bar as WB
+    app, panel, bb, bar, win = _setup(monkeypatch)
+    keys = [s[0] for s in WB.STEPS if s]
+    for k in ("ceiling", "electric", "plumbing", "aircon", "site"):
+        assert k in keys and keys.index("roof") < keys.index(k) < keys.index("rebar")
+    bb.actions["ceiling"].setChecked(True)
+    kind = bb._kind_of()
+    shown = [g for g in bb._groups() if not g.hidden]
+    assert shown and all(kind(g) in WB.CEILING for g in shown)
+
+
+def test_hide_what_is_selected_then_bring_it_back(monkeypatch):
+    """Owner, 25 Dec «กดเลือก วัสดุ และ กดปุ่มให้หาย กดอีกที่ให้ปรากฎ»."""
+    app, panel, bb, bar, win = _setup(monkeypatch)
+    assert "hide_sel" in bb.actions
+    bb.actions["all"].trigger()
+    g = next(g for g in bb._groups() if not g.hidden)
+    app.scene.selection.clear()
+    app.scene.selection.add(g)
+    assert bb.hide_or_show() == 1 and g.hidden
+    assert bb.hide_or_show() == -1 and not g.hidden          # nothing selected: back again
+    assert bb.hide_or_show() == 0                            # nothing hidden by it: only a hint

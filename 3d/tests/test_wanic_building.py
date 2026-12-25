@@ -1695,3 +1695,14 @@ def test_a_car_port_room_lies_on_the_ground():
     # the open front edge is down; the edge against the living room stays at the floor
     assert any(e["p0"][1] == rm["y"] == e["p1"][1] for e in low)
     assert not any(e["p0"][0] == e["p1"][0] == rm["x"] + rm["w"] for e in low)
+
+
+@pytest.mark.parametrize("roof", ["shed", "mini1", "mini2", "mini4"])
+def test_no_two_gable_studs_stand_in_one_place(roof):
+    """Owner, 25 Dec «เหล็กซ้อนกันหลายจุด ให้มี 1 อัน»: where two under-roof walls meet at a corner, one stud."""
+    for d in (_mini(roof), _l_house(roof)):
+        st = B.gable_studs(d)
+        for i, a in enumerate(st):
+            for b in st[i + 1:]:
+                assert not (abs(a["x"] - b["x"]) < (a["a"] + b["a"]) / 2 - 1e-6
+                            and abs(a["y"] - b["y"]) < (a["a"] + b["a"]) / 2 - 1e-6), (a, b)

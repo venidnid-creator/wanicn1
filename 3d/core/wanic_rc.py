@@ -133,6 +133,15 @@ def spacing(s) -> str:
     return t if len(t.split(".")[1]) >= 2 else f"{float(s):.2f}"
 
 
+def beam_clear(spec, bar) -> "float | None":
+    """The clear gap (m) between the bars of one layer across a beam: (b − 2 cover − 2 stirrups − n d)/(n − 1)."""
+    if not bar or not bar.n or bar.n < 2:
+        return None
+    b = float(spec.get("b", 0.2) or 0.2)
+    st = parse_bar(spec.get("stir"))
+    return (b - 2 * cover_of(spec, "beam") - 2 * (st.d if st else 6) / 1000.0 - bar.n * bar.d / 1000.0) / (bar.n - 1)
+
+
 def beam_depth(spec) -> float:
     """d (m) of a beam: h less the cover, the stirrup and half the bottom bar -- the one value of the
     calculation, the calc book and the drawings (a 9 Dec review: it was 6 + 6 mm or 12 mm by place,
@@ -302,8 +311,24 @@ def hook_90(bar: Bar) -> float:
 
 
 def hook_180(bar: Bar) -> float:
-    """ข้อ 5.3.4.1 (2): RB under 15 mm — a 180° hook running on 4 d, at least 60 mm."""
-    return max(4 * bar.d / 1000.0, 0.060)
+    """ข้อ 5.3.4.1 (2): RB under 15 mm — a 180° hook running on 4 d, at least 60 mm; ACI 318-19 25.3.1 asks
+    4 d and at least 65 mm — the larger (owner 25 Dec «ตรวจสอบเหล็ก ว่าเป็นไปตาม วสท และมาตรฐานอื่น ๆ»)."""
+    return max(4 * bar.d / 1000.0, 0.065)
+
+
+def bend_diameter(bar: Bar, tie: bool = False) -> float:
+    """The least inside diameter a bar is bent round (ม.) — ACI 318-19 ตาราง 25.3.1 (main bars: Ø10–25 6 d,
+    Ø28–36 8 d) and 25.3.2 (stirrups and ties Ø ≤ 16: 4 d; larger as main bars)."""
+    if tie and bar.d <= 16:
+        return 4 * bar.d / 1000.0
+    return (6 if bar.d <= 25 else 8) * bar.d / 1000.0
+
+
+def bend_text() -> str:
+    """The bending rule as the general notes print it (one source with ``bend_diameter``)."""
+    return ("การดัดเหล็ก: ดัดเย็น ห้ามเผาไฟ เส้นผ่านศูนย์กลางภายในส่วนดัดไม่น้อยกว่า 6 เท่า (Ø10–25 มม.) "
+            "และ 8 เท่า (Ø28 มม. ขึ้นไป) ของเส้นผ่านศูนย์กลางเหล็ก · เหล็กปลอก Ø16 มม. ลงมา 4 เท่า (ACI 318-19 ตาราง 25.3.1–25.3.2) · "
+            "ขอ 90° ยื่น 12d · ขอ 180° ยื่น 4d ไม่น้อยกว่า 6.5 ซม. · ขอปลอก 135° ยื่น 6d ไม่น้อยกว่า 7.5 ซม.")
 
 
 def foot_leg(bar: Bar, room: float = 9.9) -> float:
@@ -566,6 +591,14 @@ def check(mark: str, spec: dict) -> Result:
             rho = have / (b * 100 * d * 100) if b and d > 0 else 0
             if rho > 0.04:
                 C(Check(False, f"{name} {rho * 100:.1f}% — เกิน 4% ของหน้าตัด"))
+        for name, bar in (("เหล็กล่าง", bot), ("เหล็กบน", top)):
+            gap = beam_clear(spec, bar)
+            if gap is None:
+                continue
+            gmin = max(0.025, bar.d / 1000.0)
+            # owner 25 Dec «ตรวจสอบเหล็ก … ระยะทาบ คอบเวอร์ลิ่ง การงอ»: one layer must fit across the beam
+            C(_need(gap >= gmin - 5e-4, f"ช่องว่างระหว่าง{name} {gap * 100:.1f} ≥ {gmin * 100:.1f} ซม. (ACI 318-19 25.2.1: 2.5 ซม., d)",
+                    f"ช่องว่างระหว่าง{name} {gap * 100:.1f} ซม. แคบกว่า {gmin * 100:.1f} ซม. — ใช้เหล็กเส้นใหญ่ขึ้นจำนวนน้อยลง"))
         if not stir or not stir.s:
             C(Check(False, f"เหล็กปลอก «{spec.get('stir', '')}» อ่านไม่ได้ — เขียนแบบ RB6@0.15"))
         else:
@@ -609,7 +642,15 @@ def suggest(spec: dict) -> dict:
         bad = " ".join(c.text for c in res.checks if not c.ok)
         if not bad:
             break
-        if kind == "beam" and "เหล็กล่าง" in bad:
+        if kind == "beam" and "ช่องว่างระหว่าง" in bad:
+            key = "bot" if "ช่องว่างระหว่างเหล็กล่าง" in bad and "แคบกว่า" in bad.split("ช่องว่างระหว่างเหล็กล่าง", 1)[1][:40] else "top"
+            b_ = parse_bar(out.get(key))
+            nxt = next((dd for dd in SIZES["DB"] if dd > b_.d), None) if b_ else None
+            if not nxt:
+                break
+            n_ = max(2, math.ceil(b_.n * b_.d ** 2 / nxt ** 2 - 1e-9))
+            out[key] = f"{n_}-DB{nxt}"
+        elif kind == "beam" and "เหล็กล่าง" in bad:
             b_ = parse_bar(out.get("bot"))
             if not b_:
                 break

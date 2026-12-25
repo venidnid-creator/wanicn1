@@ -7437,7 +7437,14 @@ def gable_studs(data, lines=None) -> list:
             wl_ = inf.get("wall") or {}
             ox_, oy_ = wl_.get("out") or (0.0, 0.0)
             sh_ = (cb / 2 - a_ / 2 - wall_offset(E, wl_)) if wl_ else 0.0
-            out.append({"x": px + ox_ * sh_, "y": py + oy_ * sh_, "_px": px, "_py": py,
+            sx_, sy_ = px + ox_ * sh_, py + oy_ * sh_
+            twin = next((q for q in out if abs(sx_ - q["x"]) < (a_ + q["a"]) / 2 - 1e-6
+                         and abs(sy_ - q["y"]) < (a_ + q["a"]) / 2 - 1e-6), None)
+            if twin is not None:                      # two walls meet at a corner: one stud (owner 25 Dec «เหล็กซ้อนกัน ให้มี 1 อัน»)
+                twin["trib"] += Lp / k_
+                twin["zt"] = max(twin["zt"], zt - 0.02)
+                continue
+            out.append({"x": sx_, "y": sy_, "_px": px, "_py": py,
                         "z0": inf["z0"] + HEAD_PLATE["t"], "zt": zt - 0.02, "a": a_, "t": t_,
                         "name": nm, "kg_m": kg_m, "trib": Lp / k_})
     for q in out:

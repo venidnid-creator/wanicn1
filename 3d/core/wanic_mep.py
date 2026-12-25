@@ -155,6 +155,12 @@ def placed_in(E, rm, k) -> list:
             x0 <= float(e["el"]["x"]) <= x1 and y0 <= float(e["el"]["y"]) <= y1]
 
 
+def _front(wl) -> bool:
+    """The wall faces the street (the front, −y): no outdoor unit there (owner 25 Dec «แอร์ต้องอยู่ด้านข้าง
+    โชว์หน้าบ้าน ต้องสวย»)."""
+    return bool(wl.get("exterior")) and (wl.get("out") or (0.0, 0.0))[1] < -0.5
+
+
 def _ac_wall_near(E, rm, k, el):
     """The room's wall nearest the AC point placed — an exterior one whenever the room has one (owner 18 Dec
     image 431 «จัดวางห้องน้ำใหม่ครับ ต้องไม่ซ้อนกัน»: a bedroom's unit on the wall it shares with the bathroom
@@ -164,11 +170,16 @@ def _ac_wall_near(E, rm, k, el):
     ext = any(wl["floor"] == k and wl.get("exterior")
               and B._on_edge(rm, (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2)
               for wl in E["walls"])
+    side = any(wl["floor"] == k and wl.get("exterior") and not _front(wl)
+               and B._on_edge(rm, (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2)
+               for wl in E["walls"])
     for wl in E["walls"]:
         if wl["floor"] != k or (ext and not wl.get("exterior")):
             continue
         mx, my = (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2
         if not B._on_edge(rm, mx, my):
+            continue
+        if _front(wl) and side:
             continue
         (ax, ay), (bx, by) = wl["p0"], wl["p1"]
         L = math.hypot(bx - ax, by - ay) or 1.0
@@ -190,9 +201,37 @@ def _ac_wall(E, rm, k):
         mx, my = (wl["p0"][0] + wl["p1"][0]) / 2, (wl["p0"][1] + wl["p1"][1]) / 2
         if not B._on_edge(rm, mx, my):
             continue
-        score = wl["L"] - 0.5 * len(wl["openings"])
+        score = wl["L"] - 0.5 * len(wl["openings"]) - (100.0 if _front(wl) else 0.0)
         if best is None or score > best[0]:
             best = (score, wl)
+    if best is None or _front(best[1]):
+        under = _parking_side(E, rm, k)                 # the side wall under the car port roof
+        if under is not None:
+            return under
+    return best[1] if best else None
+
+
+def _parking_side(E, rm, k):
+    """A wall of the room shared with a car port (open, roofed — not seen from the street): a copy of it
+    that faces the car port, so the outdoor unit can hang there instead of on the front."""
+    from core import wanic_building as B
+    rooms = E["floors"][k]["rooms"] if k < len(E["floors"]) else []
+    best = None
+    for wl in E["walls"]:
+        if wl["floor"] != k or wl.get("exterior"):
+            continue
+        (ax, ay), (bx, by) = wl["p0"], wl["p1"]
+        mx, my = (ax + bx) / 2, (ay + by) / 2
+        if not B._on_edge(rm, mx, my):
+            continue
+        L = math.hypot(bx - ax, by - ay) or 1.0
+        for sg in (1.0, -1.0):
+            nx, ny = sg * -(by - ay) / L, sg * (bx - ax) / L
+            if B.room_at([rm], mx + nx * 0.3, my + ny * 0.3) is not None:
+                continue                                 # that side is the room itself
+            other = B.room_at(rooms, mx + nx * 0.3, my + ny * 0.3)
+            if other is not None and B.is_parking(other) and (best is None or L > best[0]):
+                best = (L, dict(wl, exterior=True, out=(round(nx, 9), round(ny, 9)), under_carport=True))
     return best[1] if best else None
 
 
@@ -378,7 +417,8 @@ def members(data, E=None):
         # in the ceiling to the nearest outside wall, the BOQ still counts the unit)
         cxu = p0[0] + ux * mid + ox * (outer + 0.45)
         cyu = p0[1] + uy * mid + oy * (outer + 0.45)
-        if not wl.get("exterior") or B.room_at(E["floors"][k]["rooms"], cxu, cyu) is not None:
+        inside = B.room_at(E["floors"][k]["rooms"], cxu, cyu)
+        if not wl.get("exterior") or (inside is not None and not (wl.get("under_carport") and B.is_parking(inside))):
             continue
         b0, b1 = sorted((-sgn * dn, -sgn * df))
         bo = B._Boxes(p0, u, 0.0)

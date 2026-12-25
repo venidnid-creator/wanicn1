@@ -578,8 +578,8 @@ def compute(data, gate: bool = False) -> dict:
                 area += 2 * h * clear
                 sand_gb += b * clear * float(o["gb_sand"])
             else:
-                t = _slab_t_at(E, lib, e)
-                area += (b + 2 * (h - t) if t else b + 2 * h) * clear
+                ta, tb = slab_t_sides(E, lib, e)
+                area += (b + (h - ta) + (h - tb)) * clear
                 soffit += clear
             sp = S.parse_bar(bm.get("top", ""))
             if sp and sp[0]:
@@ -1829,6 +1829,27 @@ def _col_half(E, lib, p, level) -> float:
         if abs(c["x"] - p[0]) < 1e-6 and abs(c["y"] - p[1]) < 1e-6:
             return float(lib[c["mark"]]["b"]) / 2
     return float(lib["C1"]["b"]) / 2
+
+
+def slab_t_sides(E, lib, beam) -> tuple:
+    """The slab thickness on each side of a suspended beam, (−side, +side) across its line (−y/+y for a
+    beam along x, −x/+x along y): 0 where no slab meets it — the outer face of an edge beam is formed
+    full depth (owner 25 Dec «ตรวจสอบ ไม้แบบ ว่าถูกต้อง ตามหลักหรือไม่»)."""
+    if beam.get("roof") or beam.get("ground"):
+        return 0.0, 0.0
+    from core import wanic_building as B
+    k = beam["level"]
+    (x0, y0), (x1, y1) = beam["p0"], beam["p1"]
+    b = float((lib.get(beam["mark"]) or {}).get("b", 0.2))
+    horiz = abs(y1 - y0) <= abs(x1 - x0)
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    out = []
+    for sg in (-1, 1):
+        px, py = (mx, my + sg * (b / 2 + 0.15)) if horiz else (mx + sg * (b / 2 + 0.15), my)
+        ts = [float((lib.get(e["mark"]) or {}).get("t", 0.10)) for e in E["slabs"]
+              if e["floor"] == k and B.room_at([e["room"]], px, py) is not None]
+        out.append(max(ts) if ts else 0.0)
+    return tuple(out)
 
 
 def _slab_t_at(E, lib, beam) -> float:

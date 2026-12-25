@@ -21,7 +21,14 @@ OBJECT_NAME = "wanic_build_bar"
 ROOF_FRAME = ("wallplate", "tiebeam", "rbeam", "post", "strut", "brace", "rafter", "hip", "valley", "ridge",
               "purlin", "fishplate", "postcap", "headplate")
 ROOF_SKIN = ("tiles", "cap", "skin", "fascia", "soffit", "soffit_frame", "soffit_fix", "soffit_vent", "eave_gutter",
-             "downspout", "downspout_hanger", "gutter", "gable", "gable_board", "infill", "sheet", "canopy")
+             "downspout", "downspout_hanger", "gutter", "gable", "gable_board", "infill", "sheet", "canopy", "barge")
+#: (owner 25 Dec «ให้มีฝ้า และ จุดอื่น ๆ ด้วยครับ จะได้ดูง่ายขึ้น») — the rest of the house, by trade
+CEILING = ("ceiling", "ceiling_frame", "coffer", "led_cove", "cornice")
+ELECTRIC = ("light", "light_out", "outlet", "panel", "conduit", "meter", "ground_rod", "fan")
+PLUMBING = ("pipe_supply", "pipe_drain", "drain_pipe", "manhole", "septic", "grease", "tap", "fixture",
+            "drain_ring")
+AIRCON = ("ac", "ac_out", "ac_bracket")
+SITE = ("grass", "walkway", "carport", "sign", "fence", "gate", "pool", "pool_equip")
 
 #: (key, label, tip, view kinds) in the order the building goes up; kinds None: an action of its own
 STEPS = [
@@ -35,12 +42,18 @@ STEPS = [
     ("stair", "บันได", "บันได ราวบันได บันไดขึ้นหน้าบ้าน",
      ("stair", "stair_rail", "stair_finish", "porch_step", "porch_rail")),
     ("wall", "ผนัง", "ผนัง ฉาบปูน กระเบื้องผนัง", ("wall", "plaster", "plinth", "wall_tile", "trim")),
-    ("opening", "ประตู-หน้าต่าง", "ประตู หน้าต่าง ทุกชุด", ("opening",)),
+    ("opening", "ประตู-หน้าต่าง", "ประตู หน้าต่าง ทุกชุด", ("opening", "door", "window")),
     ("roof_frame", "โครงหลังคา", "อะเส ขื่อ ดั้ง จันทัน แป ค้ำยัน", ROOF_FRAME),
     ("roof", "หลังคา", "วัสดุมุง ครอบ เชิงชาย ฝ้าชายคา รางน้ำ", ROOF_SKIN),
+    ("ceiling", "ฝ้า", "ฝ้าเพดานทุกห้อง โครงคร่าวฝ้า ฝ้าหลุม ไฟซ่อนฝ้า", CEILING),
+    ("electric", "ไฟฟ้า", "ดวงโคม สวิตช์ เต้ารับ ตู้ไฟ ท่อร้อยสาย มิเตอร์ หลักดิน พัดลม", ELECTRIC),
+    ("plumbing", "ประปา-สุขาภิบาล", "ท่อประปา ท่อระบายน้ำ บ่อพัก ถังบำบัด ถังดักไขมัน ก๊อกน้ำ สุขภัณฑ์", PLUMBING),
+    ("aircon", "แอร์", "เครื่องปรับอากาศ คอยล์เย็น คอยล์ร้อน ขาแขวน", AIRCON),
+    ("site", "งานภายนอก", "สนามหญ้า ทางเดิน โรงจอดรถ รั้ว สระว่ายน้ำ ป้าย", SITE),
     None,
     ("rebar", "เหล็กเสริม", "แสดงเหล็กเสริมในคอนกรีต (ตามรายการคำนวณ)", None),
     ("formwork", "ไม้แบบ", "แสดงไม้แบบ", None),
+    ("hide_sel", "ซ่อน/แสดง", "คลิกเลือกวัสดุในโมเดลแล้วกด: ซ่อน · กดอีกครั้ง (ไม่ได้เลือก): แสดงกลับคืน", None),
     ("all", "ทั้งหมด", "สร้าง/แสดงทุกส่วนของอาคาร", None),
     ("boq", "BOQ", "ปริมาณงานและราคา (ปร.4 / ปร.5)", None),
 ]
@@ -150,6 +163,61 @@ def _icon(key: str, px: int = 32) -> QIcon:
         p.setBrush(roof)
         p.drawPath(path)
         rect(6, 22, 20, 7, QColor("#EFE6D8"))
+    elif key == "ceiling":
+        rect(2, 6, 28, 5, QColor("#F4F4F2"))
+        p.setPen(QPen(grey, 1))
+        for x in (8, 16, 24):
+            p.drawLine(QPointF(x, 2), QPointF(x, 6))
+        p.setPen(QPen(QColor("#F1C40F"), 1.6))
+        p.setBrush(QColor("#FFF3B0"))
+        p.drawEllipse(QPointF(16, 15), 3, 3)
+        p.setPen(QPen(grey, 1, Qt.DashLine))
+        p.drawLine(QPointF(4, 29), QPointF(28, 29))
+    elif key == "electric":
+        path = QPainterPath(QPointF(18, 2))
+        path.lineTo(7, 18)
+        path.lineTo(15, 18)
+        path.lineTo(12, 30)
+        path.lineTo(25, 12)
+        path.lineTo(17, 12)
+        path.closeSubpath()
+        p.setBrush(QColor("#F1C40F"))
+        p.drawPath(path)
+    elif key == "plumbing":
+        p.setPen(QPen(QColor("#2E86C1"), 3))
+        p.drawLine(QPointF(4, 10), QPointF(20, 10))
+        p.drawLine(QPointF(20, 10), QPointF(20, 18))
+        p.setPen(pen)
+        p.setBrush(QColor("#5DADE2"))
+        path = QPainterPath(QPointF(20, 20))
+        path.quadTo(26, 28, 20, 29)
+        path.quadTo(14, 28, 20, 20)
+        p.drawPath(path)
+    elif key == "aircon":
+        rect(3, 7, 26, 12, QColor("#FFFFFF"))
+        p.setPen(QPen(grey, 1))
+        p.drawLine(QPointF(6, 15), QPointF(26, 15))
+        p.setPen(QPen(QColor("#5DADE2"), 1.4))
+        for x in (10, 16, 22):
+            p.drawLine(QPointF(x, 21), QPointF(x - 2, 28))
+    elif key == "site":
+        p.setBrush(QColor("#6AB04C"))
+        p.drawRect(QRectF(1, 22, 30, 8))
+        p.setBrush(QColor("#2E8B57"))
+        p.drawEllipse(QPointF(9, 13), 6, 7)
+        p.setBrush(QColor("#8B5A2B"))
+        p.drawRect(QRectF(8, 19, 2, 4))
+        rect(18, 14, 11, 8, QColor("#F2EEE6"))
+    elif key == "hide_sel":
+        p.setBrush(QColor("#FFFFFF"))
+        path = QPainterPath(QPointF(2, 16))
+        path.quadTo(16, 2, 30, 16)
+        path.quadTo(16, 30, 2, 16)
+        p.drawPath(path)
+        p.setBrush(dark)
+        p.drawEllipse(QPointF(16, 16), 4, 4)
+        p.setPen(QPen(red, 2.2))
+        p.drawLine(QPointF(5, 27), QPointF(27, 5))
     elif key == "rebar":
         p.setPen(QPen(red, 2))
         for x in (8, 14, 18, 24):
@@ -284,6 +352,37 @@ class BuildBar:
                     act.blockSignals(False)
         elif key == "boq":
             pn.open_boq()
+        elif key == "hide_sel":
+            self.hide_or_show()
+
+    def hide_or_show(self) -> int:
+        """(owner 25 Dec «กดเลือก วัสดุ และ กดปุ่มให้หาย กดอีกที่ให้ปรากฎ»): what is selected is hidden
+        (not deleted, undoable); a press with nothing selected brings back what this button hid last.
+        Returns how many pieces changed (− when shown again)."""
+        from core.history import HideCommand
+        scene, vp = self.app.scene, self.app.viewport
+        sel = [e for e in list(getattr(scene, "selection", []) or [])
+               if hasattr(e, "hidden") and not e.hidden]
+        stack = self.__dict__.setdefault("_hidden_stack", [])
+        f = getattr(vp, "flash_status", None)
+        if sel:
+            vp.history.execute(HideCommand(sel, True))
+            stack.append(sel)
+            scene.selection.clear()
+            msg, n = f"ซ่อน {len(sel)} ชิ้น — กด «ซ่อน/แสดง» อีกครั้งเพื่อให้กลับมา", len(sel)
+        else:
+            back = []
+            while stack and not back:
+                back = [e for e in stack.pop() if getattr(e, "hidden", False)]
+            if back:
+                vp.history.execute(HideCommand(back, False))
+            msg = f"แสดงกลับคืน {len(back)} ชิ้น" if back else "คลิกเลือกวัสดุในโมเดลก่อน แล้วกด «ซ่อน/แสดง»"
+            n = -len(back)
+        if hasattr(vp, "update"):
+            vp.update()
+        if callable(f):
+            f(msg)
+        return n
 
     def build(self):
         window = getattr(self.app, "window", None)

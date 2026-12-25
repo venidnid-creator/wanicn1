@@ -80,11 +80,12 @@ def _faces(data):
         if b_ - a_ < 0.05:
             continue
         c_ = y0 if horiz else x0
-        t_slab = 0.0 if (e.get("ground") or e.get("roof")) else float((lib.get("S1") or {}).get("t", 0.10))
+        from core import wanic_quantities as Q_
+        t_side = Q_.slab_t_sides(E, lib, e)              # a side with no slab on it: formed full depth
         zb = z - h
-        zs = z - t_slab                                   # the sides up to the slab's soffit
         what = f"{'คานคอดิน' if e.get('ground') else 'คาน'} {e['mark']}"
         for sg in (-1, 1):
+            zs = z - t_side[0 if sg < 0 else 1]          # the side up to the slab's soffit
             if horiz:
                 box = (a_, c_ + sg * b / 2 if sg > 0 else c_ - b / 2 - PLY, zb,
                        b_, c_ + b / 2 + PLY if sg > 0 else c_ - b / 2, zs)

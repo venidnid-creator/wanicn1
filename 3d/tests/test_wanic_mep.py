@@ -67,3 +67,15 @@ def test_a_lamp_drawn_over_the_stair_opening_moves_to_the_ceiling_beside_it():
     for rec in recs:
         for px, py in M_.lamp_points(E, rec):
             assert not (hx0 - 0.3 < px < hx1 + 0.3 and hy0 - 0.3 < py < hy1 + 0.3)
+
+
+def test_the_outdoor_unit_is_never_on_the_front():
+    """Owner, 25 Dec «แอร์ต้องอยู่ด้านข้าง โชว์หน้าบ้าน ต้องสวย»: a side wall, or the wall under the car port."""
+    from core import wanic_house_catalog as HC, wanic_house_gallery as HG, wanic_building as B
+    for code in ("WANICNSURVEY-MINIMAL-1-003", "WANICNSURVEY-MINIMAL-1-057"):
+        e = HC.catalog()[code]
+        gs = B.build(HG.house_data(code, e["style"], e["roof"]))[0]
+        outs = [g for g in gs if (g.ext or {}).get(B.EXT_KEY, {}).get("kind") == "ac_out"]
+        assert outs, code
+        for g in outs:
+            assert min(v.position.y() for v in g.mesh.vertices) > -0.05, (code, g.name)
