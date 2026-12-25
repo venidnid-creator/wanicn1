@@ -65,6 +65,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25 ธ.ค. | «มีหัวข้อ แยก ซื้อ กับ จ้าง หรือไม่» → «แยกหัวข้อตามที่เสนอ»: `ProcCase.spec/doc_name/maker/seller/buyer`; ซื้อ/แลกเปลี่ยน = Specification (ผู้ขาย/ผู้ซื้อ), จ้าง/เช่า = TOR (ผู้รับจ้าง/ผู้ว่าจ้าง, ผู้ให้เช่า/ผู้เช่า) in steps 1–4, step labels and the info-dialog tabs. |
 | 25 ธ.ค. | «แต่งตั้งจากคนในหน่วยงานก่อน … บุคคลภายนอก ให้มีเหตุผลความจำเป็น ตามข้อ 26» → `*_src` (ใน/นอก) + `outsider_reason` in case info (required when นอก); memo adds «(บุคคลภายนอก)», 4.3.3 (hire: 4.4) and legal item a26 only when an outsider is chosen. |
 | 25 ธ.ค. | «ตัวตั้งต้นจะอยู่ที่ ปริมาณงาน ตามมาตราฐานกำหนดตำแหน่ง» «ในโครงสร้างงานบุคคล» → hire case file starts with step `s0` = `position_workload_sheet` of the job's position; approval memo facts cite it; `Report.col_pct` column widths. |
+| 25 ธ.ค. | «ปรับให้เล็กลง ทุกหน้า และเหมาะกับการใช้งานแต่ละเครื่อง» → base fonts Sarabun 14 / others 10 pt × screen height 0.85–1.1 × per-machine `ui_zoom` (QSettings); menu «มุมมอง › ขนาดตัวอักษร» 80–125 % rebuilds the window. |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -91,7 +92,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | File | Lines | Purpose | Public names (methods) |
 |---|---:|---|---|
 | `venitsupply/venitsupply/__init__.py` | 8 | พัสดุเวนิช (VENIT SUPPLY) — โปรแกรมบริหารพัสดุภาครัฐ. |  |
-| `venitsupply/venitsupply/app.py` | 1340 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), AssetPage(12), MaterialPage(10), LoanPage(4), InspectPage(4), ReportPage(6), SettingsPage(9) |
+| `venitsupply/venitsupply/app.py` | 1358 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), AssetPage(12), MaterialPage(10), LoanPage(4), InspectPage(4), ReportPage(6), SettingsPage(9) |
 | `venitsupply/venitsupply/attachments.py` | 124 | เอกสารแนบ — เก็บไว้อ้างอิงทุกฉบับ. | AttachmentMixin(7) |
 | `venitsupply/venitsupply/budget.py` | 426 | งบประมาณรายจ่ายตามข้อบัญญัติ (องค์กรปกครองส่วนท้องถิ่น). | BudgetMixin(19), read_table |
 | `venitsupply/venitsupply/casefile.py` | 829 | แฟ้มเอกสารการจัดหา (ชุดเอกสารเรียงตามขั้นตอน) — ใช้ทั้งจัดซื้อจัดจ้างทั่วไปและจ้างเหมาบริการบุคคลธรรมดา. | legal_for, min_capital, CaseMixin(6), ProcCase(20), proc_approval_memo, proc_tor_report_memo, tor_sections, proc_tor, proc_price_report_memo, proc_bk06, survey_report, HireCase(2) |
@@ -115,7 +116,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/procurement.py` | 600 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(31) |
 | `venitsupply/venitsupply/reports.py` | 685 | รายงานพัสดุ: HTML (สำหรับพิมพ์/ส่งออก PDF) และแถวตาราง (ส่งออกตารางคำนวณ). | money, qty, Report(2), asset_list, asset_card, depreciation_year, material_balance, stock_card, issue_slip, loans_report, inspection_report, disposal_report |
 | `venitsupply/venitsupply/thaidate.py` | 44 | Thai dates and the government fiscal year (1 ต.ค. – 30 ก.ย.). | parse, fiscal_year, fiscal_range, thai, today |
-| `venitsupply/venitsupply/widgets.py` | 657 | Shared widgets: Buddhist-era date edit, form dialog, tables, style. | thai_digit_font, ui_metrics, make_style, pt, px, scrolled, fit_to_screen, parse_be, fmt_be, ThaiDateEdit(4), FormDialog(3), number_rows |
+| `venitsupply/venitsupply/widgets.py` | 671 | Shared widgets: Buddhist-era date edit, form dialog, tables, style. | thai_digit_font, ui_zoom, ui_metrics, make_style, pt, px, scrolled, fit_to_screen, parse_be, fmt_be, ThaiDateEdit(4), FormDialog(3) |
 | `venitsupply/venitsupply/xlsx.py` | 78 | Minimal .xlsx writer (no outside library): sheets of text/number rows. | write |
 | `venitsupply/main.py` | 8 | พัสดุเวนิช (VENIT SUPPLY) — start the program. |  |
 | `venitsupply/tools/build_skill.py` | 167 | Regenerate the automatic parts of the «venit-supply» skill and package it. | block_version, block_builds, block_modules, block_data, block_tests, block_history, render, package, main |
@@ -311,6 +312,8 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 - เอกสารขั้นที่ 1–6 ปรับให้ตรงตัวอย่างของ อบต.ไม้ขาว: ข้อระเบียบ/หนังสือสั่งการเลือกตามประเภทงาน (ซ่อม/บำรุงรักษา,
   จ้างเหมาบุคคลธรรมดา ตาม ว 9636 และ ว 877, วงเงินไม่เกิน 50,000 บาท ตาม ว 804/ว 763), ข้อพิจารณาอ้างเลขข้อให้เอง,
   บันทึกรายงานผล TOR/ราคากลาง เสนอผ่าน ผอ.กองคลัง ปลัด นายก, เรื่อง «ขออนุมัติจัดจ้าง…» ไม่ซ้ำคำ
+- ตัวอักษรทุกหน้าเล็กลงประมาณ 15 % และปรับตามขนาดจอ · เลือกขนาดเองได้ที่เมนู «มุมมอง › ขนาดตัวอักษร»
+  (80–125 % ค่าที่เลือกเก็บแยกแต่ละเครื่อง)
 - แฟ้มเอกสารจ้างเหมาบุคคลเริ่มจาก «ตัวตั้งต้น: ปริมาณงานตามมาตรฐานกำหนดตำแหน่ง» จากโครงสร้างงานบุคคล
   และบันทึกขออนุมัติจ้างอ้างภาระงานจากบัญชีนั้น · ตารางบัญชีปริมาณงานพิมพ์คอลัมน์ลักษณะงานกว้างขึ้น
 - การมอบหมายผู้จัดทำ TOR/Spec ผู้กำหนดราคากลาง และผู้ตรวจรับ เลือก «บุคคลในหน่วยงาน» เป็นค่าเริ่มต้น

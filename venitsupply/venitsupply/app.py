@@ -25,7 +25,7 @@ from . import hire_reports as HR
 from . import reports as R
 from . import thaidate as TD
 from .i18n import T
-from .widgets import (MUTED, NAVY, ORANGE, FormDialog, fit_to_screen, make_style, pt, px, scrolled, error, fill, need_selection,
+from .widgets import (MUTED, NAVY, ORANGE, ZOOMS, FormDialog, fit_to_screen, make_style, pt, px, scrolled, error, fill, need_selection,
                       selected_id, table)
 
 FREE_USE = "โปรแกรมใช้ได้ฟรี ไม่มีค่าลิขสิทธิ์"
@@ -1168,7 +1168,7 @@ class MainWindow(QMainWindow):
         self.nav.currentRowChanged.connect(self.go)
         self._menus()
         mf = self.menuBar().font()
-        mf.setPointSizeF(pt(17))                  # the menu bar was too small on Windows
+        mf.setPointSizeF(pt(15))                  # เมนูขนาดเดียวกับตัวอักษรทั้งโปรแกรม
         self.menuBar().setFont(mf)
         self.nav.setCurrentRow(0)
         self._backfill()
@@ -1191,6 +1191,15 @@ class MainWindow(QMainWindow):
             a.setChecked(i18n.LANG == code)
             a.triggered.connect(lambda _=False, c=code: self.switch_lang(c))
             lang.addAction(a)
+        view = self.menuBar().addMenu(T("มุมมอง"))
+        zm = view.addMenu(T("ขนาดตัวอักษร (เฉพาะเครื่องนี้)"))
+        cur = int(self.cfg.value("ui_zoom", 100))
+        for z in ZOOMS:
+            a = QAction(f"{z} %" + (T(" (มาตรฐาน)") if z == 100 else ""), self)
+            a.setCheckable(True)
+            a.setChecked(z == cur)
+            a.triggered.connect(lambda _=False, v=z: self.set_zoom(v))
+            zm.addAction(a)
         hm = self.menuBar().addMenu(T("ช่วยเหลือ"))
         a = QAction(T("เกี่ยวกับโปรแกรม"), self)
         a.triggered.connect(self.about)
@@ -1236,6 +1245,15 @@ class MainWindow(QMainWindow):
     def preview(self, rep):
         self.go(self.pages.index(self.reports))
         self.reports.open(rep)
+
+    def set_zoom(self, z):
+        """เปลี่ยนขนาดตัวอักษรทุกหน้า แล้วเปิดหน้าต่างใหม่ทันที (เก็บค่าแยกแต่ละเครื่อง)."""
+        self.cfg.setValue("ui_zoom", int(z))
+        QApplication.instance().setStyleSheet(make_style())
+        w = MainWindow(self.store.path)
+        w.showMaximized() if self.isMaximized() else w.show()
+        QApplication.instance()._main = w
+        self.close()
 
     def switch_lang(self, code):
         self.cfg.setValue("lang", code)

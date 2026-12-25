@@ -40,6 +40,19 @@ def thai_digit_font(family: str) -> bool:
     return False
 
 
+ZOOMS = (80, 90, 100, 110, 125)
+
+
+def ui_zoom() -> float:
+    """ขนาดตัวอักษรที่เลือกไว้ในเครื่องนี้ (เก็บใน QSettings ของเครื่อง ไม่ใช่ในไฟล์ฐานข้อมูล), 1.0 = มาตรฐาน."""
+    try:
+        from PySide6.QtCore import QSettings
+        z = int(QSettings("Venit", "VenitSupply").value("ui_zoom", 100))
+    except Exception:  # noqa: BLE001
+        z = 100
+    return max(70, min(150, z)) / 100.0
+
+
 def ui_metrics() -> dict:
     """Font family and sizes that fit this computer's screen.
 
@@ -53,14 +66,15 @@ def ui_metrics() -> dict:
         have = set(QFontDatabase.families())
         sar = next((f for f in SARABUN if f in have and not thai_digit_font(f)), None)
         if sar:
-            fam, base = sar, 16.0
+            fam, base = sar, 14.0                     # เล็กลง (เจ้าของ 25 ธ.ค. 2569: «ปรับให้เล็กลง ทุกหน้า»)
         else:
             fam = next((f for f in OTHER_THAI if f in have and not thai_digit_font(f)), "Tahoma")
-            base = 11.5
+            base = 10.0
         scr = QGuiApplication.primaryScreen()
         if scr is not None:
-            h = scr.availableGeometry().height()
-            base *= max(1.0, min(1.2, h / 950.0))     # never smaller than the base
+            h = scr.availableGeometry().height()      # logical px — การขยายจอของ Windows รวมอยู่แล้ว
+            base *= max(0.85, min(1.1, h / 1000.0))
+        base *= ui_zoom()                             # ขนาดที่ผู้ใช้เลือกในเครื่องนี้ (มุมมอง › ขนาดตัวอักษร)
     except Exception:  # noqa: BLE001 — no application yet
         pass
     return dict(family=fam, base=round(base, 1), title=round(base * 1.6, 1), value=round(base * 1.45, 1),
