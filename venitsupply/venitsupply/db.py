@@ -62,7 +62,7 @@ DEFAULT_SETTINGS = {
     "specific_limit": "500000", "wht_rate": "1", "wht_min": "10000",
     "fine_rate": "0.2", "fine_rate_hire": "0.1",
     "work_minutes_year": "82800", "min_wage_day": "400", "hire_rates": "", "palad": "", "palad_pos": "ปลัดองค์การบริหารส่วนตำบล",
-    "doc_prefix": "", "org_phone": "", "hire_legal": "",
+    "doc_prefix": "", "org_phone": "", "hire_legal": "", "garuda_png": "",
 }
 
 SQL = """

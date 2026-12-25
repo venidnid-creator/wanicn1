@@ -340,31 +340,57 @@ def _plain(html_text) -> str:
     return _h.unescape(re.sub(r"<[^>]+>", "", t)).strip()
 
 
+MEMO_GARUDA_PX = 89          # ตราครุฑสูง 1.5 ซม. (PDF 150 จุดต่อนิ้ว)
+MEMO_INDENT = "148px"        # ย่อหน้า 2.5 ซม. (Qt รับเฉพาะ px — PDF 150 จุดต่อนิ้ว)
+
+
+def _memo_p(text, top=0) -> str:
+    return (f"<p style='text-indent:{MEMO_INDENT}; margin-top:{top}pt; margin-bottom:0; text-align:justify'>"
+            f"{text}</p>")
+
+
+def _memo_sign(text, top=24) -> str:
+    """ที่ลงชื่อ: กึ่งกลางของครึ่งขวาค่อนกลางหน้ากระดาษ ตามแบบบันทึกข้อความ."""
+    return (f"<table width='100%' cellspacing=0 cellpadding=0 style='margin-top:{top}pt'><tr>"
+            f"<td width='35%'></td><td width='65%' align=center>{text}</td></tr></table>")
+
+
 def render_memo(store, parts) -> Report:
     """สร้างบันทึกข้อความจากส่วนประกอบ (ข้อความธรรมดา — ทุกบรรทัดของแต่ละหัวข้อเป็นหนึ่งย่อหน้า)."""
     order_text = parts.get("order_text") or "เห็นชอบ/อนุมัติ/ลงนามแล้ว"
     r = Report(store, "บันทึกข้อความ", parts.get("subject", ""))
     r.memo_parts = parts
+    # รูปแบบตามระเบียบสำนักนายกรัฐมนตรีว่าด้วยงานสารบรรณ (บันทึกข้อความ) — เจ้าของ 25 ธ.ค. 2569:
+    # กระดาษ A4 ขอบซ้าย 3 ซม. ขวา 2 ซม. · ตราครุฑสูง 1.5 ซม. มุมบนซ้าย · «บันทึกข้อความ» ตัวหนา 29 pt
+    # · หัวข้อ ส่วนราชการ ที่ วันที่ เรื่อง ตัวหนา 20 pt · เนื้อความ 16 pt ย่อหน้า 2.5 ซม. · ลงชื่อกึ่งกลางค่อนขวา
+    r.base_pt, r.margins_mm, r.saraban = 16, (30, 15, 20, 20), True
+    gar = store.setting("garuda_png") or ""
+    img = (f"<img src='data:image/png;base64,{gar}' height={MEMO_GARUDA_PX}>" if gar else "&nbsp;")
+    L = "font-size:20pt"
     r.head_html = (
-        "<p align=center style='font-size:24pt'><b>บันทึกข้อความ</b></p>"
-        f"<p style='margin:0'><b>ส่วนราชการ</b> {_e(parts.get('dept', ''))}</p>"
-        f"<p style='margin:0'><b>ที่</b> {_e(parts.get('no', ''))}"
-        f"   <b>วันที่</b> {_e(parts.get('date', ''))}</p>"
-        f"<p style='margin:0'><b>เรื่อง</b> {_e(parts.get('subject', ''))}</p><hr>"
-        f"<p><b>เรียน</b> {_e(parts.get('to', ''))}</p>")
+        "<table width='100%' cellspacing=0 cellpadding=0><tr>"
+        f"<td width='18%' valign=bottom>{img}</td>"
+        "<td width='64%' align=center valign=bottom style='font-size:29pt'><b>บันทึกข้อความ</b></td>"
+        "<td width='18%'></td></tr></table>"
+        f"<p style='margin:0'><b style='{L}'>ส่วนราชการ</b> {_e(parts.get('dept', ''))}</p>"
+        "<table width='100%' cellspacing=0 cellpadding=0><tr>"
+        f"<td width='42%'><b style='{L}'>ที่</b> {_e(parts.get('no', ''))}</td>"
+        f"<td width='58%'><b style='{L}'>วันที่</b> {_e(parts.get('date', ''))}</td></tr></table>"
+        f"<p style='margin:0'><b style='{L}'>เรื่อง</b> {_e(parts.get('subject', ''))}</p>"
+        f"<p style='margin-top:12pt; margin-bottom:6pt'>เรียน {_e(parts.get('to', ''))}</p>")
     body = []
     for head, paras in parts.get("sections") or []:
         if head:
-            body.append(f"<p style='margin:0'><b>{_e(head)}</b></p>")
+            body.append(_memo_p(f"<b>{_e(head)}</b>"))
         for x in paras:
             for line in str(x).splitlines():
                 if line.strip():
-                    body.append(_p(_e(line.strip())))
+                    body.append(_memo_p(_e(line.strip())))
     if parts.get("closing"):
-        body.append(_p(_e(parts["closing"])))
+        body.append(_memo_p(_e(parts["closing"]), top=12))
     role, name, pos = (list(parts.get("sender") or []) + ["", "", ""])[:3]
-    body.append(f"<p align=center><br>(ลงชื่อ)........................................................{_e(role)}"
-                f"<br>( {_e(name) or DOTS} )<br>{_e(pos)}</p>")
+    body.append(_memo_sign(f"(ลงชื่อ)......................................{_e(role)}"
+                           f"<br>( {_e(name) or DOTS} )<br>{_e(pos)}", top=30))
     route = [tuple((list(x) + ["", "", ""])[:3]) for x in parts.get("route") or []]
     for role, name, pos in (route or []):
         if role.startswith("คำสั่ง"):
@@ -376,8 +402,8 @@ def render_memo(store, parts) -> Report:
             label = f"ความเห็น{pos}" if role == "ความเห็นปลัด" and (pos or "").startswith("ปลัด") else role
             body.append(f"<p style='margin:0'><b>{_e(label)}</b><br>☐ {ok} "
                         f" ☐ ไม่ควรอนุมัติ เพราะ{DOTS}</p>")
-        body.append(f"<p align=center style='margin:0'>(ลงชื่อ)................................................"
-                    f"<br>( {_e(name) or DOTS} )<br>{_e(pos)}<br></p>")
+        body.append(_memo_sign(f"(ลงชื่อ)......................................"
+                               f"<br>( {_e(name) or DOTS} )<br>{_e(pos)}", top=18))
     r.before = "".join(body)
     r.signers = []
     return r

@@ -592,3 +592,36 @@ def test_tor_item10_cites_v727(tmp_path):
     j = s.jobs()[0]
     assert "ว 727" in HR.tor_texts(s, dict(j), 2570)["tor_warranty"]
     assert "0405.2/ว 727 ลงวันที่ 22 กันยายน 2569" in HR.tor(s, j["id"]).before.split("10.")[-1]
+
+
+def test_memo_layout_follows_saraban(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: บันทึกข้อความจัดหน้าตามระเบียบงานสารบรรณ."""
+    import subprocess, shutil
+    from PySide6.QtWidgets import QApplication
+    from venitsupply import demo, hire_reports as HR, reports as R
+    app = QApplication.instance() or QApplication([])
+    s = Store(str(tmp_path / "m.vsdb"))
+    demo.fill(s)
+    rep = HR.hire_approval_memo(s, s.q("SELECT id FROM hire_contracts")[0]["id"])
+    h = rep.html()
+    assert rep.margins_mm == (30, 15, 20, 20) and "font-size:16pt" in h and "font-size:29pt" in h
+    assert "<hr>" not in h and "text-indent:148px" in h and "font-size:20pt'>ส่วนราชการ" in h
+    s.set_setting("garuda_png", "iVBORw0KGgo=")
+    assert "data:image/png;base64,iVBORw0KGgo=" in HR.hire_approval_memo(s, s.q("SELECT id FROM hire_contracts")[0]["id"]).html()
+    s.set_setting("garuda_png", "")
+    pdf = tmp_path / "m.pdf"
+    R.to_pdf(rep, pdf)
+    R.to_docx(rep, tmp_path / "m.docx")
+    if shutil.which("pdftotext"):
+        box = subprocess.run(["pdftotext", "-bbox", "-f", "1", "-l", "1", str(pdf), "-"], capture_output=True,
+                             text=True).stdout
+        xs = [float(x) for x in __import__("re").findall(r'xMin="([\d.]+)"', box)]
+        assert 83 < min(xs) < 90                           # ขอบซ้าย 3 ซม. (85 pt)
+        if shutil.which("pdfinfo"):
+            pages = int(__import__("re").search(r"Pages:\s+(\d+)", subprocess.run(
+                ["pdfinfo", str(pdf)], capture_output=True, text=True).stdout).group(1))
+            if pages > 1:
+                p2 = subprocess.run(["pdftotext", "-f", "2", "-l", "2", str(pdf), "-"], capture_output=True,
+                                    text=True).stdout
+                assert "2" in p2.splitlines()[0] or "- 2 -" in p2
+    assert app is not None

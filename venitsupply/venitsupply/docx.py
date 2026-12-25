@@ -79,8 +79,9 @@ class _Conv(HTMLParser):
             self.base = _pt(style, self.base)
         elif tag == "p":
             al = _attr(attrs, "align") or (re.search(r"text-align\s*:\s*(\w+)", style or "") or [None, ""])[1]
-            m = re.search(r"text-indent\s*:\s*([\d.]+)\s*em", style or "")
-            self._open_p(al, float(m.group(1)) if m else 0.0, self._scale(_pt(style, None)),
+            m = re.search(r"text-indent\s*:\s*([\d.]+)\s*(em|px)", style or "")
+            ind = (float(m.group(1)) if m.group(2) == "em" else float(m.group(1)) / 150 * 1440 / 320) if m else 0.0
+            self._open_p(al, ind, self._scale(_pt(style, None)),
                          after=0 if "margin:0" in (style or "").replace(" ", "") else 60)
             if "font-size" in (style or ""):
                 self.size.append(self._scale(_pt(style, None)))
@@ -294,12 +295,14 @@ def _table_xml(t, page_w):
     return "".join(out)
 
 
-def write(path, html: str, landscape=False, base_pt=14.0) -> None:
+def write(path, html: str, landscape=False, base_pt=14.0, margins_mm=None) -> None:
     conv = _Conv(base_pt)
     conv.feed(html)
     conv.close()
     pw, ph = (16838, 11906) if landscape else (11906, 16838)
     left, right, top, bottom = (1134, 1134, 1134, 1134) if landscape else (1701, 1134, 1418, 1134)
+    if margins_mm:                                   # บันทึกข้อความ (งานสารบรรณ): มม. → twip
+        left, top, right, bottom = (int(round(v * 56.7)) for v in margins_mm)
     page_w = pw - left - right
     parts = []
     for blk in conv.body:

@@ -818,6 +818,56 @@ class DocSettingsDialog(FormDialog):
             vals["hire_legal"] = "\n".join(HR.LEGAL_DEFAULT)
         super().__init__(parent, T("ตั้งค่าเอกสาร (บันทึกข้อความ)"), self.KEYS, vals)
         self.w["hire_legal"][1].setFixedHeight(px(220))
+        # ตราครุฑ (สูง 1.5 ซม. มุมบนซ้ายของบันทึกข้อความ ตามระเบียบงานสารบรรณ) — เก็บในไฟล์ข้อมูล
+        self._garuda = store.setting("garuda_png") or ""
+        row = QHBoxLayout()
+        self.g_lab = QLabel()
+        self.g_lab.setFixedSize(px(60), px(60))
+        self.g_lab.setAlignment(Qt.AlignCenter)
+        row.addWidget(QLabel(T("ตราครุฑ (บันทึกข้อความ)")))
+        row.addWidget(self.g_lab)
+        for txt, fn in (("เลือกไฟล์ภาพ…", self._pick_garuda), ("ไม่ใช้ตราครุฑ", self._clear_garuda)):
+            b = QPushButton(T(txt))
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        lay = self.layout()
+        lay.insertLayout(max(0, lay.count() - 1), row)
+        self._show_garuda()
+
+    def _show_garuda(self):
+        from PySide6.QtGui import QPixmap
+        import base64
+        if self._garuda:
+            pm = QPixmap()
+            pm.loadFromData(base64.b64decode(self._garuda))
+            self.g_lab.setPixmap(pm.scaled(self.g_lab.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        else:
+            self.g_lab.setPixmap(QPixmap())
+            self.g_lab.setText(T("ไม่มี"))
+
+    def _pick_garuda(self):
+        import base64
+        from PySide6.QtCore import QBuffer, QByteArray
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(self, T("เลือกภาพตราครุฑ"), "", "Images (*.png *.jpg *.jpeg *.bmp)")
+        if not path:
+            return
+        img = QImage(path)
+        if img.isNull():
+            return error(self, ValueError("เปิดไฟล์ภาพไม่ได้"))
+        img = img.scaledToHeight(300, Qt.SmoothTransformation)        # พอสำหรับพิมพ์ 1.5 ซม. ที่ 500 dpi
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QBuffer.WriteOnly)
+        img.save(buf, "PNG")
+        self._garuda = base64.b64encode(bytes(ba)).decode()
+        self._show_garuda()
+
+    def _clear_garuda(self):
+        self._garuda = ""
+        self._show_garuda()
 
     def accept(self):
         v = self.values()
@@ -825,6 +875,7 @@ class DocSettingsDialog(FormDialog):
             v["hire_legal"] = ""
         for k, _, _ in self.KEYS:
             self.s.set_setting(k, v[k])
+        self.s.set_setting("garuda_png", self._garuda)
         super().accept()
 
 

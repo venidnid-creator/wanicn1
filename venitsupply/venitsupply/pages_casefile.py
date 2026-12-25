@@ -33,6 +33,8 @@ class HtmlReport(Report):
     def __init__(self, store, title, html, landscape=False):
         super().__init__(store, title, "", landscape)
         self._html = html
+        if "font-size:29pt" in html.replace(" ", "") and "บันทึกข้อความ" in html:   # บันทึกข้อความ → ขอบงานสารบรรณ
+            self.base_pt, self.margins_mm = 16, (30, 15, 20, 20)
 
     def html(self) -> str:
         return self._html
@@ -786,7 +788,9 @@ def booklet_pdf(store, kind, ref_id, steps, path):
     """PDF เล่มเดียว: ปก → สารบัญ (ลำดับ เอกสาร ที่/ลงวันที่ หน้า) → เอกสารตามขั้นตอน ฉบับละหน้าใหม่ มีเลขหน้า."""
     wr = QPdfWriter(str(path))
     wr.setResolution(150)
-    wr.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(15, 12, 12, 12)))
+    # ขอบกระดาษตามงานสารบรรณ: ซ้าย 3 ซม. ขวา 2 ซม. (บนเว้นที่เลขหน้า)
+    wr.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(30, 8, 20, 15),
+                                 QPageLayout.Unit.Millimeter))
     head, sub = CF.case_title(store, kind, ref_id)
     wr.setTitle(f"{head} {sub}")
     wr.setCreator(f"{PRODUCT_TH} (VENIT SUPPLY)")

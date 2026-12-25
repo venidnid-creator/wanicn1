@@ -54,7 +54,7 @@ class Report:
     def html(self) -> str:
         st = self.s.settings()
         org = _e(st.get("org_name") or "(ยังไม่ได้ตั้งชื่อหน่วยงาน — ไปที่ «ตั้งค่า»)")
-        h = [f"<html><body style=\"font-family:{FONT}; font-size:14pt;\">"]
+        h = [f"<html><body style=\"font-family:{FONT}; font-size:{getattr(self, 'base_pt', 14)}pt;\">"]
         if getattr(self, "head_html", None) is not None:
             h.append(self.head_html)
         else:
@@ -293,16 +293,43 @@ def to_pdf(report: Report, path) -> None:
 
     w = QPdfWriter(str(path))
     w.setResolution(150)
+    mm = getattr(report, "margins_mm", None)          # บันทึกข้อความ: ซ้าย 30 บน 15 ขวา 20 ล่าง 20 มม. (งานสารบรรณ)
     w.setPageLayout(QPageLayout(QPageSize(QPageSize.A4),
                                 QPageLayout.Landscape if report.landscape else QPageLayout.Portrait,
-                                QMarginsF(12, 12, 12, 12)))
+                                # บนลดด้วยแถบเลขหน้า (45 จุด ≈ 7.6 มม.) ให้ตราครุฑ/หัวบันทึกห่างขอบบน 1.5 ซม. ตามระเบียบ
+                                QMarginsF(mm[0], max(0.0, mm[1] - 7.6), mm[2], mm[3]) if mm
+                                else QMarginsF(12, 12, 12, 12),
+                                QPageLayout.Unit.Millimeter if mm else QPageLayout.Unit.Point))
     w.setTitle(report.title)
     w.setCreator(f"{PRODUCT_TH} ({PRODUCT_EN})")
     doc = QTextDocument()
+    if mm:                                            # ขนาดตัวอักษรตามจริงบนกระดาษ (16 pt = 16 pt)
+        doc.documentLayout().setPaintDevice(w)
     doc.setHtml(report.html())
     rect = w.pageLayout().paintRectPixels(w.resolution())
     doc.setPageSize(QSizeF(rect.width(), rect.height()))
-    doc.print_(w)
+    if not mm:
+        doc.print_(w)
+        return
+    from PySide6.QtCore import QRectF, Qt              # วาดทีละหน้า (ขนาดตามจริง) — print_() ย่อหน้าซ้ำ
+    from PySide6.QtGui import QFont, QPainter
+    band = 45                                         # เลขหน้า «- 2 -» กึ่งกลางด้านบน ตั้งแต่หน้า 2 (งานสารบรรณ)
+    W, H = rect.width(), rect.height() - band
+    doc.setPageSize(QSizeF(W, H))
+    qp = QPainter(w)
+    f = QFont("TH SarabunPSK")
+    f.setPointSizeF(16)
+    n = max(1, doc.pageCount())
+    for i in range(n):
+        if i:
+            w.newPage()
+            qp.setFont(f)
+            qp.drawText(QRectF(0, 0, W, band), Qt.AlignHCenter | Qt.AlignVCenter, f"- {i + 1} -")
+        qp.save()
+        qp.translate(0, band - i * H)
+        doc.drawContents(qp, QRectF(0, i * H, W, H))
+        qp.restore()
+    qp.end()
 
 
 def to_xlsx(report: Report, path) -> None:
@@ -319,7 +346,8 @@ def to_xlsx(report: Report, path) -> None:
 def to_docx(report: Report, path) -> None:
     """Editable Word document (TH SarabunPSK) with the same content as the PDF."""
     from . import docx
-    docx.write(path, report.html(), landscape=report.landscape)
+    docx.write(path, report.html(), landscape=report.landscape, base_pt=float(getattr(report, "base_pt", 14)),
+               margins_mm=getattr(report, "margins_mm", None))
 
 
 # ======================================================= budget & procurement
