@@ -390,7 +390,8 @@ class WorkloadDialog(QDialog):
         self.res.setTextFormat(Qt.RichText)
         lay.addWidget(self.res)
         row, _ = _buttons(("เพิ่มข้อในมาตรฐาน…", self.add_duty), ("เพิ่มหัวข้อย่อย…", self.add_sub),
-                          ("แก้ไขข้อความ…", self.edit_row), ("ลบแถว", self.del_row), (None, None))
+                          ("แก้ไขข้อความ…", self.edit_row), ("ลบแถว", self.del_row),
+                          ("ลบข้อมูลที่กรอกทั้งหมด", self.clear_all), (None, None))
         lay.addLayout(row)
         lay.addWidget(_bb(self))
         self._busy = False
@@ -410,7 +411,41 @@ class WorkloadDialog(QDialog):
                 for c in range(1, len(self.HEAD)):
                     self._cell(i, c, "")
             self._busy = False
+        self._saved = self._snapshot()
         fit_to_screen(self, px(1250), px(780))
+
+    # ---- บันทึกให้ข้อมูลคงอยู่ (เจ้าของ 25 ธ.ค. 2569)
+    def _commit_edit(self):
+        """ช่องที่กำลังพิมพ์อยู่ (ยังไม่กด Enter/ย้ายช่อง) ให้ถือเป็นค่าที่กรอกแล้วก่อนบันทึก."""
+        from PySide6.QtWidgets import QAbstractItemDelegate
+        w = self.t.indexWidget(self.t.currentIndex())        # ตัวแก้ไขที่เปิดอยู่ในช่องปัจจุบัน
+        if w is not None:
+            self.t.commitData(w)
+            self.t.closeEditor(w, QAbstractItemDelegate.EndEditHint.NoHint)
+
+    def _filled(self):
+        return [r for r in self.rows() if r["minutes"] or r["volume"] or r["y1"] or r["y2"] or r["y3"]]
+
+    def _snapshot(self):
+        return [(r["duty_id"], r["task"], r["minutes"], r["volume"], r["y1"], r["y2"], r["y3"]) for r in self._filled()]
+
+    def clear_all(self):
+        """ลบตัวเลขที่กรอกไว้ทั้งหมดของตำแหน่งนี้ (ลักษณะงานในมาตรฐานกำหนดตำแหน่งไม่ลบ)."""
+        if QMessageBox.question(self, PRODUCT_TH, T(
+                "ลบเวลาต่อราย ปริมาณงาน และปริมาณงานย้อนหลังที่กรอกไว้ทั้งหมดของตำแหน่งนี้?\n"
+                "(ลักษณะงานตามมาตรฐานกำหนดตำแหน่งยังอยู่ — ลบแล้วกู้คืนไม่ได้)")) != QMessageBox.Yes:
+            return
+        self._commit_edit()
+        self._busy = True
+        for r in range(self.t.rowCount()):
+            if self.t.item(r, 0).data(Qt.UserRole):
+                for c in (1, 2, 3, 4, 5, 6, 7):
+                    if self.t.item(r, c):
+                        self.t.item(r, c).setText("")
+        self._busy = False
+        self.s.set_pos_load(self.pid, [])
+        self._saved = self._snapshot()
+        self._recalc()
 
     def _cell(self, i, c, text, editable=False, band=False, bold=False, italic=False, right=False):
         x = QTableWidgetItem(text)
@@ -568,9 +603,22 @@ class WorkloadDialog(QDialog):
                 self.t.item(r, c).setText("")
 
     def accept(self):
-        rows = [r for r in self.rows() if r["minutes"] or r["volume"] or r["y1"] or r["y2"] or r["y3"]]
-        self.s.set_pos_load(self.pid, rows)
+        self._commit_edit()
+        self.s.set_pos_load(self.pid, self._filled())
+        self._saved = self._snapshot()
         super().accept()
+
+    def reject(self):
+        """ปิดด้วย ยกเลิก / X / Esc: ถ้ามีตัวเลขที่ยังไม่บันทึก ถามก่อน ไม่ให้ข้อมูลหาย."""
+        self._commit_edit()
+        if self._snapshot() != self._saved:
+            ans = QMessageBox.question(self, PRODUCT_TH, T("มีข้อมูลภาระงานที่ยังไม่บันทึก — บันทึกก่อนปิดหรือไม่?"),
+                                       QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+            if ans == QMessageBox.Cancel:
+                return
+            if ans == QMessageBox.Save:
+                return self.accept()
+        super().reject()
 
 
 # ============================================================ standards

@@ -83,6 +83,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25 ธ.ค. | «อนุมัติ สร้างตัวติดตั้ง» → 2026.12.25.1 built by CI (artifact only). |
 | 25 ธ.ค. | «ทำตารางรายการพัสดุ 32/70 รายการเป็นเอกสารแนบ» → `items_attachment` (a3) + `bk06_1` (a5), per-item specs tab `ItemSpecTable` (case_info item_specs), long lists referenced from TOR ข้อ 4 and บก.06. |
 | 25 ธ.ค. | «รายการที่ตรงกับรายการเดิมใช้ประกาศชุดใหม่ ที่ไม่มีให้ประกาศเดิมใช้บังคับต่อไปจนกว่าจะยกเลิก» → default amend, `parse_notice_rates` (text PDF/docx/paste), per-notice status counts, fixed `_seed_notice_lives` re-seeding empty new notices on every open. |
+| 25 ธ.ค. | «เมื่อบันทึกแล้วให้ข้อมูลคงอยู่ ให้เพิ่มปุ่ม ลบข้อมูล» (ภาระงาน) → commit open cell editor before save, ask on close with unsaved values, «ลบข้อมูลที่กรอกทั้งหมด» button. |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -130,7 +131,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/pages_casefile.py` | 1006 | หน้าต่างแฟ้มเอกสารการจัดหา (เจ้าของ 22 ธ.ค. 2569): | HtmlReport(1), OptDate(1), SurveyTable(2), ItemSpecTable(1), TabbedForm(2), CaseInfoDialog(2), DocEditor(5), MemoEditDialog(3), booklet_pdf, booklet_docx, CaseFileDialog(8), job_dialog |
 | `venitsupply/venitsupply/pages_docs.py` | 199 | หน้าต่าง «ผู้ลงนามแยกกอง» และ «เอกสารแนบ» (เก็บไฟล์ไว้อ้างอิงทุกฉบับ). | SignersDialog(1), AttachmentsDialog(6) |
 | `venitsupply/venitsupply/pages_hire.py` | 866 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(14), DocSettingsDialog(1), SummaryTab(2) |
-| `venitsupply/venitsupply/pages_manpower.py` | 989 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
+| `venitsupply/venitsupply/pages_manpower.py` | 1037 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(9), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
 | `venitsupply/venitsupply/pages_notices.py` | 344 | ประกาศกำหนดอายุการใช้งานหลายฉบับ: ฉบับใหม่ยกเลิกฉบับเดิมหรือแก้ไขเพิ่มเติม — ดูและอ้างอิงได้ทั้งเก่าและใหม่. | compare_report, NoticeRatesDialog(2), NoticesDialog(7), attach_new_notice |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
 | `venitsupply/venitsupply/procurement.py` | 814 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(42) |
@@ -248,7 +249,7 @@ Bundled ordinance tables (`venitsupply/venitsupply/data/`):
 
 <!-- AUTO:tests -->
 Tests (`venitsupply/tests/`):
-68 tests.
+69 tests.
 
 - `test_budget_proc.py::test_budget_balance_and_transfer`
 - `test_budget_proc.py::test_procurement_flow_controls_money`
@@ -318,6 +319,7 @@ Tests (`venitsupply/tests/`):
 - `test_hire.py::test_empty_standards_listed` — 11 ตำแหน่งที่ยังไม่มีมาตรฐาน: ใส่ชื่อไว้เป็นค่าว่าง ให้เพิ่มข้อมูลได้.
 - `test_hire.py::test_hire_count_is_need_minus_occupied` — เจ้าของ 25 ธ.ค. 2569: นักทรัพยากรบุคคล ปริมาณงานต้องการ 5 คน มีตำแหน่ง 3 คนครอง 2 → จ้างเหมาเพิ่มได้ 3 คน.
 - `test_hire.py::test_contract_uses_own_kong_hire_item` — เจ้าของ 25 ธ.ค. 2569: จ้างเหมาบุคคล เลือกหมวดจ้างเหมาบริการของแต่ละกอง — ใช้รายการงบของกองอื่นไม่ได้.
+- `test_hire.py::test_workload_dialog_keeps_data_and_clears` — เจ้าของ 25 ธ.ค. 2569: บันทึกแล้วข้อมูลต้องคงอยู่ (รวมช่องที่กำลังพิมพ์) · ปิดโดยไม่บันทึกต้องถาม · ปุ่มลบข้อมูล.
 <!-- /AUTO:tests -->
 
 ## 6. Roadmap (confirm with the owner before starting)
@@ -343,6 +345,8 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 - ประกาศอายุการใช้งานฉบับใหม่: รายการที่ตรงกับฉบับเดิมใช้ฉบับใหม่ รายการที่ไม่มีในฉบับใหม่ใช้ฉบับเดิมต่อไปจนกว่าจะยกเลิก
   (ค่าเริ่มต้นเมื่อประกาศไม่ได้เขียนว่ายกเลิก) · อ่านอายุจากไฟล์ประกาศ (PDF ที่มีตัวอักษร/Word) หรือวางตารางจาก Excel ได้
   · สถานะบอกว่าแต่ละฉบับใช้บังคับกี่ประเภท · แก้ปัญหาฉบับใหม่ที่ยังไม่กรอกอัตราถูกเติมด้วยอัตราเดิมเมื่อเปิดไฟล์ใหม่
+- ภาระงาน (ปริมาณงาน): ตัวเลขที่พิมพ์ค้างในช่องสุดท้ายถูกบันทึกด้วยเมื่อกด «บันทึก» · ปิดหน้าต่างโดยยังไม่บันทึกจะถามก่อน
+  · ปุ่มใหม่ «ลบข้อมูลที่กรอกทั้งหมด» ของตำแหน่งนั้น (ลักษณะงานตามมาตรฐานไม่ถูกลบ)
 
 ## 2026.12.25.1
 

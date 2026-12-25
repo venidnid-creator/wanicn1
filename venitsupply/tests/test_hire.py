@@ -404,3 +404,50 @@ def test_contract_uses_own_kong_hire_item(tmp_path):
     with pytest.raises(ValueError, match="ต้องใช้หมวดค่าจ้างเหมาบริการ"):
         s.save_contract(dict(division_id=a["id"], budget_item_id=other["id"], person="ทดสอบ",
                              start=start, end=end, monthly=9000))
+
+
+def test_workload_dialog_keeps_data_and_clears(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: บันทึกแล้วข้อมูลต้องคงอยู่ (รวมช่องที่กำลังพิมพ์) · ปิดโดยไม่บันทึกต้องถาม · ปุ่มลบข้อมูล."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from venitsupply import demo
+    from venitsupply import manpower as M
+    from venitsupply.db import Store
+    from venitsupply.pages_manpower import WorkloadDialog
+    app = QApplication.instance() or QApplication([])
+    p = str(tmp_path / "w.vsdb")
+    s = Store(p)
+    demo.fill(s)
+    pid = next(x["id"] for x in s.positions() if M.workload_eligible(x) and not s.pos_load(x["id"]))
+    d = WorkloadDialog(None, s, pid)
+    d.show()
+    r = next(i for i in range(d.t.rowCount()) if d.t.item(i, 0).data(Qt.UserRole))
+    d.t.item(r, 2).setText("50")
+    d.t.setCurrentCell(r, 1)
+    d.t.editItem(d.t.item(r, 1))
+    QTest.keyClicks(d.t.indexWidget(d.t.currentIndex()), "80")        # ยังไม่กด Enter
+    d.accept()
+    s.con.close()
+    s = Store(p)
+    assert [(x["minutes"], x["volume"]) for x in s.pos_load(pid)] == [(80.0, 50.0)]
+    d = WorkloadDialog(None, s, pid)
+    assert d.t.item(r, 1).text() == "80" and d.t.item(r, 2).text() == "50"
+    d.t.item(r, 7).setText("9")
+    asked = []
+    orig = QMessageBox.question
+    QMessageBox.question = staticmethod(lambda *a, **k: asked.append(a[2]) or QMessageBox.Save)
+    try:
+        d.reject()                                                     # ปิดโดยไม่กดบันทึก → ถาม → บันทึก
+        assert asked and s.pos_load(pid)[0]["y3"] == 9
+        d = WorkloadDialog(None, s, pid)
+        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+        d.clear_all()
+        assert not s.pos_load(pid) and d.t.item(r, 1).text() == ""
+        asked.clear()
+        QMessageBox.question = staticmethod(lambda *a, **k: asked.append(1) or QMessageBox.Discard)
+        d.reject()
+        assert not asked                                               # ไม่มีอะไรค้าง → ไม่ถาม
+    finally:
+        QMessageBox.question = orig
+    assert app is not None
