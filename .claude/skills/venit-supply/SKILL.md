@@ -37,6 +37,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
     layout notes). Build each one into the code, defaults or bundled data, then test and screenshot. Only then push
     without `[skip ci]`. List what went in on the release-notes line of that build, and list anything left out with
     the reason.
+12. **Everything connects** (owner 25 ธ.ค. 2569: «ทุกการทำงาน ทุกเมนู ต้องสัมพันธกัน และเชื่อมโยงกันได้ในส่วนที่เกี่ยวข้องกัน»): reuse data already in another menu (structure, กอง, staff, budget, procurement, assets, materials) instead of asking the user to type it again.
 
 ## 2. History — from the first request to now
 
@@ -69,6 +70,8 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25 ธ.ค. | Manpower screenshot + «ทุกหน้าไหม» → yes, global; selecting a กอง/ฝ่าย lists positions of all sub-units (unit name under the title). |
 | 25 ธ.ค. | «แนบประกาศใหม่ ให้ดูว่าได้ยกเลิกประกาศเดิมหรือไม่ … อ้างอิงได้ทั้งเก่าและใหม่» → `notice_lives` per notice, `mode` replace/amend (`detect_mode` on PDF text), `effective_lives`/`apply_notices`/`notices_status`, `pages_notices.py` (attach flow, all-notices dialog, comparison report). |
 | 25 ธ.ค. | «การจัดซื้อวัสดุ ให้นำข้อมูลมาจาก การจัดซื้อ … หลังการตรวจรับแล้ว ให้แสดงข้อมูลได้เลย» → lenient `target_for`, `material_purchases()`, material page summary + pull/list buttons. |
+| 25 ธ.ค. | «การยืม ต้องแสดงครุภัณฑ์ แยกตามกอง» → `kong_map/kong_of/assets_by_kong`, LoanPage with กอง tree, asset table with loan state, loans of the selected กอง. |
+| 25 ธ.ค. | Standing rule «ทุกการทำงาน ทุกเมนู ต้องสัมพันธกัน และเชื่อมโยงกันได้» (§1.12) → `unit_names()` / `person_names()` shared by asset, issue and loan forms. |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -95,11 +98,11 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | File | Lines | Purpose | Public names (methods) |
 |---|---:|---|---|
 | `venitsupply/venitsupply/__init__.py` | 8 | พัสดุเวนิช (VENIT SUPPLY) — โปรแกรมบริหารพัสดุภาครัฐ. |  |
-| `venitsupply/venitsupply/app.py` | 1391 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), AssetPage(12), MaterialPage(12), LoanPage(4), InspectPage(4), ReportPage(6), SettingsPage(9) |
+| `venitsupply/venitsupply/app.py` | 1505 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), AssetPage(12), MaterialPage(12), LoanPage(7), InspectPage(4), ReportPage(6), SettingsPage(9) |
 | `venitsupply/venitsupply/attachments.py` | 124 | เอกสารแนบ — เก็บไว้อ้างอิงทุกฉบับ. | AttachmentMixin(7) |
 | `venitsupply/venitsupply/budget.py` | 426 | งบประมาณรายจ่ายตามข้อบัญญัติ (องค์กรปกครองส่วนท้องถิ่น). | BudgetMixin(19), read_table |
 | `venitsupply/venitsupply/casefile.py` | 829 | แฟ้มเอกสารการจัดหา (ชุดเอกสารเรียงตามขั้นตอน) — ใช้ทั้งจัดซื้อจัดจ้างทั่วไปและจ้างเหมาบริการบุคคลธรรมดา. | legal_for, min_capital, CaseMixin(6), ProcCase(20), proc_approval_memo, proc_tor_report_memo, tor_sections, proc_tor, proc_price_report_memo, proc_bk06, survey_report, HireCase(2) |
-| `venitsupply/venitsupply/db.py` | 480 | ฐานข้อมูลพัสดุ (SQLite ไฟล์เดียว .vsdb). | Store(37) |
+| `venitsupply/venitsupply/db.py` | 558 | ฐานข้อมูลพัสดุ (SQLite ไฟล์เดียว .vsdb). | Store(42) |
 | `venitsupply/venitsupply/demo.py` | 185 | ข้อมูลตัวอย่างสำหรับทดลองใช้ (สมมติทั้งหมด). | fill, budget, hire_demo |
 | `venitsupply/venitsupply/depreciation.py` | 63 | ค่าเสื่อมราคาครุภัณฑ์ — วิธีเส้นตรง ตามหลักเกณฑ์กรมบัญชีกลาง. | schedule, for_year |
 | `venitsupply/venitsupply/docx.py` | 342 | Minimal Word (.docx) writer (no outside library): converts the simple HTML the reports produce | write |
@@ -232,7 +235,7 @@ Bundled ordinance tables (`venitsupply/venitsupply/data/`):
 
 <!-- AUTO:tests -->
 Tests (`venitsupply/tests/`):
-57 tests.
+58 tests.
 
 - `test_budget_proc.py::test_budget_balance_and_transfer`
 - `test_budget_proc.py::test_procurement_flow_controls_money`
@@ -260,6 +263,7 @@ Tests (`venitsupply/tests/`):
 - `test_core.py::test_demo_data`
 - `test_core.py::test_leap_year_is_one_full_year`
 - `test_core.py::test_life_notice_import_and_alerts` — ประกาศ อบต.ไม้ขาว 3 ต.ค. 2565: ฟ้าอ่อน/เหลือง/ส้ม + นำเข้าบัญชีตรวจสอบ + สีอายุการใช้งาน.
+- `test_core.py::test_assets_by_kong_for_loans` — การยืม: ครุภัณฑ์แยกตามกอง (หน่วยงานของครุภัณฑ์ → กองในโครงสร้าง) — เจ้าของ 25 ธ.ค. 2569.
 - `test_dec21.py::test_import_rows_without_seq_and_components`
 - `test_dec21.py::test_repair_bad_dates_and_division_signers`
 - `test_dec21.py::test_attachments_kept_as_files`
@@ -318,6 +322,8 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 - เอกสารขั้นที่ 1–6 ปรับให้ตรงตัวอย่างของ อบต.ไม้ขาว: ข้อระเบียบ/หนังสือสั่งการเลือกตามประเภทงาน (ซ่อม/บำรุงรักษา,
   จ้างเหมาบุคคลธรรมดา ตาม ว 9636 และ ว 877, วงเงินไม่เกิน 50,000 บาท ตาม ว 804/ว 763), ข้อพิจารณาอ้างเลขข้อให้เอง,
   บันทึกรายงานผล TOR/ราคากลาง เสนอผ่าน ผอ.กองคลัง ปลัด นายก, เรื่อง «ขออนุมัติจัดจ้าง…» ไม่ซ้ำคำ
+- ยืม-คืน: แสดงครุภัณฑ์แยกตามกอง (ดึงจากทะเบียนครุภัณฑ์และโครงสร้างส่วนราชการ) พร้อมสถานะว่าง/ถูกยืม
+- เมนูเชื่อมโยงกัน: ช่องหน่วยงานและชื่อบุคคลในครุภัณฑ์ เบิกวัสดุ และยืมครุภัณฑ์ ใช้กอง/งานและรายชื่อเจ้าหน้าที่จากโครงสร้าง
 - ประกาศกำหนดอายุการใช้งานหลายฉบับ: แนบประกาศใหม่แล้วโปรแกรมตรวจว่ายกเลิกฉบับเดิมหรือแก้ไขเพิ่มเติม
   ถ้าไม่ยกเลิก ใช้ทั้งฉบับเดิมและฉบับใหม่ · ทุกประเภทบอกฉบับที่อ้างอิง · ดูไฟล์และอัตราได้ทุกฉบับ พิมพ์ตารางเทียบได้
 - หน้าวัสดุ: ข้อมูลมาจากการจัดซื้อ ตรวจรับแล้วขึ้นในบัญชีวัสดุทันที · ดูการซื้อวัสดุที่ตรวจรับแล้ว/รอตรวจรับได้

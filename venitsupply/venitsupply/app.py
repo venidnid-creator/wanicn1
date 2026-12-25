@@ -438,9 +438,9 @@ class AssetPage(QWidget):
             ("method", "วิธีได้มา", "edit-combo", DB.METHODS),
             ("budget", "แหล่งเงิน", "edit-combo", DB.BUDGETS),
             ("document_no", "เลขที่เอกสาร", "text"), ("vendor", "ผู้ขาย/ผู้รับจ้าง", "text"),
-            ("department", "หน่วยงาน", "edit-combo", [d["name"] for d in s.departments()]),
+            ("department", "หน่วยงาน", "edit-combo", s.unit_names()),
             ("location", "สถานที่ตั้ง", "text"),
-            ("custodian", "ผู้รับผิดชอบ", "edit-combo", [p["name"] for p in s.people()]),
+            ("custodian", "ผู้รับผิดชอบ", "edit-combo", s.person_names()),
             ("life_years", "อายุการใช้งาน (ปี)", "num"), ("salvage", "ราคาซาก (บาท)", "money"),
             ("status", "สถานะ", "combo", [x for x in DB.STATUSES if x != "จำหน่ายแล้ว"]),
             ("note", "หมายเหตุ", "multi"),
@@ -665,8 +665,8 @@ class MaterialPage(QWidget):
         s = self.win.store
         dlg = FormDialog(self, T("เบิกจ่ายวัสดุ"), [
             ("date", "วันที่", "date"), ("qty", "จำนวน", "num"), ("doc", "เลขที่เอกสาร", "text"),
-            ("party", "ผู้เบิก", "edit-combo", [p["name"] for p in s.people()]),
-            ("department", "หน่วยงานผู้เบิก", "edit-combo", [d["name"] for d in s.departments()]),
+            ("party", "ผู้เบิก", "edit-combo", s.person_names()),
+            ("department", "หน่วยงานผู้เบิก", "edit-combo", s.unit_names()),
             ("note", "หมายเหตุ", "text")])
         if dlg.exec():
             v = dlg.values()
@@ -695,23 +695,128 @@ class MaterialPage(QWidget):
 
 
 class LoanPage(QWidget):
+    """ยืม-คืน: ครุภัณฑ์แยกตามกอง (ดึงจากทะเบียนครุภัณฑ์) + สถานะการยืม (เจ้าของ 25 ธ.ค. 2569)."""
+
     def __init__(self, win):
         super().__init__()
         self.win = win
-        w, lay = page("ยืม-คืน", "การยืมพัสดุ — บันทึกผู้ยืม กำหนดส่งคืน และติดตามการคืน (หมวด 9 ส่วนที่ 3)")
+        w, lay = page("ยืม-คืน", "การยืมพัสดุ — บันทึกผู้ยืม กำหนดส่งคืน และติดตามการคืน (หมวด 9 ส่วนที่ 3) · "
+                      "ครุภัณฑ์แยกตามกอง ดึงจากทะเบียนครุภัณฑ์")
         QVBoxLayout(self).addWidget(w)
+        top = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(T("ค้นหาครุภัณฑ์ (เลขรหัส / ชื่อ)…"))
+        self.search.textChanged.connect(self.refresh)
+        top.addWidget(self.search, 1)
+        self.free_only = QCheckBox(T("เฉพาะที่ว่าง (ยืมได้)"))
+        self.free_only.toggled.connect(self.show_assets)
+        top.addWidget(self.free_only)
+        lay.addLayout(top)
+        vs = QSplitter(Qt.Vertical)
+        hs = QSplitter(Qt.Horizontal)
+        from PySide6.QtWidgets import QTreeWidget
+        self.kong = QTreeWidget()
+        self.kong.setHeaderLabels([T("กอง"), T("ครุภัณฑ์"), T("ถูกยืม")])
+        self.kong.setRootIsDecorated(False)
+        self.kong.itemSelectionChanged.connect(self.show_assets)
+        hs.addWidget(self.kong)
+        self.a = table(["เลขรหัสครุภัณฑ์", "รายการ", "ประเภท", "หน่วยงาน", "สถานะ", "การยืม"], stretch=1)
+        self.a.doubleClicked.connect(lambda *_: self.lend(selected_id(self.a)))
+        hs.addWidget(self.a)
+        hs.setSizes([px(330), px(1000)])
+        vs.addWidget(hs)
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        h = QHBoxLayout()
+        cap = QLabel(T("<b>บันทึกการยืม-คืน</b>"))
+        cap.setTextFormat(Qt.RichText)
+        h.addWidget(cap)
         self.open_only = QCheckBox(T("แสดงเฉพาะที่ยังไม่คืน"))
-        self.open_only.toggled.connect(self.refresh)
-        lay.addWidget(self.open_only)
+        self.open_only.toggled.connect(self.refresh_loans)
+        h.addWidget(self.open_only)
+        self.this_kong = QCheckBox(T("เฉพาะกองที่เลือก"))
+        self.this_kong.setChecked(True)
+        self.this_kong.toggled.connect(self.refresh_loans)
+        h.addWidget(self.this_kong)
+        h.addStretch(1)
+        bl.addLayout(h)
         self.t = table(["เลขรหัสครุภัณฑ์", "รายการ ", "ผู้ยืม", "หน่วยงาน", "วัตถุประสงค์", "วันที่ยืม",
                         "กำหนดคืน", "วันที่คืน", "สภาพเมื่อคืน"], stretch=1)
-        lay.addWidget(self.t, 1)
-        row, _ = buttons(("ยืมครุภัณฑ์", lambda: self.lend(None), True), ("คืนครุภัณฑ์", self.back),
-                         (None, None), ("พิมพ์ PDF", self.pdf))
+        bl.addWidget(self.t, 1)
+        vs.addWidget(box)
+        vs.setSizes([px(560), px(330)])
+        lay.addWidget(vs, 1)
+        row, _ = buttons(("ยืมครุภัณฑ์ที่เลือก", lambda: self.lend(selected_id(self.a)), True),
+                         ("คืนครุภัณฑ์", self.back), (None, None), ("พิมพ์ PDF", self.pdf))
         lay.addLayout(row)
+        self.groups = {}
+
+    def cur_kong(self):
+        it = self.kong.currentItem()
+        return it.data(0, Qt.UserRole) if it else None
 
     def refresh(self):
-        rows = self.win.store.loans(self.open_only.isChecked())
+        cur = self.cur_kong()
+        self.groups = self.win.store.assets_by_kong(self.search.text().strip())
+        self.kong.clear()
+        from PySide6.QtWidgets import QTreeWidgetItem
+        allit = QTreeWidgetItem([T("ทุกกอง"), f"{sum(len(v) for v in self.groups.values()):,}",
+                                 f"{sum(1 for v in self.groups.values() for a in v if a['loan']):,}"])
+        allit.setData(0, Qt.UserRole, "*")
+        for c in (1, 2):
+            allit.setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
+        f = allit.font(0)
+        f.setBold(True)
+        allit.setFont(0, f)
+        self.kong.addTopLevelItem(allit)
+        sel = allit
+        for k, v in self.groups.items():
+            it = QTreeWidgetItem([k, f"{len(v):,}", f"{sum(1 for a in v if a['loan']):,}"])
+            it.setData(0, Qt.UserRole, k)
+            it.setToolTip(0, k)
+            for c in (1, 2):
+                it.setTextAlignment(c, Qt.AlignRight | Qt.AlignVCenter)
+            if not v:
+                it.setForeground(0, QColor(MUTED))
+            self.kong.addTopLevelItem(it)
+            if k == cur:
+                sel = it
+        hh = self.kong.header()
+        hh.setStretchLastSection(False)
+        hh.setSectionResizeMode(0, hh.ResizeMode.Stretch)
+        for c in (1, 2):
+            hh.setSectionResizeMode(c, hh.ResizeMode.ResizeToContents)
+        self.kong.setCurrentItem(sel)
+        self.show_assets()
+
+    def show_assets(self):
+        k = self.cur_kong()
+        rows = [a for v in self.groups.values() for a in v] if k in (None, "*") else self.groups.get(k, [])
+        if self.free_only.isChecked():
+            rows = [a for a in rows if not a["loan"] and a["status"] == "ใช้งาน"]
+        rows = rows[:5000]
+        fill(self.a, [[a["number"], a["name"], a["category"] or "", a["department"] or "", a["status"],
+                       (T("ยืมโดย ") + a["loan"]["borrower"] + (T(" กำหนดคืน ") + TD.thai(a["loan"]["due_date"])
+                                                                 if a["loan"]["due_date"] else ""))
+                       if a["loan"] else T("ว่าง")] for a in rows], ids=[a["id"] for a in rows])
+        today = str(TD.today())
+        for r, a in enumerate(rows):
+            if a["loan"]:
+                late = a["loan"]["due_date"] and a["loan"]["due_date"] < today
+                self.a.item(r, 5).setForeground(QColor("#C62828" if late else "#B26A00"))
+            else:
+                self.a.item(r, 5).setForeground(QColor("#1E7B3A"))
+        self.refresh_loans()
+
+    def refresh_loans(self):
+        s = self.win.store
+        rows = s.loans(self.open_only.isChecked())
+        k = self.cur_kong()
+        if self.this_kong.isChecked() and k not in (None, "*"):
+            ids = {a["id"] for a in self.groups.get(k, [])}
+            km = s.kong_map()
+            rows = [x for x in rows if x["asset_id"] in ids or s.kong_of(x["department"], km) == k]
         today = str(TD.today())
         fill(self.t, [[x["number"], x["asset_name"], x["borrower"], x["department"], x["purpose"],
                        TD.thai(x["date_out"]), TD.thai(x["due_date"]),
@@ -723,12 +828,21 @@ class LoanPage(QWidget):
 
     def lend(self, aid):
         s = self.win.store
-        items = [(a["id"], f"{a['number']} {a['name']}") for a in s.assets(include_disposed=False)]
+        k = self.cur_kong() if hasattr(self, "cur_kong") else None
+        pool = (self.groups.get(k) if k not in (None, "*") and getattr(self, "groups", None) else None) or \
+            [dict(a) for a in s.assets(include_disposed=False)]
+        items = [(a["id"], f"{a['number']} {a['name']}") for a in pool if not a.get("loan")]
+        if aid is not None and aid not in [i for i, _ in items]:
+            a0 = s.asset(aid)
+            if a0 is not None:
+                items.insert(0, (aid, f"{a0['number']} {a0['name']}"))
+        deps = s.unit_names()
         dlg = FormDialog(self, T("ยืมครุภัณฑ์"), [
-            ("asset", "ครุภัณฑ์", "combo", items), ("borrower", "ผู้ยืม", "edit-combo", [p["name"] for p in s.people()]),
-            ("department", "หน่วยงาน", "edit-combo", [d["name"] for d in s.departments()]),
+            ("asset", "ครุภัณฑ์", "combo", items), ("borrower", "ผู้ยืม", "edit-combo", s.person_names()),
+            ("department", "หน่วยงาน / กองของผู้ยืม", "edit-combo", deps),
             ("purpose", "วัตถุประสงค์", "text"), ("date_out", "วันที่ยืม", "date"),
-            ("due", "กำหนดคืน", "date"), ("note", "หมายเหตุ", "text")], dict(asset=aid))
+            ("due", "กำหนดคืน", "date"), ("note", "หมายเหตุ", "text")],
+            dict(asset=aid, department=k if k not in (None, "*") else ""))
         if dlg.exec():
             v = dlg.values()
             try:

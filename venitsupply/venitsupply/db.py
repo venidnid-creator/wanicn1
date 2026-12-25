@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import re
+
 import sqlite3
 from pathlib import Path
 
@@ -410,6 +412,82 @@ class Store(BudgetMixin, ProcurementMixin, HireMixin, ManpowerMixin, LifecycleMi
     def give_back(self, loan_id, date_back, condition="ใช้งานได้ปกติ"):
         self.run("UPDATE loans SET date_back=?, condition_back=? WHERE id=?",
                  (date_back, condition, loan_id))
+
+    # ---- รายชื่อที่ใช้ร่วมกันทุกเมนู (เจ้าของ 25 ธ.ค. 2569: «ทุกการทำงาน ทุกเมนู ต้องสัมพันธ์กัน และเชื่อมโยงกัน»)
+    def unit_names(self) -> list[str]:
+        """กอง/ฝ่าย/งาน จากโครงสร้างส่วนราชการ (อัตรากำลัง) ตามลำดับ แล้วตามด้วยหน่วยงานที่เคยพิมพ์ไว้."""
+        out = []
+        try:
+            def walk(pid):
+                for d in self.divisions(pid):
+                    out.append(d["name"])
+                    walk(d["id"])
+            walk(None)
+        except Exception:  # noqa: BLE001
+            pass
+        out += [d["name"] for d in self.departments() if d["name"] not in out]
+        return out
+
+    def person_names(self) -> list[str]:
+        """เจ้าหน้าที่ในรายชื่อเจ้าหน้าที่ (โครงสร้าง) + ผู้ที่เคยบันทึกไว้ (ผู้ยืม ผู้เบิก ผู้รับผิดชอบ)."""
+        out = []
+        try:
+            out = [r["name"] for r in self.staff()]
+        except Exception:  # noqa: BLE001
+            pass
+        return out + [p["name"] for p in self.people() if p["name"] not in out]
+
+    # ---- ครุภัณฑ์แยกตามกอง (เจ้าของ 25 ธ.ค. 2569: «การยืม ต้องแสดงครุภัณฑ์ แยกตามกอง»)
+    def kong_map(self) -> list[tuple[str, str]]:
+        """[(ชื่อที่ใช้จับคู่ ไม่มีช่องว่าง, ชื่อกอง)] จากโครงสร้างส่วนราชการ — ชื่อ + ชื่ออื่น (aliases) ของทุกระดับ."""
+        out = []
+        try:
+            rows = self.divisions(all_levels=True)
+        except Exception:  # noqa: BLE001 — ไฟล์ที่ยังไม่มีโครงสร้าง
+            return out
+        by_id = {d["id"]: d for d in rows}
+        for d in rows:
+            top = d
+            while top["parent_id"] and top["parent_id"] in by_id:
+                top = by_id[top["parent_id"]]
+            names = [d["name"]] + [x.strip() for x in re.split(r"[,;\n]", d["aliases"] or "") if x.strip()]
+            for n in names:
+                out.append((n.replace(" ", ""), top["name"]))
+        out.sort(key=lambda x: -len(x[0]))       # ชื่อยาว (เจาะจง) ก่อน
+        return out
+
+    def kong_of(self, department, kmap=None) -> str:
+        dep = (department or "").replace(" ", "")
+        if not dep:
+            return "ไม่ระบุกอง"
+        kmap = self.kong_map() if kmap is None else kmap
+        for n, top in kmap:
+            if n == dep:
+                return top
+        for n, top in kmap:
+            if len(n) >= 4 and (n in dep or dep in n):
+                return top
+        return department
+
+    def assets_by_kong(self, text="") -> dict:
+        """{กอง: [ครุภัณฑ์ที่ยังไม่จำหน่าย พร้อม loan = การยืมที่ยังไม่คืน]} เรียงตามโครงสร้าง."""
+        kmap = self.kong_map()
+        open_l = {r["asset_id"]: r for r in self.q("SELECT * FROM loans WHERE date_back IS NULL")}
+        out: dict[str, list] = {}
+        try:
+            for d in self.divisions():
+                out[d["name"]] = []
+        except Exception:  # noqa: BLE001
+            pass
+        cache = {}
+        for a in self.assets(text, include_disposed=False):
+            dep = a["department"] or ""
+            k = cache.get(dep) or cache.setdefault(dep, self.kong_of(dep, kmap))
+            d = dict(a)
+            d["loan"] = open_l.get(a["id"])
+            d["kong"] = k
+            out.setdefault(k, []).append(d)
+        return out
 
     def loans(self, open_only=False):
         sql = ("SELECT l.*, a.number, a.name AS asset_name FROM loans l "

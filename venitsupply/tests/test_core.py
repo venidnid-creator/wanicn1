@@ -170,3 +170,19 @@ def test_life_notice_import_and_alerts(tmp_path):
     assert L.life_state(dt.date(2030, 1, 1), dt.date(2026, 11, 26))[1] == "#D5F0DD"
     rep = R.lifecycle_report(s)
     assert "กองคลัง · ปีงบประมาณ 2556" in rep.html()
+
+
+def test_assets_by_kong_for_loans():
+    """การยืม: ครุภัณฑ์แยกตามกอง (หน่วยงานของครุภัณฑ์ → กองในโครงสร้าง) — เจ้าของ 25 ธ.ค. 2569."""
+    from venitsupply import demo
+    s = demo.fill(Store())
+    s.ensure_manpower()
+    top = s.divisions()[0]
+    sub = s.divisions(top["id"])[0]
+    a1 = s.save_asset(dict(name="โต๊ะทดสอบ", category_id=s.categories("asset")[0]["id"], price=5000,
+                           acquire_date="2025-01-01", department=sub["name"]))
+    g = s.assets_by_kong()
+    assert any(a["id"] == a1 for a in g[top["name"]])          # งาน/ฝ่าย → กองที่สังกัด
+    s.lend(a1, "นายยืม ทดสอบ", "2026-12-01", "2026-12-10")
+    assert [a for a in s.assets_by_kong()[top["name"]] if a["id"] == a1][0]["loan"]["borrower"] == "นายยืม ทดสอบ"
+    assert s.kong_of("") == "ไม่ระบุกอง"
