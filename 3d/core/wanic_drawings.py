@@ -3052,6 +3052,20 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
     for f in range(1, n):
         marks.append((f * H, f"ระดับพื้นชั้น {f + 1}"))
     marks.append((n * H, "ระดับหลังคานหลังคา"))
+    # owner 25 Dec (the permit set): the ceiling of every floor and the room height — กฎกระทรวงฉบับที่ 55
+    # ข้อ 22 asks ≥ 2.60 ม. for a room to live in, so the official reads it off the section
+    for f in range(n):
+        try:
+            zc = B.ceiling_z(E, f)
+        except Exception:
+            continue
+        lab = f"ระดับฝ้าเพดาน (ห้องสูง {zc - f * H:.2f} ม.)"
+        near = next((i for i, (z_, _t) in enumerate(marks) if abs(z_ - zc) < 0.15), None)
+        if near is None:
+            marks.append((zc, lab))
+        else:
+            marks[near] = (marks[near][0], f"{marks[near][1]} = {lab}")
+    marks.sort(key=lambda m: m[0])
     if L:
         marks.append((ridge, _top_label(E)))
     STD.level_ruler(sh, P, grid_u[0], ox - lab_mm + 16, marks)

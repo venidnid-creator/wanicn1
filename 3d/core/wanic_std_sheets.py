@@ -2665,6 +2665,14 @@ def _stipple(sh, a, b, dens=5.0):
             sh.circle((px, py), 0.12, "hatch", 0.1)
 
 
+def _gl_text(gl: float) -> str:
+    """The ground line of a footing section in the levels of the architecture sheets (owner 25 Dec, the
+    permit set: A-03/A-10 «ระดับดินเดิม −0.60» against S-08 «ระดับดินเดิม ±0.00»)."""
+    if abs(gl) < 5e-3:
+        return "ระดับดินเดิม ±0.00 (= พื้นชั้น 1)"
+    return f"ระดับดินเดิม {'+' if gl > 0 else '−'}{abs(gl):.2f} (พื้นชั้น 1 ±0.00)"
+
+
 def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     """One footing as the original (S-09): the section n–n at 1:``sc`` — the
     ground ±0.00 hatched, the stump to «ตอม่อดูขยายเสา», the footing with its
@@ -2700,7 +2708,7 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         u += 0.08
     q = P(-w / 2 - 0.45, 0.0)
     sh.poly([(q[0] + 1.0, q[1]), (q[0] - 0.4, q[1] + 2.0), (q[0] + 2.4, q[1] + 2.0)], "dim", 0.2)
-    sh.text((q[0] + 3.0, q[1] + 0.8), "ระดับดินเดิม ±0.00", 2.0, "left", "dim")
+    sh.text((q[0] + 3.0, q[1] + 0.8), _gl_text(gl), 2.0, "left", "dim")
     # the stump (to a break line) and its bars
     top = 0.35
     c = 0.035
@@ -2905,7 +2913,7 @@ def combined_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
     def P(u, z):
         return (ox + u * k, oy + z * k)
     sh.line(P(-Lg / 2 - 0.45, 0.0), P(Lg / 2 + 0.45, 0.0), "cut", 0.4)
-    sh.text((P(-Lg / 2 - 0.45, 0)[0], P(0, 0)[1] + 1.5), "ระดับดินเดิม ±0.00", 2.0, "left", "dim")
+    sh.text((P(-Lg / 2 - 0.45, 0)[0], P(0, 0)[1] + 1.5), _gl_text(gl), 2.0, "left", "dim")
     top = 0.35
     zb = zt - t
     for u0 in us:                                       # the two stumps and their bars
