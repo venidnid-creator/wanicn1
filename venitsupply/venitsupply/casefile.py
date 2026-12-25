@@ -247,8 +247,8 @@ class ProcCase:
             "ไม่เป็นบุคคลซึ่งอยู่ระหว่างถูกระงับการยื่นข้อเสนอหรือทำสัญญากับหน่วยงานของรัฐตามมาตรา 106 วรรคสาม",
             "ไม่เป็นบุคคลซึ่งถูกแจ้งเวียนชื่อให้เป็นผู้ทิ้งงานของหน่วยงานของรัฐตามมาตรา 109",
             "คุณสมบัติหรือไม่มีลักษณะต้องห้ามอื่นตามที่คณะกรรมการนโยบายประกาศกำหนดในราชกิจจานุเบกษา",
-            f"เป็นบุคคลธรรมดาหรือนิติบุคคล ที่มีอาชีพ{'ขาย' if self.verb == 'ซื้อ' else 'รับ' + self.verb}"
-            "พัสดุ/งานดังกล่าว"]
+            f"เป็นบุคคลธรรมดาหรือนิติบุคคล ที่มีอาชีพ{'ขาย' if self.spec else 'รับ' + self.verb if self.verb == 'จ้าง' else 'ให้' + self.verb}"
+            + ("พัสดุดังกล่าว" if self.spec else "งานดังกล่าว")]
         cap = min_capital(self.amount)
         if self.amount > 1_000_000:                 # ว 124: คุณสมบัติด้านการเงิน
             quals.append("กรณีเป็นนิติบุคคลที่จดทะเบียนเกินกว่า 1 ปี ต้องมีมูลค่าสุทธิของกิจการเป็นบวก "
@@ -279,15 +279,16 @@ class ProcCase:
             "tor_sme": "ไม่ใช้",
             "tor_budget": "",
             "tor_payment": (f"กำหนดงวดงานจำนวน {int(p['installments'] or 1) if 'installments' in p.keys() else 1} งวด "
-                            "และจ่ายเงินให้กับผู้ขาย/ผู้รับจ้าง เมื่อได้ส่งมอบพัสดุถูกต้องครบถ้วนตามใบสั่ง และ"
+                            f"และจ่ายเงินให้กับ{self.seller} เมื่อได้ส่งมอบ{'พัสดุ' if self.spec else 'งาน'}ถูกต้องครบถ้วนตามใบสั่ง และ"
                             f"{self.org} ได้ตรวจรับพัสดุถูกต้องครบถ้วนเรียบร้อยแล้ว"),
-            "tor_fine": (f"กรณีที่ผู้ขาย/ผู้รับจ้างไม่สามารถส่งมอบพัสดุได้ตามกำหนดไว้ในใบสั่ง ผู้ซื้อ/ผู้ว่าจ้างมีสิทธิเรียก"
-                         f"ค่าปรับในอัตราร้อยละ {fine:.2f} ของราคาพัสดุที่ยังไม่ได้ส่งมอบ"
+            "tor_fine": (f"กรณีที่{self.seller}ไม่สามารถส่งมอบ{'พัสดุ' if self.spec else 'งาน'}ได้ตามกำหนดไว้ในใบสั่ง "
+                         f"{self.buyer}มีสิทธิเรียกค่าปรับในอัตราร้อยละ {fine:.2f} "
+                         + ("ของราคาพัสดุที่ยังไม่ได้ส่งมอบ" if self.spec else "ของราคางานจ้าง")
                          + (" แต่ต้องไม่ต่ำกว่าวันละ 100 บาท" if self.verb == "จ้าง" else "")
                          + " จนกว่าจะได้ส่งมอบพัสดุถูกต้องครบถ้วน"),
-            "tor_warranty": ("ผู้ขาย/ผู้รับจ้างต้องรับประกันความชำรุดบกพร่อง ไม่น้อยกว่า 1 ปี นับถัดจากวันที่ได้ตรวจรับพัสดุ"
+            "tor_warranty": (f"{self.seller}ต้องรับประกันความชำรุดบกพร่อง ไม่น้อยกว่า 1 ปี นับถัดจากวันที่ได้ตรวจรับพัสดุ"
                              "ถูกต้องครบถ้วนแล้ว" if self.verb == "ซื้อ" else
-                             "ผู้ขาย/ผู้รับจ้างต้องรับประกันความชำรุดบกพร่อง - ปี - เดือน - วัน นับถัดจากวันที่ส่งมอบ"
+                             f"{self.seller}ต้องรับประกันความชำรุดบกพร่อง - ปี - เดือน - วัน นับถัดจากวันที่ส่งมอบ"
                              "และได้ตรวจรับพัสดุถูกต้องครบถ้วนแล้ว"),
             "price_date": "", "price_note": "",
             "price_unit": "",
@@ -331,6 +332,28 @@ class ProcCase:
             rest = [("ความเห็นหัวหน้าเจ้าหน้าที่", st.get("head_officer") or "", st.get("head_officer_pos") or ""),
                     ("คำสั่ง", st.get("head") or "", st.get("head_pos") or "")]
         return sender, rest
+
+    # ---- ซื้อ / แลกเปลี่ยน → รายละเอียดคุณลักษณะเฉพาะ · จ้าง / เช่า → ขอบเขตของงาน (ระเบียบฯ ข้อ 21; เจ้าของ 25 ธ.ค. 2569)
+    @property
+    def spec(self) -> bool:
+        return self.verb in ("ซื้อ", "แลกเปลี่ยน")
+
+    @property
+    def doc_name(self) -> str:
+        return ("รายละเอียดคุณลักษณะเฉพาะของพัสดุ (Specification)" if self.spec
+                else "ร่างขอบเขตของงาน (Terms of Reference : TOR)")
+
+    @property
+    def maker(self) -> str:
+        return "ผู้จัดทำรายละเอียดคุณลักษณะเฉพาะ" if self.spec else "ผู้จัดทำร่างขอบเขตของงาน"
+
+    @property
+    def seller(self) -> str:
+        return {"ซื้อ": "ผู้ขาย", "แลกเปลี่ยน": "คู่สัญญา", "เช่า": "ผู้ให้เช่า"}.get(self.verb, "ผู้รับจ้าง")
+
+    @property
+    def buyer(self) -> str:
+        return {"ซื้อ": "ผู้ซื้อ", "แลกเปลี่ยน": self.org or "หน่วยงาน", "เช่า": "ผู้เช่า"}.get(self.verb, "ผู้ว่าจ้าง")
 
     def boss(self):
         """ผู้มีอำนาจ เช่น «นายกองค์การบริหารส่วนตำบลไม้ขาว» (คำขึ้นต้น «เรียน» ของบันทึก)."""
@@ -388,7 +411,7 @@ def proc_approval_memo(store, pid) -> Report:
     prop = [f"4.1 เห็นควรอนุมัติให้ดำเนินการ{_e(c.verb)}{_e(c.title)} ตามข้อ 2 โดย{_e(c.p['method'] or 'วิธีเฉพาะเจาะจง')} "
             "(ตามนัยข้อระเบียบ/ข้อกฎหมาย ข้อ 3) โดยเบิกจ่ายจากงบประมาณตามข้อ 1",
             f"4.2 เห็นควรมอบหมายให้ {_e(c.value('tor_by') or DOTS)} ตำแหน่ง {_e(c.value('tor_by_pos') or DOTS)} "
-            "เป็นผู้จัดทำร่างขอบเขตของงาน (Terms of Reference : TOR) หรือรายละเอียดคุณลักษณะเฉพาะ รวมทั้งกำหนดหลักเกณฑ์"
+            f"เป็น{c.maker}{'ของพัสดุ (Specification)' if c.spec else ' (Terms of Reference : TOR)'} รวมทั้งกำหนดหลักเกณฑ์"
             "การพิจารณาคัดเลือกข้อเสนอ"
             + (f" และให้ {_e(c.value('price_by'))} ตำแหน่ง {_e(c.value('price_by_pos') or DOTS)} เป็นผู้กำหนดราคากลาง"
                if c.value("price_by") and c.value("price_by") != c.value("tor_by") else " และกำหนดราคากลาง")
@@ -424,11 +447,12 @@ def proc_approval_memo(store, pid) -> Report:
 
 
 def proc_tor_report_memo(store, pid) -> Report:
-    """2 — บันทึกรายงานผลการดำเนินการจัดทำร่างขอบเขตของงาน (TOR)."""
+    """2 — บันทึกรายงานผลการจัดทำร่างขอบเขตของงาน (จ้าง/เช่า) หรือรายละเอียดคุณลักษณะเฉพาะ (ซื้อ/แลกเปลี่ยน)."""
     c = ProcCase(store, pid)
-    secs = [("1. เรื่องเดิม", [f"ตามบันทึกข้อความ {c.ref(1)} เรื่อง {_e(c.subject1())} และได้มอบหมายผู้จัดทำร่างขอบเขต"
-                              f"ของงาน (Terms of Reference : TOR) โดยเบิกจ่ายจาก{c.budget()}"]),
-            ("2. ข้อเท็จจริง", ["บัดนี้ ข้าพเจ้าได้ดำเนินการกำหนดร่างขอบเขตของงาน รวมทั้งกำหนดหลักเกณฑ์การพิจารณา"
+    secs = [("1. เรื่องเดิม", [f"ตามบันทึกข้อความ {c.ref(1)} เรื่อง {_e(c.subject1())} และได้มอบหมาย{c.maker}"
+                              + ("ของพัสดุ (Specification)" if c.spec else " (Terms of Reference : TOR)")
+                              + f" โดยเบิกจ่ายจาก{c.budget()}"]),
+            ("2. ข้อเท็จจริง", [f"บัดนี้ ข้าพเจ้าได้ดำเนินการกำหนด{c.doc_name.split(' (')[0]} รวมทั้งกำหนดหลักเกณฑ์การพิจารณา"
                                f"คัดเลือกข้อเสนอ สำหรับการ{_e(c.verb)}{_e(c.title)} เรียบร้อยแล้ว รายละเอียดปรากฏตาม"
                                "เอกสารแนบท้ายบันทึกข้อความฉบับนี้"]),
             ("3. ข้อกฎหมาย/ข้อระเบียบ", [
@@ -438,13 +462,13 @@ def proc_tor_report_memo(store, pid) -> Report:
                 "3.3 ระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560 ข้อ 21 วรรคแรก",
                 f"3.4 {_e(REF_V159)}"] + ([           # จ้างเหมาบุคคลธรรมดา: ว 9636 (มท.) และ ว 877 (กวจ)
                 f"3.5 {_e(REF_V9636)}", f"3.6 {_e(REF_V877)}"] if isinstance(c, HireCase) else [])),
-            ("4. ข้อพิจารณา/ข้อเสนอแนะ", [f"ผู้จัดทำร่างขอบเขตของงาน สำหรับการ{_e(c.verb)}{_e(c.title)} ได้ดำเนินการจัดทำ"
-                                         "ร่างขอบเขตของงาน (Terms of Reference : TOR) เรียบร้อยแล้ว (ตามข้อกฎหมาย/ข้อระเบียบ "
+            ("4. ข้อพิจารณา/ข้อเสนอแนะ", [f"{c.maker} สำหรับการ{_e(c.verb)}{_e(c.title)} ได้ดำเนินการจัดทำ"
+                                         f"{_e(c.doc_name)} เรียบร้อยแล้ว (ตามข้อกฎหมาย/ข้อระเบียบ "
                                          "ข้อ 3) จึงขอรายงานผลการดำเนินการมาเพื่อพิจารณาให้ความเห็นชอบและอนุมัติต่อไป"])]
     rest = c.report_route()
     no, d = c.doc(2)
-    r = memo(store, c.did, no, d, "รายงานผลการดำเนินการจัดทำร่างขอบเขตของงาน (Terms of Reference : TOR) "
-             f"{c.verb}{c.title}", secs, ("ผู้จัดทำร่างขอบเขตของงานฯ", c.value("tor_by"), c.value("tor_by_pos")), rest)
+    r = memo(store, c.did, no, d, f"รายงานผลการดำเนินการจัดทำ{c.doc_name} จัด{c.verb}{c.title}", secs,
+             (f"{c.maker}ฯ", c.value("tor_by"), c.value("tor_by_pos")), rest)
     r.division_id = c.did
     return r
 
@@ -465,8 +489,9 @@ def tor_sections(c) -> list[tuple[str, str]]:
     return [("1. ความเป็นมา", bg_html),
             ("2. วัตถุประสงค์", _lines_html(c.value("tor_objective"))),
             ("3. คุณสมบัติผู้ประสงค์จะเสนอราคา", _lines_html(c.value("tor_quals"))),
-            ("4. รายละเอียดคุณลักษณะเฉพาะของพัสดุ/ขอบเขตของงานที่จะดำเนินการ", _lines_html(c.value("tor_scope"))),
-            ("5. กำหนดเวลาส่งมอบพัสดุ", _lines_html(c.value("tor_delivery"))),
+            ("4. รายละเอียดคุณลักษณะเฉพาะของพัสดุ" if c.spec else "4. ขอบเขตของงาน", _lines_html(c.value("tor_scope"))),
+            ("5. กำหนดเวลาส่งมอบพัสดุ" if c.spec else "5. กำหนดเวลาแล้วเสร็จ/ส่งมอบงาน",
+             _lines_html(c.value("tor_delivery"))),
             ("6. หลักเกณฑ์การพิจารณาคัดเลือกข้อเสนอ", crit),
             ("7. วงเงินงบประมาณ/วงเงินที่ได้รับจัดสรร", bud_html),
             ("8. งวดงานและการจ่ายเงิน", _lines_html(c.value("tor_payment"))),
@@ -477,12 +502,12 @@ def tor_sections(c) -> list[tuple[str, str]]:
 def proc_tor(store, pid) -> Report:
     """3 — ร่างรายละเอียดขอบเขตของงาน (TOR)."""
     c = ProcCase(store, pid)
-    r = Report(store, "ร่างรายละเอียดขอบเขตของงาน (Terms of Reference : TOR)",
+    r = Report(store, c.doc_name if c.spec else "ร่างรายละเอียดขอบเขตของงาน (Terms of Reference : TOR)",
                f"{c.verb}{c.title} ด้วย{c.p['method'] or 'วิธีเฉพาะเจาะจง'}")
     r.head_html = (f"<p align=center style='font-size:18pt'><b>{_e(r.title)}</b><br>{_e(r.subtitle)}<br>"
                    "******************************************</p>")
     r.before = "".join(f"<p><b>{_e(h)}</b><br>{body}</p>" for h, body in tor_sections(c))
-    r.signers = [("ผู้จัดทำร่างขอบเขตของงานฯ", c.value("tor_by"), c.value("tor_by_pos"))]
+    r.signers = [(f"{c.maker}ฯ", c.value("tor_by"), c.value("tor_by_pos"))]
     r.division_id = c.did
     return r
 
@@ -494,8 +519,8 @@ def proc_price_report_memo(store, pid) -> Report:
     by, by_pos = c.value("price_by") or c.value("tor_by"), c.value("price_by_pos") or c.value("tor_by_pos")
     secs = [("1. เรื่องเดิม", [f"1.1 ตามบันทึกข้อความ {c.ref(1)} เรื่อง {_e(c.subject1())} และได้มอบหมายผู้กำหนด"
                               f"ราคากลาง โดยเบิกจ่ายจาก{c.budget()}",
-                              f"1.2 ตามบันทึกข้อความ {c.ref(2)} เรื่อง รายงานผลการดำเนินการจัดทำร่างขอบเขตของงาน "
-                              "(Terms of Reference : TOR) ซึ่งได้รับความเห็นชอบและอนุมัติแล้ว"]),
+                              f"1.2 ตามบันทึกข้อความ {c.ref(2)} เรื่อง รายงานผลการดำเนินการจัดทำ{_e(c.doc_name)} "
+                              "ซึ่งได้รับความเห็นชอบและอนุมัติแล้ว"]),
             ("2. ข้อเท็จจริง", [f"บัดนี้ ข้าพเจ้าได้ดำเนินการกำหนดราคากลาง สำหรับการ{_e(c.verb)}{_e(c.title)} "
                                f"เป็นเงินทั้งสิ้น {money(mp)} บาท ({baht_text(mp)}) รายละเอียดปรากฏตามแบบ บก.06 "
                                "และเอกสารที่แนบท้ายบันทึกข้อความฉบับนี้"]),
@@ -649,11 +674,13 @@ def steps(store, kind, ref_id) -> list[dict]:
     if kind == "proc":
         c = ProcCase(store, ref_id)
         p = c.p
-        add("s1", f"บันทึก{c.subject1()[:len(c.subject1()) - len(c.title)]} (มอบหมายผู้จัดทำ TOR/ราคากลาง และผู้ตรวจรับ)", ref_of(*c.doc(1)),
+        add("s1", f"บันทึก{c.subject1()[:len(c.subject1()) - len(c.title)]} (มอบหมาย{'ผู้จัดทำ Spec' if c.spec else 'ผู้จัดทำ TOR'}/ราคากลาง และผู้ตรวจรับ)", ref_of(*c.doc(1)),
             lambda: proc_approval_memo(store, ref_id))
-        add("s2", "บันทึกรายงานผลการจัดทำร่างขอบเขตของงาน (TOR)", ref_of(*c.doc(2)),
+        add("s2", "บันทึกรายงานผลการจัดทำรายละเอียดคุณลักษณะเฉพาะ (Spec)" if c.spec
+            else "บันทึกรายงานผลการจัดทำร่างขอบเขตของงาน (TOR)", ref_of(*c.doc(2)),
             lambda: proc_tor_report_memo(store, ref_id))
-        add("s3", "ร่างรายละเอียดขอบเขตของงาน (TOR) 10 หัวข้อ (ว 159)", "", lambda: proc_tor(store, ref_id))
+        add("s3", "รายละเอียดคุณลักษณะเฉพาะของพัสดุ (Spec) 10 หัวข้อ" if c.spec
+            else "ร่างรายละเอียดขอบเขตของงาน (TOR) 10 หัวข้อ (ว 159)", "", lambda: proc_tor(store, ref_id))
         add("s4", "บันทึกรายงานผลการกำหนดราคากลาง", ref_of(*c.doc(3)), lambda: proc_price_report_memo(store, ref_id))
         add("s5", "ตารางแสดงวงเงินงบประมาณ แบบ บก.06 (ว 206)", ref_of("", c.value("price_date") or None),
             lambda: proc_bk06(store, ref_id))

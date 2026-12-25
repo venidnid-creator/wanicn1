@@ -135,3 +135,22 @@ def test_memo_parts_editable(store):
     assert "dept" not in ov and "subject" in ov             # เก็บเฉพาะส่วนที่แก้
     store.set_case_info("proc", pid, {"s1.memo": ""})
     assert "ทดสอบแก้เรื่อง" not in CF.step_html(store, "proc", pid, st)[0]
+
+
+def test_buy_and_hire_have_their_own_headings(store):
+    """ซื้อ/แลกเปลี่ยน = รายละเอียดคุณลักษณะเฉพาะ (Spec), จ้าง/เช่า = ขอบเขตของงาน (TOR) — ระเบียบฯ ข้อ 21 (25 ธ.ค. 2569)."""
+    pid = store.procurements(2570)[0]["id"]
+    for kind, want, not_want in (("ซื้อ", "รายละเอียดคุณลักษณะเฉพาะของพัสดุ", "4. ขอบเขตของงาน"),
+                                 ("จ้าง", "4. ขอบเขตของงาน", "รายละเอียดคุณลักษณะเฉพาะของพัสดุ (Specification)")):
+        store.con.execute("update procurements set kind=?, title='คอมพิวเตอร์โน้ตบุ๊ก' where id=?", (kind, pid))
+        st = {x["key"]: x for x in CF.steps(store, "proc", pid)}
+        s3 = CF.step_html(store, "proc", pid, st["s3"])[0]
+        s2 = CF.step_html(store, "proc", pid, st["s2"])[0]
+        s1 = CF.step_html(store, "proc", pid, st["s1"])[0]
+        assert want in s3 and not_want not in s3, kind
+        if kind == "ซื้อ":
+            assert "ผู้จัดทำรายละเอียดคุณลักษณะเฉพาะ" in s1 and "ผู้จัดทำรายละเอียดคุณลักษณะเฉพาะ" in s2
+            assert "ผู้ขายไม่สามารถ" in s3 and "ผู้รับจ้างไม่สามารถ" not in s3 and "5. กำหนดเวลาส่งมอบพัสดุ" in s3
+        else:
+            assert "ผู้จัดทำร่างขอบเขตของงาน" in s1 and "Terms of Reference" in s2
+            assert "ผู้รับจ้างไม่สามารถ" in s3 and "ผู้ขายไม่สามารถ" not in s3 and "5. กำหนดเวลาแล้วเสร็จ/ส่งมอบงาน" in s3
