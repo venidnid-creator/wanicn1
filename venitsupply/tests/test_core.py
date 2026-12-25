@@ -186,3 +186,33 @@ def test_assets_by_kong_for_loans():
     s.lend(a1, "นายยืม ทดสอบ", "2026-12-01", "2026-12-10")
     assert [a for a in s.assets_by_kong()[top["name"]] if a["id"] == a1][0]["loan"]["borrower"] == "นายยืม ทดสอบ"
     assert s.kong_of("") == "ไม่ระบุกอง"
+
+
+def test_casefile_sample_sets_25dec(tmp_path):
+    """ชุดตัวอย่าง 25 ธ.ค. 2569: งานซ่อมรถ คณะกรรมการ Spec/TOR คณะกรรมการตรวจรับ ต่อรองราคา เช่าต่อเนื่อง."""
+    from venitsupply import casefile as CF, casefile_extra as CX, demo
+    s = Store(str(tmp_path / "x.vsdb"))
+    demo.fill(s)
+    pid = s.q("SELECT id FROM procurements")[0]["id"]
+    s.con.execute("UPDATE procurements SET kind='จ้าง', title='ซ่อมแซมบำรุงรักษารถยนต์ส่วนกลาง', "
+                  "inspect_date='2026-12-20' WHERE id=?", (pid,))
+    s.con.commit()
+    keys = [x["key"] for x in CF.steps(s, "proc", pid)]
+    assert keys[:4] == ["r1", "r2", "r3", "r4"] and "n1" in keys and "c1" not in keys and "i1" not in keys
+    s.set_case_info("proc", pid, {"tor_mode": "คณะกรรมการ", "tor_members": "ก|นักวิชาการ\nข|เจ้าพนักงาน\nค|ผู้ช่วย",
+                                  "insp_members": "ง|หัวหน้า\nจ|เจ้าหน้าที่\nฉ|ผู้ช่วย"})
+    st = CF.steps(s, "proc", pid)
+    keys = [x["key"] for x in st]
+    for k in ("c1", "c2", "c3", "i1", "i2", "i3", "i4"):
+        assert k in keys
+    for x in st:
+        assert x["build"]().html()
+    c = CF.ProcCase(s, pid)
+    legal = " ".join(CF.legal_for(s, c)[0])
+    assert "ยานพาหนะ" in legal and "ว 2600" in legal
+    assert "ประธานกรรมการ" in CX.tor_order(s, pid).html()
+    assert "ข้อ 175" in CX.insp_minutes(s, pid).html()
+    s.con.execute("UPDATE procurements SET kind='เช่า', title='เช่าเครื่องถ่ายเอกสาร (ต่อเนื่อง)' WHERE id=?", (pid,))
+    s.con.commit()
+    legal = " ".join(CF.legal_for(s, CF.ProcCase(s, pid))[0])
+    assert "ว 347" in legal and "ว 630" in legal and "สำนักงบประมาณ" in legal

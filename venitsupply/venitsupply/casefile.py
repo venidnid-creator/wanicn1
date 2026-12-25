@@ -24,6 +24,11 @@ from . import thaidate as TD
 from .hire_reports import DOTS, _e, _thai_long, baht_text, budget_text, memo
 from .reports import Report, money
 
+
+def _extra_defaults(c):
+    from .casefile_extra import extra_defaults
+    return extra_defaults(c)
+
 SQL = """
 CREATE TABLE IF NOT EXISTS case_info(
   kind TEXT NOT NULL, ref_id INTEGER NOT NULL, key TEXT NOT NULL, value TEXT DEFAULT '',
@@ -75,12 +80,26 @@ PROC_LEGAL_ITEMS = [
     ("repair", "บันทึกข้อความ คณะกรรมการวินิจฉัยปัญหาการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ กรมบัญชีกลาง ที่ กค (กวจ) "
                "0405.4/21382 วันที่ 11 พฤษภาคม 2564 เรื่อง ข้อหารือการจัดซื้อจัดจ้างเกี่ยวกับการบำรุงรักษาพัสดุ", "repair"),
     ("v159", None, "all"),
+    ("veh", "ระเบียบกระทรวงมหาดไทยว่าด้วยการใช้และรักษายานพาหนะขององค์กรปกครองส่วนท้องถิ่น พ.ศ. 2569", "vehicle"),
+    ("v2600", "หนังสือกระทรวงมหาดไทย ที่ มท 0808.2/ว 2600 ลงวันที่ 2 มิถุนายน 2569 เรื่อง ซักซ้อมแนวทางปฏิบัติเกี่ยวกับ"
+              "การจัดหาและบำรุงรักษารถขององค์กรปกครองส่วนท้องถิ่น", "vehicle"),
+    ("v6384", "หนังสือกระทรวงมหาดไทย ด่วนที่สุด ที่ มท 0808.2/ว 6384 ลงวันที่ 31 กรกฎาคม 2569 เรื่อง กำหนดหลักเกณฑ์และ"
+              "วิธีปฏิบัติตามระเบียบกระทรวงมหาดไทยว่าด้วยการใช้และรักษายานพาหนะขององค์กรปกครองส่วนท้องถิ่น พ.ศ. 2569",
+     "vehicle"),
+    ("v347", "หนังสือคณะกรรมการวินิจฉัยปัญหาการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ กรมบัญชีกลาง ด่วนที่สุด ที่ กค (กวจ) "
+             "0405.2/ว 347 ลงวันที่ 8 กันยายน 2560 เรื่อง การเช่าและการจ้างเหมาบริการที่มีความจำเป็นต่อเนื่อง", "continuing"),
+    ("rates", "หนังสือกองมาตรฐานงบประมาณ 1 สำนักงบประมาณ ธันวาคม 2568 หลักเกณฑ์และอัตราค่าใช้จ่ายประกอบการพิจารณา"
+              "งบประมาณรายจ่ายประจำปีที่เบิกจ่ายในลักษณะค่าใช้สอย วัสดุ และค่าสาธารณูปโภค", "rent"),
     ("memo243", "หนังสือคณะกรรมการวินิจฉัยปัญหาการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ กรมบัญชีกลาง ด่วนที่สุด "
                 "ที่ กค (กวจ) 0405.3/243 ลงวันที่ 4 มกราคม 2567 เรื่อง ข้อหารือการใช้บันทึกข้อความแทนคำสั่งแต่งตั้ง"
                 "คณะกรรมการตรวจรับพัสดุ", "all"),
     ("d681", "หนังสือคณะกรรมการวินิจฉัยปัญหาการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ กรมบัญชีกลาง ด่วนที่สุด "
              "ที่ กค (กวจ) 0405.4/681 ลงวันที่ 8 ตุลาคม 2568 เรื่อง ระยะเวลาในการตรวจรับพัสดุตามระเบียบกระทรวงการคลัง"
              "ว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560", "all"),
+    ("v630", "หนังสือคณะกรรมการวินิจฉัยปัญหาการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ กรมบัญชีกลาง ด่วนที่สุด ที่ กค (กวจ) "
+             "0405.2/ว 630 ลงวันที่ 20 สิงหาคม 2569 เรื่อง การอนุมัติยกเว้นให้สัญญาเช่า สัญญาจ้างบริการ หรือสัญญาจ้างเหมา"
+             "บริการ หรือข้อตกลงเป็นหนังสือ มีผลย้อนหลัง กรณีไม่สามารถลงนามในสัญญาหรือข้อตกลงเป็นหนังสือได้ทันภายใน"
+             "วันเริ่มต้นปีงบประมาณ", "continuing"),
     ("event", "หนังสือกระทรวงมหาดไทย ด่วนที่สุด ที่ มท 0808.2/ว 10635 ลงวันที่ 24 พฤศจิกายน 2568 เรื่อง ซักซ้อมแนวทาง"
               "เกี่ยวกับการจัดงาน การจัดกิจกรรมสาธารณะ การส่งเสริมกีฬาและการแข่งขันกีฬาขององค์กรปกครองส่วนท้องถิ่น",
      "event"),
@@ -117,7 +136,12 @@ def legal_for(store, c) -> tuple[list[str], dict]:
              "person": "บุคคลธรรมดา" in text,
              "small": 0 < c.amount <= 50000,
              "outsider": bool(c.outsiders()),
-             "event": any(w in text for w in ("กีฬา", "กิจกรรม", "จัดงาน"))}
+             "event": any(w in text for w in ("กีฬา", "กิจกรรม", "จัดงาน")),
+             # ชุดตัวอย่าง 25 ธ.ค. 2569: ซ่อมรถยนต์ส่วนกลาง · เช่าต่อเนื่อง
+             "vehicle": any(w in text for w in ("ซ่อม", "บำรุงรักษา")) and any(
+                 w in text for w in ("รถยนต์", "รถจักรยานยนต์", "ยานพาหนะ", "รถบรรทุก")),
+             "rent": c.verb == "เช่า",
+             "continuing": "ต่อเนื่อง" in text and c.verb in ("เช่า", "จ้าง")}
     legal, idx = [], {}
     for k, t, cond in PROC_LEGAL_ITEMS:
         if flags.get(cond):
@@ -303,6 +327,7 @@ class ProcCase:
                                        for ln in self.lines]
                                       or [[self.p["title"], 1, "งาน", self.amount, 0, 0, ""]],   # ไม่มีรายการย่อย
                                       ensure_ascii=False),
+            **_extra_defaults(self),
         }
 
     def value(self, key):
@@ -447,6 +472,19 @@ def proc_approval_memo(store, pid) -> Report:
             "ส่งมอบพัสดุ",
             "4.3.2 กรณีสัญญามีงวดงานหลายงวด ให้ตรวจรับพัสดุระหว่างงวดภายใน 3 วันทำการ หลังจากที่คู่สัญญาส่งมอบพัสดุ "
             "สำหรับงวดสุดท้ายให้ตรวจรับภายใน 5 วันทำการ หลังจากที่คู่สัญญาส่งมอบพัสดุ"]
+    from . import casefile_extra as CX
+    if CX.tor_committee(c):                       # คณะกรรมการจัดทำ Spec/TOR และกำหนดราคากลาง (ชุดตัวอย่าง 25 ธ.ค. 2569)
+        ms = CX.tor_members(c)
+        prop[1] = (f"4.2 เห็นควรแต่งตั้ง{CX.committee_name(c)} สำหรับการ{_e(c.verb)}{_e(c.title)} ประกอบด้วย "
+                   + " ".join(f"{i}) {_e(n)} ตำแหน่ง {_e(pp)} {_e(r)}" for i, (n, pp, r) in enumerate(ms, 1))
+                   + " ให้มีหน้าที่จัดทำ" + ("รายละเอียดคุณลักษณะเฉพาะของพัสดุ" if c.spec else "ร่างขอบเขตของงาน")
+                   + " กำหนดหลักเกณฑ์การพิจารณาคัดเลือกข้อเสนอ และกำหนดราคากลาง แล้วรายงานผลให้"
+                   + f"{_e(c.boss())} ทราบภายใน {_e(days)} วัน")
+    if CX.insp_committee(c):
+        ms = CX.insp_members(c)
+        prop[2] = ("4.3 เห็นควรแต่งตั้งคณะกรรมการตรวจรับพัสดุ ประกอบด้วย "
+                   + " ".join(f"{i}) {_e(n)} ตำแหน่ง {_e(pp)} {_e(r)}" for i, (n, pp, r) in enumerate(ms, 1))
+                   + " ทำการตรวจรับพัสดุให้เป็นไปตามเงื่อนไขของสัญญาหรือข้อตกลงนั้น ตามระเบียบฯ ข้อ 175 ดังนี้")
     out = c.outsiders()
     if out:                                       # ข้อ 26 — เหตุผลความจำเป็นที่ต้องแต่งตั้งบุคคลภายนอก
         ref26 = _refs(idx, "a26") or "ระเบียบกระทรวงการคลังฯ ข้อ 26"
@@ -459,7 +497,8 @@ def proc_approval_memo(store, pid) -> Report:
     elif c.value("egp_no"):
         prop.append(f"4.4 ดำเนินการในระบบ e-GP เลขที่โครงการ {_e(c.value('egp_no'))}")
     secs = [("1. เรื่องเดิม", [_e(c.value("plan_ref")), c.budget()]),
-            ("2. ข้อเท็จจริง", [_lines_html(c.value("facts")) or DOTS]),
+            ("2. ข้อเท็จจริง", [_lines_html(c.value("facts")) or DOTS]
+             + ([f"สัญญาเดิม: {_e(c.value('prev_contract'))}"] if c.value("prev_contract") else [])),
             ("3. ข้อระเบียบ/ข้อกฎหมาย", [f"3.{i} {_e(x)}" for i, x in enumerate(legal, 1)]),
             ("4. ข้อพิจารณา/ข้อเสนอ", [f"เพื่อให้การจัด{_e(c.verb)}ฯ ในครั้งนี้เป็นไปด้วยความถูกต้องตามระเบียบฯ และหนังสือสั่งการ"
                                       "ที่เกี่ยวข้อง เห็นควรดำเนินการดังนี้"] + prop)]
@@ -491,8 +530,20 @@ def proc_tor_report_memo(store, pid) -> Report:
                                          "ข้อ 3) จึงขอรายงานผลการดำเนินการมาเพื่อพิจารณาให้ความเห็นชอบและอนุมัติต่อไป"])]
     rest = c.report_route()
     no, d = c.doc(2)
+    from . import casefile_extra as CX
+    if CX.tor_committee(c):
+        secs[0] = ("1. เรื่องเดิม", [f"ตามคำสั่ง{c.org} ที่ {c.value('tor_order_no') or '....'} ลงวันที่ "
+                                    f"{_thai_long(c.value('tor_order_date')) if c.value('tor_order_date') else DOTS} "
+                                    f"เรื่อง แต่งตั้ง{CX.committee_name(c)} สำหรับการ{c.verb}{c.title}"])
+        secs[1] = ("2. ข้อเท็จจริง", [f"บัดนี้ {CX.committee_name(c)} ตามคำสั่งดังกล่าว ได้ประชุมและดำเนินการจัดทำ"
+                                     f"{c.doc_name.split(' (')[0]} รวมทั้งกำหนดหลักเกณฑ์การพิจารณาคัดเลือกข้อเสนอ "
+                                     f"สำหรับการ{c.verb}{c.title} เรียบร้อยแล้ว รายละเอียดปรากฏตามเอกสารแนบ"])
+        secs[3] = ("4. ข้อพิจารณา/ข้อเสนอแนะ", [f"จึงเรียนมาเพื่อโปรดพิจารณาให้ความเห็นชอบ{c.doc_name.split(' (')[0]} "
+                                               "เพื่อดำเนินการจัดหาพัสดุครั้งนี้ต่อไป"])
     r = memo(store, c.did, no, d, f"รายงานผลการดำเนินการจัดทำ{c.doc_name} จัด{c.verb}{c.title}", secs,
              (f"{c.maker}ฯ", c.value("tor_by"), c.value("tor_by_pos")), rest)
+    if CX.tor_committee(c):
+        CX.sign_as_committee(r, CX.tor_members(c))
     r.division_id = c.did
     return r
 
@@ -532,6 +583,10 @@ def proc_tor(store, pid) -> Report:
                    "******************************************</p>")
     r.before = "".join(f"<p><b>{_e(h)}</b><br>{body}</p>" for h, body in tor_sections(c))
     r.signers = [(f"{c.maker}ฯ", c.value("tor_by"), c.value("tor_by_pos"))]
+    from . import casefile_extra as CX
+    if CX.tor_committee(c):
+        r.signers = []
+        r.after = CX.committee_signers_html(c)
     r.division_id = c.did
     return r
 
@@ -562,6 +617,9 @@ def proc_price_report_memo(store, pid) -> Report:
     r = memo(store, c.did, no, d, f"รายงานผลการกำหนดราคากลาง จัด{c.verb}{c.title}", secs,
              ("ผู้กำหนดราคากลาง", by, by_pos), rest,
              order_text="เห็นชอบ/อนุมัติ/ลงนามแล้ว/มอบหมายให้เจ้าหน้าที่ดำเนินการต่อไป")
+    from . import casefile_extra as CX
+    if CX.tor_committee(c):
+        CX.sign_as_committee(r, CX.tor_members(c))
     r.division_id = c.did
     return r
 
@@ -696,10 +754,27 @@ def steps(store, kind, ref_id) -> list[dict]:
         return (f"{pre}{'/' if pre and no else ''}{no or ''}".strip() + (f" ลว. {TD.thai(d)}" if d else "")).strip()
 
     if kind == "proc":
+        from . import casefile_extra as CX
         c = ProcCase(store, ref_id)
         p = c.p
+        if CX.is_repair(c):                       # งานซ่อม: ตรวจเช็ค/ประเมินราคาก่อนขออนุมัติ (ชุดตัวอย่างที่ 1)
+            add("r1", "บันทึกขออนุญาตนำพัสดุเข้าตรวจเช็คและประเมินราคาค่าซ่อม", ref_of(c.value("pre1_no"),
+                c.value("pre1_date") or None), lambda: CX.repair_check_memo(store, ref_id))
+            add("r2", "หนังสือถึงศูนย์บริการ/อู่ ขอนำพัสดุเข้าตรวจสภาพและประเมินราคา",
+                ref_of(c.value("pre2_no"), c.value("pre2_date") or None), lambda: CX.repair_letter(store, ref_id))
+            add("r3", "ใบแจ้งรายการซ่อมและประเมินราคา (จากศูนย์บริการ/อู่)", ref_of("", c.value("est_date") or None),
+                lambda: CX.repair_estimate(store, ref_id))
+            add("r4", "บันทึกขออนุมัติในหลักการ + ตารางเปรียบเทียบศูนย์บริการ/อู่ (ความคุ้มค่า ความรวดเร็ว การรับประกัน)",
+                ref_of(c.value("pr_no"), c.value("pr_date") or None), lambda: CX.repair_principle_memo(store, ref_id))
         add("s1", f"บันทึก{c.subject1()[:len(c.subject1()) - len(c.title)]} (มอบหมาย{'ผู้จัดทำ Spec' if c.spec else 'ผู้จัดทำ TOR'}/ราคากลาง และผู้ตรวจรับ)", ref_of(*c.doc(1)),
             lambda: proc_approval_memo(store, ref_id))
+        if CX.tor_committee(c):                  # คณะกรรมการ (ชุดตัวอย่างที่ 2–4)
+            add("c1", f"คำสั่งแต่งตั้ง{CX.committee_name(c)}", ref_of(c.value("tor_order_no"),
+                c.value("tor_order_date") or None), lambda: CX.tor_order(store, ref_id))
+            add("c2", "บันทึกขอเชิญประชุมคณะกรรมการ (ลงนามรับทราบ)", ref_of(c.value("tor_meet_no"),
+                c.value("tor_meet_date") or None), lambda: CX.tor_meeting_invite(store, ref_id))
+            add("c3", "รายงานการประชุมคณะกรรมการ", ref_of("", c.value("tor_meet_on") or None),
+                lambda: CX.tor_minutes(store, ref_id))
         add("s2", "บันทึกรายงานผลการจัดทำรายละเอียดคุณลักษณะเฉพาะ (Spec)" if c.spec
             else "บันทึกรายงานผลการจัดทำร่างขอบเขตของงาน (TOR)", ref_of(*c.doc(2)),
             lambda: proc_tor_report_memo(store, ref_id))
@@ -712,10 +787,21 @@ def steps(store, kind, ref_id) -> list[dict]:
             lambda: survey_report(store, ProcCase(store, ref_id)))
         add("s7", f"รายงานขอ{c.verb} (ระเบียบฯ ข้อ 22)", ref_of(p["number"], p["date_request"]),
             lambda: R.proc_request(store, ref_id))
+        add("n1", "บันทึกหลักฐานการต่อรองราคา", ref_of("", c.value("nego_date") or None),
+            lambda: CX.negotiation(store, ref_id))
         if p["order_no"] or p["order_date"]:
             add("s8", "ใบสั่ง/สัญญา", ref_of(p["order_no"], p["order_date"]), lambda: R.purchase_order(store, ref_id))
+        if CX.insp_committee(c):                 # คณะกรรมการตรวจรับ (ข้อ 175)
+            add("i1", "คำสั่งแต่งตั้งคณะกรรมการตรวจรับพัสดุ", ref_of(c.value("insp_order_no"),
+                c.value("insp_order_date") or None), lambda: CX.insp_order(store, ref_id))
+            add("i2", "หนังสือเชิญประชุมคณะกรรมการตรวจรับพัสดุ", ref_of(c.value("insp_meet_no"),
+                c.value("insp_meet_date") or None), lambda: CX.insp_meeting_invite(store, ref_id))
+            add("i3", "บันทึกรายงานการประชุมคณะกรรมการตรวจรับพัสดุ (ข้อ 175)", ref_of("", c.value("insp_meet_on") or None),
+                lambda: CX.insp_minutes(store, ref_id))
         if p["inspect_date"]:
             add("s9", "ใบตรวจรับพัสดุ", ref_of("", p["inspect_date"]), lambda: R.inspection_doc(store, ref_id))
+            add("i4", "บันทึกรายงานผลการตรวจรับพัสดุ", ref_of(c.value("insp_report_no"),
+                c.value("insp_report_date") or p["inspect_date"]), lambda: CX.insp_report_memo(store, ref_id))
     else:
         c = HireCase(store, ref_id)
         k = c.c
