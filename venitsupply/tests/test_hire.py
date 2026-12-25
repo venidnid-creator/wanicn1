@@ -619,8 +619,9 @@ def test_memo_layout_follows_saraban(tmp_path):
         if xs:                                              # pdftotext บางเครื่อง (Windows) ไม่ให้ -bbox
             assert 83 < min(xs) < 90                       # ขอบซ้าย 3 ซม. (85 pt)
         if shutil.which("pdfinfo"):
-            pages = int(__import__("re").search(r"Pages:\s+(\d+)", subprocess.run(
-                ["pdfinfo", str(pdf)], capture_output=True, text=True).stdout).group(1))
+            m = __import__("re").search(r"Pages:\s+(\d+)", subprocess.run(
+                ["pdfinfo", str(pdf)], capture_output=True, encoding="utf-8", errors="ignore").stdout or "")
+            pages = int(m.group(1)) if m else 0
             if pages > 1:
                 p2 = subprocess.run(["pdftotext", "-f", "2", "-l", "2", str(pdf), "-"], capture_output=True,
                                     encoding="utf-8", errors="ignore").stdout or ""
