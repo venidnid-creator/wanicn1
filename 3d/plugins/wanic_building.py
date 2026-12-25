@@ -2299,6 +2299,9 @@ class BoqDialog(QDialog):
             elif where == "ข้างเคียง":
                 nb_ = str((d.get("price_item") or {}).get(k, "")).split(":")[0]
                 where = f"{nb_} (ข้างเคียง)" if nb_ else "จังหวัดข้างเคียง"
+            elif where == "จังหวัดอื่น":
+                nb_ = str((d.get("price_item") or {}).get(k, "")).split(":")[0]
+                where = f"{nb_} (จังหวัดอื่น ใกล้ที่สุดที่มี)" if nb_ else "จังหวัดอื่น"
             elif where == "กรอกเอง":
                 where = "ท้องตลาด"
             elif where == "สพฐ.":
@@ -2673,7 +2676,7 @@ class BoqDialog(QDialog):
                 continue
             prices[k] = price
             src[k] = how
-            item[k] = (f"จ.{p_}: {name} — {where}" if how == "ข้างเคียง" else f"{name} — {where}")
+            item[k] = (f"จ.{p_}: {name} — {where}" if how in ("ข้างเคียง", "จังหวัดอื่น") else f"{name} — {where}")
             by[where] = by.get(where, 0) + 1
         if by:
             d["prices"], d["price_src"], d["price_item"] = prices, src, item

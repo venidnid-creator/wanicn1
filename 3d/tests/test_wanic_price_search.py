@@ -79,3 +79,73 @@ def test_offline_says_so():
             P.fetch_tpso("ขอนแก่น", http=FakeHttp())
     finally:
         del os.environ["WANIC_OFFLINE"]
+
+
+# owner 25 Dec «ผมหมายถึงทุกจังหวัด ที่ผู้ใช้ได้เลือก»: what no nearby list carries comes from the nearest province
+# that announces it, any province, named with the price; the lists' own words (อัน, ดวง, 1 x 4.0 ตร.มม.) are read
+def test_the_nearest_other_province_fills_what_no_nearby_list_has():
+    far = "นราธิวาส"
+    LISTS[P.CODES[far]] = [_rec("อิฐมอญ ขนาด 7x 16 x 3.5 ซม.", "ก้อน", 1.30)]
+    try:
+        key = "อิฐมอญ (อิฐก่อสร้างสามัญ) ขนาด 7 x 16 x 3.5 ซม."
+        out = P.search_missing("ขอนแก่น", [key], {key: "ก้อน"}, have={}, http=FakeHttp())
+        assert out[key][3] == "จังหวัดอื่น" and out[key][4] == far and out[key][0] == 1.30
+        assert "จังหวัดนราธิวาส" in out[key][2] and "ห่าง" in out[key][2]
+    finally:
+        del LISTS[P.CODES[far]]
+
+
+def test_provinces_by_distance():
+    d = P.distances("ขอนแก่น")
+    assert d["ขอนแก่น"] == 0 and d["อุดรธานี"] == 1 and d["นราธิวาส"] > d["นครราชสีมา"]
+    order = P.by_distance("ขอนแก่น")
+    assert len(order) == len(P.PROVINCES) - 1 and order.index("อุดรธานี") < order.index("นราธิวาส")
+
+
+ROWS = [
+    ("อิฐมอญ บรรจุ 100 ก้อน/ถุง ขนาด 6 x 14 x 3 ซม.", "100 ก้อน/ถุง", 168.0),
+    ("สายไฟฟ้า 60227 IEC01 THW แรงดัน 450/750 โวลท์ สายกลมแกนเดี่ยว ยาว 100 เมตร ขนาด 1 x 4.0 ตร.มม.", "ม้วน", 2917.82),
+    ("สวิตช์ไฟฟ้าทางเดียว 15A 250V", "อัน", 34.2),
+    ("โคมไฟดาวน์ไลท์ LED ชนิดฝังฝ้า ขนาด 6 นิ้ว กำลังไฟฟ้า 18 วัตต์", "ดวง", 289.72),
+    ("โคมไฟดาวน์ไลท์ LED ชนิดฝังฝ้า ขนาด 4 นิ้ว กำลังไฟฟ้า 9 วัตต์", "ดวง", 186.92),
+    ("มาตรวัดน้ำ ชนิดใบพัด ต่อด้วยเกลียว ขนาด 1/2\"", "เครื่อง", 1055.61),
+    ("มาตรวัดน้ำ ชนิดใบพัด ต่อด้วยเกลียว ขนาด 3/4\"", "เครื่อง", 1383.64),
+    ("ก๊อกน้ำบอลสนาม ขนาด 1/2 นิ้ว", "อัน", 157.94),
+    ("ท่อเหล็กร้อยสายไฟ ชนิดบาง EMT ขนาดเส้นผ่านศูนย์กลาง 1/2 นิ้ว ยาว 3 เมตร", "ท่อน", 99.0),
+    ("ตะแกรงเหล็กเส้นกลมผิวเรียบ สี่เหลี่ยมจัตุรัส ศก. 4.0 มม. ขนาดตาราง 0.25 x 0.25 ม.", "ตร.ม.", 27.0),
+    ("ตะแกรงเหล็กเส้นกลมผิวเรียบ สี่เหลี่ยมจัตุรัส ศก. 4.0 มม. ขนาดตาราง 0.20 x 0.20 ม.", "ตร.ม.", 33.0),
+    ("ถังบำบัดน้ำเสีย ขนาด 1,600 ลิตร", "ใบ", 9000.0),
+    ("เบรกเกอร์ ขนาด 10 A รุ่น HB", "อัน", 107.0),
+    ("เบรกเกอร์ ขนาด 20 A รุ่น HB", "อัน", 108.0),
+    ("ปูนซีเมนต์ผสม สำหรับงานก่อ ฉาบ และเท มอก. 80-2566 บรรจุ 40 กก./ถุง", "ตัน", 2400.0),
+]
+
+
+def test_the_list_words_reach_the_boq_keys():
+    keys = {"สาย THW 4 ตร.มม.": "ม.", "สวิตช์ทางเดียว 1 ช่อง": "ชุด", "ดวงโคม LED ดาวน์ไลท์ 18 W": "ชุด",
+            "มาตรวัดน้ำ ½\"": "ชุด", "ก๊อกสนาม ½\"": "ชุด", "ท่อ EMT 1/2 นิ้ว": "ม.",
+            "ตะแกรงเหล็กสำเร็จรูป (Wire Mesh) Ø 4 มม. @ 0.20 ม.": "ตร.ม.", "เบรกเกอร์ลูกย่อย 1P": "ชุด",
+            "ปูนซีเมนต์ผสม (Silica Cement)": "กก.",
+            "อิฐมอญ (อิฐก่อสร้างสามัญ) ขนาด 7 x 16 x 3.5 ซม.": "ก้อน",
+            "ถังบำบัดน้ำเสียสำเร็จรูป 600 ลิตร (พร้อมติดตั้ง)": "ชุด"}
+    got = P.match(ROWS, list(keys), keys)
+    assert got["สาย THW 4 ตร.มม."][0] == pytest.approx(29.1782)            # 100 m coil → per m
+    assert got["สวิตช์ทางเดียว 1 ช่อง"][0] == 34.2                           # อัน = ชุด
+    assert got["ดวงโคม LED ดาวน์ไลท์ 18 W"][0] == 289.72                     # the 18 W one, not the 9 W
+    assert got["มาตรวัดน้ำ ½\""][0] == 1055.61 and got["ก๊อกสนาม ½\""][0] == 157.94
+    assert got["ท่อ EMT 1/2 นิ้ว"][0] == pytest.approx(33.0)                 # 3 m length → per m
+    assert got["ตะแกรงเหล็กสำเร็จรูป (Wire Mesh) Ø 4 มม. @ 0.20 ม."][0] == 33.0   # the 0.20 mesh
+    assert got["เบรกเกอร์ลูกย่อย 1P"][0] == 108.0
+    assert got["ปูนซีเมนต์ผสม (Silica Cement)"][0] == pytest.approx(2.4)
+    # another size is another thing: no 6 x 14 brick for a 7 x 16 one, no 1,600 litre tank for a 600
+    assert "อิฐมอญ (อิฐก่อสร้างสามัญ) ขนาด 7 x 16 x 3.5 ซม." not in got
+    assert "ถังบำบัดน้ำเสียสำเร็จรูป 600 ลิตร (พร้อมติดตั้ง)" not in got
+
+
+def test_the_central_list_is_matched_quickly():
+    import time
+    rows = [(f"วัสดุทดสอบรายการที่ {i} ขนาด {i % 97} มม. ยาว {i % 13} เมตร", "อัน", 10.0 + i) for i in range(6000)]
+    keys = [f"รายการที่ไม่มีในบัญชี {i}" for i in range(100)]
+    t = time.time()
+    P.match(rows, keys, {k: "ชุด" for k in keys})
+    assert time.time() - t < 20                    # was 5 minutes on ส่วนกลาง's 5,453 rows

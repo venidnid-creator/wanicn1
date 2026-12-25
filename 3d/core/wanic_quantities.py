@@ -1794,6 +1794,9 @@ def market_note(province: str, src, price: float, where: str = "",
     if src == "ข้างเคียง" and price:
         return (f"ไม่พบราคาที่จังหวัด{province}ประกาศ — ใช้ราคาพาณิชย์จังหวัดข้างเคียง"
                 + (f" ({item})" if item else ""))
+    if src == "จังหวัดอื่น" and price:
+        return (f"ไม่พบราคาที่จังหวัด{province} จังหวัดข้างเคียง และส่วนกลางประกาศ — ใช้ราคาพาณิชย์จังหวัดที่ใกล้ที่สุดที่มี"
+                + (f" ({item})" if item else ""))
     if src == "สพฐ." and price:
         return (f"ไม่พบราคาที่จังหวัด{province}ประกาศ — ใช้ราคาวัสดุ สพฐ."
                 + (f" ({item})" if item else ""))
@@ -1933,7 +1936,8 @@ def to_rates(result) -> list[dict]:
 
 #: where a material price came from (``data["price_src"]``), in the words of the status
 SOURCE_TH = {"พาณิชย์": "พาณิชย์จังหวัดที่ก่อสร้าง", "ข้างเคียง": "พาณิชย์จังหวัดข้างเคียง",
-             "ส่วนกลาง": "ราคาส่วนกลาง (กรุงเทพมหานคร)", "สพฐ.": "บัญชีราคา สพฐ.",
+             "ส่วนกลาง": "ราคาส่วนกลาง (กรุงเทพมหานคร)", "จังหวัดอื่น": "พาณิชย์จังหวัดอื่น (ใกล้ที่สุดที่มี)",
+             "สพฐ.": "บัญชีราคา สพฐ.",
              "ท้องตลาด": "สืบราคาท้องตลาด/กรอกเอง", "กรอกเอง": "สืบราคาท้องตลาด/กรอกเอง",
              "ตัวอย่าง": "ราคาตัวอย่าง (ไม่ใช่ราคาจริง)",
              "อ้างอิง": "ราคาอ้างอิงท้องตลาด (พาณิชย์ไม่มีรายการนี้ — แก้เป็นราคาสืบจริงได้)"}
@@ -1960,7 +1964,7 @@ def price_status(data, result) -> dict:
         th = SOURCE_TH.get(src.get(k) or ("อ้างอิง" if k in S.MARKET_REF and k not in (data.get("prices") or {})
                                          else None), "สืบราคาท้องตลาด/กรอกเอง")
         by[th] = by.get(th, 0) + 1
-        if src.get(k) == "ข้างเคียง":
+        if src.get(k) in ("ข้างเคียง", "จังหวัดอื่น"):
             nb = str(item.get(k, "")).split(":", 1)[0].replace("จ.", "").strip() or "ไม่ระบุ"
             neighbours[nb] = neighbours.get(nb, 0) + 1
     lines = missing_lines(result)

@@ -159,6 +159,28 @@ def site_of(data) -> str:
     return ""
 
 
+def distances(province: str) -> dict:
+    """``{province: number of borders crossed}`` from ``province`` over the shared borders (NEIGHBOURS)."""
+    out = {province: 0}
+    todo = [province]
+    while todo:
+        nxt = []
+        for p in todo:
+            for q in NEIGHBOURS.get(p, []):
+                if q not in out:
+                    out[q] = out[p] + 1
+                    nxt.append(q)
+        todo = nxt
+    return out
+
+
+def by_distance(province: str) -> list:
+    """Every other province, nearest first (borders crossed, then the list order); islands last."""
+    d = distances(province)
+    far = max(d.values() or [0]) + 1
+    return sorted((p for p in PROVINCES if p != province), key=lambda p: (d.get(p, far), PROVINCES.index(p)))
+
+
 def neighbours(province: str) -> list:
     """The provinces bordering ``province`` (in the regions' order)."""
     return list(NEIGHBOURS.get(province, []))
@@ -583,8 +605,10 @@ def _bar(name: str):
 _SAME = [{"ม.", "เมตร", "ม"}, {"ตร.ม.", "ตารางเมตร", "ตร.ม"},
          {"ลบ.ม.", "ลูกบาศก์เมตร", "คิว", "ลบ.ม"}, {"ตร.ฟ.", "ตร.ฟุต", "ตารางฟุต"},
          {"ลบ.ฟ.", "ลบ.ฟุต", "ลูกบาศก์ฟุต"}, {"กก.", "กิโลกรัม", "กก"},
-         {"ต้น"}, {"แผ่น"}, {"ก้อน"}, {"ลิตร"}, {"ท่อน"}, {"ชุด"}, {"อัน"},
-         {"ตัว"}, {"บาน"}, {"เส้น"}, {"ถุง"}]
+         {"ต้น"}, {"แผ่น"}, {"ก้อน"}, {"ลิตร"}, {"ท่อน"},
+         # one counted piece: สนค. prices a switch, a lamp, a meter, a tank as «อัน», «ดวง», «เครื่อง», «ใบ»
+         # where the BOQ counts the same thing as «ชุด» (owner 25 Dec: the price lists of every province)
+         {"ชุด", "อัน", "ตัว", "ชิ้น", "ดวง", "เครื่อง", "ใบ"}, {"บาน"}, {"เส้น"}, {"ถุง"}]
 
 
 def _u(s: str) -> str:
@@ -652,7 +676,7 @@ _RULES = [
     (r"^ทรายถม", r"^ทรายถม", None),
     (r"^หิน(เบอร์|ย่อย)|^หิน\s*1", r"^หิน(ย่อย|\s*เบอร์|\s*1|ก่อสร้าง)",
      r"เบอร์\s*1|1\s*-\s*2"),
-    (r"silica", r"^ปูนซีเมนต์.*(ซิลิ|silica)", None),
+    (r"silica", r"^ปูนซีเมนต์.*(ซิลิ|silica)|^ปูนซีเมนต์ผสม", r"ซิลิ|silica"),
     (r"^ปูนซีเมนต์ปอร์ตแลนด์", r"^ปูนซีเมนต์(ปอร์ตแลนด์|ไฮดรอลิก)",
      r"ประเภท\s*1|มอก\.?\s*15"),
     (r"^ปูนซีเมนต์ผสม", r"^ปูนซีเมนต์ผสม", r"มอก\.?\s*80"),
@@ -662,8 +686,7 @@ _RULES = [
     (r"ไม้อัด", r"^(แผ่น)?ไม้อัด(?!ซีเมนต์)", r"20\s*มม|2(\.0)?\s*ซม|เบอร์\s*20"),
     (r"^ไม้ยาง", r"^ไม้ยาง", r"(1\s*1/2|1½)\s*\"?\s*x\s*3"),
     (r"ยูคาลิปตัส|ไม้ค้ำยัน", r"ยูคาลิปตัส", r"3\s*นิ้ว\s*ยาว\s*3"),
-    (r"^อิฐมอญ|อิฐก่อสร้างสามัญ", r"^อิฐ(มอญ|ก่อสร้างสามัญ)",
-     r"7\s*x\s*16"),
+    (r"^อิฐมอญ|อิฐก่อสร้างสามัญ", r"^อิฐ(มอญ|ก่อสร้างสามัญ).*7\s*x\s*16\s*x\s*3\.5", None),
     (r"^กระจกใส.*5", r"^กระจกใส.*(^|\D)5\s*มม", None),
     (r"^ปูนกาว", r"^ปูนกาว", None),
     (r"ยาแนว", r"^(ปูน)?ยาแนว", None),
@@ -759,9 +782,18 @@ def candidates(key: str, rows, cutoff: float = 0.8, loose: bool = False):
     same = [r for r in rows if r[3] == nk]
     if same:
         return same, None
-    scored = [(difflib.SequenceMatcher(None, r[3], nk).ratio(), r)
-              for r in rows]
-    scored = [t for t in scored if t[0] >= cutoff]
+    # the cheap upper bounds first (same result as ratio() alone, ~100× faster on ส่วนกลาง's 5,000+ rows)
+    scored = []
+    sm = difflib.SequenceMatcher(None, "", nk)
+    for r in rows:
+        if 2.0 * min(len(r[3]), len(nk)) / ((len(r[3]) + len(nk)) or 1) < cutoff:
+            continue
+        sm.set_seq1(r[3])
+        if sm.quick_ratio() < cutoff:
+            continue
+        q = sm.ratio()
+        if q >= cutoff:
+            scored.append((q, r))
     if scored:
         return [max(scored, key=lambda t: t[0])[1]], None
     return None
@@ -781,8 +813,29 @@ def _sized(nk: str):
         cls = re.escape(c.group(1)) if c else r"(8\.5|13\.5)"
         return (rf"^ท่อ\s*(?:pvc|พีวีซี).*ชั้น\s*{cls}\b.*(ศูนย์กลาง|ศก\.?)\s*{dia}\s*(\"|นิ้ว)", None)
     m = re.search(r"^สาย\s*(?:ไฟฟ้า\s*)?thw\s*([\d.]+)\s*ตร\.?\s*มม", nk)
+    if m:                                       # «4 ตร.มม.» is สนค.'s «1 x 4.0 ตร.มม.»
+        n = m.group(1).rstrip("0").rstrip(".") if "." in m.group(1) else m.group(1)
+        return (rf"thw.*1\s*x\s*{re.escape(n)}(?:\.0+)?\s*ตร", None)
+    if re.search(r"^ก๊อกสนาม\s*(½|1/2)", nk):
+        return (r"^ก๊อก.*สนาม.*1/2\s*(\"|นิ้ว)", None)
+    if re.search(r"^มาตรวัดน้ำ\s*(½|1/2)", nk):
+        return (r"^มาตรวัดน้ำ.*(1/2\s*(\"|นิ้ว)|\b15\s*มม)", None)
+    m = re.search(r"^ท่อ\s*emt\s*(1/2|3/4|1)\s*(\"|นิ้ว)", nk)
     if m:
-        return (rf"thw.*1\s*x\s*{re.escape(m.group(1))}\s*ตร", None)
+        return (rf"emt.*\D{re.escape(m.group(1))}\s*(\"|นิ้ว)", None)
+    m = re.search(r"ดาวน์ไลท์\s*(\d+)\s*w\b", nk)
+    if m:
+        return (rf"ดาวน์ไลท์.*\D{m.group(1)}\s*วัตต์", None)
+    if re.search(r"^เบรกเกอร์ลูกย่อย", nk):
+        return (r"^เบรกเกอร์\s*ขนาด\s*\d+\s*a\b", r"\b20\s*a\b")
+    m = re.search(r"^ตะแกรงเหล็ก.*?ø\s*([\d.]+)\s*มม.*?@\s*([\d.]+)\s*ม", nk)
+    if m:
+        d_, s_ = (re.escape(m.group(1).rstrip("0").rstrip(".") if "." in m.group(1) else m.group(1)),
+                  re.escape(m.group(2)))
+        return (rf"^ตะแกรงเหล็ก.*ศก\.?\s*{d_}(?:\.0+)?\s*มม.*{s_}\s*x\s*{s_}", None)
+    m = re.search(r"^ถังบำบัด.*?([\d,]+)\s*ลิตร", nk)
+    if m:
+        return (rf"^ถังบำบัด.*(?<![\d,]){re.escape(m.group(1))}\s*ลิตร", None)
     if re.search(r"^สวิตช์ทางเดียว", nk):
         return (r"^สวิตช์ไฟฟ้าทางเดียว", None)
     if re.search(r"^เต้ารับคู่.*(กราวด์|3\s*ขา)", nk):
@@ -1117,22 +1170,45 @@ def search_missing(province: str, keys, units=None, have=None, target=None, http
     want = [k for k in dict.fromkeys(keys or []) if not float(have.get(k) or 0) > 0]
     out: dict = {}
     order = [(province, "พาณิชย์")] + [(nb, "ข้างเคียง") for nb in neighbours(province)]
+    hops = distances(province)
     near = {p for p, _s in order}
     # then the rest of its region (as the commerce ministry groups the provinces), still «ข้างเคียง» in the
     # sense of the price note: the province is named with every price
     order += [(p, "ข้างเคียง") for p in REGIONS.get(region_of(province), []) if p not in near]
     if province != "กรุงเทพมหานคร":
         order.append(("กรุงเทพมหานคร", "ส่วนกลาง"))
+    # owner 25 Dec («ทุกจังหวัด ที่ผู้ใช้ได้เลือก»): some items are announced by one province only (the brick
+    # 7 x 16 x 3.5, the EMT conduit) — what is still missing is looked for in every other province, nearest
+    # first (by shared borders); the province is written with each such price
+    seen = {p for p, _s in order}
+    order += [(p, "จังหวัดอื่น") for p in by_distance(province) if p not in seen]
+    got: dict = {}
+
+    def take(prov):
+        try:
+            return prov, fetch(prov)
+        except FetchError as e:
+            return prov, e
     for prov, src in order:
         want = [k for k in want if k not in out]
         if not want:
             break
-        try:
-            items, lab, _s = fetch(prov)
-        except FetchError:
+        if src == "จังหวัดอื่น" and not got:
+            # the far provinces six at a time — one by one they would take minutes
+            from concurrent.futures import ThreadPoolExecutor
+            far = [p for p, s_ in order if s_ == "จังหวัดอื่น"]
+            if progress:
+                progress(f"ค้นราคาที่ยังขาด {len(want)} รายการ ในจังหวัดอื่นอีก {len(far)} จังหวัด …")
+            with ThreadPoolExecutor(6) as ex:
+                got = dict(ex.map(take, far))
+        res = got.get(prov) if src == "จังหวัดอื่น" else take(prov)[1]
+        if res is None or isinstance(res, FetchError):
             continue
+        items, lab, _s = res
         for k, (price, name) in match(items, want, units).items():
             where = (f"สนค. จังหวัด{prov} เดือน {lab}" if src != "ส่วนกลาง"
                      else f"สนค. ราคาส่วนกลาง (กรุงเทพมหานคร) เดือน {lab}")
+            if src == "จังหวัดอื่น":
+                where += f" (จังหวัดอื่น ห่าง {hops.get(prov, 0)} จังหวัด)"
             out[k] = (float(price), name, where, src, prov)
     return out

@@ -332,7 +332,9 @@ def test_phuket_prices_reach_the_boq_units():
     assert got["ปูนซีเมนต์ผสม (มอก. 80/2566)"][0] == 2.95        # ตัน → กก.
     assert got["ปูนกาวซีเมนต์ หนา 5 มม."][0] == 9.0               # 180 / 20 กก.
     assert got["DB12"][0] == 24.4 and "SD.40" in got["DB12"][1]   # not SD.30
-    assert got["อิฐมอญ (อิฐก่อสร้างสามัญ) ขนาด 7 x 16 x 3.5 ซม."][0] == 1.5
+    # owner 25 Dec (strict review): the 6 x 14 x 3 ซม. brick is another brick — the 7 x 16 x 3.5 one is looked
+    # for in the other provinces (search_missing) rather than priced from a smaller one
+    assert "อิฐมอญ (อิฐก่อสร้างสามัญ) ขนาด 7 x 16 x 3.5 ซม." not in got
     assert got["เหล็กรูปพรรณ (ทั่วไป)"][0] == 30.0                # 1020 / 34
     assert got["กระจกใส 5 มม."][0] == 55.0
     # No Portland cement in the table: nothing is guessed for it.
