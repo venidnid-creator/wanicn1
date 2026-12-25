@@ -371,3 +371,21 @@ def test_guarantee_shown_with_received_items():
     assert mg and mg[0]["w_state"] == "ไม่มี" and mg[0]["b_state"] == "ไม่มี"
     from venitsupply import reports as R
     assert "LG-1" in R.guarantee_register(s, 2570).html()
+
+
+def test_proc_budget_choices_follow_category_and_balance(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: จัดซื้อจัดจ้างทุกกรณีสัมพันธ์กับหมวดการเบิกจ่ายที่มีเงินคงเหลือ."""
+    from venitsupply import demo, procurement as P
+    from venitsupply.db import Store
+    s = Store(str(tmp_path / "b.vsdb"))
+    demo.fill(s)
+    fy = s.q("SELECT MAX(fy) AS y FROM budget_items")[0]["y"]
+    for kind, cats in P.KIND_CATEGORIES.items():
+        rows = s.proc_budget_choices(fy, kind)
+        assert rows and all(x["item"]["category"] in cats for x in rows)
+        assert all(x["usable"] == (x["available"] > 0) for x in rows)
+        assert all(abs(x["available"] - s.balance(x["item"]["id"])["available"]) < 0.01 for x in rows)
+    allc = s.proc_budget_choices(fy, "ซื้อ", category="*")
+    assert len(allc) >= len(s.proc_budget_choices(fy, "ซื้อ"))
+    tot = s.category_totals(fy)
+    assert abs(sum(tot.values()) - sum(x["available"] for x in allc)) < 0.01

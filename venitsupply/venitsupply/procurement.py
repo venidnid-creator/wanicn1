@@ -107,6 +107,15 @@ def wht(amount, vendor_vat=True, rate=WHT_RATE, minimum=WHT_MIN) -> float:
     return round(base * rate, 2) if float(amount or 0) >= minimum else 0.0
 
 
+
+# หมวดรายจ่ายที่เกี่ยวข้องกับแต่ละประเภทการจัดหา (ค่าเริ่มต้นของตัวกรอง — เลือก «ทุกหมวด» ได้)
+KIND_CATEGORIES = {
+    "ซื้อ": ("ค่าวัสดุ", "ค่าครุภัณฑ์", "ค่าใช้สอย", "ค่าที่ดินและสิ่งก่อสร้าง"),
+    "แลกเปลี่ยน": ("ค่าวัสดุ", "ค่าครุภัณฑ์"),
+    "จ้าง": ("ค่าใช้สอย", "ค่าครุภัณฑ์", "ค่าที่ดินและสิ่งก่อสร้าง", "รายจ่ายอื่น"),
+    "เช่า": ("ค่าใช้สอย",),
+}
+
 class ProcurementMixin:
     """Procurement methods of :class:`venitsupply.db.Store`."""
 
@@ -206,6 +215,28 @@ class ProcurementMixin:
 
     def delete_staff(self, sid):
         self.run("DELETE FROM staff WHERE id=?", (sid,))
+
+    def proc_budget_choices(self, fy, kind, did=None, category=None) -> list[dict]:
+        """รายการงบที่จัดซื้อจัดจ้างได้ พร้อมเงินคงเหลือ — เจ้าของ 25 ธ.ค. 2569: «การจัดซื้อจัดจ้างทุกกรณี ให้สัมพันธ์กับ
+        หมวดการเบิกจ่ายเงินที่มีเงินคงเหลือ». category=None → หมวดที่เกี่ยวข้องกับ *kind* (KIND_CATEGORIES),
+        "*" → ทุกหมวดที่จัดซื้อจัดจ้างได้. คืน dict(item, available, usable) เรียงตามข้อบัญญัติ."""
+        cats = KIND_CATEGORIES.get(kind) if category is None else (None if category == "*" else (category,))
+        out = []
+        for b in self.budget_items(fy, procurement_only=True):
+            if did and "division_id" in b.keys() and b["division_id"] and b["division_id"] != did:
+                continue
+            if cats and b["category"] not in cats:
+                continue
+            av = self.balance(b["id"])["available"]
+            out.append(dict(item=b, available=av, usable=av > 0))
+        return out
+
+    def category_totals(self, fy, did=None) -> dict:
+        """เงินคงเหลือรวมแต่ละหมวด (ที่จัดซื้อจัดจ้างได้) ของกอง."""
+        t = {}
+        for x in self.proc_budget_choices(fy, None, did, "*"):
+            t[x["item"]["category"]] = t.get(x["item"]["category"], 0.0) + x["available"]
+        return t
 
     def category_balance(self, bid) -> dict:
         """เงินคงเหลือทั้งหมวด (เช่น ค่าใช้สอย) ของกองเดียวกันในปีงบประมาณเดียวกับรายการงบ *bid*."""

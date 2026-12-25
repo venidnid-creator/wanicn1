@@ -648,9 +648,16 @@ class ProcDialog(QDialog):
         self.date.dateChanged.connect(lambda *_: self._fill_items(self.bitem.currentData(), keep_name=True))
         self.div.currentIndexChanged.connect(self._div_changed)
         br = QHBoxLayout()
+        self.bcat = QComboBox()                   # หมวดการเบิกจ่ายที่มีเงินคงเหลือ (เจ้าของ 25 ธ.ค. 2569)
+        self.bcat.setToolTip(T("หมวดรายจ่าย — แสดงเงินคงเหลือรวมของกอง · รายการที่เงินคงเหลือหมดเลือกไม่ได้"))
+        br.addWidget(self.bcat)
         br.addWidget(self.bitem, 1)
         br.addWidget(self.fy_label)
         f.addRow(T("1. งบประมาณจากข้อบัญญัติ"), br)
+        self._fill_cats()
+        self._fill_items(self.bitem.currentData())
+        self.bcat.currentIndexChanged.connect(lambda *_: self._fill_items(self.bitem.currentData()))
+        self.kind.currentIndexChanged.connect(self._kind_cats)
         f.addRow(T("รายการ/โครงการ"), self.title)
         f.addRow(T("2. เหตุผลและความจำเป็น"), self.reason)
         src = QLabel(T("ที่มา: ชื่อรายการและเหตุผลเติมจากรายการและคำชี้แจงในข้อบัญญัติเมื่อเลือกงบประมาณ — แก้ไขได้"))
@@ -806,12 +813,19 @@ class ProcDialog(QDialog):
         self.bitem.clear()
         self.bitem.addItem(T("— เลือกรายการงบประมาณ —"), None)
         did = self.div.currentData() if hasattr(self, "div") else None
-        for b in s.budget_items(fy, procurement_only=True):
-            if did and "division_id" in b.keys() and b["division_id"] and b["division_id"] != did:
-                continue
-            self.bitem.addItem(f"{b['task']} › {b['type']} › {b['name'][:60]}", b["id"])
-            self.bitem.setItemData(self.bitem.count() - 1, b["detail"][:400] if b["detail"] else "",
-                                   Qt.ToolTipRole)
+        cat = self.bcat.currentData() if hasattr(self, "bcat") else "*"
+        kind = self.kind.currentData() if hasattr(self, "kind") else None
+        model = self.bitem.model()
+        for x in s.proc_budget_choices(fy, kind, did, cat):
+            b, av = x["item"], x["available"]
+            self.bitem.addItem(f"{b['category']} › {b['task']} › {b['type']} › {b['name'][:55]} "
+                               f"({T('คงเหลือ')} {m(av)})", b["id"])
+            k = self.bitem.count() - 1
+            tip = b["detail"][:400] if b["detail"] else ""
+            if not x["usable"] and (old is None or old["id"] != b["id"]):
+                model.item(k).setEnabled(False)      # เงินคงเหลือหมด — เลือกไม่ได้
+                tip = T("เงินคงเหลือหมด — โอนงบเพิ่มก่อน") + ("\n" + tip if tip else "")
+            self.bitem.setItemData(k, tip, Qt.ToolTipRole)
         i = 0
         if old is not None:
             i = self.bitem.findData(old["id"])
@@ -867,7 +881,34 @@ class ProcDialog(QDialog):
             self._auto_reason = reason
 
     # ---- กอง / ผู้จัดทำ / ผู้ตรวจรับ
+    def _fill_cats(self):
+        if not hasattr(self, "bcat"):
+            return
+        keep = self.bcat.currentData()
+        fy = TD.fiscal_year(self.date.iso())
+        did = self.div.currentData() if hasattr(self, "div") else None
+        tot = self.store.category_totals(fy, did)
+        kind = self.kind.currentData()
+        self.bcat.blockSignals(True)
+        self.bcat.clear()
+        rel = sum(v for k, v in tot.items() if k in P.KIND_CATEGORIES.get(kind, ()))
+        self.bcat.addItem(f"{T('หมวดที่ใช้')}{T(kind or '')} ({T('คงเหลือ')} {m(rel)})", None)
+        for c in [c for c in B.PROCUREMENT_CATEGORIES if c in tot]:
+            i = self.bcat.count()
+            self.bcat.addItem(f"{T(c)} ({T('คงเหลือ')} {m(tot[c])})", c)
+            if tot[c] <= 0:
+                self.bcat.setItemData(i, QColor("#A0A0A0"), Qt.ForegroundRole)
+        self.bcat.addItem(T("ทุกหมวด"), "*")
+        i = self.bcat.findData(keep)
+        self.bcat.setCurrentIndex(i if i >= 0 else 0)
+        self.bcat.blockSignals(False)
+
+    def _kind_cats(self, *_):
+        self._fill_cats()
+        self._fill_items(self.bitem.currentData())
+
     def _div_changed(self, *_):
+        self._fill_cats()
         self._fill_items(self.bitem.currentData(), keep_name=True)
         self._fill_staff(self.preparer.currentText())
         if not self.pid:

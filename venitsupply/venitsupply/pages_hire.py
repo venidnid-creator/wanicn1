@@ -549,6 +549,8 @@ class ContractDialog(FormDialog):
         for b in own:
             bal = self.s.balance(b["id"])
             bc.addItem(f"{top['name']} · {b['task']} · {b['name']} ({T('คงเหลือ')} {m(bal['available'])})", b["id"])
+            if bal["available"] <= 0 and b["id"] != keep:      # เงินคงเหลือหมด — เลือกไม่ได้ (เจ้าของ 25 ธ.ค. 2569)
+                bc.model().item(bc.count() - 1).setEnabled(False)
         if not own:
             bc.addItem(T(f"— {top['name'] if top else 'กอง'} ยังไม่มีรายการค่าจ้างเหมาบริการ ปี {self.fy_} "
                          "(กำหนดกองของรายการงบในหน้างบประมาณ) —"), None)
