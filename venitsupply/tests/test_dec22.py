@@ -154,3 +154,26 @@ def test_buy_and_hire_have_their_own_headings(store):
         else:
             assert "ผู้จัดทำร่างขอบเขตของงาน" in s1 and "Terms of Reference" in s2
             assert "ผู้รับจ้างไม่สามารถ" in s3 and "ผู้ขายไม่สามารถ" not in s3 and "5. กำหนดเวลาแล้วเสร็จ/ส่งมอบงาน" in s3
+
+
+def test_outsider_needs_reason_clause_26(store):
+    """แต่งตั้งจากคนในหน่วยงานก่อน บุคคลภายนอกต้องมีเหตุผลความจำเป็น ตามระเบียบฯ ข้อ 26 (เจ้าของ 25 ธ.ค. 2569)."""
+    pid = store.procurements(2570)[0]["id"]
+    st = CF.steps(store, "proc", pid)[0]
+    html = CF.step_html(store, "proc", pid, st)[0]
+    assert "(บุคคลภายนอก)" not in html and "ข้อ 26" not in html          # ค่าเริ่มต้น = บุคคลในหน่วยงาน
+    store.set_case_info("proc", pid, {"inspector": "นายช่าง ภายนอก", "inspector_src": "นอก",
+                                      "outsider_reason": "หน่วยงานไม่มีบุคลากรที่มีความรู้ด้านช่างไฟฟ้า"})
+    html = CF.step_html(store, "proc", pid, st)[0]
+    assert "นายช่าง ภายนอก" in html and "(บุคคลภายนอก)" in html
+    assert "หน่วยงานไม่มีบุคลากรที่มีความรู้ด้านช่างไฟฟ้า" in html and "ข้อ 26" in html
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    QApplication.instance() or QApplication([])
+    from venitsupply.pages_casefile import CaseInfoDialog
+    store.set_case_info("proc", pid, {"outsider_reason": ""})
+    d = CaseInfoDialog(None, store, "proc", pid)
+    warned = []
+    QMessageBox.warning = staticmethod(lambda *a, **k: warned.append(a))
+    d.save()
+    assert warned and d.result() == 0                      # ไม่ให้บันทึกถ้าไม่มีเหตุผล

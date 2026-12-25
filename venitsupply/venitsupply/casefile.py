@@ -68,6 +68,8 @@ PROC_LEGAL_ITEMS = [
      "all"),
     ("rule", "กฎกระทรวงกำหนดวงเงินการจัดซื้อจัดจ้างพัสดุโดยวิธีเฉพาะเจาะจง วงเงินการจัดซื้อจัดจ้างที่ไม่ทำข้อตกลงเป็น"
              "หนังสือ และวงเงินการจัดซื้อจัดจ้างในการแต่งตั้งผู้ตรวจรับพัสดุ พ.ศ. 2560 ข้อ 1 และข้อ 5", "all"),
+    ("a26", "ระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ พ.ศ. 2560 ข้อ 26 (แต่งตั้งบุคคลอื่น"
+            "ร่วมปฏิบัติหน้าที่ ในกรณีจำเป็นหรือเพื่อประโยชน์ของหน่วยงานของรัฐ)", "outsider"),
     ("v322", None, "all"),
     ("v206", None, "all"),
     ("repair", "บันทึกข้อความ คณะกรรมการวินิจฉัยปัญหาการจัดซื้อจัดจ้างและการบริหารพัสดุภาครัฐ กรมบัญชีกลาง ที่ กค (กวจ) "
@@ -114,6 +116,7 @@ def legal_for(store, c) -> tuple[list[str], dict]:
              "repair": any(w in text for w in ("ซ่อม", "บำรุงรักษา")),
              "person": "บุคคลธรรมดา" in text,
              "small": 0 < c.amount <= 50000,
+             "outsider": bool(c.outsiders()),
              "event": any(w in text for w in ("กีฬา", "กิจกรรม", "จัดงาน"))}
     legal, idx = [], {}
     for k, t, cond in PROC_LEGAL_ITEMS:
@@ -268,6 +271,7 @@ class ProcCase:
             "tor_by_pos": p["preparer_pos"] if "preparer_pos" in p.keys() else "",
             "price_by": "", "price_by_pos": "",
             "inspector": insp, "inspector_pos": insp_pos, "report_days": "10",
+            "tor_by_src": "ใน", "price_by_src": "ใน", "inspector_src": "ใน", "outsider_reason": "",
             "egp_exempt": "2.2.1" if self.amount < 5000 else "",
             "egp_no": p["egp_no"] or "",
             "tor_background": "",
@@ -355,6 +359,20 @@ class ProcCase:
     def buyer(self) -> str:
         return {"ซื้อ": "ผู้ซื้อ", "แลกเปลี่ยน": self.org or "หน่วยงาน", "เช่า": "ผู้เช่า"}.get(self.verb, "ผู้ว่าจ้าง")
 
+    # ---- ข้อ 26: แต่งตั้ง/มอบหมายจากบุคคลในหน่วยงานก่อน บุคคลภายนอกต้องมีเหตุผลความจำเป็น (เจ้าของ 25 ธ.ค. 2569)
+    ROLES = (("tor_by", None), ("price_by", "ผู้กำหนดราคากลาง"), ("inspector", "ผู้ตรวจรับพัสดุ"))
+
+    def outsiders(self) -> list[str]:
+        """บทบาทที่เลือกเป็นบุคคลภายนอก (ชื่อบทบาท)."""
+        out = []
+        for k, lab in self.ROLES:
+            if self.value(f"{k}_src") == "นอก" and (k != "price_by" or self.value("price_by")):
+                out.append(lab or self.maker)
+        return out
+
+    def ext(self, key) -> str:
+        return " (บุคคลภายนอก)" if self.value(f"{key}_src") == "นอก" else ""
+
     def boss(self):
         """ผู้มีอำนาจ เช่น «นายกองค์การบริหารส่วนตำบลไม้ขาว» (คำขึ้นต้น «เรียน» ของบันทึก)."""
         st = self.s.settings()
@@ -410,10 +428,10 @@ def proc_approval_memo(store, pid) -> Report:
     egp = dict(EGP_EXEMPT).get(ex, "")
     prop = [f"4.1 เห็นควรอนุมัติให้ดำเนินการ{_e(c.verb)}{_e(c.title)} ตามข้อ 2 โดย{_e(c.p['method'] or 'วิธีเฉพาะเจาะจง')} "
             "(ตามนัยข้อระเบียบ/ข้อกฎหมาย ข้อ 3) โดยเบิกจ่ายจากงบประมาณตามข้อ 1",
-            f"4.2 เห็นควรมอบหมายให้ {_e(c.value('tor_by') or DOTS)} ตำแหน่ง {_e(c.value('tor_by_pos') or DOTS)} "
+            f"4.2 เห็นควรมอบหมายให้ {_e(c.value('tor_by') or DOTS)} ตำแหน่ง {_e(c.value('tor_by_pos') or DOTS)}{c.ext('tor_by')} "
             f"เป็น{c.maker}{'ของพัสดุ (Specification)' if c.spec else ' (Terms of Reference : TOR)'} รวมทั้งกำหนดหลักเกณฑ์"
             "การพิจารณาคัดเลือกข้อเสนอ"
-            + (f" และให้ {_e(c.value('price_by'))} ตำแหน่ง {_e(c.value('price_by_pos') or DOTS)} เป็นผู้กำหนดราคากลาง"
+            + (f" และให้ {_e(c.value('price_by'))} ตำแหน่ง {_e(c.value('price_by_pos') or DOTS)}{c.ext('price_by')} เป็นผู้กำหนดราคากลาง"
                if c.value("price_by") and c.value("price_by") != c.value("tor_by") else " และกำหนดราคากลาง")
             + (f" ตาม{_refs(idx, 'act', 'mof', 'v159')} ในส่วนที่เกี่ยวข้อง" if _refs(idx, 'act', 'mof', 'v159') else "")
             + f" แล้วรายงานให้{_e(c.boss())} ให้ความเห็นชอบและอนุมัติ เมื่อ{_e(c.boss())} เห็นชอบและอนุมัติแล้ว"
@@ -421,7 +439,7 @@ def proc_approval_memo(store, pid) -> Report:
                else " ให้ดำเนินการต่อไป")
             + f" โดยให้ผู้ที่ได้รับมอบหมายรายงานผลให้ทราบภายใน {_e(days)} วัน นับจากวันที่ได้รับทราบการมอบหมาย"
             "ให้ปฏิบัติหน้าที่",
-            f"4.3 เห็นควรมอบหมายให้ {_e(c.value('inspector') or DOTS)} ตำแหน่ง {_e(c.value('inspector_pos') or DOTS)} "
+            f"4.3 เห็นควรมอบหมายให้ {_e(c.value('inspector') or DOTS)} ตำแหน่ง {_e(c.value('inspector_pos') or DOTS)}{c.ext('inspector')} "
             "เป็นผู้ตรวจรับพัสดุ" + (f" ตาม{_refs(idx, 'rule', 'd681')} ในส่วนที่เกี่ยวข้อง" if _refs(idx, 'rule', 'd681')
                                     else "")
             + " ทำการตรวจรับพัสดุให้เป็นไปตามเงื่อนไขของสัญญาหรือข้อตกลงนั้น โดยให้ผู้ที่ได้รับมอบหมายตรวจรับพัสดุดังนี้",
@@ -429,6 +447,12 @@ def proc_approval_memo(store, pid) -> Report:
             "ส่งมอบพัสดุ",
             "4.3.2 กรณีสัญญามีงวดงานหลายงวด ให้ตรวจรับพัสดุระหว่างงวดภายใน 3 วันทำการ หลังจากที่คู่สัญญาส่งมอบพัสดุ "
             "สำหรับงวดสุดท้ายให้ตรวจรับภายใน 5 วันทำการ หลังจากที่คู่สัญญาส่งมอบพัสดุ"]
+    out = c.outsiders()
+    if out:                                       # ข้อ 26 — เหตุผลความจำเป็นที่ต้องแต่งตั้งบุคคลภายนอก
+        ref26 = _refs(idx, "a26") or "ระเบียบกระทรวงการคลังฯ ข้อ 26"
+        prop.append(f"4.3.3 การมอบหมาย{' และ'.join(out)} ซึ่งเป็นบุคคลภายนอก เนื่องจาก"
+                    f"{_e(c.value('outsider_reason') or DOTS)} จึงมีความจำเป็นต้องแต่งตั้งบุคคลภายนอกร่วมปฏิบัติหน้าที่ "
+                    f"เพื่อประโยชน์ของ{_e(c.org)} ตาม{ref26}")
     if egp:
         prop.append(f"4.4 การดำเนินการในระบบการจัดซื้อจัดจ้างภาครัฐด้วยอิเล็กทรอนิกส์: {_e(egp)}"
                     + (f" เลขที่โครงการ {_e(c.value('egp_no'))}" if c.value("egp_no") else ""))
@@ -647,7 +671,7 @@ class HireCase(ProcCase):
                 "egp_exempt": "2.2.4", "egp_no": (self.p["egp_no"] if self.p else "") or "",
                 "price_sources": "", "survey_date": "", "survey_method": SURVEY_METHODS[0], "survey_phone": "",
                 "survey_by": st.get("officer") or "", "survey_by_pos": st.get("officer_pos") or "",
-                "survey_vendors": "",
+                "survey_vendors": "", "tor_by_src": "ใน", "inspector_src": "ใน", "outsider_reason": "",
                 "survey_rows": json.dumps([[f"จ้างเหมาบริการ {self.j['title'] if self.j else ''} (ต่อเดือน)", 1,
                                             "เดือน", self.c["monthly"] or 0, 0, 0, ""]], ensure_ascii=False)}
 
