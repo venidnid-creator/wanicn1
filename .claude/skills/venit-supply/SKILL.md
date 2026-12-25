@@ -94,6 +94,7 @@ Installer builds (test artifacts, not released):
 | 2026.11.26.1 | https://github.com/venidnid-creator/wanicn1/actions/runs/45733898686/artifacts/15078316754 |
 | 2026.11.27.1 | https://github.com/venidnid-creator/wanicn1/actions/runs/46007068196/artifacts/15202403095 |
 | 2026.12.21.1 | https://github.com/venidnid-creator/wanicn1/actions/runs/50958486767/artifacts/17504438951 |
+| 2026.12.25.1 | https://github.com/venidnid-creator/wanicn1/actions/runs/51726551759/artifacts/17826350202 |
 <!-- /AUTO:builds -->
 
 ## 3. Architecture
