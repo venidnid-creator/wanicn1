@@ -344,6 +344,20 @@ MEMO_GARUDA_PX = 89          # ตราครุฑสูง 1.5 ซม. (PDF 1
 MEMO_INDENT = "148px"        # ย่อหน้า 2.5 ซม. (Qt รับเฉพาะ px — PDF 150 จุดต่อนิ้ว)
 
 
+def garuda_b64(store) -> str:
+    """ตราครุฑของบันทึกข้อความ: ค่าว่าง = ภาพมาตรฐานในชุดโปรแกรม (data/garuda.png จากตัวอย่างเอกสารของเจ้าของ)
+    · «none» = ไม่ใช้ · อื่น ๆ = ภาพที่หน่วยงานเลือกเอง (base64)."""
+    v = (store.setting("garuda_png") or "").strip()
+    if v == "none":
+        return ""
+    if v:
+        return v
+    import base64
+    from pathlib import Path
+    f = Path(__file__).with_name("data") / "garuda.png"
+    return base64.b64encode(f.read_bytes()).decode() if f.exists() else ""
+
+
 def _memo_p(text, top=0) -> str:
     return (f"<p style='text-indent:{MEMO_INDENT}; margin-top:{top}pt; margin-bottom:0; text-align:justify'>"
             f"{text}</p>")
@@ -364,7 +378,7 @@ def render_memo(store, parts) -> Report:
     # กระดาษ A4 ขอบซ้าย 3 ซม. ขวา 2 ซม. · ตราครุฑสูง 1.5 ซม. มุมบนซ้าย · «บันทึกข้อความ» ตัวหนา 29 pt
     # · หัวข้อ ส่วนราชการ ที่ วันที่ เรื่อง ตัวหนา 20 pt · เนื้อความ 16 pt ย่อหน้า 2.5 ซม. · ลงชื่อกึ่งกลางค่อนขวา
     r.base_pt, r.margins_mm, r.saraban = 16, (30, 15, 20, 20), True
-    gar = store.setting("garuda_png") or ""
+    gar = garuda_b64(store)
     img = (f"<img src='data:image/png;base64,{gar}' height={MEMO_GARUDA_PX}>" if gar else "&nbsp;")
     L = "font-size:20pt"
     r.head_html = (
@@ -377,7 +391,7 @@ def render_memo(store, parts) -> Report:
         f"<td width='42%'><b style='{L}'>ที่</b> {_e(parts.get('no', ''))}</td>"
         f"<td width='58%'><b style='{L}'>วันที่</b> {_e(parts.get('date', ''))}</td></tr></table>"
         f"<p style='margin:0'><b style='{L}'>เรื่อง</b> {_e(parts.get('subject', ''))}</p>"
-        f"<p style='margin-top:12pt; margin-bottom:6pt'>เรียน {_e(parts.get('to', ''))}</p>")
+        f"<p style='margin-top:12pt; margin-bottom:6pt'><b>เรียน</b> {_e(parts.get('to', ''))}</p>")
     body = []
     for head, paras in parts.get("sections") or []:
         if head:

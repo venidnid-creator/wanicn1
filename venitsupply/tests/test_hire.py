@@ -637,3 +637,24 @@ def test_official_documents_have_no_program_footer(tmp_path):
     j = s.jobs()[0]
     assert "พิมพ์เมื่อ" not in HR.tor(s, j["id"]).html()
     assert "พิมพ์เมื่อ" in R.asset_list(s).html()                    # ทะเบียน/รายงานภายในยังมี
+
+
+def test_memo_word_has_garuda_page_numbers_and_thai_spacing(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: ใส่ครุฑตามระเบียบงานสารบรรณ · ระยะตัวอักษรไม่ห่างมาก (Thai distributed) · เลขหน้า."""
+    import zipfile
+    from venitsupply import demo, hire_reports as HR, reports as R
+    s = Store(str(tmp_path / "f.vsdb"))
+    demo.fill(s)
+    cid = s.q("SELECT id FROM hire_contracts")[0]["id"]
+    rep = HR.hire_approval_memo(s, cid)
+    assert "data:image/png;base64," in rep.html()                   # ครุฑมาตรฐานในชุดโปรแกรม
+    out = tmp_path / "m.docx"
+    R.to_docx(rep, str(out))
+    z = zipfile.ZipFile(out)
+    doc = z.read("word/document.xml").decode()
+    assert "word/media/image1.png" in z.namelist() and "<w:drawing>" in doc
+    assert 'w:jc w:val="both"' not in doc and "thaiDistribute" in doc
+    assert "word/header1.xml" in z.namelist() and "<w:titlePg/>" in doc
+    assert 'w:sz w:val="58"' in doc and 'w:sz w:val="40"' in doc       # 29 pt และ 20 pt
+    s.set_setting("garuda_png", "none")
+    assert "data:image/png" not in HR.hire_approval_memo(s, cid).html()

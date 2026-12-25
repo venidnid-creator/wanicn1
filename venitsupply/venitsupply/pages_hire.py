@@ -800,6 +800,16 @@ class ContractTab(QWidget):
             self.refresh()
 
 
+class _Tmp:
+    """ค่า garuda_png ที่ยังไม่บันทึก สำหรับแสดงตัวอย่าง."""
+
+    def __init__(self, v):
+        self.v = v
+
+    def setting(self, k, d=None):
+        return self.v
+
+
 class DocSettingsDialog(FormDialog):
     """ผู้ลงนามตามสายการบังคับบัญชา เลขที่หนังสือ และข้อระเบียบ/ข้อกฎหมายในบันทึกข้อความ."""
 
@@ -819,14 +829,15 @@ class DocSettingsDialog(FormDialog):
         super().__init__(parent, T("ตั้งค่าเอกสาร (บันทึกข้อความ)"), self.KEYS, vals)
         self.w["hire_legal"][1].setFixedHeight(px(220))
         # ตราครุฑ (สูง 1.5 ซม. มุมบนซ้ายของบันทึกข้อความ ตามระเบียบงานสารบรรณ) — เก็บในไฟล์ข้อมูล
-        self._garuda = store.setting("garuda_png") or ""
+        self._garuda = store.setting("garuda_png") or ""          # "" = มาตรฐาน · "none" = ไม่ใช้
         row = QHBoxLayout()
         self.g_lab = QLabel()
         self.g_lab.setFixedSize(px(60), px(60))
         self.g_lab.setAlignment(Qt.AlignCenter)
         row.addWidget(QLabel(T("ตราครุฑ (บันทึกข้อความ)")))
         row.addWidget(self.g_lab)
-        for txt, fn in (("เลือกไฟล์ภาพ…", self._pick_garuda), ("ไม่ใช้ตราครุฑ", self._clear_garuda)):
+        for txt, fn in (("เลือกไฟล์ภาพ…", self._pick_garuda), ("ใช้ตราครุฑมาตรฐาน", self._std_garuda),
+                        ("ไม่ใช้ตราครุฑ", self._clear_garuda)):
             b = QPushButton(T(txt))
             b.clicked.connect(fn)
             row.addWidget(b)
@@ -838,9 +849,10 @@ class DocSettingsDialog(FormDialog):
     def _show_garuda(self):
         from PySide6.QtGui import QPixmap
         import base64
-        if self._garuda:
+        b64 = HR.garuda_b64(_Tmp(self._garuda))
+        if b64:
             pm = QPixmap()
-            pm.loadFromData(base64.b64decode(self._garuda))
+            pm.loadFromData(base64.b64decode(b64))
             self.g_lab.setPixmap(pm.scaled(self.g_lab.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
         else:
             self.g_lab.setPixmap(QPixmap())
@@ -866,6 +878,10 @@ class DocSettingsDialog(FormDialog):
         self._show_garuda()
 
     def _clear_garuda(self):
+        self._garuda = "none"
+        self._show_garuda()
+
+    def _std_garuda(self):
         self._garuda = ""
         self._show_garuda()
 

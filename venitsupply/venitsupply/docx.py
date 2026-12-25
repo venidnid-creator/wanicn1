@@ -24,6 +24,26 @@ def _attr(attrs, key, default=""):
     return default
 
 
+class _Img:
+    """ภาพในบรรทัด (เช่น ตราครุฑ) — src data:image/png;base64 · ความสูงเป็น px ที่ 150 จุดต่อนิ้ว."""
+
+    def __init__(self, data: bytes, height_px: float):
+        import struct
+        self.data = data
+        w, h = struct.unpack(">II", data[16:24]) if data[:8] == b"\x89PNG\r\n\x1a\n" else (1, 1)
+        self.cy = int(height_px / 150 * 914400)
+        self.cx = int(self.cy * w / max(1, h))
+
+    def strip(self):          # ทำตัวเหมือนข้อความที่ไม่ว่าง
+        return "img"
+
+    def lstrip(self):
+        return self
+
+
+_IMAGES: list = []
+
+
 class _Para:
     def __init__(self, align="", indent=0.0, size=None, space_after=0):
         self.align, self.indent, self.size, self.after = align, indent, size, space_after
@@ -49,6 +69,7 @@ class _Conv(HTMLParser):
         self.lists: list[list[int]] = []
         self.span_fx: list[tuple[int, int, int]] = []    # ตัวหนา/เอียง/ขีดเส้นใต้ จาก <span style> (HTML ของตัวแก้ไข)
         self.next_brk = False
+        self.b_size: list[bool] = []
 
     # ---- helpers
     def _open_p(self, align="", indent=0.0, size=None, after=0):
@@ -90,10 +111,25 @@ class _Conv(HTMLParser):
         elif tag == "br":
             self._ensure_p()
             self.p.runs.append((None, 0, 0, 0, None, None))
+        elif tag == "img":
+            src = _attr(attrs, "src")
+            if src.startswith("data:image/png;base64,"):
+                import base64
+                self._ensure_p()
+                self.p.runs.append((_Img(base64.b64decode(src.split(",", 1)[1]),
+                                         float(_attr(attrs, "height", "89") or 89)), 0, 0, 0, None, None))
         elif tag in ("b", "strong", "th"):
             if tag == "th":
                 self._cell(attrs, header=True)
             self.bold += 1
+            if tag != "th":                               # <b style='font-size:20pt'> (หัวข้อบันทึกข้อความ)
+                sz = self._scale(_pt(style, None))
+                self.b_size.append(sz is not None)
+                if sz is not None:
+                    self.size.append(sz)
+        elif tag == "x-base":                             # เล่มรวม: ขนาดฐานของเอกสารแต่ละฉบับ
+            self._close_p()
+            self.base = float(_attr(attrs, "pt", "14") or 14)
         elif tag in ("i", "em"):
             self.ital += 1
         elif tag == "u":
@@ -149,6 +185,7 @@ class _Conv(HTMLParser):
             cell["shade"] = m.group(1)
         self.tables[-1]["rows"][-1].append(cell)
         self.stack.append(cell["paras"])
+        self.size.append(self._scale(_pt(st, None)) or self.size[-1])     # <td style='font-size:29pt'>
         self.align.append(cell["align"] or ("center" if header else ""))
 
     def handle_endtag(self, tag):
@@ -158,6 +195,8 @@ class _Conv(HTMLParser):
                 self.size.pop()
         elif tag in ("b", "strong"):
             self.bold = max(0, self.bold - 1)
+            if self.b_size and self.b_size.pop() and len(self.size) > 1:
+                self.size.pop()
         elif tag in ("i", "em"):
             self.ital = max(0, self.ital - 1)
         elif tag == "u":
@@ -178,6 +217,8 @@ class _Conv(HTMLParser):
                 self.stack.pop()
             if len(self.align) > 1:
                 self.align.pop()
+            if len(self.size) > 1:
+                self.size.pop()
         elif tag == "table":
             self._close_p()
             if self.tables:
@@ -221,13 +262,26 @@ def _run_xml(text, bold, ital, und, size, color):
         pr.append(f'<w:color w:val="{color}"/>')
     pr.append(f'<w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:lang w:val="th-TH" w:bidi="th-TH"/>')
     rpr = "<w:rPr>" + "".join(pr) + "</w:rPr>"
+    if isinstance(text, _Img):
+        _IMAGES.append(text)
+        n = len(_IMAGES)
+        return (f'<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+                f'<wp:extent cx="{text.cx}" cy="{text.cy}"/><wp:docPr id="{n}" name="Picture {n}"/>'
+                '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+                f'<pic:nvPicPr><pic:cNvPr id="{n}" name="image{n}.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+                f'<pic:blipFill><a:blip r:embed="rIdImg{n}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+                f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{text.cx}" cy="{text.cy}"/></a:xfrm>'
+                '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+                '</wp:inline></w:drawing></w:r>')
     if text is None:
         return f"<w:r>{rpr}<w:br/></w:r>"
     return f'<w:r>{rpr}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
 
 
 def _para_xml(p: _Para, cell=False):
-    jc = {"center": "center", "right": "right", "justify": "both"}.get((p.align or "").lower(), "")
+    jc = {"center": "center", "right": "right", "justify": "thaiDistribute"}.get((p.align or "").lower(), "")
     ppr = ['<w:spacing w:before="0" w:after="%d" w:line="240" w:lineRule="auto"/>' % (0 if cell else p.after)]
     if jc:
         ppr.append(f'<w:jc w:val="{jc}"/>')
@@ -295,7 +349,9 @@ def _table_xml(t, page_w):
     return "".join(out)
 
 
-def write(path, html: str, landscape=False, base_pt=14.0, margins_mm=None) -> None:
+def write(path, html: str, landscape=False, base_pt=14.0, margins_mm=None, page_numbers=False) -> None:
+    """page_numbers: เลขหน้า «- n -» กึ่งกลางหัวกระดาษ ตั้งแต่หน้า 2 (ระเบียบงานสารบรรณ)."""
+    _IMAGES.clear()
     conv = _Conv(base_pt)
     conv.feed(html)
     conv.close()
@@ -310,14 +366,17 @@ def write(path, html: str, landscape=False, base_pt=14.0, margins_mm=None) -> No
             parts.append(_para_xml(blk))
         else:
             parts.append(_table_xml(blk, page_w))
-            parts.append('<w:p><w:pPr><w:spacing w:after="0"/></w:pPr></w:p>')
+            if blk.get("border"):                    # ตารางหัวบันทึก/ลงชื่อ (ไม่มีเส้น) ไม่เว้นบรรทัดว่าง
+                parts.append('<w:p><w:pPr><w:spacing w:after="0"/></w:pPr></w:p>')
     orient = ' w:orient="landscape"' if landscape else ""
     doc = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
-           'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>'
+           'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+           'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>'
            + "".join(parts)
            + f'<w:sectPr><w:pgSz w:w="{pw}" w:h="{ph}"{orient}/>'
-           f'<w:pgMar w:top="{top}" w:right="{right}" w:bottom="{bottom}" w:left="{left}" w:header="567" '
+           + ('<w:headerReference w:type="default" r:id="rIdHdr1"/><w:titlePg/>' if page_numbers else "")
+           + f'<w:pgMar w:top="{top}" w:right="{right}" w:bottom="{bottom}" w:left="{left}" w:header="567" '
            'w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>')
     styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
               '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults>'
@@ -332,7 +391,10 @@ def write(path, html: str, landscape=False, base_pt=14.0, margins_mm=None) -> No
                    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
                    '<Default Extension="xml" ContentType="application/xml"/>'
-                   '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                   '<Default Extension="png" ContentType="image/png"/>'
+                   + ('<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-'
+                      'officedocument.wordprocessingml.header+xml"/>' if page_numbers else "")
+                   + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
                    '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
                    '</Types>')
         z.writestr("_rels/.rels",
@@ -340,6 +402,24 @@ def write(path, html: str, landscape=False, base_pt=14.0, margins_mm=None) -> No
                    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
         z.writestr("word/_rels/document.xml.rels",
                    '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+                   + ('<Relationship Id="rIdHdr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+                      'relationships/header" Target="header1.xml"/>' if page_numbers else "")
+                   + "".join(f'<Relationship Id="rIdImg{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+                             f'relationships/image" Target="media/image{i}.png"/>' for i in range(1, len(_IMAGES) + 1))
+                   + '</Relationships>')
+        for i, im in enumerate(_IMAGES, 1):
+            z.writestr(f"word/media/image{i}.png", im.data)
+        if page_numbers:
+            rp = (f'<w:rPr><w:rFonts w:ascii="{FONT}" w:hAnsi="{FONT}" w:cs="{FONT}"/><w:sz w:val="32"/>'
+                  '<w:szCs w:val="32"/></w:rPr>')
+            z.writestr("word/header1.xml",
+                       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                       '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                       f'<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>{rp}<w:t xml:space="preserve">- </w:t></w:r>'
+                       f'<w:r>{rp}<w:fldChar w:fldCharType="begin"/></w:r><w:r>{rp}<w:instrText>PAGE</w:instrText></w:r>'
+                       f'<w:r>{rp}<w:fldChar w:fldCharType="separate"/></w:r><w:r>{rp}<w:t>2</w:t></w:r>'
+                       f'<w:r>{rp}<w:fldChar w:fldCharType="end"/></w:r>'
+                       f'<w:r>{rp}<w:t xml:space="preserve"> -</w:t></w:r></w:p></w:hdr>')
         z.writestr("word/document.xml", doc)
         z.writestr("word/styles.xml", styles)

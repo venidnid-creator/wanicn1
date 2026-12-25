@@ -837,10 +837,14 @@ def booklet_docx(store, kind, ref_id, steps, path):
     parts += [CF.step_html(store, kind, ref_id, st)[0] for st in steps]
     body = []
     for i, h in enumerate(parts):
-        m = re.search(r"<body[^>]*>(.*)</body>", h, re.S)
-        inner = m.group(1) if m else h
-        body.append(("<p style='page-break-before:always; margin:0'></p>" if i else "") + inner)
-    DX.write(path, "<html><body style='font-size:14pt'>" + "".join(body) + "</body></html>")
+        m = re.search(r"<body([^>]*)>(.*)</body>", h, re.S)
+        inner = m.group(2) if m else h
+        bp = re.search(r"font-size\s*:\s*([\d.]+)\s*pt", m.group(1) if m else "")
+        base = f"<x-base pt='{bp.group(1) if bp else 14}'></x-base>"   # ขนาดฐานของแต่ละฉบับ (บันทึกข้อความ 16 pt)
+        body.append(("<p style='page-break-before:always; margin:0'></p>" if i else "") + base + inner)
+    # ขอบกระดาษตามงานสารบรรณ ซ้าย 3 ขวา 2 บน 1.5 ล่าง 2 ซม. · เลขหน้า «- n -» ตั้งแต่หน้า 2
+    DX.write(path, "<html><body style='font-size:14pt'>" + "".join(body) + "</body></html>",
+             margins_mm=(30, 15, 20, 20), page_numbers=True)
 
 
 # =============================================================== แฟ้มเอกสาร (สารบัญ)

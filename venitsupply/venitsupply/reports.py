@@ -350,7 +350,8 @@ def to_docx(report: Report, path) -> None:
     """Editable Word document (TH SarabunPSK) with the same content as the PDF."""
     from . import docx
     docx.write(path, report.html(), landscape=report.landscape, base_pt=float(getattr(report, "base_pt", 14)),
-               margins_mm=getattr(report, "margins_mm", None))
+               margins_mm=getattr(report, "margins_mm", None),
+               page_numbers=bool(getattr(report, "margins_mm", None)))
 
 
 # ======================================================= budget & procurement
