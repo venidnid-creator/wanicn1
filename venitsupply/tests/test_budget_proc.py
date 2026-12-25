@@ -320,3 +320,18 @@ def test_proc_division_staff_installments_committee():
     assert p["installments"] == 3 and P.parse_members(p["committee_members"]) == mem and "นายก" in p["committee"]
     html = R.proc_request(s, pid).html()
     assert "คณะกรรมการตรวจรับพัสดุ" in html and "3 งวด" in html and "นายหนึ่ง ทดสอบ" in html
+
+
+def test_material_page_pulls_from_procurement():
+    """การจัดซื้อวัสดุ: ข้อมูลมาจากการจัดซื้อ ตรวจรับแล้วแสดงในบัญชีวัสดุเลย (เจ้าของ 25 ธ.ค. 2569)."""
+    s = Store()
+    mat = item(s, "วัสดุสำนักงาน", 50000, cat="หมวดค่าวัสดุ")          # เขียนหมวดต่างจากปกติก็รู้จัก
+    pm = s.save_procurement(dict(kind="ซื้อ", title="ซื้อหมึกพิมพ์", budget_item_id=mat, date_request="2026-11-13"),
+                            lines=[dict(name="หมึกพิมพ์ HP 680", qty=4, unit="ตลับ", unit_price=450)])
+    s.approve(pm)
+    s.order(pm, "ร้าน ก", 1800)
+    mp = s.material_purchases()
+    assert len(mp) == 1 and not mp[0]["done"] and not [m for m in s.materials() if m["name"] == "หมึกพิมพ์ HP 680"]
+    s.inspect_proc(pm, "2026-11-20")
+    m = [m for m in s.materials() if m["name"] == "หมึกพิมพ์ HP 680"]
+    assert m and m[0]["qty"] == 4 and s.material_purchases()[0]["registered"] == 1

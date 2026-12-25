@@ -528,6 +528,10 @@ class MaterialPage(QWidget):
         self.search.setPlaceholderText(T("ค้นหา…"))
         self.search.textChanged.connect(self.refresh)
         lay.addWidget(self.search)
+        self.src = QLabel()                 # จากการจัดซื้อ: ตรวจรับแล้วลงบัญชีอัตโนมัติ (เจ้าของ 25 ธ.ค. 2569)
+        self.src.setWordWrap(True)
+        self.src.setTextFormat(Qt.RichText)
+        lay.addWidget(self.src)
         sp = QSplitter(Qt.Vertical)
         self.t = table(["รหัส", "ชื่อวัสดุ", "ประเภท", "หน่วยนับ", "คงเหลือ", "มูลค่า", "จุดสั่งซื้อ",
                         "สถานที่ตั้ง"])
@@ -542,8 +546,48 @@ class MaterialPage(QWidget):
                          (None, None), ("รับเข้า", self.receive), ("เบิกจ่าย", self.issue),
                          ("ใบเบิก", self.slip), ("บัญชีวัสดุ", self.card))
         lay.addLayout(row)
+        row, _ = buttons(("ดึงจากการจัดซื้อที่ตรวจรับแล้ว", self.pull), ("การซื้อวัสดุ (ตรวจรับแล้ว / รอตรวจรับ)…",
+                                                                           self.purchases))
+        lay.addLayout(row)
+
+    def _src_text(self):
+        mp = self.win.store.material_purchases()
+        done = [x for x in mp if x["done"]]
+        wait = [x for x in mp if not x["done"]]
+        self.src.setText(
+            f"<span style='color:{MUTED}'>{T('ข้อมูลมาจากการจัดซื้อ: เมื่อตรวจรับแล้ว วัสดุลงบัญชีวัสดุให้อัตโนมัติ')}</span> · "
+            f"{T('การซื้อวัสดุตรวจรับแล้ว')} <b>{len(done)}</b> {T('รายการ')} · "
+            f"{T('รอตรวจรับ')} <b style='color:#B26A00'>{len(wait)}</b> {T('รายการ')}"
+            + (f" <span style='color:{MUTED}'>({T('จะขึ้นในบัญชีวัสดุเมื่อตรวจรับที่หน้าจัดซื้อจัดจ้าง')})</span>" if wait else ""))
+
+    def pull(self):
+        n = self.win.store.register_missing()
+        QMessageBox.information(self, PRODUCT_TH, T(f"ดึงจากการจัดซื้อที่ตรวจรับแล้ว — ลงบัญชีเพิ่ม {n:,} รายการ")
+                                if n else T("การจัดซื้อที่ตรวจรับแล้วลงบัญชีวัสดุครบแล้ว"))
+        self.win.refresh()
+
+    def purchases(self):
+        s = self.win.store
+        mp = s.material_purchases()
+        d = QDialog(self)
+        d.setWindowTitle(T("การซื้อวัสดุจากการจัดซื้อจัดจ้าง"))
+        v = QVBoxLayout(d)
+        t = table(["เลขที่", "วันที่ขอ", "รายการ", "ผู้ขาย", "จำนวนเงิน", "สถานะ", "ในบัญชีวัสดุ"], stretch=2)
+        fill(t, [[x["p"]["number"], TD.thai(x["p"]["date_request"]), x["p"]["title"], x["p"]["vendor"] or "",
+                  float(x["p"]["contract_amount"] or x["p"]["amount"] or 0), x["p"]["status"],
+                  T(f"ลงแล้ว {x['registered']} รายการ") if x["registered"] else
+                  (T("ยังไม่ลง — กดดึงจากการจัดซื้อ") if x["done"] else T("รอตรวจรับ"))] for x in mp], right=(4,))
+        for r, x in enumerate(mp):
+            t.item(r, 6).setForeground(QColor("#1E7B3A" if x["registered"] else "#B26A00"))
+        v.addWidget(t, 1)
+        b = QPushButton(T("ปิด"))
+        b.clicked.connect(d.accept)
+        v.addWidget(b, 0, Qt.AlignRight)
+        fit_to_screen(d, px(1600), px(800))
+        d.exec()
 
     def refresh(self):
+        self._src_text()
         rows = self.win.store.materials(self.search.text().strip())
         fill(self.t, [[m["code"], m["name"], m["category"], m["unit"], R.qty(m["qty"]), float(m["value"]),
                        R.qty(m["min_qty"]), m["location"]] for m in rows], ids=[m["id"] for m in rows],
@@ -921,7 +965,8 @@ class SettingsPage(QWidget):
         legend.setTextFormat(Qt.RichText)
         legend.setWordWrap(True)
         v.addWidget(legend)
-        row, _ = buttons(("ชนิดย่อย/อายุเฉพาะ…", self.items), ("แนบประกาศ…", self.attach), ("เปิดประกาศ", self.open_notice),
+        row, _ = buttons(("ชนิดย่อย/อายุเฉพาะ…", self.items), ("แนบประกาศใหม่…", self.attach),
+                         ("ประกาศทุกฉบับ (เดิม/ใหม่)…", self.open_notice),
                          ("ใช้ประกาศ อบต.ไม้ขาว 2565", self.apply_notice),
                          ("ปรับอายุครุภัณฑ์ทุกรายการ", self.reapply))
         v.addLayout(row)
@@ -959,10 +1004,14 @@ class SettingsPage(QWidget):
             self.cats.item(i, 1).setForeground(_C("#1A5FA6"))
             self.cats.item(i, 1).setToolTip(T("ดับเบิลคลิกเพื่อดูรายการครุภัณฑ์ประเภทนี้"))
         self.cats.resizeRowsToContents()
-        n = s.current_notice()
-        self.notice.setText((f"<b>{T('เกณฑ์ที่ใช้')}:</b> {n['title']} {T('ลงวันที่')} {TD.thai(n['notice_date'], False)}"
-                             f" · {T('แนบไว้')} {len(s.notices())} {T('ฉบับ')} ({T('ฉบับล่าสุดเป็นเกณฑ์')})") if n else
-                            T("ยังไม่ได้แนบประกาศกำหนดอายุการใช้งาน — กด «แนบประกาศ…»"))
+        alln = s.notices_status()
+        act = [(i, n) for i, n in enumerate(alln, 1) if n["active"]]
+        self.notice.setText((f"<b>{T('ประกาศที่ใช้บังคับ')}:</b><br>" + "<br>".join(
+            f"{T('ฉบับที่')} {i} {n['title']} {T('ลว.')} {TD.thai(n['notice_date'], False)}"
+            + (f" <i>({T('แก้ไขเพิ่มเติม')})</i>" if (n["mode"] or "replace") == "amend" else "") for i, n in act)
+            + (f"<br><span style='color:{MUTED}'>{T('ฉบับที่ถูกยกเลิกแล้ว')} {len(alln) - len(act)} {T('ฉบับ — ดูได้ที่ «ประกาศทุกฉบับ»')}</span>"
+               if len(alln) > len(act) else "")) if act else
+            T("ยังไม่ได้แนบประกาศกำหนดอายุการใช้งาน — กด «แนบประกาศใหม่…»"))
 
     def edit_signers(self, *_):
         from .pages_docs import SignersDialog
@@ -988,32 +1037,16 @@ class SettingsPage(QWidget):
             self.refresh()
 
     def attach(self):
-        path, _ = QFileDialog.getOpenFileName(self, T("แนบประกาศกำหนดอายุการใช้งาน"), "",
-                                              "PDF / รูปภาพ / Word (*.pdf *.png *.jpg *.jpeg *.doc *.docx)")
-        if not path:
-            return
-        dlg = FormDialog(self, T("ประกาศกำหนดอายุการใช้งานและค่าเสื่อมราคา"),
-                         [("title", "ชื่อประกาศ", "text"), ("date", "ลงวันที่", "date"), ("note", "หมายเหตุ", "text")],
-                         dict(title=Path(path).stem, note="ประกาศใหม่ — ใช้เป็นเกณฑ์แทนฉบับเดิม"))
-        if dlg.exec():
-            v = dlg.values()
-            self.win.store.attach_notice(v["title"], v["date"], path, note=v["note"])
-            QMessageBox.information(self, PRODUCT_TH, T("แนบประกาศแล้ว — แก้อายุการใช้งานในตารางให้ตรงกับประกาศใหม่ "
-                                                        "กด «บันทึกการตั้งค่า» แล้วกด «ปรับอายุครุภัณฑ์ทุกรายการ»"))
+        from .pages_notices import attach_new_notice
+        if attach_new_notice(self, self.win.store):
             self.refresh()
+            self.win.refresh()
 
     def open_notice(self):
-        s = self.win.store
-        rows = s.notices()
-        if not rows:
-            return QMessageBox.information(self, PRODUCT_TH, T("ยังไม่ได้แนบประกาศ"))
-        n = rows[0]
-        out = s.attachment_file("n", n["id"])          # ไฟล์ในโฟลเดอร์เอกสารแนบ (เก็บไว้อ้างอิงทุกฉบับ)
-        if out is None:
-            import tempfile
-            out = Path(tempfile.gettempdir()) / (n["filename"] or f"notice_{n['id']}.pdf")
-            out.write_bytes(s.notice_data(n["id"]))
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out)))
+        from .pages_notices import NoticesDialog
+        NoticesDialog(self, self.win.store).exec()
+        self.refresh()
+        self.win.refresh()
 
     def apply_notice(self):
         if QMessageBox.question(self, PRODUCT_TH, T("ปรับประเภทและอายุการใช้งานตามประกาศ อบต.ไม้ขาว 3 ต.ค. 2565 "

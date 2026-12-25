@@ -407,7 +407,9 @@ class ProcurementMixin:
         cat, typ = b["category"] or "", (b["type"] or "").replace(" ", "")
         if typ.startswith(("ค่าบำรุง", "ค่าซ่อม", "ค่าปรับปรุง")):
             return "", None
-        kind = "asset" if cat == "ค่าครุภัณฑ์" else "material" if cat == "ค่าวัสดุ" else ""
+        cat = cat.replace(" ", "")              # ข้อบัญญัติบางเล่มเขียน «หมวดค่าวัสดุ» / ประเภท «วัสดุ…»
+        kind = ("asset" if "ค่าครุภัณฑ์" in cat or (not cat and typ.startswith("ครุภัณฑ์")) else
+                "material" if "ค่าวัสดุ" in cat or (not cat and typ.startswith("วัสดุ")) else "")
         if not kind:
             return "", None
         best, score = None, 0
@@ -444,6 +446,20 @@ class ProcurementMixin:
                     self.con.execute("UPDATE procurement_lines SET target=?, category_id=? WHERE id=?",
                                      (kind, ln["category_id"] or cid, ln["id"]))
         self.con.commit()
+
+    def material_purchases(self, fy=None) -> list[dict]:
+        """การซื้อวัสดุ (ตามงบค่าวัสดุ) พร้อมสถานะ: ลงบัญชีวัสดุแล้ว (ตรวจรับแล้ว) / รอตรวจรับ — แสดงในหน้าวัสดุ."""
+        out = []
+        for p in self.q("SELECT * FROM procurements WHERE kind IN ('ซื้อ','แลกเปลี่ยน') AND status<>'ยกเลิก' "
+                        "ORDER BY date_request DESC, id DESC"):
+            if self.target_for(p["budget_item_id"], p["kind"])[0] != "material":
+                continue
+            if fy and TD.fiscal_year(TD.parse(p["date_request"])) != fy:
+                continue
+            done = p["status"] in ("ตรวจรับแล้ว", "เบิกจ่ายแล้ว")
+            n = self.one("SELECT COUNT(*) AS n FROM procurement_lines WHERE proc_id=? AND registered=1", (p["id"],))["n"]
+            out.append(dict(p=p, done=done, registered=n))
+        return out
 
     def register_missing(self) -> int:
         """ลงทะเบียนย้อนหลัง: purchases already inspected or paid whose ครุภัณฑ์/วัสดุ are not recorded."""

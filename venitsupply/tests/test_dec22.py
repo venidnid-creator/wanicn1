@@ -188,3 +188,38 @@ def test_hire_starts_from_position_standard_workload(store):
     assert "บัญชีแสดงการคำนวณจำนวนอัตรากำลัง" in CF.step_html(store, "contract", cid, st[0])[0]
     s1 = CF.step_html(store, "contract", cid, [x for x in st if x["key"] == "s1"][0])[0]
     assert "ตามมาตรฐานกำหนดตำแหน่ง" in s1 and "ภาระงานเทียบได้" in s1
+
+
+def test_life_notices_cancel_or_amend(store):
+    """ประกาศใหม่ยกเลิกหรือไม่ยกเลิกฉบับเดิม — ใช้ทั้งเก่าและใหม่ อ้างอิงได้ (เจ้าของ 25 ธ.ค. 2569)."""
+    from venitsupply import lifecycle as LC
+    assert LC.detect_mode("ให้ยกเลิกประกาศองค์การบริหารส่วนตำบล ลงวันที่ 3 ตุลาคม 2565")[0] == "replace"
+    assert LC.detect_mode("ให้ยกเลิกความในข้อ 3 และให้ใช้ความต่อไปนี้แทน")[0] == "amend"
+    assert LC.detect_mode("ประกาศ (ฉบับที่ 2) แก้ไขเพิ่มเติม")[0] == "amend"
+    assert LC.detect_mode("ไม่มีข้อความ")[0] is None
+    for n in store.notices():
+        store.delete_notice(n["id"])
+    cats = {c["code"]: c for c in store.categories("asset")}
+    a, b = sorted(cats)[:2]
+    n1 = store.attach_notice("ประกาศ ก", "2022-10-03", b"%PDF-1", "a.pdf", mode="replace")
+    store.set_notice_lives(n1, [(a, "A", 5), (b, "B", 8)])
+    n2 = store.attach_notice("ประกาศ ข (แก้ไขเพิ่มเติม)", "2025-01-10", b"%PDF-2", "b.pdf", mode="amend",
+                             evidence="แก้ไขเพิ่มเติม")
+    store.set_notice_lives(n2, [(a, "A", 7)])
+    eff = store.effective_lives()
+    assert eff[a]["life"] == 7 and eff[a]["notice"]["id"] == n2 and eff[a]["prev"][0][0] == 5
+    assert eff[b]["life"] == 8 and eff[b]["notice"]["id"] == n1          # ฉบับเดิมยังใช้ส่วนที่ไม่ได้แก้
+    store.apply_notices()
+    note = {c["code"]: c for c in store.categories("asset")}[a]["notice_note"]
+    assert "ฉบับที่ 2" in note and "แก้ไขจาก 5 ปี" in note and "ฉบับที่ 1" in note
+    st = {n["id"]: n for n in store.notices_status()}
+    assert st[n1]["active"] and "แก้ไขเพิ่มเติมโดย" in st[n1]["status"]
+    n3 = store.attach_notice("ประกาศ ค (ยกเลิก)", "2026-05-01", b"%PDF-3", "c.pdf", mode="replace")
+    store.set_notice_lives(n3, [(a, "A", 4)])
+    st = {n["id"]: n for n in store.notices_status()}
+    assert not st[n1]["active"] and not st[n2]["active"] and "ถูกยกเลิกโดย ประกาศ ค" in st[n1]["status"]
+    eff = store.effective_lives()
+    assert eff[a]["life"] == 4 and b not in eff
+    from venitsupply.pages_notices import compare_report
+    h = compare_report(store).html()
+    assert "ฉบับที่ 3" in h and "ถูกยกเลิกโดย" in h

@@ -183,7 +183,38 @@ CREATE TABLE IF NOT EXISTS life_items(
 CREATE TABLE IF NOT EXISTS life_notices(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, notice_date TEXT, filename TEXT DEFAULT '', data BLOB,
   note TEXT DEFAULT '', added TEXT);
+CREATE TABLE IF NOT EXISTS notice_lives(
+  id INTEGER PRIMARY KEY, notice_id INTEGER NOT NULL REFERENCES life_notices(id) ON DELETE CASCADE,
+  code TEXT NOT NULL, name TEXT DEFAULT '', life_years REAL NOT NULL);
 """
+
+# ความสัมพันธ์ของประกาศฉบับใหม่กับฉบับเดิม (เจ้าของ 25 ธ.ค. 2569: «ให้ดูว่าได้ยกเลิกประกาศเดิมหรือไม่ หากไม่ยกเลิก
+# ให้ปรับตามประกาศเดิมและประกาศใหม่ โดยให้มีข้อมูลที่ดูได้ และอ้างอิงได้ ทั้งเก่าและใหม่»)
+MODES = [("replace", "ยกเลิกประกาศเดิม — ใช้ฉบับนี้แทนทั้งหมด"),
+         ("amend", "ไม่ยกเลิกประกาศเดิม — แก้ไข/เพิ่มเติมเฉพาะบางรายการ (รายการอื่นใช้ฉบับเดิม)")]
+
+
+def detect_mode(text: str) -> tuple[str | None, str]:
+    """อ่านข้อความประกาศว่ายกเลิกฉบับเดิมหรือแก้ไขเพิ่มเติม → (mode หรือ None, ข้อความที่พบ)."""
+    t = re.sub(r"\s+", " ", text or "")
+    for pat, mode in ((r"ยกเลิกความใน[^.。]{0,120}", "amend"), (r"แก้ไขเพิ่มเติม[^.。]{0,120}", "amend"),
+                      (r"(?:ให้)?ยกเลิกประกาศ[^.。]{0,160}", "replace"), (r"ให้ยกเลิก[^.。]{0,160}", "replace")):
+        m = re.search(pat, t)
+        if m:
+            return mode, m.group(0).strip()
+    return None, ""
+
+
+def notice_text(path) -> str:
+    """ข้อความในไฟล์ประกาศ (PDF ที่มีตัวอักษร) — PDF สแกน/รูปภาพ ได้ข้อความว่าง."""
+    try:
+        if str(path).lower().endswith(".pdf"):
+            from pdfminer.high_level import extract_text
+            from .ordinance_pdf import fix_thai
+            return fix_thai(extract_text(str(path), maxpages=4) or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
 
 
 class LifecycleMixin:
@@ -191,7 +222,9 @@ class LifecycleMixin:
 
     def _lifecycle_init(self):
         self.con.executescript(SQL)
-        for table, col, decl in (("categories", "notice_status", "TEXT DEFAULT ''"),
+        for table, col, decl in (("life_notices", "mode", "TEXT DEFAULT 'replace'"),
+                                 ("life_notices", "evidence", "TEXT DEFAULT ''"),
+                                 ("categories", "notice_status", "TEXT DEFAULT ''"),
                                  ("categories", "notice_note", "TEXT DEFAULT ''"),
                                  ("categories", "notice_life", "REAL"),
                                  ("assets", "life_item_id", "INTEGER"),
@@ -200,6 +233,99 @@ class LifecycleMixin:
             if col not in cols:
                 self.con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         self.con.commit()
+        self._seed_notice_lives()
+
+    def _seed_notice_lives(self):
+        """ไฟล์เดิม: ประกาศที่ยังไม่มีตารางอัตรา — ฉบับ อบต.ไม้ขาว 2565 ใช้ตารางในชุดโปรแกรม; ฉบับล่าสุดอื่นใช้ตารางที่ใช้อยู่."""
+        rows = self.q("SELECT id, notice_date FROM life_notices ORDER BY notice_date DESC, id DESC")
+        for i, n in enumerate(rows):
+            if self.one("SELECT 1 FROM notice_lives WHERE notice_id=?", (n["id"],)):
+                continue
+            if n["notice_date"] == NOTICE_DATE:
+                data = [(code, name, life) for code, name, life, _ in MAIKHAO_2565]
+            elif i == 0:
+                data = [(c["code"], c["name"], c["life_years"]) for c in self.categories("asset")]
+            else:
+                continue
+            self.con.executemany("INSERT INTO notice_lives(notice_id,code,name,life_years) VALUES(?,?,?,?)",
+                                 [(n["id"], *d) for d in data])
+        self.con.commit()
+
+    # ------------------------------------------------------------ หลายฉบับ: ยกเลิก / แก้ไขเพิ่มเติม
+    def notice_lives(self, nid):
+        return self.q("SELECT * FROM notice_lives WHERE notice_id=? ORDER BY code", (nid,))
+
+    def set_notice_lives(self, nid, rows):
+        """rows = [(code, name, life)] — อัตราที่ประกาศฉบับนี้กำหนด (ฉบับแก้ไขเพิ่มเติม: เฉพาะรายการที่แก้)."""
+        self.con.execute("DELETE FROM notice_lives WHERE notice_id=?", (nid,))
+        self.con.executemany("INSERT INTO notice_lives(notice_id,code,name,life_years) VALUES(?,?,?,?)",
+                             [(nid, c, n, float(l)) for c, n, l in rows])
+        self.con.commit()
+
+    def notices_status(self) -> list[dict]:
+        """ทุกฉบับ (เก่า → ใหม่) พร้อมสถานะ: ใช้บังคับ / ถูกยกเลิกโดย… / บางรายการแก้ไขโดย…"""
+        ns = [dict(r) for r in self.q("SELECT id,title,notice_date,filename,note,added,mode,evidence,"
+                                      "length(data) AS size FROM life_notices ORDER BY notice_date, id")]
+        for i, n in enumerate(ns):
+            later = ns[i + 1:]
+            rep_ = next((x for x in later if (x["mode"] or "replace") == "replace"), None)
+            n["rows"] = len(self.notice_lives(n["id"]))
+            if rep_:
+                n["status"], n["active"] = f"ถูกยกเลิกโดย {rep_['title']} ลว. {TD.thai(rep_['notice_date'], False)}", False
+            else:
+                am = [x for x in later]
+                n["active"] = True
+                n["status"] = "ใช้บังคับ" + (" (บางรายการแก้ไขเพิ่มเติมโดย " + ", ".join(
+                    f"{x['title']} ลว. {TD.thai(x['notice_date'], False)}" for x in am) + ")" if am else "")
+        return ns
+
+    def effective_lives(self) -> dict:
+        """อัตราที่ใช้บังคับ: เริ่มจากฉบับล่าสุดที่ยกเลิกฉบับเดิม แล้วซ้อนฉบับแก้ไขเพิ่มเติมตามลำดับวันที่.
+        → {code: dict(name, life, notice, prev=[(life, notice)…])}"""
+        ns = self.notices_status()
+        act = [n for n in ns if n["active"]]
+        eff = {}
+        for n in act:
+            for r in self.notice_lives(n["id"]):
+                old = eff.get(r["code"])
+                eff[r["code"]] = dict(name=r["name"], life=r["life_years"], notice=n,
+                                      prev=(old["prev"] + [(old["life"], old["notice"])]) if old else [])
+        return eff
+
+    def apply_notices(self) -> list[dict]:
+        """ปรับประเภทและอายุตามประกาศที่ใช้บังคับทุกฉบับ (เดิม + ใหม่) หมายเหตุบอกฉบับที่อ้างอิงทุกรายการ."""
+        eff = self.effective_lives()
+        if not eff:
+            return []
+        cats = {c["code"]: c for c in self.categories("asset")}
+        out = []
+
+        order = {n["id"]: i for i, n in enumerate(self.notices_status(), 1)}
+
+        def ref(n):                     # สั้น อ่านง่าย — ชื่อเต็มของแต่ละฉบับแสดงเหนือตาราง/ในตารางเทียบ
+            return f"ประกาศฉบับที่ {order[n['id']]} ลว. {TD.thai(n['notice_date'], False)}"
+        for code, e in sorted(eff.items()):
+            c = cats.get(code)
+            if c is None:
+                cid = self.run("INSERT INTO categories(kind,code,name,life_years) VALUES('asset',?,?,?)",
+                               (code, e["name"] or code, e["life"]))
+                status = "added"
+            else:
+                cid, status = c["id"], "match"
+                self.con.execute("UPDATE categories SET life_years=? WHERE id=?", (e["life"], cid))
+            note = f"อายุ {e['life']:g} ปี ตาม{ref(e['notice'])}"
+            if e["prev"]:
+                pl, pn = e["prev"][-1]
+                note += f" · (แก้ไขจาก {pl:g} ปี ตาม{ref(pn)})"
+            self.con.execute("UPDATE categories SET notice_status=?, notice_note=?, notice_life=? WHERE id=?",
+                             (status, note, e["life"], cid))
+            out.append(dict(code=code, life=e["life"], note=note))
+        for c in self.categories("asset"):
+            if c["code"] not in eff:
+                self.con.execute("UPDATE categories SET notice_status='missing', notice_note=? WHERE id=?",
+                                 ("ไม่มีในประกาศที่ใช้บังคับ — ตรวจสอบว่ายังใช้ประเภทนี้หรือไม่", c["id"]))
+        self.con.commit()
+        return out
 
     # ------------------------------------------------------------ notice
     def apply_life_notice(self, table=None) -> list[dict]:
@@ -244,11 +370,13 @@ class LifecycleMixin:
         self.con.commit()
         return out
 
-    def attach_notice(self, title, notice_date, path_or_bytes, filename="", note="") -> int:
+    def attach_notice(self, title, notice_date, path_or_bytes, filename="", note="", mode="replace",
+                      evidence="") -> int:
         data = path_or_bytes if isinstance(path_or_bytes, (bytes, bytearray)) else Path(path_or_bytes).read_bytes()
         filename = filename or (Path(path_or_bytes).name if not isinstance(path_or_bytes, (bytes, bytearray)) else "")
-        nid = self.run("INSERT INTO life_notices(title,notice_date,filename,data,note,added) VALUES(?,?,?,?,?,?)",
-                       (title, notice_date, filename, data, note, str(TD.today())))
+        nid = self.run("INSERT INTO life_notices(title,notice_date,filename,data,note,added,mode,evidence) "
+                       "VALUES(?,?,?,?,?,?,?,?)",
+                       (title, notice_date, filename, data, note, str(TD.today()), mode, evidence))
         if hasattr(self, "_write_copy"):                    # เก็บเป็นไฟล์ในโฟลเดอร์เอกสารแนบด้วย
             self._write_copy("ประกาศอายุการใช้งาน", nid, filename, data)
         return nid
@@ -293,7 +421,8 @@ class LifecycleMixin:
         rows = self.apply_life_notice()
         pdf = Path(__file__).resolve().parent / "data" / NOTICE_FILE
         if pdf.exists() and not self.q("SELECT 1 FROM life_notices WHERE notice_date=?", (NOTICE_DATE,)):
-            self.attach_notice(NOTICE_TITLE, NOTICE_DATE, pdf, note="ฉบับที่ใช้เป็นเกณฑ์ (ไฟล์ในชุดโปรแกรม)")
+            nid = self.attach_notice(NOTICE_TITLE, NOTICE_DATE, pdf, note="ฉบับที่ใช้เป็นเกณฑ์ (ไฟล์ในชุดโปรแกรม)")
+            self.set_notice_lives(nid, [(code, name, life) for code, name, life, _ in MAIKHAO_2565])
         n = self.reapply_lives()
         self.set_setting("life_notice", "MAIKHAO_2565b")      # b: เจ้าของยืนยันค่าที่กำกวม 26 พ.ย. 2569
         return dict(categories=len(rows), assets=n)
