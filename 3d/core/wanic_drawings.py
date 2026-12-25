@@ -6643,11 +6643,19 @@ def boq_rows(result, show_prices=True):
                               "", "", "", "", _money(t.get("with_f", (gm + gl) * F),
                                                      show_prices),
                               "ราคานี้รวม Factor F แล้ว"]))
+    left = sum(1 for ln in result.get("lines") or [] if ln.get("missing"))
+    if left:                                         # owner 25 Dec: exported for the user to check
+        summary.append(("item", ["", f"⚠ ยังไม่มีราคา {left} รายการ — ยอดรวมนี้ยังไม่ครบ ตรวจสอบและกรอกราคาก่อนใช้งาน",
+                                 "", "", "", "", "", "", "", "ดูหมายเหตุ «ยังไม่มีราคา»"]))
     body = []
     for gi, (_k, th, rows) in enumerate(groups, 1):
         body.append(("head", [str(gi), th] + [""] * 8))
         for li, ln in enumerate(rows, 1):
             note = (ln.get("note") or "")
+            if ln.get("missing") and "ยังไม่มีราคา" not in note:      # owner 25 Dec: exported anyway, marked
+                miss = ln["missing"] if isinstance(ln["missing"], (list, tuple)) else []
+                note = ("ยังไม่มีราคา" + (" (" + ", ".join(miss[:3]) + ")" if miss else "")
+                        + (" · " + note if note else ""))
             body.append(("item", [
                 f"{gi}.{li}", ln["desc"], f"{ln['qty']:,.2f}", ln["unit"],
                 _money(ln["mat"], show_prices),

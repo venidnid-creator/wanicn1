@@ -424,10 +424,10 @@ def test_boq_prices_by_province(monkeypatch, tmp_path):
     QApplication.clipboard().setText("ทรายละเอียด\tลบ.ม.\t480\t490")
     assert dlg.paste_prices() == 1
     assert panel.data()["prices"]["ทรายละเอียด"] == 490
-    # ห้ามส่งออกจนราคาครบ: the orange rows block the export, told why …
+    # owner 25 Dec: prices not complete → exported anyway for the user to check, the status says what is missing …
     n_msgs = len(msgs)
     dlg.send()
-    assert "wanic_takeoff" not in scene_data(scene) and "ยังไม่มีราคา" in msgs[n_msgs]
+    assert len(msgs) > n_msgs and "ยังไม่มีราคา" in msgs[-1] and "ส่ง" in msgs[-1]
     # … the rows filled in (every material and labour rate), the export goes
     from core import wanic_quantities as Q
     d_ = panel.data()

@@ -492,3 +492,24 @@ def test_boq_concrete_is_cube_280_as_the_design():
     assert "280" in Q.CONCRETE and "ลูกบาศก์" in Q.CONCRETE
     assert Q.CONCRETE in dict(S.PRICE_KEYS)
     assert "280 กก./ตร.ซม. รูปลูกบาศก์" in RC.find("2.3")["name"]
+
+
+def test_the_boq_goes_out_with_missing_prices_marked():
+    """owner 25 Dec «แม้ว่าจะมีค่าวัสดุค่าแรงไม่ครบให้ส่งออกพร้อมกับแบบแปลนและส่งออก BOQ ได้เลยเพื่อให้ผู้ใช้ไปตรวจสอบ»:
+    the ปร.1 sheets are made even with no price at all, every unpriced line says so in its remark and the
+    summary warns that the total is not complete."""
+    from core import wanic_drawings as D
+    from core import wanic_house_gallery as G
+    d = G.house_data("REL-200-1")
+    res = Q.priced(d)
+    for ln in res["lines"]:
+        ln["missing"] = []
+    for ln in res["lines"][:2]:                        # two lines with no price of their material
+        ln["missing"] = ["ค่าวัสดุ"]
+    left = Q.missing_lines(res)
+    assert len(left) == 2
+    summary, body = D.boq_rows(res)
+    notes = {cells[1]: cells[9] for kind, cells in body if kind == "item"}
+    assert all("ยังไม่มีราคา" in notes[ln["desc"]] for ln in left)
+    assert any(f"ยังไม่มีราคา {len(left)} รายการ" in cells[1] for _k, cells in summary)
+    assert D.build_boq(d, {}, res)

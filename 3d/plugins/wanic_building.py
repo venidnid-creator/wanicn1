@@ -2103,7 +2103,7 @@ class BoqDialog(QDialog):
         text += (f"<br><span style='background:#FDBA74;color:#7C2D12'>&nbsp;<b>ยังไม่มีราคา {left} รายการ "
                  "(แถวสีส้ม)</b> — พาณิชย์จังหวัดไม่มี → กด «🗺 เติมราคาจังหวัดข้างเคียง» แล้ว «🏛 ส่วนกลาง» "
                  "ที่ยังขาดให้สืบราคาท้องถิ่นกรอกเอง "
-                 "(ดับเบิลคลิกแถวสีส้ม) · ส่งออก ปร.1–ปร.4 ได้เมื่อครบ&nbsp;</span>" if left else
+                 "(ดับเบิลคลิกแถวสีส้ม) · ส่งออกได้เลย รายการที่ขาดมีหมายเหตุ «ยังไม่มีราคา»&nbsp;</span>" if left else
                  "<br><span style='color:#2E7D4F'><b>✓ ราคาครบทุกรายการ — ส่งออก ปร.1–ปร.4 ได้</b></span>")
         if d.get("budget"):                          # บ้านผู้ประสบภัย: the BOQ against its budget (owner 25 Dec)
             from core import wanic_relief_plans as RL
@@ -2726,22 +2726,10 @@ class BoqDialog(QDialog):
         why = self.missing_text()
         if not why:
             return True
-        ans = QMessageBox.warning(
-            self, TITLE, why + "\n\n«Yes» = ส่งออกต่อเลย — รายการที่ยังไม่มีราคามีหมายเหตุ «ยังไม่มีราคา» ในช่องหมายเหตุ "
-            "ของ ปร.4 (ราคาเป็น 0 จนกว่าจะกรอก)\n«No» = กรอกราคาในแถวสีส้มก่อน (ดับเบิลคลิกแถว → กรอกราคา → "
-            "«💾 บันทึกราคาและคำนวณใหม่»)", QMessageBox.Yes | QMessageBox.No)
-        if ans == QMessageBox.Yes:
-            return True
-        for i in range(self.tree.topLevelItemCount()):
-            top = self.tree.topLevelItem(i)
-            for j in range(top.childCount()):
-                ch = top.child(j)
-                if ch.data(1, Qt.UserRole):
-                    self.tabs.setCurrentIndex(0)
-                    self.tree.setCurrentItem(ch)
-                    self.tree.scrollToItem(ch)
-                    return False
-        return False
+        # owner 25 Dec «แม้ว่าจะมีค่าวัสดุค่าแรงไม่ครบให้ส่งออก … เพื่อให้ผู้ใช้ไปตรวจสอบ»: no question — exported,
+        # every unpriced line marked «ยังไม่มีราคา» in its remark; the status line says what is still missing
+        self.panel.status.setText("ส่งออกแล้ว — " + why + " · รายการเหล่านี้มีหมายเหตุ «ยังไม่มีราคา» ให้ตรวจสอบ")
+        return True
 
     def fill_neighbours(self, auto=False):
         """ง4: the materials the province's commerce office has no price of, from the
@@ -3215,6 +3203,7 @@ class BoqDialog(QDialog):
         from core import wanic_quantities as Q
         if not self._ready_to_export():
             return
+        why = self.missing_text()
         n = self.panel.send_standard_boq(self.result)
         d = self.panel.data()
         need = list(self.result.get("need") or {})
@@ -3226,6 +3215,8 @@ class BoqDialog(QDialog):
                 "⚠ ยังไม่ได้เลือกจังหวัด — ราคากลางต้องใช้ราคาวัสดุของจังหวัดที่ก่อสร้าง")
         if prov and missing:
             info += f" (ขาด {len(missing)} รายการ ค่าวัสดุของรายการนั้นเป็น 0)"
+        if why:                                       # owner 25 Dec: sent anyway, for the user to check
+            info += "\n⚠ " + why + " — มีหมายเหตุ «ยังไม่มีราคา» ให้ตรวจสอบและกรอกราคา"
         QMessageBox.information(
             self, TITLE, f"{head}\n{info}\n\nกด «ข้อมูลราคากลาง (ปร.)» ที่แท็บ "
             "ถอดปริมาณ เพื่อกำหนด Factor F แล้วส่งออก ปร.1–ปร.4")
@@ -5386,18 +5377,15 @@ class DrawingDialog(QDialog):
             jobs = [(f"_อาคาร{k + 1}", k) for k in range(self.n_bldg)]
         else:
             jobs = [(f"_อาคาร{int(how) + 1}", int(how))]
-        if "BOQ" in info["groups"]:                    # ห้ามส่งออก ปร. จนราคาครบ
+        boq_warn = ""
+        if "BOQ" in info["groups"]:                    # owner 25 Dec: the BOQ goes out with the drawings anyway
             from core import wanic_quantities as Q
             pd_ = self.panel.data()
-            res_ = Q.priced(pd_)
-            left = len(Q.missing_lines(res_))
+            left = len(Q.missing_lines(Q.priced(pd_)))
             if not pd_.get("province") or left:
-                info["groups"] = tuple(g for g in info["groups"] if g != "BOQ")
-                QMessageBox.information(
-                    self, TITLE, ("ยังไม่ได้เลือกจังหวัดที่ก่อสร้าง" if not pd_.get("province")
-                                  else f"ยังไม่มีราคา {left} รายการ") +
-                    " — แบบชุดนี้จะไม่รวมแผ่น BOQ (ปร.) จนกว่าราคาจะครบ: เปิด «📊 BOQ ตามหลักเกณฑ์ 2569…» "
-                    "เลือกจังหวัดและกรอกราคาในแถวสีส้มให้ครบก่อน")
+                boq_warn = ("\n⚠ แผ่น BOQ (ปร.1): " + ("ยังไม่ได้เลือกจังหวัดที่ก่อสร้าง ราคาเป็น 0"
+                                                     if not pd_.get("province") else f"ยังไม่มีราคา {left} รายการ")
+                            + " — รายการที่ขาดมีหมายเหตุ «ยังไม่มีราคา» ให้ตรวจสอบ")
         # the owner (25 พ.ย. 69): a changed model is calculated again, every item, before its drawings
         note = self.panel.calc_note() if hasattr(self.panel, "calc_note") else ""
         whole = self.panel.data()
@@ -5439,7 +5427,7 @@ class DrawingDialog(QDialog):
         self.panel.status.setText(f"ส่งออกแบบ {len(sheets)} แผ่น ({groups})")
         QMessageBox.information(
             self, TITLE, f"ส่งออกแบบก่อสร้าง {len(sheets)} แผ่น ({groups})\n" +
-            "\n".join(self.saved) + note)
+            "\n".join(self.saved) + note + boq_warn)
         return self.saved
 
 
