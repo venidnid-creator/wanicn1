@@ -121,6 +121,7 @@ def workload_sheet(store, jid) -> Report:
     r.signers = [("ผู้กรอกข้อมูล", "", "")] + [x for x in _signers_for(store, j["division_id"], approve=False)[1:2]]
     r.sheets = [("ปริมาณงาน", _xl_workload(r.title, r.subtitle, w["rows"], w["per_year"]))]
     r.sheet_widths = [8, 60, 14, 14, 16, 14]
+    r.col_pct = [7, 53, 10, 10, 10, 10]
     return r
 
 
@@ -157,6 +158,7 @@ def position_workload_sheet(store, pid) -> Report:
     r.signers = [("ผู้กรอกข้อมูล", "", ""), ("", store.setting("palad") or "", store.setting("palad_pos") or "")]
     r.sheets = [("เอกสาร 4", _xl_workload(r.title, r.subtitle, rows, per))]
     r.sheet_widths = [8, 70, 14, 14, 16, 16]
+    r.col_pct = [7, 53, 10, 10, 10, 10]          # ลักษณะงานกว้าง อ่านง่ายเมื่อพิมพ์
     return r
 
 
@@ -408,8 +410,9 @@ def hire_approval_memo(store, cid) -> Report:
     pos_txt = ""
     if j and j["position_id"]:
         a = store.position_analysis(j["position_id"])
-        pos_txt = (f" ตำแหน่ง{a['position']['title']} มีกรอบอัตรากำลัง {a['frame']} อัตรา มีคนครอง {a['occupied']} "
-                   f"ว่าง {a['vacant']} ภาระงานเทียบได้ {a['fte']:.2f} คน")
+        pos_txt = (f" ตามมาตรฐานกำหนดตำแหน่ง ตำแหน่ง{a['position']['title']} ปริมาณงานตามบัญชีแสดงการคำนวณจำนวน"
+                   f"อัตรากำลัง (เอกสารแนบ) มีภาระงานเทียบได้ {a['fte']:.2f} คน มีกรอบอัตรากำลัง {a['frame']} อัตรา "
+                   f"มีคนครอง {a['occupied']} คน ว่าง {a['vacant']} อัตรา")
     tor_by = c["tor_by"] or DOTS
     insp = c["inspector"] or DOTS
     ci = store.case_info("contract", cid)              # ข้อ 26: บุคคลภายนอกต้องมีเหตุผลความจำเป็น

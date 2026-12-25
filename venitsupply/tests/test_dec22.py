@@ -39,7 +39,7 @@ def test_steps_build_in_order(store):
         assert "<" in html and not edited
     cid = store.con.execute("select id from hire_contracts").fetchone()[0]
     keys = [x["key"] for x in CF.steps(store, "contract", cid)]
-    assert keys[:3] == ["s1", "s1a", "s2"] and "s6" in keys
+    assert keys[:4] == ["s0", "s1", "s1a", "s2"] and "s6" in keys
     # TOR ข้อ 5–10 ของงานจ้างเหมาบุคคลใช้ค่าที่ผู้ใช้กรอก
     jid = store.contract(cid)["job_id"]
     store.set_case_info("job", jid, {"tor_fine": "ปรับวันละ 100 บาท"})
@@ -177,3 +177,14 @@ def test_outsider_needs_reason_clause_26(store):
     QMessageBox.warning = staticmethod(lambda *a, **k: warned.append(a))
     d.save()
     assert warned and d.result() == 0                      # ไม่ให้บันทึกถ้าไม่มีเหตุผล
+
+
+def test_hire_starts_from_position_standard_workload(store):
+    """ตัวตั้งต้นของจ้างเหมาบุคคล = ปริมาณงานตามมาตรฐานกำหนดตำแหน่ง ในโครงสร้างงานบุคคล (เจ้าของ 25 ธ.ค. 2569)."""
+    store.ensure_manpower()
+    cid = store.con.execute("select id from hire_contracts limit 1").fetchone()[0]
+    st = CF.steps(store, "contract", cid)
+    assert st[0]["key"] == "s0" and "มาตรฐานกำหนดตำแหน่ง" in st[0]["label"]
+    assert "บัญชีแสดงการคำนวณจำนวนอัตรากำลัง" in CF.step_html(store, "contract", cid, st[0])[0]
+    s1 = CF.step_html(store, "contract", cid, [x for x in st if x["key"] == "s1"][0])[0]
+    assert "ตามมาตรฐานกำหนดตำแหน่ง" in s1 and "ภาระงานเทียบได้" in s1

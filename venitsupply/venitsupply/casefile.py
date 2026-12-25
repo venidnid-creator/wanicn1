@@ -720,6 +720,10 @@ def steps(store, kind, ref_id) -> list[dict]:
         c = HireCase(store, ref_id)
         k = c.c
         jid = k["job_id"]
+        posid = c.j["position_id"] if c.j and "position_id" in c.j.keys() else None
+        if posid:                       # ตัวตั้งต้น: ปริมาณงานตามมาตรฐานกำหนดตำแหน่ง (เจ้าของ 25 ธ.ค. 2569)
+            add("s0", "ตัวตั้งต้น: ปริมาณงานตามมาตรฐานกำหนดตำแหน่ง (โครงสร้างงานบุคคล — บัญชีคำนวณอัตรากำลัง)", "",
+                lambda: HR.position_workload_sheet(store, posid))
         add("s1", "บันทึกขออนุมัติจ้าง (มอบหมายผู้จัดทำ TOR/ราคากลาง และผู้ตรวจรับ)", ref_of(k["doc1_no"], k["doc1_date"]),
             lambda: HR.hire_approval_memo(store, ref_id))
         if jid:

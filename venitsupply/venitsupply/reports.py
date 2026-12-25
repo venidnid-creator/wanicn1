@@ -68,7 +68,8 @@ class Report:
             h.append("<table border=1 cellspacing=0 cellpadding=3 width='100%' "
                      "style='border-collapse:collapse; font-size:12pt'>")
             h.append("<tr style='background:#E8EEF5'>" + "".join(
-                f"<th>{_e(c)}</th>" for c in self.header) + "</tr>")
+                (f"<th width='{self.col_pct[i]}%'>" if getattr(self, "col_pct", None) and i < len(self.col_pct)
+                 else "<th>") + f"{_e(c)}</th>" for i, c in enumerate(self.header)) + "</tr>")
             for r in self.rows:
                 h.append("<tr>" + "".join(
                     f"<td align={self._al(i)}>{_e(self._fmt(i, v))}</td>"
