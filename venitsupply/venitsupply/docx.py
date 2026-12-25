@@ -349,7 +349,7 @@ def _table_xml(t, page_w):
     return "".join(out)
 
 
-def write(path, html: str, landscape=False, base_pt=14.0, margins_mm=None, page_numbers=False) -> None:
+def write(path, html: str, landscape=False, base_pt=14.0, margins_mm=None, page_numbers=False, thai_digits=False) -> None:
     """page_numbers: เลขหน้า «- n -» กึ่งกลางหัวกระดาษ ตั้งแต่หน้า 2 (ระเบียบงานสารบรรณ)."""
     _IMAGES.clear()
     conv = _Conv(base_pt)
@@ -411,13 +411,14 @@ def write(path, html: str, landscape=False, base_pt=14.0, margins_mm=None, page_
         for i, im in enumerate(_IMAGES, 1):
             z.writestr(f"word/media/image{i}.png", im.data)
         if page_numbers:
+            pagefld = "PAGE \\* ThaiArabic" if thai_digits else "PAGE"
             rp = (f'<w:rPr><w:rFonts w:ascii="{FONT}" w:hAnsi="{FONT}" w:cs="{FONT}"/><w:sz w:val="32"/>'
                   '<w:szCs w:val="32"/></w:rPr>')
             z.writestr("word/header1.xml",
                        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                        '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
                        f'<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>{rp}<w:t xml:space="preserve">- </w:t></w:r>'
-                       f'<w:r>{rp}<w:fldChar w:fldCharType="begin"/></w:r><w:r>{rp}<w:instrText>PAGE</w:instrText></w:r>'
+                       f'<w:r>{rp}<w:fldChar w:fldCharType="begin"/></w:r><w:r>{rp}<w:instrText xml:space="preserve">{pagefld}</w:instrText></w:r>'
                        f'<w:r>{rp}<w:fldChar w:fldCharType="separate"/></w:r><w:r>{rp}<w:t>2</w:t></w:r>'
                        f'<w:r>{rp}<w:fldChar w:fldCharType="end"/></w:r>'
                        f'<w:r>{rp}<w:t xml:space="preserve"> -</w:t></w:r></w:p></w:hdr>')

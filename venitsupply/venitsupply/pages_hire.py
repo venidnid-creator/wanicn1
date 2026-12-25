@@ -790,6 +790,7 @@ class ContractTab(QWidget):
                 items.append(("5. ตารางราคากลาง แบบ บก.06", lambda: win.preview(HR.bk06(s, jid, s.contract(cid)))))
             items += [("6. รายงานขอจ้าง (ระเบียบฯ ข้อ 22)", lambda: win.preview(HR.hire_request(s, cid))),
                       ("7. สัญญาจ้างงานบริการ (แบบฉบับที่ 3 พ.ศ. 2569)", lambda: win.preview(HR.contract_doc(s, cid))),
+                      ("   แบบสัญญาเปล่าตามประกาศ (พร้อมวิธีปฏิบัติ)", lambda: win.preview(HR.contract_doc(s, None, blank=True))),
                       ("8. ใบตรวจรับ/ขอเบิกงวดที่เลือก", self.print_month), (None, None)]
         fy, did = self.p.fy.value(), self.p.did()
         items.append(("ทะเบียนคุมสัญญาจ้างเหมาบุคคล", lambda: win.preview(HR.hire_register(s, fy, did))))

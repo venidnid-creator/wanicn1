@@ -780,6 +780,9 @@ def _layout(html, w, h, device=None):
     if device is not None:                 # วัดตัวอักษรด้วยความละเอียดของ PDF ให้ขนาดเท่ากับพิมพ์ทีละฉบับ
         doc.documentLayout().setPaintDevice(device)
     doc.setHtml(html)
+    if device is not None:
+        from .reports import tighten_lines
+        tighten_lines(doc)
     doc.setPageSize(QSizeF(w, h))
     return doc
 

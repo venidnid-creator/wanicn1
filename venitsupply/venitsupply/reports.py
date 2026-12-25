@@ -13,6 +13,9 @@ from . import thaidate as TD
 FONT = "'TH Sarabun New','TH SarabunPSK','Laksaman','Loma','Tahoma'"
 
 
+TH_DIG = str.maketrans("0123456789", "๐๑๒๓๔๕๖๗๘๙")
+
+
 def money(v) -> str:
     return f"{float(v or 0):,.2f}"
 
@@ -289,6 +292,21 @@ def disposal_report(store) -> Report:
     return r
 
 
+LINE_PCT = 80    # ระยะบรรทัด: TH Sarabun 16 pt ใน Word = บรรทัดละ ≈ 0.7 ซม. (Qt ใช้ ascent+descent ≈ 1.9 เท่า → ย่อให้เท่า Word)
+
+
+def tighten_lines(doc, pct=LINE_PCT) -> None:
+    """ระยะบรรทัดแบบ Word «บรรทัดเดียว» ทั้งเอกสาร (รวมในตาราง) — ไม่ห่างเกินไป ตามแบบเอกสารราชการ."""
+    from PySide6.QtGui import QTextBlockFormat, QTextCursor
+    blk = doc.begin()
+    while blk.isValid():
+        fmt = blk.blockFormat()
+        fmt.setLineHeight(pct, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+        cur = QTextCursor(blk)
+        cur.setBlockFormat(fmt)
+        blk = blk.next()
+
+
 def to_pdf(report: Report, path) -> None:
     """Render *report* to an A4 PDF with Qt (Thai text shaped by Qt)."""
     from PySide6.QtCore import QMarginsF, QSizeF
@@ -309,6 +327,8 @@ def to_pdf(report: Report, path) -> None:
     if mm:                                            # ขนาดตัวอักษรตามจริงบนกระดาษ (16 pt = 16 pt)
         doc.documentLayout().setPaintDevice(w)
     doc.setHtml(report.html())
+    if mm:
+        tighten_lines(doc)
     rect = w.pageLayout().paintRectPixels(w.resolution())
     doc.setPageSize(QSizeF(rect.width(), rect.height()))
     if not mm:
@@ -327,7 +347,8 @@ def to_pdf(report: Report, path) -> None:
         if i:
             w.newPage()
             qp.setFont(f)
-            qp.drawText(QRectF(0, 0, W, band), Qt.AlignHCenter | Qt.AlignVCenter, f"- {i + 1} -")
+            qp.drawText(QRectF(0, 0, W, band), Qt.AlignHCenter | Qt.AlignVCenter,
+                        f"- {i + 1} -".translate(TH_DIG) if getattr(report, "thai_digits", False) else f"- {i + 1} -")
         qp.save()
         qp.translate(0, band - i * H)
         doc.drawContents(qp, QRectF(0, i * H, W, H))
@@ -351,7 +372,8 @@ def to_docx(report: Report, path) -> None:
     from . import docx
     docx.write(path, report.html(), landscape=report.landscape, base_pt=float(getattr(report, "base_pt", 14)),
                margins_mm=getattr(report, "margins_mm", None),
-               page_numbers=bool(getattr(report, "margins_mm", None)))
+               page_numbers=bool(getattr(report, "margins_mm", None)),
+               thai_digits=bool(getattr(report, "thai_digits", False)))
 
 
 # ======================================================= budget & procurement

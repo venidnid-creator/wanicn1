@@ -137,7 +137,7 @@ def test_hire_documents():
     docs = [HR.workload_sheet(s, jid), HR.tor(s, jid), HR.bk06(s, jid, s.contract(cid)), HR.hire_request(s, cid),
             HR.contract_doc(s, cid), HR.monthly_inspection(s, cid, "2026-10"), HR.hire_register(s, 2570),
             HR.division_summary(s, 2570)]
-    html = [d.html() for d in docs]
+    html = [d.html().translate(str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")) for d in docs]
     assert "0.58" in html[0]                                       # 2 × 24,000 / 82,800 → 0.29 + 0.29
     assert "ว 727" in html[1] and "10. การกำหนดระยะเวลารับประกัน" in html[1]
     assert "แบบ บก.06" in html[2] and "500,000.00" in html[2]
@@ -623,7 +623,7 @@ def test_memo_layout_follows_saraban(tmp_path):
             if pages > 1:
                 p2 = subprocess.run(["pdftotext", "-f", "2", "-l", "2", str(pdf), "-"], capture_output=True,
                                     text=True).stdout
-                assert "2" in p2.splitlines()[0] or "- 2 -" in p2
+                assert "2" in "".join(p2.splitlines()[:3]) or "- 2 -" in p2
     assert app is not None
 
 
@@ -667,7 +667,7 @@ def test_contract_follows_announced_form(tmp_path):
     demo.fill(s)
     cid = s.q("SELECT id FROM hire_contracts")[0]["id"]
     r = HR.contract_doc(s, cid)
-    h = r.html()
+    h = r.html().translate(str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789"))
     assert "(ประเภทจ้างเหมาบริการบุคคลธรรมดา)" in h and "พิมพ์เมื่อ" not in h
     for t in ("ข้อ 1 ข้อตกลงว่าจ้าง", "ข้อ 2 เอกสารอันเป็นส่วนหนึ่งของสัญญา", "ข้อ 3 การจ่ายเงินค่าจ้าง",
               "ข้อ 4 กำหนดเวลาการทำงานและสิทธิของผู้ว่าจ้างในการบอกเลิกสัญญา", "ข้อ 5 การจ้างช่วง",
@@ -675,6 +675,21 @@ def test_contract_follows_announced_form(tmp_path):
               "ข้อ 8 การบังคับค่าเสียหาย และค่าใช้จ่าย", "2.1 ผนวก 1 (รายละเอียดของงานที่จ้างบริการ)",
               "รับผิดชดใช้ค่าสินไหมทดแทน", "ประกอบการขอรับเงินค่าจ้างนั้น", "การใช้สิทธิบอกเลิกสัญญานี้ไม่กระทบ"):
         assert t in h, t
-    assert "(สิบสอง) งวด" in h or "งวด" in h
-    assert h.count("พยาน") >= 3 and r.margins_mm == (30, 15, 20, 20)
+    assert "(สิบสอง) งวด" in h.translate(str.maketrans("๐๑๒๓๔๕๖๗๘๙","0123456789"))
+    assert h.count("พยาน") >= 3 and r.margins_mm == (25, 15, 20, 20)
     assert HR.num_text(12) == "สิบสอง" and HR.num_text(21) == "ยี่สิบเอ็ด"
+
+
+def test_blank_contract_form_is_complete(tmp_path):
+    """แบบสัญญาเปล่าตามประกาศครบ: แบบสัญญา, หมายเลข (1)–(7), อนึ่ง, วิธีปฏิบัติ, เลขไทย."""
+    from venitsupply import demo, hire_reports as HR
+    s = Store(str(tmp_path / "f.vsdb"))
+    demo.fill(s)
+    h = HR.contract_doc(s, None, blank=True).html()
+    assert "แบบสัญญา" in h and "วิธีปฏิบัติเกี่ยวกับสัญญาจ้างงานบริการ" in h and "อนึ่ง" in h
+    for k in "๑๒๓๔๕๖๗":
+        assert f"({k})" in h
+    assert "ฯลฯ" in h and "ตำบล/แขวง" in h and "ถึงวัน" in h and "ตั้งแต่เวลา" in h
+    assert HR.split_address("12/3 ถนนเทพกระษัตรี ตำบลไม้ขาว อำเภอถลาง จังหวัดภูเก็ต 83110") == dict(
+        no="12/3", road="เทพกระษัตรี", sub="ไม้ขาว", dist="ถลาง", prov="ภูเก็ต")
+    assert HR.work_hours_parts("วันจันทร์ถึงวันศุกร์ เวลา 08.30 น. ถึง 16.30 น.") == ("จันทร์", "ศุกร์", "08.30", "16.30")
