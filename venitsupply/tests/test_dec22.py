@@ -84,3 +84,24 @@ def test_docx_reads_editor_html(tmp_path):
     assert "<w:b/>" in xml and "<w:i/>" in xml and "<w:u " in xml and "<w:pageBreakBefore/>" in xml
     i = xml.index("ปกติ")
     assert "<w:b/>" not in xml[xml.rindex("<w:r>", 0, i):i]
+
+
+def test_documents_follow_owner_samples(store):
+    """ตามตัวอย่างของเจ้าของ (ส่งซ้ำ 25 ธ.ค. 2569): เรื่อง «ขออนุมัติจัดจ้าง…» ไม่ซ้ำคำกริยา, ข้อระเบียบตามประเภทงาน,
+    ข้อพิจารณาอ้างเลขข้อ, บันทึกรายงานผล (ขั้น 2, 4) ไม่ผ่านเจ้าหน้าที่, จ้างเหมาบุคคลอ้าง ว 9636 ทุกฉบับหลัก."""
+    import re as _re
+    pid = store.procurements(2570)[0]["id"]
+    store.con.execute("update procurements set kind='จ้าง', title='จ้างซ่อมแซมรถยนต์ส่วนกลาง', amount=15200 where id=?",
+                      (pid,))
+    st = {x["key"]: x for x in CF.steps(store, "proc", pid)}
+    s1 = CF.step_html(store, "proc", pid, st["s1"])[0]
+    assert "ขออนุมัติจัดจ้างซ่อมแซมรถยนต์ส่วนกลาง" in s1 and "จ้างจ้าง" not in s1
+    assert "21382" in s1 and "ว 804" in s1 and "ว 877" not in s1      # ซ่อม/บำรุง + วงเงินไม่เกิน 50,000
+    assert _re.search(r"ตามข้อ 3\.\d+ ข้อ 3\.\d+ ข้อ 3\.\d+ ในส่วนที่เกี่ยวข้อง", s1)
+    for k in ("s2", "s4"):
+        assert "ความเห็นเจ้าหน้าที่" not in CF.step_html(store, "proc", pid, st[k])[0]
+    assert "มอบหมายให้เจ้าหน้าที่ดำเนินการต่อไป" in CF.step_html(store, "proc", pid, st["s4"])[0]
+    cid = store.con.execute("select id from hire_contracts").fetchone()[0]
+    for x in CF.steps(store, "contract", cid):
+        if x["key"] in ("s1", "s1a", "s2", "s3", "s4", "s5"):
+            assert "9636" in CF.step_html(store, "contract", cid, x)[0], x["key"]

@@ -114,6 +114,8 @@ class Report:
             name = name or "...................................................."
             cells.append("<td align=center width='33%'><br><br>ลงชื่อ ......................................"
                          f"{_e(role)}<br>( {_e(name)} )<br>{_e(pos)}</td>")
+        if len(cells) == 1:      # ผู้ลงนามคนเดียว (ผู้กำหนดราคากลาง ผู้สืบราคา): ค่อนไปทางขวา ไม่ตัดคำ
+            cells = ["<td width='40%'></td>", cells[0].replace("width='33%'", "width='60%'")]
         rows = [cells[i:i + 3] for i in range(0, len(cells), 3)]
         return "<br><table width='100%'>" + "".join("<tr>" + "".join(r) + "</tr>" for r in rows) + "</table>"
 
