@@ -92,6 +92,16 @@ class NoticeRatesDialog(QDialog):
             self.t.item(i, 3).setBackground(QColor("#FFF8E6"))
         lay.addWidget(self.t, 1)
         row = QHBoxLayout()
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        self.note.setObjectName("hint")
+        lay.addWidget(self.note)
+        b = QPushButton(T("อ่านอัตราจากไฟล์ประกาศ"))
+        b.clicked.connect(self._read_file)
+        row.addWidget(b)
+        b = QPushButton(T("วางจากตาราง (Excel/คลิปบอร์ด)"))
+        b.clicked.connect(self._paste)
+        row.addWidget(b)
         if not amend:
             b = QPushButton(T("คัดลอกอายุที่ใช้อยู่มาทั้งหมด"))
             b.clicked.connect(self._copy)
@@ -105,6 +115,50 @@ class NoticeRatesDialog(QDialog):
             row.addWidget(b)
         lay.addLayout(row)
         fit_to_screen(self, px(1500), px(1100))
+        if not mine:                                   # ฉบับใหม่ยังไม่มีอัตรา → ลองอ่านจากไฟล์ให้ก่อน
+            self._read_file(quiet=True)
+
+    def _cats(self):
+        return {self.t.item(i, 0).text(): self.t.item(i, 1).text() for i in range(self.t.rowCount())}
+
+    def _fill_rates(self, rates, source):
+        n = 0
+        for i in range(self.t.rowCount()):
+            code = self.t.item(i, 0).text()
+            if code in rates:
+                self.t.item(i, 3).setText(f"{rates[code]:g}")
+                self.t.item(i, 3).setBackground(QColor("#DFF3E4"))
+                n += 1
+        self.note.setText(T(f"{source}: เติมอายุให้ {n} ประเภท (สีเขียว) — ตรวจกับประกาศก่อนบันทึก")
+                          if n else T(f"{source}: ไม่พบอายุของประเภทใด — กรอกเอง หรือวางตารางจาก Excel "
+                                      "(คอลัมน์ รหัส/ชื่อประเภท และอายุ (ปี))"))
+        return n
+
+    def _read_file(self, quiet=False):
+        import tempfile
+        r = self.s.one("SELECT filename, data FROM life_notices WHERE id=?", (self.nid,))
+        if not r or not r["data"]:
+            return 0
+        suffix = Path(r["filename"] or "x.pdf").suffix or ".pdf"
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
+            f.write(bytes(r["data"]))
+            tmp = f.name
+        try:
+            text = LC.notice_text(tmp, maxpages=40)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+        if not text.strip():
+            self.note.setText(T("ไฟล์ประกาศเป็นภาพสแกน อ่านตัวอักษรไม่ได้ — กรอกอายุในช่องสีเหลือง หรือกด "
+                                "«วางจากตาราง» (คัดลอกตารางประเภท/อายุจาก Excel)"))
+            return 0
+        return self._fill_rates(LC.parse_notice_rates(text, self._cats()), "อ่านจากไฟล์ประกาศ")
+
+    def _paste(self):
+        from PySide6.QtWidgets import QApplication
+        text = QApplication.clipboard().text()
+        if not text.strip():
+            return QMessageBox.information(self, PRODUCT_TH, T("คัดลอกตาราง (รหัสหรือชื่อประเภท และอายุ (ปี)) จาก Excel ก่อน"))
+        self._fill_rates(LC.parse_notice_rates(text, self._cats()), "วางจากตาราง")
 
     def _before(self, n) -> dict:
         """อายุที่ใช้บังคับก่อนฉบับนี้ (จากฉบับก่อนหน้า) → {code: (life, notice)}."""
@@ -141,6 +195,10 @@ class NoticeRatesDialog(QDialog):
             rows = self.rows()
         except ValueError as e:
             return QMessageBox.warning(self, PRODUCT_TH, str(e))
+        if not rows and QMessageBox.question(self, PRODUCT_TH, T(
+                "ยังไม่มีอายุการใช้งานในฉบับนี้ — ประกาศฉบับนี้จะยังไม่มีผลกับรายการใด (ใช้ฉบับเดิมทั้งหมด)\n"
+                "บันทึกทั้งที่ว่างหรือไม่?")) != QMessageBox.Yes:
+            return
         self.s.set_notice_lives(self.nid, rows)
         self.accept()
 
@@ -185,7 +243,8 @@ class NoticesDialog(QDialog):
                        MODE_TXT.get(n["mode"] or "replace", "") + (f"\n«{n['evidence']}»" if n["evidence"] else ""),
                        n["status"], n["rows"]] for i, n in enumerate(ns, 1)], ids=[n["id"] for n in ns])
         for i, n in enumerate(ns):
-            self.t.item(i, 3).setForeground(QColor("#1E7B3A" if n["active"] else "#B03A2E"))
+            self.t.item(i, 3).setForeground(QColor("#B26A00" if n["active"] and not n["rows"] else
+                                                   "#1E7B3A" if n["active"] else "#B03A2E"))
         w = max(self.t.viewport().width(), self.width() - px(60))
         hh = self.t.horizontalHeader()
         for c, f in ((0, 0.34), (1, 0.11), (2, 0.24), (4, 0.07)):  # ข้อความยาวตัดบรรทัด ไม่ต้องเลื่อนซ้ายขวา
@@ -263,14 +322,15 @@ def attach_new_notice(parent, store) -> bool:
         return False
     mode, ev = LC.detect_mode(LC.notice_text(path))
     found = (T("โปรแกรมอ่านพบข้อความ: «") + ev + "» → " + T(MODE_TXT[mode])) if mode else \
-        T("อ่านข้อความในไฟล์ไม่ได้หรือไม่พบคำว่า «ยกเลิก» / «แก้ไขเพิ่มเติม» — โปรดเลือกเองตามประกาศ")
+        T("อ่านข้อความในไฟล์ไม่ได้หรือไม่พบคำว่า «ยกเลิก» — ตั้งเป็น «ไม่ยกเลิกประกาศเดิม»: รายการที่ตรงกับฉบับใหม่"
+          "ใช้ฉบับใหม่ รายการที่ไม่มีในฉบับใหม่ใช้ประกาศเดิมต่อไปจนกว่าจะยกเลิก (เปลี่ยนได้ในหน้าถัดไป)")
     QMessageBox.information(parent, PRODUCT_TH, T("ตรวจประกาศใหม่ว่ายกเลิกประกาศเดิมหรือไม่") + "\n\n" + found)
     dlg = FormDialog(parent, T("ประกาศกำหนดอายุการใช้งานและค่าเสื่อมราคา"),
                      [("title", "ชื่อประกาศ", "text"), ("date", "ลงวันที่", "date"),
                       ("mode", "ความสัมพันธ์กับประกาศเดิม", "combo", LC.MODES),
                       ("evidence", "ข้อความในประกาศที่อ้างอิง (เช่น «ให้ยกเลิกประกาศ…»)", "text"),
                       ("note", "หมายเหตุ", "text")],
-                     dict(title=Path(path).stem, mode=mode or "replace", evidence=ev, note=""))
+                     dict(title=Path(path).stem, mode=mode or "amend", evidence=ev, note=""))
     if not dlg.exec():
         return False
     v = dlg.values()

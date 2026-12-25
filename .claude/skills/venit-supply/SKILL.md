@@ -82,6 +82,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25 ธ.ค. | «เมื่อแนบประกาศใหม่ ให้ประกาศเดิมยังอยู่ ไม่ลบ ไว้สำหรับตรวจสอบ» → `notice_deletable`: only the last-attached notice can be deleted (mistakes); older and bundled notices are kept and shown as cancelled. |
 | 25 ธ.ค. | «อนุมัติ สร้างตัวติดตั้ง» → 2026.12.25.1 built by CI (artifact only). |
 | 25 ธ.ค. | «ทำตารางรายการพัสดุ 32/70 รายการเป็นเอกสารแนบ» → `items_attachment` (a3) + `bk06_1` (a5), per-item specs tab `ItemSpecTable` (case_info item_specs), long lists referenced from TOR ข้อ 4 and บก.06. |
+| 25 ธ.ค. | «รายการที่ตรงกับรายการเดิมใช้ประกาศชุดใหม่ ที่ไม่มีให้ประกาศเดิมใช้บังคับต่อไปจนกว่าจะยกเลิก» → default amend, `parse_notice_rates` (text PDF/docx/paste), per-notice status counts, fixed `_seed_notice_lives` re-seeding empty new notices on every open. |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -122,7 +123,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/hire_reports.py` | 820 | เอกสารจ้างเหมาบริการบุคคลธรรมดา: บัญชีคำนวณปริมาณงาน, รายงานขอจ้าง, TOR, ราคากลาง บก.06, | baht_text, workload_sheet, position_workload_sheet, position_history_sheet, proposal_text, manpower_report, legal_refs, budget_text, memo, render_memo, hire_approval_memo, tor_report_memo |
 | `venitsupply/venitsupply/i18n.py` | 99 | ไทย / English for the program's screens (official forms stay in Thai). | T, set_lang |
 | `venitsupply/venitsupply/license.py` | 562 | อายุการใช้งานพัสดุเวนิช — กลไกเดียวกับ WANICNSURVEY (core/wanic_license.py ของผู้พัฒนาคนเดียวกัน). | add_months, thai_date, state_file, backup_files, trace_folders, earliest_trace, renewal_code, machine_number, password_for, email_of, valid_email, custom_password |
-| `venitsupply/venitsupply/lifecycle.py` | 690 | อายุการใช้งานครุภัณฑ์ตามประกาศของหน่วยงาน, การแจ้งเตือนหมดอายุ, นำเข้าผลการตรวจสอบพัสดุประจำปี (Excel) | parse_thai_date, add_years, life_state, detect_mode, notice_text, LifecycleMixin(24) |
+| `venitsupply/venitsupply/lifecycle.py` | 761 | อายุการใช้งานครุภัณฑ์ตามประกาศของหน่วยงาน, การแจ้งเตือนหมดอายุ, นำเข้าผลการตรวจสอบพัสดุประจำปี (Excel) | parse_thai_date, add_years, life_state, detect_mode, notice_text, parse_notice_rates, LifecycleMixin(24) |
 | `venitsupply/venitsupply/manpower.py` | 766 | อัตรากำลังตามสายการบังคับบัญชา: กอง › ฝ่าย › งาน › ตำแหน่ง (กรอบ / มีคนครอง / ว่าง), | U, parse_standard, propose_subs, base_title, is_executive, workload_eligible, excluded_reason, need_people, ManpowerMixin(24) |
 | `venitsupply/venitsupply/ordinance_pdf.py` | 477 | อ่านข้อบัญญัติงบประมาณรายจ่าย (PDF จากระบบ e-LAAS) — ใช้ในโปรแกรมและจากบรรทัดคำสั่ง. | fix_thai, words, column, parse, skeleton, parse_details, reflow, attach_details, write_csv, read_ordinance, to_rows |
 | `venitsupply/venitsupply/pages_budget.py` | 1753 | หน้าจองบประมาณ (ข้อบัญญัติ), จัดซื้อจัดจ้าง และสถิติ. | fy_spin, m, MoneyCard(1), BudgetBox(1), BudgetPage(14), LineTable(3), ProcDialog(2), OptDate(1), GuaranteeFields(1), ProcPage(17), BarChart(3), StatsPage(4) |
@@ -130,7 +131,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/pages_docs.py` | 199 | หน้าต่าง «ผู้ลงนามแยกกอง» และ «เอกสารแนบ» (เก็บไฟล์ไว้อ้างอิงทุกฉบับ). | SignersDialog(1), AttachmentsDialog(6) |
 | `venitsupply/venitsupply/pages_hire.py` | 866 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(14), DocSettingsDialog(1), SummaryTab(2) |
 | `venitsupply/venitsupply/pages_manpower.py` | 989 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
-| `venitsupply/venitsupply/pages_notices.py` | 284 | ประกาศกำหนดอายุการใช้งานหลายฉบับ: ฉบับใหม่ยกเลิกฉบับเดิมหรือแก้ไขเพิ่มเติม — ดูและอ้างอิงได้ทั้งเก่าและใหม่. | compare_report, NoticeRatesDialog(2), NoticesDialog(7), attach_new_notice |
+| `venitsupply/venitsupply/pages_notices.py` | 344 | ประกาศกำหนดอายุการใช้งานหลายฉบับ: ฉบับใหม่ยกเลิกฉบับเดิมหรือแก้ไขเพิ่มเติม — ดูและอ้างอิงได้ทั้งเก่าและใหม่. | compare_report, NoticeRatesDialog(2), NoticesDialog(7), attach_new_notice |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
 | `venitsupply/venitsupply/procurement.py` | 814 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(42) |
 | `venitsupply/venitsupply/reports.py` | 716 | รายงานพัสดุ: HTML (สำหรับพิมพ์/ส่งออก PDF) และแถวตาราง (ส่งออกตารางคำนวณ). | money, qty, Report(2), asset_list, asset_card, depreciation_year, material_balance, stock_card, issue_slip, loans_report, inspection_report, disposal_report |
@@ -247,7 +248,7 @@ Bundled ordinance tables (`venitsupply/venitsupply/data/`):
 
 <!-- AUTO:tests -->
 Tests (`venitsupply/tests/`):
-66 tests.
+68 tests.
 
 - `test_budget_proc.py::test_budget_balance_and_transfer`
 - `test_budget_proc.py::test_procurement_flow_controls_money`
@@ -298,6 +299,8 @@ Tests (`venitsupply/tests/`):
 - `test_dec22.py::test_hire_starts_from_position_standard_workload` — ตัวตั้งต้นของจ้างเหมาบุคคล = ปริมาณงานตามมาตรฐานกำหนดตำแหน่ง ในโครงสร้างงานบุคคล (เจ้าของ 25 ธ.ค. 2569).
 - `test_dec22.py::test_life_notices_cancel_or_amend` — ประกาศใหม่ยกเลิกหรือไม่ยกเลิกฉบับเดิม — ใช้ทั้งเก่าและใหม่ อ้างอิงได้ (เจ้าของ 25 ธ.ค. 2569).
 - `test_dec22.py::test_old_notices_kept_for_audit` — เจ้าของ 25 ธ.ค. 2569: เมื่อแนบประกาศใหม่ ให้ประกาศเดิมยังอยู่ ไม่ลบ ไว้สำหรับตรวจสอบ.
+- `test_dec22.py::test_new_notice_overrides_matching_items_only` — เจ้าของ 25 ธ.ค. 2569: รายการที่ตรงกับรายการเดิมใช้ประกาศชุดใหม่ ที่ไม่มีให้ประกาศเดิมใช้บังคับต่อไปจนกว่าจะยกเลิก.
+- `test_dec22.py::test_empty_new_notice_not_filled_on_reopen` — ประกาศใหม่ที่ยังไม่กรอกอัตรา ต้องไม่ถูกเติมด้วยอัตราเดิมเมื่อเปิดไฟล์ใหม่ (ไม่ทับประกาศเดิม).
 - `test_hire.py::test_structure_crud`
 - `test_hire.py::test_budget_assigned_to_divisions`
 - `test_hire.py::test_workload_and_job_value`
@@ -337,6 +340,9 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 - รายการพัสดุหลายรายการ (เช่น 32 / 70 รายการ) มีเอกสารแนบท้าย «รายการพัสดุและคุณลักษณะเฉพาะ» และแบบ บก.06.1
   รายละเอียดการคำนวณราคากลางรายรายการ · กรอกคุณลักษณะของแต่ละรายการในแท็บ «รายการแนบท้าย»
   · TOR/Spec ข้อ 4 และแบบ บก.06 อ้างเอกสารแนบท้ายให้เอง
+- ประกาศอายุการใช้งานฉบับใหม่: รายการที่ตรงกับฉบับเดิมใช้ฉบับใหม่ รายการที่ไม่มีในฉบับใหม่ใช้ฉบับเดิมต่อไปจนกว่าจะยกเลิก
+  (ค่าเริ่มต้นเมื่อประกาศไม่ได้เขียนว่ายกเลิก) · อ่านอายุจากไฟล์ประกาศ (PDF ที่มีตัวอักษร/Word) หรือวางตารางจาก Excel ได้
+  · สถานะบอกว่าแต่ละฉบับใช้บังคับกี่ประเภท · แก้ปัญหาฉบับใหม่ที่ยังไม่กรอกอัตราถูกเติมด้วยอัตราเดิมเมื่อเปิดไฟล์ใหม่
 
 ## 2026.12.25.1
 

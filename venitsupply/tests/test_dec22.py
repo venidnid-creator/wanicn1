@@ -212,7 +212,7 @@ def test_life_notices_cancel_or_amend(store):
     note = {c["code"]: c for c in store.categories("asset")}[a]["notice_note"]
     assert "ฉบับที่ 2" in note and "แก้ไขจาก 5 ปี" in note and "ฉบับที่ 1" in note
     st = {n["id"]: n for n in store.notices_status()}
-    assert st[n1]["active"] and "แก้ไขเพิ่มเติมโดย" in st[n1]["status"]
+    assert st[n1]["active"] and "ใช้บังคับ 1 ประเภท" in st[n1]["status"] and "ใช้ฉบับที่ 2 แทน" in st[n1]["status"]
     n3 = store.attach_notice("ประกาศ ค (ยกเลิก)", "2026-05-01", b"%PDF-3", "c.pdf", mode="replace")
     store.set_notice_lives(n3, [(a, "A", 4)])
     st = {n["id"]: n for n in store.notices_status()}
@@ -243,3 +243,43 @@ def test_old_notices_kept_for_audit(store):
     assert store.notice_deletable(n2)[0]                  # ฉบับที่แนบล่าสุด (แนบผิด) ลบได้
     store.delete_notice(n2)
     assert n1 in {n["id"] for n in store.notices()}
+
+
+
+def test_new_notice_overrides_matching_items_only(store):
+    """เจ้าของ 25 ธ.ค. 2569: รายการที่ตรงกับรายการเดิมใช้ประกาศชุดใหม่ ที่ไม่มีให้ประกาศเดิมใช้บังคับต่อไปจนกว่าจะยกเลิก."""
+    from venitsupply import lifecycle as LC
+    store.run("DELETE FROM life_notices")
+    cats = {c["code"]: c["name"] for c in store.categories("asset")}
+    codes = sorted(cats)[:4]
+    n1 = store.attach_notice("ฉบับเดิม", "2022-10-03", b"%PDF", "a.pdf", mode="replace")
+    store.set_notice_lives(n1, [(c, cats[c], 5) for c in codes])
+    n2 = store.attach_notice("ฉบับใหม่", "2026-12-25", b"%PDF", "b.pdf", mode="amend")
+    st = {n["id"]: n for n in store.notices_status()}
+    assert "ยังไม่มีอัตรา" in st[n2]["status"] and st[n1]["used"] == 4          # ยังไม่กรอก → ฉบับเดิมทั้งหมด
+    # อ่านอัตราจากตาราง: รหัส/ชื่อ + อายุ (เลขไทยก็ได้)
+    text = f"{codes[0]}\t{cats[codes[0]]}\t๘\n{cats[codes[1]]}   10 ปี\nอื่น ๆ 3"
+    rates = LC.parse_notice_rates(text, cats)
+    assert rates == {codes[0]: 8.0, codes[1]: 10.0}
+    store.set_notice_lives(n2, [(c, cats[c], v) for c, v in rates.items()])
+    eff = store.effective_lives()
+    assert eff[codes[0]]["life"] == 8 and eff[codes[0]]["notice"]["id"] == n2
+    assert eff[codes[2]]["life"] == 5 and eff[codes[2]]["notice"]["id"] == n1    # ไม่มีในฉบับใหม่ → ฉบับเดิม
+    st = {n["id"]: n for n in store.notices_status()}
+    assert st[n1]["active"] and st[n2]["active"]
+    assert "ใช้บังคับ 2 ประเภท" in st[n1]["status"] and "2 ประเภทใช้ฉบับที่ 2 แทน" in st[n1]["status"]
+    assert st[n2]["status"].startswith("ใช้บังคับ 2 ประเภท")
+
+
+def test_empty_new_notice_not_filled_on_reopen(tmp_path):
+    """ประกาศใหม่ที่ยังไม่กรอกอัตรา ต้องไม่ถูกเติมด้วยอัตราเดิมเมื่อเปิดไฟล์ใหม่ (ไม่ทับประกาศเดิม)."""
+    from venitsupply.db import Store
+    p = str(tmp_path / "r.vsdb")
+    s = Store(p)
+    s.ensure_lifecycle()
+    n2 = s.attach_notice("ฉบับใหม่", "2026-12-25", b"%PDF", "b.pdf", mode="amend")
+    s.con.close()
+    s = Store(p)
+    assert not s.notice_lives(n2)
+    st = {n["id"]: n for n in s.notices_status()}
+    assert "ยังไม่มีอัตรา" in st[n2]["status"]

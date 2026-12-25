@@ -205,16 +205,60 @@ def detect_mode(text: str) -> tuple[str | None, str]:
     return None, ""
 
 
-def notice_text(path) -> str:
-    """ข้อความในไฟล์ประกาศ (PDF ที่มีตัวอักษร) — PDF สแกน/รูปภาพ ได้ข้อความว่าง."""
+def notice_text(path, maxpages=4) -> str:
+    """ข้อความในไฟล์ประกาศ (PDF ที่มีตัวอักษร หรือ Word .docx) — PDF สแกน/รูปภาพ ได้ข้อความว่าง."""
+    p = str(path).lower()
     try:
-        if str(path).lower().endswith(".pdf"):
+        if p.endswith(".pdf"):
             from pdfminer.high_level import extract_text
             from .ordinance_pdf import fix_thai
-            return fix_thai(extract_text(str(path), maxpages=4) or "")
+            return fix_thai(extract_text(str(path), maxpages=maxpages) or "")
+        if p.endswith(".docx"):
+            import zipfile
+            with zipfile.ZipFile(str(path)) as z:
+                xml = z.read("word/document.xml").decode("utf-8", "ignore")
+            xml = re.sub(r"</w:p>|</w:tc>", "\n", xml)
+            return re.sub(r"<[^>]+>", "", xml)
     except Exception:  # noqa: BLE001
         pass
     return ""
+
+
+THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+
+
+def parse_notice_rates(text: str, cats: dict) -> dict:
+    """อ่านอายุการใช้งาน (ปี) ของแต่ละประเภทจากข้อความประกาศ/ตารางที่วาง — {code: ปี}.
+    รองรับบรรทัดแบบ «รหัส<tab>ชื่อ<tab>ปี», «ชื่อประเภท … 5 ปี», «ชื่อ 5 20» (อายุ อัตราค่าเสื่อม %);
+    cats = {code: ชื่อประเภท}. ชื่อที่ยาวกว่าจับคู่ก่อน (เช่น «ครุภัณฑ์ยานพาหนะและขนส่ง» ก่อน «ยานพาหนะ»)."""
+    out = {}
+    names = sorted(((re.sub(r"\s+", "", n), c) for c, n in cats.items() if n), key=lambda x: -len(x[0]))
+    for raw in (text or "").translate(THAI_DIGITS).splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        cells = [x.strip() for x in re.split(r"\t|\s{2,}|\|", line) if x.strip()]
+        code = None
+        if cells and cells[0] in cats:
+            code = cells[0]
+        else:
+            flat = re.sub(r"\s+", "", line)
+            code = next((c for n, c in names if n in flat), None)
+        if code is None:
+            continue
+        rest = line
+        m = re.search(r"(\d+(?:\.\d+)?)\s*ปี", rest)
+        if not m:
+            nums = [x for x in re.findall(r"\d+(?:\.\d+)?", re.sub(re.escape(code), " ", rest, count=1)) if x]
+            # «อายุ อัตรา%» → ตัวแรกหลังชื่อที่อยู่ในช่วงอายุที่เป็นไปได้
+            vals = [float(x) for x in nums if 0 < float(x) <= 100]
+            pair = next(((a, b) for a, b in zip(vals, vals[1:]) if abs(a * b - 100) < 1.5), None)
+            life = pair[0] if pair else (vals[-1] if vals and vals[-1] <= 60 else None)
+        else:
+            life = float(m.group(1))
+        if life and 0 < life <= 100:
+            out.setdefault(code, life)
+    return out
 
 
 class LifecycleMixin:
@@ -237,19 +281,23 @@ class LifecycleMixin:
 
     def _seed_notice_lives(self):
         """ไฟล์เดิม: ประกาศที่ยังไม่มีตารางอัตรา — ฉบับ อบต.ไม้ขาว 2565 ใช้ตารางในชุดโปรแกรม; ฉบับล่าสุดอื่นใช้ตารางที่ใช้อยู่."""
+        # ทำครั้งเดียวต่อไฟล์ (เดิมทำทุกครั้งที่เปิด → ประกาศใหม่ที่ยังไม่กรอกอัตราถูกเติมด้วยอัตราเดิมทั้งหมด)
+        if self.setting("notice_lives_seeded") == "1":
+            return
         rows = self.q("SELECT id, notice_date FROM life_notices ORDER BY notice_date DESC, id DESC")
         for i, n in enumerate(rows):
             if self.one("SELECT 1 FROM notice_lives WHERE notice_id=?", (n["id"],)):
                 continue
             if n["notice_date"] == NOTICE_DATE:
                 data = [(code, name, life) for code, name, life, _ in MAIKHAO_2565]
-            elif i == 0:
+            elif i == 0 and len(rows) == 1:          # ไฟล์รุ่นเก่าที่มีประกาศฉบับเดียว
                 data = [(c["code"], c["name"], c["life_years"]) for c in self.categories("asset")]
             else:
                 continue
             self.con.executemany("INSERT INTO notice_lives(notice_id,code,name,life_years) VALUES(?,?,?,?)",
                                  [(n["id"], *d) for d in data])
         self.con.commit()
+        self.set_setting("notice_lives_seeded", "1")
 
     # ------------------------------------------------------------ หลายฉบับ: ยกเลิก / แก้ไขเพิ่มเติม
     def notice_lives(self, nid):
@@ -273,10 +321,33 @@ class LifecycleMixin:
             if rep_:
                 n["status"], n["active"] = f"ถูกยกเลิกโดย {rep_['title']} ลว. {TD.thai(rep_['notice_date'], False)}", False
             else:
-                am = [x for x in later]
                 n["active"] = True
-                n["status"] = "ใช้บังคับ" + (" (บางรายการแก้ไขเพิ่มเติมโดย " + ", ".join(
-                    f"{x['title']} ลว. {TD.thai(x['notice_date'], False)}" for x in am) + ")" if am else "")
+        # เจ้าของ 25 ธ.ค. 2569: รายการที่ตรงกับฉบับใหม่ใช้ฉบับใหม่ ที่ไม่มีในฉบับใหม่ใช้ฉบับเดิมต่อไปจนกว่าจะยกเลิก
+        num = {n["id"]: i for i, n in enumerate(ns, 1)}
+        cur, codes = {}, {}
+        for n in ns:
+            if n["active"]:
+                codes[n["id"]] = {r["code"] for r in self.notice_lives(n["id"])}
+                for c in codes[n["id"]]:
+                    cur[c] = n["id"]
+        for n in ns:
+            if not n["active"]:
+                continue
+            mine = codes[n["id"]]
+            used = sum(1 for c in mine if cur.get(c) == n["id"])
+            n["used"] = used
+            if not mine:
+                n["status"] = "ยังไม่มีอัตรา — ยังไม่มีผล (กด «ดู/แก้อัตราในฉบับนี้…» เพื่อกรอก/อ่านจากไฟล์)"
+                continue
+            by = {}
+            for c in mine:
+                if cur.get(c) != n["id"]:
+                    by.setdefault(cur[c], 0)
+                    by[cur[c]] += 1
+            t = f"ใช้บังคับ {used} ประเภท"
+            if by:
+                t += " · " + " · ".join(f"{k} ประเภทใช้ฉบับที่ {num[nid]} แทน" for nid, k in sorted(by.items(), key=lambda x: num[x[0]]))
+            n["status"] = t
         return ns
 
     def effective_lives(self) -> dict:
