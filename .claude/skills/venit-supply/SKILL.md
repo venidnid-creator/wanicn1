@@ -30,7 +30,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
    contract-control video only to learn the workflow — never copy their code, UI, names or files.
 8. **Privacy**: no credentials, e-mail or private data in code, commits or outside requests.
 9. Sidebar subtitle is «โปรแกรมบริหารพัสดุภาคเวนิช FC» (owner's wording, 13 พ.ย. 2569).
-10. Every report says it is a tool: check against ระเบียบกระทรวงการคลังฯ พ.ศ. 2560 and the agency's ordinance.
+10. Every report says it is a tool: check against ระเบียบกระทรวงการคลังฯ พ.ศ. 2560 and the agency's ordinance. **Exception (owner 25 ธ.ค. 2569): official documents** (บันทึกข้อความ, forms with `head_html`, every case-file step) print **no** «พิมพ์เมื่อ … พัสดุเวนิช …» footer; internal registers/reports keep it.
 11. **Fold every correction into the program before each exe** (owner, 24 ธ.ค. 2569: «ต่อไปนี้ทุกครั้งที่มีการแก้ไขข้อมูล
     ให้คุณนำสิ่งที่แก้ไขเข้ามาปรับปรุงในโปรแกรมก่อนทำ exe ทุกครั้ง»). Before any installer push, go through
     HANDOFF and the conversation for every correction the owner sent (edited documents, corrected wording, data,
@@ -87,6 +87,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25 ธ.ค. | «จ้างงานในกองไหนให้ไปขึ้นกองนั้น» + «ดึงข้อมูลการจ้างกับงบประมาณแต่ละปีตามหมวด» + «ปุ่มเพิ่มหัวข้อทีละข้อ (>10 ข้อ)» → jobs/contracts per กอง include sub-units, show_kong after make_job, `tor_texts`/`hire_period`, TOR tab budget-item picker + pull button, `ExtraSections` (tor_extra → TOR ข้อ 11+). |
 | 25 ธ.ค. | «ข้อ 3 คุณสมบัติตามมาตรา 64 เพิ่มบรรทัดได้» + «ข้อ 10 อ้าง ว 727» → `QUAL_64`/`qual_lines`, «+ เพิ่มบรรทัด (3.x)» button, `W727`. |
 | 25 ธ.ค. | «เอกสารจัดหน้าตามระเบียบงานสารบรรณ» → memo: A4 margins 3/2/1.5/2 cm, garuda setting, 29/20/16 pt, 2.5 cm indent, page numbers from page 2; to_pdf paints page by page at real size. |
+| 25 ธ.ค. | (ภาพท้ายบันทึก) «วงกลมเอาออกไม่ต้องใส่» → no program footer on official documents (`head_html` set or `no_footer`; casefile `build_step` sets it). |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -117,7 +118,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/app.py` | 1609 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), GuaranteeLabel(2), AssetPage(12), MaterialPage(12), LoanPage(7), InspectPage(4), ReportPage(6) |
 | `venitsupply/venitsupply/attachments.py` | 124 | เอกสารแนบ — เก็บไว้อ้างอิงทุกฉบับ. | AttachmentMixin(7) |
 | `venitsupply/venitsupply/budget.py` | 426 | งบประมาณรายจ่ายตามข้อบัญญัติ (องค์กรปกครองส่วนท้องถิ่น). | BudgetMixin(19), read_table |
-| `venitsupply/venitsupply/casefile.py` | 926 | แฟ้มเอกสารการจัดหา (ชุดเอกสารเรียงตามขั้นตอน) — ใช้ทั้งจัดซื้อจัดจ้างทั่วไปและจ้างเหมาบริการบุคคลธรรมดา. | legal_for, min_capital, CaseMixin(6), ProcCase(20), proc_approval_memo, proc_tor_report_memo, tor_sections, proc_tor, proc_price_report_memo, proc_bk06, survey_report, HireCase(2) |
+| `venitsupply/venitsupply/casefile.py` | 928 | แฟ้มเอกสารการจัดหา (ชุดเอกสารเรียงตามขั้นตอน) — ใช้ทั้งจัดซื้อจัดจ้างทั่วไปและจ้างเหมาบริการบุคคลธรรมดา. | legal_for, min_capital, CaseMixin(6), ProcCase(20), proc_approval_memo, proc_tor_report_memo, tor_sections, proc_tor, proc_price_report_memo, proc_bk06, survey_report, HireCase(2) |
 | `venitsupply/venitsupply/casefile_extra.py` | 681 | เอกสารเพิ่มเติมของแฟ้มการจัดหา — จากชุดตัวอย่างงานจริงของเจ้าของ (25 ธ.ค. 2569): | is_repair, is_vehicle, members, extra_defaults, tor_committee, tor_members, committee_name, tor_order, tor_meeting_invite, tor_minutes, committee_signers_html, sign_as_committee |
 | `venitsupply/venitsupply/db.py` | 558 | ฐานข้อมูลพัสดุ (SQLite ไฟล์เดียว .vsdb). | Store(42) |
 | `venitsupply/venitsupply/demo.py` | 185 | ข้อมูลตัวอย่างสำหรับทดลองใช้ (สมมติทั้งหมด). | fill, budget, hire_demo |
@@ -138,7 +139,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/pages_notices.py` | 344 | ประกาศกำหนดอายุการใช้งานหลายฉบับ: ฉบับใหม่ยกเลิกฉบับเดิมหรือแก้ไขเพิ่มเติม — ดูและอ้างอิงได้ทั้งเก่าและใหม่. | compare_report, NoticeRatesDialog(2), NoticesDialog(7), attach_new_notice |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
 | `venitsupply/venitsupply/procurement.py` | 814 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(42) |
-| `venitsupply/venitsupply/reports.py` | 744 | รายงานพัสดุ: HTML (สำหรับพิมพ์/ส่งออก PDF) และแถวตาราง (ส่งออกตารางคำนวณ). | money, qty, Report(2), asset_list, asset_card, depreciation_year, material_balance, stock_card, issue_slip, loans_report, inspection_report, disposal_report |
+| `venitsupply/venitsupply/reports.py` | 747 | รายงานพัสดุ: HTML (สำหรับพิมพ์/ส่งออก PDF) และแถวตาราง (ส่งออกตารางคำนวณ). | money, qty, Report(2), asset_list, asset_card, depreciation_year, material_balance, stock_card, issue_slip, loans_report, inspection_report, disposal_report |
 | `venitsupply/venitsupply/thaidate.py` | 44 | Thai dates and the government fiscal year (1 ต.ค. – 30 ก.ย.). | parse, fiscal_year, fiscal_range, thai, today |
 | `venitsupply/venitsupply/widgets.py` | 723 | Shared widgets: Buddhist-era date edit, form dialog, tables, style. | thai_digit_font, ui_zoom, ui_metrics, make_style, pt, px, scrolled, fit_to_screen, parse_be, fmt_be, ThaiDateEdit(4), FormDialog(3) |
 | `venitsupply/venitsupply/xlsx.py` | 78 | Minimal .xlsx writer (no outside library): sheets of text/number rows. | write |
@@ -252,7 +253,7 @@ Bundled ordinance tables (`venitsupply/venitsupply/data/`):
 
 <!-- AUTO:tests -->
 Tests (`venitsupply/tests/`):
-74 tests.
+75 tests.
 
 - `test_budget_proc.py::test_budget_balance_and_transfer`
 - `test_budget_proc.py::test_procurement_flow_controls_money`
@@ -328,6 +329,7 @@ Tests (`venitsupply/tests/`):
 - `test_hire.py::test_tor_qualifications_section_64_and_add_line` — เจ้าของ 25 ธ.ค. 2569: ข้อ 3 ใช้คุณสมบัติตามมาตรา 64 และเพิ่มบรรทัดได้.
 - `test_hire.py::test_tor_item10_cites_v727`
 - `test_hire.py::test_memo_layout_follows_saraban` — เจ้าของ 25 ธ.ค. 2569: บันทึกข้อความจัดหน้าตามระเบียบงานสารบรรณ.
+- `test_hire.py::test_official_documents_have_no_program_footer` — เจ้าของ 25 ธ.ค. 2569: บันทึกข้อความ/เอกสารราชการไม่ต้องมีบรรทัด «พิมพ์เมื่อ … พัสดุเวนิช …» ท้ายเอกสาร.
 <!-- /AUTO:tests -->
 
 ## 6. Roadmap (confirm with the owner before starting)
@@ -365,6 +367,7 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 - บันทึกข้อความจัดหน้าตามระเบียบงานสารบรรณ: ขอบซ้าย 3 ซม. ขวา 2 ซม. · ตราครุฑ 1.5 ซม. มุมบนซ้าย (เลือกไฟล์ภาพที่
   «ตั้งค่าเอกสาร») · «บันทึกข้อความ» 29 พอยต์ · ส่วนราชการ ที่ วันที่ เรื่อง 20 พอยต์ · เนื้อความ 16 พอยต์ ย่อหน้า 2.5 ซม.
   · ลงชื่อค่อนขวา · เลขหน้า «- 2 -» ตั้งแต่หน้าที่ 2 · ขนาดตัวอักษรใน PDF ตรงตามจริง
+- เอกสารราชการ (บันทึกข้อความ แบบฟอร์ม เอกสารในแฟ้ม) ไม่มีบรรทัด «พิมพ์เมื่อ … พัสดุเวนิช …» ท้ายเอกสารแล้ว
 
 ## 2026.12.25.1
 

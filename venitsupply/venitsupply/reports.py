@@ -83,10 +83,13 @@ class Report:
             h.append(self.after)
         if self.signers:
             h.append(self._signatures(st))
-        h.append(f"<p style='font-size:10pt; color:#55657A'>พิมพ์เมื่อ {TD.thai(TD.today())} · "
-                 f"{PRODUCT_TH} ({PRODUCT_EN}) · ผู้พัฒนา {DEVELOPER} {QUALIFICATION} · "
-                 "ตรวจสอบความถูกต้องกับระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและ"
-                 "การบริหารพัสดุภาครัฐ พ.ศ. 2560 ก่อนใช้งานจริง</p>")
+        # เอกสารราชการ (บันทึกข้อความ แบบฟอร์ม เอกสารในแฟ้ม) ไม่พิมพ์บรรทัดโปรแกรมท้ายเอกสาร — เจ้าของ 25 ธ.ค. 2569
+        official = getattr(self, "head_html", None) is not None or getattr(self, "no_footer", False)
+        if not official:
+            h.append(f"<p style='font-size:10pt; color:#55657A'>พิมพ์เมื่อ {TD.thai(TD.today())} · "
+                     f"{PRODUCT_TH} ({PRODUCT_EN}) · ผู้พัฒนา {DEVELOPER} {QUALIFICATION} · "
+                     "ตรวจสอบความถูกต้องกับระเบียบกระทรวงการคลังว่าด้วยการจัดซื้อจัดจ้างและ"
+                     "การบริหารพัสดุภาครัฐ พ.ศ. 2560 ก่อนใช้งานจริง</p>")
         h.append("</body></html>")
         return "".join(h)
 

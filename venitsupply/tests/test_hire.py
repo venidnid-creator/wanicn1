@@ -625,3 +625,15 @@ def test_memo_layout_follows_saraban(tmp_path):
                                     text=True).stdout
                 assert "2" in p2.splitlines()[0] or "- 2 -" in p2
     assert app is not None
+
+
+def test_official_documents_have_no_program_footer(tmp_path):
+    """เจ้าของ 25 ธ.ค. 2569: บันทึกข้อความ/เอกสารราชการไม่ต้องมีบรรทัด «พิมพ์เมื่อ … พัสดุเวนิช …» ท้ายเอกสาร."""
+    from venitsupply import demo, hire_reports as HR, reports as R
+    s = Store(str(tmp_path / "f.vsdb"))
+    demo.fill(s)
+    cid = s.q("SELECT id FROM hire_contracts")[0]["id"]
+    assert "พิมพ์เมื่อ" not in HR.hire_approval_memo(s, cid).html()
+    j = s.jobs()[0]
+    assert "พิมพ์เมื่อ" not in HR.tor(s, j["id"]).html()
+    assert "พิมพ์เมื่อ" in R.asset_list(s).html()                    # ทะเบียน/รายงานภายในยังมี

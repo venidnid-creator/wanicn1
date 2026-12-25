@@ -870,6 +870,7 @@ def _norm(v):
 def build_step(store, kind, ref_id, st):
     """เอกสารของขั้นนี้ พร้อมส่วนที่ผู้ใช้แก้ไขในหน้าต่าง «แก้ไขข้อความบันทึก»."""
     rep = st["build"]()
+    rep.no_footer = True                     # เอกสารในแฟ้ม = เอกสารราชการ ไม่มีบรรทัดโปรแกรมท้ายเอกสาร
     parts = getattr(rep, "memo_parts", None)
     ov = memo_override(store, kind, ref_id, st["key"]) if parts else {}
     if ov:
@@ -879,6 +880,7 @@ def build_step(store, kind, ref_id, st):
         new = render_memo(store, merged)
         new.division_id = getattr(rep, "division_id", None)
         new.landscape = rep.landscape
+        new.no_footer = True
         new.default_parts = parts
         return new
     if parts:
