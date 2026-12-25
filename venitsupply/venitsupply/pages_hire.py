@@ -18,7 +18,7 @@ from . import thaidate as TD
 from .i18n import T
 from .pages_budget import RED, GREEN, _buttons, _page, fy_spin, m
 from .pages_manpower import AnalysisTab, OrgTab, PickDutiesDialog, StandardsTab
-from .widgets import (MUTED, FormDialog, error, fill, fit_columns, fit_to_screen, number_rows, need_selection, px, selected_id, table)
+from .widgets import (MUTED, FormDialog, error, fill, fit_columns, fit_to_screen, number_rows, need_selection, px, search_box, searchable, selected_id, table)
 
 
 def _do(parent, fn, *a, **k):
@@ -55,7 +55,10 @@ class HirePage(QWidget):
         self.div = QComboBox()
         self.div.setMinimumWidth(px(300))
         top.addWidget(self.div)
-        top.addStretch(1)
+        searchable(self.div)
+        self.search = search_box("ค้นหาในแท็บนี้ (ชื่องาน / ตำแหน่ง / ผู้รับจ้าง / เลขที่)…",
+                                 getter=lambda: self.tabs.currentWidget().findChildren(QTableWidget))
+        top.addWidget(self.search, 1)
         lay.addLayout(top)
         self.tabs = QTabWidget()
         self.org, self.jobs, self.cons, self.summ = OrgTab(self), JobTab(self), ContractTab(self), SummaryTab(self)
@@ -96,6 +99,7 @@ class HirePage(QWidget):
 
     def _tab_refresh(self, *_):
         self.tabs.currentWidget().refresh()
+        self.search.apply()
 
     def changed(self):
         self.win.refresh()

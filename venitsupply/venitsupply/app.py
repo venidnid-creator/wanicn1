@@ -26,7 +26,7 @@ from . import reports as R
 from . import thaidate as TD
 from .i18n import T
 from .widgets import (MUTED, NAVY, ORANGE, ZOOMS, FormDialog, fit_to_screen, make_style, pt, px, scrolled, error, fill, need_selection,
-                      selected_id, table)
+                      search_box, searchable, selected_id, table)
 
 FREE_USE = "โปรแกรมใช้ได้ฟรี ไม่มีค่าลิขสิทธิ์"
 SUPPORT = "สนใจสนับสนุนผู้พัฒนา สามารถทำได้ที่"
@@ -743,6 +743,8 @@ class LoanPage(QWidget):
         bl.addLayout(h)
         self.t = table(["เลขรหัสครุภัณฑ์", "รายการ ", "ผู้ยืม", "หน่วยงาน", "วัตถุประสงค์", "วันที่ยืม",
                         "กำหนดคืน", "วันที่คืน", "สภาพเมื่อคืน"], stretch=1)
+        self.lsearch = search_box("ค้นหาบันทึกการยืม (ผู้ยืม / ครุภัณฑ์ / หน่วยงาน)…", [self.t])
+        h.addWidget(self.lsearch, 1)
         bl.addWidget(self.t, 1)
         vs.addWidget(box)
         vs.setSizes([px(560), px(330)])
@@ -843,6 +845,7 @@ class LoanPage(QWidget):
             ("purpose", "วัตถุประสงค์", "text"), ("date_out", "วันที่ยืม", "date"),
             ("due", "กำหนดคืน", "date"), ("note", "หมายเหตุ", "text")],
             dict(asset=aid, department=k if k not in (None, "*") else ""))
+        searchable(dlg.w["asset"][1])
         if dlg.exec():
             v = dlg.values()
             try:
@@ -895,6 +898,7 @@ class InspectPage(QWidget):
         lay.addLayout(top)
         self.t = table(["เลขรหัสครุภัณฑ์", "รายการ ", "สถานที่ตั้ง", "ผู้รับผิดชอบ", "สถานะ", "ผลการตรวจ",
                         "หมายเหตุ"], stretch=1)
+        lay.addWidget(search_box("ค้นหา (เลขรหัส / ชื่อ / สถานที่ / ผู้รับผิดชอบ / ผลการตรวจ)…", [self.t]))
         from PySide6.QtWidgets import QAbstractItemView
         self.t.setSelectionMode(QAbstractItemView.ExtendedSelection)
         lay.addWidget(self.t, 1)

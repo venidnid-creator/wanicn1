@@ -408,6 +408,8 @@ class FormDialog(QDialog):
                     w.addItem(T(it[1]), it[0])
                 else:
                     w.addItem(T(it), it)
+            if w.count() > 12:                   # รายการเยอะ: พิมพ์ค้นหาได้ (เจ้าของ 25 ธ.ค. 2569)
+                searchable(w)
             if v is not None:
                 i = w.findData(v)
                 if i >= 0:
@@ -492,6 +494,56 @@ def number_rows(t: QTableWidget):
     vh.setSectionsClickable(False)
     t.setCornerButtonEnabled(False)
     t._corner = _CornerLabel(t)
+
+
+def searchable(combo):
+    """ให้กล่องเลือกพิมพ์ค้นหาได้ (คำใดก็ได้ในรายการ) — ข้อมูลเยอะ."""
+    from PySide6.QtWidgets import QCompleter
+    free = combo.isEditable()
+    combo.setEditable(True)
+    combo.setInsertPolicy(QComboBox.NoInsert)
+    c = combo.completer() or QCompleter(combo.model(), combo)
+    c.setFilterMode(Qt.MatchContains)
+    c.setCaseSensitivity(Qt.CaseInsensitive)
+    c.setCompletionMode(QCompleter.PopupCompletion)
+    combo.setCompleter(c)
+    combo.lineEdit().setPlaceholderText(T("พิมพ์เพื่อค้นหา…"))
+    if not free:                                 # เลือกได้เฉพาะในรายการ: พิมพ์ไม่ตรง → กลับไปรายการเดิม
+        def done():
+            i = combo.findText(combo.currentText())
+            if i >= 0:
+                combo.setCurrentIndex(i)
+            else:
+                combo.setEditText(combo.itemText(combo.currentIndex()))
+        combo.lineEdit().editingFinished.connect(done)
+    return combo
+
+
+def filter_tables(tables, text):
+    """ซ่อนแถวที่ไม่มีคำค้น (ทุกคำ) ในตาราง."""
+    words = [w for w in (text or "").lower().split() if w]
+    for t in tables:
+        for r in range(t.rowCount()):
+            if not words:
+                t.setRowHidden(r, False)
+                continue
+            line = " ".join((t.item(r, c).text() if t.item(r, c) else "") for c in range(t.columnCount())).lower()
+            t.setRowHidden(r, not all(w in line for w in words))
+
+
+def search_box(placeholder="ค้นหา…", tables=None, getter=None):
+    """ช่องค้นหาที่กรองตารางทันที; ตารางถูกเติมใหม่ก็กรองต่อให้."""
+    from PySide6.QtCore import QTimer
+    e = QLineEdit()
+    e.setPlaceholderText(T(placeholder))
+    e.setClearButtonEnabled(True)
+    get = getter or (lambda: tables or [])
+    e.apply = lambda *_: filter_tables(get(), e.text())
+    e.textChanged.connect(e.apply)
+    for t in tables or []:
+        t.model().rowsInserted.connect(lambda *_: QTimer.singleShot(0, e.apply))
+        t.model().modelReset.connect(lambda *_: QTimer.singleShot(0, e.apply))
+    return e
 
 
 def table(headers, stretch=1, numbered=None) -> QTableWidget:
