@@ -194,7 +194,7 @@ def position_history_sheet(store, pid) -> Report:
 def proposal_text(a) -> str:
     """ข้อเสนอจากผลวิเคราะห์ของตำแหน่ง."""
     if a.get("excluded"):
-        return "สายบริหาร/อำนวยการ — ไม่วิเคราะห์"
+        return f"{a.get('excluded_reason') or 'สายบริหาร/อำนวยการ'} — ไม่ใช้ปริมาณงาน"
     if a.get("need") is None:
         return "ยังไม่ได้กรอกปริมาณงาน"
     s = a["short"]

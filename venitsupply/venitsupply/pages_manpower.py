@@ -321,8 +321,10 @@ class OrgTab(QWidget):
         pid = self.pid()
         if not pid:
             return need_selection(self)
-        if M.is_executive(self.p.store.position(pid)):
-            return QMessageBox.information(self, PRODUCT_TH, T("ตำแหน่งสายบริหาร/สายอำนวยการ ไม่ใช้วิเคราะห์ภาระงาน"))
+        pos = self.p.store.position(pid)
+        if not M.workload_eligible(pos):
+            return QMessageBox.information(self, PRODUCT_TH, T(
+                f"ตำแหน่งนี้เป็น{M.excluded_reason(pos)} — ปริมาณงานใช้เฉพาะตำแหน่งสายวิชาการและสายทั่วไป"))
         if WorkloadDialog(self, self.p.store, pid).exec():
             self.refresh()
 

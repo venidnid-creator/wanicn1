@@ -323,7 +323,17 @@ def test_merge_structure_and_bundled_standards():
     assert not s.q("SELECT 1 FROM duties WHERE title LIKE 'นักบริหารงาน%'")       # ไม่ใช้สายบริหาร/อำนวยการ
     head = next(p for p in s.positions(own) if p["is_head"])
     a = s.position_analysis(head["id"])
-    assert a["excluded"] and s.unit_analysis(own)["positions"] == 17     # 20 แถวตำแหน่ง + 1 ของเดิม − ผอ./หัวหน้าฝ่าย 4
+    # เจ้าของ 25 ธ.ค. 2569: ปริมาณงานจ้างเหมาเฉพาะสายวิชาการ/ทั่วไป (ไม่รวมบริหาร อำนวยการ ครู พนักงานจ้าง)
+    assert a["excluded"] and s.unit_analysis(own)["positions"] == 9
+    from venitsupply import manpower as M
+    allpos = [p for d in s.descendants(own) for p in s.positions(d)]
+    for p in allpos:
+        assert M.workload_eligible(p) == ((p["kind"] in M.WORKLOAD_KINDS or not p["kind"]) and not M.is_executive(p))
+    emp = [p for p in allpos if p["kind"] in (M.STAFF["ภ"], M.STAFF["จ"], M.STAFF["ค"])]
+    assert emp and all(s.position_analysis(p["id"])["excluded"] for p in emp)
+    import pytest
+    with pytest.raises(ValueError):
+        s.job_from_position(emp[0]["id"])
     rows = s.duty_rows("นักวิชาการพัสดุ")
     assert rows[0]["no"] == "1.1" and any(r["level"] == 1 and r["no"].count(".") == 2 for r in rows)
     units = {d["name"]: d["id"] for d in s.divisions(all_levels=True)}

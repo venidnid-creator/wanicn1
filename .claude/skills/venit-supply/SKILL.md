@@ -75,6 +75,7 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25 ธ.ค. | «มีช่องค้นหา ด้วย เพราะข้อมูลเยอะ» → `widgets.searchable` (auto in FormDialog combos > 12 items), `search_box`/`filter_tables`; on loans, annual inspection, hire tabs. |
 | 25 ธ.ค. | «ตรวจรับแล้ว ให้วัสดุและครุภัณฑ์ไปแสดงในเมนูอื่น … แจ้งวันตรวจรับ มีหลักประกันหรือไม่ … ระยะเวลาความชำรุดบกพร่อง» → warranty/bond columns, `guarantee()` (ข้อ 166–169), proc_id on assets/moves, `GuaranteeFields` at inspection, `GuaranteeLabel` on asset/material/loan pages, inspection column, home alerts, `R.guarantee_register`. |
 | 25 ธ.ค. | 6 sets of real case documents «ปรับปรุงกับชุดเดิม หรือ สร้างใหม่» → `casefile_extra.py`: repair pre-steps r1–r4 (check memo, garage letter, estimate, approval-in-principle + service-centre/garage table), committee c1–c3 (order, invitation, minutes) + all-member signatures, negotiation n1, inspection committee i1–i3 (ข้อ 175) + i4 result memo; vehicle/continuing/rent legal refs; new CaseInfo tabs. |
+| 25 ธ.ค. | «การจ้างเหมาบุคคลธรรมดา จะมีปริมาณเฉพาะสายวิชาการ และสายทั่วไป เท่านั้น» → asked; chose ข้าราชการ ว + ท only: `manpower.workload_eligible` (executives, teachers, พนักงานจ้าง keep their frame but get no workload analysis or job). |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -115,13 +116,13 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/i18n.py` | 99 | ไทย / English for the program's screens (official forms stay in Thai). | T, set_lang |
 | `venitsupply/venitsupply/license.py` | 562 | อายุการใช้งานพัสดุเวนิช — กลไกเดียวกับ WANICNSURVEY (core/wanic_license.py ของผู้พัฒนาคนเดียวกัน). | add_months, thai_date, state_file, backup_files, trace_folders, earliest_trace, renewal_code, machine_number, password_for, email_of, valid_email, custom_password |
 | `venitsupply/venitsupply/lifecycle.py` | 675 | อายุการใช้งานครุภัณฑ์ตามประกาศของหน่วยงาน, การแจ้งเตือนหมดอายุ, นำเข้าผลการตรวจสอบพัสดุประจำปี (Excel) | parse_thai_date, add_years, life_state, detect_mode, notice_text, LifecycleMixin(23) |
-| `venitsupply/venitsupply/manpower.py` | 736 | อัตรากำลังตามสายการบังคับบัญชา: กอง › ฝ่าย › งาน › ตำแหน่ง (กรอบ / มีคนครอง / ว่าง), | U, parse_standard, propose_subs, base_title, is_executive, need_people, ManpowerMixin(24) |
+| `venitsupply/venitsupply/manpower.py` | 761 | อัตรากำลังตามสายการบังคับบัญชา: กอง › ฝ่าย › งาน › ตำแหน่ง (กรอบ / มีคนครอง / ว่าง), | U, parse_standard, propose_subs, base_title, is_executive, workload_eligible, excluded_reason, need_people, ManpowerMixin(24) |
 | `venitsupply/venitsupply/ordinance_pdf.py` | 477 | อ่านข้อบัญญัติงบประมาณรายจ่าย (PDF จากระบบ e-LAAS) — ใช้ในโปรแกรมและจากบรรทัดคำสั่ง. | fix_thai, words, column, parse, skeleton, parse_details, reflow, attach_details, write_csv, read_ordinance, to_rows |
 | `venitsupply/venitsupply/pages_budget.py` | 1712 | หน้าจองบประมาณ (ข้อบัญญัติ), จัดซื้อจัดจ้าง และสถิติ. | fy_spin, m, MoneyCard(1), BudgetBox(1), BudgetPage(14), LineTable(3), ProcDialog(2), OptDate(1), GuaranteeFields(1), ProcPage(17), BarChart(3), StatsPage(4) |
 | `venitsupply/venitsupply/pages_casefile.py` | 949 | หน้าต่างแฟ้มเอกสารการจัดหา (เจ้าของ 22 ธ.ค. 2569): | HtmlReport(1), OptDate(1), SurveyTable(2), TabbedForm(2), CaseInfoDialog(2), DocEditor(5), MemoEditDialog(3), booklet_pdf, booklet_docx, CaseFileDialog(8), job_dialog |
 | `venitsupply/venitsupply/pages_docs.py` | 195 | หน้าต่าง «ผู้ลงนามแยกกอง» และ «เอกสารแนบ» (เก็บไฟล์ไว้อ้างอิงทุกฉบับ). | SignersDialog(1), AttachmentsDialog(6) |
 | `venitsupply/venitsupply/pages_hire.py` | 842 | หน้าจอ «จ้างเหมาบุคคล»: โครงสร้างหน่วยงาน (กอง/หน่วยงานย่อย/ตำแหน่ง), งานที่จะจ้างและค่างาน, | HirePage(4), AssignDialog(3), JobTab(12), RatesDialog(2), ContractDialog(1), ContractTab(14), DocSettingsDialog(1), SummaryTab(2) |
-| `venitsupply/venitsupply/pages_manpower.py` | 986 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
+| `venitsupply/venitsupply/pages_manpower.py` | 988 | หน้าจออัตรากำลัง: โครงสร้างตามสายการบังคับบัญชา (กอง › ฝ่าย › งาน › ตำแหน่ง), มาตรฐานกำหนดตำแหน่ง, | OrgTab(17), WorkloadDialog(7), StandardsTab(12), PasteStandardDialog(2), PickDutiesDialog(2), AnalysisTab(2), StaffDialog(4) |
 | `venitsupply/venitsupply/pages_notices.py` | 280 | ประกาศกำหนดอายุการใช้งานหลายฉบับ: ฉบับใหม่ยกเลิกฉบับเดิมหรือแก้ไขเพิ่มเติม — ดูและอ้างอิงได้ทั้งเก่าและใหม่. | compare_report, NoticeRatesDialog(2), NoticesDialog(7), attach_new_notice |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
 | `venitsupply/venitsupply/procurement.py` | 783 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(40) |
@@ -328,6 +329,8 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 - เอกสารขั้นที่ 1–6 ปรับให้ตรงตัวอย่างของ อบต.ไม้ขาว: ข้อระเบียบ/หนังสือสั่งการเลือกตามประเภทงาน (ซ่อม/บำรุงรักษา,
   จ้างเหมาบุคคลธรรมดา ตาม ว 9636 และ ว 877, วงเงินไม่เกิน 50,000 บาท ตาม ว 804/ว 763), ข้อพิจารณาอ้างเลขข้อให้เอง,
   บันทึกรายงานผล TOR/ราคากลาง เสนอผ่าน ผอ.กองคลัง ปลัด นายก, เรื่อง «ขออนุมัติจัดจ้าง…» ไม่ซ้ำคำ
+- ปริมาณงานจ้างเหมาบริการบุคคลธรรมดาใช้เฉพาะตำแหน่งสายวิชาการและสายทั่วไป (ไม่รวมสายบริหาร/อำนวยการ ครู
+  พนักงานจ้าง — ยังนับกรอบอัตรากำลังตามเดิม)
 - แฟ้มเอกสารตามตัวอย่างงานจริง 6 ชุด: งานซ่อมมีบันทึกขออนุญาตนำเข้าตรวจเช็ค หนังสือถึงศูนย์/อู่ ใบประเมินราคา
   และขออนุมัติในหลักการพร้อมตารางเปรียบเทียบศูนย์บริการกับอู่ · เลือกคณะกรรมการจัดทำ Spec/TOR และราคากลางได้
   (คำสั่ง ขอเชิญประชุม รายงานการประชุม ลงชื่อครบทุกคน) · คณะกรรมการตรวจรับ (ข้อ 175) และบันทึกรายงานผลการตรวจรับ

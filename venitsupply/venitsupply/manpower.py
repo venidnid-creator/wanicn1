@@ -263,6 +263,27 @@ def is_executive(p) -> bool:
         title.startswith(("ผู้อำนวยการกอง", "หัวหน้าสำนัก", "หัวหน้าฝ่าย", "ปลัด", "รองปลัด"))
 
 
+WORKLOAD_KINDS = (STAFF["ว"], STAFF["ท"])
+
+
+def workload_eligible(p) -> bool:
+    """ปริมาณงานจ้างเหมาบริการบุคคลธรรมดา ใช้เฉพาะพนักงานส่วนตำบล สายวิชาการและสายทั่วไป — เจ้าของสั่ง 25 ธ.ค. 2569
+    (ไม่รวมสายบริหาร/อำนวยการ ครู/บุคลากรทางการศึกษา พนักงานจ้าง — ยังนับกรอบอัตรากำลังตามเดิม)."""
+    if is_executive(p):
+        return False
+    keys = p.keys() if hasattr(p, "keys") else p
+    kind = (p["kind"] if "kind" in keys else "") or ""
+    return not kind or kind in WORKLOAD_KINDS
+
+
+def excluded_reason(p) -> str:
+    if is_executive(p):
+        return "สายบริหาร/อำนวยการ"
+    keys = p.keys() if hasattr(p, "keys") else p
+    kind = (p["kind"] if "kind" in keys else "") or ""
+    return "ครู/บุคลากรทางการศึกษา" if kind == STAFF["ค"] else (kind or "นอกสายวิชาการ/ทั่วไป")
+
+
 def need_people(fte: float) -> int:
     """จำนวนคนที่ต้องการจาก FTE: ปัดเศษ (ตั้งแต่ .50 ขึ้น) และอย่างน้อย 1 เมื่อมีภาระงาน."""
     if fte <= 0:
@@ -672,7 +693,8 @@ class ManpowerMixin:
         need = need_people(fte) if rows and fte > 0 else None
         short = (need - occ) if need is not None else None
         return dict(position=p, fte=fte, frame=frame, occupied=occ, vacant=max(0, frame - occ), need=need,
-                    short=short, has_load=bool(rows and fte > 0), excluded=is_executive(p),
+                    short=short, has_load=bool(rows and fte > 0), excluded=not workload_eligible(p),
+                    excluded_reason="" if workload_eligible(p) else excluded_reason(p),
                     total=sum((r["minutes"] or 0) * (r["volume"] or 0) for r in rows))
 
     def unit_analysis(self, did) -> dict:
@@ -684,7 +706,7 @@ class ManpowerMixin:
                 for k in ("frame", "occupied", "vacant"):
                     t[k] += a[k]
                 if a["excluded"]:
-                    continue                      # สายบริหาร/สายอำนวยการ: นับกรอบ แต่ไม่วิเคราะห์ภาระงาน
+                    continue                      # นอกสายวิชาการ/ทั่วไป: นับกรอบ แต่ไม่วิเคราะห์ภาระงาน
                 t["positions"] += 1
                 if a["has_load"]:
                     t["analysed"] += 1
@@ -712,6 +734,9 @@ class ManpowerMixin:
     def job_from_position(self, pid, division_id=None) -> int:
         """งานจ้างเหมาจากตำแหน่ง: คัดลอกลักษณะงานและปริมาณงาน (เฉพาะที่เติมค่าแล้ว)."""
         p = self.one("SELECT * FROM positions WHERE id=?", (pid,))
+        if not workload_eligible(p):
+            raise ValueError(f"ตำแหน่ง{p['title']} ({excluded_reason(p)}) — ปริมาณงานจ้างเหมาบริการบุคคลธรรมดา"
+                             "ใช้เฉพาะตำแหน่งสายวิชาการและสายทั่วไป")
         title = base_title(p["title"])
         line = p["line"] or "ทั่วไป"
         qual = "ปริญญาตรี" if line == "วิชาการ" else "ปวส./อนุปริญญา"
