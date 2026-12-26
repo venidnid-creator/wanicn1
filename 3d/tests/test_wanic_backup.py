@@ -70,8 +70,8 @@ def test_every_part_has_a_picture_in_the_sheet():
         assert png and png[:8] == b"\x89PNG\r\n\x1a\n", p["title"]
     sh = T.backup_sheet(r)
     # a picture a member type (one for the footing's other parts); a type with nothing to draw has none
-    want = sum(1 for p in parts for cd in p["cards"][:1 if p["sec"] in T.ONE_CARD else T.MAX_CARDS]
-               if BP.picture(p["sec"], {**cd["dims"], "bars": cd["row"].get("bars") or []}, cd["mark"]))
+    want = sum(1 for p in parts for i, cd in enumerate(p["cards"][:1 if p["sec"] in T.ONE_CARD else T.MAX_CARDS])
+               if (i == 0 or p["sec"] not in T.PIC_ONCE) and BP.picture(p["sec"], {**cd["dims"], "bars": cd["row"].get("bars") or []}, cd["mark"]))
     assert len(sh.images) == want >= len(parts)
     td = {"rates": Q.to_rates(r), "settings": {}}
     z = zipfile.ZipFile(io.BytesIO(T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=r)))

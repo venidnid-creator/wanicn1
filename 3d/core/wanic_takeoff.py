@@ -655,6 +655,7 @@ class _Sheet:
         self.landscape = landscape
         self.images = []        # (png bytes, row 1-based, column 0-based, width px, height px)
         self.heights = {}       # row 1-based → height (pt), fixed: a reader's own row heights cannot move a picture
+        self.footer = ""        # the printed page's footer (Excel codes: &P page, &N pages)
 
     def add(self, cells, style=0, styles=None):
         self.rows.append([(c, (styles[i] if styles else style))
@@ -695,6 +696,8 @@ class _Sheet:
         orient = "landscape" if self.landscape else "portrait"
         out.append(f'<pageSetup paperSize="9" orientation="{orient}" '
                    'fitToWidth="1" fitToHeight="0"/>')
+        if self.footer:
+            out.append(f'<headerFooter><oddFooter>{escape(self.footer)}</oddFooter></headerFooter>')
         if self.images:
             out.append('<drawing r:id="rId1"/>')
         out.append("</worksheet>")
@@ -704,7 +707,8 @@ class _Sheet:
 # style ids (see _STYLES): 0 normal, 1 bold, 2 title, 3 header, 4 text cell,
 # 5 number cell, 6 bold text cell, 7 bold number cell, 8 centred text cell,
 # 9 bold right (form code), 10 centred plain (signatures), 11 Factor F cell,
-# 12 red bar (critical), 13 blue bar (a Gantt chart)
+# 12 red bar (critical), 13 blue bar (a Gantt chart); vertically centred, wrapping (the back-up sheet): 14 text,
+# 15 number, 16 bold text, 17 bold number, 18 centred text, 19 text without border, 20 bold on blue
 _FONT = "TH Sarabun New"
 _STYLES = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
@@ -726,7 +730,7 @@ _STYLES = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="14">
+<cellXfs count="21">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center"/></xf>
@@ -741,6 +745,13 @@ _STYLES = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>
 <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFill="1" applyBorder="1"/>
 <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFill="1" applyBorder="1"/>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="164" fontId="1" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>"""
@@ -1133,10 +1144,54 @@ def _backup_picture(part):
         return None
 
 
+#: columns of the back-up sheet: ลำดับ, ชิ้นส่วน, ตำแหน่ง, วิธีคำนวณ, ปริมาณ, หน่วย, ผู้ตรวจ — A4 portrait
+BACKUP_WIDTHS = (6, 17, 19, 34, 10, 7, 13)
+PIC_W, PIC_H = 487, 200                                 # the 560×230 picture scaled into columns B–D
+_LINE_PT = 20.0                                         # one line of TH Sarabun New 14 pt
+
+
+def _text_width(t) -> float:
+    """Columns a text takes: Thai vowels above/below and tone marks take none."""
+    import unicodedata
+    return sum(0 if unicodedata.combining(ch) or ch in "\u0e31\u0e34\u0e35\u0e36\u0e37\u0e38\u0e39\u0e3a\u0e47"
+               "\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e4d\u0e4e" else 1 for ch in str(t))
+
+
+def fit_heights(sh):
+    """Every row as tall as its longest wrapped text (merged cells use their merged width); rows already fixed
+    (under a picture) stay as they are."""
+    import math
+    import re
+    span = {}                                           # (row, first col) → total width
+    for m in sh.merges:
+        a, b = m.split(":")
+        ca, ra = re.match(r"([A-Z]+)(\d+)", a).groups()
+        cb, _rb = re.match(r"([A-Z]+)(\d+)", b).groups()
+        i0, i1 = ord(ca) - 65, ord(cb) - 65
+        span[(int(ra), i0)] = sum(sh.widths[i0:i1 + 1])
+        for i in range(i0 + 1, i1 + 1):
+            span[(int(ra), i)] = 0
+    for r, row in enumerate(sh.rows, 1):
+        if r in sh.heights:
+            continue
+        lines = 1
+        for c, (val, _st) in enumerate(row):
+            if val in (None, ""):
+                continue
+            w = span.get((r, c), sh.widths[c] if c < len(sh.widths) else 10)
+            if not w:
+                continue
+            txt = f"{val:,.2f}" if isinstance(val, float) else str(val)
+            lines = max(lines, math.ceil(_text_width(txt) * 0.92 / max(w - 1, 1)))
+        sh.heights[r] = _LINE_PT * lines + 2
+
+
 #: member types drawn a part (a picture each); the rest are in the part's table
 MAX_CARDS = 12
 #: the footing's other parts: its type cards are all in «5. คอนกรีตฐานราก»; one example here
 ONE_CARD = ("pile", "dig", "sand", "lean", "footing_form")
+#: parts whose types differ only in size (a room, a roof plane): the picture once, every type's arithmetic
+PIC_ONCE = ("floor", "ceiling", "wall_tile", "roof")
 
 
 def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
@@ -1146,8 +1201,9 @@ def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
     st = st or {}
     parts = BK.build(qresult)
     ok, n = BK.summary(parts)
-    sh = _Sheet("แบ็กอัพชีต")
-    sh.widths = [7, 22, 26, 48, 12, 9, 10]
+    sh = _Sheet("แบ็กอัพชีต", landscape=False)        # A4 portrait (owner 26 Dec «พิมพ์ออกกระดาษ A4 ได้ สวยๆ»)
+    sh.widths = list(BACKUP_WIDTHS)
+    sh.footer = "&Cแบ็กอัพชีต การถอดแบบคำนวณปริมาณงาน — หน้า &P / &N"
     r = sh.add(["แบ็กอัพชีต (Back-up Sheet) การถอดแบบคำนวณปริมาณงานก่อสร้างอาคาร", "", "", "", "", "", ""], 2)
     sh.merges.append(f"A{r}:G{r}")
     for t in (f"โครงการ {st.get('project') or ''}   สถานที่ {st.get('location') or ''}".strip(),
@@ -1156,23 +1212,25 @@ def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
         r = sh.add([t, "", "", "", "", "", ""], 1)
         sh.merges.append(f"A{r}:G{r}")
     for p in parts:
-        r = sh.add([p["title"], "", "", "", "", "", ""], 6)
+        r = sh.add([p["title"], "", "", "", "", "", ""], 20)
         sh.merges.append(f"A{r}:G{r}")
         cards = p.get("cards") or [None]
         lim = 1 if p.get("sec") in ONE_CARD else MAX_CARDS
         for cd in cards[:lim]:
             # owner 26 Dec (the reference screens): a card a member type — its picture, then its arithmetic
             if cd:
-                r = sh.add([f"แบบ {cd['mark']} · {cd['count']} ชิ้น", "", "", "", "", "", ""], 3)
+                r = sh.add([f"แบบ {cd['mark']} · {cd['count']} ชิ้น", "", "", "", "", "", ""], 16)
                 sh.merges.append(f"A{r}:G{r}")
+            first = cd is cards[0]
             png = _backup_picture({**p, "dims": {**cd["dims"], "bars": cd["row"].get("bars") or []},
-                                   "mark": cd["mark"]} if cd else p) if pictures else None
+                                   "mark": cd["mark"]} if cd else p) \
+                if pictures and (first or p.get("sec") not in PIC_ONCE) else None
             if png:                                    # รูปประกอบ (owner 26 Dec): for anyone to read the part by
-                sh.images.append((png, len(sh.rows) + 1, 1, 560, 230))
-                for _ in range(12):                    # rows the picture sits over (12 × 20 px)
-                    sh.heights[sh.add([""] * 7)] = 230 * 0.75 / 12
+                sh.images.append((png, len(sh.rows) + 1, 1, PIC_W, PIC_H))   # within ชิ้นส่วน … วิธีคำนวณ
+                for _ in range(PIC_H // 20):           # rows the picture sits over (20 px = 15 pt a row)
+                    sh.heights[sh.add([""] * 7)] = 15.0
             for t in (cd or {}).get("lines") or []:
-                r = sh.add(["", "• " + t, "", "", "", "", ""], 1)
+                r = sh.add(["", "• " + t, "", "", "", "", ""], 19)
                 sh.merges.append(f"B{r}:G{r}")
         if len(cards) > lim:
             r = sh.add(["", ("(ทุกแบบของฐานรากแสดงครบในหัวข้อ 5. คอนกรีตฐานราก) " if lim == 1 else "")
@@ -1185,24 +1243,25 @@ def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
             if row.get("waste"):
                 how += f"  · เผื่อ {row['waste']:g}% → {row['total']:g} {row['unit']}"
             sh.add([row["no"], row["item"], row["where"], how, row["qty"], row["unit"], ""],
-                   styles=[4, 4, 4, 4, 5, 4, 4])
+                   styles=[18, 14, 14, 14, 15, 18, 18])
         for c in p["checks"]:
             mark = "✔ ตรงกับ BOQ" if c["ok"] else "✘ ไม่ตรงกับ BOQ — ตรวจสอบ"
             w = f" · เผื่อ {c['waste']:g}% = {c['qty']:g}" if c.get("waste") else ""
-            sh.add(["", "รวม", c["line"], f"BOQ สุทธิ {c['boq']:g} {c['unit']}{w}", c["sum"], c["unit"], mark],
-                   styles=[6, 6, 4, 4, 7, 6, 6])
+            ds = c.get("descs") or []
+            line_ = c["line"] if len(ds) < 2 else f"{ds[0]} และอีก {len(ds) - 1} รายการ"
+            sh.add(["", "รวม", line_, f"BOQ สุทธิ {c['boq']:g} {c['unit']}{w}", c["sum"], c["unit"], mark],
+                   styles=[16, 16, 14, 14, 17, 18, 16])
         if p.get("rebar"):                             # เหล็กเสริมของส่วนนี้ แยกขนาด (ทุกชิ้นรวมกัน)
             sh.add(["", "เหล็กเสริม (ขนาด)", "ยาวรวม (ม.)", "น้ำหนัก (กก.) · ท่อน 10 ม.", "กก.", "", ""], style=3)
             for sz, m, kg, nb in p["rebar"]:
-                sh.add(["", sz, m, f"{kg:,.2f} กก. ≈ {nb} ท่อน", kg, "กก.", ""], styles=[4, 4, 5, 4, 5, 4, 4])
+                sh.add(["", sz, m, f"{kg:,.2f} กก. ≈ {nb} ท่อน", kg, "กก.", ""], styles=[18, 14, 15, 14, 15, 18, 18])
         if p.get("rollup"):                            # ตารางสรุปผลรวมปริมาณวัสดุหมวดนี้ (จาก BOQ)
             r = sh.add(["", "ตารางสรุปผลรวมปริมาณวัสดุหมวดนี้ (ตาม BOQ รวมเผื่อแล้ว)", "", "", "", "", ""], 3)
             sh.merges.append(f"B{r}:D{r}")
             for desc, q, u in p["rollup"]:
-                r = sh.add(["", desc, "", "", q, u, ""], styles=[4, 4, 4, 4, 5, 4, 4])
+                r = sh.add(["", desc, "", "", q, u, ""], styles=[18, 14, 14, 14, 15, 18, 18])
                 sh.merges.append(f"B{r}:D{r}")
-    for r_ in range(1, len(sh.rows) + 1):
-        sh.heights.setdefault(r_, 18.0)
+    fit_heights(sh)
     sh.add([""] * 7)
     # ข้อ 15 of the 2569 notice: whoever takes off the quantities signs for them; a checker countersigns
     for role in ("ผู้ถอดแบบคำนวณปริมาณงาน", "ผู้ตรวจสอบ"):
@@ -1273,11 +1332,11 @@ def _xlsx(sheets) -> bytes:
         for i, s in enumerate(sheets, 1):
             z.writestr(f"xl/worksheets/sheet{i}.xml", s.xml())
             if s.images:
-                _write_images(z, i, s.images)
+                _write_images(z, i, s.images, s.widths)
     return buf.getvalue()
 
 
-def _write_images(z, i, images):
+def _write_images(z, i, images, widths=()):
     """The pictures of sheet ``i``: each anchored at its cell at its own size (a drawing part per sheet)."""
     R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     z.writestr(f"xl/worksheets/_rels/sheet{i}.xml.rels",
@@ -1290,11 +1349,18 @@ def _write_images(z, i, images):
         z.writestr(f"xl/media/image{i}_{k}.png", png)
         rels.append(f'<Relationship Id="rId{k}" Type="{R}/image" Target="../media/image{i}_{k}.png"/>')
         rows_ = max(int(round(h / 20.0)), 1)           # the rows reserved under it (20 px a row)
+        px = [int(w_ * 7 + 5) for w_ in (widths or ())]  # a column's width in pixels (Excel's own rule)
+        c1, left = col, w
+        while c1 < len(px) and left > px[c1]:
+            left -= px[c1]
+            c1 += 1
+        if not px:
+            c1, left = col + 2, max(w - 336, 0)
         # two-cell anchor: the picture stays on its own rows whatever height the reader gives a row
         anchors.append(
             f'<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>{col}</xdr:col><xdr:colOff>0</xdr:colOff>'
             f'<xdr:row>{row - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>'
-            f'<xdr:to><xdr:col>{col + 2}</xdr:col><xdr:colOff>{int(max(w - 336, 0) * 9525)}</xdr:colOff>'
+            f'<xdr:to><xdr:col>{c1}</xdr:col><xdr:colOff>{int(left * 9525)}</xdr:colOff>'
             f'<xdr:row>{row - 1 + rows_}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'
             f'<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{k + 1}" name="รูป {k}"/><xdr:cNvPicPr/></xdr:nvPicPr>'
             f'<xdr:blipFill><a:blip r:embed="rId{k}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
