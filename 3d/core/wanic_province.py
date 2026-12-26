@@ -181,6 +181,10 @@ def by_distance(province: str) -> list:
     return sorted((p for p in PROVINCES if p != province), key=lambda p: (d.get(p, far), PROVINCES.index(p)))
 
 
+#: ส่วนกลาง (ประกาศหลักเกณฑ์ราคากลาง 2569 ข้อ 9.9.2): the central price list serves these four
+CENTRAL = frozenset({"กรุงเทพมหานคร", "นนทบุรี", "ปทุมธานี", "สมุทรปราการ"})
+
+
 def neighbours(province: str) -> list:
     """The provinces bordering ``province`` (in the regions' order)."""
     return list(NEIGHBOURS.get(province, []))
@@ -691,7 +695,7 @@ _RULES = [
     (r"^ปูนกาว", r"^ปูนกาว", None),
     (r"ยาแนว", r"^(ปูน)?ยาแนว", None),
     (r"^น้ำยาผสมปูน", r"^น้ำยาผสมปูน", None),
-    (r"^กระเบื้องคอนกรีต", r"^กระเบื้องคอนกรีตมุงหลังคา", r"ซีแพค|cpac"),
+    (r"^กระเบื้องคอนกรีต", r"^กระเบื้องคอนกรีตมุงหลังคา", None),
     (r"^ครอบสันโค้ง", r"^ครอบสันโค้ง.*(คอนกรีต|ซีแพค|cpac)", None),
     (r"^เหล็กรูปพรรณ", r"^เหล็ก(ตัวซี|รางน้ำ|ฉาก)",
      r"100\s*x\s*50\s*x\s*20.*3\.2|3\.2.*100\s*x\s*50"),
@@ -721,19 +725,19 @@ def match(items, keys, units=None, cutoff: float = 0.8) -> dict:
     out: dict = {}
 
     def take(key, cands, prefer=None):
-        best = None
+        # ประกาศหลักเกณฑ์ราคากลาง 2569 ข้อ 9.2.1 / 9.3.1: an item announced at more than one price takes the
+        # lowest — among the rows of the size/grade the BOQ asks for (``prefer``) when there are any
+        ok = []
         for n, u, p, nn in cands:
             f = unit_factor(n, u, units.get(key, ""))
-            if f is None:
-                continue
-            if prefer and re.search(prefer, nn):
-                out[key] = (round(p * f, 4), n)
-                return True
-            if best is None:
-                best = (round(p * f, 4), n)
-        if best:
-            out[key] = best
-        return best is not None
+            if f is not None:
+                ok.append((round(p * f, 4), n, bool(prefer and re.search(prefer, nn))))
+        if not ok:
+            return False
+        pool = [r for r in ok if r[2]] or ok
+        best = min(pool, key=lambda r: r[0])
+        out[key] = (best[0], best[1])
+        return True
 
     for key in dict.fromkeys(keys):
         found = candidates(key, rows, cutoff)
@@ -776,8 +780,7 @@ def candidates(key: str, rows, cutoff: float = 0.8, loose: bool = False):
         if rule[1] is None:                        # ready-mixed by strength
             st = _strength(nk)
             return [r for r in rows if r[3].startswith(S_("คอนกรีต"))
-                    and S_("ผสมเสร็จ") in r[3] and _strength(r[3]) == st], \
-                r"ซีแพค|cpac"
+                    and S_("ผสมเสร็จ") in r[3] and _strength(r[3]) == st], None
         return [r for r in rows if re.search(rule[1], r[3])], rule[2]
     same = [r for r in rows if r[3] == nk]
     if same:
@@ -1169,19 +1172,25 @@ def search_missing(province: str, keys, units=None, have=None, target=None, http
     fetch = fetch or (lambda p: fetch_tpso(p, target, http, progress=progress))
     want = [k for k in dict.fromkeys(keys or []) if not float(have.get(k) or 0) > 0]
     out: dict = {}
-    order = [(province, "พาณิชย์")] + [(nb, "ข้างเคียง") for nb in neighbours(province)]
     hops = distances(province)
-    near = {p for p, _s in order}
-    # then the rest of its region (as the commerce ministry groups the provinces), still «ข้างเคียง» in the
-    # sense of the price note: the province is named with every price
-    order += [(p, "ข้างเคียง") for p in REGIONS.get(region_of(province), []) if p not in near]
-    if province != "กรุงเทพมหานคร":
-        order.append(("กรุงเทพมหานคร", "ส่วนกลาง"))
-    # owner 25 Dec («ทุกจังหวัด ที่ผู้ใช้ได้เลือก»): some items are announced by one province only (the brick
-    # 7 x 16 x 3.5, the EMT conduit) — what is still missing is looked for in every other province, nearest
-    # first (by shared borders); the province is written with each such price
-    seen = {p for p, _s in order}
-    order += [(p, "จังหวัดอื่น") for p in by_distance(province) if p not in seen]
+    # ประกาศคณะกรรมการราคากลาง (หลักเกณฑ์และวิธีการกำหนดราคากลางงานก่อสร้าง 2569) ข้อ 9:
+    #  9.2 ส่วนกลาง (กรุงเทพฯ นนทบุรี ปทุมธานี สมุทรปราการ): the สนค. list; 9.3 ภูมิภาค: the province's office —
+    #  then the bordering provinces, the LOWEST of them (9.2.2 / 9.3.2); past those the estimator surveys the
+    #  price and records it (9.2.3 / 9.3.3): what is found further away is only a reference, marked so
+    central = province in CENTRAL
+    first = ("กรุงเทพมหานคร", "ส่วนกลาง") if central else (province, "พาณิชย์")
+    near = []
+    for p_ in ([province] if not central else sorted(CENTRAL)):
+        for nb in neighbours(p_):
+            nb = "กรุงเทพมหานคร" if nb in CENTRAL else nb          # a central neighbour: the central list
+            if nb not in near and nb != province and nb != first[0]:
+                near.append(nb)
+    tier3 = [(p_, "จังหวัดอื่น") for p_ in REGIONS.get(region_of(province), [])
+             if p_ not in near and p_ != province and p_ not in CENTRAL]
+    if not central and "กรุงเทพมหานคร" not in near:
+        tier3.append(("กรุงเทพมหานคร", "ส่วนกลาง"))
+    seen = {first[0], *near, *(p_ for p_, _s in tier3)}
+    tier3 += [(p_, "จังหวัดอื่น") for p_ in by_distance(province) if p_ not in seen]
     got: dict = {}
 
     def take(prov):
@@ -1189,26 +1198,60 @@ def search_missing(province: str, keys, units=None, have=None, target=None, http
             return prov, fetch(prov)
         except FetchError as e:
             return prov, e
-    for prov, src in order:
-        want = [k for k in want if k not in out]
-        if not want:
-            break
-        if src == "จังหวัดอื่น" and not got:
-            # the far provinces six at a time — one by one they would take minutes
+
+    def note(prov, src, lab):
+        where = (f"สนค. จังหวัด{prov} เดือน {lab}" if prov != "กรุงเทพมหานคร"
+                 else f"สนค. ราคาส่วนกลาง (กรุงเทพมหานคร) เดือน {lab}")
+        if src == "จังหวัดอื่น":
+            where += f" (จังหวัดอื่น ห่าง {hops.get(prov, 0)} จังหวัด)"
+        return where
+
+    def priced(prov):
+        res = got[prov] if prov in got else take(prov)[1]
+        got[prov] = res
+        return None if (res is None or isinstance(res, FetchError)) else res
+
+    # 1) the province's own list (or the central list)
+    res = priced(first[0])
+    if res:
+        items, lab, _s = res
+        for k, (price, name) in match(items, want, units).items():
+            out[k] = (float(price), name, note(first[0], first[1], lab), first[1], first[0])
+    # 2) the bordering provinces: every one asked, the lowest kept
+    want = [k for k in want if k not in out]
+    if want and near:
+        if progress:
+            progress(f"ค้นราคาที่ขาด {len(want)} รายการ ในจังหวัดข้างเคียง {len(near)} จังหวัด (ใช้ราคาต่ำสุด) …")
+        best: dict = {}
+        for prov in near:
+            res = priced(prov)
+            if not res:
+                continue
+            items, lab, _s = res
+            for k, (price, name) in match(items, want, units).items():
+                if k not in best or float(price) < best[k][0]:
+                    best[k] = (float(price), name, note(prov, "ข้างเคียง", lab) + " — ต่ำสุดของจังหวัดข้างเคียง (ข้อ 9.3.2)",
+                               "ข้างเคียง", prov)
+        out.update(best)
+    # 3) further away: a reference only — the rules ask for a price survey with its record
+    want = [k for k in want if k not in out]
+    if want and tier3:
+        far = [p_ for p_, s_ in tier3 if s_ == "จังหวัดอื่น" and p_ not in got]
+        if far:
             from concurrent.futures import ThreadPoolExecutor
-            far = [p for p, s_ in order if s_ == "จังหวัดอื่น"]
             if progress:
                 progress(f"ค้นราคาที่ยังขาด {len(want)} รายการ ในจังหวัดอื่นอีก {len(far)} จังหวัด …")
             with ThreadPoolExecutor(6) as ex:
-                got = dict(ex.map(take, far))
-        res = got.get(prov) if src == "จังหวัดอื่น" else take(prov)[1]
-        if res is None or isinstance(res, FetchError):
-            continue
-        items, lab, _s = res
-        for k, (price, name) in match(items, want, units).items():
-            where = (f"สนค. จังหวัด{prov} เดือน {lab}" if src != "ส่วนกลาง"
-                     else f"สนค. ราคาส่วนกลาง (กรุงเทพมหานคร) เดือน {lab}")
-            if src == "จังหวัดอื่น":
-                where += f" (จังหวัดอื่น ห่าง {hops.get(prov, 0)} จังหวัด)"
-            out[k] = (float(price), name, where, src, prov)
+                got.update(dict(ex.map(take, far)))
+        for prov, src in tier3:
+            want = [k for k in want if k not in out]
+            if not want:
+                break
+            res = priced(prov)
+            if not res:
+                continue
+            items, lab, _s = res
+            for k, (price, name) in match(items, want, units).items():
+                out[k] = (float(price), name, note(prov, src, lab)
+                          + " — ราคาอ้างอิง: ข้อ 9.3.3 ให้สืบราคาในท้องที่และจัดทำบันทึกการสืบราคา", src, prov)
     return out

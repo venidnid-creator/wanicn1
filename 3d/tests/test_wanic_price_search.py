@@ -149,3 +149,33 @@ def test_the_central_list_is_matched_quickly():
     t = time.time()
     P.match(rows, keys, {k: "ชุด" for k in keys})
     assert time.time() - t < 20                    # was 5 minutes on ส่วนกลาง's 5,453 rows
+
+
+def test_prices_follow_the_2569_notice_clause_9():
+    """ประกาศหลักเกณฑ์และวิธีการกำหนดราคากลางงานก่อสร้าง 2569 ข้อ 9: an item announced twice takes the lowest
+    (9.3.1); a missing one takes the LOWEST of the bordering provinces (9.3.2); ส่วนกลาง (กรุงเทพฯ นนทบุรี
+    ปทุมธานี สมุทรปราการ) uses the central list (9.2.1); further away is a reference to survey (9.3.3)."""
+    from core import wanic_province as P
+    two = [("ทรายหยาบ", "ลบ.ม.", 520.0), ("ทรายหยาบ", "ลบ.ม.", 480.0)]
+    assert P.match(two, ["ทรายหยาบ"], {"ทรายหยาบ": "ลบ.ม."})["ทรายหยาบ"][0] == 480.0
+    nb = P.neighbours("ขอนแก่น")
+    assert len(nb) >= 2
+    lists = {nb[0]: [("ทรายหยาบ", "ลบ.ม.", 700.0)], nb[1]: [("ทรายหยาบ", "ลบ.ม.", 650.0)]}
+
+    def fetch(prov):
+        return lists.get(prov, []), "พ.ย. 2569", "test"
+    out = P.search_missing("ขอนแก่น", ["ทรายหยาบ"], {"ทรายหยาบ": "ลบ.ม."}, have={}, fetch=fetch)
+    assert out["ทรายหยาบ"][0] == 650.0 and out["ทรายหยาบ"][4] == nb[1] and "ต่ำสุด" in out["ทรายหยาบ"][2]
+    asked = []
+
+    def fetch_c(prov):
+        asked.append(prov)
+        return ([("ทรายหยาบ", "ลบ.ม.", 600.0)] if prov == "กรุงเทพมหานคร" else []), "พ.ย. 2569", "test"
+    out = P.search_missing("นนทบุรี", ["ทรายหยาบ"], {"ทรายหยาบ": "ลบ.ม."}, have={}, fetch=fetch_c)
+    assert asked[0] == "กรุงเทพมหานคร" and out["ทรายหยาบ"][3] == "ส่วนกลาง"
+    far = P.by_distance("ขอนแก่น")[-1]
+
+    def fetch_f(prov):
+        return ([("ทรายหยาบ", "ลบ.ม.", 900.0)] if prov == far else []), "พ.ย. 2569", "test"
+    out = P.search_missing("ขอนแก่น", ["ทรายหยาบ"], {"ทรายหยาบ": "ลบ.ม."}, have={}, fetch=fetch_f)
+    assert "สืบราคา" in out["ทรายหยาบ"][2]
