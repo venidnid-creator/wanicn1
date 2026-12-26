@@ -517,3 +517,11 @@ def test_the_boq_goes_out_with_missing_prices_marked():
     assert all("ยังไม่มีราคา" in notes[ln["desc"]] for ln in left)
     assert any(f"ยังไม่มีราคา {len(left)} รายการ" in cells[1] for _k, cells in summary)
     assert D.build_boq(d, {}, res)
+
+
+def test_paint_order_in_gallons():
+    """Owner 26 Dec (the paint maker's guide): water paint ≈ 35 m² a coat a gallon (3.785 L), primer 1 +
+    topcoat 2 coats — the BOQ row says how many gallons to buy."""
+    from core import wanic_quantities as Q
+    assert Q.paint_gallons(35.0, 1) == 1 and Q.paint_gallons(36.0, 1) == 2 and Q.paint_gallons(140.0, 2) == 8
+    assert "รองพื้น 4 กล. + ทับหน้า 8 กล." in Q.paint_buy(140.0) and Q.paint_buy(0.0) == ""

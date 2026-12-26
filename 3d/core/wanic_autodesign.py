@@ -907,6 +907,10 @@ def ground_beams_bad(data) -> list:
 GB_BARS = [(n, d) for d in (12, 16, 20) for n in (2, 3, 4, 5)]
 
 
+#: the widest ground beam the auto-design lays (m) before it hands the beam to the engineer
+GB_B_MAX = 0.40
+
+
 def ground_beam_fix(data, step: float = 0.05, top: float = 0.80) -> list:
     """Owner 16 Dec: a ground beam that cannot hold the column feet under the province's earthquake/wind
     gets more top and bottom bars first (as the DPT earthquake house, 3-DB16 over the supports), 5 cm
@@ -940,6 +944,10 @@ def ground_beam_fix(data, step: float = 0.05, top: float = 0.80) -> list:
             elif float(sp.get("h", 0.4)) + step <= top + 1e-9:
                 own.setdefault(mk, {}).update(h=round(float(sp.get("h", 0.4)) + step, 3))
                 grew = True
+            elif b + step <= GB_B_MAX + 1e-9:
+                # owner 26 Dec (the district's Ss): bars and depth full — 5 cm wider, room for one more bar
+                own.setdefault(mk, {}).update(b=round(b + step, 3))
+                grew = True
         if not grew:
             break
         bad = ground_beams_bad(data)
@@ -949,7 +957,7 @@ def ground_beam_fix(data, step: float = 0.05, top: float = 0.80) -> list:
     lines = []
     for mk, sp in after.items():
         s0 = lib0.get(mk) or {}
-        if sp.get("kind") == "beam" and any(sp.get(k) != s0.get(k) for k in ("top", "bot", "h")):
+        if sp.get("kind") == "beam" and any(sp.get(k) != s0.get(k) for k in ("top", "bot", "h", "b")):
             lines.append(f"{mk} (คานคอดินรับโมเมนต์โคนเสาจากแรงแผ่นดินไหว/ลม): {float(sp['b']) * 100:g}×"
                          f"{float(sp['h']) * 100:g} ซม. บน {sp.get('top')} ล่าง {sp.get('bot')}")
     if bad:

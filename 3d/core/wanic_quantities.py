@@ -72,6 +72,26 @@ FURN_LAB_MAX = 30.0
 FURN_KEY = "ครุภัณฑ์: "                 # the price key of a furniture piece: «ครุภัณฑ์: <name>»
 
 
+
+#: สีน้ำ 1 แกลลอน (3.785 ลิตร) ทาได้ประมาณ 35 ตร.ม. ต่อเที่ยว; ระบบมาตรฐาน รองพื้น 1 เที่ยว + ทับหน้า 2 เที่ยว
+#: (owner 26 Dec, the paint maker's guide «สี 1 แกลลอนทาได้กี่ตารางเมตร» — a mid value, the surface decides)
+PAINT_M2_PER_GAL = 35.0
+PAINT_GAL_L = 3.785
+
+
+def paint_gallons(area: float, coats: int) -> int:
+    """Whole gallons of water paint for ``coats`` coats over ``area`` m² (rounded up)."""
+    return int(math.ceil(max(float(area), 0.0) * coats / PAINT_M2_PER_GAL - 1e-9)) if area > 0 else 0
+
+
+def paint_buy(area: float) -> str:
+    """The order beside a painted area: primer 1 coat, topcoat 2 coats, at 35 m² a coat a gallon."""
+    if area <= 0:
+        return ""
+    p1, p2 = paint_gallons(area, 1), paint_gallons(area, 2)
+    return (f" · สั่งซื้อ: รองพื้น {p1} กล. + ทับหน้า {p2} กล. (สีน้ำ {PAINT_M2_PER_GAL:g} ตร.ม./เที่ยว/กล. "
+            f"{PAINT_GAL_L:g} ลิตร; ถัง 9 ลิตร = 2.5 กล.)")
+
 def options_of(data) -> dict:
     o = dict(DEFAULT_OPTIONS)
     o.update((data or {}).get("boq_options") or {})
@@ -1011,13 +1031,14 @@ def compute(data, gate: bool = False) -> dict:
             bill.add(g, f"ทาสีน้ำอะครีลิค ภายใน{inn} (รองพื้น 1 + จริง 2 เที่ยว)",
                      int_face - tile_a + struct_int, "ตร.ม.",
                      mat_key="สีน้ำอะครีลิค ภายใน (ต่อ ตร.ม.)",
-                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน + ฉาบโครงสร้างภายใน" + from_,
+                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน + ฉาบโครงสร้างภายใน" + from_
+                     + paint_buy(int_face - tile_a + struct_int),
                      ref="สูตรวัสดุ 10.2 · ว480 2.8.1")
             bill.add(g, f"ทาสีน้ำอะครีลิค ภายนอก{wall_n} (รองพื้น 1 + จริง 2 เที่ยว)",
                      ext_face + struct_ext - plinth_a, "ตร.ม.",
                      mat_key="สีน้ำอะครีลิค ภายนอก (ต่อ ตร.ม.)",
                      lab_code="2.8.1b", basis="เท่าพื้นที่ฉาบภายนอก + ฉาบโครงสร้างภายนอก"
-                     + (" − แถบสีฐานผนัง" if plinth_a else "") + from_,
+                     + (" − แถบสีฐานผนัง" if plinth_a else "") + from_ + paint_buy(ext_face + struct_ext - plinth_a),
                      ref="สูตรวัสดุ 10.1 · ว480 2.8.1")
             if plinth_a > 0:
                 bill.add(g, f"ทาสีน้ำอะครีลิค ภายนอก แถบสีฐานผนัง สี{acc_n} สูง {B.MINI_PLINTH:.2f} ม. "
