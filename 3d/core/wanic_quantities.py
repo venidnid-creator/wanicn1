@@ -27,6 +27,7 @@ Every line keeps the arithmetic it came from (``basis``) and the page or
 from __future__ import annotations
 
 import math
+import re
 
 from core import wanic_building as B
 from core import wanic_catalog as CAT
@@ -424,8 +425,16 @@ def compute(data, gate: bool = False) -> dict:
         backup.append({"sec": sec, "item": item, "where": where, "how": how,
                        "qty": float(qty), "unit": unit, "line": line, "dims": dims})
 
+    _book = bk                     # the roof's own code uses the name «bk» for a bolt weight
+
     def at(x, y):
         return _grid_at(_gx, _gy, x, y)
+
+    def rb(label, size, n, piece):
+        """A set of bars of the last member booked: ``n`` pieces ``piece`` m long (the BOQ's own count)."""
+        if backup and n and piece > 0:
+            backup[-1].setdefault("bars", []).append({"label": label, "size": size, "n": int(n),
+                                                      "len": float(piece)})
 
     def bars(size_len):
         for size, length in size_len:
@@ -517,6 +526,19 @@ def compute(data, gate: bool = False) -> dict:
         wh = at(e["x"], e["y"]) if not e.get("nodes") else " + ".join(at(*nd) for nd in e["nodes"])
         fd = dict(w=w, l=l, t=t, depth=dig_depth, sand=float(f.get("sand") or 0), lean=float(f.get("lean") or 0),
                   piles=int(f.get("piles") or 0), pile_len=float(f.get("pile_len") or 0))
+        if fd["piles"] > 0:                       # ผังเข็ม: ระยะห่างและระยะถึงขอบ (owner 26 Dec, the reference card)
+            pts_ = B.pile_points(f, 0.0, 0.0)
+            pb_ = float(f.get("pile_b") or 0.18)
+            sp_min = min((math.dist(a_, b_) for i_, a_ in enumerate(pts_) for b_ in pts_[i_ + 1:]), default=0.0)
+            ed_min = min((min(w / 2 - abs(px), l / 2 - abs(py)) for px, py in pts_), default=0.0)
+            need_s, need_e = 3 * pb_, B.pile_edge(pb_) - pb_ / 2
+            fd.update(pile_b=pb_, pile_xy=pts_, pile_s=sp_min, pile_edge=ed_min,
+                      pile_check=(f"ผังเข็ม: เข็ม {pb_:g} ม. · " + (
+                          f"ระยะห่างน้อยสุด {sp_min:.3f} ม. (เกณฑ์ ≥ 3D = {need_s:.3f}) · " if len(pts_) > 1 else
+                          "เข็มเดี่ยวกลางฐาน · ")
+                          + f"ศูนย์เข็มถึงขอบฐานน้อยสุด {ed_min:.3f} ม. "
+                          + ("✓ ผ่านเกณฑ์" if (len(pts_) < 2 or sp_min >= need_s - 1e-6) and ed_min >= need_e - 1e-6
+                             else "✘ ตรวจสอบ")))
         if int(f.get("piles") or 0) > 0:
             bk("pile", e["mark"], wh, f"{int(f['piles'])} ต้น/ฐาน · ยาว {float(f['pile_len']):g} ม.",
                int(f["piles"]), "ต้น", "เสาเข็ม", **fd)
@@ -529,6 +551,11 @@ def compute(data, gate: bool = False) -> dict:
             bk("lean", e["mark"], wh, f"{w:g}×{l:g}×{float(f['lean']):g}", w * l * float(f["lean"]), "ลบ.ม.",
                "คอนกรีตหยาบรองก้นหลุม", **fd)
         bk("footing", e["mark"], wh, f"{w:g}×{l:g}×{t:g}", w * l * t, "ลบ.ม.", "— ฐานราก", **fd)
+        sp_ = S.parse_bar(f.get("bars", ""))
+        if sp_ and sp_[2]:
+            from core import wanic_rc as RC_
+            rb("เหล็กวางตามแนวกว้าง", sp_[1], RC_.mesh_count(l, sp_[2]), w)
+            rb("เหล็กวางตามแนวยาว", sp_[1], RC_.mesh_count(w, sp_[2]), l)
         bk("footing_form", e["mark"], wh, f"2×({w:g}+{l:g})×{t:g}", 2 * (w + l) * t, "ตร.ม.",
            "ไม้แบบหล่อคอนกรีต — ฐานราก", **fd)
     code = S.excavation_labour_code(exc_tot, deepest)
@@ -604,10 +631,12 @@ def compute(data, gate: bool = False) -> dict:
             sp = S.parse_bar(c.get("main", ""))
             if sp and sp[0]:
                 bars([(sp[1], sp[0] * height)])
+                rb("เหล็กยืน", sp[1], sp[0], height)
             tp = S.parse_bar(c.get("tie", ""))
             if tp and tp[2]:
                 nt_ = RC_.column_tie_count(height, tp[2], True) if seis_ else S.bar_count(height, tp[2])
                 bars([(tp[1], nt_ * 2 * (b + h))])
+                rb(f"เหล็กปลอก @{tp[2]:g}", tp[1], nt_, 2 * (b + h))
         txt = "; ".join(f"{m}: {lib[m]['b']:g}×{lib[m]['h']:g}×{hh:g} × {k}"
                         for (m, hh), k in basis.items())
         concrete(g, label, vol, txt)
@@ -643,19 +672,16 @@ def compute(data, gate: bool = False) -> dict:
                 ta, tb = slab_t_sides(E, lib, e)
                 area += (b + (h - ta) + (h - tb)) * clear
                 soffit += clear
-            sp = S.parse_bar(bm.get("top", ""))
-            if sp and sp[0]:
-                bars([(sp[1], sp[0] * L)])
-            sp = S.parse_bar(bm.get("bot", ""))
-            if sp and sp[0]:
-                bars([(sp[1], sp[0] * L)])
-            sp = S.parse_bar(bm.get("web", ""))             # เหล็กข้างรับแรงบิด
-            if sp and sp[0]:
-                bars([(sp[1], sp[0] * L)])
+            for key_, lab_ in (("top", "เหล็กบน"), ("bot", "เหล็กล่าง"), ("web", "เหล็กข้าง")):
+                sp = S.parse_bar(bm.get(key_, ""))      # «web»: เหล็กข้างรับแรงบิด
+                if sp and sp[0]:
+                    bars([(sp[1], sp[0] * L)])
+                    rb(lab_, sp[1], sp[0], L)
             tp = S.parse_bar(bm.get("stir", ""))
             if tp and tp[2]:
                 from core import wanic_rc as RC_            # the calc book's count: closer over 2h at the ends
                 bars([(tp[1], RC_.stirrup_count(clear, bm) * 2 * (b + h))])
+                rb(f"เหล็กปลอก @{tp[2]:g}", tp[1], RC_.stirrup_count(clear, bm), 2 * (b + h))
         if not vol:
             continue
         txt = "; ".join(f"{m}: {lib[m]['b']:g}×{lib[m]['h']:g}× ยาวสุทธิ "
@@ -782,6 +808,8 @@ def compute(data, gate: bool = False) -> dict:
                 w_, d_ = float(rm["w"]), float(rm["d"])
                 bars([(sp[1], S.bar_count(d_, sp[2]) * w_ +
                        S.bar_count(w_, sp[2]) * d_)])
+                rb(f"เหล็กตะแกรง @{sp[2]:g} แนวกว้าง", sp[1], S.bar_count(d_, sp[2]), w_)
+                rb(f"เหล็กตะแกรง @{sp[2]:g} แนวยาว", sp[1], S.bar_count(w_, sp[2]), d_)
         if not vol:
             continue
         for m_, a_ in planks.items():
@@ -828,6 +856,12 @@ def compute(data, gate: bool = False) -> dict:
                         tl=0.0 if fi == len(lay["flights"]) - 1 else tl_ * 1000)  # landing joints
             sec = P.section_area("stair", dict(L=L * 1000, H=Hs * 1000, n=nr, t=ts * 1000, **fill))
             vol += sec * w
+            _st = f"บันไดชั้น {e['floor'] + 1}"
+            bk("stair", f"ช่วงบันไดที่ {fi + 1}", _st,
+               f"หน้าตัด {sec:.4f} ตร.ม. × กว้าง {w:g} ({nr} ลูกตั้ง สูง {lay['R'] * 100:.1f} ซม. · "
+               f"ลูกนอน {L / max(nr - 1, 1) * 100:.1f} ซม. · ท้องหนา {ts:g})", sec * w, "ลบ.ม.",
+               f"{conc_desc} — บันได", n=nr, R=lay["R"], T=L / max(nr - 1, 1), w=w, t=ts, L=L, H=Hs,
+               riser_a=nr * lay["R"] * w, tread_a=max(nr - 1, 0) * (L / max(nr - 1, 1)) * w)
             slope = math.hypot(L, Hs)
             area += slope * w + 2 * sec + nr * (Hs / nr) * w
         for ld in lay["landings"]:
@@ -835,20 +869,50 @@ def compute(data, gate: bool = False) -> dict:
             ys = [q[1] for q in ld["pts"]]
             a_ = (max(xs) - min(xs)) * (max(ys) - min(ys))
             vol += a_ * B.landing_t(lay, ts)
+            bk("stair", "ชานพัก", f"บันไดชั้น {e['floor'] + 1}",
+               f"{max(xs) - min(xs):.2f} × {max(ys) - min(ys):.2f} = {a_:.2f} ตร.ม. × หนา {B.landing_t(lay, ts):g}",
+               a_ * B.landing_t(lay, ts), "ลบ.ม.", f"{conc_desc} — บันได", landing=a_)
             area += a_ + 2 * (max(xs) - min(xs) + max(ys) - min(ys)) * ts
         z_ = e["floor"] * E["H"]
         for sb in B.stair_beams(e["st"], s, z_, B.stair_cols(E, e["floor"])):       # คานรับบันได SB1 / SB2
             Lb = math.dist(sb["p0"][:2], sb["p1"][:2])
             vol += sb["b"] * sb["h"] * Lb
+            bk("stair", sb.get("mark", "คานรับบันได"), f"บันไดชั้น {e['floor'] + 1}",
+               f"{sb['b']:g}×{sb['h']:g}×{Lb:.2f}", sb["b"] * sb["h"] * Lb, "ลบ.ม.", f"{conc_desc} — บันได")
             area += (sb["b"] + 2 * sb["h"]) * Lb
             bars([("DB12", 4 * Lb), ("RB6", S.bar_count(Lb, 0.15) * 2 * (sb["b"] + sb["h"]))])
+            rb("เหล็กยืน", "DB12", 4, Lb)
+            rb("เหล็กปลอก @0.15", "RB6", S.bar_count(Lb, 0.15), 2 * (sb["b"] + sb["h"]))
         for sp_ in B.stair_posts(e["st"], s, z_, B.stair_cols(E, e["floor"])):      # เสารับคานชานพัก
             Hp = sp_["p1"][2] - sp_["p0"][2]
             vol += sp_["b"] ** 2 * Hp
+            bk("stair", "เสารับชานพัก", f"บันไดชั้น {e['floor'] + 1}",
+               f"{sp_['b']:g}×{sp_['b']:g}×{Hp:.2f}", sp_["b"] ** 2 * Hp, "ลบ.ม.", f"{conc_desc} — บันได")
             area += 4 * sp_["b"] * Hp
             bars([("DB12", 4 * Hp), ("RB6", S.bar_count(Hp, 0.15) * 4 * sp_["b"])])
+            rb("เหล็กยืน", "DB12", 4, Hp)
+            rb("เหล็กปลอก @0.15", "RB6", S.bar_count(Hp, 0.15), 4 * sp_["b"])
     from core import wanic_stair as ST_
-    bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"]) for pc in ST_.bar_pieces(data)])
+    _pcs = ST_.bar_pieces(data)
+    bars([(f"{pc['bar'].kind}{pc['bar'].d}", pc["length"] * pc["count"]) for pc in _pcs])
+    _srows = [r_ for r_ in backup if r_["sec"] == "stair"]   # แบ็กอัพ: the stair's bars on its flight / landing
+    _flights = [r_ for r_ in _srows if r_["item"].startswith("ช่วงบันได")]
+    _lands = [r_ for r_ in _srows if r_["item"] == "ชานพัก"]
+    _per_stair = [len(B.stair_layout(e["st"], s)["flights"]) for e in E["stairs"]]
+    _land_per = [len(B.stair_layout(e["st"], s)["landings"]) for e in E["stairs"]]
+    for pc in _pcs:
+        si = int(pc.get("stair") or 0)
+        m_ = re.search(r"ช่วงที่ (\d+)", pc["label"])
+        if m_:
+            k_ = sum(_per_stair[:si]) + int(m_.group(1)) - 1
+            tgt = _flights[k_] if k_ < len(_flights) else None
+        else:
+            k_ = sum(_land_per[:si])
+            tgt = _lands[k_] if k_ < len(_lands) else (_srows[-1] if _srows else None)
+        if tgt is not None:
+            tgt.setdefault("bars", []).append({"label": pc["label"].split(" ช่วงที่")[0],
+                                               "size": f"{pc['bar'].kind}{pc['bar'].d}",
+                                               "n": int(pc["count"]), "len": float(pc["length"])})
     if vol:
         concrete(g, "บันได", vol, "พื้นที่หน้าตัดขั้นบันได × กว้าง + ชานพัก + คาน/เสารับบันได")
         formwork(g, "บันได", area, "ท้องบันได + ข้าง 2 ด้าน + ลูกตั้ง")
@@ -925,6 +989,18 @@ def compute(data, gate: bool = False) -> dict:
             sp = B.wall_spec(s, bool(wl["exterior"]))
             key = (bool(wl["exterior"]), sp["recipe"])
             by_type[key] = by_type.get(key, 0.0) + net
+            _rc = RC.find(sp["recipe"])
+            _side = "ผนังภายนอก" if wl["exterior"] else "ผนังภายใน"
+            _ops = [B.opening_size(op, s) for op in wl["openings"]]
+            _names = [str(op.get("style") or op.get("type") or "") for op in wl["openings"]]
+            bk("wall", _side, f"{at(*wl['p0'])} → {at(*wl['p1'])} ชั้น {wl['floor'] + 1}",
+               f"({wl['L']:.2f} − เสา {col_b:g}) × (สูง {H - pc_t:.2f} − คาน {bh:g})"
+               + (f" − ช่องเปิด {', '.join(_names)} {ops:.2f} ตร.ม." if ops else "")
+               + (f" − เสาเอ็น/ทับหลัง {a - net:.2f}" if a - net > 1e-6 else ""), net, "ตร.ม.",
+               f"{_side} — " + (_rc["name"] if _rc else B.WALL_TYPES[sp["recipe"]][0]),
+               L=float(wl["L"]), H=H - pc_t, col=col_b, beam=bh, ops=[(w_, h_, sl_) for w_, h_, sl_ in _ops],
+               names=_names, band=band_w, net=net, gross=(float(wl["L"]) - col_b) * (H - pc_t - bh),
+               ext=bool(wl["exterior"]))
             if wl["exterior"]:
                 ext_face += a
                 int_face += a
@@ -948,6 +1024,10 @@ def compute(data, gate: bool = False) -> dict:
                 sp = B.wall_spec(s, True)
                 key = (True, sp["recipe"])
                 by_type[key] = by_type.get(key, 0.0) + a
+                _rc = RC.find(sp["recipe"])
+                bk("wall", "ผนังหน้าจั่ว", f"{at(*inf['p0'])} → {at(*inf['p1'])}",
+                   "ใต้หลังคาเหนือคานหลังคา (พื้นที่ตามแนวลาดหลังคา)", a, "ตร.ม.",
+                   "ผนังภายนอก — " + (_rc["name"] if _rc else B.WALL_TYPES[sp["recipe"]][0]), gable=True)
                 ext_face += a
         # free walls (เขียนอิสระ, straight or curved): interior brick, plaster both faces
         from core import wanic_free as FR
@@ -958,6 +1038,11 @@ def compute(data, gate: bool = False) -> dict:
             sp = B.wall_spec(s, bool(wl.get("exterior")))
             key = (bool(wl.get("exterior")), sp["recipe"])
             by_type[key] = by_type.get(key, 0.0) + a
+            _rc = RC.find(sp["recipe"])
+            _side = "ผนังภายนอก" if wl.get("exterior") else "ผนังภายใน"
+            bk("wall", f"{_side} (เขียนอิสระ)", f"{at(*wl['pts'][0])} → {at(*wl['pts'][-1])}",
+               f"ยาว {FR.length2(wl['pts']):.2f} × สูง {hh:.2f}", a, "ตร.ม.",
+               f"{_side} — " + (_rc["name"] if _rc else B.WALL_TYPES[sp["recipe"]][0]))
             int_face += a if wl.get("exterior") else 2 * a
             ext_face += a if wl.get("exterior") else 0.0
         # Wall tiles inside rooms that have them (bathroom, kitchen …).
@@ -970,6 +1055,15 @@ def compute(data, gate: bool = False) -> dict:
             area = TL.wall_tile_area(E, rm, e["floor"], fin)
             if area > 0:
                 tiles[fin["wall_tile"]] = tiles.get(fin["wall_tile"], 0.0) + area
+                x0_, y0_, x1_, y1_ = B.room_inner(E, rm, e["floor"])
+                per_ = 2 * ((x1_ - x0_) + (y1_ - y0_))
+                th_ = TL.tile_height(E, fin)
+                _rct = RC.find(fin["wall_tile"])
+                bk("wall_tile", f"{rm.get('name') or 'ห้อง'} ชั้น {e['floor'] + 1}",
+                   f"ห้องสุทธิ {x1_ - x0_:.2f} × {y1_ - y0_:.2f} ม.",
+                   f"รอบห้อง {per_:.2f} × สูงบุ {th_:.2f} = {per_ * th_:.2f} − ช่องเปิด {per_ * th_ - area:.2f}",
+                   area, "ตร.ม.", _rct["name"] if _rct else f"ผนังบุกระเบื้อง (สูตร {fin['wall_tile']})",
+                   per=per_, th=th_, gross=per_ * th_, net=area, w=x1_ - x0_, d=y1_ - y0_)
         tile_a = sum(tiles.values())
         # เสาเอ็น–ทับหลัง ค.ส.ล. round every opening (4 sides; a door has
         # none at the floor), as the 3D band.
@@ -1100,6 +1194,16 @@ def compute(data, gate: bool = False) -> dict:
         code, _spec = CAT.opening_type(op["op"])
         key = (code, round(op["w"], 3), round(op["h"], 3))
         sets[key] = sets.get(key, 0) + 1
+    for op in E["openings"]:                       # แบ็กอัพ: ประตู-หน้าต่างทีละช่อง ตามตำแหน่ง (owner 26 Dec)
+        code, _spec = CAT.opening_type(op["op"])
+        sp_ = CAT.OPENING_TYPES[code]
+        w, h = round(op["w"], 3), round(op["h"], 3)
+        tag = f"{code} {sp_['name']} {w:.2f}×{h:.2f} ม."
+        bk("opening", code, f"{at(op['op'].get('x', 0.0), op['op'].get('y', 0.0))} ชั้น {op['floor'] + 1}",
+           f"กว้าง {w:.2f} × สูง {h:.2f} = {w * h:.2f} ตร.ม. · ขอบรอบช่อง {2 * (w + h):.2f} ม."
+           + (f" · ขอบล่างสูงจากพื้น {op['sill']:.2f} ม." if op.get("sill") else ""), 1, "ชุด",
+           f"{tag} — ชุดอลูมิเนียมพร้อมกระจกและอุปกรณ์" if sp_["frame"] == "alu" else f"{tag} — วงกบ",
+           w=w, h=h, sill=float(op.get("sill") or 0.0), door=sp_["kind"] == "door", name=sp_["name"])
     for (code, w, h), cnt in sorted(sets.items()):
         spec = CAT.OPENING_TYPES[code]
         door = spec["kind"] == "door"
@@ -1184,6 +1288,21 @@ def compute(data, gate: bool = False) -> dict:
         # เกี่ยวข้องกับการปูกระเบื้อง ในห้องแต่ละห้อง ตามการใช้งาน โดยให้ผู้ใช้เลือกสีได้ และให้มี Boq ด้วย»)
         from core import wanic_tiling as TL
         tq = TL.quantities(E, o["floor_recipe"], holes)
+        for e in B.room_slabs(E):                 # แบ็กอัพ: ผิวพื้นทีละห้อง (owner 26 Dec), the same area as tq
+            rm = e["room"]
+            fin = CAT.finish_of(rm, o["floor_recipe"], s)
+            x0, y0, x1, y1 = B.room_inner(E, rm, e["floor"])
+            a0 = max(x1 - x0, 0.0) * max(y1 - y0, 0.0)
+            hole_ = B.hole_area((rm["x"], rm["y"], rm["x"] + rm["w"], rm["y"] + rm["d"]),
+                                holes.get(e["floor"]) or []) if holes else 0.0
+            a = max(a0 - hole_, 0.0)
+            code, col = fin["floor"], fin["floor_color"]
+            rc = RC.find(code)
+            nm = (rc["name"] if rc else f"พื้น (สูตร {code})") + (
+                f" สี{col}" if code not in ("9.3", "9.4", "9.5", "9.6") else "")
+            bk("floor", f"{rm.get('name') or 'ห้อง'} ชั้น {e['floor'] + 1}", nm.split(" (")[0][:40],
+               f"{x1 - x0:.2f} × {y1 - y0:.2f} = {a0:.2f}" + (f" − ช่องบันได {hole_:.2f}" if hole_ else ""),
+               a, "ตร.ม.", nm, w=x1 - x0, d=y1 - y0, hole=hole_, area=a, ceil=False)
         for code, a in sorted(tq["screed"].items()):
             rc = RC.find(code)
             name = rc["name"] if rc else f"ปูนทรายรองพื้น (สูตร {code})"
@@ -1223,8 +1342,13 @@ def compute(data, gate: bool = False) -> dict:
                                                                               holes.get(k + 1) or [])
                 continue
             x0, y0, x1, y1 = B.room_inner(E, rm, k)
-            ceil[ct] = ceil.get(ct, 0.0) + (x1 - x0) * (y1 - y0) - B.hole_area((x0, y0, x1, y1),
-                                                                                holes.get(k + 1) or [])
+            hole_ = B.hole_area((x0, y0, x1, y1), holes.get(k + 1) or [])
+            ceil[ct] = ceil.get(ct, 0.0) + (x1 - x0) * (y1 - y0) - hole_
+            bk("ceiling", f"{rm.get('name') or 'ห้อง'} ชั้น {k + 1}", B.CEILING_TYPES[ct][0][:40],
+               f"{x1 - x0:.2f} × {y1 - y0:.2f} = {(x1 - x0) * (y1 - y0):.2f}"
+               + (f" − ช่องบันได {hole_:.2f}" if hole_ else "") + f" · ฉากริมผนัง {2 * ((x1 - x0) + (y1 - y0)):.2f} ม.",
+               (x1 - x0) * (y1 - y0) - hole_, "ตร.ม.", B.CEILING_TYPES[ct][0],
+               w=x1 - x0, d=y1 - y0, hole=hole_, area=(x1 - x0) * (y1 - y0) - hole_, ceil=True)
             cper[ct] = cper.get(ct, 0.0) + 2 * ((x1 - x0) + (y1 - y0))
         for ct, area in ceil.items():
             name, lab, frame, sub, main = B.CEILING_TYPES[ct]
@@ -1342,6 +1466,11 @@ def compute(data, gate: bool = False) -> dict:
                 kgm = P.weight_per_m(fam, params)
                 with_w, pieces = S.steel_pieces(length, roof)
                 kg = pieces * S.STEEL_BAR_LENGTH * kgm
+                _book("roof_steel", label + (f" · {r_label}" if r_label else ""), "โครงหลังคา",
+                   f"ยาวรวม {length:.2f} ม. + เผื่อ {S.STEEL_ROOF_WASTE.get(roof, 3.0):g}% = {with_w:.2f} ม. → "
+                   f"{pieces} ท่อน × 6 ม. × {kgm:.2f} กก./ม.", kg, "กก.",
+                   f"โครงหลังคาเหล็ก {label}" + (f" · {r_label}" if r_label else ""),
+                   length=length, pieces=pieces, kgm=kgm, per=_perimeter(fam, params), fam=fam)
                 bl.add(g, f"โครงหลังคาเหล็ก {label}", kg, "กก.",
                          mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
                          basis=f"ยาว {length:.2f} ม. + {S.STEEL_ROOF_WASTE.get(roof, 3.0):g}%"
@@ -1419,6 +1548,15 @@ def compute(data, gate: bool = False) -> dict:
                              basis="ความยาวตามแนวชายคา", ref="ว480 2.1.10")
             slope = sum(_area3(p) for p in lines["skin"])
             waste = S.ROOFING_WASTE.get(roof, 3.0)
+            for i_pl, pl_ in enumerate(lines["skin"], 1):      # แบ็กอัพ: ผืนหลังคาทีละผืน (owner 26 Dec)
+                a3 = _area3(pl_)
+                a2 = abs(sum(pl_[k][0] * pl_[(k + 1) % len(pl_)][1] - pl_[(k + 1) % len(pl_)][0] * pl_[k][1]
+                             for k in range(len(pl_)))) / 2
+                ang = math.degrees(math.acos(min(1.0, a2 / a3))) if a3 > 1e-9 else 0.0
+                _book("roof", f"ผืนหลังคาที่ {i_pl}" + (f" · {r_label}" if r_label else ""), tile["name"],
+                   f"พื้นที่ราบ {a2:.2f} ÷ cos {ang:.1f}° = พื้นที่ลาด {a3:.2f} ตร.ม.", a3, "ตร.ม.",
+                   (tile["name"] if tile["unit"] == "ตร.ม." else f"ค่าแรงมุง{tile['name']}")
+                   + (f" · {r_label}" if r_label else ""), flat=a2, slope=a3, deg=ang)
             la, lr, lv = tile["lab"]
             if la == "2.1.1" and roof == "hip":
                 la = "2.1.1h"
@@ -1840,7 +1978,7 @@ def compute(data, gate: bool = False) -> dict:
     # แบบนำเข้าไม่สมบูรณ์ (owner, 3 Dec): what the program added says so on its lines and in the notes
     from core import wanic_import_fill as IF
     IF.boq_notes(data, bill.lines, notes)
-    return {"lines": bill.lines, "groups": groups, "need": need, "backup": backup,
+    return {"lines": bill.lines, "groups": groups, "need": need, "backup": backup, "rebar_by": rebar_by,
             "totals": _totals(bill.lines), "rebar": rebar, "notes": notes,
             "province": province, "price_month": month,
             "price_ref": price_ref(province, month),

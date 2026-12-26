@@ -38,8 +38,8 @@ def test_every_member_is_listed_and_every_part_equals_the_boq():
     assert "→" in gb["rows"][0]["where"] and "ครึ่งเสา" in gb["rows"][0]["how"]
     # nothing in the bill is left out: the structural lines and the rest together are every line
     rest = next(p for p in parts if "รายการอื่น" in p["title"])
-    checked = sum(len(c["line"].split(" + ")) for p in parts for c in p["checks"])
-    assert len(rest["rows"]) + checked == len(r["lines"])
+    checked = {d for p in parts for c in p["checks"] for d in c.get("descs") or []}   # bar checks: no line
+    assert len(rest["rows"]) + len(checked) == len(r["lines"])
 
 
 def test_piles_are_counted_per_footing():
@@ -69,10 +69,42 @@ def test_every_part_has_a_picture_in_the_sheet():
         png = BP.picture(p["sec"], p["dims"], p["mark"])
         assert png and png[:8] == b"\x89PNG\r\n\x1a\n", p["title"]
     sh = T.backup_sheet(r)
-    assert len(sh.images) == len(parts)
+    # a picture a member type (one for the footing's other parts); a type with nothing to draw has none
+    want = sum(1 for p in parts for cd in p["cards"][:1 if p["sec"] in T.ONE_CARD else T.MAX_CARDS]
+               if BP.picture(p["sec"], {**cd["dims"], "bars": cd["row"].get("bars") or []}, cd["mark"]))
+    assert len(sh.images) == want >= len(parts)
     td = {"rates": Q.to_rates(r), "settings": {}}
     z = zipfile.ZipFile(io.BytesIO(T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=r)))
     names = z.namelist()
-    assert sum(n.startswith("xl/media/") for n in names) == len(parts)
+    assert sum(n.startswith("xl/media/") for n in names) == want
     assert any(n.startswith("xl/drawings/drawing") for n in names)
     assert "image/png" in z.read("[Content_Types].xml").decode()
+
+
+def test_every_trade_is_taken_off_piece_by_piece():
+    """Owner 26 Dec (the reference screens, «ทุกๆ งาน»): walls, wall tiles, stairs, doors and windows, floors,
+    ceilings, the roof frame and the roof planes each member by member, a card a type, the bars a member —
+    and every part, its bars too, equal to the BOQ."""
+    r = Q.compute(_house(pile=True))
+    parts = BK.build(r)
+    by = {p.get("sec"): p for p in parts}
+    for sec in ("wall", "stair", "opening", "floor", "ceiling", "roof_steel", "roof"):
+        assert sec in by and by[sec]["rows"] and by[sec]["cards"], sec
+        assert all(c["ok"] for c in by[sec]["checks"]), sec
+    ok, n = BK.summary(parts)
+    assert ok == n
+    bars = [c for p in parts for c in p["checks"] if c["line"].startswith("เหล็กเสริม")]
+    assert bars and all(c["ok"] for c in bars)                 # each member's bars add up to the BOQ's
+    beam = by["beam"]["cards"][0]
+    assert any("เหล็กปลอก" in t for t in beam["lines"]) and any("เหล็กบน" in t for t in beam["lines"])
+    wall = by["wall"]["cards"][0]["lines"]
+    assert any("ช่องเปิด" in t for t in wall) and by["wall"]["rollup"]
+    roof = by["roof"]["cards"][0]["lines"]
+    assert any("cos" in t for t in roof)
+    foot = by["footing"]["cards"][0]["lines"]
+    assert any("ผังเข็ม" in t for t in foot)
+    from core import wanic_backup_pics as BP
+    for sec in ("wall", "stair", "opening", "floor", "ceiling", "roof_steel", "roof", "column", "beam"):
+        cd = by[sec]["cards"][0]
+        png = BP.picture(sec, {**cd["dims"], "bars": cd["row"].get("bars") or []}, cd["mark"])
+        assert png and png[:4] == b"\x89PNG", sec

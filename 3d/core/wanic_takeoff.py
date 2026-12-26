@@ -1133,6 +1133,12 @@ def _backup_picture(part):
         return None
 
 
+#: member types drawn a part (a picture each); the rest are in the part's table
+MAX_CARDS = 12
+#: the footing's other parts: its type cards are all in «5. คอนกรีตฐานราก»; one example here
+ONE_CARD = ("pile", "dig", "sand", "lean", "footing_form")
+
+
 def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
     """แบ็กอัพชีต (owner 26 Dec): every member from the piles to the roof — grid, sizes, arithmetic,
     quantity — each part summed and checked against its BOQ line, with a column to tick by hand."""
@@ -1152,11 +1158,26 @@ def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
     for p in parts:
         r = sh.add([p["title"], "", "", "", "", "", ""], 6)
         sh.merges.append(f"A{r}:G{r}")
-        png = _backup_picture(p) if pictures else None
-        if png:                                        # รูปประกอบ (owner 26 Dec): for anyone to read the part by
-            sh.images.append((png, r + 1, 1, 560, 230))
-            for _ in range(12):                        # rows the picture sits over (12 × 20 px)
-                sh.heights[sh.add([""] * 7)] = 230 * 0.75 / 12
+        cards = p.get("cards") or [None]
+        lim = 1 if p.get("sec") in ONE_CARD else MAX_CARDS
+        for cd in cards[:lim]:
+            # owner 26 Dec (the reference screens): a card a member type — its picture, then its arithmetic
+            if cd:
+                r = sh.add([f"แบบ {cd['mark']} · {cd['count']} ชิ้น", "", "", "", "", "", ""], 3)
+                sh.merges.append(f"A{r}:G{r}")
+            png = _backup_picture({**p, "dims": {**cd["dims"], "bars": cd["row"].get("bars") or []},
+                                   "mark": cd["mark"]} if cd else p) if pictures else None
+            if png:                                    # รูปประกอบ (owner 26 Dec): for anyone to read the part by
+                sh.images.append((png, len(sh.rows) + 1, 1, 560, 230))
+                for _ in range(12):                    # rows the picture sits over (12 × 20 px)
+                    sh.heights[sh.add([""] * 7)] = 230 * 0.75 / 12
+            for t in (cd or {}).get("lines") or []:
+                r = sh.add(["", "• " + t, "", "", "", "", ""], 1)
+                sh.merges.append(f"B{r}:G{r}")
+        if len(cards) > lim:
+            r = sh.add(["", ("(ทุกแบบของฐานรากแสดงครบในหัวข้อ 5. คอนกรีตฐานราก) " if lim == 1 else "")
+                        + f"(แบบอื่นอีก {len(cards) - lim} แบบ ดูรายชิ้นในตารางด้านล่าง)", "", "", "", "", ""], 1)
+            sh.merges.append(f"B{r}:G{r}")
         sh.add(["ลำดับ", "ชิ้นส่วน / รายการ", "ตำแหน่ง", "วิธีคำนวณ (ขนาด ม.)", "ปริมาณ", "หน่วย",
                 "ผู้ตรวจ ✓"], style=3)
         for row in p["rows"]:
@@ -1170,6 +1191,16 @@ def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
             w = f" · เผื่อ {c['waste']:g}% = {c['qty']:g}" if c.get("waste") else ""
             sh.add(["", "รวม", c["line"], f"BOQ สุทธิ {c['boq']:g} {c['unit']}{w}", c["sum"], c["unit"], mark],
                    styles=[6, 6, 4, 4, 7, 6, 6])
+        if p.get("rebar"):                             # เหล็กเสริมของส่วนนี้ แยกขนาด (ทุกชิ้นรวมกัน)
+            sh.add(["", "เหล็กเสริม (ขนาด)", "ยาวรวม (ม.)", "น้ำหนัก (กก.) · ท่อน 10 ม.", "กก.", "", ""], style=3)
+            for sz, m, kg, nb in p["rebar"]:
+                sh.add(["", sz, m, f"{kg:,.2f} กก. ≈ {nb} ท่อน", kg, "กก.", ""], styles=[4, 4, 5, 4, 5, 4, 4])
+        if p.get("rollup"):                            # ตารางสรุปผลรวมปริมาณวัสดุหมวดนี้ (จาก BOQ)
+            r = sh.add(["", "ตารางสรุปผลรวมปริมาณวัสดุหมวดนี้ (ตาม BOQ รวมเผื่อแล้ว)", "", "", "", "", ""], 3)
+            sh.merges.append(f"B{r}:D{r}")
+            for desc, q, u in p["rollup"]:
+                r = sh.add(["", desc, "", "", q, u, ""], styles=[4, 4, 4, 4, 5, 4, 4])
+                sh.merges.append(f"B{r}:D{r}")
     for r_ in range(1, len(sh.rows) + 1):
         sh.heights.setdefault(r_, 18.0)
     sh.add([""] * 7)
