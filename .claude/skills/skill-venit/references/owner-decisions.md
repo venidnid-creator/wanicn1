@@ -230,3 +230,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 25 Dec «ทำ ที่ยังไม่ได้ทำ» → vent pipe Ø 2" in the model (out of the wall under the eaves, insect cap, per the SN standard 4.1/4.2) and billed from it; the 0.40 screen pit SP of the SN sheets drawn on the treated-water line and billed once.
 - 25 Dec «เพิ่มรูป เวนิช จูเนียร์ เข้าไปโปรแกรม เป็นค่าเริ่มต้น» → the default scale figure of a new document is «Venit Junior» (0.90 m); the RTK picture stays selectable.
 - 25 Dec «อนุมัติ สร้างตัวติดตั้งทดสอบ» → test installer 2026.12.25.1 built (release=false, not published).
+- 26 Dec «ทำต่อให้ครบทุกข้อเลยครับ» → wall plate on the ring beam checked for wind lift between J-bolts (BOQ + 3-D); Ss/S1 by district and the Bangkok basin zones from the owner's มยผ. 1301/1302-61 rev.1 PDF (values only from the PDF).
