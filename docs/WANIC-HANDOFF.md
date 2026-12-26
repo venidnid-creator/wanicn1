@@ -768,3 +768,4 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 - 26 Dec: แบ็กอัพชีต → core/wanic_backup.py + T.backup_sheet; rows from Q.compute result["backup"]; checked against BOQ net.
 - 26 Dec: แบ็กอัพชีตทุกงาน (บันได ผนัง กรุผนัง ประตู-หน้าต่าง ผิวพื้น ฝ้า โครงเหล็ก ผืนหลังคา) + การ์ดรายแบบ + เหล็กรายชิ้น เทียบ BOQ (rebar_by) — history (68).
 - 26 Dec: แบ็กอัพชีตพิมพ์ A4 แนวตั้ง (ตัดคำ ความสูงแถวอัตโนมัติ รูปพอดีคอลัมน์ เลขหน้า) — history (69).
+- 26 Dec: GOV-OFFICE-S (กรมชลประทาน) มีผังแล้ว · ตรวจแบบกรมโยธาฯ/ราชการ 109 แบบ ผ่านทุกแบบ · รายการรอข้อมูลเจ้าของถูกตัดออก — history (70).
