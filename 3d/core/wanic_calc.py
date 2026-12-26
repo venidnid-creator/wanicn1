@@ -1855,7 +1855,7 @@ def roof_checks(data, b_, out):
     out.append(covering_rules(s))
     # below the rafters every member carries the purlins and the rafters too (handout 26 Dec)
     q_slope = q_slope + roof_frame_kg(s)
-    _wall_plate(s, b_, out, rooms, chain, cosp, shed)
+    _wall_plate(s, b_, out, rooms, chain, cosp, shed, data)
     aisc_rows(s, b_, out)
     if shed:
         # a lean-to has no ridge, no hips and no king posts: the roof's area is all that is left
@@ -2157,7 +2157,88 @@ def aisc_rows(s, b_, out):
         out.append(Member("roof", f"หน้าตัดเหล็ก {lab}", dem, cap, a["lam"], note))
 
 
-def _wall_plate(s, b_, out, rooms, chain, cosp, shed):
+#: J-bolt ยึดอะเสกับคานรับหลังคา ค.ส.ล. (owner 26 Dec, the roof handout: the plate on the ring beam is held
+#: down between the columns): one bent bar into the beam, its pull at 0.5 fy on the bar's area
+PLATE_BOLT = {"bolt": "DB12", "d": 1.2, "embed": 0.30, "hook": 0.10, "stick": 0.05}
+
+
+def _plate_moment(R_, sp_r, L, w_self=0.0):
+    """(M kg·m, δ·EI kg·m³) of a plate span L under equal point loads R_ every sp_r — the worse of a load at
+    mid-span or two straddling it."""
+    best = None
+    for off in (0.0, sp_r / 2):
+        pts = []
+        a = L / 2 - off
+        while a > 1e-6:
+            a -= sp_r
+        a += sp_r
+        while a < L - 1e-6:
+            pts.append(a)
+            a += sp_r
+        M = max((sum(R_ * (x * (L - p) / L if x <= p else p * (L - x) / L) for p in pts)
+                 + w_self * x * (L - x) / 2) for x in [L / 2] + pts)
+        dEI = (sum(R_ * p * (3 * L * L - 4 * p * p) / 48 if p <= L / 2 else
+                   R_ * (L - p) * (3 * L * L - 4 * (L - p) ** 2) / 48 for p in pts) + 5 * w_self * L ** 4 / 384)
+        if best is None or M > best[0]:
+            best = (M, dEI, len(pts))
+    return best
+
+
+def plate_anchor(data, b_=None):
+    """The hold-down of the wall plate (อะเส) where it lies on the roof's RC ring beams: the wind's lift at each
+    rafter seat (0.6D + W, as :func:`_roof_anchor`), the plate spanning between its anchors under it, and the
+    anchor spacing — the column spacing when the plate and the column-head bolts carry it, else the widest
+    whole number of rafter bays that does. ``None`` when the roof has no steel wall plate on ring beams.
+    The 3-D model, the BOQ and the calc all take the spacing from here."""
+    s = B.settings_of(data)
+    if not s.get("wall_plate") or s.get("roof") not in B.ROOF_TYPES:
+        return None
+    try:
+        E_ = B.elements(data)
+    except Exception:                                  # noqa: BLE001 - a model that cannot be laid out
+        return None
+    if not any(e.get("roof") for e in E_["beams"]):
+        return None
+    fl = stacked_floors(data)
+    rooms = fl[-1]["rooms"] if fl else []
+    if not rooms:
+        return None
+    b_ = b_ or basis(data)
+    pitch = math.radians(float(s["pitch"]))
+    cosp = math.cos(pitch)
+    tile = tile_weight(s)
+    sp_r = max(float(s["rafter_sp"]), 0.2)
+    ov = float(s.get("overhang") or 0.0)
+    half = min(max(r["x"] + r["w"] for r in rooms) - min(r["x"] for r in rooms),
+               max(r["y"] + r["d"] for r in rooms) - min(r["y"] for r in rooms)) / 2
+    run = shed_info(s, rooms)["run"] if s.get("roof") == "shed" else half
+    up = 0.7 * b_["wind"] - 0.6 * tile * cosp
+    lift = max(up * sp_r * (run / 2 + ov) / cosp + 0.8 * b_["wind"] * sp_r * ov, 0.0)
+    xs = sorted({round(v, 3) for r in rooms for v in (r["x"], r["x"] + r["w"])})
+    ys = sorted({round(v, 3) for r in rooms for v in (r["y"], r["y"] + r["d"])})
+    L = max([b - a for a, b in zip(xs, xs[1:])] + [b - a for a, b in zip(ys, ys[1:])] + [0.5])
+    sec = section(s.get("wallplate") or "C 150×65×20×3.2")
+    nd = 2 if (s.get("dbl_wallplate") and not sec["timber"]) else 1
+    cap = fb_allow(sec, b_) * 1e4 * sec["S"] * nd
+    Ta = 0.5 * b_["fy_db"] * math.pi * PLATE_BOLT["d"] ** 2 / 4
+    cands = [L] + [k * sp_r for k in range(int(L / sp_r - 1e-6), 0, -1)]
+    pick = None
+    for sa in cands:
+        M, _d, _n = _plate_moment(lift, sp_r, sa)
+        T = lift * max(sa / sp_r, 1.0)
+        if M <= cap and (sa >= L - 1e-6 or T <= Ta):
+            pick = (sa, M, T)
+            break
+    if pick is None:
+        sa = sp_r
+        M, _d, _n = _plate_moment(lift, sp_r, sa)
+        pick = (sa, M, lift)
+    sa, M, T = pick
+    return {"sp": sa, "L": L, "lift": lift, "M": M, "cap": cap, "T": T, "Ta": Ta, "nd": nd, "sec": sec,
+            "label": s.get("wallplate") or "C 150×65×20×3.2", "extra": sa < L - 1e-6, "up": up}
+
+
+def _wall_plate(s, b_, out, rooms, chain, cosp, shed, data=None):
     """อเส (wall plate) — the last link of แป → จันทัน → อเส (course, Lesson 5 · the lean-to chain): the
     rafters at their spacing set their end reactions on it as point loads, the plate spans between the
     columns of the top floor. The point loads are placed where the rafters sit (the worst of a rafter at
@@ -2165,6 +2246,26 @@ def _wall_plate(s, b_, out, rooms, chain, cosp, shed):
     if not s.get("wall_plate") or "rafter" not in chain:
         return
     w_r, span_r, sp_r = chain["rafter"]
+    pa = plate_anchor(data, b_) if data is not None else None
+    if pa:
+        # on the ring beam (owner 26 Dec): the rafters' weight goes straight down into the beam (it is in the
+        # beam's load already); the plate bends only under the wind's lift, between its J-bolts
+        rr = pa["M"] / pa["cap"] if pa["cap"] else 9.9
+        rt = pa["T"] / pa["Ta"] if (pa["extra"] and pa["Ta"]) else 0.0
+        nd = pa["nd"]
+        bolt = (f"J-bolt {PLATE_BOLT['bolt']} ฝังคาน {PLATE_BOLT['embed']:.2f} ม. @ {pa['sp']:.2f} ม. "
+                f"(แรงดึง {pa['T']:,.0f} ≤ 0.5fy·A {pa['Ta']:,.0f} กก.)" if pa["extra"]
+                else f"ยึดที่หัวเสา @ {pa['L']:.2f} ม. (เพลทหัวเสา + J-bolt)")
+        out.append(Member("roof", f"อเส {pa['label']}" + (" (วางคู่)" if nd == 2 else " (วางเดี่ยว)")
+                          + (" (เพิงหมาแหงน)" if shed else ""),
+                          f"วางบนคานรับหลังคา ค.ส.ล. ตลอดแนว — น้ำหนักจากจันทันลงคาน · แรงยกจากลม "
+                          f"{pa['lift']:,.0f} กก./จันทัน @ {sp_r:.2f} ม. · M = {pa['M']:,.1f} กก.-ม. (ช่วงยึด {pa['sp']:.2f} ม.)",
+                          f"Ma = Fb·S{' × 2' if nd == 2 else ''} {pa['cap']:,.1f} กก.-ม. · {bolt}",
+                          max(rr, rt), "0.6D + W: แรงยกสุทธิ "
+                          f"{pa['up']:,.1f} กก./ตร.ม. + ลมดันใต้ชายคา · ช่วงยึดกว้างสุดที่อเสและ J-bolt รับได้",
+                          qty=pa["lift"], qty_unit="กก. ต่อจันทัน (แรงยก)"))
+        out[-1].strength = max(rr, rt)
+        return
     # the rafter's end reaction: a simple bay plate → strut (or plate → plate on a lean-to without struts)
     R_ = chain.get("rafter_R") or w_r * span_r / 2           # with the eave's cantilever (handout 26 Dec)
     lbl = s.get("wallplate") or "C 150×65×20×3.2"

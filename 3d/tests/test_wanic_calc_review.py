@@ -101,7 +101,7 @@ def test_the_building_weighs_what_reaches_the_footings():
     walls = sum(D_ * b_["wall_kg_m2"] * (float(s["floor_h"]) - 0.4) * math.dist(w["p0"], w["p1"])
                 for w in E["walls"])
     o = float(s["overhang"])
-    roof = (D_ * C.tile_weight(s) / math.cos(math.radians(float(s["pitch"]))) + L_ * b_["ll_roof"]) * \
+    roof = (D_ * (C.tile_weight(s) + C.roof_frame_kg(s)) / math.cos(math.radians(float(s["pitch"]))) + L_ * b_["ll_roof"]) * \
         (9.8 + 2 * o) * (6.9 + 2 * o)
     cols = sum(D_ * float(lib[c["mark"]]["b"]) * float(lib[c["mark"]]["h"]) * gc * abs(c["z1"] - c["z0"])
                for c in E["columns"] + E["stumps"])
@@ -322,7 +322,8 @@ def test_lean_to_chain_purlin_rafter_wall_plate():
     assert any(m.name.startswith("ขื่อ") for m in mem)
     assert all("ผนังสูง" in m.note for m in mem if m.name.startswith("ดั้ง"))
     plate = next(m for m in C.analyse(d)["members"] if m.name.startswith("อเส"))
-    assert "แรงจุดจากจันทัน" in plate.demand
+    # owner 26 Dec: on the ring beam the rafters' weight goes into the beam; the plate takes the wind's lift
+    assert "คานรับหลังคา" in plate.demand and "แรงยกจากลม" in plate.demand
 
 
 def test_key_plan_tributary_and_controlled_work():
@@ -667,13 +668,14 @@ def test_the_wall_plate_and_the_hip_are_laid_double_when_the_largest_c_fails():
     """อเส / ตะเฆ่สัน past the largest C of the catalogue: the auto-design lays the same C two back to back
     (as the 3D and the BOQ already draw a «วางคู่» member) and the calc counts the two."""
     from core import wanic_autodesign as AU
+    # owner 26 Dec (the roof handout): the plate lies on the RC ring beam along its whole length — the rafters'
+    # weight goes into the beam, the plate bends only under the wind's lift between its hold-downs, so a 6 m
+    # bay no longer needs a double plate; it is held at the column heads or by J-bolts between them
     d = _house([6.0, 6.0], [5.0, 5.0], 1)
     res = C.analyse(d)
-    assert any(m.name.startswith("อเส") and not m.ok for m in res["members"])
-    out = AU.design(d)
-    assert d["settings"].get("dbl_wallplate") is True
-    plate = [m for m in out["res"]["members"] if m.name.startswith("อเส")]
-    assert plate and all(m.ok and "(วางคู่)" in m.name for m in plate)
+    plate = [m for m in res["members"] if m.name.startswith("อเส")]
+    assert plate and all(m.ok and "คานรับหลังคา" in m.demand for m in plate)
+    assert all("หัวเสา" in m.capacity or "J-bolt" in m.capacity for m in plate)
     d2 = _house([3.5, 4.5, 3.5, 4.0], [4.0, 4.0, 3.0], 1)
     d2.setdefault("settings", {})["roof"] = "hip"
     out2 = AU.design(d2)

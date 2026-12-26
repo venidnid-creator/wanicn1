@@ -31,8 +31,8 @@ AP, RP_EXT, RP_INT = 1.0, 2.5, 1.5
 
 def sds_sd1(p) -> tuple:
     from core import wanic_lateral as LT
-    Fa, Fv = LT.site_factors(p["site"], float(p["Ss"]), float(p["S1"]))
-    return 2 / 3 * Fa * float(p["Ss"]), 2 / 3 * Fv * float(p["S1"])
+    dz = LT.design_sds_sd1(p)
+    return dz["SDS"], dz["SD1"]
 
 
 def soft_storey(lat) -> list:

@@ -314,6 +314,53 @@ def fish_plate_kg() -> float:
     return 2 * lp * hp * tp * 7850.0
 
 
+def plate_bolts(data, lines) -> list:
+    """The J-bolts holding the wall plate (อะเส) down to the ring beam between the column heads, where the
+    calc (:func:`wanic_calc.plate_anchor`) found the column spacing too wide for the wind's lift: points
+    (x, y, z) along the plate at the anchor spacing, none on a column head. The 3-D model and the BOQ both
+    take them from here."""
+    if not lines.get("plate"):
+        return []
+    from core import wanic_calc as C
+    pa = C.plate_anchor(data)
+    if not pa or not pa["extra"]:
+        return []
+    sp = pa["sp"]
+    heads = [(h[0], h[1]) for h in lines.get("heads") or []]
+    out, seen = [], set()
+    for seg in lines["plate"]:
+        (x0, y0, z0), (x1, y1, _z1) = seg[0], seg[-1]
+        L = math.hypot(x1 - x0, y1 - y0)
+        n = int(L / sp + 1e-6)
+        for i in range(1, n + 1):
+            t = min(i * sp / L, 1.0) if L else 0.0
+            x, y = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+            if any(math.hypot(x - hx, y - hy) < 0.3 for hx, hy in heads):
+                continue
+            key = (round(x, 2), round(y, 2))
+            if key not in seen:
+                seen.add(key)
+                out.append((x, y, z0))
+    return out
+
+
+def plate_bolt(x, y, z):
+    """One J-bolt through the wall plate's flange into the ring beam (the plate's underside at ``z``)."""
+    from core import wanic_calc as C
+    pb = C.PLATE_BOLT
+    bx = _Boxes((x, y), (1.0, 0.0), z)
+    r = 0.006
+    steel = _paint("metal")
+    bx.box(-r, r, -r, r, -pb["embed"], pb["stick"], steel)
+    bx.box(-pb["hook"], r, -r, r, -pb["embed"], -pb["embed"] + 2 * r, steel)
+    g = bx.group(f"J-bolt ยึดอะเส {pb['bolt']}", "roof", "headplate", "J-bolt ยึดอะเส", "IfcMechanicalFastener")
+    if g is not None:
+        g.ext[EXT_KEY]["info"] = [["ชนิด", "J-bolt ยึดอะเสกับคานรับหลังคา ค.ส.ล. ระหว่างหัวเสา (กันแรงยกจากลม)"],
+                                  ["เหล็ก", f"{pb['bolt']} ฝังคาน {pb['embed']:.2f} ม. งอขอ {pb['hook'] * 100:.0f} ซม."],
+                                  ["ตำแหน่ง", f"x {x:.2f} y {y:.2f} ระดับ {z:.2f} ม."]]
+    return g
+
+
 def head_plate(x, y, z):
     """A column-head plate and its four J-bolts at the column (x, y), the
     plate's top at ``z`` (the top of the ring beam)."""
@@ -6930,6 +6977,8 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
     if s.get("head_plate", True) and (lines.get("plate") or lines.get("tie")):
         for h in lines.get("heads") or []:
             add(head_plate(h[0], h[1], h[2] if len(h) > 2 else lines["z0"]), "headplate")
+        for pt in plate_bolts(data, lines):
+            add(plate_bolt(*pt), "headplate")
     if s.get("fish_plate", True):
         gf, _nf = fish_plates(lines, s)
         add(gf, "fishplate")

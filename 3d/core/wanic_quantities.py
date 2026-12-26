@@ -1299,6 +1299,15 @@ def compute(data, gate: bool = False) -> dict:
                                f"{hp['embed'] + hp['hook'] + hp['stick']:.2f} ม. × 0.888 กก./ม.",
                          ref="ว480 1.10.2 (บาท/ตัน ÷ 1,000)")
                 paint_a += heads * 2 * hp["b"] * hp["b"]
+            nb = len(B.plate_bolts(data, lines)) if heads else 0
+            if nb:
+                from core import wanic_calc as C_
+                pb = C_.PLATE_BOLT
+                lb = pb["embed"] + pb["hook"] + pb["stick"] + 0.05
+                bl.add(g, f"J-bolt {pb['bolt']} ยึดอะเสกับคานรับหลังคา", nb * lb * 0.888, "กก.", mat_key=pb["bolt"],
+                         lab=labour.get("1.10.2", 0.0) / 1000.0, lab_code="1.10.2",
+                         basis=f"{nb} ตัว × {lb:.2f} ม. × 0.888 กก./ม. (ระยะยึดตามรายการคำนวณ)",
+                         ref="ว480 1.10.2 (บาท/ตัน ÷ 1,000)")
             if s.get("fish_plate", True):
                 fj = B.fish_joints(lines, s)
                 pieces = B.fish_plate_pieces(fj)              # the plates the model lays (owner 25 Dec)

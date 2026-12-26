@@ -247,6 +247,23 @@ class LateralDialog(QDialog):
         self.terrain.addItem("A ที่โล่ง / ชายทะเล", "A")
         self.terrain.addItem("B ชานเมือง / ในเมือง", "B")
         self.terrain.setCurrentIndex(0 if p["terrain"] == "A" else 1)
+        # มยผ. 1301/1302-61 ตารางที่ 1.4-1 / แอ่งกรุงเทพฯ 1.4.5.2 (owner 26 Dec): the district picks Ss, S1
+        from core import wanic_province as PV
+        from core import wanic_seismic_map as SM
+        self.prov = PV.site_of(data)
+        self.dist = QComboBox()
+        own = (data or {}).get("lateral") or {}
+        self.dist.addItem("ค่าสูงสุดของจังหวัด (ยังไม่ระบุอำเภอ)" if self.prov else "— ไม่ทราบจังหวัด —", None)
+        self.dist.addItem("กรอก Ss / S1 เอง", "__user__")
+        for k in SM.districts(self.prov):
+            self.dist.addItem(f"อ.{k}", k)
+        if p.get("ss_from") == "user":
+            self.dist.setCurrentIndex(1)
+        elif p.get("district"):
+            self.dist.setCurrentIndex(max(0, self.dist.findData(p["district"])))
+        self._own_ss = (float(own["Ss"]), float(own["S1"])) if ("Ss" in own and "S1" in own) else None
+        form.addRow(f"อำเภอ (จ.{self.prov})" if self.prov else "อำเภอ", self.dist)
+        self.dist.currentIndexChanged.connect(self._pick_district)
         form.addRow("Ss (ตามอำเภอ, ตาราง มยผ.)", self.sp["Ss"])
         form.addRow("S1 (ตามอำเภอ)", self.sp["S1"])
         form.addRow("ประเภทชั้นดิน", self.site)
@@ -317,8 +334,28 @@ class LateralDialog(QDialog):
         t.horizontalHeader().setStretchLastSection(True)
         return t
 
+    def _pick_district(self, *_):
+        """The district's Ss, S1 from ตารางที่ 1.4-1 written into the boxes (the basin: its zone, no Ss/S1)."""
+        from core import wanic_seismic_map as SM
+        k = self.dist.currentData()
+        if k == "__user__":
+            self.recalc()
+            return
+        tab = SM.ss_s1(self.prov, k or "")
+        if tab and not SM.basin_zone(self.prov, k or ""):
+            for key in ("Ss", "S1"):
+                self.sp[key].blockSignals(True)
+                self.sp[key].setValue(float(tab[key]))
+                self.sp[key].blockSignals(False)
+        self.recalc()
+
     def params(self) -> dict:
         p = {k: w.value() for k, w in self.sp.items()}
+        k = self.dist.currentData()
+        if k is None:                                  # the province's largest from the table
+            p.pop("Ss"), p.pop("S1")
+        elif k != "__user__":
+            p["district"] = k
         p.update(eq_on=self.eq_on.isChecked(), standard=self.std.currentData(), site=self.site.currentData(),
                  system=self.system.currentData(), zone=self.zone.currentData(), wind_std=self.wstd.currentData(),
                  wind_zone=self.wzone.currentData(), terrain=self.terrain.currentData())
@@ -327,8 +364,10 @@ class LateralDialog(QDialog):
     def recalc(self, *_):
         p = self.params()
         new = p["standard"] == "new"
-        for w in (self.sp["Ss"], self.sp["S1"], self.site):
-            w.setEnabled(p["eq_on"] and new)
+        for w in (self.sp["Ss"], self.sp["S1"]):
+            w.setEnabled(p["eq_on"] and new and self.dist.currentData() == "__user__")
+        self.site.setEnabled(p["eq_on"] and new)
+        self.dist.setEnabled(p["eq_on"] and new)
         for w in (self.zone, self.sp["S_old"]):
             w.setEnabled(p["eq_on"] and not new)
         for w in (self.system, self.sp["I"], self.std):

@@ -119,11 +119,47 @@ def params_of(data) -> dict:
         base.update(eq_on=True, **AREA_DEFAULTS[area])
     site = PV.site_of(data)
     base["wind_zone"] = wind_zone_of(site)
+    # มยผ. 1301/1302-61 ตารางที่ 1.4-1 / หัวข้อ 1.4.5.2 (owner 26 Dec, the standard's PDF): the district's own
+    # Ss, S1 — or the Bangkok basin's zone — in place of the area's stand-in
+    from core import wanic_seismic_map as SM
+    dist = str(own.get("district") or "") or SM.district_in(site, _place_text(data))
+    zone = SM.basin_zone(site, dist) if site else 0
+    tab = None if zone else (SM.ss_s1(site, dist) if site else None)
+    if tab:
+        base.update(Ss=tab["Ss"], S1=tab["S1"])
     out = {**base, **own}
+    if own.get("district") and tab:
+        out.update(Ss=tab["Ss"], S1=tab["S1"])
     out["area"] = area
+    out["district"] = dist
+    out["basin_zone"] = 0 if ("Ss" in own and "S1" in own and not own.get("district")) else zone
+    out["ss_from"] = ("user" if ("Ss" in own and "S1" in own and not own.get("district")) else
+                      f"basin {zone}" if zone else (tab["how"] if tab else ""))
     out["wind_assumed"] = "wind_zone" not in own and out["wind_zone"] == "4A"
-    out["ss_assumed"] = bool(area) and not ("Ss" in own and "S1" in own)
+    out["ss_assumed"] = bool(area) and not ("Ss" in own and "S1" in own) and not tab and not zone
     return out
+
+
+def _place_text(data) -> str:
+    d = data or {}
+    return " ".join(str(t or "") for t in ((d.get("drawing_info") or {}).get("location"),
+                                           (d.get("calc") or {}).get("place"),
+                                           ((d.get("takeoff") or {}).get("settings") or {}).get("location")))
+
+
+def design_sds_sd1(p) -> dict:
+    """{"SDS", "SD1", "Fa", "Fv", "zone", "damp"}: ⅔·Fa·Ss, ⅔·Fv·S1 — or in the Bangkok basin the zone's design
+    values straight from ตารางที่ 1.4-5 (5 %, RC up to 60 m) / 1.4-4 (2.5 %, steel or taller), soft clay included."""
+    zone = int(p.get("basin_zone") or 0)
+    if zone:
+        from core import wanic_seismic_map as SM
+        steel = str(p.get("system") or "").startswith("steel")
+        damp = 2.5 if (steel or float(p.get("height") or 0.0) > 60.0) else 5.0
+        v = SM.basin_values(zone, damp)
+        return {"SDS": v["SDS"], "SD1": v["SD1"], "Fa": 1.0, "Fv": 1.0, "zone": zone, "damp": damp}
+    Fa, Fv = site_factors(p["site"], float(p["Ss"]), float(p["S1"]))
+    return {"SDS": 2 / 3 * Fa * float(p["Ss"]), "SD1": 2 / 3 * Fv * float(p["S1"]), "Fa": Fa, "Fv": Fv,
+            "zone": 0, "damp": 5.0}
 
 
 def wanted(data) -> bool:
@@ -171,13 +207,17 @@ def seismic(p: dict, levels: list, D: float) -> dict:
     hn = max((h for _j, h, _w in levels), default=3.0)
     steel = p["system"].startswith("steel")
     if p["standard"] == "new":
-        Fa, Fv = site_factors(p["site"], p["Ss"], p["S1"])
-        SDS, SD1 = 2 / 3 * Fa * p["Ss"], 2 / 3 * Fv * p["S1"]
+        dz = design_sds_sd1({**p, "height": hn})
+        Fa, Fv, SDS, SD1 = dz["Fa"], dz["Fv"], dz["SDS"], dz["SD1"]
         # มยผ. 1301/1302-61: T ≈ 0.02H (RC frame), 0.03H (steel frame); the steel one also
         # bounded by ASCE 7's 0.0466H^0.9 — the shorter T, the larger Sa (safe side)
         T = min(0.03 * hn, 0.0466 * hn ** 0.9) if steel else 0.02 * hn
         Ts = SD1 / SDS if SDS else 0.0
-        Sa = SDS if T <= Ts else (SD1 / T if T else SDS)
+        if dz["zone"]:
+            from core import wanic_seismic_map as SM
+            Sa = SM.basin_sa(dz["zone"], T, dz["damp"])
+        else:
+            Sa = SDS if T <= Ts else (SD1 / T if T else SDS)
         R = SYSTEMS[p["system"]][1]
         Cs = Sa * p["I"] / R
         # the lower bounds of the standard (from ASCE 7-05 12.8-5/-6): Cs ≥ 0.044·SDS·I ≥ 0.01,
@@ -188,9 +228,16 @@ def seismic(p: dict, levels: list, D: float) -> dict:
         V = Cs * W
         k = 1.0 if T <= 0.5 else (2.0 if T >= 2.5 else 1 + (T - 0.5) / 2)
         Ft = 0.0
-        text = (f"มยผ. 1301/1302-61 · ชั้นดิน {p['site']} · Ss {p['Ss']:g} S1 {p['S1']:g} → Fa {Fa:.2f} Fv {Fv:.2f} · "
-                f"SDS {SDS:.3f} SD1 {SD1:.3f} · T = {T:.3f} วินาที · Sa {Sa:.3f} · R {R:g} · I {p['I']:g} · "
-                f"Cs = {Cs:.4f}")
+        if dz["zone"]:
+            head = (f"มยผ. 1301/1302-61 · แอ่งกรุงเทพฯ โซน {dz['zone']} (ตารางที่ "
+                    f"{'1.4-5 ความหน่วง 5%' if dz['damp'] >= 4 else '1.4-4 ความหน่วง 2.5%'}, รวมผลดินอ่อนแล้ว) · ")
+        else:
+            src = {"district": f"อ.{p.get('district')} ตารางที่ 1.4-1",
+                   "province max": "ค่าสูงสุดของจังหวัด ตารางที่ 1.4-1 (ยังไม่ระบุอำเภอ)"}.get(p.get("ss_from"), "")
+            head = (f"มยผ. 1301/1302-61 · ชั้นดิน {p['site']} · Ss {p['Ss']:g} S1 {p['S1']:g}"
+                    f"{f' ({src})' if src else ''} → Fa {Fa:.2f} Fv {Fv:.2f} · ")
+        text = head + (f"SDS {SDS:.3f} SD1 {SD1:.3f} · T = {T:.3f} วินาที · Sa {Sa:.3f} · R {R:g} · I {p['I']:g} · "
+                       f"Cs = {Cs:.4f}")
         if p.get("ss_assumed"):
             text += (f" · ⚠ Ss/S1 เป็นค่าแทนของบริเวณ {p.get('area')} (ค่อนข้างปลอดภัย) — ให้กรอกค่าตามอำเภอจาก"
                      " มยผ. 1301/1302-61 ในหน้า «แรงด้านข้าง» แล้วคำนวณใหม่")
