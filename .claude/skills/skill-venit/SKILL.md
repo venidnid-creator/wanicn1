@@ -134,3 +134,4 @@ Reference files (read the one you need):
 
 When the owner gives a new request: restate it in Thai, plan if large, build → test → screenshot → approval →
 installer (not published) → publish on order, recording each step in `docs/WANIC-HANDOFF.md` and this skill.
+- Standards and price lists: the newest set wins; an old set not cancelled is used as amended by the new one, a cancelled one is dropped (owner 26 Dec, owner-decisions.md).
