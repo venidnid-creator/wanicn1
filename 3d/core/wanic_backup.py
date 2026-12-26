@@ -66,7 +66,8 @@ def build(result) -> list:
                            "boq": round(boq, 3), "waste": hit[0]["waste"] if len(hit) == 1 else None,
                            "qty": round(sum(float(ln["qty"]) for ln in hit), 2), "unit": unit,
                            "ok": bool(hit) and abs(tot - boq) <= TOL + 1e-9 * max(abs(boq), 1)})
-        parts.append({"title": title, "rows": out_rows, "checks": checks})
+        parts.append({"title": title, "rows": out_rows, "checks": checks, "sec": key,
+                      "dims": mine[0].get("dims") or {}, "mark": mine[0]["item"]})
     groups = (result or {}).get("groups") or []
     rest = []
     for _k, th, rws in groups:

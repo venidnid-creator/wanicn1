@@ -420,9 +420,9 @@ def compute(data, gate: bool = False) -> dict:
     backup: list = []
     _gx, _gy = _grid_axes(E)
 
-    def bk(sec, item, where, how, qty, unit, line):
+    def bk(sec, item, where, how, qty, unit, line, **dims):
         backup.append({"sec": sec, "item": item, "where": where, "how": how,
-                       "qty": float(qty), "unit": unit, "line": line})
+                       "qty": float(qty), "unit": unit, "line": line, "dims": dims})
 
     def at(x, y):
         return _grid_at(_gx, _gy, x, y)
@@ -515,20 +515,22 @@ def compute(data, gate: bool = False) -> dict:
             depth + float(f.get("sand") or 0) + float(f.get("lean") or 0)
         net, tot, how = S.excavation(w, l, dig_depth)
         wh = at(e["x"], e["y"]) if not e.get("nodes") else " + ".join(at(*nd) for nd in e["nodes"])
+        fd = dict(w=w, l=l, t=t, depth=dig_depth, sand=float(f.get("sand") or 0), lean=float(f.get("lean") or 0),
+                  piles=int(f.get("piles") or 0), pile_len=float(f.get("pile_len") or 0))
         if int(f.get("piles") or 0) > 0:
             bk("pile", e["mark"], wh, f"{int(f['piles'])} ต้น/ฐาน · ยาว {float(f['pile_len']):g} ม.",
-               int(f["piles"]), "ต้น", "เสาเข็ม")
+               int(f["piles"]), "ต้น", "เสาเข็ม", **fd)
         bk("dig", e["mark"], wh, f"{w:g}×{l:g}×{dig_depth:g} ({how})",
-           net if depth <= S.EXCAVATION_DEEP else tot, "ลบ.ม.", "งานขุดดินฐานราก")
+           net if depth <= S.EXCAVATION_DEEP else tot, "ลบ.ม.", "งานขุดดินฐานราก", **fd)
         if float(f.get("sand") or 0):
             bk("sand", e["mark"], wh, f"{w:g}×{l:g}×{float(f['sand']):g}", w * l * float(f["sand"]), "ลบ.ม.",
-               "ทรายรองก้นหลุม")
+               "ทรายรองก้นหลุม", **fd)
         if float(f.get("lean") or 0):
             bk("lean", e["mark"], wh, f"{w:g}×{l:g}×{float(f['lean']):g}", w * l * float(f["lean"]), "ลบ.ม.",
-               "คอนกรีตหยาบรองก้นหลุม")
-        bk("footing", e["mark"], wh, f"{w:g}×{l:g}×{t:g}", w * l * t, "ลบ.ม.", "— ฐานราก")
+               "คอนกรีตหยาบรองก้นหลุม", **fd)
+        bk("footing", e["mark"], wh, f"{w:g}×{l:g}×{t:g}", w * l * t, "ลบ.ม.", "— ฐานราก", **fd)
         bk("footing_form", e["mark"], wh, f"2×({w:g}+{l:g})×{t:g}", 2 * (w + l) * t, "ตร.ม.",
-           "ไม้แบบหล่อคอนกรีต — ฐานราก")
+           "ไม้แบบหล่อคอนกรีต — ฐานราก", **fd)
     code = S.excavation_labour_code(exc_tot, deepest)
     shallow = deepest <= S.EXCAVATION_DEEP
     exc = bill.add(g, "งานขุดดินฐานราก", exc_net if shallow else exc_tot,
@@ -584,7 +586,7 @@ def compute(data, gate: bool = False) -> dict:
             height = e["z1"] - e["z0"]
             vol += b * h * height
             bk(kind, e["mark"], at(e["x"], e["y"]) + ("" if kind == "stump" else f" ชั้น {e['floor'] + 1}"),
-               f"{b:g}×{h:g}×{height:.2f}", b * h * height, "ลบ.ม.", f"— {label}")
+               f"{b:g}×{h:g}×{height:.2f}", b * h * height, "ลบ.ม.", f"— {label}", b=b, h=h, H=height)
             if kind == "stump":
                 clear = height - gb_h
             else:
@@ -633,7 +635,7 @@ def compute(data, gate: bool = False) -> dict:
                f"{at(*e['p0'])} → {at(*e['p1'])}" + {"ground": "", "mid": f" (รับพื้นชั้น {e['level'] + 1})",
                                                      "roof": " (ระดับหลังคา)"}[which],
                f"{b:g}×{h:g}× (ศูนย์–ศูนย์ {L:.2f} − ครึ่งเสา = {clear:.2f})", b * h * clear, "ลบ.ม.",
-               f"— {title}")
+               f"— {title}", b=b, h=h, L=L, clear=clear)
             if kind == "ground":
                 area += 2 * h * clear
                 sand_gb += b * clear * float(o["gb_sand"])
@@ -769,7 +771,8 @@ def compute(data, gate: bool = False) -> dict:
             basis[e["mark"]] = basis.get(e["mark"], 0.0) + area
             bk("slab", e["mark"], f"{rm.get('name', '')} ชั้น {e['floor'] + 1}",
                f"({float(rm['w']):g}−{bw:g})×({float(rm['d']):g}−{bw:g}) = {area:.2f} ตร.ม. × {t:g}"
-               + (" (พื้นยื่น/หักช่องเปิดแล้ว)" if e.get("cant_slab") else ""), area * t, "ลบ.ม.", f"— {title}")
+               + (" (พื้นยื่น/หักช่องเปิดแล้ว)" if e.get("cant_slab") else ""), area * t, "ลบ.ม.", f"— {title}",
+               w=float(rm["w"]), d=float(rm["d"]), bw=bw, t=t, area=area)
             if ground:
                 sand_s += area * float(o["slab_sand"])
             else:

@@ -58,3 +58,21 @@ def test_the_sheet_is_in_the_workbook_with_signatures():
     sh = T.backup_sheet(r)
     text = " ".join(str(c) for row in sh.rows for c, _st in row)
     assert "ผู้ถอดแบบคำนวณปริมาณงาน" in text and "✔ ตรงกับ BOQ" in text
+
+
+def test_every_part_has_a_picture_in_the_sheet():
+    """รูปประกอบ (owner 26 Dec): one picture a structural part, with the first member's sizes, in the workbook."""
+    from core import wanic_backup_pics as BP
+    r = Q.compute(_house())
+    parts = [p for p in BK.build(r) if p.get("sec")]
+    for p in parts:
+        png = BP.picture(p["sec"], p["dims"], p["mark"])
+        assert png and png[:8] == b"\x89PNG\r\n\x1a\n", p["title"]
+    sh = T.backup_sheet(r)
+    assert len(sh.images) == len(parts)
+    td = {"rates": Q.to_rates(r), "settings": {}}
+    z = zipfile.ZipFile(io.BytesIO(T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=r)))
+    names = z.namelist()
+    assert sum(n.startswith("xl/media/") for n in names) == len(parts)
+    assert any(n.startswith("xl/drawings/drawing") for n in names)
+    assert "image/png" in z.read("[Content_Types].xml").decode()

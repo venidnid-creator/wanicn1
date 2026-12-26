@@ -653,6 +653,8 @@ class _Sheet:
         self.merges = []
         self.widths = []
         self.landscape = landscape
+        self.images = []        # (png bytes, row 1-based, column 0-based, width px, height px)
+        self.heights = {}       # row 1-based → height (pt), fixed: a reader's own row heights cannot move a picture
 
     def add(self, cells, style=0, styles=None):
         self.rows.append([(c, (styles[i] if styles else style))
@@ -671,7 +673,8 @@ class _Sheet:
             out.append("</cols>")
         out.append("<sheetData>")
         for r, row in enumerate(self.rows, 1):
-            out.append(f'<row r="{r}">')
+            ht = self.heights.get(r)
+            out.append(f'<row r="{r}" ht="{ht:g}" customHeight="1">' if ht else f'<row r="{r}">')
             for c, (val, st) in enumerate(row):
                 ref = f"{_col(c)}{r}"
                 if val is None or val == "":
@@ -692,6 +695,8 @@ class _Sheet:
         orient = "landscape" if self.landscape else "portrait"
         out.append(f'<pageSetup paperSize="9" orientation="{orient}" '
                    'fitToWidth="1" fitToHeight="0"/>')
+        if self.images:
+            out.append('<drawing r:id="rId1"/>')
         out.append("</worksheet>")
         return "".join(out)
 
@@ -1120,7 +1125,15 @@ def boq_xlsx_bytes(result: dict, settings: dict, items=None, backup=None) -> byt
     return _xlsx(sheets)
 
 
-def backup_sheet(qresult, st=None) -> "_Sheet":
+def _backup_picture(part):
+    try:
+        from core import wanic_backup_pics as BP
+        return BP.picture(part.get("sec") or "", part.get("dims") or {}, part.get("mark") or "")
+    except Exception:                                  # noqa: BLE001 — no Qt here: the sheet without pictures
+        return None
+
+
+def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
     """แบ็กอัพชีต (owner 26 Dec): every member from the piles to the roof — grid, sizes, arithmetic,
     quantity — each part summed and checked against its BOQ line, with a column to tick by hand."""
     from core import wanic_backup as BK
@@ -1139,6 +1152,11 @@ def backup_sheet(qresult, st=None) -> "_Sheet":
     for p in parts:
         r = sh.add([p["title"], "", "", "", "", "", ""], 6)
         sh.merges.append(f"A{r}:G{r}")
+        png = _backup_picture(p) if pictures else None
+        if png:                                        # รูปประกอบ (owner 26 Dec): for anyone to read the part by
+            sh.images.append((png, r + 1, 1, 560, 230))
+            for _ in range(12):                        # rows the picture sits over (12 × 20 px)
+                sh.heights[sh.add([""] * 7)] = 230 * 0.75 / 12
         sh.add(["ลำดับ", "ชิ้นส่วน / รายการ", "ตำแหน่ง", "วิธีคำนวณ (ขนาด ม.)", "ปริมาณ", "หน่วย",
                 "ผู้ตรวจ ✓"], style=3)
         for row in p["rows"]:
@@ -1152,6 +1170,8 @@ def backup_sheet(qresult, st=None) -> "_Sheet":
             w = f" · เผื่อ {c['waste']:g}% = {c['qty']:g}" if c.get("waste") else ""
             sh.add(["", "รวม", c["line"], f"BOQ สุทธิ {c['boq']:g} {c['unit']}{w}", c["sum"], c["unit"], mark],
                    styles=[6, 6, 4, 4, 7, 6, 6])
+    for r_ in range(1, len(sh.rows) + 1):
+        sh.heights.setdefault(r_, 18.0)
     sh.add([""] * 7)
     # ข้อ 15 of the 2569 notice: whoever takes off the quantities signs for them; a checker countersigns
     for role in ("ผู้ถอดแบบคำนวณปริมาณงาน", "ผู้ตรวจสอบ"):
@@ -1188,6 +1208,11 @@ def _xlsx(sheets) -> bytes:
                    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
                    '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Default Extension="png" ContentType="image/png"/>'
+                   + "".join(f'<Override PartName="/xl/drawings/drawing{i}.xml" '
+                             'ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>'
+                             for i, s_ in enumerate(sheets, 1) if s_.images)
+                   +
                    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
                    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
                    + "".join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" '
@@ -1216,4 +1241,41 @@ def _xlsx(sheets) -> bytes:
         z.writestr("xl/styles.xml", _STYLES)
         for i, s in enumerate(sheets, 1):
             z.writestr(f"xl/worksheets/sheet{i}.xml", s.xml())
+            if s.images:
+                _write_images(z, i, s.images)
     return buf.getvalue()
+
+
+def _write_images(z, i, images):
+    """The pictures of sheet ``i``: each anchored at its cell at its own size (a drawing part per sheet)."""
+    R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    z.writestr(f"xl/worksheets/_rels/sheet{i}.xml.rels",
+               '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+               f'<Relationship Id="rId1" Type="{R}/drawing" Target="../drawings/drawing{i}.xml"/>'
+               '</Relationships>')
+    anchors, rels = [], []
+    for k, (png, row, col, w, h) in enumerate(images, 1):
+        z.writestr(f"xl/media/image{i}_{k}.png", png)
+        rels.append(f'<Relationship Id="rId{k}" Type="{R}/image" Target="../media/image{i}_{k}.png"/>')
+        rows_ = max(int(round(h / 20.0)), 1)           # the rows reserved under it (20 px a row)
+        # two-cell anchor: the picture stays on its own rows whatever height the reader gives a row
+        anchors.append(
+            f'<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>{col}</xdr:col><xdr:colOff>0</xdr:colOff>'
+            f'<xdr:row>{row - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>'
+            f'<xdr:to><xdr:col>{col + 2}</xdr:col><xdr:colOff>{int(max(w - 336, 0) * 9525)}</xdr:colOff>'
+            f'<xdr:row>{row - 1 + rows_}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'
+            f'<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{k + 1}" name="รูป {k}"/><xdr:cNvPicPr/></xdr:nvPicPr>'
+            f'<xdr:blipFill><a:blip r:embed="rId{k}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+            f'<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{int(w * 9525)}" cy="{int(h * 9525)}"/></a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/>'
+            '</xdr:twoCellAnchor>')
+    z.writestr(f"xl/drawings/drawing{i}.xml",
+               '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+               '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+               f'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="{R}">'
+               + "".join(anchors) + '</xdr:wsDr>')
+    z.writestr(f"xl/drawings/_rels/drawing{i}.xml.rels",
+               '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+               + "".join(rels) + '</Relationships>')
