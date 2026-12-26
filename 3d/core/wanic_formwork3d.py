@@ -218,6 +218,9 @@ def groups(data) -> list:
              ["อ้างอิง", "หลักเกณฑ์ราคากลาง 2569 เล่ม 2 ข้อ 3.1.1 A(0.133)+B(0.774)+C(0.25) · ข้อ 3.1.2–3.1.3"]]
         g.layer = "ไม้แบบ"
         out.append(g)
+    # the same lift as the built members (B.build raises the building so the ground is z = 0) — without it the
+    # forms stood floor_lift below their footings and columns (owner 26 Dec, test build 2026.12.26.1)
+    B.lift_groups(out, B.floor_lift(B.settings_of(data)))
     return out
 
 

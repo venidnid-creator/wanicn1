@@ -63,6 +63,7 @@ Reference files (read the one you need):
 ## 5. Current state (26 Dec 2026)
 
 **Latest (26 Dec):**
+- (74) Fixed the owner's findings on test build 2026.12.26.1: resources/standards bundled (BOQ/export/rebar crash), formwork lifted to its footings, stale formwork removed on rebuild, saves start in Documents\WANICNSURVEY. Every resource folder the code reads must be listed in 3d/ingetrazo.spec (tests/test_spec_bundles_resources.py).
 - Test installer **2026.12.26.1** (run 51953980692, commit c59c95a, 434,824,375 bytes + passgen) — owner «ยังไม่เผยแพร่».
   Published Release is still 2026.12.09.x; publish only on «อนุมัติเผยแพร่ <version>».
 - Full workflow list 26 Dec: 112 files, 1,194 passed, 1 failed (fixed: GOV-OFFICE-S toilet door), 7 skipped.

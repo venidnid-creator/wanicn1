@@ -6235,7 +6235,12 @@ class BuildingPanel(QWidget):
         num("overhang", "ชายคายื่น", 0.0, 3.0, 0.1)
         num("rafter_sp", "ระยะจันทัน (ไม่เกิน)", 0.3, 3.0, 0.01)
         self.fields["rafter_sp"].setToolTip("ระยะที่กำหนดเป็นระยะสูงสุด — ช่วงที่หารไม่ลงตัว "
-                                            "โปรแกรมแบ่งเท่ากันให้ชิดขึ้นเล็กน้อย เช่น 0.98 0.97 ม.")
+                                            "โปรแกรมแบ่งเท่ากันให้ชิดขึ้นเล็กน้อย เช่น 0.98 0.97 ม. · "
+                                            f"หลังคามินิมอล ชุด 1–4: ไม่เกิน {B.MINI_RAFTER_SP:.2f} ม. "
+                                            "(ใส่ค่าที่น้อยกว่าเพื่อให้จันทันถี่ขึ้น)")
+        # owner 26 Dec «ระยะจันทัน สั่งแล้ว ไม่ขยับ»: on a minimal roof a larger value was cut to 0.80 without a word
+        self.fields["rafter_sp"].editingFinished.connect(self._rafter_cap)
+        self.roof.currentIndexChanged.connect(lambda _i: self._rafter_cap())
         num("purlin_sp", "ระยะแป ตามแนวลาด (ไม่เกิน)", 0.2, 2.0, 0.01)
         self.fields["purlin_sp"].setToolTip("ระยะสูงสุดตามระยะซ้อนทับของกระเบื้อง (ซีแพคโมเนีย "
                                             "0.32 ม.) — แบ่งเท่ากันจากแปตัวล่างถึงแปตัวบนชิดสัน")
@@ -8600,6 +8605,23 @@ class BuildingPanel(QWidget):
             h.update(BuildingPanel._fingerprint(ch)[0].encode())
         return (h.hexdigest(),)
 
+    def _rafter_cap(self) -> None:
+        """Show the rafter spacing the model really uses: a minimal roof (ชุด 1–4) takes no more than
+        MINI_RAFTER_SP — a larger value is set back in the field and said so, never dropped silently."""
+        f = (getattr(self, "fields", None) or {}).get("rafter_sp")
+        roof = getattr(self, "roof", None)
+        if f is None or roof is None or roof.currentData() not in B.MINIMAL:
+            return
+        if f.value() > B.MINI_RAFTER_SP + 1e-6:
+            f.blockSignals(True)
+            f.setValue(B.MINI_RAFTER_SP)
+            f.blockSignals(False)
+            st = getattr(self, "status", None)
+            if st is not None:
+                st.setText(f"หลังคามินิมอล: ระยะจันทันไม่เกิน {B.MINI_RAFTER_SP:.2f} ม. — ใช้ {B.MINI_RAFTER_SP:.2f} ม. "
+                           "(ใส่ค่าที่น้อยกว่าเพื่อให้จันทันถี่ขึ้น แล้วกด «สร้าง/อัปเดตโมเดล»)")
+            self._save_settings()
+
     def _nordic_defaults(self) -> None:
         """ทรงนอร์ดิก picked: a metal-sheet skin (the usual Nordic roof) and the gable ends boarded — the
         steep pitch and short eaves are kept by the settings themselves."""
@@ -8678,6 +8700,9 @@ class BuildingPanel(QWidget):
         groups, count = B.build(d, parts)
         old = B.generated(self.app.scene, parts, copies=False)   # the user's copies stay
         old += B.generated(self.app.scene, ("rebar",))             # the bars of the old sizes go
+        from core import wanic_formwork3d as _F
+        forms = B.generated(self.app.scene, (_F.PART,))
+        old += forms                    # and the forms of the old plan (owner 26 Dec: they stayed in the old place)
         if getattr(self, "rebar_btn", None) is not None and self.rebar_btn.isChecked():
             self.rebar_btn.blockSignals(True)
             self.rebar_btn.setChecked(False)
@@ -8716,6 +8741,11 @@ class BuildingPanel(QWidget):
         vp.update()
         if d.get("model_measure") and d.get("model_measure") != self.data().get("model_measure"):
             self._write(d)                         # the pipes the model laid, for the BOQ (owner 25 Dec)
+        if forms and "structure" in parts:
+            try:
+                self.formwork_view(True)           # the forms shown before: shown again on the new structure
+            except Exception:                      # noqa: BLE001
+                pass
         stack, skipped = B.stacked(d)
         msg = (f"สร้างเสร็จ {len(stack)} ชั้น — {B.summary(count)}"
                + (f" (แทนของเดิม {len(old)} ชิ้น)" if old and not incremental else ""))
@@ -8856,11 +8886,18 @@ class BuildingPanel(QWidget):
             by.update({k: gs for k, _l, gs in cats_now()})
             gs = by.get(key) or []
             if not gs and not hide and key[0] in ("formwork", "rebar"):
-                (self.formwork_view if key[0] == "formwork" else self.rebar_view)(True)
+                label = "ไม้แบบ" if key[0] == "formwork" else "เหล็กเสริม"
+                try:
+                    (self.formwork_view if key[0] == "formwork" else self.rebar_view)(True)
+                except Exception as e:                   # noqa: BLE001 - say it, never a silent nothing (owner 26 Dec)
+                    QMessageBox.warning(dlg, TITLE, f"สร้าง{label}ไม่สำเร็จ: {e}")
                 by.update({k: gs for k, _l, gs in cats_now()})
-                gs = by.get(key) or []
+                # the built groups are keyed by kind ((rebar, column) …), not by the (rebar, None) switch
+                n_ = sum(len(v) for k, v in by.items() if k and k[0] == key[0])
                 busy["on"] = True
-                item.setText(f"{'ไม้แบบ' if key[0] == 'formwork' else 'เหล็กเสริม'}  ({len(gs)} ชิ้น)")
+                item.setText(f"{label}  ({n_} ชิ้น)" if n_ else f"{label} (ยังไม่สร้าง — ติ๊กเพื่อสร้าง)")
+                if not n_:
+                    item.setCheckState(Qt.Unchecked)
                 busy["on"] = False
                 self.app.viewport.update()
                 return
@@ -9212,6 +9249,11 @@ def _join_tray(window, dock) -> None:
 
 
 def setup(app) -> None:
+    try:                                   # saves start in Documents\WANICNSURVEY, not Program Files
+        from core import wanic_savedir
+        wanic_savedir.ensure()
+    except Exception:
+        pass
     panel = BuildingPanel(app)
     from core import wanic_tabs
     dock = app.add_panel(TITLE, panel, icon=wanic_tabs.icon_key(TITLE))

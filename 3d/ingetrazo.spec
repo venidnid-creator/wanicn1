@@ -89,6 +89,8 @@ for _pkg in sorted((ROOT / 'plugins').iterdir()):
 for opt_src, opt_dst in [
     ('resources/styles', 'resources/styles'),
     ('resources/fonts', 'resources/fonts'),
+    # มยผ. 1301/1302-61 Ss/S1 by district (wanic_seismic_map) — missing in 2026.12.26.1: BOQ and export failed
+    ('resources/standards', 'resources/standards'),
 ]:
     if (ROOT / opt_src).is_dir():
         datas.append((opt_src, opt_dst))

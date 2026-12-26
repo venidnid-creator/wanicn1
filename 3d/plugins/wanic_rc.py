@@ -1507,8 +1507,9 @@ class RCPanel(QWidget):
         if not self._all_pass():
             return
         from core.wanic_calc_book import make_book
+        from core import wanic_savedir as SD
         path, _ = QFileDialog.getSaveFileName(self, "รูปเล่มรายการคำนวณ",
-                                              f"{B.file_stem(self.data())} รายการคำนวณโครงสร้าง (A4).pdf",
+                                              SD.default_path(f"{B.file_stem(self.data())} รายการคำนวณโครงสร้าง (A4).pdf"),
                                               "PDF (*.pdf)")
         if not path:
             return
@@ -1532,6 +1533,7 @@ class RCPanel(QWidget):
             self.status.setText("แปลนมีอาคารแยก — บันทึกรายการคำนวณแยกอาคาร: " +
                                 " · ".join(f"อาคาร {i + 1} {n} หน้า" for i, (_p, n) in enumerate(done)) +
                                 f" ({os.path.dirname(path)})")
+            self._tell_saved([p for p, _n in done])
             return
         from core.wanic_calc_book import has_carport
         res = C.analyse(d)
@@ -1544,9 +1546,23 @@ class RCPanel(QWidget):
             n2 = make_book(res, d, p2, info, critical=crit, part="carport")
             self.status.setText(f"บันทึกรูปเล่มรายการคำนวณ เล่มที่ 1 อาคาร {n} หน้า: {path} · "
                                 f"เล่มที่ 2 โรงจอดรถ {n2} หน้า: {p2}")
+            self._tell_saved([path, p2])
             return
         n = make_book(res, d, path, info, critical=crit)
         self.status.setText(f"บันทึกรูปเล่มรายการคำนวณ {n} หน้าแล้ว: {path}")
+        self._tell_saved([path])
+
+    def _tell_saved(self, paths):
+        """Say where the book is — and say so plainly when Windows did not let it be written (owner 26 Dec)."""
+        import os
+        ok = [p for p in paths if os.path.isfile(p) and os.path.getsize(p) > 0]
+        bad = [p for p in paths if p not in ok]
+        if bad:
+            QMessageBox.warning(self, "รูปเล่มรายการคำนวณ",
+                                "บันทึกไฟล์ไม่สำเร็จ (โฟลเดอร์นี้ไม่อนุญาตให้เขียน):\n" + "\n".join(bad)
+                                + "\n\nกรุณาเลือกโฟลเดอร์ Documents หรือ Desktop แล้วบันทึกใหม่")
+        elif ok and not os.environ.get("WANIC_OFFLINE"):
+            QMessageBox.information(self, "รูปเล่มรายการคำนวณ", "บันทึกแล้ว:\n" + "\n".join(ok))
 
     def _all_pass(self) -> bool:
         """รายการคำนวณพิมพ์ได้เมื่อผ่านทุกรายการเท่านั้น: otherwise say what fails and offer the fix."""
