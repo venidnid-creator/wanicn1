@@ -1910,6 +1910,10 @@ def _write(res_all, data, path, info, critical, starts, part="all") -> dict:
         lateral_pages(bk, lat_)
         from core.wanic_lateral_view import footing_pages
         footing_pages(bk, lat_)
+        # the ductile frame's detailing (IMF / SMF) and the whole building's checks (owner 26 Dec «ทำทั้งหมด»)
+        from core import wanic_eq_global as EQG, wanic_eq_pages as EQP, wanic_eq_rc as EQR
+        EQP.frame_pages(bk, EQR.report(data))
+        EQP.building_pages(bk, EQG.report(data, lat_))
     chapter()                                         # the pile chapter only when it wrote a page (10 Dec review)
     fire_page(bk, data)
     seismic_detail_page(bk, data)

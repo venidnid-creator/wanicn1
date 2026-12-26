@@ -175,6 +175,11 @@ class RCPanel(QWidget):
         self.lat_btn.clicked.connect(self.edit_lateral)
         row.addWidget(self.book_btn)
         row.addWidget(self.lat_btn)
+        self.eqt_btn = QPushButton("เครื่องมือแผ่นดินไหว…")
+        self.eqt_btn.setToolTip("กำแพงรับแรงเฉือน · คานเชื่อม · FRP / ปลอกเหล็ก · ยางรองฐาน LRB · เพลทปลาย 4E · "
+                                "ค้ำยัน SCBF · นำเข้าแรง ETABS/CSV")
+        self.eqt_btn.clicked.connect(self.eq_tools)
+        row.addWidget(self.eqt_btn)
         # ประมาณราคาเอกชน 8 หมวด: in «ออกแบบอาคาร» ▸ BOQ (edit_estimate stays for the code)
         self.loads_btn = QPushButton("น้ำหนักเพิ่มบนคาน…")
         self.loads_btn.setToolTip("น้ำหนักจุด (ถังน้ำ แอร์) / น้ำหนักแผ่ (ผนังบนคาน ระเบียง) ที่ไม่มีในผัง")
@@ -1438,6 +1443,10 @@ class RCPanel(QWidget):
         bp._write(d)
         self.status.setText("บันทึกแรงด้านข้างแล้ว — รวมในรูปเล่มรายการคำนวณ A4")
         self.refresh()
+
+    def eq_tools(self):
+        from core.wanic_eq_tools_view import EqToolsDialog
+        EqToolsDialog(self).exec()
 
     def edit_flatslab(self):
         from core.wanic_flatslab_view import FlatSlabDialog
