@@ -550,10 +550,30 @@ STEEL_TABLE = {
 }
 
 
+#: แผ่นสะท้อนความร้อน/กันน้ำรั่วใต้กระเบื้อง (sarking) and a ceiling fixed under the rafters (ฝ้าเอียง + โครงฝ้า),
+#: kg/m² — the roof design handout the owner sent 26 Dec (sarking 6 · ฝ้า+โครงฝ้า 25)
+SARKING_KG = 6.0
+ROOF_CEILING_KG = 25.0
+
+
 def tile_weight(s) -> float:
     """kg/m² of the covering (on the slope), from its name, plus the solar panels on it (คู่มือ 21 ขั้น
-    ขั้นที่ 5: Solar Cell เป็น Dead Load ของแป — and so of every member under it, down to the footings)."""
-    return _covering(s) + float(s.get("solar_kg") or 0.0)
+    ขั้นที่ 5: Solar Cell เป็น Dead Load ของแป — and so of every member under it, down to the footings),
+    the sarking under the tiles and a ceiling hung under the rafters when the roof has them."""
+    return (_covering(s) + float(s.get("solar_kg") or 0.0)
+            + (SARKING_KG if s.get("sarking") else 0.0) + (ROOF_CEILING_KG if s.get("roof_ceiling") else 0.0))
+
+
+def roof_frame_kg(s) -> float:
+    """kg/m² of slope of the roof's own steel (or timber) frame: the purlins at their spacing and the
+    rafters at theirs (handout 26 Dec: แป 10 · จันทัน 10 กก. — the members under them carry them too)."""
+    out = 0.0
+    for key, sp in (("purlin", "purlin_sp"), ("rafter", "rafter_sp")):
+        try:
+            out += section(s[key])["kg_m"] / max(float(s[sp]), 0.1)
+        except (KeyError, TypeError, ValueError):
+            pass
+    return out
 
 
 def _covering(s) -> float:
@@ -565,7 +585,7 @@ def _covering(s) -> float:
     if "ดินเผา" in name or "เซรามิก" in name:
         return 55.0
     if "คอนกรีต" in name:
-        return 50.0
+        return 54.0                               # กระเบื้องคอนกรีต (handout 26 Dec: 54 กก./ตร.ม.)
     return 20.0                                   # fibre cement and the like
 
 
@@ -1734,7 +1754,9 @@ def roof_checks(data, b_, out):
                 span = sinfo["span"] / cosp
                 a_ = 0.0 if sinfo["inner"] else shed_share(s, b_, run, pitch)
                 red_m, red_d = 1 - 1.25 * a_, 1 - a_
-        w = q_slope * trib + sec["kg_m"]                       # kg/m along the member (service), gravity
+        # the rafters also carry the purlins laid on them (handout 26 Dec: แป 10 กก./ตร.ม. on the rafter)
+        frame_ = (section(s["purlin"])["kg_m"] / max(sp_p, 0.1)) if key == "rafter" else 0.0
+        w = (q_slope + frame_) * trib + sec["kg_m"]            # kg/m along the member (service), gravity
         chain[key] = (w, span, trib)
         # the gravity load split on the slope (ตรวจรายการคำนวณตัวอย่าง 9 Dec): w·cosθ across the slope
         # bends the strong axis, w·sinθ down the slope bends a purlin's weak axis (Wx / Wy, fbx/Fb + fby/Fb);
@@ -1746,7 +1768,7 @@ def roof_checks(data, b_, out):
         # takes the place of the old one-third increase; review 15 Dec)
         pn = b_["wind"] * 2 * sinp / (1 + sinp * sinp)
         wn_w = wn + pn * trib                                  # service D + L + W (deflection)
-        w_d = tile * trib + sec["kg_m"]
+        w_d = (tile + frame_) * trib + sec["kg_m"]
         w_c = w_d + 0.75 * (w - w_d)                           # D + 0.75L
         wn_u2, wt_u2 = w_c * cosp + 0.75 * pn * trib, w_c * sinp
         fb = fb_allow(sec, b_)
@@ -1754,10 +1776,14 @@ def roof_checks(data, b_, out):
         weak = key == "purlin"
         fby = fby_allow(sec, b_) if weak else fb
         capy = fby * 1e4 * sec.get("Sy", sec["S"])
-        My = wt * span * span / 8 if weak else 0.0
+        # เหล็กยึดแป (sag rods, handout 26 Dec: every 3.00 m at most, none needed at a rafter / truss): the
+        # weak axis spans between the rods
+        n_rod = max(int(math.ceil(span / 3.0 - 1e-9)) - 1, 0) if weak else 0
+        span_y = span / (n_rod + 1)
+        My = wt * span_y * span_y / 8 if weak else 0.0
         rm_, rd_ = (red_m, red_d) if (shed and key == "rafter") else (1.0, 1.0)
         r_g = (wn * span * span / 8 * rm_) / cap + (My / capy if capy and weak else 0.0)
-        My_w = wt_u2 * span * span / 8 if weak else 0.0
+        My_w = wt_u2 * span_y * span_y / 8 if weak else 0.0
         r_w = (wn_u2 * span * span / 8 * rm_) / cap + (My_w / capy if capy and weak else 0.0)
         w_gov = wn_u2 if r_w > r_g else wn
         if rm_ < 1.0:
@@ -1772,12 +1798,36 @@ def roof_checks(data, b_, out):
         lim = span / dv_
         r_m = max(r_g, r_w) if cap else 9.9
         V_ = max(wn, wn_u2) * span / 2
+        # the rafter's eave (handout 26 Dec «จันทันยื่น 1.20 ม.»): a cantilever past the wall plate — its hogging
+        # moment w·a²/2 often governs, it lifts the far end, and the wall plate takes w(L + a) less that end
+        ov_ = float(s.get("overhang") or 0.0) if key == "rafter" else 0.0
+        a_ov = ov_ / cosp
+        eave_txt = ""
+        if key == "rafter":
+            wg_ = max(wn, wn_u2)
+            R_far = max(w * span / 2 - w * a_ov * a_ov / (2 * span), 0.0)
+            chain["rafter_R"] = w * (span + a_ov) - R_far          # onto the wall plate (service)
+        if a_ov > 1e-6 and cap:
+            Mc = wg_ * a_ov * a_ov / 2
+            rc_ = Mc / cap
+            r_m = max(r_m, rc_)
+            V_ = max(V_, wg_ * a_ov, wg_ * (span + a_ov) - wg_ * span / 2 + wg_ * a_ov * a_ov / (2 * span) - wg_ * a_ov)
+            Ei_ = b_["e_timber"] if sec["timber"] else E
+            d_tip = (wn_w * a_ov * (4 * a_ov * a_ov * span - span ** 3 + 3 * a_ov ** 3) / (24 * Ei_ * 1e4 * sec["I"])
+                     if sec["I"] else 1e9)
+            lim_tip = 2 * a_ov / defl_div(b_, key)
+            r_m = max(r_m, max(d_tip, 0.0) / lim_tip if lim_tip else 0.0)
+            eave_txt = (f" · ชายคายื่น {a_ov:.2f} ม.: M− = w·a²/2 = {Mc:,.1f} กก.-ม. ({rc_:.2f}) · แอ่นปลาย "
+                        f"{max(d_tip, 0) * 1000:.1f} ≤ {lim_tip * 1000:.1f} มม. (2a/{defl_div(b_, key):g}) · "
+                        f"แรงลงอเส {chain['rafter_R']:,.0f} กก.")
+        rod_txt = (f" · เหล็กยึดแป RB9 {n_rod} แนว (แกนรองช่วง {span_y:.2f} ม.)" if n_rod else "")
         Va_ = va_allow(sec, b_)
         r = max(r_m, defl / lim if lim else 0.0, V_ / Va_ if Va_ else 0.0)
         res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (defl, lim)}
         biax = (f" · My = {My:,.1f} กก.-ม. (แกนรอง, w·sinθ {wt:,.1f} กก./ม.)" if weak else "")
         out.append(Member("roof", f"{th} {s[key]}",
-                          f"Mx = {M:,.1f} กก.-ม.{biax} · V = {V_:,.0f} กก. · แอ่น {defl * 1000:.1f} มม. (ช่วง {span:.2f} ม.)",
+                          f"Mx = {M:,.1f} กก.-ม.{biax} · V = {V_:,.0f} กก. · แอ่น {defl * 1000:.1f} มม. (ช่วง {span:.2f} ม.)"
+                          + eave_txt + rod_txt,
                           f"Ma = Fb·Sx {cap:,.1f}" + (f" · Fby·Sy {capy:,.1f}" if weak else "")
                           + f" กก.-ม. · Va = 0.6Fy·Aw/Ω {Va_:,.0f} กก. · ยอมให้ {lim * 1000:.1f} มม. (L/{dv_:g})",
                           r, f"น้ำหนัก {w:,.1f} กก./ม. (ASD) · w·cosθ {wn:,.1f} + ลมกด P(n) {pn:,.1f} กก./ตร.ม. "
@@ -1802,6 +1852,9 @@ def roof_checks(data, b_, out):
                               f"0.6D + W: ลม {b_['wind']:g} กก./ตร.ม. × Cp 0.7 − 0.6 × น้ำหนักวัสดุมุง", resw))
 
     _roof_anchor(s, b_, out, 0.7 * b_["wind"] - 0.6 * tile * cosp, sp_r, run, cosp, rooms)
+    out.append(covering_rules(s))
+    # below the rafters every member carries the purlins and the rafters too (handout 26 Dec)
+    q_slope = q_slope + roof_frame_kg(s)
     _wall_plate(s, b_, out, rooms, chain, cosp, shed)
     aisc_rows(s, b_, out)
     if shed:
@@ -1832,6 +1885,42 @@ def roof_checks(data, b_, out):
     out[-1].strength = r_m
     _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w, truss, nd)
     return q_slope / cosp                                      # kg/m² of plan, service
+
+
+#: what the roof design handout (owner, 26 Dec) asks of each covering: the least pitch (degrees), the most
+#: rafter spacing (m, concrete tiles on battens — 0.80 on ready-made light-gauge battens), the most
+#: purlin spacing (m) — a recommendation to read, not a pass / fail of the calculation
+COVER_RULES = (
+    ("คอนกรีต", 35.0, 1.00, 0.32, "กระเบื้องคอนกรีต: ระแนง @ 0.30 ม. · จันทัน ≤ 1.00 ม. (ระแนงสำเร็จรูป ≤ 0.80 ม.)"),
+    ("ลอนคู่", 15.0, None, 1.00, "กระเบื้องลอนคู่ ยาว 1.20 ม. ทับซ้อน 0.20 ม. → แป ≤ 1.00 ม."),
+    ("สังกะสี", 15.0, None, 1.50, "สังกะสี: แป ≤ 1.50 ม."),
+    ("เมทัลชีท", 5.0, None, 1.50, "เหล็กรีดลอน (เมทัลชีท): แป ≤ 1.50 ม."),
+)
+
+
+def covering_rules(s):
+    """One information row: the pitch and spacings against :data:`COVER_RULES`, and the way the C purlins
+    face (the open side up the slope, the load passing near the shear centre: less twist)."""
+    from core import wanic_catalog as CAT
+    name = (CAT.ROOF_TILES.get(s.get("tile", ""), {}) or {}).get("name", "")
+    pitch = float(s.get("pitch") or 0.0)
+    warn, note = [], "แปเหล็กตัวซี: วางหันด้านเปิดขึ้นทางสันหลังคา ให้แนวแรงผ่านใกล้ shear center — แปบิดตัวน้อย"
+    for key, pmin, rmax, pmax, txt in COVER_RULES:
+        if key in name:
+            note = txt + " · " + note
+            if pitch < pmin - 1e-6:
+                warn.append(f"⚠ มุมเอียง {pitch:g}° < {pmin:g}° ที่แนะนำ")
+            if rmax and float(s.get("rafter_sp") or 0) > rmax + 1e-6:
+                warn.append(f"⚠ จันทัน @{float(s['rafter_sp']):.2f} > {rmax:.2f} ม.")
+            if pmax and float(s.get("purlin_sp") or 0) > pmax + 1e-6:
+                warn.append(f"⚠ แป/ระแนง @{float(s['purlin_sp']):.2f} > {pmax:.2f} ม.")
+            break
+    if s.get("purlin_face") == "eave":
+        warn.append("⚠ แปหันปากลงทางชายคา — แนะนำหันขึ้นทางสันหลังคา")
+    return Member("roof", f"วัสดุมุง {name or '-'} — มุมเอียงและระยะ",
+                  f"มุมเอียง {pitch:g}° · จันทัน @{float(s.get('rafter_sp') or 0):.2f} ม. · "
+                  f"แป/ระแนง @{float(s.get('purlin_sp') or 0):.2f} ม.",
+                  " · ".join(warn) if warn else "ตามที่แนะนำ", 0.0, note)
 
 
 #: จุดยึดหลังคา (10 Dec review: the uplift was only stated): the rafter welded to the wall plate (fillet
@@ -2077,7 +2166,7 @@ def _wall_plate(s, b_, out, rooms, chain, cosp, shed):
         return
     w_r, span_r, sp_r = chain["rafter"]
     # the rafter's end reaction: a simple bay plate → strut (or plate → plate on a lean-to without struts)
-    R_ = w_r * span_r / 2
+    R_ = chain.get("rafter_R") or w_r * span_r / 2           # with the eave's cantilever (handout 26 Dec)
     lbl = s.get("wallplate") or "C 150×65×20×3.2"
     sec = section(lbl)
     nd = 2 if (s.get("dbl_wallplate") and not sec["timber"]) else 1     # วางคู่: as the 3D and the BOQ
@@ -2230,12 +2319,21 @@ def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, tru
         defl = 5 * w_eq * span ** 4 / (384 * Ei * 1e4 * sec["I"] * nd) if sec["I"] else 1e9
         lim = span / defl_div(b_, "rafter")
         r = max(M / cap if cap else 9.9, defl / lim if lim else 0.0)
+        # the hip's eave past the corner column (handout 26 Dec «ช่วงยื่น 1.20√2»): the jack rafters' eave
+        # ends over the corner square ov × ov, taken at mid length of the arm (on the safe side)
+        a_h = math.sqrt(2 * ov * ov + (ov * math.tan(pitch)) ** 2) if ov > 0 else 0.0   # along the hip
+        hip_ov = ""
+        if a_h > 0 and cap:
+            Wc = q_plan * ov * ov + sec["kg_m"] * nd * a_h
+            Mc = Wc * ov * math.sqrt(2) / 2                     # gravity × the plan arm to its centre
+            r = max(r, Mc / cap)
+            hip_ov = f" · ช่วงยื่นชายคา {a_h:.2f} ม.: M− = {Mc:,.1f} กก.-ม."
         res = _simple(span, w_eq)
         res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S" + (" × 2 (วางคู่)" if nd == 2 else ""),
                     "defl": (defl, lim), "M": M}
         out.append(Member("roof", f"{th} {s.get(key) or s['rafter']}" + (" (วางคู่)" if nd == 2 else " (วางเดี่ยว)"),
                           f"M = {M:,.1f} กก.-ม. · Z ต้องการ = M/Fb = {Zreq:,.2f} ซม.³ · แอ่น {defl * 1000:.1f} มม. "
-                          f"(ช่วง {span:.2f} ม.)",
+                          f"(ช่วง {span:.2f} ม.)" + hip_ov,
                           f"Z = {sec['S'] * 1e6 * nd:,.2f} ซม.³{' (2 ตัว)' if nd == 2 else ''} · "
                           f"A = {sec['A'] * 1e4:,.2f} ซม.² · W = {sec['kg_m']:.2f} กก./ม. · "
                           f"ยอมให้ {lim * 1000:.1f} มม.", r,
@@ -3662,7 +3760,7 @@ def _analyse(data) -> dict:
                         fl_ = zr_
                         break
                 cs_ = math.cos(math.radians(float(s["pitch"])))
-                qrd, qrl = tile_weight(s) / cs_, b_["ll_roof"]   # per m² of plan
+                qrd, qrl = (tile_weight(s) + roof_frame_kg(s)) / cs_, b_["ll_roof"]   # per m² of plan, + the frame
                 qr = D_ * qrd + L_ * qrl
                 lo = min(e["p0"][0], e["p1"][0]) if axis == "x" else min(e["p0"][1], e["p1"][1])
                 hi = max(e["p0"][0], e["p1"][0]) if axis == "x" else max(e["p0"][1], e["p1"][1])
