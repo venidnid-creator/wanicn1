@@ -60,3 +60,17 @@
 `data["calc"]`, `["grid"]`, `["truss"]`, `["steel"]`, `["purlin"]`, `["flatslab"]`, `["lateral"]`, `["private_est"]`,
 `["beam_loads"]`, `["cantilevers"]`, `["combined_footings"]`, `["schedule"]`, `["obec"]`, `["calc_stamp"]`,
 `["calc_at"]`, prices `["prices"]`, `["price_src"]`, `["labour"]` — always write through `bp._write(d)`.
+
+## Back-up sheet (26 Dec, owner)
+- One row per piece where it stands (grid name «B-3», «A-1 → B-1 ชั้น 2»), the arithmetic written out, and the quantity
+  the BOQ uses — the sum of the rows must equal the BOQ net line (check ✓ / ✘). Bars per piece with the BOQ's own
+  counts (`R.stirrup_count`, `R.mesh_count`), checked against `rebar_by`. Never a quantity the BOQ does not have.
+- A card per member type with a plain picture for people without a trade background (owner: «สื่อสารได้ เข้าใจตรงกัน»).
+- Printable on A4 portrait: text wraps inside its cell, rows grow to fit, pictures fit columns B–D, page numbers;
+  a check row lists the first item «และอีก n รายการ», not every name.
+
+## Engineering handouts and standards
+- Newest document wins; an old one not cancelled is used as amended; a cancelled one is dropped (owner 26 Dec).
+- Handout values go into the program only where no newer law/standard covers them (e.g. weights of sarking, tile,
+  ceiling; sag-rod spacing); where a law covers it (wind, seismic) keep the law and say so to the owner.
+- No guessed values: prices, law values, chart readings and tables come from a source in hand or stay empty («ยังไม่มีราคา»).

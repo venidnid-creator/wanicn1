@@ -60,7 +60,25 @@ Reference files (read the one you need):
 4. Screenshot, send, ask for «อนุมัติ»; commit `[skip ci]`, push; log in the handoff.
 5. Installer only when ordered or after approval of a batch — `release=false`, check with `send_later`.
 
-## 5. Current state (15 Dec 2026)
+## 5. Current state (26 Dec 2026)
+
+**Latest (26 Dec):**
+- Test installer **2026.12.26.1** (run 51953980692, commit c59c95a, 434,824,375 bytes + passgen) — owner «ยังไม่เผยแพร่».
+  Published Release is still 2026.12.09.x; publish only on «อนุมัติเผยแพร่ <version>».
+- Full workflow list 26 Dec: 112 files, 1,194 passed, 1 failed (fixed: GOV-OFFICE-S toilet door), 7 skipped.
+- Back-up sheet for every trade (pile → roof, 20 sections + «21. รายการอื่น»): cards per member type with a picture,
+  step-by-step arithmetic, bars per member, check per BOQ line and per bar size, rollup per trade; A4 portrait print
+  (see `references/modules.md` → Back-up sheet). DPT-413 pile: 57/57 checks, 29 pages.
+- Roof handout (26 Dec, 16 pages) is in `wanic_calc`: eave cantilever on rafters and hips, frame weight, tile 54,
+  sarking 6 / roof ceiling 25 (checkboxes), sag rods past 3 m, `covering_rules`, wall plate = wind lift only on ring
+  beams (`C.plate_anchor`, J-bolts). The handout's wind formula (Ce·Cq·qs) is an old textbook — the program keeps
+  กฎกระทรวง/มยผ. 1311 (newer-document rule).
+- Public designs: 109 DPT + GOV layouts all pass `AU.design` (sweep 26 Dec); GOV-PAO-1 has no published drawing (stays
+  «ยังไม่ได้ถอด»). Every catalogue house (2,819) and public design (186) has a paint scheme.
+- Open list is empty except what waits on the owner; the owner dropped (26 Dec «ตัด 3 ออก») ปร.4-6 PDF, TikTok,
+  metal-sheet wall price, publishing 2026.12.25.1, ว809 — do not ask again.
+
+**Earlier state (kept for reference):**
 
 - 22 Dec: structures are designed by WSD (fs) by default; upper columns keep the ground section (bars may be lighter);
   fs SD40 1,700 · SD30 1,500 · RB 1,200 (owner 22 Dec) · steel sections from `wanic_steel_tables` (มอก. tables) · portal-frame tables `wanic_portal_tables`; no lower roof (any type) runs into a taller wall; the soffit has vent grilles. Nothing covers a stair opening (tiles too); upper pipes stand against walls (`wall_spot`); fail-dialog select-all applies roof and car-port column fixes. The owner's 20–21 Dec list is in
@@ -107,12 +125,15 @@ Reference files (read the one you need):
 ### Before an installer build (lesson of 15 Dec)
 - **Owner rule 24 Dec «ทุกครั้งที่มีการแก้ไขข้อมูลให้นำสิ่งที่แก้ไขเข้ามาปรับปรุงในโปรแกรมก่อนทำ exe ทุกครั้ง»:** before every .exe, every change of data the owner made or approved (decisions, values, files, corrections) must already be in the program and committed; list them in the report before dispatching the build.
 
-1. Run **the workflow's own pytest list** (`.github/workflows/build-windows.yml`, the `python -m pytest` line) locally
-   with `-n 2` — not a hand-picked subset. Add every new test file to that list.
+1. Run **the workflow's own list** locally — `tools/run_tests_apart.py -j 3` with the files of the workflow's
+   `run_tests_apart.py` line (112 files, ~75 min; exact commands in `references/workflows.md`). Not a hand-picked
+   subset. Add every new test file to that line.
 2. Long text in book tables or sheet tables must fit with the **Windows** font (wider than the container's):
    `Book.table` wraps a cell at « · » (`_split2`); sheet tables: one item per row.
    `Book.fit` re-measures at the drawn size (17 Dec: proportional shrinking overflowed on Windows).
-3. Dispatch `release=false` with the version `YYYY.MM.DD.N`; wait for the run with a background until-loop.
+3. Only on the owner's order («สร้างตัวติดตั้งทดสอบ» / «อนุมัติ»): dispatch `release=false` with `YYYY.MM.DD.N` via
+   `gh api` REST; wait with a background until-loop; record run, commit and artifact size in history + handoff.
+4. Changes go into the program and are committed before the .exe (owner 24 Dec); list them in the report.
 
 ### Publishing a version (only on «อนุมัติเผยแพร่ …»)
 
@@ -124,7 +145,8 @@ Reference files (read the one you need):
 
 ## 6. Roadmap (confirm with the owner before starting)
 
-1. Owner's test of 2026.12.01.1 → fixes → publish on order (`release=true`).
+0. (26 Dec) Owner is testing 2026.12.26.1; next work comes from his review. Items 2–4 below are older notes.
+1. Publish on order (`release=true`) the version he names.
 2. (Checked 15 Dec) the 30 Nov list is done: bathing room, owner figure, road AI 1970/ทช., LandsMaps, 7 languages,
    item 28 outside drain. Fire law now per กฎกระทรวง 2563 (47 repealed); PCA 1984 cancelled; title block designed by us
    (owner 15 Dec). Exports: warn only, decided 15 Dec.

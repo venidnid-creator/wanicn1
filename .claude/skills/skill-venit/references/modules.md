@@ -83,3 +83,38 @@ RoadPanel, PavementDesignDialog, ResultsDialog, RoadSheetsDialog, CentreFitDialo
   deflect. `wanic_mep.ac_point` (AC spot clear of openings). `wanic_catalog.bathroom_layout(…, ops=)` turns the set off
   the door. `D.build_missing_prices` (ปร.4). `D.leaders` fits labels inside the page.
 
+
+## Modules added 1–26 Dec (one line each; read the module's docstring for the owner's words)
+
+### Back-up sheet, take-off pictures (26 Dec)
+| Module | Purpose |
+|---|---|
+| `wanic_backup` | แบ็กอัพชีต: `BK.build(result)` → parts {title, rows, checks, sec, cards, rebar, rollup, totals, dims, mark}; SECTIONS 1–20 pile → roof, REST_TITLE 21 (every other BOQ line whole); checks per BOQ line (descs, sum, boq, waste, ok) and per bar size against `result["rebar_by"]` (± 0.05 m, beam + roof beam together); `card_lines`, `rebar_table`, ROLLUP_GROUP by `ln["group"]`. |
+| `wanic_backup_pics` | Qt offscreen pictures 560×230 per card (footing with piles, stump/column ties + section, beam stirrups + section, slab mesh, wall elevation with openings, wall tile strip, opening, stair profile, roof slope, C section with paint line, floor/ceiling grid). |
+| `wanic_takeoff.backup_sheet` | Writes the sheet (A4 portrait, `BACKUP_WIDTHS` 6/17/19/34/10/7/13, wrap styles 14–20, `fit_heights`, pictures `PIC_W×PIC_H` 487×200 anchored from the widths, `MAX_CARDS` 12, `ONE_CARD`, `PIC_ONCE`, footer «หน้า &P / &N»). Rows are booked inside `Q.compute` with `bk(sec, item, where, how, qty, unit, line, **dims)`; `_book` is the alias where the roof code shadows `bk`; `rb(label, size, n, piece)` adds bars to the last row with the BOQ's own counts. Grid names: x → 1, 2, 3 …, y → A, B … (no I, O), `Q._grid_at`. |
+| `wanic_takeoff_pages`, `wanic_takeoff_pics`, `wanic_takeoff_sketch` | Material page behind every plan, pictures per material, 3-D sketch per BOQ item. |
+
+### Earthquake (16–26 Dec)
+| Module | Purpose |
+|---|---|
+| `wanic_seismic_map` | Ss/S1 by district (816 districts, 70 provinces) + Bangkok basin 10 zones, data `3d/resources/standards/mpy1301_ss_s1.json`; `ss_s1(prov, district)`, `basin_zone`, `basin_values`, `basin_sa`; district picker in `wanic_lateral_view`. Unknown → None, never guessed. |
+| `wanic_eq_rc`, `wanic_eq_global`, `wanic_eq_pages` | ACI 318-19 ch.18 IMF/SMF beams/columns/joints on the model; soft storey, torsion, separation, diaphragm, infill out-of-plane; calc-book pages after footing_pages. |
+| `wanic_eq_tools(_view)` | Stand-alone tools: shear wall, coupling beam, FRP, steel jacket, LRB, end plate 4E, SCBF brace, ETABS CSV envelope (button «เครื่องมือแผ่นดินไหว…»). |
+| `wanic_seismic_detail` | Small-building seismic detailing (DPT manual). |
+
+### Plans, catalogue, import
+| Module | Purpose |
+|---|---|
+| `wanic_public_plans` (+`_data`), `wanic_biz_plans`, `wanic_relief_plans` | 1.1 DPT (103), 1.2 GOV, 1.3 BIZ (21), ข.4 relief houses (55, budgets 200k–400k). `LAYOUTS[code]` = sheet, roof, style, lift, settings, floors [[(name, x, y, w, d)…]] (front = y 0), note, optional prefer/law/check/area. A room with no door fails `G.check` — give it an edge on a hall/terrace. |
+| `wanic_minimal`, `wanic_carport`, `wanic_house_furnish`, `wanic_interior` | Minimal set 4, detached car port, plan furniture, tray ceiling/stair finishes. |
+| `wanic_pdfplan`, `wanic_cadplan`, `wanic_pdfsym`, `wanic_ocr`, `wanic_spec_read`, `wanic_runs`, `wanic_estimate`, `wanic_import_fill`, `wanic_precheck` | PDF/DXF/DWG import → model, symbols, stroked-text OCR, reading member specs, pipe/wire runs, estimating unreadable sizes, filling missing parts, check before calc. |
+| `wanic_gridlines`, `wanic_copies`, `wanic_objprice`, `wanic_rebar3d`, `wanic_formwork3d`, `wanic_wiring`, `wanic_4d(_view)` | Ground grid lines, copied objects priced, layer + price per object, 3-D bars, 3-D formwork, surface conduit, 4D show. |
+
+### Calc extras
+`wanic_calc_fbd` (action–reaction diagrams), `wanic_calc_plans` (plans in the book), `wanic_footing_pm` (footing P+M+V), `wanic_pile_advice` (boring log → pile tip), `wanic_precast_catalog` (hollow-core table), `wanic_staad` (.std export).
+
+### Prices
+`wanic_shopprice` (shop prices semi-automatic: the shops refuse bots — never bypass), `wanic_province` (สนค. all provinces, nearest first).
+
+### Survey, land, roads
+`wanic_landdoc` (deed → pegs), `wanic_landsurvey` (RTK rules), `wanic_satpeg`, `wanic_land_report(_pdf)`, `wanic_site`, `wanic_fieldbook`, `wanic_adjust` (least squares), `wanic_mapping` (projections), `wanic_setout`, `wanic_uav`; roads `wanic_aashto` (1993), `wanic_slope` (THAI-SLOPE step), `wanic_road_vc`, `wanic_road_finished`, `wanic_road_profile_ui`.
