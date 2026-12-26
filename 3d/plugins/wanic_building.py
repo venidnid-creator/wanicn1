@@ -3245,7 +3245,7 @@ class BoqDialog(QDialog):
             st["price_ref"] = self.result.get("price_ref", "")
         res = T.compute([], td)
         with open(path, "wb") as fh:
-            fh.write(T.boq_xlsx_bytes(res, T.settings_of(td)))
+            fh.write(T.boq_xlsx_bytes(res, T.settings_of(td), backup=self.result))
         done = [path] + self._save_each(path, "xlsx")
         self.panel.status.setText(f"บันทึก {path} แล้ว" + (f" + แยกรายอาคาร {len(done) - 1} ไฟล์" if len(done) > 1 else ""))
         self._calc_note()
@@ -3292,7 +3292,7 @@ class BoqDialog(QDialog):
                     st = td.setdefault("settings", {})
                     st["project"] = f"{st.get('project') or 'โครงการ'} — {lab}"
                     with open(p_, "wb") as fh:
-                        fh.write(T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td)))
+                        fh.write(T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=res_))
                 else:
                     with open(p_, "w", encoding="utf-8-sig", newline="") as fh:
                         fh.write(Q.csv_text(res_, Q.price_status(self.panel.data(), res_)))

@@ -415,6 +415,17 @@ def compute(data, gate: bool = False) -> dict:
     view = None if view is None else set(view)
     cur = {"k": None}
     rebar_by: dict = {}
+    # แบ็กอัพชีต (owner 26 Dec): every member as measured — where it is, how, how much — booked as the BOQ
+    # is, so the sheet and the bill are the same numbers (wanic_backup prints and checks them)
+    backup: list = []
+    _gx, _gy = _grid_axes(E)
+
+    def bk(sec, item, where, how, qty, unit, line):
+        backup.append({"sec": sec, "item": item, "where": where, "how": how,
+                       "qty": float(qty), "unit": unit, "line": line})
+
+    def at(x, y):
+        return _grid_at(_gx, _gy, x, y)
 
     def bars(size_len):
         for size, length in size_len:
@@ -496,6 +507,28 @@ def compute(data, gate: bool = False) -> dict:
             bars([(size, (nx * w + ny * l) * cnt)])
         if int(f.get("piles") or 0) > 0:
             pile_n[mark] = pile_n.get(mark, 0) + int(f["piles"]) * cnt
+    for e in E["footings"]:
+        f = lib[e["mark"]]
+        w, l, t = float(f["w"]), float(f["l"]), float(f["t"])
+        depth = float(f["depth"])
+        dig_depth = depth if depth <= S.EXCAVATION_DEEP else \
+            depth + float(f.get("sand") or 0) + float(f.get("lean") or 0)
+        net, tot, how = S.excavation(w, l, dig_depth)
+        wh = at(e["x"], e["y"]) if not e.get("nodes") else " + ".join(at(*nd) for nd in e["nodes"])
+        if int(f.get("piles") or 0) > 0:
+            bk("pile", e["mark"], wh, f"{int(f['piles'])} ต้น/ฐาน · ยาว {float(f['pile_len']):g} ม.",
+               int(f["piles"]), "ต้น", "เสาเข็ม")
+        bk("dig", e["mark"], wh, f"{w:g}×{l:g}×{dig_depth:g} ({how})",
+           net if depth <= S.EXCAVATION_DEEP else tot, "ลบ.ม.", "งานขุดดินฐานราก")
+        if float(f.get("sand") or 0):
+            bk("sand", e["mark"], wh, f"{w:g}×{l:g}×{float(f['sand']):g}", w * l * float(f["sand"]), "ลบ.ม.",
+               "ทรายรองก้นหลุม")
+        if float(f.get("lean") or 0):
+            bk("lean", e["mark"], wh, f"{w:g}×{l:g}×{float(f['lean']):g}", w * l * float(f["lean"]), "ลบ.ม.",
+               "คอนกรีตหยาบรองก้นหลุม")
+        bk("footing", e["mark"], wh, f"{w:g}×{l:g}×{t:g}", w * l * t, "ลบ.ม.", "— ฐานราก")
+        bk("footing_form", e["mark"], wh, f"2×({w:g}+{l:g})×{t:g}", 2 * (w + l) * t, "ตร.ม.",
+           "ไม้แบบหล่อคอนกรีต — ฐานราก")
     code = S.excavation_labour_code(exc_tot, deepest)
     shallow = deepest <= S.EXCAVATION_DEEP
     exc = bill.add(g, "งานขุดดินฐานราก", exc_net if shallow else exc_tot,
@@ -550,6 +583,8 @@ def compute(data, gate: bool = False) -> dict:
             b, h = float(c["b"]), float(c["h"])
             height = e["z1"] - e["z0"]
             vol += b * h * height
+            bk(kind, e["mark"], at(e["x"], e["y"]) + ("" if kind == "stump" else f" ชั้น {e['floor'] + 1}"),
+               f"{b:g}×{h:g}×{height:.2f}", b * h * height, "ลบ.ม.", f"— {label}")
             if kind == "stump":
                 clear = height - gb_h
             else:
@@ -594,6 +629,11 @@ def compute(data, gate: bool = False) -> dict:
                         _col_half(E, lib, e["p1"], e["level"]), 0.0)
             vol += b * h * clear
             basis[e["mark"]] = basis.get(e["mark"], 0.0) + clear
+            bk({"ground": "ground_beam", "mid": "beam", "roof": "roof_beam"}[which], e["mark"],
+               f"{at(*e['p0'])} → {at(*e['p1'])}" + {"ground": "", "mid": f" (รับพื้นชั้น {e['level'] + 1})",
+                                                     "roof": " (ระดับหลังคา)"}[which],
+               f"{b:g}×{h:g}× (ศูนย์–ศูนย์ {L:.2f} − ครึ่งเสา = {clear:.2f})", b * h * clear, "ลบ.ม.",
+               f"— {title}")
             if kind == "ground":
                 area += 2 * h * clear
                 sand_gb += b * clear * float(o["gb_sand"])
@@ -727,6 +767,9 @@ def compute(data, gate: bool = False) -> dict:
             t = float(sl["t"])
             vol += area * t
             basis[e["mark"]] = basis.get(e["mark"], 0.0) + area
+            bk("slab", e["mark"], f"{rm.get('name', '')} ชั้น {e['floor'] + 1}",
+               f"({float(rm['w']):g}−{bw:g})×({float(rm['d']):g}−{bw:g}) = {area:.2f} ตร.ม. × {t:g}"
+               + (" (พื้นยื่น/หักช่องเปิดแล้ว)" if e.get("cant_slab") else ""), area * t, "ลบ.ม.", f"— {title}")
             if ground:
                 sand_s += area * float(o["slab_sand"])
             else:
@@ -1794,7 +1837,7 @@ def compute(data, gate: bool = False) -> dict:
     # แบบนำเข้าไม่สมบูรณ์ (owner, 3 Dec): what the program added says so on its lines and in the notes
     from core import wanic_import_fill as IF
     IF.boq_notes(data, bill.lines, notes)
-    return {"lines": bill.lines, "groups": groups, "need": need,
+    return {"lines": bill.lines, "groups": groups, "need": need, "backup": backup,
             "totals": _totals(bill.lines), "rebar": rebar, "notes": notes,
             "province": province, "price_month": month,
             "price_ref": price_ref(province, month),
@@ -1853,6 +1896,36 @@ def price_ref(province: str, month: str = "") -> str:
     office = ("สำนักงานพาณิชย์จังหวัด" + province if province != "กรุงเทพมหานคร"
               else "กระทรวงพาณิชย์ (กรุงเทพมหานคร)")
     return f"ราคาวัสดุ: {office}" + (f" ประจำเดือน {month}" if month else "")
+
+
+def _grid_axes(E):
+    """The grid lines as the drawings name them: x → 1, 2, 3 …; y → A, B, C …"""
+    try:
+        pts = B.foot_nodes(E)
+    except Exception:                                  # pragma: no cover - no footings
+        pts = []
+    return sorted({round(p[0], 3) for p in pts}), sorted({round(p[1], 3) for p in pts})
+
+
+def _axis(i: int) -> str:
+    letters = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    return letters[i] if i < len(letters) else f"A{i - len(letters) + 1}"
+
+
+def _grid_at(xs, ys, x, y) -> str:
+    """«B-3» on the grid; a point off it: the nearest lines and the offset (m)."""
+    def near(vals, v):
+        if not vals:
+            return None, 0.0
+        i = min(range(len(vals)), key=lambda k: abs(vals[k] - v))
+        return i, v - vals[i]
+    i, dx = near(xs, float(x))
+    j, dy = near(ys, float(y))
+    if i is None or j is None:
+        return f"({float(x):.2f}, {float(y):.2f})"
+    t = f"{_axis(j)}-{i + 1}"
+    off = [f"{d:+.2f}" for d in (dx, dy) if abs(d) > 0.005]
+    return t + (f" ({', '.join(off)} ม.)" if off else "")
 
 
 def ROLE_beam(floor, n) -> str:  # noqa: N802 — reads as a lookup

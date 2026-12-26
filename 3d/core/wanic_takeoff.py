@@ -1108,10 +1108,59 @@ def pr_sheets(result, settings, items=None):
     return sheets
 
 
-def boq_xlsx_bytes(result: dict, settings: dict, items=None) -> bytes:
+def boq_xlsx_bytes(result: dict, settings: dict, items=None, backup=None) -> bytes:
     """The full workbook: ปร.4, ปร.1 (ก), ปร.1, ปร.2 (ก), ปร.2, ปร.3, a
-    one-sheet BOQ and (with ``items``) the object detail."""
-    return _xlsx(pr_sheets(result, settings, items))
+    one-sheet BOQ, (with ``items``) the object detail and (with ``backup``, the building take-off's
+    ``wanic_quantities.compute`` result) the แบ็กอัพชีต."""
+    sheets = pr_sheets(result, settings, items)
+    if backup is not None and backup.get("backup") is not None:
+        st = dict(DEFAULT_SETTINGS)
+        st.update(settings or {})
+        sheets.append(backup_sheet(backup, st))
+    return _xlsx(sheets)
+
+
+def backup_sheet(qresult, st=None) -> "_Sheet":
+    """แบ็กอัพชีต (owner 26 Dec): every member from the piles to the roof — grid, sizes, arithmetic,
+    quantity — each part summed and checked against its BOQ line, with a column to tick by hand."""
+    from core import wanic_backup as BK
+    st = st or {}
+    parts = BK.build(qresult)
+    ok, n = BK.summary(parts)
+    sh = _Sheet("แบ็กอัพชีต")
+    sh.widths = [7, 22, 26, 48, 12, 9, 10]
+    r = sh.add(["แบ็กอัพชีต (Back-up Sheet) การถอดแบบคำนวณปริมาณงานก่อสร้างอาคาร", "", "", "", "", "", ""], 2)
+    sh.merges.append(f"A{r}:G{r}")
+    for t in (f"โครงการ {st.get('project') or ''}   สถานที่ {st.get('location') or ''}".strip(),
+              "ตำแหน่งตามเส้นกริดในแบบ (ตัวอักษร-ตัวเลข) · ปริมาณสุทธิก่อนเผื่อ · ทุกส่วนรวมแล้วต้องเท่ากับ BOQ",
+              f"ผลตรวจอัตโนมัติ: ตรงกับ BOQ {ok}/{n} รายการ"):
+        r = sh.add([t, "", "", "", "", "", ""], 1)
+        sh.merges.append(f"A{r}:G{r}")
+    for p in parts:
+        r = sh.add([p["title"], "", "", "", "", "", ""], 6)
+        sh.merges.append(f"A{r}:G{r}")
+        sh.add(["ลำดับ", "ชิ้นส่วน / รายการ", "ตำแหน่ง", "วิธีคำนวณ (ขนาด ม.)", "ปริมาณ", "หน่วย",
+                "ผู้ตรวจ ✓"], style=3)
+        for row in p["rows"]:
+            how = row["how"]
+            if row.get("waste"):
+                how += f"  · เผื่อ {row['waste']:g}% → {row['total']:g} {row['unit']}"
+            sh.add([row["no"], row["item"], row["where"], how, row["qty"], row["unit"], ""],
+                   styles=[4, 4, 4, 4, 5, 4, 4])
+        for c in p["checks"]:
+            mark = "✔ ตรงกับ BOQ" if c["ok"] else "✘ ไม่ตรงกับ BOQ — ตรวจสอบ"
+            w = f" · เผื่อ {c['waste']:g}% = {c['qty']:g}" if c.get("waste") else ""
+            sh.add(["", "รวม", c["line"], f"BOQ สุทธิ {c['boq']:g} {c['unit']}{w}", c["sum"], c["unit"], mark],
+                   styles=[6, 6, 4, 4, 7, 6, 6])
+    sh.add([""] * 7)
+    # ข้อ 15 of the 2569 notice: whoever takes off the quantities signs for them; a checker countersigns
+    for role in ("ผู้ถอดแบบคำนวณปริมาณงาน", "ผู้ตรวจสอบ"):
+        for t in (f"(ลงชื่อ) ......................................  {role}",
+                  "( .......................................... )   วันที่ ........................"):
+            r = sh.add([t] + [""] * 6, style=10)
+            sh.merges.append(f"A{r}:G{r}")
+        sh.add([""] * 7)
+    return sh
 
 
 def parts_summary_xlsx_bytes(rows, title: str = "", notes=()) -> bytes:
