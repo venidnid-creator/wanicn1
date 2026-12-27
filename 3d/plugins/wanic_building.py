@@ -1804,8 +1804,10 @@ class BoqDialog(QDialog):
         row = QHBoxLayout()
         for text, color, fn in (
                 ("📤 ส่งเข้า ถอดปริมาณ (ปร.1–ปร.4)", "#2E7D4F", self.send),
-                ("📊 บันทึก Excel (ปร.1–ปร.4 + BOQ)", "#0F2A44",
+                ("📊 บันทึก Excel (ปร.1–ปร.4 + BOQ + แบ็กอัพชีต)", "#0F2A44",
                  self.save_xlsx),
+                # owner 27 Dec «แบ็กอัฟชีสอยู่ เมนูไหน ผมหาไม่เจอ»: its own button too
+                ("📋 แบ็กอัพชีต (Excel A4)", "#5B3A8E", self.save_backup),
                 ("📄 บันทึก CSV", "#3B6FB6", self.save_csv),
                 ("💼 ประมาณราคาเอกชน 8 หมวด", "#7C3AED", self.private_est),
                 ("📅 แผนงานก่อสร้าง (CPM)", "#B45309", self.schedule),
@@ -3222,6 +3224,33 @@ class BoqDialog(QDialog):
         QMessageBox.information(
             self, TITLE, f"{head}\n{info}\n\nกด «ข้อมูลราคากลาง (ปร.)» ที่แท็บ "
             "ถอดปริมาณ เพื่อกำหนด Factor F แล้วส่งออก ปร.1–ปร.4")
+
+    def save_backup(self):
+        """แบ็กอัพชีต alone: every member from the piles to the roof, as measured, A4 portrait (Excel)."""
+        from PySide6.QtWidgets import QFileDialog
+        from core import wanic_savedir as SD
+        from core import wanic_takeoff as T
+        if not self._ready_to_export():
+            return
+        if (self.result or {}).get("backup") is None:
+            QMessageBox.information(self, TITLE, "ยังไม่มีข้อมูลแบ็กอัพชีต — กด «สร้าง/อัปเดตโมเดล» แล้วเปิด BOQ ใหม่")
+            return
+        name = B.file_stem(self.panel.data() if hasattr(self, "panel") else {})
+        path, _f = QFileDialog.getSaveFileName(self, "บันทึกแบ็กอัพชีต",
+                                               SD.default_path(f"{name} แบ็กอัพชีต.xlsx"), "Excel (*.xlsx)")
+        if not path:
+            return
+        td = self.panel.takeoff_data()
+        st = dict(T.DEFAULT_SETTINGS)
+        st.update(T.settings_of(td) or {})
+        try:
+            with open(path, "wb") as fh:
+                fh.write(T._xlsx([T.backup_sheet(self.result, st)]))
+        except OSError as e:
+            QMessageBox.warning(self, TITLE, f"บันทึกไฟล์ไม่สำเร็จ: {e}\nกรุณาเลือกโฟลเดอร์ Documents หรือ Desktop")
+            return
+        self.panel.status.setText(f"บันทึกแบ็กอัพชีตแล้ว: {path}")
+        QMessageBox.information(self, TITLE, f"บันทึกแบ็กอัพชีตแล้ว:\n{path}")
 
     def save_xlsx(self):
         from PySide6.QtWidgets import QFileDialog

@@ -140,6 +140,17 @@ def test_every_button_of_the_building_panel_and_boq(ui):
     assert dlg.missing_text()
     dlg.save_xlsx()
     assert [p for p in ui["saved"] if p.endswith(".xlsx")]
+    # แบ็กอัพชีต on its own button (owner 27 Dec «แบ็กอัฟชีสอยู่ เมนูไหน ผมหาไม่เจอ»)
+    from PySide6.QtWidgets import QPushButton as _QPB
+    assert any("แบ็กอัพชีต" in b.text() for b in dlg.findChildren(_QPB))
+    n_ = len(ui["saved"])
+    dlg.save_backup()
+    import os as _os
+    import zipfile as _zf
+    bk = ui["saved"][n_:]
+    assert bk and _os.path.getsize(bk[-1]) > 0, bk
+    with _zf.ZipFile(bk[-1]) as z_:
+        assert "แบ็กอัพชีต" in z_.read("xl/workbook.xml").decode("utf-8")
     # … every orange line priced (as the user types them in), then every button goes
     from core import wanic_quantities as Q
     d_ = panel.data()
