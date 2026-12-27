@@ -728,7 +728,7 @@ def test_per_tonne_prices_and_plaster_cement_are_read_right():
     t = r["totals"]
     assert t["F"] > 1.0 and math.isclose(t["with_f"], round(t["total"] * t["F"], 2))
     for ln in r["lines"]:
-        if ln["desc"].startswith(("เสาเอ็นและคานทับหลัง", "ฉาบปูนเรียบ")):
+        if ln["desc"].startswith(("เอ็นทับหลัง ค.ส.ล. ขนาด", "ฉาบปูนเรียบ")):
             assert 1 < ln["mat"] < 200, ln["desc"]
 
 

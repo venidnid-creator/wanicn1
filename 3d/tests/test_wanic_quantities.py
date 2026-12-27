@@ -132,7 +132,7 @@ def test_openings_and_interior_walls():
     assert close(outer["net"] + inner["net"],
                  7 * 2.8 * 2.6 - 0.9 * 2.0 - 5.1 * 0.10)
     assert close(inner["net"], 2.8 * 2.6)
-    band = _by(r, "เสาเอ็นและคานทับหลัง")[0]
+    band = _by(r, "เอ็นทับหลัง ค.ส.ล. ขนาด")[0]
     assert close(band["net"], 5.1) and band["lab"] == 51
     inn = _by(r, "ฉาบปูนเรียบ ผนังภายใน")[0]
     ext = _by(r, "ฉาบปูนเรียบ ผนังภายนอก")[0]
@@ -255,7 +255,7 @@ def test_window_band_and_tile_choice():
                                    "style": "W1", "x": 1.5, "y": 0.0}]
     r = Q.compute(d)
     # Window 1.20×1.10 at sill 0.90: posts 2 × (2.10 − 0.80) + 2 × 1.20.
-    assert close(_by(r, "เสาเอ็นและคานทับหลัง")[0]["net"], 2 * 1.3 + 2 * 1.2)
+    assert close(_by(r, "เอ็นทับหลัง ค.ส.ล. ขนาด")[0]["net"], 2 * 1.3 + 2 * 1.2)
     d["settings"]["tile"] = "R3"
     d["settings"]["roof"] = "gable"
     r = Q.compute(d)
