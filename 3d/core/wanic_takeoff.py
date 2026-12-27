@@ -656,6 +656,9 @@ class _Sheet:
         self.images = []        # (png bytes, row 1-based, column 0-based, width px, height px)
         self.heights = {}       # row 1-based → height (pt), fixed: a reader's own row heights cannot move a picture
         self.footer = ""        # the printed page's footer (Excel codes: &P page, &N pages)
+        self.paper = 9          # Excel paperSize: 9 A4, 8 A3
+        self.print_rows = ""    # rows repeated on every printed page, e.g. "$5:$5"
+        self.freeze = 0         # rows frozen on screen (the header stays in view)
 
     def add(self, cells, style=0, styles=None):
         self.rows.append([(c, (styles[i] if styles else style))
@@ -667,6 +670,10 @@ class _Sheet:
                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">',
                '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>']
+        if self.freeze:
+            out.append(f'<sheetViews><sheetView workbookViewId="0"><pane ySplit="{self.freeze}" '
+                       f'topLeftCell="A{self.freeze + 1}" activePane="bottomLeft" state="frozen"/>'
+                       '</sheetView></sheetViews>')
         if self.widths:
             out.append("<cols>")
             for i, w in enumerate(self.widths, 1):
@@ -694,7 +701,8 @@ class _Sheet:
         out.append('<pageMargins left="0.5" right="0.4" top="0.6" bottom="0.6" '
                    'header="0.3" footer="0.3"/>')
         orient = "landscape" if self.landscape else "portrait"
-        out.append(f'<pageSetup paperSize="9" orientation="{orient}" '
+        out.append(f'<printOptions horizontalCentered="1"/>' if self.print_rows else "")
+        out.append(f'<pageSetup paperSize="{self.paper}" orientation="{orient}" '
                    'fitToWidth="1" fitToHeight="0"/>')
         if self.footer:
             out.append(f'<headerFooter><oddFooter>{escape(self.footer)}</oddFooter></headerFooter>')
@@ -708,7 +716,8 @@ class _Sheet:
 # 5 number cell, 6 bold text cell, 7 bold number cell, 8 centred text cell,
 # 9 bold right (form code), 10 centred plain (signatures), 11 Factor F cell,
 # 12 red bar (critical), 13 blue bar (a Gantt chart); vertically centred, wrapping (the back-up sheet): 14 text,
-# 15 number, 16 bold text, 17 bold number, 18 centred text, 19 text without border, 20 bold on blue
+# 15 number, 16 bold text, 17 bold number, 18 centred text, 19 text without border, 20 bold on blue;
+# on light orange (a line still without a price): 21 text, 22 number, 23 centred text
 _FONT = "TH Sarabun New"
 _STYLES = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
@@ -718,19 +727,20 @@ _STYLES = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <font><b/><sz val="14"/><name val="{_FONT}"/><family val="2"/></font>
 <font><b/><sz val="18"/><name val="{_FONT}"/><family val="2"/></font>
 </fonts>
-<fills count="5">
+<fills count="6">
 <fill><patternFill patternType="none"/></fill>
 <fill><patternFill patternType="gray125"/></fill>
 <fill><patternFill patternType="solid"><fgColor rgb="FFDCE6F1"/><bgColor indexed="64"/></patternFill></fill>
 <fill><patternFill patternType="solid"><fgColor rgb="FFE06666"/><bgColor indexed="64"/></patternFill></fill>
 <fill><patternFill patternType="solid"><fgColor rgb="FF6FA8DC"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFFCE4D6"/><bgColor indexed="64"/></patternFill></fill>
 </fills>
 <borders count="2">
 <border><left/><right/><top/><bottom/><diagonal/></border>
 <border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border>
 </borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="21">
+<cellXfs count="24">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center"/></xf>
@@ -752,6 +762,9 @@ _STYLES = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="164" fontId="0" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>"""
@@ -797,6 +810,98 @@ def _boq_sheet(result, settings) -> _Sheet:
             sh.merges.append(f"B{r}:I{r}")
     _sign(sh, settings, 10)
     return sh
+
+
+# the printed columns: (head, width A3, width A4, what goes in). A4 joins the arithmetic with the note and the
+# price source with its state, so the page holds the text at a readable size; the group is its own heading row.
+DETAIL_COLS = (
+    ("ลำดับ", 6, 5.5, "no"), ("รายการ", 36, 30, "desc"), ("ปริมาณสุทธิ", 11, 9.5, "net"), ("เผื่อ %", 7, 6, "waste"),
+    ("ปริมาณ", 11, 9.5, "qty"), ("หน่วย", 8, 7, "unit"), ("ค่าวัสดุ/หน่วย", 12, 10, "mat"),
+    ("ค่าวัสดุ", 13, 11.5, "mat_total"), ("ค่าแรง/หน่วย", 12, 10, "lab"), ("ค่าแรง", 13, 11.5, "lab_total"),
+    ("รวม", 14, 12.5, "total"))
+DETAIL_A3 = (("ที่มาราคา", 18, "ref"), ("การคำนวณ", 40, "basis"), ("หมายเหตุ", 24, "note"), ("สถานะราคา", 16, "state"))
+DETAIL_A4 = (("การคำนวณ / หมายเหตุ", 34, "basis+note"), ("ที่มา / สถานะราคา", 17, "ref+state"))
+_NUM = ("net", "waste", "qty", "mat", "mat_total", "lab", "lab_total", "total")
+
+
+def _detail_cell(ln, key, no):
+    state = ("ยังไม่มี" + "และ".join(ln["missing"])) if ln.get("missing") else "มีราคาแล้ว"
+    if key == "no":
+        return no
+    if key == "state":
+        return state
+    if key == "basis+note":
+        return " · ".join(x for x in (str(ln.get("basis") or ""), str(ln.get("note") or "")) if x)
+    if key == "ref+state":
+        return " · ".join(x for x in (str(ln.get("ref") or ""), state) if x)
+    v = ln.get(key, "")
+    if key == "net":
+        return round(float(v or 0), 4)
+    if key == "qty":
+        return round(float(v or 0), 2)
+    return v
+
+
+def detail_boq_sheet(result, status=None, paper=9, title="") -> _Sheet:
+    """BOQ รายละเอียด พร้อมพิมพ์ (owner 27 Dec «จัดรูปให้สวยงาม พร้อมพิมพ์ออกได้เลย … ทั้ง A3 A4», «ทุกชุดที่ส่งออก»):
+    the CSV's table (price status on top, every line with its quantity, prices, source, arithmetic) as a printed
+    form — title, framed status, a group heading row, a header repeated on every page, wrapped texts, lines still
+    without a price in light orange, the sum in bold, page numbers; landscape on ``paper`` (9 A4, 8 A3), fitted to
+    the page width."""
+    from core import wanic_quantities as Q
+    a3 = paper == 8
+    cols = [(h, (w3 if a3 else w4), k) for h, w3, w4, k in DETAIL_COLS] + list(DETAIL_A3 if a3 else DETAIL_A4)
+    sh = _Sheet("BOQ A3" if a3 else "BOQ A4")
+    sh.paper = paper
+    sh.widths = [w for _h, w, _k in cols]
+    n = len(cols)
+    last = _col(n - 1)
+    r = sh.add([title or "บัญชีแสดงปริมาณงานและราคา (BOQ) รายละเอียด"] + [""] * (n - 1), style=2)
+    sh.merges.append(f"A{r}:{last}{r}")
+    if status is not None:
+        rows = Q.status_rows(status)
+        r = sh.add([rows[0][0]] + [""] * (n - 1), style=20)
+        sh.merges.append(f"A{r}:{last}{r}")
+        for row in rows[1:]:
+            k, v = row[0], (row[1] if len(row) > 1 else "")
+            r = sh.add([k, "", v] + [""] * (n - 3), styles=[16, 16] + [14] * (n - 2))
+            sh.merges.append(f"A{r}:B{r}")
+            sh.merges.append(f"C{r}:{last}{r}")
+        sh.add([""] * n, style=19)
+    hr = sh.add([h for h, _w, _k in cols], style=3)
+    sh.print_rows = f"${hr}:${hr}"
+    sh.freeze = hr
+    for gi, (_k, th, rows_) in enumerate(result.get("groups") or [], 1):
+        r = sh.add([th if str(th)[:1].isdigit() else f"{gi}. {th}"] + [""] * (n - 1), style=20)
+        sh.merges.append(f"A{r}:{last}{r}")
+        for li, ln in enumerate(rows_, 1):
+            tx, nm, ce = (21, 22, 23) if ln.get("missing") else (14, 15, 18)
+            sh.add([_detail_cell(ln, k, f"{gi}.{li}") for _h, _w, k in cols],
+                   styles=[(nm if k in _NUM else (ce if k in ("no", "unit", "state") else tx)) for _h, _w, k in cols])
+    t = result.get("totals") or {}
+    keys = [k for _h, _w, k in cols]
+    cells = [""] * n
+    cells[0] = "รวมค่างานต้นทุน"
+    for k, v in (("mat_total", t.get("mat", 0)), ("lab_total", t.get("lab", 0)), ("total", t.get("total", 0))):
+        cells[keys.index(k)] = v
+    r = sh.add(cells, styles=[(17 if isinstance(c, (int, float)) and c != "" else 16) for c in cells])
+    sh.merges.append(f"A{r}:{_col(keys.index('mat_total') - 1)}{r}")
+    foot = result.get("footer") or ""
+    if foot:
+        r = sh.add([foot] + [""] * (n - 1), style=19)
+        sh.merges.append(f"A{r}:{last}{r}")
+    fit_heights(sh)
+    sh.footer = "&LBOQ รายละเอียด&Cหน้า &P / &N&R" + ("A3" if a3 else "A4")
+    return sh
+
+
+def detail_boq_sheets(result, status=None, title="") -> list:
+    """The same table twice, ready for either printer: «BOQ A4» and «BOQ A3»."""
+    return [detail_boq_sheet(result, status, 9, title), detail_boq_sheet(result, status, 8, title)]
+
+
+def detail_boq_xlsx_bytes(result, status=None, title="") -> bytes:
+    return _xlsx(detail_boq_sheets(result, status, title))
 
 
 def _detail_sheet(items, result) -> _Sheet:
@@ -1124,7 +1229,7 @@ def pr_sheets(result, settings, items=None):
     return sheets
 
 
-def boq_xlsx_bytes(result: dict, settings: dict, items=None, backup=None) -> bytes:
+def boq_xlsx_bytes(result: dict, settings: dict, items=None, backup=None, status=None) -> bytes:
     """The full workbook: ปร.4, ปร.1 (ก), ปร.1, ปร.2 (ก), ปร.2, ปร.3, a
     one-sheet BOQ, (with ``items``) the object detail and (with ``backup``, the building take-off's
     ``wanic_quantities.compute`` result) the แบ็กอัพชีต."""
@@ -1133,6 +1238,7 @@ def boq_xlsx_bytes(result: dict, settings: dict, items=None, backup=None) -> byt
         st = dict(DEFAULT_SETTINGS)
         st.update(settings or {})
         sheets.append(backup_sheet(backup, st))
+        sheets += detail_boq_sheets(backup, status)
     return _xlsx(sheets)
 
 
@@ -1320,7 +1426,13 @@ def _xlsx(sheets) -> bytes:
                    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
                    + "".join(f'<sheet name="{escape(s.name)}" sheetId="{i}" r:id="rId{i}"/>'
                              for i, s in enumerate(sheets, 1))
-                   + '</sheets></workbook>')
+                   + '</sheets>'
+                   + (('<definedNames>' + "".join(
+                       f'<definedName name="_xlnm.Print_Titles" localSheetId="{i - 1}">'
+                       f"'{escape(s.name)}'!{s.print_rows}</definedName>"
+                       for i, s in enumerate(sheets, 1) if s.print_rows) + '</definedNames>')
+                      if any(s.print_rows for s in sheets) else '')
+                   + '</workbook>')
         z.writestr("xl/_rels/workbook.xml.rels",
                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'

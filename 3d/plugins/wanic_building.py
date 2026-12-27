@@ -3274,7 +3274,8 @@ class BoqDialog(QDialog):
             st["price_ref"] = self.result.get("price_ref", "")
         res = T.compute([], td)
         with open(path, "wb") as fh:
-            fh.write(T.boq_xlsx_bytes(res, T.settings_of(td), backup=self.result))
+            fh.write(T.boq_xlsx_bytes(res, T.settings_of(td), backup=self.result,
+                                      status=Q.price_status(self.panel.data(), self.result)))
         done = [path] + self._save_each(path, "xlsx")
         self.panel.status.setText(f"บันทึก {path} แล้ว" + (f" + แยกรายอาคาร {len(done) - 1} ไฟล์" if len(done) > 1 else ""))
         self._calc_note()
@@ -3321,10 +3322,17 @@ class BoqDialog(QDialog):
                     st = td.setdefault("settings", {})
                     st["project"] = f"{st.get('project') or 'โครงการ'} — {lab}"
                     with open(p_, "wb") as fh:
-                        fh.write(T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=res_))
+                        fh.write(T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=res_,
+                                                  status=Q.price_status(self.panel.data(), res_)))
                 else:
+                    st_ = Q.price_status(self.panel.data(), res_)
                     with open(p_, "w", encoding="utf-8-sig", newline="") as fh:
-                        fh.write(Q.csv_text(res_, Q.price_status(self.panel.data(), res_)))
+                        fh.write(Q.csv_text(res_, st_))
+                    # the same table ready to print, A4 and A3 (owner 27 Dec «จัดรูปให้สวยงาม … ทุกชุดที่ส่งออก»)
+                    px = f"{base}_{lab.replace(' ', '')} พิมพ์ A4-A3.xlsx"
+                    with open(px, "wb") as fh:
+                        fh.write(T.detail_boq_xlsx_bytes(res_, st_, f"BOQ รายละเอียด — {lab}"))
+                    out.append(px)
             except OSError:
                 continue
             if os.path.exists(p_):
@@ -3345,12 +3353,20 @@ class BoqDialog(QDialog):
         from core import wanic_quantities as Q
         self.recompute()
         st = Q.price_status(self.panel.data(), self.result)
-        path, _f = QFileDialog.getSaveFileName(self, "บันทึก CSV", "BOQ.csv",
+        path, _f = QFileDialog.getSaveFileName(self, "บันทึก CSV", __import__("core.wanic_savedir", fromlist=["x"]).default_path("BOQ.csv"),
                                                "CSV (*.csv)")
         if not path:
             return
         with open(path, "w", encoding="utf-8-sig", newline="") as fh:
             fh.write(Q.csv_text(self.result, st))
+        # CSV keeps no layout: beside it the same table ready to print, A4 and A3 (owner 27 Dec)
+        from core import wanic_takeoff as T
+        base = path[:-4] if path.lower().endswith(".csv") else path
+        try:
+            with open(f"{base} พิมพ์ A4-A3.xlsx", "wb") as fh:
+                fh.write(T.detail_boq_xlsx_bytes(self.result, st))
+        except OSError:
+            pass
         self._save_each(path, "csv")
         left = len(st["missing"])
         self.panel.status.setText(
@@ -5776,6 +5792,7 @@ class BuildingPanel(QWidget):
             "ถอดปริมาณตามหลักเกณฑ์กรมบัญชีกลาง (เผื่อตามมาตรฐาน ค่าแรง ว480) "
             "แล้วส่งเข้า ปร.1–ปร.4 · ประมาณราคาเอกชน 8 หมวด อยู่ในหน้าต่างนี้", None, 2, 0, "#7B3FA0",
             menu=(("📊 BOQ ตามหลักเกณฑ์ 2569 (ปร.1–ปร.4 · ราคาเอกชน 8 หมวด)…", self.open_boq),
+                  ("📋 แบ็กอัพชีต (ถอดแบบรายชิ้น · Excel A4)…", self.save_backup_sheet),
                   ("🔌 งานระบบรายห้อง (ไฟฟ้า แอร์ น้ำอุ่น ขนาดสาย)…", self.open_mep),
                   ("💰 ผูกรายการราคากับชิ้นส่วนโมเดล (แท็บ ถอดปริมาณ)", self.send_rates)))
         btn("📐 ส่งออกแบบ…",
@@ -5803,6 +5820,14 @@ class BuildingPanel(QWidget):
         b5.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #065F46,"
                          "stop:0.5 #059669,stop:1 #10B981);color:white;font-weight:bold;font-size:13px;"
                          "padding:8px;border-radius:7px}QPushButton:hover{background:#34D399}")
+        # แบ็กอัพชีต on the panel itself (owner 27 Dec «สร้างปุ่ม แบ็กอัฟชีพ ขี้นมาใหม่ เพื่อให้ใช้งานได้ง่ายขึ้น»)
+        bk = btn("📋 แบ็กอัพชีต (ถอดแบบรายชิ้น · Excel A4)",
+                 "บันทึกแบ็กอัพชีต การถอดแบบคำนวณปริมาณงานทุกชิ้น ตั้งแต่เสาเข็มถึงหลังคา — ตำแหน่ง ขนาด "
+                 "วิธีคิด และปริมาณ ตรงกับ BOQ พิมพ์ A4 ได้ทันที (ไม่ต้องเปิดหน้าต่าง BOQ)",
+                 self.save_backup_sheet, 5, 0, "#5B3A8E", span=2)
+        bk.setStyleSheet("QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #4C1D95,"
+                         "stop:0.5 #6D28D9,stop:1 #7C3AED);color:white;font-weight:bold;font-size:13px;"
+                         "padding:8px;border-radius:7px}QPushButton:hover{background:#8B5CF6}")
         # ลำดับขั้นตอนการก่อสร้าง (owner, 3 Dec «การสร้าง ให้สร้างจากเสาเข็มถึงหลังคา»)
         bs = btn("🏗 ก่อสร้างทีละขั้น (เสาเข็ม → หลังคา)",
                  "สร้างโมเดลขึ้นทีละขั้นตามลำดับการก่อสร้าง จากล่างขึ้นบน ทีละชั้น: ปักผัง → เสาเข็ม → ฐานราก "
@@ -8265,6 +8290,18 @@ class BuildingPanel(QWidget):
         if v is not None:
             d["_view"] = v
         return d
+
+    def save_backup_sheet(self):
+        """แบ็กอัพชีต straight from the panel: the take-off computed as the BOQ window does, then saved."""
+        d = self.data()
+        if not any(f.get("rooms") for f in d["floors"]):
+            QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — วางห้องก่อน")
+            return
+        dlg = BoqDialog(self)
+        try:
+            dlg.save_backup()
+        finally:
+            dlg.deleteLater()
 
     def open_boq(self):
         d = self.data()

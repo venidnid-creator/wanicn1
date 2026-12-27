@@ -145,6 +145,11 @@ def test_every_button_of_the_building_panel_and_boq(ui):
     assert any("แบ็กอัพชีต" in b.text() for b in dlg.findChildren(_QPB))
     n_ = len(ui["saved"])
     dlg.save_backup()
+    # … and straight from the panel (owner 27 Dec «สร้างปุ่ม แบ็กอัฟชีพ ขี้นมาใหม่»)
+    assert any("แบ็กอัพชีต" in b.text() for b in panel.findChildren(_QPB))
+    n0 = len(ui["saved"])
+    panel.save_backup_sheet()
+    assert len(ui["saved"]) > n0 and ui["saved"][-1].endswith(".xlsx")
     import os as _os
     import zipfile as _zf
     bk = ui["saved"][n_:]
