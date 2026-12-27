@@ -35,6 +35,17 @@ def sds_sd1(p) -> tuple:
     return dz["SDS"], dz["SD1"]
 
 
+def sdc(p) -> str:
+    """Seismic design category (ASCE 7-16 ตาราง 11.6-1/11.6-2, risk category I–II): the higher of SDS's and SD1's."""
+    try:
+        SDS, SD1 = sds_sd1(p)
+    except Exception:                                   # noqa: BLE001 — no earthquake data
+        return "A"
+    a = "A" if SDS < 0.167 else "B" if SDS < 0.33 else "C" if SDS < 0.50 else "D"
+    b = "A" if SD1 < 0.067 else "B" if SD1 < 0.133 else "C" if SD1 < 0.20 else "D"
+    return max(a, b)
+
+
 def soft_storey(lat) -> list:
     """[{"dir", "storey", "K", "ratio_up", "ratio_avg", "kind", "ok"}] (storeys from the bottom)."""
     out = []
@@ -109,8 +120,16 @@ def torsion(data, lat) -> list:
                     best = max(best, dm / da)
             Ax = min(max((best / 1.2) ** 2, 1.0), 3.0)
             kind = "บิดรุนแรง (1b)" if best > 1.4 else "บิด (1a)" if best > 1.2 else ""
-            out.append({"dir": d_, "storey": f_ + 1, "e": e, "ratio": best, "Ax": Ax, "kind": kind,
-                        "ok": not kind, "cm": cm, "cr": cr})
+            # ASCE 7-16 12.3.3 / มยผ. 1301/1302-61: an irregularity is a fault only where the design category
+            # bars it — 1a in category A–C is allowed with Ax (12.8.4.3), 1b in A–B; D and up: fixed (review 28 Dec)
+            cat = sdc(lat.get("params") or {})
+            allowed = (kind == "บิด (1a)" and cat in "ABC") or (kind == "บิดรุนแรง (1b)" and cat in "AB")
+            out.append({"dir": d_, "storey": f_ + 1, "e": e, "ratio": best, "Ax": Ax, "kind": kind
+                        + (f" — อนุญาตในประเภทการออกแบบ {cat} โดยขยาย Ax" if allowed else
+                           f" · ประเภทการออกแบบ {cat}" if kind else ""),
+                        "ok": not kind or allowed, "cm": cm, "cr": cr, "cat": cat,
+                        "cols": [(c["x"], c["y"], c["mark"]) for c in cols], "xr": xr, "yr": yr,
+                        "xm": xm, "ym": ym})
     return out
 
 
@@ -214,7 +233,12 @@ def infill(data, lat) -> list:
             hb = max((float((lib.get(w.get("beam") or "") or {}).get("h", 0.4)) for w in ws), default=0.4)
             h_p = max(H - hb, 0.5)
             L_p = max(float(w.get("L", 3.0)) for w in ws)
-            span = min(h_p, L_p)                             # the shorter way of the panel arches first
+            # the full-length bands (เอ็นทับหลังกลางผนัง) split the panel's height (review 28 Dec)
+            lv_ = sorted(z for z in B.mid_band_levels(s, ext) if 0 < z < h_p)
+            bw_ = float(s.get("band", 0.10))
+            edges = [0.0] + [z for z in lv_] + [h_p]
+            h_clear = max((edges[i + 1] - edges[i] - (bw_ if i > 0 else 0.0)) for i in range(len(edges) - 1))
+            span = min(h_clear, L_p)                         # the shorter way of the panel arches first
             t = float(spec["t"])
             ht = span / t
             z = (f_ + 1) * H
@@ -231,7 +255,7 @@ def infill(data, lat) -> list:
                 if l2 and 0.7 * fm * l2 / (s_ / t) * 1e6 / G >= Fp:
                     s_ok = s_
                     break
-            out.append({"s_max": s_ok, "floor": f_ + 1, "exterior": ext, "name": spec["name"], "h": h_p, "L": L_p, "span": span,
+            out.append({"bands": lv_, "s_max": s_ok, "floor": f_ + 1, "exterior": ext, "name": spec["name"], "h": h_p, "L": L_p, "span": span,
                         "t": t, "ht": ht, "Fp": Fp, "q": q, "Rp": Rp, "z": z, "ok": bool(la) and q >= Fp - 1e-6})
     return out
 

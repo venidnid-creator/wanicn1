@@ -1926,9 +1926,19 @@ class BoqDialog(QDialog):
         g.addWidget(self.province, 0, 1)
         g.addWidget(QLabel("ราคา ณ เดือน"), 0, 2)
         g.addWidget(self.month, 0, 3)
+        # อำเภอ (owner 28 Dec «เพิ่มช่องให้ เลือกอำเภอ หลังจากเลือกจังหวัดแล้ว ข้อมูลจะได้ไม่คาดเคลื่อน»): Ss, S1 of
+        # มยผ. 1301/1302-61 ตารางที่ 1.4-1 by the district, not the province's largest
+        self.district = QComboBox()
+        self.district.setMinimumWidth(150)
+        self.district.setToolTip("ค่าแผ่นดินไหว Ss, S1 ตามอำเภอ (มยผ. 1301/1302-61 ตารางที่ 1.4-1) — "
+                                 "ยังไม่เลือก โปรแกรมใช้ค่าสูงสุดของจังหวัด")
+        self._fill_districts()
+        self.district.currentIndexChanged.connect(lambda _i: _safe(self, self.choose_district))
+        g.addWidget(QLabel("อำเภอ"), 0, 4)
+        g.addWidget(self.district, 0, 5)
         self.cover = QLabel()
         self.cover.setWordWrap(True)
-        g.addWidget(self.cover, 0, 4, 1, 3)
+        g.addWidget(self.cover, 0, 6, 1, 1)
         for col, (text, tip, fn) in enumerate((
                 ("🔄 ดึงราคาจากกระทรวงพาณิชย์ (ออนไลน์)",
                  "ดึงราคาวัสดุก่อสร้างเฉลี่ยรายจังหวัดเดือนล่าสุด จาก MOC Open Data "
@@ -2118,6 +2128,38 @@ class BoqDialog(QDialog):
             text += f"<br><span style='color:{'#2E7D4F' if ok else '#B91C1C'}'><b>💰 {btxt}</b></span>"
         self.cover.setText(text)
 
+    def _fill_districts(self):
+        from core import wanic_seismic_map as SM
+        d = self.panel.data()
+        prov = d.get("province") or ""
+        cur = str(((d.get("lateral") or {}).get("district")) or "")
+        self.district.blockSignals(True)
+        self.district.clear()
+        self.district.addItem("— เลือกอำเภอ —" if prov else "— เลือกจังหวัดก่อน —", "")
+        for k in SM.districts(prov) if prov else []:
+            self.district.addItem(f"อ.{k}", k)
+        self.district.setCurrentIndex(max(self.district.findData(cur), 0))
+        self.district.setEnabled(bool(prov))
+        self.district.blockSignals(False)
+
+    def choose_district(self):
+        d = self.panel.data()
+        lat = dict(d.get("lateral") or {})
+        dist = self.district.currentData() or ""
+        if dist == str(lat.get("district") or ""):
+            return
+        if dist:
+            lat["district"] = dist
+            lat.pop("Ss", None)                    # the district's own values, not one typed before
+            lat.pop("S1", None)
+        else:
+            lat.pop("district", None)
+        d["lateral"] = lat
+        self.panel._write(d)
+        self.recompute()
+        self.panel.status.setText(f"ค่าแผ่นดินไหวตาม อ.{dist} จ.{d.get('province')}" if dist else
+                                  "ยังไม่เลือกอำเภอ — ใช้ค่าสูงสุดของจังหวัด")
+
     def choose_province(self):
         from core import wanic_province as P
         prov = self.province.currentData() or ""
@@ -2129,6 +2171,9 @@ class BoqDialog(QDialog):
             P.save_book(old, d.get("prices") or {}, d.get("price_month", ""),
                         src=d.get("price_src"), item=d.get("price_item"))
         d["province"] = prov
+        lat_ = dict(d.get("lateral") or {})
+        lat_.pop("district", None)                 # another province: its own districts
+        d["lateral"] = lat_
         book = P.load_book(prov) if prov else None
         if book:
             d["prices"] = dict(book["prices"])
@@ -2145,6 +2190,7 @@ class BoqDialog(QDialog):
                    "ยกเลิกการเลือกจังหวัด")
         self.month.setText(d["price_month"])
         self.panel._write(d)
+        self._fill_districts()
         self.recompute()
         self._fill_prices()
         self.panel.status.setText(msg)

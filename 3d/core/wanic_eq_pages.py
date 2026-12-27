@@ -87,6 +87,8 @@ def building_pages(bk, rep):
         body.append((f"ชั้น {w['floor']}", ("ภายนอก" if w["exterior"] else "ภายใน") + f" · {w['name']}",
                      f"ช่วง {w['span']:.2f} ม. หนา {w['t'] * 100:.1f} ซม. h/t {w['ht']:.1f} · Fp {w['Fp']:,.1f} กก./ตร.ม. "
                      f"(Rp {w['Rp']:g}) · {q}"
+                     + (" · เอ็นทับหลังกลางผนังที่ระดับ " + ", ".join(f"{z:.2f}" for z in w["bands"]) + " ม. (ตามแบบและ BOQ)"
+                        if w.get("bands") else "")
                      + ("" if w["ok"] else f" · ต้องมีเสาเอ็น/ทับหลังให้ช่องผนังไม่เกิน {w['s_max']:.2f} ม.")
                      , _res(w["ok"])))
     _paged(bk, "ผนังก่อ แรงตั้งฉากผนัง", "EqInfill",

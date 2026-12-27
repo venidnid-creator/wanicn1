@@ -3647,6 +3647,16 @@ def _walls(E, add):
             cur = max(cur, b + band)
         piece(cur, L - half, z0, wh)
         skin(scur, L - half, z0, wh)
+        # เอ็นทับหลังกลางผนัง (review 28 Dec: ผนังก่อแรงตั้งฉากผนัง h/t เกิน 20): full-length bands at the
+        # heights the infill check asks for, broken where an opening crosses them
+        lv_ = mid_band_levels(s, ext)
+        if lv_ and band > 0:
+            ops_ = [(sd_, *opening_size(op_, s)) for sd_, op_ in _openings_on(p0, p1, wl["openings"])]
+            bx = _Boxes(c0, (ux, uy), z0)
+            conc = _paint("concrete")
+            for a_, b_, zb_ in mid_band_spans(L, half, wh, ops_, lv_, band):
+                bx.box(a_, b_, -t / 2, t / 2, zb_, zb_ + band, conc)
+            add(bx.group("เอ็นทับหลังกลางผนัง ค.ส.ล.", "structure", "band", "เอ็นทับหลังกลางผนัง", "IfcBeam"), "band")
 
 
 # ---------------------------------------------------------------------------
@@ -4248,6 +4258,34 @@ def opening_band(p0, u, z, a, b, sill, top, wt, band, wh, door):
         bx.box(a + 0.001, b - 0.001, d0, d1, sill - band, sill, conc)
     return bx.group("เสาเอ็น-ทับหลัง ค.ส.ล.", "structure", "band",
                     "เสาเอ็น-ทับหลัง", "IfcBeam")
+
+
+def mid_band_levels(s, ext) -> list:
+    """Heights (m above the floor) of the full-length bands in the walls of this kind — set by the design
+    when the walls fail out of plane (``settings["wall_bands"]`` = {"ext": [..], "int": [..]})."""
+    wb = (s or {}).get("wall_bands") or {}
+    return [float(z) for z in (wb.get("ext" if ext else "int") or []) if float(z) > 0]
+
+
+def mid_band_spans(L, half, wh, ops, levels, band) -> list:
+    """[(a, b, z)] along one wall: each band from column face to column face, stopped by every opening
+    (``ops`` = [(centre, w, h, sill)]) that crosses its height, with the opening's own post beside it."""
+    out = []
+    for z in levels:
+        if z + band > wh - 1e-6:
+            continue
+        cuts = []
+        for sd, ow, oh, sill in ops:
+            if sill - band - 1e-6 <= z <= sill + oh + band + 1e-6:
+                cuts.append((sd - ow / 2 - band, sd + ow / 2 + band))
+        cur = half
+        for a, b in sorted(cuts):
+            if a - cur > 0.05:
+                out.append((cur, a, z))
+            cur = max(cur, b)
+        if L - half - cur > 0.05:
+            out.append((cur, L - half, z))
+    return out
 
 
 def band_length(w, h, sill, door, band, wh) -> float:

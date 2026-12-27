@@ -1419,7 +1419,21 @@ def design(data, rounds: int = 8) -> dict:
         out["res"] = C.analyse(data)
     if not lateral_bad(data)[0] and not lateral_bad(data)[1]:
         out["lines"] = [w for w in out["lines"] if not w.startswith("แรงลม/แผ่นดินไหวของจังหวัดยังเกิน")]
+    # the checks that are not a member card (review 28 Dec): the footing's dowels, the walls out of plane, the
+    # torsion — fixed on the model, then whatever is left told with the members
+    from core import wanic_extra_checks as EX
+    try:
+        xl = EX.fix(data)
+    except Exception:                                    # noqa: BLE001 — the members' design stands
+        xl = []
+    if xl:
+        out["lines"] = list(out["lines"]) + xl
+        out["res"] = C.analyse(data)
     out["failing"] = failing(out["res"])
+    try:
+        out["extra"] = EX.fails(data)
+    except Exception:                                    # noqa: BLE001
+        out["extra"] = []
     data.pop("_lat_as", None)
     data.pop("_lat_foot", None)
     data.pop("_col_seen", None)

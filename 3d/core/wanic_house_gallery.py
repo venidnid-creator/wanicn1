@@ -1584,7 +1584,7 @@ def designed_house(sample=DEFAULT_SAMPLE, style=DEFAULT_STYLE, roof=None, provin
     except Exception as e:                               # the plan still goes in; the calc tab tells why
         out = {"lines": [], "failing": [], "error": str(e)}
     return d, {"lines": list(out.get("lines") or []), "failing": list(out.get("failing") or []),
-               "error": out.get("error"), "res": out.get("res")}
+               "error": out.get("error"), "res": out.get("res"), "extra": list(out.get("extra") or [])}
 
 
 # ---------------------------------------------------------------------------

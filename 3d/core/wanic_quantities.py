@@ -1213,6 +1213,8 @@ def compute(data, gate: bool = False) -> dict:
         # thick as the wall it is cast in — each opening's wall found by the opening itself
         ext_of = {id(op_): bool(wl_["exterior"]) for wl_ in E["walls"] for op_ in wl_["openings"]}
         band_by: dict = {}
+        band_txt = ("(เสาเอ็นและคานทับหลังรอบประตู-หน้าต่าง และเอ็นทับหลังกลางผนัง)" if s.get("wall_bands")
+                    else "(เสาเอ็นและคานทับหลังรอบประตู-หน้าต่าง)")
         if band > 0:
             for op in E["openings"]:
                 above = "RB1" if op["floor"] == n - 1 else "B1"
@@ -1227,8 +1229,28 @@ def compute(data, gate: bool = False) -> dict:
                     bk("lintel", str(op.get("op", {}).get("style") or op["type"]),
                        f"{at(float(op['op']['x']), float(op['op']['y']))} ชั้น {op['floor'] + 1}",
                        f"รอบช่อง {op['w']:.2f}×{op['h']:.2f} ม. ({'ประตู ไม่มีด้านพื้น' if op['type'] != 'window' else '4 ด้าน'})",
-                       m_, "ม.", f"เอ็นทับหลัง ค.ส.ล. ขนาด {t_:.2f}×{band:.2f} ม. (เสาเอ็นและคานทับหลังรอบประตู-หน้าต่าง)",
+                       m_, "ม.", f"เอ็นทับหลัง ค.ส.ล. ขนาด {t_:.2f}×{band:.2f} ม. {band_txt}",
                        t=float(t_), band=band, w=float(op["w"]), h=float(op["h"]))
+        # เอ็นทับหลังกลางผนัง (review 28 Dec): the full-length bands the out-of-plane check asks for, as the 3D
+        if band > 0 and s.get("wall_bands"):
+            half_ = float(lib["C1"]["b"]) / 2
+            for wl_ in E["walls"]:
+                ext_ = bool(wl_.get("exterior"))
+                lv_ = B.mid_band_levels(s, ext_)
+                if not lv_:
+                    continue
+                wh_ = H - float(lib[wl_["beam"]]["h"])
+                ops_ = [(sd_, *B.opening_size(op_, s)) for sd_, op_ in B._openings_on(wl_["p0"], wl_["p1"], wl_["openings"])]
+                m_ = sum(b_ - a_ for a_, b_, _z in B.mid_band_spans(float(wl_["L"]), half_, wh_, ops_, lv_, band))
+                if m_ <= 0:
+                    continue
+                t_ = float(B.wall_spec(s, ext_)["t"])
+                band_m += m_
+                band_by[round(t_, 3)] = band_by.get(round(t_, 3), 0.0) + m_
+                bk("lintel", "เอ็นทับหลังกลางผนัง", f"{at(*wl_['p0'])} → {at(*wl_['p1'])} ชั้น {wl_['floor'] + 1}",
+                   f"ยาว {float(wl_['L']):.2f} ม. · ระดับ " + ", ".join(f"{z:.2f}" for z in lv_) + " ม. เว้นช่องเปิด",
+                   m_, "ม.", f"เอ็นทับหลัง ค.ส.ล. ขนาด {t_:.2f}×{band:.2f} ม. {band_txt}",
+                   t=t_, band=band, w=float(wl_["L"]), h=0.0)
         wall_a -= band_m * band
         for (ext, code), area in sorted(by_type.items(), key=lambda kv: not kv[0][0]):
             wp, wnote = rprice(code, prices)
@@ -1244,7 +1266,7 @@ def compute(data, gate: bool = False) -> dict:
             full = t_ >= 0.15
             code = "4.2" if full else "4.1"
             bp_, bn_ = rprice(code, prices)
-            bill.add(g, f"เอ็นทับหลัง ค.ส.ล. ขนาด {t_:.2f}×{band:.2f} ม. (เสาเอ็นและคานทับหลังรอบประตู-หน้าต่าง)",
+            bill.add(g, f"เอ็นทับหลัง ค.ส.ล. ขนาด {t_:.2f}×{band:.2f} ม. {band_txt}",
                      m_, "ม.", mat=bp_, lab_code="2.3.1f" if full else "2.3.1e",
                      basis=f"รอบช่องเปิดทั้ง 4 ด้าน (ประตูไม่มีด้านพื้น) · หนาเท่าผนัง {t_:.2f} ม. กว้าง {band:.2f} ม.",
                      ref=f"สูตรวัสดุ {code} · ว480 2.3.1", note=bn_)
