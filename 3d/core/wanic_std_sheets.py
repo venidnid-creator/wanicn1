@@ -394,7 +394,7 @@ def a_spec(sh, E, info):
     y3 = D.notes_block(sh, x3, y1 - 8, "ข้อมูลอาคาร",
                        list(info.get("summary") or []) + (D.storey_rules(E) if E else []), 2.15,
                        int(colw / 1.55))
-    y3 = D.notes_block(sh, x3, y3 - 4, "หมายเหตุทั่วไป", D.A_NOTES, 2.15, int(colw / 1.55))
+    y3 = D.notes_block(sh, x3, y3 - 4, "หมายเหตุทั่วไป", D.a_notes(E), 2.15, int(colw / 1.55))
     y3 -= 4
     sh.text((x3, y3), "อักษรย่อ", 3.0, "left", "text", True)
     y3 -= 4.6

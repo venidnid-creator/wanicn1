@@ -1208,6 +1208,24 @@ A_NOTES = [
     "7. วัสดุและการก่อสร้าง ให้เป็นไปตามมาตรฐาน มยผ. และ มอก. ที่เกี่ยวข้อง",
     "8. ห้ามวัดขนาดจากแบบ หากแบบขัดแย้งกันให้แจ้งผู้ออกแบบก่อนดำเนินการ",
 ]
+
+
+def a_notes(E=None) -> list:
+    """A_NOTES with note 3 as the model has it (review 28 Dec: «ทุกระยะไม่เกิน 3.00 ม.» on A-02 while the
+    out-of-plane check asked for panels ≤ 1.40 m): the full-length bands at their heights when it has them."""
+    s = (E or {}).get("settings") or {}
+    wb = s.get("wall_bands") or {}
+    if not wb:
+        return list(A_NOTES)
+    parts = []
+    for key, lab in (("ext", "ผนังภายนอก"), ("int", "ผนังภายใน")):
+        if wb.get(key):
+            parts.append(f"{lab}ที่ระดับ " + ", ".join(f"+{z:.2f}" for z in wb[key]) + " ม. จากพื้น")
+    n3 = ("3. ผนังก่ออิฐมอญครึ่งแผ่น ฉาบปูนเรียบทั้งสองด้าน มีเสาเอ็นและคานทับหลัง ค.ส.ล. 0.10 ม. รอบช่องเปิดและทุกระยะไม่เกิน 3.00 ม. "
+          "และเอ็นทับหลังกลางผนังเต็มความยาว (แรงแผ่นดินไหวตั้งฉากผนัง) " + " · ".join(parts))
+    return [n3 if n.startswith("3. ") else n for n in A_NOTES]
+
+
 SYMBOLS = [("ป1", "รหัสประตู"), ("น1", "รหัสหน้าต่าง"), ("พ1", "วัสดุพื้น"),
            ("ฝ1", "ฝ้าเพดาน"), ("±0.00", "ระดับพื้น"), ("grid", "แนวเสา (กริด)")]
 
@@ -1252,7 +1270,7 @@ def a_index(sh, sheets, info, E=None):
     y_ = sheet_index(sheets, "A", sh, x0, y1 - 12, 190)
     room_schedule(sh, E, x0, y_ - 8, y0 + 4)
     y = notes_block(sh, x0 + 197, y1 - 6, "รายการประกอบแบบ",
-                    A_NOTES, 2.2, 40)
+                    a_notes(E), 2.2, 40)
     y = notes_block(sh, x0 + 197, y - 4, "ข้อมูลอาคาร",
                     list(info.get("summary") or []) + (storey_rules(E) if E else []), 2.2, 40)
     symbols_legend(sh, x0 + 264, y1 - 6, min(60.0, x1 - x0 - 266))
@@ -1655,10 +1673,21 @@ def location_map(sh, x, ytop, w, h, info, road=""):
     ry = yb + h * 0.30                                   # the main road across the box
     for dy in (0.0, 7.0):
         sh.line((x + 3, ry + dy), (x + w - 3, ry + dy), "grid", 0.35)
+    road = str(info.get("map_road") or "").strip() or road
     fit(sh, (x + w / 2, ry + 2.3), road or "ถนนสาธารณะ", 2.0, 40, "center")
     sx = x + w * 0.22                                    # a side road up from it
     for dx in (0.0, 5.0):
         sh.line((sx + dx, ry + 7.0), (sx + dx, ytop - 8), "grid", 0.25)
+    side = str(info.get("map_side") or "").strip()
+    if side:
+        fit(sh, (sx - 1.2, ry + 9.0), side, 1.9, 22, "right")
+    # the places a visitor finds the site by (the surveyor's own: a temple, a school, km post …) — the
+    # first three on the far side of the road and up the side road
+    marks = [m.strip() for m in str(info.get("map_marks") or "").replace("،", ",").split(",") if m.strip()][:3]
+    for k_, (mx, my) in enumerate(((x + w * 0.80, ry - 5.0), (sx + 9.0, ytop - 14.0), (x + w * 0.12, ry - 5.0))):
+        if k_ < len(marks):
+            sh.rect(mx - 1.6, my - 1.6, mx + 1.6, my + 1.6, "wall", 0.30)
+            fit(sh, (mx, my - 4.2), marks[k_], 1.9, 26, "center")
     bx0, by0 = x + w * 0.52, ry + 11
     bx1, by1 = bx0 + w * 0.22, by0 + h * 0.26
     pts = [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)]
@@ -1668,7 +1697,9 @@ def location_map(sh, x, ytop, w, h, info, road=""):
     sh.text((bx0 - 14, by1 + 4.6), "สถานที่ก่อสร้าง", 2.2, "left", "text", True)
     north(sh, (x + w - 8, yb + 12), 4.0)
     loc = str(info.get("location") or "").strip()
-    fit(sh, (x + 2, yb + 3), ("ที่ตั้ง " + loc) if loc else "ที่ตั้ง (ระบุตำบล อำเภอ จังหวัด)", 2.0, 60)
+    ll = str(info.get("map_latlon") or "").strip()
+    fit(sh, (x + 2, yb + 3), (("ที่ตั้ง " + loc) if loc else "ที่ตั้ง (ระบุตำบล อำเภอ จังหวัด)")
+        + (f" · พิกัด {ll}" if ll else ""), 2.0, 70)
     return yb
 
 
@@ -6974,6 +7005,63 @@ def dxf_text(s: str) -> str:
     return "".join(out)
 
 
+def prune_layers(text: str) -> str:
+    """The LAYER table with only the layers an entity is on, and «0" (review 28 Dec: 8 empty layers — MASK,
+    SAT, SATPI, SATRED, SATTEXT, SATGRID, HALO, PHOTO — in every file)."""
+    ln = text.split("\n")
+    pairs = [(ln[i].strip(), ln[i + 1]) for i in range(0, len(ln) - 1, 2)]
+    used, in_tables = {"0"}, False
+    for c, v in pairs:
+        if c == "2" and v == "TABLES":
+            in_tables = True
+        elif c == "0" and v == "ENDSEC":
+            in_tables = False
+        elif c == "8" and not in_tables:
+            used.add(v)
+    out, i, n = [], 0, len(pairs)
+    while i < n:
+        c, v = pairs[i]
+        if c == "0" and v == "TABLE" and i + 1 < n and pairs[i + 1] == ("2", "LAYER"):
+            j = i + 2
+            while j < n and pairs[j] != ("0", "ENDTAB"):
+                j += 1
+            head, rows, cur = [], [], None
+            for c2, v2 in pairs[i + 2:j]:
+                if c2 == "0" and v2 == "LAYER":
+                    cur = [(c2, v2)]
+                    rows.append(cur)
+                elif cur is None:
+                    head.append((c2, v2))
+                else:
+                    cur.append((c2, v2))
+            keep = [r for r in rows if dict(r).get("2") in used]
+            out += [pairs[i], pairs[i + 1]] + [(c2, str(len(keep)) if c2 == "70" else v2) for c2, v2 in head]
+            for r in keep:
+                out += r
+            i = j
+            continue
+        out.append((c, v))
+        i += 1
+    return "".join(f"{c}\n{v}\n" for c, v in out)
+
+
+def dxf_r2010(data: bytes) -> bytes:
+    """The same drawing as DXF R2010 (AC1024, UTF-8) for the CADs that open R12 badly — through ezdxf."""
+    import io
+    import ezdxf
+    from ezdxf.addons import Importer
+    src = ezdxf.read(io.StringIO(data.decode("cp874", errors="replace")))
+    doc = ezdxf.new("R2010", setup=True)
+    doc.header["$INSUNITS"] = 4
+    im = Importer(src, doc)
+    im.import_modelspace()
+    im.import_tables()
+    im.finalize()
+    buf = io.StringIO()
+    doc.write(buf)
+    return buf.getvalue().encode("utf-8")
+
+
 def dxf_bytes(sheets, gap=30.0) -> bytes:
     """All sheets in model space, left to right, in paper millimetres (one
     A3 frame each).  Thai text is written in the Thai Windows code page
@@ -7101,7 +7189,7 @@ def dxf_bytes(sheets, gap=30.0) -> bytes:
             _dxf_item(code, it, ox)
     code(0, "ENDSEC")
     code(0, "EOF")
-    return "".join(out).encode("cp874", errors="replace")
+    return prune_layers("".join(out)).encode("cp874", errors="replace")
 
 
 _DIM_NUM = re.compile(r"^\s*\d{2,6}\s*$")

@@ -255,6 +255,24 @@ def build(result) -> list:
                          "waste": ln["waste"], "total": ln["qty"]})
     if rest:
         parts.append({"title": REST_TITLE, "rows": rest, "checks": []})
+    return renumber(parts)
+
+
+def renumber(parts) -> list:
+    """The parts a job has, numbered 1, 2, 3 … with no gaps (review 28 Dec: «ไม่มีหมวด 1, 10, 13» in a
+    house on spread footings, one storey, no stair); a sub-part (6.1) stays under the part before it."""
+    import re
+    major, minor = 0, 0
+    for p_ in parts:
+        m = re.match(r"(\d+)(\.\d+)?\.?\s+(.*)", p_["title"])
+        if not m:
+            continue
+        if m.group(2) and major:
+            minor += 1
+            p_["title"] = f"{major}.{minor} {m.group(3)}"
+        else:
+            major, minor = major + 1, 0
+            p_["title"] = f"{major}. {m.group(3)}"
     return parts
 
 

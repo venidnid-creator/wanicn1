@@ -2198,6 +2198,9 @@ class BoqDialog(QDialog):
         if prov and (not book or book.get("month") != P.last_month()):
             self.fetch_prices(auto=True)
         if prov:
+            # review 28 Dec (จ.พังงา: concrete 280 and 110 lines with no price): the empty items from the
+            # bordering provinces' books first, then the central list — each marked with where it came from
+            self.fill_neighbours(auto=True)
             self.fill_central(auto=True)
 
     def fetch_prices(self, auto=False):
@@ -5311,7 +5314,12 @@ class DrawingDialog(QDialog):
                     "จังหวัด" + panel.data().get("province")
                     if panel.data().get("province") else "")),
                 ("office", "ชื่อสำนักงาน (หัวตาราง)", "WANICNSURVEY"),
-                ("drawing_no", "เลขที่แบบ", tk.get("drawing_no") or "")):
+                ("drawing_no", "เลขที่แบบ", tk.get("drawing_no") or ""),
+                # แผนที่สังเขป (review 28 Dec «แผนที่ทั่วไป ไม่มีชื่อถนนจริง»): what the surveyor knows of the place
+                ("map_road", "แผนที่สังเขป: ถนนหน้าที่ดิน (ชื่อจริง)", ""),
+                ("map_side", "แผนที่สังเขป: ซอย/ถนนแยก", ""),
+                ("map_marks", "แผนที่สังเขป: จุดอ้างอิงใกล้เคียง (คั่นด้วย ,)", ""),
+                ("map_latlon", "พิกัดที่ตั้ง (ละติจูด, ลองจิจูด)", "")):
             e = QLineEdit(str(info.get(key) or default))
             self.fields[key] = e
             f.addRow(th, e)
@@ -5574,10 +5582,17 @@ class DrawingDialog(QDialog):
                 if self.dxf.isChecked():
                     dlg.setLabelText("บันทึก DXF…")
                     QApplication.processEvents()
+                    raw_ = D.dxf_bytes(sh_k)
                     with open(stem + suffix + ".dxf", "wb") as fh:
-                        fh.write(D.dxf_bytes(sh_k))
+                        fh.write(raw_)
                     step["k"] += 1
                     self.saved.append(stem + suffix + ".dxf")
+                    try:                          # review 28 Dec: R2010 as well, for the CADs that read R12 badly
+                        with open(stem + suffix + "_R2010.dxf", "wb") as fh:
+                            fh.write(D.dxf_r2010(raw_))
+                        self.saved.append(stem + suffix + "_R2010.dxf")
+                    except Exception:             # noqa: BLE001 — the R12 file stands
+                        pass
         except _Stop:
             dlg.close()
             self.panel.status.setText("ยกเลิกการส่งออกแบบ")

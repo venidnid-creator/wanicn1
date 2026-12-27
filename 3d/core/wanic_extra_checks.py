@@ -109,28 +109,56 @@ def _footing_fix(data) -> list:
             grew = True
         if not grew:
             break
-    for _k in range(10):                               # the soil under the heavier footing
+    for _k in range(16):                               # the heavier, deeper slab: its bars, then its soil
         res = C.analyse(data)
-        over = {m.name.split(" ", 1)[0] for m in res["members"]
-                if m.group == "footing" and not m.ok and m.name.split(" ", 1)[0] in changed}
+        over = [m for m in res["members"]
+                if m.group == "footing" and not m.ok and m.name.split(" ", 1)[0] in changed]
         if not over:
             break
         own = data.setdefault("library", {})
         lib = B.library_of(data)
-        for mk in over:
+        for m in over:
+            mk = m.name.split(" ", 1)[0]
             sp = lib[mk]
-            w, l = float(sp.get("w", 1.0)), float(sp.get("l", sp.get("w", 1.0)))
-            upd = {"w": round(w + 0.10, 2)}
-            if abs(w - l) < 1e-6:
-                upd["l"] = round(l + 0.10, 2)
-            own.setdefault(mk, {}).update(upd)
-            for cf in data.get("combined_footings") or []:
-                if cf.get("mark") == mk:
-                    cf.update(upd)
+            q_txt = str(m.demand)
+            soil_bad = q_txt.startswith("q =") and "ต้องใช้ฐานอย่างน้อย" in str(m.note) and \
+                _num(q_txt) > float(res["basis"]["soil"]) + 1e-9
+            if soil_bad:
+                w, l = float(sp.get("w", 1.0)), float(sp.get("l", sp.get("w", 1.0)))
+                upd = {"w": round(w + 0.10, 2)}
+                if abs(w - l) < 1e-6:
+                    upd["l"] = round(l + 0.10, 2)
+                own.setdefault(mk, {}).update(upd)
+                for cf in data.get("combined_footings") or []:
+                    if cf.get("mark") == mk:
+                        cf.update(upd)
+                continue
+            for key in ("bars", "bars_y", "top"):        # the mesh closer, then one size up
+                if sp.get(key):
+                    own.setdefault(mk, {})[key] = _closer(str(sp[key]))
     lib = B.library_of(data)
     return [f"{mk} (เหล็กเดือยฝังในฐาน ≥ 45 ซม. กฎกระทรวง 2564): หนา {t0.get(mk, 0) * 100:.0f} → "
             f"{float(lib[mk]['t']) * 100:.0f} ซม. · ฐาน {float(lib[mk]['w']):.2f}×{float(lib[mk].get('l', lib[mk]['w'])):.2f} ม."
             for mk in sorted(changed) if mk in lib]
+
+
+def _num(txt: str) -> float:
+    import re
+    m = re.search(r"([\d,]+\.?\d*)", txt)
+    return float(m.group(1).replace(",", "")) if m else 0.0
+
+
+def _closer(bar: str) -> str:
+    """DB12@0.20 → DB12@0.175 … down to @0.10, then DB16@0.20."""
+    import re
+    m = re.match(r"(RB|DB)(\d+)@([\d.]+)", bar)
+    if not m:
+        return bar
+    kind, d, s_ = m.group(1), int(m.group(2)), float(m.group(3))
+    if s_ - 0.025 >= 0.10 - 1e-9:
+        return f"{kind}{d}@{s_ - 0.025:g}"
+    nxt = {9: 12, 12: 16, 16: 20, 20: 25}.get(d, d)
+    return f"DB{nxt}@0.2"
 
 
 def band_levels(h_p: float, s_max: float, band: float) -> list:

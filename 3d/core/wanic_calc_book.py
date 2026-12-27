@@ -418,14 +418,16 @@ def cover(bk: Book, res_all=None):
     if res_all is not None:
         ms = res_all.get("members") or []
         bad = sum(1 for m in ms if not m.ok)
-        ok = not bad
+        ex = list(res_all.get("extra") or [])
+        ok = not bad and not ex
         p.setPen(QPen(GREEN if ok else RED, 1.4))
         p.setBrush(QColor("#ECFDF5") if ok else QColor("#FEF2F2"))
         p.drawRoundedRect(QRectF(16 * mm, (y2 + 23) * mm, 220 * mm, 13 * mm), 2 * mm, 2 * mm)
         p.setBrush(Qt.NoBrush)
-        bk.text(20, y2 + 23, 212, 13, (f"✓ ผลการตรวจสอบ: ผ่านทุกรายการ ({len(ms)} ชิ้นส่วน)" if ok
-                                       else f"✗ ผลการตรวจสอบ: ไม่ผ่าน {bad} จาก {len(ms)} ชิ้นส่วน"),
-                7.5, GREEN if ok else RED, bold=True)
+        vt_ = (f"✓ ผลการตรวจสอบ: ผ่านทุกรายการ ({len(ms)} ชิ้นส่วน และการตรวจทั้งอาคาร)" if ok
+                                       else f"✗ ผลการตรวจสอบ: ไม่ผ่าน {bad} จาก {len(ms)} ชิ้นส่วน"
+                                       + (f" · การตรวจทั้งอาคารไม่ผ่าน {len(ex)} รายการ ({ex[0][0]})" if ex else ""))
+        bk.text(20, y2 + 23, 212, 13, vt_, bk.fit(vt_, 210, 7.5), GREEN if ok else RED, bold=True)
     for k, lab in enumerate(("ผู้คำนวณ", "วิศวกรผู้ตรวจสอบ")):
         bx = 250 + k * 72
         p.setPen(QPen(INK, 1))
@@ -435,9 +437,10 @@ def cover(bk: Book, res_all=None):
         bk.text(bx + 2, 208, 62, 7, i.get("engineer", "") if k == 0 else "เลขทะเบียน ...................", 5.0,
                 QColor("#374151"), Qt.AlignCenter)
     # ตารางแก้ไขเอกสาร (REVISION, like the owner's «Calculation_Rev_0» cover): REV · date · reason
-    n_bad = sum(1 for m in (res_all or {}).get("members") or [] if not m.ok) if res_all is not None else 0
+    n_bad = (sum(1 for m in (res_all or {}).get("members") or [] if not m.ok)
+             + len((res_all or {}).get("extra") or [])) if res_all is not None else 0
     # review 24 Dec (item 22): a book with a member that fails is a draft, never «for approval»
-    default_note = (f"DRAFT · ไม่ผ่าน {n_bad} ชิ้น · ห้ามยื่นขออนุญาต" if n_bad
+    default_note = (f"DRAFT · ไม่ผ่าน {n_bad} รายการ · ห้ามยื่นขออนุญาต" if n_bad
                     else "ISSUED FOR APPROVAL · ออกเพื่อขออนุญาตก่อสร้าง")
     revs = i.get("revisions") or [(str(i.get("revision") or "0"), i.get("date") or _thai_date(_dt.date.today()),
                                    default_note if n_bad else (i.get("rev_note") or default_note))]
@@ -1465,7 +1468,7 @@ def reserve_page(bk: Book, members):
     """สรุปสำหรับเจ้าของอาคาร — how much more each member can take, in
     kg/m², kg per metre or tonnes per column / footing."""
     from core import wanic_calc as C2
-    rows = [m for m in members if m.qty and m.qty_unit]
+    rows = [m for m in members if m.qty and m.qty_unit and not m.name.startswith("พื้นที่หลังคา")]  # a quantity (review 28 Dec)
     if not rows:
         return
     bk.page("สรุปกำลังสำรอง (อธิบายแบบเข้าใจง่าย)", "Reserve")
@@ -1805,6 +1808,11 @@ def _write(res_all, data, path, info, critical, starts, part="all") -> dict:
         if key:
             at[key] = bk.n + 1
             last.append(key)
+    try:                                               # the checks that are not a member card (review 28 Dec)
+        from core import wanic_extra_checks as EX
+        res_all = dict(res_all, extra=EX.fails(data))
+    except Exception:                                  # noqa: BLE001
+        pass
     cover(bk, res_all)
     if starts is not None:
         contents_page(bk, starts)

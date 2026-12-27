@@ -962,6 +962,21 @@ def _quiet_sides(pl, order=("N", "E", "W", "S")):
     return tuple(sorted(order, key=lambda sd: (pl.has_door(sd), order.index(sd))))
 
 
+MASTER = ("ห้องนอนใหญ่", "ห้องนอนหลัก", "ห้องนอนมาสเตอร์", "ห้องนอนเจ้าของ")
+
+
+def double_bed(name: str, w: float, d: float) -> bool:
+    """A 5-ft bed: any bedroom 3 × 3 m and up, and the master bedroom whenever the bed and a 0.55 m way each
+    side and 0.60 m at its foot fit (review 28 Dec: «ห้องนอนใหญ่» 2.80 × 3.00 got a single 3.5-ft bed)."""
+    if w >= 3.0 and d >= 3.0:
+        return True
+    n = str(name or "")
+    if any(n.startswith(m) for m in MASTER):
+        a, b = sorted((float(w), float(d)))
+        return a >= 1.60 + 0.55 * 2 - 1e-9 and b >= 2.10 + 0.60 - 1e-9
+    return False
+
+
 def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> list:
     """The furniture of a room by its type (its name), clear of its doors and windows:
     [(code, x, y, dir)] from the room's corner. Each set only in its own room type —
@@ -972,7 +987,7 @@ def furnish(name: str, w: float, d: float, openings=(), wall: float = 0.08) -> l
     pl = _Placer(w, d, openings, wall)
     quiet = _quiet_sides(pl)
     if n.startswith("ห้องนอน"):
-        big = w >= 3.0 and d >= 3.0
+        big = double_bed(n, w, d)
         bed = "BED" if big else "BED1"
         head = quiet[0]
         p = pl.place(bed, (head,) + tuple(sd for sd in quiet if sd != head), clear=0.6, tall=True)

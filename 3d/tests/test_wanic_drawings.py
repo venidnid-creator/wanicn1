@@ -248,3 +248,23 @@ def test_takeoff_pages_from_the_roof_to_the_piles():
     t = " ".join(sheets[titles.index("รายการวัสดุที่ถอดได้ — แปลนโครงหลังคา")].texts())
     assert "จันทัน" in t and "แป" in t
     assert not any(s.title.startswith("รายการวัสดุ") for s in D.build_set(d, {"project": "t"}, ("A",)))
+
+
+def test_dxf_has_no_empty_layer_and_converts_to_r2010():
+    """Review 28 Dec: 8 empty layers in the R12 file; an R2010 copy for the CADs that read R12 badly."""
+    import io
+    import ezdxf
+    S = D.build_set(house(), INFO)
+    b = D.dxf_bytes(S)
+    text = b.decode("cp874")
+    table = text.split("\n2\nLAYER\n", 1)[1].split("\n0\nENDTAB\n", 1)[0]
+    names = set(re.findall(r"\n0\nLAYER\n2\n([^\n]+)", "\n" + table))
+    body = text.split("\n2\nENTITIES\n", 1)[1]
+    used = set(re.findall(r"\n8\n([^\n]+)", body)) | {"0"}
+    assert names and names <= used | {"0"}
+    for empty in ("MASK", "SATTEXT", "HALO", "PHOTO"):
+        if empty not in used:
+            assert empty not in names
+    doc = ezdxf.read(io.StringIO(D.dxf_r2010(b).decode("utf-8")))
+    assert doc.dxfversion == "AC1024"
+    assert any("แปลนพื้นชั้น 1" in (e.dxf.get("text", "") or "") for e in doc.modelspace().query("TEXT"))

@@ -2361,6 +2361,11 @@ def walk_area(E, s) -> float:
     return sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in _rect_union_cells(grow, face))
 
 
+BATTER_OFF = 1.00              # ผังบริเวณ out of the building (m)
+BATTER_POST = 2.00             # its posts' spacing (m)
+FT3_PER_M_1H3 = 1.5 * 3 / 144 * 3.28084     # 1½"×3": ลบ.ฟ. a metre
+
+
 def bill(data, E, add, labour) -> None:
     """Add หมวด 1, 11–15 lines to the BOQ through ``add(group, desc, qty,
     unit, mat_key=…, lab=…/lab_code=…, basis=…, ref=…, note=…)``."""
@@ -2389,9 +2394,18 @@ def bill(data, E, add, labour) -> None:
         mat_key="ค่าปรับพื้นที่ก่อสร้าง (เหมา/ตร.ม.)",
         basis=f"({W:.2f} + 4) × ({D:.2f} + 4) ม. (อาคาร + รอบละ 2 ม.)",
         ref="งานเตรียมพื้นที่", note=unlisted)
-    add(g, "วางผังอาคาร ทำผังบริเวณ (Batter Board)", 1, "งาน",
-        mat_key="ค่าวางผังอาคาร (เหมา)", basis="1 งาน ต่ออาคาร", ref="งานเตรียมพื้นที่",
-        note=unlisted)
+    # ผังบริเวณ by its length (review 28 Dec: «1 งาน 36 บาท» for any house): the batter boards 1.00 m out of
+    # the building all round — the outline + 8 × 1.00 m at the corners; rails and posts ไม้ยาง 1½"×3",
+    # posts @ 2.00 m and at each corner, 1.20 m long (0.50 m in the ground)
+    L_bb = perim + 8 * BATTER_OFF
+    posts = math.ceil(L_bb / BATTER_POST - 1e-9) + 4
+    add(g, "วางผังอาคาร ทำผังบริเวณ (Batter Board) ห่างอาคาร 1.00 ม. โดยรอบ", L_bb, "ม.",
+        mat_key="ค่าวางผังอาคาร (ต่อ ม.)", basis=f"เส้นรอบอาคาร {perim:.2f} + 8 × {BATTER_OFF:.2f} ม. (มุม)",
+        ref="งานเตรียมพื้นที่", note=unlisted)
+    add(g, 'ไม้ยาง 1½"×3" ทำผังบริเวณ (ไม้ผัง + หลักผัง)', (L_bb + posts * 1.20) * FT3_PER_M_1H3, "ลบ.ฟ.",
+        mat_key='ไม้ยาง 1½"×3"', only="mat",
+        basis=f"ไม้ผัง {L_bb:.2f} ม. + หลัก {posts} ต้น × 1.20 ม. (@ {BATTER_POST:.2f} ม. + มุม 4) × 0.1025 ลบ.ฟ./ม.",
+        ref="งานเตรียมพื้นที่")
 
     # --- 11 สุขาภิบาล -------------------------------------------------------
     g = "plumbing"

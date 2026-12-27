@@ -4729,24 +4729,17 @@ def _analyse(data) -> dict:
     # span from the column head to the rafters; the wall's own weight down its axis (ASD, Fb 0.6Fy)
     try:
         from core import wanic_building as B_
+        wn_ = B_.stud_wall(data)
         for st_ in B_.gable_studs(data):
             h_ = st_["zt"] - st_["z0"]
-            a_, t_ = st_["a"] * 100, st_["t"] * 100                              # cm
-            I_ = (a_ ** 4 - (a_ - 2 * t_) ** 4) / 12.0
-            S_ = I_ / (a_ / 2)
-            A_ = a_ * a_ - (a_ - 2 * t_) ** 2
             w_ = float(b_["wind"]) * st_["trib"]                               # kg/m along the stud
-            M_ = w_ * h_ * h_ / 8.0                                            # kg·m
             fy_ = float(b_.get("fy_steel") or 2450.0)
-            Ma = 0.6 * fy_ * S_ / 100.0                                        # kg·m
-            P_ = st_["trib"] * h_ / 2 * 180.0 + st_["kg_m"] * h_                 # the panel + itself
-            Pa = 0.6 * fy_ * A_ * 0.6                                          # a slender post: ⅗ of 0.6Fy·A
-            r_ = max(M_ / Ma if Ma else 9.9, P_ / Pa if Pa else 9.9)
-            out.append(Member("roof", f"เสาเอ็นผนังหน้าจั่ว {st_['name']} ที่ ({st_['x']:.2f}, {st_['y']:.2f})",
+            r_, M_, Ma, P_, Pa = B_.stud_check(st_, float(b_["wind"]), fy_)
+            out.append(Member("roof", f"เสาเอ็น{wn_} {st_['name']} ที่ ({st_['x']:.2f}, {st_['y']:.2f})",
                               f"M ลม = {M_:,.1f} กก.-ม. · P = {P_:,.0f} กก. (สูง {h_:.2f} ม. รับผนัง {st_['trib']:.2f} ม.)",
                               f"Ma = 0.6Fy·S = {Ma:,.1f} กก.-ม. · Pa ≈ {Pa:,.0f} กก.", r_,
-                              f"แรงลม {b_['wind']:g} กก./ตร.ม. · เชื่อมเพลทหัวเสา"))
-            out[-1].dl = (f"{P_:,.0f} กก. (ผนังหน้าจั่ว 180 กก./ตร.ม. × {st_['trib']:.2f} × {h_ / 2:.2f} ม. + เสาเอง "
+                              f"แรงลม {b_['wind']:g} กก./ตร.ม. · เชื่อมเพลทหัวเสา · ขนาดเลือกตามแรง (เบาสุดที่ผ่าน)"))
+            out[-1].dl = (f"{P_:,.0f} กก. ({wn_} 180 กก./ตร.ม. × {st_['trib']:.2f} × {h_ / 2:.2f} ม. + เสาเอง "
                           f"{st_['kg_m']:,.1f} กก./ม.)")
             out[-1].ll = f"ไม่มี (ผนัง) · ลม {b_['wind']:g} กก./ตร.ม. × {st_['trib']:.2f} ม. = {w_:,.0f} กก./ม."
     except Exception:                                # noqa: BLE001 - never stops the rest

@@ -26,7 +26,7 @@ def test_every_member_is_listed_and_every_part_equals_the_boq():
     r = Q.compute(_house())
     parts = BK.build(r)
     titles = [p["title"] for p in parts]
-    for want in ("ขุดดิน", "คอนกรีตฐานราก", "เสาตอม่อ", "คานคอดิน", "9. เสา", "คานชั้นบน", "คานหลังคา", "พื้น",
+    for want in ("ขุดดิน", "คอนกรีตฐานราก", "เสาตอม่อ", "คานคอดิน", ". เสา", "คานชั้นบน", "คานหลังคา", "พื้น",
                  "รายการอื่น"):
         assert any(want in t for t in titles), want
     ok, n = BK.summary(parts)
@@ -141,3 +141,11 @@ def test_the_trade_tables_equal_the_backup_sheet_and_are_in_the_workbook():
     td = {"rates": Q.to_rates(r), "settings": {"project": "ทดสอบ"}}
     xb = T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=r)
     assert "ตารางถอดแบบ" in zipfile.ZipFile(io.BytesIO(xb)).read("xl/workbook.xml").decode("utf-8")
+
+
+def test_the_parts_are_numbered_without_gaps():
+    """Review 28 Dec: a house on spread footings, one storey, no stair — «ไม่มีหมวด 1, 10, 13»."""
+    import re
+    parts = BK.build(Q.compute(_house()))
+    majors = [int(m.group(1)) for m in (re.match(r"(\d+)\. ", p["title"]) for p in parts) if m]
+    assert majors == list(range(1, len(majors) + 1))

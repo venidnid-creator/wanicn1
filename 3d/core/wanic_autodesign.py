@@ -1311,6 +1311,79 @@ def design_carport_column(data, res) -> str:
             f"(รับน้ำหนักและแรงลมผ่าน · ใช้ {worst() * 100:.0f} %)")
 
 
+GB_LIGHT = {"top": "2-DB12", "bot": "3-DB12"}
+
+
+def _heavy(sp) -> bool:
+    bars = [R.parse_bar(sp.get(k)) for k in ("top", "bot")]
+    return any(b_ and (b_.d >= 20 or b_.n >= 4) for b_ in bars)
+
+
+def split_ground_beams(data) -> list:
+    """Review 28 Dec (GB1 30×50 with 2-DB25 / 4-DB25 on every span, DB25 1,234 kg): the ground beams by span —
+    the long spans keep the heavy mark as GB2, the short ones go back to a light GB1 and are sized again
+    (DB12/DB16 first); kept only when everything still passes and it is lighter. The Thai lines."""
+    from core import wanic_advice as AD
+    from core import wanic_building as B
+    from core import wanic_extra_checks as EX
+    lib = B.library_of(data)
+    E = B.elements(data)
+    gbs = [b_ for b_ in E["beams"] if b_.get("level") == 0 and b_.get("mark")]
+    marks = {b_["mark"] for b_ in gbs}
+    if len(marks) != 1:
+        return []
+    mk = next(iter(marks))
+    sp = lib.get(mk) or {}
+    if not _heavy(sp):
+        return []
+    L = sorted({round(math.dist(b_["p0"], b_["p1"]), 2) for b_ in gbs})
+    if len(L) < 2:
+        return []
+    cut = L[len(L) // 2 - 1] if len(L) > 2 else L[0]          # the shorter half (by length)
+    keep = copy.deepcopy({k: data.get(k) for k in ("library", "assign")})
+    n2 = 2
+    while f"GB{n2}" in lib:
+        n2 += 1
+    mk2 = f"GB{n2}"
+    own = data.setdefault("library", {})
+    own[mk2] = dict(sp, **GB_LIGHT)                    # both sized again from the light bars (DB12 → DB20)
+    for b_ in gbs:
+        if math.dist(b_["p0"], b_["p1"]) > cut + 1e-6:
+            data.setdefault("assign", {})[B.span_key(0, b_["p0"], b_["p1"])] = mk2
+    own[mk] = dict(own.get(mk) or {}, **GB_LIGHT, h=max(0.40, float(B.library_of(data)[mk].get("h", 0.4)) - 0.10))
+    for _k in range(3):                                  # the frame on the lighter beams: sway, feet, details
+        AD.apply_mark_fixes(data, rounds=4)
+        ground_beam_fix(data)
+        lateral_fix(data)
+        design_footings(data, C.analyse(data))
+        footing_bars(data, C.analyse(data))
+        EX.fix(data)
+        if not failing(C.analyse(data)) and not EX.fails(data):
+            break
+
+    def kg(d_):
+        E_ = B.elements(d_)
+        lb = B.library_of(d_)
+        tot = 0.0
+        for b_ in E_["beams"]:
+            if b_.get("level") != 0:
+                continue
+            s_ = lb[b_["mark"]]
+            a_ = sum((R.parse_bar(s_.get(k)).n * R.parse_bar(s_.get(k)).area) if R.parse_bar(s_.get(k)) else 0
+                     for k in ("top", "bot"))
+            tot += a_ * math.dist(b_["p0"], b_["p1"])
+        return tot
+    new_kg = kg(data)
+    ok = not failing(C.analyse(data)) and not EX.fails(data)
+    old_d = dict(data, **keep)
+    if not ok or new_kg >= kg(old_d) - 1e-6:
+        data.update(keep)
+        return []
+    lb = B.library_of(data)
+    return [f"{m_} (คานคอดินแยกตามช่วง ≤ {cut:.2f} ม. / ยาวกว่า): {float(lb[m_]['b']) * 100:g}×{float(lb[m_]['h']) * 100:g} ซม. "
+            f"บน {lb[m_].get('top')} ล่าง {lb[m_].get('bot')}" for m_ in (mk, mk2)]
+
+
 def design(data, rounds: int = 8) -> dict:
     """Change ``data`` until every member passes. Returns {"lines": what
     changed (last word per mark), "failing": what still fails, "rounds"}."""
@@ -1426,6 +1499,10 @@ def design(data, rounds: int = 8) -> dict:
         xl = EX.fix(data)
     except Exception:                                    # noqa: BLE001 — the members' design stands
         xl = []
+    try:
+        xl += split_ground_beams(data)
+    except Exception:                                    # noqa: BLE001 — one GB mark stays
+        pass
     if xl:
         out["lines"] = list(out["lines"]) + xl
         out["res"] = C.analyse(data)

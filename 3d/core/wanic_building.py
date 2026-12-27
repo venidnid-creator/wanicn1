@@ -7316,7 +7316,7 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
         add(_member("roof", "band", "เสาเอ็นเหล็กกล่อง", "box",
                     dict(H=a_ * 1000, B=a_ * 1000, t=st_["t"] * 1000),
                     [(st_["x"], st_["y"], st_["z0"]), (st_["x"], st_["y"], st_["zt"])], ifc="IfcColumn",
-                    name=f"เสาเอ็นผนังหน้าจั่ว {st_['name']} สูง {st_['zt'] - st_['z0']:.2f} ม.",
+                    name=f"เสาเอ็น{stud_wall(data)} {st_['name']} สูง {st_['zt'] - st_['z0']:.2f} ม.",
                     info=[("ชนิด", f"เสาเอ็นเหล็กกล่อง {st_['name']} เชื่อมติดเพลทหัวเสา ทาสีกันสนิม"),
                           ("น้ำหนัก", f"{st_['kg_m']:.2f} กก./ม.")]), "band")
     return out, count
@@ -7639,7 +7639,30 @@ def sys_modules_B():
 #: wider than the column's concrete section
 STUD_SPACING = 2.50                     # the most between two studs along a gable panel
 STUD_TUBES = ((0.20, 0.0045, '□ 200×200×4.5 มม. (8")'), (0.15, 0.0032, '□ 150×150×3.2 มม. (6")'),
-              (0.10, 0.0032, '□ 100×100×3.2 มม. (4")'))
+              (0.10, 0.0032, '□ 100×100×3.2 มม. (4")'), (0.075, 0.0023, '□ 75×75×2.3 มม. (3")'))
+STUD_MIN = 0.075                        # the narrowest the wall's blocks still sit on (the half-brick wall 7 cm)
+GABLE_ROOFS = ("gable", "manila", "thai", "double", "nordic")
+
+
+def stud_wall(data) -> str:
+    """What the wall over the beams is called by the roof (review 28 Dec: «ผนังหน้าจั่ว» on a lean-to)."""
+    r = str(settings_of(data).get("roof") or "")
+    return "ผนังหน้าจั่ว" if r in GABLE_ROOFS else "ผนังปลายเพิง" if r == "shed" else "ผนังใต้หลังคา"
+
+
+def stud_check(st_, wind: float, fy: float = 2450.0) -> tuple:
+    """(ratio, M, Ma, P, Pa) of one stud: wind on the wall it holds, a simple span; its weight and the
+    panel's down its axis (ASD, Fb 0.6Fy; a slender post ⅗ of 0.6Fy·A) — the calc book's own rule."""
+    h_ = st_["zt"] - st_["z0"]
+    a_, t_ = st_["a"] * 100, st_["t"] * 100
+    I_ = (a_ ** 4 - (a_ - 2 * t_) ** 4) / 12.0
+    S_ = I_ / (a_ / 2)
+    A_ = a_ * a_ - (a_ - 2 * t_) ** 2
+    M_ = float(wind) * st_["trib"] * h_ * h_ / 8.0
+    Ma = 0.6 * fy * S_ / 100.0
+    P_ = st_["trib"] * h_ / 2 * 180.0 + st_["kg_m"] * h_
+    Pa = 0.6 * fy * A_ * 0.6
+    return max(M_ / Ma if Ma else 9.9, P_ / Pa if Pa else 9.9), M_, Ma, P_, Pa
 
 
 def gable_studs(data, lines=None) -> list:
@@ -7690,10 +7713,29 @@ def gable_studs(data, lines=None) -> list:
                 continue
             out.append({"x": sx_, "y": sy_, "_px": px, "_py": py,
                         "z0": inf["z0"] + HEAD_PLATE["t"], "zt": zt - 0.02, "a": a_, "t": t_,
-                        "name": nm, "kg_m": kg_m, "trib": Lp / k_})
+                        "name": nm, "kg_m": kg_m, "trib": Lp / k_, "_o": (ox_, oy_)})
+    # by the force (review 28 Dec: a 6" tube for M 24 kg-m where it takes 1,323): the lightest tube that
+    # passes, never wider than the column, never under STUD_MIN
+    try:
+        from core import wanic_calc as C_
+        b_ = C_.basis(data)
+        wind, fy = float(b_["wind"]), float(b_.get("fy_steel") or 2450.0)
+    except Exception:                                  # noqa: BLE001 — no basis: the rule of thumb stays
+        wind = None
+    if wind is not None:
+        light = sorted((x for x in fits if x[0] >= STUD_MIN - 1e-9), key=lambda x: x[0])
+        for q in out:
+            for a_, t_, nm in light:
+                trial = dict(q, a=a_, t=t_, kg_m=(4 * a_ * t_ - 4 * t_ * t_) * 7850.0)
+                if stud_check(trial, wind, fy)[0] <= 1.0 or (a_, t_, nm) == light[-1]:
+                    sh_ = (q["a"] - a_) / 2           # the outside face stays flush with the column
+                    ox_, oy_ = q.get("_o") or (0.0, 0.0)
+                    q.update(a=a_, t=t_, name=nm, kg_m=trial["kg_m"], x=q["x"] + ox_ * sh_, y=q["y"] + oy_ * sh_)
+                    break
     for q in out:
         q.pop("_px", None)
         q.pop("_py", None)
+        q.pop("_o", None)
     return out
 
 

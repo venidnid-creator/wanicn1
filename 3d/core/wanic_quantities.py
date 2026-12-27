@@ -77,6 +77,9 @@ DEFAULT_OPTIONS = {"finishes": True, "paint": True, "roofing": "tile",
                    # labour (fitting, delivery) a share of the material bought, at most 30 %
                    "furniture": True, "furn_lab_pct": 30.0}
 FURN_LAB_MAX = 30.0
+#: the bathroom pieces built into the walls and pipes — หมวดสุขภัณฑ์, not หมวด 16 ครุภัณฑ์ (review 28 Dec: the rain
+#: shower and the shower niche were billed as furniture)
+BATH_BUILT_IN = ("GP", "WZ", "RSH", "NCH")
 FURN_KEY = "ครุภัณฑ์: "                 # the price key of a furniture piece: «ครุภัณฑ์: <name>»
 
 
@@ -266,10 +269,16 @@ def recipe_price(code, prices) -> tuple[float, str]:
     for it in rc["items"]:
         if it["name"].startswith("ไม้แบบ") and it["unit"] == "ตร.ม.":
             p.setdefault(it["name"], S.formwork_unit_price(prices))
+    # a price far from its rough figure is a wrong row or unit (review 28 Dec: the half-brick wall at
+    # 1,120 บาท/ตร.ม.) — left out and named, not multiplied into the wall
+    from core import wanic_province as PV_
+    odd = [it["name"] for it in rc["items"] if p.get(it["name"]) and not PV_.plausible(it["name"], float(p[it["name"]]))]
+    for nm_ in odd:
+        p[nm_] = 0.0
     cost, missing = RC.unit_cost(rc, p)
-    note = ""
+    note = ("ราคาผิดปกติ (ตรวจหน่วย/รายการ): " + ", ".join(odd[:3]) + " · ") if odd else ""
     if missing:
-        note = "ยังไม่มีราคา: " + ", ".join(missing[:3]) + \
+        note += "ยังไม่มีราคา: " + ", ".join(missing[:3]) + \
             (" …" if len(missing) > 3 else "")
     return cost, note
 
@@ -330,7 +339,7 @@ _LINE_KINDS = [
                                                           "wallplate", "tiebeam", "fishplate", "postcap")),
     (("เพลทหัวดั้ง",), ("postcap", "post")),
     (("เพลทหัวเสา", "J-bolt"), ("headplate",)),
-    (("เสาเอ็นผนังหน้าจั่ว",), ("gable", "gable_board", "infill")),
+    (("เสาเอ็นผนังหน้าจั่ว", "เสาเอ็นผนังปลายเพิง", "เสาเอ็นผนังใต้หลังคา"), ("gable", "gable_board", "infill")),
     (("ครอบ",), ("cap",)),
     (("มุง", "กระเบื้องคอนกรีต", "เมทัลชีท", "หลังคาเพิ่มเติม"), ("tiles", "skin", "sheet")),
     (("รางน้ำ",), ("eave_gutter", "gutter")),
@@ -1144,7 +1153,7 @@ def compute(data, gate: bool = False) -> dict:
                      mat_key="แผ่นไฟเบอร์ซีเมนต์ 10 มม.", basis=f"พื้นที่หน้าจั่ว {clad['area']:.2f} ตร.ม. (เผื่อ 5%)",
                      ref="งานหลังคา")
             bill.add("roof", 'โครงเหล็กกล่อง 1"×2" × 1.2 มม. ปิดหน้าจั่ว ทาสีกันสนิม',
-                     round(clad["frame_kg"] * 1.05, 2), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                     round(clad["frame_kg"] * 1.05, 2), "กก.", mat_key=S.TUBE_KEY, lab_code="1.11.1",
                      basis=f"ยาว {clad['frame_m']:.2f} ม. @0.60 ม. (เผื่อ 5%)", ref="ว480 1.11.1")
             lines_ = B.roof_lines(data)
             sl_a = sum(c["area"] for c in B.gable_cladding(lines_, s) if B.slat_gable(c, lines_, s))
@@ -1513,13 +1522,14 @@ def compute(data, gate: bool = False) -> dict:
     wet: dict[str, int] = {}
     for e in E["fixtures"]:
         t = (e.get("fx") or {}).get("type")
-        if t in ("GP", "WZ"):
+        if t in BATH_BUILT_IN:
             wet[t] = wet.get(t, 0) + 1
     for t, cnt in sorted(wet.items()):
         name = CAT.DECOR[t][0]
         bill.add(g, name, cnt, "ชุด", mat_key=name,
                  basis=f"นับตามโมเดล {cnt} ชุด (ห้องน้ำแยกส่วนเปียก)" if t == "GP" else
-                       f"นับตามโมเดล {cnt} จุด (พื้นลดระดับ + ขอบกันน้ำ + รางระบายน้ำ ใต้ฝักบัว)",
+                       f"นับตามโมเดล {cnt} จุด (พื้นลดระดับ + ขอบกันน้ำ + รางระบายน้ำ ใต้ฝักบัว)" if t == "WZ" else
+                       f"นับตามโมเดล {cnt} ชุด (อุปกรณ์ห้องน้ำติดตั้งกับผนัง/ท่อ — หมวดสุขภัณฑ์ ไม่ใช่ครุภัณฑ์)",
                  ref="นับตามแบบ")
 
     # --- 10. Floors and ceilings by room ----------------------------------
@@ -1740,7 +1750,7 @@ def compute(data, gate: bool = False) -> dict:
                 hp = B.HEAD_PLATE
                 bl.add(g, f"เพลทหัวเสา PL {hp['b'] * 1000:.0f}×{hp['b'] * 1000:.0f}×"
                             f"{hp['t'] * 1000:.0f} มม.", heads * pk, "กก.",
-                         mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
+                         mat_key=S.PLATE_KEY, lab_code="1.11.3",
                          basis=f"{heads} หัวเสา × {pk:.2f} กก.",
                          ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
                 bl.add(g, f"J-bolt {hp['n']}-{hp['bolt']} ฝังหัวเสา {hp['embed']:.2f} ม.",
@@ -1766,7 +1776,7 @@ def compute(data, gate: bool = False) -> dict:
                     lp_, hp_, tp_ = B.FISH_PLATE
                     bl.add(g, f"เหล็กประกับหางปลา PL {lp_ * 1000:.0f}×{hp_ * 1000:.0f}×{tp_ * 1000:.0f} มม. "
                                 "(ยึดจันทันกับอะเส ตะเฆ่ อกไก่)", B.fish_plates_kg(fj), "กก.",
-                             mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
+                             mat_key=S.PLATE_KEY, lab_code="1.11.3",
                              basis=f"{len(fj)} จุด · {len(pieces)} แผ่น (แผ่นสันยาว 2 เท่า สูง +4 ซม.) "
                                    f"× หนา {tp_ * 1000:.0f} มม. × 7,850 กก./ลบ.ม.",
                              ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
@@ -1775,7 +1785,7 @@ def compute(data, gate: bool = False) -> dict:
                 if nc:
                     cb, ct = B.POST_CAP
                     bl.add(g, f"เพลทหัวดั้ง PL {cb * 1000:.0f}×{cb * 1000:.0f}×{ct * 1000:.0f} มม. + เหล็กหางปลา 2 แผ่น",
-                             nc * B.post_cap_kg(), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.3",
+                             nc * B.post_cap_kg(), "กก.", mat_key=S.PLATE_KEY, lab_code="1.11.3",
                              basis=f"{nc} หัวดั้ง × {B.post_cap_kg():.2f} กก.",
                              ref="ว480 1.11.3 (ตัดประกอบ/เชื่อม)")
                     paint_a += nc * 2 * (cb * cb + 2 * B.FISH_PLATE[0] * B.FISH_PLATE[1])
@@ -2072,9 +2082,9 @@ def compute(data, gate: bool = False) -> dict:
             pass
     if studs:
         kg = sum((st_["zt"] - st_["z0"]) * st_["kg_m"] for st_ in studs)
-        bill.add("roof", "เสาเอ็นผนังหน้าจั่ว เหล็กกล่อง " + " / ".join(sorted({st_["name"] for st_ in studs})) +
+        bill.add("roof", f"เสาเอ็น{B.stud_wall(data)} เหล็กกล่อง " + " / ".join(sorted({st_["name"] for st_ in studs})) +
                  " เชื่อมเพลทหัวเสา ทาสีกันสนิม",
-                 round(kg * 1.05, 2), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                 round(kg * 1.05, 2), "กก.", mat_key=S.TUBE_KEY, lab_code="1.11.1",
                  basis=f"{len(studs)} ต้น ยาวรวม {sum(st_['zt'] - st_['z0'] for st_ in studs):.2f} ม. "
                        "× น้ำหนักต่อเมตร (เผื่อ 5%)", ref="ว480 1.11.1")
     # ห้องหน้าบ้าน (owner, 30 Nov): the entry steps and the railings, the lines the 3-D draws
@@ -2195,7 +2205,7 @@ def compute(data, gate: bool = False) -> dict:
         counts: dict = {}
         for e in E["fixtures"]:
             t = (e.get("fx") or {}).get("type")
-            if (t in CATF.FURNITURE and t not in ("WZ",)) or t == "PL":     # PL: the plant pots, decor too
+            if (t in CATF.FURNITURE and t not in BATH_BUILT_IN) or t == "PL":     # PL: the plant pots, decor too
                 counts[t] = counts.get(t, 0) + 1
         for t, n_ in sorted(counts.items(), key=lambda kv: CATF.DECOR[kv[0]][0]):
             name = CATF.DECOR[t][0]

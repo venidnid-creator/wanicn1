@@ -619,6 +619,24 @@ def _u(s: str) -> str:
     return re.sub(r"\s+", "", str(s or "")).strip()
 
 
+#: how far a matched price may stand from the rough figure of its key before it is taken for a wrong row or a
+#: wrong unit (a brick priced per thousand read per piece …) — the row is left, the key stays unpriced
+PLAUSIBLE = 5.0
+
+
+def plausible(key: str, price: float) -> bool:
+    """``price`` within ×/÷ PLAUSIBLE of the key's rough figure (wanic_std2569.SAMPLE_PRICES); a key with no
+    rough figure is always plausible."""
+    try:
+        from core import wanic_std2569 as S
+        ref = float(S.SAMPLE_PRICES.get(key) or 0.0)
+    except Exception:                                  # noqa: BLE001
+        ref = 0.0
+    if ref <= 0 or price <= 0:
+        return True
+    return ref / PLAUSIBLE <= price <= ref * PLAUSIBLE
+
+
 def unit_factor(name: str, unit: str, target: str):
     """Multiply the commerce price by this to get the price per ``target``
     (``ตัน``→``กก.`` 1/1000, a 50 kg bag → 1/50, 100 bricks a bag → 1/100,
@@ -650,6 +668,14 @@ def unit_factor(name: str, unit: str, target: str):
         m = re.search(r"(\d+)\s*ก้อน\s*/", unit + " " + name)
         if m:
             return 1.0 / float(m.group(1))
+        # a price «ต่อ 1,000 ก้อน» / «พันก้อน» / «100 ก้อน» (review 28 Dec: a wall at 1,120 บาท/ตร.ม.)
+        m = re.search(r"([\d,]+)\s*ก้อน", u)
+        if m and float(m.group(1).replace(",", "")) > 1:
+            return 1.0 / float(m.group(1).replace(",", ""))
+        if re.search(r"^(พัน|1พัน)ก้อน", u):
+            return 1.0 / 1000
+        if re.search(r"^ร้อยก้อน", u):
+            return 1.0 / 100
     if t == "ตร.ม." and u in ("ตร.ฟ.", "ตร.ฟุต"):
         return 10.7639
     if t == "ตร.ฟ." and u == "ตร.ม.":
@@ -697,6 +723,8 @@ _RULES = [
     (r"^น้ำยาผสมปูน", r"^น้ำยาผสมปูน", None),
     (r"^กระเบื้องคอนกรีต", r"^กระเบื้องคอนกรีตมุงหลังคา", None),
     (r"^ครอบสันโค้ง", r"^ครอบสันโค้ง.*(คอนกรีต|ซีแพค|cpac)", None),
+    (r"^เหล็กแผ่นดำ \(", r"^เหล็กแผ่น(ดำ|เรียบ)", None),
+    (r"^เหล็กกล่อง \(", r"^เหล็ก(กล่อง|แป๊บ(เหลี่ยม|สี่เหลี่ยม))", None),
     (r"^เหล็กรูปพรรณ", r"^เหล็ก(ตัวซี|รางน้ำ|ฉาก)",
      r"100\s*x\s*50\s*x\s*20.*3\.2|3\.2.*100\s*x\s*50"),
     (r"^กระเบื้อง.*เซรามิ.*12", r"^กระเบื้อง.*(เซรามิ|ปูพื้น).*(12\s*x\s*12|30\s*x\s*30)",
@@ -730,7 +758,7 @@ def match(items, keys, units=None, cutoff: float = 0.8) -> dict:
         ok = []
         for n, u, p, nn in cands:
             f = unit_factor(n, u, units.get(key, ""))
-            if f is not None:
+            if f is not None and plausible(key, p * f):
                 ok.append((round(p * f, 4), n, bool(prefer and re.search(prefer, nn))))
         if not ok:
             return False
