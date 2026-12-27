@@ -307,6 +307,15 @@ def picture(sec: str, d: dict, item: str = "") -> bytes | None:
         pc.text((x0 + x1) / 2, y + 15, f"หน้าตัด {b * 100:.0f}×{h * 100:.0f} ซม.", 13, True, align="c")
         name = {"ground_beam": "คานคอดิน", "beam": "คานชั้นบน", "roof_beam": "คานหลังคา"}[sec]
         pc.say(name + ex, "คิดเฉพาะช่วงระหว่างหน้าเสา (ไม่นับส่วนที่อยู่ในเสา) = กว้าง × ลึก × ยาวสุทธิ")
+    elif sec == "plastic":
+        pc.box(40, 70, 330, 16, CONC)
+        pc.box(40, 86, 330, 3, "#3a7bd5")
+        pc.box(40, 89, 330, 14, "#e8d9a8")
+        pc.text(380, 76, "พื้น ค.ส.ล. วางบนดิน", 12)
+        pc.text(380, 88, "แผ่นพลาสติก PE", 12, True)
+        pc.text(380, 100, "ทรายรองพื้น", 12)
+        pc.say("แผ่นพลาสติกรองพื้นกันความชื้น" + ex,
+               "ปูทับทรายรองพื้นก่อนเทพื้นวางบนดิน = พื้นที่พื้นสุทธิ (เผื่อทับซ้อนรอยต่อ 5%)")
     elif sec == "slab":
         w, dd, bw, t = float(d.get("w", 3)), float(d.get("d", 3)), float(d.get("bw", 0.2)), float(d.get("t", 0.1))
         s = 110 / max(w, dd)
@@ -314,7 +323,7 @@ def picture(sec: str, d: dict, item: str = "") -> bytes | None:
         pc.box(x0, y0, w * s, dd * s, "#d6dade", width=2)
         g = bw / 2 * s
         pc.box(x0 + g, y0 + g, w * s - 2 * g, dd * s - 2 * g, CONC)
-        mesh = [br for br in d.get("bars") or [] if "ตะแกรง" in br["label"]]
+        mesh = [br for br in d.get("bars") or [] if "ตะแกรง" in br["label"] or br["label"].startswith("เหล็กล่าง")]
         for br in mesh:                                # ตะแกรงเหล็ก: lines as many as the take-off counts
             k = max(min(int(br["n"]), 30), 2)
             along_w = "แนวกว้าง" in br["label"]

@@ -66,6 +66,11 @@ DEFAULT_OPTIONS = {"finishes": True, "paint": True, "roofing": "tile",
                    "ready_mix": True, "wall_recipe": "6.1",
                    "plaster_recipe": "7.2", "floor_recipe": "9.30",
                    "slab_sand": 0.05, "gb_sand": 0.05, "boq_by": "cat15",
+                   # จากตารางถอดแบบของ อ.โสภณ (owner 27 Dec «นำไปปรับใช้ 100 เปอร์เซ็น»): ระยะเผื่อขุดที่ผู้ใช้
+                   # กำหนดเอง (0 = ตามหลักเกณฑ์), คิดระยะต่อทาบเหล็กยืนเสา, พลาสติกรองใต้พื้นวางบนดิน,
+                   # ทดสอบความสมบูรณ์เสาเข็ม (ร้อยละของจำนวนเข็ม, 0 = ไม่คิด), ค่าดำเนินการ+กำไร (BOQ เอกชน)
+                   "dig_offset": 0.0, "col_lap": False, "ground_plastic": True, "pile_test_pct": 0.0,
+                   "private_oh": 20.0,
                    # เฟอร์นิเจอร์ (owner, 27 Nov): billed as ครุภัณฑ์ (หมวด 16 — no Factor F, + VAT 7 %),
                    # labour (fitting, delivery) a share of the material bought, at most 30 %
                    "furniture": True, "furn_lab_pct": 30.0}
@@ -394,6 +399,14 @@ def compute(data, gate: bool = False) -> dict:
     s, lib, H, n = E["settings"], E["lib"], E["H"], E["n"]
     o = options_of(data)
     prices, labour = prices_of(data), labour_of(data)
+    dig_off = max(float(o.get("dig_offset") or 0.0), 0.0)
+
+    def _exc(w_, l_, dd_):
+        """One pit: the rule of หลักเกณฑ์ 4.1 ข้อ 1, or the user's own allowance each side (BOQ option)."""
+        if dig_off > 0:
+            v_ = (w_ + 2 * dig_off) * (l_ + 2 * dig_off) * dd_
+            return v_, v_, f"เผื่อด้านข้างตามที่กำหนด {dig_off:.2f} ม."
+        return S.excavation(w_, l_, dd_)
     zero = gate and not str((data or {}).get("province") or "")
     if zero:
         prices = S.empty_prices()
@@ -499,7 +512,7 @@ def compute(data, gate: bool = False) -> dict:
         deepest = max(deepest, depth)
         dig_depth = depth if depth <= S.EXCAVATION_DEEP else \
             depth + float(f.get("sand") or 0) + float(f.get("lean") or 0)
-        net, tot, how = S.excavation(w, l, dig_depth)
+        net, tot, how = _exc(w, l, dig_depth)
         exc_net += net * cnt
         exc_tot += tot * cnt
         exc_basis.append(f"{mark}: {w:g}×{l:g}×{dig_depth:g} × {cnt} ({how})")
@@ -514,6 +527,8 @@ def compute(data, gate: bool = False) -> dict:
             from core import wanic_rc as RC_                # the calc book's and the drawings' count
             nx, ny = RC_.mesh_count(l, spc), RC_.mesh_count(w, spc)
             bars([(size, (nx * w + ny * l) * cnt)])
+        for k_, (lab_, n_, size_, len_) in _footing_more(f).items():
+            bars([(size_, n_ * len_ * cnt)])
         if int(f.get("piles") or 0) > 0:
             pile_n[mark] = pile_n.get(mark, 0) + int(f["piles"]) * cnt
     for e in E["footings"]:
@@ -522,7 +537,7 @@ def compute(data, gate: bool = False) -> dict:
         depth = float(f["depth"])
         dig_depth = depth if depth <= S.EXCAVATION_DEEP else \
             depth + float(f.get("sand") or 0) + float(f.get("lean") or 0)
-        net, tot, how = S.excavation(w, l, dig_depth)
+        net, tot, how = _exc(w, l, dig_depth)
         wh = at(e["x"], e["y"]) if not e.get("nodes") else " + ".join(at(*nd) for nd in e["nodes"])
         fd = dict(w=w, l=l, t=t, depth=dig_depth, sand=float(f.get("sand") or 0), lean=float(f.get("lean") or 0),
                   piles=int(f.get("piles") or 0), pile_len=float(f.get("pile_len") or 0))
@@ -556,10 +571,12 @@ def compute(data, gate: bool = False) -> dict:
             from core import wanic_rc as RC_
             rb("เหล็กวางตามแนวกว้าง", sp_[1], RC_.mesh_count(l, sp_[2]), w)
             rb("เหล็กวางตามแนวยาว", sp_[1], RC_.mesh_count(w, sp_[2]), l)
+        for k_, (lab_, n_, size_, len_) in _footing_more(f).items():
+            rb(lab_, size_, n_, len_)
         bk("footing_form", e["mark"], wh, f"2×({w:g}+{l:g})×{t:g}", 2 * (w + l) * t, "ตร.ม.",
            "ไม้แบบหล่อคอนกรีต — ฐานราก", **fd)
     code = S.excavation_labour_code(exc_tot, deepest)
-    shallow = deepest <= S.EXCAVATION_DEEP
+    shallow = deepest <= S.EXCAVATION_DEEP and not dig_off
     exc = bill.add(g, "งานขุดดินฐานราก", exc_net if shallow else exc_tot,
                    "ลบ.ม.", waste=S.EXCAVATION_WASTE if shallow else 0.0,
                    lab_code=code, basis="; ".join(exc_basis),
@@ -585,7 +602,7 @@ def compute(data, gate: bool = False) -> dict:
             w, l, t = float(f["w"]), float(f["l"]), float(f["t"])
             depth = float(f["depth"])
             dd = depth if depth <= S.EXCAVATION_DEEP else depth + float(f.get("sand") or 0) + float(f.get("lean") or 0)
-            n_, t_, _h = S.excavation(w, l, dd)
+            n_, t_, _h = _exc(w, l, dd)
             dug = (n_ if shallow else t_) * ratio
             wh = at(e["x"], e["y"]) if not e.get("nodes") else " + ".join(at(*nd) for nd in e["nodes"])
             bk("fill", e["mark"], wh, f"ดินขุด {dug:.3f}" + (f" (รวมเผื่อ {(ratio - 1) * 100:.0f}%)" if ratio > 1 else "")
@@ -605,6 +622,23 @@ def compute(data, gate: bool = False) -> dict:
                  cnt, "ต้น", mat_key=f"{nm} ยาว {float(f['pile_len']):g} ม.",
                  basis=f"{f['piles']} ต้น/ฐาน", ref="หลักเกณฑ์ 4.1 ข้อ 1",
                  note="ค่าแรงตอกเข็มตาม ว480 1.1–1.2 (ขึ้นกับจำนวน/พื้นที่)")
+        # ตัดหัวเสาเข็ม (ตารางของ อ.โสภณ / ว480 1.2.1.15): every pile is cut to the footing's underside
+        pb_ = float(f["pile_b"])
+        bored = "เจาะ" in str(nm)
+        spec_ = f"ศก. {pb_:.2f} ม." if bored else f"ขนาด {pb_:.2f} x {pb_:.2f} ม."
+        cut_rate = W480.rate("1.2.1.15", spec_)
+        bill.add(g, f"ตัดหัวเสาเข็ม {nm} ({mark})", cnt, "ต้น", lab=cut_rate, only="lab",
+                 basis=f"{f['piles']} ต้น/ฐาน — ทุกต้นตัดหัวถึงระดับใต้ฐานราก",
+                 ref=f"ว480 1.2.1.15 ตัดหัวเสาเข็มคอนกรีต — {'เสาเข็มเจาะ ' if bored else 'เสาเข็ม คอร. '}{spec_}",
+                 note="ค่าแรงอย่างเดียว" + ("" if cut_rate else " · ไม่มีขนาดนี้ในบัญชี ว480 — กรอกค่าแรงเอง"))
+    pile_all = sum(pile_n.values())
+    pct_ = max(float(o.get("pile_test_pct") or 0.0), 0.0)
+    if pile_all and pct_:
+        n_test = int(math.ceil(pile_all * min(pct_, 100.0) / 100.0 - 1e-9))
+        bill.add(g, "ทดสอบความสมบูรณ์เสาเข็ม (Seismic Integrity Test)", n_test, "ต้น",
+                 mat_key="ทดสอบความสมบูรณ์เสาเข็ม (Seismic Integrity Test) ต่อต้น", only="mat",
+                 basis=f"เสาเข็มทั้งหมด {pile_all} ต้น × {pct_:g}% (ตามที่ผู้ใช้กำหนด) ปัดขึ้น",
+                 ref="ราคาผู้รับทดสอบ (ไม่มีในบัญชีค่าแรง ว480)")
     bill.add(g, "ทรายรองก้นหลุม (บดอัดด้วยแรงคน)", sand, "ลบ.ม.",
              waste=S.BEDDING_WASTE["ทราย"], mat_key="ทรายหยาบ",
              lab_code="1.5", basis="กว้าง×ยาว×หนาทราย × จำนวนฐาน",
@@ -654,6 +688,12 @@ def compute(data, gate: bool = False) -> dict:
             if sp and sp[0]:
                 bars([(sp[1], sp[0] * height)])
                 rb("เหล็กยืน", sp[1], sp[0], height)
+                # การต่อทาบเหล็กแกน (ตารางของ อ.โสภณ, BOQ option): the bars lap the storey above — the top
+                # storey's columns have none; the lap is the drawings' and the cutting list's R.lap_length
+                if o.get("col_lap") and (kind == "stump" or e["floor"] < n - 1):
+                    lp_ = RC_.lap_length(RC_.parse_bar(f"{sp[0]}-{sp[1]}"))
+                    bars([(sp[1], sp[0] * lp_)])
+                    rb(f"ระยะต่อทาบเหล็กยืน {lp_:.2f} ม.", sp[1], sp[0], lp_)
             tp = S.parse_bar(c.get("tie", ""))
             if tp and tp[2]:
                 nt_ = RC_.column_tie_count(height, tp[2], True) if seis_ else S.bar_count(height, tp[2])
@@ -702,8 +742,30 @@ def compute(data, gate: bool = False) -> dict:
             tp = S.parse_bar(bm.get("stir", ""))
             if tp and tp[2]:
                 from core import wanic_rc as RC_            # the calc book's count: closer over 2h at the ends
-                bars([(tp[1], RC_.stirrup_count(clear, bm) * 2 * (b + h))])
-                rb(f"เหล็กปลอก @{tp[2]:g}", tp[1], RC_.stirrup_count(clear, bm), 2 * (b + h))
+                n_all = RC_.stirrup_count(clear, bm)
+                bars([(tp[1], n_all * 2 * (b + h))])
+                # ปลอกช่วงปลาย / ช่วงกลาง (ตารางของ อ.โสภณ): the same count, told apart — over 2h from each
+                # support at the closer spacing, the rest at the spacing of the beam
+                zone_, e_ = RC_.end_stirrups(bm)
+                zone_ = min(zone_, clear / 3)
+                n_end = min(2 * int(math.ceil(zone_ / e_ - 1e-9)), n_all)
+                if n_end and n_end < n_all and e_ < tp[2] - 1e-9:
+                    rb(f"เหล็กปลอกช่วงปลาย @{e_:g} (ช่วง 2h จากหัวเสา ทั้ง 2 ข้าง)", tp[1], n_end, 2 * (b + h))
+                    rb(f"เหล็กปลอกช่วงกลาง @{tp[2]:g}", tp[1], n_all - n_end, 2 * (b + h))
+                else:
+                    rb(f"เหล็กปลอก @{tp[2]:g}", tp[1], n_all, 2 * (b + h))
+            # เหล็กเสริมพิเศษ (ตารางของ อ.โสภณ; the typical beam detail): «top_x» over each support L/4 into
+            # the span, «bot_x» at mid span stopping L/5 from the supports — when the beam's library has them
+            for key_, lab_ in (("top_x", "เหล็กเสริมพิเศษบน เหนือหัวเสา (L/4 ทั้ง 2 ปลาย)"),
+                               ("bot_x", "เหล็กเสริมพิเศษล่าง กลางช่วง (หยุดห่างหัวเสา L/5)")):
+                xp = S.parse_bar(bm.get(key_, "") or "")
+                if xp and xp[0]:
+                    if key_ == "top_x":
+                        n_x, len_x = 2 * xp[0], clear / 4 + (L - clear) / 2
+                    else:
+                        n_x, len_x = xp[0], clear * 0.6
+                    bars([(xp[1], n_x * len_x)])
+                    rb(lab_, xp[1], n_x, len_x)
         if not vol:
             continue
         txt = "; ".join(f"{m}: {lib[m]['b']:g}×{lib[m]['h']:g}× ยาวสุทธิ "
@@ -770,6 +832,8 @@ def compute(data, gate: bool = False) -> dict:
     # --- 4. Slabs --------------------------------------------------------
     cur["k"] = "slab"
     g = "slab"
+    slab_row: dict = {}
+    ground_rows: list = []
     holes = B.holes_by_floor(E)                       # ช่องบันได: not cast, not tiled, no ceiling
     # the ground floor's slab on the ground beams (S2 «วางบนคาน») is cast with the upper ones: said so in the
     # heading (review 23 Dec: «พื้นชั้นบน» on a bill that held the ground floor's slab too)
@@ -821,7 +885,9 @@ def compute(data, gate: bool = False) -> dict:
                f"({float(rm['w']):g}−{bw:g})×({float(rm['d']):g}−{bw:g}) = {area:.2f} ตร.ม. × {t:g}"
                + (" (พื้นยื่น/หักช่องเปิดแล้ว)" if e.get("cant_slab") else ""), area * t, "ลบ.ม.", f"— {title}",
                w=float(rm["w"]), d=float(rm["d"]), bw=bw, t=t, area=area)
+            slab_row[id(e)] = backup[-1]
             if ground:
+                ground_rows.append((e, area))
                 sand_s += area * float(o["slab_sand"])
             else:
                 soffit += area
@@ -830,8 +896,11 @@ def compute(data, gate: bool = False) -> dict:
                 w_, d_ = float(rm["w"]), float(rm["d"])
                 bars([(sp[1], S.bar_count(d_, sp[2]) * w_ +
                        S.bar_count(w_, sp[2]) * d_)])
-                rb(f"เหล็กตะแกรง @{sp[2]:g} แนวกว้าง", sp[1], S.bar_count(d_, sp[2]), w_)
-                rb(f"เหล็กตะแกรง @{sp[2]:g} แนวยาว", sp[1], S.bar_count(w_, sp[2]), d_)
+                short_x = w_ <= d_
+                rb(f"เหล็กล่าง @{sp[2]:g} แนวกว้าง ({'แนวสั้น' if short_x else 'แนวยาว'})", sp[1],
+                   S.bar_count(d_, sp[2]), w_)
+                rb(f"เหล็กล่าง @{sp[2]:g} แนวยาว ({'แนวยาว' if short_x else 'แนวสั้น'})", sp[1],
+                   S.bar_count(w_, sp[2]), d_)
         if not vol:
             continue
         for m_, a_ in planks.items():
@@ -862,6 +931,42 @@ def compute(data, gate: bool = False) -> dict:
             formwork(g, title, soffit, "ท้องพื้นสุทธิ")
             props(g, title, soffit * S.PROPS_PER_M2_SLAB,
                   f"ท้องพื้น {soffit:.2f} ตร.ม. × 1.5")
+
+    # เหล็กบนเหนือคาน (the slab detail: Ln/3 at an inner edge, Ln/4 hooked at an outer one) — the drawings',
+    # the 3-D's and the cutting list's own pieces (R.slab_top_pieces), now in the bill too; with เหล็กคอม้า
+    # the cranked bottom bars' extra length
+    from core import wanic_rc as R_
+    cur["k"] = "slab"
+    bw_top = float(lib.get("B1", {}).get("b", 0.2))
+    for sl_, _e, _n, Lin, hooked, bar_, cnt_ in R_.slab_top_pieces(E):
+        len_ = Lin + bw_top / 2 + (R_.hook_90(bar_) if hooked else 0.0)
+        size_ = f"{bar_.kind}{bar_.d}"
+        bars([(size_, cnt_ * len_)])
+        row_ = slab_row.get(id(sl_))
+        if row_ is not None:
+            row_.setdefault("bars", []).append({"label": "เหล็กบนเหนือคาน " + ("ริมนอก Ln/4 งอฉากลง" if hooked
+                                                                            else "ต่อเนื่อง Ln/3"),
+                                                "size": size_, "n": int(cnt_), "len": float(len_)})
+    for bb in R_.slab_bent_bars(E):
+        more = float(bb["len"]) - float(bb["L"])
+        if more > 1e-9:
+            size_ = f"{bb['bar'].kind}{bb['bar'].d}"
+            bars([(size_, bb["nb"] * more)])
+            row_ = slab_row.get(id(bb["sl"]))
+            if row_ is not None:
+                row_.setdefault("bars", []).append({"label": f"เหล็กคอม้า แนว {bb['axis'].upper()} (ยาวเพิ่มจากเหล็กตรง)",
+                                                    "size": size_, "n": int(bb["nb"]), "len": more})
+    # พลาสติกรองพื้น (ตารางของ อ.โสภณ «พลาสติก»): under every slab on the ground, over its sand bed
+    if o.get("ground_plastic") and ground_rows:
+        pa_ = sum(a_ for _e, a_ in ground_rows)
+        bill.add("slab", "แผ่นพลาสติกรองพื้นกันความชื้น (PE) ใต้พื้นวางบนดิน", pa_, "ตร.ม.", waste=5.0,
+                 mat_key="แผ่นพลาสติก PE กันความชื้น รองใต้พื้น (ต่อ ตร.ม.)", only="mat",
+                 basis="พื้นที่พื้นวางบนดินสุทธิ (เผื่อทับซ้อนรอยต่อ 5%)",
+                 ref="ตารางถอดแบบงานพื้น (พลาสติกรองพื้น) · ค่าแรงรวมในงานเทพื้น")
+        for e_, a_ in ground_rows:
+            rm_ = e_["room"]
+            bk("plastic", e_["mark"], f"{rm_.get('name', '')} ชั้น {e_['floor'] + 1}", f"พื้นที่สุทธิ {a_:.2f} ตร.ม.",
+               a_, "ตร.ม.", "แผ่นพลาสติกรองพื้นกันความชื้น (PE) ใต้พื้นวางบนดิน", area=a_)
 
     # --- 5. Stairs -------------------------------------------------------
     cur["k"] = "stair"
@@ -2093,6 +2198,25 @@ def price_ref(province: str, month: str = "") -> str:
     office = ("สำนักงานพาณิชย์จังหวัด" + province if province != "กรุงเทพมหานคร"
               else "กระทรวงพาณิชย์ (กรุงเทพมหานคร)")
     return f"ราคาวัสดุ: {office}" + (f" ประจำเดือน {month}" if month else "")
+
+
+def _footing_more(f) -> dict:
+    """เหล็กรัดรอบ และ เหล็กเสริมพิเศษ ของฐานราก (ตารางถอดแบบของ อ.โสภณ): from the footing's library
+    fields «ring» (e.g. «2-DB12» = 2 rings round at the cover 7.5 cm, lapped) and «extra» (e.g. «4-DB16» =
+    4 more bars each way over the full width) — none when the fields are empty.
+    {key: (label, n, size, length)}"""
+    from core import wanic_rc as R_
+    out = {}
+    w, l = float(f.get("w") or 0), float(f.get("l") or 0)
+    rg = R_.parse_bar(str(f.get("ring") or ""))
+    if rg and rg.n:
+        per = 2 * (max(w - 0.15, 0) + max(l - 0.15, 0)) + R_.lap_length(rg)
+        out["ring"] = ("เหล็กรัดรอบ", int(rg.n), f"{rg.kind}{rg.d}", per)
+    ex = R_.parse_bar(str(f.get("extra") or ""))
+    if ex and ex.n:
+        out["extra_w"] = ("เหล็กเสริมพิเศษ แนวกว้าง", int(ex.n), f"{ex.kind}{ex.d}", w)
+        out["extra_l"] = ("เหล็กเสริมพิเศษ แนวยาว", int(ex.n), f"{ex.kind}{ex.d}", l)
+    return out
 
 
 def _grid_axes(E):

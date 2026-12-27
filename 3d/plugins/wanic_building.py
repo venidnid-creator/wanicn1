@@ -1494,7 +1494,7 @@ class LibraryBox(QGroupBox):
         spec = dict(lib[m])
         for key, e in self.edits.items():
             text = e.text().strip()
-            if key in ("bars", "main", "tie", "top", "bot", "stir"):
+            if key in ("bars", "main", "tie", "top", "bot", "stir", "ring", "extra", "top_x", "bot_x"):
                 spec[key] = text
                 continue
             try:
