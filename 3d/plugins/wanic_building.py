@@ -3332,7 +3332,7 @@ class BoqDialog(QDialog):
         self._calc_note()
 
 
-def render_pdf(sheets, path: str, paper: str = "A3") -> int:
+def render_pdf(sheets, path: str, paper: str = "A3", progress=None) -> int:
     """Print the drawing set (:mod:`core.wanic_drawings`) to a PDF, one A3
     landscape page per sheet; ``paper="A4"``: the same sheet shrunk whole
     onto A4 landscape (×0.707, A4 is A3 halved) so all of it shows on an
@@ -3375,6 +3375,8 @@ def render_pdf(sheets, path: str, paper: str = "A3") -> int:
         return fonts[key]
     try:
         for i, sh in enumerate(sheets):
+            if callable(progress):
+                progress(i, len(sheets), sh.title)
             if i:
                 wr.newPage()
             paint_sheet(painter, sh, P, k, font)
@@ -5354,7 +5356,14 @@ class DrawingDialog(QDialog):
         info = self.info()
         d = self.panel.data()
         d["drawing_info"] = info
+        # owner 27 Dec «ใน pdf เส้นกริด ซ้อนกันหลายแผ่น»: two column lines a few cm apart drew two grid lines and two
+        # bubbles on top of each other on every plan — they are one line (the same merge as «สร้าง/อัปเดตโมเดล»)
+        merged = B.merge_close_lines(d)
         self.panel._write(d)
+        if merged:
+            self.panel.status.setText("รวมแนวเสาที่ห่างกันไม่ถึง 0.25 ม. เป็นแนวเดียวก่อนส่งออกแบบ: " +
+                                      " · ".join(f"{ax.upper()} {a:.2f} → {b:.2f} ม." for ax, a, b in merged[:6])
+                                      + " — กด «สร้าง/อัปเดตโมเดล» ให้โมเดลตรงกัน")
         if not info["groups"]:
             QMessageBox.information(self, TITLE, "เลือกหมวดแบบอย่างน้อย 1 หมวด")
             return []
@@ -5391,37 +5400,81 @@ class DrawingDialog(QDialog):
         # the owner (25 พ.ย. 69): a changed model is calculated again, every item, before its drawings
         note = self.panel.calc_note() if hasattr(self.panel, "calc_note") else ""
         whole = self.panel.data()
-        sets = []
-        for suffix, k in jobs:
-            dk = whole if k is None else B.building_data(whole, k)
-            info_k = dict(info)
-            if k is not None:
-                info_k["project"] = f"{info.get('project') or ''} — อาคาร {k + 1}".strip(" —")
-            sh_k = D.build_set(dk, info_k, info["groups"])
-            if sh_k:
-                sets.append((suffix, sh_k))
-        if not sets:
-            QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง")
-            return []
-        sheets = [s_ for _sfx, sh_k in sets for s_ in sh_k]
+        # where first, then the work with its progress (owner 27 Dec «ปุ่มส่งออกแบบ รันนานมาก ไม่แสดง เอาต์พุต»:
+        # the window stood «Not Responding» for minutes with nothing to say and asked for the file only after)
+        from core import wanic_savedir as SD
         name = B.file_stem(whole, info.get("project") or "แบบก่อสร้าง")
         path, _f = QFileDialog.getSaveFileName(
-            self, "บันทึกแบบก่อสร้าง", f"{name}.pdf",
+            self, "บันทึกแบบก่อสร้าง", SD.default_path(f"{name}.pdf"),
             "PDF (*.pdf);;DXF (*.dxf)")
         if not path:
             return []
-        stem = os.path.splitext(path)[0]
-        if self.with_3d:
-            stem += "_3D"
+        from PySide6.QtWidgets import QApplication, QProgressDialog
+        from PySide6.QtCore import Qt as _Qt
+        dlg = QProgressDialog("กำลังเตรียมแบบ…", "ยกเลิก", 0, 100, self)
+        dlg.setWindowTitle("ส่งออกแบบก่อสร้าง")
+        dlg.setWindowModality(_Qt.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setMinimumWidth(460)
+        dlg.setValue(0)
+        n_jobs = len(jobs) * (1 + int(self.pdf.isChecked()) + int(self.dxf.isChecked()))
+        step = {"k": 0}
+
+        class _Stop(Exception):
+            pass
+
+        def tick(what):
+            def f(i, n, title):
+                base = step["k"] / max(n_jobs, 1)
+                dlg.setValue(min(99, int(100 * (base + (i + 1) / max(n, 1) / max(n_jobs, 1)))))
+                dlg.setLabelText(f"{what} {i + 1}/{n}: {title}")
+                QApplication.processEvents()
+                if dlg.wasCanceled():
+                    raise _Stop()
+            return f
+        sets = []
         self.saved = []
-        for suffix, sh_k in sets:
-            if self.pdf.isChecked():
-                render_pdf(sh_k, stem + suffix + ".pdf")
-                self.saved.append(stem + suffix + ".pdf")
-            if self.dxf.isChecked():
-                with open(stem + suffix + ".dxf", "wb") as fh:
-                    fh.write(D.dxf_bytes(sh_k))
-                self.saved.append(stem + suffix + ".dxf")
+        try:
+            for suffix, k in jobs:
+                dk = whole if k is None else B.building_data(whole, k)
+                info_k = dict(info)
+                if k is not None:
+                    info_k["project"] = f"{info.get('project') or ''} — อาคาร {k + 1}".strip(" —")
+                info_k["progress"] = tick("จัดทำแผ่น")
+                sh_k = D.build_set(dk, info_k, info["groups"])
+                step["k"] += 1
+                if sh_k:
+                    sets.append((suffix, sh_k))
+            if not sets:
+                dlg.close()
+                QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง")
+                return []
+            sheets = [s_ for _sfx, sh_k in sets for s_ in sh_k]
+            stem = os.path.splitext(path)[0]
+            if self.with_3d:
+                stem += "_3D"
+            for suffix, sh_k in sets:
+                if self.pdf.isChecked():
+                    render_pdf(sh_k, stem + suffix + ".pdf", progress=tick("พิมพ์ PDF หน้า"))
+                    step["k"] += 1
+                    self.saved.append(stem + suffix + ".pdf")
+                if self.dxf.isChecked():
+                    dlg.setLabelText("บันทึก DXF…")
+                    QApplication.processEvents()
+                    with open(stem + suffix + ".dxf", "wb") as fh:
+                        fh.write(D.dxf_bytes(sh_k))
+                    step["k"] += 1
+                    self.saved.append(stem + suffix + ".dxf")
+        except _Stop:
+            dlg.close()
+            self.panel.status.setText("ยกเลิกการส่งออกแบบ")
+            return self.saved
+        except OSError as e:
+            dlg.close()
+            QMessageBox.warning(self, TITLE, f"บันทึกไฟล์ไม่สำเร็จ: {e}\nกรุณาเลือกโฟลเดอร์ Documents หรือ Desktop")
+            return self.saved
+        dlg.setValue(100)
+        dlg.close()
         groups = ", ".join(
             f"{'ปร.1' if g == 'BOQ' else g} "
             f"{sum(1 for s in sheets if s.group == g)} แผ่น"
@@ -8676,7 +8729,31 @@ class BuildingPanel(QWidget):
     def build(self, parts, incremental=False):
         from core.history import (CompoundCommand, DeleteGroupCommand,
                                   InsertGroupCommand)
+        # a value typed and not yet left (a spin box still in edit) is the one built with (owner 27 Dec
+        # «เมื่อมีการแก้ไข ระยะแป และจันทัน ให้ แป และ จันทัน ขยับ ตาม ระยะที่แก้ไข เมื่อกดปุ่ม อัปเดต»)
+        for sp_ in (getattr(self, "fields", None) or {}).values():
+            try:
+                sp_.interpretText()
+            except Exception:                        # noqa: BLE001
+                pass
+        self._save_settings()
         d = self.data()
+        merged = []
+        if "structure" in parts:
+            try:                                     # two column lines a few cm apart become one (owner 27 Dec)
+                merged = B.merge_close_lines(d)
+                if merged:
+                    self._write(d)
+                    d = self.data()
+            except Exception:                        # noqa: BLE001 - built as it is
+                merged = []
+            try:                                     # a porch with its steps up to a blank wall gets its door
+                from core import wanic_house_gallery as _HG
+                if _HG.porch_doors(d):
+                    self._write(d)
+                    d = self.data()
+            except Exception:                        # noqa: BLE001 - built as it is
+                pass
         if not any(f.get("rooms") for f in d["floors"]):
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — คลิกบนผังเพื่อ"
                                     "วางห้องก่อน")
@@ -8752,6 +8829,9 @@ class BuildingPanel(QWidget):
         if incremental:
             msg = (f"อัปเดตเฉพาะส่วนที่เปลี่ยน: คงไว้ {kept} ชิ้น · สร้างใหม่ {len(groups)} ชิ้น · "
                    f"ลบออก {len(old)} ชิ้น")
+        if merged:
+            msg += ("\nรวมแนวเสาที่ห่างกันไม่ถึง 0.25 ม. เป็นแนวเดียว: " +
+                    " · ".join(f"แนว {ax.upper()} {a:.2f} → {b:.2f} ม." for ax, a, b in merged[:6]))
         if designed:
             msg += (f"\nออกแบบให้ผ่านอัตโนมัติครั้งแรก ({len(designed)} รายการ) — ดูผลที่ «ออกแบบโครงสร้าง คสล.» ขั้น 9")
         if skipped:

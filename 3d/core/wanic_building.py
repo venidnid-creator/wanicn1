@@ -5393,7 +5393,36 @@ def _shed_butts(rect, taller, ov) -> tuple:
     return tuple(out)
 
 
-def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None, sides=None):
+def _shed_rafter_lines(rects, s, cols, taller=None, ov=None):
+    """The rafter lines (along the shed's across-slope axis) shared by every part of a one-slope roof: on the
+    column lines of all its parts and between them at no more than the set spacing, from the outermost eave
+    to the outermost eave."""
+    ov = float(s["overhang"]) if ov is None else ov
+    swap, _flip = _shed_frame(s.get("shed_drain", "back"))
+    sp, _p = roof_spacing(s)
+    lo, hi = [], []
+    for rect in rects:
+        o_ = list(_shed_butts(rect, taller, ov)) if taller else [ov] * 4
+        if swap:
+            lo.append(rect[1] - o_[1]); hi.append(rect[3] + o_[3])
+        else:
+            lo.append(rect[0] - o_[0]); hi.append(rect[2] + o_[2])
+    a0, a1 = min(lo) + 0.05, max(hi) - 0.05
+    lines_ = set()
+    for c in cols:
+        v = c[1] if swap else c[0]
+        if any((r_[1] if swap else r_[0]) - 1e-4 <= v <= (r_[3] if swap else r_[2]) + 1e-4 for r_ in rects):
+            lines_.add(round(v, 4))
+    marks = sorted({round(a0, 4), round(a1, 4)} | lines_)
+    xs = []
+    for a, b in zip(marks, marks[1:]):
+        k = max(int(math.ceil((b - a) / sp - 1e-9)), 1)
+        xs += [a + (b - a) * t / k for t in range(k)]
+    xs.append(marks[-1])
+    return xs
+
+
+def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None, sides=None, xs_g=None):
     """A เพิงหมาแหงน (shed / lean-to): one slope, the low eave on the side the rain is to run off
     (``s["shed_drain"]``: back · left · right · front), high on the opposite wall; every part of
     an L / T plan in ONE plane from the roof's one low eave line (``low``), so no water runs
@@ -5433,6 +5462,17 @@ def _roof_shed(rect, z0, s, cols=(), lift=0.0, purlin_step=0.0, low=None, sides=
         k = max(int(math.ceil((b - a) / sp - 1e-9)), 1)
         xs += [a + (b - a) * t / k for t in range(k)]
     xs.append(marks[-1])
+    if xs_g:
+        # one set of rafter lines for every part of the roof (owner 27 Dec «จันทันที่ซ้อน ให้ใช้จันทันหลัก 1 ตัว
+        # และนับระยะออกไป … ให้ยืดจันทันที่อยู่บ้านออกมา»): a part takes the whole roof's lines over its width, so
+        # its rafters run on in line with the house's (merged into one rafter) — no second rafter a few cm off
+        # and no short piece standing alone; its own end rafter only where no line is near its edge
+        near = min(0.45, sp * 0.45)
+        xs = [x for x in xs_g if x0 - 1e-6 <= x <= x1 + 1e-6]
+        for e in (x0 + 0.05, x1 - 0.05):
+            if all(abs(e - x) >= near for x in xs):
+                xs.append(e)
+        xs.sort()
     for x in xs:
         out["rafter"].append([P3(x, y0, hy(y0)), P3(x, y1, hy(y1))])
     psp = psp_slope * math.cos(math.radians(float(s["pitch"])))
@@ -5904,7 +5944,9 @@ def _roof_lines_of(data, s, top, nfl):
                 out["split"] = cut_
                 out["plate"] = _split_plates(out["plate"], cut_)
         low_ = _shed_low(rects, s)
-        parts = [_roof_shed(rect, z0 + dz, s, cols, lift, pstep, low_, _shed_butts(rect, taller, ov) if taller else None)
+        xs_g = _shed_rafter_lines(rects, s, cols, taller, ov) if len(rects) > 1 else None
+        parts = [_roof_shed(rect, z0 + dz, s, cols, lift, pstep, low_, _shed_butts(rect, taller, ov) if taller else None,
+                            xs_g)
                  for rect, dz in zip(rects, dzs)]
     elif s.get("roof") == "thai":
         # ทรงไทย: a steep gable over the walls (a short overhang) and a
@@ -9449,3 +9491,60 @@ def building_data(data, k: int) -> dict:
         d["copies"] = []
     d["building_no"] = k + 1
     return d
+
+
+#: แนวเสาที่ห่างกันน้อยกว่านี้รวมเป็นแนวเดียว (owner 27 Dec image: grid lines 2 and 3 0.10 m apart, the bubbles on top of
+#: each other and two rows of footings side by side) — less than a column's width plus a hand
+MERGE_LINES = 0.25
+
+
+def merge_close_lines(data, tol: float = MERGE_LINES) -> list:
+    """Room edges (every floor) closer than ``tol`` along x or y become ONE line — the one most edges already
+    use (the first of a tie) — so the plan has one column line there, not two a few cm apart. The rooms grow or
+    shrink to it, the doors / windows on a moved wall move with it. Returns [(axis, from, to)] (empty: nothing)."""
+    floors = (data or {}).get("floors") or []
+    moved = []
+    code = str((data or {}).get("title") or "").split("·")[0].strip()
+    try:
+        from core import wanic_public_plans as _PP
+        if code in _PP.LAYOUTS:
+            return moved                              # a DPT / government design keeps its drawing's lines
+    except Exception:                                 # noqa: BLE001
+        pass
+    for ax, k0, k1 in (("x", "x", "w"), ("y", "y", "d")):
+        cnt = {}
+        for f in floors:
+            for r in f.get("rooms") or []:
+                a = round(float(r[k0]), 4)
+                b = round(float(r[k0]) + float(r[k1]), 4)
+                cnt[a] = cnt.get(a, 0) + 1
+                cnt[b] = cnt.get(b, 0) + 1
+        vals = sorted(cnt)
+        mp = {}
+        i = 0
+        while i < len(vals):
+            j = i
+            while j + 1 < len(vals) and vals[j + 1] - vals[j] < tol - 1e-9 and vals[j + 1] - vals[i] < tol - 1e-9:
+                j += 1
+            if j > i:
+                grp = vals[i:j + 1]
+                to = max(grp, key=lambda v: (cnt[v], -grp.index(v)))
+                for v in grp:
+                    if abs(v - to) > 1e-9:
+                        mp[v] = to
+                        moved.append((ax, v, to))
+            i = j + 1
+        if not mp:
+            continue
+
+        def m(v):
+            return mp.get(round(float(v), 4), float(v))
+        for f in floors:
+            for r in f.get("rooms") or []:
+                a, b = m(r[k0]), m(float(r[k0]) + float(r[k1]))
+                if b - a > 0.3:
+                    r[k0], r[k1] = _r(a), _r(b - a)
+            for o in f.get("openings") or []:
+                if ax in o and round(float(o[ax]), 4) in mp:
+                    o[ax] = _r(m(o[ax]))
+    return moved

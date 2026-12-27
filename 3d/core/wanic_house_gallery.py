@@ -1590,3 +1590,68 @@ def paint_model(groups, s) -> int:
     for g in groups:
         walk(g)
     return n
+
+
+def _rkey(r):
+    return tuple(round(float(r.get(k) or 0), 3) for k in ("x", "y", "w", "d"))
+
+
+def porch_doors(data) -> int:
+    """เจาะประตูออโต้ (owner 27 Dec «เจาะประตู ออโต้ด้วยคับ»: a porch with its entry steps led up to a blank wall):
+    every ground-floor porch / ชาน that no door opens onto gets one — into the living room or the hall if one
+    adjoins it, else into the largest other room it shares a wall of ≥ 1.0 m with (not a bathroom), in the
+    middle of that wall, in the house style's doors. A door the user put anywhere on the porch's walls is kept
+    as it is. Returns how many were put in."""
+    from core import wanic_porch as PO
+    floors = (data or {}).get("floors") or []
+    if not floors:
+        return 0
+    code = str((data or {}).get("title") or "").split("·")[0].strip()
+    try:
+        from core import wanic_public_plans as _PP
+        if code in _PP.LAYOUTS:
+            return 0                                  # a DPT / government design is built as its drawing
+    except Exception:                                 # noqa: BLE001
+        pass
+    f = floors[0]
+    rooms = [r for r in f.get("rooms") or [] if float(r.get("w") or 0) > 0 and float(r.get("d") or 0) > 0]
+    if not rooms:
+        return 0
+    s = B.settings_of(data)
+    st = STYLES.get(s.get("house_style") or DEFAULT_STYLE) or STYLES[DEFAULT_STYLE]
+    try:                                              # only a porch the steps go up to (not a walkway piece)
+        stepped = {_rkey(q["room"]) for q in PO.porch_of(data) if q.get("floor", 0) == 0 and q.get("steps")}
+    except Exception:                                 # noqa: BLE001
+        stepped = set()
+    ops = f.setdefault("openings", [])
+    ids = {str(o.get("id")) for o in ops}
+    n_new = 0
+    for p in rooms:
+        if not PO.is_porch(p) or _rkey(p) not in stepped:
+            continue
+        if any(o.get("type") == "door" and _on_edge(o, p) for o in ops):
+            continue
+        cands = []
+        for o in rooms:
+            if o is p or PO.is_porch(o) or o.get("name") in _NO_DOOR or o.get("name") in OPEN_SPACES \
+                    or _wet(o.get("name")):
+                continue
+            sh = shared(p, o)
+            if sh and sh[3] - sh[2] >= 1.0 - 1e-6:
+                rank = 0 if o.get("name") in (LIVING, HALL) else 1
+                cands.append((rank, -float(o["w"]) * float(o["d"]), sh, o))
+        if not cands:
+            continue
+        cands.sort(key=lambda t: (t[0], t[1]))
+        rank, _a, sh, o = cands[0]
+        door = _door(*sh, st["front"] if rank == 0 else st["inner"])
+        if door is None:
+            continue
+        k = 1
+        while f"op{k}" in ids:
+            k += 1
+        door.update(id=f"op{k}", auto=True)
+        ids.add(door["id"])
+        ops.append(door)
+        n_new += 1
+    return n_new

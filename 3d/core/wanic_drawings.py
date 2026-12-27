@@ -4606,7 +4606,10 @@ def build_set(data, info=None,
     ext_w = (max(xs_) - min(xs_)) if xs_ else 10.0
     ext_h = (max(ys_) - min(ys_)) if ys_ else 8.0
     _SCALE_FIX = 100 if side is not None else None
-    for s, fn in plan:
+    prog = info.get("progress")                      # owner 27 Dec: the export window showed nothing for minutes
+    for i_, (s, fn) in enumerate(plan):
+        if callable(prog):
+            prog(i_, len(plan), s.title)
         view = side.view_for(s) if side is not None else None
         if view is not None:
             x0, y0, x1, y1 = drawing_area()
@@ -4649,6 +4652,8 @@ def build_set(data, info=None,
                 inset_picture(s, pic)
         frame(s, info, len(sheets))
     _SCALE_FIX = None
+    for s in sheets:
+        keep_inside(s)
     boq = build_boq(data, info) if "BOQ" in groups else []
     front = []
     if "G" in groups and (sheets or boq):
@@ -5138,6 +5143,64 @@ def _fit_lines(text, h, room):
     k = max(text.rfind(" ", 0, cut), text.rfind("(", 0, cut))
     k = k if k > 8 else cut
     return [text[:k].rstrip(), text[k:].strip()[:cut]], h
+
+
+def _text_span(t, h) -> float:
+    marks = globals().get("_MARKS", "")
+    return 0.6 * float(h) * sum(1 for ch in str(t) if ch not in marks)
+
+
+def keep_inside(sh, pad=1.0) -> int:
+    """ตัวหนังสือไม่ล้นกรอบ (owner 27 Dec «ตัวหนังสือล้นกระดาษ ขยับเข้ามาให้อยู่ในกระดาษ ทุกแผ่น»): every note of the
+    drawing area that would run past the frame on the left, or into the title block on the right, is moved in —
+    a column of notes (same anchor, same alignment) as one, the end of each one's leader with it. Returns how many
+    texts moved."""
+    xa0, ya0, xa1, ya1 = MARGIN + 5, MARGIN + 5, PAPER[0] - MARGIN - TB_W - 5, PAPER[1] - MARGIN - 5
+    lo, hi = MARGIN + pad, PAPER[0] - MARGIN - TB_W - pad
+    cols = {}
+    for i, it in enumerate(sh.items):
+        if it[0] != "text":
+            continue
+        (x, y), t, h, al = it[1], it[2], it[3], it[4]
+        if not (ya0 - 2 <= y <= ya1 + 2) or x > xa1 + 4:
+            continue                                  # the title block, the footer, the border text
+        w = _text_span(t, h)
+        left = x - w if al == "right" else (x - w / 2 if al == "center" else x)
+        need = 0.0
+        if left < lo:
+            need = lo - left
+        elif left + w > hi and x <= hi:
+            need = hi - (left + w)
+        cols.setdefault((round(x, 1), al), []).append((i, need))
+    moved = 0
+    for (cx, al), lst in cols.items():
+        pos = max((n for _i, n in lst), default=0.0)
+        neg = min((n for _i, n in lst), default=0.0)
+        dx = pos if pos > 1e-6 else (neg if neg < -1e-6 else 0.0)
+        if not dx:
+            continue
+        ys = []
+        for i, _n in lst:
+            it = sh.items[i]
+            (x, y) = it[1]
+            sh.items[i] = (it[0], (x + dx, y)) + tuple(it[2:])
+            ys.append((y, float(it[3])))
+            moved += 1
+        # the leaders: a line whose end stands at the column (a few mm off, level with one of its texts)
+        for j, it in enumerate(sh.items):
+            if it[0] != "line":
+                continue
+            x0_, y0_, x1_, y1_ = it[1]
+            ch = False
+            if abs(x0_ - cx) < 3.5 and any(-1.0 <= y0_ - y <= h_ + 1.0 for y, h_ in ys):
+                x0_ += dx
+                ch = True
+            if abs(x1_ - cx) < 3.5 and any(-1.0 <= y1_ - y <= h_ + 1.0 for y, h_ in ys):
+                x1_ += dx
+                ch = True
+            if ch:
+                sh.items[j] = (it[0], (x0_, y0_, x1_, y1_)) + tuple(it[2:])
+    return moved
 
 
 def leaders(sh, items, x_col, side="right", gap=4.2, h=1.8):
@@ -6056,6 +6119,9 @@ ISO_KINDS = {"pipe_supply": ("iso_supply", (40, 90, 200)), "tap": ("iso_supply",
              "footing": ("iso_frame", (170, 170, 170)), "downspout": ("iso_drain", (150, 90, 40))}
 
 
+_ISO_ROUND = ("pipe_supply", "pipe_drain", "drain_pipe", "downspout")
+
+
 def sn_iso(sh, data, E):
     """ภาพ 3 มิติ การต่อท่อ: the cold-water system from the meter (and the
     stub left for the public main) to every fitting, the soil pipe to the
@@ -6097,6 +6163,11 @@ def sn_iso(sh, data, E):
             if getattr(e, "soft", False) and (k != "drain_pipe" or i_ % 6):
                 continue                               # a few lines along a round pipe
             p0, p1 = e.v0.position, e.v1.position
+            if k in _ISO_ROUND and ((p1 - p0).length() < 0.05 or i_ % 4):
+                # a round pipe: its little rings are below the line width at the sheet's scale and a quarter of
+                # its lines along it draw it whole — 1/8 of the lines, the export ~5× faster (owner 27 Dec
+                # «ปุ่มส่งออกแบบ รันนานมาก»: this drawing alone took ~30 s)
+                continue
             hard.append(((p0.x(), p0.y(), p0.z()), (p1.x(), p1.y(), p1.z())))
         if pts:
             arr = np.array(pts)
