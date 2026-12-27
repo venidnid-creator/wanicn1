@@ -78,3 +78,4 @@
 
 - Covering rules (27 Dec): C.COVER_RULES slope = recommended (warn), C.COVER_MIN_PITCH = least slope (fail); spacing over the maker's fails. Car port sized to AU.CARPORT_USE 0.90. Main cable ≥ EE.METER_MAIN for the meter. L-notch rafter cantilever only up to C.NOTCH_MAX 2.0 m.
 - Every model kind must be in core/wanic_boq_review.MODEL_BOQ_WORDS (kind → words of its BOQ line; None = by the part's own name). A new kind without a BOQ line fails «วัสดุในโมเดลครบใน BOQ» and tests/test_wanic_boq_every_material.py.
+- Whole-building checks (28 Dec): EX.fails(data) is part of the verdict — the cover says «ผ่านทุกรายการ» only when no member fails and EX.fails is empty; AD.design runs EX.fix. A matched price outside ×/÷5 of S.SAMPLE_PRICES is dropped (PV.plausible) and named «ราคาผิดปกติ», never used. DXF: D.dxf_bytes prunes unused layers; D.dxf_r2010 gives the R2010 copy.

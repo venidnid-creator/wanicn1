@@ -782,3 +782,6 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 
 ## 27 Dec — new sets and roof change
 Sets gwood/mwood/swood 1–4 beds, U pool villas 2–8 beds (pool in the courtyard), roof change frees a locked set. See history (86).
+
+## 28 Dec — review of the 1-bed minimal house (พังงา), 15 items
+Whole-building checks (core/wanic_extra_checks.py) now count on the calc-book cover and are fixed by the auto-design; wall bands, GB split, studs by wind, price plausibility, neighbour prices on province choice, DXF without empty layers + R2010 copy, location-map fields. See history (93). The sports dome (task 73) is next; no installer without «อนุมัติ».
