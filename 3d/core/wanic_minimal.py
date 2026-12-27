@@ -51,6 +51,12 @@ BOARD_TEXT = "แผ่นผนังไม้สำเร็จรูปลา
 BREEZE_TEXT = "เสาบล็อกช่องลมคอนกรีตสำเร็จรูป 0.40×0.25 ม. ฉาบเรียบทาสีขาว"
 STONE_TEXT = "เสาระเบียงก่ออิฐ 0.40×0.25 ม. กรุหินธรรมชาติ (หินกาบ) ยาแนวกันซึม"
 STONE_COLOR = (0.55, 0.53, 0.50)
+#: owner 27 Dec pictures: MW's white wall at the porch's open end with an arched opening and a breeze-block
+#: screen in it; GW's wood counter on the stone porch post
+ARCH_TEXT = "ผนังซุ้มโค้งข้างระเบียง ก่ออิฐมอญ ฉาบเรียบทาสีขาว (ช่องโค้งครึ่งวงกลม ทาสีทั้ง 2 ด้าน)"
+LATTICE_TEXT = "ผนังบล็อกช่องลมคอนกรีตสำเร็จรูป ในซุ้มโค้งข้างระเบียง ฉาบเรียบทาสีขาว"
+COUNTER_TEXT = "เคาน์เตอร์ไม้เนื้อแข็งข้างระเบียง หน้ากว้าง 0.40 ม. หนา 5 ซม. ยึดเสาและผนัง ทาสีย้อมไม้"
+COUNTER_W, COUNTER_Z, COUNTER_T = 0.40, 0.90, 0.05
 SKIRT_TEXT = "ชายหลังคาคลุมระเบียง ต่อจากหลังคาจั่ว มุงกระเบื้องคอนกรีตสีตามชุด บนโครงเหล็กกล่อง ฝ้าใต้ชายคาไฟเบอร์ซีเมนต์ทาสีขาว"
 SKIRT_STEEL_TEXT = "โครงชายหลังคาคลุมระเบียง เหล็กกล่อง (จันทันต่อ 50×50×2.3 @ 0.60 ม. + ระแนง/แปรับกระเบื้อง) ทาสีกันสนิม"
 STEP_TEXT = "ปูไม้เทียม (ไฟเบอร์ซีเมนต์ลายไม้) บนขั้นบันไดหน้าบ้าน ลูกนอน + ลูกตั้ง"
@@ -101,14 +107,14 @@ KITS = {
     "GW": dict(name="จั่วซ้อนขาว ผนังระแนงไม้ หน้าต่างกลมขอบขาว เสาบล็อกช่องลม หลังคาเหล็กรีดลอนเทาถ่าน", feature="W43",
                tile="เทาถ่าน", frame=("ขาว", (0.97, 0.97, 0.96)), wood=("ไม้สีน้ำตาลอ่อน", (0.72, 0.55, 0.43)),
                band=("ไม้สีน้ำตาลอ่อน", (0.72, 0.55, 0.43)), slats="full", fins=0, vent=False,
-               ring=("ขาว", (0.98, 0.98, 0.97)), breeze="front", pier="stone"),
+               ring=("ขาว", (0.98, 0.98, 0.97)), breeze="front", pier="stone", counter=True),
     # มินิมอลต่างระดับขาว-ไม้ฝา (owner, 27 Dec «ทรงนี้ด้วย · สีให้เหมือนต้นฉบับ»): two lean-tos at two levels, cream
     # white walls, the wall under the high roof in tan wood-look siding with white fins and a vent, a tan plinth
     # band, the round window in a tan ring, tan slats beside it, a white breeze-block pier, a brown metal sheet roof
     "MW": dict(name="มินิมอลต่างระดับ ผนังขาวนวล ไม้ฝาสีน้ำตาลส้ม หน้าต่างกลมขอบไม้ หลังคาเหล็กรีดลอนน้ำตาล", feature="W43",
                tile="น้ำตาลช็อกโกแลต", frame=("ขาวนวล", (0.97, 0.96, 0.93)), wood=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)),
                band=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)), slats="left", fins=3, vent=True,
-               ring=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)), breeze="front"),
+               ring=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)), breeze="front", arch=True),
     # หมาแหงนตลอดแนวขาว-ไม้ฝา (owner, 27 Dec «เพิ่มหลังคาทรงหมาแหงน ตลอดแนวด้วย»): the MW look under one lean-to
     # over the whole house, high at the front, the wall under it in tan siding
     "SW": dict(name="หมาแหงนตลอดแนว ผนังขาวนวล ไม้ฝาสีน้ำตาลส้ม หน้าต่างกลมขอบไม้ หลังคาเหล็กรีดลอนน้ำตาล", feature="W43",
@@ -430,7 +436,12 @@ def pieces(data) -> list:
     for rm in (r for r in rooms if is_canopied(r) and any(w_ in str(r.get("name", "")) for w_ in PORCH_WORDS)):
         if kit_.get("breeze") == "front":      # J11: a pier at each front corner of the porch
             rows = int((H - 0.30) // (BREEZE_HOLE * 1.6))
+            side = _open_side(rm, house)
+            extra = _arch_or_counter(kit_, rm, side, half, H, rows)
+            out += extra
             for xc in (_f(rm, "x") + half, _f(rm, "x") + _f(rm, "w") - half - BREEZE_W):
+                if kit_.get("arch") and extra and (xc < _f(rm, "x") + half + 1e-6) == (side == "l"):
+                    continue                     # MW: the arched wall stands where that pier was
                 stone = kit_.get("pier") == "stone"      # GW: the porch piers clad in stone, as its pictures
                 out.append({"kind": "stone" if stone else "breeze", "p0": (xc, _f(rm, "y") - half), "u": (1.0, 0.0),
                             "boxes": [(0.0, BREEZE_W, 0.0, BREEZE_D, 0.0, H)] if stone else
@@ -449,6 +460,63 @@ def pieces(data) -> list:
                     "area": BREEZE_W * H, "room": str(rm.get("name") or "")})
     if str(s.get("facade_kit") or "") in WALL_KITS:     # GW: the porch under the house's own gable, no canopy
         out = [p_ for p_ in out if p_["kind"] != "porch_roof"]
+    return out
+
+
+def _open_side(rm, house):
+    """"l" / "r": the porch's end that no room of the house closes (its open end), else None."""
+    y0, y1 = _f(rm, "y"), _f(rm, "y") + _f(rm, "d")
+    x0, x1 = _f(rm, "x"), _f(rm, "x") + _f(rm, "w")
+    near = [h for h in house if _f(h, "y") < y1 - 1e-6 and _f(h, "y") + _f(h, "d") > y0 + 1e-6]
+    if not any(abs(_f(h, "x") + _f(h, "w") - x0) < 1e-6 for h in near):
+        return "l"
+    if not any(abs(_f(h, "x") - x1) < 1e-6 for h in near):
+        return "r"
+    return None
+
+
+def _arch_or_counter(kit_, rm, side, half, H, rows) -> list:
+    """MW: the white wall with the arched opening and its breeze-block screen at the porch's open end;
+    GW: the wood counter along that end from the stone post back to the house wall (owner 27 Dec pictures)."""
+    if side is None or not (kit_.get("arch") or kit_.get("counter")):
+        return []
+    x0, x1 = _f(rm, "x"), _f(rm, "x") + _f(rm, "w")
+    ya, yb = _f(rm, "y") - half, _f(rm, "y") + _f(rm, "d") - half      # front face → the house wall's face
+    L = yb - ya
+    name = str(rm.get("name") or "")
+    out = []
+    if kit_.get("arch") and L > 1.0:
+        p0, t = ((x0 if side == "l" else x1) - half, ya), 2 * half
+        e0, e1 = 0.25, L - 0.20                          # the opening's jambs
+        r_ = (e1 - e0) / 2
+        spring = max(min(H - 0.30 - r_, H - 0.80), 0.6)
+        c = (e0 + e1) / 2
+        boxes = [(0.0, e0, -t, 0.0, 0.0, H), (e1, L, -t, 0.0, 0.0, H)]
+        n = 16
+        for k in range(n):                               # the arch, in thin slices to the head of the wall
+            a, b = e0 + (e1 - e0) * k / n, e0 + (e1 - e0) * (k + 1) / n
+            m = (a + b) / 2
+            z = spring + math.sqrt(max(r_ * r_ - (m - c) ** 2, 0.0))
+            boxes.append((a, b, -t, 0.0, min(z, H - 0.02), H))
+        area = L * H - ((e1 - e0) * spring + math.pi * r_ * r_ / 2)
+        out.append({"kind": "arch", "p0": p0, "u": (0.0, 1.0), "boxes": boxes, "holes": [], "area": area,
+                    "room": name})
+        # the breeze-block screen at the back of the opening, as the pictures
+        sw = min(0.80, (e1 - e0) / 2)
+        lat = []
+        ncol = max(int(round(sw / BREEZE_W)), 1)
+        for j in range(ncol):
+            s0 = e1 - (j + 1) * BREEZE_W
+            for bx_ in breeze_boxes(spring, int((spring - 0.30) // (BREEZE_HOLE * 1.6)), -half - 0.05, -half + 0.05):
+                lat.append((bx_[0] + s0,) + (bx_[1] + s0,) + tuple(bx_[2:]))
+        out.append({"kind": "lattice", "p0": p0, "u": (0.0, 1.0), "boxes": lat, "holes": [],
+                    "area": ncol * BREEZE_W * spring, "room": name})
+    if kit_.get("counter") and L > 0.9:
+        xs = (x0 + half) if side == "l" else (x1 - half - COUNTER_W)
+        a = BREEZE_D                                     # from the back of the stone post
+        out.append({"kind": "counter", "p0": (xs + COUNTER_W, ya), "u": (0.0, 1.0),
+                    "boxes": [(a, L, 0.0, COUNTER_W, COUNTER_Z, COUNTER_Z + COUNTER_T)],
+                    "holes": [], "len": L - a, "room": name})
     return out
 
 
@@ -497,7 +565,10 @@ def members(data) -> list:
                       RING_WHITE_TEXT if kit.get("ring") else RING_TEXT,
                       {"color": kit["ring"][1], "mat": f"ขอบหน้าต่างกลม สี{kit['ring'][0]}"} if kit.get("ring") else oak),
              "breeze": ("เสาบล็อกช่องลม", BREEZE_TEXT, white),
-             "stone": ("เสาระเบียงกรุหิน", STONE_TEXT, {"color": STONE_COLOR, "mat": "หินธรรมชาติกรุผนัง"})}
+             "stone": ("เสาระเบียงกรุหิน", STONE_TEXT, {"color": STONE_COLOR, "mat": "หินธรรมชาติกรุผนัง"}),
+             "arch": ("ผนังซุ้มโค้งระเบียง", ARCH_TEXT, paint_),
+             "lattice": ("ผนังบล็อกช่องลม", LATTICE_TEXT, white),
+             "counter": ("เคาน์เตอร์ไม้ระเบียง", COUNTER_TEXT, oak)}
     hole = {"color": (0.30, 0.30, 0.31), "mat": "ช่องลม"}
     for pc in pieces(data):
         k = pc["kind"]
@@ -558,7 +629,7 @@ def quantities(data) -> list:
     rows = []
     fr_len = sl_area = fin_len = bd_area = ring_len = br_h = 0.0
     n_vent = n_ring = n_br = n_st = 0
-    st_h = 0.0
+    st_h = arch_a = lat_a = ctr_l = 0.0
     for pc in pieces(data):
         k = pc["kind"]
         if k == "frame":
@@ -580,6 +651,12 @@ def quantities(data) -> list:
         elif k == "stone":
             st_h += pc["area"] / BREEZE_W
             n_st += 1
+        elif k == "arch":
+            arch_a += pc["area"]
+        elif k == "lattice":
+            lat_a += pc["area"]
+        elif k == "counter":
+            ctr_l += pc["len"]
     if fr_len > 0:
         rows.append((FRAME_TEXT, round(fr_len, 3), "ม.", "", "ความยาวเสาซุ้ม 2 ข้าง + ทับหลัง + ธรณี", ""))
         rows.append((FRAME_PAINT_TEXT, round(fr_len * (2 * FRAME_OUT + FRAME_T), 3), "ตร.ม.", "",
@@ -601,6 +678,13 @@ def quantities(data) -> list:
     if st_h > 0:
         rows.append((STONE_TEXT, round(st_h * 2 * (BREEZE_W + BREEZE_D), 3), "ตร.ม.", "",
                      f"{n_st} ต้น × สูง × เส้นรอบรูป 4 ด้าน ข้างระเบียง", ""))
+    if arch_a > 0:
+        rows.append((ARCH_TEXT, round(arch_a, 3), "ตร.ม.", "",
+                     "ยาวผนัง × สูง − ช่องโค้ง (สี่เหลี่ยมใต้จุดเริ่มโค้ง + ครึ่งวงกลม) ข้างระเบียง", ""))
+    if lat_a > 0:
+        rows.append((LATTICE_TEXT, round(lat_a, 3), "ตร.ม.", "", "กว้างแผง × สูงถึงจุดเริ่มโค้ง ในซุ้มโค้ง", ""))
+    if ctr_l > 0:
+        rows.append((COUNTER_TEXT, round(ctr_l, 3), "ม.", "", "ยาวจากหลังเสาระเบียงถึงผนังบ้าน", ""))
     st_area = 0.0
     if active(data):
         from core import wanic_porch as PO

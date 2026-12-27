@@ -1673,11 +1673,12 @@ def test_the_panel_shows_and_holds_the_locked_set(monkeypatch):
     panel = BuildingPanel(_App(Scene()))
     panel.load_house_set("D35")
     assert panel.set_lock.isChecked() and "D35" in panel.set_name.text()
-    i = panel.roof.findData("gable")
-    panel.roof.setCurrentIndex(i)                       # a locked set keeps its minimal roof
     assert B.settings_of(panel.data()).get("minimal") == 4
-    panel.set_lock.setChecked(False)
+    # owner 27 Dec «ทุกทรงหลังคา … ให้สามารถเปลี่ยนได้»: choosing another roof frees the set and takes the roof
+    i = panel.roof.findData("gable")
+    panel.roof.setCurrentIndex(i)
     assert panel.data()["settings"]["set_lock"] is False and "ปลดล็อก" in panel.set_name.text()
+    assert B.settings_of(panel.data()).get("roof") == "gable"
 
 
 def test_a_car_port_room_lies_on_the_ground():

@@ -575,6 +575,28 @@ def compute(data, gate: bool = False) -> dict:
                        f"เสาตอม่อ {stump_below:.2f}",
                  ref="หลักเกณฑ์ 4.1 ข้อ 1 (การถมคืน)",
                  note="ค่าแรงรวมใน ว480 1.3 (ขุดหลุมฐานรากและถมคืน)")
+        # แบ็กอัพชีต (owner 27 Dec «มีงานถมดินคืนหรือไม่ หาไม่เจอ»): each hole — its dug soil as the bill
+        # books it, less the footing — then each stump's part below the ground, as the line above
+        base = exc_net if shallow else exc_tot
+        ratio = exc["qty"] / base if base > 1e-9 else 1.0
+        fill_line = "งานถมดินคืน (ใช้ดินที่ขุด)"
+        for e in E["footings"]:
+            f = lib[e["mark"]]
+            w, l, t = float(f["w"]), float(f["l"]), float(f["t"])
+            depth = float(f["depth"])
+            dd = depth if depth <= S.EXCAVATION_DEEP else depth + float(f.get("sand") or 0) + float(f.get("lean") or 0)
+            n_, t_, _h = S.excavation(w, l, dd)
+            dug = (n_ if shallow else t_) * ratio
+            wh = at(e["x"], e["y"]) if not e.get("nodes") else " + ".join(at(*nd) for nd in e["nodes"])
+            bk("fill", e["mark"], wh, f"ดินขุด {dug:.3f}" + (f" (รวมเผื่อ {(ratio - 1) * 100:.0f}%)" if ratio > 1 else "")
+               + f" − ฐานราก {w:g}×{l:g}×{t:g} = {w * l * t:.3f}", dug - w * l * t, "ลบ.ม.", fill_line,
+               w=w, l=l, t=t, depth=dd, dug=dug, ratio=ratio)
+        for e in E["stumps"]:
+            below = float(lib[e["mark"]]["b"]) * float(lib[e["mark"]]["h"]) * max(min(e["z1"], gl) - e["z0"], 0.0)
+            if below > 1e-9:
+                bk("fill", e["mark"], at(e["x"], e["y"]),
+                   f"หักเสาตอม่อใต้ดิน {float(lib[e['mark']]['b']):g}×{float(lib[e['mark']]['h']):g}×"
+                   f"{max(min(e['z1'], gl) - e['z0'], 0.0):.2f}", -below, "ลบ.ม.", fill_line, stump=True)
     for mark, cnt in pile_n.items():
         f = lib[mark]
         nm = f.get("pile_name") or f"เสาเข็ม {float(f['pile_b']):g}×{float(f['pile_b']):g}"

@@ -1296,7 +1296,7 @@ def fit_heights(sh):
 #: member types drawn a part (a picture each); the rest are in the part's table
 MAX_CARDS = 12
 #: the footing's other parts: its type cards are all in «5. คอนกรีตฐานราก»; one example here
-ONE_CARD = ("pile", "dig", "sand", "lean", "footing_form")
+ONE_CARD = ("pile", "dig", "sand", "lean", "footing_form", "fill")
 #: parts whose types differ only in size (a room, a roof plane): the picture once, every type's arithmetic
 PIC_ONCE = ("floor", "ceiling", "wall_tile", "roof")
 

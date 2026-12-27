@@ -21,6 +21,7 @@ SECTIONS = (
     ("lean", "4. คอนกรีตหยาบรองก้นหลุม"),
     ("footing", "5. คอนกรีตฐานราก"),
     ("footing_form", "6. ไม้แบบฐานราก"),
+    ("fill", "6.1 งานถมดินคืน (ใช้ดินที่ขุด)"),
     ("stump", "7. เสาตอม่อ"),
     ("ground_beam", "8. คานคอดิน"),
     ("column", "9. เสา"),
@@ -87,6 +88,14 @@ def card_lines(sec: str, r: dict, count: int) -> list:
     """The arithmetic of one member of a type, step by step (the card beside its picture)."""
     d = r.get("dims") or {}
     out = []
+    if sec == "fill":
+        if d.get("stump"):
+            return ["หักปริมาตรเสาตอม่อส่วนที่อยู่ใต้ระดับดิน (กว้าง × ยาว × ความสูงใต้ดิน)"]
+        w, l, t = d.get("w", 0), d.get("l", 0), d.get("t", 0)
+        return [f"ดินขุดของหลุม {d.get('dug', 0):.3f} ลบ.ม." + (f" (ตามบัญชี รวมเผื่อ {(d.get('ratio', 1) - 1) * 100:.0f}%)"
+                                                            if d.get("ratio", 1) > 1 else ""),
+                f"− คอนกรีตฐานราก {w:g} × {l:g} × {t:g} = {w * l * t:.3f} ลบ.ม.",
+                f"= ดินถมคืน {d.get('dug', 0) - w * l * t:.3f} ลบ.ม./ฐาน · แล้วหักเสาตอม่อใต้ดินทุกต้น (แถวด้านล่าง)"]
     if sec in ("footing", "footing_form", "dig", "sand", "lean", "pile"):
         w, l, t = d.get("w", 0), d.get("l", 0), d.get("t", 0)
         A, P = w * l, 2 * (w + l)
@@ -298,29 +307,37 @@ def tables(result) -> list:
     # ก. ฐานราก — ขนาด · เสาเข็ม · ขุดดิน · ทราย · คอนกรีตหยาบ · คอนกรีต · ไม้แบบ · เหล็ก
     if sec.get("footing"):
         per = {k: _by_mark(sec.get(k) or []) for k in ("pile", "dig", "sand", "lean", "footing", "footing_form")}
+        per["fill"] = _by_mark([r for r in sec.get("fill") or [] if not (r.get("dims") or {}).get("stump")])
         t = []
         for mark, ms in per["footing"].items():
             d = ms[0].get("dims") or {}
             q = {k: round(sum(r["qty"] for r in per[k].get(mark, [])), 4) for k in per}
             t.append([mark, len(ms), d.get("w", 0), d.get("l", 0), d.get("t", 0), d.get("depth", 0),
-                      d.get("piles", 0), d.get("piles", 0) * len(ms), q["dig"], q["sand"], q["lean"],
+                      d.get("piles", 0), d.get("piles", 0) * len(ms), q["dig"], q["fill"], q["sand"], q["lean"],
                       q["footing"], q["footing_form"], _kg(ms), _bar_text(ms[0])])
         out.append(_table("ก. ฐานราก", ("ชื่อฐาน", "จำนวน (ฐาน)", "กว้าง (ม.)", "ยาว (ม.)", "หนา (ม.)",
                                          "ลึกขุด (ม.)", "เข็ม/ฐาน (ต้น)", "เข็มรวม (ต้น)", "ขุดดิน (ลบ.ม.)",
-                                         "ทรายรอง (ลบ.ม.)", "คอนกรีตหยาบ (ลบ.ม.)", "คอนกรีต (ลบ.ม.)",
-                                         "ไม้แบบ (ตร.ม.)", "เหล็ก (กก.)", "เหล็กเสริม/ฐาน"),
-                          t, (1, 7, 8, 9, 10, 11, 12, 13)))
+                                         "ถมดินคืน ก่อนหักตอม่อ (ลบ.ม.)", "ทรายรอง (ลบ.ม.)", "คอนกรีตหยาบ (ลบ.ม.)",
+                                         "คอนกรีต (ลบ.ม.)", "ไม้แบบ (ตร.ม.)", "เหล็ก (กก.)", "เหล็กเสริม/ฐาน"),
+                          t, (1, 7, 8, 9, 10, 11, 12, 13, 14)))
     # ข. เสาตอม่อ และ เสา — แยกชั้น
+    below = _by_mark([r for r in sec.get("fill") or [] if (r.get("dims") or {}).get("stump")])
     for key, title in (("stump", "ข. เสาตอม่อ"), ("column", "ค. เสา (แยกชั้น)")):
         if not sec.get(key):
             continue
         t = []
         for (mark, fl), ms in _by_mark(sec[key], lambda r: (r["item"], _floor_of(r["where"]))).items():
             d = ms[0].get("dims") or {}
-            t.append([mark, fl or "-", len(ms), d.get("b", 0), d.get("h", 0), round(d.get("H", 0), 3),
-                      round(sum(r["qty"] for r in ms), 4), _kg(ms), _bar_text(ms[0])])
-        out.append(_table(title, ("ชื่อ", "ชั้น", "จำนวน (ต้น)", "กว้าง (ม.)", "ยาว (ม.)", "สูง (ม.)",
-                                  "คอนกรีต (ลบ.ม.)", "เหล็ก (กก.)", "เหล็กยืน · เหล็กปลอก/ต้น"), t, (2, 6, 7)))
+            row = [mark, fl or "-", len(ms), d.get("b", 0), d.get("h", 0), round(d.get("H", 0), 3),
+                   round(sum(r["qty"] for r in ms), 4)]
+            if key == "stump":                          # หักออกจากดินถมคืน
+                row.append(round(-sum(r["qty"] for r in below.get(mark, [])), 4))
+            t.append(row + [_kg(ms), _bar_text(ms[0])])
+        head = ["ชื่อ", "ชั้น", "จำนวน (ต้น)", "กว้าง (ม.)", "ยาว (ม.)", "สูง (ม.)", "คอนกรีต (ลบ.ม.)"]
+        if key == "stump":
+            head.append("ส่วนใต้ดิน หักจากดินถม (ลบ.ม.)")
+        out.append(_table(title, head + ["เหล็ก (กก.)", "เหล็กยืน · เหล็กปลอก/ต้น"], t,
+                          (2, 6, 7, 8) if key == "stump" else (2, 6, 7)))
     # ง. คาน — คานคอดิน · คานชั้นบน · คานหลังคา
     kinds = (("ground_beam", "คานคอดิน"), ("beam", "คานชั้นบน"), ("roof_beam", "คานหลังคา"))
     t = []

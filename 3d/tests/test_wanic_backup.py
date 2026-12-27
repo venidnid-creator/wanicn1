@@ -118,7 +118,12 @@ def test_the_trade_tables_equal_the_backup_sheet_and_are_in_the_workbook():
     rows = r["backup"]
     qty = lambda sec: round(sum(x["qty"] for x in rows if x["sec"] == sec), 3)
     f = tabs["ก. ฐานราก"]
-    assert abs(f["total"][11] - qty("footing")) < 0.01 and abs(f["total"][12] - qty("footing_form")) < 0.01
+    assert abs(f["total"][12] - qty("footing")) < 0.01 and abs(f["total"][13] - qty("footing_form")) < 0.01
+    # ถมดินคืน (owner 27 Dec): the holes less the stumps below the ground = the bill's line
+    st = tabs["ข. เสาตอม่อ"]
+    assert abs(f["total"][9] - st["total"][7] - qty("fill")) < 0.01
+    fill = next(p for p in BK.build(r) if p.get("sec") == "fill")
+    assert fill["checks"] and all(c["ok"] for c in fill["checks"])
     assert abs(f["total"][8] - qty("dig")) < 0.01 and f["total"][1] == sum(1 for x in rows if x["sec"] == "footing")
     assert abs(tabs["ค. เสา (แยกชั้น)"]["total"][6] - qty("column")) < 0.01
     beam = tabs["ง. คาน"]

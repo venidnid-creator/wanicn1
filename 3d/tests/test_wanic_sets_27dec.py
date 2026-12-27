@@ -117,3 +117,35 @@ def test_changing_the_roof_of_a_locked_set_on_the_panel(monkeypatch):
     panel.build(("structure", "roof"), incremental=True)
     kinds = {BR._rec(g).get("kind") for g in BR._leaves(list(scene.groups))}
     assert "hip" in kinds or "ridge" in kinds
+
+
+def test_mw_arch_wall_and_gw_counter_are_built_and_in_the_boq():
+    """Owner 27 Dec pictures: MW's arched white wall with its breeze-block screen at the porch end, GW's wood
+    counter on the stone post — in the model and each a BOQ row."""
+    from core import wanic_minimal as MN
+    mw = G.house_data(HC.codes("mwood2")[0])
+    kinds = [p["kind"] for p in MN.pieces(mw)]
+    assert "arch" in kinds and "lattice" in kinds
+    descs = [q[0] for q in MN.quantities(mw)]
+    assert MN.ARCH_TEXT in descs and MN.LATTICE_TEXT in descs
+    gw = G.house_data(HC.codes("gwood2")[0])
+    assert "counter" in [p["kind"] for p in MN.pieces(gw)]
+    assert MN.COUNTER_TEXT in [q[0] for q in MN.quantities(gw)]
+
+
+def test_set_plans_of_every_bedroom_count_follow_the_picture():
+    """1–4 bedrooms each start with the picture's layout: porch on the front left, the master bedroom on the
+    front beside it; 3–4 bedrooms deeper than wide (the gables face the street)."""
+    for n in (1, 2, 3, 4):
+        for fam in (f"gwood{n}", f"mwood{n}", f"swood{n}"):
+            e = HC.catalog()[HC.codes(fam)[0]]
+            rooms = e["floors"][0]
+            assert rooms[0][0] == "ระเบียง" and (rooms[0][1], rooms[0][2]) == (0.0, 0.0)
+            assert any(r[0] == "ห้องนอนใหญ่" and r[2] == 0.0 for r in rooms)
+            assert G.summary_of(e)["bed"] == n
+            if n >= 3:
+                W = max(r[1] + r[3] for r in rooms)
+                D = max(r[2] + r[4] for r in rooms)
+                assert D > W
+            d = G.house_data(HC.codes(fam)[0])
+            assert G.check(d) == [] and G.room_law(d) == []

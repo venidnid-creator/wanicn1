@@ -696,7 +696,22 @@ SET_PLANS = {
                   ("ห้องนอนใหญ่", 3.0, 0.0, 3.5, 3.0), ("โถงทางเดิน", 3.0, 3.0, 1.5, 1.5), ("ห้องน้ำ", 4.5, 3.0, 2.0, 1.5),
                   ("ห้องนอน", 3.0, 4.5, 3.5, 3.0)]], {})],
 }
-SET_PLANS["mwood2"] = SET_PLANS["swood2"] = SET_PLANS["gwood2"]
+# 1, 3 and 4 bedrooms (owner 27 Dec «ทำงานที่ยังไม่ได้ทำให้เสร็จ»): the picture's plan grown or shrunk the same
+# way — the porch and the living room on the left, the master bedroom on the front under the low gable, the
+# bathroom off the hall behind it, the other bedrooms to the right and at the back
+SET_PLANS["gwood1"] = [([[("ระเบียง", 0.0, 0.0, 3.0, 1.5), ("ห้องนั่งเล่น", 0.0, 1.5, 3.0, 3.0), ("ห้องครัว", 0.0, 4.5, 3.0, 2.5),
+                          ("ห้องนอนใหญ่", 3.0, 0.0, 3.5, 3.0), ("โถงทางเดิน", 3.0, 3.0, 1.5, 1.5), ("ห้องน้ำ", 4.5, 3.0, 2.0, 1.5),
+                          ("ห้องรับประทานอาหาร", 3.0, 4.5, 3.5, 2.5)]], {})]
+# deeper than wide, as the picture's house: the ridge runs front to back and both gables face the street
+_G3 = [("ระเบียง", 0.0, 0.0, 3.0, 1.5), ("ห้องนั่งเล่น", 0.0, 1.5, 3.0, 3.0), ("ห้องรับประทานอาหาร", 0.0, 4.5, 3.0, 3.0),
+       ("ห้องครัว", 0.0, 7.5, 3.0, 3.0), ("ห้องนอนใหญ่", 3.0, 0.0, 4.5, 3.0),
+       ("โถงทางเดิน", 3.0, 3.0, 1.2, 1.5), ("โถงทางเดิน", 3.0, 4.5, 1.2, 3.0), ("โถงทางเดิน", 3.0, 7.5, 1.2, 3.0),
+       ("ห้องน้ำ", 4.2, 3.0, 3.3, 1.5), ("ห้องนอน", 4.2, 4.5, 3.3, 3.0), ("ห้องนอน", 4.2, 7.5, 3.3, 3.0)]
+SET_PLANS["gwood3"] = [([list(_G3)], {})]
+SET_PLANS["gwood4"] = [([_G3 + [("โถงทางเดิน", 3.0, 10.5, 1.2, 3.0), ("ห้องนอน", 4.2, 10.5, 3.3, 3.0),
+                                ("ห้องน้ำ", 0.0, 10.5, 3.0, 1.5), ("ห้องเก็บของ", 0.0, 12.0, 3.0, 1.5)]], {})]
+for _n in (1, 2, 3, 4):
+    SET_PLANS[f"mwood{_n}"] = SET_PLANS[f"swood{_n}"] = SET_PLANS[f"gwood{_n}"]
 
 
 def shape_of(floors) -> str:
