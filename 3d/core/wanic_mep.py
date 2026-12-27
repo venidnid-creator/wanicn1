@@ -1588,23 +1588,50 @@ def panel_spot(E, rooms) -> dict:
                 x0, y0, x1, y1 = B.room_inner(E, rec["room"], rec["floor"])
                 px = min(max(float(el["x"]), x0 + 0.25), x1 - 0.25)
                 return {"rec": rec, "x": px, "y": y0, "z": rec["floor"] * E["H"] + H_PANEL}
-    for rec in rooms:
-        rm, k = rec["room"], rec["floor"]
-        if rec["kind"] not in ("living", "bed", "other", "pass"):
-            continue
-        doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
-                 and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
-        if not doors:
-            continue
-        x0, y0, x1, _y1 = B.room_inner(E, rm, k)
-        op = doors[0]
-        px = min(max(float(op["op"]["x"]) - op["w"] / 2 - 0.45, x0 + 0.25), x1 - 0.25)
-        return {"rec": rec, "x": px, "y": y0, "z": k * E["H"] + H_PANEL}
-    for rec in rooms:                                  # no door drawn yet: the first room's front wall
+    # always on a wall (owner 27 Dec «จุดนี้คืออะไร เก็บเข้ามุม หรือ เสาให้เรียบร้อย»): the unit hangs on the room's
+    # front face, so that face must have a wall under it, clear of its doors and windows — an open carport or
+    # porch side never holds it in the air beside a column
+    for kinds, need_door in ((("living", "bed", "other"), True), (("living", "bed", "other", "pass"), True),
+                             (("living", "bed", "other", "pass"), False), (("kitchen",), False)):
+        for rec in rooms:
+            rm, k = rec["room"], rec["floor"]
+            if rec["kind"] not in kinds:
+                continue
+            doors = [op for op in E["openings"] if op["floor"] == k and op["type"] != "window"
+                     and B._on_edge(rm, float(op["op"]["x"]), float(op["op"]["y"]), tol=0.06)]
+            if need_door and not doors:
+                continue
+            x0, y0, x1, _y1 = B.room_inner(E, rm, k)
+            want = (float(doors[0]["op"]["x"]) - doors[0]["w"] / 2 - 0.45) if doors else x0 + 0.45
+            px = panel_x(E, rm, k, x0, x1, want)
+            if px is not None:
+                return {"rec": rec, "x": px, "y": y0, "z": k * E["H"] + H_PANEL}
+    for rec in rooms:                                  # no wall at all yet: the first room's front, at its corner
         if rec["kind"] != "wet":
             x0, y0, x1, _y1 = B.room_inner(E, rec["room"], rec["floor"])
-            return {"rec": rec, "x": x0 + 0.45, "y": y0, "z": rec["floor"] * E["H"] + H_PANEL}
+            return {"rec": rec, "x": x0 + 0.25, "y": y0, "z": rec["floor"] * E["H"] + H_PANEL}
     return {}
+
+
+def panel_x(E, rm, k, x0, x1, want, half=0.20):
+    """The point of the room's front face nearest ``want`` where the consumer unit (``half`` either side) hangs
+    on a wall: a wall under both its edges, 0.20 m clear of every door and window on that face. None: none."""
+    from core import wanic_building as B
+    yl = float(rm["y"])
+    ops = [op for op in E["openings"] if op["floor"] == k and abs(float(op["op"]["y"]) - yl) < 0.07
+           and float(rm["x"]) - 0.05 <= float(op["op"]["x"]) <= float(rm["x"]) + float(rm["w"]) + 0.05]
+    lo, hi = x0 + half + 0.05, x1 - half - 0.05
+    if hi < lo:
+        return None
+    n = int((hi - lo) / 0.05) + 1
+    pts = sorted((lo + i * 0.05 for i in range(n)), key=lambda x: abs(x - want))
+    for px in pts:
+        if not (has_wall(E, k, px - half, yl, tol=0.02) and has_wall(E, k, px + half, yl, tol=0.02)):
+            continue
+        if any(abs(px - float(op["op"]["x"])) < op["w"] / 2 + half + 0.20 for op in ops):
+            continue
+        return px
+    return None
 
 
 def tap_spot(E, y_line, ny):

@@ -1801,6 +1801,8 @@ def roof_checks(data, b_, out):
         # the rafter's eave (handout 26 Dec «จันทันยื่น 1.20 ม.»): a cantilever past the wall plate — its hogging
         # moment w·a²/2 often governs, it lifts the far end, and the wall plate takes w(L + a) less that end
         ov_ = float(s.get("overhang") or 0.0) if key == "rafter" else 0.0
+        if key == "rafter" and shed and sinfo:
+            ov_ += float(sinfo.get("notch") or 0.0)     # the rafters over an L's open corner (owner 27 Dec)
         a_ov = ov_ / cosp
         eave_txt = ""
         if key == "rafter":
@@ -1824,6 +1826,8 @@ def roof_checks(data, b_, out):
         Va_ = va_allow(sec, b_)
         r = max(r_m, defl / lim if lim else 0.0, V_ / Va_ if Va_ else 0.0)
         res.caps = {"M+": cap, "M-": cap, "lab_M": "Ma = Fb·S", "defl": (defl, lim)}
+        if eave_txt:                                  # the eave's cantilever, for a new size to be checked against
+            res.caps["eave"] = (a_ov, wg_, wn_w, span, defl_div(b_, key))
         biax = (f" · My = {My:,.1f} กก.-ม. (แกนรอง, w·sinθ {wt:,.1f} กก./ม.)" if weak else "")
         out.append(Member("roof", f"{th} {s[key]}",
                           f"Mx = {M:,.1f} กก.-ม.{biax} · V = {V_:,.0f} กก. · แอ่น {defl * 1000:.1f} มม. (ช่วง {span:.2f} ม.)"
@@ -2602,7 +2606,7 @@ def shed_info(s, rooms) -> dict:
     between its supports (the walls and the inner beam lines whose struts hold the rafters,
     :func:`wanic_building.shed_inner_lines`), ``inner`` whether any inner line holds them."""
     try:
-        rects = [B.footprint(rooms)] if s.get("roof_mode") == "bbox" else B.plan_rectangles(rooms)
+        rects = B.roof_rects(rooms, s)
         if int(s.get("minimal") or 0) in B.SPLIT_SETS:
             rects = B._split_level(rects, s, rooms)[0]
         swap, flip = B._shed_frame(s.get("shed_drain", "back"))
@@ -2618,11 +2622,38 @@ def shed_info(s, rooms) -> dict:
             ys = [r[1]] + lines + [r[3]]
             run = max(run, r[3] - r[1])
             span = max([span] + [b - a for a, b in zip(ys, ys[1:])])
-        return {"run": run, "span": span, "inner": inner}
+        return {"run": run, "span": span, "inner": inner, "notch": shed_notch(rooms, rects, swap, float(s.get("overhang") or 0.0))}
     except Exception:                                  # noqa: BLE001 -- the bounding box's short side
         w_ = min(max(r["x"] + r["w"] for r in rooms) - min(r["x"] for r in rooms),
                  max(r["y"] + r["d"] for r in rooms) - min(r["y"] for r in rooms))
         return {"run": w_, "span": w_, "inner": False}
+
+
+def shed_notch(rooms, rects, swap, ov=0.0) -> float:
+    """How much farther than the overhang a lean-to's rafter reaches past the wall that holds it: over an L's
+    open corner the house's rafter runs on under the next part's side barge (owner 27 Dec «ยื่นออกมารับ เฉพาะจุดที่
+    วงกลม»), a cantilever of the notch's depth plus the overhang. 0 for a plain rectangle."""
+    def along(r):
+        return ((float(r["y"]), float(r["y"]) + float(r["d"])) if not swap
+                else (float(r["x"]), float(r["x"]) + float(r["w"])))
+
+    def cross(r):
+        return ((float(r["x"]), float(r["x"]) + float(r["w"])) if not swap
+                else (float(r["y"]), float(r["y"]) + float(r["d"])))
+    box = [((rc[0], rc[2]) if not swap else (rc[1], rc[3]), (rc[1], rc[3]) if not swap else (rc[0], rc[2]))
+           for rc in rects]
+    c_lo, c_hi = min(b[0][0] for b in box) - ov, max(b[0][1] for b in box) + ov
+    worst = 0.0
+    n = max(int((c_hi - c_lo) / 0.05), 1)
+    for i in range(n + 1):
+        c = c_lo + (c_hi - c_lo) * i / n
+        ext = [b[1] for b in box if b[0][0] - ov + 0.04 <= c <= b[0][1] + ov - 0.04]
+        sup = [along(r) for r in rooms if cross(r)[0] - 1e-6 <= c <= cross(r)[1] + 1e-6]
+        if not ext or not sup:
+            continue
+        worst = max(worst, min(a for a, _b in sup) - min(a for a, _b in ext),
+                    max(b for _a, b in ext) - max(b for _a, b in sup))
+    return max(worst, 0.0)
 
 
 def shed_share(s, b_, run, pitch) -> float:

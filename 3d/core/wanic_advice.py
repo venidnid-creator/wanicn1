@@ -287,6 +287,18 @@ def footing_advice(row, b_) -> list:
     return out
 
 
+def _eave_ok(eave, sec, nd, cap_use, E, use) -> bool:
+    """A new rafter size against the calc's eave cantilever (an L's open corner too, owner 27 Dec): its hogging
+    moment w·a²/2 and its tip deflection within 2a/n."""
+    if not eave or not sec.get("I"):
+        return True
+    a_, wg_, wn_, L_, dv_ = eave
+    if wg_ * a_ * a_ / 2 > cap_use:
+        return False
+    d_tip = wn_ * a_ * (4 * a_ * a_ * L_ - L_ ** 3 + 3 * a_ ** 3) / (24 * E * 1e4 * sec["I"] * nd)
+    return max(d_tip, 0.0) <= 2 * a_ / dv_ * use
+
+
 def roof_candidates(m, b_, doubles=None, margin: float = 1.0) -> list | None:
     """[(kg/m, name)] of every section of the member's family that carries its moment and keeps its
     deflection (the calc's own M and deflection, adjusted for the change of weight), within the use limit;
@@ -330,6 +342,8 @@ def roof_candidates(m, b_, doubles=None, margin: float = 1.0) -> list | None:
                 ww = w - kg0 + s_["kg_m"] * nd
                 defl = 5 * ww * L ** 4 / (384 * E * 1e4 * s_["I"] * nd) if s_["I"] else 1e9
                 lim = L / b_["defl"]
+            if not _eave_ok(caps.get("eave"), s_, nd, cap * use, E, use):
+                continue
             if Mn <= cap * use and defl <= lim * use:
                 out.append((s_["kg_m"] * nd, name + (" วางคู่" if nd == 2 else ""), s_.get("h", 0)))
     return out
@@ -380,6 +394,8 @@ def roof_advice(m, b_) -> list:
                 ww = w - kg0 + s["kg_m"] * nd
                 defl = 5 * ww * L ** 4 / (384 * E * 1e4 * s["I"] * nd) if s["I"] else 1e9
                 lim = L / b_["defl"]
+            if not _eave_ok(caps.get("eave"), s, nd, cap * use, E, use):
+                continue
             if Mn <= cap * use and defl <= lim * use:
                 cands.append((s["kg_m"] * nd, name + (" วางคู่" if nd == 2 else "")))
     same = label + " วางคู่"

@@ -63,6 +63,7 @@ Reference files (read the one you need):
 ## 5. Current state (26 Dec 2026)
 
 **Latest (26 Dec):**
+- (82–83, 27 Dec) Shed L notch: the house rafter runs on under the next part's side barge (corner stays open — the owner rejected a full rectangle); its longer cantilever is in the calc and in section choice. Consumer unit only on a real wall (M.panel_x).
 - (76, 27 Dec) Shed roofs share one rafter line set over every part; build() saves typed fields first; porch_doors() puts a door behind stepped porches (not DPT/GOV).
 - Test installer **2026.12.26.2** (run 51984724348, commit bbb0042, artifact 17929540310) with the (74) fixes — not published.
 - (74) Fixed the owner's findings on test build 2026.12.26.1: resources/standards bundled (BOQ/export/rebar crash), formwork lifted to its footings, stale formwork removed on rebuild, saves start in Documents\WANICNSURVEY. Every resource folder the code reads must be listed in 3d/ingetrazo.spec (tests/test_spec_bundles_resources.py).

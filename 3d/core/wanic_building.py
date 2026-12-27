@@ -2348,6 +2348,17 @@ MINIMAL = {"mini1": 1, "mini2": 2, "mini3": 3, "mini4": 4}
 #: lean-to of set 2, the wall between the ring beam and the roof clad in wood-look boards (ไม้ฝาสำเร็จรูป
 #: ลายไม้), and a small metal-sheet canopy (กันสาด) over every outside door of the ground floor
 SPLIT_SETS = (2, 4)
+
+
+def roof_rects(rooms, s) -> list:
+    """The rectangles the roof is laid over: the plan's own (an L / T with its valleys), or one rectangle round
+    the whole house («คลุมกรอบสี่เหลี่ยมทั้งหลัง»). A lean-to over an L / T is always the one rectangle (owner
+    27 Dec «ต้องให้จันทันยาว แบบนี้ จึงจะถูกต้อง ส่วนที่วงกลมให้ตัดออก»): every rafter runs from eave to eave in
+    one plane, the house's rafters reach on over the notch — no short fascia and barge boxed round it. A split
+    minimal set keeps its two levels."""
+    if s.get("roof_mode") == "bbox":
+        return [footprint(rooms)]
+    return plan_rectangles(rooms)
 CANOPY_DEPTH, CANOPY_OVER, CANOPY_PITCH = 1.20, 0.40, 8.0
 SIDING_TEXT = "ไม้ฝาสำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) ตีซ้อนเกล็ด กรุผนังใต้หลังคา พร้อมโครงคร่าว"
 CANOPY_TEXT = "กันสาดหน้าประตู โครงเหล็กกล่อง มุงเหล็กรีดลอน (Metal Sheet) 0.35 มม. พร้อมเชิงชาย"
@@ -5413,7 +5424,20 @@ def _shed_rafter_lines(rects, s, cols, taller=None, ov=None):
         v = c[1] if swap else c[0]
         if any((r_[1] if swap else r_[0]) - 1e-4 <= v <= (r_[3] if swap else r_[2]) + 1e-4 for r_ in rects):
             lines_.add(round(v, 4))
-    marks = sorted({round(a0, 4), round(a1, 4)} | lines_)
+    # a part's own side eave over an L's open corner (owner 27 Dec «ยื่นออกมารับ เฉพาะจุดที่วงกลม เพื่อให้สมดุลกัน
+    # ไม่ใช่ยื่นออกมาจนสุดมุม»): a rafter line there too — the house's rafter reaches out under that barge and
+    # carries it, the corner itself stays open
+    edges = {round(v + d_, 4) for v, d_ in [(x_, 0.05) for x_ in lo] + [(x_, -0.05) for x_ in hi]
+             if a0 + 0.3 < v + d_ < a1 - 0.3}
+    marks = []
+    for m_ in sorted({round(a0, 4), round(a1, 4)} | lines_ | edges):
+        if marks and m_ - marks[-1] <= 0.15:
+            if m_ in lines_ or m_ == round(a1, 4):
+                marks[-1] = m_                        # a column line / the outer eave wins
+            elif marks[-1] not in lines_ and marks[-1] != round(a0, 4):
+                marks[-1] = round((marks[-1] + m_) / 2, 4)   # two barges face to face: one rafter between
+            continue
+        marks.append(m_)
     xs = []
     for a, b in zip(marks, marks[1:]):
         k = max(int(math.ceil((b - a) / sp - 1e-9)), 1)
@@ -5878,11 +5902,7 @@ def _roof_lines_of(data, s, top, nfl):
     z0 = nfl * float(s["floor_h"])
     z_deck, rise_ = z0, roof_raise(s)
     z0 += rise_                                       # a steel roof on short posts over the RC roof slab
-    if s.get("roof_mode") == "bbox":
-        fp = footprint(top)
-        rects = [fp]
-    else:
-        rects = plan_rectangles(top)
+    rects = roof_rects(top, s)
     out = {"ridge": [], "hip": [], "rafter": [], "purlin": [], "post": [],
            "skin": [], "eave": [], "barge": [], "rects": rects, "z0": z0, "gable": [],
            "valley": 0.0, "valleys": [], "tie": [], "plate": [], "rbeam": [],
