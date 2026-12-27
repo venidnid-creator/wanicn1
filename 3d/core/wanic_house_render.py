@@ -107,6 +107,7 @@ def _faces(groups, s, style, inside=False):
             return
         mesh = world_mesh(g) if g.mesh is not None else None
         own = (g.material or {}).get("color") if isinstance(g.material, dict) else None
+        wood_ = isinstance(g.material, dict) and str(g.material.get("mat") or "").startswith(("ระแนงไม้", "ไม้ฝา"))
         if mesh is not None:
             for f in mesh.faces:
                 pts = np.array([(v.x(), v.y(), v.z()) for v in f.vertices], float)
@@ -115,7 +116,7 @@ def _faces(groups, s, style, inside=False):
                 holes = [np.array([(v.x(), v.y(), v.z()) for v in h], float) for h in f.holes]
                 n = _normal(pts)
                 area = 0.5 * np.linalg.norm(np.cross(pts[1:] - pts[0], np.roll(pts[1:] - pts[0], -1, 0)).sum(0))
-                col = face_color(k, f, own, pal, area, inside)
+                col = face_color(k, f, own, pal, area, inside, wood_)
                 out.append((pts, holes, tuple(col), n))
         for ch in getattr(g, "children", None) or []:
             if g.mesh is None or not getattr(g, "xform", None):
@@ -126,11 +127,13 @@ def _faces(groups, s, style, inside=False):
     return out
 
 
-def face_color(k, f, own, pal, area, inside=False):
+def face_color(k, f, own, pal, area, inside=False, _own_is_wood=False):
     """The colour the picture gives a face of kind ``k`` (``own``: its group's own material colour) — the
     model is painted with the same (wanic_house_gallery.paint_model)."""
     fm = (f.attrs or {}).get("material")
     col = (fm or {}).get("color") if isinstance(fm, dict) else None
+    if k in ("gable_board", "infill") and own is not None and _own_is_wood:
+        return own                                      # GW: the low gable's board in the slats' wood (27 Dec)
     if k in ("gable_board", "canopy") and pal.get("scheme") in WHITE_GABLE:
         return pal["wall"]                              # มินิมอลขาว-ไม้: the gable and the porch's canopy white, the boards in wood
     if pal.get("scheme") and (k in WALL_KINDS or k in ACCENT_KINDS or k in TRIM_KINDS):

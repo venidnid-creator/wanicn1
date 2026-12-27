@@ -49,6 +49,8 @@ RING_TEXT = "ขอบหน้าต่างกลม ไม้สำเร็
 RING_WHITE_TEXT = "ขอบหน้าต่างกลม ไฟเบอร์ซีเมนต์ดัดโค้ง กว้าง 0.10 ม. ทาสีขาว"
 BOARD_TEXT = "แผ่นผนังไม้สำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) หลังระแนง พร้อมโครงคร่าว"
 BREEZE_TEXT = "เสาบล็อกช่องลมคอนกรีตสำเร็จรูป 0.40×0.25 ม. ฉาบเรียบทาสีขาว"
+STONE_TEXT = "เสาระเบียงก่ออิฐ 0.40×0.25 ม. กรุหินธรรมชาติ (หินกาบ) ยาแนวกันซึม"
+STONE_COLOR = (0.55, 0.53, 0.50)
 SKIRT_TEXT = "ชายหลังคาคลุมระเบียง ต่อจากหลังคาจั่ว มุงกระเบื้องคอนกรีตสีตามชุด บนโครงเหล็กกล่อง ฝ้าใต้ชายคาไฟเบอร์ซีเมนต์ทาสีขาว"
 SKIRT_STEEL_TEXT = "โครงชายหลังคาคลุมระเบียง เหล็กกล่อง (จันทันต่อ 50×50×2.3 @ 0.60 ม. + ระแนง/แปรับกระเบื้อง) ทาสีกันสนิม"
 STEP_TEXT = "ปูไม้เทียม (ไฟเบอร์ซีเมนต์ลายไม้) บนขั้นบันไดหน้าบ้าน ลูกนอน + ลูกตั้ง"
@@ -99,7 +101,7 @@ KITS = {
     "GW": dict(name="จั่วซ้อนขาว ผนังระแนงไม้ หน้าต่างกลมขอบขาว เสาบล็อกช่องลม หลังคาเหล็กรีดลอนเทาถ่าน", feature="W43",
                tile="เทาถ่าน", frame=("ขาว", (0.97, 0.97, 0.96)), wood=("ไม้สีน้ำตาลอ่อน", (0.72, 0.55, 0.43)),
                band=("ไม้สีน้ำตาลอ่อน", (0.72, 0.55, 0.43)), slats="full", fins=0, vent=False,
-               ring=("ขาว", (0.98, 0.98, 0.97)), breeze="front"),
+               ring=("ขาว", (0.98, 0.98, 0.97)), breeze="front", pier="stone"),
     # มินิมอลต่างระดับขาว-ไม้ฝา (owner, 27 Dec «ทรงนี้ด้วย · สีให้เหมือนต้นฉบับ»): two lean-tos at two levels, cream
     # white walls, the wall under the high roof in tan wood-look siding with white fins and a vent, a tan plinth
     # band, the round window in a tan ring, tan slats beside it, a white breeze-block pier, a brown metal sheet roof
@@ -423,8 +425,10 @@ def pieces(data) -> list:
         if kit_.get("breeze") == "front":      # J11: a pier at each front corner of the porch
             rows = int((H - 0.30) // (BREEZE_HOLE * 1.6))
             for xc in (_f(rm, "x") + half, _f(rm, "x") + _f(rm, "w") - half - BREEZE_W):
-                out.append({"kind": "breeze", "p0": (xc, _f(rm, "y") - half), "u": (1.0, 0.0),
-                            "boxes": breeze_boxes(H, rows, 0.0, BREEZE_D), "holes": [],
+                stone = kit_.get("pier") == "stone"      # GW: the porch piers clad in stone, as its pictures
+                out.append({"kind": "stone" if stone else "breeze", "p0": (xc, _f(rm, "y") - half), "u": (1.0, 0.0),
+                            "boxes": [(0.0, BREEZE_W, 0.0, BREEZE_D, 0.0, H)] if stone else
+                            breeze_boxes(H, rows, 0.0, BREEZE_D), "holes": [],
                             "area": BREEZE_W * H, "room": str(rm.get("name") or "")})
             continue
         hx = [(_f(h, "x"), _f(h, "x") + _f(h, "w")) for h in house]
@@ -486,7 +490,8 @@ def members(data) -> list:
              "ring": ("ขอบไม้หน้าต่างกลม" if not kit.get("ring") else "ขอบหน้าต่างกลม",
                       RING_WHITE_TEXT if kit.get("ring") else RING_TEXT,
                       {"color": kit["ring"][1], "mat": f"ขอบหน้าต่างกลม สี{kit['ring'][0]}"} if kit.get("ring") else oak),
-             "breeze": ("เสาบล็อกช่องลม", BREEZE_TEXT, white)}
+             "breeze": ("เสาบล็อกช่องลม", BREEZE_TEXT, white),
+             "stone": ("เสาระเบียงกรุหิน", STONE_TEXT, {"color": STONE_COLOR, "mat": "หินธรรมชาติกรุผนัง"})}
     hole = {"color": (0.30, 0.30, 0.31), "mat": "ช่องลม"}
     for pc in pieces(data):
         k = pc["kind"]
@@ -546,7 +551,8 @@ def quantities(data) -> list:
     kit = kit_of(data)
     rows = []
     fr_len = sl_area = fin_len = bd_area = ring_len = br_h = 0.0
-    n_vent = n_ring = n_br = 0
+    n_vent = n_ring = n_br = n_st = 0
+    st_h = 0.0
     for pc in pieces(data):
         k = pc["kind"]
         if k == "frame":
@@ -565,6 +571,9 @@ def quantities(data) -> list:
         elif k == "breeze":
             br_h += pc["area"] / BREEZE_W
             n_br += 1
+        elif k == "stone":
+            st_h += pc["area"] / BREEZE_W
+            n_st += 1
     if fr_len > 0:
         rows.append((FRAME_TEXT, round(fr_len, 3), "ม.", "", "ความยาวเสาซุ้ม 2 ข้าง + ทับหลัง + ธรณี", ""))
         rows.append((FRAME_PAINT_TEXT, round(fr_len * (2 * FRAME_OUT + FRAME_T), 3), "ตร.ม.", "",
@@ -583,6 +592,9 @@ def quantities(data) -> list:
         rows.append((RING_WHITE_TEXT if kit.get("ring") else RING_TEXT, round(ring_len, 3), "ม.", "", f"{n_ring} วง รอบหน้าต่างกลม (ความยาวเส้นกลาง)", ""))
     if br_h > 0:
         rows.append((BREEZE_TEXT, round(br_h, 3), "ม.", "", f"{n_br} ต้น สูงจากพื้นถึงคานบน ข้างระเบียง", ""))
+    if st_h > 0:
+        rows.append((STONE_TEXT, round(st_h * 2 * (BREEZE_W + BREEZE_D), 3), "ตร.ม.", "",
+                     f"{n_st} ต้น × สูง × เส้นรอบรูป 4 ด้าน ข้างระเบียง", ""))
     st_area = 0.0
     if active(data):
         from core import wanic_porch as PO

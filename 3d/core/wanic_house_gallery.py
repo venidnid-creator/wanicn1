@@ -802,6 +802,12 @@ def house_data(sample=DEFAULT_SAMPLE, style=None, roof=None, carport=None, mirro
         B.low_roof(d)
     B.entry_doors(d, st.get("inner") or "D1")       # a door where the porch meets the hall (owner 18 Dec)
     d["title"] = f"{sample} · {sm['name']} · {st['name']}"
+    if sm.get("facade") == "GW":                 # the low front gable over the slat-walled bedroom (27 Dec)
+        from core import wanic_minimal as MN
+        fr_ = MN.front_room(d)
+        if fr_ is not None:
+            d["settings"]["front_gable_span"] = (float(fr_["x"]), float(fr_["x"]) + float(fr_["w"]))
+            d["settings"]["front_out"] = 0.30
     return d
 
 

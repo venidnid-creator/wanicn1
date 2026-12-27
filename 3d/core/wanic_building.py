@@ -5599,6 +5599,10 @@ def _front_gable(rect, s, others=()):
         return None
     w = W * 0.6
     yc = (y0 + y1) / 2
+    span = s.get("front_gable_span")                 # GW (27 Dec): over the front bedroom, as the pictures
+    if span and len(span) == 2 and y0 - 1e-6 <= float(span[0]) < float(span[1]) <= y1 + 1e-6:
+        w = float(span[1]) - float(span[0])
+        yc = (float(span[0]) + float(span[1])) / 2
 
     def world(x, y):
         return (y, x) if swap else (x, y)
@@ -5607,8 +5611,9 @@ def _front_gable(rect, s, others=()):
         if any(o[0] - 1e-6 <= px <= o[2] + 1e-6 and o[1] - 1e-6 <= py <= o[3] + 1e-6
                for px, py in (world(end + sg * (ov + 0.30), yc), world(end - sg * 0.30, yc)) for o in others):
             continue
-        out_ = end + sg * FRONT_OUT
-        in_ = end - sg * max(1.0, w + 0.3 - FRONT_OUT)
+        fo = float(s.get("front_out", FRONT_OUT))
+        out_ = end + sg * fo
+        in_ = end - sg * max(1.0, w + 0.3 - fo)
         r = (min(out_, in_), yc - w / 2, max(out_, in_), yc + w / 2)
         return {"rect": (r[1], r[0], r[3], r[2]) if swap else r, "wall": end, "out": out_,
                 "y0": yc - w / 2, "y1": yc + w / 2, "swap": swap, "sg": sg}
@@ -7233,8 +7238,13 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
             add(g, ((g.ext or {}).get(EXT_KEY) or {}).get("kind", "soffit"))
     clads = gable_cladding(lines, s) if s.get("gable_clad", True) else []
     for cl in clads:
+        cl["slats"] = slat_gable(cl, lines, s)
+    for cl in clads:
+        cl["prof"] = _board_minus_low(cl, clads)
         for g_ in cladding_members(cl):
             add(g_, ((g_.ext or {}).get(EXT_KEY) or {}).get("kind", "gable_board"))
+    for g_ in glass_members(data, lines):
+        add(g_, "gable_glass")
     for inf in ([] if clads else gable_infill(data, lines)):
         add(infill_member(inf, siding=bool(s.get("siding")), s=s), "infill")
     for st_ in ([] if clads else gable_studs(data, lines)):
@@ -7895,20 +7905,143 @@ def gable_cladding(lines, s) -> list:
     return out
 
 
+CLAD_SLAT = "ระแนงไม้สำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) ติดตั้งแนวตั้ง บนแผ่นไฟเบอร์ซีเมนต์ 10 มม."
+
+
+def slat_gable(cl, lines, s):
+    """GW (27 Dec): the front gable's board is the slat wall of the bedroom under it, run on up — (name, colour)
+    of the kit's wood, else None."""
+    if str((s or {}).get("facade_kit") or "") != "GW":
+        return None
+    mx, my = (cl["p0"][0] + cl["p1"][0]) / 2, (cl["p0"][1] + cl["p1"][1]) / 2
+    for r in lines.get("front_rects") or []:
+        if not (r[0] - 1e-6 <= mx <= r[2] + 1e-6 or r[1] - 1e-6 <= my <= r[3] + 1e-6):
+            continue
+        # its board lies on the front rect's outer line (its own gable end), not on the main gable
+        if min(abs(my - r[1]), abs(my - r[3]), abs(mx - r[0]), abs(mx - r[2])) < float(s["overhang"]) + 0.2 and \
+                cl["L"] < max(r[2] - r[0], r[3] - r[1]) + 2 * float(s["overhang"]) + 0.3 and \
+                cl["L"] < min(r[2] - r[0], r[3] - r[1]) + 2 * float(s["overhang"]) + 0.3:
+            from core import wanic_minimal as MN
+            return MN.kit_of(s)["wood"]
+    return None
+
+
+def _board_minus_low(cl, clads):
+    """GW: the main gable's board with the low front gable in front of it cut away (it is hidden there, and the
+    picture's painter would show it over the low gable) — the profile [(a, z)…] along the board, or None."""
+    lows = [c for c in clads if c.get("slats") and c is not cl]
+    if cl.get("slats") or not lows:
+        return None
+    (x0, y0), (x1, y1) = cl["p0"], cl["p1"]
+    if abs(y1 - y0) > 1e-6:
+        return None
+    from shapely.geometry import Polygon
+    xa, L = min(x0, x1), cl["L"]
+    main = Polygon([(0.0, cl["zb"]), cl["apex"], (L, cl["zb"])])
+    cut = main
+    for lo in lows:
+        (lx0, ly0), (lx1, _ly1) = lo["p0"], lo["p1"]
+        if abs(ly0 - y0) > 1.5:
+            continue
+        la = min(lx0, lx1) - xa
+        ax_, az_ = lo["apex"]
+        tri = Polygon([(la - 0.05, cl["zb"] - 0.5), (la - 0.05, lo["zb"]), (la + ax_, az_ + 0.25),
+                       (la + lo["L"] + 0.05, lo["zb"]), (la + lo["L"] + 0.05, cl["zb"] - 0.5)])
+        cut = cut.difference(tri)
+    if cut.is_empty or cut.geom_type != "Polygon" or cut.area < 0.05:
+        return None
+    pts = list(cut.exterior.coords)[:-1]
+    a0 = x0 - xa                            # the profile measured from p0, as the board's
+    return [((a - a0) if x1 >= x0 else (a0 - a), z) for a, z in pts]
+
+
+def gable_glass(data, lines=None) -> list:
+    """GW (27 Dec): the triangular window in the main gable over the porch, its slope under the barge (the
+    pictures) — [{"p0", "u", "pts" [(a, z)…] in the board's plane, "y" (the board's line), "area", "panes"}]."""
+    s = settings_of(data)
+    if str(s.get("facade_kit") or "") != "GW":
+        return []
+    lines = lines if lines is not None else roof_lines(data)
+    fr = lines.get("front_rects") or []
+    out = []
+    for cl in gable_cladding(lines, s):
+        if slat_gable(cl, lines, s) or not fr:
+            continue
+        (x0, y0), (x1, y1) = cl["p0"], cl["p1"]
+        if abs(y1 - y0) > 1e-6 or y0 > min(r[1] for r in fr) + 1.0:      # the front board of the main gable
+            continue
+        ax, az = cl["apex"]
+        xa = min(x0, x1)
+        L = cl["L"]
+        # the free part of the board left of the low gable: from the low gable's eave in to its far side
+        lo_ = min(r[0] for r in fr) - float(s["overhang"]) - xa
+        hi_ = max(r[2] for r in fr) + float(s["overhang"]) - xa
+        left = lo_ > L - hi_
+        a_end = min(ax, lo_) - 0.25 if left else max(ax, hi_) + 0.25
+        a_out = 0.9 if left else L - 0.9
+        zb = cl["zb"] + 0.35
+
+        def roof_z(a):
+            return cl["zb"] + (az - cl["zb"]) * (a / ax if a <= ax else (L - a) / (L - ax))
+        z_end = roof_z(a_end) - 0.30
+        z_out = roof_z(a_out) - 0.30
+        if z_end - zb < 0.5 or abs(a_end - a_out) < 1.0:
+            continue
+        pts = [(a_out, zb), (a_end, zb), (a_end, z_end), (a_out, max(z_out, zb + 0.05))]
+        area = abs(a_end - a_out) * ((z_end - zb) + (max(z_out, zb + 0.05) - zb)) / 2
+        out.append({"p0": (xa, y0), "u": (1.0, 0.0), "pts": pts, "area": area, "panes": 3})
+    return out
+
+
+GLASS_TEXT = "ช่องแสงหน้าจั่วรูปสามเหลี่ยม กระจกใสติดตาย 6 มม. กรอบอลูมิเนียมสีดำ แบ่ง 3 ช่อง"
+
+
+def glass_members(data, lines=None) -> list:
+    from PySide6.QtGui import QVector3D
+
+    from core.group import Group
+    from core.mesh import Mesh
+    out = []
+    for gw in gable_glass(data, lines):
+        (xa, y), pts = gw["p0"], gw["pts"]
+        mesh = Mesh()
+        f_ = [QVector3D(xa + a, y - 0.03, z) for a, z in pts]
+        b_ = [QVector3D(xa + a, y + 0.01, z) for a, z in pts]
+        mesh.add_face(f_)
+        mesh.add_face(b_[::-1])
+        for i in range(len(pts)):
+            j = (i + 1) % len(pts)
+            mesh.add_face([f_[i], b_[i], b_[j], f_[j]])
+        g = Group(mesh, name="ช่องแสงหน้าจั่ว กระจกสามเหลี่ยม")
+        g.material = {"color": (0.22, 0.24, 0.27), "mat": "กระจกใส กรอบอลูมิเนียมดำ"}
+        g.ifc = {"class": "IfcWindow", "name": "ช่องแสงหน้าจั่ว"}
+        out.append(_tag(g, "roof", "gable_glass", "ช่องแสงหน้าจั่ว",
+                        [("ชนิด", GLASS_TEXT), ("พื้นที่", f"{gw['area']:.2f} ตร.ม."), ("รายการ BOQ", "หมวด 7 งานหลังคา")]))
+    return out
+
+
 def cladding_members(cl) -> list:
     """The board (a thin prism of the triangle) and its frame of 1"×2" steel tubes."""
     p0, p1, apex = cl["p0"], cl["p1"], cl["apex"]
     ux, uy = (p1[0] - p0[0]) / cl["L"], (p1[1] - p0[1]) / cl["L"]
+    prof = cl.get("prof") or [(0.0, cl["zb"]), apex, (cl["L"], cl["zb"])]
     if -uy * cl["in"][0] + ux * cl["in"][1] > 0:            # the board's front face looks out (as a wall's)
         p0, p1, apex = p1, p0, (cl["L"] - apex[0], apex[1])
-    inf = {"p0": p0, "p1": p1, "z0": cl["zb"],
-           "prof": [(0.0, cl["zb"]), apex, (cl["L"], cl["zb"])], "t": CLAD_T, "area": cl["area"]}
+        prof = [(cl["L"] - a, z) for a, z in prof][::-1]
+    inf = {"p0": p0, "p1": p1, "z0": cl["zb"], "prof": [(0.0, cl["zb"]), apex, (cl["L"], cl["zb"])],
+           "t": CLAD_T, "area": cl["area"]}
+    if cl.get("prof"):
+        from shapely.geometry import Polygon
+        from shapely.geometry.polygon import orient
+        inf["poly"] = list(orient(Polygon(prof), sign=-1.0).exterior.coords)[:-1]
     g = infill_member(inf)
-    g.name = "แผ่นปิดหน้าจั่ว"
+    sl = cl.get("slats")
+    g.name = "แผ่นปิดหน้าจั่วระแนงไม้" if sl else "แผ่นปิดหน้าจั่ว"
     g.ifc = {"class": "IfcPlate", "name": "แผ่นปิดหน้าจั่ว"}
-    g.material = {"color": (0.90, 0.88, 0.82), "mat": "แผ่นไฟเบอร์ซีเมนต์"}
+    g.material = ({"color": sl[1], "mat": f"ระแนงไม้สำเร็จรูป{sl[0]}"} if sl else
+                  {"color": (0.90, 0.88, 0.82), "mat": "แผ่นไฟเบอร์ซีเมนต์"})
     g = _tag(g, "roof", "gable_board", "แผ่นปิดหน้าจั่ว",
-             [("ชนิด", CLAD_BOARD), ("พื้นที่", f"{cl['area']:.2f} ตร.ม."),
+             [("ชนิด", CLAD_SLAT if sl else CLAD_BOARD), ("พื้นที่", f"{cl['area']:.2f} ตร.ม."),
               ("โครง", 'เหล็กกล่อง 1"×2" × 1.2 มม. @0.60 ม. ทาสีกันสนิม'),
               ("รายการ BOQ", "หมวด 7 งานหลังคา")])
     out = [g]
@@ -7952,7 +8085,7 @@ def infill_member(inf, siding=False, s=None):
     prof = [(a, z0) for a in (inf["prof"][-1][0], inf["prof"][0][0])]
     outline = [(a, z) for a, z in inf["prof"] if True]
     # the face polygon: along the top, back along the bottom
-    face = outline + prof
+    face = list(inf["poly"]) if inf.get("poly") else outline + prof
     face = [p for i, p in enumerate(face) if i == 0 or
             abs(p[0] - face[i - 1][0]) + abs(p[1] - face[i - 1][1]) > 1e-6]
 

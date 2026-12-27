@@ -1017,6 +1017,17 @@ def compute(data, gate: bool = False) -> dict:
             bill.add("roof", 'โครงเหล็กกล่อง 1"×2" × 1.2 มม. ปิดหน้าจั่ว ทาสีกันสนิม',
                      round(clad["frame_kg"] * 1.05, 2), "กก.", mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
                      basis=f"ยาว {clad['frame_m']:.2f} ม. @0.60 ม. (เผื่อ 5%)", ref="ว480 1.11.1")
+            lines_ = B.roof_lines(data)
+            sl_a = sum(c["area"] for c in B.gable_cladding(lines_, s) if B.slat_gable(c, lines_, s))
+            if sl_a > 0:                 # GW: the low gable's board under tan wood slats (27 Dec)
+                bill.add("roof", f"ปิดหน้าจั่ว {B.CLAD_SLAT}", round(sl_a * 1.05, 2), "ตร.ม.",
+                         mat_key="ระแนงไม้เทียม (ไฟเบอร์ซีเมนต์)", basis=f"หน้าจั่วหน้า {sl_a:.2f} ตร.ม. (เผื่อ 5%)",
+                         ref="งานหลังคา")
+            gg_ = B.gable_glass(data, lines_)
+            if gg_:
+                bill.add("roof", B.GLASS_TEXT, round(sum(g_["area"] for g_ in gg_), 2), "ตร.ม.",
+                         mat_key="กระจกใส 6 มม. กรอบอลูมิเนียม", basis=f"{len(gg_)} ช่อง ใต้ปั้นลมจั่วใหญ่",
+                         ref="งานหลังคา")
         if s.get("roof") in B.ROOF_TYPES and not clad["area"]:
             for inf in B.gable_infill(data):
                 a = float(inf["area"])

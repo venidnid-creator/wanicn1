@@ -67,6 +67,16 @@ def _open_parts(rm, rooms):
     return out
 
 
+#: the new sets of 27 Dec, as their pictures: a low porch open with wood-look steps, no railings
+OPEN_KITS = ("GW", "MW")
+
+
+def open_set(s) -> bool:
+    """A ready-made set (locked) or a kit of OPEN_KITS: its low ground-floor porch open, wood-look steps."""
+    return bool((s.get("house_set") and s.get("set_lock") is not False) or
+                str(s.get("facade_kit") or "") in OPEN_KITS)
+
+
 def porch_of(data) -> list:
     """[{"floor", "room", "open": [(a, b, n)], "steps": {…} | None, "rails": [(a, b)], "posts": [(x, y)]}]
     — every porch of the building. ``steps``: {"n" risers, "R", "g", "w", "edge" (a, b, n), "mid",
@@ -91,7 +101,7 @@ def porch_of(data) -> list:
                 L = math.dist(edge[0], edge[1])
                 n = max(int(math.ceil(lift / RISER_MAX - 1e-9)), 1)
                 w = min(STEP_W, max(L - 0.40, 0.90))
-                if s.get("house_set") and s.get("set_lock") is not False:
+                if open_set(s):
                     w = max(L - 0.10, 0.90)          # the references: wood steps the porch's whole width
                 mid = ((edge[0][0] + edge[1][0]) / 2, (edge[0][1] + edge[1][1]) / 2)
                 steps = {"n": n, "R": lift / n, "g": GOING, "w": w, "edge": edge, "mid": mid,
@@ -99,7 +109,7 @@ def porch_of(data) -> list:
             rails = []
             # a set as its references: its low porch on the ground floor open, no guard rail — never upstairs
             # (owner 20 Dec «คุณต้องตรวจสอบทุกหลัง เรืองราวกันตก เพื่อความปลอดภัย»)
-            set_ = bool(k == 0 and s.get("house_set") and s.get("set_lock") is not False and lift <= 0.75)
+            set_ = bool(k == 0 and open_set(s) and lift <= 0.75)
             for a, b, nrm in ([] if set_ else parts):
                 horiz = abs(a[1] - b[1]) < 1e-9
                 ins = (a[0] - nrm[0] * INSET, a[1] - nrm[1] * INSET), (b[0] - nrm[0] * INSET, b[1] - nrm[1] * INSET)
@@ -316,7 +326,7 @@ def quantities(data) -> dict:
             q["form"] += 2 * sum(g * (lift - j * R) for j in range(1, n)) + n * w * R
         q["tread_area"] += (n - 1) * w * g + n * w * R
         s_ = B.settings_of(data)
-        if s_.get("house_set") and s_.get("set_lock") is not False and lift <= 0.75:
+        if open_set(s_) and lift <= 0.75:
             q["wood_steps"] = True                       # a ready-made set: wood-look boards, no handrails
         else:
             q["rail"] += 2 * math.hypot(st["run"] + 0.30, lift)             # both handrails
@@ -332,7 +342,7 @@ def members(data) -> list:
     s = B.settings_of(data)
     lift = B.floor_lift(s)
     conc = {"color": (0.80, 0.79, 0.76)}
-    if s.get("house_set") and s.get("set_lock") is not False:     # the sets' wood-look steps
+    if open_set(s):     # the sets' wood-look steps
         from core import wanic_minimal as MN
         conc = {"color": MN.kit_of(s)["wood"][1], "mat": "ไม้เทียมลายไม้ บนขั้น คสล."}
     steel = {"color": (0.13, 0.13, 0.14)}
@@ -375,7 +385,7 @@ def members(data) -> list:
                 out.append(g_)
             # handrails both sides of the steps: post at the bottom and at the top, a sloped rail — none on a
             # locked ready-made set (low, wide steps, as its references)
-            if s.get("house_set") and s.get("set_lock") is not False and lift <= 0.75:
+            if open_set(s) and lift <= 0.75:
                 continue
             hb = B._Boxes((mx, my), u, 0.0)
             run = st["run"]
