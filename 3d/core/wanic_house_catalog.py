@@ -503,6 +503,77 @@ def _pool_entries(plans):
     return out
 
 
+#: พูลวิลล่าตัวยู (owner 27 Dec, the picture «เพิ่มบ้านพูลวิลล่า 2 ห้องนอน ถึง 8 ห้องนอน มีสระว่ายน้ำตามรูป อย่างละหลัง»):
+#: one house for each number of bedrooms, its own menu item
+UPOOL_FAMILIES = {"upool": ("พูลวิลล่าตัวยู สระกลางบ้าน 2–8 ห้องนอน", 0)}
+UPOOL_BEDS = (2, 3, 4, 5, 6, 7, 8)
+_UW, _UH = 3.3, 1.2                 # a wing: its rooms 3.30 m wide, the hall 1.20 m on the courtyard side
+_UBED, _UBATH, _UBAR = 3.5, 2.0, 4.5
+
+
+def _uvilla(beds):
+    """(floors, prefer, pool, court) of a U villa: two wings of bedrooms reaching to the front, the bar of the
+    living room, the dining room and the kitchen across the back, the pool on its deck in the courtyard
+    between the wings (as the picture). A bathroom after every second bedroom of a wing."""
+    left, right = (beds + 1) // 2, beds // 2
+
+    def wing(k):
+        seq = []
+        for i in range(k):
+            seq.append(MASTER if (i == 0 and not seq and k == left) else BED)
+            if i % 2 == 1 or i == k - 1:
+                seq.append(BATH)
+        return seq
+    wl, wr = wing(left), wing(right)
+    depth = lambda seq: sum(_UBED if n != BATH else _UBATH for n in seq)
+    Lw = _r(max(depth(wl), depth(wr), 7.0))
+    # the pool grows with the house, the courtyard its width plus the deck both sides
+    pw = min(3.0 + 0.5 * (beds - 2), 5.0)
+    pl = min(_r(Lw - 2 * 1.5), 12.0)
+    C = _r(pw + 2 * 1.8)
+    W = _r(2 * (_UW + _UH) + C)
+    g = []
+    for side, seq in ((0, wl), (1, wr)):
+        xr = 0.0 if side == 0 else _r(W - _UW)
+        xh = _UW if side == 0 else _r(W - _UW - _UH)
+        y = 0.0
+        for n in seq:
+            d = _UBED if n != BATH else _UBATH
+            g.append((n, xr, _r(y), _UW, d))
+            y += d
+        if y < Lw - 1e-6:                              # the shorter wing: a store room to the bar
+            g.append((STORE, xr, _r(y), _UW, _r(Lw - y)))
+        g.append((HALL, xh, 0.0, _UH, Lw))
+    # the bar: the kitchen behind the left wing, the living room (in pieces under 4.80 m) and the dining room
+    xs = [0.0, _r(_UW + _UH)]
+    mid = W - 2 * (_UW + _UH)
+    n_ = max(int(-(-mid // MAX_SIDE)), 1)
+    for k in range(n_):
+        xs.append(_r(_UW + _UH + mid * (k + 1) / n_))
+    xs.append(W)
+    names = [KITCHEN] + [LIVING] * n_ + [DINING]
+    for nm, a, b_ in zip(names, xs, xs[1:]):
+        g.append((nm, a, Lw, _r(b_ - a), _UBAR))
+    court = (_r(_UW + _UH), 0.0, _r(W - _UW - _UH), Lw)
+    return [g], {}, {"w": pw, "d": pl, "depth": 1.40 if beds < 6 else 1.50, "court": list(court)}
+
+
+def _upool_entries():
+    from core import wanic_house_gallery as G
+    out = {}
+    for beds in UPOOL_BEDS:
+        floors, prefer, pool = _uvilla(beds)
+        code = f"WANICNSURVEY-UPOOL-1-{beds:03d}"
+        e = dict(floors=floors, prefer=prefer, style="upool", roof="hip", family="upool", storeys=1,
+                 carport="2", pool=pool)
+        sm = G.summary_of(e)
+        e["name"] = (f"พูลวิลล่าตัวยู {beds} ห้องนอน ชั้นเดียว {sm['bath']} ห้องน้ำ · สระกลางบ้าน "
+                     f"{pool['w']:.1f} × {pool['d']:.1f} ม. จอดรถ 2 คัน · {sm['W']:.2f} × {sm['D']:.2f} ม. · "
+                     f"{sm['area']:.0f} ตร.ม.")
+        out[code] = e
+    return out
+
+
 def _villa_cols_apart(floors, gap=1.0) -> bool:
     """The upper floor's walls on the ground floor's walls of the same row, or at least ``gap`` from them
     (the columns go down to the ground): no two columns so close that their footings run into one combined
@@ -605,6 +676,8 @@ for _n in (1, 2, 3, 4):
     SET_FAMILIES[f"gwood{_n}"] = (f"บ้านจั่วซ้อนขาว-ไม้ระแนง {_n} ห้องนอน", _n, 15, "gwood", ("double",), "GW", "L")
 for _n in (1, 2, 3, 4):
     SET_FAMILIES[f"mwood{_n}"] = (f"มินิมอลต่างระดับขาว-ไม้ฝา {_n} ห้องนอน", _n, 15, "mwood", ("mini4",), "MW", "L")
+for _n in (1, 2, 3, 4):
+    SET_FAMILIES[f"swood{_n}"] = (f"หมาแหงนตลอดแนวขาว-ไม้ฝา {_n} ห้องนอน", _n, 15, "swood", ("shed",), "SW", "L")
 #: the first plan of a set (the plan of its picture): the porch on the front left, the bedroom under the low
 #: gable on the front right (6.50 × 7.50 ม. · 2 ห้องนอน 1 ห้องน้ำ)
 SET_PLANS = {
@@ -612,7 +685,7 @@ SET_PLANS = {
                   ("ห้องนอนใหญ่", 3.0, 0.0, 3.5, 3.0), ("โถงทางเดิน", 3.0, 3.0, 1.5, 1.5), ("ห้องน้ำ", 4.5, 3.0, 2.0, 1.5),
                   ("ห้องนอน", 3.0, 4.5, 3.5, 3.0)]], {})],
 }
-SET_PLANS["mwood2"] = SET_PLANS["gwood2"]
+SET_PLANS["mwood2"] = SET_PLANS["swood2"] = SET_PLANS["gwood2"]
 
 
 def shape_of(floors) -> str:
@@ -714,6 +787,7 @@ def catalog() -> dict:
     _CACHE.update(_pool_entries(villas))
     _CACHE.update(_wood_entries(plans, villas))
     _CACHE.update(_set_entries(plans, villas))
+    _CACHE.update(_upool_entries())
     return _CACHE
 
 

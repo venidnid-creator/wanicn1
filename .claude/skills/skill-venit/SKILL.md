@@ -62,7 +62,9 @@ Reference files (read the one you need):
 
 ## 5. Current state (26 Dec 2026)
 
-**Latest (26 Dec):**
+**Latest (27 Dec):** new sets gwood/mwood/swood (1–4 beds) + U pool villas 2–8 beds; roof change on a built house unlocks a set — history (86).
+
+**Earlier (26 Dec):**
 - (85, 27 Dec) Every model material is on the bill: BR.check_model_kinds / MODEL_BOQ_WORDS (add a new kind there); soffit fixings, AC plate, sarking, shower screen, wet zone, plant pots added.
 - (84, 27 Dec) No column in a stair flight (stair_nodes/banned, fit_stair fewest hits, BIZ-CAFE-4 replanned). «แก้ไขทุกข้อ» 11 review items: covering fails below the maker's least slope (concrete 17°) → auto metal sheet; WSD labels; STAAD 0.525E only; carport ≤ 0.90; main cable by meter; no GT without kitchen; BOQ note points to the missing-price search; 2564 safety rule; label clashes; NOTCH_MAX 2.0. Owner must rebuild the model to see them.
 - (82–83, 27 Dec) Shed L notch: the house rafter runs on under the next part's side barge (corner stays open — the owner rejected a full rectangle); its longer cantilever is in the calc and in section choice. Consumer unit only on a real wall (M.panel_x).

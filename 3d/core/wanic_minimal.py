@@ -109,12 +109,18 @@ KITS = {
                tile="น้ำตาลช็อกโกแลต", frame=("ขาวนวล", (0.97, 0.96, 0.93)), wood=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)),
                band=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)), slats="left", fins=3, vent=True,
                ring=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)), breeze="front"),
+    # หมาแหงนตลอดแนวขาว-ไม้ฝา (owner, 27 Dec «เพิ่มหลังคาทรงหมาแหงน ตลอดแนวด้วย»): the MW look under one lean-to
+    # over the whole house, high at the front, the wall under it in tan siding
+    "SW": dict(name="หมาแหงนตลอดแนว ผนังขาวนวล ไม้ฝาสีน้ำตาลส้ม หน้าต่างกลมขอบไม้ หลังคาเหล็กรีดลอนน้ำตาล", feature="W43",
+               tile="น้ำตาลช็อกโกแลต", frame=("ขาวนวล", (0.97, 0.96, 0.93)), wood=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)),
+               band=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)), slats="left", fins=0, vent=False,
+               ring=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)), breeze="front"),
 }
 DEFAULT_KIT = KITS["D24"]
 #: the kits a catalogue house wears without being a locked set (settings["facade_kit"])
 FACADE_KITS = ("WS", "WO")
 #: the kits whose facade pieces stand on a house under its own roof (no separate porch canopy)
-WALL_KITS = ("GW",)
+WALL_KITS = ("GW", "SW")
 
 
 def kit_of(data_or_settings) -> dict:

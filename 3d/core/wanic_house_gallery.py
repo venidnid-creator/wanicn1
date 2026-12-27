@@ -111,6 +111,17 @@ STYLES = {
                   front="D128", inner="D1", bath="D3", back="D6", big="W42", win="W115", small="W31", feature="W43",
                   tile="น้ำตาลช็อกโกแลต", roof="mini4", pitch=10.0, overhang=1.0, canopy=True,
                   wall=(0.97, 0.96, 0.93), trim=(0.80, 0.58, 0.42), fascia=(0.80, 0.58, 0.42), tile_code="R7"),
+    # พูลวิลล่าตัวยู (owner, 27 Dec, the picture): white walls, dark grey hip roof tiles, black-framed sliding glass
+    "upool": dict(name="พูลวิลล่าตัวยู (ผนังขาว หลังคาปั้นหยากระเบื้องเทาเข้ม กระจกบานเลื่อนกรอบดำ พื้นไม้รอบสระ)",
+                  front="D108", inner="D1", bath="D3", back="D108", big="W14", win="W13", small="W31", feature="W12",
+                  tile="เทาถ่าน", roof="hip", pitch=30.0, overhang=0.8, canopy=False, wall=(0.97, 0.96, 0.94),
+                  trim=(0.97, 0.96, 0.94), fascia=(0.97, 0.96, 0.94)),
+    # หมาแหงนตลอดแนวขาว-ไม้ฝา (owner, 27 Dec): one lean-to over the whole house, the MW colours
+    "swood": dict(name="หมาแหงนตลอดแนวขาวนวล-ไม้ฝา (หลังคาเพิงชั้นเดียวคลุมทั้งหลัง ไม้ฝาใต้หลังคา หลังคาน้ำตาล)",
+                  front="D128", inner="D1", bath="D3", back="D6", big="W42", win="W115", small="W31", feature="W43",
+                  tile="น้ำตาลช็อกโกแลต", roof="shed", pitch=10.0, overhang=0.8, canopy=False,
+                  wall=(0.97, 0.96, 0.93), trim=(0.80, 0.58, 0.42), fascia=(0.80, 0.58, 0.42), tile_code="R7",
+                  extra={"siding": True}),
 }
 DEFAULT_STYLE = "modern"
 
@@ -708,6 +719,7 @@ def style_settings(style, roof) -> dict:
          "door_w": 0.9, "win_w": 1.2}
     if st.get("tile_code"):                          # the sets of 27 Dec: a metal sheet roof as the pictures
         s["tile"] = st["tile_code"]
+    s.update(st.get("extra") or {})
     if str(s["roof"]).startswith("mini"):
         s["overhang"] = max(s["overhang"], 0.6)
     if roof in ("nordic", "thai") and s["pitch"] < 40:

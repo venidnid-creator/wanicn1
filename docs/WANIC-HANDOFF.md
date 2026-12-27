@@ -776,3 +776,6 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 
 - 27 Dec (84): stair columns removed from flights; all 11 review items of the owner's CABIN1L set fixed (see history (84)); tests test_wanic_stair_columns.py, test_wanic_review_27dec.py.
 - 27 Dec (85): «ทุกวัสดุ ต้องมีใน Boq» — every model kind mapped to its BOQ words (core/wanic_boq_review.MODEL_BOQ_WORDS), review row «วัสดุในโมเดลครบใน BOQ»; new lines for soffit fixings, AC plate, sarking, shower screen, wet zone, plant pots; test test_wanic_boq_every_material.py.
+
+## 27 Dec — new sets and roof change
+Sets gwood/mwood/swood 1–4 beds, U pool villas 2–8 beds (pool in the courtyard), roof change frees a locked set. See history (86).

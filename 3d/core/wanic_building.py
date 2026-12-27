@@ -688,6 +688,26 @@ def file_stem(data, project: str = "") -> str:
     return _re.sub(r"\s+", " ", name).strip()[:120] or "อาคาร"
 
 
+def roof_change_settings(old_roof, s) -> dict:
+    """What follows a change of roof type (owner 27 Dec «ทุกทรงหลังคา … ให้สามารถเปลียนได้»): from a low minimal /
+    lean-to roof to a pitched one the pitch rises to that roof's floor (else the new roof stays almost flat), a
+    jump in the other direction leaves it to the minimal roof's own rules; the front gable of one set is dropped
+    off any other roof. {} when the roof did not change."""
+    new = (s or {}).get("roof")
+    if not old_roof or new == old_roof:
+        return {}
+    out = {}
+    low = str(old_roof).startswith("mini") or old_roof in ("shed", "flat")
+    floor_ = ROOF_PITCH_FLOOR.get(str(new))
+    if low and floor_ and float(s.get("pitch") or 0.0) < floor_:
+        out["pitch"] = max(floor_, 30.0) if new != "nordic" else floor_
+    if new == "thai" and float(s.get("pitch") or 0.0) < THAI_PITCH:
+        out["pitch"] = THAI_PITCH
+    if new == "nordic" and float(s.get("pitch") or 0.0) < NORDIC_PITCH:
+        out["pitch"] = NORDIC_PITCH
+    return out
+
+
 def settings_of(data) -> dict:
     s = dict(DEFAULT_SETTINGS)
     s.update((data or {}).get("settings") or {})
@@ -5356,7 +5376,7 @@ def _split_plates(plates, cut):
 def band_paint(s) -> dict:
     """The wood-look band under the minimal roof: oak, or the colour of the ready-made set (D23 ฟ้า)."""
     from core import wanic_minimal as MN
-    if (s or {}).get("house_set") in MN.KITS or (s or {}).get("facade_kit") in ("GW", "MW"):
+    if (s or {}).get("house_set") in MN.KITS or (s or {}).get("facade_kit") in ("GW", "MW", "SW"):
         nm, col = MN.kit_of(s)["band"]
         return {"color": col, "mat": f"ไม้ฝาสำเร็จรูป{nm}"}
     return {"color": MINI_OAK, "mat": "ไม้ฝาสำเร็จรูปลายไม้"}

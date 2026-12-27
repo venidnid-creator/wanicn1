@@ -100,6 +100,18 @@ def layout(data) -> dict | None:
     left = (x0 + W / 2) < mid                       # the pit on the open side
     pit_x = (x0 + W + COPING + 0.60) if left else (x0 - COPING - 0.60 - PIT[0])
     deck = (min(hx0, x0 - COPING - DECK), hy1, max(hx1, x0 + W + COPING + DECK), y0 + D + COPING + DECK)
+    pit_y = y0 + 0.3
+    ct = (((data or {}).get("settings") or {}).get("pool") or {}).get("court")
+    if ct and len(ct) == 4:
+        # พูลวิลล่าตัวยู (27 Dec): the pool in the courtyard between the wings, on a deck filling it,
+        # the equipment pit under the deck at its front corner
+        cx0, cy0, cx1, cy1 = (float(v) for v in ct)
+        x0 = (cx0 + cx1) / 2 - W / 2
+        y0 = (cy0 + cy1) / 2 - D / 2 + 0.3
+        deck = (cx0, cy0, cx1, cy1)
+        left = True
+        pit_x = cx1 - 0.30 - PIT[0]
+        pit_y = cy0 + 0.3
     # the deck and the coping a step under the house's floor (the sliding door steps out onto it)
     from core import wanic_building as B
     z_top = max(TOP, B.floor_lift(B.settings_of(data)) - DECK_STEP)
@@ -107,7 +119,7 @@ def layout(data) -> dict | None:
     z_bot = z_water - depth
     inlets = max(2, int(math.ceil(2 * (W + D) / 3.0)))
     return {"x0": x0, "y0": y0, "W": W, "D": D, "depth": depth, "z_top": z_top, "z_water": z_water,
-            "z_bot": z_bot, "deck": deck, "house": (hx0, hx1, hy1), "pit": (pit_x, y0 + 0.3), "left": left,
+            "z_bot": z_bot, "deck": deck, "house": (hx0, hx1, hy1), "pit": (pit_x, pit_y), "left": left,
             "inlets": inlets, "lights": 1 if W <= 6.0 else 2, "skimmers": 1 if W * D <= 20.0 else 2,
             "volume": W * D * depth}
 

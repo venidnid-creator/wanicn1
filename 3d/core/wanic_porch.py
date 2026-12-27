@@ -68,7 +68,7 @@ def _open_parts(rm, rooms):
 
 
 #: the new sets of 27 Dec, as their pictures: a low porch open with wood-look steps, no railings
-OPEN_KITS = ("GW", "MW")
+OPEN_KITS = ("GW", "MW", "SW")
 
 
 def open_set(s) -> bool:

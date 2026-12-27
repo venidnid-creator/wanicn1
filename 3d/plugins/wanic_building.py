@@ -1159,6 +1159,8 @@ class HousePicker(QDialog):
             self.fam.addItem(f"{tn} มีสระว่ายน้ำ (หลายทรงหลังคา)", k_)
         for k_, (tn, _u) in HC.WOOD_FAMILIES.items():
             self.fam.addItem(f"{tn} (ขาว-ไม้ สีโดดเด่น)", k_)
+        for k_, (tn, _u) in HC.UPOOL_FAMILIES.items():
+            self.fam.addItem(f"{tn} ({len(HC.UPOOL_BEDS)} แบบ)", k_)
         for k_, v_ in HC.SET_FAMILIES.items():
             self.fam.addItem(f"{v_[0]} ({v_[2]} แบบ)", k_)
         self.fam.addItem("แบบเริ่มต้น H1–H4", "")
@@ -5994,10 +5996,14 @@ class BuildingPanel(QWidget):
             self.hg_kind.addItem(tn_, k_)
         for k_, (tn_, _u) in HC_.WOOD_FAMILIES.items():
             self.hg_kind.addItem(tn_, k_)
+        for k_, (tn_, _u) in HC_.UPOOL_FAMILIES.items():
+            self.hg_kind.addItem(tn_, k_)
         for k_, v_ in HC_.SET_FAMILIES.items():
             self.hg_kind.addItem(v_[0], k_)
         self.hg_kind.setToolTip("บ้านเดี่ยว 1,600 หลัง บ้านแถว 2 / 3 / 4 คูหา อย่างละ 100 แบบ หรือพูลวิลล่า 2–6 ห้องนอน "
                                 "อย่างละ 100 หลัง มีสระว่ายน้ำพร้อมอุปกรณ์ (หลายทรงหลังคา) มินิมอลขาว-ไม้ 1–5 ห้องนอน อย่างละ 50 หลัง มินิมอลเทา-ขาว 1–3 ห้องนอน อย่างละ 15 หลัง เพิงหมาแหงนเทาเข้ม 1–3 ห้องนอน ตัวแอลและตัวไอ อย่างละ 15 หลัง บ้านจั่วขาวหน้าต่างโค้ง 1–3 ห้องนอน อย่างละ 10 หลัง "
+                                "บ้านจั่วซ้อนขาว-ไม้ระแนง มินิมอลต่างระดับขาว-ไม้ฝา และหมาแหงนตลอดแนวขาว-ไม้ฝา 1–4 ห้องนอน อย่างละ 15 หลัง "
+                                "พูลวิลล่าตัวยู สระกลางบ้าน 2–8 ห้องนอน อย่างละ 1 หลัง "
                                 "— ทุกแบบไม่เกิน 2 ชั้น ช่วงคานไม่ถึง 5 ม. ไม่เป็นงานวิศวกรรมควบคุม")
         self.hg_floors = QComboBox()
         for t_, v_ in (("ทุกแบบ", 0), ("ชั้นเดียว", 1), ("2 ชั้น", 2)):
@@ -8486,6 +8492,7 @@ class BuildingPanel(QWidget):
             return
         d = self.data()
         s = d["settings"]
+        old_roof = s.get("roof")                      # the roof before this change (a changed roof frees a set)
         for k, sp in self.fields.items():
             s[k] = sp.value()
         s["walls"] = self.walls.isChecked()
@@ -8510,6 +8517,13 @@ class BuildingPanel(QWidget):
         s["wall_t"] = round(B.wall_spec(s, True)["T"], 4)
         from core import wanic_minimal as MN_
         lk_ = MN_.locked(s)                           # a locked ready-made set keeps its look
+        if lk_ and s.get("roof") != old_roof and s.get("roof") != lk_.get("roof"):
+            # every roof can be changed once built (owner 27 Dec «ทุกทรงหลังคา … เมื่อผู้ใช้ต้องการเปลียนหลังคา ให้สามารถ
+            # เปลียนได้ เมื่อกดปุ่มอับเดส»): a new roof chosen frees the set's lock instead of being put back
+            s["set_lock"] = False
+            lk_ = {}
+            self.status.setText("เปลี่ยนทรงหลังคาแล้ว — ปลดล็อกรูปแบบชุดให้อัตโนมัติ กด «สร้าง/อัปเดตโมเดล»")
+        s.update(B.roof_change_settings(old_roof, s))
         if any(s.get(k_) != v_ for k_, v_ in lk_.items()):
             s.update(lk_)
             self.status.setText(f"ชุด {s.get('house_set')} ล็อครูปแบบอยู่ — เอาเครื่องหมาย «🔒 ล็อครูปแบบชุด» "
