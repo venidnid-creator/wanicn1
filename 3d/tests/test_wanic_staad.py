@@ -36,8 +36,9 @@ def test_std_file_is_complete(tmp_path):
     # all the owner's combinations, by number
     for num, _t, _p in S.COMBOS:
         assert f"LOAD {num} " in t
-    assert t.count("REPEAT LOAD") == 47
-    assert "LOAD 110 1.0DL+0.75LL+0.75S(+X)+0.225S(+Z)\nREPEAT LOAD\n1 1 2 0.75 3 0.75 5 0.225 " in t
+    assert t.count("REPEAT LOAD") == 43
+    assert "LOAD 110 " not in t                     # 0.75E without the 0.7 (review 27 Dec)
+    assert "LOAD 118 1.0DL+0.75LL+0.525S(+X)+0.1575S(+Z)\nREPEAT LOAD\n1 1 2 0.75 3 0.525 5 0.1575 " in t
     # loads: dead on the beams, wind and seismic at the floor joints
     dl = t.split("TITLE DL")[1].split("LOAD 2 ")[0]
     assert "SELFWEIGHT Y -1" in dl and "UNI GY -" in dl

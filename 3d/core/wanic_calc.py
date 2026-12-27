@@ -1898,8 +1898,14 @@ COVER_RULES = (
     ("คอนกรีต", 35.0, 1.00, 0.32, "กระเบื้องคอนกรีต: ระแนง @ 0.30 ม. · จันทัน ≤ 1.00 ม. (ระแนงสำเร็จรูป ≤ 0.80 ม.)"),
     ("ลอนคู่", 15.0, None, 1.00, "กระเบื้องลอนคู่ ยาว 1.20 ม. ทับซ้อน 0.20 ม. → แป ≤ 1.00 ม."),
     ("สังกะสี", 15.0, None, 1.50, "สังกะสี: แป ≤ 1.50 ม."),
-    ("เมทัลชีท", 5.0, None, 1.50, "เหล็กรีดลอน (เมทัลชีท): แป ≤ 1.50 ม."),
+    ("เหล็กรีดลอน", 5.0, None, 1.50, "เหล็กรีดลอน (เมทัลชีท): แป ≤ 1.50 ม."),
 )
+#: the least slope a covering is laid at at all (review 27 Dec: a concrete tile on a 10° lean-to) — below it the
+#: covering fails; between it and COVER_RULES' slope it is a recommendation only (concrete tiles: the makers'
+#: least slope 17° with an underlay; the corrugated sheets and the metal sheet: their own slope above)
+COVER_MIN_PITCH = {"คอนกรีต": 17.0}
+#: the covering a lean-to too flat for its tiles is changed to («แก้ให้ผ่าน»)
+FLAT_COVER = "R7"
 
 
 def covering_rules(s):
@@ -1909,22 +1915,32 @@ def covering_rules(s):
     name = (CAT.ROOF_TILES.get(s.get("tile", ""), {}) or {}).get("name", "")
     pitch = float(s.get("pitch") or 0.0)
     warn, note = [], "แปเหล็กตัวซี: วางหันด้านเปิดขึ้นทางสันหลังคา ให้แนวแรงผ่านใกล้ shear center — แปบิดตัวน้อย"
+    # review 27 Dec: a covering laid outside its maker's slope / spacing leaks or breaks — it fails (it was
+    # shown ⚠ yet «ผ่าน 0.00»); the ratio is the worst of slope needed / slope used and spacing used / allowed
+    ratio = 0.0
     for key, pmin, rmax, pmax, txt in COVER_RULES:
         if key in name:
             note = txt + " · " + note
-            if pitch < pmin - 1e-6:
-                warn.append(f"⚠ มุมเอียง {pitch:g}° < {pmin:g}° ที่แนะนำ")
+            hard = COVER_MIN_PITCH.get(key, pmin)
+            if pitch < hard - 1e-6:
+                warn.append(f"✗ มุมเอียง {pitch:g}° < {hard:g}° ต่ำสุดที่ผู้ผลิตให้มุงได้ — น้ำฝนย้อนเข้า: เพิ่มมุมเอียง "
+                            f"หรือเปลี่ยนวัสดุมุง (เช่น เมทัลชีท ≥ 5°)")
+                ratio = max(ratio, hard / max(pitch, 0.1))
+            elif pitch < pmin - 1e-6:
+                warn.append(f"⚠ มุมเอียง {pitch:g}° < {pmin:g}° ที่แนะนำ (มุงได้ ควรปูแผ่นกันรั่วใต้กระเบื้อง)")
             if rmax and float(s.get("rafter_sp") or 0) > rmax + 1e-6:
                 warn.append(f"⚠ จันทัน @{float(s['rafter_sp']):.2f} > {rmax:.2f} ม.")
+                ratio = max(ratio, float(s["rafter_sp"]) / rmax)
             if pmax and float(s.get("purlin_sp") or 0) > pmax + 1e-6:
                 warn.append(f"⚠ แป/ระแนง @{float(s['purlin_sp']):.2f} > {pmax:.2f} ม.")
+                ratio = max(ratio, float(s["purlin_sp"]) / pmax)
             break
     if s.get("purlin_face") == "eave":
         warn.append("⚠ แปหันปากลงทางชายคา — แนะนำหันขึ้นทางสันหลังคา")
     return Member("roof", f"วัสดุมุง {name or '-'} — มุมเอียงและระยะ",
                   f"มุมเอียง {pitch:g}° · จันทัน @{float(s.get('rafter_sp') or 0):.2f} ม. · "
                   f"แป/ระแนง @{float(s.get('purlin_sp') or 0):.2f} ม.",
-                  " · ".join(warn) if warn else "ตามที่แนะนำ", 0.0, note)
+                  " · ".join(warn) if warn else "ตามที่ผู้ผลิตกำหนด", ratio, note)
 
 
 #: จุดยึดหลังคา (10 Dec review: the uplift was only stated): the rafter welded to the wall plate (fillet
@@ -2651,9 +2667,14 @@ def shed_notch(rooms, rects, swap, ov=0.0) -> float:
         sup = [along(r) for r in rooms if cross(r)[0] - 1e-6 <= c <= cross(r)[1] + 1e-6]
         if not ext or not sup:
             continue
-        worst = max(worst, min(a for a, _b in sup) - min(a for a, _b in ext),
-                    max(b for _a, b in ext) - max(b for _a, b in sup))
+        for gap in (min(a for a, _b in sup) - min(a for a, _b in ext), max(b for _a, b in ext) - max(b for _a, b in sup)):
+            if gap <= NOTCH_MAX + 1e-6:      # a deeper one (a warehouse's 10 m past a 2 m wing) is not a rafter's
+                worst = max(worst, gap)      # cantilever: the wall plate is carried to the eave line instead
     return max(worst, 0.0)
+
+
+#: the deepest L notch a lean-to rafter cantilevers across to the next part's barge (owner 27 Dec, CABIN1L: 1.5 m)
+NOTCH_MAX = 2.0
 
 
 def shed_share(s, b_, run, pitch) -> float:
@@ -4063,7 +4084,9 @@ def _analyse(data) -> dict:
                 + (" + คานยื่น" if any(sp_.cant for sp_ in spans) else "")
                 + (" + น้ำหนักเพิ่ม" if any(sp_.P or sp_.U for sp_ in spans) else ""))
         out.append(Member("beam", name,
-                          f"Mu+ {res.Mmax:,.0f} · Mu− {max(0.0, -res.Mmin):,.0f} กก.-ม. · Vu {res.Vmax:,.0f} กก.",
+                          (f"Mu+ {res.Mmax:,.0f} · Mu− {max(0.0, -res.Mmin):,.0f} กก.-ม. · Vu {res.Vmax:,.0f} กก."
+                           if b_["method"] == "SDM" else      # WSD: service loads, no «u» (review 27 Dec)
+                           f"M+ {res.Mmax:,.0f} · M− {max(0.0, -res.Mmin):,.0f} กก.-ม. · V {res.Vmax:,.0f} กก."),
                           f"{res.caps['lab_M']} ล่าง {cap['bot']:,.0f} · บน {cap['top']:,.0f} · {res.caps['lab_V']} {cap['V']:,.0f}",
                           r, f"w = {', '.join(f'{sp.w:,.0f}' for sp in spans)} กก./ม."
                           + (f" · ปลายริมติดเสา Mu− ≥ wL²/16 = {max(mext_l, mext_r):,.0f}" if max(mext_l, mext_r) else "")

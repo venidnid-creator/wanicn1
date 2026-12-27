@@ -32,10 +32,8 @@ COMBOS = (
     (107, "1.0DL + 0.75LL + 0.75WL(-X)", ((1, 1.0), (2, 0.75), (8, 0.75))),
     (108, "1.0DL + 0.75LL + 0.75WL(+Z)", ((1, 1.0), (2, 0.75), (9, 0.75))),
     (109, "1.0DL + 0.75LL + 0.75WL(-Z)", ((1, 1.0), (2, 0.75), (10, 0.75))),
-    (110, "1.0DL+0.75LL+0.75S(+X)+0.225S(+Z)", ((1, 1.0), (2, 0.75), (3, 0.75), (5, 0.225))),
-    (111, "1.0DL+0.75LL+0.75S(-X)+0.225S(-Z)", ((1, 1.0), (2, 0.75), (4, 0.75), (6, 0.225))),
-    (112, "1.0DL+0.75LL+0.75S(+Z)+0.225S(+X)", ((1, 1.0), (2, 0.75), (5, 0.75), (3, 0.225))),
-    (113, "1.0DL+0.75LL+0.75S(-Z)+0.225S(-X)", ((1, 1.0), (2, 0.75), (6, 0.75), (4, 0.225))),
+    # 110–113 (D + 0.75L + 0.75E) removed (review 27 Dec): the allowable-stress seismic case is D + 0.75L + 0.75(0.7E)
+    # = 0.525E (ASCE 7 2.4, as 118–121) — 0.75E without the 0.7 overstated E and mixed two ways of reckoning it
     (114, "1.0DL+0.7S(+X)+0.21S(+Z)", ((1, 1.0), (3, 0.7), (5, 0.21))),
     (115, "1.0DL+0.7S(-X)+0.21S(-Z)", ((1, 1.0), (4, 0.7), (6, 0.21))),
     (116, "1.0DL+0.7S(+Z)+0.21S(+X)", ((1, 1.0), (5, 0.7), (3, 0.21))),
@@ -221,7 +219,11 @@ def write(data, path: str = None, title: str = "WANIC BUILDING") -> str:
     fy = float(b_.get("fy_db", 4000) or 4000)
     Ec = 15100.0 * math.sqrt(fc) * 1e4                    # kg/m²
     L = ["STAAD SPACE", f"START JOB INFORMATION", f"JOB NAME {title}", "ENGINEER DATE", "END JOB INFORMATION",
-         "INPUT WIDTH 79", "UNIT METER KG", "JOINT COORDINATES"]
+         "INPUT WIDTH 79",
+         "* โครงหลังคาเหล็ก (จันทัน แป อกไก่) คำนวณแยกในรายการคำนวณ (ASD) — แรงจากหลังคาลงคานหลังคา/เสา",
+         "* อยู่ในกรณีน้ำหนัก 1 DL และ 2 LL เป็นน้ำหนักแผ่/น้ำหนักจุดบนคาน (ไม่ได้ใส่ชิ้นเหล็กหลังคาในแบบจำลองนี้)",
+         "* ชุดแผ่นดินไหวแบบหน่วยแรงใช้งาน: D + 0.7E, D + 0.75L + 0.525E, 0.6D + 0.7E (ASCE 7 ข้อ 2.4)",
+         "UNIT METER KG", "JOINT COORDINATES"]
     for i, (x, y, z) in enumerate(mdl["joints"], start=1):
         L.append(f"{i} {x:.3f} {z:.3f} {y:.3f};")      # STAAD Y up: plan y → Z
     L.append("MEMBER INCIDENCES")

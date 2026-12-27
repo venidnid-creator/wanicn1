@@ -14,6 +14,9 @@ from core import wanic_drawings as D
 ROW = 7.2
 CONDUIT = {2.5: 15, 4: 15, 6: 20, 10: 25, 16: 25, 25: 32, 35: 32}
 MAINS = ((32, 6, 6), (50, 10, 10), (63, 16, 10), (80, 25, 16), (100, 35, 16))   # (A, L/N mm², earth mm²)
+#: the least main conductor (THW copper, mm²) and its earth for a meter (กฟน./กฟภ. ขนาดสายเมนขั้นต่ำตามขนาดมิเตอร์ —
+#: the 15(45) A meter carries up to 45 A: 16 mm²; 30(100) A: 35 mm²) — check with the local utility
+METER_MAIN = {"15(45)A": (16, 10), "30(100)A": (35, 16)}
 
 
 def circuits(E) -> dict:
@@ -53,6 +56,11 @@ def circuits(E) -> dict:
     amp = va / 220 * 0.8
     main, mw, ew = next((m for m in MAINS if m[0] >= amp * 1.25), MAINS[-1])
     meter = "15(45)A" if main <= 50 else "30(100)A"
+    # the main cable is never thinner than the meter asks (review 27 Dec: 2×10 mm² on a 15(45) A meter) — the
+    # utilities' least main conductor for the meter's maximum current, its earth with it
+    need, need_e = METER_MAIN[meter]
+    if mw < need:
+        mw, ew = need, max(ew, need_e)
     return {"circuits": out, "va": va, "amp": amp, "main": f"{main}AT,2P", "main_a": main,
             "main_wire": mw, "earth": ew, "meter": meter}
 
@@ -254,7 +262,7 @@ def ee_panel_std(sh, E):
         sh.line((xx, y1 - 17.6), (xx, ytop - 8), "elec", 0.45)
     sh.circle(((xl + xn) / 2, y1 - 34), 3.6, "elec", 0.25)          # the cable's sleeve mark
     sh.line(((xl + xn) / 2 + 3.6, y1 - 34), (bx0 + 70, y1 - 34), "text", 0.18)
-    sh.text((bx0 + 40, y1 - 33), f"2-{P['main_wire']} IEC 01-Ø25 mm. uPVC (นอกอาคารเดินในท่อโลหะ)", 2.6)
+    sh.text((bx0 + 40, y1 - 33), f"2-{P['main_wire']} IEC 01-Ø{25 if P['main_wire'] <= 16 else 32} mm. uPVC (นอกอาคารเดินในท่อโลหะ)", 2.6)
     # the neutral and earth bars, the main breaker
     gx, nx = bx0 + 8, bx0 + 16
     sh.rect(gx - 1.6, ybot + 8, gx + 1.6, ybot + 22, "elec", 0.35)
@@ -676,7 +684,11 @@ def ee_power_plan(sh, E, k):
             aq = v(mx, my)
             _sym("ac")(sh, *aq)
             ty = aq[1] + (4.2 if dy > 0 and abs(dy) >= abs(dx) else -4.6)
-            D.masked_text(sh, (aq[0], ty), f"{acc['no']}/LP  {acc['load']}", 2.1, "center", True)
+            if abs(dx) > abs(dy):                     # on a side wall: the label runs into the room, never over the
+                D.masked_text(sh, (aq[0] + (-2.0 if dx < 0 else 2.0), ty), f"{acc['no']}/LP  {acc['load']}", 2.1,
+                              "right" if dx < 0 else "left", True)           # wall (review 27 Dec: over «3/LP»)
+            else:
+                D.masked_text(sh, (aq[0], ty), f"{acc['no']}/LP  {acc['load']}", 2.1, "center", True)
         _room_label(sh, v, E, k, rm, _free_spot(rm, taken, boxes))
     if k == 0:
         _sym("lp")(sh, *v(*_lp_spot(E)))

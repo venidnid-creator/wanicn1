@@ -1978,9 +1978,14 @@ def a_floor(sh, E, k, codes, fcodes, sheets=None):
     draw_grid(sh, v, E, ext=ext, at=(1.8, 2.45), both=True)
     STD.opening_dims(sh, v, E, k, off=1.15)
     draw_walls(sh, v, E, k, t, codes)
+    wet = [id(rm_) for kk_, rm_ in bathrooms(E) if kk_ == k]
     for sl in (s_ for s_ in E["slabs"] if s_["floor"] == k):
         rm = sl["room"]
-        STD.room_tag(sh, v(*STD.tag_spot(E, k, rm)), E, rm, sl, fcodes)
+        tx_, ty_ = STD.tag_spot(E, k, rm)
+        if id(rm) in wet:                    # the interior-elevation marker sits by the right wall (review 27 Dec:
+            tx_ = max(float(rm["x"]) + min(0.8, float(rm["w"]) * 0.3),        # «ห้องน้ำ» under its «D»)
+                      tx_ - min(0.45, float(rm["w"]) * 0.15))
+        STD.room_tag(sh, v(tx_, ty_), E, rm, sl, fcodes)
     draw_free(sh, v, E, k * E["H"], (k + 1) * E["H"], ("walls", "columns"))
     draw_stairs(sh, v, E, k)
     draw_fixtures(sh, v, E, k, labels=False)          # their codes are on the bathroom sheets
@@ -1993,8 +1998,10 @@ def a_floor(sh, E, k, codes, fcodes, sheets=None):
         if kk != k:
             continue
         ref = refs[min(i // 2, len(refs) - 1)] if refs else ""
-        off = min(0.75, rm["w"] * 0.2)
-        elev_marker(sh, v(rm["x"] + rm["w"] - off, rm["y"] + rm["d"] / 2), ref)
+        # closer to the wall and a little smaller, off the room's name at its centre (review 27 Dec: «ห้องน้ำ»
+        # under the A B C D marker)
+        off = min(0.60, rm["w"] * 0.2)
+        elev_marker(sh, v(rm["x"] + rm["w"] - off, rm["y"] + rm["d"] / 2), ref, 2.6)
         gx_ = grids(E)[0]                                  # the tag outside, on a leader (as the stair's)
         cy_ = rm["y"] + rm["d"] * 0.8
         a_ = v(rm["x"] + rm["w"] * 0.6, cy_)
@@ -4101,7 +4108,8 @@ def sn_plan(sh, E, k):
         st_, gt_ = dz["septic"], dz["grease"]
         _box(sh, v, tank, 1.2, 0.8, f"ST {st_['litres']:,} ล." + (f" ×{st_['count']}" if st_["count"] > 1 else "")
              + f" ({dz['users']} คน)")
-        _box(sh, v, gt, 0.5, 0.5, f"GT {gt_['litres']} ล.")
+        if dz.get("kitchens"):                        # no kitchen: no grease trap (review 27 Dec)
+            _box(sh, v, gt, 0.5, 0.5, f"GT {gt_['litres']} ล.")
         _box(sh, v, meter, 0.3, 0.3, "M")
         sp = (tank[0] - 2.4, yc - 1.6)                    # the screen pit before the public drain
         _box(sh, v, sp, 0.5, 0.5, "SP")
@@ -4980,7 +4988,8 @@ def ee_single_line(sh, E):
     sh.line((bx, top - 5), (bx, top - 18), "elec", 0.5)
     sh.rect(bx - 4, top - 26, bx + 4, top - 18, "elec", 0.35)
     sh.text((bx + 8, top - 23), f"เมนเบรกเกอร์ {main} + RCBO 30 mA (ตู้คอนซูมเมอร์ยูนิต)", 2.3)
-    sh.text((bx + 8, top - 28), "สายเมน THW 2×16 ตร.มม. + G 10 ในท่อ IMC Ø 1\"  · หลักดิน 5/8\"×2.40 ม.", 2.1)
+    mw_, ew_, pipe_ = {"15(45) A": (16, 10, '1"'), "30(100) A": (35, 16, '1¼"')}.get(meter, (50, 16, '1½"'))
+    sh.text((bx + 8, top - 28), f"สายเมน THW 2×{mw_} ตร.มม. + G {ew_} ในท่อ IMC Ø {pipe_}  · หลักดิน 5/8\"×2.40 ม.", 2.1)
     bus = top - 34
     sh.line((bx, top - 26), (bx, bus), "elec", 0.5)
     xe = bx + 30 + 46 * max(len(circ) - 1, 1)
@@ -5077,6 +5086,9 @@ def sn_traps(sh, E):
     sh.text((ox - 14, oy + gh * k * 0.75 + 1.2), "จากซิงก์ครัว Ø2\"", 1.8)
     caption(sh, (ox + gl * k / 2 + 30, oy - 16),
             f"แบบขยายบ่อดักไขมัน GT {dz['grease']['litres']} ลิตร (รูปตัด)", "1:10")
+    if not dz.get("kitchens"):                      # review 27 Dec: no kitchen — the standard detail for reference
+        sh.text((ox + gl * k / 2 + 30, oy - 30), "อาคารนี้ไม่มีครัว ไม่ต้องติดตั้ง (แบบมาตรฐานไว้อ้างอิง)", 2.0,
+                "center")
     # the grease-trap table
     sh.text((x0 + 4, y1 - 8), "ตารางเลือกขนาดบ่อดักไขมันสำหรับบ้านพักอาศัย (ค่าแนะนำ)", 2.4, "left", "text", True)
     rows = [(f"{l_}", f"≤ {n}", sz, "ใช้" if dz["grease"]["litres"] == l_ else "") for l_, n, sz in SAN.GT_SIZES]
@@ -5335,7 +5347,8 @@ SAFETY_NOTES = [
     "5. ความสูงของโครงป้องกันสูงกว่าระดับที่ทำการก่อสร้างไม่น้อยกว่า 2.00 ม. "
     "และเพิ่มความสูงตามการก่อสร้างจนแล้วเสร็จ",
     "6. ผู้ปฏิบัติงานบนที่สูงเกิน 2.00 ม. ต้องสวมเข็มขัดนิรภัย/สายช่วยชีวิต หมวกนิรภัย "
-    "และรองเท้านิรภัยตลอดเวลา",
+    "และรองเท้านิรภัยตลอดเวลา ตามกฎกระทรวงกำหนดมาตรฐานในการบริหาร จัดการ และดำเนินการด้านความปลอดภัย "
+    "อาชีวอนามัย และสภาพแวดล้อมในการทำงานเกี่ยวกับงานก่อสร้าง พ.ศ. 2564",
     "7. ติดตั้งเครื่องดับเพลิงแบบมือถือ ขนาดบรรจุไม่น้อยกว่า 4 กก. ทุกชั้น 1 เครื่องต่อพื้นที่ไม่เกิน "
     "1,000 ตร.ม. ห่างกันไม่เกิน 45.00 ม. ส่วนบนสุดของเครื่องสูงจากพื้นไม่เกิน 1.50 ม. "
     "ในที่มองเห็นและหยิบใช้ได้สะดวก (กฎกระทรวง พ.ศ. 2563 ข้อ 5 (3))",

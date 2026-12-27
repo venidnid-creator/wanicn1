@@ -1141,6 +1141,11 @@ def roof_fixes(data, res) -> list:
     s = dict(data.get("settings") or {})
     done = set()
     for m in res["members"]:
+        if not m.ok and m.name.startswith("วัสดุมุง"):
+            out += _cover_fix(data)
+            s.update({k_: data["settings"][k_] for k_ in ("tile", "rafter_sp", "purlin_sp")
+                      if k_ in data["settings"]})
+            continue
         if m.ok or m.group != "roof" or " — " in m.name:
             continue
         fx = AD.member_fix(res, data, m)
@@ -1154,6 +1159,34 @@ def roof_fixes(data, res) -> list:
                    + (" วางคู่" if dbl else (" วางเดี่ยว" if dbl is False else "")))
     if out:
         data["settings"] = s
+    return out
+
+
+def _cover_fix(data) -> list:
+    """The covering's own rules (review 27 Dec): the rafter and batten spacing brought within the maker's, and a
+    roof too flat for its tiles covered with metal sheet instead. Writes the settings; one line per change."""
+    from core import wanic_building as B
+    from core import wanic_catalog as CAT
+    out = []
+    s = data.setdefault("settings", {})
+    eff = B.settings_of(data)                       # the pitch and spacings as the roof is built (a lean-to's own)
+    name = (CAT.ROOF_TILES.get(eff.get("tile", ""), {}) or {}).get("name", "")
+    pitch = float(eff.get("pitch") or 0.0)
+    for key, pmin, rmax, pmax, _t in C.COVER_RULES:
+        if key not in name:
+            continue
+        if pitch < C.COVER_MIN_PITCH.get(key, pmin) - 1e-6:
+            new = CAT.ROOF_TILES[C.FLAT_COVER]["name"]
+            out.append(f"วัสดุมุง: {name} → {new} (มุมเอียง {pitch:g}° ต่ำเกินกว่าจะมุงกระเบื้อง)")
+            s["tile"] = C.FLAT_COVER
+            return out + _cover_fix(data)
+        if rmax and float(eff.get("rafter_sp") or 0) > rmax + 1e-6:
+            out.append(f"ระยะจันทัน: @{float(eff['rafter_sp']):.2f} → @{rmax:.2f} ม. (ตามวัสดุมุง)")
+            s["rafter_sp"] = rmax
+        if pmax and float(eff.get("purlin_sp") or 0) > pmax + 1e-6:
+            out.append(f"ระยะแป/ระแนง: @{float(eff['purlin_sp']):.2f} → @{pmax:.2f} ม. (ตามวัสดุมุง)")
+            s["purlin_sp"] = pmax
+        break
     return out
 
 
@@ -1212,11 +1245,17 @@ def roof_economy(data, res) -> list:
     return out
 
 
+#: the share of its strength a car port's footing / column is sized to (review 27 Dec: a light frame on its own
+#: footings, wind-governed — 0.99 of the uplift and 0.89 of the column left no margin for the site)
+CARPORT_USE = 0.90
+
+
 def design_carport_footing(data, res) -> str:
     """The car port's footing grown in 5 cm steps (side to 2.00 m, then the depth to 1.50 m and the
     thickness to 0.40 m) until the soil pressure and the uplift both pass; "" when they already do."""
     from core import wanic_carport as CP
-    bad = [m for m in failing(res) if m.group == "carport" and m.name.startswith("ฐานรากโรงจอดรถ")]
+    bad = [m for m in res["members"] if m.group == "carport" and m.name.startswith("ฐานรากโรงจอดรถ")
+           and m.ratio > CARPORT_USE]
     if not bad:
         return ""
     b_ = res["basis"]
@@ -1228,9 +1267,9 @@ def design_carport_footing(data, res) -> str:
         return max((m.ratio for m in CP.checks(data, b_) if m.name.startswith("ฐานรากโรงจอดรถ")), default=0.0)
     for _ in range(80):
         s["carport_foot"] = [round(a, 2), round(t, 2), round(d, 2)]
-        if worst() <= 0.98:
+        if worst() <= CARPORT_USE:
             break
-        lift = any(m.name.endswith("แรงยกจากลม") and m.ratio > 0.98 for m in CP.checks(data, b_))
+        lift = any(m.name.endswith("แรงยกจากลม") and m.ratio > CARPORT_USE for m in CP.checks(data, b_))
         if lift and d < CP.FOOT_MAX[2] - 1e-9:
             d = round(d + 0.05, 2)                    # deeper: more soil holds it down
         elif a < CP.FOOT_MAX[0] - 1e-9:
@@ -1250,12 +1289,13 @@ def design_carport_column(data, res) -> str:
     """The car port's box column up the มอก. 107 sizes (CP.COL_SIZES) until it passes (owner 22 Dec «เสริมเหล็ก …
     หรือ ขยายหน้าตัด … ได้หรือไม่ ถ้าได้ ให้ทำได้เลย» — it said «ต้องแก้เอง» at 114 %); "" when it already does."""
     from core import wanic_carport as CP
-    if not any(m.group == "carport" and m.name.startswith("เสาโรงจอดรถ") for m in failing(res)):
+    if not any(m.group == "carport" and m.name.startswith("เสาโรงจอดรถ") and m.ratio > CARPORT_USE
+               for m in res["members"]):
         return ""
     b_ = res["basis"]
     old = CP.col(data)
     s = data.setdefault("settings", {})
-    lim = 0.98 * float(b_.get("max_use", 1.0) or 1.0)
+    lim = CARPORT_USE * float(b_.get("max_use", 1.0) or 1.0)
 
     def worst():
         return max((m.ratio for m in CP.checks(data, b_) if m.name.startswith("เสาโรงจอดรถ")), default=0.0)

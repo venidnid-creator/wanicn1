@@ -237,3 +237,5 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 26 Dec: «ตัด 3 ออก» — the items waiting on the owner's files or decisions (ปร.4-6 PDF, TikTok uploads, metal-sheet wall price source, publishing 2026.12.25.1, ว809 rows) are dropped from the open list; do not ask about them again unless he brings them up.
 - 26 Dec: test build 2026.12.26.1 findings (BOQ/export/rebar/formwork place/PDF save) fixed in the next version; every data folder the code reads must be in ingetrazo.spec (test enforces it). Saves default to Documents\WANICNSURVEY, never the install folder.
 - 27 Dec: หลังคาเพิงผังตัว L — «ยื่นออกมารับ เฉพาะจุดที่วงกลม เพื่อให้สมดุลกัน ไม่ใช่ยื่นออกมาจนสุดมุม»: มุมบากเว้นว่าง จันทันตัวบ้านยื่นยาวรับปั้นลมมุมบาก ห้ามคลุมหลังคาเต็มสี่เหลี่ยม. อุปกรณ์ไฟฟ้า/ตู้ไฟ «เก็บเข้ามุม หรือ เสาให้เรียบร้อย» — ห้ามลอยกลางช่องเปิด.
+
+- 27 Dec «เสาวางกลางบันไดไม่ถูกต้อง ขยับบันได หรือย้ายเสา หากไม่ได้ ให้เอาเสาออก» → stair slides first; an inner column still in a flight is removed (beam carries). «แก้ไขทุกข้อ» → all 11 review findings fixed; a covering below its maker's slope fails and is changed to metal sheet by «แก้ให้ผ่าน».

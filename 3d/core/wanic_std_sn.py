@@ -1015,6 +1015,8 @@ def sn_plan_std(sh, E, k):
                   ("ถังดักไขมัน", [f"ถังดักไขมันสำเร็จรูป ไม่น้อยกว่า {des['grease']['litres']} ลิตร",
                                     f"ขนาดภายนอก {des['grease']['size']} ม. รับน้ำจากซิงก์ครัว",
                                     "ตักไขมันทุก 1–2 สัปดาห์"]))
+        if not des.get("kitchens"):                  # no kitchen, no sink: no grease trap (review 27 Dec)
+            groups = groups[:1]
         y_ = y0 + 64
         for head, lines in groups:
             sh.text((col_x, y_), head, 3.2, "left", "text", True)

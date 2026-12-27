@@ -1163,7 +1163,7 @@ def elements(data) -> dict:
                   for lvl in range(n + 1)}
     for lvl in range(n + 1):
         level_segs[lvl] = level_segs[lvl] + grid_beams[lvl]
-    free_nodes, carry = grid_columns(level_segs, grid)
+    free_nodes, carry = grid_columns(level_segs, grid, stair_nodes(floors, s, level_segs))
     E["carry"] = carry                                # a node with no column: the beam line that carries it
 
     def fnodes(rooms):
@@ -1839,7 +1839,36 @@ def _lines_through(segs) -> dict:
 CLOSE_COLS = 0.60
 
 
-def grid_columns(level_segs, grid) -> tuple:
+def stair_nodes(floors, s, level_segs) -> set:
+    """The inside column points that stand in a stair's flight (owner 27 Dec «เสาวางกลางบันไดไม่ถูกต้อง ขยับบันได หรือ
+    ย้ายเสา หากไม่ได้ ให้เอาเสาออก»): the stair was moved clear first where it could be (wanic_house_gallery.fit_stair);
+    the points left inside a flight keep no column — a beam line running on through carries them
+    (:func:`grid_columns`). Points on the building's outline keep theirs."""
+    pts = {p for segs in level_segs.values() for a, b in segs for p in (a, b)}
+    out = set()
+    rooms = [r for f in floors for r in f["rooms"]]
+    for f in floors:
+        for st in f.get("stairs") or []:
+            try:
+                boxes = stair_flight_boxes(st, s)
+            except Exception:                        # noqa: BLE001 - a stair that cannot be laid out
+                continue
+            for p in pts:
+                if any(b[0] + 0.05 < p[0] < b[2] - 0.05 and b[1] + 0.05 < p[1] < b[3] - 0.05 for b in boxes) \
+                        and not _on_outline(p, rooms):
+                    out.add(p)
+    return out
+
+
+def _on_outline(p, rooms) -> bool:
+    """A point on the building's outside: a step off it in some direction lands in no room."""
+    for dx, dy in ((0.06, 0.06), (0.06, -0.06), (-0.06, 0.06), (-0.06, -0.06)):
+        if room_at(rooms, p[0] + dx, p[1] + dy) is None:
+            return True
+    return False
+
+
+def grid_columns(level_segs, grid, banned=()) -> tuple:
     """(the nodes that keep no column, {(level, node): (axis, c) of the beam line that carries it}) — a node off
     the grid has no column when at every level a beam line runs on through it; that line carries the beams
     that end or cross there (the one on a grid line first, else the longest); a node that would close a loop
@@ -1872,10 +1901,11 @@ def grid_columns(level_segs, grid) -> tuple:
                 if runs_on(r):
                     close.add(r)
                     break
-    if not off and not close:
+    banned = set(banned) & pts
+    if not off and not close and not banned:
         return set(), {}
     free = set()
-    for p in off | close:
+    for p in off | close | banned:
         ok = True
         for lv, segs in level_segs.items():
             if any(p in (a, b) for a, b in segs) and p not in through[lv]:
@@ -7063,7 +7093,8 @@ def roof_members(data, _lines=None, _part=None) -> tuple[list, dict]:
                     anchor="bc", ifc="IfcMember", closed=pl["closed"], rotation=rot_,
                     key=f"แป {s['purlin']}",
                     name=f"แป {s['purlin']} · ยาว {L:.2f} ม.",
-                    info=[("ชนิด", f"แป ({frame_word(s['purlin'])})"),
+                    info=[("ชนิด", f"แป ({frame_word(s['purlin'])})" + (
+                        " · ทำหน้าที่ระแนงรับกระเบื้อง" if float(s.get("purlin_sp") or 1) <= 0.35 else "")),
                           ("หน้าตัด", s["purlin"]), ("ความยาว", f"{L:.2f} ม."),
                           ("น้ำหนัก", f"{L * kgm:.2f} กก."),
                           ("รายการ BOQ", frame_boq(s["purlin"]))])

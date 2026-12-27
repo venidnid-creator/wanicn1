@@ -610,14 +610,43 @@ def fit_stair(st, rooms, d):
         return bx0 - 1e-6 <= px <= bx1 + 1e-6 and by0 - 1e-6 <= py <= by1 + 1e-6 and any(
             float(o["x"]) - 1e-6 <= px <= float(o["x"]) + float(o["w"]) + 1e-6 and
             float(o["y"]) - 1e-6 <= py <= float(o["y"]) + float(o["d"]) + 1e-6 for o in rooms)
-    if all(inside(p[0], p[1]) for p in pts):
-        return st
+    # and clear of the columns (owner 27 Dec «เสาวางกลางบันไดไม่ถูกต้อง ขยับบันได หรือ ย้ายเสา»): of the slides that
+    # keep it inside, the one whose flights the fewest column squares stand in (an outside column, which cannot
+    # go, counts most), then the shortest; a column left inside a flight is taken out (wanic_building.stair_nodes)
+    s_ = B.settings_of(d)
+    try:
+        boxes = B.stair_flight_boxes(st, s_)
+    except Exception:                                # noqa: BLE001
+        boxes = []
+    cols = {p for r in rooms for p in B.room_corners(r)}
+    for f in d.get("floors") or []:
+        cols |= {p for r in f.get("rooms") or [] for p in B.room_corners(r)}
+    every = [r for f in d.get("floors") or [] for r in f.get("rooms") or []] or rooms
+    edge = {p: B._on_outline(p, every) for p in cols}
+    def hits(dx, dy):                                # a column at the flight's edge (between two flights, at the
+        n_ = 0.0                                     # stair room's corners) is fine: inside it by 5 cm is not
+        for p in cols:
+            for b in boxes:
+                if b[0] + dx + 0.05 < p[0] < b[2] + dx - 0.05 and b[1] + dy + 0.05 < p[1] < b[3] + dy - 0.05:
+                    n_ += 10.0 if edge[p] else 1.0
+                    break
+        return n_
     steps = sorted(((a * 0.05, b * 0.05) for a in range(-30, 31) for b in range(-30, 31)),
                    key=lambda t: (abs(t[0]) + abs(t[1]), t))
-    for dx, dy in steps:
-        if all(inside(p[0] + dx, p[1] + dy) for p in pts):
-            return dict(st, x=round(float(st["x"]) + dx, 3), y=round(float(st["y"]) + dy, 3))
-    return st
+    ok = [(dx, dy) for dx, dy in steps if all(inside(p[0] + dx, p[1] + dy) for p in pts)]
+    if not ok:
+        return st
+    near_ = [t for t in ok if abs(t[0]) + abs(t[1]) <= abs(ok[0][0]) + abs(ok[0][1]) + 0.40 + 1e-9]
+    own = [o for o in rooms if o.get("name") == STAIR]
+
+    def astray(dx, dy):                              # out of its own stair room (when it has one)
+        return 0 if not own or any(all(float(o["x"]) - 1e-6 <= p[0] + dx <= float(o["x"]) + float(o["w"]) + 1e-6 and
+                                       float(o["y"]) - 1e-6 <= p[1] + dy <= float(o["y"]) + float(o["d"]) + 1e-6
+                                       for p in pts) for o in own) else 1
+    dx, dy = min(near_, key=lambda t: (hits(*t) >= 10.0, astray(*t), hits(*t), abs(t[0]) + abs(t[1]), t))
+    if abs(dx) < 1e-9 and abs(dy) < 1e-9:
+        return st
+    return dict(st, x=round(float(st["x"]) + dx, 3), y=round(float(st["y"]) + dy, 3))
 
 
 def auto_openings(data, floor=0, style=None) -> int:
