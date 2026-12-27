@@ -248,3 +248,188 @@ def summary(parts) -> tuple[int, int]:
     """(checks that agree, checks)."""
     cks = [c for p in parts for c in p["checks"]]
     return sum(1 for c in cks if c["ok"]), len(cks)
+
+
+# ── ตารางถอดแบบแยกหมวด (owner 27 Dec, from two take-off workbooks «ชุดนี้เข้าใจได้ง่าย») ──────────────────
+# One table a trade, one row a member type (or a wall, a room, an opening), every quantity in its own column,
+# then a summary of the bill: ก่อนเผื่อ · %เผื่อ · ปริมาณ · ราคาต่อหน่วย · รวม. The numbers are the back-up rows
+# themselves, so every column total equals its part of the แบ็กอัพชีต (and so the BOQ).
+
+def _by_mark(rows, key=lambda r: r["item"]):
+    out: dict = {}
+    for r in rows:
+        out.setdefault(key(r), []).append(r)
+    return out
+
+
+def _bar_text(r) -> str:
+    return " · ".join(f"{b['n']}-{b['size']} {b['label']}" for b in r.get("bars") or [])
+
+
+def _kg(rows) -> float:
+    return round(sum(b["n"] * b["len"] * _kgm(b["size"]) for r in rows for b in r.get("bars") or []), 2)
+
+
+def _floor_of(where: str) -> str:
+    i = where.find("ชั้น")
+    return where[i:].split(" (")[0].strip() if i >= 0 else ""
+
+
+def _mat(line: str) -> str:
+    return line.split(" — ", 1)[1] if " — " in line else line.lstrip("— ").strip()
+
+
+def _table(title, head, rows, sums=()):
+    total = None
+    if rows and sums:
+        total = ["รวม"] + [""] * (len(head) - 1)
+        for i in sums:
+            total[i] = round(sum(float(r[i] or 0) for r in rows if isinstance(r, list)), 3)
+    return {"title": title, "head": list(head), "rows": rows, "total": total, "flags": []}
+
+
+def tables(result) -> list:
+    """``[{"title", "head", "rows", "total"}]`` — the take-off as tables by trade (see above)."""
+    rows = list((result or {}).get("backup") or [])
+    sec = {}
+    for r in rows:
+        sec.setdefault(r["sec"], []).append(r)
+    out = []
+    # ก. ฐานราก — ขนาด · เสาเข็ม · ขุดดิน · ทราย · คอนกรีตหยาบ · คอนกรีต · ไม้แบบ · เหล็ก
+    if sec.get("footing"):
+        per = {k: _by_mark(sec.get(k) or []) for k in ("pile", "dig", "sand", "lean", "footing", "footing_form")}
+        t = []
+        for mark, ms in per["footing"].items():
+            d = ms[0].get("dims") or {}
+            q = {k: round(sum(r["qty"] for r in per[k].get(mark, [])), 4) for k in per}
+            t.append([mark, len(ms), d.get("w", 0), d.get("l", 0), d.get("t", 0), d.get("depth", 0),
+                      d.get("piles", 0), d.get("piles", 0) * len(ms), q["dig"], q["sand"], q["lean"],
+                      q["footing"], q["footing_form"], _kg(ms), _bar_text(ms[0])])
+        out.append(_table("ก. ฐานราก", ("ชื่อฐาน", "จำนวน (ฐาน)", "กว้าง (ม.)", "ยาว (ม.)", "หนา (ม.)",
+                                         "ลึกขุด (ม.)", "เข็ม/ฐาน (ต้น)", "เข็มรวม (ต้น)", "ขุดดิน (ลบ.ม.)",
+                                         "ทรายรอง (ลบ.ม.)", "คอนกรีตหยาบ (ลบ.ม.)", "คอนกรีต (ลบ.ม.)",
+                                         "ไม้แบบ (ตร.ม.)", "เหล็ก (กก.)", "เหล็กเสริม/ฐาน"),
+                          t, (1, 7, 8, 9, 10, 11, 12, 13)))
+    # ข. เสาตอม่อ และ เสา — แยกชั้น
+    for key, title in (("stump", "ข. เสาตอม่อ"), ("column", "ค. เสา (แยกชั้น)")):
+        if not sec.get(key):
+            continue
+        t = []
+        for (mark, fl), ms in _by_mark(sec[key], lambda r: (r["item"], _floor_of(r["where"]))).items():
+            d = ms[0].get("dims") or {}
+            t.append([mark, fl or "-", len(ms), d.get("b", 0), d.get("h", 0), round(d.get("H", 0), 3),
+                      round(sum(r["qty"] for r in ms), 4), _kg(ms), _bar_text(ms[0])])
+        out.append(_table(title, ("ชื่อ", "ชั้น", "จำนวน (ต้น)", "กว้าง (ม.)", "ยาว (ม.)", "สูง (ม.)",
+                                  "คอนกรีต (ลบ.ม.)", "เหล็ก (กก.)", "เหล็กยืน · เหล็กปลอก/ต้น"), t, (2, 6, 7)))
+    # ง. คาน — คานคอดิน · คานชั้นบน · คานหลังคา
+    kinds = (("ground_beam", "คานคอดิน"), ("beam", "คานชั้นบน"), ("roof_beam", "คานหลังคา"))
+    t = []
+    for key, kname in kinds:
+        for mark, ms in _by_mark(sec.get(key) or []).items():
+            d = ms[0].get("dims") or {}
+            t.append([mark, kname, len(ms), d.get("b", 0), d.get("h", 0),
+                      round(sum((r.get("dims") or {}).get("clear", 0) for r in ms), 3),
+                      round(sum(r["qty"] for r in ms), 4), _kg(ms), _bar_text(ms[0])])
+    if t:
+        out.append(_table("ง. คาน", ("ชื่อคาน", "ชนิดคาน", "จำนวน (ช่วง)", "กว้าง (ม.)", "ลึก (ม.)",
+                                     "ยาวสุทธิรวม (ม.)", "คอนกรีต (ลบ.ม.)", "เหล็ก (กก.)", "เหล็กเสริม (ช่วงแรก)"),
+                          t, (2, 5, 6, 7)))
+    if sec.get("slab"):
+        t = [[r["item"], r["where"], _mat(r["line"]), (r.get("dims") or {}).get("w", 0),
+              (r.get("dims") or {}).get("d", 0), (r.get("dims") or {}).get("t", 0),
+              round((r.get("dims") or {}).get("area", 0), 3), round(r["qty"], 4), _kg([r]), _bar_text(r)]
+             for r in sec["slab"]]
+        out.append(_table("จ. พื้น คสล.", ("ชื่อพื้น", "ตำแหน่ง", "ชนิดพื้น", "กว้าง (ม.)", "ยาว (ม.)",
+                                          "หนา (ม.)", "พื้นที่สุทธิ (ตร.ม.)", "คอนกรีต (ลบ.ม.)", "เหล็ก (กก.)",
+                                          "เหล็กเสริม"), t, (6, 7, 8)))
+    if sec.get("stair"):
+        t = []
+        for r in sec["stair"]:
+            d = r.get("dims") or {}
+            t.append([r["item"], r["where"], d.get("n", 0), round(d.get("R", 0), 3), round(d.get("T", 0), 3),
+                      d.get("w", 0), d.get("t", 0), round(r["qty"], 4), _kg([r])])
+        out.append(_table("ฉ. บันได", ("ช่วงบันได", "ตำแหน่ง", "ลูกตั้ง (ขั้น)", "สูงลูกตั้ง (ม.)",
+                                       "ลึกลูกนอน (ม.)", "กว้าง (ม.)", "ท้องหนา (ม.)", "คอนกรีต (ลบ.ม.)",
+                                       "เหล็ก (กก.)"), t, (7, 8)))
+    if sec.get("wall"):
+        t = []
+        for r in sec["wall"]:
+            d = r.get("dims") or {}
+            ops = d.get("ops") or []
+            oa = round(sum(w_ * h_ for w_, h_, _s in ops), 3)
+            t.append([r["where"], r["item"], round(d.get("L", 0) - d.get("col", 0), 3),
+                      round(d.get("H", 0) - d.get("beam", 0), 3), round(d.get("gross") or 0, 3),
+                      ", ".join(d.get("names") or []) or "-", oa,
+                      round((d.get("gross") or 0) - oa - (d.get("net") or r["qty"]), 3) if d.get("gross") else 0,
+                      round(r["qty"], 3), _mat(r["line"])])
+        out.append(_table("ช. ผนัง", ("ตำแหน่ง/แนวผนัง", "ชนิดผนัง", "ยาวสุทธิ (ม.)", "สูงสุทธิ (ม.)",
+                                     "พื้นที่เต็ม (ตร.ม.)", "ช่องเปิด", "หักช่องเปิด (ตร.ม.)",
+                                     "หักเสาเอ็น/ทับหลัง (ตร.ม.)", "พื้นที่ก่อสุทธิ (ตร.ม.)", "วัสดุก่อ"),
+                          t, (4, 6, 7, 8)))
+    if sec.get("wall_tile"):
+        t = [[r["item"], round((r.get("dims") or {}).get("w", 0), 3), round((r.get("dims") or {}).get("d", 0), 3),
+              round((r.get("dims") or {}).get("per", 0), 3), (r.get("dims") or {}).get("th", 0),
+              round((r.get("dims") or {}).get("gross", 0) - r["qty"], 3), round(r["qty"], 3), r["line"]]
+             for r in sec["wall_tile"]]
+        out.append(_table("ซ. วัสดุกรุผนัง (บุกระเบื้อง)", ("ห้อง", "กว้าง (ม.)", "ยาว (ม.)", "รอบห้อง (ม.)",
+                                                          "สูงบุ (ม.)", "หักช่องเปิด (ตร.ม.)",
+                                                          "พื้นที่กรุสุทธิ (ตร.ม.)", "วัสดุ"), t, (3, 5, 6)))
+    if sec.get("floor") or sec.get("ceiling"):
+        fl, ce = _by_mark(sec.get("floor") or []), _by_mark(sec.get("ceiling") or [])
+        t = []
+        for room in dict.fromkeys(list(fl) + list(ce)):
+            f, c = (fl.get(room) or [None])[0], (ce.get(room) or [None])[0]
+            d = ((f or c).get("dims") or {})
+            t.append([room, round(d.get("w", 0), 3), round(d.get("d", 0), 3),
+                      round(sum(r["qty"] for r in fl.get(room, [])), 3),
+                      round(sum(r["qty"] for r in ce.get(room, [])), 3),
+                      round(2 * (d.get("w", 0) + d.get("d", 0)), 3) if c else 0,
+                      f"พื้น: {f['line'] if f else '-'} / ฝ้า: {c['line'] if c else '-'}"])
+        out.append(_table("ฌ. ผิวพื้น + ฝ้าเพดาน (รายห้อง)", ("ห้อง", "กว้าง (ม.)", "ยาว (ม.)",
+                                                            "พื้นที่พื้น (ตร.ม.)", "พื้นที่ฝ้า (ตร.ม.)",
+                                                            "ฉากริมฝ้า (ม.)", "วัสดุผิวพื้น / ฝ้าเพดาน"),
+                          t, (3, 4, 5)))
+    if sec.get("opening"):
+        t = []
+        for mark, ms in _by_mark(sec["opening"]).items():
+            d = ms[0].get("dims") or {}
+            w, h, n = d.get("w", 0), d.get("h", 0), round(sum(r["qty"] for r in ms))
+            t.append([mark, "ประตู" if d.get("door") else "หน้าต่าง", w, h, round(w * h, 3), n,
+                      round(w * h * n, 3), round(2 * (w + h) * n, 3), d.get("name") or _mat(ms[0]["line"])])
+        out.append(_table("ญ. ประตู-หน้าต่าง", ("สัญลักษณ์", "ชนิด", "กว้าง (ม.)", "สูง (ม.)",
+                                               "พื้นที่/ชุด (ตร.ม.)", "จำนวน (ชุด)", "พื้นที่รวม (ตร.ม.)",
+                                               "ขอบรอบช่อง/เซี้ยม (ม.)", "รายละเอียด"), t, (5, 6, 7)))
+    if sec.get("roof_steel"):
+        t = []
+        for r in sec["roof_steel"]:
+            d = r.get("dims") or {}
+            t.append([r["item"], round(d.get("length", 0), 2), d.get("pieces", 0), round(d.get("kgm", 0), 3),
+                      round(r["qty"], 2), round(d.get("per", 0) * d.get("pieces", 0) * 6, 2)])
+        out.append(_table("ฎ. โครงหลังคาเหล็ก", ("ขนาดเหล็ก", "ยาวรวมตามแบบ (ม.)", "จำนวน (ท่อน 6 ม.)",
+                                                "น้ำหนัก (กก./ม.)", "น้ำหนักรวม (กก.)", "พื้นที่ทาสี (ตร.ม.)"),
+                          t, (1, 2, 4, 5)))
+    if sec.get("roof"):
+        t = [[r["item"], round((r.get("dims") or {}).get("flat", 0), 3),
+              round((r.get("dims") or {}).get("deg", 0), 1), round(r["qty"], 3), r["where"]] for r in sec["roof"]]
+        out.append(_table("ฏ. วัสดุมุงหลังคา", ("ผืนหลังคา", "พื้นที่ราบ (ตร.ม.)", "ความชัน (องศา)",
+                                               "พื้นที่ตามแนวลาด (ตร.ม.)", "วัสดุมุง"), t, (1, 3)))
+    # ฐ. สรุป — every line of the bill by หมวด (the workbooks' Summary sheet)
+    t, flags, n = [], [], 0
+    for _k, th, rws in (result or {}).get("groups") or []:
+        if rws:
+            t.append({"sub": th})                       # the หมวดงาน as a heading row (the DetailBOQ layout)
+        for ln in rws:
+            if ln.get("missing"):                       # a line still without a price: shown light orange
+                flags.append(len(t))
+            n += 1
+            t.append([n, round(float(ln["net"]), 3), ln["unit"], ln.get("waste") or 0,
+                      round(float(ln["qty"]), 2), float(ln.get("mat") or 0), float(ln.get("lab") or 0),
+                      round(float(ln.get("mat_total") or 0), 2), round(float(ln.get("lab_total") or 0), 2),
+                      round(float(ln.get("total") or 0), 2), ln["desc"]])
+    if t:
+        out.append(_table("ฐ. ตารางสรุปปริมาณวัสดุและราคา (ทุกรายการตามหมวดงาน)",
+                          ("ลำดับ", "ปริมาณก่อนเผื่อ", "หน่วย", "% เผื่อ", "ปริมาณ", "ค่าวัสดุ/หน่วย",
+                           "ค่าแรง/หน่วย", "รวมค่าวัสดุ", "รวมค่าแรง", "รวมเป็นเงิน", "รายละเอียด"),
+                          t, (7, 8, 9)))
+        out[-1]["flags"] = flags
+    return out

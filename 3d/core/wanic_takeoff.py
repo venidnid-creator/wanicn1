@@ -1238,6 +1238,7 @@ def boq_xlsx_bytes(result: dict, settings: dict, items=None, backup=None, status
         st = dict(DEFAULT_SETTINGS)
         st.update(settings or {})
         sheets.append(backup_sheet(backup, st))
+        sheets.append(takeoff_tables_sheet(backup, st))
         sheets += detail_boq_sheets(backup, status)
     return _xlsx(sheets)
 
@@ -1376,6 +1377,60 @@ def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
             r = sh.add([t] + [""] * 6, style=10)
             sh.merges.append(f"A{r}:G{r}")
         sh.add([""] * 7)
+    return sh
+
+
+def takeoff_tables_sheet(qresult, st=None) -> "_Sheet":
+    """ตารางถอดแบบแยกหมวด (owner 27 Dec): one table a trade, one row a member type, each quantity a column,
+    then the bill with allowance and prices — the same numbers as the แบ็กอัพชีต. The last column of each
+    table (bars, material, description) runs to the sheet's right edge, so it reads on one or two lines."""
+    from core import wanic_backup as BK
+    st = st or {}
+    tabs = BK.tables(qresult)
+    ncol = max([len(t["head"]) for t in tabs] + [8]) + 3
+    sh = _Sheet("ตารางถอดแบบ", landscape=True)
+    sh.widths = [20] + [10] * (ncol - 1)
+    sh.footer = "&Cตารางถอดแบบคำนวณปริมาณงานแยกหมวด — หน้า &P / &N"
+    blank = [""] * ncol
+    last = _col(ncol - 1)
+
+    def put(cells, styles):
+        cells, styles = list(cells), list(styles)
+        k = len(cells)
+        r_ = sh.add(cells + [""] * (ncol - k), styles=styles + [styles[-1]] * (ncol - k))
+        if k < ncol:
+            sh.merges.append(f"{_col(k - 1)}{r_}:{last}{r_}")
+        return r_
+
+    def style(v, num, txt, mid):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return txt
+        return mid if isinstance(v, int) else num
+
+    r = sh.add(["ตารางถอดแบบคำนวณปริมาณงานแยกหมวด (ทุกตัวเลขมาจากแบ็กอัพชีต รวมแล้วเท่ากับ BOQ)"] + blank[1:], 2)
+    sh.merges.append(f"A{r}:{last}{r}")
+    r = sh.add([f"โครงการ {st.get('project') or ''}   สถานที่ {st.get('location') or ''}".strip()] + blank[1:], 1)
+    sh.merges.append(f"A{r}:{last}{r}")
+    for t in tabs:
+        sh.add(blank)
+        r = sh.add([t["title"]] + blank[1:], 20)
+        sh.merges.append(f"A{r}:{last}{r}")
+        put(t["head"], [3] * len(t["head"]))
+        flags = set(t.get("flags") or ())
+        for i, row in enumerate(t["rows"]):
+            if isinstance(row, dict):                   # a หมวดงาน heading inside the summary
+                r = sh.add([row["sub"]] + blank[1:], 16)
+                sh.merges.append(f"A{r}:{last}{r}")
+                continue
+            num, txt, mid = (22, 21, 23) if i in flags else (15, 14, 18)   # light orange: still without a price
+            put(row, [style(v, num, txt, mid) for v in row])
+        if t["total"]:
+            put(t["total"], [style(v, 17, 16, 17) for v in t["total"]])
+        if flags:
+            r = sh.add([f"แถวสีส้มอ่อน {len(flags)} รายการ ยังไม่มีราคาต่อหน่วย — กรอกราคาในแท็บราคาก่อนส่ง BOQ"]
+                       + blank[1:], 19)
+            sh.merges.append(f"A{r}:{last}{r}")
+    fit_heights(sh)
     return sh
 
 

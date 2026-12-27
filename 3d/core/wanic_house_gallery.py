@@ -378,6 +378,14 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False, public=Fals
                 if back:
                     add(_door(*back[0][:4], st["back"], "D6"))
                 break
+        # พูลวิลล่าตัวยู (27 Dec): a living room facing the courtyard with no door yet — its sliding door onto the deck
+        lv_ = [r for r in rooms if r["name"] == LIVING]
+        bare_ = not any(o.get("type") == "door" and _on_edge(o, r) for o in out for r in lv_)
+        for r in (lv_ if bare_ else []):        # only when no piece of the living room has a door at all
+            if True:
+                fr = [e for e in _free(r, rooms) if e[4] == "front"]
+                if fr:
+                    add(_door(*max(fr, key=lambda e: e[3] - e[2])[:4], "D10", st["back"]))
         if pool:                                   # พูลวิลล่า: the sliding door of the dining room onto the pool deck
             for r in sorted(rooms, key=lambda r: r["name"] != "ห้องรับประทานอาหาร"):
                 if r["name"] in ("ห้องรับประทานอาหาร", LIVING):

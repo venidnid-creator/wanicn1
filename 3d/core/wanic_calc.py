@@ -1730,8 +1730,7 @@ def roof_checks(data, b_, out):
     rooms = fl[-1]["rooms"] if fl else []
     if not rooms:
         return 0.0
-    half = min(max(r["x"] + r["w"] for r in rooms) - min(r["x"] for r in rooms),
-               max(r["y"] + r["d"] for r in rooms) - min(r["y"] for r in rooms)) / 2
+    half = roof_half(rooms, s)
     shed = s.get("roof") == "shed"
     # เพิงหมาแหงน: one slope across the whole width — the rafters run wall plate (อเส) to wall plate, the way
     # the 3-D lays them: along the slope (the drain side), each part of an L or a split minimal set its own
@@ -2229,8 +2228,7 @@ def plate_anchor(data, b_=None):
     tile = tile_weight(s)
     sp_r = max(float(s["rafter_sp"]), 0.2)
     ov = float(s.get("overhang") or 0.0)
-    half = min(max(r["x"] + r["w"] for r in rooms) - min(r["x"] for r in rooms),
-               max(r["y"] + r["d"] for r in rooms) - min(r["y"] for r in rooms)) / 2
+    half = roof_half(rooms, s)
     run = shed_info(s, rooms)["run"] if s.get("roof") == "shed" else half
     up = 0.7 * b_["wind"] - 0.6 * tile * cosp
     lift = max(up * sp_r * (run / 2 + ov) / cosp + 0.8 * b_["wind"] * sp_r * ov, 0.0)
@@ -2390,6 +2388,20 @@ def _deck_posts(b_, out, s, rooms, q_plan, ov):
                       f"สูง {h:.2f} ม. เหนือพื้นหลังคา ค.ส.ล. (เสาที่ ({at[0]:.2f}, {at[1]:.2f}))",
                       f"Pa = Fa·A = {cap:,.0f} กก. · KL/r = {KLr:.0f} (≤ 200)", r,
                       "Fa ตาม AISC ASD · ปลายหมุนทั้งสองด้าน (K = 1)", qty=P, qty_unit="กก."))
+
+
+def roof_half(rooms, s) -> float:
+    """Wall to ridge: half the short side of the widest rectangle the roof is laid over (an L / U is roofed
+    a rectangle at a time, as the 3-D builds it — 27 Dec: the U pool villa's 17 m box gave hips of 8.5 m
+    half span on wings 4.5 m wide). A plain rectangle: half its short side, as before."""
+    try:
+        rects = B.roof_rects(rooms, s)
+    except Exception:                                   # noqa: BLE001 — the box, on the safe side
+        rects = []
+    if not rects:
+        rects = [(min(r["x"] for r in rooms), min(r["y"] for r in rooms),
+                  max(r["x"] + r["w"] for r in rooms), max(r["y"] + r["d"] for r in rooms))]
+    return max(min(x1 - x0, y1 - y0) for x0, y0, x1, y1 in rects) / 2
 
 
 def _roof_more(data, b_, out, s, rooms, half, q_slope, cosp, pitch, w_ridge, truss, nd, area_only=False):

@@ -536,14 +536,25 @@ def _uvilla(beds):
     for side, seq in ((0, wl), (1, wr)):
         xr = 0.0 if side == 0 else _r(W - _UW)
         xh = _UW if side == 0 else _r(W - _UW - _UH)
-        y = 0.0
+        y, cuts = 0.0, [0.0]
         for n in seq:
             d = _UBED if n != BATH else _UBATH
             g.append((n, xr, _r(y), _UW, d))
             y += d
-        if y < Lw - 1e-6:                              # the shorter wing: a store room to the bar
-            g.append((STORE, xr, _r(y), _UW, _r(Lw - y)))
-        g.append((HALL, xh, 0.0, _UH, Lw))
+            cuts.append(_r(y))
+        while y < Lw - 1e-6:                           # the shorter wing: store rooms to the bar (≤ 4.80 m each)
+            d = min(Lw - y, MAX_SIDE)
+            if 0 < Lw - y - d < 1.5:
+                d = (Lw - y) / 2
+            g.append((STORE, xr, _r(y), _UW, _r(d)))
+            y += _r(d)
+            cuts.append(_r(y))
+        # the corridor in lengths as the rooms beside it (27 Dec: one 18 m corridor left the courtyard wall
+        # without a column between its ends — every column of the house grew to 75 cm and still failed)
+        cuts[-1] = Lw
+        for a_, b_ in zip(cuts, cuts[1:]):
+            if b_ - a_ > 1e-6:
+                g.append((HALL, xh, a_, _UH, _r(b_ - a_)))
     # the bar: the kitchen behind the left wing, the living room (in pieces under 4.80 m) and the dining room
     xs = [0.0, _r(_UW + _UH)]
     mid = W - 2 * (_UW + _UH)

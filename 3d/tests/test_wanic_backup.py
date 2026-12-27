@@ -108,3 +108,26 @@ def test_every_trade_is_taken_off_piece_by_piece():
         cd = by[sec]["cards"][0]
         png = BP.picture(sec, {**cd["dims"], "bars": cd["row"].get("bars") or []}, cd["mark"])
         assert png and png[:4] == b"\x89PNG", sec
+
+
+def test_the_trade_tables_equal_the_backup_sheet_and_are_in_the_workbook():
+    """ตารางถอดแบบแยกหมวด (owner 27 Dec, the two take-off workbooks): one row a member type, every quantity a
+    column — each column total is the same number as its part of the แบ็กอัพชีต."""
+    r = Q.compute(_house(pile=True))
+    tabs = {t["title"]: t for t in BK.tables(r)}
+    rows = r["backup"]
+    qty = lambda sec: round(sum(x["qty"] for x in rows if x["sec"] == sec), 3)
+    f = tabs["ก. ฐานราก"]
+    assert abs(f["total"][11] - qty("footing")) < 0.01 and abs(f["total"][12] - qty("footing_form")) < 0.01
+    assert abs(f["total"][8] - qty("dig")) < 0.01 and f["total"][1] == sum(1 for x in rows if x["sec"] == "footing")
+    assert abs(tabs["ค. เสา (แยกชั้น)"]["total"][6] - qty("column")) < 0.01
+    beam = tabs["ง. คาน"]
+    assert abs(beam["total"][6] - qty("ground_beam") - qty("beam") - qty("roof_beam")) < 0.01
+    assert abs(tabs["ช. ผนัง"]["total"][8] - qty("wall")) < 0.01
+    assert abs(tabs["ญ. ประตู-หน้าต่าง"]["total"][5] - qty("opening")) < 0.01
+    summ = next(t for k, t in tabs.items() if k.startswith("ฐ."))
+    assert sum(1 for x in summ["rows"] if isinstance(x, list)) == len(r["lines"])
+    assert any(isinstance(x, dict) for x in summ["rows"])                  # the หมวดงาน headings
+    td = {"rates": Q.to_rates(r), "settings": {"project": "ทดสอบ"}}
+    xb = T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=r)
+    assert "ตารางถอดแบบ" in zipfile.ZipFile(io.BytesIO(xb)).read("xl/workbook.xml").decode("utf-8")
