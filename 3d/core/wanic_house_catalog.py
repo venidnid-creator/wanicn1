@@ -600,6 +600,20 @@ for _n in (1, 2, 3):
 for _n in (1, 2, 3):
     SET_FAMILIES[f"arch{_n}"] = (f"บ้านจั่วขาวหน้าต่างโค้ง {_n} ห้องนอน", _n, 10, "t16", ("double", "gable"), "T16", None)
 
+# the sets of 27 Dec (the owner's pictures «เพิ่มบ้านทรงนี้ 1 ถึง 4 ห้องนอน … แยกเมนู» · «ทรงนี้ด้วย»)
+for _n in (1, 2, 3, 4):
+    SET_FAMILIES[f"gwood{_n}"] = (f"บ้านจั่วซ้อนขาว-ไม้ระแนง {_n} ห้องนอน", _n, 15, "gwood", ("double",), "GW", "L")
+for _n in (1, 2, 3, 4):
+    SET_FAMILIES[f"mwood{_n}"] = (f"มินิมอลต่างระดับขาว-ไม้ฝา {_n} ห้องนอน", _n, 15, "mwood", ("mini4",), "MW", "L")
+#: the first plan of a set (the plan of its picture): the porch on the front left, the bedroom under the low
+#: gable on the front right (6.50 × 7.50 ม. · 2 ห้องนอน 1 ห้องน้ำ)
+SET_PLANS = {
+    "gwood2": [([[("ระเบียง", 0.0, 0.0, 3.0, 1.5), ("ห้องนั่งเล่น", 0.0, 1.5, 3.0, 3.0), ("ห้องครัว", 0.0, 4.5, 3.0, 3.0),
+                  ("ห้องนอนใหญ่", 3.0, 0.0, 3.5, 3.0), ("โถงทางเดิน", 3.0, 3.0, 1.5, 1.5), ("ห้องน้ำ", 4.5, 3.0, 2.0, 1.5),
+                  ("ห้องนอน", 3.0, 4.5, 3.5, 3.0)]], {})],
+}
+SET_PLANS["mwood2"] = SET_PLANS["gwood2"]
+
 
 def shape_of(floors) -> str:
     """"I" when the ground floor (car port aside) fills its bounding rectangle, else "L"."""
@@ -630,13 +644,18 @@ def _set_entries(plans, villas):
             if not got and shape == "L":             # no L plan of that many bedrooms: the I plans with a terrace
                 got = [(_as_l(f), pr) for f, pr in ok if shape_of(f) == "I"]
             ok = got
+        own = SET_PLANS.get(fam, [])
         rng = random.Random(f"wanic-{fam}-1")
         order = list(range(len(ok)))
         rng.shuffle(order)
         for k in range(per):
-            floors, prefer = ok[order[k % len(order)]]
-            if k >= len(ok):
-                floors = _mirror(floors)
+            if k < len(own):
+                floors, prefer = own[k]
+            else:
+                j = k - len(own)
+                floors, prefer = ok[order[j % len(order)]]
+                if j >= len(ok):
+                    floors = _mirror(floors)
             code = f"WANICNSURVEY-{fam.upper()}-1-{k + 1:03d}"
             car = "1" if k % 3 == 1 else ""
             e = dict(floors=floors, prefer=prefer, style=style, roof=roofs[k % len(roofs)], family=fam,

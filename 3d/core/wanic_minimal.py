@@ -93,10 +93,26 @@ KITS = {
     "T16": dict(name="จั่วขาว หน้าต่างโค้งกรอบไม้ หน้าต่างกลมแผงไม้โอ๊ค เสาบล็อกช่องลมขาว", feature="W43", tile="น้ำตาลเทา",
                 frame=("ขาว", (0.98, 0.98, 0.97)), wood=("โอ๊ค", (0.82, 0.56, 0.30)), band=("ไม้โอ๊ค", (0.82, 0.56, 0.30)),
                 slats="full", fins=0, vent=False, ring=("ไม้โอ๊ค", (0.82, 0.56, 0.30)), breeze="front"),
+    # บ้านจั่วซ้อนขาว-ไม้ระแนง (owner, 27 Dec, the pictures «เพิ่มบ้านทรงนี้ 1 ถึง 4 ห้องนอน»): a high gable and a
+    # lower gable in front over a bedroom, white walls, the front bedroom's wall in tan wood slats round a round
+    # window in a white ring, a white breeze-block pier beside it, charcoal metal sheet, tan window surrounds
+    "GW": dict(name="จั่วซ้อนขาว ผนังระแนงไม้ หน้าต่างกลมขอบขาว เสาบล็อกช่องลม หลังคาเหล็กรีดลอนเทาถ่าน", feature="W43",
+               tile="เทาถ่าน", frame=("ขาว", (0.97, 0.97, 0.96)), wood=("ไม้สีน้ำตาลอ่อน", (0.72, 0.55, 0.43)),
+               band=("ไม้สีน้ำตาลอ่อน", (0.72, 0.55, 0.43)), slats="full", fins=0, vent=False,
+               ring=("ขาว", (0.98, 0.98, 0.97)), breeze="front"),
+    # มินิมอลต่างระดับขาว-ไม้ฝา (owner, 27 Dec «ทรงนี้ด้วย · สีให้เหมือนต้นฉบับ»): two lean-tos at two levels, cream
+    # white walls, the wall under the high roof in tan wood-look siding with white fins and a vent, a tan plinth
+    # band, the round window in a tan ring, tan slats beside it, a white breeze-block pier, a brown metal sheet roof
+    "MW": dict(name="มินิมอลต่างระดับ ผนังขาวนวล ไม้ฝาสีน้ำตาลส้ม หน้าต่างกลมขอบไม้ หลังคาเหล็กรีดลอนน้ำตาล", feature="W43",
+               tile="น้ำตาลช็อกโกแลต", frame=("ขาวนวล", (0.97, 0.96, 0.93)), wood=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)),
+               band=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)), slats="left", fins=3, vent=True,
+               ring=("ไม้สีน้ำตาลส้ม", (0.80, 0.58, 0.42)), breeze="front"),
 }
 DEFAULT_KIT = KITS["D24"]
 #: the kits a catalogue house wears without being a locked set (settings["facade_kit"])
 FACADE_KITS = ("WS", "WO")
+#: the kits whose facade pieces stand on a house under its own roof (no separate porch canopy)
+WALL_KITS = ("GW",)
 
 
 def kit_of(data_or_settings) -> dict:
@@ -152,7 +168,9 @@ def is_canopied(room) -> bool:
 
 def active(data) -> bool:
     s = _B().settings_of(data)
-    return own_canopy(s) and s.get("roof") in _B().ROOF_TYPES and s.get("mini_facade", True)
+    # GW (27 Dec): the slat wall, ring and breeze pier on the front bedroom, the porch under the house's own gable
+    return (own_canopy(s) or str(s.get("facade_kit") or "") in WALL_KITS) and s.get("roof") in _B().ROOF_TYPES \
+        and s.get("mini_facade", True)
 
 
 def roofed_rooms(rooms) -> list:
@@ -419,6 +437,8 @@ def pieces(data) -> list:
         out.append({"kind": "breeze", "p0": p0b, "u": (1.0, 0.0),
                     "boxes": breeze_boxes(H, rows, -BREEZE_D, 0.0), "holes": [],
                     "area": BREEZE_W * H, "room": str(rm.get("name") or "")})
+    if str(s.get("facade_kit") or "") in WALL_KITS:     # GW: the porch under the house's own gable, no canopy
+        out = [p_ for p_ in out if p_["kind"] != "porch_roof"]
     return out
 
 

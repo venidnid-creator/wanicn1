@@ -56,11 +56,16 @@ SCHEMES = {
            ((0.14, 0.14, 0.15), "ดำด้าน"), ((0.97, 0.97, 0.96), "ขาว")),
     "T1": ("ขาว-ไม้โอ๊ค จั่วขาว", "โดดเด่น", ((0.98, 0.98, 0.97), "ขาวสว่าง"), ((0.82, 0.56, 0.30), "ลายไม้โอ๊ค"),
            ((0.98, 0.98, 0.97), "ขาวสว่าง"), ((0.98, 0.98, 0.97), "ขาว")),
+    # the sets of 27 Dec (the owner's pictures «สีให้เหมือนต้นฉบับ»)
+    "GW1": ("ขาว-ไม้น้ำตาลอ่อน จั่วซ้อน", "โดดเด่น", ((0.97, 0.97, 0.96), "ขาว"), ((0.97, 0.97, 0.96), "ขาว"),
+            ((0.97, 0.97, 0.96), "ขาว"), ((0.98, 0.98, 0.97), "ขาว")),
+    "MW1": ("ขาวนวล-ไม้น้ำตาลส้ม", "โดดเด่น", ((0.97, 0.96, 0.93), "ขาวนวล"), ((0.80, 0.58, 0.42), "น้ำตาลส้มลายไม้"),
+            ((0.80, 0.58, 0.42), "น้ำตาลส้มลายไม้"), ((0.98, 0.96, 0.93), "ขาวนวล")),
 }
 #: the schemes a style of the 20–21 Dec sets always wears (its pictures)
 STYLE_POOLS = {"greywhite": ("G1", "G2"), "darkcabin": ("C1",), "t16": ("T1",)}
 #: the scheme of each facade kit of wanic_minimal (the wood of the walls and the boards one tone)
-KIT_SCHEME = {"WS": "W1", "WO": "W2", "T16": "T1"}
+KIT_SCHEME = {"WS": "W1", "WO": "W2", "T16": "T1", "GW": "GW1", "MW": "MW1"}
 SWEET = tuple(k for k, v in SCHEMES.items() if v[1] == "หวาน")
 STRONG = tuple(k for k, v in SCHEMES.items() if v[1] == "เข้ม")
 #: the styles that take soft colours, and those that take strong ones (the rest take either)

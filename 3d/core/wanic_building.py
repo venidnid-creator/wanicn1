@@ -5356,7 +5356,7 @@ def _split_plates(plates, cut):
 def band_paint(s) -> dict:
     """The wood-look band under the minimal roof: oak, or the colour of the ready-made set (D23 ฟ้า)."""
     from core import wanic_minimal as MN
-    if (s or {}).get("house_set") in MN.KITS:
+    if (s or {}).get("house_set") in MN.KITS or (s or {}).get("facade_kit") in ("GW", "MW"):
         nm, col = MN.kit_of(s)["band"]
         return {"color": col, "mat": f"ไม้ฝาสำเร็จรูป{nm}"}
     return {"color": MINI_OAK, "mat": "ไม้ฝาสำเร็จรูปลายไม้"}
