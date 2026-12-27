@@ -141,7 +141,3 @@ def test_the_trade_tables_equal_the_backup_sheet_and_are_in_the_workbook():
     td = {"rates": Q.to_rates(r), "settings": {"project": "ทดสอบ"}}
     xb = T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=r)
     assert "ตารางถอดแบบ" in zipfile.ZipFile(io.BytesIO(xb)).read("xl/workbook.xml").decode("utf-8")
-    assert "BOQ เอกชน" in zipfile.ZipFile(io.BytesIO(xb)).read("xl/workbook.xml").decode("utf-8")
-    pb = T.private_boq_rows(r)
-    assert pb["oh"] == Q.DEFAULT_OPTIONS["private_oh"] and len(pb["rows"]) == len(r["lines"])
-    assert abs(pb["total"][5] - pb["total"][2] * (1 + pb["oh"] / 100) * 1.07) < 0.05

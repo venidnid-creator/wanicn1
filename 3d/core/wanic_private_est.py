@@ -187,8 +187,10 @@ def save_xlsx(result, path, info: dict) -> None:
     s1.widths = [8, 50, 20, 20, 22]
     s1.add(["ใบสรุปประมาณราคางานก่อสร้าง (งานเอกชน)"], style=2)
     s1.merges.append("A1:E1")
-    for lab in ("project", "owner", "place"):
-        th = {"project": "โครงการ", "owner": "เจ้าของ", "place": "สถานที่"}[lab]
+    # ผู้เสนอราคาและวันที่ (owner 27 Dec, the DetailBOQ form of the takeoff workbooks)
+    for lab in ("project", "owner", "place", "bidder", "date"):
+        th = {"project": "โครงการ", "owner": "เจ้าของ", "place": "สถานที่", "bidder": "ผู้เสนอราคา",
+              "date": "วันที่เสนอราคา"}[lab]
         s1.add([f"{th} : {info.get(lab, '')}"], style=0)
     s1.add([])
     s1.add(["ลำดับ", "รายการ", "ค่าวัสดุ (บาท)", "ค่าแรง (บาท)", "รวม (บาท)"], style=3)

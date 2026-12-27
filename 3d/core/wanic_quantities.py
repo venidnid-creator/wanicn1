@@ -68,9 +68,8 @@ DEFAULT_OPTIONS = {"finishes": True, "paint": True, "roofing": "tile",
                    "slab_sand": 0.05, "gb_sand": 0.05, "boq_by": "cat15",
                    # จากตารางถอดแบบของ อ.โสภณ (owner 27 Dec «นำไปปรับใช้ 100 เปอร์เซ็น»): ระยะเผื่อขุดที่ผู้ใช้
                    # กำหนดเอง (0 = ตามหลักเกณฑ์), คิดระยะต่อทาบเหล็กยืนเสา, พลาสติกรองใต้พื้นวางบนดิน,
-                   # ทดสอบความสมบูรณ์เสาเข็ม (ร้อยละของจำนวนเข็ม, 0 = ไม่คิด), ค่าดำเนินการ+กำไร (BOQ เอกชน)
+                   # ทดสอบความสมบูรณ์เสาเข็ม (ร้อยละของจำนวนเข็ม, 0 = ไม่คิด)
                    "dig_offset": 0.0, "col_lap": False, "ground_plastic": True, "pile_test_pct": 0.0,
-                   "private_oh": 20.0,
                    # งานผนังเพิ่มเติม (ตารางถอดแบบงานสถาปัตย์): วอลเปเปอร์ในห้องที่ชื่อขึ้นต้นด้วยคำที่กรอก (คั่นด้วย
                    # จุลภาค, ว่าง = ไม่มี), ฉาบผิวบาง (Skim Coat) ทับฉาบภายในทั้งหมด, ตะแกรงกรงไก่ที่รอยต่อผนังกับเสา/คาน
                    "wallpaper_rooms": "", "skim_coat": False, "chicken_wire": False,
@@ -2222,8 +2221,7 @@ def compute(data, gate: bool = False) -> dict:
     # แบบนำเข้าไม่สมบูรณ์ (owner, 3 Dec): what the program added says so on its lines and in the notes
     from core import wanic_import_fill as IF
     IF.boq_notes(data, bill.lines, notes)
-    return {"private_oh": float(o.get("private_oh") or 0.0),
-            "lines": bill.lines, "groups": groups, "need": need, "backup": backup, "rebar_by": rebar_by,
+    return {"lines": bill.lines, "groups": groups, "need": need, "backup": backup, "rebar_by": rebar_by,
             "totals": _totals(bill.lines), "rebar": rebar, "notes": notes,
             "province": province, "price_month": month,
             "price_ref": price_ref(province, month),

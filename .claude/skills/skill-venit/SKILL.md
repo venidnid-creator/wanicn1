@@ -62,7 +62,7 @@ Reference files (read the one you need):
 
 ## 5. Current state (26 Dec 2026)
 
-**Latest (27 Dec):** new sets gwood/mwood/swood (1–4 beds) + U pool villas 2–8 beds; roof change on a built house unlocks a set — history (86); sheet «ตารางถอดแบบ» (trade tables, BK.tables) + U villa/roof-half fixes from the earthquake check — history (87); MW arch wall, GW counter, own 1/3/4-bed set plans — history (88).
+**Latest (27 Dec):** new sets gwood/mwood/swood (1–4 beds) + U pool villas 2–8 beds; roof change on a built house unlocks a set — history (86); sheet «ตารางถอดแบบ» (trade tables, BK.tables) + U villa/roof-half fixes from the earthquake check — history (87); MW arch wall, GW counter, own 1/3/4-bed set plans — history (88); the 16 takeoff items from the owner's workbooks — history (89).
 
 **Earlier (26 Dec):**
 - (85, 27 Dec) Every model material is on the bill: BR.check_model_kinds / MODEL_BOQ_WORDS (add a new kind there); soffit fixings, AC plate, sarking, shower screen, wet zone, plant pots added.

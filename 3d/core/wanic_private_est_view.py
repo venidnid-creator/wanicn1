@@ -217,6 +217,10 @@ class PrivateEstDialog(QDialog):
         if not path:
             return
         b_ = C.basis(self.data)
-        P.save_xlsx(self.res, path, {k: b_.get(k, "") for k in ("project", "owner", "place", "engineer",
-                                                                "qualification")})
+        info = {k: b_.get(k, "") for k in ("project", "owner", "place", "engineer", "qualification")}
+        import datetime as _dt
+        today = _dt.date.today()
+        info["bidder"] = b_.get("engineer", "")
+        info["date"] = f"{today.day}/{today.month}/{today.year + 543}"
+        P.save_xlsx(self.res, path, info)
         self.info.setText(self.info.text() + f"\nบันทึกแล้ว: {path}")

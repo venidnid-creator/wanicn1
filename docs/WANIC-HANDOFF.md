@@ -777,6 +777,7 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 - 27 Dec (84): stair columns removed from flights; all 11 review items of the owner's CABIN1L set fixed (see history (84)); tests test_wanic_stair_columns.py, test_wanic_review_27dec.py.
 - 27 Dec (87): sheet «ตารางถอดแบบ» after แบ็กอัพชีต (core/wanic_backup.tables, wanic_takeoff.takeoff_tables_sheet); earthquake check of sample houses (area 3) → U villa corridor split, wanic_calc.roof_half per roof rectangle.
 - 27 Dec (88): MW arched porch wall + breeze screen, GW porch counter (wanic_minimal kinds arch/lattice/counter, BOQ rows); SET_PLANS for 1/3/4 beds of gwood/mwood/swood.
+- 27 Dec (89): the 16 takeoff items from the owner's workbooks (options in the BOQ tab, new backup parts lintel/trim/wallpaper/sanitary/plastic, communication system in wanic_mep); private estimate header has bidder + date.
 - 27 Dec (85): «ทุกวัสดุ ต้องมีใน Boq» — every model kind mapped to its BOQ words (core/wanic_boq_review.MODEL_BOQ_WORDS), review row «วัสดุในโมเดลครบใน BOQ»; new lines for soffit fixings, AC plate, sarking, shower screen, wet zone, plant pots; test test_wanic_boq_every_material.py.
 
 ## 27 Dec — new sets and roof change
