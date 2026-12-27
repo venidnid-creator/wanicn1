@@ -73,3 +73,53 @@ def test_a_notes_follow_the_bands():
     n3 = next(n for n in D.a_notes(E) if n.startswith("3. "))
     assert "+1.25" in n3 and "เอ็นทับหลังกลางผนัง" in n3
     assert D.a_notes({}) == D.A_NOTES
+
+
+def test_summary_lists_the_whole_building_checks(tmp_path):
+    """Owner 28 Dec «ทำเพิ่มได้เลย»: the summary chapter has a page of the whole-building checks."""
+    from core import wanic_calc_book as CB
+    calls = []
+
+    class _Bk:
+        def page(self, title, tag, sign=True):
+            calls.append(("page", title))
+
+        def text(self, *a, **k):
+            calls.append(("text", a[4]))
+
+        def table(self, x, y, widths, rows, h=7.0, left=False):
+            calls.append(("rows", rows))
+            return y + h * len(rows)
+    CB.extra_page(_Bk(), [("การบิด (ตาราง 12.3-1)", "ชั้น 1 ทิศ X δmax/δavg 1.45 1b")])
+    rows = next(r for k, r in calls if k == "rows")
+    tors = next(r for r in rows if r[0] == "การบิด (ตาราง 12.3-1)")
+    assert tors[1][0] == "ไม่ผ่าน" and "1.45" in tors[2][0]
+    assert any(k == "text" and "ไม่ผ่าน 1 รายการ" in t for k, t in calls)
+    calls.clear()
+    CB.extra_page(_Bk(), [])
+    rows = next(r for k, r in calls if k == "rows")
+    assert all(r[1][0] == "ผ่าน" for r in rows[1:])
+
+
+def test_trace_dialog_asks_for_the_area_before_closing(tmp_path):
+    """Owner 28 Dec (screenshots): 5 pegs clicked, no area, OK → an error and the clicks lost. The dialog now
+    has the deed's area itself and stays open, saying what is missing."""
+    from PySide6.QtGui import QImage, QColor
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    img = QImage(200, 150, QImage.Format_RGB32)
+    img.fill(QColor("white"))
+    png = tmp_path / "deed.png"
+    img.save(str(png))
+    from plugins.wanic_survey import _TraceDialog
+    dlg = _TraceDialog(None, str(png))
+    dlg.points = [(10, 10), (100, 10), (100, 100), (10, 100), (5, 50)]
+    dlg.try_accept()
+    assert dlg.result() == 0 and "เนื้อที่ตามเอกสาร" in dlg.msg.text()
+    dlg.scale.setValue(1000)
+    assert "dpi" in dlg.why_not()
+    dlg.ngan.setValue(1)
+    assert dlg.why_not() == "" and dlg.rnw() == (0, 1, 0.0)
+    dlg.try_accept()
+    assert dlg.result() == 1
+    app.processEvents()

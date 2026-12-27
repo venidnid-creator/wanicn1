@@ -89,7 +89,7 @@ class _TraceView(QLabel):
 class _TraceDialog:
     """Click the pegs on the deed's sketch in order round the parcel."""
 
-    def __new__(cls, parent, path):
+    def __new__(cls, parent, path, rnw=None):
         from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
         from PySide6.QtWidgets import QDialog, QDialogButtonBox
         from core import wanic_landdoc as LD
@@ -125,14 +125,51 @@ class _TraceDialog:
                 f.addRow("มาตราส่วนรูปแปลง", self.scale)
                 f.addRow("ความละเอียดภาพสแกน", self.dpi)
                 f.addRow("ลูกศรทิศเหนือ (ตามเข็มจากด้านบนรูป)", self.north)
+                # เนื้อที่ตามเอกสาร here as well (owner 28 Dec: the error came only after OK, the clicks lost) —
+                # the deed's «เนื้อที่ … ไร่ … งาน … ตารางวา» sizes the parcel
+                r0, g0, w0 = rnw or (0, 0, 0.0)
+                self.rai = _num(0, 100000, 0, r0, suffix=" ไร่")
+                self.ngan = _num(0, 3, 0, g0, suffix=" งาน")
+                self.wa = _num(0, 99.9, 1, w0, 0.1, " ตร.ว.")
+                ar = QHBoxLayout()
+                for w_ in (self.rai, self.ngan, self.wa):
+                    ar.addWidget(w_)
+                f.insertRow(1, "เนื้อที่ตามเอกสาร (ดูในโฉนด)", ar)
                 v.addLayout(f)
                 self.msg = QLabel("")
+                self.msg.setWordWrap(True)
                 v.addWidget(self.msg)
                 bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-                bb.accepted.connect(self.accept)
+                bb.accepted.connect(self.try_accept)
                 bb.rejected.connect(self.reject)
                 v.addWidget(bb)
                 self.redraw()
+
+            def rnw(self):
+                r = (int(self.rai.value()), int(self.ngan.value()), float(self.wa.value()))
+                return r if any(r) else None
+
+            def why_not(self) -> str:
+                """What is still missing before the pegs can be sized ('' = ready)."""
+                if len(self.points) < 3:
+                    return "คลิกหมุดบนรูปอย่างน้อย 3 หมุด"
+                if self.rnw():
+                    return ""
+                if self.scale.value() and not self.dpi.value():
+                    return ("เลือกมาตราส่วนแล้ว ต้องใส่ความละเอียดภาพสแกน (dpi) ด้วย — ภาพถ่ายจากมือถือไม่มีค่านี้ "
+                            "ให้กรอกเนื้อที่ตามเอกสารแทน")
+                if not self.scale.value():
+                    return ("ยังไม่ได้กำหนดขนาดแปลง: กรอกเนื้อที่ตามเอกสาร (ไร่ งาน ตร.ว. ที่เขียนในโฉนด) "
+                            "หรือมาตราส่วนรูปแปลง (เช่น 1 : 1,000) พร้อม dpi ของภาพสแกน")
+                return ""
+
+            def try_accept(self):
+                why = self.why_not()
+                if why:
+                    self.msg.setText(f"คลิกแล้ว {len(self.points)} หมุด — ⚠ {why}")
+                    self.msg.setStyleSheet("color: #B91C1C; font-weight: 600;")
+                    return
+                self.accept()
 
             def redraw(self):
                 pm = self.src.copy()
@@ -2673,11 +2710,16 @@ class SurveyPanel(QWidget):
         if px_pts is None:
             if not path:
                 raise ValueError("แนบเอกสารที่ดิน (ภาพถ่ายหรือ PDF) ก่อน")
-            dlg = _TraceDialog(self, path)
+            dlg = _TraceDialog(self, path, self.landdoc_rnw())
             if not dlg.exec():
                 return None
             px_pts, scale, dpi, north = dlg.points, dlg.scale.value(), dlg.dpi.value(), dlg.north.value()
             names = [t.strip() for t in dlg.names.text().replace(",", " ").split()]
+            r_ = dlg.rnw()
+            if r_:                                       # the area typed in the dialog to the panel's boxes
+                self.ld_rai.setValue(r_[0])
+                self.ld_ngan.setValue(r_[1])
+                self.ld_wa.setValue(r_[2])
         else:
             scale, dpi, north = 0.0, 0.0, 0.0
         rnw = self.landdoc_rnw()

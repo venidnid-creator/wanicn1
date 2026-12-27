@@ -437,10 +437,13 @@ def cover(bk: Book, res_all=None):
         bk.text(bx + 2, 208, 62, 7, i.get("engineer", "") if k == 0 else "เลขทะเบียน ...................", 5.0,
                 QColor("#374151"), Qt.AlignCenter)
     # ตารางแก้ไขเอกสาร (REVISION, like the owner's «Calculation_Rev_0» cover): REV · date · reason
-    n_bad = (sum(1 for m in (res_all or {}).get("members") or [] if not m.ok)
-             + len((res_all or {}).get("extra") or [])) if res_all is not None else 0
+    n_m = sum(1 for m in (res_all or {}).get("members") or [] if not m.ok) if res_all is not None else 0
+    n_x = len((res_all or {}).get("extra") or []) if res_all is not None else 0
+    n_bad = n_m + n_x
     # review 24 Dec (item 22): a book with a member that fails is a draft, never «for approval»
-    default_note = (f"DRAFT · ไม่ผ่าน {n_bad} รายการ · ห้ามยื่นขออนุญาต" if n_bad
+    default_note = ("DRAFT · ไม่ผ่าน " + " + ".join(([f"{n_m} ชิ้น"] if n_m else []) +
+                                                   ([f"ตรวจทั้งอาคาร {n_x} รายการ"] if n_x else []))
+                    + " · ห้ามยื่นขออนุญาต" if n_bad
                     else "ISSUED FOR APPROVAL · ออกเพื่อขออนุญาตก่อสร้าง")
     revs = i.get("revisions") or [(str(i.get("revision") or "0"), i.get("date") or _thai_date(_dt.date.today()),
                                    default_note if n_bad else (i.get("rev_note") or default_note))]
@@ -1464,6 +1467,41 @@ def list_page(bk: Book, title: str, tag: str, members):
             y = 34
 
 
+#: the whole-building checks EX.fails runs (owner 28 Dec: the summary lists them as well as the cover)
+EXTRA_TOPICS = ("เสริมเหล็กต้านแผ่นดินไหว (กฎกระทรวง 2564)", "ฐานรากรับโมเมนต์/แรงเฉือนที่โคนเสา",
+                "คานคอดินรับโมเมนต์โคนเสา", "เสารับแรงด้านข้าง", "การเคลื่อนตัวระหว่างชั้น",
+                "ชั้นอ่อน (ตาราง 12.3-2)", "การบิด (ตาราง 12.3-1)", "พื้นถ่ายแรง (Diaphragm)",
+                "ผนังก่อ แรงตั้งฉากผนัง", "โครงข้อแข็ง (IMF/SMF)")
+
+
+def extra_page(bk: Book, extra):
+    """สรุปผลการตรวจทั้งอาคาร (review 28 Dec, owner «ทำเพิ่มได้เลย»): every whole-building check by topic —
+    ผ่าน, or ไม่ผ่าน with each failing item under it — after the member summary."""
+    if extra is None:
+        return
+    bk.page("สรุปผลการตรวจทั้งอาคาร (นอกเหนือจากรายชิ้นส่วน)", "SummaryBuilding")
+    bad = {}
+    for topic, text in extra:
+        key = "โครงข้อแข็ง (IMF/SMF)" if topic.startswith("โครงข้อแข็ง") else topic
+        bad.setdefault(key, []).append(text)
+    n = sum(len(v) for v in bad.values())
+    bk.text(12, 32, 380, 7, ("✓ การตรวจทั้งอาคารผ่านทุกหัวข้อ" if not n else
+                             f"✗ การตรวจทั้งอาคารไม่ผ่าน {n} รายการ ใน {len(bad)} หัวข้อ — แก้ด้วยปุ่มออกแบบอัตโนมัติ/แก้ให้ผ่าน"),
+            6.2, GREEN if not n else RED, bold=True)
+    rows = [("หัวข้อการตรวจ", "ผล", "รายการที่ไม่ผ่าน")]
+    for t in list(EXTRA_TOPICS) + [k for k in bad if k not in EXTRA_TOPICS]:
+        items = bad.get(t) or []
+        rows.append((t, ("ไม่ผ่าน", RED) if items else ("ผ่าน", GREEN),
+                     ((" · ".join(items[:6]) + (f" และอีก {len(items) - 6}" if len(items) > 6 else "")), RED)
+                     if items else "-"))
+    y = 44
+    for chunk in range(0, len(rows), 30):
+        y = bk.table(10, y, [90, 24, 270], rows[chunk:chunk + 30], 7.0, left=True)
+        if chunk + 30 < len(rows):
+            bk.page("สรุปผลการตรวจทั้งอาคาร (นอกเหนือจากรายชิ้นส่วน)", "SummaryBuilding")
+            y = 34
+
+
 def reserve_page(bk: Book, members):
     """สรุปสำหรับเจ้าของอาคาร — how much more each member can take, in
     kg/m², kg per metre or tonnes per column / footing."""
@@ -1942,6 +1980,7 @@ def _write(res_all, data, path, info, critical, starts, part="all") -> dict:
     # so each can be traced to its numbers (10 Dec review: the other lines could not be checked)
     list_page(bk, "สรุปผลการตรวจสอบทุกชิ้นส่วน" + (" (คานครบทุกแนว)" if critical else ""), "Summary",
               res_all.get("_all_members") or ms)
+    extra_page(bk, res_all.get("extra"))
     reserve_page(bk, ms)
     checkload_page(bk, res_all, data)
     advice_page(bk, res_all, data)

@@ -709,10 +709,11 @@ def test_the_drawing_set_is_exported_for_every_building(monkeypatch, tmp_path):
     assert dd.bldg_box.count() == 4 and dd.bldg_box.currentData() == "each"
     saved = dd.export()
     names = sorted(os.path.basename(p) for p in saved)
-    assert names == ["set_อาคาร1.dxf", "set_อาคาร1.pdf", "set_อาคาร2.dxf", "set_อาคาร2.pdf"]
+    assert names == ["set_อาคาร1.dxf", "set_อาคาร1.pdf", "set_อาคาร1_R2010.dxf", "set_อาคาร2.dxf",
+                     "set_อาคาร2.pdf", "set_อาคาร2_R2010.dxf"]          # review 28 Dec: an R2010 copy beside R12
     assert all(open(p, "rb").read(5) == b"%PDF-" for p in saved if p.endswith(".pdf"))
     dd.bldg_box.setCurrentIndex(1)                       # one set for the whole plan
-    assert [os.path.basename(p) for p in dd.export()] == ["set.pdf", "set.dxf"]
+    assert [os.path.basename(p) for p in dd.export()] == ["set.pdf", "set.dxf", "set_R2010.dxf"]
 
 
 def test_the_rebar_button_shows_the_bars_of_the_marks_inside_see_through_concrete():

@@ -1340,7 +1340,8 @@ def split_ground_beams(data) -> list:
     if len(L) < 2:
         return []
     cut = L[len(L) // 2 - 1] if len(L) > 2 else L[0]          # the shorter half (by length)
-    keep = copy.deepcopy({k: data.get(k) for k in ("library", "assign")})
+    whole = copy.deepcopy(data)                         # the trial touches footings, combined footings, columns …
+    keep = {k: copy.deepcopy(data.get(k)) for k in ("library", "assign")}
     n2 = 2
     while f"GB{n2}" in lib:
         n2 += 1
@@ -1377,7 +1378,8 @@ def split_ground_beams(data) -> list:
     ok = not failing(C.analyse(data)) and not EX.fails(data)
     old_d = dict(data, **keep)
     if not ok or new_kg >= kg(old_d) - 1e-6:
-        data.update(keep)
+        data.clear()                                     # every key back as it was, none left from the trial
+        data.update(whole)
         return []
     lb = B.library_of(data)
     return [f"{m_} (คานคอดินแยกตามช่วง ≤ {cut:.2f} ม. / ยาวกว่า): {float(lb[m_]['b']) * 100:g}×{float(lb[m_]['h']) * 100:g} ซม. "
@@ -1506,6 +1508,25 @@ def design(data, rounds: int = 8) -> dict:
     if xl:
         out["lines"] = list(out["lines"]) + xl
         out["res"] = C.analyse(data)
+        # a thicker footing, the wall bands' weight: a column, stump or mesh left over by them sized again
+        for _k in range(3):
+            bad = [m for m in failing(out["res"]) if m.group in ("column", "footing")]
+            if not bad:
+                break
+            fb = []
+            col_ = [m for m in bad if m.group == "column"]
+            if col_:
+                lim = min(float(getattr(m, "limit", 1.0) or 1.0) for m in col_)
+                fb += design_columns(data, out["res"], target=0.98 * lim)
+            res_ = C.analyse(data)
+            fb += design_footings(data, res_) if any(m.group == "footing" for m in failing(res_)) else []
+            fb += footing_bars(data, C.analyse(data))
+            if not fb:
+                break
+            for line in fb:
+                mk = line.split(" ", 1)[0]
+                out["lines"] = [w for w in out["lines"] if w.split(" ", 1)[0] != mk] + [line]
+            out["res"] = C.analyse(data)
     out["failing"] = failing(out["res"])
     try:
         out["extra"] = EX.fails(data)
