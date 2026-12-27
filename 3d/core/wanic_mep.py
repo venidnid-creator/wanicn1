@@ -2585,9 +2585,10 @@ def bill(data, E, add, labour) -> None:
     for r in acs:
         sizes[r["ac"]] = sizes.get(r["ac"], 0) + 1
     for btu, cnt in sorted(sizes.items()):
-        add(g, f"เครื่องปรับอากาศแยกส่วนติดผนัง {btu:,} BTU/ชม. (Inverter)", cnt, "ชุด",
+        add(g, f"เครื่องปรับอากาศแยกส่วนติดผนัง {btu:,} BTU/ชม. (Inverter) พร้อมแผ่นยึดคอยล์เย็น", cnt, "ชุด",
             mat_key=f"เครื่องปรับอากาศติดผนัง {btu:,} BTU", lab=lab("5.1", f"{btu:,}"),
-            basis="ห้องนอน 800 / นั่งเล่น 900 BTU ต่อ ตร.ม.",
+            basis="ห้องนอน 800 / นั่งเล่น 900 BTU ต่อ ตร.ม. · คอยล์เย็น + คอยล์ร้อน + แผ่นยึดคอยล์เย็น "
+                  "(มากับเครื่อง ยึดผนังด้วยพุกและสกรู) ชุดละ 1",
             ref=f"{W480} 5.1 (ค่าติดตั้งเครื่อง)")
     if acs:
         n = len(acs)

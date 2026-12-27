@@ -77,3 +77,4 @@
 - Drawings: no text outside the frame (keep_inside runs on every sheet); column lines closer than 0.25 m are one line (merge_close_lines) except DPT/GOV layouts.
 
 - Covering rules (27 Dec): C.COVER_RULES slope = recommended (warn), C.COVER_MIN_PITCH = least slope (fail); spacing over the maker's fails. Car port sized to AU.CARPORT_USE 0.90. Main cable ≥ EE.METER_MAIN for the meter. L-notch rafter cantilever only up to C.NOTCH_MAX 2.0 m.
+- Every model kind must be in core/wanic_boq_review.MODEL_BOQ_WORDS (kind → words of its BOQ line; None = by the part's own name). A new kind without a BOQ line fails «วัสดุในโมเดลครบใน BOQ» and tests/test_wanic_boq_every_material.py.

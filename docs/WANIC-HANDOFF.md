@@ -775,3 +775,4 @@ Item 9: `AU` pile-footing step reset a resized cap's bars to `DEFAULT_LIB['F1'][
 - 27 Dec: หลังคาเพิงตัว L มุมบาก — จันทันตัวบ้านยื่นรับใต้ปั้นลมเฉพาะจุดมุมบาก มุมเว้นว่างเหมือนเดิม (ไม่คลุมเต็มสี่เหลี่ยม) + ตรวจช่วงยื่นในรายการคำนวณ; ตู้ควบคุมไฟฟ้าติดผนังจริงเสมอ — history (82)(83).
 
 - 27 Dec (84): stair columns removed from flights; all 11 review items of the owner's CABIN1L set fixed (see history (84)); tests test_wanic_stair_columns.py, test_wanic_review_27dec.py.
+- 27 Dec (85): «ทุกวัสดุ ต้องมีใน Boq» — every model kind mapped to its BOQ words (core/wanic_boq_review.MODEL_BOQ_WORDS), review row «วัสดุในโมเดลครบใน BOQ»; new lines for soffit fixings, AC plate, sarking, shower screen, wet zone, plant pots; test test_wanic_boq_every_material.py.

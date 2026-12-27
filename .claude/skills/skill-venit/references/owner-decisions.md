@@ -239,3 +239,4 @@ Quotes are the owner's words; dates are 2026 (Buddhist year 2569).
 - 27 Dec: หลังคาเพิงผังตัว L — «ยื่นออกมารับ เฉพาะจุดที่วงกลม เพื่อให้สมดุลกัน ไม่ใช่ยื่นออกมาจนสุดมุม»: มุมบากเว้นว่าง จันทันตัวบ้านยื่นยาวรับปั้นลมมุมบาก ห้ามคลุมหลังคาเต็มสี่เหลี่ยม. อุปกรณ์ไฟฟ้า/ตู้ไฟ «เก็บเข้ามุม หรือ เสาให้เรียบร้อย» — ห้ามลอยกลางช่องเปิด.
 
 - 27 Dec «เสาวางกลางบันไดไม่ถูกต้อง ขยับบันได หรือย้ายเสา หากไม่ได้ ให้เอาเสาออก» → stair slides first; an inner column still in a flight is removed (beam carries). «แก้ไขทุกข้อ» → all 11 review findings fixed; a covering below its maker's slope fails and is changed to metal sheet by «แก้ให้ผ่าน».
+- 27 Dec «แก้ไขเพิ่มเติม ทุกวัสดุ ต้องมีใน Boq»: every material the model lays has a BOQ line (or is named in the line it belongs to); unpriced items stay unpriced, never guessed. «ให้แก้ไขงานทั้งหมด ก่อนจะสร้างตัวติดตั้ง»: no installer until every fix is in.

@@ -9112,6 +9112,12 @@ def model_measure(groups) -> dict:
     for top in groups or []:
         for g in walk(top):
             rec = ((getattr(g, "ext", None) or {}).get(EXT_KEY)) or {}
+            if rec.get("kind") == "soffit_fix":       # the soffit's fixings, counted as the model lays them
+                import re as _re
+                m_ = _re.search(r"(\d+) จุด", getattr(g, "name", "") or "")
+                if m_:
+                    out["soffit_fix"] = out.get("soffit_fix", 0) + int(m_.group(1))
+                continue
             if rec.get("kind") not in ("pipe_supply", "pipe_drain"):
                 continue
             name = (getattr(g, "name", "") or "").strip()

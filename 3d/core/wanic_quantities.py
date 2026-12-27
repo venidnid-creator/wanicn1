@@ -1271,6 +1271,19 @@ def compute(data, gate: bool = False) -> dict:
         name, item, _rate, *_r = CAT.SANITARY[t]
         bill.add(g, name, cnt, "ชุด", mat_key=name, lab_code=item,
                  basis="นับตามแบบ", ref=f"ว480 {item}")
+    # the bathroom pieces the model lays besides the fittings (owner 27 Dec «ทุกวัสดุ ต้องมีใน Boq»): the glass
+    # shower screen and the stepped-down wet zone — priced from the price table only (unpriced until filled in)
+    wet: dict[str, int] = {}
+    for e in E["fixtures"]:
+        t = (e.get("fx") or {}).get("type")
+        if t in ("GP", "WZ"):
+            wet[t] = wet.get(t, 0) + 1
+    for t, cnt in sorted(wet.items()):
+        name = CAT.DECOR[t][0]
+        bill.add(g, name, cnt, "ชุด", mat_key=name,
+                 basis=f"นับตามโมเดล {cnt} ชุด (ห้องน้ำแยกส่วนเปียก)" if t == "GP" else
+                       f"นับตามโมเดล {cnt} จุด (พื้นลดระดับ + ขอบกันน้ำ + รางระบายน้ำ ใต้ฝักบัว)",
+                 ref="นับตามแบบ")
 
     # --- 10. Floors and ceilings by room ----------------------------------
     g = "finish"
@@ -1576,6 +1589,11 @@ def compute(data, gate: bool = False) -> dict:
                 bl.add(g, f"ค่าแรงมุง{tile['name']}", slope, "ตร.ม.",
                          lab_code=la, basis="พื้นที่ตามแนวลาดเอียง",
                          ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 · ว480 {la[:5]}")
+            if s.get("sarking"):                        # owner 27 Dec «ทุกวัสดุ ต้องมีใน Boq»: the sheet the calc weighs
+                bl.add(g, "แผ่นสะท้อนความร้อนกันน้ำรั่วใต้กระเบื้อง (Sarking)", slope, "ตร.ม.", waste=waste,
+                         mat_key="แผ่นสะท้อนความร้อนใต้กระเบื้อง (Sarking)",
+                         basis="พื้นที่ตามแนวลาดเอียง (ปูใต้แปทั้งผืน ทับซ้อนตามผู้ผลิต)",
+                         ref=f"หลักเกณฑ์ 4.2 ข้อ 1.4 (เผื่อ {waste:g}%)")
             # Special cap pieces where ridges, hips and verges meet (SCG/CPAC).
             if s.get("caps", True):                     # every roof, as the model draws them (owner 25 Dec)
                 from core import wanic_roofclip as RCL
@@ -1622,10 +1640,14 @@ def compute(data, gate: bool = False) -> dict:
                 soffit = B.soffit_area(data)
                 if soffit > 0.01:
                     sp_, snote = rprice("5.41", prices)
+                    mm_ = (data or {}).get("model_measure") or {}
+                    nfix = int(mm_.get("soffit_fix") or 0) if mm_.get("sig") == B.geo_sig(data) else 0
                     bill.add(g, "ฝ้าชายคาระแนงไม้เทียม โครงคร่าวเหล็กชุบสังกะสี "
-                                "พร้อมมุ้งกันแมลง", soffit, "ตร.ม.", mat=sp_,
+                                "พร้อมมุ้งกันแมลงและอุปกรณ์ยึดใต้จันทัน", soffit, "ตร.ม.", mat=sp_,
                              lab_code="2.2.1c",
-                             basis="พื้นที่ใต้ชายคา จากหน้าคานถึงเชิงชาย",
+                             basis="พื้นที่ใต้ชายคา จากหน้าคานถึงเชิงชาย" + (
+                                 f" · อุปกรณ์ยึด (ตัวยึดโครงซีลาย + เพลทยึด + สกรูปลายสว่าน) {nfix} จุดตามโมเดล "
+                                 "รวมในราคาต่อ ตร.ม." if nfix else " · อุปกรณ์ยึดรวมในราคาต่อ ตร.ม."),
                              ref="หลักเกณฑ์ 4.2 ข้อ 2.1 · สูตรวัสดุ 5.41 · "
                                  "ว480 2.2.1 (ฝ้าตีเว้นร่อง ไม้เทียม)", note=snote)
                     nv = B.soffit_vent_count(data)
@@ -1931,7 +1953,7 @@ def compute(data, gate: bool = False) -> dict:
         counts: dict = {}
         for e in E["fixtures"]:
             t = (e.get("fx") or {}).get("type")
-            if t in CATF.FURNITURE and t not in ("WZ",):
+            if (t in CATF.FURNITURE and t not in ("WZ",)) or t == "PL":     # PL: the plant pots, decor too
                 counts[t] = counts.get(t, 0) + 1
         for t, n_ in sorted(counts.items(), key=lambda kv: CATF.DECOR[kv[0]][0]):
             name = CATF.DECOR[t][0]

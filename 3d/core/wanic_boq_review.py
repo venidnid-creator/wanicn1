@@ -245,6 +245,126 @@ def check_model_items(lines, groups) -> list:
     return out
 
 
+#: every material kind the model lays, and the words its BOQ line(s) carry (owner 27 Dec «ทุกวัสดุ ต้องมีใน Boq») —
+#: None: matched by the part's own name (the façade pieces: each is its own line)
+MODEL_BOQ_WORDS = {
+    "footing": ('ฐานราก',),
+    "stump": ('ตอม่อ',),
+    "column": ('เสา',),
+    "beam": ('คาน',),
+    "slab": ('พื้น',),
+    "wall": ('ผนังภายนอก — ', 'ผนังภายใน — '),
+    "plaster": ('ฉาบปูน',),
+    "plinth": ('แถบสีฐานผนัง',),
+    "band": ('เสาเอ็น',),
+    "window": ('W',),
+    "door": ('D',),
+    "ceiling": ('ฝ้า',),
+    "ceiling_frame": ('โครงคร่าว',),
+    "screed": ('ปูนทรายรองพื้น', 'ปูนทราย'),
+    "floor_tile": ('พื้นปู', 'ปูนทรายพื้น'),
+    "wall_tile": ('บุกระเบื้อง',),
+    "coffer": ('ฝ้าหลุม',),
+    "led_cove": ('LED เส้น',),
+    "light": ('ดวงโคม', 'โคม'),
+    "ac": ('เครื่องปรับอากาศ',),
+    "ac_out": ('เครื่องปรับอากาศ',),
+    "ac_bracket": ('แผ่นยึดคอยล์เย็น',),
+    "light_out": ('โคมไฟติดผนังภายนอก',),
+    "outlet": ('สวิตช์', 'เต้ารับ'),
+    "panel": ('ตู้ควบคุมไฟฟ้า',),
+    "ground_rod": ('หลักดิน',),
+    "fan": ('พัดลมระบายอากาศ',),
+    "tap": ('ก๊อกสนาม',),
+    "meter": ('มาตรวัดน้ำ',),
+    "septic": ('ถังบำบัด',),
+    "manhole": ('บ่อ',),
+    "pipe_drain": ('ท่อน้ำทิ้ง', 'ท่อน้ำที่ผ่านการบำบัด'),
+    "pipe_supply": ('ท่อประปา',),
+    "grease": ('บ่อดักไขมัน',),
+    "walkway": ('ทางเท้า',),
+    "drain_pipe": ('ท่อระบายน้ำ ค.ส.ล.',),
+    "sign": ('ป้ายประชาสัมพันธ์',),
+    "conduit": ('EMT',),
+    "porch_step": ('บันไดขึ้นหน้าบ้าน',),
+    "porch_rail": ('ราวกันตก/ราวจับหน้าบ้าน',),
+    "ridge": ('โครงหลังคาเหล็ก',),
+    "hip": ('โครงหลังคาเหล็ก',),
+    "valley": ('โครงหลังคาเหล็ก',),
+    "rafter": ('โครงหลังคาเหล็ก',),
+    "post": ('โครงหลังคาเหล็ก',),
+    "wallplate": ('โครงหลังคาเหล็ก',),
+    "tiebeam": ('โครงหลังคาเหล็ก',),
+    "rbeam": ('โครงหลังคาเหล็ก',),
+    "strut": ('โครงหลังคาเหล็ก',),
+    "brace": ('โครงหลังคาเหล็ก',),
+    "headplate": ('เพลทหัวเสา', 'J-bolt'),
+    "fishplate": ('เหล็กประกับหางปลา',),
+    "postcap": ('เพลทหัวดั้ง',),
+    "purlin": ('โครงหลังคาเหล็ก',),
+    "fascia": ('เชิงชาย', 'ปั้นลม'),
+    "skin": ('กระเบื้อง', 'หลังคา'),
+    "tiles": ('กระเบื้อง', 'เหล็กรีดลอน', 'เมทัลชีท'),
+    "gutter": ('รางน้ำตะเข้',),
+    "cap": ('ครอบ',),
+    "eave_gutter": ('รางน้ำชายคา',),
+    "downspout": ('ท่อลงน้ำ',),
+    "downspout_hanger": ('ท่อลงน้ำ',),
+    "soffit_fix": ('อุปกรณ์ยึด',),
+    "soffit_vent": ('ช่องระบายอากาศฝ้าชายคา',),
+    "soffit": ('ฝ้าชายคา',),
+    "soffit_frame": ('ฝ้าชายคา',),
+    "barge": ('ปั้นลม',),
+    "infill": ('ผนังภายนอก — ', 'ไม้ฝา'),
+    "gable_board": ('ปิดหน้าจั่ว',),
+    "gable_frame": ('ปิดหน้าจั่ว',),
+    "pool": ('สระ',),
+    "pool_equip": ('สระ',),
+    "carport": ('ทางลาดรถ', 'โรงจอดรถ'),
+    "facade": None,
+    "furniture": None, "fixture": None,
+    "pile": ('เสาเข็ม',), "ground_beam": ('คานคอดิน',), "rebar": ('เหล็กเสริม',), "formwork": ('ไม้แบบ',),
+    "fence": ('รั้ว',), "gate": ('ประตูรั้ว',), "sheet": ('หลังคาเพิ่มเติม',),
+    "opening": ('ประตู', 'หน้าต่าง', 'บาน'), "trim": ('บัว',), "skirting": ('บัว',), "cornice": ('บัว',),
+    "canopy": ('กันสาด', 'หลังคาระเบียง'),
+    "stair": ('บันได',),
+    "stair_beam": ('คาน',),
+    "stair_rail": ('ราวบันได',),
+    "stair_finish": ('ผิวบันได',),
+    "access": ('ทางลาดผู้ใช้รถเข็น',),
+    "stair_post": ('เสา',),
+    "gable": ('ปิดหน้าจั่ว',)
+}
+#: façade parts whose BOQ line words differ from the model's name
+FACADE_WORDS = {"ระแนงไม้ตกแต่ง": "ระแนงไม้", "แผ่นผนังไม้หลังระแนง": "แผ่นผนังไม้",
+                "โซนเปียกฝักบัว พื้นลดระดับ 5 ซม. ขอบหินกันน้ำ + รางระบายน้ำ": "โซนเปียกฝักบัว"}
+
+
+def check_model_kinds(lines, groups) -> list:
+    """Every material of the model has its line in the BOQ (owner 27 Dec «ทุกวัสดุ ต้องมีใน Boq»): one row, and the
+    kinds (or façade parts) still missing named."""
+    descs = [str(ln.get("desc", "")) + " " + str(ln.get("basis", "")) for ln in lines]
+    miss, unknown = [], []
+    for g in _leaves(groups):
+        rec = _rec(g)
+        k = rec.get("kind")
+        if not k or k in NOT_WORK:
+            continue
+        if k not in MODEL_BOQ_WORDS:
+            unknown.append(k)
+            continue
+        words = MODEL_BOQ_WORDS[k]
+        if words is None:
+            head = (getattr(g, "name", "") or "").split(" ·")[0].strip()
+            words = (FACADE_WORDS.get(head, head),)
+        if not any(any(w in d for w in words) for d in descs):
+            miss.append(k if MODEL_BOQ_WORDS[k] is not None else f"{k}: {words[0]}")
+    miss, unknown = sorted(set(miss)), sorted(set(unknown))
+    ok = not miss and not unknown
+    return [(ok, "วัสดุในโมเดลครบใน BOQ", "ทุกวัสดุในโมเดลมีรายการใน BOQ" if ok else
+             "ยังไม่มีใน BOQ: " + ", ".join(miss + [f"{u} (ชนิดใหม่ ยังไม่ได้จับคู่)" for u in unknown]))]
+
+
 def review(result, groups=None) -> dict:
     lines = (result or {}).get("lines") or []
     rows = check_lines(lines)
@@ -252,6 +372,7 @@ def review(result, groups=None) -> dict:
         rows += check_objects(groups)
         rows += check_model(lines, groups)
         rows += check_model_items(lines, groups)
+        rows += check_model_kinds(lines, groups)
     priced = [ln for ln in lines if _num(ln.get("qty")) > 0]
     miss = [ln for ln in priced if ln.get("missing")]
     if miss:
