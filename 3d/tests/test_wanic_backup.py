@@ -129,10 +129,19 @@ def test_the_trade_tables_equal_the_backup_sheet_and_are_in_the_workbook():
     beam = tabs["ง. คาน"]
     assert abs(beam["total"][6] - qty("ground_beam") - qty("beam") - qty("roof_beam")) < 0.01
     assert abs(tabs["ช. ผนัง"]["total"][8] - qty("wall")) < 0.01
-    assert abs(tabs["ญ. ประตู-หน้าต่าง"]["total"][5] - qty("opening")) < 0.01
+    assert abs(tabs["ญ. ประตู-หน้าต่าง"]["total"][8] - qty("opening")) < 0.01
+    # owner 27 Dec (the takeoff workbooks): lintels by size, fixtures room by room, the PE sheet — each part
+    # adds up to its bill line
+    for sec_ in ("lintel", "sanitary", "plastic"):
+        part = next((p for p in BK.build(r) if p.get("sec") == sec_), None)
+        assert part and part["checks"] and all(c["ok"] for c in part["checks"]), sec_
     summ = next(t for k, t in tabs.items() if k.startswith("ฐ."))
     assert sum(1 for x in summ["rows"] if isinstance(x, list)) == len(r["lines"])
     assert any(isinstance(x, dict) for x in summ["rows"])                  # the หมวดงาน headings
     td = {"rates": Q.to_rates(r), "settings": {"project": "ทดสอบ"}}
     xb = T.boq_xlsx_bytes(T.compute([], td), T.settings_of(td), backup=r)
     assert "ตารางถอดแบบ" in zipfile.ZipFile(io.BytesIO(xb)).read("xl/workbook.xml").decode("utf-8")
+    assert "BOQ เอกชน" in zipfile.ZipFile(io.BytesIO(xb)).read("xl/workbook.xml").decode("utf-8")
+    pb = T.private_boq_rows(r)
+    assert pb["oh"] == Q.DEFAULT_OPTIONS["private_oh"] and len(pb["rows"]) == len(r["lines"])
+    assert abs(pb["total"][5] - pb["total"][2] * (1 + pb["oh"] / 100) * 1.07) < 0.05

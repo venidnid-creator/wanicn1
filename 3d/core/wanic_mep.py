@@ -1578,6 +1578,32 @@ def has_wall(E, k, x, y, tol=0.12) -> bool:
     return False
 
 
+def comm_points(E, rooms=None) -> list:
+    """[(kind "tv"/"lan"/"tel", cable length m)] — the communication outlets (ระบบสื่อสาร) and the length of
+    each one's home run to the panel's corner, along the floor (x + y), up a storey a floor, and 2 × 2.40 m
+    in the walls (down to the outlet, up at the panel)."""
+    rooms = rooms if rooms is not None else plan(E.get("_data"), E)
+    if not rooms:
+        return []
+    sp_ = panel_spot(E, rooms) or {}
+    px, py = float(sp_.get("x", 0.0)), float(sp_.get("y", 0.0))
+    H = float(E.get("H") or 3.0)
+    out = []
+    tel = False
+    for r in rooms:
+        if not r.get("tv"):
+            continue
+        rm = r["room"]
+        cx, cy = float(rm["x"]) + float(rm["w"]) / 2, float(rm["y"]) + float(rm["d"]) / 2
+        L = abs(cx - px) + abs(cy - py) + r["floor"] * H + 2 * 2.40
+        for _i in range(int(r["tv"])):
+            out += [("tv", L), ("lan", L)]
+        if not tel and r["kind"] == "living":
+            out.append(("tel", L))
+            tel = True
+    return out
+
+
 def panel_spot(E, rooms) -> dict:
     """Where the consumer unit hangs: on the front wall (the room's low-y face) of the first living /
     bed room with a door, 45 cm aside of that door, its bottom 1.50 m up: {"rec", "x", "y", "z"}."""
@@ -2498,6 +2524,38 @@ def bill(data, E, add, labour) -> None:
     if tvs:
         add(g, "เต้ารับโทรทัศน์ (TV Outlet)", tvs, "ชุด", mat_key="เต้ารับโทรทัศน์",
             lab=lab("4.53", "T.V. Outlet"), basis="ห้องนอน/ห้องนั่งเล่น", ref=f"{W480} 4.53")
+    # ระบบสื่อสาร (ตารางถอดแบบของ อ.โสภณ «งานระบบสื่อสาร»): TV, LAN and telephone — a TV and a LAN
+    # outlet in every room that has a TV point (bedrooms, living), one telephone outlet in the living room;
+    # each its own cable home-run to the panel's corner, measured on the model: along the floor (x + y), up
+    # one storey height a floor, and 2 × 2.40 m down/up the wall to the outlet and at the panel
+    comm = comm_points(E, rooms)
+    if comm:
+        runs = {"tv": 0.0, "lan": 0.0, "tel": 0.0}
+        n_ = {"tv": 0, "lan": 0, "tel": 0}
+        for kind_, length_ in comm:
+            runs[kind_] += length_
+            n_[kind_] += 1
+        if n_["lan"]:
+            add(g, "เต้ารับคอมพิวเตอร์ (LAN Outlet RJ45 CAT6)", n_["lan"], "ชุด", mat_key="เต้ารับ LAN RJ45 CAT6",
+                lab=lab("4.53", "Computer Outlet"), basis="1 จุดคู่กับเต้ารับโทรทัศน์ทุกจุด (ห้องนอน/ห้องนั่งเล่น)",
+                ref=f"ระบบสื่อสาร · {W480} 4.53")
+        if n_["tel"]:
+            add(g, "เต้ารับโทรศัพท์ (Telephone Outlet RJ11)", n_["tel"], "ชุด", mat_key="เต้ารับโทรศัพท์ RJ11",
+                lab=lab("4.53", "Telephone Outlet"), basis="1 จุดที่ห้องนั่งเล่น", ref=f"ระบบสื่อสาร · {W480} 4.53")
+        how_ = "วัดในโมเดล: ตามพื้นจากตู้ไฟ (x + y) + ความสูงชั้น + ขึ้น/ลงผนัง 2 × 2.40 ม."
+        if runs["tv"]:
+            add(g, "สายนำสัญญาณโทรทัศน์ RG6 (ระบบสื่อสาร)", runs["tv"], "ม.", waste=5.0, mat_key="สาย RG6",
+                basis=f"{n_['tv']} จุด เดินตรงถึงตู้ · " + how_, ref="ระบบสื่อสาร (ไม่มีในบัญชี ว480 — ค่าแรงกรอกเอง)")
+        if runs["lan"]:
+            add(g, "สาย UTP CAT6 (ระบบสื่อสาร)", runs["lan"], "ม.", waste=5.0, mat_key="สาย UTP CAT6",
+                basis=f"{n_['lan']} จุด เดินตรงถึงตู้ · " + how_, ref="ระบบสื่อสาร (ไม่มีในบัญชี ว480 — ค่าแรงกรอกเอง)")
+        if runs["tel"]:
+            add(g, "สายโทรศัพท์ Ap-Fig 8 (0.50 มม.) 4 คู่ (ระบบสื่อสาร)", runs["tel"], "ม.", waste=5.0,
+                mat_key="สายโทรศัพท์ Ap-Fig 8 0.50 มม. 4 คู่", lab=lab("4.27", "4 Pairs"),
+                basis=f"{n_['tel']} จุด · " + how_, ref=f"ระบบสื่อสาร · {W480} 4.27")
+        add(g, "ท่อร้อยสาย EMT ½\" ระบบสื่อสาร (แยกจากท่อไฟฟ้า)", sum(runs.values()), "ม.", waste=5.0,
+            mat_key="ท่อ EMT 1/2 นิ้ว", lab=lab("4.44", "20 mm"),
+            basis="ยาวเท่าแนวสายสื่อสาร (1 ท่อต่อ 1 จุด)", ref=f"ระบบสื่อสาร · {W480} 4.44")
     c_light = max(1, math.ceil(lights / 10))
     c_out = max(1, math.ceil(outlets / 8))
     circuits = c_light + c_out + len(acs) + heaters
@@ -2510,7 +2568,7 @@ def bill(data, E, add, labour) -> None:
         mat_key="สาย THW 1.5 ตร.มม.", lab=lab("4.22", "1.5 sq"),
         basis=f"ท่อวงจรแสงสว่างในโมเดล {lay['light_m']:.1f} ม. × 3 เส้น + เผื่อต่อสาย {slack} ม./จุด",
         ref=f"วสท. 2001 · {W480} 4.22")
-    wire2 = 3 * (lay["power_m"] + slack * outlets) + tvs * 8.0
+    wire2 = 3 * (lay["power_m"] + slack * outlets)
     add(g, "สาย IEC 01 (THW) 2.5 ตร.มม. (วงจรเต้ารับ L N G)", wire2, "ม.",
         mat_key="สาย THW 2.5 ตร.มม.", lab=lab("4.24"),
         basis=f"ท่อวงจรเต้ารับในโมเดล {lay['power_m']:.1f} ม. × 3 เส้น + เผื่อต่อสาย {slack} ม./จุด",

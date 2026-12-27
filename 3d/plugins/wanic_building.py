@@ -2575,6 +2575,27 @@ class BoqDialog(QDialog):
             sp = _spin(0.0, 0.5, float(o[key]), 0.01)
             self.sand[key] = sp
             f.addRow(th, sp)
+        # ตัวเลือกจากตารางถอดแบบของ อ.โสภณ (owner 27 Dec «นำไปปรับใช้ 100 เปอร์เซ็น»)
+        for key, th in (("col_lap", "คิดระยะต่อทาบเหล็กยืนเสาทุกชั้น (ไม่ติ๊ก = รวมในเผื่อเหล็กตามหลักเกณฑ์)"),
+                        ("ground_plastic", "แผ่นพลาสติกรองใต้พื้นวางบนดิน"),
+                        ("skim_coat", "ฉาบผิวบาง (Skim Coat) ทับผิวฉาบภายในทั้งหมด"),
+                        ("chicken_wire", "ตะแกรงกรงไก่ที่รอยต่อผนังก่อกับเสา-คาน (กันร้าว)")):
+            c = QCheckBox(th)
+            c.setChecked(bool(o.get(key)))
+            self.opt[key] = c
+            f.addRow(c)
+        for key, lo, hi, step, th in (("dig_offset", 0.0, 1.0, 0.05,
+                                       "ระยะเผื่อขุดด้านข้างฐานราก (ม.) — 0 = ตามหลักเกณฑ์ (เผื่อ 30% / 0.50 ม.)"),
+                                      ("pile_test_pct", 0.0, 100.0, 5.0,
+                                       "ทดสอบความสมบูรณ์เสาเข็ม (% ของจำนวนเข็ม) — 0 = ไม่คิด"),
+                                      ("private_oh", 0.0, 50.0, 1.0,
+                                       "BOQ เอกชน: ค่าดำเนินการ+กำไร (%)")):
+            sp = _spin(lo, hi, float(o.get(key) or 0.0), step)
+            self.sand[key] = sp
+            f.addRow(th, sp)
+        self.wallpaper = QLineEdit(str(o.get("wallpaper_rooms") or ""))
+        self.wallpaper.setPlaceholderText("เช่น ห้องนอน, ห้องนั่งเล่น (ว่าง = ไม่มีวอลเปเปอร์)")
+        f.addRow("ติดวอลเปเปอร์ในห้อง (ชื่อห้องขึ้นต้นด้วย)", self.wallpaper)
         # เฟอร์นิเจอร์ → หมวด 16 ครุภัณฑ์ (owner, 27 Nov): no Factor F, VAT 7 %, labour ≤ 30 %
         self.furn = QCheckBox("คิดเฟอร์นิเจอร์ในโมเดลเป็นครุภัณฑ์ (หมวด 16 — ไม่คูณ Factor F · บวกภาษี 7 %)")
         self.furn.setChecked(bool(o.get("furniture", True)))
@@ -3198,6 +3219,7 @@ class BoqDialog(QDialog):
         o = {k: c.isChecked() for k, c in self.opt.items()}
         o.update({k: c.currentData() for k, c in self.recipe.items()})
         o.update({k: sp.value() for k, sp in self.sand.items()})
+        o["wallpaper_rooms"] = self.wallpaper.text().strip()
         o["furniture"] = self.furn.isChecked()
         o["furn_lab_pct"] = min(self.furn_pct.value(), 30.0)
         self._write("boq_options", o)

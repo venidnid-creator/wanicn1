@@ -71,6 +71,9 @@ DEFAULT_OPTIONS = {"finishes": True, "paint": True, "roofing": "tile",
                    # ทดสอบความสมบูรณ์เสาเข็ม (ร้อยละของจำนวนเข็ม, 0 = ไม่คิด), ค่าดำเนินการ+กำไร (BOQ เอกชน)
                    "dig_offset": 0.0, "col_lap": False, "ground_plastic": True, "pile_test_pct": 0.0,
                    "private_oh": 20.0,
+                   # งานผนังเพิ่มเติม (ตารางถอดแบบงานสถาปัตย์): วอลเปเปอร์ในห้องที่ชื่อขึ้นต้นด้วยคำที่กรอก (คั่นด้วย
+                   # จุลภาค, ว่าง = ไม่มี), ฉาบผิวบาง (Skim Coat) ทับฉาบภายในทั้งหมด, ตะแกรงกรงไก่ที่รอยต่อผนังกับเสา/คาน
+                   "wallpaper_rooms": "", "skim_coat": False, "chicken_wire": False,
                    # เฟอร์นิเจอร์ (owner, 27 Nov): billed as ครุภัณฑ์ (หมวด 16 — no Factor F, + VAT 7 %),
                    # labour (fitting, delivery) a share of the material bought, at most 30 %
                    "furniture": True, "furn_lab_pct": 30.0}
@@ -1207,12 +1210,26 @@ def compute(data, gate: bool = False) -> dict:
         # none at the floor), as the 3D band.
         band = float(s.get("band", 0.10))
         band_m = 0.0
+        # เอ็นทับหลังแยกขนาด (ตารางถอดแบบของ อ.โสภณ: 0.10×0.10, 0.10×0.20, 0.15×0.20 …): the band is as
+        # thick as the wall it is cast in — each opening's wall found by the opening itself
+        ext_of = {id(op_): bool(wl_["exterior"]) for wl_ in E["walls"] for op_ in wl_["openings"]}
+        band_by: dict = {}
         if band > 0:
             for op in E["openings"]:
                 above = "RB1" if op["floor"] == n - 1 else "B1"
                 wh = H - float(lib[above]["h"])
-                band_m += B.band_length(op["w"], op["h"], op["sill"],
-                                        op["type"] != "window", band, wh)
+                m_ = B.band_length(op["w"], op["h"], op["sill"], op["type"] != "window", band, wh)
+                band_m += m_
+                ext_ = ext_of.get(id(op.get("op")))
+                t_ = (B.wall_spec(s, ext_)["t"] if ext_ is not None else
+                      max(B.wall_spec(s, True)["t"], B.wall_spec(s, False)["t"]))
+                band_by[round(float(t_), 3)] = band_by.get(round(float(t_), 3), 0.0) + m_
+                if m_ > 0:
+                    bk("lintel", str(op.get("op", {}).get("style") or op["type"]),
+                       f"{at(float(op['op']['x']), float(op['op']['y']))} ชั้น {op['floor'] + 1}",
+                       f"รอบช่อง {op['w']:.2f}×{op['h']:.2f} ม. ({'ประตู ไม่มีด้านพื้น' if op['type'] != 'window' else '4 ด้าน'})",
+                       m_, "ม.", f"เอ็นทับหลัง ค.ส.ล. ขนาด {t_:.2f}×{band:.2f} ม. (เสาเอ็นและคานทับหลังรอบประตู-หน้าต่าง)",
+                       t=float(t_), band=band, w=float(op["w"]), h=float(op["h"]))
         wall_a -= band_m * band
         for (ext, code), area in sorted(by_type.items(), key=lambda kv: not kv[0][0]):
             wp, wnote = rprice(code, prices)
@@ -1224,14 +1241,13 @@ def compute(data, gate: bool = False) -> dict:
                            "ลึกคาน) − ช่องเปิด − เสาเอ็น/ทับหลัง",
                      ref=f"หลักเกณฑ์ 4.2 ข้อ 3.1 · สูตรวัสดุ {code}"
                          " · ว480 2.3.1", note=wnote)
-        if band_m:
-            full = max(B.wall_spec(s, True)["t"], B.wall_spec(s, False)["t"]) >= 0.15
+        for t_, m_ in sorted(band_by.items()):
+            full = t_ >= 0.15
             code = "4.2" if full else "4.1"
             bp_, bn_ = rprice(code, prices)
-            bill.add(g, f"เสาเอ็นและคานทับหลัง ค.ส.ล. รอบประตู-หน้าต่าง "
-                        f"(กว้าง {band * 100:.0f} ซม.)", band_m, "ม.", mat=bp_,
-                     lab_code="2.3.1f" if full else "2.3.1e",
-                     basis="รอบช่องเปิดทั้ง 4 ด้าน (ประตูไม่มีด้านพื้น)",
+            bill.add(g, f"เอ็นทับหลัง ค.ส.ล. ขนาด {t_:.2f}×{band:.2f} ม. (เสาเอ็นและคานทับหลังรอบประตู-หน้าต่าง)",
+                     m_, "ม.", mat=bp_, lab_code="2.3.1f" if full else "2.3.1e",
+                     basis=f"รอบช่องเปิดทั้ง 4 ด้าน (ประตูไม่มีด้านพื้น) · หนาเท่าผนัง {t_:.2f} ม. กว้าง {band:.2f} ม.",
                      ref=f"สูตรวัสดุ {code} · ว480 2.3.1", note=bn_)
         pp, pnote = rprice(o["plaster_recipe"], prices)
         bill.add(g, "ฉาบปูนเรียบ ผนังภายใน", int_face - tile_a, "ตร.ม.",
@@ -1289,6 +1305,46 @@ def compute(data, gate: bool = False) -> dict:
                      note="ค่าวัสดุอย่างเดียว (ค่าแรงรวมในฉาบปูนโครงสร้าง/ขอบช่องเปิด)")
         struct_int = aq["col_int"] + aq["beam_int"] + aq["reveal"]
         struct_ext = aq["col_ext"] + aq["beam_ext"]
+        # วอลเปเปอร์ (ตารางถอดแบบงานสถาปัตย์ «งาน WallPaper»): the rooms named in the option, every wall round
+        # the clear room up to the ceiling, round the doors and the windows (as the model's tiles are measured)
+        from core import wanic_tiling as TL_
+        wp_words = [w_.strip() for w_ in str(o.get("wallpaper_rooms") or "").split(",") if w_.strip()]
+        wp_a = 0.0
+        if wp_words:
+            for e in B.room_slabs(E):
+                rm = e["room"]
+                if not str(rm.get("name") or "").startswith(tuple(wp_words)):
+                    continue
+                fin_ = CAT.finish_of(rm, None, s)
+                if fin_.get("wall_tile") and float(fin_.get("tile_h") or 0) > 0:
+                    continue                            # a tiled room has no wallpaper
+                a_ = TL_.wall_tile_area(E, rm, e["floor"], {"wall_tile": "wallpaper", "tile_h": E["H"]})
+                if a_ > 0:
+                    wp_a += a_
+                    bk("wallpaper", rm.get("name") or "ห้อง", f"ชั้น {e['floor'] + 1}",
+                       "รอบห้องสุทธิ × สูงถึงฝ้า − ช่องเปิด", a_, "ตร.ม.", "ติดวอลเปเปอร์ผนัง (รวมกาวและรองพื้นกันชื้น)")
+            bill.add(g, "ติดวอลเปเปอร์ผนัง (รวมกาวและรองพื้นกันชื้น)", wp_a, "ตร.ม.", waste=10.0,
+                     mat_key="วอลเปเปอร์ (ต่อ ตร.ม.)",
+                     basis="ห้อง: " + ", ".join(wp_words) + " — รอบห้องสุทธิ × สูงถึงฝ้า − ช่องเปิด (เผื่อต่อลาย 10%)",
+                     ref="ตารางถอดแบบงานผนัง (งาน WallPaper) · ราคาผู้ขาย")
+        if o.get("skim_coat"):
+            sk_a = int_face - tile_a
+            bill.add(g, "ฉาบผิวบาง (Skim Coat) ทับผิวฉาบภายใน", sk_a, "ตร.ม.", waste=5.0,
+                     mat_key="ปูนฉาบผิวบาง Skim Coat (ต่อ ตร.ม.)",
+                     basis="เท่าพื้นที่ฉาบเรียบผนังภายใน (หักส่วนที่บุกระเบื้อง)",
+                     ref="ตารางถอดแบบงานผนัง (งานฉาบผิวบาง)")
+        if o.get("chicken_wire"):
+            cw_m = 0.0
+            for wl in E["walls"]:
+                bh_ = float(lib[wl["beam"]]["h"])
+                hh_ = H - bh_
+                faces = 2
+                # two joints at the columns and one under the beam, on each plastered face
+                cw_m += faces * (2 * hh_ + max(float(wl["L"]) - col_b, 0.0))
+            bill.add(g, "ตะแกรงกรงไก่ กว้าง 0.20 ม. ที่รอยต่อผนังก่อกับเสา-คาน ค.ส.ล. (กันร้าว)", cw_m, "ม.",
+                     waste=5.0, mat_key="ตะแกรงกรงไก่ กว้าง 0.20 ม. (ต่อ ม.)", only="mat",
+                     basis="ทุกแนวผนัง 2 ด้าน: ข้างเสา 2 แนว × สูงใต้คาน + ใต้ท้องคาน ยาวสุทธิ",
+                     ref="ตารางถอดแบบงานผนัง (เหล็กตะแกรงกรงไก่) · ค่าแรงรวมในงานฉาบ")
         if o["paint"]:
             # สีทาบ้าน (owner, 17 Dec «ทาสี … และคิดค่า Boq ด้วย ทุกหลัง»): each line names its colour, and the
             # band along the foot of the outside walls is its own line in its own colour
@@ -1307,10 +1363,11 @@ def compute(data, gate: bool = False) -> dict:
             acc_n = sc["accent_name"] if sc else "เทาเข้ม"
             from_ = f" · โทนสี «{sc['name']}» ({sc['mood']}) ตามภาพบ้าน" if sc else ""
             bill.add(g, f"ทาสีน้ำอะครีลิค ภายใน{inn} (รองพื้น 1 + จริง 2 เที่ยว)",
-                     int_face - tile_a + struct_int, "ตร.ม.",
+                     int_face - tile_a + struct_int - wp_a, "ตร.ม.",
                      mat_key="สีน้ำอะครีลิค ภายใน (ต่อ ตร.ม.)",
-                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน + ฉาบโครงสร้างภายใน" + from_
-                     + paint_buy(int_face - tile_a + struct_int),
+                     lab_code="2.8.1a", basis="เท่าพื้นที่ฉาบเรียบภายใน + ฉาบโครงสร้างภายใน"
+                     + (" − ผนังที่ติดวอลเปเปอร์" if wp_a else "") + from_
+                     + paint_buy(int_face - tile_a + struct_int - wp_a),
                      ref="สูตรวัสดุ 10.2 · ว480 2.8.1")
             bill.add(g, f"ทาสีน้ำอะครีลิค ภายนอก{wall_n} (รองพื้น 1 + จริง 2 เที่ยว)",
                      ext_face + struct_ext - plinth_a, "ตร.ม.",
@@ -1341,7 +1398,9 @@ def compute(data, gate: bool = False) -> dict:
            f"กว้าง {w:.2f} × สูง {h:.2f} = {w * h:.2f} ตร.ม. · ขอบรอบช่อง {2 * (w + h):.2f} ม."
            + (f" · ขอบล่างสูงจากพื้น {op['sill']:.2f} ม." if op.get("sill") else ""), 1, "ชุด",
            f"{tag} — ชุดอลูมิเนียมพร้อมกระจกและอุปกรณ์" if sp_["frame"] == "alu" else f"{tag} — วงกบ",
-           w=w, h=h, sill=float(op.get("sill") or 0.0), door=sp_["kind"] == "door", name=sp_["name"])
+           w=w, h=h, sill=float(op.get("sill") or 0.0), door=sp_["kind"] == "door", name=sp_["name"],
+           frame=sp_.get("frame"), leaf=sp_.get("leaf"), leaves=int(sp_.get("leaves") or 1),
+           slide=bool(sp_.get("slide")), colour=sp_.get("colour"), glass=float(sp_.get("glass") or 0.0))
     for (code, w, h), cnt in sorted(sets.items()):
         spec = CAT.OPENING_TYPES[code]
         door = spec["kind"] == "door"
@@ -1401,14 +1460,33 @@ def compute(data, gate: bool = False) -> dict:
     # --- 9. Sanitary ware --------------------------------------------------
     g = "sanitary"
     fx: dict[str, int] = {}
-    for e in E["fixtures"]:
+    # a bathroom with none placed gets the standard set for its size — the one the drawings draw in it
+    # (owner 27 Dec, the takeoff tables «สุขภัณฑ์รายห้อง»: the bill and the drawings the same pieces)
+    from core import wanic_drawings as DR_
+    from core import wanic_std_sheets as STD_
+    std_fx: list = []
+    for k_, rm_ in DR_.bathrooms(E):
+        if not any(f_["floor"] == k_ and DR_._inside(f_["fx"], rm_) for f_ in E["fixtures"]):
+            # its floor drain is the MEP's own (one in every wet room, «ตะแกรงกันกลิ่น ฟลอร์เดรน»): not twice
+            std_fx += [dict(f_, std=True, room=rm_) for f_ in STD_.bath_fixtures(E, k_, rm_)
+                       if (f_.get("fx") or {}).get("type") != "FD"]
+    all_fx = list(E["fixtures"]) + std_fx
+    rooms_all = [(f_["floor"], r_) for f_ in E["slabs"] for r_ in [f_["room"]]]
+    for e in all_fx:
         t = e["fx"].get("type")
         if t in CAT.SANITARY:
             fx[t] = fx.get(t, 0) + 1
+            rm_ = e.get("room") or next((r_ for k_, r_ in rooms_all if k_ == e["floor"] and DR_._inside(e["fx"], r_)),
+                                         None)
+            bk("sanitary", CAT.SANITARY[t][0], f"{(rm_ or {}).get('name', 'ห้อง')} ชั้น {e['floor'] + 1}",
+               "ชุดมาตรฐานตามขนาดห้อง (ตามแบบขยายห้องน้ำ)" if e.get("std") else "วางในโมเดล", 1, "ชุด",
+               CAT.SANITARY[t][0])
     for t, cnt in fx.items():
         name, item, _rate, *_r = CAT.SANITARY[t]
+        n_std = sum(1 for e in std_fx if e["fx"].get("type") == t)
         bill.add(g, name, cnt, "ชุด", mat_key=name, lab_code=item,
-                 basis="นับตามแบบ", ref=f"ว480 {item}")
+                 basis="นับตามแบบ" + (f" (รวมชุดมาตรฐาน {n_std} ชุด ในห้องน้ำที่ยังไม่ได้วาง — ตามแบบขยายห้องน้ำ)"
+                                      if n_std else ""), ref=f"ว480 {item}")
     # the bathroom pieces the model lays besides the fittings (owner 27 Dec «ทุกวัสดุ ต้องมีใน Boq»): the glass
     # shower screen and the stepped-down wet zone — priced from the price table only (unpriced until filled in)
     wet: dict[str, int] = {}
@@ -1525,7 +1603,10 @@ def compute(data, gate: bool = False) -> dict:
         for e in B.room_slabs(E):
             sk = B.room_skirting(s, e["room"])
             if sk and B._has_trim(E, e["room"], "skirting", e["floor"]):
-                sk_len[sk] = sk_len.get(sk, 0.0) + B.trim_length(E, e["room"], e["floor"])
+                L_ = B.trim_length(E, e["room"], e["floor"])
+                sk_len[sk] = sk_len.get(sk, 0.0) + L_
+                bk("trim", "บัวเชิงผนัง", f"{e['room'].get('name', '')} ชั้น {e['floor'] + 1}",
+                   "รอบห้องตามผิวผนัง หักช่องประตู", L_, "ม.", B.SKIRTING_TYPES[sk][0])
         for sk, L in sk_len.items():
             name, lab, _h, _t, rate = B.SKIRTING_TYPES[sk]
             bill.add(g, name, L, "ม.", mat_key=f"{name} (วัสดุ)", lab=float(rate),
@@ -1539,6 +1620,8 @@ def compute(data, gate: bool = False) -> dict:
                 if B._has_trim(E, e["room"], "cornice", e["floor"]):
                     x0, y0, x1, y1 = B.room_inner(E, e["room"], e["floor"])
                     L += 2 * ((x1 - x0) + (y1 - y0))
+                    bk("trim", "บัวฝ้าเพดาน", f"{e['room'].get('name', '')} ชั้น {e['floor'] + 1}",
+                       f"2 × ({x1 - x0:.2f} + {y1 - y0:.2f})", 2 * ((x1 - x0) + (y1 - y0)), "ม.", name)
             bill.add(g, name, L, "ม.", mat_key=f"{name} (วัสดุ)", lab_code=lab,
                      basis="รอบห้องที่มีฝ้า", ref="ว480 2.2.5")
 
@@ -2139,7 +2222,8 @@ def compute(data, gate: bool = False) -> dict:
     # แบบนำเข้าไม่สมบูรณ์ (owner, 3 Dec): what the program added says so on its lines and in the notes
     from core import wanic_import_fill as IF
     IF.boq_notes(data, bill.lines, notes)
-    return {"lines": bill.lines, "groups": groups, "need": need, "backup": backup, "rebar_by": rebar_by,
+    return {"private_oh": float(o.get("private_oh") or 0.0),
+            "lines": bill.lines, "groups": groups, "need": need, "backup": backup, "rebar_by": rebar_by,
             "totals": _totals(bill.lines), "rebar": rebar, "notes": notes,
             "province": province, "price_month": month,
             "price_ref": price_ref(province, month),

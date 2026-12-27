@@ -31,10 +31,14 @@ SECTIONS = (
     ("plastic", "12.1 แผ่นพลาสติกรองใต้พื้นวางบนดิน"),
     ("stair", "13. บันได"),
     ("wall", "14. งานก่อผนัง"),
+    ("lintel", "14.1 เอ็นทับหลัง ค.ส.ล. (แยกขนาด)"),
     ("wall_tile", "15. วัสดุกรุผนัง (บุกระเบื้อง)"),
+    ("wallpaper", "15.1 วอลเปเปอร์ (รายห้อง)"),
     ("opening", "16. ประตู-หน้าต่าง"),
+    ("sanitary", "16.1 สุขภัณฑ์ (รายห้อง)"),
     ("floor", "17. ผิวพื้น"),
     ("ceiling", "18. ฝ้าเพดาน"),
+    ("trim", "18.1 บัวเชิงผนัง + บัวฝ้าเพดาน (รายห้อง)"),
     ("roof_steel", "19. โครงหลังคาเหล็ก"),
     ("roof", "20. ผืนหลังคา (มุงหลังคา)"),
 )
@@ -298,6 +302,34 @@ def _table(title, head, rows, sums=()):
     return {"title": title, "head": list(head), "rows": rows, "total": total, "flags": []}
 
 
+_MAT_TH = {"alu": "อลูมิเนียม", "wood": "ไม้", "upvc": "uPVC", "pvc": "PVC", "steel": "เหล็ก", "glass": "กระจก"}
+_COLOUR_TH = {"black": "ดำ", "white": "ขาว", "wood": "ไม้สีธรรมชาติ", "wood_dark": "ไม้สีเข้ม", "grey": "เทา",
+              "silver": "อลูมิเนียมสีเงิน", "bronze": "ชา/บรอนซ์", "natural": "สีอลูมิเนียมธรรมชาติ"}
+
+
+def _leaf_text(d) -> str:
+    """ชนิดบาน (ตารางถอดแบบประตู-หน้าต่าง): the leaf's material, how it opens, how many, the glass."""
+    how = "บานเลื่อน" if d.get("slide") else ("บานเปิด" if d.get("door") or (d.get("leaves") or 1) else "บานติดตาย")
+    g = f" กระจก {d.get('glass', 0) * 100:.0f}%" if d.get("glass") else ""
+    return f"{how} {d.get('leaves') or 1} บาน {_MAT_TH.get(d.get('leaf'), d.get('leaf') or '')}{g}".strip()
+
+
+def _plaster_kind(r, d) -> str:
+    """The plaster and paint of a wall run (ตารางถอดแบบงานผนัง «ประเภทผนังฉาบ»)."""
+    if "หน้าจั่ว" in str(r.get("item")):
+        return "ฉาบภายนอกด้านเดียว"
+    return "ฉาบ+สี ภายใน+ภายนอก" if d.get("ext") else "ฉาบ+สี ภายใน 2 ด้าน"
+
+
+def _faces(r, d) -> list:
+    """[inside m², outside m²] of a wall run's faces as the plaster lines take them (before the tiled part
+    of a room is taken off — the bill's «ฉาบปูนเรียบ ผนังภายใน» line is less by the wall tiles)."""
+    face = round((d.get("gross") or r["qty"]) - sum(w_ * h_ for w_, h_, _s in d.get("ops") or []), 3)
+    if "หน้าจั่ว" in str(r.get("item")):
+        return [0, round(r["qty"], 3)]
+    return [face, face] if d.get("ext") else [round(2 * face, 3), 0]
+
+
 def tables(result) -> list:
     """``[{"title", "head", "rows", "total"}]`` — the take-off as tables by trade (see above)."""
     rows = list((result or {}).get("backup") or [])
@@ -379,11 +411,13 @@ def tables(result) -> list:
                       round(d.get("H", 0) - d.get("beam", 0), 3), round(d.get("gross") or 0, 3),
                       ", ".join(d.get("names") or []) or "-", oa,
                       round((d.get("gross") or 0) - oa - (d.get("net") or r["qty"]), 3) if d.get("gross") else 0,
-                      round(r["qty"], 3), _mat(r["line"])])
+                      round(r["qty"], 3), _plaster_kind(r, d)] + _faces(r, d) + [_mat(r["line"])])
         out.append(_table("ช. ผนัง", ("ตำแหน่ง/แนวผนัง", "ชนิดผนัง", "ยาวสุทธิ (ม.)", "สูงสุทธิ (ม.)",
                                      "พื้นที่เต็ม (ตร.ม.)", "ช่องเปิด", "หักช่องเปิด (ตร.ม.)",
-                                     "หักเสาเอ็น/ทับหลัง (ตร.ม.)", "พื้นที่ก่อสุทธิ (ตร.ม.)", "วัสดุก่อ"),
-                          t, (4, 6, 7, 8)))
+                                     "หักเสาเอ็น/ทับหลัง (ตร.ม.)", "พื้นที่ก่อสุทธิ (ตร.ม.)",
+                                     "ประเภทงานฉาบ/สี", "ฉาบ+ทาสีภายใน (ตร.ม.)", "ฉาบ+ทาสีภายนอก (ตร.ม.)",
+                                     "วัสดุก่อ"),
+                          t, (4, 6, 7, 8, 10, 11)))
     if sec.get("wall_tile"):
         t = [[r["item"], round((r.get("dims") or {}).get("w", 0), 3), round((r.get("dims") or {}).get("d", 0), 3),
               round((r.get("dims") or {}).get("per", 0), 3), (r.get("dims") or {}).get("th", 0),
@@ -412,11 +446,14 @@ def tables(result) -> list:
         for mark, ms in _by_mark(sec["opening"]).items():
             d = ms[0].get("dims") or {}
             w, h, n = d.get("w", 0), d.get("h", 0), round(sum(r["qty"] for r in ms))
-            t.append([mark, "ประตู" if d.get("door") else "หน้าต่าง", w, h, round(w * h, 3), n,
-                      round(w * h * n, 3), round(2 * (w + h) * n, 3), d.get("name") or _mat(ms[0]["line"])])
-        out.append(_table("ญ. ประตู-หน้าต่าง", ("สัญลักษณ์", "ชนิด", "กว้าง (ม.)", "สูง (ม.)",
-                                               "พื้นที่/ชุด (ตร.ม.)", "จำนวน (ชุด)", "พื้นที่รวม (ตร.ม.)",
-                                               "ขอบรอบช่อง/เซี้ยม (ม.)", "รายละเอียด"), t, (5, 6, 7)))
+            t.append([mark, "ประตู" if d.get("door") else "หน้าต่าง", _MAT_TH.get(d.get("frame"), d.get("frame") or "-"),
+                      _leaf_text(d), _COLOUR_TH.get(d.get("colour"), d.get("colour") or "-"), w, h,
+                      round(w * h, 3), n, round(w * h * n, 3), round(2 * (w + h) * n, 3),
+                      d.get("name") or _mat(ms[0]["line"])])
+        out.append(_table("ญ. ประตู-หน้าต่าง", ("สัญลักษณ์", "ชนิด", "ชนิดวงกบ", "ชนิดบาน", "สีกรอบ/สีบาน",
+                                               "กว้าง (ม.)", "สูง (ม.)", "พื้นที่/ชุด (ตร.ม.)", "จำนวน (ชุด)",
+                                               "พื้นที่รวม (ตร.ม.)", "ขอบรอบช่อง/เซี้ยม (ม.)", "รายละเอียด"),
+                          t, (8, 9, 10)))
     if sec.get("roof_steel"):
         t = []
         for r in sec["roof_steel"]:

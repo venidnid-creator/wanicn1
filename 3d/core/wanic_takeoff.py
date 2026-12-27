@@ -1239,6 +1239,7 @@ def boq_xlsx_bytes(result: dict, settings: dict, items=None, backup=None, status
         st.update(settings or {})
         sheets.append(backup_sheet(backup, st))
         sheets.append(takeoff_tables_sheet(backup, st))
+        sheets.append(private_boq_sheet(backup, st))
         sheets += detail_boq_sheets(backup, status)
     return _xlsx(sheets)
 
@@ -1377,6 +1378,77 @@ def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
             r = sh.add([t] + [""] * 6, style=10)
             sh.merges.append(f"A{r}:G{r}")
         sh.add([""] * 7)
+    return sh
+
+
+PRIVATE_VAT = 7.0
+
+
+def private_boq_rows(qresult, oh_pct=None, vat_pct=PRIVATE_VAT) -> dict:
+    """BOQ งานเอกชน (ตาราง «ตารางคำนวณ BOQ» / «DetailBOQ» ของ อ.โสภณ): every line with its group, unit
+    prices, allowance, quantity before and after it, material + labour, then the overhead and profit (a
+    percent the user keeps in the BOQ options, ``private_oh``), the VAT 7 % and the total — no Factor F.
+    {"rows": [[หมวด, รายการ, หน่วย, วัสดุ/หน่วย, แรง/หน่วย, %เผื่อ, ก่อนเผื่อ, ปริมาณ, รวมวัสดุ, รวมแรง, รวม,
+    ดำเนินการ+กำไร, VAT, รวมทั้งสิ้น, missing]], "oh": %, "vat": %, "total": [...]}"""
+    from core import wanic_quantities as Q
+    if oh_pct is None:
+        oh_pct = float(qresult.get("private_oh", Q.DEFAULT_OPTIONS.get("private_oh")) or 0.0)
+    title = {k: t for k, t, _r in qresult.get("groups") or []}
+    rows = []
+    tot = [0.0] * 6
+    for k, t, lines in qresult.get("groups") or []:
+        for ln in lines:
+            mt, lt = float(ln.get("mat_total") or 0), float(ln.get("lab_total") or 0)
+            sub = mt + lt
+            oh = sub * oh_pct / 100.0
+            vat = (sub + oh) * vat_pct / 100.0
+            rows.append([title.get(k, t), ln["desc"], ln["unit"], float(ln.get("mat") or 0), float(ln.get("lab") or 0),
+                         float(ln.get("waste") or 0), round(float(ln.get("net") or 0), 2), float(ln["qty"]),
+                         round(mt, 2), round(lt, 2), round(sub, 2), round(oh, 2), round(vat, 2),
+                         round(sub + oh + vat, 2), bool(ln.get("missing"))])
+            for i, v in enumerate((mt, lt, sub, oh, vat, sub + oh + vat)):
+                tot[i] += v
+    return {"rows": rows, "oh": oh_pct, "vat": vat_pct, "total": [round(v, 2) for v in tot]}
+
+
+def private_boq_sheet(qresult, st=None) -> "_Sheet":
+    """แบบฟอร์ม BOQ งานเอกชน (owner 27 Dec, the takeoff workbooks): the project's heading — project, place,
+    owner, the one who offers the price, the date — then :func:`private_boq_rows` with its sums."""
+    st = st or {}
+    pb = private_boq_rows(qresult, st.get("private_oh"))
+    head = ["หมวดงาน", "รายการ", "หน่วย", "ค่าวัสดุ/หน่วย", "ค่าแรง/หน่วย", "% เผื่อ", "ปริมาณก่อนเผื่อ",
+            "ปริมาณ", "รวมค่าวัสดุ", "รวมค่าแรง", "รวมเป็นเงิน", f"ค่าดำเนินการ+กำไร {pb['oh']:g}%",
+            f"ภาษีมูลค่าเพิ่ม {pb['vat']:g}%", "รวมเป็นเงินทั้งสิ้น"]
+    n = len(head)
+    last = _col(n - 1)
+    sh = _Sheet("BOQ เอกชน", landscape=True)
+    sh.widths = [16, 40, 7, 11, 11, 7, 11, 11, 13, 13, 13, 13, 12, 14]
+    sh.footer = "&Cรายการประมาณราคาค่าก่อสร้าง (งานเอกชน) — หน้า &P / &N"
+    blank = [""] * n
+    r = sh.add(["รายการประมาณราคาค่าก่อสร้าง (งานเอกชน)"] + blank[1:], 2)
+    sh.merges.append(f"A{r}:{last}{r}")
+    for k, th in (("project", "โครงการ"), ("location", "สถานที่ก่อสร้าง"), ("owner", "เจ้าของโครงการ"),
+                  ("designer", "ผู้เสนอราคา"), ("date", "วันที่เสนอราคา")):
+        r = sh.add([f"{th} : {st.get(k) or ''}"] + blank[1:], 19)
+        sh.merges.append(f"A{r}:{last}{r}")
+    sh.add(head, 3)
+    prev = None
+    for row in pb["rows"]:
+        if row[0] != prev:
+            r = sh.add([row[0]] + blank[1:], 16)
+            sh.merges.append(f"A{r}:{last}{r}")
+            prev = row[0]
+        cells = [""] + row[1:14]
+        orange = row[14]
+        sty = [14, 21 if orange else 14, 18] + [22 if orange else 15] * 11
+        sh.add(cells, styles=sty)
+    t = pb["total"]
+    sh.add(["รวมทั้งสิ้น", "", "", "", "", "", "", "", t[0], t[1], t[2], t[3], t[4], t[5]],
+           styles=[16] * 8 + [17] * 6)
+    r = sh.add([f"ค่าดำเนินการ+กำไร {pb['oh']:g}% (แก้ได้ที่ตัวเลือก BOQ) · ภาษีมูลค่าเพิ่ม {pb['vat']:g}% · "
+                "งานเอกชนไม่คูณ Factor F · แถวสีส้มอ่อน = ยังไม่มีราคาต่อหน่วย"] + blank[1:], 19)
+    sh.merges.append(f"A{r}:{last}{r}")
+    fit_heights(sh)
     return sh
 
 

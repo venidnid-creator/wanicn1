@@ -155,7 +155,14 @@ def bill(E, bill_, g="finish"):
     bill_.add(g, LED_TEXT, led, "ม.", waste=3.0, mat_key=f"{LED_TEXT} (วัสดุ)",
               basis="ยาวรอบขอบในของฝ้าหลุม", ref="ราคาตลาด (ไม่มีในบัญชีกรมบัญชีกลาง)")
     tr, ri = stair_quantities(E)
+    # นับเป็นชิ้นด้วย (ตารางถอดแบบของ อ.โสภณ «ลูกตั้ง/ลูกนอนไม้สำเร็จรูป … ชิ้น»): one tread and one riser a step
+    steps = stair_steps(E)
+    n_pc = sum(n for *_r, n in steps)
+    each = "; ".join(f"ช่วงที่ {i + 1}: {n} ขั้น กว้าง {w:.2f} ม. ลูกนอน {g_ + NOSING:.3f} ลูกตั้ง {R:.3f} ม."
+                     for i, (_p0, _d, w, _z, R, g_, n) in enumerate(steps))
     bill_.add("stair", TREAD_TEXT, tr, "ตร.ม.", waste=10.0, mat_key=f"{TREAD_TEXT} (วัสดุ)",
-              basis="ลูกนอนทุกขั้น × กว้างบันได (รวมจมูก 2 ซม.)", ref="ราคาตลาด · ค่าแรงตามรายการ")
+              basis=f"ลูกนอนทุกขั้น × กว้างบันได (รวมจมูก 2 ซม.) = {n_pc} ชิ้น · {each}",
+              ref="ราคาตลาด · ค่าแรงตามรายการ")
     bill_.add("stair", RISER_TEXT, ri, "ตร.ม.", waste=10.0, mat_key=f"{RISER_TEXT} (วัสดุ)",
-              lab_code="2.4.4", basis="ลูกตั้งทุกขั้น × กว้างบันได", ref="ว480 2.4.4 (ปูกระเบื้องผนัง)")
+              lab_code="2.4.4", basis=f"ลูกตั้งทุกขั้น × กว้างบันได = {n_pc} ชิ้น",
+              ref="ว480 2.4.4 (ปูกระเบื้องผนัง)")
