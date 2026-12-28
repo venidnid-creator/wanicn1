@@ -5362,6 +5362,78 @@ class DomeDialog(QDialog):
         self.accept()
 
 
+class BoxingDialog(QDialog):
+    """ค่ายมวย (owner 29 Dec): three sizes, each with a steel portal frame or the arched truss (1.50 m past the
+    columns); the rings, the bags and the rooms by the size — the design shown as it is picked."""
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        from core import wanic_boxing as BX
+        self.panel, self.BX = panel, BX
+        self.setWindowTitle("ค่ายมวย — 3 ขนาด · โครงข้อแข็ง / โครงถักโค้ง")
+        d = panel.data()
+        p = BX.params_of(d)
+        v = QVBoxLayout(self)
+        self.on = QCheckBox("มีค่ายมวยในงานนี้ (คิดในรายการคำนวณ แบบ และ BOQ แยกอาคาร «ค่ายมวย»)")
+        self.on.setChecked(bool(p["on"]))
+        v.addWidget(self.on)
+        f = QFormLayout()
+        self.size = QComboBox()
+        for k_, s_ in BX.SIZES.items():
+            self.size.addItem(f"{s_['name']} {s_['W']:g} × {s_['L']:g} ม. · เวที {s_['rings']} · กระสอบ {s_['bags']}", k_)
+        self.size.setCurrentIndex(max(0, self.size.findData(p["size"])))
+        f.addRow("ขนาด", self.size)
+        self.frame = QComboBox()
+        for k_, th_ in BX.FRAMES.items():
+            self.frame.addItem(th_, k_)
+        self.frame.setCurrentIndex(max(0, self.frame.findData(p["frame"])))
+        f.addRow("โครงหลังคา", self.frame)
+        v.addLayout(f)
+        self.size.currentIndexChanged.connect(lambda _i: self.update_view())
+        self.frame.currentIndexChanged.connect(lambda _i: self.update_view())
+        self.on.toggled.connect(lambda _b: self.update_view())
+        self.out = QTextEdit()
+        self.out.setReadOnly(True)
+        self.out.setMinimumHeight(240)
+        v.addWidget(self.out, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.save)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.update_view()
+
+    def params(self) -> dict:
+        return {"on": self.on.isChecked(), "size": self.size.currentData(), "frame": self.frame.currentData()}
+
+    def update_view(self):
+        d = dict(self.panel.data(), boxing=dict(self.params(), on=True))
+        d.pop("dome", None)
+        try:
+            if self.frame.currentData() == "portal":
+                r = self.BX.design(d)
+                ms = r["members"]
+                head = (f"ค่ายมวย {r['W']:.2f} × {r['L']:.2f} ม. · {r['bays']} ช่วง @ {r['bay']:.2f} ม. · เสา {r['H']:.2f} ม. · "
+                        f"หน้าตัด {r['sec'].label} · ลม {r['wind']:g} กก./ตร.ม.")
+            else:
+                from core import wanic_dome as DM
+                r = DM.design(d)
+                ms = r["members"]
+                L_ = r["L"]
+                head = (f"ค่ายมวยโครงถักโค้ง {L_['span']:.2f} × {L_['length']:.2f} ม. · ยื่นปลาย {L_['overhang']:.2f} ม. · "
+                        f"{L_['bays']} ช่วง @ {L_['bay']:.2f} ม. · เสา {L_['col_h']:.2f} ม.")
+        except Exception as e:                            # noqa: BLE001 — told, the dialog stays usable
+            self.out.setPlainText(f"คำนวณไม่สำเร็จ: {e}")
+            return
+        lines = [head, ""] + [f"{'✓' if m.ok else '✗'} {m.name} — ใช้ {m.ratio * 100:,.0f} %" for m in ms]
+        self.out.setPlainText("\n".join(lines))
+
+    def save(self):
+        d = self.panel.data()
+        d["boxing"] = self.params()
+        self.panel._write(d)
+        self.accept()
+
+
 class SignersDialog(QDialog):
     """หัวกระดาษ: each architect/engineer's name and licence number (เลขทะเบียน), who drew the set,
     the owner's and the office's address, and the revision — what the title block prints."""
@@ -6608,6 +6680,10 @@ class BuildingPanel(QWidget):
                        "อเนกประสงค์ ขนาดตามกติกา — คำนวณ แป โครงถัก เสา แผ่นฐาน ฐานราก ค้ำยัน · BOQ แยกอาคาร")
         dmb.clicked.connect(lambda: _safe(self, lambda: DomeDialog(self).exec()))
         rff.addRow("โดมคลุมสนาม", dmb)
+        bxb = QPushButton("🥊 ค่ายมวย (3 ขนาด)…")
+        bxb.setToolTip("ค่ายมวยขนาดเล็ก กลาง ใหญ่ — โครงข้อแข็งเหล็กหรือโครงถักโค้ง พร้อมเวที กระสอบทราย ห้องน้ำ")
+        bxb.clicked.connect(lambda: _safe(self, lambda: BoxingDialog(self).exec()))
+        rff.addRow("ค่ายมวย", bxb)
         # ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
         sls = QComboBox()
         for k_, th_ in B.SLAB_SYSTEMS.items():

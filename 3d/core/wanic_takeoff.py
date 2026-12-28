@@ -1368,6 +1368,7 @@ def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
             for desc, q, u in p["rollup"]:
                 r = sh.add(["", desc, "", "", q, u, ""], styles=[18, 14, 14, 14, 15, 18, 18])
                 sh.merges.append(f"B{r}:D{r}")
+    recipe_rows(sh, qresult.get("recipes") or [])
     fit_heights(sh)
     sh.add([""] * 7)
     # ข้อ 15 of the 2569 notice: whoever takes off the quantities signs for them; a checker countersigns
@@ -1378,6 +1379,32 @@ def backup_sheet(qresult, st=None, pictures=True) -> "_Sheet":
             sh.merges.append(f"A{r}:G{r}")
         sh.add([""] * 7)
     return sh
+
+
+def recipe_rows(sh, recipes) -> None:
+    """ค่าวัสดุมวลรวมต่อหน่วย (owner 28 Dec «จัดทำวัสดุมวลรวมในแบ็กอัพชีต … ให้ใช้ชุดที่อัปเดต»): each unit-material
+    recipe the bill priced, from the 2569 notice (กรมบัญชีกลาง, แนวทางและวิธีปฏิบัติฯ ส่วนที่ 5) — every material's
+    quantity per unit of work × its price = baht, and the sum; a material with no price, or one set aside as
+    implausible, is named instead of counted, so a wall price can be checked line by line."""
+    if not recipes:
+        return
+    sh.add([""] * 7)
+    r = sh.add(["ค่าวัสดุมวลรวมต่อหน่วย (หลักเกณฑ์การคำนวณราคากลางงานก่อสร้าง พ.ศ. 2569 ส่วนที่ 5)",
+                "", "", "", "", "", ""], 20)
+    sh.merges.append(f"A{r}:G{r}")
+    for rc in sorted(recipes, key=lambda x: [int(t) if t.isdigit() else 0 for t in str(x["code"]).split(".")]):
+        pg = f" · หน้า {rc['page']}" if rc.get("page") else ""
+        r = sh.add([f"สูตร {rc['code']}", f"{rc['name']} (ต่อ 1 {rc['unit']}){pg}", "", "", "", "", ""], 16)
+        sh.merges.append(f"B{r}:G{r}")
+        sh.add(["", "วัสดุ", "จำนวนต่อหน่วย", "ราคา/หน่วย (บาท)", "จำนวนเงิน (บาท)", "หน่วย", "หมายเหตุ"], style=3)
+        for it in rc["rows"]:
+            q = it["qty"]
+            how = f"{it['price']:,.4f}".rstrip("0").rstrip(".") if it["price"] else "-"
+            sh.add(["", it["name"], q if q is not None else "-", how, it["amount"], it["unit"], it["flag"]],
+                   styles=[18, 14, 15, 14, 15, 18, 14])
+        sh.add(["", "รวมค่าวัสดุมวลรวม", "", "", rc["total"], f"บาท/{rc['unit']}",
+                "ครบทุกรายการ" if not any(it["flag"] for it in rc["rows"]) else "ยังไม่ครบ — ดูหมายเหตุ"],
+               styles=[16, 16, 14, 14, 17, 18, 16])
 
 
 def takeoff_tables_sheet(qresult, st=None) -> "_Sheet":

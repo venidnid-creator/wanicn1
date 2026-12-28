@@ -352,7 +352,7 @@ def missing_lines(result) -> list:
 #: a bill line's layer(s) (core.wanic_building.VIEW_KINDS) by its words: (words, kinds) — the first that matches
 _LINE_KINDS = [
     (("โรงจอดรถ",), ("carport",)),                       # the car port's own lines (wanic_carport)
-    (("โดมคลุม",), ("dome",)),                           # the dome's own lines (wanic_dome)
+    (("โดมคลุม", "ค่ายมวย"), ("dome", "boxing")),         # the dome's and the boxing camp's own lines
     (("ลวดผูกเหล็ก", "เหล็กเสริม DB", "เหล็กเสริม RB"), None),          # already the shown members' bars
     (("หน้าบ้าน",), ("porch_step", "porch_rail")),
     (("เสาเข็ม",), ("pile", "footing")),
@@ -508,7 +508,8 @@ def compute(data, gate: bool = False) -> dict:
             rebar_by[cur["k"]][size] = rebar_by[cur["k"]].get(size, 0.0) + length
 
     from core import wanic_dome as DM_q
-    if not n and not DM_q.enabled(data):              # a dome alone (owner 28 Dec) has no rooms: billed all the same
+    from core import wanic_boxing as BX_q
+    if not n and not DM_q.enabled(data) and not BX_q.enabled(data):              # a dome alone (owner 28 Dec) has no rooms: billed all the same
         return {"lines": [], "groups": [], "totals": _totals([]),
                 "rebar": {}, "need": {}, "notes": ["ยังไม่มีห้องในแปลน"],
                 "province": str((data or {}).get("province") or ""),
@@ -2051,7 +2052,7 @@ def compute(data, gate: bool = False) -> dict:
         if not dd["problems"]:
             g = "external"
             dq, dL = dd["qty"], dd["L"]
-            tag = f"{DM.TAG}{DM.COURTS[dd['p']['court']][0]}"
+            tag = DM.title(dd)
             ft = dd["footing"]
             bill.add(g, f"{tag}: งานขุดดินฐานราก", dq["dig_m3"], "ลบ.ม.", lab_code="1.3.1c",
                      basis=f"{dq['columns']} ฐาน × ({ft['a']:.2f} + 0.60)² × ลึก {ft['Df']:.2f} ม.", ref="ว480 1.1")
@@ -2106,6 +2107,29 @@ def compute(data, gate: bool = False) -> dict:
                      note="ค่าแรงรวมในงานผูกเหล็ก")
             bill.add(g, f"{tag}: ทาสีเส้นสนาม", dq["line_m"], "ม.", mat_key="สีทาเส้นสนามกีฬา", only="mat",
                      basis="เส้นขอบสนาม (เส้นอื่นตามกติกาของกีฬา)", note="ราคาต่อเมตร รวมค่าแรง")
+    # ค่ายมวย (owner 29 Dec): the portal frame's lines and the inside's (the arched truss is billed as the dome above)
+    from core import wanic_boxing as BXQ
+    bx_kg = 0.0
+    for r_ in BXQ.bill_rows(data):
+        g = "external"
+        if r_["kind"] == "concrete":
+            concrete(g, r_["desc"], r_["qty"], r_["basis"])
+        elif r_["kind"] == "formwork":
+            formwork(g, r_["desc"], r_["qty"], r_["basis"])
+        elif r_["kind"] == "rebar":
+            size, m_ = r_["size"], r_["m"]
+            w_ = float(S.REBAR_WASTE[size])
+            bx_kg += S.q2(m_ * S.REBAR_KG_M[size] * (1 + w_ / 100.0))
+            bill.add(g, r_["desc"], m_ * S.REBAR_KG_M[size], "กก.", waste=w_, mat_key=size,
+                     lab=labour.get(S.rebar_labour_key(size), 0.0) / 1000.0, lab_code=S.rebar_labour_key(size),
+                     basis=f"ยาวรวม {m_:.2f} ม. × {S.REBAR_KG_M[size]} กก./ม.", ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
+        else:
+            kw = {k: r_[k] for k in ("waste", "mat_key", "lab_code", "basis", "ref", "note", "only") if k in r_}
+            bill.add(g, r_["desc"], r_["qty"], r_["unit"], **kw)
+    if bx_kg:
+        bill.add("external", f"{BXQ.TAG}: ลวดผูกเหล็ก", bx_kg * S.TIE_WIRE_PER_TONNE / 1000.0, "กก.",
+                 mat_key="ลวดผูกเหล็ก", basis=f"เหล็กเสริม {bx_kg:,.2f} กก. × 30/1,000",
+                 ref="หลักเกณฑ์ 4.1 ข้อ 4 (30 กก./ตัน)", note="ค่าแรงรวมในงานผูกเหล็ก")
     # สระว่ายน้ำของพูลวิลล่า (owner, 16 Dec «มีสระว่ายน้ำ มีอุปกรณ์ในสระว่ายน้ำ»): the lines the 3-D draws (wanic_pool)
     from core import wanic_pool as PL
     pq = PL.quantities(data)
@@ -2326,15 +2350,16 @@ def compute(data, gate: bool = False) -> dict:
         bill.lines[:] = [ln for ln in bill.lines if line_shown(ln, view)]
     # BOQ แยกรายอาคาร (owner, 8 Dec «แยก BOQ ออกแต่ละอาคาร»): the car port on its own, the buildings without it
     scope = (data or {}).get("_scope")
-    if scope in ("carport", "main", "dome"):
+    if scope in ("carport", "main", "dome", "boxing"):
         from core import wanic_carport as CP_
         from core import wanic_dome as DM_
-        own = {"carport": CP_.TAG, "dome": DM_.TAG}
+        from core import wanic_boxing as BX_
+        own = {"carport": CP_.TAG, "dome": DM_.TAG, "boxing": BX_.TAG}
 
         def _keep(ln):
             d_ = ln["desc"]
             if scope == "main":
-                return CP_.TAG not in d_ and DM_.TAG not in d_
+                return CP_.TAG not in d_ and DM_.TAG not in d_ and BX_.TAG not in d_
             return own[scope] in d_
         bill.lines[:] = [ln for ln in bill.lines if _keep(ln)]
     groups = []
@@ -2724,7 +2749,11 @@ def boq_parts(data) -> list:
     from core import wanic_carport as CP
     n = len(B.buildings(data))
     out = []
-    for k in range(max(n, 1)):
+    from core import wanic_dome as DM0
+    from core import wanic_boxing as BX0
+    alone = not any(f.get("rooms") for f in (data or {}).get("floors") or []) and \
+        (DM0.enabled(data) or BX0.enabled(data))       # a dome or a boxing camp with no house: no «อาคารหลัก»
+    for k in range(0 if alone else max(n, 1)):
         d = B.building_data(data, k) if n > 1 else _copy.deepcopy(data)
         d["_scope"] = "main"
         out.append((f"อาคาร {k + 1}" if n > 1 else "อาคารหลัก", d))
@@ -2734,9 +2763,15 @@ def boq_parts(data) -> list:
         d["extra_items"], d["copies"] = [], []
         out.append(("โรงจอดรถ", d))
     from core import wanic_dome as DM
-    if DM.enabled(data):
+    from core import wanic_boxing as BX
+    if ((data or {}).get("dome") or {}).get("on"):
         d = _copy.deepcopy(data)
         d["_scope"] = "dome"
         d["extra_items"], d["copies"] = [], []
         out.append(("โดมคลุมสนาม", d))
+    if BX.enabled(data):
+        d = _copy.deepcopy(data)
+        d["_scope"] = "boxing"
+        d["extra_items"], d["copies"] = [], []
+        out.append((BX.TAG, d))
     return out

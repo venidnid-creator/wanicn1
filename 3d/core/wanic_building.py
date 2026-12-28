@@ -6740,6 +6740,10 @@ def purlin_facing(path, skins, face="ridge"):
     return path
 
 
+#: how far the high roof's sheets run past its fascia over the step of a split-level roof (owner 29 Dec)
+DRIP_PAST = 0.10
+
+
 def split_roof_lines(lines, s) -> list:
     """มินิมอล ชุด 2 (owner, 8 Dec «หลังคาแยกกันวัสดุมุง ทุกอย่าง ก็ต้องแยกกันเป็นอิสระ»): the roof lines
     of each level on its own — ``[(label, lines)]``, the high roof first — so each gets its own covering,
@@ -6825,6 +6829,28 @@ def split_roof_lines(lines, s) -> list:
         subs[k]["rects"] = boxes[k][2]
         if k != high:
             subs[k]["step_cut"] = (ax, cut)            # its barges stop plumb at the step line
+    # owner 29 Dec «ให้หลังคายื่นออกมาอีก 10 ซม. น้ำฝนจะได้ไม่ตกลงเชิงชาย»: over the step the high roof's sheets
+    # run DRIP_PAST beyond its fascia, so the rain drips clear of the board onto the low roof
+    hs = subs[high].get("skin") or []
+    pts_ = [p_ for poly in hs for p_ in poly]
+    if pts_:
+        toward = 1.0 if high == 0 else -1.0                 # the step side of the high roof
+        edge = max(p_[ax] * toward for p_ in pts_)
+        z_ed = [p_[2] for p_ in pts_ if abs(p_[ax] * toward - edge) < 1e-6]
+        z_in = [p_[2] for p_ in pts_ if abs(p_[ax] * toward - edge) > 0.05]
+        if z_ed and z_in and max(z_ed) < max(z_in):         # the edge over the step is an eave (it runs down)
+            far = max(pts_, key=lambda p_: -p_[ax] * toward)
+            near_ = max(pts_, key=lambda p_: p_[ax] * toward)
+            slope = (far[2] - near_[2]) / max(abs(far[ax] - near_[ax]), 1e-6)
+
+            def past(p_):
+                if abs(p_[ax] * toward - edge) > 1e-6:
+                    return tuple(p_)
+                q = list(p_)
+                q[ax] += toward * DRIP_PAST
+                q[2] -= slope * DRIP_PAST
+                return tuple(q)
+            subs[high]["skin"] = [[past(p_) for p_ in poly] for poly in hs]
     order = [high, 1 - high]
     return [(("หลังคาสูง" if k == high else "หลังคาต่ำ"), subs[k]) for k in order]
 
@@ -9404,6 +9430,11 @@ def build(data, parts=("structure", "roof")):
         groups += dg
         if dg:
             count["dome"] = len(dg)
+        from core import wanic_boxing as BXM               # ค่ายมวย (owner 29 Dec)
+        bg_ = BXM.members(data)
+        groups += bg_
+        if bg_:
+            count["boxing"] = len(bg_)
         from core import wanic_access as AC                # ทางลาดผู้ใช้รถเข็นของอาคารสาธารณะ (owner, 17 Dec)
         ag = AC.members(data)
         groups += ag
@@ -9442,7 +9473,7 @@ KIND_TH = [("footing", "ฐานราก"), ("pile", "เสาเข็ม"),
            ("tiebeam", "ขื่อ"), ("rbeam", "คานรับดั้ง"), ("strut", "ตุ๊กตา"),
            ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"), ("postcap", "เพลทหัวดั้ง"),
            ("fascia", "เชิงชาย"),
-           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"), ("dome", "โดมคลุมสนาม"),
+           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"), ("dome", "โดมคลุมสนาม"), ("boxing", "ค่ายมวย"),
            ("pool", "สระว่ายน้ำ"), ("pool_equip", "อุปกรณ์สระว่ายน้ำ"),
            ("screed", "ปูนทรายปรับระดับ"), ("floor_tile", "กระเบื้องพื้น"), ("wall_tile", "กระเบื้องผนัง"), ("plinth", "แถบสีฐานผนัง"),
            ("band", "เสาเอ็น-ทับหลัง"), ("plaster", "ผิวฉาบปูน"),
@@ -9618,7 +9649,7 @@ VIEW_KINDS = [
     ("light_out", "โคมไฟภายนอก", False), ("pipe_supply", "ท่อประปา", False), ("tap", "ก๊อกน้ำภายนอก", False),
     ("drain_pipe", "ท่อระบายน้ำ", False), ("manhole", "บ่อพัก", False), ("septic", "ถังบำบัด", False),
     ("walkway", "ทางเดินภายนอก", False), ("fence", "รั้ว", False), ("gate", "ประตูรั้ว", False), ("carport", "โรงจอดรถ", False),
-    ("dome", "โดมคลุมสนาม", False), ("pool", "สระว่ายน้ำ", False), ("pool_equip", "อุปกรณ์สระว่ายน้ำ", False),
+    ("dome", "โดมคลุมสนาม", False), ("boxing", "ค่ายมวย", False), ("pool", "สระว่ายน้ำ", False), ("pool_equip", "อุปกรณ์สระว่ายน้ำ", False),
     ("screed", "ปูนทรายปรับระดับ", True), ("floor_tile", "กระเบื้องพื้น", True), ("wall_tile", "กระเบื้องผนัง", True), ("grid", "เส้นกริด", False),
     ("sign", "ป้าย", False), ("grass", "ดินเดิม (หญ้า)", False),
     ("formwork", "ไม้แบบ", False), ("rebar", "เหล็กเสริม", False),

@@ -243,7 +243,7 @@ def sheets(data, add):
     if not DM.enabled(data):
         return
     d = DM.design(data)
-    if d["problems"]:
+    if d["problems"] or d["p"]["court"] == "boxing":      # the boxing camp draws its own (wanic_boxing_sheets)
         return
     try:
         from core import wanic_calc as C
@@ -264,6 +264,8 @@ def build(data, info=None) -> list:
         code = f"{group}-{sum(1 for s, _f in plan if s.group == group) + 1:02d}"
         plan.append((D.Sheet(code, title, scale, group), fn))
     sheets(data, add)
+    from core import wanic_boxing_sheets as BXS
+    BXS.sheets(data, add)
     out = []
     for s, fn in plan:
         out.append(s)

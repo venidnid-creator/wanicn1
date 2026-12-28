@@ -79,3 +79,8 @@
 - Covering rules (27 Dec): C.COVER_RULES slope = recommended (warn), C.COVER_MIN_PITCH = least slope (fail); spacing over the maker's fails. Car port sized to AU.CARPORT_USE 0.90. Main cable ≥ EE.METER_MAIN for the meter. L-notch rafter cantilever only up to C.NOTCH_MAX 2.0 m.
 - Every model kind must be in core/wanic_boq_review.MODEL_BOQ_WORDS (kind → words of its BOQ line; None = by the part's own name). A new kind without a BOQ line fails «วัสดุในโมเดลครบใน BOQ» and tests/test_wanic_boq_every_material.py.
 - Whole-building checks (28 Dec): EX.fails(data) is part of the verdict — the cover says «ผ่านทุกรายการ» only when no member fails and EX.fails is empty; AD.design runs EX.fix. A matched price outside ×/÷5 of S.SAMPLE_PRICES is dropped (PV.plausible) and named «ราคาผิดปกติ», never used. DXF: D.dxf_bytes prunes unused layers; D.dxf_r2010 gives the R2010 copy.
+
+## Dome and boxing camp (28–29 Dec)
+- One engine for arched trusses: wanic_dome.design (data["dome"], or the boxing camp's dome_params when the dome is off). Members group «dome»; the BOQ tag is DM.title(d) («โดมคลุม…» / «ค่ายมวย (โครงถักโค้ง) …»).
+- The portal frame (wanic_boxing): wanic_frame.solve, pinned bases, ASD D+L / 0.75(D+L+W) / 0.6D+W, beam_column (Kx 2.0, Cb 1.75 for the column), drift H/150, rafter L/180, footing sliding μ 0.45 FS 1.5. Members group «boxing»; BOQ lines tagged «ค่ายมวย», BOQ part scope «boxing».
+- Bags hang from their own rail on posts (never from the roof): 50 kg × 3 impact.

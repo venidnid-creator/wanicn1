@@ -1679,7 +1679,7 @@ def plain(acting: float, capacity: float, unit: str, what: str = "แรงท�
 
 #: plain names of the groups, for the owner's summary
 GROUP_PLAIN = {"slab": "พื้น", "beam": "คาน", "column": "เสา", "footing": "ฐานราก", "roof": "โครงหลังคา",
-               "stair": "บันได", "carport": "โรงจอดรถ", "dome": "โดมคลุมสนาม"}
+               "stair": "บันได", "carport": "โรงจอดรถ", "dome": "โดมคลุมสนาม", "boxing": "ค่ายมวย"}
 
 
 def reserve_summary(members) -> list:
@@ -2114,6 +2114,7 @@ def path_order(members) -> list:
     rank = {g: i for i, g in enumerate(GROUP_PATH)}
     rank.setdefault("carport", len(rank))
     rank.setdefault("dome", len(rank))
+    rank.setdefault("boxing", len(rank))
 
     def storey(m):
         g_ = re.search(r"ชั้น (\d+)", m.name)
@@ -3426,6 +3427,8 @@ def _analyse(data) -> dict:
     out.extend(CP.checks(data, b_))
     from core import wanic_dome as DM_                         # โดมคลุมสนามกีฬา (owner 28 Dec)
     out.extend(DM_.checks(data, b_))
+    from core import wanic_boxing as BX_
+    out.extend(BX_.checks(data, b_))
     from core import wanic_access as AC                        # ทางลาดผู้ใช้รถเข็น (owner 17 Dec)
     out.extend(AC.checks(data, b_))
     floors = E["floors"]

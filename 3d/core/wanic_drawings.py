@@ -4538,6 +4538,8 @@ def build_set(data, info=None,
             add("A", "แบบขยายโรงจอดรถ", lambda sh, _a: a_carport(sh, E), "1:75")
         from core import wanic_dome_sheets as DS_      # โดมคลุมสนามกีฬา (owner 28 Dec)
         DS_.sheets(data, lambda g_, t_, f_, s_="1:100": add(g_, t_, f_, s_) if g_ == "A" else None)
+        from core import wanic_boxing_sheets as BXS_   # ค่ายมวย (owner 29 Dec)
+        BXS_.sheets(data, lambda g_, t_, f_, s_="1:100": add(g_, t_, f_, s_) if g_ == "A" else None)
         if L:
             add("A", "แบบขยายเชิงชาย ฝ้าชายคา โครงถักหลังคา",
                 lambda sh, _a: detail_eave_truss(sh, E, L), "1:20")
@@ -4556,6 +4558,8 @@ def build_set(data, info=None,
             add("S", "แปลนโครงหลังคา", lambda sh, _a: s_roof_frame(sh, E, L))
         from core import wanic_dome_sheets as DS_      # โดมคลุมสนามกีฬา (owner 28 Dec)
         DS_.sheets(data, lambda g_, t_, f_, s_="1:100": add(g_, t_, f_, s_) if g_ == "S" else None)
+        from core import wanic_boxing_sheets as BXS_
+        BXS_.sheets(data, lambda g_, t_, f_, s_="1:100": add(g_, t_, f_, s_) if g_ == "S" else None)
         add("S", "ตารางฐานราก เสา คาน พื้น",
             lambda sh, _a: _set_scale(sh, STD.s_schedules_std(sh, E)), "1:20")
         add("S", "แบบขยายเหล็กเสริมฐานรากและคาน",

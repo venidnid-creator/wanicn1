@@ -311,6 +311,35 @@ class LocationDialog(QDialog):
         row.addWidget(btn_me)
         root.addLayout(row)
 
+        # WANIC (owner 29 Dec «เพิ่มความสามารถ ให้มี จังหวัด อำเภอ ตำบล เพื่อให้ง่ายต่อการค้นหา»): pick the province and
+        # the district from the program's own list (มยผ. 1301/1302-61, every district), type the sub-district — the
+        # search goes «ต. … อ. … จ. …» and the map flies there
+        adm = QHBoxLayout()
+        self._prov = QComboBox()
+        self._dist = QComboBox()
+        self._tambon = QLineEdit()
+        self._tambon.setPlaceholderText("ตำบล (พิมพ์)")
+        self._prov.addItem("— จังหวัด —", "")
+        try:
+            from core import wanic_seismic_map as _SM
+            for p_ in _SM.provinces():
+                self._prov.addItem(p_, p_)
+        except Exception:                                   # noqa: BLE001 — the list is a help, never a blocker
+            _SM = None
+        self._prov.currentIndexChanged.connect(self._province_changed)
+        self._dist.currentIndexChanged.connect(lambda _i: self._admin_search())
+        self._tambon.returnPressed.connect(self._admin_search)
+        go = QPushButton("ไปที่")
+        go.clicked.connect(self._admin_search)
+        adm.addWidget(QLabel("จังหวัด"))
+        adm.addWidget(self._prov, 2)
+        adm.addWidget(QLabel("อำเภอ"))
+        adm.addWidget(self._dist, 2)
+        adm.addWidget(QLabel("ตำบล"))
+        adm.addWidget(self._tambon, 2)
+        adm.addWidget(go)
+        root.addLayout(adm)
+
         self._results = QListWidget()
         self._results.setMaximumHeight(96)
         self._results.itemClicked.connect(self._on_pick_result)
@@ -405,6 +434,44 @@ class LocationDialog(QDialog):
         self._map.set_center(lat, lon, zoom=12)
 
     # ---- Slots --------------------------------------------------------------
+    def _province_changed(self, _i=None) -> None:
+        self._dist.blockSignals(True)
+        self._dist.clear()
+        self._dist.addItem("— อำเภอ —", "")
+        prov = self._prov.currentData() or ""
+        if prov:
+            try:
+                from core import wanic_seismic_map as _SM
+                for d_ in _SM.districts(prov):
+                    self._dist.addItem(d_, d_)
+            except Exception:                               # noqa: BLE001
+                pass
+        self._dist.blockSignals(False)
+        self._tambon.clear()
+        self._admin_search()
+
+    def admin_query(self) -> str:
+        """«ต. X อ. Y จ. Z» from what is picked/typed (Bangkok: แขวง/เขต)."""
+        prov = self._prov.currentData() or ""
+        dist = self._dist.currentData() or ""
+        tam = self._tambon.text().strip()
+        bkk = prov == "กรุงเทพมหานคร"
+        parts = []
+        if tam:
+            parts.append(("แขวง" if bkk else "ตำบล") + tam)
+        if dist:
+            parts.append(("เขต" if bkk else "อำเภอ") + dist)
+        if prov:
+            parts.append(prov if bkk else "จังหวัด" + prov)
+        return " ".join(parts)
+
+    def _admin_search(self) -> None:
+        q = self.admin_query()
+        if not q:
+            return
+        self._search.setText(q)
+        self._do_search()
+
     def _do_search(self) -> None:
         self._status.setText(tr("Searching…"))
         self._geocoder.search(self._search.text())
@@ -424,7 +491,7 @@ class LocationDialog(QDialog):
 
     def _on_pick_result(self, item) -> None:
         lat, lon = item.data(Qt.UserRole)
-        self._map.set_center(lat, lon, zoom=15)
+        self._map.set_center(lat, lon, zoom=17)          # WANIC: the sharpest the imagery gives a site
 
     def _locate_me(self) -> None:
         self._status.setText(tr("Locating…"))

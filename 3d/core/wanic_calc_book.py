@@ -294,7 +294,7 @@ class Book:
 # ---- the pages ---------------------------------------------------------------------------
 
 #: the chapters of the book, roof to piles (the order of the pages)
-def chapters(n: int = 2, piles: bool = True, carport: bool = True, dome: bool = False) -> tuple:
+def chapters(n: int = 2, piles: bool = True, carport: bool = True, dome: bool = False, boxing: bool = False) -> tuple:
     """The chapters of the book in the order the load goes down (owner, 16 Dec «จัดเรียงหน้ารายงานใหม่ ให้เรียง
     เริ่มต้นตั้งแต่หลังคา ถึงฐานราก … ผู้ใช้ได้ไล่น้ำหนักได้ง่าย»): the roof, the roof beams and the top columns,
     then each floor — its slabs and stairs, its beams, the columns under it — the ground beams and the stumps,
@@ -313,9 +313,11 @@ def chapters(n: int = 2, piles: bool = True, carport: bool = True, dome: bool = 
     for key, th, en in (("footing", "ฐานราก", "Footing"), ("pile", "เสาเข็ม", "Pile"),
                         ("lateral", "แรงด้านข้าง (แผ่นดินไหว / ลม)", "Lateral"),
                         ("carport", "โรงจอดรถ (แยกจากตัวอาคาร)", "Car port"),
-                        ("dome", "โดมคลุมสนามกีฬา (โครงถักโค้ง)", "Sports dome"),
+                        ("dome", "อาคารโครงถักโค้ง (โดมคลุมสนาม / ค่ายมวย)", "Arch truss"),
+                        ("boxing", "ค่ายมวย (โครงข้อแข็งเหล็ก)", "Boxing gym"),
                         ("summary", "สรุปผลการตรวจสอบ", "Summary")):
-        if (key == "pile" and not piles) or (key == "carport" and not carport) or (key == "dome" and not dome):
+        if (key == "pile" and not piles) or (key == "carport" and not carport) or (key == "dome" and not dome) or \
+                (key == "boxing" and not boxing):
             continue                                  # a chapter the job has not (review 23 Dec)
         out.append((key, str(k), th, en))
         k += 1
@@ -399,7 +401,7 @@ def cover(bk: Book, res_all=None):
     y = 132
     bk.text(16, y, 220, 9, "เนื้อหาในเล่ม", 7.5, BLUE, bold=True)
     chs = chapters(getattr(bk, "n_floors", 2), piles, getattr(bk, "has_carport", True),
-                   getattr(bk, "has_dome", False))
+                   getattr(bk, "has_dome", False), getattr(bk, "has_boxing", False))
     # two columns: one chapter a floor makes the list long (the 16 Dec book: the result box ran into the
     # note at the foot of the cover)
     rows_ = (len(chs) + 1) // 2
@@ -584,7 +586,8 @@ def contents_page(bk: Book, starts: dict):
     bk.page("สารบัญ", "Contents")
     rows = [("ลำดับ", "รายการ", "หน้า")]
     for key, num, th, _en in chapters(getattr(bk, "n_floors", 2), getattr(bk, "has_piles", True),
-                                      getattr(bk, "has_carport", True), getattr(bk, "has_dome", False)):
+                                      getattr(bk, "has_carport", True), getattr(bk, "has_dome", False),
+                                      getattr(bk, "has_boxing", False)):
         if key == "carport" and getattr(bk, "carport_apart", False) and key not in starts:
             rows.append((num, th + " — แยกเป็นเล่มที่ 2 (รายการคำนวณโรงจอดรถ)", "เล่ม 2"))
             continue
@@ -1513,7 +1516,7 @@ def dome_page(bk: Book, data):
         return
     L, pk, col, pl, ft, br = d["L"], d["truss"]["pick"], d["column"], d["plate"], d["footing"], d["brace"]
     c = DM.COURTS[d["p"]["court"]]
-    bk.page("โดมคลุมสนาม — ถ่ายน้ำหนัก หลังคา → ดิน", "DomePath")
+    bk.page(f"{DM.title(d)} — ถ่ายน้ำหนัก หลังคา → ดิน"[:60], "DomePath")
     bk.text(12, 30, 380, 7, f"{c[0]} · อาคารกว้าง {L['span']:.2f} ม. ยาว {L['length']:.2f} ม. · {L['bays']} ช่วง @ "
             f"{L['bay']:.2f} ม. · เสาสูง {L['col_h']:.2f} ม. · โครงถักลึก {L['depth']:.2f} ม. สูงโค้ง {L['rise']:.2f} ม.",
             6.0, bold=True)
@@ -1543,6 +1546,34 @@ def dome_page(bk: Book, data):
         f"ลมตามกฎกระทรวง 2566 {d['wind']:g} กก./ตร.ม. ที่ความสูงยอดโดม · แรงยกหลังคาโค้งตาม ASCE 7-16 รูป 27.3-3",
         f"แผ่นดินไหว SDS = {d['SDS']:.3f} · เสายื่น R = {DM.R_OCCS:g} · แรงด้านข้างต่อเสา = มากกว่าระหว่างลมกับแผ่นดินไหว",
         "โครงถักยึดหมุนปลายหนึ่ง อีกปลายรูยาวให้เลื่อนได้ → ไม่มีแรงถีบออกที่หัวเสา (เสารับแรงตั้ง + ลม/แผ่นดินไหวเท่านั้น)",
+    ])
+
+
+def boxing_page(bk: Book, data):
+    """ค่ายมวย โครงข้อแข็ง: the load from the sheet to the soil, step by step, with the frame's three cases."""
+    from core import wanic_boxing as BX
+    d = BX.design(data)
+    b, sec, ft, pl = d["best"], d["sec"], d["footing"], d["plate"]
+    bk.page("ค่ายมวย — ถ่ายน้ำหนัก หลังคา → ดิน", "BoxingPath")
+    bk.text(12, 30, 380, 7, f"ค่ายมวย{d['sz']['name']} · กว้าง {d['W']:.2f} ม. ยาว {d['L']:.2f} ม. · {d['bays']} ช่วง @ "
+            f"{d['bay']:.2f} ม. · เสาสูง {d['H']:.2f} ม. · หลังคาลาด 1:10 สูงสันจั่ว {d['H'] + d['rise']:.2f} ม.", 6.0,
+            bold=True)
+    rows = [("ขั้น", "ชิ้นส่วน", "น้ำหนัก/แรงที่รับ", "ขนาดที่ใช้ · ผล"),
+            ("1", "แผ่นหลังคา + แป", f"DL {d['dead']:.1f} + LL {d['live']:g} กก./ตร.ม. · ลมยก {d['uplift']:,.0f} กก./ตร.ม.",
+             f"แป {d['purlin']['label']} @ {d['purlin']['spacing']:.2f} ม."),
+            ("2", "แป → จันทัน (โครงข้อแข็ง)", "D + L · 0.75(D + L + W) · 0.6D + W (วิเคราะห์โครงด้วยวิธีสติฟเนส)",
+             f"จันทัน {sec.label} ใช้ {b['rr']:.0%} · แอ่น {b['sag'] * 10:.1f} มม."),
+            ("3", "จันทัน → เสา", f"เสาฐานหมุน Kx = 2.0 · Cb 1.75 · เซ {b['drift'] * 10:.1f} มม.",
+             f"เสา {sec.label} ใช้ {b['rc']:.0%}"),
+            ("4", "เสา → แผ่นฐาน", f"V {d['V']:,.0f} กก. · H {d['Hthrust']:,.0f} กก. · ยก {d['Vup']:,.0f} กก.",
+             f"แผ่น {pl['N']:g}×{pl['B']:g} ซม. หนา {pl['t']} มม. · {pl['bolts']}"),
+            ("5", "แผ่นฐาน → ฐานราก → ดิน", f"q {ft['q'] / 1000:.2f} ≤ {ft['q_all'] / 1000:.2f} ตัน/ตร.ม. · เลื่อนไถล "
+             f"{ft['slide']:.0%}", f"F1 {ft['a']:.2f}×{ft['a']:.2f}×{ft['t']:.2f} ม. · {ft['bars']} @ {ft['spacing']:.2f} ม.")]
+    y = bk.table(10, 42, [16, 70, 150, 148], rows, 8.0, left=True)
+    bk.plain(10, y + 4, 384, [
+        f"ลมตามกฎกระทรวง 2566 {d['wind']:g} กก./ตร.ม. · ผนังด้านลม 0.8 · ด้านท้ายลม 0.5 · หลังคาแรงยก 0.9",
+        "ฐานเสาเป็นจุดหมุน: ฐานรากรับแรงตั้ง แรงยก และแรงถีบออก (แรงเสียดทานใต้ฐาน FS 1.5)",
+        "ราวแขวนกระสอบทรายตั้งบนพื้นเอง ไม่แขวนจากโครงหลังคา (แรงเหวี่ยงของกระสอบไม่เข้าโครงหลังคา)",
     ])
 
 
@@ -1879,6 +1910,7 @@ def _write(res_all, data, path, info, critical, starts, part="all") -> dict:
         bk.has_piles = True
     bk.has_carport = has_carport(res_all) or apart
     bk.has_dome = any(m.group == "dome" for m in (res_all or {}).get("members") or [])
+    bk.has_boxing = any(m.group == "boxing" for m in (res_all or {}).get("members") or [])
     bk.method = str(b_.get("method") or "SDM")
     at = {}
     last = []
@@ -2025,6 +2057,11 @@ def _write(res_all, data, path, info, critical, starts, part="all") -> dict:
         chapter("dome")
         dome_page(bk, data)
         list_page(bk, "โดมคลุมสนาม — แป โครงถัก เสา แผ่นฐาน ฐานราก ค้ำยัน", "Dome", dm_)
+    bx_ = [m for m in ms if m.group == "boxing"]
+    if bx_:                                           # ค่ายมวย โครงข้อแข็ง (owner 29 Dec)
+        chapter("boxing")
+        boxing_page(bk, data)
+        list_page(bk, "ค่ายมวย — แป จันทัน เสา แผ่นฐาน ฐานราก ค้ำยัน ราวกระสอบทราย", "Boxing", bx_)
     chapter("summary")
     # «เฉพาะแนววิกฤต» prints one card per beam mark and level; the summary still lists every beam line,
     # so each can be traced to its numbers (10 Dec review: the other lines could not be checked)

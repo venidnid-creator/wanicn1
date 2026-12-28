@@ -1014,7 +1014,9 @@ class BaseMapPanel(QWidget):
         grid.addWidget(QLabel(tr("Zoom:")), 10, 0)
         self._zoom = QSpinBox()
         self._zoom.setRange(1, 21)
-        self._zoom.setValue(16)
+        # WANIC (owner 29 Dec «ภาพที่ได้มาไม่ชัด ให้ภาพชัดที่สุด เท่าที่เทคโนโลยีจะทำได้»): zoom 18 (≈ 0.6 m a pixel on
+        # Esri World Imagery); a large capture still lowers it itself (cap_detail)
+        self._zoom.setValue(18)
         self._zoom.valueChanged.connect(self._on_zoom_changed)
         grid.addWidget(self._zoom, 10, 1)
 
@@ -1291,7 +1293,9 @@ class BaseMapPanel(QWidget):
         self._refresh_remove_btn()
         src = self._current_source()
         if src is not None:
-            self._attribution.setText(src.attribution)
+            self._attribution.setText(src.attribution + (
+            "  ⚠ ภาพดาวเทียมชุดนี้ละเอียดราว 10 ม. ต่อจุด — เลือก «Esri World Imagery» เพื่อภาพคมชัดที่สุด"
+            if str(getattr(src, "id", "")) == "s2cloudless" else ""))
 
     def _save_source_pref(self) -> None:
         from PySide6.QtCore import QSettings
@@ -1317,7 +1321,9 @@ class BaseMapPanel(QWidget):
         src = self._current_source()
         if src is None:
             return
-        self._attribution.setText(src.attribution)
+        self._attribution.setText(src.attribution + (
+            "  ⚠ ภาพดาวเทียมชุดนี้ละเอียดราว 10 ม. ต่อจุด — เลือก «Esri World Imagery» เพื่อภาพคมชัดที่สุด"
+            if str(getattr(src, "id", "")) == "s2cloudless" else ""))
         layer = getattr(self._window.viewport.scene, "tile_layer", None)
         if layer is not None:
             layer.source = src
@@ -1442,7 +1448,9 @@ class BaseMapPanel(QWidget):
         # A new capture keeps the terrain as it was (3D or flat).
         layer.terrain3d = bool(getattr(self._window, "_terrain_on", False))
         scene.tile_layer = layer
-        self._attribution.setText(src.attribution)
+        self._attribution.setText(src.attribution + (
+            "  ⚠ ภาพดาวเทียมชุดนี้ละเอียดราว 10 ม. ต่อจุด — เลือก «Esri World Imagery» เพื่อภาพคมชัดที่สุด"
+            if str(getattr(src, "id", "")) == "s2cloudless" else ""))
         self._window.viewport.reset_tiles()
         self._frame_camera(max(self._capture_w, self._capture_l) / 2.0)
         self.changed.emit()
@@ -1488,7 +1496,9 @@ class BaseMapPanel(QWidget):
         layer.visible = self._show.isChecked()
         layer.terrain3d = bool(getattr(self._window, "_terrain_on", False))
         scene.tile_layer = layer
-        self._attribution.setText(src.attribution)
+        self._attribution.setText(src.attribution + (
+            "  ⚠ ภาพดาวเทียมชุดนี้ละเอียดราว 10 ม. ต่อจุด — เลือก «Esri World Imagery» เพื่อภาพคมชัดที่สุด"
+            if str(getattr(src, "id", "")) == "s2cloudless" else ""))
         blockers = [QSignalBlocker(w) for w in (self._lat, self._lon)]
         self._lat.setValue(datum.lat)
         self._lon.setValue(datum.lon)

@@ -33,10 +33,13 @@ COURTS = {
     "badminton": ("สนามแบดมินตัน", (13.40, 13.40), (6.10, 6.10), (13.40, 6.10), None,
                   "กติกาแบดมินตัน BWF ข้อ 1: 13.40 × 6.10 ม. (ประเภทคู่)"),
     "multi": ("ลานอเนกประสงค์", (5.0, 150.0), (5.0, 100.0), (0.0, 0.0), None, "ขนาดตามที่ผู้ใช้กำหนด"),
+    # ค่ายมวยโครงถักโค้ง (owner 29 Dec): the building's size from wanic_boxing, no court lines of a sport
+    "boxing": ("ค่ายมวย", (5.0, 150.0), (5.0, 60.0), (0.0, 0.0), None, "ผังค่ายมวยตามขนาดที่เลือก (เวทีมวย 7.00 × 7.00 ม.)"),
 }
 
 DEFAULTS = {"court": "futsal", "length": 0.0, "width": 0.0, "runoff": 0.0, "count": 1,
             "col_h": 6.0,             # the column's height, ground floor to the truss's bearing
+            "overhang": 0.0,          # the arch run on past each column line as a cantilever (m)
             "rise_ratio": 0.15,       # the arch's rise / span
             "bay_max": 6.0,           # the most between two trusses (the purlins' span)
             "family": "pipe",         # the truss members: pipe / box / lc
@@ -56,8 +59,14 @@ PAINT_TEXT = "ทาสีกันสนิม 2 เที่ยว + สีจ
 
 
 def params_of(data) -> dict:
-    """data["dome"] with the court's default size filled in."""
-    p = {**DEFAULTS, **((data or {}).get("dome") or {})}
+    """data["dome"] with the court's default size filled in — or, when the dome is off and the boxing camp is on
+    with the arched truss, the boxing camp's building (wanic_boxing.dome_params)."""
+    own = (data or {}).get("dome") or {}
+    if not own.get("on"):
+        from core import wanic_boxing as BX
+        if BX.arch_on(data):
+            own = BX.dome_params(data)
+    p = {**DEFAULTS, **own}
     c = COURTS.get(p["court"]) or COURTS["futsal"]
     if not float(p["length"] or 0):
         p["length"] = c[3][0]
@@ -72,6 +81,8 @@ def court_problems(p) -> list:
     out = []
     if c is None:
         return [f"ไม่รู้จักชนิดสนาม {p['court']}"]
+    if p.get("span_fix"):                                  # a building of a given size (the boxing camp)
+        return []
     L, W = float(p["length"]), float(p["width"])
     if L <= 0 or W <= 0:
         out.append("กรอกความยาวและความกว้างของสนาม")
@@ -94,6 +105,9 @@ def layout(p) -> dict:
     clear_w = W + 2 * ro
     span = round(clear_w + COL_ALLOW, 2)
     length = n * L + (n + 1) * ro
+    if p.get("span_fix"):                                  # the boxing camp: column lines and length as given
+        span, length = float(p["span_fix"]), float(p["length_fix"])
+        clear_w, n = span - COL_ALLOW, 0
     bays = max(1, math.ceil(length / float(p["bay_max"]) - 1e-9))
     bay = length / bays
     rise = round(span * float(p["rise_ratio"]), 2)
@@ -104,6 +118,25 @@ def layout(p) -> dict:
     courts = [(ro + k * (L + ro), ro + COL_ALLOW / 2, L, W) for k in range(n)]   # x0, y0, L, W
     return {"span": span, "length": round(length, 3), "bays": bays, "bay": bay, "rise": rise, "depth": depth,
             "panels": panels, "xs": xs, "courts": courts, "col_h": float(p["col_h"]), "clear_w": clear_w}
+
+
+def arch(span, rise, panels, depth, overhang=0.0):
+    """The arched truss on its two column lines (x = 0 and x = span): with an ``overhang`` the arch runs on
+    past each column as a cantilever, a whole number of panels (the reference carports: 1.50 m each side) — its
+    supports moved in to the column lines, and the truss lowered so they sit at y = 0 (the column's head).
+    Returns (truss, the overhang as built)."""
+    w = span / panels
+    n_oh = int(round(overhang / w)) if overhang > 0.05 else 0
+    oh = n_oh * w
+    S = span + 2 * oh
+    t = T.make("arch", S, rise, panels + 2 * n_oh, depth)
+    if not n_oh:
+        return t, 0.0
+    n = panels + 2 * n_oh
+    ys = t.nodes[n_oh][1]
+    t.nodes = [(x - oh, y - ys) for x, y in t.nodes]
+    t.supports = {n_oh: "pin", n_oh + panels: "roller"}
+    return t, oh
 
 
 def _arc_ratio(span, rise) -> float:
@@ -282,18 +315,19 @@ def design(data, basis=None) -> dict:
     # a wide court needs more depth, not ever bigger pipes
     depth = L["depth"]
     while True:
-        t = T.make("arch", span, rise, L["panels"], depth)
+        t, oh = arch(span, rise, L["panels"], depth, float(p.get("overhang") or 0.0))
         top = sorted(t.top, key=lambda i: t.nodes[i][0])
         sp_ = max(math.dist(t.nodes[a_], t.nodes[b2]) for a_, b2 in zip(top, top[1:]))
         pl = _purlin(bay, sp_, SHEET_DL, live, uplift, fy, E)
         n_purl = len(top)
         dead_t = dead + pl[3] * n_purl / span               # the purlins' weight per m² of plan
-        pick, rows, w_truss, res_d, res_u = _pick_truss(t, span, bay, dead_t, live, uplift, p["family"])
+        pick, rows, w_truss, res_d, res_u = _pick_truss(t, span + 2 * oh, bay, dead_t, live, uplift, p["family"])
         if max(r[5] for r in rows) <= 1.0 or depth >= span / 10 - 1e-9:
             break
         depth = round(depth + 0.10, 2)
     L["depth"] = depth
-    h_top = L["col_h"] + depth + rise
+    L["overhang"] = oh
+    h_top = L["col_h"] + max(y for _x, y in t.nodes)
     Rd = max(abs(r[1]) for r in res_d["reactions"].values())
     Rup = max((-r[1] for r in res_u["reactions"].values()), default=0.0)
     # the column: a cantilever — the wind on the roof's side face (rise + depth) over a bay, half to each column,
@@ -328,16 +362,17 @@ def design(data, basis=None) -> dict:
         if rod_r <= 1.0:
             break
     Mb = C.Member
+    w_ = "ค่ายมวย" if p["court"] == "boxing" else "โดม"     # the word in the members' names
     ms = []
     LLT = f"หลังคา {live:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11) · ลม {wind:g} กก./ตร.ม. (กฎกระทรวง 2566 สูง {h_top:.1f} ม.)"
-    ms.append(Mb("dome", f"แปโดม {pl[0]} @ {sp_:.2f} ม.", pl[2].split(" · ")[0], "ASD 0.6Fy · แอ่น L/180", pl[1],
+    ms.append(Mb("dome", f"แป{w_} {pl[0]} @ {sp_:.2f} ม.", pl[2].split(" · ")[0], "ASD 0.6Fy · แอ่น L/180", pl[1],
                  pl[2] + f" · แรงยกลม {uplift:,.0f} กก./ตร.ม. (−(0.7 + r)·q, r = {r_:.2f})", None))
     worst = max(rows, key=lambda r: r[5])
     ms.append(Mb("dome", f"โครงถักโค้ง ช่วง {span:.2f} ม. สูงโค้ง {rise:.2f} ม. ลึก {L['depth']:.2f} ม.",
                  f"N = {worst[3]:,.0f} (D+L) / {worst[4]:,.0f} (0.6D−W) กก. ชิ้นที่ {worst[0]} ({worst[1]})",
                  f"คอร์ดบน {pick['top'].label} · คอร์ดล่าง {pick['bottom'].label} · โครงข่าย {pick['web'].label}",
                  worst[5], f"น้ำหนักโครง {w_truss:,.0f} กก./ชุด · " + LLT, None))
-    ms.append(Mb("dome", f"เสาโดม {col.sec.label} สูง {hc:.2f} ม. (ยื่นจากฐาน)",
+    ms.append(Mb("dome", f"เสา{w_} {col.sec.label} สูง {hc:.2f} ม. (ยื่นจากฐาน)",
                  f"P = {Rd:,.0f} กก. · H = {H:,.0f} กก. ({'ลม' if H == H_w else 'แผ่นดินไหว'}) · M = {M:,.0f} กก.-ม.",
                  col.text, col.ratio,
                  f"D + 0.75L + 0.75W · K = {K_COL:g} · แผ่นดินไหว SDS = {SDS:.3f} R = {R_OCCS:g} → 0.7Cs·W = {H_e:,.0f} กก.",
@@ -346,12 +381,12 @@ def design(data, basis=None) -> dict:
     ms.append(Mb("dome", f"แผ่นเหล็กฐานเสา {fp['N']:g}×{fp['B']:g} ซม. หนา {fp['t']:g} มม.",
                  f"f = {fp['fp']:,.1f} กก./ตร.ซม.", f"0.35fc′ = {fp['fp_all']:,.1f} กก./ตร.ซม.",
                  fp["fp"] / fp["fp_all"], f"สลักยึด {fp['bolts']}", None))
-    ms.append(Mb("dome", f"ฐานรากโดม {ft['a']:.2f}×{ft['a']:.2f}×{ft['t']:.2f} ม. ลึก {ft['Df']:.2f} ม.",
+    ms.append(Mb("dome", f"ฐานราก{w_} {ft['a']:.2f}×{ft['a']:.2f}×{ft['t']:.2f} ม. ลึก {ft['Df']:.2f} ม.",
                  f"q = {ft['q'] / 1000:,.2f} ตัน/ตร.ม. · แรงยก {ft['up']:,.0f} กก.",
                  f"ดินรับได้ {ft['q_all'] / 1000:g} ตัน/ตร.ม. · กันยก 0.9W/1.5 = {ft['hold'] / 1.5:,.0f} กก.",
                  max(ft["q"] / ft["q_all"], ft["up"] / (ft["hold"] / 1.5) if ft["hold"] else 0.0),
                  f"e = {ft['e']:.2f} ≤ a/6 = {ft['a'] / 6:.2f} ม.", None))
-    ms.append(Mb("dome", f"เหล็กเสริมฐานรากโดม {ft['bars']} @ {ft['spacing']:.2f} ม. สองทาง",
+    ms.append(Mb("dome", f"เหล็กเสริมฐานราก{w_} {ft['bars']} @ {ft['spacing']:.2f} ม. สองทาง",
                  f"M = {ft['Mf']:,.0f} กก.-ม. · As ต้องการ {ft['As']:.2f} ตร.ซม. · v = {ft['v1']:.2f} / vp = {ft['vp']:.2f}",
                  f"As ใช้ {ft['n'] * (1.131 if ft['db'] == 12 else 2.011):.2f} ตร.ซม. · vc = {ft['vc']:.2f} / "
                  f"{ft['vpc']:.2f} กก./ตร.ซม.",
@@ -393,7 +428,9 @@ def quantities(d) -> dict:
     cols = 2 * frames
     hc = L["col_h"]
     t_kg = d["truss"]["weight"] * frames
-    arc = _arc_ratio(L["span"], L["rise"]) * L["span"]
+    tt = d["truss"]["t"]
+    top_ = sorted(tt.top, key=lambda i: tt.nodes[i][0])
+    arc = sum(math.dist(tt.nodes[a], tt.nodes[b]) for a, b in zip(top_, top_[1:]))
     purl_kg = d["purlin"]["kg_m"] * d["purlin"]["n"] * L["length"]
     col_kg = d["column"]["sec"].kg_m * hc * cols
     pl = d["plate"]
@@ -486,7 +523,17 @@ TAG = "โดมคลุม"                # every BOQ line of the dome carrie
 
 
 def enabled(data) -> bool:
-    return bool(((data or {}).get("dome") or {}).get("on"))
+    if ((data or {}).get("dome") or {}).get("on"):
+        return True
+    from core import wanic_boxing as BX
+    return BX.arch_on(data)
+
+
+def title(d) -> str:
+    """«โดมคลุมสนามฟุตซอล» / «ค่ายมวย (โครงถักโค้ง) ขนาดใหญ่» — the name the BOQ, the model and the book use."""
+    if d["p"]["court"] == "boxing":
+        return f"ค่ายมวย (โครงถักโค้ง) {d['p'].get('size_name', '')}".strip()
+    return f"โดมคลุม{COURTS[d['p']['court']][0]}"
 
 
 def checks(data, b_) -> list:
@@ -533,11 +580,11 @@ def members(data) -> list:
     sheet = {"color": (0.78, 0.80, 0.82)}
     c_name = COURTS[d["p"]["court"]][0]
     size = f"{span:.2f} × {length:.2f} ม."
-    info = [("ชนิด", f"โดมคลุม{c_name}"), ("ขนาด", size)]
+    info = [("ชนิด", title(d)), ("ขนาด", size)]
     out = []
 
     def put(bx, name, ifc, what):
-        g = bx.group(f"{name} · โดมคลุม{c_name}", "structure", "dome", "โดมคลุมสนาม", ifc)
+        g = bx.group(f"{name} · {title(d)}", "structure", "dome", "โดมคลุมสนาม", ifc)
         if g is not None:
             B._tag(g, "structure", "dome", "โดมคลุมสนาม", info + [("ส่วน", what)], key=name)
             out.append(g)
