@@ -4442,7 +4442,8 @@ def build_set(data, info=None,
     info = dict(info or {})
     E = B.elements(data)
     if not E["floors"] or not E["footings"]:
-        return []
+        from core import wanic_dome_sheets as DS        # a job with the dome alone (owner 28 Dec)
+        return DS.build(data, info) if "S" in groups or "A" in groups else []
     from core import wanic_fence as FE
     info.setdefault("fence", FE.fence_of(data))
     L = B.roof_lines(data)
@@ -4535,6 +4536,8 @@ def build_set(data, info=None,
             add("A", "แบบขยายรั้วและประตูรั้ว", lambda sh, _a: a_fence(sh, E, info["fence"]), "1:25")
         if _carport_box(E) is not None:
             add("A", "แบบขยายโรงจอดรถ", lambda sh, _a: a_carport(sh, E), "1:75")
+        from core import wanic_dome_sheets as DS_      # โดมคลุมสนามกีฬา (owner 28 Dec)
+        DS_.sheets(data, lambda g_, t_, f_, s_="1:100": add(g_, t_, f_, s_) if g_ == "A" else None)
         if L:
             add("A", "แบบขยายเชิงชาย ฝ้าชายคา โครงถักหลังคา",
                 lambda sh, _a: detail_eave_truss(sh, E, L), "1:20")
@@ -4551,6 +4554,8 @@ def build_set(data, info=None,
             add("S", title, lambda sh, _a, lvl=lvl: s_beams(sh, E, lvl))
         if L:
             add("S", "แปลนโครงหลังคา", lambda sh, _a: s_roof_frame(sh, E, L))
+        from core import wanic_dome_sheets as DS_      # โดมคลุมสนามกีฬา (owner 28 Dec)
+        DS_.sheets(data, lambda g_, t_, f_, s_="1:100": add(g_, t_, f_, s_) if g_ == "S" else None)
         add("S", "ตารางฐานราก เสา คาน พื้น",
             lambda sh, _a: _set_scale(sh, STD.s_schedules_std(sh, E)), "1:20")
         add("S", "แบบขยายเหล็กเสริมฐานรากและคาน",

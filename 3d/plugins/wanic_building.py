@@ -27,7 +27,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from core import wanic_building as B
@@ -5244,6 +5244,124 @@ class _LotPreview(QWidget):
                                    f"จากหมุดต้น {self.lot.get('set_left', 0):.2f} ม.")
 
 
+class DomeDialog(QDialog):
+    """โดมคลุมสนามกีฬา (owner 28 Dec): the court by its sport's rules, the run-off the user's own, the columns and the
+    arch — the design shown as it is typed, «แก้ไขให้ผ่าน» raises what the sizing cannot (the clear height)."""
+
+    FIELDS = (("length", "ความยาวสนาม", 5.0, 150.0, 0.1, " ม."), ("width", "ความกว้างสนาม", 5.0, 100.0, 0.1, " ม."),
+              ("runoff", "ระยะว่างรอบสนาม (Run-off)", 0.0, 20.0, 0.1, " ม."),
+              ("count", "จำนวนสนาม (เรียงตามยาว)", 1, 6, 1, " สนาม"),
+              ("col_h", "ความสูงเสา (พื้นถึงฐานโครงถัก)", 3.0, 20.0, 0.1, " ม."),
+              ("rise_ratio", "ความสูงโค้ง ÷ ช่วงพาด", 0.08, 0.40, 0.01, ""),
+              ("bay_max", "ระยะห่างโครงถักไม่เกิน", 3.0, 10.0, 0.25, " ม."),
+              ("floor_t", "พื้นสนามคอนกรีตหนา", 0.08, 0.25, 0.01, " ม."))
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        from core import wanic_dome as DM
+        self.panel, self.DM = panel, DM
+        self.setWindowTitle("โดมคลุมสนามกีฬา — โครงถักโค้ง")
+        d = panel.data()
+        p = DM.params_of(d)
+        v = QVBoxLayout(self)
+        self.on = QCheckBox("มีโดมคลุมสนามในงานนี้ (คิดในรายการคำนวณ และ BOQ แยกอาคาร «โดมคลุมสนาม»)")
+        self.on.setChecked(DM.enabled(d))
+        v.addWidget(self.on)
+        f = QFormLayout()
+        self.court = QComboBox()
+        for k_, c_ in DM.COURTS.items():
+            self.court.addItem(c_[0], k_)
+        self.court.setCurrentIndex(max(0, self.court.findData(p["court"])))
+        f.addRow("ชนิดสนาม", self.court)
+        self.rule = QLabel("")
+        self.rule.setWordWrap(True)
+        f.addRow("ตามกติกา", self.rule)
+        self.sp = {}
+        for key, th, lo, hi, st, suf in self.FIELDS:
+            w = _spin(lo, hi, float(p[key]), st, 0 if key == "count" else 2, suf)
+            w.valueChanged.connect(lambda _v: self.update_view())
+            self.sp[key] = w
+            f.addRow(th, w)
+        self.fam = QComboBox()
+        from core import wanic_truss as T
+        for k_, th_ in T.FAMILY_TH.items():
+            self.fam.addItem(th_, k_)
+        self.fam.setCurrentIndex(max(0, self.fam.findData(p["family"])))
+        f.addRow("ชิ้นส่วนโครงถัก", self.fam)
+        v.addLayout(f)
+        self.court.currentIndexChanged.connect(self._court_changed)
+        self.fam.currentIndexChanged.connect(lambda _i: self.update_view())
+        self.out = QTextEdit()
+        self.out.setReadOnly(True)
+        self.out.setMinimumHeight(220)
+        v.addWidget(self.out, 1)
+        row = QHBoxLayout()
+        fixb = QPushButton("🛠 แก้ไขให้ผ่าน")
+        fixb.clicked.connect(self.fix)
+        row.addWidget(fixb)
+        row.addStretch(1)
+        v.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.save)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self._court_changed(keep=True)
+
+    def params(self) -> dict:
+        out = {k: (int(w.value()) if k == "count" else float(w.value())) for k, w in self.sp.items()}
+        out.update(court=self.court.currentData(), family=self.fam.currentData(), on=self.on.isChecked())
+        return out
+
+    def _court_changed(self, _i=None, keep=False):
+        c = self.DM.COURTS[self.court.currentData()]
+        self.rule.setText(c[5])
+        if not keep and c[3][0]:
+            self.sp["length"].setValue(c[3][0])
+            self.sp["width"].setValue(c[3][1])
+        if not keep and c[4] and self.sp["col_h"].value() < c[4]:
+            self.sp["col_h"].setValue(c[4])
+        self.update_view()
+
+    def update_view(self):
+        d = dict(self.panel.data(), dome=self.params())
+        try:
+            r = self.DM.design(d)
+        except Exception as e:                            # noqa: BLE001 — told, the dialog stays usable
+            self.out.setPlainText(f"คำนวณไม่สำเร็จ: {e}")
+            return
+        if r["problems"]:
+            self.out.setPlainText("ยังออกแบบไม่ได้:\n• " + "\n• ".join(r["problems"]))
+            return
+        L_ = r["L"]
+        lines = [f"อาคารกว้าง (ช่วงพาด) {L_['span']:.2f} ม. · ยาว {L_['length']:.2f} ม. · {L_['bays']} ช่วง @ "
+                 f"{L_['bay']:.2f} ม. · โครงถักลึก {L_['depth']:.2f} ม. สูงโค้ง {L_['rise']:.2f} ม.",
+                 f"ลม {r['wind']:g} กก./ตร.ม. · แรงยก {r['uplift']:,.0f} กก./ตร.ม. · SDS {r['SDS']:.3f}", ""]
+        for m in r["members"]:
+            lines.append(f"{'✓' if m.ok else '✗'} {m.name} — ใช้ {m.ratio * 100:,.0f} %")
+        q = r["qty"]
+        lines += ["", f"เหล็กรูปพรรณรวม {q['steel_kg']:,.0f} กก. · หลังคา {q['sheet_m2']:,.0f} ตร.ม. · "
+                      f"ฐานราก {q['columns']} ฐาน คอนกรีต {q['footing_m3'] + q['stub_m3']:,.2f} ลบ.ม."]
+        self.out.setPlainText("\n".join(lines))
+
+    def fix(self):
+        d = dict(self.panel.data(), dome=self.params())
+        lines = self.DM.fix(d)
+        if "col_h" in d["dome"]:
+            self.sp["col_h"].setValue(float(d["dome"]["col_h"]))
+        self.update_view()
+        if not lines:
+            QMessageBox.information(self, TITLE, "ไม่มีรายการที่ต้องแก้เพิ่ม — ขนาดเหล็ก ความลึกโครงถัก และฐานราก "
+                                                 "โปรแกรมเลือกให้ผ่านทุกครั้งที่คำนวณ")
+        else:
+            QMessageBox.information(self, TITLE, "\n".join(lines))
+
+    def save(self):
+        d = self.panel.data()
+        d["dome"] = self.params()
+        self.panel._write(d)
+        self.accept()
+
+
 class SignersDialog(QDialog):
     """หัวกระดาษ: each architect/engineer's name and licence number (เลขทะเบียน), who drew the set,
     the owner's and the office's address, and the revision — what the title block prints."""
@@ -6484,6 +6602,12 @@ class BuildingPanel(QWidget):
         cpg.editingFinished.connect(self._save_settings)
         self.fields["carport_gap"] = cpg
         rff.addRow("ระยะห่างโรงจอดรถจากบ้าน", cpg)
+        # โดมคลุมสนามกีฬา (owner 28 Dec): its own window
+        dmb = QPushButton("🏟 โดมคลุมสนามกีฬา…")
+        dmb.setToolTip("โครงถักโค้งบนเสาเหล็ก H คลุมสนามฟุตซอล ฟุตบอล บาสเกตบอล วอลเลย์บอล แบดมินตัน หรือลาน"
+                       "อเนกประสงค์ ขนาดตามกติกา — คำนวณ แป โครงถัก เสา แผ่นฐาน ฐานราก ค้ำยัน · BOQ แยกอาคาร")
+        dmb.clicked.connect(lambda: _safe(self, lambda: DomeDialog(self).exec()))
+        rff.addRow("โดมคลุมสนาม", dmb)
         # ระบบพื้น (owner, 1 Dec): cast in place or precast planks — the wet rooms always cast in place
         sls = QComboBox()
         for k_, th_ in B.SLAB_SYSTEMS.items():

@@ -254,10 +254,9 @@ FALLBACKS = {"ปูนซีเมนต์ผสม (Silica Cement)": "ปู�
              "น้ำยาผสมปูนฉาบ": "น้ำยาผสมปูนก่อ"}
 
 
-def recipe_price(code, prices) -> tuple[float, str]:
-    rc = RC.find(code)
-    if rc is None:
-        return 0.0, f"ไม่พบสูตร {code}"
+def _recipe_prices(rc, prices) -> tuple[dict, list]:
+    """The price of every material of recipe ``rc`` as the bill uses it (aliases, fallbacks, formwork per m²)
+    and the names whose price is far from its rough figure (left out, named)."""
     p = dict(prices)
     for name, key in ALIASES.items():
         if not p.get(name):
@@ -275,6 +274,42 @@ def recipe_price(code, prices) -> tuple[float, str]:
     odd = [it["name"] for it in rc["items"] if p.get(it["name"]) and not PV_.plausible(it["name"], float(p[it["name"]]))]
     for nm_ in odd:
         p[nm_] = 0.0
+    return p, odd
+
+
+def recipe_breakdown(code, prices) -> dict | None:
+    """วัสดุมวลรวมต่อหน่วย (owner 28 Dec, the 2560/2569 tables «จำนวน … @ … บาท = … บาท»): every material of
+    recipe ``code`` — quantity per unit of work, unit price, amount — and the total, for the แบ็กอัพชีต. A
+    material with no price, or a price set aside as implausible, is named in ``flag`` and counts 0."""
+    rc = RC.find(code)
+    if rc is None:
+        return None
+    p, odd = _recipe_prices(rc, prices)
+    rows, total = [], 0.0
+    for it in rc["items"]:
+        q = it.get("qty")
+        pr = it.get("price", p.get(it["name"]))
+        flag = ""
+        if q is None:
+            flag = "ตามผู้ผลิต (สูตรไม่กำหนดจำนวน)"
+        elif it["name"] in odd:
+            flag = "ราคาผิดปกติ (ตรวจหน่วย/รายการ) — ไม่นำมาคิด"
+            pr = float(prices.get(it["name"]) or 0.0)
+        elif not pr:
+            flag = "ยังไม่มีราคา"
+        amt = round(float(q) * float(pr), 2) if (q is not None and pr and not flag) else 0.0
+        total += amt
+        rows.append({"name": it["name"], "qty": q, "unit": it["unit"], "price": float(pr or 0.0),
+                     "amount": amt, "flag": flag})
+    return {"code": code, "name": rc["name"], "unit": rc["unit"], "group": rc.get("group", ""),
+            "page": rc.get("page"), "rows": rows, "total": round(total, 2)}
+
+
+def recipe_price(code, prices) -> tuple[float, str]:
+    rc = RC.find(code)
+    if rc is None:
+        return 0.0, f"ไม่พบสูตร {code}"
+    p, odd = _recipe_prices(rc, prices)
     cost, missing = RC.unit_cost(rc, p)
     note = ("ราคาผิดปกติ (ตรวจหน่วย/รายการ): " + ", ".join(odd[:3]) + " · ") if odd else ""
     if missing:
@@ -317,6 +352,7 @@ def missing_lines(result) -> list:
 #: a bill line's layer(s) (core.wanic_building.VIEW_KINDS) by its words: (words, kinds) — the first that matches
 _LINE_KINDS = [
     (("โรงจอดรถ",), ("carport",)),                       # the car port's own lines (wanic_carport)
+    (("โดมคลุม",), ("dome",)),                           # the dome's own lines (wanic_dome)
     (("ลวดผูกเหล็ก", "เหล็กเสริม DB", "เหล็กเสริม RB"), None),          # already the shown members' bars
     (("หน้าบ้าน",), ("porch_step", "porch_rail")),
     (("เสาเข็ม",), ("pile", "footing")),
@@ -425,7 +461,10 @@ def compute(data, gate: bool = False) -> dict:
     bill = _Bill(prices, labour, zero)
     need: dict[str, str] = {}
 
+    used: dict = {}                                     # the recipes priced into this bill (แบ็กอัพชีต)
+
     def rprice(code, prices_):
+        used.setdefault(code, prices_)
         rc = RC.find(code)
         for it in (rc or {}).get("items", []):
             if "price" not in it:
@@ -468,7 +507,8 @@ def compute(data, gate: bool = False) -> dict:
             rebar_by.setdefault(cur["k"], {})
             rebar_by[cur["k"]][size] = rebar_by[cur["k"]].get(size, 0.0) + length
 
-    if not n:
+    from core import wanic_dome as DM_q
+    if not n and not DM_q.enabled(data):              # a dome alone (owner 28 Dec) has no rooms: billed all the same
         return {"lines": [], "groups": [], "totals": _totals([]),
                 "rebar": {}, "need": {}, "notes": ["ยังไม่มีห้องในแปลน"],
                 "province": str((data or {}).get("province") or ""),
@@ -2004,6 +2044,68 @@ def compute(data, gate: bool = False) -> dict:
                  note="ค่าแรงรวมในงานผูกเหล็ก")
         bill.add(g, f"{tag}: {CP.MESH_TEXT} พื้น", cq["mesh"], "ตร.ม.", waste=5.0, mat_key=CP.MESH_TEXT,
                  only="mat", basis="พื้นที่พื้นทั้งแผ่น", note="ค่าแรงรวมในงานเทคอนกรีตพื้น")
+    # โดมคลุมสนามกีฬา (owner 28 Dec): the dome's own lines, priced from the price list only
+    from core import wanic_dome as DM
+    if DM.enabled(data):
+        dd = DM.design(data)
+        if not dd["problems"]:
+            g = "external"
+            dq, dL = dd["qty"], dd["L"]
+            tag = f"{DM.TAG}{DM.COURTS[dd['p']['court']][0]}"
+            ft = dd["footing"]
+            bill.add(g, f"{tag}: งานขุดดินฐานราก", dq["dig_m3"], "ลบ.ม.", lab_code="1.3.1c",
+                     basis=f"{dq['columns']} ฐาน × ({ft['a']:.2f} + 0.60)² × ลึก {ft['Df']:.2f} ม.", ref="ว480 1.1")
+            bill.add(g, f"{tag}: ทรายหยาบรองก้นหลุม หนา 0.05 ม.", dq["lean_m3"], "ลบ.ม.", waste=25.0,
+                     mat_key="ทรายหยาบ", basis=f"{dq['columns']} ฐาน × ({ft['a']:.2f} + 0.10)² × 0.05 ม.")
+            concrete(g, f"{tag}: ฐานรากเสา", dq["footing_m3"],
+                     f"{dq['columns']} ฐาน × {ft['a']:.2f}×{ft['a']:.2f}×{ft['t']:.2f} ม.")
+            concrete(g, f"{tag}: ตอม่อรับเสาเหล็ก 0.40×0.40 ม.", dq["stub_m3"],
+                     f"{dq['columns']} ต้น × 0.40×0.40 × {ft['Df'] - ft['t']:.2f} ม.")
+            concrete(g, f"{tag}: พื้นสนาม หนา {float(dd['p']['floor_t']):.2f} ม.", dq["floor_m3"],
+                     f"{dL['length']:.2f} × {dL['clear_w']:.2f} × {float(dd['p']['floor_t']):.2f} ม.")
+            formwork(g, f"{tag}: ฐานรากและตอม่อ", dq["columns"] * (4 * ft["a"] * ft["t"] + 4 * 0.40 *
+                                                                  max(ft["Df"] - ft["t"], 0.0)),
+                     "ผิวข้างฐานรากและตอม่อ")
+            bill.add(g, f"{tag}: งานถมดินคืนบดอัด", dq["fill_m3"], "ลบ.ม.", lab_code="1.3.1c",
+                     basis="ดินขุด − คอนกรีตฐานราก ตอม่อ ทรายรอง (ใช้ดินที่ขุด)", ref="ว480 1.1")
+            for lbl, kg_, how in (
+                    (f"โครงถักโค้ง {dq['frames']} ชุด (คอร์ดบน {dd['truss']['pick']['top'].label} · คอร์ดล่าง "
+                     f"{dd['truss']['pick']['bottom'].label} · โครงข่าย {dd['truss']['pick']['web'].label})",
+                     dq["truss_kg"], f"{dd['truss']['weight']:,.1f} กก./ชุด × {dq['frames']} ชุด"),
+                    (f"แป {dd['purlin']['label']} @ {dd['purlin']['spacing']:.2f} ม.", dq["purlin_kg"],
+                     f"{dd['purlin']['n']} แนว × {dL['length']:.2f} ม. × {dd['purlin']['kg_m']:.2f} กก./ม."),
+                    (f"เสา {dd['column']['sec'].label} สูง {dL['col_h']:.2f} ม.", dq["column_kg"],
+                     f"{dq['columns']} ต้น × {dL['col_h']:.2f} ม. × {dd['column']['sec'].kg_m:g} กก./ม.")):
+                bill.add(g, f"{tag}: {lbl}", kg_, "กก.", waste=5.0, mat_key="เหล็กรูปพรรณ (ทั่วไป)",
+                         lab_code="1.11.1", basis=how, ref="ว480 1.11.1")
+            bill.add(g, f"{tag}: แผ่นเหล็กฐานเสา {dd['plate']['N']:g}×{dd['plate']['B']:g} ซม. หนา "
+                        f"{dd['plate']['t']:g} มม.", dq["plate_kg"], "กก.", waste=5.0, mat_key=S.PLATE_KEY,
+                     lab_code="1.11.1", basis=f"{dq['columns']} แผ่น", ref="ว480 1.11.1")
+            bill.add(g, f"{tag}: สลักยึดฐานเสา {dd['plate']['bolts']}", dq["bolts"], "ตัว",
+                     mat_key="สลักยึดฐานเสา (Anchor Bolt)", only="mat", basis=f"4 ตัว × {dq['columns']} ฐาน",
+                     note="ค่าแรงรวมในงานติดตั้งโครงเหล็ก")
+            bill.add(g, f"{tag}: ค้ำยันทแยง เหล็กเส้นกลม Ø{dd['brace']['rod']} มม. พร้อมเกลียวเร่ง", dq["rod_kg"],
+                     "กก.", waste=5.0, mat_key="เหล็กรูปพรรณ (ทั่วไป)", lab_code="1.11.1",
+                     basis=f"ช่วงหัว-ท้าย {dd['brace']['bays']} ช่วงต่อปลาย ด้านข้างและหลังคา", ref="ว480 1.11.1")
+            bill.add(g, f"{tag}: ทาสีกันสนิมโครงเหล็ก", dq["paint_m2"], "ตร.ม.", mat_key="สีกันสนิม",
+                     lab_code="2.8.3", basis="เส้นรอบรูปชิ้นส่วน × ความยาว (โครงถัก เสา แป)")
+            bill.add(g, f"{tag}: {DM.SHEET_TEXT}", dq["sheet_m2"], "ตร.ม.", waste=5.0,
+                     mat_key=f"{DM.SHEET_TEXT} (วัสดุ)", lab_code="2.1.8",
+                     basis=f"ความยาวโค้ง × ยาวอาคาร {dL['length']:.2f} + 0.60 ม.", ref="ว480 2.1.8")
+            dm_kg = 0.0
+            for size, m_ in sorted(dq["bars"].items()):
+                w_ = float(S.REBAR_WASTE[size])
+                dm_kg += S.q2(m_ * S.REBAR_KG_M[size] * (1 + w_ / 100.0))
+                bill.add(g, f"{tag}: เหล็กเสริม {size} ฐานรากและตอม่อ", m_ * S.REBAR_KG_M[size], "กก.", waste=w_,
+                         mat_key=size, lab=labour.get(S.rebar_labour_key(size), 0.0) / 1000.0,
+                         lab_code=S.rebar_labour_key(size),
+                         basis=f"ยาวรวม {m_:.2f} ม. × {S.REBAR_KG_M[size]} กก./ม.",
+                         ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
+            bill.add(g, f"{tag}: ลวดผูกเหล็ก", dm_kg * S.TIE_WIRE_PER_TONNE / 1000.0, "กก.", mat_key="ลวดผูกเหล็ก",
+                     basis=f"เหล็กเสริม {dm_kg:,.2f} กก. × 30/1,000", ref="หลักเกณฑ์ 4.1 ข้อ 4 (30 กก./ตัน)",
+                     note="ค่าแรงรวมในงานผูกเหล็ก")
+            bill.add(g, f"{tag}: ทาสีเส้นสนาม", dq["line_m"], "ม.", mat_key="สีทาเส้นสนามกีฬา", only="mat",
+                     basis="เส้นขอบสนาม (เส้นอื่นตามกติกาของกีฬา)", note="ราคาต่อเมตร รวมค่าแรง")
     # สระว่ายน้ำของพูลวิลล่า (owner, 16 Dec «มีสระว่ายน้ำ มีอุปกรณ์ในสระว่ายน้ำ»): the lines the 3-D draws (wanic_pool)
     from core import wanic_pool as PL
     pq = PL.quantities(data)
@@ -2224,9 +2326,17 @@ def compute(data, gate: bool = False) -> dict:
         bill.lines[:] = [ln for ln in bill.lines if line_shown(ln, view)]
     # BOQ แยกรายอาคาร (owner, 8 Dec «แยก BOQ ออกแต่ละอาคาร»): the car port on its own, the buildings without it
     scope = (data or {}).get("_scope")
-    if scope in ("carport", "main"):
+    if scope in ("carport", "main", "dome"):
         from core import wanic_carport as CP_
-        bill.lines[:] = [ln for ln in bill.lines if (CP_.TAG in ln["desc"]) == (scope == "carport")]
+        from core import wanic_dome as DM_
+        own = {"carport": CP_.TAG, "dome": DM_.TAG}
+
+        def _keep(ln):
+            d_ = ln["desc"]
+            if scope == "main":
+                return CP_.TAG not in d_ and DM_.TAG not in d_
+            return own[scope] in d_
+        bill.lines[:] = [ln for ln in bill.lines if _keep(ln)]
     groups = []
     if o.get("boq_by", "cat15") == "cat15":
         # the 15 หมวดงาน (งานเตรียมพื้นที่ … งานอื่นๆ)
@@ -2253,7 +2363,9 @@ def compute(data, gate: bool = False) -> dict:
     # แบบนำเข้าไม่สมบูรณ์ (owner, 3 Dec): what the program added says so on its lines and in the notes
     from core import wanic_import_fill as IF
     IF.boq_notes(data, bill.lines, notes)
+    recipes = [b_ for b_ in (recipe_breakdown(c_, p_) for c_, p_ in used.items()) if b_]
     return {"lines": bill.lines, "groups": groups, "need": need, "backup": backup, "rebar_by": rebar_by,
+            "recipes": recipes,
             "totals": _totals(bill.lines), "rebar": rebar, "notes": notes,
             "province": province, "price_month": month,
             "price_ref": price_ref(province, month),
@@ -2621,4 +2733,10 @@ def boq_parts(data) -> list:
         d["_scope"] = "carport"
         d["extra_items"], d["copies"] = [], []
         out.append(("โรงจอดรถ", d))
+    from core import wanic_dome as DM
+    if DM.enabled(data):
+        d = _copy.deepcopy(data)
+        d["_scope"] = "dome"
+        d["extra_items"], d["copies"] = [], []
+        out.append(("โดมคลุมสนาม", d))
     return out

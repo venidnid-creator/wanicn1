@@ -9399,6 +9399,11 @@ def build(data, parts=("structure", "roof")):
         groups += cg
         if cg:
             count["carport"] = len(cg)
+        from core import wanic_dome as DM                  # โดมคลุมสนามกีฬา (owner 28 Dec)
+        dg = DM.members(data)
+        groups += dg
+        if dg:
+            count["dome"] = len(dg)
         from core import wanic_access as AC                # ทางลาดผู้ใช้รถเข็นของอาคารสาธารณะ (owner, 17 Dec)
         ag = AC.members(data)
         groups += ag
@@ -9437,7 +9442,7 @@ KIND_TH = [("footing", "ฐานราก"), ("pile", "เสาเข็ม"),
            ("tiebeam", "ขื่อ"), ("rbeam", "คานรับดั้ง"), ("strut", "ตุ๊กตา"),
            ("brace", "ค้ำยัน"), ("headplate", "เพลทหัวเสา"), ("postcap", "เพลทหัวดั้ง"),
            ("fascia", "เชิงชาย"),
-           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"),
+           ("barge", "ปั้นลม"), ("cap", "ครอบสัน/ครอบข้าง"), ("canopy", "กันสาด"), ("carport", "โรงจอดรถ"), ("dome", "โดมคลุมสนาม"),
            ("pool", "สระว่ายน้ำ"), ("pool_equip", "อุปกรณ์สระว่ายน้ำ"),
            ("screed", "ปูนทรายปรับระดับ"), ("floor_tile", "กระเบื้องพื้น"), ("wall_tile", "กระเบื้องผนัง"), ("plinth", "แถบสีฐานผนัง"),
            ("band", "เสาเอ็น-ทับหลัง"), ("plaster", "ผิวฉาบปูน"),
@@ -9613,7 +9618,7 @@ VIEW_KINDS = [
     ("light_out", "โคมไฟภายนอก", False), ("pipe_supply", "ท่อประปา", False), ("tap", "ก๊อกน้ำภายนอก", False),
     ("drain_pipe", "ท่อระบายน้ำ", False), ("manhole", "บ่อพัก", False), ("septic", "ถังบำบัด", False),
     ("walkway", "ทางเดินภายนอก", False), ("fence", "รั้ว", False), ("gate", "ประตูรั้ว", False), ("carport", "โรงจอดรถ", False),
-    ("pool", "สระว่ายน้ำ", False), ("pool_equip", "อุปกรณ์สระว่ายน้ำ", False),
+    ("dome", "โดมคลุมสนาม", False), ("pool", "สระว่ายน้ำ", False), ("pool_equip", "อุปกรณ์สระว่ายน้ำ", False),
     ("screed", "ปูนทรายปรับระดับ", True), ("floor_tile", "กระเบื้องพื้น", True), ("wall_tile", "กระเบื้องผนัง", True), ("grid", "เส้นกริด", False),
     ("sign", "ป้าย", False), ("grass", "ดินเดิม (หญ้า)", False),
     ("formwork", "ไม้แบบ", False), ("rebar", "เหล็กเสริม", False),
