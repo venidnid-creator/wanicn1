@@ -28,6 +28,7 @@ STAIRS = "__stairs__"
 CARPORT = "ฐานรากโรงจอดรถ"
 CARPORT_COL = "เสาโรงจอดรถ"
 NOTE = "__note__"
+FOOTPLAN = "ผังฐานราก"                         # footings joined / laid out again: the plan, no mark of its own
 ROOF = "หลังคา:"
 
 
@@ -63,6 +64,14 @@ def proposals(data) -> tuple:
     out = AU.design(trial)
     lines = out["lines"]
     res = C.analyse(data)
+    plan_changed = any(trial.get(k) != data.get(k) for k in ("combined_footings", "assign"))
+    foot = [m for m in failing(res) if m.name.startswith("ฐานรากซ้อนกัน")]
+    plan_row = [{"key": FOOTPLAN, "kind": "ฐานราก", "change": "จัดผังฐานรากใหม่ — รวมฐานที่ซ้อนกันเป็นฐานรากร่วม",
+                 "why": foot[0].plain_text() if foot else "ฐานรากที่ชิดกัน", "ratio": foot[0].ratio if foot else 1.0,
+                 "failing": bool(foot)}] if foot and plan_changed and not any(
+                     m.name.startswith("ฐานรากซ้อนกัน") for m in out["failing"]) else []
+    if not lines and plan_row and not out["failing"]:
+        return trial, plan_row
     if not lines:
         return trial, [{"key": m.name.split()[0], "kind": GROUP_TH.get(m.group, m.group), "change":
                         "แก้อัตโนมัติไม่ได้ — ต้องแก้เอง (ดับเบิลคลิกแถวในขั้น 9)", "why": m.plain_text(),
@@ -114,12 +123,54 @@ def proposals(data) -> tuple:
         rows.append({"key": m.name.split()[0], "kind": GROUP_TH.get(m.group, m.group),
                      "change": "ยังไม่ผ่านหลังปรับอัตโนมัติ — ต้องแก้เอง", "why": m.plain_text(),
                      "ratio": m.ratio, "failing": True, "manual": True})
+    rows += plan_row
+    one = {}                                          # a mark sized twice on the way: one row, its last size
+    for r_ in rows:
+        k_ = (r_["key"], bool(r_.get("manual")), r_["change"] if r_["key"] == NOTE or r_.get("manual") else "")
+        one[k_] = r_
+    rows = list(one.values())
     rows.sort(key=lambda r: (not r["failing"], -r["ratio"]))
     assert before is not None
     return trial, rows
 
 
-def apply_chosen(data, trial, keys) -> int:
+#: what the automatic design writes beside the members' sizes
+_PLAN_KEYS = ("combined_footings", "foundation_auto")
+
+
+def _is_beam(lib, mark) -> bool:
+    return "beam" in str((lib.get(mark) or {}).get("kind") or "")
+
+
+def _copy_plan(data, trial):
+    """The footing plan of the trial (which footings became one, how the soil/pile choice was made)."""
+    for k in _PLAN_KEYS:
+        if k in trial:
+            data[k] = copy.deepcopy(trial[k])
+        else:
+            data.pop(k, None)
+
+
+def _copy_spans(data, trial, lib, tlib, keys):
+    """The spans the trial gave another beam mark (GB1 short spans / GB4 long ones): the marks of such a split
+    are sized together, so choosing one brings the other and the spans of both (owner 29 Dec: the light GB1
+    stayed on the long spans — 193 %, not passing after every press)."""
+    mine = data.get("assign") or {}
+    new = {k: v for k, v in (trial.get("assign") or {}).items() if isinstance(v, str) and mine.get(k) != v}
+    if not new:
+        return
+    group = set(new.values()) | {mine[k] for k in new if isinstance(mine.get(k), str)}
+    fam = {m.rstrip("0123456789") for m in group}
+    group |= {m for m in tlib if _is_beam(tlib, m) and m.rstrip("0123456789") in fam}
+    if not group & keys:
+        return
+    data["assign"] = {**mine, **copy.deepcopy(new)}
+    for m in group:
+        if m in tlib:
+            lib[m] = copy.deepcopy(tlib[m])
+
+
+def apply_chosen(data, trial, keys, rows=None) -> int:
     """Copy the chosen marks (and the stairs) from the trial into ``data``."""
     keys = set(keys)
     lib = dict(data.get("library") or {})
@@ -141,7 +192,7 @@ def apply_chosen(data, trial, keys) -> int:
         assign = copy.deepcopy(data.get("assign") or {})
         for node, rec in (trial.get("assign") or {}).items():
             for r in roles:
-                if r in rec:
+                if isinstance(rec, dict) and r in rec:
                     assign.setdefault(node, {})[r] = rec[r]
         data["assign"] = assign
         kinds = {"F": "footing", "C": "column", "PC": "stump"}
@@ -173,7 +224,22 @@ def apply_chosen(data, trial, keys) -> int:
         elif k in tlib:
             lib[k] = copy.deepcopy(tlib[k])
             n += 1
+    _copy_spans(data, trial, lib, tlib, keys)
+    if "F" in roles or FOOTPLAN in keys or any(str(k).startswith("CF") for k in keys):
+        _copy_plan(data, trial)                      # the sizes chosen belong to this plan of the footings
+        for mk, sp in tlib.items():
+            if mk.startswith("CF"):
+                lib[mk] = copy.deepcopy(sp)
+    n += 1 if FOOTPLAN in keys else 0
     data["library"] = lib
+    # everything ticked: the document of the trial itself — what it wrote beside the marks too, so what passed
+    # in the trial passes here
+    if rows and all(r["key"] in keys for r in rows if not r.get("manual") and not r.get("note")):
+        for k in ("library", "assign"):
+            if k in trial:
+                data[k] = copy.deepcopy(trial[k])
+        data.setdefault("settings", {}).update(copy.deepcopy(trial.get("settings") or {}))
+        _copy_plan(data, trial)
     return n
 
 

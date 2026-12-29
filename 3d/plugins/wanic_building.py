@@ -1731,6 +1731,18 @@ class ShopPriceDialog(QDialog):
         return v
 
 
+def fill_district_box(cb, prov, cur=""):
+    """The districts of ``prov`` in the combo ``cb``; a province with one value for all says so."""
+    from core import wanic_seismic_map as SM
+    cb.clear()
+    names = SM.districts(prov) if prov else []
+    cb.addItem("— เลือกจังหวัดก่อน —" if not prov else "— เลือกอำเภอ —" if names else "ใช้ค่าเดียวทั้งจังหวัด", "")
+    for k in names:
+        cb.addItem(f"อ.{k}", k)
+    cb.setCurrentIndex(max(cb.findData(cur), 0))
+    cb.setEnabled(bool(names))
+
+
 class BoqDialog(QDialog):
     """BOQ ตามหลักเกณฑ์ 2569: the bill by หมวด, the price list, options."""
 
@@ -1767,11 +1779,20 @@ class BoqDialog(QDialog):
         from PySide6.QtWidgets import QTabWidget
         self.panel = panel
         self.setWindowTitle("BOQ ตามหลักเกณฑ์กรมบัญชีกลาง พ.ศ. 2569 — WANIC ออกแบบอาคาร")
-        self.resize(1180, 760)
         from core import wanic_quantities as Q
         self.bldg = -1                                   # -1 = every building together
         self.result = Q.priced(panel.boq_data())
-        lay = QVBoxLayout(self)
+        # the export buttons stay on the screen whatever its height (owner 29 Dec «ปรับให้เห็นปุ่มส่งออก ปร. ด้วยครบ»):
+        # all above them scrolls when the screen is lower than it
+        whole = QVBoxLayout(self)
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.body_area = QScrollArea()
+        self.body_area.setWidgetResizable(True)
+        self.body_area.setFrameShape(QScrollArea.NoFrame)
+        self.body_area.setWidget(body)
+        whole.addWidget(self.body_area, 1)
         # อาคารแยก (owner, 27 Nov · 8 Dec «แยก BOQ ออกแต่ละอาคาร»): a BOQ of its own for every building and the
         # car port; Excel/CSV save one file per building beside the combined one
         self.parts_labels = [lab for lab, _d in Q.boq_parts(panel.data())]
@@ -1803,8 +1824,22 @@ class BoqDialog(QDialog):
         self._price_tab()
         self._w480_tab()
         self._option_tab()
-        row = QHBoxLayout()
-        for text, color, fn in (
+        # a tall page scrolls inside its own tab — it never makes the bill taller than the screen
+        for i in range(self.tabs.count()):
+            page = self.tabs.widget(i)
+            if i and page.minimumSizeHint().height() > 420:
+                name = self.tabs.tabText(i)
+                sc = QScrollArea()
+                sc.setWidgetResizable(True)
+                sc.setFrameShape(QScrollArea.NoFrame)
+                self.tabs.removeTab(i)
+                sc.setWidget(page)
+                self.tabs.insertTab(i, sc, name)
+        self.tabs.setCurrentIndex(0)
+        row = QGridLayout()
+        row.setSpacing(4)
+        self.export_buttons = []
+        for i, (text, color, fn) in enumerate((
                 ("📤 ส่งเข้า ถอดปริมาณ (ปร.1–ปร.4)", "#2E7D4F", self.send),
                 ("📊 บันทึก Excel (ปร.1–ปร.4 + BOQ + แบ็กอัพชีต)", "#0F2A44",
                  self.save_xlsx),
@@ -1813,20 +1848,23 @@ class BoqDialog(QDialog):
                 ("📄 บันทึก CSV", "#3B6FB6", self.save_csv),
                 ("💼 ประมาณราคาเอกชน 8 หมวด", "#7C3AED", self.private_est),
                 ("📅 แผนงานก่อสร้าง (CPM)", "#B45309", self.schedule),
-                ("🔎 ตรวจทาน BOQ", "#0E7490", self.review_boq)):
+                ("🔎 ตรวจทาน BOQ", "#0E7490", self.review_boq))):
             b = QPushButton(text)
             b.setStyleSheet(f"QPushButton{{background:{color};color:white;"
                             "font-weight:bold;padding:6px;border-radius:6px}}")
             b.clicked.connect(lambda _=False, f=fn: _safe(self, f))
-            row.addWidget(b)
+            row.addWidget(b, i // 4, i % 4)
+            self.export_buttons.append(b)
         close = QPushButton("ปิด")
         close.clicked.connect(self.accept)
-        row.addStretch(1)
-        row.addWidget(close)
-        lay.addLayout(row)
+        row.addWidget(close, 1, 3)
+        whole.addLayout(row)
         sig = QLabel(label_html("WANIC ออกแบบอาคาร · BOQ ตามหลักเกณฑ์ 2569"))
-        lay.addWidget(sig)
+        whole.addWidget(sig)
         self.recompute()
+        scr = self.screen().availableGeometry() if self.screen() else None
+        w_, h_ = (1180, 760) if scr is None else (min(1500, int(scr.width() * 0.95)), min(960, int(scr.height() * 0.92)))
+        self.resize(w_, h_)
 
     def review_boq(self):
         """ข้อ 19: the bill against กรมบัญชีกลาง's measuring rules and against the model; kept with the job."""
@@ -1938,7 +1976,7 @@ class BoqDialog(QDialog):
         g.addWidget(self.district, 0, 5)
         self.cover = QLabel()
         self.cover.setWordWrap(True)
-        g.addWidget(self.cover, 0, 6, 1, 1)
+        g.addWidget(self.cover, 1, 0, 1, 7)       # full width: a narrow column made the bar six lines tall
         for col, (text, tip, fn) in enumerate((
                 ("🔄 ดึงราคาจากกระทรวงพาณิชย์ (ออนไลน์)",
                  "ดึงราคาวัสดุก่อสร้างเฉลี่ยรายจังหวัดเดือนล่าสุด จาก MOC Open Data "
@@ -1968,7 +2006,7 @@ class BoqDialog(QDialog):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: _safe(self, f))
-            g.addWidget(b, 1 + col // 4, [0, 2, 4, 6][col % 4], 1, 2 if col % 4 < 3 else 1)
+            g.addWidget(b, 2 + col // 4, [0, 2, 4, 6][col % 4], 1, 2 if col % 4 < 3 else 1)
         # ง3/ง6: บัญชี สพฐ. — the second source, for a สพฐ. job ONLY
         self.obec_btn = QPushButton("🏫 ใช้ราคาวัสดุและบัญชีค่าแรง สพฐ.เท่านั้น")
         self.obec_btn.setCheckable(True)
@@ -1987,10 +2025,10 @@ class BoqDialog(QDialog):
         drop.clicked.connect(lambda _=False: _safe(self, self.obec_delete))
         self.obec_label = QLabel()
         self.obec_label.setWordWrap(True)
-        g.addWidget(self.obec_btn, 3, 0, 1, 2)
-        g.addWidget(attach, 3, 2, 1, 2)
-        g.addWidget(drop, 3, 4)
-        g.addWidget(self.obec_label, 3, 5, 1, 2)
+        g.addWidget(self.obec_btn, 4, 0, 1, 2)
+        g.addWidget(attach, 4, 2, 1, 2)
+        g.addWidget(drop, 4, 4)
+        g.addWidget(self.obec_label, 4, 5, 1, 2)
         self._obec_text()
         lay.addWidget(box)
 
@@ -2129,17 +2167,12 @@ class BoqDialog(QDialog):
         self.cover.setText(text)
 
     def _fill_districts(self):
-        from core import wanic_seismic_map as SM
         d = self.panel.data()
         prov = d.get("province") or ""
         cur = str(((d.get("lateral") or {}).get("district")) or "")
         self.district.blockSignals(True)
         self.district.clear()
-        self.district.addItem("— เลือกอำเภอ —" if prov else "— เลือกจังหวัดก่อน —", "")
-        for k in SM.districts(prov) if prov else []:
-            self.district.addItem(f"อ.{k}", k)
-        self.district.setCurrentIndex(max(self.district.findData(cur), 0))
-        self.district.setEnabled(bool(prov))
+        fill_district_box(self.district, prov, cur)
         self.district.blockSignals(False)
 
     def choose_district(self):
@@ -6151,12 +6184,12 @@ class BuildingPanel(QWidget):
             "เขียว ≤ 0.50 · เขียวอ่อน ≤ 0.70 · เหลือง ≤ 0.90 · ส้ม ≤ 1.00 · แดง > 1.00 ไม่ผ่าน · เทา ไม่มีผลคำนวณ "
             "— ซ่อนชิ้นอื่นไว้ กดอีกครั้งเพื่อกลับเป็นปกติ")
         self.ratio_btn.toggled.connect(lambda on: _safe(self, lambda: self.ratio_view(on)))
-        vl.addWidget(self.ratio_btn, 6, 0, 1, 2)
+        vl.addWidget(self.ratio_btn, 4, 0, 1, 2)
         sum_btn = QPushButton("📊 สรุปโครงสร้าง…")
         sum_btn.setToolTip("ตารางอัตราส่วนสูงสุดและจำนวนที่ไม่ผ่านของแต่ละชนิด (หลังคา → พื้น → คาน → เสา → ฐานราก) "
                            "· 25 ชิ้นที่รับแรงมากที่สุด · จำนวนชิ้นงานคอนกรีต/งานเหล็ก · น้ำหนักเหล็กเสริมแยกขนาด")
         sum_btn.clicked.connect(lambda _=False: _safe(self, self.struct_summary))
-        vl.addWidget(sum_btn, 6, 2, 1, 2)
+        vl.addWidget(sum_btn, 4, 2, 1, 2)
         # แผนภาพโมเมนต์ / แรงเฉือนบนโมเดล (owner 29 Dec «ทำแผนภาพโมเมนต์ต่อ»): every beam's diagram in the chosen case
         from core import wanic_moment3d as M3
         self.diag_case = QComboBox()
@@ -6177,10 +6210,13 @@ class BuildingPanel(QWidget):
         for w_ in (self.diag_case, self.diag_kind):
             w_.currentIndexChanged.connect(
                 lambda _i: _safe(self, lambda: self.moment_view(True)) if self.diag_btn.isChecked() else None)
-        vl.addWidget(self.diag_case, 7, 0, 1, 2)
-        vl.addWidget(self.diag_kind, 7, 2)
-        vl.addWidget(self.diag_btn, 7, 3)
-        # ผลคำนวณชิ้นที่เลือก: click a column / beam / slab / footing / roof piece, then this — what the calc book
+        vl.addWidget(self.diag_case, 5, 0, 1, 2)
+        vl.addWidget(self.diag_kind, 5, 2)
+        vl.addWidget(self.diag_btn, 5, 3)
+        looks = QGridLayout()
+        looks.setSpacing(3)
+        vl.addLayout(looks, 1, 0, 2, 4)
+                # ผลคำนวณชิ้นที่เลือก: click a column / beam / slab / footing / roof piece, then this — what the calc book
         # says about it (force, capacity, ratio, loads, M and V), the same figures as the book
         piece_btn = QPushButton("🔍 ผลคำนวณชิ้นที่เลือก")
         piece_btn.setToolTip("คลิกเลือกเสา คาน พื้น ฐานราก บันได หรือโครงหลังคาในโมเดลก่อน แล้วกดปุ่มนี้ — "
@@ -6196,7 +6232,7 @@ class BuildingPanel(QWidget):
             b = QPushButton(text)
             b.setToolTip("มุมมองมาตรฐาน — รูปด้านเป็นภาพขนาน (ไม่มีทัศนมิติ)")
             b.clicked.connect(lambda _=False, k=key: _safe(self, lambda: self.look(k)))
-            vl.addWidget(b, 1 + i // 3, i % 3)
+            looks.addWidget(b, i // 3, i % 3)
         # see through the walls and roof (0–100 %), and everything back —
         # hiding one object is Edit ▸ Hide of the program itself
         ol = QHBoxLayout()
@@ -6229,12 +6265,12 @@ class BuildingPanel(QWidget):
                             "ซ่อนวัตถุที่เลือก: เมนู Edit ▸ Hide")
         show_all.clicked.connect(lambda _=False: _safe(self, self.show_everything))
         ol.addWidget(show_all)
-        vl.addLayout(ol, 4, 0, 1, 4)
+        vl.addLayout(ol, 6, 0, 1, 4)              # below the ratio (4) and moment-diagram (5) rows (owner 29 Dec)
         toggles = QPushButton("☑ เปิด-ปิดโครงสร้างทีละรายการ…")
         toggles.setToolTip("รายการทุกชนิดในโมเดลแยกตามชั้น (เสาเข็ม ฐานราก ตอม่อ คานคอดิน เสาชั้น 1 … ผนัง "
                            "อะเส จันทัน อกไก่ แป วัสดุมุง …) ติ๊กเพื่อแสดง/ซ่อน — ตรวจทีละรายการได้ง่าย")
         toggles.clicked.connect(lambda _=False: _safe(self, self.open_toggles))
-        vl.addWidget(toggles, 5, 0, 1, 4)
+        vl.addWidget(toggles, 7, 0, 1, 4)
         lay.addWidget(vb)
         rm = QPushButton("ลบสิ่งที่สร้างโดย ออกแบบอาคาร")
         rm.clicked.connect(lambda _=False: _safe(self, self.remove_built))
@@ -6397,11 +6433,22 @@ class BuildingPanel(QWidget):
         self.hg_prov_info = QLabel()
         self.hg_prov_info.setWordWrap(True)
         self.hg_prov_info.setStyleSheet("color:#1F5E3A;")
-        pvv.addWidget(self.hg_prov)
-        pvv.addWidget(self.hg_prov_info)
+        # อำเภอ (owner 29 Dec «ยังไม่แสดงอำเภอ แสดงจุดนี้»): the same district as the BOQ window's
+        self.hg_dist = QComboBox()
+        self.hg_dist.setToolTip("ค่าแผ่นดินไหว Ss, S1 ตามอำเภอ (มยผ. 1301/1302-61 ตารางที่ 1.4-1) — "
+                                "ยังไม่เลือก โปรแกรมใช้ค่าสูงสุดของจังหวัด")
+        self._hg_place = None                        # (province, district) of the job last shown here
+        prow = QHBoxLayout()
+        prow.setContentsMargins(0, 0, 0, 0)
+        prow.addWidget(self.hg_prov, 1)
+        prow.addWidget(QLabel("อำเภอ"))
+        prow.addWidget(self.hg_dist, 1)
+        pvv.addLayout(prow)
         fc.addRow("จังหวัดที่สร้าง", pvw)
+        fc.addRow(self.hg_prov_info)                 # across the box: as tall as its lines need
         self.hg_prov.currentIndexChanged.connect(lambda _i: self._house_province_changed())
-        self._house_province_changed()
+        self.hg_dist.currentIndexChanged.connect(lambda _i: _safe(self, self._house_district_changed))
+        self._sync_house_place(self.data())
         # ปรับเพิ่มให้พอใจ (owner, 15 Dec «ให้ผู้ใช้เลือกให้พอใจ»): the car port and the plan left for right
         opt = QWidget()
         opl = QHBoxLayout(opt)
@@ -7114,7 +7161,53 @@ class BuildingPanel(QWidget):
         cb = getattr(self, "hg_prov", None)
         if cb is None:
             return
-        self.hg_prov_info.setText(HG.province_design_text(cb.currentData() or ""))
+        prov = cb.currentData() or ""
+        self.hg_dist.blockSignals(True)
+        fill_district_box(self.hg_dist, prov)
+        self.hg_dist.blockSignals(False)
+        self.hg_prov_info.setText(HG.province_design_text(prov))
+
+    def _house_district_changed(self):
+        """The district picked in ขั้นที่ 2: its Ss, S1 on the line below; a plan already in that province takes
+        them at once (as in the BOQ window), a new house takes them when it is made."""
+        from core import wanic_house_gallery as HG
+        prov, dist = self.hg_prov.currentData() or "", self.hg_dist.currentData() or ""
+        self.hg_prov_info.setText(HG.province_design_text(prov, dist))
+        d = self.data()
+        if prov and prov == (d.get("province") or "") and any(f.get("rooms") for f in d.get("floors") or []):
+            if self._set_district(d, dist):
+                self._hg_place = (prov, dist)
+                self._write(d)
+
+    def _set_district(self, d, dist) -> bool:
+        """``d`` in the district: its own Ss, S1 instead of typed ones; "" = the province's largest."""
+        lat = dict(d.get("lateral") or {})
+        if dist == str(lat.get("district") or ""):
+            return False
+        if dist:
+            lat["district"] = dist
+            lat.pop("Ss", None)
+            lat.pop("S1", None)
+        else:
+            lat.pop("district", None)
+        d["lateral"] = lat
+        return True
+
+    def _sync_house_place(self, d):
+        """ขั้นที่ 2 follows the job's province and district when they change elsewhere (a file opened, the BOQ
+        window); a choice made here and not yet built stays."""
+        from core import wanic_house_gallery as HG
+        place = (d.get("province") or "", str((d.get("lateral") or {}).get("district") or ""))
+        if place == self._hg_place:
+            return
+        self._hg_place = place
+        for cb in (self.hg_prov, self.hg_dist):
+            cb.blockSignals(True)
+        self.hg_prov.setCurrentIndex(max(self.hg_prov.findData(place[0]), 0))
+        fill_district_box(self.hg_dist, *place)
+        for cb in (self.hg_prov, self.hg_dist):
+            cb.blockSignals(False)
+        self.hg_prov_info.setText(HG.province_design_text(*place))
 
     def _set_province(self, d, prov):
         """``d`` moved to ``prov``: the old province's prices kept in its book, the new one's loaded (the BOQ
@@ -7441,6 +7534,8 @@ class BuildingPanel(QWidget):
             if QMessageBox.question(self, TITLE, f"สร้างบ้านแบบ {code} แทนผังเดิม?") != QMessageBox.Yes:
                 return None
         self._set_province(d, prov)
+        if getattr(self, "hg_dist", None) is not None and prov == (self.hg_prov.currentData() or ""):
+            self._set_district(d, self.hg_dist.currentData() or "")
         new = HG.house_data(code, style, roof, **self._house_extra())
         for k_ in ("floors", "settings", "title"):
             d[k_] = new[k_]
@@ -8864,6 +8959,8 @@ class BuildingPanel(QWidget):
         d = self.data()
         self._loading = True
         try:
+            if getattr(self, "hg_dist", None) is not None:
+                self._sync_house_place(d)
             self.floor = min(self.floor, len(d["floors"]) - 1)
             self.floor_box.clear()
             for i, f in enumerate(d["floors"]):
