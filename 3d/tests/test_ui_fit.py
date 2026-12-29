@@ -38,7 +38,9 @@ def test_panel_rows_wrap_and_shrink():
     assert ui_fit.fit(out) is out                           # idempotent
     out.resize(380, 600)
     out.show()
-    app.processEvents()
+    for _ in range(5):                                      # the wrapped rows settle (a busy machine: one pass
+        w.layout().activate()                               # left a button laid out at the old width)
+        app.processEvents()
     assert w.width() <= 380                                 # no sideways scrolling
     for b in w.findChildren(QPushButton):                   # every button inside the panel
         r = b.geometry().translated(b.parentWidget().mapTo(w, b.parentWidget().rect().topLeft()))
