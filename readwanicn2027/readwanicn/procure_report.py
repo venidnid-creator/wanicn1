@@ -938,7 +938,7 @@ def report_78(p: P.Project) -> list:
                  N(w.mat_domestic, bold=True), N(w.mat_total - w.mat_domestic, bold=True)])
     body.append([C("ร้อยละ", bold=True, align="center"), C(""), C(""), C(""), C(""),
                  Q(100.0, 2, bold=True), Q(w.mat_pct, 2, bold=True, bg="#e2efda" if w.mat_ok else "#f8cbad"),
-                 Q(100 - w.mat_pct if w.mat_total else 0.0, 2, bold=True)])
+                 Q(max(0.0, 100 - w.mat_pct) if w.mat_total else 0.0, 2, bold=True)])
     a.blocks.append(Table(head, body, [6, 40, 7, 8, 10, 11, 11, 11], 10))
     a.p(f"เกณฑ์: พัสดุที่ผลิตภายในประเทศไม่น้อยกว่าร้อยละ {P.DOMESTIC_MIN:.0f} ของมูลค่าพัสดุที่ใช้ในงานก่อสร้าง — "
         + ("ผ่าน" if w.mat_ok else "ไม่ผ่าน"), size=11)
@@ -964,7 +964,7 @@ def report_78(p: P.Project) -> list:
                  Q(w.steel_dom_t, 4, bold=True), Q(w.steel_t - w.steel_dom_t, 4, bold=True)])
     body.append([C("ร้อยละ", bold=True, align="center"), C(""), C(""), C(""), Q(100.0, 2, bold=True),
                  Q(w.steel_pct, 2, bold=True, bg="#e2efda" if w.steel_ok else "#f8cbad"),
-                 Q(100 - w.steel_pct if w.steel_t else 0.0, 2, bold=True)])
+                 Q(max(0.0, 100 - w.steel_pct) if w.steel_t else 0.0, 2, bold=True)])
     b.blocks.append(Table(head, body, [6, 46, 7, 9, 10, 11, 11], 10))
     basis = []
     for it, _t, _d in w.steel:                    # รอยต่อผิวคอนกรีต: น้ำหนักเหล็กคิดจากแบบมาตรฐาน (บอกที่มา)
@@ -1004,7 +1004,7 @@ def report_78(p: P.Project) -> list:
                             C("อัตรา (ร้อยละ)", align="center")]],
                           [[C("มูลค่าพัสดุที่ผลิตภายในประเทศ"), N(w.mat_domestic), Q(w.mat_pct, 2, align="center")],
                            [C("มูลค่าพัสดุที่ผลิตจากต่างประเทศ"), N(w.mat_total - w.mat_domestic),
-                            Q(100 - w.mat_pct if w.mat_total else 0, 2, align="center")]], [50, 25, 25], 11))
+                            Q(max(0.0, 100 - w.mat_pct) if w.mat_total else 0, 2, align="center")]], [50, 25, 25], 11))
     c.p("ปริมาณการใช้เหล็กทั้งโครงการ", bold=True, size=12)
     c.p(f"ปริมาณการใช้เหล็กทั้งโครงการ  {w.steel_t:,.4f} ตัน      มูลค่าเหล็กทั้งโครงการ  {w.steel_value:,.2f} บาท",
         size=12)
