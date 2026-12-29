@@ -5308,6 +5308,7 @@ class DomeDialog(QDialog):
         f.addRow("ชนิดสนาม", self.court)
         self.rule = QLabel("")
         self.rule.setWordWrap(True)
+        self.rule.setMinimumHeight(self.rule.fontMetrics().lineSpacing() * 3 + 4)   # the rule never cut in half
         f.addRow("ตามกติกา", self.rule)
         self.sp = {}
         for key, th, lo, hi, st, suf in self.FIELDS:
@@ -5335,6 +5336,8 @@ class DomeDialog(QDialog):
         row.addStretch(1)
         v.addLayout(row)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("ตกลง")
+        bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
         bb.accepted.connect(self.save)
         bb.rejected.connect(self.reject)
         v.addWidget(bb)
@@ -5430,6 +5433,8 @@ class BoxingDialog(QDialog):
         self.out.setMinimumHeight(240)
         v.addWidget(self.out, 1)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("ตกลง")
+        bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
         bb.accepted.connect(self.save)
         bb.rejected.connect(self.reject)
         v.addWidget(bb)
@@ -5501,6 +5506,8 @@ class SignersDialog(QDialog):
             self.edits[key] = e
             f.addRow(th, e)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("ตกลง")
+        bb.button(QDialogButtonBox.Cancel).setText("ยกเลิก")
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         f.addRow(bb)

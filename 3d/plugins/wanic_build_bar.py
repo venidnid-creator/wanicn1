@@ -50,6 +50,11 @@ STEPS = [
     ("plumbing", "ประปา-สุขาภิบาล", "ท่อประปา ท่อระบายน้ำ บ่อพัก ถังบำบัด ถังดักไขมัน ก๊อกน้ำ สุขภัณฑ์", PLUMBING),
     ("aircon", "แอร์", "เครื่องปรับอากาศ คอยล์เย็น คอยล์ร้อน ขาแขวน", AIRCON),
     ("site", "งานภายนอก", "สนามหญ้า ทางเดิน โรงจอดรถ รั้ว สระว่ายน้ำ ป้าย", SITE),
+    # (owner 29 Dec «เพิ่มปุ่มสร้าง ค่ายมวย กับ สนามฟุตบอล»): the two buildings of their own, one click in
+    ("boxing", "ค่ายมวย", "สร้างค่ายมวย 3 ขนาด (เล็ก กลาง ใหญ่) โครงข้อแข็งเหล็กหรือโครงถักโค้ง พร้อมเวทีมวย กระสอบทราย "
+     "ห้องน้ำ — คำนวณ แบบ และ BOQ แยกอาคาร", None),
+    ("football", "สนามฟุตบอล", "สร้างสนามฟุตบอล 11 คน ขนาดตามกติกา IFAB (105 × 68 ม.) พร้อมโดมโครงถักโค้งคลุมสนาม — "
+     "เปลี่ยนเป็นฟุตซอล บาสเกตบอล วอลเลย์บอล แบดมินตัน หรือลานอเนกประสงค์ได้ในหน้าต่าง · คำนวณและ BOQ แยกอาคาร", None),
     None,
     ("rebar", "เหล็กเสริม", "แสดงเหล็กเสริมในคอนกรีต (ตามรายการคำนวณ)", None),
     ("formwork", "ไม้แบบ", "แสดงไม้แบบ", None),
@@ -208,6 +213,30 @@ def _icon(key: str, px: int = 32) -> QIcon:
         p.setBrush(QColor("#8B5A2B"))
         p.drawRect(QRectF(8, 19, 2, 4))
         rect(18, 14, 11, 8, QColor("#F2EEE6"))
+    elif key == "boxing":                                         # a ring: corner posts, three ropes, a glove
+        rect(3, 22, 26, 5, QColor("#2E86C1"))
+        p.setPen(QPen(dark, 1.6))
+        for x in (4, 28):
+            p.drawLine(QPointF(x, 22), QPointF(x, 8))
+        p.setPen(QPen(red, 1.4))
+        for y in (11, 15, 19):
+            p.drawLine(QPointF(4, y), QPointF(28, y))
+        p.setPen(pen)
+        p.setBrush(red)
+        p.drawEllipse(QPointF(16, 9), 5, 5)
+        rect(13, 13, 6, 3, QColor("#F2EEE6"))
+    elif key == "football":                                       # the pitch: halfway line, centre circle, goals
+        p.setBrush(QColor("#3C9D4A"))
+        p.drawRect(QRectF(2, 7, 28, 19))
+        p.setPen(QPen(QColor("#FFFFFF"), 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(16, 7), QPointF(16, 26))
+        p.drawEllipse(QPointF(16, 16.5), 4, 4)
+        p.drawRect(QRectF(2, 12, 5, 9))
+        p.drawRect(QRectF(25, 12, 5, 9))
+        p.setPen(pen)
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(QPointF(24, 26), 3.5, 3.5)
     elif key == "hide_sel":
         p.setBrush(QColor("#FFFFFF"))
         path = QPainterPath(QPointF(2, 16))
@@ -352,8 +381,25 @@ class BuildBar:
                     act.blockSignals(False)
         elif key == "boq":
             pn.open_boq()
+        elif key in ("boxing", "football"):
+            self.open_building(key)
         elif key == "hide_sel":
             self.hide_or_show()
+
+    def open_building(self, key: str, run=True):
+        """«ค่ายมวย» / «สนามฟุตบอล»: the window of that building, ticked on (and the football pitch chosen) — OK
+        puts it in the job (calc, drawings, BOQ of its own). Returns the window (``run`` False: not shown)."""
+        from plugins.wanic_building import BoxingDialog, DomeDialog
+        pn = self.panel()
+        dlg = BoxingDialog(pn) if key == "boxing" else DomeDialog(pn)
+        dlg.on.setChecked(True)
+        if key == "football":
+            i = dlg.court.findData("football")
+            if i >= 0:
+                dlg.court.setCurrentIndex(i)
+        if run:
+            dlg.exec()
+        return dlg
 
     def hide_or_show(self) -> int:
         """(owner 25 Dec «กดเลือก วัสดุ และ กดปุ่มให้หาย กดอีกที่ให้ปรากฎ»): what is selected is hidden

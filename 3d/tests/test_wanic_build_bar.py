@@ -95,3 +95,15 @@ def test_hide_what_is_selected_then_bring_it_back(monkeypatch):
     assert bb.hide_or_show() == 1 and g.hidden
     assert bb.hide_or_show() == -1 and not g.hidden          # nothing selected: back again
     assert bb.hide_or_show() == 0                            # nothing hidden by it: only a hint
+
+
+def test_boxing_camp_and_football_pitch_buttons(monkeypatch):
+    """Owner 29 Dec «เพิ่มปุ่มสร้าง ค่ายมวย กับ สนามฟุตบอล»: two icons on the bar; each opens its building's window
+    ticked on, the football one on the 11-a-side pitch."""
+    app, panel, bb, bar, win = _setup(monkeypatch)
+    assert not bb.actions["boxing"].icon().isNull() and not bb.actions["football"].icon().isNull()
+    assert bb.actions["boxing"].text() == "ค่ายมวย" and bb.actions["football"].text() == "สนามฟุตบอล"
+    bx = bb.open_building("boxing", run=False)
+    assert bx.on.isChecked()
+    fb = bb.open_building("football", run=False)
+    assert fb.on.isChecked() and fb.court.currentData() == "football"
