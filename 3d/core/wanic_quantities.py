@@ -2108,8 +2108,9 @@ def compute(data, gate: bool = False) -> dict:
                      basis="เส้นขอบสนาม (เส้นอื่นตามกติกาของกีฬา)", note="ราคาต่อเมตร รวมค่าแรง")
     # ค่ายมวย (owner 29 Dec): the portal frame's lines and the inside's (the arched truss is billed as the dome above)
     from core import wanic_boxing as BXQ
+    from core import wanic_fire_stair as FSQ           # บันไดหนีไฟเหล็กด้านหลังตึกแถว (owner 29 Dec)
     bx_kg = 0.0
-    for r_ in BXQ.bill_rows(data):
+    for r_ in BXQ.bill_rows(data) + FSQ.bill_rows(data):
         g = "external"
         if r_["kind"] == "concrete":
             concrete(g, r_["desc"], r_["qty"], r_["basis"])

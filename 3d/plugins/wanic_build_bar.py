@@ -40,7 +40,7 @@ STEPS = [
     ("beam", "คาน", "คานทุกชั้น คานทับหลัง เอ็นรัด", ("beam", "band", "stair_beam")),
     ("slab", "พื้น", "พื้นทุกชั้น ปูนทรายปรับระดับ กระเบื้องพื้น", ("slab", "screed", "floor_tile")),
     ("stair", "บันได", "บันได ราวบันได บันไดขึ้นหน้าบ้าน",
-     ("stair", "stair_rail", "stair_finish", "porch_step", "porch_rail")),
+     ("stair", "stair_rail", "stair_finish", "porch_step", "porch_rail", "fire_stair")),
     ("wall", "ผนัง", "ผนัง ฉาบปูน กระเบื้องผนัง", ("wall", "plaster", "plinth", "wall_tile", "trim")),
     ("opening", "ประตู-หน้าต่าง", "ประตู หน้าต่าง ทุกชุด", ("opening", "door", "window")),
     ("roof_frame", "โครงหลังคา", "อะเส ขื่อ ดั้ง จันทัน แป ค้ำยัน", ROOF_FRAME),

@@ -3429,6 +3429,8 @@ def _analyse(data) -> dict:
     out.extend(DM_.checks(data, b_))
     from core import wanic_boxing as BX_
     out.extend(BX_.checks(data, b_))
+    from core import wanic_fire_stair as FS_                   # บันไดหนีไฟเหล็ก (owner 29 Dec, กฎกระทรวง 55 ข้อ 27)
+    out.extend(FS_.checks(data, b_))
     from core import wanic_access as AC                        # ทางลาดผู้ใช้รถเข็น (owner 17 Dec)
     out.extend(AC.checks(data, b_))
     floors = E["floors"]

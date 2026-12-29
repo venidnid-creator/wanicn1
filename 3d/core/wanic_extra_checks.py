@@ -23,6 +23,11 @@ def _lat(data):
 def fails(data, lat=None) -> list:
     """[(topic, text)] of every non-member check that fails."""
     out = []
+    try:                                               # บันไดหนีไฟ กฎกระทรวง 55 ข้อ 25, 27–31 (owner 29 Dec)
+        from core import wanic_fire_law as FL
+        out.extend(FL.fails(data))
+    except Exception:                                  # noqa: BLE001
+        pass
     try:
         from core import wanic_seismic_detail as SD
         if SD.applies(data):

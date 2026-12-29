@@ -4640,6 +4640,8 @@ def build_set(data, info=None,
         DS_.sheets(data, lambda g_, t_, f_, s_="1:100": add(g_, t_, f_, s_) if g_ == "A" else None)
         from core import wanic_boxing_sheets as BXS_   # ค่ายมวย (owner 29 Dec)
         BXS_.sheets(data, lambda g_, t_, f_, s_="1:100": add(g_, t_, f_, s_) if g_ == "A" else None)
+        from core import wanic_fire_stair as FSS_      # บันไดหนีไฟเหล็กด้านหลังตึกแถว (owner 29 Dec)
+        FSS_.sheets(data, lambda g_, t_, f_, s_="1:50": add(g_, t_, f_, s_) if g_ == "A" else None)
         if L:
             add("A", "แบบขยายเชิงชาย ฝ้าชายคา โครงถักหลังคา",
                 lambda sh, _a: detail_eave_truss(sh, E, L), "1:20")

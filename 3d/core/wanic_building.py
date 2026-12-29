@@ -5919,10 +5919,19 @@ def roof_zones(data) -> list:
         if kept:
             floors = [dict(floors[0], rooms=kept)] + floors[1:]
     zones = [(floors[-1]["rooms"], len(floors))]
+    # the yard behind a row with its outside steel fire stair (owner 29 Dec, กฎกระทรวง 55 ข้อ 27/29): open to the
+    # sky — the stair rises through it from the ground to every floor, no roof across its flights and landings
+    try:
+        from core import wanic_fire_stair as _FS
+        open_yard = _FS.wanted(data)
+    except Exception:                                  # noqa: BLE001
+        open_yard = False
     for k in range(len(floors) - 1):
         above = floors[k + 1]["rooms"]
         bare = []
         for r in floors[k]["rooms"]:
+            if open_yard and "ซักล้าง" in str(r.get("name") or ""):
+                continue
             cov = sum(_overlap(r, a) for a in above)
             if cov < 0.05 * r["w"] * r["d"]:
                 bare.append(r)
@@ -9494,6 +9503,11 @@ def build(data, parts=("structure", "roof")):
         groups += bg_
         if bg_:
             count["boxing"] = len(bg_)
+        from core import wanic_fire_stair as FSM           # บันไดหนีไฟเหล็กด้านหลังตึกแถว (owner 29 Dec)
+        fs_ = FSM.members(data)
+        groups += fs_
+        if fs_:
+            count["fire_stair"] = len(fs_)
         from core import wanic_access as AC                # ทางลาดผู้ใช้รถเข็นของอาคารสาธารณะ (owner, 17 Dec)
         ag = AC.members(data)
         groups += ag

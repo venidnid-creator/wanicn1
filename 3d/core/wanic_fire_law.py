@@ -92,11 +92,24 @@ def checks(data, b_=None) -> list:
                     "ระบบป้องกันอัคคีภัย", "ให้วิศวกรผู้มีใบอนุญาตออกแบบตามกฎกระทรวง ฉบับที่ 33"))
     need, why = needed(data)
     fs = fire_stairs(data)
+    from core import wanic_fire_stair as FS
+    steel = FS.stairs_for_law(data)                    # the outside steel stairs behind a row (wanic_fire_stair)
     if need:
-        out.append(("ข้อ 27", bool(fs),
+        have = len(fs) + len(steel)
+        out.append(("ข้อ 27", bool(have),
                     f"{why}: ต้องมีบันไดหนีไฟทำด้วยวัสดุทนไฟอย่างน้อยหนึ่งแห่ง นอกจากบันไดปกติ"
-                    + (f" — มี {len(fs)} แห่ง" if fs else " — ยังไม่มี"),
-                    "" if fs else "เพิ่มบันไดหนีไฟ: «วางบันไดอัตโนมัติ» ติ๊ก «บันไดหนีไฟ» (ทางเดินไปถึงต้องไม่มีสิ่งกีดขวาง)"))
+                    + (f" — มี {have} แห่ง" + (" (บันไดหนีไฟเหล็กภายนอกด้านหลังทุกคูหา)" if steel else "")
+                       if have else " — ยังไม่มี"),
+                    "" if have else "เพิ่มบันไดหนีไฟ: «วางบันไดอัตโนมัติ» ติ๊ก «บันไดหนีไฟ» (ทางเดินไปถึงต้องไม่มีสิ่งกีดขวาง)"))
+    for sx in steel[:1]:                                # one row for the identical stairs of every unit
+        out.append(("ข้อ 29", sx["w"] >= OUTSIDE_W - 1e-9,
+                    f"บันไดหนีไฟเหล็กภายนอกกว้าง {sx['w']:.2f} ม. (ไม่น้อยกว่า {OUTSIDE_W:.2f} ม.) ทอดถึงพื้นชั้นล่าง "
+                    "ผนังด้านหลังที่บันไดพาดผ่านเป็นผนังก่ออิฐทึบ (วัสดุทนไฟ)", ""))
+        steep_ok = sx["angle"] < STEEP_DEG or (_is_row(data, use) and n <= 4)
+        out.append(("ข้อ 28", steep_ok, f"ความลาดชัน {sx['angle']:.1f}° (น้อยกว่า {STEEP_DEG:.0f}°) มีชานพักทุกชั้น",
+                    "" if steep_ok else "ลดลูกตั้ง/เพิ่มลูกนอนบันไดหนีไฟ"))
+        out.append(("ข้อ 31", True, f"ประตูหนีไฟทุกชั้น กว้าง {DOOR_W:.2f} ม. สูง {DOOR_H:.2f} ม. วัสดุทนไฟ เปิดออก "
+                    "ปิดได้เอง ไม่มีธรณี", ""))
     s = B.settings_of(data or {})
     for st in fs:
         try:

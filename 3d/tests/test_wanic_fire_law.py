@@ -45,3 +45,28 @@ def test_reach_of_an_apartment_building():
     d["floors"][0]["rooms"] = [{"name": "ห้องพัก", "x": 0, "y": 0, "w": 60, "d": 10}]
     rows = [r for r in FL.checks(d) if r[0] == "ข้อ 25"]
     assert rows and not rows[0][1]                                                      # 60 ม. long, one stair at 2 ม.
+
+
+def test_a_four_storey_row_gets_its_outside_steel_fire_stairs():
+    """Owner 29 Dec «ทำทางเลือกที่ 1 บันไดหนีไฟเหล็กด้านหลัง»: DPT-364 (4 storeys, 4 units) gets a steel stair behind
+    every unit — in the law check, the calculation, the 3-D, the BOQ and the drawings; its yard open to the sky."""
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_drawings as D
+    from core import wanic_fire_stair as FS
+    from core import wanic_house_gallery as HG
+    from core import wanic_quantities as Q
+    d = HG.house_data("DPT-364")
+    assert FS.wanted(d)
+    lay = FS.layout(d)
+    assert lay["ok"] and len(lay["units"]) == 4 and lay["angle"] < 60 and lay["R"] <= 0.20 + 1e-9
+    assert not FL.fails(d)                                       # ข้อ 27–31 all pass
+    mem = [m for m in C.analyse(d)["members"] if "หนีไฟ" in m.name]
+    assert len(mem) == 4 and all(m.ratio <= 1.0 for m in mem)
+    gs, cnt = B.build(d, ("structure", "roof"))
+    assert cnt.get("fire_stair") == 7
+    assert not any(r for zone, _n in B.roof_zones(d) for r in zone if "ซักล้าง" in r["name"])
+    lines = [ln["desc"] for ln in Q.compute(d)["lines"] if "บันไดหนีไฟ" in ln["desc"]]
+    assert any("ประตูหนีไฟ" in x for x in lines) and any("แม่บันได" in x for x in lines)
+    assert any("หนีไฟ" in s.title for s in D.build_set(d))
+    assert not FS.wanted(HG.house_data("DPT-363"))              # 3 storeys, no deck: none

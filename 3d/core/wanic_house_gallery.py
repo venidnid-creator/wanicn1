@@ -1507,6 +1507,13 @@ def room_law(data) -> list:
                 probs.append(f"{at} ลูกนอน {g_ * 100:.1f} ซม. น้อยกว่า {LAW_['going'] * 100:.0f} ซม. {cl_}")
             if any(n_ * R_ > LAW_["flight_rise"] + 1e-6 for n_ in fl_):
                 probs.append(f"{at} ช่วงบันไดสูงเกิน {LAW_['flight_rise']:.2f} ม. โดยไม่มีชานพัก {cl_}")
+    # บันไดหนีไฟ ข้อ 25, 27–31 (owner 29 Dec): what fails, with the clause
+    try:
+        from core import wanic_fire_law as FL_
+        probs.extend(f"{t_} (กฎกระทรวงฉบับที่ 55 {c_})" + (f" — {f_}" if f_ else "")
+                     for c_, ok_, t_, f_ in FL_.checks(data) if not ok_)
+    except Exception:                                    # noqa: BLE001 -- the other checks stand
+        pass
     units = data.get("units") or (data.get("settings") or {}).get("row_units")
     if units and floors:
         g = floors[0].get("rooms") or [{"x": 0, "y": 0, "w": 0, "d": 0}]

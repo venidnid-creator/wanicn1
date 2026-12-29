@@ -162,9 +162,12 @@ FIRE_ID = "sf"                       # the id prefix of the fire-escape stair (4
 
 
 def needs_fire_stair(data) -> bool:
-    """4 storeys and up: a second stair, the fire escape (กฎกระทรวง 55 ข้อ 27)."""
+    """A fire escape still to place (กฎกระทรวง 55 ข้อ 27: four storeys and up, or three with a roof deck over
+    16 m²) — none yet, and no outside steel stair behind a row (wanic_fire_stair)."""
+    from core import wanic_fire_law as FL
+    from core import wanic_fire_stair as FS
     floors = data.get("floors") or []
-    return sum(1 for f in floors if f.get("rooms")) >= 4 and not any(
+    return FL.needed(data)[0] and not FS.wanted(data) and not any(
         str(x.get("id", "")).startswith(FIRE_ID) for x in (floors[0].get("stairs") or []))
 
 
