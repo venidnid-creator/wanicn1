@@ -139,9 +139,11 @@ def page_image(page, dpi: int = OCR_DPI):
     zoom = dpi / 72.0
     pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False)
     img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+    LAST["rectified"] = False
     if photo:
         img = even_light(img)
-    a = skew_angle(img)
+        img = rectify(img)                                   # taken at an angle: the table pulled square
+    a = 0.0 if LAST.get("rectified") else skew_angle(img)     # pulled square already: no further turn
     if abs(a) >= 0.3:                                        # a photo or a page fed in crooked
         img = img.rotate(a, resample=Image.BICUBIC, expand=False, fillcolor=255)
     LAST["skew"] = a
@@ -196,7 +198,75 @@ def ocr_words(page) -> tuple:
         if t in ("|", "i", "I", "l", "!", "'", "‘", "’", "_", "—", "[", "]", "{", "}") or re.fullmatch(r"[|_\-=~.]+", t):
             continue                                       # the stub of a ruling line, not a letter
         words.append((x, y, x + w, y + h, t, (r["block_num"], r["par_num"], r["line_num"])))
+    if LAST.get("photo") and words:
+        words = reread_figures(words, drop_rules(img), zoom, exe, env, kw)
     return words, img, zoom
+
+
+def reread_figures(words, img, zoom, exe, env, kw) -> list:
+    """A photo: every figure read a second time by itself, digits only — each one cut out and set on its own line
+    of one tall picture, so a single OCR run reads them all far more surely than inside the whole page."""
+    from PIL import Image
+    groups = {}
+    for w in words:
+        groups.setdefault(w[5], []).append(w)
+    toks = []                                       # (words of the figure, box in pixels)
+    for ln in groups.values():
+        ln = sorted(ln, key=lambda w: w[0])
+        cur = []
+        for w in ln + [None]:
+            if w is not None and cur and w[0] - cur[-1][2] <= 0.45 * max(4.0, w[3] - w[1]):
+                cur.append(w)
+                continue
+            if cur:
+                txt = "".join(v[4] for v in cur)
+                if sum(c.isdigit() for c in txt) >= max(2, 0.5 * len(txt)):
+                    toks.append(cur)
+            cur = [w] if w is not None else []
+    if not toks:
+        return words
+    pad, gap = 6, 30
+    crops = []
+    for t in toks:
+        x0 = int(min(v[0] for v in t) * zoom) - pad
+        y0 = int(min(v[1] for v in t) * zoom) - pad
+        x1 = int(max(v[2] for v in t) * zoom) + pad
+        y1 = int(max(v[3] for v in t) * zoom) + pad
+        crops.append(img.crop((max(0, x0), max(0, y0), x1, y1)))
+    W = max(c.size[0] for c in crops) + 2 * gap
+    H = sum(c.size[1] + gap for c in crops) + gap
+    sheet = Image.new("L", (W, H), 255)
+    tops, y = [], gap
+    for c in crops:
+        sheet.paste(c, (gap, y))
+        tops.append((y, y + c.size[1]))
+        y += c.size[1] + gap
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, "n.png")
+        sheet.save(src)
+        r = subprocess.run([exe, src, os.path.join(d, "n"), "-l", "eng", "--psm", "6",
+                            "-c", "tessedit_char_whitelist=0123456789.,-", "tsv"], check=False, **kw)
+        tsv = os.path.join(d, "n.tsv")
+        if r.returncode != 0 or not os.path.exists(tsv):
+            return words
+        with open(tsv, encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh, delimiter="\t", quoting=csv.QUOTE_NONE))
+    found = [""] * len(toks)
+    for rr in rows:
+        t = (rr.get("text") or "").strip()
+        if not t or rr.get("conf") in ("-1", None):
+            continue
+        cy = float(rr["top"]) + float(rr["height"]) / 2
+        k = next((i for i, (a, b) in enumerate(tops) if a - gap / 2 <= cy <= b + gap / 2), None)
+        if k is not None:
+            found[k] = (found[k] + t) if found[k] else t
+    drop, add = set(), []
+    for t, new in zip(toks, found):
+        if new and re.search(r"\d", new):
+            drop.update(id(v) for v in t)
+            add.append((min(v[0] for v in t), min(v[1] for v in t), max(v[2] for v in t), max(v[3] for v in t),
+                        new, t[0][5]))
+    return [w for w in words if id(w) not in drop] + add
 
 
 # -- columns -------------------------------------------------------------------------------------------
@@ -541,7 +611,7 @@ OCR_DIGITS = str.maketrans({"O": "0", "o": "0", "D": "0", "l": "1", "I": "1", "|
 
 
 def _val(t: str):
-    t = re.sub(r"[|!)\]\[(:;‘’'\"]+$|^[|!(\[\]:;‘’'\"]+", "", t.strip())
+    t = re.sub(r"[|!)\]\[(:;,‘’'\"]+$|^[|!(\[\]:;‘’'\"]+", "", t.strip())
     raw = t.replace(" ", "")
     if raw and sum(c.isdigit() or c in ",." for c in raw) >= 0.6 * len(raw):
         t = raw.translate(OCR_DIGITS)                     # «607 £78.64» → «607878.64»
@@ -574,25 +644,40 @@ def _tokens(ln) -> list:
 
 
 def _near(a, b, tol=0.004):
-    return abs(a - b) <= max(0.6, tol * max(abs(a), abs(b)))
+    return abs(a - b) <= max(0.02, min(tol, 2e-5) * max(abs(a), abs(b)), 0.006 if tol >= 0.006 else 0.0)
 
 
-def _fix_egp(v):
-    """[จำนวน, ราคาต่อหน่วย, ราคาทุน, FN, ราคาต่อหน่วย×FN, ราคากลาง] made to agree when one figure was misread."""
+def _fix_egp(v, fmode=0.0):
+    """[จำนวน, ราคาต่อหน่วย, ราคาทุน, FN, ราคาต่อหน่วย×FN, ราคากลาง] made to agree: each figure is checked against
+    the others (ราคาทุน = จำนวน × ราคา = ราคากลาง ÷ F, ราคา × F = ราคาต่อหน่วย×F) and the one that fits no other
+    is worked out from those that agree."""
     q, p, c, f, pf, m = v
-    if not q and not c:
-        return v
-    ok_qp, ok_cf, ok_pf = _near(q * p, c), _near(c * f, m), _near(p * f, pf, 0.006)
-    if ok_qp and ok_cf:
-        return v
-    if ok_cf and ok_pf and p:            # จำนวน misread
-        q = round(c / p, 3)
-    elif ok_cf and q:                    # ราคาต่อหน่วย misread
-        p = round(c / q, 2)
-    elif ok_qp and f:                    # ราคากลาง misread
-        m = round(c * f, 2)
-    elif ok_pf and _near(q * p * f, m):  # ราคาทุน misread
-        c = round(q * p, 2)
+    f = fmode or f
+    if not f or not (q or c or m):
+        return [q, p, c, f, pf, m]
+    if pf and not p:
+        p = round(pf / f, 2)
+    if p and pf and not _near(p * f, pf, 0.006):
+        if q and _near(q * pf, m, 0.004):
+            p = round(pf / f, 2)                         # ราคาต่อหน่วย misread
+        elif _near(q * p * f, m, 0.004) or _near(p * f * (c / p if p else 0), m):
+            pf = round(p * f, 2)
+    cands = [x for x in (c, m / f if m else 0, q * p if q and p else 0) if x]
+    best = None
+    for x in cands:
+        if sum(1 for y in cands if _near(x, y, 0.003)) >= 2:
+            best = x
+            break
+    if best is None and p and pf and _near(p * f, pf, 0.006) and m:
+        best = m / f                                     # ราคาต่อหน่วยชุดนี้ถูก และราคากลางเป็นตัวตั้ง
+    if best is not None:
+        c = round(best, 2) if not _near(c, best, 0.003) else c
+        if not _near(c * f, m, 0.003):
+            m = round(c * f, 2)
+        if p and not _near(q * p, c, 0.003):
+            q2 = round(c / p, 3)
+            if q2 > 0:
+                q = q2
     return [q, p, c, f, pf, m]
 
 
@@ -634,8 +719,10 @@ def rows_by_order(words) -> list:
             egp += _near(q * a, b) + _near(b * c, e)
             pr4 += _near(q * a, b) + _near(q * c, d) + _near(b + d, e)
     head = EGP_HEAD if egp >= pr4 else PR4_HEAD
+    fmode = 0.0
     if head is EGP_HEAD:                                  # Factor F is one figure for the whole table
         fs = [v[3] for _t, v in parsed if len(v) == 6 and 1.0 < v[3] < 3.0]
+        fs = [round(x, 4) for x in fs]
         fmode = max(set(fs), key=fs.count) if fs else 0.0
         for _t, v in parsed:
             if len(v) == 6 and fmode and not 1.0 < v[3] < 3.0 or (len(v) == 6 and fmode and abs(v[3] - fmode) > 0.05):
@@ -665,10 +752,105 @@ def rows_by_order(words) -> list:
         if v:
             v = ([0.0] * (6 - len(v)) + v)[-6:]
             if head is EGP_HEAD:
-                v = _fix_egp(v)
+                v = _fix_egp(v, fmode)
             cells = ["" if x == 0 else (f"{x:,.3f}" if k == 0 else (f"{x:.4f}" if (head is EGP_HEAD and k == 3)
                                                                        else f"{x:,.2f}")) for k, x in enumerate(v)]
             rows.append([no, name, unit] + cells)
         elif name:
             rows.append([no, name, ""] + [""] * 6)
     return rows
+
+
+# -- a photo taken at an angle: the table pulled square ---------------------------------------------------
+
+def _segments(mask, vertical: bool, min_len: float):
+    import cv2
+    import numpy as np
+    segs = cv2.HoughLinesP(mask, 1, np.pi / 720, threshold=80, minLineLength=int(min_len), maxLineGap=25)
+    out = []
+    for x1, y1, x2, y2 in (segs.reshape(-1, 4) if segs is not None else []):
+        dx, dy = x2 - x1, y2 - y1
+        if vertical and abs(dx) < 0.35 * abs(dy) or not vertical and abs(dy) < 0.35 * abs(dx):
+            out.append((float(x1), float(y1), float(x2), float(y2)))
+    return out
+
+
+def _meet(a, b):
+    """Where two lines (each through two points) cross."""
+    import numpy as np
+    x1, y1, x2, y2 = a
+    x3, y3, x4, y4 = b
+    d = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+    if abs(d) < 1e-6:
+        return None
+    t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / d
+    return np.array([x1 + t * (x2 - x1), y1 + t * (y2 - y1)], dtype="float32")
+
+
+def rectify(img):
+    """The page of a photo taken at an angle, pulled square: the outermost long ruling lines of the table (left,
+    right, top, bottom — found even when they slant) give its four corners, which are mapped onto a rectangle so
+    the columns stand straight. No OpenCV, or not enough lines → unchanged."""
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        return img
+    from PIL import Image
+    a = np.array(img)
+    h, w = a.shape
+    ink = cv2.adaptiveThreshold(a, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 51, 10)
+    ver = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(15, h // 60))))
+    hor = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(15, w // 60), 1)))
+    vs = _segments(ver, True, 0.18 * h)
+    hs = _segments(hor, False, 0.25 * w)
+    if len(vs) < 2 or len(hs) < 1:
+        return img
+    xmid = lambda s_: (s_[0] + s_[2]) / 2                                  # noqa: E731
+    ymid = lambda s_: (s_[1] + s_[3]) / 2                                  # noqa: E731
+    left, right = min(vs, key=xmid), max(vs, key=xmid)
+    top = min(hs, key=ymid)
+    bottom = max(hs, key=ymid) if len(hs) > 1 and ymid(max(hs, key=ymid)) - ymid(top) > 0.25 * h else None
+    if xmid(right) - xmid(left) < 0.3 * w:
+        return img
+    if bottom is None:                                  # no bottom border: the lower ends of the side lines
+        yb = max(left[1], left[3], right[1], right[3])
+        bottom = (0.0, yb, float(w), yb)
+    pts = [_meet(top, left), _meet(top, right), _meet(bottom, right), _meet(bottom, left)]
+    if any(p_ is None for p_ in pts):
+        return img
+    tl, tr, br, bl = pts
+    wd = int(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl)))
+    ht = int(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr)))
+    if wd < 0.3 * w or ht < 0.15 * h or wd > 3 * w or ht > 3 * h:
+        return img
+    m = cv2.getPerspectiveTransform(np.array([tl, tr, br, bl], dtype="float32"),
+                                    np.array([[0, 0], [wd - 1, 0], [wd - 1, ht - 1], [0, ht - 1]], dtype="float32"))
+    corners = np.array([[[0, 0]], [[w, 0]], [[w, h]], [[0, h]]], dtype="float32")
+    out = cv2.perspectiveTransform(corners, m).reshape(-1, 2)
+    x0, y0 = max(out[:, 0].min(), -0.3 * wd), max(out[:, 1].min(), -0.6 * ht)     # keep the title above the table
+    x1, y1 = min(out[:, 0].max(), 1.3 * wd), min(out[:, 1].max(), 1.4 * ht)
+    shift = np.array([[1, 0, -x0], [0, 1, -y0], [0, 0, 1]], dtype="float64")
+    warped = cv2.warpPerspective(a, shift @ m, (int(x1 - x0), int(y1 - y0)), flags=cv2.INTER_CUBIC, borderValue=255)
+    LAST["rectified"] = True
+    return Image.fromarray(warped)
+
+
+def consistent_lines(rows) -> int:
+    """How many rows carry figures that check out (a × b = c among them): to choose between two readings."""
+    n = 0
+    for r in rows:
+        xs = [v for v in (_val(c) for c in r[1:] if c) if v]
+        hit = False
+        for i in range(len(xs)):
+            for j in range(i + 1, len(xs)):
+                for k in range(j + 1, len(xs)):
+                    if _near(xs[i] * xs[j], xs[k], 0.003):
+                        hit = True
+                        break
+                if hit:
+                    break
+            if hit:
+                break
+        n += hit
+    return n

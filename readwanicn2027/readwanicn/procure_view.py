@@ -556,6 +556,8 @@ class ProcureDialog(QDialog):
                                    if p.is_south else "")
                                 + (f"\n\nอ่านจากภาพสแกน (OCR) {p.read_ocr} หน้า — โปรดตรวจชื่อรายการและตัวเลขกับต้นฉบับ"
                                    if getattr(p, "read_ocr", 0) else "")
+                                + ("\nเป็นภาพถ่าย: ตัวเลขอาจอ่านผิดหรือขาด (ภาพเอียง/โค้ง/ตัดขอบ) — ตรวจทุกรายการกับต้นฉบับ "
+                                   "หรือใช้ไฟล์ PDF จาก e-GP / ไฟล์ตารางคำนวณแทน" if getattr(p, "read_photo", False) else "")
                                 + ("\nตัวเลขที่โปรแกรมแก้ให้ตรงกับ จำนวน × ราคาต่อหน่วย:\n  " + "\n  ".join(p.read_fixes)
                                    if getattr(p, "read_fixes", None) else "")
                                 + "\n\nต่อไป: กรอกราคากลางและราคาเสนอ")

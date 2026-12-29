@@ -440,8 +440,11 @@ def _rows_pdf(path) -> list:
         doc.close()
         return [(Path(path).stem, rows)]
     for i, (page, words) in enumerate(pages):
-        if i in scans and photos.get(i):                # a photo: columns by the order of the figures
+        if i in scans and photos.get(i):                # a photo: by its ruling lines (pulled square) or by the
+            by_cols = PR.rows_from_words(words, *scans[i])          # order of the figures — the one that adds up
             got = PR.rows_by_order(words)
+            if PR.consistent_lines(by_cols) > PR.consistent_lines(got) and _find_header(by_cols) >= 0:
+                got = by_cols
             if _find_header(got) >= 0:
                 h = _find_header(got)
                 add_title(got[:h])
@@ -990,6 +993,7 @@ def read_bill(path) -> Project:
     p = Project(items=best, source=str(path))
     from . import pdfread as PR
     p.read_ocr = PR.LAST["ocr_pages"] if str(path).lower().endswith(".pdf") else 0
+    p.read_photo = bool(p.read_ocr and PR.LAST.get("photo"))
     p.read_fixes = repair_numbers(p.items) if p.read_ocr else []    # a scan only: printed figures are exact
     all_rows = [r for _n, rows in read_rows(path) for r in rows] if not best_rows else best_rows
     # Factor F as the BOQ gives it: the F column of its lines (the one most lines carry), else a
