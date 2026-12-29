@@ -388,7 +388,8 @@ class BuildBar:
 
     def open_building(self, key: str, run=True):
         """«ค่ายมวย» / «สนามฟุตบอล»: the window of that building, ticked on (and the football pitch chosen) — OK
-        puts it in the job (calc, drawings, BOQ of its own). Returns the window (``run`` False: not shown)."""
+        puts it in the job (calc, drawings, BOQ of its own) and builds it in the model at once — with or without a
+        house. Returns the window (``run`` False: not shown)."""
         from plugins.wanic_building import BoxingDialog, DomeDialog
         pn = self.panel()
         dlg = BoxingDialog(pn) if key == "boxing" else DomeDialog(pn)
@@ -397,8 +398,9 @@ class BuildBar:
             i = dlg.court.findData("football")
             if i >= 0:
                 dlg.court.setCurrentIndex(i)
-        if run:
-            dlg.exec()
+        if run and dlg.exec() and pn is not None:
+            pn.build(("structure", "roof"))              # OK: the camp / the pitch is in the model at once
+            pn.look("iso")                               # the 3-D view, the whole job in sight
         return dlg
 
     def hide_or_show(self) -> int:

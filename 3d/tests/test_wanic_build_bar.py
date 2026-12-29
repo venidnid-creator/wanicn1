@@ -107,3 +107,33 @@ def test_boxing_camp_and_football_pitch_buttons(monkeypatch):
     assert bx.on.isChecked()
     fb = bb.open_building("football", run=False)
     assert fb.on.isChecked() and fb.court.currentData() == "football"
+
+
+def test_ok_builds_the_camp_or_the_pitch_without_a_house(monkeypatch):
+    """«กดแล้วโมเดลสร้าง ใช่หรือไม่» (owner 29 Dec): OK in the window opened from the bar puts the building in the
+    model at once, also in an empty job (no rooms)."""
+    from PySide6.QtWidgets import QDialog
+    from plugins.wanic_build_bar import BuildBar
+    from plugins.wanic_building import BuildingPanel, DomeDialog
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    for key, kind in (("boxing", "boxing"), ("football", "dome")):
+        scene = Scene()
+        app = _App(scene)
+        win = QMainWindow()
+        app.window = win
+        panel = BuildingPanel(app)
+        win._wanic_building = panel
+        bb = BuildBar(app)
+        bb.build()
+
+        def ok(self):
+            if isinstance(self, DomeDialog):
+                self.sp["runoff"].setValue(3.0)          # the user's own run-off (never filled in by the program)
+            self.save()
+            return QDialog.Accepted
+        monkeypatch.setattr(QDialog, "exec", ok)
+        bb.open_building(key)
+        gs = B.generated(scene)
+        assert gs, key
+        assert any(((g.ext or {}).get(B.EXT_KEY) or {}).get("part") == kind or kind in str(g.name) or
+                   "ค่ายมวย" in str(g.name) or "โดม" in str(g.name) for g in gs), key

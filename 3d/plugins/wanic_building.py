@@ -9265,11 +9265,14 @@ class BuildingPanel(QWidget):
                     d = self.data()
             except Exception:                        # noqa: BLE001 - built as it is
                 pass
-        if not any(f.get("rooms") for f in d["floors"]):
+        from core import wanic_boxing as _BX
+        from core import wanic_dome as _DM
+        stand_alone = _DM.enabled(d) or _BX.enabled(d)   # a sports dome / boxing camp is a building with no rooms
+        if not any(f.get("rooms") for f in d["floors"]) and not stand_alone:
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — คลิกบนผังเพื่อ"
                                     "วางห้องก่อน")
             return
-        if "structure" in parts and self._ask_carport(d):
+        if "structure" in parts and any(f.get("rooms") for f in d["floors"]) and self._ask_carport(d):
             d = self.data()
         designed, redesigned, still_bad = [], [], []
         if "structure" in parts and B.needs_first_design(d):
