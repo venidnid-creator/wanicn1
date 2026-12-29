@@ -2623,6 +2623,12 @@ class SurveyPanel(QWidget):
         bp.clicked.connect(lambda: _safe(self, self.landdoc_pick))
         row.addWidget(self.ld_path, 1)
         row.addWidget(bp)
+        # owner 29 Dec: the parcel's zoning colour, what may be built, the province's notices — and LandsMaps
+        bz = QPushButton("🏙 ผังเมืองและข้อกำหนดที่ดิน…")
+        bz.setToolTip("ที่ดินอยู่ในพื้นที่สีอะไร สร้างอะไรได้ ห้ามอะไร ตามประกาศของจังหวัด (อ้างอิงข้อ) · เปิด LandsMaps "
+                      "จากเลขโฉนด แล้ววางค่าพิกัดแปลง")
+        bz.clicked.connect(lambda: _safe(self, self.zoning_open))
+        row.addWidget(bz)
         v.addLayout(row)
         row = QHBoxLayout()
         self.ld_zone = QComboBox()
@@ -2743,6 +2749,20 @@ class SurveyPanel(QWidget):
         for n, e, nn in _cells(self.ld_tab):
             out.append((n, float(e.replace(",", "")), float(nn.replace(",", ""))))
         return out
+
+    def zoning_open(self):
+        """ผังเมืองและข้อกำหนดที่ดิน (plugins.wanic_zoning_ui): the province of the job, the first peg's E N Z."""
+        from plugins.wanic_zoning_ui import ZoningDialog
+        prov = ""
+        try:
+            from core import wanic_building as B_
+            w = self.window()
+            panel = getattr(w, "building_panel", None)
+            if panel is not None and hasattr(panel, "data"):
+                prov = str(panel.data().get("province") or "")
+        except Exception:                                  # noqa: BLE001 — the province is a help
+            prov = ""
+        ZoningDialog(self, prov).exec()
 
     def landdoc_rnw(self):
         r = (int(self.ld_rai.value()), int(self.ld_ngan.value()), float(self.ld_wa.value()))

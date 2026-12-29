@@ -84,3 +84,7 @@
 - One engine for arched trusses: wanic_dome.design (data["dome"], or the boxing camp's dome_params when the dome is off). Members group «dome»; the BOQ tag is DM.title(d) («โดมคลุม…» / «ค่ายมวย (โครงถักโค้ง) …»).
 - The portal frame (wanic_boxing): wanic_frame.solve, pinned bases, ASD D+L / 0.75(D+L+W) / 0.6D+W, beam_column (Kx 2.0, Cb 1.75 for the column), drift H/150, rafter L/180, footing sliding μ 0.45 FS 1.5. Members group «boxing»; BOQ lines tagged «ค่ายมวย», BOQ part scope «boxing».
 - Bags hang from their own rail on posts (never from the roof): 50 kg × 3 impact.
+
+## Roof spacing and zoning (29 Dec)
+- Rafter/purlin spacing: AD.roof_spacing tries rafters 0.60–1.20 m (≤ cover rule, ≤ MINI_RAFTER_SP on minimal sets) × purlins 0.80–1.50 m on sheets (battens fixed on tiles); each with roof_fixes/roof_economy; keeps the lightest pair where every roof member passes.
+- Zoning data: resources/standards/zoning_<province>.json {documents, plan_zones{doc id: [...]}, env_zones{doc id: [...]}}; user additions in %LOCALAPPDATA%/WANICNSURVEY/zoning_user.json. Never decide a document's extension: past its term → «หมดอายุ — ตรวจ».

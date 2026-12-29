@@ -31,6 +31,15 @@ MAX_GROUPS = 4                       # a few footing / column types, not one per
 BARS = [(n, d) for d in (12, 16, 20, 25) for n in (4, 6, 8, 10, 12)]
 RHO_MAX = 0.04                       # ACI 10.9.1 (ρ ≤ 8 %, ≤ 4 % for laps — the economical limit)
 SECTION_STEP = 0.05
+#: review 29 Dec (a 42 m² one-storey house with 12-DB12 / 4-DB25 in 25×25 columns, 2.5 t of bars): the bars stay in
+#: the economical range — ρ ≤ 2.5 % and a bar no thicker than about 1/12 of the section (25 cm → DB20) — before
+#: the section grows 5 cm; ρ ≤ 4 % (RHO_MAX) only when a bigger section cannot pass either
+RHO_ECON = RHO_MAX            # the owner 16 Dec: more bars first (to 4 %), then 5 cm larger
+
+
+def _econ(b: float, n: int, d: int) -> bool:
+    As_ = n * math.pi * (d / 10) ** 2 / 4
+    return As_ <= RHO_ECON * b * b * 1e4 + 1e-9 and d <= b * 1000 / 12 + 1e-9
 
 
 def _node(x, y):
@@ -681,6 +690,7 @@ def design_columns(data, res, target: float = 0.98) -> list:
     wide = max((float(v.get("b", 0) or 0) for v in lib.values() if v.get("kind") == "beam"), default=0.0)
     if wide > b + 1e-6:
         b = round(math.ceil(wide / 0.05 - 1e-9) * 0.05, 2)
+    b_start, econ = b, True
     for _grow in range(10):
         bars, ok = {}, True
         for (x, y, role), ms in by_point.items():
@@ -689,6 +699,8 @@ def design_columns(data, res, target: float = 0.98) -> list:
             for n, d in BARS:
                 As_ = n * math.pi * (d / 10) ** 2 / 4
                 if As_ > RHO_MAX * b * b * 1e4 or As_ < 0.01 * b * b * 1e4:     # 1 % ≤ ρ ≤ 4 % (ACI 10.9)
+                    continue
+                if econ and not _econ(b, n, d):           # the economical range first (review 29 Dec)
                     continue
                 gap, gmin = R.col_clear(b, b, R.parse_bar(f"{n}-DB{d}"), 6,
                                         R.cover_of({"main": f"{n}-DB{d}"}, "stump" if role == "PC" else "column"))
@@ -706,6 +718,9 @@ def design_columns(data, res, target: float = 0.98) -> list:
             bars[(x, y, role)] = pick
         if ok:
             break
+        if econ and b >= b_start + 3 * SECTION_STEP - 1e-9:   # 15 cm larger and still not: the full 4 % at the start
+            econ, b = False, b_start
+            continue
         b = round(b + SECTION_STEP, 2)
     else:
         return [f"เสา/ตอม่อ: แก้อัตโนมัติไม่ได้ (หน้าตัดเกิน {b * 100:.0f} ซม.) — ให้วิศวกรออกแบบเฉพาะ"]
@@ -1026,12 +1041,15 @@ def torsion_fix(data, step: float = 0.05, top: float = 0.80) -> list:
     return lines
 
 
-def _bar_options(b: float, role: str) -> list:
-    """[(As cm², n, d)] of a square column ``b`` m: 1 % ≤ ρ ≤ 4 % and the clear gap, lightest first."""
+def _bar_options(b: float, role: str, econ: bool = False) -> list:
+    """[(As cm², n, d)] of a square column ``b`` m: 1 % ≤ ρ ≤ 4 % (``econ``: the economical range) and the
+    clear gap, lightest first."""
     out = []
     for n, d in BARS:
         As_ = n * math.pi * (d / 10) ** 2 / 4
         if As_ > RHO_MAX * b * b * 1e4 or As_ < 0.01 * b * b * 1e4:
+            continue
+        if econ and not _econ(b, n, d):
             continue
         gap, gmin = R.col_clear(b, b, R.parse_bar(f"{n}-DB{d}"), 6,
                                 R.cover_of({"main": f"{n}-DB{d}"}, "stump" if role == "PC" else "column"))
@@ -1071,13 +1089,15 @@ def lateral_fix(data, step: float = 0.05, top: float = 0.60, foot_top: float = 4
                 role = "PC" if sp.get("kind") == "stump" else "C"
                 cur = R.parse_bar(sp.get("main"))
                 cur_as = cur.n * cur.area if cur and cur.n else 0.0
-                nxt = next((o for o in _bar_options(b, role) if o[0] > cur_as + 1e-6), None)
+                # the economical bars first; the full 4 % only once the section is at its largest
+                at_top = max(b, h) + step > top + 1e-9
+                nxt = next((o for o in _bar_options(b, role, econ=not at_top) if o[0] > cur_as + 1e-6), None)
                 if nxt is not None:
                     own.setdefault(mk, {}).update(main=f"{nxt[1]}-DB{nxt[2]}")
                     grew = True
                 elif max(b, h) + step <= top + 1e-9:
                     b1 = round(max(b, h) + step, 3)
-                    first = _bar_options(b1, role)
+                    first = _bar_options(b1, role, econ=True) or _bar_options(b1, role)
                     upd = dict(b=b1, h=b1)
                     if first:
                         upd["main"] = f"{first[0][1]}-DB{first[0][2]}"
@@ -1232,7 +1252,9 @@ def roof_economy(data, res) -> list:
         if not common:
             continue
         best = min(common, key=lambda n_: (common[n_], _depth_mm(n_)))
-        old = str(s.get(key) or "")
+        from core import wanic_building as B_
+        # review 29 Dec (C 150 rafters at 63 %): the section the roof is built with, the default too
+        old = str(s.get(key) or B_.settings_of(data).get(key) or "")
         try:
             heavier = C.section(old)["kg_m"] > C.section(best)["kg_m"] + 1e-9
         except Exception:                              # noqa: BLE001 - timber or unknown: leave it
@@ -1242,6 +1264,81 @@ def roof_economy(data, res) -> list:
             out.append(f"{ms[0].name.split(' ')[0]}: {old} → {best} (เบาลง ยังผ่าน)")
     if out:
         data["settings"] = s
+    return out
+
+
+def _roof_steel_kg(data) -> float:
+    """The rafters' and the purlins' steel, kg (their lines × their sections' kg/m; laid double counts twice)."""
+    import math as _m
+    from core import wanic_building as B
+    s = B.settings_of(data)
+    L = B.roof_lines(data) or {}
+    kg = 0.0
+    for key in ("rafter", "purlin"):
+        try:
+            w = float(C.section(str(s.get(key)))["kg_m"]) * (2 if s.get(f"dbl_{key}") else 1)
+        except Exception:                              # noqa: BLE001 - timber or unknown
+            return -1.0
+        for el in L.get(key) or []:
+            pts = el.get("path") if isinstance(el, dict) else el
+            kg += w * sum(_m.dist(a, b) for a, b in zip(pts, pts[1:]))
+    return kg
+
+
+def roof_spacing(data) -> list:
+    """จันทันและแป (owner 29 Dec «คุณสามารถจัดให้โปรแกรมทำระยะห่างได้เลย ตามแรงที่รับได้ ตามหลักวิศวกรรม อย่าให้วิบัติ
+    และเป็นไปตาม วสท และตัวอย่างที่เคยสั่งให้»): the rafter and purlin spacings tried within the covering's own
+    rules (C.COVER_RULES: the concrete tile's battens @ its pitch, rafters ≤ 1.00 m; a sheet's purlins ≤ its maker's)
+    and the owner's (the minimal sets' rafters ≤ 0.80 m), each pair with the lightest sections that pass every roof
+    member (ASD, the use limit — wanic_calc's roof checks); the pair with the least steel kept. One line per change."""
+    from core import wanic_building as B
+    s0 = B.settings_of(data)
+    try:
+        C.section(str(s0.get("rafter")))["kg_m"] and C.section(str(s0.get("purlin")))["kg_m"]
+    except Exception:                                  # noqa: BLE001 - a timber roof keeps its spacing
+        return []
+    if not B.roof_lines(data) or s0.get("roof_slab"):
+        return []
+    from core import wanic_catalog as CAT
+    name = str((CAT.ROOF_TILES.get(str(s0.get("tile") or ""), {}) or {}).get("name", ""))
+    rule = next((r for r in C.COVER_RULES if r[0] in name), None)
+    r_max = (rule[2] if rule and rule[2] else 1.20)
+    if s0.get("minimal"):
+        r_max = min(r_max, B.MINI_RAFTER_SP)
+    sheet = B._is_sheet(s0.get("tile"))
+    p_max = rule[3] if rule and rule[3] else 1.50
+    rafters = [r for r in (0.60, 0.80, 1.00, 1.20) if r <= r_max + 1e-9]
+    purlins = [p for p in (0.80, 1.00, 1.20, 1.50) if p <= p_max + 1e-9] if sheet else [float(s0["purlin_sp"])]
+    keep = copy.deepcopy(data.get("settings") or {})
+    best = None
+    for r in rafters:
+        for p_ in purlins:
+            trial = copy.deepcopy(data)
+            trial.setdefault("settings", {}).update(rafter_sp=r, purlin_sp=p_)
+            for _k in range(4):
+                res = C.analyse(trial)
+                if not roof_fixes(trial, res) and not roof_economy(trial, C.analyse(trial)):
+                    break
+            res = C.analyse(trial)
+            if any(not m.ok for m in res["members"] if m.group == "roof"):
+                continue                               # never a roof member that fails
+            kg = _roof_steel_kg(trial)
+            if kg > 0 and (best is None or kg < best[0] - 1e-6):
+                best = (kg, r, p_, copy.deepcopy(trial["settings"]))
+    if best is None:
+        return []
+    kg0 = _roof_steel_kg(data)
+    if kg0 <= 0 or best[0] >= kg0 - 1e-6:
+        data["settings"] = keep
+        return []
+    data["settings"] = best[3]
+    s1 = B.settings_of(data)
+    tail = f"เหล็กจันทันและแป {kg0:,.0f} → {best[0]:,.0f} กก. (เบาลง ยังผ่าน)"
+    out = []                                           # one line a member (the fail window's rows: จันทัน / แป)
+    for word, key in (("จันทัน", "rafter"), ("แป", "purlin")):
+        if s1.get(key) != s0.get(key) or abs(float(s1[f"{key}_sp"]) - float(s0[f"{key}_sp"])) > 1e-6:
+            out.append(f"{word}: {s0.get(key)} @ {float(s0[f'{key}_sp']):.2f} → {s1.get(key)} @ "
+                       f"{float(s1[f'{key}_sp']):.2f} ม. · {tail}")
     return out
 
 
@@ -1604,7 +1701,7 @@ def _design(data, rounds: int = 8) -> dict:
                 break
     # ข้อ 2 (owner, 9 Dec): the roof steel made as light as still passes, then checked again — a lighter
     # roof is a lighter load on the walls/beams too, so the frame is never left failing by it
-    eco = roof_economy(data, C.analyse(data))
+    eco = roof_spacing(data) + roof_economy(data, C.analyse(data))
     if eco:
         for line in eco:
             words[line.split(":", 1)[0]] = line
@@ -1631,6 +1728,19 @@ def _design(data, rounds: int = 8) -> dict:
         _clear_upper(data)
         words.pop(f"{UPPER}1", None)
         res = C.analyse(data)
+    if failing(res):
+        # review 29 Dec (item 21): a member widened late (a ground beam made as wide as the grown columns) has
+        # its bars and stirrups fixed once more, then the columns and footings checked on it
+        for _k in range(3):
+            for line in design_columns(data, C.analyse(data)) + design_footings(data, C.analyse(data)):
+                words[line.split(" ", 1)[0]] = line
+            for line in AD.apply_mark_fixes(data, rounds=3):
+                words[line.split(" ", 1)[0]] = line
+            for line in footing_bars(data, C.analyse(data)):
+                _footing_word(words, line)
+            res = C.analyse(data)
+            if not failing(res):
+                break
     after = B.library_of(data)
     changed = [mk for mk in after if before.get(mk) != after[mk]]
     lines = [words[mk] for mk in sorted(words) if mk in after and (mk in changed or mk not in before)]

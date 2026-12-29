@@ -712,6 +712,16 @@ def roof_change_settings(old_roof, s) -> dict:
     return out
 
 
+#: the purlins under a sheet roof (metal sheet / zinc / corrugated fibre-cement), m apart along the slope
+SHEET_PURLIN_SP = 1.00
+
+
+def _is_sheet(tile) -> bool:
+    from core import wanic_catalog as CAT
+    name = str((CAT.ROOF_TILES.get(str(tile or ""), {}) or {}).get("name", ""))
+    return any(w in name for w in ("เหล็กรีดลอน", "Metal Sheet", "สังกะสี", "ลอนคู่", "ลอนเล็ก"))
+
+
 def settings_of(data) -> dict:
     s = dict(DEFAULT_SETTINGS)
     s.update((data or {}).get("settings") or {})
@@ -753,6 +763,11 @@ def settings_of(data) -> dict:
         # a gable in every way, only steeper with short eaves (the frame, skin and quantities follow)
         s["pitch"] = max(float(s.get("pitch") or 0.0), NORDIC_PITCH)
         # the short eave is only where it starts (owner, 2 Dec «ชายคา … ช่วยแก้ไขให้ไม่ล็อค»): any overhang
+    # review 29 Dec (a metal-sheet roof with 35 purlins @ 0.32 m — the concrete tile's batten spacing, 0.9 t of C 75):
+    # a sheet covering on its own purlin spacing (SHEET_PURLIN_SP, within the maker's 1.00–1.50 m) unless the user
+    # set a sheet's own (a spacing at the tiles' batten pitch, ≤ 0.35 m, is the default left from a tile roof)
+    if _is_sheet(s.get("tile")) and float(s.get("purlin_sp") or 0.0) <= 0.35 + 1e-9:
+        s["purlin_sp"] = SHEET_PURLIN_SP
     return s
 
 

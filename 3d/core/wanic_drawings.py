@@ -3613,18 +3613,36 @@ def s_foundation(sh, E):
 
     def place(fb, texts, hgt=2.0):
         """The first spot round the footing box ``fb`` where one of ``texts`` (longest first) fits."""
-        for txt in texts:
-            tw = len(txt) * hgt * 0.66 + 1.0                  # the font runs a little wider than 0.56 h
-            cx, cy = (fb[0] + fb[2]) / 2, (fb[1] + fb[3]) / 2
-            for (x, y, al) in ((cx, fb[3] + 1.0, "center"), (cx, fb[1] - 1.0 - hgt, "center"),
-                               (fb[2] + 1.0, cy - hgt / 2, "left"), (fb[0] - 1.0, cy - hgt / 2, "right")):
-                xa = x - tw / 2 if al == "center" else (x if al == "left" else x - tw)
-                bx_ = (xa, y - 0.3, xa + tw, y + hgt * 1.1)
-                if free(bx_):
-                    taken.append(bx_)
-                    return (x, y), txt, al
-        txt = texts[-1]                                  # nowhere clear: above, as before
-        return ((fb[0] + fb[2]) / 2, fb[3] + 1.0), txt, "center"
+        cx, cy = (fb[0] + fb[2]) / 2, (fb[1] + fb[3]) / 2
+
+        def spots(k):
+            g = 1.0 + (k - 1) * (hgt + 1.2)                  # the ring of spots, farther out each time
+            return ((cx, fb[3] + g, "center"), (cx, fb[1] - g - hgt, "center"),
+                    (fb[2] + g, cy - hgt / 2, "left"), (fb[0] - g, cy - hgt / 2, "right"),
+                    (fb[2] + g, fb[3] + g, "left"), (fb[0] - g, fb[3] + g, "right"),       # review 29 Dec: the
+                    (fb[2] + g, fb[1] - g - hgt, "left"), (fb[0] - g, fb[1] - g - hgt, "right"))  # corners too
+
+        def box_of(x, y, al, tw):
+            xa = x - tw / 2 if al == "center" else (x if al == "left" else x - tw)
+            return (xa, y - 0.3, xa + tw, y + hgt * 1.1)
+        for k in (1, 2, 3):
+            for txt in texts:
+                tw = len(txt) * hgt * 0.66 + 1.0              # the font runs a little wider than 0.56 h
+                for (x, y, al) in spots(k):
+                    bx_ = box_of(x, y, al, tw)
+                    if free(bx_):
+                        taken.append(bx_)
+                        return (x, y), txt, al
+        # nowhere clear (review 29 Dec «ป้ายฐานรากซ้อนกัน»): the shortest text where it overlaps the least
+        txt = texts[-1]
+        tw = len(txt) * hgt * 0.66 + 1.0
+
+        def overlap(bx_):
+            return sum(max(0.0, min(bx_[2], t[2]) - max(bx_[0], t[0])) * max(0.0, min(bx_[3], t[3]) - max(bx_[1], t[1]))
+                       for t in taken)
+        best = min((sp for k in (1, 2, 3) for sp in spots(k)), key=lambda sp: overlap(box_of(sp[0], sp[1], sp[2], tw)))
+        taken.append(box_of(best[0], best[1], best[2], tw))
+        return (best[0], best[1]), txt, best[2]
     for ft, fb in zip(E["footings"], boxes):
         spec = lib.get(ft["mark"], {})
         w, l_ = float(spec.get("w", 1)), float(spec.get("l", spec.get("w", 1)))
@@ -6773,6 +6791,13 @@ def boq_rows(result, show_prices=True):
     if left:                                         # owner 25 Dec: exported for the user to check
         summary.append(("item", ["", f"⚠ ยังไม่มีราคา {left} รายการ — ยอดรวมนี้ยังไม่ครบ ตรวจสอบและกรอกราคาก่อนใช้งาน",
                                  "", "", "", "", "", "", "", "ดูหมายเหตุ «ยังไม่มีราคา»"]))
+        # review 29 Dec (งานประตูหน้าต่างมีแต่ค่าแรง): each trade that still lacks prices, how many — and the way to fill
+        # them (ปุ่มสืบราคาร้านค้า: the shops' own prices, the source written on the line; never guessed)
+        for gi, (_k, th, rows) in enumerate(groups, 1):
+            n_ = sum(1 for ln in rows if ln.get("missing"))
+            if n_:
+                summary.append(("item", ["", f"   • หมวด {gi} {th}: ยังไม่มีราคา {n_} จาก {len(rows)} รายการ", "", "",
+                                         "", "", "", "", "", "กรอกราคา หรือปุ่ม «🏪 สืบราคาร้านค้า»"]))
     body = []
     for gi, (_k, th, rows) in enumerate(groups, 1):
         body.append(("head", [str(gi), th] + [""] * 8))

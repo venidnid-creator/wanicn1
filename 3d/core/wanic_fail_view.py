@@ -154,7 +154,7 @@ def apply_chosen(data, trial, keys) -> int:
         if str(k).startswith(ROOF):                   # a roof member's section (and single/double) from the trial
             sk = str(k)[len(ROOF):]
             ts = trial.get("settings") or {}
-            for kk in (sk, f"dbl_{sk}"):
+            for kk in (sk, f"dbl_{sk}", f"{sk}_sp"):     # the spacing chosen with it (roof_spacing, 29 Dec)
                 if kk in ts:
                     data.setdefault("settings", {})[kk] = copy.deepcopy(ts[kk])
             n += 1

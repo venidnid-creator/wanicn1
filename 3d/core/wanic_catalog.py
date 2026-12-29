@@ -1237,7 +1237,24 @@ def bathroom_layout(w: float, d: float, wall: float = 0.08, ops=()) -> list:
     both — and, in a square room, the same along the other wall — the first that keeps every
     fitting out of each door's swing (its width + 10 cm, 0.85 m into the room). ``ops`` as
     ``furnish``: [(type, x, y, width)] on the room's edges, from its corner."""
-    return _turned(lambda w_, d_, wl_: _luxury(_bathroom_layout(w_, d_, wl_)), w, d, wall, ops)
+    return inside(_turned(lambda w_, d_, wl_: _luxury(_bathroom_layout(w_, d_, wl_)), w, d, wall, ops), w, d)
+
+
+#: half the footprint of a fitting (m) when its centre is kept inside the room (review 29 Dec «วัสดุที่โผล่ออกมา»)
+_HALF = {"WC1": 0.22, "WC": 0.22, "LV": 0.22, "LV2": 0.28, "SH": 0.10, "RSH": 0.10, "BT2": 0.40, "FD": 0.08,
+         "NCH": 0.12, "TWR": 0.30, "TR": 0.05, "PL": 0.18}
+
+
+def inside(items, w, d) -> list:
+    """Every fitting's centre pulled inside the room by its own half size (a wall-hung mirror / holder 2 cm) — no
+    fitting through a wall, whatever the room's size (every model, review 29 Dec)."""
+    out = []
+    for code, x, y, dr in items:
+        h = _HALF.get(code, 0.02)
+        hx, hy = (h, 0.02) if code in ("MR", "SP", "TP", "GP") else (h, h)
+        out.append((code, round(min(max(x, min(hx, w / 2)), max(w - hx, w / 2)), 3),
+                    round(min(max(y, min(hy, d / 2)), max(d - hy, d / 2)), 3), dr))
+    return out
 
 
 def _turned(layout, w, d, wall, ops):
@@ -1367,6 +1384,18 @@ def _bathroom_layout(w: float, d: float, wall: float = 0.08) -> list:
 
     def put(code, along, depth_from_back, extra=None):
         items.append((code, along, back - depth_from_back, extra))
+    if L < 2.0:
+        # a small bathroom (review 29 Dec, 1.20 × 1.50 ม.: the WC stood through the outside wall): the WC on the long
+        # wall at one end, the shower and its drain at the other, the basin on the wall across from the WC
+        put("WC1", 0.40, 0.35)
+        put("SP", 0.08, 0.05)
+        put("TP", 0.75, 0.05)
+        put("SH", L - 0.40, 0.10)
+        put("FD", L - 0.40, 0.55)
+        put("TR", L - 0.10, 0.04)
+        items.append(("LV", min(L - 0.35, 0.40 + 0.60), wall + 0.25, "front"))
+        items.append(("MR", min(L - 0.35, 0.40 + 0.60), wall + 0.02, "front"))
+        return _swap_out(items, long_x)
     tub = L >= 3.4 and S >= 2.2
     wet = 1.90 if tub else 1.00 if L < 3.2 else 1.20
     if tub:
@@ -1396,6 +1425,11 @@ def _bathroom_layout(w: float, d: float, wall: float = 0.08) -> list:
         put("MR", vx, 0.02)
     if L >= 3.0 and S >= 1.8:
         put("PL", L - 0.30, S - 2 * wall - 0.30)
+    return _swap_out(items, long_x)
+
+
+def _swap_out(items, long_x) -> list:
+    """(along, across) → (x, y) of the room; ``dir`` 0 along x."""
     out = []
     for code, a, b, extra in items:
         x, y = (a, b) if long_x else (b, a)

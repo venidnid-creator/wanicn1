@@ -2347,7 +2347,12 @@ def compute(data, gate: bool = False) -> dict:
                 ln["cat"] = 16
                 ln["furniture"] = t
     if view is not None:                                  # BOQ ตามโมเดล: only what is in it and shown
+        gone = [ln for ln in bill.lines if not line_shown(ln, view)]
         bill.lines[:] = [ln for ln in bill.lines if line_shown(ln, view)]
+        if gone:                                          # the back-up sheet leaves out the hidden members too
+            from core import wanic_backup as BK_          # (review 29 Dec: «ไม่ตรงกับ BOQ» on the hidden layers)
+            backup[:] = [r for r in backup if BK_._lines_for(bill.lines, r["line"]) or
+                         not BK_._lines_for(gone, r["line"])]
     # BOQ แยกรายอาคาร (owner, 8 Dec «แยก BOQ ออกแต่ละอาคาร»): the car port on its own, the buildings without it
     scope = (data or {}).get("_scope")
     if scope in ("carport", "main", "dome", "boxing"):

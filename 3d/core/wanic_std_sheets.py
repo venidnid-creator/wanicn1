@@ -3429,14 +3429,14 @@ def a_porch_steps(sh, data, E):
         sh.text((cx, py + 4), p["room"].get("name") or "ระเบียง", 2.6, "center")
         for j in range(n):                                                               # the nosings
             yy = py - j * g * kp
-            sh.line((px, yy), (px + w * kp, yy), "cut" if j == 0 else "line", 0.3)
+            sh.line((px, yy), (px + w * kp, yy), "cut" if j == 0 else "wall", 0.3)
         sh.rect(px, py - run * kp - 0.02 * kp, px + w * kp, py, "cut", 0.35)
         sh.line((cx, py - run * kp - 2), (cx, py - 1), "dim", 0.2)
         sh.poly([(cx - 1.2, py - 3.5), (cx, py - 1), (cx + 1.2, py - 3.5)], "dim", 0.2, closed=False)
         sh.text((cx + 2, py - run * kp - 5.5), "ขึ้น", 2.4, "left")
         if not (E["settings"].get("house_set") and E["settings"].get("set_lock") is not False):
             for xr in (px + 0.05 * kp, px + (w - 0.05) * kp):                            # the handrails
-                sh.line((xr, py - run * kp), (xr, py + 0.3 * kp), "line", 0.35)
+                sh.line((xr, py - run * kp), (xr, py + 0.3 * kp), "wall", 0.35)
         _hdim(sh, px, px + w * kp, py - run * kp - 11, f"{w:.2f}")
         for j in range(n - 1):
             _vdim(sh, px + w * kp + 6, py - (j + 1) * g * kp, py - j * g * kp, f"{g:.2f}")
