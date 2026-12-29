@@ -685,3 +685,23 @@ def test_summary_sheet_with_unit_mid_and_total_mid_columns():
     p.rounding = P.guess_rounding(p.items)
     assert p.rounding == "" and P.r2(P.bill_mid(p)) == 629086.51
     assert not any(it.header and "EARTHWORK" in it.name for it in p.items)
+
+
+def test_road_paving_stage_in_order():
+    """แผนการทำงานงานถนน คสล.: ทรายรองใต้ผิวก่อนเทผิว, รอยต่อทำพร้อมผิวคอนกรีต (เดือนเดียวกัน), ไหล่ทางหลังผิวทาง."""
+    L = [("1.1 งานดินถมคันทาง", "ลบ.ม.", 8964, 1349978.4), ("1.2 งานรองพื้นทางวัสดุมวลรวม", "ลบ.ม.", 2490, 455271.6),
+         ("1.3 งานทรายรองใต้ผิวทางคอนกรีต (SAND CUSHION UNDER CONCRETE PAVEMENT)", "ลบ.ม.", 622.5, 616997.1),
+         ("1.4 งานไหล่ทางวัสดุมวลรวม (SOIL AGGREGATE SHOULDER)", "ลบ.ม.", 498, 105167.64),
+         ("1.5 ผิวทางปอร์ตแลนด์ซีเมนต์คอนกรีต (PORTLAND CEMENT CONCRETE PAVEMENT)", "ตร.ม.", 12450, 4609239.0),
+         ("1.6 รอยต่อเผื่อหดตามขวาง (CONTRACTION JOINT)", "เมตร", 1120, 154929.6)]
+    items = [P.Item(name=n, unit=u, qty=q, cost=c, no=str(i + 1), code=n.split()[0], level=2)
+             for i, (n, u, q, c) in enumerate(L)]
+    p = P.Project(items=items, factor=1.3352, offer=5_000_000, work_type="road")
+    p.mid_price = P.bill_mid(p)
+    P.auto_plan(p, 6)
+    first = lambda it: next(k for k, x in enumerate(it.plan) if x > 0)          # noqa: E731
+    last = lambda it: max(k for k, x in enumerate(it.plan) if x > 0)            # noqa: E731
+    sand, shoulder, slab, joint = items[2], items[3], items[4], items[5]
+    assert first(sand) <= first(slab) and last(sand) <= first(slab)
+    assert joint.plan == slab.plan
+    assert first(shoulder) >= last(slab) - 1 and last(shoulder) >= last(slab)

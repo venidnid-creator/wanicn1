@@ -1436,6 +1436,37 @@ def _s_time(c: float) -> float:
     return (lo + hi) / 2
 
 
+def _is_slab(it) -> bool:
+    w = _words(it.name)
+    return ("ผิวทาง" in w or "pavement" in w) and ("คอนกรีต" in w or "concrete" in w) and not _is_under(it)
+
+
+def _is_joint(it) -> bool:
+    w = _words(it.name)
+    return ("รอยต่อ" in w or "joint" in w) and "สะพาน" not in w and "bridge" not in w
+
+
+def _is_under(it) -> bool:
+    w = _words(it.name)
+    return any(k in w for k in ("ทรายรองใต้ผิว", "รองใต้ผิวทาง", "sandcushion", "sand cushion", "controlpumping",
+                                "control pumping"))
+
+
+def _road_step(it, road: bool) -> float:
+    """Order inside the paving stage of a road: the sand cushion under the slab first, the slab, its joints,
+    then the shoulders beside it."""
+    if not road:
+        return 0.0
+    w = _words(it.name)
+    if _is_under(it):
+        return -0.03
+    if "ไหล่ทาง" in w or "shoulder" in w:
+        return 0.03
+    if _is_joint(it):
+        return 0.04                       # after the slab in the list; given the slab's months below
+    return 0.0
+
+
 def auto_plan(p: Project, months: int) -> None:
     """แผนการทำงาน: every line in the order of construction, and work — so money — in every month.
 
@@ -1451,6 +1482,7 @@ def auto_plan(p: Project, months: int) -> None:
     res = compute_651(p)
     value = {id(r.item): r.reduced for r in res.rows}
     phases = plan_phases(p)
+    road = p.work_type in ROAD_TYPES
     work, order = [], {id(it): k for k, it in enumerate(p.items)}
     for it, ov, base in phases:
         if it.special:                    # ค่าใช้จ่ายพิเศษ: through the whole contract
@@ -1459,7 +1491,7 @@ def auto_plan(p: Project, months: int) -> None:
             it.plan = [0.0] * (months - 1) + [100.0]
         else:
             a, b = (EXTERNAL[2] if ov is EXTERNAL else base[2])
-            work.append(((a + b) / 2, order[id(it)], it))
+            work.append(((a + b) / 2 + _road_step(it, road), order[id(it)], it))
     work.sort(key=lambda w: (w[0], w[1]))
     vals = [max(0.0, value.get(id(it), 0.0)) for _r, _o, it in work]
     total = sum(vals)
@@ -1476,6 +1508,13 @@ def auto_plan(p: Project, months: int) -> None:
             lo = min(max(0.0, mid - dmin / 2), months - dmin)
             hi = lo + dmin
         it.plan = _spread(lo, hi, months)
+    if road:                              # รอยต่อของผิวคอนกรีต: ตัด/ยาแนวพร้อมเทผิวทาง — the same months as the slab
+        slab = None
+        for _r, _o, it in work:
+            if _is_slab(it):
+                slab = it
+            elif slab is not None and _is_joint(it):
+                it.plan = list(slab.plan)
     p.months = months
     if not p.days:
         p.days = 30 * months
