@@ -1571,7 +1571,7 @@ def copy_of(data) -> dict:
     return copy.deepcopy(data)
 
 
-def province_design_text(province: str) -> str:
+def province_design_text(province: str, district: str = "") -> str:
     """What the province brings to the structure of the house (owner 16 Dec «เลือกจังหวัดที่สร้าง … นำรายการ
     คำนวณโครงสร้างของแต่ละจังหวัดเข้ามาใช้»): its wind zone and its seismic area."""
     from core import wanic_lateral as LT
@@ -1582,12 +1582,21 @@ def province_design_text(province: str) -> str:
     wind = f"ลม: กลุ่ม {wz} V50 {v50:g} ม./วินาที" + (f" × TF {tf:g} (พายุไต้ฝุ่น)" if tf > 1 else "") + \
         " (มยผ. 1311-50)"
     area = LT.seismic_area(province)
+    # the values the calculation itself takes for the place (the district's, the province's largest, the basin)
+    p = LT.params_of({"province": province, "lateral": {"district": district} if district else {}})
+    where = {"district": f"อ.{district}", "province max": "ค่าสูงสุดของจังหวัด — เลือกอำเภอเพื่อใช้ค่าของอำเภอ"}.get(
+        p.get("ss_from") or "", "")
+    vals = (f"แอ่งกรุงเทพ โซน {p['basin_zone']}" if p.get("basin_zone") else
+            f"Ss {p['Ss']:g}g S1 {p['S1']:g}g" + (f" ({where})" if where else ""))
     if area:
-        a_ = LT.AREA_DEFAULTS[area]
-        eq = (f"แผ่นดินไหว: บริเวณ {area} (กฎกระทรวง 2564) Ss {a_['Ss']:g}g S1 {a_['S1']:g}g ดินประเภท "
-              f"{a_['site']} — ตรวจเสา ฐานราก และการเคลื่อนตัวระหว่างชั้น")
+        eq = (f"แผ่นดินไหว: บริเวณ {area} (กฎกระทรวง 2564) {vals} ดินประเภท {p['site']} "
+              "— ตรวจเสา ฐานราก และการเคลื่อนตัวระหว่างชั้น")
     else:
         eq = "แผ่นดินไหว: ไม่อยู่ในบริเวณตามกฎกระทรวง 2564"
+        if where:
+            eq += f" ({vals} ใช้เมื่อเปิดตรวจแผ่นดินไหวเอง)"
+        elif district:
+            eq += f" (อ.{district} ไม่มีค่า Ss, S1 ในตารางที่ 1.4-1)"
     return (f"{wind} · {eq} · ออกแบบเสา คาน ฐานรากให้ผ่านตามค่านี้ · ราคาวัสดุพาณิชย์จังหวัด{province}")
 
 
