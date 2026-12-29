@@ -191,6 +191,7 @@ class Item:
     lab_unit: float = 0.0
     lab_amt: float = 0.0
     cost: float = 0.0               # ค่างานต้นทุน (ค่าวัสดุและแรงงาน)
+    price: float = 0.0              # ราคาต่อหน่วย (ค่างานต้นทุน) เมื่อไฟล์มีคอลัมน์เดียว — ใช้ตรวจตัวเลขที่อ่านจากภาพ
     no: str = ""                    # ลำดับที่ในไฟล์ต้นทาง
     code: str = ""                  # 1.1.2.1 จากชื่อรายการ
     level: int = 1
@@ -367,31 +368,68 @@ def _rows_docx(path) -> list:
 
 
 def _rows_pdf(path) -> list:
+    """Rows of every kind of ราคากลาง PDF (see pdfread): text or scan, upright or turned, with or without lines."""
     import pymupdf
+    from . import pdfread as PR
     doc = pymupdf.open(str(path))
     rows = []
-    for page in doc:
-        words = page.get_text("words")             # Thai marks stay in order here, unlike extract()
-        if page.rotation:                          # e-GP prints landscape as a turned page: the words come in the
-            m = page.rotation_matrix               # unturned space, the tables in the turned one — bring them together
-            words = [tuple(pymupdf.Rect(w[:4]) * m) + tuple(w[4:]) for w in words]
+    seen = set()
+    PR.LAST["ocr_pages"] = PR.LAST["scan_pages"] = 0
+
+    def add_title(lines):                          # every page repeats the title block: keep it once, or it
+        if any(_find_header([r]) >= 0 for r in rows):          # falls between the lines of the table (OCR reads
+            return                                 # each page's copy a little differently: only before the table)
+        for r in lines:
+            if tuple(r) not in seen:
+                seen.add(tuple(r))
+                rows.append(r)
+
+    pages, scans = [], {}
+    for i, page in enumerate(doc):                 # Thai marks stay in order in words, unlike extract()
+        words = PR.text_words(page)
+        if PR.needs_ocr(page, words):              # a scan: read the picture
+            words, img, zoom = PR.ocr_words(page)
+            PR.LAST["ocr_pages"] += 1 if words else 0
+            PR.LAST["scan_pages"] += 1
+            scans[i] = PR.raster_rules(img, zoom)
+        pages.append((page, words))
+    halves = PR.stitch_pages(pages, lambda i, pg: scans[i][0] if i in scans else PR.vector_rules(pg))
+    if halves:                                     # columns past the paper on later pages: join them back
+        carry = {}
+        for words, rules in halves:
+            got = PR.rows_from_words(words, rules or None, ocr=bool(scans), carry=carry)
+            h = _find_header(got)
+            add_title(got[:max(h, 0)])
+            rows += _join_wrapped(got[max(h, 0):])
+        doc.close()
+        return [(Path(path).stem, rows)]
+    for i, (page, words) in enumerate(pages):
+        if i in scans:
+            got = PR.rows_from_words(words, *scans[i])
+            h = _find_header(got)
+            add_title(got[:max(h, 0)])
+            rows += _join_wrapped(got[h:]) if h >= 0 else []
+            continue
         try:
             tabs = page.find_tables()
-        except Exception:                                     # an odd page: skip its tables
+        except Exception:                                     # an odd page: no tables from it
             tabs = None
+        trows = [r for t in (tabs.tables if tabs else []) for r in _table_lines(t, words)]
+        if _find_header(trows) < 0:                # no ruled table with a heading: lay the words out by the heading
+            got = PR.rows_from_words(words)
+            h = _find_header(got)
+            if h >= 0:
+                add_title(got[:h])
+                rows += _join_wrapped(got[h:])
+                continue
         if page.rotation:                          # the title block as printed: «label   value» per line
             top = min((t.bbox[1] for t in tabs.tables), default=page.rect.height) if tabs else page.rect.height
-            seen = {tuple(r) for r in rows}           # every page repeats the title block: keep it once,
-            rows += [r for r in _head_lines([w for w in words if (w[1] + w[3]) / 2 < top - 1])  # or it falls
-                     if tuple(r) not in seen]                                                # between the lines
+            add_title(_head_lines([w for w in words if (w[1] + w[3]) / 2 < top - 1]))
         else:
             for line in page.get_text().splitlines()[:12]:    # title lines carry the project name
                 if line.strip():
-                    rows.append([line.strip()])
-        if tabs is None:
-            continue
-        for t in tabs.tables:
-            rows += _table_lines(t, words)
+                    rows.append([PR.fix_spaces(line.strip())])
+        rows += trows
     doc.close()
     return [(Path(path).stem, rows)]
 
@@ -469,15 +507,21 @@ def _table_lines(t, words) -> list:
             k = next((i for i, (a, b) in enumerate(cols) if a - 0.5 <= xm <= b + 0.5), None)
             if k is not None:
                 cells[k] = (cells[k] + " " + w[4]).strip()
-        out.append(cells)
+        out.append([_fix_sp(c) for c in cells])
     return _join_wrapped(out)
+
+
+def _fix_sp(c: str) -> str:
+    from . import pdfread as PR
+    return PR.fix_spaces(c)
 
 
 def _join_wrapped(rows) -> list:
     """Glue continuation lines: only the widest-text column filled, no number anywhere."""
     if not rows:
         return rows
-    n = len(rows[0])
+    n = max(len(r) for r in rows)
+    rows = [list(r) + [""] * (n - len(r)) for r in rows]
     name_col = max(range(n), key=lambda c: sum(len(r[c]) for r in rows))
     out = []
     for r in rows:
@@ -578,7 +622,8 @@ def _map_columns(labels) -> dict:
 
 
 DOTTED_RE = re.compile(r"^\d+(\.\d+)+$")
-TOTAL_RE = re.compile(r"^(รวม|ยอดรวม|รวมเป็นเงิน|รวมทั้งสิ้น|รวมค่า|วงเงิน|รวม\s*งาน)")
+TOTAL_RE = re.compile(r"^(รวม|ยอดรวม|รวมเป็นเงิน|รวมทั้งสิ้น|รวมค่า|วงเงิน|รวม\s*งาน|บวกเพิ่ม|คิดเป็นเงิน|ภาษีมูลค่าเพิ่ม"
+                      r"|ค่า\s*factor|factor\s*f|ราคากลางทั้งโครงการ)", re.I)
 
 
 def _cell(row, i):
@@ -629,6 +674,7 @@ def parse_rows(rows) -> list:
         fx = g("factor") if col.get("factor") is not None else 0.0
         it.factor = fx if 1.0 <= fx < 3.0 else 0.0
         it.mid = g("mid") if col.get("mid") is not None and col["mid"] != col.get("total") else 0.0
+        it.price = g("unit_price") if col.get("unit_price") is not None else 0.0
         it.header = not qty and not cost
         it.special = "ค่าใช้จ่ายพิเศษ" in name
         it.equip = "ครุภัณฑ์" in name and it.header is False
@@ -652,12 +698,15 @@ def _find_factor(rows) -> float:
     return 0.0
 
 
-INFO_KEYS = (("title", ("ชื่อโครงการ/งานก่อสร้าง", "ชื่อโครงการ", "โครงการ/งานก่อสร้าง", "โครงการ", "กลุ่มงาน/งาน")),
-             ("agency", ("หน่วยงานเจ้าของโครงการ/งานก่อสร้าง", "หน่วยงานเจ้าของโครงการ", "หน่วงานเจ้าของโครงการ")),
+INFO_KEYS = (("title", ("ชื่อโครงการ/งานก่อสร้าง", "ชื่อโครงการ", "โครงการ/งานก่อสร้าง", "โครงการ", "กลุ่มงาน/งาน",
+                        "ประมาณราคาก่อสร้าง", "ประมาณราคาก่อสร้", "ชื่องาน")),
+             ("agency", ("หน่วยงานเจ้าของโครงการ/งานก่อสร้าง", "หน่วยงานเจ้าของโครงการ", "หน่วงานเจ้าของโครงการ",
+                         "เจ้าของโครงการ", "หน่วยงาน")),
              ("place", ("สถานที่ก่อสร้าง",)))
 
 
 def _find_info(rows) -> dict:
+    from . import pdfread as PR
     out = {}
     for row in rows[:40]:
         cells = [text(c) for c in row if text(c)]
@@ -666,6 +715,10 @@ def _find_info(rows) -> dict:
                 if key in out:
                     continue
                 for w in words:
+                    if not s.startswith(w) and PR.bare(s).startswith(PR.bare(w)):    # OCR: tone marks, ซ/ช
+                        k = next((j for j in range(len(s) + 1) if PR.bare(s[:j]) == PR.bare(w)), None)
+                        if k is not None:
+                            s = w + s[k:]
                     if s.startswith(w):
                         rest = s[len(w):].strip(" :")
                         if not rest and i + 1 < len(cells):
@@ -682,14 +735,74 @@ def _find_info(rows) -> dict:
     return out
 
 
+OCR_UNITS = {"ตรม": "ตร.ม.", "ลบม": "ลบ.ม.", "ม": "ม.", "กก": "กก.", "ตรว": "ตร.ว.", "ซม": "ซม.", "มม": "มม."}
+
+
+def repair_numbers(items) -> list:
+    """Figures a scan reads wrong (7 seen as 1, a point lost: 1.00 → 100) put right where the line's other
+    figures agree on the value — จำนวน × ราคาต่อหน่วย, ค่าวัสดุ + ค่าแรง, ราคากลาง ÷ Factor F. Returns what was
+    changed and the lines whose figures still disagree, to tell the user."""
+    fixes = []
+    near = lambda a, b: abs(a - b) <= max(1.0, 0.002 * max(abs(a), abs(b)))      # noqa: E731
+    for it in items:
+        u = re.sub(r"[\s.]", "", it.unit or "")
+        if u in OCR_UNITS and it.unit != OCR_UNITS[u]:
+            it.unit = OCR_UNITS[u]
+        if it.header or not it.cost:
+            continue
+        name = it.code or it.name[:20]
+        if it.qty and (it.mat_unit or it.lab_unit) and not it.mat_amt and not it.lab_amt:
+            pass
+        cands = [it.cost]
+        if it.qty and (it.mat_unit or it.lab_unit):
+            cands.append(it.qty * (it.mat_unit + it.lab_unit))
+        if it.mat_amt or it.lab_amt:
+            cands.append(it.mat_amt + it.lab_amt)
+        if it.qty and it.price:
+            cands.append(it.qty * it.price)
+        if it.mid and it.factor:
+            cands.append(it.mid / it.factor)
+        if len(cands) < 2:
+            continue
+        votes = [sum(1 for c in cands if near(c, x)) for x in cands]
+        best = max(range(len(cands)), key=lambda i: (votes[i], -i))
+        if votes[best] >= 2 and not near(it.cost, cands[best]):
+            fixes.append(f"{name}: ค่างานต้นทุน {it.cost:,.2f} → {cands[best]:,.2f}")
+            it.cost = round(cands[best], 2)
+            continue
+        if votes[best] >= 2:
+            each = it.mat_unit + it.lab_unit or it.price
+            if it.qty and each and not near(it.qty * each, it.cost):      # the money agrees: จำนวน is wrong
+                for k in (10.0, 100.0, 1000.0, 0.1, 0.01):
+                    if near(it.qty / k * each, it.cost):
+                        fixes.append(f"{name}: จำนวน {it.qty:g} → {it.qty / k:g}")
+                        it.qty = it.qty / k
+                        break
+            continue
+        for k in (10.0, 100.0, 1000.0, 0.1, 0.01):          # a point lost or added in จำนวน
+            q = it.qty / k
+            if it.qty and any(near(q * (it.mat_unit + it.lab_unit or it.price), c) for c in cands if c) \
+                    and (it.mat_unit + it.lab_unit or it.price):
+                fixes.append(f"{name}: จำนวน {it.qty:g} → {q:g}")
+                it.qty = q
+                break
+        else:
+            if len(cands) >= 3:
+                fixes.append(f"{name}: ตัวเลขในบรรทัดไม่ตรงกัน — โปรดตรวจกับต้นฉบับ")
+    if len(fixes) > 15:
+        fixes = fixes[:15] + [f"… และอีก {len(fixes) - 15} รายการ"]
+    return fixes
+
+
 def egp_title(t: str) -> str:
     """e-GP «ประกวดราคาจ้างก่อสร้างโครงการก่อสร้างถนน … ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)»
     → «โครงการก่อสร้างถนน …»: the project's own name without the way it is bought."""
     t = (t or "").strip()
-    m = re.match(r"^(?:ประกวดราคา|สอบราคา|ซื้อ)?จ้าง(?:ก่อสร้าง)?(?=โครงการ)", t)
+    mk = "[\u0e48-\u0e4b]?"                         # a tone mark, or none (OCR)
+    m = re.match(f"^(?:ประกวดราคา|สอบราคา|ซื้อ)?จ{mk}าง(?:ก{mk}อสร{mk}าง)?(?=โครงการ)", t)
     if m:
         t = t[m.end():]
-    t = re.sub(r"\s*(?:ด้วย|โดย)วิธี(?:ประกวดราคาอิเล็กทรอนิกส์|คัดเลือก|เฉพาะเจาะจง|e-?bidding).*$", "", t)
+    t = re.sub(f"\\s*(?:ด{mk}วย|โดย)วิธี(?:ประกวดราคา|คัดเลือก|เฉพาะเจาะจง|e-?bidding).*$", "", t)
     return re.sub(r"\s*\(e-?bidding\)\s*$", "", t).strip()
 
 
@@ -761,10 +874,17 @@ def read_bill(path) -> Project:
         if score(items) > score(best):
             best, best_rows = items, rows
     if not best:
+        from . import pdfread as PR
+        if str(path).lower().endswith(".pdf") and PR.LAST["scan_pages"] and not PR.LAST["ocr_pages"]:
+            raise ValueError("ไฟล์นี้เป็นภาพสแกน แต่ไม่พบโปรแกรมอ่านตัวอักษรจากภาพ (OCR) ในเครื่อง — "
+                             "ติดตั้งโปรแกรมนี้ใหม่จากตัวติดตั้งรุ่นล่าสุด")
         raise ValueError("ไม่พบตารางรายการ — ต้องมีหัวตาราง «รายการ», «หน่วย» และ «จำนวน/ปริมาณ»")
     while best and best[-1].header:                    # headings after the last line: signatures, notes (e-GP page 5)
         best.pop()
     p = Project(items=best, source=str(path))
+    from . import pdfread as PR
+    p.read_ocr = PR.LAST["ocr_pages"] if str(path).lower().endswith(".pdf") else 0
+    p.read_fixes = repair_numbers(p.items) if p.read_ocr else []    # a scan only: printed figures are exact
     all_rows = [r for _n, rows in read_rows(path) for r in rows] if not best_rows else best_rows
     # Factor F as the BOQ gives it: the F column of its lines (the one most lines carry), else a
     # «Factor F …» cell — kept exactly, never worked back from the ราคากลาง

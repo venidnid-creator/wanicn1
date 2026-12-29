@@ -529,11 +529,15 @@ class ProcureDialog(QDialog):
         if not path:
             return
         self.settings.setValue("procure/dir", str(Path(path).parent))
+        from PySide6.QtWidgets import QApplication
+        QApplication.setOverrideCursor(Qt.WaitCursor)       # a scan read by OCR takes a few seconds a page
         try:
             p = P.read_bill(path)
         except Exception as e:                        # shown to the user, never swallowed
+            QApplication.restoreOverrideCursor()
             QMessageBox.critical(self, self.windowTitle(), f"อ่านไฟล์ไม่สำเร็จ:\n{e}")
             return
+        QApplication.restoreOverrideCursor()
         if not getattr(p, "work_type_found", False):      # the bill names its kind of work: keep it
             p.work_type = self.kind.currentData() or "building"
         self.p = p
@@ -547,6 +551,10 @@ class ProcureDialog(QDialog):
                                 + (f"\nงานใน 3 จังหวัดชายแดนภาคใต้ → ราคากลางบวกเพิ่มร้อยละ 5 = "
                                    f"{P.r2(p.mid_price * p.uplift):,.2f} บาท (ยกเลิกได้ที่ช่อง «งานใน 3 จังหวัด…»)"
                                    if p.is_south else "")
+                                + (f"\n\nอ่านจากภาพสแกน (OCR) {p.read_ocr} หน้า — โปรดตรวจชื่อรายการและตัวเลขกับต้นฉบับ"
+                                   if getattr(p, "read_ocr", 0) else "")
+                                + ("\nตัวเลขที่โปรแกรมแก้ให้ตรงกับ จำนวน × ราคาต่อหน่วย:\n  " + "\n  ".join(p.read_fixes)
+                                   if getattr(p, "read_fixes", None) else "")
                                 + "\n\nต่อไป: กรอกราคากลางและราคาเสนอ")
         self.ask_prices()
         self.save_project(quiet=True)
