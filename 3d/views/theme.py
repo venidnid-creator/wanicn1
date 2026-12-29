@@ -540,10 +540,17 @@ class ChromeStyle(QProxyStyle):
 
     def styleHint(self, hint, option=None, widget=None,  # noqa: N802
                   data=None):
+        from PySide6.QtWidgets import QWidget
+        if not isinstance(widget, QWidget):
+            widget = None                    # PySide6 can hand a QSpacerItem here (test run 37): not a widget
         if (hint == QStyle.SH_Menu_Scrollable and widget is not None
                 and widget.property(self.SCROLLS)):
             return 1
-        return super().styleHint(hint, option, widget, data)
+        try:
+            return super().styleHint(hint, option, widget, data)
+        except TypeError:
+            # the same binding slip as pixelMetric below (an option/widget of a type it refuses): ask without them
+            return super().styleHint(hint)
 
     def pixelMetric(self, metric, option=None, widget=None):
         if metric == QStyle.PM_ToolBarHandleExtent:
