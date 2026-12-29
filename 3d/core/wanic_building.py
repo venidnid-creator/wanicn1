@@ -893,10 +893,12 @@ def needs_first_design(data) -> bool:
 
 
 def auto_pass_due(data) -> bool:
-    """A model built before whose structure changed since it last passed (``calc_stamp``): «สร้าง/อัปเดต» checks it
+    """A model built before (or with the user's own sizes) whose structure changed since it last passed (``calc_stamp``): «สร้าง/อัปเดต» checks it
     again and designs what fails (owner 29 Dec «คำนวณให้ผ่านตั้งแต่ครั้งแรก»). Off with settings «auto_pass» False."""
     d = data or {}
-    if not d.get("auto_designed") or not any(f.get("rooms") for f in d.get("floors") or []):
+    # the user's own sizes (a library) are checked too (owner 29 Dec «ต้องออกแบบอาคารตามรายการคำนวณโครงสร้าง จึงจะ
+    # ถูกต้องตามหลักวิศวกรรม … วสท มยผ»): what fails is designed to pass, what passes stays as the user set it
+    if not (d.get("auto_designed") or d.get("library")) or not any(f.get("rooms") for f in d.get("floors") or []):
         return False
     if (d.get("settings") or {}).get("auto_pass") is False:
         return False

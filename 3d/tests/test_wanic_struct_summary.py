@@ -155,3 +155,26 @@ def test_changed_model_is_designed_to_pass_on_the_next_build(monkeypatch):
     assert calls
     assert not FV.failing(C.analyse(panel.data()))
     assert "ปรับให้ผ่านอัตโนมัติ" in panel.status.text()
+
+
+def test_users_own_sizes_that_fail_are_designed_to_pass_on_build():
+    """Owner 29 Dec «ต้องออกแบบอาคารตามรายการคำนวณโครงสร้าง … วสท มยผ»: a model with the user's own (too small) beam
+    sizes is not left failing — «สร้าง/อัปเดต» designs it to pass."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_calc as C
+    from core import wanic_fail_view as FV
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    from tests.test_wanic_building_detail import _data
+    d = _data()
+    d["library"] = {"GB1": {"kind": "beam", "b": 0.15, "h": 0.20, "top": "2-DB12", "bot": "2-DB12",
+                            "stir": "RB6@0.20", "ground": 1}}
+    assert FV.failing(C.analyse(d))
+    scene = Scene()
+    app = _App(scene)
+    app.set_document_data(d)
+    panel = BuildingPanel(app)
+    panel.build(("structure", "roof"))
+    assert not FV.failing(C.analyse(panel.data()))
