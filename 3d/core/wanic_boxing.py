@@ -353,7 +353,7 @@ def members(data) -> list:
     from core import wanic_dome as DM
     p = params_of(data)
     lay = layout(p)
-    ox, oy = DM.origin(data)
+    ox, oy = DM.origin(DM.camp_view(data))        # past the dome when both are in the job
     gz = -B.floor_lift(B.settings_of(data))
     W, Lb = lay["W"], lay["L"]
     conc = {"color": (0.80, 0.79, 0.76)}

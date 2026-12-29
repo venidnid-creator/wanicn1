@@ -22,7 +22,7 @@ def b_plan(sh, data):
         xs, a = BX.frame_xs(d), d["footing"]["a"]
         sec = d["sec"].label
     else:
-        dd = DM.design(data)
+        dd = DM.design(DM.camp_view(data))
         xs, a = dd["L"]["xs"], dd["footing"]["a"]
         sec = dd["column"]["sec"].label
     x0, y0, x1, y1 = D.drawing_area()
@@ -202,7 +202,7 @@ def sheets(data, add):
         add("S", "รูปตัดโครงข้อแข็งค่ายมวย", lambda sh, _a: b_section(sh, data), "ตามระบุ")
         add("S", "แบบขยายฐานราก ตารางชิ้นส่วนค่ายมวย", lambda sh, _a: b_details(sh, data), "ตามระบุ")
     else:
-        d = DM.design(data)
+        d = DM.design(DM.camp_view(data))
         if d["problems"]:
             return
         add("S", "รูปตัดโครงถักโค้งค่ายมวย", lambda sh, _a: DS.d_section(sh, d), "ตามระบุ")

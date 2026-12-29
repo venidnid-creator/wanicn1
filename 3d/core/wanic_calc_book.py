@@ -2055,7 +2055,9 @@ def _write(res_all, data, path, info, critical, starts, part="all") -> dict:
     dm_ = [m for m in ms if m.group == "dome"]
     if dm_:                                           # โดมคลุมสนามกีฬา (owner 28 Dec)
         chapter("dome")
-        dome_page(bk, data)
+        from core import wanic_dome as DM_b
+        for j_ in DM_b.jobs(data) or [data]:           # the dome and the boxing camp's arched truss, a page each
+            dome_page(bk, j_)
         list_page(bk, "โดมคลุมสนาม — แป โครงถัก เสา แผ่นฐาน ฐานราก ค้ำยัน", "Dome", dm_)
     bx_ = [m for m in ms if m.group == "boxing"]
     if bx_:                                           # ค่ายมวย โครงข้อแข็ง (owner 29 Dec)

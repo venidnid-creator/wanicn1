@@ -892,6 +892,14 @@ def needs_first_design(data) -> bool:
     return not d.get("auto_designed") and not d.get("library") and any(f.get("rooms") for f in d.get("floors") or [])
 
 
+def stand_alone_job(data) -> bool:
+    """A job that is a building with no rooms of a house: a sports dome or a boxing camp (owner 29 Dec) — built,
+    calculated, drawn and billed all the same."""
+    from core import wanic_boxing as BX
+    from core import wanic_dome as DM
+    return bool(DM.enabled(data) or BX.enabled(data))
+
+
 def auto_pass_due(data) -> bool:
     """A model built before (or with the user's own sizes) whose structure changed since it last passed (``calc_stamp``): «สร้าง/อัปเดต» checks it
     again and designs what fails (owner 29 Dec «คำนวณให้ผ่านตั้งแต่ครั้งแรก»). Off with settings «auto_pass» False."""

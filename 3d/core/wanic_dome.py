@@ -538,29 +538,78 @@ def title(d) -> str:
 
 def checks(data, b_) -> list:
     """The dome's members for the calculation (group «dome»); one failing line when the court is not complete."""
-    if not enabled(data):
-        return []
-    d = design(data, b_)
-    if d["problems"]:
-        from core import wanic_calc as C
-        return [C.Member("dome", "โดมคลุมสนาม: ข้อมูลยังไม่ครบ", " · ".join(d["problems"]), "-", 9.9,
-                         "กรอกในแผง «โดมคลุมสนาม»", None)]
-    return d["members"]
+    out = []
+    for j in jobs(data):
+        d = design(j, b_)
+        if d["problems"]:
+            from core import wanic_calc as C
+            out.append(C.Member("dome", "โดมคลุมสนาม: ข้อมูลยังไม่ครบ", " · ".join(d["problems"]), "-", 9.9,
+                                "กรอกในแผง «โดมคลุมสนาม»", None))
+        else:
+            out.extend(d["members"])
+    return out
 
 
 # ---- the 3-D model -------------------------------------------------------------------------------
 GAP_HOUSE = 6.00               # from the house's plan to the dome when both are in the job
 
 
+def own_on(data) -> bool:
+    """The sports dome itself is in the job (not only the boxing camp's arched truss)."""
+    return bool(((data or {}).get("dome") or {}).get("on"))
+
+
+def camp_shift(data) -> float:
+    """How far the boxing camp stands past the dome along x when both are in the job (the dome's length, its
+    footing and GAP_HOUSE clear) — 0 with no dome or a dome whose data is not complete."""
+    if not own_on(data):
+        return 0.0
+    try:
+        d = design(data)
+    except Exception:                                   # noqa: BLE001 - no shift rather than no camp
+        return 0.0
+    if d["problems"]:
+        return 0.0
+    return round(float(d["L"]["length"]) + float(d["footing"]["a"]) + GAP_HOUSE, 2)
+
+
+def camp_view(data) -> dict:
+    """The job as the boxing camp's arched truss sees it: the dome's own entry set aside (so params_of reads the
+    camp), the camp moved past the dome. Owner 29 Dec «มาไม่ครบ»: with the dome ticked as well, the one engine
+    served the dome and the camp lost its frame, roof and floor."""
+    d = dict(data or {})
+    d["_camp_dx"] = camp_shift(data)
+    d["dome"] = {}
+    return d
+
+
+def jobs(data) -> list:
+    """Every arched-truss building of the job, each as the engine reads it: the dome, then the boxing camp."""
+    from core import wanic_boxing as BX
+    out = []
+    if own_on(data):
+        out.append(data)
+    if BX.arch_on(data):
+        out.append(camp_view(data))
+    return out
+
+
 def origin(data) -> tuple:
-    """Where the dome stands: (0, 0) alone, else beside the house (past its largest x, GAP_HOUSE clear)."""
+    """Where the dome stands: (0, 0) alone, else beside the house (past its largest x, GAP_HOUSE clear); the boxing
+    camp (camp_view) a further ``_camp_dx`` past the dome."""
+    dx = float((data or {}).get("_camp_dx") or 0.0)
     rooms = [r for f in (data or {}).get("floors") or [] for r in f.get("rooms") or []]
     if not rooms:
-        return 0.0, 0.0
-    return max(r["x"] + r["w"] for r in rooms) + GAP_HOUSE, min(r["y"] for r in rooms)
+        return dx, 0.0
+    return max(r["x"] + r["w"] for r in rooms) + GAP_HOUSE + dx, min(r["y"] for r in rooms)
 
 
 def members(data) -> list:
+    """Every arched-truss building of the job in 3-D (the dome, the boxing camp's arched truss)."""
+    return [g for j in jobs(data) for g in _members_one(j)]
+
+
+def _members_one(data) -> list:
     """The dome as 3-D groups (part «structure», kind «dome»): footings, stubs, the court floor and its lines, the
     H columns on their plates, the arched trusses, the purlins, the end-bay X-bracing and the curved roof sheet."""
     if not enabled(data):

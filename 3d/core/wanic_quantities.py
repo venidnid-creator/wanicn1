@@ -2047,8 +2047,7 @@ def compute(data, gate: bool = False) -> dict:
                  only="mat", basis="พื้นที่พื้นทั้งแผ่น", note="ค่าแรงรวมในงานเทคอนกรีตพื้น")
     # โดมคลุมสนามกีฬา (owner 28 Dec): the dome's own lines, priced from the price list only
     from core import wanic_dome as DM
-    if DM.enabled(data):
-        dd = DM.design(data)
+    for dd in (DM.design(j) for j in DM.jobs(data)):     # the dome and the boxing camp's arched truss, each billed
         if not dd["problems"]:
             g = "external"
             dq, dL = dd["qty"], dd["L"]

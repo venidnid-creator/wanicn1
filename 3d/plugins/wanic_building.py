@@ -5394,6 +5394,15 @@ class DomeDialog(QDialog):
     def save(self):
         d = self.panel.data()
         d["dome"] = self.params()
+        if d["dome"].get("on"):
+            try:
+                probs = self.DM.design(d)["problems"]
+            except Exception:                            # noqa: BLE001 - saved as it is, the calc shows the rest
+                probs = []
+            if probs:                                    # owner 29 Dec «มาไม่ครบ»: never an OK that builds nothing
+                QMessageBox.information(self, TITLE, "ยังสร้างโดมไม่ได้ — กรอกให้ครบก่อนกดตกลง:\n\n"
+                                        + "\n".join(f"• {t}" for t in probs))
+                return
         self.panel._write(d)
         self.accept()
 
@@ -5454,7 +5463,7 @@ class BoxingDialog(QDialog):
                         f"หน้าตัด {r['sec'].label} · ลม {r['wind']:g} กก./ตร.ม.")
             else:
                 from core import wanic_dome as DM
-                r = DM.design(d)
+                r = DM.design(DM.camp_view(d))
                 ms = r["members"]
                 L_ = r["L"]
                 head = (f"ค่ายมวยโครงถักโค้ง {L_['span']:.2f} × {L_['length']:.2f} ม. · ยื่นปลาย {L_['overhang']:.2f} ม. · "
@@ -8663,7 +8672,7 @@ class BuildingPanel(QWidget):
 
     def open_drawings(self, with_3d=False):
         d = self.data()
-        if not any(f.get("rooms") for f in d["floors"]):
+        if not any(f.get("rooms") for f in d["floors"]) and not B.stand_alone_job(d):
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — วางห้องก่อน")
             return
         dlg = DrawingDialog(self, with_3d=with_3d)
@@ -8729,7 +8738,7 @@ class BuildingPanel(QWidget):
     def save_backup_sheet(self):
         """แบ็กอัพชีต straight from the panel: the take-off computed as the BOQ window does, then saved."""
         d = self.data()
-        if not any(f.get("rooms") for f in d["floors"]):
+        if not any(f.get("rooms") for f in d["floors"]) and not B.stand_alone_job(d):
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — วางห้องก่อน")
             return
         dlg = BoqDialog(self)
@@ -8740,7 +8749,7 @@ class BuildingPanel(QWidget):
 
     def open_boq(self):
         d = self.data()
-        if not any(f.get("rooms") for f in d["floors"]):
+        if not any(f.get("rooms") for f in d["floors"]) and not B.stand_alone_job(d):
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — วางห้องก่อน")
             return
         dlg = BoqDialog(self)
@@ -9265,9 +9274,7 @@ class BuildingPanel(QWidget):
                     d = self.data()
             except Exception:                        # noqa: BLE001 - built as it is
                 pass
-        from core import wanic_boxing as _BX
-        from core import wanic_dome as _DM
-        stand_alone = _DM.enabled(d) or _BX.enabled(d)   # a sports dome / boxing camp is a building with no rooms
+        stand_alone = B.stand_alone_job(d)              # a sports dome / boxing camp is a building with no rooms
         if not any(f.get("rooms") for f in d["floors"]) and not stand_alone:
             QMessageBox.information(self, TITLE, "ยังไม่มีห้องในผัง — คลิกบนผังเพื่อ"
                                     "วางห้องก่อน")
