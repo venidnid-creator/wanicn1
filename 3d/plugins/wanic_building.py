@@ -5313,6 +5313,10 @@ class DomeDialog(QDialog):
         self.sp = {}
         for key, th, lo, hi, st, suf in self.FIELDS:
             w = _spin(lo, hi, float(p[key]), st, 0 if key == "count" else 2, suf)
+            if key == "runoff":                         # owner 29 Dec: «0.00 ม.» read as filled in — say it is not
+                w.setSpecialValueText("— ยังไม่ได้กรอก (ต้องกรอก) —")
+                w.setToolTip("ระยะว่างรอบเส้นสนามถึงเสา/ขอบพื้น ตามกติกาหรือที่ผู้ออกแบบกำหนด — โปรแกรมไม่ใส่ค่าให้เอง "
+                             "(ดูกติกาของกีฬานั้นหรือมาตรฐานสนามที่ใช้)")
             w.valueChanged.connect(lambda _v: self.update_view())
             self.sp[key] = w
             f.addRow(th, w)
