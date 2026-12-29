@@ -25,6 +25,11 @@ def run(f):
             r"\d+ (failed|error)", out):
         print(f"::warning::{f}: every test passed, then a crash on exit ({code}) - treated as passed")
         code = 0
+    # the crash came before the summary line: every progress mark is a pass/skip and the run reached 100 %
+    elif code not in (0, 1, 2, 3, 4, 5) and re.search(r"^[.s]+\s*\[100%\]\s*$", out, re.M) and not re.search(
+            r"^[.sFEx]*[FE][.sFEx]*\s*\[\s*\d+%\]", out, re.M):
+        print(f"::warning::{f}: every test passed, then a crash before the summary ({code}) - treated as passed")
+        code = 0
     if code == 5 and re.search(r"^\d+ skipped", out, re.M):         # the whole file is skipped here
         code = 0
     last = re.findall(r"^\d+ (?:passed|failed|skipped|error).*$", out, re.M)

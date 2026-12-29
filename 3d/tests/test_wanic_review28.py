@@ -122,4 +122,6 @@ def test_trace_dialog_asks_for_the_area_before_closing(tmp_path):
     assert dlg.why_not() == "" and dlg.rnw() == (0, 1, 0.0)
     dlg.try_accept()
     assert dlg.result() == 1
+    dlg.close()
+    dlg.deleteLater()            # freed here, not by Python at interpreter exit (crashed the Windows run)
     app.processEvents()
