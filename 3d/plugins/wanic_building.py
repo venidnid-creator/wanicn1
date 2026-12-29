@@ -6142,6 +6142,21 @@ class BuildingPanel(QWidget):
             "ไม้ค้ำยัน 1.5 ต้น/ม. ท้องคาน · 1.5 ต้น/ตร.ม. ท้องพื้น · พื้นที่ตรงกับ BOQ (หลักเกณฑ์ราคากลาง 2569 ข้อ 3.1)")
         self.form_btn.toggled.connect(lambda on: _safe(self, lambda: self.formwork_view(on)))
         vl.addWidget(self.form_btn, 3, 0, 1, 4)
+        # อัตราส่วนการใช้งาน (owner 29 Dec «เพิ่มความสามารถด้านการคำนวณโครงสร้าง … ให้ใช้งานได้ง่ายขึ้น»): every
+        # structural piece painted by how hard it works (demand ÷ capacity of the calc book), and a summary window
+        self.ratio_btn = QPushButton("🌡 ระบายสีตามอัตราส่วนการใช้งาน")
+        self.ratio_btn.setCheckable(True)
+        self.ratio_btn.setToolTip(
+            "ระบายสีโครงสร้างและโครงหลังคาตามอัตราส่วน แรงที่เกิด ÷ กำลังที่รับได้ (ตามรายการคำนวณ): "
+            "เขียว ≤ 0.50 · เขียวอ่อน ≤ 0.70 · เหลือง ≤ 0.90 · ส้ม ≤ 1.00 · แดง > 1.00 ไม่ผ่าน · เทา ไม่มีผลคำนวณ "
+            "— ซ่อนชิ้นอื่นไว้ กดอีกครั้งเพื่อกลับเป็นปกติ")
+        self.ratio_btn.toggled.connect(lambda on: _safe(self, lambda: self.ratio_view(on)))
+        vl.addWidget(self.ratio_btn, 4, 0, 1, 2)
+        sum_btn = QPushButton("📊 สรุปโครงสร้าง…")
+        sum_btn.setToolTip("ตารางอัตราส่วนสูงสุดและจำนวนที่ไม่ผ่านของแต่ละชนิด (หลังคา → พื้น → คาน → เสา → ฐานราก) "
+                           "· 25 ชิ้นที่รับแรงมากที่สุด · จำนวนชิ้นงานคอนกรีต/งานเหล็ก · น้ำหนักเหล็กเสริมแยกขนาด")
+        sum_btn.clicked.connect(lambda _=False: _safe(self, self.struct_summary))
+        vl.addWidget(sum_btn, 4, 2, 1, 2)
         for i, (key, text) in enumerate((("iso", "3D"), ("top", "2D (บน)"),
                                          ("front", "รูปด้านหน้า"),
                                          ("back", "รูปด้านหลัง"),
@@ -9468,6 +9483,57 @@ class BuildingPanel(QWidget):
         self.app.viewport.history.execute(CompoundCommand(cmds))
         self.app.viewport.update()
         self.status.setText(msg)
+
+    def ratio_view(self, on: bool) -> int:
+        """The structure painted by its use ratio (on) — or the normal colours and every piece back. Undoable;
+        returns how many pieces were painted."""
+        from core import wanic_calc as C
+        from core import wanic_struct_summary as S
+        from core.history import CompoundCommand, HideCommand, SetGroupMaterialCommand
+        groups = B.generated(self.app.scene)
+        if not groups:
+            self.status.setText("ยังไม่มีชิ้นส่วนที่สร้างไว้ — กด «สร้าง/อัปเดตโมเดล» ก่อน")
+            return 0
+        cmds = []
+        if on:
+            res = C.analyse(self.data())
+            cols = S.ratio_colours(groups, res)
+            shown = [g for g in groups if id(g) in cols]
+            for g in shown:
+                ext = dict(g.ext)
+                ext.setdefault("wanic_ratio_view", {"material": getattr(g, "material", None)})
+                g.ext = ext
+                cmds.append(SetGroupMaterialCommand(g, {"color": cols[id(g)][0]}))
+            cmds.append(HideCommand([g for g in groups if id(g) not in cols], True))
+            bad = sum(1 for v in cols.values() if v[1] is not None and v[1] > 1.0 + 1e-9)
+            msg = (f"อัตราส่วนการใช้งาน: {len(shown)} ชิ้น · " +
+                   (f"แดง ไม่ผ่าน {bad} ชิ้น — กด «คำนวณโครงสร้างใหม่ทุกรายการ»" if bad else "ผ่านทุกชิ้น") +
+                   " · เขียว ≤0.50 · เขียวอ่อน ≤0.70 · เหลือง ≤0.90 · ส้ม ≤1.00 · แดง >1.00 · เทา ไม่มีผลคำนวณ")
+            n = len(shown)
+        else:
+            for g in groups:
+                old = (g.ext or {}).get("wanic_ratio_view")
+                if old:
+                    cmds.append(SetGroupMaterialCommand(g, old.get("material")))
+                    ext = dict(g.ext)
+                    ext.pop("wanic_ratio_view", None)
+                    g.ext = ext
+            cmds.append(HideCommand(groups, False))
+            msg = "กลับมุมมองปกติ — แสดงทุกชิ้นส่วน"
+            n = 0
+        self.app.viewport.history.execute(CompoundCommand(cmds))
+        self.app.viewport.update()
+        self.status.setText(msg)
+        return n
+
+    def struct_summary(self) -> None:
+        """The summary window of one analysis of the model (wanic_struct_summary)."""
+        from core import wanic_calc as C
+        from plugins.wanic_struct_summary_ui import StructSummaryDialog
+        d = self.data()
+        dlg = StructSummaryDialog(d, C.analyse(d), B.generated(self.app.scene), self,
+                                  paint=lambda on: self.ratio_btn.setChecked(on))
+        dlg.exec()
 
     def rebar_view(self, on: bool) -> int:
         """The bars inside the concrete (on) — or the concrete solid again and the bars gone.

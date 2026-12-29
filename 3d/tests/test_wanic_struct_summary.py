@@ -1,0 +1,74 @@
+"""สรุปโครงสร้าง (owner 29 Dec): ratio bands, per-kind table, ratio map of the 3-D pieces, rebar by size."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from core import wanic_struct_summary as S     # noqa: E402
+
+
+def test_bands_run_green_to_red():
+    assert S.band_of(0.3)[0] == S.BANDS[0][1]
+    assert S.band_of(0.95)[0] == S.BANDS[3][1]
+    assert S.band_of(1.2)[0] == S.BANDS[-1][1]
+    assert S.band_of(None)[0] == S.NO_RESULT
+
+
+def test_summary_of_a_house():
+    from core import wanic_building as B
+    from core import wanic_calc as C
+    from core import wanic_house_gallery as HG
+    d = HG.house_data("REL-300-2")
+    res = C.analyse(d)
+    rows = S.by_group(res)
+    names = [r[0] for r in rows]
+    assert "คาน" in names and "เสา / ตอม่อ" in names and "ฐานราก" in names
+    assert names.index("โครงหลังคาเหล็ก") < names.index("ฐานราก")          # load path order
+    rb = S.rebar_by_size(d)
+    assert rb[-1][0] == "รวม" and rb[-1][2] > 0
+    assert abs(rb[-1][2] - sum(r[2] for r in rb[:-1])) < 0.5
+    gs, _ = B.build(d)
+    cols = S.ratio_colours(gs, res)
+    have = [v[1] for v in cols.values() if v[1] is not None]
+    assert len(have) >= 0.8 * len(cols)                 # nearly every structural piece has its ratio
+    cnt = S.piece_counts(gs)
+    assert cnt["งานคอนกรีต"].get("เสา") and cnt["งานเหล็กรูปพรรณ"].get("จันทัน")
+    txt = S.text_report(d, res)
+    assert "อัตราส่วนการใช้งาน" in txt and "เหล็กเสริมตามขนาด" in txt
+
+
+def test_dialog_builds():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_calc as C
+    from core import wanic_house_gallery as HG
+    from plugins.wanic_struct_summary_ui import StructSummaryDialog
+    d = HG.house_data("REL-300-2")
+    dlg = StructSummaryDialog(d, C.analyse(d), (), paint=lambda on: None)
+    assert dlg.windowTitle().startswith("📊")
+
+
+def test_panel_ratio_view_paints_and_restores():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_building as B
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    from tests.test_wanic_building_detail import _data
+    scene = Scene()
+    app = _App(scene)
+    app.set_document_data(_data())
+    panel = BuildingPanel(app)
+    panel.build(("structure", "roof"))
+    groups = B.generated(scene)
+    before = {id(g): getattr(g, "material", None) for g in groups}
+    panel.ratio_btn.setChecked(True)
+    shown = [g for g in groups if not g.hidden]
+    assert shown
+    cols = {c for _t, c, _l in S.BANDS} | {S.NO_RESULT}
+    assert all(tuple(g.material["color"]) in cols for g in shown)
+    panel.ratio_btn.setChecked(False)
+    assert not any(g.hidden for g in groups)
+    assert all(getattr(g, "material", None) == before[id(g)] for g in groups)
