@@ -2207,7 +2207,10 @@ _DIRS = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)]
 def stair_geometry(st, s):
     """(risers, run length, rise) of a flight for the floor height."""
     H = float(s["floor_h"])
-    n = max(2, math.ceil(H / max(float(s["riser_max"]), 0.05) - 1e-9))
+    # a stair's own riser limit first (the drawing's single flight fitted at the law's 0.18 / 0.20 m —
+    # wanic_house_gallery.fit_stair), else the building's
+    rm = float((st or {}).get("riser_max") or s["riser_max"])
+    n = max(2, math.ceil(H / max(rm, 0.05) - 1e-9))
     return n, n * float(s["going"]), H
 
 

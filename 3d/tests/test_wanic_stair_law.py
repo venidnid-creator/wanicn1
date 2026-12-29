@@ -52,3 +52,20 @@ def test_the_check_uses_the_rule_and_every_public_stair_passes():
         assert r_["clause"] == "ข้อ 24", code
         for dz in ST.designs(d, b_):
             assert all(o for _a, _v, lim, o in ST.geometry_checks(dz["layout"], r_) if "แนะนำ" not in lim), code
+
+
+def test_a_narrow_stair_room_holds_the_drawings_single_flight():
+    """Owner 29 Dec «ให้วางเป็นบันไดช่วงเดียวตามแบบต้นฉบับ»: the DPT's 1.20 m stair room takes a straight flight of the
+    law's width wall to wall (DPT-362: 17 risers of 17.6 cm, 4.25 m), not a U standing out in the hall."""
+    from core import wanic_building as B
+    from core import wanic_house_gallery as HG
+    d = HG.house_data("DPT-362")
+    s = B.settings_of(d)
+    room = next(o for o in d["floors"][0]["rooms"] if o["name"] == HG.STAIR)
+    st = d["floors"][0]["stairs"][0]
+    assert st["type"] == "straight" and st["w"] >= 1.20 - 1e-9
+    lay = B.stair_layout(st, s)
+    xs, ys = [p[0] for p in lay["rect"]], [p[1] for p in lay["rect"]]
+    assert room["x"] - 1e-6 <= min(xs) and max(xs) <= room["x"] + room["w"] + 1e-6
+    assert room["y"] - 1e-6 <= min(ys) and max(ys) <= room["y"] + room["d"] + 1e-6
+    assert lay["R"] <= 0.18 + 1e-9 and lay["n"] * lay["R"] <= 4.0 + 1e-9

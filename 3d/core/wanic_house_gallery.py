@@ -634,9 +634,21 @@ def fit_stair(st, rooms, d):
     if narrow / 2 >= wreq:
         cands.append(dict(st, w=round(max(min(w0, narrow / 2), wreq), 2)))
     cands.append(dict(st, type="straight", w=round(max(min(w0, narrow), wreq), 2)))
+    # บันไดช่วงเดียวตามแบบต้นฉบับ (owner 29 Dec «ให้วางเป็นบันไดช่วงเดียวตามแบบต้นฉบับ»): a stair room too narrow
+    # for a U of the law's width (the DPT's 1.20 m rooms) holds the drawing's single flight, wall to wall — when the
+    # storey is within one flight's height of the law (ข้อ 23 3.00 / ข้อ 24 4.00 m) and the room is long enough
+    law = SA.law_of(d)
+    short = min(x1 - x0, y1 - y0)
+    flush = None
+    if short < 2 * wreq + B.STAIR_GAP + 0.10 - 1e-9 and short >= wreq - 1e-9 and \
+            float(B.settings_of(d)["floor_h"]) <= law["flight_rise"] + 1e-9:
+        flush = dict(st, type="straight", w=round(max(wreq, min(w0, short)), 2))
+        cands.insert(0, flush)
     for c in cands:
         s_ = B.settings_of(dict(d, settings=dict(base, **{k: v for k, v in SA.settings_for(
             dict(d, settings=base), c.get("type", "U")).items() if k in ("riser_max", "going")})))
+        if c is flush:                                  # the drawing's flight: risers at the law's limit, not 1 cm under
+            s_ = dict(s_, riser_max=law["riser"] + 1e-6, going=law["going"])
         try:
             pts = B.stair_layout(c, s_)["rect"]
         except Exception:
@@ -644,9 +656,13 @@ def fit_stair(st, rooms, d):
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         # centre it in the room, then see whether it fits
         dx, dy = (x0 + x1) / 2 - (min(xs) + max(xs)) / 2, (y0 + y1) / 2 - (min(ys) + max(ys)) / 2
+        is_flush = c is flush
+        m_ = 0.0 if is_flush else 0.05                 # the drawing's flight runs from wall to wall
         c = dict(c, x=round(float(c["x"]) + dx, 3), y=round(float(c["y"]) + dy, 3))
-        if min(xs) + dx >= x0 + 0.05 - 1e-6 and max(xs) + dx <= x1 - 0.05 + 1e-6 and \
-                min(ys) + dy >= y0 + 0.05 - 1e-6 and max(ys) + dy <= y1 - 0.05 + 1e-6:
+        if min(xs) + dx >= x0 + m_ - 1e-6 and max(xs) + dx <= x1 - m_ + 1e-6 and \
+                min(ys) + dy >= y0 + m_ - 1e-6 and max(ys) + dy <= y1 - m_ + 1e-6:
+            if is_flush:                                 # the risers the stair was fitted with
+                c["riser_max"] = law["riser"]
             return c
     # no stair fits the room: the U as drawn, slid as little as it takes to stand inside the building
     # (never out through an outside wall) — on into the hall beside the room as the plan has it; measured with
