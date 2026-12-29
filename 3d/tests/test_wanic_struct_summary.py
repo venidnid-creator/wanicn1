@@ -107,10 +107,11 @@ def test_picked_piece_shows_its_calc_and_buttons_do_not_overlap():
         scene.selection.add(g)
         scene.last_selected = g
         return panel.piece_result()
+    assert "จันทัน จันทัน" not in pick("rafter")
     col = pick("column")
     assert "อัตราส่วนสูงสุด" in col and "กำลังที่รับได้" in col and col.startswith("เสา")
     beam = pick("beam")
-    assert "อัตราส่วนสูงสุด" in beam and "M+ สูงสุด" in beam
+    assert "อัตราส่วนสูงสุด" in beam and "M+" in beam and "Va" in beam
     wall = next((g for g in gs if ((g.ext or {}).get(B.EXT_KEY) or {}).get("kind") == "wall"), None)
     if wall is not None:
         scene.selection.clear()

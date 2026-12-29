@@ -137,8 +137,9 @@ def _kind_th(wb: dict) -> str:
 def piece_report(wb: dict, centre, res) -> str:
     """Thai text of what the calculation says about one 3-D piece: its kind and mark, then each member it stands
     for — the check, the force and the capacity, the ratio with its band and pass / fail, the loads (DL, LL), the
-    beam's moment and shear — the same figures as the calc book."""
-    head = f"{_kind_th(wb)} {wb.get('mark') or wb.get('key') or ''}".strip()
+    the same figures as the calc book."""
+    kind, mark = _kind_th(wb), str(wb.get("mark") or wb.get("key") or "").strip()
+    head = mark if mark.startswith(kind) else f"{kind} {mark}".strip()     # not «จันทัน จันทัน»
     hit = members_of_piece(wb, centre, records(res))
     if not hit:
         return (f"{head}\nชิ้นนี้ไม่มีรายการคำนวณของตัวเอง (เช่น ผนัง ประตู หน้าต่าง เสาเอ็น หรือชิ้นตกแต่ง) "
@@ -153,9 +154,6 @@ def piece_report(wb: dict, centre, res) -> str:
         lines.append(f"    กำลังที่รับได้: {getattr(m, 'capacity', '') or '-'}")
         lines.append(f"    อัตราส่วน {r['ratio']:.2f} ({band_of(r['ratio'])[1]})"
                      + (" — ผ่าน" if r["ratio"] <= 1.0 + 1e-9 else " — ไม่ผ่าน"))
-        dg = getattr(m, "diagram", None)
-        if dg is not None and getattr(dg, "Mmax", None) is not None:
-            lines.append(f"    M+ สูงสุด {dg.Mmax:,.0f} กก.-ม. · M− {dg.Mmin:,.0f} กก.-ม. · V สูงสุด {dg.Vmax:,.0f} กก.")
         for lab, key in (("น้ำหนักคงที่ (DL)", "dl"), ("น้ำหนักจร (LL)", "ll"), ("หมายเหตุ", "note")):
             v = str(getattr(m, key, "") or "").strip()
             if v:

@@ -6184,7 +6184,7 @@ class BuildingPanel(QWidget):
         # says about it (force, capacity, ratio, loads, M and V), the same figures as the book
         piece_btn = QPushButton("🔍 ผลคำนวณชิ้นที่เลือก")
         piece_btn.setToolTip("คลิกเลือกเสา คาน พื้น ฐานราก บันได หรือโครงหลังคาในโมเดลก่อน แล้วกดปุ่มนี้ — "
-                             "แสดงแรงที่เกิด กำลังที่รับได้ อัตราส่วน ผ่าน/ไม่ผ่าน น้ำหนัก DL/LL และโมเมนต์/แรงเฉือนของคาน "
+                             "แสดงแรงที่เกิด กำลังที่รับได้ อัตราส่วน ผ่าน/ไม่ผ่าน น้ำหนัก DL/LL "
                              "(ตัวเลขเดียวกับรายการคำนวณ)")
         piece_btn.clicked.connect(lambda _=False: _safe(self, self.piece_result))
         vl.addWidget(piece_btn, 8, 0, 1, 4)
@@ -9637,7 +9637,8 @@ class BuildingPanel(QWidget):
             view = QPlainTextEdit(txt)
             view.setReadOnly(True)
             lay.addWidget(view)
-            bb = QDialogButtonBox(QDialogButtonBox.Close)
+            bb = QDialogButtonBox()
+            bb.addButton("ปิด", QDialogButtonBox.RejectRole)
             copy = bb.addButton("คัดลอก", QDialogButtonBox.ActionRole)
             copy.clicked.connect(lambda: __import__("PySide6.QtWidgets", fromlist=["QApplication"])
                                  .QApplication.clipboard().setText(txt))
