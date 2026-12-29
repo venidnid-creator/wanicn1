@@ -1617,9 +1617,43 @@ PLATE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\
 BOLT_RE = re.compile(r"(?:ศก\.?|Ø|ø|dia\.?)\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(?:มม|mm)", re.I)
 
 
+# รอยต่อผิวทางคอนกรีต: เหล็กเดือย/เหล็กยึด ต่อความยาวรอยต่อ 1 เมตร — (ชนิด, Ø มม., ยาว ม., ระยะห่าง ม.)
+# ค่าเริ่มต้นตามแบบมาตรฐานถนน คสล. หนา 0.15 ม. (แก้ได้ในโปรแกรม: ช่อง กก./หน่วย ของรายการ ใน ว78)
+JOINT_BARS = {
+    "expansion": ("RB", 19, 0.50, 0.30, "รอยต่อเผื่อขยาย: เหล็กเดือย"),
+    "contraction": ("RB", 19, 0.50, 0.30, "รอยต่อเผื่อหด: เหล็กเดือย"),
+    "longitudinal": ("DB", 12, 0.50, 0.75, "รอยต่อตามยาว: เหล็กยึด"),
+}
+
+
+def joint_kind(it: Item) -> str:
+    """«expansion» / «contraction» / «longitudinal» for a joint of a concrete road slab, else ""."""
+    s = _norm(it.name).lower()
+    if "รอยต่อ" not in s and "joint" not in s or any(w in s for w in ("สะพาน", "bridge", "ยาง", "sealant", "แผ่นยาง")):
+        return ""
+    if "ตามยาว" in s or "longitudinal" in s:
+        return "longitudinal"
+    if "เผื่อขยาย" in s or "expansion" in s:
+        return "expansion"
+    if "เผื่อหด" in s or "contraction" in s or "dummy" in s:
+        return "contraction"
+    return ""
+
+
+def joint_kg_per_m(kind: str):
+    """(kg of steel in one metre of the joint, the bars it counts) from JOINT_BARS."""
+    if kind not in JOINT_BARS:
+        return None, ""
+    t, d, length, step, what = JOINT_BARS[kind]
+    kg = math.pi * (d / 1000.0) ** 2 / 4.0 * STEEL_DENSITY * length / step
+    return kg, f"{what} {t} {d} มม. ยาว {length:.2f} ม. @ {step:.2f} ม. = {kg:.3f} กก./ม."
+
+
 def steel_guess(it: Item) -> bool:
     if it.header or it.special:
         return False
+    if joint_kind(it) and _norm(it.unit) in ("เมตร", "ม.", "ม", "m"):
+        return True                                 # เหล็กเดือย/เหล็กยึดในรอยต่อผิวคอนกรีต: ภาคผนวก 2
     s = _norm(it.name)
     if any(w in s for w in NOT_STEEL_WORDS):
         return False
@@ -1652,6 +1686,9 @@ def kg_per_unit(it: Item):
         if u in ("ท่อน", "เส้น"):
             lm = LENGTH_RE.search(name)
             return per_m * (float(lm.group(1)) if lm else DEFAULT_BAR_LENGTH)
+    kind = joint_kind(it)
+    if kind and u in ("ม.", "ม", "เมตร", "m") and not REBAR_RE.search(name):
+        return joint_kg_per_m(kind)[0]
     m = REBAR_RE.search(name)
     if m and u in ("ม.", "ม", "เมตร", "m"):    # เหล็กเส้นคิดเป็นเมตร (เหล็กเดือย/รอยต่อ): π/4·d²·7850 = 0.00617 d² กก./ม.
         d = float(m.group(1)) / 1000.0

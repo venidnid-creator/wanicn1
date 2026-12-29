@@ -966,6 +966,14 @@ def report_78(p: P.Project) -> list:
                  Q(w.steel_pct, 2, bold=True, bg="#e2efda" if w.steel_ok else "#f8cbad"),
                  Q(100 - w.steel_pct if w.steel_t else 0.0, 2, bold=True)])
     b.blocks.append(Table(head, body, [6, 46, 7, 9, 10, 11, 11], 10))
+    basis = []
+    for it, _t, _d in w.steel:                    # รอยต่อผิวคอนกรีต: น้ำหนักเหล็กคิดจากแบบมาตรฐาน (บอกที่มา)
+        kind = P.joint_kind(it)
+        if kind and not it.kg_per_unit:
+            basis.append(f"ลำดับ {it.no or it.code}: {P.joint_kg_per_m(kind)[1]}")
+    if basis:
+        b.p("น้ำหนักเหล็กในรอยต่อผิวคอนกรีตคิดจากแบบมาตรฐาน (ต่อความยาวรอยต่อ 1 เมตร) — ถ้าแบบของโครงการต่างไป "
+            "แก้ «กก./หน่วย» ในโปรแกรม:\n" + "\n".join(basis), size=11)
     if w.missing_weight:
         codes = ", ".join(it.code or it.no for it in w.missing_weight[:12]) + (" …" if len(w.missing_weight) > 12 else "")
         b.p(f"รายการชื่อเหล็กที่คำนวณน้ำหนักไม่ได้ {len(w.missing_weight)} รายการ ({codes}) จัดไว้ในภาคผนวก 1 (วัสดุ) — "

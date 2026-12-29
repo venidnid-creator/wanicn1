@@ -705,3 +705,20 @@ def test_road_paving_stage_in_order():
     assert first(sand) <= first(slab) and last(sand) <= first(slab)
     assert joint.plan == slab.plan
     assert first(shoulder) >= last(slab) - 1 and last(shoulder) >= last(slab)
+
+
+def test_concrete_road_joints_are_steel_by_the_metre():
+    """รอยต่อเผื่อขยาย/เผื่อหด/ตามยาว ของผิวคอนกรีต (หน่วย เมตร) เป็นเหล็กในภาคผนวก 2: น้ำหนักจากเหล็กเดือย/เหล็กยึด
+    ตามแบบมาตรฐาน (RB 19 ยาว 0.50 @ 0.30 = 3.710 กก./ม.) — กรอก กก./หน่วย เองได้."""
+    e = P.Item(name="1.2.3.1.2 รอยต่อเผื่อขยายตามขวาง (EXPANSION JOINT)", unit="เมตร", qty=120, cost=26403.6, no="7")
+    c = P.Item(name="1.2.3.1.3 รอยต่อเผื่อหดตามขวาง (CONTRACTION JOINT)", unit="เมตร", qty=1120, cost=154929.6, no="8")
+    t = P.Item(name="รอยต่อตามยาว (LONGITUDINAL JOINT)", unit="เมตร", qty=500, cost=44580, no="9")
+    br = P.Item(name="รอยต่อสะพาน (EXPANSION JOINT)", unit="เมตร", qty=10, cost=5000, no="10")
+    assert e.is_steel and c.is_steel and t.is_steel and not br.is_steel
+    assert round(P.kg_per_unit(e), 3) == 3.710 and round(P.kg_per_unit(t), 3) == round(0.888 * 0.5 / 0.75, 3)
+    p = P.Project(items=[e, c, t, br], factor=1.3352, offer=200000, work_type="road")
+    p.mid_price = P.bill_mid(p)
+    w = P.compute_78(p)
+    assert round(w.steel_t, 4) == round((120 + 1120) * P.kg_per_unit(e) / 1000 + 500 * P.kg_per_unit(t) / 1000, 4)
+    c.kg_per_unit = 2.0
+    assert P.kg_per_unit(c) == 2.0
