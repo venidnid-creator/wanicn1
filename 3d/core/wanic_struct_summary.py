@@ -68,7 +68,7 @@ def records(res) -> list:
         mk = _XY.search(name)
         out.append({"group": m.group, "mark": name.split()[0] if name.split() else "",
                     "xy": (float(mk.group(1)), float(mk.group(2))) if mk else None,
-                    "base": name.split(" —")[0].strip(), "name": name, "ratio": r})
+                    "base": name.split(" —")[0].strip(), "name": name, "ratio": r, "m": m})
     return out
 
 
@@ -96,33 +96,73 @@ _KIND_GROUP = {"footing": "footing", "pile": "footing", "stump": "column", "colu
                "beam": "beam", "slab": "slab", "stair": "stair"}
 
 
-def ratio_of_piece(wb: dict, centre, recs) -> float | None:
-    """The ratio a 3-D piece (its ``wanic_building`` ext and plan centre) stands for: the member of its mark at its
-    place (columns, stumps, footings), else the highest of its mark (beams, slabs), a roof piece by its section."""
+def members_of_piece(wb: dict, centre, recs) -> list:
+    """The calc records a 3-D piece (its ``wanic_building`` ext and plan centre) stands for: the members of its mark
+    at its place (columns, stumps, footings), else every member of its mark (beams, slabs), a roof piece by its
+    section, a stair by the stair calculation."""
     kind = wb.get("kind")
     mark = str(wb.get("mark") or "")
     if wb.get("part") == "roof" or kind in STEEL:
         key = str(wb.get("key") or mark)
-        hit = [r["ratio"] for r in recs if r["group"] == "roof" and r["base"] and
+        hit = [r for r in recs if r["group"] == "roof" and r["base"] and
                (key.startswith(r["base"]) or r["base"].startswith(key))]
-        if not hit:
-            hit = [r["ratio"] for r in recs if r["group"] == "roof" and r["base"].split()[0] == key.split()[0]]
-        return max(hit) if hit else None
+        if not hit and key.split():
+            hit = [r for r in recs if r["group"] == "roof" and r["base"].split()[:1] == key.split()[:1]]
+        return hit
     grp = _KIND_GROUP.get(kind)
     if grp == "stair":                                  # a stair is one calculation (flights, landing beam)
-        st = [r["ratio"] for r in recs if r["group"] == "stair"]
-        return max(st) if st else None
+        return [r for r in recs if r["group"] == "stair"]
     if grp is None or not mark:
-        return None
+        return []
     same = [r for r in recs if r["group"] == grp and r["mark"] == mark]
-    if not same:
-        return None
     placed = [r for r in same if r["xy"] is not None]
     if centre is not None and placed:
         best = min(placed, key=lambda r: math.dist(r["xy"], centre))
         if math.dist(best["xy"], centre) < 0.35:
-            return max(r["ratio"] for r in placed if math.dist(r["xy"], best["xy"]) < 1e-6)
-    return max(r["ratio"] for r in same)
+            return [r for r in placed if math.dist(r["xy"], best["xy"]) < 1e-6]
+    return same
+
+
+def ratio_of_piece(wb: dict, centre, recs) -> float | None:
+    """The highest ratio of the members a 3-D piece stands for (``members_of_piece``), or None."""
+    hit = members_of_piece(wb, centre, recs)
+    return max(r["ratio"] for r in hit) if hit else None
+
+
+def _kind_th(wb: dict) -> str:
+    k = wb.get("kind")
+    return CONCRETE.get(k) or STEEL.get(k) or ("โครงหลังคา" if wb.get("part") == "roof" else str(k or "ชิ้นส่วน"))
+
+
+def piece_report(wb: dict, centre, res) -> str:
+    """Thai text of what the calculation says about one 3-D piece: its kind and mark, then each member it stands
+    for — the check, the force and the capacity, the ratio with its band and pass / fail, the loads (DL, LL), the
+    beam's moment and shear — the same figures as the calc book."""
+    head = f"{_kind_th(wb)} {wb.get('mark') or wb.get('key') or ''}".strip()
+    hit = members_of_piece(wb, centre, records(res))
+    if not hit:
+        return (f"{head}\nชิ้นนี้ไม่มีรายการคำนวณของตัวเอง (เช่น ผนัง ประตู หน้าต่าง เสาเอ็น หรือชิ้นตกแต่ง) "
+                "— เลือกเสา คาน พื้น ฐานราก บันได หรือโครงหลังคา")
+    worst = max(r["ratio"] for r in hit)
+    lines = [head, f"อัตราส่วนสูงสุด {worst:.2f} · {band_of(worst)[1]} · "
+                   f"{'ผ่าน' if worst <= 1.0 + 1e-9 else 'ไม่ผ่าน — กด «คำนวณโครงสร้างใหม่ทุกรายการ»'}", ""]
+    for r in sorted(hit, key=lambda r: -r["ratio"])[:12]:
+        m = r["m"]
+        lines.append(f"• {r['name']}")
+        lines.append(f"    แรงที่เกิด: {getattr(m, 'demand', '') or '-'}")
+        lines.append(f"    กำลังที่รับได้: {getattr(m, 'capacity', '') or '-'}")
+        lines.append(f"    อัตราส่วน {r['ratio']:.2f} ({band_of(r['ratio'])[1]})"
+                     + (" — ผ่าน" if r["ratio"] <= 1.0 + 1e-9 else " — ไม่ผ่าน"))
+        dg = getattr(m, "diagram", None)
+        if dg is not None and getattr(dg, "Mmax", None) is not None:
+            lines.append(f"    M+ สูงสุด {dg.Mmax:,.0f} กก.-ม. · M− {dg.Mmin:,.0f} กก.-ม. · V สูงสุด {dg.Vmax:,.0f} กก.")
+        for lab, key in (("น้ำหนักคงที่ (DL)", "dl"), ("น้ำหนักจร (LL)", "ll"), ("หมายเหตุ", "note")):
+            v = str(getattr(m, key, "") or "").strip()
+            if v:
+                lines.append(f"    {lab}: {v}")
+    if len(hit) > 12:
+        lines.append(f"… อีก {len(hit) - 12} รายการ (ดูในรายการคำนวณ)")
+    return "\n".join(lines)
 
 
 def centre_of(g):

@@ -72,3 +72,47 @@ def test_panel_ratio_view_paints_and_restores():
     panel.ratio_btn.setChecked(False)
     assert not any(g.hidden for g in groups)
     assert all(getattr(g, "material", None) == before[id(g)] for g in groups)
+
+
+def test_picked_piece_shows_its_calc_and_buttons_do_not_overlap():
+    """«ผลคำนวณชิ้นที่เลือก»: a selected column / beam shows the calc book's figures; the view box grid holds no
+    two widgets in one cell (the ratio / diagram rows once sat on the opacity / toggles rows)."""
+    from PySide6.QtWidgets import QApplication, QGridLayout
+    QApplication.instance() or QApplication([])
+    from core import wanic_building as B
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    from tests.test_wanic_building_detail import _data
+    scene = Scene()
+    app = _App(scene)
+    app.set_document_data(_data())
+    panel = BuildingPanel(app)
+    panel._quiet_dialogs = True
+    lay = panel.ratio_btn.parentWidget().layout()
+    assert isinstance(lay, QGridLayout)
+    cells = {}
+    for i in range(lay.count()):
+        r, c, rs, cs = lay.getItemPosition(i)
+        for rr in range(r, r + rs):
+            for cc in range(c, c + cs):
+                assert (rr, cc) not in cells, f"two widgets in row {rr} column {cc}"
+                cells[(rr, cc)] = i
+    assert "ยังไม่ได้เลือก" in panel.piece_result()
+    panel.build(("structure", "roof"))
+    gs = B.generated(scene)
+    def pick(kind):
+        g = next(g for g in gs if ((g.ext or {}).get(B.EXT_KEY) or {}).get("kind") == kind)
+        scene.selection.clear()
+        scene.selection.add(g)
+        scene.last_selected = g
+        return panel.piece_result()
+    col = pick("column")
+    assert "อัตราส่วนสูงสุด" in col and "กำลังที่รับได้" in col and col.startswith("เสา")
+    beam = pick("beam")
+    assert "อัตราส่วนสูงสุด" in beam and "M+ สูงสุด" in beam
+    wall = next((g for g in gs if ((g.ext or {}).get(B.EXT_KEY) or {}).get("kind") == "wall"), None)
+    if wall is not None:
+        scene.selection.clear()
+        scene.selection.add(wall)
+        assert "ไม่มีรายการคำนวณ" in panel.piece_result()

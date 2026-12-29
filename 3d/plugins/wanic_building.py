@@ -6151,12 +6151,12 @@ class BuildingPanel(QWidget):
             "เขียว ≤ 0.50 · เขียวอ่อน ≤ 0.70 · เหลือง ≤ 0.90 · ส้ม ≤ 1.00 · แดง > 1.00 ไม่ผ่าน · เทา ไม่มีผลคำนวณ "
             "— ซ่อนชิ้นอื่นไว้ กดอีกครั้งเพื่อกลับเป็นปกติ")
         self.ratio_btn.toggled.connect(lambda on: _safe(self, lambda: self.ratio_view(on)))
-        vl.addWidget(self.ratio_btn, 4, 0, 1, 2)
+        vl.addWidget(self.ratio_btn, 6, 0, 1, 2)
         sum_btn = QPushButton("📊 สรุปโครงสร้าง…")
         sum_btn.setToolTip("ตารางอัตราส่วนสูงสุดและจำนวนที่ไม่ผ่านของแต่ละชนิด (หลังคา → พื้น → คาน → เสา → ฐานราก) "
                            "· 25 ชิ้นที่รับแรงมากที่สุด · จำนวนชิ้นงานคอนกรีต/งานเหล็ก · น้ำหนักเหล็กเสริมแยกขนาด")
         sum_btn.clicked.connect(lambda _=False: _safe(self, self.struct_summary))
-        vl.addWidget(sum_btn, 4, 2, 1, 2)
+        vl.addWidget(sum_btn, 6, 2, 1, 2)
         # แผนภาพโมเมนต์ / แรงเฉือนบนโมเดล (owner 29 Dec «ทำแผนภาพโมเมนต์ต่อ»): every beam's diagram in the chosen case
         from core import wanic_moment3d as M3
         self.diag_case = QComboBox()
@@ -6177,9 +6177,17 @@ class BuildingPanel(QWidget):
         for w_ in (self.diag_case, self.diag_kind):
             w_.currentIndexChanged.connect(
                 lambda _i: _safe(self, lambda: self.moment_view(True)) if self.diag_btn.isChecked() else None)
-        vl.addWidget(self.diag_case, 5, 0, 1, 2)
-        vl.addWidget(self.diag_kind, 5, 2)
-        vl.addWidget(self.diag_btn, 5, 3)
+        vl.addWidget(self.diag_case, 7, 0, 1, 2)
+        vl.addWidget(self.diag_kind, 7, 2)
+        vl.addWidget(self.diag_btn, 7, 3)
+        # ผลคำนวณชิ้นที่เลือก: click a column / beam / slab / footing / roof piece, then this — what the calc book
+        # says about it (force, capacity, ratio, loads, M and V), the same figures as the book
+        piece_btn = QPushButton("🔍 ผลคำนวณชิ้นที่เลือก")
+        piece_btn.setToolTip("คลิกเลือกเสา คาน พื้น ฐานราก บันได หรือโครงหลังคาในโมเดลก่อน แล้วกดปุ่มนี้ — "
+                             "แสดงแรงที่เกิด กำลังที่รับได้ อัตราส่วน ผ่าน/ไม่ผ่าน น้ำหนัก DL/LL และโมเมนต์/แรงเฉือนของคาน "
+                             "(ตัวเลขเดียวกับรายการคำนวณ)")
+        piece_btn.clicked.connect(lambda _=False: _safe(self, self.piece_result))
+        vl.addWidget(piece_btn, 8, 0, 1, 4)
         for i, (key, text) in enumerate((("iso", "3D"), ("top", "2D (บน)"),
                                          ("front", "รูปด้านหน้า"),
                                          ("back", "รูปด้านหลัง"),
@@ -9577,6 +9585,67 @@ class BuildingPanel(QWidget):
         self.app.viewport.update()
         self.status.setText(msg)
         return n
+
+    def selected_pieces(self) -> list:
+        """The generated pieces behind what is selected in the model: a selected group itself, or the generated
+        group whose mesh holds a selected face / edge."""
+        scene = self.app.scene
+        sel = list(getattr(scene, "selection", None) or [])
+        last = getattr(scene, "last_selected", None)
+        if last in sel:                                 # the last click first
+            sel.remove(last)
+            sel.insert(0, last)
+        gen = B.generated(scene)
+        ids = {id(g) for g in gen}
+        out = []
+        for ent in sel:
+            g = ent if id(ent) in ids else None
+            if g is None:
+                for h in gen:
+                    try:
+                        m = h.mesh
+                        if ent in getattr(m, "faces", ()) or ent in getattr(m, "edges", ()):
+                            g = h
+                            break
+                    except Exception:                   # noqa: BLE001 - a group with no mesh
+                        continue
+            if g is not None and g not in out:
+                out.append(g)
+        return out
+
+    def piece_result(self) -> str:
+        """«ผลคำนวณชิ้นที่เลือก»: what the calculation says about the selected piece(s), in a window; returns the
+        text (also when nothing is selected — then the hint)."""
+        from core import wanic_calc as C
+        from core import wanic_struct_summary as S
+        pieces = self.selected_pieces()
+        if not pieces:
+            txt = "ยังไม่ได้เลือกชิ้นส่วน — คลิกเสา คาน พื้น ฐานราก บันได หรือโครงหลังคาในโมเดลก่อน แล้วกดปุ่มนี้อีกครั้ง"
+            self.status.setText(txt)
+            return txt
+        res = C.analyse(self.data())
+        txt = "\n\n".join(S.piece_report((g.ext or {}).get(B.EXT_KEY) or {}, S.centre_of(g), res)
+                           for g in pieces[:6])
+        if len(pieces) > 6:
+            txt += f"\n\n… เลือกไว้อีก {len(pieces) - 6} ชิ้น (แสดง 6 ชิ้นแรก)"
+        self.status.setText(txt.split("\n")[1] if "\n" in txt else txt)
+        if not getattr(self, "_quiet_dialogs", False):
+            from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit, QVBoxLayout
+            dlg = QDialog(self)
+            dlg.setWindowTitle("ผลคำนวณชิ้นที่เลือก")
+            lay = QVBoxLayout(dlg)
+            view = QPlainTextEdit(txt)
+            view.setReadOnly(True)
+            lay.addWidget(view)
+            bb = QDialogButtonBox(QDialogButtonBox.Close)
+            copy = bb.addButton("คัดลอก", QDialogButtonBox.ActionRole)
+            copy.clicked.connect(lambda: __import__("PySide6.QtWidgets", fromlist=["QApplication"])
+                                 .QApplication.clipboard().setText(txt))
+            bb.rejected.connect(dlg.reject)
+            lay.addWidget(bb)
+            dlg.resize(620, 480)
+            dlg.exec()
+        return txt
 
     def struct_summary(self) -> None:
         """The summary window of one analysis of the model (wanic_struct_summary)."""
