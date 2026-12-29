@@ -238,7 +238,7 @@ class StairDialog(QDialog):
         s = B.settings_of(dict(self.data, settings=self.settings()))
         try:
             self.sketch.set_plan(B.stair_plan(st, s))
-            dz = ST.design(st, s, self.b_, "บันไดที่เลือก")
+            dz = ST.design(st, s, self.b_, "บันไดที่เลือก", ST.law_rule(self.data, self.b_))
         except Exception as e:                       # noqa: BLE001 - shown, never a crash
             self.report.setPlainText(f"คำนวณไม่ได้: {e}")
             return

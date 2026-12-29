@@ -625,10 +625,15 @@ def fit_stair(st, rooms, d):
     x1, y1 = x0 + float(r["w"]), y0 + float(r["d"])
     narrow = min(x1 - x0, y1 - y0) - 0.10
     base = dict(d.get("settings") or {})
+    # the width the law asks of this building (owner 29 Dec «นำข้อกำหนดเหล่านี้ใส่ในโปรแกรม»): ข้อ 23 a house
+    # 0.80 m, ข้อ 24 every other building 1.20 m (1.50 / 3.00 m by the floor area above and the gatherings)
+    wreq = SA.law_of(d)["width"]
+    w0 = max(1.0, wreq)
+    st = dict(st, w=round(max(float(st.get("w") or 1.0), wreq), 2))
     cands = [st]
-    if narrow / 2 >= 0.80:
-        cands.append(dict(st, w=round(min(1.0, narrow / 2), 2)))
-    cands.append(dict(st, type="straight", w=round(max(min(1.0, narrow), 0.80), 2)))
+    if narrow / 2 >= wreq:
+        cands.append(dict(st, w=round(max(min(w0, narrow / 2), wreq), 2)))
+    cands.append(dict(st, type="straight", w=round(max(min(w0, narrow), wreq), 2)))
     for c in cands:
         s_ = B.settings_of(dict(d, settings=dict(base, **{k: v for k, v in SA.settings_for(
             dict(d, settings=base), c.get("type", "U")).items() if k in ("riser_max", "going")})))
@@ -644,9 +649,13 @@ def fit_stair(st, rooms, d):
                 min(ys) + dy >= y0 + 0.05 - 1e-6 and max(ys) + dy <= y1 - 0.05 + 1e-6:
             return c
     # no stair fits the room: the U as drawn, slid as little as it takes to stand inside the building
-    # (never out through an outside wall) — on into the hall beside the room as the plan has it
+    # (never out through an outside wall) — on into the hall beside the room as the plan has it; measured with
+    # the risers the stair will really have (SA.settings_for, as above: with the plain settings a 1.50 m stair of
+    # ข้อ 24 was slid by a shorter outline and stood 8 cm out through the outside wall)
+    s_fit = B.settings_of(dict(d, settings=dict(base, **{k: v for k, v in SA.settings_for(
+        dict(d, settings=base), st.get("type", "U")).items() if k in ("riser_max", "going")})))
     try:
-        pts = B.stair_layout(st, B.settings_of(d))["rect"]
+        pts = B.stair_layout(st, s_fit)["rect"]
     except Exception:
         return st
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
@@ -662,7 +671,7 @@ def fit_stair(st, rooms, d):
     # and clear of the columns (owner 27 Dec «เสาวางกลางบันไดไม่ถูกต้อง ขยับบันได หรือ ย้ายเสา»): of the slides that
     # keep it inside, the one whose flights the fewest column squares stand in (an outside column, which cannot
     # go, counts most), then the shortest; a column left inside a flight is taken out (wanic_building.stair_nodes)
-    s_ = B.settings_of(d)
+    s_ = s_fit
     try:
         boxes = B.stair_flight_boxes(st, s_)
     except Exception:                                # noqa: BLE001
@@ -1459,8 +1468,11 @@ def room_law(data) -> list:
                 if vent < law["vent"] * a - 1e-6:
                     probs.append(f"{at} ช่องเปิดสู่ภายนอก {vent:.2f} ตร.ม. น้อยกว่า 10 % ของพื้นที่ห้อง "
                                  f"(เกณฑ์การระบายอากาศ)")
-    # ข้อ 23 บันได: กว้าง ≥ 0.80 ม., ลูกตั้ง ≤ 0.20 ม., ลูกนอน ≥ 0.22 ม., ชานพักทุกช่วงสูงไม่เกิน 3.00 ม.
+    # บันได กฎกระทรวงฉบับที่ 55: ข้อ 23 อาคารอยู่อาศัย (กว้าง ≥ 0.80 ลูกตั้ง ≤ 0.20 ลูกนอน ≥ 0.22 ช่วงละ ≤ 3.00 ม.) ·
+    # ข้อ 24 อาคารอื่น (กว้าง ≥ 1.20/1.50 ลูกตั้ง ≤ 0.18 ลูกนอน ≥ 0.25 ช่วงละ ≤ 4.00 ม.)
     from core import wanic_stair_auto as SA
+    LAW_ = SA.law_of(data)
+    cl_ = f"(กฎกระทรวงฉบับที่ 55 {LAW_['clause']})"
     sset = B.settings_of(data)
     for k, f in enumerate(floors[:-1]):
         for st_ in f.get("stairs") or []:
@@ -1471,14 +1483,14 @@ def room_law(data) -> list:
             R_, g_, w_ = float(lay["R"]), float(lay["g"]), float(st_.get("w") or 1.0)
             fl_ = [int(x["n"]) for x in lay["flights"]]
             at = f"ชั้น {k + 1}: บันได"
-            if w_ < SA.LAW["width"] - 1e-6:
-                probs.append(f"{at} กว้าง {w_:.2f} ม. น้อยกว่า 0.80 ม. (กฎกระทรวงฉบับที่ 55 ข้อ 23)")
-            if R_ > SA.LAW["riser"] + 1e-6:
-                probs.append(f"{at} ลูกตั้ง {R_ * 100:.1f} ซม. เกิน 20 ซม. (กฎกระทรวงฉบับที่ 55 ข้อ 23)")
-            if g_ < SA.LAW["going"] - 1e-6:
-                probs.append(f"{at} ลูกนอน {g_ * 100:.1f} ซม. น้อยกว่า 22 ซม. (กฎกระทรวงฉบับที่ 55 ข้อ 23)")
-            if any(n_ * R_ > SA.LAW["flight_rise"] + 1e-6 for n_ in fl_):
-                probs.append(f"{at} ช่วงบันไดสูงเกิน 3.00 ม. โดยไม่มีชานพัก (กฎกระทรวงฉบับที่ 55 ข้อ 23)")
+            if w_ < LAW_["width"] - 1e-6:
+                probs.append(f"{at} กว้าง {w_:.2f} ม. น้อยกว่า {LAW_['width']:.2f} ม. {cl_}")
+            if R_ > LAW_["riser"] + 1e-6:
+                probs.append(f"{at} ลูกตั้ง {R_ * 100:.1f} ซม. เกิน {LAW_['riser'] * 100:.0f} ซม. {cl_}")
+            if g_ < LAW_["going"] - 1e-6:
+                probs.append(f"{at} ลูกนอน {g_ * 100:.1f} ซม. น้อยกว่า {LAW_['going'] * 100:.0f} ซม. {cl_}")
+            if any(n_ * R_ > LAW_["flight_rise"] + 1e-6 for n_ in fl_):
+                probs.append(f"{at} ช่วงบันไดสูงเกิน {LAW_['flight_rise']:.2f} ม. โดยไม่มีชานพัก {cl_}")
     units = data.get("units") or (data.get("settings") or {}).get("row_units")
     if units and floors:
         g = floors[0].get("rooms") or [{"x": 0, "y": 0, "w": 0, "d": 0}]

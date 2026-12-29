@@ -42,11 +42,20 @@ def footprint(data) -> tuple:
             max(r["x"] + r["w"] for r in rooms), max(r["y"] + r["d"] for r in rooms))
 
 
-def risers_for(H, g=GOING, two_flights=True) -> int:
+def law_of(data) -> dict:
+    """The stair rule of กฎกระทรวง ฉบับที่ 55 for this building (wanic_stair.law_rule) in this module's keys —
+    ข้อ 23 for a house, ข้อ 24 (ลูกตั้ง ≤ 0.18 ลูกนอน ≥ 0.25 กว้าง ≥ 1.20 ช่วงละ ≤ 4.00 ม.) for the rest."""
+    from core import wanic_stair as ST
+    r_ = ST.law_rule(data)
+    return {"riser": r_["riser"], "going": r_["going"], "width": r_["width"], "flight_rise": r_["flight"],
+            "clause": r_["clause"]}
+
+
+def risers_for(H, g=GOING, two_flights=True, riser_max=0.20) -> int:
     """The number of risers: an even number for two equal flights, each
     riser ≤ 0.20 m (the law), the step 2R + G nearest 0.63 m (the
     comfortable stride) — 3.00 m → 16 × 0.1875 m as the standard plans."""
-    lo = max(2, math.ceil(H / 0.19 - 1e-9))          # a margin under the law's 0.20 m
+    lo = max(2, math.ceil(H / (riser_max - 0.01) - 1e-9))   # a margin under the law's riser (0.20 / 0.18 m)
     hi = max(lo, math.ceil(H / 0.15))
     cands = [n for n in range(lo, hi + 1) if not two_flights or n % 2 == 0] or [lo]
     return min(cands, key=lambda n: abs(2 * H / n + g - 0.63))
@@ -55,9 +64,10 @@ def risers_for(H, g=GOING, two_flights=True) -> int:
 def settings_for(data, typ="U") -> dict:
     """The settings with the balanced riser and the recommended going."""
     s = dict(B.settings_of(data))
-    s["going"] = max(float(s.get("going") or GOING), GOING)
+    law = law_of(data)
+    s["going"] = max(float(s.get("going") or GOING), GOING, law["going"])
     H = float(s["floor_h"])
-    n = risers_for(H, s["going"], typ != "straight")
+    n = risers_for(H, s["going"], typ != "straight", law["riser"])
     s["riser_max"] = H / n + 1e-6                     # stair_geometry: ⌈H / riser_max⌉ = n
     return s
 
@@ -66,6 +76,8 @@ def design(data, where=("center", "front"), w=1.00, typ="U") -> tuple:
     """(stair, report) — ``report`` has the numbers in words and ``ok``
     (whether it fits inside the ground floor and keeps the law)."""
     s = settings_for(data, typ)
+    LAW = law_of(data)                                # ข้อ 23 house / ข้อ 24 every other building
+    w = max(float(w), LAW["width"])
     across, along = where
     x0, y0, x1, y1 = footprint(data)
     t = float(s.get("wall_t") or 0.10)
@@ -125,9 +137,11 @@ def design(data, where=("center", "front"), w=1.00, typ="U") -> tuple:
     fits = W + t <= (x1 - x0) + 1e-6 and D + t + clear + far <= (y1 - y0) + 1e-6
     rise_ok = all(k * R_ <= LAW["flight_rise"] + 1e-9 for k in flights)
     ok = fits and R_ <= LAW["riser"] + 1e-9 and g >= LAW["going"] - 1e-9 and w >= LAW["width"] - 1e-9 and rise_ok
-    lines = [f"ความสูงชั้น {lay['H']:.2f} ม. → ลูกตั้ง {n} ขั้น สูงขั้นละ {R_ * 100:.2f} ซม. (กฎหมาย ≤ 20 ซม.)",
-             f"ลูกนอน {g * 100:.0f} ซม. (กฎหมาย ≥ 22 ซม.) · 2R+G = {(2 * R_ + g):.3f} ม. (เดินสบาย 0.60–0.65)",
-             f"กว้าง {w:.2f} ม. (กฎหมาย ≥ 0.80) · " + (
+    lines = [f"ความสูงชั้น {lay['H']:.2f} ม. → ลูกตั้ง {n} ขั้น สูงขั้นละ {R_ * 100:.2f} ซม. "
+             f"(กฎหมาย ≤ {LAW['riser'] * 100:.0f} ซม.)",
+             f"ลูกนอน {g * 100:.0f} ซม. (กฎหมาย ≥ {LAW['going'] * 100:.0f} ซม.) · 2R+G = {(2 * R_ + g):.3f} ม. "
+             "(เดินสบาย 0.60–0.65)",
+             f"กว้าง {w:.2f} ม. (กฎหมาย ≥ {LAW['width']:.2f}) · " + (
                  f"2 ช่วง ช่วงละ {flights[0]} / {flights[1]} ขั้น สูงช่วงละ ≤ {max(flights) * R_:.2f} ม. · "
                  f"ชานพัก {w:.2f} × {W if typ == 'U' else w:.2f} ม." if len(flights) > 1
                  else f"ช่วงเดียว {flights[0]} ขั้น สูง {flights[0] * R_:.2f} ม."),
@@ -136,9 +150,10 @@ def design(data, where=("center", "front"), w=1.00, typ="U") -> tuple:
     if not fits:
         lines.append(f"✗ อาคารเล็กเกินไปสำหรับบันไดนี้ (อาคาร {x1 - x0:.2f} × {y1 - y0:.2f} ม.) — ลดความกว้างหรือขยายห้อง")
     elif not rise_ok:
-        lines.append("✗ ช่วงบันไดสูงเกิน 3.00 ม. — ใช้บันไดสองช่วงมีชานพัก")
+        lines.append(f"✗ ช่วงบันไดสูงเกิน {LAW['flight_rise']:.2f} ม. — ใช้บันไดสองช่วงมีชานพัก")
     else:
-        lines.append("✓ ผ่านกฎกระทรวง ฉบับที่ 55 (ลูกตั้ง ลูกนอน ความกว้าง ชานพักทุก ≤ 3.00 ม.)")
+        lines.append(f"✓ ผ่านกฎกระทรวง ฉบับที่ 55 {LAW['clause']} (ลูกตั้ง ลูกนอน ความกว้าง "
+                     f"ชานพักทุก ≤ {LAW['flight_rise']:.2f} ม.)")
     return stair, {"ok": ok, "fits": fits, "lines": lines, "n": n, "R": R_, "g": g, "W": W, "D": D,
                    "flights": flights, "settings": s}
 

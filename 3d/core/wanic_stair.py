@@ -47,19 +47,70 @@ def beam_spec(text: str) -> dict:
         return {"b": 0.15, "h": 0.35, "bot": "2-DB12", "top": "2-DB12", "stir": "RB6@0.15"}
 
 
-def geometry_checks(lay) -> list:
-    """[(item, value, limit, ok)] for the step sizes, in plain Thai."""
+#: กฎกระทรวง ฉบับที่ 55 (พ.ศ. 2543) — the stairs, as the DPT's «คู่มือการปฏิบัติตามกฎหมายว่าด้วยการควบคุมอาคาร
+#: สำหรับเจ้าพนักงานท้องถิ่น» quotes them (pp. 121–125): ข้อ 23 อาคารอยู่อาศัย · ข้อ 24 อาคารอยู่อาศัยรวม หอพัก
+#: สำนักงาน อาคารสาธารณะ อาคารพาณิชย์ โรงงาน และอาคารพิเศษ (owner 29 Dec «นำข้อกำหนดเหล่านี้ใส่ในโปรแกรม»)
+LAW_HOUSE = {"clause": "ข้อ 23", "riser": 0.20, "going": 0.22, "width": 0.80, "flight": 3.00, "head": 1.90,
+             "why": "อาคารอยู่อาศัย"}
+LAW_OTHER = {"clause": "ข้อ 24", "riser": 0.18, "going": 0.25, "width": 1.20, "flight": 4.00, "head": 2.10,
+             "why": "อาคารอยู่อาศัยรวม หอพัก สำนักงาน อาคารสาธารณะ อาคารพาณิชย์ โรงงาน อาคารพิเศษ"}
+GATHER_ROOMS = ("ห้องประชุม", "หอประชุม", "ห้องบรรยาย")   # ข้อ 24 วรรคสาม: รวมกัน ≥ 500 ตร.ม.
+DINING_ROOMS = ("ห้องรับประทานอาหาร", "ห้องอาหาร", "โรงอาหาร", "สถานบริการ")   # ≥ 1,000 ตร.ม.
+
+
+def law_rule(data, b_=None) -> dict:
+    """The stair rule of กฎกระทรวง ฉบับที่ 55 for this building: ข้อ 23 for a house, ข้อ 24 for every other use —
+    the width by the floor area above (≤ 300 ตร.ม. 1.20 ม.; more: 1.50 ม. or two stairs of 1.20 ม.) and, for a
+    building where many people gather (meeting/lecture rooms ≥ 500 ตร.ม., dining/service ≥ 1,000 ตร.ม. or a floor
+    ≥ 2,000 ตร.ม.), at least two stairs of 1.50 ม. or one of 3.00 ม."""
+    b_ = b_ or C.basis(data or {})
+    use = str((b_ or {}).get("use") or "house")
+    if use == "house":
+        return dict(LAW_HOUSE, note="")
+    rule = dict(LAW_OTHER)
+    floors = (data or {}).get("floors") or []
+
+    def area(rooms, keys=None):
+        return sum(float(r.get("w") or 0) * float(r.get("d") or 0) for r in rooms
+                   if keys is None or any(k in str(r.get("name") or "") for k in keys))
+    per_floor = [area(f.get("rooms") or []) for f in floors]
+    above = sum(per_floor[1:])
+    every = [r for f in floors for r in f.get("rooms") or []]
+    n_st = max([len(f.get("stairs") or []) for f in floors] + [1])     # the stairs side by side on one floor
+    notes = [f"พื้นที่ชั้นเหนือขึ้นไปรวม {above:,.0f} ตร.ม. · บันได {n_st} แห่ง"]
+    if area(every, GATHER_ROOMS) >= 500 or area(every, DINING_ROOMS) >= 1000 or max(per_floor or [0]) >= 2000:
+        rule["width"] = 1.50 if n_st >= 2 else 3.00
+        notes.append("ที่ชุมนุมคนจำนวนมาก: บันไดกว้าง ≥ 1.50 ม. อย่างน้อยสองบันได หรือบันไดเดียวกว้าง ≥ 3.00 ม.")
+    elif above > 300:
+        rule["width"] = 1.20 if n_st >= 2 else 1.50
+        notes.append("พื้นที่ชั้นบนรวมเกิน 300 ตร.ม.: กว้าง ≥ 1.50 ม. หรือสองบันไดกว้างแห่งละ ≥ 1.20 ม.")
+    rule["note"] = " · ".join(notes)
+    return rule
+
+
+def geometry_checks(lay, rule=None) -> list:
+    """[(item, value, limit, ok)] for the step sizes, in plain Thai, by ``rule`` (law_rule; a house by default)."""
+    r_ = rule or LAW_HOUSE
     R_, g, w = lay["R"], lay["g"], lay["w"]
     fl_h = max(f["n"] for f in lay["flights"]) * R_
     blondel = 2 * R_ + g
-    rows = [("ลูกตั้ง (ความสูงขั้น)", f"{R_ * 100:.1f} ซม.", "ไม่เกิน 20 ซม.", R_ <= 0.20 + 1e-9),
-            ("ลูกนอน (ความกว้างขั้น)", f"{g * 100:.1f} ซม.", "ไม่น้อยกว่า 22 ซม.", g >= 0.22 - 1e-9),
-            ("ความกว้างบันได", f"{w:.2f} ม.", "ไม่น้อยกว่า 0.80 ม.", w >= 0.80 - 1e-9),
-            ("ความสูงต่อช่วง (ไม่มีชานพัก)", f"{fl_h:.2f} ม.", "ไม่เกิน 3.00 ม.", fl_h <= 3.0 + 1e-9),
+    rows = [("ลูกตั้ง (ความสูงขั้น)", f"{R_ * 100:.1f} ซม.", f"ไม่เกิน {r_['riser'] * 100:.0f} ซม.",
+             R_ <= r_["riser"] + 1e-9),
+            ("ลูกนอน (ความกว้างขั้น)", f"{g * 100:.1f} ซม.", f"ไม่น้อยกว่า {r_['going'] * 100:.0f} ซม.",
+             g >= r_["going"] - 1e-9),
+            ("ความกว้างบันได", f"{w:.2f} ม.", f"ไม่น้อยกว่า {r_['width']:.2f} ม.", w >= r_["width"] - 1e-9),
+            ("ความสูงต่อช่วง (ไม่มีชานพัก)", f"{fl_h:.2f} ม.", f"ไม่เกิน {r_['flight']:.2f} ม.",
+             fl_h <= r_["flight"] + 1e-9),
             ("เดินสบาย 2R + T", f"{blondel * 100:.1f} ซม.", "60–65 ซม. (แนะนำ)", 0.595 <= blondel <= 0.655)]
     if lay["landings"]:
         rows.insert(4, ("ชานพัก", f"กว้าง/ยาว {w:.2f} ม.", "ไม่น้อยกว่าความกว้างบันได", True))
     return rows
+
+
+def law_text(rule) -> str:
+    """«ลูกตั้ง ≤ 18 ซม. · ลูกนอน ≥ 25 ซม. · กว้าง ≥ 1.20 ม. · ช่วงละ ≤ 4.00 ม.» of the rule."""
+    return (f"ลูกตั้ง ≤ {rule['riser'] * 100:.0f} ซม. · ลูกนอน ≥ {rule['going'] * 100:.0f} ซม. · "
+            f"กว้าง ≥ {rule['width']:.2f} ม. · ช่วงละ ≤ {rule['flight']:.2f} ม.")
 
 
 def _capacity(bar, t, b_):
@@ -142,7 +193,7 @@ def timber_members(st, lay, s, title, b_=None) -> list:
     return out
 
 
-def design(st, s, b_, title="บันได") -> dict:
+def design(st, s, b_, title="บันได", rule=None) -> dict:
     """One stair: its layout, the step checks, every flight's span, loads,
     moments, steel and shear, the landing beam; and Members for the
     calculation table."""
@@ -230,14 +281,18 @@ def design(st, s, b_, title="บันได") -> dict:
                                 f"φMn {bcap['bot']:,.0f} · φVn {bcap['V']:,.0f} ({p['stair_beam']})", br,
                                 f"w = {wb:,.0f} กก./ม. จากบันไดทั้ง {n_f} ช่วง", bres,
                                 qty=wb / ((D_ + L_) / 2), qty_unit="กก. ต่อเมตรของคาน"))
-    geo = geometry_checks(lay)
+    rule = rule or LAW_HOUSE
+    geo = geometry_checks(lay, rule)
     bad = [g_ for g_ in geo if not g_[3] and "แนะนำ" not in g_[2]]
-    members.insert(0, C.Member("stair", f"{title} · ขนาดขั้น (กฎกระทรวง 55)",
+    members.insert(0, C.Member("stair", f"{title} · ขนาดขั้น (กฎกระทรวง 55 {rule['clause']})",
                                " · ".join(f"{a} {v}" for a, v, _l, _o in geo[:3]),
-                               "ลูกตั้ง ≤ 20 ซม. · ลูกนอน ≥ 22 ซม. · กว้าง ≥ 0.80 ม. · ช่วงละ ≤ 3.00 ม.",
-                               max(R_ / 0.20, 0.22 / g, 0.80 / w,
-                                   max(f["n"] for f in lay["flights"]) * R_ / 3.0),
-                               "; ".join(f"{a} {v} ({lim})" for a, v, lim, _o in bad) or "ผ่านทุกข้อ"))
+                               law_text(rule),
+                               max(R_ / rule["riser"], rule["going"] / g, rule["width"] / w,
+                                   max(f["n"] for f in lay["flights"]) * R_ / rule["flight"]),
+                               ("; ".join(f"{a} {v} ({lim})" for a, v, lim, _o in bad) or "ผ่านทุกข้อ")
+                               + f" · {rule['clause']} กฎกระทรวง ฉบับที่ 55 (พ.ศ. 2543) {rule['why']}"
+                               + (f" · {rule['note']}" if rule.get("note") else "")
+                               + f" · ระยะดิ่งถึงส่วนต่ำสุดของอาคารเหนือบันได ≥ {rule['head']:.2f} ม."))
     if is_timber(st):                  # บันไดไม้: the timber parts take the place of the slab and its beam
         members = members[:1] + timber_members(st, lay, s, title, b_)
         for f in flights:
@@ -256,10 +311,12 @@ def designs(data, b_=None) -> list:
     s = E["settings"]
     b_ = b_ or C.basis(data)
     out = []
+    rule = law_rule(data, b_)
     for e in E["stairs"]:
         k = e["floor"]
         title = f"บันได ชั้น {k + 1}→{k + 2} · {B.STAIR_TYPES[B.stair_type(e['st'])].split(' (')[0]}"
-        dz = design(e["st"], s, b_, title)
+        dz = design(e["st"], s, b_, title, rule)
+        dz["rule"] = rule
         dz["floor"] = k
         dz["st"] = e["st"]
         out.append(dz)
@@ -373,14 +430,17 @@ def advice_for(m, res_all, data) -> list:
             if "ขนาดขั้น" in m.name:
                 tips = []
                 lay = dz["layout"]
-                if lay["R"] > 0.20:
-                    tips.append(f"ลูกตั้งสูงเกิน 20 ซม. — ลดค่า «ลูกตั้งสูงสุด» ในค่าอาคาร (ตอนนี้ {lay['R'] * 100:.1f} ซม.)")
-                if lay["g"] < 0.22:
-                    tips.append("ลูกนอนแคบกว่า 22 ซม. — เพิ่มค่า «ลูกนอน» ในค่าอาคาร")
-                if lay["w"] < 0.80:
-                    tips.append("บันไดแคบกว่า 0.80 ม. — เพิ่มความกว้างบันได")
-                if max(f["n"] for f in lay["flights"]) * lay["R"] > 3.0:
-                    tips.append("ช่วงเดียวสูงเกิน 3.00 ม. — เปลี่ยนเป็นบันไดตัว L หรือสองช่วง (มีชานพัก)")
+                r_ = dz.get("rule") or LAW_HOUSE
+                if lay["R"] > r_["riser"] + 1e-9:
+                    tips.append(f"ลูกตั้งสูงเกิน {r_['riser'] * 100:.0f} ซม. — ลดค่า «ลูกตั้งสูงสุด» ในค่าอาคาร "
+                                f"(ตอนนี้ {lay['R'] * 100:.1f} ซม.)")
+                if lay["g"] < r_["going"] - 1e-9:
+                    tips.append(f"ลูกนอนแคบกว่า {r_['going'] * 100:.0f} ซม. — เพิ่มค่า «ลูกนอน» ในค่าอาคาร")
+                if lay["w"] < r_["width"] - 1e-9:
+                    tips.append(f"บันไดแคบกว่า {r_['width']:.2f} ม. ({r_['clause']} กฎกระทรวง 55) — เพิ่มความกว้างบันได"
+                                + (" หรือเพิ่มบันไดอีกแห่ง" if r_["width"] > LAW_OTHER["width"] else ""))
+                if max(f["n"] for f in lay["flights"]) * lay["R"] > r_["flight"] + 1e-9:
+                    tips.append(f"ช่วงเดียวสูงเกิน {r_['flight']:.2f} ม. — เปลี่ยนเป็นบันไดตัว L หรือสองช่วง (มีชานพัก)")
                 return tips
             return suggest(dz["st"], s, b_)[2]
     return []
