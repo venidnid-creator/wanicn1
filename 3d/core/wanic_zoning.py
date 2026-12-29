@@ -247,3 +247,257 @@ def parse_landsmaps(text: str):
     if not (5.0 <= lat <= 21.0 and 97.0 <= lon <= 106.0):
         return None
     return lat, lon
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# ประกาศรายจังหวัดจากอินเทอร์เน็ต (owner 29 Dec «ให้ตั้งค่า และให้ผู้ใช้เลือกว่าจะใช้จังหวัดไหน จากนั้นให้โปรแกรมค้นหา
+# จากอินเทอร์เน็ต เพื่อนำมาใช้ในโปรแกรม จะทำให้โปรแกรมทำงานเบาลง»): the program ships no province's notices but the
+# ones it has read; the user picks the province, the program searches the planning department's document search
+# and opens the gazette search in the browser (both sites check for a person: never fetched behind the user's back),
+# and the regulation's PDF the user saves is read here — its title, gazette reference, dates, term and every colour's
+# uses and prohibitions — and kept as that province's data (cancelling or amending the older one).
+
+DPT_SEARCH = "https://townsquare-search.dpt.go.th/api/document/search"
+SEARCH_EVERY_DAYS = 7
+_TH_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+_MONTHS = {"มกราคม": 1, "กุมภาพันธ์": 2, "มีนาคม": 3, "เมษายน": 4, "พฤษภาคม": 5, "มิถุนายน": 6, "กรกฎาคม": 7,
+           "สิงหาคม": 8, "กันยายน": 9, "ตุลาคม": 10, "พฤศจิกายน": 11, "ธันวาคม": 12}
+_YEARS = {"หนึ่ง": 1, "สอง": 2, "สาม": 3, "สี่": 4, "ห้า": 5, "หก": 6, "เจ็ด": 7, "แปด": 8, "เก้า": 9, "สิบ": 10}
+
+
+def _save_user(u: dict) -> None:
+    p = _user_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(u, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def chosen_province() -> str:
+    """The province the user set to work with ('' = none yet)."""
+    return str((_user().get("_settings") or {}).get("province") or "")
+
+
+def set_province(province: str) -> None:
+    u = _user()
+    u.setdefault("_settings", {})["province"] = str(province or "")
+    _save_user(u)
+
+
+def _clean(text: str) -> str:
+    """Thai digits to Arabic, «ํา» to «ำ», a mark split from its letter joined back, runs of space to one."""
+    import re
+    t = str(text or "").translate(_TH_DIGITS).replace("\u0e4d\u0e32", "\u0e33")
+    t = re.sub(r"[ \t]+(?=[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e])", "", t)
+    return re.sub(r"[ \t]+", " ", t)
+
+
+def _flat(text: str) -> str:
+    """For matching only: no spaces, no vowel/tone marks above or below (the PDF text puts them out of order)."""
+    import re
+    return re.sub(r"[\s\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]", "", _clean(text))
+
+
+def _iso(day, month_th, year_be) -> str:
+    try:
+        return _dt.date(int(year_be) - 543, _MONTHS[month_th], int(day)).isoformat()
+    except (KeyError, ValueError, TypeError):
+        return ""
+
+
+def parse_zones(text: str) -> list:
+    """The colours of a comprehensive-plan regulation: [{no, areas, colour, name, main_uses, other_pct, prohibited,
+    article, text}] — numbered «(1) ที่ดินในบริเวณหมายเลข … ที่กำหนดไว้เป็นสี… ให้เป็นที่ดินประเภท…» and each
+    type's article «ข้อ n ที่ดินประเภท… ให้ใช้ประโยชน์ที่ดินเพื่อ… เป็นส่วนใหญ่ … ห้ามใช้ประโยชน์ที่ดินเพื่อ … (1) (2)»."""
+    import re
+    lines = [ln for ln in str(text or "").split("\n") if ln.strip() and "ราชกิจจานุเบกษา" not in ln
+             and not re.search(r"^\s*หน้า\s*[๐-๙0-9]+\s*$", ln)]
+    t = "\n".join(re.sub(r"\s+", " ", ln).strip() for ln in lines)
+    t = re.sub(r"(?<=[\u0e00-\u0e7f]) (?=[\u0e00-\u0e7f])", "", t).translate(_TH_DIGITS).replace("\u0e4d\u0e32", "\u0e33")
+    zones = []
+    tz = t.replace("\n", "").replace(") ที่ดิน", ")ที่ดิน")
+    for m in re.finditer(r"\((\d+)\)ที่ดินในบริเวณหมายเลข([\d.]+)(?:ถึงหมายเลข|และหมายเลข)?([\d.]*)ที่กำหนดไว้เป็น(.+?)"
+                         r"ให้เป็นที่ดินประเภท(.+?)(?=\(\d+\)ที่ดินในบริเวณ|ข้อ\d)", tz, re.S):
+        zones.append({"no": int(m.group(1)), "areas": f"{m.group(2)}–{m.group(3)}" if m.group(3) else m.group(2),
+                      "colour": m.group(4).strip(), "name": m.group(5).strip()})
+    words = {"ห้า": 5, "สิบ": 10, "สิบห้า": 15, "ยี่สิบ": 20, "สาม": 3, "หนึ่ง": 1, "สอง": 2, "ยี่สิบห้า": 25,
+             "สามสิบ": 30}
+    arts = list(re.finditer(r"ข้อ(\d+)ที่ดินประเภท", t))
+    for i, a in enumerate(arts):
+        flat = t[a.start():arts[i + 1].start() if i + 1 < len(arts) else len(t)].replace("\n", "")
+        nm = re.match(r"ข้อ\d+ที่ดินประเภท(.+?)ให้ใช้ประโยชน์ที่ดิน", flat)
+        if not nm:
+            continue
+        name = nm.group(1).strip()
+        uses = re.search(r"ให้ใช้ประโยชน์ที่ดินเพื่อ(.+?)เป็นส่วนใหญ่", flat)
+        quota = re.search(r"ไม่เกินร้อยละ(\S+?)ของที่ดินประเภทนี้", flat)
+        q = None
+        if quota:
+            w = quota.group(1)
+            q = words.get(w) or (int(w) if w.isdigit() else w)
+        pro = []
+        pm = re.search(r"ห้ามใช้ประโยชน์ที่ดินเพื่อกิจการตามที่กำหนดดังต่อไปนี้(.+?)(?=ที่ดินประเภทนี้|$)", flat)
+        if pm:
+            body, marks, k, pos = pm.group(1), [], 1, 0
+            while True:                                      # (1) (2) … in order: «ตาม (7) และ (8)» is no item
+                j = body.find(f"({k})", pos)
+                if j < 0:
+                    break
+                marks.append(j)
+                pos, k = j + 3, k + 1
+            for a_, b_ in zip(marks, marks[1:] + [len(body)]):
+                item = re.split(r"ถ้ามีการ|ข้อห้ามการ", body[a_:b_].split(")", 1)[1])[0].strip()
+                if item:
+                    pro.append(item)
+        rec = {"main_uses": uses.group(1).strip() if uses else "", "other_pct": q, "prohibited": pro,
+               "article": f"ข้อ {a.group(1)}", "text": re.sub(r"\s+", " ", flat).strip()[:6000]}
+        z = next((z for z in zones if not z.get("article") and
+                  (z["name"].replace(" ", "") == name.replace(" ", "") or z["name"].startswith(name[:18]) or
+                   name.startswith(z["name"][:18]))), None)
+        if z:
+            z.update(rec)
+        else:
+            zones.append({"no": None, "areas": "", "colour": "", "name": name, **rec})
+    return zones
+
+
+def parse_notice(text: str) -> dict:
+    """What a regulation / notice says about itself: {"kind", "title", "province", "gazette", "signed", "effective",
+    "expires", "years", "cancels_words": the documents it says it cancels (text)} — '' where it does not say."""
+    import re
+    c = _clean(text)
+    f = _flat(text)
+    kind = "ผังเมืองรวม" if _flat("ผังเมืองรวม") in f[:4000] else \
+        "เขตคุ้มครองสิ่งแวดล้อม" if _flat("คุ้มครองสิ่งแวดล้อม") in f[:6000] else "ประกาศ"
+    title = ""
+    m = re.search(r"(กฎกระทรวง\s*\n?\s*ให้ใช้บังคับผังเมืองรวม[^\n]+(?:\n\s*พ\.ศ\.\s*\d{4})?)", c)
+    if m:
+        title = re.sub(r"\s+", " ", m.group(1)).strip()
+    else:
+        m = re.search(r"(ประกาศ[^\n]{0,40}\n?[^\n]*เรื่อง[^\n]+(?:\n[^\n]+){0,2})", c)
+        if m:
+            title = re.sub(r"\s+", " ", m.group(1)).strip()[:250]
+    prov = ""
+    m = re.search(r"ผังเมืองรวม(?:จังหวัด|เมือง|ชุมชน)([ก-๙]+?)(?:\s|พ\.ศ|$)", c)
+    if m:
+        prov = m.group(1)
+    gz = re.search(r"เล่ม\s*(\d+)\s*ตอน(?:ที่|พิเศษ)?\s*(\d+)\s*([กขคง])", c)
+    gdate = re.search(r"ราชกิจจานุเบกษา\s*(\d{1,2})\s*([ก-๙]+)\s*(\d{4})", c)
+    gazette = ""
+    if gz:
+        gazette = f"เล่ม {gz.group(1)} ตอน {gz.group(2)} {gz.group(3)}"
+    published = _iso(*gdate.groups()) if gdate else ""
+    sg = re.search(r"ให้ไว้\s*ณ\s*วันที่\s*(\d{1,2})\s*([ก-๙]+)\s*(?:พ\.ศ\.)?\s*(\d{4})", c)
+    signed = _iso(*sg.groups()) if sg else ""
+    years = None
+    ym = re.search(r"มกำหนด([ก-๙]{2,6}?)ป", f)
+    if ym:
+        years = {_flat(k): v for k, v in _YEARS.items()}.get(ym.group(1))
+    effective = ""
+    if _flat("ให้ใช้บังคับเมื่อพ้นกำหนดสิบห้าวัน") in f and published:
+        effective = (_dt.date.fromisoformat(published) + _dt.timedelta(days=15)).isoformat()
+    elif published:
+        effective = published
+    expires = ""
+    if years and effective:
+        e = _dt.date.fromisoformat(effective)
+        try:
+            expires = e.replace(year=e.year + years).isoformat()
+        except ValueError:
+            expires = (e + _dt.timedelta(days=365 * years)).isoformat()
+    cancels = [re.sub(r"\s+", " ", x).strip()[:200] for x in re.findall(r"ให้ยกเลิก([^\n]+(?:\n[^\n]+)?)", c)[:5]]
+    return {"kind": kind, "title": title, "province": prov, "gazette": gazette, "published": published,
+            "signed": signed, "effective": effective, "expires": expires, "years": years, "cancels_words": cancels}
+
+
+def read_pdf_text(path) -> str:
+    """The text of a PDF (QtPdf, nothing to install)."""
+    from core import wanic_obec as O
+    return O.read_pdf(path)
+
+
+def import_notice(province: str, path=None, text: str = None, cancels=None, url: str = "") -> dict:
+    """Read a regulation the user saved (``path`` PDF, or ``text``) and keep it as ``province``'s document: its own
+    details, and — a comprehensive plan — every colour. ``cancels`` None: as the document says (it «ให้ยกเลิก»s an
+    older one → that one is cancelled; otherwise both apply, the newer first). → {"doc", "zones", "info", "warn"}."""
+    text = text if text is not None else read_pdf_text(path)
+    info = parse_notice(text)
+    warn = []
+    if info["province"] and province and _norm(info["province"]) != _norm(province):
+        warn.append(f"ประกาศนี้เป็นของ {info['province']} ไม่ใช่ {province} — ตรวจไฟล์อีกครั้ง")
+    zones = parse_zones(text) if info["kind"] == "ผังเมืองรวม" else []
+    if info["kind"] == "ผังเมืองรวม" and not zones:
+        warn.append("อ่านสีของที่ดินในประกาศไม่ได้ (ไฟล์อาจเป็นภาพสแกน) — บันทึกเฉพาะรายละเอียดประกาศไว้")
+    year = (info["effective"] or info["published"] or "")[:4]
+    doc = {"id": info["title"] or f"{info['kind']} {province} {year}".strip(), "kind": info["kind"],
+           "title": info["title"], "gazette": info["gazette"], "published": info["published"],
+           "signed": info["signed"], "effective": info["effective"], "expires": info["expires"],
+           "status": "ใช้บังคับ", "source": url or (str(path) if path else ""),
+           "note": "อ่านจากไฟล์ประกาศที่ผู้ใช้นำเข้า" + (f" · อายุ {info['years']} ปี" if info["years"] else "")}
+    cut = bool(info["cancels_words"]) if cancels is None else bool(cancels)
+    stored = add_document(province, doc, cut)
+    if zones:
+        u = _user()
+        u.setdefault(province, {}).setdefault("plan_zones", {})[stored["id"]] = zones
+        _save_user(u)
+    return {"doc": stored, "zones": zones, "info": info, "warn": warn}
+
+
+def search_links(province: str) -> list:
+    """[(label, url)] to open in the browser for the province's documents (the sites ask a person to pass their
+    check, so the program does not fetch them itself)."""
+    from urllib.parse import quote
+    q1 = f"กฎกระทรวงให้ใช้บังคับผังเมืองรวมจังหวัด{province}"
+    q2 = f"ประกาศ เขตคุ้มครองสิ่งแวดล้อม {province}"
+    return [("ราชกิจจานุเบกษา — กฎกระทรวงผังเมืองรวม",
+             "https://www.google.com/search?q=" + quote(q1 + " site:ratchakitcha.soc.go.th")),
+            ("ราชกิจจานุเบกษา — เขตคุ้มครองสิ่งแวดล้อม",
+             "https://www.google.com/search?q=" + quote(q2 + " site:ratchakitcha.soc.go.th")),
+            ("กรมโยธาธิการและผังเมือง — ค้นเอกสาร", "https://townsquare.dpt.go.th/"),
+            ("ระบบสารสนเทศผังเมือง (ค้นด้วยชื่อจังหวัด)", "https://www.google.com/search?q=" + quote(q1 + " pdf"))]
+
+
+def search_online(province: str, timeout: float = 20.0, fetch=None) -> dict:
+    """The planning department's document search for the province's plans: {"items": [{title, date, url, category}],
+    "new": items not seen before, "error": ''}. ``fetch(url) → bytes`` for the tests; the result is remembered
+    (the last check and what was seen), so a check more often than :data:`SEARCH_EVERY_DAYS` is not needed."""
+    from urllib.parse import quote
+    import urllib.request
+    out = {"items": [], "new": [], "error": ""}
+
+    def get(url):
+        if fetch is not None:
+            return fetch(url)
+        req = urllib.request.Request(url, headers={"User-Agent": "WANICNSURVEY"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:          # noqa: S310 - a fixed https host
+            return r.read()
+    seen_ids = set()
+    for q in (f"ผังเมืองรวมจังหวัด{province}", f"ผังเมืองรวมเมือง{province}", province):
+        try:
+            raw = get(f"{DPT_SEARCH}?limit=40&skip=0&query={quote(q)}")
+            data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+        except Exception as e:                                           # noqa: BLE001 - offline, the site down
+            out["error"] = f"ค้นหาไม่ได้: {e}"
+            break
+        for d in ((data.get("result") or {}).get("data") or []):
+            s = d.get("_source") or {}
+            head = str(s.get("data_doc_mainheading") or "")
+            tags = str(s.get("meta_doc_tags") or "")
+            if _norm(province) not in _norm(head + tags) or d.get("_id") in seen_ids:
+                continue
+            seen_ids.add(d.get("_id"))
+            out["items"].append({"id": d.get("_id"), "title": head, "date": str(s.get("meta_doc_created_datetime") or "")[:10],
+                                 "url": s.get("meta_doc_file_path") or "", "category": s.get("meta_doc_category_level2") or ""})
+    u = _user()
+    rec = u.setdefault("_search", {}).setdefault(province, {})
+    before = set(rec.get("seen") or [])
+    out["new"] = [i for i in out["items"] if i["id"] not in before]
+    if not out["error"]:
+        rec["checked"] = _today().isoformat()
+        rec["seen"] = sorted(before | {i["id"] for i in out["items"]})
+        _save_user(u)
+    return out
+
+
+def search_due(province: str, today=None) -> bool:
+    """True when the province was never searched, or not in the last :data:`SEARCH_EVERY_DAYS` days."""
+    last = _date(((_user().get("_search") or {}).get(province) or {}).get("checked"))
+    return last is None or ((today or _today()) - last).days >= SEARCH_EVERY_DAYS

@@ -8,8 +8,8 @@ from __future__ import annotations
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QTextEdit, QVBoxLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+    QLineEdit, QMenu, QMessageBox, QPushButton, QTextEdit, QVBoxLayout,
 )
 
 from core import wanic_zoning as Z
@@ -42,9 +42,17 @@ class ZoningDialog(QDialog):
             names = Z.provinces()
         for p in names:
             self.prov.addItem(p + (" ✓ มีประกาศในโปรแกรม" if p in Z.provinces() else ""), p)
+        province = province or Z.chosen_province()          # the province the user set (owner 29 Dec «ให้ตั้งค่า»)
         if province:
             self.prov.setCurrentIndex(max(0, self.prov.findData(province)))
-        f.addRow("จังหวัด", self.prov)
+        prow = QHBoxLayout()
+        prow.addWidget(self.prov, 1)
+        self.keep = QCheckBox("ตั้งเป็นจังหวัดที่ใช้งาน")
+        self.keep.setToolTip("จำจังหวัดนี้ไว้ — เปิดครั้งต่อไปโปรแกรมโหลดเฉพาะข้อมูลของจังหวัดนี้ และตรวจประกาศใหม่ทุก 7 วัน")
+        self.keep.setChecked(bool(province) and province == Z.chosen_province())
+        self.keep.toggled.connect(lambda on: Z.set_province(self.province() if on else ""))
+        prow.addWidget(self.keep)
+        f.addRow("จังหวัด", prow)
         self.colour = QComboBox()
         f.addRow("ที่ดินสี (ตามแผนที่ผังเมือง)", self.colour)
         self.use = QComboBox()
@@ -92,6 +100,18 @@ class ZoningDialog(QDialog):
         v.addWidget(QLabel("ผลการตรวจ"))
         v.addWidget(self.out, 1)
         b = QHBoxLayout()
+        find = QPushButton("🔎 ค้นหาประกาศจากอินเทอร์เน็ต")
+        find.setToolTip("ค้นเอกสารผังเมืองของจังหวัดนี้จากระบบค้นเอกสารกรมโยธาธิการและผังเมือง และเปิดหน้าค้นหา"
+                        "ราชกิจจานุเบกษาในเบราว์เซอร์ (เว็บราชกิจจาฯ ให้คนยืนยันตัว โปรแกรมจึงไม่ดาวน์โหลดเอง) "
+                        "— ได้ไฟล์ PDF แล้วกด «นำเข้าประกาศ (PDF)»")
+        find.clicked.connect(self.find_online)
+        b.addWidget(find)
+        imp = QPushButton("📄 นำเข้าประกาศ (PDF)…")
+        imp.setToolTip("อ่านกฎกระทรวงผังเมืองรวม/ประกาศเขตคุ้มครองสิ่งแวดล้อมที่ดาวน์โหลดมา: ชื่อ เล่ม/ตอน วันที่ "
+                       "อายุ และทุกสีของที่ดิน (การใช้ประโยชน์หลัก สัดส่วนอื่น ข้อห้าม พร้อมเลขข้อ) "
+                       "— ถ้าประกาศใหม่ยกเลิกฉบับเดิม ฉบับเดิมเป็น «ยกเลิก» ถ้าไม่ ใช้ร่วมกัน")
+        imp.clicked.connect(self.import_pdf)
+        b.addWidget(imp)
         add = QPushButton("➕ เพิ่ม/อัปเดตประกาศ…")
         add.clicked.connect(self.add_doc)
         b.addWidget(add)
@@ -107,6 +127,57 @@ class ZoningDialog(QDialog):
             w.currentIndexChanged.connect(lambda _i: self.update_view())
         for w in (self.height, self.z, self.shore):
             w.valueChanged.connect(lambda _v: self.update_view())
+        self._province()
+        if self.keep.isChecked() and Z.search_due(self.province()):
+            self.find_online(quiet=True)                     # the weekly check for a new notice
+
+    def find_online(self, quiet=False):
+        p = self.province()
+        if not p:
+            return
+        res = Z.search_online(p, timeout=6.0 if quiet else 20.0)
+        lines = []
+        if res["error"]:
+            lines.append(f"⚠ {res['error']} (ไม่มีอินเทอร์เน็ต หรือเว็บไม่ตอบ)")
+        for it in res["items"]:
+            lines.append(("🆕 " if it in res["new"] else "• ") + f"{it['title']} · {it['date']} · {it['url']}")
+        if not res["items"] and not res["error"]:
+            lines.append(f"ระบบค้นเอกสารกรมโยธาฯ ไม่มีเอกสารที่ระบุจังหวัด{p} — ใช้ลิงก์ค้นหาราชกิจจานุเบกษาด้านล่าง")
+        if quiet:
+            if res["new"]:
+                QMessageBox.information(self, TITLE, f"มีเอกสารผังเมืองใหม่ของจังหวัด{p} {len(res['new'])} รายการ:\n"
+                                        + "\n".join(i["title"] for i in res["new"][:8]))
+            return
+        menu = QMenu(self)
+        for lab, url in Z.search_links(p):
+            menu.addAction(f"🌐 {lab}", lambda u=url: QDesktopServices.openUrl(QUrl(u)))
+        for it in res["items"][:10]:
+            if it["url"]:
+                menu.addAction(f"📄 {it['title'][:60]}", lambda u=it["url"]: QDesktopServices.openUrl(QUrl(u)))
+        QMessageBox.information(self, TITLE, "\n".join(lines) + "\n\nเลือกหน้าที่จะเปิดจากเมนูถัดไป "
+                                "แล้วบันทึกไฟล์ PDF ของประกาศ จากนั้นกด «นำเข้าประกาศ (PDF)»")
+        menu.exec(self.cursor().pos())
+
+    def import_pdf(self):
+        p = self.province()
+        path, _f = QFileDialog.getOpenFileName(self, "เลือกไฟล์ประกาศ (PDF)", "", "PDF (*.pdf)")
+        if not path:
+            return
+        try:
+            r = Z.import_notice(p, path)
+        except Exception as e:                              # noqa: BLE001 - a broken file
+            QMessageBox.warning(self, TITLE, f"อ่านไฟล์ไม่ได้: {e}")
+            return
+        d, info = r["doc"], r["info"]
+        msg = [f"นำเข้า: {d['title'] or d['id']}", f"ราชกิจจานุเบกษา {d.get('gazette') or '—'} · "
+               f"ประกาศ {info['published'] or '—'} · ใช้บังคับ {d.get('effective') or '—'} · สิ้นสุด {d.get('expires') or '—'}",
+               f"สีของที่ดินที่อ่านได้: {len(r['zones'])} สี"]
+        if d.get("cancels"):
+            msg.append("ยกเลิกฉบับเดิม: " + ", ".join(d["cancels"]))
+        elif d.get("amends"):
+            msg.append("ใช้ร่วม/ปรับปรุงฉบับเดิม: " + ", ".join(d["amends"]))
+        msg += [f"⚠ {w}" for w in r["warn"]]
+        QMessageBox.information(self, TITLE, "\n".join(msg))
         self._province()
 
     def province(self) -> str:

@@ -88,3 +88,54 @@ def test_environment_areas_of_the_2567_notice(tmp_path, monkeypatch):
     assert any(s == "ห้าม" and "12" in t for s, t in res)
     assert any(s == "ห้าม" and "20 ม." in t for s, t in Z.check("ภูเก็ต", "สีเหลือง", "โรงแรม/ที่พักเพื่อการท่องเที่ยว",
                                                                  shore_m=10))
+
+
+# --- notices from the internet / an imported PDF (owner 29 Dec) ---------------------------------------------------
+_REG = """หน้า ๒๕
+เล่ม ๑๒๘ ตอนที่ ๕๕ ก ราชกิจจานุเบกษา ๗ กรกฎาคม ๒๕๕๔
+กฎกระทรวง
+ให้ใช้บังคับผังเมืองรวมจังหวัดทดลอง
+พ.ศ. ๒๕๕๔
+ข้อ ๑ กฎกระทรวงนี้ให้ใช้บังคบได ั ้มีกําหนดห้าปี
+ข้อ ๒ ให้ยกเลิกกฎกระทรวงให้ใช้บังคับผังเมืองรวมจังหวัดทดลอง พ.ศ. ๒๕๔๘
+ข้อ ๙ การใช้ประโยชน์ที่ดิน
+(๑) ที่ดินในบริเวณหมายเลข ๑.๑ ถึงหมายเลข ๑.๓ ที่กําหนดไว้เป็นสีเหลือง ให้เป็นที่ดินประเภทที่อยู่อาศัยหนาแน่นน้อย
+(๒) ที่ดินในบริเวณหมายเลข ๒.๑ ที่กําหนดไว้เป็นสีเขียว ให้เป็นที่ดินประเภทชนบทและเกษตรกรรม
+ข้อ ๑๐ ที่ดินประเภทที่อยู่อาศัยหนาแน่นน้อย ให้ใช้ประโยชน์ที่ดินเพื่อการอยู่อาศัย เป็นส่วนใหญ่ การใช้ประโยชน์ที่ดินเพื่อกิจการอื่นให้ใช้ได้ไม่เกินร้อยละห้าของที่ดินประเภทนี้ ห้ามใช้ประโยชน์ที่ดินเพื่อกิจการตามที่กําหนดดังต่อไปนี้ (๑) โรงงานทุกจําพวก (๒) คลังน้ํามันเชื้อเพลิง
+ข้อ ๑๑ ที่ดินประเภทชนบทและเกษตรกรรม ให้ใช้ประโยชน์ที่ดินเพื่อเกษตรกรรม เป็นส่วนใหญ่ ห้ามใช้ประโยชน์ที่ดินเพื่อกิจการตามที่กําหนดดังต่อไปนี้ (๑) โรงงานบางจําพวก
+ให้ไว้ ณ วันที่ ๔ พฤษภาคม พ.ศ. ๒๕๕๔
+"""
+
+
+def test_a_regulation_read_from_its_text(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    info = Z.parse_notice(_REG)
+    assert info["kind"] == "ผังเมืองรวม" and info["province"] == "ทดลอง"
+    assert info["gazette"] == "เล่ม 128 ตอน 55 ก" and info["published"] == "2011-07-07"
+    assert info["years"] == 5 and info["expires"] == "2016-07-07" and info["signed"] == "2011-05-04"
+    assert info["cancels_words"]
+    r = Z.import_notice("ทดลอง", text=_REG)
+    assert len(r["zones"]) == 2 and not r["warn"]
+    y = next(z for z in r["zones"] if z["colour"] == "สีเหลือง")
+    assert y["other_pct"] == 5 and len(y["prohibited"]) == 2 and y["article"] == "ข้อ 10"
+    assert [z["colour"] for z in Z.plan_zones("ทดลอง")] == ["สีเหลือง", "สีเขียว"]
+    res = Z.check("ทดลอง", "สีเหลือง", "โรงงาน")
+    assert any(s == "ห้าม" for s, _t in res)
+
+
+def test_the_province_is_remembered_and_searched_weekly(tmp_path, monkeypatch):
+    import json as _j
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    Z.set_province("ขอนแก่น")
+    assert Z.chosen_province() == "ขอนแก่น" and Z.search_due("ขอนแก่น")
+    page = {"result": {"total": 2, "data": [
+        {"_id": "a1", "_source": {"data_doc_mainheading": "ผังเมืองรวมจังหวัดขอนแก่น", "meta_doc_file_path": "https://x/a.pdf",
+                                  "meta_doc_created_datetime": "2025-03-01T00:00:00Z"}},
+        {"_id": "b2", "_source": {"data_doc_mainheading": "คู่มือทั่วไป"}}]}}
+    got = Z.search_online("ขอนแก่น", fetch=lambda url: _j.dumps(page).encode())
+    assert [i["id"] for i in got["items"]] == ["a1"] and [i["id"] for i in got["new"]] == ["a1"]
+    again = Z.search_online("ขอนแก่น", fetch=lambda url: _j.dumps(page).encode())
+    assert again["new"] == [] and not Z.search_due("ขอนแก่น")
+    off = Z.search_online("ขอนแก่น", fetch=lambda url: (_ for _ in ()).throw(OSError("offline")))
+    assert off["error"] and off["items"] == []
+    assert all(u.startswith("https://") for _l, u in Z.search_links("ขอนแก่น"))
