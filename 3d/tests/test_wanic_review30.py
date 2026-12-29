@@ -66,3 +66,23 @@ def test_pipe_goes_round_a_column_with_elbows():
     assert legs[-1][1] == (4.0, 0.0, -0.04) and legs[0][0] == (0.0, 0.0, 0.0)
     zs = [a[2] for a, _b in legs] + [legs[-1][1][2]]
     assert all(z1 <= z0 + 1e-9 for z0, z1 in zip(zs, zs[1:]))          # a drain still falls
+
+
+def test_inner_porch_roof_laps_over_the_outer():
+    """Image 545 (28 Dec): two porch roofs that meet — the inner one sits above, its rain onto the outer one."""
+    from core import wanic_minimal as MN
+    d = HG.house_data("H1", style="mwood")
+    f = d["floors"][0]
+    f["rooms"].append(dict(f["rooms"][0], id="px2", x=4.0, y=0.0, w=1.2, d=1.5))
+    ps = [p for p in MN.pieces(d) if p["kind"] == "porch_roof"]
+    assert len(ps) == 2
+    a, b = ps
+    ba, bb = MN._plan_box(a), MN._plan_box(b)
+    ox0, oy0, ox1, oy1 = max(ba[0], bb[0]), max(ba[1], bb[1]), min(ba[2], bb[2]), min(ba[3], bb[3])
+    assert ox1 > ox0 and oy1 > oy0
+    inner = next(p for p in ps if p.get("lift"))
+    outer = a if inner is b else b
+    for x in (ox0, ox1):
+        for y in (oy0, oy1):
+            assert MN._sheet_z(inner, x, y) - MN.SHEET_T >= MN._sheet_z(outer, x, y) + MN.LAP_CLEAR - 1e-6
+    assert inner["lift"] < 0.15                         # just over it, not a storey up

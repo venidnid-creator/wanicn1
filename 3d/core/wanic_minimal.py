@@ -460,7 +460,74 @@ def pieces(data) -> list:
                     "area": BREEZE_W * H, "room": str(rm.get("name") or "")})
     if str(s.get("facade_kit") or "") in WALL_KITS:     # GW: the porch under the house's own gable, no canopy
         out = [p_ for p_ in out if p_["kind"] != "porch_roof"]
+    lap_porch_roofs(out, house)
     return out
+
+
+#: the inner porch roof over the outer one where they overlap: its sheet this far clear above the other's sheet (m)
+LAP_CLEAR = 0.05
+
+
+def _shift_z(pc, dz):
+    """Every (s, z) of a porch roof's prisms, frame and side boards ``dz`` higher."""
+    up = lambda pts: [(a, z + dz) for a, z in pts]          # noqa: E731
+    pc["prisms"] = [(w_, up(pts)) for w_, pts in pc["prisms"]]
+    pc["frame"] = [(up(pts), a_, b_) for pts, a_, b_ in pc.get("frame") or []]
+    pc["sides"] = [(up(pts), a_, b_) for pts, a_, b_ in pc.get("sides") or []]
+    pc["lift"] = pc.get("lift", 0.0) + dz
+
+
+def _plan_box(pc):
+    """(x0, y0, x1, y1) of a porch roof in plan: ``L`` out along ``u`` from ``p0``, across −0.05 … w − 0.05."""
+    (px, py), (ux, uy) = pc["p0"], pc["u"]
+    nx, ny = -uy, ux
+    pts = [(px + ux * s_ + nx * d_, py + uy * s_ + ny * d_) for s_ in (0.0, pc["L"]) for d_ in (-0.05, pc["w"] - 0.05)]
+    return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+
+
+def _sheet_z(pc, x, y):
+    """The top of a porch roof's sheet over the plan point (x, y)."""
+    (px, py), (ux, uy) = pc["p0"], pc["u"]
+    pts = dict(pc["prisms"])["sheet"]
+    (s0, z0), (s1, z1) = pts[0], pts[1]
+    s_ = min(max((x - px) * ux + (y - py) * uy, s0), s1)
+    return z0 + (z1 - z0) * (s_ - s0) / ((s1 - s0) or 1.0)
+
+
+def lap_porch_roofs(out, house) -> int:
+    """กันสาดซ้อน (owner 28 Dec image 545 «กันสาด ชุดในจะอยู่ด้านบน น้ำฝนจะได้ไหลได้»): where two porch roofs
+    overlap in plan (an L of porches, or two side by side sloping different ways), the inner one — the nearer the
+    middle of the house — is raised until its sheet clears the outer one's sheet over the whole overlap by
+    :data:`LAP_CLEAR`, so it laps OVER the outer and its rain runs onto it, never under it. → how many were raised."""
+    roofs = [p_ for p_ in out if p_.get("kind") == "porch_roof" and not p_.get("skirt") and "L" in p_]
+    if len(roofs) < 2:
+        return 0
+    xs = [v for h in house for v in (_f(h, "x"), _f(h, "x") + _f(h, "w"))] or [0.0]
+    ys = [v for h in house for v in (_f(h, "y"), _f(h, "y") + _f(h, "d"))] or [0.0]
+    mid = ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
+
+    def centre(pc):
+        b = _plan_box(pc)
+        return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+    n = 0
+    for _ in range(3):                                       # a chain of three settles in a few rounds
+        moved = False
+        for i, a in enumerate(roofs):
+            for b in roofs[i + 1:]:
+                ba, bb = _plan_box(a), _plan_box(b)
+                ox0, oy0, ox1, oy1 = max(ba[0], bb[0]), max(ba[1], bb[1]), min(ba[2], bb[2]), min(ba[3], bb[3])
+                if ox1 - ox0 < 0.02 or oy1 - oy0 < 0.02:
+                    continue
+                inner, outer = sorted((a, b), key=lambda pc: math.dist(centre(pc), mid))
+                corners = [(x, y) for x in (ox0, ox1) for y in (oy0, oy1)]
+                need = max(_sheet_z(outer, x, y) - (_sheet_z(inner, x, y) - SHEET_T) for x, y in corners) + LAP_CLEAR
+                if need > 1e-4:
+                    _shift_z(inner, need)
+                    n += 1
+                    moved = True
+        if not moved:
+            break
+    return n
 
 
 def _open_side(rm, house):

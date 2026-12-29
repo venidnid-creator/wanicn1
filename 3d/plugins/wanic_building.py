@@ -6157,6 +6157,29 @@ class BuildingPanel(QWidget):
                            "· 25 ชิ้นที่รับแรงมากที่สุด · จำนวนชิ้นงานคอนกรีต/งานเหล็ก · น้ำหนักเหล็กเสริมแยกขนาด")
         sum_btn.clicked.connect(lambda _=False: _safe(self, self.struct_summary))
         vl.addWidget(sum_btn, 4, 2, 1, 2)
+        # แผนภาพโมเมนต์ / แรงเฉือนบนโมเดล (owner 29 Dec «ทำแผนภาพโมเมนต์ต่อ»): every beam's diagram in the chosen case
+        from core import wanic_moment3d as M3
+        self.diag_case = QComboBox()
+        for key, text in M3.COMBOS:
+            self.diag_case.addItem(text, key)
+        self.diag_case.setToolTip("กรณีน้ำหนัก: กรณีออกแบบ = ตัวเลขเดียวกับรายการคำนวณ (SDM 1.4D+1.7L · WSD D+L) · "
+                                  "D + L น้ำหนักใช้งาน · D น้ำหนักคงที่ · L น้ำหนักจร")
+        self.diag_kind = QComboBox()
+        for key, text in M3.KINDS:
+            self.diag_kind.addItem(text, key)
+        self.diag_btn = QPushButton("📈 แผนภาพบนโมเดล")
+        self.diag_btn.setCheckable(True)
+        self.diag_btn.setToolTip(
+            "วาดแผนภาพโมเมนต์ดัด (หรือแรงเฉือน) ของคานทุกแนวบนโมเดล 3 มิติ ในระนาบดิ่งของคาน "
+            "— โมเมนต์วาดด้านที่รับแรงดึง: แดง บวก (ท้องคาน) ใต้คาน · น้ำเงิน ลบ (บนคาน ที่หัวเสา) เหนือคาน · "
+            "ค่าสูงสุดแต่ละแนวเขียนกำกับ · มาตราส่วนเดียวทั้งอาคาร · เปลี่ยนกรณีแล้ววาดใหม่ทันที · กดอีกครั้งเพื่อลบ")
+        self.diag_btn.toggled.connect(lambda on: _safe(self, lambda: self.moment_view(on)))
+        for w_ in (self.diag_case, self.diag_kind):
+            w_.currentIndexChanged.connect(
+                lambda _i: _safe(self, lambda: self.moment_view(True)) if self.diag_btn.isChecked() else None)
+        vl.addWidget(self.diag_case, 5, 0, 1, 2)
+        vl.addWidget(self.diag_kind, 5, 2)
+        vl.addWidget(self.diag_btn, 5, 3)
         for i, (key, text) in enumerate((("iso", "3D"), ("top", "2D (บน)"),
                                          ("front", "รูปด้านหน้า"),
                                          ("back", "รูปด้านหลัง"),
@@ -9522,6 +9545,35 @@ class BuildingPanel(QWidget):
             msg = "กลับมุมมองปกติ — แสดงทุกชิ้นส่วน"
             n = 0
         self.app.viewport.history.execute(CompoundCommand(cmds))
+        self.app.viewport.update()
+        self.status.setText(msg)
+        return n
+
+    def moment_view(self, on: bool) -> int:
+        """The beams' moment / shear diagrams on the model (on, in the chosen case) — or none. Undoable; returns how
+        many diagram pieces show. The frame view comes on with them so the beams are seen."""
+        from core import wanic_calc as C
+        from core import wanic_moment3d as M3
+        from core.history import CompoundCommand, DeleteGroupCommand, InsertGroupCommand
+        scene = self.app.scene
+        cmds = [DeleteGroupCommand(g) for g in B.generated(scene, (M3.PART,))]
+        n = 0
+        if on:
+            if not B.generated(scene):
+                self.status.setText("ยังไม่มีโครงสร้างที่สร้างไว้ — กด «สร้าง/อัปเดตโมเดล» ก่อน")
+                return 0
+            d = self.data()
+            groups, info = M3.diagram_groups(d, C.analyse(d), self.diag_case.currentData() or "U",
+                                             self.diag_kind.currentData() or "M")
+            cmds += [InsertGroupCommand(g) for g in groups]
+            n = len(groups)
+            msg = M3.status_text(info)
+        else:
+            msg = "ลบแผนภาพบนโมเดลแล้ว"
+        if cmds:
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+        if on and not self.frame_btn.isChecked():
+            self.frame_btn.setChecked(True)
         self.app.viewport.update()
         self.status.setText(msg)
         return n
