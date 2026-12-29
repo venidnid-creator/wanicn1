@@ -351,7 +351,27 @@ def openings(rooms, st, floor=0, prefer=None, top=False, pool=False, public=Fals
                     fr = [e for e in _free(r, rooms) if e[4] == "front"]
                     if fr:
                         add(_door(*fr[0][:4], st["front"]))
+                        done = True
                         break
+        if not done and not any(_bay(r["name"]) for r in rooms):
+            # review 29 Dec (บ้านผู้ประสบภัย แบบที่ 2 «จุดนี้ต้องเป็นประตูทางเข้า»): a house with no living room or hall
+            # still has its front door — on the front wall of its biggest dry room (the entry steps stand there)
+            dry = sorted((r for r in rooms if not _wet(r["name"]) and r["name"] not in _NO_DOOR
+                          and r["name"] not in OPEN_SPACES), key=lambda r: -float(r["w"]) * float(r["d"]))
+            for p in porch:                               # off the porch first (a bedroom-only house's ระเบียง)
+                for r in dry:
+                    s_ = shared(p, r)
+                    if s_ and s_[3] - s_[2] >= 0.9 - 1e-6:
+                        add(_door(*s_, st["front"]))
+                        done = True
+                        break
+                if done:
+                    break
+            for r in ([] if done else dry):
+                fr = [e for e in _free(r, rooms) if e[4] == "front" and e[3] - e[2] >= 1.0]
+                if fr:
+                    add(_door(*max(fr, key=lambda e: e[3] - e[2])[:4], st["front"]))
+                    break
         for nm in dict.fromkeys(r["name"] for r in rooms if _bay(r["name"])):     # a bay's own front door
             pieces = [r for r in rooms if r["name"] == nm]
             if any(_door_out(o, q, rooms) for o in out for q in pieces):

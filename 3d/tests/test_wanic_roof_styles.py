@@ -243,6 +243,10 @@ def test_verge_caps_meet_on_a_plumb_mitre_and_the_gable_shows_no_plate():
     s = B.settings_of(_nordic_L())
     apex = [j for j in B.fish_joints(L, s) if len(j) > 5 and j[5] == "apex"]
     outer = [j for j in apex if j[6] is not None]
+    if B.gable_barge_only(s):
+        # owner 29 Dec: an open gable has no rafter at its edge (the barge board closes the purlins) — no plate
+        assert outer == []
+        return
     assert len(outer) == 3                                  # the apex joint of each of the 3 gables
     for x, y, _z, (ux, uy), half, _k, side in outer:
         # the plate's side of the rafter is the roof's side: a step that way is under the roof

@@ -853,6 +853,96 @@ def _seg_closest(a, b, c, d):
     return s, t, p, q, math.dist(p, q)
 
 
+def under_beams(E, level, gap) -> float:
+    """How far under the floor of ``level`` a pipe in the ceiling void runs so it passes under every beam of that
+    floor (the deepest beam + ``gap``) — never through a beam (owner 29 Dec «ไม่เจาะผ่าน»); at least the old 0.25 m."""
+    lib = E.get("lib") or {}
+    hs = [float((lib.get(b.get("mark")) or {}).get("h") or 0.0) for b in E.get("beams") or []
+          if b.get("level") == level]
+    return max(0.25, (max(hs) if hs else 0.0) + gap)
+
+
+def structure_boxes(E) -> list:
+    """(x0, y0, z0, x1, y1, z1) of every column, stump and footing of the model (E coordinates)."""
+    lib = E.get("lib") or {}
+    out = []
+    for key, dims in (("columns", ("b", "h")), ("stumps", ("b", "h")), ("footings", ("w", "l"))):
+        for e in E.get(key) or []:
+            spec = lib.get(e.get("mark")) or {}
+            a = float(spec.get(dims[0]) or 0.20)
+            b = float(spec.get(dims[1]) or a)
+            if e.get("nodes"):                            # a combined footing: skip (its own long box)
+                continue
+            out.append((float(e["x"]) - a / 2, float(e["y"]) - b / 2, float(e["z0"]),
+                        float(e["x"]) + a / 2, float(e["y"]) + b / 2, float(e["z1"])))
+    return out
+
+
+def _leg_box_hit(a, b, box, r):
+    """True when the leg a→b (a pipe of radius r) passes through ``box`` (not merely touching an end)."""
+    lo, hi = 0.0, 1.0
+    for i in range(3):
+        d = b[i] - a[i]
+        mn, mx = box[i] - r, box[i + 3] + r
+        if abs(d) < 1e-9:
+            if not (mn < a[i] < mx):
+                return False
+            continue
+        t0, t1 = (mn - a[i]) / d, (mx - a[i]) / d
+        if t0 > t1:
+            t0, t1 = t1, t0
+        lo, hi = max(lo, t0), min(hi, t1)
+        if lo >= hi:
+            return False
+    return hi - lo > 1e-6
+
+
+def round_structure(legs, D, boxes, clear=0.03, tries=40) -> list:
+    """``legs`` with every straight run in plan along x or y that would pass through a column / stump / footing
+    turned round it: two 90° elbows out to the side of the box, along it, two back (the height carried on as it
+    was, so a drain keeps its fall). A vertical leg or a run that starts/ends inside a box is left (its fitting
+    stands there)."""
+    r = D / 2000.0
+    legs = [tuple(map(tuple, l_)) for l_ in legs]
+    for _ in range(tries):
+        done = True
+        for i, (a, b) in enumerate(legs):
+            ax = 0 if abs(b[1] - a[1]) < 1e-6 and abs(b[0] - a[0]) > 1e-6 else \
+                1 if abs(b[0] - a[0]) < 1e-6 and abs(b[1] - a[1]) > 1e-6 else None
+            if ax is None:
+                continue
+            for bx in boxes:
+                if not _leg_box_hit(a, b, bx, r):
+                    continue
+                inside = [all(bx[k] - r <= p[k] <= bx[k + 3] + r for k in range(3)) for p in (a, b)]
+                if any(inside):
+                    continue
+                cx = 1 - ax
+                sg = 1.0 if b[ax] > a[ax] else -1.0
+                u_in = (bx[ax] if sg > 0 else bx[ax + 3]) - sg * (r + clear)
+                u_out = (bx[ax + 3] if sg > 0 else bx[ax]) + sg * (r + clear)
+                lo_side = a[cx] - (bx[cx] - r - clear)
+                hi_side = (bx[cx + 3] + r + clear) - a[cx]
+                v = bx[cx] - r - clear if lo_side <= hi_side else bx[cx + 3] + r + clear
+                L = b[ax] - a[ax]
+
+                def at(u, vv=None):
+                    t = (u - a[ax]) / L
+                    p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+                    if vv is not None:
+                        p[cx] = vv
+                    return tuple(p)
+                pts = [a, at(u_in), at(u_in, v), at(u_out, v), at(u_out), b]
+                legs[i:i + 1] = [(p, q) for p, q in zip(pts, pts[1:]) if math.dist(p, q) > 1e-4]
+                done = False
+                break
+            if not done:
+                break
+        if done:
+            break
+    return legs
+
+
 def avoid_clashes(legs, D, others, clear=0.02, tries=80):
     """Re-route the water-supply ``legs`` (Ø ``D`` mm) round every other
     pipe [(legs, Ø mm)…] they would touch: a C-shaped jog (two elbows out,
@@ -1317,7 +1407,7 @@ def drain_routes(E, fx_pts, tank, box, half_c, d_off, vents=None):
                 st = wall_spot(E, foot_[0], foot_[1], range(top_k)) or foot_   # against a wall all the way down
                 zc_low = None
                 for e, x, y, _s in upper:
-                    zc = e["floor"] * H - 0.30
+                    zc = e["floor"] * H - under_beams(E, e["floor"], 0.20)
                     legs.append(((x, y, e["floor"] * H), (x, y, zc)))
                     if st is foot_:
                         fa, fc = ac(nrm, x, y)
@@ -1798,19 +1888,34 @@ def install_members(data, E, rooms):
     gb_h = float(s.get("gb_h", 0.4) or 0.4)
     z_sup = -(gb_h + 0.06)              # under the ground beams, never in them
     G = B.Grid(E)
+    # the beam lines as built (a beam off the grid too — 29 Dec, a shower riser stood up through one)
+    bl_x = sorted({round(float(b["p0"][0]), 3) for b in E["beams"]
+                   if abs(float(b["p0"][0]) - float(b["p1"][0])) < 1e-6} | set(G.xs))
+    bl_y = sorted({round(float(b["p0"][1]), 3) for b in E["beams"]
+                   if abs(float(b["p0"][1]) - float(b["p1"][1])) < 1e-6} | set(G.ys))
     beam_clear = float(E["lib"]["C1"]["b"]) / 2 + 0.06
 
     def off_beams(px, py, nx, ny):
         """Slide a riser into the room until it clears every beam line."""
         for _ in range(4):
-            near = [g for g in G.xs if abs(px - g) < beam_clear] if abs(nx) > 0.5 else \
-                [g for g in G.ys if abs(py - g) < beam_clear]
+            near = [g for g in bl_x if abs(px - g) < beam_clear] if abs(nx) > 0.5 else \
+                [g for g in bl_y if abs(py - g) < beam_clear]
             if not near:
                 break
             if abs(nx) > 0.5:
                 px = near[0] + math.copysign(beam_clear, nx)
             else:
                 py = near[0] + math.copysign(beam_clear, ny)
+        # …and of the beam lines the other way (29 Dec: a riser stood up through a ground beam along its wall)
+        for _ in range(2):
+            if abs(nx) > 0.5:
+                near = [g for g in bl_y if abs(py - g) < beam_clear]
+                if near:
+                    py = near[0] + math.copysign(beam_clear, (py - near[0]) or 1.0)
+            else:
+                near = [g for g in bl_x if abs(px - g) < beam_clear]
+                if near:
+                    px = near[0] + math.copysign(beam_clear, (px - near[0]) or 1.0)
         return px, py
     risers = []                       # (x, y, z top, label)
     ceil_legs = []                    # an upper fitting's supply: from its wall riser in the ceiling void below
@@ -1829,7 +1934,7 @@ def install_members(data, E, rooms):
             bx_, by_ = off_beams(back[0], back[1], n[0], n[1])
             up_ = wall_spot(E, bx_, by_, range(e["floor"])) if e["floor"] > 0 else None
             if up_ is not None:                       # up a wall of the storeys below, then in the ceiling void
-                zc_ = e["floor"] * H - 0.25
+                zc_ = e["floor"] * H - under_beams(E, e["floor"], 0.06)
                 risers.append((up_[0], up_[1], zc_, fx.get("type")))
                 ceil_legs += square_path(up_, (bx_, by_), zc_) + [((bx_, by_, zc_), (bx_, by_, z + 0.55))]
             else:
@@ -1844,7 +1949,7 @@ def install_members(data, E, rooms):
             px, py = off_beams(x, y + ny * 0.05, 0.0, ny)
             up_ = wall_spot(E, px, py, range(k)) if k > 0 else None
             if up_ is not None:
-                zc_ = k * H - 0.25
+                zc_ = k * H - under_beams(E, k, 0.06)
                 risers.append((up_[0], up_[1], zc_, "room"))
                 ceil_legs += square_path(up_, (px, py), zc_) + [((px, py, zc_), (px, py, k * H + 0.55))]
             else:
@@ -1911,11 +2016,16 @@ def install_members(data, E, rooms):
             out.append((g, kind))
     vents = []
     soil, grey = drain_routes(E, fx_pts, tank, (X0, Y0, X1, Y1), half_c, d_off, vents)
+    # ไม่เจาะเสา (owner 29 Dec «ท่อน้ำดี น้ำเสีย จะไม่เจาะผ่านเสา ให้ใช้ข้องอ 90 องศา หรือโค้งแทน»): a run that would
+    # pass through a column, a stump or a footing goes round it with 90° elbows, still falling
+    posts = structure_boxes(E)
+    soil, grey, vents = (round_structure(soil, 100.0, posts), round_structure(grey, 55.0, posts),
+                         round_structure(vents, 40.0, posts))
     # the supply jogs (C) round every drain it would touch; drains keep their fall
     others = [(soil, 100.0), (grey, 55.0), (vents, 40.0)]
     if tank is not None:
         others.append((treated_route(tank, (X0, Y0, X1, Y1), gl, ring_holes(E, s)), 100.0))
-    sup_legs, jogs = avoid_clashes(supply["legs"], 20.0, others)
+    sup_legs, jogs = avoid_clashes(round_structure(supply["legs"], 20.0, posts), 20.0, others)
     g = _pipes_group(B, sup_legs, 20.0, COL["supply"],
                      "ท่อประปา PVC Ø ½\" (เมนจากมาตร ใต้ถุน และท่อขึ้นทุกจุดใช้น้ำ)", "pipe_supply",
                      [("ชนิด", "ท่อ PVC ชั้น 13.5 Ø ½\" (เมน Ø ¾\") พร้อมข้อต่อทุกจุดเลี้ยว"),

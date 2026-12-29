@@ -4992,6 +4992,16 @@ def _dim(label, key="H", default=150.0):
     return default / 1000.0
 
 
+#: the longest gable overhang (m) carried by the purlins alone past the wall-line rafter, the barge board closing
+#: their ends (owner 29 Dec); a longer one keeps its end rafter
+GABLE_BARE_OV = 0.60
+
+
+def gable_barge_only(s) -> bool:
+    """True when an open gable end has its barge board and no rafter at the overhang's edge."""
+    return bool(s.get("fascia", True)) and float(s.get("overhang") or 0.0) <= GABLE_BARE_OV + 1e-9
+
+
 def _rafter_stations(rect, s, cols):
     """(axis, positions): where one rectangle's common rafters stand, in
     world coordinates along ``axis`` ("x" or "y") — the column lines, the
@@ -5108,9 +5118,16 @@ def _roof_rect(rect, z0, s, others=(), cols=(), lift=0.0, purlin_step=0.0,
     foot_x = [x0 + dd0] if (h0 and dd0 < half - 1e-9) else []
     foot_x += [x1 - dd1] if (h1 and dd1 < half - 1e-9) else []
     bw_r = _profile_width(s["rafter"])
+    # ปั้นลมแทนจันทันริมจั่ว (owner 29 Dec «จันทันที่วงไว้ไม่ถูกต้อง ต้องเป็นเชิงชาย และขยับให้เข้ากับแป»): on an
+    # open gable end the last rafter out at the overhang's edge goes — the purlins run on past the wall-line
+    # rafter (a cantilever ≤ GABLE_BARE_OV) and the barge board (ปั้นลม) closes their ends, meeting the eave
+    # fascia at both corners
+    bare = [e for e, hp in ((x0, h0), (x1, h1)) if not hp and gable_barge_only(s)]
     for x in xs:
         if any(abs(x - fx) < bw_r for fx in foot_x):
             continue                       # the small gable's foot beam is on this line
+        if any(abs(x - e) < 1e-4 for e in bare):
+            continue
         reach = min(half, (x - x0) if h0 and x - x0 < dd0 - 1e-6 else big,
                     (x1 - x) if h1 and x1 - x < dd1 - 1e-6 else big)
         if reach <= 0.05:

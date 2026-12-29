@@ -88,3 +88,8 @@
 ## Roof spacing and zoning (29 Dec)
 - Rafter/purlin spacing: AD.roof_spacing tries rafters 0.60–1.20 m (≤ cover rule, ≤ MINI_RAFTER_SP on minimal sets) × purlins 0.80–1.50 m on sheets (battens fixed on tiles); each with roof_fixes/roof_economy; keeps the lightest pair where every roof member passes.
 - Zoning data: resources/standards/zoning_<province>.json {documents, plan_zones{doc id: [...]}, env_zones{doc id: [...]}}; user additions in %LOCALAPPDATA%/WANICNSURVEY/zoning_user.json. Never decide a document's extension: past its term → «หมดอายุ — ตรวจ».
+
+## Pipes and the structure (29 Dec)
+- No pipe passes through a column, stump, footing or beam: horizontal runs go round with 90° elbows (`wanic_mep.round_structure`), ceiling-void runs sit under the deepest beam of that floor (`under_beams`), risers keep clear of every beam line.
+- An open gable with fascia and overhang ≤ 0.60 m has no rafter at the overhang edge; the barge board closes the purlin ends and meets the eave fascia at both corners.
+- Fittings are clamped inside their room (`wanic_catalog.inside`).

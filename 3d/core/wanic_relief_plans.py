@@ -43,7 +43,7 @@ AREAS = {
 
 #: the lean spec of a relief house (settings of wanic_building, options of the BOQ)
 SETTINGS = {"floor_h": 2.80, "floor_lift": 0.80, "ceiling_type": "none", "tile": "R7", "ext_wall": "6.6",
-            "int_wall": "6.6", "fascia": False, "gutters": False, "soffit": False, "skirting": False,
+            "int_wall": "6.6", "fascia": True, "gutters": False, "soffit": False, "skirting": False,
             "cornice": False, "overhang": 0.5, "walk_w": 0.0, "building_kind": "house"}
 OPTIONS = {"furniture": False, "wall_recipe": "6.6"}
 
