@@ -371,18 +371,62 @@ def _rows_pdf(path) -> list:
     doc = pymupdf.open(str(path))
     rows = []
     for page in doc:
-        for line in page.get_text().splitlines()[:12]:        # title lines carry the project name
-            if line.strip():
-                rows.append([line.strip()])
+        words = page.get_text("words")             # Thai marks stay in order here, unlike extract()
+        if page.rotation:                          # e-GP prints landscape as a turned page: the words come in the
+            m = page.rotation_matrix               # unturned space, the tables in the turned one — bring them together
+            words = [tuple(pymupdf.Rect(w[:4]) * m) + tuple(w[4:]) for w in words]
         try:
             tabs = page.find_tables()
         except Exception:                                     # an odd page: skip its tables
+            tabs = None
+        if page.rotation:                          # the title block as printed: «label   value» per line
+            top = min((t.bbox[1] for t in tabs.tables), default=page.rect.height) if tabs else page.rect.height
+            seen = {tuple(r) for r in rows}           # every page repeats the title block: keep it once,
+            rows += [r for r in _head_lines([w for w in words if (w[1] + w[3]) / 2 < top - 1])  # or it falls
+                     if tuple(r) not in seen]                                                # between the lines
+        else:
+            for line in page.get_text().splitlines()[:12]:    # title lines carry the project name
+                if line.strip():
+                    rows.append([line.strip()])
+        if tabs is None:
             continue
-        words = page.get_text("words")             # Thai marks stay in order here, unlike extract()
         for t in tabs.tables:
             rows += _table_lines(t, words)
     doc.close()
     return [(Path(path).stem, rows)]
+
+
+def _head_lines(words) -> list:
+    """The lines above a table, each cut into cells at wide gaps; a line that only carries on the value of the
+    line above (a long project name wrapped under itself) is joined to it."""
+    words = sorted(words, key=lambda w: ((w[1] + w[3]) / 2, w[0]))
+    lines, cur, cy = [], [], None
+    for w in words:
+        y = (w[1] + w[3]) / 2
+        if cy is not None and abs(y - cy) > max(2.5, (w[3] - w[1]) * 0.45):
+            lines.append(cur)
+            cur = []
+        cur.append(w)
+        cy = y
+    if cur:
+        lines.append(cur)
+    out, starts = [], []
+    for ln in lines:
+        ln.sort(key=lambda w: w[0])
+        cells, xs, last = [], [], None
+        for w in ln:
+            if last is None or w[0] - last > 18:
+                cells.append(w[4])
+                xs.append(w[0])
+            else:
+                cells[-1] += " " + w[4]
+            last = w[2]
+        if out and len(cells) == 1 and len(out[-1]) >= 2 and abs(xs[0] - starts[-1][-1]) < 6:
+            out[-1][-1] += " " + cells[0]
+        else:
+            out.append(cells)
+            starts.append(xs)
+    return out
 
 
 def _words_in(words, box) -> str:
@@ -439,6 +483,7 @@ def _join_wrapped(rows) -> list:
     for r in rows:
         filled = [c for c in range(n) if r[c]]
         cont = (filled == [name_col] and out and not CODE_RE.match(r[name_col])
+                and not re.fullmatch(r"\s*(?:\d+\.)+\d+\.?\s*", r[name_col])   # e-GP: a code alone on its line
                 and not any(num(x) is not None for x in r) and out[-1][name_col]
                 and _find_header([out[-1]]) < 0)
         if cont:
@@ -473,8 +518,8 @@ def _norm(s) -> str:
 def _find_header(rows) -> int:
     for i, row in enumerate(rows):
         cells = [_norm(c) for c in row]
-        has_item = any(c in ("รายการ", "รายการ/รายละเอียด") or c.startswith("รายการ") and len(c) <= 12
-                       for c in cells)
+        has_item = any(c in ("รายการ", "รายการ/รายละเอียด", "รายการงานก่อสร้าง")    # e-GP: «รายการงานก่อสร้าง»
+                       or c.startswith("รายการ") and len(c) <= 12 for c in cells)
         has_unit = any(c == "หน่วย" for c in cells)
         has_qty = any(c.startswith("จำนวน") and "เงิน" not in c or c.startswith("ปริมาณ") for c in cells)
         if has_item and has_unit and has_qty:
@@ -637,11 +682,24 @@ def _find_info(rows) -> dict:
     return out
 
 
+def egp_title(t: str) -> str:
+    """e-GP «ประกวดราคาจ้างก่อสร้างโครงการก่อสร้างถนน … ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)»
+    → «โครงการก่อสร้างถนน …»: the project's own name without the way it is bought."""
+    t = (t or "").strip()
+    m = re.match(r"^(?:ประกวดราคา|สอบราคา|ซื้อ)?จ้าง(?:ก่อสร้าง)?(?=โครงการ)", t)
+    if m:
+        t = t[m.end():]
+    t = re.sub(r"\s*(?:ด้วย|โดย)วิธี(?:ประกวดราคาอิเล็กทรอนิกส์|คัดเลือก|เฉพาะเจาะจง|e-?bidding).*$", "", t)
+    return re.sub(r"\s*\(e-?bidding\)\s*$", "", t).strip()
+
+
 def _one_of(s: str) -> str:
     """«ชื่อในระบบ e-GP / ชื่อโครงการ» or «อบต.ไม้ขาว / อบต.ไม้ขาว»: the one name (the shorter when one
     holds the other)."""
     s = re.sub(r"\s{2,}", " ", s).strip(" :")
     parts = [x.strip() for x in s.split(" / ")]
+    if len(parts) == 1 and s.count("/") == 1 and s.split("/")[0].strip() == s.split("/")[1].strip():
+        return s.split("/")[0].strip()                 # e-GP «หน่วยงาน/หน่วยงาน» written twice
     if len(parts) == 2 and parts[0] and parts[1]:
         a, b = parts
         if a == b or b in a:
@@ -704,6 +762,8 @@ def read_bill(path) -> Project:
             best, best_rows = items, rows
     if not best:
         raise ValueError("ไม่พบตารางรายการ — ต้องมีหัวตาราง «รายการ», «หน่วย» และ «จำนวน/ปริมาณ»")
+    while best and best[-1].header:                    # headings after the last line: signatures, notes (e-GP page 5)
+        best.pop()
     p = Project(items=best, source=str(path))
     all_rows = [r for _n, rows in read_rows(path) for r in rows] if not best_rows else best_rows
     # Factor F as the BOQ gives it: the F column of its lines (the one most lines carry), else a
@@ -713,6 +773,7 @@ def read_bill(path) -> Project:
     p.factor = line_f.most_common(1)[0][0] if line_f else _find_factor(all_rows)
     for k, v in _find_info(all_rows).items():
         setattr(p, k, v)
+    p.title = egp_title(p.title)
     _mark_groups(p.items)
     kind = guess_work_type(all_rows)
     if kind:
