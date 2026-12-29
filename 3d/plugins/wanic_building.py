@@ -9167,7 +9167,7 @@ class BuildingPanel(QWidget):
             return
         if "structure" in parts and self._ask_carport(d):
             d = self.data()
-        designed = []
+        designed, redesigned, still_bad = [], [], []
         if "structure" in parts and B.needs_first_design(d):
             # owner, 9 Dec (ข้อ 1): the structure is built the first time already designed to pass — the
             # starting sizes are only a seed; the user's own sizes (a library) are never changed here
@@ -9179,8 +9179,27 @@ class BuildingPanel(QWidget):
             except Exception:                        # noqa: BLE001 - the plain sizes then, never a crash
                 designed = []
             d2["auto_designed"] = True
+            B.recalc_all(d2)                         # stamped: the next build with no change skips the check
             self._write(d2)
             d = self.data()
+        elif "structure" in parts and B.auto_pass_due(d):
+            # owner, 29 Dec «ต้องการให้โปรแกรมคำนวณให้ผ่านตั้งแต่ครั้งแรกเลย จะได้ไม่ต้องเสียเวลาไปแก้ไขอีก»: a
+            # model changed since it last passed (rooms, spans, storeys, roof, loads) is checked on every build and
+            # what fails is designed to pass at once (more bars first, then a larger section) — undoable
+            from core import wanic_autodesign as AU
+            import copy as _copy
+            d2 = _copy.deepcopy(d)
+            try:
+                bad, _r = B.recalc_all(d2)
+                if bad:
+                    out = AU.design(d2)
+                    redesigned = list(out.get("lines") or [])
+                    still_bad, _r = B.recalc_all(d2)
+                d2["auto_designed"] = True
+                self._write(d2)
+                d = self.data()
+            except Exception:                        # noqa: BLE001 - built as it is, the calc panel shows the rest
+                redesigned, still_bad = [], []
         groups, count = B.build(d, parts)
         old = B.generated(self.app.scene, parts, copies=False)   # the user's copies stay
         old += B.generated(self.app.scene, ("rebar",))             # the bars of the old sizes go
@@ -9241,6 +9260,12 @@ class BuildingPanel(QWidget):
                     " · ".join(f"แนว {ax.upper()} {a:.2f} → {b:.2f} ม." for ax, a, b in merged[:6]))
         if designed:
             msg += (f"\nออกแบบให้ผ่านอัตโนมัติครั้งแรก ({len(designed)} รายการ) — ดูผลที่ «ออกแบบโครงสร้าง คสล.» ขั้น 9")
+        if redesigned:
+            msg += (f"\nโมเดลเปลี่ยน — คำนวณใหม่และปรับให้ผ่านอัตโนมัติแล้ว ({len(redesigned)} รายการ: "
+                    + " · ".join(str(t) for t in redesigned[:4]) + (" …" if len(redesigned) > 4 else "")
+                    + ") ย้อนกลับได้ด้วยปุ่ม «ย้อน»")
+        if still_bad:
+            msg += (f"\nยังไม่ผ่าน {len(still_bad)} รายการหลังปรับอัตโนมัติ — ดูแผง «คำนวณโครงสร้าง» (ปุ่ม «แก้ให้ผ่าน»)")
         if skipped:
             msg += (f"\nหมายเหตุ: ข้ามชั้นที่ยังไม่มีห้อง {skipped} ชั้น — ชั้นที่มีห้อง"
                     "เรียงต่อกันจากพื้นดินขึ้นไป")

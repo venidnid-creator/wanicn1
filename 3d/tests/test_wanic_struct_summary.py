@@ -117,3 +117,41 @@ def test_picked_piece_shows_its_calc_and_buttons_do_not_overlap():
         scene.selection.clear()
         scene.selection.add(wall)
         assert "ไม่มีรายการคำนวณ" in panel.piece_result()
+
+
+def test_changed_model_is_designed_to_pass_on_the_next_build(monkeypatch):
+    """Owner 29 Dec «ต้องการให้โปรแกรมคำนวณให้ผ่านตั้งแต่ครั้งแรกเลย»: rooms made much bigger after the first build →
+    «สร้าง/อัปเดต» checks again and designs what fails; a build with no change does not run the design."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_autodesign as AU
+    from core import wanic_building as B
+    from core import wanic_fail_view as FV
+    from core import wanic_calc as C
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    from tests.test_wanic_building_detail import _data
+    scene = Scene()
+    app = _App(scene)
+    app.set_document_data(_data())
+    panel = BuildingPanel(app)
+    panel.build(("structure", "roof"))
+    d = panel.data()
+    assert d.get("auto_designed") and B.calc_current(d)
+    calls = []
+    real = AU.design
+    monkeypatch.setattr(AU, "design", lambda data, *a, **k: calls.append(1) or real(data, *a, **k))
+    panel.build(("structure", "roof"))                 # nothing changed: no check, no design
+    assert not calls
+    d = panel.data()
+    for f in d["floors"]:
+        for rm in f.get("rooms") or []:
+            rm["w"] = float(rm["w"]) * 1.6
+            rm["d"] = float(rm["d"]) * 1.6
+    panel._write(d)
+    assert FV.failing(C.analyse(panel.data()))          # the bigger plan fails on the old sizes
+    panel.build(("structure", "roof"))
+    assert calls
+    assert not FV.failing(C.analyse(panel.data()))
+    assert "ปรับให้ผ่านอัตโนมัติ" in panel.status.text()

@@ -892,6 +892,20 @@ def needs_first_design(data) -> bool:
     return not d.get("auto_designed") and not d.get("library") and any(f.get("rooms") for f in d.get("floors") or [])
 
 
+def auto_pass_due(data) -> bool:
+    """A model built before whose structure changed since it last passed (``calc_stamp``): «สร้าง/อัปเดต» checks it
+    again and designs what fails (owner 29 Dec «คำนวณให้ผ่านตั้งแต่ครั้งแรก»). Off with settings «auto_pass» False."""
+    d = data or {}
+    if not d.get("auto_designed") or not any(f.get("rooms") for f in d.get("floors") or []):
+        return False
+    if (d.get("settings") or {}).get("auto_pass") is False:
+        return False
+    try:
+        return d.get("calc_stamp") != struct_stamp(d)
+    except Exception:                                   # noqa: BLE001 - no stamp to compare: check
+        return True
+
+
 def library_of(data) -> dict:
     """mark → member spec: the defaults, sized from the older settings,
     then the user's own library entries on top."""
@@ -9755,7 +9769,8 @@ def view_categories(groups, H, lift=0.0, n=0) -> list:
 
 #: what does not move the structure: prices, the schedule, the stamp itself
 NOT_STRUCTURAL = {"prices", "price_src", "price_item", "labour", "labour_src", "obec", "schedule",
-                  "province", "calc_stamp", "calc_at", "boq", "boq_info", "copies"}
+                  "province", "calc_stamp", "calc_at", "boq", "boq_info", "copies",
+                  "model_measure", "auto_designed"}
 
 
 def struct_stamp(data) -> str:
