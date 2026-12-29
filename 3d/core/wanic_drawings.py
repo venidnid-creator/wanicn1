@@ -2259,6 +2259,82 @@ def _ext_walls(E, k, n):
             abs(outward(w, rooms)[1] - n[1]) < 1e-6]
 
 
+def _room_at(rooms, x, y):
+    return next((r for r in rooms if r["x"] < x < r["x"] + r["w"] and r["y"] < y < r["y"] + r["d"]), None)
+
+
+def _seen(rooms, x, y, n) -> bool:
+    """Nothing but open rooms (porch, car port …) between the point and the viewer outside on the side ``n``."""
+    far = max([abs(v) for r in rooms for v in (r["x"], r["y"], r["x"] + r["w"], r["y"] + r["d"])] or [0.0]) * 2 + 1
+    t = 0.1
+    while t < far:
+        r = _room_at(rooms, x + n[0] * t, y + n[1] * t)
+        if r is not None and not B._open_out(r):
+            return False
+        t += 0.25
+    return True
+
+
+def _face_walls(E, k, n):
+    """The walls an elevation shows: the outside walls facing ``n`` and those behind a porch or a car port (their
+    outer edges have no wall: the front of a house with a porch lost its living room and door, the side with the
+    car port was empty — review 29 Dec)."""
+    rooms = E["floors"][k]["rooms"]
+    out = _ext_walls(E, k, n)
+    for w in E["walls"]:
+        if w["floor"] != k or w["exterior"]:
+            continue
+        (x0, y0), (x1, y1) = w["p0"], w["p1"]
+        if abs((x1 - x0) * n[0] + (y1 - y0) * n[1]) > 1e-6:
+            continue                                 # not parallel to the face
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        near, back = (_room_at(rooms, mx + s_ * n[0] * 0.1, my + s_ * n[1] * 0.1) for s_ in (1, -1))
+        if back is None or B._open_out(back) or near is None or not B._open_out(near):
+            continue
+        if _seen(rooms, mx, my, n):
+            out.append(w)
+    return out
+
+
+def _open_frame(E, side, u_of) -> list:
+    """(u0, u1, z0, z1) of the columns and ring beams on the edges of the open rooms, as seen from ``side``."""
+    H, lib, out = E["H"], E["lib"], []
+    nx, ny = side
+    for k in range(E["n"]):
+        rooms = E["floors"][k]["rooms"]
+        opens = [r for r in rooms if B._open_out(r)]
+        if not opens:
+            continue
+        zs = {(sl["room"]["x"], sl["room"]["y"]): sl["z"] - float(sl.get("drop") or 0) for sl in E["slabs"] if sl.get("floor") == k}
+
+        def on(x, y):
+            return [r for r in opens if B._on_edge(r, x, y)]
+        for c in E["columns"]:
+            if c.get("floor") != k or not on(c["x"], c["y"]):
+                continue
+            half = float((lib.get(c["mark"]) or {}).get("b", 0.2) or 0.2) / 2
+            if not any(_seen(rooms, c["x"] + t * -ny, c["y"] + t * nx, side) for t in (-half, half)):
+                continue
+            u = u_of(c["x"], c["y"])
+            all_on = [r for r in rooms if B._on_edge(r, c["x"], c["y"])]
+            out.append((u - half, u + half, max([zs.get((r["x"], r["y"]), k * H) for r in all_on] or [k * H]), (k + 1) * H))
+        for b in E["beams"]:
+            (x0, y0), (x1, y1) = b["p0"], b["p1"]
+            mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+            if b.get("level") != k + 1 or abs((x1 - x0) * nx + (y1 - y0) * ny) > 1e-6 or not on(mx, my):
+                continue
+            if _seen(rooms, mx, my, side):
+                h = float((lib.get(b.get("mark")) or {}).get("h", 0.4) or 0.4)
+                ua, ub = sorted((u_of(x0, y0), u_of(x1, y1)))
+                out.append((ua, ub, (k + 1) * H - h, (k + 1) * H))
+    one = {}                                         # one behind another: the front one's longer foot is drawn
+    for t in out:
+        key = tuple(round(v, 2) for v in ((t[0], t[1], t[3]) if t[1] - t[0] < 0.8 else t))
+        if key not in one or t[2] < one[key][2]:
+            one[key] = t
+    return list(one.values())
+
+
 def elevation(sh, E, L, side, box):
     """Elevation looking at the face whose outward normal is ``side``:
     (0,-1) front/south, (1,0) right, (0,1) back, (-1,0) left."""
@@ -2296,7 +2372,7 @@ def elevation(sh, E, L, side, box):
         # under it down to the ground (ใต้ถุน)
         gb_h = float(E["settings"].get("gb_h", 0.4) or 0.4)
         half = float(E["lib"]["C1"]["b"]) / 2
-        fu = sorted({u_of(*w[p_]) for f_ in (0,) for w in _ext_walls(E, f_, side)
+        fu = sorted({u_of(*w[p_]) for f_ in (0,) for w in _face_walls(E, f_, side)
                      for p_ in ("p0", "p1")})
         if fu:
             sh.rect(*P(fu[0] - half, -gb_h), *P(fu[-1] + half, 0.0), "wall", 0.35)
@@ -2307,7 +2383,7 @@ def elevation(sh, E, L, side, box):
     # walls of every floor facing this side (outline + openings)
     for f in range(n):
         # the face as one outline (no joints where wall pieces meet)
-        spans = sorted(tuple(sorted((u_of(*w["p0"]), u_of(*w["p1"])))) for w in _ext_walls(E, f, side))
+        spans = sorted(tuple(sorted((u_of(*w["p0"]), u_of(*w["p1"])))) for w in _face_walls(E, f, side))
         merged = []
         for a, b in spans:
             if merged and a <= merged[-1][1] + 0.02:
@@ -2316,7 +2392,7 @@ def elevation(sh, E, L, side, box):
                 merged.append((a, b))
         for a, b in merged:
             sh.rect(*P(a, f * H), *P(b, (f + 1) * H), "wall", 0.35)
-        for w in _ext_walls(E, f, side):
+        for w in _face_walls(E, f, side):
             z0, z1 = f * H, (f + 1) * H
             for op in w["openings"]:
                 el = next((o for o in E["openings"] if o["op"] is op), None)
@@ -2325,10 +2401,13 @@ def elevation(sh, E, L, side, box):
                 uc = u_of(float(op["x"]), float(op["y"]))
                 from core import wanic_std_sheets as STD
                 STD.elev_opening(sh, P, uc, z0 + el["sill"], el, op_code(el, opening_codes(E)))
+    # the columns and the ring beams of the porch and the car port, standing in front of those walls
+    for u0, u1, z0, z1 in _open_frame(E, side, u_of):
+        sh.rect(*P(u0, z0), *P(u1, z1), "wall", 0.35)
     # floor bands (the beams) and the axes as dash-dot lines, as the standard
     bh = float((E["lib"].get("B1") or {}).get("h", 0.4) or 0.4)
     for f in range(n):
-        for w in _ext_walls(E, f, side):
+        for w in _face_walls(E, f, side):
             a, b = sorted((u_of(*w["p0"]), u_of(*w["p1"])))
             sh.line(P(a, (f + 1) * H - bh), P(b, (f + 1) * H - bh), "wall", 0.13)
     # roof: the skin seen from this side
@@ -2349,17 +2428,17 @@ def elevation(sh, E, L, side, box):
     marks.append((n * H, "ระดับหลังคานหลังคา"))
     if L and L.get("skin"):
         marks.append((max(p[2] for poly in L["skin"] for p in poly), _top_label(E)))
-    face_u = [u for f in range(n) for w in _ext_walls(E, f, side) for u in (u_of(*w["p0"]), u_of(*w["p1"]))]
+    face_u = [u for f in range(n) for w in _face_walls(E, f, side) for u in (u_of(*w["p0"]), u_of(*w["p1"]))]
     STD.level_ruler(sh, P, min(face_u) if face_u else umin + 0.5, ox - lm + 16, marks)
     _elev_mini4(sh, E, L, side, u_of, P)
     # notes
     if L and L.get("skin"):
         tile = CAT.roof_tile(E["settings"])[1]["name"]
         STD.roof_notes(sh, P, L, u_of, roof_label(tile, 38), float(E["settings"].get("pitch") or 0),
-                       [u for f in range(n) for w in _ext_walls(E, f, side)
+                       [u for f in range(n) for w in _face_walls(E, f, side)
                         for u in (u_of(*w["p0"]), u_of(*w["p1"]))], n * H)
     # the wall note outside the building, its leader to the wall face
-    wall_u = [u for f in range(n) for w in _ext_walls(E, f, side)
+    wall_u = [u for f in range(n) for w in _face_walls(E, f, side)
               for u in (u_of(*w["p0"]), u_of(*w["p1"]))]
     if wall_u:
         wl = min(wall_u)
@@ -2373,7 +2452,7 @@ def elevation(sh, E, L, side, box):
     # chain on the left of each opening
     done_dims = set()
     for f in range(n):
-        for w in _ext_walls(E, f, side):
+        for w in _face_walls(E, f, side):
             for op in w["openings"]:
                 el = next((o for o in E["openings"] if o["op"] is op), None)
                 if el is None:
@@ -2412,7 +2491,7 @@ def elevation(sh, E, L, side, box):
     codes = opening_codes(E)
     for f in range(n):
         gaps = []
-        for w in _ext_walls(E, f, side):
+        for w in _face_walls(E, f, side):
             a, b = sorted((u_of(*w["p0"]), u_of(*w["p1"])))
             cuts = []
             for op in w["openings"]:
@@ -3971,6 +4050,9 @@ def s_roof_frame(sh, E, L):
     if marks:
         sh.text((lx, last - 8.0), f"ความลาดหลังคา {float(s['pitch']):.0f}°  ชายคายื่น {float(s['overhang']):.2f} ม.",
                 2.2)
+    if not L.get("ridge"):
+        caption(sh, ((x0 + x1) / 2, y0 + 6), "แปลนโครงหลังคา", f"1:{sc}")
+        return                                       # no ridge to join at (a one-slope roof, 29 Dec)
     # ขยาย 1 (1:20): the rafters meeting the ridge, joined by a fish plate welded all round
     k20 = 1000.0 / 20
     dx0, dy0 = x0 + 70, y0 + 16
@@ -4975,6 +5057,8 @@ def detail_eave_truss(sh, E, L):
     sh.line((cxr - 3.8, y0 + 15), (cxr + 3.8, y0 + 15), "text", 0.2)
     sh.text((cxr, y0 + 15.7), "R1", 2.2, "center", "text", True)
     # --- truss, 1:50 --------------------------------------------------------
+    if s.get("roof") in ("shed", "mini1", "mini3", "flat") or not (L and L.get("ridge")):
+        return                                       # one slope, no ridge: rafters on the beams, no truss (29 Dec)
     W = 0.0
     if L and L.get("tie"):
         a, b = L["tie"][0]
@@ -5422,7 +5506,7 @@ def a_safety(sh, E):
     x0, y0, x1, y1 = drawing_area()
     k = 1000.0 / 100                       # 1:100 for the frame
     ox, oy = x0 + 20, y1 - 118
-    bays, tiers = 4, 5
+    bays, tiers = 4, (5 if int(E.get("n") or 1) >= 2 else 4)      # one storey: room for the note above it
     sh.text((ox, y1 - 6), "ตามกฎกระทรวง ฉบับที่ 4 (พ.ศ. 2526) ออกตามความในพระราชบัญญัติ"
                           "ควบคุมอาคาร พ.ศ. 2522", 2.2, "left", "text", True)
     if int(E.get("n") or 1) < 2:                        # review 23 Dec: a one-storey house needs neither

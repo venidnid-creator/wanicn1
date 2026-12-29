@@ -1215,7 +1215,7 @@ class RCPanel(QWidget):
             if not keys:
                 return
             d2 = bp.data()
-            n = FV.apply_chosen(d2, trial, keys)
+            n = FV.apply_chosen(d2, trial, keys, rows)
             bp._write(d2)
             self._rebuild_after_fix(f"ปรับตามคำแนะนำแล้ว {n} เบอร์")
         dlg.finished.connect(done)

@@ -1082,7 +1082,10 @@ def a_openings(sh, E, codes, cards):
                 sh.line((xt - 0.7, yq - 0.7), (xt + 0.7, yq + 0.7), "dim", 0.25)
             sh.text((xt - 0.9, (pa + pb) / 2), mm(sill + h), 2.0, "center", "dim", angle=90)
         # the plan symbol at the top of the card
-        D.opening_sample(sh, (mid, cy1 - 11), el["op"], w, 75, word=False)
+        # (a wide leaf at a smaller scale: its swing stays inside the card, never over the row above — 29 Dec)
+        reach = w / (2 if int(spec.get("leaves") or 1) >= 2 else 1) * 1000.0
+        ssc = next((q for q in (75, 100, 125, 150) if reach / q <= 9.5), 200)
+        D.opening_sample(sh, (mid, cy1 - 11), el["op"], w, ssc, word=False)
         # the number, then the rows
         ty = ground - 9
         sh.line((cx0, ground - 4), (cx0 + cw, ground - 4), "text", 0.18)
@@ -1314,7 +1317,7 @@ def a_bath_plan(sh, E, group, codes, first_no, sheets=None):
     sh.text((capx, y0 + 22), "หมายเหตุ", 2.4)
     for i, (kf, r_) in enumerate(group):
         s_ = next(x_ for x_ in E["slabs"] if x_["room"] is r_)
-        lv = f"±{s_['z']:.2f}" if abs(s_["z"]) < 1e-6 else f"+{s_['z']:.2f}"
+        lv = f"{s_['z'] - 0.05:+.2f}".replace("-", "−")   # the tiles' top, as the plan gives it (−0.05)
         sh.text((capx + 16, y0 + 22 - i * 4.2),
                 f"- ระดับพื้นห้องน้ำ WC.{first_no + i} (ชั้น {kf + 1}) = {lv} ม. (ต่ำกว่าห้องข้างเคียง 0.05 ม.)", 2.3)
     sh.scale = f"1:{sc}"
@@ -2708,7 +2711,9 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
         u += 0.08
     q = P(-w / 2 - 0.45, 0.0)
     sh.poly([(q[0] + 1.0, q[1]), (q[0] - 0.4, q[1] + 2.0), (q[0] + 2.4, q[1] + 2.0)], "dim", 0.2)
-    sh.text((q[0] + 3.0, q[1] + 0.8), _gl_text(gl), 2.0, "left", "dim")
+    line1, _sp, line2 = _gl_text(gl).partition(" (")          # two lines: one ran over the stump (29 Dec)
+    sh.text((q[0] + 3.0, q[1] + 0.8), "(" + line2, 2.0, "left", "dim")
+    sh.text((q[0] + 3.0, q[1] + 3.8), line1, 2.0, "left", "dim")
     # the stump (to a break line) and its bars
     top = 0.35
     c = 0.035
@@ -2789,7 +2794,7 @@ def footing_detail(sh, E, mark, n_sec, ox, ytop, sc=25, side=False):
               ((w / 2 - cov - 0.02, zr - 0.02), f"เหล็กรัดรอบ {ring} มม."),
               ((w / 2 - cov, zb + cvb + hook * 0.6), "งอขึ้นปลายเหล็กตะแกรง"),
               ((sus[-1] + b / 2 - 0.035 + leg * 0.7, zb + cvb), f"เหล็กยืนตอม่องอฉาก {leg:.2f} ม. "
-               f"({'12d' if leg > 0.30 + 1e-6 else 'ไม่น้อยกว่า 0.30' if leg >= 0.30 - 1e-6 else '≥ 12d · ฐานแคบ ยาวเต็มฐาน'})"),
+               f"({'12d' if leg > 0.30 + 1e-6 else 'ไม่น้อยกว่า 0.30' if leg >= 0.30 - 1e-6 else '≥ 12d เต็มฐาน'})"),
               ((w / 2 - cov - 0.05, zb + cvb + 0.02), f"เหล็กตะแกรง {D._bars(sp.get('bars'))[1]} มม.@{R.spacing(D._bars(sp.get('bars'))[3] or 0.15)} 2 ทาง"),
               ((w / 2, zb - lean / 2), f"คอนกรีตหยาบ 1:3:5 หนา {lean:.2f} ม."),
               ((w / 2, zb - lean - sand / 2), f"ทรายหยาบอัดแน่น หนา {sand:.2f} ม.")]
