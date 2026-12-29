@@ -656,3 +656,32 @@ def test_egp_pdf_pieces():
     assert P.egp_title("ประกวดราคาจ้างก่อสร้างโครงการก่อสร้างถนน คสล. หมู่ที่ 15 ด้วยวิธีประกวดราคาอิเล็กทรอนิกส์ (e-bidding)") \
         == "โครงการก่อสร้างถนน คสล. หมู่ที่ 15"
     assert P.egp_title("โครงการก่อสร้างถนนลาดยาง") == "โครงการก่อสร้างถนนลาดยาง"
+
+
+def test_summary_sheet_with_unit_mid_and_total_mid_columns():
+    """«แบบสรุปผลการกำหนดราคากลาง» (ปริมาณ | ราคา/หน่วย | ราคาทุน | Factor F | ราคากลางต่อหน่วย | รวมราคากลาง): the money is
+    «รวม ราคากลาง», lines priced with no quantity («-») are not in the job, the sheet's unrounded figures add up as
+    they are (629,086.51), and headings left with no line under them go."""
+    rows = [["โครงการงานก่อสร้าง", "", "เสริมผิวแอสฟัลท์ติกคอนกรีต"],
+            ["หน่วยงานเจ้าของโครงการงานก่อสร้าง", "", "องค์การบริหารส่วนตำบลกวางโจน"],
+            ["ที่", "รายการ", "หน่วย", "ปริมาณ", "ราคา / หน่วย", "ราคาทุน", "Factor F", "ราคากลาง", "รวม"],
+            ["", "", "", "งาน", "Unit Cost", "", "หรือ VAT", "ต่อหน่วย", "ราคากลาง"],
+            ["", "1.งานดิน (EARTHWORK)"],
+            [1.1, "งานถางป่าและขุดตอ (CLEARING AND GRUBBING)", "ตร.ม.", None, None, 0, None, 0, 0],
+            ["", "(1) งานถางป่าและขุดตอขนาดกลาง", "ตร.ม.", 0, 3.99, 0, 1.3624, 5.435976, 0],
+            ["", "2. งานผิวทาง (SURFACE COURSES)"],
+            [2.1, "ผิวทางแอสฟัลต์ติกคอนกรีต (ASPHALT CONCRETE)"],
+            ["", "(1) Tack Coat", "ตร.ม.", 1292, 19.353516, 25004.742672, 1.3624, 26.367230, 34066.4614163328],
+            ["", "(3) Asphaltic Concrete (หนา 4 cm.)", "ตร.ม.", 1292, 321.362, 415199.9137444765, 1.3624, 437.8238,
+             565668.3624854748],
+            ["", "(1) เส้นจราจรชนิด THERMOPLASTIC", "ตร.ม.", 74.29, 290, 21544.1, 1.3624, 395.096, 29351.681839999997],
+            ["", "TOTAL", "", "", "", "", "", "", 629086.5057418076]]
+    items = P.parse_rows(rows)
+    names = [it.name for it in items]
+    assert "(1) งานถางป่าและขุดตอขนาดกลาง" not in names
+    leaves = [it for it in items if not it.header]
+    assert len(leaves) == 3 and leaves[0].mid == 34066.4614163328
+    p = P.Project(items=P.drop_empty_heads(items), factor=1.3624)
+    p.rounding = P.guess_rounding(p.items)
+    assert p.rounding == "" and P.r2(P.bill_mid(p)) == 629086.51
+    assert not any(it.header and "EARTHWORK" in it.name for it in p.items)

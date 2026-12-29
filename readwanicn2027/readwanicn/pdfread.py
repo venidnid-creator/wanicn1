@@ -20,7 +20,7 @@ from pathlib import Path
 
 OCR_DPI = 300
 _MODE = {"ocr": False}
-LAST = {"ocr_pages": 0, "scan_pages": 0}            # pages of the last PDF that were read by OCR (procure tells the user)
+LAST = {"ocr_pages": 0, "scan_pages": 0, "skew": 0.0}            # pages of the last PDF that were read by OCR (procure tells the user)
 THAI = "\u0e00-\u0e7f"
 
 
@@ -96,13 +96,58 @@ def needs_ocr(page, words) -> bool:
     return False
 
 
+def even_light(img):
+    """A photo lit unevenly (shadow of the hand, the fold of the page): each pixel against the paper around it,
+    so the paper is white everywhere and the ink stays dark."""
+    from PIL import Image, ImageChops, ImageFilter, ImageOps
+    w, h = img.size
+    small = img.resize((max(1, w // 16), max(1, h // 16)), Image.BILINEAR).filter(ImageFilter.MaxFilter(5))
+    bg = small.filter(ImageFilter.GaussianBlur(2)).resize((w, h), Image.BILINEAR)
+    ink = ImageChops.subtract(bg, img)                       # how much darker than the paper here
+    return ImageOps.invert(ink.point(lambda v: min(255, v * 2)))
+
+
+def skew_angle(img) -> float:
+    """The tilt of the text lines (degrees, + counter-clockwise): the angle that makes the rows of ink sharpest."""
+    from PIL import Image
+    w, h = img.size
+    k = max(1, w // 700)
+    sm = img.resize((w // k, h // k)).point(lambda v: 255 if v < 128 else 0)   # ink white on black
+
+    def score(a):
+        r = sm.rotate(a, resample=Image.NEAREST, expand=False, fillcolor=0)
+        ww, hh = r.size
+        rows = list(r.resize((1, hh), Image.BOX).tobytes())          # the ink of each row
+        m = sum(rows) / len(rows)
+        return sum((v - m) ** 2 for v in rows)
+
+    best = max((a / 2 for a in range(-16, 17)), key=score)
+    return max((best + a / 10 for a in range(-4, 5)), key=score)
+
+
 def page_image(page, dpi: int = OCR_DPI):
-    """The page as a grey picture (PIL), grey shading lifted to white so OCR sees the letters."""
+    """The page as a grey picture (PIL) ready for OCR: light made even, turned straight, grey shading lifted."""
     import pymupdf
     from PIL import Image
+    photo = False
+    for info in page.get_image_info():                       # a photo: twice its own pixels, never fewer than dpi
+        bw = info["bbox"][2] - info["bbox"][0]
+        if bw > 0.4 * page.rect.width and info.get("width"):
+            native = info["width"] / (bw / 72.0)
+            photo = native < 180                             # a phone picture of the page, not a scanner's
+            dpi = int(min(600, max(dpi, 2 * native)))
     zoom = dpi / 72.0
     pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False)
     img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+    if photo:
+        img = even_light(img)
+    a = skew_angle(img)
+    if abs(a) >= 0.3:                                        # a photo or a page fed in crooked
+        img = img.rotate(a, resample=Image.BICUBIC, expand=False, fillcolor=255)
+    LAST["skew"] = a
+    LAST["photo"] = photo
+    if photo:
+        return img, zoom                                     # grey kept: OCR reads a photo's figures better so
     return img.point(lambda v: 255 if v > 165 else (0 if v < 110 else v)), zoom
 
 
@@ -150,7 +195,7 @@ def ocr_words(page) -> tuple:
         x, y, w, h = (float(r[k]) / zoom for k in ("left", "top", "width", "height"))
         if t in ("|", "i", "I", "l", "!", "'", "‘", "’", "_", "—", "[", "]", "{", "}") or re.fullmatch(r"[|_\-=~.]+", t):
             continue                                       # the stub of a ruling line, not a letter
-        words.append((x, y, x + w, y + h, t))
+        words.append((x, y, x + w, y + h, t, (r["block_num"], r["par_num"], r["line_num"])))
     return words, img, zoom
 
 
@@ -481,3 +526,149 @@ def stitch_pages(pages, rules_of=None) -> list | None:
         rules = list(rules_of(li, lp)) + [x + dx for x in rules_of(ri, pages[ri][0])]
         out.append((list(lw) + [(w[0] + dx, w[1], w[2] + dx, w[3], w[4]) for w in rw], sorted(set(rules))))
     return out
+
+
+# -- a photo: columns by the order of the figures, checked by their sums ------------------------------
+
+EGP_HEAD = ["ลำดับที่", "รายการ", "หน่วย", "จำนวน", "ราคาต่อหน่วย", "ราคาทุน", "FN", "ราคาต่อหน่วยXFN", "ราคากลาง"]
+PR4_HEAD = ["ลำดับที่", "รายการ", "หน่วย", "จำนวน", "ค่าวัสดุราคาต่อหน่วย", "ค่าวัสดุจำนวนเงิน", "ค่าแรงงานราคาต่อหน่วย",
+            "ค่าแรงงานจำนวนเงิน", "รวมค่าวัสดุและค่าแรงงาน"]
+CODE_ONLY = re.compile(r"^\(?\d+(?:\.\d+)*\.?\)?$")
+
+
+OCR_DIGITS = str.maketrans({"O": "0", "o": "0", "D": "0", "l": "1", "I": "1", "|": "1", "£": "8", "B": "8",
+                            "$": "5", "S": "5", "§": "5", "Z": "2", "z": "2"})
+
+
+def _val(t: str):
+    t = re.sub(r"[|!)\]\[(:;‘’'\"]+$|^[|!(\[\]:;‘’'\"]+", "", t.strip())
+    raw = t.replace(" ", "")
+    if raw and sum(c.isdigit() or c in ",." for c in raw) >= 0.6 * len(raw):
+        t = raw.translate(OCR_DIGITS)                     # «607 £78.64» → «607878.64»
+    if t.count(".") >= 2 and not re.fullmatch(r"\d{1,3}(?:\.\d{3})+\.\d{2,3}", t):
+        return None                                       # «1.2.2.2.1» is a code, not a figure
+    t = fix_number(t)
+    if re.fullmatch(r"[-–—]+", t):
+        return 0.0
+    if re.fullmatch(r"\d[\d,]*(?:\.\d+)?", t):
+        try:
+            return float(t.replace(",", ""))
+        except ValueError:
+            return None
+    return None
+
+
+def _tokens(ln) -> list:
+    """The words of an OCR line as tokens: letters closer than half a letter's height belong together."""
+    ln = sorted(ln, key=lambda w: w[0])
+    out, cur = [], []
+    for w in ln:
+        hgt = max(4.0, w[3] - w[1])
+        if cur and w[0] - cur[-1][2] > 0.45 * hgt:
+            out.append(cur)
+            cur = []
+        cur.append(w)
+    if cur:
+        out.append(cur)
+    return [join_words(c) for c in out]
+
+
+def _near(a, b, tol=0.004):
+    return abs(a - b) <= max(0.6, tol * max(abs(a), abs(b)))
+
+
+def _fix_egp(v):
+    """[จำนวน, ราคาต่อหน่วย, ราคาทุน, FN, ราคาต่อหน่วย×FN, ราคากลาง] made to agree when one figure was misread."""
+    q, p, c, f, pf, m = v
+    if not q and not c:
+        return v
+    ok_qp, ok_cf, ok_pf = _near(q * p, c), _near(c * f, m), _near(p * f, pf, 0.006)
+    if ok_qp and ok_cf:
+        return v
+    if ok_cf and ok_pf and p:            # จำนวน misread
+        q = round(c / p, 3)
+    elif ok_cf and q:                    # ราคาต่อหน่วย misread
+        p = round(c / q, 2)
+    elif ok_qp and f:                    # ราคากลาง misread
+        m = round(c * f, 2)
+    elif ok_pf and _near(q * p * f, m):  # ราคาทุน misread
+        c = round(q * p, 2)
+    return [q, p, c, f, pf, m]
+
+
+def rows_by_order(words) -> list:
+    """Rows of a photographed table (lines slanted, columns not straight): each OCR line's figures are its last
+    tokens, in the order of the columns; the sums say which layout it is (e-GP/ราคากลาง: จำนวน × ราคา = ราคาทุน,
+    ราคาทุน × F = ราคากลาง · ปร.4: วัสดุ + แรงงาน = รวม) and put right a figure that does not fit."""
+    _MODE["ocr"] = True
+    groups = {}
+    for w in words:
+        groups.setdefault(w[5] if len(w) > 5 else round((w[1] + w[3]) / 6), []).append(w)
+    lines = sorted(groups.values(), key=lambda ln: min(w[1] for w in ln))
+    parsed = []
+    for ln in lines:
+        toks = [t for t in _tokens(ln) if t and not _junk(t)]
+        nums = []
+        while toks:
+            x = _val(toks[-1])
+            if x is not None:
+                nums.insert(0, x)
+                toks.pop()
+            elif nums and len(toks[-1]) <= 3 and not re.search(r"\d", toks[-1]) and len(toks) > 1 \
+                    and _val(toks[-2]) is not None:
+                toks.pop()                                   # a speck between two figures
+            else:
+                break
+        if len(nums) == 1 and toks and CODE_ONLY.match(fix_number(toks[-1]) or "") is None and len(toks) <= 1:
+            toks.append(str(nums.pop()))
+        parsed.append((toks, nums))
+    for k, (t, v) in enumerate(parsed):                  # a code read as a figure in front: keep the last six
+        if len(v) > 6:
+            parsed[k] = (t + [str(x) for x in v[:-6]], v[-6:])
+    if sum(1 for _t, v in parsed if len(v) >= 5) < 1:
+        return []
+    egp = pr4 = 0
+    for _t, v in parsed:
+        if len(v) == 6:
+            q, a, b, c, d, e = v
+            egp += _near(q * a, b) + _near(b * c, e)
+            pr4 += _near(q * a, b) + _near(q * c, d) + _near(b + d, e)
+    head = EGP_HEAD if egp >= pr4 else PR4_HEAD
+    if head is EGP_HEAD:                                  # Factor F is one figure for the whole table
+        fs = [v[3] for _t, v in parsed if len(v) == 6 and 1.0 < v[3] < 3.0]
+        fmode = max(set(fs), key=fs.count) if fs else 0.0
+        for _t, v in parsed:
+            if len(v) == 6 and fmode and not 1.0 < v[3] < 3.0 or (len(v) == 6 and fmode and abs(v[3] - fmode) > 0.05):
+                v[3] = fmode
+    rows, started = [], False
+    for toks, v in parsed:
+        text = " ".join(toks)
+        if not started:
+            if _is_header(text) or len(v) >= 5:
+                started = True
+                rows.append(list(head))
+                if _is_header(text):
+                    continue
+            else:
+                rows.append([text])
+                continue
+        if _is_header(text) or re.match(r"^\s*(หน้า|page)\s*\d", text, re.I):
+            continue
+        no = ""
+        if len(toks) >= 2 and re.fullmatch(r"\d{1,3}", toks[0]) and (CODE_ONLY.match(toks[1]) or
+                                                                      re.search(f"[{THAI}]", toks[1])):
+            no = toks.pop(0)
+        unit = ""
+        if v and toks and _is_unit(re.sub(r"\s", "", toks[-1])):
+            unit = toks.pop()
+        name = " ".join(toks)
+        if v:
+            v = ([0.0] * (6 - len(v)) + v)[-6:]
+            if head is EGP_HEAD:
+                v = _fix_egp(v)
+            cells = ["" if x == 0 else (f"{x:,.3f}" if k == 0 else (f"{x:.4f}" if (head is EGP_HEAD and k == 3)
+                                                                       else f"{x:,.2f}")) for k, x in enumerate(v)]
+            rows.append([no, name, unit] + cells)
+        elif name:
+            rows.append([no, name, ""] + [""] * 6)
+    return rows

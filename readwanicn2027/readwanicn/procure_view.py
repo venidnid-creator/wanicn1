@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
 from . import procure as P
 from . import procure_report as R
 
-IMPORT_FILTER = ("ใบแจ้งปริมาณงาน (*.xls *.xlsx *.xlsm *.csv *.docx *.pdf);;"
+IMPORT_FILTER = ("ใบแจ้งปริมาณงาน (*.xls *.xlsx *.xlsm *.csv *.docx *.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;"
+                 "ภาพถ่าย/ภาพสแกน — เลือกได้หลายภาพตามลำดับหน้า (*.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;"
                  "ตารางคำนวณ (*.xls *.xlsx *.xlsm *.csv);;เอกสาร (*.docx);;PDF (*.pdf);;ทุกไฟล์ (*)")
 PROJECT_FILTER = "งานปรับลดราคา (*.rwprice.json);;ทุกไฟล์ (*)"
 
@@ -525,9 +526,11 @@ class ProcureDialog(QDialog):
     # -- data in
     def import_bill(self):
         start = self.settings.value("procure/dir", str(Path.home() / "Documents"))
-        path, _ = QFileDialog.getOpenFileName(self, "รับข้อมูลใบแจ้งปริมาณงาน", start, IMPORT_FILTER)
-        if not path:
+        paths, _ = QFileDialog.getOpenFileNames(self, "รับข้อมูลใบแจ้งปริมาณงาน (ภาพถ่ายเลือกได้หลายภาพ)", start,
+                                                IMPORT_FILTER)
+        if not paths:
             return
+        path = paths[0] if len(paths) == 1 else P.images_to_pdf(paths)    # several photos: one file, page by page
         self.settings.setValue("procure/dir", str(Path(path).parent))
         from PySide6.QtWidgets import QApplication
         QApplication.setOverrideCursor(Qt.WaitCursor)       # a scan read by OCR takes a few seconds a page
