@@ -551,6 +551,11 @@ def _group_name(it: P.Item) -> str:
     return name
 
 
+def _norm_unit(u: str) -> str:
+    u = (u or "").strip().lower()
+    return {"กก": "กก.", "kg": "กก.", "กิโลกรัม": "กก.", "ton": "ตัน", "t": "ตัน"}.get(u, u)
+
+
 def _total_name(it: P.Item) -> str:
     """«รวม งานก่อสร้างอาคาร» (level 1) · «รวมค่างานโครงสร้างวิศวกรรม» (level 2), as the ว651 building example."""
     name = _group_name(it)
@@ -951,28 +956,31 @@ def report_78(p: P.Project) -> list:
     b.p(project_name(p), align="center", size=12)
     b.p("รายการพัสดุหรือครุภัณฑ์ที่ใช้ในโครงการ\nแผนการใช้เหล็กที่ผลิตภายในประเทศ", bold=True, size=12)
     b.p(f"ปริมาณเหล็กทั้งโครงการ {w.steel_t:,.4f} ตัน", bold=True, size=12)
+    # ตามแบบภาคผนวก 2 ของ ว78: หน่วย «ตัน» ปริมาณเป็นตัน (ไม่ใช่เมตร/กก. ตามใบแจ้งปริมาณงาน)
     head = [[C("ลำดับ", align="center"), C("รายการ", align="center"), C("หน่วย", align="center"),
-             C("ปริมาณ", align="center"), C("น้ำหนัก\n(ตัน)", align="center"),
-             C("เหล็ก\nในประเทศ (ตัน)", align="center"), C("เหล็ก\nต่างประเทศ (ตัน)", align="center")]]
+             C("ปริมาณ", align="center"), C("เหล็ก\nในประเทศ", align="center"), C("เหล็ก\nต่างประเทศ", align="center")]]
     body = []
     for k, (it, t, d) in enumerate(w.steel, 1):
-        body.append([C(k, align="center"), C(it.label), C(it.unit, align="center"), QTY(it.qty),
+        body.append([C(k, align="center"), C(it.label), C("ตัน", align="center"),
                      Q(t, 4) if t is not None else C("ไม่ทราบน้ำหนัก", align="center", bg="#f8cbad"),
                      Q(t * d / 100, 4) if t is not None else C(""),
                      Q(t * (100 - d) / 100, 4) if t is not None else C("")])
-    body.append([C("รวม", bold=True, align="center"), C(""), C(""), C(""), Q(w.steel_t, 4, bold=True),
+    body.append([C("รวม", bold=True, align="center"), C(""), C(""), Q(w.steel_t, 4, bold=True),
                  Q(w.steel_dom_t, 4, bold=True), Q(w.steel_t - w.steel_dom_t, 4, bold=True)])
-    body.append([C("ร้อยละ", bold=True, align="center"), C(""), C(""), C(""), Q(100.0, 2, bold=True),
+    body.append([C("อัตรา\n(ร้อยละ)", bold=True, align="center"), C(""), C(""), Q(100.0 if w.steel_t else 0.0, 2, bold=True),
                  Q(w.steel_pct, 2, bold=True, bg="#e2efda" if w.steel_ok else "#f8cbad"),
                  Q(max(0.0, 100 - w.steel_pct) if w.steel_t else 0.0, 2, bold=True)])
-    b.blocks.append(Table(head, body, [6, 46, 7, 9, 10, 11, 11], 10))
+    b.blocks.append(Table(head, body, [8, 50, 9, 11, 11, 11], 10))
     basis = []
-    for it, _t, _d in w.steel:                    # รอยต่อผิวคอนกรีต: น้ำหนักเหล็กคิดจากแบบมาตรฐาน (บอกที่มา)
+    for k, (it, t, _d) in enumerate(w.steel, 1):   # ที่มาของตัน: ปริมาณในใบแจ้งปริมาณงาน × กก./หน่วย
         kind = P.joint_kind(it)
-        if kind and not it.kg_per_unit:
-            basis.append(f"ลำดับ {it.no or it.code}: {P.joint_kg_per_m(kind)[1]}")
+        kg = P.kg_per_unit(it)
+        if t is None or kg is None or _norm_unit(it.unit) in ("กก.", "ตัน"):
+            continue
+        how = P.joint_kg_per_m(kind)[1] if kind and not it.kg_per_unit else f"{kg:,.3f} กก./{it.unit}"
+        basis.append(f"ลำดับ {k}: {it.qty:,.2f} {it.unit} × {kg:,.3f} กก./{it.unit} = {t:,.4f} ตัน ({how})")
     if basis:
-        b.p("น้ำหนักเหล็กในรอยต่อผิวคอนกรีตคิดจากแบบมาตรฐาน (ต่อความยาวรอยต่อ 1 เมตร) — ถ้าแบบของโครงการต่างไป "
+        b.p("ที่มาของน้ำหนักเหล็ก (ปริมาณตามใบแจ้งปริมาณงาน แปลงเป็นตัน) — ถ้าแบบของโครงการต่างไป "
             "แก้ «กก./หน่วย» ในโปรแกรม:\n" + "\n".join(basis), size=11)
     if w.missing_weight:
         codes = ", ".join(it.code or it.no for it in w.missing_weight[:12]) + (" …" if len(w.missing_weight) > 12 else "")
