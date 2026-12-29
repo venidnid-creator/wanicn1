@@ -127,13 +127,13 @@ _ALL = [
        roof="nordic", style="nordic", use="retail"),
     _d("BIZ-CAFE-4", "biz_cafe", "คาเฟ่ 2 ชั้น ที่นั่งชั้นบน (โมเดิร์น)",
        "ชั้นล่างบาร์ ที่นั่ง 16 ที่ ห้องน้ำ · ชั้นบนที่นั่ง 20 ที่ ระเบียง · สูงชั้นละ 3.20 ม.",
-       # the U stair (two 1.00 m flights, 3.25 m long for 3.20 m a storey) needs a 2.10 × 3.40 m room (owner 27 Dec
-       # «เสาวางกลางบันไดไม่ถูกต้อง»: in a 1.50 × 3.00 m room the flights ran through the kitchen's column and
-       # under the floor beams)
-       [grid(CAFE, 0, 0, 2, 1, 3.5, 3.6) + [(BAR, 0, 3.6, 3.5, 2.9), (STAIR, 3.5, 3.6, 2.1, 3.4),
-                                           (KITCHEN, 5.6, 3.6, 1.4, 1.7), (BATH, 5.6, 5.3, 1.4, 1.7)],
-        [(PORCH, 0, 0, 7.0, 1.5)] + grid(CAFE, 0, 1.5, 2, 1, 3.5, 2.1)
-        + [(CAFE, 0, 3.6, 3.5, 3.4), (STAIR, 3.5, 3.6, 2.1, 3.4), (BATH, 5.6, 3.6, 1.4, 3.4)]],
+       # the U stair of a commercial building (กฎกระทรวง 55 ข้อ 24, owner 29 Dec: two 1.20 m flights, risers ≤ 0.18 m,
+       # goings 0.25 m — 3.70 m long for 3.20 m a storey) needs a 2.50 × 3.70 m room (owner 27 Dec «เสาวางกลาง
+       # บันไดไม่ถูกต้อง»: in a smaller room the flights ran through the kitchen's column and under the floor beams)
+       [grid(CAFE, 0, 0, 2, 1, 3.7, 3.6) + [(BAR, 0, 3.6, 3.7, 3.7), (STAIR, 3.7, 3.6, 2.5, 3.7),
+                                           (KITCHEN, 6.2, 3.6, 1.2, 1.85), (BATH, 6.2, 5.45, 1.2, 1.85)],
+        [(PORCH, 0, 0, 7.4, 1.5)] + grid(CAFE, 0, 1.5, 2, 1, 3.7, 2.1)
+        + [(CAFE, 0, 3.6, 3.7, 3.7), (STAIR, 3.7, 3.6, 2.5, 3.7), (BATH, 6.2, 3.6, 1.2, 3.7)]],
        roof="mini4", style="modern", h=3.2, use="retail"),
     _d("BIZ-CAFE-5", "biz_cafe", "คาเฟ่ในสวน หลังคาปั้นหยา ชานรอบร้าน",
        "ที่นั่ง 30 ที่ บาร์ ห้องเตรียม ห้องน้ำชาย-หญิง ชานนั่งภายนอก 2 ด้าน · สูง 3.00 ม.",

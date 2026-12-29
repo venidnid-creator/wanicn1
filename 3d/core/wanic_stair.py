@@ -65,7 +65,10 @@ def law_rule(data, b_=None) -> dict:
     ≥ 2,000 ตร.ม.), at least two stairs of 1.50 ม. or one of 3.00 ม."""
     b_ = b_ or C.basis(data or {})
     use = str((b_ or {}).get("use") or "house")
-    if use == "house":
+    units = (data or {}).get("units") or ((data or {}).get("settings") or {}).get("row_units")
+    if use == "house" or (units and use == "condo"):
+        # a บ้านแถว: every unit its own stair — an อาคารอยู่อาศัย (ข้อ 23), not an อาคารอยู่อาศัยรวม with a shared
+        # stair, whatever the rooms' names made the loads' use
         return dict(LAW_HOUSE, note="")
     rule = dict(LAW_OTHER)
     floors = (data or {}).get("floors") or []
@@ -328,7 +331,10 @@ BAR_STEPS = ["DB12@0.20", "DB12@0.15", "DB12@0.125", "DB12@0.10", "DB16@0.15", "
 TEMP_STEPS = ["RB9@0.20", "RB9@0.15", "RB9@0.125", "DB10@0.15", "DB10@0.125", "DB12@0.15"]
 BEAM_STEPS = ["0.15x0.35 2-DB12/2-DB12 RB6@0.15", "0.20x0.40 2-DB12/3-DB12 RB6@0.15",
               "0.20x0.40 2-DB16/3-DB16 RB6@0.15", "0.20x0.50 2-DB16/3-DB16 RB9@0.15",
-              "0.25x0.50 3-DB16/4-DB16 RB9@0.15", "0.25x0.60 3-DB20/4-DB20 RB9@0.15"]
+              "0.25x0.50 3-DB16/4-DB16 RB9@0.15", "0.25x0.60 3-DB20/4-DB20 RB9@0.15",
+              # the wide stairs of ข้อ 24 (1.50 m flights, 500 kg/m² — DPT-383): the landing beam spans two of them
+              "0.30x0.60 4-DB20/5-DB20 RB9@0.10", "0.30x0.70 4-DB25/5-DB25 RB9@0.10",
+              "0.40x0.80 5-DB25/6-DB25 RB12@0.10"]
 
 
 def _passes(dz) -> bool:

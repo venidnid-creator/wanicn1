@@ -30,8 +30,9 @@ def test_cafe_stair_clear_of_columns_and_beams():
 
 def test_inside_column_in_a_flight_is_taken_out():
     d = G.house_data("BIZ-CAFE-4")
-    d["floors"][0]["stairs"][0]["x"] = 4.9          # a stair moved by hand onto the kitchen's column line
+    d["floors"][0]["stairs"][0]["x"] = 5.4          # a stair moved by hand onto the kitchen's column line
     E, bad = _in_flights(d)
     assert bad == []
-    assert (5.6, 5.3) not in {(c["x"], c["y"]) for c in E["columns"]}     # the kitchen / bathroom corner
-    assert (5.6, 5.3) in {(c["x"], c["y"]) for c in B.elements(G.house_data("BIZ-CAFE-4"))["columns"]}
+    # the kitchen / bathroom corner (the café's stair room 2.50 m wide since 29 Dec: 1.20 m flights, ข้อ 24)
+    assert (6.2, 5.45) not in {(c["x"], c["y"]) for c in E["columns"]}
+    assert (6.2, 5.45) in {(c["x"], c["y"]) for c in B.elements(G.house_data("BIZ-CAFE-4"))["columns"]}
