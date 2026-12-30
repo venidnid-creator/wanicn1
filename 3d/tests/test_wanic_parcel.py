@@ -172,12 +172,25 @@ def test_l7018_sheets_match_the_index():
     assert P.map_sheet(16.1, 103.1)["name250"].startswith("NE48-")
     rows = [("1", 0, 0, 13.9, 100.6), ("2", 0, 0, 13.9, 100.76)]
     sh = P.map_sheets(rows)
-    assert [a for a, _b, _v in sh] == ["5136 IV", "5136 I"]
+    assert [a.split(" ")[0] + " " + a.split(" ")[1] for a, _b, _v in sh] == ["5136 IV", "5136 I"]
+    assert sh[0][0] == "5136 IV อ.บางเขน"
     txt = "\n".join(P.sheets_text(rows))
     assert "L7018" in txt and "⌊(λ − 75°) × 2⌋" in txt
 
 
 def test_location_map_sheet_label():
     from core import wanic_drawings as D
-    assert D.map_sheet_label("7.89, 98.39") == "ระวางแผนที่ L7018 4624 I · ระวาง 1:250,000 NB47-02"
+    assert D.map_sheet_label("7.89, 98.39") == "ระวางแผนที่ L7018 4624 I จ.ภูเก็ต · ระวาง 1:250,000 NB47-02"
     assert D.map_sheet_label("") == "" and D.map_sheet_label("40.0, 10.0") == ""
+
+
+def test_l7018_sheet_names():
+    """Names read off the owner's indexes (30 Dec): INDEXgeo50k (8 Aug 2560) and index-L7018-50k (districts)."""
+    from core import wanic_parcel as P
+    assert P.sheet_info("4624 I") == {"names": ["จ.ภูเก็ต"], "amphoe": ["กะทู้", "เมืองภูเก็ต"]}
+    assert P.sheet_title("4625 II") == "4625 II อ.ถลาง"
+    assert P.sheet_title("5022 I") == "5022 I บ.คลองแงะ (หรือ อ.คลองหอยโข่ง)"
+    assert P.sheet_title("4624 IV") == "4624 IV"                  # the sea: no sheet
+    t = P._sheet_table()
+    assert len([k for k, v in t.items() if v.get("n")]) >= 820
+    assert not any("?" in n or n.startswith("*") for v in t.values() for n in v.get("n", []))

@@ -609,9 +609,38 @@ def utm_steps(E: float, N: float, zone: int = 47, datum: str = "WGS84") -> list:
     return out
 
 
-SOURCE_SHEETS = ("ดัชนีระวางแผนที่ภูมิประเทศ มาตราส่วน 1:50,000 ลำดับชุด L7018 (กรมแผนที่ทหาร) — ระวาง 1:250,000 "
-                 "ตามระบบแผนที่โลกระหว่างประเทศ (IMW)")
+SOURCE_SHEETS = ("ดัชนีระวางแผนที่ภูมิประเทศ มาตราส่วน 1:50,000 ลำดับชุด L7018 (กรมแผนที่ทหาร) — ชื่อระวางตามดัชนี "
+                 "ณ 8 ส.ค. 2560 · ระวาง 1:250,000 ตามระบบแผนที่โลกระหว่างประเทศ (IMW)")
 _QUAD = {(1, 1): "I", (1, 0): "II", (0, 0): "III", (0, 1): "IV"}       # (east half, north half) → quarter
+
+
+def sheet_info(name50: str) -> dict:
+    """The sheet's name(s) and the districts on it, read from the owner's L7018 indexes (30 Dec):
+    {"names": [..], "amphoe": [..]} — empty lists where the index gives none."""
+    rec = _sheet_table().get(name50) or {}
+    return {"names": list(rec.get("n") or []), "amphoe": list(rec.get("a") or [])}
+
+
+def _sheet_table() -> dict:
+    global _SHEETS
+    if _SHEETS is None:
+        import json
+        from pathlib import Path
+        f = Path(__file__).resolve().parents[1] / "resources" / "standards" / "l7018_sheets.json"
+        try:
+            _SHEETS = json.loads(f.read_text(encoding="utf-8")).get("sheets") or {}
+        except (OSError, ValueError):
+            _SHEETS = {}
+    return _SHEETS
+
+
+_SHEETS = None
+
+
+def sheet_title(name50: str) -> str:
+    """«4624 I จ.ภูเก็ต» — the number and the sheet's name (the other names of the index after «หรือ»)."""
+    n = sheet_info(name50)["names"]
+    return name50 + (f" {n[0]}" if n else "") + (f" (หรือ {', '.join(n[1:])})" if len(n) > 1 else "")
 
 
 def map_sheet(lat: float, lon: float) -> dict:
@@ -644,7 +673,7 @@ def map_sheets(rows) -> list:
     for nm, _e, _n, lat, lon in rows:
         m = map_sheet(lat, lon)
         out.setdefault((m["name50"], m["name250"]), []).append(nm)
-    return [(a, b, v) for (a, b), v in out.items()]
+    return [(sheet_title(a), b, v) for (a, b), v in out.items()]
 
 
 def pegs_of(v, rows) -> str:
@@ -668,6 +697,9 @@ def sheet_steps(lat: float, lon: float) -> list:
             ("ระวาง 1:250,000 (1.5° × 1°)", f"แถบละติจูด 4° = อักษรลำดับ ⌊φ / 4⌋ + 1 · โซน = ⌊(λ + 180) / 6⌋ + 1 · "
              f"ลำดับที่ 1–16 นับจากมุมตะวันตกเฉียงเหนือ ({int(math.floor(lat / 4)) * 4}°–"
              f"{int(math.floor(lat / 4)) * 4 + 4}°N)", m["name250"]),
+            ("ชื่อระวางและอำเภอในระวาง", "จากดัชนีแผนที่ L7018 (ชื่อระวาง ณ 8 ส.ค. 2560 และป้ายชื่ออำเภอในผังดัชนี)",
+             (sheet_title(m["name50"]) if sheet_info(m["name50"])["names"] else f"{m['name50']} (ไม่มีชื่อในดัชนี)")
+             + (f" · อำเภอ: {', '.join(sheet_info(m['name50'])['amphoe'])}" if sheet_info(m["name50"])["amphoe"] else "")),
             ("ระยะถึงขอบระวาง", "ระยะสั้นสุดจากจุดถึงขอบส่วนของระวาง",
              f"{m['edge_m']:,.0f} ม." + (" — ใกล้ขอบ ให้ดูระวางข้างเคียงด้วย" if m["edge_m"] < 300 else ""))]
 
