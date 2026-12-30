@@ -400,6 +400,17 @@ def groups(pegs_local, z: float = 0.0):
     return out
 
 
+def _inside_pt(pegs_local, x, y) -> bool:
+    c = False
+    n = len(pegs_local)
+    for i in range(n):
+        _a, x0, y0 = pegs_local[i]
+        _b, x1, y1 = pegs_local[(i + 1) % n]
+        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / ((y1 - y0) or 1e-12) + x0:
+            c = not c
+    return c
+
+
 def labels(pegs_local, pegs, rnw_doc=None, z: float = 0.0) -> list:
     """[(x, y, z, text)] — each peg's name, each side's length («ยาว 38.22 ม.») and, in the middle, the
     area (ไร่-งาน-ตร.ว.) with the document's own figure."""
@@ -409,15 +420,46 @@ def labels(pegs_local, pegs, rnw_doc=None, z: float = 0.0) -> list:
     cx = sum(p[1] for p in pegs_local) / n
     cy = sum(p[2] for p in pegs_local) / n
     out = []
-    for nm, x, y in pegs_local:
-        dx, dy = x - cx, y - cy
-        d = math.hypot(dx, dy) or 1.0
-        out.append((x + dx / d * 0.6, y + dy / d * 0.6, z + 0.3, str(nm)))
+    # outside the boundary and apart from each other (owner 30 Dec: the names of pegs 1/2 and 4/5/7/8 and the
+    # short sides' lengths ran together): the peg's name out along its corner's bisector, a side's length out
+    # square to it; a label too near one already placed steps further out
+    xs_, ys_ = [p[1] for p in pegs_local], [p[2] for p in pegs_local]
+    span = max(max(xs_) - min(xs_), max(ys_) - min(ys_), 1.0)
+    gap = max(1.2, span * 0.03)
+    area2 = sum(pegs_local[i][1] * pegs_local[(i + 1) % n][2] - pegs_local[(i + 1) % n][1] * pegs_local[i][2]
+                for i in range(n))
+    placed = []
+
+    def _put(x, y, ux, uy, text, base):
+        L_ = math.hypot(ux, uy) or 1.0
+        ux, uy = ux / L_, uy / L_
+        need = gap * (0.5 + 0.06 * len(text))
+        d_ = base
+        for _ in range(12):
+            qx, qy = x + ux * d_, y + uy * d_
+            if all(math.hypot(qx - a, qy - b) >= max(need, r_) for a, b, r_ in placed):
+                break
+            d_ += gap * 0.8
+        placed.append((qx, qy, need))
+        out.append((qx, qy, z + 0.3, text))
+
+    for i, (nm, x, y) in enumerate(pegs_local):
+        _p, xa, ya = pegs_local[i - 1]
+        _q, xb, yb = pegs_local[(i + 1) % n]
+        la, lb = math.hypot(x - xa, y - ya) or 1.0, math.hypot(x - xb, y - yb) or 1.0
+        bx, by = (x - xa) / la + (x - xb) / lb, (y - ya) / la + (y - yb) / lb
+        if math.hypot(bx, by) < 1e-9:
+            bx, by = x - cx, y - cy
+        # the bisector points into a reflex corner's inside: outward is where the boundary does not run
+        if n >= 3 and _inside_pt(pegs_local, x + bx * 1e-3, y + by * 1e-3):
+            bx, by = -bx, -by
+        _put(x, y, bx, by, str(nm), gap)
     if n >= 2:
         for i in range(n if n >= 3 else 1):
             (_a, x0, y0), (_b, x1, y1) = pegs_local[i], pegs_local[(i + 1) % n]
             L = math.hypot(x1 - x0, y1 - y0)
-            out.append(((x0 + x1) / 2, (y0 + y1) / 2, z + 0.3, f"ยาว {L:,.2f} ม."))
+            nx_, ny_ = (y1 - y0, -(x1 - x0)) if area2 > 0 else (-(y1 - y0), x1 - x0)   # outward
+            _put((x0 + x1) / 2, (y0 + y1) / 2, nx_, ny_, f"ยาว {L:,.2f} ม.", gap * 0.8)
     if n >= 3:
         s = summary(pegs, rnw_doc)
         t = f"เนื้อที่ {rnw_text(s['rnw'])} ({s['area']:,.2f} ตร.ม.)"

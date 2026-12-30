@@ -11,7 +11,7 @@ import math
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
+    QComboBox, QDoubleSpinBox, QFileDialog, QTextEdit, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
     QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -201,7 +201,7 @@ class SurveyPanel(QWidget):
         lay.addWidget(head)
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs)
-        for name, build in (("พิกัด / UTM", self._tab_coords), ("เอกสารที่ดิน → หมุด", self._tab_landdoc), ("แผนที่ / เส้นโครง", self._tab_map), ("ยีออเดซี", self._tab_geodesy),
+        for name, build in (("พิกัด / UTM", self._tab_coords), ("เอกสารที่ดิน → หมุด", self._tab_landdoc), ("ทิศ มุม ปรับแก้ รายงาน", self._tab_parcel), ("แผนที่ / เส้นโครง", self._tab_map), ("ยีออเดซี", self._tab_geodesy),
                             ("สมุดสนาม", self._tab_fieldbook), ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level), ("สมุดระดับ", self._tab_level_book),
                             ("สายระดับ ไป–กลับ", self._tab_level_line),
                             ("ความสูง GNSS → รทก.", self._tab_gnss),
@@ -2786,6 +2786,134 @@ class SurveyPanel(QWidget):
         txt = LD.report(doc, self.landdoc_pegs())
         self.ld_out.setPlainText(txt)
         return txt
+
+    # ---- the parcel: directions, angles, closure, adjustment, report (owner 30 Dec) ----------------------------
+    def _tab_parcel(self, w):
+        """One set of pegs — the «เอกสารที่ดิน → หมุด» table — for every number here, the model and the report."""
+        from core import wanic_parcel as PA
+        v = QVBoxLayout(w)
+        v.addWidget(QLabel("ใช้หมุดชุดเดียวกับแท็บ «เอกสารที่ดิน → หมุด»: ระยะ อะซิมุท แบริ่ง ΔE ΔN ทิศของด้าน "
+                           "มุมภายใน มุมเบี่ยงเบน ตรวจการปิดวงรอบ ปรับแก้ ผูกพิกัดจริง เนื้อที่ ผังเมือง และรายงาน PDF"))
+        f = QFormLayout()
+        self.pa_method = QComboBox()
+        self.pa_method.addItem("กฎเข็มทิศ (Bowditch) — แก้ตามความยาวด้าน", "bowditch")
+        self.pa_method.addItem("กฎทรานซิต (Transit) — แก้ตาม |ΔE| |ΔN|", "transit")
+        f.addRow("วิธีปรับแก้", self.pa_method)
+        self.pa_order = QComboBox()
+        for k_, (t_, r_) in PA.ORDERS.items():
+            self.pa_order.addItem(f"{k_} — มุม {t_:g}″√n · อัตราส่วน 1:{r_:,}", k_)
+        self.pa_order.setCurrentIndex(max(0, self.pa_order.findData(PA.DEFAULT_ORDER)))
+        f.addRow("เกณฑ์ความถูกต้อง (FGCC)", self.pa_order)
+        kr = QHBoxLayout()
+        self.pa_k1, self.pa_k2 = QLineEdit(), QLineEdit()
+        self.pa_k1.setPlaceholderText("หมุดที่รู้พิกัด: ชื่อ, E, N  เช่น หมุด 1, 430000.000, 870000.000")
+        self.pa_k2.setPlaceholderText("หมุดที่ 2 (ถ้ามี — หมุนและปรับมาตราส่วนด้วย)")
+        kr.addWidget(self.pa_k1, 1)
+        kr.addWidget(self.pa_k2, 1)
+        f.addRow("ผูกพิกัดจริง (UTM)", kr)
+        v.addLayout(f)
+        row = QHBoxLayout()
+        b1 = QPushButton("🧮 คำนวณ ทิศ มุม ปิดวงรอบ ปรับแก้")
+        b1.clicked.connect(lambda: _safe(self, self.parcel_run))
+        b2 = QPushButton("✔ ใช้พิกัดที่ปรับแก้/ผูกแล้ว กับตารางหมุด")
+        b2.setToolTip("แทนค่า E N ในแท็บ «เอกสารที่ดิน → หมุด» ด้วยค่าที่ผูกพิกัดจริง (หรือปรับแก้) — แล้วกด "
+                      "«สร้างหมุดและผิวที่ดินในโมเดล» ใหม่ ทุกแท็บและผังบริเวณใช้ค่าเดียวกัน")
+        b2.clicked.connect(lambda: _safe(self, self.parcel_apply))
+        b3 = QPushButton("📄 รายงาน PDF…")
+        b3.clicked.connect(lambda: _safe(self, self.parcel_report))
+        for b_ in (b1, b2, b3):
+            row.addWidget(b_)
+        v.addLayout(row)
+        self.pa_out = QTextEdit()
+        self.pa_out.setReadOnly(True)
+        self.pa_out.setMinimumHeight(360)
+        v.addWidget(self.pa_out, 1)
+        self.pa_res = None
+
+    def _pa_known(self) -> dict:
+        out = {}
+        for e_ in (self.pa_k1, self.pa_k2):
+            t_ = e_.text().strip()
+            if not t_:
+                continue
+            parts = [x.strip() for x in t_.replace("\t", ",").split(",") if x.strip()]
+            if len(parts) < 3:
+                raise ValueError(f"อ่านหมุดที่รู้พิกัดไม่ได้: «{t_}» — ใส่ ชื่อ, E, N")
+            out[parts[0]] = (float(parts[1].replace(" ", "")), float(parts[2].replace(" ", "")))
+        return out
+
+    def parcel_run(self):
+        from core import wanic_parcel as PA
+        pegs = self.landdoc_pegs()
+        if len(pegs) < 3:
+            raise ValueError("ใส่หมุดในแท็บ «เอกสารที่ดิน → หมุด» อย่างน้อย 3 หมุดก่อน")
+        rnw = self.landdoc_rnw()
+        deed = (rnw[0] * 1600 + rnw[1] * 400 + rnw[2] * 4) if rnw else None
+        res = PA.analyse(pegs, self.pa_method.currentData(), self.pa_order.currentData(), self._pa_known(), deed)
+        self.pa_res = res
+        txt = PA.lines(res)
+        z = self._pa_zoning(res)
+        if z:
+            txt += [""] + z
+        self.pa_out.setPlainText("\n".join(txt))
+        return res
+
+    def _pa_zoning(self, res) -> list:
+        """The zoning base data at the parcel's middle, once it sits on real coordinates."""
+        t_ = res.get("tie")
+        pts = t_["pts"] if t_ else res["pts"]
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+        if not (100_000 < cx < 900_000 and 100_000 < cy < 2_500_000):
+            return ["ผังเมือง: ยังไม่ได้ผูกพิกัดจริง — ใส่หมุดที่รู้พิกัด UTM อย่างน้อย 1 หมุด"]
+        try:
+            from core import wanic_zoning as Z
+            prov = Z.chosen_province()
+            w_ = Z.locate(prov, cx, cy) if prov else {"notes": []}
+        except Exception:                                  # noqa: BLE001 — the zoning is a help
+            return []
+        o = [f"ผังเมือง ณ กลางแปลง (E {cx:,.2f} N {cy:,.2f}) จังหวัด{prov or '-'}:"]
+        if w_.get("colour"):
+            o.append(f"  ที่ดิน{w_['colour']} ({w_['plan_doc']})")
+        if w_.get("env_label"):
+            o.append(f"  เขตคุ้มครองสิ่งแวดล้อม บริเวณที่ {w_['env_label']} ({w_['env_doc']})")
+        if w_.get("shore_m") is not None:
+            o.append(f"  ห่างแนวชายฝั่งทะเลประมาณ {w_['shore_m']:,.0f} ม.")
+        o += [f"  {n_}" for n_ in w_.get("notes") or []]
+        if len(o) == 1:
+            o.append("  ยังไม่มีข้อมูลแผนที่ท้ายประกาศของจังหวัดนี้ — ตั้งจังหวัดในหน้าต่าง «ผังเมืองและข้อกำหนดที่ดิน»")
+        return o
+
+    def parcel_apply(self):
+        res = self.pa_res or self.parcel_run()
+        t_ = res.get("tie")
+        pts = t_["pts"] if t_ else res["closure"]["adjusted"]
+        self.ld_tab.clearContents()
+        self.ld_tab.setRowCount(max(12, len(pts) + 2))
+        for r_, (nm, p) in enumerate(zip(res["names"], pts)):
+            for c_, tx in enumerate((nm, f"{p[0]:.3f}", f"{p[1]:.3f}")):
+                self.ld_tab.setItem(r_, c_, QTableWidgetItem(tx))
+        self.pa_out.append("\nใช้ค่า" + ("ที่ผูกพิกัดจริง" if t_ else "ที่ปรับแก้") + "กับตารางหมุดแล้ว — กด «สร้างหมุดและผิว"
+                           "ที่ดินในโมเดล» ในแท็บเอกสารที่ดินอีกครั้ง")
+        self.pa_res = None
+
+    def parcel_report(self):
+        from core import wanic_parcel_report as PR
+        res = self.pa_res or self.parcel_run()
+        path, _ = QFileDialog.getSaveFileName(self, "รายงานการคำนวณแปลงที่ดิน", "รายงานแปลงที่ดิน.pdf", "PDF (*.pdf)")
+        if not path:
+            return
+        info = {"project": self.ld_path.text().strip() if hasattr(self, "ld_path") else "",
+                "engineer": "", "qualification": ""}
+        try:
+            from core import wanic_calc as C_
+            d0 = getattr(C_, "DEFAULTS", None) or {}
+            info["engineer"] = d0.get("engineer", "")
+            info["qualification"] = d0.get("qualification", "")
+        except Exception:                                  # noqa: BLE001 — the report's footer only
+            pass
+        n = PR.write(path, res, info, self._pa_zoning(res))
+        self.pa_out.append(f"\nบันทึกรายงาน {n} หน้า: {path}")
 
     def landdoc_make(self):
         """The pegs, the boundary and the labels into the model, one undo; the earlier ones replaced."""

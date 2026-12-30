@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 นายเวนิช ธัมมะวงษ์ (วิศวกรสำรวจ) — WANICNSURVEY
+"""รายงานการคำนวณแปลงที่ดิน (owner 30 Dec «ให้มีรายงานด้วย»): the parcel's pegs, sides (length, azimuth, bearing,
+ΔE ΔN, the way they face), the angles, the loop's closure and its adjustment, the tie to real coordinates, the area,
+the zoning base data and the drawing of the parcel — A4, from wanic_parcel.analyse()."""
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QColor, QPolygonF
+
+from core import wanic_land_report_pdf as LP
+from core import wanic_parcel as P
+
+
+class _Rep(LP.Report):
+    """The land report's page, without the empty first page (its first page is the cover there)."""
+
+    def __init__(self, path, info):
+        super().__init__(path, info)
+        self._first = True
+
+    def page(self, title, sub=""):
+        if self._first:
+            self._first = False
+            self.n = 0
+            nw = self.w.newPage
+            self.w.newPage = lambda: None
+            try:
+                super().page(title, sub)
+            finally:
+                self.w.newPage = nw
+            return
+        super().page(title, sub)
+
+
+def _plot(r, res, x, y, w, h):
+    """The parcel drawn to fit (w × h mm): the boundary, the pegs, the sides' numbers outside, north."""
+    pts = res["pts"]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    sx = (w - 24) / max(max(xs) - min(xs), 1e-6)
+    sy = (h - 24) / max(max(ys) - min(ys), 1e-6)
+    k = min(sx, sy)
+    ox = x + 12 + ((w - 24) - (max(xs) - min(xs)) * k) / 2
+    oy = y + 12 + ((h - 24) - (max(ys) - min(ys)) * k) / 2
+
+    def m(p):
+        return (ox + (p[0] - min(xs)) * k, oy + (max(ys) - p[1]) * k)
+    r.box(x, y, w, h, None, LP.LINE)
+    poly = QPolygonF([r.at(*m(p)) for p in pts])
+    r.p.setPen(r.pen(LP.NAVY, .5))
+    r.p.setBrush(QColor(206, 226, 196))
+    r.p.drawPolygon(poly)
+    cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+    for s in res["sides"]:
+        a, b = pts[s["i"]], pts[(s["i"] + 1) % len(pts)]
+        mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        fa = math.radians(s["face_az"])
+        q = m((mx, my))
+        r.tag(q[0] + 5 * math.sin(fa), q[1] - 5 * math.cos(fa), f"ด.{s['i'] + 1}", 2.6, LP.NAVY)
+    for nm, p in zip(res["names"], pts):
+        q = m(p)
+        r.p.setPen(r.pen(LP.INK, .3))
+        r.p.setBrush(QColor("white"))
+        r.p.drawEllipse(r.at(*q), 1.0 * r.mm, 1.0 * r.mm)
+        dx, dy = p[0] - cx, p[1] - cy
+        d = math.hypot(dx, dy) or 1
+        r.tag(q[0] + 6 * dx / d, q[1] - 6 * dy / d, nm, 2.6, LP.INK)
+    nx_, ny_ = x + w - 10, y + 12
+    r.p.setPen(r.pen(LP.INK, .3))
+    r.p.setBrush(QColor(LP.INK))
+    r.p.drawPolygon(QPolygonF([r.at(nx_, ny_ - 6), r.at(nx_ - 2.2, ny_ + 2), r.at(nx_, ny_)]))
+    r.p.setBrush(QColor("white"))
+    r.p.drawPolygon(QPolygonF([r.at(nx_, ny_ - 6), r.at(nx_ + 2.2, ny_ + 2), r.at(nx_, ny_)]))
+    r.tag(nx_, ny_ - 9, "N", 3.4, LP.INK, bold=True, back=False)
+    return k
+
+
+def _rows(r, x, y, widths, heads, rows, title, sub, size=3.1, h=5.6, bottom=272):
+    """A table that runs on to new pages."""
+    i = 0
+    while i < len(rows):
+        room = int((bottom - y - h - 1) // h)
+        chunk = rows[i:i + max(room, 1)]
+        y = r.table(x, y, widths, heads, chunk, h, size)
+        i += len(chunk)
+        if i < len(rows):
+            r.page(title, sub)
+            y = 30
+    return y
+
+
+def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
+    """The report; returns its page count."""
+    info = dict({"project": "", "engineer": "", "qualification": ""}, **(info or {}))
+    r = _Rep(path, info)
+    title = "รายงานการคำนวณแปลงที่ดิน"
+    sub = "ทิศ มุม อะซิมุท แบริ่ง การปิดวงรอบ การปรับแก้ และเนื้อที่"
+    r.page(title, sub)
+    y = 28
+    r.head(15, y, "ข้อมูลแปลงที่ดิน")
+    y += 9
+    c = res["closure"]
+    ratio = "∞ (ปิดพอดี)" if c["ratio"] == float("inf") else f"1:{c['ratio']:,.0f}"
+    summ = [("จำนวนหมุดหลักเขต", f"{res['n']} หมุด"), ("เส้นรอบรูป", f"{res['perimeter']:,.3f} ม."),
+            ("เนื้อที่ (คำนวณจากพิกัด)", f"{res['area']:,.3f} ตร.ม. = {res['area_rai']}"),
+            ("ผลรวมมุมภายใน", f"{P.dms(res['angle_sum'], wrap=False)} (ต้อง {P.dms(res['angle_should'], wrap=False)})"),
+            ("ความคลาดเคลื่อนเชิงมุม", f"{res['angle_mis_sec']:+.1f}″ ยอมให้ {res['angle_allow_sec']:.1f}″ → "
+                                       + ("ผ่าน" if res["angle_ok"] else "ไม่ผ่าน")),
+            ("ความคลาดเคลื่อนเชิงเส้น", f"{c['linear']:.4f} ม. อัตราส่วน {ratio} (≥ 1:{res['ratio_min']:,}) → "
+                                        + ("ผ่าน" if res["ratio_ok"] else "ไม่ผ่าน")),
+            ("วิธีปรับแก้", f"{res['method_th']} · เกณฑ์{res['order']}")]
+    if res.get("area_allow") is not None:
+        summ.append(("เนื้อที่ยอมให้คลาดเคลื่อน", f"±{res['area_allow']:,.2f} ตร.ม. (ระเบียบกรมที่ดิน 2566)"))
+    if res.get("deed_m2"):
+        summ.append(("เทียบเนื้อที่ตามเอกสาร", f"{res['deed_m2']:,.2f} ตร.ม. ต่าง {res['deed_diff']:+,.2f} ตร.ม. → "
+                                               + ("อยู่ในเกณฑ์" if res["deed_ok"] else "เกินเกณฑ์")))
+    t = res.get("tie")
+    if t:
+        summ.append(("ผูกพิกัดจริง", f"จากหมุด {', '.join(t['known'])}"
+                     + (f" หมุน {t['rot']:+.5f}° มาตราส่วน {t['scale']:.7f}" if len(t["known"]) > 1 else "")))
+    y = r.table(15, y, (62, 118), ("รายการ", "ค่า"), summ, 6.0, 3.3) + 4
+    _plot(r, res, 15, y, 180, 272 - y)
+
+    r.page(title, "ด้านของแปลง: ระยะ อะซิมุท แบริ่ง ΔE ΔN และทิศ")
+    rows = [(f"ด.{s['i'] + 1}", f"{s['from']} → {s['to']}", f"{s['len']:,.3f}", s["az_dms"], s["bearing"],
+             f"{s['dE']:+,.3f}", f"{s['dN']:+,.3f}", s["face"],
+             f"±{a:.3f}" if a is not None else "-") for s, a in zip(res["sides"], res["side_allow"])]
+    y = _rows(r, 15, 30, (11, 31, 18, 21, 30, 18, 18, 22, 11),
+              ("ด้าน", "จาก → ถึง", "ระยะ (ม.)", "อะซิมุท", "แบริ่ง", "ΔE", "ΔN", "ด้านทิศ", "ยอมให้"), rows,
+              title, "ด้านของแปลง", 2.8) + 6
+    rows = [(a["name"], a["interior_dms"], a["deflection_dms"], a["turn"]) for a in res["angles"]]
+    r.head(15, y, "มุมที่หมุด")
+    y = _rows(r, 15, y + 9, (40, 50, 50, 40), ("หมุด", "มุมภายใน", "มุมเบี่ยงเบน", "เลี้ยว"), rows, title, "มุม")
+
+    r.page(title, f"การปิดวงรอบและการปรับแก้ด้วย{res['method_th']}")
+    y = 28
+    r.head(15, y, "สูตร")
+    y += 9
+    for ln in ("ผลรวมมุมภายในของรูป n เหลี่ยม = (n − 2) × 180° · แก้มุมเท่ากันทุกมุม = −(ความคลาดเคลื่อน) / n",
+               "ΔE = L sin(อะซิมุท) · ΔN = L cos(อะซิมุท) · ความคลาดเคลื่อนเชิงเส้น = √(ΣΔE² + ΣΔN²) · อัตราส่วน = ΣL / ค่านั้น",
+               "กฎเข็มทิศ: แก้ ΔE = −ΣΔE × L / ΣL · แก้ ΔN = −ΣΔN × L / ΣL",
+               "กฎทรานซิต: แก้ ΔE = −ΣΔE × |ΔE| / Σ|ΔE| · แก้ ΔN = −ΣΔN × |ΔN| / Σ|ΔN|",
+               "ตรวจจากค่าที่เขียนในเอกสาร: ระยะปัดถึง 0.01 ม. มุมปัดถึง 1″ เริ่มจากหมุดแรกและอะซิมุทด้านแรก"):
+        y += r.text(15, y, 180, 12, ln, 3.2, wrap=True) + 1.6
+    y += 3
+    rows = [(f"ด.{s['i'] + 1}", f"{c['dE'][i]:+,.4f}", f"{c['dN'][i]:+,.4f}", f"{c['cE'][i]:+.4f}",
+             f"{c['cN'][i]:+.4f}") for i, s in enumerate(res["sides"])]
+    rows.append(("รวม", f"{c['fE']:+.4f}", f"{c['fN']:+.4f}", f"{sum(c['cE']):+.4f}", f"{sum(c['cN']):+.4f}"))
+    y = _rows(r, 15, y, (20, 40, 40, 40, 40), ("ด้าน", "ΔE จากค่าในเอกสาร", "ΔN", "แก้ ΔE", "แก้ ΔN"), rows,
+              title, "การปรับแก้") + 6
+    r.head(15, y, "พิกัดหมุด")
+    rows = []
+    tie_ = (t or {}).get("pts") or [None] * res["n"]
+    for nm, p, a, g in zip(res["names"], res["pts"], c["adjusted"], tie_):
+        rows.append((nm, f"{p[0]:,.3f}", f"{p[1]:,.3f}", f"{a[0]:,.3f}", f"{a[1]:,.3f}",
+                     f"{g[0]:,.3f}" if g else "-", f"{g[1]:,.3f}" if g else "-"))
+    y = _rows(r, 15, y + 9, (22, 26, 26, 26, 26, 27, 27),
+              ("หมุด", "E เดิม", "N เดิม", "E ปรับแก้", "N ปรับแก้", "E จริง (UTM)", "N จริง (UTM)"), rows,
+              title, "พิกัดหมุด", 2.9)
+    if zoning:
+        r.page(title, "ข้อมูลผังเมืองและเขตคุ้มครองสิ่งแวดล้อม (เบื้องต้น)")
+        y = 30
+        for ln in zoning:
+            y += r.text(15, y, 180, 12, ln, 3.2, wrap=True) + 1.8
+            if y > 270:
+                r.page(title, "ข้อมูลผังเมือง (ต่อ)")
+                y = 30
+    r.p.end()
+    return r.n

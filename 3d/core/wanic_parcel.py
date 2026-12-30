@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 นายเวนิช ธัมมะวงษ์ (วิศวกรสำรวจ) — WANICNSURVEY
+"""ทิศ มุม อะซิมุท แบริ่ง การปิดวงรอบ การปรับแก้ และรายงาน ของแปลงที่ดินชุดเดียว (owner 30 Dec: «เมื่อนำจุดและค่าเข้ามาแล้ว
+สร้างผิวแล้ว ผมต้องการให้เมนูแต่ละเมนูมีความสัมพันธ์ ทั้งมีทิศ มุม รายงาน อะซิมุท แบริ่ง การปรับแก้ไข ตามสูตรการคำนวณใน
+หลักวิศวกรรมสำรวจ … ให้มีรายงานด้วย»).
+
+One set of pegs — the deed's, as the survey tab holds them — gives everything here, so every tab, the model and
+the report read the same numbers:
+
+* each side: length, azimuth (from grid north, clockwise), bearing (N/S θ E/W), ΔE ΔN, the way it faces;
+* each peg: the interior angle and the deflection;
+* the loop closed again from the values as they are written (lengths to 0.01 m, angles to 1″): the angular
+  misclosure against (n − 2)·180°, the linear misclosure and its ratio, against a chosen order of accuracy;
+* the misclosure spread by the compass (Bowditch) rule — in proportion to each side's length — or the transit
+  rule — in proportion to |ΔE| and |ΔN| — with every peg's correction;
+* the pegs tied to real coordinates: one known peg moves them, two known pegs also turn and scale them;
+* the area by coordinates (rai – ngan – wa) and its allowance (ระเบียบกรมที่ดิน 2566, wanic_landsurvey).
+
+Pure Python: the survey tab, the report and the tests call ``analyse``.
+"""
+from __future__ import annotations
+
+import math
+
+# Orders of accuracy (FGCC 1984, horizontal traverse): the angular closure (″ × √n) and the least ratio
+ORDERS = {
+    "ชั้นที่ 1": (1.7, 100_000),
+    "ชั้นที่ 2 ประเภท 1": (3.0, 50_000),
+    "ชั้นที่ 2 ประเภท 2": (4.5, 20_000),
+    "ชั้นที่ 3 ประเภท 1": (10.0, 10_000),
+    "ชั้นที่ 3 ประเภท 2": (12.0, 5_000),
+}
+DEFAULT_ORDER = "ชั้นที่ 3 ประเภท 2"
+DIRECTIONS = ("เหนือ", "ตะวันออกเฉียงเหนือ", "ตะวันออก", "ตะวันออกเฉียงใต้", "ใต้", "ตะวันตกเฉียงใต้", "ตะวันตก",
+              "ตะวันตกเฉียงเหนือ")
+
+
+def azimuth(a, b) -> float:
+    """Grid azimuth a → b (°, from north, clockwise, 0–360)."""
+    return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) % 360.0
+
+
+def dms(deg: float, sec_dp: int = 0, wrap: bool = True) -> str:
+    """33.5 → 33°30′00″ (rounded to the second, carried over); ``wrap`` False for a sum of angles (1,620°)."""
+    deg = float(deg) % 360.0 if wrap else abs(float(deg))
+    s = round(deg * 3600.0, sec_dp)
+    d, rem = divmod(s, 3600.0)
+    m, s = divmod(rem, 60.0)
+    if round(s, sec_dp) >= 60:
+        s, m = 0.0, m + 1
+    if m >= 60:
+        m, d = 0, d + 1
+    sf = f"{s:0{3 + sec_dp if sec_dp else 2}.{sec_dp}f}"
+    return f"{int(d) % 360 if wrap else int(d):,}°{int(m):02d}′{sf}″"
+
+
+def bearing(az: float) -> str:
+    """Quadrant bearing of an azimuth: N 35°32′21″ E."""
+    az = az % 360.0
+    if az <= 90:
+        return f"N {dms(az)} E"
+    if az <= 180:
+        return f"S {dms(180 - az)} E"
+    if az <= 270:
+        return f"S {dms(az - 180)} W"
+    return f"N {dms(360 - az)} W"
+
+
+def compass(az: float) -> str:
+    return DIRECTIONS[int(((az % 360) + 22.5) // 45) % 8]
+
+
+def signed_area(pts) -> float:
+    return 0.5 * sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
+                     for i in range(len(pts)))
+
+
+def rai(m2: float) -> str:
+    a = abs(m2)
+    r = int(a // 1600)
+    g = int((a - r * 1600) // 400)
+    w = (a - r * 1600 - g * 400) / 4
+    if w >= 99.95:
+        w, g = 0.0, g + 1
+    if g >= 4:
+        g, r = g - 4, r + 1
+    return f"{r} ไร่ {g} งาน {w:.1f} ตารางวา"
+
+
+def _sides(names, pts):
+    n = len(pts)
+    ccw = signed_area(pts) > 0
+    out = []
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        dE, dN = b[0] - a[0], b[1] - a[1]
+        L = math.hypot(dE, dN)
+        az = azimuth(a, b)
+        face = (az + 90.0) % 360 if ccw else (az - 90.0) % 360         # the outward normal: right of a CCW loop
+        out.append({"i": i, "from": names[i], "to": names[(i + 1) % n], "len": L, "az": az, "az_dms": dms(az),
+                    "bearing": bearing(az), "dE": dE, "dN": dN, "face": compass(face), "face_az": face})
+    return out
+
+
+def _angles(names, pts):
+    """The interior angle at each peg (°) and the deflection (+ right, − left) going round in the pegs' order."""
+    n = len(pts)
+    ccw = signed_area(pts) > 0
+    out = []
+    for i in range(n):
+        back = azimuth(pts[i], pts[i - 1])
+        fwd = azimuth(pts[i], pts[(i + 1) % n])
+        cw = (back - fwd) % 360.0                     # clockwise from the forward line to the back line
+        interior = 360.0 - cw if ccw else cw          # a CCW loop has the inside on its left
+        defl = interior - 180.0 if ccw else 180.0 - interior
+        out.append({"i": i, "name": names[i], "interior": interior, "interior_dms": dms(interior),
+                    "deflection": defl, "deflection_dms": ("+" if defl >= 0 else "−") + dms(abs(defl)),
+                    "turn": "ขวา" if defl > 0 else ("ซ้าย" if defl < 0 else "ตรง")})
+    return out
+
+
+def _adjust(pts, dists, azs, method):
+    """Coordinates from peg 1 by the given lengths and azimuths, the misclosure spread by ``method``."""
+    n = len(dists)
+    dE = [d * math.sin(math.radians(a)) for d, a in zip(dists, azs)]
+    dN = [d * math.cos(math.radians(a)) for d, a in zip(dists, azs)]
+    fE, fN = sum(dE), sum(dN)                          # a loop: they should be 0
+    L = sum(dists) or 1.0
+    sE, sN = sum(abs(x) for x in dE) or 1.0, sum(abs(x) for x in dN) or 1.0
+    cE, cN = [], []
+    for d, e, nn in zip(dists, dE, dN):
+        if method == "transit":
+            cE.append(-fE * abs(e) / sE)
+            cN.append(-fN * abs(nn) / sN)
+        else:
+            cE.append(-fE * d / L)
+            cN.append(-fN * d / L)
+    raw, adj = [tuple(pts[0])], [tuple(pts[0])]
+    e0, n0 = pts[0]
+    e1, n1 = pts[0]
+    for i in range(n - 1):
+        e0, n0 = e0 + dE[i], n0 + dN[i]
+        e1, n1 = e1 + dE[i] + cE[i], n1 + dN[i] + cN[i]
+        raw.append((e0, n0))
+        adj.append((e1, n1))
+    lin = math.hypot(fE, fN)
+    return {"dE": dE, "dN": dN, "fE": fE, "fN": fN, "linear": lin, "length": L,
+            "ratio": (L / lin) if lin > 1e-9 else float("inf"), "cE": cE, "cN": cN, "raw": raw, "adjusted": adj}
+
+
+def tie(pts, known: dict, names) -> dict | None:
+    """The pegs onto real coordinates: ``known`` {peg name: (E, N)}. One peg: moved; two: moved, turned and scaled
+    (a similarity — the turn and the scale reported); None without a known peg in ``names``."""
+    have = [(names.index(k), (float(v[0]), float(v[1]))) for k, v in (known or {}).items() if k in names]
+    if not have:
+        return None
+    i0, (E0, N0) = have[0]
+    rot, scale = 0.0, 1.0
+    if len(have) >= 2:
+        i1, (E1, N1) = have[1]
+        a_l = math.atan2(pts[i1][0] - pts[i0][0], pts[i1][1] - pts[i0][1])
+        a_g = math.atan2(E1 - E0, N1 - N0)
+        d_l = math.dist(pts[i1], pts[i0])
+        d_g = math.hypot(E1 - E0, N1 - N0)
+        rot = math.degrees(a_g - a_l)
+        scale = d_g / d_l if d_l > 1e-9 else 1.0
+    c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    out = []
+    for p in pts:
+        dx, dy = p[0] - pts[i0][0], p[1] - pts[i0][1]
+        # an azimuth turn of +rot (clockwise) about peg i0
+        out.append((E0 + scale * (dx * c + dy * s), N0 + scale * (-dx * s + dy * c)))
+    return {"pts": out, "rot": rot, "scale": scale, "known": [names[i] for i, _p in have]}
+
+
+def analyse(pegs, method: str = "bowditch", order: str = DEFAULT_ORDER, known: dict | None = None,
+            deed_m2: float | None = None) -> dict:
+    """Everything of one parcel from its pegs [(name, E, N), …] in boundary order."""
+    if len(pegs) < 3:
+        raise ValueError("ต้องมีหมุดอย่างน้อย 3 หมุด")
+    names = [str(p[0]) for p in pegs]
+    pts = [(float(p[1]), float(p[2])) for p in pegs]
+    sides = _sides(names, pts)
+    angles = _angles(names, pts)
+    n = len(pts)
+    # the loop again from the values as written: lengths to 0.01 m, interior angles to 1″, the first azimuth
+    dists = [round(s["len"], 2) for s in sides]
+    ints = [round(a["interior"] * 3600.0) / 3600.0 for a in angles]
+    ang_sum = sum(ints)
+    ang_mis = ang_sum - (n - 2) * 180.0
+    ccw = signed_area(pts) > 0
+    per = -ang_mis / n                                   # the angular misclosure spread evenly
+    az0 = round(sides[0]["az"] * 3600.0) / 3600.0
+    azs = [az0]
+    for i in range(1, n):
+        a_int = ints[i] + per
+        # the next azimuth: back azimuth of the last side turned by the interior angle at peg i
+        back = (azs[-1] + 180.0) % 360.0
+        azs.append((back + a_int) % 360.0 if ccw else (back - a_int) % 360.0)
+    adj = _adjust(pts, dists, azs, method)
+    tol_sec, ratio_min = ORDERS.get(order, ORDERS[DEFAULT_ORDER])
+    ang_allow = tol_sec * math.sqrt(n)
+    A = abs(signed_area(pts))
+    A_adj = abs(signed_area(adj["adjusted"]))
+    res = {
+        "names": names, "pts": pts, "sides": sides, "angles": angles, "n": n,
+        "angle_sum": ang_sum, "angle_should": (n - 2) * 180.0, "angle_mis_sec": ang_mis * 3600.0,
+        "angle_allow_sec": ang_allow, "angle_ok": abs(ang_mis * 3600.0) <= ang_allow + 1e-9,
+        "angle_corr_sec": per * 3600.0, "azimuths_adj": azs,
+        "method": method, "method_th": "กฎเข็มทิศ (Bowditch)" if method != "transit" else "กฎทรานซิต (Transit)",
+        "order": order, "ratio_min": ratio_min, "closure": adj,
+        "ratio_ok": adj["ratio"] >= ratio_min, "perimeter": sum(s["len"] for s in sides),
+        "area": A, "area_rai": rai(A), "area_adj": A_adj,
+    }
+    try:
+        from core import wanic_landsurvey as LS
+        res["area_allow"] = LS.area_allowance(A)
+        res["side_allow"] = [LS.side_allowance(s["len"]) for s in sides]
+    except Exception:                                       # noqa: BLE001 — the allowances are a help
+        res["area_allow"], res["side_allow"] = None, [None] * n
+    if deed_m2:
+        res["deed_m2"] = float(deed_m2)
+        res["deed_diff"] = A - float(deed_m2)
+        res["deed_ok"] = res["area_allow"] is None or abs(res["deed_diff"]) <= res["area_allow"]
+    res["tie"] = tie(pts, known or {}, names)
+    return res
+
+
+def lines(res: dict) -> list:
+    """The analysis as text lines (the survey tab's output, the report's body)."""
+    o = [f"แปลง {res['n']} หมุด · เส้นรอบรูป {res['perimeter']:,.3f} ม. · เนื้อที่ {res['area']:,.3f} ตร.ม. "
+         f"({res['area_rai']})", "", "ด้าน · ระยะ · อะซิมุท · แบริ่ง · ΔE · ΔN · ทิศของด้าน"]
+    for s in res["sides"]:
+        o.append(f"  {s['from']} → {s['to']}: {s['len']:,.3f} ม. · {s['az_dms']} · {s['bearing']} · "
+                 f"ΔE {s['dE']:+,.3f} · ΔN {s['dN']:+,.3f} · ด้านทิศ{s['face']}")
+    o += ["", "มุมที่หมุด · มุมภายใน · มุมเบี่ยงเบน"]
+    for a in res["angles"]:
+        o.append(f"  {a['name']}: {a['interior_dms']} · {a['deflection_dms']} ({a['turn']})")
+    o += ["", f"ผลรวมมุมภายใน {dms(res['angle_sum'], wrap=False)} ต้องเท่ากับ (n − 2) × 180° = "
+          f"{dms(res['angle_should'], wrap=False)}",
+          f"ความคลาดเคลื่อนเชิงมุม {res['angle_mis_sec']:+.1f}″ · ยอมให้ {res['angle_allow_sec']:.1f}″ "
+          f"({res['order']}) → {'ผ่าน' if res['angle_ok'] else 'ไม่ผ่าน'} · แก้มุมละ {res['angle_corr_sec']:+.2f}″"]
+    c = res["closure"]
+    ratio = "∞" if c["ratio"] == float("inf") else f"1:{c['ratio']:,.0f}"
+    o += [f"ความคลาดเคลื่อนเชิงเส้น ΣΔE {c['fE']:+.4f} · ΣΔN {c['fN']:+.4f} · รวม {c['linear']:.4f} ม. · "
+          f"อัตราส่วน {ratio} (ต้อง ≥ 1:{res['ratio_min']:,}) → {'ผ่าน' if res['ratio_ok'] else 'ไม่ผ่าน'}",
+          f"ปรับแก้ด้วย{res['method_th']}:"]
+    for i, (s, ce, cn) in enumerate(zip(res["sides"], c["cE"], c["cN"])):
+        o.append(f"  ด้าน {s['from']} → {s['to']}: แก้ ΔE {ce:+.4f} · ΔN {cn:+.4f}")
+    o.append("พิกัดหลังปรับแก้:")
+    for nm, p in zip(res["names"], c["adjusted"]):
+        o.append(f"  {nm}: E {p[0]:,.3f} · N {p[1]:,.3f}")
+    if res.get("area_allow") is not None:
+        o.append(f"เนื้อที่ยอมให้คลาดเคลื่อน ±{res['area_allow']:,.2f} ตร.ม. (ระเบียบกรมที่ดิน 2566)")
+    if res.get("deed_m2"):
+        o.append(f"เทียบเอกสาร {res['deed_m2']:,.2f} ตร.ม.: ต่าง {res['deed_diff']:+,.2f} ตร.ม. → "
+                 f"{'อยู่ในเกณฑ์' if res['deed_ok'] else 'เกินเกณฑ์ — ตรวจหมุด/รังวัดใหม่'}")
+    t = res.get("tie")
+    if t:
+        o += ["", f"ผูกพิกัดจริงจากหมุด {', '.join(t['known'])}"
+              + (f" · หมุน {t['rot']:+.5f}° · มาตราส่วน {t['scale']:.7f}" if len(t["known"]) > 1 else "")]
+        for nm, p in zip(res["names"], t["pts"]):
+            o.append(f"  {nm}: E {p[0]:,.3f} · N {p[1]:,.3f}")
+    return o
