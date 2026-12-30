@@ -88,12 +88,18 @@ def buttons(*specs):
 def save_report(parent, rep: R.Report, kind="pdf"):
     ext = {"pdf": "pdf", "docx": "docx"}.get(kind, "xlsx")
     name = re.sub(r'[\\/:*?"<>|]', "", rep.title).replace(" ", "_")[:80] + "." + ext
-    filt = {"pdf": "PDF (*.pdf)", "docx": "Word (*.docx)"}.get(kind, "Excel (*.xlsx)")
-    path, _ = QFileDialog.getSaveFileName(parent, T("บันทึก"), str(default_db().parent / name), filt)
+    xa4, xa3 = "Excel จัดหน้าพิมพ์ A4 (*.xlsx)", "Excel จัดหน้าพิมพ์ A3 (*.xlsx)"
+    filt = {"pdf": "PDF (*.pdf)", "docx": "Word (*.docx)"}.get(kind, f"{xa4};;{xa3}")
+    path, chosen = QFileDialog.getSaveFileName(parent, T("บันทึก"), str(default_db().parent / name), filt)
     if not path:
         return None
     try:
-        {"pdf": R.to_pdf, "docx": R.to_docx}.get(kind, R.to_xlsx)(rep, path)
+        if kind in ("pdf", "docx"):
+            {"pdf": R.to_pdf, "docx": R.to_docx}[kind](rep, path)
+        else:                                  # ตาราง Excel พร้อมพิมพ์ — เลือกกระดาษ A4/A3 จากชนิดไฟล์
+            if not path.lower().endswith((".xlsx", ".xlsm")):
+                path += ".xlsx"
+            R.to_xlsx(rep, path, paper="A3" if "A3" in (chosen or "") else "A4")
     except Exception as exc:  # noqa: BLE001
         error(parent, exc)
         return None

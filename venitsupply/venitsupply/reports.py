@@ -356,15 +356,17 @@ def to_pdf(report: Report, path) -> None:
     qp.end()
 
 
-def to_xlsx(report: Report, path) -> None:
-    """Spreadsheet: a report may supply its own sheets with formulas (``report.sheets``)."""
+def to_xlsx(report: Report, path, paper: str = "A4") -> None:
+    """Spreadsheet ready to print (A4/A3, fit to width, repeated header, borders, page numbers);
+    a report may supply its own sheets with formulas (``report.sheets``)."""
     from . import xlsx
     sheets = getattr(report, "sheets", None)
+    land = True if report.landscape else None
     if sheets:
         xlsx.write(path, sheets, header_rows=getattr(report, "sheet_header_rows", 3),
-                   widths=getattr(report, "sheet_widths", None))
+                   widths=getattr(report, "sheet_widths", None), paper=paper, landscape=land)
     else:
-        xlsx.write(path, [(report.title, report.table())], header_rows=3)
+        xlsx.write(path, [(report.title, report.table())], header_rows=3, paper=paper, landscape=land)
 
 
 def to_docx(report: Report, path) -> None:

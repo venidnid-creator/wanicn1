@@ -93,6 +93,8 @@ Live log (Thai): `venitsupply/HANDOFF.md`. Release notes: `venitsupply/installer
 | 25 ธ.ค. | (form pages) «แบบฟอร์มสัญญาต้องให้ครบ ไม่ให้ขาด · จัดเรียงสวยงามตามแบบราชการ» → every field of form (16), Thai digits, blank form with (๑)–(๗), อนึ่ง and วิธีปฏิบัติ page; PDF line spacing like Word (`tighten_lines`). |
 | 25 ธ.ค. | «สร้างตัวติดตั้ง» → version 2026.12.25.2 built by CI (artifact only). |
 | 30 ธ.ค. | (asset page + inspection xlsx) «ครุภัณฑ์สำรวจน่าจะอยู่ในกองช่าง ตรวจใหม่» → file is right; old importer missed กอง headers carrying a page number; one-time `repair_import_departments` from the stored file, else prompt to re-import. |
+| 30 ธ.ค. | «เลขไทยทั้งฉบับ» → memos all Thai digits incl. page numbers. |
+| 30 ธ.ค. | (exported Excel) «จัดหน้าพร้อมพิมพ์ A4 A3» → xlsx writer: borders, wrap, auto widths, merged titles/groups, repeated header, fit to width, page numbers; save dialog A4/A3. |
 
 <!-- AUTO:builds -->
 Installer builds (test artifacts, not released):
@@ -120,7 +122,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | File | Lines | Purpose | Public names (methods) |
 |---|---:|---|---|
 | `venitsupply/venitsupply/__init__.py` | 8 | พัสดุเวนิช (VENIT SUPPLY) — โปรแกรมบริหารพัสดุภาครัฐ. |  |
-| `venitsupply/venitsupply/app.py` | 1620 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), GuaranteeLabel(2), AssetPage(12), MaterialPage(12), LoanPage(7), InspectPage(4), ReportPage(6) |
+| `venitsupply/venitsupply/app.py` | 1626 | หน้าต่างหลักของ «พัสดุเวนิช» (VENIT SUPPLY). | asset_path, default_db, page, buttons, save_report, HomePage(3), GuaranteeLabel(2), AssetPage(12), MaterialPage(12), LoanPage(7), InspectPage(4), ReportPage(6) |
 | `venitsupply/venitsupply/attachments.py` | 124 | เอกสารแนบ — เก็บไว้อ้างอิงทุกฉบับ. | AttachmentMixin(7) |
 | `venitsupply/venitsupply/budget.py` | 426 | งบประมาณรายจ่ายตามข้อบัญญัติ (องค์กรปกครองส่วนท้องถิ่น). | BudgetMixin(19), read_table |
 | `venitsupply/venitsupply/casefile.py` | 928 | แฟ้มเอกสารการจัดหา (ชุดเอกสารเรียงตามขั้นตอน) — ใช้ทั้งจัดซื้อจัดจ้างทั่วไปและจ้างเหมาบริการบุคคลธรรมดา. | legal_for, min_capital, CaseMixin(6), ProcCase(20), proc_approval_memo, proc_tor_report_memo, tor_sections, proc_tor, proc_price_report_memo, proc_bk06, survey_report, HireCase(2) |
@@ -130,7 +132,7 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/depreciation.py` | 63 | ค่าเสื่อมราคาครุภัณฑ์ — วิธีเส้นตรง ตามหลักเกณฑ์กรมบัญชีกลาง. | schedule, for_year |
 | `venitsupply/venitsupply/docx.py` | 426 | Minimal Word (.docx) writer (no outside library): converts the simple HTML the reports produce | write |
 | `venitsupply/venitsupply/hire.py` | 564 | จ้างเหมาบริการบุคคลธรรมดา แยกตามกอง (ไม่รวมงานก่อสร้าง). | classify, month_iter, HireMixin(39), month_name |
-| `venitsupply/venitsupply/hire_reports.py` | 1114 | เอกสารจ้างเหมาบริการบุคคลธรรมดา: บัญชีคำนวณปริมาณงาน, รายงานขอจ้าง, TOR, ราคากลาง บก.06, | num_text, baht_text, workload_sheet, position_workload_sheet, position_history_sheet, proposal_text, manpower_report, legal_refs, budget_text, memo, garuda_b64, render_memo |
+| `venitsupply/venitsupply/hire_reports.py` | 1119 | เอกสารจ้างเหมาบริการบุคคลธรรมดา: บัญชีคำนวณปริมาณงาน, รายงานขอจ้าง, TOR, ราคากลาง บก.06, | num_text, baht_text, workload_sheet, position_workload_sheet, position_history_sheet, proposal_text, manpower_report, legal_refs, budget_text, memo, garuda_b64, render_memo |
 | `venitsupply/venitsupply/i18n.py` | 99 | ไทย / English for the program's screens (official forms stay in Thai). | T, set_lang |
 | `venitsupply/venitsupply/license.py` | 562 | อายุการใช้งานพัสดุเวนิช — กลไกเดียวกับ WANICNSURVEY (core/wanic_license.py ของผู้พัฒนาคนเดียวกัน). | add_months, thai_date, state_file, backup_files, trace_folders, earliest_trace, renewal_code, machine_number, password_for, email_of, valid_email, custom_password |
 | `venitsupply/venitsupply/lifecycle.py` | 806 | อายุการใช้งานครุภัณฑ์ตามประกาศของหน่วยงาน, การแจ้งเตือนหมดอายุ, นำเข้าผลการตรวจสอบพัสดุประจำปี (Excel) | parse_thai_date, add_years, life_state, detect_mode, notice_text, parse_notice_rates, LifecycleMixin(25) |
@@ -144,10 +146,10 @@ Single-file data: SQLite `.vsdb` (default `Documents\VenitSupply\พัสดุ
 | `venitsupply/venitsupply/pages_notices.py` | 344 | ประกาศกำหนดอายุการใช้งานหลายฉบับ: ฉบับใหม่ยกเลิกฉบับเดิมหรือแก้ไขเพิ่มเติม — ดูและอ้างอิงได้ทั้งเก่าและใหม่. | compare_report, NoticeRatesDialog(2), NoticesDialog(7), attach_new_notice |
 | `venitsupply/venitsupply/pages_ordinance.py` | 343 | หน้าต่าง «นำเข้าข้อบัญญัติ»: เลือกปีงบประมาณ → เลือกไฟล์ (PDF/ตาราง) → อ่าน → ตรวจรายการ → บันทึก. | m, rows_to_items, OrdinanceDialog(7) |
 | `venitsupply/venitsupply/procurement.py` | 814 | จัดซื้อ จัดจ้าง เช่า แลกเปลี่ยน — ผูกกับงบประมาณตามข้อบัญญัติ. | parse_members, members_text, check_inspectors, suggest_method, wht, ProcurementMixin(42) |
-| `venitsupply/venitsupply/reports.py` | 770 | รายงานพัสดุ: HTML (สำหรับพิมพ์/ส่งออก PDF) และแถวตาราง (ส่งออกตารางคำนวณ). | money, qty, Report(2), asset_list, asset_card, depreciation_year, material_balance, stock_card, issue_slip, loans_report, inspection_report, disposal_report |
+| `venitsupply/venitsupply/reports.py` | 772 | รายงานพัสดุ: HTML (สำหรับพิมพ์/ส่งออก PDF) และแถวตาราง (ส่งออกตารางคำนวณ). | money, qty, Report(2), asset_list, asset_card, depreciation_year, material_balance, stock_card, issue_slip, loans_report, inspection_report, disposal_report |
 | `venitsupply/venitsupply/thaidate.py` | 44 | Thai dates and the government fiscal year (1 ต.ค. – 30 ก.ย.). | parse, fiscal_year, fiscal_range, thai, today |
 | `venitsupply/venitsupply/widgets.py` | 723 | Shared widgets: Buddhist-era date edit, form dialog, tables, style. | thai_digit_font, ui_zoom, ui_metrics, make_style, pt, px, scrolled, fit_to_screen, parse_be, fmt_be, ThaiDateEdit(4), FormDialog(3) |
-| `venitsupply/venitsupply/xlsx.py` | 78 | Minimal .xlsx writer (no outside library): sheets of text/number rows. | write |
+| `venitsupply/venitsupply/xlsx.py` | 178 | Minimal .xlsx writer (no outside library): sheets of text/number rows, laid out ready to print | write |
 | `venitsupply/main.py` | 8 | พัสดุเวนิช (VENIT SUPPLY) — start the program. |  |
 | `venitsupply/tools/build_skill.py` | 167 | Regenerate the automatic parts of the «venit-supply» skill and package it. | block_version, block_builds, block_modules, block_data, block_tests, block_history, render, package, main |
 | `venitsupply/tools/build_standards.py` | 96 | Build venitsupply/data/standards_maikhao.json from the มาตรฐานกำหนดตำแหน่ง PDFs of อบต.ไม้ขาว. | clean_line, clean_text, noise |
@@ -258,7 +260,7 @@ Bundled ordinance tables (`venitsupply/venitsupply/data/`):
 
 <!-- AUTO:tests -->
 Tests (`venitsupply/tests/`):
-79 tests.
+81 tests.
 
 - `test_budget_proc.py::test_budget_balance_and_transfer`
 - `test_budget_proc.py::test_procurement_flow_controls_money`
@@ -339,6 +341,8 @@ Tests (`venitsupply/tests/`):
 - `test_hire.py::test_contract_follows_announced_form` — เจ้าของ 25 ธ.ค. 2569: สัญญาจ้างบุคคลใช้แบบตามประกาศ กวจ. (ฉบับที่ 3) ราชกิจจาฯ 21 ก.ย. 2569.
 - `test_hire.py::test_blank_contract_form_is_complete` — แบบสัญญาเปล่าตามประกาศครบ: แบบสัญญา, หมายเลข (1)–(7), อนึ่ง, วิธีปฏิบัติ, เลขไทย.
 - `test_hire.py::test_inspection_import_kong_header_with_page_number` — เจ้าของ 30 ธ.ค. 2569: ครุภัณฑ์สำรวจต้องอยู่กองช่าง (หัวกองมีเลขหน้า) · ไฟล์ที่นำเข้าด้วยรุ่นเก่าแก้กองให้เอง.
+- `test_hire.py::test_excel_export_ready_to_print` — เจ้าของ 30 ธ.ค. 2569: ส่งออกตารางแล้วพิมพ์ได้ทันที A4/A3 (พอดีความกว้าง หัวตารางซ้ำทุกหน้า เส้นตาราง เลขหน้า).
+- `test_hire.py::test_memo_thai_digits_whole_document` — เจ้าของ 30 ธ.ค. 2569: บันทึกข้อความใช้เลขไทยทั้งฉบับ.
 <!-- /AUTO:tests -->
 
 ## 6. Roadmap (confirm with the owner before starting)
@@ -361,6 +365,9 @@ Commit history: `git log --date=short --format='%ad %h %s' -- venitsupply .claud
 - ครุภัณฑ์ที่นำเข้าจากบัญชีผลการตรวจสอบด้วยรุ่นก่อน 2026.12.21.1 อยู่ผิดกอง (หัวกองที่มีเลขหน้าอ่านไม่ได้ เช่น
   ครุภัณฑ์สำรวจของกองช่างขึ้นเป็นกองการศึกษา) — โปรแกรมแก้กองให้เองจากไฟล์ที่เก็บไว้ ถ้าไม่มีไฟล์จะแจ้งให้นำเข้าไฟล์เดิมอีกครั้ง
   (แก้กองและสถานะ ไม่เพิ่มรายการซ้ำ)
+- บันทึกข้อความใช้เลขไทยทั้งฉบับ (เลขข้อ ที่ วันที่ จำนวนเงิน และเลขหน้า)
+- «ส่งออกตาราง» เป็น Excel จัดหน้าพร้อมพิมพ์ เลือกกระดาษ A4 หรือ A3: พอดีความกว้างหน้า หัวตารางซ้ำทุกหน้า
+  เส้นตาราง ข้อความยาวตัดบรรทัด คอลัมน์กว้างตามข้อมูล (ไม่ขึ้น #####) แถวหัวกลุ่มเด่น และมีเลขหน้า
 
 # พัสดุเวนิช (VENIT SUPPLY) 2026.12.25.2 (ทดสอบ)
 

@@ -10,6 +10,7 @@ from venitsupply.db import Store
 
 
 @pytest.fixture()
+
 def store():
     s = demo.fill(Store(":memory:"))
     s.ensure_manpower()
@@ -94,17 +95,17 @@ def test_documents_follow_owner_samples(store):
     store.con.execute("update procurements set kind='จ้าง', title='จ้างซ่อมแซมรถยนต์ส่วนกลาง', amount=15200 where id=?",
                       (pid,))
     st = {x["key"]: x for x in CF.steps(store, "proc", pid)}
-    s1 = CF.step_html(store, "proc", pid, st["s1"])[0]
+    s1 = _ar(CF.step_html(store, "proc", pid, st["s1"])[0])
     assert "ขออนุมัติจัดจ้างซ่อมแซมรถยนต์ส่วนกลาง" in s1 and "จ้างจ้าง" not in s1
     assert "21382" in s1 and "ว 804" in s1 and "ว 877" not in s1      # ซ่อม/บำรุง + วงเงินไม่เกิน 50,000
     assert _re.search(r"ตามข้อ 3\.\d+ ข้อ 3\.\d+ ข้อ 3\.\d+ ในส่วนที่เกี่ยวข้อง", s1)
     for k in ("s2", "s4"):
-        assert "ความเห็นเจ้าหน้าที่" not in CF.step_html(store, "proc", pid, st[k])[0]
-    assert "มอบหมายให้เจ้าหน้าที่ดำเนินการต่อไป" in CF.step_html(store, "proc", pid, st["s4"])[0]
+        assert "ความเห็นเจ้าหน้าที่" not in _ar(CF.step_html(store, "proc", pid, st[k])[0])
+    assert "มอบหมายให้เจ้าหน้าที่ดำเนินการต่อไป" in _ar(CF.step_html(store, "proc", pid, st["s4"])[0])
     cid = store.con.execute("select id from hire_contracts").fetchone()[0]
     for x in CF.steps(store, "contract", cid):
         if x["key"] in ("s1", "s1a", "s2", "s3", "s4", "s5"):
-            assert "9636" in CF.step_html(store, "contract", cid, x)[0], x["key"]
+            assert "9636" in _ar(CF.step_html(store, "contract", cid, x)[0]), x["key"]
 
 
 def test_memo_parts_editable(store):
@@ -127,14 +128,14 @@ def test_memo_parts_editable(store):
     d.sig.item(0, 2).setText("ตำแหน่งที่แก้")
     d._add_sig(["ความเห็นรองปลัด", "นายรอง ทดสอบ", "รองปลัด"])
     d.save()
-    html = CF.step_html(store, "proc", pid, st)[0]
+    html = _ar(CF.step_html(store, "proc", pid, st)[0])
     for t in ("ขออนุมัติจัดจ้างทดสอบแก้เรื่อง", "ข้อเท็จจริงที่ผู้ใช้เขียนเอง", "ย่อหน้าที่สองที่เพิ่ม", "3.99 หนังสือ",
               "5. ข้อเสนอเพิ่มเติม", "ข้อความหัวข้อใหม่", "นายผู้เสนอ แก้ชื่อ", "ตำแหน่งที่แก้", "ความเห็นรองปลัด"):
         assert t in html, t
     ov = CF.memo_override(store, "proc", pid, "s1")
     assert "dept" not in ov and "subject" in ov             # เก็บเฉพาะส่วนที่แก้
     store.set_case_info("proc", pid, {"s1.memo": ""})
-    assert "ทดสอบแก้เรื่อง" not in CF.step_html(store, "proc", pid, st)[0]
+    assert "ทดสอบแก้เรื่อง" not in _ar(CF.step_html(store, "proc", pid, st)[0])
 
 
 def test_buy_and_hire_have_their_own_headings(store):
@@ -144,9 +145,9 @@ def test_buy_and_hire_have_their_own_headings(store):
                                  ("จ้าง", "4. ขอบเขตของงาน", "รายละเอียดคุณลักษณะเฉพาะของพัสดุ (Specification)")):
         store.con.execute("update procurements set kind=?, title='คอมพิวเตอร์โน้ตบุ๊ก' where id=?", (kind, pid))
         st = {x["key"]: x for x in CF.steps(store, "proc", pid)}
-        s3 = CF.step_html(store, "proc", pid, st["s3"])[0]
-        s2 = CF.step_html(store, "proc", pid, st["s2"])[0]
-        s1 = CF.step_html(store, "proc", pid, st["s1"])[0]
+        s3 = _ar(CF.step_html(store, "proc", pid, st["s3"])[0])
+        s2 = _ar(CF.step_html(store, "proc", pid, st["s2"])[0])
+        s1 = _ar(CF.step_html(store, "proc", pid, st["s1"])[0])
         assert want in s3 and not_want not in s3, kind
         if kind == "ซื้อ":
             assert "ผู้จัดทำรายละเอียดคุณลักษณะเฉพาะ" in s1 and "ผู้จัดทำรายละเอียดคุณลักษณะเฉพาะ" in s2
@@ -160,11 +161,11 @@ def test_outsider_needs_reason_clause_26(store):
     """แต่งตั้งจากคนในหน่วยงานก่อน บุคคลภายนอกต้องมีเหตุผลความจำเป็น ตามระเบียบฯ ข้อ 26 (เจ้าของ 25 ธ.ค. 2569)."""
     pid = store.procurements(2570)[0]["id"]
     st = CF.steps(store, "proc", pid)[0]
-    html = CF.step_html(store, "proc", pid, st)[0]
+    html = _ar(CF.step_html(store, "proc", pid, st)[0])
     assert "(บุคคลภายนอก)" not in html and "ข้อ 26" not in html          # ค่าเริ่มต้น = บุคคลในหน่วยงาน
     store.set_case_info("proc", pid, {"inspector": "นายช่าง ภายนอก", "inspector_src": "นอก",
                                       "outsider_reason": "หน่วยงานไม่มีบุคลากรที่มีความรู้ด้านช่างไฟฟ้า"})
-    html = CF.step_html(store, "proc", pid, st)[0]
+    html = _ar(CF.step_html(store, "proc", pid, st)[0])
     assert "นายช่าง ภายนอก" in html and "(บุคคลภายนอก)" in html
     assert "หน่วยงานไม่มีบุคลากรที่มีความรู้ด้านช่างไฟฟ้า" in html and "ข้อ 26" in html
     pytest.importorskip("PySide6")
@@ -283,3 +284,8 @@ def test_empty_new_notice_not_filled_on_reopen(tmp_path):
     assert not s.notice_lives(n2)
     st = {n["id"]: n for n in s.notices_status()}
     assert "ยังไม่มีอัตรา" in st[n2]["status"]
+
+
+def _ar(h):
+    """บันทึกข้อความใช้เลขไทยทั้งฉบับ — แปลงกลับเป็นเลขอารบิกเพื่อเทียบข้อความในการทดสอบ."""
+    return h.translate(str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789"))

@@ -426,6 +426,11 @@ def render_memo(store, parts) -> Report:
                                f"<br>( {_e(name) or DOTS} )<br>{_e(pos)}", top=18))
     r.before = "".join(body)
     r.signers = []
+    # เลขไทยทั้งฉบับ (เจ้าของ 30 ธ.ค. 2569) — เลขข้อ ที่ วันที่ จำนวนเงิน และเลขหน้า «- ๒ -»
+    r.thai_digits = True
+    r.head_html = thai_digits_html(r.head_html or "")
+    r.before = thai_digits_html(r.before)
+    r.after = thai_digits_html(getattr(r, "after", "") or "")
     return r
 
 

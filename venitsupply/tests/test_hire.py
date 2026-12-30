@@ -244,11 +244,11 @@ def test_word_excel_and_memos(tmp_path):
     from venitsupply import demo, hire_reports as HR, reports as R
     s = demo.fill(Store())
     c = s.contracts(2570)[0]
-    memo = HR.hire_approval_memo(s, c["id"]).html()
+    memo = HR.hire_approval_memo(s, c["id"]).html().translate(str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789"))
     assert "บันทึกข้อความ" in memo and "1. เรื่องเดิม" in memo and "ว 877" in memo and "4.2 เห็นควรมอบหมายให้" in memo
     assert "ความเห็นปลัด" in memo and "แผนงานแผนงาน" not in memo
     assert "รายงานผลการดำเนินการจัดทำร่างขอบเขตของงาน" in HR.tor_report_memo(s, c["id"]).html()
-    assert "แบบ บก.06" in HR.price_report_memo(s, c["id"]).html()
+    assert "แบบ บก.06" in HR.price_report_memo(s, c["id"]).html().translate(str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789"))
     rep = HR.manpower_report(s)
     assert "211" in rep.html()
     pid = s.q("SELECT id FROM positions WHERE title='เจ้าพนักงานพัสดุ'")[0]["id"]
@@ -625,7 +625,7 @@ def test_memo_layout_follows_saraban(tmp_path):
             if pages > 1:
                 p2 = subprocess.run(["pdftotext", "-f", "2", "-l", "2", str(pdf), "-"], capture_output=True,
                                     encoding="utf-8", errors="ignore").stdout or ""
-                assert not p2.strip() or "2" in "".join(p2.splitlines()[:3]) or "- 2 -" in p2
+                assert not p2.strip() or "๒" in "".join(p2.splitlines()[:3]) or "2" in "".join(p2.splitlines()[:3])
     assert app is not None
 
 
@@ -731,3 +731,28 @@ def test_inspection_import_kong_header_with_page_number(tmp_path):
     s.con.execute("UPDATE assets SET department_id=?", (edu,))
     st = s.import_inspection_xlsx(str(p))
     assert st["added"] == 0 and st["updated"] == 3 and dept("079-51-0002") == "กองช่าง"
+
+
+def test_excel_export_ready_to_print(tmp_path):
+    """เจ้าของ 30 ธ.ค. 2569: ส่งออกตารางแล้วพิมพ์ได้ทันที A4/A3 (พอดีความกว้าง หัวตารางซ้ำทุกหน้า เส้นตาราง เลขหน้า)."""
+    import zipfile
+    from venitsupply import demo, reports as R
+    s = demo.fill(Store())
+    for paper, code in (("A4", 9), ("A3", 8)):
+        p = tmp_path / f"a_{paper}.xlsx"
+        R.to_xlsx(R.asset_list(s), str(p), paper=paper)
+        z = zipfile.ZipFile(p)
+        sh, wb = z.read("xl/worksheets/sheet1.xml").decode(), z.read("xl/workbook.xml").decode()
+        assert f'paperSize="{code}"' in sh and 'fitToWidth="1"' in sh and 'fitToHeight="0"' in sh
+        assert "_xlnm.Print_Titles" in wb and "<mergeCell " in sh and "&amp;P / &amp;N" in sh
+        assert 'customWidth="1"' in sh and "<borders count=\"2\">" in z.read("xl/styles.xml").decode()
+
+
+def test_memo_thai_digits_whole_document(tmp_path):
+    """เจ้าของ 30 ธ.ค. 2569: บันทึกข้อความใช้เลขไทยทั้งฉบับ."""
+    import re as _re
+    from venitsupply import demo, hire_reports as HR
+    s = demo.fill(Store())
+    r = HR.hire_approval_memo(s, s.contracts(2570)[0]["id"])
+    text = _re.sub(r"<[^>]+>", "", r.head_html + r.before)
+    assert r.thai_digits and not _re.search(r"[0-9]", text) and "๑. เรื่องเดิม" in text
