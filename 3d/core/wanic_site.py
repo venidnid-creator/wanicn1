@@ -566,3 +566,50 @@ def legal_place(pts, road_edge, bbox, front_min, side_min, step=0.25) -> dict:
     if best is None:
         return {"front": front_min, "left": 0.0, "ok": False, "side": 0.0, "road": 0.0}
     return {"front": round(best[0], 2), "left": round(best[1], 2), "ok": False, "side": best[2], "road": best[3]}
+
+
+def lot_from_model(groups, data) -> dict | None:
+    """The lot as the model holds it (owner 30 Dec: «เมื่อนำอาคารมาวางในที่ดิน … ระยะร่นจากแนวเขตที่ดินทุกด้าน … ใช้ใน
+    ผังบริเวณ»): the deed's pegs the survey tab put in the model (group ext «wanic_landdoc»: the pegs' E N, model
+    (0, 0) = the first peg) and where the building stands on them — the mean of its columns in the model against
+    the same columns in the building's own frame. A ``site_lot`` dict, or None when the model has no pegs or no
+    building. The building is taken as not turned (its x axis east, as it is made); the road edge is the lot edge
+    in front of the building (its lowest y), which the «กำหนดที่ดิน» dialog can change."""
+    from core import wanic_building as B
+    groups = list(groups or [])
+    land = next(((g.ext or {}).get("wanic_landdoc") for g in groups if "wanic_landdoc" in (g.ext or {})), None)
+    if not land or len(land.get("pegs") or []) < 3:
+        return None
+    pegs = [(str(p[0]), float(p[1]), float(p[2])) for p in land["pegs"]]
+    o = land.get("origin") or [pegs[0][1], pegs[0][2]]
+    cols = []
+    for g in groups:
+        x = (g.ext or {}).get(B.EXT_KEY) or {}
+        if x.get("kind") == "column":
+            try:
+                vs = [(v.x(), v.y()) for f in g.mesh.faces for v in f.vertices]
+            except Exception:                              # noqa: BLE001 — a piece without a mesh
+                vs = []
+            if vs:
+                xs, ys = [p[0] for p in vs], [p[1] for p in vs]
+                cols.append(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2))
+    E = B.elements(data)
+    own = [(float(c["x"]), float(c["y"])) for c in E["columns"]]
+    if not cols or not own:
+        return None
+    mx, my = sum(p[0] for p in cols) / len(cols), sum(p[1] for p in cols) / len(cols)
+    bx, by = sum(p[0] for p in own) / len(own), sum(p[1] for p in own) / len(own)
+    # 3-D columns stand once per storey, the frame's once per storey too: the means compare like with like
+    origin = (float(o[0]) + mx - bx, float(o[1]) + my - by)
+    pts = [(e, n) for _nm, e, n in pegs]
+    s = {"pts": pts, "origin": origin, "rot": 0.0}
+    loc = [to_building(s, p) for p in pts]
+    # the road: the longest lot edge in front of the building (its midpoint below the building's columns), else the
+    # lowest edge
+    y_front = min(float(c["y"]) for c in E["columns"])
+    n_ = len(loc)
+    mids = [((loc[i][1] + loc[(i + 1) % n_][1]) / 2, math.dist(loc[i], loc[(i + 1) % n_])) for i in range(n_)]
+    front = [i for i in range(n_) if mids[i][0] < y_front]
+    road = max(front, key=lambda i: mids[i][1]) if front else min(range(n_), key=lambda i: mids[i][0])
+    return {"pts": [list(p) for p in pts], "names": [nm for nm, _e, _n in pegs], "origin": list(origin),
+            "rot": 0.0, "road_edge": road, "road_w": 6.0, "road_name": "ถนนสาธารณะ", "from_model": True}

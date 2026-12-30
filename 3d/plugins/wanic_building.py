@@ -5724,6 +5724,12 @@ class DrawingDialog(QDialog):
         i["setback"] = self.setback.value()
         i["takeoff_pages"] = bool(getattr(self.panel, "_takeoff_pages", False))
         i["site_lot"] = self._site or None
+        if not i["site_lot"]:                              # the deed's pegs already in the model (owner 30 Dec)
+            try:
+                from core import wanic_site as SI
+                i["site_lot"] = SI.lot_from_model(self.panel.app.scene.groups, self.panel.data())
+            except Exception:                              # noqa: BLE001 — the assumed lot round the building
+                i["site_lot"] = None
         i["groups"] = [g for g, c in self.checks.items() if c.isChecked()]
         i["boq_prices"] = self.prices.isChecked()
         i["axo_sections"] = self.axo.isChecked() if hasattr(self, "axo") else True

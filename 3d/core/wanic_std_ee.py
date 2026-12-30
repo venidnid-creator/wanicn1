@@ -403,8 +403,14 @@ def _ortho(sh, a, b, w=0.35):
 
 def _home(sh, p, text, up=True):
     """The home run: a short arrow off the item, to the right, «n/LP» over it."""
+    # two home runs close together (owner's set 30 Dec, EE-04: «5/LP» on «9/LP»): the later one higher
+    seen = sh.__dict__.setdefault("_homes", [])
+    lift = 0.0
+    while any(abs(p[0] - x_) < 14.0 and abs(p[1] + lift - y_) < 3.0 for x_, y_ in seen):
+        lift += 3.2
+    seen.append((p[0], p[1] + lift))
     a = (p[0] + 2.0, p[1])
-    q = (p[0] + 8.0, p[1] + 2.5)
+    q = (p[0] + 8.0, p[1] + 2.5 + lift)
     sh.line(a, q, "elec", 0.35)
     sh.fill([q, (q[0] - 2.2, q[1] - 0.2), (q[0] - 1.4, q[1] - 1.8)], "elec", 0.0)
     D.masked_text(sh, (q[0] + 0.6, q[1] + 0.2), text, 2.2, "left", True)
@@ -654,8 +660,12 @@ def ee_power_plan(sh, E, k):
             if wet:                                                  # the height, toward the room
                 cxr = (inner[0] + inner[2]) / 2
                 left = p[0] > cxr
-                sh.text((pp[0] + (-3.0 if left else 3.0), pp[1] - 3.6), "+1.20M", 2.1,
-                        "right" if left else "left", "elec", True)
+                if D._small_wet(rm):                        # a 1.5 m bathroom (owner's set 30 Dec, EE-04): along
+                    sh.text((pp[0] + (-1.6 if left else 3.4), pp[1] + 6.0), "+1.20M", 1.6,   # the wall, clear of
+                            "center", "elec", True, angle=90.0)                               # the room's name
+                else:
+                    sh.text((pp[0] + (-3.0 if left else 3.0), pp[1] - 3.6), "+1.20M", 2.1,
+                            "right" if left else "left", "elec", True)
             if c not in homes:
                 homes.add(c)
                 _home(sh, pp, f"{c}/LP")
@@ -783,6 +793,10 @@ def ee_riser_std(sh, E):
             lines.append(f"เครื่องปรับอากาศ {len(f['ac'])} เครื่อง ({', '.join(f'{b:,}' for b in f['ac'])} BTU)")
         if f["heater"]:
             lines.append(f"เครื่องทำน้ำอุ่น {len(f['heater'])} เครื่อง ({', '.join(f'{w:,}' for w in f['heater'])} W)")
+        # wrapped short of the riser (owner's set 30 Dec, EE-03: «(12,000, 12,000 BTU)» under the main's
+        # «2-35 ตร.มม.»)
+        per = max(12, int((rx - 4 - gx0 - 6) / (2.1 * 0.56)))
+        lines = [ln for t in lines for ln in D._wrap(t, per)]
         for i, t in enumerate(lines):                # over the feed line, not through it
             sh.text((gx0 + 6, y_ + 1.4 + (len(lines) - 1 - i) * 3.6), t, 2.1)
     sh.text((rx + 3, top - 1.0), "ท่อร้อยสายแนวดิ่ง", 1.9)

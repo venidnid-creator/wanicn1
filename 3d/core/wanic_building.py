@@ -1630,18 +1630,33 @@ def pile_points(f, x, y):
             return [(x - hx, y - hy), (x + hx, y - hy), (x + hx, y + hy), (x - hx, y + hy)]
         if n == 5:
             return [(x - hx, y - hy), (x + hx, y - hy), (x + hx, y + hy), (x - hx, y + hy), (x, y)]
-        if n == 6:
-            return [(x + i * hx, y + j * hy) for j in (-1, 1) for i in (-1, 0, 1)]
-        return [(x + i * hx, y + j * hy) for j in (-1, 0, 1) for i in (-1, 0, 1)][:max(n, 7)]
+        return _group(n, x, y, hx, hy)
     dx, dy = float(f["w"]) / 4, float(f["l"]) / 4
+    return _group(n, x, y, dx, dy)
+
+
+def _group(n, x, y, hx, hy):
+    """n piles symmetric about the column (owner 30 Dec «การวางเสาเข็มอย่างสมดุล»): the group's centroid on the
+    column for every n — 7 is the 3 × 3 less two opposite corners, 8 the 3 × 3 less its centre (the first 7 or 8 of
+    the 3 × 3 put the centroid off the column)."""
     if n == 1:
         return [(x, y)]
     if n == 2:
-        return [(x - dx, y), (x + dx, y)]
-    if n == 3:
-        return [(x - dx, y - dy / 2), (x + dx, y - dy / 2), (x, y + dy)]
-    return [(x - dx, y - dy), (x + dx, y - dy), (x + dx, y + dy),
-            (x - dx, y + dy)][:4]
+        return [(x - hx, y), (x + hx, y)]
+    if n == 3:                                     # the group's centroid on the column: H = 1.5·hy
+        return [(x - hx, y - hy / 2), (x + hx, y - hy / 2), (x, y + hy)]
+    if n == 4:
+        return [(x - hx, y - hy), (x + hx, y - hy), (x + hx, y + hy), (x - hx, y + hy)]
+    if n == 5:
+        return [(x - hx, y - hy), (x + hx, y - hy), (x + hx, y + hy), (x - hx, y + hy), (x, y)]
+    if n == 6:
+        return [(x + i * hx, y + j * hy) for j in (-1, 1) for i in (-1, 0, 1)]
+    grid = [(x + i * hx, y + j * hy) for j in (-1, 0, 1) for i in (-1, 0, 1)]
+    if n == 7:
+        return [p for p in grid if p not in ((x - hx, y - hy), (x + hx, y + hy))]
+    if n == 8:
+        return [p for p in grid if p != (x, y)]
+    return grid
 
 
 _B4_OK = {}

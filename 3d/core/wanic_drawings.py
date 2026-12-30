@@ -1041,6 +1041,11 @@ def masked_text_v(sh, p, text, h, bold=False):
     sh.text(p, text, h, "center", "text", bold, angle=90.0)
 
 
+def _small_wet(rm) -> bool:
+    """A bathroom too small for its name beside the interior-elevation marker (1.5 × 2.0 m at 1:100)."""
+    return float(rm["w"]) < 2.2 and float(rm["d"]) < 3.2 or float(rm["d"]) < 2.2 and float(rm["w"]) < 3.2
+
+
 def _narrow_room(v, rm, name, h=2.8) -> bool:
     """A room too narrow for its name across (a 1.20 m hall at 1:100) but long the other way: its name, area and
     codes read along it (owner 30 Dec: «โถงทางเดิน» ran over the bedroom and the dining room beside it)."""
@@ -2043,6 +2048,9 @@ def a_floor(sh, E, k, codes, fcodes, sheets=None):
         if id(rm) in wet:                    # the interior-elevation marker sits by the right wall (review 27 Dec:
             tx_ = max(float(rm["x"]) + min(0.8, float(rm["w"]) * 0.3),        # «ห้องน้ำ» under its «D»)
                       tx_ - min(0.45, float(rm["w"]) * 0.15))
+            if _small_wet(rm):               # a 1.5 × 2 m bathroom (owner's set 30 Dec, A-04): the name in the low
+                tx_, ty_ = float(rm["x"]) + float(rm["w"]) / 2, float(rm["y"]) + float(rm["d"]) * 0.17  # part,
+                #                              the marker above it, the WC tag's leader over both
         STD.room_tag(sh, v(tx_, ty_), E, rm, sl, fcodes, v=v)
     draw_free(sh, v, E, k * E["H"], (k + 1) * E["H"], ("walls", "columns"))
     draw_stairs(sh, v, E, k)
@@ -2052,6 +2060,7 @@ def a_floor(sh, E, k, codes, fcodes, sheets=None):
     # the interior elevations of the bathrooms: A B C D, the sheet they are on
     refs = [s_.code for s_ in (sheets or []) if s_.title.startswith("รูปด้านภายใน")]
     wc_ref = STD.sheet_ref(sheets, "แบบขยายห้องน้ำ")
+    wc_ys = []
     for i, (kk, rm) in enumerate(bathrooms(E)):
         if kk != k:
             continue
@@ -2059,10 +2068,16 @@ def a_floor(sh, E, k, codes, fcodes, sheets=None):
         # closer to the wall and a little smaller, off the room's name at its centre (review 27 Dec: «ห้องน้ำ»
         # under the A B C D marker)
         off = min(0.60, rm["w"] * 0.2)
-        elev_marker(sh, v(rm["x"] + rm["w"] - off, rm["y"] + rm["d"] / 2), ref, 2.6)
+        small = _small_wet(rm)
+        elev_marker(sh, v(rm["x"] + rm["w"] / 2 if small else rm["x"] + rm["w"] - off,
+                          rm["y"] + rm["d"] * (0.72 if small else 0.5)), ref, 2.6)
         gx_ = grids(E)[0]                                  # the tag outside, on a leader (as the stair's)
-        cy_ = rm["y"] + rm["d"] * 0.8
-        a_ = v(rm["x"] + rm["w"] * 0.6, cy_)
+        cy_ = rm["y"] + rm["d"] * (0.9 if small else 0.8)
+        # two bathrooms side by side: their tags one under the other (owner's set 30 Dec, A-04: WC.1 on WC.2)
+        while any(abs(cy_ - y_) < 0.9 for y_ in wc_ys):
+            cy_ -= 0.9
+        wc_ys.append(cy_)
+        a_ = v(rm["x"] + rm["w"] * 0.6, max(cy_, rm["y"] + rm["d"] * 0.75))
         b_ = v((gx_[-1] if gx_ else rm["x"] + rm["w"]) + ext + 0.9, cy_)
         sh.line(a_, (b_[0] - 7.0, b_[1]), "dim", 0.13)
         sh.circle(a_, 0.5, "dim", 0.25)
@@ -3100,7 +3115,10 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
             sh.line(za_, zb_, "dim", 0.13)
             for q in (za_, zb_):
                 sh.line((q[0] - 0.7, q[1] - 0.7), (q[0] + 0.7, q[1] + 0.7), "dim", 0.25)
-            sh.text((za_[0] - 0.8, (za_[1] + zb_[1]) / 2), mm(zu_ - z), 1.9, "center", "dim", angle=90)
+            # in a narrow room the room's tag (at mid-height) reaches the line: the figure low on it (owner's set
+            # 30 Dec, A-10: «2600» across «ห้องน้ำ» and «โถงทางเดิน»)
+            fr_ = 0.22 if (ub - ua) < 2.2 else 0.5
+            sh.text((za_[0] - 0.8, za_[1] + (zb_[1] - za_[1]) * fr_), mm(zu_ - z), 1.9, "center", "dim", angle=90)
         from core import wanic_std_sheets as STD
         sl_ = next((x for x in E["slabs"] if x["room"] is rm), sl)
         # the tag clear of the doors and windows on the far wall
@@ -3904,7 +3922,13 @@ def s_beams(sh, E, lvl):
         sh.line(v(x0, y0), v(x1, y1), "struct", 0.15)
         sh.line(v(x0, y1), v(x1, y0), "struct", 0.15)
         c = v((x0 + x1) / 2, (y0 + y1) / 2)
-        sh.text((c[0], c[1] + 1.2), word, 2.4, "center", "struct")
+        pa_, pb_ = v(x0, y0), v(x1, y1)
+        wide_, tall_ = abs(pb_[0] - pa_[0]), abs(pb_[1] - pa_[1])
+        need_ = 0.62 * 2.4 * len(word) + 1.0
+        if need_ > wide_ - 6.0 and tall_ > wide_:      # a narrow opening between two beams' names (owner's set
+            sh.text((c[0] + 0.9, c[1]), word, 2.4, "center", "struct", angle=90.0)    # 30 Dec, S-04): along it
+        else:
+            sh.text((c[0], c[1] + 1.2), word, 2.4, "center", "struct")
     deck = lvl == E["n"] and any(s_.get("roof_slab") for s_ in E["slabs"])
     if lvl < E["n"] or deck:                                    # (the RC roof slab: its panels as a floor's)
         for sl in (s for s in E["slabs"] if s["floor"] == lvl):
@@ -3979,15 +4003,23 @@ def s_beams(sh, E, lvl):
                     spots.append(((c[0] - tw / 2, c[1] - 10.2, c[0] + tw / 2, c[1] - 4.8), "d"))
                 if yb - c[1] >= 12.5:
                     spots.append(((c[0] - tw / 2, c[1] + 4.8, c[0] + tw / 2, c[1] + 10.4), "u"))
-                pick = next((k_ for bx_, k_ in spots if not _hits(bx_, 0.3)), spots[0][1] if spots else "d")
+                pick = next((k_ for bx_, k_ in spots if not _hits(bx_, 0.3)), None)
+                th_ = 1.8
+                if pick is None:
+                    # nowhere clear (owner's set 30 Dec, S-03: a 1.5 m bathroom between two vertical «GB1»): the
+                    # level alone, short, under the tag — «ลด n ซม.» is in the slab schedule
+                    pick = "d1" if c[1] - ya >= yb - c[1] else "u1"
                 if pick in ("r", "l"):
                     tx, al = (c[0] + 5.0, "left") if pick == "r" else (c[0] - 5.0, "right")
-                    sh.text((tx, c[1] + 0.3), t1, 1.8, al, "struct")
-                    sh.text((tx, c[1] - 2.4), t2, 1.8, al, "struct")
+                    sh.text((tx, c[1] + 0.3), t1, th_, al, "struct")
+                    sh.text((tx, c[1] - 2.4), t2, th_, al, "struct")
+                elif pick in ("d1", "u1"):
+                    sh.text((c[0], c[1] - 6.6 if pick == "d1" else c[1] + 5.4), t2.strip("()"), 1.7, "center",
+                            "struct")
                 else:
                     yy = c[1] - 6.9 if pick == "d" else c[1] + 8.1
-                    sh.text((c[0], yy), t1, 1.8, "center", "struct")
-                    sh.text((c[0], yy - 2.6), t2, 1.8, "center", "struct")
+                    sh.text((c[0], yy), t1, th_, "center", "struct")
+                    sh.text((c[0], yy - 2.6), t2, th_, "center", "struct")
         for hx0, hy0, hx1, hy1 in holes:
             sh.rect(*v(hx0, hy0), *v(hx1, hy1), "struct", 0.3)
             crossed(hx0, hy0, hx1, hy1, "ช่องบันได")
@@ -5806,7 +5838,17 @@ def bath_elevation(sh, E, k, rm, side, ox, oy, sc=50):
     sh.rect(*P(0, 0), *P(W, zc), "cut", 0.5)
     sh.line(P(-0.15, 0), P(W + 0.15, 0), "cut", 0.7)
     sh.line(P(-0.15, zc), P(W + 0.15, zc), "cut", 0.35)
-    sh.text(P(W / 2, th + (zc - th) / 2 - 0.05), "ฉาบปูนเรียบ ทาสีกันชื้น", 1.8, "center")
+    # the finish note off the fittings' marks (owner's set 30 Dec: «RSH» on it)
+    nt_ = "ฉาบปูนเรียบ ทาสีกันชื้น"
+    q_ = P(W / 2, th + (zc - th) / 2 - 0.05)
+    w_ = 0.62 * 1.8 * len(nt_)
+    boxes_ = sh.__dict__.get("_fix_boxes", [])
+    for _ in range(4):
+        if not any(q_[0] - w_ / 2 < b[2] and b[0] < q_[0] + w_ / 2 and q_[1] < b[3] and b[1] < q_[1] + 1.8
+                   for b in boxes_):
+            break
+        q_ = (q_[0], q_[1] - 2.6)
+    sh.text(q_, nt_, 1.8, "center")
     _dim_h(sh, P(0, 0)[0], P(W, 0)[0], P(0, -0.50)[1], mm(W))
     _dim_v(sh, P(W + 0.30, 0)[0], P(0, 0)[1], P(0, th)[1], mm(th))
     _dim_v(sh, P(W + 0.55, 0)[0], P(0, 0)[1], P(0, zc)[1], mm(zc))
