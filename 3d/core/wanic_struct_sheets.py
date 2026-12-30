@@ -206,7 +206,9 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
             sh.line((pa + 0.05 * k, ybb + 1.0), (pb - 0.05 * k, ybb + 1.0), "rebar", 0.45)
         if nt > 2:                                                                # the inner top bars, through
             sh.line((pa + 0.05 * k, ytb - 1.0), (pb - 0.05 * k, ytb - 1.0), "rebar", 0.45)
-        sh.text(((pa + pb) / 2, yb - 3.2), f"{nb}-{bname} ตลอดแนว", 1.8, "center", "rebar")
+        bt_ = f"{nb}-{bname} ตลอดแนว"
+        sh.text(((pa + pb) / 2, yb - 3.2), bt_ if 0.62 * 1.8 * len(bt_) <= (pb - pa) - 2.0 else f"{nb}-{bname}", 1.8,
+                "center", "rebar")
         # the top bars' note between the middle cut and the end cut — at a fixed 12 mm it ran over the cut's
         # number in a short span (review 23 Dec, S-13–S-16); shortened, then smaller, to the room there
         room = 0.38 * (pb - pa) - 4.0
@@ -229,8 +231,10 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
                     last = t
                 near = (t - pa) < zone * k or (pb - t) < zone * k
                 t += (es if near else ss) * k
-            sh.text(((pa + pb) / 2, yb - 6.0),
-                    f"ป.{sname} ปลายคาน 2h @{R.spacing(es)} · กลางช่วง @{R.spacing(ss)}", 1.6, "center", "rebar")
+            st_ = f"ป.{sname} ปลายคาน 2h @{R.spacing(es)} · กลางช่วง @{R.spacing(ss)}"
+            if 0.62 * 1.6 * len(st_) > (pb - pa) - 2.0:                          # a short span: the short form
+                st_ = f"ป.{sname} @{R.spacing(es)}/{R.spacing(ss)}"
+            sh.text(((pa + pb) / 2, yb - 6.0), st_, 1.6, "center", "rebar")
     # sections at the start, the middle and the end of each span
     # (owner 14 Dec, the ground-beam sheet circled — as the DPT standard set): each section is cut on the
     # elevation (a numbered cut mark through the beam) and named under it «ตัด n-n», with its stirrups
@@ -246,8 +250,14 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
         _n, sname, _d, ss = D._bars(spec.get("stir"))
         es = R.end_stirrups(spec)[1] if ss else 0.0
         pa, pb = x + (a - s0) * k, x + (b_ - s0) * k
-        sk = min(SECTION_K, (pb - pa) / 3 / max(b + 0.25, 0.3))
-        for frac, tn, bn in ((0.12, nt, nb), (0.5, nt, nb), (0.88, nt, nb)):       # as the calc book's L, M, R
+        # every section at the caption's 1:25 (owner 30 Dec, S-13: a 1.20 m span drew its three cuts smaller than the
+        # others of the same 35×45): a span too short for three takes one cut at mid-span, the same size
+        room = (pb - pa) / max(b + 0.25, 0.3)
+        cuts = ((0.12, nt, nb), (0.5, nt, nb), (0.88, nt, nb))
+        if room / 3 < SECTION_K:
+            cuts = ((0.5, nt, nb),)
+        sk = min(SECTION_K, room / len(cuts))
+        for frac, tn, bn in cuts:                                                  # as the calc book's L, M, R
             no += 1
             cx = pa + (pb - pa) * frac
             for y_a, y_b in ((ytopbeam + 0.6, ytopbeam + 2.6), (yb - 0.3, yb - 1.2)):   # the cut mark
@@ -260,7 +270,8 @@ def beam_profile(sh, E, ln, x0, ytop, width, k_max=1000.0 / 30) -> float:
             sh.text((cx, sy - 2.6), f"{max(bn, 2)}-{bname}", 1.6, "center", "rebar")
             if ss:
                 sh.text((cx + b * sk / 2 + 0.8, sy + h * sk / 2 - 0.6),
-                        f"ป.{sname}@{R.spacing(ss if frac == 0.5 else es)}", 1.4, "left", "rebar")
+                        f"ป.{sname}@{R.spacing(ss if frac == 0.5 else es)}" if len(cuts) > 1 else
+                        f"ป.{sname}@{R.spacing(es)}/{R.spacing(ss)}", 1.4, "left", "rebar")
             sh.text((cx, sy - 5.4), f"ตัด {no}-{no}", 1.7, "center", "text", True)
             sec_h = max(sec_h, h * sk)
         sh.text(((pa + pb) / 2, ys - sec_h - 8.6), f"{b * 100:.0f}×{h * 100:.0f} ซม.", 1.6, "center", "struct")
