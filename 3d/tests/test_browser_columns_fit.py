@@ -153,9 +153,16 @@ def _sized(panel, width):
     from PySide6.QtWidgets import QApplication
     win = panel._window
     win.project_browser.raise_()
-    win.resizeDocks([win.project_browser], [width], Qt.Horizontal)
-    for _ in range(10):
-        QApplication.processEvents()
+    # The first resizeDocks after the window shows can be dropped while the
+    # layout settles (Linux offscreen: the tray stayed at the factory 400
+    # px for a 440 asked) — asked again until it takes, or the window's
+    # own room stops it.
+    for _try in range(4):
+        win.resizeDocks([win.project_browser], [width], Qt.Horizontal)
+        for _ in range(10):
+            QApplication.processEvents()
+        if abs(win.project_browser.width() - width) <= 2:
+            break
     head = panel.tree.header()
     return {c: head.sectionSize(c) for c in (COL_NAME, COL_TYPE, COL_LAYER)}
 
