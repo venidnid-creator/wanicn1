@@ -609,8 +609,9 @@ def utm_steps(E: float, N: float, zone: int = 47, datum: str = "WGS84") -> list:
     return out
 
 
-SOURCE_SHEETS = ("ดัชนีระวางแผนที่ภูมิประเทศ มาตราส่วน 1:50,000 ลำดับชุด L7018 (กรมแผนที่ทหาร) — ชื่อระวางตามดัชนี "
-                 "ณ 8 ส.ค. 2560 · ระวาง 1:250,000 ตามระบบแผนที่โลกระหว่างประเทศ (IMW)")
+SOURCE_SHEETS = ("ดัชนีระวางแผนที่ภูมิประเทศ มาตราส่วน 1:50,000 ลำดับชุด L7018 (กรมแผนที่ทหาร): กรอบและชื่อระวาง 830 ระวาง "
+                 "(Shapefile ปรับปรุง 16 มิ.ย. 2566) และดัชนี ณ 8 ส.ค. 2560 · ระวาง 1:250,000 ลำดับชุด 1501 ตามระบบแผนที่โลก"
+                 "ระหว่างประเทศ (IMW)")
 _QUAD = {(1, 1): "I", (1, 0): "II", (0, 0): "III", (0, 1): "IV"}       # (east half, north half) → quarter
 
 
@@ -627,14 +628,24 @@ def _sheet_table() -> dict:
         import json
         from pathlib import Path
         f = Path(__file__).resolve().parents[1] / "resources" / "standards" / "l7018_sheets.json"
+        global _SHEETS_FILE
         try:
-            _SHEETS = json.loads(f.read_text(encoding="utf-8")).get("sheets") or {}
+            _SHEETS_FILE = json.loads(f.read_text(encoding="utf-8"))
+            _SHEETS = _SHEETS_FILE.get("sheets") or {}
         except (OSError, ValueError):
-            _SHEETS = {}
+            _SHEETS, _SHEETS_FILE = {}, {}
     return _SHEETS
 
 
 _SHEETS = None
+_SHEETS_FILE = None
+
+
+def sheet250_title(name250: str) -> str:
+    """«NB47-02 จ.ภูเก็ต» from the 1:250,000 index (index1501_utm47)."""
+    full = globals().get("_SHEETS_FILE") or {}
+    rec = (full.get("sheets250") or {}).get(name250) or {}
+    return name250 + (f" {rec['n']}" if rec.get("n") else "")
 
 
 def sheet_title(name50: str) -> str:
@@ -643,7 +654,54 @@ def sheet_title(name50: str) -> str:
     return name50 + (f" {n[0]}" if n else "") + (f" (หรือ {', '.join(n[1:])})" if len(n) > 1 else "")
 
 
+def _inside(lat, lon, ring) -> bool:
+    c = False
+    n = len(ring)
+    for i in range(n):
+        (y0, x0), (y1, x1) = ring[i], ring[(i + 1) % n]
+        if (y0 > lat) != (y1 > lat) and lon < (x1 - x0) * (lat - y0) / ((y1 - y0) or 1e-12) + x0:
+            c = not c
+    return c
+
+
+def _ring_edge_m(lat, lon, ring) -> float:
+    import math
+    kx, ky = 111_320 * math.cos(math.radians(lat)), 110_574
+    best = float("inf")
+    n = len(ring)
+    for i in range(n):
+        (y0, x0), (y1, x1) = ring[i], ring[(i + 1) % n]
+        ax, ay, bx, by = (x0 - lon) * kx, (y0 - lat) * ky, (x1 - lon) * kx, (y1 - lat) * ky
+        dx, dy = bx - ax, by - ay
+        L2 = dx * dx + dy * dy
+        t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, -(ax * dx + ay * dy) / L2))
+        best = min(best, math.hypot(ax + t * dx, ay + t * dy))
+    return best
+
+
 def map_sheet(lat: float, lon: float) -> dict:
+    """The L7018 sheet of a point: inside the official frames of the index (owner 30 Dec, L7018IndexEPSG3395 —
+    830 frames; 12 coastal sheets are moved or extended off the 15′ grid, e.g. 4933 I อ.ปราณบุรี lies a quarter
+    east of its grid place), else the grid of :func:`grid_sheet`. ``framed`` says which one answered."""
+    g = grid_sheet(lat, lon)
+    t = _sheet_table()
+    own = (t.get(g["name50"]) or {}).get("f")
+    if own and _inside(lat, lon, own):
+        return dict(g, framed=True, edge_m=_ring_edge_m(lat, lon, own))
+    for k, rec in t.items():
+        f = rec.get("f")
+        if f and k != g["name50"] and _inside(lat, lon, f):
+            col, row, q = int(k[:2]), int(k[2:4]), k.split(" ")[1]
+            e_, n_ = {v: k_ for k_, v in _QUAD.items()}[q]
+            std = grid_sheet((row - 9) / 2 + 0.25 * n_ + 0.125, 75 + col / 2 + 0.25 * e_ + 0.125)
+            lo = [p[1] for p in f]
+            la = [p[0] for p in f]
+            return dict(std, framed=True, moved_from_grid=g["name50"], edge_m=_ring_edge_m(lat, lon, f),
+                        bounds=(min(lo), min(la), max(lo), max(la)))
+    return dict(g, framed=False)
+
+
+def grid_sheet(lat: float, lon: float) -> dict:
     """The L7018 1:50,000 sheet a point lies on, read from the series index (owner 30 Dec, l7018indexgeo):
     the 30′ × 30′ sheet «CCRR» — CC = ⌊(λ − 75°)·2⌋, RR = ⌊φ·2⌋ + 9 — split in quarters of 15′ (I north-east,
     II south-east, III south-west, IV north-west), and the 1:250,000 sheet it falls in (IMW: the 4° band letter,
@@ -673,7 +731,8 @@ def map_sheets(rows) -> list:
     for nm, _e, _n, lat, lon in rows:
         m = map_sheet(lat, lon)
         out.setdefault((m["name50"], m["name250"]), []).append(nm)
-    return [(sheet_title(a), b, v) for (a, b), v in out.items()]
+    _sheet_table()
+    return [(sheet_title(a), sheet250_title(b), v) for (a, b), v in out.items()]
 
 
 def pegs_of(v, rows) -> str:
@@ -687,19 +746,23 @@ def sheet_steps(lat: float, lon: float) -> list:
     """How the sheet number is worked from the latitude/longitude — [(step, formula, value)]."""
     import math
     m = map_sheet(lat, lon)
+    g = grid_sheet(lat, lon)                 # the arithmetic; a moved coastal frame is corrected after it
     return [("ระวาง 1:50,000 (30′ × 30′)", f"เลขคอลัมน์ = ⌊(λ − 75°) × 2⌋ = ⌊({lon:.6f} − 75) × 2⌋",
-             f"{m['col']:02d}"),
-            ("", f"เลขแถว = ⌊φ × 2⌋ + 9 = ⌊{lat:.6f} × 2⌋ + 9", f"{m['row']:02d}"),
-            ("", "ระวาง = คอลัมน์ ต่อด้วย แถว", m["sheet"]),
-            ("ส่วนของระวาง (15′ × 15′)", f"ขอบระวาง λ {m['sheet_bounds'][0]:.2f}°–{m['sheet_bounds'][2]:.2f}° · "
-             f"φ {m['sheet_bounds'][1]:.2f}°–{m['sheet_bounds'][3]:.2f}° · I ตะวันออกเฉียงเหนือ · II ตะวันออกเฉียงใต้ · "
-             "III ตะวันตกเฉียงใต้ · IV ตะวันตกเฉียงเหนือ", m["name50"]),
+             f"{g['col']:02d}"),
+            ("", f"เลขแถว = ⌊φ × 2⌋ + 9 = ⌊{lat:.6f} × 2⌋ + 9", f"{g['row']:02d}"),
+            ("", "ระวาง = คอลัมน์ ต่อด้วย แถว", g["sheet"]),
+            ("ส่วนของระวาง (15′ × 15′)", f"ขอบระวาง λ {g['sheet_bounds'][0]:.2f}°–{g['sheet_bounds'][2]:.2f}° · "
+             f"φ {g['sheet_bounds'][1]:.2f}°–{g['sheet_bounds'][3]:.2f}° · I ตะวันออกเฉียงเหนือ · II ตะวันออกเฉียงใต้ · "
+             "III ตะวันตกเฉียงใต้ · IV ตะวันตกเฉียงเหนือ", g["name50"]),
             ("ระวาง 1:250,000 (1.5° × 1°)", f"แถบละติจูด 4° = อักษรลำดับ ⌊φ / 4⌋ + 1 · โซน = ⌊(λ + 180) / 6⌋ + 1 · "
              f"ลำดับที่ 1–16 นับจากมุมตะวันตกเฉียงเหนือ ({int(math.floor(lat / 4)) * 4}°–"
              f"{int(math.floor(lat / 4)) * 4 + 4}°N)", m["name250"]),
-            ("ชื่อระวางและอำเภอในระวาง", "จากดัชนีแผนที่ L7018 (ชื่อระวาง ณ 8 ส.ค. 2560 และป้ายชื่ออำเภอในผังดัชนี)",
+            ("ชื่อระวางและอำเภอในระวาง", "จากดัชนีแผนที่ L7018 (กรอบและชื่อระวางปรับปรุง 16 มิ.ย. 2566 · ชื่อเดิมตามดัชนี 8 ส.ค. "
+             "2560 ต่อท้าย «หรือ» · อำเภอจากป้ายในผังดัชนี)",
              (sheet_title(m["name50"]) if sheet_info(m["name50"])["names"] else f"{m['name50']} (ไม่มีชื่อในดัชนี)")
              + (f" · อำเภอ: {', '.join(sheet_info(m['name50'])['amphoe'])}" if sheet_info(m["name50"])["amphoe"] else "")),
+            *([("กรอบระวางเลื่อน", f"จุดอยู่ในกรอบระวางที่พิมพ์เลื่อนจากตาราง 15′ (ระวางชายฝั่ง) — ตามตาราง 15′ จะเป็น "
+                f"{m['moved_from_grid']} แต่กรอบจริงในดัชนีคือ", m["name50"])] if m.get("moved_from_grid") else []),
             ("ระยะถึงขอบระวาง", "ระยะสั้นสุดจากจุดถึงขอบส่วนของระวาง",
              f"{m['edge_m']:,.0f} ม." + (" — ใกล้ขอบ ให้ดูระวางข้างเคียงด้วย" if m["edge_m"] < 300 else ""))]
 
