@@ -53,3 +53,17 @@ def test_report_pdf(tmp_path):
     n = PR.write(tmp_path / "r.pdf", r, {"project": "ทดสอบ"}, ["ผังเมือง: ทดสอบ"])
     assert n >= 4 and (tmp_path / "r.pdf").stat().st_size > 5000
     assert any("กฎเข็มทิศ" in t for t in P.lines(r))
+
+
+def test_csv_import_makes_the_map(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    f = tmp_path / "pegs.csv"
+    f.write_text("ชื่อ,E,N\n" + "\n".join(f"{n},{e + 432400:.3f},{y + 871500:.3f}" for n, e, y in PEGS),
+                 encoding="utf-8")
+    p = SurveyPanel(None)
+    res = p.landdoc_csv(str(f), str(tmp_path / "map.pdf"))
+    assert len(p.landdoc_pegs()) == 11 and abs(res["area"] - 5928.4648) < 1e-3
+    assert (tmp_path / "map.pdf").stat().st_size > 5000 and (tmp_path / "map.png").stat().st_size > 5000
+    assert P.parse_csv("P1,871500.2,432400.1\nP2,871503,432402\nP3,871510,432420")[0][1] == 432400.1   # N, E order

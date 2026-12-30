@@ -59,14 +59,28 @@ def _plot(r, res, x, y, w, h):
         fa = math.radians(s["face_az"])
         q = m((mx, my))
         r.tag(q[0] + 5 * math.sin(fa), q[1] - 5 * math.cos(fa), f"ด.{s['i'] + 1}", 2.6, LP.NAVY)
-    for nm, p in zip(res["names"], pts):
+    from core.wanic_parcel_map import _inside
+    span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
+    done = []
+    for i, (nm, p) in enumerate(zip(res["names"], pts)):
         q = m(p)
         r.p.setPen(r.pen(LP.INK, .3))
         r.p.setBrush(QColor("white"))
         r.p.drawEllipse(r.at(*q), 1.0 * r.mm, 1.0 * r.mm)
-        dx, dy = p[0] - cx, p[1] - cy
+        a_, b_ = pts[i - 1], pts[(i + 1) % len(pts)]
+        la, lb = math.dist(p, a_) or 1, math.dist(p, b_) or 1
+        dx, dy = (p[0] - a_[0]) / la + (p[0] - b_[0]) / lb, (p[1] - a_[1]) / la + (p[1] - b_[1]) / lb
+        if math.hypot(dx, dy) < 1e-9:
+            dx, dy = p[0] - cx, p[1] - cy
         d = math.hypot(dx, dy) or 1
-        r.tag(q[0] + 6 * dx / d, q[1] - 6 * dy / d, nm, 2.6, LP.INK)
+        if _inside(pts, p[0] + dx / d * span * 1e-3, p[1] + dy / d * span * 1e-3):
+            dx, dy = -dx, -dy                              # outward is where the lot is not
+        off = 6.0
+        while any(math.hypot(q[0] + off * dx / d - u, q[1] - off * dy / d - w) < 7.0 for u, w in done) and off < 20:
+            off += 3.0                                     # off the name already there (หมุด 1 / หมุด 2)
+        tq = (q[0] + off * dx / d, q[1] - off * dy / d)
+        done.append(tq)
+        r.tag(tq[0], tq[1], nm, 2.6, LP.INK)
     nx_, ny_ = x + w - 10, y + 12
     r.p.setPen(r.pen(LP.INK, .3))
     r.p.setBrush(QColor(LP.INK))

@@ -2629,6 +2629,17 @@ class SurveyPanel(QWidget):
                       "จากเลขโฉนด แล้ววางค่าพิกัดแปลง")
         bz.clicked.connect(lambda: _safe(self, self.zoning_open))
         row.addWidget(bz)
+        # owner 30 Dec: «เพิ่มปุ่มรองรับ .csv เมื่อนำเข้ามาให้สร้างเป็นรูปแผนที่ มีค่าพิกัด และสัญลักษณ์มาตรฐาน»
+        bc = QPushButton("📥 นำเข้า CSV…")
+        bc.setToolTip("ไฟล์หมุด .csv/.txt: ชื่อ, E, N (, Z) — มีหัวตารางหรือไม่มีก็ได้ (ลำดับ N, E ของกล้องสำรวจก็อ่านได้)"
+                      " แล้วสร้างแผนที่แปลงให้ทันที")
+        bc.clicked.connect(lambda: _safe(self, self.landdoc_csv))
+        row.addWidget(bc)
+        bm = QPushButton("🗺 แผนที่แปลง…")
+        bm.setToolTip("แผนที่ A3 ตามแบบการทำแผนที่: กริดพิกัด UTM ที่ขอบระวาง ทิศเหนือ มาตราส่วนและแถบมาตราส่วน "
+                      "สัญลักษณ์ ตารางพิกัดหมุดและด้าน กรอบชื่อ — บันทึกเป็น PDF และ PNG")
+        bm.clicked.connect(lambda: _safe(self, self.landdoc_map))
+        row.addWidget(bm)
         v.addLayout(row)
         row = QHBoxLayout()
         self.ld_zone = QComboBox()
@@ -2914,6 +2925,66 @@ class SurveyPanel(QWidget):
             pass
         n = PR.write(path, res, info, self._pa_zoning(res))
         self.pa_out.append(f"\nบันทึกรายงาน {n} หน้า: {path}")
+
+    def landdoc_csv(self, path=None, map_to=None):
+        """Pegs from a CSV into the table, the area, then the parcel's map (owner 30 Dec)."""
+        from core import wanic_parcel as PA
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "นำเข้าหมุดจากไฟล์ CSV", "", "CSV / TXT (*.csv *.txt);;ทุกไฟล์ (*)")
+            if not path:
+                return None
+        raw = open(path, "rb").read()
+        for enc in ("utf-8-sig", "cp874", "utf-16"):
+            try:
+                text = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            raise ValueError("อ่านไฟล์ไม่ได้ — บันทึกเป็น CSV UTF-8")
+        pts = PA.parse_csv(text)
+        if len(pts) < 3:
+            raise ValueError("ไฟล์มีหมุดน้อยกว่า 3 หมุด — ต้องมี ชื่อ, E, N ทุกแถว")
+        self.ld_tab.clearContents()
+        self.ld_tab.setRowCount(max(12, len(pts) + 2))
+        for r_, (nm, e, n, _z) in enumerate(pts):
+            for c_, tx in enumerate((nm, f"{e:.3f}", f"{n:.3f}")):
+                self.ld_tab.setItem(r_, c_, QTableWidgetItem(tx))
+        self.ld_doc = dict(self.ld_doc or {}, how=f"นำเข้าจากไฟล์ {path}")
+        self.landdoc_area()
+        return self.landdoc_map(map_to)
+
+    def landdoc_map(self, path=None):
+        from core import wanic_parcel as PA, wanic_parcel_map as PM
+        pegs = self.landdoc_pegs()
+        if len(pegs) < 3:
+            raise ValueError("ใส่หมุดอย่างน้อย 3 หมุดก่อน (หรือกด «นำเข้า CSV…»)")
+        known = {}
+        try:
+            known = self._pa_known()
+        except Exception:                                  # noqa: BLE001 — the tie is optional here
+            known = {}
+        res = PA.analyse(pegs, known=known)
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "บันทึกแผนที่แปลงที่ดิน", "แผนที่แปลงที่ดิน.pdf", "PDF (*.pdf)")
+            if not path:
+                return res
+        import datetime as _dt
+        th_m = ("มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน",
+                "ตุลาคม", "พฤศจิกายน", "ธันวาคม")
+        t_ = _dt.date.today()
+        info = {"project": "", "place": "", "zone": self.ld_zone.currentData(), "datum": self.ld_datum.currentText(),
+                "date": f"{t_.day} {th_m[t_.month - 1]} {t_.year + 543}"}
+        try:
+            from core import wanic_calc as C_
+            info["engineer"] = (getattr(C_, "DEFAULTS", {}) or {}).get("engineer", "")
+        except Exception:                                  # noqa: BLE001
+            pass
+        PM.write_pdf(path, res, info)
+        png = str(path)[:-4] + ".png" if str(path).lower().endswith(".pdf") else str(path) + ".png"
+        PM.write_png(png, res, info)
+        self.ld_out.appendPlainText(f"แผนที่แปลงที่ดิน: {path} และ {png} (มาตราส่วนตามขนาดแปลง กริด UTM ที่ขอบระวาง)")
+        return res
 
     def landdoc_make(self):
         """The pegs, the boundary and the labels into the model, one undo; the earlier ones replaced."""

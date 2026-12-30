@@ -262,3 +262,77 @@ def lines(res: dict) -> list:
         for nm, p in zip(res["names"], t["pts"]):
             o.append(f"  {nm}: E {p[0]:,.3f} · N {p[1]:,.3f}")
     return o
+
+
+_HEAD = {"name": ("name", "ชื่อ", "หมุด", "point", "pt", "id", "no", "station", "จุด"),
+         "e": ("e", "east", "easting", "x", "อี", "ตะวันออก"),
+         "n": ("n", "north", "northing", "y", "เอ็น", "เหนือ"),
+         "z": ("z", "h", "elev", "elevation", "rl", "ระดับ", "ความสูง")}
+
+
+def parse_csv(text: str) -> list:
+    """[(name, E, N, Z or None)] from a CSV / TXT of pegs (owner 30 Dec «เพิ่มปุ่มรองรับ .csv»). A header row names
+    the columns (name/ชื่อ/หมุด, E/X/Easting, N/Y/Northing, Z/H/RL); without one the order is name, E, N[, Z] —
+    unless every row's second figure lies outside the Thai eastings (160 000–850 000) with the third inside them:
+    then name, N, E as a total station writes it. Commas, semicolons, tabs or spaces; rows that are not numbers are skipped."""
+    rows = []
+    for line in (text or "").replace("\ufeff", "").splitlines():
+        if not line.strip():
+            continue
+        f = [x.strip().strip('"') for x in line.replace("\t", ",").replace(";", ",").split(",")]
+        if len(f) == 1:
+            f = line.split()
+        rows.append(f)
+    if not rows:
+        return []
+    cols = None
+    head = [c.strip().lower() for c in rows[0]]
+    if any(c in v for c in head for v in _HEAD.values()):
+        cols = {}
+        for k, names in _HEAD.items():
+            for i, c in enumerate(head):
+                if c in names and k not in cols:
+                    cols[k] = i
+        rows = rows[1:]
+        if "e" not in cols or "n" not in cols:
+            raise ValueError("แถวหัวตารางไม่มีคอลัมน์ E และ N")
+    nums = []
+    for f in rows:
+        try:
+            vals = [float(x.replace(" ", "")) if x else None for x in f]
+        except ValueError:
+            # the first field is a name
+            try:
+                vals = [f[0]] + [float(x.replace(" ", "")) if x else None for x in f[1:]]
+            except ValueError:
+                continue
+        nums.append((f, vals))
+    out = []
+    if cols is None:
+        pairs = [(v[1], v[2]) for _f, v in nums if len(v) >= 3 and isinstance(v[1], float) and isinstance(v[2], float)]
+        # Thai UTM eastings lie 160 000–850 000, northings 600 000–2 300 000: a first figure out of the eastings'
+        # range with the second in it is a northing first (a total station's order)
+        ne = bool(pairs) and all((a > 850_000 or a < 100_000 and a > b) and 100_000 <= b <= 850_000 or
+                                 a > 850_000 > b for a, b in pairs)
+        for k_, (f, v) in enumerate(nums):
+            if len(v) < 3:
+                continue
+            nm = str(f[0]) if not isinstance(v[0], float) or f[0].strip() else f"หมุด {k_ + 1}"
+            a, b = v[1], v[2]
+            if a is None or b is None:
+                continue
+            e, n = (b, a) if ne else (a, b)
+            z = v[3] if len(v) > 3 and isinstance(v[3], float) else None
+            out.append((nm if nm else f"หมุด {k_ + 1}", e, n, z))
+        return out
+    for k_, (f, v) in enumerate(nums):
+        try:
+            e, n = float(v[cols["e"]]), float(v[cols["n"]])
+        except (TypeError, ValueError, IndexError):
+            continue
+        nm = str(f[cols["name"]]) if "name" in cols and cols["name"] < len(f) else f"หมุด {k_ + 1}"
+        z = None
+        if "z" in cols and cols["z"] < len(v) and isinstance(v[cols["z"]], float):
+            z = v[cols["z"]]
+        out.append((nm, e, n, z))
+    return out
