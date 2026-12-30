@@ -578,6 +578,97 @@ def zone_findings(province: str, res: dict, use: str = "บ้านเดี่
     return {"where": w, "plan": plan, "env": env, "check": chk, "inner": inner}
 
 
+def distances(province: str, res: dict, reach: float = 5000.0) -> list:
+    """From the parcel's boundary — its nearest point — to the sea's edge and to every named place within
+    ``reach`` m (owner 30 Dec: «เส้นระยะจากทะเลมาถึงแปลงว่ากี่เมตร และสถานที่สำคัญ เช่น โรงเรียน วัด กี่เมตร»):
+    [{"name", "kind" sea/place, "from": (E, N) on the parcel, "to": (E, N), "d": m}], nearest first."""
+    import numpy as np
+    from core import wanic_zoning as Z
+    t_ = res.get("tie")
+    pts = t_["pts"] if t_ else res["pts"]
+    n = len(pts)
+    edge = []                                                        # the boundary, a point every 2 m
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        k = max(1, int(math.dist(a, b) / 2.0))
+        edge += [(a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k) for j in range(k)]
+    E = np.array(edge, float)
+    out = []
+
+    def nearest(q):
+        d = np.hypot(E[:, 0] - q[0], E[:, 1] - q[1])
+        i = int(d.argmin())
+        return (float(E[i, 0]), float(E[i, 1])), float(d[i])
+    maps = Z._zone_maps(province) if province else {}
+    if "env" in maps:
+        cls, meta = maps["env"]
+        names = meta["classes"]
+        if "8" in names:
+            px = float(meta["px"])
+            cx, cy = float(E[:, 0].mean()), float(E[:, 1].mean())
+            c0 = max(0, int((cx - reach - meta["e0"]) / px))
+            c1 = min(cls.shape[1], int((cx + reach - meta["e0"]) / px) + 1)
+            r0 = max(0, int((meta["n0"] - cy - reach) / px))
+            r1 = min(cls.shape[0], int((meta["n0"] - cy + reach) / px) + 1)
+            sub = cls[r0:r1, c0:c1] == names.index("8") + 1
+            if sub.any() and not sub.all():
+                # the sea's edge: a sea pixel beside one that is not
+                edge_px = sub & ~(np.roll(sub, 1, 0) & np.roll(sub, -1, 0) & np.roll(sub, 1, 1) & np.roll(sub, -1, 1))
+                ys, xs = np.nonzero(edge_px)
+                if ys.size:
+                    se = meta["e0"] + (c0 + xs + 0.5) * px
+                    sn = meta["n0"] - (r0 + ys + 0.5) * px
+                    best = None
+                    for k0 in range(0, len(E), 64):                   # boundary points in chunks
+                        blk = E[k0:k0 + 64]
+                        d = np.hypot(blk[:, 0:1] - se[None, :], blk[:, 1:2] - sn[None, :])
+                        j = int(d.argmin())
+                        bi, si = divmod(j, d.shape[1])
+                        if best is None or d[bi, si] < best[0]:
+                            best = (float(d[bi, si]), (float(blk[bi, 0]), float(blk[bi, 1])),
+                                    (float(se[si]), float(sn[si])))
+                    if best and best[0] <= reach:
+                        out.append({"name": "ชายฝั่งทะเล", "kind": "sea", "from": best[1], "to": best[2],
+                                    "d": best[0]})
+    seen = set()
+    for t, e, nn, k in (Z.zone_lines(province).get("_labels") or []) if province else []:
+        if k != "place" or t in seen:
+            continue
+        seen.add(t)
+        f, d = nearest((float(e), float(nn)))
+        if d <= reach:
+            out.append({"name": t, "kind": "place", "from": f, "to": (float(e), float(nn)), "d": d})
+    return sorted(out, key=lambda r: r["d"])
+
+
+def _dist_lines(g, m, box, rows):
+    """A dimension line from the parcel to each target, its length on it; one off the map ends at the frame."""
+    mx0, my0, mx1, my1 = box
+    for i, r in enumerate(rows):
+        a, b = m(r["from"]), m(r["to"])
+        col = WATER.darker(160) if r["kind"] == "sea" else RED
+        # clip b to the frame
+        bx_, by_ = b
+        t = 1.0
+        for lim, ax in ((mx0, 0), (mx1, 0), (my0, 1), (my1, 1)):
+            da = b[ax] - a[ax]
+            if abs(da) > 1e-9:
+                tt = (lim - a[ax]) / da
+                if 0 < tt < t:
+                    t = tt
+        q = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+        g.line(a, q, col, 0.3, Qt.DashLine)
+        ang = math.atan2(q[1] - a[1], q[0] - a[0])
+        for s_ in (-1, 1):                                          # an arrowhead at the target end
+            g.line(q, (q[0] - 2.2 * math.cos(ang + s_ * 0.35), q[1] - 2.2 * math.sin(ang + s_ * 0.35)), col, 0.3)
+        mid = ((a[0] + q[0]) / 2, (a[1] + q[1]) / 2)
+        deg = -math.degrees(ang)
+        if deg > 90 or deg < -90:
+            deg += 180
+        lab = f"{r['d']:,.0f} ม." + ("" if t >= 1.0 else f" → {r['name']}")
+        g.text(mid[0], mid[1] - 1.6, lab, 2.4, col, "c", True, deg, mask=True)
+
+
 def draw_zone(p: QPainter, mm: float, res: dict, info: dict, key: str):
     """One zoning page: the province's map (``key`` "plan" — the comprehensive plan's land use colours, or "env" —
     the environmental protection areas) round the parcel at a round scale, the parcel in red on it, the classes in
@@ -677,6 +768,9 @@ def draw_zone(p: QPainter, mm: float, res: dict, info: dict, key: str):
         g.text(mx1 + 2.4, y, f"{n_:,.0f}", 2.3, INK, "l")
         n_ += step
     g.rect(mx0, my0, mx1 - mx0, my1 - my0, INK, 0.5)
+    dist_rows = distances(prov, res) if prov else []
+    near = [r for r in dist_rows if r["kind"] == "sea"][:1] + [r for r in dist_rows if r["kind"] == "place"][:6]
+    _dist_lines(g, m, (mx0, my0, mx1, my1), near)
     # the parcel: red, bold, with a ring and its name so it reads at this scale
     p.setPen(g.pen(RED, 0.7))
     p.setBrush(Qt.NoBrush)
@@ -718,9 +812,15 @@ def draw_zone(p: QPainter, mm: float, res: dict, info: dict, key: str):
         for j, ln in enumerate(_wrap_lines(g, lab, 2.4, 92)[:2]):
             g.text(cx0 + 13, y + j * 3.2, ln, 2.4)
         y += 5.2 + (3.2 if g.width(lab, 2.4) > 92 else 0)
-        if y > 140:
+        if y > 120:
             break
     y = legend_features(g, cx0, y + 1.0, feat)
+    if near:
+        g.line((cx0, y), (cx0 + 9, y), RED, 0.3, Qt.DashLine)
+        g.text(cx0 + 13, y, "เส้นระยะจากแนวเขตแปลง (ม.)", 2.5)
+        y += 5.2
+        y = _table(g, cx0, y + 1.0, (70, 24), ("ระยะจากแปลงถึง", "ระยะ (ม.)"),
+                   [(r["name"], f"{r['d']:,.0f}") for r in near], 2.3) + 2.0
     # where the parcel is and what may be built there
     y = max(y + 4, 150.0)
     fz = zone_findings(prov, res, info.get("use") or "บ้านเดี่ยว") if prov else {"plan": [], "env": [], "check": []}

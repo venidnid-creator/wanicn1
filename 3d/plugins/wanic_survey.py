@@ -2891,6 +2891,14 @@ class SurveyPanel(QWidget):
         if w_.get("shore_m") is not None:
             o.append(f"  ห่างแนวชายฝั่งทะเลประมาณ {w_['shore_m']:,.0f} ม.")
         o += [f"  {n_}" for n_ in w_.get("notes") or []]
+        try:                                               # distances from the parcel's boundary (owner 30 Dec)
+            from core import wanic_parcel_map as PM_
+            rows = PM_.distances(prov, res) if prov else []
+            if rows:
+                o.append("ระยะจากแนวเขตแปลง (จุดที่ใกล้ที่สุด เป็นเส้นตรง):")
+                o += [f"  {r_['name']}: {r_['d']:,.0f} ม." for r_ in rows[:10]]
+        except Exception:                                  # noqa: BLE001 — a help
+            pass
         if len(o) == 1:
             o.append("  ยังไม่มีข้อมูลแผนที่ท้ายประกาศของจังหวัดนี้ — ตั้งจังหวัดในหน้าต่าง «ผังเมืองและข้อกำหนดที่ดิน»")
         return o

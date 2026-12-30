@@ -80,3 +80,13 @@ def test_map_has_the_province_zoning_pages(tmp_path):
     assert f["where"].get("env_no") and any("บริเวณที่" in t for t in f["env"])
     assert any("ที่ดินสี" in t for t in f["plan"])
     assert len(PM.pages(P.analyse(PEGS), {"province": "ภูเก็ต"})) == 1        # local coordinates: the parcel only
+
+
+def test_distances_to_the_sea_and_places():
+    from core import wanic_parcel_map as PM, wanic_zoning as Z
+    r = P.analyse(PEGS, known={"หมุด 1": (423000.0, 873250.0)})
+    rows = PM.distances("ภูเก็ต", r)
+    sea = [x for x in rows if x["kind"] == "sea"][0]
+    assert 500 < sea["d"] < 700 and Z.locate("ภูเก็ต", *sea["to"]).get("env_no") == "8"
+    assert any(x["kind"] == "place" and "โรงเรียน" in x["name"] for x in rows)
+    assert [x["d"] for x in rows] == sorted(x["d"] for x in rows)
