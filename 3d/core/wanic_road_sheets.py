@@ -92,9 +92,10 @@ def contours(tin, keep, interval):
         lvl = math.ceil(lo / interval) * interval
         while lvl < hi:
             seg = []
+            lv = lvl + 1e-7      # a shot exactly on the level (21.250 at 0.25 m) would leave a hole in the line
             for p, q in ((a, b), (b, c), (c, a)):
-                if (p[2] - lvl) * (q[2] - lvl) < 0:
-                    f = (lvl - p[2]) / (q[2] - p[2])
+                if (p[2] - lv) * (q[2] - lv) < 0:
+                    f = (lv - p[2]) / (q[2] - p[2])
                     seg.append((p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])))
             if len(seg) == 2:
                 out.append((lvl, (seg[0], seg[1])))

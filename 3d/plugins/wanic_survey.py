@@ -222,6 +222,7 @@ class SurveyPanel(QWidget):
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs)
         for name, build in (("พิกัด / UTM", self._tab_coords), ("เอกสารที่ดิน → หมุด", self._tab_landdoc), ("ทิศ มุม ปรับแก้ รายงาน", self._tab_parcel), ("แผนที่ / เส้นโครง", self._tab_map), ("ยีออเดซี", self._tab_geodesy),
+                            ("งานสำรวจ 1 (โซ่-เทป เข็มทิศ)", self._tab_survey1),
                             ("สมุดสนาม", self._tab_fieldbook), ("วงรอบ", self._tab_traverse), ("ระดับ", self._tab_level), ("สมุดระดับ", self._tab_level_book),
                             ("สายระดับ ไป–กลับ", self._tab_level_line),
                             ("ความสูง GNSS → รทก.", self._tab_gnss),
@@ -527,6 +528,73 @@ class SurveyPanel(QWidget):
                   "295 32 07.0"),
                  (("89 35 33.5", "270 24 28.0"), ("89 35 39.0", "270 24 26.0")), "284.228 284.228 284.228", 0.0, 0.0, 1),
     }
+
+    def _tab_survey1(self, w):
+        """งานสำรวจ 1 (owner 30 Dec, the vocational course book): scale, tape, precision, bearings, obstacle — each
+        filled with the book's own example, so the answer reads against the book."""
+        from PySide6.QtWidgets import QLineEdit
+        v = QVBoxLayout(w)
+        v.addWidget(QLabel("ค่าเริ่มต้นเป็นตัวอย่างในเอกสาร «งานสำรวจ 1» (รหัส 2106-2106) — แก้ตัวเลขแล้วกดคำนวณ"))
+        f = QFormLayout()
+        self.s1 = {}
+        for key, label, val in (
+                ("scale", "มาตราส่วน: ระยะบนแผนที่ (ซม.), ระยะจริง (ม.)", "7, 140"),
+                ("tape", "เทปไม่ได้มาตรฐาน: ระยะที่วัด, ความยาวเทปจริง, ความยาวเทประบุ (ม.)", "278.520, 49.950, 50"),
+                ("temp", "อุณหภูมิ: ระยะ (ม.), อุณหภูมิขณะวัด, อุณหภูมิมาตรฐาน (°C)", "278.520, 35, 20"),
+                ("prec", "ความละเอียดการวัด 2 ครั้ง (ม.)", "273.805, 273.682"),
+                ("brg", "ภาคของทิศ (องศา) → มุมทิศ / ทิศกลับ", "60, 135, 210, 310"),
+                ("ang", "มุมจากภาคของทิศ: ทิศหน้า, ทิศหลัง (คู่ละ 2 ค่า)", "140, 55, 60, 320"),
+                ("next", "ภาคของทิศต่อไป: ภาคของทิศเริ่ม, มุม, มุม, …", "150, 115, 140, 110"),
+                ("obs", "เลี่ยงสิ่งกีดขวาง: มุม α, BC, CD (ม.)", "50, 35.50, 35.50")):
+            e_ = QLineEdit(val)
+            self.s1[key] = e_
+            f.addRow(label, e_)
+        v.addLayout(f)
+        b = QPushButton("คำนวณทั้งหมด")
+        b.clicked.connect(lambda: _safe(self, self.survey1))
+        v.addWidget(b)
+        self.s1_out = _out()
+        v.addWidget(self.s1_out)
+
+    def survey1(self):
+        from core import wanic_survey1 as V
+
+        def nums(k):
+            return [float(x) for x in self.s1[k].text().replace(" ", "").split(",") if x]
+        o = []
+        md, gd = nums("scale")[:2]
+        o.append(f"มาตราส่วน RF = ระยะบนแผนที่ / ระยะจริง = {md:g} ซม. / ({gd:g} × 100) ซม. = 1 : {V.rf(md, gd):,.0f}")
+        m, ta, tn = nums("tape")[:3]
+        o.append(f"ระยะถูก = ระยะผิด × เทปผิด / เทปถูก = {m:,.3f} × {ta:g} / {tn:g} = {V.tape_true(m, ta, tn):,.3f} ม.")
+        L, t, t0 = nums("temp")[:3]
+        ct = V.tape_temperature(L, t, t0)
+        o.append(f"แก้อุณหภูมิ Ct = α (T − T₀) L = {V.STEEL_ALPHA:.7f} × ({t:g} − {t0:g}) × {L:,.3f} = {ct:+.4f} ม. "
+                 f"→ {L + ct:,.4f} ม. (เทปเหล็ก α = 0.0000116 /°C; ใช้ค่าของเทปเส้นนั้นถ้าระบุ)")
+        d1, d2 = nums("prec")[:2]
+        r = V.precision(d1, d2)
+        ok = "ละเอียด (1:10,000–1:30,000)" if r["ratio"] >= 10000 else "ธรรมดา (1:3,000–1:5,000)" if r["ratio"] >= 3000 else \
+            "ต่ำกว่าเกณฑ์งานธรรมดา 1:3,000 — วัดใหม่"
+        o.append(f"ความคลาดเคลื่อน = ผลต่าง / ระยะประมาณ = {r['diff']:.3f} / {r['approx']} = 1 : {r['ratio']:,} → {ok} · "
+                 f"ค่าเฉลี่ย {r['mean']:,.3f} ม.")
+        o.append("มุมทิศ (Bearing) และภาคของทิศกลับ: " + " · ".join(
+            f"{a:g}° = {V.bearing(a)}, กลับ {V.back_azimuth(a):g}° = {V.bearing(V.back_azimuth(a))}" for a in nums("brg")))
+        a = nums("ang")
+        o.append("มุม = ภาคของทิศหน้า (+360°) − ภาคของทิศหลัง: " + " · ".join(
+            f"{a[i]:g}{' + 360' if a[i] < a[i + 1] else ''} − {a[i + 1]:g} = {V.angle_at(a[i], a[i + 1]):g}°"
+            for i in range(0, len(a) - 1, 2)))
+        n_ = nums("next")
+        az, seq = n_[0], []
+        for ang in n_[1:]:
+            nx = V.next_azimuth(az, ang)
+            seq.append(f"{az:g} + {ang:g} {'−' if az + ang >= 180 else '+'} 180 = {nx:g}°")
+            az = nx
+        o.append("ภาคของทิศต่อไป = ภาคของทิศมา + มุม ± 180°: " + " → ".join(seq))
+        al, bc, cd = (nums("obs") + [None])[:3]
+        ob = V.obstacle(al, bc, cd)
+        o.append(f"เลี่ยงสิ่งกีดขวาง: มุม BCD = 180° − 2α = {ob['angle_C']:g}° · BD = CD / sin B × sin C = "
+                 f"{cd or bc:g} / sin {al:g}° × sin {ob['angle_C']:g}° = {ob['BD']:,.3f} ม.")
+        self.s1_out.setPlainText("\n".join(o))
+        return o
 
     def _tab_fieldbook(self, w):
         v = QVBoxLayout(w)
@@ -973,6 +1041,14 @@ class SurveyPanel(QWidget):
         b2 = QPushButton("บันทึก CSV…")
         b2.clicked.connect(lambda: _safe(self, self.save_points))
         row.addWidget(b2)
+        # owner 30 Dec (Contour.pdf step 3, without another program): the points and the contours to DXF
+        self.p_ci = _num(0.05, 10, 2, 0.25, 0.05, " ม.")
+        self.p_ci.setToolTip("ช่วงเส้นชั้นความสูง — เส้นหลัก (สีแดง มีค่ากำกับ) ทุก 4 ช่วง")
+        row.addWidget(QLabel("ช่วงเส้นชั้นความสูง"))
+        row.addWidget(self.p_ci)
+        b3 = QPushButton("บันทึก DXF (จุด + ค่าระดับ + เส้นชั้นความสูง)…")
+        b3.clicked.connect(lambda: _safe(self, self.points_dxf))
+        row.addWidget(b3)
         v.addLayout(row)
         self.p_out = _out()
         v.addWidget(self.p_out)
@@ -989,6 +1065,26 @@ class SurveyPanel(QWidget):
                  f"จุดทั้งหมด {len(pts)} จุด"]
         lines += [f"{n}: N {N:.3f}  E {E:.3f}  Z {Z:.4f} ม. รทก." for n, N, E, Z in self.p_res[:200]]
         self.p_out.setPlainText("\n".join(lines))
+
+    def points_dxf(self, path=None):
+        from core import wanic_survey1 as V
+        if not self.p_res:
+            self.points()
+        if path is None:
+            from PySide6.QtWidgets import QFileDialog
+            path, _ = QFileDialog.getSaveFileName(self, "บันทึกจุดสำรวจและเส้นชั้นความสูง", "contour.dxf", "DXF (*.dxf)")
+            if not path:
+                return None
+        txt, info = V.points_dxf(self.p_res, self.p_ci.value())
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(txt)
+        lv = info["levels"]
+        self.p_out.appendPlainText(
+            f"\nบันทึก DXF: {path}\nจุด {info['points']:,} จุด (ชั้น POINTS, PT_NAME, PT_LEVEL — ค่าระดับเป็น รทก.) · "
+            f"พื้นผิวสามเหลี่ยม {info['triangles']:,} รูป · เส้นชั้นความสูง {info['contours']:,} เส้น"
+            + (f" ระดับ {lv[0]:.2f}–{lv[-1]:.2f} ม. ทุก {self.p_ci.value():g} ม." if lv else "")
+            + "\nเปิดใน AutoCAD ได้เลย — พิกัดเป็น E N จริง ทิศเหนือขึ้นบน")
+        return path, info
 
     def save_points(self):
         if not self.p_res:
