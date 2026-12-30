@@ -127,7 +127,12 @@ class ZoningDialog(QDialog):
             w.currentIndexChanged.connect(lambda _i: self.update_view())
         for w in (self.height, self.z, self.shore):
             w.valueChanged.connect(lambda _v: self.update_view())
+        self.env_no = ""
+        self.where = {}
+        for w in (self.e, self.n):
+            w.valueChanged.connect(lambda _v: self.locate())
         self._province()
+        self.locate()
         if self.keep.isChecked() and Z.search_due(self.province()):
             self.find_online(quiet=True)                     # the weekly check for a new notice
 
@@ -197,14 +202,46 @@ class ZoningDialog(QDialog):
         self.docs.setPlainText("\n".join(lines) or f"ยังไม่มีประกาศของจังหวัด{p}ในโปรแกรม — กด «เพิ่ม/อัปเดตประกาศ»")
         self.update_view()
 
+    def locate(self):
+        """E N → the colour, the environmental area, the distance to the shore read from the maps of the notices
+        (Z.locate); the user can still change each one."""
+        p = self.province()
+        self.where = Z.locate(p, self.e.value() or None, self.n.value() or None)
+        w = self.where
+        self.env_no = w.get("env_no") or ""
+        for box, val in ((self.colour, w.get("colour")), (self.city, w.get("city"))):
+            if val is not None:
+                i = box.findData(val)
+                if i >= 0:
+                    box.blockSignals(True)
+                    box.setCurrentIndex(i)
+                    box.blockSignals(False)
+        if w.get("shore_m") is not None:
+            self.shore.blockSignals(True)
+            self.shore.setValue(round(float(w["shore_m"]), 0))
+            self.shore.blockSignals(False)
+        self.update_view()
+
     def update_view(self):
         p = self.province()
         h = self.height.value() or None
         res = Z.check(p, self.colour.currentData() or "", self.use.currentData() or "", height=h,
                       shore_m=self.shore.value() or None, z_msl=self.z.value() or None,
-                      city=self.city.currentData() or "")
+                      city=self.city.currentData() or "", env_no=getattr(self, "env_no", ""))
         mark = {"ห้าม": "✗", "ได้": "✓", "ตรวจ": "⚠", "ข้อมูล": "•"}
         lines = [f"{mark.get(s, '•')} {t}" for s, t in res]
+        w = getattr(self, "where", {}) or {}
+        if w.get("colour") or w.get("env_label"):
+            got = []
+            if w.get("colour"):
+                got.append(f"ที่ดิน{w['colour']} ({w['plan_doc']})")
+            if w.get("env_label"):
+                got.append(f"บริเวณที่ {w['env_label']} ({w['env_doc']})")
+            if w.get("shore_m") is not None:
+                got.append(f"ห่างแนวชายฝั่งทะเลประมาณ {w['shore_m']:,.0f} ม.")
+            lines.insert(0, "• จากแผนที่ท้ายประกาศ: " + " · ".join(got))
+        for t in w.get("notes") or []:
+            lines.insert(1 if lines else 0, f"⚠ {t}")
         if self.lat_lon:
             lines.insert(0, f"• ตำแหน่งจาก LandsMaps: {self.lat_lon[0]:.6f}, {self.lat_lon[1]:.6f}")
         self.out.setPlainText("\n".join(lines))

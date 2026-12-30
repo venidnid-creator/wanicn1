@@ -190,7 +190,100 @@ def env_zone_of(province: str, shore_m=None, z_msl=None, city: str = ""):
     return None
 
 
-def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl=None, city: str = "") -> list:
+@lru_cache(maxsize=None)
+def _zone_maps(province: str):
+    """The look-up rasters made from the maps at the end of the notices (tools/zoning_map_build.py): {key: (cls,
+    meta)}; {} when the province has none."""
+    p = DATA / f"zoning_map_{province}.npz"
+    if not p.exists():
+        return {}
+    import numpy as np
+    z = np.load(p, allow_pickle=False)
+    meta = json.loads(str(z["meta"]))
+    return {k: (z[k], meta[k]) for k in meta}
+
+
+def _pick(cls, meta, e, n, r=3, skip=()):
+    """The class of the map at (E, N): the most pixels in a (2r+1)² window (labels, roads and the stripes' gaps
+    are not a class), with its share; None off the map."""
+    import numpy as np
+    px = float(meta["px"])
+    col = int((float(e) - float(meta["e0"])) / px)
+    row = int((float(meta["n0"]) - float(n)) / px)
+    h, w = cls.shape
+    if not (0 <= row < h and 0 <= col < w):
+        return None
+    win = cls[max(0, row - r):row + r + 1, max(0, col - r):col + r + 1].ravel()
+    names = meta["classes"]
+    win = np.array([c for c in win if c and names[c - 1] not in skip])
+    if not win.size:
+        return ("", 0.0)
+    vals, cnt = np.unique(win, return_counts=True)
+    i = int(cnt.argmax())
+    return names[int(vals[i]) - 1], float(cnt[i]) / float(cnt.sum())
+
+
+def _sea_distance(cls, meta, e, n, sea="8", reach=800.0):
+    """Metres from (E, N) to the nearest sea pixel within ``reach``; None when farther (or off the map)."""
+    import numpy as np
+    px = float(meta["px"])
+    names = meta["classes"]
+    if sea not in names:
+        return None
+    k = names.index(sea) + 1
+    col = (float(e) - float(meta["e0"])) / px
+    row = (float(meta["n0"]) - float(n)) / px
+    r = int(reach / px) + 1
+    r0, c0 = max(0, int(row) - r), max(0, int(col) - r)
+    win = cls[r0:int(row) + r + 1, c0:int(col) + r + 1]
+    ys, xs = np.nonzero(win == k)
+    if not ys.size:
+        return None
+    d = np.hypot(ys + r0 + 0.5 - row, xs + c0 + 0.5 - col).min() * px
+    return float(d) if d <= reach else None
+
+
+def locate(province: str, e, n) -> dict:
+    """The base data of a parcel at UTM (E, N) read from the maps at the end of the notices (owner 30 Dec: «ทำข้อมูล
+    แม่แบบ … เมื่อนำเข้าโฉนดที่ดินหรือแปลงที่ดินจะได้มีข้อมูลเบื้องต้น»): {"colour", "plan_doc", "env_no", "env_label",
+    "city", "shore_m", "notes": [...]}; keys missing where the map does not cover the point."""
+    out = {"notes": []}
+    maps = _zone_maps(province)
+    if not maps or e is None or n is None or not float(e) or not float(n):
+        return out
+    if "plan" in maps:
+        cls, meta = maps["plan"]
+        hit = _pick(cls, meta, e, n, skip=("แถบสีน้ำตาลอ่อน",))
+        if hit is None:
+            out["notes"].append(f"ตำแหน่งนี้อยู่นอก{meta['title']} — ดูสีที่ดินจาก LandsMaps ชั้น «ผังเมือง»")
+        elif hit[0]:
+            out["colour"], out["plan_doc"] = hit[0], meta["doc"]
+            if hit[1] < 0.7:
+                out["notes"].append(f"ใกล้แนวเขตสีที่ดินบนแผนที่ (ตรงกัน {hit[1] * 100:.0f}% ของรอบจุด) — ตรวจขอบเขตจริง")
+    if "env" in maps:
+        cls, meta = maps["env"]
+        hit = _pick(cls, meta, e, n, skip=("น้ำ",))
+        if hit is None:
+            out["notes"].append(f"ตำแหน่งนี้อยู่นอก{meta['title']}")
+        elif hit[0]:
+            lab = hit[0]
+            out["env_label"] = lab
+            out["env_no"] = {"4ก": "4ก", "4ข": "4ข", "4ค": "4ค"}.get(lab, lab.split(" ")[0])
+            out["env_doc"] = meta["doc"]
+            if lab.startswith("4"):
+                out["city"] = lab[1:]
+            if hit[1] < 0.7:
+                out["notes"].append(f"ใกล้แนวเขตบริเวณบนแผนที่ท้ายประกาศ (ตรงกัน {hit[1] * 100:.0f}% ของรอบจุด) — "
+                                    "ตรวจขอบเขตจริง")
+            out["shore_m"] = _sea_distance(cls, meta, e, n)
+    if len(out) > 1:
+        out["notes"].append("อ่านจากแผนที่ท้ายประกาศ (พิกัด UTM โซน 47 WGS 84 ความละเอียดประมาณ ±10–25 ม.) "
+                            "— เป็นข้อมูลเบื้องต้น ยืนยันกับสำนักงานโยธาธิการและผังเมืองจังหวัด")
+    return out
+
+
+def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl=None, city: str = "",
+          env_no: str = "") -> list:
     """What the documents say of building ``use`` on land of ``colour``: [(state, text)] — state «ห้าม» / «ได้» /
     «ตรวจ» / «ข้อมูล»; each text names the document and its article."""
     out = []
@@ -209,7 +302,12 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
         head = f"{z['doc']} {z.get('article', '')}: ที่ดิน{z['colour']} = ประเภท{z['name']}"
         out.append(("ข้อมูล", head + (f" — ใช้ประโยชน์หลักเพื่อ{z['main_uses']}" if z.get("main_uses") else "")))
         if z.get("other_pct") is not None:
-            out.append(("ข้อมูล", f"กิจการอื่นใช้เพิ่มได้ไม่เกินร้อยละ {z['other_pct']} ของที่ดินประเภทนี้ในแต่ละบริเวณ"))
+            of = z.get("other_of") or "ที่ดินประเภทนี้ในแต่ละบริเวณ"
+            out.append(("ข้อมูล", f"กิจการอื่นใช้เพิ่มได้ไม่เกินร้อยละ {z['other_pct']} ของ{of}"
+                                  + (f" (แก้ไขโดย {z['amended_by']})" if z.get("amended_by") and "ร้อยละ" not in
+                                     z["amended_by"] else "")))
+        if z.get("amended_by") and "ร้อยละ" in z["amended_by"]:
+            out.append(("ข้อมูล", f"แก้ไขโดย {z['amended_by']}"))
         hit = [p for p in z.get("prohibited") or [] if any(w in p for w in words)]
         allow_main = any(w in (z.get("main_uses") or "") for w in words)
         for p in hit:
@@ -218,7 +316,12 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
         if not hit:
             out.append(("ได้" if allow_main else "ตรวจ",
                         f"{use}: {'อยู่ในการใช้ประโยชน์หลักของที่ดินประเภทนี้' if allow_main else 'ไม่อยู่ในรายการห้าม — เป็นกิจการอื่น ใช้ได้ภายในสัดส่วนข้างต้น'}"))
-    ez = env_zone_of(province, shore_m, z_msl, city)
+    ez = next((z for z in env_zones(province) if str(z.get("no")) == str(env_no)), None) if env_no else None
+    if ez is None and env_no == "8":
+        out.append(("ข้อมูล", "บริเวณที่ 8 ตามแผนที่ท้ายประกาศเขตคุ้มครองสิ่งแวดล้อม (พื้นที่ทะเล) — อ่านข้อกำหนด"
+                              "ของบริเวณที่ 8 ในประกาศ"))
+    if ez is None and env_no != "8":
+        ez = env_zone_of(province, shore_m, z_msl, city)
     if ez is not None:
         rule = ez.get("rule") or ""
         out.append(("ข้อมูล", f"{ez['doc']} {ez.get('article', '')}: บริเวณที่ {ez['no']} — {rule}"))
@@ -227,7 +330,7 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
         if height is not None and ez.get("height") is not None and float(height) > float(ez["height"]):
             out.append(("ห้าม", f"อาคารสูง {float(height):.2f} ม. เกินที่ประกาศกำหนด {float(ez['height']):g} ม. "
                                 f"ในบริเวณที่ {ez['no']}"))
-        if shore_m is not None and float(shore_m) < 20.0 and ez.get("from") == 0:
+        if shore_m is not None and float(shore_m) < 20.0 and str(ez.get("no")) == "1":
             out.append(("ห้าม", f"ห่างแนวชายฝั่งทะเล {float(shore_m):.2f} ม. < 20 ม. (ข้อ 6 (1))"))
         for t in (_shipped(province).get("env_notes") or {}).get(ez["doc"]) or []:
             out.append(("ข้อมูล", t))

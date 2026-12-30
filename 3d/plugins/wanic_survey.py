@@ -2762,7 +2762,15 @@ class SurveyPanel(QWidget):
                 prov = str(panel.data().get("province") or "")
         except Exception:                                  # noqa: BLE001 — the province is a help
             prov = ""
-        ZoningDialog(self, prov).exec()
+        e = n = None
+        try:                                               # the deed's pegs, when they are real UTM (owner 30 Dec)
+            pegs = [(x, y) for _k, x, y in self.landdoc_pegs() if 100_000 < x < 900_000 and 100_000 < y < 2_500_000]
+            if pegs:
+                e = sum(x for x, _y in pegs) / len(pegs)
+                n = sum(y for _x, y in pegs) / len(pegs)
+        except Exception:                                  # noqa: BLE001 — the dialog opens without a position
+            e = n = None
+        ZoningDialog(self, prov, e, n).exec()
 
     def landdoc_rnw(self):
         r = (int(self.ld_rai.value()), int(self.ld_ngan.value()), float(self.ld_wa.value()))

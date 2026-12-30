@@ -19,7 +19,7 @@ def test_phuket_has_its_plan_and_environment_notice(tmp_path, monkeypatch):
     docs = Z.documents("ภูเก็ต", today=dt.date(2026, 12, 29))
     kinds = {d["kind"] for d in docs}
     assert {"ผังเมืองรวม", "เขตคุ้มครองสิ่งแวดล้อม"} <= kinds and len(docs) >= 2
-    plan = next(d for d in docs if d["kind"] == "ผังเมืองรวม")
+    plan = next(d for d in docs if d["id"] == "ผังเมืองรวมจังหวัดภูเก็ต พ.ศ. 2554")
     assert plan["state"] == "หมดอายุ" and "ราชกิจจานุเบกษา" in plan["why"]     # past its 5 years: checked
     env = next(d for d in docs if d["kind"] == "เขตคุ้มครองสิ่งแวดล้อม")
     assert env["state"] == "ใช้บังคับ" and env["cancels"]
@@ -32,7 +32,7 @@ def test_plan_colours_and_rules_from_the_regulation(tmp_path, monkeypatch):
     for c in ("สีเหลือง", "สีส้ม", "สีแดง", "สีม่วง", "สีเขียว", "สีน้ำเงิน"):
         assert c in colours
     green = next(z for z in zs if z["colour"] == "สีเขียว")
-    assert green["other_pct"] == 5 and any("อาคารอยู่อาศัยรวม" in p for p in green["prohibited"])
+    assert green["other_pct"] == 30 and "ฉบับที่ 4" in green["amended_by"] and any("อาคารอยู่อาศัยรวม" in p for p in green["prohibited"])
     assert green["article"] == "ข้อ 12"
 
 
