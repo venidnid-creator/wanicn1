@@ -400,6 +400,13 @@ def groups(pegs_local, z: float = 0.0):
     return out
 
 
+def _seg_d(px, py, ax, ay, bx, by) -> float:
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 < 1e-12 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L2))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+
 def _inside_pt(pegs_local, x, y) -> bool:
     c = False
     n = len(pegs_local)
@@ -430,11 +437,16 @@ def labels(pegs_local, pegs, rnw_doc=None, z: float = 0.0) -> list:
                 for i in range(n))
     placed = []
 
+    # the labels are screen text: at the fitted view a character is about span/125 wide, a line span/65 high —
+    # a label stands off by half its own extent along the way out, so a long one does not lie across a steep side
+    cw_, ch_ = span / 125.0, span / 65.0
+
     def _put(x, y, ux, uy, text, base):
         L_ = math.hypot(ux, uy) or 1.0
         ux, uy = ux / L_, uy / L_
-        need = gap * (0.5 + 0.06 * len(text))
-        d_ = base
+        w_ = cw_ * len(text)
+        need = max(gap, 0.55 * w_)
+        d_ = base + 0.5 * (w_ * abs(ux) + ch_ * abs(uy))
         for _ in range(12):
             qx, qy = x + ux * d_, y + uy * d_
             if all(math.hypot(qx - a, qy - b) >= max(need, r_) for a, b, r_ in placed):
@@ -465,5 +477,17 @@ def labels(pegs_local, pegs, rnw_doc=None, z: float = 0.0) -> list:
         t = f"เนื้อที่ {rnw_text(s['rnw'])} ({s['area']:,.2f} ตร.ม.)"
         if rnw_doc:
             t += f" · ตามเอกสาร {rnw_text(rnw_doc)}"
-        out.append((cx, cy, z + 0.5, t))
+        # inside, as far from every side as it can be (a concave lot's centroid can sit by its boundary)
+        best, bxy = -1.0, (cx, cy)
+        x0_, x1_, y0_, y1_ = min(xs_), max(xs_), min(ys_), max(ys_)
+        for i_ in range(1, 30):
+            for j_ in range(1, 30):
+                px_, py_ = x0_ + (x1_ - x0_) * i_ / 30, y0_ + (y1_ - y0_) * j_ / 30
+                if not _inside_pt(pegs_local, px_, py_):
+                    continue
+                dmin = min(_seg_d(px_, py_, pegs_local[k_][1], pegs_local[k_][2], pegs_local[(k_ + 1) % n][1],
+                                  pegs_local[(k_ + 1) % n][2]) for k_ in range(n))
+                if dmin > best:
+                    best, bxy = dmin, (px_, py_)
+        out.append((bxy[0], bxy[1], z + 0.5, t))
     return out
