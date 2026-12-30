@@ -1473,6 +1473,17 @@ class MainWindow(QMainWindow):
                 self, PRODUCT_TH, f"เติมโครงสร้างส่วนราชการตามแผนอัตรากำลัง 2570–2572 ให้แล้ว: เพิ่ม {mp.get('units', 0)} "
                 f"หน่วยงาน {mp.get('positions', 0)} ตำแหน่ง (ของเดิมไม่ถูกลบ) และมาตรฐานกำหนดตำแหน่ง "
                 f"{mp.get('standards', 0)} ข้อ — ดูได้ที่หน้า «จ้างเหมาบุคคล»"))
+        fixed = self.store.setting("import_dept_repaired_n") or "0"
+        if fixed not in ("0", "", "shown"):
+            from PySide6.QtCore import QTimer
+            msg = (f"แก้กองของครุภัณฑ์ที่นำเข้าจากบัญชีผลการตรวจสอบให้ตรงกับไฟล์แล้ว {fixed} รายการ "
+                   "(รุ่นก่อนอ่านหัวกองที่มีเลขหน้าในแถวเดียวกันไม่ได้)" if fixed != "-1" else
+                   "ครุภัณฑ์ที่นำเข้าจากบัญชีผลการตรวจสอบด้วยรุ่นก่อน อาจอยู่ผิดกอง (เช่น ครุภัณฑ์สำรวจของกองช่าง"
+                   "แสดงเป็นกองการศึกษา) เพราะรุ่นก่อนอ่านหัวกองที่มีเลขหน้าไม่ได้\n\nแก้ได้โดย: หน้า «ครุภัณฑ์» → "
+                   "«นำเข้าผลตรวจสอบ (Excel)» → เลือกไฟล์บัญชีเดิมอีกครั้ง — โปรแกรมจะแก้กองและสถานะให้ตรงไฟล์ "
+                   "(ไม่เพิ่มรายการซ้ำ)")
+            QTimer.singleShot(500, lambda: QMessageBox.information(self, PRODUCT_TH, msg))
+            self.store.set_setting("import_dept_repaired_n", "shown")
         try:
             n = self.store.register_missing()
         except Exception:  # noqa: BLE001 — never block opening the file

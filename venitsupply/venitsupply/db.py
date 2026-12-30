@@ -122,6 +122,7 @@ class Store(BudgetMixin, ProcurementMixin, HireMixin, ManpowerMixin, LifecycleMi
         self._attach_init()
         self._case_init()
         self.repair_procurements()
+        self.repair_import_departments()          # กองของครุภัณฑ์ที่นำเข้าด้วยรุ่นเก่า (ครั้งเดียว)
         if self.setting("schema") is None:
             self._seed()
         for k, v in DEFAULT_SETTINGS.items():     # settings added by newer versions

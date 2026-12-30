@@ -695,3 +695,39 @@ def test_blank_contract_form_is_complete(tmp_path):
     assert HR.split_address("12/3 ถนนเทพกระษัตรี ตำบลไม้ขาว อำเภอถลาง จังหวัดภูเก็ต 83110") == dict(
         no="12/3", road="เทพกระษัตรี", sub="ไม้ขาว", dist="ถลาง", prov="ภูเก็ต")
     assert HR.work_hours_parts("วันจันทร์ถึงวันศุกร์ เวลา 08.30 น. ถึง 16.30 น.") == ("จันทร์", "ศุกร์", "08.30", "16.30")
+
+
+def _insp_book(path):
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "บัญชี4 พร้อมใช้งาน"
+    ws.append(["ลำดับ", "หมายเลขครุภัณฑ์", "รายการ", "ได้รับมาเมื่อ", "ราคาที่ได้มา"])
+    ws.append(["กองการศึกษา"])
+    ws.append([1, "400-50-0001", "โต๊ะทำงาน", "01 ตุลาคม 2549", 3000])
+    ws.append(["กองช่าง", None, None, None, None, 14])          # หัวกองที่มีเลขหน้าในแถวเดียวกัน
+    ws.append([2, "078-50-0001", "กล้องวัดระดับ", "01 ตุลาคม 2549", 34000, 15])
+    ws.append([3, "079-51-0002", "กล้องวัดมุมและระยะทาง", "01 ตุลาคม 2550", 364500, 15])
+    wb.save(path)
+
+
+def test_inspection_import_kong_header_with_page_number(tmp_path):
+    """เจ้าของ 30 ธ.ค. 2569: ครุภัณฑ์สำรวจต้องอยู่กองช่าง (หัวกองมีเลขหน้า) · ไฟล์ที่นำเข้าด้วยรุ่นเก่าแก้กองให้เอง."""
+    p = tmp_path / "b.xlsx"
+    _insp_book(p)
+    s = Store(str(tmp_path / "f.vsdb"))
+    s.import_inspection_xlsx(str(p))
+    dept = lambda n: s.one("SELECT d.name FROM assets a JOIN departments d ON d.id=a.department_id "
+                           "WHERE a.number=?", (n,))["name"]
+    assert dept("078-50-0001") == "กองช่าง" and dept("079-51-0002") == "กองช่าง" and dept("400-50-0001") == "กองการศึกษา"
+    # จำลองข้อมูลที่นำเข้าด้วยรุ่นเก่า (ค้างอยู่กองการศึกษา) + ไฟล์ที่เก็บไว้ในโปรแกรม
+    edu = s.one("SELECT id FROM departments WHERE name='กองการศึกษา'")["id"]
+    s.con.execute("UPDATE assets SET department_id=?", (edu,))
+    s.attach_file("ครุภัณฑ์", str(p), title="บัญชีผลการตรวจสอบพัสดุประจำปี (ไฟล์ที่นำเข้า)")
+    s.set_setting("import_dept_repaired", "")
+    assert s.repair_import_departments() == 2 and dept("078-50-0001") == "กองช่าง"
+    assert s.repair_import_departments() == 0                     # ครั้งเดียว
+    # ไม่มีไฟล์เก็บไว้: นำเข้าไฟล์เดิมอีกครั้งก็แก้กองได้ ไม่เพิ่มรายการซ้ำ
+    s.con.execute("UPDATE assets SET department_id=?", (edu,))
+    st = s.import_inspection_xlsx(str(p))
+    assert st["added"] == 0 and st["updated"] == 3 and dept("079-51-0002") == "กองช่าง"

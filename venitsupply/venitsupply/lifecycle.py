@@ -625,20 +625,8 @@ class LifecycleMixin:
         return rows
 
     # ------------------------------------------------------------ import
-    def import_inspection_xlsx(self, path) -> dict:
-        """นำเข้าบัญชีผลการตรวจสอบพัสดุประจำปี (บัญชี 1 ชำรุด · 2 ซาก · 3 สูญหาย · 4 พร้อมใช้งาน · 5 รอซ่อม):
-        แถวชื่อกองเป็นหัวกลุ่ม; รายการที่มีเลขรหัสเดิมในโปรแกรม = ปรับปรุงสถานะ/หน่วยงาน, ไม่มี = เพิ่มใหม่."""
-        import openpyxl
-        wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
-        cats = {c["code"]: c["id"] for c in self.categories("asset")}
-        stats = dict(added=0, updated=0, skipped=0, components=0, sheets={}, unclassified=0, fixed=0)
-        # รุ่นก่อน 2026.12.21.1 นำส่วนประกอบ (แถว «1. …» ไม่มีเลขรหัส ราคา 0) เข้าเป็นครุภัณฑ์ — ลบออกก่อนนำเข้าใหม่
-        bad = [r["id"] for r in self.con.execute(
-            "SELECT id, name FROM assets WHERE number IS NULL AND COALESCE(price,0)=0 AND method=?",
-            ("นำเข้าจากบัญชีตรวจสอบพัสดุ",)) if re.match(r"^\s*(\d+[.)]|[-•])", r["name"] or "")]
-        for i in bad:
-            self.con.execute("DELETE FROM assets WHERE id=?", (i,))
-        stats["fixed"] = len(bad)
+    def _parse_inspection_wb(self, wb, stats) -> list:
+        """แถวของบัญชีผลการตรวจสอบ (ทุกแผ่น) พร้อมกองของหัวกลุ่ม — ใช้ทั้งนำเข้าและซ่อมกองย้อนหลัง."""
         staged = []
         for ws in wb.worksheets:
             status = next((st for key, st in STATUS_BY_SHEET if key in ws.title), None)
@@ -704,6 +692,63 @@ class LifecycleMixin:
                                    elaas=extra[0] if extra else "", components=[], est=est))
                 n += 1
             stats["sheets"][ws.title] = n
+        return staged
+
+    def repair_import_departments(self) -> int:
+        """แก้กองของครุภัณฑ์ที่นำเข้าด้วยรุ่นก่อน 2026.12.21.1 (หัวกองที่มีเลขหน้าในแถวเดียวกันอ่านไม่ได้
+        รายการทั้งหมดจึงค้างอยู่ในกองก่อนหน้า เช่น ครุภัณฑ์สำรวจของกองช่างไปอยู่กองการศึกษา) — อ่านจากไฟล์ที่นำเข้า
+        ซึ่งเก็บไว้ในโปรแกรม ทำครั้งเดียวต่อไฟล์ข้อมูล (เจ้าของ 30 ธ.ค. 2569)."""
+        if self.setting("import_dept_repaired") == "1":
+            return 0
+        row = self.one("SELECT data FROM attachments WHERE kind='ครุภัณฑ์' AND title LIKE 'บัญชีผลการตรวจสอบพัสดุประจำปี%' "
+                       "ORDER BY id DESC LIMIT 1") if self.one("SELECT name FROM sqlite_master WHERE name='attachments'") else None
+        n = 0
+        if row and row["data"]:
+            import io
+            import openpyxl
+            try:
+                wb = openpyxl.load_workbook(io.BytesIO(row["data"]), data_only=True, read_only=True)
+                staged = self._parse_inspection_wb(wb, dict(components=0, sheets={}))
+            except Exception:  # noqa: BLE001 — ไฟล์เสีย/ไม่ใช่ Excel: ข้าม
+                staged = []
+            seen = set()
+            for r in staged:
+                num = r["number"] or None
+                if num and num in seen:
+                    k = 2
+                    while f"{num}#{k}" in seen:
+                        k += 1
+                    num = f"{num}#{k}"
+                if not num or not r["dept"]:
+                    continue
+                seen.add(num)
+                d = self.one("SELECT id FROM departments WHERE name=?", (r["dept"],))
+                did = d["id"] if d else self.run("INSERT INTO departments(name) VALUES(?)", (r["dept"],))
+                cur = self.con.execute("UPDATE assets SET department_id=? WHERE number=? AND method=? "
+                                       "AND COALESCE(department_id,0)<>?", (did, num, "นำเข้าจากบัญชีตรวจสอบพัสดุ", did))
+                n += cur.rowcount
+        elif self.one("SELECT 1 FROM assets WHERE method=? LIMIT 1", ("นำเข้าจากบัญชีตรวจสอบพัสดุ",)):
+            n = -1                                   # นำเข้าด้วยรุ่นเก่าที่ยังไม่เก็บไฟล์ไว้ → ต้องนำเข้าไฟล์อีกครั้ง
+        self.con.commit()
+        self.set_setting("import_dept_repaired", "1")
+        self.set_setting("import_dept_repaired_n", str(n))
+        return n
+
+    def import_inspection_xlsx(self, path) -> dict:
+        """นำเข้าบัญชีผลการตรวจสอบพัสดุประจำปี (บัญชี 1 ชำรุด · 2 ซาก · 3 สูญหาย · 4 พร้อมใช้งาน · 5 รอซ่อม):
+        แถวชื่อกองเป็นหัวกลุ่ม; รายการที่มีเลขรหัสเดิมในโปรแกรม = ปรับปรุงสถานะ/หน่วยงาน, ไม่มี = เพิ่มใหม่."""
+        import openpyxl
+        wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+        cats = {c["code"]: c["id"] for c in self.categories("asset")}
+        stats = dict(added=0, updated=0, skipped=0, components=0, sheets={}, unclassified=0, fixed=0)
+        # รุ่นก่อน 2026.12.21.1 นำส่วนประกอบ (แถว «1. …» ไม่มีเลขรหัส ราคา 0) เข้าเป็นครุภัณฑ์ — ลบออกก่อนนำเข้าใหม่
+        bad = [r["id"] for r in self.con.execute(
+            "SELECT id, name FROM assets WHERE number IS NULL AND COALESCE(price,0)=0 AND method=?",
+            ("นำเข้าจากบัญชีตรวจสอบพัสดุ",)) if re.match(r"^\s*(\d+[.)]|[-•])", r["name"] or "")]
+        for i in bad:
+            self.con.execute("DELETE FROM assets WHERE id=?", (i,))
+        stats["fixed"] = len(bad)
+        staged = self._parse_inspection_wb(wb, stats)
         # ประเภท: คำค้นจากชื่อ แล้วใช้กลุ่มเลขรหัส (3 หลักแรก) ที่ส่วนใหญ่จัดได้
         by_prefix = {}
         for r in staged:
