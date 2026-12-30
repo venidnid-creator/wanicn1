@@ -139,3 +139,22 @@ def test_the_province_is_remembered_and_searched_weekly(tmp_path, monkeypatch):
     off = Z.search_online("ขอนแก่น", fetch=lambda url: (_ for _ in ()).throw(OSError("offline")))
     assert off["error"] and off["items"] == []
     assert all(u.startswith("https://") for _l, u in Z.search_links("ขอนแก่น"))
+
+
+def test_eight_provinces_2560():
+    """The 2560 comprehensive plans of 8 provinces (owner 30 Dec, yotathai «cityplan-8province»): shipped, read in both
+    layouts (numbered areas, and the coded ช. 1 / ก. 1 types of Nong Khai and Rayong)."""
+    from core import wanic_zoning as Z
+    eight = ("กำแพงเพชร", "ตาก", "นครราชสีมา", "พระนครศรีอยุธยา", "ระยอง", "สุโขทัย", "สุราษฎร์ธานี", "หนองคาย")
+    assert set(eight) <= set(Z.provinces())
+    for p in eight:
+        zs = Z.plan_zones(p)
+        assert len(zs) >= 5 and all(z["colour"] and z["main_uses"] and z["article"] for z in zs), p
+        assert all(len(x) <= 1500 for z in zs for x in z["prohibited"]), p
+    nk = {z["areas"] for z in Z.plan_zones("หนองคาย")}
+    assert {"ช. 1", "ช. 4", "ก. 1", "อก.", "ป."} <= nk
+    assert {"ช. 1", "ช. 2"} <= {z["areas"] for z in Z.plan_zones("ระยอง")}
+    r = Z.check("หนองคาย", "สีชมพู|ช. 2", "บ้านเดี่ยว/บ้านแฝด (อยู่อาศัย)")
+    assert "(ช. 2)" in r[0][1] and any("ข้อ 1 (4)" in t for _s, t in r)
+    assert any(s == "ห้าม" for s, _t in Z.check("กำแพงเพชร", "สีชมพู", "โรงงาน"))
+    assert any(s == "ได้" for s, _t in Z.check("นครราชสีมา", "สีชมพู", "บ้านเดี่ยว/บ้านแฝด (อยู่อาศัย)"))

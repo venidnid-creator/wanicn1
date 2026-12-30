@@ -312,7 +312,9 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
     for d in docs:
         if d["state"] in ("หมดอายุ", "ไม่ทราบ"):
             out.append(("ตรวจ", f"{d['title']}: {d['state']} — {d['why']}"))
-    z = next((z for z in plan_zones(province) if _norm(z.get("colour")) == _norm(colour)), None)
+    colour, _, areas = str(colour or "").partition("|")     # «สีชมพู|ช. 2»: one of the coded types of a colour
+    z = next((z for z in plan_zones(province) if _norm(z.get("colour")) == _norm(colour)
+              and (not areas or _norm(z.get("areas")) == _norm(areas))), None)
     words = USES.get(use, (use,))
     if z is None:
         out.append(("ตรวจ", f"ไม่พบที่ดิน{colour}ในผังเมืองรวมที่บันทึกไว้ — ตรวจสีจากแผนที่ผังเมือง (LandsMaps ชั้น "
@@ -320,6 +322,9 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
     else:
         head = f"{z['doc']} {z.get('article', '')}: ที่ดิน{z['colour']} = ประเภท{z['name']}"
         out.append(("ข้อมูล", head + (f" — ใช้ประโยชน์หลักเพื่อ{z['main_uses']}" if z.get("main_uses") else "")))
+        dn = next((d.get("note") or "" for d in docs if d["id"] == z["doc"]), "")
+        if "ข้อ 1 (4)" in dn:                   # a provincial plan gives way to a city / community plan
+            out.append(("ตรวจ", dn.split(" · ", 1)[-1]))
         if z.get("other_pct") is not None:
             of = z.get("other_of") or "ที่ดินประเภทนี้ในแต่ละบริเวณ"
             out.append(("ข้อมูล", f"กิจการอื่นใช้เพิ่มได้ไม่เกินร้อยละ {z['other_pct']} ของ{of}"
@@ -334,7 +339,7 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
             out.append(("ห้าม", f"ห้าม: {p}{exc}"))
         if not hit:
             out.append(("ได้" if allow_main else "ตรวจ",
-                        f"{use}: {'อยู่ในการใช้ประโยชน์หลักของที่ดินประเภทนี้' if allow_main else 'ไม่อยู่ในรายการห้าม — เป็นกิจการอื่น ใช้ได้ภายในสัดส่วนข้างต้น'}"))
+                        f"{use}: {'อยู่ในการใช้ประโยชน์หลักของที่ดินประเภทนี้' if allow_main else 'ไม่อยู่ในรายการห้าม — เป็นกิจการอื่น ใช้ได้' + ('ภายในสัดส่วนข้างต้น' if z.get('other_pct') is not None else 'ตามเงื่อนไขของข้อนี้ (อ่านข้อความเต็ม)')}"))
     ez = next((z for z in env_zones(province) if str(z.get("no")) == str(env_no)), None) if env_no else None
     if ez is None and env_no == "8":
         out.append(("ข้อมูล", "บริเวณที่ 8 ตามแผนที่ท้ายประกาศเขตคุ้มครองสิ่งแวดล้อม (พื้นที่ทะเล) — อ่านข้อกำหนด"
@@ -430,8 +435,10 @@ def parse_zones(text: str) -> list:
     article, text}] — numbered «(1) ที่ดินในบริเวณหมายเลข … ที่กำหนดไว้เป็นสี… ให้เป็นที่ดินประเภท…» and each
     type's article «ข้อ n ที่ดินประเภท… ให้ใช้ประโยชน์ที่ดินเพื่อ… เป็นส่วนใหญ่ … ห้ามใช้ประโยชน์ที่ดินเพื่อ … (1) (2)»."""
     import re
+    head = re.compile(r"^\s*(?:หน้า\s*[๐-๙0-9]+|เล่ม\s*[๐-๙0-9]+\s*ตอน(?:ที่|พิเศษ)?\s*[๐-๙0-9]+\s*[กขคง]|"
+                      r"[๐-๙0-9]{1,2}\s*[ก-๙]+\s*[๐-๙0-9]{4})\s*$")      # the gazette's running head
     lines = [ln for ln in str(text or "").split("\n") if ln.strip() and "ราชกิจจานุเบกษา" not in ln
-             and not re.search(r"^\s*หน้า\s*[๐-๙0-9]+\s*$", ln)]
+             and not head.search(ln)]
     t = "\n".join(re.sub(r"\s+", " ", ln).strip() for ln in lines)
     t = re.sub(r"(?<=[\u0e00-\u0e7f]) (?=[\u0e00-\u0e7f])", "", t).translate(_TH_DIGITS).replace("\u0e4d\u0e32", "\u0e33")
     zones = []
@@ -440,16 +447,35 @@ def parse_zones(text: str) -> list:
                          r"ให้เป็นที่ดินประเภท(.+?)(?=\(\d+\)ที่ดินในบริเวณ|ข้อ\d)", tz, re.S):
         zones.append({"no": int(m.group(1)), "areas": f"{m.group(2)}–{m.group(3)}" if m.group(3) else m.group(2),
                       "colour": m.group(4).strip(), "name": m.group(5).strip()})
+    # the newer layout (owner 30 Dec, the 2560 plans of Rayong / Nong Khai): «(1) ที่ดินประเภท ช. 1 ถึง ช. 4 ที่กำหนดไว้
+    # เป็นสีชมพู ให้เป็นที่ดินประเภทชุมชน …» — a group of coded types, each with its own article «ข้อ n ที่ดินประเภท ช. 1»
+    groups = []
+    for m in re.finditer(r"\((\d+)\)ที่ดินประเภท([ก-ฮ]{1,2}\.[^()]{0,30}?)ที่กำหนดไว้เป็น(.+?)ให้เป็นที่ดินประเภท"
+                         r"(.+?)(?:โดยมีวัตถุประสงค์|มีวัตถุประสงค์|(?=\(\d+\)ที่ดิน|ข้อ\d))", tz, re.S):
+        if any(z["no"] == int(m.group(1)) for z in zones):
+            continue
+        groups.append({"no": int(m.group(1)), "codes": re.sub(r"\s+", " ", m.group(2)).strip(),
+                       "prefix": m.group(2).strip().split(".")[0] + ".", "colour": m.group(3).strip(),
+                       "name": m.group(4).strip()})
+
+    def _group(code):
+        pre = code.replace(" ", "").split(".")[0] + "."
+        return next((g for g in groups if g["prefix"] == pre), None)
     words = {"ห้า": 5, "สิบ": 10, "สิบห้า": 15, "ยี่สิบ": 20, "สาม": 3, "หนึ่ง": 1, "สอง": 2, "ยี่สิบห้า": 25,
              "สามสิบ": 30}
     arts = list(re.finditer(r"ข้อ(\d+)ที่ดินประเภท", t))
     for i, a in enumerate(arts):
-        flat = t[a.start():arts[i + 1].start() if i + 1 < len(arts) else len(t)].replace("\n", "")
-        nm = re.match(r"ข้อ\d+ที่ดินประเภท(.+?)ให้ใช้ประโยชน์ที่ดิน", flat)
+        end = arts[i + 1].start() if i + 1 < len(arts) else len(t)
+        nxt = re.compile(rf"ข้อ{int(a.group(1)) + 1}(?!\d)").search(t, a.end())   # the next article, whatever it is
+        if nxt and nxt.start() < end:
+            end = nxt.start()
+        flat = t[a.start():end].replace("\n", "")
+        nm = re.match(r"ข้อ\d+ที่ดินประเภท(.+?)(?=ให้ใช้ประโยชน์ที่ดิน|เป็นที่ดินประเภท|ที่มีวัตถุประสงค์)", flat)
         if not nm:
             continue
         name = nm.group(1).strip()
-        uses = re.search(r"ให้ใช้ประโยชน์ที่ดินเพื่อ(.+?)เป็นส่วนใหญ่", flat)
+        uses = re.search(r"ให้ใช้ประโยชน์ที่ดินเพื่อ(.+?)(?:เป็นส่วนใหญ่|สำหรับการใช้ประโยชน์|ที่ดินประเภทนี้|"
+                         r"การใช้ประโยชน์ที่ดินเพื่อกิจการ|เท่านั้น)", flat)
         quota = re.search(r"ไม่เกินร้อยละ(\S+?)ของที่ดินประเภทนี้", flat)
         q = None
         if quota:
@@ -468,17 +494,29 @@ def parse_zones(text: str) -> list:
             for a_, b_ in zip(marks, marks[1:] + [len(body)]):
                 item = re.split(r"ถ้ามีการ|ข้อห้ามการ", body[a_:b_].split(")", 1)[1])[0].strip()
                 if item:
-                    pro.append(item)
+                    pro.append(item[:1500])
+        if not uses:                       # the coded layout states its purpose, not its uses
+            uses = re.search(r"มีวัตถุประสงค์เพื่อ(.+?)(?:ที่ดินประเภทนี้|$)", flat) or \
+                re.search(r"ให้เป็นไปดังต่อไปนี้(.+?)(?=ข้อ\d|$)", flat)
         rec = {"main_uses": uses.group(1).strip() if uses else "", "other_pct": q, "prohibited": pro,
                "article": f"ข้อ {a.group(1)}", "text": re.sub(r"\s+", " ", flat).strip()[:6000]}
         z = next((z for z in zones if not z.get("article") and
                   (z["name"].replace(" ", "") == name.replace(" ", "") or z["name"].startswith(name[:18]) or
                    name.startswith(z["name"][:18]))), None)
-        if z:
+        cm = re.fullmatch(r"([ก-ฮ]{1,2}\.\s*\d*)", name)
+        g = _group(cm.group(1)) if cm else None
+        if g and not z:
+            code = cm.group(1).strip()
+            zones.append({"no": g["no"], "areas": code, "colour": g["colour"], "name": f"{g['name']} ({code})", **rec})
+        elif z:
             z.update(rec)
         else:
             zones.append({"no": None, "areas": "", "colour": "", "name": name, **rec})
-    return zones
+    for g in groups:                       # a group with no article of its own (its rules sit in the group's text)
+        if not any(z["no"] == g["no"] for z in zones):
+            zones.append({"no": g["no"], "areas": g["codes"], "colour": g["colour"], "name": g["name"],
+                          "main_uses": "", "other_pct": None, "prohibited": [], "article": "", "text": ""})
+    return sorted(zones, key=lambda z: (z["no"] is None, z["no"] or 0, str(z.get("areas"))))
 
 
 def parse_notice(text: str) -> dict:

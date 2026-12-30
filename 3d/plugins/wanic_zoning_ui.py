@@ -192,8 +192,11 @@ class ZoningDialog(QDialog):
         p = self.province()
         self.colour.blockSignals(True)
         self.colour.clear()
-        for z in Z.plan_zones(p):
-            self.colour.addItem(f"{z['colour']} — {z['name']}", z["colour"])
+        zs = Z.plan_zones(p)
+        for z in zs:
+            dup = sum(1 for y in zs if y["colour"] == z["colour"]) > 1       # ช. 1 / ช. 2 … on one colour
+            self.colour.addItem(f"{z['colour']} — {z['name']}" + (f" · บริเวณ {z['areas']}" if dup and z.get("areas") else ""),
+                                f"{z['colour']}|{z['areas']}" if dup else z["colour"])
         self.colour.blockSignals(False)
         lines = []
         for d in Z.documents(p):
