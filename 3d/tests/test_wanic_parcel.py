@@ -206,3 +206,6 @@ def test_moved_coastal_sheet():
     assert any(a == "กรอบระวางเลื่อน" for a, _b, _c in P.sheet_steps(10.9, 99.55))
     assert P.grid_sheet(10.9, 99.55)["name50"] == "4930 IV"
     assert P.map_sheet(7.89, 98.39)["name50"] == "4624 I" and not P.map_sheet(7.89, 98.39).get("moved_from_grid")
+    # 5 m south of a sheet edge: the grid answers (the file's ordinary frames sit ~106 m off it — a digitising offset)
+    assert P.map_sheet(13.99995, 100.6)["name50"] == "5136 IV" and not P.map_sheet(13.99995, 100.6)["framed"]
+    assert len(P._special_frames()) == 50

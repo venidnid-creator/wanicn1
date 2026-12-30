@@ -781,25 +781,46 @@ def _ring_edge_m(lat, lon, ring) -> float:
     return best
 
 
+def _special_frames() -> dict:
+    """The frames that leave the 15′ grid: moved a quarter (13 coastal sheets) or extended past their quarter by more
+    than 0.01° (37 sheets). The other frames of the file sit a median 106 m south of the grid with no shift east —
+    a digitising offset, not the printed neatline — so those sheets are read off the grid, as the printed indexes."""
+    global _SPECIAL
+    if _SPECIAL is None:
+        _SPECIAL = {}
+        for k, rec in _sheet_table().items():
+            f = rec.get("f")
+            if not f:
+                continue
+            la = sum(q[0] for q in f) / len(f)
+            lo = sum(q[1] for q in f) / len(f)
+            g = grid_sheet(la, lo)
+            w, s_, e, n = g["bounds"]
+            ext = max(max(min(abs(q[1] - w), abs(q[1] - e)) for q in f), 0.0)
+            if g["name50"] != k or ext > 0.01:
+                _SPECIAL[k] = f
+    return _SPECIAL
+
+
+_SPECIAL = None
+
+
 def map_sheet(lat: float, lon: float) -> dict:
-    """The L7018 sheet of a point: inside the official frames of the index (owner 30 Dec, L7018IndexEPSG3395 —
-    830 frames; 12 coastal sheets are moved or extended off the 15′ grid, e.g. 4933 I อ.ปราณบุรี lies a quarter
-    east of its grid place), else the grid of :func:`grid_sheet`. ``framed`` says which one answered."""
+    """The L7018 sheet of a point: the official frame where the index prints a sheet off the 15′ grid (owner 30 Dec,
+    L7018IndexEPSG3395 — 13 coastal sheets moved a quarter east, e.g. 4830 I สถานีมาบอำมฤต, and 37 extended to take
+    in the coast), else the grid of :func:`grid_sheet`. ``framed`` says a special frame answered."""
     g = grid_sheet(lat, lon)
-    t = _sheet_table()
-    own = (t.get(g["name50"]) or {}).get("f")
-    if own and _inside(lat, lon, own):
-        return dict(g, framed=True, edge_m=_ring_edge_m(lat, lon, own))
-    for k, rec in t.items():
-        f = rec.get("f")
-        if f and k != g["name50"] and _inside(lat, lon, f):
+    for k, f in _special_frames().items():
+        if _inside(lat, lon, f):
             col, row, q = int(k[:2]), int(k[2:4]), k.split(" ")[1]
             e_, n_ = {v: k_ for k_, v in _QUAD.items()}[q]
             std = grid_sheet((row - 9) / 2 + 0.25 * n_ + 0.125, 75 + col / 2 + 0.25 * e_ + 0.125)
             lo = [p[1] for p in f]
             la = [p[0] for p in f]
-            return dict(std, framed=True, moved_from_grid=g["name50"], edge_m=_ring_edge_m(lat, lon, f),
-                        bounds=(min(lo), min(la), max(lo), max(la)))
+            out = dict(std, framed=True, edge_m=_ring_edge_m(lat, lon, f), bounds=(min(lo), min(la), max(lo), max(la)))
+            if k != g["name50"]:
+                out["moved_from_grid"] = g["name50"]
+            return out
     return dict(g, framed=False)
 
 
