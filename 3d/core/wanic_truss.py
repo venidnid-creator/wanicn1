@@ -215,21 +215,23 @@ def solve(t: Truss, loads: dict, EA: float = 1.0) -> dict:
         if kind == "pin":
             fixed.add(2 * nd)
     free = [i for i in range(2 * nn) if i not in fixed]
-    A = [[K[r][c] for c in free] + [F[r]] for r in free]
-    m_ = len(free)
-    for c in range(m_):
-        piv = max(range(c, m_), key=lambda r: abs(A[r][c]))
-        if abs(A[piv][c]) < 1e-12:
-            raise ValueError("โครง Truss ไม่มีเสถียรภาพ (unstable) — ตรวจชิ้นส่วนและจุดรองรับ")
-        A[c], A[piv] = A[piv], A[c]
-        for r in range(m_):
-            if r != c:
-                f = A[r][c] / A[c][c]
-                if f:
-                    A[r] = [A[r][j] - f * A[c][j] for j in range(m_ + 1)]
+    # numpy's LU (owner 30 Dec: a 108 m dome's arch, ~300 unknowns, took minutes in the pure-Python elimination and
+    # the dome window stopped answering) — the same stiffness, the same answer
+    import numpy as np
+    Kf = np.array([[K[r][c] for c in free] for r in free], dtype=float)
+    Ff = np.array([F[r] for r in free], dtype=float)
+    scale = max(float(np.abs(Kf).max()) if Kf.size else 1.0, 1e-30)
+    try:
+        uf = np.linalg.solve(Kf, Ff)
+    except np.linalg.LinAlgError:
+        raise ValueError("โครง Truss ไม่มีเสถียรภาพ (unstable) — ตรวจชิ้นส่วนและจุดรองรับ") from None
+    resid = float(np.abs(Kf @ uf - Ff).max()) if Kf.size else 0.0
+    if Kf.size and (not np.all(np.isfinite(uf)) or float(np.abs(uf).max()) * scale > 1e12 * max(
+            float(np.abs(Ff).max()), 1e-9) or resid > 1e-6 * max(float(np.abs(Ff).max()), 1.0)):
+        raise ValueError("โครง Truss ไม่มีเสถียรภาพ (unstable) — ตรวจชิ้นส่วนและจุดรองรับ")
     u = [0.0] * (2 * nn)
     for i, dof in enumerate(free):
-        u[dof] = A[i][m_] / A[i][i]
+        u[dof] = float(uf[i])
     force = []
     for (a, b, _g), L in zip(t.members, lens):
         (x1, y1), (x2, y2) = t.nodes[a], t.nodes[b]

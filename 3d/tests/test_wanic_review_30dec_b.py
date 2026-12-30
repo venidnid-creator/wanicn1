@@ -65,3 +65,16 @@ def test_pr4_amounts_in_baht_and_satang():
     sh = T._pr4(T.compute([], td), T.settings_of(td))
     nums = [c for row in sh.rows for c, _s in row if isinstance(c, float)]
     assert nums and all(abs(x * 100 - round(x * 100)) < 1e-6 for x in nums)
+
+
+def test_wide_dome_designs_in_seconds():
+    """Owner 30 Dec «Not Responding»: a football dome with 20 m of run-off (a 108 m arch) took minutes."""
+    import time
+    from core import wanic_building as B, wanic_dome as DM
+    d = B.default_data()
+    d["floors"] = []
+    d["dome"] = {"on": True, "court": "football", "length": 105, "width": 68, "runoff": 20, "count": 1, "col_h": 6,
+                 "rise_ratio": 0.15, "bay_max": 6}
+    t = time.time()
+    r = DM.design(d)
+    assert time.time() - t < 30 and r["members"]

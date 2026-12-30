@@ -5317,7 +5317,7 @@ class DomeDialog(QDialog):
                 w.setSpecialValueText("— ยังไม่ได้กรอก (ต้องกรอก) —")
                 w.setToolTip("ระยะว่างรอบเส้นสนามถึงเสา/ขอบพื้น ตามกติกาหรือที่ผู้ออกแบบกำหนด — โปรแกรมไม่ใส่ค่าให้เอง "
                              "(ดูกติกาของกีฬานั้นหรือมาตรฐานสนามที่ใช้)")
-            w.valueChanged.connect(lambda _v: self.update_view())
+            w.valueChanged.connect(lambda _v: self._later())
             self.sp[key] = w
             f.addRow(th, w)
         self.fam = QComboBox()
@@ -5328,7 +5328,14 @@ class DomeDialog(QDialog):
         f.addRow("ชิ้นส่วนโครงถัก", self.fam)
         v.addLayout(f)
         self.court.currentIndexChanged.connect(self._court_changed)
-        self.fam.currentIndexChanged.connect(lambda _i: self.update_view())
+        self.fam.currentIndexChanged.connect(lambda _i: self._later())
+        # one design after the typing stops (owner 30 Dec: «Not Responding» — every step of a spin box ran the whole
+        # design of a 108 m dome)
+        from PySide6.QtCore import QTimer
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(600)
+        self._timer.timeout.connect(self.update_view)
         self.out = QTextEdit()
         self.out.setReadOnly(True)
         self.out.setMinimumHeight(220)
@@ -5362,13 +5369,26 @@ class DomeDialog(QDialog):
             self.sp["col_h"].setValue(c[4])
         self.update_view()
 
+    def _later(self):
+        if hasattr(self, "out"):
+            self.out.setPlainText("กำลังคำนวณ… (รอพิมพ์ค่าเสร็จ)")
+        if hasattr(self, "_timer"):
+            self._timer.start()
+        else:
+            self.update_view()
+
     def update_view(self):
         d = dict(self.panel.data(), dome=self.params())
+        from PySide6.QtCore import Qt as _Qt
+        from PySide6.QtWidgets import QApplication as _QA
+        _QA.setOverrideCursor(_Qt.WaitCursor)
         try:
             r = self.DM.design(d)
         except Exception as e:                            # noqa: BLE001 — told, the dialog stays usable
             self.out.setPlainText(f"คำนวณไม่สำเร็จ: {e}")
             return
+        finally:
+            _QA.restoreOverrideCursor()
         if r["problems"]:
             self.out.setPlainText("ยังออกแบบไม่ได้:\n• " + "\n• ".join(r["problems"]))
             return
