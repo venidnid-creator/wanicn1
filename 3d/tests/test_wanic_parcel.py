@@ -140,3 +140,11 @@ def test_utm_steps_match_the_conversion():
     rows = P.geo(P.analyse(PEGS, known={"หมุด 1": (432538.0, 871667.0)}))
     t = P.utm_steps_text(rows)
     assert "ตรวจกลับ" in t[-2] and "+0.0000" in t[-2]
+
+
+def test_order_achieved():
+    r = P.analyse(PEGS)
+    assert r["achieved"] == "ชั้นที่ 2 ประเภท 2"          # 1″ and 1:44,672 here: 2nd order class II
+    g = {x["order"]: x for x in r["grades"]}
+    assert not g["ชั้นที่ 2 ประเภท 1"]["ok_ratio"] and g["ชั้นที่ 2 ประเภท 2"]["ok"]
+    assert any("สรุป: อยู่ในเกณฑ์งาน" in t for t in P.lines(r))

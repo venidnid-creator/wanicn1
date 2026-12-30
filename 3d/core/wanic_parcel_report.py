@@ -147,6 +147,48 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
     rows = [(a["name"], a["interior_dms"], a["deflection_dms"], a["turn"]) for a in res["angles"]]
     r.head(15, y, "มุมที่หมุด")
     y = _rows(r, 15, y + 9, (40, 50, 50, 40), ("หมุด", "มุมภายใน", "มุมเบี่ยงเบน", "เลี้ยว"), rows, title, "มุม")
+    # the order of accuracy met, with the formulas (owner 30 Dec «อยู่ในเกณฑ์งานชั้นไหน พร้อมกับสูตร»)
+    r.page(title, "เกณฑ์ชั้นงานและค่ายอมให้ พร้อมสูตร")
+    y = 28
+    c_ = res["closure"]
+    ratio_s = "∞" if c_["ratio"] == float("inf") else f"1:{c_['ratio']:,.0f}"
+    ach = res.get("achieved")
+    r.box(15, y, 180, 13, LP.NAVY if ach else LP.RED)
+    r.text(19, y + 1.5, 172, 10, (f"สรุป: งานวงรอบนี้อยู่ในเกณฑ์งาน{ach}" if ach else
+                                  "สรุป: ไม่ถึงเกณฑ์งานชั้นใด — ตรวจหมุด/รังวัดใหม่") +
+           f"  (คลาดเคลื่อนเชิงมุม {res['angle_mis_sec']:+.1f}″ · อัตราส่วน {ratio_s})", 3.8, LP.WHITE, bold=True)
+    y += 19
+    r.head(15, y, "สูตรที่ใช้ตรวจ")
+    y += 9
+    top = Qt.AlignLeft | Qt.AlignTop
+    L_ = c_["length"]
+    for ln in (f"1) ความคลาดเคลื่อนเชิงมุม = Σมุมภายใน − (n − 2) × 180° = {P.dms(res['angle_sum'], wrap=False)} − "
+               f"{P.dms(res['angle_should'], wrap=False)} = {res['angle_mis_sec']:+.1f}″  (n = {res['n']})",
+               f"2) ค่ายอมให้เชิงมุม = c √n ฟิลิปดา  (√{res['n']} = {math.sqrt(res['n']):.3f})",
+               f"3) ความคลาดเคลื่อนเชิงเส้น = √(ΣΔE² + ΣΔN²) = √({c_['fE']:+.4f}² + {c_['fN']:+.4f}²) = "
+               f"{c_['linear']:.4f} ม.",
+               f"4) อัตราส่วนความถูกต้อง = ΣL / ความคลาดเคลื่อนเชิงเส้น = {L_:,.3f} / {c_['linear']:.4f} = {ratio_s}",
+               "5) ผ่านชั้นงานเมื่อ |ความคลาดเคลื่อนเชิงมุม| ≤ c√n และ อัตราส่วน ≥ เกณฑ์ของชั้น — ชั้นที่ได้คือชั้นสูงสุดที่ผ่านทั้งสองข้อ"):
+        y += r.text(15, y, 180, 30, ln, 3.1, LP.INK, top, wrap=True) + 1.8
+    y += 2
+    r.head(15, y, "เทียบเกณฑ์ทุกชั้นงาน (FGCC 1984 งานวงรอบ)")
+    rows = [(g["order"], f"{g['c']:g}″√n", f"{g['allow']:.1f}″", f"{abs(res['angle_mis_sec']):.1f}″",
+             "ผ่าน" if g["ok_angle"] else "ไม่ผ่าน", f"1:{g['ratio_min']:,}", ratio_s,
+             "ผ่าน" if g["ok_ratio"] else "ไม่ผ่าน", "✔ ผ่าน" if g["ok"] else "—") for g in res.get("grades") or []]
+    y = _rows(r, 15, y + 9, (34, 17, 17, 17, 15, 21, 21, 15, 23),
+              ("ชั้นงาน", "เกณฑ์มุม", "ยอมให้", "ที่ได้", "มุม", "อัตราส่วน", "ที่ได้", "อัตราส่วน", "ผล"), rows,
+              title, "เกณฑ์ชั้นงาน", 2.8) + 6
+    r.head(15, y, "ค่ายอมให้ของระยะด้านและเนื้อที่ (ระเบียบกรมที่ดิน 2566 ตารางท้ายระเบียบ)")
+    y += 9
+    for ln in ("6) ระยะด้านยอมให้ (คอลัมน์ «ยอมให้» ในตารางด้าน): ε = 40 × (0.00095 √(D/40) + 0.00035 (D/40) + 0.0005) ม. "
+               "เมื่อ D = ความยาวด้าน (ม.)",
+               (f"   ตัวอย่าง ด.1 D = {res['sides'][0]['len']:,.3f} ม. → ε = ±{res['side_allow'][0]:.3f} ม."
+                if res.get("side_allow") and res["side_allow"][0] is not None else ""),
+               "7) เนื้อที่ยอมให้: A (ตร.ว.) = เนื้อที่/4 · D = 3.03934 √A · ε_A = [0.10825 (D + ε(D))² − A] × 4 ตร.ม.",
+               (f"   แปลงนี้ {res['area']:,.2f} ตร.ม. → ±{res['area_allow']:,.2f} ตร.ม."
+                if res.get("area_allow") is not None else "")):
+        if ln:
+            y += r.text(15, y, 180, 30, ln, 3.1, LP.INK, top, wrap=True) + 1.8
 
     r.page(title, f"การปิดวงรอบและการปรับแก้ด้วย{res['method_th']}")
     y = 28

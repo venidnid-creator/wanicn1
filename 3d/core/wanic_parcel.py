@@ -212,6 +212,16 @@ def analyse(pegs, method: str = "bowditch", order: str = DEFAULT_ORDER, known: d
         "ratio_ok": adj["ratio"] >= ratio_min, "perimeter": sum(s["len"] for s in sides),
         "area": A, "area_rai": rai(A), "area_adj": A_adj,
     }
+    # the highest order of accuracy this loop meets (owner 30 Dec «อยู่ในเกณฑ์งานชั้นไหน พร้อมกับสูตร»)
+    grades = []
+    for name, (c_, r_min) in ORDERS.items():
+        allow = c_ * math.sqrt(n)
+        ok_a = abs(ang_mis * 3600.0) <= allow + 1e-9
+        ok_r = adj["ratio"] >= r_min
+        grades.append({"order": name, "c": c_, "allow": allow, "ratio_min": r_min, "ok_angle": ok_a,
+                       "ok_ratio": ok_r, "ok": ok_a and ok_r})
+    res["grades"] = grades
+    res["achieved"] = next((g["order"] for g in grades if g["ok"]), None)
     try:
         from core import wanic_landsurvey as LS
         res["area_allow"] = LS.area_allowance(A)
@@ -333,6 +343,11 @@ def lines(res: dict) -> list:
     o.append("พิกัดหลังปรับแก้:")
     for nm, p in zip(res["names"], c["adjusted"]):
         o.append(f"  {nm}: E {p[0]:,.3f} · N {p[1]:,.3f}")
+    o.append("เกณฑ์ชั้นงาน (FGCC): ยอมให้ความคลาดเคลื่อนเชิงมุม = c√n ฟิลิปดา · อัตราส่วนความถูกต้อง = ΣL / √(ΣΔE² + ΣΔN²)")
+    for g_ in res.get("grades") or []:
+        o.append(f"  {g_['order']}: c = {g_['c']:g}″ → ยอมให้ {g_['allow']:.1f}″ ({'ผ่าน' if g_['ok_angle'] else 'ไม่ผ่าน'}) · "
+                 f"≥ 1:{g_['ratio_min']:,} ({'ผ่าน' if g_['ok_ratio'] else 'ไม่ผ่าน'})")
+    o.append(f"สรุป: อยู่ในเกณฑ์งาน{res['achieved']}" if res.get("achieved") else "สรุป: ไม่ถึงเกณฑ์งานชั้นใด — ตรวจ/รังวัดใหม่")
     if res.get("area_allow") is not None:
         o.append(f"เนื้อที่ยอมให้คลาดเคลื่อน ±{res['area_allow']:,.2f} ตร.ม. (ระเบียบกรมที่ดิน 2566)")
     if res.get("deed_m2"):
