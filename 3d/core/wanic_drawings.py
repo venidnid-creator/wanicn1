@@ -3190,6 +3190,7 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
         rect(*r_, fill=0.70)
     # rooms crossed: name, the doors / windows on the far wall, the ceiling
     _out_tags = {}                                   # floor → tags already put outside on a leader
+    _tag_boxes = []                                  # paper boxes of the room tags put in this section
     for sl in B.room_slabs(E):
         rm, kf = sl["room"], sl["floor"]
         lo, hi = (rm["x"], rm["x"] + rm["w"]) if axis == "x" else (rm["y"], rm["y"] + rm["d"])
@@ -3268,7 +3269,23 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
         # a narrow room (a corridor 1.20 m) has its tag higher, clear of the tags beside it (owner's
         # บ้านญี่ปุ่น 16 Dec: «โถงทางเดิน» showed as «โถงทาง» under the bathroom's tag)
         zt = z + (1.12 if (b - a) < 0.25 * len(str(rm.get("name") or "")) else 0.62)
-        STD.room_tag(sh, P(ut, zt), E, rm, sl_, finish_codes(E), knockout=True)
+        # rooms side by side too narrow for their tags (two bathrooms and a hall, 30 Dec DXF review: names cut
+        # by the next mask, a ceiling circle on the next room's level) — a tag that would touch one already put
+        # steps up, a tag's height at a time, while it stays under the ceiling
+        nm_ = str(rm.get("name") or "ห้อง")
+        hw_ = max(len(nm_) * 2.8 * 0.56 / 2, 10.0) + 0.3          # the name, or the code row (20 mm)
+        zc_ = B.ceiling_z(E, kf)
+        def _free(z_try):
+            q_ = P(ut, z_try)
+            bx = (q_[0] - hw_, q_[1] - 5.2, q_[0] + hw_, q_[1] + 4.2)
+            return not any(bx[0] < o[2] and o[0] < bx[2] and bx[1] < o[3] and o[1] < bx[3] for o in _tag_boxes)
+        for z_try in (z + 0.66, z + 1.62) if zt > z + 1.0 else (zt, z + 0.66, z + 1.62):
+            if abs(P(0, z_try)[1] - P(0, zc_)[1]) >= 5.1 and _free(z_try):     # under the ceiling, either axis way
+                zt = z_try
+                break
+        q_ = P(ut, zt)
+        _tag_boxes.append((q_[0] - hw_, q_[1] - 5.2, q_[0] + hw_, q_[1] + 4.2))
+        STD.room_tag(sh, q_, E, rm, sl_, finish_codes(E), knockout=True)
     from core import wanic_std_sheets as STD
     STD.section_stairs(sh, E, P, U, C, at, rect)
     # roof: the skin cut, the frame beyond (rafters, ties, posts), the
@@ -3364,7 +3381,7 @@ def section_detail(sh, E, L, cut, box, sheets=None, simple=False):
         if cross:
             u = U(x0_, y0_)
             side_ = -1 if u > (grid_u[0] + grid_u[-1]) / 2 else 1
-            wall_tag(sh, P(u + side_ * 0.45, wl["floor"] * H + 1.75), wall_type(E, wl), 1.9)
+            wall_tag(sh, P(u + side_ * 0.45, wl["floor"] * H + 2.3), wall_type(E, wl), 1.9)   # over the room tags (30 Dec)
     if L and ru:
         segs = [sg for sg in (_cut_poly(poly, axis, at) for poly in L["skin"]) if sg]
         lo_z = min(min(sg[0][1], sg[1][1]) for sg in segs)
