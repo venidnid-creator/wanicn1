@@ -1732,7 +1732,24 @@ def location_map(sh, x, ytop, w, h, info, road=""):
     ll = str(info.get("map_latlon") or "").strip()
     fit(sh, (x + 2, yb + 3), (("ที่ตั้ง " + loc) if loc else "ที่ตั้ง (ระบุตำบล อำเภอ จังหวัด)")
         + (f" · พิกัด {ll}" if ll else ""), 2.0, 70)
+    sh_ = map_sheet_label(ll)
+    if sh_:                                               # the L7018 sheet of the site (owner 30 Dec)
+        fit(sh, (x + 1, yb - 3.2), sh_, 2.0, 70)           # under the box, clear of its roads and marks
     return yb
+
+
+def map_sheet_label(ll: str) -> str:
+    """«ระวาง L7018 5137 III · ND47-08» from the info's «ละติจูด, ลองจิจูด», '' when it does not read as one."""
+    import re
+    m = re.findall(r"[-+]?\d+(?:\.\d+)?", str(ll or ""))
+    if len(m) < 2:
+        return ""
+    lat, lon = float(m[0]), float(m[1])
+    if not (5.0 <= lat <= 21.0 and 97.0 <= lon <= 106.0):     # inside the L7018 index (Thailand) only
+        return ""
+    from core import wanic_parcel as PA
+    s = PA.map_sheet(lat, lon)
+    return f"ระวางแผนที่ L7018 {s['name50']} · ระวาง 1:250,000 {s['name250']}"
 
 
 def a_site(sh, E, info):
@@ -2111,6 +2128,9 @@ def a_site_lot(sh, E, info):
     if lm_.get("latlon"):
         lines.insert(0, "พิกัดแปลง (LandsMaps) {:.6f}, {:.6f}".format(*lm_["latlon"])
                      + (f" · ระวาง {lm_['rawang']}" if lm_.get("rawang") else ""))
+        sl_ = map_sheet_label("{:.6f}, {:.6f}".format(*lm_["latlon"]))
+        if sl_:
+            lines.insert(1, sl_)
     if raw_s.get("deed_no") or where_:
         lines.insert(0, (f"โฉนดที่ดินเลขที่ {raw_s['deed_no']} " if raw_s.get("deed_no") else "") + where_)
     yb = notes_block(sh, tx, yy - 4, "ข้อมูลที่ดินและการตรวจสอบ", lines, 2.1, 52)

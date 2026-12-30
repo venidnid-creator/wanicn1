@@ -508,6 +508,84 @@ def utm_steps(E: float, N: float, zone: int = 47, datum: str = "WGS84") -> list:
     return out
 
 
+SOURCE_SHEETS = ("ดัชนีระวางแผนที่ภูมิประเทศ มาตราส่วน 1:50,000 ลำดับชุด L7018 (กรมแผนที่ทหาร) — ระวาง 1:250,000 "
+                 "ตามระบบแผนที่โลกระหว่างประเทศ (IMW)")
+_QUAD = {(1, 1): "I", (1, 0): "II", (0, 0): "III", (0, 1): "IV"}       # (east half, north half) → quarter
+
+
+def map_sheet(lat: float, lon: float) -> dict:
+    """The L7018 1:50,000 sheet a point lies on, read from the series index (owner 30 Dec, l7018indexgeo):
+    the 30′ × 30′ sheet «CCRR» — CC = ⌊(λ − 75°)·2⌋, RR = ⌊φ·2⌋ + 9 — split in quarters of 15′ (I north-east,
+    II south-east, III south-west, IV north-west), and the 1:250,000 sheet it falls in (IMW: the 4° band letter,
+    the 6° zone, sheet 1–16 of 1.5° × 1° counted from the north-west). Also how near the point is to the sheet
+    edge (m), so a lot on the line is read off both sheets."""
+    import math
+    col, row = math.floor((lon - 75.0) * 2), math.floor(lat * 2) + 9
+    w0, s0 = 75.0 + col / 2, (row - 9) / 2
+    east, north = int(lon - w0 >= 0.25), int(lat - s0 >= 0.25)
+    band = "ABCDEFGHIJKLMNOPQRSTUV"[int(math.floor(lat / 4))]
+    zone = int(math.floor((lon + 180) / 6)) + 1
+    zw = (zone - 1) * 6 - 180
+    c4 = min(int((lon - zw) // 1.5), 3)
+    r4 = min(int(((math.floor(lat / 4) + 1) * 4 - lat) // 1.0), 3)
+    qw, qs = w0 + 0.25 * east, s0 + 0.25 * north
+    edge_deg = min(lon - qw, qw + 0.25 - lon), min(lat - qs, qs + 0.25 - lat)
+    edge = min(edge_deg[0] * 111_320 * math.cos(math.radians(lat)), edge_deg[1] * 110_574)
+    return {"sheet": f"{col:02d}{row:02d}", "quarter": _QUAD[(east, north)],
+            "name50": f"{col:02d}{row:02d} {_QUAD[(east, north)]}",
+            "bounds": (qw, qs, qw + 0.25, qs + 0.25), "sheet_bounds": (w0, s0, w0 + 0.5, s0 + 0.5),
+            "name250": f"N{band}{zone}-{r4 * 4 + c4 + 1:02d}", "edge_m": edge, "col": col, "row": row}
+
+
+def map_sheets(rows) -> list:
+    """Every L7018 sheet (quarter) the pegs fall on, in order of first appearance: [(name50, name250, [pegs])]."""
+    out = {}
+    for nm, _e, _n, lat, lon in rows:
+        m = map_sheet(lat, lon)
+        out.setdefault((m["name50"], m["name250"]), []).append(nm)
+    return [(a, b, v) for (a, b), v in out.items()]
+
+
+def pegs_of(v, rows) -> str:
+    """«ทุกหมุด» or the pegs' names (they may already read «หมุด 1»)."""
+    if len(v) == len(rows):
+        return "ทุกหมุด"
+    return ("" if str(v[0]).startswith("หมุด") else "หมุด ") + ", ".join(map(str, v))
+
+
+def sheet_steps(lat: float, lon: float) -> list:
+    """How the sheet number is worked from the latitude/longitude — [(step, formula, value)]."""
+    import math
+    m = map_sheet(lat, lon)
+    return [("ระวาง 1:50,000 (30′ × 30′)", f"เลขคอลัมน์ = ⌊(λ − 75°) × 2⌋ = ⌊({lon:.6f} − 75) × 2⌋",
+             f"{m['col']:02d}"),
+            ("", f"เลขแถว = ⌊φ × 2⌋ + 9 = ⌊{lat:.6f} × 2⌋ + 9", f"{m['row']:02d}"),
+            ("", "ระวาง = คอลัมน์ ต่อด้วย แถว", m["sheet"]),
+            ("ส่วนของระวาง (15′ × 15′)", f"ขอบระวาง λ {m['sheet_bounds'][0]:.2f}°–{m['sheet_bounds'][2]:.2f}° · "
+             f"φ {m['sheet_bounds'][1]:.2f}°–{m['sheet_bounds'][3]:.2f}° · I ตะวันออกเฉียงเหนือ · II ตะวันออกเฉียงใต้ · "
+             "III ตะวันตกเฉียงใต้ · IV ตะวันตกเฉียงเหนือ", m["name50"]),
+            ("ระวาง 1:250,000 (1.5° × 1°)", f"แถบละติจูด 4° = อักษรลำดับ ⌊φ / 4⌋ + 1 · โซน = ⌊(λ + 180) / 6⌋ + 1 · "
+             f"ลำดับที่ 1–16 นับจากมุมตะวันตกเฉียงเหนือ ({int(math.floor(lat / 4)) * 4}°–"
+             f"{int(math.floor(lat / 4)) * 4 + 4}°N)", m["name250"]),
+            ("ระยะถึงขอบระวาง", "ระยะสั้นสุดจากจุดถึงขอบส่วนของระวาง",
+             f"{m['edge_m']:,.0f} ม." + (" — ใกล้ขอบ ให้ดูระวางข้างเคียงด้วย" if m["edge_m"] < 300 else ""))]
+
+
+def sheets_text(rows) -> list:
+    """Lines for the output box: the sheet(s) of the parcel and the working for the parcel's centre."""
+    if not rows:
+        return []
+    lat, lon = centre_ll(rows)
+    out = ["ระวางแผนที่ L7018 (1:50,000) ที่แปลงตั้งอยู่:"]
+    for a, b, v in map_sheets(rows):
+        out.append(f"  ระวาง {a} · ระวาง 1:250,000 {b} · {pegs_of(v, rows)}")
+    out.append("  วิธีหาระวางจากกลางแปลง:")
+    for a, b, c in sheet_steps(lat, lon):
+        out.append(f"    {a + ': ' if a else ''}{b} → {c}")
+    out.append(f"  ที่มา: {SOURCE_SHEETS}")
+    return out
+
+
 def utm_steps_text(rows, zone: int = 47, datum: str = "WGS84") -> list:
     """The worked conversion of the first peg, then the check back (lat/lon → UTM) — lines for the output box."""
     from core import wanic_survey as S

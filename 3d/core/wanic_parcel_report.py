@@ -243,8 +243,10 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
         y += 9
         for ln in (f"กลางแปลง: {P.latlon_dms(lat0, 'N', 'S')} {P.latlon_dms(lon0, 'E', 'W')} ({lat0:.7f}, {lon0:.7f})",
                    f"Google Maps: {P.maps_url(geo)}", f"Google Earth: {P.earth_url(geo)}",
-                   "ไฟล์ KML ของหมุดทุกหมุดและแนวเขต: ปุ่ม «Google Earth» ในแท็บ «ทิศ มุม ปรับแก้ รายงาน»"):
-            y += r.text(15, y, 180, 12, ln, 3.1, wrap=True) + 1.6
+                   "ไฟล์ KML ของหมุดทุกหมุดและแนวเขต: ปุ่ม «Google Earth» ในแท็บ «ทิศ มุม ปรับแก้ รายงาน»",
+                   *[f"ระวางแผนที่ L7018 (1:50,000) {a} · ระวาง 1:250,000 {b} · {P.pegs_of(v, geo)}"
+                     for a, b, v in P.map_sheets(geo)]):
+            y += r.text(15, y, 180, 12, ln, 3.1, wrap=True) + 1.6 + (4.0 if ln.startswith("ไฟล์ KML") else 0.0)
         # the method, worked for the first peg (owner 30 Dec «ให้แสดงค่า วิธีการคำนวณ utm ไป google ทั้ง 2»)
         nm0, e0, n0, _la, _lo = geo[0]
         r.page(title, f"วิธีคำนวณแปลง UTM → ละติจูด/ลองจิจูด สำหรับ Google Earth และ Google Maps (ตัวอย่าง {nm0})")
@@ -265,6 +267,20 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
             if c:
                 y += r.text(19, y, 176, 30, "→ " + c, 3.0, LP.TEAL, top, wrap=True) + 0.6
             y += 1.6
+        # the map sheet, worked from the parcel's centre (owner 30 Dec, the L7018 index)
+        if y > 200:
+            r.page(title, "วิธีหาระวางแผนที่ L7018")
+            y = 30
+        y += 4
+        r.head(15, y, f"ระวางแผนที่ L7018 จากกลางแปลง ({lat0:.6f}, {lon0:.6f})")
+        y += 9
+        for a, b, c in P.sheet_steps(lat0, lon0):
+            top = Qt.AlignLeft | Qt.AlignTop
+            if a:
+                y += r.text(15, y, 180, 30, a, 3.3, LP.NAVY, top, bold=True, wrap=True) + 0.8
+            y += r.text(19, y, 176, 30, b, 3.0, LP.INK, top, wrap=True) + 0.6
+            y += r.text(19, y, 176, 30, "→ " + c, 3.0, LP.TEAL, top, wrap=True) + 2.2
+        y += r.text(15, y, 180, 20, "ที่มา: " + P.SOURCE_SHEETS, 2.8, LP.INK, Qt.AlignLeft | Qt.AlignTop, wrap=True)
     if zoning:
         r.page(title, "ข้อมูลผังเมืองและเขตคุ้มครองสิ่งแวดล้อม (เบื้องต้น)")
         y = 30

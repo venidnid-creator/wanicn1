@@ -156,3 +156,28 @@ def test_main_class_and_sources():
     t = P.lines(r)
     assert any(x.startswith("สรุป: อยู่ในเกณฑ์งานชั้นที่ 2 (ประเภท 2)") for x in t)
     assert any("FGCC" in x and "1984" in x for x in t)
+
+
+def test_l7018_sheets_match_the_index():
+    """Sheet numbers read off the L7018 index the owner sent (30 Dec): Bangkok/Pathum Thani, Phuket, Chiang Rai."""
+    from core import wanic_parcel as P
+    assert P.map_sheet(14.02, 100.6)["name50"] == "5137 III"
+    assert P.map_sheet(13.9, 100.6)["name50"] == "5136 IV"
+    assert P.map_sheet(13.9, 100.6)["name250"] == "ND47-12"
+    assert P.map_sheet(14.02, 100.6)["name250"] == "ND47-08"
+    ph = P.map_sheet(7.89, 98.39)
+    assert ph["sheet"] == "4624" and ph["name250"] == "NB47-02"
+    cr = P.map_sheet(19.91, 99.83)
+    assert cr["sheet"] == "4948" and cr["name250"] == "NE47-03"
+    assert P.map_sheet(16.1, 103.1)["name250"].startswith("NE48-")
+    rows = [("1", 0, 0, 13.9, 100.6), ("2", 0, 0, 13.9, 100.76)]
+    sh = P.map_sheets(rows)
+    assert [a for a, _b, _v in sh] == ["5136 IV", "5136 I"]
+    txt = "\n".join(P.sheets_text(rows))
+    assert "L7018" in txt and "⌊(λ − 75°) × 2⌋" in txt
+
+
+def test_location_map_sheet_label():
+    from core import wanic_drawings as D
+    assert D.map_sheet_label("7.89, 98.39") == "ระวางแผนที่ L7018 4624 I · ระวาง 1:250,000 NB47-02"
+    assert D.map_sheet_label("") == "" and D.map_sheet_label("40.0, 10.0") == ""

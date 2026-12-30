@@ -2947,7 +2947,8 @@ class SurveyPanel(QWidget):
         if open_:
             QDesktopServices.openUrl(QUrl(url))
         self.pa_out.append(f"\nGoogle Maps: {url}\n" + "\n".join(
-            PA.utm_steps_text(rows, self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84")))
+            PA.utm_steps_text(rows, self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84")
+            + [""] + PA.sheets_text(rows)))
         return url
 
     def parcel_earth(self, path=None, open_=True):
@@ -2965,7 +2966,8 @@ class SurveyPanel(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))     # Google Earth Pro, when it is installed
             QDesktopServices.openUrl(QUrl(url))                    # and Google Earth on the web, at the parcel
         self.pa_out.append(f"\nGoogle Earth: {url}\nไฟล์ KML ({len(rows)} หมุด): {path}\n" + "\n".join(
-            PA.utm_steps_text(rows, self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84")))
+            PA.utm_steps_text(rows, self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84")
+            + [""] + PA.sheets_text(rows)))
         return path, url
 
     def parcel_apply(self):
@@ -3058,6 +3060,7 @@ class SurveyPanel(QWidget):
         lines = [""] + PA.utm_steps_text(rows, z_, d_) + ["", "ตารางแปลงค่าพิกัดทุกหมุด (UTM → WGS 84):"]
         lines += [f"  {nm}: E {e:,.3f} N {n:,.3f} → {PA.latlon_dms(lat, 'N', 'S')} {PA.latlon_dms(lon, 'E', 'W')} "
                   f"({lat:.7f}, {lon:.7f})" for nm, e, n, lat, lon in rows]
+        lines += [""] + PA.sheets_text(rows)                      # the L7018 sheet (owner 30 Dec)
         self.ld_out.appendPlainText("\n".join(lines))
 
     def landdoc_csv(self, path=None, map_to=None):
