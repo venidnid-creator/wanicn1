@@ -49,3 +49,16 @@ def test_gable_house_passes_after_design_with_footing_mesh_at_least_10_cm():
     for mk, sp in B.library_of(d).items():
         if sp.get("kind") == "footing" and sp.get("bars"):
             assert R.parse_bar(sp["bars"]).s >= AU.FOOT_S_MIN - 1e-9, (mk, sp["bars"])
+
+
+def test_unpriced_boq_cells_show_dashes():
+    from core import wanic_drawings as D, wanic_quantities as Q, wanic_takeoff as T
+    d = HG.house_data(CODE)
+    r = Q.priced(d)
+    _s, body = D.boq_rows(r)
+    assert any(D.DASH in cells for _k, cells in body)
+    ln = next(x for x in r["lines"] if x.get("missing") and "ค่าแรง" in x["missing"])
+    assert T.price_dash(ln, "lab") == T.PRICE_DASH
+    td = {"settings": {}, "rates": Q.to_rates(r)}
+    sh = T._pr1(T.compute([], td), T.settings_of(td))
+    assert any(c == T.PRICE_DASH for row in sh.rows for c, _st in row)
