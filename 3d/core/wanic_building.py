@@ -2454,7 +2454,62 @@ def roof_rects(rooms, s) -> list:
     minimal set keeps its two levels."""
     if s.get("roof_mode") == "bbox":
         return [footprint(rooms)]
-    return plan_rectangles(rooms)
+    return plan_rectangles(rooms) + (slot_rectangles(rooms) if s.get("roof_slots") else [])
+
+
+#: a recess in the plan this narrow, between two wings (an entry under the roof), is roofed over
+SLOT_MAX = 1.50
+
+
+def slot_rectangles(rooms) -> list:
+    """The narrow recesses between two wings (owner 30 Dec «ยังปิดไม่หมด»: the 1.20 m entry between the front
+    bedroom's gable and the porch's left the roof open over the hall): a rectangle over each, run back over the
+    full cells behind it as a wing runs into the main block, so its roof meets the wings and the main roof in
+    valleys. Returns [(x0, y0, x1, y1)]."""
+    xs = sorted({_r(p[0]) for rm in rooms for p in room_corners(rm)})
+    ys = sorted({_r(p[1]) for rm in rooms for p in room_corners(rm)})
+    nx, ny = len(xs) - 1, len(ys) - 1
+    if nx < 3 and ny < 3:
+        return []
+
+    def inside(cx, cy):
+        return any(rm["x"] - 1e-9 <= cx <= rm["x"] + rm["w"] + 1e-9 and rm["y"] - 1e-9 <= cy <= rm["y"] + rm["d"] + 1e-9
+                   for rm in rooms)
+    full = [[inside((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2) for j in range(ny)] for i in range(nx)]
+    out = []
+    for i in range(1, nx - 1):                         # a slot along y: open at the front or the back
+        if xs[i + 1] - xs[i] > SLOT_MAX + 1e-9:
+            continue
+        for j in (0, ny - 1):
+            if full[i][j] or not (full[i - 1][j] and full[i + 1][j]):
+                continue
+            step = 1 if j == 0 else -1
+            k = j
+            while 0 <= k < ny and not full[i][k] and full[i - 1][k] and full[i + 1][k]:
+                k += step
+            if not (0 <= k < ny and full[i][k]):
+                continue                               # a cut right through the plan: two houses, not a slot
+            while 0 <= k + step < ny and full[i][k + step]:
+                k += step
+            a, b = sorted((j, k))
+            out.append((xs[i], ys[a], xs[i + 1], ys[b + 1]))
+    for j in range(1, ny - 1):                         # a slot along x: open at the left or the right
+        if ys[j + 1] - ys[j] > SLOT_MAX + 1e-9:
+            continue
+        for i in (0, nx - 1):
+            if full[i][j] or not (full[i][j - 1] and full[i][j + 1]):
+                continue
+            step = 1 if i == 0 else -1
+            k = i
+            while 0 <= k < nx and not full[k][j] and full[k][j - 1] and full[k][j + 1]:
+                k += step
+            if not (0 <= k < nx and full[k][j]):
+                continue
+            while 0 <= k + step < nx and full[k + step][j]:
+                k += step
+            a, b = sorted((i, k))
+            out.append((xs[a], ys[j], xs[b + 1], ys[j + 1]))
+    return out
 CANOPY_DEPTH, CANOPY_OVER, CANOPY_PITCH = 1.20, 0.40, 8.0
 SIDING_TEXT = "ไม้ฝาสำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) ตีซ้อนเกล็ด กรุผนังใต้หลังคา พร้อมโครงคร่าว"
 CANOPY_TEXT = "กันสาดหน้าประตู โครงเหล็กกล่อง มุงเหล็กรีดลอน (Metal Sheet) 0.35 มม. พร้อมเชิงชาย"
@@ -8042,6 +8097,7 @@ def gable_cladding(lines, s) -> list:
     cx_ = (min(r[0] for r in rects_) + max(r[2] for r in rects_)) / 2 if rects_ else 0.0
     cy_ = (min(r[1] for r in rects_) + max(r[3] for r in rects_)) / 2 if rects_ else 0.0
     bars = [p_ for p_ in lines["barge"] if len(p_) >= 2]
+    z_floor = min(q[2] for p_ in bars for q in p_) - under if bars else 0.0      # the eave's height, under the rafters
     used, out = set(), []
     for i, a_ in enumerate(bars):
         if i in used:
@@ -8097,10 +8153,89 @@ def gable_cladding(lines, s) -> list:
                     studs.append(((x_, y_, zb + 0.05), (x_, y_, ztop - 0.02)))
             rx0 = (p0[0] + nx * (CLAD_T / 2 + fw / 2), p0[1] + ny * (CLAD_T / 2 + fw / 2))
             runner = ((rx0[0], rx0[1], zb), (rx0[0] + ux * L, rx0[1] + uy * L, zb))
-            out.append({"p0": p0, "p1": p1, "zb": zb, "apex": (a_ap, zt), "in": (nx, ny), "L": L,
-                        "area": L * (zt - zb) / 2, "studs": studs, "runner": runner})
+            board = {"p0": p0, "p1": p1, "zb": zb, "apex": (a_ap, zt), "in": (nx, ny), "L": L,
+                     "area": L * (zt - zb) / 2, "studs": studs, "runner": runner}
+            low = _board_down_to_roofs(board, lines, under, z_floor)
+            out.append(low or board)
             break
     return out
+
+
+def _skin_z(poly, x, y):
+    """The height of the planar roof skin ``poly`` [(x, y, z)…] over (x, y), or None outside it."""
+    from shapely.geometry import Point, Polygon
+    if len(poly) < 3 or not Polygon([(q[0], q[1]) for q in poly]).buffer(1e-6).contains(Point(x, y)):
+        return None
+    (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = poly[0], poly[1], poly[2]
+    ax, ay, az = x1 - x0, y1 - y0, z1 - z0
+    bx, by, bz = x2 - x0, y2 - y0, z2 - z0
+    nx, ny, nz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+    if abs(nz) < 1e-9:
+        return None
+    return z0 - (nx * (x - x0) + ny * (y - y0)) / nz
+
+
+def _board_down_to_roofs(cl, lines, under, z_floor):
+    """A gable whose rakes stop on lower roofs in front of it (owner 30 Dec «ยังปิดไม่หมด»: the main gable over the
+    entry between two low front gables was boarded only above the higher of their ridges, the rest left open):
+    the board carried down its rakes to the eave and cut along the roofs below it, so it closes everything that
+    shows. None when the gable needs no more."""
+    ax, zt = cl["apex"]
+    L, zb = cl["L"], cl["zb"]
+    if zb - z_floor < 0.15 or ax <= 0 or ax >= L:
+        return None
+    (p0x, p0y), (p1x, p1y) = cl["p0"], cl["p1"]
+    ux, uy = (p1x - p0x) / L, (p1y - p0y) / L
+    kl, kr = (zt - zb) / ax, (zt - zb) / (L - ax)          # the rakes' fall per metre
+    a0 = ax - (zt - z_floor) / kl                          # the rakes carried down to the eave's height
+    a1 = ax + (zt - z_floor) / kr
+    skins = lines.get("skin") or []
+
+    def top(a):
+        return zt - kl * (ax - a) if a <= ax else zt - kr * (a - ax)
+
+    def bottom(a):
+        # just in front of the board: the lower roofs' skins stop at their valley on the gable's face
+        x, y = p0x + ux * a - cl["in"][0] * 0.15, p0y + uy * a - cl["in"][1] * 0.15
+        lo = z_floor
+        for sk in skins:
+            z = _skin_z(sk, x, y)
+            if z is not None and z < top(a) + under - 0.05:          # another roof in front, below the rake
+                lo = max(lo, z - under)
+        return min(lo, top(a))
+    n = max(int((a1 - a0) / 0.10), 8)
+    aa = [a0 + (a1 - a0) * k / n for k in range(n + 1)]
+    bot = [bottom(a) for a in aa]
+    keep = [(a, b) for a, b in zip(aa, bot) if top(a) - b > 0.02]
+    if not keep or max(top(a) - b for a, b in keep) < 0.05:
+        return None
+    if min(b for _a, b in keep) > zb - 0.05:                # nothing below the old board's base shows
+        return None
+    a_lo, a_hi = keep[0][0], keep[-1][0]
+    prof = [(a, top(a)) for a in [a_lo, ax, a_hi] if a_lo - 1e-9 <= a <= a_hi + 1e-9]
+    prof = sorted(set(prof)) + [(a, b) for a, b in reversed(keep)]
+    from shapely.geometry import Polygon
+    poly = Polygon(prof).buffer(0)
+    if poly.is_empty:
+        return None
+    zb2 = min(b for _a, b in keep)
+    shift = a_lo
+    q0 = (p0x + ux * shift, p0y + uy * shift)
+    q1 = (p0x + ux * a_hi, p0y + uy * a_hi)
+    L2 = a_hi - a_lo
+    studs = []
+    nin = cl["in"]
+    fw = CLAD_FRAME[1] + 0.004
+    for k in range(1, max(int(L2 / CLAD_SP), 1)):
+        a = a_lo + L2 * k / max(int(L2 / CLAD_SP), 1)
+        b = bottom(a)
+        if top(a) - b > 0.15:
+            x_, y_ = p0x + ux * a + nin[0] * (CLAD_T / 2 + fw / 2), p0y + uy * a + nin[1] * (CLAD_T / 2 + fw / 2)
+            studs.append(((x_, y_, b + 0.05), (x_, y_, top(a) - 0.02)))
+    r0 = (q0[0] + nin[0] * (CLAD_T / 2 + fw / 2), q0[1] + nin[1] * (CLAD_T / 2 + fw / 2))
+    return {"p0": q0, "p1": q1, "zb": zb2, "apex": (ax - shift, zt), "in": nin, "L": L2, "area": poly.area,
+            "studs": studs, "runner": ((r0[0], r0[1], zb2), (r0[0] + ux * L2, r0[1] + uy * L2, zb2)),
+            "prof": [(a - shift, z) for a, z in prof]}
 
 
 CLAD_SLAT = "ระแนงไม้สำเร็จรูปลายไม้ (ไฟเบอร์ซีเมนต์) ติดตั้งแนวตั้ง บนแผ่นไฟเบอร์ซีเมนต์ 10 มม."

@@ -318,7 +318,9 @@ def test_pile_caps_get_their_own_mesh():
     AU.design(d)
     lib = B.library_of(d)
     caps = {k: v for k, v in lib.items() if v.get("kind") == "footing" and int(v.get("piles") or 0) >= 3}
-    assert caps and all(v["bars"].startswith("DB12@") for v in caps.values())
+    # its own mesh, never tighter than 0.10 m (owner 30 Dec: a bigger bar before a closer one)
+    from core import wanic_rc as R_
+    assert caps and all(R_.parse_bar(v["bars"]).s >= AU.FOOT_S_MIN - 1e-9 for v in caps.values())
     assert not [m for m in C.analyse(d)["members"] if m.group == "footing" and m.ratio > 1.0]
 
 

@@ -395,14 +395,9 @@ def column_section(sh, x, y, spec, mark, k=SECTION_K, seismic=False):
     sh.rect(x + c * 0.7, y + c * 0.7, x + w - c * 0.7, y + hh - c * 0.7, "rebar", 0.18)
     D.stirrup_hooks(sh, x + w - c * 0.7, y + hh - c * 0.7, k, "rebar", 0.18)
     n = max(n, 4)
-    per = [n // 4 + (1 if i < n % 4 else 0) for i in range(4)]
-    pts = []
-    corners = [(x + c, y + c), (x + w - c, y + c), (x + w - c, y + hh - c), (x + c, y + hh - c)]
-    for i in range(4):
-        a, b_ = corners[i], corners[(i + 1) % 4]
-        for j in range(per[i]):
-            t = j / per[i]
-            pts.append((a[0] + (b_[0] - a[0]) * t, a[1] + (b_[1] - a[1]) * t))
+    # symmetric on the four faces, the 3-D's own places (owner 30 Dec «การกระจายเหล็กให้สมดุล สมมาตร»)
+    from core import wanic_rc as R_
+    pts = [(x + w / 2 + px * k, y + hh / 2 + py * k) for px, py in R_.column_bar_points(b, h, c / k, n)]
     for p in pts:
         sh.circle(p, 0.6, "rebar", 0.35)
     D._dim_h(sh, x, x + w, y + hh + 2, D.mm(b))

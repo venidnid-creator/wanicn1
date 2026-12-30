@@ -2622,7 +2622,8 @@ def to_rates(result) -> list[dict]:
                 id=f"std{gi}.{li}", category=th, code=f"{gi}.{li}",
                 desc=ln["desc"], by="all", value="", qty="manual",
                 manual_qty=ln["qty"], unit=ln["unit"], mat=ln["mat"],
-                lab=ln["lab"], note=note, section=section))
+                lab=ln["lab"], note=note, section=section,
+                missing=list(ln.get("missing") or [])))      # ปร.1 shows the dashed cells (owner 30 Dec)
     return out
 
 

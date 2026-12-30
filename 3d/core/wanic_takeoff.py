@@ -824,6 +824,27 @@ DETAIL_A4 = (("การคำนวณ / หมายเหตุ", 34, "basis+
 _NUM = ("net", "waste", "qty", "mat", "mat_total", "lab", "lab_total", "total")
 
 
+#: a price still to be found (owner 30 Dec «ชุดที่ยังไม่มีราคา หรือมีราคาไม่ครบ … มีเส้นปะไว้»): the cell reads as a
+#: dashed line, never 0.00 — the user sees at once what to survey past the province's list and the labour book
+PRICE_DASH = "- - - - -"
+
+
+def price_dash(ln, key) -> str:
+    """PRICE_DASH for a material / labour price cell (or the line's total when nothing is priced) of a line whose
+    price is missing, else ''."""
+    miss = ln.get("missing") or []
+    if not miss:
+        return ""
+    miss = miss if isinstance(miss, (list, tuple)) else ["ค่าวัสดุ", "ค่าแรง"]
+    no_mat = any("วัสดุ" in str(x) for x in miss)
+    no_lab = any("แรง" in str(x) for x in miss)
+    if (key in ("mat", "mat_total") and no_mat) or (key in ("lab", "lab_total") and no_lab):
+        return PRICE_DASH
+    if key == "total" and not float(ln.get("total") or 0):
+        return PRICE_DASH
+    return ""
+
+
 def _detail_cell(ln, key, no):
     state = ("ยังไม่มี" + "และ".join(ln["missing"])) if ln.get("missing") else "มีราคาแล้ว"
     if key == "no":
@@ -835,6 +856,9 @@ def _detail_cell(ln, key, no):
     if key == "ref+state":
         return " · ".join(x for x in (str(ln.get("ref") or ""), state) if x)
     v = ln.get(key, "")
+    dash = price_dash(ln, key)
+    if dash:
+        return dash
     if key == "net":
         return round(float(v or 0), 4)
     if key == "qty":
@@ -1034,10 +1058,11 @@ def _pr1(result, st) -> _Sheet:
             if ln["problems"]:
                 note = (note + " " if note else "") + \
                     f"(วัดไม่ได้ {len(ln['problems'])} วัตถุ)"
+            dl = {k: price_dash(ln, k) for k in ("mat", "mat_total", "lab", "lab_total", "total")}
             sh.add([ln.get("code") or f"{ci}.{li}", ln.get("desc") or "",
-                    ln["quantity"], ln.get("unit", ""), _num(ln.get("mat")),
-                    ln["mat_total"], _num(ln.get("lab")), ln["lab_total"],
-                    ln["total"], note], styles=[8, 4, 5, 8, 5, 5, 5, 5, 5, 4])
+                    ln["quantity"], ln.get("unit", ""), dl["mat"] or _num(ln.get("mat")),
+                    dl["mat_total"] or ln["mat_total"], dl["lab"] or _num(ln.get("lab")), dl["lab_total"] or ln["lab_total"],
+                    dl["total"] or ln["total"], note], styles=[8, 4, 5, 8, 5, 5, 5, 5, 5, 4])
             cm += ln["mat_total"]
             cl += ln["lab_total"]
         sh.add(["", f"รวม{cat}", None, "", None, cm, None, cl, cm + cl, ""],

@@ -6854,6 +6854,10 @@ BOQ_ROW = 6.0
 BOQ_DESC = 72                       # characters per line of รายการ
 
 
+#: a BOQ cell whose price is still to be found: drawn as a dashed line across the cell (owner 30 Dec)
+DASH = "\u2012\u2012\u2012"
+
+
 def _money(v, show=True) -> str:
     return f"{v:,.2f}" if show and v else ""
 
@@ -6918,13 +6922,19 @@ def boq_rows(result, show_prices=True):
                 miss = ln["missing"] if isinstance(ln["missing"], (list, tuple)) else []
                 note = ("ยังไม่มีราคา" + (" (" + ", ".join(miss[:3]) + ")" if miss else "")
                         + (" · " + note if note else ""))
+            miss_ = ln.get("missing") or []
+            miss_ = miss_ if isinstance(miss_, (list, tuple)) else ["ค่าวัสดุ", "ค่าแรง"]
+            no_mat = show_prices and any("วัสดุ" in str(x) or "ราคา" == str(x) for x in miss_)
+            no_lab = show_prices and any("แรง" in str(x) for x in miss_)
+            # a price still to be found shows as a dashed line (owner 30 Dec «มีเส้นปะไว้ ผู้ใช้จะได้เข้าใจง่าย
+            # ว่าต้องไปสืบราคาเพิ่มเติมจากราคาพาณิชย์จังหวัด และบัญชีค่าแรง») — never a blank that reads as nought
             body.append(("item", [
                 f"{gi}.{li}", ln["desc"], f"{ln['qty']:,.2f}", ln["unit"],
-                _money(ln["mat"], show_prices),
-                _money(ln["mat_total"], show_prices),
-                _money(ln["lab"], show_prices),
-                _money(ln["lab_total"], show_prices),
-                _money(ln["total"], show_prices), note]))
+                DASH if no_mat else _money(ln["mat"], show_prices),
+                DASH if no_mat else _money(ln["mat_total"], show_prices),
+                DASH if no_lab else _money(ln["lab"], show_prices),
+                DASH if no_lab else _money(ln["lab_total"], show_prices),
+                DASH if (no_mat or no_lab) and not ln["total"] else _money(ln["total"], show_prices), note]))
         m = sum(r["mat_total"] for r in rows)
         lab = sum(r["lab_total"] for r in rows)
         body.append(("total", ["", f"รวมข้อ {gi} {th}", "", "", "",
@@ -7054,6 +7064,10 @@ def build_boq(data, info=None, result=None) -> list:
             x = MARGIN + 5
             bold = kind in ("head", "total")
             for ci, (_a, _b, w, al) in enumerate(BOQ_COLS):
+                if cells[ci] == DASH:                      # still to be priced: a dashed line across the cell
+                    cur.line((x + 2.0, y - 3.4), (x + w - 2.0, y - 3.4), "text", 0.35, True)
+                    x += w
+                    continue
                 lines = desc if ci == 1 else note if ci == 9 else [cells[ci]]
                 for li, t in enumerate(lines):
                     tx = x + 1.5 if al == "left" else x + w - 1.5 \

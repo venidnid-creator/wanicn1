@@ -361,6 +361,9 @@ def footing_clashes(data, need, marks, sizes) -> list:
     return out
 
 
+#: the least spacing of a footing's mesh before a bigger bar is used (owner 30 Dec: DB12@0.08 / @0.09 — too close
+#: to tie and to pour; the next bar at ≥ 0.10 m, the same steel spread evenly)
+FOOT_S_MIN = 0.10
 FOOTING_SPARE_BARS = 2          # the owner (30 Nov): «ต้องการ 19 เส้น … เพิ่มอีก 2 เส้น เป็น 21 เส้น ทุกฐาน»
 
 
@@ -388,14 +391,14 @@ def footing_bars(data, res) -> list:
         clear = max(wide - 2 * R.COVER["footing"], 0.0)
         s_ = math.floor(clear / max(want - 1, 1) * 200) / 200          # 5 mm steps, down
         d_ = bar.d
-        if s_ < 0.075:                                              # too tight: the next bar size
+        if s_ < FOOT_S_MIN:                                         # too tight to tie and pour: a bigger bar
             for d2 in (12, 16, 20, 25):
                 if d2 <= d_:
                     continue
                 area2 = math.pi * (d2 / 20) ** 2
                 n2 = math.ceil(r["As"] / area2) + FOOTING_SPARE_BARS
                 s2 = math.floor(clear / max(n2 - 1, 1) * 200) / 200
-                if s2 >= 0.075:
+                if s2 >= FOOT_S_MIN:
                     d_, s_, want = d2, s2, n2
                     break
             else:                       # none fits that many: the largest bar at the least spacing (20 Dec,
@@ -750,9 +753,36 @@ def design_columns(data, res, target: float = 0.98) -> list:
     for mk in gb:                                          # the ground beams as wide as the columns
         if abs(float(lib[mk].get("b", 0.2)) - b) > 1e-6:
             new_lib[mk] = dict(new_lib.get(mk) or lib[mk], b=b)
-            lines.append(f"{mk} (ขั้น 4 คานคอดิน): กว้าง {b * 100:.0f} ซม. เท่าเสา/ตอม่อ")
+            extra = ""
+            st_ = _min_stirrup(data, new_lib[mk].get("stir"), b)   # wider: Av,min = 3.5bws/fy grows (30 Dec)
+            if st_ and st_ != new_lib[mk].get("stir"):
+                extra = f" · ปลอก {new_lib[mk].get('stir')} → {st_} (ปลอกขั้นต่ำ 3.5bws/fy)"
+                new_lib[mk]["stir"] = st_
+            lines.append(f"{mk} (ขั้น 4 คานคอดิน): กว้าง {b * 100:.0f} ซม. เท่าเสา/ตอม่อ{extra}")
     data["library"] = new_lib
     return lines
+
+
+def _min_stirrup(data, stir, b):
+    """The stirrup a beam ``b`` m wide needs at least (Av ≥ 3.5·bw·s/fy, two legs): the given one kept when it
+    is enough, else the same bar closer, then RB9 (owner 30 Dec: GB1 widened to the column's 35 cm with RB6@0.15
+    failed at 135 % on the least stirrups alone)."""
+    from core import wanic_calc as C_
+    from core import wanic_rc as R_
+    fy = float(C_.basis(data or {}).get("fy_rb", 2400.0) or 2400.0)
+    cur = R_.parse_bar(stir) if stir else None
+    s0 = float(cur.s) if cur and cur.s else 0.15
+    d0 = int(cur.d) if cur and cur.d else 6
+    kind = cur.kind if cur and cur.kind else "RB"
+
+    def ok(d, sp):
+        return 2 * math.pi * (d / 10) ** 2 / 4 * fy >= 3.5 * b * 100 * sp * 100 - 1e-6        # two legs, cm²
+    if ok(d0, s0):
+        return stir
+    for d, sp in ((d0, 0.125), (d0, 0.10), (9, s0), (9, 0.125), (9, 0.10), (12, 0.10)):
+        if d >= d0 and sp <= s0 + 1e-9 and ok(d, sp):
+            return f"{kind}{d}@{sp:g}"
+    return stir
 
 
 # -- the upper storeys' columns: one smaller section (owner 14 Dec, as the engineer's set A01 S-09) --------

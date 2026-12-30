@@ -950,14 +950,11 @@ def column_sketch(bk: Book, x, y, w_mm, b, h, main, tie, title: str, cover=0.03)
     p.setPen(QPen(BLUE, 1.2))
     p.drawRect(QRectF((x0 + c) * mm, (y0 + c) * mm, (bw - 2 * c) * mm, (hh - 2 * c) * mm))
     n = main.n if main and main.n else 4
-    # bars round the tie: four corners, the rest shared along the long sides then the short ones
-    pts = []
-    ix0, iy0, ix1, iy1 = x0 + c + 1.2, y0 + c + 1.2, x0 + bw - c - 1.2, y0 + hh - c - 1.2
-    per_side = max(n - 4, 0)
-    pts += [(ix0, iy0), (ix1, iy0), (ix0, iy1), (ix1, iy1)]
-    along = [(ix0 + (ix1 - ix0) * k / (per_side // 2 + 1), yy) for yy in (iy0, iy1)
-             for k in range(1, per_side // 2 + 1)]
-    pts += along[:per_side]
+    # the bars round the tie, symmetric on the four faces — the same places the 3-D and the drawings use
+    # (owner 30 Dec «การกระจายเหล็กให้สมดุล สมมาตร»: 12-DB12 was drawn 6 on top + 6 below, none at the sides)
+    cxm, cym = x0 + bw / 2, y0 + hh / 2
+    inset = cover + 0.012
+    pts = [(cxm + px * sc, cym + py * sc) for px, py in R.column_bar_points(b, h, inset, n)]
     p.setBrush(INK)
     p.setPen(QPen(INK, 1))
     for px_, py_ in pts[:max(n, 4)]:
