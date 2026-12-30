@@ -977,7 +977,10 @@ def report_78(p: P.Project) -> list:
         kg = P.kg_per_unit(it)
         if t is None or kg is None or _norm_unit(it.unit) in ("กก.", "ตัน"):
             continue
-        how = P.joint_kg_per_m(kind)[1] if kind and not it.kg_per_unit else f"{kg:,.3f} กก./{it.unit}"
+        sec = P.section_kg_m(it.name)[1] if not it.kg_per_unit else ""
+        how = (P.joint_kg_per_m(kind)[1] if kind and not it.kg_per_unit else
+               sec + (f" ยาว {kg / P.section_kg_m(it.name)[0]:g} ม./{it.unit}" if sec and _norm_unit(it.unit) in ("ท่อน", "เส้น") else "")
+               if sec else f"{kg:,.3f} กก./{it.unit}")
         basis.append(f"ลำดับ {k}: {it.qty:,.2f} {it.unit} × {kg:,.3f} กก./{it.unit} = {t:,.4f} ตัน ({how})")
     if basis:
         b.p("ที่มาของน้ำหนักเหล็ก (ปริมาณตามใบแจ้งปริมาณงาน แปลงเป็นตัน) — ถ้าแบบของโครงการต่างไป "

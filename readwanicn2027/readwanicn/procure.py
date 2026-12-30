@@ -1387,12 +1387,13 @@ def phase_of(path: list, road: bool = False):
     order = words if road else words[1:] + words[:1]
     tables = (ROAD_PHASES, PHASES) if road else (PHASES, ROAD_PHASES)
     override = None
+    if words and _match(words[0], HANDOVER):          # a sign/furniture LINE goes to the last month — not every
+        override = HANDOVER                            # line under «งานป้ายเหล็กประชาสัมพันธ์» (its footings, posts…)
     for w in order:
+        if override:
+            break
         if not road and _match(w, EXTERNAL):
             override = EXTERNAL
-            break
-        if _match(w, HANDOVER):
-            override = HANDOVER
             break
     base = None
     for table in tables:
@@ -1684,6 +1685,50 @@ def wrong_steel_unit(it: Item) -> bool:
     return bool(REBAR_RE.search(it.name)) and _norm(it.unit) in ("ลบ.ม.", "ลบ.ม", "ตร.ม.", "ตร.ม", "m3", "m2")
 
 
+# เหล็กฉาก (มอก. 1227): กก./ม. ตามตาราง; ขนาดอื่นคิดจากหน้าตัด (ขา a + ขา b − t) × t × 7850
+ANGLE_KG_M = {(25, 3): 1.12, (30, 3): 1.36, (40, 3): 1.83, (40, 5): 2.95, (45, 4): 2.74, (50, 4): 3.06, (50, 5): 3.77,
+              (50, 6): 4.43, (60, 5): 4.55, (65, 6): 5.91, (75, 6): 6.85, (75, 9): 9.96, (90, 7): 9.59, (90, 10): 13.3,
+              (100, 7): 10.7, (100, 10): 14.9}
+# ท่อเหล็กอาบสังกะสี (มอก. 276 ชั้นคุณภาพ 2): กก./ม. ตามขนาดระบุ (นิ้ว)
+GSP_KG_M = {0.5: 1.21, 0.75: 1.56, 1.0: 2.41, 1.25: 3.10, 1.5: 3.57, 2.0: 5.03, 2.5: 6.43, 3.0: 8.37, 4.0: 12.2}
+ANGLE_RE = re.compile(r"เหล็กฉาก.*?(\d{2,3})\s*[xX×]\s*(\d{2,3})\s*(?:มม\.?|mm)?.*?หนา\s*(\d+(?:\.\d+)?)\s*มม", re.I)
+PIPE_RE = re.compile(r"ท่อเหล็ก.*?(?:อาบสังกะสี|GSP|ประปา).*?(?:ศก\.?|Ø|ขนาด)\s*(\d+(?:\s+\d/\d|\.\d+)?|\d/\d)\s*(?:นิ้ว|\")", re.I)
+
+
+def _inch(t: str) -> float:
+    t = t.strip()
+    if " " in t:
+        a, b = t.split()
+        n, d = b.split("/")
+        return float(a) + float(n) / float(d)
+    if "/" in t:
+        n, d = t.split("/")
+        return float(n) / float(d)
+    return float(t)
+
+
+def section_kg_m(name: str):
+    """(กก./ม., ที่มา) of an angle or a galvanised pipe named by its size, else (None, "")."""
+    m = ANGLE_RE.search(name)
+    if m:
+        a, b, t = float(m.group(1)), float(m.group(2)), float(m.group(3))
+        kg = ANGLE_KG_M.get((int(a), int(round(t)))) if a == b else None
+        if kg is None:
+            kg = (a + b - t) * t * STEEL_DENSITY / 1e6
+            return kg, f"เหล็กฉาก {a:g}x{b:g}x{t:g} มม. (ขา a + ขา b − t) × t × 7850 = {kg:.2f} กก./ม."
+        return kg, f"เหล็กฉาก {a:g}x{b:g}x{t:g} มม. ตามตาราง มอก. 1227 = {kg:.2f} กก./ม."
+    m = PIPE_RE.search(name)
+    if m:
+        try:
+            d = _inch(m.group(1))
+        except (ValueError, ZeroDivisionError):
+            return None, ""
+        kg = GSP_KG_M.get(d)
+        if kg:
+            return kg, f"ท่อเหล็กอาบสังกะสี {m.group(1).strip()} นิ้ว มอก. 276 ชั้นคุณภาพ 2 = {kg:.2f} กก./ม."
+    return None, ""
+
+
 def kg_per_unit(it: Item):
     """Kilograms in one unit of the line, or None when the name does not say."""
     if it.kg_per_unit:
@@ -1700,6 +1745,13 @@ def kg_per_unit(it: Item):
     m = KG_M_RE.search(name)
     if m:
         per_m = float(m.group(1))
+        if u in ("ม.", "ม", "เมตร", "m"):
+            return per_m
+        if u in ("ท่อน", "เส้น"):
+            lm = LENGTH_RE.search(name)
+            return per_m * (float(lm.group(1)) if lm else DEFAULT_BAR_LENGTH)
+    per_m, _how = section_kg_m(name)                 # เหล็กฉาก / ท่อเหล็กอาบสังกะสี ตามขนาดในชื่อ
+    if per_m:
         if u in ("ม.", "ม", "เมตร", "m"):
             return per_m
         if u in ("ท่อน", "เส้น"):

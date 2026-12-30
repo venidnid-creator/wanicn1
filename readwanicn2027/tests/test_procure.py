@@ -741,3 +741,13 @@ def test_irrigation_summary_cost_per_unit_is_not_the_cost():
     leaves = [it for it in items if not it.header]
     assert [it.cost for it in leaves] == [48634.95, 1297219.0] and [it.mid for it in leaves] == [65958.71, 1759288.4]
     assert not any("ช่องที่" in it.name for it in items)
+
+
+def test_angle_and_galvanised_pipe_weights_from_their_size():
+    """ว78: เหล็กฉาก 75x75x6 มม. ยาว 6 ม. = 6.85 กก./ม. × 6 (ตาราง มอก. 1227) · ท่อเหล็กอาบสังกะสี 3 นิ้ว = 8.37 กก./ม. × 6 ม./ท่อน."""
+    a = P.Item(name="เหล็กฉาก 3 นิ้ว (75x75 มม.) หนา 6 มม.มอก.ยาว 6 ม.", unit="ท่อน", qty=18)
+    g = P.Item(name="ท่อเหล็กกลมอาบสังกะสี ขนาด ศก. 3 นิ้ว", unit="ท่อน", qty=1)
+    odd = P.Item(name="เหล็กฉาก 80x80 มม. หนา 8 มม.", unit="ม.", qty=1)
+    assert a.is_steel and round(P.kg_per_unit(a), 2) == 41.10
+    assert round(P.kg_per_unit(g), 2) == 50.22
+    assert round(P.kg_per_unit(odd), 3) == round((80 + 80 - 8) * 8 * 7850 / 1e6, 3)
