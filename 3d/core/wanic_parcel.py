@@ -381,6 +381,47 @@ _HEAD = {"name": ("name", "ชื่อ", "หมุด", "point", "pt", "id", "
          "z": ("z", "h", "elev", "elevation", "rl", "ระดับ", "ความสูง")}
 
 
+def _guess_cols(nums) -> dict | None:
+    """The columns of a headerless file read from their values (owner 30 Dec: a file of «E, Z, N» with no names was
+    read as name = E, E = Z): every row numeric in a column → its range says what it is — northings 600 000–2 400 000
+    above the eastings 100 000–900 000 (the larger mean is N when both fit), a level −500…9 000 is Z, a first column
+    of whole numbers or text is the name. None when the file does not tell (the old order then applies)."""
+    if not nums:
+        return None
+    width = max(len(v) for _f, v in nums)
+    rows = [v for _f, v in nums if len(v) == width]
+    if len(rows) < max(3, len(nums) // 2):
+        return None
+    stats = []
+    for c in range(width):
+        col = [v[c] for v in rows]
+        if all(isinstance(x, float) for x in col):
+            stats.append((c, min(col), max(col), sum(col) / len(col), all(float(x).is_integer() for x in col)))
+        else:
+            stats.append((c, None, None, None, False))
+    coord = [s_ for s_ in stats if s_[1] is not None and 100_000 <= s_[1] and s_[2] <= 2_400_000]
+    if len(coord) != 2:
+        return None
+    a, b = coord
+    if a[2] > 900_000 >= b[2]:
+        n_, e_ = a, b
+    elif b[2] > 900_000 >= a[2]:
+        n_, e_ = b, a
+    else:
+        n_, e_ = (a, b) if a[3] > b[3] else (b, a)
+    out = {"e": e_[0], "n": n_[0]}
+    rest = [s_ for s_ in stats if s_[0] not in (e_[0], n_[0])]
+    name = next((s_ for s_ in rest if s_[1] is None), None)
+    if name is None and rest and rest[0][0] == 0 and rest[0][4] and rest[0][0] < min(e_[0], n_[0]):
+        name = rest[0]                                  # 1, 2, 3 … before the coordinates: the peg numbers
+    if name is not None:
+        out["name"] = name[0]
+    z = next((s_ for s_ in rest if s_ is not name and s_[1] is not None and -500 <= s_[1] and s_[2] <= 9_000), None)
+    if z is not None:
+        out["z"] = z[0]
+    return out
+
+
 def parse_csv(text: str) -> list:
     """[(name, E, N, Z or None)] from a CSV / TXT of pegs (owner 30 Dec «เพิ่มปุ่มรองรับ .csv»). A header row names
     the columns (name/ชื่อ/หมุด, E/X/Easting, N/Y/Northing, Z/H/RL); without one the order is name, E, N[, Z] —
@@ -419,6 +460,8 @@ def parse_csv(text: str) -> list:
                 continue
         nums.append((f, vals))
     out = []
+    if cols is None:
+        cols = _guess_cols(nums)                         # owner 30 Dec: «E, Z, N» with no name — read by the values
     if cols is None:
         pairs = [(v[1], v[2]) for _f, v in nums if len(v) >= 3 and isinstance(v[1], float) and isinstance(v[2], float)]
         # Thai UTM eastings lie 160 000–850 000, northings 600 000–2 300 000: a first figure out of the eastings'

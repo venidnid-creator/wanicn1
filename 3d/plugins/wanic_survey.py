@@ -11,7 +11,7 @@ import math
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFileDialog, QTextEdit, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QTextEdit, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
     QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -53,6 +53,26 @@ def _table(cols, rows):
     t.horizontalHeader().setStretchLastSection(True)
     t.setMinimumHeight(170)
     return t
+
+
+def _hull(pts):
+    """The convex hull of [(x, y, tag)], counter-clockwise (Andrew's monotone chain)."""
+    p = sorted(set(pts), key=lambda q: (q[0], q[1]))
+    if len(p) < 3:
+        return p
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, up = [], []
+    for q in p:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(p):
+        while len(up) >= 2 and cross(up[-2], up[-1], q) <= 0:
+            up.pop()
+        up.append(q)
+    return lo[:-1] + up[:-1]
 
 
 def _cells(t, cols=None):
@@ -2658,8 +2678,22 @@ class SurveyPanel(QWidget):
         row.addWidget(self.ld_zone)
         row.addStretch(1)
         v.addLayout(row)
-        self.ld_tab = _table(["หมุด", "E (ม.)", "N (ม.)"], 12)
+        self.ld_tab = _table(["หมุด", "E (ม.)", "N (ม.)", "Z (ม.)", "ใช้"], 12)
+        self.ld_tab.setToolTip("ติ๊กช่อง «ใช้» เฉพาะหมุดหลักเขตของแปลง (กี่หมุดก็ได้ ตั้งแต่ 3 หมุด) — หมุดที่ไม่ติ๊ก "
+                               "ไม่นำไปคิดเนื้อที่ แผนที่ รายงาน และไม่สร้างในโมเดล · Z ไม่ใส่ก็ได้")
         v.addWidget(self.ld_tab)
+        # owner 30 Dec: «ต้องให้มี ช่องติ๊กเลือก เปิด-ปิด หมุด N E Z … จะมากกว่า 4 หมุดก็ได้»
+        row = QHBoxLayout()
+        for t_, how in (("☑ ใช้ทุกหมุด", "all"), ("☐ ไม่ใช้ทุกหมุด", "none"),
+                        ("⬡ เลือกอัตโนมัติ: หมุดขอบนอก", "hull")):
+            b_ = QPushButton(t_)
+            b_.clicked.connect(lambda _c=False, h=how: _safe(self, lambda: self.landdoc_tick(h)))
+            row.addWidget(b_)
+        self.ld_count = QLabel("")
+        row.addWidget(self.ld_count)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.ld_tab.itemChanged.connect(lambda _it: self._ld_count())
         row = QHBoxLayout()
         self.ld_rai = _num(0, 100000, 0, 0, suffix=" ไร่")
         self.ld_ngan = _num(0, 3, 0, 0, suffix=" งาน")
@@ -2683,6 +2717,26 @@ class SurveyPanel(QWidget):
         b2.clicked.connect(lambda: _safe(self, self.landdoc_make))
         row.addWidget(b1)
         row.addWidget(b2)
+        v.addLayout(row)
+        # owner 30 Dec «และมาตราส่วนด้วย เพื่อให้ง่ายต่อการทำงานต่อในจอคอมพิวเตอร์»: the working scale sizes the peg
+        # symbols and the boundary in the model; the labels can be left out where the pegs crowd
+        row = QHBoxLayout()
+        row.addWidget(QLabel("มาตราส่วนงาน"))
+        self.ld_scale = QComboBox()
+        self.ld_scale.addItem("อัตโนมัติ (พอดีกระดาษ A3)", 0)
+        from core import wanic_landdoc as _LD
+        for k_ in _LD.SCALES:
+            self.ld_scale.addItem(f"1:{k_:,}", k_)
+        self.ld_scale.setToolTip("ขนาดสัญลักษณ์หมุด (กว้าง 3 มม. บนกระดาษ) และความหนาแนวเขตในโมเดลตามมาตราส่วนนี้")
+        row.addWidget(self.ld_scale)
+        self.ld_show_names = QCheckBox("ชื่อหมุด")
+        self.ld_show_names.setChecked(True)
+        self.ld_show_sides = QCheckBox("ความยาวด้าน")
+        self.ld_show_sides.setChecked(True)
+        for w_ in (self.ld_show_names, self.ld_show_sides):
+            w_.setToolTip("แสดงป้ายนี้ในโมเดล — ปิดเมื่อหมุดถี่จนป้ายทับกัน")
+            row.addWidget(w_)
+        row.addStretch(1)
         # owner 30 Dec: «สร้างปุ่มกด 2 ปุ่ม ให้วิ่งไปหาที่ดินในตำแหน่ง และสร้างผิวที่ดินด้วย» — a row of their own
         v.addLayout(row)
         row = QHBoxLayout()
@@ -2714,11 +2768,7 @@ class SurveyPanel(QWidget):
             if i >= 0:
                 self.ld_datum.setCurrentIndex(i)
         pegs = doc.get("pegs") or []
-        self.ld_tab.clearContents()
-        self.ld_tab.setRowCount(max(12, len(pegs) + 2))
-        for r, (n, e, nn) in enumerate(pegs):
-            for c, t_ in enumerate((str(n), f"{e:.3f}", f"{nn:.3f}")):
-                self.ld_tab.setItem(r, c, QTableWidgetItem(t_))
+        self.ld_fill(pegs)
         r_, g_, w_ = doc.get("rnw") or (0, 0, 0.0)
         self.ld_rai.setValue(r_)
         self.ld_ngan.setValue(g_)
@@ -2764,21 +2814,92 @@ class SurveyPanel(QWidget):
         if not rnw and not (scale and dpi):
             raise ValueError("กรอกเนื้อที่ตามเอกสาร (ไร่ งาน ตร.ว.) หรือมาตราส่วนของรูปแปลง เพื่อกำหนดขนาด")
         pegs = LD.from_trace(px_pts, names, rnw, 0.0, north, scale, dpi)
-        self.ld_tab.clearContents()
-        self.ld_tab.setRowCount(max(12, len(pegs) + 2))
-        for r, (n, e, nn) in enumerate(pegs):
-            for c, t_ in enumerate((str(n), f"{e:.3f}", f"{nn:.3f}")):
-                self.ld_tab.setItem(r, c, QTableWidgetItem(t_))
+        self.ld_fill(pegs)
         self.ld_doc = dict(self.ld_doc or {}, how="คลิกหมุดบนรูปเอกสาร ขนาดตาม" +
                            ("เนื้อที่ในเอกสาร" if rnw else f"มาตราส่วน 1:{scale:,.0f}"))
         self.landdoc_area()
         return pegs
 
-    def landdoc_pegs(self):
+    def ld_fill(self, pegs, used=None):
+        """The peg table from [(name, E, N[, Z])], every peg ticked «ใช้» (or those in ``used``)."""
+        t = self.ld_tab
+        t.blockSignals(True)
+        t.clearContents()
+        t.setRowCount(max(12, len(pegs) + 2))
+        for r, p in enumerate(pegs):
+            nm, e, n = p[0], p[1], p[2]
+            z = p[3] if len(p) > 3 else None
+            for c, t_ in enumerate((str(nm), f"{e:.3f}", f"{n:.3f}", "" if z is None else f"{z:.3f}")):
+                t.setItem(r, c, QTableWidgetItem(t_))
+            t.setItem(r, 4, self._tick(used is None or r in used))
+        t.blockSignals(False)
+        self._ld_count()
+
+    @staticmethod
+    def _tick(on: bool):
+        it = QTableWidgetItem("")
+        it.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        it.setCheckState(Qt.Checked if on else Qt.Unchecked)
+        return it
+
+    def landdoc_rows(self, all_=False):
+        """[(name, E, N, Z or None)] of the filled rows — only the ticked ones unless ``all_``; a row with no tick box
+        (typed by hand) counts as ticked."""
         out = []
-        for n, e, nn in _cells(self.ld_tab):
-            out.append((n, float(e.replace(",", "")), float(nn.replace(",", ""))))
+        t = self.ld_tab
+        for r in range(t.rowCount()):
+            vals = [(t.item(r, c).text().strip() if t.item(r, c) else "") for c in range(4)]
+            if not all(vals[:3]):
+                continue
+            ck = t.item(r, 4)
+            if not all_ and ck is not None and ck.checkState() == Qt.Unchecked:
+                continue
+            try:
+                e, n = float(vals[1].replace(",", "")), float(vals[2].replace(",", ""))
+            except ValueError:
+                raise ValueError(f"แถว {r + 1}: ค่า E หรือ N ไม่ใช่ตัวเลข") from None
+            z = None
+            if vals[3]:
+                try:
+                    z = float(vals[3].replace(",", ""))
+                except ValueError:
+                    z = None
+            out.append((vals[0], e, n, z))
         return out
+
+    def landdoc_pegs(self):
+        """The ticked pegs as [(name, E, N)]."""
+        return [(nm, e, n) for nm, e, n, _z in self.landdoc_rows()]
+
+    def _ld_count(self):
+        if not hasattr(self, "ld_count"):
+            return
+        try:
+            a, u = len(self.landdoc_rows(True)), len(self.landdoc_rows())
+        except ValueError:
+            return
+        self.ld_count.setText(f"ใช้ {u} จาก {a} หมุด" if a else "")
+
+    def landdoc_tick(self, how: str):
+        """Tick every peg, none, or — «อัตโนมัติ» — the outer ones (the convex hull of all the rows: a parcel's
+        corners when the file also holds points inside it; a re-entrant corner is ticked by hand)."""
+        t = self.ld_tab
+        rows = [r for r in range(t.rowCount()) if all(t.item(r, c) and t.item(r, c).text().strip() for c in range(3))]
+        on = set(rows)
+        if how == "none":
+            on = set()
+        elif how == "hull":
+            pts = [(float(t.item(r, 1).text().replace(",", "")), float(t.item(r, 2).text().replace(",", "")), r)
+                   for r in rows]
+            on = {r for _x, _y, r in _hull(pts)}
+        t.blockSignals(True)
+        for r in rows:
+            t.setItem(r, 4, self._tick(r in on))
+        t.blockSignals(False)
+        self._ld_count()
+        if len(on) >= 3:
+            self.landdoc_area()
+        return sorted(on)
 
     def zoning_open(self):
         """ผังเมืองและข้อกำหนดที่ดิน (plugins.wanic_zoning_ui): the province of the job, the first peg's E N Z."""
@@ -2875,8 +2996,23 @@ class SurveyPanel(QWidget):
             if not t_:
                 continue
             parts = [x.strip() for x in t_.replace("\t", ",").split(",") if x.strip()]
+            if len(parts) == 1:
+                parts = t_.split()
+            try:
+                nums = [float(x.replace(" ", "")) for x in parts]
+            except ValueError:
+                nums = None
+            if nums is not None and len(nums) == 2:
+                # «E, N» with no name (owner 30 Dec): the peg in the table with those very values, else the first
+                # ticked peg
+                pegs = self.landdoc_pegs()
+                hit = next((nm for nm, e, n in pegs if abs(e - nums[0]) < 0.0015 and abs(n - nums[1]) < 0.0015), None)
+                if hit is None and not pegs:
+                    raise ValueError("ใส่หมุดในตารางก่อน")
+                out[hit or pegs[0][0]] = (nums[0], nums[1])
+                continue
             if len(parts) < 3:
-                raise ValueError(f"อ่านหมุดที่รู้พิกัดไม่ได้: «{t_}» — ใส่ ชื่อ, E, N")
+                raise ValueError(f"อ่านหมุดที่รู้พิกัดไม่ได้: «{t_}» — ใส่ ชื่อ, E, N หรือ E, N")
             out[parts[0]] = (float(parts[1].replace(" ", "")), float(parts[2].replace(" ", "")))
         return out
 
@@ -2974,11 +3110,8 @@ class SurveyPanel(QWidget):
         res = self.pa_res or self.parcel_run()
         t_ = res.get("tie")
         pts = t_["pts"] if t_ else res["closure"]["adjusted"]
-        self.ld_tab.clearContents()
-        self.ld_tab.setRowCount(max(12, len(pts) + 2))
-        for r_, (nm, p) in enumerate(zip(res["names"], pts)):
-            for c_, tx in enumerate((nm, f"{p[0]:.3f}", f"{p[1]:.3f}")):
-                self.ld_tab.setItem(r_, c_, QTableWidgetItem(tx))
+        zs = {nm: z for nm, _e, _n, z in self.landdoc_rows()}
+        self.ld_fill([(nm, p[0], p[1], zs.get(nm)) for nm, p in zip(res["names"], pts)])
         self.pa_out.append("\nใช้ค่า" + ("ที่ผูกพิกัดจริง" if t_ else "ที่ปรับแก้") + "กับตารางหมุดแล้ว — กด «สร้างหมุดและผิว"
                            "ที่ดินในโมเดล» ในแท็บเอกสารที่ดินอีกครั้ง")
         self.pa_res = None
@@ -3019,7 +3152,7 @@ class SurveyPanel(QWidget):
             return False
         from PySide6.QtWidgets import QInputDialog
         t_, ok = QInputDialog.getText(self, "ผูกพิกัดจริง", f"ตารางหมุดเป็นพิกัดท้องถิ่น — ใส่พิกัด UTM ของหมุดที่รู้ค่า\n"
-                                      f"รูปแบบ: ชื่อหมุด, E, N  (เช่น {pegs[0][0]}, 432400.000, 871500.000)")
+                                      f"รูปแบบ: ชื่อหมุด, E, N  (เช่น {pegs[0][0]}, 432400.000, 871500.000) หรือ E, N ของหมุดแรกที่ติ๊ก")
         if not ok or not t_.strip():
             return False
         self.pa_k1.setText(t_.strip())
@@ -3082,11 +3215,7 @@ class SurveyPanel(QWidget):
         pts = PA.parse_csv(text)
         if len(pts) < 3:
             raise ValueError("ไฟล์มีหมุดน้อยกว่า 3 หมุด — ต้องมี ชื่อ, E, N ทุกแถว")
-        self.ld_tab.clearContents()
-        self.ld_tab.setRowCount(max(12, len(pts) + 2))
-        for r_, (nm, e, n, _z) in enumerate(pts):
-            for c_, tx in enumerate((nm, f"{e:.3f}", f"{n:.3f}")):
-                self.ld_tab.setItem(r_, c_, QTableWidgetItem(tx))
+        self.ld_fill(pts)
         self.ld_doc = dict(self.ld_doc or {}, how=f"นำเข้าจากไฟล์ {path}")
         self.landdoc_area()
         return self.landdoc_map(map_to)
@@ -3150,7 +3279,9 @@ class SurveyPanel(QWidget):
         if len(pegs) < 3:
             raise ValueError("ต้องมีหมุดอย่างน้อย 3 หมุด (ชื่อ E N ครบทุกช่อง)")
         loc = LD.local(pegs)
-        gs = LD.groups(loc)
+        sc_ = int(self.ld_scale.currentData() or 0) if hasattr(self, "ld_scale") else 0
+        sc_ = sc_ or LD.scale_for(loc)
+        gs = LD.groups(loc, scale=sc_)
         for g in gs:
             g.ext = {"wanic_landdoc": {"origin": [pegs[0][1], pegs[0][2]], "datum": self.ld_datum.currentText(),
                                        "zone": self.ld_zone.currentData(), "pegs": [list(p) for p in pegs]}}
@@ -3163,14 +3294,17 @@ class SurveyPanel(QWidget):
         if old:
             cmds.append(DeleteTextLabelsCommand(old))
         cmds += [InsertGroupCommand(g) for g in gs]
-        for x, y, z, t_ in LD.labels(loc, pegs, self.landdoc_rnw()):
+        nm_ = self.ld_show_names.isChecked() if hasattr(self, "ld_show_names") else True
+        sd_ = self.ld_show_sides.isChecked() if hasattr(self, "ld_show_sides") else True
+        for x, y, z, t_ in LD.labels(loc, pegs, self.landdoc_rnw(), names=nm_, sides=sd_):
             cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 0.8), t_, LD.LAYER)))
         self.app.viewport.history.execute(CompoundCommand(cmds))
         nfy = getattr(self.app.viewport, "notify_scene_changed", None)
         if callable(nfy):
             nfy()
         self.app.viewport.update()
-        self.ld_out.setPlainText(txt + f"\n\nสร้างหมุด {len(pegs)} หมุดในโมเดลแล้ว (หมุดแรก = จุด 0,0 ของโมเดล)")
+        self.ld_out.setPlainText(txt + f"\n\nสร้างหมุด {len(pegs)} หมุดในโมเดลแล้ว (หมุดแรก = จุด 0,0 ของโมเดล) · "
+                                       f"มาตราส่วนงาน 1:{sc_:,} — สัญลักษณ์หมุดกว้าง {2 * LD.size_at(sc_):.2f} ม.")
         return gs
 
     # ---- geophysics ----------------------------------------------------------------

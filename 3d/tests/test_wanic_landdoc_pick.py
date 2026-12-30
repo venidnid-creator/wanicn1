@@ -1,0 +1,49 @@
+"""The owner's CSV of 30 Dec («E, Z, N» with no names, 256 points): columns read from the values, the «ใช้» tick
+column, the outer pegs picked automatically, a known peg given as «E, N», and the working scale of the model."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+_app = QApplication.instance() or QApplication([])
+
+# a 40 × 30 m lot at Bangkok-like UTM with 4 corners and 5 points inside, in the owner's E, Z, N order
+ROWS = [(587600.0, 28.4, 1586600.0), (587640.0, 28.5, 1586600.0), (587640.0, 28.3, 1586630.0),
+        (587600.0, 28.2, 1586630.0)] + [(587610.0 + 4 * k, 28.0, 1586610.0 + 3 * k) for k in range(5)]
+TEXT = "\n".join(f"{e:.3f},{z:.3f},{n:.3f}" for e, z, n in ROWS)
+
+
+def test_columns_read_from_values():
+    from core import wanic_parcel as P
+    pts = P.parse_csv(TEXT)
+    assert pts[0] == ("หมุด 1", 587600.0, 1586600.0, 28.4)
+    pts = P.parse_csv("\n".join(f"{i + 1},{n:.3f},{e:.3f},{z:.3f}" for i, (e, z, n) in enumerate(ROWS)))
+    assert pts[1] == ("2", 587640.0, 1586600.0, 28.5)
+
+
+def test_tick_hull_known_and_scale(tmp_path):
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_landdoc as LD
+    p = SurveyPanel(None)
+    f = tmp_path / "Csv1.csv"
+    f.write_text(TEXT, encoding="utf-8")
+    p.landdoc_csv(str(f), str(tmp_path / "m.pdf"))
+    assert p.ld_tab.item(0, 3).text() == "28.400" and len(p.landdoc_pegs()) == 9
+    on = p.landdoc_tick("hull")
+    assert on == [0, 1, 2, 3] and [n for n, *_ in p.landdoc_pegs()] == ["หมุด 1", "หมุด 2", "หมุด 3", "หมุด 4"]
+    assert "ใช้ 4 จาก 9 หมุด" in p.ld_count.text()
+    p.ld_tab.item(5, 4).setCheckState(Qt.Checked)
+    assert len(p.landdoc_pegs()) == 5
+    p.landdoc_tick("hull")
+    p.pa_k1.setText("587640.000,1586600.000")                     # «E, N» only — the peg with those values
+    assert p._pa_known() == {"หมุด 2": (587640.0, 1586600.0)}
+    r = p.parcel_run()
+    assert abs(r["area"] - 1200.0) < 1e-6
+    loc = LD.local(p.landdoc_pegs())
+    assert LD.scale_for(loc) == 200 and abs(LD.size_at(1000) - 1.5) < 1e-9
+    g = LD.groups(loc, scale=1000)
+    assert g and LD.labels(loc, p.landdoc_pegs(), names=False, sides=False)[-1][3].startswith("เนื้อที่")
+    p.landdoc_tick("none")
+    assert p.landdoc_pegs() == []

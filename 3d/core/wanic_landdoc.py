@@ -331,18 +331,39 @@ def _sector(cx, cy, r, a0, a1, n=8):
 def symbol_faces(cx, cy, r=PEG_R):
     """The peg symbol as flat faces [(points, black?)]: four quarters (upper-right and lower-left black)
     and the ink ring — side by side, none on another."""
-    out = [(_sector(cx, cy, r - PEG_RING, 90.0 * q, 90.0 * (q + 1)), q in (0, 2)) for q in range(4)]
+    ring_w = PEG_RING * r / PEG_R
+    out = [(_sector(cx, cy, r - ring_w, 90.0 * q, 90.0 * (q + 1)), q in (0, 2)) for q in range(4)]
     n = 32
     ring = [(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n)) for k in range(n)]
-    inner = [(cx + (r - PEG_RING) * math.cos(2 * math.pi * k / n),
-              cy + (r - PEG_RING) * math.sin(2 * math.pi * k / n)) for k in range(n)]
+    inner = [(cx + (r - ring_w) * math.cos(2 * math.pi * k / n),
+              cy + (r - ring_w) * math.sin(2 * math.pi * k / n)) for k in range(n)]
     out.append(((ring, inner), True))
     return out
 
 
-def groups(pegs_local, z: float = 0.0):
+SCALES = (100, 200, 250, 500, 1000, 2000, 4000, 5000, 10000)
+
+
+def scale_for(pegs_local, paper_mm: float = 380.0) -> int:
+    """The working scale that fits the pegs' extent on an A3 sheet (about 380 mm of it)."""
+    if not pegs_local:
+        return 500
+    xs, ys = [p[1] for p in pegs_local], [p[2] for p in pegs_local]
+    span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
+    return next((k for k in SCALES if span * 1000.0 / k <= paper_mm), SCALES[-1])
+
+
+def size_at(scale) -> float:
+    """The symbol's radius (m) at a working scale: 3 mm across on paper (owner 30 Dec «และมาตราส่วนด้วย เพื่อให้
+    ง่ายต่อการทำงานต่อในจอคอมพิวเตอร์»); the old 0.30 m at 1:200."""
+    return max(0.05, 1.5e-3 * float(scale or 200))
+
+
+def groups(pegs_local, z: float = 0.0, scale=None):
     """[Group] — the pegs (one group, layer «หมุดหลักเขต») and the boundary line; ``pegs_local`` from
-    :func:`local`."""
+    :func:`local`; ``scale`` (1:``scale``) sizes the symbol and the line for the screen (None: 1:200)."""
+    r0 = size_at(scale) if scale else PEG_R
+    lw = LINE_W * r0 / PEG_R
     from PySide6.QtGui import QVector3D as V
     from core.group import Group
     from core.mesh import Mesh
@@ -352,7 +373,7 @@ def groups(pegs_local, z: float = 0.0):
     zz = z + 0.02
     m = Mesh()
     for _n, x, y in pegs_local:
-        for pts, black in symbol_faces(x, y):
+        for pts, black in symbol_faces(x, y, r0):
             if isinstance(pts, tuple):
                 outer, inner = pts
                 f = m.add_face([V(a, b, zz) for a, b in outer], [[V(a, b, zz) for a, b in inner][::-1]])
@@ -383,12 +404,12 @@ def groups(pegs_local, z: float = 0.0):
     for i in range(n if n >= 3 else n - 1):
         (_a, x0, y0), (_b, x1, y1) = pegs_local[i], pegs_local[(i + 1) % n]
         L = math.hypot(x1 - x0, y1 - y0)
-        if L <= 2 * PEG_R:
+        if L <= 2 * r0:
             continue
         ux, uy = (x1 - x0) / L, (y1 - y0) / L
-        ax, ay = x0 + ux * PEG_R, y0 + uy * PEG_R                     # from ring to ring
-        bx, by = x1 - ux * PEG_R, y1 - uy * PEG_R
-        nx, ny = -uy * LINE_W / 2, ux * LINE_W / 2
+        ax, ay = x0 + ux * r0, y0 + uy * r0                           # from ring to ring
+        bx, by = x1 - ux * r0, y1 - uy * r0
+        nx, ny = -uy * lw / 2, ux * lw / 2
         f = e.add_face([V(ax - nx, ay - ny, zz), V(bx - nx, by - ny, zz), V(bx + nx, by + ny, zz),
                         V(ax + nx, ay + ny, zz)])
         if f is not None:
@@ -418,7 +439,7 @@ def _inside_pt(pegs_local, x, y) -> bool:
     return c
 
 
-def labels(pegs_local, pegs, rnw_doc=None, z: float = 0.0) -> list:
+def labels(pegs_local, pegs, rnw_doc=None, z: float = 0.0, names: bool = True, sides: bool = True) -> list:
     """[(x, y, z, text)] — each peg's name, each side's length («ยาว 38.22 ม.») and, in the middle, the
     area (ไร่-งาน-ตร.ว.) with the document's own figure."""
     n = len(pegs_local)
@@ -465,8 +486,9 @@ def labels(pegs_local, pegs, rnw_doc=None, z: float = 0.0) -> list:
         # the bisector points into a reflex corner's inside: outward is where the boundary does not run
         if n >= 3 and _inside_pt(pegs_local, x + bx * 1e-3, y + by * 1e-3):
             bx, by = -bx, -by
-        _put(x, y, bx, by, str(nm), gap)
-    if n >= 2:
+        if names:
+            _put(x, y, bx, by, str(nm), gap)
+    if n >= 2 and sides:
         for i in range(n if n >= 3 else 1):
             (_a, x0, y0), (_b, x1, y1) = pegs_local[i], pegs_local[(i + 1) % n]
             L = math.hypot(x1 - x0, y1 - y0)
