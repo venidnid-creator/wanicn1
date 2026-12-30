@@ -1953,6 +1953,17 @@ def a_site_lot(sh, E, info):
     segs += [(v(bxb[0], bxb[1]), v(bxb[2], bxb[1])), (v(bxb[2], bxb[1]), v(bxb[2], bxb[3])),
              (v(bxb[2], bxb[3]), v(bxb[0], bxb[3])), (v(bxb[0], bxb[3]), v(bxb[0], bxb[1]))]
     PL = _Placer(sh, segs)
+    # the way each side faces (owner 30 Dec «ให้มีทิศกำกับ»): its outward normal turned into the survey frame
+    from core import wanic_land_report as LR
+    # from the winding of the deed's pegs (survey frame), not a test point — at a sharp corner that flips
+    sp_ = S["pts"]
+    ccw_ = SI.area(sp_) > 0
+    side_dir = {}
+    for e in C["edges"]:
+        a_s, b_s = sp_[e["i"]], sp_[(e["i"] + 1) % len(sp_)]
+        dx_, dy_ = b_s[0] - a_s[0], b_s[1] - a_s[1]
+        ox_, oy_ = (dy_, -dx_) if ccw_ else (-dy_, dx_)
+        side_dir[e["i"]] = LR.compass(math.degrees(math.atan2(ox_, oy_)))
     rt_ = f"{S['road_name']} กว้าง {rw:.2f} ม."
     PL.put(v(*mid), (0.0, 1.0), rt_, 2.4, ang, "text", True, steps=(0.0,), leader=False)   # on a white patch
     PL.boxes.append(_rbox(v((bxb[0] + bxb[2]) / 2, (bxb[1] + bxb[3]) / 2), (bxb[2] - bxb[0]) * k,
@@ -1982,8 +1993,11 @@ def a_site_lot(sh, E, info):
         out_ = e["out"]
         if e["road"]:
             mid_ = v((a[0] + b[0]) / 2 + out_[0] * rw, (a[1] + b[1]) / 2 + out_[1] * rw)
-        full = f"{e['len']:.2f} ม.  {SI.dms(e['bearing'])}"
-        txt_ = full if 0.6 * 2.0 * len(full) + 2 < math.dist(pa_, pb_) else f"ด.{e['i'] + 1}"
+        full = f"ทิศ{side_dir[e['i']]}  {e['len']:.2f} ม.  {SI.dms(e['bearing'])}"
+        mid2 = f"{e['len']:.2f} ม.  {SI.dms(e['bearing'])}"
+        Lp_ = math.dist(pa_, pb_)
+        txt_ = (full if 0.6 * 2.0 * len(full) + 2 < Lp_ else mid2 if 0.6 * 2.0 * len(mid2) + 2 < Lp_
+                else f"ด.{e['i'] + 1}")
         PL.put(mid_, out_, txt_, 2.0, an, "dim", False, steps=(2.4, 3.6, 5.0, 6.5, 8.0, 10.0, 13.0))
     fc = info.get("fence")
     if fc:
@@ -2063,13 +2077,13 @@ def a_site_lot(sh, E, info):
     yy = table(sh, tx, y1 - 6, [("หมุด", 26, "left"), ("E (ม.)", 38, "right"), ("N (ม.)", 38, "right")],
                [(names[i] if i < len(names) else f"หมุด {i + 1}", f"{p[0]:,.3f}", f"{p[1]:,.3f}")
                 for i, p in enumerate(raw)], 2.0, 4.6, 5.6)
-    yy = table(sh, tx, yy - 3, [("ด้าน", 26, "left"), ("ยาว (ม.)", 26, "right"), ("ภาคทิศ", 30, "right"),
-                                ("ร่น (ม.)", 20, "right")],
+    yy = table(sh, tx, yy - 3, [("ด้าน", 25, "left"), ("ยาว (ม.)", 15, "right"), ("ภาคทิศ", 22, "right"),
+                                ("ทิศ", 28, "left"), ("ร่น (ม.)", 14, "right")],
                [(f"{names[e['i']] if e['i'] < len(names) else e['i'] + 1}-"
                  f"{names[(e['i'] + 1) % n] if (e['i'] + 1) % n < len(names) else (e['i'] + 1) % n + 1}"
                  + (" ถนน" if e["road"] else ""),
-                 f"{e['len']:.2f}", SI.dms(e["bearing"]), f"{e['dist']:.2f}") for e in C["edges"]],
-               2.0, 4.6, 5.6)
+                 f"{e['len']:.2f}", SI.dms(e["bearing"]), "ทิศ" + side_dir[e["i"]], f"{e['dist']:.2f}")
+                for e in C["edges"]], 1.9, 4.6, 5.6)
     r_, g_, w_ = C["rng"]
     built = C["built"]
     lines = [f"เนื้อที่ดิน {r_} ไร่ {g_} งาน {w_:.1f} ตารางวา ({C['lot_area']:,.2f} ตร.ม.)",
