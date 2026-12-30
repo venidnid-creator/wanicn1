@@ -2612,9 +2612,11 @@ class SurveyPanel(QWidget):
         """Attach the land document (deed / น.ส.3ก / survey sheet as PDF or photo, or a parcel file), read the
         pegs and the stated area, correct them in the table, then make the pegs in the model."""
         v = QVBoxLayout(w)
-        v.addWidget(QLabel("แนบเอกสารที่ดิน (โฉนด น.ส.3ก ใบรังวัด — PDF หรือภาพถ่าย, หรือไฟล์แปลง KML/KMZ/"
-                           "GeoJSON/DXF/CSV) แล้วโปรแกรมอ่านพิกัดหมุดหลักเขตและเนื้อที่ตามเอกสาร — "
-                           "ตรวจ/แก้ตัวเลขในตารางก่อนกด «สร้างหมุด»"))
+        lb_ = QLabel("แนบเอกสารที่ดิน (โฉนด น.ส.3ก ใบรังวัด — PDF หรือภาพถ่าย, หรือไฟล์แปลง KML/KMZ/"
+                     "GeoJSON/DXF/CSV) แล้วโปรแกรมอ่านพิกัดหมุดหลักเขตและเนื้อที่ตามเอกสาร — "
+                     "ตรวจ/แก้ตัวเลขในตารางก่อนกด «สร้างหมุด»")
+        lb_.setWordWrap(True)                              # the side tray is narrow: the buttons stay in view
+        v.addWidget(lb_)
         row = QHBoxLayout()
         self.ld_path = QLineEdit()
         self.ld_path.setPlaceholderText("ยังไม่ได้แนบเอกสาร")
@@ -2630,6 +2632,8 @@ class SurveyPanel(QWidget):
         bz.clicked.connect(lambda: _safe(self, self.zoning_open))
         row.addWidget(bz)
         # owner 30 Dec: «เพิ่มปุ่มรองรับ .csv เมื่อนำเข้ามาให้สร้างเป็นรูปแผนที่ มีค่าพิกัด และสัญลักษณ์มาตรฐาน»
+        v.addLayout(row)
+        row = QHBoxLayout()
         bc = QPushButton("📥 นำเข้า CSV…")
         bc.setToolTip("ไฟล์หมุด .csv/.txt: ชื่อ, E, N (, Z) — มีหัวตารางหรือไม่มีก็ได้ (ลำดับ N, E ของกล้องสำรวจก็อ่านได้)"
                       " แล้วสร้างแผนที่แปลงให้ทันที")
@@ -2640,6 +2644,7 @@ class SurveyPanel(QWidget):
                       "สัญลักษณ์ ตารางพิกัดหมุดและด้าน กรอบชื่อ — บันทึกเป็น PDF และ PNG")
         bm.clicked.connect(lambda: _safe(self, self.landdoc_map))
         row.addWidget(bm)
+        row.addStretch(1)
         v.addLayout(row)
         row = QHBoxLayout()
         self.ld_zone = QComboBox()
@@ -2678,7 +2683,10 @@ class SurveyPanel(QWidget):
         b2.clicked.connect(lambda: _safe(self, self.landdoc_make))
         row.addWidget(b1)
         row.addWidget(b2)
-        # owner 30 Dec: «สร้างปุ่มกด 2 ปุ่ม ให้วิ่งไปหาที่ดินในตำแหน่ง และสร้างผิวที่ดินด้วย»
+        # owner 30 Dec: «สร้างปุ่มกด 2 ปุ่ม ให้วิ่งไปหาที่ดินในตำแหน่ง และสร้างผิวที่ดินด้วย» — a row of their own
+        v.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ดูตำแหน่งแปลง:"))
         ge = QPushButton("🌍 Google Earth")
         ge.setToolTip("ไปที่แปลงบน Google Earth: หมุดทุกหมุดพร้อมชื่อ และผิวที่ดิน (พื้นสีเขียว แนวเขตสีแดง) จากไฟล์ KML "
                       "— พิกัดที่ปรับแก้แล้ว แปลงเป็นละติจูด/ลองจิจูด WGS 84")
@@ -2688,6 +2696,7 @@ class SurveyPanel(QWidget):
         gm.setToolTip("ไปที่แปลงบน Google Maps (กลางแปลง) — ผิวแปลง: นำไฟล์ KML ที่โปรแกรมสร้างเข้า Google My Maps")
         gm.clicked.connect(lambda: _safe(self, self.landdoc_maps))
         row.addWidget(gm)
+        row.addStretch(1)
         v.addLayout(row)
         self.ld_out = _out()
         v.addWidget(self.ld_out)
