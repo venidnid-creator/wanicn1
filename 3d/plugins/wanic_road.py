@@ -1129,16 +1129,20 @@ class RoadPanel(QWidget):
     # ---- 1. data and axis ---------------------------------------------------------------
     def import_points(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "นำเข้าจุดสำรวจ", "", "ไฟล์จุด (*.csv *.txt *.pnt *.xyz);;ทุกไฟล์ (*)")
+            self, "นำเข้าจุดสำรวจ", "", "ไฟล์จุด (*.csv *.txt *.pnt *.xyz *.xlsx);;ทุกไฟล์ (*)")
         if not path:
             return
         raw = Path(path).read_bytes()
-        for enc in ("utf-8-sig", "cp874", "latin-1"):
-            try:
-                text = raw.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
+        if path.lower().endswith(".xlsx"):                   # owner 30 Dec: CSV2.xlsx / CSV2_CL.xlsx
+            from core import wanic_parcel as PA_, wanic_province as PV_
+            text = PA_.rows_to_text(PV_.rows_from_xlsx(raw))
+        else:
+            for enc in ("utf-8-sig", "cp874", "latin-1"):
+                try:
+                    text = raw.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
         try:
             self.shots = R.parse_points(text, self.order.currentData())
         except ValueError as e:

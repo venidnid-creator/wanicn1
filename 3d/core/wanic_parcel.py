@@ -375,10 +375,48 @@ def lines(res: dict) -> list:
     return o
 
 
-_HEAD = {"name": ("name", "ชื่อ", "หมุด", "point", "pt", "id", "no", "station", "จุด"),
+_HEAD = {"name": ("name", "ชื่อ", "หมุด", "point", "pt", "p", "id", "no", "station", "จุด", "ชื่อจุด"),
          "e": ("e", "east", "easting", "x", "อี", "ตะวันออก"),
          "n": ("n", "north", "northing", "y", "เอ็น", "เหนือ"),
          "z": ("z", "h", "elev", "elevation", "rl", "ระดับ", "ความสูง")}
+
+
+SWAPPED: list = []          # what parse_csv corrected in the last file (shown to the user)
+
+
+def crossings(pts) -> int:
+    """How many pairs of non-adjacent sides of the closed ring [(E, N)] cross — 0 for a proper parcel."""
+    n = len(pts)
+
+    def ccw(a, b, c):
+        return (c[1] - a[1]) * (b[0] - a[0]) - (b[1] - a[1]) * (c[0] - a[0])
+    k = 0
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            c, d = pts[j], pts[(j + 1) % n]
+            if (ccw(a, b, c) > 0) != (ccw(a, b, d) > 0) and (ccw(c, d, a) > 0) != (ccw(c, d, b) > 0):
+                k += 1
+    return k
+
+
+def looks_topo(pts) -> dict | None:
+    """A file of survey shots, not a parcel's pegs (owner 30 Dec, Csv1/CSV2/CSV3: 143–256 shots of a road with
+    levels): many points with Z whose ring crosses itself. → {"n", "z", "cross"} or None."""
+    if len(pts) < 12:
+        return None
+    k = crossings([(p[1], p[2]) for p in pts])
+    zs = [p[3] for p in pts if len(p) > 3 and p[3] is not None]
+    if k >= 3 or (len(pts) > 60 and len(zs) == len(pts) and k >= 1):
+        return {"n": len(pts), "z": len(zs), "cross": k}
+    return None
+
+
+def rows_to_text(rows) -> str:
+    """Spreadsheet rows (lists) → CSV text for :func:`parse_csv`."""
+    return "\n".join(",".join(str(c or "").replace(",", "") for c in r) for r in rows if any(str(c or "").strip() for c in r))
 
 
 def _guess_cols(nums) -> dict | None:
@@ -389,8 +427,8 @@ def _guess_cols(nums) -> dict | None:
     if not nums:
         return None
     width = max(len(v) for _f, v in nums)
-    rows = [v for _f, v in nums if len(v) == width]
-    if len(rows) < max(3, len(nums) // 2):
+    rows = [list(v) + [None] * (width - len(v)) for _f, v in nums]
+    if len(rows) < 3:
         return None
     stats = []
     for c in range(width):
@@ -411,7 +449,11 @@ def _guess_cols(nums) -> dict | None:
         n_, e_ = (a, b) if a[3] > b[3] else (b, a)
     out = {"e": e_[0], "n": n_[0]}
     rest = [s_ for s_ in stats if s_[0] not in (e_[0], n_[0])]
-    name = next((s_ for s_ in rest if s_[1] is None), None)
+    first = min(e_[0], n_[0])
+    name = next((s_ for s_ in rest if s_[1] is None and s_[0] < first), None)
+    code = next((s_ for s_ in rest if s_[1] is None and s_[0] > first), None)
+    if code is not None:
+        out["code"] = code[0]
     if name is None and rest and rest[0][0] == 0 and rest[0][4] and rest[0][0] < min(e_[0], n_[0]):
         name = rest[0]                                  # 1, 2, 3 … before the coordinates: the peg numbers
     if name is not None:
@@ -427,6 +469,7 @@ def parse_csv(text: str) -> list:
     the columns (name/ชื่อ/หมุด, E/X/Easting, N/Y/Northing, Z/H/RL); without one the order is name, E, N[, Z] —
     unless every row's second figure lies outside the Thai eastings (160 000–850 000) with the third inside them:
     then name, N, E as a total station writes it. Commas, semicolons, tabs or spaces; rows that are not numbers are skipped."""
+    SWAPPED.clear()
     rows = []
     for line in (text or "").replace("\ufeff", "").splitlines():
         if not line.strip():
@@ -448,16 +491,31 @@ def parse_csv(text: str) -> list:
         rows = rows[1:]
         if "e" not in cols or "n" not in cols:
             raise ValueError("แถวหัวตารางไม่มีคอลัมน์ E และ N")
+        # the header against the values (owner 30 Dec, CSV2_CL.xlsx: «P, N, E, Z» over eastings in N and northings
+        # in E): every «E» beyond the eastings and every «N» within them → the two were swapped in the header
+        def _col(k):
+            out_ = []
+            for f in rows:
+                try:
+                    out_.append(float(f[cols[k]].replace(" ", "").replace(",", "")))
+                except (ValueError, IndexError):
+                    pass
+            return out_
+        ce, cn = _col("e"), _col("n")
+        if ce and cn and min(ce) > 900_000 and max(cn) < 900_000:
+            cols["e"], cols["n"] = cols["n"], cols["e"]
+            SWAPPED.append("หัวตาราง E กับ N สลับกับค่า — อ่านตามค่า (E 100,000–900,000 · N มากกว่า 900,000)")
+    def _v(x):
+        try:
+            return float(x.replace(" ", "")) if x else None
+        except ValueError:
+            return x
     nums = []
     for f in rows:
-        try:
-            vals = [float(x.replace(" ", "")) if x else None for x in f]
-        except ValueError:
-            # the first field is a name
-            try:
-                vals = [f[0]] + [float(x.replace(" ", "")) if x else None for x in f[1:]]
-            except ValueError:
-                continue
+        vals = [_v(x) for x in f]
+        # a name first and figures after, then perhaps a code («cl» on the centre line — owner 30 Dec, CSV2_CL)
+        if sum(isinstance(x, float) for x in vals) < 2 or any(isinstance(x, str) for x in vals[1:3]):
+            continue
         nums.append((f, vals))
     out = []
     if cols is None:

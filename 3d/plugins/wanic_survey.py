@@ -3200,23 +3200,42 @@ class SurveyPanel(QWidget):
         """Pegs from a CSV into the table, the area, then the parcel's map (owner 30 Dec)."""
         from core import wanic_parcel as PA
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(self, "นำเข้าหมุดจากไฟล์ CSV", "", "CSV / TXT (*.csv *.txt);;ทุกไฟล์ (*)")
+            path, _ = QFileDialog.getOpenFileName(self, "นำเข้าหมุดจากไฟล์ CSV / Excel", "",
+                                                  "CSV / TXT / Excel (*.csv *.txt *.xlsx);;ทุกไฟล์ (*)")
             if not path:
                 return None
         raw = open(path, "rb").read()
-        for enc in ("utf-8-sig", "cp874", "utf-16"):
-            try:
-                text = raw.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
+        if str(path).lower().endswith(".xlsx"):              # owner 30 Dec: CSV2.xlsx, CSV2_CL.xlsx
+            from core import wanic_province as PV
+            text = PA.rows_to_text(PV.rows_from_xlsx(raw))
         else:
-            raise ValueError("อ่านไฟล์ไม่ได้ — บันทึกเป็น CSV UTF-8")
+            for enc in ("utf-8-sig", "cp874", "utf-16"):
+                try:
+                    text = raw.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            else:
+                raise ValueError("อ่านไฟล์ไม่ได้ — บันทึกเป็น CSV UTF-8")
         pts = PA.parse_csv(text)
         if len(pts) < 3:
             raise ValueError("ไฟล์มีหมุดน้อยกว่า 3 หมุด — ต้องมี ชื่อ, E, N ทุกแถว")
-        self.ld_fill(pts)
-        self.ld_doc = dict(self.ld_doc or {}, how=f"นำเข้าจากไฟล์ {path}")
+        topo = PA.looks_topo(pts)
+        self.ld_fill(pts, used=set() if topo else None)
+        self.ld_doc = dict(self.ld_doc or {}, how=f"นำเข้าจากไฟล์ {path}" + "".join(f" · {w}" for w in PA.SWAPPED))
+        if topo:
+            # survey shots, not pegs (owner 30 Dec «ถ้าส่งไฟล์เข้าโปรแกรมเรา จะจัดการอย่างไร»): nothing ticked, no
+            # parcel map — say what the file is and where it is used
+            self.ld_out.setPlainText(
+                f"อ่านจาก: {path}\n"
+                f"ไฟล์นี้เป็นจุดสำรวจภูมิประเทศ {topo['n']:,} จุด (มีค่าระดับ Z {topo['z']:,} จุด) ไม่ใช่หมุดหลักเขตของแปลง "
+                f"— ต่อจุดตามลำดับในไฟล์แล้วแนวเขตตัดกันเอง {topo['cross']:,} ครั้ง จึงยังไม่ติ๊กหมุดใด\n\n"
+                "ใช้ได้ 2 ทาง:\n"
+                "1. ทำแปลงที่ดิน: ติ๊กช่อง «ใช้» เฉพาะหมุดหลักเขต เรียงรอบแปลง (หรือกด «เลือกอัตโนมัติ: หมุดขอบนอก») "
+                "แล้วกด «คำนวณเนื้อที่»\n"
+                "2. ทำพื้นผิวดิน เส้นชั้นความสูง รูปตัด ปริมาณดินขุด-ถม: แท็บ «ถนน» → «นำเข้าจุดสำรวจ» เลือกไฟล์เดียวกัน "
+                "(รองรับ CSV และ Excel) — จุดที่มีรหัส CL ใช้เป็นแนวทางให้เอง ถ้าไม่มี ให้เขียนเส้นแนวทางในโมเดล")
+            return None
         self.landdoc_area()
         return self.landdoc_map(map_to)
 

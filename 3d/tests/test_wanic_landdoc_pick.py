@@ -47,3 +47,40 @@ def test_tick_hull_known_and_scale(tmp_path):
     assert g and LD.labels(loc, p.landdoc_pegs(), names=False, sides=False)[-1][3].startswith("เนื้อที่")
     p.landdoc_tick("none")
     assert p.landdoc_pegs() == []
+
+
+def test_header_swapped_and_xlsx_rows():
+    """CSV2_CL.xlsx (owner 30 Dec): header «P, N, E, Z» over eastings under N and northings under E."""
+    from core import wanic_parcel as P
+    rows = [["P", "N", "E", "Z", ""]] + [[str(i + 1), f"{e:.3f}", f"{n:.3f}", f"{z:.3f}", ""]
+                                           for i, (e, z, n) in enumerate(ROWS)]
+    pts = P.parse_csv(P.rows_to_text(rows))
+    assert pts[0] == ("1", 587600.0, 1586600.0, 28.4) and P.SWAPPED
+
+
+def test_survey_shots_are_not_a_parcel(tmp_path):
+    """A road's shots (zig-zag across both edges, with levels) read as shots: nothing ticked, no parcel map, the
+    message points to the road tab."""
+    from core import wanic_parcel as P
+    from plugins.wanic_survey import SurveyPanel
+    shots = []
+    for k in range(40):                                   # left edge, right edge, left … as a crew walks a road
+        shots.append((587000.0 + (k % 2) * 8.0, 1586000.0 + 10.0 * k, 25.0 + 0.01 * k))
+        shots.append((587004.0, 1586000.0 + 10.0 * k + 5.0, 25.1 + 0.01 * k))
+    text = "\n".join(f"{e:.3f},{n:.3f},{z:.3f}" for e, n, z in shots)
+    assert P.looks_topo(P.parse_csv(text))
+    assert P.looks_topo(P.parse_csv(TEXT)) is None
+    f = tmp_path / "road.csv"
+    f.write_text(text, encoding="utf-8")
+    p = SurveyPanel(None)
+    assert p.landdoc_csv(str(f), str(tmp_path / "m.pdf")) is None
+    assert p.landdoc_pegs() == [] and len(p.landdoc_rows(True)) == 80
+    assert "จุดสำรวจภูมิประเทศ" in p.ld_out.toPlainText() and not (tmp_path / "m.pdf").exists()
+
+
+def test_code_column_keeps_the_row():
+    """CSV2.xlsx (owner 30 Dec): a 4th column «cl» on the centre-line shots — the rows are kept, not dropped."""
+    from core import wanic_parcel as P
+    text = "\n".join(f"{e:.3f},{n:.3f},{z:.3f}," + ("cl" if i in (2, 5) else "") for i, (e, z, n) in enumerate(ROWS))
+    pts = P.parse_csv(text)
+    assert len(pts) == len(ROWS) and pts[2][1:] == (587640.0, 1586630.0, 28.3)
