@@ -301,6 +301,46 @@ def locate(province: str, e, n) -> dict:
     return out
 
 
+_LEVEL = {"res_low": "หนาแน่นน้อย", "res_mid": "หนาแน่นปานกลาง", "res_high": "หนาแน่นมาก", "com_comm": "พาณิชยกรรมระดับชุมชน",
+          "com_city": "พาณิชยกรรมระดับเมือง", "com_region": "พาณิชยกรรมระดับภาค", "ind_light": "อุตสาหกรรมเบา",
+          "ind_heavy": "อุตสาหกรรมหนัก", "warehouse": "คลังสินค้า", "rural": "ชนบทและเกษตรกรรม",
+          "rural_cons": "อนุรักษ์ชนบทและเกษตรกรรม"}
+
+
+@lru_cache(maxsize=None)
+def _std2566() -> dict:
+    p = DATA / "plan_standard_2566.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def standard_2566(colour: str) -> list:
+    """What the planning standard of 2566 (มาตรฐานการวางและจัดทำผังเมืองรวม พ.ศ. 2566, owner 30 Dec) says of a
+    colour: its code and class, and the FAR / BCR / OSR the standard gives planners for it, from the smallest town
+    (table 3-7) to the largest (3-3) — lines of text; [] for a colour the standard does not list. A planners'
+    standard, not the plot's rule: the plan's own regulation governs."""
+    d = _std2566()
+    c = next((c for c in d.get("classes") or [] if _norm(c[0]) == _norm(colour)), None)
+    if c is None:
+        return []
+    out = [f"มาตรฐานการวางผังเมืองรวม 2566: {c[0]} = ที่ดินประเภท{c[2]} (รหัส {c[1]})"]
+    for key in c[3] or []:
+        rows = [(sz, (d["limits"].get(tb) or {}).get(key)) for sz, _pop, tb in d["city_sizes"]]
+        rows = [(sz, v) for sz, v in rows if v]
+        if not rows:
+            continue
+        fa = min(v[0] for _s, v in rows), max(v[1] for _s, v in rows)
+        bc = max(v[2] for _s, v in rows)
+        osr = [v[3] for _s, v in rows if v[3]]
+        t = f"  {_LEVEL.get(key, key)}: FAR {fa[0]:g}–{fa[1]:g} ต่อ 1 · BCR ≤ {bc:g} %"
+        if osr:
+            lo, hi = min(o[0] for o in osr), max(o[1] for o in osr if o[1] is not None) if any(o[1] for o in osr) else None
+            t += f" · OSR {lo:g}–{hi:g} %" if hi else f" · OSR ≥ {lo:g} %"
+        t += f" (เมือง{rows[-1][0]}–{rows[0][0]})"
+        out.append(t)
+    out.append("  " + d.get("note", ""))
+    return out
+
+
 def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl=None, city: str = "",
           env_no: str = "") -> list:
     """What the documents say of building ``use`` on land of ``colour``: [(state, text)] — state «ห้าม» / «ได้» /
@@ -322,6 +362,8 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
     else:
         head = f"{z['doc']} {z.get('article', '')}: ที่ดิน{z['colour']} = ประเภท{z['name']}"
         out.append(("ข้อมูล", head + (f" — ใช้ประโยชน์หลักเพื่อ{z['main_uses']}" if z.get("main_uses") else "")))
+        for ln in standard_2566(z["colour"]):              # the planners' standard, as a reference only
+            out.append(("ข้อมูล", ln.strip()))
         dn = next((d.get("note") or "" for d in docs if d["id"] == z["doc"]), "")
         if "ข้อ 1 (4)" in dn:                   # a provincial plan gives way to a city / community plan
             out.append(("ตรวจ", dn.split(" · ", 1)[-1]))

@@ -158,3 +158,17 @@ def test_eight_provinces_2560():
     assert "(ช. 2)" in r[0][1] and any("ข้อ 1 (4)" in t for _s, t in r)
     assert any(s == "ห้าม" for s, _t in Z.check("กำแพงเพชร", "สีชมพู", "โรงงาน"))
     assert any(s == "ได้" for s, _t in Z.check("นครราชสีมา", "สีชมพู", "บ้านเดี่ยว/บ้านแฝด (อยู่อาศัย)"))
+
+
+def test_plan_standard_2566():
+    """มาตรฐานการวางและจัดทำผังเมืองรวม พ.ศ. 2566 (owner 30 Dec): the 24 classes with code and colour, and the
+    FAR / BCR / OSR ranges of tables 3-3 to 3-7 — shown as the planners' standard beside the plan's own clause."""
+    from core import wanic_zoning as Z
+    d = Z._std2566()
+    assert len(d["classes"]) == 24 and d["classes"][1][:2] == ["สีเหลือง", "ย."]
+    y = Z.standard_2566("สีเหลือง")
+    assert "รหัส ย." in y[0] and "FAR 1–3" in y[1] and "BCR ≤ 60" in y[1] and "OSR 10–40" in y[1]
+    assert len(Z.standard_2566("สีแดง")) == 5 and Z.standard_2566("สีชมพู") == []
+    assert "ไม่ใช่ข้อบังคับ" in y[-1]
+    r = Z.check("นครราชสีมา", "สีเขียว", "บ้านเดี่ยว/บ้านแฝด (อยู่อาศัย)")
+    assert any("มาตรฐานการวางผังเมืองรวม 2566" in t for _s, t in r)
