@@ -2832,7 +2832,15 @@ class SurveyPanel(QWidget):
         b2.clicked.connect(lambda: _safe(self, self.parcel_apply))
         b3 = QPushButton("📄 รายงาน PDF…")
         b3.clicked.connect(lambda: _safe(self, self.parcel_report))
-        for b_ in (b1, b2, b3):
+        # owner 30 Dec: the adjusted pegs on Google Earth and Google Maps, one button each
+        b4 = QPushButton("🌍 Google Earth")
+        b4.setToolTip("เปิดไฟล์ KML (หมุดทุกหมุด + แนวเขต) ด้วย Google Earth ในเครื่อง และเปิด Google Earth บนเว็บที่ตำแหน่งแปลง "
+                      "— ใช้พิกัดที่ปรับแก้และผูกพิกัดจริงแล้ว แปลงเป็นละติจูด/ลองจิจูด WGS 84")
+        b4.clicked.connect(lambda: _safe(self, self.parcel_earth))
+        b5 = QPushButton("🗺 Google Maps")
+        b5.setToolTip("เปิด Google Maps ที่กลางแปลง (ละติจูด/ลองจิจูด WGS 84 จากพิกัดที่ปรับแก้)")
+        b5.clicked.connect(lambda: _safe(self, self.parcel_maps))
+        for b_ in (b1, b2, b3, b4, b5):
             row.addWidget(b_)
         v.addLayout(row)
         self.pa_out = QTextEdit()
@@ -2903,6 +2911,42 @@ class SurveyPanel(QWidget):
             o.append("  ยังไม่มีข้อมูลแผนที่ท้ายประกาศของจังหวัดนี้ — ตั้งจังหวัดในหน้าต่าง «ผังเมืองและข้อกำหนดที่ดิน»")
         return o
 
+    def _pa_geo(self):
+        from core import wanic_parcel as PA
+        res = self.pa_res or self.parcel_run()
+        rows = PA.geo(res, self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84")
+        if not rows:
+            raise ValueError("ยังไม่ได้ผูกพิกัดจริง — ใส่หมุดที่รู้พิกัด UTM อย่างน้อย 1 หมุด (หรือนำเข้า CSV ที่เป็นพิกัด UTM)")
+        return res, rows
+
+    def parcel_maps(self, open_=True):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from core import wanic_parcel as PA
+        _res, rows = self._pa_geo()
+        url = PA.maps_url(rows)
+        if open_:
+            QDesktopServices.openUrl(QUrl(url))
+        self.pa_out.append(f"\nGoogle Maps: {url}")
+        return url
+
+    def parcel_earth(self, path=None, open_=True):
+        import os
+        import tempfile
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from core import wanic_parcel as PA
+        _res, rows = self._pa_geo()
+        path = path or os.path.join(tempfile.gettempdir(), "WANICNSURVEY_แปลงที่ดิน.kml")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(PA.kml(rows, "แปลงที่ดิน"))
+        url = PA.earth_url(rows)
+        if open_:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))     # Google Earth Pro, when it is installed
+            QDesktopServices.openUrl(QUrl(url))                    # and Google Earth on the web, at the parcel
+        self.pa_out.append(f"\nGoogle Earth: {url}\nไฟล์ KML ({len(rows)} หมุด): {path}")
+        return path, url
+
     def parcel_apply(self):
         res = self.pa_res or self.parcel_run()
         t_ = res.get("tie")
@@ -2931,6 +2975,12 @@ class SurveyPanel(QWidget):
             info["qualification"] = d0.get("qualification", "")
         except Exception:                                  # noqa: BLE001 — the report's footer only
             pass
+        try:
+            from core import wanic_parcel as PA
+            info["geo"] = PA.geo(res, self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84")
+            info["zone"], info["datum"] = self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84"
+        except Exception:                                  # noqa: BLE001 — the table is a help
+            info["geo"] = []
         n = PR.write(path, res, info, self._pa_zoning(res))
         self.pa_out.append(f"\nบันทึกรายงาน {n} หน้า: {path}")
 

@@ -173,6 +173,29 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
     y = _rows(r, 15, y + 9, (22, 26, 26, 26, 26, 27, 27),
               ("หมุด", "E เดิม", "N เดิม", "E ปรับแก้", "N ปรับแก้", "E จริง (UTM)", "N จริง (UTM)"), rows,
               title, "พิกัดหมุด", 2.9)
+    geo = info.get("geo") or []
+    if geo:
+        r.page(title, "การแปลงค่าพิกัด UTM → ละติจูด/ลองจิจูด (WGS 84) และตำแหน่งบน Google Earth / Google Maps")
+        y = 28
+        r.head(15, y, f"พิกัดหมุดที่ปรับแก้แล้ว {len(geo)} หมุด")
+        y += 9
+        y += r.text(15, y, 180, 12, f"จาก UTM โซน {info.get('zone') or 47} พื้นหลักฐาน {info.get('datum') or 'WGS84'} "
+                    "แปลงเป็นละติจูด/ลองจิจูดบนพื้นหลักฐาน WGS 84 (ระบบที่ Google Earth และ Google Maps ใช้) ด้วยสูตร"
+                    " Transverse Mercator ผกผัน" + (" และย้ายพื้นหลักฐาน Indian 1975 → WGS 84" if
+                                                   (info.get("datum") or "WGS84") != "WGS84" else ""),
+                    3.1, wrap=True) + 3
+        rows = [(nm, f"{e:,.3f}", f"{n:,.3f}", P.latlon_dms(lat, "N", "S"), P.latlon_dms(lon, "E", "W"),
+                 f"{lat:.7f}", f"{lon:.7f}") for nm, e, n, lat, lon in geo]
+        y = _rows(r, 15, y, (18, 26, 27, 30, 30, 24, 25),
+                  ("หมุด", "E (UTM)", "N (UTM)", "ละติจูด", "ลองจิจูด", "ละติจูด (°)", "ลองจิจูด (°)"), rows,
+                  title, "การแปลงค่าพิกัด", 2.8) + 6
+        lat0, lon0 = P.centre_ll(geo)
+        r.head(15, y, "ตำแหน่งแปลง")
+        y += 9
+        for ln in (f"กลางแปลง: {P.latlon_dms(lat0, 'N', 'S')} {P.latlon_dms(lon0, 'E', 'W')} ({lat0:.7f}, {lon0:.7f})",
+                   f"Google Maps: {P.maps_url(geo)}", f"Google Earth: {P.earth_url(geo)}",
+                   "ไฟล์ KML ของหมุดทุกหมุดและแนวเขต: ปุ่ม «Google Earth» ในแท็บ «ทิศ มุม ปรับแก้ รายงาน»"):
+            y += r.text(15, y, 180, 12, ln, 3.1, wrap=True) + 1.6
     if zoning:
         r.page(title, "ข้อมูลผังเมืองและเขตคุ้มครองสิ่งแวดล้อม (เบื้องต้น)")
         y = 30

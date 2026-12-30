@@ -223,7 +223,90 @@ def analyse(pegs, method: str = "bowditch", order: str = DEFAULT_ORDER, known: d
         res["deed_diff"] = A - float(deed_m2)
         res["deed_ok"] = res["area_allow"] is None or abs(res["deed_diff"]) <= res["area_allow"]
     res["tie"] = tie(pts, known or {}, names)
+    # the adjusted pegs on the same real coordinates (owner 30 Dec: «ค่าที่ปรับแก้แล้ว … แปลงค่าให้อยู่ในตำแหน่งเดียวกัน»)
+    if res["tie"]:
+        t_ = res["tie"]
+        i0 = names.index(t_["known"][0])
+        c, s_ = math.cos(math.radians(t_["rot"])), math.sin(math.radians(t_["rot"]))
+        E0, N0 = t_["pts"][i0]
+        a0 = adj["adjusted"][i0]
+        res["adjusted_real"] = [(E0 + t_["scale"] * ((q[0] - a0[0]) * c + (q[1] - a0[1]) * s_),
+                                 N0 + t_["scale"] * (-(q[0] - a0[0]) * s_ + (q[1] - a0[1]) * c))
+                                for q in adj["adjusted"]]
+    elif _real(pts):
+        res["adjusted_real"] = list(adj["adjusted"])
     return res
+
+
+def _real(pts) -> bool:
+    cx = sum(q[0] for q in pts) / len(pts)
+    cy = sum(q[1] for q in pts) / len(pts)
+    return 100_000 < cx < 900_000 and 100_000 < cy < 2_500_000
+
+
+def geo(res: dict, zone: int = 47, datum: str = "WGS84") -> list:
+    """Every peg's adjusted UTM (E, N) and its latitude / longitude on WGS 84 (what Google Earth and Google Maps
+    read): [(name, E, N, lat, lon)]; [] while the pegs are not on real coordinates."""
+    pts = res.get("adjusted_real")
+    if not pts:
+        return []
+    from core import wanic_survey as S
+    out = []
+    for nm, (e, n) in zip(res["names"], pts):
+        lat, lon = S.from_utm(e, n, int(zone), datum)[:2]
+        if datum != "WGS84":
+            lat, lon = S.shift(lat, lon, 0.0, datum, "WGS84")[:2]
+        out.append((nm, e, n, lat, lon))
+    return out
+
+
+def latlon_dms(v: float, pos: str, neg: str) -> str:
+    h = pos if v >= 0 else neg
+    v = abs(v)
+    d = int(v)
+    m = int((v - d) * 60)
+    s = (v - d - m / 60) * 3600
+    if s >= 59.995:
+        s, m = 0.0, m + 1
+    if m >= 60:
+        m, d = 0, d + 1
+    return f"{d}°{m:02d}′{s:05.2f}″ {h}"
+
+
+def centre_ll(rows) -> tuple:
+    return (sum(r[3] for r in rows) / len(rows), sum(r[4] for r in rows) / len(rows))
+
+
+def maps_url(rows) -> str:
+    lat, lon = centre_ll(rows)
+    return f"https://www.google.com/maps/search/?api=1&query={lat:.6f},{lon:.6f}"
+
+
+def earth_url(rows) -> str:
+    lat, lon = centre_ll(rows)
+    span = max(max(r[1] for r in rows) - min(r[1] for r in rows), max(r[2] for r in rows) - min(r[2] for r in rows))
+    rng = max(300.0, span * 4.0)
+    return f"https://earth.google.com/web/@{lat:.6f},{lon:.6f},30a,{rng:.0f}d,35y,0h,0t,0r"
+
+
+def kml(rows, title: str = "แปลงที่ดิน") -> str:
+    """The pegs (placemarks with their E N and lat/lon) and the boundary for Google Earth."""
+    from xml.sax.saxutils import escape as _e
+    marks = "".join(
+        f"<Placemark><name>{_e(nm)}</name><description>E {e:,.3f} N {n:,.3f} · {lat:.7f}, {lon:.7f}</description>"
+        f"<styleUrl>#peg</styleUrl><Point><coordinates>{lon:.8f},{lat:.8f},0</coordinates></Point></Placemark>"
+        for nm, e, n, lat, lon in rows)
+    ring = " ".join(f"{lon:.8f},{lat:.8f},0" for _nm, _e2, _n, lat, lon in rows + rows[:1])
+    return ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\"><Document>"
+            f"<name>{_e(title)}</name>"
+            "<Style id=\"peg\"><IconStyle><scale>0.9</scale><Icon><href>"
+            "http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle>"
+            "<LabelStyle><scale>0.9</scale></LabelStyle></Style>"
+            "<Style id=\"lot\"><LineStyle><color>ff2d41c2</color><width>3</width></LineStyle>"
+            "<PolyStyle><color>3300ff00</color></PolyStyle></Style>"
+            f"<Placemark><name>{_e(title)} ({len(rows)} หมุด)</name><styleUrl>#lot</styleUrl><Polygon><tessellate>1"
+            f"</tessellate><outerBoundaryIs><LinearRing><coordinates>{ring}</coordinates></LinearRing>"
+            "</outerBoundaryIs></Polygon></Placemark>" + marks + "</Document></kml>\n")
 
 
 def lines(res: dict) -> list:

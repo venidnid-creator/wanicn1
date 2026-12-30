@@ -90,3 +90,26 @@ def test_distances_to_the_sea_and_places():
     assert 500 < sea["d"] < 700 and Z.locate("ภูเก็ต", *sea["to"]).get("env_no") == "8"
     assert any(x["kind"] == "place" and "โรงเรียน" in x["name"] for x in rows)
     assert [x["d"] for x in rows] == sorted(x["d"] for x in rows)
+
+
+def test_google_earth_maps_and_the_conversion_page(tmp_path):
+    from PySide6.QtWidgets import QApplication, QTableWidgetItem
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_parcel_report as PR
+    r = P.analyse(PEGS, known={"หมุด 1": (432538.0, 871667.0)})
+    g = P.geo(r)
+    assert len(g) == 11 and abs(g[0][3] - 7.8853) < 1e-3 and abs(g[0][4] - 98.3880) < 1e-3   # Thalang Road
+    assert "<Polygon>" in P.kml(g) and P.kml(g).count("<Point>") == 11
+    assert P.maps_url(g).startswith("https://www.google.com/maps/search/?api=1&query=7.88")
+    assert P.earth_url(g).startswith("https://earth.google.com/web/@7.88")
+    p = SurveyPanel(None)
+    for i, (n, e, y) in enumerate(PEGS):
+        for c, t in enumerate((n, str(e), str(y))):
+            p.ld_tab.setItem(i, c, QTableWidgetItem(t))
+    p.pa_k1.setText("หมุด 1, 432538, 871667")
+    path, url = p.parcel_earth(str(tmp_path / "a.kml"), open_=False)
+    assert (tmp_path / "a.kml").read_text(encoding="utf-8").count("<Placemark>") == 12
+    assert p.parcel_maps(open_=False).startswith("https://www.google.com/maps")
+    n = PR.write(tmp_path / "r.pdf", r, {"geo": g, "zone": 47, "datum": "WGS84"}, [])
+    assert n >= 4
