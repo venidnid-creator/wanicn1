@@ -303,9 +303,9 @@ def kml(rows, title: str = "แปลงที่ดิน") -> str:
             "http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle>"
             "<LabelStyle><scale>0.9</scale></LabelStyle></Style>"
             "<Style id=\"lot\"><LineStyle><color>ff2d41c2</color><width>3</width></LineStyle>"
-            "<PolyStyle><color>3300ff00</color></PolyStyle></Style>"
+            "<PolyStyle><color>8c3cb44b</color><fill>1</fill><outline>1</outline></PolyStyle></Style>"
             f"<Placemark><name>{_e(title)} ({len(rows)} หมุด)</name><styleUrl>#lot</styleUrl><Polygon><tessellate>1"
-            f"</tessellate><outerBoundaryIs><LinearRing><coordinates>{ring}</coordinates></LinearRing>"
+            f"</tessellate><altitudeMode>clampToGround</altitudeMode><outerBoundaryIs><LinearRing><coordinates>{ring}</coordinates></LinearRing>"
             "</outerBoundaryIs></Polygon></Placemark>" + marks + "</Document></kml>\n")
 
 

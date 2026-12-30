@@ -2678,6 +2678,16 @@ class SurveyPanel(QWidget):
         b2.clicked.connect(lambda: _safe(self, self.landdoc_make))
         row.addWidget(b1)
         row.addWidget(b2)
+        # owner 30 Dec: «สร้างปุ่มกด 2 ปุ่ม ให้วิ่งไปหาที่ดินในตำแหน่ง และสร้างผิวที่ดินด้วย»
+        ge = QPushButton("🌍 Google Earth")
+        ge.setToolTip("ไปที่แปลงบน Google Earth: หมุดทุกหมุดพร้อมชื่อ และผิวที่ดิน (พื้นสีเขียว แนวเขตสีแดง) จากไฟล์ KML "
+                      "— พิกัดที่ปรับแก้แล้ว แปลงเป็นละติจูด/ลองจิจูด WGS 84")
+        ge.clicked.connect(lambda: _safe(self, self.landdoc_earth))
+        row.addWidget(ge)
+        gm = QPushButton("🗺 Google Maps")
+        gm.setToolTip("ไปที่แปลงบน Google Maps (กลางแปลง) — ผิวแปลง: นำไฟล์ KML ที่โปรแกรมสร้างเข้า Google My Maps")
+        gm.clicked.connect(lambda: _safe(self, self.landdoc_maps))
+        row.addWidget(gm)
         v.addLayout(row)
         self.ld_out = _out()
         v.addWidget(self.ld_out)
@@ -2983,6 +2993,49 @@ class SurveyPanel(QWidget):
             info["geo"] = []
         n = PR.write(path, res, info, self._pa_zoning(res))
         self.pa_out.append(f"\nบันทึกรายงาน {n} หน้า: {path}")
+
+    def _ld_real(self, ask=True) -> bool:
+        """The pegs on real coordinates: UTM already in the table, a known peg in the parcel tab, or one asked now."""
+        from core import wanic_parcel as PA
+        pegs = self.landdoc_pegs()
+        if len(pegs) < 3:
+            raise ValueError("ใส่หมุดอย่างน้อย 3 หมุดก่อน")
+        if PA._real([(e, n) for _nm, e, n in pegs]) or self.pa_k1.text().strip():
+            return True
+        if not ask:
+            return False
+        from PySide6.QtWidgets import QInputDialog
+        t_, ok = QInputDialog.getText(self, "ผูกพิกัดจริง", f"ตารางหมุดเป็นพิกัดท้องถิ่น — ใส่พิกัด UTM ของหมุดที่รู้ค่า\n"
+                                      f"รูปแบบ: ชื่อหมุด, E, N  (เช่น {pegs[0][0]}, 432400.000, 871500.000)")
+        if not ok or not t_.strip():
+            return False
+        self.pa_k1.setText(t_.strip())
+        return True
+
+    def landdoc_earth(self, path=None, open_=True):
+        if not self._ld_real():
+            return None
+        self.pa_res = None
+        out = self.parcel_earth(path, open_)
+        self.ld_out.appendPlainText("Google Earth: เปิดไฟล์ KML ที่แปลง (หมุด + ผิวที่ดิน) และ Google Earth บนเว็บที่ตำแหน่งแปลง\n"
+                                    f"{out[1]}\nไฟล์ KML: {out[0]}")
+        return out
+
+    def landdoc_maps(self, open_=True):
+        import os
+        import tempfile
+        from core import wanic_parcel as PA
+        if not self._ld_real():
+            return None
+        self.pa_res = None
+        url = self.parcel_maps(open_)
+        _res, rows = self._pa_geo()
+        kml = os.path.join(tempfile.gettempdir(), "WANICNSURVEY_แปลงที่ดิน.kml")
+        with open(kml, "w", encoding="utf-8") as f:
+            f.write(PA.kml(rows, "แปลงที่ดิน"))
+        self.ld_out.appendPlainText(f"Google Maps: {url}\nผิวแปลงบน Google Maps: เปิด mymaps.google.com → สร้างแผนที่ใหม่ → "
+                                    f"นำเข้า → เลือกไฟล์ {kml}")
+        return url
 
     def landdoc_csv(self, path=None, map_to=None):
         """Pegs from a CSV into the table, the area, then the parcel's map (owner 30 Dec)."""

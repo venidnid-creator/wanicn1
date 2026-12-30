@@ -113,3 +113,17 @@ def test_google_earth_maps_and_the_conversion_page(tmp_path):
     assert p.parcel_maps(open_=False).startswith("https://www.google.com/maps")
     n = PR.write(tmp_path / "r.pdf", r, {"geo": g, "zone": 47, "datum": "WGS84"}, [])
     assert n >= 4
+
+
+def test_landdoc_tab_google_buttons(tmp_path):
+    from PySide6.QtWidgets import QApplication, QTableWidgetItem
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    p = SurveyPanel(None)
+    for i, (n, e, y) in enumerate(PEGS):
+        for c, t in enumerate((n, f"{e + 432400:.3f}", f"{y + 871500:.3f}")):   # UTM already: no question
+            p.ld_tab.setItem(i, c, QTableWidgetItem(t))
+    path, url = p.landdoc_earth(str(tmp_path / "e.kml"), open_=False)
+    k = (tmp_path / "e.kml").read_text(encoding="utf-8")
+    assert "<Polygon>" in k and "clampToGround" in k and k.count("<Point>") == 11
+    assert p.landdoc_maps(open_=False).startswith("https://www.google.com/maps")
