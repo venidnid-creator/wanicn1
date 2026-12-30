@@ -1847,6 +1847,63 @@ def peg_symbol(sh, c, r=1.1, layer="grid"):
     sh.line((c[0], c[1] - r), (c[0], c[1] + r), layer, 0.18)
 
 
+def _rbox(p, w, h, ang):
+    """The paper box (axis aligned) round a text of w × h centred on p, turned ang°."""
+    c, s_ = abs(math.cos(math.radians(ang))), abs(math.sin(math.radians(ang)))
+    W, H = w * c + h * s_, w * s_ + h * c
+    return (p[0] - W / 2, p[1] - H / 2, p[0] + W / 2, p[1] + H / 2)
+
+
+def _seg_hits_box(a, b, bx, pad=0.3):
+    """Does segment ab pass through the box (sampled)?"""
+    for i in range(21):
+        t = i / 20
+        x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+        if bx[0] - pad < x < bx[2] + pad and bx[1] - pad < y < bx[3] + pad:
+            return True
+    return False
+
+
+class _Placer:
+    """Labels on a crowded plan (owner 30 Dec, site plan: «ตัวอักษรไม่ซ้อนกับเส้น ให้เห็นได้ชัด»): each label
+    tries steps away from its anchor along its own direction until its box is clear of the labels already placed
+    and of the plan's lines; it is drawn on a white patch."""
+
+    def __init__(self, sh, segs):
+        self.sh, self.segs, self.boxes = sh, list(segs), []
+
+    def clear(self, bx):
+        if any(bx[0] < q[2] and q[0] < bx[2] and bx[1] < q[3] and q[1] < bx[3] for q in self.boxes):
+            return False
+        return not any(_seg_hits_box(a, b, bx, 0.0) for a, b in self.segs)
+
+    def put(self, p, d, text, h, ang=0.0, layer="dim", bold=False, steps=(0.0, 1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 13.0,
+                                                                            16.0, 20.0), leader=True):
+        w = 0.6 * h * len(str(text)) + 1.0
+        dl = math.hypot(*d) or 1.0
+        ux, uy = d[0] / dl, d[1] / dl
+        best = None
+        for st in steps:
+            q = (p[0] + ux * st, p[1] + uy * st)
+            bx = _rbox(q, w, h * 1.5, ang)
+            if self.clear(bx):
+                best = (q, bx, st)
+                break
+        if best is None:
+            q = (p[0] + ux * steps[-1], p[1] + uy * steps[-1])
+            best = (q, _rbox(q, w, h * 1.5, ang), steps[-1])
+        q, bx, st = best
+        self.boxes.append(bx)
+        if leader and st > 4.0:                                   # under the patch: it ends at the label's edge
+            self.sh.line(p, q, "dim", 0.1)
+        self.sh.fill([(bx[0], bx[1]), (bx[2], bx[1]), (bx[2], bx[3]), (bx[0], bx[3])], "mask", 0.0)
+        # the text's own baseline: its centre lowered by a third of the height, turned with it
+        oy = -h * 0.35
+        tq = (q[0] - math.sin(math.radians(ang)) * oy, q[1] + math.cos(math.radians(ang)) * oy)
+        self.sh.text(tq, text, h, "center", layer, bold, angle=ang)
+        return q
+
+
 def a_site_lot(sh, E, info):
     """ผังบริเวณบนแปลงที่ดินจริง (owner, 1 Dec): the deed's pegs and edges (length, bearing), the road
     on its edge, the fence and its gate, the building and its roof, the setback from every lot edge
@@ -1883,28 +1940,51 @@ def a_site_lot(sh, E, info):
     if ang > 90 or ang < -90:
         ang += 180
     mid = ((ra[0] + rb[0]) / 2 + nx * rw * 0.78, (ra[1] + rb[1]) / 2 + ny * rw * 0.78)
-    sh.text(v(*mid), f"{S['road_name']} กว้าง {rw:.2f} ม.", 2.6, "center", "text", True, angle=ang)
+    mid = ((ra[0] + rb[0]) / 2 + nx * rw * 0.5, (ra[1] + rb[1]) / 2 + ny * rw * 0.5)   # between its lines
     # the lot and its pegs
     sh.poly([v(*p) for p in lot], "grid", 0.5, True)
     n = len(lot)
     names = S["names"]
     cx_, cy_ = sum(p[0] for p in lot) / n, sum(p[1] for p in lot) / n
+    # the plan's lines on paper — the lot, the setbacks, the road — that no label may cross
+    segs = [(v(*lot[i]), v(*lot[(i + 1) % n])) for i in range(n)]
+    segs += [(v(*e["from"]), v(*e["foot"])) for e in C["edges"] if e["dist"] >= 0.05]
+    bxb = bbox(E)
+    segs += [(v(bxb[0], bxb[1]), v(bxb[2], bxb[1])), (v(bxb[2], bxb[1]), v(bxb[2], bxb[3])),
+             (v(bxb[2], bxb[3]), v(bxb[0], bxb[3])), (v(bxb[0], bxb[3]), v(bxb[0], bxb[1]))]
+    PL = _Placer(sh, segs)
+    rt_ = f"{S['road_name']} กว้าง {rw:.2f} ม."
+    PL.put(v(*mid), (0.0, 1.0), rt_, 2.4, ang, "text", True, steps=(0.0,), leader=False)   # on a white patch
+    PL.boxes.append(_rbox(v((bxb[0] + bxb[2]) / 2, (bxb[1] + bxb[3]) / 2), (bxb[2] - bxb[0]) * k,
+                          (bxb[3] - bxb[1]) * k, 0.0))                       # the building itself
     for i, p in enumerate(lot):
         peg_symbol(sh, v(*p))
+        PL.boxes.append(_rbox(v(*p), 2.2, 2.2, 0.0))
+    for i, p in enumerate(lot):                                   # the pegs' names, outward of the lot
         dx, dy = p[0] - cx_, p[1] - cy_
-        dl = math.hypot(dx, dy) or 1.0
-        q = v(p[0] + dx / dl * 1.4, p[1] + dy / dl * 1.4)
-        sh.text((q[0], q[1] - 1.0), names[i] if i < len(names) else f"หมุด {i + 1}", 2.2,
-                "left" if dx >= 0 else "right")
-    for e in C["edges"]:                                          # length and bearing on every edge
+        a_ = lot[i - 1]
+        b_ = lot[(i + 1) % n]
+        bis = ((p[0] - a_[0]) / (math.dist(p, a_) or 1) + (p[0] - b_[0]) / (math.dist(p, b_) or 1),
+               (p[1] - a_[1]) / (math.dist(p, a_) or 1) + (p[1] - b_[1]) / (math.dist(p, b_) or 1))
+        if math.hypot(*bis) < 1e-6:
+            bis = (dx, dy)
+        if bis[0] * dx + bis[1] * dy < 0:                         # outward
+            bis = (-bis[0], -bis[1])
+        nm = names[i] if i < len(names) else f"หมุด {i + 1}"
+        PL.put(v(*p), bis, nm, 2.2, 0.0, "text", False, steps=(3.5, 5.0, 6.5, 8.0, 10.0, 12.0, 15.0))
+    for e in C["edges"]:                                          # length and bearing on every edge, outside
         a, b = e["a"], e["b"]
-        ex, ey = (b[0] - a[0]) / (e["len"] or 1), (b[1] - a[1]) / (e["len"] or 1)
-        an = math.degrees(math.atan2(ey, ex))
+        pa_, pb_ = v(*a), v(*b)
+        an = math.degrees(math.atan2(pb_[1] - pa_[1], pb_[0] - pa_[0]))
         if an > 90 or an < -90:
             an += 180
-        off = 1.2 if not e["road"] else rw + 1.4               # outside the lot (beyond the road)
-        m = v((a[0] + b[0]) / 2 + e["out"][0] * off, (a[1] + b[1]) / 2 + e["out"][1] * off)
-        sh.text(m, f"{e['len']:.2f} ม.  {SI.dms(e['bearing'])}", 2.0, "center", "dim", angle=an)
+        mid_ = ((pa_[0] + pb_[0]) / 2, (pa_[1] + pb_[1]) / 2)
+        out_ = e["out"]
+        if e["road"]:
+            mid_ = v((a[0] + b[0]) / 2 + out_[0] * rw, (a[1] + b[1]) / 2 + out_[1] * rw)
+        full = f"{e['len']:.2f} ม.  {SI.dms(e['bearing'])}"
+        txt_ = full if 0.6 * 2.0 * len(full) + 2 < math.dist(pa_, pb_) else f"ด.{e['i'] + 1}"
+        PL.put(mid_, out_, txt_, 2.0, an, "dim", False, steps=(2.4, 3.6, 5.0, 6.5, 8.0, 10.0, 13.0))
     fc = info.get("fence")
     if fc:
         for a_, b_ in fc["runs"]:
@@ -1927,8 +2007,8 @@ def a_site_lot(sh, E, info):
     _site_outfall(sh, v, E)
     _site_carport(sh, v, E)
     bw_mm = (bx[2] - bx[0]) * k
-    sh.text(v((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2), f"อาคาร {E['n']} ชั้น", 2.8 if bw_mm > 30 else 1.8,
-            "center", "text", True)
+    masked_text(sh, v((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2), f"อาคาร {E['n']} ชั้น", 2.8 if bw_mm > 30 else 1.8,
+                "center", True)
     for e in C["edges"]:                                          # the setbacks
         if e["dist"] < 0.05:
             continue
@@ -1936,18 +2016,30 @@ def a_site_lot(sh, E, info):
         sh.line(pa, pb, "dim", 0.18)
         for t_ in (pa, pb):
             sh.circle(t_, 0.35, "dim", 0.18)
-        lab = f"{e['dist']:.2f}" + ("" if e["ok"] or e["road"] else " (น้อยกว่า " + f"{e['need']:.2f})")
-        if math.dist(pa, pb) > 14:                                # room for it on the line
-            mm = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
-        else:                                                     # by the foot, along the edge, inside
-            ex_, ey_ = (e["b"][0] - e["a"][0]) / (e["len"] or 1), (e["b"][1] - e["a"][1]) / (e["len"] or 1)
-            q = (e["foot"][0] + e["out"][0] * 1.2 + ex_ * 1.0, e["foot"][1] + e["out"][1] * 1.2 + ey_ * 1.0)
-            mm = v(*q)                                            # just outside the lot line
-            if e["out"][1] < -0.5:
-                mm = (mm[0], mm[1] - 2.0)
-            if e["out"][0] < -0.5:
-                mm = (mm[0] - len(lab) * 1.2 - 2.0, mm[1])
-        sh.text((mm[0] + 1.0, mm[1] + 0.8), lab, 2.1, "left", "dim")
+        lab = f"ร่น {e['dist']:.2f}" + ("" if e["ok"] or e["road"] else " (น้อยกว่า " + f"{e['need']:.2f})")
+        # on its own line, along it, off the other lines and labels (the line itself is skipped in the check)
+        a_ = math.degrees(math.atan2(pb[1] - pa[1], pb[0] - pa[0]))
+        if a_ > 90 or a_ < -90:
+            a_ += 180
+        own = (pa, pb)
+        PL.segs = [s_ for s_ in PL.segs if s_ != own]
+        L_p = math.dist(pa, pb) or 1.0
+        ux_, uy_ = (pb[0] - pa[0]) / L_p, (pb[1] - pa[1]) / L_p
+        spot = None
+        for fr in (0.5, 0.35, 0.65, 0.2, 0.8):
+            q = (pa[0] + (pb[0] - pa[0]) * fr, pa[1] + (pb[1] - pa[1]) * fr)
+            for side_ in (1.6, -1.6):
+                qq = (q[0] - uy_ * side_, q[1] + ux_ * side_)
+                if PL.clear(_rbox(qq, 0.6 * 2.0 * len(lab) + 1.0, 3.0, a_)):
+                    spot = qq
+                    break
+            if spot:
+                break
+        if spot is None:                                          # crowded: a tag beyond the foot, outside
+            PL.put(pb, e["out"], lab, 2.0, 0.0, "dim", False, steps=(3.0, 5.0, 7.0, 9.0, 12.0))
+        else:
+            PL.put(spot, (-uy_, ux_), lab, 2.0, a_, "dim", False, steps=(0.0,), leader=False)
+        PL.segs.append(own)
     # north, turned into the building's frame
     nb = SI.to_building(S, (S["origin"][0], S["origin"][1] + 1.0))
     o_ = SI.to_building(S, S["origin"])
