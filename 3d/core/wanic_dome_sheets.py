@@ -238,6 +238,91 @@ def d_details(sh, d):
         yy -= 0.8
 
 
+def _top_z(d):
+    t = d["truss"]["t"]
+    return d["L"]["col_h"] + max(z for _s, z in t.nodes)
+
+
+def d_roof_plan(sh, d, what="โดม"):
+    """ผังหลังคา แป และค้ำยัน of an arched building (review 30 Dec: the arch camp / dome had no roof plan): the
+    trusses on every column line, the purlins, the X-bracing of the end bays."""
+    L = d["L"]
+    span, length, xs = L["span"], L["length"], L["xs"]
+    ov = float(L.get("overhang") or 0.0)
+    x0, y0, x1, y1 = D.drawing_area()
+    sc = D.fit_scale((length + 8, span + 2 * ov + 10), (x1 - x0 - 30, y1 - y0 - 80), (100, 150, 200, 250, 300, 400, 500,
+                                                                                       600, 800, 1000))
+    sh.scale = f"1:{sc}"
+    k = 1000.0 / sc
+    ox = x0 + 20 + (x1 - x0 - 30 - length * k) / 2
+    oy = y0 + 60 + (y1 - y0 - 80 - span * k) / 2
+    v = D.View(sh, sc, (0.0, 0.0), (ox, oy))
+    sh.poly([v(-0.3, -ov), v(length + 0.3, -ov), v(length + 0.3, span + ov), v(-0.3, span + ov)], "wall", 0.25, True)
+    for i, x in enumerate(xs):
+        sh.line(v(x, -ov), v(x, span + ov), "struct", 0.5)
+        sh.circle(v(x, span + ov + 3.0), 3.0, "grid", 0.25)
+        sh.text((v(x, span + ov + 3.0)[0], v(x, span + ov + 3.0)[1] - 1.1), str(i + 1), 3.0, "center", "grid", True)
+    pur = d.get("purlin") or {}
+    n_p = int(pur.get("n") or 0)
+    for j in range(n_p):
+        y = -ov + (span + 2 * ov) * j / max(n_p - 1, 1)
+        sh.line(v(0.0, y), v(length, y), "hidden", 0.18, True)
+    br = d.get("brace") or {}
+    for xa, xb in ((xs[0], xs[1]), (xs[-2], xs[-1])) if len(xs) > 1 else ():
+        for ya, yb in ((0.0, span / 2), (span / 2, span)):
+            sh.line(v(xa, ya), v(xb, yb), "rebar", 0.30)
+            sh.line(v(xa, yb), v(xb, ya), "rebar", 0.30)
+    D.dim_chain(sh, v, list(xs), -ov - 1.6, "x")
+    D.dim_chain(sh, v, [0.0, span], length + 1.8, "y")
+    notes = [f"โครงถักโค้งทุกแนวเสา @ {L['bay']:.2f} ม. · ช่วงพาด {span:.2f} ม."
+             + (f" · ยื่นพ้นแนวเสา {ov:.2f} ม. ทั้งสองข้าง" if ov else ""),
+             f"แป {pur.get('label', '-')} @ {float(pur.get('spacing') or 0):.2f} ม. ({n_p} แนว)",
+             f"ค้ำยันทแยงหลังคา เหล็กเส้นกลม Ø{br.get('rod', '-')} มม. พร้อมเกลียวเร่ง ช่วงหัว-ท้าย (เส้นสีแดง)"]
+    for i, t_ in enumerate(notes):
+        D.fit(sh, (x0 + 10, oy - 40 - i * 4.6), f"{i + 1}. {t_}", 2.4, 150)
+    D.caption(sh, (ox + length * k / 2, oy - 24), f"ผังหลังคา แป และค้ำยัน{what}", f"1:{sc}")
+
+
+def d_elevations(sh, d, what="โดม"):
+    """รูปด้าน of an arched building: the long side (columns, the arch's top line, the end bays' bracing) and the
+    end (the arch on its columns)."""
+    L = d["L"]
+    span, length, xs, hc = L["span"], L["length"], L["xs"], L["col_h"]
+    t = d["truss"]["t"]
+    top = _top_z(d)
+    x0, y0, x1, y1 = D.drawing_area()
+    sc = D.fit_scale((length + span + 14, top + 6), (x1 - x0 - 30, (y1 - y0) - 40), (100, 150, 200, 250, 300, 400, 500,
+                                                                                    600, 800, 1000))
+    sh.scale = f"1:{sc}"
+    k = 1000.0 / sc
+    oxa, oya = x0 + 15, y0 + 40
+    v = D.View(sh, sc, (0.0, 0.0), (oxa, oya))
+    sh.line(v(-1.0, 0.0), v(length + 1.0, 0.0), "cut", 0.5)
+    for x in xs:
+        sh.line(v(x, 0.0), v(x, hc), "column", 0.4)
+    sh.line(v(-0.3, hc), v(length + 0.3, hc), "struct", 0.4)
+    sh.line(v(-0.3, top), v(length + 0.3, top), "struct", 0.25)
+    for xa, xb in ((xs[0], xs[1]), (xs[-2], xs[-1])) if len(xs) > 1 else ():
+        sh.line(v(xa, 0.2), v(xb, hc), "rebar", 0.3)
+        sh.line(v(xa, hc), v(xb, 0.2), "rebar", 0.3)
+    D.dim_chain(sh, v, list(xs), -1.2, "x")
+    D.dim_chain(sh, v, [0.0, hc, top], -1.6, "y")
+    D.caption(sh, (oxa + length * k / 2, y0 + 14), "รูปด้านข้าง (ด้านยาว)", f"1:{sc}")
+    oxb = oxa + (length + 8) * k
+    vb = D.View(sh, sc, (0.0, 0.0), (oxb, oya))
+    sh.line(vb(-1.0, 0.0), vb(span + 1.0, 0.0), "cut", 0.5)
+    for s_ in (0.0, span):
+        sh.line(vb(s_, 0.0), vb(s_, hc), "column", 0.4)
+    tops = sorted(t.top, key=lambda i: t.nodes[i][0])
+    for a_, b_ in zip(tops, tops[1:]):
+        (s1, z1), (s2, z2) = t.nodes[a_], t.nodes[b_]
+        sh.line(vb(s1, z1 + hc), vb(s2, z2 + hc), "struct", 0.4)
+    D.dim_chain(sh, vb, [0.0, span], -1.2, "x")
+    D.caption(sh, (oxb + span * k / 2, y0 + 14), "รูปด้านหน้า (ด้านโค้ง)", f"1:{sc}")
+    D.fit(sh, (x0 + 10, y1 - 12), f"{what} · ระดับฐานโครงถัก +{hc:.2f} ม. · หลังคาสูงสุด +{top:.2f} ม. · ค้ำยันผนังทแยง "
+          f"ช่วงหัว-ท้ายทั้งสองด้าน (เส้นสีแดง)", 2.4, 200)
+
+
 def sheets(data, add):
     """Hand the dome's sheets to ``add(group, title, fn, scale)`` (wanic_drawings.build_set)."""
     if not DM.enabled(data):
@@ -253,6 +338,8 @@ def sheets(data, add):
     add("A", "แปลนโครงสร้างโดมและสนาม", lambda sh, _a: d_plan(sh, d), "ตามระบุ")
     add("S", "รูปตัดโครงถักโค้งโดม", lambda sh, _a: d_section(sh, d), "ตามระบุ")
     add("S", "แบบขยายฐานราก แผ่นฐานเสา ตารางชิ้นส่วนโดม", lambda sh, _a: d_details(sh, d), "ตามระบุ")
+    add("A", "รูปด้านโดม", lambda sh, _a: d_elevations(sh, d, "โดม"), "ตามระบุ")
+    add("S", "ผังหลังคา แป และค้ำยันโดม", lambda sh, _a: d_roof_plan(sh, d, "โดม"), "ตามระบุ")
 
 
 def build(data, info=None) -> list:

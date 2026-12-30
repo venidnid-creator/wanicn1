@@ -78,3 +78,12 @@ def test_wide_dome_designs_in_seconds():
     t = time.time()
     r = DM.design(d)
     assert time.time() - t < 30 and r["members"]
+
+
+def test_arched_buildings_have_elevations_and_roof_plan():
+    from core import wanic_building as B, wanic_drawings as D
+    d = B.default_data()
+    d["floors"] = []
+    d["boxing"] = {"on": True, "size": "M", "frame": "arch"}
+    titles = [s.title for s in D.build_set(d, {"project": "x"})]
+    assert "รูปด้านค่ายมวย" in titles and "ผังหลังคา แป และค้ำยันค่ายมวย" in titles

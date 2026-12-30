@@ -399,5 +399,7 @@ def sheets(data, add):
             return
         add("S", "รูปตัดโครงถักโค้งค่ายมวย", lambda sh, _a: DS.d_section(sh, d), "ตามระบุ")
         add("S", "แบบขยายฐานราก แผ่นฐานเสา ตารางชิ้นส่วนค่ายมวย", lambda sh, _a: DS.d_details(sh, d), "ตามระบุ")
+        add("A", "รูปด้านค่ายมวย", lambda sh, _a: DS.d_elevations(sh, d, "ค่ายมวย"), "ตามระบุ")
+        add("S", "ผังหลังคา แป และค้ำยันค่ายมวย", lambda sh, _a: DS.d_roof_plan(sh, d, "ค่ายมวย"), "ตามระบุ")
     if BX.toilet_layout(p) is not None:
         add("SN", "แบบสุขาภิบาลห้องน้ำค่ายมวย", lambda sh, _a: b_sanitary(sh, data), "ตามระบุ")
