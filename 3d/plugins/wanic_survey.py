@@ -2980,10 +2980,26 @@ class SurveyPanel(QWidget):
             info["engineer"] = (getattr(C_, "DEFAULTS", {}) or {}).get("engineer", "")
         except Exception:                                  # noqa: BLE001
             pass
+        prov = ""
+        try:                                               # the province of the job, else the one the user set
+            w_ = self.window()
+            panel = getattr(w_, "building_panel", None)
+            if panel is not None and hasattr(panel, "data"):
+                prov = str(panel.data().get("province") or "")
+        except Exception:                                  # noqa: BLE001
+            prov = ""
+        if not prov:
+            from core import wanic_zoning as Z
+            prov = Z.chosen_province()
+        info["province"] = prov
         PM.write_pdf(path, res, info)
         png = str(path)[:-4] + ".png" if str(path).lower().endswith(".pdf") else str(path) + ".png"
-        PM.write_png(png, res, info)
-        self.ld_out.appendPlainText(f"แผนที่แปลงที่ดิน: {path} และ {png} (มาตราส่วนตามขนาดแปลง กริด UTM ที่ขอบระวาง)")
+        files = PM.write_png(png, res, info)
+        n_ = len(files)
+        self.ld_out.appendPlainText(
+            f"แผนที่แปลงที่ดิน {n_} แผ่น: {path} และ {', '.join(files)}"
+            + ("" if n_ > 1 else " — แผ่นผังเมือง/เขตคุ้มครองสิ่งแวดล้อมจะเพิ่มเมื่อหมุดเป็นพิกัด UTM จริง และจังหวัด"
+                                 "มีแผนที่ท้ายประกาศในโปรแกรม (ตอนนี้: ภูเก็ต)"))
         return res
 
     def landdoc_make(self):

@@ -91,6 +91,36 @@ def _box_mean(a: np.ndarray, r: int) -> np.ndarray:
     return s[: a.shape[0], : a.shape[1]] / float(k * k)
 
 
+def _fill_gaps(cls, steps):
+    out = cls.copy()
+    for _ in range(steps):
+        z = out == 0
+        if not z.any():
+            break
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            sh = np.roll(np.roll(out, dy, 0), dx, 1)
+            take = z & (sh != 0)
+            out[take] = sh[take]
+            z &= ~take
+    return out
+
+
+def _majority(cls, n, passes):
+    out = cls.copy()
+    for _ in range(passes):
+        best = np.zeros(out.shape, np.float32)
+        arg = out.copy()
+        for c in range(1, n + 1):
+            m = _box_mean(out == c, 1)
+            win = m > best
+            arg[win] = c
+            best[win] = m[win]
+        keep = out == 0
+        arg[keep] = 0
+        out = arg
+    return out
+
+
 def build_map(pdf, spec) -> dict:
     import pymupdf
     pymupdf.TOOLS.set_aa_level(0)
@@ -124,12 +154,22 @@ def build_map(pdf, spec) -> dict:
             out[hit] = len(names)
         cls = out
         cls[np.isin(cls, [names.index("ขาว") + 1])] = 0
+    # the map's own lines and labels (contours, roads, names) are not a class: their pixels take their
+    # neighbours' class, a few pixels deep; then a 3 × 3 majority settles the stripes' edges (owner 30 Dec: the zones
+    # coloured on the parcel's map)
+    cls = _fill_gaps(cls, 4)
+    cls = _majority(cls, len(names), 2)
     de, dn = spec.get("shift") or (0.0, 0.0)
     e0 = er + (x0 - xr) * mpp + de
     n0 = nr - (y0 - yr) * mpp + dn
     px = (x1 - x0) * mpp / cls.shape[1]
+    colours = {}
+    for nm, c in spec["classes"]:
+        colours.setdefault(nm, [round(v, 3) for v in c])
+    for base, stripe, new in spec["hatch"]:                         # a hatched class: its base and its stripe
+        colours[new] = colours[base] + colours[stripe]
     return {"cls": cls, "meta": {"doc": spec["doc"], "title": spec["title"], "e0": e0, "n0": n0, "px": px,
-                                 "classes": names, "datum": "UTM โซน 47 N (WGS 84)",
+                                 "classes": names, "colours": colours, "datum": "UTM โซน 47 N (WGS 84)",
                                  "shift": [de, dn]}}
 
 

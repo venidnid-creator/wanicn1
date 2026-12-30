@@ -67,3 +67,16 @@ def test_csv_import_makes_the_map(tmp_path):
     assert len(p.landdoc_pegs()) == 11 and abs(res["area"] - 5928.4648) < 1e-3
     assert (tmp_path / "map.pdf").stat().st_size > 5000 and (tmp_path / "map.png").stat().st_size > 5000
     assert P.parse_csv("P1,871500.2,432400.1\nP2,871503,432402\nP3,871510,432420")[0][1] == 432400.1   # N, E order
+
+
+def test_map_has_the_province_zoning_pages(tmp_path):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_parcel_map as PM
+    r = P.analyse(PEGS, known={"หมุด 1": (424000.0, 868000.0)})
+    files = PM.write_png(tmp_path / "m.png", r, {"province": "ภูเก็ต"}, 60)
+    assert len(files) == 3 and all(Path(f).stat().st_size > 5000 for f in files)
+    f = PM.zone_findings("ภูเก็ต", r)
+    assert f["where"].get("env_no") and any("บริเวณที่" in t for t in f["env"])
+    assert any("ที่ดินสี" in t for t in f["plan"])
+    assert len(PM.pages(P.analyse(PEGS), {"province": "ภูเก็ต"})) == 1        # local coordinates: the parcel only
