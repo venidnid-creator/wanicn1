@@ -568,6 +568,52 @@ def legal_place(pts, road_edge, bbox, front_min, side_min, step=0.25) -> dict:
     return {"front": round(best[0], 2), "left": round(best[1], 2), "ok": False, "side": best[2], "road": best[3]}
 
 
+def _turn_of(cols, own, mc, bc) -> float:
+    """The building's turn in the model (° counter-clockwise): the columns' grid direction, then the quarter turn
+    whose frame columns land nearest the model's; 0 when it stands as made."""
+    C = S = 0.0
+    for i in range(len(cols)):
+        for j in range(i + 1, len(cols)):
+            dx, dy = cols[j][0] - cols[i][0], cols[j][1] - cols[i][1]
+            d = math.hypot(dx, dy)
+            if d < 0.3:
+                continue
+            a = math.atan2(dy, dx) * 4.0
+            C += math.cos(a) / d
+            S += math.sin(a) / d
+    base = math.degrees(math.atan2(S, C)) / 4.0 if (C or S) else 0.0
+    best = None
+    for k in range(4):
+        th = base + 90.0 * k
+        c_, s_ = math.cos(math.radians(th)), math.sin(math.radians(th))
+        err = 0.0
+        for x, y in own:
+            dx, dy = x - bc[0], y - bc[1]
+            q = (mc[0] + dx * c_ - dy * s_, mc[1] + dx * s_ + dy * c_)
+            err += min((q[0] - a) ** 2 + (q[1] - b) ** 2 for a, b in cols)
+        if best is None or err < best[0] - 1e-9:
+            best = (err, th)
+    th = best[1]
+    # then fitted: each frame column to its nearest model column, the least-squares turn (2-D Procrustes), again
+    for _ in range(8):
+        c_, s_ = math.cos(math.radians(th)), math.sin(math.radians(th))
+        num = den = 0.0
+        for x, y in own:
+            dx, dy = x - bc[0], y - bc[1]
+            q = (mc[0] + dx * c_ - dy * s_, mc[1] + dx * s_ + dy * c_)
+            a, b = min(cols, key=lambda p: (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2)
+            ax, ay = a - mc[0], b - mc[1]
+            num += dx * ay - dy * ax
+            den += dx * ax + dy * ay
+        new = math.degrees(math.atan2(num, den))
+        if abs(((new - th + 180.0) % 360.0) - 180.0) < 1e-7:
+            th = new
+            break
+        th = new
+    th = ((th + 180.0) % 360.0) - 180.0
+    return 0.0 if abs(th) < 1e-6 else th
+
+
 def lot_from_model(groups, data) -> dict | None:
     """The lot as the model holds it (owner 30 Dec: «เมื่อนำอาคารมาวางในที่ดิน … ระยะร่นจากแนวเขตที่ดินทุกด้าน … ใช้ใน
     ผังบริเวณ»): the deed's pegs the survey tab put in the model (group ext «wanic_landdoc»: the pegs' E N, model
@@ -599,10 +645,15 @@ def lot_from_model(groups, data) -> dict | None:
         return None
     mx, my = sum(p[0] for p in cols) / len(cols), sum(p[1] for p in cols) / len(cols)
     bx, by = sum(p[0] for p in own) / len(own), sum(p[1] for p in own) / len(own)
-    # 3-D columns stand once per storey, the frame's once per storey too: the means compare like with like
-    origin = (float(o[0]) + mx - bx, float(o[1]) + my - by)
+    # 3-D columns stand once per storey, the frame's once per storey too: the means compare like with like.
+    # The building turned in the model (owner 30 Dec): its grid's direction from the columns' own lines (the angle
+    # of every pair ×4, so 0/90/180/270 agree), the quarter turn by the best fit of the frame's columns on them
+    rot = _turn_of(cols, own, (mx, my), (bx, by))
+    c_, s_ = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    rbx, rby = bx * c_ - by * s_, bx * s_ + by * c_
+    origin = (float(o[0]) + mx - rbx, float(o[1]) + my - rby)
     pts = [(e, n) for _nm, e, n in pegs]
-    s = {"pts": pts, "origin": origin, "rot": 0.0}
+    s = {"pts": pts, "origin": origin, "rot": rot}
     loc = [to_building(s, p) for p in pts]
     # the road: the longest lot edge in front of the building (its midpoint below the building's columns), else the
     # lowest edge
@@ -612,4 +663,4 @@ def lot_from_model(groups, data) -> dict | None:
     front = [i for i in range(n_) if mids[i][0] < y_front]
     road = max(front, key=lambda i: mids[i][1]) if front else min(range(n_), key=lambda i: mids[i][0])
     return {"pts": [list(p) for p in pts], "names": [nm for nm, _e, _n in pegs], "origin": list(origin),
-            "rot": 0.0, "road_edge": road, "road_w": 6.0, "road_name": "ถนนสาธารณะ", "from_model": True}
+            "rot": rot, "road_edge": road, "road_w": 6.0, "road_name": "ถนนสาธารณะ", "from_model": True}

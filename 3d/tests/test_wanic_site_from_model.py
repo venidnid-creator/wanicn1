@@ -43,3 +43,27 @@ def test_pile_groups_balanced():
             pts = B.pile_points(f, 1.0, 2.0)
             assert len(pts) == n
             assert abs(sum(p[0] for p in pts) / n - 1.0) < 1e-9 and abs(sum(p[1] for p in pts) / n - 2.0) < 1e-9
+
+
+def test_lot_from_model_with_the_building_turned():
+    import math
+    from core import wanic_house_gallery as HG
+    d = HG.house_data("WANICNSURVEY-GABLE-1-012")
+    pegs = [("หมุด 1", 0.0, 0.0), ("หมุด 2", 60.0, 0.0), ("หมุด 3", 60.0, 50.0), ("หมุด 4", 0.0, 50.0)]
+    land = LD.groups(LD.local(pegs))
+    for g in land:
+        g.ext = {"wanic_landdoc": {"origin": [0.0, 0.0], "pegs": [list(p) for p in pegs]}}
+    for turn in (30.0, -15.0, 90.0):
+        bg, _n = B.build(d)
+        c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        for g in bg:
+            for v in g.mesh.vertices:
+                x, y = v.position.x(), v.position.y()
+                v.position = QVector3D(20.0 + x * c - y * s, 15.0 + x * s + y * c, v.position.z())
+        lot = SI.lot_from_model(land + bg, d)
+        assert abs(lot["rot"] - turn) < 0.05, (turn, lot["rot"])
+        assert abs(lot["origin"][0] - 20.0) < 0.05 and abs(lot["origin"][1] - 15.0) < 0.05
+        # every corner of the building, back into the survey frame, is where the model has it
+        data = dict(d, drawing_info={"site_lot": lot})
+        C = SI.checks(data, B.elements(data))
+        assert len(C["edges"]) == 4 and all(e["dist"] > 0 for e in C["edges"])
