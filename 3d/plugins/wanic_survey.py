@@ -540,7 +540,8 @@ class SurveyPanel(QWidget):
         for key, label, val in (
                 ("scale", "มาตราส่วน: ระยะบนแผนที่ (ซม.), ระยะจริง (ม.)", "7, 140"),
                 ("tape", "เทปไม่ได้มาตรฐาน: ระยะที่วัด, ความยาวเทปจริง, ความยาวเทประบุ (ม.)", "278.520, 49.950, 50"),
-                ("temp", "อุณหภูมิ: ระยะ (ม.), อุณหภูมิขณะวัด, อุณหภูมิมาตรฐาน (°C)", "278.520, 35, 20"),
+                ("temp", "อุณหภูมิ: ระยะ (ม.), อุณหภูมิขณะวัด, อุณหภูมิมาตรฐานของเทป (°C), α ของเทป (/°C ตามคู่มือเทป)",
+                 "278.520, 35, 20, "),
                 ("prec", "ความละเอียดการวัด 2 ครั้ง (ม.)", "273.805, 273.682"),
                 ("brg", "ภาคของทิศ (องศา) → มุมทิศ / ทิศกลับ", "60, 135, 210, 310"),
                 ("ang", "มุมจากภาคของทิศ: ทิศหน้า, ทิศหลัง (คู่ละ 2 ค่า)", "140, 55, 60, 320"),
@@ -561,38 +562,50 @@ class SurveyPanel(QWidget):
 
         def nums(k):
             return [float(x) for x in self.s1[k].text().replace(" ", "").split(",") if x]
+
+        def src(k):
+            return f"  [ที่มา: งานสำรวจ 1 {V.PAGES[k]}]"
         o = []
         md, gd = nums("scale")[:2]
-        o.append(f"มาตราส่วน RF = ระยะบนแผนที่ / ระยะจริง = {md:g} ซม. / ({gd:g} × 100) ซม. = 1 : {V.rf(md, gd):,.0f}")
+        o.append(f"มาตราส่วน RF = ระยะบนแผนที่ / ระยะจริง = {md:g} ซม. / ({gd:g} × 100) ซม. = 1 : {V.rf(md, gd):,.0f}"
+                 + src("scale"))
         m, ta, tn = nums("tape")[:3]
-        o.append(f"ระยะถูก = ระยะผิด × เทปผิด / เทปถูก = {m:,.3f} × {ta:g} / {tn:g} = {V.tape_true(m, ta, tn):,.3f} ม.")
-        L, t, t0 = nums("temp")[:3]
-        ct = V.tape_temperature(L, t, t0)
-        o.append(f"แก้อุณหภูมิ Ct = α (T − T₀) L = {V.STEEL_ALPHA:.7f} × ({t:g} − {t0:g}) × {L:,.3f} = {ct:+.4f} ม. "
-                 f"→ {L + ct:,.4f} ม. (เทปเหล็ก α = 0.0000116 /°C; ใช้ค่าของเทปเส้นนั้นถ้าระบุ)")
+        o.append(f"ระยะถูก = ระยะผิด × เทปผิด / เทปถูก = {m:,.3f} × {ta:g} / {tn:g} = {V.tape_true(m, ta, tn):,.3f} ม."
+                 + src("tape"))
+        tv = nums("temp")
+        if len(tv) >= 4 and tv[3]:
+            L, t, t0, al = tv[:4]
+            ct = V.tape_temperature(L, t, t0, al)
+            o.append(f"แก้อุณหภูมิ Ct = α (T − T₀) L = {al:.7f} × ({t:g} − {t0:g}) × {L:,.3f} = {ct:+.4f} ม. → {L + ct:,.4f} ม."
+                     "  [ที่มา: α และ T₀ ตามคู่มือผู้ผลิตเทปที่ใช้ — เอกสารงานสำรวจ 1 ไม่ได้ให้ค่า]")
+        else:
+            o.append("แก้อุณหภูมิ: ใส่ค่า α และอุณหภูมิมาตรฐานจากคู่มือผู้ผลิตเทปที่ใช้ (เอกสารงานสำรวจ 1 ไม่ได้ให้ค่า "
+                     "โปรแกรมจึงไม่ใส่ค่าแทน)")
         d1, d2 = nums("prec")[:2]
         r = V.precision(d1, d2)
         ok = "ละเอียด (1:10,000–1:30,000)" if r["ratio"] >= 10000 else "ธรรมดา (1:3,000–1:5,000)" if r["ratio"] >= 3000 else \
             "ต่ำกว่าเกณฑ์งานธรรมดา 1:3,000 — วัดใหม่"
         o.append(f"ความคลาดเคลื่อน = ผลต่าง / ระยะประมาณ = {r['diff']:.3f} / {r['approx']} = 1 : {r['ratio']:,} → {ok} · "
-                 f"ค่าเฉลี่ย {r['mean']:,.3f} ม.")
+                 f"ค่าเฉลี่ย {r['mean']:,.3f} ม." + src("precision"))
         o.append("มุมทิศ (Bearing) และภาคของทิศกลับ: " + " · ".join(
-            f"{a:g}° = {V.bearing(a)}, กลับ {V.back_azimuth(a):g}° = {V.bearing(V.back_azimuth(a))}" for a in nums("brg")))
+            f"{a:g}° = {V.bearing(a)}, กลับ {V.back_azimuth(a):g}° = {V.bearing(V.back_azimuth(a))}" for a in nums("brg"))
+                 + src("bearing"))
         a = nums("ang")
         o.append("มุม = ภาคของทิศหน้า (+360°) − ภาคของทิศหลัง: " + " · ".join(
             f"{a[i]:g}{' + 360' if a[i] < a[i + 1] else ''} − {a[i + 1]:g} = {V.angle_at(a[i], a[i + 1]):g}°"
-            for i in range(0, len(a) - 1, 2)))
+            for i in range(0, len(a) - 1, 2)) + src("angle"))
         n_ = nums("next")
         az, seq = n_[0], []
         for ang in n_[1:]:
             nx = V.next_azimuth(az, ang)
             seq.append(f"{az:g} + {ang:g} {'−' if az + ang >= 180 else '+'} 180 = {nx:g}°")
             az = nx
-        o.append("ภาคของทิศต่อไป = ภาคของทิศมา + มุม ± 180°: " + " → ".join(seq))
+        o.append("ภาคของทิศต่อไป = ภาคของทิศมา + มุม ± 180°: " + " → ".join(seq) + src("next"))
         al, bc, cd = (nums("obs") + [None])[:3]
         ob = V.obstacle(al, bc, cd)
         o.append(f"เลี่ยงสิ่งกีดขวาง: มุม BCD = 180° − 2α = {ob['angle_C']:g}° · BD = CD / sin B × sin C = "
-                 f"{cd or bc:g} / sin {al:g}° × sin {ob['angle_C']:g}° = {ob['BD']:,.3f} ม.")
+                 f"{cd or bc:g} / sin {al:g}° × sin {ob['angle_C']:g}° = {ob['BD']:,.3f} ม." + src("obstacle"))
+        o.append(f"ที่มา: {V.SOURCE}")
         self.s1_out.setPlainText("\n".join(o))
         return o
 
@@ -1083,7 +1096,9 @@ class SurveyPanel(QWidget):
             f"\nบันทึก DXF: {path}\nจุด {info['points']:,} จุด (ชั้น POINTS, PT_NAME, PT_LEVEL — ค่าระดับเป็น รทก.) · "
             f"พื้นผิวสามเหลี่ยม {info['triangles']:,} รูป · เส้นชั้นความสูง {info['contours']:,} เส้น"
             + (f" ระดับ {lv[0]:.2f}–{lv[-1]:.2f} ม. ทุก {self.p_ci.value():g} ม." if lv else "")
-            + "\nเปิดใน AutoCAD ได้เลย — พิกัดเป็น E N จริง ทิศเหนือขึ้นบน")
+            + "\nเปิดใน AutoCAD ได้เลย — พิกัดเป็น E N จริง ทิศเหนือขึ้นบน"
+            + "\nที่มาของขั้นตอน: ผูกค่าระดับเข้า รทก. ผ่านหมุด BM แล้วแปลงจุดเป็นแบบ CAD ตามเอกสาร «การทำงานสำรวจที่ดินเพื่อวางผัง"
+              "โครงการ และการเขียน CONTOUR» · เส้นชั้นความสูงจากโครงข่ายสามเหลี่ยม (TIN) ประมาณค่าเชิงเส้นระหว่างจุดสำรวจ")
         return path, info
 
     def save_points(self):

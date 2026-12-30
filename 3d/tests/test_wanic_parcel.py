@@ -180,7 +180,7 @@ def test_l7018_sheets_match_the_index():
 
 def test_location_map_sheet_label():
     from core import wanic_drawings as D
-    assert D.map_sheet_label("7.89, 98.39") == "ระวางแผนที่ L7018 4624 I จังหวัดภูเก็ต · ระวาง 1:250,000 NB47-02 จ. ภูเก็ต"
+    assert D.map_sheet_label("7.89, 98.39") == "ระวางแผนที่ L7018 4624 I จังหวัดภูเก็ต · ระวาง 1:250,000 NB47-02 จ. ภูเก็ต (ดัชนีระวาง กรมแผนที่ทหาร)"
     assert D.map_sheet_label("") == "" and D.map_sheet_label("40.0, 10.0") == ""
 
 

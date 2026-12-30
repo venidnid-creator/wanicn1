@@ -33,6 +33,11 @@ def test_tab_and_points_dxf(tmp_path):
     p = SurveyPanel(None)
     o = "\n".join(p.survey1())
     assert "278.241" in o and "1 : 2,219" in o and "45.638" in o and "335°" in o
+    lines = o.splitlines()
+    assert all("ที่มา" in ln for i, ln in enumerate(lines) if i != 2)   # owner 30 Dec: every figure names its source
+    assert "ไม่ได้ให้ค่า" in lines[2]                              # no α of our own: the tape's maker gives it
+    p.s1["temp"].setText("278.520, 35, 20, 0.0000116")
+    assert "+0.0485" in p.survey1()[2]
     pts = [(str(i), 1000.0 + 5 * (i // 6), 2000.0 + 5 * (i % 6), 19.0 + 0.1 * (i % 6) + 0.05 * (i // 6))
            for i in range(36)]
     txt, info = V.points_dxf(pts, 0.25)

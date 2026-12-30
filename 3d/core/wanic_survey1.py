@@ -6,7 +6,7 @@ against the book's —
 
 * map scale: RF = ระยะบนแผนที่ / ระยะบนภูมิประเทศ (หน่วยเดียวกัน), one scale to another;
 * a tape off its standard length: ระยะถูก = ระยะผิด × เทปผิด / เทปถูก; and for temperature
-  Ct = α (T − T₀) L, steel α = 0.0000116 /°C (the common figure; give the tape's own when it says);
+  Ct = α (T − T₀) L with the tape's own α from its maker's sheet (the book gives no figure, so the program gives none);
 * taping precision from two runs: 1 : (ระยะประมาณ / ผลต่าง), against 1:3,000–1:5,000 (ordinary) or
   1:10,000–1:30,000 (precise);
 * azimuth ↔ bearing (N θ E …), back azimuth (± 180°), the angle at a peg = ภาคของทิศหน้า (+360°) − ภาคของทิศหลัง,
@@ -17,7 +17,10 @@ from __future__ import annotations
 
 import math
 
-STEEL_ALPHA = 0.0000116           # per °C, a steel tape
+SOURCE = "เอกสารประกอบการเรียนรู้ วิชางานสำรวจ 1 รหัส 2106-2106 (หลักสูตร ปวช. 2546 สอศ.) วิทยาลัยเทคนิคเชียงใหม่"
+PAGES = {"scale": "หน้า 22–25", "tape": "หน้า 55 ข้อ 2.7.5", "precision": "หน้า 56 ข้อ 2.7.6", "bearing": "หน้า 96–99 ข้อ 4.3.4–4.3.7",
+         "angle": "หน้า 100–101 ข้อ 4.3.8", "next": "หน้า 101–103 ข้อ 4.3.9", "obstacle": "หน้า 167–168 รูปที่ 6.5",
+         "offset": "หน้า 69–72 ข้อ 3.3 (วิธีระยะฉาก)"}
 TAPING = {"ธรรมดา": (3000, 5000), "ละเอียด (Precise)": (10000, 30000)}
 
 
@@ -44,7 +47,7 @@ def tape_true(measured: float, tape_actual: float, tape_nominal: float) -> float
     return measured * tape_actual / tape_nominal
 
 
-def tape_temperature(length: float, t: float, t0: float = 20.0, alpha: float = STEEL_ALPHA) -> float:
+def tape_temperature(length: float, t: float, t0: float, alpha: float) -> float:
     """The correction for temperature, Ct = α (T − T₀) L (add it to the measured length)."""
     return alpha * (t - t0) * length
 

@@ -322,7 +322,7 @@ def standard_2566(colour: str) -> list:
     c = next((c for c in d.get("classes") or [] if _norm(c[0]) == _norm(colour)), None)
     if c is None:
         return []
-    out = [f"มาตรฐานการวางผังเมืองรวม 2566: {c[0]} = ที่ดินประเภท{c[2]} (รหัส {c[1]})"]
+    out = [f"มาตรฐานการวางผังเมืองรวม 2566: {c[0]} = ที่ดินประเภท{c[2]} (รหัส {c[1]}) — หน้า 3-7"]
     for key in c[3] or []:
         rows = [(sz, (d["limits"].get(tb) or {}).get(key)) for sz, _pop, tb in d["city_sizes"]]
         rows = [(sz, v) for sz, v in rows if v]
@@ -335,9 +335,10 @@ def standard_2566(colour: str) -> list:
         if osr:
             lo, hi = min(o[0] for o in osr), max(o[1] for o in osr if o[1] is not None) if any(o[1] for o in osr) else None
             t += f" · OSR {lo:g}–{hi:g} %" if hi else f" · OSR ≥ {lo:g} %"
-        t += f" (เมือง{rows[-1][0]}–{rows[0][0]})"
+        tabs = ", ".join(tb for _sz, _p, tb in d["city_sizes"] if (d["limits"].get(tb) or {}).get(key))
+        t += f" (เมือง{rows[-1][0]}–{rows[0][0]} · ตารางที่ {tabs})"
         out.append(t)
-    out.append("  " + d.get("note", ""))
+    out.append("  " + d.get("note", "") + " · ที่มา: " + d.get("source", ""))
     return out
 
 

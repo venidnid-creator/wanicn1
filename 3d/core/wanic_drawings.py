@@ -1749,7 +1749,8 @@ def map_sheet_label(ll: str) -> str:
         return ""
     from core import wanic_parcel as PA
     s = PA.map_sheet(lat, lon)
-    return f"ระวางแผนที่ L7018 {PA.sheet_title(s['name50'])} · ระวาง 1:250,000 {PA.sheet250_title(s['name250'])}"
+    return (f"ระวางแผนที่ L7018 {PA.sheet_title(s['name50'])} · ระวาง 1:250,000 {PA.sheet250_title(s['name250'])}"
+            " (ดัชนีระวาง กรมแผนที่ทหาร)")
 
 
 def a_site(sh, E, info):
