@@ -2689,6 +2689,18 @@ class SurveyPanel(QWidget):
             b_ = QPushButton(t_)
             b_.clicked.connect(lambda _c=False, h=how: _safe(self, lambda: self.landdoc_tick(h)))
             row.addWidget(b_)
+        # owner 30 Dec «เรียงหมุดที่ติ๊กรอบแปลงอัตโนมัติ»
+        b_ = QPushButton("↻ เรียงหมุดรอบแปลง")
+        b_.setToolTip("เรียงหมุดที่ติ๊กให้ต่อกันรอบแปลงโดยแนวเขตไม่ตัดกันเอง: ใช้ลำดับในตารางถ้าไม่ตัดกัน · ถ้าตัดกัน "
+                      "เรียงตามเลขหมุด · ถ้าไม่มีเลขหมุด เรียงจากรูปแปลง (ตรวจกับรูปแปลงในโฉนด)")
+        b_.clicked.connect(lambda: _safe(self, self.landdoc_order))
+        row.addWidget(b_)
+        for t_, d_ in (("▲", -1), ("▼", 1)):
+            b_ = QPushButton(t_)
+            b_.setMaximumWidth(34)
+            b_.setToolTip("เลื่อนหมุดที่เลือกขึ้น/ลง 1 แถว")
+            b_.clicked.connect(lambda _c=False, d=d_: _safe(self, lambda: self.landdoc_move(d)))
+            row.addWidget(b_)
         self.ld_count = QLabel("")
         row.addWidget(self.ld_count)
         row.addStretch(1)
@@ -2880,6 +2892,59 @@ class SurveyPanel(QWidget):
             return
         self.ld_count.setText(f"ใช้ {u} จาก {a} หมุด" if a else "")
 
+    def _ld_all_rows(self):
+        """Every filled row: (name, E, N, Z or None, ticked)."""
+        t = self.ld_tab
+        out = []
+        for r in range(t.rowCount()):
+            vals = [(t.item(r, c).text().strip() if t.item(r, c) else "") for c in range(4)]
+            if not all(vals[:3]):
+                continue
+            ck = t.item(r, 4)
+            on = ck is None or ck.checkState() != Qt.Unchecked
+            z = float(vals[3].replace(",", "")) if vals[3] else None
+            out.append((vals[0], float(vals[1].replace(",", "")), float(vals[2].replace(",", "")), z, on))
+        return out
+
+    def landdoc_order(self):
+        """The ticked pegs in order round the parcel (PA.order_ring_how), first in the table; the others after."""
+        from core import wanic_parcel as PA
+        rows = self._ld_all_rows()
+        on = [r for r in rows if r[4]]
+        if len(on) < 3:
+            raise ValueError("ติ๊กหมุดหลักเขตอย่างน้อย 3 หมุดก่อน")
+        ring, how = PA.order_ring_how(on)
+        off = [r for r in rows if not r[4]]
+        self.ld_fill([r[:4] for r in ring] + [r[:4] for r in off], used=set(range(len(ring))))
+        k = PA.crossings([(r[1], r[2]) for r in ring])
+        txt = self.landdoc_area()
+        note = f"เรียงหมุด {len(ring)} หมุดรอบแปลง{how} (ตามเข็มนาฬิกา เริ่มที่ {ring[0][0]})"
+        if how == "ตามรูปแปลง":
+            note += " — เรียงจากตำแหน่งหมุด แปลงที่มีมุมหักเข้าอาจได้รูปต่างจากโฉนด ตรวจกับรูปแปลงในโฉนด แล้วใช้ ▲ ▼ แก้ได้"
+        if k:
+            note += f" · ⚠ แนวเขตยังตัดกันเอง {k} ครั้ง — ใช้ ▲ ▼ เลื่อนหมุดให้ตรงลำดับในโฉนด"
+        self.ld_out.setPlainText(note + "\n\n" + txt)
+        return ring, how
+
+    def landdoc_move(self, d: int):
+        """Move the selected row up (−1) or down (+1)."""
+        t = self.ld_tab
+        r = t.currentRow()
+        q = r + d
+        if r < 0 or q < 0 or q >= t.rowCount():
+            return None
+        t.blockSignals(True)
+        for c in range(t.columnCount()):
+            a, b = t.takeItem(r, c), t.takeItem(q, c)
+            if b is not None:
+                t.setItem(r, c, b)
+            if a is not None:
+                t.setItem(q, c, a)
+        t.blockSignals(False)
+        t.setCurrentCell(q, 0)
+        self._ld_count()
+        return q
+
     def landdoc_tick(self, how: str):
         """Tick every peg, none, or — «อัตโนมัติ» — the outer ones (the convex hull of all the rows: a parcel's
         corners when the file also holds points inside it; a re-entrant corner is ticked by hand)."""
@@ -2897,7 +2962,9 @@ class SurveyPanel(QWidget):
             t.setItem(r, 4, self._tick(r in on))
         t.blockSignals(False)
         self._ld_count()
-        if len(on) >= 3:
+        if how == "hull" and len(on) >= 3:
+            self.landdoc_order()                         # the outer pegs, round the lot
+        elif len(on) >= 3:
             self.landdoc_area()
         return sorted(on)
 

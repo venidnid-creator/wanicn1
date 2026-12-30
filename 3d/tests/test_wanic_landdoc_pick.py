@@ -84,3 +84,28 @@ def test_code_column_keeps_the_row():
     text = "\n".join(f"{e:.3f},{n:.3f},{z:.3f}," + ("cl" if i in (2, 5) else "") for i, (e, z, n) in enumerate(ROWS))
     pts = P.parse_csv(text)
     assert len(pts) == len(ROWS) and pts[2][1:] == (587640.0, 1586630.0, 28.3)
+
+
+def test_order_round_the_lot(tmp_path):
+    """Owner 30 Dec «เรียงหมุดที่ติ๊กรอบแปลงอัตโนมัติ»: a table order that crosses itself is put right — by the
+    pegs' numbers (a T lot), or by the lot's shape (an L lot with no numbers); the ▲ ▼ buttons move a row."""
+    from core import wanic_parcel as P
+    from plugins.wanic_survey import SurveyPanel
+    T = [("หมุด 1", 0, 20), ("หมุด 5", 20, 20), ("หมุด 2", 10, 20), ("หมุด 8", 0, 30), ("หมุด 3", 10, 0),
+         ("หมุด 7", 30, 30), ("หมุด 4", 20, 0), ("หมุด 6", 30, 20)]
+    ring, how = P.order_ring_how(T)
+    assert how == "ตามเลขหมุด" and P.crossings([(q[1], q[2]) for q in ring]) == 0
+    assert abs(abs(P.signed_area([(q[1], q[2]) for q in ring])) - 500.0) < 1e-9
+    L = [("A", 0, 0), ("C", 40, 10), ("F", 0, 30), ("E", 10, 30), ("D", 10, 10), ("B", 40, 0)]
+    ring, how = P.order_ring_how(L)
+    assert how == "ตามรูปแปลง" and abs(abs(P.signed_area([(q[1], q[2]) for q in ring])) - 600.0) < 1e-9
+    ok = [("A", 0, 0), ("B", 40, 0), ("C", 40, 10)]
+    assert P.order_ring_how(ok) == (ok, "ตามลำดับในตาราง")
+    p = SurveyPanel(None)
+    p.ld_fill([(n, 587000.0 + e, 1586000.0 + nn, 25.0) for n, e, nn in T])
+    ring, how = p.landdoc_order()
+    pegs = p.landdoc_pegs()
+    assert how == "ตามเลขหมุด" and P.crossings([(e, n) for _m, e, n in pegs]) == 0
+    assert p.ld_tab.item(0, 3).text() == "25.000" and "ตามเลขหมุด" in p.ld_out.toPlainText()
+    p.ld_tab.setCurrentCell(0, 0)
+    assert p.landdoc_move(1) == 1 and p.landdoc_pegs()[1][0] == pegs[0][0]

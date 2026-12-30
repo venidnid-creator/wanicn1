@@ -402,6 +402,108 @@ def crossings(pts) -> int:
     return k
 
 
+def order_ring(pts) -> list:
+    """The pegs [(name, E, N, …)] in order round the parcel (owner 30 Dec «เรียงหมุดที่ติ๊กรอบแปลงอัตโนมัติ»).
+    Kept as given when they already close without crossing. Otherwise: the outer pegs (convex hull) in order, then
+    each inner peg — a re-entrant corner — put into the side where it cuts the largest notch while the ring stays
+    uncrossed (an L, U or T lot comes out as drawn on the deed). Starts at the first peg given, clockwise as a deed
+    is read. A set of points does not fix a concave lot's shape for certain: the caller shows the sketch to check."""
+    return order_ring_how(pts)[0]
+
+
+def order_ring_how(pts) -> tuple:
+    """:func:`order_ring` and how the order was found: «ตามลำดับในตาราง» (it already closes without crossing),
+    «ตามเลขหมุด» (the pegs' numbers — a deed and a survey file number the pegs round the lot), or «ตามรูปแปลง»
+    (worked from the positions: check against the deed's sketch)."""
+    import re
+    p = list(pts)
+    n = len(p)
+    xy = lambda q: (q[1], q[2])                                     # noqa: E731
+    if n < 4 or crossings([xy(q) for q in p]) == 0:
+        return p, "ตามลำดับในตาราง"                            # the user's own order, its own direction
+
+    def num(q):
+        m = re.findall(r"\d+(?:\.\d+)?", str(q[0]))
+        return float(m[-1]) if m else None
+    if all(num(q) is not None for q in p) and len({num(q) for q in p}) == n:
+        by = sorted(p, key=num)
+        if crossings([xy(q) for q in by]) == 0:
+            return _clockwise(by), "ตามเลขหมุด"
+    return _ring_from_shape(p), "ตามรูปแปลง"
+
+
+def _ring_from_shape(p) -> list:
+    xy = lambda q: (q[1], q[2])                                     # noqa: E731
+    hull_xy = _hull_xy([xy(q) for q in p])
+    ring = [next(q for q in p if xy(q) == h) for h in hull_xy]
+    rest = [q for q in p if q not in ring]
+    # the deepest corner first: the one farthest inside the hull
+    def depth(q):
+        return min(_seg_dist(xy(q), xy(ring[k]), xy(ring[(k + 1) % len(ring)])) for k in range(len(ring)))
+    for q in sorted(rest, key=depth, reverse=True):
+        best = None
+        for k in range(len(ring)):
+            a, b = ring[k], ring[(k + 1) % len(ring)]
+            cut = abs((b[1] - a[1]) * (q[2] - a[2]) - (b[2] - a[2]) * (q[1] - a[1])) / 2.0
+            trial = ring[:k + 1] + [q] + ring[k + 1:]
+            if crossings([xy(t) for t in trial]) == 0 and (best is None or cut > best[0]):
+                best = (cut, trial)
+        ring = best[1] if best else ring + [q]
+    n = len(ring)
+    for _ in range(n * n):                                   # any crossing left: swap the two sides (2-opt)
+        hit = False
+        for i in range(n - 1):
+            for j in range(i + 2, n if i else n - 1):
+                if crossings([xy(ring[i]), xy(ring[i + 1]), xy(ring[j]), xy(ring[(j + 1) % n])]) and \
+                        _cross4(xy(ring[i]), xy(ring[i + 1]), xy(ring[j]), xy(ring[(j + 1) % n])):
+                    ring[i + 1:j + 1] = ring[i + 1:j + 1][::-1]
+                    hit = True
+        if not hit:
+            break
+    k = ring.index(p[0])
+    return _clockwise(ring[k:] + ring[:k])
+
+
+def _cross4(a, b, c, d) -> bool:
+    def ccw(o, u, v):
+        return (v[1] - o[1]) * (u[0] - o[0]) - (u[1] - o[1]) * (v[0] - o[0])
+    return (ccw(a, b, c) > 0) != (ccw(a, b, d) > 0) and (ccw(c, d, a) > 0) != (ccw(c, d, b) > 0)
+
+
+def _hull_xy(pts) -> list:
+    u = sorted(set(pts))
+    if len(u) < 3:
+        return u
+
+    def cr(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, up = [], []
+    for q in u:
+        while len(lo) >= 2 and cr(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(u):
+        while len(up) >= 2 and cr(up[-2], up[-1], q) <= 0:
+            up.pop()
+        up.append(q)
+    return lo[:-1] + up[:-1]
+
+
+def _seg_dist(p, a, b) -> float:
+    import math
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 < 1e-12 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def _clockwise(p) -> list:
+    if len(p) < 3:
+        return list(p)
+    a = sum(p[i][1] * p[(i + 1) % len(p)][2] - p[(i + 1) % len(p)][1] * p[i][2] for i in range(len(p)))
+    return list(p) if a <= 0 else [p[0]] + list(p[1:])[::-1]
+
+
 def looks_topo(pts) -> dict | None:
     """A file of survey shots, not a parcel's pegs (owner 30 Dec, Csv1/CSV2/CSV3: 143–256 shots of a road with
     levels): many points with Z whose ring crosses itself. → {"n", "z", "cross"} or None."""
