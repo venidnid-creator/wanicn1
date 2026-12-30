@@ -153,6 +153,13 @@ def draw(p: QPainter, mm: float, res: dict, info: dict):
     g.text(mx0, my1 + 8.0, ("พิกัดฉาก UTM โซน " + str(info.get("zone") or 47) + f" {info.get('datum') or 'WGS 84'}"
                             if real else "พิกัดฉากท้องถิ่น (ยังไม่ผูกพิกัดจริง)") + f" · ช่วงกริด {step:,.0f} ม.",
            2.4, INK)
+    # the province's water, roads, streams, contours round the parcel (owner 30 Dec), under it
+    prov_ = info.get("province") if real else ""
+    feat = set()
+    if prov_:
+        if _water(g, m, (mx0, my0, mx1, my1), prov_, cx, cy, k):
+            feat.add("water")
+        feat |= draw_features(g, m, (mx0, my0, mx1, my1), prov_, labels=False)
     # the parcel
     poly = QPolygonF([g.at(*m(q)) for q in pts])
     p.setPen(g.pen(INK, 0.55))
@@ -236,6 +243,7 @@ def draw(p: QPainter, mm: float, res: dict, info: dict):
         draw_(y)
         g.text(cx0 + 13, y, lab, 2.6)
         y += 6.0
+    y = legend_features(g, cx0, y, feat - {"place", "roadname"})
     y += 2.0
     rows = [(nm, f"{q[0]:,.3f}", f"{q[1]:,.3f}") for nm, q in zip(names, pts)]
     y = _table(g, cx0, y, (26, 37, 41), ("หมุด", "E (ม.)", "N (ม.)"), rows, 2.4) + 4
@@ -243,6 +251,134 @@ def draw(p: QPainter, mm: float, res: dict, info: dict):
             for s in res["sides"]]
     y = _table(g, cx0, y, (12, 36, 20, 36), ("ด้าน", "จาก-ถึง", "ยาว (ม.)", "อะซิมุท"), rows, 2.3) + 4
     _title_block(g, cx0, max(y, 228.0), res, info, sc)
+
+
+ROAD, STREAM, CONTOUR, WATER = QColor("#5F6B75"), QColor("#2E8BC9"), QColor("#B0793C"), QColor(170, 210, 240)
+
+
+def draw_features(g, m, box, prov, boxes=None, labels=True):
+    """The province's roads (double line), streams (blue), contours (brown) and named places / road names in
+    the map's box (mx0, my0, mx1, my1) — clipped to it; ``boxes`` the labels already placed. Returns the kinds
+    drawn (for the legend)."""
+    from core import wanic_zoning as Z
+    if not prov:
+        return set()
+    L = Z.zone_lines(prov)
+    if not L:
+        return set()
+    mx0, my0, mx1, my1 = box
+    p = g.p
+    p.save()
+    p.setClipRect(g.r(mx0, my0, mx1 - mx0, my1 - my0))
+    seen = set()
+
+    def poly(arr):
+        q = [m((float(a), float(b))) for a, b in arr]
+        xs_, ys_ = [c[0] for c in q], [c[1] for c in q]
+        if max(xs_) < mx0 or min(xs_) > mx1 or max(ys_) < my0 or min(ys_) > my1:
+            return None
+        return QPolygonF([g.at(*c) for c in q])
+    for kind, col, w in (("contour", CONTOUR, 0.14), ("stream", STREAM, 0.35)):
+        for arr in L.get(kind) or []:
+            pl = poly(arr)
+            if pl is None:
+                continue
+            p.setPen(g.pen(col, w))
+            p.setBrush(Qt.NoBrush)
+            p.drawPolyline(pl)
+            seen.add(kind)
+    roads = [pl for pl in (poly(a) for a in L.get("road") or []) if pl is not None]
+    for col, w in ((ROAD, 0.9), (QColor("white"), 0.55)):          # the road: a casing and its white middle
+        p.setPen(g.pen(col, w))
+        p.setBrush(Qt.NoBrush)
+        for pl in roads:
+            p.drawPolyline(pl)
+    if roads:
+        seen.add("road")
+    p.restore()
+    if labels:
+        boxes = boxes if boxes is not None else []
+        for t, e, n, k in L.get("_labels") or []:
+            a = m((float(e), float(n)))
+            if not (mx0 + 4 < a[0] < mx1 - 4 and my0 + 3 < a[1] < my1 - 3):
+                continue
+            w_ = g.width(t, 2.3) + 1.2
+            bx = (a[0] - w_ / 2, a[1] - 1.8, a[0] + w_ / 2, a[1] + 1.8)
+            if _boxes_hit(bx, boxes):
+                continue
+            boxes.append(bx)
+            if k == "place":
+                p.setPen(g.pen(RED, 0.25))
+                p.setBrush(RED)
+                p.drawEllipse(g.at(a[0], a[1] + 2.6), 0.7 * g.mm, 0.7 * g.mm)
+                g.text(a[0], a[1], t, 2.3, RED, "c", True, mask=True)
+                seen.add("place")
+            else:
+                g.text(a[0], a[1], t, 2.2, ROAD, "c", False, mask=True)
+                seen.add("roadname")
+    return seen
+
+
+def legend_features(g, x, y, kinds):
+    """The legend rows of the features drawn; returns the next y."""
+    rows = [("road", "ถนน ทางหลวง ซอย"), ("stream", "คลอง ลำน้ำ ลำห้วย"), ("water", "แหล่งน้ำ อ่างเก็บน้ำ / ทะเล"),
+            ("contour", "เส้นชั้นความสูง"), ("place", "สถานที่สำคัญ (ตามรายการในผังเมืองรวม)")]
+    for k, lab in rows:
+        if k not in kinds:
+            continue
+        if k == "road":
+            g.line((x, y), (x + 9, y), ROAD, 0.9)
+            g.line((x, y), (x + 9, y), QColor("white"), 0.55)
+        elif k == "stream":
+            g.line((x, y), (x + 9, y), STREAM, 0.35)
+        elif k == "contour":
+            g.line((x, y), (x + 9, y), CONTOUR, 0.14)
+        elif k == "water":
+            g.rect(x, y - 2, 9, 4, INK, 0.15, WATER)
+        elif k == "place":
+            g.p.setPen(g.pen(RED, 0.25))
+            g.p.setBrush(RED)
+            g.p.drawEllipse(g.at(x + 4.5, y), 0.7 * g.mm, 0.7 * g.mm)
+        g.text(x + 13, y, lab, 2.5)
+        y += 5.2
+    return y
+
+
+def _water(g, m, box, prov, cx, cy, k):
+    """The sea and the reservoirs from the environmental map, light blue, under everything (a page without it)."""
+    import numpy as np
+    from PySide6.QtGui import QImage as _QI
+    from core import wanic_zoning as Z
+    maps = Z._zone_maps(prov) if prov else {}
+    if "env" not in maps:
+        return False
+    cls, meta = maps["env"]
+    mx0, my0, mx1, my1 = box
+    ox, oy = (mx0 + mx1) / 2, (my0 + my1) / 2
+    E0, E1 = cx - (ox - mx0) / k, cx + (mx1 - ox) / k
+    N0, N1 = cy - (my1 - oy) / k, cy + (oy - my0) / k
+    px = float(meta["px"])
+    c0, c1 = max(0, int((E0 - meta["e0"]) / px)), min(cls.shape[1], int((E1 - meta["e0"]) / px) + 1)
+    r0, r1 = max(0, int((meta["n0"] - N1) / px)), min(cls.shape[0], int((meta["n0"] - N0) / px) + 1)
+    if c1 <= c0 or r1 <= r0:
+        return False
+    sub = cls[r0:r1, c0:c1]
+    names = meta["classes"]
+    wet = np.isin(sub, [names.index(n) + 1 for n in ("8", "น้ำ") if n in names])
+    if not wet.any():
+        return False
+    rgb = np.zeros(sub.shape + (4,), np.uint8)
+    rgb[wet] = (WATER.red(), WATER.green(), WATER.blue(), 255)
+    img = _QI(rgb.data, rgb.shape[1], rgb.shape[0], rgb.shape[1] * 4, _QI.Format_RGBA8888).copy()
+    a, b = m((meta["e0"] + c0 * px, meta["n0"] - r0 * px)), m((meta["e0"] + c1 * px, meta["n0"] - r1 * px))
+    tw, th_ = int(abs(b[0] - a[0]) * g.mm), int(abs(b[1] - a[1]) * g.mm)
+    if tw > img.width() and th_ > 0:
+        img = img.scaled(tw, th_, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    g.p.save()
+    g.p.setClipRect(g.r(mx0, my0, mx1 - mx0, my1 - my0))
+    g.p.drawImage(g.r(a[0], a[1], b[0] - a[0], b[1] - a[1]), img)
+    g.p.restore()
+    return True
 
 
 def _peg(g, p, mm, x, y):
@@ -492,14 +628,15 @@ def draw_zone(p: QPainter, mm: float, res: dict, info: dict, key: str):
             yy, xx = np.indices(sub.shape)
             for i, nm in enumerate(names):
                 hit = sub == i + 1
-                if not hit.any() or nm in ("ขาว", "แถบสีน้ำตาลอ่อน"):
+                if not hit.any() or nm == "แถบสีน้ำตาลอ่อน":
                     continue
                 c = cols.get(nm) or [0.8, 0.8, 0.8]
                 base = np.array([int(v * 255) for v in c[:3]], np.uint8)
                 rgb[hit, :3] = base
                 rgb[hit, 3] = 255
-                if len(c) >= 6:                                    # hatched: stripes every 6 pixels
-                    st = (((xx + yy) // 3) % 2 == 0) & hit
+                if len(c) >= 6:                                    # hatched: stripes 20 m wide
+                    hp = max(1, int(round(20.0 / px)))
+                    st = (((xx + yy) // hp) % 2 == 0) & hit
                     rgb[st, :3] = np.array([int(v * 255) for v in c[3:6]], np.uint8)
                 present.append(nm)
             img = _QI(rgb.data, rgb.shape[1], rgb.shape[0], rgb.shape[1] * 4, _QI.Format_RGBA8888).copy()
@@ -508,8 +645,21 @@ def draw_zone(p: QPainter, mm: float, res: dict, info: dict, key: str):
             p.save()
             p.setClipRect(g.r(mx0, my0, mx1 - mx0, my1 - my0))
             p.setOpacity(0.85)
+            # scaled up smoothly to the page (the classes stay as they are — only the drawing's edges are soft)
+            tw, th_ = int(abs(b[0] - a[0]) * mm), int(abs(b[1] - a[1]) * mm)
+            if tw > 0 and th_ > 0 and (tw > img.width() or th_ > img.height()):
+                img = img.scaled(tw, th_, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            p.setRenderHint(QPainter.SmoothPixmapTransform, True)
             p.drawImage(g.r(a[0], a[1], b[0] - a[0], b[1] - a[1]), img)
             p.restore()
+    feat = set()
+    if key == "plan" and _water(g, m, (mx0, my0, mx1, my1), prov, cx, cy, k):
+        feat.add("water")
+    if key == "env" and any(n in present for n in ("8", "น้ำ")):
+        feat.add("water")
+    if key == "plan" and "ขาว" in present:
+        feat.add("road")
+    feat |= draw_features(g, m, (mx0, my0, mx1, my1), prov)
     # the grid ticks on the neat line
     step = _nice((E1 - E0) / 6.0)
     e = math.ceil(E0 / step) * step
@@ -561,6 +711,8 @@ def draw_zone(p: QPainter, mm: float, res: dict, info: dict, key: str):
             for t in range(3):
                 g.line((cx0 + 1 + t * 3, y + 2.0), (cx0 + 3 + t * 3, y - 2.0),
                        QColor(*[int(v * 255) for v in c[3:6]]), 0.5)
+        if nm == "ขาว":
+            continue                                               # the plan's roads: in «ถนน» below
         lab = (f"{nm} — {plan_names.get(nm, '')}" if key == "plan" else
                ("พื้นที่น้ำ/แหล่งน้ำ" if nm == "น้ำ" else f"บริเวณที่ {nm}"))
         for j, ln in enumerate(_wrap_lines(g, lab, 2.4, 92)[:2]):
@@ -568,6 +720,7 @@ def draw_zone(p: QPainter, mm: float, res: dict, info: dict, key: str):
         y += 5.2 + (3.2 if g.width(lab, 2.4) > 92 else 0)
         if y > 140:
             break
+    y = legend_features(g, cx0, y + 1.0, feat)
     # where the parcel is and what may be built there
     y = max(y + 4, 150.0)
     fz = zone_findings(prov, res, info.get("use") or "บ้านเดี่ยว") if prov else {"plan": [], "env": [], "check": []}

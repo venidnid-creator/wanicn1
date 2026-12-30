@@ -203,6 +203,25 @@ def _zone_maps(province: str):
     return {k: (z[k], meta[k]) for k in meta}
 
 
+@lru_cache(maxsize=None)
+def zone_lines(province: str) -> dict:
+    """The map's own lines (roads, streams, contours) as {kind: [N × 2 arrays of E, N]}, and the named places
+    [(text, E, N, kind)] under "_labels" — what the notices' maps show, for the parcel's maps."""
+    p = DATA / f"zoning_map_{province}.npz"
+    if not p.exists():
+        return {}
+    import numpy as np
+    z = np.load(p, allow_pickle=False)
+    meta = json.loads(str(z["meta"]))
+    out = {"_labels": []}
+    for key, m in meta.items():
+        for kind in m.get("lines") or []:
+            xy, idx = z[f"{key}_{kind}_xy"], z[f"{key}_{kind}_idx"]
+            out.setdefault(kind, []).extend(xy[idx[i]:idx[i + 1]] for i in range(len(idx) - 1))
+        out["_labels"] += [tuple(x) for x in m.get("labels") or []]
+    return out
+
+
 def _pick(cls, meta, e, n, r=3, skip=()):
     """The class of the map at (E, N): the most pixels in a (2r+1)² window (labels, roads and the stripes' gaps
     are not a class), with its share; None off the map."""
@@ -253,7 +272,7 @@ def locate(province: str, e, n) -> dict:
         return out
     if "plan" in maps:
         cls, meta = maps["plan"]
-        hit = _pick(cls, meta, e, n, skip=("แถบสีน้ำตาลอ่อน",))
+        hit = _pick(cls, meta, e, n, skip=("แถบสีน้ำตาลอ่อน", "ขาว"))
         if hit is None:
             out["notes"].append(f"ตำแหน่งนี้อยู่นอก{meta['title']} — ดูสีที่ดินจาก LandsMaps ชั้น «ผังเมือง»")
         elif hit[0]:
