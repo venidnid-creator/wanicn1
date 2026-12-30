@@ -658,8 +658,8 @@ def _map_columns(labels) -> dict:
     col["mat_amt"] = first(lambda s: "วัสดุ" in s and ("จำนวนเงิน" in s or "เป็นเงิน" in s) and "แรง" not in s)
     col["lab_unit"] = first(lambda s: "แรง" in s and "ต่อหน่วย" in s and "วัสดุ" not in s)
     col["lab_amt"] = first(lambda s: "แรง" in s and ("จำนวนเงิน" in s or "เป็นเงิน" in s) and "วัสดุ" not in s)
-    col["total"] = first(lambda s: "ราคากลาง" not in s and (s.startswith("รวม") or "ค่าวัสดุและแรงงาน" in s
-                         or "ค่างานต้นทุน" in s)
+    col["total"] = first(lambda s: "ราคากลาง" not in s and "ต่อหน่วย" not in s     # «ค่างานต้นทุนต่อหน่วย» is a price
+                         and (s.startswith("รวม") or "ค่าวัสดุและแรงงาน" in s or "ค่างานต้นทุน" in s)
                          or (s.startswith(("ราคาทุน", "ค่างานทุน")) and "ต่อหน่วย" not in s))
     # «ราคากลาง ต่อหน่วย» next to «รวม ราคากลาง»: the money is the รวม one
     col["mid"] = first(lambda s: "ราคากลาง" in s and s.startswith("รวม")) if any(
@@ -707,6 +707,8 @@ def parse_rows(rows) -> list:
             continue                                   # header repeated on a new page
         if TOTAL_RE.match(name.strip()) and not CODE_RE.match(name):
             continue                                   # subtotal lines would count twice
+        if re.match(r"^\s*ช่องที่\s*\d", name) or re.fullmatch(r"\s*\(?\d+\)?\s*", name):
+            continue                                   # «ช่องที่ 1 | ช่องที่ 2 …» column numbers repeated on every page
         g = lambda k: num(_cell(row, col[k])) or 0.0   # noqa: E731
         qty, mu, ma, lu, la = g("qty"), g("mat_unit"), g("mat_amt"), g("lab_unit"), g("lab_amt")
         if not ma and mu and qty:
@@ -718,6 +720,8 @@ def parse_rows(rows) -> list:
             cost = g("mid")
         if not qty and not cost and text(_cell(row, col["unit"])) and any(
                 num(c) for k, c in enumerate(row) if k not in (col["name"], col["no"], col.get("unit"))):
+            if items and items[-1].header:             # its heading may be left with nothing (drop_empty_heads)
+                items[-1].emptied = True
             continue                                   # a priced line with no quantity (« - »): not in this job
         if cost and not qty and not text(_cell(row, col["unit"])) and not split_code(name)[0] \
                 and not ("ค่าใช้จ่ายพิเศษ" in name or "ครุภัณฑ์" in name):
@@ -810,7 +814,12 @@ def drop_empty_heads(items) -> list:
             while j < len(out) and out[j].header and out[j].level > it.level:
                 j += 1
             nxt = out[j] if j < len(out) else None
-            if (nxt is None or (nxt.header and nxt.level <= it.level)) and j == i + 1:
+            # only a heading whose lines were all left out (no quantity) — a bill without codes has every heading
+            # at one level, and «งานหินเรียง…» followed by «งานดินขุด» is a parent, not an empty group
+            if (nxt is None or (nxt.header and nxt.level <= it.level)) and j == i + 1 and getattr(it, "emptied", False):
+                parent = next((h for h in reversed(out[:i]) if h.header and h.level < it.level), None)
+                if parent is not None:               # the parent goes too if this was all it held
+                    parent.emptied = True
                 del out[i]
                 changed = True
                 break
@@ -1010,6 +1019,11 @@ def read_bill(path) -> Project:
         p.work_type = kind
     p.work_type_found = bool(kind)
     p.south = is_south_bill(all_rows)                # ทุกประเภทงาน: ราคากลางบวกเพิ่มร้อยละ 5
+    if p.work_type in ROAD_TYPES and any(it.no for it in p.items if it.header):
+        # งานทาง/ชลประทาน: one run of numbers over headings and lines alike (1 หัวข้อ, 2 หัวข้อ, 3 รายการ …) —
+        # ว651 numbers only the lines, 1, 2, 3 …
+        for k, it in enumerate([it for it in p.items if not it.header], 1):
+            it.no = str(k)
     # ราคากลาง: each line's ค่างานต้นทุน × its own Factor F, rounded the way the bill's ราคากลาง column is
     p.rounding = guess_rounding(p.items)
     if p.factor:
@@ -1315,8 +1329,13 @@ ROAD_PHASES = (
     # prime/tack coat goes on the finished base: «ไพรม์โค้ต (พื้นทางหินคลุก)» is not base course
     ("r_prime", "งานไพรม์โค้ตและแทคโค้ต", (0.60, 0.85), ("ไพรม์", "แทค", "prime", "tack")),
     # geotextile lies under the gabions and rock: with the earthwork
-    ("r_geo", "แผ่นใยสังเคราะห์ (รองใต้กล่องลวดตาข่าย/หิน)", (0.05, 0.40),
+    # เขื่อนป้องกันตลิ่ง/กัดเซาะ: ขุด → ใยสังเคราะห์ + หินทิ้งรองฐาน → กล่องลวดตาข่ายทีละชั้น → ถมหลังกล่อง → พื้นทับหลัง
+    ("r_geo", "แผ่นใยสังเคราะห์ (รองใต้กล่องลวดตาข่าย/หิน)", (0.05, 0.30),
      ("ใยสังเคราะห์", "geotextile", "geo-textile")),
+    ("r_bed", "หินทิ้ง/วัสดุรองฐาน", (0.08, 0.35), ("รองฐาน", "หินทิ้งรอง", "bedding")),
+    ("r_gabion", "งานกล่องลวดตาข่าย (Gabion/Mattress)", (0.20, 0.65), ("gabion", "mattress", "กล่องลวด")),
+    ("r_backfill", "งานถมหลังกล่อง/หลังกำแพง", (0.50, 0.78), ("ถมข้างหลัง", "ถมหลัง", "backfill")),
+    ("r_masonry", "งานหินก่อและฐานรับ (บนแนวกล่อง)", (0.45, 0.80), ("หินก่อ", "masonry")),
     # kerbs are cast on the base, before the asphalt («คันหิน … สำหรับถนนลาดยาง»)
     ("r_kerb", "งานคันหิน", (0.45, 0.75), ("คันหิน", "kerb", "curb")),
     ("r_prep", "งานเตรียมการ", (0.0, 0.08),
@@ -1332,7 +1351,7 @@ ROAD_PHASES = (
      ("รอยต่อ", "expansion", "ราวสะพาน", "ราวกันตก", "approach", "เชิงลาด", "ท่อระบายน้ำสำเร็จ", "สะพาน")),
     ("r_earth", "งานดินและคันทาง", (0.05, 0.40),
      ("ตัดคันทาง", "ตัดดิน", "ขุดดิน", "ขุดลอก", "ถมคันทาง", "คันทาง", "วัสดุคัดเลือก", "หินผุ", "ดินถม", "ถมดิน",
-      "บดอัด", "excavation", "embankment", "earthwork", "งานดิน")),
+      "บดอัด", "excavation", "embankment", "earthwork", "งานดิน", "ตักดิน", "ดินขุด")),
     ("r_drain", "งานระบายน้ำ ท่อ และดาดคอนกรีต", (0.15, 0.60),
      ("ท่อเหลี่ยม", "ท่อลอด", "ท่อ", "คูระบาย", "รางระบาย", "รางวี", "บ่อพัก", "ระบายน้ำ", "ดาด", "หินเรียง",
       "หินทิ้ง", "ฝาย", "ประตูระบายน้ำ", "อาคารบังคับน้ำ", "culvert", "drain")),

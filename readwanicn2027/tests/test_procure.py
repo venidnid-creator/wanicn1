@@ -722,3 +722,22 @@ def test_concrete_road_joints_are_steel_by_the_metre():
     assert round(w.steel_t, 4) == round((120 + 1120) * P.kg_per_unit(e) / 1000 + 500 * P.kg_per_unit(t) / 1000, 4)
     c.kg_per_unit = 2.0
     assert P.kg_per_unit(c) == 2.0
+
+
+def test_irrigation_summary_cost_per_unit_is_not_the_cost():
+    """แบบสรุปราคากลางงานก่อสร้างชลประทาน: «ค่างานต้นทุนต่อหน่วย (บาท)» ก่อน «ค่างานต้นทุน (บาท)» และ «ราคากลางต่อหน่วย» ก่อน
+    «ราคากลาง» — the money columns are the second of each pair (เดิมอ่านได้ 19,777.70 แทน 3,589,737.58); the repeated
+    «ช่องที่ 1 | ช่องที่ 2 …» row is not a line; one run of numbers over headings and lines → lines 1, 2, 3 …"""
+    rows = [["", "แบบสรุปราคากลางงานก่อสร้างชลประทาน"],
+            ["", "ช่องที่ 1", "ช่องที่ 2", "ช่องที่ 3", "ช่องที่ 4", "ช่องที่ 5", "ช่องที่ 6", "ค่า", "ช่องที่ 7"],
+            ["", "ลำดับ", "รายการ", "ปริมาณ", "หน่วย", "ค่างานต้นทุน", "ค่างานต้นทุน", "Factor F", "ราคากลาง", "", "หมายเหตุ"],
+            ["", "ที่", "", "", "", "ต่อหน่วย (บาท)", "(บาท)", "", "ราคากลางต่อหน่วย", "ราคากลาง", ""],
+            ["", 1, "งานดินขุด"],
+            ["", 2, "งานดินขุดด้วยเครื่องจักร", 1365, "ลบ.ม.", 35.63, 48634.95, 1.3562, 48.32, 65958.71],
+            ["", 3, "งาน GABION"],
+            ["", 4, "กล่องลวด PVC Gabion Box 2 x 1 x 1 ม.", 700, "ลบ.ม.", 1853.17, 1297219.0, 1.3562, 2513.26, 1759288.4],
+            ["", "ช่องที่ 1", "ช่องที่ 2", "ช่องที่ 3"]]
+    items = P.parse_rows(rows)
+    leaves = [it for it in items if not it.header]
+    assert [it.cost for it in leaves] == [48634.95, 1297219.0] and [it.mid for it in leaves] == [65958.71, 1759288.4]
+    assert not any("ช่องที่" in it.name for it in items)
