@@ -5316,7 +5316,8 @@ class DomeDialog(QDialog):
             if key == "runoff":                         # owner 29 Dec: «0.00 ม.» read as filled in — say it is not
                 w.setSpecialValueText("— ยังไม่ได้กรอก (ต้องกรอก) —")
                 w.setToolTip("ระยะว่างรอบเส้นสนามถึงเสา/ขอบพื้น ตามกติกาหรือที่ผู้ออกแบบกำหนด — โปรแกรมไม่ใส่ค่าให้เอง "
-                             "(ดูกติกาของกีฬานั้นหรือมาตรฐานสนามที่ใช้)")
+                             "(ดูกติกาของกีฬานั้นหรือมาตรฐานสนามที่ใช้) · ฟุตบอล: FIFA Stadium Guidelines — สนามใหญ่ "
+                             "5 ม. หลังเส้นประตู 4 ม. ข้างเส้นข้าง สนามเล็ก 4/3 ม. ต่ำสุด 2 ม. (เจ้าของโปรแกรมแนะนำ 5 ม.)")
             w.valueChanged.connect(lambda _v: self._later())
             self.sp[key] = w
             f.addRow(th, w)

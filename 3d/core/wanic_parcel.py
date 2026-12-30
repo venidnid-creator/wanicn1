@@ -31,6 +31,16 @@ ORDERS = {
     "ชั้นที่ 3 ประเภท 2": (12.0, 5_000),
 }
 DEFAULT_ORDER = "ชั้นที่ 3 ประเภท 2"
+# where the criteria come from (owner 30 Dec «เทียบกับแหล่งหลักเกณฑ์ ที่มาด้วย»)
+SOURCE_ORDERS = ("Federal Geodetic Control Committee (FGCC), Standards and Specifications for Geodetic Control "
+                 "Networks, 1984 — หมวดงานวงรอบ (Traverse): ความคลาดเคลื่อนเชิงมุม c√N และความคลาดเคลื่อนตำแหน่ง "
+                 "(อัตราส่วน) ของงานชั้นที่ 1, 2 (ประเภท 1–2) และ 3 (ประเภท 1–2)")
+SOURCE_DOL = "ระเบียบกรมที่ดินว่าด้วยการรังวัดสอบเขต แบ่งแยก และรวมโฉนดที่ดิน พ.ศ. ๒๕๖๖ ตารางท้ายระเบียบ"
+
+
+def main_class(order: str | None) -> str | None:
+    """«ชั้นที่ 2 ประเภท 2» → «ชั้นที่ 2» (owner 30 Dec: «หมายถึงเกณฑ์งาน ชั้น 1 ชั้น 2 หรือ ชั้น 3»)."""
+    return order.split(" ประเภท")[0] if order else None
 DIRECTIONS = ("เหนือ", "ตะวันออกเฉียงเหนือ", "ตะวันออก", "ตะวันออกเฉียงใต้", "ใต้", "ตะวันตกเฉียงใต้", "ตะวันตก",
               "ตะวันตกเฉียงเหนือ")
 
@@ -347,7 +357,10 @@ def lines(res: dict) -> list:
     for g_ in res.get("grades") or []:
         o.append(f"  {g_['order']}: c = {g_['c']:g}″ → ยอมให้ {g_['allow']:.1f}″ ({'ผ่าน' if g_['ok_angle'] else 'ไม่ผ่าน'}) · "
                  f"≥ 1:{g_['ratio_min']:,} ({'ผ่าน' if g_['ok_ratio'] else 'ไม่ผ่าน'})")
-    o.append(f"สรุป: อยู่ในเกณฑ์งาน{res['achieved']}" if res.get("achieved") else "สรุป: ไม่ถึงเกณฑ์งานชั้นใด — ตรวจ/รังวัดใหม่")
+    a_ = res.get("achieved")
+    o.append(f"สรุป: อยู่ในเกณฑ์งาน{main_class(a_)}" + (f" ({a_.split(' ', 2)[-1]})" if a_ and "ประเภท" in a_ else "")
+             if a_ else "สรุป: ไม่ถึงเกณฑ์งานชั้นใด — ตรวจ/รังวัดใหม่")
+    o.append(f"ที่มาของเกณฑ์: {SOURCE_ORDERS}")
     if res.get("area_allow") is not None:
         o.append(f"เนื้อที่ยอมให้คลาดเคลื่อน ±{res['area_allow']:,.2f} ตร.ม. (ระเบียบกรมที่ดิน 2566)")
     if res.get("deed_m2"):

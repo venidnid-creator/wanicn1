@@ -154,7 +154,8 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
     ratio_s = "∞" if c_["ratio"] == float("inf") else f"1:{c_['ratio']:,.0f}"
     ach = res.get("achieved")
     r.box(15, y, 180, 13, LP.NAVY if ach else LP.RED)
-    r.text(19, y + 1.5, 172, 10, (f"สรุป: งานวงรอบนี้อยู่ในเกณฑ์งาน{ach}" if ach else
+    sub_ = f" ({ach.split(' ', 2)[-1]})" if ach and "ประเภท" in ach else ""
+    r.text(19, y + 1.5, 172, 10, (f"สรุป: งานวงรอบนี้อยู่ในเกณฑ์งาน{P.main_class(ach)}{sub_}" if ach else
                                   "สรุป: ไม่ถึงเกณฑ์งานชั้นใด — ตรวจหมุด/รังวัดใหม่") +
            f"  (คลาดเคลื่อนเชิงมุม {res['angle_mis_sec']:+.1f}″ · อัตราส่วน {ratio_s})", 3.8, LP.WHITE, bold=True)
     y += 19
@@ -172,12 +173,16 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
         y += r.text(15, y, 180, 30, ln, 3.1, LP.INK, top, wrap=True) + 1.8
     y += 2
     r.head(15, y, "เทียบเกณฑ์ทุกชั้นงาน (FGCC 1984 งานวงรอบ)")
-    rows = [(g["order"], f"{g['c']:g}″√n", f"{g['allow']:.1f}″", f"{abs(res['angle_mis_sec']):.1f}″",
+    rows = [(("" if i and P.main_class(g["order"]) == P.main_class(res["grades"][i - 1]["order"]) else
+              P.main_class(g["order"])) + (" " + g["order"].split(" ", 2)[-1] if "ประเภท" in g["order"] else ""),
+             f"{g['c']:g}″√n", f"{g['allow']:.1f}″", f"{abs(res['angle_mis_sec']):.1f}″",
              "ผ่าน" if g["ok_angle"] else "ไม่ผ่าน", f"1:{g['ratio_min']:,}", ratio_s,
-             "ผ่าน" if g["ok_ratio"] else "ไม่ผ่าน", "✔ ผ่าน" if g["ok"] else "—") for g in res.get("grades") or []]
+             "ผ่าน" if g["ok_ratio"] else "ไม่ผ่าน", "✔ ผ่าน" if g["ok"] else "—")
+            for i, g in enumerate(res.get("grades") or [])]
     y = _rows(r, 15, y + 9, (34, 17, 17, 17, 15, 21, 21, 15, 23),
               ("ชั้นงาน", "เกณฑ์มุม", "ยอมให้", "ที่ได้", "มุม", "อัตราส่วน", "ที่ได้", "อัตราส่วน", "ผล"), rows,
-              title, "เกณฑ์ชั้นงาน", 2.8) + 6
+              title, "เกณฑ์ชั้นงาน", 2.8) + 3
+    y += r.text(15, y, 180, 30, "ที่มาของเกณฑ์ชั้นงาน: " + P.SOURCE_ORDERS, 2.8, LP.GREY, top, wrap=True) + 5
     r.head(15, y, "ค่ายอมให้ของระยะด้านและเนื้อที่ (ระเบียบกรมที่ดิน 2566 ตารางท้ายระเบียบ)")
     y += 9
     for ln in ("6) ระยะด้านยอมให้ (คอลัมน์ «ยอมให้» ในตารางด้าน): ε = 40 × (0.00095 √(D/40) + 0.00035 (D/40) + 0.0005) ม. "
@@ -189,6 +194,8 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
                 if res.get("area_allow") is not None else "")):
         if ln:
             y += r.text(15, y, 180, 30, ln, 3.1, LP.INK, top, wrap=True) + 1.8
+    y += 2
+    y += r.text(15, y, 180, 30, "ที่มาของค่ายอมให้: " + P.SOURCE_DOL, 2.8, LP.GREY, top, wrap=True) + 3
 
     r.page(title, f"การปิดวงรอบและการปรับแก้ด้วย{res['method_th']}")
     y = 28

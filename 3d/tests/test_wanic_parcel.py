@@ -148,3 +148,11 @@ def test_order_achieved():
     g = {x["order"]: x for x in r["grades"]}
     assert not g["ชั้นที่ 2 ประเภท 1"]["ok_ratio"] and g["ชั้นที่ 2 ประเภท 2"]["ok"]
     assert any("สรุป: อยู่ในเกณฑ์งาน" in t for t in P.lines(r))
+
+
+def test_main_class_and_sources():
+    r = P.analyse(PEGS)
+    assert P.main_class(r["achieved"]) == "ชั้นที่ 2"
+    t = P.lines(r)
+    assert any(x.startswith("สรุป: อยู่ในเกณฑ์งานชั้นที่ 2 (ประเภท 2)") for x in t)
+    assert any("FGCC" in x and "1984" in x for x in t)
