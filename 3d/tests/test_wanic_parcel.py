@@ -127,3 +127,16 @@ def test_landdoc_tab_google_buttons(tmp_path):
     k = (tmp_path / "e.kml").read_text(encoding="utf-8")
     assert "<Polygon>" in k and "clampToGround" in k and k.count("<Point>") == 11
     assert p.landdoc_maps(open_=False).startswith("https://www.google.com/maps")
+
+
+def test_utm_steps_match_the_conversion():
+    from core import wanic_survey as S
+    st = P.utm_steps(432538.0, 871667.0, 47, "WGS84")
+    lat, lon = S.from_utm(432538.0, 871667.0, 47, "WGS84")[:2]
+    res = [c for a, b, c in st if a == "ผล (WGS 84)"][0]
+    assert res == f"{lat:.7f}, {lon:.7f}"
+    assert any("Google Earth" == a for a, _b, _c in st) and any("Google Maps" == a for a, _b, _c in st)
+    assert any(a.startswith("9.") for a, _b, _c in P.utm_steps(432538.0, 871667.0, 47, "Indian 1975"))
+    rows = P.geo(P.analyse(PEGS, known={"หมุด 1": (432538.0, 871667.0)}))
+    t = P.utm_steps_text(rows)
+    assert "ตรวจกลับ" in t[-2] and "+0.0000" in t[-2]

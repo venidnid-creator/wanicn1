@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPolygonF
 
 from core import wanic_land_report_pdf as LP
@@ -196,6 +196,26 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
                    f"Google Maps: {P.maps_url(geo)}", f"Google Earth: {P.earth_url(geo)}",
                    "ไฟล์ KML ของหมุดทุกหมุดและแนวเขต: ปุ่ม «Google Earth» ในแท็บ «ทิศ มุม ปรับแก้ รายงาน»"):
             y += r.text(15, y, 180, 12, ln, 3.1, wrap=True) + 1.6
+        # the method, worked for the first peg (owner 30 Dec «ให้แสดงค่า วิธีการคำนวณ utm ไป google ทั้ง 2»)
+        nm0, e0, n0, _la, _lo = geo[0]
+        r.page(title, f"วิธีคำนวณแปลง UTM → ละติจูด/ลองจิจูด สำหรับ Google Earth และ Google Maps (ตัวอย่าง {nm0})")
+        y = 28
+        r.head(15, y, f"ตัวอย่างการคำนวณ: {nm0} (E {e0:,.3f} · N {n0:,.3f})")
+        y += 9
+        y += r.text(15, y, 180, 14, "สูตร Transverse Mercator ผกผันแบบอนุกรมครูเกอร์ (Karney 2011) ความแม่นระดับมิลลิเมตร "
+                    "— ขั้นตอนเดียวกันใช้กับทุกหมุดในตารางหน้าก่อน", 3.0, wrap=True) + 3
+        rows_ = [(a, b, c) for a, b, c in P.utm_steps(e0, n0, info.get("zone") or 47, info.get("datum") or "WGS84")]
+        for a, b, c in rows_:
+            if y > 262:
+                r.page(title, "วิธีคำนวณแปลงพิกัด (ต่อ)")
+                y = 30
+            top = Qt.AlignLeft | Qt.AlignTop                     # set from the top of its box, line under line
+            if a:
+                y += r.text(15, y, 180, 30, a, 3.3, LP.NAVY, top, bold=True, wrap=True) + 0.8
+            y += r.text(19, y, 176, 30, b, 3.0, LP.INK, top, wrap=True) + 0.6
+            if c:
+                y += r.text(19, y, 176, 30, "→ " + c, 3.0, LP.TEAL, top, wrap=True) + 0.6
+            y += 1.6
     if zoning:
         r.page(title, "ข้อมูลผังเมืองและเขตคุ้มครองสิ่งแวดล้อม (เบื้องต้น)")
         y = 30

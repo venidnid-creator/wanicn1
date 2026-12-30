@@ -2946,7 +2946,8 @@ class SurveyPanel(QWidget):
         url = PA.maps_url(rows)
         if open_:
             QDesktopServices.openUrl(QUrl(url))
-        self.pa_out.append(f"\nGoogle Maps: {url}")
+        self.pa_out.append(f"\nGoogle Maps: {url}\n" + "\n".join(
+            PA.utm_steps_text(rows, self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84")))
         return url
 
     def parcel_earth(self, path=None, open_=True):
@@ -2963,7 +2964,8 @@ class SurveyPanel(QWidget):
         if open_:
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))     # Google Earth Pro, when it is installed
             QDesktopServices.openUrl(QUrl(url))                    # and Google Earth on the web, at the parcel
-        self.pa_out.append(f"\nGoogle Earth: {url}\nไฟล์ KML ({len(rows)} หมุด): {path}")
+        self.pa_out.append(f"\nGoogle Earth: {url}\nไฟล์ KML ({len(rows)} หมุด): {path}\n" + "\n".join(
+            PA.utm_steps_text(rows, self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84")))
         return path, url
 
     def parcel_apply(self):
@@ -3028,6 +3030,7 @@ class SurveyPanel(QWidget):
         out = self.parcel_earth(path, open_)
         self.ld_out.appendPlainText("Google Earth: เปิดไฟล์ KML ที่แปลง (หมุด + ผิวที่ดิน) และ Google Earth บนเว็บที่ตำแหน่งแปลง\n"
                                     f"{out[1]}\nไฟล์ KML: {out[0]}")
+        self._ld_steps()
         return out
 
     def landdoc_maps(self, open_=True):
@@ -3044,7 +3047,18 @@ class SurveyPanel(QWidget):
             f.write(PA.kml(rows, "แปลงที่ดิน"))
         self.ld_out.appendPlainText(f"Google Maps: {url}\nผิวแปลงบน Google Maps: เปิด mymaps.google.com → สร้างแผนที่ใหม่ → "
                                     f"นำเข้า → เลือกไฟล์ {kml}")
+        self._ld_steps()
         return url
+
+    def _ld_steps(self):
+        """How the UTM became the latitude/longitude Google reads (owner 30 Dec): the first peg worked, a table of all."""
+        from core import wanic_parcel as PA
+        z_, d_ = self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84"
+        _res, rows = self._pa_geo()
+        lines = [""] + PA.utm_steps_text(rows, z_, d_) + ["", "ตารางแปลงค่าพิกัดทุกหมุด (UTM → WGS 84):"]
+        lines += [f"  {nm}: E {e:,.3f} N {n:,.3f} → {PA.latlon_dms(lat, 'N', 'S')} {PA.latlon_dms(lon, 'E', 'W')} "
+                  f"({lat:.7f}, {lon:.7f})" for nm, e, n, lat, lon in rows]
+        self.ld_out.appendPlainText("\n".join(lines))
 
     def landdoc_csv(self, path=None, map_to=None):
         """Pegs from a CSV into the table, the area, then the parcel's map (owner 30 Dec)."""

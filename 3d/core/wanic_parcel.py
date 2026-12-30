@@ -419,3 +419,79 @@ def parse_csv(text: str) -> list:
             z = v[cols["z"]]
         out.append((nm, e, n, z))
     return out
+
+
+def utm_steps(E: float, N: float, zone: int = 47, datum: str = "WGS84") -> list:
+    """The UTM → latitude/longitude conversion step by step for one point, as the program computes it (owner
+    30 Dec: «ให้แสดงค่า วิธีการคำนวณ utm ไป google ทั้ง 2»): Transverse Mercator inverse by Krüger's series
+    (Karney 2011), then — for Indian 1975 — the datum shift to WGS 84. [(step, formula, value)]."""
+    from core import wanic_survey as S
+    ell = S.DATUMS[datum][0]
+    n, A, _alpha, beta = S._tm_coeffs(ell)
+    k0, fe, fn = S.K0_UTM, S.FE_UTM, 0.0
+    lon0 = S.central_meridian(int(zone))
+    e = math.sqrt(ell.e2)
+    out = [("1. ทรงรี (ellipsoid)", f"{ell.name}: a = {ell.a:,.3f} ม., 1/f = {1 / ell.f:.9f}",
+            f"n = f/(2 − f) = {n:.12f}"),
+           ("2. รัศมีเมริเดียนเฉลี่ย", "A = a/(1+n) · (1 + n²/4 + n⁴/64 + n⁶/256)", f"A = {A:,.4f} ม."),
+           ("3. ค่าคงที่ UTM", f"k₀ = {k0}, FE = {fe:,.0f} ม., FN = 0 (ซีกโลกเหนือ), "
+                               f"λ₀ = {lon0:.0f}° (เมริเดียนกลางโซน {zone})", "")]
+    xi = (N - fn) / (k0 * A)
+    eta = (E - fe) / (k0 * A)
+    out.append(("4. พิกัดฉากเป็นมุม", f"ξ = (N − FN)/(k₀·A) = ({N:,.3f} − 0)/({k0}×{A:,.4f})", f"ξ = {xi:.12f}"))
+    out.append(("", f"η = (E − FE)/(k₀·A) = ({E:,.3f} − {fe:,.0f})/({k0}×{A:,.4f})", f"η = {eta:.12f}"))
+    xi_, eta_ = xi, eta
+    for j, b_ in enumerate(beta, 1):
+        xi_ -= b_ * math.sin(2 * j * xi) * math.cosh(2 * j * eta)
+        eta_ -= b_ * math.cos(2 * j * xi) * math.sinh(2 * j * eta)
+    out.append(("5. อนุกรมครูเกอร์ (β₁…β₆)", "ξ′ = ξ − Σ βⱼ sin(2jξ) cosh(2jη) · η′ = η − Σ βⱼ cos(2jξ) sinh(2jη)",
+                f"β₁ = {beta[0]:.12e} · ξ′ = {xi_:.12f} · η′ = {eta_:.12f}"))
+    tp = math.sin(xi_) / math.hypot(math.sinh(eta_), math.cos(xi_))
+    lam = math.atan2(math.sinh(eta_), math.cos(xi_))
+    out.append(("6. ละติจูดคอนฟอร์มัล", "τ′ = sin ξ′ / √(sinh²η′ + cos²ξ′)", f"τ′ = {tp:.12f}"))
+    t = tp
+    it = 0
+    for it in range(1, 16):
+        sig = math.sinh(e * math.atanh(e * t / math.sqrt(1 + t * t)))
+        tq = t * math.sqrt(1 + sig * sig) - sig * math.sqrt(1 + t * t)
+        dt = (tp - tq) / math.sqrt(1 + tq * tq) * (1 + (1 - ell.e2) * t * t) / ((1 - ell.e2) * math.sqrt(1 + t * t))
+        t += dt
+        if abs(dt) < 1e-14:
+            break
+    lat = math.degrees(math.atan(t))
+    lon = lon0 + math.degrees(lam)
+    out.append(("7. ละติจูด (นิวตัน–ราฟสัน)", "τ = tan φ จาก τ′ = τ√(1+σ²) − σ√(1+τ²), σ = sinh(e·atanh(e·τ/√(1+τ²)))",
+                f"ลู่เข้าใน {it} รอบ · φ = atan τ = {lat:.9f}°"))
+    out.append(("8. ลองจิจูด", f"λ = λ₀ + atan2(sinh η′, cos ξ′) = {lon0:.0f}° + {math.degrees(lam):.9f}°",
+                f"λ = {lon:.9f}°"))
+    if datum != "WGS84":
+        lat2, lon2 = S.shift(lat, lon, 0.0, datum, "WGS84")[:2]
+        out.append((f"9. ย้ายพื้นหลักฐาน {datum} → WGS 84", "แปลงเป็นพิกัดฉาก 3 มิติ (X Y Z) → เลื่อน/หมุนตามค่าประกาศ "
+                    "(Helmert) → กลับเป็นละติจูด/ลองจิจูดบนทรงรี WGS 84",
+                    f"φ = {lat2:.9f}° · λ = {lon2:.9f}° (ต่าง {(lat2 - lat) * 111320:+.1f} ม. เหนือ, "
+                    f"{(lon2 - lon) * 111320 * math.cos(math.radians(lat)):+.1f} ม. ตะวันออก)"))
+        lat, lon = lat2, lon2
+    out.append(("ผล (WGS 84)", f"ละติจูด {latlon_dms(lat, 'N', 'S')} · ลองจิจูด {latlon_dms(lon, 'E', 'W')}",
+                f"{lat:.7f}, {lon:.7f}"))
+    out.append(("Google Earth", "earth.google.com/web/@ละติจูด,ลองจิจูด,ความสูง a,ระยะมอง d,มุมกล้อง y,…",
+                f"https://earth.google.com/web/@{lat:.6f},{lon:.6f},30a,500d,35y,0h,0t,0r"))
+    out.append(("Google Maps", "google.com/maps/search/?api=1&query=ละติจูด,ลองจิจูด",
+                f"https://www.google.com/maps/search/?api=1&query={lat:.6f},{lon:.6f}"))
+    return out
+
+
+def utm_steps_text(rows, zone: int = 47, datum: str = "WGS84") -> list:
+    """The worked conversion of the first peg, then the check back (lat/lon → UTM) — lines for the output box."""
+    from core import wanic_survey as S
+    if not rows:
+        return []
+    nm, e, n, lat, lon = rows[0]
+    out = [f"วิธีแปลง UTM → ละติจูด/ลองจิจูด (สำหรับ Google Earth และ Google Maps) — ตัวอย่างหมุด {nm}:"]
+    for a, b, c in utm_steps(e, n, zone, datum):
+        out.append(f"  {a}: {b}" + (f" → {c}" if c else ""))
+    back = S.to_utm(lat, lon, "WGS84", int(zone)) if datum == "WGS84" else None
+    if back:
+        out.append(f"  ตรวจกลับ (ละติจูด/ลองจิจูด → UTM): E {back['E']:,.4f} N {back['N']:,.4f} "
+                   f"(ต่าง {back['E'] - e:+.4f}, {back['N'] - n:+.4f} ม.)")
+    out.append(f"  หมุดอื่นอีก {len(rows) - 1} หมุดคำนวณด้วยขั้นตอนเดียวกัน — ดูตารางในรายงาน")
+    return out
