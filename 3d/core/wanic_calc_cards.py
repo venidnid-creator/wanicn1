@@ -90,7 +90,9 @@ def footing_rows(res_all, data, critical=False) -> list:
         depth = float(sp.get("depth") or 1.5)
         self_w = w * l * t * b_["concrete"]
         A = w * l
-        st = lib.get(stumps.get(k), {}) if stumps.get(k) else {}
+        # a combined footing's centre has no stump: PC1's width, as wanic_calc.analyse takes it (owner 30 Dec: the
+        # book's CF3 read 10.04 t/m² against the calculation's 9.95 — 0.20 here, 0.35 there)
+        st = lib.get(stumps.get(k), {}) if stumps.get(k) else (lib.get("PC1") or {})
         c = float(st.get("b", 0.2))
         # q = (P + the footing + the backfill over it, 1.8 t/m³) / A ≤ qa (gross, owner 15 Dec «ทำ») — the
         # same formula as the calculation (wanic_calc.analyse) so the model and the book never differ

@@ -206,6 +206,10 @@ def save_xlsx(result, path, info: dict) -> None:
     s1.add(["", f"({baht_text(result['total'])})"], style=1)
     s1.add([])
     s1.add(["", "เผื่อเสีย: " + " · ".join(f"{WASTE_TH[k]} {v:g}%" for k, v in st["waste"].items())], style=0)
+    # owner 30 Dec: the private sheet's direct cost and the ปร.4's differed by some 13,600 บาท — said why
+    s1.add(["", "หมายเหตุ: ค่าก่อสร้าง (ค่างานต้นทุน) ต่างจากแบบ ปร.1/ปร.4 ได้ เพราะใบนี้ใช้อัตราเผื่อเสียของผู้รับเหมาข้างต้น "
+                "(แบบ ปร. ใช้หลักเกณฑ์ราคากลาง 2569) รวมเหล็กรูปพรรณที่ออกแบบไว้ และคิดค่าดำเนินการ + กำไร แทน Factor F"],
+           style=0)
     s1.add([])
     s1.add(["", "", "", "ผู้ประมาณราคา", info.get("engineer", "")], style=0)
     s1.add(["", "", "", "", info.get("qualification", "")], style=0)

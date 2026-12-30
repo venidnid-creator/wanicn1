@@ -1033,13 +1033,40 @@ def masked_text(sh, p, text, h, align="center", bold=False):
     sh.text(p, text, h, align, "text", bold)
 
 
+def masked_text_v(sh, p, text, h, bold=False):
+    """masked_text turned 90° (reading upward), centred on ``p``."""
+    w = len(str(text)) * h * 0.56 + 1.2
+    sh.fill([(p[0] - h * 1.05, p[1] - w / 2), (p[0] + 0.9, p[1] - w / 2), (p[0] + 0.9, p[1] + w / 2),
+             (p[0] - h * 1.05, p[1] + w / 2)], "mask", 0.0)
+    sh.text(p, text, h, "center", "text", bold, angle=90.0)
+
+
+def _narrow_room(v, rm, name, h=2.8) -> bool:
+    """A room too narrow for its name across (a 1.20 m hall at 1:100) but long the other way: its name, area and
+    codes read along it (owner 30 Dec: «โถงทางเดิน» ran over the bedroom and the dining room beside it)."""
+    x0_, y0_ = v(rm["x"], rm["y"])
+    x1_, y1_ = v(rm["x"] + rm["w"], rm["y"] + rm["d"])
+    across, along = abs(x1_ - x0_), abs(y1_ - y0_)
+    need = len(str(name)) * h * 0.56 + 1.2
+    return need > across - 1.0 and along > across * 1.5 and along > need + 2.0
+
+
 def draw_rooms(sh, v, E, k, fcodes=None, area=True):
     boxes = stair_boxes(E, k)
     for sl in (s for s in E["slabs"] if s["floor"] == k):
         rm = sl["room"]
         cx, cy = label_spot(rm, boxes)
         p = v(cx, cy)
-        masked_text(sh, (p[0], p[1] + 1.5), rm.get("name") or "ห้อง", 2.8, "center", True)
+        name_ = rm.get("name") or "ห้อง"
+        if _narrow_room(v, rm, name_):
+            masked_text_v(sh, (p[0] + 1.0, p[1]), name_, 2.8, True)
+            if area:
+                masked_text_v(sh, (p[0] + 3.4, p[1]), f"{rm['w'] * rm['d']:.2f} ตร.ม.", 2.0)
+            if fcodes:
+                lv = f"±{sl['z']:.2f}" if sl["z"] == 0 else f"+{sl['z']:.2f}"
+                sh.text((p[0] - 2.6, p[1]), f"{room_codes(E, rm, fcodes)}  {lv}", 2.0, "center", angle=90.0)
+            continue
+        masked_text(sh, (p[0], p[1] + 1.5), name_, 2.8, "center", True)
         if area:
             masked_text(sh, (p[0], p[1] - 2.5), f"{rm['w'] * rm['d']:.2f} ตร.ม.", 2.0)
         if fcodes:
@@ -2016,7 +2043,7 @@ def a_floor(sh, E, k, codes, fcodes, sheets=None):
         if id(rm) in wet:                    # the interior-elevation marker sits by the right wall (review 27 Dec:
             tx_ = max(float(rm["x"]) + min(0.8, float(rm["w"]) * 0.3),        # «ห้องน้ำ» under its «D»)
                       tx_ - min(0.45, float(rm["w"]) * 0.15))
-        STD.room_tag(sh, v(tx_, ty_), E, rm, sl, fcodes)
+        STD.room_tag(sh, v(tx_, ty_), E, rm, sl, fcodes, v=v)
     draw_free(sh, v, E, k * E["H"], (k + 1) * E["H"], ("walls", "columns"))
     draw_stairs(sh, v, E, k)
     draw_fixtures(sh, v, E, k, labels=False)          # their codes are on the bathroom sheets

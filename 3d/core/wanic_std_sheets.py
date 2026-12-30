@@ -418,9 +418,19 @@ def sheet_ref(sheets, *starts) -> str:
     return ""
 
 
-def room_tag(sh, p, E, rm, sl, fcodes, knockout=False):
+def room_tag(sh, p, E, rm, sl, fcodes, knockout=False, v=None):
     """ชื่อห้อง over □ floor number · level · ○ ceiling number
-    (``knockout``: on a white patch, over the lines behind it)."""
+    (``knockout``: on a white patch, over the lines behind it). ``v`` (the plan's view): a room too narrow for its
+    name across reads along its length (owner 30 Dec: «โถงทางเดิน» over the rooms beside it)."""
+    if v is not None and D._narrow_room(v, rm, rm.get("name") or "ห้อง"):
+        name = rm.get("name") or "ห้อง"
+        D.masked_text_v(sh, (p[0] + 0.8, p[1]), name, 2.8, True)
+        pc, _wc, cc = D.room_codes(E, rm, fcodes).split()
+        z_ = float(sl["z"]) - float(sl.get("drop") or 0.0)
+        lv = "±0.00" if abs(z_) < 1e-6 else f"{'+' if z_ > 0 else '−'}{abs(z_):.2f}"
+        sh.text((p[0] - 2.4, p[1]), f"□{pc[1:] if pc[1:].isdigit() else '-'}  {lv}"
+                + (f"  ○{cc[1:]}" if cc[1:].isdigit() else ""), 2.0, "center", "text", angle=90.0)
+        return
     if knockout:
         name = rm.get("name") or "ห้อง"
         hw = max(len(name) * 1.25, 11.0)
@@ -1995,7 +2005,7 @@ def stair_plan_view(sh, E, e, k, box, sc, upper, sec_ref, num):
     for sl in (x for x in E["slabs"] if x["floor"] == k):
         rm = sl["room"]
         if rm["x"] <= (min(rx) + max(rx)) / 2 <= rm["x"] + rm["w"] and rm["y"] <= (min(ry) + max(ry)) / 2 <= rm["y"] + rm["d"]:
-            room_tag(sh, v(*tag_spot(E, k, rm)), E, rm, sl, D.finish_codes(E), knockout=True)
+            room_tag(sh, v(*tag_spot(E, k, rm)), E, rm, sl, D.finish_codes(E), knockout=True, v=v)
             break
     # the cut ① through the first flight, looking along the run
     f0 = fl[0]

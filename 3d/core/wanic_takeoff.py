@@ -1225,12 +1225,14 @@ def _pr4(result, st) -> _Sheet:
         rows.append(("4", f"ภาษีมูลค่าเพิ่ม {result['vat_pct']:g}% ของค่าก่อสร้าง "
                           "(งานเอกชน)", result["after_f"] * result["vat_pct"] / 100,
                      ""))
+    # baht and satang only (owner 30 Dec: «1524740.84411902» in the cell — the words below said 84 satang)
     for no, label, val, note in rows:
-        sh.add([no, label, val, note], styles=[8, 4, 5, 4])
-    sh.add(["", "รวมค่าก่อสร้างทั้งโครงการงานก่อสร้าง", result["grand"], ""],
+        sh.add([no, label, round(float(val or 0), 2), note], styles=[8, 4, 5, 4])
+    sh.add(["", "รวมค่าก่อสร้างทั้งโครงการงานก่อสร้าง", round(float(result["grand"] or 0), 2), ""],
            styles=[4, 6, 7, 4])
     warn = missing_word(result)
-    sh.add(["", "ราคากลาง" + (" (ยังไม่ครบ)" if warn else ""), result["grand"], ""], styles=[4, 6, 7, 4])
+    sh.add(["", "ราคากลาง" + (" (ยังไม่ครบ)" if warn else ""), round(float(result["grand"] or 0), 2), ""],
+           styles=[4, 6, 7, 4])
     r = sh.add(["", f"ราคากลาง (ตัวอักษร)  ({baht_text(result['grand'])})", "",
                 ""], styles=[4, 6, 4, 4])
     sh.merges.append(f"B{r}:D{r}")

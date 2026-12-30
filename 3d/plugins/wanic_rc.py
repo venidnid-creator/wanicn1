@@ -1598,6 +1598,23 @@ class RCPanel(QWidget):
         d = self.data()
         bad, res = B.recalc_all(d)                # every item, again (the owner, 25 พ.ย. 69)
         if not bad:
+            # the book checks the footings with the lateral (wind / earthquake) moments as well (owner 30 Dec: the
+            # printed book listed «✗ ฐานราก CF3 CF4» the gate never saw) — the same check here
+            try:
+                from core import wanic_advice as AD
+                from core import wanic_calc_cards as CC
+                res2 = C.analyse(d)
+                CC.attach_lateral_moments(res2, d)
+                tips = AD.advise(res2, d)
+            except Exception:                      # noqa: BLE001 - the gate stands on recalc_all
+                tips = []
+            if tips:
+                names = "\n".join(f"• {n}" for n, _l in tips[:12])
+                if QMessageBox.warning(self, TITLE, f"ยังไม่ผ่าน {len(tips)} รายการ (รวมแรงด้านข้างที่ฐานราก) — "
+                                       f"พิมพ์รายการคำนวณได้เมื่อผ่านทุกรายการ\n\n{names}\n\nแก้ให้ผ่านตามมาตรฐานตอนนี้เลยไหม?",
+                                       QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
+                    self.apply_advice()
+                return False
             bp = self.building()
             if bp is not None and d.get("calc_stamp") != bp.data().get("calc_stamp"):
                 bp._write(d)                       # the model is stamped «calculated as it is»

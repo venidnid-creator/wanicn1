@@ -1887,7 +1887,19 @@ def advice_page(bk: Book, res_all, data):
             bk.page("รายการที่ไม่ผ่าน และคำแนะนำการแก้ไข", "Advice")
             y = 34
         y += 4
-        bk.text(12, y, 380, 7, "สรุปการแก้ตามเบอร์ (คำนวณซ้ำแล้วผ่านทุกรายการ):", 6.2, GREEN, bold=True)
+        # what the fix would give, checked the way this book checks (owner 30 Dec: «✗ CF3» above and «ผ่านทุก
+        # รายการ» below read as one contradicting the other — the book's footings carry the lateral moments)
+        try:
+            from core import wanic_calc_cards as CC_
+            res_t = C.analyse(trial)
+            CC_.attach_lateral_moments(res_t, trial)
+            left = len(AD.advise(res_t, trial))
+        except Exception:                                # noqa: BLE001
+            left = -1
+        head = ("สรุปการแก้ตามเบอร์ เมื่อกด «แก้ให้ผ่าน» ก่อนพิมพ์ (คำนวณซ้ำแล้วผ่านทุกรายการ):" if left == 0 else
+                f"สรุปการแก้ตามเบอร์ เมื่อกด «แก้ให้ผ่าน» (คำนวณซ้ำแล้วยังไม่ผ่าน {left} รายการ — ให้วิศวกรออกแบบเฉพาะ):"
+                if left > 0 else "สรุปการแก้ตามเบอร์ เมื่อกด «แก้ให้ผ่าน» (ต้องคำนวณซ้ำเพื่อยืนยัน):")
+        bk.text(12, y, 380, 7, head, 6.2, GREEN if left == 0 else RED, bold=True)
         y += 8
         for t in done:
             if y > 234:                                  # clear of the footer note at 244
@@ -1921,7 +1933,19 @@ def make_book(res_all, data, path, info: dict, critical: bool = False, part: str
         except OSError:
             pass
     starts = {k: v + 1 for k, v in starts.items() if k != "_n"}     # the contents page comes in front
-    return _write(res_all, data, path, info, critical, starts, part)["_n"]
+    # written beside the target, then renamed when whole (owner 30 Dec: a book of 130 pages cut off mid-page —
+    # no trailer, it would not open): a failure leaves the old file as it was, never half a book
+    part_path = f"{path}.part"
+    try:
+        n = _write(res_all, data, part_path, info, critical, starts, part)["_n"]
+        os.replace(part_path, path)
+    finally:
+        if os.path.exists(part_path):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+    return n
 
 
 def has_carport(res_all) -> bool:
