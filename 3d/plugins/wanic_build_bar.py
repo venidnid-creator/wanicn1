@@ -63,6 +63,9 @@ STEPS = [
     ("boq", "BOQ", "ปริมาณงานและราคา (ปร.4 / ปร.5)", None),
 ]
 _KINDS = {k: kinds for k, _l, _t, kinds in (s for s in STEPS if s) if kinds}
+#: the parts «สร้างเอง ทีละส่วน» builds by hand (plugins.wanic_selfbuild_panel)
+SELF_PARTS = ("grid", "pile", "footing", "stump", "column", "beam", "slab", "stair", "wall", "opening",
+              "roof_frame", "roof")
 
 
 # -- the icons: drawn, so they follow the size and the theme --------------------------------------------------
@@ -303,6 +306,20 @@ class BuildBar:
         H, lift, _n = E["H"], B.floor_lift(E["settings"]), E["n"]
         return lambda g: B.view_key(g, H, lift)[0]
 
+    def _has_rooms(self) -> bool:
+        pn = self.panel()
+        try:
+            return any(f.get("rooms") for f in pn.data().get("floors", []))
+        except Exception:                                  # noqa: BLE001 - no building panel
+            return False
+
+    def open_selfbuild(self, part: str) -> bool:
+        show = getattr(getattr(self.app, "window", None), "_wanic_selfbuild_show", None)
+        if callable(show):
+            show(part)
+            return True
+        return False
+
     def _ensure_built(self, keep) -> bool:
         """The whole building designed and built when nothing is yet — every part but ``keep`` hidden then."""
         if self._groups():
@@ -345,8 +362,20 @@ class BuildBar:
         from core.history import HideCommand
         pn = self.panel()
         if pn is None:
+            if on and key in SELF_PARTS:
+                self.open_selfbuild(key)
             return 0
         kinds = set(_KINDS[key])
+        if on and not self._groups() and key in SELF_PARTS and not self._has_rooms():
+            # (owner 30 Dec «คลิก เลือก วาง ให้มีทุกวัสดุ … ให้ผู้ใช้ได้หัดสร้างเอง»): no building designed yet —
+            # the part's page of «สร้างเอง ทีละส่วน» opens, to pick, size and place it by hand
+            act = self.actions.get(key)
+            if act is not None:
+                act.blockSignals(True)
+                act.setChecked(False)
+                act.blockSignals(False)
+            self.open_selfbuild(key)
+            return 0
         if on and not self._groups():
             return 1 if self._ensure_built(kinds) else 0
         kind = self._kind_of()

@@ -1,0 +1,393 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 นายเวนิช ธัมมะวงษ์ (วิศวกรสำรวจ) — WANICNSURVEY
+"""แผง «WANIC สร้างเอง ทีละส่วน» (owner 30 Dec «คลิก เลือก วาง ให้มีทุกวัสดุ เริ่มจากกริด ให้ผู้ใช้ได้หัดสร้างเอง» …
+«เสาเข็ม ไปจนถึง หลังคา»): a row of the parts in the order a building goes up, under it the chosen part's types as
+pictures (as the footing panel), its sizes, where it goes (a point, or every node / line of the grid built here),
+«สร้าง» — and the BOQ of every piece built so. The work is :mod:`core.wanic_selfbuild`."""
+from __future__ import annotations
+
+from PySide6.QtCore import QPointF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import (
+    QButtonGroup, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+)
+
+from core import wanic_selfbuild as S
+from core.wanic_ui import safe
+
+TITLE = "สร้างเอง ทีละส่วน"
+
+#: which fields each part shows: (key, label, kind, lo, hi, step)
+FIELDS = {
+    "grid": [("sx", "ระยะกริดแนว x (ม. คั่นด้วย ,)", "text"), ("sy", "ระยะกริดแนว y (ม. คั่นด้วย ,)", "text"),
+             ("ext", "เส้นกริดยื่นเลยแนวนอกสุด", "m", 0.3, 5.0, 0.1)],
+    "pile": [("pile_b", "ขนาดเสาเข็ม", "m", 0.10, 1.20, 0.01), ("pile_len", "ความยาวเข็ม", "m", 1.0, 40.0, 0.5)],
+    "footing": [("w", "ฐานแผ่ กว้าง", "m", 0.40, 6.0, 0.05), ("l", "ฐานแผ่ ยาว", "m", 0.40, 6.0, 0.05),
+                ("pile_b", "ขนาดเสาเข็ม (ฐานรากเข็ม)", "m", 0.10, 0.60, 0.01), ("mesh", "เหล็กตะแกรงล่าง", "text"),
+                ("col_main", "เหล็กยืนตอม่อ", "text"), ("tie", "เหล็กปลอกตอม่อ", "text")],
+    "stump": [("stump_b", "ตอม่อ กว้าง", "m", 0.15, 1.0, 0.05), ("stump_h", "ตอม่อ สูง (หลังฐาน → ใต้คานคอดิน)", "m", 0.0, 4.0, 0.05),
+              ("gb_b", "คานคอดิน กว้าง", "m", 0.15, 0.6, 0.05), ("gb_h", "คานคอดิน ลึก", "m", 0.20, 1.2, 0.05)],
+    "column": [("col_b", "เสา กว้าง / เส้นผ่าศูนย์กลาง", "m", 0.10, 1.5, 0.05), ("col_h", "เสา ลึก (ผืนผ้า)", "m", 0.10, 1.5, 0.05),
+               ("col_len", "เสา สูง", "m", 0.5, 12.0, 0.1)],
+    "beam": [("b_b", "คาน กว้าง", "m", 0.10, 1.0, 0.05), ("b_h", "คาน ลึก", "m", 0.20, 1.5, 0.05),
+             ("level", "หลังคาน สูงจากระดับกริด", "m", 0.0, 30.0, 0.1)],
+    "slab": [("slab_t", "พื้น หนา", "m", 0.05, 0.40, 0.01), ("level", "หลังพื้น สูงจากระดับกริด", "m", 0.0, 30.0, 0.1),
+             ("bay", "ช่องที่ (แกน x, แกน y เช่น 1, 2)", "text")],
+    "stair": [("stair_w", "บันได กว้าง (≥ 0.80)", "m", 0.80, 3.0, 0.05), ("riser", "ลูกตั้ง (≤ 0.20)", "m", 0.10, 0.20, 0.005),
+              ("going", "ลูกนอน (≥ 0.22)", "m", 0.22, 0.40, 0.01), ("stair_h", "ความสูงชั้น", "m", 0.5, 6.0, 0.05),
+              ("stair_t", "ท้องบันได หนา", "m", 0.08, 0.30, 0.01)],
+    "wall": [("wall_t", "ผนัง หนา", "m", 0.05, 0.40, 0.01), ("wall_h", "ผนัง สูง", "m", 0.5, 6.0, 0.05)],
+    "opening": [("door_w", "ประตู กว้าง (ต่อบาน)", "m", 0.6, 1.5, 0.05), ("door_h", "ประตู สูง", "m", 1.8, 3.0, 0.05),
+                ("win_w", "หน้าต่าง กว้าง", "m", 0.4, 3.0, 0.05), ("win_h", "หน้าต่าง สูง", "m", 0.3, 2.5, 0.05),
+                ("sill", "ขอบล่างหน้าต่างสูงจากพื้น", "m", 0.0, 2.0, 0.05)],
+    "roof_frame": [("pitch", "ความชันหลังคา (องศา)", "deg", 3.0, 60.0, 1.0), ("overhang", "ชายคายื่น", "m", 0.0, 2.0, 0.05),
+                   ("level", "ระดับหลังอะเส สูงจากระดับกริด", "m", 0.5, 30.0, 0.1),
+                   ("rafter_sp", "จันทันห่าง", "m", 0.4, 2.0, 0.05), ("purlin_sp", "แปห่าง", "m", 0.15, 1.5, 0.01)],
+    "roof": [("pitch", "ความชันหลังคา (องศา)", "deg", 0.0, 60.0, 1.0), ("overhang", "ชายคายื่น", "m", 0.0, 2.0, 0.05),
+             ("level", "ระดับหลังอะเส สูงจากระดับกริด", "m", 0.5, 30.0, 0.1)],
+}
+#: the parts that stand on a point / on the grid's nodes (the rest run along the grid's lines or over it)
+AT_NODES = ("pile", "footing", "column")
+POINT_ONLY = ("stair", "opening")
+
+
+def _type_icon(part: str, key: str, px: int = 44) -> QIcon:
+    """The type's picture: the grid's bays, the pile's section, the column's section — else the part's own icon."""
+    if part == "footing":
+        from plugins.wanic_rebar_tool import type_icon
+        return type_icon(key, px)
+    pm = QPixmap(px, px)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    ink = QColor("#2E4E8F")
+    if part == "grid":
+        sx, sy = S.GRID_PRESET.get(key, ([3, 2.2, 3.4], [2.6, 3.6]))
+        X, Y = [0.0], [0.0]
+        for d in sx:
+            X.append(X[-1] + d)
+        for d in sy:
+            Y.append(Y[-1] + d)
+        k = (px - 10) / max(X[-1], Y[-1])
+        ox, oy = (px - X[-1] * k) / 2, (px - Y[-1] * k) / 2
+        p.setPen(QPen(ink, 1.2, Qt.DashLine))
+        for x in X:
+            p.drawLine(QPointF(ox + x * k, 3), QPointF(ox + x * k, px - 3))
+        for y in Y:
+            p.drawLine(QPointF(3, px - oy - y * k), QPointF(px - 3, px - oy - y * k))
+        p.setPen(QPen(QColor("#C0392B"), 1))
+        p.setBrush(QColor("#C0392B"))
+        for x in X:
+            for y in Y:
+                p.drawEllipse(QPointF(ox + x * k, px - oy - y * k), 1.6, 1.6)
+    elif part in ("pile", "column"):
+        b = 1.0
+        if part == "pile":
+            poly = S._pile_poly(key, b)
+        elif key == "round":
+            poly = S._circle(b / 2)
+        elif key == "rect":
+            poly = [(-0.35, -0.5), (0.35, -0.5), (0.35, 0.5), (-0.35, 0.5)]
+        else:
+            poly = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+        k = px * 0.7
+        p.setPen(QPen(QColor("#4A525A"), 1.4))
+        p.setBrush(QColor("#9DA3AA") if key != "steel" else QColor("#6F777F"))
+        p.drawPolygon(QPolygonF([QPointF(px / 2 + x * k, px / 2 - y * k) for x, y in poly]))
+        if key in ("hex", "steel"):
+            p.setBrush(QColor("white"))
+            p.drawPolygon(QPolygonF([QPointF(px / 2 + x * k * 0.55, px / 2 - y * k * 0.55) for x, y in poly]))
+    else:
+        from plugins.wanic_build_bar import _icon
+        ic = _icon({"roof_frame": "roof_frame", "opening": "opening"}.get(part, part), px - 6)
+        p.drawPixmap(3, 3, ic.pixmap(px - 6, px - 6))
+    p.end()
+    return QIcon(pm)
+
+
+def _spin(lo, hi, step, val, suffix=" ม.", dec=2):
+    w = QDoubleSpinBox()
+    w.setRange(lo, hi)
+    w.setDecimals(dec)
+    w.setSingleStep(step)
+    w.setValue(val)
+    w.setSuffix(suffix)
+    return w
+
+
+class SelfBuildPanel(QWidget):
+    def __init__(self, app, parent=None):
+        super().__init__(parent)
+        self.app = app
+        self.d = S.defaults()
+        from core import wanic_rebar_tool as T
+        self.d.update({k: v for k, v in T.default_spec().items() if k in ("w", "l", "mesh", "col_main", "tie")})
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 6)
+        head = QLabel("<b>WANIC สร้างเอง ทีละส่วน</b> — เลือกส่วนของอาคาร (กริด → หลังคา) เลือกรูปแบบ กำหนดขนาด "
+                      "แล้วกด «สร้าง» · เริ่มจากกริด แล้ววางเสาเข็ม ฐานราก เสา คาน … ตามจุดตัดกริด")
+        head.setWordWrap(True)
+        lay.addWidget(head)
+        # the parts, in the order a building goes up
+        prow = QGridLayout()
+        self.parts = QButtonGroup(self)
+        self.parts.setExclusive(True)
+        from plugins.wanic_build_bar import _icon
+        for i, part in enumerate(S.ORDER):
+            b = QToolButton()
+            b.setIcon(_icon(part, 28))
+            b.setIconSize(QSize(28, 28))
+            b.setText(S.PARTS[part][0])
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setCheckable(True)
+            b.setMinimumWidth(70)
+            self.parts.addButton(b, i)
+            prow.addWidget(b, i // 6, i % 6)
+        lay.addLayout(prow)
+        self.parts.idToggled.connect(lambda _i, on: on and self._part_changed())
+        self.type_box = QGridLayout()
+        lay.addLayout(self.type_box)
+        self.types = QButtonGroup(self)
+        self.types.setExclusive(True)
+        self.form = QFormLayout()
+        lay.addLayout(self.form)
+        self.widgets = {}
+        self.where = QComboBox()
+        self.where.addItem("วางที่จุด (X Y Z ด้านล่าง)", "point")
+        self.where.addItem("วางทุกจุดตัดกริด (กริดล่าสุดที่สร้าง)", "grid")
+        self.x = _spin(-100000, 100000, 0.5, 0.0)
+        self.y = _spin(-100000, 100000, 0.5, 0.0)
+        self.z = _spin(-1000, 1000, 0.1, 0.0)
+        self.along_y = QComboBox()
+        self.along_y.addItem("ตามแนวแกน x (ผนังแนว A B C …)", False)
+        self.along_y.addItem("ตามแนวแกน y (ผนังแนว 1 2 3 …)", True)
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        lay.addWidget(self.info)
+        b = QPushButton("🧱 สร้าง")
+        b.clicked.connect(lambda _=False: safe(self, self.make))
+        lay.addWidget(b)
+        b2 = QPushButton("📍 ใช้จุดที่เลือกในโมเดลเป็นตำแหน่ง")
+        b2.clicked.connect(lambda _=False: safe(self, self.at_selection))
+        lay.addWidget(b2)
+        lay.addWidget(QLabel("<b>ปริมาณงาน (BOQ)</b> ทุกชิ้นที่สร้างด้วยแผงนี้ (ไม่รวมที่ซ่อน) — รวมตามรายการ"))
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["รายการ", "หน่วย", "ปริมาณ"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.setMinimumHeight(180)
+        lay.addWidget(self.table, 1)
+        b3 = QPushButton("📤 ส่งออก BOQ CSV…")
+        b3.clicked.connect(lambda _=False: safe(self, self.export_csv))
+        lay.addWidget(b3)
+        self.parts.button(0).setChecked(True)
+
+    # ---- the page of a part ------------------------------------------------------------------------------------
+    def part(self) -> str:
+        return S.ORDER[max(self.parts.checkedId(), 0)]
+
+    def show_part(self, part: str):
+        i = S.ORDER.index(part)
+        if self.parts.button(i).isChecked():
+            self._part_changed()
+        else:
+            self.parts.button(i).setChecked(True)
+
+    def _types_of(self, part):
+        if part == "footing":
+            from core import wanic_rebar_tool as T
+            return [(k, n.replace("ฐานรากเข็ม ", "เข็ม ").replace(" (ไม่มีเสาเข็ม)", "").split(" (")[0]) for k, n, _ in T.TYPES]
+        return S.PARTS[part][2]
+
+    def _part_changed(self):
+        part = self.part()
+        try:                                              # the point kept from page to page (read before the rows go)
+            keep = (self.x.value(), self.y.value(), self.z.value())
+        except RuntimeError:
+            keep = (0.0, 0.0, 0.0)
+        while self.type_box.count():
+            w = self.type_box.takeAt(0).widget()
+            if w is not None:
+                self.types.removeButton(w)
+                w.deleteLater()
+        for i, (key, name) in enumerate(self._types_of(part)):
+            b = QToolButton()
+            b.setIcon(_type_icon(part, key))
+            b.setIconSize(QSize(44, 44))
+            b.setText(name)
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setCheckable(True)
+            b.setMinimumWidth(96)
+            b.setProperty("key", key)
+            self.types.addButton(b, i)
+            self.type_box.addWidget(b, i // 4, i % 4)
+        if self.types.buttons():
+            self.types.buttons()[0].setChecked(True)
+        while self.form.rowCount():
+            self.form.removeRow(0)
+        self.widgets = {}
+        for f in FIELDS.get(part, []):
+            key, label, kind = f[0], f[1], f[2]
+            val = self.d.get(key, "")
+            if kind == "text":
+                w = QLineEdit(str(val))
+            else:
+                w = _spin(f[3], f[4], f[5], float(val or 0.0), " °" if kind == "deg" else " ม.", 1 if kind == "deg" else 2)
+            self.widgets[key] = w
+            self.form.addRow(label, w)
+        # rebuilt on every page (removeRow deletes the widgets it holds)
+        self.where = QComboBox()
+        self.where.addItem("วางที่จุด (X Y Z ด้านล่าง)", "point")
+        self.where.addItem("วางทุกจุดตัดกริด (กริดล่าสุดที่สร้าง)", "grid")
+        if part in AT_NODES:
+            self.where.setCurrentIndex(1 if S.grids(self.app.scene) else 0)
+            self.form.addRow("ตำแหน่ง", self.where)
+        x0, y0, z0 = keep
+        self.x, self.y, self.z = _spin(-100000, 100000, 0.5, x0), _spin(-100000, 100000, 0.5, y0), _spin(-1000, 1000, 0.1, z0)
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        for w in (self.x, self.y, self.z):
+            h.addWidget(w)
+        self.form.addRow("จุด X Y Z" + (" (มุมซ้ายล่างของกริด)" if part == "grid" else ""), row)
+        if part == "opening":
+            self.along_y = QComboBox()
+            self.along_y.addItem("อยู่ในผนังแนวแกน x (ผนังแนว A B C …)", False)
+            self.along_y.addItem("อยู่ในผนังแนวแกน y (ผนังแนว 1 2 3 …)", True)
+            self.form.addRow("แนวผนัง", self.along_y)
+        self.types.buttonToggled.connect(lambda *_a: self._update_info())
+        for w in self.widgets.values():
+            (w.textChanged if isinstance(w, QLineEdit) else w.valueChanged).connect(lambda *_a: self._update_info())
+        self._update_info()
+        self.refresh()
+
+    def type_key(self) -> str:
+        b = self.types.checkedButton()
+        return b.property("key") if b is not None else ""
+
+    def spec(self) -> dict:
+        sp = dict(self.d)
+        for k, w in self.widgets.items():
+            sp[k] = w.text() if isinstance(w, QLineEdit) else w.value()
+        sp["type"] = self.type_key()
+        if self.part() == "grid" and sp["type"] == "custom":
+            sp["own"] = True
+        sp["at"] = (self.x.value(), self.y.value(), self.z.value())
+        sp["where"] = self.where.currentData() if self.part() in AT_NODES else "point"
+        if self.part() == "opening":
+            sp["along_y"] = bool(self.along_y.currentData())
+        return sp
+
+    def _update_info(self):
+        part = self.part()
+        g = S.grids(self.app.scene)
+        t = [f"<b>{S.PARTS[part][0]}</b>"]
+        if part == "grid":
+            try:
+                xs, ys = S.grid_lines(self.spec())
+                t.append(f"{len(xs) - 1} × {len(ys) - 1} ช่อง · {xs[-1] - xs[0]:.2f} × {ys[-1] - ys[0]:.2f} ม. · "
+                         f"จุดตัดกริด {len(xs) * len(ys)} จุด (แกน 1 2 3 … ตามแนว x, A B C … ตามแนว y)")
+            except ValueError as e:
+                t.append(f"<span style='color:#B01E33'>{e}</span>")
+        elif part not in POINT_ONLY:
+            t.append(f"กริดล่าสุด: {len(g[-1][0]) - 1} × {len(g[-1][1]) - 1} ช่อง" if g else
+                     "<span style='color:#B01E33'>ยังไม่มีกริด — สร้างกริดก่อน (หรือวางที่จุด)</span>")
+        if part == "stair":
+            t.append(S.SOURCE_STAIR)
+        t.append(f"ขนาดเริ่มต้น: {S.SOURCE_DEFAULTS}")
+        if part not in ("grid",):
+            t.append(S.NOT_DESIGNED)
+        self.info.setText(" · ".join(t))
+
+    def at_selection(self):
+        sel = list(self.app.scene.selection)
+        pts = []
+        for e in sel:
+            if hasattr(e, "position"):
+                pts.append(e.position)
+            elif hasattr(e, "v0"):
+                pts += [e.v0.position, e.v1.position]
+            elif hasattr(e, "vertices"):
+                pts += [v.position if hasattr(v, "position") else v for v in e.vertices]
+        if not pts:
+            QMessageBox.information(self, TITLE, "เลือกจุด เส้น หรือพื้นผิวในโมเดลก่อน — ใช้ศูนย์กลางของสิ่งที่เลือก")
+            return
+        self.x.setValue(sum(p.x() for p in pts) / len(pts))
+        self.y.setValue(sum(p.y() for p in pts) / len(pts))
+        self.z.setValue(min(p.z() for p in pts))
+
+    def make(self):
+        from core.history import CompoundCommand, InsertGroupCommand
+        part = self.part()
+        grids = S.grids(self.app.scene)
+        groups = S.build(part, self.spec(), grids[-1] if grids else None)
+        cmds = []
+        try:
+            from plugins.wanic_building import _LayersCommand
+            cmds.append(_LayersCommand(sorted({g.layer for g in groups if getattr(g, "layer", None)}), ()))
+        except Exception:                                  # noqa: BLE001 - layers by name still work
+            pass
+        cmds += [InsertGroupCommand(g) for g in groups]
+        vp = self.app.viewport
+        vp.history.execute(CompoundCommand(cmds))
+        n = getattr(vp, "notify_scene_changed", None)
+        if callable(n):
+            n()
+        vp.update()
+        self.refresh()
+        self._update_info()
+        f = getattr(vp, "flash_status", None)
+        if callable(f):
+            f(f"สร้าง{S.PARTS[part][0]} {len(groups)} ชิ้นแล้ว")
+        return groups
+
+    def refresh(self):
+        rows = S.totals(S.boq(self.app.scene))
+        self.table.setRowCount(len(rows))
+        for i, (item, unit, q) in enumerate(rows):
+            for j, v in enumerate((item, unit, f"{q:,.3f}")):
+                self.table.setItem(i, j, QTableWidgetItem(v))
+
+    def export_csv(self):
+        rows = S.boq(self.app.scene)
+        if not rows:
+            QMessageBox.information(self, TITLE, "ยังไม่มีชิ้นที่สร้างด้วยแผงนี้ในโมเดล")
+            return None
+        path, _ = QFileDialog.getSaveFileName(self, "ส่งออก BOQ สร้างเอง", "BOQ สร้างเอง.csv", "CSV (*.csv)")
+        if not path:
+            return None
+        import csv
+        with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["ชิ้น", "รายการ", "หน่วย", "ปริมาณ"])
+            for r in rows:
+                w.writerow([r[0], r[1], r[2], f"{r[3]:.3f}"])
+            w.writerow([])
+            w.writerow(["รวม", "รายการ", "หน่วย", "ปริมาณ"])
+            for item, unit, q in S.totals(rows):
+                w.writerow(["", item, unit, f"{q:.3f}"])
+        return path
+
+
+def setup(app) -> None:
+    from PySide6.QtWidgets import QFrame, QScrollArea
+    from core import wanic_tabs
+    panel = SelfBuildPanel(app)
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.NoFrame)
+    scroll.setWidget(panel)
+    dock = app.add_panel(TITLE, scroll, icon=wanic_tabs.icon_key(TITLE), start_hidden=True)
+    app.window._wanic_selfbuild = panel
+
+    def show(part=None):
+        app.show_panel(dock)
+        dock.raise_()
+        if part:
+            panel.show_part(part)
+        panel.refresh()
+    app.window._wanic_selfbuild_show = show
+    app.on_document_changed(lambda *_a: safe(panel, panel.refresh))
+    app.add_menu_action("WANIC สร้างเอง ทีละส่วน (กริด → หลังคา)…", show,
+                        tip="คลิก เลือก วาง: กริด เสาเข็ม ฐานราก ตอม่อ คานคอดิน เสา คาน พื้น บันได ผนัง ประตูหน้าต่าง "
+                            "โครงหลังคา หลังคา — ฝึกสร้างเอง พร้อม BOQ")

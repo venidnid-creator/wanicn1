@@ -19,6 +19,7 @@ SHORT = {
     "โปรไฟล์": "โปรไฟล์",
     "งานสำรวจ": "สำรวจ",
     "เหล็กเสริมฐานราก": "เหล็กฐาน",
+    "สร้างเอง ทีละส่วน": "สร้างเอง",
 }
 
 #: panel title → its icon key
@@ -30,6 +31,7 @@ ICON = {
     "โปรไฟล์": "wanic_profiles",
     "งานสำรวจ": "wanic_survey",
     "เหล็กเสริมฐานราก": "wanic_rebar_tool",
+    "สร้างเอง ทีละส่วน": "wanic_selfbuild",
 }
 
 
@@ -126,7 +128,21 @@ def _rebar_tool(p, ink):
         p.drawLine(QPointF(18, y), QPointF(30, y))
 
 
-_DRAWINGS = {"wanic_building": _building, "wanic_rc": _rc, "wanic_road": _road,
+def _selfbuild(p, ink):
+    from PySide6.QtCore import QPointF, QRectF
+    from views.icons import _accent_fill
+    from PySide6.QtGui import QPolygonF
+    for x in (10, 24, 38):                            # a grid, a column on a node, a hand-placed beam
+        p.drawLine(QPointF(x, 6), QPointF(x, 42))
+    for y in (14, 34):
+        p.drawLine(QPointF(4, y), QPointF(44, y))
+    col = QPolygonF([QPointF(20, 30), QPointF(28, 30), QPointF(28, 38), QPointF(20, 38)])
+    _accent_fill(p, col, 200)
+    p.drawPolygon(col)
+    p.drawRect(QRectF(8, 12, 32, 4))
+
+
+_DRAWINGS = {"wanic_selfbuild": _selfbuild, "wanic_building": _building, "wanic_rc": _rc, "wanic_road": _road,
              "wanic_takeoff": _takeoff, "wanic_profiles": _profiles, "wanic_survey": _survey,
              "wanic_rebar_tool": _rebar_tool}
 
