@@ -48,6 +48,14 @@ def control_work(data, res_all=None) -> dict:
         for f in used:
             for rm in f["rooms"]:
                 span = max(span, float(rm["w"]), float(rm["d"]))
+    # a dome / boxing camp (review 30 Dec: «1 ชั้น 3.00 ม. ช่วง 0.00 ม. → ไม่เป็นงานวิศวกรรมควบคุม» for a 20 m frame
+    # on 6 m columns): its span and its column height count
+    from core import wanic_boxing as BXf
+    facts = BXf.job_facts(data)
+    if facts and not any(fl.get("rooms") for fl in used):
+        fh = max(float(f_["eave"]) for f_ in facts)          # the steel columns' height is the storey
+    for f_ in facts:
+        span = max(span, float(f_["span"]))
     why = []
     if storeys >= 3:
         why.append(f"สูง {storeys} ชั้น (≥ 3 ชั้น)")

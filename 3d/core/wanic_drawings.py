@@ -6611,6 +6611,31 @@ class Side3D:
         caption(sh, ((x0 + x1) / 2, y0 + 6), title_, "พร้อมเส้นระยะ (ม.)")
 
 
+class Whole3D(Side3D):
+    """The 3-D view of a job with no house (a sports dome, a boxing camp — review 30 Dec: their «_3D» DXF had no
+    model): the whole built model, hidden lines removed, its overall size from the model itself."""
+
+    def __init__(self, data):
+        s_ = B.settings_of(data)
+        self.data, self.groups, self.cache = data, None, {}
+        self.E = {"settings": s_, "H": 3.0, "lib": {"C1": {"b": 0.0}}, "n": 1}
+        self.lift = B.floor_lift(s_)
+        self.box = (0.0, 0.0, 1.0, 1.0)
+        geo = _axo_geometry(self._groups(), WHOLE_SKIP)
+        if len(geo[0]):
+            pts = geo[0].reshape(-1, 3)
+            self.box = (float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max()))
+
+
+def whole_3d_sheet(sh, data):
+    """Two 3-D views of the whole model (front-right and back-left) side by side."""
+    v3 = Whole3D(data)
+    x0, y0, x1, y1 = drawing_area()
+    mid = (x0 + x1) / 2
+    v3.draw(sh, ("whole", (0, -1)), (x0, y0, mid - 2, y1))
+    v3.draw(sh, ("whole", (0, 1)), (mid + 2, y0, x1, y1))
+
+
 class _NoCut:
     show_section_cuts = False
 

@@ -328,6 +328,29 @@ def chapters(n: int = 2, piles: bool = True, carport: bool = True, dome: bool = 
 CHAPTERS = chapters(2)
 
 
+def _steel_sketch(bk: Book, x, y, w, h, arch=False):
+    """The cover's picture for a steel building on its own (ค่ายมวย / โดม, review 30 Dec: the camp's book showed a
+    concrete house): the frame on its columns, the pad footings, the chapters' numbers (the frame, the footings)."""
+    mm, p = bk.mm, bk.p
+    X = lambda u: (x + u * w) * mm                           # noqa: E731 - local scale
+    Y = lambda v: (y + v * h) * mm                           # noqa: E731
+    p.setPen(QPen(INK, 1.6))
+    p.setBrush(Qt.NoBrush)
+    if arch:
+        pts = [QPointF(X(0.04 + 0.92 * k / 20), Y(0.30 - 0.22 * (1 - ((k / 10) - 1) ** 2))) for k in range(21)]
+        p.drawPolyline(QPolygonF(pts))
+    else:
+        p.drawPolyline(QPolygonF([QPointF(X(0.06), Y(0.30)), QPointF(X(0.5), Y(0.14)), QPointF(X(0.94), Y(0.30))]))
+    p.setBrush(QColor("#E5E7EB"))
+    for u in (0.06, 0.92):
+        p.drawRect(QRectF(X(u), Y(0.30), (0.02 * w) * mm, Y(0.78) - Y(0.30)))      # the steel columns
+        p.drawRect(QRectF(X(u - 0.05), Y(0.83), (0.12 * w) * mm, (0.05 * h) * mm))  # the pad footings
+    p.drawRect(QRectF(X(0.04), Y(0.78), X(0.96) - X(0.04), (0.02 * h) * mm))       # the floor slab
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor("#92400E"), 1, Qt.DashLine))
+    p.drawLine(QPointF(X(0.0), Y(0.80)), QPointF(X(1.0), Y(0.80)))
+
+
 def _house_sketch(bk: Book, x, y, w, h, floors=2, piles=True):
     """A section through the house, roof to footings (to the piles when it has them), as many storeys as it
     has, its parts numbered as the chapters of the book."""
@@ -386,7 +409,9 @@ def cover(bk: Book, res_all=None):
     p.drawRect(QRectF(6 * mm, 6 * mm, bk.W - 12 * mm, bk.H - 12 * mm))
     p.fillRect(QRectF(6 * mm, 6 * mm, bk.W - 12 * mm, 40 * mm), QColor("#1E3A8A"))
     bk.text(14, 10, 380, 20, "รายการคำนวณโครงสร้าง", 20, QColor("white"), Qt.AlignLeft | Qt.AlignVCenter, True)
-    bk.text(14, 30, 380, 12, "STRUCTURAL CALCULATION  ·  คอนกรีตเสริมเหล็ก", 9, QColor("#BFDBFE"))
+    steel_only = getattr(bk, "steel_only", False)
+    bk.text(14, 30, 380, 12, "STRUCTURAL CALCULATION  ·  " + ("โครงสร้างเหล็กรูปพรรณ" if steel_only
+                                                              else "คอนกรีตเสริมเหล็ก"), 9, QColor("#BFDBFE"))
     rows = (("โครงการ", i.get("project", "")), ("เจ้าของ", i.get("owner", "")), ("สถานที่", i.get("place", "")),
             ("ผู้คำนวณ", i.get("engineer", "")), ("วันที่", i.get("date") or _thai_date(_dt.date.today())))
     for k, (lab, val) in enumerate(rows):
@@ -395,7 +420,10 @@ def cover(bk: Book, res_all=None):
         p.setPen(QPen(QColor("#D1D5DB"), 1))
         p.drawLine(QPointF(56 * mm, (68 + k * 14) * mm), QPointF(226 * mm, (68 + k * 14) * mm))
     piles = getattr(bk, "has_piles", True)
-    _house_sketch(bk, 250, 54, 140, 120, getattr(bk, "n_floors", 2), piles)
+    if steel_only:
+        _steel_sketch(bk, 250, 54, 140, 120, arch=getattr(bk, "arch_only", False))
+    else:
+        _house_sketch(bk, 250, 54, 140, 120, getattr(bk, "n_floors", 2), piles)
     bk.text(250, 176, 140, 8, "ลำดับรายการคำนวณ: จากหลังคา ลงถึง" + ("เสาเข็ม" if piles else "ฐานราก"),
             5.8, BLUE, Qt.AlignCenter)
     y = 132
@@ -708,12 +736,21 @@ def designer_page(bk: Book, data, b_: dict):
     use = next((th for k, th, _ll, _n in C.OCCUPANCY if k == b_.get("use")), "บ้านพักอาศัย")
     sdm = b_["method"] == "SDM"
     s = B.settings_of(data) if data else {}
+    kind_ = f"{use} คสล. {n_fl} ชั้น"
+    area_ = f"{area:,.0f} ตร.ม. · {n_rooms} ห้อง"
+    frame_ = "คอนกรีตเสริมเหล็ก" + (" · โครงหลังคาเหล็กรูปพรรณ" if s.get("roof") else "")
+    from core import wanic_boxing as BXf
+    facts = BXf.job_facts(data) if not n_rooms else []
+    if facts:                                         # a dome / boxing camp on its own (review 30 Dec: «0 ชั้น 0 ตร.ม.»)
+        kind_ = " · ".join(f"{f_['name']} — {f_['use']} 1 ชั้น" for f_ in facts)
+        area_ = " · ".join(f"{f_['W']:.2f} × {f_['L']:.2f} ม. = {f_['area']:,.2f} ตร.ม." for f_ in facts)
+        frame_ = " · ".join(f_["structure"] for f_ in facts)
     rows = [("ข้อมูลโครงการ", ""),
             ("ชื่อโครงการ", i.get("project", "") or "-"), ("เจ้าของ", i.get("owner", "") or "-"),
             ("สถานที่ก่อสร้าง", i.get("place", "") or "-"),
-            ("ประเภทอาคาร", f"{use} คสล. {n_fl} ชั้น"),
-            ("พื้นที่ใช้สอย", f"{area:,.0f} ตร.ม. · {n_rooms} ห้อง"),
-            ("โครงสร้างหลัก", "คอนกรีตเสริมเหล็ก" + (" · โครงหลังคาเหล็กรูปพรรณ" if s.get("roof") else "")),
+            ("ประเภทอาคาร", kind_),
+            ("พื้นที่ใช้สอย", area_),
+            ("โครงสร้างหลัก", frame_),
             ("วิธีออกแบบ คอนกรีต", "วิธีกำลัง (SDM) วสท. 011008" if sdm else "วิธีหน่วยแรงใช้งาน (WSD)"),
             ("วิธีออกแบบ เหล็กรูปพรรณ", "ASD (AISC) · Fb = 0.60Fy"),
             ("มาตรฐาน", "พ.ร.บ.ควบคุมอาคาร 2522 · กฎกระทรวง 2566 · วสท. · มยผ."),
@@ -1399,6 +1436,9 @@ def fire_page(bk, data):
     req = FI.requirements(data)
     bk.page("การทนไฟของโครงสร้างหลัก (กฎกระทรวง 2566 ข้อ 21–24)", "Fire")
     use = next((th for k, th, _l, _n in C_.OCCUPANCY if k == req["use"]), "ยังไม่ได้เลือกประเภทการใช้อาคาร")
+    from core import wanic_boxing as BXf
+    if not any(f.get("rooms") for f in (data or {}).get("floors") or []) and BXf.job_facts(data):
+        use = " · ".join(f_["use"] for f_ in BXf.job_facts(data))
     lines = [f"ประเภทการใช้อาคาร: {use} · {req['storeys']} ชั้น · สูง {req['height']:.2f} ม. · "
              f"พื้นที่รวม {req['area']:,.0f} ตร.ม."]
     lines += (["ต้องมีอัตราการทนไฟ: " + " · ".join(req["reasons"])] if req["applies"] else [])
@@ -1549,6 +1589,12 @@ def dome_page(bk: Book, data):
     ])
 
 
+def PV_site(data) -> str:  # noqa: N802 — the province named on the page
+    from core import wanic_province as PV
+    p_ = PV.site_of(data)
+    return f"จังหวัด{p_}" if p_ else "ยังไม่ได้เลือกจังหวัด — ใช้ลมเขตเมือง"
+
+
 def boxing_page(bk: Book, data):
     """ค่ายมวย โครงข้อแข็ง: the load from the sheet to the soil, step by step, with the frame's three cases."""
     from core import wanic_boxing as BX
@@ -1567,11 +1613,15 @@ def boxing_page(bk: Book, data):
              f"เสา {sec.label} ใช้ {b['rc']:.0%}"),
             ("4", "เสา → แผ่นฐาน", f"V {d['V']:,.0f} กก. · H {d['Hthrust']:,.0f} กก. · ยก {d['Vup']:,.0f} กก.",
              f"แผ่น {pl['N']:g}×{pl['B']:g} ซม. หนา {pl['t']} มม. · {pl['bolts']}"),
-            ("5", "แผ่นฐาน → ฐานราก → ดิน", f"q {ft['q'] / 1000:.2f} ≤ {ft['q_all'] / 1000:.2f} ตัน/ตร.ม. · เลื่อนไถล "
+            ("5", "แผ่นฐาน → ตอม่อ", f"P {d['V']:,.0f} กก. + M = H × {ft['Df'] - ft['t']:.2f} ม. · ยก {d['Vup']:,.0f} กก.",
+             f"ตอม่อ {d['con']['stub']['a']:.2f}×{d['con']['stub']['a']:.2f} ม. {d['con']['stub']['bars']} "
+             f"ใช้ {d['con']['stub']['ratio']:.0%}"),
+            ("6", "ตอม่อ → ฐานราก → ดิน", f"q {ft['q'] / 1000:.2f} ≤ {ft['q_all'] / 1000:.2f} ตัน/ตร.ม. · เลื่อนไถล "
              f"{ft['slide']:.0%}", f"F1 {ft['a']:.2f}×{ft['a']:.2f}×{ft['t']:.2f} ม. · {ft['bars']} @ {ft['spacing']:.2f} ม.")]
     y = bk.table(10, 42, [16, 70, 150, 148], rows, 8.0, left=True)
     bk.plain(10, y + 4, 384, [
-        f"ลมตามกฎกระทรวง 2566 {d['wind']:g} กก./ตร.ม. · ผนังด้านลม 0.8 · ด้านท้ายลม 0.5 · หลังคาแรงยก 0.9",
+        f"ลมตามกฎกระทรวง 2566 {d['wind']:g} กก./ตร.ม. ({PV_site(data)}) · ผนังด้านลม 0.8 · ด้านท้ายลม 0.5 · "
+        "หลังคาแรงยก 0.9",
         "ฐานเสาเป็นจุดหมุน: ฐานรากรับแรงตั้ง แรงยก และแรงถีบออก (แรงเสียดทานใต้ฐาน FS 1.5)",
         "ราวแขวนกระสอบทรายตั้งบนพื้นเอง ไม่แขวนจากโครงหลังคา (แรงเหวี่ยงของกระสอบไม่เข้าโครงหลังคา)",
     ])
@@ -1912,6 +1962,13 @@ def _write(res_all, data, path, info, critical, starts, part="all") -> dict:
     bk.has_dome = any(m.group == "dome" for m in (res_all or {}).get("members") or [])
     bk.has_boxing = any(m.group == "boxing" for m in (res_all or {}).get("members") or [])
     bk.method = str(b_.get("method") or "SDM")
+    # a sports dome / boxing camp on its own: a steel building's cover (review 30 Dec)
+    bk.steel_only = bool(B2.stand_alone_job(data)) and not any(f.get("rooms") for f in (data or {}).get("floors") or [])
+    try:
+        from core import wanic_boxing as BXc
+        bk.arch_only = bk.steel_only and not (BXc.enabled(data) and BXc.params_of(data)["frame"] == "portal")
+    except Exception:                                # noqa: BLE001
+        bk.arch_only = False
     at = {}
     last = []
 

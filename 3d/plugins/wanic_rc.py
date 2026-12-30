@@ -1502,6 +1502,31 @@ class RCPanel(QWidget):
         report_pdf(C.analyse(self.data()), self.data(), path)
         self.status.setText(f"บันทึกรายการคำนวณแล้ว: {path}")
 
+    def _ensure_province(self, d) -> bool:
+        """รายการคำนวณต้องรู้จังหวัดที่ก่อสร้างก่อน (review 30 Dec: the book was printed with no province — wind 60 —
+        and the drawings later with ภูเก็ต — wind 100 — so the two showed different steel and footings): no
+        province → choose one here, saved on the job; then the book's site and wind are stamped so the drawings and
+        the BOQ warn when the province changes after it."""
+        from PySide6.QtWidgets import QInputDialog
+        from core import wanic_province as PV
+        if not PV.site_of(d):
+            prov, ok = QInputDialog.getItem(
+                self, "รายการคำนวณ — จังหวัดที่ก่อสร้าง",
+                "แรงลมและแผ่นดินไหวขึ้นกับจังหวัดที่ก่อสร้าง — เลือกจังหวัดก่อนพิมพ์รายการคำนวณ\n"
+                "(แบบ BOQ และรายการคำนวณจะใช้จังหวัดเดียวกัน)", list(PV.PROVINCES), 0, False)
+            if not ok or not prov:
+                return False
+            bp = self.building()
+            if bp is not None and hasattr(bp, "_set_province"):
+                bp._set_province(d, prov)
+            else:
+                d["province"] = prov
+        PV.stamp_book_site(d)
+        bp = self.building()
+        if bp is not None:
+            bp._write(d)
+        return True
+
     def export_book(self):
         from core import wanic_calc as C
         if not self._all_pass():
@@ -1514,6 +1539,8 @@ class RCPanel(QWidget):
         if not path:
             return
         d = self.data()
+        if not self._ensure_province(d):
+            return
         info = C.book_info(d)
         crit = QMessageBox.question(
             self, "รูปเล่มรายการคำนวณ",

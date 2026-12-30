@@ -2111,7 +2111,7 @@ def compute(data, gate: bool = False) -> dict:
     from core import wanic_fire_stair as FSQ           # บันไดหนีไฟเหล็กด้านหลังตึกแถว (owner 29 Dec)
     bx_kg = 0.0
     for r_ in BXQ.bill_rows(data) + FSQ.bill_rows(data):
-        g = "external"
+        g = r_.get("group") or "external"                # the camp's lines in their own trades (review 30 Dec)
         if r_["kind"] == "concrete":
             concrete(g, r_["desc"], r_["qty"], r_["basis"])
         elif r_["kind"] == "formwork":
@@ -2125,9 +2125,16 @@ def compute(data, gate: bool = False) -> dict:
                      basis=f"ยาวรวม {m_:.2f} ม. × {S.REBAR_KG_M[size]} กก./ม.", ref=f"หลักเกณฑ์ 4.1 ข้อ 4 (เผื่อ {w_:g}%)")
         else:
             kw = {k: r_[k] for k in ("waste", "mat_key", "lab_code", "basis", "ref", "note", "only") if k in r_}
+            if r_.get("recipe"):                           # a unit-material recipe (wall, plaster), as the house's
+                kw["mat"], rn_ = rprice(r_["recipe"], prices)
+                if rn_:
+                    kw["note"] = " · ".join(x for x in (kw.get("note"), rn_) if x)
             bill.add(g, r_["desc"], r_["qty"], r_["unit"], **kw)
+        for pc in r_.get("pieces") or []:               # the back-up sheet: each piece at its grid place
+            unit_ = {"concrete": "ลบ.ม.", "formwork": "ตร.ม."}.get(r_["kind"], r_.get("unit", ""))
+            bk(pc["sec"], pc["item"], pc["where"], pc["how"], pc["qty"], unit_, r_["desc"], **pc["dims"])
     if bx_kg:
-        bill.add("external", f"{BXQ.TAG}: ลวดผูกเหล็ก", bx_kg * S.TIE_WIRE_PER_TONNE / 1000.0, "กก.",
+        bill.add("rebar", f"{BXQ.TAG}: ลวดผูกเหล็ก", bx_kg * S.TIE_WIRE_PER_TONNE / 1000.0, "กก.",
                  mat_key="ลวดผูกเหล็ก", basis=f"เหล็กเสริม {bx_kg:,.2f} กก. × 30/1,000",
                  ref="หลักเกณฑ์ 4.1 ข้อ 4 (30 กก./ตัน)", note="ค่าแรงรวมในงานผูกเหล็ก")
     # สระว่ายน้ำของพูลวิลล่า (owner, 16 Dec «มีสระว่ายน้ำ มีอุปกรณ์ในสระว่ายน้ำ»): the lines the 3-D draws (wanic_pool)

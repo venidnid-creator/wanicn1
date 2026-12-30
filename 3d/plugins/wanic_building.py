@@ -8681,6 +8681,15 @@ class BuildingPanel(QWidget):
             return
         dlg = DrawingDialog(self, with_3d=with_3d)
         dlg.exec()
+        self._warn_book_site()
+
+    def _warn_book_site(self):
+        """แบบ/BOQ กับรายการคำนวณต้องเป็นจังหวัดเดียวกัน (review 30 Dec): say so when the province (its wind) moved
+        after the calc book was printed."""
+        from core import wanic_province as PV
+        w = PV.book_site_warning(self.data())
+        if w:
+            QMessageBox.warning(self, TITLE, w)
 
     def open_drawings_takeoff(self):
         """แบบก่อสร้างพิมพ์เพื่อหารายการวัสดุ (owner, 2 Dec): the set, every plan followed by what the program
@@ -8758,6 +8767,7 @@ class BuildingPanel(QWidget):
             return
         dlg = BoqDialog(self)
         dlg.exec()
+        self._warn_book_site()
 
     def takeoff_data(self) -> dict:
         import json

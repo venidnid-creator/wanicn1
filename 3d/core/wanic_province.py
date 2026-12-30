@@ -1283,3 +1283,30 @@ def search_missing(province: str, keys, units=None, have=None, target=None, http
                 out[k] = (float(price), name, note(prov, src, lab)
                           + " — ราคาอ้างอิง: ข้อ 9.3.3 ให้สืบราคาในท้องที่และจัดทำบันทึกการสืบราคา", src, prov)
     return out
+
+
+# ---- the calc book's site (review 30 Dec) ----------------------------------------------------------------------
+
+def stamp_book_site(data) -> dict:
+    """Remember the province and the roof wind the calc book was printed with (``data["book_site"]``), so the
+    drawings and the BOQ printed later can say when they no longer match it."""
+    from core import wanic_calc as C
+    st = {"site": site_of(data), "wind": float(C.basis(data or {}).get("wind") or 0.0)}
+    (data if data is not None else {})["book_site"] = st
+    return st
+
+
+def book_site_warning(data) -> str:
+    """The warning when the job's province (or the wind it gives) is not the one the calc book used — '' when it
+    matches or no book was printed yet."""
+    st = (data or {}).get("book_site") or {}
+    if not st:
+        return ""
+    from core import wanic_calc as C
+    now, wind = site_of(data), float(C.basis(data or {}).get("wind") or 0.0)
+    if now == st.get("site") and abs(wind - float(st.get("wind") or 0.0)) < 1e-6:
+        return ""
+    was = st.get("site") or "ไม่ได้เลือกจังหวัด"
+    return (f"รายการคำนวณที่พิมพ์ไว้ใช้ {was} (ลม {float(st.get('wind') or 0):g} กก./ตร.ม.) แต่งานนี้เป็น "
+            f"{now or 'ไม่ได้เลือกจังหวัด'} (ลม {wind:g} กก./ตร.ม.) — ขนาดชิ้นส่วนในแบบและ BOQ จะไม่ตรงกับเล่มเดิม "
+            "ต้องพิมพ์รายการคำนวณใหม่")

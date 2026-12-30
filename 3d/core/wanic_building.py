@@ -9795,7 +9795,7 @@ def view_categories(groups, H, lift=0.0, n=0) -> list:
 # -- the owner (25 พ.ย. 69): a changed model is calculated again, every item --------------
 
 #: what does not move the structure: prices, the schedule, the stamp itself
-NOT_STRUCTURAL = {"prices", "price_src", "price_item", "labour", "labour_src", "obec", "schedule",
+NOT_STRUCTURAL = {"prices", "book_site", "price_src", "price_item", "labour", "labour_src", "obec", "schedule",
                   "province", "calc_stamp", "calc_at", "boq", "boq_info", "copies",
                   "model_measure", "auto_designed"}
 

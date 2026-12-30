@@ -47,6 +47,12 @@ def requirements(data) -> dict:
     plan = (max(xs) - min(xs)) * (max(ys) - min(ys)) if xs else 0.0
     area = sum(r["w"] * r["d"] for f in E["floors"] for r in f["rooms"])
     height = n * float(E["H"])
+    from core import wanic_boxing as BXf
+    facts = BXf.job_facts(data) if not area else []
+    if facts:                                         # a dome / boxing camp on its own (review 30 Dec: «0 ชั้น 0 ตร.ม.»)
+        n = 1
+        area = plan = sum(float(f_["area"]) for f_ in facts)
+        height = max(float(f_["top"]) for f_ in facts)
     reasons = []
     if use in GROUP_1:
         reasons.append("ข้อ 22 (1) คลังสินค้า โรงมหรสพ โรงแรม อาคารชุด หรือสถานพยาบาล")
@@ -61,6 +67,12 @@ def requirements(data) -> dict:
            "storeys": n, "area": area, "height": height, "use": use}
     if n > 3:
         out["notes"].append("ข้อ 21 อาคารสูงเกินสามชั้น: ช่องทางหนีไฟและโครงสร้างหลักต้องเป็นวัสดุไม่ติดไฟ")
+    for f_ in facts:
+        out["notes"].append(f"{f_['name']}: {f_['use']} 1 ชั้น · {f_['W']:.2f} × {f_['L']:.2f} ม. = {f_['area']:,.2f} "
+                            f"ตร.ม. · สูงถึงยอดหลังคา {f_['top']:.2f} ม. · {f_['structure']}")
+        if f_["area"] > 1000:
+            out["notes"].append("พื้นที่เกิน 1,000 ตร.ม.: ถ้าเข้าข่ายข้อ 22 โครงหลังคาต้องทนไฟ 1 ชม. เว้นแต่สูงจากพื้นเกิน 8 ม. "
+                                "และมีระบบดับเพลิงอัตโนมัติ (ข้อ 23 (4) (ข)) — เหล็กรูปพรรณต้องหุ้มหรือทาสีกันไฟตามอัตราที่กำหนด")
     if not reasons:
         out["notes"].append("ไม่เข้าข่ายข้อ 22 ตามประเภทการใช้อาคาร พื้นที่ และความสูงในโปรแกรม "
                             "(ผู้ออกแบบต้องยืนยันประเภทและขนาดอาคาร)")

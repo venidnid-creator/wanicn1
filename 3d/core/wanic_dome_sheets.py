@@ -266,6 +266,8 @@ def build(data, info=None) -> list:
     sheets(data, add)
     from core import wanic_boxing_sheets as BXS
     BXS.sheets(data, add)
+    if info.get("side3d") and plan:                        # «แบบ 3D»: the model itself (review 30 Dec)
+        add("A", "ทัศนียภาพ 3 มิติ", lambda sh, _a: D.whole_3d_sheet(sh, data), "ไม่ตามมาตราส่วน")
     out = []
     for s, fn in plan:
         out.append(s)
