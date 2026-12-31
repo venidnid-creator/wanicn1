@@ -4,7 +4,7 @@
 
 * ความไม่สม่ำเสมอแนวดิ่ง — ชั้นอ่อน (ASCE 7-16 ตาราง 12.3-2 ข้อ 1a/1b): Ki < 0.7 Ki+1 หรือ
   < 0.8 ค่าเฉลี่ย 3 ชั้นบน (รุนแรง 0.6 / 0.7), Ki = Vi / Δi จากการโยกตัวยืดหยุ่นของโครงข้อแข็ง;
-* ความไม่สม่ำเสมอเชิงบิด (ตาราง 12.3-1 ข้อ 1a/1b): δmax > 1.2 δavg (รุนแรง > 1.4) ภายใต้แรงที่เยื้อง
+* ความไม่สม่ำเสมอเชิงบิด (มยผ. 1301/1302-61 ข้อ 2.4.2.1 (1ก)/(1ข), ตาราง 12.3-1 ข้อ 1a/1b): δmax > 1.2 δavg (รุนแรง > 1.4) ภายใต้แรงที่เยื้อง
   ศูนย์กลางมวล–ศูนย์กลางความแข็ง + 5 % ของความกว้าง (12.8.4.2), ตัวขยาย Ax = (δmax / 1.2δavg)² ≤ 3
   (12.8.4.3); ความแข็งเสา 12EI/h³ ต่อต้น, พื้นแข็งเกร็ง;
 * ระยะห่างอาคาร (12.12.3): δM = Cd·δmax / Ie ที่ยอดอาคาร — ห่างแนวเขตที่ดินอย่างน้อย δM,
@@ -120,16 +120,53 @@ def torsion(data, lat) -> list:
                     best = max(best, dm / da)
             Ax = min(max((best / 1.2) ** 2, 1.0), 3.0)
             kind = "บิดรุนแรง (1b)" if best > 1.4 else "บิด (1a)" if best > 1.2 else ""
-            # ASCE 7-16 12.3.3 / มยผ. 1301/1302-61: an irregularity is a fault only where the design category
-            # bars it — 1a in category A–C is allowed with Ax (12.8.4.3), 1b in A–B; D and up: fixed (review 28 Dec)
+            # มยผ. 1301/1302-61 (owner 31 Dec «ให้ถูกต้อง»): ข้อ 2.4.3 bars no torsional irregularity — (1) in category ง
+            # only vertical (5ข); (4) category ง with (1ก)/(1ข): the diaphragm's connections take 1.25 × the force;
+            # ข้อ 3.5.3: categories ค and ง amplify the accidental torsion by Ax (≤ 3.0). The equivalent static method
+            # (this check) stands only where ตาราง 2.7-1 allows it: category ง with a torsional irregularity —
+            # importance I/II at most 2 storeys (or light frame); taller → the modal response spectrum is needed
             cat = sdc(lat.get("params") or {})
-            allowed = (kind == "บิด (1a)" and cat in "ABC") or (kind == "บิดรุนแรง (1b)" and cat in "AB")
-            out.append({"dir": d_, "storey": f_ + 1, "e": e, "ratio": best, "Ax": Ax, "kind": kind
-                        + (f" — อนุญาตในประเภทการออกแบบ {cat} โดยขยาย Ax" if allowed else
-                           f" · ประเภทการออกแบบ {cat}" if kind else ""),
+            storeys = len([f for f in (data or {}).get("floors") or [] if f.get("rooms")])
+            elf_ok = cat != "D" or storeys <= 2
+            allowed = bool(kind) and elf_ok
+            note = ""
+            if kind and allowed:
+                note = (f" — ใช้ได้ในประเภทการออกแบบ {cat}: ขยายแรงบิดโดยบังเอิญ Ax = {Ax:.2f} (ข้อ 3.5.3)"
+                        + (" · จุดต่อไดอะแฟรม/องค์อาคารเชื่อม ออกแบบด้วยแรง × 1.25 (ข้อ 2.4.3 (4))" if cat == "D" else ""))
+            elif kind:
+                note = (f" · ประเภทการออกแบบ {cat} สูง {storeys} ชั้น: วิธีแรงสถิตเทียบเท่าไม่อนุญาต (ตาราง 2.7-1) — "
+                        "ต้องวิเคราะห์ด้วยวิธีสเปกตรัมการตอบสนองแบบโหมด")
+            out.append({"dir": d_, "storey": f_ + 1, "e": e, "ratio": best, "Ax": Ax, "kind": kind + note,
                         "ok": not kind or allowed, "cm": cm, "cr": cr, "cat": cat,
                         "cols": [(c["x"], c["y"], c["mark"]) for c in cols], "xr": xr, "yr": yr,
-                        "xm": xm, "ym": ym})
+                        "xm": xm, "ym": ym, "Kt": Kt, "sumk": sum(kk), "e_inh": abs(cm - cr),
+                        "e_acc": 0.05 * width})
+    return out
+
+
+def torsion_factors(data, params) -> dict:
+    """{(dir, floor index): {(x, y): factor}} — each column's share of the storey shear grown by the storey's twist
+    (มยผ. 1301/1302-61 ข้อ 3.5: the inherent torsion Mt plus the accidental Mta = 5 % of the width, ข้อ 3.5.2,
+    × Ax in categories ค and ง with a torsional irregularity, ข้อ 3.5.3), rigid diaphragm: the column at distance
+    r from the centre of rigidity moves 1 + e·Σk·r/Kt times the floor's translation (never less than 1)."""
+    try:
+        rows = torsion(data, {"params": params})
+    except Exception:                                    # noqa: BLE001 — no plan to twist
+        return {}
+    out = {}
+    for t in rows:
+        if t.get("Kt", 0) <= 0:
+            continue
+        cat = t.get("cat", "")
+        ax = t["Ax"] if (cat in ("C", "D") and t["ratio"] > 1.2) else 1.0
+        e = t["e_inh"] + ax * t["e_acc"]
+        k = t["sumk"] / t["Kt"]
+        cr = t["xr"] if t["dir"] == "Y" else t["yr"]
+        fac = {}
+        for x, y, _mk in t["cols"]:
+            r = abs((x if t["dir"] == "Y" else y) - cr)
+            fac[(round(x, 3), round(y, 3))] = max(1.0, 1.0 + e * k * r)
+        out[(t["dir"], t["storey"] - 1)] = fac
     return out
 
 
@@ -147,8 +184,10 @@ def separation(data, lat, tors=None) -> dict:
     return out
 
 
-def diaphragm(data, lat) -> list:
-    """[{"level", "dir", "Fpx", "lo", "hi", "chord", "chord_cap", "v", "v_cap", "ok"}] (kg, kg/m)."""
+def diaphragm(data, lat, tors=None) -> list:
+    """[{"level", "dir", "Fpx", "lo", "hi", "chord", "chord_cap", "v", "v_cap", "ok"}] (kg, kg/m). In category ง with
+    a torsional irregularity (``tors``) the diaphragm's connections to the frames and collectors take 1.25 × the
+    force (มยผ. 1301/1302-61 ข้อ 2.4.3 (4)): the shear per metre along the frame lines ``v`` × 1.25 (``k125``)."""
     from core import wanic_building as B
     from core import wanic_rc as R
     p = lat["params"]
@@ -177,6 +216,9 @@ def diaphragm(data, lat) -> list:
             M = wl * s ** 2 / 8
             T = M / depth                                    # kg
             v = wl * s / 2 / depth                           # kg/m
+            k125 = 1.25 if any(t.get("cat") == "D" and t.get("ratio", 0) > 1.2 for t in (tors or [])
+                               if t.get("storey") == lvl) else 1.0              # storey j's floor is level j
+            v *= k125
             slabs = [lib.get(sl["mark"]) or {} for sl in E["slabs"] if int(sl.get("floor", 0)) == lvl]
             slab = min(slabs, key=lambda q: float(q.get("t", 0.1) or 0.1)) if slabs else {}
             t = float(slab.get("t", 0.10) or 0.10) * 1000
@@ -193,7 +235,7 @@ def diaphragm(data, lat) -> list:
                 Ach = a_ if not Ach else min(Ach, a_)
             chord_cap = 0.9 * Ach * float(lat.get("_fy") or 4000.0)               # cm² × ksc = kg
             out.append({"level": lvl, "dir": d_, "Fpx": Fp, "lo": lo, "hi": hi, "span": s, "depth": depth,
-                        "chord": T, "chord_cap": chord_cap, "v": v, "v_cap": v_cap, "t": t / 1000,
+                        "chord": T, "chord_cap": chord_cap, "v": v, "v_cap": v_cap, "t": t / 1000, "k125": k125,
                         "ok": T <= chord_cap + 1e-6 and v <= v_cap + 1e-6})
     return out
 
@@ -274,5 +316,5 @@ def report(data, lat=None) -> dict:
                _wall=b_.get("wall_kg_m2", 180))
     tors = torsion(data, lat)
     soft = soft_storey(lat)
-    return {"soft": soft, "torsion": tors, "gap": separation(data, lat, tors), "diaphragm": diaphragm(data, lat),
+    return {"soft": soft, "torsion": tors, "gap": separation(data, lat, tors), "diaphragm": diaphragm(data, lat, tors),
             "infill": infill(data, lat), "SDS": sds_sd1(p)[0], "params": p}

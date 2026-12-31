@@ -330,6 +330,13 @@ def analyse(data) -> dict:
                 V = [sum(F[k:]) for k in range(len(F))]
                 P_above = [sum(w for _j, _h, w in lv[k:]) for k in range(len(lv))]
                 drift[d_] = FR.drifts(f_["delta"], H, Cd, float(p["I"]), V, P_above)
+    tf = {}
+    if p.get("eq_on"):                                  # the storey's twist on each column (มยผ. 1301/1302-61 ข้อ 3.5)
+        try:
+            from core import wanic_eq_global as EQG
+            tf = EQG.torsion_factors(data, p)
+        except Exception:                               # noqa: BLE001
+            tf = {}
     for f in range(nfl):
         cols = [c for c in grav["cards"] if c["floor"] == f]
         if not cols:
@@ -358,6 +365,9 @@ def analyse(data) -> dict:
                     else:
                         Vc = Vs / len(cols)
                         Mc = Vc * H / 2
+                    if act == "แผ่นดินไหว":
+                        tk = tf.get((d_, f), {}).get((round(c["x"], 3), round(c["y"], 3)), 1.0)
+                        Mc, Vc = Mc * tk, Vc * tk
                     # a frame along X bends its columns across b (the side along x), along Y across h
                     curve = C.pm_curve(c["spec"], b_, depth="b" if d_ == "X" else "h")
                     if b_["method"] == "SDM":
@@ -372,6 +382,8 @@ def analyse(data) -> dict:
                             worst = (r, c, Pu, Mu, Vc)
                 r, c, Pu, Mu, Vc = worst
                 checks.append({"floor": f, "action": act, "dir": d_, "V": Vs, "Vc": Vc, "Mu": Mu, "Pu": Pu,
+                               "torsion": tf.get((d_, f), {}).get((round(c["x"], 3), round(c["y"], 3)), 1.0)
+                               if act == "แผ่นดินไหว" else 1.0,
                                "ratio": r, "col": f"{c['mark']} ({c['x']:.2f}, {c['y']:.2f})", "n": len(cols),
                                "Q": Q, "ds": ds})
     method = "frame" if any(fr.values()) else "equal"

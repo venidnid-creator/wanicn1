@@ -57,3 +57,26 @@ def test_the_torsion_fix_passes_with_one_mark_per_line():
     EX.fix(d)
     rep = EQG.report(d, LT.analyse(d))
     assert all(t["ok"] for t in rep["torsion"])
+
+
+def test_torsion_follows_mpy_1301_1302_61():
+    """Owner 31 Dec «ให้ถูกต้อง» (มยผ. 1301/1302-61): (1ก)/(1ข) are not barred in category ง (ข้อ 2.4.3 (1) bars only
+    vertical 5ข) — Ax amplifies the accidental torsion (ข้อ 3.5.3), the diaphragm's connections take × 1.25 (ข้อ 2.4.3
+    (4)); over 2 storeys in ง the equivalent static method is not allowed (ตาราง 2.7-1); the columns take the twist."""
+    from core import wanic_eq_global as EQG
+    from core import wanic_lateral as LT
+    d = _data(split=False)
+    lat = LT.analyse(d)
+    rep = EQG.report(d, lat)
+    t = next(x for x in rep["torsion"] if x["dir"] == "Y")
+    assert t["cat"] == "D" and t["ratio"] > 1.2 and t["ok"] and "ข้อ 3.5.3" in t["kind"] and "1.25" in t["kind"]
+    assert any(dp["k125"] == 1.25 for dp in rep["diaphragm"])
+    tw = [c["torsion"] for c in lat["checks"] if c["action"] == "แผ่นดินไหว" and c["dir"] == "Y"]
+    assert tw and tw[0] > 1.0
+    assert all(c["torsion"] == 1.0 for c in lat["checks"] if c["action"] == "ลม")
+    import copy
+    d3 = copy.deepcopy(d)
+    for _ in range(2):
+        d3["floors"].append(copy.deepcopy(d["floors"][0]))
+    t3 = [x for x in EQG.torsion(d3, {"params": lat["params"]}) if x["kind"] and x["kind"].startswith("บิด")]
+    assert all(not x["ok"] and "ตาราง 2.7-1" in x["kind"] for x in t3)

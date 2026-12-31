@@ -21,7 +21,10 @@ def test_book_card_footing_pressure_matches_the_calculation_after_design():
     q_calc = {m.name.split(" ")[0]: m.ratio for m in r["members"] if m.group == "footing"}
     for row in CC.footing_rows(r, d):
         if row["mark"].startswith("CF") and row["mark"] in q_calc:
-            assert abs(row["q"] / row["soil"] - q_calc[row["mark"]]) < 0.01, row["mark"]
+            # the calculation's ratio is the worst of its checks (soil, bending, shear): the card's soil pressure is
+            # the same or, where the slab's own check governs (review 31 Dec: CF1 by its bars), below it
+            assert row["q"] / row["soil"] <= q_calc[row["mark"]] + 0.01, row["mark"]
+            assert bool(row["ok"]) == (q_calc[row["mark"]] <= 1.0 + 1e-9), row["mark"]
     CC.attach_lateral_moments(r, d)
     assert AD.advise(r, d) == []
 
