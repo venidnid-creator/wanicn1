@@ -86,3 +86,23 @@ def test_the_dialog_lists_the_finds_and_puts_them_into_the_project():
     assert dlg.items.item(0).text().startswith("✓")
     assert dlg.apply_all() == 1 and boq.panel.written["prices"][k] == 3080.0
     assert dlg.items.count() == 1 and dlg.current() == "ทรายหยาบ"
+
+
+def test_a_grade_the_list_lacks_takes_the_next_stronger_one():
+    """Owner 31 Dec: «คอนกรีต 280 มีในพาณิชย์ แต่ถอดวัสดุเป็น 240 ให้ปรับเป็น 280 ได้เลย วัสดุอื่น ๆ ก็เหมือนกัน»."""
+    from core import wanic_province as P
+    items = [("คอนกรีตผสมเสร็จ มอก. 213-2560 กำลังอัดประลัยรูปลูกบาศก์ 280 กก./ตร.ซม.", "ลบ.ม.", 3080.0),
+             ("คอนกรีตผสมเสร็จ มอก. 213-2560 กำลังอัดประลัยรูปลูกบาศก์ 210 กก./ตร.ซม.", "ลบ.ม.", 2960.0),
+             ('ท่อ พีวีซี แข็ง ท่อประปา ชั้น 13.5 ยาว 4 เมตร เส้นผ่านศูนย์กลาง 3/4" ตราหนึ่ง', "ท่อน", 80.0),
+             ('ท่อ พีวีซี แข็ง ท่อประปา ชั้น 5 ยาว 4 เมตร เส้นผ่านศูนย์กลาง 3/4" ตราหนึ่ง', "ท่อน", 40.0)]
+    c, t = "คอนกรีตผสมเสร็จ 240 กก./ตร.ซม. (ลูกบาศก์)", 'ท่อ PVC 3/4" ชั้น 8.5'
+    got = P.match(items, [c, t], {c: "ลบ.ม.", t: "ม."})
+    assert got[c][0] == 3080.0 and got[c][1].startswith("ปรับเป็นคอนกรีต 280")      # never the weaker 210
+    assert got[t][0] == 20.0 and "ชั้น 13.5" in got[t][1]                           # a stronger class first
+    only5 = [items[0], items[3]]
+    g = P.match(only5, [t], {t: "ม."})                     # a pipe is not structure: a weaker class, said so
+    assert g[t][0] == 10.0 and "ต่ำกว่าแบบ" in g[t][1]
+    no_up = [items[1]]
+    assert c not in P.match(no_up, [c], {c: "ลบ.ม."})          # concrete (structure) never takes a weaker grade
+    k = "คอนกรีตผสมเสร็จ 210 กก./ตร.ซม. (ลูกบาศก์)"
+    assert P.match(items, [k], {k: "ลบ.ม."})[k] == (2960.0, items[1][0])            # the grade itself when listed

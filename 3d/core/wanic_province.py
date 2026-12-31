@@ -775,6 +775,14 @@ def match(items, keys, units=None, cutoff: float = 0.8) -> dict:
         found = candidates(key, rows, cutoff)
         if found:
             take(key, *found)
+    for key, (p, name) in list(out.items()):       # a stronger grade put in its place: said on the line
+        a, b = _strength(_norm(key)), _strength(_norm(name))
+        ca, cb = re.search(r"ชั้น\s*([\d.]+)", key), re.search(r"ชั้น\s*([\d.]+)", name)
+        if "ผสมเสร็จ" in key and a and b and b > a:
+            out[key] = (p, f"ปรับเป็นคอนกรีต {b} กก./ตร.ซม. (สูงกว่าแบบ {a} — บัญชีไม่มี {a}): {name}")
+        elif ca and cb and float(cb.group(1)) != float(ca.group(1)):
+            hi = "สูงกว่า" if float(cb.group(1)) > float(ca.group(1)) else "ต่ำกว่า"
+            out[key] = (p, f"ปรับเป็นท่อชั้น {cb.group(1)} ({hi}แบบ ชั้น {ca.group(1)} — บัญชีไม่มี): {name}")
     # a PDF's text may hold the Thai marks a letter late: what is still missing is looked
     # for again with the marks left out of both sides (the units stay as they are)
     loose = [(n, u, p, re.sub(r"(?<=[\u0e00-\u0e7f])\s+(?=[\u0e00-\u0e7f])", "", _strip(nn)))
@@ -807,12 +815,33 @@ def candidates(key: str, rows, cutoff: float = 0.8, loose: bool = False):
         hits = [r for r in rows if re.search(sized[0], re.sub(r"\s+", " ", r[0].lower()))]
         if hits:
             return hits, sized[1]
+        # owner 31 Dec «วัสดุที่ไม่เข้ากัน … ให้ปรับได้เลย จะได้มีราคาตรงกับพาณิชย์»: a PVC class the list lacks →
+        # another class it has
+        c = re.search(r"ชั้น\\s\*([\d\\.]+)\\b", sized[0])
+        if c:
+            want = float(c.group(1).replace("\\", ""))
+            # owner 31 Dec «วัสดุอื่น ๆ เปลี่ยนได้หมดตามพาณิชย์จังหวัด ยกเว้นวัสดุที่ใช้ในโครงสร้างอาคาร»: a pipe is not
+            # structure — a stronger class first, else the nearest weaker one the list has (said on the line)
+            for up in sorted((5.0, 8.5, 13.5), key=lambda x: (x < want, abs(x - want))):
+                if up == want:
+                    continue
+                pat = sized[0].replace(c.group(0), rf"ชั้น\s*{re.escape(f'{up:g}')}\b")
+                hits = [r for r in rows if re.search(pat, re.sub(r"\s+", " ", r[0].lower()))]
+                if hits:
+                    return hits, sized[1]
     rule = next((r for r in rules if re.search(r[0], nk)), None)
     if rule:
         if rule[1] is None:                        # ready-mixed by strength
             st = _strength(nk)
-            return [r for r in rows if r[3].startswith(S_("คอนกรีต"))
-                    and S_("ผสมเสร็จ") in r[3] and _strength(r[3]) == st], None
+            mixed = [r for r in rows if r[3].startswith(S_("คอนกรีต")) and S_("ผสมเสร็จ") in r[3]]
+            same = [r for r in mixed if _strength(r[3]) == st]
+            if same or not st:
+                return same, None
+            # owner 31 Dec: the strength the list lacks → the nearest stronger one it has (240 → 280), never weaker —
+            # concrete is structure («รายการคำนวณโครงสร้างยังต้องรับแรงได้เหมือนเดิม»): the calc stays at the design
+            # strength, the stronger concrete only adds margin
+            up = sorted({_strength(r[3]) for r in mixed if (_strength(r[3]) or 0) > st})
+            return ([r for r in mixed if _strength(r[3]) == up[0]] if up else []), None
         return [r for r in rows if re.search(rule[1], r[3])], rule[2]
     same = [r for r in rows if r[3] == nk]
     if same:
