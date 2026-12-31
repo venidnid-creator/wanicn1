@@ -770,8 +770,9 @@ def compute(data, gate: bool = False) -> dict:
             bm = lib[e["mark"]]
             b, h = float(bm["b"]), float(bm["h"])
             L = math.hypot(e["p1"][0] - e["p0"][0], e["p1"][1] - e["p0"][1])
-            clear = max(L - _col_half(E, lib, e["p0"], e["level"]) -
-                        _col_half(E, lib, e["p1"], e["level"]), 0.0)
+            c0_, c1_ = (B.tip_cut(E, lib, e, q_) for q_ in (e["p0"], e["p1"]))
+            clear = max(L - (_col_half(E, lib, e["p0"], e["level"]) if c0_ is None else c0_) -
+                        (_col_half(E, lib, e["p1"], e["level"]) if c1_ is None else c1_), 0.0)
             vol += b * h * clear
             basis[e["mark"]] = basis.get(e["mark"], 0.0) + clear
             bk({"ground": "ground_beam", "mid": "beam", "roof": "roof_beam"}[which], e["mark"],

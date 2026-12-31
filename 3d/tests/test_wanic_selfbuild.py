@@ -215,3 +215,67 @@ def test_floor_loads_reach_the_columns():
     ca, cb = dict(C.analyse(a)["columns"]), dict(C.analyse(b)["columns"])
     assert all(cb[k] > ca[k] for k in ca)
     assert C.room_live({"ll_floor": 200.0}, {"loads": {"ll": 100}})[0] == 200.0   # never below the law
+
+
+def test_cantilever_tip_joint_no_overlap():
+    """«ให้คานที่ยื่นออกมาเป็นหลัก และคานที่ฝากไม่ให้วัสดุอมกัน» (owner 31 Dec): at a tip the cantilever runs to the
+    edge beam's outer face, the edge beam stops at the cantilever's sides — the model and the take-off alike."""
+    from core import wanic_selfbuild as S
+    from core import wanic_building as B
+    from core import wanic_quantities as Q
+
+    class Sc:
+        groups = []
+    sc = Sc()
+    d0 = S.defaults()
+    sc.groups += S.build("grid", dict(d0, type="3x2", at=(0, 0, 0)))
+    sc.groups += S.build("deck", dict(d0, type="y0", deck_L=1.5), S.grids(sc)[-1])
+    d, _u = S.to_building_data(sc)
+    E = B.elements(d)
+    lib = E["lib"]
+    cants = [e for e in E["beams"] if e.get("cant")]
+    edges = [e for e in E["beams"] if e.get("deck_edge")]
+    for e in cants:
+        hw = float(lib[edges[0]["mark"]]["b"]) / 2
+        assert abs(B.tip_cut(E, lib, e, e["p1"]) + hw) < 1e-9             # longer by half the edge beam
+        assert B.tip_cut(E, lib, e, e["p0"]) is None                      # the column end as before
+    for e in edges:
+        for p in (e["p0"], e["p1"]):
+            assert abs(B.tip_cut(E, lib, e, p) - float(lib[cants[0]["mark"]]["b"]) / 2) < 1e-9
+    # the built pieces at the deck's tips: no two beams share any volume
+    groups, _n = B.build(d, ("structure",))
+
+    def box(g):
+        vs = [getattr(v, "position", v) for v in g.mesh.vertices]
+        xyz = [(v.x(), v.y(), v.z()) for v in vs]
+        return [(min(q[k] for q in xyz), max(q[k] for q in xyz)) for k in range(3)]
+    tip_y = -1.5
+    near = [box(g) for g in groups if ((g.ext or {}).get(B.EXT_KEY) or {}).get("kind") == "beam"]
+    near = [b for b in near if b[1][0] < tip_y + 0.3]                     # the beams reaching the outer line
+    assert len(near) == 4 + 3
+    for i_, a in enumerate(near):
+        for b in near[i_ + 1:]:
+            ov = [min(a[k][1], b[k][1]) - max(a[k][0], b[k][0]) for k in range(3)]
+            assert min(ov) <= 1e-6, (a, b)                                 # touching faces only
+    out_face = min(b[1][0] for b in near)
+    assert all(abs(b[1][0] - out_face) < 1e-6 for b in near)               # cantilevers flush with the edge beam
+
+
+def test_self_built_deck_no_overlap():
+    """The pieces built by hand follow the same joint: the cantilevers to the outer face, the edge beams between."""
+    from core import wanic_selfbuild as S
+
+    class Sc:
+        groups = []
+    sc = Sc()
+    d0 = S.defaults()
+    sc.groups += S.build("grid", dict(d0, type="3x2", at=(0, 0, 0)))
+    gs = [g for g in S.build("deck", dict(d0, type="y0", deck_L=1.5), S.grids(sc)[-1]) if g.name.startswith("คาน")]
+    bx = []
+    for g in gs:
+        xyz = [(v.position.x(), v.position.y(), v.position.z()) for v in g.mesh.vertices]
+        bx.append([(min(q[k] for q in xyz), max(q[k] for q in xyz)) for k in range(3)])
+    for i, a in enumerate(bx):
+        for b in bx[i + 1:]:
+            assert min(min(a[k][1], b[k][1]) - max(a[k][0], b[k][0]) for k in range(3)) <= 1e-6
+    assert len({round(b[1][0], 6) for b in bx}) == 1                       # one outer face

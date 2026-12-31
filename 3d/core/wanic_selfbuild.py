@@ -428,12 +428,17 @@ def _build_deck(spec, grid):
     pts = [(v, y0) if dy else (x0, v) for v in st]
     tips = [(p[0] + dx * L, p[1] + dy * L) for p in pts]
     out = []
+    # the cantilever the main member, out to the edge beam's outer face; the edge beam between the cantilevers'
+    # sides — no concrete in both (owner 31 Dec «ให้คานที่ยื่นออกมาเป็นหลัก และคานที่ฝากไม่ให้วัสดุอมกัน»)
     for i, (p, q) in enumerate(zip(pts, tips)):
         m = Mesh()
-        _bar(m, p, q, b, top - h, top)
+        _bar(m, p, (q[0] + dx * b / 2, q[1] + dy * b / 2), b, top - h, top)
         out.append(_group(m, f"คานยื่น {b:.2f} × {h:.2f} ม. ยื่น {L:.2f} ม. #{i + 1}", "deck", "beam", "คาน", CONCRETE,
-                          spec, [("คอนกรีตคาน", "ลบ.ม.", b * h * L), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * L)]))
+                          spec, [("คอนกรีตคาน", "ลบ.ม.", b * h * (L + b / 2)), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * (L + b / 2))]))
     for i, (p, q) in enumerate(zip(tips, tips[1:])):
+        ex, ey = (q[0] - p[0]) / math.dist(p, q), (q[1] - p[1]) / math.dist(p, q)
+        p = (p[0] + ex * b / 2, p[1] + ey * b / 2)
+        q = (q[0] - ex * b / 2, q[1] - ey * b / 2)
         Lb = math.dist(p, q)
         m = Mesh()
         _bar(m, p, q, b, top - h, top)

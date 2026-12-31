@@ -1087,6 +1087,35 @@ def cant_slab_room(c) -> dict:
 CANT_SLAB_NAME = "กันสาด ค.ส.ล."
 
 
+def tip_cut(E, lib, e, p):
+    """At the free tip of cantilever beams (a hanging point, ``E["hang"]``) no column stands: the cantilever is the
+    main member and runs out to the outer face of the edge beam across it, the edge beam stops at the cantilever's
+    side — no concrete counted twice (owner 31 Dec «ให้คานที่ยื่นออกมาเป็นหลัก และคานที่ฝากไม่ให้วัสดุอมกัน»).
+    The signed length off the beam's end at ``p`` (negative: longer), or None where ``p`` is no such tip."""
+    key = (round(p[0], 6), round(p[1], 6))
+    hang = {(round(q[0], 6), round(q[1], 6)): k for q, k in (E.get("hang") or {}).items()}
+    if hang.get(key) != e["level"]:
+        return None
+    L = math.hypot(e["p1"][0] - e["p0"][0], e["p1"][1] - e["p0"][1]) or 1.0
+    ux, uy = (e["p1"][0] - e["p0"][0]) / L, (e["p1"][1] - e["p0"][1]) / L
+    best = 0.0
+    for o in E["beams"]:
+        if o is e or o["level"] != e["level"]:
+            continue
+        if key not in ((round(o["p0"][0], 6), round(o["p0"][1], 6)), (round(o["p1"][0], 6), round(o["p1"][1], 6))):
+            continue
+        Lo = math.hypot(o["p1"][0] - o["p0"][0], o["p1"][1] - o["p0"][1]) or 1.0
+        vx, vy = (o["p1"][0] - o["p0"][0]) / Lo, (o["p1"][1] - o["p0"][1]) / Lo
+        if abs(ux * vx + uy * vy) > 0.5:
+            continue                                     # the same line, not across
+        hw = float(lib.get(o["mark"], {}).get("b", 0.2)) / 2
+        if e.get("cant"):
+            best = min(best, -hw)                        # the cantilever: out to the edge beam's outer face
+        elif o.get("cant"):
+            best = max(best, hw)                         # the edge beam: from the cantilever's side
+    return best
+
+
 def cant_decks(data) -> list:
     """พื้นวางบนคานยื่น (owner 31 Dec «มีคานยื่นออกมา มีพื้นวางบนคาน มีการปูกระเบื้อง และมีน้ำหนักอื่นอยู่บนพื้น»): a floor
     out past a beam line, on cantilever beams from the points along that line and an edge beam over their tips —
@@ -2780,6 +2809,9 @@ def structure_members(data) -> tuple[list, dict]:
         ux, uy = (p1[0] - p0[0]) / L, (p1[1] - p0[1]) / L
 
         def cut(p):
+            tc = tip_cut(E, lib, e, p)
+            if tc is not None:
+                return tc
             hb = half_at.get((e["level"], round(p[0], 6), round(p[1], 6)))
             return 0.0 if hb is None else abs(ux) * hb[0] + abs(uy) * hb[1]
         a, c_ = cut(p0), cut(p1)
