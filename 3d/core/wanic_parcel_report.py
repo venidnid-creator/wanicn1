@@ -22,8 +22,13 @@ class _Rep(LP.Report):
     def __init__(self, path, info):
         super().__init__(path, info)
         self._first = True
+        self.toc = []
 
     def page(self, title, sub=""):
+        self._page(title, sub)
+        self.toc.append((sub or title, self.n))
+
+    def _page(self, title, sub=""):
         if self._first:
             self._first = False
             self.n = 0
@@ -107,13 +112,110 @@ def _rows(r, x, y, widths, heads, rows, title, sub, size=3.1, h=5.6, bottom=272)
     return y
 
 
+THAI_MONTHS = ("มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน",
+               "ตุลาคม", "พฤศจิกายน", "ธันวาคม")
+
+
+def thai_date(d=None) -> str:
+    import datetime
+    d = d or datetime.date.today()
+    return f"{d.day} {THAI_MONTHS[d.month - 1]} {d.year + 543}"
+
+
+def contents(toc) -> list:
+    """[(heading, page)] of the report's sections: the first page of each, continuations left out."""
+    out, seen = [], set()
+    for head, n in toc:
+        h = str(head).replace("(ต่อ)", "").strip()
+        if h and h not in seen:
+            seen.add(h)
+            out.append((h, n))
+    return out
+
+
+def _cover(r, res, info, toc):
+    """The book's cover (owner 31 Dec «เพิ่มหน้าปกและสารบัญให้เป็นรูปเล่ม») — not numbered."""
+    r._first = False                                     # the PDF's first page: no newPage before it
+    doc = info.get("doc") or {}
+    f = doc.get("fields") or {}
+    r.box(0, 0, 210, 70, LP.NAVY)
+    r.box(0, 70, 210, 2.2, LP.GOLD)
+    r.text(18, 16, 174, 16, "รายงานการสำรวจแปลงที่ดิน", 10.5, LP.WHITE, Qt.AlignLeft | Qt.AlignVCenter, bold=True)
+    r.text(18, 34, 174, 10, "หมุดหลักเขต ด้าน มุม การปิดวงรอบ เนื้อที่ ตำแหน่งแปลง แผนที่ ผังเมือง และแหล่งที่มาของการคำนวณ",
+           3.8, QColor("#BFD0DA"), Qt.AlignLeft | Qt.AlignVCenter, wrap=True)
+    if doc.get("parcel_name"):
+        r.text(18, 50, 174, 12, str(doc["parcel_name"]), 7.0, LP.GOLD, Qt.AlignLeft | Qt.AlignVCenter, bold=True)
+    names = (("deed", "โฉนดเลขที่"), ("parcel", "เลขที่ดิน"), ("survey", "หน้าสำรวจ"), ("rawang", "ระวาง"))
+    rows = [(a, str(f[k])) for k, a in names if f.get(k)]
+    place = " ".join(f"{a}{f[k]}" for k, a in (("tambon", "ตำบล"), ("amphoe", "อำเภอ"), ("province", "จังหวัด"))
+                     if f.get(k))
+    if place:
+        rows.append(("ที่ตั้ง", place))
+    rows.append(("เนื้อที่ (คำนวณจากพิกัด)", f"{res['area']:,.2f} ตร.ม. = {res['area_rai']}"))
+    if doc.get("rnw"):
+        rows.append(("เนื้อที่ตามเอกสาร", "{} ไร่ {} งาน {:.1f} ตารางวา".format(*doc["rnw"])))
+    rows.append(("หมุดหลักเขต", f"{res['n']} หมุด · เส้นรอบรูป {res['perimeter']:,.2f} ม."))
+    geo = info.get("geo") or []
+    if geo:
+        la, lo = P.centre_ll(geo)
+        rows.append(("พิกัดกลางแปลง", f"{P.latlon_dms(la, 'N', 'S')} {P.latlon_dms(lo, 'E', 'W')}"))
+    y = r.table(18, 82, (58, 116), ("รายการ", "ข้อมูล"), rows, 7.0, 3.6) + 6
+    _plot(r, res, 18, y, 174, max(60.0, 238 - y))
+    r.p.setPen(r.pen(LP.LINE))
+    r.p.drawLine(r.at(18, 246), r.at(192, 246))
+    who = " · ".join(x for x in (info.get("engineer"), info.get("qualification")) if x)
+    r.text(18, 250, 174, 7, "ผู้สำรวจและคำนวณ: " + (who or "………………………………………………"), 3.8, LP.INK)
+    r.text(18, 258, 174, 7, f"วันที่จัดทำรายงาน: {thai_date()}", 3.8, LP.INK)
+    r.text(18, 266, 174, 7, f"จำนวน {max(n for _h, n in toc) if toc else 0} หน้า (ไม่รวมปกและสารบัญ)", 3.4, LP.GREY)
+    r.text(18, 280, 174, 6, "จัดทำด้วยโปรแกรม WANICNSURVEY", 3.0, LP.GREY)
+
+
+def _contents_page(r, toc):
+    r.w.newPage()
+    r.box(0, 0, 210, 20, LP.NAVY)
+    r.box(0, 20, 210, 1.2, LP.GOLD)
+    r.text(15, 4, 180, 12, "สารบัญ", 6.4, LP.WHITE, Qt.AlignLeft | Qt.AlignVCenter, bold=True)
+    r.text(170, 26, 25, 5, "หน้า", 3.2, LP.GREY, Qt.AlignRight | Qt.AlignTop, bold=True)
+    y = 33
+    for i, (head, n) in enumerate(contents(toc), 1):
+        h_ = r.text(15, y, 155, 14, f"{i}. {head}", 3.6, LP.INK, Qt.AlignLeft | Qt.AlignTop, wrap=True)
+        r.text(175, y, 20, 6, str(n), 3.6, LP.INK, Qt.AlignRight | Qt.AlignTop)
+        r.p.setPen(r.pen(LP.LINE, .15, Qt.DotLine))
+        r.p.drawLine(r.at(15, y + h_ + .8), r.at(195, y + h_ + .8))
+        y += h_ + 3.2
+    r.n = 0                                              # the body starts at หน้า 1
+
+
 def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
-    """The report; returns its page count."""
+    """The report; returns its page count (with ``info["book"]``: a cover and contents before it, not counted)."""
     info = dict({"project": "", "engineer": "", "qualification": ""}, **(info or {}))
+    toc = None
+    if info.get("book"):
+        import os
+        import tempfile
+        fd, tmp = tempfile.mkstemp(suffix=".pdf")
+        os.close(fd)
+        try:                                             # a first pass for the page numbers of the contents
+            first = dict(info, book=False)
+            toc = _body(_Rep(tmp, first), res, first, zoning)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
     r = _Rep(path, info)
-    title = "รายงานการคำนวณแปลงที่ดิน" + (f" — {(info.get('doc') or {})['parcel_name']}"
+    if toc is not None:
+        _cover(r, res, info, toc)
+        _contents_page(r, toc)
+    _body(r, res, info, zoning)
+    return r.n
+
+
+def _body(r, res, info, zoning):
+    """The report's pages after the cover; returns the contents [(heading, page)]."""
+    title = "รายงานการสำรวจแปลงที่ดิน" + (f" — {(info.get('doc') or {})['parcel_name']}"
                                          if (info.get("doc") or {}).get("parcel_name") else "")
-    sub = "ทิศ มุม อะซิมุท แบริ่ง การปิดวงรอบ การปรับแก้ และเนื้อที่"
+    sub = "ข้อมูลแปลง เอกสารที่ดิน และเลขระวาง"
     r.page(title, sub)
     y = 28
     r.head(15, y, "ข้อมูลแปลงที่ดิน")
@@ -173,7 +275,7 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
         y = 30
     _plot(r, res, 15, y, 180, 272 - y)
     if info.get("geo"):
-        for rad in (2000.0, 500.0, 100.0, 50.0, 10.0):  # owner 31 Dec: 2 km, 500 / 100 m, then 50 / 10 m
+        for rad in (2000.0, 500.0, 100.0, 50.0):       # owner 31 Dec: 2 km, 500 / 100 / 50 m (10 m dropped: not sharp)
             vicinity(r, info, title, rad)
 
     r.page(title, "ด้านของแปลง: ระยะ อะซิมุท แบริ่ง ΔE ΔN และทิศ")
@@ -339,7 +441,7 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
         y += r.text(15, y, 180, 10, head, 3.4, LP.NAVY, top, bold=True, wrap=True) + 0.8
         y += r.text(19, y, 176, 40, body, 3.0, LP.INK, top, wrap=True) + 3
     r.p.end()
-    return r.n
+    return r.toc
 
 
 def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
@@ -421,6 +523,25 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
     rad = abs(ctr.y() - edge.y())
     p.setPen(QPen(QColor("#C2412D"), .45 * r.mm, Qt.DashLine))
     p.drawEllipse(ctr, rad, rad)
+    # the radius written on the picture (owner 31 Dec «รัศมีรูปภาพให้ใส่เข้าไปในรายงานด้วย»): a line from the middle to
+    # the circle, north-east, with «รัศมี …» on a white tag
+    import math as _m
+    tip = QPointF(ctr.x() + rad * _m.cos(_m.radians(-35)), ctr.y() + rad * _m.sin(_m.radians(-35)))
+    p.setPen(QPen(QColor("#C2412D"), .35 * r.mm))
+    p.drawLine(ctr, tip)
+    mid = QPointF((ctr.x() + tip.x()) / 2, (ctr.y() + tip.y()) / 2)
+    p.setFont(r.font(3.0, True))
+    tag = f"รัศมี {rtxt}"
+    fm = __import__("PySide6.QtGui", fromlist=["QFontMetricsF"]).QFontMetricsF(p.font())
+    tw, th = fm.horizontalAdvance(tag) + 1.6 * r.mm, fm.height() + .6 * r.mm
+    p.setPen(QPen(QColor("#C2412D"), .25 * r.mm))
+    p.setBrush(QColor(255, 255, 255, 235))
+    from PySide6.QtCore import QRectF as _R
+    box = _R(mid.x() - tw / 2, mid.y() - th - .8 * r.mm, tw, th)
+    p.drawRoundedRect(box, .8 * r.mm, .8 * r.mm)
+    p.setPen(QColor("#C2412D"))
+    p.drawText(box, int(Qt.AlignCenter), tag)
+    p.setBrush(Qt.NoBrush)
     # the parcel (drawn to scale, and a marker since it is small at this scale)
     p.setPen(QPen(QColor("#FFD23F") if src == "esri" else QColor("#C2412D"), .5 * r.mm))
     p.setBrush(Qt.NoBrush if src == "esri" else QColor(194, 65, 45, 110))   # the ground shows on the picture

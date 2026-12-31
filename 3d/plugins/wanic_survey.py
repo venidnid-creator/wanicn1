@@ -3444,7 +3444,8 @@ class SurveyPanel(QWidget):
             doc["shared"] = one.get("shared") or {}
             doc["fields"] = dict(doc.get("fields") or {})
         info = {"project": self.ld_path.text().strip(), "engineer": "", "qualification": "", "doc": doc,
-                "zone": z_, "datum": d_, "opener": getattr(self, "_report_opener", None)}
+                "zone": z_, "datum": d_, "opener": getattr(self, "_report_opener", None),
+                "book": True}                            # a cover and contents (owner 31 Dec)
         try:
             from core import wanic_calc as C_
             d0 = getattr(C_, "DEFAULTS", None) or {}

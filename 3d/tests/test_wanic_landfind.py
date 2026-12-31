@@ -179,3 +179,32 @@ def test_five_radii_and_the_close_ones_on_the_satellite_picture(tmp_path):
     imagery = sorted({z for sat, z in asked if sat})
     assert imagery == [19, 20]                          # 20 tried, the placeholder seen, 19 used
     assert any(not sat for sat, _z in asked)            # the street map for the wide ones
+
+
+def test_the_report_is_a_book_with_a_cover_and_contents(tmp_path):
+    """Owner 31 Dec «เพิ่มหน้าปกและสารบัญให้เป็นรูปเล่ม»; «ตัดภาพที่ 6 ทิ้ง» — no 10 m map."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_parcel_report as PR
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_rai.setValue(0)
+    sp.ld_ngan.setValue(3)
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
+    sp.landdoc_find("7.912345, 98.354321", open_=False)
+    res = sp.parcel_run()
+    info = {"doc": {}, "geo": __import__("core.wanic_parcel", fromlist=["geo"]).geo(res, 47, "WGS84"), "zone": 47,
+            "datum": "WGS84"}
+    plain = PR.write(str(tmp_path / "plain.pdf"), res, dict(info))
+    book = PR.write(str(tmp_path / "book.pdf"), res, dict(info, book=True))
+    assert book == plain                                # the body's pages, numbered the same
+    from PySide6.QtPdf import QPdfDocument
+    d = QPdfDocument()
+    d.load(str(tmp_path / "book.pdf"))
+    assert d.pageCount() == plain + 2                   # + the cover and the contents
+    toc = PR._body(PR._Rep(str(tmp_path / "t.pdf"), dict(info, project="", engineer="", qualification="")), res,
+                   dict(info, project="", engineer="", qualification=""), None)
+    heads = [h for h, _n in PR.contents(toc)]
+    assert heads[0] == "ข้อมูลแปลง เอกสารที่ดิน และเลขระวาง"
+    assert any("รัศมี 50 ม." in h for h in heads) and not any("รัศมี 10 ม." in h for h in heads)
+    assert PR.thai_date(__import__("datetime").date(2026, 12, 31)) == "31 ธันวาคม 2569"
