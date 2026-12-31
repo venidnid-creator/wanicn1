@@ -81,6 +81,10 @@ class ZoningDialog(QDialog):
                        ("ข", "เขตหนาแน่นมาก"), ("ค", "เขตหนาแน่นสูงมาก")):
             self.city.addItem(t_, k_)
         f.addRow("เขตในเมือง (ตามแนวเขตในประกาศ)", self.city)
+        self.env_box = QComboBox()                           # an environmental notice of areas on its map (พังงา 2568)
+        self.env_label = QLabel("บริเวณ (เขตคุ้มครองสิ่งแวดล้อม)")
+        f.addRow(self.env_label, self.env_box)
+        self.env_box.currentIndexChanged.connect(lambda _i: self.update_view())
         lm = QHBoxLayout()
         self.paste = QLineEdit()
         self.paste.setPlaceholderText("วาง «ค่าพิกัดแปลง» จาก LandsMaps เช่น 8.03380725,98.33003732")
@@ -205,6 +209,15 @@ class ZoningDialog(QDialog):
         self.area.setVisible(many)
         self.area_label.setVisible(many)
         self._fill_colours(update=False)
+        self.env_box.blockSignals(True)
+        self.env_box.clear()
+        ezs = [z for z in Z.env_zones(p) if z.get("map")]
+        self.env_box.addItem("— ยังไม่ทราบบริเวณ (แสดงทุกบริเวณ) —", "")
+        for z in ezs:
+            self.env_box.addItem(f"บริเวณที่ {z['no']} — {str(z.get('rule', ''))[:60]}", str(z["no"]))
+        self.env_box.blockSignals(False)
+        self.env_box.setVisible(bool(ezs))
+        self.env_label.setVisible(bool(ezs))
         lines = []
         for d in Z.documents(p):
             lines.append(f"[{d['state']}] {d['title']} · {d.get('gazette', '')}"
@@ -250,7 +263,8 @@ class ZoningDialog(QDialog):
         h = self.height.value() or None
         res = Z.check(p, self.colour.currentData() or "", self.use.currentData() or "", height=h,
                       shore_m=self.shore.value() or None, z_msl=self.z.value() or None,
-                      city=self.city.currentData() or "", env_no=getattr(self, "env_no", ""),
+                      city=self.city.currentData() or "",
+                      env_no=(self.env_box.currentData() if self.env_box.isVisibleTo(self) else "") or getattr(self, "env_no", ""),
                       area=self.area.currentData() if self.area.count() else None)
         mark = {"ห้าม": "✗", "ได้": "✓", "ตรวจ": "⚠", "ข้อมูล": "•"}
         lines = [f"{mark.get(s, '•')} {t}" for s, t in res]

@@ -210,3 +210,28 @@ def test_phuket_article_13_from_no4():
     z = next(z for z in Z.plan_zones("ภูเก็ต") if z["colour"] == "สีเขียวอ่อน")
     assert len(z["prohibited"]) == 14 and "ฉบับที่ 4" in z["source"]
     assert any("ฉบับที่ 2" in d["id"] for d in Z.documents("ภูเก็ต"))
+
+
+def test_phang_nga_plans_and_environment_notice():
+    """พังงา (owner 31 Dec): the provincial plan 2560 and the community plan of โคกกลอย-ท้ายเหมือง 2566 (a Ministry of
+    Interior notice under the 2562 Act, in place of the 2553 one); the environmental notice 2568 with its six areas drawn
+    on its map — never guessed from the shore distance; its figures as printed (rooms ≤ 79, 12 / 16 m, 100 m → 6 m)."""
+    from core import wanic_zoning as Z
+    assert set(Z.plan_areas("พังงา")) == {"ชุมชนโคกกลอย-ท้ายเหมือง", "จังหวัดพังงา"}
+    kk = Z.plan_zones("พังงา", "ชุมชนโคกกลอย-ท้ายเหมือง")
+    assert len(kk) == 12 and [z["no"] for z in kk] == list(range(1, 13))
+    reform = next(z for z in kk if z["no"] == 5)
+    assert reform["article"] == "ข้อ 12" and reform["other_pct"] is None      # «เท่านั้น»: no quota, no list
+    eco = next(z for z in kk if z["no"] == 6)
+    assert eco["article"] == "ข้อ 13" and eco["other_pct"] == 15
+    old = next(d for d in Z.documents("พังงา") if "2553" in d["id"])
+    assert old["state"] == "ยกเลิก"
+    prov = Z.plan_zones("พังงา", "จังหวัดพังงา")
+    assert len(prov) == 7 and prov[0]["colour"] == "สีชมพู"
+    res = Z.check("พังงา", "สีชมพู", "โรงแรม", area="จังหวัดพังงา")
+    txt = "\n".join(t for _s, t in res)
+    assert "ข้อ 1 (4)" in txt and "6 บริเวณตามแผนที่ท้ายประกาศ" in txt
+    assert "≤ 79 ห้อง สูง ≤ 12 ม." in txt and "สูง ≤ 6 ม." in txt
+    assert Z.env_zone_of("พังงา", shore_m=30) is None                          # map areas: not from the shore distance
+    env = next(d for d in Z.documents("พังงา") if d["kind"] == "เขตคุ้มครองสิ่งแวดล้อม")
+    assert env["expires"] == "2030-03-27" and env["state"] == "ใช้บังคับ"

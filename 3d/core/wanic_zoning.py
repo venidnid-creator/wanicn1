@@ -223,7 +223,10 @@ def env_zone_of(province: str, shore_m=None, z_msl=None, city: str = ""):
             if w1 is not None and float(w0 or 0) <= float(shore_m) < float(w1):
                 return z
     if shore_m is not None or z_msl is not None:
-        return next((z for z in zs if z.get("from") is None and z.get("z_from") is None and not z.get("city")), None)
+        # an area drawn only on the notice's map (owner 31 Dec, พังงา 2568: mangroves, forests, the sea, turtle beaches,
+        # islands, the rest) is never guessed from the shore distance or the level
+        return next((z for z in zs if z.get("from") is None and z.get("z_from") is None and not z.get("city")
+                     and not z.get("map")), None)
     return None
 
 
@@ -415,7 +418,7 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
             out.append(("ข้อมูล", ln.strip()))
         dn = next((d.get("note") or "" for d in docs if d["id"] == z["doc"]), "")
         if "ข้อ 1 (4)" in dn:                   # a provincial plan gives way to a city / community plan
-            out.append(("ตรวจ", dn.split(" · ", 1)[-1]))
+            out.append(("ตรวจ", next(x for x in dn.split(" · ") if "ข้อ 1 (4)" in x)))
         if z.get("other_pct") is not None:
             of = z.get("other_of") or "ที่ดินประเภทนี้ในแต่ละบริเวณ"
             out.append(("ข้อมูล", f"กิจการอื่นใช้เพิ่มได้ไม่เกินร้อยละ {z['other_pct']} ของ{of}"
@@ -448,6 +451,14 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
         if shore_m is not None and float(shore_m) < 20.0 and str(ez.get("no")) == "1":
             out.append(("ห้าม", f"ห่างแนวชายฝั่งทะเล {float(shore_m):.2f} ม. < 20 ม. (ข้อ 6 (1))"))
         for t in (_shipped(province).get("env_notes") or {}).get(ez["doc"]) or []:
+            out.append(("ข้อมูล", t))
+    elif env_zones(province) and all(z.get("map") for z in env_zones(province)):
+        zs_ = env_zones(province)
+        out.append(("ตรวจ", f"{zs_[0]['doc']}: แบ่งพื้นที่เป็น {len(zs_)} บริเวณตามแผนที่ท้ายประกาศ — ดูว่าแปลงอยู่บริเวณใด "
+                            "(ถามสำนักงานทรัพยากรธรรมชาติและสิ่งแวดล้อมจังหวัด) แล้วเลือกบริเวณ"))
+        for z in zs_:
+            out.append(("ข้อมูล", f"บริเวณที่ {z['no']} ({z.get('article', '')}): {z.get('rule', '')}"))
+        for t in (_shipped(province).get("env_notes") or {}).get(zs_[0]["doc"]) or []:
             out.append(("ข้อมูล", t))
     elif env_zones(province) and shore_m is None and z_msl is None:
         out.append(("ตรวจ", "จังหวัดนี้มีประกาศเขตคุ้มครองสิ่งแวดล้อม — กรอกระยะจากชายฝั่งและค่าระดับ Z ของแปลง"))
@@ -526,7 +537,7 @@ def parse_zones(text: str) -> list:
     article, text}] — numbered «(1) ที่ดินในบริเวณหมายเลข … ที่กำหนดไว้เป็นสี… ให้เป็นที่ดินประเภท…» and each
     type's article «ข้อ n ที่ดินประเภท… ให้ใช้ประโยชน์ที่ดินเพื่อ… เป็นส่วนใหญ่ … ห้ามใช้ประโยชน์ที่ดินเพื่อ … (1) (2)»."""
     import re
-    head = re.compile(r"^\s*(?:หน้า\s*[๐-๙0-9]+|เล่ม\s*[๐-๙0-9]+\s*ตอน(?:ที่|พิเศษ)?\s*[๐-๙0-9]+\s*[กขคง]|"
+    head = re.compile(r"^\s*(?:(?:หน้า|หนา้|หนา)\s*[๐-๙0-9]+|(?:เล่ม|เลม่|เลม)\s*[๐-๙0-9]+\s*ตอน(?:ที่|พิเศษ)?\s*[๐-๙0-9]+\s*[กขคง]|"
                       r"[๐-๙0-9]{1,2}\s*[ก-๙]+\s*[๐-๙0-9]{4})\s*$")      # the gazette's running head
     lines = [ln for ln in str(text or "").split("\n") if ln.strip() and "ราชกิจจานุเบกษา" not in ln
              and not head.search(ln)]
@@ -536,9 +547,18 @@ def parse_zones(text: str) -> list:
     t = re.sub(r"ท[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]{1,3}ด[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]{0,2}ิ?น",
                lambda m: "ที่ดิน" if sorted(m.group(0)) == sorted("ที่ดิน") else m.group(0), t)
     t = t.replace("\u0e32\u0e4d", "\u0e33")                 # «กาํหนด»: the nikhahit after the sara aa
+    # a font with no «ำ» in the PDF's text (owner 31 Dec, ผังเมืองรวมชุมชนโคกกลอย-ท้ายเหมือง 2566: «กาหนด», «น้ามัน»): the
+    # words of these notices given their sara am back
+    for a_, b_ in (("กาหนด", "กำหนด"), ("จาพวก", "จำพวก"), ("ดาเนิน", "ดำเนิน"), ("จาหน่าย", "จำหน่าย"),
+                   ("น้ามัน", "น้ำมัน"), ("น้าตาล", "น้ำตาล"), ("น้าเงิน", "น้ำเงิน"), ("บาบัด", "บำบัด"),
+                   ("กาจัด", "กำจัด"), ("น้าเสีย", "น้ำเสีย"), ("น้าทิ้ง", "น้ำทิ้ง"), ("ลาคลอง", "ลำคลอง"),
+                   ("แหล่งน้า", "แหล่งน้ำ"), ("แม่น้า", "แม่น้ำ"), ("ต้นน้า", "ต้นน้ำ"), ("ลาธาร", "ลำธาร"),
+                   ("บารุง", "บำรุง"), ("จาแนก", "จำแนก"), ("สาหรับ", "สำหรับ"), ("ทาการ", "ทำการ"),
+                   ("ตาบล", "ตำบล"), ("อาเภอ", "อำเภอ"), ("ราคาญ", "รำคาญ"), ("ชารุด", "ชำรุด")):
+        t = t.replace(a_, b_)
     zones = []
     tz = t.replace("\n", "").replace(") ที่ดิน", ")ที่ดิน")
-    for m in re.finditer(r"\((\d+)\)ที่ดินในบริเวณหมายเลข([\d.]+)(?:ถึงหมายเลข|และหมายเลข)?([\d.]*)ที่กำหนดไว้เป็น(.+?)"
+    for m in re.finditer(r"\((\d+)\)ที่ดินในบริเวณหมายเลข([\d.]+)(?:ถึงหมายเลข|และหมายเลข)?([\d.]*)\s*(?:ที่)?กำหนดไว้เป็น(.+?)"
                          r"ให้เป็นที่ดินประเภท(.+?)(?=\(\d+\)ที่ดินในบริเวณ|ข้อ\d)", tz, re.S):
         zones.append({"no": int(m.group(1)), "areas": f"{m.group(2)}–{m.group(3)}" if m.group(3) else m.group(2),
                       "colour": m.group(4).strip(), "name": m.group(5).strip()})
@@ -558,14 +578,14 @@ def parse_zones(text: str) -> list:
         return next((g for g in groups if g["prefix"] == pre), None)
     words = {"ห้า": 5, "สิบ": 10, "สิบห้า": 15, "ยี่สิบ": 20, "สาม": 3, "หนึ่ง": 1, "สอง": 2, "ยี่สิบห้า": 25,
              "สามสิบ": 30}
-    arts = list(re.finditer(r"ข้อ(\d+)ที่ดินประเภท", t))
+    arts = list(re.finditer(r"ข้อ\s*(\d+)\s*ที่ดินประเภท", t))
     for i, a in enumerate(arts):
         end = arts[i + 1].start() if i + 1 < len(arts) else len(t)
-        nxt = re.compile(rf"ข้อ{int(a.group(1)) + 1}(?!\d)").search(t, a.end())   # the next article, whatever it is
+        nxt = re.compile(rf"ข้อ\s*{int(a.group(1)) + 1}(?!\d)").search(t, a.end())   # the next article, whatever it is
         if nxt and nxt.start() < end:
             end = nxt.start()
         flat = t[a.start():end].replace("\n", "")
-        nm = re.match(r"ข้อ\d+ที่ดินประเภท(.+?)(?=ให้ใช้ประโยชน์ที่ดิน|เป็นที่ดินประเภท|ที่มีวัตถุประสงค์)", flat)
+        nm = re.match(r"ข้อ\s*\d+\s*ที่ดินประเภท(.+?)(?=ให้ใช้ประโยชน์ที่ดิน|เป็นที่ดินประเภท|ที่มีวัตถุประสงค์)", flat)
         if not nm:
             continue
         name = nm.group(1).strip()
