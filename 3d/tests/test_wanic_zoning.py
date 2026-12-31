@@ -20,7 +20,8 @@ def test_phuket_has_its_plan_and_environment_notice(tmp_path, monkeypatch):
     kinds = {d["kind"] for d in docs}
     assert {"ผังเมืองรวม", "เขตคุ้มครองสิ่งแวดล้อม"} <= kinds and len(docs) >= 2
     plan = next(d for d in docs if d["id"] == "ผังเมืองรวมจังหวัดภูเก็ต พ.ศ. 2554")
-    assert plan["state"] == "หมดอายุ" and "ราชกิจจานุเบกษา" in plan["why"]     # past its 5 years: checked
+    # past its 5 years, but in force by the DPT's national plan database (24 Nov 2019) → section 111 of the 2562 Act
+    assert plan["state"] == "ใช้บังคับ" and "มาตรา 111" in plan["note"]
     env = next(d for d in docs if d["kind"] == "เขตคุ้มครองสิ่งแวดล้อม")
     assert env["state"] == "ใช้บังคับ" and env["cancels"]
 
@@ -172,3 +173,40 @@ def test_plan_standard_2566():
     assert "ไม่ใช่ข้อบังคับ" in y[-1]
     r = Z.check("นครราชสีมา", "สีเขียว", "บ้านเดี่ยว/บ้านแฝด (อยู่อาศัย)")
     assert any("มาตรฐานการวางผังเมืองรวม 2566" in t for _s, t in r)
+
+
+def test_new_provinces_31dec_and_two_plans_in_yala():
+    """The owner's PDFs (31 Dec): ยะลา has two plans over different areas (เมืองยะลา 2554, เมืองเบตง 2553), each
+    with its own colours; ตรัง (ห้วยยอด) and ประจวบคีรีขันธ์ have one; every colour names its article and source."""
+    from core import wanic_zoning as Z
+    assert {"ยะลา", "ตรัง", "ประจวบคีรีขันธ์"} <= set(Z.provinces())
+    areas = Z.plan_areas("ยะลา")
+    assert set(areas) == {"เมืองยะลา", "เมืองเบตง"}
+    bt = Z.plan_zones("ยะลา", "เมืองเบตง")
+    assert len(bt) == 10 and all("เบตง" in z["doc"] for z in bt)
+    assert any(z["colour"] == "สีแดงและเส้นทแยงสีขาว" for z in bt)                 # only Betong has it
+    assert not any(z["colour"] == "สีแดงและเส้นทแยงสีขาว" for z in Z.plan_zones("ยะลา", "เมืองยะลา"))
+    orange = next(z for z in bt if z["colour"] == "สีส้ม")
+    assert len(orange["prohibited"]) == 12 and orange["article"] == "ข้อ 8"     # «ท่ดีิน» read as ที่ดิน
+    assert "ราชกิจจานุเบกษา เล่ม 128 ตอนที่ 9 ก หน้า 29" in orange["source"]
+    res = Z.check("ยะลา", "สีส้ม", "โรงงาน", area="เมืองเบตง")
+    assert any(s == "ห้าม" for s, _t in res)
+    # in force by the DPT's national plan database (24 Nov 2019, the day before the 2562 Act) — section 111
+    d = next(x for x in Z.documents("ตรัง") if "ห้วยยอด" in x["id"])
+    assert d["state"] == "ใช้บังคับ" and "มาตรา 111" in d["note"] and "ฐานข้อมูลการผังเมืองแห่งชาติ" in d["note"]
+    # เมืองยะลา: the 2559 plan replaced the 2554 one — its text not here yet, the old colours as a reference only
+    old = next(x for x in Z.documents("ยะลา") if x["id"] == "ผังเมืองรวมเมืองยะลา พ.ศ. 2554")
+    assert old["state"] == "ยกเลิก"
+    zy = Z.plan_zones("ยะลา", "เมืองยะลา")
+    assert zy and all(z.get("ref_only") for z in zy)
+    assert any(s_ == "ตรวจ" and "อ้างอิงเท่านั้น" in t_ for s_, t_ in Z.check("ยะลา", "สีส้ม", "โรงงาน", area="เมืองยะลา"))
+    assert not any(z.get("ref_only") for z in Z.plan_zones("ยะลา", "เมืองเบตง"))
+    assert len(Z.plan_zones("ประจวบคีรีขันธ์")) == 11
+
+
+def test_phuket_article_13_from_no4():
+    """ภูเก็ต: ข้อ 13 (สีเขียวอ่อน) as ฉบับที่ 4 ข้อ 8 puts it — 14 prohibited uses; ฉบับที่ 2 kept as history."""
+    from core import wanic_zoning as Z
+    z = next(z for z in Z.plan_zones("ภูเก็ต") if z["colour"] == "สีเขียวอ่อน")
+    assert len(z["prohibited"]) == 14 and "ฉบับที่ 4" in z["source"]
+    assert any("ฉบับที่ 2" in d["id"] for d in Z.documents("ภูเก็ต"))

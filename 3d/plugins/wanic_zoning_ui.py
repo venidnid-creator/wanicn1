@@ -53,6 +53,11 @@ class ZoningDialog(QDialog):
         self.keep.toggled.connect(lambda on: Z.set_province(self.province() if on else ""))
         prow.addWidget(self.keep)
         f.addRow("จังหวัด", prow)
+        self.area = QComboBox()                              # a province with several plans (owner 31 Dec: ยะลา)
+        self.area.setToolTip("จังหวัดนี้มีผังเมืองรวมหลายฉบับ แต่ละฉบับใช้คนละพื้นที่ — เลือกผังที่แปลงที่ดินตั้งอยู่")
+        self.area_label = QLabel("ผังเมืองรวม (พื้นที่)")
+        f.addRow(self.area_label, self.area)
+        self.area.currentIndexChanged.connect(lambda _i: self._fill_colours())
         self.colour = QComboBox()
         f.addRow("ที่ดินสี (ตามแผนที่ผังเมือง)", self.colour)
         self.use = QComboBox()
@@ -190,20 +195,35 @@ class ZoningDialog(QDialog):
 
     def _province(self, _i=None):
         p = self.province()
-        self.colour.blockSignals(True)
-        self.colour.clear()
-        zs = Z.plan_zones(p)
-        for z in zs:
-            dup = sum(1 for y in zs if y["colour"] == z["colour"]) > 1       # ช. 1 / ช. 2 … on one colour
-            self.colour.addItem(f"{z['colour']} — {z['name']}" + (f" · บริเวณ {z['areas']}" if dup and z.get("areas") else ""),
-                                f"{z['colour']}|{z['areas']}" if dup else z["colour"])
-        self.colour.blockSignals(False)
+        self.area.blockSignals(True)
+        self.area.clear()
+        areas = Z.plan_areas(p)
+        for a in areas:
+            self.area.addItem(f"ผังเมืองรวม{a}" if a else "ผังเมืองรวมของจังหวัด", a)
+        self.area.blockSignals(False)
+        many = len(areas) > 1
+        self.area.setVisible(many)
+        self.area_label.setVisible(many)
+        self._fill_colours(update=False)
         lines = []
         for d in Z.documents(p):
             lines.append(f"[{d['state']}] {d['title']} · {d.get('gazette', '')}"
                          + (f" · {d['why']}" if d.get("why") else "") + (" · (เพิ่มโดยผู้ใช้)" if d["origin"] == "ผู้ใช้" else ""))
         self.docs.setPlainText("\n".join(lines) or f"ยังไม่มีประกาศของจังหวัด{p}ในโปรแกรม — กด «เพิ่ม/อัปเดตประกาศ»")
         self.update_view()
+
+    def _fill_colours(self, update=True):
+        p = self.province()
+        self.colour.blockSignals(True)
+        self.colour.clear()
+        zs = Z.plan_zones(p, self.area.currentData() if self.area.count() else None)
+        for z in zs:
+            dup = sum(1 for y in zs if y["colour"] == z["colour"]) > 1       # ช. 1 / ช. 2 … on one colour
+            self.colour.addItem(f"{z['colour']} — {z['name']}" + (f" · บริเวณ {z['areas']}" if dup and z.get("areas") else ""),
+                                f"{z['colour']}|{z['areas']}" if dup else z["colour"])
+        self.colour.blockSignals(False)
+        if update:
+            self.update_view()
 
     def locate(self):
         """E N → the colour, the environmental area, the distance to the shore read from the maps of the notices
@@ -230,7 +250,8 @@ class ZoningDialog(QDialog):
         h = self.height.value() or None
         res = Z.check(p, self.colour.currentData() or "", self.use.currentData() or "", height=h,
                       shore_m=self.shore.value() or None, z_msl=self.z.value() or None,
-                      city=self.city.currentData() or "", env_no=getattr(self, "env_no", ""))
+                      city=self.city.currentData() or "", env_no=getattr(self, "env_no", ""),
+                      area=self.area.currentData() if self.area.count() else None)
         mark = {"ห้าม": "✗", "ได้": "✓", "ตรวจ": "⚠", "ข้อมูล": "•"}
         lines = [f"{mark.get(s, '•')} {t}" for s, t in res]
         w = getattr(self, "where", {}) or {}

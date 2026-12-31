@@ -113,6 +113,12 @@ def documents(province: str, today=None) -> list:
             d["state"] = "หมดอายุ"
             d["why"] = (f"ครบกำหนด {end.isoformat()} — ตรวจที่ราชกิจจานุเบกษาว่ามีการขยายเวลาหรือฉบับใหม่ "
                         "แล้วเพิ่มในโปรแกรม")
+            if d.get("kind") == "ผังเมืองรวม":
+                # พ.ร.บ.การผังเมือง พ.ศ. 2562 (ราชกิจจานุเบกษา เล่ม 136 ตอนที่ 71 ก, 29 พ.ค. 2562; มาตรา 2 ใช้บังคับเมื่อพ้น
+                # 180 วัน = 25 พ.ย. 2562) มาตรา 111: a plan still in force the day before goes on until a new one
+                d["why"] += (" · ถ้ากฎกระทรวงนี้ยังมีผลในวันก่อนที่ พ.ร.บ.การผังเมือง พ.ศ. 2562 ใช้บังคับ (25 พ.ย. 2562) "
+                             "ให้ใช้บังคับต่อไปจนกว่าจะมีประกาศกระทรวงมหาดไทยหรือข้อบัญญัติท้องถิ่นให้ใช้ผังเมืองรวมใหม่ในพื้นที่เดียวกัน "
+                             "(มาตรา 111) — ยืนยันสถานะกับสำนักงานโยธาธิการและผังเมืองจังหวัด")
         else:
             d["state"], d["why"] = d.get("status") or "ใช้บังคับ", ""
     return sorted(docs, key=lambda d: str(d.get("effective") or d.get("signed") or ""), reverse=True)
@@ -139,9 +145,29 @@ def add_document(province: str, doc: dict, cancels: bool) -> dict:
     return d
 
 
-def plan_zones(province: str) -> list:
-    """The colours of the province's comprehensive plan in force (the newest not cancelled)."""
-    live = [d for d in documents(province) if d.get("kind") == "ผังเมืองรวม" and d["state"] != "ยกเลิก"]
+def plan_areas(province: str) -> list:
+    """The separate comprehensive plans of a province, each over its own area (owner 31 Dec: Yala has the plan of
+    เมืองเบตง and that of เมืองยะลา, both in force): the ``area`` of each live plan with colours, newest first;
+    [""] for a province with one plan."""
+    out = []
+    for d in documents(province):
+        if d.get("kind") != "ผังเมืองรวม" or d["state"] == "ยกเลิก":
+            continue
+        a = d.get("area") or ""
+        has = (_shipped(province).get("plan_zones") or {}).get(d["id"]) or \
+            ((_user().get(province) or {}).get("plan_zones") or {}).get(d["id"])
+        if (has or plan_zones(province, a)) and a not in out:
+            out.append(a)
+    return out or [""]
+
+
+def plan_zones(province: str, area: str = None) -> list:
+    """The colours of the province's comprehensive plan in force (the newest not cancelled) — of ``area`` where the
+    province has several plans over different areas (:func:`plan_areas`; None: the first)."""
+    if area is None:
+        area = plan_areas(province)[0]
+    live = [d for d in documents(province) if d.get("kind") == "ผังเมืองรวม" and d["state"] != "ยกเลิก"
+            and (d.get("area") or "") == (area or "")]
     zs = []
     for d in live:
         for z in (_shipped(province).get("plan_zones") or {}).get(d["id"]) or []:
@@ -150,6 +176,17 @@ def plan_zones(province: str) -> list:
             zs.append(dict(z, doc=d["id"]))
         if zs:
             break
+    if not zs and live:
+        # the plan in force is known but its text is not in the program yet (owner 31 Dec: เมืองยะลา 2559 replaced
+        # the 2554 plan): the colours of the plan it replaced, as a reference only — check() says so
+        new = live[0]["id"]
+        for d in documents(province):
+            if d.get("kind") == "ผังเมืองรวม" and d["state"] == "ยกเลิก" and (d.get("area") or "") == (area or ""):
+                old_z = (_shipped(province).get("plan_zones") or {}).get(d["id"]) or \
+                    ((_user().get(province) or {}).get("plan_zones") or {}).get(d["id"]) or []
+                if old_z:
+                    zs = [dict(z, doc=d["id"], ref_only=new) for z in old_z]
+                    break
     return zs
 
 
@@ -343,24 +380,31 @@ def standard_2566(colour: str) -> list:
 
 
 def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl=None, city: str = "",
-          env_no: str = "") -> list:
+          env_no: str = "", area: str = None) -> list:
     """What the documents say of building ``use`` on land of ``colour``: [(state, text)] — state «ห้าม» / «ได้» /
     «ตรวจ» / «ข้อมูล»; each text names the document and its article."""
     out = []
     docs = documents(province)
     if not docs:
         return [("ตรวจ", f"ยังไม่มีเอกสารผังเมืองของจังหวัด{province}ในโปรแกรม — เพิ่มประกาศด้วยปุ่ม «เพิ่มประกาศ»")]
+    if area is None:
+        area = plan_areas(province)[0]
     for d in docs:
+        if d.get("kind") == "ผังเมืองรวม" and (d.get("area") or "") != (area or ""):
+            continue                                   # another plan of the province, over another area
         if d["state"] in ("หมดอายุ", "ไม่ทราบ"):
             out.append(("ตรวจ", f"{d['title']}: {d['state']} — {d['why']}"))
     colour, _, areas = str(colour or "").partition("|")     # «สีชมพู|ช. 2»: one of the coded types of a colour
-    z = next((z for z in plan_zones(province) if _norm(z.get("colour")) == _norm(colour)
+    z = next((z for z in plan_zones(province, area) if _norm(z.get("colour")) == _norm(colour)
               and (not areas or _norm(z.get("areas")) == _norm(areas))), None)
     words = USES.get(use, (use,))
     if z is None:
         out.append(("ตรวจ", f"ไม่พบที่ดิน{colour}ในผังเมืองรวมที่บันทึกไว้ — ตรวจสีจากแผนที่ผังเมือง (LandsMaps ชั้น "
                             "«ผังเมือง») แล้วเลือกใหม่"))
     else:
+        if z.get("ref_only"):
+            out.append(("ตรวจ", f"ฉบับที่ใช้บังคับคือ {z['ref_only']} — ยังไม่มีข้อความฉบับนี้ในโปรแกรม ข้อกำหนดด้านล่างมาจาก"
+                                f"ฉบับเดิม ({z['doc']}) ใช้เป็นข้อมูลอ้างอิงเท่านั้น · นำเข้าไฟล์ฉบับใหม่ด้วยปุ่ม «เพิ่ม/อัปเดตประกาศ»"))
         head = f"{z['doc']} {z.get('article', '')}: ที่ดิน{z['colour']} = ประเภท{z['name']}"
         out.append(("ข้อมูล", head + (f" — ใช้ประโยชน์หลักเพื่อ{z['main_uses']}" if z.get("main_uses") else "")))
         for ln in standard_2566(z["colour"]):              # the planners' standard, as a reference only
@@ -484,6 +528,10 @@ def parse_zones(text: str) -> list:
              and not head.search(ln)]
     t = "\n".join(re.sub(r"\s+", " ", ln).strip() for ln in lines)
     t = re.sub(r"(?<=[\u0e00-\u0e7f]) (?=[\u0e00-\u0e7f])", "", t).translate(_TH_DIGITS).replace("\u0e4d\u0e32", "\u0e33")
+    # «ที่ดิน» with its marks out of order in the PDF's text (owner 31 Dec, the 2553 plan of เมืองเบตง: «ท่ดีิน»)
+    t = re.sub(r"ท[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]{1,3}ด[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]{0,2}ิ?น",
+               lambda m: "ที่ดิน" if sorted(m.group(0)) == sorted("ที่ดิน") else m.group(0), t)
+    t = t.replace("\u0e32\u0e4d", "\u0e33")                 # «กาํหนด»: the nikhahit after the sara aa
     zones = []
     tz = t.replace("\n", "").replace(") ที่ดิน", ")ที่ดิน")
     for m in re.finditer(r"\((\d+)\)ที่ดินในบริเวณหมายเลข([\d.]+)(?:ถึงหมายเลข|และหมายเลข)?([\d.]*)ที่กำหนดไว้เป็น(.+?)"
@@ -525,7 +573,7 @@ def parse_zones(text: str) -> list:
             w = quota.group(1)
             q = words.get(w) or (int(w) if w.isdigit() else w)
         pro = []
-        pm = re.search(r"ห้ามใช้ประโยชน์ที่ดินเพื่อกิจการตามที่กำหนดดังต่อไปนี้(.+?)(?=ที่ดินประเภทนี้|$)", flat)
+        pm = re.search(r"ห้ามใช้ประโยชน์(?:ใน)?ที่ดินเพื่อกิจการ(?:ตามที่กำหนด)?ดังต่อไปนี้(.+?)(?=ที่ดินประเภทนี้|$)", flat)
         if pm:
             body, marks, k, pos = pm.group(1), [], 1, 0
             while True:                                      # (1) (2) … in order: «ตาม (7) และ (8)» is no item
