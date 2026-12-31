@@ -775,14 +775,6 @@ def match(items, keys, units=None, cutoff: float = 0.8) -> dict:
         found = candidates(key, rows, cutoff)
         if found:
             take(key, *found)
-    for key, (p, name) in list(out.items()):       # a stronger grade put in its place: said on the line
-        a, b = _strength(_norm(key)), _strength(_norm(name))
-        ca, cb = re.search(r"ชั้น\s*([\d.]+)", key), re.search(r"ชั้น\s*([\d.]+)", name)
-        if "ผสมเสร็จ" in key and a and b and b > a:
-            out[key] = (p, f"ปรับเป็นคอนกรีต {b} กก./ตร.ซม. (สูงกว่าแบบ {a} — บัญชีไม่มี {a}): {name}")
-        elif ca and cb and float(cb.group(1)) != float(ca.group(1)):
-            hi = "สูงกว่า" if float(cb.group(1)) > float(ca.group(1)) else "ต่ำกว่า"
-            out[key] = (p, f"ปรับเป็นท่อชั้น {cb.group(1)} ({hi}แบบ ชั้น {ca.group(1)} — บัญชีไม่มี): {name}")
     # a PDF's text may hold the Thai marks a letter late: what is still missing is looked
     # for again with the marks left out of both sides (the units stay as they are)
     loose = [(n, u, p, re.sub(r"(?<=[\u0e00-\u0e7f])\s+(?=[\u0e00-\u0e7f])", "", _strip(nn)))
@@ -792,6 +784,14 @@ def match(items, keys, units=None, cutoff: float = 0.8) -> dict:
             found = candidates(key, loose, cutoff, loose=True)
             if found:
                 take(key, *found)
+    for key, (p, name) in list(out.items()):       # a stronger grade put in its place: said on the line
+        a, b = _strength(_norm(key)), _strength(_norm(name))
+        ca, cb = re.search(r"ชั้น\s*([\d.]+)", key), re.search(r"ชั้น\s*([\d.]+)", name)
+        if "ผสมเสร็จ" in key and a and b and b > a:
+            out[key] = (p, f"ปรับเป็นคอนกรีต {b} กก./ตร.ซม. (สูงกว่าแบบ {a} — บัญชีไม่มี {a}): {name}")
+        elif ca and cb and float(cb.group(1)) != float(ca.group(1)):
+            hi = "สูงกว่า" if float(cb.group(1)) > float(ca.group(1)) else "ต่ำกว่า"
+            out[key] = (p, f"ปรับเป็นท่อชั้น {cb.group(1)} ({hi}แบบ ชั้น {ca.group(1)} — บัญชีไม่มี): {name}")
     return out
 
 
