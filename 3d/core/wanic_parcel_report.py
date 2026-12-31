@@ -173,7 +173,7 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
         y = 30
     _plot(r, res, 15, y, 180, 272 - y)
     if info.get("geo"):
-        for rad in (2000.0, 500.0, 100.0):             # owner 31 Dec: 2 km, then 500 m and 100 m
+        for rad in (2000.0, 500.0, 100.0, 50.0, 10.0):  # owner 31 Dec: 2 km, 500 / 100 m, then 50 / 10 m
             vicinity(r, info, title, rad)
 
     r.page(title, "ด้านของแปลง: ระยะ อะซิมุท แบริ่ง ΔE ΔN และทิศ")
@@ -356,9 +356,19 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
     rtxt = f"{radius / 1000:g} กม." if radius >= 1000 else f"{radius:,.0f} ม."
     r.page(title, f"แผนที่ที่ตั้งแปลงและเส้นทางเข้าถึง — รัศมี {rtxt} จากกลางแปลง")
     bx, by, bw, bh = 15.0, 28.0, 180.0, 180.0
-    view = M.fit_view([(lat0 - dlat, lon0 - dlon), (lat0 + dlat, lon0 + dlon)], bw, bh, max_px=2048, margin=0)
-    got = M.fetch_tiles(view, "esri_street", opener=info.get("opener"))
-    have = len(got) >= .6 * len(view.tiles())
+    # 50 m and 10 m: the satellite picture (the street map has nothing to show so close — «จะได้สมจริง»)
+    src = "esri" if radius <= 50 else "esri_street"
+    box_ = [(lat0 - dlat, lon0 - dlon), (lat0 + dlat, lon0 + dlon)]
+    view, got, have = None, {}, False
+    for zmax in ((20, 19, 18, 17) if src == "esri" else (M.MAX_ZOOM,)):
+        view = M.fit_view(box_, bw, bh, max_px=2048, margin=0, max_zoom=zmax)
+        got = M.fetch_tiles(view, src, opener=info.get("opener"))
+        blobs = list(got.values())
+        # «Map data not yet available»: the same small picture for every tile — try a zoom further out
+        blank = len(blobs) > 1 and len(set(blobs)) == 1 and len(blobs[0]) < 4000
+        have = len(got) >= .6 * len(view.tiles()) and not blank
+        if have or not got:
+            break
     p = r.p
     p.save()
     p.setClipRect(r.r(bx, by, bw, bh))
@@ -372,6 +382,9 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
             if not t.isNull():
                 q.drawImage(QPointF(*view.tile_offset(x, y_)), t)
         q.end()
+        if img.width() < 1200:                            # a close-up from coarse pixels: smooth, not blocks
+            k = math.ceil(1200 / max(img.width(), 1))
+            img = img.scaled(img.width() * k, img.height() * k, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         p.drawImage(r.r(bx, by, bw, bh), img)
 
     def at(la, lo):
@@ -409,8 +422,8 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
     p.setPen(QPen(QColor("#C2412D"), .45 * r.mm, Qt.DashLine))
     p.drawEllipse(ctr, rad, rad)
     # the parcel (drawn to scale, and a marker since it is small at this scale)
-    p.setPen(QPen(QColor("#C2412D"), .5 * r.mm))
-    p.setBrush(QColor(194, 65, 45, 110))
+    p.setPen(QPen(QColor("#FFD23F") if src == "esri" else QColor("#C2412D"), .5 * r.mm))
+    p.setBrush(Qt.NoBrush if src == "esri" else QColor(194, 65, 45, 110))   # the ground shows on the picture
     p.drawPolygon(QPolygonF([at(la, lo) for _n, _e, _n2, la, lo in geo]))
     p.setBrush(Qt.NoBrush)
     if radius > 500:                                     # small at this scale: a marker as well
@@ -425,7 +438,7 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
             p.setPen(QPen(QColor("#C2412D"), .3 * r.mm))
             p.setBrush(QColor("#FFFFFF"))
             p.drawEllipse(q_, .9 * r.mm, .9 * r.mm)
-            p.setPen(QColor("#7A1F12"))
+            p.setPen(QColor("#FFFFFF") if src == "esri" else QColor("#7A1F12"))
             p.drawText(QPointF(q_.x() + 1.3 * r.mm, q_.y() - 1.0 * r.mm), str(nm))
         p.setBrush(Qt.NoBrush)
     p.restore()
@@ -446,7 +459,14 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
     r.box(bx + 8, by + bh - 5, L_, 1.4, LP.INK)
     r.text(bx + 8, by + bh - 9.2, L_, 4, f"{bar:,.0f} ม." if bar < 1000 else f"{bar / 1000:g} กม.", 2.8, LP.INK, MID_)
     y = by + bh + 2
-    r.text(bx, y, bw, 5, ("" if not have else M.SOURCES["esri_street"][2] + " · ") +
+    if have and src == "esri":
+        y += r.text(bx, y, bw, 5, f"ภาพถ่ายดาวเทียมระดับซูม {view.z} — ประมาณ {M.metres_per_px(lat0, view.z):.2f} ม. ต่อจุดภาพ "
+                    "(ภาพที่ละเอียดที่สุดที่มีในพื้นที่นี้ · ถ่ายคนละวันกับการรังวัด)"
+                    + (" — ที่รัศมีนี้ 1 จุดภาพกว้างเท่ากับ "
+                       f"{M.metres_per_px(lat0, view.z) / view.ground_per_mm() * 1:.1f} มม. บนกระดาษ ภาพจึงไม่คม: "
+                       "ใช้ดูสภาพพื้นที่ ไม่ใช้วัดระยะ" if radius <= 10 else ""), 2.6, LP.GREY,
+                    Qt.AlignLeft | Qt.AlignTop, wrap=True) + 0.5
+    r.text(bx, y, bw, 5, ("" if not have else M.SOURCES[src][2] + " · ") +
            f"เส้นประแดง: รัศมี {rtxt} · เส้นประม่วง: กรอบระวาง UTM 1:4,000 ของกรมที่ดิน (Indian 1975)", 2.6, LP.GREY,
            Qt.AlignLeft | Qt.AlignTop, wrap=True)
     y += 9

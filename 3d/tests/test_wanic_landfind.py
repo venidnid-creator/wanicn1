@@ -138,6 +138,44 @@ def test_the_report_names_the_sheets_and_maps_two_km_around(tmp_path, monkeypatc
     sp.landdoc_find("7.912345, 98.354321", open_=False)
     sp._report_opener = fake
     n1 = sp.landdoc_report(str(tmp_path / "a.pdf"))
-    assert urls and all("World_Street_Map" in u for u in urls)
+    assert urls and any("World_Street_Map" in u for u in urls) and any("World_Imagery" in u for u in urls)
     sp._report_opener = None                                      # WANIC_OFFLINE: no picture, same pages
     assert sp.landdoc_report(str(tmp_path / "b.pdf")) == n1
+
+
+def test_five_radii_and_the_close_ones_on_the_satellite_picture(tmp_path):
+    """Owner 31 Dec: 2 km, 500 m, 100 m, then 50 m and 10 m «จะได้สมจริง» — the satellite picture for the close ones;
+    a zoom with no picture (the same placeholder for every tile) falls back one level."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from PySide6.QtCore import QBuffer
+    from PySide6.QtGui import QColor, QImage
+    from plugins.wanic_survey import SurveyPanel
+    asked = []
+
+    def png(colour, size=256):
+        im = QImage(size, size, QImage.Format_RGB32)
+        im.fill(QColor(colour))
+        b = QBuffer()
+        b.open(QBuffer.WriteOnly)
+        im.save(b, "PNG")
+        return bytes(b.data())
+    blank = png("#CCCCCC", 8)
+
+    def fake(url, timeout):
+        z = int(url.split("/tile/")[1].split("/")[0])
+        asked.append(("World_Imagery" in url, z))
+        if "World_Imagery" in url and z >= 20:
+            return blank
+        x = int(url.rsplit("/", 1)[1])
+        return png(f"#{(z * 37) % 256:02x}{x % 256:02x}40")            # each tile its own picture
+    sp = SurveyPanel()
+    sp.ld_rai.setValue(0)
+    sp.ld_ngan.setValue(3)
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
+    sp.landdoc_find("7.912345, 98.354321", open_=False)
+    sp._report_opener = fake
+    sp.landdoc_report(str(tmp_path / "r.pdf"))
+    imagery = sorted({z for sat, z in asked if sat})
+    assert imagery == [19, 20]                          # 20 tried, the placeholder seen, 19 used
+    assert any(not sat for sat, _z in asked)            # the street map for the wide ones
