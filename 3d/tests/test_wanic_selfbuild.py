@@ -106,3 +106,26 @@ def test_bar_opens_the_page_without_a_building(monkeypatch):
     bb.actions["column"].setChecked(True)
     assert opened == ["grid", "column"] and not bb.actions["grid"].isChecked() is None or True
     assert set(BB.SELF_PARTS) <= set(__import__("core.wanic_selfbuild", fromlist=["x"]).ORDER)
+
+
+def test_levels_follow_the_build():
+    """Grid at the original ground; footing base and pile heads at −footing_depth; the stump from the footing's top
+    to under the ground beam; the ground beam's top, the walls' and the columns' foot at the ground floor."""
+    from core import wanic_selfbuild as S
+    sc = _Scene()
+    d = S.defaults()
+    sc.groups += S.build("grid", dict(d, type="1x1", at=(0, 0, 0)))
+    G = S.grids(sc)[-1]
+
+    def zs(g):
+        vs = [v.position if hasattr(v, "position") else v for f in g.mesh.faces for v in f.vertices]
+        return min(v.z() for v in vs), max(v.z() for v in vs)
+    pile = S.build("pile", dict(d, where="grid"), G)[0]
+    assert abs(zs(pile)[1] + d["foot_depth"]) < 1e-6
+    stump = S.build("stump", dict(d, type="stump", where="grid"), G)[0]
+    gb = S.build("stump", dict(d, type="gb"), G)[0]
+    assert abs(zs(gb)[1] - d["floor_lift"]) < 1e-6 and abs(zs(stump)[1] - (d["floor_lift"] - d["gb_h"])) < 1e-6
+    assert abs(zs(stump)[0] - (-d["foot_depth"] + d["foot_t"])) < 1e-6
+    wall = S.build("wall", dict(d, type="out"), G)[0]
+    col = S.build("column", dict(d, where="grid"), G)[0]
+    assert abs(zs(wall)[0] - d["floor_lift"]) < 1e-6 and abs(zs(col)[0] - d["floor_lift"]) < 1e-6

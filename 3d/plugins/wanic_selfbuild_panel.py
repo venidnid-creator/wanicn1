@@ -22,30 +22,33 @@ TITLE = "สร้างเอง ทีละส่วน"
 FIELDS = {
     "grid": [("sx", "ระยะกริดแนว x (ม. คั่นด้วย ,)", "text"), ("sy", "ระยะกริดแนว y (ม. คั่นด้วย ,)", "text"),
              ("ext", "เส้นกริดยื่นเลยแนวนอกสุด", "m", 0.3, 5.0, 0.1)],
-    "pile": [("pile_b", "ขนาดเสาเข็ม", "m", 0.10, 1.20, 0.01), ("pile_len", "ความยาวเข็ม", "m", 1.0, 40.0, 0.5)],
+    "pile": [("pile_b", "ขนาดเสาเข็ม", "m", 0.10, 1.20, 0.01), ("pile_len", "ความยาวเข็ม", "m", 1.0, 40.0, 0.5),
+             ("foot_depth", "ฐานรากลึกจากดินเดิม (หัวเข็มอยู่ใต้ท้องฐาน)", "m", 0.3, 6.0, 0.05)],
     "footing": [("w", "ฐานแผ่ กว้าง", "m", 0.40, 6.0, 0.05), ("l", "ฐานแผ่ ยาว", "m", 0.40, 6.0, 0.05),
                 ("pile_b", "ขนาดเสาเข็ม (ฐานรากเข็ม)", "m", 0.10, 0.60, 0.01), ("mesh", "เหล็กตะแกรงล่าง", "text"),
-                ("col_main", "เหล็กยืนตอม่อ", "text"), ("tie", "เหล็กปลอกตอม่อ", "text")],
-    "stump": [("stump_b", "ตอม่อ กว้าง", "m", 0.15, 1.0, 0.05), ("stump_h", "ตอม่อ สูง (หลังฐาน → ใต้คานคอดิน)", "m", 0.0, 4.0, 0.05),
+                ("foot_depth", "ฐานรากลึกจากดินเดิม (ท้องฐาน)", "m", 0.3, 6.0, 0.05)],
+    "stump": [("stump_b", "ตอม่อ กว้าง", "m", 0.15, 1.0, 0.05),
+              ("foot_depth", "ฐานรากลึกจากดินเดิม (ท้องฐาน)", "m", 0.3, 6.0, 0.05),
+              ("floor_lift", "ระดับพื้นชั้น 1 สูงจากดินเดิม (หลังคานคอดิน)", "m", 0.0, 3.0, 0.05),
               ("gb_b", "คานคอดิน กว้าง", "m", 0.15, 0.6, 0.05), ("gb_h", "คานคอดิน ลึก", "m", 0.20, 1.2, 0.05)],
-    "column": [("col_b", "เสา กว้าง / เส้นผ่าศูนย์กลาง", "m", 0.10, 1.5, 0.05), ("col_h", "เสา ลึก (ผืนผ้า)", "m", 0.10, 1.5, 0.05),
+    "column": [("floor_lift", "ระดับพื้นชั้น 1 สูงจากดินเดิม", "m", 0.0, 3.0, 0.05), ("col_b", "เสา กว้าง / เส้นผ่าศูนย์กลาง", "m", 0.10, 1.5, 0.05), ("col_h", "เสา ลึก (ผืนผ้า)", "m", 0.10, 1.5, 0.05),
                ("col_len", "เสา สูง", "m", 0.5, 12.0, 0.1)],
     "beam": [("b_b", "คาน กว้าง", "m", 0.10, 1.0, 0.05), ("b_h", "คาน ลึก", "m", 0.20, 1.5, 0.05),
-             ("level", "หลังคาน สูงจากระดับกริด", "m", 0.0, 30.0, 0.1)],
-    "slab": [("slab_t", "พื้น หนา", "m", 0.05, 0.40, 0.01), ("level", "หลังพื้น สูงจากระดับกริด", "m", 0.0, 30.0, 0.1),
+             ("level", "หลังคาน สูงจากพื้นชั้น 1", "m", 0.0, 30.0, 0.1)],
+    "slab": [("slab_t", "พื้น หนา", "m", 0.05, 0.40, 0.01), ("level", "หลังพื้น สูงจากพื้นชั้น 1 (พื้นวางบนดิน = พื้นชั้น 1)", "m", 0.0, 30.0, 0.1),
              ("bay", "ช่องที่ (แกน x, แกน y เช่น 1, 2)", "text")],
     "stair": [("stair_w", "บันได กว้าง (≥ 0.80)", "m", 0.80, 3.0, 0.05), ("riser", "ลูกตั้ง (≤ 0.20)", "m", 0.10, 0.20, 0.005),
               ("going", "ลูกนอน (≥ 0.22)", "m", 0.22, 0.40, 0.01), ("stair_h", "ความสูงชั้น", "m", 0.5, 6.0, 0.05),
               ("stair_t", "ท้องบันได หนา", "m", 0.08, 0.30, 0.01)],
-    "wall": [("wall_t", "ผนัง หนา", "m", 0.05, 0.40, 0.01), ("wall_h", "ผนัง สูง", "m", 0.5, 6.0, 0.05)],
+    "wall": [("floor_lift", "ระดับพื้นชั้น 1 สูงจากดินเดิม", "m", 0.0, 3.0, 0.05), ("wall_t", "ผนัง หนา", "m", 0.05, 0.40, 0.01), ("wall_h", "ผนัง สูง", "m", 0.5, 6.0, 0.05)],
     "opening": [("door_w", "ประตู กว้าง (ต่อบาน)", "m", 0.6, 1.5, 0.05), ("door_h", "ประตู สูง", "m", 1.8, 3.0, 0.05),
                 ("win_w", "หน้าต่าง กว้าง", "m", 0.4, 3.0, 0.05), ("win_h", "หน้าต่าง สูง", "m", 0.3, 2.5, 0.05),
                 ("sill", "ขอบล่างหน้าต่างสูงจากพื้น", "m", 0.0, 2.0, 0.05)],
     "roof_frame": [("pitch", "ความชันหลังคา (องศา)", "deg", 3.0, 60.0, 1.0), ("overhang", "ชายคายื่น", "m", 0.0, 2.0, 0.05),
-                   ("level", "ระดับหลังอะเส สูงจากระดับกริด", "m", 0.5, 30.0, 0.1),
+                   ("level", "ระดับหลังอะเส สูงจากพื้นชั้น 1", "m", 0.5, 30.0, 0.1),
                    ("rafter_sp", "จันทันห่าง", "m", 0.4, 2.0, 0.05), ("purlin_sp", "แปห่าง", "m", 0.15, 1.5, 0.01)],
     "roof": [("pitch", "ความชันหลังคา (องศา)", "deg", 0.0, 60.0, 1.0), ("overhang", "ชายคายื่น", "m", 0.0, 2.0, 0.05),
-             ("level", "ระดับหลังอะเส สูงจากระดับกริด", "m", 0.5, 30.0, 0.1)],
+             ("level", "ระดับหลังอะเส สูงจากพื้นชั้น 1", "m", 0.5, 30.0, 0.1)],
 }
 #: the parts that stand on a point / on the grid's nodes (the rest run along the grid's lines or over it)
 AT_NODES = ("pile", "footing", "column")
@@ -99,11 +102,115 @@ def _type_icon(part: str, key: str, px: int = 44) -> QIcon:
             p.setBrush(QColor("white"))
             p.drawPolygon(QPolygonF([QPointF(px / 2 + x * k * 0.55, px / 2 - y * k * 0.55) for x, y in poly]))
     else:
-        from plugins.wanic_build_bar import _icon
-        ic = _icon({"roof_frame": "roof_frame", "opening": "opening"}.get(part, part), px - 6)
-        p.drawPixmap(3, 3, ic.pixmap(px - 6, px - 6))
+        _draw_type(p, part, key, px)
     p.end()
     return QIcon(pm)
+
+
+def _draw_type(p, part, key, px):
+    """A small picture of each type: the roof's shape, the grid lines a beam or wall row runs on, the slab's bays,
+    the stair's plan, the opening's elevation."""
+    ink, red, conc = QColor("#4A525A"), QColor("#C0392B"), QColor("#B9BEC4")
+    roof, wall = QColor("#B5523B"), QColor("#D9C9A8")
+    m = px * 0.12
+    W = px - 2 * m
+
+    def Q(x, y):                                       # 0..1 box → pixels (y up)
+        return QPointF(m + x * W, px - m - y * W)
+
+    def poly(pts, brush, pen=ink):
+        p.setPen(QPen(pen, 1.2))
+        p.setBrush(brush)
+        p.drawPolygon(QPolygonF([Q(*q) for q in pts]))
+    if part in ("roof", "roof_frame"):
+        fill = roof if part == "roof" else QColor(0, 0, 0, 0)
+        poly([(0.1, 0.0), (0.9, 0.0), (0.9, 0.35), (0.1, 0.35)], wall)
+        if key == "gable":
+            poly([(0.0, 0.35), (1.0, 0.35), (0.5, 0.85)], fill)
+        elif key == "hip":
+            poly([(0.0, 0.35), (1.0, 0.35), (0.72, 0.75), (0.28, 0.75)], fill)
+        elif key == "shed":
+            poly([(0.0, 0.35), (1.0, 0.35), (1.0, 0.75)], fill)
+        else:
+            poly([(0.05, 0.35), (0.95, 0.35), (0.95, 0.45), (0.05, 0.45)], QColor("#9DA3AA"))
+        if part == "roof_frame":
+            p.setPen(QPen(ink, 0.8))
+            for t in (0.2, 0.35, 0.5, 0.65, 0.8):
+                p.drawLine(Q(t, 0.35), Q(0.5 if key != "shed" else 1.0, 0.85 if key == "gable" else 0.75))
+    elif part in ("beam", "wall", "stump") and key not in ("stump",):
+        X, Y = (0.0, 0.33, 0.67, 1.0), (0.0, 0.5, 1.0)
+        p.setPen(QPen(QColor("#9AA5B4"), 0.8, Qt.DashLine))
+        for x in X:
+            p.drawLine(Q(x, 0), Q(x, 1))
+        for y in Y:
+            p.drawLine(Q(0, y), Q(1, y))
+        col = red if part != "wall" else QColor("#8C6A3C")
+        p.setPen(QPen(col, 3 if part == "wall" else 2.4))
+        k = {"gb": "all", "gb_out": "out"}.get(key, key)
+        if k in ("all", "x"):
+            for x in X:
+                p.drawLine(Q(x, 0), Q(x, 1))
+        if k in ("all", "y"):
+            for y in Y:
+                p.drawLine(Q(0, y), Q(1, y))
+        if k == "out":
+            p.drawLine(Q(0, 0), Q(1, 0))
+            p.drawLine(Q(1, 0), Q(1, 1))
+            p.drawLine(Q(1, 1), Q(0, 1))
+            p.drawLine(Q(0, 1), Q(0, 0))
+    elif part == "stump":
+        poly([(0.1, 0.0), (0.9, 0.0), (0.9, 0.2), (0.1, 0.2)], conc)
+        poly([(0.38, 0.2), (0.62, 0.2), (0.62, 0.8), (0.38, 0.8)], QColor("#9DA3AA"))
+        poly([(0.0, 0.8), (1.0, 0.8), (1.0, 0.95), (0.0, 0.95)], conc)
+    elif part == "slab":
+        p.setPen(QPen(QColor("#9AA5B4"), 0.8, Qt.DashLine))
+        for x in (0.0, 0.5, 1.0):
+            p.drawLine(Q(x, 0), Q(x, 1))
+        for y in (0.0, 0.5, 1.0):
+            p.drawLine(Q(0, y), Q(1, y))
+        if key == "bay":
+            poly([(0.0, 0.0), (0.5, 0.0), (0.5, 0.5), (0.0, 0.5)], conc)
+        else:
+            poly([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], conc if key != "ground" else QColor("#C8B48A"))
+        if key == "plank":
+            p.setPen(QPen(ink, 0.8))
+            for t in (0.2, 0.4, 0.6, 0.8):
+                p.drawLine(Q(t, 0), Q(t, 1))
+    elif part == "stair":
+        steps = 6
+        if key == "straight":
+            for i in range(steps):
+                poly([(0.3, i / steps), (0.7, i / steps), (0.7, (i + 1) / steps), (0.3, (i + 1) / steps)], conc)
+        elif key == "L":
+            for i in range(3):
+                poly([(0.1, i * 0.2), (0.4, i * 0.2), (0.4, (i + 1) * 0.2), (0.1, (i + 1) * 0.2)], conc)
+            poly([(0.1, 0.6), (0.4, 0.6), (0.4, 0.9), (0.1, 0.9)], QColor("#9DA3AA"))
+            for i in range(3):
+                poly([(0.4 + i * 0.18, 0.6), (0.58 + i * 0.18, 0.6), (0.58 + i * 0.18, 0.9), (0.4 + i * 0.18, 0.9)], conc)
+        else:
+            for i in range(3):
+                poly([(0.1, i * 0.2), (0.45, i * 0.2), (0.45, (i + 1) * 0.2), (0.1, (i + 1) * 0.2)], conc)
+                poly([(0.55, i * 0.2), (0.9, i * 0.2), (0.9, (i + 1) * 0.2), (0.55, (i + 1) * 0.2)], conc)
+            poly([(0.1, 0.6), (0.9, 0.6), (0.9, 0.9), (0.1, 0.9)], QColor("#9DA3AA"))
+    elif part == "opening":
+        poly([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], wall)
+        wood, glass = QColor("#8B5A2B"), QColor("#A8D0E6")
+        if key == "door":
+            poly([(0.3, 0.0), (0.7, 0.0), (0.7, 0.8), (0.3, 0.8)], wood)
+        elif key == "door2":
+            poly([(0.15, 0.0), (0.5, 0.0), (0.5, 0.8), (0.15, 0.8)], wood)
+            poly([(0.5, 0.0), (0.85, 0.0), (0.85, 0.8), (0.5, 0.8)], wood)
+        elif key == "window":
+            poly([(0.15, 0.35), (0.5, 0.35), (0.5, 0.8), (0.15, 0.8)], glass)
+            poly([(0.5, 0.35), (0.85, 0.35), (0.85, 0.8), (0.5, 0.8)], glass)
+        else:
+            poly([(0.15, 0.65), (0.85, 0.65), (0.85, 0.85), (0.15, 0.85)], glass)
+            p.setPen(QPen(ink, 0.8))
+            for t in (0.3, 0.45, 0.6, 0.75):
+                p.drawLine(Q(t, 0.65), Q(t, 0.85))
+    else:
+        from plugins.wanic_build_bar import _icon
+        p.drawPixmap(3, 3, _icon(part, px - 6).pixmap(px - 6, px - 6))
 
 
 def _spin(lo, hi, step, val, suffix=" ม.", dec=2):
@@ -141,9 +248,9 @@ class SelfBuildPanel(QWidget):
             b.setText(S.PARTS[part][0])
             b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             b.setCheckable(True)
-            b.setMinimumWidth(70)
+            b.setMinimumWidth(64)
             self.parts.addButton(b, i)
-            prow.addWidget(b, i // 6, i % 6)
+            prow.addWidget(b, i // 4, i % 4)             # 4 a row: the dock is narrow
         lay.addLayout(prow)
         self.parts.idToggled.connect(lambda _i, on: on and self._part_changed())
         self.type_box = QGridLayout()
@@ -207,8 +314,10 @@ class SelfBuildPanel(QWidget):
             keep = (0.0, 0.0, 0.0)
         while self.type_box.count():
             w = self.type_box.takeAt(0).widget()
-            if w is not None:
+            if w is not None:                              # gone at once, not at the next idle moment
                 self.types.removeButton(w)
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
         for i, (key, name) in enumerate(self._types_of(part)):
             b = QToolButton()
@@ -217,10 +326,10 @@ class SelfBuildPanel(QWidget):
             b.setText(name)
             b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             b.setCheckable(True)
-            b.setMinimumWidth(96)
+            b.setMinimumWidth(88)
             b.setProperty("key", key)
             self.types.addButton(b, i)
-            self.type_box.addWidget(b, i // 4, i % 4)
+            self.type_box.addWidget(b, i // 3, i % 3)
         if self.types.buttons():
             self.types.buttons()[0].setChecked(True)
         while self.form.rowCount():
@@ -249,7 +358,7 @@ class SelfBuildPanel(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         for w in (self.x, self.y, self.z):
             h.addWidget(w)
-        self.form.addRow("จุด X Y Z" + (" (มุมซ้ายล่างของกริด)" if part == "grid" else ""), row)
+        self.form.addRow("จุด X Y Z" + (" (มุมซ้ายล่างของกริด · Z = ระดับดินเดิม)" if part == "grid" else " (Z = ระดับดินเดิม)"), row)
         if part == "opening":
             self.along_y = QComboBox()
             self.along_y.addItem("อยู่ในผนังแนวแกน x (ผนังแนว A B C …)", False)
@@ -269,6 +378,7 @@ class SelfBuildPanel(QWidget):
         sp = dict(self.d)
         for k, w in self.widgets.items():
             sp[k] = w.text() if isinstance(w, QLineEdit) else w.value()
+            self.d[k] = sp[k]                               # one value for every page (a level set once holds)
         sp["type"] = self.type_key()
         if self.part() == "grid" and sp["type"] == "custom":
             sp["own"] = True

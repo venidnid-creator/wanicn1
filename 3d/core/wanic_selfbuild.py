@@ -57,7 +57,9 @@ def defaults() -> dict:
     s = B.DEFAULT_SETTINGS
     return {"sx": "4.00, 4.00", "sy": "4.00, 4.00", "ext": 1.0,
             "pile_b": float(s.get("pile_b", 0.18)) if "pile_b" in s else 0.18, "pile_len": 6.0,
-            "stump_b": float(s["stump"]), "stump_h": float(s["footing_depth"]) - float(s["footing_t"]),
+            "floor_lift": float(s["floor_lift"]), "foot_depth": float(s["footing_depth"]),
+            "foot_t": float(s["footing_t"]),
+            "stump_b": float(s["stump"]),
             "gb_b": float(s["gb_b"]), "gb_h": float(s["gb_h"]),
             "col_b": float(s["col"]), "col_h": float(s["col"]), "col_len": float(s["floor_h"]),
             "b_b": float(s["b_b"]), "b_h": float(s["b_h"]), "level": float(s["floor_h"]),
@@ -186,6 +188,14 @@ def _pts(spec, grid):
     return [(at[0], at[1])], at[2]
 
 
+def levels(spec, z_ground: float) -> dict:
+    """The levels of the build from the original ground (the grid's level): the footing's base (ฐานรากลึก), its top,
+    and the ground floor (ระดับพื้นชั้น 1 = หลังคานคอดิน) — as the building panel builds them."""
+    base = z_ground - float(spec.get("foot_depth") or 1.5)
+    return {"ground": z_ground, "base": base, "foot_top": base + float(spec.get("foot_t") or 0.30),
+            "floor": z_ground + float(spec.get("floor_lift") or 0.0)}
+
+
 def _need_grid(grid):
     if not grid:
         raise ValueError("ส่วนนี้วางตามแนวกริด — สร้างกริดในหน้า «กริด» ก่อน")
@@ -247,7 +257,8 @@ def _area(poly):
 
 def _build_pile(spec, grid):
     from core.mesh import Mesh
-    pts, z = _pts(spec, grid)
+    pts, zg = _pts(spec, grid)
+    z = levels(spec, zg)["base"]                       # the pile's head under the footing
     t, b, L = spec.get("type", "square"), float(spec["pile_b"]), float(spec["pile_len"])
     poly = _pile_poly(t, b)
     out = []
@@ -263,9 +274,11 @@ def _build_pile(spec, grid):
 
 def _build_footing(spec, grid):
     from core import wanic_rebar_tool as T
-    pts, z = _pts(spec, grid)
+    pts, zg = _pts(spec, grid)
+    z = levels(spec, zg)["base"]
     sp = T.default_spec()
     sp.update({k: v for k, v in spec.items() if k in sp})
+    sp["stump"] = 0.0                                  # the stump is its own part (ตอม่อ) up to the ground beam
     out = []
     for x, y in pts:
         sp["at"] = (x, y, z)
@@ -280,17 +293,23 @@ def _build_stump(spec, grid):
     t = spec.get("type", "stump")
     out = []
     if t == "stump":
-        pts, z = _pts(spec, grid)
-        b, h = float(spec["stump_b"]), float(spec["stump_h"])
+        pts, zg = _pts(spec, grid)
+        lv = levels(spec, zg)
+        b = float(spec["stump_b"])
+        z0, z1 = lv["foot_top"], lv["floor"] - float(spec["gb_h"])
+        h = z1 - z0
+        if h <= 0.0:
+            raise ValueError("ตอม่อสูงไม่พอ — ฐานรากลึกน้อยกว่าความลึกคานคอดิน ตรวจระดับฐานรากและพื้นชั้น 1")
         for i, (x, y) in enumerate(pts):
             m = Mesh()
-            _box(m, x - b / 2, y - b / 2, x + b / 2, y + b / 2, z, z + h)
+            _box(m, x - b / 2, y - b / 2, x + b / 2, y + b / 2, z0, z1)
             out.append(_group(m, f"ตอม่อ {b:.2f} × {b:.2f} ม. สูง {h:.2f} ม. #{i + 1}", "stump", "stump", "ตอม่อ",
-                              CONCRETE, spec, [("คอนกรีตตอม่อ", "ลบ.ม.", b * b * h), ("ไม้แบบตอม่อ", "ตร.ม.", 4 * b * h)]))
+                              CONCRETE, spec, [("คอนกรีตตอม่อ", "ลบ.ม.", b * b * h), ("ไม้แบบตอม่อ", "ตร.ม.", 4 * b * h)],
+                              [("จาก", f"หลังฐานราก {z0:+.2f} ม."), ("ถึง", f"ใต้คานคอดิน {z1:+.2f} ม.")]))
         return out
     xs, ys, z = _need_grid(grid)
     b, h = float(spec["gb_b"]), float(spec["gb_h"])
-    top = z + float(spec.get("stump_h") or 0.0)
+    top = levels(spec, z)["floor"]                     # หลังคานคอดิน = ระดับพื้นชั้น 1
     for i, (a, c) in enumerate(segments(xs, ys, "all" if t == "gb" else "out")):
         L = math.dist(a, c)
         m = Mesh()
@@ -303,7 +322,8 @@ def _build_stump(spec, grid):
 
 def _build_column(spec, grid):
     from core.mesh import Mesh
-    pts, z = _pts(spec, grid)
+    pts, zg = _pts(spec, grid)
+    z = levels(spec, zg)["floor"]
     t = spec.get("type", "square")
     b = float(spec["col_b"])
     h = float(spec["col_h"]) if t == "rect" else b
@@ -329,7 +349,7 @@ def _build_column(spec, grid):
 def _build_beam(spec, grid):
     from core.mesh import Mesh
     xs, ys, z = _need_grid(grid)
-    b, h, top = float(spec["b_b"]), float(spec["b_h"]), z + float(spec["level"])
+    b, h, top = float(spec["b_b"]), float(spec["b_h"]), levels(spec, z)["floor"] + float(spec["level"])
     out = []
     for i, (a, c) in enumerate(segments(xs, ys, spec.get("type", "all"))):
         L = math.dist(a, c)
@@ -345,7 +365,8 @@ def _build_slab(spec, grid):
     xs, ys, z = _need_grid(grid)
     t = spec.get("type", "all")
     th = float(spec["slab_t"])
-    top = z if t == "ground" else z + float(spec["level"])
+    fl = levels(spec, z)["floor"]
+    top = fl if t == "ground" else fl + float(spec["level"])
     if t == "bay":
         i, j = [int(v) - 1 for v in spacings(spec.get("bay") or "1, 1")[:2]]
         if not (0 <= i < len(xs) - 1 and 0 <= j < len(ys) - 1):
@@ -369,6 +390,7 @@ def _build_slab(spec, grid):
 def _build_stair(spec, grid):
     from core.mesh import Mesh
     at = (list(spec.get("at") or (0, 0, 0)) + [0, 0, 0])[:3]
+    at[2] = levels(spec, at[2])["floor"]               # from the ground floor up
     w, R0, g, t, H = (float(spec[k]) for k in ("stair_w", "riser", "going", "stair_t", "stair_h"))
     if R0 > 0.20 + 1e-9 or g < 0.22 - 1e-9 or w < 0.80 - 1e-9:
         raise ValueError("บันไดไม่เป็นไปตาม " + SOURCE_STAIR)
@@ -414,7 +436,7 @@ def _build_wall(spec, grid):
     from core.mesh import Mesh
     xs, ys, z = _need_grid(grid)
     t, H = float(spec["wall_t"]), float(spec["wall_h"])
-    base = z + float(spec.get("wall_base") or 0.0)
+    base = levels(spec, z)["floor"]                    # on the ground beam (the ground floor)
     out = []
     for i, (a, c) in enumerate(segments(xs, ys, spec.get("type", "out"))):
         L = math.dist(a, c)
@@ -439,7 +461,7 @@ def _build_opening(spec, grid):
     d = max(float(spec.get("wall_t") or 0.10), 0.10)
     m = Mesh()
     fr = 0.05
-    z0 = at[2] + sill
+    z0 = levels(spec, at[2])["floor"] + sill
 
     def B_(u0, u1, z_a, z_b, t_=d):
         if along_y:
@@ -473,7 +495,7 @@ def _build_opening(spec, grid):
 def _roof_box(spec, grid):
     xs, ys, z = _need_grid(grid)
     ov = float(spec["overhang"])
-    top = z + float(spec["level"])
+    top = levels(spec, z)["floor"] + float(spec["level"])
     return xs[0] - ov, ys[0] - ov, xs[-1] + ov, ys[-1] + ov, top
 
 
