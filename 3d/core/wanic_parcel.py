@@ -940,3 +940,63 @@ def utm_steps_text(rows, zone: int = 47, datum: str = "WGS84") -> list:
                    f"(ต่าง {back['E'] - e:+.4f}, {back['N'] - n:+.4f} ม.)")
     out.append(f"  หมุดอื่นอีก {len(rows) - 1} หมุดคำนวณด้วยขั้นตอนเดียวกัน — ดูตารางในรายงาน")
     return out
+
+
+SOURCE_LOCATE = ("ตำแหน่งแปลงจากค่าละติจูด/ลองจิจูด WGS 84 (ค่าพิกัดแปลงที่ LandsMaps แสดง หรือจุดบน Google Maps/Earth) แปลงเป็น UTM "
+                 "ตามสูตร Krüger (Karney 2011) · จากเลขระวาง UTM 1:4,000 ของกรมที่ดิน (คู่มือการใช้งาน GIS สำหรับการบริหาร"
+                 "จัดการที่ดิน กรมที่ดิน พ.ศ. 2564 ข้อ 2.1.2 · แผ่นย่อยตามระเบียบสร้างระวาง พ.ศ. 2547 ภาคผนวก ข) — "
+                 "ได้เพียงกรอบระวาง จึงเป็นตำแหน่งโดยประมาณ")
+
+
+def parse_latlon(text: str):
+    """(lat, lon) WGS 84 from «8.1234, 98.3012», a Google Maps link (…/@8.1234,98.3012,17z · ?q=8.1,98.3 ·
+    !3d8.1!4d98.3) or a LandsMaps copy; None when it is not one inside Thailand."""
+    import re
+    t = (text or "").strip()
+    pats = (r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)", r"@(-?\d+\.\d+),\s*(-?\d+\.\d+)",
+            r"[?&](?:q|query|ll)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)",
+            r"^\s*\(?\s*(-?\d{1,3}\.\d{3,})\s*[, ]\s*(-?\d{1,3}\.\d{3,})\s*\)?\s*$")
+    for p in pats:
+        m = re.search(p, t)
+        if m:
+            a, b = float(m[1]), float(m[2])
+            if 97 <= a < 106 and 5 <= b < 21:              # written lon, lat
+                a, b = b, a
+            if 5 <= a < 21 and 97 <= b < 106:
+                return a, b
+    return None
+
+
+def locate(text: str, pegs) -> dict | None:
+    """Where the parcel lies, from what the user has at hand (owner 31 Dec «เมื่อผู้ใช้กดปุ่ม ให้โปรแกรมไปหาตำแหน่ง
+    ที่ดินและสร้างพื้นที่»): a latitude/longitude or a Google Maps link → the middle of the parcel there (WGS 84);
+    a Department of Lands sheet number «4626 IV 6034» or «4626 IV 6034-07 (1:1000)» → the middle of that sheet
+    (Indian 1975, approximate: ± half the sheet). ``pegs`` [(name, E, N)] local; returns {known: {first peg: (E, N)},
+    zone, datum, how, approx_m} or None when the text is neither (then it is «name, E, N»)."""
+    from core import wanic_survey as S
+    if len(pegs) < 3:
+        raise ValueError("ใส่หมุดอย่างน้อย 3 หมุดก่อน (อ่านจากเอกสาร หรือคลิกหมุดบนรูปเอกสาร)")
+    cx = sum(e for _n, e, _n2 in pegs) / len(pegs)
+    cy = sum(n for _n, _e, n in pegs) / len(pegs)
+    nm0, e0, n0 = pegs[0]
+    ll = parse_latlon(text)
+    if ll:
+        u = S.to_utm(ll[0], ll[1], "WGS84")
+        return {"known": {nm0: (u["E"] + e0 - cx, u["N"] + n0 - cy)}, "zone": u["zone"], "datum": "WGS84",
+                "approx_m": 0.0, "latlon": ll,
+                "how": f"กลางแปลงที่ {ll[0]:.6f}, {ll[1]:.6f} (WGS 84) → UTM โซน {u['zone']} E {u['E']:,.3f} N {u['N']:,.3f}"}
+    from core import wanic_mapping as M
+    t = (text or "").strip()
+    if not any(c.isdigit() for c in t) or not any(r in t.upper() for r in ("I", "V")) and "-" not in t:
+        return None
+    try:
+        r = M.from_land_sheet(t)
+    except ValueError:
+        return None
+    half = r["size"] / 2
+    E, N = r["E"] + half, r["N"] + half
+    return {"known": {nm0: (E + e0 - cx, N + n0 - cy)}, "zone": r["zone"], "datum": "Indian 1975",
+            "approx_m": half * 2 ** .5, "sheet": r["no"],
+            "how": (f"ระวาง {r['no']} กรอบ {r['size']:,} × {r['size']:,} ม. มุมล่างซ้าย E {r['E']:,.0f} N {r['N']:,.0f} "
+                    f"(Indian 1975 โซน {r['zone']}) — วางกลางแปลงที่กลางระวาง เป็นตำแหน่งโดยประมาณ คลาดได้ถึง "
+                    f"{half * 2 ** .5:,.0f} ม. — ใส่ค่าพิกัดแปลงจาก LandsMaps เพื่อให้ตรงตำแหน่ง")}

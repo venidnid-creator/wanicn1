@@ -2873,6 +2873,12 @@ class SurveyPanel(QWidget):
         gm.setToolTip("ไปที่แปลงบน Google Maps (กลางแปลง) — ผิวแปลง: นำไฟล์ KML ที่โปรแกรมสร้างเข้า Google My Maps")
         gm.clicked.connect(lambda: _safe(self, self.landdoc_maps))
         row.addWidget(gm)
+        # owner 31 Dec «เมื่อผู้ใช้กดปุ่ม ให้โปรแกรมไปหาตำแหน่งที่ดินและสร้างพื้นที่ได้ด้วย»
+        gf = QPushButton("🔎 หาตำแหน่งที่ดินและสร้างแปลง…")
+        gf.setToolTip("วางค่าพิกัดแปลงจาก LandsMaps (ละติจูด, ลองจิจูด) หรือลิงก์ Google Maps หรือเลขระวางในโฉนด — "
+                      "โปรแกรมผูกพิกัดหมุด สร้างหมุดและผิวที่ดินในโมเดล แล้วเปิด Google Earth ที่แปลง")
+        gf.clicked.connect(lambda: _safe(self, self.landdoc_find))
+        row.addWidget(gf)
         row.addStretch(1)
         v.addLayout(row)
         self.ld_out = _out()
@@ -3329,12 +3335,57 @@ class SurveyPanel(QWidget):
         if not ask:
             return False
         from PySide6.QtWidgets import QInputDialog
-        t_, ok = QInputDialog.getText(self, "ผูกพิกัดจริง", f"ตารางหมุดเป็นพิกัดท้องถิ่น — ใส่พิกัด UTM ของหมุดที่รู้ค่า\n"
-                                      f"รูปแบบ: ชื่อหมุด, E, N  (เช่น {pegs[0][0]}, 432400.000, 871500.000) หรือ E, N ของหมุดแรกที่ติ๊ก")
+        t_, ok = QInputDialog.getText(self, "ผูกพิกัดจริง", f"ตารางหมุดเป็นพิกัดท้องถิ่น — ใส่อย่างใดอย่างหนึ่ง:\n"
+                                      f"• พิกัด UTM ของหมุดที่รู้ค่า: ชื่อหมุด, E, N  (เช่น {pegs[0][0]}, 432400.000, 871500.000)\n"
+                                      "• ค่าพิกัดแปลงจาก LandsMaps หรือจุดบน Google Maps: ละติจูด, ลองจิจูด (เช่น 7.912345, 98.354321)"
+                                      " หรือวางลิงก์ Google Maps\n• เลขระวางในโฉนด (เช่น 4624 I 2874-07 (1:1000)) — ได้ตำแหน่งโดยประมาณ",
+                                      text=(self.ld_doc or {}).get("rawang", "") if hasattr(self, "ld_doc") else "")
         if not ok or not t_.strip():
             return False
-        self.pa_k1.setText(t_.strip())
+        return self._ld_tie(t_.strip())
+
+    def _ld_tie(self, text: str) -> bool:
+        """A latitude/longitude, a Google Maps link or a sheet number → the pegs tied there; else «name, E, N»."""
+        from core import wanic_parcel as PA
+        loc = PA.locate(text, self.landdoc_pegs())
+        if loc is None:
+            self.pa_k1.setText(text)
+            return True
+        (nm, (E, N)), = loc["known"].items()
+        self.ld_zone.setCurrentIndex(max(self.ld_zone.findData(loc["zone"]), 0))
+        self.ld_datum.setCurrentText(loc["datum"])
+        self.pa_k1.setText(f"{nm}, {E:.3f}, {N:.3f}")
+        self.pa_k2.clear()
+        self.ld_doc = dict(getattr(self, "ld_doc", None) or {}, located=loc)
+        self.ld_out.appendPlainText("ตำแหน่งแปลง: " + loc["how"] + f"\nผูก {nm} ที่ E {E:,.3f} N {N:,.3f} "
+                                    f"({loc['datum']} โซน {loc['zone']}) · ทิศของรูปแปลงตามเอกสาร (ทิศเหนือขึ้น)"
+                                    f"\nที่มา: {PA.SOURCE_LOCATE}")
         return True
+
+    def landdoc_find(self, text=None, open_=True):
+        """Find the land and make it: tie the pegs (LandsMaps point, Google link or sheet), make the pegs and the
+        ground in the model, then Google Earth at the parcel (owner 31 Dec)."""
+        from core import wanic_zoning as Z
+        if len(self.landdoc_pegs()) < 3:
+            raise ValueError("ใส่หมุดอย่างน้อย 3 หมุดก่อน — แนบเอกสารที่ดิน นำเข้า CSV หรือคลิกหมุดบนรูปเอกสาร")
+        if text is None:
+            from PySide6.QtWidgets import QInputDialog
+            import webbrowser
+            if open_:
+                webbrowser.open(Z.LANDSMAPS)
+            d_ = getattr(self, "ld_doc", None) or {}
+            hint = " · ".join(f"{k} {d_[k]}" for k in ("deed", "parcel", "rawang") if d_.get(k))
+            text, ok = QInputDialog.getText(self, "หาตำแหน่งที่ดิน",
+                                            "เปิด LandsMaps แล้ว — ค้นแปลงด้วยจังหวัด อำเภอ เลขที่ดิน/เลขโฉนด แล้วคัดลอก"
+                                            "ค่าพิกัดแปลง (ละติจูด, ลองจิจูด) มาวาง\nหรือวางลิงก์ Google Maps ที่แปลง หรือเลขระวาง "
+                                            "(ได้ตำแหน่งโดยประมาณ)" + (f"\nจากเอกสาร: {hint}" if hint else ""),
+                                            text=d_.get("rawang", ""))
+            if not ok or not text.strip():
+                return None
+        self.pa_k1.clear()
+        self._ld_tie(text.strip())
+        self.landdoc_make()
+        return self.landdoc_earth(open_=open_)
 
     def landdoc_earth(self, path=None, open_=True):
         if not self._ld_real():
