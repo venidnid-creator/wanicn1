@@ -380,6 +380,10 @@ def test_boq_prices_by_province(monkeypatch, tmp_path):
                      encoding="utf-8-sig")
     monkeypatch.setattr(QFileDialog, "getOpenFileName",
                         staticmethod(lambda *a, **k: (str(table), "")))
+    from PySide6.QtWidgets import QInputDialog
+    asked = []
+    monkeypatch.setattr(QInputDialog, "getItem",                   # «ไฟล์นี้เป็นราคาของจังหวัดใด?» → the first
+                        staticmethod(lambda *a, **k: (asked.append(a[3]) or a[3][0], True)))
     scene = Scene()
     app = _App(scene)
     panel = BuildingPanel(app)
@@ -395,6 +399,19 @@ def test_boq_prices_by_province(monkeypatch, tmp_path):
     d = panel.data()
     assert d["prices"]["ทรายหยาบ"] == 530 and d["prices"]["DB12"] == 23.8
     assert d["price_src"]["RB6"] == "พาณิชย์"
+    assert P.load_book("ขอนแก่น")["prices"]["ทรายหยาบ"] == 530
+    assert asked and asked[0][0].startswith("ขอนแก่น") and "(ข้างเคียง)" in asked[0][1]
+    # owner 31 Dec: a neighbour's list (พังงา's for a ภูเก็ต house) fills only what is missing, marked as its own
+    other = tmp_path / "อื่น.csv"
+    other.write_text("รหัส,รายการ,หน่วย,ราคา\n01,ทรายหยาบ,ลบ.ม.,999\n02,ทรายละเอียด,ลบ.ม.,610\n",
+                     encoding="utf-8-sig")
+    nb = P.neighbours("ขอนแก่น")[0]
+    assert dlg.import_prices(str(other), of=nb) >= 1
+    d = panel.data()
+    assert d["prices"]["ทรายหยาบ"] == 530                         # the province's own price stays
+    if "ทรายละเอียด" in (dlg.result or {}).get("need", {}):
+        assert d["prices"]["ทรายละเอียด"] == 610 and d["price_src"]["ทรายละเอียด"] == "ข้างเคียง"
+        assert nb in d["price_note"]["ทรายละเอียด"] and "9.3.2" in d["price_note"]["ทรายละเอียด"]
     assert P.load_book("ขอนแก่น")["prices"]["ทรายหยาบ"] == 530
     rows = {dlg.prices.item(r, 0).text(): dlg.prices.item(r, 3).text()
             for r in range(dlg.prices.rowCount())}

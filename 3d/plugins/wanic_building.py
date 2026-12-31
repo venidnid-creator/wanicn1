@@ -3344,14 +3344,18 @@ class BoqDialog(QDialog):
             "ชื่อร้าน/แหล่งที่มาในช่อง «แหล่งราคาท้องตลาด» แล้วกดบันทึก")
         return url
 
-    def import_prices(self):
-        from PySide6.QtWidgets import QFileDialog
+    def import_prices(self, path=None, of=None):
+        """นำเข้าไฟล์ราคา สนค. (``path``/``of``: for tests). The file's own province is asked (สนค.'s download
+        says only the month): the project's province → its prices; another province (owner 31 Dec sent พังงา's
+        list for a ภูเก็ต house) → only what is still missing, marked as that province's (ข้อ 9.3.2 / 9.3.3)."""
+        from PySide6.QtWidgets import QFileDialog, QInputDialog
         from core import wanic_province as P
-        start = os.path.join(os.path.expanduser("~"), "Downloads")
-        path, _f = QFileDialog.getOpenFileName(
-            self, "นำเข้าราคาวัสดุ สำนักงานพาณิชย์จังหวัด (ไฟล์ที่ดาวน์โหลดจากเว็บ)",
-            start if os.path.isdir(start) else "",
-            "ตารางราคา (*.xlsx *.csv *.txt *.pdf *.docx);;ทุกไฟล์ (*)")
+        if not path:
+            start = os.path.join(os.path.expanduser("~"), "Downloads")
+            path, _f = QFileDialog.getOpenFileName(
+                self, "นำเข้าราคาวัสดุ สำนักงานพาณิชย์จังหวัด (ไฟล์ที่ดาวน์โหลดจากเว็บ)",
+                start if os.path.isdir(start) else "",
+                "ตารางราคา (*.xlsx *.csv *.txt *.pdf *.docx);;ทุกไฟล์ (*)")
         if not path:
             return 0
         try:
@@ -3359,10 +3363,47 @@ class BoqDialog(QDialog):
         except (ValueError, OSError, KeyError) as e:
             QMessageBox.warning(self, TITLE, f"อ่านไฟล์ไม่ได้: {e}")
             return 0
+        home = self.panel.data().get("province") or ""
+        if of is None and home:
+            names = [home] + [p for p in P.neighbours(home)] + [p for p in P.PROVINCES
+                                                                if p != home and p not in P.neighbours(home)]
+            labels = [f"{p}" + (" (จังหวัดที่ก่อสร้าง)" if p == home else " (ข้างเคียง)" if p in P.neighbours(home)
+                                else "") for p in names]
+            lab, ok = QInputDialog.getItem(self, TITLE, "ไฟล์นี้เป็นราคาของจังหวัดใด? (ไฟล์ สนค. ไม่ได้ระบุจังหวัด)",
+                                           labels, 0, False)
+            if not ok:
+                return 0
+            of = names[labels.index(lab)]
+        if of and home and of != home:
+            return self._apply_other(items, of, month, os.path.basename(path))
         if month:
             self.month.setText(month)
         return self._apply_items(items, os.path.basename(path) +
                                  (f" (ราคาเดือน {month})" if month else ""))
+
+    def _apply_other(self, items, of, month, origin):
+        """Another province's list: the missing prices only, each noted with that province and month."""
+        from core import wanic_province as P
+        from core import wanic_quantities as Q
+        from core import wanic_shopprice as SP
+        from core import wanic_std2569 as S
+        d = self.panel.data()
+        home = d.get("province") or ""
+        need = dict((self.result or {}).get("need") or {})
+        have = Q.prices_of(d)
+        keys = [k for k in self._need_keys() if not float(have.get(k) or 0) > 0]
+        got = P.match(items, keys, {k: need.get(k) or S.price_unit(k) for k in keys})
+        near = of in P.neighbours(home)
+        how = "ข้างเคียง" if near else "จังหวัดอื่น"
+        where = (f"สนค. จังหวัด{of}" + (f" เดือน {month}" if month else "") + f" (ไฟล์ {origin}) — "
+                 + ("จังหวัดข้างเคียง ข้อ 9.3.2" if near else "จังหวัดอื่น ราคาอ้างอิง ข้อ 9.3.3"))
+        n = SP.apply_found(d, {k: (p, name, where, how, of) for k, (p, name) in got.items()})
+        self.panel._write(d)
+        self.recompute()
+        self._fill_prices()
+        self.panel.status.setText(f"{origin}: ราคาจังหวัด{of} อ่านได้ {len(items)} แถว — ใช้เติมราคาที่ขาด {n} รายการ "
+                                  f"(ไม่แทนราคาจังหวัด{home}) · " + (self.missing_text() or "ราคาครบทุกรายการแล้ว"))
+        return n
 
     def print_missing(self):
         """แบบ ปร.4 เฉพาะรายการที่ยังไม่มีราคาวัสดุ (owner, 30 Nov) → PDF, for the price survey."""

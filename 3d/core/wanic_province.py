@@ -840,7 +840,7 @@ _INCH = {"½": "1/2", "¾": "3/4", "¼": "1/4"}
 def _sized(nk: str):
     """(row pattern, preferred) for the materials named by a size the BOQ writes otherwise than สนค.:
     PVC pipe by class and diameter, THW wire by its cross-section, wall switches and outlets."""
-    m = re.search(r"^ท่อ\s*(?:pvc|พีวีซี)\D*?(\d+\s+\d/\d|\d/\d|[½¾¼]|\d+)\s*(?:\"|นิ้ว)", nk)
+    m = re.search(r"^ท่อ\s*(?:ลงน้ำ\s*)?(?:pvc|พีวีซี)\D*?(\d+\s+\d/\d|\d/\d|[½¾¼]|\d+)\s*(?:\"|นิ้ว)", nk)
     if m:
         dia = _INCH.get(m.group(1), m.group(1))
         dia = re.escape(dia).replace(r"\ ", r"\s*")
