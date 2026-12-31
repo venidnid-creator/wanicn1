@@ -47,7 +47,7 @@ LAYERS = {
     "frame": 7, "title": 7, "wall": 7, "cut": 7, "column": 7, "grid": 1,
     "dim": 3, "text": 7, "door": 4, "window": 4, "fixture": 6, "roof": 5,
     "struct": 2, "rebar": 1, "hidden": 8, "pipe": 4, "elec": 6, "hatch": 8,
-    "mech": 5, "mask": 7,
+    "mech": 5, "mask": 7, "maskt": 7,
     # the site map (road set): road yellow, PI cyan, start/end red, labels white
     "sat": 2, "satpi": 4, "satred": 1, "sattext": 7, "satgrid": 8, "halo": 8, "photo": 8,
 }
@@ -1920,8 +1920,9 @@ class _Placer:
     tries steps away from its anchor along its own direction until its box is clear of the labels already placed
     and of the plan's lines; it is drawn on a white patch."""
 
-    def __init__(self, sh, segs):
-        self.sh, self.segs, self.boxes = sh, list(segs), []
+    def __init__(self, sh, segs, soft=False):
+        # soft (owner 31 Dec, on the real picture): smaller labels on a see-through patch hugging the text
+        self.sh, self.segs, self.boxes, self.soft = sh, list(segs), [], soft
 
     def clear(self, bx):
         if any(bx[0] < q[2] and q[0] < bx[2] and bx[1] < q[3] and q[1] < bx[3] for q in self.boxes):
@@ -1930,6 +1931,8 @@ class _Placer:
 
     def put(self, p, d, text, h, ang=0.0, layer="dim", bold=False, steps=(0.0, 1.5, 3.0, 4.5, 6.0, 8.0, 10.0, 13.0,
                                                                             16.0, 20.0), leader=True):
+        if self.soft:
+            h *= 0.82
         w = 0.6 * h * len(str(text)) + 1.0
         dl = math.hypot(*d) or 1.0
         ux, uy = d[0] / dl, d[1] / dl
@@ -1947,7 +1950,13 @@ class _Placer:
         self.boxes.append(bx)
         if leader and st > 4.0:                                   # under the patch: it ends at the label's edge
             self.sh.line(p, q, "dim", 0.1)
-        self.sh.fill([(bx[0], bx[1]), (bx[2], bx[1]), (bx[2], bx[3]), (bx[0], bx[3])], "mask", 0.0)
+        if self.soft:                                             # a turned patch the text's own size
+            c_, s_ = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+            hw, hh = w * 0.47, h * 0.62
+            self.sh.fill([(q[0] + c_ * a - s_ * b, q[1] + s_ * a + c_ * b)
+                          for a, b in ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))], "maskt", 0.0)
+        else:
+            self.sh.fill([(bx[0], bx[1]), (bx[2], bx[1]), (bx[2], bx[3]), (bx[0], bx[3])], "mask", 0.0)
         # the text's own baseline: its centre lowered by a third of the height, turned with it
         oy = -h * 0.35
         tq = (q[0] - math.sin(math.radians(ang)) * oy, q[1] + math.cos(math.radians(ang)) * oy)
@@ -2036,7 +2045,11 @@ def a_site_lot(sh, E, info):
     mid = ((ra[0] + rb[0]) / 2 + nx * rw * 0.78, (ra[1] + rb[1]) / 2 + ny * rw * 0.78)
     mid = ((ra[0] + rb[0]) / 2 + nx * rw * 0.5, (ra[1] + rb[1]) / 2 + ny * rw * 0.5)   # between its lines
     # the lot and its pegs
-    sh.poly([v(*p) for p in lot], "grid", 0.5, True)
+    if (dinfo.get("site_imagery") or {}).get("png"):      # yellow on the real picture (owner 31 Dec)
+        sh.colors["sat"] = (255, 210, 40)
+        sh.poly([v(*p) for p in lot], "sat", 0.6, True)
+    else:
+        sh.poly([v(*p) for p in lot], "grid", 0.5, True)
     n = len(lot)
     names = S["names"]
     cx_, cy_ = sum(p[0] for p in lot) / n, sum(p[1] for p in lot) / n
@@ -2046,7 +2059,8 @@ def a_site_lot(sh, E, info):
     bxb = bbox(E)
     segs += [(v(bxb[0], bxb[1]), v(bxb[2], bxb[1])), (v(bxb[2], bxb[1]), v(bxb[2], bxb[3])),
              (v(bxb[2], bxb[3]), v(bxb[0], bxb[3])), (v(bxb[0], bxb[3]), v(bxb[0], bxb[1]))]
-    PL = _Placer(sh, segs)
+    on_pic = bool((dinfo.get("site_imagery") or {}).get("png"))
+    PL = _Placer(sh, segs, soft=on_pic)
     # the way each side faces (owner 30 Dec «ให้มีทิศกำกับ»): its outward normal turned into the survey frame
     from core import wanic_land_report as LR
     # from the winding of the deed's pegs (survey frame), not a test point — at a sharp corner that flips
@@ -7432,7 +7446,7 @@ def _set_scale(sh, sc):
 # ---------------------------------------------------------------------------
 
 #: Fill layers that exist for the PDF's photograph only.
-DXF_SKIP_FILLS = {"halo", "photo", "mask"}            # mask: the PDF's white patches under text
+DXF_SKIP_FILLS = {"halo", "photo", "mask", "maskt"}            # mask: the PDF's white patches under text
 
 
 def _dxf_layer(name):

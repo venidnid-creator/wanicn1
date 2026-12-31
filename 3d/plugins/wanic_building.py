@@ -3559,7 +3559,7 @@ def paint_sheet(painter, sh, P, k, font):
                 painter.drawImage(QRectF(P(x0, y1), P(x1, y0)), img)
     for it in sh.items:
         kind = it[0]
-        if kind == "fill" and it[2] != "mask":
+        if kind == "fill" and it[2] not in ("mask", "maskt"):
             g = int(255 * it[3])
             rgb = it[4] if len(it) > 4 else (g, g, g)
             painter.setPen(Qt.NoPen)
@@ -3569,9 +3569,9 @@ def paint_sheet(painter, sh, P, k, font):
     for it in sh.items:
         kind = it[0]
         colors = getattr(sh, "colors", None) or {}
-        if kind == "fill" and it[2] == "mask":         # a white patch over what is drawn before it
+        if kind == "fill" and it[2] in ("mask", "maskt"):   # a white patch (see-through on a picture)
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QBrush(QColor(255, 255, 255)))
+            painter.setBrush(QBrush(QColor(255, 255, 255, 165 if it[2] == "maskt" else 255)))
             painter.drawPolygon(QPolygonF([P(*p) for p in it[1]]))
             painter.setBrush(Qt.NoBrush)
             continue
