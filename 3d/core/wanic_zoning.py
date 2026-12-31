@@ -424,6 +424,12 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
             out.append(("ข้อมูล", f"กิจการอื่นใช้เพิ่มได้ไม่เกินร้อยละ {z['other_pct']} ของ{of}"
                                   + (f" (แก้ไขโดย {z['amended_by']})" if z.get("amended_by") and "ร้อยละ" not in
                                      z["amended_by"] else "")))
+        if z.get("conditions") is not None:          # read from the page images: every use of the land type
+            for r_ in z["conditions"]:
+                out.append(("ข้อมูล", f"เงื่อนไข: {r_}"))
+        else:
+            for r_ in z.get("other_rules") or other_rules(z.get("text") or ""):
+                out.append(("ข้อมูล", f"กิจการอื่น: {r_}"))
         if z.get("amended_by") and "ร้อยละ" in z["amended_by"]:
             out.append(("ข้อมูล", f"แก้ไขโดย {z['amended_by']}"))
         hit = [p for p in z.get("prohibited") or [] if any(w in p for w in words)]
@@ -532,6 +538,28 @@ def _iso(day, month_th, year_be) -> str:
         return ""
 
 
+def other_rules(flat: str) -> list:
+    """The conditions on the other uses of a land type when the plan sets them as a list rather than a quota (the
+    provincial plans: «สำหรับการใช้ประโยชน์ที่ดินเพื่อกิจการอื่น ให้เป็นไปตามที่กำหนด ดังต่อไปนี้ (1) … (2) ให้มีที่ว่าง
+    ไม่น้อยกว่าร้อยละยี่สิบของแปลงที่ดิน») — review 31 Dec: shown in the check, not left to «อ่านข้อความเต็ม»."""
+    import re
+    m = re.search(r"เพื่อกิจการอื่น\s*ให้เป็นไปตามที่กำหนด\s*ดังต่อไปนี้(.+?)(?=ที่ดินประเภทนี้|$)", flat or "")
+    if not m:
+        # a single condition: «เพื่อกิจการอื่นให้ดำเนินการ…ได้ในอาคารที่มีความสูงไม่เกิน 16 เมตร» — a quota of the
+        # land type («ให้ใช้ได้ไม่เกินร้อยละ… ของที่ดินประเภทนี้») is other_pct's, not this
+        one = re.search(r"เพื่อกิจการอื่น\s*ให้(?!ใช้ได้ไม่เกินร้อยละ|ใช้เพิ่มได้)(.+?)(?=ที่ดินประเภทนี้|$)", flat or "")
+        if not one:
+            return []
+        parts = [x.strip() for x in re.split(r"\(\d+\)", "ให้" + one.group(1)) if x.strip()]
+        return [x[:400] for x in parts]
+    out = []
+    for it in re.split(r"\(\d+\)", m.group(1)):
+        it = it.strip()
+        if it:
+            out.append(it[:400])
+    return out
+
+
 def parse_zones(text: str) -> list:
     """The colours of a comprehensive-plan regulation: [{no, areas, colour, name, main_uses, other_pct, prohibited,
     article, text}] — numbered «(1) ที่ดินในบริเวณหมายเลข … ที่กำหนดไว้เป็นสี… ให้เป็นที่ดินประเภท…» and each
@@ -614,6 +642,7 @@ def parse_zones(text: str) -> list:
             uses = re.search(r"มีวัตถุประสงค์เพื่อ(.+?)(?:ที่ดินประเภทนี้|$)", flat) or \
                 re.search(r"ให้เป็นไปดังต่อไปนี้(.+?)(?=ข้อ\d|$)", flat)
         rec = {"main_uses": uses.group(1).strip() if uses else "", "other_pct": q, "prohibited": pro,
+               "other_rules": other_rules(flat),
                "article": f"ข้อ {a.group(1)}", "text": re.sub(r"\s+", " ", flat).strip()[:6000]}
         z = next((z for z in zones if not z.get("article") and
                   (z["name"].replace(" ", "") == name.replace(" ", "") or z["name"].startswith(name[:18]) or

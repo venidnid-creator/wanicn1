@@ -217,7 +217,7 @@ def test_phang_nga_plans_and_environment_notice():
     Interior notice under the 2562 Act, in place of the 2553 one); the environmental notice 2568 with its six areas drawn
     on its map — never guessed from the shore distance; its figures as printed (rooms ≤ 79, 12 / 16 m, 100 m → 6 m)."""
     from core import wanic_zoning as Z
-    assert set(Z.plan_areas("พังงา")) == {"ชุมชนโคกกลอย-ท้ายเหมือง", "จังหวัดพังงา"}
+    assert {"ชุมชนโคกกลอย-ท้ายเหมือง", "จังหวัดพังงา"} <= set(Z.plan_areas("พังงา"))
     kk = Z.plan_zones("พังงา", "ชุมชนโคกกลอย-ท้ายเหมือง")
     assert len(kk) == 12 and [z["no"] for z in kk] == list(range(1, 13))
     reform = next(z for z in kk if z["no"] == 5)
@@ -235,3 +235,30 @@ def test_phang_nga_plans_and_environment_notice():
     assert Z.env_zone_of("พังงา", shore_m=30) is None                          # map areas: not from the shore distance
     env = next(d for d in Z.documents("พังงา") if d["kind"] == "เขตคุ้มครองสิ่งแวดล้อม")
     assert env["expires"] == "2030-03-27" and env["state"] == "ใช้บังคับ"
+
+
+def test_other_uses_conditions_are_shown():
+    """Review 31 Dec: a provincial plan sets the other uses as conditions, not a quota — shown in the check."""
+    from core import wanic_zoning as Z
+    txt = "\n".join(t for _s, t in Z.check("พังงา", "สีชมพู", "โรงแรม", area="จังหวัดพังงา"))
+    assert "กิจการอื่น: ให้ดำเนินการหรือประกอบกิจการได้ในอาคารที่ไม่ใช่อาคารสูงหรืออาคารขนาดใหญ่" in txt
+    assert "ร้อยละยี่สิบของแปลงที่ดิน" in txt
+    txt = "\n".join(t for _s, t in Z.check("ตาก", "สีชมพู", "บ้านพักอาศัย"))
+    assert "16เมตร" in txt or "16 เมตร" in txt
+    assert not Z.other_rules("เพื่อกิจการอื่นให้ใช้ได้ไม่เกินร้อยละสิบของที่ดินประเภทนี้ในแต่ละบริเวณที่ดินประเภทนี้ห้าม")
+
+
+def test_phang_nga_takua_pa_and_ko_yao_noi():
+    """Owner 31 Dec: เมืองตะกั่วป่า 2567 (MoI notice, read from the page images — its text layer is unreadable) and
+    ชุมชนเกาะยาวน้อย 2562; figures as printed: yellow 15 %, tourism zone 20 %, ≤ 7 m within 75 m of the shore."""
+    from core import wanic_zoning as Z
+    assert {"เมืองตะกั่วป่า", "ชุมชนเกาะยาวน้อย"} <= set(Z.plan_areas("พังงา"))
+    tk = Z.plan_zones("พังงา", "เมืองตะกั่วป่า")
+    assert len(tk) == 11 and [z["article"] for z in tk] == [f"ข้อ {n}" for n in range(9, 20)]
+    assert [z["other_pct"] for z in tk[:6]] == [15, 30, 20, 15, None, 20]
+    txt = "\n".join(t for _s, t in Z.check("พังงา", "สีเขียวมีกรอบและเส้นทแยงสีขาว", "โรงแรม", area="เมืองตะกั่วป่า"))
+    assert "เงื่อนไข:" in txt and "สูง ≤ 7 ม." in txt and "225 ม." in txt
+    res = Z.check("พังงา", "สีเหลือง", "สุสาน", area="เมืองตะกั่วป่า")
+    assert any(s == "ห้าม" for s, _t in res)
+    ky = Z.plan_zones("พังงา", "ชุมชนเกาะยาวน้อย")
+    assert len(ky) == 11 and ky[0]["article"] == "ข้อ 6"

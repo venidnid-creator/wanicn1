@@ -67,3 +67,26 @@ def test_roof_chip_without_a_building_goes_to_the_roof_page():
     sb.make()
     st.pick_roof("hip")
     assert sb.part() == "roof" and sb.type_key() == "hip"
+
+
+def test_roof_chip_goes_through_the_building_panel(monkeypatch):
+    """Review 31 Dec: with a designed building, a roof chip turns the panel's own «แบบหลังคา» box (its lock, pitch and
+    nordic rules), so the box and the data agree; the flat roof sets the roof slab."""
+    from PySide6.QtWidgets import QMessageBox
+    from plugins.wanic_building import BuildingPanel
+    from core import wanic_building as B
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.No)
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    app, sb, st = _panels()
+    pn = BuildingPanel(app)
+    app.window._wanic_building = pn
+    d = pn.data()
+    d["floors"][0]["rooms"] = [{"id": 1, "name": "ห้อง", "x": 0, "y": 0, "w": 4, "d": 4}]
+    pn._write(d)
+    monkeypatch.setattr(pn, "build", lambda *a, **k: None)
+    st.pick_roof("hip")
+    assert pn.roof.currentData() == "hip" and pn.data()["settings"]["roof"] == "hip"
+    st.pick_roof("flat")
+    s = pn.data()["settings"]
+    assert pn.roof.currentData() == B.FLAT_ROOF and s["roof"] == B.FLAT_ROOF and s.get("roof_slab")
+    assert st.current_roof() == "flat"

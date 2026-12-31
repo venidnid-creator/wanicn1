@@ -274,18 +274,20 @@ class StepsPanel(QWidget):
         again); with no building, the roof page of «สร้างเอง ทีละส่วน» on that type."""
         if self._has_rooms():
             pn = self._building()
-            c = pn.combos.get("roof")
-            if c is not None and key != "flat":
-                i = c.findData(key)
-                if i >= 0:
-                    c.setCurrentIndex(i)                   # the panel's own handler: lock, pitch, the front gable
+            c = getattr(pn, "roof", None)                    # the panel's own roof box: its rules (lock, pitch, nordic)
+            i_ = c.findData(key) if c is not None else -1
+            if i_ >= 0:
+                if c.currentIndex() == i_:
+                    pn._save_settings()
+                else:
+                    c.setCurrentIndex(i_)
             else:
                 d = pn.data()
-                s = d.setdefault("settings", {})
-                old = s.get("roof")
+                s_ = d.setdefault("settings", {})
+                old = s_.get("roof")
                 from core import wanic_building as B
-                s["roof"] = B.FLAT_ROOF if key == "flat" else key
-                s.update(B.roof_change_settings(old, s))
+                s_["roof"] = key
+                s_.update(B.roof_change_settings(old, s_))
                 pn._write(d)
             pn.build(("structure", "roof"))
         else:
