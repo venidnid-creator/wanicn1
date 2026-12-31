@@ -1575,6 +1575,22 @@ class ShopPriceDialog(QDialog):
         left = QVBoxLayout()
         self.head = QLabel()
         left.addWidget(self.head)
+        # owner 31 Dec «ถ้าไม่มีในพาณิชย์จังหวัดและจังหวัดข้างเคียง … ให้มีราคาที่ขาดอยู่ทั้งหมดถ้าเป็นไปได้ และมีปุ่มนำราคา
+        # ไปใช้ในโครงการนี้ … โดยมีหมายเหตุว่าเอาราคามาจากแหล่งใด»: every missing item looked for in สนค.'s lists —
+        # the province, the bordering provinces (lowest, ข้อ 9.3.2), then every other province nearest first and
+        # ส่วนกลาง as a reference (ข้อ 9.3.3) — shown here, then put into the project with its source
+        self.found = {}
+        self.find_btn = QPushButton("🔎 ค้นราคาที่ขาดทั้งหมด (สนค. ทุกจังหวัด + ร้านค้า)")
+        self.find_btn.setToolTip("ค้นจากราคาวัสดุก่อสร้าง สนค. กระทรวงพาณิชย์ (index.tpso.go.th): จังหวัดที่ก่อสร้างเดือน"
+                                 "ล่าสุด → จังหวัดข้างเคียง (ราคาต่ำสุด ข้อ 9.3.2) → จังหวัดอื่นใกล้ที่สุดและส่วนกลาง "
+                                 "(ราคาอ้างอิง ข้อ 9.3.3) → ร้านค้าที่อนุญาตให้โปรแกรมอ่านราคา (บุญถาวร boonthavorn.com) — ไม่เดาราคา "
+                                 "ตรวจชื่อสินค้าก่อนกดนำไปใช้ · ที่ยังไม่พบให้สืบราคาร้านค้าด้านขวา")
+        self.find_btn.clicked.connect(lambda _=False: _safe(self, self.find_all))
+        left.addWidget(self.find_btn)
+        self.apply_btn = QPushButton("✅ นำราคาไปใช้ในโครงการนี้")
+        self.apply_btn.setEnabled(False)
+        self.apply_btn.clicked.connect(lambda _=False: _safe(self, self.apply_all))
+        left.addWidget(self.apply_btn)
         self.items = QListWidget()
         left.addWidget(self.items, 1)
         lay.addLayout(left, 2)
@@ -1655,17 +1671,98 @@ class ShopPriceDialog(QDialog):
         return self.need.get(k) or S.price_unit(k)
 
     def _fill(self):
+        from PySide6.QtCore import Qt as _Qt
+        from PySide6.QtWidgets import QListWidgetItem
         left = self.SP.todo(self.d, self.need)
         self.items.clear()
+        hit = 0
         for k in left:
-            self.items.addItem(k)
-        self.head.setText(f"<b>ยังไม่มีราคา {len(left)} รายการ</b> (จังหวัด{self.d.get('province')})")
+            f = self.found.get(k)
+            it = QListWidgetItem(f"✓ {k} — {f[0]:,.2f} บาท · {f[2]}" if f else k)
+            it.setData(_Qt.UserRole, k)
+            if f:
+                hit += 1
+                it.setForeground(QColor(20, 110, 50))
+            self.items.addItem(it)
+        self.head.setText(f"<b>ยังไม่มีราคา {len(left)} รายการ</b> (จังหวัด{self.d.get('province')})"
+                          + (f" · ค้นพบแล้ว {hit} รายการ (สีเขียว) — กด «นำราคาไปใช้ในโครงการนี้»" if hit else ""))
+        self.apply_btn.setEnabled(bool(hit))
+        self.apply_btn.setText(f"✅ นำราคาไปใช้ในโครงการนี้ ({hit} รายการ)" if hit else "✅ นำราคาไปใช้ในโครงการนี้")
         if left:
             self.items.setCurrentRow(0)
 
     def current(self):
+        from PySide6.QtCore import Qt as _Qt
         it = self.items.currentItem()
-        return it.text() if it else ""
+        return (it.data(_Qt.UserRole) or it.text()) if it else ""
+
+    def find_all(self, search=None):
+        """Look for every missing item in สนค.'s lists (``search``: for tests); the finds are listed, not yet used."""
+        import threading
+        import time
+        from PySide6.QtWidgets import QApplication, QProgressDialog
+        from core import wanic_province as P
+        from core import wanic_quantities as Q
+        from core import wanic_std2569 as S
+        keys = self.SP.todo(self.d, self.need)
+        if not keys:
+            return {}
+        units = {k: self._boq_unit(k) for k in keys}
+        state = {"text": "เชื่อมต่อ สนค. กระทรวงพาณิชย์ …", "done": False}
+        def official_then_shop():
+            got = P.search_missing(self.d.get("province") or "", keys, units, Q.prices_of(self.d),
+                                   progress=lambda t: state.__setitem__("text", t))
+            rest = [k for k in keys if k not in got]
+            if rest:                                    # the shop that lets programs read it (บุญถาวร)
+                state["text"] = f"ค้นร้านค้า (บุญถาวร) อีก {len(rest)} รายการ …"
+                got.update(self.SP.shop_auto(rest, units, self.d.get("province") or ""))
+            return got
+        run = search or official_then_shop
+
+        def work():
+            try:
+                state["result"] = run()
+            except Exception as e:                      # noqa: BLE001
+                state["error"] = e
+            state["done"] = True
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+        th.join(0.3)
+        if not state["done"]:
+            box = QProgressDialog(state["text"], "ยกเลิก", 0, 0, self)
+            box.setWindowTitle("ค้นราคาที่ขาด — สนค. กระทรวงพาณิชย์")
+            box.setMinimumDuration(0)
+            box.show()
+            t0 = time.monotonic()
+            while not state["done"]:
+                if box.wasCanceled():
+                    box.close()
+                    return {}
+                box.setLabelText(f"{state['text']}  ({time.monotonic() - t0:.0f} วินาที)")
+                QApplication.processEvents()
+                th.join(0.1)
+            box.close()
+        if state.get("error") is not None:
+            QMessageBox.warning(self, TITLE, f"ค้นราคาไม่สำเร็จ — {state['error']}")
+            return {}
+        self.found = {k: v for k, v in (state.get("result") or {}).items() if k in keys}
+        self._fill()
+        miss = len(keys) - len(self.found)
+        self.boq.panel.status.setText(f"ค้นพบราคา {len(self.found)} จาก {len(keys)} รายการ"
+                                      + (f" · ไม่มีในบัญชี สนค. จังหวัดใดเลย {miss} รายการ — สืบราคาร้านค้าทีละรายการ"
+                                         if miss else ""))
+        return self.found
+
+    def apply_all(self):
+        """«นำราคาไปใช้ในโครงการนี้»: the found prices into the project, each with where it came from."""
+        n = self.SP.apply_found(self.d, self.found, set(self.SP.todo(self.d, self.need)))
+        if not n:
+            return 0
+        self.boq.panel._write(self.d)
+        self.saved += n
+        self.found = {}
+        self._fill()
+        return n
 
     def _pick(self):
         k = self.current()
@@ -2887,11 +2984,20 @@ class BoqDialog(QDialog):
             self.panel._write(d)
             self.recompute()
             self._fill_prices()
+        more = 0
+        if not auto and not os.environ.get("WANIC_OFFLINE") and \
+                any(not float(prices.get(k) or 0) for k in keys):
+            # owner 31 Dec «ใช้จังหวัดข้างเคียง»: what the saved books lack, from สนค.'s newest lists — the
+            # province's own, then the bordering provinces' lowest (หลักเกณฑ์ราคากลาง 2569 ข้อ 9.3.2), then
+            # further away as a reference marked for a price survey (ข้อ 9.3.3)
+            more = self.search_missing(auto=True) or 0
         if not auto:
             self.panel.status.setText(
-                (f"เติมราคาจังหวัดข้างเคียง {n} รายการ ({', '.join(used)}) — เฉพาะช่องที่ว่าง หมายเหตุบอกจังหวัด"
-                 if n else "จังหวัดข้างเคียงไม่มีราคาของรายการที่ขาด (หรือยังไม่มีสมุดราคาในเครื่อง)"))
-        return n
+                (f"เติมราคาจังหวัดข้างเคียง {n} รายการ ({', '.join(used)})" if n else "สมุดราคาจังหวัดข้างเคียงไม่มีรายการที่ขาด")
+                + (f" · ค้นจาก สนค. เพิ่ม {more} รายการ (จังหวัดเดียวกันเดือนล่าสุด → ข้างเคียงต่ำสุด ข้อ 9.3.2 → "
+                   "จังหวัดอื่นเป็นราคาอ้างอิง ข้อ 9.3.3)" if more else "")
+                + " — เฉพาะช่องที่ว่าง หมายเหตุบอกจังหวัดและเดือน")
+        return n + more
 
     def search_missing(self, auto=False):
         """เจ้าของ 22 ธ.ค. «หาไม่มีในราคาพาณิชย์จังหวัด ให้โปรแกรมหาราคาวัสดุในจังหวัดมาใส่ได้เลย โดยแจ้ง
