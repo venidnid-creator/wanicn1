@@ -1701,6 +1701,39 @@ def location_map(sh, x, ytop, w, h, info, road=""):
     (info «location»). The surveyor redraws it from the real map when one is at hand."""
     yb = ytop - h
     sh.rect(x, yb, x + w, ytop, "text", 0.35)
+    st = (info or {}).get("site_streetmap") or {}
+    if st.get("png"):                                       # the real street map round the lot (owner 31 Dec)
+        try:
+            import base64
+            from PySide6.QtCore import QBuffer
+            from PySide6.QtGui import QImage
+            img = QImage.fromData(base64.b64decode(st["png"]))
+            bx0, by0, bx1, by1 = x + 1, yb + 6.5, x + w - 1, ytop - 6.5
+            asp = (by1 - by0) / (bx1 - bx0)
+            cw, ch = img.width(), img.height()
+            if ch / cw > asp:
+                cut = img.copy(0, int((ch - cw * asp) / 2), cw, int(cw * asp))
+            else:
+                cut = img.copy(int((cw - ch / asp) / 2), 0, int(ch / asp), ch)
+            b = QBuffer()
+            b.open(QBuffer.WriteOnly)
+            cut.save(b, "PNG")
+            sh.items.insert(0, ("image", (bx0, by0, bx1, by1), "image", bytes(b.data())))
+            cx_, cy_ = (bx0 + bx1) / 2, (by0 + by1) / 2
+            sh.circle((cx_, cy_), 2.2, "wall", 0.5)
+            sh.text((cx_ + 3, cy_ + 2.5), "สถานที่ก่อสร้าง", 2.2, "left", "text", True)
+            sh.text((x + 2, ytop - 4.5), "แผนที่สังเขป (แผนที่ถนนจริง รอบแปลง 250 ม.)", 2.8, "left", "text", True)
+            north(sh, (x + w - 8, yb + 14), 4.0)
+            loc = str(info.get("location") or "").strip()
+            ll = str(info.get("map_latlon") or "").strip()
+            fit(sh, (x + 2, yb + 3), (("ที่ตั้ง " + loc) if loc else "ที่ตั้ง (ระบุตำบล อำเภอ จังหวัด)")
+                + (f" · พิกัด {ll}" if ll else "") + " · แผนที่: Esri World Street Map", 2.0, 70)
+            sh_ = map_sheet_label(ll)
+            if sh_:
+                fit(sh, (x + 1, yb - 3.2), sh_, 2.0, 70)
+            return yb
+        except Exception:                                   # noqa: BLE001 — back to the sketch
+            pass
     sh.text((x + 2, ytop - 4.5), "แผนที่สังเขป (ไม่ตามมาตราส่วน)", 2.8, "left", "text", True)
     ry = yb + h * 0.30                                   # the main road across the box
     for dy in (0.0, 7.0):
@@ -1940,20 +1973,63 @@ def a_site_lot(sh, E, info):
     nx, ny = road["out"]                                          # outward, into the road
     rw = S["road_w"]
     road_pts = [ra, rb, (rb[0] + nx * rw, rb[1] + ny * rw), (ra[0] + nx * rw, ra[1] + ny * rw)]
-    allp = lot + road_pts
+    # the roads drawn on the real picture (owner 31 Dec «สร้างถนนตามแนว … จากภาพที่นำเข้ามา»), in the building frame
+    dinfo = data.get("drawing_info") or {}
+    real_roads = []
+    for rd in dinfo.get("site_roads") or []:
+        try:
+            cl = [SI.to_building(S, (float(q[0]), float(q[1]))) for q in rd["pts"]]
+            real_roads.append((cl, float(rd.get("w") or 6.0), str(rd.get("name") or "ถนน")))
+        except (KeyError, TypeError, ValueError):
+            continue
+    allp = lot + (road_pts if not real_roads else [])
+    for cl, w_r, _n in real_roads:                       # the road near the lot, not all its length
+        allp += [q for q in cl if min(math.dist(q, p_) for p_ in lot) < 40.0] or cl[:2]
     mx0, my0 = min(p[0] for p in allp) - 2, min(p[1] for p in allp) - 2
     mx1, my1 = max(p[0] for p in allp) + 2, max(p[1] for p in allp) + 2
+    if (dinfo.get("site_imagery") or {}).get("png"):      # the ground round the lot shows: a margin of 15 m
+        mx0, my0, mx1, my1 = mx0 - 13, my0 - 13, mx1 + 13, my1 + 13
     sc = fit_scale((mx1 - mx0, my1 - my0), (x1 - x0 - side - 16, y1 - y0 - 30),
                    (100, 150, 200, 250, 300, 400, 500, 750, 1000))
     sh.scale = f"1:{sc}"
     k = 1000.0 / sc
     w, h = (mx1 - mx0) * k, (my1 - my0) * k
     v = View(sh, sc, (mx0, my0), (x0 + 8 + (x1 - x0 - side - 16 - w) / 2, y0 + 22 + (y1 - y0 - 30 - h) / 2))
+    # the real picture under everything (owner 31 Dec «ภาพในผังบริเวณจะได้ตรงกับพื้นที่จริง»)
+    img_ = dinfo.get("site_imagery") or {}
+    if img_.get("png") and img_.get("corners"):
+        try:
+            import base64
+            from core import wanic_site_imagery as SIM
+            cs = [SI.to_building(S, (float(q[0]), float(q[1]))) for q in img_["corners"]]
+            # cut to the plan's own part of the sheet (left of the tables), in metres of the building frame
+            px0, py0 = x0 + 4, y0 + 14
+            px1, py1 = x1 - side - 6, y1 - 4
+            clip = (mx0 + (px0 - v.o[0]) / k, my0 + (py0 - v.o[1]) / k, mx0 + (px1 - v.o[0]) / k,
+                    my0 + (py1 - v.o[1]) / k)
+            got = SIM.warp(base64.b64decode(img_["png"]), cs, clip, 8.0)
+            if got:
+                data_, (bx0, by0, bx1, by1) = got
+                p0, p1 = v(bx0, by0), v(bx1, by1)
+                sh.items.insert(0, ("image", (p0[0], p0[1], p1[0], p1[1]), "image", data_))
+                sh.text((x0 + 8, y0 + 18), "พื้นหลัง: ภาพถ่ายดาวเทียม (Esri World Imagery) วางตามพิกัดหมุด — ประกอบแบบ "
+                        "ไม่ใช้วัดระยะ", 1.8, "left", "text")
+        except Exception:                                 # noqa: BLE001 — a picture that will not draw
+            pass
     # the road: its far edge, the centre line, the name
     ext = 3.0
-    for off, dash, wt in ((0.0, False, 0.35), (rw, False, 0.35), (rw / 2, True, 0.18)):
-        sh.line(v(ra[0] - ux * ext + nx * off, ra[1] - uy * ext + ny * off),
-                v(rb[0] + ux * ext + nx * off, rb[1] + uy * ext + ny * off), "dim" if dash else "wall", wt, dash)
+    if not real_roads:
+        for off, dash, wt in ((0.0, False, 0.35), (rw, False, 0.35), (rw / 2, True, 0.18)):
+            sh.line(v(ra[0] - ux * ext + nx * off, ra[1] - uy * ext + ny * off),
+                    v(rb[0] + ux * ext + nx * off, rb[1] + uy * ext + ny * off), "dim" if dash else "wall", wt, dash)
+    for cl, w_r, _n in real_roads:                         # each real road: its two sides and the centre line
+        from core import wanic_site_imagery as SIM
+        ring_ = SIM.road_strip(cl, w_r)
+        half = len(ring_) // 2
+        sh.poly([v(*q) for q in ring_[:half]], "wall", 0.35, False)
+        sh.poly([v(*q) for q in ring_[half:]], "wall", 0.35, False)
+        for a_, b_ in zip(cl, cl[1:]):
+            sh.line(v(*a_), v(*b_), "dim", 0.18, True)
     ang = math.degrees(math.atan2(uy, ux))
     if ang > 90 or ang < -90:
         ang += 180
@@ -1983,7 +2059,16 @@ def a_site_lot(sh, E, info):
         ox_, oy_ = (dy_, -dx_) if ccw_ else (-dy_, dx_)
         side_dir[e["i"]] = LR.compass(math.degrees(math.atan2(ox_, oy_)))
     rt_ = f"{S['road_name']} กว้าง {rw:.2f} ม."
-    PL.put(v(*mid), (0.0, 1.0), rt_, 2.4, ang, "text", True, steps=(0.0,), leader=False)   # on a white patch
+    if not real_roads:
+        PL.put(v(*mid), (0.0, 1.0), rt_, 2.4, ang, "text", True, steps=(0.0,), leader=False)   # on a white patch
+    for cl, w_r, n_r in real_roads:                        # the name on the road's longest piece near the lot
+        k_ = max(range(len(cl) - 1), key=lambda i: math.dist(cl[i], cl[i + 1]))
+        a_, b_ = cl[k_], cl[k_ + 1]
+        an_ = math.degrees(math.atan2(b_[1] - a_[1], b_[0] - a_[0]))
+        if an_ > 90 or an_ < -90:
+            an_ += 180
+        PL.put(v((a_[0] + b_[0]) / 2, (a_[1] + b_[1]) / 2), (0.0, 1.0), f"{n_r} กว้าง {w_r:.2f} ม.", 2.4, an_, "text",
+               True, steps=(0.0,), leader=False)
     PL.boxes.append(_rbox(v((bxb[0] + bxb[2]) / 2, (bxb[1] + bxb[3]) / 2), (bxb[2] - bxb[0]) * k,
                           (bxb[3] - bxb[1]) * k, 0.0))                       # the building itself
     for i, p in enumerate(lot):
@@ -2138,7 +2223,7 @@ def a_site_lot(sh, E, info):
     img = str(raw_s.get("deed_img") or "")
     hm = min(70.0, yb - 6 - (y0 + 8))
     if not (img and os.path.isfile(img)) and hm >= 45:
-        location_map(sh, tx, yb - 6, side - 8, hm, info, str(S.get("road_name") or ""))
+        location_map(sh, tx, yb - 6, side - 8, hm, {**dinfo, **(info or {})}, str(S.get("road_name") or ""))
     if img and os.path.isfile(img) and yb - (y0 + 8) > 30:
         # the deed's photo / scan beside the plan (owner, 2 Dec — as the site plan of his video)
         try:

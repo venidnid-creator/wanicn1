@@ -47,6 +47,31 @@ def _out():
     return o
 
 
+def _selected_chain(scene):
+    """The selected chain of edges as world (x, y, z), or a Thai reason (as the road panel's; plugins are loaded
+    by path, so it is not imported from there)."""
+    from core.group import iter_placements
+    from core.sweep import order_path_edges
+    edges = [e for e in scene.selection if hasattr(e, "v0") and hasattr(e, "v1")]
+    if not edges:
+        return "วาดเส้นกึ่งกลางถนนทับภาพจริง แล้วเลือกเส้นนั้นก่อน (เส้นที่ต่อกันเป็นสายเดียว)"
+    got = order_path_edges(edges)
+    if got is None:
+        return "เส้นที่เลือกต้องต่อกันเป็นสายเดียว (ไม่แตกกิ่ง ไม่ขาดตอน)"
+    pts, _closed = got
+    group = getattr(scene, "edit_group", None)
+    matrix = None
+    if group is not None:
+        for top in scene.groups:
+            for g, m in iter_placements(top):
+                if g is group:
+                    matrix = m
+        matrix = matrix or getattr(group, "xform", None)
+    if matrix is not None:
+        pts = [matrix.map(q) for q in pts]
+    return [(float(q.x()), float(q.y()), float(q.z())) for q in pts]
+
+
 def _table(cols, rows):
     t = QTableWidget(rows, len(cols))
     t.setHorizontalHeaderLabels(cols)
@@ -2870,6 +2895,26 @@ class SurveyPanel(QWidget):
             row.addWidget(b_)
         row.addStretch(1)
         v.addLayout(row)
+        # owner 31 Dec «นำภาพมาวางในรัศมี 50 เมตร และให้สร้างถนนตามแนวภาพ … ภาพในผังบริเวณจะได้ตรงกับพื้นที่จริง»
+        row = QHBoxLayout()
+        bsat = QPushButton("🛰 ภาพจริงรอบแปลง 50 ม. → โมเดล + ผังบริเวณ")
+        bsat.setToolTip("ภาพถ่ายดาวเทียมของแปลงและรอบแปลง 50 ม. วางในโมเดลตรงพิกัดหมุด (ใต้หมุดและแนวเขต) และใน"
+                        "แบบผังบริเวณ · แผนที่ถนนรอบแปลง 250 ม. ใช้เป็นแผนที่สังเขปในแบบ — ต้องผูกพิกัดจริงก่อน")
+        bsat.clicked.connect(lambda: _safe(self, self.landdoc_imagery))
+        row.addWidget(bsat)
+        row.addWidget(QLabel("ถนน กว้าง"))
+        self.ld_road_w = _num(1.0, 60.0, 2, 6.0, 0.5, " ม.")
+        row.addWidget(self.ld_road_w)
+        self.ld_road_name = QLineEdit("ถนนสาธารณะ")
+        self.ld_road_name.setMaximumWidth(180)
+        row.addWidget(self.ld_road_name)
+        brd = QPushButton("🛣 สร้างถนนจากเส้นที่เลือก")
+        brd.setToolTip("วาดเส้นกึ่งกลางถนนทับภาพจริงด้วยเครื่องมือเส้น เลือกเส้นนั้น แล้วกดปุ่มนี้: ได้ผิวถนนตามความกว้าง"
+                       " ในโมเดล และถนนจริงในแบบผังบริเวณ (ด้านแปลงที่ติดถนนเลือกให้อัตโนมัติ)")
+        brd.clicked.connect(lambda: _safe(self, self.landdoc_road))
+        row.addWidget(brd)
+        row.addStretch(1)
+        v.addLayout(row)
         # owner 30 Dec «และมาตราส่วนด้วย เพื่อให้ง่ายต่อการทำงานต่อในจอคอมพิวเตอร์»: the working scale sizes the peg
         # symbols and the boundary in the model; the labels can be left out where the pegs crowd
         row = QHBoxLayout()
@@ -3459,6 +3504,149 @@ class SurveyPanel(QWidget):
                                     ("" if real else "\n(ยังไม่ผูกพิกัดจริง — รายงานไม่มีหน้าละติจูด/ลองจิจูดและระวาง: "
                                                      "กด «หาตำแหน่งที่ดินและสร้างแปลง» ก่อน)"))
         return n
+
+    def _ld_frames(self):
+        """(table pegs, real pegs, zone, datum, to_table(E, N)) — the table's grid and the real one (the same when
+        the table is on UTM; a tie by the known peg otherwise)."""
+        from core import wanic_parcel as PA
+        table = self.landdoc_pegs()
+        if len(table) < 3:
+            raise ValueError("ใส่หมุดอย่างน้อย 3 หมุดก่อน")
+        z_, d_ = self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84"
+        if PA._real([(e, n) for _m, e, n in table]):
+            return table, table, z_, d_, (lambda E, N: (E, N))
+        known = self._pa_known()
+        names = [m for m, _e, _n in table]
+        t = PA.tie([(e, n) for _m, e, n in table], known, names)
+        if not t:
+            raise ValueError("ยังไม่ได้ผูกพิกัดจริง — กด «หาตำแหน่งที่ดินและสร้างแปลง» หรือใส่หมุดที่รู้พิกัดก่อน")
+        real = [(m, e, n) for m, (e, n) in zip(names, t["pts"])]
+        i0 = names.index(t["known"][0])
+        E0, N0 = t["pts"][i0]
+        c, s_ = math.cos(math.radians(t["rot"])), math.sin(math.radians(t["rot"]))
+        sc = t["scale"] or 1.0
+        p0 = table[i0][1], table[i0][2]
+
+        def to_table(E, N):
+            u, w = (E - E0) / sc, (N - N0) / sc
+            return p0[0] + c * u - s_ * w, p0[1] + s_ * u + c * w
+        return table, real, z_, d_, to_table
+
+    def _building_panel(self):
+        return getattr(getattr(self.app, "window", None), "_wanic_building", None) if self.app is not None else None
+
+    def _site_info_put(self, **kw):
+        """Into the building's drawing info (the site plan reads it) — or kept here when there is no building."""
+        pn = self._building_panel()
+        if pn is None:
+            self.ld_doc = dict(getattr(self, "ld_doc", None) or {}, **kw)
+            return False
+        d = pn.data()
+        info = d.setdefault("drawing_info", {})
+        info.update(kw)
+        lot = info.get("site_lot")
+        if isinstance(lot, dict) and kw.get("site_roads"):
+            from core import wanic_site_imagery as SIM
+            r0 = kw["site_roads"][-1]
+            try:
+                lot["road_edge"] = SIM.nearest_edge([tuple(p) for p in lot["pts"]], [tuple(p) for p in r0["pts"]])
+            except (KeyError, TypeError, ValueError):
+                pass
+            lot["road_w"], lot["road_name"] = r0["w"], r0["name"]
+        pn._write(d)
+        return True
+
+    def landdoc_imagery(self, opener=None):
+        """The satellite picture of the parcel and 50 m round it into the model at the pegs' place (under the pegs
+        and the boundary), and with the street map of 250 m round it into the site plan (owner 31 Dec)."""
+        import base64
+        import hashlib
+        import os
+        from core import wanic_site_imagery as SIM
+        from core.image_plane import ImagePlane
+        table, real, z_, d_, to_table = self._ld_frames()
+        opener = opener or getattr(self, "_report_opener", None)
+        sat = SIM.picture(real, z_, d_, 50.0, "esri", opener)
+        if sat is None:
+            raise ValueError("ไม่ได้ภาพถ่ายดาวเทียม — ต่ออินเทอร์เน็ตแล้วกดใหม่")
+        street = SIM.picture(real, z_, d_, 250.0, "esri_street", opener)
+        corners_t = [to_table(E, N) for E, N in sat["corners"]]
+        o = (table[0][1], table[0][2])                     # the model's (0, 0): the first peg, as the pegs
+        mc = [(x - o[0], y - o[1]) for x, y in corners_t]
+        folder = os.path.join(os.path.expanduser("~"), "WANICNSURVEY", "ภาพดาวเทียม")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, hashlib.sha1(sat["png"]).hexdigest()[:16] + ".png")
+        with open(path, "wb") as f:
+            f.write(sat["png"])
+        from PySide6.QtGui import QVector3D as _V
+        z0 = 0.013                                         # over the land face (0.01), under the road and the pegs
+        img = ImagePlane(path, _V(mc[0][0], mc[0][1], z0), _V(mc[1][0] - mc[0][0], mc[1][1] - mc[0][1], 0.0),
+                         _V(mc[3][0] - mc[0][0], mc[3][1] - mc[0][1], 0.0), sat["h"] / max(sat["w"], 1),
+                         name="ภาพจริงรอบแปลง 50 ม.", layer="ภาพดาวเทียม")
+        rec = {"png": base64.b64encode(sat["png"]).decode("ascii"), "corners": [list(p) for p in corners_t],
+               "m_px": sat["m_px"], "source": sat["source"], "zoom": sat["zoom"]}
+        st = None
+        if street:
+            st = {"png": base64.b64encode(street["png"]).decode("ascii"),
+                  "corners": [list(to_table(E, N)) for E, N in street["corners"]], "source": street["source"]}
+        put = self._site_info_put(site_imagery=rec, site_streetmap=st)
+        if self.app is not None and getattr(self.app, "viewport", None) is not None:
+            from core.history import AddImagePlaneCommand
+            sc = self.app.scene
+            for old in [i for i in list(getattr(sc, "image_planes", []) or []) if getattr(i, "name", "") == img.name]:
+                sc.image_planes.remove(old)                  # the earlier picture of the parcel replaced
+            self.app.viewport.history.execute(AddImagePlaneCommand(img))
+            self.app.viewport.update()
+        w_m = math.dist(mc[0], mc[1])
+        h_m = math.dist(mc[0], mc[3])
+        self.ld_out.appendPlainText(
+            f"\nภาพจริงรอบแปลง: {w_m:,.1f} × {h_m:,.1f} ม. (แปลง + รอบแปลง 50 ม.) ระดับซูม {sat['zoom']} "
+            f"≈ {sat['m_px']:.2f} ม./จุดภาพ — วางในโมเดลตรงพิกัดหมุดแล้ว (ชั้น «ภาพดาวเทียม» ปิด/เปิดได้)\n"
+            + ("ใส่ในแบบผังบริเวณและแผนที่สังเขปแล้ว" if put else
+               "ยังไม่มีอาคารในแผงออกแบบอาคาร — ภาพจะเข้าแบบผังบริเวณเมื่อสร้างอาคารแล้วกดปุ่มนี้อีกครั้ง")
+            + f"\nขั้นต่อไป: วาดเส้นกึ่งกลางถนนทับภาพ เลือกเส้น แล้วกด «สร้างถนนจากเส้นที่เลือก»\nที่มา: {SIM.SOURCE}")
+        return img, rec, st
+
+    def landdoc_road(self, pts=None):
+        """A road from the centre line drawn on the picture (the selected edges): its surface in the model at its
+        width, and the road in the site plan with the lot edge it fronts (owner 31 Dec)."""
+        from core import wanic_site_imagery as SIM
+        from core.group import Group
+        from core.mesh import Mesh
+        from PySide6.QtGui import QVector3D as _V
+        if pts is None:
+            pts = _selected_chain(self.app.scene) if self.app is not None else "ไม่มีโมเดล"
+            if isinstance(pts, str):
+                raise ValueError(pts)
+        xy = [(float(p[0]), float(p[1])) for p in pts]
+        w = float(self.ld_road_w.value())
+        name = self.ld_road_name.text().strip() or "ถนนสาธารณะ"
+        ring = SIM.road_strip(xy, w)
+        m = Mesh()
+        f = m.add_face([_V(x, y, 0.017) for x, y in ring])
+        if f is None:
+            raise ValueError("สร้างผิวถนนไม่ได้ — แนวถนนตัดกันเองหรือเลี้ยวแคบเกินความกว้าง")
+        f.attrs.update({"color": (0.32, 0.32, 0.34), "mat": "ผิวถนน"})
+        L = sum(math.dist(xy[i], xy[i + 1]) for i in range(len(xy) - 1))
+        g = Group(m, name=f"{name} กว้าง {w:.2f} ม. ยาว {L:,.2f} ม.")
+        table = self.landdoc_pegs()
+        o = (table[0][1], table[0][2]) if table else (0.0, 0.0)
+        g.ext = {"wanic_site_road": {"pts": [list(p) for p in xy], "w": w, "name": name}}
+        roads = []
+        pn = self._building_panel()
+        if pn is not None:
+            roads = list((pn.data().get("drawing_info") or {}).get("site_roads") or [])
+        roads = [r_ for r_ in roads if r_.get("name") != name] + [
+            {"pts": [[x + o[0], y + o[1]] for x, y in xy], "w": w, "name": name}]
+        put = self._site_info_put(site_roads=roads)
+        if self.app is not None and getattr(self.app, "viewport", None) is not None:
+            from core.history import InsertGroupCommand
+            self.app.viewport.history.execute(InsertGroupCommand(g))
+            self.app.viewport.update()
+        self.ld_out.appendPlainText(f"\nสร้าง{name} กว้าง {w:.2f} ม. ยาว {L:,.2f} ม. ตามเส้นที่เลือก"
+                                    + (" — ใส่ในแบบผังบริเวณแล้ว (ด้านแปลงที่ติดถนน: ด้านที่ใกล้แนวถนนที่สุด)" if put else
+                                       " — ยังไม่มีอาคาร: แบบผังบริเวณจะใช้ถนนนี้เมื่อสร้างอาคาร"))
+        return g, roads
 
     def landdoc_make_many(self):
         """Every parcel of the «หลายแปลง» table into the model at its real place against the others: the shared pegs
