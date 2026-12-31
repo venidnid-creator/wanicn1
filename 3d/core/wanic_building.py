@@ -1288,8 +1288,11 @@ def elements(data) -> dict:
         return (rooms_of[lvl] if lvl < n else []) + (rooms_of[lvl - 1] if lvl > 0 else [])
     # a column brought down by a room above (its own footing below) splits the beams of every lower level it
     # passes (20 Dec, DPT-382: one ground beam spanned 18 m over two columns with footings, as point loads)
+    # โรงจอดรถ (owner 31 Dec «เพิ่มเสา 1 ต้น ก็จะไม่เข้าข่ายวิศวกรรมควบคุม»): a long open side gets a column
+    cp_nodes = carport_nodes(rooms_of[0], s) if rooms_of else []
     extra = {lvl: list(grid_nodes(lvl_rooms(lvl), grid))
-             + [p for j in range(lvl + 1, n) for p in nodes(rooms_of[j])] for lvl in range(n + 1)}
+             + [p for j in range(lvl + 1, n) for p in nodes(rooms_of[j])]
+             + (cp_nodes if lvl <= 1 else []) for lvl in range(n + 1)}
     level_segs = {lvl: segments(lvl_rooms(lvl), extra[lvl]) for lvl in range(n + 1)}
     grid_beams = {lvl: grid_beam_segments(rooms_of[min(lvl, n - 1)], grid, level_segs[lvl])
                   for lvl in range(n + 1)}
@@ -1299,7 +1302,9 @@ def elements(data) -> dict:
     E["carry"] = carry                                # a node with no column: the beam line that carries it
 
     def fnodes(rooms):
-        return [p for p in set(nodes(rooms)) | set(grid_nodes(rooms, grid)) if p not in free_nodes]
+        own = set(nodes(rooms))
+        cps = {p for p in cp_nodes if any(_on_edge(rm, p[0], p[1]) for rm in rooms)}
+        return [p for p in own | set(grid_nodes(rooms, grid)) | cps if p not in free_nodes]
     # ระเบียงยื่น: the points of a hanging room stand on the tips of cantilever beams, not on columns from below
     hang = hang_nodes(rooms_of, s, level_segs)
     E["hang"] = hang                                  # {node: the level of the cantilever beams under it}
@@ -1840,6 +1845,59 @@ def _r(v: float) -> float:
 def room_corners(room):
     x, y, w, d = (float(room[k]) for k in ("x", "y", "w", "d"))
     return [(x, y), (x + w, y), (x + w, y + d), (x, y + d)]
+
+
+def floor_area_m2(data) -> float:
+    """The floor area of every room slab (the drawings' «พื้นที่ใช้สอยรวม»), m²."""
+    try:
+        return float(sum(sl["room"]["w"] * sl["room"]["d"] for sl in room_slabs(elements(data))))
+    except Exception:                                    # noqa: BLE001 — a plan the elements cannot read
+        return 0.0
+
+
+CARPORT_SPAN_MAX = 5.0       # กฎกระทรวงกำหนดวิศวกรรมควบคุม พ.ศ. 2550 ข้อ (๑): ช่วงคานตั้งแต่ 5 เมตรขึ้นไป
+
+
+def carport_nodes(rooms, s=None) -> list:
+    """The extra columns of a car port (owner 31 Dec «กรณีโรงจอดรถ … เพิ่มเสา 1 ต้น ก็จะไม่เข้าข่ายวิศวกรรมควบคุม»):
+    on each side of a ที่จอดรถ / โรงจอดรถ room of 5 m or more, the fewest columns that leave every span under
+    5 m (กฎกระทรวงกำหนดวิศวกรรมควบคุม พ.ศ. 2550 ข้อ (๑) — a beam span of 5 m or more is controlled work); a
+    column goes on the line of a house wall or corner that falls in the side (as the house's grid), else at
+    even spacing. ``settings.carport_split`` False keeps the four corners only."""
+    if (s or {}).get("carport_split") is False:
+        return []
+    out = set()
+    others = [rm for rm in rooms if not str(rm.get("name", "")).startswith(("ที่จอดรถ", "โรงจอดรถ"))]
+    for rm in rooms:
+        if not str(rm.get("name", "")).startswith(("ที่จอดรถ", "โรงจอดรถ")):
+            continue
+        x0, y0 = _r(rm["x"]), _r(rm["y"])
+        x1, y1 = _r(float(rm["x"]) + float(rm["w"])), _r(float(rm["y"]) + float(rm["d"]))
+        for axis, lo, hi, fixed in (("y", y0, y1, (x0, x1)), ("x", x0, x1, (y0, y1))):
+            L = hi - lo
+            if L < CARPORT_SPAN_MAX - 1e-9:
+                continue
+            k = math.ceil(L / (CARPORT_SPAN_MAX - 0.01))        # pieces, each under 5 m
+            lines = sorted({_r(v) for o in others for v in ((o["y"], float(o["y"]) + float(o["d"])) if axis == "y"
+                                                             else (o["x"], float(o["x"]) + float(o["w"])))
+                            if lo + 0.5 < v < hi - 0.5})
+            cuts = []
+            prev = lo
+            for i in range(1, k):
+                want = lo + L * i / k
+                ok = [v for v in lines if v > prev + 0.5 and v - prev < CARPORT_SPAN_MAX - 1e-6
+                      and hi - v < CARPORT_SPAN_MAX * (k - i) - 1e-6]
+                c = min(ok, key=lambda v: abs(v - want)) if ok else _r(want)
+                cuts.append(c)
+                prev = c
+            if (hi - prev) >= CARPORT_SPAN_MAX - 1e-9:            # the wall lines would not do it: even spacing
+                cuts = [_r(lo + L * i / k) for i in range(1, k)]
+            for c in cuts:
+                for f in fixed:
+                    out.add((f, c) if axis == "y" else (c, f))
+    # a side against the house already has its columns (the house's corners): only the open sides need them
+    house = set(nodes(others))
+    return sorted(p for p in out if p not in house and not any(_on_edge(o, p[0], p[1]) for o in others))
 
 
 def nodes(rooms) -> list[tuple[float, float]]:

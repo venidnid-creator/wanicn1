@@ -8821,6 +8821,13 @@ class BuildingPanel(QWidget):
                 st["location"] = ("กรุงเทพมหานคร" if prov == "กรุงเทพมหานคร"
                                   else f"จังหวัด{prov}")
             st["price_ref"] = result.get("price_ref", "")
+        # review 31 Dec: ปร.1 (ก) «ขนาดหรือเนื้อที่อาคาร 0.00 ตารางเมตร» — the building's floor area when none was typed
+        st = tk.setdefault("settings", {})
+        try:
+            if not float(st.get("area_m2") or 0):
+                st["area_m2"] = round(B.floor_area_m2(self.data()), 2)
+        except (TypeError, ValueError):
+            pass
         self.app.viewport.history.execute(
             SetPluginDataCommand(B.TAKEOFF_KEY, tk))
         n = getattr(self.app.viewport, "notify_scene_changed", None)

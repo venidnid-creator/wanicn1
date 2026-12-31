@@ -205,7 +205,8 @@ def _torsion_fix(data, lat, step: float = 0.05, top: float = 0.50) -> list:
     from core import wanic_building as B
     from core import wanic_eq_global as EQG
     lines = []
-    for _k in range(6):
+    made = set()                                     # review 31 Dec: one new mark per edge line, grown in place
+    for _k in range(12):
         rep = EQG.report(data, lat) if lat else {}
         bad = [t for t in rep.get("torsion") or [] if not t["ok"]]
         if not bad:
@@ -225,7 +226,8 @@ def _torsion_fix(data, lat, step: float = 0.05, top: float = 0.50) -> list:
         if b + step > top + 1e-9:
             break
         nums = [int(k[1:]) for k in lib if k[:1] == "C" and k[1:].isdigit()]
-        mk = far[2] if far[2].endswith("T") else f"C{max(nums or [0]) + 1}"
+        mk = far[2] if (far[2].endswith("T") or far[2] in made) else f"C{max(nums or [0]) + 1}"
+        made.add(mk)
         if far[2] != mk:
             data.setdefault("library", {})[mk] = dict(base, kind="column", b=round(b + step, 2), h=round(b + step, 2))
         else:

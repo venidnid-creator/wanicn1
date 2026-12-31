@@ -44,6 +44,12 @@ def control_work(data, res_all=None) -> dict:
     for m in (res_all or {}).get("members") or []:
         if m.group == "beam" and getattr(m, "diagram", None) is not None:
             span = max([span] + [sp.L for sp in getattr(m.diagram, "spans", [])])
+    if not span:                                       # the beams between their columns (a car port's added column
+        import math as _m                              # splits its side — owner 31 Dec), else the rooms' sides
+        try:
+            span = max((_m.dist(b["p0"], b["p1"]) for b in B.elements(data)["beams"]), default=0.0)
+        except Exception:                              # noqa: BLE001 — a plan the elements cannot read
+            span = 0.0
     if not span:
         for f in used:
             for rm in f["rooms"]:
