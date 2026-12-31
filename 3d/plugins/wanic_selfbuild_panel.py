@@ -542,6 +542,19 @@ class SelfBuildPanel(QWidget):
         pn = getattr(getattr(self.app, "window", None), "_wanic_building", None)
         rebuilt = False
         if pn is not None:
+            try:
+                had = any(f.get("rooms") for f in (pn.data().get("floors") or []))
+            except Exception:                              # noqa: BLE001 - no building document yet
+                had = False
+            if had and self.isVisible() and not os.environ.get("WANIC_OFFLINE"):
+                # review 31 Dec: a building already designed in «ออกแบบอาคาร» is replaced by this set — asked first
+                ans = QMessageBox.question(
+                    self, TITLE, "ในแผง «ออกแบบอาคาร» มีอาคารที่ออกแบบไว้แล้ว — การคำนวณชุดที่สร้างเองจะแทนที่อาคารนั้น "
+                                 "(ย้อนกลับด้วย Undo ได้เฉพาะการซ่อนชิ้นที่สร้างเอง)\n\nต้องการแทนที่หรือไม่?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if ans != QMessageBox.Yes:
+                    return {"before": len(bad0), "after": len(bad), "lines": out.get("lines") or [], "used": used,
+                            "text": "ยกเลิก — ไม่แทนที่อาคารเดิม", "rebuilt": False}
             pn._write(d2)
             pn.build(("structure", "roof"))
             from core.history import HideCommand
@@ -571,7 +584,31 @@ class SelfBuildPanel(QWidget):
         return {"before": len(bad0), "after": len(bad), "lines": out.get("lines") or [], "used": used, "text": txt,
                 "rebuilt": rebuilt}
 
+    def sync_walls(self) -> int:
+        """The walls built here kept to the openings that are there now (review 31 Dec): a door or window erased —
+        or brought back by Undo — leaves no hole behind / cuts it again. Derived from the scene each time, so the
+        history needs no step of its own. Returns how many walls changed."""
+        if getattr(self, "_syncing", False):
+            return 0
+        self._syncing = True
+        try:
+            n = 0
+            for g, mesh, qty, cut in S.rework_walls(list(getattr(self.app.scene, "groups", []) or [])):
+                g.mesh = mesh
+                g.ext[S.EXT].update(qty=qty, cut=cut)
+                n += 1
+            if n:
+                sc = self.app.scene
+                sc.version = getattr(sc, "version", 0) + 1
+            return n
+        finally:
+            self._syncing = False
+
     def refresh(self):
+        try:
+            self.sync_walls()
+        except Exception:                                   # noqa: BLE001 - the walls as they are
+            pass
         rows = S.totals(S.boq(self.app.scene))
         self.table.setRowCount(len(rows))
         for i, (item, unit, q) in enumerate(rows):

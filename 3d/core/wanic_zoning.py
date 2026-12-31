@@ -388,7 +388,11 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
     if not docs:
         return [("ตรวจ", f"ยังไม่มีเอกสารผังเมืองของจังหวัด{province}ในโปรแกรม — เพิ่มประกาศด้วยปุ่ม «เพิ่มประกาศ»")]
     if area is None:
-        area = plan_areas(province)[0]
+        areas_ = plan_areas(province)
+        area = areas_[0]
+        if len(areas_) > 1:                            # review 31 Dec: say which plan the answer is of
+            out.append(("ตรวจ", f"จังหวัด{province}มีผังเมืองรวมหลายฉบับคนละพื้นที่ ({', '.join(areas_)}) — ผลนี้ใช้ผัง"
+                                f"เมืองรวม{area} · เลือกผังของพื้นที่ที่แปลงตั้งอยู่ในหน้าตรวจผังเมือง"))
     for d in docs:
         if d.get("kind") == "ผังเมืองรวม" and (d.get("area") or "") != (area or ""):
             continue                                   # another plan of the province, over another area

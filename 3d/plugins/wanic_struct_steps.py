@@ -382,7 +382,11 @@ class StepsPanel(QWidget):
             try:
                 from core import wanic_calc as C
                 from core import wanic_struct_summary as SS
-                res = C.analyse(self._building().data())
+                d = self._building().data()
+                stamp = B.struct_stamp(d)
+                if getattr(self, "_res_stamp", None) != stamp:   # one analysis per change of the model, not per click
+                    self._res, self._res_stamp = C.analyse(d), stamp
+                res = self._res
                 check = SS.piece_report(t, SS.centre_of(g), res)
             except Exception as e:                          # noqa: BLE001 - shown, never a crash
                 check = f"({e})"

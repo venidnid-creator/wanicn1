@@ -1200,6 +1200,7 @@ def _open_start_panel(window) -> None:
         # sample (owner 31 Dec): the steps on the left, the step's page on the right
         try:
             window._wanic_struct_steps_show()
+            return                                    # the step's page stays in front on the right
         except Exception:                             # noqa: BLE001 - the RC panel alone then
             pass
     panel = getattr(window, f"_wanic_{which}", None) if which else None

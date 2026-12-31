@@ -191,10 +191,14 @@ def room_live(b_, rm) -> tuple:
     """(kg/m², the reason) of a room's floor: the building's use, raised for the room's own part
     (ห้องโถง บันได ทางเดิน · พื้นที่เก็บของ · พื้นที่บริการ · ที่จอดรถ) by กฎกระทรวง 2566 ข้อ 11."""
     base = float((b_ or {}).get("ll_floor", 200.0) or 200.0)
-    _x, _w, ll_user = room_extra(rm)
-    if ll_user > base:                                   # the user's live load, never below the law's
-        base_txt = f"{ll_user:g} กก./ตร.ม. (ผู้ใช้กำหนด ≥ กฎกระทรวง 2566 ข้อ 11)"
-        return ll_user, base_txt
+    ll_user = room_extra(rm)[2]
+    law, why = _room_live_law(b_, rm, base)
+    if ll_user > law:                                    # the user's live load, never below the law's (review 31 Dec)
+        return ll_user, f"{ll_user:g} กก./ตร.ม. (ผู้ใช้กำหนด ≥ {law:g} ตามกฎกระทรวง 2566 ข้อ 11)"
+    return law, why
+
+
+def _room_live_law(b_, rm, base) -> tuple:
     name = str((rm or {}).get("name", "") or "").lower()
     use = str((b_ or {}).get("use") or "house")
     if (rm or {}).get("name") == B.ROOF_SLAB_NAME:          # ข้อ 11 (7): ดาดฟ้า 200, whatever the rooms under it
@@ -208,22 +212,27 @@ def room_live(b_, rm) -> tuple:
     return base, ""
 
 
-def room_extra(rm) -> tuple:
+def room_extra(rm, finish: float = 0.0) -> tuple:
     """The loads a room's floor carries beyond the slab and the building's finish (owner 31 Dec «การปูกระเบื้อง และมี
     น้ำหนักอื่น อยู่บนพื้น DD LL»): (extra dead kg/m², its words, the user's live kg/m² or 0) from the room's
     ``loads`` = {"tile": kg/m² (กระเบื้อง + ปูนทรายรองพื้น), "dl": kg/m² (น้ำหนักบรรทุกคงที่อื่น), "ll": kg/m²,
-    "note"} — the user's own figures, said where they come from."""
+    "note"} — the user's own figures, said where they come from. The building's ``finish`` (ผิวพื้น/ฝ้า, already in
+    every slab's dead load) holds a tile and its mortar: the user's tile takes its place, so only what it weighs
+    over the finish is added — never counted twice (review 31 Dec)."""
     q = (rm or {}).get("loads") or {}
     try:
         tile, dl, ll = (float(q.get(k) or 0.0) for k in ("tile", "dl", "ll"))
     except (TypeError, ValueError):
         return 0.0, "", 0.0
     parts = []
+    more = 0.0
     if tile:
-        parts.append(f"กระเบื้อง+ปูนรองพื้น {tile:,.0f}")
+        more = max(tile - float(finish or 0.0), 0.0)
+        parts.append(f"กระเบื้อง+ปูนรองพื้น {tile:,.0f} แทนค่าผิวพื้น {float(finish or 0):,.0f} ที่คิดอยู่แล้ว "
+                     f"(เพิ่ม {more:,.0f})" if finish else f"กระเบื้อง+ปูนรองพื้น {tile:,.0f}")
     if dl:
         parts.append(f"น้ำหนักคงที่อื่น {dl:,.0f}" + (f" ({q.get('note')})" if q.get("note") else ""))
-    return tile + dl, (" + ".join(parts) + " (ผู้ใช้กำหนด)") if parts else "", ll
+    return more + dl, (" + ".join(parts) + " (ผู้ใช้กำหนด)") if parts else "", ll
 
 
 def ll_text(b_, ll, why="") -> str:
@@ -2860,7 +2869,7 @@ def cant_slab_check(out, sl, spc, rm, b_, E, level_rooms) -> tuple:
         ll, ll_why = LL_CANOPY, f"กันสาดคอนกรีต {LL_CANOPY:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11)"
     else:
         ll, ll_why = room_live(b_, rm)
-    dead = t * conc + b_["finish"] + room_extra(rm)[0]
+    dead = t * conc + b_["finish"] + room_extra(rm, b_["finish"])[0]
     wu = D_ * dead + L_ * ll
     Mu = wu * Lc * Lc / 2.0
     Vu = wu * Lc
@@ -3517,7 +3526,7 @@ def _analyse(data) -> dict:
             # table — the safe superimposed load at the span and the longest span [ผู้ผลิต]
             d_ = B.precast_dir(spc, rm)
             span = float(rm["w"] if d_ == "x" else rm["d"])
-            x_dl = room_extra(rm)[0]
+            x_dl = room_extra(rm, b_["finish"])[0]
             need = b_["finish"] + ll_rm + x_dl
             pc_ = precast_choice(spc, span, need)
             dead = pc_["own"] + b_["finish"] + x_dl
@@ -3539,7 +3548,7 @@ def _analyse(data) -> dict:
             continue
         t = float(spc.get("t", 0.10))
         a, b2 = sorted((float(rm["w"]), float(rm["d"])))
-        x_dl, x_txt = room_extra(rm)[:2]
+        x_dl, x_txt = room_extra(rm, b_["finish"])[:2]
         dead = t * conc + b_["finish"] + wall_on_slab.get(id(rm), 0.0) + x_dl
         wu = D_ * dead + L_ * ll_rm
         disc = discontinuous_edges(rm, level_rooms.get(sl.get("floor", 0), []))

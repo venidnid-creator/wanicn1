@@ -366,3 +366,39 @@ def test_several_sizes_take_the_largest():
     d, used = S.to_building_data(sc)
     assert abs(d["settings"]["col"] - 0.30) < 1e-9
     assert any("ใช้ขนาดใหญ่สุด" in u[2] for u in used if u[0].startswith("เสา"))
+
+
+def test_tile_not_counted_twice_and_live_load_never_below_the_law():
+    """Review 31 Dec: the building's finish (ผิวพื้น/ฝ้า 100) already holds a tile and its mortar — the user's tile takes
+    its place (only what it weighs over it is added); a live load typed under the room's own law value (a corridor
+    400) gives way to the law."""
+    from core import wanic_calc as C
+    b_ = {"finish": 100.0, "ll_floor": 200.0, "use": "condo"}
+    assert C.room_extra({"loads": {"tile": 100}}, 100.0)[0] == 0.0
+    assert C.room_extra({"loads": {"tile": 130, "dl": 50}}, 100.0)[0] == 80.0
+    assert C.room_live(b_, {"name": "ทางเดิน", "loads": {"ll": 300}})[0] == 400.0
+    assert C.room_live(b_, {"name": "ทางเดิน", "loads": {"ll": 500}})[0] == 500.0
+    assert C.room_live(b_, {"name": "ห้องนอน", "loads": {"ll": 300}})[0] == 300.0
+
+
+def test_erased_opening_gives_the_wall_back():
+    from core.scene import Scene
+    from core import wanic_selfbuild as S
+    from plugins.wanic_selfbuild_panel import SelfBuildPanel
+    from tests.test_wanic_building import _App
+    app = _App(Scene())
+    p = SelfBuildPanel(app)
+    p.types.buttons()[0].setChecked(True)
+    p.make()
+    p.show_part("wall")
+    p.types.buttons()[0].setChecked(True)
+    p.make()
+    p.show_part("opening")
+    p.types.buttons()[0].setChecked(True)
+    p.x.setValue(2.0)
+    p.y.setValue(0.0)
+    door = p.make()
+    w = next(g for g in app.scene.groups if g.ext.get(S.EXT, {}).get("cut"))
+    for g in door:                                                   # erased by the user
+        app.scene.groups.remove(g)
+    assert p.sync_walls() == 1 and not w.ext[S.EXT]["cut"]
