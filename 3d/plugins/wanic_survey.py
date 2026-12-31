@@ -2787,6 +2787,12 @@ class SurveyPanel(QWidget):
         row.addWidget(self.ld_datum)
         row.addWidget(QLabel("โซน UTM"))
         row.addWidget(self.ld_zone)
+        # owner 31 Dec «เพิ่มปุ่มส่งออกรายงาน ข้อมูลทั้งหมดเกี่ยวกับการสำรวจในที่ดินแปลงนี้ รวมทั้งแหล่งที่มาของการคำนวณ»
+        brp = QPushButton("📄 ส่งออกรายงานแปลงนี้…")
+        brp.setToolTip("รายงาน PDF ของแปลงนี้: เอกสารที่ดินและที่มาของหมุด ตำแหน่งแปลง หมุด ด้าน มุม การปิดวงรอบ การปรับแก้ "
+                       "เกณฑ์ชั้นงาน เนื้อที่เทียบเอกสาร พิกัด UTM และละติจูด/ลองจิจูด ระวาง ผังเมือง และแหล่งที่มาของการคำนวณ")
+        brp.clicked.connect(lambda: _safe(self, self.landdoc_report))
+        row.addWidget(brp)
         row.addStretch(1)
         v.addLayout(row)
         self.ld_tab = _table(["หมุด", "E (ม.)", "N (ม.)", "Z (ม.)", "ใช้"], 12)
@@ -3361,6 +3367,38 @@ class SurveyPanel(QWidget):
                                     f"({loc['datum']} โซน {loc['zone']}) · ทิศของรูปแปลงตามเอกสาร (ทิศเหนือขึ้น)"
                                     f"\nที่มา: {PA.SOURCE_LOCATE}")
         return True
+
+    def landdoc_report(self, path=None):
+        """The whole survey of this parcel as one PDF, with its sources (owner 31 Dec)."""
+        from core import wanic_parcel as PA, wanic_parcel_report as PR
+        if len(self.landdoc_pegs()) < 3:
+            raise ValueError("ใส่หมุดอย่างน้อย 3 หมุดก่อน — แนบเอกสารที่ดิน นำเข้า CSV หรือคลิกหมุดบนรูปเอกสาร")
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "รายงานการสำรวจแปลงที่ดิน", "รายงานแปลงที่ดิน.pdf", "PDF (*.pdf)")
+            if not path:
+                return None
+        self.pa_res = None
+        res = self.parcel_run()
+        z_, d_ = self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84"
+        doc = dict(getattr(self, "ld_doc", None) or {})
+        rnw = self.landdoc_rnw()
+        if rnw:
+            doc["rnw"] = rnw
+        info = {"project": self.ld_path.text().strip(), "engineer": "", "qualification": "", "doc": doc,
+                "zone": z_, "datum": d_}
+        try:
+            from core import wanic_calc as C_
+            d0 = getattr(C_, "DEFAULTS", None) or {}
+            info["engineer"], info["qualification"] = d0.get("engineer", ""), d0.get("qualification", "")
+        except Exception:                                  # noqa: BLE001 — the footer only
+            pass
+        real = PA._real([p for p in (res.get("tie") or {}).get("pts") or res["pts"]])
+        info["geo"] = PA.geo(res, z_, d_) if real else []
+        n = PR.write(path, res, info, self._pa_zoning(res))
+        self.ld_out.appendPlainText(f"\nบันทึกรายงานแปลงที่ดิน {n} หน้า: {path}" +
+                                    ("" if real else "\n(ยังไม่ผูกพิกัดจริง — รายงานไม่มีหน้าละติจูด/ลองจิจูดและระวาง: "
+                                                     "กด «หาตำแหน่งที่ดินและสร้างแปลง» ก่อน)"))
+        return n
 
     def landdoc_find(self, text=None, open_=True):
         """Find the land and make it: tie the pegs (LandsMaps point, Google link or sheet), make the pegs and the

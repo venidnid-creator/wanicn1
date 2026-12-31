@@ -55,3 +55,26 @@ def test_the_button_ties_makes_and_opens_earth(tmp_path):
     assert sp.ld_datum.currentText() == "WGS84" and sp.ld_zone.currentData() == 47
     assert sp.pa_k1.text().startswith("A, ")
     assert "ตำแหน่งแปลง" in sp.ld_out.toPlainText()
+
+
+def test_the_parcel_report_has_the_document_the_place_and_the_sources(tmp_path):
+    """Owner 31 Dec: a report button in the land document tab — all the survey of the parcel and its sources."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_parcel_report as PR
+    sp = SurveyPanel()
+    sp.ld_rai.setValue(0)
+    sp.ld_ngan.setValue(3)
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
+    sp.ld_doc["fields"] = {"deed": "1234", "parcel": "56", "province": "ภูเก็ต"}
+    p0 = tmp_path / "local.pdf"
+    assert sp.landdoc_report(str(p0)) >= 4 and p0.stat().st_size > 5000
+    assert "ยังไม่ผูกพิกัดจริง" in sp.ld_out.toPlainText()
+    sp.landdoc_find("7.912345, 98.354321", open_=False)
+    p1 = tmp_path / "real.pdf"
+    n = sp.landdoc_report(str(p1))
+    assert n >= 7 and p1.stat().st_size > p0.stat().st_size
+    res = sp.parcel_run()
+    heads = [h for h, _b in PR.sources(res, {"doc": sp.ld_doc, "geo": [1]}, True)]
+    assert {"เนื้อที่จากพิกัด", "เกณฑ์ชั้นงาน", "ตำแหน่งแปลง", "UTM ↔ ละติจูด/ลองจิจูด", "ระวางแผนที่"} <= set(heads)

@@ -135,6 +135,27 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
         summ.append(("ผูกพิกัดจริง", f"จากหมุด {', '.join(t['known'])}"
                      + (f" หมุน {t['rot']:+.5f}° มาตราส่วน {t['scale']:.7f}" if len(t["known"]) > 1 else "")))
     y = r.table(15, y, (62, 118), ("รายการ", "ค่า"), summ, 6.0, 3.3) + 4
+    doc = info.get("doc") or {}
+    if doc:                                              # the land document and where the pegs came from (31 Dec)
+        names = {"deed": "โฉนดเลขที่", "parcel": "เลขที่ดิน", "survey": "หน้าสำรวจ", "rawang": "ระวาง",
+                 "tambon": "ตำบล", "amphoe": "อำเภอ", "province": "จังหวัด"}
+        f = doc.get("fields") or {}
+        rows = [(names[k], str(f[k])) for k in names if f.get(k)]
+        if doc.get("rnw"):
+            rows.append(("เนื้อที่ตามเอกสาร", "{} ไร่ {} งาน {:.1f} ตารางวา".format(*doc["rnw"])))
+        if doc.get("how"):
+            rows.append(("ที่มาของหมุด", str(doc["how"])))
+        if info.get("project"):
+            rows.append(("ไฟล์เอกสาร", str(info["project"])))
+        loc = doc.get("located")
+        if loc:
+            rows.append(("ตำแหน่งแปลง", str(loc.get("how", ""))))
+        rows.append(("พื้นหลักฐาน · โซน", f"{info.get('datum') or '-'} · โซน {info.get('zone') or '-'}"))
+        r.head(15, y, "เอกสารที่ดินและที่มาของข้อมูล")
+        y = r.table(15, y + 9, (62, 118), ("รายการ", "ค่า"), rows, 6.0, 3.0) + 4
+    if 272 - y < 70:
+        r.page(title, "รูปแปลง")
+        y = 30
     _plot(r, res, 15, y, 180, 272 - y)
 
     r.page(title, "ด้านของแปลง: ระยะ อะซิมุท แบริ่ง ΔE ΔN และทิศ")
@@ -289,5 +310,45 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
             if y > 270:
                 r.page(title, "ข้อมูลผังเมือง (ต่อ)")
                 y = 30
+    # every source the calculation used, in one place (owner 31 Dec «รวมทั้งแหล่งที่มาของการคำนวณ»)
+    r.page(title, "แหล่งที่มาของการคำนวณ")
+    y = 30
+    top = Qt.AlignLeft | Qt.AlignTop
+    for head, body in sources(res, info, bool(zoning)):
+        if y > 255:
+            r.page(title, "แหล่งที่มาของการคำนวณ (ต่อ)")
+            y = 30
+        y += r.text(15, y, 180, 10, head, 3.4, LP.NAVY, top, bold=True, wrap=True) + 0.8
+        y += r.text(19, y, 176, 40, body, 3.0, LP.INK, top, wrap=True) + 3
     r.p.end()
     return r.n
+
+
+def sources(res: dict, info: dict, zoning: bool = False) -> list:
+    """(what, where it comes from) for every figure in the report."""
+    out = [("เนื้อที่จากพิกัด", "สูตรพื้นที่รูปหลายเหลี่ยมจากพิกัด (Shoelace / Gauss): A = ½ |Σ (Eᵢ Nᵢ₊₁ − Eᵢ₊₁ Nᵢ)| · "
+            "1 ไร่ = 4 งาน = 400 ตารางวา = 1,600 ตร.ม. (1 ตารางวา = 4 ตร.ม.)"),
+           ("ระยะ อะซิมุท แบริ่ง", "ระยะ = √(ΔE² + ΔN²) · อะซิมุท = atan2(ΔE, ΔN) วัดตามเข็มนาฬิกาจากทิศเหนือกริด · แบริ่ง = "
+            "มุมจากทิศเหนือหรือใต้ไม่เกิน 90°"),
+           ("การปิดวงรอบและการปรับแก้", f"{res.get('method_th', '')}: ผลรวมมุมภายใน (n − 2) × 180° · กฎเข็มทิศ (Bowditch) "
+            "และกฎทรานซิต (Ghilani, C. D. & Wolf, P. R., Elementary Surveying: An Introduction to Geomatics)"),
+           ("เกณฑ์ชั้นงาน", P.SOURCE_ORDERS),
+           ("ค่ายอมให้ของระยะด้านและเนื้อที่", P.SOURCE_DOL)]
+    if res.get("tie"):
+        out.append(("การผูกพิกัดจริง", "หมุดที่รู้พิกัด 1 หมุด: เลื่อนทั้งรูป · 2 หมุด: เลื่อน หมุน และย่อ/ขยาย "
+                    "(การแปลงคล้าย Helmert 4 พารามิเตอร์)"))
+    loc = (info.get("doc") or {}).get("located")
+    if loc:
+        out.append(("ตำแหน่งแปลง", P.SOURCE_LOCATE))
+    if info.get("geo"):
+        out.append(("UTM ↔ ละติจูด/ลองจิจูด", "Transverse Mercator อนุกรมครูเกอร์ (Karney, C. F. F., 2011, Transverse "
+                    "Mercator with an accuracy of a few nanometers, J. Geodesy 85: 475–485) · ทรงรี WGS 84 และ Everest 1830 "
+                    "(Indian 1975) · ย้ายพื้นหลักฐาน Indian 1975 → WGS 84 ด้วยค่าย้าย 3 พารามิเตอร์ของกรมแผนที่ทหาร (เทียบ กมร. 102-2551)"))
+        out.append(("ระวางแผนที่", P.SOURCE_SHEETS))
+    if zoning:
+        out.append(("ผังเมืองและเขตคุ้มครองสิ่งแวดล้อม", "ประกาศกระทรวงมหาดไทย / กฎกระทรวงผังเมืองรวม และประกาศกระทรวง"
+                    "ทรัพยากรธรรมชาติและสิ่งแวดล้อม ตามที่ระบุในหน้าผังเมือง (อ้างอิงเล่ม ตอน หน้า ราชกิจจานุเบกษา และข้อ) · "
+                    "ยืนยันกับสำนักงานโยธาธิการและผังเมืองจังหวัดก่อนยื่นขออนุญาต"))
+    out.append(("หมายเหตุ", "รายงานนี้คำนวณจากค่าที่อ่านหรือป้อนในโปรแกรม — ตัวเลขที่อ่านด้วย OCR ต้องตรวจกับเอกสารจริงทุกครั้ง "
+                "และการรังวัดเพื่อออกหรือแก้ไขเอกสารสิทธิ์ต้องทำโดยเจ้าพนักงานที่ดินหรือช่างรังวัดเอกชนที่ได้รับอนุญาต"))
+    return out
