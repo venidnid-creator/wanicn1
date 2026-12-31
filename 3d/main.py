@@ -1195,6 +1195,13 @@ def _open_start_panel(window) -> None:
     side panel comes up shown, in front."""
     import os
     which = os.environ.pop("WANIC_START_PANEL", "")
+    if which == "rc" and callable(getattr(window, "_wanic_struct_steps_show", None)):
+        # the start screen's «ออกแบบโครงสร้าง คสล.» card opens the step-by-step design screen of the approved
+        # sample (owner 31 Dec): the steps on the left, the step's page on the right
+        try:
+            window._wanic_struct_steps_show()
+        except Exception:                             # noqa: BLE001 - the RC panel alone then
+            pass
     panel = getattr(window, f"_wanic_{which}", None) if which else None
     if panel is None:
         return
