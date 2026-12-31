@@ -3385,7 +3385,7 @@ class SurveyPanel(QWidget):
         if rnw:
             doc["rnw"] = rnw
         info = {"project": self.ld_path.text().strip(), "engineer": "", "qualification": "", "doc": doc,
-                "zone": z_, "datum": d_}
+                "zone": z_, "datum": d_, "opener": getattr(self, "_report_opener", None)}
         try:
             from core import wanic_calc as C_
             d0 = getattr(C_, "DEFAULTS", None) or {}

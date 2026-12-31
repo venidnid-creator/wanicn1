@@ -1001,3 +1001,35 @@ def locate(text: str, pegs) -> dict | None:
             "how": (f"ระวาง {r['no']} กรอบ {r['size']:,} × {r['size']:,} ม. มุมล่างซ้าย E {r['E']:,.0f} N {r['N']:,.0f} "
                     f"(Indian 1975 โซน {r['zone']}) — วางกลางแปลงที่กลางระวาง เป็นตำแหน่งโดยประมาณ คลาดได้ถึง "
                     f"{half * 2 ** .5:,.0f} ม. — ใส่ค่าพิกัดแปลงจาก LandsMaps เพื่อให้ตรงตำแหน่ง")}
+
+
+def sheet_label(no: str) -> str:
+    """«4624I2874» → «4624 I 2874»."""
+    import re
+    m = re.fullmatch(r"(\d{4})(IV|I{1,3})(\d{4})(.*)", no or "")
+    return f"{m[1]} {m[2]} {m[3]}{m[4]}" if m else (no or "")
+
+
+def land_sheets(lat: float, lon: float) -> dict:
+    """The map sheets of a WGS 84 point (owner 31 Dec «แผ่นระวาง เลขอะไร»): the Department of Lands' UTM sheet
+    1:4,000 and its 1:2,000 / 1:1,000 / 1:500 parts (on Indian 1975, as the sheets are drawn) and the L7018 1:50,000."""
+    from core import wanic_mapping as M, wanic_survey as S
+    la, lo, _h = S.wgs84_to_indian75(lat, lon)
+    u = S.to_utm(la, lo, "Indian 1975", S.zone_of(lon))
+    k = M.land_sheet(u["E"], u["N"], u["zone"])
+    parts = {q: M.land_part(u["E"], u["N"], q) for q in (2000, 1000, 500)}
+    return {"no": k["no"], "label": sheet_label(k["no"]), "zone": u["zone"], "E0": k["E"], "N0": k["N"],
+            "ind_E": u["E"], "ind_N": u["N"], "parts": parts, "l7018": M.sheet(lat, lon)["no"],
+            "text": [f"ระวาง UTM 1:4,000 (กรมที่ดิน): {sheet_label(k['no'])} — กรอบ Indian 1975 โซน {u['zone']} "
+                     f"E {k['E']:,.0f}–{k['E'] + 2000:,.0f} N {k['N']:,.0f}–{k['N'] + 2000:,.0f}",
+                     "แผ่นย่อย: " + " · ".join(f"1:{q:,} แผ่น {sheet_label(k['no'])}-{parts[q]:02d}" for q in (2000, 1000, 500)),
+                     f"ระวางแผนที่ภูมิประเทศ L7018 (1:50,000): {M.sheet(lat, lon)['no']}"]}
+
+
+def same_sheet(deed_rawang: str, sh: dict) -> bool | None:
+    """Does the deed's sheet number agree with the one worked from the coordinates (None: not readable)."""
+    import re
+    d = re.sub(r"[\s\-]", "", (deed_rawang or "").upper())
+    d = re.sub(r"^(\d{4})([1-4])(\d{4})", lambda m: m[1] + {"1": "I", "2": "II", "3": "III", "4": "IV"}[m[2]] + m[3], d)
+    m = re.match(r"(\d{4}(?:IV|I{1,3})\d{4})", d)
+    return None if not m else m[1] == sh["no"]

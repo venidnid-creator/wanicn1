@@ -104,3 +104,40 @@ def test_a_sheet_number_with_an_arabic_quarter():
     from core import wanic_parcel as P
     a, b = P.locate("4624 I 2874", PEGS), P.locate("4624 1 2874", PEGS)
     assert a and b and a["known"] == b["known"]
+
+
+def test_the_report_names_the_sheets_and_maps_two_km_around(tmp_path, monkeypatch):
+    """Owner 31 Dec: «แผ่นระวาง เลขอะไร» and a 2 km map with the roads, streams and rivers (street-map tiles; the
+    report still comes without the internet)."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from PySide6.QtCore import QBuffer
+    from PySide6.QtGui import QColor, QImage
+    from core import wanic_parcel as P
+    from plugins.wanic_survey import SurveyPanel
+    sh = P.land_sheets(7.912345, 98.354321)
+    assert sh["label"] == "4624 I 2874" and sh["l7018"] == "4624 I"
+    assert P.same_sheet("4624 I 2874", sh) and P.same_sheet("4624 1 2874-07", sh)
+    assert P.same_sheet("4624 II 2874", sh) is False and P.same_sheet("", sh) is None
+    urls = []
+
+    def fake(url, timeout):
+        urls.append(url)
+        im = QImage(256, 256, QImage.Format_RGB32)
+        im.fill(QColor("#F4F1E8"))
+        b = QBuffer()
+        b.open(QBuffer.WriteOnly)
+        im.save(b, "PNG")
+        return bytes(b.data())
+    sp = SurveyPanel()
+    sp.ld_rai.setValue(0)
+    sp.ld_ngan.setValue(3)
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
+    sp.ld_doc["fields"] = {"rawang": "4624 I 2874"}
+    sp.landdoc_find("7.912345, 98.354321", open_=False)
+    sp._report_opener = fake
+    n1 = sp.landdoc_report(str(tmp_path / "a.pdf"))
+    assert urls and all("World_Street_Map" in u for u in urls)
+    monkeypatch.setenv("WANIC_OFFLINE", "1")
+    sp._report_opener = None
+    assert sp.landdoc_report(str(tmp_path / "b.pdf")) == n1

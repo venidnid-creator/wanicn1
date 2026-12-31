@@ -8,10 +8,12 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPolygonF
 
 from core import wanic_land_report_pdf as LP
 from core import wanic_parcel as P
+
+MID_ = Qt.AlignCenter
 
 
 class _Rep(LP.Report):
@@ -151,12 +153,21 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
         if loc:
             rows.append(("ตำแหน่งแปลง", str(loc.get("how", ""))))
         rows.append(("พื้นหลักฐาน · โซน", f"{info.get('datum') or '-'} · โซน {info.get('zone') or '-'}"))
+        if info.get("geo"):                                # the sheets the parcel lies on (owner 31 Dec)
+            sh = P.land_sheets(*P.centre_ll(info["geo"]))
+            same = P.same_sheet(f.get("rawang", ""), sh)
+            rows.append(("ระวาง UTM 1:4,000 (คำนวณ)", sh["label"] + ("" if same is None else
+                         " — ตรงกับระวางในเอกสาร" if same else " — ไม่ตรงกับระวางในเอกสาร: ตรวจพิกัดหรือเลขระวาง")))
+            rows.append(("แผ่นย่อย", " · ".join(f"1:{q:,} แผ่น {sh['parts'][q]:02d}" for q in (2000, 1000, 500))))
+            rows.append(("ระวาง L7018 (1:50,000)", sh["l7018"]))
         r.head(15, y, "เอกสารที่ดินและที่มาของข้อมูล")
         y = r.table(15, y + 9, (62, 118), ("รายการ", "ค่า"), rows, 6.0, 3.0) + 4
     if 272 - y < 70:
         r.page(title, "รูปแปลง")
         y = 30
     _plot(r, res, 15, y, 180, 272 - y)
+    if info.get("geo"):
+        vicinity(r, info, title)
 
     r.page(title, "ด้านของแปลง: ระยะ อะซิมุท แบริ่ง ΔE ΔN และทิศ")
     rows = [(f"ด.{s['i'] + 1}", f"{s['from']} → {s['to']}", f"{s['len']:,.3f}", s["az_dms"], s["bearing"],
@@ -324,6 +335,113 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
     return r.n
 
 
+def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
+    """แผนที่ที่ตั้งแปลงในรัศมี 2 กม. (owner 31 Dec «เพื่อให้รู้ว่าตำแหน่งที่ดินอยู่จุดไหน และจะเข้าไปได้อย่างไร หากมีเส้นทาง
+    ลำธาร แม่น้ำ ให้ใส่ไปด้วย»): the street map (roads, streams, rivers with their names) of the parcel's
+    surroundings, the 2 km circle, the parcel, the Department of Lands' 1:4,000 sheet frames, north and a scale bar;
+    the way in is shown on the map and by the navigation link (no routing is guessed)."""
+    from PySide6.QtGui import QImage, QPen
+    from core import wanic_sitemap as M, wanic_survey as S
+    geo = info["geo"]
+    lat0, lon0 = P.centre_ll(geo)
+    dlat = (radius * 1.1) / 111_320.0
+    dlon = dlat / math.cos(math.radians(lat0))
+    r.page(title, f"แผนที่ที่ตั้งแปลงและเส้นทางเข้าถึง — รัศมี {radius / 1000:g} กม. จากกลางแปลง")
+    bx, by, bw, bh = 15.0, 28.0, 180.0, 180.0
+    view = M.fit_view([(lat0 - dlat, lon0 - dlon), (lat0 + dlat, lon0 + dlon)], bw, bh, max_px=2048, margin=0)
+    got = M.fetch_tiles(view, "esri_street", opener=info.get("opener"))
+    have = len(got) >= .6 * len(view.tiles())
+    p = r.p
+    p.save()
+    p.setClipRect(r.r(bx, by, bw, bh))
+    r.box(bx, by, bw, bh, QColor("#EEF2EF"))
+    if have:
+        img = QImage(math.ceil(view.w_px), math.ceil(view.h_px), QImage.Format_RGB32)
+        img.fill(QColor("#EEF2EF"))
+        q = QPainter(img)
+        for (x, y_), data in got.items():
+            t = QImage.fromData(data)
+            if not t.isNull():
+                q.drawImage(QPointF(*view.tile_offset(x, y_)), t)
+        q.end()
+        p.drawImage(r.r(bx, by, bw, bh), img)
+
+    def at(la, lo):
+        a, b = view.to_box(la, lo)
+        return QPointF((bx + a) * r.mm, (by + bh - b) * r.mm)
+    # the Department of Lands' 1:4,000 sheets under the circle, on Indian 1975 (dashed), with their numbers
+    from core import wanic_mapping as MP
+    sh = P.land_sheets(lat0, lon0)
+    z = sh["zone"]
+    seen = set()
+    for i in range(-2, 3):
+        for j in range(-2, 3):
+            e0, n0 = sh["E0"] + 2000 * i, sh["N0"] + 2000 * j
+            if abs(e0 + 1000 - sh["ind_E"]) > radius + 1000 or abs(n0 + 1000 - sh["ind_N"]) > radius + 1000:
+                continue
+            ring = []
+            for e, n in ((e0, n0), (e0 + 2000, n0), (e0 + 2000, n0 + 2000), (e0, n0 + 2000)):
+                la, lo = S.from_utm(e, n, z, "Indian 1975")
+                wl, wo, _h = S.indian75_to_wgs84(la, lo)
+                ring.append(at(wl, wo))
+            p.setPen(QPen(QColor("#7A4FA0"), .35 * r.mm, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawPolygon(QPolygonF(ring))
+            no = MP.land_sheet(e0 + 1, n0 + 1, z)["no"]
+            if no not in seen:
+                seen.add(no)
+                c = ring[3]
+                p.setPen(QColor("#7A4FA0"))
+                p.setFont(r.font(2.6, True))
+                p.drawText(QPointF(c.x() + 1.2 * r.mm, c.y() + 3.4 * r.mm), P.sheet_label(no))
+    # the circle
+    ctr = at(lat0, lon0)
+    edge = at(lat0 + radius / 111_320.0, lon0)
+    rad = abs(ctr.y() - edge.y())
+    p.setPen(QPen(QColor("#C2412D"), .45 * r.mm, Qt.DashLine))
+    p.drawEllipse(ctr, rad, rad)
+    # the parcel (drawn to scale, and a marker since it is small at this scale)
+    p.setPen(QPen(QColor("#C2412D"), .5 * r.mm))
+    p.setBrush(QColor(194, 65, 45, 110))
+    p.drawPolygon(QPolygonF([at(la, lo) for _n, _e, _n2, la, lo in geo]))
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor("#C2412D"), .6 * r.mm))
+    p.drawEllipse(ctr, 2.6 * r.mm, 2.6 * r.mm)
+    p.setFont(r.font(3.2, True))
+    p.drawText(QPointF(ctr.x() + 3.6 * r.mm, ctr.y() - 2.6 * r.mm), "ที่ดินแปลงนี้")
+    p.restore()
+    r.box(bx, by, bw, bh, None, LP.INK, lw=.3)
+    if not have:
+        r.text(bx + 10, by + bh / 2 - 12, bw - 20, 24, "ไม่ได้ภาพแผนที่ถนน (ไม่มีอินเทอร์เน็ตขณะสร้างรายงาน) — แสดงเฉพาะ"
+               "แปลง วงรัศมี และกรอบระวาง · สร้างรายงานใหม่เมื่อต่ออินเทอร์เน็ต", 3.4, LP.GREY, MID_, wrap=True)
+    # north and the scale bar
+    nx, ny = bx + bw - 12, by + 6
+    r.p.setPen(Qt.NoPen)
+    r.p.setBrush(LP.INK)
+    r.p.drawPolygon(QPolygonF([r.at(nx, ny), r.at(nx - 3, ny + 9), r.at(nx, ny + 7), r.at(nx + 3, ny + 9)]))
+    r.text(nx - 4, ny - 5.5, 8, 5, "N", 3.6, LP.INK, MID_, bold=True)
+    gpm = view.ground_per_mm()
+    bar = M.nice_bar(gpm, 50)
+    L_ = bar / gpm
+    r.box(bx + 6, by + bh - 9, L_ + 4, 6.5, QColor(255, 255, 255, 220))
+    r.box(bx + 8, by + bh - 5, L_, 1.4, LP.INK)
+    r.text(bx + 8, by + bh - 9.2, L_, 4, f"{bar:,.0f} ม." if bar < 1000 else f"{bar / 1000:g} กม.", 2.8, LP.INK, MID_)
+    y = by + bh + 2
+    r.text(bx, y, bw, 5, ("" if not have else M.SOURCES["esri_street"][2] + " · ") +
+           "เส้นประแดง: รัศมี 2 กม. · เส้นประม่วง: กรอบระวาง UTM 1:4,000 ของกรมที่ดิน (Indian 1975)", 2.6, LP.GREY,
+           Qt.AlignLeft | Qt.AlignTop, wrap=True)
+    y += 9
+    r.head(15, y, "การเดินทางเข้าถึงแปลง")
+    y += 9
+    nav = f"https://www.google.com/maps/dir/?api=1&destination={lat0:.6f},{lon0:.6f}"
+    for ln in (f"กลางแปลง: {P.latlon_dms(lat0, 'N', 'S')} {P.latlon_dms(lon0, 'E', 'W')} ({lat0:.6f}, {lon0:.6f})",
+               "เส้นทางเข้า: ดูถนน ลำธาร และแม่น้ำบนแผนที่ด้านบน แล้วใช้ลิงก์นำทาง (Google Maps คำนวณเส้นทางจากตำแหน่งปัจจุบัน"
+               "ของผู้ใช้) — ทางเข้าที่ดินที่ไม่ได้อยู่บนแผนที่ (ทางส่วนบุคคล ภาระจำยอม) ต้องตรวจในพื้นที่และในโฉนด",
+               f"ลิงก์นำทาง: {nav}",
+               *sh["text"]):
+        y += r.text(15, y, 180, 14, ln, 3.0, wrap=True) + 1.4
+
+
 def sources(res: dict, info: dict, zoning: bool = False) -> list:
     """(what, where it comes from) for every figure in the report."""
     out = [("เนื้อที่จากพิกัด", "สูตรพื้นที่รูปหลายเหลี่ยมจากพิกัด (Shoelace / Gauss): A = ½ |Σ (Eᵢ Nᵢ₊₁ − Eᵢ₊₁ Nᵢ)| · "
@@ -344,7 +462,11 @@ def sources(res: dict, info: dict, zoning: bool = False) -> list:
         out.append(("UTM ↔ ละติจูด/ลองจิจูด", "Transverse Mercator อนุกรมครูเกอร์ (Karney, C. F. F., 2011, Transverse "
                     "Mercator with an accuracy of a few nanometers, J. Geodesy 85: 475–485) · ทรงรี WGS 84 และ Everest 1830 "
                     "(Indian 1975) · ย้ายพื้นหลักฐาน Indian 1975 → WGS 84 ด้วยค่าย้าย 3 พารามิเตอร์ของกรมแผนที่ทหาร (เทียบ กมร. 102-2551)"))
-        out.append(("ระวางแผนที่", P.SOURCE_SHEETS))
+        out.append(("ระวางแผนที่", P.SOURCE_SHEETS + " · ระวาง UTM 1:4,000 ของกรมที่ดิน: คู่มือการใช้งาน GIS สำหรับการบริหาร"
+                    "จัดการที่ดิน กรมที่ดิน พ.ศ. 2564 ข้อ 2.1.2 · แผ่นย่อย 1:2,000 1:1,000 1:500 ตามระเบียบสร้างระวาง พ.ศ. 2547 "
+                    "ภาคผนวก ข รูปที่ 3 · ย้ายพื้นหลักฐาน WGS 84 → Indian 1975 ด้วยค่าย้ายของกรมแผนที่ทหาร"))
+        out.append(("แผนที่ที่ตั้งแปลง", "แผนที่ถนนและทางน้ำ Esri World Street Map (ภาพแผนที่ Web Mercator) · วงรัศมี 2 กม. จากกลางแปลง"
+                    " · เส้นทางนำทางคำนวณโดย Google Maps ขณะเปิดลิงก์"))
     if zoning:
         out.append(("ผังเมืองและเขตคุ้มครองสิ่งแวดล้อม", "ประกาศกระทรวงมหาดไทย / กฎกระทรวงผังเมืองรวม และประกาศกระทรวง"
                     "ทรัพยากรธรรมชาติและสิ่งแวดล้อม ตามที่ระบุในหน้าผังเมือง (อ้างอิงเล่ม ตอน หน้า ราชกิจจานุเบกษา และข้อ) · "

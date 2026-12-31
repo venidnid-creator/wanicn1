@@ -28,6 +28,12 @@ SOURCES = {
              "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/"
              "MapServer/tile/{z}/{y}/{x}",
              "ภาพถ่ายดาวเทียม: Esri, Maxar, Earthstar Geographics และผู้ร่วมให้ข้อมูล GIS"),
+    # roads, streams and rivers with their names (owner 31 Dec: the 2 km map of how to reach the parcel)
+    "esri_street": ("Esri World Street Map",
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/"
+                    "MapServer/tile/{z}/{y}/{x}",
+                    "แผนที่ถนนและทางน้ำ: Esri World Street Map — Esri, HERE, Garmin, USGS, NGCC, "
+                    "ผู้ร่วมให้ข้อมูล OpenStreetMap และชุมชนผู้ใช้ GIS"),
 }
 EARTH = 6378137.0
 
