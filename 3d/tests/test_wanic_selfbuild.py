@@ -279,3 +279,90 @@ def test_self_built_deck_no_overlap():
         for b in bx[i + 1:]:
             assert min(min(a[k][1], b[k][1]) - max(a[k][0], b[k][0]) for k in range(3)) <= 1e-6
     assert len({round(b[1][0], 6) for b in bx}) == 1                       # one outer face
+
+
+def test_openings_cut_the_walls_either_order(monkeypatch):
+    """A door or window placed on a wall built here cuts its hole, whichever is built first; undo brings the wall
+    back whole; the masonry less the opening."""
+    from core.scene import Scene
+    from core import wanic_selfbuild as S
+    from plugins.wanic_selfbuild_panel import SelfBuildPanel
+    from tests.test_wanic_building import _App
+    app = _App(Scene())
+    p = SelfBuildPanel(app)
+    p.types.buttons()[0].setChecked(True)                                   # 1 × 1, 4 × 4 m
+    p.make()
+
+    def walls():
+        return [g for g in app.scene.groups if (g.ext or {}).get(S.EXT, {}).get("part") == "wall"]
+    p.show_part("wall")
+    p.types.buttons()[0].setChecked(True)
+    p.make()
+    w0 = next(g for g in walls() if abs(g.ext[S.EXT]["seg"][0][1]) < 1e-9 and abs(g.ext[S.EXT]["seg"][1][1]) < 1e-9)
+    area0 = w0.ext[S.EXT]["qty"][0][2]
+    p.show_part("opening")
+    p.types.buttons()[0].setChecked(True)                                   # a door, on the wall y = 0
+    p.x.setValue(2.0)
+    p.y.setValue(0.0)
+    p.make()
+    e = w0.ext[S.EXT]
+    assert e["cut"] and abs(area0 - e["qty"][0][2] - float(p.d["door_w"]) * float(p.d["door_h"])) < 1e-6
+    app.viewport.history.undo()
+    assert not w0.ext[S.EXT].get("cut") and abs(w0.ext[S.EXT]["qty"][0][2] - area0) < 1e-9
+    # the window first, then the walls: the new wall comes cut
+    p.show_part("opening")
+    p.types.buttons()[2].setChecked(True)
+    p.x.setValue(2.0)
+    p.y.setValue(0.0)
+    p.make()
+    p.show_part("wall")
+    p.types.buttons()[0].setChecked(True)
+    new = p.make()
+    cut = [g for g in new if g.ext[S.EXT].get("cut")]
+    assert len(cut) == 1 and len(cut[0].ext[S.EXT]["cut"]) == 1
+    z0, z1 = cut[0].ext[S.EXT]["cut"][0][2:]
+    assert z0 > cut[0].ext[S.EXT]["base"] + 0.5                             # the sill: wall under the window
+
+
+def test_decks_on_two_sides_and_part_of_one():
+    """Several decks: the front over bays 2–3 only, the left side whole — each in the calculation."""
+    from core import wanic_selfbuild as S
+    from core import wanic_building as B
+    from core import wanic_calc as C
+
+    class Sc:
+        groups = []
+    sc = Sc()
+    d0 = S.defaults()
+    sc.groups += S.build("grid", dict(d0, type="3x2", at=(0, 0, 0)))
+    g = S.grids(sc)[-1]
+    front = S.build("deck", dict(d0, type="y0", deck_L=1.2, deck_from=2, deck_to=3), g)
+    assert sum(1 for x in front if x.name.startswith("คานยื่น")) == 3       # grid lines 2, 3, 4
+    sc.groups += front + S.build("deck", dict(d0, type="x0", deck_L=1.0), g)
+    d, used = S.to_building_data(sc)
+    assert len(d["cant_decks"]) == 2
+    fr = next(c for c in d["cant_decks"] if c["dir"] == "-y")
+    assert abs(fr["x"] - 4.0) < 1e-9 and abs(fr["w"] - 8.0) < 1e-9
+    E = B.elements(d)
+    assert sum(1 for e in E["beams"] if e.get("cant")) == 3 + 3
+    res = C.analyse(d)
+    assert sum(1 for m in res["members"] if "พื้นยื่นบนคานยื่น" in m.name) == 2 + 2
+    import pytest
+    with pytest.raises(ValueError):
+        S.build("deck", dict(d0, type="y0", deck_from=3, deck_to=5), g)
+
+
+def test_several_sizes_take_the_largest():
+    from core import wanic_selfbuild as S
+
+    class Sc:
+        groups = []
+    sc = Sc()
+    d0 = S.defaults()
+    sc.groups += S.build("grid", dict(d0, type="2x1", at=(0, 0, 0)))
+    g = S.grids(sc)[-1]
+    sc.groups += S.build("column", dict(d0, type="square", where="grid", col_b=0.30), g)
+    sc.groups += S.build("column", dict(d0, type="square", where="grid", col_b=0.20), g)
+    d, used = S.to_building_data(sc)
+    assert abs(d["settings"]["col"] - 0.30) < 1e-9
+    assert any("ใช้ขนาดใหญ่สุด" in u[2] for u in used if u[0].startswith("เสา"))

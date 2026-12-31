@@ -209,3 +209,13 @@ def test_moved_coastal_sheet():
     # 5 m south of a sheet edge: the grid answers (the file's ordinary frames sit ~106 m off it — a digitising offset)
     assert P.map_sheet(13.99995, 100.6)["name50"] == "5136 IV" and not P.map_sheet(13.99995, 100.6)["framed"]
     assert len(P._special_frames()) == 50
+
+
+def test_headerless_deep_south_reads_by_the_sheets():
+    """«ไฟล์ไม่มีหัวคอลัมน์จากภาคใต้ตอนล่าง อาจสลับ E/N» (owner 31 Dec): eastings larger than the northings — the way
+    round that lies on a sheet of Thailand's L7018 index is taken (Narathiwat), not «the larger is N»."""
+    from core import wanic_parcel as P
+    rows = [(None, [820000.0 + d, 710000.0 + d, 5.0]) for d in (0.0, 30.0, 60.0, 15.0)]
+    cols = P._guess_cols(rows)
+    assert cols["e"] == 0 and cols["n"] == 1
+    assert P._on_thai_sheet(820000, 710000) and not P._on_thai_sheet(710000, 820000)

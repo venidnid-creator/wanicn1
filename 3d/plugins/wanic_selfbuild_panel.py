@@ -18,6 +18,30 @@ from core.wanic_ui import safe
 
 TITLE = "สร้างเอง ทีละส่วน"
 
+
+from core.history import Command as _Command  # noqa: E402
+
+
+class _WallCutCommand(_Command):
+    """A wall built here given its openings, undoably: the mesh, the quantities and the holes come back on undo."""
+
+    def __init__(self, group, mesh, qty, cut):
+        self.group, self.mesh, self.qty, self.cut = group, mesh, qty, cut
+        self._old = None
+
+    def do(self, scene):
+        e = self.group.ext[S.EXT]
+        self._old = (self.group.mesh, e.get("qty"), e.get("cut"))
+        self.group.mesh = self.mesh
+        e["qty"], e["cut"] = self.qty, self.cut
+        scene.version += 1
+
+    def undo(self, scene):
+        if self._old is not None:
+            e = self.group.ext[S.EXT]
+            self.group.mesh, e["qty"], e["cut"] = self._old[0], self._old[1], self._old[2]
+            scene.version += 1
+
 #: which fields each part shows: (key, label, kind, lo, hi, step)
 FIELDS = {
     "grid": [("sx", "ระยะกริดแนว x (ม. คั่นด้วย ,)", "text"), ("sy", "ระยะกริดแนว y (ม. คั่นด้วย ,)", "text"),
@@ -42,6 +66,7 @@ FIELDS = {
              ("ll", "น้ำหนักจร LL (กก./ตร.ม. — ต่ำกว่ากฎกระทรวงใช้ค่ากฎกระทรวง)", "kg", 0.0, 2000.0, 10.0)],
     "deck": [("deck_L", "ระยะยื่น (≤ 3.00)", "m", 0.30, 3.0, 0.05),
              ("deck_lvl", "ระดับ: 0 = แนวคานคอดิน (พื้นชั้น 1) · 1 = แนวคาน", "n", 0, 1, 1),
+             ("deck_from", "ตั้งแต่ช่องที่ (0 = ทั้งด้าน)", "n", 0, 50, 1), ("deck_to", "ถึงช่องที่ (0 = ถึงช่องสุดท้าย)", "n", 0, 50, 1),
              ("deck_t", "พื้นยื่น หนา", "m", 0.08, 0.30, 0.01),
              ("dk_tile", "กระเบื้อง + ปูนรองพื้น (กก./ตร.ม.)", "kg", 0.0, 500.0, 5.0),
              ("dk_dl", "น้ำหนักคงที่อื่นบนพื้น DL (กก./ตร.ม.)", "kg", 0.0, 2000.0, 10.0),
@@ -479,6 +504,13 @@ class SelfBuildPanel(QWidget):
             cmds.append(_LayersCommand(sorted({g.layer for g in groups if getattr(g, "layer", None)}), ()))
         except Exception:                                  # noqa: BLE001 - layers by name still work
             pass
+        # an opening cuts the wall it stands in, whichever was built first (owner 31 Dec)
+        for g, mesh, qty, cut in S.rework_walls(list(getattr(self.app.scene, "groups", []) or []) + list(groups)):
+            if any(g is n_ for n_ in groups):
+                g.mesh = mesh
+                g.ext[S.EXT].update(qty=qty, cut=cut)
+            else:
+                cmds.append(_WallCutCommand(g, mesh, qty, cut))
         cmds += [InsertGroupCommand(g) for g in groups]
         vp = self.app.viewport
         vp.history.execute(CompoundCommand(cmds))

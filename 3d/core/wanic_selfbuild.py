@@ -71,7 +71,7 @@ def defaults() -> dict:
             "wall_t": float(s["wall_t"]), "wall_h": float(s["floor_h"]) - float(s["b_h"]),
             "door_w": float(s["door_w"]), "door_h": float(s["door_h"]), "win_w": float(s["win_w"]),
             "win_h": float(s["win_h"]), "sill": float(s["win_sill"]),
-            "deck_L": 1.50, "deck_lvl": 0.0, "deck_t": float(s["slab_t"]),
+            "deck_L": 1.50, "deck_lvl": 0.0, "deck_from": 0.0, "deck_to": 0.0, "deck_t": float(s["slab_t"]),
             "tile": 0.0, "dl": 0.0, "ll": 0.0, "dk_tile": 0.0, "dk_dl": 0.0, "dk_ll": 0.0,
             "pitch": float(s["pitch"]), "overhang": float(s["overhang"]), "rafter_sp": float(s["rafter_sp"]),
             "purlin_sp": float(s["purlin_sp"])}
@@ -398,15 +398,24 @@ SOURCE_DECK = ("น้ำหนักจรขั้นต่ำ: กฎกร�
                "(ตัวคำนวณพื้นของโปรแกรม) · คานยื่นลึก ≥ L/8: ACI 318 ตาราง 9.5(a)")
 
 
-def deck_edge(xs, ys, side):
+def deck_range(xs, ys, side, a=0, b=0) -> tuple:
+    """The grid lines along the deck's side it runs over: bays ``a``..``b`` (1-based, 0 = to the end) →
+    (the coordinates along the line)."""
+    st = list(xs if side in ("y0", "y1") else ys)
+    n = len(st) - 1
+    a = int(a or 1)
+    b = int(b or n)
+    if not (1 <= a <= b <= n):
+        raise ValueError(f"ช่วงคานยื่นช่องที่ {a}–{b} ไม่อยู่ในกริด (ด้านนี้มี {n} ช่อง)")
+    return st[a - 1:b + 1]
+
+
+def deck_edge(xs, ys, side, a=0, b=0):
     """The deck's line on the grid: (x, y, w, dir) — its start, its length along the line, out which way."""
-    if side == "y0":
-        return xs[0], ys[0], xs[-1] - xs[0], "-y"
-    if side == "y1":
-        return xs[0], ys[-1], xs[-1] - xs[0], "+y"
-    if side == "x0":
-        return xs[0], ys[0], ys[-1] - ys[0], "-x"
-    return xs[-1], ys[0], ys[-1] - ys[0], "+x"
+    st = deck_range(xs, ys, side, a, b)
+    if side in ("y0", "y1"):
+        return st[0], (ys[0] if side == "y0" else ys[-1]), st[-1] - st[0], "-y" if side == "y0" else "+y"
+    return (xs[0] if side == "x0" else xs[-1]), st[0], st[-1] - st[0], "-x" if side == "x0" else "+x"
 
 
 def _build_deck(spec, grid):
@@ -422,9 +431,10 @@ def _build_deck(spec, grid):
     up = int(round(float(spec.get("deck_lvl") or 0)))
     top = lv["floor"] + (float(spec["level"]) if up else 0.0)
     b, h = (float(spec["b_b"]), float(spec["b_h"])) if up else (float(spec["gb_b"]), float(spec["gb_h"]))
-    x0, y0, w, d = deck_edge(xs, ys, side)
+    a_, b_ = int(float(spec.get("deck_from") or 0)), int(float(spec.get("deck_to") or 0))
+    x0, y0, w, d = deck_edge(xs, ys, side, a_, b_)
     dx, dy = {"-y": (0, -1), "+y": (0, 1), "-x": (-1, 0), "+x": (1, 0)}[d]
-    st = xs if dy else ys
+    st = deck_range(xs, ys, side, a_, b_)
     pts = [(v, y0) if dy else (x0, v) for v in st]
     tips = [(p[0] + dx * L, p[1] + dy * L) for p in pts]
     out = []
@@ -514,6 +524,76 @@ def _build_wall(spec, grid):
         _bar(m, a, c, t, base, base + H)
         out.append(_group(m, f"ผนัง หนา {t:.2f} ม. สูง {H:.2f} ม. ยาว {L:.2f} ม. #{i + 1}", "wall", "wall", "ผนัง",
                           COLOURS["wall"], spec, [("ผนังก่อ", "ตร.ม.", L * H), ("ฉาบปูน 2 ด้าน", "ตร.ม.", 2 * L * H)]))
+        out[-1].ext[EXT].update(seg=[list(a), list(c)], base=base, H=H, t=t)
+    return out
+
+
+# ---- the openings cut the walls (owner 31 Dec «ทำต่อทุกข้อที่ทำได้») ------------------------------------------------
+def _wall_holes(w, holes) -> list:
+    """The openings in one wall: [(u0, u1, z0, z1)] along it from its start, clipped to it."""
+    (ax, ay), (cx, cy) = w["seg"]
+    L = math.hypot(cx - ax, cy - ay)
+    if L < 1e-6:
+        return []
+    ux, uy = (cx - ax) / L, (cy - ay) / L
+    along_y_wall = abs(ux) < 0.5
+    out = []
+    for h in holes:
+        if bool(h["along_y"]) != along_y_wall:
+            continue
+        dx, dy = h["x"] - ax, h["y"] - ay
+        u = dx * ux + dy * uy
+        off = abs(-dx * uy + dy * ux)
+        if off > float(w["t"]) / 2 + 0.06 or u < -1e-6 or u > L + 1e-6:
+            continue
+        u0, u1 = max(u - h["w"] / 2, 0.0), min(u + h["w"] / 2, L)
+        z0, z1 = max(h["z0"], w["base"]), min(h["z0"] + h["h"], w["base"] + w["H"])
+        if u1 - u0 > 1e-3 and z1 - z0 > 1e-3:
+            out.append((u0, u1, z0, z1))
+    return sorted(out)
+
+
+def wall_mesh(w, cut):
+    """The wall's solid less its openings: full-height pieces between them, the parts under the sills and over the
+    heads. → (mesh, net area)."""
+    from core.mesh import Mesh
+    (ax, ay), (cx, cy) = w["seg"]
+    L = math.hypot(cx - ax, cy - ay)
+    ux, uy = (cx - ax) / L, (cy - ay) / L
+    t, z0w, z1w = float(w["t"]), float(w["base"]), float(w["base"]) + float(w["H"])
+    m = Mesh()
+
+    def piece(u0, u1, z0, z1):
+        if u1 - u0 > 1e-4 and z1 - z0 > 1e-4:
+            _bar(m, (ax + ux * u0, ay + uy * u0), (ax + ux * u1, ay + uy * u1), t, z0, z1)
+    u = 0.0
+    area = L * (z1w - z0w)
+    for u0, u1, h0, h1 in cut:
+        piece(u, u0, z0w, z1w)
+        piece(u0, u1, z0w, h0)
+        piece(u0, u1, h1, z1w)
+        area -= (u1 - u0) * (h1 - h0)
+        u = max(u, u1)
+    piece(u, L, z0w, z1w)
+    return m, area
+
+
+def rework_walls(groups) -> list:
+    """Every wall built here that an opening built here stands in, made again with its holes:
+    [(group, mesh, qty)] — the masonry and plaster less the openings."""
+    holes = [e["hole"] for g in groups for e in [(getattr(g, "ext", None) or {}).get(EXT) or {}]
+             if e.get("hole") and not getattr(g, "hidden", False)]
+    out = []
+    for g in groups:
+        e = (getattr(g, "ext", None) or {}).get(EXT) or {}
+        if e.get("part") != "wall" or not e.get("seg") or getattr(g, "hidden", False):
+            continue
+        cut = _wall_holes(e, holes)
+        if [list(c) for c in cut] == [list(c) for c in e.get("cut") or []]:
+            continue
+        m, area = wall_mesh(e, cut)
+        out.append((g, m, [["ผนังก่อ (หักช่องเปิด)" if cut else "ผนังก่อ", "ตร.ม.", area],
+                           ["ฉาบปูน 2 ด้าน", "ตร.ม.", 2 * area]], [list(c) for c in cut]))
     return out
 
 
@@ -555,7 +635,8 @@ def _build_opening(spec, grid):
     name = f"{dict(PARTS['opening'][2])[typ]} {w:.2f} × {h:.2f} ม."
     qty = [(dict(PARTS["opening"][2])[typ] + f" {w:.2f} × {h:.2f} ม.", "ชุด", 1), ("วงกบ", "ม.", 2 * h + (2 if typ not in ("door", "door2") else 1) * w)]
     g1 = _group(m, name + " (วงกบ)", "opening", "opening", "ประตู-หน้าต่าง", COLOURS["frame"], spec, qty,
-                [("หมายเหตุ", "ผนังไม่ถูกเจาะช่อง — วางในช่องที่เว้นไว้")])
+                [("หมายเหตุ", "เจาะช่องผนังที่สร้างด้วยแผงนี้ให้อัตโนมัติ (หักพื้นที่ผนังก่อ/ฉาบ)")])
+    g1.ext[EXT]["hole"] = {"x": at[0], "y": at[1], "along_y": along_y, "w": w, "z0": z0, "h": h}
     g2 = _group(leaf, name + (" (บานประตู)" if typ in ("door", "door2") else " (บานกระจก)"), "opening",
                 "door" if typ in ("door", "door2") else "window", "ประตู-หน้าต่าง",
                 COLOURS["door"] if typ in ("door", "door2") else COLOURS["glass"], spec, [])
@@ -765,6 +846,21 @@ def pieces(scene) -> dict:
     return out
 
 
+def deck_specs(scene) -> list:
+    """Every deck built here (not hidden), once each: its spec — several sides, or parts of one."""
+    out, seen = [], set()
+    for g in getattr(scene, "groups", []) or []:
+        e = (getattr(g, "ext", None) or {}).get(EXT)
+        if not e or e.get("part") != "deck" or getattr(g, "hidden", False):
+            continue
+        sp = dict(e.get("spec") or {}, type=e.get("type"))
+        key = (sp.get("type"), sp.get("deck_from"), sp.get("deck_to"), sp.get("deck_lvl"), sp.get("deck_L"))
+        if key not in seen:
+            seen.add(key)
+            out.append(sp)
+    return out
+
+
 def to_building_data(scene) -> tuple:
     """The self-built set as the building panel's job — the calculation engine's own input: one room per bay of
     the newest grid, and the settings from the sizes the user chose (columns, beams, ground beams, slab, walls,
@@ -780,11 +876,20 @@ def to_building_data(scene) -> tuple:
     s = copy.deepcopy(d["settings"])
     used = []
 
+    allp = {}
+    for g in getattr(scene, "groups", []) or []:
+        e = (getattr(g, "ext", None) or {}).get(EXT)
+        if e and not getattr(g, "hidden", False):
+            allp.setdefault(e["part"], []).append(e.get("spec") or {})
+
     def take(part, key, skey, label, conv=float):
-        sp = pc.get(part)
-        if sp and sp.get(key) not in (None, ""):
-            s[skey] = conv(sp[key])
-            used.append((label, f"{s[skey]:g}" if isinstance(s[skey], float) else str(s[skey]), "จากชิ้นที่สร้างเอง"))
+        vals = sorted({float(sp[key]) for sp in allp.get(part, []) if sp.get(key) not in (None, "")})
+        if vals:
+            # several sizes of one part: the largest, the safe side (owner 31 Dec) — the design then sizes it
+            s[skey] = conv(vals[-1])
+            used.append((label, f"{s[skey]:g}" if isinstance(s[skey], float) else str(s[skey]),
+                         "จากชิ้นที่สร้างเอง" if len(vals) == 1 else
+                         f"สร้างไว้ {len(vals)} ขนาด ({', '.join(f'{v:g}' for v in vals)}) — ใช้ขนาดใหญ่สุด (ด้านปลอดภัย)"))
     for part in ("column", "beam", "stump", "wall", "slab", "deck", "roof", "roof_frame", "pile", "footing"):
         if part in pc:
             sp = pc[part]
@@ -825,16 +930,20 @@ def to_building_data(scene) -> tuple:
     if floor_loads and any(floor_loads.values()):
         used.append(("น้ำหนักบนพื้น", f"กระเบื้อง {floor_loads['tile']:g} · คงที่อื่น {floor_loads['dl']:g} · "
                      f"จร {floor_loads['ll']:g} กก./ตร.ม.", "พื้นถ่ายลงคาน (ทางเดียว/สองทาง) → เสา → ฐานราก"))
-    dk = pc.get("deck")
-    if dk:
-        x0, y0, w, dr = deck_edge(xs, ys, dk.get("type", "y0"))
+    d["cant_decks"] = []
+    for dk in deck_specs(scene):
+        a_, b_ = int(float(dk.get("deck_from") or 0)), int(float(dk.get("deck_to") or 0))
+        x0, y0, w, dr = deck_edge(xs, ys, dk.get("type", "y0"), a_, b_)
         lvl = int(round(float(dk.get("deck_lvl") or 0)))
         loads = {k: float(dk.get("dk_" + k, dk.get(k)) or 0.0) for k in ("tile", "dl", "ll")}
-        d["cant_decks"] = [{"level": lvl, "x": x0, "y": y0, "w": w, "dir": dr, "L": float(dk["deck_L"]),
-                            "name": "พื้นยื่นบนคานยื่น", "loads": loads}]
+        d["cant_decks"].append({"level": lvl, "x": x0, "y": y0, "w": w, "dir": dr, "L": float(dk["deck_L"]),
+                                "name": "พื้นยื่นบนคานยื่น", "loads": loads})
         used.append(("คานยื่น+พื้นยื่น", f"{dict(PARTS['deck'][2]).get(dk.get('type'), '')} ยื่น {float(dk['deck_L']):g} ม. · "
                      f"กระเบื้อง {loads['tile']:g} · คงที่อื่น {loads['dl']:g} · จร {loads['ll']:g} กก./ตร.ม.",
-                     "พื้น → คานยื่น + คานหลัก + คานขอบ → เสา → ฐานราก"))
+                     ("" if not (a_ or b_) else f"ช่อง {a_ or 1}–{b_ or 'สุดท้าย'} · ")
+                     + "พื้น → คานยื่น + คานหลัก + คานขอบ → เสา → ฐานราก"))
+    if not d["cant_decks"]:
+        d.pop("cant_decks")
     s["carport"] = "none"                     # what the user built, nothing added (no car-port question on build)
     d["settings"] = s
     rooms = []

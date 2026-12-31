@@ -521,6 +521,20 @@ def rows_to_text(rows) -> str:
     return "\n".join(",".join(str(c or "").replace(",", "") for c in r) for r in rows if any(str(c or "").strip() for c in r))
 
 
+def _on_thai_sheet(E: float, N: float) -> bool:
+    """True when the UTM point (zone 47 or 48, WGS 84) lies on a 1:50,000 sheet of the L7018 index of Thailand."""
+    try:
+        from core import wanic_survey as SV
+        table = _sheet_table()
+        for zone in (47, 48):
+            lat, lon = SV.from_utm(E, N, zone)[:2]
+            if 5.0 <= lat <= 21.0 and 97.0 <= lon <= 106.0 and grid_sheet(lat, lon)["name50"] in table:
+                return True
+    except Exception:                                    # noqa: BLE001 - the plain rule then
+        return False
+    return False
+
+
 def _guess_cols(nums) -> dict | None:
     """The columns of a headerless file read from their values (owner 30 Dec: a file of «E, Z, N» with no names was
     read as name = E, E = Z): every row numeric in a column → its range says what it is — northings 600 000–2 400 000
@@ -549,6 +563,12 @@ def _guess_cols(nums) -> dict | None:
         n_, e_ = b, a
     else:
         n_, e_ = (a, b) if a[3] > b[3] else (b, a)
+        # both could be either (the deep south: N 600 000–900 000 like the eastings, owner 31 Dec): the way round
+        # whose middle point falls on a sheet of Thailand's L7018 index (l7018_sheets.json) — the other lands in
+        # the sea or a neighbouring country
+        on = [_on_thai_sheet(e_c[3], n_c[3]) for e_c, n_c in ((e_, n_), (n_, e_))]
+        if on[1] and not on[0]:
+            n_, e_ = e_, n_
     out = {"e": e_[0], "n": n_[0]}
     rest = [s_ for s_ in stats if s_[0] not in (e_[0], n_[0])]
     first = min(e_[0], n_[0])
