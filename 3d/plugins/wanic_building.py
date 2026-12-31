@@ -3369,11 +3369,16 @@ class BoqDialog(QDialog):
                                                                 if p != home and p not in P.neighbours(home)]
             labels = [f"{p}" + (" (จังหวัดที่ก่อสร้าง)" if p == home else " (ข้างเคียง)" if p in P.neighbours(home)
                                 else "") for p in names]
-            lab, ok = QInputDialog.getItem(self, TITLE, "ไฟล์นี้เป็นราคาของจังหวัดใด? (ไฟล์ สนค. ไม่ได้ระบุจังหวัด)",
-                                           labels, 0, False)
-            if not ok:
+            ask = QInputDialog(self)                    # an instance, not getItem: exec() is the one place it waits
+            ask.setWindowTitle(TITLE)
+            ask.setLabelText("ไฟล์นี้เป็นราคาของจังหวัดใด? (ไฟล์ สนค. ไม่ได้ระบุจังหวัด)")
+            ask.setComboBoxItems(labels)
+            ask.setComboBoxEditable(False)
+            ask.setTextValue(labels[0])
+            if ask.exec() != QInputDialog.Accepted:
                 return 0
-            of = names[labels.index(lab)]
+            lab = ask.textValue()
+            of = names[labels.index(lab)] if lab in labels else home
         if of and home and of != home:
             return self._apply_other(items, of, month, os.path.basename(path))
         if month:

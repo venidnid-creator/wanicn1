@@ -382,8 +382,8 @@ def test_boq_prices_by_province(monkeypatch, tmp_path):
                         staticmethod(lambda *a, **k: (str(table), "")))
     from PySide6.QtWidgets import QInputDialog
     asked = []
-    monkeypatch.setattr(QInputDialog, "getItem",                   # «ไฟล์นี้เป็นราคาของจังหวัดใด?» → the first
-                        staticmethod(lambda *a, **k: (asked.append(a[3]) or a[3][0], True)))
+    monkeypatch.setattr(QInputDialog, "exec",                      # «ไฟล์นี้เป็นราคาของจังหวัดใด?» → the first
+                        lambda self: (asked.append(self.comboBoxItems()) or QInputDialog.Accepted))
     scene = Scene()
     app = _App(scene)
     panel = BuildingPanel(app)
