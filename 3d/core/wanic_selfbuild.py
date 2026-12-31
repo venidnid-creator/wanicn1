@@ -39,6 +39,8 @@ PARTS = {
                             ("out", "คาน รอบนอก")]),
     "slab": ("พื้น", "พื้น", [("all", "พื้นหล่อในที่ ทั้งผัง"), ("bay", "พื้นหล่อในที่ 1 ช่อง"), ("plank", "แผ่นพื้นสำเร็จรูป ทั้งผัง"),
                               ("ground", "พื้นวางบนดิน ทั้งผัง")]),
+    "deck": ("คานยื่น+พื้นยื่น", "คานยื่น", [("y0", "ยื่นด้านหน้า (แนว A)"), ("y1", "ยื่นด้านหลัง (แนวสุดท้าย)"),
+                                         ("x0", "ยื่นด้านซ้าย (แนว 1)"), ("x1", "ยื่นด้านขวา (แนวสุดท้าย)")]),
     "stair": ("บันได", "บันได", [("straight", "บันไดช่วงตรง"), ("L", "บันไดตัว L"), ("U", "บันไดสองช่วง (U)")]),
     "wall": ("ผนัง", "ผนัง", [("out", "ผนังรอบนอก"), ("all", "ผนัง ทุกแนวกริด"), ("x", "ผนัง แนวแกน 1 2 3 …"),
                               ("y", "ผนัง แนวแกน A B C …")]),
@@ -69,6 +71,8 @@ def defaults() -> dict:
             "wall_t": float(s["wall_t"]), "wall_h": float(s["floor_h"]) - float(s["b_h"]),
             "door_w": float(s["door_w"]), "door_h": float(s["door_h"]), "win_w": float(s["win_w"]),
             "win_h": float(s["win_h"]), "sill": float(s["win_sill"]),
+            "deck_L": 1.50, "deck_lvl": 0.0, "deck_t": float(s["slab_t"]),
+            "tile": 0.0, "dl": 0.0, "ll": 0.0, "dk_tile": 0.0, "dk_dl": 0.0, "dk_ll": 0.0,
             "pitch": float(s["pitch"]), "overhang": float(s["overhang"]), "rafter_sp": float(s["rafter_sp"]),
             "purlin_sp": float(s["purlin_sp"])}
 
@@ -387,6 +391,67 @@ def _build_slab(spec, grid):
     return [_group(m, name, "slab", "slab", "พื้น", CONCRETE, spec, qty)]
 
 
+#: where the deck's numbers come from (owner 31 Dec «ทุกข้อมูลจะต้องมีที่มา»)
+SOURCE_DECK = ("น้ำหนักจรขั้นต่ำ: กฎกระทรวงกำหนดการรับน้ำหนัก ความต้านทาน ความคงทนของอาคาร และพื้นดินที่รองรับอาคาร "
+               "พ.ศ. 2566 ข้อ 11 (ค่าที่ผู้ใช้ใส่ต่ำกว่านี้ใช้ค่ากฎกระทรวง) · กระเบื้องและน้ำหนักคงที่อื่น: ค่าที่ผู้ใช้กำหนด "
+               "(ให้ใช้น้ำหนักจากผู้ผลิต/ตารางน้ำหนักวัสดุ) · พื้นทางเดียว/สองทางและการถ่ายน้ำหนักลงคาน: วสท. วิธีสัมประสิทธิ์ "
+               "(ตัวคำนวณพื้นของโปรแกรม) · คานยื่นลึก ≥ L/8: ACI 318 ตาราง 9.5(a)")
+
+
+def deck_edge(xs, ys, side):
+    """The deck's line on the grid: (x, y, w, dir) — its start, its length along the line, out which way."""
+    if side == "y0":
+        return xs[0], ys[0], xs[-1] - xs[0], "-y"
+    if side == "y1":
+        return xs[0], ys[-1], xs[-1] - xs[0], "+y"
+    if side == "x0":
+        return xs[0], ys[0], ys[-1] - ys[0], "-x"
+    return xs[-1], ys[0], ys[-1] - ys[0], "+x"
+
+
+def _build_deck(spec, grid):
+    """คานยื่น + พื้นยื่น (owner 31 Dec): a cantilever beam out of every grid point on one side, an edge beam over their
+    tips and the slab on them — at the ground beams' level (0) or the beams' (1)."""
+    from core.mesh import Mesh
+    xs, ys, z = _need_grid(grid)
+    side = spec.get("type", "y0")
+    L, t = float(spec["deck_L"]), float(spec["deck_t"])
+    if L <= 0 or L > 3.0 + 1e-9:
+        raise ValueError("ระยะยื่นต้องมากกว่า 0 และไม่เกิน 3.00 ม.")
+    lv = levels(spec, z)
+    up = int(round(float(spec.get("deck_lvl") or 0)))
+    top = lv["floor"] + (float(spec["level"]) if up else 0.0)
+    b, h = (float(spec["b_b"]), float(spec["b_h"])) if up else (float(spec["gb_b"]), float(spec["gb_h"]))
+    x0, y0, w, d = deck_edge(xs, ys, side)
+    dx, dy = {"-y": (0, -1), "+y": (0, 1), "-x": (-1, 0), "+x": (1, 0)}[d]
+    st = xs if dy else ys
+    pts = [(v, y0) if dy else (x0, v) for v in st]
+    tips = [(p[0] + dx * L, p[1] + dy * L) for p in pts]
+    out = []
+    for i, (p, q) in enumerate(zip(pts, tips)):
+        m = Mesh()
+        _bar(m, p, q, b, top - h, top)
+        out.append(_group(m, f"คานยื่น {b:.2f} × {h:.2f} ม. ยื่น {L:.2f} ม. #{i + 1}", "deck", "beam", "คาน", CONCRETE,
+                          spec, [("คอนกรีตคาน", "ลบ.ม.", b * h * L), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * L)]))
+    for i, (p, q) in enumerate(zip(tips, tips[1:])):
+        Lb = math.dist(p, q)
+        m = Mesh()
+        _bar(m, p, q, b, top - h, top)
+        out.append(_group(m, f"คานขอบปลายคานยื่น {b:.2f} × {h:.2f} ม. ยาว {Lb:.2f} ม. #{i + 1}", "deck", "beam", "คาน",
+                          CONCRETE, spec, [("คอนกรีตคาน", "ลบ.ม.", b * h * Lb), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * Lb)]))
+    rx0, rx1 = sorted((pts[0][0], tips[-1][0]))
+    ry0, ry1 = sorted((pts[0][1], tips[-1][1]))
+    A = (rx1 - rx0) * (ry1 - ry0)
+    m = Mesh()
+    _box(m, rx0, ry0, rx1, ry1, top - t, top)
+    qty = [("คอนกรีตพื้น", "ลบ.ม.", A * t), ("ไม้แบบพื้น", "ตร.ม.", A)]
+    if float(spec.get("dk_tile", spec.get("tile")) or 0) > 0:
+        qty.append(("ปูกระเบื้องพื้น", "ตร.ม.", A))
+    out.append(_group(m, f"พื้นยื่นบนคานยื่น หนา {t:.2f} ม. ({A:,.2f} ตร.ม.)", "deck", "slab", "พื้น", CONCRETE, spec, qty,
+                      info=[("ที่มา", SOURCE_DECK)]))
+    return out
+
+
 def _build_stair(spec, grid):
     from core.mesh import Mesh
     at = (list(spec.get("at") or (0, 0, 0)) + [0, 0, 0])[:3]
@@ -679,3 +744,103 @@ def totals(rows) -> list:
     for _p, item, unit, q in rows:
         acc[(item, unit)] = acc.get((item, unit), 0.0) + q
     return [(i, u, q) for (i, u), q in acc.items()]
+
+
+# ---- to the calculation (owner 31 Dec «ทำปุ่มคำนวณโครงสร้าง») ------------------------------------------------------
+ROOF_MAP = {"gable": "gable", "hip": "hip", "shed": "shed", "flat": "mini1"}
+
+
+def pieces(scene) -> dict:
+    """The newest spec of each part built here (not hidden): {part: spec}."""
+    out = {}
+    for g in getattr(scene, "groups", []) or []:
+        e = (getattr(g, "ext", None) or {}).get(EXT)
+        if e and not getattr(g, "hidden", False):
+            out[e["part"]] = dict(e.get("spec") or {}, type=e.get("type"))
+    return out
+
+
+def to_building_data(scene) -> tuple:
+    """The self-built set as the building panel's job — the calculation engine's own input: one room per bay of
+    the newest grid, and the settings from the sizes the user chose (columns, beams, ground beams, slab, walls,
+    levels, roof). → (data, [(what, the user's value, note)]); raises when there is no grid."""
+    import copy
+    from core import wanic_building as B
+    gr = grids(scene)
+    if not gr:
+        raise ValueError("ยังไม่มีกริด — สร้างกริดในหน้า «กริด» ก่อน แล้วจึงคำนวณ")
+    xs, ys, _z = gr[-1]
+    pc = pieces(scene)
+    d = B.default_data()
+    s = copy.deepcopy(d["settings"])
+    used = []
+
+    def take(part, key, skey, label, conv=float):
+        sp = pc.get(part)
+        if sp and sp.get(key) not in (None, ""):
+            s[skey] = conv(sp[key])
+            used.append((label, f"{s[skey]:g}" if isinstance(s[skey], float) else str(s[skey]), "จากชิ้นที่สร้างเอง"))
+    for part in ("column", "beam", "stump", "wall", "slab", "deck", "roof", "roof_frame", "pile", "footing"):
+        if part in pc:
+            sp = pc[part]
+            for k in ("floor_lift", "foot_depth", "foot_t"):
+                if sp.get(k) not in (None, ""):
+                    s[{"floor_lift": "floor_lift", "foot_depth": "footing_depth", "foot_t": "footing_t"}[k]] = float(sp[k])
+    take("column", "col_b", "col", "เสา (กว้าง)")
+    take("column", "col_len", "floor_h", "ความสูงชั้น (เสาสูง)")
+    take("beam", "b_b", "b_b", "คาน กว้าง")
+    take("beam", "b_h", "b_h", "คาน ลึก")
+    take("stump", "gb_b", "gb_b", "คานคอดิน กว้าง")
+    take("stump", "gb_h", "gb_h", "คานคอดิน ลึก")
+    take("stump", "stump_b", "stump", "ตอม่อ (กว้าง)")
+    take("slab", "slab_t", "slab_t", "พื้น หนา")
+    take("wall", "wall_t", "wall_t", "ผนัง หนา")
+    roof = pc.get("roof") or pc.get("roof_frame")
+    if roof:
+        s["roof"] = ROOF_MAP.get(roof.get("type"), "hip")
+        used.append(("หลังคา", B.ROOF_TYPES.get(s["roof"], s["roof"]),
+                     "หลังคาแบนยังไม่มีในตัวคำนวณ — ใช้หลังคาเรียบ (เพิงลาดต่ำ) ที่ใกล้ที่สุด" if roof.get("type") == "flat"
+                     else "จากชิ้นที่สร้างเอง"))
+        for k, sk, lb in (("pitch", "pitch", "ความชันหลังคา (องศา)"), ("overhang", "overhang", "ชายคายื่น"),
+                          ("rafter_sp", "rafter_sp", "จันทันห่าง"), ("purlin_sp", "purlin_sp", "แปห่าง")):
+            if roof.get(k) not in (None, ""):
+                s[sk] = float(roof[k])
+                used.append((lb, f"{s[sk]:g}", "จากชิ้นที่สร้างเอง"))
+    if "wall" in pc:
+        s["walls"] = True
+        s["inner_walls"] = pc["wall"].get("type") != "out"
+    for k, lb in (("floor_lift", "ระดับพื้นชั้น 1 จากดินเดิม"), ("footing_depth", "ฐานรากลึก")):
+        used.append((lb, f"{s[k]:g}", "จากชิ้นที่สร้างเอง" if any(k2 in sp for sp in pc.values()
+                                                                for k2 in ("floor_lift", "foot_depth")) else "ค่าเริ่มต้น"))
+    if "pile" in pc:
+        used.append(("เสาเข็ม", f"{float(pc['pile'].get('pile_b') or 0):g} × ยาว {float(pc['pile'].get('pile_len') or 0):g}",
+                     "จำนวนและขนาดเข็มต่อฐาน ออกแบบตามน้ำหนักจริงในรายการคำนวณ"))
+    sl = pc.get("slab")
+    floor_loads = {k: float(sl.get(k) or 0.0) for k in ("tile", "dl", "ll")} if sl else {}
+    if floor_loads and any(floor_loads.values()):
+        used.append(("น้ำหนักบนพื้น", f"กระเบื้อง {floor_loads['tile']:g} · คงที่อื่น {floor_loads['dl']:g} · "
+                     f"จร {floor_loads['ll']:g} กก./ตร.ม.", "พื้นถ่ายลงคาน (ทางเดียว/สองทาง) → เสา → ฐานราก"))
+    dk = pc.get("deck")
+    if dk:
+        x0, y0, w, dr = deck_edge(xs, ys, dk.get("type", "y0"))
+        lvl = int(round(float(dk.get("deck_lvl") or 0)))
+        loads = {k: float(dk.get("dk_" + k, dk.get(k)) or 0.0) for k in ("tile", "dl", "ll")}
+        d["cant_decks"] = [{"level": lvl, "x": x0, "y": y0, "w": w, "dir": dr, "L": float(dk["deck_L"]),
+                            "name": "พื้นยื่นบนคานยื่น", "loads": loads}]
+        used.append(("คานยื่น+พื้นยื่น", f"{dict(PARTS['deck'][2]).get(dk.get('type'), '')} ยื่น {float(dk['deck_L']):g} ม. · "
+                     f"กระเบื้อง {loads['tile']:g} · คงที่อื่น {loads['dl']:g} · จร {loads['ll']:g} กก./ตร.ม.",
+                     "พื้น → คานยื่น + คานหลัก + คานขอบ → เสา → ฐานราก"))
+    s["carport"] = "none"                     # what the user built, nothing added (no car-port question on build)
+    d["settings"] = s
+    rooms = []
+    k = 1
+    for j in range(len(ys) - 1):
+        for i in range(len(xs) - 1):
+            rooms.append({"id": k, "name": f"ห้อง {B.axis_name(j)}{i + 1}", "x": xs[i], "y": ys[j],
+                          "w": xs[i + 1] - xs[i], "d": ys[j + 1] - ys[j]})
+            if floor_loads and any(floor_loads.values()):
+                rooms[-1]["loads"] = dict(floor_loads)
+            k += 1
+    d["floors"][0]["rooms"] = rooms
+    d["selfbuild"] = {"xs": xs, "ys": ys}
+    return d, used

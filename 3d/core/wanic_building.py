@@ -1079,10 +1079,50 @@ def cant_slab_room(c) -> dict:
         rr = {"x": x, "y": y if dy > 0 else y - L, "w": w, "d": L}
         hold = ("x", y, (x, x + w))
     rr.update(name=str(c.get("name") or CANT_SLAB_NAME), cant_slab=c["dir"], hold=hold, cant_L=L)
+    if c.get("loads"):
+        rr["loads"] = dict(c["loads"])                 # tiles and other loads on the cantilever slab (owner 31 Dec)
     return rr
 
 
 CANT_SLAB_NAME = "กันสาด ค.ส.ล."
+
+
+def cant_decks(data) -> list:
+    """พื้นวางบนคานยื่น (owner 31 Dec «มีคานยื่นออกมา มีพื้นวางบนคาน มีการปูกระเบื้อง และมีน้ำหนักอื่นอยู่บนพื้น»): a floor
+    out past a beam line, on cantilever beams from the points along that line and an edge beam over their tips —
+    [{"level", "x", "y" (its start on the line), "w" (along the line, toward +x or +y), "dir" (out), "L" (out, m),
+    "name", "loads" ({"tile", "dl", "ll"} kg/m²), "mark" (the slab's, optional), "beam" (the cantilevers' mark,
+    optional), "edge" (the edge beam's mark, optional)}]. The slab spans one way or two ways between the
+    cantilevers, the main beam and the edge beam (วสท. coefficient method, as every slab); the edge beam hands its
+    reactions to the cantilever tips as point loads; the cantilevers hand all of it to the columns."""
+    out = []
+    for c in (data or {}).get("cant_decks") or []:
+        try:
+            if not isinstance(c, dict) or float(c.get("L") or 0) <= 0 or float(c.get("w") or 0) <= 0 \
+                    or c.get("dir") not in CANT_DIRS:
+                continue
+            float(c["x"]), float(c["y"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        out.append(c)
+    return out
+
+
+def _deck_stations(c, beams, lvl) -> list:
+    """The points along a deck's line its cantilevers stand at: its two ends and every beam end on the line between."""
+    x, y, w = float(c["x"]), float(c["y"]), float(c["w"])
+    dx, _dy = CANT_DIRS[c["dir"]]
+    s0, s1 = (y, y + w) if dx else (x, x + w)
+    st = {round(s0, 6), round(s1, 6)}
+    for e in beams:
+        if e["level"] != lvl:
+            continue
+        for p in (e["p0"], e["p1"]):
+            on = abs(p[0] - x) < 1e-6 if dx else abs(p[1] - y) < 1e-6
+            v = p[1] if dx else p[0]
+            if on and s0 + 1e-6 < v < s1 - 1e-6:
+                st.add(round(v, 6))
+    return sorted(st)
 
 
 def cantilevers(data) -> list:
@@ -1301,7 +1341,28 @@ def elements(data) -> dict:
             if (p0, p1) in grid_beams[lvl]:
                 E["beams"][-1]["grid_beam"] = True        # on a grid line, across a room (no wall on it)
             beam_at[(lvl, p0, p1)] = mark
-    for cb in cantilevers(data):
+    deck_cb, deck_edges, deck_panels = [], [], []
+    for c in cant_decks(data):
+        lvl = min(max(int(c.get("level", 1)), 0), n)
+        dx, dy = CANT_DIRS[c["dir"]]
+        L = float(c["L"])
+        st = _deck_stations(c, E["beams"], lvl)
+        x, y = float(c["x"]), float(c["y"])
+        pts = [(x, v) if dx else (v, y) for v in st]
+        tips = [(round(p[0] + dx * L, 6), round(p[1] + dy * L, 6)) for p in pts]
+        for p, t in zip(pts, tips):
+            deck_cb.append({"level": lvl, "x": p[0], "y": p[1], "dir": c["dir"], "L": L, "mark": c.get("beam")})
+            E["hang"][t] = min(E["hang"].get(t, lvl), lvl)
+        for a, b in zip(tips, tips[1:]):
+            deck_edges.append((lvl, a, b, c.get("edge")))
+        for p, q in zip(pts, pts[1:]):
+            rr = ({"x": min(p[0], p[0] + dx * L), "y": p[1], "w": L, "d": q[1] - p[1]} if dx else
+                  {"x": p[0], "y": min(p[1], p[1] + dy * L), "w": q[0] - p[0], "d": L})
+            rr.update(name=str(c.get("name") or "พื้นบนคานยื่น"), deck=c["dir"])
+            if c.get("loads"):
+                rr["loads"] = dict(c["loads"])
+            deck_panels.append((lvl, c.get("mark"), rr))
+    for cb in cantilevers(data) + deck_cb:
         lvl = min(max(int(cb.get("level", 1)), 0), n)
         x, y, L = float(cb["x"]), float(cb["y"]), float(cb.get("L") or 0.0)
         if L <= 0:
@@ -1325,6 +1386,11 @@ def elements(data) -> dict:
             continue
         E["beams"].append({"mark": mark, "level": lvl, "p0": p0, "p1": p1, "z": lvl * H,
                            "ground": lvl == 0, "roof": lvl == n, "cant": True})
+    for lvl, a, b, mk in deck_edges:                      # the edge beam over the cantilever tips
+        if mk not in lib or lib[mk].get("kind") != "beam":
+            mk = ROLE_DEFAULT["GB" if lvl == 0 else "RB" if lvl == n else "B"]
+        E["beams"].append({"mark": mk, "level": lvl, "p0": a, "p1": b, "z": lvl * H, "ground": lvl == 0,
+                           "roof": lvl == n, "deck_edge": True})
     drop = max(float(s.get("wet_drop") or 0.0), 0.0)
     # ที่จอดรถบนดิน (owner, 8 Dec — D28 as its reference): a car port room of the ground floor is a slab on
     # the ground, CARPORT_ABOVE over it, and the ground beam along its open edges goes down with it, so a
@@ -1351,8 +1417,13 @@ def elements(data) -> dict:
                                "floor": n, "z": n * H, "drop": 0.0, "parking": False, "roof_slab": True})
     # พื้นยื่น ค.ส.ล. (owner 17 Dec): on the beams of its level, in the slab list so the 3-D, the BOQ, the
     # drawings and the calc read the same piece
+    for lvl, mk, rr in deck_panels:                       # the deck's panels: slabs on four beams
+        if lib.get(mk, {}).get("kind") != "slab":
+            mk = ROLE_DEFAULT["S2"]                         # a suspended slab, on beams
+        E["slabs"].append({"mark": mk, "room": rr, "floor": lvl, "z": lvl * H, "drop": 0.0, "parking": False,
+                           "deck": True})
     for c in cant_slabs(data):
-        lvl = min(max(int(c.get("level", 1)), 1), n)
+        lvl = min(max(int(c.get("level", 1)), 0), n)      # 0: a terrace on the cantilevered ground beams (owner 31 Dec)
         mk = c.get("mark") if lib.get(c.get("mark"), {}).get("kind") == "slab" else ("SC1" if "SC1" in lib else
                                                                                        ROLE_DEFAULT["S2"])
         E["slabs"].append({"mark": mk, "room": cant_slab_room(c), "floor": lvl, "z": lvl * H, "drop": 0.0,

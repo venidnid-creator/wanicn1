@@ -191,6 +191,10 @@ def room_live(b_, rm) -> tuple:
     """(kg/m², the reason) of a room's floor: the building's use, raised for the room's own part
     (ห้องโถง บันได ทางเดิน · พื้นที่เก็บของ · พื้นที่บริการ · ที่จอดรถ) by กฎกระทรวง 2566 ข้อ 11."""
     base = float((b_ or {}).get("ll_floor", 200.0) or 200.0)
+    _x, _w, ll_user = room_extra(rm)
+    if ll_user > base:                                   # the user's live load, never below the law's
+        base_txt = f"{ll_user:g} กก./ตร.ม. (ผู้ใช้กำหนด ≥ กฎกระทรวง 2566 ข้อ 11)"
+        return ll_user, base_txt
     name = str((rm or {}).get("name", "") or "").lower()
     use = str((b_ or {}).get("use") or "house")
     if (rm or {}).get("name") == B.ROOF_SLAB_NAME:          # ข้อ 11 (7): ดาดฟ้า 200, whatever the rooms under it
@@ -202,6 +206,24 @@ def room_live(b_, rm) -> tuple:
                 return ll, f"{rm.get('name', '')} {ll:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11)"
             break
     return base, ""
+
+
+def room_extra(rm) -> tuple:
+    """The loads a room's floor carries beyond the slab and the building's finish (owner 31 Dec «การปูกระเบื้อง และมี
+    น้ำหนักอื่น อยู่บนพื้น DD LL»): (extra dead kg/m², its words, the user's live kg/m² or 0) from the room's
+    ``loads`` = {"tile": kg/m² (กระเบื้อง + ปูนทรายรองพื้น), "dl": kg/m² (น้ำหนักบรรทุกคงที่อื่น), "ll": kg/m²,
+    "note"} — the user's own figures, said where they come from."""
+    q = (rm or {}).get("loads") or {}
+    try:
+        tile, dl, ll = (float(q.get(k) or 0.0) for k in ("tile", "dl", "ll"))
+    except (TypeError, ValueError):
+        return 0.0, "", 0.0
+    parts = []
+    if tile:
+        parts.append(f"กระเบื้อง+ปูนรองพื้น {tile:,.0f}")
+    if dl:
+        parts.append(f"น้ำหนักคงที่อื่น {dl:,.0f}" + (f" ({q.get('note')})" if q.get("note") else ""))
+    return tile + dl, (" + ".join(parts) + " (ผู้ใช้กำหนด)") if parts else "", ll
 
 
 def ll_text(b_, ll, why="") -> str:
@@ -2838,7 +2860,7 @@ def cant_slab_check(out, sl, spc, rm, b_, E, level_rooms) -> tuple:
         ll, ll_why = LL_CANOPY, f"กันสาดคอนกรีต {LL_CANOPY:g} กก./ตร.ม. (กฎกระทรวง 2566 ข้อ 11)"
     else:
         ll, ll_why = room_live(b_, rm)
-    dead = t * conc + b_["finish"]
+    dead = t * conc + b_["finish"] + room_extra(rm)[0]
     wu = D_ * dead + L_ * ll
     Mu = wu * Lc * Lc / 2.0
     Vu = wu * Lc
@@ -3495,9 +3517,10 @@ def _analyse(data) -> dict:
             # table — the safe superimposed load at the span and the longest span [ผู้ผลิต]
             d_ = B.precast_dir(spc, rm)
             span = float(rm["w"] if d_ == "x" else rm["d"])
-            need = b_["finish"] + ll_rm
+            x_dl = room_extra(rm)[0]
+            need = b_["finish"] + ll_rm + x_dl
             pc_ = precast_choice(spc, span, need)
-            dead = pc_["own"] + b_["finish"]
+            dead = pc_["own"] + b_["finish"] + x_dl
             allow, mx = pc_["allow"], pc_["mx"]
             r = max(need / allow, span / mx) if allow and mx else 9.9
             top = float(spc.get("topping") or 0.05)
@@ -3516,7 +3539,8 @@ def _analyse(data) -> dict:
             continue
         t = float(spc.get("t", 0.10))
         a, b2 = sorted((float(rm["w"]), float(rm["d"])))
-        dead = t * conc + b_["finish"] + wall_on_slab.get(id(rm), 0.0)
+        x_dl, x_txt = room_extra(rm)[:2]
+        dead = t * conc + b_["finish"] + wall_on_slab.get(id(rm), 0.0) + x_dl
         wu = D_ * dead + L_ * ll_rm
         disc = discontinuous_edges(rm, level_rooms.get(sl.get("floor", 0), []))
         m_ = a / b2
@@ -3580,7 +3604,8 @@ def _analyse(data) -> dict:
             out[-1].strength = max(Mu / cap if cap else 9.9, r_long, r_v)
             out[-1].dl = (f"{dead:,.0f} กก./ตร.ม. (พื้น ค.ส.ล. {t:.2f} × {conc:,.0f} = {t * conc:,.0f} + ผิวพื้น/ฝ้า "
                           f"{b_['finish']:g}" + (f" + ผนังบนพื้น {wall_on_slab.get(id(rm), 0.0):,.0f}"
-                                                 if wall_on_slab.get(id(rm), 0.0) else "") + ")")
+                                                 if wall_on_slab.get(id(rm), 0.0) else "")
+                          + (f" + {x_txt}" if x_txt else "") + ")")
             out[-1].ll = ll_text(b_, ll_rm, ll_why)
             out[-1].notes = notes_
             out[-1].picture = {"kind": "slab", "a": a, "b": b2, "t": t, "qd": dead, "ql": ll_rm,
@@ -3646,6 +3671,10 @@ def _analyse(data) -> dict:
                        for e_ in sg_)
         runs = sorted(runs, key=lambda it: (-it[0][0], _tips(it)))
     rooms_by_level = {i: (f.get("rooms") or []) for i, f in enumerate(floors)}
+    for sl_ in E["slabs"]:                           # พื้นบนคานยื่น: its panels on the beams round them (owner 31 Dec)
+        if sl_.get("deck"):
+            k_ = int(sl_.get("floor", 0))
+            rooms_by_level[k_] = list(rooms_by_level.get(k_, [])) + [sl_["room"]]
     deck_ = [sl_["room"] for sl_ in E["slabs"] if sl_.get("roof_slab")]
     if deck_:                                        # พื้นหลังคา ค.ส.ล. on the roof beams (level n)
         rooms_by_level[n] = deck_

@@ -684,14 +684,22 @@ def mark_fixes(res_all, data) -> list:
     # slabs thinner than the minimum against deflection (ACI 9.5 / perimeter ÷ 180)
     import re as _re
     thick = {}
+    conc_mc = set()
     for m in res_all["members"]:
         if m.group == "slab" and not m.ok:
             mm = _re.search(r"ต้องหนา ≥ (\d+) ซม", m.note or "")
+            mk = m.name.split(" ")[0]
             if mm:
-                mk = m.name.split(" ")[0]
                 thick[mk] = max(thick.get(mk, 0), int(mm.group(1)))
+            elif "Mc = Rbd²" in (m.capacity or "") and not any(r["mark"] == mk for r in rows):
+                # the bars are enough but not the concrete (WSD, the moment capped by Mc = R·b·d² — a floor with
+                # tiles and other loads on it, 31 Dec): 2 cm thicker, as the bars' own remedy goes
+                t0 = float(B.library_of(data).get(mk, {}).get("t", 0.10) or 0.10)
+                thick[mk] = max(thick.get(mk, 0), int(round((t0 + 0.02) * 100)))
+                conc_mc.add(mk)
     for mk, tn in thick.items():
-        tip = f"{mk} (ขั้น 5 พื้น): เพิ่มความหนาพื้นเป็น {tn} ซม. กันการแอ่นตัว (ACI 9.5)"
+        tip = (f"{mk} (ขั้น 5 พื้น): เพิ่มความหนาพื้นเป็น {tn} ซม. — เหล็กพอ แต่คอนกรีตรับแรงอัดไม่พอ (เกิน Mc = Rbd²)"
+               if mk in conc_mc else f"{mk} (ขั้น 5 พื้น): เพิ่มความหนาพื้นเป็น {tn} ซม. กันการแอ่นตัว (ACI 9.5)")
         hit = next((i for i, (m_, _c, _t) in enumerate(out) if m_ == mk), None)
         if hit is None:
             out.append((mk, {"t": tn / 100}, tip))
@@ -986,6 +994,15 @@ def member_fix(res_all, data, m) -> dict | None:
         # the panel of the mark that needs the closest bars
         rows.sort(key=lambda r: min((x for x in r["s"].values() if x), default=1.0))
         mm_t = re.search(r"ต้องหนา ≥ (\d+) ซม", m.note or "")
+        if not rows and not mm_t and "Mc = Rbd²" in (m.capacity or "") and m.ratio > 1:
+            # the bars are enough but the concrete is not (WSD: the moment capped by Mc = R·b·d², 31 Dec — a floor
+            # with tiles and other loads on it): a thicker slab, 2 cm at a time, as the bars' own remedy does
+            from core import wanic_building as B
+            t0 = float(B.library_of(data).get(mark, {}).get("t", 0.10) or 0.10)
+            t_new = round(t0 + 0.02, 2)
+            return {"target": "lib", "key": mark, "kind": "slab", "changes": {"t": t_new},
+                    "advice": [f"{mark} (ขั้น 5 พื้น): เพิ่มความหนาพื้นเป็น {t_new * 100:.0f} ซม. — เหล็กพอ แต่คอนกรีตรับ"
+                               f"แรงอัดไม่พอ (โมเมนต์เกิน Mc = Rbd², วสท. วิธีหน่วยแรงใช้งาน)"]}
         if not rows and not mm_t:
             return {"target": "lib", "key": mark, "kind": "slab", "changes": {}, "advice": []}
         tips = slab_advice(rows[0], b_) if rows else []

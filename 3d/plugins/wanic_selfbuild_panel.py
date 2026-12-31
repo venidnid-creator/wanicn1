@@ -36,7 +36,19 @@ FIELDS = {
     "beam": [("b_b", "คาน กว้าง", "m", 0.10, 1.0, 0.05), ("b_h", "คาน ลึก", "m", 0.20, 1.5, 0.05),
              ("level", "หลังคาน สูงจากพื้นชั้น 1", "m", 0.0, 30.0, 0.1)],
     "slab": [("slab_t", "พื้น หนา", "m", 0.05, 0.40, 0.01), ("level", "หลังพื้น สูงจากพื้นชั้น 1 (พื้นวางบนดิน = พื้นชั้น 1)", "m", 0.0, 30.0, 0.1),
-             ("bay", "ช่องที่ (แกน x, แกน y เช่น 1, 2)", "text")],
+             ("bay", "ช่องที่ (แกน x, แกน y เช่น 1, 2)", "text"),
+             ("tile", "กระเบื้อง + ปูนรองพื้น (กก./ตร.ม.)", "kg", 0.0, 500.0, 5.0),
+             ("dl", "น้ำหนักคงที่อื่นบนพื้น DL (กก./ตร.ม.)", "kg", 0.0, 2000.0, 10.0),
+             ("ll", "น้ำหนักจร LL (กก./ตร.ม. — ต่ำกว่ากฎกระทรวงใช้ค่ากฎกระทรวง)", "kg", 0.0, 2000.0, 10.0)],
+    "deck": [("deck_L", "ระยะยื่น (≤ 3.00)", "m", 0.30, 3.0, 0.05),
+             ("deck_lvl", "ระดับ: 0 = แนวคานคอดิน (พื้นชั้น 1) · 1 = แนวคาน", "n", 0, 1, 1),
+             ("deck_t", "พื้นยื่น หนา", "m", 0.08, 0.30, 0.01),
+             ("dk_tile", "กระเบื้อง + ปูนรองพื้น (กก./ตร.ม.)", "kg", 0.0, 500.0, 5.0),
+             ("dk_dl", "น้ำหนักคงที่อื่นบนพื้น DL (กก./ตร.ม.)", "kg", 0.0, 2000.0, 10.0),
+             ("dk_ll", "น้ำหนักจร LL (กก./ตร.ม. — ต่ำกว่ากฎกระทรวงใช้ค่ากฎกระทรวง)", "kg", 0.0, 2000.0, 10.0),
+             ("b_b", "คานยื่น กว้าง (แนวคาน)", "m", 0.10, 1.0, 0.05), ("b_h", "คานยื่น ลึก (แนวคาน)", "m", 0.20, 1.5, 0.05),
+             ("gb_b", "คานยื่น กว้าง (แนวคานคอดิน)", "m", 0.15, 0.6, 0.05), ("gb_h", "คานยื่น ลึก (แนวคานคอดิน)", "m", 0.20, 1.2, 0.05),
+             ("level", "หลังคาน สูงจากพื้นชั้น 1 (ระดับ 1)", "m", 0.0, 30.0, 0.1)],
     "stair": [("stair_w", "บันได กว้าง (≥ 0.80)", "m", 0.80, 3.0, 0.05), ("riser", "ลูกตั้ง (≤ 0.20)", "m", 0.10, 0.20, 0.005),
               ("going", "ลูกนอน (≥ 0.22)", "m", 0.22, 0.40, 0.01), ("stair_h", "ความสูงชั้น", "m", 0.5, 6.0, 0.05),
               ("stair_t", "ท้องบันได หนา", "m", 0.08, 0.30, 0.01)],
@@ -176,6 +188,22 @@ def _draw_type(p, part, key, px):
             p.setPen(QPen(ink, 0.8))
             for t in (0.2, 0.4, 0.6, 0.8):
                 p.drawLine(Q(t, 0), Q(t, 1))
+    elif part == "deck":
+        poly([(0.0, 0.35), (1.0, 0.35), (1.0, 1.0), (0.0, 1.0)], QColor("#E4E7EB"))
+        sd = {"y0": (0.0, 0.0, 1.0, 0.35), "y1": (0.0, 0.65, 1.0, 1.0), "x0": (0.0, 0.0, 0.35, 1.0),
+              "x1": (0.65, 0.0, 1.0, 1.0)}[key]
+        if key == "y1":
+            poly([(0.0, 0.0), (1.0, 0.0), (1.0, 0.65), (0.0, 0.65)], QColor("#E4E7EB"))
+        elif key in ("x0", "x1"):
+            poly([(0.35 if key == "x0" else 0.0, 0.0), (1.0 if key == "x0" else 0.65, 0.0),
+                  (1.0 if key == "x0" else 0.65, 1.0), (0.35 if key == "x0" else 0.0, 1.0)], QColor("#E4E7EB"))
+        poly([(sd[0], sd[1]), (sd[2], sd[1]), (sd[2], sd[3]), (sd[0], sd[3])], QColor("#C9A27A"))
+        p.setPen(QPen(ink, 1.6))
+        for t in (0.0, 0.5, 1.0):
+            if key in ("y0", "y1"):
+                p.drawLine(Q(t, sd[1]), Q(t, sd[3]))
+            else:
+                p.drawLine(Q(sd[0], t), Q(sd[2], t))
     elif part == "stair":
         steps = 6
         if key == "straight":
@@ -278,6 +306,18 @@ class SelfBuildPanel(QWidget):
         b2 = QPushButton("📍 ใช้จุดที่เลือกในโมเดลเป็นตำแหน่ง")
         b2.clicked.connect(lambda _=False: safe(self, self.at_selection))
         lay.addWidget(b2)
+        # owner 31 Dec «ทำปุ่มคำนวณโครงสร้าง»: the set built here through the program's own calculation
+        bc = QPushButton("🧮 คำนวณโครงสร้าง (ทั้งชุดที่สร้างเอง)")
+        bc.setToolTip("ส่งกริดและขนาดที่เลือกไว้เข้าแผง «ออกแบบอาคาร» คำนวณตามมาตรฐาน วสท. มยผ. ไล่น้ำหนักหลังคา → เสาเข็ม "
+                      "ปรับขนาดที่ไม่ผ่าน (เพิ่มเหล็กก่อน แล้วขยายหน้าตัด) สร้างโมเดลใหม่ตามผลคำนวณ — ชิ้นที่สร้างเองซ่อนไว้ ย้อนกลับได้")
+        bc.clicked.connect(lambda _=False: safe(self, self.calc_structure))
+        lay.addWidget(bc)
+        from PySide6.QtWidgets import QPlainTextEdit
+        self.calc_out = QPlainTextEdit()
+        self.calc_out.setReadOnly(True)
+        self.calc_out.setPlaceholderText("ผลคำนวณโครงสร้างจะแสดงที่นี่")
+        self.calc_out.setMinimumHeight(160)
+        lay.addWidget(self.calc_out)
         lay.addWidget(QLabel("<b>ปริมาณงาน (BOQ)</b> ทุกชิ้นที่สร้างด้วยแผงนี้ (ไม่รวมที่ซ่อน) — รวมตามรายการ"))
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["รายการ", "หน่วย", "ปริมาณ"])
@@ -341,7 +381,9 @@ class SelfBuildPanel(QWidget):
             if kind == "text":
                 w = QLineEdit(str(val))
             else:
-                w = _spin(f[3], f[4], f[5], float(val or 0.0), " °" if kind == "deg" else " ม.", 1 if kind == "deg" else 2)
+                w = _spin(f[3], f[4], f[5], float(val or 0.0),
+                          {"deg": " °", "kg": " กก./ตร.ม.", "n": ""}.get(kind, " ม."),
+                          {"deg": 1, "kg": 0, "n": 0}.get(kind, 2))
             self.widgets[key] = w
             self.form.addRow(label, w)
         # rebuilt on every page (removeRow deletes the widgets it holds)
@@ -450,6 +492,52 @@ class SelfBuildPanel(QWidget):
         if callable(f):
             f(f"สร้าง{S.PARTS[part][0]} {len(groups)} ชิ้นแล้ว")
         return groups
+
+    def calc_structure(self):
+        """The set built here as the building panel's job, designed to pass and checked (wanic_autodesign,
+        wanic_building.recalc_all), the model built again from the result — the self-built pieces hidden (undoable).
+        Returns {"before", "after", "lines", "used", "text"}."""
+        import copy
+        import os
+        from core import wanic_autodesign as AU
+        from core import wanic_building as B
+        d, used = S.to_building_data(self.app.scene)
+        bad0, _r = B.recalc_all(copy.deepcopy(d))
+        d2 = copy.deepcopy(d)
+        out = AU.design(d2)
+        d2["auto_designed"] = True
+        bad, _r = B.recalc_all(d2)
+        pn = getattr(getattr(self.app, "window", None), "_wanic_building", None)
+        rebuilt = False
+        if pn is not None:
+            pn._write(d2)
+            pn.build(("structure", "roof"))
+            from core.history import HideCommand
+            mine = [g for g in getattr(self.app.scene, "groups", []) or []
+                    if (getattr(g, "ext", None) or {}).get(S.EXT) and not getattr(g, "hidden", False)]
+            if mine:
+                self.app.viewport.history.execute(HideCommand(mine, True))
+            rebuilt = True
+        n_rooms = len(d["floors"][0]["rooms"])
+        t = [f"คำนวณโครงสร้างชุดที่สร้างเอง: กริด {len(d['selfbuild']['xs']) - 1} × {len(d['selfbuild']['ys']) - 1} ช่อง "
+             f"({n_rooms} ห้อง) ชั้นเดียว",
+             "", "ขนาดที่ผู้ใช้เลือก (ใช้เป็นค่าเริ่ม):"]
+        t += [f"  • {a}: {b}" + (f" — {c}" if c != "จากชิ้นที่สร้างเอง" else "") for a, b, c in used]
+        t += ["", f"ตรวจด้วยขนาดที่เลือก: ไม่ผ่าน {len(bad0)} รายการ",
+              f"โปรแกรมปรับให้ผ่าน {len(out.get('lines') or [])} รายการ (เพิ่มเหล็กก่อน แล้วขยายหน้าตัดทีละ 5 ซม.):"]
+        t += [f"  • {ln}" for ln in out.get("lines") or []]
+        t += ["", ("✓ หลังปรับ: ผ่านทุกรายการ" if not bad else
+                   f"✗ หลังปรับ: ยังไม่ผ่าน {len(bad)} รายการ — " + ", ".join(m.name for m in bad[:8]))]
+        t.append("โมเดลสร้างใหม่ตามผลคำนวณแล้ว (ชิ้นที่สร้างเองซ่อนไว้ กด Undo ย้อนได้) · รายการคำนวณ แบบ และ BOQ "
+                 "ฉบับเต็ม: แผง «ออกแบบอาคาร»" if rebuilt else "ยังไม่ได้สร้างโมเดลใหม่ (ไม่พบแผง «ออกแบบอาคาร»)")
+        t.append("ที่มาของการคำนวณ: ตัวคำนวณโครงสร้างของโปรแกรม (มาตรฐาน วสท. / มยผ. ตามรายการคำนวณ) — เหมือนแผง «ออกแบบอาคาร»")
+        txt = "\n".join(t)
+        self.calc_out.setPlainText(txt)
+        if self.isVisible() and not os.environ.get("WANIC_OFFLINE"):
+            QMessageBox.information(self, TITLE, txt[:3000])
+        self.refresh()
+        return {"before": len(bad0), "after": len(bad), "lines": out.get("lines") or [], "used": used, "text": txt,
+                "rebuilt": rebuilt}
 
     def refresh(self):
         rows = S.totals(S.boq(self.app.scene))

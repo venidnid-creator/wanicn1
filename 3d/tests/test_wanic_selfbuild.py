@@ -129,3 +129,89 @@ def test_levels_follow_the_build():
     wall = S.build("wall", dict(d, type="out"), G)[0]
     col = S.build("column", dict(d, where="grid"), G)[0]
     assert abs(zs(wall)[0] - d["floor_lift"]) < 1e-6 and abs(zs(col)[0] - d["floor_lift"]) < 1e-6
+
+
+def test_calculate_the_self_built_set(monkeypatch):
+    """«ทำปุ่มคำนวณโครงสร้าง» (owner 31 Dec): the grid's bays as rooms, the user's sizes as the start, the program's own
+    design to pass; with the building panel there, the model built again from the result and the hand-built pieces
+    hidden."""
+    from PySide6.QtWidgets import QMainWindow, QMessageBox
+    from core.scene import Scene
+    from core import wanic_selfbuild as S
+    from plugins.wanic_selfbuild_panel import SelfBuildPanel
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.No)
+    app = _App(Scene())
+    win = QMainWindow()
+    app.window = win
+    win._wanic_building = BuildingPanel(app)
+    p = SelfBuildPanel(app)
+    p.types.buttons()[3].setChecked(True)                                   # 3 × 2
+    p.make()
+    for part in ("column", "beam", "wall", "roof"):
+        p.show_part(part)
+        p.make()
+    d, used = S.to_building_data(app.scene)
+    assert len(d["floors"][0]["rooms"]) == 6 and any(u[0] == "หลังคา" for u in used)
+    r = p.calc_structure()
+    assert r["after"] == 0 and r["rebuilt"] and r["before"] >= r["after"]
+    assert "ผ่านทุกรายการ" in p.calc_out.toPlainText()
+    assert all(g.hidden for g in app.scene.groups if (getattr(g, "ext", None) or {}).get(S.EXT))
+    from core import wanic_building as B
+    assert B.generated(app.scene, ("structure",))                           # the designed building in the model
+
+
+def test_deck_on_cantilevers_loads_the_columns():
+    """«คานยื่น … พื้นวางบนคาน … ปูกระเบื้อง และน้ำหนักอื่น DD LL» (owner 31 Dec): the tiles and the other loads on the
+    slab, the slab one way between the cantilevers, onto the cantilever beams, the main beam and the edge beam, and
+    so the columns on that side carry more than the others."""
+    import copy
+    from core import wanic_selfbuild as S
+    from core import wanic_calc as C
+    from core import wanic_building as B
+
+    class Sc:
+        groups = []
+    sc = Sc()
+    d0 = S.defaults()
+    sc.groups += S.build("grid", dict(d0, type="3x2", at=(0, 0, 0)))
+    g = S.grids(sc)[-1]
+    base, _u = S.to_building_data(sc)
+    deck = S.build("deck", dict(d0, type="y0", deck_L=1.5, dk_tile=100, dk_dl=50, dk_ll=300), g)
+    assert len(deck) == 4 + 3 + 1                                          # 4 cantilevers, 3 edge beams, the slab
+    sc.groups += deck
+    d, used = S.to_building_data(sc)
+    assert d["settings"]["carport"] == "none"
+    assert d["cant_decks"][0]["loads"] == {"tile": 100.0, "dl": 50.0, "ll": 300.0}
+    E = B.elements(d)
+    assert sum(1 for e in E["beams"] if e.get("cant")) == 4 and sum(1 for e in E["beams"] if e.get("deck_edge")) == 3
+    res0, res = C.analyse(copy.deepcopy(base)), C.analyse(d)
+    slabs = [m for m in res["members"] if m.group == "slab" and "พื้นยื่นบนคานยื่น" in m.name]
+    assert len(slabs) == 3 and all("กระเบื้อง+ปูนรองพื้น 100" in m.dl and "น้ำหนักคงที่อื่น 50" in m.dl for m in slabs)
+    c0, c1 = dict(res0["columns"]), dict(res["columns"])
+    front = [k for k in c0 if abs(k[1]) < 1e-6]
+    others = [k for k in c0 if abs(k[1]) > 1e-6]
+    assert all(c1[k] > c0[k] + 1000 for k in front)                      # the deck's columns carry more
+    assert max(c1[k] - c0[k] for k in others) < min(c1[k] - c0[k] for k in front)
+
+
+def test_floor_loads_reach_the_columns():
+    """Tiles, other dead and live loads typed on the slab reach the beams and the columns."""
+    from core import wanic_selfbuild as S
+    from core import wanic_calc as C
+
+    class Sc:
+        groups = []
+    sc = Sc()
+    d0 = S.defaults()
+    sc.groups += S.build("grid", dict(d0, type="2x1", at=(0, 0, 0)))
+    g = S.grids(sc)[-1]
+    a, _u = S.to_building_data(sc)
+    sc.groups += S.build("slab", dict(d0, type="all", tile=120, dl=100, ll=400), g)
+    b, used = S.to_building_data(sc)
+    assert all(r["loads"] == {"tile": 120.0, "dl": 100.0, "ll": 400.0} for r in b["floors"][0]["rooms"])
+    ca, cb = dict(C.analyse(a)["columns"]), dict(C.analyse(b)["columns"])
+    assert all(cb[k] > ca[k] for k in ca)
+    assert C.room_live({"ll_floor": 200.0}, {"loads": {"ll": 100}})[0] == 200.0   # never below the law
