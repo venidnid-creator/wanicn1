@@ -1033,3 +1033,76 @@ def same_sheet(deed_rawang: str, sh: dict) -> bool | None:
     d = re.sub(r"^(\d{4})([1-4])(\d{4})", lambda m: m[1] + {"1": "I", "2": "II", "3": "III", "4": "IV"}[m[2]] + m[3], d)
     m = re.match(r"(\d{4}(?:IV|I{1,3})\d{4})", d)
     return None if not m else m[1] == sh["no"]
+
+
+def parse_parcels(rows, table) -> list:
+    """Several parcels from one survey whose neighbours share pegs (owner 31 Dec «วัดที่ดินมากกว่า 1 แปลง ใช้บางหมุด
+    ที่ติดต่อกันเป็นหมุดเดียวกัน»): ``rows`` [(name, «หมุด 1, หมุด 2, …» round the parcel, «ไร่-งาน-ตร.ว.» or "")],
+    ``table`` [(peg, E, N)] every peg once → [{name, pegs [(peg, E, N)], rnw, shared {peg: [other parcels]}}]."""
+    import re
+    where = {nm: (nm, e, n) for nm, e, n in table}
+    out = []
+    for name, ring, area in rows:
+        name, ring = (name or "").strip(), (ring or "").strip()
+        if not ring:
+            continue
+        names = [x.strip() for x in re.split(r"[,;\n]+", ring) if x.strip()]
+        if len(names) >= 2 and names[0] == names[-1]:
+            names = names[:-1]                                   # written closed
+        miss = [x for x in names if x not in where]
+        if miss:
+            raise ValueError(f"แปลง «{name or len(out) + 1}»: ไม่มีหมุด {', '.join(miss)} ในตารางหมุด")
+        if len(set(names)) != len(names):
+            raise ValueError(f"แปลง «{name or len(out) + 1}»: หมุดซ้ำในแปลงเดียวกัน")
+        if len(names) < 3:
+            raise ValueError(f"แปลง «{name or len(out) + 1}»: ต้องมีอย่างน้อย 3 หมุด")
+        rnw = None
+        if (area or "").strip():
+            m = re.fullmatch(r"\s*(\d+)\s*[-–/ ]\s*(\d)\s*[-–/ ]\s*(\d+(?:\.\d+)?)\s*", area)
+            if not m or int(m[2]) > 3 or float(m[3]) >= 100:
+                raise ValueError(f"แปลง «{name or len(out) + 1}»: เนื้อที่ให้เขียน ไร่-งาน-ตร.ว. เช่น 1-0-66")
+            rnw = (int(m[1]), int(m[2]), float(m[3]))
+        pegs = [where[x] for x in names]
+        if crossings([(e, n) for _m, e, n in pegs]):
+            raise ValueError(f"แปลง «{name or len(out) + 1}»: แนวเขตตัดกันเอง — เรียงหมุดตามลำดับรอบแปลง")
+        out.append({"name": name or f"แปลงที่ {len(out) + 1}", "pegs": pegs, "rnw": rnw})
+    if len({p["name"] for p in out}) != len(out):
+        raise ValueError("ชื่อแปลงซ้ำกัน")
+    for p in out:
+        mine = {m for m, _e, _n in p["pegs"]}
+        p["shared"] = {m: [q["name"] for q in out if q is not p and m in {x for x, _e, _n in q["pegs"]}]
+                       for m in mine}
+        p["shared"] = {k: v for k, v in p["shared"].items() if v}
+    return out
+
+
+def overlaps(parcels) -> list:
+    """Pairs of parcels that overlap (a peg of one strictly inside the other, or crossing sides): neighbours that
+    share a boundary only touch."""
+    def inside_(pt, ring):
+        x, y = pt
+        c = False
+        for i in range(len(ring)):
+            (x1, y1), (x2, y2) = ring[i], ring[(i + 1) % len(ring)]
+            if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+                c = not c
+        return c
+
+    def on_edge(pt, ring):
+        return any(_seg_dist(pt, ring[i], ring[(i + 1) % len(ring)]) < 1e-3 for i in range(len(ring)))
+    out = []
+    for i, a in enumerate(parcels):
+        ra = [(e, n) for _m, e, n in a["pegs"]]
+        for b in parcels[i + 1:]:
+            rb = [(e, n) for _m, e, n in b["pegs"]]
+            hit = any(inside_(p, rb) and not on_edge(p, rb) for p in ra) or \
+                any(inside_(p, ra) and not on_edge(p, ra) for p in rb)
+            if not hit:
+                for k in range(len(ra)):
+                    for m in range(len(rb)):
+                        p1, p2, q1, q2 = ra[k], ra[(k + 1) % len(ra)], rb[m], rb[(m + 1) % len(rb)]
+                        if len({p1, p2, q1, q2}) == 4 and _cross4(p1, p2, q1, q2):
+                            hit = True
+            if hit:
+                out.append((a["name"], b["name"]))
+    return out

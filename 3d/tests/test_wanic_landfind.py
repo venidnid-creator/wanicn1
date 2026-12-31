@@ -5,6 +5,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("WANIC_OFFLINE", "1")             # the street-map tiles: the tests give their own
 
 PEGS = [("หมุด 1", 0.0, 0.0), ("หมุด 2", 40.0, 0.0), ("หมุด 3", 40.0, 30.0), ("หมุด 4", 0.0, 30.0)]
 
@@ -138,6 +139,5 @@ def test_the_report_names_the_sheets_and_maps_two_km_around(tmp_path, monkeypatc
     sp._report_opener = fake
     n1 = sp.landdoc_report(str(tmp_path / "a.pdf"))
     assert urls and all("World_Street_Map" in u for u in urls)
-    monkeypatch.setenv("WANIC_OFFLINE", "1")
-    sp._report_opener = None
+    sp._report_opener = None                                      # WANIC_OFFLINE: no picture, same pages
     assert sp.landdoc_report(str(tmp_path / "b.pdf")) == n1

@@ -111,7 +111,8 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
     """The report; returns its page count."""
     info = dict({"project": "", "engineer": "", "qualification": ""}, **(info or {}))
     r = _Rep(path, info)
-    title = "รายงานการคำนวณแปลงที่ดิน"
+    title = "รายงานการคำนวณแปลงที่ดิน" + (f" — {(info.get('doc') or {})['parcel_name']}"
+                                         if (info.get("doc") or {}).get("parcel_name") else "")
     sub = "ทิศ มุม อะซิมุท แบริ่ง การปิดวงรอบ การปรับแก้ และเนื้อที่"
     r.page(title, sub)
     y = 28
@@ -143,6 +144,11 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
                  "tambon": "ตำบล", "amphoe": "อำเภอ", "province": "จังหวัด"}
         f = doc.get("fields") or {}
         rows = [(names[k], str(f[k])) for k in names if f.get(k)]
+        if doc.get("parcel_name"):                       # one parcel of several (owner 31 Dec)
+            rows.insert(0, ("ชื่อแปลง", str(doc["parcel_name"])))
+            sh = doc.get("shared") or {}
+            rows.append(("หมุดร่วมกับแปลงข้างเคียง", " · ".join(f"{k} (ร่วมกับ {', '.join(v)})" for k, v in sh.items())
+                         if sh else "ไม่มี"))
         if doc.get("rnw"):
             rows.append(("เนื้อที่ตามเอกสาร", "{} ไร่ {} งาน {:.1f} ตารางวา".format(*doc["rnw"])))
         if doc.get("how"):
@@ -167,7 +173,8 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
         y = 30
     _plot(r, res, 15, y, 180, 272 - y)
     if info.get("geo"):
-        vicinity(r, info, title)
+        for rad in (2000.0, 500.0, 100.0):             # owner 31 Dec: 2 km, then 500 m and 100 m
+            vicinity(r, info, title, rad)
 
     r.page(title, "ด้านของแปลง: ระยะ อะซิมุท แบริ่ง ΔE ΔN และทิศ")
     rows = [(f"ด.{s['i'] + 1}", f"{s['from']} → {s['to']}", f"{s['len']:,.3f}", s["az_dms"], s["bearing"],
@@ -346,7 +353,8 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
     lat0, lon0 = P.centre_ll(geo)
     dlat = (radius * 1.1) / 111_320.0
     dlon = dlat / math.cos(math.radians(lat0))
-    r.page(title, f"แผนที่ที่ตั้งแปลงและเส้นทางเข้าถึง — รัศมี {radius / 1000:g} กม. จากกลางแปลง")
+    rtxt = f"{radius / 1000:g} กม." if radius >= 1000 else f"{radius:,.0f} ม."
+    r.page(title, f"แผนที่ที่ตั้งแปลงและเส้นทางเข้าถึง — รัศมี {rtxt} จากกลางแปลง")
     bx, by, bw, bh = 15.0, 28.0, 180.0, 180.0
     view = M.fit_view([(lat0 - dlat, lon0 - dlon), (lat0 + dlat, lon0 + dlon)], bw, bh, max_px=2048, margin=0)
     got = M.fetch_tiles(view, "esri_street", opener=info.get("opener"))
@@ -405,10 +413,21 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
     p.setBrush(QColor(194, 65, 45, 110))
     p.drawPolygon(QPolygonF([at(la, lo) for _n, _e, _n2, la, lo in geo]))
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor("#C2412D"), .6 * r.mm))
-    p.drawEllipse(ctr, 2.6 * r.mm, 2.6 * r.mm)
-    p.setFont(r.font(3.2, True))
-    p.drawText(QPointF(ctr.x() + 3.6 * r.mm, ctr.y() - 2.6 * r.mm), "ที่ดินแปลงนี้")
+    if radius > 500:                                     # small at this scale: a marker as well
+        p.setPen(QPen(QColor("#C2412D"), .6 * r.mm))
+        p.drawEllipse(ctr, 2.6 * r.mm, 2.6 * r.mm)
+        p.setFont(r.font(3.2, True))
+        p.drawText(QPointF(ctr.x() + 3.6 * r.mm, ctr.y() - 2.6 * r.mm), "ที่ดินแปลงนี้")
+    else:                                                # the pegs and their names
+        p.setFont(r.font(2.6, True))
+        for nm, _e, _n, la, lo in geo:
+            q_ = at(la, lo)
+            p.setPen(QPen(QColor("#C2412D"), .3 * r.mm))
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawEllipse(q_, .9 * r.mm, .9 * r.mm)
+            p.setPen(QColor("#7A1F12"))
+            p.drawText(QPointF(q_.x() + 1.3 * r.mm, q_.y() - 1.0 * r.mm), str(nm))
+        p.setBrush(Qt.NoBrush)
     p.restore()
     r.box(bx, by, bw, bh, None, LP.INK, lw=.3)
     if not have:
@@ -428,9 +447,11 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
     r.text(bx + 8, by + bh - 9.2, L_, 4, f"{bar:,.0f} ม." if bar < 1000 else f"{bar / 1000:g} กม.", 2.8, LP.INK, MID_)
     y = by + bh + 2
     r.text(bx, y, bw, 5, ("" if not have else M.SOURCES["esri_street"][2] + " · ") +
-           "เส้นประแดง: รัศมี 2 กม. · เส้นประม่วง: กรอบระวาง UTM 1:4,000 ของกรมที่ดิน (Indian 1975)", 2.6, LP.GREY,
+           f"เส้นประแดง: รัศมี {rtxt} · เส้นประม่วง: กรอบระวาง UTM 1:4,000 ของกรมที่ดิน (Indian 1975)", 2.6, LP.GREY,
            Qt.AlignLeft | Qt.AlignTop, wrap=True)
     y += 9
+    if radius < 2000:
+        return
     r.head(15, y, "การเดินทางเข้าถึงแปลง")
     y += 9
     nav = f"https://www.google.com/maps/dir/?api=1&destination={lat0:.6f},{lon0:.6f}"

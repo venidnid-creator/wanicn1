@@ -2847,6 +2847,29 @@ class SurveyPanel(QWidget):
         row.addWidget(b1)
         row.addWidget(b2)
         v.addLayout(row)
+        # owner 31 Dec «วัดที่ดินมากกว่า 1 แปลง ใช้บางหมุดที่ติดต่อกันเป็นหมุดเดียวกัน ให้สร้างรูปแต่ละแปลง และแยกรายงาน»
+        lb_m = QLabel("หลายแปลง (หมุดที่ติดกันใช้ร่วมกันได้): ใส่ชื่อแปลง หมุดรอบแปลงตามลำดับจากตารางด้านบน "
+                      "(คั่นด้วย ,) และเนื้อที่ตามเอกสาร ไร่-งาน-ตร.ว. (ไม่ใส่ก็ได้)")
+        lb_m.setWordWrap(True)
+        v.addWidget(lb_m)
+        self.ld_multi = _table(["ชื่อแปลง", "หมุดรอบแปลง (เช่น หมุด 1, หมุด 2, หมุด 5, หมุด 6)", "เนื้อที่ตามเอกสาร"], 4)
+        self.ld_multi.setToolTip("แต่ละแถว = 1 แปลง · หมุดที่อยู่ในหลายแปลงคือหมุดร่วม (สร้างในโมเดลครั้งเดียว) · "
+                                 "แปลงที่ซ้อนทับกันโปรแกรมจะเตือน")
+        self.ld_multi.setMaximumHeight(150)
+        v.addWidget(self.ld_multi)
+        row = QHBoxLayout()
+        bm1 = QPushButton("➕ เพิ่มแถวแปลง")
+        bm1.clicked.connect(lambda: self.ld_multi.setRowCount(self.ld_multi.rowCount() + 1))
+        bm2 = QPushButton("🧩 สร้างทุกแปลงในโมเดล")
+        bm2.setToolTip("สร้างหมุด แนวเขต ผิวที่ดิน ชื่อแปลง และเนื้อที่ของทุกแปลงในโมเดล ในตำแหน่งจริงเทียบกัน")
+        bm2.clicked.connect(lambda: _safe(self, self.landdoc_make_many))
+        bm3 = QPushButton("📄 ส่งออกรายงานแยกแปลง…")
+        bm3.setToolTip("รายงาน PDF แปลงละ 1 ไฟล์ ในโฟลเดอร์ที่เลือก (ทุกหน้าเหมือนรายงานแปลงเดียว และบอกหมุดร่วมกับแปลงข้างเคียง)")
+        bm3.clicked.connect(lambda: _safe(self, self.landdoc_report_many))
+        for b_ in (bm1, bm2, bm3):
+            row.addWidget(b_)
+        row.addStretch(1)
+        v.addLayout(row)
         # owner 30 Dec «และมาตราส่วนด้วย เพื่อให้ง่ายต่อการทำงานต่อในจอคอมพิวเตอร์»: the working scale sizes the peg
         # symbols and the boundary in the model; the labels can be left out where the pegs crowd
         row = QHBoxLayout()
@@ -3003,8 +3026,34 @@ class SurveyPanel(QWidget):
         return out
 
     def landdoc_pegs(self):
-        """The ticked pegs as [(name, E, N)]."""
+        """The ticked pegs as [(name, E, N)] — or, while one parcel of several is worked, that parcel's pegs."""
+        one = getattr(self, "_ld_only", None)
+        if one is not None:
+            return list(one["pegs"])
         return [(nm, e, n) for nm, e, n, _z in self.landdoc_rows()]
+
+    def landdoc_parcels(self) -> list:
+        """The parcels of the «หลายแปลง» table on the pegs of the whole table — tied to real coordinates first when
+        the table is local and a known peg is given, so every parcel lands where it is."""
+        from core import wanic_parcel as PA
+        t = self.ld_multi
+        rows = [tuple((t.item(r, c).text() if t.item(r, c) else "") for c in range(3)) for r in range(t.rowCount())]
+        table = [(nm, e, n) for nm, e, n, _z, _on in self._ld_all_rows()]
+        known = {}
+        if table and not PA._real([(e, n) for _m, e, n in table]) and self.pa_k1.text().strip():
+            known = self._pa_known()
+            tied = PA.tie([(e, n) for _m, e, n in table], known, [m for m, _e, _n in table])
+            if tied:
+                table = [(m, e, n) for (m, _e, _n), (e, n) in zip(table, tied["pts"])]
+        out = PA.parse_parcels(rows, table)
+        if not out:
+            raise ValueError("ใส่แปลงในตาราง «หลายแปลง» อย่างน้อย 1 แปลง (ชื่อ และหมุดรอบแปลง)")
+        return out
+
+    def _ld_one(self, parcel):
+        """Work on one parcel of several (pegs, the document's area); None goes back to the table."""
+        self._ld_only = parcel
+        self.pa_res = None
 
     def _ld_count(self):
         if not hasattr(self, "ld_count"):
@@ -3114,6 +3163,9 @@ class SurveyPanel(QWidget):
         ZoningDialog(self, prov, e, n).exec()
 
     def landdoc_rnw(self):
+        one = getattr(self, "_ld_only", None)
+        if one is not None:
+            return one.get("rnw")
         r = (int(self.ld_rai.value()), int(self.ld_ngan.value()), float(self.ld_wa.value()))
         return r if any(r) else None
 
@@ -3180,6 +3232,8 @@ class SurveyPanel(QWidget):
         self.pa_res = None
 
     def _pa_known(self) -> dict:
+        if getattr(self, "_ld_only", None) is not None:
+            return {}                                    # the parcels were tied with the whole table
         out = {}
         for e_ in (self.pa_k1, self.pa_k2):
             t_ = e_.text().strip()
@@ -3384,6 +3438,11 @@ class SurveyPanel(QWidget):
         rnw = self.landdoc_rnw()
         if rnw:
             doc["rnw"] = rnw
+        one = getattr(self, "_ld_only", None)
+        if one is not None:
+            doc["parcel_name"] = one["name"]
+            doc["shared"] = one.get("shared") or {}
+            doc["fields"] = dict(doc.get("fields") or {})
         info = {"project": self.ld_path.text().strip(), "engineer": "", "qualification": "", "doc": doc,
                 "zone": z_, "datum": d_, "opener": getattr(self, "_report_opener", None)}
         try:
@@ -3399,6 +3458,90 @@ class SurveyPanel(QWidget):
                                     ("" if real else "\n(ยังไม่ผูกพิกัดจริง — รายงานไม่มีหน้าละติจูด/ลองจิจูดและระวาง: "
                                                      "กด «หาตำแหน่งที่ดินและสร้างแปลง» ก่อน)"))
         return n
+
+    def landdoc_make_many(self):
+        """Every parcel of the «หลายแปลง» table into the model at its real place against the others: the shared pegs
+        once, each parcel's boundary, ground, name and area (one undo; earlier land groups replaced)."""
+        from core import wanic_landdoc as LD, wanic_parcel as PA
+        from core.history import (AddTextLabelCommand, CompoundCommand, DeleteGroupCommand,
+                                  DeleteTextLabelsCommand, InsertGroupCommand)
+        from core.textlabel import TextLabel
+        from PySide6.QtGui import QVector3D as _V
+        parcels = self.landdoc_parcels()
+        bad = PA.overlaps(parcels)
+        allp = {m: (m, e, n) for p in parcels for m, e, n in p["pegs"]}
+        origin = (parcels[0]["pegs"][0][1], parcels[0]["pegs"][0][2])
+        loc_all = LD.local(list(allp.values()), origin)
+        sc_ = int(self.ld_scale.currentData() or 0) if hasattr(self, "ld_scale") else 0
+        sc_ = sc_ or LD.scale_for(loc_all)
+        gs, labels, named = [], [], set()
+        nm_ = self.ld_show_names.isChecked() if hasattr(self, "ld_show_names") else True
+        sd_ = self.ld_show_sides.isChecked() if hasattr(self, "ld_show_sides") else True
+        lines = []
+        for p in parcels:
+            loc = LD.local(p["pegs"], origin)
+            for g in LD.groups(loc, scale=sc_):
+                g.ext = {"wanic_landdoc": {"origin": list(origin), "datum": self.ld_datum.currentText(),
+                                           "zone": self.ld_zone.currentData(), "parcel": p["name"],
+                                           "pegs": [list(q) for q in p["pegs"]]}}
+                gs.append(g)
+            pegnames = {m for m, _e, _n in p["pegs"]}
+            for x, y, z, t_ in LD.labels(loc, p["pegs"], p.get("rnw"), names=nm_, sides=sd_):
+                if t_ in pegnames:
+                    if t_ in named:
+                        continue                          # a shared peg is named once
+                    named.add(t_)
+                labels.append((x, y, z, t_))
+            cx = sum(q[1] for q in loc) / len(loc)
+            cy = sum(q[2] for q in loc) / len(loc)
+            labels.append((cx, cy, 0.0, f"▣ {p['name']}"))
+            a = abs(PA.signed_area([(e, n) for _m, e, n in p["pegs"]]))
+            sh = ", ".join(f"{k} (ร่วมกับ {', '.join(v)})" for k, v in p["shared"].items())
+            lines.append(f"{p['name']}: {len(p['pegs'])} หมุด · เนื้อที่ {a:,.2f} ตร.ม. = {PA.rai(a)}"
+                         + (f" · หมุดร่วม {sh}" if sh else ""))
+        txt = "\n".join([f"หลายแปลง {len(parcels)} แปลง · หมุดทั้งหมด {len(allp)} หมุด"] + lines +
+                        ([f"⚠ แปลงซ้อนทับกัน: {' · '.join(a + ' กับ ' + b for a, b in bad)} — ตรวจลำดับหมุดหรือพิกัด"]
+                         if bad else []))
+        if self.app is None or getattr(self.app, "viewport", None) is None:
+            self.ld_out.setPlainText(txt)
+            return gs, labels
+        sc = self.app.scene
+        cmds = [DeleteGroupCommand(g) for g in list(sc.groups) if "wanic_landdoc" in (getattr(g, "ext", None) or {})]
+        old = [lb for lb in getattr(sc, "text_labels", []) or [] if getattr(lb, "layer", None) == LD.LAYER]
+        if old:
+            cmds.append(DeleteTextLabelsCommand(old))
+        cmds += [InsertGroupCommand(g) for g in gs]
+        for x, y, z, t_ in labels:
+            cmds.append(AddTextLabelCommand(TextLabel(_V(x, y, z), _V(0.0, 0.0, 0.8), t_, LD.LAYER)))
+        self.app.viewport.history.execute(CompoundCommand(cmds))
+        nfy = getattr(self.app.viewport, "notify_scene_changed", None)
+        if callable(nfy):
+            nfy()
+        self.app.viewport.update()
+        self.ld_out.setPlainText(txt + f"\n\nสร้าง {len(parcels)} แปลงในโมเดลแล้ว (หมุดแรกของแปลงแรก = จุด 0,0)")
+        return gs, labels
+
+    def landdoc_report_many(self, folder=None):
+        """One report per parcel of the «หลายแปลง» table, into ``folder`` (owner 31 Dec «แยกรายงานออกจากกัน»)."""
+        import os
+        import re
+        parcels = self.landdoc_parcels()
+        if folder is None:
+            folder = QFileDialog.getExistingDirectory(self, "โฟลเดอร์สำหรับรายงานแยกแปลง")
+            if not folder:
+                return None
+        out = []
+        try:
+            for p in parcels:
+                self._ld_one(p)
+                safe = re.sub(r'[\\/:*?"<>|]+', "_", p["name"]).strip() or "แปลง"
+                path = os.path.join(folder, f"รายงานแปลงที่ดิน_{safe}.pdf")
+                n = self.landdoc_report(path)
+                out.append((p["name"], path, n))
+        finally:
+            self._ld_one(None)
+        self.ld_out.appendPlainText("\nรายงานแยกแปลง:\n" + "\n".join(f"  {a}: {n} หน้า — {b}" for a, b, n in out))
+        return out
 
     def landdoc_find(self, text=None, open_=True):
         """Find the land and make it: tie the pegs (LandsMaps point, Google link or sheet), make the pegs and the
