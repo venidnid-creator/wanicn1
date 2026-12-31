@@ -78,3 +78,29 @@ def test_the_parcel_report_has_the_document_the_place_and_the_sources(tmp_path):
     res = sp.parcel_run()
     heads = [h for h, _b in PR.sources(res, {"doc": sp.ld_doc, "geo": [1]}, True)]
     assert {"เนื้อที่จากพิกัด", "เกณฑ์ชั้นงาน", "ตำแหน่งแปลง", "UTM ↔ ละติจูด/ลองจิจูด", "ระวางแผนที่"} <= set(heads)
+
+
+def test_pegs_already_on_utm_are_not_moved():
+    """Review 31 Dec: «หาตำแหน่ง» on pegs from a CSV (real UTM) compares, never shifts them."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_survey as S
+    sp = SurveyPanel()
+    u = S.to_utm(7.912345, 98.354321, "WGS84")
+    sp.ld_rai.setValue(0)
+    sp.ld_ngan.setValue(3)
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
+    for i, (e, n) in enumerate(((0, 0), (40, 0), (40, 30), (0, 30))):
+        sp.ld_tab.item(i, 1).setText(f"{u['E'] + e:.3f}")
+        sp.ld_tab.item(i, 2).setText(f"{u['N'] + n:.3f}")
+    before = sp.landdoc_pegs()
+    sp.landdoc_find("7.912345, 98.354321", open_=False)
+    assert sp.landdoc_pegs() == before and not sp.pa_k1.text()
+    assert "ไม่เลื่อนหมุด" in sp.ld_out.toPlainText() and "25.0 ม." in sp.ld_out.toPlainText()
+
+
+def test_a_sheet_number_with_an_arabic_quarter():
+    from core import wanic_parcel as P
+    a, b = P.locate("4624 I 2874", PEGS), P.locate("4624 1 2874", PEGS)
+    assert a and b and a["known"] == b["known"]

@@ -3420,9 +3420,28 @@ class SurveyPanel(QWidget):
                                             text=d_.get("rawang", ""))
             if not ok or not text.strip():
                 return None
-        self.pa_k1.clear()
-        self._ld_tie(text.strip())
+        from core import wanic_parcel as PA
+        pegs = self.landdoc_pegs()
+        if PA._real([(e, n) for _nm, e, n in pegs]):
+            # review 31 Dec: pegs already on UTM (a CSV, a survey) are not moved — the point is only compared
+            ll = PA.parse_latlon(text)
+            if ll:
+                from core import wanic_survey as S_
+                z_ = self.ld_zone.currentData() or 47
+                u = S_.to_utm(ll[0], ll[1], self.ld_datum.currentText() or "WGS84", z_)
+                cx = sum(e for _n, e, _n2 in pegs) / len(pegs)
+                cy = sum(n for _n, _e, n in pegs) / len(pegs)
+                note = (f"หมุดในตารางเป็นพิกัด UTM อยู่แล้ว — ไม่เลื่อนหมุด · จุดที่วางห่างกลางแปลง "
+                                            f"{((u['E'] - cx) ** 2 + (u['N'] - cy) ** 2) ** .5:,.1f} ม.")
+            else:
+                note = ("หมุดในตารางเป็นพิกัด UTM อยู่แล้ว — ไม่เลื่อนหมุด")
+        else:
+            note = ""
+            self.pa_k1.clear()
+            self._ld_tie(text.strip())
         self.landdoc_make()
+        if note:
+            self.ld_out.appendPlainText(note)
         return self.landdoc_earth(open_=open_)
 
     def landdoc_earth(self, path=None, open_=True):

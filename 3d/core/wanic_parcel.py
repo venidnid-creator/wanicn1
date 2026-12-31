@@ -987,7 +987,8 @@ def locate(text: str, pegs) -> dict | None:
                 "how": f"กลางแปลงที่ {ll[0]:.6f}, {ll[1]:.6f} (WGS 84) → UTM โซน {u['zone']} E {u['E']:,.3f} N {u['N']:,.3f}"}
     from core import wanic_mapping as M
     t = (text or "").strip()
-    if not any(c.isdigit() for c in t) or not any(r in t.upper() for r in ("I", "V")) and "-" not in t:
+    import re
+    if not re.match(r"^\s*\d{4}\s*(IV|I{1,3}|[1-4])\s*\d{4}", t.upper()):    # «4624 I 2874» · «4624 1 2874»
         return None
     try:
         r = M.from_land_sheet(t)
