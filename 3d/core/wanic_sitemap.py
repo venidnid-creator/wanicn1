@@ -138,6 +138,17 @@ def tile_url(source: str, z: int, x: int, y: int) -> str:
     return SOURCES[source][1].format(z=z, x=x, y=y)
 
 
+def default_opener(url, timeout):
+    """A tile from the internet."""
+    import urllib.request
+
+    from core import branding
+    req = urllib.request.Request(url, headers={
+        "User-Agent": f"WANICNSURVEY/{getattr(branding, 'PRODUCT', 'WANIC')} site map"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
 def fetch_tiles(view: View, source: str = "esri", opener=None, workers: int = 8,
                 timeout: float = 20.0, progress=None) -> dict:
     """{(x, y): image bytes} of the window's tiles (missing ones left out).
@@ -146,15 +157,7 @@ def fetch_tiles(view: View, source: str = "esri", opener=None, workers: int = 8,
     if os.environ.get("WANIC_OFFLINE") and opener is None:
         return {}
     if opener is None:
-        import urllib.request
-
-        from core import branding
-
-        def opener(url, timeout):
-            req = urllib.request.Request(url, headers={
-                "User-Agent": f"WANICNSURVEY/{getattr(branding, 'PRODUCT', 'WANIC')} site map"})
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
+        opener = default_opener
     todo = view.tiles()
     got: dict = {}
 

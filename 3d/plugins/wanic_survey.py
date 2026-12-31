@@ -3487,15 +3487,21 @@ class SurveyPanel(QWidget):
                                            "pegs": [list(q) for q in p["pegs"]]}}
                 gs.append(g)
             pegnames = {m for m, _e, _n in p["pegs"]}
+            xs_, ys_ = [q[1] for q in loc_all], [q[2] for q in loc_all]
+            near = max(3.0, 0.12 * max(max(xs_) - min(xs_), max(ys_) - min(ys_), 1.0))
             for x, y, z, t_ in LD.labels(loc, p["pegs"], p.get("rnw"), names=nm_, sides=sd_):
                 if t_ in pegnames:
                     if t_ in named:
                         continue                          # a shared peg is named once
                     named.add(t_)
+                elif t_.startswith("ยาว") and any(t_ == u and ((x - a) ** 2 + (y - b) ** 2) ** .5 < near
+                                                   for a, b, _c, u in labels):
+                    continue                              # review 31 Dec: a shared side's length once
                 labels.append((x, y, z, t_))
             cx = sum(q[1] for q in loc) / len(loc)
             cy = sum(q[2] for q in loc) / len(loc)
-            labels.append((cx, cy, 0.0, f"▣ {p['name']}"))
+            sp_ = max(max(q[1] for q in loc) - min(q[1] for q in loc), max(q[2] for q in loc) - min(q[2] for q in loc))
+            labels.append((cx, cy + max(1.0, sp_ / 14.0), 0.0, f"▣ {p['name']}"))   # above the area, not on it
             a = abs(PA.signed_area([(e, n) for _m, e, n in p["pegs"]]))
             sh = ", ".join(f"{k} (ร่วมกับ {', '.join(v)})" for k, v in p["shared"].items())
             lines.append(f"{p['name']}: {len(p['pegs'])} หมุด · เนื้อที่ {a:,.2f} ตร.ม. = {PA.rai(a)}"

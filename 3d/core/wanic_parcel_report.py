@@ -190,6 +190,20 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
     """The report; returns its page count (with ``info["book"]``: a cover and contents before it, not counted)."""
     info = dict({"project": "", "engineer": "", "qualification": ""}, **(info or {}))
     toc = None
+    if info.get("book") and info.get("geo"):
+        # review 31 Dec: the two passes share the map tiles — fetched once, not twice
+        import os as _os
+        from core import wanic_sitemap as M_
+        base = info.get("opener")
+        if base is not None or not _os.environ.get("WANIC_OFFLINE"):
+            base = base or M_.default_opener
+            cache = {}
+
+            def opener(url, timeout, _b=base, _c=cache):
+                if url not in _c:
+                    _c[url] = _b(url, timeout)
+                return _c[url]
+            info["opener"] = opener
     if info.get("book"):
         import os
         import tempfile

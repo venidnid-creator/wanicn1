@@ -75,3 +75,38 @@ def test_one_report_per_parcel_tied_through_the_whole_table(tmp_path):
     assert getattr(sp, "_ld_only") is None and len(sp.landdoc_pegs()) == 6
     ps = sp.landdoc_parcels()
     assert abs(ps[0]["pegs"][0][1] - 429920.0) < 1e-6      # A's P1 = 80 m west of P5
+
+
+def test_a_shared_side_is_measured_once_and_the_name_is_off_the_area():
+    """Review 31 Dec: P2–P3 belongs to A and B — one «ยาว 30.00 ม.» between them; «▣ A» not on the area text."""
+    sp = _panel()
+    _gs, labels = sp.landdoc_make_many()
+    near_shared = [t for x, _y, _z, t in labels if t == "ยาว 30.00 ม." and 35 < x < 45]
+    assert len(near_shared) == 1
+    area = next((x, y) for x, y, _z, t in labels if t.startswith("เนื้อที่") and x < 40)
+    name = next((x, y) for x, y, _z, t in labels if t == "▣ A")
+    assert name[1] > area[1]
+
+
+def test_the_book_fetches_each_tile_once(tmp_path):
+    from PySide6.QtCore import QBuffer
+    from PySide6.QtGui import QColor, QImage
+    sp = _panel()
+    sp.pa_k1.setText("P5, 430000.000, 875000.000")
+    asked = []
+
+    def fake(url, timeout):
+        asked.append(url)
+        im = QImage(256, 256, QImage.Format_RGB32)
+        im.fill(QColor(len(asked) % 256, 90, 60))
+        b = QBuffer()
+        b.open(QBuffer.WriteOnly)
+        im.save(b, "PNG")
+        return bytes(b.data())
+    sp._report_opener = fake
+    sp._ld_one(sp.landdoc_parcels()[0])
+    try:
+        sp.landdoc_report(str(tmp_path / "a.pdf"))
+    finally:
+        sp._ld_one(None)
+    assert asked and len(asked) == len(set(asked))
