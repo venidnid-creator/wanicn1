@@ -122,3 +122,25 @@ def test_panel_builds_and_lists(monkeypatch):
     assert {"ฐานราก", "เหล็กเสริม", "เสาเข็ม"} <= {ly.name for ly in app.scene.layers}
     p.mesh.setText("DB16@")
     assert "ไม่ถูก" in p.info.text()
+
+
+def test_starter_feet_toward_the_corners():
+    """«เหล็กยืน … วางเฉียงไปหามุมเสา ความยาวไม่น้อยกว่ามาตรฐาน» (owner 31 Dec): each foot runs out from the column's
+    centre through its bar — the corner bars along the diagonals — 12 d and ≥ 0.30 m, inside the footing."""
+    import math
+    from core import wanic_rebar_tool as T
+    from core import wanic_rc as R
+    spec = dict(T.defaults()) if hasattr(T, "defaults") else {}
+    spec.update(col_b=0.30, col_h=0.30, col_main="8-DB16")
+    got = T.bars(spec)
+    main, lines = got["bars"]["main"]
+    xs = [q[0] for q in got["lay"]["outline"]]
+    for foot, base, _top in lines:
+        dx, dy = foot[0] - base[0], foot[1] - base[1]
+        leg = math.hypot(dx, dy)
+        assert leg >= max(12 * main.d / 1000.0, 0.30) - 1e-9 or abs(foot[0]) >= max(xs) - 0.08
+        # along the line from the centre through the bar
+        assert abs(dx * base[1] - dy * base[0]) < 1e-9 and dx * base[0] + dy * base[1] > 0
+        if abs(abs(base[0]) - abs(base[1])) < 1e-9:                            # a corner bar: on the diagonal
+            assert abs(abs(dx) - abs(dy)) < 1e-9
+    assert abs(R.foot_leg(main) - 0.30) < 1e-9

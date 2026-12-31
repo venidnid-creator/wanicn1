@@ -215,7 +215,6 @@ def bars(spec) -> dict:
     ccv = R.COVER["stump"]
     top = t + float(spec.get("stump") or 0.0)
     lap = max(R.LAP_D.get(R.DB_GRADE if main.kind == "DB" else "RB", 36) * main.d / 1000.0, 0.30)
-    hook = max(12 * main.d / 1000.0, 0.15)             # the 90° foot out onto the mesh
     zf = cvb + 2 * d1 + main.d / 2000.0
     n = max(main.n, 4)
     xs_, ys_ = bc / 2 - ccv, hc / 2 - ccv
@@ -228,11 +227,19 @@ def bars(spec) -> dict:
         m = (extra + 1) // 2 + 1
         x = -xs_ + 2 * xs_ * j / m
         pts.append((x, -ys_ if side == 0 else ys_))
+    # the foot of each bar on the mesh (owner 31 Dec «เหล็กยืน … วางเฉียงไปหามุมเสา ความยาวไม่น้อยกว่ามาตรฐาน»): out
+    # from the column's centre through the bar — the corner bars along the diagonals to the corners — 12 d and at
+    # least 0.30 m (มยผ. 1103-52 ข้อ 5.3.4.1, R.foot_leg), never past the footing's side less its cover
+    xs_o = [q[0] for q in lay["outline"]]
+    ys_o = [q[1] for q in lay["outline"]]
     mains = []
     for x, y in pts[:n]:
-        ox = math.copysign(hook, x) if abs(x) >= abs(y) * bc / max(hc, 1e-9) else 0.0
-        oy = 0.0 if ox else math.copysign(hook, y)
-        mains.append([(x + ox, y + oy, zf), (x, y, zf), (x, y, top + lap)])
+        l_ = math.hypot(x, y) or 1.0
+        ux_, uy_ = x / l_, y / l_
+        room = min(((max(xs_o) if ux_ > 0 else -min(xs_o)) - cv - abs(x)) / abs(ux_) if abs(ux_) > 1e-9 else 9.9,
+                   ((max(ys_o) if uy_ > 0 else -min(ys_o)) - cv - abs(y)) / abs(uy_) if abs(uy_) > 1e-9 else 9.9)
+        leg = R.foot_leg(main, max(room, 0.0))
+        mains.append([(x + ux_ * leg, y + uy_ * leg, zf), (x, y, zf), (x, y, top + lap)])
     out["main"] = (main, mains)
     tie = R.parse_bar(spec.get("tie") or "RB6@0.15") or R.parse_bar("RB6@0.15")
     tx, ty = bc / 2 - ccv + main.d / 1000.0, hc / 2 - ccv + main.d / 1000.0
