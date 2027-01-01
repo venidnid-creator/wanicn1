@@ -3648,7 +3648,7 @@ class SurveyPanel(QWidget):
                 e, n = c[0], c[1]
                 if c[3] == "Indian 1975":                  # the notices' maps are on WGS 84
                     la, lo = S.from_utm(e, n, c[2], "Indian 1975")[:2]
-                    la, lo, _h = S.shift(la, lo, 0, "Indian 1975", "WGS84")
+                    la, lo, _h = S.shift(la, lo, 0, "Indian 1975", "WGS84", "KMR102")   # กมร. 102-2551
                     u = S.to_utm(la, lo, "WGS84", c[2])
                     e, n = u["E"], u["N"]
             zs = [r[3] for r in self.landdoc_rows() if len(r) > 3 and r[3] is not None]

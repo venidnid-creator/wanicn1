@@ -1128,7 +1128,9 @@ def deed_links(fields: dict) -> dict:
         return out
     half = r["size"] / 2
     la0, lo0 = S.from_utm(r["E"] + half, r["N"] + half, r["zone"], "Indian 1975")[:2]
-    lat, lon, _h = S.shift(la0, lo0, 0.0, "Indian 1975", "WGS84")     # the datum shift (≈ 300 m in Thailand)
+    # the datum shift of the land maps' standard (owner 1 Jan: กมร. 102-2551 มาตรฐานพื้นหลักฐาน — ΔX 204.5 ΔY 837.9
+    # ΔZ 294.8 ม. RMS 0.09 ม., ประกาศกรมแผนที่ทหาร 10 ม.ค. 2551): ≈ 300 m on the ground in Thailand
+    lat, lon, _h = S.shift(la0, lo0, 0.0, "Indian 1975", "WGS84", "KMR102")
     u = S.to_utm(lat, lon, "WGS84")
     out.update(latlon=(lat, lon), utm=(u["E"], u["N"], u["zone"]), approx_m=half * 2 ** .5,
                utm_indian=(r["E"] + half, r["N"] + half, r["zone"]))
@@ -1139,6 +1141,8 @@ def deed_links(fields: dict) -> dict:
                      f"E {r['E'] + half:,.3f}",
                      f"  Google Maps: https://www.google.com/maps/search/?api=1&query={lat:.6f},{lon:.6f}",
                      f"  Google Earth: https://earth.google.com/web/@{lat:.6f},{lon:.6f},60a,1500d,35y,0h,0t,0r",
+                     "  แปลงพื้นหลักฐาน Indian 1975 → WGS 84 ตามมาตรฐาน กมร. 102-2551 (ΔX 204.5 ΔY 837.9 ΔZ 294.8 ม. "
+                     "RMS 0.09 ม. — ประกาศกรมแผนที่ทหาร 10 ม.ค. 2551)",
                      "  Z (ระดับ): โฉนดไม่ระบุ — ได้จากการเดินระดับจากหมุด รทก. หรือ GNSS (แท็บ «ความสูง GNSS → รทก.»)"]
     try:
         m = map_sheet(lat, lon)
