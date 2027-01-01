@@ -499,6 +499,68 @@ def _windows(ln, size):
     return out
 
 
+def _label_blobs(png: bytes, dark: int = 170):
+    """The map's labels themselves: grey letters (channel spread < 25, brightest channel < ``dark``) grouped by a
+    dilation into words, each straightened along its own main axis and read both ways up (eng, tha) — [((x, y),
+    text)] in pixels. A second way to the names when reading along the traced road finds none (owner 1 Jan)."""
+    import io
+    import numpy as np
+    from PIL import Image
+    try:
+        from core import wanic_ocr as OCR
+        pt = OCR._tesseract()
+    except Exception:                                      # noqa: BLE001
+        pt = None
+    if pt is None:
+        return []
+    im = Image.open(io.BytesIO(png)).convert("RGB")
+    a = np.asarray(im).astype(int)
+    mx, mn = a.max(axis=2), a.min(axis=2)
+    blob = _grow((mx < dark) & (mx - mn < 25), 6)
+    H, W = blob.shape
+    seen = np.zeros((H, W), bool)
+    gray = im.convert("L")
+    out = []
+    for y0, x0 in zip(*np.nonzero(blob)):
+        if seen[y0, x0]:
+            continue
+        st, pts = [(y0, x0)], []
+        seen[y0, x0] = True
+        while st:
+            y, x = st.pop()
+            pts.append((y, x))
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    yy, xx = y + dy, x + dx
+                    if 0 <= yy < H and 0 <= xx < W and blob[yy, xx] and not seen[yy, xx]:
+                        seen[yy, xx] = True
+                        st.append((yy, xx))
+        if len(pts) < 400 or len(pts) > 40000:
+            continue
+        P = np.array(pts, float)
+        cy, cx = P[:, 0].mean(), P[:, 1].mean()
+        w, v = np.linalg.eigh(np.cov(np.vstack([P[:, 1] - cx, P[:, 0] - cy])))
+        ang = math.degrees(math.atan2(v[1, 1], v[0, 1]))
+        L, T = 4 * math.sqrt(max(w[1], 0)) + 20, 4 * math.sqrt(max(w[0], 0)) + 14
+        if L < 40:
+            continue
+        R = int(L / 2 + T) + 10
+        crop = gray.crop((int(cx - R), int(cy - R), int(cx + R), int(cy + R))).rotate(
+            ang, resample=Image.BICUBIC, fillcolor=255)
+        c = crop.size[0] // 2
+        s_ = crop.crop((int(c - L / 2), int(c - T / 2), int(c + L / 2), int(c + T / 2)))
+        s_ = s_.resize((s_.width * 4, s_.height * 4), Image.LANCZOS).point(lambda q: 0 if q < dark - 20 else 255)
+        texts = []
+        for im_ in (s_, s_.rotate(180)):
+            for lang in ("eng", "tha"):
+                try:
+                    texts.append(pt.image_to_string(im_, lang=lang, config="--psm 7").strip())
+                except Exception:                          # noqa: BLE001
+                    pass
+        out.append(((cx, cy), " | ".join(t for t in texts if t)))
+    return out
+
+
 def road_names(png: bytes, lines) -> list:
     """The name of every traced line (in its pixels) read from the map's labels along it: [name or '']."""
     import io
@@ -512,4 +574,15 @@ def road_names(png: bytes, lines) -> list:
         num = [n for n in names if n.startswith("ทางหลวง")]
         thai = [n for n in names if n[:1] >= "ก"]
         out.append((num or thai or names or [""])[0])
+    if not all(out):                                       # the labels themselves, placed on the nearest road
+        for dark in (170, 205):
+            for (px, py), txt in _label_blobs(png, dark):
+                nm = road_name(txt)
+                if not nm:
+                    continue
+                d = [min(math.dist((px, py), q) for q in ln) if ln else 1e9 for ln in lines]
+                k = min(range(len(lines)), key=lambda i: d[i]) if lines else None
+                if k is not None and d[k] < 25 and (not out[k] or (nm.startswith("ทางหลวง") and
+                                                                   not out[k].startswith("ทางหลวง"))):
+                    out[k] = nm
     return out
