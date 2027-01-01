@@ -691,19 +691,34 @@ def draw_grid(sh, v, E, dims=True, bubbles=True, ext=2.2, at=(0.8, 1.4), both=Fa
     if not xs:
         return
     x0, y0, x1, y1 = xs[0], ys[0], xs[-1], ys[-1]
+    # grid lines closer on paper than a bubble (owner 1 Jan, DPT-449 footing plan: 4/5, G/H, M/N ran over each
+    # other): the next bubble steps one bubble further out, on a short leader from the line's end
+    R_, GAP_ = 3.5, 0.4
+    last = None
     for i, x in enumerate(xs):
         sh.line(v(x, y0 - ext), v(x, y1 + ext), "grid", 0.13, True)
         if bubbles:
             c = v(x, y1 + ext)
-            sh.circle((c[0], c[1] + 3.5), 3.5, "grid", 0.25)
-            sh.text((c[0], c[1] + 2.4), str(i + 1), 3.0, "center", "grid")
+            lv = 1 if last is not None and last[1] == 0 and abs(c[0] - last[0]) < 2 * R_ + GAP_ else 0
+            up = lv * (2 * R_ + GAP_)
+            if up:
+                sh.line(c, (c[0], c[1] + up), "grid", 0.13)
+            sh.circle((c[0], c[1] + R_ + up), R_, "grid", 0.25)
+            sh.text((c[0], c[1] + 2.4 + up), str(i + 1), 3.0, "center", "grid")
+            last = (c[0], lv)
+    last = None
     for j, y in enumerate(ys):
         sh.line(v(x0 - ext, y), v(x1 + ext, y), "grid", 0.13, True)
         if bubbles:
             c = v(x0 - ext, y)
-            sh.circle((c[0] - 3.5, c[1]), 3.5, "grid", 0.25)
-            sh.text((c[0] - 3.5, c[1] - 1.1), axis_name(j), 3.0, "center",
+            lv = 1 if last is not None and last[1] == 0 and abs(c[1] - last[0]) < 2 * R_ + GAP_ else 0
+            out_ = lv * (2 * R_ + GAP_)
+            if out_:
+                sh.line(c, (c[0] - out_, c[1]), "grid", 0.13)
+            sh.circle((c[0] - R_ - out_, c[1]), R_, "grid", 0.25)
+            sh.text((c[0] - R_ - out_, c[1] - 1.1), axis_name(j), 3.0, "center",
                     "grid")
+            last = (c[1], lv)
     if dims:
         dim_chain(sh, v, xs, y1 + at[0], "x")
         dim_chain(sh, v, [xs[0], xs[-1]], y1 + at[1], "x")
