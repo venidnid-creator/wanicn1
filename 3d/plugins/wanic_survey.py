@@ -111,7 +111,9 @@ def _cells(t, cols=None):
 
 
 class _TraceView(QLabel):
-    """The document's picture; a left click puts the next peg, a right click takes the last one back."""
+    """The document's picture; a left click puts the next peg, a right click takes the last one back. The wheel
+    zooms about the cursor (owner 1 Jan «ขยายให้ใหญ่ขึ้น เพื่อการวางหมุดได้ชัดและตรงมากขึ้น»), a drag with the
+    middle button moves the picture, and a magnifier follows the cursor."""
 
     def __init__(self, dlg, pix):
         super().__init__()
@@ -119,9 +121,15 @@ class _TraceView(QLabel):
         self.pix = pix
         self.setPixmap(pix)
         self.setFixedSize(pix.size())
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CrossCursor)
+        self._drag = None
 
     def mousePressEvent(self, ev):
         p = ev.position() if hasattr(ev, "position") else ev.pos()
+        if ev.button() == Qt.MiddleButton:
+            self._drag = (ev.globalPosition() if hasattr(ev, "globalPosition") else ev.globalPos())
+            return
         if ev.button() == Qt.RightButton:
             if self.dlg.points:
                 self.dlg.points.pop()
@@ -130,33 +138,87 @@ class _TraceView(QLabel):
             self.dlg.points.append((p.x() / k, p.y() / k))
         self.dlg.redraw()
 
+    def mouseMoveEvent(self, ev):
+        p = ev.position() if hasattr(ev, "position") else ev.pos()
+        if self._drag is not None:
+            g = ev.globalPosition() if hasattr(ev, "globalPosition") else ev.globalPos()
+            sc = self.dlg.scroll
+            sc.horizontalScrollBar().setValue(sc.horizontalScrollBar().value() - int(g.x() - self._drag.x()))
+            sc.verticalScrollBar().setValue(sc.verticalScrollBar().value() - int(g.y() - self._drag.y()))
+            self._drag = g
+            return
+        self.dlg.loupe_at(p.x() / self.dlg.k, p.y() / self.dlg.k)
+
+    def mouseReleaseEvent(self, ev):
+        self._drag = None
+
+    def wheelEvent(self, ev):
+        p = ev.position() if hasattr(ev, "position") else ev.pos()
+        self.dlg.zoom_by(1.25 if ev.angleDelta().y() > 0 else 0.8, (p.x(), p.y()))
+        ev.accept()
+
 
 class _TraceDialog:
     """Click the pegs on the deed's sketch in order round the parcel."""
 
     def __new__(cls, parent, path, rnw=None):
-        from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
-        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+        from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPixmap
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPushButton
         from core import wanic_landdoc as LD
 
         class D(QDialog):
             def __init__(self):
                 super().__init__(parent)
                 self.setWindowTitle("คลิกหมุดบนรูปเอกสารที่ดิน")
+                self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
                 self.points = []
                 data, _w, _h = LD.image_of(path)
                 src = QPixmap()
                 src.loadFromData(data)
-                self.k = min(1.0, 900.0 / max(src.width(), 1), 700.0 / max(src.height(), 1))
-                self.src = src.scaled(int(src.width() * self.k), int(src.height() * self.k),
-                                      Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                # the picture kept whole (up to 4,000 px) so a zoom stays sharp; the points are in its pixels / ``base``
+                self.base = min(1.0, 4000.0 / max(src.width(), src.height(), 1))
+                self.orig = src if self.base >= 1.0 else src.scaled(int(src.width() * self.base),
+                                                                    int(src.height() * self.base),
+                                                                    Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                scr = QGuiApplication.primaryScreen()
+                av = scr.availableGeometry() if scr is not None else None
+                W, H = (int(av.width() * 0.92), int(av.height() * 0.9)) if av is not None else (1400, 900)
+                self.resize(W, H)
+                # the display scale on the original picture's pixels (``k``, as the clicks have always used)
+                self.z = min(1.0, (W - 360) / max(self.orig.width(), 1), (H - 300) / max(self.orig.height(), 1))
+                self.z = max(self.z, 0.05)
+                self.k = self.z * self.base
+                self.src = self._scaled()
                 v = QVBoxLayout(self)
-                v.addWidget(QLabel("คลิกซ้ายที่หมุดตามลำดับรอบแปลง (คลิกขวา = ลบหมุดล่าสุด) · ขนาดแปลงจะปรับให้ได้"
-                                   "เนื้อที่ตามที่กรอกไว้ ถ้าไม่กรอกเนื้อที่ ใช้มาตราส่วนรูปและ DPI ด้านล่าง"))
+                v.addWidget(QLabel("คลิกซ้ายที่หมุดตามลำดับรอบแปลง (คลิกขวา = ลบหมุดล่าสุด) · หมุนลูกกลิ้ง = ขยาย/ย่อ "
+                                   "ตรงเคอร์เซอร์ · กดปุ่มกลางค้างแล้วลาก = เลื่อนภาพ · ช่องขยายด้านขวาช่วยวางให้ตรง · "
+                                   "ขนาดแปลงจะปรับให้ได้เนื้อที่ตามที่กรอกไว้ ถ้าไม่กรอกเนื้อที่ ใช้มาตราส่วนรูปและ DPI"))
+                zrow = QHBoxLayout()
+                for lab, fn in (("➕ ขยาย", lambda: self.zoom_by(1.25)), ("➖ ย่อ", lambda: self.zoom_by(0.8)),
+                                ("⤢ พอดีหน้าต่าง", self.zoom_fit), ("1:1 ขนาดจริง", lambda: self.zoom_to(1.0))):
+                    b = QPushButton(lab)
+                    b.clicked.connect(lambda _=False, f=fn: f())
+                    zrow.addWidget(b)
+                self.zlab = QLabel()
+                zrow.addWidget(self.zlab)
+                zrow.addStretch(1)
+                v.addLayout(zrow)
+                mid = QHBoxLayout()
                 self.view = _TraceView(self, self.src)
                 sc = QScrollArea()
                 sc.setWidget(self.view)
-                v.addWidget(sc, 1)
+                sc.setAlignment(Qt.AlignCenter)
+                self.scroll = sc
+                mid.addWidget(sc, 1)
+                side = QVBoxLayout()
+                side.addWidget(QLabel("<b>ช่องขยาย ×4</b> (ตามเคอร์เซอร์)"))
+                self.loupe = QLabel()
+                self.loupe.setFixedSize(300, 300)
+                self.loupe.setStyleSheet("border: 2px solid #444; background: #fff;")
+                side.addWidget(self.loupe)
+                side.addStretch(1)
+                mid.addLayout(side)
+                v.addLayout(mid, 1)
                 f = QFormLayout()
                 self.names = QLineEdit()
                 self.names.setPlaceholderText("เลขหมุดตามลำดับที่คลิก เช่น 7455 5100 5243 … (เว้นว่าง = หมุด 1, 2, …)")
@@ -190,6 +252,57 @@ class _TraceDialog:
                 v.addWidget(bb)
                 self.redraw()
 
+            # ---- the zoom ------------------------------------------------------------------------------------
+            def _scaled(self):
+                return self.orig.scaled(max(int(self.orig.width() * self.z), 1), max(int(self.orig.height() * self.z), 1),
+                                        Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+            def zoom_to(self, z, at=None):
+                """The picture at ``z`` × its pixels; ``at`` (view pixels) stays under the cursor."""
+                z = max(0.05, min(float(z), 8.0))
+                sc = self.scroll
+                if at is not None:
+                    ox = at[0] / self.z
+                    oy = at[1] / self.z
+                    vx = at[0] - sc.horizontalScrollBar().value()
+                    vy = at[1] - sc.verticalScrollBar().value()
+                self.z = z
+                self.k = self.z * self.base
+                self.src = self._scaled()
+                self.view.setFixedSize(self.src.size())
+                self.redraw()
+                if at is not None:
+                    sc.horizontalScrollBar().setValue(int(ox * z - vx))
+                    sc.verticalScrollBar().setValue(int(oy * z - vy))
+                return self.z
+
+            def zoom_by(self, f, at=None):
+                return self.zoom_to(self.z * f, at)
+
+            def zoom_fit(self):
+                vp = self.scroll.viewport().size()
+                return self.zoom_to(min((vp.width() - 8) / max(self.orig.width(), 1),
+                                        (vp.height() - 8) / max(self.orig.height(), 1)))
+
+            def loupe_at(self, x, y):
+                """×4 of the picture round (x, y) in original pixels, a cross at the middle."""
+                s = 300 / 4.0 / self.base
+                x0, y0 = (x - s / 2) * self.base, (y - s / 2) * self.base
+                crop = self.orig.copy(int(x0), int(y0), int(s * self.base), int(s * self.base))
+                pm = crop.scaled(300, 300, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                qp = QPainter(pm)
+                qp.setPen(QPen(QColor(220, 0, 0), 1))
+                qp.drawLine(150, 0, 150, 300)
+                qp.drawLine(0, 150, 300, 150)
+                qp.setPen(QPen(QColor(220, 0, 0), 2))
+                for i, (px, py) in enumerate(self.points):
+                    lx, ly = (px * self.base - x0) * 4, (py * self.base - y0) * 4
+                    if 0 <= lx <= 300 and 0 <= ly <= 300:
+                        qp.drawEllipse(int(lx) - 6, int(ly) - 6, 12, 12)
+                        qp.drawText(int(lx) + 8, int(ly) - 8, str(i + 1))
+                qp.end()
+                self.loupe.setPixmap(pm)
+
             def rnw(self):
                 r = (int(self.rai.value()), int(self.ngan.value()), float(self.wa.value()))
                 return r if any(r) else None
@@ -221,8 +334,9 @@ class _TraceDialog:
                 qp = QPainter(pm)
                 qp.setPen(QPen(QColor(200, 0, 0), 2))
                 q = [(x * self.k, y * self.k) for x, y in self.points]
+                r_ = max(4, min(9, int(6 * self.z ** 0.3)))
                 for i, (x, y) in enumerate(q):
-                    qp.drawEllipse(int(x) - 5, int(y) - 5, 10, 10)
+                    qp.drawEllipse(int(x) - r_, int(y) - r_, 2 * r_, 2 * r_)
                     qp.drawText(int(x) + 7, int(y) - 7, str(i + 1))
                     if i:
                         qp.drawLine(int(q[i - 1][0]), int(q[i - 1][1]), int(x), int(y))
@@ -231,6 +345,7 @@ class _TraceDialog:
                 qp.end()
                 self.view.setPixmap(pm)
                 self.msg.setText(f"คลิกแล้ว {len(self.points)} หมุด")
+                self.zlab.setText(f"ขยาย {self.z * 100:.0f}%")
         return D()
 
 

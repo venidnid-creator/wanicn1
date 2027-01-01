@@ -125,3 +125,34 @@ def test_trace_dialog_asks_for_the_area_before_closing(tmp_path):
     dlg.close()
     dlg.deleteLater()            # freed here, not by Python at interpreter exit (crashed the Windows run)
     app.processEvents()
+
+
+def test_deed_picture_zooms_and_clicks_stay_on_the_picture(tmp_path):
+    """Owner 1 Jan «ขยายให้ใหญ่ขึ้น เพื่อการวางหมุดได้ชัดและตรงมากขึ้น»: the picture fills the window, zooms about the
+    cursor; a peg clicked at any zoom lands on the same pixel of the document; the magnifier shows round the cursor."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QColor, QImage, QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    img = QImage(1600, 1200, QImage.Format_RGB32)
+    img.fill(QColor("white"))
+    png = tmp_path / "deed.png"
+    img.save(str(png))
+    from plugins.wanic_survey import _TraceDialog
+    dlg = _TraceDialog(None, str(png))
+    av = app.primaryScreen().availableGeometry()
+    assert dlg.width() >= int(av.width() * 0.9) and dlg.k > 0               # most of the screen
+    for z in (0.5, 2.0, 4.0):
+        dlg.zoom_to(z)
+        ev = QMouseEvent(QMouseEvent.MouseButtonPress, QPointF(400 * z, 300 * z), QPointF(400 * z, 300 * z),
+                         Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+        dlg.view.mousePressEvent(ev)
+        x, y = dlg.points[-1]
+        assert abs(x - 400) < 1e-6 and abs(y - 300) < 1e-6
+        assert dlg.view.width() == int(1600 * z)
+    dlg.loupe_at(400, 300)
+    assert dlg.loupe.pixmap() is not None and dlg.loupe.pixmap().width() == 300
+    assert dlg.zoom_by(100) == 8.0
+    dlg.close()
+    dlg.deleteLater()
+    app.processEvents()
