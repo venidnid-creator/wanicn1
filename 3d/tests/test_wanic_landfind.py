@@ -601,3 +601,21 @@ def test_province_control_pegs_import_near_and_traverse_start(tmp_path, monkeypa
     sp._job_province = lambda: "ภูเก็ต"
     pa, _pb = sp.control_pegs_use("D10001", "D10002")
     assert sp.t_E.value() == 424300.0 and sp.t_az.text() == CP.azimuth_dms((424300.0, 900250.0), (425100.0, 900900.5))
+
+
+def test_peg_names_from_the_sketch_and_azimuth_bearing_at_every_peg():
+    """Owner 1 Jan (report review): the deed's number and sheet were taken for pegs — the names come from the
+    sketch, each clicked peg named after the number beside it; the report gives the azimuth and bearing at each peg."""
+    from core import wanic_landdoc as LD
+    from core import wanic_parcel as P
+    f = LD.deed_more("โฉนดที่ดิน เลขที่ ๕๖๖๘๗ หน้าสำรวจ ๔๘๗๕\nระวาง 4625 II 2498-2\nมาตราส่วนในระวาง ๑:๑๐๐๐ รูปแผนที่\n"
+                     "0839 1301\n0282\n0073\nร44๕3\nออก ณ วันที่ สิบสอง")
+    assert f["peg_names"] == ["0839", "1301", "0282", "0073"]        # not 5668/4875/4625/2498/1000, nor «44๕3»
+    labels = [("0929", 306, 907), ("1301", 615, 906), ("1044", 237, 1026), ("0282", 237, 1059), ("0728", 327, 1104),
+              ("0073", 587, 1100)]
+    clicks = [(288, 915), (520, 913), (615, 916), (588, 1048), (325, 1049), (293, 1043), (290, 1017)]
+    assert LD.names_by_labels(clicks, labels) == ["0929", "", "1301", "0073", "0728", "0282", "1044"]
+    sides = P._sides(["A", "B", "C"], [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)])
+    st = {s["name"]: s for s in P.stations(sides)}
+    assert st["B"]["back_to"] == "A" and st["B"]["back_dms"].startswith("270") and st["B"]["back_bearing"].endswith("90°00′00″ W")
+    assert st["B"]["fore_to"] == "C" and st["B"]["fore_dms"].startswith("0") and st["B"]["fore_bearing"].startswith("N 0")

@@ -112,6 +112,22 @@ def _sides(names, pts):
     return out
 
 
+def stations(sides) -> list:
+    """At every peg the two lines it is set up on (owner 1 Jan «ให้มีรายงานมุมอะซิมุท และมุมแบริ่งแต่ละหมุด»): the
+    back sight to the peg before (the reverse azimuth of the side coming in) and the fore sight to the peg after,
+    each as azimuth and bearing — [{"name", "back_to", "back_az", "back_bearing", "fore_to", "fore_az",
+    "fore_bearing"}]."""
+    n = len(sides)
+    out = []
+    for i in range(n):
+        s_in, s_out = sides[i - 1], sides[i]
+        back = (s_in["az"] + 180.0) % 360.0
+        out.append({"name": s_out["from"], "back_to": s_in["from"], "back_az": back, "back_dms": dms(back),
+                    "back_bearing": bearing(back), "fore_to": s_out["to"], "fore_az": s_out["az"],
+                    "fore_dms": s_out["az_dms"], "fore_bearing": s_out["bearing"]})
+    return out
+
+
 def _angles(names, pts):
     """The interior angle at each peg (°) and the deflection (+ right, − left) going round in the pegs' order."""
     n = len(pts)
@@ -336,6 +352,10 @@ def lines(res: dict) -> list:
     for s in res["sides"]:
         o.append(f"  {s['from']} → {s['to']}: {s['len']:,.3f} ม. · {s['az_dms']} · {s['bearing']} · "
                  f"ΔE {s['dE']:+,.3f} · ΔN {s['dN']:+,.3f} · ด้านทิศ{s['face']}")
+    o += ["", "อะซิมุทและแบริ่งที่หมุด (ส่องหลัง → หมุดก่อนหน้า · ส่องหน้า → หมุดถัดไป)"]
+    for st in stations(res["sides"]):
+        o.append(f"  {st['name']}: หลัง→{st['back_to']} {st['back_dms']} ({st['back_bearing']}) · "
+                 f"หน้า→{st['fore_to']} {st['fore_dms']} ({st['fore_bearing']})")
     o += ["", "มุมที่หมุด · มุมภายใน · มุมเบี่ยงเบน"]
     for a in res["angles"]:
         o.append(f"  {a['name']}: {a['interior_dms']} · {a['deflection_dms']} ({a['turn']})")

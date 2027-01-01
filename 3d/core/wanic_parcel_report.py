@@ -243,7 +243,13 @@ def _body(r, res, info, zoning):
                                        + ("ผ่าน" if res["angle_ok"] else "ไม่ผ่าน")),
             ("ความคลาดเคลื่อนเชิงเส้น", f"{c['linear']:.4f} ม. อัตราส่วน {ratio} (≥ 1:{res['ratio_min']:,}) → "
                                         + ("ผ่าน" if res["ratio_ok"] else "ไม่ผ่าน")),
-            ("วิธีปรับแก้", f"{res['method_th']} · เกณฑ์{res['order']}")]
+            ("วิธีปรับแก้", f"{res['method_th']} · เกณฑ์ที่ใช้ตรวจ: {res['order']}"
+                            + (f" · ผลที่ได้: ถึง{res['achieved']}" if res.get("achieved") else ""))]
+    how_ = str(((info.get("doc") or {}).get("how")) or "")
+    if any(w in how_ for w in ("คลิกหมุด", "รูปเอกสาร", "OCR", "อ่านจาก")):
+        # owner 1 Jan (review of the report): the closure of pegs read off the deed's sketch is not a field survey
+        summ.append(("หมายเหตุการปิดวงรอบ", "พิกัดหมุดได้จากรูปแผนที่ในโฉนด (ไม่ใช่ค่ารังวัดในสนาม) — ความคลาดเคลื่อน"
+                                           "ข้างต้นเกิดจากการปัดเศษเท่านั้น ใช้ยืนยันความถูกต้องของแปลงไม่ได้ จนกว่าจะรังวัดจริง"))
     if res.get("area_allow") is not None:
         summ.append(("เนื้อที่ยอมให้คลาดเคลื่อน", f"±{res['area_allow']:,.2f} ตร.ม. (ระเบียบกรมที่ดิน 2566)"))
     if res.get("deed_m2"):
@@ -299,6 +305,16 @@ def _body(r, res, info, zoning):
     y = _rows(r, 15, 30, (11, 31, 18, 21, 30, 18, 18, 22, 11),
               ("ด้าน", "จาก → ถึง", "ระยะ (ม.)", "อะซิมุท", "แบริ่ง", "ΔE", "ΔN", "ด้านทิศ", "ยอมให้"), rows,
               title, "ด้านของแปลง", 2.8) + 6
+    # owner 1 Jan: the azimuth and the bearing at every peg — back sight to the peg before, fore sight to the next
+    rows = [(st["name"], st["back_to"], st["back_dms"], st["back_bearing"], st["fore_to"], st["fore_dms"],
+             st["fore_bearing"]) for st in P.stations(res["sides"])]
+    r.head(15, y, "อะซิมุทและแบริ่งที่หมุด")
+    y = _rows(r, 15, y + 9, (20, 20, 27, 30, 20, 27, 30),
+              ("หมุด", "ส่องหลังไป", "อะซิมุทหลัง", "แบริ่งหลัง", "ส่องหน้าไป", "อะซิมุทหน้า", "แบริ่งหน้า"), rows,
+              title, "อะซิมุทและแบริ่งที่หมุด", 2.8) + 3
+    y += r.text(15, y, 180, 12, "อะซิมุทวัดตามเข็มนาฬิกาจากทิศเหนือกริด 0–360° · แบริ่ง = มุมจากทิศเหนือหรือใต้ไปทาง"
+                "ตะวันออกหรือตะวันตก ไม่เกิน 90° · อะซิมุทหลัง = อะซิมุทของด้านที่เข้ามา ± 180°", 2.8, LP.INK,
+                Qt.AlignLeft | Qt.AlignTop, wrap=True) + 4
     rows = [(a["name"], a["interior_dms"], a["deflection_dms"], a["turn"]) for a in res["angles"]]
     r.head(15, y, "มุมที่หมุด")
     y = _rows(r, 15, y + 9, (40, 50, 50, 40), ("หมุด", "มุมภายใน", "มุมเบี่ยงเบน", "เลี้ยว"), rows, title, "มุม")

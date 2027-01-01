@@ -3565,8 +3565,22 @@ class SurveyPanel(QWidget):
             raise ValueError("คลิกหมุดอย่างน้อย 3 หมุด")
         if not rnw and not (scale and dpi):
             raise ValueError("กรอกเนื้อที่ตามเอกสาร (ไร่ งาน ตร.ว.) หรือมาตราส่วนของรูปแปลง เพื่อกำหนดขนาด")
+        lab_ = ((getattr(self, "ld_doc", None) or {}).get("fields") or {}).get("sketch_labels") or []
+        by_lab = LD.names_by_labels(px_pts, [tuple(x) for x in lab_]) if lab_ else []
+        if sum(1 for x in by_lab if x) >= max(2, len(px_pts) // 2):
+            # owner 1 Jan: each clicked peg named after the number printed beside it on the sketch; a peg with no
+            # number read keeps «หมุด n» to be typed (not a number read elsewhere on the page)
+            names = [x for x in by_lab]
+            miss = [i + 1 for i, x in enumerate(by_lab) if not x]
+        else:
+            miss = []
         pegs = LD.from_trace(px_pts, names, rnw, 0.0, north, scale, dpi)
         self.ld_fill(pegs)
+        if by_lab and any(by_lab):
+            self.ld_out.appendPlainText("\nชื่อหมุดจากตัวเลขข้างหมุดบนรูปแผนที่ในโฉนด: " + ", ".join(
+                f"{i + 1}={x}" for i, x in enumerate(by_lab) if x) + (
+                f" — หมุดที่ {', '.join(str(i) for i in miss)} อ่านเลขไม่ได้ พิมพ์ชื่อในตาราง" if miss else "") +
+                " · ตรวจกับโฉนดทุกหมุด")
         self.ld_doc = dict(self.ld_doc or {}, how="คลิกหมุดบนรูปเอกสาร ขนาดตาม" +
                            ("เนื้อที่ในเอกสาร" if rnw else f"มาตราส่วน 1:{scale:,.0f}"))
         self.landdoc_area()

@@ -115,6 +115,16 @@ def read(path: str, zone: int = 47, datum: str = "WGS84") -> dict:
     else:                                                # a photo of the deed
         text, how = _ocr_text(path)
     out = parse_text(text)
+    if ext not in (".kml", ".kmz", ".geojson", ".json", ".dxf", ".csv", ".txt") and not out.get("pegs"):
+        try:                                             # a deed's sketch: its peg numbers and where they stand
+            lab = sketch_labels(path)
+        except Exception:                                # noqa: BLE001 — a help to the reading above
+            lab = []
+        if lab:
+            f_ = out.setdefault("fields", {})
+            f_["sketch_labels"] = [list(x) for x in lab]
+            if len(lab) >= 3:
+                f_["peg_names"] = [t for t, _x, _y in lab]
     if not pegs and not out["pegs"] and ext in (".csv", ".txt"):
         out["pegs"] = loose_pegs(text)              # a local grid: small numbers, «name, E, N» per line
     if pegs:
@@ -299,10 +309,22 @@ def deed_more(text: str) -> dict:
             roads.append(r_)
     if roads:
         out["roads"] = roads
-    skip = set(re.findall(r"\d{4}", out.get("rawang", ""))) | {out.get("rawang_scale", "")}
+    raw_ = re.sub(r"\D", "", str(out.get("rawang", "")).translate(_TH_DIGITS))
+    skip = set(re.findall(r"\d{4}", out.get("rawang", ""))) | {out.get("rawang_scale", "")} | \
+        {raw_[i:i + 4] for i in range(max(0, len(raw_) - 3))}
+    # the pegs' numbers are printed on the sketch (owner 1 Jan: the deed's number, its survey page and the sheet in
+    # the header were taken for pegs): read them between the sketch's heading («รูปแผนที่» / «มาตราส่วน») and the
+    # issue line («ออก ณ วันที่»); a number of Thai and Arabic digits mixed is the OCR's misreading, not a peg
+    lines_ = str(text or "").splitlines()          # the digits as printed (a mix of ๕ and 5 is a misreading)
+    a_ = max((i for i, ln in enumerate(lines_) if re.search(r"รูปแผน|มาตรา\s*ส่วน|มาคราส|มาตราสวน", ln)), default=-1)
+    b_ = next((i for i, ln in enumerate(lines_) if i > a_ and re.search(r"ออก\s*ณ|ออกให้|เจ้าพนักงาน", ln)), len(lines_))
+    region = "\n".join(lines_[a_ + 1:b_]) if a_ >= 0 else t
     pegs = []
-    for m in re.finditer(r"(?<![\d.])(\d[ก-ฮ]\s*)?(\d{4})(?![\d.])", t):
-        v = m.group(2)
+    for m in re.finditer(r"(?<![\d๐-๙.])(\d[ก-ฮ]\s*)?([\d๐-๙]{4})(?![\d๐-๙.])", region):
+        raw = m.group(2)
+        if re.search(r"[๐-๙]", raw) and re.search(r"[0-9]", raw):
+            continue
+        v = raw.translate(_TH_DIGITS)
         if v in skip or v.startswith("25") or v in pegs:
             continue
         pegs.append(((m.group(1) or "").replace(" ", "") + v))
@@ -419,6 +441,73 @@ def from_trace(px_pts, names=None, rnw=None, side12: float = 0.0, north_deg: flo
     names = list(names or [])
     return [(names[i] if i < len(names) and names[i] else f"หมุด {i + 1}", round(e, 3), round(n, 3))
             for i, (e, n) in enumerate(pts)]
+
+
+def sketch_labels(path: str, page: int = 0) -> list:
+    """The peg numbers printed on the deed's sketch with where they stand (owner 1 Jan: reading the whole page
+    took the deed's number and the sheet for pegs, and missed the small ones): the sketch found between the heading
+    «รูปแผนที่ / มาตราส่วน» and the issue line «ออก ณ วันที่», read again enlarged four times for digits only —
+    [(number, x, y)] in the pixels of :func:`image_of` (the picture the pegs are clicked on); [] without Tesseract."""
+    import io
+    import re as _re
+    from PIL import Image, ImageOps
+    try:
+        from core import wanic_ocr as OCR
+        pt = OCR._tesseract()
+    except Exception:                                      # noqa: BLE001
+        pt = None
+    if pt is None:
+        return []
+    data, _w, _h = image_of(path, page)
+    im = Image.open(io.BytesIO(data)).convert("L")
+    W, H = im.size
+    try:                                                   # the page's Thai lines (points) → this picture's pixels
+        import pymupdf
+        with pymupdf.open(path) as doc_:
+            rect = doc_[min(page, len(doc_) - 1)].rect
+        fx = W / float(rect.width or W)
+        toks = OCR.thai_lines(path, page)
+    except Exception:                                      # noqa: BLE001
+        return []
+    top = bot = None
+    for x0, y0, x1, y1, t, _c in toks:
+        if _re.search(r"รูปแผน|มาตรา|มาคราส|มาตราสวน", t) and y1 * fx < H * 0.6:
+            top = max(top or 0.0, y1 * fx)
+    for x0, y0, x1, y1, t, _c in toks:
+        if top is not None and y0 * fx > top and _re.search(r"ออก\s*ณ|ออก$|ออกให้|เจ้าพนักงาน|วันที่", t):
+            bot = y0 * fx if bot is None else min(bot, y0 * fx)
+    if top is None:
+        return []
+    bot = bot if bot and bot > top + 40 else min(H, top + H * 0.45)
+    box = (int(W * 0.13), int(top), int(W * 0.87), int(bot))      # inside the deed's printed side borders
+    c = ImageOps.autocontrast(im.crop(box))
+    f = 4 if c.width < 1500 else 2
+    c = c.resize((c.width * f, c.height * f), Image.LANCZOS)
+    try:
+        dd = pt.image_to_data(c, lang="eng", config="--psm 11 -c tessedit_char_whitelist=0123456789",
+                              output_type=pt.Output.DICT)
+    except Exception:                                      # noqa: BLE001
+        return []
+    out = []
+    for t, x, y, w, h in zip(dd["text"], dd["left"], dd["top"], dd["width"], dd["height"]):
+        t = t.strip()
+        if _re.fullmatch(r"\d{4}", t) and not t.startswith("25"):
+            out.append((t, (x + w / 2) / f + box[0], (y + h / 2) / f + box[1]))
+    return out
+
+
+def names_by_labels(px_pts, labels, reach: float = 80.0) -> list:
+    """Each clicked peg named after the nearest label on the sketch (each label used once, nearest pairs
+    first); '' where none is within ``reach`` pixels."""
+    pairs = sorted(((math.dist(p, (x, y)), i, j) for i, p in enumerate(px_pts)
+                    for j, (_t, x, y) in enumerate(labels)), key=lambda q: q[0])
+    name, used = [""] * len(px_pts), set()
+    for dd, i, j in pairs:
+        if dd > reach or name[i] or j in used:
+            continue
+        name[i] = labels[j][0]
+        used.add(j)
+    return name
 
 
 def image_of(path: str, page: int = 0, zoom: float = 2.0):
