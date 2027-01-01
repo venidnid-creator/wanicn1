@@ -1142,12 +1142,15 @@ def deed_links(fields: dict) -> dict:
     lat, lon, _h = S.shift(la0, lo0, 0.0, "Indian 1975", "WGS84", "KMR102")
     u = S.to_utm(lat, lon, "WGS84")
     out.update(latlon=(lat, lon), utm=(u["E"], u["N"], u["zone"]), approx_m=half * 2 ** .5,
-               utm_indian=(r["E"] + half, r["N"] + half, r["zone"]))
+               utm_indian=(r["E"] + half, r["N"] + half, r["zone"]),
+               frame=(r["E"], r["N"], r["E"] + r["size"], r["N"] + r["size"], r["zone"], r["no"]))
     out["lines"] += [f"ตำแหน่งที่ดินในประเทศไทย (จากระวาง {r['no']} · โดยประมาณ ± {half * 2 ** .5:,.0f} ม. ถึงผูกพิกัดหมุดจริง):",
                      f"  ละติจูด {lat:.6f}° ลองจิจูด {lon:.6f}° (WGS 84)",
                      f"  UTM WGS 84 โซน {u['zone']}: N {u['N']:,.3f} E {u['E']:,.3f}",
                      f"  UTM Indian 1975 โซน {r['zone']} (ระบบของระวางกรมที่ดิน): N {r['N'] + half:,.3f} "
                      f"E {r['E'] + half:,.3f}",
+                     f"  กรอบระวาง {r['no']} (Indian 1975): N {r['N']:,.0f}–{r['N'] + r['size']:,.0f} "
+                     f"E {r['E']:,.0f}–{r['E'] + r['size']:,.0f} — แปลงต้องอยู่ในกรอบนี้ (ยึดระวางเป็นหลัก)",
                      f"  Google Maps: https://www.google.com/maps/search/?api=1&query={lat:.6f},{lon:.6f}",
                      f"  Google Earth: https://earth.google.com/web/@{lat:.6f},{lon:.6f},60a,1500d,35y,0h,0t,0r",
                      "  แปลงพื้นหลักฐาน Indian 1975 → WGS 84 ตามมาตรฐาน กมร. 102-2551 (ΔX 204.5 ΔY 837.9 ΔZ 294.8 ม. "
@@ -1246,3 +1249,14 @@ def sheet_frame_text(sh: dict) -> list:
         u = S.to_utm(la, lo, "WGS84")
         out.append(f"  {lab} {la:.4f}°, {lo:.4f}° → โซน {u['zone']} N {u['N']:,.0f} E {u['E']:,.0f}")
     return out
+
+
+def in_sheet(frame, lat: float, lon: float) -> dict:
+    """Whether a WGS 84 point lies in the land sheet's frame (Indian 1975 UTM) — owner 1 Jan «โดยยึดระวางเป็นหลัก»:
+    {"inside", "E", "N", "margin_m"} (margin < 0 outside, by that much)."""
+    from core import wanic_survey as S
+    e0, n0, e1, n1, zone = frame[:5]
+    la, lo, _h = S.shift(lat, lon, 0.0, "WGS84", "Indian 1975", "KMR102")
+    u = S.to_utm(la, lo, "Indian 1975", zone)
+    m = min(u["E"] - e0, e1 - u["E"], u["N"] - n0, n1 - u["N"])
+    return {"inside": m >= 0, "E": u["E"], "N": u["N"], "margin_m": m}

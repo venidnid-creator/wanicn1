@@ -375,7 +375,14 @@ def test_landsmaps_box_places_the_parcel_exactly():
     assert f["rawang"] == "4625 II 2498-2" and f["rawang_scale"] == "1000" and f["tambon"] == "ไม้ขาว"
     assert "deed" not in f or "x" not in f["deed"]                       # the hidden digits are not taken
     assert (sp.ld_rai.value(), sp.ld_ngan.value(), sp.ld_wa.value()) == (1, 3, 50.5)
-    assert info["latlon"] == (8.1424932, 98.31371527) and sp._real_quiet()
+    assert info["latlon"] == (8.1424932, 98.31371527) and sp._real_quiet() and sp._real_quiet_table()
+    pegs = sp.landdoc_pegs()                                           # owner 1 Jan: the table itself on real N E
+    assert 424300 < pegs[0][1] < 424500 and 900000 < pegs[0][2] < 900200
+    assert "ตารางหมุดเป็นพิกัดจริงแล้ว" in sp.ld_out.toPlainText()
+    assert "อยู่ในกรอบระวาง ✓" in sp.ld_out.toPlainText()               # checked against the deed's sheet
+    from core import wanic_parcel as PA
+    fr = PA.deed_links({"rawang": "4625 II 2498-2", "rawang_scale": "1000"})["frame"]
+    assert PA.in_sheet(fr, 8.1424932, 98.31371527)["inside"] and not PA.in_sheet(fr, 8.20, 98.31)["inside"]
     assert "8.14249320, 98.31371527" in sp.ld_out.toPlainText()
     got = []
     sp.landdoc_road_sides = lambda sides=None: got.append("sides") or []

@@ -3355,11 +3355,57 @@ class SurveyPanel(QWidget):
             from core import wanic_parcel as PA_
             lines = [f"ค่าพิกัดแปลงจาก LandsMaps (กลางแปลง): {ll[0]:.8f}, {ll[1]:.8f} (WGS 84) · UTM โซน {u['zone']} "
                      f"N {u['N']:,.3f} E {u['E']:,.3f}", PA_.z_line(ll[0], ll[1]).strip()]
-            if len(self.landdoc_pegs()) >= 3 and not self._real_quiet_table():
+            # the deed's sheet is the authority (owner 1 Jan «โดยยึดระวางเป็นหลัก»): LandsMaps' point is checked against it
+            fr = (PA_.deed_links(self.ld_doc.get("fields") or {}) or {}).get("frame")
+            use_ll = True
+            if fr:
+                chk = PA_.in_sheet(fr, ll[0], ll[1])
+                if chk["inside"]:
+                    lines.append(f"ตรวจกับระวาง {fr[5]}: ค่าพิกัดแปลงอยู่ในกรอบระวาง ✓ (ห่างขอบใกล้สุด {chk['margin_m']:,.0f} ม.)")
+                else:
+                    use_ll = False
+                    lines.append(f"⚠ ค่าพิกัดแปลงของ LandsMaps อยู่นอกกรอบระวาง {fr[5]} ({-chk['margin_m']:,.0f} ม.) — ยึดระวาง"
+                                 "เป็นหลัก: ผูกที่กลางระวาง ตรวจเลขระวางหรือแปลงที่ค้นใน LandsMaps อีกครั้ง")
+            if len(self.landdoc_pegs()) >= 3 and not self._real_quiet_table() and not use_ll:
+                self._ld_tie(self._with_sheet_scale(str(self.ld_doc["fields"]["rawang"])))
+                lines += self.table_to_real("กลางระวางในโฉนด (โดยประมาณ)")
+            elif len(self.landdoc_pegs()) >= 3 and not self._real_quiet_table():
                 self._ld_tie(f"{ll[0]:.8f}, {ll[1]:.8f}")
                 lines.append("ผูกพิกัดหมุดที่ค่าพิกัดแปลงของ LandsMaps แล้ว — ทุกแท็บ ผังเมือง Google ใช้ตำแหน่งนี้")
+                lines += self.table_to_real("ค่าพิกัดแปลงของ LandsMaps")
             self.ld_out.appendPlainText("\n".join(lines))
         return info
+
+    def table_to_real(self, how: str) -> list:
+        """The peg table written on real coordinates once the parcel is tied (owner 1 Jan «จะได้รู้ว่าที่ดินที่นำเข้ามา
+        อยู่ที่ไหน N E Z อะไร จึงจะคำนวณได้»): every peg's UTM E N in the tie's datum, and Z from the elevation tiles
+        where the table has none. Lines for the output box."""
+        from core import wanic_parcel as PA
+        self.pa_res = None
+        res = self.parcel_run()
+        t_ = res.get("tie")
+        if not t_:
+            return []
+        zs = {nm: z for nm, _e, _n, z in self.landdoc_rows()}
+        z_, d_ = self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84"
+        rows, got_z = [], 0
+        for nm, (e, n) in zip(res["names"], t_["pts"]):
+            z = zs.get(nm)
+            if z is None:
+                la, lo = S.from_utm(e, n, z_, d_)[:2]
+                if d_ != "WGS84":
+                    la, lo, _h = S.shift(la, lo, 0.0, d_, "WGS84", "KMR102")
+                z = PA.dem_height(la, lo)
+                if z is not None:
+                    z = round(z, 2)
+                    got_z += 1
+            rows.append((nm, e, n, z))
+        self.ld_fill(rows)
+        self.pa_res = None
+        out = [f"ตารางหมุดเป็นพิกัดจริงแล้ว ({how} · {d_} โซน {z_}):"]
+        out += [f"  {nm}: N {n:,.3f} E {e:,.3f}" + (f" Z {z:,.2f}" if z is not None else " Z —") for nm, e, n, z in rows]
+        out.append(f"  Z: {PA.SOURCE_DEM}" if got_z else "  Z: ต่ออินเทอร์เน็ตเพื่ออ่านระดับประมาณ หรือเดินระดับจากหมุด รทก.")
+        return out
 
     def _real_quiet_table(self) -> bool:
         from core import wanic_parcel as PA
@@ -3462,6 +3508,7 @@ class SurveyPanel(QWidget):
                 if self._ld_tie(self._with_sheet_scale(str(f_["rawang"]))):
                     self.ld_out.appendPlainText("ผูกพิกัดหมุดโดยประมาณจากระวางในโฉนดแล้ว — ใส่ค่าพิกัดแปลงจาก LandsMaps หรือ "
                                                 "หมุดที่รู้พิกัดเพื่อให้ตรงตำแหน่ง")
+                    self.ld_out.appendPlainText("\n".join(self.table_to_real("กลางระวางในโฉนด (โดยประมาณ)")))
             except ValueError as e:
                 self.ld_out.appendPlainText(f"ยังผูกพิกัดจากระวางไม่ได้: {e}")
         return pegs

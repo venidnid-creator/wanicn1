@@ -435,3 +435,4 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 (179) 1 Jan — owner sent กมร. 102-2551 page: deed_links and zoning_open use S.shift(..., 'KMR102') and print the standard.
 (180) 1 Jan — PA.l7018_of('4625' | '4625 II') → sheet bounds (col ⌊(λ−75)·2⌋, row ⌊φ·2⌋+9; I NE II SE III SW IV NW); SurveyPanel._l7018_note used by _pa_known and _ld_tie (no tie, in-sheet check against deed_links latlon).
 (181) 1 Jan — PA.dem_height (georef.dem AWS terrarium z13, offline → None), PA.z_line, PA.sheet_frame_text; deed_links and landdoc_landsmaps print Z; _l7018_note prints the frame N E.
+(182) 1 Jan — SurveyPanel.table_to_real(how): parcel_run tie → ld_fill real E N, Z by PA.dem_height where empty; called after the rawang auto-tie and the LandsMaps tie. deed_links returns frame (Indian 1975 E0 N0 E1 N1 zone no); PA.in_sheet(frame, lat, lon); LandsMaps point outside the frame → tie to the sheet (owner «ยึดระวางเป็นหลัก»).
