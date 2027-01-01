@@ -210,6 +210,20 @@ def _thin(mask):
     return img[1:-1, 1:-1].astype(bool)
 
 
+def _grow(m, r):
+    import numpy as np
+    out = m.copy()
+    for _k in range(r):
+        g = out.copy()
+        g[1:, :] |= out[:-1, :]; g[:-1, :] |= out[1:, :]; g[:, 1:] |= out[:, :-1]; g[:, :-1] |= out[:, 1:]
+        out = g
+    return out
+
+
+def _shrink(m, r):
+    return ~_grow(~m, r)
+
+
 def _simplify(pts, tol):
     """Douglas–Peucker."""
     if len(pts) < 3:
@@ -224,7 +238,7 @@ def _simplify(pts, tol):
     return _simplify(pts[:i + 2], tol)[:-1] + _simplify(pts[i + 1:], tol)
 
 
-def road_lines(png: bytes, min_len_px: int = 25) -> list:
+def road_lines(png: bytes, min_len_px: int = 25, gap_px: int = 150) -> list:
     """The roads of a street-map picture (Esri World Street Map: white roads on a coloured ground) as centre lines in
     its pixels [[(col, row), …], …]: the white pixels thinned, followed from end to end and junction to junction."""
     import io
@@ -237,6 +251,12 @@ def road_lines(png: bytes, min_len_px: int = 25) -> list:
     arr = np.frombuffer(bytes(img.constBits()), np.uint8)
     arr = arr.reshape(h, img.bytesPerLine())[:, :w * 3].reshape(h, w, 3).astype(int)
     white = (arr.min(axis=2) >= 228)                     # the ground is ~(243, 240, 207): its blue channel tells it
+    # a road's name is printed over the road (dark letters, a white halo): the letters are bridged — a closing of the
+    # road pixels by a few pixels (grow, then shrink) before the thinning
+    grey = (arr.max(axis=2) < 150)                         # the letters
+    near = _grow(white, 7)
+    white = white | (grey & near)
+    white = _shrink(_grow(white, 4), 4) | white
     sk = _thin(white)
     ys, xs = np.nonzero(sk)
     pix = set(zip(xs.tolist(), ys.tolist()))
@@ -284,7 +304,80 @@ def road_lines(png: bytes, min_len_px: int = 25) -> list:
             lines.append(walk(a, nb[0]))
         left = pix - used
     lines = _join(lines, 4.0)
+    lines = [ln for ln in lines if len(ln) >= 6]
+    lines = _bridge(lines, gap_px)
     return [_simplify(ln, 1.5) for ln in lines if len(ln) >= min_len_px]
+
+
+def _heading(ln, at_end: bool, k: int = 12):
+    """The way a line runs out at its end (unit vector, outward)."""
+    if at_end:
+        a, b = ln[max(0, len(ln) - 1 - k)], ln[-1]
+    else:
+        a, b = ln[min(len(ln) - 1, k)], ln[0]
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L = math.hypot(dx, dy) or 1.0
+    return dx / L, dy / L
+
+
+def _bridge(lines, gap):
+    """The gaps a street map leaves (a road's name written over it, a broken junction — owner 1 Jan «ในเส้นที่ขาดหาย
+    ให้โปรแกรมเติมให้เต็มได้เลย ตามค่าความน่าจะเป็นไปได้»): a free end is carried on to the likeliest line — another
+    free end ahead of it (both pointing at each other within 35°) joined into one line, else the nearest point of
+    another line ahead of it (a T junction) — when it is within ``gap`` px."""
+    def free_ends(ls):
+        out = []
+        for i, ln in enumerate(ls):
+            for at_end in (False, True):
+                p = ln[-1] if at_end else ln[0]
+                touch = any(j != i and min(math.dist(p, q) for q in (o[0], o[-1])) <= 4.0 for j, o in enumerate(ls))
+                if not touch:
+                    out.append((i, at_end, p))
+        return out
+    cos35 = math.cos(math.radians(35))
+    changed = True
+    while changed:
+        changed = False
+        fe = free_ends(lines)
+        best = None
+        for i, ae, p in fe:                                   # end to end
+            h = _heading(lines[i], ae)
+            for j, be, q in fe:
+                if j == i:
+                    continue
+                d = math.dist(p, q)
+                if d > gap or d < 1e-6:
+                    continue
+                v = ((q[0] - p[0]) / d, (q[1] - p[1]) / d)
+                hq = _heading(lines[j], be)
+                if h[0] * v[0] + h[1] * v[1] >= cos35 and -(hq[0] * v[0] + hq[1] * v[1]) >= cos35:
+                    if best is None or d < best[0]:
+                        best = (d, i, ae, j, be)
+        if best:
+            _d, i, ae, j, be = best
+            a = lines[i] if ae else lines[i][::-1]
+            b = lines[j] if not be else lines[j][::-1]
+            lines = [ln for k, ln in enumerate(lines) if k not in (i, j)] + [a + b]
+            changed = True
+            continue
+        for i, ae, p in fe:                                   # end to a line ahead (T junction)
+            h = _heading(lines[i], ae)
+            hit = None
+            for j, o in enumerate(lines):
+                if j == i:
+                    continue
+                for q in o[::2]:
+                    d = math.dist(p, q)
+                    if d > gap or d < 1e-6:
+                        continue
+                    v = ((q[0] - p[0]) / d, (q[1] - p[1]) / d)
+                    if h[0] * v[0] + h[1] * v[1] >= cos35 and (hit is None or d < hit[0]):
+                        hit = (d, q)
+            if hit:
+                lines[i] = (lines[i] + [hit[1]]) if ae else ([hit[1]] + lines[i])
+                changed = True
+                break
+    return lines
 
 
 def _join(lines, tol):
