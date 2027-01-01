@@ -534,7 +534,7 @@ def test_road_names_table_sets_names_and_numbers():
     sp._made_roads = [a, b]
     out = sp.road_names_edit([("ทางหลวงชนบท ภก.", "3034"), ("ซอยบ่อสอมไม้ขาว", "")])
     assert out == ["ทางหลวงชนบท ภก. 3034", "ซอยบ่อสอมไม้ขาว"]
-    assert a[0].name.startswith("ทางหลวงชนบท ภก. 3034 กว้าง")
+    assert "ทางหลวงชนบท ภก. 3034 กว้าง" in a[0].name and a[0].name.startswith("ถนนนอกแปลง: ")
 
 
 def test_takua_pa_factory_table():
@@ -701,3 +701,23 @@ def test_the_line_drawn_last_is_the_road_line_without_selecting_it():
     sp.ld_road_w.setValue(7.0)
     g, _r = sp.landdoc_road()
     assert "กว้าง 7.00 ม." in g.name and "ยาว" in g.name
+
+
+def test_a_road_is_split_into_the_part_inside_and_the_part_outside_the_parcel():
+    """Owner 1 Jan «แยกกัน ระหว่าง ถนนในแปลง กับ ถนนนอกแปลง»."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from tests.test_wanic_building import _App
+    from plugins.wanic_survey import SurveyPanel
+    app = _App(Scene())
+    sp = SurveyPanel(app)
+    sp.ld_fill([("A", 0.0, 0.0), ("B", 50.0, 0.0), ("C", 50.0, 30.0), ("D", 0.0, 30.0)])
+    sp.ld_road_w.setValue(6.0)
+    g, _r = sp.landdoc_road([(-30.0, 15.0), (80.0, 15.0)])       # through the parcel and out both sides
+    parts = [x for x in app.scene.groups if (x.ext or {}).get("wanic_site_road")]
+    where = {x.ext["wanic_site_road"]["where"]: x.ext["wanic_site_road"] for x in parts}
+    assert set(where) == {"ถนนในแปลง", "ถนนนอกแปลง"}
+    assert abs(where["ถนนในแปลง"]["length"] - 50.0) < 1e-6 and abs(where["ถนนนอกแปลง"]["length"] - 60.0) < 1e-6
+    assert abs(where["ถนนในแปลง"]["area"] - 300.0) < 0.5
+    assert g.name.startswith("ถนนในแปลง: ")

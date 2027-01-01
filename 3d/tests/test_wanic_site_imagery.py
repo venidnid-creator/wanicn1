@@ -71,7 +71,9 @@ def test_the_panel_puts_the_picture_under_the_pegs_and_makes_the_road():
     assert rec["corners"] and st and sp.ld_doc.get("site_imagery")
     g, roads = sp.landdoc_road([(-10, -5, 0), (60, -5, 0)])
     assert g.ext["wanic_site_road"]["w"] == 6.0 and roads[-1]["name"] == "ถนนสาธารณะ"
-    assert "ยาว 70.00 ม." in g.name
+    # owner 1 Jan: split at the boundary — the part in the parcel and the part outside, 70 m together
+    parts = sp._road_parts[id(g)]
+    assert abs(sum(x.ext["wanic_site_road"]["length"] for x in parts) - 70.0) < 1e-6
 
 
 def test_the_site_plan_has_the_picture_the_road_and_the_real_key_map():

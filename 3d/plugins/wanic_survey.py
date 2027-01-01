@@ -4998,48 +4998,71 @@ class SurveyPanel(QWidget):
             if len(pg_) >= 3:
                 o_ = (pg_[0][1], pg_[0][2])
                 clip = [(e - o_[0], n - o_[1]) for _m, e, n in pg_]
-        parts = [ring]
-        if clip:
-            from shapely.geometry import Polygon as _Poly
+        # owner 1 Jan «แยกกัน ระหว่างถนนในแปลง กับถนนนอกแปลง»: the strip split at the parcel's boundary — the part
+        # inside and the part outside are two objects, each with its own colour, length and area
+        from shapely.geometry import LineString as _Line, Polygon as _Poly
+        pg_ = self.landdoc_pegs()
+        P_ = None
+        if len(pg_) >= 3:
+            o_ = (pg_[0][1], pg_[0][2])
             try:
-                g_ = _Poly(ring).buffer(0).intersection(_Poly(clip).buffer(0))
-                parts = [[tuple(map(float, c)) for c in list(q.exterior.coords)[:-1]]
-                         for q in (getattr(g_, "geoms", None) or [g_]) if not q.is_empty and q.area > 0.01]
-            except Exception:                              # noqa: BLE001 — the strip as drawn
-                parts = [ring]
-            if not parts:
-                raise ValueError("แนวถนนอยู่นอกแปลงที่ดินทั้งหมด — ถนนสร้างได้เฉพาะในแปลง")
-        for part in parts:
-            f = m.add_face([_V(x, y, 0.017) for x, y in part])
-            if f is None:
-                raise ValueError("สร้างผิวถนนไม่ได้ — แนวถนนตัดกันเองหรือเลี้ยวแคบเกินความกว้าง")
-            f.attrs.update({"color": (0.32, 0.32, 0.34), "mat": "ผิวถนน"})
-        # the road's edges in red (owner 1 Jan «เส้นขอบถนนสีแดง»): thin red bands just inside each edge of the surface
-        for part in parts:
-            n_p = len(part)
-            for j in range(n_p):
-                p1, p2 = part[j], part[(j + 1) % n_p]
-                try:
-                    q = SIM.road_strip([p1, p2], 0.20)
-                except ValueError:
-                    continue
-                if clip:
+                P_ = _Poly([(e - o_[0], n - o_[1]) for _m, e, n in pg_]).buffer(0)
+            except Exception:                              # noqa: BLE001
+                P_ = None
+        S_ = _Poly(ring).buffer(0)
+
+        def rings_of(gm):
+            return [[tuple(map(float, c)) for c in list(q.exterior.coords)[:-1]]
+                    for q in (getattr(gm, "geoms", None) or [gm]) if not q.is_empty and q.area > 0.01]
+        if P_ is not None and not P_.is_empty:
+            inside, outside_ = rings_of(S_.intersection(P_)), rings_of(S_.difference(P_))
+            cl = _Line(xy)
+            L_in, L_out = cl.intersection(P_).length, cl.difference(P_).length
+        else:
+            inside, outside_ = [], [ring]
+            L_in, L_out = 0.0, sum(math.dist(xy[i], xy[i + 1]) for i in range(len(xy) - 1))
+        if clip is True or clip:
+            # a road along the parcel's sides (owner 1 Jan «ให้สร้างในที่ดิน ในแปลงเท่านั้น ห้ามออกนอกแปลงที่ดิน»)
+            outside_, L_out = [], 0.0
+            if not inside:
+                raise ValueError("แนวถนนอยู่นอกแปลงที่ดินทั้งหมด — ถนนตามด้านแปลงสร้างได้เฉพาะในแปลง")
+
+        def build(parts, colour, label, L_):
+            m_ = Mesh()
+            for part in parts:
+                f = m_.add_face([_V(x, y, 0.017) for x, y in part])
+                if f is None:
+                    raise ValueError("สร้างผิวถนนไม่ได้ — แนวถนนตัดกันเองหรือเลี้ยวแคบเกินความกว้าง")
+                f.attrs.update({"color": colour, "mat": "ผิวถนน", "where": label})
+            # the road's edges in red (owner 1 Jan «เส้นขอบถนนสีแดง»): thin red bands just inside each edge
+            for part in parts:
+                pp = _Poly(part).buffer(0)
+                n_p = len(part)
+                for j in range(n_p):
                     try:
-                        from shapely.geometry import Polygon as _Poly
-                        qq = _Poly(q).intersection(_Poly(part).buffer(0))
+                        q = SIM.road_strip([part[j], part[(j + 1) % n_p]], 0.20)
+                        qq = _Poly(q).intersection(pp)
                         q = [tuple(map(float, c)) for c in list(qq.exterior.coords)[:-1]] if qq.area > 1e-4 else None
                     except Exception:                      # noqa: BLE001
-                        pass
-                if not q:
-                    continue
-                fe = m.add_face([_V(x, y, 0.019) for x, y in q])
-                if fe is not None:
-                    fe.attrs.update({"color": (0.9, 0.1, 0.1), "mat": "ขอบถนน"})
-        L = sum(math.dist(xy[i], xy[i + 1]) for i in range(len(xy) - 1))
-        g = Group(m, name=f"{name} กว้าง {w:.2f} ม. ยาว {L:,.2f} ม.")
+                        q = None
+                    if not q:
+                        continue
+                    fe = m_.add_face([_V(x, y, 0.019) for x, y in q])
+                    if fe is not None:
+                        fe.attrs.update({"color": (0.9, 0.1, 0.1), "mat": "ขอบถนน"})
+            area_ = sum(_Poly(pt).area for pt in parts)
+            g_ = Group(m_, name=f"{label}: {name} กว้าง {w:.2f} ม. ยาว {L_:,.2f} ม.")
+            g_.ext = {"wanic_site_road": {"pts": [list(p) for p in xy], "w": w, "name": name, "where": label,
+                                          "length": L_, "area": area_}}
+            return g_
+        made_g = []
+        if inside:
+            made_g.append(build(inside, (0.30, 0.30, 0.32), "ถนนในแปลง", L_in))
+        if outside_:
+            made_g.append(build(outside_, (0.58, 0.58, 0.60), "ถนนนอกแปลง", L_out))
+        g = made_g[0]
         table = self.landdoc_pegs()
         o = (table[0][1], table[0][2]) if table else (0.0, 0.0)
-        g.ext = {"wanic_site_road": {"pts": [list(p) for p in xy], "w": w, "name": name}}
         roads = []
         pn = self._building_panel()
         if pn is not None:
@@ -5048,12 +5071,19 @@ class SurveyPanel(QWidget):
             {"pts": [[x + o[0], y + o[1]] for x, y in xy], "w": w, "name": name}]
         put = self._site_info_put(site_roads=roads)
         if self.app is not None and getattr(self.app, "viewport", None) is not None:
-            from core.history import InsertGroupCommand
-            self.app.viewport.history.execute(InsertGroupCommand(g))
+            from core.history import CompoundCommand, InsertGroupCommand
+            self.app.viewport.history.execute(CompoundCommand([InsertGroupCommand(x) for x in made_g]))
             self.app.viewport.update()
-        self.ld_out.appendPlainText(f"\nสร้าง{name} กว้าง {w:.2f} ม. ยาว {L:,.2f} ม. ตามเส้นที่เลือก"
+        self.ld_out.appendPlainText(f"\nสร้าง{name} กว้าง {w:.2f} ม.: " + " · ".join(
+            x.ext["wanic_site_road"]["where"] + f" ยาว {x.ext['wanic_site_road']['length']:,.2f} ม. เนื้อที่ "
+            f"{x.ext['wanic_site_road']['area']:,.2f} ตร.ม." for x in made_g)
                                     + (" — ใส่ในแบบผังบริเวณแล้ว (ด้านแปลงที่ติดถนน: ด้านที่ใกล้แนวถนนที่สุด)" if put else
                                        " — ยังไม่มีอาคาร: แบบผังบริเวณจะใช้ถนนนี้เมื่อสร้างอาคาร"))
+        # the other half of the same road (kept on the panel, not in the model: a group in ``ext`` would not save)
+        if not hasattr(self, "_road_parts"):
+            self._road_parts = {}
+        for x in made_g:
+            self._road_parts[id(x)] = made_g
         return g, roads
 
     def road_sides(self) -> list:
@@ -5195,7 +5225,9 @@ class SurveyPanel(QWidget):
             full = (f"{nm} {no}".strip() if nm.startswith("ทางหลวง") else
                     (f"{nm} (ถนนหมายเลข {no})" if nm and no else (f"ถนนหมายเลข {no}" if no else nm))) or old
             r_["name"] = full
-            g.name = re.sub(r"^.*?(?= กว้าง )", full, g.name)
+            for g_p in (getattr(self, "_road_parts", {}) or {}).get(id(g), [g]):
+                g_p.name = re.sub(r"^((?:ถนน(?:ใน|นอก)แปลง: )?).*?(?= กว้าง )", lambda m_: m_.group(1) + full, g_p.name)
+                g_p.ext.setdefault("wanic_site_road", {})["name"] = full
             for srd in site:
                 if srd.get("name") == old:
                     srd["name"] = full
