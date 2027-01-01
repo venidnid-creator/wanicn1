@@ -41,7 +41,7 @@ def test_a_step_opens_its_page_and_selects_its_pieces():
     sb.show_part("column")
     sb.make()
     got = st.pick_step(5)                                            # columns and beams
-    assert sb.part() == "column"
+    assert sb.part() == "beam"                                       # columns stand: on to the beams (1 Jan)
     assert got and all(g in app.scene.selection for g in got)
     assert all((g.ext or {}).get("wanic_selfbuild", {}).get("part") in ("column", "beam") for g in got)
     st.pick_step(0)
@@ -90,3 +90,60 @@ def test_roof_chip_goes_through_the_building_panel(monkeypatch):
     s = pn.data()["settings"]
     assert pn.roof.currentData() == B.FLAT_ROOF and s["roof"] == B.FLAT_ROOF and s.get("roof_slab")
     assert st.current_roof() == "flat"
+
+
+def test_stumps_stand_on_every_grid_node_and_belong_to_step_3():
+    """Owner 1 Jan «มีหลายขั้นตอนที่ยังสร้างไม่ครบ»: the stump page built one stump at the point only; now every grid
+    node (as piles, footings and columns), and step 3 picks the stumps, step 4 the ground beams alone."""
+    from plugins.wanic_struct_steps import pieces_of_step
+    app, sb, st = _panels()
+    sb.types.buttons()[3].setChecked(True)                          # grid 3 × 2 → 12 nodes
+    sb.make()
+    sb.show_part("stump")
+    for b in sb.types.buttons():
+        b.setChecked(b.property("key") == "stump")
+    assert sb.where.currentData() == "grid"
+    assert len(sb.make()) == 12
+    for b in sb.types.buttons():
+        b.setChecked(b.property("key") == "gb")
+    gb = sb.make()
+    assert len(pieces_of_step(app.scene, 2)) == 12
+    assert len(pieces_of_step(app.scene, 3)) == len(gb)
+
+
+def test_footings_from_the_rebar_tab_are_step_2():
+    from core.scene import Scene  # noqa: F401
+    from plugins.wanic_struct_steps import pieces_of_step
+    app, _sb, _st = _panels()
+
+    class G:
+        hidden = False
+        ext = {"wanic_rebar_tool": {"role": "concrete"}}
+    app.scene.groups.append(G())
+    assert len(pieces_of_step(app.scene, 1)) == 1 and not pieces_of_step(app.scene, 2)
+
+
+def test_roof_frame_has_its_truss_and_wall_plates():
+    """Owner 1 Jan «โครงถักไม่มี · อะเส อื่น ๆ อีกหลายชุด»."""
+    from core import wanic_selfbuild as S
+    sp = S.defaults()
+    for t, n in (("gable", 4), ("hip", 2), ("shed", 4)):
+        sp["type"] = t
+        out = S.build("roof_frame", sp, ([0, 4, 8, 11.5], [0, 4, 7], 0.0))
+        truss = out[-1]
+        q = {a: v for a, _u, v in truss.ext[S.EXT]["qty"]}
+        assert f"({n} ชุด)" in truss.name and q["อะเส (เหล็กรูปพรรณ)"] == 37.0
+        assert q["ดั้ง (เหล็กรูปพรรณ)"] > 0 and q["ค้ำยัน (เหล็กรูปพรรณ)"] > 0
+
+
+def test_step_6_goes_on_to_the_beams_once_the_columns_stand():
+    """Owner 1 Jan «คานบนไม่มี»: step 6 opened the column page only."""
+    app, sb, st = _panels()
+    sb.types.buttons()[0].setChecked(True)
+    sb.make()
+    st.pick_step(5)
+    assert sb.part() == "column"
+    sb.where.setCurrentIndex(1)
+    sb.make()
+    st.pick_step(5)
+    assert sb.part() == "beam"

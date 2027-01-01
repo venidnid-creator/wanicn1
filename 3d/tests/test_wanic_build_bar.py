@@ -137,3 +137,32 @@ def test_ok_builds_the_camp_or_the_pitch_without_a_house(monkeypatch):
         assert gs, key
         assert any(((g.ext or {}).get(B.EXT_KEY) or {}).get("part") == kind or kind in str(g.name) or
                    "ค่ายมวย" in str(g.name) or "โดม" in str(g.name) for g in gs), key
+
+
+def test_rebar_of_a_self_built_set_calculates_it_first(monkeypatch):
+    """Owner 1 Jan «เหล็กเสริมไม่แสดง»: pieces built one by one had no bars and the icon only said «no rooms»; now
+    the set is calculated (built again from the result) and the bars are shown."""
+    from plugins.wanic_build_bar import BuildBar
+    from plugins.wanic_building import BuildingPanel
+    from plugins.wanic_selfbuild_panel import SelfBuildPanel
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    app = _App(Scene())
+    win = QMainWindow()
+    app.window = win
+    panel = BuildingPanel(app)
+    win._wanic_building = panel
+    sb = SelfBuildPanel(app)
+    win._wanic_selfbuild = sb
+    sb.types.buttons()[0].setChecked(True)
+    sb.make()
+    for part in ("footing", "column", "beam"):
+        sb.show_part(part)
+        sb.where.setCurrentIndex(1) if part != "beam" else None
+        sb.make()
+    bb = BuildBar(app)
+    bb.build()
+    assert not bb._designed() and bb._from_selfbuild()
+    bb.run("rebar")
+    assert bb._designed() and panel.rebar_btn.isChecked()
+    assert any(getattr(g, "name", "").startswith(("เหล็ก", "DB", "RB")) or "rebar" in str((g.ext or {})).lower()
+               for g in app.scene.groups if not g.hidden)

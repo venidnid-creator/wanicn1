@@ -719,6 +719,44 @@ def _build_roof_frame(spec, grid):
         _box(m, x0 + d, ym - 0.05, x1 - d, ym + 0.05, top + rise, top + rise + 0.15)
     elif typ != "shed":
         _box(m, x0, (y0 + y1) / 2 - 0.05, x1, (y0 + y1) / 2 + 0.05, top + rise, top + rise + 0.15)
+    # owner 1 Jan «โครงถักไม่มี · อะเส อื่น ๆ อีกหลายชุด»: the truss under the rafters, as the building panel's roof —
+    # อะเส on the outer grid lines, and on every grid line across: ขื่อ, ดั้ง and ค้ำยัน from the king post to the rafters
+    xs, ys, _z = _need_grid(grid)
+    tm = Mesh()
+    gx0, gx1, gy0, gy1 = xs[0], xs[-1], ys[0], ys[-1]
+    wp = 0.10
+    L_wp = 0.0
+    for (a, b) in (((gx0, gy0), (gx1, gy0)), ((gx0, gy1), (gx1, gy1)), ((gx0, gy0), (gx0, gy1)), ((gx1, gy0), (gx1, gy1))):
+        _box(tm, min(a[0], b[0]) - wp / 2, min(a[1], b[1]) - wp / 2, max(a[0], b[0]) + wp / 2, max(a[1], b[1]) + wp / 2,
+             top - wp, top)
+        L_wp += math.dist(a, b)
+    L_tie = L_king = L_strut = 0.0
+    n_truss = 0
+    Wg = gy1 - gy0
+    for xg in xs:
+        if typ == "hip" and (xg - x0 < dh - 1e-6 or x1 - xg < dh - 1e-6):
+            continue                                   # a hip's end bays have jack rafters, no full truss
+        n_truss += 1
+        _box(tm, xg - 0.025, gy0, xg + 0.025, gy1, top, top + 0.10)                      # ขื่อ (a pair of C)
+        L_tie += Wg
+        if typ == "shed":
+            yk, hk = gy1, (gy1 - y0) * tn
+        else:
+            yk, hk = ym, (ym - y0) * tn
+        _box(tm, xg - 0.04, yk - 0.04, xg + 0.04, yk + 0.04, top + 0.10, top + hk)        # ดั้ง
+        L_king += max(hk - 0.10, 0.0)
+        sides = ((gy0,) if typ == "shed" else (gy0, gy1))
+        for ye in sides:                               # ค้ำยัน: the king post's foot to the rafter's middle
+            ymid = (ye + yk) / 2
+            zr = top + (abs(ymid - (y0 if ye == gy0 else y1))) * tn
+            a_, b_ = (xg, yk, top + 0.10), (xg, ymid, zr - sec)
+            _sloped(tm, a_, b_, 0.05)
+            L_strut += math.dist(a_, b_)
+    truss_qty = [("อะเส (เหล็กรูปพรรณ)", "ม.", L_wp), ("ขื่อ (เหล็กรูปพรรณ คู่)", "ม.", 2 * L_tie),
+                 ("ดั้ง (เหล็กรูปพรรณ)", "ม.", L_king), ("ค้ำยัน (เหล็กรูปพรรณ)", "ม.", L_strut)]
+    truss = _group(tm, f"โครงถัก อะเส ขื่อ ดั้ง ค้ำยัน ({n_truss} ชุด)", "roof_frame", "truss", "โครงหลังคา",
+                   COLOURS["steel"], spec, truss_qty,
+                   [("โครงถัก", f"{n_truss} ชุด ตามแนวกริด"), ("อะเส", f"{L_wp:.2f} ม. รอบนอก"), ("หมายเหตุ", NOT_DESIGNED)])
     name = f"โครงหลังคา{dict(PARTS['roof_frame'][2])[typ]} ชัน {math.degrees(pitch):.0f}° (จันทันห่าง {sp:.2f} ม.)"
     qty = [("จันทัน (เหล็กรูปพรรณ)", "ม.", L_r), ("แป (เหล็กรูปพรรณ)", "ม.", L_p)]
     if typ == "gable":
@@ -726,7 +764,7 @@ def _build_roof_frame(spec, grid):
     elif typ == "hip":
         qty += [("อกไก่", "ม.", max(x1 - x0 - 2 * min(W / 2, (x1 - x0) / 2), 0.0)), ("ตะเฆ่", "ม.", L_h)]
     return [_group(m, name, "roof_frame", "rafter", "โครงหลังคา", COLOURS["steel"], spec, qty,
-                   [("จันทัน", f"{rafters} ตัว"), ("แป", f"{purl} แนว"), ("หมายเหตุ", NOT_DESIGNED)])]
+                   [("จันทัน", f"{rafters} ตัว"), ("แป", f"{purl} แนว"), ("หมายเหตุ", NOT_DESIGNED)]), truss]
 
 
 def _sloped(m, a, b, s):

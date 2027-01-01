@@ -88,7 +88,7 @@ FIELDS = {
              ("level", "ระดับหลังอะเส สูงจากพื้นชั้น 1", "m", 0.5, 30.0, 0.1)],
 }
 #: the parts that stand on a point / on the grid's nodes (the rest run along the grid's lines or over it)
-AT_NODES = ("pile", "footing", "column")
+AT_NODES = ("pile", "footing", "stump", "column")   # ตอม่อ too (owner 1 Jan: one stump only was built)
 POINT_ONLY = ("stair", "opening")
 
 

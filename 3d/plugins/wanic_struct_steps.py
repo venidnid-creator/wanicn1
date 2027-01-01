@@ -91,6 +91,8 @@ def pieces_of_step(scene, i: int) -> list:
                 hit = True
         if kind == "beam" and str(t.get("mark", "")).upper().startswith("GB") and ("structure", "beam") in want:
             hit = False                                   # a ground beam is step 4, not step 6
+        if i == 1 and ext.get("wanic_rebar_tool"):          # a footing (and its piles) from the «เหล็กฐาน» tab
+            hit = True
         sb = ext.get("wanic_selfbuild") or {}
         if sb and page and (sb.get("part") == page or (i == 1 and sb.get("part") == "pile")
                             or (i == 5 and sb.get("part") == "beam") or (i == 3 and sb.get("part") == "stump"
@@ -100,6 +102,8 @@ def pieces_of_step(scene, i: int) -> list:
             hit = True
             if i == 2 and sb.get("type") in ("gb", "gb_out"):
                 hit = False
+            if i == 3 and sb.get("part") == "stump" and sb.get("type") == "stump":
+                hit = False                               # a stump is step 3, not the ground beams' step 4
         if hit:
             out.append(g)
     return out
@@ -319,6 +323,13 @@ class StepsPanel(QWidget):
         elif self._has_rooms():
             self._raise_building()                          # a designed building: its own panel on the right
         elif show is not None and page:
+            # owner 1 Jan «คานบนไม่มี»: a step of two parts goes on to its second once the first is built
+            # (เสา → คาน, ฐานราก → เสาเข็ม), so the beams are not left out
+            from core import wanic_selfbuild as S_
+            built = {(getattr(g, "ext", None) or {}).get(S_.EXT, {}).get("part")
+                     for g in getattr(self.app.scene, "groups", []) or [] if not getattr(g, "hidden", False)}
+            page = {5: "beam" if "column" in built and "beam" not in built else page,
+                    1: "pile" if "footing" in built and "pile" not in built else page}.get(i, page)
             show(page)
             if i == 3:                                      # คานคอดิน: the ground-beam type of the stump page
                 sb = self.app.window._wanic_selfbuild

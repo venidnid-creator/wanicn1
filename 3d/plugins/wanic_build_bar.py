@@ -320,6 +320,26 @@ class BuildBar:
             return True
         return False
 
+    def _from_selfbuild(self) -> bool:
+        """Pieces built with «สร้างเอง ทีละส่วน» shown in the model (and a grid among them)."""
+        from core import wanic_selfbuild as S
+        return bool(S.grids(self.app.scene)) and any(
+            (getattr(g, "ext", None) or {}).get(S.EXT) and not getattr(g, "hidden", False)
+            for g in getattr(self.app.scene, "groups", []) or [])
+
+    def _selfbuild_calc(self) -> bool:
+        sb = getattr(getattr(self.app, "window", None), "_wanic_selfbuild", None)
+        if sb is None:
+            return False
+        out = sb.calc_structure() or {}
+        self._refresh()
+        return bool(out.get("rebuilt")) and bool(self._designed())
+
+    def _designed(self):
+        """The building panel's own pieces (the self-built ones carry the same tag, and no bars)."""
+        from core import wanic_selfbuild as S
+        return [g for g in self._groups() if not (getattr(g, "ext", None) or {}).get(S.EXT)]
+
     def _ensure_built(self, keep) -> bool:
         """The whole building designed and built when nothing is yet — every part but ``keep`` hidden then."""
         if self._groups():
@@ -392,6 +412,14 @@ class BuildBar:
     def run(self, key: str) -> None:
         pn = self.panel()
         if pn is None:
+            return
+        if key in ("rebar", "formwork") and not self._designed() and self._from_selfbuild():
+            # owner 1 Jan «เหล็กเสริมไม่แสดง»: pieces built one by one carry no bars until calculated — the set goes
+            # through the calculation (sizes to pass, the model built again from it), then the bars are shown
+            if not self._selfbuild_calc():
+                return
+            btn = pn.rebar_btn if key == "rebar" else pn.form_btn
+            btn.setChecked(True)
             return
         if key == "rebar":
             if self._ensure_built(()):
