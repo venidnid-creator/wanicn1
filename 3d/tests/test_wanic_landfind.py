@@ -496,7 +496,7 @@ def test_roads_traced_from_a_street_map_and_the_fill_advice():
     sp = SurveyPanel()
     sp.ld_fill([("A", 424400.0, 900100.0, 20.00), ("B", 424471.0, 900102.0, None), ("C", 424480.0, 900067.0, None),
                 ("D", 424405.0, 900065.0, None)])
-    g, _r = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)])
+    g, _r = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)], outside=True)
     mats = {f.attrs.get("mat") for f in g.mesh.faces}
     assert {"ผิวถนน", "ขอบถนน"} <= mats                                # the red edges on the road
     dem = lambda la, lo: 12.0 + (la - 8.139) * 2000                    # noqa: E731 - lower to the south
@@ -528,9 +528,9 @@ def test_road_names_table_sets_names_and_numbers():
     sp = SurveyPanel()
     sp.ld_fill([("A", 424400.0, 900100.0), ("B", 424471.0, 900102.0), ("C", 424480.0, 900067.0)])
     sp.ld_road_name.setText("ถนนตามแผนที่ 1")
-    a = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)])
+    a = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)], outside=True)
     sp.ld_road_name.setText("ถนนตามแผนที่ 2")
-    b = sp.landdoc_road([(-20.0, -60.0), (-20.0, 40.0)])
+    b = sp.landdoc_road([(-20.0, -60.0), (-20.0, 40.0)], outside=True)
     sp._made_roads = [a, b]
     out = sp.road_names_edit([("ทางหลวงชนบท ภก.", "3034"), ("ซอยบ่อสอมไม้ขาว", "")])
     assert out == ["ทางหลวงชนบท ภก. 3034", "ซอยบ่อสอมไม้ขาว"]
@@ -655,3 +655,29 @@ def test_subdivide_the_parcel_and_take_a_public_way(tmp_path):
     g = [x for x in app.scene.groups if (x.ext or {}).get("wanic_subdivide")]
     assert len(g) == 4                                                # 3 lots + their new pegs
     assert SD.subdivide([(0, 0), (100, 0), (100, 100), (0, 100)], 12)["notes"][0] == SD.LAW_ALLOT
+
+
+def test_roads_built_on_the_parcel_stay_inside_it():
+    """Owner 1 Jan «การสร้างถนน ให้สร้างในที่ดิน ในแปลงเท่านั้น ห้ามออกนอกแปลงที่ดิน»."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from shapely.geometry import Point, Polygon
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    pegs = [("0282", 0.0, 0.0), ("1044", -1.305, 2.911), ("0929", -1.573, 33.934), ("0856", 68.169, 34.703),
+            ("1301", 86.374, 33.699), ("0073", 78.978, -1.205), ("0728", 8.902, -1.740)]
+    sp.ld_fill(pegs)
+    sp.ld_road_w.setValue(6.0)
+    P = Polygon([(e, n) for _m, e, n in pegs]).buffer(0.01)
+    made = sp.landdoc_road_sides([1, 2])                         # the west and the north sides
+    assert len(made) == 2
+    area = 0.0
+    for g, _r in made:
+        for f in g.mesh.faces:
+            assert all(P.contains(Point(v.x(), v.y())) for v in f.vertices), f.attrs.get("mat")
+            if f.attrs.get("mat") == "ผิวถนน":
+                area += Polygon([(v.x(), v.y()) for v in f.vertices]).area
+    assert area > 6.0 * 60                                       # the strips are really there, 6 m wide
+    g, _r = sp.landdoc_road([(-20.0, 15.0), (100.0, 15.0)])      # drawn across: cut at the boundary
+    xs = [v.x() for f in g.mesh.faces for v in f.vertices]
+    assert min(xs) > -2.0 and max(xs) < 87.0

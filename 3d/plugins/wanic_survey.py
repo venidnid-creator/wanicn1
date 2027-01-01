@@ -4957,7 +4957,7 @@ class SurveyPanel(QWidget):
                 f"(ต่างระดับราว {w['drop_m']:.1f} ม. ในรัศมี {max(radius, 50.0):g} ม.) — ลูกศรสีน้ำเงินในโมเดล · ที่มา: "
                 f"{PA.SOURCE_DEM}"]
 
-    def landdoc_road(self, pts=None):
+    def landdoc_road(self, pts=None, clip=None, outside=False):
         """A road from the centre line drawn on the picture (the selected edges): its surface in the model at its
         width, and the road in the site plan with the lot edge it fronts (owner 31 Dec)."""
         from core import wanic_site_imagery as SIM
@@ -4975,17 +4975,46 @@ class SurveyPanel(QWidget):
         name = self.ld_road_name.text().strip() or "ถนนสาธารณะ"
         ring = SIM.road_strip(xy, w)
         m = Mesh()
-        f = m.add_face([_V(x, y, 0.017) for x, y in ring])
-        if f is None:
-            raise ValueError("สร้างผิวถนนไม่ได้ — แนวถนนตัดกันเองหรือเลี้ยวแคบเกินความกว้าง")
-        f.attrs.update({"color": (0.32, 0.32, 0.34), "mat": "ผิวถนน"})
-        # the road's edges in red (owner 1 Jan «เส้นขอบถนนสีแดง»): the two sides of the strip, thin red bands
-        n_ = len(ring) // 2
-        for side in (ring[:n_], ring[n_:]):
-            for p1, p2 in zip(side, side[1:]):
+        if clip is None and not outside:
+            # owner 1 Jan «การสร้างถนน ให้สร้างในที่ดิน ในแปลงเท่านั้น ห้ามออกนอกแปลงที่ดิน»: a road drawn on the
+            # parcel is cut to its boundary
+            pg_ = self.landdoc_pegs()
+            if len(pg_) >= 3:
+                o_ = (pg_[0][1], pg_[0][2])
+                clip = [(e - o_[0], n - o_[1]) for _m, e, n in pg_]
+        parts = [ring]
+        if clip:
+            from shapely.geometry import Polygon as _Poly
+            try:
+                g_ = _Poly(ring).buffer(0).intersection(_Poly(clip).buffer(0))
+                parts = [[tuple(map(float, c)) for c in list(q.exterior.coords)[:-1]]
+                         for q in (getattr(g_, "geoms", None) or [g_]) if not q.is_empty and q.area > 0.01]
+            except Exception:                              # noqa: BLE001 — the strip as drawn
+                parts = [ring]
+            if not parts:
+                raise ValueError("แนวถนนอยู่นอกแปลงที่ดินทั้งหมด — ถนนสร้างได้เฉพาะในแปลง")
+        for part in parts:
+            f = m.add_face([_V(x, y, 0.017) for x, y in part])
+            if f is None:
+                raise ValueError("สร้างผิวถนนไม่ได้ — แนวถนนตัดกันเองหรือเลี้ยวแคบเกินความกว้าง")
+            f.attrs.update({"color": (0.32, 0.32, 0.34), "mat": "ผิวถนน"})
+        # the road's edges in red (owner 1 Jan «เส้นขอบถนนสีแดง»): thin red bands just inside each edge of the surface
+        for part in parts:
+            n_p = len(part)
+            for j in range(n_p):
+                p1, p2 = part[j], part[(j + 1) % n_p]
                 try:
                     q = SIM.road_strip([p1, p2], 0.20)
                 except ValueError:
+                    continue
+                if clip:
+                    try:
+                        from shapely.geometry import Polygon as _Poly
+                        qq = _Poly(q).intersection(_Poly(part).buffer(0))
+                        q = [tuple(map(float, c)) for c in list(qq.exterior.coords)[:-1]] if qq.area > 1e-4 else None
+                    except Exception:                      # noqa: BLE001
+                        pass
+                if not q:
                     continue
                 fe = m.add_face([_V(x, y, 0.019) for x, y in q])
                 if fe is not None:
@@ -5080,7 +5109,7 @@ class SurveyPanel(QWidget):
                 continue
             self.ld_road_name.setText(name_of(xy, k))
             try:
-                made.append(self.landdoc_road(xy))
+                made.append(self.landdoc_road(xy, outside=True))
             except ValueError:
                 pass
             finally:
@@ -5184,8 +5213,9 @@ class SurveyPanel(QWidget):
         return new
 
     def landdoc_road_sides(self, sides=None):
-        """The road along the parcel's sides ``sides`` (indices of the peg table's sides; None: asked): the centre line
-        half the width outside the side, a road width past each end, built as «สร้างถนนจากเส้นที่เลือก»."""
+        """The road along the parcel's sides ``sides`` (indices of the peg table's sides; None: asked): the strip the
+        road's width in from the side — inside the parcel, cut to its boundary (owner 1 Jan «การสร้างถนนให้สร้างในที่ดิน
+        ในแปลงเท่านั้น ห้ามออกนอกแปลงที่ดิน») — built as «สร้างถนนจากเส้นที่เลือก»."""
         pegs = self.landdoc_pegs()
         if len(pegs) < 3:
             raise ValueError("ใส่หมุดรอบแปลงอย่างน้อย 3 หมุดก่อน")
@@ -5226,10 +5256,10 @@ class SurveyPanel(QWidget):
             if L < 1e-6:
                 continue
             ux, uy = (bx - ax) / L, (by - ay) / L
-            nx, ny = (uy, -ux) if ccw else (-uy, ux)               # outward of the parcel
+            nx, ny = (-uy, ux) if ccw else (uy, -ux)               # into the parcel (owner 1 Jan: roads inside only)
             d = w / 2
             a = (ax + nx * d - ux * w, ay + ny * d - uy * w)
-            b = (bx + nx * d + ux * w, by + ny * d + uy * w)
+            b = (bx + nx * d + ux * w, by + ny * d + uy * w)       # cut to the boundary by landdoc_road
             if len(sides) > 1:
                 self.ld_road_name.setText(f"{base} {k + 1}")
             try:
