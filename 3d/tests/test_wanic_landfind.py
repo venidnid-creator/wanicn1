@@ -553,3 +553,23 @@ def test_takua_pa_factory_table():
     assert Z.factory_check("พังงา", "สีส้ม", "น้ำดื่ม", 2, "2.9", "เมืองตะกั่วป่า")[0][0] == "ห้าม"      # 2.1–2.7 only
     msgs = [t for _s, t in Z.check("พังงา", "สีเหลือง", "โรงงาน", area="เมืองตะกั่วป่า")]
     assert any("บัญชีโรงงานท้ายประกาศ" in t for t in msgs)
+
+
+def test_zoning_colour_on_the_parcel_and_what_may_be_built():
+    """Owner 1 Jan «ทำได้เลย 1»: the plan's colour on the parcel, and each building use checked against the notice."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from tests.test_wanic_building import _App
+    from plugins.wanic_survey import SurveyPanel
+    app = _App(Scene())
+    sp = SurveyPanel(app)
+    sp.ld_fill([("A", 424400.0, 900100.0), ("B", 424471.0, 900102.0), ("C", 424480.0, 900067.0), ("D", 424405.0, 900065.0)])
+    g = sp.zoning_on_parcel("ภูเก็ต", "สีเขียว")
+    z = g.ext["wanic_zoning_parcel"]
+    assert g.mesh.faces[0].attrs["mat"] == "สีผังเมือง" and g.mesh.faces[0].attrs["color"][1] > 0.5   # green
+    states = {u: a for a, u, _t in z["uses"]}
+    assert states["อาคารขนาดใหญ่"] == "✗"                               # ข้อ 12: ห้ามอาคารขนาดใหญ่
+    assert "สร้างอะไรได้บ้าง" in sp.ld_out.toPlainText()
+    sp.zoning_on_parcel("ภูเก็ต", "สีเขียว")                              # again: replaced, not doubled
+    assert sum(1 for x in app.scene.groups if (x.ext or {}).get("wanic_zoning_parcel")) == 1

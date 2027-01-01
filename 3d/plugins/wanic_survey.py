@@ -3020,6 +3020,10 @@ class SurveyPanel(QWidget):
                       "จากเลขโฉนด แล้ววางค่าพิกัดแปลง")
         bz.clicked.connect(lambda: _safe(self, self.zoning_open))
         row.addWidget(bz)
+        bzp = QPushButton("🎨 สีผังเมืองบนแปลง")
+        bzp.setToolTip("ระบายสีผังเมืองบนแปลงในโมเดล และบอกว่าสร้างอะไรได้/ห้ามอะไร ตามข้อของประกาศ")
+        bzp.clicked.connect(lambda: _safe(self, self.zoning_on_parcel))
+        row.addWidget(bzp)
         # owner 1 Jan (LandsMaps screenshot «ต้องการแบบนี้»): the parcel's own data from LandsMaps — the site lets no
         # program read it, so it opens with the search ready and the user pastes the «ข้อมูลแปลงที่ดิน» box back
         blm = QPushButton("🌐 ข้อมูลแปลงจาก LandsMaps…")
@@ -3767,7 +3771,98 @@ class SurveyPanel(QWidget):
         dlg = ZoningDialog(self, prov, e, n, z_)
         if show:
             dlg.exec()
+            try:                                           # what was chosen there goes on the parcel (owner 1 Jan)
+                if dlg.colour.currentData() and len(self.landdoc_pegs()) >= 3:
+                    self.zoning_on_parcel(prov, dlg.colour.currentData(),
+                                          dlg.area.currentData() if dlg.area.count() else None)
+            except Exception:                              # noqa: BLE001 — the colour on the parcel is a help
+                pass
         return dlg
+
+    # the colours of the land-use plans (กฎกระทรวง/ประกาศผังเมืองรวม: the legend of the map)
+    ZONE_RGB = (("เขียวมะกอก", (0.50, 0.50, 0.00)), ("เขียวอ่อน", (0.62, 0.86, 0.50)), ("เขียว", (0.10, 0.62, 0.15)),
+                ("เหลือง", (1.00, 0.92, 0.20)), ("ส้ม", (1.00, 0.60, 0.15)), ("น้ำตาลอ่อน", (0.80, 0.62, 0.42)),
+                ("น้ำตาล", (0.60, 0.33, 0.13)), ("แดง", (0.90, 0.12, 0.12)), ("ม่วงอ่อน", (0.80, 0.62, 0.90)),
+                ("ม่วง", (0.55, 0.20, 0.70)), ("เม็ดมะปราง", (0.93, 0.55, 0.40)), ("ชมพู", (1.00, 0.62, 0.75)),
+                ("น้ำเงิน", (0.10, 0.25, 0.75)), ("ฟ้า", (0.45, 0.75, 0.95)), ("เทา", (0.75, 0.75, 0.75)))
+
+    def zoning_on_parcel(self, province: str = None, colour: str = None, area: str = None):
+        """The plan's colour on the parcel in the model and what may be built there (owner 1 Jan «สีผังเมืองบนแปลง และบอก
+        ว่าสร้างอะไรได้»): the parcel tinted in its land-use colour (read from the notice's map where the program has
+        it, else the colour chosen in the zoning window), its name on it, and every building use checked — ✓ main use
+        · ✗ a prohibition (with its article) · ⚠ other use within the share the article allows."""
+        from core import wanic_zoning as Z
+        from core.group import Group
+        from core.mesh import Mesh
+        from PySide6.QtGui import QVector3D as _V
+        pegs = self.landdoc_pegs()
+        if len(pegs) < 3:
+            raise ValueError("ต้องมีหมุดแปลงอย่างน้อย 3 หมุด")
+        f = ((getattr(self, "ld_doc", None) or {}).get("fields") or {})
+        prov = province or str(f.get("province") or "")
+        if not prov:
+            pn = self._building_panel()
+            prov = str(pn.data().get("province") or "") if pn is not None else ""
+        src = "เลือกในหน้าตรวจผังเมือง"
+        if not colour:
+            dlg = self.zoning_open(show=False)
+            w = getattr(dlg, "where", {}) or {}
+            colour = w.get("colour") or ""
+            src = f"แผนที่ท้ายประกาศ ({w.get('plan_doc', '')})"
+            if not area and dlg.area.count():
+                area = dlg.area.currentData()
+        if not colour:
+            raise ValueError("ยังไม่ทราบสีผังเมืองของแปลง — เปิด «ผังเมืองและข้อกำหนดที่ดิน» เลือกสีที่ดินตามแผนที่ผังเมือง "
+                             "(LandsMaps ชั้น «ผังเมือง») แล้วกดปิด")
+        base = str(colour).partition("|")[0]
+        rgb = next((c for k, c in self.ZONE_RGB if k in base), (0.85, 0.85, 0.85))
+        o = (pegs[0][1], pegs[0][2])
+        ring = [(e - o[0], n - o[1]) for _m, e, n in pegs]
+        m = Mesh()
+        fc = m.add_face([_V(x, y, 0.012) for x, y in ring])
+        if fc is None:
+            raise ValueError("สร้างพื้นสีบนแปลงไม่ได้ — ตรวจลำดับหมุดรอบแปลง")
+        fc.attrs.update({"color": rgb, "mat": "สีผังเมือง", "alpha": 0.55})
+        z = next((z for z in Z.plan_zones(prov, area) if Z._norm(z.get("colour")) == Z._norm(base)), None)
+        kind = (z or {}).get("name") or ""
+        uses = []
+        for u in Z.USES:
+            res = Z.check(prov, colour, u, area=area)
+            st = [s_ for s_, _t in res]
+            arts = [t for s_, t in res if s_ == "ห้าม"]
+            if "ห้าม" in st:
+                uses.append(("✗", u, arts[0].replace("ห้าม: ", "")[:160]))
+            elif "ได้" in st:
+                uses.append(("✓", u, "การใช้ประโยชน์หลักของที่ดินประเภทนี้"))
+            else:
+                uses.append(("⚠", u, "กิจการอื่น — ทำได้ตามสัดส่วน/เงื่อนไขของข้อนี้"))
+        g = Group(m, name=f"ผังเมือง: ที่ดิน{base}" + (f" ({kind})" if kind else ""))
+        g.ext = {"wanic_zoning_parcel": {"province": prov, "colour": colour, "area": area, "kind": kind,
+                                          "doc": (z or {}).get("doc", ""), "article": (z or {}).get("article", ""),
+                                          "source": src, "uses": uses}}
+        if self.app is not None and getattr(self.app, "viewport", None) is not None:
+            from core.history import AddTextLabelCommand, CompoundCommand, DeleteGroupCommand, DeleteTextLabelsCommand
+            from core.textlabel import TextLabel
+            from core import wanic_landdoc as LD
+            sc = self.app.scene
+            old = [x for x in getattr(sc, "groups", []) or [] if (getattr(x, "ext", None) or {}).get("wanic_zoning_parcel")]
+            cx = sum(x for x, _y in ring) / len(ring)
+            cy = sum(y for _x, y in ring) / len(ring)
+            lab = TextLabel(_V(cx, cy, 0.08), _V(0.0, 0.0, 1.5), f"ที่ดิน{base}" + (f" · {kind}" if kind else ""), LD.LAYER)
+            oldl = [t for t in getattr(self, "_zoning_label", []) or [] if t in (sc.text_labels or [])]
+            cmds = [DeleteGroupCommand(x) for x in old] + ([DeleteTextLabelsCommand(oldl)] if oldl else [])
+            from core.history import InsertGroupCommand
+            cmds += [InsertGroupCommand(g), AddTextLabelCommand(lab)]
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+            self._zoning_label = [lab]
+            self.app.viewport.update()
+        self.ld_out.appendPlainText(
+            f"\nผังเมืองบนแปลง: ที่ดิน{base}" + (f" ประเภท{kind}" if kind else "") +
+            (f" — {(z or {}).get('doc', '')} {(z or {}).get('article', '')}" if z else "") + f" (สีจาก{src})\n"
+            "สร้างอะไรได้บ้าง:\n" + "\n".join(f"  {a} {u}: {t}" for a, u, t in uses) +
+            "\n  (✓ ใช้ประโยชน์หลัก · ✗ มีข้อห้ามในข้อนี้ — อ่านข้อยกเว้น · ⚠ ทำได้ตามเงื่อนไข) — ยืนยันกับสำนักงานโยธาธิการ"
+            "และผังเมืองจังหวัดก่อนยื่นขออนุญาต")
+        return g
 
     def landdoc_rnw(self):
         one = getattr(self, "_ld_only", None)
