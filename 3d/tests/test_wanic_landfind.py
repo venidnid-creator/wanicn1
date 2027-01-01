@@ -322,3 +322,61 @@ def test_every_tab_fills_from_the_parcel_when_opened():
     import re
     e1 = float(re.search(r"^\s+1\s+E ([\d,.]+)", out, re.M).group(1).replace(",", ""))
     assert abs(e1 - 424771.0) < 0.01 and "มุมคลาดเคลื่อน +0.0″" in out   # the traverse comes back onto the pegs
+    from PySide6.QtWidgets import QTableWidgetItem
+    sp.t_tab.setItem(0, 0, QTableWidgetItem("90 00 10"))              # a measured angle typed in
+    sp.tabs.setCurrentIndex(names["เนื้อที่"])
+    sp.tabs.setCurrentIndex(names["วงรอบ"])
+    assert sp.t_tab.item(0, 0).text() == "90 00 10"                   # kept: the parcel did not change
+    sp.ld_fill([("A", 424700.0, 899800.0), ("B", 424772.0, 899802.0), ("C", 424780.0, 899770.0),
+                ("D", 424705.0, 899765.0)])
+    sp.tabs.setCurrentIndex(names["เนื้อที่"])
+    sp.tabs.setCurrentIndex(names["วงรอบ"])
+    assert sp.t_tab.item(0, 0).text() != "90 00 10"                   # a new parcel: filled again
+
+
+def test_zoning_window_opens_on_the_parcel():
+    import math
+    """Owner 1 Jan (screenshot: E N empty): «เมื่อนำเข้ามา ให้แสดงข้อมูลได้เลย» — the window takes the deed's
+    province and the parcel's middle (tied from the sheet), and reads the notices' maps at once."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_landdoc as LD
+    sp = SurveyPanel()
+    sp.ld_doc = LD.parse_text("ระวาง 4625 II 2498-2  เลขที่ดิน 56\nจังหวัด ภูเก็ต\nมาตราส่วนในระวาง ๑:๑๐๐๐")
+    sp.landdoc_use({"rawang": "4625 II 2498-2", "rawang_scale": "1000", "province": "ภูเก็ต"})
+    dlg = sp.zoning_open(show=False)
+    assert dlg.province() == "ภูเก็ต" and abs(dlg.e.value() - 424417) < 5 and abs(dlg.n.value() - 900051) < 5
+    assert dlg.where.get("env_label")                                   # the notice's area read at once
+    sp.ld_rai.setValue(1)
+    sp.landdoc_trace([(0, 0), (70, 0), (70, 35), (0, 35)], ["A", "B", "C", "D"])
+    dlg2 = sp.zoning_open(show=False)                                   # tied pegs: their middle
+    assert abs(dlg2.e.value() - 424417) < 60
+    from core import wanic_survey as S
+    u = S.to_utm(8.1424932, 98.31371527, "WGS84")                      # LandsMaps' own point for this deed
+    assert math.dist((u["E"], u["N"]), (dlg.e.value(), dlg.n.value())) < 250   # the sheet is 500 m: in it
+    dlg.deleteLater()
+    dlg2.deleteLater()
+
+
+def test_landsmaps_box_places_the_parcel_exactly():
+    """Owner 1 Jan (LandsMaps screenshot «ต้องการแบบนี้ครับ»): the «ข้อมูลแปลงที่ดิน» box pasted → the fields, the
+    area, and the pegs tied on «ค่าพิกัดแปลง»; the road button with no line offers the parcel's sides."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 0.0, 0.0), ("B", 71.0, 2.2), ("C", 80.5, -33.7), ("D", 11.0, -35.1)])
+    box = ("ข้อมูลแปลงที่ดิน\nเลขโฉนดที่ดิน xxxx87\nหน้าสำรวจ xxxx75\nเลขที่ดิน xxxx56\nระวาง 4625 II 2498-02 (1000)\n"
+           "ตำบล ไม้ขาว\nอำเภอ ถลาง\nจังหวัด ภูเก็ต\nเนื้อที่ 1 ไร่ 3 งาน 50.5 ตารางวา\nค่าพิกัดแปลง 8.14249320,98.31371527\n")
+    info = sp.landdoc_landsmaps(box)
+    f = sp.ld_doc["fields"]
+    assert f["rawang"] == "4625 II 2498-2" and f["rawang_scale"] == "1000" and f["tambon"] == "ไม้ขาว"
+    assert "deed" not in f or "x" not in f["deed"]                       # the hidden digits are not taken
+    assert (sp.ld_rai.value(), sp.ld_ngan.value(), sp.ld_wa.value()) == (1, 3, 50.5)
+    assert info["latlon"] == (8.1424932, 98.31371527) and sp._real_quiet()
+    assert "8.14249320, 98.31371527" in sp.ld_out.toPlainText()
+    got = []
+    sp.landdoc_road_sides = lambda sides=None: got.append("sides") or []
+    sp.landdoc_road()                                                  # no line selected (no model): the sides
+    assert got == ["sides"]

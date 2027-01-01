@@ -417,8 +417,17 @@ class SurveyPanel(QWidget):
         """The tab ``i`` filled from the parcel (when there is one); returns the tab's name when it was filled."""
         name = self.tabs.tabText(i) if 0 <= i < self.tabs.count() else ""
         pegs = self.landdoc_pegs() if hasattr(self, "ld_tab") else []
-        if len(pegs) < 3 and not ((getattr(self, "ld_doc", None) or {}).get("deed_links") or {}).get("utm"):
+        links = ((getattr(self, "ld_doc", None) or {}).get("deed_links") or {}).get("utm")
+        if len(pegs) < 3 and not links:
             return ""
+        # a tab is filled once for a parcel: what the user types there afterwards (measured angles, own points) stays
+        # until the parcel itself changes (review 1 Jan)
+        sig = (tuple((m, round(e, 4), round(n, 4)) for m, e, n in pegs), tuple(links or ()),
+               self.pa_k1.text().strip() if hasattr(self, "pa_k1") else "")
+        filled = self.__dict__.setdefault("_tab_filled", {})
+        if filled.get(name) == sig:
+            return ""
+        filled[name] = sig
         done = ""
         if name.startswith("ทิศ มุม") and len(pegs) >= 3:
             self.parcel_run()
@@ -3011,6 +3020,14 @@ class SurveyPanel(QWidget):
                       "จากเลขโฉนด แล้ววางค่าพิกัดแปลง")
         bz.clicked.connect(lambda: _safe(self, self.zoning_open))
         row.addWidget(bz)
+        # owner 1 Jan (LandsMaps screenshot «ต้องการแบบนี้»): the parcel's own data from LandsMaps — the site lets no
+        # program read it, so it opens with the search ready and the user pastes the «ข้อมูลแปลงที่ดิน» box back
+        blm = QPushButton("🌐 ข้อมูลแปลงจาก LandsMaps…")
+        blm.setToolTip("เปิด landsmaps.dol.go.th พร้อมคำค้น «จังหวัด อำเภอ เลขโฉนด» (คัดลอกไว้ให้) → กดค้นหา → คลุมข้อความในกล่อง "
+                       "«ข้อมูลแปลงที่ดิน» ทั้งหมด คัดลอกมาวาง — โปรแกรมใช้ ระวาง ตำบล อำเภอ จังหวัด เนื้อที่ และ «ค่าพิกัดแปลง» "
+                       "วางแปลงตรงตำแหน่งจริง (ละเอียดกว่าตำแหน่งจากระวาง)")
+        blm.clicked.connect(lambda: _safe(self, self.landdoc_landsmaps))
+        row.addWidget(blm)
         # owner 30 Dec: «เพิ่มปุ่มรองรับ .csv เมื่อนำเข้ามาให้สร้างเป็นรูปแผนที่ มีค่าพิกัด และสัญลักษณ์มาตรฐาน»
         v.addLayout(row)
         row = QHBoxLayout()
@@ -3272,6 +3289,80 @@ class SurveyPanel(QWidget):
             vals.update({k: v for k, v in edits.items() if k in vals})
             rnw = edits.get("rnw", rnw)
         return self.landdoc_use(vals, rnw)
+
+    def landdoc_landsmaps(self, text=None, open_=True):
+        """LandsMaps' «ข้อมูลแปลงที่ดิน» pasted (``text``; None: a window with the site opened and a paste box) →
+        the deed's fields, the area, and the pegs placed on «ค่าพิกัดแปลง» (WGS 84, the parcel's middle)."""
+        from core import wanic_site as SI
+        f = dict(((getattr(self, "ld_doc", None) or {}).get("fields") or {}))
+        if text is None:
+            from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QPlainTextEdit
+            q = SI.landsmaps_query(f.get("province") or "", f.get("amphoe") or "", f.get("deed") or "")
+            dlg = QDialog(self)
+            dlg.setWindowTitle("ข้อมูลแปลงจาก LandsMaps (กรมที่ดิน)")
+            lay = QVBoxLayout(dlg)
+            lay.addWidget(QLabel("1) กด «เปิด LandsMaps» — เลือกจังหวัด อำเภอ ใส่เลขโฉนด (คัดลอกไว้ให้แล้ว: «" + q + "») กดค้นหา\n"
+                                 "2) คลุมข้อความในกล่อง «ข้อมูลแปลงที่ดิน» ตั้งแต่ เลขโฉนดที่ดิน ถึง ค่าพิกัดแปลง → คัดลอก\n"
+                                 "3) วางในช่องด้านล่าง แล้วกด ตกลง"))
+            ob = QPushButton("🌐 เปิด LandsMaps")
+
+            def go():
+                import os as _os
+                QApplication.clipboard().setText(q)
+                if not _os.environ.get("WANIC_OFFLINE"):
+                    from PySide6.QtCore import QUrl
+                    from PySide6.QtGui import QDesktopServices
+                    QDesktopServices.openUrl(QUrl("https://landsmaps.dol.go.th/"))
+            ob.clicked.connect(go)
+            lay.addWidget(ob)
+            box = QPlainTextEdit()
+            box.setPlaceholderText("วางข้อความจากกล่อง «ข้อมูลแปลงที่ดิน» ที่นี่")
+            lay.addWidget(box, 1)
+            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            lay.addWidget(bb)
+            dlg.resize(640, 420)
+            if not dlg.exec():
+                return None
+            text = box.toPlainText()
+        info = SI.parse_landsmaps(text or "")
+        if not info:
+            raise ValueError("อ่านข้อความจาก LandsMaps ไม่ได้ — คัดลอกทั้งกล่อง «ข้อมูลแปลงที่ดิน»")
+        raw = str(info.get("rawang") or "")
+        import re
+        m = re.match(r"^\s*(\d{4}\s*(?:IV|I{1,3})\s*\d{4})(?:-0?(\d{1,2}))?\s*(?:\((\d+)\))?", raw)
+        vals = {}
+        if m:
+            vals["rawang"] = re.sub(r"\s+", " ", m.group(1)) + (f"-{int(m.group(2))}" if m.group(2) else "")
+            if m.group(3):
+                vals["rawang_scale"] = m.group(3)
+        for k_ in ("tambon", "amphoe", "province"):
+            if info.get(k_):
+                vals[k_] = info[k_]
+        for k_ in ("deed", "survey", "parcel"):
+            v_ = str(info.get(k_) or "")
+            if v_ and "x" not in v_.lower():               # LandsMaps hides the digits: keep the deed's own
+                vals[k_] = v_
+        self.landdoc_use(vals, info.get("rnw"))
+        ll = info.get("latlon")
+        if ll:
+            from core import wanic_survey as S_
+            u = S_.to_utm(ll[0], ll[1], "WGS84")
+            self.ld_doc.setdefault("deed_links", {}).update(latlon=tuple(ll), utm=(u["E"], u["N"], u["zone"]),
+                                                              approx_m=0.0)
+            self.ld_doc["landsmaps"] = info
+            lines = [f"ค่าพิกัดแปลงจาก LandsMaps (กลางแปลง): {ll[0]:.8f}, {ll[1]:.8f} (WGS 84) · UTM โซน {u['zone']} "
+                     f"N {u['N']:,.3f} E {u['E']:,.3f}"]
+            if len(self.landdoc_pegs()) >= 3 and not self._real_quiet_table():
+                self._ld_tie(f"{ll[0]:.8f}, {ll[1]:.8f}")
+                lines.append("ผูกพิกัดหมุดที่ค่าพิกัดแปลงของ LandsMaps แล้ว — ทุกแท็บ ผังเมือง Google ใช้ตำแหน่งนี้")
+            self.ld_out.appendPlainText("\n".join(lines))
+        return info
+
+    def _real_quiet_table(self) -> bool:
+        from core import wanic_parcel as PA
+        return PA._real([(e, n) for _m, e, n in self.landdoc_pegs()])
 
     def landdoc_use(self, vals: dict, rnw=None) -> dict:
         """The checked deed data put to use; the lines of what was done in the output box."""
@@ -3536,27 +3627,38 @@ class SurveyPanel(QWidget):
             self.landdoc_area()
         return sorted(on)
 
-    def zoning_open(self):
-        """ผังเมืองและข้อกำหนดที่ดิน (plugins.wanic_zoning_ui): the province of the job, the first peg's E N Z."""
+    def zoning_open(self, show=True):
+        """ผังเมืองและข้อกำหนดที่ดิน (plugins.wanic_zoning_ui) opened on the parcel (owner 1 Jan «เมื่อนำเข้ามา ให้แสดงข้อมูล
+        ได้เลย»): the province of the deed (else the job's), the parcel's middle — its pegs when tied, else the deed's
+        sheet — so the colour, the notices' area and the distance to the shore show at once."""
         from plugins.wanic_zoning_ui import ZoningDialog
-        prov = ""
-        try:
-            from core import wanic_building as B_
-            w = self.window()
-            panel = getattr(w, "building_panel", None)
-            if panel is not None and hasattr(panel, "data"):
-                prov = str(panel.data().get("province") or "")
-        except Exception:                                  # noqa: BLE001 — the province is a help
-            prov = ""
+        f = ((getattr(self, "ld_doc", None) or {}).get("fields") or {})
+        prov = str(f.get("province") or "")
+        if not prov:
+            try:
+                pn = self._building_panel()
+                prov = str(pn.data().get("province") or "") if pn is not None else ""
+            except Exception:                              # noqa: BLE001 — the province is a help
+                prov = ""
         e = n = None
-        try:                                               # the deed's pegs, when they are real UTM (owner 30 Dec)
-            pegs = [(x, y) for _k, x, y in self.landdoc_pegs() if 100_000 < x < 900_000 and 100_000 < y < 2_500_000]
-            if pegs:
-                e = sum(x for x, _y in pegs) / len(pegs)
-                n = sum(y for _x, y in pegs) / len(pegs)
+        z_ = None
+        try:
+            c = self._parcel_centre()
+            if c is not None:
+                e, n = c[0], c[1]
+                if c[3] == "Indian 1975":                  # the notices' maps are on WGS 84
+                    la, lo = S.from_utm(e, n, c[2], "Indian 1975")[:2]
+                    la, lo, _h = S.shift(la, lo, 0, "Indian 1975", "WGS84")
+                    u = S.to_utm(la, lo, "WGS84", c[2])
+                    e, n = u["E"], u["N"]
+            zs = [r[3] for r in self.landdoc_rows() if len(r) > 3 and r[3] is not None]
+            z_ = sum(zs) / len(zs) if zs else None
         except Exception:                                  # noqa: BLE001 — the dialog opens without a position
             e = n = None
-        ZoningDialog(self, prov, e, n).exec()
+        dlg = ZoningDialog(self, prov, e, n, z_)
+        if show:
+            dlg.exec()
+        return dlg
 
     def landdoc_rnw(self):
         one = getattr(self, "_ld_only", None)
@@ -3659,7 +3761,10 @@ class SurveyPanel(QWidget):
                 # owner 1 Jan (the report stopped on «4625»): a sheet number, a lat/long or a link in the box is
                 # read as such; anything else is left out with a note — the report goes on in local coordinates
                 from core import wanic_parcel as PA
-                loc = PA.locate(self._with_sheet_scale(t_), self.landdoc_pegs())
+                try:
+                    loc = PA.locate(self._with_sheet_scale(t_), self.landdoc_pegs())
+                except ValueError:                          # fewer than 3 pegs yet
+                    loc = None
                 if loc is not None:
                     out.update(loc["known"])
                     continue
@@ -4004,6 +4109,8 @@ class SurveyPanel(QWidget):
         if pts is None:
             pts = _selected_chain(self.app.scene) if self.app is not None else "ไม่มีโมเดล"
             if isinstance(pts, str):
+                if len(self.landdoc_pegs()) >= 3:      # owner 1 Jan: no line drawn → the side the road runs along
+                    return self.landdoc_road_sides()
                 raise ValueError(pts)
         xy = [(float(p[0]), float(p[1])) for p in pts]
         w = float(self.ld_road_w.value())

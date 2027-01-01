@@ -5,6 +5,8 @@ and the building's use, the parcel's E N Z, the findings with their articles; th
 own browser and its «ค่าพิกัดแปลง» pasted back; a new notice added (cancelling or amending the old ones)."""
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -142,8 +144,29 @@ class ZoningDialog(QDialog):
             w.valueChanged.connect(lambda _v: self.locate())
         self._province()
         self.locate()
-        if self.keep.isChecked() and Z.search_due(self.province()):
-            self.find_online(quiet=True)                     # the weekly check for a new notice
+        if self.keep.isChecked() and Z.search_due(self.province()) and not os.environ.get("WANIC_OFFLINE"):
+            self._check_later()                              # the weekly check for a new notice, not in the way
+
+    def _check_later(self):
+        """The weekly search in the background (review 1 Jan: a slow site held the window shut): a new notice is
+        told when the answer comes."""
+        import threading
+        from PySide6.QtCore import QTimer
+        p = self.province()
+        box = {}
+        threading.Thread(target=lambda: box.setdefault("res", Z.search_online(p, timeout=6.0)), daemon=True).start()
+        self._poll = QTimer(self)
+
+        def tick():
+            if "res" not in box:
+                return
+            self._poll.stop()
+            new = box["res"].get("new") or []
+            if new and self.isVisible():
+                QMessageBox.information(self, TITLE, f"มีเอกสารผังเมืองใหม่ของจังหวัด{p} {len(new)} รายการ:\n"
+                                        + "\n".join(i["title"] for i in new[:8]))
+        self._poll.timeout.connect(tick)
+        self._poll.start(500)
 
     def find_online(self, quiet=False):
         p = self.province()

@@ -1127,7 +1127,8 @@ def deed_links(fields: dict) -> dict:
         out["lines"].append(f"ระวาง «{raw}»: อ่านตำแหน่งไม่ได้" + (" — ใส่มาตราส่วนในระวาง (เช่น 1:1000)" if not sc else ""))
         return out
     half = r["size"] / 2
-    lat, lon = S.from_utm(r["E"] + half, r["N"] + half, r["zone"], "Indian 1975")[:2]
+    la0, lo0 = S.from_utm(r["E"] + half, r["N"] + half, r["zone"], "Indian 1975")[:2]
+    lat, lon, _h = S.shift(la0, lo0, 0.0, "Indian 1975", "WGS84")     # the datum shift (≈ 300 m in Thailand)
     u = S.to_utm(lat, lon, "WGS84")
     out.update(latlon=(lat, lon), utm=(u["E"], u["N"], u["zone"]), approx_m=half * 2 ** .5,
                utm_indian=(r["E"] + half, r["N"] + half, r["zone"]))
