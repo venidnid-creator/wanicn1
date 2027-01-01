@@ -50,3 +50,12 @@ def test_tab_and_points_dxf(tmp_path):
     p.p_rl.setValue(101.0)
     path, info = p.points_dxf(str(tmp_path / "c.dxf"))
     assert (tmp_path / "c.dxf").exists() and min(info["levels"]) > 100.9
+
+
+def test_three_points_give_both_contours_each_labelled():
+    """Owner 1 Jan «มีเส้นเดียว ถูกหรือไม่»: 3 points 101.073–101.593 m at 0.25 m → 101.25 and 101.50, the second
+    short by the high point; with no 1.00 m level in the range every line now carries its level."""
+    from core import wanic_survey1 as S1
+    txt, info = S1.points_dxf([("12", 20, 10, 101.261), ("2", 12, 5, 101.073), ("1", 2, 3, 101.593)])
+    assert info["levels"] == [101.25, 101.5] and info["contours"] == 2
+    assert "\n101.25\n" in txt and "\n101.50\n" in txt

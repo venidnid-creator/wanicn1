@@ -1106,3 +1106,61 @@ def overlaps(parcels) -> list:
             if hit:
                 out.append((a["name"], b["name"]))
     return out
+
+
+def deed_links(fields: dict) -> dict:
+    """What the deed itself places (owner 1 Jan «เมื่อนำเข้ามาแล้ว ก็สามารถอ้างอิงได้ตามประกาศจังหวัด ผังเมือง L7018 ได้
+    ข้อมูลให้สัมพันธ์กัน»), before any peg is tied: the land sheet «4625 II 2498-2» at its scale → the middle of the
+    sheet (Indian 1975, approximate) → WGS 84 lat/long → the L7018 1:50,000 sheet, and the zoning base data of the
+    province at that point. {"latlon", "utm", "approx_m", "sheet50", "sheet250", "zoning": {...}, "lines": [...]}."""
+    from core import wanic_mapping as M
+    from core import wanic_survey as S
+    out = {"lines": []}
+    raw = str(fields.get("rawang") or "").strip()
+    sc = str(fields.get("rawang_scale") or "").replace(",", "")
+    if not raw:
+        return out
+    txt = raw + (f" (1:{sc})" if sc and "-" in raw and "1:" not in raw else "")
+    try:
+        r = M.from_land_sheet(txt)
+    except ValueError:
+        out["lines"].append(f"ระวาง «{raw}»: อ่านตำแหน่งไม่ได้" + (" — ใส่มาตราส่วนในระวาง (เช่น 1:1000)" if not sc else ""))
+        return out
+    half = r["size"] / 2
+    lat, lon = S.from_utm(r["E"] + half, r["N"] + half, r["zone"], "Indian 1975")[:2]
+    u = S.to_utm(lat, lon, "WGS84")
+    out.update(latlon=(lat, lon), utm=(u["E"], u["N"], u["zone"]), approx_m=half * 2 ** .5,
+               utm_indian=(r["E"] + half, r["N"] + half, r["zone"]))
+    out["lines"] += [f"ตำแหน่งที่ดินในประเทศไทย (จากระวาง {r['no']} · โดยประมาณ ± {half * 2 ** .5:,.0f} ม. ถึงผูกพิกัดหมุดจริง):",
+                     f"  ละติจูด {lat:.6f}° ลองจิจูด {lon:.6f}° (WGS 84)",
+                     f"  UTM WGS 84 โซน {u['zone']}: N {u['N']:,.3f} E {u['E']:,.3f}",
+                     f"  UTM Indian 1975 โซน {r['zone']} (ระบบของระวางกรมที่ดิน): N {r['N'] + half:,.3f} "
+                     f"E {r['E'] + half:,.3f}",
+                     f"  Google Maps: https://www.google.com/maps/search/?api=1&query={lat:.6f},{lon:.6f}",
+                     f"  Google Earth: https://earth.google.com/web/@{lat:.6f},{lon:.6f},60a,1500d,35y,0h,0t,0r",
+                     "  Z (ระดับ): โฉนดไม่ระบุ — ได้จากการเดินระดับจากหมุด รทก. หรือ GNSS (แท็บ «ความสูง GNSS → รทก.»)"]
+    try:
+        m = map_sheet(lat, lon)
+        _sheet_table()
+        out["sheet50"], out["sheet250"] = sheet_title(m["name50"]), sheet250_title(m["name250"])
+        out["lines"].append(f"ระวางแผนที่ L7018 (1:50,000): {out['sheet50']} · 1:250,000 {out['sheet250']}")
+    except Exception:                                      # noqa: BLE001 — the index is a help
+        pass
+    prov = str(fields.get("province") or "")
+    if prov:
+        try:
+            from core import wanic_zoning as Z
+            z = Z.locate(prov, u["E"], u["N"])
+            out["zoning"] = z
+            bits = []
+            if z.get("colour"):
+                bits.append(f"ที่ดิน{z['colour']} ({z.get('plan_doc', '')})")
+            if z.get("env_label"):
+                bits.append(f"เขตคุ้มครองสิ่งแวดล้อม บริเวณที่ {z['env_label']} ({z.get('env_doc', '')})")
+            if z.get("shore_m") is not None:
+                bits.append(f"ห่างชายฝั่งประมาณ {z['shore_m']:,.0f} ม.")
+            out["lines"].append(f"ผังเมือง/ประกาศจังหวัด{prov} ณ กลางระวาง: " + (" · ".join(bits) if bits else
+                                "ไม่มีข้อมูลแผนที่ท้ายประกาศที่จุดนี้") + " — ตำแหน่งโดยประมาณ ผูกพิกัดหมุดจริงเพื่อยืนยัน")
+        except Exception:                                  # noqa: BLE001
+            pass
+    return out

@@ -162,8 +162,13 @@ def points_dxf(points, interval: float = 0.25, major_every: int = 4) -> tuple:
             major = abs(round(lvl / (interval * major_every)) * interval * major_every - lvl) < 1e-6
             msp.add_line((a[0], a[1], lvl), (b[0], b[1], lvl),
                          dxfattribs={"layer": "CONTOUR_MAJOR" if major else "CONTOUR"})
+        def _major(l_):
+            return abs(round(l_ / (interval * major_every)) * interval * major_every - l_) < 1e-6
+        # owner 1 Jan «มีเส้นเดียว ถูกหรือไม่» (3 points, 101.073–101.593): both lines were there, the short 101.50 by the
+        # high point unseen and neither labelled (no major level in the range) — then every level takes its label
+        label_all = not any(_major(l_) for l_ in levels)
         for lvl in levels:                                  # one label per major level, on its first segment
-            if abs(round(lvl / (interval * major_every)) * interval * major_every - lvl) < 1e-6:
+            if label_all or _major(lvl):
                 a, b = next(sg for l_, sg in segs if abs(l_ - lvl) < 1e-6)
                 msp.add_text(f"{lvl:.2f}", height=0.3, dxfattribs={"layer": "CONTOUR_LABEL"}).set_placement(
                     ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))

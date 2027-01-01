@@ -207,6 +207,116 @@ def parse_area(text: str):
     return r_, g_, w_
 
 
+_TH_NUM = {"ศูนย์": 0, "หนึ่ง": 1, "เอ็ด": 1, "สอง": 2, "ยี่": 2, "สาม": 3, "สี่": 4, "ห้า": 5, "ท้า": 5, "หก": 6,
+           "เจ็ด": 7, "แปด": 8, "เก้า": 9}
+
+
+def thai_words_number(w: str):
+    """«ห้าสิบ» 50, «สองร้อยเอ็ด» 201, «เก้าสิบเก้าจุดห้า» 99.5 — the deed writes its area in words too; None when
+    the words are not a number."""
+    w = re.sub(r"\s+", "", str(w or ""))
+    if not w:
+        return None
+    frac = None
+    if "จุด" in w:
+        w, f = w.split("จุด", 1)
+        digs = []
+        for k in re.findall("|".join(sorted(_TH_NUM, key=len, reverse=True)), f):
+            digs.append(str(_TH_NUM[k]))
+        frac = float("0." + "".join(digs)) if digs else None
+    total, cur, used = 0, 0, False
+    i = 0
+    keys = sorted(list(_TH_NUM) + ["สิบ", "ร้อย", "พัน"], key=len, reverse=True)
+    while i < len(w):
+        k = next((k for k in keys if w.startswith(k, i)), None)
+        if k is None:
+            return None
+        used = True
+        if k == "สิบ":
+            total += (cur or 1) * 10
+            cur = 0
+        elif k == "ร้อย":
+            total += (cur or 1) * 100
+            cur = 0
+        elif k == "พัน":
+            total += (cur or 1) * 1000
+            cur = 0
+        else:
+            cur = _TH_NUM[k]
+        i += len(k)
+    if not used:
+        return None
+    v = total + cur
+    return v + frac if frac else v
+
+
+def area_words(text: str):
+    """(ไร่, งาน, ตร.ว.) from the deed's area in words «(หนึ่งไร่สามงานห้าสิบตารางวา)» — OCR keeps the words better
+    than the small digits."""
+    t = re.sub(r"[ \t]+", "", str(text or ""))            # a line break ends the words
+    m = re.search(r"([ก-๙]{2,20}?)ไร่([ก-๙]{2,20}?)งาน([ก-๙]{2,30}?)(?:ตาราง|ตร|[^ก-๙]|$)", t)
+    if not m:
+        return None
+    vals = [thai_words_number(x) for x in m.groups()]
+    if any(v is None for v in vals) or vals[1] > 3 or vals[2] >= 100:
+        return None
+    return int(vals[0]), int(vals[1]), float(vals[2])
+
+
+def deed_more(text: str) -> dict:
+    """What else the deed says, read loosely from OCR (owner 1 Jan «ต้องอ่านให้หมดทุกข้อมูลและนำมาใช้»): the sheet
+    with its sub-sheet «4625 II 2498-2» (OCR writes II as 11), the sheet's scale, the province, district and sub-district
+    of the land, the roads on the sketch, the peg numbers, the volume and page. Each value is for the user to check."""
+    t = str(text or "").translate(_TH_DIGITS)
+    out = {}
+    m = re.search(r"(\d{4})\s*(IV|I{1,3}|1V|l{1,3}|1{1,3})\s*(\d{4})(?:\s*-\s*(\d{1,2}))?", t)
+    if m:
+        rom = {"1": "I", "11": "II", "111": "III", "1V": "IV", "l": "I", "ll": "II", "lll": "III"}.get(m.group(2),
+                                                                                                    m.group(2))
+        out["rawang"] = f"{m.group(1)} {rom} {m.group(3)}" + (f"-{m.group(4)}" if m.group(4) else "")
+    m = (re.search(r"ระวาง\D{0,4}?1?\s*[:：]?\s*(500|1,?000|2,?000|4,?000)\b", t)
+         or re.search(r"มาตราส่วน\D{0,12}?1\s*[:：]\s*(500|1,?000|2,?000|4,?000)\b", t))
+    if m:
+        out["rawang_scale"] = m.group(1).replace(",", "")
+    try:
+        from core import wanic_province as PV
+        from core import wanic_seismic_map as SM
+        import difflib
+        words = re.findall(r"[ก-๙]{2,}", t)
+        hits = [(t.find(p), p) for p in PV.PROVINCES if p in t]
+        if hits:
+            out["province"] = min(hits)[1]
+            for d_ in SM.districts(out["province"]):
+                if d_ in t or difflib.get_close_matches(d_, words, n=1, cutoff=0.74):
+                    out.setdefault("amphoe", d_)
+                    break
+    except Exception:                                      # noqa: BLE001 — the lists are a help
+        pass
+    roads = []
+    for m in re.finditer(r"(ถนน(?:สาย)?[ก-๙A-Za-z0-9.]{2,}(?:\s*[-–=]\s*[ก-๙A-Za-z0-9.]{2,})?|ทางสาธารณ[ก-๙]*|ทางหลวง[ก-๙\s]*\d+|ซอย[ก-๙0-9]{2,})", t):
+        r_ = re.sub(r"\s*[=]\s*", " – ", m.group(1)).strip()
+        if r_ not in roads and len(r_) > 4:
+            roads.append(r_)
+    if roads:
+        out["roads"] = roads
+    skip = set(re.findall(r"\d{4}", out.get("rawang", ""))) | {out.get("rawang_scale", "")}
+    pegs = []
+    for m in re.finditer(r"(?<![\d.])(\d[ก-ฮ]\s*)?(\d{4})(?![\d.])", t):
+        v = m.group(2)
+        if v in skip or v.startswith("25") or v in pegs:
+            continue
+        pegs.append(((m.group(1) or "").replace(" ", "") + v))
+    if pegs:
+        out["peg_names"] = pegs[:24]
+    m = re.search(r"เล่ม\s*(\d{1,4})\s*หน้า\s*(\d{1,4})", t)
+    if m:
+        out["book"], out["page"] = m.group(1), m.group(2)
+    rnw = area_words(text)
+    if rnw:
+        out["rnw_words"] = rnw
+    return out
+
+
 def parse_text(text: str) -> dict:
     t = str(text or "").translate(_TH_DIGITS)
     rnw = parse_area(t)
@@ -222,6 +332,15 @@ def parse_text(text: str) -> dict:
         m = re.search(pat, t)
         if m:
             fields[key] = m.group(1).strip()
+    more = deed_more(text)
+    for k_ in ("rawang", "rawang_scale", "province", "amphoe"):
+        if more.get(k_) and (k_ not in fields or (k_ == "rawang" and "-" in more[k_] and "-" not in fields[k_])):
+            fields[k_] = more[k_]
+    for k_ in ("roads", "peg_names", "book", "page"):
+        if more.get(k_):
+            fields[k_] = more[k_]
+    if not rnw and more.get("rnw_words"):
+        rnw = more["rnw_words"]
     out = {"pegs": parse_pegs(t), "rnw": rnw, "area_doc": SI.area_of_rnw(*rnw) if rnw else None,
            "fields": fields}
     if re.search(r"WGS\s*-?\s*84", t, re.I):

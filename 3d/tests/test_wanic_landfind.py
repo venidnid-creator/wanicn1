@@ -263,3 +263,62 @@ def test_the_deeds_road_along_a_side_and_its_sheet_scale():
     sp.pa_k1.setText("4625 II 2498-2")
     assert list(sp._pa_known()) == [pegs[0][0]]
     sp.pa_k1.clear()
+
+
+def test_a_deed_photo_is_read_checked_and_used_everywhere(tmp_path):
+    """Owner 1 Jan «ต้องอ่านให้หมดทุกข้อมูล และนำมาใช้ให้ผู้ใช้ทำงานง่ายที่สุด» · «อ้างอิงได้ตามประกาศจังหวัด ผังเมือง L7018
+    ข้อมูลให้สัมพันธ์กัน» · «N E Z หรือค่าพิกัดอื่น … ที่ดินอยู่ในตำแหน่งใดของประเทศไทย» · «เชื่อมต่อไปยัง Google»."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_landdoc as LD
+    # what OCR made of the owner's Phuket deed photo (the words kept, the small print mangled)
+    ocr = ("ตําแหน่งที่สิน Aa ะรา\" 4625112498-2 are\nAwa ไม้ขาว ถลาง จงหว 2 A ภูเก็ต\n(หนึ่งไร่สามงานท้าสิบ\n"
+           "มาคราสวนเนระวาง ๑:๑๐๐๐\n0839 1301 1ก\n0282]| =e ถนนสายบ้านทุ่งตา=บ้านบ่อสอม\n0073")
+    doc = LD.parse_text(ocr)
+    f = doc["fields"]
+    assert doc["rnw"] == (1, 3, 50.0)
+    assert f["rawang"] == "4625 II 2498-2" and f["rawang_scale"] == "1000"
+    assert f["province"] == "ภูเก็ต" and f["amphoe"] == "ถลาง"
+    assert f["roads"] == ["ถนนสายบ้านทุ่งตา – บ้านบ่อสอม"] and "1301" in f["peg_names"]
+    sp = SurveyPanel()
+    sp.ld_doc = dict(doc, how="OCR")
+    used = sp.landdoc_review(ask=False, edits={"tambon": "ไม้ขาว", "peg_names": "0929 0856 1301 0073 0282 1044"})
+    out = sp.ld_out.toPlainText()
+    assert used["tambon"] == "ไม้ขาว" and sp.ld_road_name.text() == "ถนนสายบ้านทุ่งตา – บ้านบ่อสอม"
+    assert (sp.ld_rai.value(), sp.ld_ngan.value(), sp.ld_wa.value()) == (1, 3, 50.0)
+    assert "4625 II" in out and "L7018" in out and "UTM WGS 84 โซน 47" in out and "Indian 1975" in out
+    assert "ละติจูด 8.1" in out and "google.com/maps" in out and "ประกาศจังหวัดภูเก็ต" in out
+    url = sp.landdoc_maps(open_=False)                             # no pegs yet: the deed's place on Google Maps
+    assert url and "8.1" in url and "98.3" in url
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["0929", "0856", "1301", "0073"])
+    assert sp.pa_k1.text().startswith("0929, ") and sp._real_quiet()   # tied from the deed's sheet
+
+
+def test_every_tab_fills_from_the_parcel_when_opened():
+    """Owner 1 Jan «เมื่อแสดงเนื้อที่แล้ว เมนูย่อยต่าง ๆ ให้แสดงข้อมูลได้เลย โดยอ้างอิงจากเนื้อที่ที่สร้างแล้ว»."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 424700.0, 899800.0), ("B", 424771.0, 899802.0), ("C", 424780.0, 899770.0),
+                ("D", 424705.0, 899765.0)])
+    names = {sp.tabs.tabText(i): i for i in range(sp.tabs.count())}
+    sp.tabs.setCurrentIndex(names["ทิศ มุม ปรับแก้ รายงาน"])
+    assert "A" in sp.pa_out.toPlainText()
+    sp.tabs.setCurrentIndex(names["เนื้อที่"])
+    assert "ตร.ม." in sp.a_out.toPlainText() and sp.a_tab.item(0, 0).text() == "A"
+    sp.tabs.setCurrentIndex(names["แผนที่ / เส้นโครง"])
+    assert abs(sp.m_E.value() - 424739.0) < 1 and "กลางแปลง" in sp.m_out.toPlainText()
+    sp.tabs.setCurrentIndex(names["พิกัด / UTM"])
+    assert abs(sp.c_N.value() - 899784.25) < 1
+    sp.tabs.setCurrentIndex(names["รายงานแปลงที่ดิน"])
+    assert sp.lr_corners.item(0, 0).text() == "A"
+    sp.tabs.setCurrentIndex(names["วงรอบ"])                           # owner 1 Jan: it showed a 100 m sample (6 ไร่)
+    from core import wanic_survey as S
+    pts = [(e, n) for _m, e, n in sp.landdoc_pegs()]
+    out = sp.t_out.toPlainText()
+    assert S.rai_text(S.area(pts)) in out and "6 ไร่" not in out
+    import re
+    e1 = float(re.search(r"^\s+1\s+E ([\d,.]+)", out, re.M).group(1).replace(",", ""))
+    assert abs(e1 - 424771.0) < 0.01 and "มุมคลาดเคลื่อน +0.0″" in out   # the traverse comes back onto the pegs

@@ -381,6 +381,9 @@ class SurveyPanel(QWidget):
             sc.setWidget(w)
             sc.setWidgetResizable(True)
             self.tabs.addTab(sc, name)
+        # owner 1 Jan «เมื่อแสดงเนื้อที่แล้ว เมนูย่อยต่าง ๆ ให้แสดงข้อมูลได้เลย โดยอ้างอิงจากเนื้อที่ที่สร้างแล้ว»: a tab opened
+        # fills itself from the parcel of «เอกสารที่ดิน → หมุด»
+        self.tabs.currentChanged.connect(lambda i: _safe(self, lambda: self.fill_from_parcel(i)))
         pick = QToolButton()                          # the tabs no longer fit in one line: all of them in a menu
         pick.setText("ทุกหัวข้อ ▾")
         pick.setPopupMode(QToolButton.InstantPopup)
@@ -389,6 +392,112 @@ class SurveyPanel(QWidget):
             menu.addAction(self.tabs.tabText(i), lambda i=i: self.tabs.setCurrentIndex(i))
         pick.setMenu(menu)
         self.tabs.setCornerWidget(pick)
+
+    def _parcel_centre(self):
+        """(E, N, zone, datum, how) of the parcel's middle: the pegs when on real coordinates (tied or in the table),
+        else the deed's sheet (approximate); None when neither."""
+        from core import wanic_parcel as PA
+        pegs = self.landdoc_pegs() if hasattr(self, "ld_tab") else []
+        z_, d_ = (self.ld_zone.currentData() or 47), (self.ld_datum.currentText() or "WGS84")
+        if len(pegs) >= 3:
+            pts = [(e, n) for _m, e, n in pegs]
+            if not PA._real(pts) and (self.pa_k1.text().strip() if hasattr(self, "pa_k1") else ""):
+                known = self._pa_known()
+                t_ = PA.tie(pts, known, [m for m, _e, _n in pegs]) if known else None
+                if t_:
+                    pts = t_["pts"]
+            if PA._real(pts):
+                return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts), z_, d_, "กลางแปลง")
+        u = ((getattr(self, "ld_doc", None) or {}).get("deed_links") or {}).get("utm")
+        if u:
+            return u[0], u[1], u[2], "WGS84", "กลางระวางในโฉนด (โดยประมาณ)"
+        return None
+
+    def fill_from_parcel(self, i) -> str:
+        """The tab ``i`` filled from the parcel (when there is one); returns the tab's name when it was filled."""
+        name = self.tabs.tabText(i) if 0 <= i < self.tabs.count() else ""
+        pegs = self.landdoc_pegs() if hasattr(self, "ld_tab") else []
+        if len(pegs) < 3 and not ((getattr(self, "ld_doc", None) or {}).get("deed_links") or {}).get("utm"):
+            return ""
+        done = ""
+        if name.startswith("ทิศ มุม") and len(pegs) >= 3:
+            self.parcel_run()
+            done = name
+        elif name == "เนื้อที่" and len(pegs) >= 3:
+            self._area_from_parcel()
+            self.area()
+            done = name
+        elif name == "รายงานแปลงที่ดิน" and len(pegs) >= 3:
+            self._area_from_parcel()
+            self.lr_from_area()
+            done = name
+        elif name == "วงรอบ" and len(pegs) >= 3:
+            # owner 1 Jan «1 ไร่กว่า กับ 6 ไร่กว่า เช็คข้อมูลอีกที»: the tab showed its sample loop (a 100 m square);
+            # now the parcel's own sides and the angles to the right at every peg
+            self._traverse_from_parcel()
+            self.traverse()
+            self.t_out.appendPlainText("\n(มุมและระยะคำนวณจากหมุดของแปลงในแท็บ «เอกสารที่ดิน → หมุด» — แก้เป็นค่าที่วัดจริง"
+                                       "ในสนามได้ แล้วกดคำนวณใหม่)")
+            done = name
+        elif name.startswith("แผนที่") or name.startswith("พิกัด"):
+            c = self._parcel_centre()
+            if c is None:
+                return ""
+            E, N, z_, d_, how = c
+            if name.startswith("แผนที่"):
+                self.m_E.setValue(E)
+                self.m_N.setValue(N)
+                self.m_zone.setCurrentIndex(max(self.m_zone.findData(z_), 0))
+                self.m_dat.setCurrentText(d_ if d_ in ("WGS84", "Indian 1975") else "WGS84")
+                raw = ((getattr(self, "ld_doc", None) or {}).get("fields") or {}).get("rawang")
+                if raw:
+                    self.m_land.setText(str(raw).replace(" ", "").split("-")[0])
+                self.to_mgrs()
+                self.m_out.appendPlainText(f"\n(ค่าจาก{how} ของแปลงในแท็บ «เอกสารที่ดิน → หมุด»)")
+            else:
+                self.c_E.setValue(E)
+                self.c_N.setValue(N)
+                if hasattr(self, "c_zone"):
+                    self.c_zone.setCurrentIndex(max(self.c_zone.findData(z_), 0))
+            done = name
+        return done
+
+    def _traverse_from_parcel(self):
+        """The traverse table from the parcel's pegs: the start at the first peg, the back-sight azimuth of the last
+        side, at every peg the angle to the right from the back sight to the fore sight and the side's length."""
+        import math as _m
+        pegs = self.landdoc_pegs()
+        pts = [(e, n) for _m_, e, n in pegs]
+        k = len(pts)
+
+        def az(a, b):
+            return _m.degrees(_m.atan2(b[0] - a[0], b[1] - a[1])) % 360.0
+
+        def dms(x):
+            x = round(x * 3600.0)
+            d, r = divmod(int(x), 3600)
+            mi, se = divmod(r, 60)
+            return f"{d} {mi:02d} {se:02d}"
+        self.t_E.setValue(pts[0][0])
+        self.t_N.setValue(pts[0][1])
+        az_in = az(pts[-1], pts[0])
+        self.t_az.setText(dms(az_in))
+        self.t_tab.clearContents()
+        self.t_tab.setRowCount(max(8, k + 1))
+        for i in range(k):
+            a_in = az(pts[i - 1], pts[i])
+            a_out = az(pts[i], pts[(i + 1) % k])
+            ang = (a_out - a_in - 180.0) % 360.0
+            self.t_tab.setItem(i, 0, QTableWidgetItem(dms(ang)))
+            self.t_tab.setItem(i, 1, QTableWidgetItem(f"{_m.dist(pts[i], pts[(i + 1) % k]):.3f}"))
+
+    def _area_from_parcel(self):
+        pegs = self.landdoc_pegs()
+        self.a_tab.clearContents()
+        self.a_tab.setRowCount(max(12, len(pegs) + 1))
+        for r, (m, e, n) in enumerate(pegs):
+            for c, t_ in enumerate((m, f"{e:.3f}", f"{n:.3f}")):
+                self.a_tab.setItem(r, c, QTableWidgetItem(t_))
 
     # ---- coordinates -------------------------------------------------------------
     def _tab_coords(self, w):
@@ -3081,7 +3190,7 @@ class SurveyPanel(QWidget):
         v.addWidget(self.ld_out)
         self.ld_doc = {}
 
-    def landdoc_load(self, path: str):
+    def landdoc_load(self, path: str, review=None):
         from core import wanic_landdoc as LD
         doc = LD.read(path, int(self.ld_zone.currentData() or 47), self.ld_datum.currentText())
         self.ld_doc = doc
@@ -3098,12 +3207,117 @@ class SurveyPanel(QWidget):
         self.ld_rai.setValue(r_)
         self.ld_ngan.setValue(g_)
         self.ld_wa.setValue(w_)
+        # owner 1 Jan «ต้องอ่านให้หมดทุกข้อมูล และนำมาใช้ให้ผู้ใช้ทำงานง่ายที่สุด»: what was read is shown in a form to
+        # check, then used everywhere (area, peg names, road, province, location, L7018, zoning)
+        import os as _os
+        if review is None:
+            review = not _os.environ.get("WANIC_OFFLINE")
+        if _os.path.splitext(path)[1].lower() in (".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp"):
+            f = self.landdoc_review(ask=review)
+            if f is None:
+                return doc
         if not pegs:
-            self.ld_out.setPlainText(f"อ่านจาก: {doc.get('how', '')}\nไม่พบพิกัดหมุดในเอกสาร — "
-                                     "กรอกชื่อหมุดและค่า E, N จากตารางในเอกสารลงในตารางด้านบน")
+            self.ld_out.appendPlainText(f"\nอ่านจาก: {doc.get('how', '')} · ไม่มีค่าพิกัดหมุดในเอกสาร — กด «คลิกหมุดบนรูป"
+                                        "เอกสาร…» (ชื่อหมุดและเนื้อที่เติมให้แล้ว) หรือกรอก E, N ในตาราง")
             return doc
         self.landdoc_area()
         return doc
+
+    #: the form's rows: (key, label)
+    DEED_ROWS = (("deed", "โฉนดเลขที่"), ("book", "เล่ม"), ("page", "หน้า"), ("parcel", "เลขที่ดิน"),
+                 ("survey", "หน้าสำรวจ"), ("rawang", "ระวาง (เช่น 4625 II 2498-2)"),
+                 ("rawang_scale", "มาตราส่วนในระวาง 1 :"), ("tambon", "ตำบล (ที่ตั้งที่ดิน)"),
+                 ("amphoe", "อำเภอ (ที่ตั้งที่ดิน)"), ("province", "จังหวัด (ที่ตั้งที่ดิน)"),
+                 ("peg_names", "ชื่อหมุดตามลำดับรอบแปลง (คั่นด้วยช่องว่าง)"), ("roads", "ถนน / ทางสาธารณะที่ติดแปลง"))
+
+    def landdoc_review(self, ask=True, edits=None):
+        """The deed's data in a form to check (``ask``) — then used: the area boxes, the peg names of the click
+        dialog, the road's name, the job's province, the zoning province, and the place in Thailand from the sheet
+        (lat/long, N E in both datums, the L7018 sheet, the provincial notices' zone). ``edits``: values (tests)."""
+        doc = dict(getattr(self, "ld_doc", None) or {})
+        f = dict(doc.get("fields") or {})
+        vals = {k: (" ".join(f[k]) if k == "peg_names" and isinstance(f.get(k), list)
+                    else " · ".join(f[k]) if k == "roads" and isinstance(f.get(k), list) else str(f.get(k) or ""))
+                for k, _l in self.DEED_ROWS}
+        rnw = self.landdoc_rnw() or tuple(doc.get("rnw") or ()) or (0, 0, 0.0)
+        if ask:
+            from PySide6.QtWidgets import QDialog, QDialogButtonBox
+            dlg = QDialog(self)
+            dlg.setWindowTitle("ข้อมูลที่อ่านได้จากเอกสารที่ดิน — ตรวจ/แก้แล้วกด ตกลง")
+            lay = QVBoxLayout(dlg)
+            lay.addWidget(QLabel(f"อ่านจาก: {doc.get('how', '')} · ช่องว่าง = อ่านไม่ได้ ให้กรอกจากโฉนด "
+                                 "(OCR จากภาพถ่ายอาจผิด — ตรวจทุกช่อง)"))
+            fl = QFormLayout()
+            boxes = {}
+            for k, lab in self.DEED_ROWS:
+                boxes[k] = QLineEdit(vals[k])
+                fl.addRow(lab, boxes[k])
+            ar = QHBoxLayout()
+            rai, ngan, wa = (_num(0, 100000, 0, rnw[0], suffix=" ไร่"), _num(0, 3, 0, rnw[1], suffix=" งาน"),
+                             _num(0, 99.9, 1, rnw[2], 0.1, " ตร.ว."))
+            for w_ in (rai, ngan, wa):
+                ar.addWidget(w_)
+            fl.addRow("เนื้อที่ (ไร่ งาน ตร.ว.)", ar)
+            lay.addLayout(fl)
+            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            lay.addWidget(bb)
+            dlg.resize(760, 520)
+            if not dlg.exec():
+                return None
+            vals = {k: b.text().strip() for k, b in boxes.items()}
+            rnw = (int(rai.value()), int(ngan.value()), float(wa.value()))
+        if edits:
+            vals.update({k: v for k, v in edits.items() if k in vals})
+            rnw = edits.get("rnw", rnw)
+        return self.landdoc_use(vals, rnw)
+
+    def landdoc_use(self, vals: dict, rnw=None) -> dict:
+        """The checked deed data put to use; the lines of what was done in the output box."""
+        from core import wanic_parcel as PA
+        f = dict((getattr(self, "ld_doc", None) or {}).get("fields") or {})
+        for k, v in vals.items():
+            if k == "peg_names":
+                f[k] = [x for x in str(v).replace(",", " ").split() if x]
+            elif k == "roads":
+                f[k] = [x.strip() for x in str(v).split("·") if x.strip()]
+            else:
+                f[k] = str(v or "").strip()
+        self.ld_doc = dict(getattr(self, "ld_doc", None) or {}, fields=f)
+        lines = ["ข้อมูลจากเอกสารที่ดิน (ตรวจแล้ว):"]
+        if rnw and any(rnw):
+            self.ld_rai.setValue(int(rnw[0]))
+            self.ld_ngan.setValue(int(rnw[1]))
+            self.ld_wa.setValue(float(rnw[2]))
+            lines.append(f"  เนื้อที่ {rnw[0]} ไร่ {rnw[1]} งาน {rnw[2]:g} ตร.ว. → ใช้ปรับขนาดแปลงเมื่อคลิกหมุดบนรูป")
+        if f.get("peg_names"):
+            lines.append("  ชื่อหมุด " + " ".join(f["peg_names"]) + " → เติมในหน้าต่างคลิกหมุดบนรูป")
+        if f.get("roads"):
+            self.ld_road_name.setText(f["roads"][0])
+            lines.append(f"  ถนนที่ติดแปลง «{f['roads'][0]}» → ชื่อถนนในโมเดล/ผังบริเวณ (กด «สร้างถนนตามด้านที่ติดถนน»)")
+        prov = f.get("province") or ""
+        if prov:
+            try:
+                from core import wanic_zoning as Z
+                Z.set_province(prov)
+                lines.append(f"  จังหวัด{prov} → ผังเมืองและประกาศจังหวัดที่ใช้ตรวจ")
+            except Exception:                              # noqa: BLE001
+                pass
+            pn = self._building_panel()
+            if pn is not None:
+                d = pn.data()
+                if not d.get("province"):
+                    d["province"] = prov
+                    if f.get("amphoe"):
+                        d["district"] = f["amphoe"]
+                    pn._write(d)
+                    lines.append(f"  จังหวัดที่ก่อสร้างของงาน = {prov} (แรงลม แผ่นดินไหว ราคาวัสดุ)")
+        links = PA.deed_links(f)
+        self.ld_doc["deed_links"] = {k: v for k, v in links.items() if k != "zoning"}
+        lines += links["lines"]
+        self.ld_out.appendPlainText("\n".join(lines))
+        return f
 
     def landdoc_pick(self):
         from PySide6.QtWidgets import QFileDialog
@@ -3122,6 +3336,12 @@ class SurveyPanel(QWidget):
             if not path:
                 raise ValueError("แนบเอกสารที่ดิน (ภาพถ่ายหรือ PDF) ก่อน")
             dlg = _TraceDialog(self, path, self.landdoc_rnw())
+            pn_ = ((getattr(self, "ld_doc", None) or {}).get("fields") or {}).get("peg_names") or []
+            if pn_ and not dlg.names.text().strip():
+                dlg.names.setText(" ".join(pn_))           # the deed's peg numbers, in the order checked
+            sc_ = ((getattr(self, "ld_doc", None) or {}).get("fields") or {}).get("rawang_scale")
+            if sc_ and str(sc_).isdigit():
+                dlg.scale.setValue(float(sc_))
             if not dlg.exec():
                 return None
             px_pts, scale, dpi, north = dlg.points, dlg.scale.value(), dlg.dpi.value(), dlg.north.value()
@@ -3143,6 +3363,15 @@ class SurveyPanel(QWidget):
         self.ld_doc = dict(self.ld_doc or {}, how="คลิกหมุดบนรูปเอกสาร ขนาดตาม" +
                            ("เนื้อที่ในเอกสาร" if rnw else f"มาตราส่วน 1:{scale:,.0f}"))
         self.landdoc_area()
+        # the deed's sheet places the pegs at once (approximate) when nothing better is given (owner 1 Jan)
+        f_ = (self.ld_doc.get("fields") or {})
+        if f_.get("rawang") and not self.pa_k1.text().strip():
+            try:
+                if self._ld_tie(self._with_sheet_scale(str(f_["rawang"]))):
+                    self.ld_out.appendPlainText("ผูกพิกัดหมุดโดยประมาณจากระวางในโฉนดแล้ว — ใส่ค่าพิกัดแปลงจาก LandsMaps หรือ "
+                                                "หมุดที่รู้พิกัดเพื่อให้ตรงตำแหน่ง")
+            except ValueError as e:
+                self.ld_out.appendPlainText(f"ยังผูกพิกัดจากระวางไม่ได้: {e}")
         return pegs
 
     def ld_fill(self, pegs, used=None):
@@ -4005,6 +4234,8 @@ class SurveyPanel(QWidget):
         return self.landdoc_earth(open_=open_)
 
     def landdoc_earth(self, path=None, open_=True):
+        if not self._real_quiet() and self._deed_place_url(True, open_):
+            return None
         if not self._ld_real():
             return None
         self.pa_res = None
@@ -4014,10 +4245,38 @@ class SurveyPanel(QWidget):
         self._ld_steps()
         return out
 
+    def _real_quiet(self) -> bool:
+        try:
+            return self._ld_real(ask=False)
+        except ValueError:                                  # fewer than 3 pegs yet
+            return False
+
+    def _deed_place_url(self, earth=False, open_=True):
+        """The deed's place (from its sheet) on Google when the pegs are not tied yet (owner 1 Jan «เชื่อมต่อไปยัง
+        Google ให้ใช้แผนที่»); None when the deed gave no place."""
+        ll = ((getattr(self, "ld_doc", None) or {}).get("deed_links") or {}).get("latlon")
+        if not ll:
+            return None
+        lat, lon = ll
+        url = (f"https://earth.google.com/web/@{lat:.6f},{lon:.6f},60a,1500d,35y,0h,0t,0r" if earth else
+               f"https://www.google.com/maps/search/?api=1&query={lat:.6f},{lon:.6f}")
+        import os as _os
+        if open_ and not _os.environ.get("WANIC_OFFLINE"):
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl(url))
+        self.ld_out.appendPlainText(f"{'Google Earth' if earth else 'Google Maps'} ที่ตำแหน่งตามระวางในโฉนด (โดยประมาณ — "
+                                    f"ยังไม่ได้ผูกพิกัดหมุด): {url}")
+        return url
+
     def landdoc_maps(self, open_=True):
         import os
         import tempfile
         from core import wanic_parcel as PA
+        if not self._real_quiet():
+            url = self._deed_place_url(False, open_)
+            if url:
+                return url
         if not self._ld_real():
             return None
         self.pa_res = None
