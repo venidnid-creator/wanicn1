@@ -114,14 +114,145 @@ def road_curves_page(r, title, info):
                      f"{c['L']:,.2f}", f"{c['E']:,.2f}", f"{c['M']:,.2f}", f"{c['LC']:,.2f}",
                      f"{RC.sta(c.get('sta_pc'))}\n{pc[0] + o[0]:,.2f}\n{pc[1] + o[1]:,.2f}",
                      f"{RC.sta(c.get('sta_pt'))}\n{pt[0] + o[0]:,.2f}\n{pt[1] + o[1]:,.2f}", f"{c['V0']:.0f}"))
-    y = _rows(r, 8, 30, (8, 27, 9, 19, 11, 11, 12, 10, 10, 11, 23, 23, 12),
+    y0 = _rows(r, 8, 30, (8, 27, 9, 19, 11, 11, 12, 10, 10, 11, 23, 23, 12),
               ("โค้ง", "ถนน", "เลี้ยว", "มุมโค้ง Δ", "R (ม.)", "T (ม.)", "L (ม.)", "E (ม.)", "M (ม.)", "คอร์ด (ม.)",
                "PC สถานี / E / N", "PT สถานี / E / N", "V กม./ชม."), rows, title, "ตารางโค้งถนน", 2.5, 12.0) + 4
+    y = y0
     for ln in ("PC = จุดเริ่มโค้ง · PT = จุดสิ้นสุดโค้ง · PI = จุดตัดแนวเส้นสัมผัส · สถานี = ระยะตามแนวกึ่งกลางถนนจากต้นสาย (กม.+ม.)",
                "T = R tan(Δ/2) · L = R Δ (เรเดียน) · E = R (sec(Δ/2) − 1) · M = R (1 − cos(Δ/2)) · คอร์ด = 2R sin(Δ/2)",
                RC.SOURCE + " · V คิดแบบไม่ยกโค้ง (e = 0)",
                "แนวและรัศมีมาจากแผนที่ถนน (ประมาณ) — ใช้ออกแบบจริงต้องรังวัดแนวถนนและตรวจตามมาตรฐานงานทางของกรมทางหลวงชนบทก่อน"):
         y += r.text(12, y, 186, 20, ln, 2.9, LP.INK, Qt.AlignLeft | Qt.AlignTop, wrap=True) + 1.5
+    arc = float(info.get("stake_arc") or 25.0)
+    for k, (road, c) in enumerate(curves, 1):
+        curve_page(r, title, k, road, c, arc, o)
+    speed_summary_page(r, title, curves)
+
+
+def _curve_figure(r, x, y, w, h, delta):
+    """The parts of a circular curve (drawn here, not to scale): PI, the tangents T, PC, PT, the arc L, the long chord
+    LC, E, M, the radii R to the centre O and the angles Δ, Δ/2."""
+    from core import wanic_road_curves as RC
+    r.box(x, y, w, h, None, LP.LINE)
+    dd = max(50.0, min(120.0, float(delta)))               # a shape that reads, whatever Δ is
+    hh = math.radians(dd) / 2.0
+    R = min(w * 0.42 / math.sin(hh), (h - 16) / (1.0 / math.cos(hh)))
+    ox, oy = x + w / 2.0, y + 8 + R / math.cos(hh)          # the centre O (y grows down the page)
+    pi_ = (ox, oy - R / math.cos(hh))
+    pc = (ox - R * math.sin(hh), oy - R * math.cos(hh))
+    pt = (ox + R * math.sin(hh), oy - R * math.cos(hh))
+    mid = (ox, oy - R)
+    ch = (ox, pc[1])
+    p = r.p
+
+    def ln(a, b, col=LP.INK, wd=.25, style=Qt.SolidLine):
+        p.setPen(r.pen(col, wd, style))
+        p.drawLine(r.at(*a), r.at(*b))
+    ext = 0.35
+    ln((pc[0] - (pi_[0] - pc[0]) * ext, pc[1] - (pi_[1] - pc[1]) * ext), pi_, LP.INK, .3)
+    ln(pi_, (pt[0] + (pt[0] - pi_[0]) * ext, pt[1] - (pi_[1] - pt[1]) * ext), LP.INK, .3)
+    ln((pi_[0] + (pi_[0] - pc[0]) * 0.25, pi_[1] + (pi_[1] - pc[1]) * 0.25), pi_, LP.INK, .2, Qt.DashLine)
+    p.setPen(r.pen(QColor(200, 30, 30), .6))
+    p.setBrush(Qt.NoBrush)
+    poly = QPolygonF([r.at(ox + R * math.sin(t), oy - R * math.cos(t))
+                      for t in [-hh + 2 * hh * i / 40 for i in range(41)]])
+    p.drawPolyline(poly)
+    ln(pc, pt, LP.NAVY, .25)
+    ln((ox, oy), pc, LP.GREY, .2)
+    ln((ox, oy), pt, LP.GREY, .2)
+    ln(pi_, mid, QColor(30, 140, 60), .3)
+    ln(mid, ch, QColor(30, 90, 200), .3)
+    ln(ch, (ox, oy), LP.GREY, .15, Qt.DotLine)
+    for q, col in ((pc, QColor(20, 170, 50)), (pt, QColor(30, 90, 220)), (pi_, QColor(230, 180, 0)), ((ox, oy), LP.INK)):
+        p.setPen(r.pen(LP.INK, .2))
+        p.setBrush(col)
+        p.drawEllipse(r.at(*q), 1.0 * r.mm, 1.0 * r.mm)
+    r.tag(pi_[0], pi_[1] - 3.5, "PI", 3.0, LP.INK, bold=True)
+    r.tag(pi_[0] + 7, pi_[1] - 1, "Δ", 3.0, LP.INK)
+    r.tag(pc[0] - 6, pc[1], "PC", 3.0, QColor(20, 140, 40), bold=True)
+    r.tag(pt[0] + 6, pt[1], "PT", 3.0, QColor(30, 90, 220), bold=True)
+    r.tag(ox, oy + 3.5, "O", 3.0, LP.INK, bold=True)
+    r.tag(ox, oy - 6, "Δ", 2.8, LP.INK)
+    r.tag((pc[0] + pi_[0]) / 2 - 3, (pc[1] + pi_[1]) / 2 - 2, "T", 2.8, LP.INK)
+    r.tag((pt[0] + pi_[0]) / 2 + 3, (pt[1] + pi_[1]) / 2 - 2, "T", 2.8, LP.INK)
+    r.tag((pc[0] + ox) / 2 - 3, (pc[1] + oy) / 2, "R", 2.8, LP.GREY)
+    r.tag((pt[0] + ox) / 2 + 3, (pt[1] + oy) / 2, "R", 2.8, LP.GREY)
+    r.tag(ox + 3, (pi_[1] + mid[1]) / 2, "E", 2.8, QColor(30, 140, 60))
+    r.tag(ox + 3, (mid[1] + ch[1]) / 2, "M", 2.8, QColor(30, 90, 200))
+    r.tag(ox - R * math.sin(hh) * 0.55, mid[1] + (ch[1] - mid[1]) * 0.15 - 2, "L", 2.8, QColor(200, 30, 30))
+    r.tag((pc[0] + ox) / 2 + 8, pc[1] + 2.5, "LC", 2.8, LP.NAVY)
+    r.tag(pc[0] + 8, pc[1] - 2.2, "Δ/2", 2.4, LP.INK)
+    r.tag(x + w - 18, y + h - 3, "รูปไม่ตามมาตราส่วน", 2.3, LP.GREY)
+
+
+def curve_page(r, title, k, road, c, arc, o=(0.0, 0.0)):
+    """One curve worked in full (owner 1 Jan «สูตรและรูปภาพโค้งถนน ให้ใส่ในรายงานทุกโค้ง»): the figure of its parts, its
+    elements with the numbers put in, the stations PC and PT, the set-out table every ``arc`` m (deflection angles from
+    the PC) and its speed."""
+    from core import wanic_road_curves as RC
+    el = RC.elements(c)
+    sw = RC.speed_work(el["R"])
+    D, R = el["delta"], el["R"]
+    r.page(title, f"โค้งที่ {k} — {road}")
+    r.text(12, 28, 186, 6, f"โค้งที่ {k} · {road} · เลี้ยว{c['dir']} · Δ = {RC.dms_s(D)} · R = {R:,.3f} ม. · "
+           f"วางโค้งทุก {arc:g} ม.", 3.6, LP.NAVY, Qt.AlignLeft | Qt.AlignTop, bold=True)
+    _curve_figure(r, 12, 36, 84, 74, D)
+    h2 = f"{RC.dms_s(D / 2.0)}"
+    lines = [
+        ("ข้อมูล", f"Sta PI = {RC.sta(el['sta_pi'], 3)} · Δ = {RC.dms_s(D)} {('Lt.' if c['dir'] == 'ซ้าย' else 'Rt.')} · "
+                   f"R = {R:,.3f} ม. · arc = {arc:g} ม."),
+        ("Dc", f"Dc = 5729.577951 ÷ R = 5729.577951 ÷ {R:,.3f} = {RC.dms_s(el['Dc'])}"),
+        ("T", f"T = R tan(Δ/2) = {R:,.3f} × tan({h2}) = {el['T']:,.3f} ม."),
+        ("E", f"E = R (1 ÷ cos(Δ/2) − 1) = {R:,.3f} × (1 ÷ cos({h2}) − 1) = {el['E']:,.3f} ม."),
+        ("M", f"M = R (1 − cos(Δ/2)) = {R:,.3f} × (1 − cos({h2})) = {el['M']:,.3f} ม."),
+        ("Lc", f"Lc = 100 Δ ÷ Dc = 100 × {RC.dms_s(D)} ÷ {RC.dms_s(el['Dc'])} = {el['Lc']:,.3f} ม."),
+        ("LC", f"LC = 2 R sin(Δ/2) = 2 × {R:,.3f} × sin({h2}) = {el['LC']:,.3f} ม."),
+        ("PC", f"Sta PC = Sta PI − T = {el['sta_pi']:,.3f} − {el['T']:,.3f} = {RC.sta(el['sta_pc'], 3)}"),
+        ("PT", f"Sta PT = Sta PC + Lc = {el['sta_pc']:,.3f} + {el['Lc']:,.3f} = {RC.sta(el['sta_pt'], 3)}"),
+        ("พิกัด", f"PC  E {c['pc'][0] + o[0]:,.3f}  N {c['pc'][1] + o[1]:,.3f}"),
+        ("", f"PI  E {c['pi'][0] + o[0]:,.3f}  N {c['pi'][1] + o[1]:,.3f}"),
+        ("", f"PT  E {c['pt'][0] + o[0]:,.3f}  N {c['pt'][1] + o[1]:,.3f}"),
+        ("V", f"V = √(127 R (e + f)) = √(127 × {R:,.3f} × (0 + {sw['f']:.3f})) = {sw['v']:.1f} → "
+              f"ไม่เกิน {sw['V']:.0f} กม./ชม."),
+    ]
+    yy = 36
+    for key, t in lines:
+        r.text(99, yy, 12, 5, key, 2.8, LP.NAVY, Qt.AlignLeft | Qt.AlignTop, bold=True)
+        yy += r.text(111, yy, 88, 12, t, 2.8, LP.INK, Qt.AlignLeft | Qt.AlignTop, wrap=True) + 0.9
+    y = max(yy, 112) + 3
+    r.text(12, y, 186, 5, "รายการวางโค้ง (มุมเบนจากจุด PC): a = Sta − Sta PC · Deflection = a × Dc ÷ 200 · "
+           "Chord = 2 R sin(Deflection)", 3.0, LP.NAVY, Qt.AlignLeft | Qt.AlignTop, bold=True)
+    y += 6
+    rows = [(m, RC.sta(s, 3), f"{a:,.3f}", RC.dms_s(d), f"{ch:,.3f}") for m, s, a, d, ch in RC.stakeout(c, arc)]
+    y = _rows(r, 30, y, (14, 36, 30, 40, 30), ("จุด", "Sta", "a (ม.)", "Deflection", "Chord (ม.)"), rows, title,
+              f"โค้งที่ {k} — รายการวางโค้ง (ต่อ)", 2.9, 5.2) + 3
+    r.text(12, y, 186, 14, RC.FORMULA_SOURCE, 2.5, LP.GREY, Qt.AlignLeft | Qt.AlignTop, wrap=True)
+
+
+def speed_summary_page(r, title, curves):
+    """สรุปความเร็ว: every curve's speed and, per road, the speed its sharpest curve allows."""
+    from core import wanic_road_curves as RC
+    r.page(title, "สรุปความเร็วผ่านโค้ง")
+    rows, per = [], {}
+    for k, (road, c) in enumerate(curves, 1):
+        sw = RC.speed_work(c["R"])
+        rows.append((str(k), str(road)[:30], RC._dms(c["delta"]), f"{c['R']:,.0f}", f"{sw['f']:.3f}",
+                     f"{sw['v']:.1f}", f"{sw['V']:.0f}"))
+        if road not in per or sw["V"] < per[road][0]:
+            per[road] = (sw["V"], k)
+    y = _rows(r, 14, 30, (12, 52, 24, 20, 18, 26, 30),
+              ("โค้ง", "ถนน", "มุมโค้ง Δ", "R (ม.)", "f", "V คำนวณ", "ไม่เกิน กม./ชม."), rows, title,
+              "สรุปความเร็วผ่านโค้ง (ต่อ)", 3.0, 5.6) + 5
+    r.text(14, y, 182, 6, "ความเร็วที่ใช้ได้ของแต่ละสาย (ตามโค้งที่แคบที่สุด)", 3.4, LP.NAVY, Qt.AlignLeft | Qt.AlignTop,
+           bold=True)
+    y += 7
+    for road, (v, k) in per.items():
+        y += r.text(18, y, 178, 8, f"• {road}: ไม่เกิน {v:.0f} กม./ชม. (โค้งที่ {k} แคบที่สุด)", 3.1, LP.INK,
+                    Qt.AlignLeft | Qt.AlignTop, wrap=True) + 1
+    y += 3
+    for ln in (RC.FORMULA_SOURCE, RC.SOURCE + " · คิดแบบไม่ยกโค้ง (e = 0) ปัดลงทีละ 5 กม./ชม.",
+               "แนวและรัศมีมาจากแผนที่ถนน (ประมาณ) — ความเร็วเป็นค่าสูงสุดโดยประมาณ ใช้ออกแบบจริงต้องรังวัดแนวถนนก่อน"):
+        y += r.text(14, y, 182, 14, ln, 2.9, LP.GREY, Qt.AlignLeft | Qt.AlignTop, wrap=True) + 1.5
 
 
 def _rows(r, x, y, widths, heads, rows, title, sub, size=3.1, h=5.6, bottom=272):

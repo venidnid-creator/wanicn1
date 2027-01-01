@@ -922,6 +922,7 @@ def test_every_road_curve_is_in_the_parcel_report(tmp_path):
     sp.landdoc_report(str(p))
     txt = subprocess.run(["pdftotext", str(p), "-"], capture_output=True, text=True).stdout
     assert "59°02" in txt and "2-104" in txt and "PC" in txt and "0+0" in txt
+    assert "Deflection" in txt and "AASHTO" in txt and "5729.577951" in txt
 
 
 def test_a_secondary_track_is_brown_and_joins_the_main_road():
@@ -949,3 +950,27 @@ def test_a_secondary_track_is_brown_and_joins_the_main_road():
     ts = unary_union([Polygon([(v.x(), v.y()) for v in f.vertices]) for f in faces if f.attrs["mat"].startswith("ผิวทาง")])
     assert ms.intersection(ts).area < 0.05 and ts.area > 4.0 * 40              # beside, not over, the main road
     assert "ต่อเข้าถนนหลักที่ต้นทาง" in sp.ld_out.toPlainText()
+
+
+def test_curve_elements_and_setout_match_the_worked_examples():
+    """The owner's reference (circular curve, arc definition, set-out every 12.5 m): both worked examples."""
+    import math
+    from core import wanic_road_curves as RC
+    D = 6 + 6 / 60 + 52.90 / 3600
+    c = {"R": 1000.0, "delta": D, "sta_pc": 2235.738 - 1000 * math.tan(math.radians(D) / 2)}
+    e = RC.elements(c)
+    assert RC.dms_s(e["Dc"]) == "5°43′46.48″"
+    assert [round(e[k], 3) for k in ("T", "E", "M", "Lc", "LC")] == [53.411, 1.425, 1.423, 106.722, 106.671]
+    assert RC.sta(e["sta_pc"], 3) == "2+182.327" and round(e["sta_pt"], 2) == 2289.05
+    rows = RC.stakeout(c, 12.5)
+    assert [RC.dms_s(r[3]) for r in rows[1:4]] == ["0°08′53.55″", "0°30′22.71″", "0°51′51.86″"]
+    assert [round(r[4], 3) for r in rows[1:4]] == [5.173, 17.673, 30.172]
+    assert rows[-1][0] == "PT" and RC.dms_s(rows[-1][3]) == "3°03′26.45″" and round(rows[-1][4], 3) == 106.671
+    D = 16 + 24 / 60 + 25.38 / 3600                              # example 2: Dc = 15°
+    R = 5729.577951 / 15
+    c = {"R": R, "delta": D, "sta_pc": 430.994 - R * math.tan(math.radians(D) / 2)}
+    e = RC.elements(c)
+    assert [round(e[k], 3) for k in ("T", "Lc", "LC")] == [55.067, 109.380, 109.007]
+    assert round(e["E"], 3) == 3.949 and round(e["M"], 3) == 3.909
+    assert RC.sta(e["sta_pc"], 3) == "0+375.927" and RC.sta(e["sta_pt"], 3) == "0+485.307"
+    assert RC.speed_work(130)["V"] == 50

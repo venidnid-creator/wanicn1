@@ -87,12 +87,12 @@ def fillet(points, e_pct: float = 0.0, step: float = 2.0, simplify: float = 0.0)
     return out, curves
 
 
-def sta(m) -> str:
-    """A chainage as a station «0+123.45»."""
+def sta(m, nd: int = 2) -> str:
+    """A chainage as a station «0+123.45» (``nd`` decimals)."""
     if m is None:
         return "-"
-    km, r = divmod(float(m), 1000.0)
-    return f"{int(km)}+{r:06.2f}"
+    km, r = divmod(round(float(m), nd), 1000.0)
+    return f"{int(km)}+{r:0{4 + nd}.{nd}f}"
 
 
 def curve_lines(name: str, curves, e_pct: float = 0.0, origin=(0.0, 0.0)) -> list:
@@ -114,3 +114,71 @@ def curve_lines(name: str, curves, e_pct: float = 0.0, origin=(0.0, 0.0)) -> lis
 
 SOURCE = ("ความเร็วผ่านโค้ง V = √(127 R (e + f)) — f แรงเสียดทานด้านข้างตามมาตรฐาน ทถ-2-104 (ค่า AASHTO ตามความเร็ว) "
           "ปัดลงทีละ 5 กม./ชม. · ส่วนโค้ง T = R tan(Δ/2) · L = R Δ · E = R (sec(Δ/2) − 1) · M = R (1 − cos(Δ/2))")
+
+
+DC_K = 18000.0 / math.pi          # 5729.577951: Dc = DC_K / R — the degree of curve on a 100 m arc
+
+
+def dms_s(x: float, nd: int = 2) -> str:
+    """An angle as d°m′s.ss″ (to 0.01″, as the set-out table writes it)."""
+    t = abs(x) * 3600.0
+    d, r = divmod(t, 3600.0)
+    m, s = divmod(r, 60.0)
+    s = round(s, nd)
+    if s >= 60.0:
+        s, m = 0.0, m + 1
+    if m >= 60:
+        m, d = 0, d + 1
+    return f"{int(d)}°{int(m):02d}′{s:0{3 + nd}.{nd}f}″"
+
+
+def elements(c: dict) -> dict:
+    """The curve's elements worked as in the textbook (arc definition): Dc, T, E, M, Lc, LC, Sta PI, PC, PT."""
+    R, D = float(c["R"]), float(c["delta"])
+    h = math.radians(D) / 2.0
+    dc = DC_K / R
+    sta_pc = float(c.get("sta_pc") or 0.0)
+    T = R * math.tan(h)
+    Lc = 100.0 * D / dc
+    return {"R": R, "delta": D, "Dc": dc, "T": T, "E": R * (1.0 / math.cos(h) - 1.0), "M": R * (1.0 - math.cos(h)),
+            "Lc": Lc, "LC": 2.0 * R * math.sin(h), "sta_pi": sta_pc + T, "sta_pc": sta_pc, "sta_pt": sta_pc + Lc}
+
+
+def stakeout(c: dict, arc: float = 25.0) -> list:
+    """รายการวางโค้ง (deflection-angle method from the PC): [(mark, sta, a, deflection °, chord)] at the PC, every full
+    station (a multiple of ``arc``) and the PT — deflection = a·Dc/200, chord = 2R sin(deflection)."""
+    el = elements(c)
+    R, dc, pc, pt = el["R"], el["Dc"], el["sta_pc"], el["sta_pt"]
+    stas = [pc]
+    s = (math.floor(pc / arc + 1e-9) + 1) * arc
+    while s < pt - 1e-6:
+        stas.append(s)
+        s += arc
+    stas.append(pt)
+    out = []
+    for i, s in enumerate(stas):
+        a = s - pc
+        d = a * dc / 200.0
+        out.append(("PC" if i == 0 else "PT" if i == len(stas) - 1 else "", s, a, d,
+                    2.0 * R * math.sin(math.radians(d))))
+    return out
+
+
+def speed_work(R: float, e_pct: float = 0.0) -> dict:
+    """V = √(127 R (e + f)) with f of ทถ-2-104 at that speed: {"f", "v" (before rounding), "V" (down to 5 km/h)}."""
+    from core import wanic_road as RD
+    e = max(float(e_pct or 0.0), 0.0) / 100.0
+    v = 60.0
+    for _ in range(40):
+        v2 = math.sqrt(127.0 * R * (e + RD._interp(RD.SIDE_FRICTION, v)))
+        if abs(v2 - v) < 1e-4:
+            break
+        v = v2
+    return {"f": RD._interp(RD.SIDE_FRICTION, v), "e": e, "v": v, "V": RD.entry_speed(R, e_pct)}
+
+
+FORMULA_SOURCE = ("ที่มาของสูตร: ส่วนประกอบโค้งวงกลม T E M L LC และ Dc = 5729.578 ÷ R (นิยามแบบส่วนโค้ง 100 ม.) "
+                  "กับการวางโค้งด้วยมุมเบนจาก PC (Deflection = a·Dc/200) — ตำราสำรวจเส้นทาง Ghilani & Wolf, "
+                  "Elementary Surveying: An Introduction to Geomatics บท Horizontal Curves · ความเร็วผ่านโค้ง "
+                  "R = V² ÷ (127 (e + f)) — AASHTO, A Policy on Geometric Design of Highways and Streets "
+                  "(Green Book) บทแนวทางราบ · ค่า f ตามมาตรฐาน ทถ-2-104")

@@ -4705,6 +4705,7 @@ class SurveyPanel(QWidget):
             info["geo"] = []
         info["road_curves"] = self.road_curves_all()        # owner 1 Jan: every curve in the report (ทช.)
         info["road_origin"] = self._road_origin()
+        info["stake_arc"] = float(self.ld_sta_step.currentData() or 25) if hasattr(self, "ld_sta_step") else 25.0
         n = PR.write(path, res, info, self._pa_zoning(res))
         self.pa_out.append(f"\nบันทึกรายงาน {n} หน้า: {path}")
 
@@ -4806,6 +4807,7 @@ class SurveyPanel(QWidget):
         info["geo"] = PA.geo(res, z_, d_) if real else []
         info["road_curves"] = self.road_curves_all()        # owner 1 Jan: every curve in the report (ทช.)
         info["road_origin"] = self._road_origin()
+        info["stake_arc"] = float(self.ld_sta_step.currentData() or 25) if hasattr(self, "ld_sta_step") else 25.0
         n = PR.write(path, res, info, self._pa_zoning(res))
         self.ld_out.appendPlainText(f"\nบันทึกรายงานแปลงที่ดิน {n} หน้า: {path}" +
                                     ("" if real else "\n(ยังไม่ผูกพิกัดจริง — รายงานไม่มีหน้าละติจูด/ลองจิจูดและระวาง: "
