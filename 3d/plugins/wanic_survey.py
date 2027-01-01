@@ -3444,6 +3444,16 @@ class SurveyPanel(QWidget):
                        " ในโมเดล และถนนจริงในแบบผังบริเวณ (ด้านแปลงที่ติดถนนเลือกให้อัตโนมัติ)")
         brd.clicked.connect(lambda: _safe(self, self.landdoc_road))
         row.addWidget(brd)
+        # owner 1 Jan (the small tracks drawn red on the picture): a secondary track — another colour, joined to the
+        # main roads at its ends
+        btr = QPushButton("🟫 สร้างทางรอง (ทางดิน) จากเส้นที่ลาก")
+        btr.setToolTip("ลากเส้นตามทางเล็ก/ทางดินบนภาพจริง แล้วกดปุ่มนี้: ได้ทางรองสีน้ำตาล กว้างตามช่อง «ทางรอง กว้าง» "
+                       "ปลายทางที่อยู่ใกล้ถนนหลัก (ไม่เกิน 15 ม.) ต่อเข้าถนนหลักให้เอง ทุกหักมุมเป็นโค้ง")
+        btr.clicked.connect(lambda: _safe(self, self.landdoc_track))
+        row.addWidget(btr)
+        row.addWidget(QLabel("ทางรอง กว้าง"))
+        self.ld_track_w = _num(1.0, 20.0, 2, 4.0, 0.5, " ม.")
+        row.addWidget(self.ld_track_w)
         # owner 1 Jan «โฉนดมีทางสาธารณะ แต่ไม่สร้าง»: the road the deed's sketch draws along a side of the parcel,
         # built from the side itself — no line to draw
         bmap = QPushButton("🗺 สร้างถนนตามแผนที่ (ในรัศมี)")
@@ -5245,7 +5255,7 @@ class SurveyPanel(QWidget):
                 f"(ต่างระดับราว {w['drop_m']:.1f} ม. ในรัศมี {max(radius, 50.0):g} ม.) — ลูกศรสีน้ำเงินในโมเดล · ที่มา: "
                 f"{PA.SOURCE_DEM}"]
 
-    def landdoc_road(self, pts=None, clip=None, outside=False, cut=None, edge_of=None):
+    def landdoc_road(self, pts=None, clip=None, outside=False, cut=None, edge_of=None, style=None, width=None):
         """A road from the centre line drawn on the picture (the selected edges): its surface in the model at its
         width, and the road in the site plan with the lot edge it fronts (owner 31 Dec)."""
         from core import wanic_site_imagery as SIM
@@ -5259,7 +5269,9 @@ class SurveyPanel(QWidget):
                     return self.landdoc_road_sides()
                 raise ValueError(pts)
         xy = [(float(p[0]), float(p[1])) for p in pts]
-        w = float(self.ld_road_w.value())
+        w = float(width or self.ld_road_w.value())
+        sty = dict({"inside": (0.30, 0.30, 0.32), "outside": (0.58, 0.58, 0.60), "edge": (0.9, 0.1, 0.1),
+                    "mat": "ผิวถนน", "edge_mat": "ขอบถนน", "kind": "ถนน"}, **(style or {}))
         name = self.ld_road_name.text().strip() or "ถนนสาธารณะ"
         ring = SIM.road_strip(xy, w)
         m = Mesh()
@@ -5310,7 +5322,7 @@ class SurveyPanel(QWidget):
                 f = m_.add_face([_V(x, y, 0.017) for x, y in part])
                 if f is None:
                     raise ValueError("สร้างผิวถนนไม่ได้ — แนวถนนตัดกันเองหรือเลี้ยวแคบเกินความกว้าง")
-                f.attrs.update({"color": colour, "mat": "ผิวถนน", "where": label})
+                f.attrs.update({"color": colour, "mat": sty["mat"], "where": label})
             # the road's edges in red (owner 1 Jan «เส้นขอบถนนสีแดง»): thin red bands just inside each edge — on the
             # network's outline only when the roads are joined (no red line across a junction)
             if edge_of is not None:
@@ -5319,7 +5331,7 @@ class SurveyPanel(QWidget):
                     for q in rings_of(band.intersection(_Poly(part).buffer(0))):
                         fe = m_.add_face([_V(x, y, 0.019) for x, y in q])
                         if fe is not None:
-                            fe.attrs.update({"color": (0.9, 0.1, 0.1), "mat": "ขอบถนน"})
+                            fe.attrs.update({"color": sty["edge"], "mat": sty["edge_mat"]})
                 parts_done = True
             else:
                 parts_done = False
@@ -5337,7 +5349,7 @@ class SurveyPanel(QWidget):
                         continue
                     fe = m_.add_face([_V(x, y, 0.019) for x, y in q])
                     if fe is not None:
-                        fe.attrs.update({"color": (0.9, 0.1, 0.1), "mat": "ขอบถนน"})
+                        fe.attrs.update({"color": sty["edge"], "mat": sty["edge_mat"]})
             area_ = sum(_Poly(pt).area for pt in parts)
             g_ = Group(m_, name=f"{label}: {name} กว้าง {w:.2f} ม. ยาว {L_:,.2f} ม.")
             g_.ext = {"wanic_site_road": {"pts": [list(p) for p in xy], "w": w, "name": name, "where": label,
@@ -5345,9 +5357,9 @@ class SurveyPanel(QWidget):
             return g_
         made_g = []
         if inside:
-            made_g.append(build(inside, (0.30, 0.30, 0.32), "ถนนในแปลง", L_in))
+            made_g.append(build(inside, sty["inside"], f"{sty['kind']}ในแปลง", L_in))
         if outside_:
-            made_g.append(build(outside_, (0.58, 0.58, 0.60), "ถนนนอกแปลง", L_out))
+            made_g.append(build(outside_, sty["outside"], f"{sty['kind']}นอกแปลง", L_out))
         g = made_g[0]
         table = self.landdoc_pegs()
         o = (table[0][1], table[0][2]) if table else (0.0, 0.0)
@@ -5487,6 +5499,66 @@ class SurveyPanel(QWidget):
                                         + "\n".join(curve_txt) + f"\n  ที่มา: {RC.SOURCE}\n  แนวและรัศมีมาจากแผนที่ถนน "
                                         "(ประมาณ) — ความเร็วเป็นค่าสูงสุดตามรัศมี ใช้ออกแบบจริงต้องรังวัดแนวถนนก่อน")
         return made
+
+    TRACK_STYLE = {"inside": (0.55, 0.40, 0.24), "outside": (0.70, 0.55, 0.36), "edge": (0.36, 0.22, 0.10),
+                   "mat": "ผิวทางรอง (ทางดิน)", "edge_mat": "ขอบทางรอง", "kind": "ทางรอง"}
+    JOIN_REACH = 15.0
+
+    def landdoc_track(self, pts=None, width=None):
+        """ทางรอง (ทางดิน): the line the user drew along a small track, its ends carried onto the nearest main road's
+        centre line when within JOIN_REACH m, every bend a curve, built brown (TRACK_STYLE) beside — not over — the
+        main roads."""
+        from core import wanic_road_curves as RC
+        from shapely.geometry import LineString as _Line, Point as _Pt, Polygon as _Poly
+        from shapely.ops import unary_union as _union
+        from core import wanic_site_imagery as SIM
+        if pts is None:
+            pts = _selected_chain(self.app.scene) if self.app is not None else "ไม่มีโมเดล"
+            if isinstance(pts, str):
+                raise ValueError(pts)
+        xy = [(float(p[0]), float(p[1])) for p in pts]
+        w = float(width or self.ld_track_w.value())
+        mains, strips = [], []
+        for g in (getattr(self.app.scene, "groups", []) or []) if self.app is not None and getattr(
+                self.app, "scene", None) is not None else []:
+            r_ = (g.ext or {}).get("wanic_site_road") or {}
+            if r_.get("pts") and not str(r_.get("where", "")).startswith("ทางรอง"):
+                ln = [tuple(p[:2]) for p in r_["pts"]]
+                if len(ln) >= 2:
+                    mains.append(_Line(ln))
+                    try:
+                        strips.append(_Poly(SIM.road_strip(ln, float(r_.get("w") or 6.0))).buffer(0))
+                    except Exception:                      # noqa: BLE001
+                        pass
+        joined = []
+        for end in (0, -1):
+            p = _Pt(xy[end])
+            near = min(mains, key=lambda L_: L_.distance(p), default=None)
+            if near is not None and near.distance(p) <= self.JOIN_REACH:
+                q = near.interpolate(near.project(p))
+                if end == 0:
+                    xy.insert(0, (q.x, q.y))
+                else:
+                    xy.append((q.x, q.y))
+                joined.append("ต้นทาง" if end == 0 else "ปลายทาง")
+        sm, cv = RC.fillet(xy, simplify=max(1.0, w / 2.0)) if len(xy) >= 3 else (xy, [])
+        cut = _union(strips) if strips else None
+        net = _Poly(SIM.road_strip(sm, w)).buffer(0)
+        if cut is not None:
+            net = net.union(cut)
+        name0 = self.ld_road_name.text()
+        self.ld_road_name.setText("ทางรอง (ทางดิน)")
+        try:
+            g, roads = self.landdoc_road(sm, outside=True, cut=cut, edge_of=net, style=self.TRACK_STYLE, width=w)
+        finally:
+            self.ld_road_name.setText(name0)
+        g.ext["wanic_site_road"]["curves"] = [{k: (list(v) if isinstance(v, tuple) else v) for k, v in c.items()}
+                                              for c in cv]
+        self.ld_out.appendPlainText(f"ทางรองต่อเข้าถนนหลักที่{' และ'.join(joined)}" if joined else
+                                    f"ทางรองไม่ได้ต่อถนนหลัก (ปลายทั้งสองห่างถนนหลักเกิน {self.JOIN_REACH:g} ม.)")
+        if cv:
+            self.ld_out.appendPlainText("\n".join(RC.curve_lines("ทางรอง (ทางดิน)", cv, 0.0, self._road_origin())))
+        return g, roads
 
     def _road_origin(self):
         pg_ = self.landdoc_pegs() if hasattr(self, "ld_tab") else []

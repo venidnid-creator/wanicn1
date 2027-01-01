@@ -922,3 +922,30 @@ def test_every_road_curve_is_in_the_parcel_report(tmp_path):
     sp.landdoc_report(str(p))
     txt = subprocess.run(["pdftotext", str(p), "-"], capture_output=True, text=True).stdout
     assert "59°02" in txt and "2-104" in txt and "PC" in txt and "0+0" in txt
+
+
+def test_a_secondary_track_is_brown_and_joins_the_main_road():
+    """Owner 1 Jan: the small tracks on the picture built as a way of another colour, joined to the main road."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    from core.scene import Scene
+    from tests.test_wanic_building import _App
+    from plugins.wanic_survey import SurveyPanel
+    app = _App(Scene())
+    sp = SurveyPanel(app)
+    sp.ld_fill([("A", 0.0, 0.0), ("B", 50.0, 0.0), ("C", 50.0, 30.0)])
+    sp.ld_road_w.setValue(6.0)
+    sp.landdoc_road([(-100.0, -20.0), (100.0, -20.0)], outside=True)          # the main road
+    g, _r = sp.landdoc_track([(10.0, -10.0), (10.0, 30.0), (40.0, 60.0)], width=4.0)   # starts 10 m off the road
+    r = g.ext["wanic_site_road"]
+    assert abs(r["pts"][0][1] - (-20.0)) < 1e-6                                # carried onto the road's centre line
+    faces = [f for p in sp._road_parts[id(g)] for f in p.mesh.faces]
+    assert {f.attrs["mat"] for f in faces} >= {"ผิวทางรอง (ทางดิน)"} and "ผิวถนน" not in {f.attrs["mat"] for f in faces}
+    main = [x for x in app.scene.groups if str((x.ext or {}).get("wanic_site_road", {}).get("where", "")).startswith("ถนน")]
+    ms = unary_union([Polygon([(v.x(), v.y()) for v in f.vertices]) for x in main for f in x.mesh.faces
+                      if f.attrs.get("mat") == "ผิวถนน"])
+    ts = unary_union([Polygon([(v.x(), v.y()) for v in f.vertices]) for f in faces if f.attrs["mat"].startswith("ผิวทาง")])
+    assert ms.intersection(ts).area < 0.05 and ts.area > 4.0 * 40              # beside, not over, the main road
+    assert "ต่อเข้าถนนหลักที่ต้นทาง" in sp.ld_out.toPlainText()

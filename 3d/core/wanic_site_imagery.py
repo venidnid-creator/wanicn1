@@ -260,6 +260,13 @@ def road_lines(png: bytes, min_len_px: int = 25, gap_px: int = 150, raw: bool = 
     near = _grow(white, 7)
     white = white | (grey & near)
     white = _shrink(_grow(white, 4), 4) | white
+    return mask_lines(white, min_len_px, gap_px, raw)
+
+
+def mask_lines(white, min_len_px: int = 25, gap_px: int = 150, raw: bool = False) -> list:
+    """The centre lines of a mask of linear features (roads, tracks) in its pixels: thinned, followed from end to end
+    and junction to junction, the gaps bridged."""
+    import numpy as np
     sk = _thin(white)
     ys, xs = np.nonzero(sk)
     pix = set(zip(xs.tolist(), ys.tolist()))
