@@ -854,3 +854,26 @@ def test_map_roads_curved_at_every_bend_and_joined_without_overlap():
     from shapely.geometry import Point as _Pt
     assert reds and all(net.boundary.distance(_Pt(x, y)) <= 0.21 for r in reds
                         for x, y in r.exterior.coords)         # red only on the network's outline
+
+
+def test_curve_start_and_end_marked_with_the_angle_radius_and_length():
+    """Owner 1 Jan «ให้มีจุดเริ่มต้นโค้ง และจุดสิ้นสุดโค้ง … ทำสัญลักษณ์ไว้ด้วย … ให้รายงานว่าโค้งกี่องศา»."""
+    import math
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_road_curves as RC
+    from plugins.wanic_survey import SurveyPanel
+    sm, cv = RC.fillet([(0, 0), (0, 50), (50, 80), (100, 80)])
+    c = cv[0]
+    assert abs((c["sta_pt"] - c["sta_pc"]) - c["L"]) < 0.5            # PC→PT along the road = the curve's length
+    assert abs(c["sta_pc"] - (50 - c["T"])) < 0.5
+    lines = RC.curve_lines("ถนน", cv)
+    assert "มุมโค้ง Δ 59°02′" in lines[1] and "เริ่มโค้ง PC 0+" in lines[1] and "สิ้นสุดโค้ง PT 0+" in lines[1]
+
+    class G:
+        ext = {"wanic_site_road": {"curves": cv}}
+    sp = SurveyPanel()
+    m, labels = sp._curve_marks([(G(), [])])
+    mats = [f.attrs["mat"] for f in m.faces]
+    assert mats.count("จุดเริ่มโค้ง PC") == 2 and mats.count("จุดสิ้นสุดโค้ง PT") == 2
+    assert [t for _p, t in labels][:2] == ["PC1", "PT1"] and labels[2][1].startswith("โค้ง 1: Δ 59°02′")

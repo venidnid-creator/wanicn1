@@ -75,7 +75,24 @@ def fillet(points, e_pct: float = 0.0, step: float = 2.0, simplify: float = 0.0)
                        "R": R, "T": T, "L": L, "E": E, "M": M, "LC": LC, "pc": pc, "pt": pt,
                        "V": RD.entry_speed(R, e_pct), "V0": RD.entry_speed(R, 0.0)})
     out.append(pts[-1])
+    # the chainage of every PC and PT along the road (from its first point)
+    ch, acc = [0.0], 0.0
+    for p, q in zip(out, out[1:]):
+        acc += math.dist(p, q)
+        ch.append(acc)
+    for c in curves:
+        for k in ("pc", "pt"):
+            j = min(range(len(out)), key=lambda i: math.dist(out[i], c[k]))
+            c["sta_" + k] = ch[j]
     return out, curves
+
+
+def sta(m) -> str:
+    """A chainage as a station «0+123.45»."""
+    if m is None:
+        return "-"
+    km, r = divmod(float(m), 1000.0)
+    return f"{int(km)}+{r:06.2f}"
 
 
 def curve_lines(name: str, curves, e_pct: float = 0.0, origin=(0.0, 0.0)) -> list:
@@ -84,8 +101,11 @@ def curve_lines(name: str, curves, e_pct: float = 0.0, origin=(0.0, 0.0)) -> lis
         return [f"  {name}: ไม่มีโค้ง (แนวตรง หรือหักมุมน้อยกว่า {MIN_DEFLECTION:g}°)"]
     out = [f"  {name}: {len(curves)} โค้ง"]
     for c in curves:
-        out.append(f"    โค้งที่ {c['no']} เลี้ยว{c['dir']} Δ {_dms(c['delta'])} · R {c['R']:,.0f} ม. · T {c['T']:,.2f} · "
-                   f"L {c['L']:,.2f} · E {c['E']:,.2f} · M {c['M']:,.2f} · คอร์ด {c['LC']:,.2f} ม. · "
+        out.append(f"    โค้งที่ {c['no']} เลี้ยว{c['dir']} · มุมโค้ง Δ {_dms(c['delta'])} · รัศมี R {c['R']:,.0f} ม. · "
+                   f"ความยาวโค้ง L {c['L']:,.2f} ม. · เริ่มโค้ง PC {sta(c.get('sta_pc'))} (E {c['pc'][0] + origin[0]:,.2f}, "
+                   f"N {c['pc'][1] + origin[1]:,.2f}) → สิ้นสุดโค้ง PT {sta(c.get('sta_pt'))} (E {c['pt'][0] + origin[0]:,.2f}, "
+                   f"N {c['pt'][1] + origin[1]:,.2f}) · T {c['T']:,.2f} · "
+                   f"E {c['E']:,.2f} · M {c['M']:,.2f} · คอร์ด {c['LC']:,.2f} ม. · "
                    f"PI (E {c['pi'][0] + origin[0]:,.2f}, N {c['pi'][1] + origin[1]:,.2f}) → "
                    f"ความเร็วไม่เกิน {c['V0']:.0f} กม./ชม. (ไม่ยกโค้ง)"
                    + (f" · {c['V']:.0f} กม./ชม. เมื่อยกโค้ง e = {e_pct:g}%" if e_pct else ""))

@@ -5455,6 +5455,7 @@ class SurveyPanel(QWidget):
                 self.ld_road_name.setText(base)
             taken = strip if taken is None else taken.union(strip)
         self._made_roads = made
+        self._curve_marks(made)
         import os as _os
         if made and not _os.environ.get("WANIC_OFFLINE"):
             self.road_names_edit()                         # the names and numbers checked/typed at once
@@ -5463,10 +5464,63 @@ class SurveyPanel(QWidget):
                                     f"{self.ld_road_w.value():.2f} ม. ตามช่องความกว้าง) — แนวถนนพอสังเขปจากแผนที่ "
                                     f"{st.get('source', 'Esri World Street Map')} ตรวจ/แก้ความกว้างตามการรังวัด")
         if curve_txt:
-            self.ld_out.appendPlainText("\nโค้งถนน (ทุกหักมุมเป็นโค้งวงกลม — รัศมีมากที่สุดที่เส้นสัมผัสพอดีกับแนวตรงสองข้าง):\n"
+            self.ld_out.appendPlainText("\nโค้งถนน (ทุกหักมุมเป็นโค้งวงกลม — รัศมีมากที่สุดที่เส้นสัมผัสพอดีกับแนวตรงสองข้าง · "
+                                        "ในโมเดล: PC จุดเริ่มโค้งสีเขียว · PT จุดสิ้นสุดโค้งสีน้ำเงิน · PI สีเหลือง · "
+                                        "สถานี = ระยะตามแนวถนนจากต้นสาย):\n"
                                         + "\n".join(curve_txt) + f"\n  ที่มา: {RC.SOURCE}\n  แนวและรัศมีมาจากแผนที่ถนน "
                                         "(ประมาณ) — ความเร็วเป็นค่าสูงสุดตามรัศมี ใช้ออกแบบจริงต้องรังวัดแนวถนนก่อน")
         return made
+
+    def _curve_marks(self, made):
+        """The start and the end of every curve marked on the road (owner 1 Jan «ให้มีจุดเริ่มต้นโค้ง และจุดสิ้นสุดโค้ง
+        ด้วย … ทำสัญลักษณ์ไว้ด้วย … และให้รายงานว่าโค้งกี่องศา»): PC a green disc, PT a blue disc, the PI a small yellow
+        one, with «PC n» / «PT n» and, at the PI, «โค้ง n Δ … R … L …»; the earlier marks replaced."""
+        from core import wanic_road_curves as RC
+        from core.group import Group
+        from core.mesh import Mesh
+        from PySide6.QtGui import QVector3D as _V
+        m = Mesh()
+        labels = []
+        n = 0
+
+        def disc(c, r, colour, mat):
+            pts = [(c[0] + r * math.cos(2 * math.pi * k / 16), c[1] + r * math.sin(2 * math.pi * k / 16)) for k in range(16)]
+            f = m.add_face([_V(x, y, 0.024) for x, y in pts])
+            if f is not None:
+                f.attrs.update({"color": colour, "mat": mat})
+        for g, _r in made:
+            road = (g.ext or {}).get("wanic_site_road") or {}
+            for c in road.get("curves") or []:
+                n += 1
+                disc(c["pc"], 0.9, (0.10, 0.70, 0.20), "จุดเริ่มโค้ง PC")
+                disc(c["pt"], 0.9, (0.10, 0.35, 0.90), "จุดสิ้นสุดโค้ง PT")
+                disc(c["pi"], 0.5, (1.00, 0.85, 0.10), "จุดตัดแนว PI")
+                labels.append((c["pc"], f"PC{n}"))
+                labels.append((c["pt"], f"PT{n}"))
+                labels.append((c["pi"], f"โค้ง {n}: Δ {RC._dms(c['delta'])} R {c['R']:,.0f} ม. L {c['L']:,.2f} ม."))
+        if self.app is None or getattr(self.app, "viewport", None) is None:
+            self._curve_mark_data = (m, labels)
+            return m, labels
+        from core.history import (AddTextLabelCommand, CompoundCommand, DeleteGroupCommand, DeleteTextLabelsCommand,
+                                  InsertGroupCommand)
+        from core.textlabel import TextLabel
+        from core import wanic_landdoc as LD
+        sc = self.app.scene
+        old = [x for x in getattr(sc, "groups", []) or [] if (getattr(x, "ext", None) or {}).get("wanic_curve_marks")]
+        oldl = [t for t in getattr(self, "_curve_labels", []) or [] if t in (sc.text_labels or [])]
+        cmds = [DeleteGroupCommand(x) for x in old] + ([DeleteTextLabelsCommand(oldl)] if oldl else [])
+        tl = []
+        if m.faces:
+            g_ = Group(m, name=f"จุดเริ่ม/สิ้นสุดโค้ง {n} โค้ง (PC เขียว · PT น้ำเงิน · PI เหลือง)")
+            g_.ext = {"wanic_curve_marks": {"n": n}}
+            cmds.append(InsertGroupCommand(g_))
+            tl = [TextLabel(_V(x + 1.2, y + 1.2, 0.08), _V(0.0, 0.0, 0.8), t, LD.LAYER) for (x, y), t in labels]
+            cmds += [AddTextLabelCommand(t) for t in tl]
+        if cmds:
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+            self.app.viewport.update()
+        self._curve_labels = tl
+        return m, labels
 
     def road_names_edit(self, values=None):
         """ชื่อซอย / เลขถนน of every road built (owner 1 Jan): a table prefilled from the map's labels and the deed —
