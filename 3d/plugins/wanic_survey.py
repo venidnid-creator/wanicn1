@@ -5228,7 +5228,7 @@ class SurveyPanel(QWidget):
                 f"(ต่างระดับราว {w['drop_m']:.1f} ม. ในรัศมี {max(radius, 50.0):g} ม.) — ลูกศรสีน้ำเงินในโมเดล · ที่มา: "
                 f"{PA.SOURCE_DEM}"]
 
-    def landdoc_road(self, pts=None, clip=None, outside=False):
+    def landdoc_road(self, pts=None, clip=None, outside=False, cut=None, edge_of=None):
         """A road from the centre line drawn on the picture (the selected edges): its surface in the model at its
         width, and the road in the site plan with the lot edge it fronts (owner 31 Dec)."""
         from core import wanic_site_imagery as SIM
@@ -5266,6 +5266,10 @@ class SurveyPanel(QWidget):
             except Exception:                              # noqa: BLE001
                 P_ = None
         S_ = _Poly(ring).buffer(0)
+        if cut is not None:                                # the part other roads already cover (a junction)
+            S_ = S_.difference(cut)
+            if S_.is_empty or S_.area < 0.01:
+                raise ValueError("ถนนเส้นนี้ทับถนนเส้นอื่นทั้งหมด")
 
         def rings_of(gm):
             return [[tuple(map(float, c)) for c in list(q.exterior.coords)[:-1]]
@@ -5290,8 +5294,19 @@ class SurveyPanel(QWidget):
                 if f is None:
                     raise ValueError("สร้างผิวถนนไม่ได้ — แนวถนนตัดกันเองหรือเลี้ยวแคบเกินความกว้าง")
                 f.attrs.update({"color": colour, "mat": "ผิวถนน", "where": label})
-            # the road's edges in red (owner 1 Jan «เส้นขอบถนนสีแดง»): thin red bands just inside each edge
-            for part in parts:
+            # the road's edges in red (owner 1 Jan «เส้นขอบถนนสีแดง»): thin red bands just inside each edge — on the
+            # network's outline only when the roads are joined (no red line across a junction)
+            if edge_of is not None:
+                band = edge_of.boundary.buffer(0.20)
+                for part in parts:
+                    for q in rings_of(band.intersection(_Poly(part).buffer(0))):
+                        fe = m_.add_face([_V(x, y, 0.019) for x, y in q])
+                        if fe is not None:
+                            fe.attrs.update({"color": (0.9, 0.1, 0.1), "mat": "ขอบถนน"})
+                parts_done = True
+            else:
+                parts_done = False
+            for part in ([] if parts_done else parts):
                 pp = _Poly(part).buffer(0)
                 n_p = len(part)
                 for j in range(n_p):
@@ -5405,17 +5420,40 @@ class SurveyPanel(QWidget):
             if d < fd and d < 25.0:
                 front, fd = k, d
         self._named_found = len(named)
+        # owner 1 Jan «ไม่ให้ถนนล้ำกัน ให้ดูสวยงาม และจุดที่มีโค้ง ให้โค้งสวยงาม … คำนวณแต่ละโค้ง»: every bend a circular
+        # curve (core.wanic_road_curves), then the roads joined into one surface — each road keeps only what the ones
+        # before it do not cover, and the red edge runs on the outline of the whole network, not across a junction
+        from core import wanic_road_curves as RC
+        from shapely.geometry import Polygon as _Poly
+        from shapely.ops import unary_union as _union
+        w_ = float(self.ld_road_w.value())
+        plan = []
         for k, ln in enumerate(grid_lines):
             xy = [(x - o[0], y - o[1]) for x, y in ln]
             if len(xy) < 2 or sum(math.dist(xy[i], xy[i + 1]) for i in range(len(xy) - 1)) < 10:
                 continue
+            sm, cv = RC.fillet(xy, simplify=max(3.0, w_ / 2.0))
+            try:
+                strip = _Poly(SIM.road_strip(sm, w_)).buffer(0)
+            except Exception:                              # noqa: BLE001 — a line too tight for the width
+                continue
+            plan.append((k, xy, sm, cv, strip))
+        net = _union([q[4] for q in plan]) if plan else None
+        taken = None
+        curve_txt = []
+        for k, xy, sm, cv, strip in plan:
             self.ld_road_name.setText(name_of(xy, k))
             try:
-                made.append(self.landdoc_road(xy, outside=True))
+                g_r = self.landdoc_road(sm, outside=True, cut=taken, edge_of=net)
+                made.append(g_r)
+                g_r[0].ext["wanic_site_road"]["curves"] = [
+                    {kk: (list(v) if isinstance(v, tuple) else v) for kk, v in c.items()} for c in cv]
+                curve_txt += RC.curve_lines(self.ld_road_name.text(), cv, 0.0, o)
             except ValueError:
                 pass
             finally:
                 self.ld_road_name.setText(base)
+            taken = strip if taken is None else taken.union(strip)
         self._made_roads = made
         import os as _os
         if made and not _os.environ.get("WANIC_OFFLINE"):
@@ -5424,6 +5462,10 @@ class SurveyPanel(QWidget):
         self.ld_out.appendPlainText(f"\nสร้างถนนตามแผนที่ถนน {len(made)} สาย ในรัศมี {radius:g} ม. (ขอบถนนสีแดง กว้าง "
                                     f"{self.ld_road_w.value():.2f} ม. ตามช่องความกว้าง) — แนวถนนพอสังเขปจากแผนที่ "
                                     f"{st.get('source', 'Esri World Street Map')} ตรวจ/แก้ความกว้างตามการรังวัด")
+        if curve_txt:
+            self.ld_out.appendPlainText("\nโค้งถนน (ทุกหักมุมเป็นโค้งวงกลม — รัศมีมากที่สุดที่เส้นสัมผัสพอดีกับแนวตรงสองข้าง):\n"
+                                        + "\n".join(curve_txt) + f"\n  ที่มา: {RC.SOURCE}\n  แนวและรัศมีมาจากแผนที่ถนน "
+                                        "(ประมาณ) — ความเร็วเป็นค่าสูงสุดตามรัศมี ใช้ออกแบบจริงต้องรังวัดแนวถนนก่อน")
         return made
 
     def road_names_edit(self, values=None):

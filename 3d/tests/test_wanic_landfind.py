@@ -814,3 +814,43 @@ def test_the_setout_tab_places_the_parcels_pegs_from_the_first():
     assert sp.fill_from_parcel(k)
     assert sp.o_tab.item(1, 0).text() == "0073" and sp.o_res.rowCount() >= 2
     assert sp.o_res.item(0, 0).text() == "0929" and abs(float(sp.o_res.item(0, 2).text()) - 33.933) < 0.01
+
+
+def test_map_roads_curved_at_every_bend_and_joined_without_overlap():
+    """Owner 1 Jan «ไม่ให้ถนนล้ำกัน … จุดที่มีโค้ง ให้โค้งสวยงาม … คำนวณระยะเข้าโค้ง … ความเร็วรถได้ไม่เกินกี่ กม./ชม.»."""
+    import math
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    from core import wanic_road as RD
+    from core import wanic_road_curves as RC
+    from core import wanic_site_imagery as SIM
+    from plugins.wanic_survey import SurveyPanel
+    sm, cv = RC.fillet([(0, 0), (0, 50), (50, 80), (100, 80)])
+    assert len(cv) == 2 and cv[0]["dir"] == "ขวา"
+    c = cv[0]
+    assert abs(c["T"] - c["R"] * math.tan(math.radians(c["delta"]) / 2)) < 1e-9
+    assert abs(math.dist(c["pc"], c["pt"]) - c["LC"]) < 1e-6
+    assert c["V0"] == RD.entry_speed(c["R"], 0.0) and c["V0"] >= 20
+    turns = [abs((math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) - math.degrees(math.atan2(q[0] - b[0], q[1] - b[1]))
+                  + 540) % 360 - 180) for a, b, q in zip(sm, sm[1:], sm[2:])]
+    assert max(turns) < 12.0                                    # no sharp corner left on the line
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 0.0, 0.0), ("B", 50.0, 0.0), ("C", 50.0, 30.0)])
+    sp.ld_road_w.setValue(6.0)
+    r1, r2 = [(-100.0, -20.0), (100.0, -20.0)], [(0.0, -100.0), (0.0, 60.0)]      # a cross-roads
+    s1, s2 = Polygon(SIM.road_strip(r1, 6.0)), Polygon(SIM.road_strip(r2, 6.0))
+    net = unary_union([s1, s2])
+    g1, _ = sp.landdoc_road(r1, outside=True, edge_of=net)
+    g2, _ = sp.landdoc_road(r2, outside=True, cut=s1, edge_of=net)
+    surf = lambda g: unary_union([Polygon([(v.x(), v.y()) for v in f.vertices]) for p in sp._road_parts[id(g)]  # noqa: E731
+                                  for f in p.mesh.faces if f.attrs.get("mat") == "ผิวถนน"])
+    a1, a2 = surf(g1), surf(g2)
+    assert a1.intersection(a2).area < 0.01                      # no overlap at the junction
+    assert abs(a1.area + a2.area - net.area) < 0.5
+    reds = [Polygon([(v.x(), v.y()) for v in f.vertices]) for p in sp._road_parts[id(g2)] for f in p.mesh.faces
+            if f.attrs.get("mat") == "ขอบถนน"]
+    from shapely.geometry import Point as _Pt
+    assert reds and all(net.boundary.distance(_Pt(x, y)) <= 0.21 for r in reds
+                        for x, y in r.exterior.coords)         # red only on the network's outline
