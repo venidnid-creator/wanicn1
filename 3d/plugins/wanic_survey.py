@@ -3484,6 +3484,19 @@ class SurveyPanel(QWidget):
         self.ld_flow_show.setChecked(True)
         self.ld_flow_show.toggled.connect(lambda on: _safe(self, lambda: self.flow_visible(on)))
         row.addWidget(self.ld_flow_show)
+        # owner 1 Jan «เพิ่มช่องจุดกึ่งกลางถนนทุกเส้น และให้มีระยะเลือกได้ 5 10 15 20 25 30 เมตร เพื่อแสดงแต่ละ sta ตามมาตรฐาน
+        # งานทาง ทช.»
+        self.ld_sta_show = QCheckBox("จุดกึ่งกลางถนน (STA) ทุก")
+        self.ld_sta_show.setChecked(False)
+        self.ld_sta_step = QComboBox()
+        for m_ in (5, 10, 15, 20, 25, 30):
+            self.ld_sta_step.addItem(f"{m_} ม.", m_)
+        self.ld_sta_step.setCurrentIndex(4)
+        self.ld_sta_show.toggled.connect(lambda on: _safe(self, lambda: self.road_stations(on)))
+        self.ld_sta_step.currentIndexChanged.connect(
+            lambda _i: _safe(self, lambda: self.road_stations(True)) if self.ld_sta_show.isChecked() else None)
+        row.addWidget(self.ld_sta_show)
+        row.addWidget(self.ld_sta_step)
         bx = QPushButton("💾 ส่งออกจุดระดับ CSV + เส้นชั้นความสูง DXF…")
         bx.clicked.connect(lambda: _safe(self, self.grid_export))
         row.addWidget(bx)
@@ -5470,6 +5483,75 @@ class SurveyPanel(QWidget):
                                         + "\n".join(curve_txt) + f"\n  ที่มา: {RC.SOURCE}\n  แนวและรัศมีมาจากแผนที่ถนน "
                                         "(ประมาณ) — ความเร็วเป็นค่าสูงสุดตามรัศมี ใช้ออกแบบจริงต้องรังวัดแนวถนนก่อน")
         return made
+
+    def road_stations(self, on: bool = True, step=None, roads=None):
+        """จุดกึ่งกลางถนน (STA) every ``step`` m on the centre line of every road in the model: a small magenta mark and
+        «0+025» beside it, the first at 0+000 and the last at the road's end; off → removed. Returns [(road, sta, x, y)]."""
+        from core import wanic_road_curves as RC
+        from core.group import Group
+        from core.mesh import Mesh
+        from PySide6.QtGui import QVector3D as _V
+        step = float(step or self.ld_sta_step.currentData() or 25)
+        sc = self.app.scene if self.app is not None and getattr(self.app, "viewport", None) is not None else None
+        if roads is None:
+            seen, roads = set(), []
+            for g in (getattr(sc, "groups", []) or []) if sc is not None else []:
+                r_ = (g.ext or {}).get("wanic_site_road") or {}
+                key = (r_.get("name"), tuple(map(tuple, r_.get("pts") or [])))
+                if r_.get("pts") and key not in seen:
+                    seen.add(key)
+                    roads.append((r_.get("name", ""), [tuple(p[:2]) for p in r_["pts"]]))
+        out = []
+        m = Mesh()
+        labels = []
+        if on:
+            for name, pts in roads:
+                L = sum(math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1))
+                marks = [k * step for k in range(int(L // step) + 1)]
+                if L - marks[-1] > 0.5:
+                    marks.append(L)
+                acc, j = 0.0, 0
+                for s_ in marks:
+                    while j < len(pts) - 2 and acc + math.dist(pts[j], pts[j + 1]) < s_:
+                        acc += math.dist(pts[j], pts[j + 1])
+                        j += 1
+                    a, b = pts[j], pts[j + 1]
+                    seg = math.dist(a, b) or 1.0
+                    t = max(0.0, min(1.0, (s_ - acc) / seg))
+                    x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+                    ux, uy = (b[0] - a[0]) / seg, (b[1] - a[1]) / seg
+                    q = [(x - uy * 0.6 - ux * 0.15, y + ux * 0.6 - uy * 0.15), (x + uy * 0.6 - ux * 0.15, y - ux * 0.6 - uy * 0.15),
+                         (x + uy * 0.6 + ux * 0.15, y - ux * 0.6 + uy * 0.15), (x - uy * 0.6 + ux * 0.15, y + ux * 0.6 + uy * 0.15)]
+                    f = m.add_face([_V(px, py, 0.026) for px, py in q])
+                    if f is not None:
+                        f.attrs.update({"color": (0.85, 0.10, 0.75), "mat": "จุดกึ่งกลางถนน STA"})
+                    out.append((name, s_, x, y))
+                    labels.append(((x + uy * 1.2, y - ux * 1.2), RC.sta(s_)))
+        if sc is None:
+            self._sta_data = (m, labels)
+            return out
+        from core.history import (AddTextLabelCommand, CompoundCommand, DeleteGroupCommand, DeleteTextLabelsCommand,
+                                  InsertGroupCommand)
+        from core.textlabel import TextLabel
+        from core import wanic_landdoc as LD
+        old = [x for x in getattr(sc, "groups", []) or [] if (getattr(x, "ext", None) or {}).get("wanic_road_sta")]
+        oldl = [t for t in getattr(self, "_sta_labels", []) or [] if t in (sc.text_labels or [])]
+        cmds = [DeleteGroupCommand(x) for x in old] + ([DeleteTextLabelsCommand(oldl)] if oldl else [])
+        tl = []
+        if m.faces:
+            g_ = Group(m, name=f"จุดกึ่งกลางถนน STA ทุก {step:g} ม. ({len(out)} จุด)")
+            g_.ext = {"wanic_road_sta": {"step": step, "n": len(out)}}
+            cmds.append(InsertGroupCommand(g_))
+            tl = [TextLabel(_V(x, y, 0.08), _V(0.0, 0.0, 0.6), t, LD.LAYER) for (x, y), t in labels]
+            cmds += [AddTextLabelCommand(t) for t in tl]
+        if cmds:
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+            self.app.viewport.update()
+        self._sta_labels = tl
+        if on:
+            self.ld_out.appendPlainText(f"\nจุดกึ่งกลางถนน STA ทุก {step:g} ม.: {len(out)} จุด บน {len(roads)} สาย "
+                                        "(สถานี กม.+ม. นับจากต้นสายตามแนวกึ่งกลาง · จุดสุดท้ายที่ปลายสาย)")
+        return out
 
     def _curve_marks(self, made):
         """The start and the end of every curve marked on the road (owner 1 Jan «ให้มีจุดเริ่มต้นโค้ง และจุดสิ้นสุดโค้ง

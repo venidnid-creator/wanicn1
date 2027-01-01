@@ -877,3 +877,26 @@ def test_curve_start_and_end_marked_with_the_angle_radius_and_length():
     mats = [f.attrs["mat"] for f in m.faces]
     assert mats.count("จุดเริ่มโค้ง PC") == 2 and mats.count("จุดสิ้นสุดโค้ง PT") == 2
     assert [t for _p, t in labels][:2] == ["PC1", "PT1"] and labels[2][1].startswith("โค้ง 1: Δ 59°02′")
+
+
+def test_road_centre_stations_every_chosen_interval():
+    """Owner 1 Jan: «จุดกึ่งกลางถนนทุกเส้น ระยะเลือกได้ 5 10 15 20 25 30 เมตร … แต่ละ sta»."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from tests.test_wanic_building import _App
+    from plugins.wanic_survey import SurveyPanel
+    app = _App(Scene())
+    sp = SurveyPanel(app)
+    sp.ld_fill([("A", 0.0, 0.0), ("B", 50.0, 0.0), ("C", 50.0, 30.0)])
+    sp.landdoc_road([(0.0, -20.0), (0.0, 50.0), (40.0, 80.0)], outside=True)        # 70 + 50 = 120 m
+    assert [sp.ld_sta_step.itemData(i) for i in range(sp.ld_sta_step.count())] == [5, 10, 15, 20, 25, 30]
+    out = sp.road_stations(True, 25)
+    assert [round(s, 3) for _n, s, _x, _y in out] == [0, 25, 50, 75, 100, 120]
+    assert abs(out[3][2] - 4.0) < 1e-6 and abs(out[3][3] - 53.0) < 1e-6    # 0+075: 5 m along the 2nd side (3-4-5)
+    g = [x for x in app.scene.groups if (x.ext or {}).get("wanic_road_sta")]
+    assert len(g) == 1 and "0+075.00" in [t.text for t in sp._sta_labels]
+    sp.road_stations(True, 10)                                                    # again: replaced
+    assert len([x for x in app.scene.groups if (x.ext or {}).get("wanic_road_sta")]) == 1
+    sp.road_stations(False)
+    assert not [x for x in app.scene.groups if (x.ext or {}).get("wanic_road_sta")]
