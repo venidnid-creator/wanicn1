@@ -535,3 +535,21 @@ def test_road_names_table_sets_names_and_numbers():
     out = sp.road_names_edit([("ทางหลวงชนบท ภก.", "3034"), ("ซอยบ่อสอมไม้ขาว", "")])
     assert out == ["ทางหลวงชนบท ภก. 3034", "ซอยบ่อสอมไม้ขาว"]
     assert a[0].name.startswith("ทางหลวงชนบท ภก. 3034 กว้าง")
+
+
+def test_takua_pa_factory_table():
+    """Owner 1 Jan «ทำได้เลย 2»: the Takua Pa notice's factory table (บัญชีท้ายประกาศ, pages 13–36) in the check."""
+    from core import wanic_zoning as Z
+    fl = Z.factory_list("พังงา", "เมืองตะกั่วป่า")
+    assert fl and len(fl["list"]) == 153 and len({r["no"] for r in fl["list"]}) == 62
+    r = {(x["no"], x["sub"]): x for x in fl["list"]}
+    assert r[(12, 3)]["allow"] == {"สีเหลือง": [2], "สีส้ม": [2], "สีเขียว": [2, 3]}     # read off page 19
+    assert r[(20, 1)]["allow"]["สีแดง"] == [2]
+    out = Z.factory_check("พังงา", "สีเหลือง", "น้ำแข็ง", None, "", "เมืองตะกั่วป่า")
+    assert out[0][0] == "ห้าม" and "ลำดับ 14" in out[0][1]
+    assert Z.factory_check("พังงา", "สีเขียว", "12 (3)", 2, "", "เมืองตะกั่วป่า")[0][0] == "ได้"
+    assert Z.factory_check("พังงา", "สีเหลือง", "การผลิตเชือก", 2, "1.3", "เมืองตะกั่วป่า")[0][0] == "ห้าม"   # ได้* only 1.12
+    assert Z.factory_check("พังงา", "สีเหลือง", "การผลิตเชือก", 2, "1.12", "เมืองตะกั่วป่า")[0][0] == "ได้"
+    assert Z.factory_check("พังงา", "สีส้ม", "น้ำดื่ม", 2, "2.9", "เมืองตะกั่วป่า")[0][0] == "ห้าม"      # 2.1–2.7 only
+    msgs = [t for _s, t in Z.check("พังงา", "สีเหลือง", "โรงงาน", area="เมืองตะกั่วป่า")]
+    assert any("บัญชีโรงงานท้ายประกาศ" in t for t in msgs)

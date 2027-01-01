@@ -432,6 +432,14 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
                 out.append(("ข้อมูล", f"กิจการอื่น: {r_}"))
         if z.get("amended_by") and "ร้อยละ" in z["amended_by"]:
             out.append(("ข้อมูล", f"แก้ไขโดย {z['amended_by']}"))
+        fl = factory_list(province, area) if use == "โรงงาน" else None
+        if fl:
+            col = fl["cols"].get(z["colour"])
+            n_ok = sum(1 for r in fl["list"] if (r["allow"].get(z["colour"]) or []))
+            out.append(("ตรวจ", f"บัญชีโรงงานท้ายประกาศ: ที่ดิน{z['colour']} ประกอบกิจการโรงงานได้ {n_ok} รายการ"
+                                + (f" (เฉพาะบริเวณหมายเลข {col['areas'][0]}–{col['areas'][1]})" if col and col.get("areas") else "")
+                                + " — ค้นหาประเภทโรงงานในช่อง «ประเภทโรงงาน»" if col else
+                                f"บัญชีโรงงานท้ายประกาศ: ที่ดิน{z['colour']}ไม่อยู่ในบัญชี — โรงงานทำไม่ได้"))
         hit = [p for p in z.get("prohibited") or [] if any(w in p for w in words)]
         allow_main = any(w in (z.get("main_uses") or "") for w in words)
         for p in hit:
@@ -469,6 +477,78 @@ def check(province: str, colour: str, use: str, height=None, shore_m=None, z_msl
     elif env_zones(province) and shore_m is None and z_msl is None:
         out.append(("ตรวจ", "จังหวัดนี้มีประกาศเขตคุ้มครองสิ่งแวดล้อม — กรอกระยะจากชายฝั่งและค่าระดับ Z ของแปลง"))
     out.append(("ข้อมูล", "ผลนี้ช่วยตรวจเบื้องต้น — ยืนยันกับสำนักงานโยธาธิการและผังเมืองจังหวัดก่อนยื่นขออนุญาต"))
+    return out
+
+
+def factory_list(province: str, area: str = None):
+    """The notice's table of factories allowed per land type (บัญชีท้ายประกาศ), or None — {"doc", "source", "cols",
+    "terms", "list": [{no, sub, type, name, allow {colour: [classes]}, only, note}]}."""
+    fl = _shipped(province).get("factory_lists") or {}
+    for doc, v in fl.items():
+        if area is None or (area and area in doc):
+            return dict(v, doc=doc)
+    return None
+
+
+def _in_range(no: str, rng) -> bool:
+    try:
+        a, b = (tuple(int(x) for x in str(r).split(".")) for r in rng)
+        k = tuple(int(x) for x in str(no).split("."))
+    except ValueError:
+        return True
+    return a <= k <= b
+
+
+def factory_check(province: str, colour: str, query: str = "", cls=None, plot_no: str = "", area: str = None) -> list:
+    """What the table says of a factory on land of ``colour`` (owner 1 Jan: the Takua Pa list imported): [(state,
+    text)] for every row matching ``query`` (words of its type/name, or «ลำดับ 12» / «12 (3)»), ``cls`` the factory
+    class 1–3 (กฎหมายว่าด้วยโรงงาน) or None for all, ``plot_no`` the land's area number (บริเวณหมายเลข, e.g. 2.8)."""
+    import re as _re
+    fl = factory_list(province, area)
+    if not fl:
+        return []
+    colour = str(colour or "").partition("|")[0]
+    col = fl["cols"].get(colour)
+    out = []
+    if col is None:
+        return [("ห้าม", f"{fl['doc']}: ที่ดิน{colour}ไม่อยู่ในบัญชีโรงงานท้ายประกาศ — ประกอบกิจการโรงงานไม่ได้ "
+                         "(เว้นแต่ข้อของที่ดินประเภทนั้นกำหนดไว้)")]
+    if col.get("areas") and plot_no and not _in_range(plot_no, col["areas"]):
+        return [("ห้าม", f"{fl['doc']}: บัญชีโรงงานให้ที่ดิน{colour}ทำได้เฉพาะบริเวณหมายเลข {col['areas'][0]} ถึง "
+                         f"{col['areas'][1]} — บริเวณ {plot_no} ไม่อยู่ในช่วงนี้")]
+    q = str(query or "").strip()
+    m = _re.match(r"^(?:ลำดับ(?:ที่)?\s*)?(\d+)\s*(?:\(?\s*(\d+)\s*\)?)?$", q)
+    rows = fl["list"]
+    if m:
+        rows = [r for r in rows if r["no"] == int(m.group(1)) and (not m.group(2) or r["sub"] == int(m.group(2)))]
+    elif q:
+        words = q.split()
+        rows = [r for r in rows if all(w in (r["type"] + " " + r["name"]) for w in words)]
+    if not rows:
+        return [("ตรวจ", f"ไม่พบ «{q}» ในบัญชีโรงงานท้ายประกาศ{fl['doc']} — ประเภทที่ไม่อยู่ในบัญชีประกอบกิจการในที่ดิน"
+                         "ประเภทนี้ไม่ได้ · ค้นหาด้วยคำอื่นหรือลำดับที่ตามกฎหมายว่าด้วยโรงงาน")]
+    for r in rows[:40]:
+        lab = f"ลำดับ {r['no']}" + (f" ({r['sub']}) {r['name']}" if r.get("sub") else f" {r['name']}")
+        got = r["allow"].get(colour) or []
+        only = ((r.get("only") or {}).get(colour) or {})
+        if cls:
+            ok = int(cls) in got
+            txt = f"{lab}: จำพวกที่ {cls} " + ("ทำได้" if ok else "ทำไม่ได้") + f" ในที่ดิน{colour}"
+        else:
+            ok = bool(got)
+            txt = f"{lab}: ที่ดิน{colour} " + (f"ทำได้จำพวกที่ {', '.join(str(x) for x in got)}" if got else "ทำไม่ได้ทุกจำพวก")
+        if ok and only and (not cls or int(cls) in only.get("classes", [])):
+            areas = ", ".join(only.get("areas") or [])
+            if plot_no and areas and plot_no not in (only.get("areas") or []):
+                ok, txt = False, txt + f" — แต่เฉพาะบริเวณหมายเลข {areas} (แปลงอยู่บริเวณ {plot_no})"
+            else:
+                txt += f" (ได้ * เฉพาะบริเวณหมายเลข {areas})"
+        if r.get("note") and not only:
+            txt += f" — หมายเหตุ: {r['note']}"
+        out.append(("ได้" if ok else "ห้าม", txt))
+    if len(rows) > 40:
+        out.append(("ข้อมูล", f"พบ {len(rows)} รายการ แสดง 40 รายการแรก — พิมพ์คำค้นให้แคบลง"))
+    out.append(("ข้อมูล", f"ที่มา: {fl['source']}"))
     return out
 
 

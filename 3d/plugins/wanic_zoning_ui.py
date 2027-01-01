@@ -66,6 +66,20 @@ class ZoningDialog(QDialog):
         for u in Z.USES:
             self.use.addItem(u, u)
         f.addRow("ประเภทอาคารที่จะสร้าง", self.use)
+        # the notice's factory table (บัญชีท้ายประกาศ): type words or ลำดับที่, the class, the land's area number
+        frow = QHBoxLayout()
+        self.factory = QLineEdit()
+        self.factory.setPlaceholderText("ประเภทโรงงาน เช่น น้ำแข็ง · ลำดับ 12 (3)")
+        self.fclass = QComboBox()
+        for t_, d_ in (("ทุกจำพวก", 0), ("จำพวกที่ 1", 1), ("จำพวกที่ 2", 2), ("จำพวกที่ 3", 3)):
+            self.fclass.addItem(t_, d_)
+        self.plot_no = QLineEdit()
+        self.plot_no.setPlaceholderText("บริเวณหมายเลข เช่น 1.12")
+        self.plot_no.setMaximumWidth(150)
+        for w_ in (self.factory, self.fclass, self.plot_no):
+            frow.addWidget(w_)
+        self.factory_label = QLabel("ประเภทโรงงาน")
+        f.addRow(self.factory_label, frow)
         self.height = _spin(0.0, 300.0, 0.0)
         f.addRow("ความสูงอาคาร", self.height)
         row = QHBoxLayout()
@@ -138,6 +152,9 @@ class ZoningDialog(QDialog):
             w.currentIndexChanged.connect(lambda _i: self.update_view())
         for w in (self.height, self.z, self.shore):
             w.valueChanged.connect(lambda _v: self.update_view())
+        self.fclass.currentIndexChanged.connect(lambda _i: self.update_view())
+        for w in (self.factory, self.plot_no):
+            w.textChanged.connect(lambda _t: self.update_view())
         self.env_no = ""
         self.where = {}
         for w in (self.e, self.n):
@@ -289,6 +306,14 @@ class ZoningDialog(QDialog):
                       city=self.city.currentData() or "",
                       env_no=(self.env_box.currentData() if self.env_box.isVisibleTo(self) else "") or getattr(self, "env_no", ""),
                       area=self.area.currentData() if self.area.count() else None)
+        area_ = self.area.currentData() if self.area.count() else None
+        fl_ = Z.factory_list(p, area_)
+        on_ = bool(fl_) and (self.use.currentData() or "") == "โรงงาน"
+        for w_ in (self.factory, self.fclass, self.plot_no, self.factory_label):
+            w_.setVisible(on_)
+        if on_ and (self.factory.text().strip() or self.plot_no.text().strip()):
+            res = list(res) + Z.factory_check(p, self.colour.currentData() or "", self.factory.text(),
+                                              self.fclass.currentData() or None, self.plot_no.text().strip(), area_)
         mark = {"ห้าม": "✗", "ได้": "✓", "ตรวจ": "⚠", "ข้อมูล": "•"}
         lines = [f"{mark.get(s, '•')} {t}" for s, t in res]
         w = getattr(self, "where", {}) or {}
