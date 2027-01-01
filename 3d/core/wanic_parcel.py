@@ -1304,3 +1304,69 @@ def water_flow(centre_ll, radius_m: float = 100.0, height=None) -> dict | None:
              "ตะวันตกเฉียงเหนือ"]
     return {"azimuth": az, "slope_pct": g * 100.0, "drop_m": g * radius_m, "heights": rows,
             "dir_th": names[int((az + 22.5) // 45) % 8], "flat": g < 0.005}
+
+
+GRID_MAX = 60_000
+
+
+def grid_points(pegs, radius: float, spacing: float, zone: int, datum: str, height=None, peg_z=None) -> dict:
+    """Spot heights on a square grid round the parcel (owner 1 Jan «ปุ่มหมุดให้เลือก 1 ถึง 5 ตารางเมตร … สีต่างจากหมุด
+    ที่ดิน … ค่าพิกัดอ้างอิง N E Z มาจากหมุดที่ดินเป็นหลัก … รัศมีเท่ากับภาพแรก»): ``pegs`` [(name, E, N)] on real
+    coordinates; the grid every ``spacing`` m over the parcel grown by ``radius`` (its hull); E N on the pegs' own grid
+    (whole multiples of the spacing from the first peg); Z from the elevation tiles, moved by one offset so the pegs'
+    surveyed Z (``peg_z`` {name: Z}) hold where given. {"points": [(name, E, N, Z)], "offset", "n", "source"}."""
+    import math
+    import numpy as np
+    from core import wanic_survey as S
+    if spacing <= 0:
+        raise ValueError("ระยะตารางต้องมากกว่า 0")
+    pts = [(e, n) for _m, e, n in pegs]
+    cloud = [(x + radius * math.cos(math.radians(a)), y + radius * math.sin(math.radians(a)))
+             for x, y in pts for a in range(0, 360, 10)]
+
+    def hull(p):
+        p = sorted(set(p))
+        lo, up = [], []
+        for q in p:
+            while len(lo) >= 2 and (lo[-1][0] - lo[-2][0]) * (q[1] - lo[-2][1]) - (lo[-1][1] - lo[-2][1]) * (q[0] - lo[-2][0]) <= 0:
+                lo.pop()
+            lo.append(q)
+        for q in reversed(p):
+            while len(up) >= 2 and (up[-1][0] - up[-2][0]) * (q[1] - up[-2][1]) - (up[-1][1] - up[-2][1]) * (q[0] - up[-2][0]) <= 0:
+                up.pop()
+            up.append(q)
+        return lo[:-1] + up[:-1]
+    ring = hull(cloud)
+    e0, n0 = pts[0]
+    xs = [p[0] for p in ring]
+    ys = [p[1] for p in ring]
+    i0, i1 = math.floor((min(xs) - e0) / spacing), math.ceil((max(xs) - e0) / spacing)
+    j0, j1 = math.floor((min(ys) - n0) / spacing), math.ceil((max(ys) - n0) / spacing)
+    E, N = np.meshgrid(e0 + np.arange(i0, i1 + 1) * spacing, n0 + np.arange(j0, j1 + 1) * spacing)
+    E, N = E.ravel(), N.ravel()
+    inside = np.ones(E.shape, bool)
+    for k in range(len(ring)):                            # a convex ring: every point left of every side
+        (ax, ay), (bx, by) = ring[k], ring[(k + 1) % len(ring)]
+        inside &= (bx - ax) * (N - ay) - (by - ay) * (E - ax) >= -1e-9
+    E, N = E[inside], N[inside]
+    if len(E) > GRID_MAX:
+        raise ValueError(f"จุดมากเกินไป ({len(E):,} จุด) — เลือกระยะตารางห่างขึ้นหรือรัศมีน้อยลง "
+                         f"(ไม่เกิน {GRID_MAX:,} จุด)")
+    h = height or (lambda la, lo: dem_height(la, lo, zoom=15))
+
+    def z_at(e, n):
+        la, lo = S.from_utm(e, n, zone, datum)[:2]
+        if datum != "WGS84":
+            la, lo, _h = S.shift(la, lo, 0.0, datum, "WGS84", "KMR102")
+        return h(la, lo)
+    offset = 0.0
+    if peg_z:
+        d = [peg_z[m] - z for m, e, n in pegs if peg_z.get(m) is not None
+             for z in [z_at(e, n)] if z is not None]
+        offset = sum(d) / len(d) if d else 0.0
+    out = []
+    for k, (e, n) in enumerate(zip(E.tolist(), N.tolist())):
+        z = z_at(e, n)
+        out.append((f"P{k + 1}", round(e, 3), round(n, 3), None if z is None else round(z + offset, 3)))
+    return {"points": out, "offset": offset, "n": len(out), "ring": ring,
+            "source": SOURCE_DEM + (f" · ปรับระดับ {offset:+.2f} ม. ให้ตรงค่า Z ของหมุดที่ดิน" if peg_z and offset else "")}

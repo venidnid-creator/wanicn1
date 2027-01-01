@@ -3170,6 +3170,29 @@ class SurveyPanel(QWidget):
         row.addWidget(bside)
         row.addStretch(1)
         v.addLayout(row)
+        # owner 1 Jan «ปุ่มหมุดให้เลือก 1 ถึง 5 ตารางเมตร ให้มีสีต่างจากหมุดที่ดิน … N E Z อ้างอิงหมุดที่ดิน … มีปุ่มเปิด-ปิด
+        # โดยมีรัศมีเท่ากับภาพแรก»: spot heights on a grid over the parcel and the chosen radius
+        row = QHBoxLayout()
+        row.addWidget(QLabel("จุดระดับตาราง ทุก"))
+        self.ld_grid = QComboBox()
+        for g_ in (1, 2, 3, 4, 5):
+            self.ld_grid.addItem(f"{g_} × {g_} ม.", g_)
+        self.ld_grid.setCurrentIndex(4)
+        row.addWidget(self.ld_grid)
+        bg = QPushButton("📍 สร้างจุดระดับ (ในรัศมีที่เลือก)")
+        bg.setToolTip("จุดสีส้มทุก 1–5 ม. คลุมแปลงและรัศมีที่เลือก (เท่าภาพจริงรอบแปลง) — N E ตามพิกัดหมุดที่ดิน Z จากแบบจำลอง"
+                      "ความสูง ปรับให้ตรงค่า Z ของหมุดที่ดินเมื่อมี · ใช้ดูทางน้ำ ส่งออก CSV และเส้นชั้นความสูงได้")
+        bg.clicked.connect(lambda: _safe(self, self.landdoc_grid))
+        row.addWidget(bg)
+        self.ld_grid_show = QCheckBox("แสดงจุดระดับ")
+        self.ld_grid_show.setChecked(True)
+        self.ld_grid_show.toggled.connect(lambda on: _safe(self, lambda: self.grid_visible(on)))
+        row.addWidget(self.ld_grid_show)
+        bx = QPushButton("💾 ส่งออกจุดระดับ CSV + เส้นชั้นความสูง DXF…")
+        bx.clicked.connect(lambda: _safe(self, self.grid_export))
+        row.addWidget(bx)
+        row.addStretch(1)
+        v.addLayout(row)
         # owner 30 Dec «และมาตราส่วนด้วย เพื่อให้ง่ายต่อการทำงานต่อในจอคอมพิวเตอร์»: the working scale sizes the peg
         # symbols and the boundary in the model; the labels can be left out where the pegs crowd
         row = QHBoxLayout()
@@ -4161,6 +4184,88 @@ class SurveyPanel(QWidget):
             + f"\nขั้นต่อไป: วาดเส้นกึ่งกลางถนนทับภาพ เลือกเส้น แล้วกด «สร้างถนนจากเส้นที่เลือก»\nที่มา: {SIM.SOURCE}")
         self.ld_out.appendPlainText("\n".join(self.radius_rings(radius) + self.flow_arrow(radius)))
         return img, rec, st
+
+    def landdoc_grid(self, spacing=None, radius=None, height=None):
+        """The spot heights in the model as one group of orange marks (not the land pegs' black), their N E Z kept."""
+        from core import wanic_parcel as PA
+        from core.group import Group
+        from core.mesh import Mesh
+        from PySide6.QtGui import QVector3D as _V
+        if not self._real_quiet():
+            if not self._ld_real():
+                return None
+        table, real, z_, d_, to_table = self._ld_frames()
+        spacing = float(spacing or self.ld_grid.currentData() or 5)
+        radius = float(radius or self.ld_radius.currentData() or 50)
+        pz = {nm: z for nm, _e, _n, z in self.landdoc_rows() if z is not None}
+        res = PA.grid_points(real, radius, spacing, z_, d_, height, pz or None)
+        o = (table[0][1], table[0][2])
+        m = Mesh()
+        s_ = min(0.35, spacing * 0.2)
+        for _nm, E, N, _Z in res["points"]:
+            x, y = to_table(E, N)
+            x, y = x - o[0], y - o[1]
+            f = m.add_face([_V(x - s_, y - s_, 0.025), _V(x + s_, y - s_, 0.025), _V(x + s_, y + s_, 0.025),
+                            _V(x - s_, y + s_, 0.025)])
+            if f is not None:
+                f.attrs.update({"color": (1.0, 0.45, 0.05), "mat": "จุดระดับ (โปรแกรมสร้าง)"})
+        g = Group(m, name=f"จุดระดับตาราง {spacing:g} × {spacing:g} ม. รัศมี {radius:g} ม. ({res['n']:,} จุด)")
+        g.ext = {"wanic_grid_points": {"spacing": spacing, "radius": radius, "zone": z_, "datum": d_,
+                                       "points": res["points"], "offset": res["offset"]}}
+        if self.app is not None and getattr(self.app, "viewport", None) is not None:
+            from core.history import CompoundCommand, DeleteGroupCommand, InsertGroupCommand
+            sc = self.app.scene
+            old = [x for x in getattr(sc, "groups", []) or [] if (getattr(x, "ext", None) or {}).get("wanic_grid_points")]
+            self.app.viewport.history.execute(CompoundCommand([DeleteGroupCommand(x) for x in old]
+                                                              + [InsertGroupCommand(g)]))
+            self.app.viewport.update()
+        self._grid = g
+        self.ld_grid_show.setChecked(True)
+        zs = [p[3] for p in res["points"] if p[3] is not None]
+        self.ld_out.appendPlainText(
+            f"\nจุดระดับตาราง {spacing:g} × {spacing:g} ม. ในรัศมี {radius:g} ม. จากขอบแปลง: {res['n']:,} จุด (สีส้ม — "
+            f"โปรแกรมสร้าง ต่างจากหมุดที่ดินสีดำ) · N E ตามพิกัดหมุดที่ดิน ({d_} โซน {z_})"
+            + (f" · Z {min(zs):,.2f}–{max(zs):,.2f} ม." if zs else " · Z: ต่ออินเทอร์เน็ตเพื่ออ่านระดับ")
+            + f"\nที่มา Z: {res['source']} — แบบจำลองละเอียดประมาณ 30 ม. ค่าระหว่างนั้นเป็นค่าเฉลี่ยถ่วง")
+        return g
+
+    def grid_visible(self, on: bool):
+        g = getattr(self, "_grid", None)
+        if g is None or self.app is None or getattr(self.app, "viewport", None) is None:
+            return
+        from core.history import HideCommand
+        if bool(getattr(g, "hidden", False)) == (not on):
+            return
+        self.app.viewport.history.execute(HideCommand([g], not on))
+        self.app.viewport.update()
+
+    def grid_export(self, path=None):
+        """The spot heights to CSV (name, N, E, Z) and their contours to DXF (the same as «งานสำรวจ 1»)."""
+        from core import wanic_survey1 as S1
+        g = getattr(self, "_grid", None)
+        if g is None:
+            raise ValueError("ยังไม่ได้สร้างจุดระดับ — กด «สร้างจุดระดับ» ก่อน")
+        pts = [p for p in g.ext["wanic_grid_points"]["points"] if p[3] is not None]
+        if not pts:
+            raise ValueError("จุดระดับยังไม่มีค่า Z — ต่ออินเทอร์เน็ตแล้วสร้างใหม่")
+        if path is None:
+            path, _f = QFileDialog.getSaveFileName(self, "ส่งออกจุดระดับ", "จุดระดับรอบแปลง.csv", "CSV (*.csv)")
+            if not path:
+                return None
+        import os
+        with open(path, "w", encoding="utf-8-sig") as fh:
+            fh.write("name,N,E,Z\n")
+            for nm, E, N, Z in pts:
+                fh.write(f"{nm},{N:.3f},{E:.3f},{Z:.3f}\n")
+        sp = g.ext["wanic_grid_points"]["spacing"]
+        interval = 0.5 if sp <= 2 else 1.0
+        txt, info = S1.points_dxf([(nm, N, E, Z) for nm, E, N, Z in pts], interval=interval)
+        dxf = os.path.splitext(path)[0] + " เส้นชั้นความสูง.dxf"
+        with open(dxf, "w", encoding="utf-8") as fh:
+            fh.write(txt)
+        self.ld_out.appendPlainText(f"ส่งออกจุดระดับ {len(pts):,} จุด: {path}\nเส้นชั้นความสูงทุก {interval:g} ม. "
+                                    f"({info['contours']:,} ช่วง): {dxf}")
+        return path, dxf
 
     def _ring_groups(self, rings, arrow=None):
         """Thin strips on the ground for the rings (and the water's arrow), one undoable step, earlier ones replaced."""

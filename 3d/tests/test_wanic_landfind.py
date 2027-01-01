@@ -433,3 +433,31 @@ def test_rings_round_the_parcel_and_the_waters_way(monkeypatch):
     monkeypatch.setattr(PA, "water_flow", lambda ll, r: w)
     out = sp.flow_arrow(100)
     assert "ไปทางทิศตะวันตก" in out[0]
+
+
+def test_grid_spot_heights_tied_to_the_pegs(tmp_path):
+    """Owner 1 Jan: spot heights every 1–5 m in the picture's radius, another colour than the pegs, N E on the pegs'
+    grid, Z moved to the pegs' surveyed Z; shown/hidden; CSV + contour DXF."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 424400.0, 900100.0, 18.0), ("B", 424471.0, 900102.0, None), ("C", 424480.0, 900067.0, None),
+                ("D", 424405.0, 900065.0, None)])
+    assert [sp.ld_grid.itemData(i) for i in range(sp.ld_grid.count())] == [1, 2, 3, 4, 5]
+    dem = lambda la, lo: 10.0 + (lo - 98.3) * 1000                    # noqa: E731 - a tilted ground
+    g = sp.landdoc_grid(spacing=5, radius=50, height=dem)
+    gp = g.ext["wanic_grid_points"]
+    pts = gp["points"]
+    assert len(pts) > 500 and all(abs((E - 424400.0) / 5 - round((E - 424400.0) / 5)) < 1e-6 for _n, E, _N, _Z in pts)
+    f0 = next(iter(g.mesh.faces))
+    assert f0.attrs["color"] == (1.0, 0.45, 0.05)                      # orange: made by the program
+    import math
+    near = min(pts, key=lambda p: math.dist((p[1], p[2]), (424400.0, 900100.0)))
+    assert abs(near[3] - 18.0) < 0.5                                   # Z held to peg A's surveyed 18.00 m
+    out = sp.grid_export(str(tmp_path / "pts.csv"))
+    assert (tmp_path / "pts.csv").read_text(encoding="utf-8-sig").startswith("name,N,E,Z")
+    assert out[1].endswith("เส้นชั้นความสูง.dxf")
+    import pytest
+    with pytest.raises(ValueError, match="จุดมากเกินไป"):
+        sp.landdoc_grid(spacing=1, radius=200, height=dem)
