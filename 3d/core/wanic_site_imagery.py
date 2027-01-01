@@ -238,7 +238,7 @@ def _simplify(pts, tol):
     return _simplify(pts[:i + 2], tol)[:-1] + _simplify(pts[i + 1:], tol)
 
 
-def road_lines(png: bytes, min_len_px: int = 25, gap_px: int = 150) -> list:
+def road_lines(png: bytes, min_len_px: int = 25, gap_px: int = 150, raw: bool = False) -> list:
     """The roads of a street-map picture (Esri World Street Map: white roads on a coloured ground) as centre lines in
     its pixels [[(col, row), …], …]: the white pixels thinned, followed from end to end and junction to junction."""
     import io
@@ -250,7 +250,10 @@ def road_lines(png: bytes, min_len_px: int = 25, gap_px: int = 150) -> list:
     w, h = img.width(), img.height()
     arr = np.frombuffer(bytes(img.constBits()), np.uint8)
     arr = arr.reshape(h, img.bytesPerLine())[:, :w * 3].reshape(h, w, 3).astype(int)
-    white = (arr.min(axis=2) >= 228)                     # the ground is ~(243, 240, 207): its blue channel tells it
+    # the ground's colour is the commonest (beige at z19, grey at z17): roads are clearly brighter than it
+    mn = arr.min(axis=2)
+    bg = int(np.bincount(mn[::4, ::4].ravel(), minlength=256).argmax())
+    white = mn >= max(228, bg + 9)
     # a road's name is printed over the road (dark letters, a white halo): the letters are bridged — a closing of the
     # road pixels by a few pixels (grow, then shrink) before the thinning
     grey = (arr.max(axis=2) < 150)                         # the letters
@@ -306,7 +309,7 @@ def road_lines(png: bytes, min_len_px: int = 25, gap_px: int = 150) -> list:
     lines = _join(lines, 4.0)
     lines = [ln for ln in lines if len(ln) >= 6]
     lines = _bridge(lines, gap_px)
-    return [_simplify(ln, 1.5) for ln in lines if len(ln) >= min_len_px]
+    return [ln if raw else _simplify(ln, 1.5) for ln in lines if len(ln) >= min_len_px]
 
 
 def _heading(ln, at_end: bool, k: int = 12):
@@ -424,4 +427,89 @@ def pixels_to_grid(lines, corners, w, h) -> list:
             u, v = c / max(w - 1, 1), 1.0 - r / max(h - 1, 1)
             q.append((ll[0] + u * (lr[0] - ll[0]) + v * (ul[0] - ll[0]), ll[1] + u * (lr[1] - ll[1]) + v * (ul[1] - ll[1])))
         out.append(q)
+    return out
+
+
+
+def _ocr_strip(gray, a, b, half=14):
+    """The text along the segment a→b of a grey picture (PIL), read both ways up; '' without Tesseract."""
+    try:
+        from core import wanic_ocr as OCR
+        pt = OCR._tesseract()
+    except Exception:                                      # noqa: BLE001
+        pt = None
+    if pt is None:
+        return ""
+    from PIL import Image
+    d = math.dist(a, b)
+    ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+    cx, cy = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    big = gray.crop((int(cx - d / 2 - 40), int(cy - d / 2 - 40), int(cx + d / 2 + 40), int(cy + d / 2 + 40)))
+    r = big.rotate(ang, resample=Image.BICUBIC, expand=False, fillcolor=255)
+    w, h = r.size
+    strip = r.crop((max(0, w // 2 - int(d / 2)), h // 2 - half, min(w, w // 2 + int(d / 2)), h // 2 + half))
+    strip = strip.resize((strip.width * 4, strip.height * 4), Image.LANCZOS)
+    strip = strip.point(lambda v: 0 if v < 170 else 255)    # the letters black, the road and ground white
+    out = []
+    for s_ in (strip, strip.rotate(180)):
+        try:
+            out.append(pt.image_to_string(s_, lang="tha+eng", config="--psm 7").strip())
+        except Exception:                                  # noqa: BLE001
+            pass
+    return " | ".join(t for t in out if t)
+
+
+def road_name(text: str) -> str:
+    """A road's name from what the map prints along it (owner 1 Jan «หากมีชื่อซอยให้ใส่ด้วย» · «เลขถนนให้ใส่ด้วย»):
+    a route number first («Phuket 3034 Rural Rd», «ทางหลวงชนบท ภก. 3034» → «ทางหลวงชนบท ภก. 3034»), then a soi/road
+    name in Thai («ซอยบ่อสอมไม้ขาว»), then in English («Soi Bo Som Mai Khao»); '' when nothing reads."""
+    import re
+    t = str(text or "")
+    m = re.search(r"(?:ภก|ภ\.ก|Phuket)\D{0,6}(\d{4})", t) or re.search(r"(\d{4})\s*Rural", t)
+    if m:
+        return f"ทางหลวงชนบท ภก. {m.group(1)}"
+    m = re.search(r"(?:ทางหลวง\D{0,12}|Route\s*|Highway\s*|Hwy\.?\s*)(\d{1,4})", t)
+    if m:
+        return f"ทางหลวงหมายเลข {m.group(1)}"
+    m = re.search(r"[ซช]อย\s*([ก-๙]{3,30})", t)
+    if m:
+        return "ซอย" + m.group(1)
+    m = re.search(r"ถนน\s*([ก-๙]{3,30})", t)
+    if m:
+        return "ถนน" + m.group(1)
+    m = re.search(r"\b(Soi|Thanon|Road|Rd\.?)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,4})", t)
+    if m:
+        return f"{m.group(1)} {m.group(2)}".strip()
+    m = re.search(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\s+(Rd|Road)\b", t)
+    if m:
+        return f"{m.group(1)} {m.group(2)}"
+    return ""
+
+
+def _windows(ln, size):
+    """Chords of about ``size`` px along a line (a label runs along the road, not along one straight piece)."""
+    out, acc, start = [], 0.0, ln[0]
+    for a, b in zip(ln, ln[1:]):
+        acc += math.dist(a, b)
+        if acc >= size:
+            out.append((start, b))
+            start, acc = b, 0.0
+    if acc >= size * 0.5:
+        out.append((start, ln[-1]))
+    return out
+
+
+def road_names(png: bytes, lines) -> list:
+    """The name of every traced line (in its pixels) read from the map's labels along it: [name or '']."""
+    import io
+    from PIL import Image
+    gray = Image.open(io.BytesIO(png)).convert("L")
+    out = []
+    for ln in lines:
+        texts = [_ocr_strip(gray, a, b, 11) for a, b in _windows(ln, 190.0)]
+        names = [road_name(t) for t in texts]
+        names = [n for n in names if n]
+        num = [n for n in names if n.startswith("ทางหลวง")]
+        thai = [n for n in names if n[:1] >= "ก"]
+        out.append((num or thai or names or [""])[0])
     return out

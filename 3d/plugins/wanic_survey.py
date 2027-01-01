@@ -3168,6 +3168,9 @@ class SurveyPanel(QWidget):
                         "ในโมเดลและแบบผังบริเวณ — แนวพอสังเขป")
         bmap.clicked.connect(lambda: _safe(self, self.landdoc_roads_from_map))
         row.addWidget(bmap)
+        bnm = QPushButton("✏ ชื่อซอย / เลขถนน…")
+        bnm.clicked.connect(lambda: _safe(self, self.road_names_edit))
+        row.addWidget(bnm)
         bside = QPushButton("🛣 สร้างถนนตามด้านที่ติดถนน (ในโฉนด)…")
         bside.setToolTip("เลือกด้านแปลงที่รูปแผนที่ในโฉนดเขียนว่าติดถนน/ทางสาธารณะ (เช่น หมุด 4 → หมุด 5) — ได้ผิวถนน"
                          "กว้างตามที่กรอก ขนานด้านนั้นนอกแปลง ในโมเดลและแบบผังบริเวณ · เลือกได้หลายด้าน (ถนนหัวมุม)")
@@ -4632,21 +4635,144 @@ class SurveyPanel(QWidget):
         o = (table[0][1], table[0][2])
         made = []
         base = self.ld_road_name.text().strip() or "ถนนสาธารณะ"
-        for k, ln in enumerate(SIM.pixels_to_grid(lines, corners, st["w"], st["h"])):
+        # the names and numbers (owner 1 Jan «หากมีชื่อซอยให้ใส่ด้วย» · «เลขถนนให้ใส่ด้วย»): read on the map a zoom out,
+        # where it prints them along the roads; the road in front of the parcel takes the deed's road when unread
+        named = []
+        try:
+            st17 = SIM.picture(real, z_, d_, max(radius, 600.0), "esri_street", opener or getattr(self, "_report_opener", None))
+            if st17 is not None:
+                l17 = SIM.road_lines(st17["png"], raw=True)
+                n17 = SIM.road_names(st17["png"], l17)
+                c17 = [to_table(E, N) for E, N in st17["corners"]]
+                for ln, nm in zip(SIM.pixels_to_grid(l17, c17, st17["w"], st17["h"]), n17):
+                    if nm:
+                        named.append(([(x - o[0], y - o[1]) for x, y in ln], nm))
+        except Exception:                                  # noqa: BLE001 — the names are a help
+            named = []
+        deed_roads = ((getattr(self, "ld_doc", None) or {}).get("fields") or {}).get("roads") or []
+        pegs_m = [(e - o[0], n - o[1]) for _m, e, n in self.landdoc_pegs()]
+
+        def name_of(xy, k):
+            best = None
+            for ln, nm in named:
+                d = sum(min(math.dist(p, q) for q in ln) for p in xy) / len(xy)
+                if d < 20.0 and (best is None or d < best[0]):
+                    best = (d, nm)
+            if best:
+                return best[1]
+            if deed_roads and k == front:
+                return deed_roads[0]
+            return f"ถนนตามแผนที่ {k + 1}"
+        grid_lines = SIM.pixels_to_grid(lines, corners, st["w"], st["h"])
+        # the deed's road: the one nearest the parcel only (the road the sketch draws the parcel on)
+        front, fd = None, 1e9
+        for k, ln in enumerate(grid_lines):
+            xy = [(x - o[0], y - o[1]) for x, y in ln]
+            d = min((math.dist(p, q) for p in xy for q in pegs_m), default=1e9)
+            if d < fd and d < 25.0:
+                front, fd = k, d
+        self._named_found = len(named)
+        for k, ln in enumerate(grid_lines):
             xy = [(x - o[0], y - o[1]) for x, y in ln]
             if len(xy) < 2 or sum(math.dist(xy[i], xy[i + 1]) for i in range(len(xy) - 1)) < 10:
                 continue
-            self.ld_road_name.setText(f"ถนนตามแผนที่ {k + 1}")
+            self.ld_road_name.setText(name_of(xy, k))
             try:
                 made.append(self.landdoc_road(xy))
             except ValueError:
                 pass
             finally:
                 self.ld_road_name.setText(base)
+        self._made_roads = made
+        import os as _os
+        if made and not _os.environ.get("WANIC_OFFLINE"):
+            self.road_names_edit()                         # the names and numbers checked/typed at once
+        self._road_labels(made)
         self.ld_out.appendPlainText(f"\nสร้างถนนตามแผนที่ถนน {len(made)} สาย ในรัศมี {radius:g} ม. (ขอบถนนสีแดง กว้าง "
                                     f"{self.ld_road_w.value():.2f} ม. ตามช่องความกว้าง) — แนวถนนพอสังเขปจากแผนที่ "
                                     f"{st.get('source', 'Esri World Street Map')} ตรวจ/แก้ความกว้างตามการรังวัด")
         return made
+
+    def road_names_edit(self, values=None):
+        """ชื่อซอย / เลขถนน of every road built (owner 1 Jan): a table prefilled from the map's labels and the deed —
+        the name and the road number typed where the map did not print them; ``values`` [(name, number)] for tests."""
+        made = getattr(self, "_made_roads", None) or []
+        if not made:
+            raise ValueError("ยังไม่ได้สร้างถนน — กด «สร้างถนนตามแผนที่» ก่อน")
+        import re
+        rows = []
+        for g, _r in made:
+            nm = ((g.ext or {}).get("wanic_site_road") or {}).get("name", "")
+            m = re.search(r"(\d{1,4})\s*$", nm) if nm.startswith("ทางหลวง") else None
+            rows.append(("" if nm.startswith("ถนนตามแผนที่") else re.sub(r"\s*\d{1,4}\s*$", "", nm) if m else nm,
+                         m.group(1) if m else ""))
+        if values is None:
+            from PySide6.QtWidgets import QDialog, QDialogButtonBox
+            dlg = QDialog(self)
+            dlg.setWindowTitle("ชื่อซอย / เลขถนน")
+            lay = QVBoxLayout(dlg)
+            lay.addWidget(QLabel("ตรวจ/กรอกชื่อถนนหรือซอย และเลขถนน (ทางหลวงชนบท ทางหลวงแผ่นดิน) — ที่โปรแกรมอ่านจากแผนที่และโฉนด"
+                                 "เติมไว้แล้ว ช่องว่าง = ไม่มีชื่อ"))
+            t = QTableWidget(len(rows), 3)
+            t.setHorizontalHeaderLabels(["ถนน (ยาว)", "ชื่อถนน / ซอย", "เลขถนน"])
+            for r_, ((g, _r), (nm, no)) in enumerate(zip(made, rows)):
+                L = re.search(r"ยาว ([\d,.]+) ม\.", g.name)
+                it = QTableWidgetItem(f"สายที่ {r_ + 1} ({L.group(1) if L else '-'} ม.)")
+                it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+                t.setItem(r_, 0, it)
+                t.setItem(r_, 1, QTableWidgetItem(nm))
+                t.setItem(r_, 2, QTableWidgetItem(no))
+            t.horizontalHeader().setStretchLastSection(True)
+            lay.addWidget(t)
+            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            lay.addWidget(bb)
+            dlg.resize(620, 360)
+            if not dlg.exec():
+                return None
+            values = [((t.item(r_, 1).text() if t.item(r_, 1) else "").strip(),
+                       (t.item(r_, 2).text() if t.item(r_, 2) else "").strip()) for r_ in range(len(rows))]
+        pn = self._building_panel()
+        site = list((pn.data().get("drawing_info") or {}).get("site_roads") or []) if pn is not None else []
+        for k, ((g, _r), (nm, no)) in enumerate(zip(made, values)):
+            r_ = g.ext.setdefault("wanic_site_road", {})
+            old = r_.get("name", "")
+            full = (f"{nm} {no}".strip() if nm.startswith("ทางหลวง") else
+                    (f"{nm} (ถนนหมายเลข {no})" if nm and no else (f"ถนนหมายเลข {no}" if no else nm))) or old
+            r_["name"] = full
+            g.name = re.sub(r"^.*?(?= กว้าง )", full, g.name)
+            for srd in site:
+                if srd.get("name") == old:
+                    srd["name"] = full
+        if pn is not None and site:
+            self._site_info_put(site_roads=site)
+        self._road_labels(made)
+        return [((g.ext or {}).get("wanic_site_road") or {}).get("name") for g, _r in made]
+
+    def _road_labels(self, made):
+        """The roads' names written on them in the model (the middle of each), the earlier ones replaced."""
+        if self.app is None or getattr(self.app, "viewport", None) is None:
+            return []
+        from core.history import AddTextLabelCommand, CompoundCommand, DeleteTextLabelsCommand
+        from core.textlabel import TextLabel
+        from core import wanic_landdoc as LD
+        from PySide6.QtGui import QVector3D as _V
+        new = []
+        for g, _roads in made:
+            r_ = (g.ext or {}).get("wanic_site_road") or {}
+            pts = r_.get("pts") or []
+            if len(pts) < 2 or r_.get("name", "").startswith("ถนนตามแผนที่"):
+                continue
+            mid = pts[len(pts) // 2]
+            new.append(TextLabel(_V(mid[0], mid[1], 0.06), _V(0.0, 0.0, 1.0), r_["name"], LD.LAYER))
+        old = [t for t in getattr(self, "_road_text", []) or [] if t in (self.app.scene.text_labels or [])]
+        cmds = ([DeleteTextLabelsCommand(old)] if old else []) + [AddTextLabelCommand(t) for t in new]
+        if cmds:
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+            self.app.viewport.update()
+        self._road_text = new
+        return new
 
     def landdoc_road_sides(self, sides=None):
         """The road along the parcel's sides ``sides`` (indices of the peg table's sides; None: asked): the centre line

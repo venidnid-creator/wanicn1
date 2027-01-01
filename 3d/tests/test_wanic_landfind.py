@@ -507,3 +507,31 @@ def test_roads_traced_from_a_street_map_and_the_fill_advice():
     r = sp.fill_advice(height=dem)
     assert abs(r["target"] - 20.50) < 1e-6 and r["why"].startswith("หลังถนน")
     assert r["fill_mean_m"] > 0 and "ถมดินสูงเฉลี่ยประมาณ" in sp.ld_out.toPlainText()
+
+
+def test_road_names_and_numbers_from_the_map_text():
+    """Owner 1 Jan «หากมีชื่อซอยให้ใส่ด้วย» · «เลขถนนให้ใส่ด้วย»: what the map prints along a road → its name."""
+    from core import wanic_site_imagery as SIM
+    assert SIM.road_name("Phuket 3034 Rural Rd") == "ทางหลวงชนบท ภก. 3034"
+    assert SIM.road_name("ทางหลวงชนบท ภก. 3016") == "ทางหลวงชนบท ภก. 3016"
+    assert SIM.road_name("ชอยบ่อสอมไม้ขาว") == "ซอยบ่อสอมไม้ขาว"            # OCR's ช for ซ
+    assert SIM.road_name("Soi Bo Som Mai Khao") == "Soi Bo Som Mai Khao"
+    assert SIM.road_name("ทางหลวงหมายเลข 402") == "ทางหลวงหมายเลข 402"
+    assert SIM.road_name("~~ 7 ;;") == ""
+
+
+def test_road_names_table_sets_names_and_numbers():
+    """Owner 1 Jan: the soi's name and the road's number on each road built."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 424400.0, 900100.0), ("B", 424471.0, 900102.0), ("C", 424480.0, 900067.0)])
+    sp.ld_road_name.setText("ถนนตามแผนที่ 1")
+    a = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)])
+    sp.ld_road_name.setText("ถนนตามแผนที่ 2")
+    b = sp.landdoc_road([(-20.0, -60.0), (-20.0, 40.0)])
+    sp._made_roads = [a, b]
+    out = sp.road_names_edit([("ทางหลวงชนบท ภก.", "3034"), ("ซอยบ่อสอมไม้ขาว", "")])
+    assert out == ["ทางหลวงชนบท ภก. 3034", "ซอยบ่อสอมไม้ขาว"]
+    assert a[0].name.startswith("ทางหลวงชนบท ภก. 3034 กว้าง")
