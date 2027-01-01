@@ -71,6 +71,8 @@ def subdivide(ring, lots: int, way_w: float = 0.0, way_sides=(), front: int = No
     if way_w > 0 and ws:
         way = unary_union([P.intersection(Polygon(_strip(*sides[i], float(way_w), inward(i)))) for i in ws])
         rest = P.difference(way)
+        # a hair-thin spike left where the way meets the boundary (floating point) is opened away, corners kept
+        rest = rest.buffer(-0.001, join_style=2).buffer(0.001, join_style=2)
     else:
         rest = P
     if rest.is_empty or rest.area < 1.0:
@@ -126,3 +128,64 @@ def subdivide(ring, lots: int, way_w: float = 0.0, way_sides=(), front: int = No
                           for g in (getattr(way, "geoms", None) or [way])] if way is not None and not way.is_empty else [],
             "way_area": way.area if way is not None else 0.0, "lots": out, "area": P.area, "net": A,
             "front_side": f, "notes": notes}
+
+
+
+def name_pegs(lots_rings, original, prefix: str = "ม", tol: float = 0.01) -> dict:
+    """The pegs of the new lots (owner 1 Jan «เมื่อแบ่งแปลงแล้ว ให้สร้างหมุดใหม่ … หมุดใดใช้ร่วมกันให้หมายเหตุว่าใช้
+    หมุดร่วมกับแปลงใด»): every corner of every piece (a corner of one lying on another's side is put in that side
+    too, so each piece is closed by its own pegs); a corner at an original peg keeps its name, the others are new
+    «ม1, ม2, …». ``lots_rings`` {piece name: ring}; ``original`` [(name, x, y)]. {"rings": {piece: [(peg, x, y)]},
+    "new": [(peg, x, y)], "shared": {peg: [pieces]}}."""
+    pts = []                                             # every corner once
+
+    def key(p):
+        for q in pts:
+            if math.dist(p, q[1:]) <= tol:
+                return q
+        return None
+    for ring in lots_rings.values():
+        for p in ring:
+            if key(p) is None:
+                pts.append(("", float(p[0]), float(p[1])))
+    named, k = [], 0
+    for _n, x, y in pts:
+        o = next((nm for nm, ox, oy in original if math.dist((x, y), (ox, oy)) <= tol), None)
+        if o is None:
+            k += 1
+            o = f"{prefix}{k}"
+        named.append((o, x, y))
+    pts = named
+
+    def on_seg(p, a, b):
+        ax, ay, bx, by = a[0], a[1], b[0], b[1]
+        L2 = (bx - ax) ** 2 + (by - ay) ** 2
+        if L2 <= 0:
+            return False
+        t = ((p[0] - ax) * (bx - ax) + (p[1] - ay) * (by - ay)) / L2
+        if t <= 1e-6 or t >= 1 - 1e-6:
+            return False
+        return math.dist(p, (ax + t * (bx - ax), ay + t * (by - ay))) <= tol
+    rings = {}
+    for piece, ring in lots_rings.items():
+        out = []
+        n = len(ring)
+        for i in range(n):
+            a, b = ring[i], ring[(i + 1) % n]
+            out.append(min(pts, key=lambda q: math.dist(q[1:], a)))
+            mid = [q for q in pts if on_seg(q[1:], a, b)]
+            mid.sort(key=lambda q: math.dist(q[1:], a))
+            out += mid
+        seen, clean = set(), []
+        for q in out:
+            if q[0] not in seen:
+                seen.add(q[0])
+                clean.append(q)
+        rings[piece] = clean
+    shared = {}
+    for piece, ring in rings.items():
+        for nm, _x, _y in ring:
+            shared.setdefault(nm, []).append(piece)
+    orig = {nm for nm, _x, _y in original}
+    return {"rings": rings, "new": [q for q in pts if q[0] not in orig],
+            "shared": {k_: v for k_, v in shared.items() if len(v) > 1}}

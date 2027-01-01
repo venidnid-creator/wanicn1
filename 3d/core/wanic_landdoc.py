@@ -570,7 +570,10 @@ def size_at(scale) -> float:
     return max(0.05, 1.5e-3 * float(scale or 200))
 
 
-def groups(pegs_local, z: float = 0.0, scale=None):
+NEW_INK = (0.90, 0.35, 0.05)                 # the pegs a subdivision adds: orange, apart from the deed's black
+
+
+def groups(pegs_local, z: float = 0.0, scale=None, new_pegs=()):
     """[Group] — the pegs (one group, layer «หมุดหลักเขต») and the boundary line; ``pegs_local`` from
     :func:`local`; ``scale`` (1:``scale``) sizes the symbol and the line for the screen (None: 1:200)."""
     r0 = size_at(scale) if scale else PEG_R
@@ -579,6 +582,8 @@ def groups(pegs_local, z: float = 0.0, scale=None):
     from core.group import Group
     from core.mesh import Mesh
     ink = {"color": INK, "mat": "หมุดหลักเขต"}
+    ink_new = {"color": NEW_INK, "mat": "หมุดใหม่ (แบ่งแยก)"}
+    new_pegs = set(new_pegs or ())
     paper = {"color": PAPER, "mat": "หมุดหลักเขต"}
     edge = {"color": EDGE, "mat": "แนวเขตที่ดิน"}
     zz = z + 0.02
@@ -591,7 +596,7 @@ def groups(pegs_local, z: float = 0.0, scale=None):
             else:
                 f = m.add_face([V(a, b, zz) for a, b in pts])
             if f is not None:
-                f.attrs.update(ink if black else paper)
+                f.attrs.update((ink_new if _n in new_pegs else ink) if black else paper)
     out = []
     if len(pegs_local) >= 3:                            # the land itself: a surface through the pegs
         sm = Mesh()

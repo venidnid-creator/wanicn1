@@ -621,7 +621,7 @@ def test_peg_names_from_the_sketch_and_azimuth_bearing_at_every_peg():
     assert st["B"]["fore_to"] == "C" and st["B"]["fore_dms"].startswith("0") and st["B"]["fore_bearing"].startswith("N 0")
 
 
-def test_subdivide_the_parcel_and_take_a_public_way():
+def test_subdivide_the_parcel_and_take_a_public_way(tmp_path):
     """Owner 1 Jan «ปุ่มแบ่งที่ดิน และปุ่มหักเป็นทางสาธารณะ … แบ่งกี่แปลง ทางกว้างกี่เมตร มีกี่ด้าน จากขอบที่ดิน»."""
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
@@ -639,7 +639,19 @@ def test_subdivide_the_parcel_and_take_a_public_way():
     assert max(x["area"] for x in r["lots"]) - min(x["area"] for x in r["lots"]) < 0.05       # equal lots
     assert all(x["front"] > 5 for x in r["lots"])                     # every lot reaches the way
     assert "หักทางสาธารณะกว้าง 6.00 ม." in sp.ld_out.toPlainText()
+    N = r["pegs"]                                                     # new pegs, the deed's kept, shared noted
+    assert [q[0] for q in N["new"]] == [f"ม{i}" for i in range(1, 9)]
+    assert N["rings"]["ทางสาธารณะ"][0][0] == "1044" and "0073" in [q[0] for q in N["rings"]["ทางสาธารณะ"]]
+    assert N["shared"]["ม2"] == ["แปลงที่ 1", "แปลงที่ 2", "ทางสาธารณะ"]
+    assert len(sp.landdoc_pegs()) == 7                                # the parcel itself keeps the deed's pegs
+    assert sp.ld_multi.item(1, 1).text() == ", ".join(q[0] for q in N["rings"]["แปลงที่ 2"])
+    out = sp.landdoc_report_many(str(tmp_path))                       # a report for every lot and the way
+    assert [o[0] for o in out] == ["แปลงที่ 1", "แปลงที่ 2", "แปลงที่ 3", "แปลงที่ 4", "ทางสาธารณะ"]
+    peg_g = [x for x in app.scene.groups if x.name.startswith("หมุดใหม่")]
+    assert peg_g and any(f.attrs.get("mat") == "หมุดใหม่ (แบ่งแยก)" for f in peg_g[0].mesh.faces)
+    sp.ld_fill([("0282", 0.0, 0.0), ("1044", -1.305, 2.911), ("0929", -1.573, 33.934), ("0856", 68.169, 34.703),
+                ("1301", 86.374, 33.699), ("0073", 78.978, -1.205), ("0728", 8.902, -1.740)])
     sp.subdivide(3, 0.0)                                              # again: replaced, no way
     g = [x for x in app.scene.groups if (x.ext or {}).get("wanic_subdivide")]
-    assert len(g) == 3
+    assert len(g) == 4                                                # 3 lots + their new pegs
     assert SD.subdivide([(0, 0), (100, 0), (100, 100), (0, 100)], 12)["notes"][0] == SD.LAW_ALLOT

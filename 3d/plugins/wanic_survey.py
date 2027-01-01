@@ -3877,6 +3877,31 @@ class SurveyPanel(QWidget):
         o = (pegs[0][1], pegs[0][2])
         ring = [(e - o[0], n - o[1]) for _m, e, n in pegs]
         r = SD.subdivide(ring, lots, way_w, way_sides, front, names)
+        # the new pegs (owner 1 Jan «ให้สร้างหมุดใหม่ สีไม่เหมือนหมุดเดิม … หมุดใดใช้ร่วมกันให้หมายเหตุ»): every corner
+        # of every lot and of the way, the deed's pegs kept by name, the rest ม1, ม2, …
+        pieces = {lot["name"]: lot["ring"] for lot in r["lots"]}
+        for k_, part in enumerate(r["way_parts"]):
+            pieces["ทางสาธารณะ" + (f" {k_ + 1}" if len(r["way_parts"]) > 1 else "")] = part
+        orig_local = [(m_, e - o[0], n - o[1]) for m_, e, n in pegs]
+        N = SD.name_pegs(pieces, orig_local)
+        r["pegs"] = N
+        keep = [row for row in self._ld_all_rows() if row[0] not in {q[0] for q in N["new"]}]
+        rows_ = [row[:4] for row in keep] + [(nm, x + o[0], y + o[1], None) for nm, x, y in N["new"]]
+        self.ld_fill(rows_, used={i for i, row in enumerate(keep) if row[4]})
+        t_ = self.ld_multi
+        t_.setRowCount(max(4, len(N["rings"])))
+        for i_, (piece, ring_) in enumerate(N["rings"].items()):
+            a_ = next((lot["area"] for lot in r["lots"] if lot["name"] == piece), None)
+            if a_ is None:
+                a_ = r["way_area"] if len(r["way_parts"]) == 1 else None
+            rnw_ = ""
+            if a_:
+                wa = a_ / 4.0
+                rr, rem = divmod(wa, 400.0)
+                gg, ww = divmod(rem, 100.0)
+                rnw_ = f"{int(rr)}-{int(gg)}-{ww:.1f}"
+            for c_, v_ in enumerate((piece, ", ".join(q[0] for q in ring_), rnw_)):
+                t_.setItem(i_, c_, QTableWidgetItem(v_))
         groups, labels = [], []
         cols = ((0.78, 0.90, 0.62), (0.95, 0.85, 0.55), (0.70, 0.85, 0.95), (0.95, 0.72, 0.70))
         for k, lot in enumerate(r["lots"]):
@@ -3890,6 +3915,17 @@ class SurveyPanel(QWidget):
             cx = sum(x for x, _y in lot["ring"]) / len(lot["ring"])
             cy = sum(y for _x, y in lot["ring"]) / len(lot["ring"])
             labels.append(((cx, cy), f"{lot['name']}\n{lot['rai']}"))
+        from core import wanic_landdoc as LD_
+        sc_ = int(self.ld_scale.currentData() or 0) if hasattr(self, "ld_scale") else 0
+        sc_ = sc_ or LD_.scale_for([(m_, x, y) for m_, x, y in orig_local])
+        for g_ in LD_.groups([(nm, x, y) for nm, x, y in N["new"]], scale=sc_, new_pegs={q[0] for q in N["new"]}):
+            if g_.name.startswith("หมุดหลักเขต"):
+                g_.name = f"หมุดใหม่ (แบ่งแยก) {len(N['new'])} หมุด"
+                g_.ext = {"wanic_subdivide": {"pegs": [list(q) for q in N["new"]]}}
+                groups.append(g_)
+        r0_ = LD_.size_at(sc_)
+        for nm, x, y in N["new"]:
+            labels.append(((x + 1.6 * r0_, y + 1.6 * r0_), nm))
         for part in r["way_parts"]:
             m = Mesh()
             fc = m.add_face([_V(x, y, 0.016) for x, y in part])
@@ -3922,6 +3958,14 @@ class SurveyPanel(QWidget):
             lines.append(f"  {lot['name']}: {lot['rai']} ({lot['area']:,.2f} ตร.ม.) · หน้ากว้างประมาณ {lot['width']:,.2f} ม. "
                          f"· ลึกประมาณ {lot['depth']:,.2f} ม." + (f" · ติดทาง {lot['front']:,.2f} ม." if r["way_area"] else ""))
             lines.append("     มุมแปลง (E, N): " + " · ".join(f"({x + o[0]:,.3f}, {y + o[1]:,.3f})" for x, y in lot["ring"]))
+        lines.append(f"  หมุดใหม่ {len(N['new'])} หมุด (สีส้ม ต่างจากหมุดเดิมสีดำ) ใส่ในตารางหมุดแล้ว (ไม่ติ๊ก — แปลงเดิมยังใช้หมุด"
+                     "เดิม): " + " · ".join(f"{nm} ({x + o[0]:,.3f}, {y + o[1]:,.3f})" for nm, x, y in N["new"]))
+        for piece, ring_ in N["rings"].items():
+            lines.append(f"  {piece}: หมุด " + ", ".join(q[0] for q in ring_))
+        if N["shared"]:
+            lines.append("  หมุดร่วม: " + " · ".join(f"{k_} (ร่วมกับ {', '.join(v_)})" for k_, v_ in N["shared"].items()))
+        lines.append("  ตาราง «หลายแปลง» ใส่ทุกแปลงแล้ว — กด «📄 ส่งออกรายงานแยกแปลง…» ได้รายงานแปลงละไฟล์ (ระยะ อะซิมุท แบริ่ง "
+                     "ทุกหมุด และหมายเหตุหมุดร่วม)")
         for t in r["notes"]:
             lines.append("  ⚠ " + t)
         lines.append("  แนวแบ่งเป็นการออกแบบเบื้องต้น — การแบ่งแยกจริงต้องรังวัดโดยเจ้าพนักงานที่ดินหรือช่างรังวัดเอกชนที่ได้รับอนุญาต")
@@ -5215,7 +5259,8 @@ class SurveyPanel(QWidget):
         lines = []
         for p in parcels:
             loc = LD.local(p["pegs"], origin)
-            for g in LD.groups(loc, scale=sc_):
+            new_ = {q[0] for q in ((getattr(self, "_subdiv", None) or {}).get("pegs") or {}).get("new", [])}
+            for g in LD.groups(loc, scale=sc_, new_pegs=new_):
                 g.ext = {"wanic_landdoc": {"origin": list(origin), "datum": self.ld_datum.currentText(),
                                            "zone": self.ld_zone.currentData(), "parcel": p["name"],
                                            "pegs": [list(q) for q in p["pegs"]]}}
