@@ -1370,3 +1370,36 @@ def grid_points(pegs, radius: float, spacing: float, zone: int, datum: str, heig
         out.append((f"P{k + 1}", round(e, 3), round(n, 3), None if z is None else round(z + offset, 3)))
     return {"points": out, "offset": offset, "n": len(out), "ring": ring,
             "source": SOURCE_DEM + (f" · ปรับระดับ {offset:+.2f} ม. ให้ตรงค่า Z ของหมุดที่ดิน" if peg_z and offset else "")}
+
+
+def flow_field(points, cell: float) -> list:
+    """Arrows of the water's way over the spot heights (owner 1 Jan «ให้มีลูกศรชี้ทิศทางน้ำไหลด้วย»): the points
+    [(name, E, N, Z)] in square cells of ``cell`` m, a plane fitted in each → [(E, N, azimuth°, slope %)] at the
+    cells' middles, downhill; flat cells (< 0.3 %) left out."""
+    import math
+    cells: dict = {}
+    for _n, e, n, z in points:
+        if z is None:
+            continue
+        cells.setdefault((math.floor(e / cell), math.floor(n / cell)), []).append((e, n, z))
+    out = []
+    for pts in cells.values():
+        if len(pts) < 6 or len({round(p[0], 3) for p in pts}) < 2 or len({round(p[1], 3) for p in pts}) < 2:
+            continue                                       # a cell cut to a line at the edge: no plane
+        k = len(pts)
+        me = sum(p[0] for p in pts) / k
+        mn = sum(p[1] for p in pts) / k
+        mz = sum(p[2] for p in pts) / k
+        sxx = sum((p[0] - me) ** 2 for p in pts); syy = sum((p[1] - mn) ** 2 for p in pts)
+        sxy = sum((p[0] - me) * (p[1] - mn) for p in pts)
+        sxz = sum((p[0] - me) * (p[2] - mz) for p in pts); syz = sum((p[1] - mn) * (p[2] - mz) for p in pts)
+        det = sxx * syy - sxy * sxy
+        if abs(det) < 1e-9:
+            continue
+        a = (sxz * syy - syz * sxy) / det
+        b = (syz * sxx - sxz * sxy) / det
+        g = math.hypot(a, b)
+        if g < 0.003:
+            continue
+        out.append((me, mn, math.degrees(math.atan2(-a, -b)) % 360.0, g * 100.0))
+    return out

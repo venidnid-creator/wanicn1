@@ -4220,8 +4220,42 @@ class SurveyPanel(QWidget):
                                                               + [InsertGroupCommand(g)]))
             self.app.viewport.update()
         self._grid = g
+        # the water's way over the points: an arrow per cell, blue, with the points (owner 1 Jan)
+        cell = max(15.0, round(radius / 6 / 5) * 5)
+        field = PA.flow_field(res["points"], cell)
+        am = Mesh()
+        from core import wanic_site_imagery as SIM
+        for E, N, az, _sl in field:
+            x, y = to_table(E, N)
+            x, y = x - o[0], y - o[1]
+            a = math.radians(az)
+            L = cell * 0.35
+            tail = (x - L * math.sin(a), y - L * math.cos(a))
+            tip = (x + L * math.sin(a), y + L * math.cos(a))
+            hl = cell * 0.18
+            left = (tip[0] - hl * math.sin(a - 0.55), tip[1] - hl * math.cos(a - 0.55))
+            right = (tip[0] - hl * math.sin(a + 0.55), tip[1] - hl * math.cos(a + 0.55))
+            for p1, p2 in ((tail, tip), (left, tip), (right, tip)):
+                q = SIM.road_strip([p1, p2], max(0.25, cell * 0.03))
+                f = am.add_face([_V(px_, py_, 0.03) for px_, py_ in q])
+                if f is not None:
+                    f.attrs.update({"color": (0.1, 0.45, 0.95), "mat": "ทิศทางน้ำไหล"})
+        ga = Group(am, name=f"ลูกศรทิศทางน้ำไหล ({len(field)} ช่อง {cell:g} × {cell:g} ม.)")
+        ga.ext = {"wanic_grid_points": {"arrows": True, "field": field}}
+        if self.app is not None and getattr(self.app, "viewport", None) is not None and field:
+            from core.history import InsertGroupCommand
+            self.app.viewport.history.execute(InsertGroupCommand(ga))
+            self.app.viewport.update()
+        self._grid_arrows = ga
         self.ld_grid_show.setChecked(True)
         zs = [p[3] for p in res["points"] if p[3] is not None]
+        if field:
+            import collections
+            names = ["เหนือ", "ตะวันออกเฉียงเหนือ", "ตะวันออก", "ตะวันออกเฉียงใต้", "ใต้", "ตะวันตกเฉียงใต้", "ตะวันตก",
+                     "ตะวันตกเฉียงเหนือ"]
+            cnt = collections.Counter(names[int((az + 22.5) // 45) % 8] for _e, _n, az, _s in field)
+            self.ld_out.appendPlainText(f"\nลูกศรทิศทางน้ำไหล (สีน้ำเงิน) {len(field)} ช่อง ช่องละ {cell:g} × {cell:g} ม.: "
+                                        + " · ".join(f"ไปทิศ{k} {v}" for k, v in cnt.most_common(4)))
         self.ld_out.appendPlainText(
             f"\nจุดระดับตาราง {spacing:g} × {spacing:g} ม. ในรัศมี {radius:g} ม. จากขอบแปลง: {res['n']:,} จุด (สีส้ม — "
             f"โปรแกรมสร้าง ต่างจากหมุดที่ดินสีดำ) · N E ตามพิกัดหมุดที่ดิน ({d_} โซน {z_})"
@@ -4230,14 +4264,14 @@ class SurveyPanel(QWidget):
         return g
 
     def grid_visible(self, on: bool):
-        g = getattr(self, "_grid", None)
-        if g is None or self.app is None or getattr(self.app, "viewport", None) is None:
+        gs = [g for g in (getattr(self, "_grid", None), getattr(self, "_grid_arrows", None)) if g is not None]
+        if not gs or self.app is None or getattr(self.app, "viewport", None) is None:
             return
         from core.history import HideCommand
-        if bool(getattr(g, "hidden", False)) == (not on):
-            return
-        self.app.viewport.history.execute(HideCommand([g], not on))
-        self.app.viewport.update()
+        gs = [g for g in gs if bool(getattr(g, "hidden", False)) != (not on)]
+        if gs:
+            self.app.viewport.history.execute(HideCommand(gs, not on))
+            self.app.viewport.update()
 
     def grid_export(self, path=None):
         """The spot heights to CSV (name, N, E, Z) and their contours to DXF (the same as «งานสำรวจ 1»)."""

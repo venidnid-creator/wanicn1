@@ -455,6 +455,9 @@ def test_grid_spot_heights_tied_to_the_pegs(tmp_path):
     import math
     near = min(pts, key=lambda p: math.dist((p[1], p[2]), (424400.0, 900100.0)))
     assert abs(near[3] - 18.0) < 0.5                                   # Z held to peg A's surveyed 18.00 m
+    arr = sp._grid_arrows.ext["wanic_grid_points"]["field"]            # owner 1 Jan: arrows of the water's way
+    assert arr and all(abs(az - 270.0) < 1.0 for _e, _n, az, _s in arr)  # the ground rises east: west everywhere
+    assert "ลูกศรทิศทางน้ำไหล" in sp.ld_out.toPlainText() and "ไปทิศตะวันตก" in sp.ld_out.toPlainText()
     out = sp.grid_export(str(tmp_path / "pts.csv"))
     assert (tmp_path / "pts.csv").read_text(encoding="utf-8-sig").startswith("name,N,E,Z")
     assert out[1].endswith("เส้นชั้นความสูง.dxf")
