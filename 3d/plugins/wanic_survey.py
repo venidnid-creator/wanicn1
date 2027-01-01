@@ -3138,7 +3138,14 @@ class SurveyPanel(QWidget):
         v.addLayout(row)
         # owner 31 Dec «นำภาพมาวางในรัศมี 50 เมตร และให้สร้างถนนตามแนวภาพ … ภาพในผังบริเวณจะได้ตรงกับพื้นที่จริง»
         row = QHBoxLayout()
-        bsat = QPushButton("🛰 ภาพจริงรอบแปลง 50 ม. → โมเดล + ผังบริเวณ")
+        # owner 1 Jan «พื้นหลังที่ดินเป็นพื้นที่จริงตามรูปภาพ รัศมีจากขอบที่ดินทุกทาง 50 100 150 200 เมตร เพื่อใช้ดูทิศทางไหล
+        # ของน้ำ และสร้างเส้นถนนพอสังเขป»: the picture's reach, rings at every 50 m out to it, and the water's way
+        row.addWidget(QLabel("รัศมีจากขอบแปลง"))
+        self.ld_radius = QComboBox()
+        for r_ in (50, 100, 150, 200):
+            self.ld_radius.addItem(f"{r_} ม.", r_)
+        row.addWidget(self.ld_radius)
+        bsat = QPushButton("🛰 ภาพจริงรอบแปลง → โมเดล + ผังบริเวณ")
         bsat.setToolTip("ภาพถ่ายดาวเทียมของแปลงและรอบแปลง 50 ม. วางในโมเดลตรงพิกัดหมุด (ใต้หมุดและแนวเขต) และใน"
                         "แบบผังบริเวณ · แผนที่ถนนรอบแปลง 250 ม. ใช้เป็นแผนที่สังเขปในแบบ — ต้องผูกพิกัดจริงก่อน")
         bsat.clicked.connect(lambda: _safe(self, self.landdoc_imagery))
@@ -4112,7 +4119,8 @@ class SurveyPanel(QWidget):
         from core.image_plane import ImagePlane
         table, real, z_, d_, to_table = self._ld_frames()
         opener = opener or getattr(self, "_report_opener", None)
-        sat = SIM.picture(real, z_, d_, 50.0, "esri", opener)
+        radius = float(self.ld_radius.currentData() or 50) if hasattr(self, "ld_radius") else 50.0
+        sat = SIM.picture(real, z_, d_, radius, "esri", opener)
         if sat is None:
             raise ValueError("ไม่ได้ภาพถ่ายดาวเทียม — ต่ออินเทอร์เน็ตแล้วกดใหม่")
         street = SIM.picture(real, z_, d_, 250.0, "esri_street", opener)
@@ -4128,7 +4136,7 @@ class SurveyPanel(QWidget):
         z0 = 0.013                                         # over the land face (0.01), under the road and the pegs
         img = ImagePlane(path, _V(mc[0][0], mc[0][1], z0), _V(mc[1][0] - mc[0][0], mc[1][1] - mc[0][1], 0.0),
                          _V(mc[3][0] - mc[0][0], mc[3][1] - mc[0][1], 0.0), sat["h"] / max(sat["w"], 1),
-                         name="ภาพจริงรอบแปลง 50 ม.", layer="ภาพดาวเทียม")
+                         name="ภาพจริงรอบแปลง", layer="ภาพดาวเทียม")
         rec = {"png": base64.b64encode(sat["png"]).decode("ascii"), "corners": [list(p) for p in corners_t],
                "m_px": sat["m_px"], "source": sat["source"], "zoom": sat["zoom"]}
         st = None
@@ -4146,12 +4154,100 @@ class SurveyPanel(QWidget):
         w_m = math.dist(mc[0], mc[1])
         h_m = math.dist(mc[0], mc[3])
         self.ld_out.appendPlainText(
-            f"\nภาพจริงรอบแปลง: {w_m:,.1f} × {h_m:,.1f} ม. (แปลง + รอบแปลง 50 ม.) ระดับซูม {sat['zoom']} "
+            f"\nภาพจริงรอบแปลง: {w_m:,.1f} × {h_m:,.1f} ม. (แปลง + รอบแปลง {radius:g} ม.) ระดับซูม {sat['zoom']} "
             f"≈ {sat['m_px']:.2f} ม./จุดภาพ — วางในโมเดลตรงพิกัดหมุดแล้ว (ชั้น «ภาพดาวเทียม» ปิด/เปิดได้)\n"
             + ("ใส่ในแบบผังบริเวณและแผนที่สังเขปแล้ว" if put else
                "ยังไม่มีอาคารในแผงออกแบบอาคาร — ภาพจะเข้าแบบผังบริเวณเมื่อสร้างอาคารแล้วกดปุ่มนี้อีกครั้ง")
             + f"\nขั้นต่อไป: วาดเส้นกึ่งกลางถนนทับภาพ เลือกเส้น แล้วกด «สร้างถนนจากเส้นที่เลือก»\nที่มา: {SIM.SOURCE}")
+        self.ld_out.appendPlainText("\n".join(self.radius_rings(radius) + self.flow_arrow(radius)))
         return img, rec, st
+
+    def _ring_groups(self, rings, arrow=None):
+        """Thin strips on the ground for the rings (and the water's arrow), one undoable step, earlier ones replaced."""
+        from core import wanic_site_imagery as SIM
+        from core.group import Group
+        from core.mesh import Mesh
+        from PySide6.QtGui import QVector3D as _V
+        gs = []
+        for r_, ring in rings:
+            m = Mesh()
+            pts = ring + [ring[0]]
+            for a, b in zip(pts, pts[1:]):
+                q = SIM.road_strip([a, b], 0.25)
+                f = m.add_face([_V(x, y, 0.02) for x, y in q])
+                if f is not None:
+                    f.attrs.update({"color": (0.95, 0.85, 0.15), "mat": "เส้นรัศมี"})
+            g = Group(m, name=f"รัศมีจากขอบแปลง {r_:g} ม.")
+            g.ext = {"wanic_radius_ring": {"r": r_}}
+            gs.append(g)
+        if arrow:
+            m = Mesh()
+            for a, b in zip(arrow, arrow[1:]):
+                q = SIM.road_strip([a, b], 0.8)
+                f = m.add_face([_V(x, y, 0.03) for x, y in q])
+                if f is not None:
+                    f.attrs.update({"color": (0.1, 0.45, 0.95), "mat": "ทิศทางน้ำไหล"})
+            g = Group(m, name="ทิศทางน้ำไหล")
+            g.ext = {"wanic_radius_ring": {"flow": True}}
+            gs.append(g)
+        if self.app is not None and getattr(self.app, "viewport", None) is not None and gs:
+            from core.history import CompoundCommand, DeleteGroupCommand, InsertGroupCommand
+            sc = self.app.scene
+            old = [g for g in getattr(sc, "groups", []) or [] if (getattr(g, "ext", None) or {}).get("wanic_radius_ring")]
+            self.app.viewport.history.execute(CompoundCommand([DeleteGroupCommand(g) for g in old]
+                                                              + [InsertGroupCommand(g) for g in gs]))
+            self.app.viewport.update()
+        return gs
+
+    def radius_rings(self, radius: float) -> list:
+        """Rings 50 m apart out to ``radius`` round the parcel's boundary (the outline grown by each distance — on the
+        hull of the pegs, a parcel's dent filled), in the model; lines for the output box."""
+        pegs = self.landdoc_pegs()
+        if len(pegs) < 3:
+            return []
+        o = (pegs[0][1], pegs[0][2])
+        pts = _hull([(e - o[0], n - o[1], m) for m, e, n in pegs])
+        pts = [(x, y) for x, y, _m in pts]
+        rings = []
+        r_ = 50.0
+        while r_ <= radius + 1e-6:
+            cloud = [(x + r_ * math.cos(math.radians(a)), y + r_ * math.sin(math.radians(a)))
+                     for x, y in pts for a in range(0, 360, 10)]
+            ring = [(x, y) for x, y, _t in _hull([(x, y, 0) for x, y in cloud])]
+            rings.append((r_, ring))
+            r_ += 50.0
+        self._ring_groups(rings)
+        self._rings = rings
+        return [f"เส้นรัศมีจากขอบแปลง: " + " · ".join(f"{r:g} ม." for r, _g in rings) + " (เส้นสีเหลืองบนพื้น ชั้นโมเดล)"]
+
+    def flow_arrow(self, radius: float) -> list:
+        """The water's way over the parcel from the elevation tiles: an arrow from the middle downhill, in the model."""
+        from core import wanic_parcel as PA
+        c = self._parcel_centre()
+        if c is None:
+            return []
+        E, N, z_, d_, _how = c
+        la, lo = S.from_utm(E, N, z_, d_)[:2]
+        if d_ != "WGS84":
+            la, lo, _h = S.shift(la, lo, 0.0, d_, "WGS84", "KMR102")
+        w = PA.water_flow((la, lo), max(radius, 50.0))
+        if w is None:
+            return ["ทิศทางน้ำไหล: ต่ออินเทอร์เน็ตเพื่ออ่านระดับพื้นจากแบบจำลองความสูง"]
+        pegs = self.landdoc_pegs()
+        o = (pegs[0][1], pegs[0][2])
+        cx = sum(e for _m, e, _n in pegs) / len(pegs) - o[0]
+        cy = sum(n for _m, _e, n in pegs) / len(pegs) - o[1]
+        L = max(radius * 0.6, 30.0)
+        a = math.radians(w["azimuth"])
+        tip = (cx + L * math.sin(a), cy + L * math.cos(a))
+        left = (tip[0] - 6 * math.sin(a - 0.5), tip[1] - 6 * math.cos(a - 0.5))
+        right = (tip[0] - 6 * math.sin(a + 0.5), tip[1] - 6 * math.cos(a + 0.5))
+        self._ring_groups(getattr(self, "_rings", []), [(cx, cy), tip, left, tip, right])
+        if w["flat"]:
+            return [f"ทิศทางน้ำไหล: พื้นเกือบราบ (ลาด {w['slope_pct']:.1f} %) — ที่มา: {PA.SOURCE_DEM}"]
+        return [f"ทิศทางน้ำไหล: ไปทางทิศ{w['dir_th']} (อะซิมุท {w['azimuth']:.0f}°) ลาดเฉลี่ย {w['slope_pct']:.1f} % "
+                f"(ต่างระดับราว {w['drop_m']:.1f} ม. ในรัศมี {max(radius, 50.0):g} ม.) — ลูกศรสีน้ำเงินในโมเดล · ที่มา: "
+                f"{PA.SOURCE_DEM}"]
 
     def landdoc_road(self, pts=None):
         """A road from the centre line drawn on the picture (the selected edges): its surface in the model at its

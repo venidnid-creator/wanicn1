@@ -409,3 +409,27 @@ def test_a_sheet_gives_its_frame_n_e_and_a_dem_z():
     assert abs(PA.dem_height(8.1424932, 98.31371527, fetch=lambda _u: png) - 15.5) < 1e-6
     assert "15.5 ม." in PA.z_line(8.14, 98.31, fetch=lambda _u: png)
     assert "ต่ออินเทอร์เน็ต" in PA.z_line(8.14, 98.31)             # offline in the tests
+
+
+def test_rings_round_the_parcel_and_the_waters_way(monkeypatch):
+    """Owner 1 Jan «รัศมีจากขอบที่ดินทุกทาง 50 100 150 200 เมตร เพื่อใช้ในการดูทิศทางไหลของน้ำ»."""
+    import math
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_parcel as PA
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 424400.0, 900100.0), ("B", 424471.0, 900102.0), ("C", 424480.0, 900067.0),
+                ("D", 424405.0, 900065.0)])
+    assert [sp.ld_radius.itemData(i) for i in range(sp.ld_radius.count())] == [50, 100, 150, 200]
+    lines = sp.radius_rings(200)
+    assert "50 ม. · 100 ม. · 150 ม. · 200 ม." in lines[0]
+    r200 = dict(sp._rings)[200.0]
+    d = min(math.dist(p, (71.0, 2.0)) for p in r200)                  # from corner B (model: first peg = 0, 0)
+    assert 199 < d < 201
+    h = {"f": lambda la, lo: 20.0 + (lo - 98.31) * 111_320}            # rises to the east: water runs west
+    w = PA.water_flow((8.14, 98.31), 100, height=h["f"])
+    assert w["dir_th"] == "ตะวันตก" and abs(w["slope_pct"] - 100.0) < 3   # the fake is per degree, not per metre
+    monkeypatch.setattr(PA, "water_flow", lambda ll, r: w)
+    out = sp.flow_arrow(100)
+    assert "ไปทางทิศตะวันตก" in out[0]

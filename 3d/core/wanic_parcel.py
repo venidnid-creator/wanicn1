@@ -1213,6 +1213,9 @@ SOURCE_DEM = ("AWS Terrain Tiles (terrarium · SRTM/Copernicus GLO-30 รวม�
               "อ้างอิงระดับน้ำทะเลปานกลางโดยประมาณ ไม่ใช่ รทก. — เดินระดับจากหมุด รทก. หรือ GNSS เพื่อค่าจริง")
 
 
+_DEM_CACHE: dict = {}
+
+
 def dem_height(lat: float, lon: float, fetch=None, zoom: int = 13):
     """The ground's height (m) at a point from the open elevation tiles the program's terrain uses (georef.dem,
     AWS Terrain Tiles): None offline or when the tile does not come. ``fetch(url) -> PNG bytes`` for tests."""
@@ -1225,16 +1228,21 @@ def dem_height(lat: float, lon: float, fetch=None, zoom: int = 13):
     tx, ty, px, py = pixel_in_tile(lat, lon, zoom)
     url = AWS_TERRAIN.url(tx, ty, zoom)
     try:
-        if fetch is not None:
-            raw = fetch(url)
-        else:
-            req = urllib.request.Request(url, headers={"User-Agent": "WANICNSURVEY"})
-            with urllib.request.urlopen(req, timeout=10) as r:         # noqa: S310 - a fixed https host
-                raw = r.read()
-        img = QImage()
-        if not img.loadFromData(raw):
-            return None
-        return float(bilinear(decode_elevation(img, "terrarium"), px, py))
+        field = _DEM_CACHE.get(url) if fetch is None else None
+        if field is None:
+            if fetch is not None:
+                raw = fetch(url)
+            else:
+                req = urllib.request.Request(url, headers={"User-Agent": "WANICNSURVEY"})
+                with urllib.request.urlopen(req, timeout=10) as r:     # noqa: S310 - a fixed https host
+                    raw = r.read()
+            img = QImage()
+            if not img.loadFromData(raw):
+                return None
+            field = decode_elevation(img, "terrarium")
+            if fetch is None:
+                _DEM_CACHE[url] = field
+        return float(bilinear(field, px, py))
     except Exception:                                      # noqa: BLE001 - offline, no tile
         return None
 
@@ -1260,3 +1268,39 @@ def in_sheet(frame, lat: float, lon: float) -> dict:
     u = S.to_utm(la, lo, "Indian 1975", zone)
     m = min(u["E"] - e0, e1 - u["E"], u["N"] - n0, n1 - u["N"])
     return {"inside": m >= 0, "E": u["E"], "N": u["N"], "margin_m": m}
+
+
+
+def water_flow(centre_ll, radius_m: float = 100.0, height=None) -> dict | None:
+    """Which way the water runs over the parcel and round it (owner 1 Jan «ใช้ในการดูทิศทางไหลของน้ำ»): a plane fitted
+    to the ground heights at the middle and 16 points on two circles (½ r and r) — {"azimuth" (° from north, downhill),
+    "slope_pct", "drop_m" over r, "heights": [...], "dir_th"}; None without heights. ``height(lat, lon)`` for tests."""
+    import math
+    lat0, lon0 = centre_ll
+    h = height or (lambda la, lo: dem_height(la, lo, zoom=14))
+    m_lat = 111_320.0
+    m_lon = 111_320.0 * math.cos(math.radians(lat0))
+    pts = [(0.0, 0.0)]
+    for rr in (radius_m / 2, radius_m):
+        for k in range(8):
+            a = math.radians(k * 45)
+            pts.append((rr * math.sin(a), rr * math.cos(a)))
+    rows = []
+    for x, y in pts:
+        z = h(lat0 + y / m_lat, lon0 + x / m_lon)
+        if z is None:
+            return None
+        rows.append((x, y, z))
+    n = len(rows)
+    sx = sum(r[0] for r in rows); sy = sum(r[1] for r in rows); sz = sum(r[2] for r in rows)
+    sxx = sum(r[0] ** 2 for r in rows); syy = sum(r[1] ** 2 for r in rows); sxy = sum(r[0] * r[1] for r in rows)
+    sxz = sum(r[0] * r[2] for r in rows); syz = sum(r[1] * r[2] for r in rows)
+    # z = a x + b y + c, least squares (the points are symmetric: sx = sy = sxy = 0)
+    a = (sxz - sx * sz / n) / max(sxx - sx * sx / n, 1e-9)
+    b = (syz - sy * sz / n) / max(syy - sy * sy / n, 1e-9)
+    g = math.hypot(a, b)
+    az = math.degrees(math.atan2(-a, -b)) % 360.0                  # downhill
+    names = ["เหนือ", "ตะวันออกเฉียงเหนือ", "ตะวันออก", "ตะวันออกเฉียงใต้", "ใต้", "ตะวันตกเฉียงใต้", "ตะวันตก",
+             "ตะวันตกเฉียงเหนือ"]
+    return {"azimuth": az, "slope_pct": g * 100.0, "drop_m": g * radius_m, "heights": rows,
+            "dir_th": names[int((az + 22.5) // 45) % 8], "flat": g < 0.005}
