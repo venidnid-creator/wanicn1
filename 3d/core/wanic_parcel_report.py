@@ -98,6 +98,32 @@ def _plot(r, res, x, y, w, h):
     return k
 
 
+def road_curves_page(r, title, info):
+    """ตารางโค้งถนน (owner 1 Jan «ทุกโค้ง ให้มีในรายงานด้วย ตามมาตรฐานงานทาง ทช.»): every curve of the roads in the model —
+    Δ, R, T, L, E, M, the chord, PC and PT with their stations and coordinates, and the speed it takes."""
+    curves = info.get("road_curves") or []
+    if not curves:
+        return
+    from core import wanic_road_curves as RC
+    o = info.get("road_origin") or (0.0, 0.0)
+    r.page(title, f"ตารางโค้งถนน ({len(curves)} โค้ง)")
+    rows = []
+    for k, (road, c) in enumerate(curves, 1):
+        pc, pt = c["pc"], c["pt"]
+        rows.append((str(k), str(road)[:22], c["dir"], RC._dms(c["delta"]), f"{c['R']:,.0f}", f"{c['T']:,.2f}",
+                     f"{c['L']:,.2f}", f"{c['E']:,.2f}", f"{c['M']:,.2f}", f"{c['LC']:,.2f}",
+                     f"{RC.sta(c.get('sta_pc'))}\n{pc[0] + o[0]:,.2f}\n{pc[1] + o[1]:,.2f}",
+                     f"{RC.sta(c.get('sta_pt'))}\n{pt[0] + o[0]:,.2f}\n{pt[1] + o[1]:,.2f}", f"{c['V0']:.0f}"))
+    y = _rows(r, 8, 30, (8, 27, 9, 19, 11, 11, 12, 10, 10, 11, 23, 23, 12),
+              ("โค้ง", "ถนน", "เลี้ยว", "มุมโค้ง Δ", "R (ม.)", "T (ม.)", "L (ม.)", "E (ม.)", "M (ม.)", "คอร์ด (ม.)",
+               "PC สถานี / E / N", "PT สถานี / E / N", "V กม./ชม."), rows, title, "ตารางโค้งถนน", 2.5, 12.0) + 4
+    for ln in ("PC = จุดเริ่มโค้ง · PT = จุดสิ้นสุดโค้ง · PI = จุดตัดแนวเส้นสัมผัส · สถานี = ระยะตามแนวกึ่งกลางถนนจากต้นสาย (กม.+ม.)",
+               "T = R tan(Δ/2) · L = R Δ (เรเดียน) · E = R (sec(Δ/2) − 1) · M = R (1 − cos(Δ/2)) · คอร์ด = 2R sin(Δ/2)",
+               RC.SOURCE + " · V คิดแบบไม่ยกโค้ง (e = 0)",
+               "แนวและรัศมีมาจากแผนที่ถนน (ประมาณ) — ใช้ออกแบบจริงต้องรังวัดแนวถนนและตรวจตามมาตรฐานงานทางของกรมทางหลวงชนบทก่อน"):
+        y += r.text(12, y, 186, 20, ln, 2.9, LP.INK, Qt.AlignLeft | Qt.AlignTop, wrap=True) + 1.5
+
+
 def _rows(r, x, y, widths, heads, rows, title, sub, size=3.1, h=5.6, bottom=272):
     """A table that runs on to new pages."""
     i = 0
@@ -319,6 +345,7 @@ def _body(r, res, info, zoning):
     r.head(15, y, "มุมที่หมุด")
     y = _rows(r, 15, y + 9, (40, 50, 50, 40), ("หมุด", "มุมภายใน", "มุมเบี่ยงเบน", "เลี้ยว"), rows, title, "มุม")
     # the order of accuracy met, with the formulas (owner 30 Dec «อยู่ในเกณฑ์งานชั้นไหน พร้อมกับสูตร»)
+    road_curves_page(r, title, info)
     r.page(title, "เกณฑ์ชั้นงานและค่ายอมให้ พร้อมสูตร")
     y = 28
     c_ = res["closure"]

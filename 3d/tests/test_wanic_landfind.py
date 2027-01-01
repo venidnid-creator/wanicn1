@@ -900,3 +900,25 @@ def test_road_centre_stations_every_chosen_interval():
     assert len([x for x in app.scene.groups if (x.ext or {}).get("wanic_road_sta")]) == 1
     sp.road_stations(False)
     assert not [x for x in app.scene.groups if (x.ext or {}).get("wanic_road_sta")]
+
+
+def test_every_road_curve_is_in_the_parcel_report(tmp_path):
+    """Owner 1 Jan «ทุกโค้ง ให้มีในรายงานด้วยครับ ตามมาตรฐานงานทาง ทช.»."""
+    import subprocess
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_road_curves as RC
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_rai.setValue(0)
+    sp.ld_ngan.setValue(3)
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
+    sm, cv = RC.fillet([(0, -20), (0, 50), (50, 80), (100, 80)])
+    g, _r = sp.landdoc_road(sm, outside=True)
+    g.ext["wanic_site_road"]["curves"] = cv
+    sp._made_roads = [(g, _r)]
+    assert len(sp.road_curves_all()) == 2
+    p = tmp_path / "r.pdf"
+    sp.landdoc_report(str(p))
+    txt = subprocess.run(["pdftotext", str(p), "-"], capture_output=True, text=True).stdout
+    assert "59°02" in txt and "2-104" in txt and "PC" in txt and "0+0" in txt

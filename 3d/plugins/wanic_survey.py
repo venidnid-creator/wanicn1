@@ -4693,6 +4693,8 @@ class SurveyPanel(QWidget):
             info["zone"], info["datum"] = self.ld_zone.currentData() or 47, self.ld_datum.currentText() or "WGS84"
         except Exception:                                  # noqa: BLE001 — the table is a help
             info["geo"] = []
+        info["road_curves"] = self.road_curves_all()        # owner 1 Jan: every curve in the report (ทช.)
+        info["road_origin"] = self._road_origin()
         n = PR.write(path, res, info, self._pa_zoning(res))
         self.pa_out.append(f"\nบันทึกรายงาน {n} หน้า: {path}")
 
@@ -4792,6 +4794,8 @@ class SurveyPanel(QWidget):
             pass
         real = PA._real([p for p in (res.get("tie") or {}).get("pts") or res["pts"]])
         info["geo"] = PA.geo(res, z_, d_) if real else []
+        info["road_curves"] = self.road_curves_all()        # owner 1 Jan: every curve in the report (ทช.)
+        info["road_origin"] = self._road_origin()
         n = PR.write(path, res, info, self._pa_zoning(res))
         self.ld_out.appendPlainText(f"\nบันทึกรายงานแปลงที่ดิน {n} หน้า: {path}" +
                                     ("" if real else "\n(ยังไม่ผูกพิกัดจริง — รายงานไม่มีหน้าละติจูด/ลองจิจูดและระวาง: "
@@ -5483,6 +5487,25 @@ class SurveyPanel(QWidget):
                                         + "\n".join(curve_txt) + f"\n  ที่มา: {RC.SOURCE}\n  แนวและรัศมีมาจากแผนที่ถนน "
                                         "(ประมาณ) — ความเร็วเป็นค่าสูงสุดตามรัศมี ใช้ออกแบบจริงต้องรังวัดแนวถนนก่อน")
         return made
+
+    def _road_origin(self):
+        pg_ = self.landdoc_pegs() if hasattr(self, "ld_tab") else []
+        return (pg_[0][1], pg_[0][2]) if pg_ else (0.0, 0.0)
+
+    def road_curves_all(self):
+        """Every curve of every road in the model (or of the roads just built) for the report: [(road, curve)]."""
+        seen, out = set(), []
+        groups = list(getattr(self.app.scene, "groups", []) or []) if self.app is not None and getattr(
+            self.app, "scene", None) is not None else []
+        groups += [g for g, _r in (getattr(self, "_made_roads", None) or [])]
+        for g in groups:
+            r_ = (g.ext or {}).get("wanic_site_road") or {}
+            key = (r_.get("name"), tuple(map(tuple, r_.get("pts") or [])))
+            if not r_.get("curves") or key in seen:
+                continue
+            seen.add(key)
+            out += [(r_.get("name", ""), c) for c in r_["curves"]]
+        return out
 
     def road_stations(self, on: bool = True, step=None, roads=None):
         """จุดกึ่งกลางถนน (STA) every ``step`` m on the centre line of every road in the model: a small magenta mark and
