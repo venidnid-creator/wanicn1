@@ -496,7 +496,7 @@ def test_roads_traced_from_a_street_map_and_the_fill_advice():
     sp = SurveyPanel()
     sp.ld_fill([("A", 424400.0, 900100.0, 20.00), ("B", 424471.0, 900102.0, None), ("C", 424480.0, 900067.0, None),
                 ("D", 424405.0, 900065.0, None)])
-    g, _r = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)], outside=True)
+    g, _r = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)])
     mats = {f.attrs.get("mat") for f in g.mesh.faces}
     assert {"ผิวถนน", "ขอบถนน"} <= mats                                # the red edges on the road
     dem = lambda la, lo: 12.0 + (la - 8.139) * 2000                    # noqa: E731 - lower to the south
@@ -528,9 +528,9 @@ def test_road_names_table_sets_names_and_numbers():
     sp = SurveyPanel()
     sp.ld_fill([("A", 424400.0, 900100.0), ("B", 424471.0, 900102.0), ("C", 424480.0, 900067.0)])
     sp.ld_road_name.setText("ถนนตามแผนที่ 1")
-    a = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)], outside=True)
+    a = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)])
     sp.ld_road_name.setText("ถนนตามแผนที่ 2")
-    b = sp.landdoc_road([(-20.0, -60.0), (-20.0, 40.0)], outside=True)
+    b = sp.landdoc_road([(-20.0, -60.0), (-20.0, 40.0)])
     sp._made_roads = [a, b]
     out = sp.road_names_edit([("ทางหลวงชนบท ภก.", "3034"), ("ซอยบ่อสอมไม้ขาว", "")])
     assert out == ["ทางหลวงชนบท ภก. 3034", "ซอยบ่อสอมไม้ขาว"]
@@ -678,6 +678,26 @@ def test_roads_built_on_the_parcel_stay_inside_it():
             if f.attrs.get("mat") == "ผิวถนน":
                 area += Polygon([(v.x(), v.y()) for v in f.vertices]).area
     assert area > 6.0 * 60                                       # the strips are really there, 6 m wide
-    g, _r = sp.landdoc_road([(-20.0, 15.0), (100.0, 15.0)])      # drawn across: cut at the boundary
+    g, _r = sp.landdoc_road([(-20.0, -15.0), (100.0, -15.0)])    # a line the user draws: the road as drawn
     xs = [v.x() for f in g.mesh.faces for v in f.vertices]
-    assert min(xs) > -2.0 and max(xs) < 87.0
+    assert min(xs) < -19.0 and max(xs) > 99.0
+
+
+def test_the_line_drawn_last_is_the_road_line_without_selecting_it():
+    """Owner 1 Jan: a line drawn over the picture (even off the road's middle) is taken as the road's line."""
+    from PySide6.QtGui import QVector3D as V
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from tests.test_wanic_building import _App
+    from plugins.wanic_survey import SurveyPanel, _selected_chain
+    app = _App(Scene())
+    m = app.scene.mesh
+    for a, b in (((0, -20, 0), (40, -22, 0)), ((40, -22, 0), (90, -30, 0))):     # two strokes of one line
+        m.add_edge(V(*a), V(*b))
+    pts = _selected_chain(app.scene)
+    assert isinstance(pts, list) and len(pts) == 3
+    sp = SurveyPanel(app)
+    sp.ld_road_w.setValue(7.0)
+    g, _r = sp.landdoc_road()
+    assert "กว้าง 7.00 ม." in g.name and "ยาว" in g.name

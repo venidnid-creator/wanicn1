@@ -54,7 +54,22 @@ def _selected_chain(scene):
     from core.sweep import order_path_edges
     edges = [e for e in scene.selection if hasattr(e, "v0") and hasattr(e, "v1")]
     if not edges:
-        return "วาดเส้นกึ่งกลางถนนทับภาพจริง แล้วเลือกเส้นนั้นก่อน (เส้นที่ต่อกันเป็นสายเดียว)"
+        # owner 1 Jan «เมื่อผู้ใช้ลากเส้น ให้เก็บค่าพิกัด … ให้เข้าใจว่าเป็นเส้นแนวถนนที่จะสร้าง»: nothing selected → the
+        # line drawn last (the loose edges joined to the newest one) is the road's line
+        loose = [e for e in getattr(scene.mesh, "edges", []) if not e.faces]
+        if loose:
+            last = loose[-1]
+            chain, todo = {last}, [last]
+            while todo:
+                e = todo.pop()
+                for v in (e.v0, e.v1):
+                    for e2 in v.edges:
+                        if e2 not in chain and not e2.faces:
+                            chain.add(e2)
+                            todo.append(e2)
+            edges = list(chain)
+    if not edges:
+        return "วาดเส้นแนวถนนทับภาพจริงด้วยเครื่องมือเส้น (เส้นต่อกันเป็นสายเดียว) แล้วกดสร้างถนนจากเส้น"
     got = order_path_edges(edges)
     if got is None:
         return "เส้นที่เลือกต้องต่อกันเป็นสายเดียว (ไม่แตกกิ่ง ไม่ขาดตอน)"
@@ -4975,9 +4990,10 @@ class SurveyPanel(QWidget):
         name = self.ld_road_name.text().strip() or "ถนนสาธารณะ"
         ring = SIM.road_strip(xy, w)
         m = Mesh()
-        if clip is None and not outside:
-            # owner 1 Jan «การสร้างถนน ให้สร้างในที่ดิน ในแปลงเท่านั้น ห้ามออกนอกแปลงที่ดิน»: a road drawn on the
-            # parcel is cut to its boundary
+        if clip is True:
+            # owner 1 Jan «การสร้างถนน ให้สร้างในที่ดิน ในแปลงเท่านั้น ห้ามออกนอกแปลงที่ดิน»: a road along the parcel's
+            # sides is cut to its boundary (a line the user draws is the road's line as drawn, wherever it runs)
+            clip = None
             pg_ = self.landdoc_pegs()
             if len(pg_) >= 3:
                 o_ = (pg_[0][1], pg_[0][2])
@@ -5263,7 +5279,7 @@ class SurveyPanel(QWidget):
             if len(sides) > 1:
                 self.ld_road_name.setText(f"{base} {k + 1}")
             try:
-                made.append(self.landdoc_road([a, b]))
+                made.append(self.landdoc_road([a, b], clip=True))
             finally:
                 self.ld_road_name.setText(base)
         return made
