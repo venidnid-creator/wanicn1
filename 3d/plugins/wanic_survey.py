@@ -463,6 +463,108 @@ class SurveyPanel(QWidget):
             self.t_out.appendPlainText("\n(มุมและระยะคำนวณจากหมุดของแปลงในแท็บ «เอกสารที่ดิน → หมุด» — แก้เป็นค่าที่วัดจริง"
                                        "ในสนามได้ แล้วกดคำนวณใหม่)")
             done = name
+        elif (name.startswith("งานสำรวจ 1") or name == "สมุดสนาม") and len(pegs) >= 3:
+            # owner 1 Jan (the tabs showed the course book's examples): the parcel's sides — what the compass, the
+            # chain and the theodolite should read on it, from the pegs' coordinates (to type the field values over)
+            pts = [(e, n) for _m, e, n in pegs]
+            k = len(pts)
+
+            def az(a, b):
+                return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) % 360.0
+
+            def dms_(x):
+                x = round(x * 3600.0) % (360 * 3600)
+                d, r = divmod(int(x), 3600)
+                mi, se = divmod(r, 60)
+                return f"{d} {mi:02d} {se:02d}"
+            fore = [az(pts[i], pts[(i + 1) % k]) for i in range(k)]
+            right = [(fore[i] - (fore[i - 1] + 180.0)) % 360.0 for i in range(k)]
+            if name.startswith("งานสำรวจ 1"):
+                self.s1["brg"].setText(", ".join(f"{a:.2f}" for a in fore))
+                self.s1["ang"].setText(", ".join(f"{fore[i]:.2f}, {(fore[i - 1] + 180.0) % 360.0:.2f}" for i in range(k)))
+                self.s1["next"].setText(", ".join([f"{fore[0]:.2f}"] + [f"{right[i]:.2f}" for i in range(1, k)]))
+                self.s1_out.clear()
+                self.survey1()
+                self.s1_out.appendPlainText("\n(ภาคของทิศ มุม และภาคของทิศต่อไป คำนวณจากหมุดของแปลงในแท็บ «เอกสารที่ดิน → หมุด» "
+                                            "— มาตราส่วน เทป อุณหภูมิ ความละเอียด และสิ่งกีดขวาง ยังเป็นตัวอย่างในเอกสาร "
+                                            "ใส่ค่าที่วัดในสนามแทน)")
+            else:
+                from core import wanic_fieldbook as FB_
+                m_ = self.f_method.currentData()
+                order = FB_.ORDERS[m_]
+                th = right[0]                                  # at the first peg: back sight the last, fore the second
+                for r_, (target, face) in enumerate(order):
+                    base = 0.0 if r_ < len(order) / 2 else 90.0
+                    rd = base + (th if target.startswith("B") else 0.0) + (180.0 if face.startswith("R") else 0.0)
+                    self.f_h.setItem(r_, 2, QTableWidgetItem(dms_(rd)))
+                for r_ in range(2):
+                    self.f_v.setItem(r_, 0, QTableWidgetItem("90 00 00"))
+                    self.f_v.setItem(r_, 1, QTableWidgetItem("270 00 00"))
+                to_b = self.f_to.currentIndex() == 0
+                L_ = math.dist(pts[0], pts[1]) if to_b else math.dist(pts[0], pts[-1])
+                self.f_sd.setText(f"{L_:.3f} {L_:.3f}")
+                self.f_hi.setValue(0.0)
+                self.f_ht.setValue(0.0)
+                self.f_out.clear()
+                self.fieldbook()
+                self.f_out.appendPlainText(f"\n(ตั้งกล้องที่หมุด {pegs[0][0]} · A = หมุด {pegs[-1][0]} · B = หมุด {pegs[1][0]} — "
+                                           "ค่าอ่านคำนวณจากพิกัดหมุดของแปลง ยังไม่ใช่ค่าวัดจริง พิมพ์ค่าที่อ่านในสนามทับ)")
+            done = name
+        elif name == "ระดับ" and len(pegs) >= 2:
+            # owner 1 Jan (the tab kept its sample): a level loop round the parcel's pegs from their Z — the staff
+            # readings that carry the height from peg to peg (BS 1.500, FS = BS − the rise), closing on the first
+            rows_ = [r for r in self.landdoc_rows() if len(r) > 3]
+            zs = [r[3] for r in rows_]
+            if len(zs) < 2 or any(z is None for z in zs):
+                return ""
+            self.l_rl.setValue(zs[0])
+            self.l_close.setValue(zs[0])
+            pts = [(r[1], r[2]) for r in rows_]
+            per = sum(math.dist(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts)))
+            self.l_km.setValue(max(0.001, per / 1000.0))
+            self.l_tab.clearContents()
+            self.l_tab.setRowCount(max(10, len(zs) + 1))
+            for i in range(len(zs)):
+                rise = zs[(i + 1) % len(zs)] - zs[i]
+                self.l_tab.setItem(i, 0, QTableWidgetItem("1.500"))
+                self.l_tab.setItem(i, 1, QTableWidgetItem(f"{1.5 - rise:.3f}"))
+            self.l_out.clear()
+            self.level()
+            self.l_out.appendPlainText("\n(ค่าเริ่มจาก Z ของหมุด " + " → ".join(r[0] for r in rows_) + " → " + rows_[0][0] +
+                                       " ในแท็บ «เอกสารที่ดิน → หมุด» — BS/FS คำนวณจากผลต่างระดับ ใส่ค่าอ่านไม้สต๊าฟจริงแทน)")
+            done = name
+        elif name == "ยีออเดซี" and len(pegs) >= 2:
+            # owner 1 Jan (the tab showed Bangkok → Chiang Mai): the parcel's two pegs farthest apart, on WGS 84
+            c = self._parcel_centre()
+            if c is None:
+                return ""
+            _E, _N, z_, d_, _how = c
+            dat_ = d_ if d_ in S.DATUMS else "WGS84"
+            a_, b_ = max(((p, q) for p in pegs for q in pegs), key=lambda t: math.dist(t[0][1:], t[1][1:]))
+            real_ = abs(a_[1]) > 1e5 or abs(a_[2]) > 1e5
+
+            def dms_(x):
+                t_ = abs(x) * 3600.0
+                dd, rem = divmod(t_, 3600.0)
+                mm, ss = divmod(rem, 60.0)
+                return f"{'-' if x < 0 else ''}{int(dd)} {int(mm):02d} {ss:07.4f}"
+            if not real_:
+                return ""
+            for (m_, e_, n_), (la_w, lo_w) in ((a_, self.g_p1), (b_, self.g_p2)):
+                la, lo = S.from_utm(e_, n_, z_, dat_)[:2]
+                if dat_ == "Indian 1975":
+                    la, lo, _h = S.shift(la, lo, 0, "Indian 1975", "WGS84", "KMR102")
+                la_w.setText(dms_(la))
+                lo_w.setText(dms_(lo))
+            zs = [r[3] for r in self.landdoc_rows() if len(r) > 3 and r[3] is not None]
+            if zs:
+                self.g_h.setValue(sum(zs) / len(zs))
+            self.g_ell.setCurrentIndex(max(self.g_ell.findText("WGS84"), 0))
+            self.g_out.clear()
+            self.geodesy()
+            self.g_out.appendPlainText(f"\n(จุดที่ 1 = หมุด {a_[0]} · จุดที่ 2 = หมุด {b_[0]} — 2 หมุดของแปลงที่ห่างกันมากที่สุด "
+                                       "จากแท็บ «เอกสารที่ดิน → หมุด» · ความสูง h = ค่า Z เฉลี่ยของหมุด ถ้ามี)")
+            done = name
         elif name.startswith("แผนที่") or name.startswith("พิกัด"):
             c = self._parcel_centre()
             if c is None:
@@ -476,6 +578,15 @@ class SurveyPanel(QWidget):
                 raw = ((getattr(self, "ld_doc", None) or {}).get("fields") or {}).get("rawang")
                 if raw:
                     self.m_land.setText(str(raw).replace(" ", "").split("-")[0])
+                else:                                      # owner 1 Jan: the sample sheet stayed — the parcel's own
+                    try:
+                        from core import wanic_parcel as PA_
+                        la_, lo_ = S.from_utm(E, N, z_, d_ if d_ in S.DATUMS else "WGS84")[:2]
+                        if d_ == "Indian 1975":
+                            la_, lo_, _h = S.shift(la_, lo_, 0, "Indian 1975", "WGS84", "KMR102")
+                        self.m_land.setText(PA_.land_sheets(la_, lo_)["no"])
+                    except Exception:                      # noqa: BLE001 — the sheet is a help
+                        pass
                 self.to_mgrs()
                 self.m_out.appendPlainText(f"\n(ค่าจาก{how} ของแปลงในแท็บ «เอกสารที่ดิน → หมุด»)")
             else:
@@ -483,6 +594,25 @@ class SurveyPanel(QWidget):
                 self.c_N.setValue(N)
                 if hasattr(self, "c_zone"):
                     self.c_zone.setCurrentIndex(max(self.c_zone.findData(z_), 0))
+                # owner 1 Jan (screenshot: E N of the parcel but the latitude/longitude of the sample in Bangkok): the
+                # parcel's latitude and longitude too, in the datum of its coordinates, and the result shown at once
+                dat_ = d_ if d_ in S.DATUMS else "WGS84"
+                self.c_datum.setCurrentText(dat_)
+                la_, lo_ = S.from_utm(E, N, z_, dat_)[:2]
+
+                def _dms_txt(x):
+                    t_ = abs(x) * 3600.0
+                    dd, rem = divmod(t_, 3600.0)
+                    mm, ss = divmod(rem, 60.0)
+                    if round(ss, 4) >= 60.0:
+                        mm, ss = mm + 1, 0.0
+                    return f"{'-' if x < 0 else ''}{int(dd)} {int(mm):02d} {ss:07.4f}"
+                self.c_lat.setText(_dms_txt(la_))
+                self.c_lon.setText(_dms_txt(lo_))
+                self.c_out.clear()
+                self.grid_to_geo()
+                self.c_out.appendPlainText(f"\n(ค่าจาก{how} ของแปลงในแท็บ «เอกสารที่ดิน → หมุด» — ละติจูด ลองจิจูดคำนวณจาก "
+                                           f"E N นี้ในพื้นหลักฐาน {dat_})")
             done = name
         return done
 

@@ -721,3 +721,55 @@ def test_a_road_is_split_into_the_part_inside_and_the_part_outside_the_parcel():
     assert abs(where["ถนนในแปลง"]["length"] - 50.0) < 1e-6 and abs(where["ถนนนอกแปลง"]["length"] - 60.0) < 1e-6
     assert abs(where["ถนนในแปลง"]["area"] - 300.0) < 0.5
     assert g.name.startswith("ถนนในแปลง: ")
+
+
+def test_the_coordinates_tab_shows_the_parcel_not_the_sample():
+    """Owner 1 Jan screenshot: the UTM boxes had the parcel, the latitude/longitude the sample (Bangkok)."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_survey as S
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("0282", 424362.438, 900100.308), ("0929", 424360.919, 900134.207), ("1301", 424448.828, 900133.946),
+                ("0073", 424441.526, 900099.037)])
+    i = next(k for k in range(sp.tabs.count()) if sp.tabs.tabText(k).startswith("พิกัด"))
+    assert sp.fill_from_parcel(i)
+    la = S.parse_angle(sp.c_lat.text())
+    lo = S.parse_angle(sp.c_lon.text())
+    assert 8.13 < la < 8.15 and 98.31 < lo < 98.32                   # Mai Khao, Phuket — not 13°45′ / 100°30′
+    assert "1,521" not in sp.c_out.toPlainText()
+    u = S.to_utm(la, lo, "WGS84", 47)
+    assert abs(u["E"] - sp.c_E.value()) < 0.02 and abs(u["N"] - sp.c_N.value()) < 0.02
+
+
+def test_geodesy_survey1_fieldbook_and_map_tabs_fill_from_the_parcel():
+    """Owner 1 Jan (tab by tab screenshots): no tab keeps its sample (Bangkok, the course book) once a parcel is in."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_survey as S
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("0282", 424362.438, 900100.308), ("0929", 424360.919, 900134.207), ("1301", 424448.828, 900133.946),
+                ("0073", 424441.526, 900099.037)])
+
+    def tab(prefix):
+        return next(k for k in range(sp.tabs.count()) if sp.tabs.tabText(k).startswith(prefix))
+    assert sp.fill_from_parcel(tab("ยีออเดซี"))
+    assert 8.13 < S.parse_angle(sp.g_p1[0].text()) < 8.15 and "Vincenty" in sp.g_out.toPlainText()
+    assert sp.fill_from_parcel(tab("งานสำรวจ 1"))
+    assert sp.s1["brg"].text().split(", ")[0] == "357.43"
+    assert sp.fill_from_parcel(tab("สมุดสนาม"))
+    assert "ตั้งกล้องที่หมุด 0282" in sp.f_out.toPlainText()
+    assert sp.fill_from_parcel(tab("แผนที่"))
+    assert sp.m_land.text() != "4936II9400"
+
+
+def test_the_level_tab_carries_the_pegs_heights():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 424362.4, 900100.3, 15.20), ("B", 424360.9, 900134.2, 15.85), ("C", 424448.8, 900133.9, 16.10)])
+    k = next(i for i in range(sp.tabs.count()) if sp.tabs.tabText(i) == "ระดับ")
+    assert sp.fill_from_parcel(k)
+    assert abs(sp.l_rl.value() - 15.20) < 1e-9 and "16.1000" in sp.l_out.toPlainText()
