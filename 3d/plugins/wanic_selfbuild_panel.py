@@ -81,6 +81,9 @@ FIELDS = {
     "opening": [("door_w", "ประตู กว้าง (ต่อบาน)", "m", 0.6, 1.5, 0.05), ("door_h", "ประตู สูง", "m", 1.8, 3.0, 0.05),
                 ("win_w", "หน้าต่าง กว้าง", "m", 0.4, 3.0, 0.05), ("win_h", "หน้าต่าง สูง", "m", 0.3, 2.5, 0.05),
                 ("sill", "ขอบล่างหน้าต่างสูงจากพื้น", "m", 0.0, 2.0, 0.05)],
+    "ceiling": [("ceil_h", "ฝ้าสูงจากพื้นชั้น 1 (ฝ้าเพดาน)", "m", 2.0, 6.0, 0.05),
+                ("overhang", "ชายคายื่น (ฝ้าชายคา)", "m", 0.0, 2.0, 0.05),
+                ("level", "ระดับหลังอะเส สูงจากพื้นชั้น 1 (ฝ้าชายคา)", "m", 0.5, 30.0, 0.1)],
     "roof_frame": [("pitch", "ความชันหลังคา (องศา)", "deg", 3.0, 60.0, 1.0), ("overhang", "ชายคายื่น", "m", 0.0, 2.0, 0.05),
                    ("level", "ระดับหลังอะเส สูงจากพื้นชั้น 1", "m", 0.5, 30.0, 0.1),
                    ("rafter_sp", "จันทันห่าง", "m", 0.4, 2.0, 0.05), ("purlin_sp", "แปห่าง", "m", 0.15, 1.5, 0.01)],
@@ -556,12 +559,27 @@ class SelfBuildPanel(QWidget):
                     return {"before": len(bad0), "after": len(bad), "lines": out.get("lines") or [], "used": used,
                             "text": "ยกเลิก — ไม่แทนที่อาคารเดิม", "rebuilt": False}
             pn._write(d2)
-            pn.build(("structure", "roof"))
+            # the rebuild deletes what earlier builds made: the pieces built here are kept out of it (they were lost —
+            # the grid, the stairs, the doors and windows with them), then hidden, undoably
+            from core import wanic_building as B_
             from core.history import HideCommand
             mine = [g for g in getattr(self.app.scene, "groups", []) or []
                     if (getattr(g, "ext", None) or {}).get(S.EXT) and not getattr(g, "hidden", False)]
-            if mine:
-                self.app.viewport.history.execute(HideCommand(mine, True))
+            kept = []
+            for g in mine:
+                rec = (g.ext or {}).get(B_.EXT_KEY)
+                if rec and rec.get("part") in ("structure", "roof"):
+                    kept.append((rec, rec["part"]))
+                    rec["part"] = "selfbuild"
+            try:
+                pn.build(("structure", "roof"))
+            finally:
+                for rec, part in kept:
+                    rec["part"] = part
+            # the stair stays: the design makes none (a one-storey set)
+            hide = [g for g in mine if g in self.app.scene.groups and (g.ext.get(S.EXT) or {}).get("part") != "stair"]
+            if hide:
+                self.app.viewport.history.execute(HideCommand(hide, True))
             rebuilt = True
         n_rooms = len(d["floors"][0]["rooms"])
         t = [f"คำนวณโครงสร้างชุดที่สร้างเอง: กริด {len(d['selfbuild']['xs']) - 1} × {len(d['selfbuild']['ys']) - 1} ช่อง "

@@ -158,7 +158,9 @@ def test_calculate_the_self_built_set(monkeypatch):
     r = p.calc_structure()
     assert r["after"] == 0 and r["rebuilt"] and r["before"] >= r["after"]
     assert "ผ่านทุกรายการ" in p.calc_out.toPlainText()
-    assert all(g.hidden for g in app.scene.groups if (getattr(g, "ext", None) or {}).get(S.EXT))
+    mine = [g for g in app.scene.groups if (getattr(g, "ext", None) or {}).get(S.EXT)]
+    assert len(mine) >= 1 + 12 + 17 + 10 + 1                                # kept (hidden), not deleted by the rebuild
+    assert all(g.hidden for g in mine)
     from core import wanic_building as B
     assert B.generated(app.scene, ("structure",))                           # the designed building in the model
 
@@ -402,3 +404,35 @@ def test_erased_opening_gives_the_wall_back():
     for g in door:                                                   # erased by the user
         app.scene.groups.remove(g)
     assert p.sync_walls() == 1 and not w.ext[S.EXT]["cut"]
+
+
+def test_every_piece_carries_its_materials():
+    """Owner 1 Jan «เครื่องมือสร้างอาคาร ตั้งแต่เสาเข็มถึงหลังคา … มีวัสดุอุปกรณ์ครบไหม»: every concrete piece its minimum
+    steel and tie wire, the stair its formwork and railing, the wall its paint, an opening its lintel band, the roof
+    its fascia, gutter and downpipes, and a ceiling part."""
+    from core import wanic_selfbuild as S
+
+    class Sc:
+        groups = []
+    d = S.defaults()
+    Sc.groups += S.build("grid", dict(d, type="2x2"))
+    G = S.grids(Sc())[-1]
+
+    def items(part, **k):
+        gs = S.build(part, dict(d, where="grid", at=(2, 2, 0), **k), G)
+        return {i for g in gs for i, _u, _q in g.ext[S.EXT]["qty"]}
+    for part, typ in (("stump", "stump"), ("stump", "gb"), ("column", "square"), ("column", "round"), ("beam", "all"),
+                      ("slab", "all"), ("slab", "ground"), ("deck", "y0"), ("stair", "straight")):
+        it = items(part, type=typ)
+        assert any(i.startswith("เหล็กเสริม") for i in it) and "ลวดผูกเหล็ก" in it, (part, typ)
+    assert {"ไม้แบบท้องบันได/ชานพัก", "ไม้แบบลูกตั้ง", "ราวบันได (ข้างเดียว)"} <= items("stair", type="L")
+    assert "ทาสีรองพื้น + สีทับหน้า 2 ด้าน" in items("wall", type="out")
+    assert any(i.startswith("เสาเอ็น-ทับหลัง") for i in items("opening", type="window"))
+    assert {"เชิงชาย/ปั้นลม", "รางน้ำชายคา"} <= items("roof", type="gable")
+    assert S.ORDER[-1] == "ceiling" and any(i.startswith("ฝ้ายิปซัมบอร์ด") for i in items("ceiling", type="cline"))
+    assert items("ceiling", type="soffit")
+    # the minimum steel by the standard's rules
+    assert S.column_bars(0.20, 0.20, 3.0) == {("DB", 12): 4 * 3.4, ("RB", 6): 21 * 0.68}
+    assert abs(S.column_bars(0.40, 0.40, 3.0)[("DB", 16)] - 8 * 3.4) < 1e-9          # 1 % of 1600 cm² = 16 cm²
+    assert abs(S.beam_bars(0.20, 0.40, 4.0)[("DB", 12)] - 2 * 3 * 4.4) < 1e-9       # 14bd/fy = 2.44 cm² → 3 DB12
+    assert abs(S.slab_bars(64.0, 8.0, 8.0, 0.10)[("RB", 9)] - 2 * (8 / 0.30 + 1) * 8.2) < 1e-6

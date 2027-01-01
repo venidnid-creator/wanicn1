@@ -49,6 +49,8 @@ PARTS = {
     "roof_frame": ("โครงหลังคา", "โครงหลังคา", [("gable", "จั่ว"), ("hip", "ปั้นหยา"), ("shed", "เพิงหมาแหงน")]),
     "roof": ("หลังคา", "หลังคา", [("gable", "หลังคาจั่ว"), ("hip", "หลังคาปั้นหยา"), ("shed", "หลังคาเพิงหมาแหงน"),
                                   ("flat", "หลังคาแบน (ดาดฟ้า)")]),
+    "ceiling": ("ฝ้าเพดาน", "ฝ้าเพดาน", [("cline", "ฝ้ายิปซัมฉาบเรียบ (ซีลาย)"), ("tbar", "ฝ้ายิปซัม ทีบาร์"),
+                                          ("fc", "ฝ้าไฟเบอร์ซีเมนต์ (ห้องเปียก)"), ("soffit", "ฝ้าชายคา")]),
 }
 ORDER = list(PARTS)
 
@@ -74,7 +76,7 @@ def defaults() -> dict:
             "deck_L": 1.50, "deck_lvl": 0.0, "deck_from": 0.0, "deck_to": 0.0, "deck_t": float(s["slab_t"]),
             "tile": 0.0, "dl": 0.0, "ll": 0.0, "dk_tile": 0.0, "dk_dl": 0.0, "dk_ll": 0.0,
             "pitch": float(s["pitch"]), "overhang": float(s["overhang"]), "rafter_sp": float(s["rafter_sp"]),
-            "purlin_sp": float(s["purlin_sp"])}
+            "purlin_sp": float(s["purlin_sp"]), "ceil_h": float(s["floor_h"]) - float(s["b_h"])}
 
 
 # ---- geometry ---------------------------------------------------------------------------------------------------
@@ -110,6 +112,79 @@ def _group(mesh, name, part, kind, layer, colour, spec, qty, info=None):
     g.ext[EXT] = {"part": part, "type": spec.get("type"), "qty": [list(q) for q in qty],
                   "spec": {k: v for k, v in spec.items() if isinstance(v, (int, float, str))}}
     return g
+
+
+# ---- minimum reinforcement of a piece built here (owner 1 Jan «มีวัสดุอุปกรณ์ครบไหม») ------------------------------
+#: where the preliminary steel comes from — the calculation («คำนวณโครงสร้าง») then designs the real bars
+SOURCE_REBAR = ("เหล็กเสริมเบื้องต้น = ปริมาณขั้นต่ำตามมาตรฐาน: เสา/ตอม่อ ≥ 1 % ของหน้าตัด อย่างน้อย 4 เส้น (เสากลม 6) "
+                "ปลอกห่าง ≤ 16 db, 48 dปลอก, ด้านแคบ — ACI 318 ข้อ 10.9.1–10.9.2, 7.10.5 · คาน As ≥ 14 bd/fy บน-ล่าง อย่างน้อย "
+                "2 เส้น ปลอกห่าง ≤ d/2 — ACI 318 ข้อ 10.5.1, 11.5.5 · พื้น/บันได เหล็กกันร้าว ≥ 0.0020 bh สองทาง ห่าง ≤ 3h และ "
+                "45 ซม. — ACI 318 ข้อ 7.12.2 (วสท. 1008 ตามกัน) · ระยะหุ้ม: พื้น 2 ซม. คาน/เสา 4 ซม. ติดดิน 5 ซม. — ACI 318 "
+                "ข้อ 7.7.1 · น้ำหนักเหล็ก มอก. 20/24 (มยผ. 1103) · ลวดผูก 30 กก./ตัน (หลักเกณฑ์กรมบัญชีกลาง) · เผื่อตัด 5 % — "
+                "กด «คำนวณโครงสร้าง» เพื่อออกแบบเหล็กจริงตามน้ำหนัก")
+FY_DB, FY_RB = 4000.0, 2400.0                      # SD40, SR24 (ksc)
+AREA = {6: 0.283, 9: 0.636, 12: 1.131, 16: 2.011, 20: 3.142}
+
+
+def _kg_m(kind: str, d: int) -> float:
+    from core.wanic_std2569 import kg_per_m
+    return kg_per_m(kind, d)
+
+
+def _bar_rows(bars: dict) -> list:
+    """{("DB", 12): metres, …} → the BOQ rows: each size in kg (with 5 % cutting waste) and the tie wire."""
+    from core import wanic_rc as R
+    rows, kg_all = [], 0.0
+    for (kind, d), m in sorted(bars.items(), key=lambda kv: (kv[0][0] != "DB", kv[0][1])):
+        if m <= 0:
+            continue
+        w = _kg_m(kind, d)
+        kg = m * w * (1 + R.WASTE)
+        kg_all += kg
+        rows.append((f"เหล็กเสริม {kind}{d} เบื้องต้น (ยาวรวม {m:,.2f} ม. · {w:.3f} กก./ม. · เผื่อตัด 5%)", "กก.", kg))
+    if kg_all:
+        rows.append(("ลวดผูกเหล็ก", "กก.", kg_all / 1000.0 * R.TIE_WIRE_KG_PER_T))
+    return rows
+
+
+def column_bars(b: float, h: float, H: float, round_: bool = False, cover: float = 0.04) -> dict:
+    """A column / stump: main bars ≥ 1 % Ag, at least 4 (6 round), DB12 or DB16; ties RB6 at the smallest of 16 db,
+    48 d_tie and the least side (to 5 cm down), hooks 135° 2 × 10 cm."""
+    Ag = (math.pi * b * b / 4.0 if round_ else b * h) * 1e4
+    need = 0.01 * Ag
+    for d in (12, 16, 20):
+        n = max(6 if round_ else 4, math.ceil(need / AREA[d]))
+        if n <= (10 if round_ else 8):
+            break
+    if not round_ and n % 2:
+        n += 1
+    s = min(16 * d / 1000.0, 48 * 0.006, min(b, h))
+    s = max(0.10, math.floor(s / 0.05 + 1e-9) * 0.05)
+    per = (math.pi * (b - 2 * cover) if round_ else 2 * ((b - 2 * cover) + (h - 2 * cover))) + 0.20
+    return {("DB", d): n * (H + 0.40), ("RB", 6): (math.floor(H / s + 1e-9) + 1) * per}
+
+
+def beam_bars(b: float, h: float, L: float, cover: float = 0.04) -> dict:
+    """A beam: top and bottom each ≥ 14 bd/fy, at least 2 × DB12 (DB16 when more than 4 are needed), run through with
+    0.40 m anchor; stirrups RB6 at d/2 (≤ 0.20 m, to 5 cm down)."""
+    d_eff = h - cover - 0.012
+    need = 14.0 / FY_DB * b * 100 * d_eff * 100
+    d = 12
+    n = max(2, math.ceil(need / AREA[12]))
+    if n > 4:
+        d, n = 16, max(2, math.ceil(need / AREA[16]))
+    s = max(0.10, math.floor(min(d_eff / 2.0, 0.20) / 0.05 + 1e-9) * 0.05)
+    per = 2 * ((b - 2 * cover) + (h - 2 * cover)) + 0.20
+    return {("DB", d): 2 * n * (L + 0.40), ("RB", 6): (math.floor(L / s + 1e-9) + 1) * per}
+
+
+def slab_bars(A: float, lx: float, ly: float, t: float, cover: float = 0.02) -> dict:
+    """A slab (or a stair's waist): RB9 both ways at ρ = 0.0020 (SR24), spacing ≤ 3h and 0.45 m (to 2.5 cm down)."""
+    need = 0.0020 * 100 * t * 100                       # cm² per metre
+    s = min(AREA[9] / need, 3 * t, 0.45)
+    s = max(0.10, math.floor(s / 0.025 + 1e-9) * 0.025)
+    m = (ly / s + 1) * (lx + 0.20) + (lx / s + 1) * (ly + 0.20)
+    return {("RB", 9): m}
 
 
 def spacings(text) -> list:
@@ -308,7 +383,8 @@ def _build_stump(spec, grid):
             m = Mesh()
             _box(m, x - b / 2, y - b / 2, x + b / 2, y + b / 2, z0, z1)
             out.append(_group(m, f"ตอม่อ {b:.2f} × {b:.2f} ม. สูง {h:.2f} ม. #{i + 1}", "stump", "stump", "ตอม่อ",
-                              CONCRETE, spec, [("คอนกรีตตอม่อ", "ลบ.ม.", b * b * h), ("ไม้แบบตอม่อ", "ตร.ม.", 4 * b * h)],
+                              CONCRETE, spec, [("คอนกรีตตอม่อ", "ลบ.ม.", b * b * h), ("ไม้แบบตอม่อ", "ตร.ม.", 4 * b * h)]
+                              + _bar_rows(column_bars(b, b, h, cover=0.05)),
                               [("จาก", f"หลังฐานราก {z0:+.2f} ม."), ("ถึง", f"ใต้คานคอดิน {z1:+.2f} ม.")]))
         return out
     xs, ys, z = _need_grid(grid)
@@ -320,7 +396,8 @@ def _build_stump(spec, grid):
         _bar(m, a, c, b, top - h, top)
         out.append(_group(m, f"คานคอดิน {b:.2f} × {h:.2f} ม. ยาว {L:.2f} ม. #{i + 1}", "stump", "ground_beam",
                           "คานคอดิน", CONCRETE, spec,
-                          [("คอนกรีตคานคอดิน", "ลบ.ม.", b * h * L), ("ไม้แบบคานคอดิน", "ตร.ม.", (2 * h + b) * L)]))
+                          [("คอนกรีตคานคอดิน", "ลบ.ม.", b * h * L), ("ไม้แบบคานคอดิน", "ตร.ม.", (2 * h + b) * L)]
+                          + _bar_rows(beam_bars(b, h, L, cover=0.05)), [("ที่มาเหล็ก", SOURCE_REBAR)]))
     return out
 
 
@@ -343,7 +420,8 @@ def _build_column(spec, grid):
             col = COLOURS["steel"]
         else:
             per = math.pi * b if t == "round" else 2 * (b + h)
-            qty = [("คอนกรีตเสา", "ลบ.ม.", a * H), ("ไม้แบบเสา", "ตร.ม.", per * H)]
+            qty = [("คอนกรีตเสา", "ลบ.ม.", a * H), ("ไม้แบบเสา", "ตร.ม.", per * H)] + _bar_rows(
+                column_bars(b, h, H, round_=(t == "round")))
             col = CONCRETE
         name = f"{dict(PARTS['column'][2])[t]} {b:.2f}" + (f" × {h:.2f}" if t == "rect" else "") + f" ม. สูง {H:.2f} ม. #{i + 1}"
         out.append(_group(m, name, "column", "column", "เสา", col, spec, qty))
@@ -360,7 +438,8 @@ def _build_beam(spec, grid):
         m = Mesh()
         _bar(m, a, c, b, top - h, top)
         out.append(_group(m, f"คาน {b:.2f} × {h:.2f} ม. ยาว {L:.2f} ม. #{i + 1}", "beam", "beam", "คาน", CONCRETE, spec,
-                          [("คอนกรีตคาน", "ลบ.ม.", b * h * L), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * L)]))
+                          [("คอนกรีตคาน", "ลบ.ม.", b * h * L), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * L)]
+                          + _bar_rows(beam_bars(b, h, L)), [("ที่มาเหล็ก", SOURCE_REBAR)]))
     return out
 
 
@@ -388,7 +467,10 @@ def _build_slab(spec, grid):
         qty = [("คอนกรีตพื้น", "ลบ.ม.", A * th), ("ไม้แบบพื้น", "ตร.ม.", 0.0 if t == "ground" else A)]
         if t == "ground":
             qty.append(("ทรายรองพื้น", "ลบ.ม.", A * 0.05))
-    return [_group(m, name, "slab", "slab", "พื้น", CONCRETE, spec, qty)]
+        qty += _bar_rows(slab_bars(A, x1 - x0, y1 - y0, th))
+    if float(spec.get("tile") or 0) > 0:
+        qty.append(("ปูกระเบื้องพื้น (รวมปูนทราย)", "ตร.ม.", A))
+    return [_group(m, name, "slab", "slab", "พื้น", CONCRETE, spec, qty, [("ที่มาเหล็ก", SOURCE_REBAR)])]
 
 
 #: where the deck's numbers come from (owner 31 Dec «ทุกข้อมูลจะต้องมีที่มา»)
@@ -444,7 +526,8 @@ def _build_deck(spec, grid):
         m = Mesh()
         _bar(m, p, (q[0] + dx * b / 2, q[1] + dy * b / 2), b, top - h, top)
         out.append(_group(m, f"คานยื่น {b:.2f} × {h:.2f} ม. ยื่น {L:.2f} ม. #{i + 1}", "deck", "beam", "คาน", CONCRETE,
-                          spec, [("คอนกรีตคาน", "ลบ.ม.", b * h * (L + b / 2)), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * (L + b / 2))]))
+                          spec, [("คอนกรีตคาน", "ลบ.ม.", b * h * (L + b / 2)), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * (L + b / 2))]
+                          + _bar_rows(beam_bars(b, h, L + b / 2))))
     for i, (p, q) in enumerate(zip(tips, tips[1:])):
         ex, ey = (q[0] - p[0]) / math.dist(p, q), (q[1] - p[1]) / math.dist(p, q)
         p = (p[0] + ex * b / 2, p[1] + ey * b / 2)
@@ -453,13 +536,15 @@ def _build_deck(spec, grid):
         m = Mesh()
         _bar(m, p, q, b, top - h, top)
         out.append(_group(m, f"คานขอบปลายคานยื่น {b:.2f} × {h:.2f} ม. ยาว {Lb:.2f} ม. #{i + 1}", "deck", "beam", "คาน",
-                          CONCRETE, spec, [("คอนกรีตคาน", "ลบ.ม.", b * h * Lb), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * Lb)]))
+                          CONCRETE, spec, [("คอนกรีตคาน", "ลบ.ม.", b * h * Lb), ("ไม้แบบคาน", "ตร.ม.", (2 * h + b) * Lb)]
+                          + _bar_rows(beam_bars(b, h, Lb))))
     rx0, rx1 = sorted((pts[0][0], tips[-1][0]))
     ry0, ry1 = sorted((pts[0][1], tips[-1][1]))
     A = (rx1 - rx0) * (ry1 - ry0)
     m = Mesh()
     _box(m, rx0, ry0, rx1, ry1, top - t, top)
-    qty = [("คอนกรีตพื้น", "ลบ.ม.", A * t), ("ไม้แบบพื้น", "ตร.ม.", A)]
+    qty = [("คอนกรีตพื้น", "ลบ.ม.", A * t), ("ไม้แบบพื้น", "ตร.ม.", A)] + _bar_rows(
+        slab_bars(A, rx1 - rx0, ry1 - ry0, t))
     if float(spec.get("dk_tile", spec.get("tile")) or 0) > 0:
         qty.append(("ปูกระเบื้องพื้น", "ตร.ม.", A))
     out.append(_group(m, f"พื้นยื่นบนคานยื่น หนา {t:.2f} ม. ({A:,.2f} ตร.ม.)", "deck", "slab", "พื้น", CONCRETE, spec, qty,
@@ -487,7 +572,15 @@ def _build_stair(spec, grid):
             flights = [(n1, (0.0, 0.0), (1.0, 0.0), 0.0), (n - n1, (n1 * g, w), (-1.0, 0.0), n1 * R)]
     m = Mesh()
     conc = 0.0
+    soffit = riser = rail = 0.0
+    bars = {}
     for k, (x0, y0), (dx, dy), z0 in flights:
+        slope = math.hypot(k * g, k * R)
+        soffit += w * slope
+        riser += k * w * R
+        rail += slope
+        for kk, v in slab_bars(w * slope, w, slope, t).items():
+            bars[kk] = bars.get(kk, 0.0) + v
         nx, ny = -dy, dx
         for s in range(k):
             a = (at[0] + x0 + dx * s * g, at[1] + y0 + dy * s * g)
@@ -505,11 +598,16 @@ def _build_stair(spec, grid):
         ly0, ly1 = (at[1] - w / 2, at[1] + w / 2 + land - w) if typ == "L" else (at[1] - w / 2, at[1] + 1.5 * w)
         _box(m, lx0, ly0, lx0 + land, ly1, at[2] + n1 * R - t, at[2] + n1 * R)
         conc += land * (ly1 - ly0) * t
+        soffit += land * (ly1 - ly0)
+        rail += land + (ly1 - ly0 - w if typ == "L" else 0.0)
+        for kk, v in slab_bars(land * (ly1 - ly0), land, ly1 - ly0, t).items():
+            bars[kk] = bars.get(kk, 0.0) + v
     name = f"{dict(PARTS['stair'][2])[typ]} กว้าง {w:.2f} ม. {n} ลูกตั้ง × {R * 100:.1f} ซม. ลูกนอน {g * 100:.0f} ซม."
     return [_group(m, name, "stair", "stair", "บันได", CONCRETE, spec,
-                   [("คอนกรีตบันได (ประมาณ)", "ลบ.ม.", conc)],
+                   [("คอนกรีตบันได (ประมาณ)", "ลบ.ม.", conc), ("ไม้แบบท้องบันได/ชานพัก", "ตร.ม.", soffit),
+                    ("ไม้แบบลูกตั้ง", "ตร.ม.", riser), ("ราวบันได (ข้างเดียว)", "ม.", rail)] + _bar_rows(bars),
                    [("ลูกตั้ง", f"{R * 100:.1f} ซม. ≤ 20 ซม."), ("ลูกนอน", f"{g * 100:.0f} ซม. ≥ 22 ซม."),
-                    ("ที่มา", SOURCE_STAIR)])]
+                    ("ที่มา", SOURCE_STAIR), ("ที่มาเหล็ก", SOURCE_REBAR)])]
 
 
 def _build_wall(spec, grid):
@@ -523,7 +621,8 @@ def _build_wall(spec, grid):
         m = Mesh()
         _bar(m, a, c, t, base, base + H)
         out.append(_group(m, f"ผนัง หนา {t:.2f} ม. สูง {H:.2f} ม. ยาว {L:.2f} ม. #{i + 1}", "wall", "wall", "ผนัง",
-                          COLOURS["wall"], spec, [("ผนังก่อ", "ตร.ม.", L * H), ("ฉาบปูน 2 ด้าน", "ตร.ม.", 2 * L * H)]))
+                          COLOURS["wall"], spec, [("ผนังก่อ", "ตร.ม.", L * H), ("ฉาบปูน 2 ด้าน", "ตร.ม.", 2 * L * H),
+                                                  ("ทาสีรองพื้น + สีทับหน้า 2 ด้าน", "ตร.ม.", 2 * L * H)]))
         out[-1].ext[EXT].update(seg=[list(a), list(c)], base=base, H=H, t=t)
     return out
 
@@ -633,7 +732,12 @@ def _build_opening(spec, grid):
             _box(leaf, at[0] + u0, at[1] - lt / 2, at[0] + u1, at[1] + lt / 2,
                  z0 + (fr if typ not in ("door", "door2") else 0), z0 + h - fr)
     name = f"{dict(PARTS['opening'][2])[typ]} {w:.2f} × {h:.2f} ม."
-    qty = [(dict(PARTS["opening"][2])[typ] + f" {w:.2f} × {h:.2f} ม.", "ชุด", 1), ("วงกบ", "ม.", 2 * h + (2 if typ not in ("door", "door2") else 1) * w)]
+    from core import wanic_building as B
+    band = float(B.DEFAULT_SETTINGS.get("band", 0.10))
+    wh = float(spec.get("wall_h") or 2.6)
+    Lb = B.band_length(w, h, sill, typ in ("door", "door2"), band, wh)
+    qty = [(dict(PARTS["opening"][2])[typ] + f" {w:.2f} × {h:.2f} ม.", "ชุด", 1), ("วงกบ", "ม.", 2 * h + (2 if typ not in ("door", "door2") else 1) * w),
+           (f"เสาเอ็น-ทับหลัง ค.ส.ล. {band * 100:.0f} × {d * 100:.0f} ซม.", "ม.", Lb)]
     g1 = _group(m, name + " (วงกบ)", "opening", "opening", "ประตู-หน้าต่าง", COLOURS["frame"], spec, qty,
                 [("หมายเหตุ", "เจาะช่องผนังที่สร้างด้วยแผงนี้ให้อัตโนมัติ (หักพื้นที่ผนังก่อ/ฉาบ)")])
     g1.ext[EXT]["hole"] = {"x": at[0], "y": at[1], "along_y": along_y, "w": w, "z0": z0, "h": h}
@@ -641,6 +745,36 @@ def _build_opening(spec, grid):
                 "door" if typ in ("door", "door2") else "window", "ประตู-หน้าต่าง",
                 COLOURS["door"] if typ in ("door", "door2") else COLOURS["glass"], spec, [])
     return [g1, g2]
+
+
+def _build_ceiling(spec, grid):
+    """ฝ้าเพดาน over the whole grid at «ceil_h» (the types and their frames: wanic_building.CEILING_TYPES), the cornice
+    round it; ฝ้าชายคา under the eaves (the overhang) at the wall plate."""
+    from core.mesh import Mesh
+    from core import wanic_building as B
+    xs, ys, z = _need_grid(grid)
+    fl = levels(spec, z)["floor"]
+    t = spec.get("type", "cline")
+    x0, x1, y0, y1 = xs[0], xs[-1], ys[0], ys[-1]
+    m = Mesh()
+    if t == "soffit":
+        ov = float(spec.get("overhang") or 0.0)
+        if ov <= 0:
+            raise ValueError("ชายคายื่น 0 ม. — ไม่มีฝ้าชายคา")
+        zc = fl + float(spec.get("level") or 3.0) - 0.01
+        for a in ((x0 - ov, y0 - ov, x1 + ov, y0), (x0 - ov, y1, x1 + ov, y1 + ov), (x0 - ov, y0, x0, y1), (x1, y0, x1 + ov, y1)):
+            _box(m, a[0], a[1], a[2], a[3], zc - 0.01, zc)
+        A = (x1 - x0 + 2 * ov) * (y1 - y0 + 2 * ov) - (x1 - x0) * (y1 - y0)
+        qty = [("ฝ้าชายคา ไฟเบอร์ซีเมนต์ (ระแนง/แผ่นเรียบ) พร้อมโครงคร่าว", "ตร.ม.", A)]
+        name = f"ฝ้าชายคา ยื่น {ov:.2f} ม. ({A:,.2f} ตร.ม.)"
+    else:
+        zc = fl + float(spec.get("ceil_h") or 2.6)
+        _box(m, x0, y0, x1, y1, zc - 0.01, zc)
+        A = (x1 - x0) * (y1 - y0)
+        nm, _code, frame, a_, b_ = B.CEILING_TYPES[t]
+        qty = [(nm, "ตร.ม.", A), (B.CORNICE[0], "ม.", 2 * ((x1 - x0) + (y1 - y0)))]    # the item holds its frame
+        name = f"{dict(PARTS['ceiling'][2])[t]} สูง {zc - fl:.2f} ม. ({A:,.2f} ตร.ม.)"
+    return [_group(m, name, "ceiling", "ceiling", "ฝ้าเพดาน", (0.96, 0.96, 0.94), spec, qty)]
 
 
 def _roof_box(spec, grid):
@@ -826,6 +960,15 @@ def _build_roof(spec, grid):
             m.add_face([V(p[0], p[1], p[2] - 0.01) for p in reversed(pl)])
             A += _area3(pl)
         qty = [("วัสดุมุงหลังคา (ตามพื้นที่ลาด)", "ตร.ม.", A)]
+        rake = math.hypot(W / 2 if typ == "gable" else W, rise)
+        if typ == "gable":
+            fas, gut = 2 * Lx + 4 * rake, 2 * Lx
+        elif typ == "hip":
+            fas = gut = 2 * (Lx + W)
+        else:
+            fas, gut = 2 * Lx + 2 * rake, Lx
+        qty += [("เชิงชาย/ปั้นลม", "ม.", fas), ("รางน้ำชายคา", "ม.", gut),
+                ("ท่อระบายน้ำฝน (ลงทุกมุมชายคาต่ำ)", "ท่อ", 4 if typ != "shed" else 2)]
         if typ != "shed":
             qty.append(("ครอบสันหลังคา", "ม.", (x1 - x0) if typ == "gable" else (rb - ra) + 4 * math.hypot(d, W / 2)))
         name = f"{dict(PARTS['roof'][2])[typ]} ชัน {math.degrees(pitch):.0f}° ({A:,.2f} ตร.ม.)"
@@ -954,6 +1097,9 @@ def to_building_data(scene) -> tuple:
             if roof.get(k) not in (None, ""):
                 s[sk] = float(roof[k])
                 used.append((lb, f"{s[sk]:g}", "จากชิ้นที่สร้างเอง"))
+    if pc.get("ceiling", {}).get("type") in B.CEILING_TYPES:
+        s["ceiling_type"] = pc["ceiling"]["type"]
+        used.append(("ฝ้าเพดาน", B.CEILING_TYPES[s["ceiling_type"]][0], "จากชิ้นที่สร้างเอง"))
     if "wall" in pc:
         s["walls"] = True
         s["inner_walls"] = pc["wall"].get("type") != "out"
