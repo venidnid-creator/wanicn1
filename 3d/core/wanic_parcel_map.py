@@ -559,7 +559,15 @@ def zone_findings(province: str, res: dict, use: str = "บ้านเดี่
     elif w.get("colour"):
         plan.append(f"แปลงอยู่ในที่ดิน{w['colour']} ({w.get('plan_doc', '')})")
     else:
-        plan.append("แปลงอยู่นอกแผนที่ผังเมืองที่มีในโปรแกรม — ตรวจสีที่ดินจาก LandsMaps ชั้น «ผังเมือง»")
+        ext_ = Z.plan_map_extent(province)
+        if ext_:
+            # owner 1 Jan: say what the map the program has covers, and where the parcel is
+            plan.append(f"แผนที่ผังเมืองที่มีในโปรแกรม ({ext_[4]}) ครอบคลุมเฉพาะ N {ext_[2]:,.0f}–{ext_[3]:,.0f} · "
+                        f"E {ext_[0]:,.0f}–{ext_[1]:,.0f} — แปลงอยู่ที่ N {inner[1]:,.0f} E {inner[0]:,.0f} นอกแผนที่นี้ "
+                        "ใช้ข้อกำหนดของผังเมืองรวมที่ใช้บังคับในพื้นที่ ตรวจสีที่ดินจาก LandsMaps ชั้น «ผังเมือง» "
+                        "แล้วเลือกสีในหน้าตรวจผังเมือง")
+        else:
+            plan.append("ยังไม่มีแผนที่ผังเมืองของจังหวัดนี้ในโปรแกรม — ตรวจสีที่ดินจาก LandsMaps ชั้น «ผังเมือง»")
     ez = next((e for e in Z.env_zones(province) if str(e.get("no")) == str(w.get("env_no"))), None)
     if ez:
         env.append(f"แปลงอยู่ใน บริเวณที่ {w.get('env_label')} ({ez['doc']} {ez.get('article', '')})")

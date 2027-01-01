@@ -244,6 +244,18 @@ def _zone_maps(province: str):
 
 
 @lru_cache(maxsize=None)
+def plan_map_extent(province: str):
+    """(E west, E east, N south, N north, doc) of the plan's map the program has for ``province``, or None."""
+    maps = _zone_maps(province)
+    if not maps or "plan" not in maps:
+        return None
+    cls, meta = maps["plan"]
+    h, w = cls.shape
+    px = float(meta["px"])
+    e0, n0 = float(meta["e0"]), float(meta["n0"])
+    return e0, e0 + w * px, n0 - h * px, n0, meta.get("doc", "")
+
+
 def zone_lines(province: str) -> dict:
     """The map's own lines (roads, streams, contours) as {kind: [N × 2 arrays of E, N]}, and the named places
     [(text, E, N, kind)] under "_labels" — what the notices' maps show, for the parcel's maps."""

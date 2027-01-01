@@ -5517,7 +5517,15 @@ class SurveyPanel(QWidget):
         th_m = ("มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน",
                 "ตุลาคม", "พฤศจิกายน", "ธันวาคม")
         t_ = _dt.date.today()
-        info = {"project": "", "place": "", "zone": self.ld_zone.currentData(), "datum": self.ld_datum.currentText(),
+        f_ = ((getattr(self, "ld_doc", None) or {}).get("fields") or {})
+        # owner 1 Jan (the map sheet came with «ที่ตั้ง -»): the deed's sub-district, district and province, its numbers
+        place_ = " ".join(x for x in (f"ต.{f_['tambon']}" if f_.get("tambon") else "",
+                                      f"อ.{f_['amphoe']}" if f_.get("amphoe") else "",
+                                      f"จ.{f_['province']}" if f_.get("province") else "") if x)
+        proj_ = " · ".join(x for x in (f"โฉนดเลขที่ {f_['deed']}" if f_.get("deed") else "",
+                                       f"เลขที่ดิน {f_['parcel']}" if f_.get("parcel") else "",
+                                       f"ระวาง {f_['rawang']}" if f_.get("rawang") else "") if x)
+        info = {"project": proj_, "place": place_, "zone": self.ld_zone.currentData(), "datum": self.ld_datum.currentText(),
                 "date": f"{t_.day} {th_m[t_.month - 1]} {t_.year + 543}"}
         try:
             from core import wanic_calc as C_
@@ -5532,6 +5540,8 @@ class SurveyPanel(QWidget):
                 prov = str(panel.data().get("province") or "")
         except Exception:                                  # noqa: BLE001
             prov = ""
+        if not prov:
+            prov = str(f_.get("province") or "")
         if not prov:
             from core import wanic_zoning as Z
             prov = Z.chosen_province()
