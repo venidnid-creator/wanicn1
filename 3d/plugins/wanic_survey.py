@@ -3163,6 +3163,11 @@ class SurveyPanel(QWidget):
         row.addWidget(brd)
         # owner 1 Jan «โฉนดมีทางสาธารณะ แต่ไม่สร้าง»: the road the deed's sketch draws along a side of the parcel,
         # built from the side itself — no line to draw
+        bmap = QPushButton("🗺 สร้างถนนตามแผนที่ (ในรัศมี)")
+        bmap.setToolTip("ลากแนวถนนทุกสายจากแผนที่ถนนในรัศมีที่เลือก สร้างผิวถนนกว้างตามช่อง พร้อมเส้นขอบถนนสีแดง "
+                        "ในโมเดลและแบบผังบริเวณ — แนวพอสังเขป")
+        bmap.clicked.connect(lambda: _safe(self, self.landdoc_roads_from_map))
+        row.addWidget(bmap)
         bside = QPushButton("🛣 สร้างถนนตามด้านที่ติดถนน (ในโฉนด)…")
         bside.setToolTip("เลือกด้านแปลงที่รูปแผนที่ในโฉนดเขียนว่าติดถนน/ทางสาธารณะ (เช่น หมุด 4 → หมุด 5) — ได้ผิวถนน"
                          "กว้างตามที่กรอก ขนานด้านนั้นนอกแปลง ในโมเดลและแบบผังบริเวณ · เลือกได้หลายด้าน (ถนนหัวมุม)")
@@ -3196,6 +3201,24 @@ class SurveyPanel(QWidget):
         bx = QPushButton("💾 ส่งออกจุดระดับ CSV + เส้นชั้นความสูง DXF…")
         bx.clicked.connect(lambda: _safe(self, self.grid_export))
         row.addWidget(bx)
+        row.addStretch(1)
+        v.addLayout(row)
+        # owner 1 Jan «จากทิศทางน้ำไหล ให้วิเคราะห์ด้วยว่าจะถมดินสูงประมาณกี่เซนติเมตร น้ำจะได้ไม่ท่วมบ้าน»
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ระดับหลังถนนหน้าแปลง"))
+        self.fill_road = _num(-100, 3000, 3, 0.0, 0.01, " ม.")
+        self.fill_road.setSpecialValueText("อ่านจากแผนที่")
+        row.addWidget(self.fill_road)
+        row.addWidget(QLabel("ระดับน้ำท่วมสูงสุดที่เคยเกิด"))
+        self.fill_flood = _num(-100, 3000, 3, 0.0, 0.01, " ม.")
+        self.fill_flood.setSpecialValueText("ไม่ทราบ")
+        row.addWidget(self.fill_flood)
+        row.addWidget(QLabel("ระยะเผื่อ"))
+        self.fill_free = _num(0.0, 2.0, 2, 0.30, 0.05, " ม.")
+        row.addWidget(self.fill_free)
+        bf = QPushButton("🏠 วิเคราะห์ความสูงถมดิน")
+        bf.clicked.connect(lambda: _safe(self, self.fill_advice))
+        row.addWidget(bf)
         row.addStretch(1)
         v.addLayout(row)
         # owner 30 Dec «และมาตราส่วนด้วย เพื่อให้ง่ายต่อการทำงานต่อในจอคอมพิวเตอร์»: the working scale sizes the peg
@@ -4252,6 +4275,7 @@ class SurveyPanel(QWidget):
             self.app.viewport.history.execute(InsertGroupCommand(ga))
             self.app.viewport.update()
         self._grid_arrows = ga
+        self._compass(radius, o, to_table, real)
         self.ld_grid_show.setChecked(True)
         self.ld_flow_show.setChecked(True)
         zs = [p[3] for p in res["points"] if p[3] is not None]
@@ -4285,6 +4309,129 @@ class SurveyPanel(QWidget):
         mid = [g for g in (getattr(sc, "groups", []) or [] if sc is not None else [])
                if ((getattr(g, "ext", None) or {}).get("wanic_radius_ring") or {}).get("flow")]
         self._show([getattr(self, "_grid_arrows", None)] + mid, on)
+
+    def _compass(self, radius, o, to_table, real):
+        """ทิศกำกับ (owner 1 Jan «ให้มีทิศกำกับด้วย»): a north arrow and น. ต. ใ. ตต. round the parcel at the radius."""
+        from core.group import Group
+        from core.mesh import Mesh
+        from core import wanic_site_imagery as SIM
+        from PySide6.QtGui import QVector3D as _V
+        cx = sum(e for _m, e, _n in real) / len(real)
+        cy = sum(n for _m, _e, n in real) / len(real)
+        x, y = to_table(cx, cy)
+        x, y = x - o[0], y - o[1]
+        R = radius + 25.0
+        m = Mesh()
+        ax, ay = x + R * 0.75, y + R * 0.75                  # the north arrow beside the NE ring
+        L = max(12.0, radius * 0.12)
+        for p1, p2 in (((ax, ay - L), (ax, ay + L)), ((ax - L * 0.3, ay + L * 0.6), (ax, ay + L)),
+                       ((ax + L * 0.3, ay + L * 0.6), (ax, ay + L))):
+            f = m.add_face([_V(px_, py_, 0.03) for px_, py_ in SIM.road_strip([p1, p2], max(0.5, L * 0.06))])
+            if f is not None:
+                f.attrs.update({"color": (0.05, 0.05, 0.05), "mat": "ทิศ"})
+        g = Group(m, name="ทิศเหนือ (ลูกศร)")
+        g.ext = {"wanic_grid_points": {"compass": True}}
+        labels = [((x, y + R), "น. (N)"), ((x + R, y), "ต. (E)"), ((x, y - R), "ใ. (S)"), ((x - R, y), "ตต. (W)"),
+                  ((ax, ay + L + 4), "N")]
+        if self.app is not None and getattr(self.app, "viewport", None) is not None:
+            from core.history import AddTextLabelCommand, CompoundCommand, InsertGroupCommand
+            from core.textlabel import TextLabel
+            from core import wanic_landdoc as LD
+            from core.history import DeleteTextLabelsCommand
+            new = [TextLabel(_V(px_, py_, 0.05), _V(0.0, 0.0, 0.8), t_, LD.LAYER) for (px_, py_), t_ in labels]
+            cmds = [InsertGroupCommand(g)] + [AddTextLabelCommand(t_) for t_ in new]
+            old_l = [t_ for t_ in getattr(self, "_compass_labels", []) or []
+                     if t_ in (getattr(self.app.scene, "text_labels", None) or [])]
+            if old_l:
+                cmds.insert(0, DeleteTextLabelsCommand(old_l))   # the earlier compass replaced, not doubled
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+            self._compass_labels = new
+            self.app.viewport.update()
+        self._compass_g = g
+        return labels
+
+    def fill_advice(self, height=None) -> dict:
+        """How high to fill the parcel so the house stays dry: the ground inside the parcel (the spot heights, held to
+        the pegs' Z), the road in front (typed, else the street map's road nearest the parcel on the elevation tiles),
+        the highest flood known (typed), plus the margin — the fill is what lifts the lowest ground to the highest of
+        road + margin and flood + margin. Lines and numbers; approximate where the heights come from the tiles."""
+        from core import wanic_parcel as PA
+        g = getattr(self, "_grid", None)
+        if g is None:
+            g = self.landdoc_grid(spacing=2, radius=50, height=height)
+        gp = g.ext["wanic_grid_points"]
+        pts = [p for p in gp["points"] if p[3] is not None]
+        pegs = self.landdoc_pegs()
+        table, real, z_, d_, to_table = self._ld_frames()
+        poly = [(e, n) for _m, e, n in real]
+
+        def inside(x, y):
+            c = False
+            for i in range(len(poly)):
+                (x1, y1), (x2, y2) = poly[i], poly[i - 1]
+                if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+                    c = not c
+            return c
+        ins = [p for p in pts if inside(p[1], p[2])]
+        if not ins:
+            raise ValueError("ไม่มีจุดระดับในแปลง — สร้างจุดระดับ (ตาราง 1–2 ม.) ก่อน")
+        zs = [p[3] for p in ins]
+        g_mean, g_min, g_max = sum(zs) / len(zs), min(zs), max(zs)
+        road = float(self.fill_road.value()) or None
+        road_how = "ที่กรอก"
+        if road is None:
+            out = [p for p in pts if not inside(p[1], p[2])]
+            # the road: the spot heights within 12 m outside the parcel on the downhill side (where the water goes)
+            fl = PA.flow_field(gp["points"], 15.0)
+            az = None
+            if fl:
+                sx = sum(math.sin(math.radians(a_)) for _e, _n, a_, _s in fl)
+                cy = sum(math.cos(math.radians(a_)) for _e, _n, a_, _s in fl)
+                az = math.degrees(math.atan2(sx, cy)) % 360
+            cx = sum(x for x, _y in poly) / len(poly)
+            cyy = sum(y for _x, y in poly) / len(poly)
+
+            def dist_edge(x, y):
+                best = 1e9
+                for i in range(len(poly)):
+                    (x1, y1), (x2, y2) = poly[i - 1], poly[i]
+                    dx, dy = x2 - x1, y2 - y1
+                    t = max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / max(dx * dx + dy * dy, 1e-9)))
+                    best = min(best, math.hypot(x - x1 - t * dx, y - y1 - t * dy))
+                return best
+            near = [p for p in out if dist_edge(p[1], p[2]) <= 12.0 and
+                    (az is None or math.cos(math.radians(math.degrees(math.atan2(p[1] - cx, p[2] - cyy)) - az)) > 0.3)]
+            if near:
+                road = sorted(p[3] for p in near)[len(near) // 2]
+                road_how = "จากจุดระดับรอบแปลงด้านท้ายน้ำ (ประมาณ)"
+        flood = float(self.fill_flood.value()) or None
+        free = float(self.fill_free.value())
+        cands = [("พื้นดินในแปลงสูงสุด", g_max)]
+        if road is not None:
+            cands.append((f"หลังถนน {road:.2f} + เผื่อ {free:.2f}", road + free))
+        if flood is not None:
+            cands.append((f"น้ำท่วมสูงสุด {flood:.2f} + เผื่อ {free:.2f}", flood + free))
+        why, target = max(cands, key=lambda c: c[1])
+        fill_mean = max(0.0, target - g_mean)
+        fill_max = max(0.0, target - g_min)
+        cell = gp["spacing"] ** 2
+        vol = sum(max(0.0, target - z) for z in zs) * cell
+        approx = not any(r[3] is not None for r in self.landdoc_rows()) or not self.fill_road.value()
+        lines = ["", "วิเคราะห์ความสูงถมดิน (ไม่ให้น้ำท่วมบ้าน):",
+                 f"  ระดับดินในแปลง: เฉลี่ย {g_mean:.2f} ม. ต่ำสุด {g_min:.2f} ม. สูงสุด {g_max:.2f} ม. ({len(zs)} จุด)",
+                 f"  ระดับหลังถนนหน้าแปลง: " + (f"{road:.2f} ม. ({road_how})" if road is not None else "ไม่ทราบ"),
+                 f"  ระดับน้ำท่วมสูงสุดที่เคยเกิด: " + (f"{flood:.2f} ม." if flood is not None else "ไม่ทราบ (ถามผู้ใหญ่บ้าน/อบต.)"),
+                 f"  ระดับดินถมที่แนะนำ: {target:.2f} ม. (ตาม{why})",
+                 f"  ➜ ถมดินสูงเฉลี่ยประมาณ {fill_mean * 100:,.0f} ซม. (จุดต่ำสุดถม {fill_max * 100:,.0f} ซม.) "
+                 f"ปริมาณดินถมแน่นประมาณ {vol:,.0f} ลบ.ม. — ดินหลวมที่ต้องสั่งมากกว่านี้ตามการยุบตัวของดินแต่ละชนิด",
+                 "  หลักคิด: ระดับดินถมต้องสูงกว่าทั้งหลังถนนหน้าแปลงและระดับน้ำท่วมที่เคยเกิด ด้วยระยะเผื่อที่กำหนด — "
+                 "ระดับพื้นชั้น 1 ของบ้านยกสูงจากดินถมอีกตามแบบ (ค่าเริ่มของโปรแกรม 0.60 ม.)"]
+        if approx:
+            lines.append("  ⚠ ระดับมาจากแบบจำลองความสูง (±5–10 ม.) ใช้กำหนดเป็นเซนติเมตรไม่ได้ — เดินระดับหมุดที่ดินและหลังถนน "
+                         "(ใส่ Z ในตารางหมุดและช่องระดับหลังถนน) แล้วกดใหม่ ผลจึงใช้ได้จริง")
+        self.ld_out.appendPlainText("\n".join(lines))
+        return {"target": target, "fill_mean_m": fill_mean, "fill_max_m": fill_max, "volume_m3": vol, "road": road,
+                "ground": (g_mean, g_min, g_max), "why": why, "approx": approx}
 
     def grid_visible(self, on: bool):
         """The spot heights made by the program on or off (the land pegs stay)."""
@@ -4427,6 +4574,17 @@ class SurveyPanel(QWidget):
         if f is None:
             raise ValueError("สร้างผิวถนนไม่ได้ — แนวถนนตัดกันเองหรือเลี้ยวแคบเกินความกว้าง")
         f.attrs.update({"color": (0.32, 0.32, 0.34), "mat": "ผิวถนน"})
+        # the road's edges in red (owner 1 Jan «เส้นขอบถนนสีแดง»): the two sides of the strip, thin red bands
+        n_ = len(ring) // 2
+        for side in (ring[:n_], ring[n_:]):
+            for p1, p2 in zip(side, side[1:]):
+                try:
+                    q = SIM.road_strip([p1, p2], 0.20)
+                except ValueError:
+                    continue
+                fe = m.add_face([_V(x, y, 0.019) for x, y in q])
+                if fe is not None:
+                    fe.attrs.update({"color": (0.9, 0.1, 0.1), "mat": "ขอบถนน"})
         L = sum(math.dist(xy[i], xy[i + 1]) for i in range(len(xy) - 1))
         g = Group(m, name=f"{name} กว้าง {w:.2f} ม. ยาว {L:,.2f} ม.")
         table = self.landdoc_pegs()
@@ -4456,6 +4614,39 @@ class SurveyPanel(QWidget):
             a, b = pegs[i], pegs[(i + 1) % len(pegs)]
             out.append((f"{a[0]} → {b[0]} ({math.dist(a[1:], b[1:]):,.2f} ม.)", i))
         return out
+
+    def landdoc_roads_from_map(self, opener=None):
+        """Every road of the street map in the chosen radius, traced (owner 1 Jan «สร้างเส้นทางถนนโดยมีเส้นขอบถนนสีแดง
+        ตามรูปภาพ»): each at the width typed, its edges red, in the model and the site plan. Approximate: the map's
+        centre line; a road's own width comes from the survey or the deed."""
+        from core import wanic_site_imagery as SIM
+        if not self._real_quiet() and not self._ld_real():
+            return []
+        table, real, z_, d_, to_table = self._ld_frames()
+        radius = float(self.ld_radius.currentData() or 50) if hasattr(self, "ld_radius") else 50.0
+        st = SIM.picture(real, z_, d_, radius, "esri_street", opener or getattr(self, "_report_opener", None))
+        if st is None:
+            raise ValueError("ไม่ได้แผนที่ถนน — ต่ออินเทอร์เน็ตแล้วกดใหม่")
+        lines = SIM.road_lines(st["png"])
+        corners = [to_table(E, N) for E, N in st["corners"]]
+        o = (table[0][1], table[0][2])
+        made = []
+        base = self.ld_road_name.text().strip() or "ถนนสาธารณะ"
+        for k, ln in enumerate(SIM.pixels_to_grid(lines, corners, st["w"], st["h"])):
+            xy = [(x - o[0], y - o[1]) for x, y in ln]
+            if len(xy) < 2 or sum(math.dist(xy[i], xy[i + 1]) for i in range(len(xy) - 1)) < 10:
+                continue
+            self.ld_road_name.setText(f"ถนนตามแผนที่ {k + 1}")
+            try:
+                made.append(self.landdoc_road(xy))
+            except ValueError:
+                pass
+            finally:
+                self.ld_road_name.setText(base)
+        self.ld_out.appendPlainText(f"\nสร้างถนนตามแผนที่ถนน {len(made)} สาย ในรัศมี {radius:g} ม. (ขอบถนนสีแดง กว้าง "
+                                    f"{self.ld_road_w.value():.2f} ม. ตามช่องความกว้าง) — แนวถนนพอสังเขปจากแผนที่ "
+                                    f"{st.get('source', 'Esri World Street Map')} ตรวจ/แก้ความกว้างตามการรังวัด")
+        return made
 
     def landdoc_road_sides(self, sides=None):
         """The road along the parcel's sides ``sides`` (indices of the peg table's sides; None: asked): the centre line

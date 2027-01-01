@@ -470,3 +470,40 @@ def test_grid_spot_heights_tied_to_the_pegs(tmp_path):
     import pytest
     with pytest.raises(ValueError, match="จุดมากเกินไป"):
         sp.landdoc_grid(spacing=1, radius=200, height=dem)
+
+
+def test_roads_traced_from_a_street_map_and_the_fill_advice():
+    """Owner 1 Jan: roads from the map with red edges; a compass; «ถมดินสูงประมาณกี่เซนติเมตร น้ำจะได้ไม่ท่วมบ้าน»."""
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QColor, QImage, QPainter, QPen
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_site_imagery as SIM
+    img = QImage(400, 300, QImage.Format_RGB32)
+    img.fill(QColor(243, 240, 207))                                   # the street map's ground
+    p = QPainter(img)
+    p.setPen(QPen(QColor(255, 255, 255), 9))
+    p.drawLine(20, 150, 380, 150)                                     # a road across
+    p.drawLine(200, 150, 200, 290)                                    # and one to the south
+    p.end()
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    img.save(buf, "PNG")
+    lines = SIM.road_lines(bytes(buf.data()))
+    total = sum(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 for ln in lines for a, b in zip(ln, ln[1:]))
+    assert 2 <= len(lines) <= 3 and total > 450                       # the T: whole, not in pieces
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 424400.0, 900100.0, 20.00), ("B", 424471.0, 900102.0, None), ("C", 424480.0, 900067.0, None),
+                ("D", 424405.0, 900065.0, None)])
+    g, _r = sp.landdoc_road([(0.0, -40.0), (80.0, -40.0)])
+    mats = {f.attrs.get("mat") for f in g.mesh.faces}
+    assert {"ผิวถนน", "ขอบถนน"} <= mats                                # the red edges on the road
+    dem = lambda la, lo: 12.0 + (la - 8.139) * 2000                    # noqa: E731 - lower to the south
+    sp.landdoc_grid(spacing=2, radius=50, height=dem)
+    assert any(t == "น. (N)" for _p, t in sp._compass(50, (424400.0, 900100.0), lambda e, n: (e, n),
+                                                     [("A", 424400.0, 900100.0)]))
+    sp.fill_road.setValue(20.20)                                      # the road surveyed 20.20 m
+    r = sp.fill_advice(height=dem)
+    assert abs(r["target"] - 20.50) < 1e-6 and r["why"].startswith("หลังถนน")
+    assert r["fill_mean_m"] > 0 and "ถมดินสูงเฉลี่ยประมาณ" in sp.ld_out.toPlainText()

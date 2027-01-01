@@ -181,3 +181,154 @@ def warp(png: bytes, corners_src, clip=None, px_per_m: float = 4.0):
     b.open(QBuffer.WriteOnly)
     out.save(b, "PNG")
     return bytes(b.data()), (x0, y0, x1, y1)
+
+
+# ---- roads traced from the street map (owner 1 Jan «ให้สร้างเส้นทางถนนโดยมีเส้นขอบถนนสีแดง ตามรูปภาพ») --------------
+
+def _thin(mask):
+    """Zhang–Suen thinning of a boolean image (numpy): the roads' centre lines one pixel wide."""
+    import numpy as np
+    img = np.pad(mask.astype(np.uint8), 1)
+    changed = True
+    while changed:
+        changed = False
+        for step in (0, 1):
+            p2 = img[:-2, 1:-1]; p3 = img[:-2, 2:]; p4 = img[1:-1, 2:]; p5 = img[2:, 2:]
+            p6 = img[2:, 1:-1]; p7 = img[2:, :-2]; p8 = img[1:-1, :-2]; p9 = img[:-2, :-2]
+            c = img[1:-1, 1:-1]
+            nb = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9
+            seq = [p2, p3, p4, p5, p6, p7, p8, p9, p2]
+            trans = sum(((seq[i] == 0) & (seq[i + 1] == 1)).astype(np.uint8) for i in range(8))
+            if step == 0:
+                cond = (p2 * p4 * p6 == 0) & (p4 * p6 * p8 == 0)
+            else:
+                cond = (p2 * p4 * p8 == 0) & (p2 * p6 * p8 == 0)
+            rm = (c == 1) & (nb >= 2) & (nb <= 6) & (trans == 1) & cond
+            if rm.any():
+                img[1:-1, 1:-1][rm] = 0
+                changed = True
+    return img[1:-1, 1:-1].astype(bool)
+
+
+def _simplify(pts, tol):
+    """Douglas–Peucker."""
+    if len(pts) < 3:
+        return pts
+    a, b = pts[0], pts[-1]
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L = math.hypot(dx, dy) or 1e-9
+    d = [abs(dy * (p[0] - a[0]) - dx * (p[1] - a[1])) / L for p in pts[1:-1]]
+    i = max(range(len(d)), key=d.__getitem__)
+    if d[i] <= tol:
+        return [a, b]
+    return _simplify(pts[:i + 2], tol)[:-1] + _simplify(pts[i + 1:], tol)
+
+
+def road_lines(png: bytes, min_len_px: int = 25) -> list:
+    """The roads of a street-map picture (Esri World Street Map: white roads on a coloured ground) as centre lines in
+    its pixels [[(col, row), …], …]: the white pixels thinned, followed from end to end and junction to junction."""
+    import io
+    import numpy as np
+    from PySide6.QtGui import QImage
+    img = QImage()
+    img.loadFromData(png)
+    img = img.convertToFormat(QImage.Format_RGB888)
+    w, h = img.width(), img.height()
+    arr = np.frombuffer(bytes(img.constBits()), np.uint8)
+    arr = arr.reshape(h, img.bytesPerLine())[:, :w * 3].reshape(h, w, 3).astype(int)
+    white = (arr.min(axis=2) >= 228)                     # the ground is ~(243, 240, 207): its blue channel tells it
+    sk = _thin(white)
+    ys, xs = np.nonzero(sk)
+    pix = set(zip(xs.tolist(), ys.tolist()))
+    ring8 = ((0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1))
+
+    def crossings(p):
+        v = [(p[0] + dx, p[1] + dy) in pix for dx, dy in ring8]
+        return sum(1 for i in range(8) if not v[i] and v[(i + 1) % 8])
+
+    def nbrs(p):
+        four = [(p[0] + dx, p[1] + dy) for dx, dy in ((0, -1), (1, 0), (0, 1), (-1, 0)) if (p[0] + dx, p[1] + dy) in pix]
+        diag = [(p[0] + dx, p[1] + dy) for dx, dy in ((1, -1), (1, 1), (-1, 1), (-1, -1))
+                if (p[0] + dx, p[1] + dy) in pix]
+        return four + diag                                  # the straight steps first: no false forks
+    nodes = {p for p in pix if crossings(p) != 2}
+    used = set()
+    lines = []
+
+    def walk(a, b):
+        path = [a, b]
+        used.add(b)
+        cur = b
+        while cur not in nodes:
+            nxt = [q for q in nbrs(cur) if q not in used and q != path[-2]]
+            if not nxt:
+                break
+            cur = nxt[0]
+            used.add(cur)
+            path.append(cur)
+        return path
+    for a in sorted(nodes):
+        used.add(a)
+        for b in nbrs(a):
+            if b in used and b not in nodes:
+                continue
+            if b in nodes and (b, a) in getattr(walk, "pairs", set()):
+                continue
+            lines.append(walk(a, b))
+    left = pix - used                                      # closed loops with no node
+    while left:
+        a = left.pop()
+        used.add(a)
+        nb = [q for q in nbrs(a) if q not in used]
+        if nb:
+            lines.append(walk(a, nb[0]))
+        left = pix - used
+    lines = _join(lines, 4.0)
+    return [_simplify(ln, 1.5) for ln in lines if len(ln) >= min_len_px]
+
+
+def _join(lines, tol):
+    """Pieces that meet end to end (within ``tol`` px, where just two ends meet) joined into one line; tiny spurs at
+    a thinned road's steps dropped first."""
+    lines = [ln for ln in lines if len(ln) >= 2]
+    # a spur: a short piece with one free end
+    def ends(ls):
+        return [(ln[0], i, 0) for i, ln in enumerate(ls)] + [(ln[-1], i, 1) for i, ln in enumerate(ls)]
+    for _k in range(3):
+        es = ends(lines)
+        keep = []
+        for i, ln in enumerate(lines):
+            if len(ln) < 6:
+                touch = [sum(1 for q, j, _s in es if j != i and math.dist(q, ln[e]) <= tol) for e in (0, -1)]
+                if min(touch) == 0:
+                    continue
+            keep.append(ln)
+        lines = keep
+    merged = True
+    while merged:
+        merged = False
+        es = ends(lines)
+        for q, i, si in es:
+            near = [(j, sj) for q2, j, sj in es if j != i and math.dist(q, q2) <= tol]
+            if len(near) != 1:
+                continue
+            j, sj = near[0]
+            a = lines[i] if si == 1 else lines[i][::-1]
+            b = lines[j] if sj == 0 else lines[j][::-1]
+            lines = [ln for k, ln in enumerate(lines) if k not in (i, j)] + [a + b[1:]]
+            merged = True
+            break
+    return lines
+
+
+def pixels_to_grid(lines, corners, w, h) -> list:
+    """Pixel lines → the pegs' grid, with the picture's corners (lower-left, lower-right, upper-right, upper-left)."""
+    ll, lr, _ur, ul = corners
+    out = []
+    for ln in lines:
+        q = []
+        for c, r in ln:
+            u, v = c / max(w - 1, 1), 1.0 - r / max(h - 1, 1)
+            q.append((ll[0] + u * (lr[0] - ll[0]) + v * (ul[0] - ll[0]), ll[1] + u * (lr[1] - ll[1]) + v * (ul[1] - ll[1])))
+        out.append(q)
+    return out
