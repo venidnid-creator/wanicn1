@@ -47,6 +47,31 @@ def _out():
     return o
 
 
+def _holeless(geom, depth: int = 0):
+    """A (multi)polygon cut into pieces without holes — a mesh face has none, so a ring-shaped edge band (a road that
+    touches no other) would otherwise be filled in: each piece with a hole is split across through the hole."""
+    from shapely.geometry import LineString, MultiPolygon, Polygon
+    from shapely.ops import split
+    polys = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
+    out = []
+    for p in polys:
+        if not isinstance(p, Polygon) or p.is_empty:
+            continue
+        if not p.interiors or depth > 6:
+            out.append(p)
+            continue
+        c = Polygon(p.interiors[0]).representative_point()
+        x0, y0, x1, y1 = p.bounds
+        for cutter in (LineString([(c.x, y0 - 1), (c.x, y1 + 1)]), LineString([(x0 - 1, c.y), (x1 + 1, c.y)])):
+            pieces = split(p, cutter)
+            if len(pieces.geoms) > 1:
+                out += list(_holeless(MultiPolygon([g for g in pieces.geoms if isinstance(g, Polygon)]), depth + 1).geoms)
+                break
+        else:
+            out.append(p)
+    return MultiPolygon(out) if out else MultiPolygon()
+
+
 def _selected_chain(scene):
     """The selected chain of edges as world (x, y, z), or a Thai reason (as the road panel's; plugins are loaded
     by path, so it is not imported from there)."""
@@ -5330,7 +5355,7 @@ class SurveyPanel(QWidget):
             if edge_of is not None:
                 band = edge_of.boundary.buffer(0.20)
                 for part in parts:
-                    for q in rings_of(band.intersection(_Poly(part).buffer(0))):
+                    for q in rings_of(_holeless(band.intersection(_Poly(part).buffer(0)))):
                         fe = m_.add_face([_V(x, y, 0.019) for x, y in q])
                         if fe is not None:
                             fe.attrs.update({"color": sty["edge"], "mat": sty["edge_mat"]})
@@ -5521,13 +5546,16 @@ class SurveyPanel(QWidget):
         xy = [(float(p[0]), float(p[1])) for p in pts]
         w = float(width or self.ld_track_w.value())
         mains, strips = [], []
-        for g in (getattr(self.app.scene, "groups", []) or []) if self.app is not None and getattr(
-                self.app, "scene", None) is not None else []:
+        pool = list((getattr(self.app.scene, "groups", []) or []) if self.app is not None and getattr(
+            self.app, "scene", None) is not None else [])
+        pool += [g_ for g_, _r in (getattr(self, "_made_roads", None) or []) if g_ not in pool]
+        pool += [g_ for g_ in (getattr(self, "_tracks", None) or []) if g_ not in pool]
+        for g in pool:
             r_ = (g.ext or {}).get("wanic_site_road") or {}
-            if r_.get("pts") and not str(r_.get("where", "")).startswith("ทางรอง"):
+            if r_.get("pts"):                               # main roads and the tracks built before
                 ln = [tuple(p[:2]) for p in r_["pts"]]
                 if len(ln) >= 2:
-                    mains.append(_Line(ln))
+                    mains.append((_Line(ln), "ทางรอง" if str(r_.get("where", "")).startswith("ทางรอง") else "ถนนหลัก"))
                     try:
                         strips.append(_Poly(SIM.road_strip(ln, float(r_.get("w") or 6.0))).buffer(0))
                     except Exception:                      # noqa: BLE001
@@ -5535,14 +5563,15 @@ class SurveyPanel(QWidget):
         joined = []
         for end in (0, -1):
             p = _Pt(xy[end])
-            near = min(mains, key=lambda L_: L_.distance(p), default=None)
-            if near is not None and near.distance(p) <= self.JOIN_REACH:
-                q = near.interpolate(near.project(p))
-                if end == 0:
-                    xy.insert(0, (q.x, q.y))
-                else:
-                    xy.append((q.x, q.y))
-                joined.append("ต้นทาง" if end == 0 else "ปลายทาง")
+            near = min(mains, key=lambda L_: L_[0].distance(p), default=None)
+            if near is not None and near[0].distance(p) <= self.JOIN_REACH:
+                q = near[0].interpolate(near[0].project(p))
+                if q.distance(p) > 0.01:
+                    if end == 0:
+                        xy.insert(0, (q.x, q.y))
+                    else:
+                        xy.append((q.x, q.y))
+                joined.append(("ต้นทาง" if end == 0 else "ปลายทาง") + f"เข้า{near[1]}")
         sm, cv = RC.fillet(xy, simplify=max(1.0, w / 2.0)) if len(xy) >= 3 else (xy, [])
         cut = _union(strips) if strips else None
         net = _Poly(SIM.road_strip(sm, w)).buffer(0)
@@ -5556,8 +5585,9 @@ class SurveyPanel(QWidget):
             self.ld_road_name.setText(name0)
         g.ext["wanic_site_road"]["curves"] = [{k: (list(v) if isinstance(v, tuple) else v) for k, v in c.items()}
                                               for c in cv]
-        self.ld_out.appendPlainText(f"ทางรองต่อเข้าถนนหลักที่{' และ'.join(joined)}" if joined else
-                                    f"ทางรองไม่ได้ต่อถนนหลัก (ปลายทั้งสองห่างถนนหลักเกิน {self.JOIN_REACH:g} ม.)")
+        self._tracks = (getattr(self, "_tracks", None) or []) + [g]
+        self.ld_out.appendPlainText(f"ทางรองต่อ{' และ'.join(joined)}" if joined else
+                                    f"ทางรองไม่ได้ต่อถนน (ปลายทั้งสองห่างถนนหลักและทางรองเกิน {self.JOIN_REACH:g} ม.)")
         if cv:
             self.ld_out.appendPlainText("\n".join(RC.curve_lines("ทางรอง (ทางดิน)", cv, 0.0, self._road_origin())))
         return g, roads

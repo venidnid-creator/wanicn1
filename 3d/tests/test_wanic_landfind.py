@@ -949,7 +949,9 @@ def test_a_secondary_track_is_brown_and_joins_the_main_road():
                       if f.attrs.get("mat") == "ผิวถนน"])
     ts = unary_union([Polygon([(v.x(), v.y()) for v in f.vertices]) for f in faces if f.attrs["mat"].startswith("ผิวทาง")])
     assert ms.intersection(ts).area < 0.05 and ts.area > 4.0 * 40              # beside, not over, the main road
-    assert "ต่อเข้าถนนหลักที่ต้นทาง" in sp.ld_out.toPlainText()
+    assert "ทางรองต่อต้นทางเข้าถนนหลัก" in sp.ld_out.toPlainText()
+    g2, _r2 = sp.landdoc_track([(80.0, 80.0), (46.0, 62.0)], width=4.0)      # ends 6 m from the first track
+    assert "ปลายทางเข้าทางรอง" in sp.ld_out.toPlainText()
 
 
 def test_curve_elements_and_setout_match_the_worked_examples():
@@ -974,3 +976,17 @@ def test_curve_elements_and_setout_match_the_worked_examples():
     assert round(e["E"], 3) == 3.949 and round(e["M"], 3) == 3.909
     assert RC.sta(e["sta_pc"], 3) == "0+375.927" and RC.sta(e["sta_pt"], 3) == "0+485.307"
     assert RC.speed_work(130)["V"] == 50
+
+
+def test_an_isolated_track_keeps_a_thin_edge_not_a_filled_one():
+    """A track touching no road: its edge band is a ring — built as holeless pieces, so the way is not painted over."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from shapely.geometry import Polygon
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 0.0, 0.0), ("B", 50.0, 0.0), ("C", 50.0, 30.0)])
+    g, _r = sp.landdoc_track([(100.0, 100.0), (100.0, 160.0)], width=4.0)
+    faces = [f for p in sp._road_parts[id(g)] for f in p.mesh.faces]
+    edge = sum(Polygon([(v.x(), v.y()) for v in f.vertices]).area for f in faces if f.attrs["mat"] == "ขอบทางรอง")
+    assert 0.0 < edge < 0.25 * 4.0 * 60.0                   # a 0.2 m band round 60 × 4 m ≈ 0.4 × 128 = 51 m²
