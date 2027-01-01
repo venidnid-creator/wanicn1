@@ -222,7 +222,8 @@ def test_an_unreadable_known_peg_does_not_stop_the_report():
     sp.ld_ngan.setValue(3)
     sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
     sp.pa_k1.setText("4625")
-    assert sp._pa_known() == {} and "4625" in sp.ld_out.toPlainText()
+    assert sp._pa_known() == {} and "ระวางแผนที่ L7018" in sp.ld_out.toPlainText()   # a map sheet, not a peg
+    assert sp._ld_tie("4625 II") is False and "4625 II อำเภอถลาง" in sp.ld_out.toPlainText()
     sp.parcel_run()                                                 # no error: local coordinates
     assert sp._ld_real(ask=False) is False                          # «4625» alone is not a tie (imagery asks)
     sp.pa_k1.setText("4625 II 2400-2 (1:1000)")

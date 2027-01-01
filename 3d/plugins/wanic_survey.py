@@ -3768,7 +3768,9 @@ class SurveyPanel(QWidget):
                 if loc is not None:
                     out.update(loc["known"])
                     continue
-                note = (f"⚠ ช่องหมุดที่รู้พิกัด «{t_}» อ่านไม่ได้ — ไม่ได้ใช้ (รายงานเป็นพิกัดท้องถิ่น) · ใส่ ชื่อ, E, N "
+                sh = PA.l7018_of(t_)
+                note = (self._l7018_note(sh) if sh else
+                        f"⚠ ช่องหมุดที่รู้พิกัด «{t_}» อ่านไม่ได้ — ไม่ได้ใช้ (รายงานเป็นพิกัดท้องถิ่น) · ใส่ ชื่อ, E, N "
                         "หรือ ละติจูด, ลองจิจูด หรือเลขระวางพร้อมมาตราส่วน เช่น 4625 II 2400-2 (1:1000)")
                 out_box = getattr(self, "ld_out", None)
                 if out_box is not None and note not in out_box.toPlainText():
@@ -3940,6 +3942,10 @@ class SurveyPanel(QWidget):
                 ok = len(parts) >= 3 and all(float(x.replace(" ", "")) or True for x in parts[1:3])
             except ValueError:
                 ok = False
+            sh = PA.l7018_of(text)
+            if not ok and sh:                          # owner 1 Jan: «4625» is an L7018 sheet, not a peg
+                self.ld_out.appendPlainText(self._l7018_note(sh))
+                return False
             if not ok:
                 if re.match(r"^\s*\d{4}\b", text):
                     raise ValueError(f"เลขระวาง «{text}» ต้องมีมาตราส่วนด้วย เช่น 4625 II 2400-2 (1:1000) — หมายเลขแผ่นย่อย "
@@ -4351,6 +4357,17 @@ class SurveyPanel(QWidget):
                                     f"{out[1]}\nไฟล์ KML: {out[0]}")
         self._ld_steps()
         return out
+
+    def _l7018_note(self, sh) -> str:
+        """An L7018 sheet typed where a peg goes: what it is, and whether the parcel lies on it."""
+        lon0, lat0, lon1, lat1 = sh["bounds"]
+        txt = (f"«{sh['sheet']}» คือระวางแผนที่ L7018 1:50,000 ({sh['title']} · ละติจูด {lat0:.2f}°–{lat1:.2f}° "
+               f"ลองจิจูด {lon0:.2f}°–{lon1:.2f}°) ไม่ใช่หมุด — ไม่ใช้ผูกพิกัดหมุด (กรอบระวางกว้างหลายกิโลเมตร)")
+        ll = ((getattr(self, "ld_doc", None) or {}).get("deed_links") or {}).get("latlon")
+        if ll:
+            inside = lat0 <= ll[0] <= lat1 and lon0 <= ll[1] <= lon1
+            txt += (" · ตรวจแล้ว แปลงอยู่ในระวางนี้ ✓" if inside else " · ⚠ แปลงไม่อยู่ในระวางนี้ — ตรวจเลขระวาง")
+        return txt + " · ผูกพิกัดด้วยค่าพิกัดแปลงจาก LandsMaps หรือเลขระวางที่ดินในโฉนด (เช่น 4625 II 2498-2)"
 
     def _real_quiet(self) -> bool:
         try:

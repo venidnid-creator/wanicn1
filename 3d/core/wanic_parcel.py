@@ -1169,3 +1169,29 @@ def deed_links(fields: dict) -> dict:
         except Exception:                                  # noqa: BLE001
             pass
     return out
+
+
+def l7018_of(text: str):
+    """«4625» or «4625 II» — a sheet of the L7018 1:50,000 series (owner 1 Jan: «4625 เป็นระวางที่อยู่ใน L7018 ไม่ใช่
+    หมุด»): {"sheet", "quarter", "bounds" (lon0, lat0, lon1, lat1), "title"}; None when the text is not one. The number
+    is the column ⌊(λ − 75°) × 2⌋ then the row ⌊φ × 2⌋ + 9 (30′ sheets); I–IV the quarters NE, SE, SW, NW (15′)."""
+    import re
+    m = re.match(r"^\s*(\d{2})(\d{2})\s*(IV|I{1,3})?\s*$", str(text or "").upper())
+    if not m:
+        return None
+    col, row, q = int(m.group(1)), int(m.group(2)), m.group(3) or ""
+    lon0, lat0 = 75.0 + col / 2.0, (row - 9) / 2.0
+    if not (97.0 <= lon0 <= 106.0 and 5.0 <= lat0 <= 21.0):
+        return None
+    b = [lon0, lat0, lon0 + 0.5, lat0 + 0.5]
+    if q:
+        east, north = q in ("I", "II"), q in ("I", "IV")
+        b = [lon0 + (0.25 if east else 0), lat0 + (0.25 if north else 0)]
+        b += [b[0] + 0.25, b[1] + 0.25]
+    name = f"{m.group(1)}{m.group(2)}" + (f" {q}" if q else "")
+    try:
+        _sheet_table()
+        title = sheet_title(name) if q else name
+    except Exception:                                      # noqa: BLE001
+        title = name
+    return {"sheet": name, "quarter": q, "bounds": tuple(b), "title": title}
