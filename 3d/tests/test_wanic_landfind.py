@@ -381,3 +381,24 @@ def test_landsmaps_box_places_the_parcel_exactly():
     sp.landdoc_road_sides = lambda sides=None: got.append("sides") or []
     sp.landdoc_road()                                                  # no line selected (no model): the sides
     assert got == ["sides"]
+
+
+def test_a_sheet_gives_its_frame_n_e_and_a_dem_z():
+    """Owner 1 Jan «เมื่อรู้ว่าเป็นแผ่นระวางแผ่นไหนแล้ว ค่า N E Z ก็หาได้จากระวาง»: the L7018 sheet's frame in UTM, and Z
+    from the elevation tiles (a tile made here: terrarium height = R·256 + G + B/256 − 32768)."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QColor, QImage
+    from core import wanic_parcel as PA
+    fr = PA.sheet_frame_text(PA.l7018_of("4625 II"))
+    assert "N 884,373 E 417,348" in fr[1] and "N 911,970 E 444,934" in fr[2]
+    img = QImage(256, 256, QImage.Format_RGB32)
+    img.fill(QColor(128, 15, 128))                                  # 32768 + 15 + 0.5 − 32768 = 15.5 m
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    img.save(buf, "PNG")
+    png = bytes(buf.data())
+    assert abs(PA.dem_height(8.1424932, 98.31371527, fetch=lambda _u: png) - 15.5) < 1e-6
+    assert "15.5 ม." in PA.z_line(8.14, 98.31, fetch=lambda _u: png)
+    assert "ต่ออินเทอร์เน็ต" in PA.z_line(8.14, 98.31)             # offline in the tests

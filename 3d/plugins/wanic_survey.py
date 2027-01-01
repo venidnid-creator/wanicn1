@@ -3352,8 +3352,9 @@ class SurveyPanel(QWidget):
             self.ld_doc.setdefault("deed_links", {}).update(latlon=tuple(ll), utm=(u["E"], u["N"], u["zone"]),
                                                               approx_m=0.0)
             self.ld_doc["landsmaps"] = info
+            from core import wanic_parcel as PA_
             lines = [f"ค่าพิกัดแปลงจาก LandsMaps (กลางแปลง): {ll[0]:.8f}, {ll[1]:.8f} (WGS 84) · UTM โซน {u['zone']} "
-                     f"N {u['N']:,.3f} E {u['E']:,.3f}"]
+                     f"N {u['N']:,.3f} E {u['E']:,.3f}", PA_.z_line(ll[0], ll[1]).strip()]
             if len(self.landdoc_pegs()) >= 3 and not self._real_quiet_table():
                 self._ld_tie(f"{ll[0]:.8f}, {ll[1]:.8f}")
                 lines.append("ผูกพิกัดหมุดที่ค่าพิกัดแปลงของ LandsMaps แล้ว — ทุกแท็บ ผังเมือง Google ใช้ตำแหน่งนี้")
@@ -4367,7 +4368,10 @@ class SurveyPanel(QWidget):
         if ll:
             inside = lat0 <= ll[0] <= lat1 and lon0 <= ll[1] <= lon1
             txt += (" · ตรวจแล้ว แปลงอยู่ในระวางนี้ ✓" if inside else " · ⚠ แปลงไม่อยู่ในระวางนี้ — ตรวจเลขระวาง")
-        return txt + " · ผูกพิกัดด้วยค่าพิกัดแปลงจาก LandsMaps หรือเลขระวางที่ดินในโฉนด (เช่น 4625 II 2498-2)"
+        from core import wanic_parcel as PA
+        frame = PA.sheet_frame_text(sh)
+        return (txt + " · ผูกพิกัดด้วยค่าพิกัดแปลงจาก LandsMaps หรือเลขระวางที่ดินในโฉนด (เช่น 4625 II 2498-2)\n"
+                + "\n".join(frame))
 
     def _real_quiet(self) -> bool:
         try:

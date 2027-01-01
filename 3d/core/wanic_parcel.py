@@ -1108,6 +1108,15 @@ def overlaps(parcels) -> list:
     return out
 
 
+def z_line(lat: float, lon: float, fetch=None) -> str:
+    """«Z (ระดับ)» of a place: the elevation tiles' height when they come (owner 1 Jan «ค่า N E Z ก็หาได้จากระวาง»)."""
+    z = dem_height(lat, lon, fetch)
+    if z is None:
+        return ("  Z (ระดับ): โฉนดไม่ระบุ — ต่ออินเทอร์เน็ตเพื่ออ่านระดับประมาณจากแบบจำลองความสูง หรือเดินระดับจากหมุด รทก. "
+                "/ GNSS (แท็บ «ความสูง GNSS → รทก.»)")
+    return f"  Z (ระดับ) ประมาณ {z:,.1f} ม. — ที่มา: {SOURCE_DEM}"
+
+
 def deed_links(fields: dict) -> dict:
     """What the deed itself places (owner 1 Jan «เมื่อนำเข้ามาแล้ว ก็สามารถอ้างอิงได้ตามประกาศจังหวัด ผังเมือง L7018 ได้
     ข้อมูลให้สัมพันธ์กัน»), before any peg is tied: the land sheet «4625 II 2498-2» at its scale → the middle of the
@@ -1143,7 +1152,7 @@ def deed_links(fields: dict) -> dict:
                      f"  Google Earth: https://earth.google.com/web/@{lat:.6f},{lon:.6f},60a,1500d,35y,0h,0t,0r",
                      "  แปลงพื้นหลักฐาน Indian 1975 → WGS 84 ตามมาตรฐาน กมร. 102-2551 (ΔX 204.5 ΔY 837.9 ΔZ 294.8 ม. "
                      "RMS 0.09 ม. — ประกาศกรมแผนที่ทหาร 10 ม.ค. 2551)",
-                     "  Z (ระดับ): โฉนดไม่ระบุ — ได้จากการเดินระดับจากหมุด รทก. หรือ GNSS (แท็บ «ความสูง GNSS → รทก.»)"]
+                     z_line(lat, lon)]
     try:
         m = map_sheet(lat, lon)
         _sheet_table()
@@ -1195,3 +1204,45 @@ def l7018_of(text: str):
     except Exception:                                      # noqa: BLE001
         title = name
     return {"sheet": name, "quarter": q, "bounds": tuple(b), "title": title}
+
+
+SOURCE_DEM = ("AWS Terrain Tiles (terrarium · SRTM/Copernicus GLO-30 รวมกัน) — ระดับประมาณจากดาวเทียม คลาดได้ ±5–10 ม. "
+              "อ้างอิงระดับน้ำทะเลปานกลางโดยประมาณ ไม่ใช่ รทก. — เดินระดับจากหมุด รทก. หรือ GNSS เพื่อค่าจริง")
+
+
+def dem_height(lat: float, lon: float, fetch=None, zoom: int = 13):
+    """The ground's height (m) at a point from the open elevation tiles the program's terrain uses (georef.dem,
+    AWS Terrain Tiles): None offline or when the tile does not come. ``fetch(url) -> PNG bytes`` for tests."""
+    import os
+    import urllib.request
+    if fetch is None and os.environ.get("WANIC_OFFLINE"):
+        return None
+    from PySide6.QtGui import QImage
+    from georef.dem import AWS_TERRAIN, bilinear, decode_elevation, pixel_in_tile
+    tx, ty, px, py = pixel_in_tile(lat, lon, zoom)
+    url = AWS_TERRAIN.url(tx, ty, zoom)
+    try:
+        if fetch is not None:
+            raw = fetch(url)
+        else:
+            req = urllib.request.Request(url, headers={"User-Agent": "WANICNSURVEY"})
+            with urllib.request.urlopen(req, timeout=10) as r:         # noqa: S310 - a fixed https host
+                raw = r.read()
+        img = QImage()
+        if not img.loadFromData(raw):
+            return None
+        return float(bilinear(decode_elevation(img, "terrarium"), px, py))
+    except Exception:                                      # noqa: BLE001 - offline, no tile
+        return None
+
+
+def sheet_frame_text(sh: dict) -> list:
+    """The L7018 sheet's frame as UTM WGS 84 N E (the series' own datum): the four corners and the middle."""
+    from core import wanic_survey as S
+    lon0, lat0, lon1, lat1 = sh["bounds"]
+    out = [f"กรอบระวาง {sh['sheet']} (พิกัด UTM WGS 84 — พื้นหลักฐานของชุด L7018):"]
+    for lab, la, lo in (("มุมตะวันตกเฉียงใต้", lat0, lon0), ("มุมตะวันออกเฉียงเหนือ", lat1, lon1),
+                        ("กลางระวาง", (lat0 + lat1) / 2, (lon0 + lon1) / 2)):
+        u = S.to_utm(la, lo, "WGS84")
+        out.append(f"  {lab} {la:.4f}°, {lo:.4f}° → โซน {u['zone']} N {u['N']:,.0f} E {u['E']:,.0f}")
+    return out
