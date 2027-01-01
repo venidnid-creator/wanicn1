@@ -3415,9 +3415,23 @@ class SurveyPanel(QWidget):
                     raise ValueError("ใส่หมุดในตารางก่อน")
                 out[hit or pegs[0][0]] = (nums[0], nums[1])
                 continue
-            if len(parts) < 3:
-                raise ValueError(f"อ่านหมุดที่รู้พิกัดไม่ได้: «{t_}» — ใส่ ชื่อ, E, N หรือ E, N")
-            out[parts[0]] = (float(parts[1].replace(" ", "")), float(parts[2].replace(" ", "")))
+            try:
+                if len(parts) < 3:
+                    raise ValueError
+                out[parts[0]] = (float(parts[1].replace(" ", "")), float(parts[2].replace(" ", "")))
+            except ValueError:
+                # owner 1 Jan (the report stopped on «4625»): a sheet number, a lat/long or a link in the box is
+                # read as such; anything else is left out with a note — the report goes on in local coordinates
+                from core import wanic_parcel as PA
+                loc = PA.locate(t_, self.landdoc_pegs())
+                if loc is not None:
+                    out.update(loc["known"])
+                    continue
+                note = (f"⚠ ช่องหมุดที่รู้พิกัด «{t_}» อ่านไม่ได้ — ไม่ได้ใช้ (รายงานเป็นพิกัดท้องถิ่น) · ใส่ ชื่อ, E, N "
+                        "หรือ ละติจูด, ลองจิจูด หรือเลขระวางพร้อมมาตราส่วน เช่น 4625 II 2400-2 (1:1000)")
+                out_box = getattr(self, "ld_out", None)
+                if out_box is not None and note not in out_box.toPlainText():
+                    out_box.appendPlainText(note)
         return out
 
     def parcel_run(self):
@@ -3569,6 +3583,18 @@ class SurveyPanel(QWidget):
         from core import wanic_parcel as PA
         loc = PA.locate(text, self.landdoc_pegs())
         if loc is None:
+            import re
+            parts = [x for x in re.split(r"[,\t]+", text) if x.strip()]
+            try:
+                ok = len(parts) >= 3 and all(float(x.replace(" ", "")) or True for x in parts[1:3])
+            except ValueError:
+                ok = False
+            if not ok:
+                if re.match(r"^\s*\d{4}\b", text):
+                    raise ValueError(f"เลขระวาง «{text}» ต้องมีมาตราส่วนด้วย เช่น 4625 II 2400-2 (1:1000) — หมายเลขแผ่นย่อย "
+                                     "(-1, -2 …) ขึ้นกับมาตราส่วน ดูมาตราส่วนที่พิมพ์ในโฉนดหรือรูปแผนที่")
+                raise ValueError(f"อ่านตำแหน่ง «{text}» ไม่ได้ — ใส่ ชื่อหมุด, E, N หรือ ละติจูด, ลองจิจูด "
+                                 "หรือลิงก์ Google Maps หรือเลขระวางพร้อมมาตราส่วน")
             self.pa_k1.setText(text)
             return True
         (nm, (E, N)), = loc["known"].items()

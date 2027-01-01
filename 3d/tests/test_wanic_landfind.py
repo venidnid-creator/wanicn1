@@ -208,3 +208,24 @@ def test_the_report_is_a_book_with_a_cover_and_contents(tmp_path):
     assert heads[0] == "ข้อมูลแปลง เอกสารที่ดิน และเลขระวาง"
     assert any("รัศมี 50 ม." in h for h in heads) and not any("รัศมี 10 ม." in h for h in heads)
     assert PR.thai_date(__import__("datetime").date(2026, 12, 31)) == "31 ธันวาคม 2569"
+
+
+def test_an_unreadable_known_peg_does_not_stop_the_report():
+    """Owner 1 Jan (screenshot): «อ่านหมุดที่รู้พิกัดไม่ได้: «4625»» stopped «ส่งออกรายงานแปลง». Now the box is read as a
+    sheet / lat-long when it is one, else left out with a note; a sheet number without its scale is asked for."""
+    import pytest
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_rai.setValue(0)
+    sp.ld_ngan.setValue(3)
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
+    sp.pa_k1.setText("4625")
+    assert sp._pa_known() == {} and "4625" in sp.ld_out.toPlainText()
+    sp.parcel_run()                                                 # no error: local coordinates
+    sp.pa_k1.setText("4625 II 2400-2 (1:1000)")
+    assert list(sp._pa_known()) == ["A"]
+    with pytest.raises(ValueError, match="มาตราส่วน"):
+        sp._ld_tie("4625 II 2400-2")
+    sp.pa_k1.clear()
