@@ -224,8 +224,42 @@ def test_an_unreadable_known_peg_does_not_stop_the_report():
     sp.pa_k1.setText("4625")
     assert sp._pa_known() == {} and "4625" in sp.ld_out.toPlainText()
     sp.parcel_run()                                                 # no error: local coordinates
+    assert sp._ld_real(ask=False) is False                          # «4625» alone is not a tie (imagery asks)
     sp.pa_k1.setText("4625 II 2400-2 (1:1000)")
     assert list(sp._pa_known()) == ["A"]
     with pytest.raises(ValueError, match="มาตราส่วน"):
         sp._ld_tie("4625 II 2400-2")
+    sp.pa_k1.clear()
+
+
+def test_the_deeds_road_along_a_side_and_its_sheet_scale():
+    """Owner 1 Jan: «โฉนดมีทางสาธารณะ แต่ไม่สร้าง» — a road built from the side the deed draws it on (outside the
+    parcel, half its width off the side); the deed's «มาตราส่วนในระวาง ๑:๑๐๐๐» completes a sheet typed without it."""
+    import math
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_landdoc as LD
+    sp = SurveyPanel()
+    sp.ld_rai.setValue(0)
+    sp.ld_ngan.setValue(3)
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
+    labs = sp.road_sides()
+    assert len(labs) == 4 and labs[0][0].startswith("A → B")
+    sp.ld_road_w.setValue(6.0)
+    (g, roads), = sp.landdoc_road_sides([0])
+    pts = g.ext["wanic_site_road"]["pts"]
+    pegs = sp.landdoc_pegs()
+    side_y = pegs[1][2] - pegs[0][2]                                  # model coordinates: from the first peg
+    ys = [p[1] for p in pts]
+    inside = sum(1 for p in pts if 0 < p[1] - side_y < 30) + sum(1 for p in pts if 0 < side_y - p[1] < 30)
+    assert all(abs(abs(y - side_y) - 3.0) < 1e-6 for y in ys)         # 3 m off the side (half of 6 m)
+    assert math.dist(pts[0], pts[1]) > 40                              # past both ends
+    two = sp.landdoc_road_sides([0, 3])
+    assert len(two) == 2
+    t = "ระวาง 4625 II 2498-2   เลขที่ดิน 56\nมาตราส่วนในระวาง ๑: ๑๐๐๐"
+    sp.ld_doc = LD.parse_text(t)
+    assert sp._with_sheet_scale("4625 II 2498-2") == "4625 II 2498-2 (1:1000)"
+    sp.pa_k1.setText("4625 II 2498-2")
+    assert list(sp._pa_known()) == [pegs[0][0]]
     sp.pa_k1.clear()

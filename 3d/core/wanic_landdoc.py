@@ -213,7 +213,10 @@ def parse_text(text: str) -> dict:
     fields = {}
     for key, pat in (("deed", r"(?:โฉนด(?:ที่ดิน)?\s*เลขที่|เลขโฉนด(?:ที่ดิน)?)\s*[:：]?\s*(\d[\d,]*)"),
                      ("parcel", r"เลขที่ดิน\s*[:：]?\s*(\d+)"), ("survey", r"หน้าสำรวจ\s*[:：]?\s*(\d+)"),
-                     ("rawang", r"ระวาง\s*[:：]?\s*([0-9A-Za-zIV ]{4,20}?)(?=\s{2}|\n|เลข|$)"),
+                     ("rawang", r"ระวาง\s*[:：]?\s*(\d{4}\s*(?:IV|I{1,3}|[1-4])\s*\d{4}(?:\s*-\s*\d{1,2})?"
+                                r"|[0-9A-Za-zIV ]{4,20}?(?=\s{2}|\n|เลข|$))"),
+                     # «มาตราส่วนในระวาง ๑:๑๐๐๐» (owner 1 Jan, a Phuket deed): the sheet's scale, for its sub-sheet number
+                     ("rawang_scale", r"มาตราส่วนในระวาง\s*[:：]?\s*1\s*[:：]\s*([\d,]+)"),
                      ("tambon", r"ตำบล\s*([^\s\d]+)"), ("amphoe", r"อำเภอ\s*([^\s\d]+)"),
                      ("province", r"จังหวัด\s*([^\s\d]+)")):
         m = re.search(pat, t)

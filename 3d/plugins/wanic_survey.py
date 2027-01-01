@@ -3028,6 +3028,13 @@ class SurveyPanel(QWidget):
                        " ในโมเดล และถนนจริงในแบบผังบริเวณ (ด้านแปลงที่ติดถนนเลือกให้อัตโนมัติ)")
         brd.clicked.connect(lambda: _safe(self, self.landdoc_road))
         row.addWidget(brd)
+        # owner 1 Jan «โฉนดมีทางสาธารณะ แต่ไม่สร้าง»: the road the deed's sketch draws along a side of the parcel,
+        # built from the side itself — no line to draw
+        bside = QPushButton("🛣 สร้างถนนตามด้านที่ติดถนน (ในโฉนด)…")
+        bside.setToolTip("เลือกด้านแปลงที่รูปแผนที่ในโฉนดเขียนว่าติดถนน/ทางสาธารณะ (เช่น หมุด 4 → หมุด 5) — ได้ผิวถนน"
+                         "กว้างตามที่กรอก ขนานด้านนั้นนอกแปลง ในโมเดลและแบบผังบริเวณ · เลือกได้หลายด้าน (ถนนหัวมุม)")
+        bside.clicked.connect(lambda: _safe(self, self.landdoc_road_sides))
+        row.addWidget(bside)
         row.addStretch(1)
         v.addLayout(row)
         # owner 30 Dec «และมาตราส่วนด้วย เพื่อให้ง่ายต่อการทำงานต่อในจอคอมพิวเตอร์»: the working scale sizes the peg
@@ -3202,7 +3209,7 @@ class SurveyPanel(QWidget):
         known = {}
         if table and not PA._real([(e, n) for _m, e, n in table]) and self.pa_k1.text().strip():
             known = self._pa_known()
-            tied = PA.tie([(e, n) for _m, e, n in table], known, [m for m, _e, _n in table])
+            tied = known and PA.tie([(e, n) for _m, e, n in table], known, [m for m, _e, _n in table])
             if tied:
                 table = [(m, e, n) for (m, _e, _n), (e, n) in zip(table, tied["pts"])]
         out = PA.parse_parcels(rows, table)
@@ -3423,7 +3430,7 @@ class SurveyPanel(QWidget):
                 # owner 1 Jan (the report stopped on «4625»): a sheet number, a lat/long or a link in the box is
                 # read as such; anything else is left out with a note — the report goes on in local coordinates
                 from core import wanic_parcel as PA
-                loc = PA.locate(t_, self.landdoc_pegs())
+                loc = PA.locate(self._with_sheet_scale(t_), self.landdoc_pegs())
                 if loc is not None:
                     out.update(loc["known"])
                     continue
@@ -3564,8 +3571,8 @@ class SurveyPanel(QWidget):
         pegs = self.landdoc_pegs()
         if len(pegs) < 3:
             raise ValueError("ใส่หมุดอย่างน้อย 3 หมุดก่อน")
-        if PA._real([(e, n) for _nm, e, n in pegs]) or self.pa_k1.text().strip():
-            return True
+        if PA._real([(e, n) for _nm, e, n in pegs]) or (self.pa_k1.text().strip() and self._pa_known()):
+            return True                                    # a box that reads as nothing is not a tie (owner 1 Jan)
         if not ask:
             return False
         from PySide6.QtWidgets import QInputDialog
@@ -3578,9 +3585,19 @@ class SurveyPanel(QWidget):
             return False
         return self._ld_tie(t_.strip())
 
+    def _with_sheet_scale(self, text: str) -> str:
+        """A sheet number typed without its scale takes the deed's «มาตราส่วนในระวาง» when the deed was read."""
+        import re
+        f = ((getattr(self, "ld_doc", None) or {}).get("fields") or {})
+        sc = str(f.get("rawang_scale") or "").replace(",", "")
+        if sc and re.match(r"^\s*\d{4}\s*(IV|I{1,3}|[1-4])\s*\d{4}\s*-\s*\d{1,2}\s*$", text) and "1:" not in text:
+            return f"{text.strip()} (1:{sc})"
+        return text
+
     def _ld_tie(self, text: str) -> bool:
         """A latitude/longitude, a Google Maps link or a sheet number → the pegs tied there; else «name, E, N»."""
         from core import wanic_parcel as PA
+        text = self._with_sheet_scale(text)
         loc = PA.locate(text, self.landdoc_pegs())
         if loc is None:
             import re
@@ -3788,6 +3805,70 @@ class SurveyPanel(QWidget):
                                     + (" — ใส่ในแบบผังบริเวณแล้ว (ด้านแปลงที่ติดถนน: ด้านที่ใกล้แนวถนนที่สุด)" if put else
                                        " — ยังไม่มีอาคาร: แบบผังบริเวณจะใช้ถนนนี้เมื่อสร้างอาคาร"))
         return g, roads
+
+    def road_sides(self) -> list:
+        """The sides of the parcel [(label, i)] for the road picker: «หมุด 4 → หมุด 5 (69.54 ม.)»."""
+        pegs = self.landdoc_pegs()
+        out = []
+        for i in range(len(pegs)):
+            a, b = pegs[i], pegs[(i + 1) % len(pegs)]
+            out.append((f"{a[0]} → {b[0]} ({math.dist(a[1:], b[1:]):,.2f} ม.)", i))
+        return out
+
+    def landdoc_road_sides(self, sides=None):
+        """The road along the parcel's sides ``sides`` (indices of the peg table's sides; None: asked): the centre line
+        half the width outside the side, a road width past each end, built as «สร้างถนนจากเส้นที่เลือก»."""
+        pegs = self.landdoc_pegs()
+        if len(pegs) < 3:
+            raise ValueError("ใส่หมุดรอบแปลงอย่างน้อย 3 หมุดก่อน")
+        if sides is None:
+            from PySide6.QtWidgets import QDialog, QDialogButtonBox, QListWidget, QListWidgetItem
+            dlg = QDialog(self)
+            dlg.setWindowTitle("ด้านแปลงที่ติดถนน (ดูรูปแผนที่ในโฉนด)")
+            lay = QVBoxLayout(dlg)
+            lay.addWidget(QLabel("ติ๊กด้านที่รูปแผนที่ในโฉนดเขียนว่าติด «ถนน…» หรือ «ทางสาธารณะประโยชน์» (ถนนหัวมุมติ๊กได้ 2 ด้าน)"))
+            lst = QListWidget()
+            for lab, i in self.road_sides():
+                it = QListWidgetItem(lab)
+                it.setData(Qt.UserRole, i)
+                it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+                it.setCheckState(Qt.Unchecked)
+                lst.addItem(it)
+            lay.addWidget(lst)
+            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            lay.addWidget(bb)
+            if not dlg.exec():
+                return []
+            sides = [lst.item(r).data(Qt.UserRole) for r in range(lst.count())
+                     if lst.item(r).checkState() == Qt.Checked]
+        if not sides:
+            raise ValueError("ยังไม่ได้เลือกด้านที่ติดถนน")
+        w = float(self.ld_road_w.value())
+        o = (pegs[0][1], pegs[0][2])
+        xy = [(e - o[0], n - o[1]) for _m, e, n in pegs]
+        area2 = sum(xy[i][0] * xy[(i + 1) % len(xy)][1] - xy[(i + 1) % len(xy)][0] * xy[i][1] for i in range(len(xy)))
+        ccw = area2 > 0
+        base = self.ld_road_name.text().strip() or "ถนนสาธารณะ"
+        made = []
+        for k, i in enumerate(sorted(set(int(x) for x in sides))):
+            (ax, ay), (bx, by) = xy[i % len(xy)], xy[(i + 1) % len(xy)]
+            L = math.hypot(bx - ax, by - ay)
+            if L < 1e-6:
+                continue
+            ux, uy = (bx - ax) / L, (by - ay) / L
+            nx, ny = (uy, -ux) if ccw else (-uy, ux)               # outward of the parcel
+            d = w / 2
+            a = (ax + nx * d - ux * w, ay + ny * d - uy * w)
+            b = (bx + nx * d + ux * w, by + ny * d + uy * w)
+            if len(sides) > 1:
+                self.ld_road_name.setText(f"{base} {k + 1}")
+            try:
+                made.append(self.landdoc_road([a, b]))
+            finally:
+                self.ld_road_name.setText(base)
+        return made
 
     def landdoc_make_many(self):
         """Every parcel of the «หลายแปลง» table into the model at its real place against the others: the shared pegs
