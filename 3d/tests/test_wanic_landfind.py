@@ -573,3 +573,31 @@ def test_zoning_colour_on_the_parcel_and_what_may_be_built():
     assert "สร้างอะไรได้บ้าง" in sp.ld_out.toPlainText()
     sp.zoning_on_parcel("ภูเก็ต", "สีเขียว")                              # again: replaced, not doubled
     assert sum(1 for x in app.scene.groups if (x.ext or {}).get("wanic_zoning_parcel")) == 1
+
+
+def test_province_control_pegs_import_near_and_traverse_start(tmp_path, monkeypatch):
+    """Owner 1 Jan «ทำได้เลย 7»: the province's control pegs from a list file, the nearest to the parcel, the start."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    from core import wanic_controlpegs as CP
+    f = tmp_path / "pegs.csv"
+    f.write_text("ชื่อหมุด,N,E,Z\nD10001,900250.000,424300.000,18.520\nD10002,900900.000,425100.000,22.100\n"
+                 "D10003,905000.000,430000.000,40.000\n", encoding="utf-8")
+    r = CP.import_list("ภูเก็ต", f, issued="2026-01-15")
+    assert r == {"added": 3, "updated": 0, "kept": 0, "count": 3}
+    g = tmp_path / "new.txt"
+    g.write_text("D10002  900900.500  425100.000  22.150\n", encoding="utf-8")       # a newer issue, one peg updated
+    r = CP.import_list("ภูเก็ต", g, issued="2027-01-01")
+    assert r["updated"] == 1 and r["count"] == 3 and CP.pegs("ภูเก็ต")["D10002"]["was"]["N"] == 900900.0
+    near = CP.near("ภูเก็ต", 424400.0, 900100.0, k=2)
+    assert [x[0] for x in near] == ["D10001", "D10002"] and abs(near[0][2] - __import__("math").hypot(100, 150)) < 1e-6
+    assert "ตรวจว่ามีประกาศ" in CP.due("ภูเก็ต", today=__import__("datetime").date(2028, 3, 1))
+    assert CP.due("ภูเก็ต", today=__import__("datetime").date(2027, 3, 1)) == ""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 424400.0, 900100.0), ("B", 424471.0, 900102.0), ("C", 424480.0, 900067.0)])
+    sp._parcel_centre = lambda: (424450.0, 900090.0, 47, "WGS84")
+    sp._job_province = lambda: "ภูเก็ต"
+    pa, _pb = sp.control_pegs_use("D10001", "D10002")
+    assert sp.t_E.value() == 424300.0 and sp.t_az.text() == CP.azimuth_dms((424300.0, 900250.0), (425100.0, 900900.5))

@@ -3024,6 +3024,10 @@ class SurveyPanel(QWidget):
         bzp.setToolTip("ระบายสีผังเมืองบนแปลงในโมเดล และบอกว่าสร้างอะไรได้/ห้ามอะไร ตามข้อของประกาศ")
         bzp.clicked.connect(lambda: _safe(self, self.zoning_on_parcel))
         row.addWidget(bzp)
+        bcp = QPushButton("📍 หมุดหลักฐานจังหวัด…")
+        bcp.setToolTip("หมุดหลักฐานแผนที่ (N E Z) ของจังหวัดที่ใกล้แปลง — นำเข้ารายการหมุดจากไฟล์ แล้วใช้เป็นจุดเริ่มวงรอบ")
+        bcp.clicked.connect(lambda: _safe(self, self.control_pegs_open))
+        row.addWidget(bcp)
         # owner 1 Jan (LandsMaps screenshot «ต้องการแบบนี้»): the parcel's own data from LandsMaps — the site lets no
         # program read it, so it opens with the search ready and the user pastes the «ข้อมูลแปลงที่ดิน» box back
         blm = QPushButton("🌐 ข้อมูลแปลงจาก LandsMaps…")
@@ -3777,6 +3781,119 @@ class SurveyPanel(QWidget):
                                           dlg.area.currentData() if dlg.area.count() else None)
             except Exception:                              # noqa: BLE001 — the colour on the parcel is a help
                 pass
+        return dlg
+
+    def _job_province(self) -> str:
+        f = ((getattr(self, "ld_doc", None) or {}).get("fields") or {})
+        prov = str(f.get("province") or "")
+        if not prov:
+            try:
+                pn = self._building_panel()
+                prov = str(pn.data().get("province") or "") if pn is not None else ""
+            except Exception:                              # noqa: BLE001
+                prov = ""
+        return prov
+
+    def control_pegs_near(self, province: str = None, k: int = 5) -> list:
+        """The province's control pegs nearest the parcel: [(name, peg, metres, azimuth)] (core.wanic_controlpegs)."""
+        from core import wanic_controlpegs as CP
+        prov = province or self._job_province()
+        c = self._parcel_centre()
+        if c is None:
+            raise ValueError("ยังไม่ทราบตำแหน่งแปลง — ผูกหมุดแปลงกับพิกัดจริงก่อน (หมุดที่รู้พิกัด หรือค่าพิกัดจาก LandsMaps)")
+        e, n, zone, datum = c[0], c[1], c[2], c[3]
+        out = []
+        for name, p, d, az in CP.near(prov, e, n, k=k * 3, zone=zone):
+            if (p.get("datum") or "WGS84") != datum:       # the list's datum to the parcel's (กมร. 102-2551)
+                la, lo = S.from_utm(p["E"], p["N"], int(p.get("zone") or zone), p["datum"])[:2]
+                la, lo, _h = S.shift(la, lo, 0, p["datum"], datum, "KMR102")
+                u = S.to_utm(la, lo, datum, zone)
+                p = dict(p, E=u["E"], N=u["N"], datum=datum, note=f"แปลงจาก {p['datum']}")
+                d = math.hypot(p["E"] - e, p["N"] - n)
+                az = math.degrees(math.atan2(p["E"] - e, p["N"] - n)) % 360.0
+            out.append((name, p, d, az))
+        return sorted(out, key=lambda x: x[2])[:k]
+
+    def control_pegs_use(self, a: str, b: str, province: str = None):
+        """Peg ``a`` as the traverse's start and ``b`` its back sight (the azimuth a → b) in the traverse tab."""
+        from core import wanic_controlpegs as CP
+        P = dict((nm, p) for nm, p, _d, _az in self.control_pegs_near(province, k=50))
+        if a not in P or b not in P:
+            raise ValueError("เลือกหมุดหลักฐาน 2 หมุด (จุดตั้งกล้องและหมุดส่องหลัง)")
+        pa, pb = P[a], P[b]
+        self.t_E.setValue(pa["E"])
+        self.t_N.setValue(pa["N"])
+        self.t_az.setText(CP.azimuth_dms((pa["E"], pa["N"]), (pb["E"], pb["N"])))
+        self.ld_out.appendPlainText(f"\nเริ่มวงรอบที่หมุดหลักฐาน {a} (E {pa['E']:,.3f} N {pa['N']:,.3f}"
+                                    + (f" Z {pa['Z']:.3f}" if pa.get("Z") is not None else "") +
+                                    f") ส่องหลังไป {b} อาซิมุท {self.t_az.text()} — ที่มา: {pa.get('source', '')}")
+        return pa, pb
+
+    def control_pegs_open(self):
+        """หมุดหลักฐานจังหวัด: import a list, see the pegs near the parcel, pick two to start the traverse."""
+        from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout
+        from core import wanic_controlpegs as CP
+        prov = self._job_province()
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"หมุดหลักฐานแผนที่ จังหวัด{prov or '?'}")
+        lay = QVBoxLayout(dlg)
+        info = QLabel()
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        t = QTableWidget(0, 7)
+        t.setHorizontalHeaderLabels(["หมุด", "E", "N", "Z", "ห่างแปลง (ม.)", "ทิศจากแปลง", "ที่มา"])
+        lay.addWidget(t)
+        row = QHBoxLayout()
+        bimp = QPushButton("นำเข้ารายการหมุด (CSV/Excel/PDF)…")
+        cancels = QCheckBox("แทนทั้งชุด (ฉบับเก่ายกเลิก)")
+        buse = QPushButton("ใช้ 2 หมุดที่เลือกเป็นจุดเริ่มวงรอบ")
+        for w_ in (bimp, cancels, buse):
+            row.addWidget(w_)
+        lay.addLayout(row)
+
+        def fill():
+            try:
+                rows = self.control_pegs_near(prov, k=10)
+                msg = ""
+            except ValueError as ex:
+                rows, msg = [(nm, p, None, None) for nm, p in list(CP.pegs(prov).items())[:50]], str(ex)
+            t.setRowCount(len(rows))
+            for i, (nm, p, d, az) in enumerate(rows):
+                vals = [nm, f"{p['E']:,.3f}", f"{p['N']:,.3f}", "" if p.get("Z") is None else f"{p['Z']:.3f}",
+                        "" if d is None else f"{d:,.1f}", "" if az is None else f"{az:.1f}°",
+                        f"{p.get('source', '')} {p.get('issued', '')}".strip() + (f" ({p['note']})" if p.get("note") else "")]
+                for j, v_ in enumerate(vals):
+                    t.setItem(i, j, QTableWidgetItem(v_))
+            t.resizeColumnsToContents()
+            info.setText(" · ".join(x for x in (f"{len(CP.pegs(prov))} หมุดในจังหวัด{prov}" if prov else
+                                                 "ยังไม่ทราบจังหวัดของงาน", CP.due(prov) if prov else "", msg) if x))
+
+        def imp():
+            path, _f = QFileDialog.getOpenFileName(dlg, "รายการหมุดหลักฐานแผนที่", "",
+                                                   "รายการหมุด (*.csv *.tsv *.txt *.xlsx *.xls *.pdf)")
+            if not path:
+                return
+            r = CP.import_list(prov, path, cancels=cancels.isChecked())
+            self.ld_out.appendPlainText(f"\nนำเข้าหมุดหลักฐานจังหวัด{prov}: ใหม่ {r['added']} ปรับปรุง {r['updated']} "
+                                        f"คงเดิม {r['kept']} (รวม {r['count']} หมุด)")
+            fill()
+
+        def use():
+            sel = sorted({i.row() for i in t.selectedIndexes()})
+            if len(sel) != 2:
+                raise ValueError("เลือก 2 แถว: จุดตั้งกล้อง แล้วหมุดส่องหลัง")
+            self.control_pegs_use(t.item(sel[0], 0).text(), t.item(sel[1], 0).text(), prov)
+            dlg.accept()
+        bimp.clicked.connect(lambda: _safe(self, imp))
+        buse.clicked.connect(lambda: _safe(self, use))
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if not prov:
+            raise ValueError("ยังไม่ทราบจังหวัดของงาน — นำเข้าโฉนดหรือเลือกจังหวัดในแผงอาคารก่อน")
+        fill()
+        dlg.resize(820, 420)
+        dlg.exec()
         return dlg
 
     # the colours of the land-use plans (กฎกระทรวง/ประกาศผังเมืองรวม: the legend of the map)
