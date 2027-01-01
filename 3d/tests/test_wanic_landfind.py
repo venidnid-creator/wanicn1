@@ -619,3 +619,27 @@ def test_peg_names_from_the_sketch_and_azimuth_bearing_at_every_peg():
     st = {s["name"]: s for s in P.stations(sides)}
     assert st["B"]["back_to"] == "A" and st["B"]["back_dms"].startswith("270") and st["B"]["back_bearing"].endswith("90°00′00″ W")
     assert st["B"]["fore_to"] == "C" and st["B"]["fore_dms"].startswith("0") and st["B"]["fore_bearing"].startswith("N 0")
+
+
+def test_subdivide_the_parcel_and_take_a_public_way():
+    """Owner 1 Jan «ปุ่มแบ่งที่ดิน และปุ่มหักเป็นทางสาธารณะ … แบ่งกี่แปลง ทางกว้างกี่เมตร มีกี่ด้าน จากขอบที่ดิน»."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from tests.test_wanic_building import _App
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_subdivide as SD
+    app = _App(Scene())
+    sp = SurveyPanel(app)
+    sp.ld_fill([("0282", 0.0, 0.0), ("1044", -1.305, 2.911), ("0929", -1.573, 33.934), ("0856", 68.169, 34.703),
+                ("1301", 86.374, 33.699), ("0073", 78.978, -1.205), ("0728", 8.902, -1.740)])
+    r = sp.subdivide(4, 6.0, [5], 5)                                   # the way along the south side 0073 → 0728
+    assert abs(r["area"] - 3000.0) < 0.05 and r["way_area"] > 400
+    assert abs(sum(x["area"] for x in r["lots"]) + r["way_area"] - r["area"]) < 0.05
+    assert max(x["area"] for x in r["lots"]) - min(x["area"] for x in r["lots"]) < 0.05       # equal lots
+    assert all(x["front"] > 5 for x in r["lots"])                     # every lot reaches the way
+    assert "หักทางสาธารณะกว้าง 6.00 ม." in sp.ld_out.toPlainText()
+    sp.subdivide(3, 0.0)                                              # again: replaced, no way
+    g = [x for x in app.scene.groups if (x.ext or {}).get("wanic_subdivide")]
+    assert len(g) == 3
+    assert SD.subdivide([(0, 0), (100, 0), (100, 100), (0, 100)], 12)["notes"][0] == SD.LAW_ALLOT

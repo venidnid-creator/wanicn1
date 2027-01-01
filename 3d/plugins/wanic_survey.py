@@ -3120,6 +3120,10 @@ class SurveyPanel(QWidget):
         b2.clicked.connect(lambda: _safe(self, self.landdoc_make))
         row.addWidget(b1)
         row.addWidget(b2)
+        bsd = QPushButton("✂ แบ่งแปลง / หักทางสาธารณะ…")
+        bsd.setToolTip("แบ่งที่ดินเป็นกี่แปลงเท่า ๆ กัน และหักแนวทางสาธารณะกว้างตามที่กรอก ตามด้านที่เลือกจากขอบที่ดิน")
+        bsd.clicked.connect(lambda: _safe(self, self.subdivide_open))
+        row.addWidget(bsd)
         v.addLayout(row)
         # owner 31 Dec «วัดที่ดินมากกว่า 1 แปลง ใช้บางหมุดที่ติดต่อกันเป็นหมุดเดียวกัน ให้สร้างรูปแต่ละแปลง และแยกรายงาน»
         lb_m = QLabel("หลายแปลง (หมุดที่ติดกันใช้ร่วมกันได้): ใส่ชื่อแปลง หมุดรอบแปลงตามลำดับจากตารางด้านบน "
@@ -3796,6 +3800,134 @@ class SurveyPanel(QWidget):
             except Exception:                              # noqa: BLE001 — the colour on the parcel is a help
                 pass
         return dlg
+
+    def subdivide_open(self):
+        """แบ่งแปลง / หักทางสาธารณะ (owner 1 Jan): the user types how many lots, the way's width and the sides it runs
+        along (from the parcel's edge), and the side the lots face."""
+        from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox
+        sides = self.road_sides()
+        if len(sides) < 3:
+            raise ValueError("ต้องมีหมุดรอบแปลงอย่างน้อย 3 หมุดในตาราง")
+        try:                                               # each side with the way it faces: «… — ด้านทิศใต้»
+            from core import wanic_parcel as PA
+            pg_ = self.landdoc_pegs()
+            fc_ = {s_["i"]: s_["face"] for s_ in PA._sides([m for m, _e, _n in pg_], [(e, n) for _m, e, n in pg_])}
+            sides = [(f"{lab} — ด้านทิศ{fc_[i]}" if i in fc_ else lab, i) for lab, i in sides]
+        except Exception:                                  # noqa: BLE001 — the labels are a help
+            pass
+        dlg = QDialog(self)
+        dlg.setWindowTitle("แบ่งแปลงที่ดิน / หักเป็นทางสาธารณะ")
+        lay = QVBoxLayout(dlg)
+        tip = QLabel("ตัวอย่าง: แบ่ง 4 แปลง · ทางกว้าง 6.00 ม. ตามด้านทิศใต้ (ด้านที่ติดถนน) · แปลงหันหน้าออกทาง — "
+                     "โปรแกรมหักแถบทางกว้างตามที่กรอกเข้ามาจากขอบที่ดินตามด้านที่ติ๊ก แล้วแบ่งที่เหลือเป็นแปลงเนื้อที่เท่ากัน "
+                     "ทุกแปลงติดทาง")
+        tip.setWordWrap(True)
+        lay.addWidget(tip)
+        f = QFormLayout()
+        n_ = QSpinBox()
+        n_.setRange(1, 200)
+        n_.setValue(4)
+        f.addRow("จำนวนแปลงที่จะแบ่ง", n_)
+        w_ = QDoubleSpinBox()
+        w_.setRange(0.0, 50.0)
+        w_.setDecimals(2)
+        w_.setSuffix(" ม.")
+        w_.setValue(6.0)
+        f.addRow("ทางสาธารณะกว้าง (0 = ไม่หัก)", w_)
+        lay.addLayout(f)
+        lay.addWidget(QLabel("ทางอยู่ตามด้านใดของแปลง (เลือกได้หลายด้าน):"))
+        boxes = []
+        for lab, i in sides:
+            cb = QCheckBox(lab)
+            boxes.append((cb, i))
+            lay.addWidget(cb)
+        fr = QComboBox()
+        for lab, i in sides:
+            fr.addItem(lab, i)
+        f2 = QFormLayout()
+        f2.addRow("แปลงหันหน้าออกด้าน (แนวแบ่งตั้งฉากกับด้านนี้)", fr)
+        lay.addLayout(f2)
+        nm = QLineEdit()
+        nm.setPlaceholderText("ชื่อแปลง คั่นด้วยเว้นวรรค (ว่าง = แปลงที่ 1, 2, …)")
+        lay.addWidget(nm)
+
+        def pick(_c=None):
+            on = [i for cb, i in boxes if cb.isChecked()]
+            if on and fr.currentData() not in on:
+                fr.setCurrentIndex(fr.findData(on[0]))
+        for cb, _i in boxes:
+            cb.toggled.connect(pick)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if not dlg.exec():
+            return None
+        return self.subdivide(n_.value(), w_.value(), [i for cb, i in boxes if cb.isChecked()], fr.currentData(),
+                              nm.text().split())
+
+    def subdivide(self, lots: int, way_w: float = 0.0, way_sides=(), front=None, names=None) -> dict:
+        """The lots and the public way in the model (faces on the ground, a label on each) and the table in the
+        panel's output; the result kept in ``self._subdiv`` (core.wanic_subdivide)."""
+        from core import wanic_subdivide as SD
+        from core.group import Group
+        from core.mesh import Mesh
+        from PySide6.QtGui import QVector3D as _V
+        pegs = self.landdoc_pegs()
+        o = (pegs[0][1], pegs[0][2])
+        ring = [(e - o[0], n - o[1]) for _m, e, n in pegs]
+        r = SD.subdivide(ring, lots, way_w, way_sides, front, names)
+        groups, labels = [], []
+        cols = ((0.78, 0.90, 0.62), (0.95, 0.85, 0.55), (0.70, 0.85, 0.95), (0.95, 0.72, 0.70))
+        for k, lot in enumerate(r["lots"]):
+            m = Mesh()
+            fc = m.add_face([_V(x, y, 0.013) for x, y in lot["ring"]])
+            if fc is not None:
+                fc.attrs.update({"color": cols[k % len(cols)], "mat": "แปลงแบ่งย่อย"})
+            g = Group(m, name=f"{lot['name']} เนื้อที่ {lot['rai']} ({lot['area']:,.2f} ตร.ม.)")
+            g.ext = {"wanic_subdivide": {"lot": k, "area": lot["area"]}}
+            groups.append(g)
+            cx = sum(x for x, _y in lot["ring"]) / len(lot["ring"])
+            cy = sum(y for _x, y in lot["ring"]) / len(lot["ring"])
+            labels.append(((cx, cy), f"{lot['name']}\n{lot['rai']}"))
+        for part in r["way_parts"]:
+            m = Mesh()
+            fc = m.add_face([_V(x, y, 0.016) for x, y in part])
+            if fc is not None:
+                fc.attrs.update({"color": (0.55, 0.55, 0.57), "mat": "ทางสาธารณะ"})
+            g = Group(m, name=f"ทางสาธารณะ กว้าง {way_w:.2f} ม. เนื้อที่ {SD.rai_text(r['way_area'])}")
+            g.ext = {"wanic_subdivide": {"way": True, "area": r["way_area"]}}
+            groups.append(g)
+        if self.app is not None and getattr(self.app, "viewport", None) is not None:
+            from core.history import (AddTextLabelCommand, CompoundCommand, DeleteGroupCommand, DeleteTextLabelsCommand,
+                                      InsertGroupCommand)
+            from core.textlabel import TextLabel
+            from core import wanic_landdoc as LD
+            sc = self.app.scene
+            old = [x for x in getattr(sc, "groups", []) or [] if (getattr(x, "ext", None) or {}).get("wanic_subdivide")]
+            tl = [TextLabel(_V(x, y, 0.08), _V(0.0, 0.0, 1.2), t, LD.LAYER) for (x, y), t in labels]
+            oldl = [t for t in getattr(self, "_subdiv_labels", []) or [] if t in (sc.text_labels or [])]
+            cmds = [DeleteGroupCommand(x) for x in old] + ([DeleteTextLabelsCommand(oldl)] if oldl else [])
+            cmds += [InsertGroupCommand(g) for g in groups] + [AddTextLabelCommand(t) for t in tl]
+            self.app.viewport.history.execute(CompoundCommand(cmds))
+            self._subdiv_labels = tl
+            self.app.viewport.update()
+        lines = [f"\nแบ่งแปลง: เนื้อที่เดิม {SD.rai_text(r['area'])} ({r['area']:,.2f} ตร.ม.)"]
+        if r["way_area"]:
+            lines.append(f"  หักทางสาธารณะกว้าง {way_w:.2f} ม. ตามด้าน " +
+                         ", ".join(lab for lab, i in self.road_sides() if i in [int(x) for x in way_sides]) +
+                         f": {SD.rai_text(r['way_area'])} ({r['way_area']:,.2f} ตร.ม.)")
+        lines.append(f"  เหลือแบ่ง {SD.rai_text(r['net'])} ({r['net']:,.2f} ตร.ม.) เป็น {len(r['lots'])} แปลงเท่ากัน")
+        for lot in r["lots"]:
+            lines.append(f"  {lot['name']}: {lot['rai']} ({lot['area']:,.2f} ตร.ม.) · หน้ากว้างประมาณ {lot['width']:,.2f} ม. "
+                         f"· ลึกประมาณ {lot['depth']:,.2f} ม." + (f" · ติดทาง {lot['front']:,.2f} ม." if r["way_area"] else ""))
+            lines.append("     มุมแปลง (E, N): " + " · ".join(f"({x + o[0]:,.3f}, {y + o[1]:,.3f})" for x, y in lot["ring"]))
+        for t in r["notes"]:
+            lines.append("  ⚠ " + t)
+        lines.append("  แนวแบ่งเป็นการออกแบบเบื้องต้น — การแบ่งแยกจริงต้องรังวัดโดยเจ้าพนักงานที่ดินหรือช่างรังวัดเอกชนที่ได้รับอนุญาต")
+        self.ld_out.appendPlainText("\n".join(lines))
+        self._subdiv = r
+        return r
 
     def _job_province(self) -> str:
         f = ((getattr(self, "ld_doc", None) or {}).get("fields") or {})
