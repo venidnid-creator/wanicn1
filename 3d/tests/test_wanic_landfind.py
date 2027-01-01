@@ -773,3 +773,31 @@ def test_the_level_tab_carries_the_pegs_heights():
     k = next(i for i in range(sp.tabs.count()) if sp.tabs.tabText(i) == "ระดับ")
     assert sp.fill_from_parcel(k)
     assert abs(sp.l_rl.value() - 15.20) < 1e-9 and "16.1000" in sp.l_out.toPlainText()
+
+
+def test_level_book_level_line_gnss_fill_and_example_banner():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 424362.4, 900100.3, 15.20), ("B", 424360.9, 900134.2, 15.85), ("C", 424448.8, 900133.9, 16.10)])
+
+    def tab(prefix):
+        return next(k for k in range(sp.tabs.count()) if sp.tabs.tabText(k).startswith(prefix))
+    assert sp.fill_from_parcel(tab("สมุดระดับ")) and abs(sp.b_start.value() - 15.2) < 1e-9
+    assert sp.fill_from_parcel(tab("สายระดับ")) and sp.v_tab.item(0, 0).text() == "B"
+    assert sp.fill_from_parcel(tab("ความสูง GNSS")) and sp.n_tab.item(0, 1).text().startswith("8 ")
+    k = tab("ข่ายงาน CPM")
+    assert sp.fill_from_parcel(k) == ""
+    assert getattr(sp.tabs.widget(k).widget(), "_example_banner", None) is not None
+
+
+def test_the_points_tab_lists_the_parcels_pegs():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 424362.4, 900100.3, 15.20), ("B", 424360.9, 900134.2, 15.85), ("C", 424448.8, 900133.9, 16.10)])
+    k = next(i for i in range(sp.tabs.count()) if sp.tabs.tabText(i).startswith("จุดสำรวจ"))
+    assert sp.fill_from_parcel(k)
+    assert sp.p_in.toPlainText().splitlines()[0] == "A,900100.300,424362.400,15.200" and sp.p_bm.text() == "A"

@@ -533,6 +533,85 @@ class SurveyPanel(QWidget):
             self.l_out.appendPlainText("\n(ค่าเริ่มจาก Z ของหมุด " + " → ".join(r[0] for r in rows_) + " → " + rows_[0][0] +
                                        " ในแท็บ «เอกสารที่ดิน → หมุด» — BS/FS คำนวณจากผลต่างระดับ ใส่ค่าอ่านไม้สต๊าฟจริงแทน)")
             done = name
+        elif name in ("สมุดระดับ", "สายระดับ ไป–กลับ") and len(pegs) >= 2:
+            # owner 1 Jan: a level loop round the parcel's pegs from their Z (three-wire book / forward-back line)
+            rows_ = [r for r in self.landdoc_rows() if len(r) > 3]
+            zs = [r[3] for r in rows_]
+            if len(zs) < 2 or any(z is None for z in zs):
+                return ""
+            pts = [(r[1], r[2]) for r in rows_]
+            k = len(zs)
+            rises = [zs[(i + 1) % k] - zs[i] for i in range(k)]
+            dists = [math.dist(pts[i], pts[(i + 1) % k]) for i in range(k)]
+            if name == "สมุดระดับ":
+                self.b_mode.setCurrentIndex(max(self.b_mode.findData("wires"), 0))
+                self.b_start.setValue(zs[0])
+                self.b_close.setValue(zs[0])
+                self.b_tab.clearContents()
+                self.b_tab.setRowCount(max(10, k))
+                for i in range(k):
+                    half = dists[i] / 2.0 / 100.0 / 2.0             # stadia: distance = 100 × (top − bottom)
+                    bs, fs = 1.500, 1.500 - rises[i]
+                    vals = (bs + half, bs, bs - half, fs + half, fs, fs - half)
+                    for c_, v_ in enumerate(vals):
+                        self.b_tab.setItem(i, c_, QTableWidgetItem(f"{v_:.3f}"))
+                self.b_out.clear()
+                self.level_book()
+                self.b_out.appendPlainText("\n(ตั้งกล้องกึ่งกลางแต่ละด้านของแปลง จาก Z ของหมุด " + " → ".join(r[0] for r in rows_) +
+                                           f" → {rows_[0][0]} — ค่าอ่านคำนวณจากระดับและระยะ ใส่ค่าอ่านจริงแทน)")
+            else:
+                self.v_start.setValue(zs[0])
+                self.v_close.setValue(zs[0])
+                self.v_tab.clearContents()
+                self.v_tab.setRowCount(max(6, k))
+                for i in range(k):
+                    for c_, v_ in enumerate((rows_[(i + 1) % k][0], f"{max(0.001, dists[i] / 1000.0):.3f}",
+                                             f"{rises[i]:+.3f}", f"{-rises[i]:+.3f}")):
+                        self.v_tab.setItem(i, c_, QTableWidgetItem(v_))
+                self.v_out.clear()
+                self.level_line()
+                self.v_out.appendPlainText("\n(สายระดับรอบแปลงจาก Z ของหมุด — ผลต่างระดับทำไป/ทำกลับคำนวณ ใส่ค่าที่เดินระดับจริงแทน)")
+            done = name
+        elif name.startswith("จุดสำรวจ") and len(pegs) >= 3:
+            # owner 1 Jan: the parcel's pegs as the survey points (name, N, E, Z), the first peg with a Z as the BM
+            rows_ = [r for r in self.landdoc_rows()]
+            self.p_in.setPlainText("\n".join(f"{r[0]},{r[2]:.3f},{r[1]:.3f}," + (f"{r[3]:.3f}" if len(r) > 3 and r[3] is not None
+                                                                              else "") for r in rows_))
+            bm = next((r for r in rows_ if len(r) > 3 and r[3] is not None), None)
+            if bm is not None:
+                self.p_bm.setText(bm[0])
+                self.p_rl.setValue(bm[3])
+                try:
+                    self.points()
+                except ValueError:
+                    pass
+            done = name
+        elif name.startswith("ความสูง GNSS") and len(pegs) >= 1:
+            c = self._parcel_centre()
+            if c is None:
+                return ""
+            _E, _N, z_, d_, _how = c
+            dat_ = d_ if d_ in S.DATUMS else "WGS84"
+            rows_ = [r for r in self.landdoc_rows()]
+            if not (abs(rows_[0][1]) > 1e5):
+                return ""
+
+            def dms_(x):
+                t_ = abs(x) * 3600.0
+                dd, rem = divmod(t_, 3600.0)
+                mm, ss = divmod(rem, 60.0)
+                return f"{int(dd)} {int(mm):02d} {ss:07.4f}"
+            self.n_tab.clearContents()
+            self.n_tab.setRowCount(max(12, len(rows_)))
+            for i, r in enumerate(rows_):
+                la, lo = S.from_utm(r[1], r[2], z_, dat_)[:2]
+                if dat_ == "Indian 1975":
+                    la, lo, _h = S.shift(la, lo, 0, "Indian 1975", "WGS84", "KMR102")
+                for c_, v_ in enumerate((r[0], dms_(la), dms_(lo))):
+                    self.n_tab.setItem(i, c_, QTableWidgetItem(v_))
+                if i == 0 and len(r) > 3 and r[3] is not None:
+                    self.n_tab.setItem(i, 5, QTableWidgetItem(f"{r[3]:.3f}"))
+            done = name
         elif name == "ยีออเดซี" and len(pegs) >= 2:
             # owner 1 Jan (the tab showed Bangkok → Chiang Mai): the parcel's two pegs farthest apart, on WGS 84
             c = self._parcel_centre()
@@ -614,7 +693,35 @@ class SurveyPanel(QWidget):
                 self.c_out.appendPlainText(f"\n(ค่าจาก{how} ของแปลงในแท็บ «เอกสารที่ดิน → หมุด» — ละติจูด ลองจิจูดคำนวณจาก "
                                            f"E N นี้ในพื้นหลักฐาน {dat_})")
             done = name
+        if not done and (len(pegs) >= 3 or links):
+            self._example_banner(i)
         return done
+
+    EXAMPLE_TABS = ("วางโค้งราบ", "โค้งดิ่ง", "ข่ายงาน CPM", "ปรับแก้ลีสท์สแควร์", "โครงข่ายพิกัดราบ", "โดรน", "วัดบนภาพถ่าย",
+                    "ธรณีฟิสิกส์", "หมุดดาวเทียม", "รังวัดที่ดิน", "วางผัง")
+
+    def _example_banner(self, i):
+        """A tab the parcel does not fill (owner 1 Jan, tab by tab): say at its top that its numbers are an example."""
+        name = self.tabs.tabText(i)
+        if not any(name.startswith(t) for t in self.EXAMPLE_TABS):
+            return
+        sc = self.tabs.widget(i)
+        w = sc.widget() if hasattr(sc, "widget") else None
+        lay = w.layout() if w is not None else None
+        if lay is None or getattr(w, "_example_banner", None) is not None:
+            return
+        lb = QLabel("ⓘ ตัวเลขในแท็บนี้เป็นตัวอย่างจากตำรา/มาตรฐาน ไม่ได้มาจากแปลงที่ดินในแท็บ «เอกสารที่ดิน → หมุด» — "
+                    "ใส่ค่าที่วัดหรือออกแบบของงานจริงแทน")
+        lb.setWordWrap(True)
+        lb.setStyleSheet("background:#fff4cc; border:1px solid #e0b000; padding:4px;")
+        try:
+            if hasattr(lay, "insertRow"):
+                lay.insertRow(0, lb)
+            else:
+                lay.insertWidget(0, lb)
+        except Exception:                                  # noqa: BLE001
+            return
+        w._example_banner = lb
 
     def _traverse_from_parcel(self):
         """The traverse table from the parcel's pegs: the start at the first peg, the back-sight azimuth of the last
