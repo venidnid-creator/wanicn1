@@ -4711,8 +4711,10 @@ class SurveyPanel(QWidget):
             dlg = QDialog(self)
             dlg.setWindowTitle("ชื่อซอย / เลขถนน")
             lay = QVBoxLayout(dlg)
-            lay.addWidget(QLabel("ตรวจ/กรอกชื่อถนนหรือซอย และเลขถนน (ทางหลวงชนบท ทางหลวงแผ่นดิน) — ที่โปรแกรมอ่านจากแผนที่และโฉนด"
-                                 "เติมไว้แล้ว ช่องว่าง = ไม่มีชื่อ"))
+            lb_ = QLabel("ตรวจ/กรอกชื่อถนนหรือซอย และเลขถนน (ทางหลวงชนบท ทางหลวงแผ่นดิน) — ที่โปรแกรมอ่านจากแผนที่และโฉนด"
+                         "เติมไว้แล้ว ช่องว่าง = ไม่มีชื่อ")
+            lb_.setWordWrap(True)
+            lay.addWidget(lb_)
             t = QTableWidget(len(rows), 3)
             t.setHorizontalHeaderLabels(["ถนน (ยาว)", "ชื่อถนน / ซอย", "เลขถนน"])
             for r_, ((g, _r), (nm, no)) in enumerate(zip(made, rows)):
@@ -4722,7 +4724,12 @@ class SurveyPanel(QWidget):
                 t.setItem(r_, 0, it)
                 t.setItem(r_, 1, QTableWidgetItem(nm))
                 t.setItem(r_, 2, QTableWidgetItem(no))
-            t.horizontalHeader().setStretchLastSection(True)
+            from PySide6.QtWidgets import QHeaderView
+            hh = t.horizontalHeader()
+            hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+            hh.setSectionResizeMode(1, QHeaderView.Stretch)
+            hh.setSectionResizeMode(2, QHeaderView.Interactive)
+            t.setColumnWidth(2, 110)
             lay.addWidget(t)
             bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
             bb.accepted.connect(dlg.accept)
