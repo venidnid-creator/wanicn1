@@ -3184,10 +3184,15 @@ class SurveyPanel(QWidget):
                       "ความสูง ปรับให้ตรงค่า Z ของหมุดที่ดินเมื่อมี · ใช้ดูทางน้ำ ส่งออก CSV และเส้นชั้นความสูงได้")
         bg.clicked.connect(lambda: _safe(self, self.landdoc_grid))
         row.addWidget(bg)
-        self.ld_grid_show = QCheckBox("แสดงจุดระดับ")
+        # owner 1 Jan «ให้มีปุ่มเปิดปิด ทางน้ำไหล, หมุดสร้างเอง ด้วยครับ»: one switch each
+        self.ld_grid_show = QCheckBox("แสดงจุดระดับ (หมุดสร้างเอง)")
         self.ld_grid_show.setChecked(True)
         self.ld_grid_show.toggled.connect(lambda on: _safe(self, lambda: self.grid_visible(on)))
         row.addWidget(self.ld_grid_show)
+        self.ld_flow_show = QCheckBox("แสดงทางน้ำไหล")
+        self.ld_flow_show.setChecked(True)
+        self.ld_flow_show.toggled.connect(lambda on: _safe(self, lambda: self.flow_visible(on)))
+        row.addWidget(self.ld_flow_show)
         bx = QPushButton("💾 ส่งออกจุดระดับ CSV + เส้นชั้นความสูง DXF…")
         bx.clicked.connect(lambda: _safe(self, self.grid_export))
         row.addWidget(bx)
@@ -4248,6 +4253,7 @@ class SurveyPanel(QWidget):
             self.app.viewport.update()
         self._grid_arrows = ga
         self.ld_grid_show.setChecked(True)
+        self.ld_flow_show.setChecked(True)
         zs = [p[3] for p in res["points"] if p[3] is not None]
         if field:
             import collections
@@ -4263,8 +4269,8 @@ class SurveyPanel(QWidget):
             + f"\nที่มา Z: {res['source']} — แบบจำลองละเอียดประมาณ 30 ม. ค่าระหว่างนั้นเป็นค่าเฉลี่ยถ่วง")
         return g
 
-    def grid_visible(self, on: bool):
-        gs = [g for g in (getattr(self, "_grid", None), getattr(self, "_grid_arrows", None)) if g is not None]
+    def _show(self, gs, on: bool):
+        gs = [g for g in gs if g is not None]
         if not gs or self.app is None or getattr(self.app, "viewport", None) is None:
             return
         from core.history import HideCommand
@@ -4272,6 +4278,17 @@ class SurveyPanel(QWidget):
         if gs:
             self.app.viewport.history.execute(HideCommand(gs, not on))
             self.app.viewport.update()
+
+    def flow_visible(self, on: bool):
+        """The water's arrows (over the spot heights and the one from the parcel's middle) on or off."""
+        sc = getattr(self.app, "scene", None) if self.app is not None else None
+        mid = [g for g in (getattr(sc, "groups", []) or [] if sc is not None else [])
+               if ((getattr(g, "ext", None) or {}).get("wanic_radius_ring") or {}).get("flow")]
+        self._show([getattr(self, "_grid_arrows", None)] + mid, on)
+
+    def grid_visible(self, on: bool):
+        """The spot heights made by the program on or off (the land pegs stay)."""
+        self._show([getattr(self, "_grid", None)], on)
 
     def grid_export(self, path=None):
         """The spot heights to CSV (name, N, E, Z) and their contours to DXF (the same as «งานสำรวจ 1»)."""

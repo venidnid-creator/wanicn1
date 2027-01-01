@@ -458,6 +458,12 @@ def test_grid_spot_heights_tied_to_the_pegs(tmp_path):
     arr = sp._grid_arrows.ext["wanic_grid_points"]["field"]            # owner 1 Jan: arrows of the water's way
     assert arr and all(abs(az - 270.0) < 1.0 for _e, _n, az, _s in arr)  # the ground rises east: west everywhere
     assert "ลูกศรทิศทางน้ำไหล" in sp.ld_out.toPlainText() and "ไปทิศตะวันตก" in sp.ld_out.toPlainText()
+    hid = []
+    sp._show = lambda gs, on: hid.append(([g.name for g in gs if g is not None], on))
+    sp.ld_flow_show.setChecked(False)                                  # owner 1 Jan: a switch each
+    sp.ld_grid_show.setChecked(False)
+    assert hid[0][1] is False and hid[0][0][0].startswith("ลูกศรทิศทางน้ำไหล")
+    assert hid[1][1] is False and hid[1][0][0].startswith("จุดระดับตาราง")
     out = sp.grid_export(str(tmp_path / "pts.csv"))
     assert (tmp_path / "pts.csv").read_text(encoding="utf-8-sig").startswith("name,N,E,Z")
     assert out[1].endswith("เส้นชั้นความสูง.dxf")
