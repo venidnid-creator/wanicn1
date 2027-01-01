@@ -572,6 +572,25 @@ class SurveyPanel(QWidget):
                 self.level_line()
                 self.v_out.appendPlainText("\n(สายระดับรอบแปลงจาก Z ของหมุด — ผลต่างระดับทำไป/ทำกลับคำนวณ ใส่ค่าที่เดินระดับจริงแทน)")
             done = name
+        elif name.startswith("วางผัง") and len(pegs) >= 3:
+            # owner 1 Jan: set the parcel's pegs out again — the instrument on the first peg, the back sight on the
+            # last, every other peg to be placed (angle to the right and the distance to measure)
+            rows_ = [(pegs[0])] + [pegs[-1]] + list(pegs[1:-1])
+            self.o_tab.clearContents()
+            self.o_tab.setRowCount(max(14, len(rows_) + 2))
+            for i, (m_, e_, n_) in enumerate(rows_):
+                for c_, v_ in enumerate((m_, f"{n_:.3f}", f"{e_:.3f}")):
+                    self.o_tab.setItem(i, c_, QTableWidgetItem(v_))
+            real_ = abs(pegs[0][1]) > 1e5
+            c = self._parcel_centre() if real_ else None
+            if c is not None:
+                self.o_ground.setCurrentIndex(max(self.o_ground.findData(c[2]), 0))
+                zs = [r[3] for r in self.landdoc_rows() if len(r) > 3 and r[3] is not None]
+                self.o_h.setValue(sum(zs) / len(zs) if zs else 0.0)
+            else:
+                self.o_ground.setCurrentIndex(0)
+            self.setout()
+            done = name
         elif name.startswith("จุดสำรวจ") and len(pegs) >= 3:
             # owner 1 Jan: the parcel's pegs as the survey points (name, N, E, Z), the first peg with a Z as the BM
             rows_ = [r for r in self.landdoc_rows()]
@@ -698,7 +717,7 @@ class SurveyPanel(QWidget):
         return done
 
     EXAMPLE_TABS = ("วางโค้งราบ", "โค้งดิ่ง", "ข่ายงาน CPM", "ปรับแก้ลีสท์สแควร์", "โครงข่ายพิกัดราบ", "โดรน", "วัดบนภาพถ่าย",
-                    "ธรณีฟิสิกส์", "หมุดดาวเทียม", "รังวัดที่ดิน", "วางผัง")
+                    "ธรณีฟิสิกส์", "หมุดดาวเทียม", "รังวัดที่ดิน")
 
     def _example_banner(self, i):
         """A tab the parcel does not fill (owner 1 Jan, tab by tab): say at its top that its numbers are an example."""

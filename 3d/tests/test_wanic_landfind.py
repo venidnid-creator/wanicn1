@@ -801,3 +801,16 @@ def test_the_points_tab_lists_the_parcels_pegs():
     k = next(i for i in range(sp.tabs.count()) if sp.tabs.tabText(i).startswith("จุดสำรวจ"))
     assert sp.fill_from_parcel(k)
     assert sp.p_in.toPlainText().splitlines()[0] == "A,900100.300,424362.400,15.200" and sp.p_bm.text() == "A"
+
+
+def test_the_setout_tab_places_the_parcels_pegs_from_the_first():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("0282", 424362.438, 900100.308), ("0929", 424360.919, 900134.207), ("1301", 424448.828, 900133.946),
+                ("0073", 424441.526, 900099.037)])
+    k = next(i for i in range(sp.tabs.count()) if sp.tabs.tabText(i).startswith("วางผัง"))
+    assert sp.fill_from_parcel(k)
+    assert sp.o_tab.item(1, 0).text() == "0073" and sp.o_res.rowCount() >= 2
+    assert sp.o_res.item(0, 0).text() == "0929" and abs(float(sp.o_res.item(0, 2).text()) - 33.933) < 0.01
