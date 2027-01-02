@@ -742,6 +742,16 @@ def _body(r, res, info, zoning):
     return r.toc
 
 
+def scale_ratio(ground_per_mm: float) -> int:
+    """The printed scale 1 : N of a picture drawn at ``ground_per_mm`` metres a millimetre, N to two significant
+    figures (1 : 487 → 1 : 490, 1 : 12,345 → 1 : 12,000)."""
+    n = ground_per_mm * 1000.0
+    if n <= 0:
+        return 0
+    k = 10 ** max(0, int(math.floor(math.log10(n))) - 1)
+    return int(round(n / k) * k)
+
+
 def satellite_page(r, res, info, title) -> None:
     """ภาพถ่ายดาวเทียมของแปลง (owner 2 Jan «เพิ่มเติมอีกแผ่น ให้มีภาพจริง เหมือน Google Earth»): the real picture fitted to the
     parcel (15 m round it, the sharpest zoom there is), the boundary, every peg with its name, the sides' lengths, north,
@@ -831,12 +841,16 @@ def satellite_page(r, res, info, title) -> None:
     gpm = view.ground_per_mm()
     bar = M.nice_bar(gpm, 50)
     L_ = bar / gpm
-    r.box(bx + 6, by + bh - 9, L_ + 4, 6.5, QColor(255, 255, 255, 220))
+    # owner 2 Jan «เพิ่มเติมมาตราส่วนด้วย»: the printed scale as a ratio beside the bar (A4 at 100 %)
+    sc_txt = f"มาตราส่วน 1 : {scale_ratio(gpm):,}"
+    r.box(bx + 6, by + bh - 9, L_ + 40, 6.5, QColor(255, 255, 255, 220))
     r.box(bx + 8, by + bh - 5, L_, 1.4, LP.INK)
     r.text(bx + 8, by + bh - 9.2, L_, 4, f"{bar:,.0f} ม.", 2.8, LP.INK, MID_)
+    r.text(bx + 10 + L_, by + bh - 8.6, 36, 5.5, sc_txt, 3.0, LP.INK, Qt.AlignLeft | Qt.AlignVCenter, bold=True)
     y = by + bh + 2
     if have:
         y += r.text(bx, y, bw, 8, f"{M.SOURCES['esri'][2]} · ระดับซูม {view.z} ≈ {M.metres_per_px(lat0, view.z):.2f} ม. ต่อจุดภาพ · "
+                    f"มาตราส่วน 1 : {scale_ratio(gpm):,} เมื่อพิมพ์ A4 เต็ม 100 % · "
                     "ภาพถ่ายคนละวันกับการรังวัด ใช้ดูสภาพพื้นที่ ไม่ใช้วัดระยะ · เส้นเหลือง = แนวเขตตามพิกัดหมุด", 2.6,
                     LP.GREY, Qt.AlignLeft | Qt.AlignTop, wrap=True) + 1.5
     rows = [(str(nm), f"{e:,.3f}", f"{n_:,.3f}", f"{la:.6f}", f"{lo:.6f}") for nm, e, n_, la, lo in geo]
@@ -976,9 +990,11 @@ def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
     gpm = view.ground_per_mm()
     bar = M.nice_bar(gpm, 50)
     L_ = bar / gpm
-    r.box(bx + 6, by + bh - 9, L_ + 4, 6.5, QColor(255, 255, 255, 220))
+    r.box(bx + 6, by + bh - 9, L_ + 40, 6.5, QColor(255, 255, 255, 220))
     r.box(bx + 8, by + bh - 5, L_, 1.4, LP.INK)
     r.text(bx + 8, by + bh - 9.2, L_, 4, f"{bar:,.0f} ม." if bar < 1000 else f"{bar / 1000:g} กม.", 2.8, LP.INK, MID_)
+    r.text(bx + 10 + L_, by + bh - 8.6, 36, 5.5, f"มาตราส่วน 1 : {scale_ratio(gpm):,}", 3.0, LP.INK,
+           Qt.AlignLeft | Qt.AlignVCenter, bold=True)
     y = by + bh + 2
     if have and src == "esri":
         y += r.text(bx, y, bw, 5, f"ภาพถ่ายดาวเทียมระดับซูม {view.z} — ประมาณ {M.metres_per_px(lat0, view.z):.2f} ม. ต่อจุดภาพ "

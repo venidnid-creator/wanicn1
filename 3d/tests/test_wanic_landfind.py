@@ -1044,3 +1044,9 @@ def test_report_has_pages_as_the_dol_forms_25_ng_and_25_jo(tmp_path):
     txt = subprocess.run(["pdftotext", str(p), "-"], capture_output=True, text=True).stdout
     assert "๒๕ ง" in txt and "๒๕ จ" in txt and "C² × K²" in txt          # (Thai words come out split by pdftotext)
     assert "1,200.000" in txt                                             # 40 × 30 on the form
+
+
+def test_map_scale_ratio():
+    """Owner 2 Jan «เพิ่มเติมมาตราส่วนด้วย»: the printed scale 1 : N to two significant figures."""
+    from core import wanic_parcel_report as PR
+    assert [PR.scale_ratio(x) for x in (0.487, 0.6, 12.345, 2.0)] == [490, 600, 12000, 2000]
