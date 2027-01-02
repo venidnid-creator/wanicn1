@@ -24,6 +24,7 @@ DEED = "ระเบียบกรมที่ดินว่าด้วยก
 POSITION = 0.04                            # RTK ภาคผนวก ค, horizontal
 PDOP, RMS_CM = 5.0, 3.0                    # RTK ภาคผนวก ข ข้อ ๒ (๒)(๓)
 SECONDS, TIMES = 60, 3                     # RTK ภาคผนวก ข ข้อ ๒ (๕)
+POST_SECONDS, POST_TIMES = 600, 2          # RTK ภาคผนวก ข ข้อ ๒ (๖): no signal — Post-Processing, ≥ 10 นาที × 2 ครั้ง
 PAIR_MIN, PAIR_LEAST, PAIR_RATIO = 100.0, 50.0, 3000.0       # RTK ข้อ ๙ (๑)–(๓)
 TIE_MAX = 200.0                            # RTK ข้อ ๑๐: and no longer than the baseline
 LINE_MAX, LINE_PEGS = 2000.0, 20           # 2542 ข้อ ๔
@@ -56,13 +57,15 @@ def check_known(known, measured) -> dict:
     return {"dN": measured[0] - known[0], "dE": measured[1] - known[1], "d": d, "passes": d <= POSITION + 1e-9}
 
 
-def check_peg(name, shots) -> dict:
-    """RTK ภาคผนวก ข: the occupations of one peg, dicts N, E, pdop, rms (cm), fixed, sec. The mean is its position."""
+def check_peg(name, shots, post: bool = False) -> dict:
+    """RTK ภาคผนวก ข: the occupations of one peg, dicts N, E, pdop, rms (cm), fixed, sec. The mean is its position.
+    ``post``: recorded where there is no communication signal, processed later (ข้อ ๒ (๖)): ≥ 10 minutes, twice."""
     why = []
+    times, secs = (POST_TIMES, POST_SECONDS) if post else (TIMES, SECONDS)
     N, E = (sum(s[k] for s in shots) / len(shots) for k in ("N", "E"))
     d = max((math.dist((a["N"], a["E"]), (b["N"], b["E"])) for a, b in combinations(shots, 2)), default=0.0)
-    if len(shots) < TIMES:
-        why.append(f"รับสัญญาณ {len(shots)} ครั้ง ต้อง {TIMES} ครั้ง")
+    if len(shots) < times:
+        why.append(f"รับสัญญาณ {len(shots)} ครั้ง ต้อง {times} ครั้ง" + (" (Post-Processing)" if post else ""))
     if d > POSITION + 1e-9:
         why.append(f"แต่ละครั้งต่างกันถึง {d * 100:.1f} ซม. เกิน {POSITION * 100:g} ซม.")
     if max(s["pdop"] for s in shots) > PDOP:
@@ -71,8 +74,8 @@ def check_peg(name, shots) -> dict:
         why.append(f"RMS เกิน {RMS_CM:g} ซม.")
     if not all(s["fixed"] for s in shots):
         why.append("มีผลที่ไม่ใช่ Fixed")
-    if min(s["sec"] for s in shots) < SECONDS:
-        why.append(f"รับสัญญาณไม่ถึง {SECONDS} วินาที")
+    if min(s["sec"] for s in shots) < secs:
+        why.append(f"รับสัญญาณไม่ถึง {secs // 60} นาที (Post-Processing)" if post else f"รับสัญญาณไม่ถึง {secs} วินาที")
     return {"name": name, "N": N, "E": E, "times": len(shots), "d": d, "why": why, "passes": not why, "named": good_name(name)}
 
 

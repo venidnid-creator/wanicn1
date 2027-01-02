@@ -131,3 +131,13 @@ def test_a_division_adds_up_to_the_whole():
     assert not D.divide(400, [("a", 200), ("b", 190)])["passes"]
     with pytest.raises(ValueError):
         D.divide(400, [("a", 0), ("b", 400)])
+
+
+def test_post_processing_occupations():
+    """RTK 2562 ภาคผนวก ข ข้อ ๒ (๖): no communication signal — at least 10 minutes, twice (owner 2 Jan, DOL page)."""
+    from core import wanic_landsurvey as LS
+    shot = {"N": 1000.0, "E": 500.0, "pdop": 2.0, "rms": 1.0, "fixed": True, "sec": 600}
+    assert LS.check_peg("V0800001", [shot, dict(shot, N=1000.01)], post=True)["passes"]
+    r = LS.check_peg("V0800001", [dict(shot, sec=300), shot], post=True)
+    assert not r["passes"] and any("10 นาที" in w for w in r["why"])
+    assert not LS.check_peg("V0800001", [shot, shot])["passes"]           # on the network: three times
