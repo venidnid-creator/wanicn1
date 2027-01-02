@@ -1050,3 +1050,5 @@ def test_map_scale_ratio():
     """Owner 2 Jan «เพิ่มเติมมาตราส่วนด้วย»: the printed scale 1 : N to two significant figures."""
     from core import wanic_parcel_report as PR
     assert [PR.scale_ratio(x) for x in (0.487, 0.6, 12.345, 2.0)] == [490, 600, 12000, 2000]
+    t = PR.scale_words(630)                                   # «เพิ่มคำอธิบาย มาตราส่วน 1:630 หมายถึงอะไร»
+    assert "1 ซม. เท่ากับระยะจริง 630 ซม. (6.30 ม.)" in t and "5 ซม. คือระยะจริงประมาณ 31.5 ม." in t
