@@ -771,3 +771,56 @@ def test_a_ready_made_roof_is_not_too_tall():
         rise = run * math.tan(math.radians(s["pitch"]))
         assert s["pitch"] >= B.ROOF_PITCH_FLOOR[s["roof"]] - 1e-6
         assert rise <= B.ROOF_RISE_MAX[s["roof"]] + 1e-6 or s["pitch"] <= B.ROOF_PITCH_FLOOR[s["roof"]] + 1e-6
+
+
+def test_nothing_stands_on_the_pool_floor():
+    """Owner 2 Jan «ที่วงสีแดงไว้เอาออก สระว่ายน้ำจะต้องไม่มีวัสดุอะไรในสระ»: no lane line, the main drain flush."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_house_gallery as G
+    from core import wanic_pool as PL
+    d = G.house_data("WANICNSURVEY-POOL4-1-007")
+    L = PL.layout(d)
+    x0, y0, W, D = L["x0"], L["y0"], L["W"], L["D"]
+    gs = PL.members(d)
+    floor = min(v.position.z() for g in gs if g.name.startswith("กระเบื้องโมเสคสระ") for v in g.mesh.vertices)
+    for g in gs:
+        if g.name.startswith(("กระเบื้องโมเสคสระ", "อุปกรณ์ในสระ")):
+            # over the floor, away from the walls (the ladder, lights and inlets stand at the walls): ≤ 2 cm up
+            inner = [v.position for v in g.mesh.vertices if x0 + 0.5 < v.position.x() < x0 + W - 0.5
+                     and y0 + 0.4 < v.position.y() < y0 + D - 0.4]
+            assert all(p.z() <= floor + 0.0125 + 1e-6 for p in inner), g.name
+
+
+def test_the_rooms_match_the_name():
+    """Owner 2 Jan «แก้ไขห้องน้ำ ห้องนอนให้ตรงกันด้วย»: the bedrooms and bathrooms the name says are the plan's."""
+    import re
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_house_gallery as G
+    from core import wanic_house_catalog as HC
+    codes = list(G.SAMPLES) + list(HC.catalog())[::25]
+    for c in codes:
+        nm = G.SAMPLES[c]["name"] if c in G.SAMPLES else HC.catalog()[c]["name"]
+        d = G.house_data(c)
+        rooms = [r["name"] for f in d["floors"] for r in f["rooms"]]
+        for word in ("ห้องนอน", "ห้องน้ำ"):
+            m = re.search(r"(\d+)\s*" + word, nm)
+            if m:
+                assert sum(r.startswith(word) for r in rooms) == int(m.group(1)), (c, word)
+
+
+def test_the_will_build_line_follows_a_house_picked_in_the_gallery():
+    """Owner 2 Jan: «จะสร้าง: ก. H1 · 2 ห้องนอน» stayed while the pool villa picked in the gallery was shown and built."""
+    import os
+    os.environ["WANIC_OFFLINE"] = "1"
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel
+    from tests.test_wanic_building import _App
+    bp = BuildingPanel(_App(Scene()))
+    assert "H1" in bp.hg_using.text()
+    bp.choose_house("WANICNSURVEY-POOL4-1-007")
+    assert bp._house_choice()[0] == "WANICNSURVEY-POOL4-1-007"
+    assert "WANICNSURVEY-POOL4-1-007" in bp.hg_using.text() and "H1" not in bp.hg_using.text()

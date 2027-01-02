@@ -7554,6 +7554,9 @@ class BuildingPanel(QWidget):
                 self._hg_pending = (job, cut)
         except Exception as e:                       # noqa: BLE001 - a picture never stops the panel
             lbl.setText(f"(แสดงรูปไม่ได้: {e})")
+        # owner 2 Jan: «จะสร้าง: ก. H1 …» stayed while a gallery house (a pool villa) was shown and built — the line
+        # follows every preview, whatever changed the house
+        self._house_mark_in_use()
 
     def eventFilter(self, obj, ev):
         from PySide6.QtCore import QEvent
@@ -7701,6 +7704,11 @@ class BuildingPanel(QWidget):
         """Put ``code`` on the panel: its roof (family), its storeys, its style."""
         from core import wanic_house_catalog as HC
         e = HC.catalog().get(code)
+        self._pub_code = None                              # a house picked here: 1.1 / 1.2 step aside
+        for c in getattr(self, "hg_pub", {}).values():
+            c.blockSignals(True)
+            c.setCurrentIndex(0)
+            c.blockSignals(False)
         if e:
             for cb, v in ((self.hg_roof, e["roof"]), (self.hg_style, e["style"]), (self.hg_kind, HC.kind_of(code))):
                 i = cb.findData(v)

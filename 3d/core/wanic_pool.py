@@ -223,8 +223,8 @@ def members(data) -> list:
     tl.box(0.0, W, 0.0, D, zb, zb + k, tile)
     for a, b, c, e in ((0.0, W, 0.0, k), (0.0, W, D - k, D), (0.0, k, 0.0, D), (W - k, W, 0.0, D)):
         tl.box(a, b, c, e, zb, zt - 0.04, tile)
-    # the dark lane line on the floor (no entry steps: owner 23 Dec «อย่าให้มาอยู่ในสระ» — the ladder)
-    tl.box(0.30, W - 0.30, D / 2 - 0.10, D / 2 + 0.10, zb + k, zb + k + 0.003, blue)
+    # nothing on the pool floor (owner 2 Jan «สระว่ายน้ำจะต้องไม่มีวัสดุอะไรในสระ จะเกิดอันตรายกับผู้ใช้»): the lane
+    # line is gone, the main drain's grate lies flush in the tiles (below)
     put(tl, "กระเบื้องโมเสคสระ", "pool", "IfcCovering", MOSAIC_TEXT)
     # the water
     wt = B._Boxes((x0, y0), (1.0, 0.0), gz)
@@ -260,7 +260,9 @@ def members(data) -> list:
         sx = W * (i + 0.5) / n_in
         on = 0.01 if i % 2 == 0 else D - 0.06
         eq.frustum(sx, on + 0.025, 0.035, 0.025, 0.035, 0.025, zw - 0.35, zw - 0.30, steel, n=10)
-    eq.box(W / 2 - 0.25, W / 2 + 0.25, D / 2 - 0.25, D / 2 + 0.25, zb + k, zb + k + 0.02, dark)  # main drain
+    # the main drain: an anti-entrapment grate set flush in the floor tiles — nothing stands up off the floor
+    eq.box(W / 2 - 0.25, W / 2 + 0.25, D / 2 - 0.25, D / 2 + 0.25, zb + k - 0.004, zb + k + 0.0005,
+           {"color": (0.55, 0.62, 0.68)})
     for i in range(L["lights"]):
         sx = W * (i + 1) / (L["lights"] + 1)
         eq.frustum(sx, 0.02, 0.15, 0.015, 0.15, 0.015, zw - 0.60, zw - 0.30, lamp, n=16)
