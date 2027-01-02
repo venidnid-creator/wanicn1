@@ -1687,7 +1687,8 @@ class ShopPriceDialog(QDialog):
         self.head.setText(f"<b>ยังไม่มีราคา {len(left)} รายการ</b> (จังหวัด{self.d.get('province')})"
                           + (f" · ค้นพบแล้ว {hit} รายการ (สีเขียว) — กด «นำราคาไปใช้ในโครงการนี้»" if hit else ""))
         self.apply_btn.setEnabled(bool(hit))
-        self.apply_btn.setText(f"✅ นำราคาไปใช้ในโครงการนี้ ({hit} รายการ)" if hit else "✅ นำราคาไปใช้ในโครงการนี้")
+        from core import wanic_steps as _ST
+        _ST.set_text(self.apply_btn, f"✅ นำราคาไปใช้ในโครงการนี้ ({hit} รายการ)" if hit else "✅ นำราคาไปใช้ในโครงการนี้")
         if left:
             self.items.setCurrentRow(0)
 
@@ -5898,7 +5899,8 @@ class DrawingDialog(QDialog):
                 (f" · โฉนด {st['deed_no']}" if st.get("deed_no") else "")
         else:
             txt = "✎ กำหนดที่ดิน… (ยังไม่กำหนด = แปลงสมมติรอบอาคาร)"
-        self.site_btn.setText(txt)
+        from core import wanic_steps as _ST
+        _ST.set_text(self.site_btn, txt)
 
     def _edit_site(self):
         dlg = SiteLotDialog(self.panel, self._site or {}, self)

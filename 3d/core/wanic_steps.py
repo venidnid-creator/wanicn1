@@ -232,9 +232,9 @@ def number_by_plan(w, entries) -> list:
     return missing
 
 
-def number_in_order(w) -> str:
+def number_in_order(w, bs=None) -> str:
     """A tab with no plan: 1, 2, 3 … in screen order; returns the banner for it."""
-    bs = _buttons(w)
+    bs = _buttons(w) if bs is None else bs
     for k, b in enumerate(bs, 1):
         number(b, str(k))
     if not bs:
@@ -280,6 +280,7 @@ def _put_on_top(container, lab) -> None:
 def apply(panel, key: str) -> list:
     """Number every button of ``panel`` (PLANS[key]) and put the order on top; returns what no button matched."""
     from PySide6.QtWidgets import QTabWidget
+    install()                                            # the windows these panels open get their numbers too
     missing = []
     secs = PLANS.get(key, [])
     tabs = getattr(panel, "tabs", None) if key == "survey" else None
@@ -314,3 +315,132 @@ def apply(panel, key: str) -> list:
         missing += [(key,) + m for m in number_by_plan(panel, entries)]
         _put_on_top(panel, banner(html))
     return missing
+
+
+def set_text(button, text: str) -> None:
+    """Change a numbered button's text and keep its step (the BOQ's «นำราคาไปใช้ (n รายการ)» and the like)."""
+    button.setText(text)
+    label = button.property("wanic_step")
+    if label:
+        number(button, label)
+
+
+# ---- every window of the program (owner 2 Jan «ใส่ครับ» — the dialogs too) ----------------------------------------
+#: picture pickers: their buttons are the choices themselves, not steps
+SKIP_DIALOGS = ("OpeningPicker", "HousePicker")
+_OURS = ("plugins.wanic", "core.wanic", "plugins.solid", "plugins.model_info")
+
+
+def _ours(dlg) -> bool:
+    from PySide6.QtWidgets import QColorDialog, QFileDialog, QFontDialog, QInputDialog, QMessageBox, QProgressDialog
+    if isinstance(dlg, (QMessageBox, QFileDialog, QInputDialog, QColorDialog, QProgressDialog, QFontDialog)):
+        return False
+    if type(dlg).__name__ in SKIP_DIALOGS or dlg.property("wanic_steps_done"):
+        return False
+    p = dlg
+    while p is not None:                                 # one of the program's windows, or opened from one
+        if type(p).__module__.startswith(_OURS):
+            return True
+        p = p.parent()
+    return False
+
+
+def number_dialog(dlg) -> int:
+    """Number the buttons of a window 1, 2, 3 … in screen order (not OK / Cancel) and put the order on top; returns
+    how many were numbered."""
+    from PySide6.QtWidgets import QDialogButtonBox, QFormLayout
+    dlg.setProperty("wanic_steps_done", True)
+    lay = dlg.layout()
+    if lay is not None:
+        lay.activate()
+
+    def in_box(b):
+        p = b.parentWidget()
+        while p is not None and p is not dlg:
+            if isinstance(p, QDialogButtonBox):
+                return True
+            p = p.parentWidget()
+        return False
+    bs = [b for b in _buttons(dlg) if not in_box(b) and not b.property("wanic_step")
+          and _core(b.text()) not in _NOT_STEPS]
+    # the window's own «ตกลง / สร้าง…» (accept, yes, apply) is the last step; ยกเลิก / ปิด are not steps
+    ends = []
+    for bb in dlg.findChildren(QDialogButtonBox):
+        for b in bb.buttons():
+            if bb.buttonRole(b) in (QDialogButtonBox.AcceptRole, QDialogButtonBox.YesRole,
+                                    QDialogButtonBox.ApplyRole) and (b.text() or "").strip():
+                ends.append(b)
+    bs += ends
+    if not bs:
+        return 0
+    for k, b in enumerate(bs, 1):
+        number(b, str(k))
+    first = bare(bs[0].text()).strip()
+    last = bare(bs[-1].text()).strip()
+    if len(bs) == 1:
+        html = f"กรอกหรือเลือกค่า แล้วกด <b>1</b> {first}"
+    elif len(bs) <= 6:
+        html = (f"กรอกหรือเลือกค่า แล้วเริ่มที่ <b>1</b> {first} → " +
+                " → ".join(f"<b>{k}</b>" for k in range(2, len(bs) + 1)))
+    else:
+        html = (f"กรอกหรือเลือกค่า แล้วเริ่มที่ <b>1</b> {first} → ทำตามเลขบนปุ่มไปจนถึง <b>{len(bs)}</b> {last} "
+                "(ปุ่มที่ไม่ต้องใช้ข้ามได้)")
+    lab = banner(html)
+    from PySide6.QtWidgets import QBoxLayout, QGridLayout
+    if isinstance(lay, QFormLayout):
+        lay.insertRow(0, lab)
+    elif isinstance(lay, QBoxLayout) and lay.direction() in (QBoxLayout.TopToBottom, QBoxLayout.BottomToTop):
+        lay.insertWidget(0, lab)
+    elif isinstance(lay, QGridLayout):
+        lab.setParent(dlg)                               # a grid: the line on its own row above everything
+        items = [(lay.itemAt(i), lay.getItemPosition(i)) for i in range(lay.count())]
+        for it, _pos in items:
+            lay.removeItem(it)
+        cols = max((c + cs for _it, (_r, c, _rs, cs) in items), default=1)
+        lay.addWidget(lab, 0, 0, 1, cols)
+        for it, (r_, c, rs, cs) in items:
+            lay.addItem(it, r_ + 1, c, rs, cs)
+    elif isinstance(lay, QBoxLayout):                    # side by side: on top of the first column
+        for i in range(lay.count()):
+            sub = lay.itemAt(i).layout()
+            if isinstance(sub, QBoxLayout) and sub.direction() == QBoxLayout.TopToBottom:
+                sub.insertWidget(0, lab)
+                break
+            w_ = lay.itemAt(i).widget()
+            if w_ is not None and isinstance(w_.layout(), QBoxLayout) and \
+                    w_.layout().direction() == QBoxLayout.TopToBottom:
+                w_.layout().insertWidget(0, lab)
+                break
+        else:
+            lab.deleteLater()
+    return len(bs)
+
+
+#: closing a window is not a step of the work
+_NOT_STEPS = {"ปิด", "ยกเลิก", "Close", "Cancel", "ปิดหน้าต่าง"}
+
+_FILTER = None
+
+
+def install() -> None:
+    """Number every window of the program when it first shows (once per run, for the whole application)."""
+    global _FILTER
+    if _FILTER is not None:
+        return
+    from PySide6.QtCore import QEvent, QObject
+    from PySide6.QtWidgets import QApplication, QDialog
+    app = QApplication.instance()
+    if app is None:
+        return
+
+    class _Show(QObject):
+        def eventFilter(self, obj, ev):                 # noqa: N802 — Qt's name
+            if ev.type() == QEvent.Show and isinstance(obj, QDialog):
+                try:
+                    if _ours(obj):
+                        number_dialog(obj)
+                except Exception:                          # noqa: BLE001 — never in the way of a window
+                    pass
+            return False
+    _FILTER = _Show(app)
+    app.installEventFilter(_FILTER)

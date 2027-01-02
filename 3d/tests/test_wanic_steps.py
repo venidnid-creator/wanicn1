@@ -92,3 +92,40 @@ def test_every_plan_has_a_start(key):
     from core import wanic_steps as ST
     secs = ST.PLANS[key]
     assert secs and all(html and entries for _t, html, entries in secs)
+
+
+def test_a_window_of_the_program_is_numbered_when_it_shows():
+    """Owner 2 Jan «ใส่ครับ»: the windows too — 1, 2, 3 in screen order, the «ตกลง» last, ยกเลิก not a step;
+    message boxes and the picture pickers left as they are."""
+    from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QLabel, QMessageBox, QPushButton,
+                                   QVBoxLayout)
+    QApplication.instance() or QApplication([])
+    from core import wanic_steps as ST
+    ST.install()
+    sp = _panels()[0]
+    dlg = QDialog(sp)
+    v = QVBoxLayout(dlg)
+    a, b, c = QPushButton("คำนวณ"), QPushButton("บันทึก CSV…"), QPushButton("ปิด")
+    v.addWidget(a)
+    v.addWidget(b)
+    v.addWidget(c)
+    bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    v.addWidget(bb)
+    dlg.show()
+    QApplication.processEvents()
+    assert a.text() == "1. คำนวณ" and b.text() == "2. บันทึก CSV…"
+    assert bb.button(QDialogButtonBox.Ok).text().startswith("3. ")
+    assert not bb.button(QDialogButtonBox.Cancel).text()[:1].isdigit() and c.text() == "ปิด"
+    assert any(lb.objectName() == "wanic_steps_banner" for lb in dlg.findChildren(QLabel))
+    dlg.hide()
+    dlg.show()                                             # shown again: not numbered twice
+    QApplication.processEvents()
+    assert a.text() == "1. คำนวณ"
+    dlg.close()
+    mb = QMessageBox(QMessageBox.Information, "t", "x", QMessageBox.Ok, sp)
+    mb.show()
+    QApplication.processEvents()
+    assert not any(bt.text()[:1].isdigit() for bt in mb.findChildren(QPushButton))
+    mb.close()
+    ST.set_text(a, "คำนวณใหม่")
+    assert a.text() == "1. คำนวณใหม่"

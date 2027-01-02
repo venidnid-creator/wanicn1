@@ -2559,7 +2559,8 @@ class SlopeDialog(QDialog):
         self.res = S.analyse(i)
         self.suggest = None if self.res.ok() else S.suggest_n(i)
         self.apply_btn.setEnabled(bool(self.suggest))
-        self.apply_btn.setText(f"ใช้ลาด 1:{self.suggest:g}" if self.suggest else "ใช้ลาดที่แนะนำ")
+        from core import wanic_steps as _ST
+        _ST.set_text(self.apply_btn, f"ใช้ลาด 1:{self.suggest:g}" if self.suggest else "ใช้ลาดที่แนะนำ")
         self.view.show_result(self.res)
         self.sheet.setHtml(S.report(self.res, self._project()))
         self.panel.slope_design = {
