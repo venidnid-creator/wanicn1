@@ -833,6 +833,8 @@ def price_dash(ln, key) -> str:
     """PRICE_DASH for a material / labour price cell (or the line's total when nothing is priced) of a line whose
     price is missing, else ''."""
     miss = ln.get("missing") or []
+    if key in ("mat", "mat_total", "lab", "lab_total", "total") and not float(ln.get(key) or 0):
+        return PRICE_DASH                            # no amount in the cell: a dash, never a blank (owner 2 Jan)
     if not miss:
         return ""
     miss = miss if isinstance(miss, (list, tuple)) else ["ค่าวัสดุ", "ค่าแรง"]

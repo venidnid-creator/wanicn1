@@ -2485,8 +2485,13 @@ def column_schedule(sh, E, x, ytop, ybot, w=70.0):
     cw = max(30.0, (w - lw) / max(len(marks), 1))
     W = lw + cw * len(marks)
     head = 12.0
-    rh = min(80.0, (ytop - ybot - head) / len(rows))
-    ybot = ytop - head - rh * len(rows)
+    # the stump row taller when a column mark stands on several stump types (each section drawn in it)
+    many = max([len(v.get("_many") or []) for v in stump.values()] + [1])
+    wts = [1.0] * (len(rows) - 1) + [max(1.0, 0.62 * many)]
+    unit = min(80.0, (ytop - ybot - head) / sum(wts))
+    hts = [unit * w_ for w_ in wts]                          # top → bottom
+    rh = unit
+    ybot = ytop - head - sum(hts)
     sh.rect(x, ybot, x + W, ytop, "text", 0.4)
     sh.line((x, ytop - head), (x + W, ytop - head), "text", 0.35)
     sh.line((x, ytop), (x + lw, ytop - head), "text", 0.18)          # the split head «เสา / ระดับ»
@@ -2500,7 +2505,8 @@ def column_schedule(sh, E, x, ytop, ybot, w=70.0):
     above = None
     for jt, (lab, cells) in enumerate(rows):                    # top first: the section, then «same as above»
         j = len(rows) - 1 - jt
-        yb_ = ybot + j * rh
+        rh = hts[jt]
+        yb_ = ybot + sum(hts[jt + 1:])
         sh.line((x, yb_ + rh), (x + W, yb_ + rh), "text", 0.25)
         sh.text((x + 1.5, yb_ + rh - 4.0), lab, 2.6, "left", "text", True)     # the level at the row top line
         if j == 0:
@@ -2511,8 +2517,15 @@ def column_schedule(sh, E, x, ytop, ybot, w=70.0):
             if not spec:
                 continue
             if spec.get("_many"):                     # several stump types under this column mark
-                _cell_text(sh, (cxp, cyp + 3), "ตอม่อ " + ", ".join(spec["_many"]), 2.4, cw - 3, bold=True)
-                _cell_text(sh, (cxp, cyp - 1.5), "ดูรูปตัดตอม่อ", 2.3, cw - 3)
+                # owner 2 Jan «รูปหน้าตัดเสาหาย»: each of them drawn (it said «ดูรูปตัดตอม่อ»), two to a line
+                # one under the other across the cell; the end-zone ties are on each stump's own detail beside
+                sts = spec["_many"]
+                shh = (rh - 6.0) / len(sts)
+                for q, sm in enumerate(sts):
+                    sp_ = lib.get(sm, {})
+                    sy_ = yb_ + rh - 6.0 - (q + 0.5) * shh
+                    kk = min(k, max(4.0, shh - 21.0) / max(float(sp_.get("h", 0.2)), 0.1))
+                    column_cell(sh, cxp, sy_ + 1.0, sp_, kk, False, cw - 3, sm)
                 continue
             up = above and above.get(m)
             same = up and up.get("kind") == spec.get("kind") and \

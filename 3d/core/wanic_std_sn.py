@@ -1130,16 +1130,24 @@ def _bath_one(sh, E, k, rm, cx, ytop, k_mm, no):
     fxs = [_clear_columns(STD.fit_inside(f, inner), E, k, inner) for f in fxs]
     for f in fxs:
         STD.fixture_plan(sh, v, f, inner)
+    # the pipes go out on the side nearest the outside — from this room's own wall on that side (owner 2 Jan
+    # «ขยับให้สวยงาม»: a bathroom inside the house drew its pipes to the building's far outer wall, across the other
+    # rooms, down through the drawing's title and off the sheet)
+    box = _outline(E, k)
+    side, wall, n = _side(rm, box, ("N", "E", "W", "S"))
+    own = {"W": rm["x"], "E": rm["x"] + W, "S": rm["y"], "N": rm["y"] + Dd}[side]
+    inside_house = abs(own - wall) > 0.05
+    wall = own
+    # what stands out below the room (pipes on the south side): the size line, the title and the notes below it
+    drop = ((0.30 + 0.55) * k_mm + 4.0) if (side == "S" and k == 0) else 0.0
     # the sizes, wall to wall
-    STD._hdim(sh, v(rm["x"], 0)[0], v(rm["x"] + W, 0)[0], v(0, rm["y"])[1] - 8, D.mm(W))
+    STD._hdim(sh, v(rm["x"], 0)[0], v(rm["x"] + W, 0)[0], v(0, rm["y"])[1] - 8 - drop, D.mm(W))
     STD._vdim(sh, v(rm["x"], 0)[0] - 9, v(0, rm["y"])[1], v(0, rm["y"] + Dd)[1], D.mm(Dd), left=True)
     p = v(rm["x"] + W * 0.42, rm["y"] + Dd * 0.42)
     lv = float(k) * float(E["H"]) - 0.05
     D.masked_text(sh, (p[0], p[1] + 1.2), rm.get("name") or "ห้องน้ำ", 2.6, "center", True)
     D.masked_text(sh, (p[0], p[1] - 3.0), f"{lv:+.2f}", 2.4)
-    # the pipes: along the wall that faces out (as the floor plans)
-    box = _outline(E, k)
-    side, wall, n = _side(rm, box, ("N", "E", "W", "S"))
+    # the pipes: along that wall
 
     def along(q):
         return q[1] if n[0] else q[0]
@@ -1179,7 +1187,8 @@ def _bath_one(sh, E, k, rm, cx, ytop, k_mm, no):
             pt = v(*at(off_s + 0.55, a_end))
             sh.line(pe, pt, "pipe", 0.9)
             _ahead(sh, pt, pe, 2.4)
-            notes.append((pt, ['Ø4"SW ลงถังบำบัดน้ำเสีย', "ลาด 1 : 100"]))
+            notes.append((pt, ['Ø4"SW ลงถังบำบัดน้ำเสีย', "ลาด 1 : 100"] + (["(เดินใต้พื้นออกนอกอาคาร)"]
+                                                                            if inside_house else [])))
         else:
             sh.circle(pe, v.len(0.07), "pipe", 0.5)
             sh.circle(pe, v.len(0.03), "pipe", 0.4)
@@ -1207,9 +1216,10 @@ def _bath_one(sh, E, k, rm, cx, ytop, k_mm, no):
         notes.append((q, ['FD Ø2" ฟลอร์เดรนกันกลิ่น']))
     col_x = v(rm["x"] + W, 0)[0] + 14
     _labels(sh, notes, col_x, ytop + 4, oy - 4, 2.4)
-    STD.caption_marks(sh, (ox - 4, oy - 26), f"แปลนระบบสุขาภิบาลห้องน้ำ {no}", f"1:{sc}", None, None, 80.0)
-    sh.text((ox - 4, oy - 37), "(ท่อประปาเดินใต้พื้น)" if ground else "(ท่อประปาเดินใต้พื้น แขวนใต้ฝ้าชั้นล่าง)", 2.6)
-    return oy - 40
+    STD.caption_marks(sh, (ox - 4, oy - 26 - drop), f"แปลนระบบสุขาภิบาลห้องน้ำ {no}", f"1:{sc}", None, None, 80.0)
+    sh.text((ox - 4, oy - 37 - drop), "(ท่อประปาเดินใต้พื้น)" if ground else "(ท่อประปาเดินใต้พื้น แขวนใต้ฝ้าชั้นล่าง)",
+            2.6)
+    return oy - 40 - drop
 
 
 def sn_bath_std(sh, E, items, first_no=1):

@@ -824,3 +824,19 @@ def test_the_will_build_line_follows_a_house_picked_in_the_gallery():
     bp.choose_house("WANICNSURVEY-POOL4-1-007")
     assert bp._house_choice()[0] == "WANICNSURVEY-POOL4-1-007"
     assert "WANICNSURVEY-POOL4-1-007" in bp.hg_using.text() and "H1" not in bp.hg_using.text()
+
+
+def test_the_ladder_steps_reach_down_and_the_ring_is_round():
+    """Owner 2 Jan «เพิ่มขั้นบันได» and «ห่วงยางให้เหมือนจริง»."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core import wanic_house_gallery as G
+    from core import wanic_pool as PL
+    d = G.house_data("WANICNSURVEY-POOL4-1-007")
+    L = PL.layout(d)
+    n = PL.ladder_treads(L)
+    gap = ((L["z_top"] - 0.30) - (L["z_bot"] + 0.30)) / (n - 1)
+    assert n >= 4 and 0.18 <= gap <= 0.28
+    ring = [g for g in PL.members(d) if g.name.startswith("อุปกรณ์ช่วยชีวิต")][0]
+    reds = [f for f in ring.mesh.faces if f.attrs.get("color") == (0.86, 0.16, 0.12)]
+    assert len(reds) >= 100                                # a round tube of many faces, not 8 boxes

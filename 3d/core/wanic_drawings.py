@@ -6353,22 +6353,33 @@ def s_rebar_details(sh, E):
         sh.text((x + w * k / 2, base - 12), f"รูปตัดฐานราก {m}", 2.8, "center", "text", True)
         sh.text((x + w * k / 2, base - 16), f"{w:.2f}×{l:.2f}×{t:.2f} ม. · ลึก {depth:.2f} ม. · 1:25",
                 2.0, "center")
-        # plan of the mat
-        py = base - 70
-        pw, pl = w * k * 0.6, l * k * 0.6               # 1:40 plan
+        # plan of the mat — under the section's two caption lines, above the beam detail (owner 2 Jan «รูปและ
+        # ตัวหนังสือต้องไม่ซ้อนกัน»: a 3.20 m combined footing at a fixed 1:40 ran over its caption and the beam):
+        # the long side laid across when it does not fit, the scale the largest of 1:40 1:50 1:75 1:100 that fits
+        top_p = base - 21.0
+        lim = y0 + 72 + 1.0 * 1000.0 / 30 + 12.0
+        avail = max(top_p - lim - 7.0, 20.0)
+        rot = l > w and l * k * 0.6 > avail
+        PW, PL = (l, w) if rot else (w, l)
+        for scl in (40, 50, 75, 100, 150):
+            fs = 25.0 / scl
+            if PL * k * fs <= avail and PW * k * fs <= 70.0 + w * k:
+                break
+        pw, pl = PW * k * fs, PL * k * fs
+        py = top_p - pl
         sh.rect(x, py, x + pw, py + pl, "cut", 0.4)
-        nbx = max(int(round(w / (sp or 0.15))), 2)
-        nby = max(int(round(l / (sp or 0.15))), 2)
-        c_ = cov * k * 0.6
+        nbx = max(int(round(PW / (sp or 0.15))), 2)
+        nby = max(int(round(PL / (sp or 0.15))), 2)
+        c_ = cov * k * fs
         for i in range(nbx + 1):
             bx = x + c_ + (pw - 2 * c_) * i / nbx
             sh.line((bx, py + c_), (bx, py + pl - c_), "rebar", 0.18)
         for i in range(nby + 1):
             by = py + c_ + (pl - 2 * c_) * i / nby
             sh.line((x + c_, by), (x + pw - c_, by), "rebar", 0.18)
-        sh.rect(x + pw / 2 - sb * k * 0.3, py + pl / 2 - sb * k * 0.3,
-                x + pw / 2 + sb * k * 0.3, py + pl / 2 + sb * k * 0.3, "cut", 0.35)
-        sh.text((x + pw / 2, py - 5), f"แปลนเหล็กเสริมฐานราก {m} · 1:40", 2.2, "center",
+        sh.rect(x + pw / 2 - sb * k * fs / 2, py + pl / 2 - sb * k * fs / 2,
+                x + pw / 2 + sb * k * fs / 2, py + pl / 2 + sb * k * fs / 2, "cut", 0.35)
+        sh.text((x + pw / 2, py - 5), f"แปลนเหล็กเสริมฐานราก {m} · 1:{scl}", 2.2, "center",
                 "text", True)
         x += max(w * k, pw) + 80
     # beams: a typical span 1:30 and two sections 1:15
@@ -7255,13 +7266,16 @@ def boq_rows(result, show_prices=True):
             no_lab = show_prices and any("แรง" in str(x) for x in miss_)
             # a price still to be found shows as a dashed line (owner 30 Dec «มีเส้นปะไว้ ผู้ใช้จะได้เข้าใจง่าย
             # ว่าต้องไปสืบราคาเพิ่มเติมจากราคาพาณิชย์จังหวัด และบัญชีค่าแรง») — never a blank that reads as nought
+            # owner 2 Jan «รายการไหนที่ยังไม่มีราคา ใส่เส้นปะทั้งหมด»: every price cell with no amount — a price
+            # still to find, or one counted in another line (the formwork's timber, the tie wire's labour)
+
+            def cell(v, no):
+                return DASH if show_prices and (no or not v) else _money(v, show_prices)
             body.append(("item", [
                 f"{gi}.{li}", ln["desc"], f"{ln['qty']:,.2f}", ln["unit"],
-                DASH if no_mat else _money(ln["mat"], show_prices),
-                DASH if no_mat else _money(ln["mat_total"], show_prices),
-                DASH if no_lab else _money(ln["lab"], show_prices),
-                DASH if no_lab else _money(ln["lab_total"], show_prices),
-                DASH if (no_mat or no_lab) and not ln["total"] else _money(ln["total"], show_prices), note]))
+                cell(ln["mat"], no_mat), cell(ln["mat_total"], no_mat),
+                cell(ln["lab"], no_lab), cell(ln["lab_total"], no_lab),
+                cell(ln["total"], False), note]))
         m = sum(r["mat_total"] for r in rows)
         lab = sum(r["lab_total"] for r in rows)
         body.append(("total", ["", f"รวมข้อ {gi} {th}", "", "", "",

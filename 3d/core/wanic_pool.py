@@ -47,7 +47,7 @@ EQUIP = (("สกิมเมอร์ (Skimmer) ABS พร้อมฝา", "sk
          ("หัวจ่ายน้ำกลับ (Return Inlet) สแตนเลส", "inlet"),
          ("หัวดูดน้ำพื้นสระ (Main Drain) พร้อมตะแกรงกันดูด", "drain"),
          ("ไฟใต้น้ำ LED 12V 18W พร้อมหม้อแปลง", "light"),
-         ("บันไดลงสระสแตนเลส 3 ขั้น", "ladder"),
+         ("บันไดลงสระสแตนเลส (ขั้นตลอดความลึก)", "ladder"),
          ("ถังกรองทราย (Sand Filter) Ø 0.50 ม. พร้อมวาล์ว 6 ทาง", "filter"),
          ("ปั๊มสระว่ายน้ำ 1 HP พร้อมตะกร้ากรองหยาบ", "pump"),
          ("ตู้ควบคุมปั๊มและไฟใต้น้ำ (Timer + RCD 30 mA)", "control"),
@@ -272,8 +272,13 @@ def members(data) -> list:
         eq.box(lx - 0.02, lx + 0.02, dy - 0.02, dy + 0.02, zb + 0.30, zt + 0.80, steel)
         eq.box(lx - 0.02, W + 0.40, dy - 0.02, dy + 0.02, zt + 0.76, zt + 0.80, steel)
         eq.box(W + 0.36, W + 0.40, dy - 0.02, dy + 0.02, zt, zt + 0.80, steel)
-    for i in range(3):
-        z_ = zw - 0.25 - i * 0.28
+    # the treads all the way down (owner 2 Jan «เพิ่มขั้นบันได»: three treads near the top left the deep part
+    # without a step): evenly spaced, ≤ 0.28 m apart (pool ladders 0.18–0.30 m, uniform — ANSI/APSP/ICC-5), the top
+    # one 0.30 m under the coping, the lowest about 0.30 m above the floor
+    z_top, z_low = zt - 0.30, zb + 0.30
+    n_tr = ladder_treads(L)
+    for i in range(n_tr):
+        z_ = z_top - i * (z_top - z_low) / (n_tr - 1)
         eq.box(lx - 0.07, lx + 0.02, D / 2 - 0.25, D / 2 + 0.25, z_ - 0.02, z_, steel)
     put(eq, "อุปกรณ์ในสระ", "pool_equip", "IfcFlowTerminal",
         "สกิมเมอร์ หัวจ่ายน้ำกลับ หัวดูดพื้นสระ ไฟใต้น้ำ LED บันไดสแตนเลส")
@@ -341,15 +346,51 @@ def members(data) -> list:
         rs.box(rx - 0.02, rx + 0.02, yy - 0.06, yy + 0.06, zt + 0.95, zt + 0.98, steel)      # the pole's hook
     rs.box(rx - 0.018, rx + 0.018, ya - 0.25, yb + 0.25, zt + 0.98, zt + 1.02, steel)         # the pole
     rs.box(rx - 0.018, rx + 0.018, yb + 0.25, yb + 0.28, zt + 0.80, zt + 1.02, steel)         # its hook end
-    ry, rz, rr = yb - 0.45, zt + 1.10, 0.30                                                   # the ring
-    for k_ in range(16):
-        a_ = 2 * math.pi * k_ / 16
-        cy_, cz_ = ry + rr * math.cos(a_), rz + rr * math.sin(a_)
-        rs.box(rx + side * 0.04 - 0.035, rx + side * 0.04 + 0.035, cy_ - 0.065, cy_ + 0.065,
-               cz_ - 0.065, cz_ + 0.065, red if (k_ // 2) % 2 == 0 else white)
+    # the ring as the real one (owner 2 Jan «ห่วงยางให้เหมือนจริง»): a round tube Ø 0.75 m outside (ring 0.30 +
+    # tube 0.075), four red and four white bands, upright on the post's hook, its throw line coiled beside it
+    R_, r_ = 0.30, 0.075
+    hz = zt + 1.24                                                                          # the hook on the post
+    rs.box(rx + side * 0.02 if side > 0 else rx - 0.14, rx + 0.14 if side > 0 else rx - side * 0.02,
+           yb - 0.015, yb + 0.015, hz - 0.015, hz + 0.015, steel)
+    ry, rz = yb, hz - 0.015 - R_ - r_
+    cx_ = rx + side * (0.03 + r_ + 0.02)
+    _torus(rs, (cx_, ry, rz), R_, r_, red, white)
+    rope = {"color": (0.93, 0.90, 0.78)}
+    _torus(rs, (cx_, ry, rz - 0.10), 0.16, 0.012, rope, rope, m=20, n=6, bands=1)
     put(rs, "อุปกรณ์ช่วยชีวิต", "pool_equip", "IfcFurnishingElement",
         "ห่วงชูชีพพร้อมเชือกโยน 15 ม. · ไม้ช่วยชีวิตปลายตะขอ 3.60 ม. บนเสาแขวน")
     return out
+
+
+def ladder_treads(L) -> int:
+    """The ladder's treads: from 0.30 m under the coping to 0.30 m over the floor, ≤ 0.28 m apart."""
+    span = (L["z_top"] - 0.30) - (L["z_bot"] + 0.30)
+    return max(2, math.ceil(span / 0.28 - 1e-9) + 1)
+
+
+def _torus(bx, c, R, r, a1, a2, m=32, n=10, bands=8):
+    """A ring upright across x at ``c`` (x, y, z): ring radius R, tube radius r, ``bands`` alternate colours a1 / a2
+    round it — faces outward."""
+    from PySide6.QtGui import QVector3D as _V
+
+    def pt(u, v):
+        rr = R + r * math.cos(v)
+        return _V(c[0] + r * math.sin(v), c[1] + rr * math.cos(u), bx.z0 + c[2] + rr * math.sin(u))
+    for i in range(m):
+        u0, u1 = 2 * math.pi * i / m, 2 * math.pi * (i + 1) / m
+        col = a1 if (i * bands // m) % 2 == 0 else a2
+        um = (u0 + u1) / 2
+        for j in range(n):
+            v0, v1 = 2 * math.pi * j / n, 2 * math.pi * (j + 1) / n
+            q = [pt(u0, v0), pt(u1, v0), pt(u1, v1), pt(u0, v1)]
+            tc = _V(c[0], c[1] + R * math.cos(um), bx.z0 + c[2] + R * math.sin(um))      # the tube's centre there
+            mid = (q[0] + q[2]) * 0.5
+            nrm = _V.crossProduct(q[1] - q[0], q[3] - q[0])
+            if _V.dotProduct(nrm, mid - tc) < 0:
+                q = q[::-1]
+            f = bx.mesh.add_face(q)
+            if f is not None:
+                f.attrs.update(col)
 
 
 def depth_marks(data, L, gz):

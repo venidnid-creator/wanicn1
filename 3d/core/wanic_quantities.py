@@ -2179,7 +2179,9 @@ def compute(data, gate: bool = False) -> dict:
         for desc, key in PL.EQUIP:
             n_ = pq["equip"].get(key, 0)
             bill.add(g, f"{tag}: {desc}", n_, "ชุด", mat_key=desc, only="mat",
-                     basis="ตามที่วางในแบบ 3 มิติ", note="ราคาต่อชุด รวมติดตั้ง")
+                     basis="ตามที่วางในแบบ 3 มิติ" + (f" · {PL.ladder_treads(PL.layout(data))} ขั้น ห่างไม่เกิน 0.28 ม."
+                                                    if key == "ladder" and PL.layout(data) else ""),
+                     note="ราคาต่อชุด รวมติดตั้ง")
     # ทางลาดรถขึ้น (owner, 9 Dec «ให้มีสโลบ ทางรถขึ้นไปจอดด้วย»): the wedges the 3-D draws (wanic_carport.ramps)
     for r_ in CP.ramps(data):
         own = CP.layout(data) is not None and r_["rise"] == CP.SLAB_T and r_["side"] == "front" \
