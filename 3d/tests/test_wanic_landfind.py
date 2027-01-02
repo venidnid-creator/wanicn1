@@ -1026,3 +1026,21 @@ def test_subdivision_listed_as_the_2566_regulation():
     assert all(abs(wa * 10 - round(wa * 10)) < 1e-9 for _n, _a, wa, _ok in dv["rows"])
     txt = sp.ld_out.toPlainText()
     assert "เนื้อที่รวม" in txt and "แบ่งหักที่สาธารณประโยชน์" in txt and "คงเหลือ" in txt and "ข้อ 19" in txt
+
+
+def test_report_has_pages_as_the_dol_forms_25_ng_and_25_jo(tmp_path):
+    """Owner 2 Jan «ในรายงานสรุป ผมต้องการให้มีรายงานคล้ายกับ ร.ว. ๒๕ และอื่นๆ ด้วย»: the coordinates as ร.ว. ๒๕ ง and the
+    area as ร.ว. ๒๕ จ, the area on the form equal to the report's."""
+    import subprocess
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_rai.setValue(0)
+    sp.ld_ngan.setValue(3)
+    sp.landdoc_trace([(0, 0), (40, 0), (40, 30), (0, 30)], ["A", "B", "C", "D"])
+    p = tmp_path / "r.pdf"
+    sp.landdoc_report(str(p))
+    txt = subprocess.run(["pdftotext", str(p), "-"], capture_output=True, text=True).stdout
+    assert "๒๕ ง" in txt and "๒๕ จ" in txt and "C² × K²" in txt          # (Thai words come out split by pdftotext)
+    assert "1,200.000" in txt                                             # 40 × 30 on the form

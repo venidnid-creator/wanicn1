@@ -98,6 +98,113 @@ def _plot(r, res, x, y, w, h):
     return k
 
 
+FORM_NOTE = ("จัดทำตามรูปแบบแบบพิมพ์การรังวัดของกรมที่ดิน (ร.ว. ๒๕ ง แบบคำนวณพิกัดฉาก · ร.ว. ๒๕ จ แบบคำนวณเนื้อที่) "
+             "เพื่อประกอบการตรวจสอบ — ไม่ใช่เอกสารราชการ · วิธีคำนวณตามระเบียบกรมที่ดิน RTK GNSS Network พ.ศ. ๒๕๖๒ "
+             "ภาคผนวก ง และระเบียบการรังวัดเก็บรายละเอียดแปลงที่ดิน พ.ศ. ๒๕๔๒ ข้อ ๒๙ (เนื้อที่จริง = เนื้อที่กริด ÷ C²K²)")
+
+
+def _form_head(r, y, doc, form, name):
+    """The top of a DOL form: its code at the right, its name in the middle, the parcel's particulars in two lines."""
+    r.text(150, y, 48, 5, f"({form})", 3.0, LP.INK, Qt.AlignRight | Qt.AlignTop, bold=True)
+    r.text(12, y + 4, 186, 7, name, 5.0, LP.NAVY, MID_, bold=True)
+    f = (doc or {}).get("fields") or {}
+    g = lambda k: str(f.get(k) or "……………")                                   # noqa: E731
+    y += 13
+    r.text(12, y, 186, 5, f"ราย {g('owner_label') if f.get('owner_label') else '……………………'}   เลขที่ดิน {g('parcel')}   "
+           f"ระวาง {g('rawang')}   หน้าสำรวจ {g('survey')}", 3.0, LP.INK, Qt.AlignLeft | Qt.AlignTop)
+    r.text(12, y + 5.5, 186, 5, f"ตำบล {g('tambon')}   อำเภอ {g('amphoe')}   จังหวัด {g('province')}   "
+           f"โฉนดเลขที่ {g('deed')}", 3.0, LP.INK, Qt.AlignLeft | Qt.AlignTop)
+    return y + 13
+
+
+def _form_sign(r, y):
+    for i, who in enumerate(("ผู้คำนวณ", "ผู้ตรวจ", "หัวหน้าฝ่าย")):
+        x = 14 + i * 62
+        r.text(x, y, 58, 5, "…………………………… " + who, 3.0, LP.INK, MID_)
+        r.text(x, y + 6, 58, 5, "(……………………………)", 2.8, LP.GREY, MID_)
+        r.text(x, y + 11, 58, 5, "วันที่ ……/……/……", 2.8, LP.GREY, MID_)
+    r.text(12, y + 19, 186, 12, FORM_NOTE, 2.4, LP.GREY, Qt.AlignLeft | Qt.AlignTop, wrap=True)
+
+
+def dol_forms(r, title, res, info):
+    """Owner 2 Jan «ในรายงานสรุป ผมต้องการให้มีรายงานคล้ายกับ ร.ว. ๒๕ และอื่นๆ ด้วย จะได้ดูมีความเชื่อมั่นของลูกค้า»: the
+    parcel's coordinates worked as on ร.ว. ๒๕ ง (from peg to peg: angle, azimuth, ground and grid distance, ΔN ΔE, N E)
+    and its area as on ร.ว. ๒๕ จ (ผลต่างพิกัดเหนือ, พิกัด, ผลบวกพิกัดออก, ผลบวก × น., C, K, the area on the ground)."""
+    from core import wanic_landsurvey as LS
+    from core import wanic_survey as S
+    doc = info.get("doc") or {}
+    real = res.get("adjusted_real")
+    pts = [tuple(q) for q in (real or res["pts"])]
+    names = list(res["names"])
+    geo = info.get("geo") or []
+    if real and geo:
+        la = sum(g_[3] for g_ in geo) / len(geo)
+        lo = sum(g_[4] for g_ in geo) / len(geo)
+        f_ = S.combined_factor(la, lo, 0.0, info.get("datum") or "WGS84")
+        K, C = f_["k"], f_["ef"]
+        ck_note = f"K (มาตราส่วนกริด UTM) = {K:.6f} · C (ระดับ ใช้ความสูง 0 ม. เมื่อไม่ทราบ) = {C:.7f} · CK = {K * C:.7f}"
+    else:
+        K = C = 1.0
+        ck_note = "พิกัดยังเป็นพิกัดท้องถิ่น (ยังไม่ผูกพิกัดจริง) — ใช้ C = K = 1 · ผูกพิกัดจริงแล้วพิมพ์ใหม่จะได้ค่าจริง"
+    ck = K * C
+    # ---- ร.ว. ๒๕ ง
+    r.page(title, "แบบคำนวณพิกัดฉาก (ตามรูปแบบ ร.ว. ๒๕ ง)")
+    y = _form_head(r, 28, doc, "ร.ว. ๒๕ ง", "แบบคำนวณพิกัดฉาก")
+    rows = []
+    n = len(pts)
+    for i in range(n):
+        a, b = pts[i], pts[(i + 1) % n]
+        dE, dN = b[0] - a[0], b[1] - a[1]
+        grid = math.hypot(dE, dN)
+        az = math.degrees(math.atan2(dE, dN)) % 360
+        ang = res["angles"][(i + 1) % n]["interior_dms"] if res.get("angles") else ""
+        rows.append((names[i] + " → " + names[(i + 1) % n], P.dms(az, wrap=False), ang, f"{grid / ck:,.3f}", f"{grid:,.3f}",
+                     f"{dN:+,.3f}", f"{dE:+,.3f}", f"{b[1]:,.3f}", f"{b[0]:,.3f}"))
+    rows.insert(0, (f"ตั้งต้น {names[0]}", "", "", "", "", "", "", f"{pts[0][1]:,.3f}", f"{pts[0][0]:,.3f}"))
+    y = _rows(r, 8, y, (28, 21, 21, 18, 18, 18, 18, 25, 25),
+              ("จาก → ถึง", "อะซิมุท (กริด)", "มุมภายในที่หมุดถัดไป", "ระยะราบพื้นดิน (ม.)", "ระยะกริด (ม.)", "ผลต่างเหนือ ΔN",
+               "ผลต่างออก ΔE", "พิกัดฉาก เหนือ (N)", "พิกัดฉาก ออก (E)"), rows, title, "แบบคำนวณพิกัดฉาก (ต่อ)", 2.7, 6.0) + 4
+    r.text(12, y, 186, 10, ck_note + " · ระยะกริด = ระยะราบพื้นดิน × CK", 2.8, LP.INK, Qt.AlignLeft | Qt.AlignTop, wrap=True)
+    _form_sign(r, max(y + 14, 230))
+    # ---- ร.ว. ๒๕ จ
+    a_ = LS.area([(names[i], pts[i][1], pts[i][0]) for i in range(n)], ck)
+    r.page(title, "แบบคำนวณเนื้อที่ (ตามรูปแบบ ร.ว. ๒๕ จ)")
+    y = _form_head(r, 28, doc, "ร.ว. ๒๕ จ", "แบบคำนวณเนื้อที่")
+    rows = [(names[0], "", f"{pts[0][1]:,.3f}", f"{pts[0][0]:,.3f}", "", "")]
+    for nm, dN, N_, E_, sE, prod, _d in a_["rows"]:
+        rows.append((nm, f"{dN:+,.3f}", f"{N_:,.3f}", f"{E_:,.3f}", f"{sE:,.3f}", f"{prod:,.3f}"))
+    y = _rows(r, 8, y, (24, 26, 32, 32, 34, 44),
+              ("หลักเขตที่ดิน", "ผลต่างพิกัดเหนือ น.(+) ต.(−) (ม.)", "พิกัดฉาก เหนือ (ม.)", "พิกัดฉาก ออก (ม.)",
+               "ผลบวกพิกัดฉากออกเป็นคู่ๆ (ม.)", "ผลบวก × น. (+) / × ต. (−) (ตร.ม.)"), rows, title, "แบบคำนวณเนื้อที่ (ต่อ)",
+              2.8, 6.0) + 3
+    # owner 2 Jan «ให้มีพื้นที่จริงด้วย ให้ดีกว่า ร.ว. ๒๕»: the area on the ground in ตร.ม. and ไร่–งาน–ตารางวา, the deed's
+    # area against it with the regulation's allowance, the perimeter on the ground — and the parcel drawn beside, as the form
+    ground = a_["ground"]
+    allow = LS.area_allowance(ground)
+    per_g = sum(math.dist(pts[i], pts[(i + 1) % n]) for i in range(n)) / ck
+    box = [("ผลรวม (สองเท่าของเนื้อที่)", f"{a_['double']:,.3f} ตร.ม."),
+           ("เนื้อที่ในระบบพิกัดฉาก ยู ที เอ็ม", f"{a_['grid']:,.3f} ตร.ม."),
+           ("ค่าสัมประสิทธิ์ (C) · ค่าตัวคูณมาตราส่วน (K)", f"{C:.5f} · {K:.5f}"),
+           ("เนื้อที่บนพื้นที่จริง = เนื้อที่ ยู ที เอ็ม ÷ (C² × K²)", f"{ground:,.3f} ตร.ม."),
+           ("เนื้อที่จริง (ข้อ ๑๓.๑: ทศนิยม ๑ ตำแหน่งของตารางวา)", a_["text"]),
+           ("เนื้อที่จริงเป็นตารางวา", f"{ground / 4:,.1f} ตร.ว."),
+           ("ความยาวรอบแปลงบนพื้นดิน", f"{per_g:,.3f} ม."),
+           ("เกณฑ์เฉลี่ยความคลาดเคลื่อนของเนื้อที่ (ระเบียบ ๒๕๖๖)", f"± {allow:,.2f} ตร.ม. (± {allow / 4:,.2f} ตร.ว.)")]
+    if res.get("deed_m2"):
+        dd = ground - float(res["deed_m2"])
+        ok = abs(dd) <= allow + 1e-9
+        box += [("เนื้อที่ตามเอกสารสิทธิ", f"{float(res['deed_m2']):,.3f} ตร.ม. = {LS.official_area(float(res['deed_m2']))}"),
+                ("เนื้อที่จริงต่างจากเอกสาร", f"{dd:+,.3f} ตร.ม. ({dd / 4:+,.2f} ตร.ว.)"),
+                ("ผล (ข้อ ๑๓.๒)", "อยู่ในเกณฑ์ — ให้ถือว่าเนื้อที่เดิมถูกต้อง" if ok else
+                 "เกินเกณฑ์ — ต้องรังวัดตรวจสอบแนวเขตและเนื้อที่")]
+    y0 = y
+    y = r.table(10, y, (76, 50), ("รายการ", "ค่า"), box, 6.6, 2.8) + 4
+    _plot(r, res, 140, y0, 60, min(70.0, y - y0 - 4))
+    r.text(140, y0 + min(70.0, y - y0 - 4) + 1, 60, 5, "รูปแปลง (ไม่ตามมาตราส่วน)", 2.5, LP.GREY, MID_)
+    r.text(12, y, 186, 8, ck_note, 2.8, LP.INK, Qt.AlignLeft | Qt.AlignTop, wrap=True)
+    _form_sign(r, max(y + 12, 230))
+
+
 def road_curves_page(r, title, info):
     """ตารางโค้งถนน (owner 1 Jan «ทุกโค้ง ให้มีในรายงานด้วย ตามมาตรฐานงานทาง ทช.»): every curve of the roads in the model —
     Δ, R, T, L, E, M, the chord, PC and PT with their stations and coordinates, and the speed it takes."""
@@ -477,6 +584,7 @@ def _body(r, res, info, zoning):
     y = _rows(r, 15, y + 9, (40, 50, 50, 40), ("หมุด", "มุมภายใน", "มุมเบี่ยงเบน", "เลี้ยว"), rows, title, "มุม")
     # the order of accuracy met, with the formulas (owner 30 Dec «อยู่ในเกณฑ์งานชั้นไหน พร้อมกับสูตร»)
     road_curves_page(r, title, info)
+    dol_forms(r, title, res, info)
     r.page(title, "เกณฑ์ชั้นงานและค่ายอมให้ พร้อมสูตร")
     y = 28
     c_ = res["closure"]
