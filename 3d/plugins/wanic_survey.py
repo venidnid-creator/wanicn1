@@ -2720,7 +2720,7 @@ class SurveyPanel(QWidget):
                 f"<p><b><font color='#B42318'>ไม่ผ่าน {len(bad)} ข้อ</font></b></p><ul>" + "".join(f"<li>{x}</li>" for x in bad) + "</ul>")
 
     def save_dol(self, path=None):
-        self._save_check(self.dol(), "รายการคำนวณและตรวจงานรังวัดที่ดิน", self.d_info.text(), f"{LS.RTK} · {LS.DETAIL} · {LS.DEED}",
+        self._save_check(self.dol(), "รายการคำนวณและตรวจงานรังวัดที่ดิน", self.d_info.text(), f"{LS.RTK} (แก้ไขโดยฉบับที่ ๒ พ.ศ. ๒๕๖๖) · {LS.DETAIL} · {LS.DEED}",
                          ("โยงยึดหลักเขต", "คำนวณเนื้อที่"), "รายการคำนวณรังวัดที่ดิน.pdf", path)
 
     def _save_check(self, body, title, info, laws, breaks, name, path):
