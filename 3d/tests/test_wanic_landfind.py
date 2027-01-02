@@ -933,6 +933,11 @@ def test_every_road_curve_is_in_the_parcel_report(tmp_path):
     t_road = subprocess.run(["pdftotext", str(pr), "-"], capture_output=True, text=True).stdout
     assert "59°02" not in t_par and "Deflection" not in t_par and "C² × K²" in t_par
     assert "59°02" in t_road and "Deflection" in t_road and "C² × K²" not in t_road and "AASHTO" in t_road
+    # owner 2 Jan «ให้อธิบายสูตร วิธีหาโค้งในรายงานด้วย»: the letters and the steps, worked with the first curve
+    assert "R × tan(Δ ÷ 2)" in t_road and "Point of Curvature" in t_road and "√(127 × R × (e + f))" in t_road
+    from core import wanic_road_curves as RC
+    st = RC.explain_steps(cv[0], 25)
+    assert [n for n, _w, _x in st] == [str(i) for i in range(1, 10)] and "ไม่เกิน" in st[-1][2]
     n_both = subprocess.run(["pdfinfo", str(p)], capture_output=True, text=True).stdout
     assert n_par + n_road < int([ln.split()[-1] for ln in n_both.splitlines() if ln.startswith("Pages")][0]) + 4
     assert len(sp.ld_report_btns) == 3

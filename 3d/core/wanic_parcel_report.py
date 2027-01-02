@@ -231,9 +231,42 @@ def road_curves_page(r, title, info):
                "แนวและรัศมีมาจากแผนที่ถนน (ประมาณ) — ใช้ออกแบบจริงต้องรังวัดแนวถนนและตรวจตามมาตรฐานงานทางของกรมทางหลวงชนบทก่อน"):
         y += r.text(12, y, 186, 20, ln, 2.9, LP.INK, Qt.AlignLeft | Qt.AlignTop, wrap=True) + 1.5
     arc = float(info.get("stake_arc") or 25.0)
+    explain_page(r, title, curves[0][1], arc)
     for k, (road, c) in enumerate(curves, 1):
         curve_page(r, title, k, road, c, arc, o)
     speed_summary_page(r, title, curves)
+
+
+def explain_page(r, title, c, arc):
+    """วิธีหาโค้งและความหมายของสูตร (owner 2 Jan «ให้อธิบายสูตร วิธีหาโค้งในรายงานด้วย ให้ผู้ใช้เข้าใจได้ง่าย»): the figure,
+    what every letter means, then the steps from Δ to the stake-out and the speed, worked with the first curve."""
+    from core import wanic_road_curves as RC
+    r.page(title, "วิธีหาโค้งและความหมายของสูตร (อ่านก่อนหน้าคำนวณแต่ละโค้ง)")
+    top = Qt.AlignLeft | Qt.AlignTop
+    _curve_figure(r, 12, 30, 70, 62, float(c["delta"]))
+    y = 30
+    r.text(86, y, 112, 6, "ความหมายของตัวอักษรในรูปและในสูตร", 3.4, LP.NAVY, top, bold=True)
+    y += 6
+    for k_, t_ in RC.TERMS:
+        r.text(86, y, 30, 5, k_, 2.7, LP.NAVY, top, bold=True)
+        y += r.text(116, y, 82, 12, t_, 2.7, LP.INK, top, wrap=True) + 0.6
+    y = max(y, 96) + 3
+    r.head(12, y, "ขั้นตอนหาโค้ง (ตัวอย่างใช้ตัวเลขของโค้งที่ 1)")
+    y += 9
+    for n_, what, worked in RC.explain_steps(c, arc):
+        if y > 262:
+            r.page(title, "วิธีหาโค้งและความหมายของสูตร (ต่อ)")
+            y = 30
+        r.box(12, y, 7, 6, LP.NAVY)
+        r.text(12, y, 7, 6, n_, 3.2, LP.WHITE, Qt.AlignCenter, bold=True)
+        h1 = r.text(22, y, 176, 14, what, 3.0, LP.INK, top, wrap=True)
+        h2 = r.text(26, y + h1 + 0.5, 172, 8, "→ " + worked, 2.9, LP.NAVY, top, wrap=True)
+        y += max(h1 + h2 + 0.5, 6) + 1.6
+    if y > 268:
+        r.page(title, "วิธีหาโค้งและความหมายของสูตร (ต่อ)")
+        y = 30
+    r.text(12, y, 186, 14, "หน้าถัดไปคำนวณทุกโค้งด้วยสูตรเดียวกันนี้ทีละบรรทัด พร้อมตารางวางโค้ง · " + RC.FORMULA_SOURCE,
+           2.5, LP.GREY, top, wrap=True)
 
 
 def _curve_figure(r, x, y, w, h, delta):
