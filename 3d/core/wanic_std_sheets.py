@@ -2521,11 +2521,17 @@ def column_schedule(sh, E, x, ytop, ybot, w=70.0):
                 # one under the other across the cell; the end-zone ties are on each stump's own detail beside
                 sts = spec["_many"]
                 shh = (rh - 6.0) / len(sts)
+                # owner 2 Jan «แยกชั้นให้ชัดเจน»: a thin line between the stump types in the cell only — they are
+                # all the one stump row (ฐานราก → พื้นชั้น 1), side by side under the column mark, not storeys
+                x_l, x_r = x + lw + i * cw, x + lw + (i + 1) * cw
+                for q in range(1, len(sts)):
+                    yy_ = yb_ + rh - 6.0 - q * shh
+                    sh.line((x_l + 1.5, yy_), (x_r - 1.5, yy_), "text", 0.18, True)
                 for q, sm in enumerate(sts):
                     sp_ = lib.get(sm, {})
                     sy_ = yb_ + rh - 6.0 - (q + 0.5) * shh
                     kk = min(k, max(4.0, shh - 21.0) / max(float(sp_.get("h", 0.2)), 0.1))
-                    column_cell(sh, cxp, sy_ + 1.0, sp_, kk, False, cw - 3, sm)
+                    column_cell(sh, cxp, sy_ - 2.5, sp_, kk, False, cw - 3, sm)
                 continue
             up = above and above.get(m)
             same = up and up.get("kind") == spec.get("kind") and \
@@ -2539,6 +2545,11 @@ def column_schedule(sh, E, x, ytop, ybot, w=70.0):
         above = cells
     sh.text((x + 1.5, ybot + 1.5), "ฐานราก", 2.6, "left", "text", True)
     caption_marks(sh, (x + 8, ybot - 12), "ตารางเสา", "1:20", None, None, W - 16)
+    if many > 1:
+        for q_, t_ in enumerate(("หมายเหตุ: ช่องตอม่อที่มีหลายแบบ (คั่นด้วยเส้นประ) คือเสาเบอร์นั้น",
+                                  "ตั้งบนตอม่อต่างแบบกัน อยู่ในชั้นเดียวกัน (ฐานราก – พื้นชั้น 1)",
+                                  "ตำแหน่งของตอม่อแต่ละแบบ ดูแปลนฐานราก")):
+            sh.text((x + 2, ybot - 22 - q_ * 3.6), t_, 2.2)
     if any(m.startswith("CU") for m in marks):           # the section steps down (A01 S-09)
         from core import wanic_rc as R
         for i_, ln in enumerate(("เสาเปลี่ยนขนาดที่ระดับพื้นชั้น 2: เหล็กยืนเสาล่าง", "ดัดเอียงไม่เกิน 1:6 เข้าเสาบน หรือหยุดในคาน",
