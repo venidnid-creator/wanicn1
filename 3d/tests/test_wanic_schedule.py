@@ -27,7 +27,9 @@ def test_days_from_the_labour_and_the_critical_path():
     wall = next(t for t in p.tasks if t.key == "wall")
     assert wall.days == math.ceil(wall.labour / (wall.crew * 400))
     crit = [t.key for t in p.tasks if t.critical]
-    assert crit[0] == "earth" and crit[-1] == p.tasks[[t.key for t in p.tasks].index(crit[-1])].key
+    # the site preparation (clearing, batter boards) comes first when the bill has it, then the earthwork
+    assert crit[:2] == ["site", "earth"] if "site" in crit else crit[0] == "earth"
+    assert crit[-1] == p.tasks[[t.key for t in p.tasks].index(crit[-1])].key
     assert p.days == max(t.ef for t in p.tasks)
     # every task starts after the ones before it
     idx = {t.key: t for t in p.tasks}
