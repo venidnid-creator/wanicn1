@@ -134,12 +134,15 @@ def test_a_division_adds_up_to_the_whole():
 
 
 def test_post_processing_occupations():
-    """RTK 2562 ภาคผนวก ข ข้อ ๒ (๖): no communication signal — at least 10 minutes, twice (owner 2 Jan, DOL page)."""
+    """RTK ภาคผนวก ข ข้อ ๒ (๖) as replaced by (ฉบับที่ ๒) 2566 ข้อ ๖: no communication signal — at least 20 minutes,
+    twice; peg names of six trailing digits allowed (ข้อ ๓)."""
     from core import wanic_landsurvey as LS
-    shot = {"N": 1000.0, "E": 500.0, "pdop": 2.0, "rms": 1.0, "fixed": True, "sec": 600}
+    shot = {"N": 1000.0, "E": 500.0, "pdop": 2.0, "rms": 1.0, "fixed": True, "sec": 1200}
+    assert not LS.check_peg("V0800001", [dict(shot, sec=600), shot], post=True)["passes"]      # 10 min: no longer enough
+    assert LS.good_name("V08000001") and LS.good_name("V0800001") and not LS.good_name("V080000012")
     assert LS.check_peg("V0800001", [shot, dict(shot, N=1000.01)], post=True)["passes"]
     r = LS.check_peg("V0800001", [dict(shot, sec=300), shot], post=True)
-    assert not r["passes"] and any("10 นาที" in w for w in r["why"])
+    assert not r["passes"] and any("20 นาที" in w for w in r["why"])
     assert not LS.check_peg("V0800001", [shot, shot])["passes"]           # on the network: three times
 
 
@@ -148,7 +151,7 @@ def test_the_dol_catalogue_and_its_status():
     from core import wanic_landsurvey as LS
     from core import wanic_survey_std as SS
     titles = [t for _k, t, _s, _n, _u in LS.DOL_CATALOG]
-    assert len(titles) >= 19 and all(u.startswith("https://www.dol.go.th/") for *_x, u in LS.DOL_CATALOG)
+    assert len(titles) >= 19 and all(u.startswith(("https://www.dol.go.th/", "https://ratchakitcha.soc.go.th/")) for *_x, u in LS.DOL_CATALOG)
     repealed = [t for _k, t, st, _n, _u in LS.DOL_CATALOG if st.startswith("ยกเลิก")]
     assert len(repealed) == 1 and "๒๕๕๘" in repealed[0]                   # RTK Network 2558, by RTK 2562 ข้อ ๓
     assert LS.RTK in LS.in_force() and LS.DEED in LS.in_force() and LS.DETAIL in LS.in_force()
