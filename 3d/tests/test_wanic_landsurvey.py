@@ -141,3 +141,16 @@ def test_post_processing_occupations():
     r = LS.check_peg("V0800001", [dict(shot, sec=300), shot], post=True)
     assert not r["passes"] and any("10 นาที" in w for w in r["why"])
     assert not LS.check_peg("V0800001", [shot, shot])["passes"]           # on the network: three times
+
+
+def test_the_dol_catalogue_and_its_status():
+    """Owner 2 Jan «รวบรวมข้อมูล ใส่เข้าไปในโปรแกรม» + the rule: repealed → the new one only; amended → both."""
+    from core import wanic_landsurvey as LS
+    from core import wanic_survey_std as SS
+    titles = [t for _k, t, _s, _n, _u in LS.DOL_CATALOG]
+    assert len(titles) >= 19 and all(u.startswith("https://www.dol.go.th/") for *_x, u in LS.DOL_CATALOG)
+    repealed = [t for _k, t, st, _n, _u in LS.DOL_CATALOG if st.startswith("ยกเลิก")]
+    assert len(repealed) == 1 and "๒๕๕๘" in repealed[0]                   # RTK Network 2558, by RTK 2562 ข้อ ๓
+    assert LS.RTK in LS.in_force() and LS.DEED in LS.in_force() and LS.DETAIL in LS.in_force()
+    page = SS.html()
+    assert "กฎหมายและระเบียบการรังวัดของกรมที่ดินทั้งหมด" in page and "ยกเลิกแล้ว" in page and LS.DOL_MAP_PAGE in page

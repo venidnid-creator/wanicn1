@@ -200,9 +200,18 @@ def html() -> str:
     from core.wanic_landsurvey import RULES
     from core.wanic_satpeg import RULES as PEG_RULES
     out.append(f"<h4>ระเบียบกรมที่ดินที่ใช้ในแท็บ «รังวัดที่ดิน» และ «หมุดดาวเทียม»</h4><p><i>อ่านจากเว็บกรมที่ดิน <a href='{DOL_LAW_URL}'>{DOL_LAW_URL}</a> "
-               "เมื่อ 24 ธ.ค. 2569 — ก่อนใช้งานราชการให้ตรวจว่ามีฉบับแก้ไขใหม่กว่าหรือไม่</i></p>")
+               "เมื่อ 24 ธ.ค. 2569 ตรวจซ้ำ 2 ม.ค. 2570 — ก่อนใช้งานราชการให้ตรวจว่ามีฉบับแก้ไขใหม่กว่าหรือไม่</i></p>")
     for title, items, page in RULES + PEG_RULES:
         out.append(f"<p><b>{title}</b> ({page})</p><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
+    from core.wanic_landsurvey import DOL_CATALOG, DOL_CATALOG_NOTE, DOL_MAP_PAGE
+    out.append(f"<h4>กฎหมายและระเบียบการรังวัดของกรมที่ดินทั้งหมด (สถานะ)</h4><p><i>{DOL_CATALOG_NOTE} · "
+               f"<a href='{DOL_MAP_PAGE}'>{DOL_MAP_PAGE}</a></i></p><table border='1' cellspacing='0' cellpadding='3'>"
+               "<tr><th>ประเภท</th><th>เรื่อง</th><th>สถานะ</th><th>ที่โปรแกรมใช้ / หมายเหตุ</th></tr>")
+    for kind, title, st, note, url in DOL_CATALOG:
+        col = "#B00020" if st.startswith("ยกเลิก") else "#1E6B3A"
+        out.append(f"<tr><td>{kind}</td><td><a href='{url}'>{title}</a></td><td><font color='{col}'>{st}</font></td>"
+                   f"<td>{note}</td></tr>")
+    out.append("</table>")
     out.append("<h4>งานดาวเทียม ระวาง และแนวเขตที่ดินของรัฐ</h4>")
     for title, items, source in DOL_GNSS:
         out.append(f"<p><b>{title}</b></p><ul>" + "".join(f"<li>{i}</li>" for i in items) + f"</ul><p><i>ที่มา: {source}</i></p>")
