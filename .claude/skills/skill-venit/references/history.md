@@ -493,4 +493,5 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 (237) 2 Jan — owner rule: installer builds only on «สร้างได้» (no rebuild after each fix); run 53290967873 left to finish.
 (238) 2 Jan — build 53290967873 failed at «Tests of WANIC extensions»: 156 files, 1,524 passed, 1 failed — test_every_road_curve_is_in_the_parcel_report asserted «R × tan(Δ ÷ 2)» in the PDF text; on Windows Δ/√ glyphs are not extractable. Test now checks plain words (Point of Curvature / Tangency, Deflection). Not rebuilt (owner rule: build on «สร้างได้»).
 (239) 2 Jan — build 53301105759 («สร้างได้») failed again on the same test: subprocess pdfinfo is not on the Windows runner (pdftotext is) → pages counted from the text's form feeds. Rebuilt under the same «สร้างได้».
+(240) 2 Jan — test installer 2027.1.1.3 built (release=false): run 53311339874, head b9efdbee, 156 test files 0 failures (1,525 passed, 2 skipped); artifacts setup 18473392535 (437 MB), passgen 18473626957. Not published.
 
