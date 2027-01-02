@@ -19,7 +19,8 @@ def test_two_sheets_ready_to_print_on_a4_and_a3():
     z = zipfile.ZipFile(io.BytesIO(T.detail_boq_xlsx_bytes(res, st, "BOQ — อาคารหลัก")))
     wb = z.read("xl/workbook.xml").decode("utf-8")
     assert "BOQ A4" in wb and "BOQ A3" in wb
-    assert wb.count("_xlnm.Print_Titles") == 2             # the header on every page
+    assert wb.count("_xlnm.Print_Titles") >= 2             # the header on every page
+    assert "สถานะราคา" in wb
     s1, s2 = (z.read(f"xl/worksheets/sheet{i}.xml").decode("utf-8") for i in (1, 2))
     assert 'paperSize="9"' in s1 and 'paperSize="8"' in s2
     for s_ in (s1, s2):
@@ -43,3 +44,30 @@ def test_the_excel_book_carries_them_too():
     z = zipfile.ZipFile(io.BytesIO(T.boq_xlsx_bytes(T.compute([], {}), {}, backup=res, status=st)))
     wb = z.read("xl/workbook.xml").decode("utf-8")
     assert "BOQ A4" in wb and "BOQ A3" in wb and "แบ็กอัพชีต" in wb
+
+
+def test_the_sheet_scrolls_the_status_is_one_line_and_its_own_page():
+    """Owner 2 Jan «เลื่อนเซลล์ลงไม่ได้»: the frozen rows over the table are the title, one status line and the header;
+    the counts were off screen in a wide merged cell — the status page reads them at the left, one material a row."""
+    res, st = _book()
+    sh = T.detail_boq_sheet(res, st, 9)
+    assert sh.freeze == 3 and sh.print_rows == "$3:$3"
+    assert sum(sh.heights.get(r, 22) for r in range(1, sh.freeze + 1)) < 200
+    ps = T.price_status_sheet(st, "BOQ")
+    vals = [r[2][0] for r in ps.rows if len(r) > 2 and r[0][0] == "วัสดุที่ต้องมีราคา (ชนิด)"]
+    assert vals == [f"{st['need']:,}"]
+    assert sum(1 for r in ps.rows if isinstance(r[0][0], int)) == len(st["missing"])
+    assert max(ps.heights.values()) < 120
+
+
+def test_the_building_summary_is_ready_to_print():
+    """Owner 2 Jan (the summary CSV opened raw): the summary sheet framed, its header repeated, fitted to A4."""
+    import zipfile as Z
+    rows = [("อาคารหลัก", 12570.2, 609566.36, 622136.56, 1.3067, 812945.84),
+            ("โรงจอดรถ", 29079.3, 23603.29, 52682.59, 1.3073, 68871.95),
+            ("รวมทุกอาคาร", 41649.5, 633169.65, 674819.15, None, 881817.79)]
+    sh = T.parts_summary_sheet(rows, "", ["⚠ อาคารหลัก: ยังไม่มีราคาวัสดุ 194 รายการ"])
+    assert sh.freeze == 3 and sh.print_rows == "$3:$3" and "A1:F1" in sh.merges and "&P" in sh.footer
+    z = Z.ZipFile(io.BytesIO(T.parts_summary_xlsx_bytes(rows, "", [])))
+    x = z.read("xl/worksheets/sheet1.xml").decode("utf-8")
+    assert 'paperSize="9"' in x and 'fitToWidth="1"' in x and 'state="frozen"' in x

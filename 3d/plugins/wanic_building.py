@@ -1962,6 +1962,30 @@ class BoqDialog(QDialog):
         scr = self.screen().availableGeometry() if self.screen() else None
         w_, h_ = (1180, 760) if scr is None else (min(1500, int(scr.width() * 0.95)), min(960, int(scr.height() * 0.92)))
         self.resize(w_, h_)
+        # owner 2 Jan (เพชรบุรี: 173 of 179 materials without a price): the province picked in the house panel's
+        # «ขั้นที่ 2» never fetched its prices — that happened only when the province was changed here. On opening,
+        # a province with no saved book (or last month's not yet) is fetched, then the neighbours and the central list
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self, lambda: _safe(self, self._prices_on_open))
+
+    def _prices_on_open(self):
+        from core import wanic_province as P
+        d = self.panel.data()
+        prov = d.get("province") or ""
+        if not prov or os.environ.get("WANIC_OFFLINE"):
+            return
+        need = list((self.result or {}).get("need") or {})
+        have = d.get("prices") or {}
+        if need and sum(1 for k in need if float(have.get(k) or 0) > 0) >= 0.5 * len(need) \
+                and d.get("price_month") == P.last_month():
+            return
+        book = P.load_book(prov)
+        if not book or book.get("month") != P.last_month() or not have:
+            self.fetch_prices(auto=True)
+        # what the province's list lacks: the bordering provinces' lists, then the central (Bangkok) list — fetched
+        # when not saved yet, quietly; each price marked with where it came from
+        self.fill_neighbours(auto=True, fetch=True)
+        self.fill_central(auto=True, fetch=True)
 
     def review_boq(self):
         """ข้อ 19: the bill against กรมบัญชีกลาง's measuring rules and against the model; kept with the job."""
@@ -2935,7 +2959,7 @@ class BoqDialog(QDialog):
         self.panel.status.setText("ส่งออกแล้ว — " + why + " · รายการเหล่านี้มีหมายเหตุ «ยังไม่มีราคา» ให้ตรวจสอบ")
         return True
 
-    def fill_neighbours(self, auto=False):
+    def fill_neighbours(self, auto=False, fetch=False):
         """ง4: the materials the province's commerce office has no price of, from the
         provinces bordering it — only the empty items, each with its province in the note
         (the neighbour's saved book, or fetched online when there is none)."""
@@ -2957,7 +2981,7 @@ class BoqDialog(QDialog):
             if all(float(prices.get(k) or 0) for k in keys):
                 break
             book = P.load_book(nb)
-            if book is None and not auto and not os.environ.get("WANIC_OFFLINE"):
+            if book is None and (not auto or fetch) and not os.environ.get("WANIC_OFFLINE"):
                 try:
                     items, month, _u = self._fetch_in_background(nb)
                     got = P.match(items, keys, {k: need.get(k) or S.price_unit(k) for k in keys})
@@ -3080,7 +3104,7 @@ class BoqDialog(QDialog):
             QMessageBox.information(self, TITLE, msg)
         return n
 
-    def fill_central(self, auto=False):
+    def fill_central(self, auto=False, fetch=False):
         """ราคาส่วนกลาง (กรุงเทพมหานคร) for the materials the province's
         commerce office has no price of — as the central price list stands in
         when a province does not publish one; what is still missing stays
@@ -3093,11 +3117,12 @@ class BoqDialog(QDialog):
             return 0
         central = "กรุงเทพมหานคร"
         book = P.load_book(central)
-        if book is None and not auto:
+        if book is None and (not auto or fetch) and not os.environ.get("WANIC_OFFLINE"):
             try:
                 items, month, _u = self._fetch_in_background(central)
             except P.FetchError as e:
-                QMessageBox.warning(self, TITLE, f"ดึงราคาส่วนกลางไม่ได้: {e}")
+                if not auto:
+                    QMessageBox.warning(self, TITLE, f"ดึงราคาส่วนกลางไม่ได้: {e}")
                 return 0
             from core import wanic_std2569 as S
             keys = self._need_keys()
@@ -3566,6 +3591,11 @@ class BoqDialog(QDialog):
                 else:
                     with open(p_, "w", encoding="utf-8-sig", newline="") as fh:
                         fh.write(Q.parts_summary_csv(rows, title, Q.parts_notes(each)))
+                    # a CSV keeps no layout: the summary ready to print beside it (owner 2 Jan)
+                    px = f"{base}_สรุปรายอาคาร พิมพ์ A4.xlsx"
+                    with open(px, "wb") as fh:
+                        fh.write(T.parts_summary_xlsx_bytes(rows, title, Q.parts_notes(each)))
+                    out.append(px)
                 out.append(p_)
             except OSError:
                 pass

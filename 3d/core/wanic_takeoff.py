@@ -883,15 +883,10 @@ def detail_boq_sheet(result, status=None, paper=9, title="") -> _Sheet:
     r = sh.add([title or "บัญชีแสดงปริมาณงานและราคา (BOQ) รายละเอียด"] + [""] * (n - 1), style=2)
     sh.merges.append(f"A{r}:{last}{r}")
     if status is not None:
-        rows = Q.status_rows(status)
-        r = sh.add([rows[0][0]] + [""] * (n - 1), style=20)
+        # owner 2 Jan «เลื่อนเซลล์ลงไม่ได้»: the whole status (its list of materials 742 pt tall) stood above the frozen
+        # header, taller than the screen — here two lines, the full status on its own sheet «สถานะราคา»
+        r = sh.add([status_line(status)] + [""] * (n - 1), style=20)
         sh.merges.append(f"A{r}:{last}{r}")
-        for row in rows[1:]:
-            k, v = row[0], (row[1] if len(row) > 1 else "")
-            r = sh.add([k, "", v] + [""] * (n - 3), styles=[16, 16] + [14] * (n - 2))
-            sh.merges.append(f"A{r}:B{r}")
-            sh.merges.append(f"C{r}:{last}{r}")
-        sh.add([""] * n, style=19)
     hr = sh.add([h for h, _w, _k in cols], style=3)
     sh.print_rows = f"${hr}:${hr}"
     sh.freeze = hr
@@ -919,9 +914,55 @@ def detail_boq_sheet(result, status=None, paper=9, title="") -> _Sheet:
     return sh
 
 
+def status_line(st: dict) -> str:
+    """The price status in one line over the BOQ table."""
+    miss = len(st.get("missing") or [])
+    t = (f"จังหวัดที่ก่อสร้าง {st.get('province') or 'ยังไม่ได้เลือก'} · วัสดุที่ต้องมีราคา {st.get('need', 0):,} ชนิด · "
+         f"มีราคาแล้ว {st.get('priced', 0):,} · ยังไม่มีราคา {miss:,} ชนิด · บรรทัดที่ยังไม่มีราคา (แถวสีส้ม) "
+         f"{st.get('missing_lines', 0):,} จาก {st.get('lines', 0):,} บรรทัด")
+    return t + (" — รายชื่อวัสดุที่ยังไม่มีราคาอยู่ในแผ่น «สถานะราคา»" if miss else "")
+
+
+def price_status_sheet(st: dict, title: str = "") -> _Sheet:
+    """สถานะการหาราคาวัสดุ on its own page (A4 portrait): the counts, the note, then every material still without a
+    price on a row of its own, numbered — the list a buyer takes to the shops."""
+    from core import wanic_quantities as Q
+    sh = _Sheet("สถานะราคา", landscape=False)
+    sh.paper = 9
+    sh.widths = [8, 62, 20]
+    r = sh.add([(title + " — " if title else "") + "สถานะการหาราคาวัสดุ (ณ วันที่บันทึก)", "", ""], style=2)
+    sh.merges.append(f"A{r}:C{r}")
+    rows = Q.status_rows(st)
+    for row in rows[1:]:
+        k, v = row[0], (row[1] if len(row) > 1 else "")
+        if k == "วัสดุที่ยังไม่มีราคา":
+            continue
+        if k == "หมายเหตุ":
+            r = sh.add([f"หมายเหตุ: {v}", "", ""], style=19)
+            sh.merges.append(f"A{r}:C{r}")
+            continue
+        txt = f"{v:,}" if isinstance(v, int) else str(v)
+        r = sh.add([k.strip(), "", txt], styles=[16, 16, 18])
+        sh.merges.append(f"A{r}:B{r}")
+    miss = list(st.get("missing") or [])
+    if miss:
+        sh.add(["", "", ""], style=19)
+        hr = sh.add(["ลำดับ", "วัสดุที่ยังไม่มีราคา (ต้องสืบราคา)", "ราคาที่สืบได้ (บาท)"], style=3)
+        sh.print_rows = f"${hr}:${hr}"
+        sh.freeze = hr
+        for i, m in enumerate(miss, 1):
+            sh.add([i, m, ""], styles=[18, 14, 14])
+    fit_heights(sh)
+    sh.footer = "&Lสถานะการหาราคาวัสดุ&Cหน้า &P / &N&RA4"
+    return sh
+
+
 def detail_boq_sheets(result, status=None, title="") -> list:
-    """The same table twice, ready for either printer: «BOQ A4» and «BOQ A3»."""
-    return [detail_boq_sheet(result, status, 9, title), detail_boq_sheet(result, status, 8, title)]
+    """The same table twice, ready for either printer: «BOQ A4» and «BOQ A3» — and the price status page."""
+    out = [detail_boq_sheet(result, status, 9, title), detail_boq_sheet(result, status, 8, title)]
+    if status is not None:
+        out.append(price_status_sheet(status, title))
+    return out
 
 
 def detail_boq_xlsx_bytes(result, status=None, title="") -> bytes:
@@ -1488,21 +1529,37 @@ def takeoff_tables_sheet(qresult, st=None) -> "_Sheet":
     return sh
 
 
-def parts_summary_xlsx_bytes(rows, title: str = "", notes=()) -> bytes:
-    """ใบสรุปรายอาคาร (wanic_quantities.parts_summary) as a one-sheet workbook."""
+def parts_summary_sheet(rows, title: str = "", notes=()) -> _Sheet:
+    """ใบสรุปรายอาคาร ready to print (owner 2 Jan «จัดหน้าให้สวยงามพร้อมจะพิมพ์ออกได้เลย»): the title over the whole
+    width, the header framed and repeated, baht with thousands, Factor F to 4 places, the total in bold, the warnings
+    wrapped below, page numbers — A4 landscape fitted to the width."""
     from core.wanic_quantities import SUMMARY_HEAD
     sh = _Sheet("สรุปรายอาคาร")
-    sh.widths = [30, 18, 18, 20, 12, 24]
-    sh.add([f"สรุปราคาค่าก่อสร้างแยกรายอาคาร {title}".strip()], 2)
-    sh.add(list(SUMMARY_HEAD), 3)
-    for i, r in enumerate(rows):
+    sh.widths = [34, 20, 20, 22, 12, 26]
+    r = sh.add([f"สรุปราคาค่าก่อสร้างแยกรายอาคาร {title}".strip(), "", "", "", "", ""], 2)
+    sh.merges.append(f"A{r}:F{r}")
+    sh.add([""] * 6, style=19)
+    hr = sh.add(list(SUMMARY_HEAD), 3)
+    sh.print_rows = f"${hr}:${hr}"
+    sh.freeze = hr
+    for i, r_ in enumerate(rows):
         last = i == len(rows) - 1 and len(rows) > 1
-        sh.add([r[0]] + ["" if v is None else v for v in r[1:]],
-               styles=[6 if last else 4] + [7 if last else 5] * 5)
+        vals = ["" if v is None else v for v in r_[1:]]
+        sh.add([r_[0]] + vals, styles=[16 if last else 14, 17 if last else 15, 17 if last else 15, 17 if last else 15,
+                                       11, 17 if last else 15])
+    if notes:
+        sh.add([""] * 6, style=19)
     for t in notes or ():
-        r = sh.add([t, "", "", "", "", ""], 1)
+        r = sh.add([t, "", "", "", "", ""], 21 if str(t).startswith("⚠") else 19)
         sh.merges.append(f"A{r}:F{r}")
-    return _xlsx([sh])
+    fit_heights(sh)
+    sh.footer = "&Lสรุปราคาค่าก่อสร้างแยกรายอาคาร&Cหน้า &P / &N&RA4"
+    return sh
+
+
+def parts_summary_xlsx_bytes(rows, title: str = "", notes=()) -> bytes:
+    """ใบสรุปรายอาคาร (wanic_quantities.parts_summary) as a one-sheet workbook, ready to print."""
+    return _xlsx([parts_summary_sheet(rows, title, notes)])
 
 
 def _xlsx(sheets) -> bytes:
