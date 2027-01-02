@@ -939,8 +939,8 @@ def test_every_road_curve_is_in_the_parcel_report(tmp_path):
     from core import wanic_road_curves as RC
     st = RC.explain_steps(cv[0], 25)
     assert [n for n, _w, _x in st] == [str(i) for i in range(1, 10)] and "ไม่เกิน" in st[-1][2]
-    n_both = subprocess.run(["pdfinfo", str(p)], capture_output=True, text=True).stdout
-    assert n_par + n_road < int([ln.split()[-1] for ln in n_both.splitlines() if ln.startswith("Pages")][0]) + 4
+    n_both = txt.count("\f")                           # pages of the combined book (pdftotext ends each with \f)
+    assert n_par + n_road < n_both + 4
     assert len(sp.ld_report_btns) == 3
     sp2 = SurveyPanel()                                                     # no roads: a clear message
     import pytest
