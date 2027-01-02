@@ -358,6 +358,9 @@ class SelfBuildPanel(QWidget):
         self.parts.button(0).setChecked(True)
 
     # ---- the page of a part ------------------------------------------------------------------------------------
+        # owner 2 Jan «ให้เพิ่มปุ่มการทำงานทุกปุ่ม รัน 1 2 3 ทุกงาน ว่าเริ่มงานจากจุดไหน»: every button numbered
+        from core import wanic_steps as _ST
+        self.steps_missing = _ST.apply(self, "selfbuild")
     def part(self) -> str:
         return S.ORDER[max(self.parts.checkedId(), 0)]
 

@@ -7135,6 +7135,9 @@ class BuildingPanel(QWidget):
         QTimer.singleShot(0, self.canvas.fit)
 
     # ---- document data -------------------------------------------------------
+        # owner 2 Jan «ให้เพิ่มปุ่มการทำงานทุกปุ่ม รัน 1 2 3 ทุกงาน ว่าเริ่มงานจากจุดไหน»: every button numbered
+        from core import wanic_steps as _ST
+        self.steps_missing = _ST.apply(self, "building")
     def data(self) -> dict:
         d = self.app.document_data(None) or B.default_data()
         d.setdefault("floors", [B.new_floor()])

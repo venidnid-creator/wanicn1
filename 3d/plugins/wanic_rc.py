@@ -253,6 +253,9 @@ class RCPanel(QWidget):
         col.addWidget(self.status)
         lay.addLayout(col, 1)
         self.steps.setCurrentRow(1)
+        # owner 2 Jan «ให้เพิ่มปุ่มการทำงานทุกปุ่ม รัน 1 2 3 ทุกงาน ว่าเริ่มงานจากจุดไหน»: every button numbered
+        from core import wanic_steps as _ST
+        self.steps_missing = _ST.apply(self, "rc")
 
     def _one_size_toggled(self, on: bool):
         bp = self.building()

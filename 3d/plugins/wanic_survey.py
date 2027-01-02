@@ -432,6 +432,9 @@ class SurveyPanel(QWidget):
             menu.addAction(self.tabs.tabText(i), lambda i=i: self.tabs.setCurrentIndex(i))
         pick.setMenu(menu)
         self.tabs.setCornerWidget(pick)
+        # owner 2 Jan «ให้เพิ่มปุ่มการทำงานทุกปุ่ม รัน 1 2 3 ทุกงาน ว่าเริ่มงานจากจุดไหน»: every button numbered
+        from core import wanic_steps as _ST
+        self.steps_missing = _ST.apply(self, "survey")
 
     def _parcel_centre(self):
         """(E, N, zone, datum, how) of the parcel's middle: the pegs when on real coordinates (tied or in the table),

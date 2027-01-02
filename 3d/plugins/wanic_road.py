@@ -892,6 +892,9 @@ class RoadPanel(QWidget):
         QTimer.singleShot(0, lambda: _safe(self, self.load))
 
     # ---- the document ------------------------------------------------------------------
+        # owner 2 Jan «ให้เพิ่มปุ่มการทำงานทุกปุ่ม รัน 1 2 3 ทุกงาน ว่าเริ่มงานจากจุดไหน»: every button numbered
+        from core import wanic_steps as _ST
+        self.steps_missing = _ST.apply(self, "road")
     def settings(self) -> R.Settings:
         s = R.Settings(**{k: float(w.value()) for k, w in self.spins.items()})
         s.method = self.method.currentData()
