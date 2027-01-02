@@ -2511,24 +2511,25 @@ def column_schedule(sh, E, x, ytop, ybot, w=70.0):
         sh.text((x + 1.5, yb_ + rh - 4.0), lab, 2.6, "left", "text", True)     # the level at the row top line
         if j == 0:
             sh.text((x + 1.5, yb_ + rh / 2), "ตอม่อ", 2.8)
+            if many > 1:
+                shh_ = (rh - 6.0) / many
+                for q in range(1, many):
+                    yy_ = yb_ + rh - 6.0 - q * shh_
+                    sh.line((x + lw, yy_), (x + W, yy_), "text", 0.25)
+                    sh.text((x + lw - 1.5, yy_ + 1.2), f"แบบที่ {q + 1}", 1.9, "right")
+                sh.text((x + lw - 1.5, yb_ + rh - 6.0 - 1.2 - 1.9), "แบบที่ 1", 1.9, "right")
         for i, m in enumerate(marks):
             spec = cells.get(m)
             cxp, cyp = x + lw + (i + 0.5) * cw, yb_ + rh / 2
             if not spec:
                 continue
-            if spec.get("_many"):                     # several stump types under this column mark
-                # owner 2 Jan «รูปหน้าตัดเสาหาย»: each of them drawn (it said «ดูรูปตัดตอม่อ»), two to a line
-                # one under the other across the cell; the end-zone ties are on each stump's own detail beside
-                sts = spec["_many"]
-                shh = (rh - 6.0) / len(sts)
-                # owner 2 Jan «แยกชั้นให้ชัดเจน»: a thin line between the stump types in the cell only — they are
-                # all the one stump row (ฐานราก → พื้นชั้น 1), side by side under the column mark, not storeys
-                x_l, x_r = x + lw + i * cw, x + lw + (i + 1) * cw
-                for q in range(1, len(sts)):
-                    yy_ = yb_ + rh - 6.0 - q * shh
-                    sh.line((x_l + 1.5, yy_), (x_r - 1.5, yy_), "text", 0.18, True)
+            if j == 0 and many > 1:
+                # owner 2 Jan «แยกแบบนี้ครับ แต่ละชั้น»: the stump row in sub-rows across the whole table, the
+                # q-th stump type of each column mark in the q-th sub-row, a full line between them
+                sts = spec.get("_many") or [spec.get("_mark", "")]
+                shh = (rh - 6.0) / many
                 for q, sm in enumerate(sts):
-                    sp_ = lib.get(sm, {})
+                    sp_ = lib.get(sm, {}) if sm else spec
                     sy_ = yb_ + rh - 6.0 - (q + 0.5) * shh
                     kk = min(k, max(4.0, shh - 21.0) / max(float(sp_.get("h", 0.2)), 0.1))
                     column_cell(sh, cxp, sy_ - 2.5, sp_, kk, False, cw - 3, sm)
@@ -2546,8 +2547,8 @@ def column_schedule(sh, E, x, ytop, ybot, w=70.0):
     sh.text((x + 1.5, ybot + 1.5), "ฐานราก", 2.6, "left", "text", True)
     caption_marks(sh, (x + 8, ybot - 12), "ตารางเสา", "1:20", None, None, W - 16)
     if many > 1:
-        for q_, t_ in enumerate(("หมายเหตุ: ช่องตอม่อที่มีหลายแบบ (คั่นด้วยเส้นประ) คือเสาเบอร์นั้น",
-                                  "ตั้งบนตอม่อต่างแบบกัน อยู่ในชั้นเดียวกัน (ฐานราก – พื้นชั้น 1)",
+        for q_, t_ in enumerate(("หมายเหตุ: แถวตอม่อแยกเป็นแบบที่ 1, 2, … ตามแบบตอม่อที่อยู่ใต้เสาเบอร์นั้น",
+                                  "ทุกแบบอยู่ระดับเดียวกัน (ฐานราก – พื้นชั้น 1)",
                                   "ตำแหน่งของตอม่อแต่ละแบบ ดูแปลนฐานราก")):
             sh.text((x + 2, ybot - 22 - q_ * 3.6), t_, 2.2)
     if any(m.startswith("CU") for m in marks):           # the section steps down (A01 S-09)
