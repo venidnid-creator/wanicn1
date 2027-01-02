@@ -465,7 +465,9 @@ def test_grid_spot_heights_tied_to_the_pegs(tmp_path):
     assert hid[0][1] is False and hid[0][0][0].startswith("ลูกศรทิศทางน้ำไหล")
     assert hid[1][1] is False and hid[1][0][0].startswith("จุดระดับตาราง")
     out = sp.grid_export(str(tmp_path / "pts.csv"))
-    assert (tmp_path / "pts.csv").read_text(encoding="utf-8-sig").startswith("name,N,E,Z")
+    csv_ = (tmp_path / "pts.csv").read_text(encoding="utf-8-sig")
+    assert csv_.startswith("name,N,E,Z,ตำแหน่ง,ระยะถึงแนวเขต (ม.)")
+    assert ",ในแปลง," in csv_ and ",นอกแปลง,-" in csv_                  # each spot: in or out, and how far
     assert out[1].endswith("เส้นชั้นความสูง.dxf")
     import pytest
     with pytest.raises(ValueError, match="จุดมากเกินไป"):

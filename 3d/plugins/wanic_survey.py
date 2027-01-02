@@ -5204,10 +5204,25 @@ class SurveyPanel(QWidget):
             if not path:
                 return None
         import os
+        # in or outside the parcel, and how far from its boundary (inside +, outside −) — for the fill and the plan
+        poly = None
+        try:
+            from shapely.geometry import Point, Polygon
+            _t, real, *_r = self._ld_frames()
+            if len(real) >= 3:
+                poly = Polygon([(e, n) for _m, e, n in real]).buffer(0)
+        except Exception:                                    # no pegs in the table: no column
+            poly = None
         with open(path, "w", encoding="utf-8-sig") as fh:
-            fh.write("name,N,E,Z\n")
+            fh.write("name,N,E,Z" + (",ตำแหน่ง,ระยะถึงแนวเขต (ม.)" if poly is not None else "") + "\n")
             for nm, E, N, Z in pts:
-                fh.write(f"{nm},{N:.3f},{E:.3f},{Z:.3f}\n")
+                row = f"{nm},{N:.3f},{E:.3f},{Z:.3f}"
+                if poly is not None:
+                    pt = Point(E, N)
+                    inside = poly.covers(pt)
+                    d = poly.exterior.distance(pt)
+                    row += f",{'ในแปลง' if inside else 'นอกแปลง'},{d if inside else -d:.2f}"
+                fh.write(row + "\n")
         sp = g.ext["wanic_grid_points"]["spacing"]
         interval = 0.5 if sp <= 2 else 1.0
         txt, info = S1.points_dxf([(nm, N, E, Z) for nm, E, N, Z in pts], interval=interval)
