@@ -585,6 +585,8 @@ def _body(r, res, info, zoning):
     # the order of accuracy met, with the formulas (owner 30 Dec «อยู่ในเกณฑ์งานชั้นไหน พร้อมกับสูตร»)
     road_curves_page(r, title, info)
     dol_forms(r, title, res, info)
+    if info.get("geo"):
+        satellite_page(r, res, info, title)
     r.page(title, "เกณฑ์ชั้นงานและค่ายอมให้ พร้อมสูตร")
     y = 28
     c_ = res["closure"]
@@ -738,6 +740,108 @@ def _body(r, res, info, zoning):
         y += r.text(19, y, 176, 40, body, 3.0, LP.INK, top, wrap=True) + 3
     r.p.end()
     return r.toc
+
+
+def satellite_page(r, res, info, title) -> None:
+    """ภาพถ่ายดาวเทียมของแปลง (owner 2 Jan «เพิ่มเติมอีกแผ่น ให้มีภาพจริง เหมือน Google Earth»): the real picture fitted to the
+    parcel (15 m round it, the sharpest zoom there is), the boundary, every peg with its name, the sides' lengths, north,
+    a scale bar, and the pegs' E N and latitude / longitude — what the customer sees on Google Earth."""
+    from PySide6.QtGui import QImage, QPen
+    from core import wanic_sitemap as M
+    geo = info["geo"]
+    la_ = [g_[3] for g_ in geo]
+    lo_ = [g_[4] for g_ in geo]
+    lat0 = sum(la_) / len(la_)
+    mlat = 15.0 / 111_320.0
+    mlon = mlat / math.cos(math.radians(lat0))
+    box_ = [(min(la_) - mlat, min(lo_) - mlon), (max(la_) + mlat, max(lo_) + mlon)]
+    r.page(title, "ภาพถ่ายดาวเทียมของแปลง (ภาพจริง แบบ Google Earth)")
+    bx, by, bw, bh = 12.0, 28.0, 186.0, 150.0
+    view, got, have = None, {}, False
+    for zmax in (20, 19, 18, 17):
+        view = M.fit_view(box_, bw, bh, max_px=2400, margin=0, max_zoom=zmax)
+        got = M.fetch_tiles(view, "esri", opener=info.get("opener"))
+        blobs = list(got.values())
+        blank = len(blobs) > 1 and len(set(blobs)) == 1 and len(blobs[0]) < 4000
+        have = len(got) >= .6 * len(view.tiles()) and not blank
+        if have or not got:
+            break
+    p = r.p
+    p.save()
+    p.setClipRect(r.r(bx, by, bw, bh))
+    r.box(bx, by, bw, bh, QColor("#DDE3DD"))
+    if have:
+        img = QImage(math.ceil(view.w_px), math.ceil(view.h_px), QImage.Format_RGB32)
+        img.fill(QColor("#DDE3DD"))
+        q = QPainter(img)
+        for (x, y_), data in got.items():
+            t = QImage.fromData(data)
+            if not t.isNull():
+                q.drawImage(QPointF(*view.tile_offset(x, y_)), t)
+        q.end()
+        p.drawImage(r.r(bx, by, bw, bh), img)
+
+    def at(la, lo):
+        a, b = view.to_box(la, lo)
+        return QPointF((bx + a) * r.mm, (by + bh - b) * r.mm)
+    pts = [at(g_[3], g_[4]) for g_ in geo]
+    p.setPen(QPen(QColor("#FFD23F"), .7 * r.mm))
+    p.setBrush(QColor(255, 210, 63, 45))
+    p.drawPolygon(QPolygonF(pts))
+    # the sides' lengths at their middles, on a dark tag
+    p.setFont(r.font(2.6, True))
+    cx_ = sum(q.x() for q in pts) / len(pts)
+    cy_ = sum(q.y() for q in pts) / len(pts)
+    for i, sd in enumerate(res.get("sides") or []):
+        a, b = pts[i], pts[(i + 1) % len(pts)]
+        m_ = QPointF((a.x() + b.x()) / 2, (a.y() + b.y()) / 2)
+        if math.hypot(b.x() - a.x(), b.y() - a.y()) < 22 * r.mm:          # a short side: its tag outside, off the pegs
+            dx, dy = m_.x() - cx_, m_.y() - cy_
+            d_ = math.hypot(dx, dy) or 1.0
+            m_ = QPointF(m_.x() + dx / d_ * 5.5 * r.mm, m_.y() + dy / d_ * 5.5 * r.mm)
+        t_ = f"{sd['len']:,.2f} ม."
+        w_ = p.fontMetrics().horizontalAdvance(t_) + 0.8 * r.mm
+        box = __import__("PySide6.QtCore", fromlist=["QRectF"]).QRectF(m_.x() - w_ / 2, m_.y() - 1.6 * r.mm, w_, 3.2 * r.mm)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRect(box)
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(box, int(Qt.AlignCenter), t_)
+    # the pegs and their names
+    p.setFont(r.font(3.0, True))
+    for (nm, *_r), q_ in zip(geo, pts):
+        p.setPen(QPen(QColor("#C2412D"), .35 * r.mm))
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(q_, 1.1 * r.mm, 1.1 * r.mm)
+        p.setPen(QPen(QColor(0, 0, 0, 200), .9 * r.mm))
+        p.drawText(QPointF(q_.x() + 1.6 * r.mm, q_.y() - 1.3 * r.mm), str(nm))
+        p.setPen(QColor("#FFFFFF"))
+        p.drawText(QPointF(q_.x() + 1.6 * r.mm, q_.y() - 1.3 * r.mm), str(nm))
+    p.restore()
+    r.box(bx, by, bw, bh, None, LP.INK, lw=.3)
+    if not have:
+        r.text(bx + 10, by + bh / 2 - 12, bw - 20, 24, "ไม่ได้ภาพถ่ายดาวเทียม (ไม่มีอินเทอร์เน็ตขณะสร้างรายงาน) — "
+               "สร้างรายงานใหม่เมื่อต่ออินเทอร์เน็ต", 3.4, LP.GREY, MID_, wrap=True)
+    nx, ny = bx + bw - 12, by + 6
+    r.box(nx - 5, ny - 6, 10, 17, QColor(255, 255, 255, 210))
+    r.p.setPen(Qt.NoPen)
+    r.p.setBrush(LP.INK)
+    r.p.drawPolygon(QPolygonF([r.at(nx, ny), r.at(nx - 3, ny + 9), r.at(nx, ny + 7), r.at(nx + 3, ny + 9)]))
+    r.text(nx - 4, ny - 5.5, 8, 5, "N", 3.6, LP.INK, MID_, bold=True)
+    gpm = view.ground_per_mm()
+    bar = M.nice_bar(gpm, 50)
+    L_ = bar / gpm
+    r.box(bx + 6, by + bh - 9, L_ + 4, 6.5, QColor(255, 255, 255, 220))
+    r.box(bx + 8, by + bh - 5, L_, 1.4, LP.INK)
+    r.text(bx + 8, by + bh - 9.2, L_, 4, f"{bar:,.0f} ม.", 2.8, LP.INK, MID_)
+    y = by + bh + 2
+    if have:
+        y += r.text(bx, y, bw, 8, f"{M.SOURCES['esri'][2]} · ระดับซูม {view.z} ≈ {M.metres_per_px(lat0, view.z):.2f} ม. ต่อจุดภาพ · "
+                    "ภาพถ่ายคนละวันกับการรังวัด ใช้ดูสภาพพื้นที่ ไม่ใช้วัดระยะ · เส้นเหลือง = แนวเขตตามพิกัดหมุด", 2.6,
+                    LP.GREY, Qt.AlignLeft | Qt.AlignTop, wrap=True) + 1.5
+    rows = [(str(nm), f"{e:,.3f}", f"{n_:,.3f}", f"{la:.6f}", f"{lo:.6f}") for nm, e, n_, la, lo in geo]
+    _rows(r, 20, y, (26, 36, 36, 36, 36), ("หมุด", "E (ม.)", "N (ม.)", "ละติจูด (°)", "ลองจิจูด (°)"), rows, title,
+          "ภาพถ่ายดาวเทียมของแปลง (ต่อ)", 2.8, 5.4)
 
 
 def vicinity(r, info: dict, title: str, radius: float = 2000.0) -> None:
