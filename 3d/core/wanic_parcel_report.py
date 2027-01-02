@@ -489,6 +489,83 @@ def write(path, res: dict, info: dict, zoning: list | None = None) -> int:
     return r.n
 
 
+#: owner 2 Jan «รายงาน ให้แยกปุ่ม 3 ปุ่ม»: the parcel alone, the roads alone, or both in one book
+SCOPES = {"parcel": "รายงานแปลงที่ดินอย่างเดียว", "road": "รายงานถนนอย่างเดียว", "both": "รายงานแปลงที่ดินและถนนรวมกัน"}
+ROAD_TITLE = "รายงานถนน"
+
+
+def write_roads(path, info: dict) -> int:
+    """The roads' report alone: a cover, the contents, the curve table, a page for every curve (figure, formulas,
+    stake-out), the speed summary and the sources — no parcel needed. Returns its page count."""
+    info = dict({"project": "", "engineer": "", "qualification": ""}, **(info or {}))
+    if not info.get("road_curves"):
+        raise ValueError("ยังไม่มีถนนที่มีโค้งในโมเดล — สร้างถนนก่อน (ถนนตามแผนที่ หรือ สร้างถนนจากเส้นที่เลือก)")
+    toc = None
+    if info.get("book"):
+        import os
+        import tempfile
+        fd, tmp = tempfile.mkstemp(suffix=".pdf")
+        os.close(fd)
+        try:
+            first = dict(info, book=False)
+            toc = _road_body(_Rep(tmp, first), first)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    r = _Rep(path, info)
+    if toc is not None:
+        _road_cover(r, info, toc)
+        _contents_page(r, toc)
+    _road_body(r, info)
+    return r.n
+
+
+def _road_body(r, info):
+    from core import wanic_road_curves as RC
+    road_curves_page(r, ROAD_TITLE, info)
+    r.page(ROAD_TITLE, "แหล่งที่มาของการคำนวณ")
+    y = 30
+    top = Qt.AlignLeft | Qt.AlignTop
+    for head, body in (("ส่วนประกอบโค้งและการวางโค้ง", RC.FORMULA_SOURCE), ("ความเร็วผ่านโค้ง", RC.SOURCE),
+                       ("แนวถนน", "แนวและรัศมีมาจากแผนที่ถนน (ประมาณ) — ใช้ออกแบบจริงต้องรังวัดแนวถนนและตรวจตามมาตรฐานงานทาง"
+                                 "ของกรมทางหลวงชนบทก่อน · สถานี (STA) นับตามแนวกึ่งกลางถนนจากต้นสาย")):
+        y += r.text(15, y, 180, 10, head, 3.4, LP.NAVY, top, bold=True, wrap=True) + 0.8
+        y += r.text(19, y, 176, 60, body, 3.0, LP.INK, top, wrap=True) + 3
+    r.p.end()
+    return r.toc
+
+
+def _road_cover(r, info, toc):
+    """The roads' report cover: the roads, their curves and the slowest curve of each."""
+    r._first = False
+    curves = info.get("road_curves") or []
+    r.box(0, 0, 210, 70, LP.NAVY)
+    r.box(0, 70, 210, 2.2, LP.GOLD)
+    r.text(18, 16, 174, 16, ROAD_TITLE, 10.5, LP.WHITE, Qt.AlignLeft | Qt.AlignVCenter, bold=True)
+    r.text(18, 34, 174, 10, "โค้งถนนทุกโค้ง: มุมโค้ง รัศมี PC PT สถานี การวางโค้ง ความเร็วผ่านโค้ง และแหล่งที่มาของสูตร",
+           3.8, QColor("#BFD0DA"), Qt.AlignLeft | Qt.AlignVCenter, wrap=True)
+    names = []
+    for road, _c in curves:
+        if road not in names:
+            names.append(road)
+    rows = []
+    for nm in names:
+        cs = [c for rd, c in curves if rd == nm]
+        rows.append((str(nm)[:40] or "ถนน", f"{len(cs)} โค้ง · ผ่านโค้งได้ไม่เกิน {min(c['V0'] for c in cs):.0f} กม./ชม."))
+    rows.append(("รวม", f"{len(names)} สาย {len(curves)} โค้ง"))
+    rows.append(("ระยะวางโค้ง (ส่วนโค้ง)", f"ทุก {float(info.get('stake_arc') or 25):g} ม."))
+    y = r.table(18, 82, (70, 104), ("ถนน", "ข้อมูล"), rows, 7.0, 3.6) + 6
+    r.p.setPen(r.pen(LP.LINE))
+    r.p.drawLine(r.at(18, 246), r.at(192, 246))
+    who = " · ".join(x for x in (info.get("engineer"), info.get("qualification")) if x)
+    r.text(18, 250, 174, 7, "ผู้สำรวจและคำนวณ: " + (who or "………………………………………………"), 3.8, LP.INK)
+    r.text(18, 258, 174, 7, f"วันที่จัดทำรายงาน: {thai_date()}", 3.8, LP.INK)
+    r.text(18, 266, 174, 7, f"จำนวน {max(n for _h, n in toc) if toc else 0} หน้า (ไม่รวมปกและสารบัญ)", 3.4, LP.GREY)
+    r.text(18, 280, 174, 6, "จัดทำด้วยโปรแกรม WANICNSURVEY", 3.0, LP.GREY)
+
+
 def _body(r, res, info, zoning):
     """The report's pages after the cover; returns the contents [(heading, page)]."""
     title = "รายงานการสำรวจแปลงที่ดิน" + (f" — {(info.get('doc') or {})['parcel_name']}"
@@ -583,7 +660,8 @@ def _body(r, res, info, zoning):
     r.head(15, y, "มุมที่หมุด")
     y = _rows(r, 15, y + 9, (40, 50, 50, 40), ("หมุด", "มุมภายใน", "มุมเบี่ยงเบน", "เลี้ยว"), rows, title, "มุม")
     # the order of accuracy met, with the formulas (owner 30 Dec «อยู่ในเกณฑ์งานชั้นไหน พร้อมกับสูตร»)
-    road_curves_page(r, title, info)
+    if info.get("scope") != "parcel":                    # owner 2 Jan: the parcel alone leaves the roads out
+        road_curves_page(r, title, info)
     dol_forms(r, title, res, info)
     if info.get("geo"):
         satellite_page(r, res, info, title)

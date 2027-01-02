@@ -925,6 +925,21 @@ def test_every_road_curve_is_in_the_parcel_report(tmp_path):
     txt = subprocess.run(["pdftotext", str(p), "-"], capture_output=True, text=True).stdout
     assert "59°02" in txt and "2-104" in txt and "PC" in txt and "0+0" in txt
     assert "Deflection" in txt and "AASHTO" in txt and "5729.577951" in txt
+    # owner 2 Jan «รายงาน ให้แยกปุ่ม 3 ปุ่ม»: the parcel alone, the roads alone, both
+    pp, pr = tmp_path / "parcel.pdf", tmp_path / "road.pdf"
+    n_par = sp.landdoc_report(str(pp), scope="parcel")
+    n_road = sp.landdoc_report(str(pr), scope="road")
+    t_par = subprocess.run(["pdftotext", str(pp), "-"], capture_output=True, text=True).stdout
+    t_road = subprocess.run(["pdftotext", str(pr), "-"], capture_output=True, text=True).stdout
+    assert "59°02" not in t_par and "Deflection" not in t_par and "C² × K²" in t_par
+    assert "59°02" in t_road and "Deflection" in t_road and "C² × K²" not in t_road and "AASHTO" in t_road
+    n_both = subprocess.run(["pdfinfo", str(p)], capture_output=True, text=True).stdout
+    assert n_par + n_road < int([ln.split()[-1] for ln in n_both.splitlines() if ln.startswith("Pages")][0]) + 4
+    assert len(sp.ld_report_btns) == 3
+    sp2 = SurveyPanel()                                                     # no roads: a clear message
+    import pytest
+    with pytest.raises(ValueError, match="ยังไม่มีถนน"):
+        sp2.landdoc_report(str(tmp_path / "x.pdf"), scope="road")
 
 
 def test_a_secondary_track_is_brown_and_joins_the_main_road():

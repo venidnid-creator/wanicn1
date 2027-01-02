@@ -3358,11 +3358,26 @@ class SurveyPanel(QWidget):
         row.addWidget(QLabel("โซน UTM"))
         row.addWidget(self.ld_zone)
         # owner 31 Dec «เพิ่มปุ่มส่งออกรายงาน ข้อมูลทั้งหมดเกี่ยวกับการสำรวจในที่ดินแปลงนี้ รวมทั้งแหล่งที่มาของการคำนวณ»
-        brp = QPushButton("📄 ส่งออกรายงานแปลงนี้…")
-        brp.setToolTip("รายงาน PDF ของแปลงนี้: เอกสารที่ดินและที่มาของหมุด ตำแหน่งแปลง หมุด ด้าน มุม การปิดวงรอบ การปรับแก้ "
-                       "เกณฑ์ชั้นงาน เนื้อที่เทียบเอกสาร พิกัด UTM และละติจูด/ลองจิจูด ระวาง ผังเมือง และแหล่งที่มาของการคำนวณ")
-        brp.clicked.connect(lambda: _safe(self, self.landdoc_report))
+        row.addStretch(1)
+        v.addLayout(row)
+        # owner 2 Jan «รายงาน ให้แยกปุ่ม 3 ปุ่ม»: the parcel alone · the roads alone · both in one book — a row of their own
+        row = QHBoxLayout()
+        row.addWidget(QLabel("ส่งออกรายงาน PDF:"))
+        brp = QPushButton("📄 1. รายงานแปลงที่ดิน…")
+        brp.setToolTip("รายงาน PDF ของแปลงนี้อย่างเดียว: เอกสารที่ดินและที่มาของหมุด ตำแหน่งแปลง หมุด ด้าน มุม การปิดวงรอบ "
+                       "การปรับแก้ เกณฑ์ชั้นงาน แบบคำนวณเนื้อที่ ภาพดาวเทียม พิกัด ระวาง ผังเมือง และแหล่งที่มาของการคำนวณ")
+        brp.clicked.connect(lambda: _safe(self, lambda: self.landdoc_report(scope="parcel")))
         row.addWidget(brp)
+        brr = QPushButton("🛣 2. รายงานถนน…")
+        brr.setToolTip("รายงาน PDF ของถนนในโมเดลอย่างเดียว: ตารางโค้งทุกโค้ง หน้าคำนวณแต่ละโค้ง (รูป สูตร การวางโค้ง) "
+                       "สรุปความเร็วผ่านโค้ง และแหล่งที่มาของสูตร — ไม่ต้องมีหมุดแปลง")
+        brr.clicked.connect(lambda: _safe(self, lambda: self.landdoc_report(scope="road")))
+        row.addWidget(brr)
+        brb = QPushButton("📚 3. รายงานรวมแปลงและถนน…")
+        brb.setToolTip("รายงานแปลงที่ดินและรายงานถนนรวมในเล่มเดียว มีปกและสารบัญ")
+        brb.clicked.connect(lambda: _safe(self, lambda: self.landdoc_report(scope="both")))
+        row.addWidget(brb)
+        self.ld_report_btns = (brp, brr, brb)
         row.addStretch(1)
         v.addLayout(row)
         self.ld_tab = _table(["หมุด", "E (ม.)", "N (ม.)", "Z (ม.)", "ใช้"], 12)
@@ -4821,13 +4836,17 @@ class SurveyPanel(QWidget):
                                     f"\nที่มา: {PA.SOURCE_LOCATE}")
         return True
 
-    def landdoc_report(self, path=None):
-        """The whole survey of this parcel as one PDF, with its sources (owner 31 Dec)."""
+    def landdoc_report(self, path=None, scope="both"):
+        """The whole survey of this parcel as one PDF, with its sources (owner 31 Dec); ``scope`` (owner 2 Jan):
+        "parcel" the parcel alone, "road" the roads alone (no pegs needed), "both" the two in one book."""
         from core import wanic_parcel as PA, wanic_parcel_report as PR
+        if scope == "road":
+            return self._road_report(path)
         if len(self.landdoc_pegs()) < 3:
             raise ValueError("ใส่หมุดอย่างน้อย 3 หมุดก่อน — แนบเอกสารที่ดิน นำเข้า CSV หรือคลิกหมุดบนรูปเอกสาร")
         if path is None:
-            path, _ = QFileDialog.getSaveFileName(self, "รายงานการสำรวจแปลงที่ดิน", "รายงานแปลงที่ดิน.pdf", "PDF (*.pdf)")
+            name = "รายงานแปลงที่ดินและถนน.pdf" if scope == "both" else "รายงานแปลงที่ดิน.pdf"
+            path, _ = QFileDialog.getSaveFileName(self, PR.SCOPES.get(scope, "รายงานการสำรวจแปลงที่ดิน"), name, "PDF (*.pdf)")
             if not path:
                 return None
         self.pa_res = None
@@ -4853,13 +4872,36 @@ class SurveyPanel(QWidget):
             pass
         real = PA._real([p for p in (res.get("tie") or {}).get("pts") or res["pts"]])
         info["geo"] = PA.geo(res, z_, d_) if real else []
-        info["road_curves"] = self.road_curves_all()        # owner 1 Jan: every curve in the report (ทช.)
+        info["road_curves"] = self.road_curves_all() if scope != "parcel" else []   # owner 1 Jan: every curve (ทช.)
         info["road_origin"] = self._road_origin()
         info["stake_arc"] = float(self.ld_sta_step.currentData() or 25) if hasattr(self, "ld_sta_step") else 25.0
+        info["scope"] = scope
         n = PR.write(path, res, info, self._pa_zoning(res))
-        self.ld_out.appendPlainText(f"\nบันทึกรายงานแปลงที่ดิน {n} หน้า: {path}" +
+        self.ld_out.appendPlainText(f"\nบันทึก{PR.SCOPES.get(scope, 'รายงานแปลงที่ดิน')} {n} หน้า: {path}" +
                                     ("" if real else "\n(ยังไม่ผูกพิกัดจริง — รายงานไม่มีหน้าละติจูด/ลองจิจูดและระวาง: "
                                                      "กด «หาตำแหน่งที่ดินและสร้างแปลง» ก่อน)"))
+        return n
+
+    def _road_report(self, path=None):
+        """The roads' report alone (owner 2 Jan): every curve of the roads in the model, no parcel needed."""
+        from core import wanic_parcel_report as PR
+        curves = self.road_curves_all()
+        if not curves:
+            raise ValueError("ยังไม่มีถนนที่มีโค้งในโมเดล — สร้างถนนก่อน (ถนนตามแผนที่ หรือ สร้างถนนจากเส้นที่เลือก)")
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, PR.SCOPES["road"], "รายงานถนน.pdf", "PDF (*.pdf)")
+            if not path:
+                return None
+        info = {"road_curves": curves, "road_origin": self._road_origin(), "book": True,
+                "stake_arc": float(self.ld_sta_step.currentData() or 25) if hasattr(self, "ld_sta_step") else 25.0}
+        try:
+            from core import wanic_calc as C_
+            d0 = getattr(C_, "DEFAULTS", None) or {}
+            info["engineer"], info["qualification"] = d0.get("engineer", ""), d0.get("qualification", "")
+        except Exception:                                  # noqa: BLE001 — the footer only
+            pass
+        n = PR.write_roads(path, info)
+        self.ld_out.appendPlainText(f"\nบันทึก{PR.SCOPES['road']} {n} หน้า ({len(curves)} โค้ง): {path}")
         return n
 
     def _ld_frames(self):
