@@ -14,14 +14,9 @@ LAW_WAY = ("ทางที่หักออก: ตรวจขั้นตอ
 
 
 def rai_text(m2: float) -> str:
-    wa = m2 / 4.0
-    r, rem = divmod(wa, 400.0)
-    g, w = divmod(rem, 100.0)
-    if round(w, 1) >= 100.0:
-        g, w = g + 1, 0.0
-    if g >= 4:
-        r, g = r + 1, g - 4
-    return f"{int(r)} ไร่ {int(g)} งาน {w:.1f} ตารางวา"
+    """ไร่–งาน–ตารางวา to 0.1 ตารางวา, five rounded up — ระเบียบกรมที่ดิน พ.ศ. 2566 ข้อ 13.1 (wanic_landsurvey)."""
+    from core import wanic_landsurvey as LS
+    return LS.official_area(m2)
 
 
 def _strip(a, b, w, inward, L=1e5):

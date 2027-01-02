@@ -1010,3 +1010,19 @@ def test_curve_and_station_marks_are_annotations_not_materials():
     sp.road_stations(True, 25)
     marks = [x for x in app.scene.groups if (x.ext or {}).get("wanic_curve_marks") or (x.ext or {}).get("wanic_road_sta")]
     assert len(marks) == 2 and all((x.ifc or {}).get("class") == "IfcAnnotation" for x in marks)
+
+
+def test_subdivision_listed_as_the_2566_regulation():
+    """Owner 2 Jan (ระเบียบกรมที่ดิน 2566 sent): areas to 0.1 ตร.ว. (ข้อ 13.1), the parts add up to the whole (ข้อ 13.3),
+    the listing «เนื้อที่รวม … แยก … คงเหลือ», the way as «แบ่งหักที่สาธารณประโยชน์» (ข้อ 19)."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from plugins.wanic_survey import SurveyPanel
+    sp = SurveyPanel()
+    sp.ld_fill([("A", 0.0, 0.0), ("B", 41.3, 0.0), ("C", 41.3, 29.7), ("D", 0.0, 29.7)])
+    r = sp.subdivide(3, 6.0, [0], 2)
+    dv = r["official"]
+    assert abs(dv["sum"] - dv["whole"]) < 1e-9 and dv["passes"]
+    assert all(abs(wa * 10 - round(wa * 10)) < 1e-9 for _n, _a, wa, _ok in dv["rows"])
+    txt = sp.ld_out.toPlainText()
+    assert "เนื้อที่รวม" in txt and "แบ่งหักที่สาธารณประโยชน์" in txt and "คงเหลือ" in txt and "ข้อ 19" in txt

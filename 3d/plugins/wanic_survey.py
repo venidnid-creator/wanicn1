@@ -4285,6 +4285,29 @@ class SurveyPanel(QWidget):
             lines.append("  หมุดร่วม: " + " · ".join(f"{k_} (ร่วมกับ {', '.join(v_)})" for k_, v_ in N["shared"].items()))
         lines.append("  ตาราง «หลายแปลง» ใส่ทุกแปลงแล้ว — กด «📄 ส่งออกรายงานแยกแปลง…» ได้รายงานแปลงละไฟล์ (ระยะ อะซิมุท แบริ่ง "
                      "ทุกหมุด และหมายเหตุหมุดร่วม)")
+        # ระเบียบกรมที่ดิน ว่าด้วยการรังวัดสอบเขต แบ่งแยก และรวมโฉนดที่ดิน พ.ศ. 2566 (owner 2 Jan, the regulation sent):
+        # ข้อ 13.1 each area to 0.1 ตารางวา, five up · ข้อ 13.3 the parts add up to the whole, each within its allowance ·
+        # ข้อ 19 the listing «เนื้อที่รวม … แยก 1 หน้าสำรวจ … เนื้อที่ … คงเหลือ …», the public way as «แบ่งหักที่สาธารณประโยชน์»
+        from core import wanic_landsurvey as LS
+        parts = [(lot["name"], lot["area"]) for lot in r["lots"]] + (
+            [("ทางสาธารณะ", r["way_area"])] if r["way_area"] else [])
+        dv = LS.divide(r["area"], parts)
+        r["official"] = dv
+
+        def wa_text(wa):
+            return LS.official_area(wa * 4.0)
+        lines.append(f"\n  รายการแบ่งแยก (ระเบียบกรมที่ดิน พ.ศ. 2566 ข้อ 19 · เนื้อที่ตามข้อ 13.1 และ 13.3):")
+        lines.append(f"    เนื้อที่รวม {wa_text(dv['whole'])}")
+        left = dv["whole"]
+        for k, (nm, _a, wa, ok) in enumerate(dv["rows"], 1):
+            left -= wa
+            what = "แบ่งหักที่สาธารณประโยชน์" if nm == "ทางสาธารณะ" else "หน้าสำรวจ ............"
+            lines.append(f"    แยก {k} {what} ({nm}) เนื้อที่ {wa_text(wa)} · คงเหลือ {wa_text(max(left, 0.0))}"
+                         + ("" if ok else " ⚠ ต่างจากที่คำนวณเกินเกณฑ์"))
+        lines.append(f"    รวมแปลงแยก {wa_text(dv['sum'])} = เนื้อที่รวม" if abs(dv["sum"] - dv["whole"]) < 1e-6 else
+                     f"    ⚠ รวมแปลงแยก {wa_text(dv['sum'])} ไม่เท่าเนื้อที่รวม — เกินเกณฑ์เฉลี่ยความคลาดเคลื่อน รังวัดตรวจสอบใหม่")
+        lines.append("    ข้อ 17: เขียนแผนที่ ขีดเส้นสีแดงด้านในรอบแปลงเดิม แปลงแยกขีดเส้นสีเขียวด้านในตามลำดับ · "
+                     "ข้อ 15.3: หลักเขตเดิมเขียน «เก่า» สีดำ หลักที่ปักแทนเขียน «เก่าหายปักใหม่» สีแดง")
         for t in r["notes"]:
             lines.append("  ⚠ " + t)
         lines.append("  แนวแบ่งเป็นการออกแบบเบื้องต้น — การแบ่งแยกจริงต้องรังวัดโดยเจ้าพนักงานที่ดินหรือช่างรังวัดเอกชนที่ได้รับอนุญาต")
