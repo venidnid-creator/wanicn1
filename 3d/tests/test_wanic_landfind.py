@@ -990,3 +990,23 @@ def test_an_isolated_track_keeps_a_thin_edge_not_a_filled_one():
     faces = [f for p in sp._road_parts[id(g)] for f in p.mesh.faces]
     edge = sum(Polygon([(v.x(), v.y()) for v in f.vertices]).area for f in faces if f.attrs["mat"] == "ขอบทางรอง")
     assert 0.0 < edge < 0.25 * 4.0 * 60.0                   # a 0.2 m band round 60 × 4 m ≈ 0.4 × 128 = 51 m²
+
+
+def test_curve_and_station_marks_are_annotations_not_materials():
+    """Review 2 Jan: the PC/PT and STA marks are marks (IfcAnnotation, as the pegs), not take-off materials."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from core.scene import Scene
+    from tests.test_wanic_building import _App
+    from plugins.wanic_survey import SurveyPanel
+    from core import wanic_road_curves as RC
+    app = _App(Scene())
+    sp = SurveyPanel(app)
+    sp.ld_fill([("A", 0.0, 0.0), ("B", 50.0, 0.0), ("C", 50.0, 30.0)])
+    sm, cv = RC.fillet([(0, -20), (0, 50), (50, 80), (100, 80)])
+    g, _r = sp.landdoc_road(sm, outside=True)
+    g.ext["wanic_site_road"]["curves"] = cv
+    sp._curve_marks([(g, _r)])
+    sp.road_stations(True, 25)
+    marks = [x for x in app.scene.groups if (x.ext or {}).get("wanic_curve_marks") or (x.ext or {}).get("wanic_road_sta")]
+    assert len(marks) == 2 and all((x.ifc or {}).get("class") == "IfcAnnotation" for x in marks)

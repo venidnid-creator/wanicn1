@@ -5668,6 +5668,7 @@ class SurveyPanel(QWidget):
         if m.faces:
             g_ = Group(m, name=f"จุดกึ่งกลางถนน STA ทุก {step:g} ม. ({len(out)} จุด)")
             g_.ext = {"wanic_road_sta": {"step": step, "n": len(out)}}
+            g_.ifc = {"class": "IfcAnnotation", "name": "จุดกึ่งกลางถนน STA"}
             cmds.append(InsertGroupCommand(g_))
             tl = [TextLabel(_V(x, y, 0.08), _V(0.0, 0.0, 0.6), t, LD.LAYER) for (x, y), t in labels]
             cmds += [AddTextLabelCommand(t) for t in tl]
@@ -5722,6 +5723,7 @@ class SurveyPanel(QWidget):
         if m.faces:
             g_ = Group(m, name=f"จุดเริ่ม/สิ้นสุดโค้ง {n} โค้ง (PC เขียว · PT น้ำเงิน · PI เหลือง)")
             g_.ext = {"wanic_curve_marks": {"n": n}}
+            g_.ifc = {"class": "IfcAnnotation", "name": "จุดเริ่ม/สิ้นสุดโค้ง"}   # a mark, not a material (as the pegs)
             cmds.append(InsertGroupCommand(g_))
             tl = [TextLabel(_V(x + 1.2, y + 1.2, 0.08), _V(0.0, 0.0, 0.8), t, LD.LAYER) for (x, y), t in labels]
             cmds += [AddTextLabelCommand(t) for t in tl]

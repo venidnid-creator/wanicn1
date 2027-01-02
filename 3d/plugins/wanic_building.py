@@ -1979,13 +1979,23 @@ class BoqDialog(QDialog):
         if need and sum(1 for k in need if float(have.get(k) or 0) > 0) >= 0.5 * len(need) \
                 and d.get("price_month") == P.last_month():
             return
+        # once a month for the province (review 2 Jan: a province whose list prices under half the bill was fetched
+        # again — itself, its neighbours, Bangkok — on every opening); the saved books are used every time
+        tried = f"{prov}|{P.last_month()}"
+        fetch = d.get("price_tried") != tried
+        self._fetch_failed = False
         book = P.load_book(prov)
-        if not book or book.get("month") != P.last_month() or not have:
+        if fetch and (not book or book.get("month") != P.last_month() or not have):
             self.fetch_prices(auto=True)
+        online = fetch and not self._fetch_failed             # the service did not answer: no more tries now
         # what the province's list lacks: the bordering provinces' lists, then the central (Bangkok) list — fetched
         # when not saved yet, quietly; each price marked with where it came from
-        self.fill_neighbours(auto=True, fetch=True)
-        self.fill_central(auto=True, fetch=True)
+        self.fill_neighbours(auto=True, fetch=online)
+        self.fill_central(auto=True, fetch=online)
+        if fetch and not self._fetch_failed:
+            d2 = self.panel.data()
+            d2["price_tried"] = tried
+            self.panel._write(d2)
 
     def review_boq(self):
         """ข้อ 19: the bill against กรมบัญชีกลาง's measuring rules and against the model; kept with the job."""
@@ -2375,10 +2385,10 @@ class BoqDialog(QDialog):
                     "3) กลับมากด «📥 นำเข้าราคาพาณิชย์จังหวัด» (หรือคัดลอกตารางจากเว็บ "
                     "แล้วกด «📋 วางตาราง»)\nโปรแกรมใช้เดือนที่อยู่ในไฟล์ให้เอง")
             if auto:
-                self.panel.status.setText(str(e))
-                book = P.load_book(prov)
-                if book:
-                    return 0                     # the saved book stays in use
+                # on its own (opening the BOQ, a province picked): a line on the panel, never a box each time
+                self.panel.status.setText(f"{e} — ดึงราคาจังหวัด{prov}ไม่ได้ในขณะนี้ กด «ดึงราคาพาณิชย์» ภายหลังได้")
+                self._fetch_failed = True
+                return 0
             QMessageBox.warning(self, TITLE, text)
             return 0
         asked = self.month.text().strip()

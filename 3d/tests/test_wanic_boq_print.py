@@ -71,3 +71,42 @@ def test_the_building_summary_is_ready_to_print():
     z = Z.ZipFile(io.BytesIO(T.parts_summary_xlsx_bytes(rows, "", [])))
     x = z.read("xl/worksheets/sheet1.xml").decode("utf-8")
     assert 'paperSize="9"' in x and 'fitToWidth="1"' in x and 'state="frozen"' in x
+
+
+def test_prices_on_open_are_quiet_and_once_a_month(monkeypatch, tmp_path):
+    """Review 2 Jan: opening the BOQ fetches the province's prices by itself — never a warning box when the service
+    does not answer, and not again on the next opening once this month's were fetched."""
+    import os
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    QApplication.instance() or QApplication([])
+    from core import wanic_province as P
+    from core.scene import Scene
+    from plugins.wanic_building import BuildingPanel, BoqDialog
+    from tests.test_wanic_building import _App
+    monkeypatch.setenv("WANIC_PRICE_DIR", str(tmp_path))
+    boxes, calls = [], []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: boxes.append(a))
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+
+    def down(*a, **k):
+        calls.append(a[0])
+        raise P.FetchError("ไม่ตอบ")
+    monkeypatch.setattr(P, "fetch_tpso", down)
+    monkeypatch.setattr(P, "fetch_online", down)
+    bp = BuildingPanel(_App(Scene()))
+    d = G.house_data("WANICNSURVEY-CABIN1L-1-008")
+    d["province"] = "เพชรบุรี"
+    bp._write(d)
+    monkeypatch.delenv("WANIC_OFFLINE", raising=False)
+    dl = BoqDialog(bp)
+    dl._prices_on_open()
+    assert not boxes and calls.count("เพชรบุรี") >= 1
+    n = len(calls)
+    assert all(c == "เพชรบุรี" for c in calls)               # the service is down: no neighbour after it
+    # a month fetched: the next opening does not fetch again
+    monkeypatch.setattr(P, "fetch_tpso", lambda prov, *a, **k: (calls.append(prov), ([], P.last_month(), ""))[1])
+    dl._prices_on_open()
+    m = len(calls)
+    dl._prices_on_open()
+    assert len(calls) == m and m > n
+    os.environ["WANIC_OFFLINE"] = "1"

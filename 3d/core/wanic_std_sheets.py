@@ -2532,7 +2532,8 @@ def column_schedule(sh, E, x, ytop, ybot, w=70.0):
                     sp_ = lib.get(sm, {}) if sm else spec
                     sy_ = yb_ + rh - 6.0 - (q + 0.5) * shh
                     kk = min(k, max(4.0, shh - 21.0) / max(float(sp_.get("h", 0.2)), 0.1))
-                    column_cell(sh, cxp, sy_ - 2.5, sp_, kk, False, cw - 3, sm)
+                    column_cell(sh, cxp, sy_ - 2.5, sp_, kk, _seismic(E) and len(sts) == 1 and shh > 40.0,
+                                cw - 3, sm)
                 continue
             up = above and above.get(m)
             same = up and up.get("kind") == spec.get("kind") and \
