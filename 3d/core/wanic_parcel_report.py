@@ -98,14 +98,14 @@ def _plot(r, res, x, y, w, h):
     return k
 
 
-FORM_NOTE = ("จัดทำตามรูปแบบแบบพิมพ์การรังวัดของกรมที่ดิน (ร.ว. ๒๕ ง แบบคำนวณพิกัดฉาก · ร.ว. ๒๕ จ แบบคำนวณเนื้อที่) "
-             "เพื่อประกอบการตรวจสอบ — ไม่ใช่เอกสารราชการ · วิธีคำนวณตามระเบียบกรมที่ดิน RTK GNSS Network พ.ศ. ๒๕๖๒ "
-             "ภาคผนวก ง และระเบียบการรังวัดเก็บรายละเอียดแปลงที่ดิน พ.ศ. ๒๕๔๒ ข้อ ๒๙ (เนื้อที่จริง = เนื้อที่กริด ÷ C²K²)")
+FORM_NOTE = ("จัดทำโดยโปรแกรม WANICNSURVEY (โปรแกรมของเอกชน) เพื่อประกอบการตรวจสอบของผู้ว่าจ้าง — ไม่ใช่เอกสารหรือแบบพิมพ์"
+             "ของกรมที่ดิน · วิธีคำนวณตามระเบียบกรมที่ดิน RTK GNSS Network พ.ศ. ๒๕๖๒ และระเบียบการรังวัดเก็บรายละเอียด"
+             "แปลงที่ดิน พ.ศ. ๒๕๔๒ ข้อ ๒๙ (เนื้อที่จริง = เนื้อที่กริด ÷ C²K²)")
 
 
 def _form_head(r, y, doc, form, name):
     """The top of a DOL form: its code at the right, its name in the middle, the parcel's particulars in two lines."""
-    r.text(150, y, 48, 5, f"({form})", 3.0, LP.INK, Qt.AlignRight | Qt.AlignTop, bold=True)
+    # owner 2 Jan: no Department of Lands form code on the page — a private program's sheet, not a state form
     r.text(12, y + 4, 186, 7, name, 5.0, LP.NAVY, MID_, bold=True)
     f = (doc or {}).get("fields") or {}
     g = lambda k: str(f.get(k) or "……………")                                   # noqa: E731
@@ -148,8 +148,8 @@ def dol_forms(r, title, res, info):
         ck_note = "พิกัดยังเป็นพิกัดท้องถิ่น (ยังไม่ผูกพิกัดจริง) — ใช้ C = K = 1 · ผูกพิกัดจริงแล้วพิมพ์ใหม่จะได้ค่าจริง"
     ck = K * C
     # ---- ร.ว. ๒๕ ง
-    r.page(title, "แบบคำนวณพิกัดฉาก (ตามรูปแบบ ร.ว. ๒๕ ง)")
-    y = _form_head(r, 28, doc, "ร.ว. ๒๕ ง", "แบบคำนวณพิกัดฉาก")
+    r.page(title, "แบบคำนวณพิกัดฉาก")
+    y = _form_head(r, 28, doc, "", "แบบคำนวณพิกัดฉาก")
     rows = []
     n = len(pts)
     for i in range(n):
@@ -168,8 +168,8 @@ def dol_forms(r, title, res, info):
     _form_sign(r, max(y + 14, 230))
     # ---- ร.ว. ๒๕ จ
     a_ = LS.area([(names[i], pts[i][1], pts[i][0]) for i in range(n)], ck)
-    r.page(title, "แบบคำนวณเนื้อที่ (ตามรูปแบบ ร.ว. ๒๕ จ)")
-    y = _form_head(r, 28, doc, "ร.ว. ๒๕ จ", "แบบคำนวณเนื้อที่")
+    r.page(title, "แบบคำนวณเนื้อที่")
+    y = _form_head(r, 28, doc, "", "แบบคำนวณเนื้อที่")
     rows = [(names[0], "", f"{pts[0][1]:,.3f}", f"{pts[0][0]:,.3f}", "", "")]
     for nm, dN, N_, E_, sE, prod, _d in a_["rows"]:
         rows.append((nm, f"{dN:+,.3f}", f"{N_:,.3f}", f"{E_:,.3f}", f"{sE:,.3f}", f"{prod:,.3f}"))

@@ -481,3 +481,5 @@ panel single line, lighting and socket plans with circuits) → M (M-01, M-02: A
 (225) 2 Jan — PR.satellite_page(r, res, info, title) after dol_forms when geo: esri tiles fit to parcel ±15 m (zoom 20→17 until not blank), yellow boundary, peg names (halo), side lengths (short sides' tags pushed outward), north, bar, E N lat lon table. Build rebuilt.
 (226) 2 Jan — PR.scale_ratio(ground_per_mm) (2 significant figures); «มาตราส่วน 1 : N» beside the bar on satellite_page and vicinity maps; caption «เมื่อพิมพ์ A4 เต็ม 100 %». Build rebuilt.
 (227) 2 Jan — PR.scale_words(n): what 1 : N means (1 cm = N cm, a 5 cm example, A4 100 %), under the satellite page and every vicinity map. Build rebuilt.
+(228) 2 Jan — owner «จุดนี้เอาออก … ของเราเป็นโปรแกรมเอกชน»: no ร.ว. form code on the parcel report's calculation pages (titles «แบบคำนวณพิกัดฉาก/เนื้อที่», FORM_NOTE «จัดทำโดยโปรแกรม WANICNSURVEY (โปรแกรมของเอกชน) … ไม่ใช่เอกสารหรือแบบพิมพ์ของกรมที่ดิน»); test asserts «ร.ว. ๒๕» absent (ตร.ว. contains ร.ว.). «ปรับปรุงข้อมูลให้เป็นปัจจุบัน»: changelog, release notes, handoff brought up to date. Build rebuilt.
+

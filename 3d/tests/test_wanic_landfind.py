@@ -1042,7 +1042,8 @@ def test_report_has_pages_as_the_dol_forms_25_ng_and_25_jo(tmp_path):
     p = tmp_path / "r.pdf"
     sp.landdoc_report(str(p))
     txt = subprocess.run(["pdftotext", str(p), "-"], capture_output=True, text=True).stdout
-    assert "๒๕ ง" in txt and "๒๕ จ" in txt and "C² × K²" in txt          # (Thai words come out split by pdftotext)
+    assert "C² × K²" in txt and "WANICNSURVEY" in txt                   # (Thai words come out split by pdftotext)
+    assert "ร.ว. ๒๕" not in txt and "(ร.ว." not in txt                  # owner 2 Jan: no state form code on a private sheet
     assert "1,200.000" in txt                                             # 40 × 30 on the form
 
 
